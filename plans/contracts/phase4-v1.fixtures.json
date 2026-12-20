@@ -1,0 +1,206 @@
+{
+  "extractInput": {
+    "requestId": "mem-ext-001",
+    "storyId": "story-root",
+    "channel": "scene",
+    "profileId": "prof-vertex-38flash",
+    "modelOverride": null,
+    "startSeq": "1",
+    "endSeq": "5",
+    "includeEpisode": true
+  },
+  "compressInput": {
+    "requestId": "mem-cmp-001",
+    "storyId": "story-root",
+    "channel": "scene",
+    "tier": 2,
+    "startSeq": "1",
+    "endSeq": "20",
+    "profileId": "prof-vertex-38flash",
+    "modelOverride": null,
+    "titleHint": null
+  },
+  "upsertCharacterMemoryInput": {
+    "storyId": "story-root",
+    "ownerId": "person-yuna",
+    "topicKey": "minji_birthday_gift",
+    "summary": "Picked a red wool scarf as Minji's surprise birthday gift.",
+    "emotion": "warm",
+    "tension": "secret",
+    "storyDate": "2026-11-20",
+    "originSeq": "2",
+    "isPrivate": true
+  },
+  "characterMemories": [
+    {
+      "id": "cm-001",
+      "storyId": "story-root",
+      "ownerId": "person-yuna",
+      "topicKey": "minji_birthday_gift",
+      "summary": "Picked a red wool scarf as Minji's surprise birthday gift.",
+      "emotion": "warm",
+      "tension": "secret",
+      "originSeq": "2",
+      "createdRev": "4",
+      "storyDate": "2026-11-20",
+      "isPrivate": true,
+      "status": "active",
+      "pinned": false,
+      "userOverride": true,
+      "suppressed": false
+    }
+  ],
+  "summaries": {
+    "storyId": "story-root",
+    "episodes": [
+      {
+        "id": "ep-001",
+        "kind": "episode",
+        "lineageId": "ep:scene:1-5",
+        "startSeq": "1",
+        "endSeq": "5",
+        "title": "Bookstore Plans",
+        "summary": "Agreed to meet at the Seoul alley bookstore.",
+        "storyDate": "2026-11-20",
+        "witnessIds": ["person-me", "person-minji", "person-yuna"],
+        "status": "active",
+        "pinned": false,
+        "userOverride": false,
+        "suppressed": false
+      }
+    ],
+    "arcs": [
+      {
+        "id": "arc-001",
+        "lineageId": "arc:t2:scene:1-20",
+        "tier": 2,
+        "startSeq": "1",
+        "endSeq": "20",
+        "startDate": "2026-11-20",
+        "endDate": "2026-11-25",
+        "title": "Arc T2 #1-20",
+        "status": "active",
+        "pinned": false,
+        "userOverride": false,
+        "suppressed": false
+      }
+    ],
+    "arcBlocks": [
+      {
+        "id": "blk-001",
+        "kind": "arc_block",
+        "lineageId": "blk:t2:scene:1-20:a1b2c3d4e5f60708",
+        "startSeq": "1",
+        "endSeq": "20",
+        "title": "Autumn Bookstore Arc",
+        "summary": "Shared public bookstore meetings across the first week.",
+        "storyDate": "2026-11-20",
+        "witnessIds": ["person-me", "person-minji", "person-yuna"],
+        "status": "active",
+        "pinned": false,
+        "userOverride": false,
+        "suppressed": false
+      }
+    ]
+  },
+  "usedMemories": [
+    {
+      "position": 0,
+      "memoryKind": "world_fact",
+      "memoryId": "wf-001",
+      "label": "promise: Bookstore meetup at 5pm (30 days ago)",
+      "storyDate": "2026-11-20"
+    },
+    {
+      "position": 1,
+      "memoryKind": "character_memory",
+      "memoryId": "cm-001",
+      "label": "minji_birthday_gift: Red wool scarf (30 days ago)",
+      "storyDate": "2026-11-20"
+    }
+  ],
+  "watermark": {
+    "storyId": "story-root",
+    "channel": "scene",
+    "lastExtractedSeq": "5",
+    "lastCompressedSeq": "20",
+    "staleCount": 0
+  },
+  "recallPreviewInput": {
+    "storyId": "story-root",
+    "channel": "scene",
+    "speakerIds": ["person-yuna"],
+    "audienceIds": ["person-me", "person-yuna"],
+    "groupSecretFilter": false,
+    "requestId": null,
+    "userMessageBody": "What gift did we decide to buy for Minji?",
+    "shortTermBudgetTokens": 1000,
+    "recalledBudgetTokens": 2000,
+    "profileId": null
+  },
+  "recallPreview": {
+    "storyId": "story-root",
+    "effectiveClockAtMs": "1766188800000",
+    "shortTermBudgetTokens": 1000,
+    "recalledBudgetTokens": 2000,
+    "formattedBlock": "[2026-11-20, 30 days ago] promise: Bookstore meetup at 5pm\n[2026-11-20, 30 days ago] minji_birthday_gift: Picked a red wool scarf as Minji's surprise birthday gift.",
+    "estimatedTokens": 180,
+    "usedMemories": [
+      {
+        "position": 0,
+        "memoryKind": "world_fact",
+        "memoryId": "wf-001",
+        "label": "promise: Bookstore meetup at 5pm",
+        "storyDate": "2026-11-20"
+      },
+      {
+        "position": 1,
+        "memoryKind": "character_memory",
+        "memoryId": "cm-001",
+        "label": "minji_birthday_gift: Picked a red wool scarf as Minji's surprise birthday gift.",
+        "storyDate": "2026-11-20"
+      }
+    ]
+  },
+  "extractOutcome": {
+    "storyId": "story-root",
+    "channel": "scene",
+    "startSeq": "1",
+    "endSeq": "5",
+    "writtenShortTerm": 1,
+    "writtenWorldFacts": 1,
+    "writtenBeliefs": 2,
+    "writtenCharacterMemories": 1,
+    "writtenEpisode": true,
+    "skippedUserOverrides": 0,
+    "skippedOlderWrites": 0,
+    "droppedInvalidOwner": 0,
+    "settledMicrousd": "120"
+  },
+  "compressOutcome": {
+    "storyId": "story-root",
+    "tier": 2,
+    "startSeq": "1",
+    "endSeq": "20",
+    "createdBlocks": 1,
+    "reusedBlocks": 1,
+    "settledMicrousd": "85"
+  },
+  "errors": {
+    "memoryExtractParseError": {
+      "code": "MEMORY_EXTRACT_PARSE_ERROR",
+      "message": "Model extraction output was not valid structured JSON",
+      "retryable": false
+    },
+    "memorySourceChanged": {
+      "code": "MEMORY_SOURCE_CHANGED",
+      "message": "Source events or memories changed during job execution",
+      "retryable": false
+    },
+    "memoryNothingToCompress": {
+      "code": "MEMORY_NOTHING_TO_COMPRESS",
+      "message": "No eligible active memories found in the requested sequence range",
+      "retryable": false
+    }
+  }
+}

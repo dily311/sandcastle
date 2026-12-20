@@ -7,6 +7,8 @@ pub mod phase2_commands;
 pub mod phase2_contract;
 pub mod phase3_commands;
 pub mod phase3_contract;
+pub mod phase4_commands;
+pub mod phase4_contract;
 
 use std::sync::{atomic::Ordering, Arc};
 
@@ -22,6 +24,8 @@ pub use phase2_commands::*;
 pub use phase2_contract::*;
 pub use phase3_commands::*;
 pub use phase3_contract::*;
+pub use phase4_commands::*;
+pub use phase4_contract::*;
 
 pub fn specta_builder() -> Builder<tauri::Wry> {
     Builder::<tauri::Wry>::new()
@@ -79,9 +83,20 @@ pub fn specta_builder() -> Builder<tauri::Wry> {
             story_select_swipe_v1,
             library_preview_regex_v1,
             generate_preview_prompt_v1,
+            // Phase 4 3-Layer Memory Extraction, Witness-Isolated Compression & Recall commands
+            memory_extract_start_v1,
+            memory_compress_start_v1,
+            memory_upsert_character_memory_v1,
+            memory_list_character_memories_v1,
+            memory_list_summaries_v1,
+            memory_get_used_for_event_v1,
+            memory_get_watermark_v1,
+            memory_recall_preview_v1,
         ])
         .events(collect_events![TaskEventV1])
         .typ::<GenerateOutcomePayloadV1>()
+        .typ::<MemoryExtractOutcomePayloadV1>()
+        .typ::<MemoryCompressOutcomePayloadV1>()
 }
 
 pub fn export_bindings(path: &str) -> Result<(), String> {
@@ -475,6 +490,45 @@ mod tests {
         let _preview: PromptPreviewV1 =
             serde_json::from_value(root["promptPreview"].clone()).unwrap();
         for key in ["tavernParseError", "libraryItemNotFound", "swipeNotFound"] {
+            let _err: IpcErrorV1 =
+                serde_json::from_value(root["errors"][key].clone()).unwrap();
+        }
+    }
+
+    #[test]
+    fn phase4_golden_contract_fixtures_deserialize_strictly() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../plans/contracts/phase4-v1.fixtures.json");
+        let raw = std::fs::read_to_string(&path).expect("phase4 golden fixture file missing");
+        let root: serde_json::Value = serde_json::from_str(&raw).unwrap();
+
+        let _ext_in: StartMemoryExtractInputV1 =
+            serde_json::from_value(root["extractInput"].clone()).unwrap();
+        let _cmp_in: StartMemoryCompressInputV1 =
+            serde_json::from_value(root["compressInput"].clone()).unwrap();
+        let _cm_in: UpsertCharacterMemoryInputV1 =
+            serde_json::from_value(root["upsertCharacterMemoryInput"].clone()).unwrap();
+        let _cms: Vec<CharacterMemoryV1> =
+            serde_json::from_value(root["characterMemories"].clone()).unwrap();
+        let _sums: MemorySummariesV1 =
+            serde_json::from_value(root["summaries"].clone()).unwrap();
+        let _used: Vec<UsedMemoryRefV1> =
+            serde_json::from_value(root["usedMemories"].clone()).unwrap();
+        let _wm: MemoryWatermarkV1 =
+            serde_json::from_value(root["watermark"].clone()).unwrap();
+        let _rec_in: MemoryRecallPreviewInputV1 =
+            serde_json::from_value(root["recallPreviewInput"].clone()).unwrap();
+        let _rec: MemoryRecallPreviewV1 =
+            serde_json::from_value(root["recallPreview"].clone()).unwrap();
+        let _ext_out: MemoryExtractOutcomePayloadV1 =
+            serde_json::from_value(root["extractOutcome"].clone()).unwrap();
+        let _cmp_out: MemoryCompressOutcomePayloadV1 =
+            serde_json::from_value(root["compressOutcome"].clone()).unwrap();
+        for key in [
+            "memoryExtractParseError",
+            "memorySourceChanged",
+            "memoryNothingToCompress",
+        ] {
             let _err: IpcErrorV1 =
                 serde_json::from_value(root["errors"][key].clone()).unwrap();
         }

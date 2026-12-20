@@ -53,6 +53,14 @@ export const commands = {
 	storySelectSwipeV1: (storyId: string, seq: string, swipeIndex: number, options?: InvokeOptions) => __TAURI_INVOKE<EventRecordV1_Serialize>("story_select_swipe_v1", { storyId, seq, swipeIndex }, options),
 	libraryPreviewRegexV1: (input: RegexPreviewInputV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<RegexPreviewResultV1>("library_preview_regex_v1", { input }, options),
 	generatePreviewPromptV1: (input: StartGenerateInputV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<PromptPreviewV1>("generate_preview_prompt_v1", { input }, options),
+	memoryExtractStartV1: (input: StartMemoryExtractInputV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<TaskSubmitResultV1_Serialize>("memory_extract_start_v1", { input }, options),
+	memoryCompressStartV1: (input: StartMemoryCompressInputV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<TaskSubmitResultV1_Serialize>("memory_compress_start_v1", { input }, options),
+	memoryUpsertCharacterMemoryV1: (input: UpsertCharacterMemoryInputV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<CharacterMemoryV1>("memory_upsert_character_memory_v1", { input }, options),
+	memoryListCharacterMemoriesV1: (storyId: string, viewerIds: string[], groupSecretFilter: boolean, includeSuppressed: boolean, options?: InvokeOptions) => __TAURI_INVOKE<CharacterMemoryV1[]>("memory_list_character_memories_v1", { storyId, viewerIds, groupSecretFilter, includeSuppressed }, options),
+	memoryListSummariesV1: (storyId: string, viewerIds: string[], includeSuppressed: boolean, options?: InvokeOptions) => __TAURI_INVOKE<MemorySummariesV1>("memory_list_summaries_v1", { storyId, viewerIds, includeSuppressed }, options),
+	memoryGetUsedForEventV1: (storyId: string, eventSeq: string, options?: InvokeOptions) => __TAURI_INVOKE<UsedMemoryRefV1[]>("memory_get_used_for_event_v1", { storyId, eventSeq }, options),
+	memoryGetWatermarkV1: (storyId: string, channel: string, options?: InvokeOptions) => __TAURI_INVOKE<MemoryWatermarkV1>("memory_get_watermark_v1", { storyId, channel }, options),
+	memoryRecallPreviewV1: (input: MemoryRecallPreviewInputV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<MemoryRecallPreviewV1>("memory_recall_preview_v1", { input }, options),
 };
 
 /** Events */
@@ -587,6 +595,50 @@ export type LibraryKindV1 = "preset" | "lorebook" | "regex" | "quick_reply";
 
 export type LibraryScopeV1 = "global" | "character" | "story";
 
+export type MemoryArcItemV1 = {
+	id: string,
+	lineageId: string,
+	tier: number,
+	startSeq: string,
+	endSeq: string,
+	startDate: string,
+	endDate: string,
+	/**  Strictly neutral `"Arc T{tier} #{start}-{end}"` (never leaks private partition content). */
+	title: string,
+	status: string,
+	pinned: boolean,
+	userOverride: boolean,
+	suppressed: boolean,
+};
+
+/**  JSON payload serialized into `TaskRecordV1.resultText` upon `memory_compress_v1` completion. */
+export type MemoryCompressOutcomePayloadV1 = {
+	storyId: string,
+	tier: number,
+	startSeq: string,
+	endSeq: string,
+	createdBlocks: number,
+	reusedBlocks: number,
+	settledMicrousd: string,
+};
+
+/**  JSON payload serialized into `TaskRecordV1.resultText` upon `memory_extract_v1` completion. */
+export type MemoryExtractOutcomePayloadV1 = {
+	storyId: string,
+	channel: string,
+	startSeq: string,
+	endSeq: string,
+	writtenShortTerm: number,
+	writtenWorldFacts: number,
+	writtenBeliefs: number,
+	writtenCharacterMemories: number,
+	writtenEpisode: boolean,
+	skippedUserOverrides: number,
+	skippedOlderWrites: number,
+	droppedInvalidOwner: number,
+	settledMicrousd: string,
+};
+
 export type MemoryItemKindV1 = "short_term_note" | "episode" | "world_fact" | "character_belief" | "character_memory" | "arc" | "arc_block";
 
 export type MemoryMutationActionV1 = { action: "pin" } | { action: "unpin" } | { action: "suppress" } | { action: "unsuppress" } | { action: "edit"; text: string };
@@ -618,6 +670,54 @@ export type MemoryQueryV1_Serialize = {
 	includeInactive: boolean,
 };
 
+export type MemoryRecallPreviewInputV1 = MemoryRecallPreviewInputV1_Serialize | MemoryRecallPreviewInputV1_Deserialize;
+
+export type MemoryRecallPreviewInputV1_Deserialize = {
+	storyId: string,
+	channel: string,
+	speakerIds: string[],
+	audienceIds: string[],
+	groupSecretFilter: boolean,
+	/**  Optional request_id matching `StartGenerateInputV1.request_id` to exclude a persisted `user:{request_id}` event. */
+	requestId?: string | null,
+	/**  Virtual current user input appended to the identical audience-filtered recent-turn ranking corpus. */
+	userMessageBody?: string | null,
+	/**  Optional explicit Bucket 1 remaining budget (short-term notes). */
+	shortTermBudgetTokens?: number | null,
+	/**  Optional explicit Bucket 2 dynamic memory budget. */
+	recalledBudgetTokens?: number | null,
+	/**  Optional profile_id used to derive exact `plan_four_buckets` budgets when explicit budgets are omitted. */
+	profileId?: string | null,
+};
+
+export type MemoryRecallPreviewInputV1_Serialize = {
+	storyId: string,
+	channel: string,
+	speakerIds: string[],
+	audienceIds: string[],
+	groupSecretFilter: boolean,
+	/**  Optional request_id matching `StartGenerateInputV1.request_id` to exclude a persisted `user:{request_id}` event. */
+	requestId: string | null,
+	/**  Virtual current user input appended to the identical audience-filtered recent-turn ranking corpus. */
+	userMessageBody: string | null,
+	/**  Optional explicit Bucket 1 remaining budget (short-term notes). */
+	shortTermBudgetTokens: number | null,
+	/**  Optional explicit Bucket 2 dynamic memory budget. */
+	recalledBudgetTokens: number | null,
+	/**  Optional profile_id used to derive exact `plan_four_buckets` budgets when explicit budgets are omitted. */
+	profileId: string | null,
+};
+
+export type MemoryRecallPreviewV1 = {
+	storyId: string,
+	effectiveClockAtMs: string,
+	shortTermBudgetTokens: number,
+	recalledBudgetTokens: number,
+	formattedBlock: string,
+	estimatedTokens: number,
+	usedMemories: UsedMemoryRefV1[],
+};
+
 export type MemorySnapshotV1 = MemorySnapshotV1_Serialize | MemorySnapshotV1_Deserialize;
 
 export type MemorySnapshotV1_Deserialize = {
@@ -638,6 +738,38 @@ export type MemorySnapshotV1_Serialize = {
 	beliefs: CharacterBeliefV1_Serialize[],
 	sharedBeliefs: SharedBeliefProjectionV1[],
 	characterMemories: CharacterMemoryV1[],
+};
+
+export type MemorySummariesV1 = {
+	storyId: string,
+	episodes: MemorySummaryItemV1[],
+	arcs: MemoryArcItemV1[],
+	arcBlocks: MemorySummaryItemV1[],
+};
+
+export type MemorySummaryItemV1 = {
+	id: string,
+	/**  `"episode"` or `"arc_block"`. */
+	kind: string,
+	lineageId: string,
+	startSeq: string,
+	endSeq: string,
+	title: string,
+	summary: string,
+	storyDate: string,
+	witnessIds: string[],
+	status: string,
+	pinned: boolean,
+	userOverride: boolean,
+	suppressed: boolean,
+};
+
+export type MemoryWatermarkV1 = {
+	storyId: string,
+	channel: string,
+	lastExtractedSeq: string,
+	lastCompressedSeq: string,
+	staleCount: number,
 };
 
 export type MutateEventInputV1 = {
@@ -889,6 +1021,58 @@ export type StartGenerateInputV1_Serialize = {
 	thinkingLevel: string | null,
 };
 
+export type StartMemoryCompressInputV1 = StartMemoryCompressInputV1_Serialize | StartMemoryCompressInputV1_Deserialize;
+
+export type StartMemoryCompressInputV1_Deserialize = {
+	requestId: string,
+	storyId: string,
+	/**  Optional channel scope (`None` = all channels on the story). */
+	channel?: string | null,
+	tier: number,
+	startSeq: string,
+	endSeq: string,
+	profileId: string,
+	modelOverride?: string | null,
+	titleHint?: string | null,
+};
+
+export type StartMemoryCompressInputV1_Serialize = {
+	requestId: string,
+	storyId: string,
+	/**  Optional channel scope (`None` = all channels on the story). */
+	channel: string | null,
+	tier: number,
+	startSeq: string,
+	endSeq: string,
+	profileId: string,
+	modelOverride: string | null,
+	titleHint: string | null,
+};
+
+export type StartMemoryExtractInputV1 = StartMemoryExtractInputV1_Serialize | StartMemoryExtractInputV1_Deserialize;
+
+export type StartMemoryExtractInputV1_Deserialize = {
+	requestId: string,
+	storyId: string,
+	channel: string,
+	profileId: string,
+	modelOverride?: string | null,
+	startSeq?: string | null,
+	endSeq?: string | null,
+	includeEpisode: boolean,
+};
+
+export type StartMemoryExtractInputV1_Serialize = {
+	requestId: string,
+	storyId: string,
+	channel: string,
+	profileId: string,
+	modelOverride: string | null,
+	startSeq: string | null,
+	endSeq: string | null,
+	includeEpisode: boolean,
+};
+
 export type StoryClockSnapshotV1 = StoryClockSnapshotV1_Serialize | StoryClockSnapshotV1_Deserialize;
 
 export type StoryClockSnapshotV1_Deserialize = {
@@ -1137,6 +1321,32 @@ export type UpsertBeliefInputV1_Serialize = {
 	isPrivate: boolean,
 };
 
+export type UpsertCharacterMemoryInputV1 = UpsertCharacterMemoryInputV1_Serialize | UpsertCharacterMemoryInputV1_Deserialize;
+
+export type UpsertCharacterMemoryInputV1_Deserialize = {
+	storyId: string,
+	ownerId: string,
+	topicKey: string,
+	summary: string,
+	emotion: string,
+	tension: string,
+	storyDate: string,
+	originSeq?: string | null,
+	isPrivate: boolean,
+};
+
+export type UpsertCharacterMemoryInputV1_Serialize = {
+	storyId: string,
+	ownerId: string,
+	topicKey: string,
+	summary: string,
+	emotion: string,
+	tension: string,
+	storyDate: string,
+	originSeq: string | null,
+	isPrivate: boolean,
+};
+
 export type UpsertLibraryItemInputV1 = UpsertLibraryItemInputV1_Serialize | UpsertLibraryItemInputV1_Deserialize;
 
 export type UpsertLibraryItemInputV1_Deserialize = {
@@ -1235,6 +1445,14 @@ export type UpsertWorldFactInputV1_Serialize = {
 	storyDate: string | null,
 	volatile: boolean | null,
 	witnessIds: string[] | null,
+};
+
+export type UsedMemoryRefV1 = {
+	position: number,
+	memoryKind: string,
+	memoryId: string,
+	label: string,
+	storyDate: string,
 };
 
 export type WorldFactKindV1 = "event" | "place" | "item" | "promise";

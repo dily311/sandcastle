@@ -286,6 +286,14 @@ export function createMockTransport(initial: MockFixtures = {}) {
 		...phase1State.handlers,
 		...phase2Handlers,
 		...phase3Handlers,
+		memoryExtractStartV1: async () => { throw { code: "NOT_IMPLEMENTED", message: "Phase 4 Stage A stub", retryable: false }; },
+		memoryCompressStartV1: async () => { throw { code: "NOT_IMPLEMENTED", message: "Phase 4 Stage A stub", retryable: false }; },
+		memoryUpsertCharacterMemoryV1: async () => { throw { code: "NOT_IMPLEMENTED", message: "Phase 4 Stage A stub", retryable: false }; },
+		memoryListCharacterMemoriesV1: async () => { throw { code: "NOT_IMPLEMENTED", message: "Phase 4 Stage A stub", retryable: false }; },
+		memoryListSummariesV1: async () => { throw { code: "NOT_IMPLEMENTED", message: "Phase 4 Stage A stub", retryable: false }; },
+		memoryGetUsedForEventV1: async () => { throw { code: "NOT_IMPLEMENTED", message: "Phase 4 Stage A stub", retryable: false }; },
+		memoryGetWatermarkV1: async () => { throw { code: "NOT_IMPLEMENTED", message: "Phase 4 Stage A stub", retryable: false }; },
+		memoryRecallPreviewV1: async () => { throw { code: "NOT_IMPLEMENTED", message: "Phase 4 Stage A stub", retryable: false }; },
 	};
 	return {
 		commands: mock,
