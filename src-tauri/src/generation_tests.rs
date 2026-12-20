@@ -607,3 +607,201 @@ async fn transition_guard_repairs_failed_commit_without_observer() {
     mgr.shutdown(Duration::from_secs(3)).await;
     env.close().await;
 }
+
+#[tokio::test]
+#[ignore = "live real Vertex AI gemini-3.8-flash smoke test; run with --ignored --nocapture"]
+async fn live_vertex_gemini_3_8_flash_end_to_end() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use task_core::{TaskEvent, TaskEventSink};
+
+    struct CountingSink(Arc<AtomicUsize>);
+    impl TaskEventSink for CountingSink {
+        fn emit(&self, event: TaskEvent) {
+            if matches!(event, TaskEvent::ProgressUpdated { .. }) {
+                self.0.fetch_add(1, Ordering::SeqCst);
+            }
+        }
+    }
+
+    let creds_path = std::env::var("GOOGLE_APPLICATION_CREDENTIALS")
+        .expect("GOOGLE_APPLICATION_CREDENTIALS must be set for live Vertex test");
+    let sa_json = std::fs::read_to_string(&creds_path)
+        .expect("failed to read GOOGLE_APPLICATION_CREDENTIALS file");
+
+    let dir = tempfile::tempdir().unwrap();
+    let progress_count = Arc::new(AtomicUsize::new(0));
+    let mgr = TaskManager::open_file(
+        dir.path().join("tasks.db"),
+        Arc::new(CountingSink(progress_count.clone())),
+        TaskManagerConfig::default(),
+    )
+    .unwrap();
+    let store = StoryStore::open_file(dir.path()).unwrap();
+    store
+        .db
+        .execute_write(|tx| {
+            tx.execute_batch(
+                "INSERT INTO person(id,name,kind,created_at,updated_at) VALUES('me','User','persona',0,0),('yuna','Yuna','character',0,0);
+                 INSERT INTO story(id,title,persona_id,clock_at,created_at,updated_at) VALUES('live-s','Live Vertex Test','me',1766210400000,0,0);",
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+
+    let secrets = store.secrets.clone();
+    store
+        .db
+        .execute_write(move |tx| {
+            let _ = provider_core::upsert_profile(
+                tx,
+                secrets.as_ref(),
+                provider_core::UpsertProviderProfileInput {
+                    id: Some("live-vertex".into()),
+                    name: "Live Vertex 3.8 Flash".into(),
+                    provider_kind: "vertex".into(),
+                    base_url: Some("global".into()),
+                    default_model: "gemini-3.8-flash".into(),
+                    max_context_tokens: 1_048_576,
+                    max_output_tokens: 128,
+                    enabled: true,
+                },
+            )
+            .unwrap();
+            Ok(())
+        })
+        .await
+        .unwrap();
+
+    let secrets2 = store.secrets.clone();
+    let has_secret = store
+        .db
+        .execute_read(move |tx| {
+            Ok(provider_core::set_secret(tx, secrets2.as_ref(), "live-vertex", Some(&sa_json)).unwrap())
+        })
+        .await
+        .unwrap();
+    assert!(has_secret, "Windows generational CredMan secret must store Vertex SA JSON");
+
+    // Ensure temp CredMan entry is ALWAYS cleaned up even if assertions panic below.
+    struct Cleanup {
+        store: StoryStore,
+        profile_id: String,
+    }
+    impl Cleanup {
+        async fn run(self) {
+            let secrets = self.store.secrets.clone();
+            let id = self.profile_id.clone();
+            let _ = self
+                .store
+                .db
+                .execute_read(move |tx| {
+                    let _ = provider_core::set_secret(tx, secrets.as_ref(), &id, None);
+                    Ok(())
+                })
+                .await;
+        }
+    }
+
+    initialize(&mgr, &store).await.unwrap();
+
+    // 1. Live list_models check
+    let models = models(&store, "live-vertex".into()).await;
+    match &models {
+        Ok(list) => println!("[LIVE VERTEX] list_models PASS: {} models (has gemini-3.8-flash={})", list.len(), list.iter().any(|m| m == "gemini-3.8-flash")),
+        Err(e) => println!("[LIVE VERTEX] list_models note: {}", e),
+    }
+
+    // 2. Live streaming generate_v1 end-to-end call to gemini-3.8-flash
+    let req = GenerateTaskSpecV1 {
+        request_id: "live-vertex-req-1".into(),
+        story_id: "live-s".into(),
+        channel: "scene".into(),
+        profile_id: "live-vertex".into(),
+        model_override: None,
+        speaker_ids: vec!["yuna".into()],
+        audience_ids: vec!["me".into(), "yuna".into()],
+        user_message_body: Some("안녕! 다른 말 없이 '샌드캐슬 v3 버텍스 연결 성공'이라고 한 줄만 답해줘.".into()),
+        user_actor_id: Some("me".into()),
+        group_secret_filter: false,
+        temperature_milli: Some(200),
+        thinking_level: Some("low".into()),
+    };
+    let submitted = admit(&store, &mgr, req).await.unwrap();
+    assert!(!submitted.deduplicated);
+
+    let done = tokio::time::timeout(Duration::from_secs(60), async {
+        loop {
+            if mgr.health_stats_sync().active_workers == 0 {
+                if let Some(t) = mgr
+                    .snapshot()
+                    .await
+                    .unwrap()
+                    .tasks
+                    .into_iter()
+                    .find(|t| t.request_id == "live-vertex-req-1" && !matches!(t.status, TaskStatus::Running | TaskStatus::Pending))
+                {
+                    return t;
+                }
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .expect("live Vertex generation timed out after 60s");
+
+    let (assistant_body, ledger_summary, diag_summary): (Option<String>, String, String) = store
+        .db
+        .execute_control_read(|tx| {
+            let body: Option<String> = tx
+                .query_row(
+                    "SELECT body FROM event WHERE story_id='live-s' AND kind='assistant' ORDER BY seq DESC LIMIT 1",
+                    [],
+                    |r| r.get(0),
+                )
+                .ok();
+            let ledger: String = tx
+                .query_row(
+                    "SELECT status || ' settled_microusd=' || coalesce(settled_microusd,-1) || ' in=' || coalesce(input_tokens,0) || ' out=' || coalesce(output_tokens,0) || ' cached=' || coalesce(cached_tokens,0) FROM budget_ledger ORDER BY created_at DESC LIMIT 1",
+                    [],
+                    |r| r.get(0),
+                )
+                .unwrap_or_else(|_| "none".into());
+            let diag: String = tx
+                .query_row(
+                    "SELECT 'epoch=' || epoch || ' prefix_tokens=' || prefix_tokens || ' dynamic_tokens=' || dynamic_tokens || ' actual_cached=' || coalesce(actual_cached_tokens,-1) FROM cache_diagnostics ORDER BY created_at DESC LIMIT 1",
+                    [],
+                    |r| r.get(0),
+                )
+                .unwrap_or_else(|_| "none".into());
+            Ok((body, ledger, diag))
+        })
+        .await
+        .unwrap();
+
+    println!(
+        "[LIVE VERTEX] status={:?} progress_events={} error={:?} result={:?}",
+        done.status,
+        progress_count.load(Ordering::SeqCst),
+        done.error,
+        done.result_text
+    );
+    println!("[LIVE VERTEX] assistant_body={:?}", assistant_body);
+    println!("[LIVE VERTEX] budget_ledger={}", ledger_summary);
+    println!("[LIVE VERTEX] cache_diagnostics={}", diag_summary);
+
+    // Always clean up temp CredMan entry before asserting!
+    Cleanup {
+        store: store.clone(),
+        profile_id: "live-vertex".into(),
+    }
+    .run()
+    .await;
+    mgr.shutdown(Duration::from_secs(3)).await;
+    let _ = store.db.drain_and_close(Duration::from_secs(3)).await;
+
+    assert_eq!(done.status, TaskStatus::Completed, "live Vertex generation failed: {:?}", done.error);
+    assert!(progress_count.load(Ordering::SeqCst) > 0, "expected SSE streaming progress events");
+    assert!(assistant_body.as_deref().is_some_and(|s| !s.trim().is_empty()));
+    assert!(ledger_summary.starts_with("settled "));
+}
