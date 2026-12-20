@@ -3,7 +3,7 @@
 //! All mutations execute inside `BEGIN IMMEDIATE` transactions with attempt fencing,
 //! monotonic `meta.revision` bumps, and automated invariant checks.
 
-use std::path::Path;
+use std::{collections::HashMap, path::Path};
 
 use rusqlite::{params, Connection, OptionalExtension, Transaction, TransactionBehavior};
 
@@ -11,7 +11,7 @@ use crate::{
     model::{
         has_unresolved_effect, AttemptRecord, AttemptStatus, CancelOutcome, DbMetaInfo,
         DispatchState, RevisionSnapshot, SubmitResult, TaskCoreError, TaskErrorInfo, TaskRecord,
-        TaskSnapshot, TaskStatus, WriteAck, MAX_DIAG_EVENTS, SCHEMA_VERSION,
+        TaskSnapshot, TaskStatus, WriteAck, MAX_DIAG_EVENTS, MAX_SNAPSHOT_TASKS, SCHEMA_VERSION,
     },
     state::validate_transition,
 };
@@ -930,22 +930,33 @@ impl TaskRepo {
             .map_err(db_err)?;
         let rev = read_revision(&tx)?;
 
-        let mut stmt = tx
-            .prepare(
-                "SELECT id FROM tasks ORDER BY created_at DESC, id ASC",
-            )
-            .map_err(db_err)?;
-        let ids: Vec<String> = stmt
-            .query_map([], |r| r.get(0))
-            .map_err(db_err)?
-            .collect::<rusqlite::Result<Vec<_>>>()
-            .map_err(db_err)?;
-        drop(stmt);
-
-        let mut tasks = Vec::with_capacity(ids.len());
-        for id in ids {
-            tasks.push(read_task_with_attempts(&tx, &id)?);
-        }
+        // Limit the history scan before merging the two disjoint sets. A negative
+        // SQLite LIMIT means unlimited, so clamp the remaining capacity at zero.
+        let mut tasks = {
+            let mut stmt = tx
+                .prepare(
+                    "WITH active AS MATERIALIZED (
+                         SELECT * FROM tasks INDEXED BY idx_tasks_status
+                         WHERE status IN ('pending', 'running', 'interrupted')
+                     ), recent AS (
+                         SELECT * FROM tasks INDEXED BY idx_tasks_created_id
+                         WHERE status IN ('completed', 'failed', 'cancelled')
+                         ORDER BY created_at DESC, id ASC
+                         LIMIT MAX(0, ?1 - (SELECT COUNT(*) FROM active))
+                     )
+                     SELECT * FROM active
+                     UNION ALL SELECT * FROM recent
+                     ORDER BY created_at DESC, id ASC",
+                )
+                .map_err(db_err)?;
+            let mut rows = stmt.query([MAX_SNAPSHOT_TASKS as i64]).map_err(db_err)?;
+            let mut tasks = Vec::new();
+            while let Some(row) = rows.next().map_err(db_err)? {
+                tasks.push(read_task_row(row)?);
+            }
+            tasks
+        };
+        load_snapshot_attempts(&tx, &mut tasks)?;
         tx.commit().map_err(db_err)?;
 
         Ok(TaskSnapshot {
@@ -1063,136 +1074,106 @@ fn read_task_with_attempts_opt(
     tx: &Transaction<'_>,
     task_id: &str,
 ) -> Result<Option<TaskRecord>, TaskCoreError> {
-    let row = tx
-        .query_row(
-            "SELECT id, request_id, task_type, scope_key, spec_version, spec_json, input_fingerprint,
-                    status, version, active_attempt_id, result_json, error_json, created_at, updated_at
-             FROM tasks WHERE id = ?1",
-            params![task_id],
-            |r| {
-                Ok((
-                    r.get::<_, String>(0)?,
-                    r.get::<_, String>(1)?,
-                    r.get::<_, String>(2)?,
-                    r.get::<_, String>(3)?,
-                    r.get::<_, i64>(4)?,
-                    r.get::<_, String>(5)?,
-                    r.get::<_, String>(6)?,
-                    r.get::<_, String>(7)?,
-                    r.get::<_, i64>(8)?,
-                    r.get::<_, Option<String>>(9)?,
-                    r.get::<_, Option<String>>(10)?,
-                    r.get::<_, Option<String>>(11)?,
-                    r.get::<_, i64>(12)?,
-                    r.get::<_, i64>(13)?,
-                ))
-            },
-        )
-        .optional()
+    let mut stmt = tx
+        .prepare("SELECT * FROM tasks WHERE id = ?1")
         .map_err(db_err)?;
-
-    let Some((
-        id,
-        request_id,
-        task_type,
-        scope_key,
-        spec_version,
-        spec_json,
-        input_fingerprint,
-        status_str,
-        version,
-        active_attempt_id,
-        result_json,
-        error_json,
-        created_at_ms,
-        updated_at_ms,
-    )) = row
-    else {
+    let mut rows = stmt.query([task_id]).map_err(db_err)?;
+    let Some(row) = rows.next().map_err(db_err)? else {
         return Ok(None);
     };
-
-    let mut att_stmt = tx
-        .prepare(
-            "SELECT id, task_id, attempt_no, status, dispatch_state, checkpoint_seq, checkpoint_json,
-                    started_at, finished_at, error_json
-             FROM task_attempts WHERE task_id = ?1 ORDER BY attempt_no ASC",
-        )
+    let mut task = read_task_row(row)?;
+    let mut stmt = tx
+        .prepare("SELECT * FROM task_attempts WHERE task_id = ?1 ORDER BY attempt_no ASC")
         .map_err(db_err)?;
-
-    let att_rows = att_stmt
-        .query_map(params![task_id], |r| {
-            Ok((
-                r.get::<_, String>(0)?,
-                r.get::<_, String>(1)?,
-                r.get::<_, i64>(2)?,
-                r.get::<_, String>(3)?,
-                r.get::<_, String>(4)?,
-                r.get::<_, i64>(5)?,
-                r.get::<_, Option<String>>(6)?,
-                r.get::<_, i64>(7)?,
-                r.get::<_, Option<i64>>(8)?,
-                r.get::<_, Option<String>>(9)?,
-            ))
-        })
-        .map_err(db_err)?
-        .collect::<rusqlite::Result<Vec<_>>>()
-        .map_err(db_err)?;
-    drop(att_stmt);
-
-    let mut attempts = Vec::with_capacity(att_rows.len());
-    for (
-        att_id,
-        att_task_id,
-        attempt_no,
-        att_status_str,
-        disp_str,
-        cp_seq,
-        cp_json,
-        started_at_ms,
-        finished_at_ms,
-        att_err_json,
-    ) in att_rows
-    {
-        let error = att_err_json
-            .as_deref()
-            .and_then(|s| serde_json::from_str::<TaskErrorInfo>(s).ok());
-        attempts.push(AttemptRecord {
-            id: att_id,
-            task_id: att_task_id,
-            attempt_no: u32::try_from(attempt_no).unwrap_or(0),
-            status: parse_attempt_status(&att_status_str)?,
-            dispatch_state: parse_dispatch_state(&disp_str)?,
-            checkpoint_seq: u64::try_from(cp_seq).unwrap_or(0),
-            checkpoint_text: extract_text_field(cp_json),
-            started_at_ms,
-            finished_at_ms,
-            error,
-        });
+    let mut rows = stmt.query([task_id]).map_err(db_err)?;
+    while let Some(row) = rows.next().map_err(db_err)? {
+        task.attempts.push(read_attempt_row(row)?);
     }
+    task.has_unresolved_effect = has_unresolved_effect(&task.attempts);
+    Ok(Some(task))
+}
 
-    let unresolved = has_unresolved_effect(&attempts);
-    let error = error_json
-        .as_deref()
-        .and_then(|s| serde_json::from_str::<TaskErrorInfo>(s).ok());
+fn load_snapshot_attempts(
+    tx: &Transaction<'_>,
+    tasks: &mut [TaskRecord],
+) -> Result<(), TaskCoreError> {
+    // One query for a normal snapshot. Large recovery sets can exceed SQLite's
+    // bind parameter limit, so batch those without splitting a task's history.
+    for chunk in tasks.chunks_mut(500) {
+        let placeholders = vec!["?"; chunk.len()].join(",");
+        let mut stmt = tx
+            .prepare(&format!(
+                "SELECT * FROM task_attempts WHERE task_id IN ({placeholders})
+                 ORDER BY task_id, attempt_no ASC"
+            ))
+            .map_err(db_err)?;
+        let ids = chunk.iter().map(|task| &task.id);
+        let mut rows = stmt
+            .query(rusqlite::params_from_iter(ids))
+            .map_err(db_err)?;
+        let mut by_task: HashMap<String, Vec<AttemptRecord>> = HashMap::new();
+        while let Some(row) = rows.next().map_err(db_err)? {
+            let attempt = read_attempt_row(row)?;
+            by_task
+                .entry(attempt.task_id.clone())
+                .or_default()
+                .push(attempt);
+        }
+        for task in chunk {
+            task.attempts = by_task.remove(&task.id).unwrap_or_default();
+            task.has_unresolved_effect = has_unresolved_effect(&task.attempts);
+        }
+    }
+    Ok(())
+}
 
-    Ok(Some(TaskRecord {
-        id,
-        request_id,
-        task_type,
-        scope_key,
+fn read_task_row(row: &rusqlite::Row<'_>) -> Result<TaskRecord, TaskCoreError> {
+    let spec_version: i64 = row.get("spec_version").map_err(db_err)?;
+    let version: i64 = row.get("version").map_err(db_err)?;
+    let status: String = row.get("status").map_err(db_err)?;
+    let error_json: Option<String> = row.get("error_json").map_err(db_err)?;
+    Ok(TaskRecord {
+        id: row.get("id").map_err(db_err)?,
+        request_id: row.get("request_id").map_err(db_err)?,
+        task_type: row.get("task_type").map_err(db_err)?,
+        scope_key: row.get("scope_key").map_err(db_err)?,
         spec_version: u32::try_from(spec_version).unwrap_or(1),
-        spec_json,
-        input_fingerprint,
-        status: parse_task_status(&status_str)?,
+        spec_json: row.get("spec_json").map_err(db_err)?,
+        input_fingerprint: row.get("input_fingerprint").map_err(db_err)?,
+        status: parse_task_status(&status)?,
         version: u64::try_from(version).unwrap_or(1),
-        active_attempt_id,
-        has_unresolved_effect: unresolved,
-        result_text: extract_text_field(result_json),
-        error,
-        attempts,
-        created_at_ms,
-        updated_at_ms,
-    }))
+        active_attempt_id: row.get("active_attempt_id").map_err(db_err)?,
+        has_unresolved_effect: false,
+        result_text: extract_text_field(row.get("result_json").map_err(db_err)?),
+        error: error_json
+            .as_deref()
+            .and_then(|s| serde_json::from_str::<TaskErrorInfo>(s).ok()),
+        attempts: Vec::new(),
+        created_at_ms: row.get("created_at").map_err(db_err)?,
+        updated_at_ms: row.get("updated_at").map_err(db_err)?,
+    })
+}
+
+fn read_attempt_row(row: &rusqlite::Row<'_>) -> Result<AttemptRecord, TaskCoreError> {
+    let attempt_no: i64 = row.get("attempt_no").map_err(db_err)?;
+    let status: String = row.get("status").map_err(db_err)?;
+    let dispatch_state: String = row.get("dispatch_state").map_err(db_err)?;
+    let checkpoint_seq: i64 = row.get("checkpoint_seq").map_err(db_err)?;
+    let error_json: Option<String> = row.get("error_json").map_err(db_err)?;
+    Ok(AttemptRecord {
+        id: row.get("id").map_err(db_err)?,
+        task_id: row.get("task_id").map_err(db_err)?,
+        attempt_no: u32::try_from(attempt_no).unwrap_or(0),
+        status: parse_attempt_status(&status)?,
+        dispatch_state: parse_dispatch_state(&dispatch_state)?,
+        checkpoint_seq: u64::try_from(checkpoint_seq).unwrap_or(0),
+        checkpoint_text: extract_text_field(row.get("checkpoint_json").map_err(db_err)?),
+        started_at_ms: row.get("started_at").map_err(db_err)?,
+        finished_at_ms: row.get("finished_at").map_err(db_err)?,
+        error: error_json
+            .as_deref()
+            .and_then(|s| serde_json::from_str::<TaskErrorInfo>(s).ok()),
+    })
 }
 
 /// Checks all Phase 0 persistence invariants inside a transaction.
@@ -1200,7 +1181,8 @@ fn verify_invariants_in_tx(tx: &Transaction<'_>) -> Result<(), TaskCoreError> {
     // 1. Non-running tasks must have active_attempt_id IS NULL and 0 running attempts.
     let bad_non_running: i64 = tx
         .query_row(
-            "SELECT COUNT(*) FROM tasks WHERE status != 'running' AND active_attempt_id IS NOT NULL",
+            "SELECT COUNT(*) FROM tasks INDEXED BY idx_tasks_nonrunning_active_attempt
+             WHERE status != 'running' AND active_attempt_id IS NOT NULL",
             [],
             |r| r.get(0),
         )
@@ -1214,7 +1196,7 @@ fn verify_invariants_in_tx(tx: &Transaction<'_>) -> Result<(), TaskCoreError> {
     // 2. Running tasks must point to an existing running attempt for the same task.
     let bad_running: i64 = tx
         .query_row(
-            "SELECT COUNT(*) FROM tasks t
+            "SELECT COUNT(*) FROM tasks t INDEXED BY idx_tasks_running
              WHERE t.status = 'running'
                AND (t.active_attempt_id IS NULL OR NOT EXISTS (
                    SELECT 1 FROM task_attempts a
@@ -1233,7 +1215,7 @@ fn verify_invariants_in_tx(tx: &Transaction<'_>) -> Result<(), TaskCoreError> {
     // 3. No orphaned running attempts whose parent task is not running with that active_attempt_id.
     let orphan_attempts: i64 = tx
         .query_row(
-            "SELECT COUNT(*) FROM task_attempts a
+            "SELECT COUNT(*) FROM task_attempts a INDEXED BY one_running_attempt
              WHERE a.status = 'running'
                AND NOT EXISTS (
                    SELECT 1 FROM tasks t
@@ -1252,7 +1234,8 @@ fn verify_invariants_in_tx(tx: &Transaction<'_>) -> Result<(), TaskCoreError> {
     // 4. Completed tasks must have result_json NOT NULL.
     let bad_completed: i64 = tx
         .query_row(
-            "SELECT COUNT(*) FROM tasks WHERE status = 'completed' AND result_json IS NULL",
+            "SELECT COUNT(*) FROM tasks INDEXED BY idx_tasks_completed_null_result
+             WHERE status = 'completed' AND result_json IS NULL",
             [],
             |r| r.get(0),
         )
@@ -1264,4 +1247,90 @@ fn verify_invariants_in_tx(tx: &Transaction<'_>) -> Result<(), TaskCoreError> {
     }
 
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::{Duration, Instant};
+
+    #[test]
+    fn snapshot_and_invariants_with_large_history() {
+        let (mut repo, _) = TaskRepo::open_in_memory().unwrap();
+        repo.conn
+            .execute_batch(
+                "WITH RECURSIVE history(n) AS (
+                     VALUES(1) UNION ALL SELECT n + 1 FROM history WHERE n < 10000
+                 )
+                 INSERT INTO tasks (id, request_id, task_type, scope_key, spec_version, spec_json,
+                                    input_fingerprint, status, version, result_json, created_at, updated_at)
+                 SELECT n, n, 'fake', '', 1, '{}', 'fp', 'completed', 3, '{}', n, n FROM history;
+                 INSERT INTO task_attempts (id, task_id, attempt_no, status, dispatch_state, started_at, finished_at)
+                 SELECT id, id, 1, 'completed', 'confirmed', created_at, updated_at FROM tasks;
+
+                 INSERT INTO tasks (id, request_id, task_type, scope_key, spec_version, spec_json,
+                                    input_fingerprint, status, version, active_attempt_id, created_at, updated_at)
+                 VALUES ('p', 'p', 'fake', '', 1, '{}', 'fp', 'pending', 1, NULL, 0, 0),
+                        ('r', 'r', 'fake', '', 1, '{}', 'fp', 'running', 2, 'run', 0, 0),
+                        ('i', 'i', 'fake', '', 1, '{}', 'fp', 'interrupted', 5, NULL, 0, 0);
+                 INSERT INTO task_attempts (id, task_id, attempt_no, status, dispatch_state, started_at)
+                 VALUES ('run', 'r', 1, 'running', 'not_dispatched', 0),
+                        ('second', 'i', 2, 'interrupted', 'not_dispatched', 0),
+                        ('first', 'i', 1, 'interrupted', 'may_have_dispatched', 0);",
+            )
+            .unwrap();
+
+        let start = Instant::now();
+        let tasks = repo.snapshot().unwrap().tasks;
+        let snapshot_time = start.elapsed();
+        let start = Instant::now();
+        repo.verify_invariants().unwrap();
+        let verify_time = start.elapsed();
+        eprintln!("snapshot {snapshot_time:?}, verify_invariants {verify_time:?}");
+
+        assert_eq!(tasks.len(), MAX_SNAPSHOT_TASKS);
+        let (recent, active) = tasks.split_at(tasks.len() - 3);
+        for (index, task) in recent.iter().enumerate() {
+            assert_eq!(task.id, (10_000 - index).to_string());
+            assert_eq!(task.attempts.len(), 1);
+            assert_eq!(task.attempts[0].task_id, task.id);
+        }
+        assert_eq!(active[0].id, "i");
+        assert!(active[0].has_unresolved_effect);
+        assert_eq!(active[0].attempts[0].id, "first");
+        assert_eq!(active[0].attempts[1].id, "second");
+        assert_eq!(active[1].id, "p");
+        assert!(active[1].attempts.is_empty());
+        assert_eq!(active[2].id, "r");
+        assert_eq!(active[2].attempts[0].id, "run");
+        assert!(
+            snapshot_time < Duration::from_millis(500),
+            "{snapshot_time:?}"
+        );
+        assert!(verify_time < Duration::from_millis(500), "{verify_time:?}");
+    }
+
+    #[test]
+    fn snapshot_keeps_all_active_tasks_above_limit() {
+        let (mut repo, _) = TaskRepo::open_in_memory().unwrap();
+        repo.conn
+            .execute_batch(
+                "WITH RECURSIVE rows(n) AS (
+                     VALUES(1) UNION ALL SELECT n + 1 FROM rows WHERE n < 1002
+                 )
+                 INSERT INTO tasks (id, request_id, task_type, scope_key, spec_version, spec_json,
+                                    input_fingerprint, status, version, created_at, updated_at)
+                 SELECT n, n, 'fake', '', 1, '{}', 'fp',
+                        CASE WHEN n = 1002 THEN 'failed' ELSE 'interrupted' END, 1, n, n FROM rows;
+                 INSERT INTO task_attempts (id, task_id, attempt_no, status, dispatch_state, started_at)
+                 SELECT id, id, 1, status, 'not_dispatched', created_at FROM tasks;",
+            )
+            .unwrap();
+        let tasks = repo.snapshot().unwrap().tasks;
+        assert_eq!(tasks.len(), 1001);
+        for (index, task) in tasks.iter().enumerate() {
+            assert_eq!(task.id, (1001 - index).to_string());
+            assert_eq!(task.attempts[0].task_id, task.id);
+        }
+    }
 }

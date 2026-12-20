@@ -26,6 +26,14 @@ CREATE TABLE IF NOT EXISTS tasks (
 
 CREATE INDEX IF NOT EXISTS idx_tasks_status ON tasks(status);
 CREATE INDEX IF NOT EXISTS idx_tasks_created_at ON tasks(created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_tasks_created_id ON tasks(created_at DESC, id ASC);
+
+-- Keep invariant checks proportional to running tasks and violations.
+CREATE INDEX IF NOT EXISTS idx_tasks_nonrunning_active_attempt ON tasks(id)
+WHERE status != 'running' AND active_attempt_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_tasks_running ON tasks(id) WHERE status = 'running';
+CREATE INDEX IF NOT EXISTS idx_tasks_completed_null_result ON tasks(id)
+WHERE status = 'completed' AND result_json IS NULL;
 
 CREATE TABLE IF NOT EXISTS task_attempts (
     id TEXT PRIMARY KEY NOT NULL CHECK (length(trim(id)) > 0),

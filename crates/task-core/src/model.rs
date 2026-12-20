@@ -6,6 +6,8 @@ use sha2::{Digest, Sha256};
 pub const SCHEMA_VERSION: u32 = 1;
 pub const FAKE_TASK_TYPE: &str = "fake";
 pub const MAX_PENDING_TASKS: usize = 64;
+/// Snapshot target size. Pending, running and interrupted tasks are always included.
+pub const MAX_SNAPSHOT_TASKS: usize = 200;
 pub const MAX_SPEC_JSON_BYTES: usize = 64 * 1024;
 pub const MAX_DIAG_EVENTS: i64 = 1_000;
 

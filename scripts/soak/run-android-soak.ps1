@@ -23,17 +23,24 @@ $pkg = "com.dilly311.sandcastle.v3"
 $activity = "$pkg/.MainActivity"
 $extBase = "/sdcard/Android/data/$pkg/files/runs"
 
-function Invoke-Adb([string[]]$Args) {
-    $out = & adb @Args 2>&1
-    if ($LASTEXITCODE -ne 0) {
-        throw "adb $($Args -join ' ') failed ($LASTEXITCODE): $out"
+function Invoke-Adb([string[]]$AdbArgs) {
+    $r = Try-Adb $AdbArgs
+    if ($r.Code -ne 0) {
+        throw "adb $($AdbArgs -join ' ') failed ($($r.Code)): $($r.Out)"
     }
-    return ($out -join "`n")
+    return $r.Out
 }
 
-function Try-Adb([string[]]$Args) {
-    $out = & adb @Args 2>&1
-    return @{ Code = $LASTEXITCODE; Out = ($out -join "`n") }
+function Try-Adb([string[]]$AdbArgs) {
+    $prev = $ErrorActionPreference
+    $ErrorActionPreference = "Continue"
+    try {
+        $out = & adb @AdbArgs 2>&1
+        $code = $LASTEXITCODE
+    } finally {
+        $ErrorActionPreference = $prev
+    }
+    return @{ Code = $code; Out = ($out -join "`n") }
 }
 
 function Get-AppPid() {
@@ -168,29 +175,44 @@ $report.bgFgTest.passed = $true
 $report.bgFgTest.details = [ordered]@{ pidBefore = $pid1; pidAfter = $pid2; readyCount = $readyCountAfterBg }
 Write-Host "  [Android 1B] Background/Foreground PASS (same pid=$pid1, readyCount=1)"
 
-# Activity recreation via dark mode toggle (config change without process death)
-$origNight = (Try-Adb @("shell", "cmd", "uimode", "night")).Out
-$targetNight = if ($origNight -match "yes") { "no" } else { "yes" }
-$restoreNight = if ($origNight -match "yes") { "yes" } else { "no" }
+# Real Activity recreation WITHOUT process death via config change (font_scale is NOT in android:configChanges)
+$origFontScale = (Invoke-Adb @("shell", "settings", "get", "system", "font_scale")).Trim()
+$altFontScale = if ($origFontScale -eq "1.0" -or $origFontScale -eq "1") { "1.15" } else { "1.0" }
 try {
-    $null = Try-Adb @("shell", "cmd", "uimode", "night", $targetNight)
-    Start-Sleep -Seconds 2
+    $null = Invoke-Adb @("shell", "settings", "put", "system", "font_scale", $altFontScale)
+    Start-Sleep -Seconds 3
     $pid3 = Get-AppPid
     $ktText = Read-DeviceFile $lifeKtLog
-    $readyCountAfterRec = ([regex]::Matches((Read-DeviceFile $lifeAppLog), "Phase 0 shell Ready")).Count
+    $appText = Read-DeviceFile $lifeAppLog
+    $readyCountAfterRec = ([regex]::Matches($appText, "Phase 0 shell Ready")).Count
+    $mountCountAfterRec = ([regex]::Matches($appText, "Frontend mounted")).Count
     $actIds = @([regex]::Matches($ktText, '"activityInstanceId":"([^"]+)"') | ForEach-Object { $_.Groups[1].Value } | Select-Object -Unique)
-    if ($pid1 -ne $pid3) { throw "Activity recreation test: process restarted ($pid1 -> $pid3)" }
-    if ($readyCountAfterRec -ne 1) { throw "Activity recreation triggered duplicate TaskManager init (readyCount=$readyCountAfterRec)" }
-    $report.activityRecreationTest.passed = $true
-    $report.activityRecreationTest.details = [ordered]@{
-        pid = $pid3
-        distinctActivityIds = $actIds.Count
-        readyCount = $readyCountAfterRec
-    }
-    Write-Host "  [Android 1B] Activity recreation PASS (same pid=$pid3, distinctActivityIds=$($actIds.Count), readyCount=1)"
+    $configDestroyObserved = $ktText -match '"event":"onDestroy"[^\r\n]*"isChangingConfigurations":true'
 } finally {
-    $null = Try-Adb @("shell", "cmd", "uimode", "night", $restoreNight)
+    if ($origFontScale -and $origFontScale -ne "null") {
+        $null = Try-Adb @("shell", "settings", "put", "system", "font_scale", $origFontScale)
+    } else {
+        $null = Try-Adb @("shell", "settings", "delete", "system", "font_scale")
+    }
+    Start-Sleep -Seconds 1
 }
+if ($pid1 -ne $pid3) { throw "Activity recreation test: process restarted ($pid1 -> $pid3)" }
+if ($actIds.Count -lt 2) { throw "Activity recreation test: expected >=2 distinct Activity instances, got $($actIds.Count)" }
+if (-not $configDestroyObserved) { throw "Activity recreation test: expected onDestroy with isChangingConfigurations=true" }
+if ($readyCountAfterRec -ne 1) { throw "Activity recreation triggered duplicate TaskManager init (readyCount=$readyCountAfterRec)" }
+if ($mountCountAfterRec -lt 2) { throw "Activity recreation test: expected >=2 frontend mounts, got $mountCountAfterRec" }
+$exitInfoText = Read-DeviceFile "$extBase/$lifeSub/logs/android_exit_info.jsonl"
+$exitInfoLines = @($exitInfoText -split "`r?`n" | Where-Object { $_.Trim() -ne "" })
+$report.activityRecreationTest.passed = $true
+$report.activityRecreationTest.details = [ordered]@{
+    pid = $pid3
+    distinctActivityIds = $actIds.Count
+    configChangeDestroyObserved = $configDestroyObserved
+    readyCount = $readyCountAfterRec
+    frontendMountCount = $mountCountAfterRec
+    applicationExitInfoEntries = $exitInfoLines.Count
+}
+Write-Host "  [Android 1B] Activity recreation PASS (same pid=$pid3, distinctActivityIds=$($actIds.Count), readyCount=1, mounts=$mountCountAfterRec, exitInfo=$($exitInfoLines.Count))"
 Force-Stop-Confirmed
 
 # ============================================================================
@@ -243,31 +265,37 @@ Write-Host "=== [Android 2C] Continuous Mixed Workload Soak (${MixedSoakSeconds}
 $mixSub = "mixed-" + [Guid]::NewGuid().ToString("N").Substring(0,6)
 Clean-RunDir $mixSub
 $null = Invoke-Adb @("logcat", "-c")
-$null = Invoke-Adb @("shell", "am", "start", "-W", "-n", $activity, "--es", "data_subdir", $mixSub, "--es", "soak_scenario", "mixed_soak", "--ei", "soak_seconds", "$MixedSoakSeconds")
-$sw = [System.Diagnostics.Stopwatch]::StartNew()
-$mixRes = $null
-$maxWait = $MixedSoakSeconds + 180
-$lastPrint = -60
-while ($sw.Elapsed.TotalSeconds -lt $maxWait) {
-    $mixRes = Wait-DeviceJson "$extBase/$mixSub/logs/soak_result.json" 500
-    if ($null -ne $mixRes) { break }
-    $curPid = Get-AppPid
-    if ($null -eq $curPid) {
-        $mixRes = Wait-DeviceJson "$extBase/$mixSub/logs/soak_result.json" 2000
+$null = Try-Adb @("shell", "svc", "power", "stayon", "usb")
+Keep-ScreenAwake
+try {
+    $null = Invoke-Adb @("shell", "am", "start", "-W", "-n", $activity, "--es", "data_subdir", $mixSub, "--es", "soak_scenario", "mixed_soak", "--ei", "soak_seconds", "$MixedSoakSeconds")
+    $sw = [System.Diagnostics.Stopwatch]::StartNew()
+    $mixRes = $null
+    $maxWait = $MixedSoakSeconds + 180
+    $lastPrint = -60
+    while ($sw.Elapsed.TotalSeconds -lt $maxWait) {
+        $mixRes = Wait-DeviceJson "$extBase/$mixSub/logs/soak_result.json" 500
         if ($null -ne $mixRes) { break }
-        throw "Android mixed soak process died unexpectedly at t=$([math]::Round($sw.Elapsed.TotalSeconds,1))s"
+        $curPid = Get-AppPid
+        if ($null -eq $curPid) {
+            $mixRes = Wait-DeviceJson "$extBase/$mixSub/logs/soak_result.json" 2000
+            if ($null -ne $mixRes) { break }
+            throw "Android mixed soak process died unexpectedly at t=$([math]::Round($sw.Elapsed.TotalSeconds,1))s"
+        }
+        $mem = (Try-Adb @("shell", "dumpsys", "meminfo", $pkg)).Out
+        $pssKb = 0
+        if ($mem -match 'TOTAL PSS:\s+(\d+)') { $pssKb = [int]$Matches[1] }
+        elseif ($mem -match 'TOTAL\s+(\d+)') { $pssKb = [int]$Matches[1] }
+        $el = [math]::Round($sw.Elapsed.TotalSeconds, 1)
+        $report.mixedSoak.samples += [ordered]@{ elapsedSec = $el; pid = $curPid; totalPssMiB = [math]::Round($pssKb / 1024.0, 2) }
+        if (($el - $lastPrint) -ge 60) {
+            $lastPrint = $el
+            Write-Host ("  [Android 2C] t={0}s/{1}s pid={2} pss={3}MiB" -f $el, $MixedSoakSeconds, $curPid, [math]::Round($pssKb / 1024.0, 2))
+        }
+        Start-Sleep -Seconds 15
     }
-    $mem = (Try-Adb @("shell", "dumpsys", "meminfo", $pkg)).Out
-    $pssKb = 0
-    if ($mem -match 'TOTAL PSS:\s+(\d+)') { $pssKb = [int]$Matches[1] }
-    elseif ($mem -match 'TOTAL\s+(\d+)') { $pssKb = [int]$Matches[1] }
-    $el = [math]::Round($sw.Elapsed.TotalSeconds, 1)
-    $report.mixedSoak.samples += [ordered]@{ elapsedSec = $el; pid = $curPid; totalPssMiB = [math]::Round($pssKb / 1024.0, 2) }
-    if (($el - $lastPrint) -ge 60) {
-        $lastPrint = $el
-        Write-Host ("  [Android 2C] t={0}s/{1}s pid={2} pss={3}MiB" -f $el, $MixedSoakSeconds, $curPid, [math]::Round($pssKb / 1024.0, 2))
-    }
-    Start-Sleep -Seconds 15
+} finally {
+    $null = Try-Adb @("shell", "svc", "power", "stayon", "false")
 }
 if ($null -eq $mixRes -or -not $mixRes.passed) {
     throw "Android mixed soak failed or timed out: $($mixRes | ConvertTo-Json -Compress)"
