@@ -113,7 +113,9 @@ $androidSdk = (Invoke-Adb @("shell", "getprop", "ro.build.version.sdk")).Trim()
 $commit = (git rev-parse HEAD).Trim()
 
 Write-Host "[ANDROID] Target device: $deviceModel (Android $androidRel / API $androidSdk)"
+$null = Try-Adb @("shell", "svc", "power", "stayon", "usb")
 Keep-ScreenAwake
+try {
 
 $report = [ordered]@{
     timestampUtc = (Get-Date).ToUniversalTime().ToString("o")
@@ -176,11 +178,13 @@ $report.bgFgTest.details = [ordered]@{ pidBefore = $pid1; pidAfter = $pid2; read
 Write-Host "  [Android 1B] Background/Foreground PASS (same pid=$pid1, readyCount=1)"
 
 # Real Activity recreation WITHOUT process death via config change (font_scale is NOT in android:configChanges)
+Keep-ScreenAwake
 $origFontScale = (Invoke-Adb @("shell", "settings", "get", "system", "font_scale")).Trim()
 $altFontScale = if ($origFontScale -eq "1.0" -or $origFontScale -eq "1") { "1.15" } else { "1.0" }
 try {
     $null = Invoke-Adb @("shell", "settings", "put", "system", "font_scale", $altFontScale)
-    Start-Sleep -Seconds 3
+    $null = Wait-DevicePattern $lifeKtLog '"isChangingConfigurations":true' 1 8000
+    $null = Wait-DevicePattern $lifeAppLog "Frontend mounted" 2 8000
     $pid3 = Get-AppPid
     $ktText = Read-DeviceFile $lifeKtLog
     $appText = Read-DeviceFile $lifeAppLog
@@ -312,3 +316,6 @@ $reportDir = Split-Path -Parent $ReportJsonPath
 if ($reportDir) { New-Item -ItemType Directory -Path $reportDir -Force | Out-Null }
 $report | ConvertTo-Json -Depth 8 | Set-Content -Path $ReportJsonPath -Encoding UTF8
 Write-Host "=== ALL ANDROID PHASE 0 REAL-DEVICE SOAK SUITES PASSED! Report: $ReportJsonPath ==="
+} finally {
+    $null = Try-Adb @("shell", "svc", "power", "stayon", "false")
+}
