@@ -11,6 +11,7 @@
 	import { createPhase1Store } from "$/lib/phase1Store.svelte";
 	import { createPhase2Store } from "$/lib/phase2Store.svelte";
 	import { createPhase3Store } from "$/lib/phase3Store.svelte";
+	import { createPhase4Store } from "$/lib/phase4Store.svelte";
 	import { createTaskStore } from "$/lib/taskStore.svelte";
 
 	type TabId = "tasks" | "story" | "memory" | "provider" | "generate" | "library";
@@ -20,6 +21,7 @@
 	const phase1 = createPhase1Store(untrack(() => transport));
 	const phase2 = createPhase2Store(untrack(() => transport));
 	const phase3 = createPhase3Store(untrack(() => transport));
+	const phase4 = createPhase4Store(untrack(() => transport));
 	let activeTab = $state<TabId>("tasks");
 	let health = $derived(store.health);
 	let phase = $derived(health?.lifecycleState);
@@ -37,7 +39,12 @@
 		} else if (tab === "memory") {
 			void (phase1.stories.length === 0
 				? phase1.refreshStoryState().then(() => phase1.refreshMemory())
-				: phase1.refreshMemory());
+				: phase1.refreshMemory()).then(() => {
+				const sid = phase1.activeStoryId || phase1.stories[0]?.id || "story-root";
+				void phase4.getWatermark(sid, "scene");
+				void phase4.listCharacterMemories(sid, ["person-yuna"], false, false);
+				void phase4.listSummaries(sid, ["person-yuna"], false);
+			});
 		} else if (tab === "provider" && phase1.profiles.length === 0) {
 			void phase1.refreshProviderState();
 		} else if (tab === "generate") {
@@ -100,9 +107,11 @@
 	onMount(() => {
 		void store.start();
 		void phase2.start();
+		void phase4.start();
 		return () => {
 			store.destroy();
 			phase2.destroy();
+			phase4.destroy();
 		};
 	});
 </script>
@@ -252,13 +261,13 @@
 	{:else if activeTab === "story"}
 		<StoryTab {phase1} disabled={phase1Disabled} />
 	{:else if activeTab === "memory"}
-		<MemoryTab {phase1} disabled={phase1Disabled} />
+		<MemoryTab {phase1} {phase4} disabled={phase1Disabled} />
 	{:else if activeTab === "provider"}
 		<ProviderTab {phase1} {phase2} disabled={phase1Disabled} />
 	{:else if activeTab === "library"}
 		<LibraryTab {phase1} {phase3} disabled={phase1Disabled} />
 	{:else}
-		<GenerateTab {phase1} {phase2} {phase3} disabled={phase1Disabled} />
+		<GenerateTab {phase1} {phase2} {phase3} {phase4} disabled={phase1Disabled} />
 	{/if}
 </main>
 

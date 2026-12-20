@@ -13,8 +13,9 @@ import golden from "../../../plans/contracts/phase0-v1.fixtures.json?raw";
 import { createPhase1MockState, phase1Fixtures } from "./phase1Mock";
 import { createPhase2MockHandlers, phase2Fixtures } from "./phase2Mock";
 import { createPhase3MockHandlers, phase3Fixtures } from "./phase3Mock";
+import { createPhase4MockHandlers, phase4Fixtures } from "./phase4Mock";
 
-export { phase1Fixtures, phase2Fixtures, phase3Fixtures };
+export { phase1Fixtures, phase2Fixtures, phase3Fixtures, phase4Fixtures };
 
 export interface TaskTransport {
 	commands: typeof commands;
@@ -199,18 +200,20 @@ export function createMockTransport(initial: MockFixtures = {}) {
 	}
 
 	const phase1State = createPhase1MockState(requireStoryReady);
-	const phase2Handlers = createPhase2MockHandlers(requireStoryReady, phase1State, {
+	const taskBridge = {
 		snapshot,
 		timers,
 		idempotencyConflictError: fixtures.errors.idempotencyConflict,
 		nextSerial: () => ++serial,
-		registerRunner: (requestId, runner) => { customRunners.set(requestId, runner); },
+		registerRunner: (requestId: string, runner: (task: Task) => void) => { customRunners.set(requestId, runner); },
 		changed,
 		finish,
 		emit,
 		schedule,
-	});
+	};
+	const phase2Handlers = createPhase2MockHandlers(requireStoryReady, phase1State, taskBridge);
 	const phase3Handlers = createPhase3MockHandlers(requireStoryReady, phase1State);
+	const phase4Handlers = createPhase4MockHandlers(requireStoryReady, phase1State, taskBridge);
 
 	const mock: typeof commands = {
 		healthV1: async () => structuredClone(health),
@@ -286,14 +289,7 @@ export function createMockTransport(initial: MockFixtures = {}) {
 		...phase1State.handlers,
 		...phase2Handlers,
 		...phase3Handlers,
-		memoryExtractStartV1: async () => { throw { code: "NOT_IMPLEMENTED", message: "Phase 4 Stage A stub", retryable: false }; },
-		memoryCompressStartV1: async () => { throw { code: "NOT_IMPLEMENTED", message: "Phase 4 Stage A stub", retryable: false }; },
-		memoryUpsertCharacterMemoryV1: async () => { throw { code: "NOT_IMPLEMENTED", message: "Phase 4 Stage A stub", retryable: false }; },
-		memoryListCharacterMemoriesV1: async () => { throw { code: "NOT_IMPLEMENTED", message: "Phase 4 Stage A stub", retryable: false }; },
-		memoryListSummariesV1: async () => { throw { code: "NOT_IMPLEMENTED", message: "Phase 4 Stage A stub", retryable: false }; },
-		memoryGetUsedForEventV1: async () => { throw { code: "NOT_IMPLEMENTED", message: "Phase 4 Stage A stub", retryable: false }; },
-		memoryGetWatermarkV1: async () => { throw { code: "NOT_IMPLEMENTED", message: "Phase 4 Stage A stub", retryable: false }; },
-		memoryRecallPreviewV1: async () => { throw { code: "NOT_IMPLEMENTED", message: "Phase 4 Stage A stub", retryable: false }; },
+		...phase4Handlers,
 	};
 	return {
 		commands: mock,

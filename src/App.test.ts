@@ -181,4 +181,44 @@ describe("Phase 0 diagnostic task harness", () => {
 		expect(previewSection).toHaveTextContent("triggeredConstantLoreCount");
 		expect(previewSection).toHaveTextContent("estimatedMicrousd");
 	});
+
+	it("exercises Phase 4 Memory jobs, diary privacy filter, summaries, recall preview, and Generate used-memories audit", async () => {
+		const transport = createMockTransport();
+		render(App, { transport, preview: true });
+		expect(await screen.findByText("sess-0001")).toBeInTheDocument();
+
+		// Memory tab loads Phase 4 watermark, diary, and neutral summaries
+		await fireEvent.click(screen.getByRole("tab", { name: "Memory" }));
+		expect(await screen.findByText("lastExtractedSeq: 5")).toBeInTheDocument();
+		expect(screen.getByText("lastCompressedSeq: 20")).toBeInTheDocument();
+		expect(await screen.findByText(/cm-001/)).toBeInTheDocument();
+		expect(await screen.findByText("Arc T2 #1-20")).toBeInTheDocument();
+
+		// Group privacy toggle hides private cm-001
+		await fireEvent.click(screen.getByLabelText("Diary group secret filter"));
+		await fireEvent.click(screen.getByRole("button", { name: "List Diary" }));
+		await waitFor(() => expect(screen.queryByText(/minji_birthday_gift/)).toBeNull());
+
+		// Recall preview shows formattedBlock with open promise
+		await fireEvent.click(screen.getByRole("button", { name: "Preview Recall" }));
+		const formatted = await screen.findByLabelText("Recall formattedBlock");
+		expect(formatted).toHaveTextContent("promise: Bookstore meeting");
+
+		// Trigger extraction job and verify completion notice
+		await fireEvent.input(screen.getByLabelText("Extract startSeq"), { target: { value: "6" } });
+		await fireEvent.input(screen.getByLabelText("Extract endSeq"), { target: { value: "8" } });
+		await fireEvent.click(screen.getByRole("button", { name: "Start Extraction" }));
+		expect(await screen.findByText(/Extract complete #6-8/, {}, { timeout: 2000 })).toBeInTheDocument();
+
+		// Generate tab: Used Memories (Audit) lookup for event seq 2
+		await fireEvent.click(screen.getByRole("tab", { name: "Chat (Generate)" }));
+		await fireEvent.click(screen.getByRole("button", { name: "Used Memories (Audit)" }));
+		const auditSection = await screen.findByRole("region", { name: "Used Memories Audit" });
+		expect(await waitFor(() => {
+			expect(auditSection).toHaveTextContent("world_fact");
+			expect(auditSection).toHaveTextContent("promise: Bookstore meetup at 5pm");
+			expect(auditSection).toHaveTextContent("2026-11-20");
+			return auditSection;
+		})).toBeInTheDocument();
+	});
 });
