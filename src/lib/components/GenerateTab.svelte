@@ -2,14 +2,17 @@
 	import type { Phase1Store } from "$/lib/phase1Store.svelte";
 	import { parseCsvIds } from "$/lib/phase1Store.svelte";
 	import type { Phase2Store } from "$/lib/phase2Store.svelte";
+	import type { Phase3Store } from "$/lib/phase3Store.svelte";
 
 	let {
 		phase1,
 		phase2,
+		phase3,
 		disabled = false,
 	}: {
 		phase1: Phase1Store;
 		phase2: Phase2Store;
+		phase3?: Phase3Store;
 		disabled?: boolean;
 	} = $props();
 
@@ -25,6 +28,8 @@
 	let groupSecretFilter = $state(false);
 	let temperatureMilli = $state("700");
 	let thinkingLevel = $state("low");
+	let swipeSeq = $state("1");
+	let swipeIndex = $state(0);
 
 	$effect(() => {
 		if (phase1.activeStoryId && !phase1.stories.some(s => s.id === storyId)) {
@@ -78,6 +83,33 @@
 	async function handleListModels() {
 		if (!profileId.trim()) return;
 		await phase2.listModels(profileId);
+	}
+
+	async function handlePreviewPrompt() {
+		if (!phase3 || !storyId.trim() || !channel.trim() || !profileId.trim()) return;
+		const reqId = requestId.trim() || `preview-${Date.now()}`;
+		const tempRaw = temperatureMilli.trim();
+		const parsedTemp = tempRaw.length > 0 ? Number(tempRaw) : null;
+		await phase3.previewPrompt({
+			requestId: reqId,
+			storyId,
+			channel,
+			profileId,
+			modelOverride,
+			speakerIds: parseCsvIds(speakerIdsRaw),
+			audienceIds: parseCsvIds(audienceIdsRaw),
+			userMessageBody,
+			userActorId,
+			groupSecretFilter,
+			temperatureMilli: parsedTemp !== null && Number.isFinite(parsedTemp) ? Math.round(parsedTemp) : null,
+			thinkingLevel,
+		});
+	}
+
+	async function handleSelectSwipe() {
+		if (!phase3 || !storyId.trim() || !swipeSeq.trim()) return;
+		await phase3.selectSwipe(storyId, swipeSeq, Number(swipeIndex));
+		await phase1.refreshStoryState(storyId);
 	}
 </script>
 
@@ -190,12 +222,27 @@
 
 				<div class="row">
 					<button type="submit" disabled={disabled || phase2.generateBusy}>Generate</button>
+					{#if phase3}
+						<button type="button" disabled={disabled || phase3.promptPreviewBusy} onclick={handlePreviewPrompt}>
+							Preview Prompt (0-write)
+						</button>
+					{/if}
 					<button
 						type="button"
 						disabled={disabled || !phase2.activeTask || !phase2.generating}
 						onclick={() => phase2.cancelActiveGeneration()}
 					>Cancel Generation</button>
 				</div>
+				{#if phase3}
+					<div class="row">
+						<small>Greeting Swipe:</small>
+						<input class="swipe-num" aria-label="Generate swipe seq" placeholder="seq" bind:value={swipeSeq} {disabled} />
+						<input type="number" min="0" class="swipe-num" aria-label="Generate swipe index" bind:value={swipeIndex} {disabled} />
+						<button type="button" disabled={disabled || phase3.swipeBusy} onclick={handleSelectSwipe}>Select Swipe</button>
+					</div>
+					{#if phase3.swipeError}<small class="error">{phase3.swipeError}</small>{/if}
+					{#if phase3.swipeNotice}<small>{phase3.swipeNotice}</small>{/if}
+				{/if}
 			</form>
 		</section>
 
@@ -233,6 +280,32 @@
 			{/if}
 		</section>
 	</div>
+
+	{#if phase3 && (phase3.promptPreview || phase3.promptPreviewError)}
+		<section aria-label="Prompt Preview">
+			<header>
+				<h2>Prompt Preview (0-write)</h2>
+				{#if phase3.promptPreview}
+					<span class="badge" data-state={phase3.promptPreview.fallbackPresetUsed ? "failed" : "completed"}>
+						fallbackPresetUsed={String(phase3.promptPreview.fallbackPresetUsed)}
+					</span>
+				{/if}
+			</header>
+			{#if phase3.promptPreviewError}<p role="alert" class="error">{phase3.promptPreviewError}</p>{/if}
+			{#if phase3.promptPreview}
+				<dl class="metrics">
+					<dt>prefixHash</dt><dd>{phase3.promptPreview.prefixHash}</dd>
+					<dt>cacheEpoch</dt><dd>{phase3.promptPreview.cacheEpoch}</dd>
+					<dt>zone1HistoryCount</dt><dd>{phase3.promptPreview.zone1HistoryCount}</dd>
+					<dt>triggeredConstantLoreCount</dt><dd>{phase3.promptPreview.triggeredConstantLoreCount}</dd>
+					<dt>triggeredKeywordLoreCount</dt><dd>{phase3.promptPreview.triggeredKeywordLoreCount}</dd>
+					<dt>fallbackPresetUsed</dt><dd>{String(phase3.promptPreview.fallbackPresetUsed)}</dd>
+					<dt>minCacheTokens</dt><dd>{phase3.promptPreview.minCacheTokens}</dd>
+					<dt>estimatedMicrousd</dt><dd>{phase3.promptPreview.estimatedMicrousd}</dd>
+				</dl>
+			{/if}
+		</section>
+	{/if}
 
 	<section>
 		<header>
@@ -324,6 +397,7 @@
 	small, dt, th { font-size: 12px; color: #a4afc4; }
 	.field { display: grid; gap: 3px; flex: 1; min-width: 120px; font-size: 12px; color: #a4afc4; }
 	.field.compact { flex: 0 1 110px; min-width: 90px; }
+	.swipe-num { width: 72px; flex: 0 0 72px; }
 	.check { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: #a4afc4; }
 	input:not([type="checkbox"]), select, textarea, button {
 		background: #242a37; border: 1px solid #3b465a; border-radius: 5px; color: inherit; font: inherit; padding: 5px 8px;

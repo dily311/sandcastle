@@ -12,8 +12,9 @@ import type {
 import golden from "../../../plans/contracts/phase0-v1.fixtures.json?raw";
 import { createPhase1MockState, phase1Fixtures } from "./phase1Mock";
 import { createPhase2MockHandlers, phase2Fixtures } from "./phase2Mock";
+import { createPhase3MockHandlers, phase3Fixtures } from "./phase3Mock";
 
-export { phase1Fixtures, phase2Fixtures };
+export { phase1Fixtures, phase2Fixtures, phase3Fixtures };
 
 export interface TaskTransport {
 	commands: typeof commands;
@@ -209,6 +210,7 @@ export function createMockTransport(initial: MockFixtures = {}) {
 		emit,
 		schedule,
 	});
+	const phase3Handlers = createPhase3MockHandlers(requireStoryReady, phase1State);
 
 	const mock: typeof commands = {
 		healthV1: async () => structuredClone(health),
@@ -283,16 +285,7 @@ export function createMockTransport(initial: MockFixtures = {}) {
 		},
 		...phase1State.handlers,
 		...phase2Handlers,
-		tavernImportV1: async () => { throw { code: "NOT_IMPLEMENTED", message: "Phase 3 Stage A stub", retryable: false }; },
-		libraryListV1: async () => { throw { code: "NOT_IMPLEMENTED", message: "Phase 3 Stage A stub", retryable: false }; },
-		libraryUpsertV1: async () => { throw { code: "NOT_IMPLEMENTED", message: "Phase 3 Stage A stub", retryable: false }; },
-		librarySoftDeleteV1: async () => { throw { code: "NOT_IMPLEMENTED", message: "Phase 3 Stage A stub", retryable: false }; },
-		storyBindLibraryV1: async () => { throw { code: "NOT_IMPLEMENTED", message: "Phase 3 Stage A stub", retryable: false }; },
-		storyGetLibraryBindingV1: async () => { throw { code: "NOT_IMPLEMENTED", message: "Phase 3 Stage A stub", retryable: false }; },
-		storyCreateWithGreetingV1: async () => { throw { code: "NOT_IMPLEMENTED", message: "Phase 3 Stage A stub", retryable: false }; },
-		storySelectSwipeV1: async () => { throw { code: "NOT_IMPLEMENTED", message: "Phase 3 Stage A stub", retryable: false }; },
-		libraryPreviewRegexV1: async () => { throw { code: "NOT_IMPLEMENTED", message: "Phase 3 Stage A stub", retryable: false }; },
-		generatePreviewPromptV1: async () => { throw { code: "NOT_IMPLEMENTED", message: "Phase 3 Stage A stub", retryable: false }; },
+		...phase3Handlers,
 	};
 	return {
 		commands: mock,

@@ -44,6 +44,50 @@
 		profileEnabled = true;
 	}
 
+	function fillGoogleAiStudioPreset() {
+		profileId = "prof-gemini-3flash";
+		profileName = "Google AI Studio Gemini 3 Flash";
+		profileKind = "gemini";
+		profileBaseUrl = "";
+		profileModel = "gemini-3-flash-preview";
+		profileMaxContext = 1048576;
+		profileMaxOutput = 8192;
+		profileEnabled = true;
+	}
+
+	function fillOpenRouterFreePreset() {
+		profileId = "prof-openrouter-free";
+		profileName = "OpenRouter Free (Flint)";
+		profileKind = "openai";
+		profileBaseUrl = "https://openrouter.ai/api/v1";
+		profileModel = "~recursive/flint-latest:free";
+		profileMaxContext = 131072;
+		profileMaxOutput = 4096;
+		profileEnabled = true;
+	}
+
+	function fillNvidiaNimPreset() {
+		profileId = "prof-nvidia-nim";
+		profileName = "NVIDIA NIM Qwen 4";
+		profileKind = "openai";
+		profileBaseUrl = "https://integrate.api.nvidia.com/v1";
+		profileModel = "qwen/qwen4-35b-a3b";
+		profileMaxContext = 131072;
+		profileMaxOutput = 4096;
+		profileEnabled = true;
+	}
+
+	function fillClaudePreset() {
+		profileId = "prof-claude-sonnet45";
+		profileName = "Claude Sonnet 4.5";
+		profileKind = "claude";
+		profileBaseUrl = "";
+		profileModel = "claude-sonnet-4-5";
+		profileMaxContext = 200000;
+		profileMaxOutput = 8192;
+		profileEnabled = true;
+	}
+
 	async function handleListModels(targetProfileId: string) {
 		if (!phase2) return;
 		await phase2.listModels(targetProfileId);
@@ -109,6 +153,10 @@
 				<h2>Provider Profiles <small>{phase1.profiles.length}</small></h2>
 				<div class="row">
 					<button type="button" {disabled} onclick={fillVertexPreset}>Fill Vertex gemini-3.8-flash Preset</button>
+					<button type="button" {disabled} onclick={fillGoogleAiStudioPreset}>Google AI Studio</button>
+					<button type="button" {disabled} onclick={fillOpenRouterFreePreset}>OpenRouter Free</button>
+					<button type="button" {disabled} onclick={fillNvidiaNimPreset}>NVIDIA NIM</button>
+					<button type="button" {disabled} onclick={fillClaudePreset}>Claude</button>
 					<button type="button" onclick={() => phase1.refreshProviderState()}>Refresh</button>
 				</div>
 			</header>

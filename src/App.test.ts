@@ -125,4 +125,60 @@ describe("Phase 0 diagnostic task harness", () => {
 		expect(await screen.findByText(/Committed event #/, {}, { timeout: 2000 })).toBeInTheDocument();
 		expect(screen.getByLabelText("Streaming output")).toHaveTextContent("[fake-v1]");
 	});
+
+	it("exercises Phase 3 Provider presets, Generate 0-write preview, and Library tab flows", async () => {
+		const transport = createMockTransport();
+		render(App, { transport, preview: true });
+		expect(await screen.findByText("sess-0001")).toBeInTheDocument();
+
+		// Provider tab quick-fill presets
+		await fireEvent.click(screen.getByRole("tab", { name: "Provider & Budget" }));
+		await fireEvent.click(screen.getByRole("button", { name: "Google AI Studio" }));
+		expect(screen.getByLabelText("Provider kind")).toHaveValue("gemini");
+		expect(screen.getByLabelText("Profile base URL")).toHaveValue("");
+		expect(screen.getByLabelText("Profile default model")).toHaveValue("gemini-3-flash-preview");
+
+		await fireEvent.click(screen.getByRole("button", { name: "OpenRouter Free" }));
+		expect(screen.getByLabelText("Provider kind")).toHaveValue("openai");
+		expect(screen.getByLabelText("Profile base URL")).toHaveValue("https://openrouter.ai/api/v1");
+		expect(screen.getByLabelText("Profile default model")).toHaveValue("~recursive/flint-latest:free");
+
+		await fireEvent.click(screen.getByRole("button", { name: "NVIDIA NIM" }));
+		expect(screen.getByLabelText("Provider kind")).toHaveValue("openai");
+		expect(screen.getByLabelText("Profile base URL")).toHaveValue("https://integrate.api.nvidia.com/v1");
+		expect(screen.getByLabelText("Profile default model")).toHaveValue("qwen/qwen4-35b-a3b");
+
+		await fireEvent.click(screen.getByRole("button", { name: "Claude" }));
+		expect(screen.getByLabelText("Provider kind")).toHaveValue("claude");
+		expect(screen.getByLabelText("Profile base URL")).toHaveValue("");
+		expect(screen.getByLabelText("Profile default model")).toHaveValue("claude-sonnet-4-5");
+
+		// Library tab flows
+		await fireEvent.click(screen.getByRole("tab", { name: "Library" }));
+		expect(await screen.findByText("lib-preset-default", { selector: "code" })).toBeInTheDocument();
+		expect(screen.getByText("lib-lore-bookstore", { selector: "code" })).toBeInTheDocument();
+
+		// Sample V2 character import
+		await fireEvent.click(screen.getByRole("button", { name: "Import Sample V2 Card (Yuna)" }));
+		expect(await screen.findByText(/Imported character · person=Yuna/)).toBeInTheDocument();
+
+		// Regex preview with <think> strip
+		await fireEvent.click(screen.getByRole("button", { name: "Preview Regex" }));
+		expect(await screen.findByLabelText("Regex output text")).toHaveTextContent("Hello !");
+
+		// Create story with greeting & switch swipe
+		await fireEvent.click(screen.getByRole("button", { name: "Create Story with Greeting" }));
+		expect(await screen.findByText(/Created story "Rainy Bookstore"/)).toBeInTheDocument();
+		await fireEvent.input(screen.getByLabelText("Swipe index"), { target: { value: "1" } });
+		await fireEvent.click(screen.getByRole("button", { name: "Select Swipe" }));
+		expect(await screen.findByLabelText("Active greeting event")).toHaveTextContent("Rainy evening, isn't it?");
+
+		// Generate tab: 0-write prompt preview + swipe selector
+		await fireEvent.click(screen.getByRole("tab", { name: "Chat (Generate)" }));
+		await fireEvent.click(screen.getByRole("button", { name: "Preview Prompt (0-write)" }));
+		const previewSection = await screen.findByRole("region", { name: "Prompt Preview" });
+		expect(previewSection).toHaveTextContent("prefixHash");
+		expect(previewSection).toHaveTextContent("triggeredConstantLoreCount");
+		expect(previewSection).toHaveTextContent("estimatedMicrousd");
+	});
 });
