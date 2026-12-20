@@ -1,0 +1,279 @@
+{
+  "setEraInput": {
+    "storyId": "story-root",
+    "eraSkin": "modern",
+    "customLabelsJson": "{\"dm\":\"Messenger\",\"letter\":\"Post\"}"
+  },
+  "eraSettings": {
+    "storyId": "story-root",
+    "eraSkin": "modern",
+    "customLabelsJson": "{\"dm\":\"Messenger\",\"letter\":\"Post\"}",
+    "updatedAtMs": "1766188800000"
+  },
+  "upsertThreadInput": {
+    "id": null,
+    "storyId": "story-root",
+    "channel": "dm:p_a1b2c3d4e5f6070809101112",
+    "surfaceKind": "dm",
+    "title": "Yuna DM",
+    "participantIds": ["person-me", "person-yuna"],
+    "muted": false
+  },
+  "threads": [
+    {
+      "id": "thread-dm-yuna",
+      "storyId": "story-root",
+      "channel": "dm:p_a1b2c3d4e5f6070809101112",
+      "surfaceKind": "dm",
+      "title": "Yuna DM",
+      "participantIds": ["person-me", "person-yuna"],
+      "muted": false,
+      "unreadCount": 1,
+      "lastReadSeq": "0",
+      "createdAtMs": "1766188800000",
+      "updatedAtMs": "1766188900000"
+    }
+  ],
+  "handoffInput": {
+    "storyId": "story-root",
+    "fromChannel": "dm:p_a1b2c3d4e5f6070809101112",
+    "speakerIds": ["person-yuna"],
+    "audienceIds": ["person-me", "person-yuna"],
+    "targetPlace": "Alley Bookstore",
+    "summaryNote": "Met up right after texting.",
+    "maxBridgeEvents": 6,
+    "confirm": false
+  },
+  "handoffResult": {
+    "confirmed": false,
+    "fromChannel": "dm:p_a1b2c3d4e5f6070809101112",
+    "previewEvents": [],
+    "handoffSummary": "Transitioned from dm:p_a1b2c3d4e5f6070809101112",
+    "bridgeEvent": null
+  },
+  "readViewQuery": {
+    "storyId": "story-root",
+    "viewerId": "person-me"
+  },
+  "readView": {
+    "storyId": "story-root",
+    "viewerId": "person-me",
+    "eraSkin": "modern",
+    "chapters": [
+      {
+        "chapterIndex": 0,
+        "title": "Chapter 1 — 2025-12-20",
+        "storyDate": "2025-12-20",
+        "startSeq": "1",
+        "endSeq": "1",
+        "items": [
+          {
+            "event": {
+              "storyId": "story-root",
+              "ownerStoryId": "story-root",
+              "seq": "1",
+              "uid": "evt-001",
+              "originUid": null,
+              "atMs": "1766188800000",
+              "realAtMs": "1766188800000",
+              "channel": "scene",
+              "kind": "assistant",
+              "actorId": "person-yuna",
+              "actorName": "Yuna",
+              "place": "Alley Bookstore",
+              "body": "Welcome to the bookstore!",
+              "audienceIds": ["person-me", "person-yuna"],
+              "metaJson": "{}",
+              "deleted": false,
+              "purged": false,
+              "rev": "1"
+            },
+            "renderStyle": "prose",
+            "chapterIndex": 0
+          }
+        ]
+      }
+    ],
+    "annotations": [
+      {
+        "id": "ann-001",
+        "storyId": "story-root",
+        "viewerId": "person-me",
+        "eventSeq": "1",
+        "kind": "highlight",
+        "startOffset": 0,
+        "endOffset": 7,
+        "color": "amber",
+        "note": "Favorite opening",
+        "createdAtMs": "1766188850000",
+        "updatedAtMs": "1766188850000"
+      }
+    ],
+    "progress": {
+      "storyId": "story-root",
+      "viewerId": "person-me",
+      "lastReadSeq": "1",
+      "chapterIndex": 0,
+      "updatedAtMs": "1766188860000"
+    }
+  },
+  "upsertAnnotationInput": {
+    "id": null,
+    "storyId": "story-root",
+    "viewerId": "person-me",
+    "eventSeq": "1",
+    "kind": "highlight",
+    "startOffset": 0,
+    "endOffset": 7,
+    "color": "amber",
+    "note": "Favorite opening"
+  },
+  "annotation": {
+    "id": "ann-001",
+    "storyId": "story-root",
+    "viewerId": "person-me",
+    "eventSeq": "1",
+    "kind": "highlight",
+    "startOffset": 0,
+    "endOffset": 7,
+    "color": "amber",
+    "note": "Favorite opening",
+    "createdAtMs": "1766188850000",
+    "updatedAtMs": "1766188850000"
+  },
+  "setProgressInput": {
+    "storyId": "story-root",
+    "viewerId": "person-me",
+    "lastReadSeq": "1",
+    "chapterIndex": 0
+  },
+  "progress": {
+    "storyId": "story-root",
+    "viewerId": "person-me",
+    "lastReadSeq": "1",
+    "chapterIndex": 0,
+    "updatedAtMs": "1766188860000"
+  },
+  "upsertRoutineInput": {
+    "id": null,
+    "storyId": "story-root",
+    "personId": "person-yuna",
+    "channelScope": "*",
+    "weekdayMask": 127,
+    "startMinute": 1380,
+    "endMinute": 1440,
+    "status": "sleep",
+    "place": "Home",
+    "label": "Night Sleep"
+  },
+  "routine": {
+    "id": "rout-001",
+    "storyId": "story-root",
+    "personId": "person-yuna",
+    "channelScope": "*",
+    "weekdayMask": 127,
+    "startMinute": 1380,
+    "endMinute": 1440,
+    "status": "sleep",
+    "place": "Home",
+    "label": "Night Sleep",
+    "updatedAtMs": "1766188800000"
+  },
+  "setPolicyInput": {
+    "storyId": "story-root",
+    "enabled": true,
+    "quietStartMinute": 1380,
+    "quietEndMinute": 420,
+    "minCooldownMs": "1800000",
+    "busyDebounceMs": "300000",
+    "maxDailyProactive": 5,
+    "chattinessMilli": 600
+  },
+  "policy": {
+    "storyId": "story-root",
+    "enabled": true,
+    "quietStartMinute": 1380,
+    "quietEndMinute": 420,
+    "minCooldownMs": "1800000",
+    "busyDebounceMs": "300000",
+    "maxDailyProactive": 5,
+    "chattinessMilli": 600,
+    "updatedAtMs": "1766188800000"
+  },
+  "scheduledEvent": {
+    "id": "sched-001",
+    "storyId": "story-root",
+    "channel": "dm:p_a1b2c3d4e5f6070809101112",
+    "kind": "proactive_dm",
+    "actorId": "person-yuna",
+    "audienceIds": ["person-me", "person-yuna"],
+    "profileId": "prof-vertex-38flash",
+    "modelOverride": null,
+    "dueAtMs": "1766192400000",
+    "realDueAtMs": "1766192400000",
+    "status": "pending",
+    "triggerReason": "routine_free",
+    "taskId": null,
+    "deliveredEventSeq": null,
+    "nudgeCount": 0,
+    "createdAtMs": "1766188800000",
+    "updatedAtMs": "1766188800000"
+  },
+  "evaluateInput": {
+    "storyId": "story-root",
+    "mode": "evaluate_proactive",
+    "channel": "dm:p_a1b2c3d4e5f6070809101112",
+    "actorId": "person-yuna",
+    "audienceIds": ["person-me", "person-yuna"],
+    "profileId": "prof-vertex-38flash",
+    "modelOverride": null,
+    "kind": "proactive_dm",
+    "nowRealMs": null,
+    "deterministicRollMilli": null
+  },
+  "evaluateResult": {
+    "decision": "allowed_scheduled",
+    "routineStatus": "free",
+    "scheduledEvent": {
+      "id": "sched-001",
+      "storyId": "story-root",
+      "channel": "dm:p_a1b2c3d4e5f6070809101112",
+      "kind": "proactive_dm",
+      "actorId": "person-yuna",
+      "audienceIds": ["person-me", "person-yuna"],
+      "profileId": "prof-vertex-38flash",
+      "modelOverride": null,
+      "dueAtMs": "1766192400000",
+      "realDueAtMs": "1766192400000",
+      "status": "pending",
+      "triggerReason": "routine_free",
+      "taskId": null,
+      "deliveredEventSeq": null,
+      "nudgeCount": 0,
+      "createdAtMs": "1766188800000",
+      "updatedAtMs": "1766188800000"
+    },
+    "submittedTasks": []
+  },
+  "deliverOutcome": {
+    "scheduledEventId": "sched-001",
+    "storyId": "story-root",
+    "channel": "dm:p_a1b2c3d4e5f6070809101112",
+    "status": "delivered",
+    "deliveredEventSeq": "5",
+    "skipReason": null,
+    "settledMicrousd": "95"
+  },
+  "errors": {
+    "threadNotFound": {
+      "code": "THREAD_NOT_FOUND",
+      "message": "Thread was not found or has been deleted",
+      "retryable": false
+    },
+    "scheduledEventNotFound": {
+      "code": "SCHEDULED_EVENT_NOT_FOUND",
+      "message": "Scheduled event was not found",
+      "retryable": false
+    }
+  }
+}

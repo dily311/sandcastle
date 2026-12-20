@@ -9,6 +9,8 @@ pub mod phase3_commands;
 pub mod phase3_contract;
 pub mod phase4_commands;
 pub mod phase4_contract;
+pub mod phase5_commands;
+pub mod phase5_contract;
 
 use std::sync::{atomic::Ordering, Arc};
 
@@ -26,6 +28,8 @@ pub use phase3_commands::*;
 pub use phase3_contract::*;
 pub use phase4_commands::*;
 pub use phase4_contract::*;
+pub use phase5_commands::*;
+pub use phase5_contract::*;
 
 pub fn specta_builder() -> Builder<tauri::Wry> {
     Builder::<tauri::Wry>::new()
@@ -92,11 +96,25 @@ pub fn specta_builder() -> Builder<tauri::Wry> {
             memory_get_used_for_event_v1,
             memory_get_watermark_v1,
             memory_recall_preview_v1,
+            // Phase 5 Multi-Surface Channels, Era Skins, ReadView & Proactive Schedule commands
+            surface_set_era_v1,
+            surface_upsert_thread_v1,
+            surface_list_threads_v1,
+            surface_handoff_to_scene_v1,
+            read_view_get_v1,
+            read_annotation_upsert_v1,
+            read_progress_set_v1,
+            schedule_upsert_routine_v1,
+            schedule_set_proactive_policy_v1,
+            schedule_evaluate_and_enqueue_v1,
+            schedule_list_events_v1,
+            schedule_cancel_event_v1,
         ])
         .events(collect_events![TaskEventV1])
         .typ::<GenerateOutcomePayloadV1>()
         .typ::<MemoryExtractOutcomePayloadV1>()
         .typ::<MemoryCompressOutcomePayloadV1>()
+        .typ::<ProactiveDeliverOutcomePayloadV1>()
 }
 
 pub fn export_bindings(path: &str) -> Result<(), String> {
@@ -529,6 +547,59 @@ mod tests {
             "memorySourceChanged",
             "memoryNothingToCompress",
         ] {
+            let _err: IpcErrorV1 =
+                serde_json::from_value(root["errors"][key].clone()).unwrap();
+        }
+    }
+
+    #[test]
+    fn phase5_golden_contract_fixtures_deserialize_strictly() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../plans/contracts/phase5-v1.fixtures.json");
+        let raw = std::fs::read_to_string(&path).expect("phase5 golden fixture file missing");
+        let root: serde_json::Value = serde_json::from_str(&raw).unwrap();
+
+        let _era_in: SetStoryEraInputV1 =
+            serde_json::from_value(root["setEraInput"].clone()).unwrap();
+        let _era: StoryEraSettingsV1 =
+            serde_json::from_value(root["eraSettings"].clone()).unwrap();
+        let _thread_in: UpsertThreadInputV1 =
+            serde_json::from_value(root["upsertThreadInput"].clone()).unwrap();
+        let _threads: Vec<StoryThreadV1> =
+            serde_json::from_value(root["threads"].clone()).unwrap();
+        let _handoff_in: SceneHandoffInputV1 =
+            serde_json::from_value(root["handoffInput"].clone()).unwrap();
+        let _handoff_res: SceneHandoffResultV1 =
+            serde_json::from_value(root["handoffResult"].clone()).unwrap();
+        let _rv_q: ReadViewQueryV1 =
+            serde_json::from_value(root["readViewQuery"].clone()).unwrap();
+        let _rv: ReadViewSnapshotV1 =
+            serde_json::from_value(root["readView"].clone()).unwrap();
+        let _ann_in: UpsertReadAnnotationInputV1 =
+            serde_json::from_value(root["upsertAnnotationInput"].clone()).unwrap();
+        let _ann: ReadAnnotationV1 =
+            serde_json::from_value(root["annotation"].clone()).unwrap();
+        let _prog_in: SetReadProgressInputV1 =
+            serde_json::from_value(root["setProgressInput"].clone()).unwrap();
+        let _prog: ReadProgressV1 =
+            serde_json::from_value(root["progress"].clone()).unwrap();
+        let _rout_in: UpsertRoutineInputV1 =
+            serde_json::from_value(root["upsertRoutineInput"].clone()).unwrap();
+        let _rout: CharacterRoutineV1 =
+            serde_json::from_value(root["routine"].clone()).unwrap();
+        let _pol_in: SetProactivePolicyInputV1 =
+            serde_json::from_value(root["setPolicyInput"].clone()).unwrap();
+        let _pol: ProactivePolicyV1 =
+            serde_json::from_value(root["policy"].clone()).unwrap();
+        let _eval_in: EvaluateProactiveInputV1 =
+            serde_json::from_value(root["evaluateInput"].clone()).unwrap();
+        let _eval_res: ProactiveEvalResultV1 =
+            serde_json::from_value(root["evaluateResult"].clone()).unwrap();
+        let _ev: ScheduledEventV1 =
+            serde_json::from_value(root["scheduledEvent"].clone()).unwrap();
+        let _out: ProactiveDeliverOutcomePayloadV1 =
+            serde_json::from_value(root["deliverOutcome"].clone()).unwrap();
+        for key in ["threadNotFound", "scheduledEventNotFound"] {
             let _err: IpcErrorV1 =
                 serde_json::from_value(root["errors"][key].clone()).unwrap();
         }

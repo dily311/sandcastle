@@ -61,6 +61,18 @@ export const commands = {
 	memoryGetUsedForEventV1: (storyId: string, eventSeq: string, options?: InvokeOptions) => __TAURI_INVOKE<UsedMemoryRefV1[]>("memory_get_used_for_event_v1", { storyId, eventSeq }, options),
 	memoryGetWatermarkV1: (storyId: string, channel: string, options?: InvokeOptions) => __TAURI_INVOKE<MemoryWatermarkV1>("memory_get_watermark_v1", { storyId, channel }, options),
 	memoryRecallPreviewV1: (input: MemoryRecallPreviewInputV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<MemoryRecallPreviewV1>("memory_recall_preview_v1", { input }, options),
+	surfaceSetEraV1: (input: SetStoryEraInputV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<StoryEraSettingsV1>("surface_set_era_v1", { input }, options),
+	surfaceUpsertThreadV1: (input: UpsertThreadInputV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<StoryThreadV1>("surface_upsert_thread_v1", { input }, options),
+	surfaceListThreadsV1: (storyId: string, viewerId: string, options?: InvokeOptions) => __TAURI_INVOKE<StoryThreadV1[]>("surface_list_threads_v1", { storyId, viewerId }, options),
+	surfaceHandoffToSceneV1: (input: SceneHandoffInputV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<SceneHandoffResultV1_Serialize>("surface_handoff_to_scene_v1", { input }, options),
+	readViewGetV1: (input: ReadViewQueryV1, options?: InvokeOptions) => __TAURI_INVOKE<ReadViewSnapshotV1_Serialize>("read_view_get_v1", { input }, options),
+	readAnnotationUpsertV1: (input: UpsertReadAnnotationInputV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<ReadAnnotationV1_Serialize>("read_annotation_upsert_v1", { input }, options),
+	readProgressSetV1: (input: SetReadProgressInputV1, options?: InvokeOptions) => __TAURI_INVOKE<ReadProgressV1>("read_progress_set_v1", { input }, options),
+	scheduleUpsertRoutineV1: (input: UpsertRoutineInputV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<CharacterRoutineV1>("schedule_upsert_routine_v1", { input }, options),
+	scheduleSetProactivePolicyV1: (input: SetProactivePolicyInputV1, options?: InvokeOptions) => __TAURI_INVOKE<ProactivePolicyV1>("schedule_set_proactive_policy_v1", { input }, options),
+	scheduleEvaluateAndEnqueueV1: (input: EvaluateProactiveInputV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<ProactiveEvalResultV1_Serialize>("schedule_evaluate_and_enqueue_v1", { input }, options),
+	scheduleListEventsV1: (storyId: string, includeTerminal: boolean, options?: InvokeOptions) => __TAURI_INVOKE<ScheduledEventV1_Serialize[]>("schedule_list_events_v1", { storyId, includeTerminal }, options),
+	scheduleCancelEventV1: (eventId: string, options?: InvokeOptions) => __TAURI_INVOKE<ScheduledEventV1_Serialize>("schedule_cancel_event_v1", { eventId }, options),
 };
 
 /** Events */
@@ -273,6 +285,20 @@ export type CharacterMemoryV1 = {
 	suppressed: boolean,
 };
 
+export type CharacterRoutineV1 = {
+	id: string,
+	storyId: string,
+	personId: string,
+	channelScope: string,
+	weekdayMask: number,
+	startMinute: number,
+	endMinute: number,
+	status: RoutineStatusV1,
+	place: string,
+	label: string,
+	updatedAtMs: string,
+};
+
 export type ClockDriverV1 = "realtime" | "narrative" | "manual";
 
 export type ContextPlanInputV1 = {
@@ -378,6 +404,40 @@ export type DiagTailV1_Serialize = {
 };
 
 export type DispatchStateV1 = "not_dispatched" | "may_have_dispatched" | "confirmed";
+
+export type EraSkinV1 = "modern" | "historical_letter" | "fantasy_scroll" | "scifi_comm";
+
+export type EvaluateProactiveInputV1 = EvaluateProactiveInputV1_Serialize | EvaluateProactiveInputV1_Deserialize;
+
+export type EvaluateProactiveInputV1_Deserialize = {
+	storyId: string,
+	mode: ProactiveEvalModeV1,
+	channel?: string | null,
+	actorId?: string | null,
+	audienceIds: string[],
+	profileId?: string | null,
+	modelOverride?: string | null,
+	kind?: ScheduledEventKindV1 | null,
+	/**  Rejected in production IPC (`VALIDATION_ERROR`); accepted ONLY in `#[cfg(test)]` tests. */
+	nowRealMs?: string | null,
+	/**  Rejected in production IPC (`VALIDATION_ERROR`); accepted ONLY in `#[cfg(test)]` tests. */
+	deterministicRollMilli?: number | null,
+};
+
+export type EvaluateProactiveInputV1_Serialize = {
+	storyId: string,
+	mode: ProactiveEvalModeV1,
+	channel: string | null,
+	actorId: string | null,
+	audienceIds: string[],
+	profileId: string | null,
+	modelOverride: string | null,
+	kind: ScheduledEventKindV1 | null,
+	/**  Rejected in production IPC (`VALIDATION_ERROR`); accepted ONLY in `#[cfg(test)]` tests. */
+	nowRealMs: string | null,
+	/**  Rejected in production IPC (`VALIDATION_ERROR`); accepted ONLY in `#[cfg(test)]` tests. */
+	deterministicRollMilli: number | null,
+};
 
 export type EventMutationOpV1 = { op: "editBody"; body: string } | { op: "softDelete" } | { op: "purge" };
 
@@ -811,6 +871,61 @@ export type PersonRecordV1_Serialize = {
 	updatedAtMs: string,
 };
 
+/**  JSON payload serialized into `TaskRecordV1.resultText` upon `proactive_deliver_v1` completion. */
+export type ProactiveDeliverOutcomePayloadV1 = ProactiveDeliverOutcomePayloadV1_Serialize | ProactiveDeliverOutcomePayloadV1_Deserialize;
+
+/**  JSON payload serialized into `TaskRecordV1.resultText` upon `proactive_deliver_v1` completion. */
+export type ProactiveDeliverOutcomePayloadV1_Deserialize = {
+	scheduledEventId: string,
+	storyId: string,
+	channel: string,
+	status: ScheduledEventStatusV1,
+	deliveredEventSeq?: string | null,
+	skipReason?: string | null,
+	settledMicrousd: string,
+};
+
+/**  JSON payload serialized into `TaskRecordV1.resultText` upon `proactive_deliver_v1` completion. */
+export type ProactiveDeliverOutcomePayloadV1_Serialize = {
+	scheduledEventId: string,
+	storyId: string,
+	channel: string,
+	status: ScheduledEventStatusV1,
+	deliveredEventSeq: string | null,
+	skipReason: string | null,
+	settledMicrousd: string,
+};
+
+export type ProactiveEvalModeV1 = "evaluate_proactive" | "busy_wake" | "poll_due";
+
+export type ProactiveEvalResultV1 = ProactiveEvalResultV1_Serialize | ProactiveEvalResultV1_Deserialize;
+
+export type ProactiveEvalResultV1_Deserialize = {
+	decision: string,
+	routineStatus: RoutineStatusV1,
+	scheduledEvent?: ScheduledEventV1_Deserialize | null,
+	submittedTasks: TaskSubmitResultV1_Deserialize[],
+};
+
+export type ProactiveEvalResultV1_Serialize = {
+	decision: string,
+	routineStatus: RoutineStatusV1,
+	scheduledEvent: ScheduledEventV1_Serialize | null,
+	submittedTasks: TaskSubmitResultV1_Serialize[],
+};
+
+export type ProactivePolicyV1 = {
+	storyId: string,
+	enabled: boolean,
+	quietStartMinute: number,
+	quietEndMinute: number,
+	minCooldownMs: string,
+	busyDebounceMs: string,
+	maxDailyProactive: number,
+	chattinessMilli: number,
+	updatedAtMs: string,
+};
+
 export type ProgressSnapshotV1 = ProgressSnapshotV1_Serialize | ProgressSnapshotV1_Deserialize;
 
 export type ProgressSnapshotV1_Deserialize = {
@@ -864,6 +979,105 @@ export type ProviderProfileV1 = {
 	updatedAtMs: string,
 };
 
+export type ReadAnnotationKindV1 = "highlight" | "bookmark" | "note";
+
+export type ReadAnnotationV1 = ReadAnnotationV1_Serialize | ReadAnnotationV1_Deserialize;
+
+export type ReadAnnotationV1_Deserialize = {
+	id: string,
+	storyId: string,
+	viewerId: string,
+	eventSeq: string,
+	kind: ReadAnnotationKindV1,
+	startOffset?: number | null,
+	endOffset?: number | null,
+	color: string,
+	note: string,
+	createdAtMs: string,
+	updatedAtMs: string,
+};
+
+export type ReadAnnotationV1_Serialize = {
+	id: string,
+	storyId: string,
+	viewerId: string,
+	eventSeq: string,
+	kind: ReadAnnotationKindV1,
+	startOffset: number | null,
+	endOffset: number | null,
+	color: string,
+	note: string,
+	createdAtMs: string,
+	updatedAtMs: string,
+};
+
+export type ReadProgressV1 = {
+	storyId: string,
+	viewerId: string,
+	lastReadSeq: string,
+	chapterIndex: number,
+	updatedAtMs: string,
+};
+
+export type ReadViewChapterV1 = ReadViewChapterV1_Serialize | ReadViewChapterV1_Deserialize;
+
+export type ReadViewChapterV1_Deserialize = {
+	chapterIndex: number,
+	title: string,
+	storyDate: string,
+	startSeq: string,
+	endSeq: string,
+	items: ReadViewItemV1_Deserialize[],
+};
+
+export type ReadViewChapterV1_Serialize = {
+	chapterIndex: number,
+	title: string,
+	storyDate: string,
+	startSeq: string,
+	endSeq: string,
+	items: ReadViewItemV1_Serialize[],
+};
+
+export type ReadViewItemV1 = ReadViewItemV1_Serialize | ReadViewItemV1_Deserialize;
+
+export type ReadViewItemV1_Deserialize = {
+	event: EventRecordV1_Deserialize,
+	renderStyle: string,
+	chapterIndex: number,
+};
+
+export type ReadViewItemV1_Serialize = {
+	event: EventRecordV1_Serialize,
+	renderStyle: string,
+	chapterIndex: number,
+};
+
+export type ReadViewQueryV1 = {
+	storyId: string,
+	viewerId: string,
+};
+
+export type ReadViewSnapshotV1 = ReadViewSnapshotV1_Serialize | ReadViewSnapshotV1_Deserialize;
+
+export type ReadViewSnapshotV1_Deserialize = {
+	storyId: string,
+	viewerId: string,
+	eraSkin: EraSkinV1,
+	chapters: ReadViewChapterV1_Deserialize[],
+	annotations: ReadAnnotationV1_Deserialize[],
+	progress?: ReadProgressV1 | null,
+};
+
+export type ReadViewSnapshotV1_Serialize = {
+	storyId: string,
+	viewerId: string,
+	eraSkin: EraSkinV1,
+	chapters: ReadViewChapterV1_Serialize[],
+	annotations: ReadAnnotationV1_Serialize[],
+	progress: ReadProgressV1 | null,
+};
+
 export type RegexPreviewInputV1 = RegexPreviewInputV1_Serialize | RegexPreviewInputV1_Deserialize;
 
 export type RegexPreviewInputV1_Deserialize = {
@@ -913,6 +1127,98 @@ export type RevisionSnapshotV1 = {
 	revision: string,
 };
 
+export type RoutineStatusV1 = "free" | "busy" | "sleep";
+
+export type SceneHandoffInputV1 = SceneHandoffInputV1_Serialize | SceneHandoffInputV1_Deserialize;
+
+export type SceneHandoffInputV1_Deserialize = {
+	storyId: string,
+	fromChannel: string,
+	speakerIds: string[],
+	audienceIds: string[],
+	targetPlace?: string | null,
+	summaryNote?: string | null,
+	maxBridgeEvents?: number | null,
+	/**  `false` = 0-write, 0-call preview; `true` = writes neutral bridge transition event (still 0 LLM calls!). */
+	confirm: boolean,
+};
+
+export type SceneHandoffInputV1_Serialize = {
+	storyId: string,
+	fromChannel: string,
+	speakerIds: string[],
+	audienceIds: string[],
+	targetPlace: string | null,
+	summaryNote: string | null,
+	maxBridgeEvents: number | null,
+	/**  `false` = 0-write, 0-call preview; `true` = writes neutral bridge transition event (still 0 LLM calls!). */
+	confirm: boolean,
+};
+
+export type SceneHandoffResultV1 = SceneHandoffResultV1_Serialize | SceneHandoffResultV1_Deserialize;
+
+export type SceneHandoffResultV1_Deserialize = {
+	confirmed: boolean,
+	fromChannel: string,
+	previewEvents: EventRecordV1_Deserialize[],
+	handoffSummary: string,
+	bridgeEvent?: EventRecordV1_Deserialize | null,
+};
+
+export type SceneHandoffResultV1_Serialize = {
+	confirmed: boolean,
+	fromChannel: string,
+	previewEvents: EventRecordV1_Serialize[],
+	handoffSummary: string,
+	bridgeEvent: EventRecordV1_Serialize | null,
+};
+
+export type ScheduledEventKindV1 = "proactive_dm" | "incoming_call" | "delayed_reply" | "letter_delivery";
+
+export type ScheduledEventStatusV1 = "pending" | "dispatched" | "delivered" | "cancelled" | "failed" | "skipped";
+
+export type ScheduledEventV1 = ScheduledEventV1_Serialize | ScheduledEventV1_Deserialize;
+
+export type ScheduledEventV1_Deserialize = {
+	id: string,
+	storyId: string,
+	channel: string,
+	kind: ScheduledEventKindV1,
+	actorId: string,
+	audienceIds: string[],
+	profileId: string,
+	modelOverride?: string | null,
+	dueAtMs: string,
+	realDueAtMs: string,
+	status: ScheduledEventStatusV1,
+	triggerReason: string,
+	taskId?: string | null,
+	deliveredEventSeq?: string | null,
+	nudgeCount: number,
+	createdAtMs: string,
+	updatedAtMs: string,
+};
+
+export type ScheduledEventV1_Serialize = {
+	id: string,
+	storyId: string,
+	channel: string,
+	kind: ScheduledEventKindV1,
+	actorId: string,
+	audienceIds: string[],
+	profileId: string,
+	modelOverride: string | null,
+	dueAtMs: string,
+	realDueAtMs: string,
+	status: ScheduledEventStatusV1,
+	triggerReason: string,
+	taskId: string | null,
+	deliveredEventSeq: string | null,
+	nudgeCount: number,
+	createdAtMs: string,
+	updatedAtMs: string,
+};
+
 export type SecretStatusV1 = {
 	profileId: string,
 	hasSecret: boolean,
@@ -950,6 +1256,38 @@ export type SetClockInputV1_Serialize = {
 	paused: boolean | null,
 	storyCapHours: number | null,
 	clearStoryCap: boolean | null,
+};
+
+export type SetProactivePolicyInputV1 = {
+	storyId: string,
+	enabled: boolean,
+	quietStartMinute: number,
+	quietEndMinute: number,
+	minCooldownMs: string,
+	busyDebounceMs: string,
+	maxDailyProactive: number,
+	chattinessMilli: number,
+};
+
+export type SetReadProgressInputV1 = {
+	storyId: string,
+	viewerId: string,
+	lastReadSeq: string,
+	chapterIndex: number,
+};
+
+export type SetStoryEraInputV1 = SetStoryEraInputV1_Serialize | SetStoryEraInputV1_Deserialize;
+
+export type SetStoryEraInputV1_Deserialize = {
+	storyId: string,
+	eraSkin: EraSkinV1,
+	customLabelsJson?: string | null,
+};
+
+export type SetStoryEraInputV1_Serialize = {
+	storyId: string,
+	eraSkin: EraSkinV1,
+	customLabelsJson: string | null,
 };
 
 /**
@@ -1097,6 +1435,13 @@ export type StoryClockSnapshotV1_Serialize = {
 	capExceeded: boolean,
 };
 
+export type StoryEraSettingsV1 = {
+	storyId: string,
+	eraSkin: EraSkinV1,
+	customLabelsJson: string,
+	updatedAtMs: string,
+};
+
 export type StoryLibraryBindingV1 = StoryLibraryBindingV1_Serialize | StoryLibraryBindingV1_Deserialize;
 
 export type StoryLibraryBindingV1_Deserialize = {
@@ -1149,6 +1494,21 @@ export type StoryRecordV1_Serialize = {
 	updatedAtMs: string,
 };
 
+export type StoryThreadV1 = {
+	id: string,
+	storyId: string,
+	channel: string,
+	surfaceKind: SurfaceKindV1,
+	title: string,
+	participantIds: string[],
+	muted: boolean,
+	/**  Computed strictly for the requesting viewer from surviving viewer-visible winning events. */
+	unreadCount: number,
+	lastReadSeq: string,
+	createdAtMs: string,
+	updatedAtMs: string,
+};
+
 export type StoryTimelineV1 = StoryTimelineV1_Serialize | StoryTimelineV1_Deserialize;
 
 export type StoryTimelineV1_Deserialize = {
@@ -1164,6 +1524,8 @@ export type StoryTimelineV1_Serialize = {
 	revision: string,
 	events: EventRecordV1_Serialize[],
 };
+
+export type SurfaceKindV1 = "dm" | "group" | "call" | "board" | "letter" | "notice";
 
 export type TaskErrorV1 = {
 	code: string,
@@ -1397,6 +1759,60 @@ export type UpsertProviderProfileInputV1_Serialize = {
 	enabled: boolean,
 };
 
+export type UpsertReadAnnotationInputV1 = UpsertReadAnnotationInputV1_Serialize | UpsertReadAnnotationInputV1_Deserialize;
+
+export type UpsertReadAnnotationInputV1_Deserialize = {
+	id?: string | null,
+	storyId: string,
+	viewerId: string,
+	eventSeq: string,
+	kind: ReadAnnotationKindV1,
+	startOffset?: number | null,
+	endOffset?: number | null,
+	color?: string | null,
+	note?: string | null,
+};
+
+export type UpsertReadAnnotationInputV1_Serialize = {
+	id: string | null,
+	storyId: string,
+	viewerId: string,
+	eventSeq: string,
+	kind: ReadAnnotationKindV1,
+	startOffset: number | null,
+	endOffset: number | null,
+	color: string | null,
+	note: string | null,
+};
+
+export type UpsertRoutineInputV1 = UpsertRoutineInputV1_Serialize | UpsertRoutineInputV1_Deserialize;
+
+export type UpsertRoutineInputV1_Deserialize = {
+	id?: string | null,
+	storyId: string,
+	personId: string,
+	channelScope?: string | null,
+	weekdayMask: number,
+	startMinute: number,
+	endMinute: number,
+	status: RoutineStatusV1,
+	place: string,
+	label: string,
+};
+
+export type UpsertRoutineInputV1_Serialize = {
+	id: string | null,
+	storyId: string,
+	personId: string,
+	channelScope: string | null,
+	weekdayMask: number,
+	startMinute: number,
+	endMinute: number,
+	status: RoutineStatusV1,
+	place: string,
+	label: string,
+};
+
 export type UpsertShortTermNoteInputV1 = UpsertShortTermNoteInputV1_Serialize | UpsertShortTermNoteInputV1_Deserialize;
 
 export type UpsertShortTermNoteInputV1_Deserialize = {
@@ -1417,6 +1833,28 @@ export type UpsertShortTermNoteInputV1_Serialize = {
 	originSeq: string | null,
 	witnessIds: string[] | null,
 	pinned: boolean | null,
+};
+
+export type UpsertThreadInputV1 = UpsertThreadInputV1_Serialize | UpsertThreadInputV1_Deserialize;
+
+export type UpsertThreadInputV1_Deserialize = {
+	id?: string | null,
+	storyId: string,
+	channel: string,
+	surfaceKind: SurfaceKindV1,
+	title: string,
+	participantIds: string[],
+	muted: boolean,
+};
+
+export type UpsertThreadInputV1_Serialize = {
+	id: string | null,
+	storyId: string,
+	channel: string,
+	surfaceKind: SurfaceKindV1,
+	title: string,
+	participantIds: string[],
+	muted: boolean,
 };
 
 export type UpsertWorldFactInputV1 = UpsertWorldFactInputV1_Serialize | UpsertWorldFactInputV1_Deserialize;

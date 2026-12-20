@@ -290,6 +290,18 @@ export function createMockTransport(initial: MockFixtures = {}) {
 		...phase2Handlers,
 		...phase3Handlers,
 		...phase4Handlers,
+		surfaceSetEraV1: async () => { throw { code: "NOT_IMPLEMENTED", message: "Phase 5 Stage A stub", retryable: false }; },
+		surfaceUpsertThreadV1: async () => { throw { code: "NOT_IMPLEMENTED", message: "Phase 5 Stage A stub", retryable: false }; },
+		surfaceListThreadsV1: async () => { throw { code: "NOT_IMPLEMENTED", message: "Phase 5 Stage A stub", retryable: false }; },
+		surfaceHandoffToSceneV1: async () => { throw { code: "NOT_IMPLEMENTED", message: "Phase 5 Stage A stub", retryable: false }; },
+		readViewGetV1: async () => { throw { code: "NOT_IMPLEMENTED", message: "Phase 5 Stage A stub", retryable: false }; },
+		readAnnotationUpsertV1: async () => { throw { code: "NOT_IMPLEMENTED", message: "Phase 5 Stage A stub", retryable: false }; },
+		readProgressSetV1: async () => { throw { code: "NOT_IMPLEMENTED", message: "Phase 5 Stage A stub", retryable: false }; },
+		scheduleUpsertRoutineV1: async () => { throw { code: "NOT_IMPLEMENTED", message: "Phase 5 Stage A stub", retryable: false }; },
+		scheduleSetProactivePolicyV1: async () => { throw { code: "NOT_IMPLEMENTED", message: "Phase 5 Stage A stub", retryable: false }; },
+		scheduleEvaluateAndEnqueueV1: async () => { throw { code: "NOT_IMPLEMENTED", message: "Phase 5 Stage A stub", retryable: false }; },
+		scheduleListEventsV1: async () => { throw { code: "NOT_IMPLEMENTED", message: "Phase 5 Stage A stub", retryable: false }; },
+		scheduleCancelEventV1: async () => { throw { code: "NOT_IMPLEMENTED", message: "Phase 5 Stage A stub", retryable: false }; },
 	};
 	return {
 		commands: mock,
