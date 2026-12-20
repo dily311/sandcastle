@@ -23,10 +23,12 @@ use tokio::sync::{Mutex as AsyncMutex, OwnedMutexGuard};
 #[path = "generation_tests.rs"]
 mod tests;
 
+#[path = "memory_jobs.rs"]
+pub(crate) mod memory_jobs;
 #[path = "prompt.rs"]
 mod prompt;
 use prompt::prepare;
-pub(crate) use prompt::preview_prompt;
+pub(crate) use prompt::{preview_prompt, preview_recall};
 const MAX_ASSISTANT_TEXT_BYTES: usize = 1024 * 1024;
 type GenerateTaskSpecV1 = StartGenerateInputV1;
 const GENERATE: &str = "generate_v1";
@@ -106,6 +108,7 @@ pub async fn initialize(mgr: &Arc<TaskManager>, store: &StoryStore) -> s::Result
         mgr: Arc::downgrade(mgr),
         store: store.clone(),
     }));
+    memory_jobs::register(mgr, store);
     mgr.register_executor(Arc::new(GenerateTaskExecutor(store.clone())));
     Ok(())
 }
@@ -233,6 +236,8 @@ pub async fn models(store: &StoryStore, id: String) -> s::Result<Vec<String>> {
     a.list_models(&Default::default()).await.map_err(provider_error)
 }
 struct GenerationSnapshot {
+    recall: prompt::Recall,
+    viewers: Vec<String>,
     spec: GenerateTaskSpecV1,
     clock: s::ClockConfig,
     latest_channel_seq: i64,
@@ -257,27 +262,24 @@ struct Prepared {
     pricing: p::Pricing,
     estimate: i64,
 }
-fn memories(tx: &Tx<'_>, spec: &GenerateTaskSpecV1) -> s::Result<(memory_core::MemorySnapshot, [u8; 32])> {
-    let group = spec.speaker_ids.len() >= 2 || spec.group_secret_filter;
-    let snapshot = memory_core::list_memories(tx, &spec.story_id, &spec.speaker_ids, group, false)?;
+fn memories(tx: &Tx<'_>, spec: &GenerateTaskSpecV1, viewers: &[String]) -> s::Result<(memory_core::MemorySnapshot, [u8; 32])> {
+    let group = spec.group_secret_filter || spec.channel.starts_with("group:") || viewers.len() >= 2;
+    let snapshot = memory_core::list_memories(tx, &spec.story_id, viewers, group, false)?;
     let mut value = serde_json::to_value(&snapshot).map_err(|_| s::INVALID)?;
     value.as_object_mut().ok_or(s::INVALID)?.remove("revision");
     let bytes = serde_json::to_vec(&value).map_err(|_| s::INVALID)?;
     Ok((snapshot, Sha256::digest(bytes).into()))
 }
-fn prompt_memory(m: &memory_core::MemorySnapshot) -> s::Result<(Vec<String>, Vec<String>)> {
-    let mut pinned = Vec::new();
-    let mut others = Vec::new();
-    let value = serde_json::to_value(m).map_err(|_| s::INVALID)?;
-    for (layer, items) in value.as_object().ok_or(s::INVALID)? {
-        if let Some(items) = items.as_array() {
-            for item in items {
-                let target = if item["pinned"] == true { &mut pinned } else { &mut others };
-                target.push(format!("{layer}: {item}\n"));
-            }
-        }
+fn effective_viewers(tx: &Tx<'_>, spec: &GenerateTaskSpecV1) -> s::Result<Vec<String>> {
+    let persona = s::story(tx, &spec.story_id)?.persona_id;
+    let mut viewers = spec.speaker_ids.clone();
+    viewers.extend(spec.audience_ids.iter().filter(|id| Some(id.as_str()) != persona.as_deref()).cloned());
+    viewers.sort();
+    viewers.dedup();
+    if viewers.is_empty() {
+        return Err(s::INVALID);
     }
-    Ok((pinned, others))
+    Ok(viewers)
 }
 
 impl GenerationSnapshot {
@@ -295,9 +297,9 @@ impl GenerationSnapshot {
             Some("clock_changed")
         } else if seq != self.latest_channel_seq {
             Some("channel_advanced")
-        } else if s::speaker_latest_seqs(tx, id, &self.spec.speaker_ids)? != self.speaker_latest_seqs {
+        } else if effective_viewers(tx, &self.spec)? != self.viewers || s::speaker_latest_seqs(tx, id, &self.viewers)? != self.speaker_latest_seqs {
             Some("speaker_other_channel_advanced")
-        } else if memories(tx, &self.spec)?.1 != self.memory_fingerprint {
+        } else if memories(tx, &self.spec, &self.viewers)?.1 != self.memory_fingerprint {
             Some("memory_changed")
         } else {
             None
@@ -346,6 +348,7 @@ impl GenerationSnapshot {
             )
         };
         let result = serde_json::to_string(&payload).map_err(|_| s::INVALID)?;
+        memory_core::recall::record(tx, &target, &self.recall.used_memories)?;
         s::insert_receipt(tx, &task, &self.spec.request_id, &attempt, target, &result)?;
         Ok(result)
     }

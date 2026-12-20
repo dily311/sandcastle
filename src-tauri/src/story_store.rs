@@ -27,6 +27,7 @@ fn migrations() -> Vec<SchemaMigration> {
         },
         story_core::GENERATION_MIGRATION,
         story_core::LIBRARY_MIGRATION,
+        story_core::MEMORY_OPS_MIGRATION,
     ]
 }
 impl StoryStore {
@@ -146,7 +147,7 @@ mod tests {
             db.execute_read(|tx| Ok(tx.query_row("SELECT schema_version FROM story_meta", [], |r| r.get::<_, i64>(0))?))
                 .await
                 .unwrap(),
-            5
+            6
         );
         let (entered, waiting) = tokio::sync::oneshot::channel();
         let (release, blocked) = std::sync::mpsc::channel();
@@ -187,7 +188,7 @@ mod tests {
 
 #[tokio::test]
 async fn standalone_and_combined_migration_backups() {
-    for (from, to) in [(3, 4), (4, 5), (3, 5)] {
+    for (from, to) in [(3, 4), (4, 5), (3, 5), (5, 6), (3, 6)] {
         let dir = tempfile::tempdir().unwrap();
         let open = |n| StoryDbActor::open_file(dir.path().join("story.db"), migrations().into_iter().take(n).collect()).unwrap();
         assert!(open(from).drain_and_close(SHUTDOWN_DEADLINE).await);

@@ -1,7 +1,7 @@
 use crate::*;
 use rusqlite::{params, OptionalExtension, Row};
 
-const WINS: &str = ", ranked AS (
+pub(crate) const WINS: &str = ", ranked AS (
  SELECT e.*,row_number() OVER (PARTITION BY e.seq ORDER BY l.depth) AS rank
  FROM line l JOIN event e USING(story_id) WHERE e.seq<=l.upto_seq AND (?2 IS NULL OR e.seq=?2)
 ), wins AS (
@@ -33,7 +33,7 @@ fn event_row(id: &str, r: &Row<'_>) -> rusqlite::Result<EventRecord> {
     })
 }
 
-fn winner(tx: &Transaction<'_>, id: &str, seq: i64) -> Result<EventRecord> {
+pub fn winner(tx: &Transaction<'_>, id: &str, seq: i64) -> Result<EventRecord> {
     tx.query_row(
         &format!("{LINE}{WINS} SELECT * FROM wins"),
         params![id, seq],
@@ -111,6 +111,10 @@ fn snapshot(tx: &Transaction<'_>, target: &str, e: &EventRecord) -> Result<()> {
                  person_id FROM event_audience WHERE story_id=? AND seq=?",
         params![target, e.owner_story_id, e.seq],
     )?;
+    if memory_ops_installed(tx)? {
+        tx.execute("INSERT INTO memory_generation_usages SELECT ?,event_seq,position,memory_kind,memory_id,label,story_date
+        FROM memory_generation_usages WHERE story_id=? AND event_seq=?",params![target,e.owner_story_id,e.seq])?;
+    }
     if library::installed(tx)? {
         let mut stmt = tx.prepare("SELECT id FROM event_swipes WHERE story_id=? AND seq=?")?;
         let ids = stmt
@@ -171,15 +175,13 @@ pub fn mutate_event(
         snapshot(tx, &child, &e)?;
     }
     let is_delete = matches!(op, EventMutation::SoftDelete | EventMutation::Purge);
-    hook.before_event_mutated(
-        tx,
-        &MutationContext {
-            branch_id: id,
-            seq,
-            new_rev,
-            is_delete,
-        },
-    )?;
+    let ctx = MutationContext {
+        branch_id: id,
+        seq,
+        new_rev,
+        is_delete,
+    };
+    hook.before_event_mutated(tx, &ctx)?;
     if e.owner_story_id != id {
         snapshot(tx, id, &e)?;
     }
@@ -212,7 +214,14 @@ pub fn mutate_event(
         "UPDATE event SET body=?,deleted=?,purged=?,rev=rev+1 WHERE story_id=? AND seq=?",
         params![body, is_delete, purge, id, seq],
     )?;
+    hook.after_event_mutated(tx, &ctx)?;
     if purge {
+        if memory_ops_installed(tx)? {
+            tx.execute(
+                "DELETE FROM memory_generation_usages WHERE story_id=? AND event_seq=?",
+                params![id, seq],
+            )?;
+        }
         if swipes {
             tx.execute(
                 "DELETE FROM event_swipes WHERE story_id=? AND seq=?",
@@ -229,6 +238,25 @@ pub fn mutate_event(
         params![now_ms(), id],
     )?;
     winner(tx, id, seq)
+}
+
+pub fn channel_range(
+    tx: &Transaction<'_>,
+    story: &str,
+    channel: &str,
+    start: i64,
+    end: i64,
+    limit: u32,
+) -> Result<Vec<EventRecord>> {
+    let mut stmt = tx.prepare(&format!(
+        "{LINE}{WINS} SELECT * FROM wins WHERE channel=?3 AND seq BETWEEN ?4 AND ?5
+         AND deleted=0 AND purged=0 ORDER BY seq LIMIT ?6"
+    ))?;
+    let rows = stmt.query_map(
+        params![story, None::<i64>, channel, start, end, limit],
+        |r| event_row(story, r),
+    )?;
+    Ok(rows.collect::<rusqlite::Result<_>>()?)
 }
 
 fn visible(

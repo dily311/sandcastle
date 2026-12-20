@@ -1,6 +1,8 @@
 use super::*;
 #[path = "generation_phase3_tests.rs"]
 mod phase3;
+#[path = "generation_phase4_tests.rs"]
+mod phase4;
 use std::time::Duration;
 use task_core::{FailpointHook, NoopEventSink, TaskManagerConfig, TaskStatus};
 fn input(id: &str) -> GenerateTaskSpecV1 {
@@ -279,7 +281,21 @@ async fn snapshot_conflicts_settle_and_resolve_once() {
             .execute_write(move |tx| {
                 assert_eq!(s::list_held_drafts(tx, "s", false)?.len(), 1);
                 let commit = reason != "story_deleted";
+                let used: String = tx.query_row(
+                    "SELECT memory_id FROM held_draft_memory_usages WHERE draft_id=? AND position=0",
+                    [&draft_id],
+                    |r| r.get(0),
+                )?;
+                assert_eq!(used, tx.query_row("SELECT id FROM short_term_notes", [], |r| r.get::<_, String>(0))?);
                 let (d, e) = s::resolve_held_draft(tx, &draft_id, commit)?;
+                assert!(!tx.prepare("SELECT 1 FROM held_draft_memory_usages")?.exists([])?);
+                if let Some(event) = &e {
+                    let refs = memory_core::recall::used_for_event(tx, "s", event.seq)?;
+                    assert_eq!(refs.len(), 1);
+                    assert_eq!(refs[0].memory_id, used);
+                } else {
+                    assert!(!tx.prepare("SELECT 1 FROM memory_generation_usages")?.exists([])?);
+                }
                 assert_eq!(d.status, if commit { "committed" } else { "discarded" });
                 assert_eq!(e.map(|e| e.uid), commit.then(|| format!("draft:{draft_id}")));
                 assert!(s::list_held_drafts(tx, "s", false)?.is_empty());
@@ -352,6 +368,15 @@ async fn group_privacy_is_enforced_in_both_zones() {
     assert!(zones.dynamic_context.contains("shared_beliefs"));
     assert_eq!(zones.zone2_messages.iter().filter(|m| m.text.contains("public")).count(), 10);
     spec.speaker_ids.pop();
+    for channel in ["scene", "group:book"] {
+        let mut untrusted = spec.clone();
+        untrusted.channel = channel.into();
+        untrusted.user_actor_id = Some("m".into());
+        let zones = prepare(&env.store, untrusted).await.unwrap().request.zones;
+        assert!(!zones.dynamic_context.contains("HIDDEN"));
+        assert!(!zones.zone1_history.iter().chain(&zones.zone2_messages).any(|m| m.text.contains("HIDDEN")));
+    }
+    spec.audience_ids.remove(0);
     assert!(prepare(&env.store, spec).await.unwrap().request.zones.dynamic_context.contains("HIDDEN"));
     env.close().await;
 }

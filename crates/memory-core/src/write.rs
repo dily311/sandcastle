@@ -28,7 +28,7 @@ fn scope(
     Ok(ids.unwrap_or_default())
 }
 
-fn track(
+pub(crate) fn track(
     tx: &Transaction<'_>,
     story: &str,
     kind: &str,
@@ -268,6 +268,12 @@ fn append_summary(
     let id = new_id();
     let now = now_ms();
     let rev = bump_revision(tx)?;
+    let ops = story_core::memory_ops_installed(tx)?;
+    let prior = if ops {
+        winners(tx, story, None)?
+    } else {
+        vec![]
+    };
     let kind = if let Some(b) = block {
         let arc_id = new_id();
         tx.execute(
@@ -304,7 +310,28 @@ fn append_summary(
                 now,
             ],
         )?;
+        if ops {
+            tx.execute(
+                "INSERT INTO arc_block_memberships VALUES(?,?)",
+                params![arc_id, id],
+            )?;
+            tx.execute(
+                "UPDATE arc_blocks SET title=? WHERE id=?",
+                params![b.title, id],
+            )?;
+        }
         for (kind, lineage) in b.parents {
+            if ops {
+                let parent = prior
+                    .iter()
+                    .find(|v| v.kind == kind && v.key1 == lineage)
+                    .ok_or(INVALID)?;
+                tx.execute(
+                    "INSERT OR IGNORE INTO memory_version_edges VALUES(?,?,'arc_block',?,?,?)",
+                    params![kind, parent.id, id, story, rev],
+                )?;
+                continue;
+            }
             tx.execute(
                 "INSERT INTO memory_edges VALUES(?,?,'arc_block',?,?) ON CONFLICT DO NOTHING",
                 params![kind, lineage, x.lineage_id, story],
@@ -332,6 +359,15 @@ fn append_summary(
         "episode"
     };
     track(tx, story, kind, &id, &x.source_seqs, ids)?;
+    if ops {
+        if let Some(old) = prior
+            .iter()
+            .find(|v| v.kind == kind && v.key1 == x.lineage_id && v.status == "active")
+        {
+            invalidate_downstream_from_versions(tx, story, &[&old.id], rev, x.end_seq)?;
+        }
+        story_core::recompute_all_watermarks(tx, story)?;
+    }
     Ok(id)
 }
 
@@ -385,6 +421,16 @@ pub fn mutate_item(
         "arc" => ("arcs", "title", "lineage_id,tier,start_seq,end_seq,start_date,end_date"),
         _ => return Err(INVALID),
     };
+    let ops = story_core::memory_ops_installed(tx)?;
+    let copy = if ops && kind == "arc_block" {
+        format!("{copy},title")
+    } else {
+        copy.to_owned()
+    };
+    let changed = matches!(
+        action,
+        Mutation::Edit(_) | Mutation::Suppress | Mutation::Unsuppress
+    );
     let mut edit = None;
     match action {
         Mutation::Pin => v.pinned = true,
@@ -445,5 +491,8 @@ pub fn mutate_item(
         &sources(tx, kind, item_id)?,
         witnesses(tx, kind, item_id)?,
     )?;
+    if ops {
+        propagate(tx, story, item_id, &v, rev, edit.is_some(), changed)?;
+    }
     Ok((v, rev))
 }

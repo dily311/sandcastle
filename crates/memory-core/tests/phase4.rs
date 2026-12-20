@@ -1,0 +1,576 @@
+use memory_core::*;
+use rusqlite::{params, Connection, Transaction};
+use serde_json::json;
+use story_core::{self as s, EventMutation, Result};
+
+fn db(ops: bool) -> Connection {
+    let c = Connection::open_in_memory().unwrap();
+    for sql in [s::SCHEMA_V1_SQL, SCHEMA_V1_SQL, s::GENERATION_MIGRATION.sql] {
+        c.execute_batch(sql).unwrap();
+    }
+    c.execute_batch(
+        "PRAGMA foreign_keys=ON;
+        INSERT INTO story_meta VALUES(1,'db',6,0);
+        INSERT INTO story(id,title,clock_at,created_at,updated_at) VALUES('s','Book',0,0,0);",
+    )
+    .unwrap();
+    for id in ["a", "b", "c", "d", "a\0b"] {
+        c.execute("INSERT INTO person(id,name,kind,created_at,updated_at) VALUES(?,'Name','character',0,0)",[id]).unwrap();
+    }
+    if ops {
+        c.execute_batch(s::MEMORY_OPS_MIGRATION.sql).unwrap();
+    }
+    c
+}
+fn append(tx: &Transaction<'_>, ids: &[&str]) -> Result<i64> {
+    Ok(s::append_event(
+        tx,
+        s::AppendEventInput {
+            story_id: "s".into(),
+            channel: "scene".into(),
+            kind: "talk".into(),
+            uid: None,
+            actor_id: None,
+            place: None,
+            body: "story".into(),
+            at_ms: None,
+            meta_json: None,
+            audience_ids: ids.iter().map(|s| s.to_string()).collect(),
+        },
+    )?
+    .seq)
+}
+const ALL: &str = r#"{
+"short_term_notes":[{"kind":"goal","note_key":"n","body":"buy it","origin_seq":1}],
+"world_facts":[{"kind":"item","fact_key":"f","title":"scarf","witness_ids":["a","c"]}],
+"character_beliefs":[{"owner_id":"a","topic_key":"t","value":"blue"},{"owner_id":"c","topic_key":"t","value":"never"}],
+"character_memories":[{"owner_id":"a","topic_key":"m","summary":"gift"},{"owner_id":"ghost","topic_key":"m","summary":"bad"}],
+"episode":{"title":"day","summary":"shop","start_seq":7,"end_seq":8,"witness_ids":["c"],"source_seqs":[8]}}"#;
+fn apply(tx: &Transaction<'_>, start: i64, end: i64, text: &str) -> Result<extract::Counts> {
+    let span = extract::select_span(tx, "s", "scene", Some(start), Some(end))?;
+    extract::apply(tx, &span, extract::parse_extraction_json(text)?, true)
+}
+fn snapshot(tx: &Transaction<'_>, id: &str) -> MemorySnapshot {
+    list_memories(tx, id, &[], false, true).unwrap()
+}
+fn mark(tx: &Transaction<'_>, story: &str) -> (i64, i64) {
+    let (a, b, _) = watermarks(tx, story, "scene").unwrap();
+    (a, b)
+}
+fn change(tx: &Transaction<'_>, kind: &str, id: &str, action: Mutation) -> String {
+    mutate_item(tx, "s", kind, id, action).unwrap().0.id
+}
+#[test]
+fn bounds_and_audience_homogeneity() -> Result<()> {
+    let mut c = db(true);
+    let tx = c.transaction()?;
+    append(&tx, &["a", "b"])?;
+    append(&tx, &["b", "a"])?;
+    append(&tx, &["a"])?;
+    append(&tx, &[])?;
+    let span = extract::select_span(&tx, "s", "scene", None, None)?;
+    assert_eq!((span.start, span.end), (1, 2));
+    assert_eq!(span.audience, ["a", "b"]);
+    for (a, b) in [(1, 3), (4, 4), (5, 6)] {
+        assert_eq!(
+            extract::select_span(&tx, "s", "scene", Some(a), Some(b))
+                .err()
+                .unwrap()
+                .code(),
+            "VALIDATION_ERROR"
+        );
+    }
+    let note = json!({"kind":"rule","note_key":"k","body":"ok"});
+    for bad in [
+        json!({"short_term_notes":vec![note;33]}),
+        json!({"world_facts":[{"kind":"wrong","fact_key":"f","title":"a"}]}),
+        json!({"episode":{"title":"ok","summary":"é".repeat(2049)}}),
+        json!({"character_memories":[{"owner_id":"a","topic_key":" ","summary":"a"}]}),
+    ] {
+        assert_eq!(
+            extract::parse_extraction_json(&bad.to_string())
+                .err()
+                .unwrap()
+                .code(),
+            "MEMORY_EXTRACT_PARSE_ERROR"
+        );
+    }
+    assert!(extract::parse_extraction_json(&" ".repeat(262145)).is_err());
+    Ok(())
+}
+#[test]
+fn full_span_dependencies_anchor_and_branch_local_coverage() -> Result<()> {
+    let mut c = db(true);
+    let tx = c.transaction()?;
+    for _ in 1..=15 {
+        append(&tx, &["a", "b"])?;
+    }
+    let counts = apply(&tx, 1, 15, ALL)?;
+    assert_eq!(
+        (
+            counts.notes,
+            counts.facts,
+            counts.beliefs,
+            counts.memories,
+            counts.episode,
+            counts.invalid_owners
+        ),
+        (1, 1, 1, 1, true, 2)
+    );
+    let m = snapshot(&tx, "s");
+    assert_eq!(m.world_facts[0].witness_ids, ["a"]);
+    let ep = &m.episodes[0];
+    assert_eq!((ep.start_seq, ep.end_seq), (1, 15));
+    assert_eq!(ep.witness_ids, ["a", "b"]);
+    assert_eq!(
+        tx.query_row("SELECT count(*) FROM memory_sources", [], |r| r
+            .get::<_, i64>(0))?,
+        60
+    );
+    assert_eq!(
+        tx.query_row(
+            "SELECT count(*) FROM memory_versions WHERE anchor=15",
+            [],
+            |r| r.get::<_, i64>(0)
+        )?,
+        5
+    );
+    let early = s::fork_story(&tx, "s", 10, "early")?.id;
+    let e = snapshot(&tx, &early);
+    assert!(
+        e.episodes.is_empty()
+            && e.world_facts.is_empty()
+            && e.beliefs.is_empty()
+            && e.character_memories.is_empty()
+            && e.short_term_notes.is_empty()
+    );
+    assert_eq!(mark(&tx, &early), (0, 0));
+    let id = change(
+        &tx,
+        "short_term_note",
+        &m.short_term_notes[0].id,
+        Mutation::Pin,
+    );
+    assert_eq!(
+        tx.query_row(
+            "SELECT count(*) FROM short_term_note_sources WHERE note_id=?",
+            [id],
+            |r| r.get::<_, i64>(0)
+        )?,
+        15
+    );
+    let full = s::fork_story(&tx, "s", 15, "full")?.id;
+    s::mutate_event(
+        &tx,
+        &MemoryMutationHook,
+        &full,
+        3,
+        EventMutation::EditBody("new".into()),
+    )?;
+    assert_eq!(mark(&tx, &full), (0, 0));
+    let m = snapshot(&tx, &full);
+    assert_eq!(m.short_term_notes[0].status, "expired");
+    assert_eq!(m.episodes[0].version.status, "stale");
+    assert_eq!(mark(&tx, "s"), (15, 0));
+    apply(&tx, 1, 4, "{}")?;
+    for action in [
+        EventMutation::SoftDelete,
+        EventMutation::Purge,
+        EventMutation::EditBody("x".into()),
+    ] {
+        let child = s::fork_story(&tx, "s", 15, "child")?.id;
+        s::mutate_event(&tx, &MemoryMutationHook, &child, 5, action)?;
+        assert_eq!(mark(&tx, &child), (4, 0));
+    }
+    assert_eq!(mark(&tx, "s"), (15, 0));
+    Ok(())
+}
+#[test]
+fn contiguous_out_of_order_and_protected_writes() -> Result<()> {
+    let mut c = db(true);
+    let tx = c.transaction()?;
+    for _ in 1..=100 {
+        append(&tx, &["a", "b"])?;
+    }
+    assert_eq!(extract::select_span(&tx, "s", "scene", None, None)?.end, 50);
+    assert!(extract::select_span(&tx, "s", "scene", Some(1), Some(51)).is_err());
+    apply(&tx, 51, 100, ALL)?;
+    assert_eq!(mark(&tx, "s"), (0, 0));
+    let m = snapshot(&tx, "s");
+    let note = change(
+        &tx,
+        "short_term_note",
+        &m.short_term_notes[0].id,
+        Mutation::Pin,
+    );
+    change(&tx, "short_term_note", &note, Mutation::Suppress);
+    change(
+        &tx,
+        "world_fact",
+        &m.world_facts[0].id,
+        Mutation::Edit("edited".into()),
+    );
+    upsert_character_memory(
+        &tx,
+        CharacterMemoryInput {
+            story_id: "s".into(),
+            owner_id: "a".into(),
+            topic_key: "m".into(),
+            summary: "manual".into(),
+            ..Default::default()
+        },
+    )?;
+    for _ in 0..2 {
+        let count = apply(&tx, 1, 50, ALL)?;
+        assert_eq!((count.overrides, count.older), (2, 2));
+        assert_eq!(mark(&tx, "s"), (100, 0));
+    }
+    let count = apply(&tx, 51, 100, ALL)?;
+    assert_eq!(count.overrides, 2);
+    let m = snapshot(&tx, "s");
+    let n = &m.short_term_notes[0];
+    assert!(n.pinned && n.suppressed);
+    assert_ne!(n.id, note);
+    assert_eq!(m.character_memories[0].summary, "manual");
+    assert_eq!(m.world_facts[0].title, "edited");
+    Ok(())
+}
+
+fn episode(tx: &Transaction<'_>, seq: i64, ids: &[&str]) -> Result<String> {
+    append_episode(
+        tx,
+        SummaryInput {
+            story_id: "s".into(),
+            lineage_id: format!("e{seq}"),
+            start_seq: seq,
+            end_seq: seq,
+            summary: format!("secret{seq}"),
+            source_seqs: vec![seq],
+            witness_ids: Some(ids.iter().map(|s| s.to_string()).collect()),
+        },
+        "title",
+        "1970-01-01",
+    )
+}
+fn plan(tx: &Transaction<'_>, story: &str, tier: u8) -> Result<compress::Plan> {
+    compress::plan(
+        tx,
+        compress::Scope {
+            story: story.into(),
+            tier,
+            channel: None,
+            start: 1,
+            end: s::tip_seq(tx, story)?,
+        },
+    )
+}
+fn run(tx: &Transaction<'_>, story: &str, tier: u8, expected: (u32, u32)) -> Result<()> {
+    let plan = plan(tx, story, tier)?;
+    let prompts = plan.prompts(None);
+    assert_eq!(prompts.len(), expected.0 as usize);
+    assert!(plan.unchanged(tx)?);
+    let outputs = prompts
+        .iter()
+        .map(|_| compress::parse(r#"{"title":"private","summary":"compressed"}"#).unwrap())
+        .collect();
+    assert_eq!(plan.apply(tx, outputs)?, expected);
+    Ok(())
+}
+#[test]
+fn migration_backfills_and_protects_legacy_rows() -> Result<()> {
+    let mut c = db(false);
+    let tx = c.transaction()?;
+    append(&tx, &["a", "b"])?;
+    let id = upsert_short_term(
+        &tx,
+        UpsertShortTermNoteInput {
+            story_id: "s".into(),
+            kind: "goal".into(),
+            note_key: "n".into(),
+            body: "legacy".into(),
+            origin_seq: None,
+            witness_ids: None,
+            pinned: None,
+        },
+    )?
+    .id;
+    let key = compress::witness_key(&["a".into(), "b".into()])?;
+    let block = append_arc_block(
+        &tx,
+        SummaryInput {
+            story_id: "s".into(),
+            lineage_id: format!("blk:t2:*:1-1:{}", &key[..16]),
+            start_seq: 1,
+            end_seq: 1,
+            summary: "legacy".into(),
+            source_seqs: vec![1],
+            witness_ids: None,
+        },
+        ArcBlockInput {
+            arc_lineage_id: "arc:t2:*:1-1".into(),
+            witness_key: key,
+            tier: 2,
+            title: "old".into(),
+            parents: vec![],
+        },
+    )?;
+    tx.execute_batch(s::MEMORY_OPS_MIGRATION.sql)?;
+    assert_eq!(apply(&tx, 1, 1, ALL)?.overrides, 1);
+    assert_eq!(snapshot(&tx, "s").short_term_notes[0].id, id);
+    tx.execute(
+        "UPDATE arc_blocks SET suppressed=1,status='stale' WHERE id=?",
+        [&block],
+    )?;
+    run(&tx, "s", 2, (0, 1))?;
+    assert_eq!(snapshot(&tx, "s").arc_blocks[0].version.id, block);
+    tx.execute("DELETE FROM arc_block_witnesses WHERE person_id='b'", [])?;
+    assert_eq!(plan(&tx, "s", 2).unwrap_err().code(), "VALIDATION_ERROR");
+    Ok(())
+}
+#[test]
+fn exact_witness_partitions_and_cap() -> Result<()> {
+    let mut c = db(true);
+    let tx = c.transaction()?;
+    let a = compress::witness_key(&["a".into(), "b".into()])?;
+    assert_eq!(a.len(), 64);
+    assert_ne!(a, compress::witness_key(&["a\0b".into()])?);
+    append(&tx, &["a", "b"])?;
+    assert_eq!(
+        plan(&tx, "s", 2).unwrap_err().code(),
+        "MEMORY_NOTHING_TO_COMPRESS"
+    );
+    episode(&tx, 1, &[])?;
+    assert_eq!(plan(&tx, "s", 2).unwrap_err().code(), "VALIDATION_ERROR");
+    episode(&tx, 1, &["a", "b"])?;
+    let groups: &[&[&str]] = &[
+        &["a\0b"],
+        &["a"],
+        &["b"],
+        &["c"],
+        &["d"],
+        &["a", "c"],
+        &["a", "d"],
+        &["b", "d"],
+    ];
+    for (i, ids) in groups.iter().enumerate() {
+        let n = append(&tx, ids)?;
+        episode(&tx, n, ids)?;
+        if i == 0 {
+            let prompts = plan(&tx, "s", 2)?.prompts(None);
+            assert_eq!(prompts.len(), 2);
+            assert!(prompts
+                .iter()
+                .all(|p| p.contains("secret1") ^ p.contains("secret2")));
+        }
+    }
+    assert_eq!(plan(&tx, "s", 2).unwrap_err().code(), "VALIDATION_ERROR");
+    Ok(())
+}
+fn pair(tx: &Transaction<'_>) -> Result<(String, String)> {
+    append(tx, &["a"])?;
+    append(tx, &["b"])?;
+    let one = episode(tx, 1, &["a"])?;
+    let two = episode(tx, 2, &["b"])?;
+    run(tx, "s", 2, (2, 0))?;
+    Ok((one, two))
+}
+fn block(tx: &Transaction<'_>, who: &str) -> String {
+    list_memories(tx, "s", &[who.into()], false, true)
+        .unwrap()
+        .arc_blocks[0]
+        .version
+        .id
+        .clone()
+}
+#[test]
+fn protected_block_survives_excluded_source_and_arc_replacement() -> Result<()> {
+    let mut c = db(true);
+    let tx = c.transaction()?;
+    let (one, two) = pair(&tx)?;
+    let arc = snapshot(&tx, "s").arcs[0].id.clone();
+    let arc = change(&tx, "arc", &arc, Mutation::Pin);
+    let arc = change(&tx, "arc", &arc, Mutation::Suppress);
+    change(&tx, "arc", &arc, Mutation::Edit("manual title".into()));
+    let b1 = change(
+        &tx,
+        "arc_block",
+        &block(&tx, "a"),
+        Mutation::Edit("protected".into()),
+    );
+    let one = change(&tx, "episode", &one, Mutation::Suppress);
+    change(&tx, "episode", &two, Mutation::Edit("changed".into()));
+    run(&tx, "s", 2, (1, 0))?;
+    let arc = snapshot(&tx, "s").arcs.remove(0);
+    assert!(arc.pinned && arc.suppressed && arc.user_override);
+    assert!(tx.prepare("SELECT 1 FROM arcs WHERE id=? AND title='manual title' AND id NOT IN(SELECT memory_id FROM memory_auto_origins)")?.exists([&arc.id])?);
+    assert!(tx
+        .prepare("SELECT 1 FROM arc_block_memberships WHERE arc_id=? AND block_id=?")?
+        .exists([&arc.id, &b1])?);
+    change(&tx, "episode", &one, Mutation::Unsuppress);
+    run(&tx, "s", 2, (0, 2))?;
+    let b1 = change(&tx, "arc_block", &b1, Mutation::Suppress);
+    run(&tx, "s", 2, (0, 2))?;
+    assert_eq!(block(&tx, "a"), b1);
+    Ok(())
+}
+#[test]
+fn partial_reuse_membership_and_fork_isolated_cascade() -> Result<()> {
+    let mut c = db(true);
+    let tx = c.transaction()?;
+    let (_, two) = pair(&tx)?;
+    let b1 = block(&tx, "a");
+    let child = s::fork_story(&tx, "s", 2, "child")?.id;
+    run(&tx, &child, 2, (0, 2))?;
+    change(&tx, "episode", &two, Mutation::Edit("changed".into()));
+    run(&tx, "s", 2, (1, 1))?;
+    let arc = snapshot(&tx, "s").arcs.remove(0);
+    assert_eq!(block(&tx, "a"), b1);
+    for id in [&b1, &block(&tx, "b")] {
+        assert!(tx
+            .prepare("SELECT 1 FROM arc_block_memberships WHERE arc_id=? AND block_id=?")?
+            .exists([&arc.id, id])?);
+    }
+    assert_eq!(mark(&tx, "s").1, 2);
+    let rev = s::bump_revision(&tx)?;
+    tx.execute(
+        "INSERT INTO memory_version_edges VALUES('episode',?,'arc_block',?,'s',?)",
+        params![two, b1, rev],
+    )?;
+    mutate_item(&tx, &child, "episode", &two, Mutation::Suppress)?;
+    let inherited = snapshot(&tx, &child);
+    assert_eq!(
+        inherited
+            .arc_blocks
+            .iter()
+            .find(|b| b.version.id == b1)
+            .unwrap()
+            .version
+            .status,
+        "active"
+    );
+    assert_eq!(mark(&tx, &child).1, 1);
+    s::mutate_event(
+        &tx,
+        &MemoryMutationHook,
+        "s",
+        1,
+        EventMutation::EditBody("changed".into()),
+    )?;
+    assert_eq!(mark(&tx, "s").1, 0);
+    let m = snapshot(&tx, "s");
+    assert_eq!(m.arcs[0].id, arc.id);
+    assert_eq!(m.arcs[0].status, "stale");
+    assert_eq!(
+        m.arc_blocks
+            .iter()
+            .find(|b| b.version.id == b1)
+            .unwrap()
+            .version
+            .status,
+        "stale"
+    );
+    Ok(())
+}
+#[test]
+fn no_tier_three_recursion_and_mutation_edges() -> Result<()> {
+    let mut c = db(true);
+    let tx = c.transaction()?;
+    append(&tx, &["a"])?;
+    let episode = episode(&tx, 1, &["a"])?;
+    run(&tx, "s", 2, (1, 0))?;
+    run(&tx, "s", 3, (1, 0))?;
+    run(&tx, "s", 3, (0, 1))?;
+    let child = s::fork_story(&tx, "s", 1, "child")?.id;
+    let mut id = block(&tx, "a");
+    for action in [
+        Mutation::Pin,
+        Mutation::Suppress,
+        Mutation::Unsuppress,
+        Mutation::Edit("manual".into()),
+    ] {
+        let edited = matches!(action, Mutation::Edit(_));
+        id = change(&tx, "arc_block", &id, action);
+        assert!(tx
+            .prepare("SELECT 1 FROM arc_blocks WHERE id=? AND title='private'")?
+            .exists([&id])?);
+        assert_eq!(
+            tx.prepare("SELECT 1 FROM memory_auto_origins WHERE memory_id=?")?
+                .exists([&id])?,
+            !edited
+        );
+        for sql in [
+            "SELECT 1 FROM memory_version_edges WHERE parent_id=?",
+            "SELECT 1 FROM memory_version_edges WHERE child_id=?",
+            "SELECT 1 FROM arc_block_memberships WHERE block_id=?",
+        ] {
+            assert!(tx.prepare(sql)?.exists([&id])?);
+        }
+    }
+    assert!(snapshot(&tx, "s")
+        .arc_blocks
+        .iter()
+        .any(|b| b.version.status == "stale"));
+    assert!(snapshot(&tx, &child)
+        .arc_blocks
+        .iter()
+        .all(|b| b.version.status == "active"));
+    let (new, _) = mutate_item(&tx, &child, "episode", &episode, Mutation::Pin)?;
+    mutate_item(
+        &tx,
+        &child,
+        "episode",
+        &new.id,
+        Mutation::Edit("new".into()),
+    )?;
+    assert!(snapshot(&tx, &child)
+        .arc_blocks
+        .iter()
+        .all(|b| b.version.status == "stale"));
+    Ok(())
+}
+
+#[test]
+fn deleting_an_uncovered_gap_advances_at_the_post_update_hook() -> Result<()> {
+    let mut c = db(true);
+    let tx = c.transaction()?;
+    for _ in 0..3 {
+        append(&tx, &["a"])?;
+    }
+    apply(&tx, 1, 1, "{}")?;
+    apply(&tx, 3, 3, "{}")?;
+    assert_eq!(mark(&tx, "s"), (1, 0));
+    s::mutate_event(&tx, &MemoryMutationHook, "s", 2, EventMutation::SoftDelete)?;
+    assert_eq!(mark(&tx, "s"), (3, 0));
+    Ok(())
+}
+
+#[test]
+fn replacing_episode_and_mutating_tier_two_invalidate_descendants() -> Result<()> {
+    let mut c = db(true);
+    let tx = c.transaction()?;
+    append(&tx, &["a"])?;
+    episode(&tx, 1, &["a"])?;
+    run(&tx, "s", 2, (1, 0))?;
+    run(&tx, "s", 3, (1, 0))?;
+    let b = block(&tx, "a");
+    for action in [Mutation::Edit("edited".into()), Mutation::Suppress] {
+        let child = s::fork_story(&tx, "s", 1, "child")?.id;
+        let (changed, _) = mutate_item(&tx, &child, "arc_block", &b, action)?;
+        let snap = snapshot(&tx, &child);
+        assert!(snap
+            .arc_blocks
+            .iter()
+            .any(|b| b.version.id != changed.id && b.version.status == "stale"));
+        assert!(snapshot(&tx, "s")
+            .arc_blocks
+            .iter()
+            .all(|b| b.version.status == "active"));
+    }
+    episode(&tx, 1, &["a"])?;
+    assert!(snapshot(&tx, "s")
+        .arc_blocks
+        .iter()
+        .all(|b| b.version.status == "stale"));
+    assert_eq!(mark(&tx, "s").1, 0);
+    Ok(())
+}

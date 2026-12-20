@@ -267,11 +267,47 @@ pub struct PromptInput {
     pub system: String,
     pub dynamic: String,
     pub pinned: Vec<String>,
-    pub memory: Vec<String>,
+    pub short_term: Vec<String>,
+    pub recalled_memory: Vec<String>,
     pub history: Vec<Message>,
     pub recent: Vec<Message>,
     pub input: String,
     pub injections: Vec<(usize, Message)>,
+}
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct SelectedMemoryIndices {
+    pub pinned_indices: Vec<usize>,
+    pub short_term_indices: Vec<usize>,
+    pub recalled_indices: Vec<usize>,
+}
+
+pub fn select_fitting_records(items: &[String], mut budget: u32) -> (Vec<usize>, u32) {
+    let mut accepted = Vec::new();
+    for (index, item) in items.iter().enumerate() {
+        if let Some(left) = budget.checked_sub(tokens(item)) {
+            accepted.push(index);
+            budget = left;
+        }
+    }
+    (accepted, budget)
+}
+pub fn select_memory_for_buckets(
+    pinned: &[String],
+    short_term: &[String],
+    recalled: &[String],
+    short_budget: u32,
+    recall_budget: u32,
+) -> (SelectedMemoryIndices, u32) {
+    let (short_term_indices, left) = select_fitting_records(short_term, short_budget);
+    let (recalled_indices, _) = select_fitting_records(recalled, recall_budget);
+    (
+        SelectedMemoryIndices {
+            pinned_indices: (0..pinned.len()).collect(),
+            short_term_indices,
+            recalled_indices,
+        },
+        left,
+    )
 }
 impl PromptZones {
     pub(crate) fn suffix(&self) -> Vec<Message> {
@@ -287,7 +323,25 @@ impl PromptZones {
         x: PromptInput,
         p: &ProviderProfile,
         epoch: i64,
-    ) -> Result<(GenerateRequest, CacheDiagnostics, ContextPlanResult)> {
+    ) -> Result<(
+        GenerateRequest,
+        CacheDiagnostics,
+        ContextPlanResult,
+        SelectedMemoryIndices,
+    )> {
+        Self::assemble_ranked(x, p, epoch, &[])
+    }
+    pub fn assemble_ranked(
+        x: PromptInput,
+        p: &ProviderProfile,
+        epoch: i64,
+        short_term_ranks: &[usize],
+    ) -> Result<(
+        GenerateRequest,
+        CacheDiagnostics,
+        ContextPlanResult,
+        SelectedMemoryIndices,
+    )> {
         let fixed = tokens(&x.system).saturating_add(16);
         let available = p.max_context_tokens.saturating_sub(p.max_output_tokens);
         let cap = (u64::from(available.saturating_sub(fixed)) * 3 / 5) as u32;
@@ -309,19 +363,32 @@ impl PromptZones {
             static_system_tokens: prefix.saturating_add(tokens(&dynamic)).saturating_add(16),
             current_user_input_tokens: mandatory,
             pinned_memory_tokens: sum(&x.pinned),
-            active_short_term_tokens: sum(&x.memory),
+            active_short_term_tokens: sum(&x.short_term),
             recent_k_tokens: charge(&x.recent),
         };
         let plan = plan_four_buckets(&config)?;
-        for line in x.pinned {
-            dynamic.push_str(&line)
+        let (selected, left) = select_memory_for_buckets(
+            &x.pinned,
+            &x.short_term,
+            &x.recalled_memory,
+            plan.bucket1_used_tokens - config.pinned_memory_tokens,
+            plan.bucket2_dynamic_budget,
+        );
+        for line in &x.pinned {
+            dynamic.push_str(line)
         }
-        let mut left = plan.bucket1_used_tokens - config.pinned_memory_tokens;
-        for line in x.memory {
-            if let Some(rest) = left.checked_sub(tokens(&line)) {
-                dynamic.push_str(&line);
-                left = rest
+        // Each short-term rank counts recalled records preceding it before budget selection.
+        let mut recalled = selected.recalled_indices.iter().copied().peekable();
+        for &i in &selected.short_term_indices {
+            while let Some(j) =
+                recalled.next_if(|&j| j < short_term_ranks.get(i).copied().unwrap_or_default())
+            {
+                dynamic.push_str(&x.recalled_memory[j]);
             }
+            dynamic.push_str(&x.short_term[i]);
+        }
+        for j in recalled {
+            dynamic.push_str(&x.recalled_memory[j]);
         }
         let mut messages = tail(x.recent, left);
         messages.push(input);
@@ -350,6 +417,27 @@ impl PromptZones {
             },
             diag,
             plan,
+            selected,
         ))
+    }
+}
+
+#[cfg(test)]
+mod memory_tests {
+    use super::*;
+    #[test]
+    fn whole_records_and_independent_budgets() {
+        let records = vec![
+            "too long".to_string(),
+            "é".to_string(),
+            "abc".to_string(),
+            "a".to_string(),
+        ];
+        assert_eq!(select_fitting_records(&records, 3), (vec![1, 3], 0));
+        let (accepted, left) = select_memory_for_buckets(&["pin".into()], &records, &records, 2, 5);
+        assert_eq!(accepted.pinned_indices, [0]);
+        assert_eq!(accepted.short_term_indices, [1]);
+        assert_eq!(accepted.recalled_indices, [1, 2]);
+        assert_eq!(left, 0);
     }
 }

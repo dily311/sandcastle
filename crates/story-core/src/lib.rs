@@ -71,7 +71,12 @@ pub struct MutationContext<'a> {
     pub is_delete: bool,
 }
 
+mod memory_ops;
+pub use memory_ops::*;
 pub trait EventMutationHook: Send + Sync {
+    fn after_event_mutated(&self, _tx: &Transaction<'_>, _ctx: &MutationContext<'_>) -> Result<()> {
+        Ok(())
+    }
     fn before_event_mutated(&self, tx: &Transaction<'_>, ctx: &MutationContext<'_>) -> Result<()>;
 }
 mod model;
