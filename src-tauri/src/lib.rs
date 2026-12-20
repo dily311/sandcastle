@@ -3,6 +3,8 @@
 pub mod diag;
 pub mod ipc;
 pub mod lifecycle;
+#[cfg(feature = "phase0-fault-inject")]
+mod soak_driver;
 
 use std::{
     path::PathBuf,
@@ -227,7 +229,12 @@ pub fn run() {
                 // 3) Open pure-Rust TaskManager + single-writer SQLite DbActor.
                 let db_path = init_dir.join("tasks.db");
                 let sink = Arc::new(TauriTaskEventSink::new(app_handle.clone()));
-                let mgr = match TaskManager::open_file(db_path, sink, TaskManagerConfig::default()) {
+                let config = TaskManagerConfig::default();
+                #[cfg(feature = "phase0-fault-inject")]
+                let scenario = std::env::var("SANDCASTLE_V3_SOAK_SCENARIO").ok();
+                #[cfg(feature = "phase0-fault-inject")]
+                let config = soak_driver::configure(config, scenario.as_deref(), &init_ctrl);
+                let mgr = match TaskManager::open_file(db_path, sink, config) {
                     Ok(m) => m,
                     Err(err) => {
                         init_ctrl
@@ -281,8 +288,24 @@ pub fn run() {
                     db_meta.pragmas_verified,
                     Some(drain_hook),
                 );
-                if res.is_ok() {
-                    init_ctrl.logger.info("app", "Phase 0 shell Ready");
+                match res {
+                    Ok(()) => {
+                        init_ctrl.logger.info("app", "Phase 0 shell Ready");
+                        #[cfg(feature = "phase0-fault-inject")]
+                        if let Some(scenario) = scenario {
+                            if let Err(err) = soak_driver::run(scenario, mgr, init_dir.join("logs")).await {
+                                init_ctrl.logger.error("soak", format!("Failed to write soak result: {err}"));
+                            }
+                            trigger_nonblocking_shutdown(&app_handle, "soak_complete");
+                        }
+                    }
+                    Err(Some(drain)) => {
+                        // The original deadline expired. Close the late actor without
+                        // delaying exit or releasing the retained instance lock.
+                        let outcome = drain(SHUTDOWN_DEADLINE).await;
+                        init_ctrl.logger.warn("lifecycle", format!("Late startup drain: {outcome:?}"));
+                    }
+                    Err(None) => {} // Shutdown collected the hook.
                 }
             });
 

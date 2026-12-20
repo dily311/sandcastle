@@ -12,9 +12,9 @@
 - **Parallel branches**: `v3-be/<slice>` (Backend) and `v3-fe/<slice>` (Frontend). Never `v3/...` (ref namespace collision on Git `files` backend).
 - **Ownership**:
   - `plans/contracts/**`, `src/lib/bindings.ts`, `scripts/soak/**`: **Orchestrator (Antigravity)** only. `bindings.ts` generated strictly via `cargo run --bin export-bindings` (0-diff enforced).
-  - `crates/**`, `src-tauri/**`: **Backend Track**.
-  - `src/**` (except `src/lib/bindings.ts`), `e2e/**`: **Frontend Track** (codes against committed `bindings.ts` + golden JSON contract mocks).
-- **Collaboration Rule**: Antigravity orchestrates & integrates; GPT Astra 6.3 reviews (P0 blockers vs non-blocking P1/P2; **PASS if 0 P0s**) and executes delegated slices in English.
+  - `crates/**`, `src-tauri/**`: **Backend Track — GPT Astra 6.3** (primary Rust backend implementer & P0 reviewer).
+  - `src/**` (except `src/lib/bindings.ts`), `e2e/**`: **Lightweight Test Frontend Track — Antigravity / Gemini Hydrogen** (kept minimal for contract/behavior verification only; production UI will be built externally).
+- **Collaboration Rule**: Antigravity leads/orchestrates & integrates; GPT Astra 6.3 implements backend slices and performs P0 reviews (**PASS if 0 P0s**) strictly in English.
 
 ---
 

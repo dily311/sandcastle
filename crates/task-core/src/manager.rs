@@ -53,9 +53,7 @@ impl Default for TaskManagerConfig {
 }
 
 struct ActiveWorkerEntry {
-    attempt_id: String,
     cancel: CancellationToken,
-    cancel_requested: Arc<AtomicBool>,
     done_rx: watch::Receiver<bool>,
 }
 
@@ -76,7 +74,9 @@ pub struct TaskManager {
 
     // Runtime tracking
     pending_queue: Mutex<VecDeque<PendingEntry>>,
-    active_workers: Mutex<HashMap<String, ActiveWorkerEntry>>,
+    // (task ID, Running version) identifies one attempt even before SQLite returns
+    // its attempt ID. A resumed attempt can never replace a draining supervisor.
+    active_workers: Mutex<HashMap<(String, u64), ActiveWorkerEntry>>,
     active_progress: Mutex<HashMap<String, ProgressSnapshot>>,
     leaked_workers: AtomicU32,
     degraded_reason: Mutex<Option<String>>,
@@ -267,13 +267,11 @@ impl TaskManager {
             }
             // Signal matching active worker (if running). Permit remains held by supervisor
             // until the worker JoinHandle terminates!
-            if let Some(att_id) = cancelled_attempt_id {
+            if cancelled_attempt_id.is_some() {
                 let active = self.active_workers.lock().unwrap_or_else(|e| e.into_inner());
-                if let Some(entry) = active.get(&task.id) {
-                    if entry.attempt_id == *att_id {
-                        entry.cancel_requested.store(true, Ordering::SeqCst);
-                        entry.cancel.cancel();
-                    }
+                // The successful cancel transaction matched this exact Running version.
+                if let Some(entry) = active.get(&(task.id.clone(), expected_version)) {
+                    entry.cancel.cancel();
                 }
             }
             self.emit_lifecycle(
@@ -450,17 +448,21 @@ impl TaskManager {
                 active
                     .values()
                     .map(|entry| {
-                        entry.cancel_requested.store(true, Ordering::SeqCst);
                         entry.cancel.cancel();
                         entry.done_rx.clone()
                     })
                     .collect()
             };
 
-            if let Ok((changed, rev)) = self.db.interrupt_all_nonterminal().await {
-                for (task_id, att_id, ver) in changed {
-                    self.emit_lifecycle(rev, task_id, att_id, TaskStatus::Interrupted, ver);
+            match self.db.interrupt_all_nonterminal().await {
+                Ok((changed, rev)) => {
+                    for (task_id, att_id, ver) in changed {
+                        self.emit_lifecycle(rev, task_id, att_id, TaskStatus::Interrupted, ver);
+                    }
                 }
+                // Still join the workers and close SQLite. A later successful retry
+                // must not erase evidence of a failed interruption transaction.
+                Err(err) => self.mark_degraded(&format!("DB_INTERRUPT_FAILED: {err}")),
             }
 
             if waiters.is_empty() {
@@ -521,6 +523,9 @@ impl TaskManager {
 
     fn enqueue_pending(&self, task_id: String, expected_version: u64) {
         let mut q = self.pending_queue.lock().unwrap_or_else(|e| e.into_inner());
+        if self.shutting_down.load(Ordering::SeqCst) {
+            return;
+        }
         q.push_back(PendingEntry {
             task_id,
             expected_version,
@@ -528,10 +533,7 @@ impl TaskManager {
     }
 
     fn pump_queue(self: &Arc<Self>) {
-        if self.shutting_down.load(Ordering::SeqCst) {
-            return;
-        }
-        loop {
+        while !self.shutting_down.load(Ordering::SeqCst) {
             let Ok(permit) = self.semaphore.clone().try_acquire_owned() else {
                 break;
             };
@@ -540,7 +542,16 @@ impl TaskManager {
                 q.pop_front()
             };
             let Some(entry) = next else {
+                #[cfg(test)]
+                if let Some(hook) = &self.failpoint {
+                    hook("empty_queue_before_release");
+                }
                 drop(permit);
+                // A producer may have queued work and failed to acquire this
+                // last permit between pop_front and drop.
+                if !self.pending_queue.lock().unwrap_or_else(|e| e.into_inner()).is_empty() {
+                    continue;
+                }
                 break;
             };
             let this = Arc::clone(self);
@@ -551,30 +562,54 @@ impl TaskManager {
     }
 
     async fn run_scheduled(self: Arc<Self>, entry: PendingEntry, permit: OwnedSemaphorePermit) {
-        // Hold `permit` in scope until the worker JoinHandle ACTUALLY exits!
-        if self.shutting_down.load(Ordering::SeqCst) {
-            drop(permit);
-            return;
+        // Pending -> Running increments version exactly once. Register before
+        // issuing the DB command so even a cancel racing its reply has a token.
+        let key = (entry.task_id.clone(), entry.expected_version + 1);
+        let cancel = CancellationToken::new();
+        let (done_tx, done_rx) = watch::channel(false);
+        {
+            let mut active = self.active_workers.lock().unwrap_or_else(|e| e.into_inner());
+            if self.shutting_down.load(Ordering::SeqCst) {
+                return;
+            }
+            active.insert(key.clone(), ActiveWorkerEntry { cancel: cancel.clone(), done_rx });
         }
 
+        let permit_safe_to_release = self.run_attempt(entry, cancel).await;
+        {
+            let mut active = self.active_workers.lock().unwrap_or_else(|e| e.into_inner());
+            if permit_safe_to_release {
+                drop(permit);
+            } else {
+                // Permanently quarantine capacity after an unconfirmed abort.
+                permit.forget();
+            }
+            active.remove(&key);
+            let _ = done_tx.send(true);
+        }
+        if permit_safe_to_release {
+            self.pump_queue();
+        }
+    }
+
+    /// Return whether the supervisor can safely release its permit.
+    async fn run_attempt(self: &Arc<Self>, entry: PendingEntry, cancel: CancellationToken) -> bool {
         let started = match self
             .db
-            .start_attempt(entry.task_id.clone(), entry.expected_version)
+            .start_attempt(entry.task_id, entry.expected_version)
             .await
         {
             Ok(v) => v,
-            Err(_) => {
-                // Task was cancelled, interrupted, or already started; release permit & pump next.
-                drop(permit);
-                self.pump_queue();
-                return;
-            }
+            Err(_) => return true,
         };
 
         let (task, attempt, rev) = started;
-        if self.shutting_down.load(Ordering::SeqCst) {
-            drop(permit);
-            return;
+        #[cfg(test)]
+        if let Some(hook) = &self.failpoint {
+            hook("after_start_attempt");
+        }
+        if cancel.is_cancelled() || self.shutting_down.load(Ordering::SeqCst) {
+            return true;
         }
         self.emit_lifecycle(
             rev,
@@ -607,29 +642,10 @@ impl TaskManager {
                     failed_task.version,
                 );
             }
-            drop(permit);
-            self.pump_queue();
-            return;
+            return true;
         };
 
-        let cancel = CancellationToken::new();
-        let cancel_requested = Arc::new(AtomicBool::new(false));
-        let (done_tx, done_rx) = watch::channel(false);
-
-        {
-            let mut active = self.active_workers.lock().unwrap_or_else(|e| e.into_inner());
-            active.insert(
-                task.id.clone(),
-                ActiveWorkerEntry {
-                    attempt_id: attempt.id.clone(),
-                    cancel: cancel.clone(),
-                    cancel_requested: cancel_requested.clone(),
-                    done_rx,
-                },
-            );
-        }
-
-        let manager_for_prog = Arc::clone(&self);
+        let manager_for_prog = Arc::clone(self);
         let db_id_for_prog = self.db.meta().database_id.clone();
         let progress_pub = Arc::new(move |snap: ProgressSnapshot| {
             {
@@ -657,8 +673,14 @@ impl TaskManager {
         );
 
         let task_for_worker = task.clone();
+        if cancel.is_cancelled() || self.shutting_down.load(Ordering::SeqCst) {
+            return true;
+        }
         // Level-1 panic isolation inside worker task + Level-2 supervision on JoinHandle.
         let mut worker_handle = tokio::spawn(async move {
+            if ctx.is_cancelled() {
+                return ExecutorOutcome::Cancelled;
+            }
             match AssertUnwindSafe(executor.execute(&task_for_worker, &ctx))
                 .catch_unwind()
                 .await
@@ -704,7 +726,7 @@ impl TaskManager {
         };
 
         // Finalize DB outcome ONLY if not already cancelled/interrupted (fenced in DbActor).
-        if !cancel_requested.load(Ordering::SeqCst) && !self.shutting_down.load(Ordering::SeqCst) {
+        if !cancel.is_cancelled() && !self.shutting_down.load(Ordering::SeqCst) {
             match outcome {
                 Some(Ok(ExecutorOutcome::Completed { result_text })) => {
                     if let Ok((done_task, done_rev)) = self
@@ -783,16 +805,7 @@ impl TaskManager {
             }
         }
 
-        // Cleanup runtime maps ONLY if this attempt is still the registered entry (fenced!).
-        {
-            let mut active = self.active_workers.lock().unwrap_or_else(|e| e.into_inner());
-            if active
-                .get(&task.id)
-                .is_some_and(|e| e.attempt_id == attempt.id)
-            {
-                active.remove(&task.id);
-            }
-        }
+        // A resume may already be publishing progress for a new attempt.
         {
             let mut prog = self.active_progress.lock().unwrap_or_else(|e| e.into_inner());
             if prog
@@ -802,15 +815,7 @@ impl TaskManager {
                 prog.remove(&task.id);
             }
         }
-        let _ = done_tx.send(true);
-
-        if permit_safe_to_release {
-            drop(permit);
-            self.pump_queue();
-        } else {
-            // Quarantine capacity permanently until process exit so max_concurrency is never exceeded.
-            std::mem::forget(permit);
-        }
+        permit_safe_to_release
     }
 
     pub fn max_concurrency(&self) -> usize {
@@ -832,6 +837,139 @@ impl TaskManager {
 mod tests {
     use super::*;
     use crate::model::{DispatchState, FakeBehavior};
+
+    // Pause only the first visit. The test thread can commit a competing operation
+    // while the scheduler thread still holds its permit.
+    fn paused_manager(
+        point: &'static str,
+    ) -> (Arc<TaskManager>, Arc<tokio::sync::Notify>, std::sync::mpsc::Sender<()>) {
+        let reached = Arc::new(tokio::sync::Notify::new());
+        let signal = reached.clone();
+        let (release, wait) = std::sync::mpsc::channel();
+        let wait = Mutex::new(Some(wait));
+        let config = TaskManagerConfig {
+            max_concurrency: 1,
+            failpoint: Some(Arc::new(move |name| {
+                if name == point {
+                    let receiver = wait.lock().unwrap().take();
+                    if let Some(rx) = receiver {
+                        signal.notify_one();
+                        rx.recv_timeout(Duration::from_secs(5)).unwrap();
+                    }
+                }
+            })),
+            ..Default::default()
+        };
+        let mgr = TaskManager::open_in_memory(Arc::new(NoopEventSink), config).unwrap();
+        (mgr, reached, release)
+    }
+
+    fn hanging_spec() -> FakeTaskSpec {
+        FakeTaskSpec {
+            spec_version: 1,
+            scope_key: "registration".into(),
+            behavior: FakeBehavior::HangUntilCancel {
+                dispatch_first: false,
+                cooperative: true,
+            },
+        }
+    }
+
+    async fn wait_for_idle(mgr: &TaskManager) {
+        tokio::time::timeout(Duration::from_secs(2), async {
+            loop {
+                let stats = mgr.health_stats_sync();
+                if stats.pending_count == 0 && stats.active_workers == 0 && stats.available_permits == 1 {
+                    assert_eq!(stats.leaked_workers, 0);
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await
+        .unwrap();
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn cancel_between_start_commit_and_worker_spawn_releases_permit() {
+        let (mgr, reached, release) = paused_manager("after_start_attempt");
+        mgr.submit_fake("cancel-start".into(), hanging_spec()).await.unwrap();
+        tokio::time::timeout(Duration::from_secs(2), reached.notified()).await.unwrap();
+        let running = &mgr.snapshot().await.unwrap().tasks[0];
+        assert_eq!(running.status, TaskStatus::Running);
+        assert!(matches!(
+            mgr.cancel(&running.id, running.version).await.unwrap(),
+            CancelOutcome::Cancelled { cancelled_attempt_id: Some(_), .. }
+        ));
+        release.send(()).unwrap();
+        wait_for_idle(&mgr).await;
+        assert_eq!(mgr.snapshot().await.unwrap().tasks[0].status, TaskStatus::Cancelled);
+        mgr.verify_invariants().await.unwrap();
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn shutdown_waits_for_starting_supervisor() {
+        let (mgr, reached, release) = paused_manager("after_start_attempt");
+        mgr.submit_fake("shutdown-start".into(), hanging_spec()).await.unwrap();
+        tokio::time::timeout(Duration::from_secs(2), reached.notified()).await.unwrap();
+        assert_eq!(mgr.health_stats_sync().active_workers, 1);
+        let shutdown = mgr.shutdown(Duration::from_secs(2));
+        tokio::pin!(shutdown);
+        tokio::select! {
+            biased;
+            result = &mut shutdown => panic!("shutdown missed starting supervisor: {result:?}"),
+            _ = async {
+                while mgr.snapshot().await.unwrap().tasks[0].status != TaskStatus::Interrupted {
+                    tokio::task::yield_now().await;
+                }
+            } => {}
+        }
+        release.send(()).unwrap();
+        assert_eq!(shutdown.await, ShutdownDrainOutcome::ClosedCleanly);
+        assert_eq!(mgr.health_stats_sync().available_permits, 1);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn submit_while_empty_pump_holds_last_permit_is_not_stranded() {
+        let (mgr, reached, release) = paused_manager("empty_queue_before_release");
+        let pump = mgr.clone();
+        let pumping = tokio::spawn(async move { pump.pump_queue() });
+        tokio::time::timeout(Duration::from_secs(2), reached.notified()).await.unwrap();
+        let spec = FakeTaskSpec {
+            behavior: FakeBehavior::Succeed {
+                delay_ms: 1,
+                result_text: "done".into(),
+                dispatch_first: false,
+            },
+            ..hanging_spec()
+        };
+        mgr.submit_fake("contended".into(), spec).await.unwrap();
+        assert_eq!(mgr.health_stats_sync().pending_count, 1);
+        release.send(()).unwrap();
+        pumping.await.unwrap();
+        wait_for_idle(&mgr).await;
+        assert_eq!(mgr.snapshot().await.unwrap().tasks[0].status, TaskStatus::Completed);
+    }
+
+    #[tokio::test]
+    async fn interrupt_failure_prevents_clean_shutdown_even_if_actor_closes() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("interrupt.db");
+        let mgr = TaskManager::open_file_default(path.clone()).unwrap();
+        let db = rusqlite::Connection::open(path).unwrap();
+        db.execute_batch(
+            "CREATE TRIGGER reject_interrupt BEFORE UPDATE OF status ON tasks
+             WHEN NEW.status = 'interrupted'
+             BEGIN SELECT RAISE(ABORT, 'forced interrupt failure'); END;",
+        ).unwrap();
+        mgr.submit_fake("interrupt".into(), hanging_spec()).await.unwrap();
+        assert_eq!(
+            mgr.shutdown(Duration::from_secs(2)).await,
+            ShutdownDrainOutcome::TimedOutOrDegraded
+        );
+        let status: String = db.query_row("SELECT status FROM tasks", [], |r| r.get(0)).unwrap();
+        assert!(matches!(status.as_str(), "pending" | "running"));
+    }
 
     #[tokio::test]
     async fn db_actor_death_enters_degraded_without_hanging_callers() {

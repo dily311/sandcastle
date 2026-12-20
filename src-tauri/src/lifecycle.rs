@@ -52,6 +52,7 @@ pub enum ResourceDrainOutcome {
 struct LifecycleInner {
     state: AppLifecycleState,
     init_finished: bool,
+    shutdown_past_init_fence: bool,
     instance_lock: Option<InstanceLock>,
     session: Option<SessionSentinel>,
     resource_drain: Option<ResourceDrainFn>,
@@ -78,6 +79,7 @@ impl LifecycleController {
             inner: Arc::new(Mutex::new(LifecycleInner {
                 state: AppLifecycleState::Starting,
                 init_finished: false,
+                shutdown_past_init_fence: false,
                 instance_lock: None,
                 session: None,
                 resource_drain: None,
@@ -115,7 +117,8 @@ impl LifecycleController {
     }
 
     /// Registers acquired startup resources atomically while fencing against shutdown.
-    /// Returns `Err(lock)` / drops resources cleanly if `Draining` already started.
+    /// During draining, shutdown owns the hook until it crosses the init fence.
+    /// After that point the caller must drain late resources itself.
     pub fn complete_startup_ready(
         &self,
         lock: InstanceLock,
@@ -126,6 +129,11 @@ impl LifecycleController {
         resource_drain: Option<ResourceDrainFn>,
     ) -> Result<(), Option<ResourceDrainFn>> {
         let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        if guard.shutdown_past_init_fence {
+            drop(guard);
+            self.retain_late_startup(Some(lock), Some(session));
+            return Err(resource_drain);
+        }
         guard.previous_session_unclean = session.previous().unclean;
         guard.instance_lock = Some(lock);
         guard.session = Some(session);
@@ -137,7 +145,7 @@ impl LifecycleController {
             guard.state,
             AppLifecycleState::Draining | AppLifecycleState::ExitAuthorized
         ) {
-            // Shutdown beat init: hand back the drain hook (or attach it so shutdown drains it)
+            // The shutdown waiter will collect the hook under this same mutex.
             guard.resource_drain = resource_drain;
             guard.init_finished = true;
             drop(guard);
@@ -161,6 +169,11 @@ impl LifecycleController {
         session: Option<SessionSentinel>,
     ) {
         let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        if guard.shutdown_past_init_fence {
+            drop(guard);
+            self.retain_late_startup(lock, session);
+            return;
+        }
         if let Some(l) = lock {
             guard.instance_lock = Some(l);
         }
@@ -180,6 +193,17 @@ impl LifecycleController {
         guard.init_finished = true;
         drop(guard);
         self.init_done_notify.notify_waiters();
+    }
+
+    fn retain_late_startup(&self, lock: Option<InstanceLock>, session: Option<SessionSentinel>) {
+        if let Some(lock) = lock {
+            lock.retain_until_process_exit();
+        }
+        if let Some(mut session) = session {
+            if let Err(err) = session.mark_exit(false, "ShutdownTimedOut") {
+                self.logger.error("lifecycle", format!("Failed to update late session: {err}"));
+            }
+        }
     }
 
     pub fn enter_degraded(&self, reason: impl Into<String>) {
@@ -239,13 +263,15 @@ impl LifecycleController {
         }
 
         // 2. Drain any live engine/DB resources regardless of prior state (`Starting`, `Ready`, `Degraded`).
-        let drain_hook = {
+        let (init_finished, drain_hook) = {
             let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-            guard.resource_drain.take()
+            guard.shutdown_past_init_fence = true;
+            (guard.init_finished, guard.resource_drain.take())
         };
 
-        let mut clean_drain = !matches!(prior_state, AppLifecycleState::Degraded { .. });
-        let mut db_closed_cleanly = true;
+        // A late startup can never upgrade a timed-out drain to a clean exit.
+        let mut clean_drain = init_finished && !matches!(prior_state, AppLifecycleState::Degraded { .. });
+        let mut db_closed_cleanly = init_finished;
 
         if let Some(hook) = drain_hook {
             let remaining = deadline.saturating_sub(started.elapsed());
@@ -261,17 +287,6 @@ impl LifecycleController {
                     }
                 }
             }
-        }
-
-        // If init never even finished before deadline, treat as timed out so we don't falsely claim clean exit.
-        let init_finished = self
-            .inner
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .init_finished;
-        if !init_finished {
-            clean_drain = false;
-            db_closed_cleanly = false;
         }
 
         // 3. Update session sentinel truthfully and handle OS instance lock safely.
@@ -357,6 +372,37 @@ pub struct HealthMeta {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn init_timeout_retains_late_lock_even_after_actor_and_controller_drop() {
+        let dir = tempfile::tempdir().unwrap();
+        let ctrl = LifecycleController::new(DiagLogger::default());
+        let lock = InstanceLock::acquire(dir.path()).unwrap();
+        let session = SessionSentinel::start(dir.path()).unwrap();
+        let mgr = task_core::TaskManager::open_file_default(dir.path().join("tasks.db")).unwrap();
+        let hook: ResourceDrainFn = Box::new(move |budget| {
+            Box::pin(async move {
+                assert_eq!(mgr.shutdown(budget).await, task_core::ShutdownDrainOutcome::ClosedCleanly);
+                ResourceDrainOutcome::ClosedCleanly
+            })
+        });
+        let prior = ctrl.try_begin_draining().unwrap();
+        assert!(!ctrl.run_bounded_shutdown(prior, Duration::ZERO).await);
+        let late = ctrl.complete_startup_ready(lock, session, None, None, true, Some(hook));
+        assert!(ctrl.is_exit_authorized());
+        let late_drain = late.unwrap_err().unwrap();
+        assert_eq!(late_drain(Duration::from_secs(1)).await, ResourceDrainOutcome::ClosedCleanly);
+        drop(ctrl);
+        assert!(matches!(
+            InstanceLock::acquire(dir.path()),
+            Err(crate::diag::instance_lock::InstanceLockError::AlreadyRunning { .. })
+        ));
+        let record: crate::diag::session::SessionRecord = serde_json::from_slice(
+            &std::fs::read(SessionSentinel::path_for(dir.path())).unwrap(),
+        ).unwrap();
+        assert!(!record.clean_exit);
+        assert_eq!(record.exit_reason.as_deref(), Some("ShutdownTimedOut"));
+    }
 
     #[tokio::test]
     async fn shutdown_during_starting_fences_late_init() {
