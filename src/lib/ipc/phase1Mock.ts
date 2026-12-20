@@ -3,11 +3,13 @@ import type {
 	CharacterMemoryV1 as CharacterMemory,
 	ContextPlanInputV1 as ContextPlanInput,
 	ContextPlanResultV1 as ContextPlanResult,
+	CreateStoryInputV1_Deserialize as CreateStoryInput,
 	EventRecordV1_Serialize as EventRecord,
 	IpcErrorV1,
 	MemoryItemKindV1 as MemoryItemKind,
 	MemoryMutationResultV1 as MemoryMutationResult,
 	MemorySnapshotV1_Serialize as MemorySnapshot,
+	PersonKindV1 as PersonKind,
 	PersonRecordV1_Serialize as PersonRecord,
 	ProviderProfileV1 as ProviderProfile,
 	BudgetPolicyV1_Serialize as BudgetPolicy,
@@ -185,7 +187,20 @@ export function planFourBuckets(input: ContextPlanInput): ContextPlanResult {
 
 export interface Phase1MockContext {
 	handlers: Phase1Commands;
+	getPerson: (personId: string) => PersonRecord | undefined;
+	addInternalPerson: (input: {
+		id?: string | null;
+		kind: PersonKind;
+		name: string;
+		cardJson?: string | null;
+		metaJson?: string | null;
+	}) => PersonRecord;
 	getStory: (storyId: string) => StoryRecord | undefined;
+	addInternalStory: (input: CreateStoryInput) => StoryRecord;
+	bumpStoryCacheEpoch: (storyId: string) => string;
+	getEffectiveEvent: (storyId: string, seqStr: string) => EventRecord | null;
+	updateInternalEventSwipe: (storyId: string, seqStr: string, body: string, metaJson: string) => EventRecord;
+	getTimelineSnapshot: (storyId: string) => StoryTimeline;
 	getProfile: (profileId: string) => ProviderProfile | undefined;
 	hasSecret: (profileId: string) => boolean;
 	tipSeqOf: (storyId: string) => bigint;
@@ -197,6 +212,7 @@ export interface Phase1MockContext {
 		actorId: string | null;
 		body: string;
 		audienceIds: string[];
+		metaJson?: string;
 	}) => EventRecord;
 }
 
@@ -390,6 +406,7 @@ export function createPhase1MockState(requireReady: () => void): Phase1MockConte
 		actorId: string | null;
 		body: string;
 		audienceIds: string[];
+		metaJson?: string;
 	}): EventRecord {
 		const storyId = input.storyId;
 		getStory(storyId);
@@ -412,7 +429,7 @@ export function createPhase1MockState(requireReady: () => void): Phase1MockConte
 			place: null,
 			body: input.body,
 			audienceIds: [...new Set(input.audienceIds.map(id => id.trim()).filter(Boolean))],
-			metaJson: "{}",
+			metaJson: normOpt(input.metaJson) ?? "{}",
 			deleted: false,
 			purged: false,
 			rev: "1",
@@ -420,6 +437,113 @@ export function createPhase1MockState(requireReady: () => void): Phase1MockConte
 		events.push(ev);
 		bumpRevision();
 		return structuredClone(ev);
+	}
+
+	function createInternalPerson(input: {
+		id?: string | null;
+		kind: PersonKind;
+		name: string;
+		cardJson?: string | null;
+		metaJson?: string | null;
+	}): PersonRecord {
+		const name = requireText(input.name, "name");
+		const id = normOpt(input.id) ?? nextId("person");
+		if (people.some(p => p.id === id)) {
+			throw { code: "VALIDATION_ERROR", message: `Person ${id} already exists`, retryable: false } satisfies IpcErrorV1;
+		}
+		const ts = nowMs();
+		const person: PersonRecord = {
+			id,
+			kind: input.kind,
+			name,
+			cardJson: normOpt(input.cardJson) ?? "{}",
+			metaJson: normOpt(input.metaJson) ?? "{}",
+			deletedAtMs: null,
+			createdAtMs: ts,
+			updatedAtMs: ts,
+		};
+		people.push(person);
+		bumpRevision();
+		return structuredClone(person);
+	}
+
+	function createInternalStory(input: CreateStoryInput): StoryRecord {
+		const title = requireText(input.title, "title");
+		const id = normOpt(input.id) ?? nextId("story");
+		if (stories.some(s => s.id === id)) {
+			throw { code: "VALIDATION_ERROR", message: `Story ${id} already exists`, retryable: false } satisfies IpcErrorV1;
+		}
+		const ts = nowMs();
+		const story: StoryRecord = {
+			id,
+			title,
+			parentId: null,
+			forkSeq: null,
+			forkRevision: null,
+			personaId: normOpt(input.personaId),
+			clock: {
+				storyId: id,
+				driver: input.clockDriver,
+				storedClockAtMs: input.initialClockAtMs,
+				effectiveClockAtMs: input.initialClockAtMs,
+				anchorRealAtMs: input.clockDriver === "realtime" ? ts : null,
+				paused: false,
+				storyCapHours: input.clockCapHours ?? null,
+				capExceeded: false,
+			},
+			cacheEpoch: "1",
+			metaJson: normOpt(input.metaJson) ?? "{}",
+			deletedAtMs: null,
+			purged: false,
+			createdAtMs: ts,
+			updatedAtMs: ts,
+		};
+		stories.push(story);
+		bumpRevision();
+		return structuredClone({ ...story, clock: computeClock(story) });
+	}
+
+	function bumpStoryCacheEpoch(storyId: string): string {
+		const story = getStory(storyId);
+		story.cacheEpoch = nextBig(story.cacheEpoch);
+		story.updatedAtMs = nowMs();
+		bumpRevision();
+		return story.cacheEpoch;
+	}
+
+	function updateInternalEventSwipe(storyId: string, seqStr: string, body: string, metaJson: string): EventRecord {
+		const story = getStory(storyId);
+		const targetSeq = parseNonNegativeBigInt(requireText(seqStr, "seq"), "seq")!;
+		const current = resolveEvents(storyId).find(e => BigInt(e.seq) === targetSeq && !e.deleted && !e.purged);
+		if (!current) {
+			throw { code: "EVENT_NOT_FOUND", message: `Event ${seqStr} not found on ${storyId}`, retryable: false } satisfies IpcErrorV1;
+		}
+		bumpRevision();
+		const existingOwn = events.find(e => e.ownerStoryId === storyId && BigInt(e.seq) === targetSeq);
+		const shadow: EventRecord = existingOwn ?? {
+			...structuredClone(current),
+			storyId,
+			ownerStoryId: storyId,
+			uid: nextId("evt-shadow"),
+			originUid: current.originUid ?? current.uid,
+		};
+		shadow.body = body;
+		shadow.metaJson = metaJson;
+		shadow.rev = nextBig(current.rev);
+		if (!existingOwn) events.push(shadow);
+		story.cacheEpoch = nextBig(story.cacheEpoch);
+		story.updatedAtMs = nowMs();
+		return structuredClone({ ...shadow, storyId });
+	}
+
+	function getTimelineSnapshot(storyId: string): StoryTimeline {
+		const story = getStory(storyId);
+		return {
+			story: structuredClone({ ...story, clock: computeClock(story) }),
+			databaseId,
+			revision: revision.toString(),
+			events: structuredClone(resolveEvents(storyId).filter(e => !e.deleted && !e.purged)),
+		};
 	}
 
 	const handlers: Phase1Commands = {
@@ -1058,10 +1182,27 @@ export function createPhase1MockState(requireReady: () => void): Phase1MockConte
 
 	return {
 		handlers,
+		getPerson: personId => {
+			const found = people.find(p => p.id === personId);
+			return found ? structuredClone(found) : undefined;
+		},
+		addInternalPerson: createInternalPerson,
 		getStory: storyId => {
 			const found = stories.find(s => s.id === storyId);
 			return found ? structuredClone({ ...found, clock: computeClock(found) }) : undefined;
 		},
+		addInternalStory: createInternalStory,
+		bumpStoryCacheEpoch,
+		getEffectiveEvent: (storyId, seqStr) => {
+			try {
+				const found = findEffectiveEvent(storyId, seqStr);
+				return found ? structuredClone(found) : null;
+			} catch {
+				return null;
+			}
+		},
+		updateInternalEventSwipe,
+		getTimelineSnapshot,
 		getProfile: profileId => {
 			const found = profiles.find(p => p.id === profileId);
 			return found ? profileView(found) : undefined;
