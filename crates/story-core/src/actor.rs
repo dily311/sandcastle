@@ -1,0 +1,270 @@
+use crate::{new_id, now_ms, Result, StoryCoreError as Error};
+use rusqlite::{Connection, Transaction, TransactionBehavior};
+use std::{
+    fs,
+    path::{Path, PathBuf},
+    sync::{
+        mpsc::{self, TrySendError},
+        Arc, Mutex,
+    },
+    thread,
+    time::Duration,
+};
+use tokio::sync::oneshot;
+
+pub struct SchemaMigration {
+    pub id: u32,
+    pub name: &'static str,
+    pub sql: &'static str,
+}
+
+pub const STORY_MIGRATION: SchemaMigration = SchemaMigration {
+    id: 1,
+    name: "0001_story_v1",
+    sql: crate::SCHEMA_V1_SQL,
+};
+
+fn backup(conn: &Connection, path: &Path, target: u32) -> Result<()> {
+    let dir = path
+        .canonicalize()?
+        .parent()
+        .ok_or(Error::Configuration)?
+        .join("backups");
+    fs::create_dir_all(&dir)?;
+    let dir = dir.canonicalize()?;
+    let mut stamp = now_ms();
+    let dest = loop {
+        let file = dir.join(format!("story-pre-v{target}-{stamp}.db"));
+        if !file.try_exists()? {
+            break file;
+        }
+        stamp += 1;
+    };
+    conn.execute(
+        "VACUUM INTO ?1",
+        [dest.to_str().ok_or(Error::Configuration)?],
+    )?;
+    let mut files = Vec::new();
+    for entry in fs::read_dir(dir)? {
+        let e = entry?;
+        let name = e.file_name();
+        let Some((version, time)) = name
+            .to_str()
+            .and_then(|s| s.strip_prefix("story-pre-v"))
+            .and_then(|s| s.strip_suffix(".db"))
+            .and_then(|s| s.split_once('-'))
+        else {
+            continue;
+        };
+        if let (Ok(_), Ok(ms)) = (version.parse::<u32>(), time.parse::<i64>()) {
+            if e.file_type()?.is_file() {
+                files.push((ms, e.path()));
+            }
+        }
+    }
+    files.sort_unstable();
+    for (_, file) in files.into_iter().rev().skip(5) {
+        fs::remove_file(file)?;
+    }
+    Ok(())
+}
+
+fn initialize(path: &Path, migrations: Vec<SchemaMigration>) -> Result<Connection> {
+    let mut db = Connection::open(path)?;
+    db.execute_batch(
+        "PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA foreign_keys=ON; PRAGMA busy_timeout=500;",
+    )?;
+    let mode: String = db.query_row("PRAGMA journal_mode", [], |r| r.get(0))?;
+    if mode != "wal" {
+        return Err(Error::Configuration);
+    }
+    for (pragma, value) in [
+        ("synchronous", 2),
+        ("foreign_keys", 1),
+        ("busy_timeout", 500),
+    ] {
+        if db.pragma_query_value(None, pragma, |r| r.get::<_, i64>(0))? != value {
+            return Err(Error::Configuration);
+        }
+    }
+    let supported = migrations.last().ok_or(Error::Configuration)?.id;
+    if migrations
+        .iter()
+        .enumerate()
+        .any(|(i, m)| m.id as usize != i + 1)
+    {
+        return Err(Error::Configuration);
+    }
+    let exists: bool = db.query_row(
+        "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE name='story_meta')",
+        [],
+        |r| r.get(0),
+    )?;
+    let found: i64 = if exists {
+        db.query_row(
+            "SELECT schema_version FROM story_meta WHERE id=1",
+            [],
+            |r| r.get(0),
+        )?
+    } else {
+        0
+    };
+    if found > supported.into() {
+        return Err(Error::SchemaTooNew { found, supported });
+    }
+    if found > 0 && found < i64::from(supported) {
+        backup(&db, path, supported)?;
+    }
+    for migration in migrations.into_iter().filter(|m| i64::from(m.id) > found) {
+        let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        tx.execute_batch(migration.sql)?;
+        if migration.id == 1 {
+            tx.execute(
+                "INSERT INTO story_meta(id,database_id,schema_version) VALUES(1,?1,1)",
+                [new_id()],
+            )?;
+        }
+        tx.execute(
+            "UPDATE story_meta SET schema_version=?1 WHERE id=1",
+            [migration.id],
+        )?;
+        if tx.prepare("PRAGMA foreign_key_check")?.exists([])? {
+            return Err(Error::MigrationIntegrityFailed);
+        }
+        tx.commit()?;
+    }
+    Ok(db)
+}
+
+type Job = Box<dyn FnOnce(&mut Connection) + Send>;
+enum Control {
+    DrainAndClose(oneshot::Sender<bool>),
+}
+struct Actor {
+    // Serializes admission with closing the queue. SQLite never runs under this lock.
+    jobs: Mutex<Option<mpsc::SyncSender<Job>>>,
+    control: mpsc::Sender<Control>,
+    thread: thread::Thread,
+}
+
+impl Drop for Actor {
+    fn drop(&mut self) {
+        self.jobs
+            .get_mut()
+            .unwrap_or_else(|e| e.into_inner())
+            .take();
+        self.thread.unpark();
+    }
+}
+
+#[derive(Clone)]
+pub struct StoryDbActor(Arc<Actor>);
+impl StoryDbActor {
+    pub fn open_file(path: PathBuf, migrations: Vec<SchemaMigration>) -> Result<Self> {
+        Self::with_capacity(path, migrations, 128)
+    }
+    pub fn with_capacity(
+        path: PathBuf,
+        migrations: Vec<SchemaMigration>,
+        capacity: usize,
+    ) -> Result<Self> {
+        let (ready, opened) = mpsc::channel();
+        let (jobs, rx) = mpsc::sync_channel::<Job>(capacity);
+        let (control, stop) = mpsc::channel();
+        let handle = thread::Builder::new()
+            .name("story-db".into())
+            .spawn(move || {
+                let mut db = match initialize(&path, migrations) {
+                    Ok(db) => db,
+                    Err(e) => {
+                        let _ = ready.send(Err(e));
+                        return;
+                    }
+                };
+                if ready.send(Ok(())).is_err() {
+                    return;
+                }
+                loop {
+                    if let Ok(Control::DrainAndClose(done)) = stop.try_recv() {
+                        for run in rx.try_iter() {
+                            run(&mut db);
+                        }
+                        let _ = done.send(db.close().is_ok());
+                        return;
+                    }
+                    match rx.try_recv() {
+                        Ok(run) => run(&mut db),
+                        Err(mpsc::TryRecvError::Empty) => thread::park(),
+                        Err(mpsc::TryRecvError::Disconnected) => {
+                            if let Ok(Control::DrainAndClose(done)) = stop.try_recv() {
+                                let _ = done.send(db.close().is_ok());
+                            }
+                            return;
+                        }
+                    }
+                }
+            })?;
+        opened.recv().map_err(|_| Error::ActorLost)??;
+        Ok(Self(Arc::new(Actor {
+            jobs: Mutex::new(Some(jobs)),
+            control,
+            thread: handle.thread().clone(),
+        })))
+    }
+    async fn execute<R: Send + 'static>(
+        &self,
+        behavior: TransactionBehavior,
+        f: impl FnOnce(&Transaction<'_>) -> Result<R> + Send + 'static,
+    ) -> Result<R> {
+        let (send, recv) = oneshot::channel();
+        let job = Box::new(move |db: &mut Connection| {
+            let result = (|| {
+                let tx = db.transaction_with_behavior(behavior)?;
+                let out = f(&tx)?;
+                tx.commit()?;
+                Ok(out)
+            })();
+            let _ = send.send(result);
+        });
+        self.0
+            .jobs
+            .lock()
+            .map_err(|_| Error::ActorLost)?
+            .as_ref()
+            .ok_or(Error::Unavailable)?
+            .try_send(job)
+            .map_err(|e| match e {
+                TrySendError::Full(_) => Error::QueueFull,
+                TrySendError::Disconnected(_) => Error::ActorLost,
+            })?;
+        self.0.thread.unpark();
+        recv.await.map_err(|_| Error::ActorLost)?
+    }
+    pub async fn execute_read<R: Send + 'static>(
+        &self,
+        f: impl FnOnce(&Transaction<'_>) -> Result<R> + Send + 'static,
+    ) -> Result<R> {
+        self.execute(TransactionBehavior::Deferred, f).await
+    }
+    pub async fn execute_write<R: Send + 'static>(
+        &self,
+        f: impl FnOnce(&Transaction<'_>) -> Result<R> + Send + 'static,
+    ) -> Result<R> {
+        self.execute(TransactionBehavior::Immediate, f).await
+    }
+    pub fn begin_close(&self) -> Option<oneshot::Receiver<bool>> {
+        let mut jobs = self.0.jobs.lock().ok()?;
+        let sender = jobs.take()?;
+        let (send, recv) = oneshot::channel();
+        self.0.control.send(Control::DrainAndClose(send)).ok()?;
+        drop(sender);
+        self.0.thread.unpark();
+        Some(recv)
+    }
+    pub async fn drain_and_close(&self, budget: Duration) -> bool {
+        let Some(recv) = self.begin_close() else {
+            return false;
+        };
+        !budget.is_zero() && matches!(tokio::time::timeout(budget, recv).await, Ok(Ok(true)))
+    }
+}

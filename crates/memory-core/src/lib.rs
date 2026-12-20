@@ -1,0 +1,81 @@
+#![cfg_attr(not(test), deny(clippy::unwrap_used, clippy::expect_used))]
+
+mod model;
+mod read;
+mod write;
+pub use model::*;
+pub use read::*;
+use rusqlite::{params, Transaction};
+use story_core::{EventMutationHook, MutationContext, Result, LINE};
+pub use write::*;
+
+pub const SCHEMA_V1_SQL: &str = include_str!("../0002_memory_v1.sql");
+pub struct MemoryMutationHook;
+
+impl EventMutationHook for MemoryMutationHook {
+    fn before_event_mutated(&self, tx: &Transaction<'_>, ctx: &MutationContext<'_>) -> Result<()> {
+        // Do not rank these candidates: a later fork may bypass a shadow at a higher seq.
+        // UNION (distinct) also terminates if a lineage edge forms a cycle.
+        let sql = format!(
+            "{LINE},
+            eligible AS (
+                SELECT v.* FROM memory_versions v JOIN line l USING(story_id)
+                WHERE v.created_rev <= l.upto_rev AND v.anchor <= l.upto_seq
+                  AND NOT v.user_override
+                  AND CASE v.memory_kind
+                      WHEN 'short_term_note' THEN status IN ('active','done')
+                      WHEN 'world_fact' THEN status IN ('ongoing','done','cancelled')
+                      WHEN 'character_memory' THEN status IN ('active','resolved')
+                      ELSE status='active' END
+            ), affected(kind,id,lineage,arc_id) AS (
+                SELECT memory_kind,id,lineage_id,arc_id FROM eligible v
+                WHERE (memory_kind='short_term_note' AND anchor=?2) OR EXISTS (
+                    SELECT 1 FROM memory_sources s
+                    WHERE s.memory_kind=v.memory_kind AND s.memory_id=v.id AND s.event_seq=?2
+                )
+                UNION
+                SELECT v.memory_kind,v.id,v.lineage_id,v.arc_id FROM affected a
+                JOIN memory_edges e ON e.parent_kind=a.kind AND e.parent_lineage_id=a.lineage
+                JOIN line l ON l.story_id=e.story_id
+                JOIN eligible v ON v.memory_kind=e.child_kind AND v.lineage_id=e.child_lineage_id
+                UNION
+                SELECT v.memory_kind,v.id,v.lineage_id,NULL FROM affected a
+                JOIN eligible v ON v.memory_kind='arc'
+                LEFT JOIN arc_version_sources src ON src.arc_id=v.id
+                WHERE coalesce(src.source_arc_id,v.id)=a.arc_id
+            )
+            INSERT INTO memory_invalidations(memory_kind,memory_id,story_id,created_rev,source_event_seq)
+            SELECT kind,id,?1,?3,?2 FROM affected"
+        );
+        tx.execute(&sql, params![ctx.branch_id, ctx.seq, ctx.new_rev])?;
+        Ok(())
+    }
+}
+
+fn witness_table(kind: &str) -> Option<(&'static str, &'static str)> {
+    match kind {
+        "short_term_note" => Some(("short_term_note_witnesses", "note_id")),
+        "world_fact" => Some(("world_fact_witnesses", "fact_id")),
+        "episode" => Some(("episode_witnesses", "episode_id")),
+        "arc_block" => Some(("arc_block_witnesses", "block_id")),
+        _ => None,
+    }
+}
+
+fn witnesses(tx: &Transaction<'_>, kind: &str, id: &str) -> Result<Vec<String>> {
+    let Some((table, key)) = witness_table(kind) else {
+        return Ok(vec![]);
+    };
+    let mut stmt = tx.prepare(&format!(
+        "SELECT person_id FROM {table} WHERE {key}=? ORDER BY person_id"
+    ))?;
+    let rows = stmt.query_map([id], |r| r.get(0))?;
+    Ok(rows.collect::<rusqlite::Result<_>>()?)
+}
+
+fn sources(tx: &Transaction<'_>, kind: &str, id: &str) -> Result<Vec<i64>> {
+    let mut stmt =
+        tx.prepare("SELECT event_seq FROM memory_sources WHERE memory_kind=? AND memory_id=? ORDER BY event_seq")?;
+    let rows = stmt.query_map([kind, id], |r| r.get(0))?;
+    Ok(rows.collect::<rusqlite::Result<_>>()?)
+}

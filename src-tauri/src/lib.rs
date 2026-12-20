@@ -3,6 +3,7 @@
 pub mod diag;
 pub mod ipc;
 pub mod lifecycle;
+mod story_store;
 #[cfg(feature = "phase0-fault-inject")]
 mod soak_driver;
 
@@ -13,7 +14,7 @@ use std::{
 };
 
 use task_core::{
-    ShutdownDrainOutcome, TaskEvent, TaskEventSink, TaskManager, TaskManagerConfig,
+    TaskEvent, TaskEventSink, TaskManager, TaskManagerConfig,
 };
 use tauri::Manager;
 use tauri_specta::Event as TauriSpectaEvent;
@@ -25,12 +26,13 @@ use crate::{
         panic_log,
         session::SessionSentinel,
     },
-    lifecycle::{LifecycleController, ResourceDrainFn, ResourceDrainOutcome, SHUTDOWN_DEADLINE},
+    lifecycle::{LifecycleController, SHUTDOWN_DEADLINE},
 };
 
 pub struct AppState {
     pub lifecycle: LifecycleController,
     pub app_data_dir: PathBuf,
+    store: Arc<std::sync::OnceLock<story_store::StoryStore>>,
     engine: Arc<Mutex<Option<Arc<TaskManager>>>>,
 }
 
@@ -158,7 +160,9 @@ pub fn run() {
                 );
             }
 
+            let store = Arc::new(std::sync::OnceLock::new());
             app.manage(AppState {
+                store: store.clone(),
                 lifecycle: lifecycle.clone(),
                 app_data_dir: data_dir.clone(),
                 engine: engine_slot.clone(),
@@ -276,23 +280,19 @@ pub fn run() {
                     ),
                 );
 
-                // Register live engine and its resource-driven drain hook.
-                {
-                    let mut guard = engine_slot.lock().unwrap_or_else(|e| e.into_inner());
-                    *guard = Some(Arc::clone(&mgr));
-                }
-
-                let mgr_for_drain = Arc::clone(&mgr);
-                let drain_hook: ResourceDrainFn = Box::new(move |budget| {
-                    Box::pin(async move {
-                        match mgr_for_drain.shutdown(budget).await {
-                            ShutdownDrainOutcome::ClosedCleanly => ResourceDrainOutcome::ClosedCleanly,
-                            ShutdownDrainOutcome::TimedOutOrDegraded => {
-                                ResourceDrainOutcome::TimedOutOrDegraded
-                            }
-                        }
-                    })
-                });
+                let domain = match story_store::open_after_tasks(&init_dir, &mgr, &init_ctrl).await {
+                    Ok(domain) => domain,
+                    Err(err) => {
+                        init_ctrl.logger.error("db", err.to_string());
+                        init_ctrl.complete_startup_failed(
+                            err.code(), err.to_string(), Some(lock), Some(session),
+                        );
+                        return;
+                    }
+                };
+                let drain_hook = story_store::composite_drain(mgr.clone(), domain.db.clone());
+                let _ = store.set(domain);
+                *engine_slot.lock().unwrap_or_else(|e| e.into_inner()) = Some(mgr.clone());
 
                 let res = init_ctrl.complete_startup_ready(
                     lock,

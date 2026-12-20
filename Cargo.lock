@@ -1788,6 +1788,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "memory-core"
+version = "0.1.0"
+dependencies = [
+ "rusqlite",
+ "story-core",
+ "tempfile",
+ "tokio",
+]
+
+[[package]]
 name = "mime"
 version = "0.3.18"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2323,6 +2333,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "provider-core"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "chrono",
+ "rusqlite",
+ "sha2 0.10.9",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "uuid",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
 name = "quick-xml"
 version = "0.42.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2514,10 +2539,13 @@ name = "sandcastle"
 version = "3.0.0-alpha.0"
 dependencies = [
  "chrono",
+ "memory-core",
+ "provider-core",
  "serde",
  "serde_json",
  "specta",
  "specta-typescript",
+ "story-core",
  "task-core",
  "tauri",
  "tauri-build",
@@ -2890,6 +2918,18 @@ name = "static_vcruntime"
 version = "3.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ff7589a1859b09232522bb9edf076ca7fcf14ded96685d3fa629db73023ffbb7"
+
+[[package]]
+name = "story-core"
+version = "0.1.0"
+dependencies = [
+ "rusqlite",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "uuid",
+]
 
 [[package]]
 name = "string_cache"
