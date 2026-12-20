@@ -62,4 +62,37 @@ describe("Phase 0 diagnostic task harness", () => {
 		await fireEvent.click(screen.getByRole("button", { name: "Refresh diagnostics" }));
 		expect(await screen.findByText(/still readable/)).toBeInTheDocument();
 	});
+
+	it("switches between Phase 1 diagnostic tabs and exercises smoke controls", async () => {
+		const transport = createMockTransport();
+		render(App, { transport, preview: true });
+		expect(await screen.findByText("sess-0001")).toBeInTheDocument();
+
+		// Story & CoW tab
+		await fireEvent.click(screen.getByRole("tab", { name: "Story & CoW" }));
+		expect(await screen.findByText(/Bookstore Saturday \(story-root\)/)).toBeInTheDocument();
+		expect(await screen.findByText(/Let's meet at the bookstore at 3pm/)).toBeInTheDocument();
+
+		// Memory tab with groupSecretFilter toggle
+		await fireEvent.click(screen.getByRole("tab", { name: "Memory" }));
+		expect(await screen.findByText(/Buy red scarf before 5pm/)).toBeInTheDocument();
+		expect(screen.getByText(/surprise red scarf/)).toBeInTheDocument();
+
+		await fireEvent.input(screen.getByLabelText("Memory viewer IDs"), { target: { value: "person-yuna, person-minji" } });
+		await fireEvent.click(screen.getByLabelText("Group secret filter"));
+		expect(await screen.findByText(/Suppressed by groupSecretFilter/)).toBeInTheDocument();
+		expect(screen.queryByText(/surprise red scarf/)).toBeNull();
+		expect(screen.getByText(/speakers: \[person-yuna, person-minji\]/)).toBeInTheDocument();
+
+		// Provider & Budget tab with 4-bucket planner and S7-C error
+		await fireEvent.click(screen.getByRole("tab", { name: "Provider & Budget" }));
+		expect(await screen.findByText("prof-fake-default", { selector: "code" })).toBeInTheDocument();
+		await fireEvent.click(screen.getByRole("button", { name: "Plan Context" }));
+		expect((await screen.findAllByText("28672", { selector: "dd" })).length).toBeGreaterThanOrEqual(1);
+
+		await fireEvent.input(screen.getByLabelText("maxContextTokens"), { target: { value: "2048" } });
+		await fireEvent.input(screen.getByLabelText("maxOutputTokens"), { target: { value: "1024" } });
+		await fireEvent.click(screen.getByRole("button", { name: "Plan Context" }));
+		expect(await screen.findByText(/CONTEXT_LIMIT_EXCEEDED/)).toBeInTheDocument();
+	});
 });
