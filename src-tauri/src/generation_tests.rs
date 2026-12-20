@@ -688,7 +688,7 @@ async fn live_vertex_gemini_3_8_flash_end_to_end() {
     let secrets2 = store.secrets.clone();
     let has_secret = store
         .db
-        .execute_read(move |tx| Ok(provider_core::set_secret(tx, secrets2.as_ref(), "live-vertex", Some(&sa_json)).unwrap()))
+        .execute_write(move |tx| Ok(provider_core::set_secret(tx, secrets2.as_ref(), "live-vertex", Some(&sa_json)).unwrap()))
         .await
         .unwrap();
     assert!(has_secret, "Windows generational CredMan secret must store Vertex SA JSON");
@@ -705,7 +705,7 @@ async fn live_vertex_gemini_3_8_flash_end_to_end() {
             let _ = self
                 .store
                 .db
-                .execute_read(move |tx| {
+                .execute_write(move |tx| {
                     let _ = provider_core::set_secret(tx, secrets.as_ref(), &id, None);
                     Ok(())
                 })

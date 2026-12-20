@@ -385,3 +385,230 @@ async fn loopback_executor_filters_and_settles_conservatively() {
         env.close().await;
     }
 }
+
+/// Opt-in live multi-provider Phase 3 end-to-end test using free/dev APIs ONLY:
+/// - `GEMINI_API_KEY` (`GeminiAiStudioAdapter`, `gemini-3-flash-preview`)
+/// - `OPENROUTER_API_KEY` (`OpenAiCompatAdapter`, exact single `:free` model ONLY)
+/// - `NVIDIA_API_KEY` (`OpenAiCompatAdapter`, `qwen/qwen4-35b-a3b`, verifying reasoning stripping)
+/// Never logs secrets; always removes temporary Windows CredMan entries after each run.
+#[tokio::test]
+#[ignore = "live real free/dev multi-provider smoke test; run with --ignored --nocapture"]
+async fn live_phase3_multi_provider_free_end_to_end() {
+    async fn run_live_provider(
+        label: &str,
+        profile_id: &str,
+        provider_kind: &str,
+        base_url: Option<&str>,
+        candidate_models: &[&str],
+        secret: &str,
+        expect_zero_cost: bool,
+    ) {
+        let dir = tempfile::tempdir().unwrap();
+        let mgr = TaskManager::open_file_default(dir.path().join("tasks.db")).unwrap();
+        let store = StoryStore::open_file(dir.path()).unwrap();
+        store
+            .db
+            .execute_write(|tx| {
+                tx.execute_batch(
+                    "INSERT INTO person(id,name,kind,created_at,updated_at) VALUES('me','User','persona',0,0),('yuna','Yuna','character',0,0);
+                     INSERT INTO story(id,title,persona_id,clock_at,created_at,updated_at) VALUES('live-s','Live Phase 3','me',1766210400000,0,0);",
+                )?;
+                Ok(())
+            })
+            .await
+            .unwrap();
+        let secrets = store.secrets.clone();
+        let pid = profile_id.to_owned();
+        let profile_name = format!("Live {label}");
+        let kind = provider_kind.to_owned();
+        let url = base_url.map(str::to_owned);
+        let default_model = candidate_models[0].to_owned();
+        store
+            .db
+            .execute_write(move |tx| {
+                let _ = provider_core::upsert_profile(
+                    tx,
+                    secrets.as_ref(),
+                    provider_core::UpsertProviderProfileInput {
+                        id: Some(pid),
+                        name: profile_name,
+                        provider_kind: kind,
+                        base_url: url,
+                        default_model,
+                        max_context_tokens: 128_000,
+                        max_output_tokens: 512,
+                        enabled: true,
+                    },
+                )
+                .unwrap();
+                Ok(())
+            })
+            .await
+            .unwrap();
+        let secrets2 = store.secrets.clone();
+        let pid2 = profile_id.to_owned();
+        let secret_owned = secret.to_owned();
+        let bound = store
+            .db
+            .execute_write(move |tx| Ok(provider_core::set_secret(tx, secrets2.as_ref(), &pid2, Some(&secret_owned)).unwrap()))
+            .await
+            .unwrap();
+        assert!(bound, "[{label}] failed to store bound secret");
+        initialize(&mgr, &store).await.unwrap();
+
+        let listed = models(&store, profile_id.into()).await;
+        let mut try_models: Vec<String> = candidate_models.iter().map(|s| (*s).to_owned()).collect();
+        match &listed {
+            Ok(list) => {
+                println!("[LIVE {label}] list_models PASS: {} models", list.len());
+                if label == "OPENROUTER" {
+                    // Add discovered exact single `:free` models as fallbacks if primary is rate-limited.
+                    for m in list {
+                        if let Some((b, v)) = m.split_once(':') {
+                            if !b.is_empty() && v == "free" && !b.contains(':') && !try_models.contains(m) {
+                                try_models.push(m.clone());
+                            }
+                        }
+                    }
+                    try_models.truncate(6);
+                }
+            }
+            Err(e) => println!("[LIVE {label}] list_models note: {e}"),
+        }
+
+        let mut succeeded = false;
+        let mut last_err = String::new();
+        for (idx, model_name) in try_models.iter().enumerate() {
+            let req = GenerateTaskSpecV1 {
+                request_id: format!("live-{profile_id}-{idx}"),
+                story_id: "live-s".into(),
+                channel: "scene".into(),
+                profile_id: profile_id.into(),
+                model_override: Some(model_name.clone()),
+                speaker_ids: vec!["yuna".into()],
+                audience_ids: vec!["me".into(), "yuna".into()],
+                user_message_body: Some("Reply with exactly one short line: SANDCASTLE_V3_OK".into()),
+                user_actor_id: Some("me".into()),
+                group_secret_filter: false,
+                temperature_milli: Some(200),
+                thinking_level: None,
+            };
+            let prev = preview_prompt(&store, req.clone()).await.unwrap();
+            assert_eq!(prev.resolved_model, *model_name);
+            if expect_zero_cost {
+                assert_eq!(prev.estimated_microusd, "0", "[{label}] free model must preview at 0 microusd");
+            }
+            admit(&store, &mgr, req.clone()).await.unwrap();
+            let done = tokio::time::timeout(Duration::from_secs(60), async {
+                loop {
+                    if mgr.health_stats_sync().active_workers == 0 {
+                        if let Some(t) = mgr
+                            .snapshot()
+                            .await
+                            .unwrap()
+                            .tasks
+                            .into_iter()
+                            .find(|t| t.request_id == req.request_id && !matches!(t.status, TaskStatus::Running | TaskStatus::Pending))
+                        {
+                            return t;
+                        }
+                    }
+                    tokio::time::sleep(Duration::from_millis(50)).await;
+                }
+            })
+            .await
+            .expect("live generation timed out");
+
+            if done.status == TaskStatus::Completed {
+                let (body, settled): (String, i64) = store
+                    .db
+                    .execute_control_read(|tx| {
+                        let b: String = tx.query_row(
+                            "SELECT body FROM event WHERE story_id='live-s' AND kind='assistant' ORDER BY seq DESC LIMIT 1",
+                            [],
+                            |r| r.get(0),
+                        )?;
+                        let s: i64 = tx.query_row(
+                            "SELECT coalesce(settled_microusd,-1) FROM budget_ledger ORDER BY created_at DESC LIMIT 1",
+                            [],
+                            |r| r.get(0),
+                        )?;
+                        Ok((b, s))
+                    })
+                    .await
+                    .unwrap();
+                assert!(!body.trim().is_empty(), "[{label}] assistant body must be non-empty");
+                assert!(!body.contains("<think>"), "[{label}] leaked <think> tag in stored body");
+                if expect_zero_cost {
+                    assert_eq!(settled, 0, "[{label}] free model must settle at 0 microusd");
+                }
+                println!(
+                    "[LIVE {label}] PASS model={model_name} settled_microusd={settled} prefix_hash={}.. body={:?}",
+                    &prev.prefix_hash[..12],
+                    body
+                );
+                succeeded = true;
+                break;
+            } else {
+                last_err = format!("{:?}", done.error);
+                println!("[LIVE {label}] model={model_name} attempt failed ({last_err}), trying next candidate if any");
+            }
+        }
+
+        // Always clean up temporary OS credential store entry before asserting.
+        let secrets3 = store.secrets.clone();
+        let pid3 = profile_id.to_owned();
+        let _ = store
+            .db
+            .execute_write(move |tx| {
+                let _ = provider_core::set_secret(tx, secrets3.as_ref(), &pid3, None);
+                Ok(())
+            })
+            .await;
+        let _ = mgr.shutdown(Duration::from_secs(5)).await;
+        let _ = store.db.drain_and_close(Duration::from_secs(5)).await;
+        assert!(succeeded, "[{label}] all live candidates failed; last_err={last_err}");
+    }
+
+    let mut ran_any = false;
+    if let Some(key) = std::env::var("GEMINI_API_KEY").ok().filter(|k| !k.trim().is_empty()) {
+        ran_any = true;
+        run_live_provider(
+            "GEMINI_AI_STUDIO",
+            "live-gemini",
+            "gemini",
+            Some(""),
+            &["gemini-3-flash-preview", "gemini-3.1-flash-lite-preview"],
+            &key,
+            false,
+        )
+        .await;
+    }
+    if let Some(key) = std::env::var("OPENROUTER_API_KEY").ok().filter(|k| !k.trim().is_empty()) {
+        ran_any = true;
+        run_live_provider(
+            "OPENROUTER",
+            "live-openrouter",
+            "openai",
+            Some("https://openrouter.ai/api/v1"),
+            &["~recursive/flint-latest:free"],
+            &key,
+            true,
+        )
+        .await;
+    }
+    if let Some(key) = std::env::var("NVIDIA_API_KEY").ok().filter(|k| !k.trim().is_empty()) {
+        ran_any = true;
+        run_live_provider(
+            "NVIDIA_NIM",
+            "live-nvidia",
+            "openai",
+            Some("https://integrate.api.nvidia.com/v1"),
+            &["qwen/qwen4-35b-a3b", "z-ai/glm-5.3-flash"],
+            &key,
+            true,
+        )
+        .await;
+    }
+    assert!(ran_any, "Set at least one of GEMINI_API_KEY, OPENROUTER_API_KEY, or NVIDIA_API_KEY");
+}
