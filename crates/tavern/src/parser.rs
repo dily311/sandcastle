@@ -1,0 +1,305 @@
+use super::*;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Kind {
+    Character,
+    Preset,
+    Lorebook,
+    Regex,
+    QuickReply,
+}
+fn json(b: &[u8]) -> Result<Value> {
+    if b.len() > MAX_IMPORT_BYTES {
+        return Err(TavernError::Limit);
+    }
+    Ok(serde_json::from_slice(b)?)
+}
+pub fn detect(b: &[u8]) -> Result<Kind> {
+    if b.len() > MAX_IMPORT_BYTES {
+        return Err(TavernError::Limit);
+    }
+    if b.starts_with(png::PNG) {
+        return Ok(Kind::Character);
+    }
+    let v = json(b)?;
+    let has = |k: &str| v.get(k).is_some();
+    Ok(
+        if has("spec") || has("first_mes") || has("description") && has("name") {
+            Kind::Character
+        } else if has("prompts") {
+            Kind::Preset
+        } else if has("qrList") || has("quickReplies") || v["entries"][0].get("message").is_some() {
+            Kind::QuickReply
+        } else if has("entries") {
+            Kind::Lorebook
+        } else if has("findRegex")
+            || has("find_regex")
+            || has("regex_scripts")
+            || has("regexScripts")
+            || v.is_array()
+        {
+            Kind::Regex
+        } else {
+            return Err(TavernError::Invalid);
+        },
+    )
+}
+#[derive(Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Card {
+    pub name: String,
+    pub description: String,
+    pub personality: String,
+    pub scenario: String,
+    pub first_mes: String,
+    pub alternate_greetings: Vec<String>,
+    pub mes_example: String,
+    pub system_prompt: String,
+    pub post_history_instructions: String,
+    pub creator_notes: String,
+    pub tags: Vec<String>,
+    #[serde(skip_deserializing)]
+    pub character_book: Option<Lorebook>,
+    #[serde(skip_deserializing)]
+    pub regex_scripts: Vec<RegexScript>,
+}
+fn embedded(v: &mut Value) -> Result<Vec<RegexScript>> {
+    for key in ["regex_scripts", "regexScripts"] {
+        if let Some(x) = v.get_mut(key).filter(|x| !x.is_null()) {
+            return scripts(x.take());
+        }
+        if let Some(x) = v
+            .get_mut("extensions")
+            .and_then(|e| e.get_mut(key))
+            .filter(|x| !x.is_null())
+        {
+            return scripts(x.take());
+        }
+    }
+    Ok(vec![])
+}
+pub fn parse_card(b: &[u8]) -> Result<Card> {
+    let mut v = json(&card_json(b)?)?;
+    if let Some(spec) = v.get("spec") {
+        if !matches!(spec.as_str(), Some("chara_card_v2" | "chara_card_v3")) {
+            return Err(TavernError::Invalid);
+        }
+        v = v["data"].take();
+    }
+    let scripts = embedded(&mut v)?;
+    let book = v
+        .get_mut("character_book")
+        .filter(|b| !b.is_null())
+        .map(|b| lore(b.take()))
+        .transpose()?;
+    let mut card: Card = serde_json::from_value(v)?;
+    if card.name.trim().is_empty() {
+        return Err(TavernError::Invalid);
+    }
+    card.character_book = book;
+    card.regex_scripts = scripts;
+    Ok(card)
+}
+fn yes() -> bool {
+    true
+}
+#[derive(Debug, Default, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct PromptBlock {
+    pub identifier: String,
+    pub name: String,
+    pub role: String,
+    pub content: String,
+    #[serde(default = "yes")]
+    pub enabled: bool,
+    #[serde(alias = "injection_position")]
+    pub injection_position: u32,
+    #[serde(alias = "injection_depth")]
+    pub injection_depth: u32,
+    pub marker: bool,
+}
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Preset {
+    pub prompts: Vec<PromptBlock>,
+    #[serde(default, alias = "prompt_order")]
+    pub prompt_order: Vec<String>,
+    #[serde(alias = "temp_openai")]
+    pub temperature: Option<f64>,
+    #[serde(alias = "openai_max_tokens", alias = "max_tokens")]
+    pub max_tokens: Option<u32>,
+    #[serde(alias = "top_p")]
+    pub top_p: Option<f64>,
+    #[serde(alias = "top_k")]
+    pub top_k: Option<i32>,
+    #[serde(skip_deserializing)]
+    pub regex_scripts: Vec<RegexScript>,
+}
+pub fn parse_preset(b: &[u8]) -> Result<Preset> {
+    let mut v = json(b)?;
+    let scripts = embedded(&mut v)?;
+    let mut slots = vec![];
+    let mut switches = std::collections::HashMap::new();
+    let order = v
+        .get("prompt_order")
+        .or(v.get("promptOrder"))
+        .and_then(Value::as_array);
+    if let Some(a) = order {
+        let a = a.last().and_then(|x| x["order"].as_array()).unwrap_or(a);
+        for x in a {
+            let id = x
+                .as_str()
+                .or(x["identifier"].as_str())
+                .ok_or(TavernError::Invalid)?;
+            slots.push(id.to_owned());
+            if let Some(on) = x["enabled"].as_bool() {
+                switches.insert(id.to_owned(), on);
+            }
+        }
+    }
+    let map = v.as_object_mut().ok_or(TavernError::Invalid)?;
+    map.remove("prompt_order");
+    map.remove("promptOrder");
+    if let Some(prompts) = v["prompts"].as_array_mut() {
+        for p in prompts {
+            if p["injection_position"] == "in_chat" {
+                p["injection_position"] = 1.into();
+            }
+            if p["injectionPosition"] == "in_chat" {
+                p["injectionPosition"] = 1.into();
+            }
+            if let Some(on) = p["identifier"].as_str().and_then(|k| switches.get(k)) {
+                p["enabled"] = (*on).into();
+            }
+        }
+    }
+    let mut p: Preset = serde_json::from_value(v)?;
+    p.prompt_order = slots;
+    p.regex_scripts = scripts;
+    Ok(p)
+}
+#[derive(Debug, Serialize, Deserialize)]
+pub struct Lorebook {
+    pub entries: Vec<LoreEntry>,
+}
+#[derive(Debug, Default, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct LoreEntry {
+    pub uid: String,
+    #[serde(alias = "key")]
+    pub keys: Vec<String>,
+    #[serde(alias = "keysecondary", alias = "secondary_keys")]
+    pub secondary_keys: Vec<String>,
+    pub content: String,
+    pub comment: String,
+    pub constant: bool,
+    pub selective: bool,
+    #[serde(alias = "selectiveLogic", alias = "selective_logic")]
+    pub selective_logic: u32,
+    #[serde(default = "yes")]
+    pub enabled: bool,
+    #[serde(alias = "insertion_order")]
+    pub order: i32,
+    pub position: Value,
+    pub depth: Option<u32>,
+}
+fn lore(mut v: Value) -> Result<Lorebook> {
+    let entries = match v.get_mut("entries").map(Value::take) {
+        Some(Value::Object(m)) => m.into_iter().collect::<Vec<_>>(),
+        Some(Value::Array(a)) => a
+            .into_iter()
+            .enumerate()
+            .map(|(i, e)| (i.to_string(), e))
+            .collect(),
+        _ => return Err(TavernError::Invalid),
+    };
+    let mut book = Lorebook { entries: vec![] };
+    for (id, mut e) in entries {
+        if !e.is_object() {
+            return Err(TavernError::Invalid);
+        }
+        if !e["uid"].is_string() {
+            e["uid"] = e["uid"]
+                .as_i64()
+                .map(|n| n.to_string())
+                .unwrap_or(id)
+                .into();
+        }
+        if let Some(d) = e["disable"].as_bool() {
+            e["enabled"] = (!d).into();
+        }
+        book.entries.push(serde_json::from_value(e)?);
+    }
+    Ok(book)
+}
+pub fn parse_lorebook(b: &[u8]) -> Result<Lorebook> {
+    lore(json(b)?)
+}
+#[derive(Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct QuickReply {
+    pub label: String,
+    pub message: String,
+    pub title: String,
+}
+#[derive(Debug, Serialize, Deserialize)]
+pub struct QuickReplySet {
+    pub name: String,
+    #[serde(alias = "qrList", alias = "quickReplies")]
+    pub entries: Vec<QuickReply>,
+}
+pub fn parse_quick_replies(b: &[u8]) -> Result<QuickReplySet> {
+    Ok(serde_json::from_value(json(b)?)?)
+}
+pub fn parse_regex_scripts(b: &[u8]) -> Result<Vec<RegexScript>> {
+    let mut v = json(b)?;
+    if v.get("regex_scripts").is_some() || v.get("regexScripts").is_some() {
+        embedded(&mut v)
+    } else {
+        scripts(v)
+    }
+}
+fn scripts(v: Value) -> Result<Vec<RegexScript>> {
+    let mut list = match v {
+        Value::Array(a) => a,
+        v => vec![v],
+    };
+    if list.len() > MAX_RULES {
+        return Err(TavernError::Regex);
+    }
+    for r in &mut list {
+        if let Some(a) = r.get_mut("placement").and_then(Value::as_array_mut) {
+            for p in a {
+                if let Some(n) = p.as_u64() {
+                    *p = match n {
+                        1 => "user_input",
+                        2 => "ai_output",
+                        3 | 5 => "world_info",
+                        6 => "prompt",
+                        _ => "other",
+                    }
+                    .into();
+                }
+            }
+        }
+        for k in ["substituteRegex", "substitute_regex"] {
+            if let Some(n) = r[k].as_u64() {
+                r[k] = match n {
+                    0 => "none",
+                    1 => "raw",
+                    2 => "escaped",
+                    _ => return Err(TavernError::Regex),
+                }
+                .into();
+            }
+        }
+    }
+    list.into_iter()
+        .map(|v| {
+            let r = serde_json::from_value(v)?;
+            validate_regex_script(&r)?;
+            Ok(r)
+        })
+        .collect()
+}

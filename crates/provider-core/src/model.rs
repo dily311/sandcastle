@@ -18,6 +18,7 @@ pub struct ProviderProfile {
     pub base_url: String,
     pub default_model: String,
     pub has_secret: bool,
+    pub(crate) secret_bound_target: Option<String>,
     pub max_context_tokens: u32,
     pub max_output_tokens: u32,
     pub enabled: bool,

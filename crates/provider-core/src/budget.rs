@@ -174,49 +174,211 @@ impl BudgetLedger {
     }
 }
 
-#[derive(Debug, Default, Clone, Copy)]
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub struct Usage {
     pub input_tokens: u32,
     pub output_tokens: u32,
     pub cached_tokens: Option<u32>,
     pub cache_write_tokens: Option<u32>,
+    pub input_excludes_cache: bool, // true ONLY for Claude raw wire counts
 }
-#[derive(Debug, Default, Clone, Copy)]
-pub struct Pricing {
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct NormalizedUsage {
+    pub total_input_tokens: u32,
+    pub uncached_input_tokens: u32,
+    pub cache_read_tokens: u32,
+    pub cache_write_tokens: u32,
+    pub output_tokens: u32,
+}
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct PricingRates {
     pub input: u64,
-    pub cached: u64,
+    pub cache_read: u64,
+    pub cache_write: u64,
     pub output: u64,
 }
-impl Pricing {
-    pub fn resolve(kind: &str, model: &str, location: &str, now_ms: i64) -> Result<Self> {
-        if kind == "fake" {
-            return Ok(Self::default());
-        }
-        if kind != "vertex" || model != "gemini-3.8-flash" {
-            return Err(ProviderError::ModelUnpriced);
-        }
-        let factor = if now_ms >= 1_798_761_600_000 { 2 } else { 1 };
-        let rate = |base: u64| {
-            let n = base * factor;
-            if location == "global" {
-                n
-            } else {
-                (n * 110).div_ceil(100)
-            }
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct Pricing {
+    pub base: PricingRates,
+    pub long_context_threshold: Option<u32>,
+    pub long_context: Option<PricingRates>,
+    pub max_supported_context_tokens: Option<u32>,
+}
+impl Usage {
+    pub fn validate_and_normalize(&self) -> Result<NormalizedUsage> {
+        let read = self.cached_tokens.unwrap_or_default();
+        let write = self.cache_write_tokens.unwrap_or_default();
+        let cached = read.checked_add(write).ok_or(ProviderError::InvalidUsage)?;
+        let (total, uncached) = if self.input_excludes_cache {
+            (
+                self.input_tokens
+                    .checked_add(cached)
+                    .ok_or(ProviderError::InvalidUsage)?,
+                self.input_tokens,
+            )
+        } else {
+            (
+                self.input_tokens,
+                self.input_tokens
+                    .checked_sub(cached)
+                    .ok_or(ProviderError::InvalidUsage)?,
+            )
         };
-        Ok(Self {
-            input: rate(750_000),
-            cached: rate(75_000),
-            output: rate(3_750_000),
+        Ok(NormalizedUsage {
+            total_input_tokens: total,
+            uncached_input_tokens: uncached,
+            cache_read_tokens: read,
+            cache_write_tokens: write,
+            output_tokens: self.output_tokens,
         })
     }
-    pub fn cost(&self, input: u32, cached: u32, output: u32) -> i64 {
-        let cached = input.min(cached);
-        let price =
-            |tokens: u32, rate: u64| u64::from(tokens).saturating_mul(rate).div_ceil(1_000_000);
-        price(input - cached, self.input)
-            .saturating_add(price(cached, self.cached))
-            .saturating_add(price(output, self.output))
-            .min(i64::MAX as u64) as i64
+}
+pub fn provider_min_cache_tokens(kind: &str, model: &str) -> u32 {
+    match kind {
+        "fake" => 0,
+        "claude" if model.contains("haiku") => 2048,
+        _ => 1024,
+    }
+}
+fn rates(input: u64, cache_read: u64, cache_write: u64, output: u64) -> PricingRates {
+    PricingRates {
+        input,
+        cache_read,
+        cache_write,
+        output,
+    }
+}
+fn price(n: u32, rate: u64) -> u128 {
+    (u128::from(n) * u128::from(rate)).div_ceil(1_000_000)
+}
+impl Pricing {
+    pub fn resolve(kind: &str, model: &str, endpoint: &str, now_ms: i64) -> Result<Self> {
+        use ProviderError::ModelUnpriced;
+        let mut p = Self::default();
+        // Fixed-host profiles store an empty base. Pricing also accepts the exact
+        // provider endpoint when called directly with the resolved target.
+        let target = match (kind, endpoint) {
+            ("gemini", wire::STUDIO) | ("claude", wire::ANTHROPIC) => endpoint.to_owned(),
+            _ => canonical_base(kind, endpoint).map_err(|_| ModelUnpriced)?,
+        };
+        let regional = kind == "vertex" && target != "global";
+        let region = |mut r: PricingRates| {
+            if regional {
+                for x in [
+                    &mut r.input,
+                    &mut r.output,
+                    &mut r.cache_read,
+                    &mut r.cache_write,
+                ] {
+                    *x = (*x * 110).div_ceil(100);
+                }
+            }
+            r
+        };
+        p.base = region(match kind {
+            "fake" => return Ok(p),
+            "vertex" | "gemini" => match model {
+                "gemini-3.8-flash" if kind == "vertex" => {
+                    if now_ms < 1_798_761_600_000 {
+                        rates(750000, 75000, 0, 3750000)
+                    } else {
+                        rates(1500000, 150000, 0, 7500000)
+                    }
+                }
+                "gemini-3-flash-preview" if kind == "gemini" => rates(500000, 50000, 0, 3000000),
+                "gemini-3.1-flash-lite-preview" if kind == "gemini" => {
+                    rates(250000, 25000, 0, 1500000)
+                }
+                "gemini-2.5-flash" => rates(300000, 30000, 0, 2500000),
+                "gemini-2.5-pro" => {
+                    p.long_context_threshold = Some(200000);
+                    p.long_context = Some(region(rates(2500000, 250000, 0, 15000000)));
+                    rates(1250000, 125000, 0, 10000000)
+                }
+                _ => return Err(ModelUnpriced),
+            },
+            "claude" => {
+                p.max_supported_context_tokens = Some(200000);
+                match model {
+                    "claude-opus-4-5-20251101" | "claude-opus-4-5" => {
+                        rates(5000000, 500000, 6250000, 25000000)
+                    }
+                    "claude-opus-4-20250514" => rates(15000000, 1500000, 18750000, 75000000),
+                    "claude-sonnet-4-5-20250929"
+                    | "claude-sonnet-4-5"
+                    | "claude-sonnet-4-20250514" => rates(3000000, 300000, 3750000, 15000000),
+                    "claude-haiku-4-5-20251001" | "claude-haiku-4-5" => {
+                        rates(1000000, 100000, 1250000, 5000000)
+                    }
+                    _ => return Err(ModelUnpriced),
+                }
+            }
+            "openai" => match target.as_str() {
+                t if t.starts_with("http://") => return Ok(p),
+                "https://openrouter.ai/api/v1"
+                    if model.split_once(':').is_some_and(|(base, v)| {
+                        !base.is_empty() && v == "free" && !model.chars().any(char::is_whitespace)
+                    }) =>
+                {
+                    return Ok(p)
+                }
+                "https://integrate.api.nvidia.com/v1"
+                    if matches!(
+                        model,
+                        "qwen/qwen4-35b-a3b"
+                            | "z-ai/glm-5.3-flash"
+                            | "nvidia/nemotron-3.5-bolt-e4b"
+                            | "nvidia/nemotron-3.5-lightning-30b-a3b"
+                            | "nvidia/nemotron-3.5-super-vl-120b-a12b"
+                            | "moonshotai/kimi-k3.1-pro"
+                    ) =>
+                {
+                    return Ok(p)
+                }
+                "https://api.openai.com/v1" => match model {
+                    "gpt-4o-mini" => rates(150000, 75000, 0, 600000),
+                    "gpt-4o" => rates(2500000, 1250000, 0, 10000000),
+                    "gpt-4.1-mini" => rates(400000, 100000, 0, 1600000),
+                    "gpt-4.1" => rates(2000000, 500000, 0, 8000000),
+                    "gpt-5-mini" => rates(250000, 25000, 0, 2000000),
+                    "gpt-5" => rates(1250000, 125000, 0, 10000000),
+                    _ => return Err(ModelUnpriced),
+                },
+                _ => return Err(ModelUnpriced),
+            },
+            _ => return Err(ModelUnpriced),
+        });
+        Ok(p)
+    }
+    fn tier(&self, total: u32) -> Result<PricingRates> {
+        if self.long_context_threshold.is_some_and(|n| total > n) {
+            self.long_context.ok_or(ProviderError::ModelUnpriced)
+        } else {
+            Ok(self.base)
+        }
+    }
+    pub fn estimate_reservation(&self, z1: u32, z2: u32, output: u32) -> Result<i64> {
+        let total = z1.saturating_add(z2);
+        if let Some(available) = self.max_supported_context_tokens.filter(|&n| total > n) {
+            return Err(ProviderError::ContextLimitExceeded {
+                mandatory: total.into(),
+                pinned: 0,
+                available,
+            });
+        }
+        let r = self.tier(total)?;
+        (price(z1, r.input.max(r.cache_write)) + price(z2, r.input) + price(output, r.output))
+            .try_into()
+            .map_err(|_| ProviderError::InvalidUsage)
+    }
+    pub fn settle(&self, u: &Usage) -> Result<i64> {
+        let n = u.validate_and_normalize()?;
+        let r = self.tier(n.total_input_tokens)?;
+        (price(n.uncached_input_tokens, r.input)
+            + price(n.cache_read_tokens, r.cache_read)
+            + price(n.cache_write_tokens, r.cache_write)
+            + price(n.output_tokens, r.output))
+        .try_into()
+        .map_err(|_| ProviderError::InvalidUsage)
     }
 }

@@ -27,6 +27,7 @@ fn only_opaque_secret_reference_reaches_sqlite() -> Result<()> {
     let secret = "private-test-value-123456789";
     let mut db = Connection::open(&path)?;
     db.execute_batch(SCHEMA_V1_SQL)?;
+    db.execute_batch("ALTER TABLE provider_profiles ADD COLUMN secret_bound_target TEXT")?;
     let tx = db.transaction()?;
     assert!(!profile(&tx, &store)?.has_secret);
     assert!(set_secret(&tx, &store, "id", Some(secret))?);
@@ -50,6 +51,7 @@ fn only_opaque_secret_reference_reaches_sqlite() -> Result<()> {
 fn hard_daily_monthly_caps_include_unresolved_and_settled() -> Result<()> {
     let mut db = Connection::open_in_memory()?;
     db.execute_batch(SCHEMA_V1_SQL)?;
+    db.execute_batch("ALTER TABLE provider_profiles ADD COLUMN secret_bound_target TEXT")?;
     let tx = db.transaction()?;
     profile(&tx, &InMemorySecretStore::default())?;
     let now = Utc.with_ymd_and_hms(2026, 11, 29, 12, 0, 0).unwrap();
@@ -157,8 +159,9 @@ async fn hard_stop_before_stream_and_disjoint_history() -> Result<()> {
         chunks: vec!["a".into(), "b".into()],
     };
     let zones = PromptZones {
-        fixed_prefix: "fixed".into(),
-        dynamic_suffix: "user".into(),
+        fixed_system: "fixed".into(),
+        dynamic_context: "user".into(),
+        ..Default::default()
     };
     let mut output = String::new();
     for budget in [999, 1299] {
@@ -185,27 +188,33 @@ async fn hard_stop_before_stream_and_disjoint_history() -> Result<()> {
 fn settlement_records_usage_and_is_immune_to_reconciliation() -> Result<()> {
     let mut db = Connection::open_in_memory()?;
     db.execute_batch(SCHEMA_V1_SQL)?;
+    db.execute_batch("ALTER TABLE provider_profiles ADD COLUMN secret_bound_target TEXT")?;
     let tx = db.transaction()?;
     profile(&tx, &InMemorySecretStore::default())?;
     let now = Utc::now();
     let rates = Pricing {
-        input: 1_000_000,
-        cached: 500_000,
-        output: 2_000_000,
+        base: PricingRates {
+            input: 1_000_000,
+            cache_write: 1_000_000,
+            cache_read: 500_000,
+            output: 2_000_000,
+        },
+        ..Default::default()
     };
-    let estimate = rates.cost(50, 0, 10);
+    let estimate = rates.estimate_reservation(50, 0, 10)?;
     BudgetLedger::reserve(&tx, "id", "attempt:a", "main_generate", estimate, now)?;
     let usage = Usage {
         input_tokens: 30,
         output_tokens: 4,
         cached_tokens: Some(10),
         cache_write_tokens: Some(3),
+        input_excludes_cache: false,
     };
     BudgetLedger::finish_with_usage(
         &tx,
         "attempt:a",
         "settled",
-        Some(rates.cost(30, 10, 4)),
+        Some(rates.settle(&usage)?),
         Some(&usage),
         now,
     )?;

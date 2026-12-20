@@ -44,7 +44,7 @@ pub(crate) fn provider_error(e: p::ProviderError) -> s::StoryCoreError {
         PaidCallDisabled => "PAID_CALL_DISABLED",
         BudgetExceeded => "BUDGET_EXCEEDED",
         ContextLimitExceeded { .. } => "CONTEXT_LIMIT_EXCEEDED",
-        Validation => "VALIDATION_ERROR",
+        Validation | InvalidUsage => "VALIDATION_ERROR",
         Sql(err) => return err.into(),
     })
 }
@@ -66,7 +66,7 @@ pub(crate) fn content(value: String) -> Result<String, IpcErrorV1> {
 pub(crate) fn ids(values: Vec<String>) -> Result<Vec<String>, IpcErrorV1> {
     values.into_iter().map(required).collect()
 }
-fn decimal(value: String) -> Result<i64, IpcErrorV1> {
+pub(crate) fn decimal(value: String) -> Result<i64, IpcErrorV1> {
     if !value.strip_prefix('-').unwrap_or(&value).bytes().all(|b| b.is_ascii_digit()) {
         return Err(invalid());
     }
@@ -78,7 +78,7 @@ fn amount(value: String) -> Result<i64, IpcErrorV1> {
     }
     decimal(value)
 }
-fn encode(value: impl serde::Serialize) -> Result<String, IpcErrorV1> {
+pub(crate) fn encode(value: impl serde::Serialize) -> Result<String, IpcErrorV1> {
     match serde_json::to_value(value) {
         Ok(serde_json::Value::String(s)) => Ok(s),
         _ => Err(invalid()),
@@ -472,10 +472,11 @@ pub async fn provider_set_secret_v1(state: State<'_, AppState>, profile_id: Stri
     let secrets = store.secrets.clone();
     let result = store
         .db
-        .execute_read(move |tx| {
+        .execute_write(move |tx| {
+            let (_,old_key)=p::profile_metadata(tx,&id).map_err(provider_error)?;
             let has = p::set_secret(tx, secrets.as_ref(), &id, secret.as_deref())
                 .map_err(provider_error)?;
-            auth.clear(&id);
+            if let Some(key)=old_key{auth.clear(&key);}
             Ok(has)
         })
         .await

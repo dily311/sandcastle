@@ -1,7 +1,12 @@
 #![cfg_attr(not(test), deny(clippy::unwrap_used, clippy::expect_used))]
 
 mod budget;
+#[cfg(test)]
+mod phase3_tests;
 mod vertex;
+mod wire;
+pub use wire::*;
+mod gemini_wire;
 pub use vertex::*;
 mod model;
 mod planner;
@@ -17,6 +22,8 @@ pub const SCHEMA_V1_SQL: &str = include_str!("../0003_provider_meta_v1.sql");
 pub type Result<T> = std::result::Result<T, ProviderError>;
 #[derive(Debug, thiserror::Error)]
 pub enum ProviderError {
+    #[error("INVALID_USAGE")]
+    InvalidUsage,
     #[error("MODEL_UNPRICED")]
     ModelUnpriced,
     #[error("SECRET_MISSING")]
@@ -50,7 +57,7 @@ pub enum ProviderError {
 }
 
 pub fn profile_metadata(db: &Connection, id: &str) -> Result<(ProviderProfile, Option<String>)> {
-    let data = db
+    let mut data = db
         .query_row("SELECT * FROM provider_profiles WHERE id=?", [id], |r| {
             Ok((
                 ProviderProfile {
@@ -60,6 +67,7 @@ pub fn profile_metadata(db: &Connection, id: &str) -> Result<(ProviderProfile, O
                     base_url: r.get("base_url")?,
                     default_model: r.get("default_model")?,
                     has_secret: false,
+                    secret_bound_target: r.get("secret_bound_target")?,
                     max_context_tokens: r.get("max_context_tokens")?,
                     max_output_tokens: r.get("max_output_tokens")?,
                     enabled: r.get("enabled")?,
@@ -71,15 +79,55 @@ pub fn profile_metadata(db: &Connection, id: &str) -> Result<(ProviderProfile, O
         })
         .optional()?
         .ok_or(ProviderError::ProfileNotFound)?;
+    data.0.has_secret = data.1.is_some() && data.0.bound_target().is_ok();
     Ok(data)
 }
 
-fn profile(db: &Connection, store: &dyn SecretStore, id: &str) -> Result<ProviderProfile> {
-    let (mut result, key) = profile_metadata(db, id)?;
-    if let Some(key) = key {
-        result.has_secret = store.has(&key)?;
+fn profile(db: &Connection, _store: &dyn SecretStore, id: &str) -> Result<ProviderProfile> {
+    Ok(profile_metadata(db, id)?.0)
+}
+fn canonical_base(kind: &str, base: &str) -> Result<String> {
+    match kind {
+        "fake" => Ok(String::new()),
+        "vertex" => Ok(validate_location(base)?.into()),
+        "openai" => validate_openai_base_url(base),
+        "gemini" | "claude" if base.is_empty() => Ok(String::new()),
+        _ => Err(ProviderError::Validation),
     }
-    Ok(result)
+}
+impl ProviderProfile {
+    fn bound_target(&self) -> Result<String> {
+        let base = canonical_base(&self.provider_kind, &self.base_url)?;
+        let target = self
+            .secret_bound_target
+            .as_deref()
+            .ok_or(ProviderError::SecretMissing)?;
+        let expected = format!("{}:{base}", self.provider_kind);
+        if self.provider_kind == "vertex" {
+            let loc = target
+                .strip_prefix(&format!("{expected}:"))
+                .filter(|s| !s.is_empty() && validate_location(s).is_ok())
+                .ok_or(ProviderError::SecretMissing)?;
+            Ok(loc.into())
+        } else if target == expected && !base.starts_with("http://") {
+            Ok(base)
+        } else {
+            Err(ProviderError::SecretMissing)
+        }
+    }
+    pub fn pricing_target(&self) -> Result<String> {
+        if self.secret_bound_target.is_some() && self.provider_kind == "vertex" {
+            self.bound_target()
+        } else {
+            canonical_base(&self.provider_kind, &self.base_url)
+        }
+    }
+    pub fn credential(&self, store: &dyn SecretStore, key: Option<&str>) -> Result<Secret> {
+        self.bound_target()?;
+        store
+            .get(key.ok_or(ProviderError::SecretMissing)?)?
+            .ok_or(ProviderError::SecretMissing)
+    }
 }
 
 pub fn list_profiles(db: &Connection, store: &dyn SecretStore) -> Result<Vec<ProviderProfile>> {
@@ -93,23 +141,38 @@ pub fn upsert_profile(
     store: &dyn SecretStore,
     x: UpsertProviderProfileInput,
 ) -> Result<ProviderProfile> {
-    if x.provider_kind == "vertex" {
-        validate_location(x.base_url.as_deref().unwrap_or_default())?;
-    }
+    let base = canonical_base(&x.provider_kind, x.base_url.as_deref().unwrap_or_default())?;
     let id = x.id.unwrap_or_else(|| Uuid::new_v4().to_string());
+    let mut key = None;
+    match profile_metadata(tx, &id) {
+        Ok((old, old_key)) => {
+            if old.provider_kind == x.provider_kind
+                && canonical_base(&old.provider_kind, &old.base_url)
+                    .as_ref()
+                    .ok()
+                    == Some(&base)
+            {
+                key = old_key
+            } else if old.secret_bound_target.is_some() {
+                return Err(ProviderError::Validation);
+            }
+        }
+        Err(ProviderError::ProfileNotFound) => {}
+        Err(e) => return Err(e),
+    }
     tx.execute(
         "INSERT INTO provider_profiles(id, name, provider_kind, base_url, default_model, secret_ref,
                  max_context_tokens, max_output_tokens, enabled, created_at, updated_at)
              VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?10)
-             ON CONFLICT(id) DO UPDATE SET name=?2, provider_kind=?3, base_url=?4, default_model=?5,
+             ON CONFLICT(id) DO UPDATE SET name=?2, provider_kind=?3, base_url=?4, default_model=?5, secret_ref=?6,
                  max_context_tokens=?7, max_output_tokens=?8, enabled=?9, updated_at=?10",
         params![
             id,
             x.name,
             x.provider_kind,
-            x.base_url.unwrap_or_default(),
+            base,
             x.default_model,
-            Uuid::new_v4().to_string(),
+            key.unwrap_or_else(||Uuid::new_v4().to_string()),
             x.max_context_tokens,
             x.max_output_tokens,
             x.enabled,
@@ -125,15 +188,33 @@ pub fn set_secret(
     id: &str,
     value: Option<&str>,
 ) -> Result<bool> {
-    let key: String = db
-        .query_row(
-            "SELECT secret_ref FROM provider_profiles WHERE id=?",
-            [id],
-            |r| r.get(0),
-        )
-        .optional()?
-        .ok_or(ProviderError::ProfileNotFound)?;
-    let secret = value.filter(|s| !s.trim().is_empty());
-    store.set(&key, secret)?;
+    let (p, key) = profile_metadata(db, id)?;
+    let secret = value.filter(|v| !v.trim().is_empty());
+    let target = if let Some(raw) = secret {
+        let base = canonical_base(&p.provider_kind, &p.base_url)?;
+        if base.starts_with("http://") {
+            return Err(ProviderError::Validation);
+        }
+        Some(if p.provider_kind == "vertex" {
+            let cred = VertexCredential::parse(raw, &base)?;
+            format!("vertex:{base}:{}", cred.location())
+        } else {
+            format!("{}:{base}", p.provider_kind)
+        })
+    } else {
+        None
+    };
+    let next = Uuid::new_v4().to_string();
+    // Stage under a fresh reference. A failed SQLite transaction cannot authorize the new value.
+    if secret.is_some() {
+        store.set(&next, secret)?;
+    }
+    db.execute(
+        "UPDATE provider_profiles SET secret_bound_target=?,secret_ref=?,updated_at=? WHERE id=?",
+        params![target, next, chrono::Utc::now().timestamp_millis(), id],
+    )?;
+    if let Some(old) = key {
+        store.set(&old, None)?;
+    }
     Ok(secret.is_some())
 }

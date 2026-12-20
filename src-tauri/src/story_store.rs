@@ -12,22 +12,26 @@ pub struct StoryStore {
     pub hook: Arc<memory_core::MemoryMutationHook>,
     pub secrets: Arc<dyn SecretStore>,
 }
+fn migrations() -> Vec<SchemaMigration> {
+    vec![
+        story_core::STORY_MIGRATION,
+        SchemaMigration {
+            id: 2,
+            name: "0002_memory_v1",
+            sql: memory_core::SCHEMA_V1_SQL,
+        },
+        SchemaMigration {
+            id: 3,
+            name: "0003_provider_meta_v1",
+            sql: provider_core::SCHEMA_V1_SQL,
+        },
+        story_core::GENERATION_MIGRATION,
+        story_core::LIBRARY_MIGRATION,
+    ]
+}
 impl StoryStore {
     pub(crate) fn open_file(dir: &Path) -> Result<Self> {
-        let migrations = vec![
-            story_core::STORY_MIGRATION,
-            SchemaMigration {
-                id: 2,
-                name: "0002_memory_v1",
-                sql: memory_core::SCHEMA_V1_SQL,
-            },
-            SchemaMigration {
-                id: 3,
-                name: "0003_provider_meta_v1",
-                sql: provider_core::SCHEMA_V1_SQL,
-            },
-            story_core::GENERATION_MIGRATION,
-        ];
+        let migrations = migrations();
         let db = StoryDbActor::open_file(dir.join("story.db"), migrations)?;
         Ok(Self {
             auth: Arc::default(),
@@ -142,7 +146,7 @@ mod tests {
             db.execute_read(|tx| Ok(tx.query_row("SELECT schema_version FROM story_meta", [], |r| r.get::<_, i64>(0))?))
                 .await
                 .unwrap(),
-            4
+            5
         );
         let (entered, waiting) = tokio::sync::oneshot::channel();
         let (release, blocked) = std::sync::mpsc::channel();
@@ -182,40 +186,24 @@ mod tests {
 }
 
 #[tokio::test]
-async fn backup_v3_before_generation_migration() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("story.db");
-    let db = StoryDbActor::open_file(
-        path.clone(),
-        vec![
-            story_core::STORY_MIGRATION,
-            SchemaMigration {
-                id: 2,
-                name: "0002_memory_v1",
-                sql: memory_core::SCHEMA_V1_SQL,
-            },
-            SchemaMigration {
-                id: 3,
-                name: "0003_provider_meta_v1",
-                sql: provider_core::SCHEMA_V1_SQL,
-            },
-        ],
-    )
-    .unwrap();
-    assert!(db.drain_and_close(SHUTDOWN_DEADLINE).await);
-    let store = StoryStore::open_file(dir.path()).unwrap();
-    store
-        .db
-        .execute_read(|tx| {
+async fn standalone_and_combined_migration_backups() {
+    for (from, to) in [(3, 4), (4, 5), (3, 5)] {
+        let dir = tempfile::tempdir().unwrap();
+        let open = |n| StoryDbActor::open_file(dir.path().join("story.db"), migrations().into_iter().take(n).collect()).unwrap();
+        assert!(open(from).drain_and_close(SHUTDOWN_DEADLINE).await);
+        let db = open(to);
+        db.execute_read(move |tx| {
+            assert_eq!(tx.query_row("SELECT schema_version FROM story_meta", [], |r| r.get::<_, i64>(0))?, to as i64);
             assert_eq!(tx.query_row("SELECT count(*) FROM generation_receipts", [], |r| r.get::<_, i64>(0))?, 0);
             assert!(!tx.prepare("PRAGMA foreign_key_check")?.exists([])?);
             Ok(())
         })
         .await
         .unwrap();
-    assert!(std::fs::read_dir(dir.path().join("backups"))
-        .unwrap()
-        .flatten()
-        .any(|e| e.file_name().to_string_lossy().starts_with("story-pre-v4-")));
-    assert!(store.db.drain_and_close(SHUTDOWN_DEADLINE).await);
+        assert!(std::fs::read_dir(dir.path().join("backups"))
+            .unwrap()
+            .flatten()
+            .any(|e| e.file_name().to_string_lossy().starts_with(&format!("story-pre-v{to}-"))));
+        assert!(db.drain_and_close(SHUTDOWN_DEADLINE).await);
+    }
 }

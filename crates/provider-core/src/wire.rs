@@ -1,0 +1,544 @@
+use crate::*;
+use reqwest::{Client, RequestBuilder, Url};
+use serde_json::{json, Value};
+use std::{net::IpAddr, time::Duration};
+use tokio_util::sync::CancellationToken;
+#[cfg(test)]
+#[path = "wire_tests.rs"]
+mod tests;
+
+pub const MAX_SSE_FRAME_BYTES: usize = 512 * 1024;
+pub const MAX_STREAM_TOTAL_BYTES: usize = 8 * 1024 * 1024;
+pub const MAX_MODELS_BODY_BYTES: usize = 4 * 1024 * 1024;
+pub(crate) const STUDIO: &str = "https://generativelanguage.googleapis.com";
+pub(crate) const ANTHROPIC: &str = "https://api.anthropic.com";
+pub(crate) type Sink<'a> = dyn for<'b> FnMut(&'b str) + Send + 'a;
+pub(crate) fn builder() -> reqwest::ClientBuilder {
+    Client::builder()
+        .no_proxy()
+        .redirect(reqwest::redirect::Policy::none())
+        .retry(reqwest::retry::never())
+        .connect_timeout(Duration::from_secs(15))
+        .read_timeout(Duration::from_secs(60))
+        .timeout(Duration::from_secs(600))
+}
+pub fn validate_openai_base_url(raw: &str) -> Result<String> {
+    if raw.is_empty() {
+        return Ok("https://api.openai.com/v1".into());
+    }
+    let invalid = ProviderError::Validation;
+    let url = Url::parse(raw).map_err(|_| ProviderError::Validation)?;
+    let authority = raw
+        .split_once("://")
+        .and_then(|(_, s)| s.split('/').next())
+        .ok_or(ProviderError::Validation)?;
+    if raw.contains('\\')
+        || raw.chars().any(|c| c.is_whitespace() || c.is_control())
+        || authority.contains('@')
+        || !url.username().is_empty()
+        || url.password().is_some()
+        || url.query().is_some()
+        || url.fragment().is_some()
+    {
+        return Err(invalid);
+    }
+    let host = url.host_str().ok_or(ProviderError::Validation)?;
+    match url.scheme() {
+        "http"
+            if matches!(host, "localhost" | "127.0.0.1" | "[::1]")
+                && authority
+                    .strip_prefix(host)
+                    .is_some_and(|s| s.is_empty() || s.starts_with(':')) => {}
+        "https"
+            if url.domain().is_some()
+                && host.contains('.')
+                && host != "home.arpa"
+                && ![".local", ".internal", ".home.arpa", ".localhost"]
+                    .iter()
+                    .any(|x| host.ends_with(x))
+                && host.split('.').all(|s| {
+                    !s.is_empty()
+                        && s.len() <= 63
+                        && !s.starts_with('-')
+                        && !s.ends_with('-')
+                        && s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+                }) => {}
+        _ => return Err(invalid),
+    }
+    Ok(url.as_str().trim_end_matches('/').into())
+}
+fn global(ip: IpAddr) -> bool {
+    match ip.to_canonical() {
+        IpAddr::V4(v) => {
+            let [a, b, c, _] = v.octets();
+            !(v.is_private()
+                || v.is_loopback()
+                || v.is_link_local()
+                || v.is_documentation()
+                || a == 0
+                || a >= 224
+                || a == 100 && (64..128).contains(&b)
+                || a == 198 && matches!(b, 18 | 19)
+                || a == 192 && matches!((b, c), (0, 0) | (88, 99)))
+        }
+        IpAddr::V6(v) => {
+            let [a, b, ..] = v.segments();
+            (0x2000..0x4000).contains(&a)
+                && !(a == 0x2001 && (b < 0x200 || b == 0xdb8)
+                    || a == 0x2002
+                    || a & 0xfff0 == 0x3ff0)
+        }
+    }
+}
+async fn pinned(url: &Url) -> Result<Client> {
+    let host = url
+        .host_str()
+        .ok_or(ProviderError::Validation)?
+        .trim_matches(['[', ']']);
+    let port = url
+        .port_or_known_default()
+        .ok_or(ProviderError::Validation)?;
+    let addrs: Vec<_> = tokio::time::timeout(
+        Duration::from_secs(15),
+        tokio::net::lookup_host((host, port)),
+    )
+    .await
+    .map_err(|_| ProviderError::Http)?
+    .map_err(|_| ProviderError::Http)?
+    .collect();
+    if addrs.is_empty()
+        || !addrs.iter().all(|a| {
+            if url.scheme() == "http" {
+                a.ip().is_loopback()
+            } else {
+                global(a.ip())
+            }
+        })
+    {
+        return Err(ProviderError::Validation);
+    }
+    builder()
+        .resolve_to_addrs(host, &addrs)
+        .build()
+        .map_err(|_| ProviderError::Http)
+}
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Wire {
+    OpenAi,
+    Gemini,
+    Claude,
+}
+struct Endpoint {
+    base: String,
+    key: Option<String>,
+    wire: Wire,
+}
+pub struct OpenAiCompatAdapter(Endpoint);
+pub struct GeminiAiStudioAdapter(Endpoint);
+pub struct ClaudeAdapter(Endpoint);
+impl OpenAiCompatAdapter {
+    pub fn new(base: &str, key: Option<&str>) -> Result<Self> {
+        let base = validate_openai_base_url(base)?;
+        let key = if base.starts_with("http://") {
+            None
+        } else {
+            Some(
+                key.filter(|s| !s.is_empty())
+                    .ok_or(ProviderError::SecretMissing)?
+                    .to_owned(),
+            )
+        };
+        Ok(Self(Endpoint {
+            base,
+            key,
+            wire: Wire::OpenAi,
+        }))
+    }
+}
+macro_rules! fixed_endpoint {
+    ($adapter:ident,$base:expr,$wire:expr) => {
+        impl $adapter {
+            pub fn new(base: &str, key: &str) -> Result<Self> {
+                if !base.is_empty() || key.is_empty() {
+                    return Err(ProviderError::Validation);
+                }
+                Ok(Self(Endpoint {
+                    base: $base.into(),
+                    key: Some(key.into()),
+                    wire: $wire,
+                }))
+            }
+            #[cfg(test)]
+            fn new_with_test_endpoint(base: String, key: &str) -> Self {
+                Self(Endpoint {
+                    base,
+                    key: Some(key.into()),
+                    wire: $wire,
+                })
+            }
+        }
+    };
+}
+fixed_endpoint!(ClaudeAdapter, ANTHROPIC, Wire::Claude);
+fixed_endpoint!(GeminiAiStudioAdapter, STUDIO, Wire::Gemini);
+fn openai_body(req: &GenerateRequest, host: &str) -> Value {
+    let mut messages = vec![];
+    if !req.zones.fixed_system.is_empty() {
+        messages.push(json!({"role":"system","content":req.zones.fixed_system}));
+    }
+    for m in merged(req.zones.zone1_history.clone())
+        .into_iter()
+        .chain(req.zones.suffix())
+    {
+        messages.push(json!({"role":if m.model{"assistant"}else{"user"},"content":m.text}));
+    }
+    let mut body = json!({"model":req.model,"messages":messages,"stream":true});
+    if matches!(
+        host,
+        "api.openai.com" | "openrouter.ai" | "integrate.api.nvidia.com" | "api.deepseek.com"
+    ) {
+        body["stream_options"] = json!({"include_usage":true});
+    }
+    let model = req.model.rsplit('/').next().unwrap_or_default();
+    let cap = if ["gpt-5", "o1", "o3", "o4"]
+        .iter()
+        .any(|s| model.starts_with(s))
+    {
+        "max_completion_tokens"
+    } else {
+        "max_tokens"
+    };
+    body[cap] = req.max_output_tokens.into();
+    if let Some(level) = &req.thinking_level {
+        body["reasoning_effort"] = json!(level);
+    }
+    options(&mut body, req);
+    body
+}
+fn options(body: &mut Value, req: &GenerateRequest) {
+    if let Some(t) = req.temperature_milli {
+        body["temperature"] = json!(f64::from(t) / 1000.0)
+    }
+    if let Some(p) = req.top_p {
+        body["top_p"] = p.into();
+    }
+}
+fn claude_body(req: &GenerateRequest) -> Value {
+    let block = |text: &str, cache: bool| {
+        let mut block = json!({"type":"text","text":text});
+        if cache {
+            block["cache_control"] = json!({"type":"ephemeral"})
+        }
+        block
+    };
+    let mut body = json!({"model":req.model,"max_tokens":req.max_output_tokens,"stream":true});
+    if !req.zones.fixed_system.is_empty() {
+        body["system"] = json!([block(&req.zones.fixed_system, true)])
+    }
+    let history = merged(req.zones.zone1_history.clone());
+    let n = history.len();
+    body["messages"]=Value::Array(history.into_iter().chain(req.zones.suffix()).enumerate().map(|(i,m)|json!({"role":if m.model{"assistant"}else{"user"},"content":[block(&m.text,i+1==n)]})).collect());
+    options(&mut body, req);
+    body
+}
+impl Endpoint {
+    async fn request(&self, req: Option<&GenerateRequest>) -> Result<RequestBuilder> {
+        let url = Url::parse(&self.base).map_err(|_| ProviderError::Validation)?;
+        let client = if self.wire == Wire::OpenAi {
+            pinned(&url).await?
+        } else {
+            builder().build().map_err(|_| ProviderError::Http)?
+        };
+        let request = if let Some(r) = req {
+            let (path, body) = match self.wire {
+                Wire::OpenAi => (
+                    "/chat/completions".to_owned(),
+                    openai_body(r, url.host_str().unwrap_or_default()),
+                ),
+                Wire::Claude => ("/v1/messages".into(), claude_body(r)),
+                Wire::Gemini => (
+                    format!("/v1beta/models/{}:streamGenerateContent?alt=sse", r.model),
+                    gemini_wire::body(r),
+                ),
+            };
+            client.post(format!("{}{path}", self.base)).json(&body)
+        } else {
+            let path = match self.wire {
+                Wire::OpenAi => "/models",
+                Wire::Claude => "/v1/models",
+                Wire::Gemini => "/v1beta/models?pageSize=1000",
+            };
+            client.get(format!("{}{path}", self.base))
+        };
+        let Some(key) = &self.key else {
+            return Ok(request);
+        };
+        let mut header =
+            reqwest::header::HeaderValue::from_str(key).map_err(|_| ProviderError::Auth)?;
+        header.set_sensitive(true);
+        Ok(match self.wire {
+            Wire::OpenAi => request.bearer_auth(key),
+            Wire::Claude => request
+                .header("x-api-key", header)
+                .header("anthropic-version", "2023-06-01"),
+            Wire::Gemini => request.header("x-goog-api-key", header),
+        })
+    }
+    async fn models(&self, cancel: &CancellationToken) -> Result<Vec<String>> {
+        let data = list(self.request(None).await?, cancel).await?;
+        let studio = self.wire == Wire::Gemini;
+        let mut models: Vec<String> = data[if studio { "models" } else { "data" }]
+            .as_array()
+            .ok_or(ProviderError::Http)?
+            .iter()
+            .filter_map(|m| {
+                if studio {
+                    if !m["supportedGenerationMethods"]
+                        .as_array()?
+                        .iter()
+                        .any(|v| v == "generateContent")
+                    {
+                        return None;
+                    }
+                    Some(m["name"].as_str()?.trim_start_matches("models/").into())
+                } else {
+                    Some(m["id"].as_str()?.into())
+                }
+            })
+            .collect();
+        models.sort();
+        Ok(models)
+    }
+    async fn generate(
+        &self,
+        r: &GenerateRequest,
+        cancel: &CancellationToken,
+        sink: &mut Sink<'_>,
+    ) -> CallResult {
+        if r.max_output_tokens == 0 || r.temperature_milli.is_some_and(|t| t > 2000) {
+            return Err(ProviderCallError::unbilled(ProviderError::Validation));
+        }
+        let (kind, base) = match self.wire {
+            Wire::OpenAi => ("openai", self.base.as_str()),
+            Wire::Gemini => ("gemini", ""),
+            Wire::Claude => ("claude", ""),
+        };
+        Pricing::resolve(kind, &r.model, base, chrono::Utc::now().timestamp_millis())
+            .map_err(ProviderCallError::unbilled)?;
+        let request = tokio::select! {
+            biased;
+            _ = cancel.cancelled() => return Err(ProviderCallError::unbilled(ProviderError::Cancelled)),
+            res = self.request(Some(r)) => res.map_err(ProviderCallError::unbilled)?,
+        };
+        stream(request, self.wire, cancel, sink).await
+    }
+}
+macro_rules! adapter {
+    ($name:ident) => {
+        #[async_trait::async_trait]
+        impl ProviderAdapter for $name {
+            async fn stream(
+                &self,
+                _: &PromptZones,
+                _: &mut (dyn for<'a> FnMut(&'a str) + Send),
+            ) -> Result<()> {
+                // A real request requires a priced model and an output cap.
+                Err(ProviderError::Validation)
+            }
+            async fn stream_generate(
+                &self,
+                r: &GenerateRequest,
+                cancel: &CancellationToken,
+                sink: &mut (dyn for<'a> FnMut(&'a str) + Send),
+            ) -> CallResult {
+                tokio::time::timeout(Duration::from_secs(600), self.0.generate(r, cancel, sink))
+                    .await
+                    .map_err(|_| ProviderCallError::uncertain(ProviderError::Stream))?
+            }
+            async fn list_models(&self, cancel: &CancellationToken) -> Result<Vec<String>> {
+                tokio::select! {
+                    biased;
+                    _ = cancel.cancelled() => Err(ProviderError::Cancelled),
+                    result = tokio::time::timeout(Duration::from_secs(30), self.0.models(cancel)) =>
+                        result.map_err(|_| ProviderError::Http)?,
+                }
+            }
+        }
+    };
+}
+adapter!(OpenAiCompatAdapter);
+adapter!(ClaudeAdapter);
+adapter!(GeminiAiStudioAdapter);
+pub(crate) async fn list(req: RequestBuilder, cancel: &CancellationToken) -> Result<Value> {
+    let read = async {
+        let mut res = req
+            .timeout(Duration::from_secs(30))
+            .send()
+            .await
+            .map_err(|_| ProviderError::Http)?;
+        if !res.status().is_success() {
+            return Err(ProviderError::Http);
+        }
+        let mut bytes = vec![];
+        while let Some(chunk) = res.chunk().await.map_err(|_| ProviderError::Http)? {
+            if bytes.len().saturating_add(chunk.len()) > MAX_MODELS_BODY_BYTES {
+                return Err(ProviderError::Http);
+            }
+            bytes.extend_from_slice(&chunk);
+        }
+        serde_json::from_slice(&bytes).map_err(|_| ProviderError::Http)
+    };
+    tokio::select! {
+        biased;
+        _ = cancel.cancelled() => Err(ProviderError::Cancelled),
+        result = read => result,
+    }
+}
+pub(crate) async fn stream(
+    req: RequestBuilder,
+    wire: Wire,
+    cancel: &CancellationToken,
+    sink: &mut Sink<'_>,
+) -> CallResult {
+    let read = async {
+        let mut res = req
+            .send()
+            .await
+            .map_err(|_| ProviderCallError::uncertain(ProviderError::Http))?;
+        if !res.status().is_success() {
+            return Err(match res.status().as_u16() {
+                400 | 401 | 403 | 404 => ProviderCallError::unbilled(ProviderError::Http),
+                _ => ProviderCallError::uncertain(ProviderError::Http),
+            });
+        }
+        let mut s = Sse::default();
+        while let Some(chunk) = res
+            .chunk()
+            .await
+            .map_err(|_| ProviderCallError::uncertain(ProviderError::Stream))?
+        {
+            if cancel.is_cancelled() {
+                return Err(ProviderCallError::uncertain(ProviderError::Cancelled));
+            }
+            s.push(wire, &chunk, sink)
+                .map_err(ProviderCallError::uncertain)?;
+        }
+        if !s.finished || !s.visible || !s.buffer.is_empty() {
+            return Err(ProviderCallError::uncertain(ProviderError::Stream));
+        }
+        Ok(s.usage(wire))
+    };
+    tokio::select! {
+        biased;
+        _ = cancel.cancelled() => Err(ProviderCallError::uncertain(ProviderError::Cancelled)),
+        result = read => result,
+    }
+}
+#[derive(Default)]
+pub(crate) struct Sse {
+    buffer: Vec<u8>,
+    total: usize,
+    visible: bool,
+    write: Option<u32>,
+    pub input: Option<u32>,
+    pub output: Option<u32>,
+    pub cached: Option<u32>,
+    pub thoughts: u32,
+    pub finished: bool,
+}
+pub(crate) fn count(v: &Value, key: &str) -> Result<Option<u32>> {
+    v.get(key)
+        .filter(|n| !n.is_null())
+        .map(|x| {
+            x.as_u64()
+                .and_then(|n| n.try_into().ok())
+                .ok_or(ProviderError::Stream)
+        })
+        .transpose()
+}
+impl Sse {
+    fn usage(&self, wire: Wire) -> Option<Usage> {
+        Some(Usage {
+            input_tokens: self.input?,
+            output_tokens: self.output?.checked_add(self.thoughts)?,
+            cached_tokens: self.cached,
+            cache_write_tokens: self.write,
+            input_excludes_cache: wire == Wire::Claude,
+        })
+    }
+    pub fn emit(&mut self, v: &Value, sink: &mut Sink<'_>) {
+        if let Some(text) = v.as_str().filter(|t| !t.is_empty()) {
+            self.visible = true;
+            sink(text)
+        }
+    }
+    fn frame(&mut self, wire: Wire, v: &Value, sink: &mut Sink<'_>) -> Result<()> {
+        if v.get("error").is_some() {
+            return Err(ProviderError::Stream);
+        }
+        match wire {
+            Wire::Gemini => gemini_wire::delta(self, v, sink)?,
+            Wire::Claude => match v["type"].as_str() {
+                Some("message_start") => {
+                    let u = &v["message"]["usage"];
+                    self.input = count(u, "input_tokens")?;
+                    self.cached = count(u, "cache_read_input_tokens")?;
+                    self.write = count(u, "cache_creation_input_tokens")?;
+                }
+                Some("content_block_delta") if v["delta"]["type"] == "text_delta" => {
+                    self.emit(&v["delta"]["text"], sink)
+                }
+                Some("message_delta") => {
+                    self.output = count(&v["usage"], "output_tokens")?.or(self.output)
+                }
+                Some("message_stop") => self.finished = true,
+                Some("error") => return Err(ProviderError::Stream),
+                _ => {}
+            },
+            Wire::OpenAi => {
+                self.emit(&v["choices"][0]["delta"]["content"], sink);
+                if let Some(u) = v.get("usage").filter(|v| !v.is_null()) {
+                    self.input = count(u, "prompt_tokens")?.or(self.input);
+                    self.output = count(u, "completion_tokens")?.or(self.output);
+                    self.cached = count(&u["prompt_tokens_details"], "cached_tokens")?
+                        .or(count(u, "prompt_cache_hit_tokens")?)
+                        .or(count(u, "cached_tokens")?)
+                        .or(self.cached);
+                }
+            }
+        }
+        Ok(())
+    }
+    fn push(&mut self, wire: Wire, bytes: &[u8], sink: &mut Sink<'_>) -> Result<()> {
+        self.total = self.total.saturating_add(bytes.len());
+        if self.total > MAX_STREAM_TOTAL_BYTES {
+            return Err(ProviderError::Stream);
+        }
+        for &b in bytes {
+            if self.buffer.len() >= MAX_SSE_FRAME_BYTES {
+                return Err(ProviderError::Stream);
+            }
+            self.buffer.push(b);
+            if b == b'\n' && (self.buffer.ends_with(b"\n\n") || self.buffer.ends_with(b"\r\n\r\n"))
+            {
+                let payload = std::str::from_utf8(&self.buffer)
+                    .map_err(|_| ProviderError::Stream)?
+                    .lines()
+                    .filter_map(|s| s.strip_prefix("data:"))
+                    .collect::<Vec<_>>()
+                    .join("\n");
+                self.buffer.clear();
+                if payload.trim() == "[DONE]" && wire == Wire::OpenAi {
+                    self.finished = true
+                } else if !payload.is_empty() {
+                    self.frame(
+                        wire,
+                        &serde_json::from_str(&payload).map_err(|_| ProviderError::Stream)?,
+                        sink,
+                    )?;
+                }
+            }
+        }
+        Ok(())
+    }
+}

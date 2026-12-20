@@ -111,11 +111,21 @@ fn snapshot(tx: &Transaction<'_>, target: &str, e: &EventRecord) -> Result<()> {
                  person_id FROM event_audience WHERE story_id=? AND seq=?",
         params![target, e.owner_story_id, e.seq],
     )?;
+    if library::installed(tx)? {
+        let mut stmt = tx.prepare("SELECT id FROM event_swipes WHERE story_id=? AND seq=?")?;
+        let ids = stmt
+            .query_map(params![e.owner_story_id, e.seq], |r| r.get::<_, String>(0))?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        for id in ids {
+            tx.execute("INSERT INTO event_swipes SELECT ?,?,seq,swipe_index,body,is_active,created_at FROM event_swipes WHERE id=?",params![new_id(),target,id])?;
+        }
+    }
     Ok(())
 }
-
+const NO_SWIPE: StoryCoreError = StoryCoreError::Domain("SWIPE_NOT_FOUND");
 pub enum EventMutation {
     EditBody(String),
+    SelectSwipe(u32),
     SoftDelete,
     Purge,
 }
@@ -132,6 +142,23 @@ pub fn mutate_event(
     if e.purged || (e.deleted && !matches!(op, EventMutation::Purge)) {
         return Err(EVENT_NOT_FOUND);
     }
+    let swipes = library::installed(tx)?;
+    let selected = if let EventMutation::SelectSwipe(index) = op {
+        if !swipes {
+            return Err(NO_SWIPE);
+        }
+        Some(
+            tx.query_row(
+                "SELECT body FROM event_swipes WHERE story_id=? AND seq=? AND swipe_index=?",
+                params![e.owner_story_id, seq, index],
+                |r| r.get::<_, String>(0),
+            )
+            .optional()?
+            .ok_or(NO_SWIPE)?,
+        )
+    } else {
+        None
+    };
     let new_rev = bump_revision(tx)?;
     let mut children = tx.prepare(
         "SELECT id FROM story s WHERE parent_id=?1 AND fork_seq>=?2 AND purged=0
@@ -143,7 +170,7 @@ pub fn mutate_event(
     for child in ids {
         snapshot(tx, &child, &e)?;
     }
-    let is_delete = !matches!(op, EventMutation::EditBody(_));
+    let is_delete = matches!(op, EventMutation::SoftDelete | EventMutation::Purge);
     hook.before_event_mutated(
         tx,
         &MutationContext {
@@ -158,7 +185,26 @@ pub fn mutate_event(
     }
     let purge = matches!(op, EventMutation::Purge);
     let body = match op {
-        EventMutation::EditBody(b) => b,
+        EventMutation::EditBody(b) => {
+            if swipes {
+                tx.execute(
+                    "UPDATE event_swipes SET body=? WHERE story_id=? AND seq=? AND is_active=1",
+                    params![b, id, seq],
+                )?;
+            }
+            b
+        }
+        EventMutation::SelectSwipe(index) => {
+            tx.execute(
+                "UPDATE event_swipes SET is_active=0 WHERE story_id=? AND seq=?",
+                params![id, seq],
+            )?;
+            tx.execute(
+                "UPDATE event_swipes SET is_active=1 WHERE story_id=? AND seq=? AND swipe_index=?",
+                params![id, seq, index],
+            )?;
+            selected.ok_or(NO_SWIPE)?
+        }
         EventMutation::SoftDelete => e.body,
         EventMutation::Purge => String::new(),
     };
@@ -167,6 +213,12 @@ pub fn mutate_event(
         params![body, is_delete, purge, id, seq],
     )?;
     if purge {
+        if swipes {
+            tx.execute(
+                "DELETE FROM event_swipes WHERE story_id=? AND seq=?",
+                params![id, seq],
+            )?;
+        }
         tx.execute(
             "DELETE FROM event_audience WHERE story_id=? AND seq=?",
             params![id, seq],

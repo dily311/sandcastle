@@ -1,0 +1,406 @@
+//! Snapshot reads are confined to the actor. All template processing runs on owned data.
+use super::*;
+use serde_json::{json, Value};
+use tavern::{RegexContext, RegexPlacement, RegexProcessor};
+const LIMIT: s::StoryCoreError = Domain("CONTEXT_LIMIT_EXCEEDED");
+const MAX_TEMPLATE_BLOCK_BYTES: usize = 256 * 1024;
+const MAX_TOTAL_EXPANDED_TEMPLATE_BYTES: usize = 2 * 1024 * 1024;
+
+struct Asset {
+    kind: String,
+    data: String,
+    identity: Value,
+}
+struct Library(Vec<Asset>);
+impl Library {
+    fn load(tx: &Tx<'_>, spec: &GenerateTaskSpecV1) -> s::Result<Self> {
+        let mut stmt = tx.prepare(
+            "SELECT i.kind,i.data_json,i.id,i.scope,i.scope_id,i.sort_order,i.order_key,i.name,b.sort_order
+ FROM library_items i LEFT JOIN story_lorebooks b ON i.id=b.lorebook_id AND b.story_id=?1
+ WHERE i.enabled AND i.deleted_at IS NULL AND (i.scope!='story' OR i.scope_id=?1)
+ AND ((i.kind='preset' AND i.id=(SELECT preset_id FROM story_library_links WHERE story_id=?1))
+ OR (i.kind='lorebook' AND (b.story_id IS NOT NULL OR (i.scope='character' AND i.scope_id IN (SELECT value FROM json_each(?2)))))
+ OR (i.kind='regex' AND (i.scope!='character' OR i.scope_id IN (SELECT value FROM json_each(?2)))))
+ ORDER BY i.kind,b.story_id IS NULL,b.sort_order,CASE WHEN b.story_id IS NOT NULL THEN i.id END,
+ CASE i.scope WHEN 'global' THEN 0 WHEN 'character' THEN 1 ELSE 2 END,i.sort_order,i.order_key,i.id",
+        )?;
+        let rows = stmt.query_map([spec.story_id.as_str(), &json!(spec.speaker_ids).to_string()], |r| {
+            let identity = json!([
+                r.get::<_, String>(2)?,
+                r.get::<_, String>(3)?,
+                r.get::<_, Option<String>>(4)?,
+                r.get::<_, i64>(5)?,
+                r.get::<_, String>(6)?,
+                r.get::<_, String>(7)?,
+                r.get::<_, Option<i64>>(8)?
+            ]);
+            Ok(Asset {
+                kind: r.get(0)?,
+                data: r.get(1)?,
+                identity,
+            })
+        })?;
+        Ok(Self(rows.collect::<std::result::Result<_, _>>()?))
+    }
+    fn fingerprint(&self) -> s::Result<[u8; 32]> {
+        let mut hash = Sha256::new();
+        for a in &self.0 {
+            let mut data: Value = serde_json::from_str(&a.data).map_err(|_| s::INVALID)?;
+            data.sort_all_objects();
+            hash.update(json!([a.kind, a.identity, data]).to_string().as_bytes());
+        }
+        Ok(hash.finalize().into())
+    }
+}
+pub(super) fn library_fingerprint(tx: &Tx<'_>, spec: &GenerateTaskSpecV1) -> s::Result<[u8; 32]> {
+    Library::load(tx, spec)?.fingerprint()
+}
+struct Source {
+    spec: GenerateTaskSpecV1,
+    profile: p::ProviderProfile,
+    key: Option<String>,
+    cards: Vec<(String, String)>,
+    events: Vec<s::EventRecord>,
+    memory: memory_core::MemorySnapshot,
+    memory_fingerprint: [u8; 32],
+    library: Library,
+    meta: s::RawStoryMeta,
+    now: i64,
+    cutoff: i64,
+    latest: i64,
+    speakers: Vec<i64>,
+}
+fn load(tx: &Tx<'_>, spec: GenerateTaskSpecV1) -> s::Result<Source> {
+    let id = &spec.story_id;
+    let viewers = spec.speaker_ids.as_slice();
+    let timeline = s::timeline(tx, id, Some(&spec.channel), viewers, u32::MAX)?;
+    let current = format!("user:{}", spec.request_id);
+    let events = timeline.events.into_iter().filter(|e| e.uid != current).collect();
+    let mut cards = vec![];
+    for who in viewers.iter().chain(&timeline.story.persona_id) {
+        cards.push(tx.query_row("SELECT name,card_json FROM person WHERE id=? AND deleted_at IS NULL", [who], |r| {
+            Ok((r.get(0)?, r.get(1)?))
+        })?);
+    }
+    for person in spec.audience_ids.iter().chain(&spec.user_actor_id) {
+        s::person_name(tx, person)?;
+    }
+    let (memory, memory_fingerprint) = memories(tx, &spec)?;
+    let (profile, key) = p::profile_metadata(tx, &spec.profile_id).map_err(provider_error)?;
+    if !profile.enabled {
+        return Err(s::INVALID);
+    }
+    Ok(Source {
+        meta: s::raw_story_meta(tx, id)?.ok_or(Domain("STORY_NOT_FOUND"))?,
+        now: timeline.story.clock.effective_clock_at_ms,
+        cutoff: s::library_binding(tx, id)?.cutoff,
+        latest: s::latest_channel_seq(tx, id, &spec.channel)?,
+        speakers: s::speaker_latest_seqs(tx, id, viewers)?,
+        library: Library::load(tx, &spec)?,
+        memory,
+        memory_fingerprint,
+        profile,
+        key,
+        cards,
+        events,
+        spec,
+    })
+}
+fn compute_effective_epoch_and_cutoff(events: &[s::EventRecord], epoch: i64, cutoff: i64) -> s::Result<(i64, i64, bool)> {
+    let after = &events[events.partition_point(|e| e.seq <= cutoff)..];
+    if after.len() > 20 {
+        if let Some(event) = after[..after.len() - 10].iter().rev().find(|e| e.kind == "assistant") {
+            return Ok((epoch.checked_add(1).ok_or(s::INVALID)?, event.seq, true));
+        }
+    }
+    Ok((epoch, cutoff, false))
+}
+struct Templates<'a> {
+    ctx: RegexContext<'a>,
+    left: usize,
+}
+impl Templates<'_> {
+    fn expand(&mut self, s: &str) -> s::Result<String> {
+        let out = tavern::expand_macros_bounded(s, self.ctx.character, self.ctx.user, self.left.min(MAX_TEMPLATE_BLOCK_BYTES)).ok_or(LIMIT)?;
+        self.left -= out.len();
+        Ok(out)
+    }
+}
+fn line(s: &mut String, block: &str) -> s::Result<()> {
+    if s.len().saturating_add(block.len()).saturating_add(1) > MAX_TOTAL_EXPANDED_TEMPLATE_BYTES {
+        return Err(LIMIT);
+    }
+    s.push_str(block);
+    s.push('\n');
+    Ok(())
+}
+fn triggered(entry: &tavern::LoreEntry, recent: &[String]) -> bool {
+    let matches = |k: &String| {
+        !k.is_empty() && {
+            let key = k.to_lowercase();
+            recent.iter().any(|s| s.contains(&key))
+        }
+    };
+    if !entry.keys.iter().any(matches) {
+        return false;
+    }
+    let secondary = &entry.secondary_keys;
+    if !entry.selective || secondary.is_empty() {
+        return true;
+    }
+    match entry.selective_logic {
+        1 => !secondary.iter().all(matches),
+        2 => !secondary.iter().any(matches),
+        3 => secondary.iter().all(matches),
+        _ => secondary.iter().any(matches),
+    }
+}
+fn preset_blocks(preset: &tavern::Preset, templates: &mut Templates<'_>, system: &mut String, injections: &mut Vec<(usize, p::Message)>) -> s::Result<()> {
+    let blocks = &preset.prompts;
+    let index: HashMap<_, _> = blocks.iter().map(|p| (p.identifier.as_str(), p)).collect();
+    let order = if preset.prompt_order.is_empty() {
+        blocks.iter().map(|b| b.identifier.as_str()).collect::<Vec<_>>()
+    } else {
+        preset.prompt_order.iter().map(String::as_str).collect()
+    };
+    let mut after = false;
+    for key in order {
+        if matches!(key, "chatHistory" | "chat_history") {
+            after = true;
+            continue;
+        }
+        let Some(b) = index.get(key).filter(|b| b.enabled && !b.marker && !b.content.is_empty()) else {
+            continue;
+        };
+        let text = templates.expand(&b.content)?;
+        if b.injection_position == 1 || after || matches!(key, "post_history_instructions" | "postHistoryInstructions" | "jailbreak") {
+            let depth = if b.injection_position == 1 { b.injection_depth as usize } else { 0 };
+            injections.push((
+                depth,
+                p::Message {
+                    model: b.role == "assistant",
+                    text,
+                },
+            ));
+        } else {
+            line(system, &text)?;
+        }
+    }
+    Ok(())
+}
+fn turn(e: &s::EventRecord, depth: usize, ctx: RegexContext<'_>, processor: &RegexProcessor<'_>) -> s::Result<p::Message> {
+    let model = e.kind == "assistant";
+    let placement = if model { RegexPlacement::AiOutput } else { RegexPlacement::UserInput };
+    let body = processor.apply_prompt(&e.body, placement, &RegexContext { depth: depth as u32, ..ctx });
+    let date = chrono::DateTime::from_timestamp_millis(e.at_ms).ok_or(s::INVALID)?;
+    Ok(p::Message {
+        model,
+        text: format!("[{}] {}: {}", date.format("%Y-%m-%d"), e.actor_name.as_deref().unwrap_or(&e.kind), body),
+    })
+}
+fn assemble_generation(source: Source) -> s::Result<Prepared> {
+    let Source {
+        spec,
+        mut profile,
+        key,
+        cards,
+        events,
+        memory,
+        memory_fingerprint,
+        library,
+        meta,
+        now,
+        cutoff,
+        latest,
+        speakers,
+    } = source;
+    let (epoch, cutoff, rolled) = compute_effective_epoch_and_cutoff(&events, meta.cache_epoch, cutoff)?;
+    let split = events.iter().rposition(|e| e.seq <= cutoff && e.kind == "assistant").map_or(0, |i| i + 1);
+    let (old, recent) = events.split_at(split);
+    let (pinned, memory) = prompt_memory(&memory)?;
+    let library_fingerprint = library.fingerprint()?;
+    let character = cards.first().ok_or(s::INVALID)?.0.clone();
+    let user = cards.get(spec.speaker_ids.len()).map_or_else(|| "User".into(), |x| x.0.clone());
+    let ctx = RegexContext {
+        character: &character,
+        user: &user,
+        depth: 0,
+    };
+    let mut templates = Templates {
+        ctx,
+        left: MAX_TOTAL_EXPANDED_TEMPLATE_BYTES,
+    };
+    let mut preset = None;
+    let mut rules = vec![];
+    let mut books = vec![];
+    for a in library.0 {
+        let bytes = a.data.as_bytes();
+        match a.kind.as_str() {
+            "preset" => preset = tavern::parse_preset(bytes).ok(),
+            "regex" => {
+                rules.extend(tavern::parse_regex_scripts(bytes).map_err(|_| s::INVALID)?);
+                if rules.len() > tavern::MAX_RULES {
+                    return Err(s::INVALID);
+                }
+            }
+            "lorebook" => books.push(tavern::parse_lorebook(bytes).map_err(|_| s::INVALID)?),
+            _ => {}
+        }
+    }
+    let processor = RegexProcessor(&rules);
+    let mut injections = vec![];
+    let mut system = String::new();
+    if let Some(p) = &preset {
+        preset_blocks(p, &mut templates, &mut system, &mut injections)?;
+        if let Some(n) = p.max_tokens.filter(|n| *n > 0) {
+            profile.max_output_tokens = profile.max_output_tokens.min(n)
+        }
+    } else {
+        line(&mut system, "Continue the story in character as the listed speakers.")?;
+    }
+    let mut post = vec![];
+    for (i, (name, raw)) in cards.iter().enumerate() {
+        let role = if i < spec.speaker_ids.len() { "Speaker" } else { "Persona" };
+        line(&mut system, &format!("{role} {}", templates.expand(name)?))?;
+        let v: Value = serde_json::from_str(raw).map_err(|_| s::INVALID)?;
+        let data = v.get("data").filter(|a| a.is_object()).unwrap_or(&v);
+        for k in [
+            "description",
+            "personality",
+            "scenario",
+            "mes_example",
+            "system_prompt",
+            "post_history_instructions",
+            "summary",
+            "bio",
+        ] {
+            if let Some(t) = data[k].as_str().filter(|s| !s.is_empty()) {
+                let block = templates.expand(t)?;
+                if k == "post_history_instructions" {
+                    post.push((0, p::Message { model: false, text: block }));
+                } else {
+                    line(&mut system, &block)?;
+                }
+            }
+        }
+    }
+    injections.extend(post);
+    let clock = chrono::DateTime::from_timestamp_millis(now).ok_or(s::INVALID)?;
+    let delta = events.last().map_or(0, |e| now.saturating_sub(e.at_ms));
+    let mut dynamic = format!("Story time: {} (delta {delta} ms)\n", clock.format("%Y-%m-%dT%H:%M:%S%.3fZ"));
+    let corpus: Vec<_> = recent
+        .iter()
+        .map(|e| e.body.to_lowercase())
+        .chain(spec.user_message_body.iter().map(|s| s.to_lowercase()))
+        .collect();
+    let (mut constant, mut keyword) = (0, 0);
+    for mut book in books {
+        book.entries.sort_by_key(|e| std::cmp::Reverse(e.order));
+        for e in book.entries.into_iter().filter(|e| e.enabled && (e.constant || triggered(e, &corpus))) {
+            let text = processor.apply_world_info(&templates.expand(&e.content)?, &ctx);
+            if e.constant {
+                line(&mut system, &text)?;
+                constant += 1;
+            } else {
+                line(&mut dynamic, &text)?;
+                keyword += 1;
+            }
+        }
+    }
+    line(&mut dynamic, "Memory:")?;
+    let history = old
+        .iter()
+        .enumerate()
+        .map(|(i, e)| turn(e, old.len() - 1 - i, ctx, &processor))
+        .collect::<s::Result<_>>()?;
+    let recent = recent
+        .iter()
+        .enumerate()
+        .map(|(i, e)| turn(e, recent.len() - 1 - i + usize::from(spec.user_message_body.is_some()), ctx, &processor))
+        .collect::<s::Result<_>>()?;
+    let input = spec
+        .user_message_body
+        .as_deref()
+        .map(|s| processor.apply_prompt(s, RegexPlacement::UserInput, &ctx))
+        .unwrap_or_else(|| "Continue the story.".into());
+    let (mut request, diag, plan) = p::PromptZones::assemble(
+        p::PromptInput {
+            system,
+            dynamic,
+            pinned,
+            memory,
+            history,
+            recent,
+            input,
+            injections,
+        },
+        &profile,
+        epoch,
+    )
+    .map_err(provider_error)?;
+    if let Some(model) = &spec.model_override {
+        request.model = model.clone()
+    }
+    request.temperature_milli = spec
+        .temperature_milli
+        .or_else(|| preset.as_ref()?.temperature.map(|v| (v * 1000.0).round() as u32));
+    request.top_p = preset.as_ref().and_then(|v| v.top_p).map(|v| v as f32);
+    request.top_k = preset.as_ref().and_then(|v| v.top_k).and_then(|n| n.try_into().ok());
+    request.thinking_level = spec.thinking_level.clone();
+    let location = profile.pricing_target().map_err(provider_error)?;
+    let pricing = p::Pricing::resolve(&profile.provider_kind, &request.model, &location, s::now_ms()).map_err(provider_error)?;
+    let estimate = pricing
+        .estimate_reservation(diag.prefix_tokens, diag.dynamic_tokens, request.max_output_tokens)
+        .map_err(provider_error)?;
+    let snapshot = GenerationSnapshot {
+        spec,
+        clock: meta.clock,
+        latest_channel_seq: latest,
+        speaker_latest_seqs: speakers,
+        memory_fingerprint,
+        library_fingerprint,
+        diag,
+    };
+    Ok(Prepared {
+        snapshot,
+        request,
+        pricing,
+        estimate,
+        plan,
+        profile,
+        key,
+        character,
+        user,
+        rules,
+        constant,
+        keyword,
+        fallback: preset.is_none(),
+        rollover: rolled.then_some(cutoff),
+    })
+}
+pub(super) async fn prepare(store: &StoryStore, spec: GenerateTaskSpecV1) -> s::Result<Prepared> {
+    let source = store.db.execute_read(move |tx| load(tx, spec)).await?;
+    tokio::task::spawn_blocking(move || assemble_generation(source)).await.map_err(|_| s::INVALID)?
+}
+pub(crate) async fn preview_prompt(store: &StoryStore, spec: GenerateTaskSpecV1) -> s::Result<ipc::PromptPreviewV1> {
+    let spec = validate(spec).map_err(|_| s::INVALID)?;
+    let a = prepare(store, spec).await?;
+    let kind = a.profile.provider_kind;
+    let model = a.request.model;
+    Ok(ipc::PromptPreviewV1 {
+        story_id: a.snapshot.spec.story_id,
+        provider_kind: serde_json::from_value(Value::String(kind.clone())).map_err(|_| s::INVALID)?,
+        min_cache_tokens: p::provider_min_cache_tokens(&kind, &model),
+        resolved_model: model,
+        cache_epoch: a.snapshot.diag.epoch.to_string(),
+        prefix_hash: a.snapshot.diag.prefix_hash,
+        zone1_system: a.request.zones.fixed_system,
+        zone1_history_count: a.request.zones.zone1_history.len() as u32,
+        zone2_dynamic_summary: a.request.zones.dynamic_context,
+        triggered_constant_lore_count: a.constant,
+        triggered_keyword_lore_count: a.keyword,
+        fallback_preset_used: a.fallback,
+        plan: a.plan.try_into().map_err(|_| s::INVALID)?,
+        estimated_microusd: a.estimate.to_string(),
+    })
+}

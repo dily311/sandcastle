@@ -76,6 +76,8 @@ pub trait EventMutationHook: Send + Sync {
 }
 mod model;
 pub use model::*;
+mod library;
+pub use library::*;
 mod events;
 pub use events::*;
 

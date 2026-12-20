@@ -1,0 +1,27 @@
+#![cfg_attr(not(test), deny(clippy::unwrap_used, clippy::expect_used))]
+mod lint;
+mod parser;
+mod png;
+pub mod regex_engine;
+pub use lint::*;
+pub use parser::*;
+pub use png::*;
+pub use regex_engine::*;
+pub type Result<T> = std::result::Result<T, TavernError>;
+#[derive(Debug, thiserror::Error)]
+pub enum TavernError {
+    #[error("Import exceeds size limit")]
+    Limit,
+    #[error("Invalid PNG chunk")]
+    InvalidChunk,
+    #[error("Compressed PNG text is unsupported")]
+    UnsupportedCompressedChunk,
+    #[error("Invalid asset")]
+    Invalid,
+    #[error("Invalid regex script")]
+    Regex,
+    #[error("Invalid JSON")]
+    Json(#[from] serde_json::Error),
+}
+#[cfg(test)]
+mod tests;

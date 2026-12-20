@@ -1,0 +1,387 @@
+use super::*;
+use serde_json::json;
+fn item(kind: &str, id: &str, data: serde_json::Value) -> s::LibraryInput {
+    s::LibraryInput {
+        id: Some(id.into()),
+        kind: kind.into(),
+        scope: "story".into(),
+        scope_id: Some("s".into()),
+        enabled: true,
+        name: id.into(),
+        sort_order: 0,
+        data_json: data.to_string(),
+        raw_json: None,
+    }
+}
+#[tokio::test]
+async fn preview_and_send_rollover() {
+    for mode in [0, 1, 2] {
+        let env = Env::new(None).await;
+        env.store
+            .db
+            .execute_write(move |tx| {
+                for i in 1..=21 {
+                    let mut e = event(&input("old"), "past".into(), None);
+                    if (mode == 0 && i % 2 == 1) || (mode == 1 && i == 3) {
+                        e.kind = "assistant".into();
+                    }
+                    s::append_event(tx, e)?;
+                }
+                Ok(())
+            })
+            .await
+            .unwrap();
+        let preview = preview_prompt(&env.store, input("r")).await.unwrap();
+        let expected = [11, 3, 0][mode];
+        assert_eq!(preview.zone1_history_count, [11, 2, 0][mode]);
+        assert_eq!(env.count("SELECT count(*) FROM story_library_links").await, 0);
+        assert_eq!(env.count("SELECT count(*) FROM budget_ledger").await, 0);
+        let before = prepare(&env.store, input("r")).await.unwrap();
+        assert_eq!(preview.plan, ipc::ContextPlanResultV1::try_from(before.plan).unwrap());
+        assert_eq!(preview.estimated_microusd, before.estimate.to_string());
+        env.start("r").await;
+        let done = env.wait("r").await;
+        assert_eq!(done.status, TaskStatus::Completed);
+        let (hash, epoch, cutoff) = env
+            .store
+            .db
+            .execute_read(|tx| {
+                let b = s::library_binding(tx, "s")?;
+                Ok((
+                    tx.query_row("SELECT prefix_hash FROM cache_diagnostics", [], |r| r.get::<_, String>(0))?,
+                    b.epoch,
+                    b.cutoff,
+                ))
+            })
+            .await
+            .unwrap();
+        assert_eq!(preview.prefix_hash, hash);
+        assert_eq!(preview.cache_epoch, epoch.to_string());
+        assert_eq!(cutoff, i64::from(expected));
+        env.close().await;
+    }
+}
+#[tokio::test]
+async fn single_and_group_privacy_and_frozen_depth() {
+    let env = Env::new(None).await;
+    env.store.db.execute_write(|tx|{
+ tx.execute("UPDATE person SET card_json=?",[json!({"description":"allowed {{char}}","character_book":"hidden","extensions":{"regex_scripts":"hidden"},"creator_notes":"hidden","alternate_greetings":["hidden"]}).to_string()])?;
+ let mut old=event(&input("old"),"before".into(),None);old.kind="assistant".into();s::append_event(tx,old)?;
+ let mut private=event(&input("old"),"secretword".into(),None);private.audience_ids=vec!["m".into()];s::append_event(tx,private)?;
+ let mut lore=item("lorebook","book",json!({"entries":[{"keys":["secretword"],"content":"hidden"},{"keys":["rain"],"content":"x".repeat(60000)}]}));lore.scope="character".into();lore.scope_id=Some("y".into());s::library_upsert(tx,lore)?;
+ for (id,f,r) in [("b","middle","after"),("a","before","middle")]{
+ s::library_upsert(tx,item("regex",id,json!({"findRegex":f,"replaceString":r,"maxDepth":0,"placement":[2],"promptOnly":true})))?;}
+ tx.execute("INSERT INTO story_library_links VALUES('s',NULL,1,0)",[])?;Ok(())}).await.unwrap();
+    let mut spec = input("privacy");
+    for _ in 0..2 {
+        let before = prepare(&env.store, spec.clone()).await.unwrap();
+        let z = &before.request.zones;
+        assert!(z.fixed_system.contains("allowed Yuna"));
+        assert!(!z.fixed_system.contains("hidden"));
+        assert!(z.zone1_history[0].text.contains("after"));
+        assert_eq!(before.keyword, 0);
+        assert!(!z.zone2_messages.iter().any(|m| m.text.contains("secretword")));
+        env.sql("UPDATE story SET clock_at=clock_at+86400000").await;
+        let mut rain = spec.clone();
+        rain.user_message_body = Some("RAIN".into());
+        let after = prepare(&env.store, rain).await.unwrap();
+        assert_eq!(after.keyword, 1);
+        assert_eq!(z.zone1_history, after.request.zones.zone1_history);
+        assert_eq!(before.snapshot.diag.prefix_hash, after.snapshot.diag.prefix_hash);
+        if spec.speaker_ids.len() == 2 {
+            for id in ["next", "again"] {
+                env.start(id).await;
+                assert_eq!(env.wait(id).await.status, TaskStatus::Completed);
+                let new = prepare(&env.store, input("check")).await.unwrap();
+                assert_eq!(before.snapshot.diag.prefix_hash, new.snapshot.diag.prefix_hash);
+                assert_eq!(z.zone1_history, new.request.zones.zone1_history);
+            }
+        }
+        spec.speaker_ids.pop();
+    }
+    let child = env.store.db.execute_write(|tx| Ok(s::fork_story(tx, "s", 1, "fork")?.id)).await.unwrap();
+    let mut fork = input("child");
+    fork.story_id = child;
+    assert!(prepare(&env.store, fork).await.unwrap().request.zones.zone1_history[0].text.contains("after"));
+    env.close().await;
+}
+#[tokio::test]
+async fn invalid_persisted_spec_never_ensures_or_dispatches() {
+    let env = Env::new(None).await;
+    let mut spec = input("invalid");
+    spec.audience_ids.pop();
+    assert!(admit(&env.store, &env.mgr, spec.clone()).await.is_err());
+    assert!(preview_prompt(&env.store, spec.clone()).await.is_err());
+    env.mgr
+        .submit_custom(
+            "invalid".into(),
+            GENERATE.into(),
+            "story:s:scene".into(),
+            1,
+            serde_json::to_string(&spec).unwrap(),
+        )
+        .await
+        .unwrap();
+    let done = env.wait("invalid").await;
+    assert_eq!(done.status, TaskStatus::Failed);
+    assert_eq!(done.attempts[0].dispatch_state, DispatchState::NotDispatched);
+    env.mgr.resume(&done.id, done.version, false).await.unwrap();
+    let resumed = env.wait("invalid").await;
+    assert_eq!(resumed.status, TaskStatus::Failed);
+    assert_eq!(resumed.attempts.len(), 2);
+    assert!(resumed.attempts.iter().all(|a| a.dispatch_state == DispatchState::NotDispatched));
+    assert_eq!(env.count("SELECT count(*) FROM event").await, 0);
+    env.close().await;
+}
+#[tokio::test]
+async fn fingerprints_are_content_based_and_branch_local() {
+    let env = Env::new(None).await;
+    let mut spec = input("snapshot");
+    spec.speaker_ids.pop();
+    env.store
+        .db
+        .execute_write(|tx| {
+            ensure(tx, &input("snapshot"))?;
+            memory_core::upsert_character_memory(
+                tx,
+                memory_core::CharacterMemoryInput {
+                    story_id: "s".into(),
+                    owner_id: "y".into(),
+                    topic_key: "t".into(),
+                    summary: "first".into(),
+                    origin_seq: Some(1),
+                    ..Default::default()
+                },
+            )?;
+            memory_core::append_episode(
+                tx,
+                memory_core::SummaryInput {
+                    story_id: "s".into(),
+                    lineage_id: "e".into(),
+                    start_seq: 1,
+                    end_seq: 1,
+                    summary: "first".into(),
+                    source_seqs: vec![1],
+                    witness_ids: None,
+                },
+                "episode",
+                "date",
+            )?;
+            let mut lore = item("lorebook", "book", json!({"entries":[]}));
+            lore.scope = "character".into();
+            lore.scope_id = Some("y".into());
+            s::library_upsert(tx, lore)?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    for (stmt, want) in [
+        (
+            "INSERT INTO story(id,title,clock_at,created_at,updated_at) VALUES('other','other',0,0,0); UPDATE story_meta SET revision=revision+1",
+            None,
+        ),
+        ("UPDATE character_memories SET summary='changed'", Some("memory_changed")),
+        ("UPDATE episodes SET summary='changed'", Some("memory_changed")),
+        (
+            r#"UPDATE library_items SET data_json='{"entries":[{"content":"new","constant":true}]}'; UPDATE story SET cache_epoch=cache_epoch+1"#,
+            Some("library_changed"),
+        ),
+    ] {
+        let snap = prepare(&env.store, spec.clone()).await.unwrap().snapshot;
+        env.sql(stmt).await;
+        assert_eq!(env.store.db.execute_read(move |tx| Ok(snap.conflict(tx)?.0)).await.unwrap(), want);
+    }
+    env.close().await;
+}
+#[tokio::test]
+async fn expanded_templates_fail_before_reservation() {
+    for (index, (name, content)) in [
+        ("x".repeat(2048), "{{char}}".repeat(129)),
+        ("x".repeat(200), "{{char}}".repeat(600)),
+        ("x".repeat(2000), "{{char}}".repeat(120)),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let env = Env::new(None).await;
+        env.store
+            .db
+            .execute_write(move |tx| {
+                tx.execute("UPDATE person SET name=? WHERE id='y'", [name])?;
+                let prompts = (0..if index == 2 { 10 } else { 1 })
+                    .map(|i| json!({"identifier":i.to_string(),"content":content}))
+                    .collect::<Vec<_>>();
+                s::library_upsert(tx, item("preset", "large", json!({"prompts":prompts})))?;
+                s::story_bind_library(tx, "s", Some("large"), &[])?;
+                Ok(())
+            })
+            .await
+            .unwrap();
+        assert_eq!(preview_prompt(&env.store, input("limit")).await.unwrap_err().code(), "CONTEXT_LIMIT_EXCEEDED");
+        env.start("limit").await;
+        let done = env.wait("limit").await;
+        assert_eq!(done.attempts[0].dispatch_state, DispatchState::NotDispatched);
+        assert_eq!(env.count("SELECT count(*) FROM budget_ledger").await, 0);
+        env.close().await;
+    }
+}
+
+#[tokio::test]
+async fn expanded_lore_regex_and_claude_limit_are_mandatory() {
+    for case in ["constant", "keyword", "regex", "claude"] {
+        let env = Env::new(None).await;
+        env.store
+            .db
+            .execute_write(move |tx| {
+                if case == "claude" {
+                    tx.execute(
+                        "UPDATE provider_profiles SET provider_kind='claude',default_model='claude-opus-4-5',max_context_tokens=500000",
+                        [],
+                    )?;
+                }
+                if case == "regex" {
+                    s::library_upsert(
+                        tx,
+                        item("regex", "r", json!({"findRegex":"/x/g","replaceString":"y".repeat(1000),"placement":[1]})),
+                    )?;
+                } else {
+                    let text = if case == "claude" { "x".repeat(200001) } else { "{{char}}".repeat(26000) };
+                    s::library_upsert(
+                        tx,
+                        item(
+                            "lorebook",
+                            "b",
+                            json!({"entries":[{"content":text,"keys":["hello"],"constant":case!="keyword"}]}),
+                        ),
+                    )?;
+                    s::story_bind_library(tx, "s", None, &["b".into()])?;
+                }
+                Ok(())
+            })
+            .await
+            .unwrap();
+        let mut spec = input(case);
+        if case == "regex" {
+            spec.user_message_body = Some("x".repeat(101))
+        }
+        assert_eq!(preview_prompt(&env.store, spec.clone()).await.unwrap_err().code(), "CONTEXT_LIMIT_EXCEEDED");
+        admit(&env.store, &env.mgr, spec).await.unwrap();
+        let task = env.wait(case).await;
+        assert_eq!(task.attempts[0].dispatch_state, DispatchState::NotDispatched);
+        assert_eq!(task.error.unwrap().code, "CONTEXT_LIMIT_EXCEEDED");
+        assert_eq!(env.count("SELECT count(*) FROM budget_ledger").await, 0);
+        env.close().await;
+    }
+}
+struct NeverRead;
+impl p::SecretStore for NeverRead {
+    fn get(&self, _: &str) -> p::Result<Option<p::Secret>> {
+        panic!("preview read secret")
+    }
+    fn set(&self, _: &str, _: Option<&str>) -> p::Result<()> {
+        panic!("preview changed secret")
+    }
+}
+#[tokio::test]
+async fn preview_uses_bound_location_without_secret_access() {
+    let mut env = Env::new(None).await;
+    env.store.secrets = Arc::new(NeverRead);
+    env.sql("UPDATE provider_profiles SET provider_kind='vertex',default_model='gemini-2.5-flash',base_url='global',secret_ref='legacy',secret_bound_target='vertex:global:us-central1'").await;
+    let changes = env.count("SELECT total_changes()").await;
+    let preview = preview_prompt(&env.store, input("v")).await.unwrap();
+    assert_eq!(changes, env.count("SELECT total_changes()").await);
+    env.sql("UPDATE provider_profiles SET secret_bound_target=NULL").await;
+    let global = preview_prompt(&env.store, input("v")).await.unwrap();
+    assert!(preview.estimated_microusd.parse::<i64>().unwrap() > global.estimated_microusd.parse::<i64>().unwrap());
+    env.close().await;
+}
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn loopback_executor_filters_and_settles_conservatively() {
+    use std::{
+        io::{Read, Write},
+        net::TcpListener,
+    };
+    for case in ["429", "overflow", "complete", "frozen"] {
+        let env = Env::new(None).await;
+        let server = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}", server.local_addr().unwrap());
+        env.store
+            .db
+            .execute_write(move |tx| {
+                tx.execute("UPDATE provider_profiles SET provider_kind='openai',base_url=?,secret_ref='legacy'", [url])?;
+                s::library_upsert(tx, item("regex", "r", json!({"findRegex":"original","replaceString":"stored","placement":[2]})))?;
+                Ok(())
+            })
+            .await
+            .unwrap();
+        env.start(case).await;
+        let (mut conn, _) = tokio::time::timeout(Duration::from_secs(3), async {
+            server.set_nonblocking(true).unwrap();
+            loop {
+                if let Ok(pair) = server.accept() {
+                    return pair;
+                }
+                tokio::time::sleep(Duration::from_millis(5)).await
+            }
+        })
+        .await
+        .unwrap();
+        conn.set_nonblocking(false).unwrap();
+        conn.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+        let mut buf = [0; 8192];
+        let n = conn.read(&mut buf).unwrap();
+        assert!(!String::from_utf8_lossy(&buf[..n]).to_lowercase().contains("authorization"));
+        if case == "frozen" {
+            env.sql("UPDATE library_items SET data_json=replace(data_json,'stored','changed'); UPDATE story SET cache_epoch=cache_epoch+1")
+                .await;
+        }
+        let mut data = String::new();
+        let mut frame = |content: &str| {
+            data.push_str(&format!("data: {}\n\n", json!({"choices":[{"delta":{"content":content}}]})));
+        };
+        if case == "overflow" {
+            for _ in 0..5 {
+                frame(&"a".repeat(250000))
+            }
+        } else {
+            for piece in ["<th", "ink>secret</thi", "nk>original", "<think>unfinished"] {
+                frame(piece)
+            }
+        }
+        data.push_str("data: {\"usage\":{\"prompt_tokens\":1,\"cached_tokens\":2,\"completion_tokens\":1}}\n\ndata: [DONE]\n\n");
+        let code = if case == "429" { 429 } else { 200 };
+        let _ = write!(
+            conn,
+            "HTTP/1.1 {code} Mock\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{data}",
+            data.len()
+        );
+        drop(conn);
+        let task = env.wait(case).await;
+        assert!(server.accept().is_err());
+        match case {
+            "429" | "overflow" => {
+                assert_eq!(task.status, TaskStatus::Failed);
+                assert_eq!(env.count("SELECT count(*) FROM budget_ledger WHERE status='unresolved'").await, 1);
+                assert_eq!(env.count("SELECT count(*) FROM event WHERE kind='assistant'").await, 0);
+            }
+            "complete" => {
+                assert_eq!(task.status, TaskStatus::Completed);
+                assert_eq!(env.count("SELECT count(*) FROM event WHERE body='stored'").await, 1);
+                assert_eq!(
+                    env.count("SELECT count(*) FROM budget_ledger WHERE status='settled' AND input_tokens IS NULL AND settled_microusd=estimated_microusd")
+                        .await,
+                    1
+                );
+            }
+            _ => {
+                assert_eq!(task.status, TaskStatus::Completed);
+                assert_eq!(
+                    env.count("SELECT count(*) FROM held_drafts WHERE content='stored' AND conflict_reason='library_changed'")
+                        .await,
+                    1
+                );
+            }
+        }
+        env.close().await;
+    }
+}
