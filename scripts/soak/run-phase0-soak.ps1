@@ -93,7 +93,8 @@ function Close-Clean([System.Diagnostics.Process]$Proc, [int]$TimeoutMs = 8000) 
 }
 
 $commit = (git rev-parse HEAD).Trim()
-$dirty = [bool]((git status --porcelain -- ':!.claude/launch.json').Trim())
+$dirtyText = ((git status --porcelain -- ':!.claude/launch.json') -join "`n").Trim()
+$dirty = [bool]$dirtyText
 $osVersion = [System.Environment]::OSVersion.VersionString
 
 $report = [ordered]@{
