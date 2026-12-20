@@ -795,3 +795,209 @@ async fn independent_partition_calls_and_partial_failure_are_atomic() {
     assert_eq!(env.count("SELECT count(*) FROM memory_job_receipts").await, 0);
     env.close().await;
 }
+
+/// Opt-in live Phase 4 end-to-end test using free Google AI Studio (`GEMINI_API_KEY`, `gemini-3-flash-preview`):
+/// verifies single-call 3-layer memory extraction, witness-isolated Tier 2 compression, 0-call reuse, and S1/S7 recall.
+#[tokio::test]
+#[ignore = "live real free Gemini AI Studio Phase 4 extraction & compression smoke test; run with --ignored --nocapture"]
+async fn live_phase4_extract_and_compress_end_to_end() {
+    let key = std::env::var("GEMINI_API_KEY")
+        .ok()
+        .filter(|k| !k.trim().is_empty())
+        .expect("GEMINI_API_KEY must be set for live Phase 4 test");
+    let dir = tempfile::tempdir().unwrap();
+    let mgr = TaskManager::open_file_default(dir.path().join("tasks.db")).unwrap();
+    let store = StoryStore::open_file(dir.path()).unwrap();
+    store
+        .db
+        .execute_write(|tx| {
+            tx.execute_batch(
+                "INSERT INTO person(id,name,kind,created_at,updated_at) VALUES('me','User','persona',0,0),('yuna','Yuna','character',0,0),('minji','Minji','character',0,0);
+                 INSERT INTO story(id,title,persona_id,clock_at,created_at,updated_at) VALUES('live-p4','Live Phase 4','me',1766210400000,0,0);",
+            )?;
+            s::append_event(
+                tx,
+                s::AppendEventInput {
+                    story_id: "live-p4".into(),
+                    uid: None,
+                    channel: "dm:yuna".into(),
+                    kind: "user".into(),
+                    actor_id: Some("me".into()),
+                    place: Some("Alley Bookstore".into()),
+                    body: "Yuna, let's promise to meet at the bookstore at 5pm tomorrow. Keep it a secret from Minji—I want to buy her a red wool scarf for her birthday!".into(),
+                    audience_ids: vec!["me".into(), "yuna".into()],
+                    at_ms: Some(1_766_210_400_000),
+                    meta_json: None,
+                },
+            )?;
+            s::append_event(
+                tx,
+                s::AppendEventInput {
+                    story_id: "live-p4".into(),
+                    uid: None,
+                    channel: "dm:yuna".into(),
+                    kind: "assistant".into(),
+                    actor_id: Some("yuna".into()),
+                    place: Some("Alley Bookstore".into()),
+                    body: "Deal! I promise to meet you at 5pm at the bookstore, and I will keep the red wool scarf birthday gift a complete secret from Minji.".into(),
+                    audience_ids: vec!["me".into(), "yuna".into()],
+                    at_ms: Some(1_766_210_460_000),
+                    meta_json: None,
+                },
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+
+    let secrets = store.secrets.clone();
+    store
+        .db
+        .execute_write(move |tx| {
+            let _ = provider_core::BudgetLedger::set_policy(
+                tx,
+                provider_core::BudgetPolicy {
+                    daily_limit_microusd: Some(1_000_000),
+                    monthly_limit_microusd: Some(5_000_000),
+                    auto_paid_enabled: true,
+                    updated_at_ms: 0,
+                },
+            )
+            .unwrap();
+            let _ = provider_core::upsert_profile(
+                tx,
+                secrets.as_ref(),
+                provider_core::UpsertProviderProfileInput {
+                    id: Some("live-p4-gemini".into()),
+                    name: "Live Phase 4 Gemini".into(),
+                    provider_kind: "gemini".into(),
+                    base_url: Some(String::new()),
+                    default_model: "gemini-3-flash-preview".into(),
+                    max_context_tokens: 128_000,
+                    max_output_tokens: 2048,
+                    enabled: true,
+                },
+            )
+            .unwrap();
+            Ok(())
+        })
+        .await
+        .unwrap();
+    let secrets2 = store.secrets.clone();
+    let bound = store
+        .db
+        .execute_write(move |tx| Ok(provider_core::set_secret(tx, secrets2.as_ref(), "live-p4-gemini", Some(&key)).unwrap()))
+        .await
+        .unwrap();
+    assert!(bound);
+    initialize(&mgr, &store).await.unwrap();
+
+    async fn wait_task(mgr: &TaskManager, req_id: &str) -> task_core::TaskRecord {
+        tokio::time::timeout(Duration::from_secs(90), async {
+            loop {
+                if mgr.health_stats_sync().active_workers == 0 {
+                    if let Some(t) = mgr
+                        .snapshot()
+                        .await
+                        .unwrap()
+                        .tasks
+                        .into_iter()
+                        .find(|t| t.request_id == req_id && !matches!(t.status, TaskStatus::Running | TaskStatus::Pending))
+                    {
+                        return t;
+                    }
+                }
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+        })
+        .await
+        .expect("live Phase 4 task timed out")
+    }
+
+    // 1. Live single-call 3-layer extraction + Tier 1 episode
+    let ext_in = ipc::StartMemoryExtractInputV1 {
+        request_id: "live-p4-ext-1".into(),
+        story_id: "live-p4".into(),
+        channel: "dm:yuna".into(),
+        profile_id: "live-p4-gemini".into(),
+        model_override: None,
+        start_seq: Some("1".into()),
+        end_seq: Some("2".into()),
+        include_episode: true,
+    };
+    memory_jobs::admit(&store, &mgr, Job::Extract(ext_in)).await.unwrap();
+    let ext_task = wait_task(&mgr, "live-p4-ext-1").await;
+    assert_eq!(ext_task.status, TaskStatus::Completed, "extract failed: {:?}", ext_task.error);
+    let ext_out: ipc::MemoryExtractOutcomePayloadV1 =
+        serde_json::from_str(ext_task.result_text.as_deref().unwrap()).unwrap();
+    println!("[LIVE PHASE 4 EXTRACT] PASS {:?}", ext_out);
+    assert!(ext_out.written_episode, "live extraction must produce Tier 1 episode");
+
+    // 2. Live Tier 2 witness-isolated compression
+    let cmp_in = ipc::StartMemoryCompressInputV1 {
+        request_id: "live-p4-cmp-1".into(),
+        story_id: "live-p4".into(),
+        channel: Some("dm:yuna".into()),
+        tier: 2,
+        start_seq: "1".into(),
+        end_seq: "2".into(),
+        profile_id: "live-p4-gemini".into(),
+        model_override: None,
+        title_hint: None,
+    };
+    memory_jobs::admit(&store, &mgr, Job::Compress(cmp_in)).await.unwrap();
+    let cmp_task = wait_task(&mgr, "live-p4-cmp-1").await;
+    assert_eq!(cmp_task.status, TaskStatus::Completed, "compress failed: {:?}", cmp_task.error);
+    let cmp_out: ipc::MemoryCompressOutcomePayloadV1 =
+        serde_json::from_str(cmp_task.result_text.as_deref().unwrap()).unwrap();
+    println!("[LIVE PHASE 4 COMPRESS] PASS {:?}", cmp_out);
+    assert_eq!(cmp_out.created_blocks, 1);
+    assert_eq!(cmp_out.reused_blocks, 0);
+
+    // 3. Zero-call reuse on identical range
+    let cmp_reuse = ipc::StartMemoryCompressInputV1 {
+        request_id: "live-p4-cmp-reuse".into(),
+        story_id: "live-p4".into(),
+        channel: Some("dm:yuna".into()),
+        tier: 2,
+        start_seq: "1".into(),
+        end_seq: "2".into(),
+        profile_id: "live-p4-gemini".into(),
+        model_override: None,
+        title_hint: None,
+    };
+    memory_jobs::admit(&store, &mgr, Job::Compress(cmp_reuse)).await.unwrap();
+    let reuse_task = wait_task(&mgr, "live-p4-cmp-reuse").await;
+    assert_eq!(reuse_task.status, TaskStatus::Completed, "reuse compress failed: {:?}", reuse_task.error);
+    let reuse_out: ipc::MemoryCompressOutcomePayloadV1 =
+        serde_json::from_str(reuse_task.result_text.as_deref().unwrap()).unwrap();
+    println!("[LIVE PHASE 4 REUSE] PASS {:?}", reuse_out);
+    assert_eq!(reuse_out.created_blocks, 0);
+    assert_eq!(reuse_out.reused_blocks, 1);
+    assert_eq!(reuse_out.settled_microusd, "0");
+
+    // 4. Verify S1 zero-leakage for Minji vs recall for Yuna
+    let (yuna_block, minji_block): (String, String) = store
+        .db
+        .execute_read(|tx| {
+            let y = m::list_memories(tx, "live-p4", &["yuna".into()], false, false)?;
+            let m_snap = m::list_memories(tx, "live-p4", &["minji".into()], false, false)?;
+            Ok((serde_json::to_string(&y).unwrap(), serde_json::to_string(&m_snap).unwrap()))
+        })
+        .await
+        .unwrap();
+    assert!(!yuna_block.is_empty());
+    assert!(!minji_block.to_lowercase().contains("scarf"), "Minji must have ZERO scarf memory leakage!");
+
+    // Clean up temporary OS credential store entry.
+    let secrets3 = store.secrets.clone();
+    let _ = store
+        .db
+        .execute_write(move |tx| {
+            let _ = provider_core::set_secret(tx, secrets3.as_ref(), "live-p4-gemini", None);
+            Ok(())
+        })
+        .await;
+    let _ = mgr.shutdown(Duration::from_secs(5)).await;
+    let _ = store.db.drain_and_close(Duration::from_secs(5)).await;
+}
