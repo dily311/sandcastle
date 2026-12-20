@@ -5,6 +5,8 @@ pub mod phase1_contract;
 mod phase1_convert;
 pub mod phase2_commands;
 pub mod phase2_contract;
+pub mod phase3_commands;
+pub mod phase3_contract;
 
 use std::sync::{atomic::Ordering, Arc};
 
@@ -18,6 +20,8 @@ pub use phase1_commands::*;
 pub use phase1_contract::*;
 pub use phase2_commands::*;
 pub use phase2_contract::*;
+pub use phase3_commands::*;
+pub use phase3_contract::*;
 
 pub fn specta_builder() -> Builder<tauri::Wry> {
     Builder::<tauri::Wry>::new()
@@ -64,6 +68,17 @@ pub fn specta_builder() -> Builder<tauri::Wry> {
             generate_resolve_held_draft_v1,
             generate_list_cache_diagnostics_v1,
             provider_list_models_v1,
+            // Phase 3 Library, Tavern, Regex/Lint, Swipe & Prompt Preview commands
+            tavern_import_v1,
+            library_list_v1,
+            library_upsert_v1,
+            library_soft_delete_v1,
+            story_bind_library_v1,
+            story_get_library_binding_v1,
+            story_create_with_greeting_v1,
+            story_select_swipe_v1,
+            library_preview_regex_v1,
+            generate_preview_prompt_v1,
         ])
         .events(collect_events![TaskEventV1])
         .typ::<GenerateOutcomePayloadV1>()
@@ -425,6 +440,41 @@ mod tests {
             "heldDraftNotFound",
             "heldDraftAlreadyResolved",
         ] {
+            let _err: IpcErrorV1 =
+                serde_json::from_value(root["errors"][key].clone()).unwrap();
+        }
+    }
+
+    #[test]
+    fn phase3_golden_contract_fixtures_deserialize_strictly() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../plans/contracts/phase3-v1.fixtures.json");
+        let raw = std::fs::read_to_string(&path).expect("phase3 golden fixture file missing");
+        let root: serde_json::Value = serde_json::from_str(&raw).unwrap();
+
+        let _items: Vec<LibraryItemV1> =
+            serde_json::from_value(root["libraryItems"].clone()).unwrap();
+        let _upsert: UpsertLibraryItemInputV1 =
+            serde_json::from_value(root["upsertInput"].clone()).unwrap();
+        let _del: LibraryDeleteResultV1 =
+            serde_json::from_value(root["deleteResult"].clone()).unwrap();
+        let _import_in: TavernImportInputV1 =
+            serde_json::from_value(root["tavernImportInput"].clone()).unwrap();
+        let _import_res: TavernImportResultV1 =
+            serde_json::from_value(root["tavernImportResult"].clone()).unwrap();
+        let _bind_in: BindStoryLibraryInputV1 =
+            serde_json::from_value(root["bindInput"].clone()).unwrap();
+        let _binding: StoryLibraryBindingV1 =
+            serde_json::from_value(root["storyBinding"].clone()).unwrap();
+        let _greet_in: CreateStoryWithGreetingInputV1 =
+            serde_json::from_value(root["createWithGreetingInput"].clone()).unwrap();
+        let _regex_in: RegexPreviewInputV1 =
+            serde_json::from_value(root["regexPreviewInput"].clone()).unwrap();
+        let _regex_res: RegexPreviewResultV1 =
+            serde_json::from_value(root["regexPreviewResult"].clone()).unwrap();
+        let _preview: PromptPreviewV1 =
+            serde_json::from_value(root["promptPreview"].clone()).unwrap();
+        for key in ["tavernParseError", "libraryItemNotFound", "swipeNotFound"] {
             let _err: IpcErrorV1 =
                 serde_json::from_value(root["errors"][key].clone()).unwrap();
         }

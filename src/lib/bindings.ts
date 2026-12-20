@@ -43,6 +43,16 @@ export const commands = {
 	generateResolveHeldDraftV1: (draftId: string, action: HeldDraftActionV1, options?: InvokeOptions) => __TAURI_INVOKE<ResolveHeldDraftResultV1_Serialize>("generate_resolve_held_draft_v1", { draftId, action }, options),
 	generateListCacheDiagnosticsV1: (storyId: string, limit: number, options?: InvokeOptions) => __TAURI_INVOKE<CacheDiagnosticV1_Serialize[]>("generate_list_cache_diagnostics_v1", { storyId, limit }, options),
 	providerListModelsV1: (profileId: string, options?: InvokeOptions) => __TAURI_INVOKE<string[]>("provider_list_models_v1", { profileId }, options),
+	tavernImportV1: (input: TavernImportInputV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<TavernImportResultV1_Serialize>("tavern_import_v1", { input }, options),
+	libraryListV1: (kind: LibraryKindV1 | null, includeDeleted: boolean, options?: InvokeOptions) => __TAURI_INVOKE<LibraryItemV1_Serialize[]>("library_list_v1", { kind, includeDeleted }, options),
+	libraryUpsertV1: (input: UpsertLibraryItemInputV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<LibraryItemV1_Serialize>("library_upsert_v1", { input }, options),
+	librarySoftDeleteV1: (id: string, options?: InvokeOptions) => __TAURI_INVOKE<LibraryDeleteResultV1>("library_soft_delete_v1", { id }, options),
+	storyBindLibraryV1: (input: BindStoryLibraryInputV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<StoryLibraryBindingV1_Serialize>("story_bind_library_v1", { input }, options),
+	storyGetLibraryBindingV1: (storyId: string, options?: InvokeOptions) => __TAURI_INVOKE<StoryLibraryBindingV1_Serialize>("story_get_library_binding_v1", { storyId }, options),
+	storyCreateWithGreetingV1: (input: CreateStoryWithGreetingInputV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<StoryTimelineV1_Serialize>("story_create_with_greeting_v1", { input }, options),
+	storySelectSwipeV1: (storyId: string, seq: string, swipeIndex: number, options?: InvokeOptions) => __TAURI_INVOKE<EventRecordV1_Serialize>("story_select_swipe_v1", { storyId, seq, swipeIndex }, options),
+	libraryPreviewRegexV1: (input: RegexPreviewInputV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<RegexPreviewResultV1>("library_preview_regex_v1", { input }, options),
+	generatePreviewPromptV1: (input: StartGenerateInputV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<PromptPreviewV1>("generate_preview_prompt_v1", { input }, options),
 };
 
 /** Events */
@@ -114,6 +124,20 @@ export type AttemptStatusV1 = "running" | "completed" | "failed" | "cancelled" |
 export type BeliefSourceKindV1 = "witnessed" | "heard" | "inferred" | "user";
 
 export type BeliefStatusV1 = "active" | "stale";
+
+export type BindStoryLibraryInputV1 = BindStoryLibraryInputV1_Serialize | BindStoryLibraryInputV1_Deserialize;
+
+export type BindStoryLibraryInputV1_Deserialize = {
+	storyId: string,
+	presetId?: string | null,
+	lorebookIds: string[],
+};
+
+export type BindStoryLibraryInputV1_Serialize = {
+	storyId: string,
+	presetId: string | null,
+	lorebookIds: string[],
+};
 
 export type BudgetPolicyV1 = BudgetPolicyV1_Serialize | BudgetPolicyV1_Deserialize;
 
@@ -301,6 +325,24 @@ export type CreateStoryInputV1_Serialize = {
 	initialClockAtMs: string,
 	clockCapHours: number | null,
 	metaJson: string | null,
+};
+
+export type CreateStoryWithGreetingInputV1 = CreateStoryWithGreetingInputV1_Serialize | CreateStoryWithGreetingInputV1_Deserialize;
+
+export type CreateStoryWithGreetingInputV1_Deserialize = {
+	story: CreateStoryInputV1_Deserialize,
+	characterId: string,
+	audienceIds: string[],
+	greetingBody: string,
+	alternateGreetings: string[],
+};
+
+export type CreateStoryWithGreetingInputV1_Serialize = {
+	story: CreateStoryInputV1_Serialize,
+	characterId: string,
+	audienceIds: string[],
+	greetingBody: string,
+	alternateGreetings: string[],
 };
 
 export type DeleteTargetKindV1 = "person" | "story";
@@ -504,6 +546,47 @@ export type IpcErrorV1 = {
 	retryable: boolean,
 };
 
+export type LibraryDeleteResultV1 = {
+	id: string,
+	deletedAtMs: string,
+};
+
+export type LibraryItemV1 = LibraryItemV1_Serialize | LibraryItemV1_Deserialize;
+
+export type LibraryItemV1_Deserialize = {
+	id: string,
+	kind: LibraryKindV1,
+	name: string,
+	scope: LibraryScopeV1,
+	scopeId?: string | null,
+	enabled: boolean,
+	sortOrder: number,
+	dataJson: string,
+	rawJson: string,
+	createdAtMs: string,
+	updatedAtMs: string,
+	deletedAtMs?: string | null,
+};
+
+export type LibraryItemV1_Serialize = {
+	id: string,
+	kind: LibraryKindV1,
+	name: string,
+	scope: LibraryScopeV1,
+	scopeId: string | null,
+	enabled: boolean,
+	sortOrder: number,
+	dataJson: string,
+	rawJson: string,
+	createdAtMs: string,
+	updatedAtMs: string,
+	deletedAtMs: string | null,
+};
+
+export type LibraryKindV1 = "preset" | "lorebook" | "regex" | "quick_reply";
+
+export type LibraryScopeV1 = "global" | "character" | "story";
+
 export type MemoryItemKindV1 = "short_term_note" | "episode" | "world_fact" | "character_belief" | "character_memory" | "arc" | "arc_block";
 
 export type MemoryMutationActionV1 = { action: "pin" } | { action: "unpin" } | { action: "suppress" } | { action: "unsuppress" } | { action: "edit"; text: string };
@@ -616,6 +699,23 @@ export type ProgressSnapshotV1_Serialize = {
 	cumulativeText: string,
 };
 
+export type PromptPreviewV1 = {
+	storyId: string,
+	providerKind: ProviderKindV1,
+	resolvedModel: string,
+	cacheEpoch: string,
+	prefixHash: string,
+	zone1System: string,
+	zone1HistoryCount: number,
+	zone2DynamicSummary: string,
+	triggeredConstantLoreCount: number,
+	triggeredKeywordLoreCount: number,
+	fallbackPresetUsed: boolean,
+	minCacheTokens: number,
+	plan: ContextPlanResultV1,
+	estimatedMicrousd: string,
+};
+
 export type ProviderKindV1 = "openai" | "claude" | "gemini" | "vertex" | "novelai" | "fake";
 
 export type ProviderProfileV1 = {
@@ -630,6 +730,38 @@ export type ProviderProfileV1 = {
 	enabled: boolean,
 	createdAtMs: string,
 	updatedAtMs: string,
+};
+
+export type RegexPreviewInputV1 = RegexPreviewInputV1_Serialize | RegexPreviewInputV1_Deserialize;
+
+export type RegexPreviewInputV1_Deserialize = {
+	storyId?: string | null,
+	characterName: string,
+	userName: string,
+	/**  One of `"user_input" | "ai_output" | "world_info" | "prompt"`. */
+	placement: string,
+	/**  One of `"prompt" | "stored"`. */
+	target: string,
+	sampleText: string,
+	applyResponseLint: boolean,
+};
+
+export type RegexPreviewInputV1_Serialize = {
+	storyId: string | null,
+	characterName: string,
+	userName: string,
+	/**  One of `"user_input" | "ai_output" | "world_info" | "prompt"`. */
+	placement: string,
+	/**  One of `"prompt" | "stored"`. */
+	target: string,
+	sampleText: string,
+	applyResponseLint: boolean,
+};
+
+export type RegexPreviewResultV1 = {
+	outputText: string,
+	appliedRuleCount: number,
+	skippedRuleCount: number,
 };
 
 export type ResolveHeldDraftResultV1 = ResolveHeldDraftResultV1_Serialize | ResolveHeldDraftResultV1_Deserialize;
@@ -781,6 +913,24 @@ export type StoryClockSnapshotV1_Serialize = {
 	capExceeded: boolean,
 };
 
+export type StoryLibraryBindingV1 = StoryLibraryBindingV1_Serialize | StoryLibraryBindingV1_Deserialize;
+
+export type StoryLibraryBindingV1_Deserialize = {
+	storyId: string,
+	presetId?: string | null,
+	lorebookIds: string[],
+	fallbackPresetUsed: boolean,
+	cacheEpoch: string,
+};
+
+export type StoryLibraryBindingV1_Serialize = {
+	storyId: string,
+	presetId: string | null,
+	lorebookIds: string[],
+	fallbackPresetUsed: boolean,
+	cacheEpoch: string,
+};
+
 export type StoryRecordV1 = StoryRecordV1_Serialize | StoryRecordV1_Deserialize;
 
 export type StoryRecordV1_Deserialize = {
@@ -925,6 +1075,42 @@ export type TaskSubmitResultV1_Serialize = {
 	deduplicated: boolean,
 };
 
+export type TavernDetectedKindV1 = "character" | "preset" | "lorebook" | "regex" | "quick_reply";
+
+export type TavernImportInputV1 = TavernImportInputV1_Serialize | TavernImportInputV1_Deserialize;
+
+export type TavernImportInputV1_Deserialize = {
+	fileName: string,
+	/**  Base64-encoded PNG or JSON bytes (max 22 MiB Base64 / 16 MiB decoded). */
+	payloadBase64: string,
+	scope?: LibraryScopeV1 | null,
+	scopeId?: string | null,
+};
+
+export type TavernImportInputV1_Serialize = {
+	fileName: string,
+	/**  Base64-encoded PNG or JSON bytes (max 22 MiB Base64 / 16 MiB decoded). */
+	payloadBase64: string,
+	scope: LibraryScopeV1 | null,
+	scopeId: string | null,
+};
+
+export type TavernImportResultV1 = TavernImportResultV1_Serialize | TavernImportResultV1_Deserialize;
+
+export type TavernImportResultV1_Deserialize = {
+	detectedKind: TavernDetectedKindV1,
+	createdPerson?: PersonRecordV1_Deserialize | null,
+	createdItems: LibraryItemV1_Deserialize[],
+	alternateGreetingCount: number,
+};
+
+export type TavernImportResultV1_Serialize = {
+	detectedKind: TavernDetectedKindV1,
+	createdPerson: PersonRecordV1_Serialize | null,
+	createdItems: LibraryItemV1_Serialize[],
+	alternateGreetingCount: number,
+};
+
 export type UpsertBeliefInputV1 = UpsertBeliefInputV1_Serialize | UpsertBeliefInputV1_Deserialize;
 
 export type UpsertBeliefInputV1_Deserialize = {
@@ -949,6 +1135,32 @@ export type UpsertBeliefInputV1_Serialize = {
 	originFactId: string | null,
 	originSeq: string | null,
 	isPrivate: boolean,
+};
+
+export type UpsertLibraryItemInputV1 = UpsertLibraryItemInputV1_Serialize | UpsertLibraryItemInputV1_Deserialize;
+
+export type UpsertLibraryItemInputV1_Deserialize = {
+	id?: string | null,
+	kind: LibraryKindV1,
+	name: string,
+	scope: LibraryScopeV1,
+	scopeId?: string | null,
+	enabled: boolean,
+	sortOrder: number,
+	dataJson: string,
+	rawJson?: string | null,
+};
+
+export type UpsertLibraryItemInputV1_Serialize = {
+	id: string | null,
+	kind: LibraryKindV1,
+	name: string,
+	scope: LibraryScopeV1,
+	scopeId: string | null,
+	enabled: boolean,
+	sortOrder: number,
+	dataJson: string,
+	rawJson: string | null,
 };
 
 export type UpsertProviderProfileInputV1 = UpsertProviderProfileInputV1_Serialize | UpsertProviderProfileInputV1_Deserialize;

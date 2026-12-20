@@ -283,6 +283,16 @@ export function createMockTransport(initial: MockFixtures = {}) {
 		},
 		...phase1State.handlers,
 		...phase2Handlers,
+		tavernImportV1: async () => { throw { code: "NOT_IMPLEMENTED", message: "Phase 3 Stage A stub", retryable: false }; },
+		libraryListV1: async () => { throw { code: "NOT_IMPLEMENTED", message: "Phase 3 Stage A stub", retryable: false }; },
+		libraryUpsertV1: async () => { throw { code: "NOT_IMPLEMENTED", message: "Phase 3 Stage A stub", retryable: false }; },
+		librarySoftDeleteV1: async () => { throw { code: "NOT_IMPLEMENTED", message: "Phase 3 Stage A stub", retryable: false }; },
+		storyBindLibraryV1: async () => { throw { code: "NOT_IMPLEMENTED", message: "Phase 3 Stage A stub", retryable: false }; },
+		storyGetLibraryBindingV1: async () => { throw { code: "NOT_IMPLEMENTED", message: "Phase 3 Stage A stub", retryable: false }; },
+		storyCreateWithGreetingV1: async () => { throw { code: "NOT_IMPLEMENTED", message: "Phase 3 Stage A stub", retryable: false }; },
+		storySelectSwipeV1: async () => { throw { code: "NOT_IMPLEMENTED", message: "Phase 3 Stage A stub", retryable: false }; },
+		libraryPreviewRegexV1: async () => { throw { code: "NOT_IMPLEMENTED", message: "Phase 3 Stage A stub", retryable: false }; },
+		generatePreviewPromptV1: async () => { throw { code: "NOT_IMPLEMENTED", message: "Phase 3 Stage A stub", retryable: false }; },
 	};
 	return {
 		commands: mock,

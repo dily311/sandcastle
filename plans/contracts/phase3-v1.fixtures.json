@@ -1,0 +1,164 @@
+{
+  "libraryItems": [
+    {
+      "id": "lib-preset-default",
+      "kind": "preset",
+      "name": "Sandcastle Balanced Preset",
+      "scope": "global",
+      "scopeId": null,
+      "enabled": true,
+      "sortOrder": 0,
+      "dataJson": "{\"prompts\":[{\"identifier\":\"main\",\"name\":\"Main System\",\"role\":\"system\",\"content\":\"Write immersive roleplay as {{char}} for {{user}}.\",\"enabled\":true,\"injectionPosition\":0,\"injectionDepth\":0,\"marker\":false}],\"promptOrder\":[\"main\",\"chatHistory\"],\"temperature\":0.7,\"maxTokens\":1024}",
+      "rawJson": "{\"prompts\":[{\"identifier\":\"main\",\"name\":\"Main System\",\"role\":\"system\",\"content\":\"Write immersive roleplay as {{char}} for {{user}}.\",\"enabled\":true}]}",
+      "createdAtMs": "1766188800000",
+      "updatedAtMs": "1766188800000",
+      "deletedAtMs": null
+    },
+    {
+      "id": "lib-lore-bookstore",
+      "kind": "lorebook",
+      "name": "Seoul Bookstore Lore",
+      "scope": "global",
+      "scopeId": null,
+      "enabled": true,
+      "sortOrder": 1,
+      "dataJson": "{\"entries\":[{\"uid\":\"const-1\",\"keys\":[],\"secondaryKeys\":[],\"content\":\"Setting: Rainy autumn evening in Seoul.\",\"comment\":\"Constant setting\",\"constant\":true,\"selective\":false,\"enabled\":true,\"order\":10},{\"uid\":\"kw-1\",\"keys\":[\"bookstore\",\"rain\"],\"secondaryKeys\":[],\"content\":\"The old alley bookstore sells rare poetry chapbooks.\",\"comment\":\"Bookstore trigger\",\"constant\":false,\"selective\":false,\"enabled\":true,\"order\":20}]}",
+      "rawJson": "{\"entries\":[]}",
+      "createdAtMs": "1766188800000",
+      "updatedAtMs": "1766188800000",
+      "deletedAtMs": null
+    },
+    {
+      "id": "lib-regex-strip-ooc",
+      "kind": "regex",
+      "name": "Strip OOC Notes",
+      "scope": "global",
+      "scopeId": null,
+      "enabled": true,
+      "sortOrder": 0,
+      "dataJson": "{\"id\":\"regex-ooc\",\"scriptName\":\"Strip OOC Notes\",\"findRegex\":\"/\\\\[OOC:[^\\\\]]*\\\\]/gi\",\"replaceString\":\"\",\"trimStrings\":[],\"placement\":[\"ai_output\"],\"disabled\":false,\"markdownOnly\":false,\"promptOnly\":false,\"runOnEdit\":true,\"substituteRegex\":\"none\",\"minDepth\":null,\"maxDepth\":null}",
+      "rawJson": "{\"scriptName\":\"Strip OOC Notes\"}",
+      "createdAtMs": "1766188800000",
+      "updatedAtMs": "1766188800000",
+      "deletedAtMs": null
+    }
+  ],
+  "upsertInput": {
+    "id": null,
+    "kind": "lorebook",
+    "name": "City Lore",
+    "scope": "global",
+    "scopeId": null,
+    "enabled": true,
+    "sortOrder": 2,
+    "dataJson": "{\"entries\":[]}",
+    "rawJson": "{\"entries\":[]}"
+  },
+  "deleteResult": {
+    "id": "lib-lore-bookstore",
+    "deletedAtMs": "1766188900000"
+  },
+  "tavernImportInput": {
+    "fileName": "yuna-v2.json",
+    "payloadBase64": "eyJzcGVjIjoiY2hhcmFfY2FyZF92MiIsImRhdGEiOnsibmFtZSI6Ill1bmEiLCJkZXNjcmlwdGlvbiI6IkEgYm9va3N0b3JlIGN1cmF0b3IuIiwiZmlyc3RfbWVzIjoiV2VsY29tZSB0byB0aGUgYm9va3N0b3JlISIsImFsdGVybmF0ZV9ncmVldGluZ3MiOlsiUmFpbnkgZXZlbmluZywgaXNuJ3QgaXQ/Il19fQ==",
+    "scope": null,
+    "scopeId": null
+  },
+  "tavernImportResult": {
+    "detectedKind": "character",
+    "createdPerson": {
+      "id": "person-yuna-imported",
+      "kind": "character",
+      "name": "Yuna",
+      "cardJson": "{\"description\":\"A bookstore curator.\"}",
+      "metaJson": "{}",
+      "createdAtMs": "1766188800000",
+      "updatedAtMs": "1766188800000",
+      "deletedAtMs": null
+    },
+    "createdItems": [],
+    "alternateGreetingCount": 1
+  },
+  "bindInput": {
+    "storyId": "story-root",
+    "presetId": "lib-preset-default",
+    "lorebookIds": ["lib-lore-bookstore"]
+  },
+  "storyBinding": {
+    "storyId": "story-root",
+    "presetId": "lib-preset-default",
+    "lorebookIds": ["lib-lore-bookstore"],
+    "fallbackPresetUsed": false,
+    "cacheEpoch": "2"
+  },
+  "createWithGreetingInput": {
+    "story": {
+      "id": null,
+      "title": "Rainy Bookstore",
+      "personaId": "person-me",
+      "clockDriver": "realtime",
+      "initialClockAtMs": "1766188800000",
+      "clockCapHours": 72,
+      "metaJson": "{}"
+    },
+    "characterId": "person-yuna",
+    "audienceIds": ["person-me", "person-yuna"],
+    "greetingBody": "Welcome to the bookstore!",
+    "alternateGreetings": ["Rainy evening, isn't it?"]
+  },
+  "regexPreviewInput": {
+    "storyId": "story-root",
+    "characterName": "Yuna",
+    "userName": "User",
+    "placement": "ai_output",
+    "target": "stored",
+    "sampleText": "<think>internal plan</think>Hello [OOC: ignore me]!",
+    "applyResponseLint": true
+  },
+  "regexPreviewResult": {
+    "outputText": "Hello !",
+    "appliedRuleCount": 1,
+    "skippedRuleCount": 0
+  },
+  "promptPreview": {
+    "storyId": "story-root",
+    "providerKind": "vertex",
+    "resolvedModel": "gemini-3.8-flash",
+    "cacheEpoch": "2",
+    "prefixHash": "b2c3d4e5f6070809b2c3d4e5f6070809b2c3d4e5f6070809b2c3d4e5f6070809",
+    "zone1System": "Write immersive roleplay as Yuna for User.\nSetting: Rainy autumn evening in Seoul.",
+    "zone1HistoryCount": 0,
+    "zone2DynamicSummary": "Story time: 2026-12-20T00:00:00.000Z\nTriggered keyword lore: 1",
+    "triggeredConstantLoreCount": 1,
+    "triggeredKeywordLoreCount": 1,
+    "fallbackPresetUsed": false,
+    "minCacheTokens": 1024,
+    "plan": {
+      "availableTokens": 1040384,
+      "mandatoryTokens": 1200,
+      "bucket1UsedTokens": 2000,
+      "bucket2DynamicBudget": 2500,
+      "bucket3Zone1SummaryBudget": 4000,
+      "bucket4Zone1HistoryBudget": 500000,
+      "totalAllocatedTokens": 509700
+    },
+    "estimatedMicrousd": "31500"
+  },
+  "errors": {
+    "tavernParseError": {
+      "code": "TAVERN_PARSE_ERROR",
+      "message": "Invalid or unsupported SillyTavern asset payload",
+      "retryable": false
+    },
+    "libraryItemNotFound": {
+      "code": "LIBRARY_ITEM_NOT_FOUND",
+      "message": "Library item was not found or has been deleted",
+      "retryable": false
+    },
+    "swipeNotFound": {
+      "code": "SWIPE_NOT_FOUND",
+      "message": "Requested swipe index does not exist for this event",
+      "retryable": false
+    }
+  }
+}
