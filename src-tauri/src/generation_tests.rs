@@ -3,6 +3,8 @@ use super::*;
 mod phase3;
 #[path = "generation_phase4_tests.rs"]
 mod phase4;
+#[path = "generation_phase5_tests.rs"]
+mod phase5;
 use std::time::Duration;
 use task_core::{FailpointHook, NoopEventSink, TaskManagerConfig, TaskStatus};
 fn input(id: &str) -> GenerateTaskSpecV1 {
@@ -28,10 +30,13 @@ struct Env {
 }
 impl Env {
     async fn new(failpoint: Option<FailpointHook>) -> Self {
+        Self::with_sink(failpoint, Arc::new(NoopEventSink)).await
+    }
+    async fn with_sink(failpoint: Option<FailpointHook>, sink: Arc<dyn task_core::TaskEventSink>) -> Self {
         let dir = tempfile::tempdir().unwrap();
         let mgr = TaskManager::open_file(
             dir.path().join("tasks.db"),
-            Arc::new(NoopEventSink),
+            sink,
             TaskManagerConfig {
                 failpoint,
                 max_concurrency: 1,
@@ -444,6 +449,7 @@ impl TaskExecutor for CrashWindow {
                     snap.commit(
                         tx,
                         Completion {
+                            dispatches: vec![],
                             task: id,
                             attempt,
                             text: "durable".into(),

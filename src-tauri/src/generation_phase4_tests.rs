@@ -83,7 +83,7 @@ async fn seed(env: &Env, mode: &'static str) {
         .unwrap()
 }
 
-async fn loopback(env: &Env) -> TcpListener {
+pub(super) async fn loopback(env: &Env) -> TcpListener {
     let server = TcpListener::bind("127.0.0.1:0").unwrap();
     server.set_nonblocking(true).unwrap();
     let url = format!("http://{}", server.local_addr().unwrap());
@@ -97,7 +97,7 @@ async fn loopback(env: &Env) -> TcpListener {
         .unwrap();
     server
 }
-async fn reply(server: &TcpListener, code: u16, content: &str) -> String {
+pub(super) async fn reply(server: &TcpListener, code: u16, content: &str) -> String {
     let (mut socket, _) = tokio::time::timeout(Duration::from_secs(5), async {
         loop {
             if let Ok(pair) = server.accept() {
@@ -431,8 +431,16 @@ async fn authenticated_listeners_singleton_groups_and_conflicts() {
             .unwrap();
     }
     let mut spec = private("private");
+    // Omitting the authenticated persona must not bypass source visibility.
+    assert!(!prepare(&env.store, spec.clone())
+        .await
+        .unwrap()
+        .request
+        .zones
+        .dynamic_context
+        .contains("HIDDEN"));
     spec.audience_ids.push("me".into());
-    assert!(prepare(&env.store, spec.clone())
+    assert!(!prepare(&env.store, spec.clone())
         .await
         .unwrap()
         .request

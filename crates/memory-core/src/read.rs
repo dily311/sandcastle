@@ -212,6 +212,19 @@ pub fn list_memories(
     group: bool,
     include_inactive: bool,
 ) -> Result<MemorySnapshot> {
+    list_authorized_memories(tx, story, viewers, group, include_inactive, viewers, false)
+}
+
+/// Apply the destination audience before projection, including shared beliefs.
+pub fn list_authorized_memories(
+    tx: &Transaction<'_>,
+    story: &str,
+    viewers: &[String],
+    group: bool,
+    include_inactive: bool,
+    destination: &[String],
+    check_private_sources: bool,
+) -> Result<MemorySnapshot> {
     let unique = viewers.iter().collect::<HashSet<_>>().len();
     if group && unique == 0 {
         return Err(INVALID);
@@ -226,18 +239,39 @@ pub fn list_memories(
         if !active && !include_inactive {
             continue;
         }
+        if check_private_sources
+            && matches!(v.kind.as_str(), "character_memory" | "character_belief")
+        {
+            let mut hidden = false;
+            let mut seqs = sources(tx, &v.kind, &v.id)?;
+            if v.anchor > 0 && !seqs.contains(&v.anchor) {
+                seqs.push(v.anchor)
+            }
+            for seq in seqs {
+                let e = story_core::winner(tx, story, seq)?;
+                if (e.channel.starts_with("dm:") || e.channel.starts_with("letter:"))
+                    && (e.deleted || e.purged || !all_present(destination, &e.audience_ids))
+                {
+                    hidden = true;
+                    break;
+                }
+            }
+            if hidden {
+                continue;
+            }
+        }
         match v.kind.as_str() {
             "short_term_note" => {
                 let mut note = short_term_note(tx, &v.id)?;
                 note.status = v.status;
-                if all_present(viewers, &note.witness_ids) {
+                if all_present(destination, &note.witness_ids) {
                     out.short_term_notes.push(note)
                 }
             }
             "world_fact" => {
                 let mut fact = world_fact(tx, &v.id)?;
                 fact.status = v.status;
-                if all_present(viewers, &fact.witness_ids) {
+                if all_present(destination, &fact.witness_ids) {
                     out.world_facts.push(fact)
                 }
             }
@@ -271,7 +305,7 @@ pub fn list_memories(
             }
             "episode" | "arc_block" => {
                 let witness_ids = witnesses(tx, &v.kind, &v.id)?;
-                if !all_present(viewers, &witness_ids) {
+                if !all_present(destination, &witness_ids) {
                     continue;
                 }
                 let episode = v.kind == "episode";

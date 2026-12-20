@@ -122,6 +122,11 @@ pub fn resolve_held_draft(
     if d.status != "pending" {
         return Err(StoryCoreError::Domain("HELD_DRAFT_ALREADY_RESOLVED"));
     }
+    let dispatches = if surfaces_installed(tx)? {
+        held_dispatches(tx, &d, commit)?
+    } else {
+        vec![]
+    };
     let event = if commit {
         Some(append_event(
             tx,
@@ -150,6 +155,9 @@ pub fn resolve_held_draft(
             "DELETE FROM held_draft_memory_usages WHERE draft_id=?",
             [id],
         )?;
+    }
+    for dispatch in dispatches {
+        dispatch.save(tx, &d.story_id, None, 0)?;
     }
     d.status = if commit { "committed" } else { "discarded" }.into();
     d.resolved_at_ms = Some(now_ms());

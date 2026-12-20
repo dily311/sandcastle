@@ -84,12 +84,7 @@ impl Job {
         };
         if spec.start.is_some_and(|n| n < 1)
             || spec.end.is_some_and(|n| n < spec.start.unwrap_or(1))
-            || spec.channel.as_deref().is_some_and(|c| {
-                !matches!(c, "scene" | "feed")
-                    && !c
-                        .split_once(':')
-                        .is_some_and(|(k, v)| matches!(k, "dm" | "group" | "call") && !v.trim().is_empty())
-            })
+            || spec.channel.as_deref().is_some_and(|c| s::validate_channel(c).is_err())
         {
             return Err(invalid());
         }

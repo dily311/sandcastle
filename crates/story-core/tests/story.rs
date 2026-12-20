@@ -216,6 +216,7 @@ async fn backup_fk_rollback_retention_and_future_guard() -> Result<()> {
             vec![
                 STORY_MIGRATION,
                 SchemaMigration {
+                    needs_fk_rebuild: false,
                     id: 2,
                     name: "test",
                     sql,

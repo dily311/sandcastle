@@ -3,6 +3,7 @@ use rusqlite::{params, OptionalExtension, Row};
 use std::collections::HashMap;
 
 pub const LIBRARY_MIGRATION: SchemaMigration = SchemaMigration {
+    needs_fk_rebuild: false,
     id: 5,
     name: "0005_library_v1",
     sql: include_str!("../0005_library_v1.sql"),

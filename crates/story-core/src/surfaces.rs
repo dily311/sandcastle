@@ -1,0 +1,545 @@
+use crate::*;
+use rusqlite::{params, OptionalExtension};
+use serde_json::json;
+use std::sync::OnceLock;
+
+// The composition root supplies its existing sha2 implementation. Keep the
+// storage crate independent of application/provider dependencies.
+type DigestFn = fn(&[u8]) -> [u8; 32];
+static PAIR_DIGEST: OnceLock<DigestFn> = OnceLock::new();
+pub fn install_pair_digest(digest: DigestFn) {
+    PAIR_DIGEST.get_or_init(|| digest);
+}
+
+pub fn canonical_pair_channel(prefix: &str, p1: &str, p2: &str) -> Result<String> {
+    if !matches!(prefix, "dm" | "letter") || p1 == p2 {
+        return Err(INVALID);
+    }
+    let mut pair = [p1, p2];
+    pair.sort();
+    let bytes = serde_json::to_vec(&pair).map_err(|_| INVALID)?;
+    let digest = PAIR_DIGEST.get().ok_or(StoryCoreError::Configuration)?(&bytes);
+    let key = u128::from_be_bytes(digest[..16].try_into().map_err(|_| INVALID)?) >> 32;
+    Ok(format!("{prefix}:p_{key:024x}"))
+}
+
+pub fn validate_channel(channel: &str) -> Result<()> {
+    if matches!(channel, "scene" | "feed")
+        || channel.split_once(':').is_some_and(|(p, v)| {
+            matches!(p, "dm" | "group" | "call" | "board" | "letter" | "notice")
+                && !v.trim().is_empty()
+                && !v.starts_with('\0')
+        })
+    {
+        Ok(())
+    } else {
+        Err(INVALID)
+    }
+}
+
+pub fn surfaces_installed(tx: &Transaction<'_>) -> Result<bool> {
+    Ok(tx
+        .prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='story_threads'")?
+        .exists([])?)
+}
+pub(crate) fn add_cast<'a>(
+    tx: &Transaction<'_>,
+    story: &str,
+    people: impl Iterator<Item = &'a String>,
+) -> Result<()> {
+    for p in people {
+        person_name(tx, p)?;
+        tx.execute(
+            "INSERT OR IGNORE INTO story_cast VALUES(?,?,?)",
+            params![story, p, now_ms()],
+        )?;
+    }
+    Ok(())
+}
+pub fn require_cast(tx: &Transaction<'_>, story: &str, person: &str) -> Result<()> {
+    if person.trim().is_empty() || !tx.prepare(
+            "SELECT 1 FROM story_cast c JOIN person p ON p.id=c.person_id WHERE c.story_id=? AND
+             p.id=? AND p.deleted_at IS NULL")?.exists([story,person])? {return Err(INVALID)}
+    Ok(())
+}
+pub fn is_pair(channel: &str) -> bool {
+    channel.starts_with("dm:p_") || channel.starts_with("letter:p_")
+}
+
+pub fn validate_canonical_channel_audience(
+    tx: &Transaction<'_>,
+    story: &str,
+    channel: &str,
+    actors: &[String],
+    audience: &[String],
+) -> Result<()> {
+    validate_channel(channel)?;
+    if matches!(channel, "scene" | "feed") {
+        return Ok(());
+    }
+    let existing = tx
+        .query_row(
+            "SELECT participant_ids_json FROM story_threads WHERE story_id=? AND channel=? AND
+             deleted_at IS NULL",
+            [story, channel],
+            |r| r.get::<_, String>(0),
+        )
+        .optional()?;
+    let prefix = channel.split_once(':').ok_or(INVALID)?.0;
+    let pair = is_pair(channel) || (existing.is_some() && matches!(prefix, "dm" | "letter"));
+    let mut ids = audience.to_vec();
+    ids.sort();
+    ids.dedup();
+    if pair
+        && (ids.len() != 2
+            || canonical_pair_channel(prefix, &ids[0], &ids[1])? != channel
+            || actors.iter().any(|a| !ids.contains(a)))
+    {
+        return Err(INVALID);
+    }
+    if let Some(data) = existing {
+        let members: Vec<String> = serde_json::from_str(&data).map_err(|_| INVALID)?;
+        if actors.iter().chain(audience).any(|a| !members.contains(a)) || (pair && ids != members) {
+            return Err(INVALID);
+        }
+    }
+    Ok(())
+}
+
+pub fn set_era(tx: &Transaction<'_>, id: &str, skin: &str, labels: &str) -> Result<i64> {
+    story(tx, id)?;
+    let now = now_ms();
+    tx.execute(
+            "INSERT INTO story_era_settings VALUES(?,?,?,?) ON CONFLICT(story_id) DO UPDATE SET
+             era_skin=excluded.era_skin,custom_labels_json=excluded.custom_labels_json,updated_at=excluded.updated_at",
+        params![id, skin, labels, now],
+    )?;
+    Ok(now)
+}
+
+pub struct ThreadInput {
+    pub id: Option<String>,
+    pub story_id: String,
+    pub channel: String,
+    pub kind: String,
+    pub title: String,
+    pub participants: Vec<String>,
+    pub muted: bool,
+}
+pub struct Thread {
+    pub input: ThreadInput,
+    pub last: i64,
+    pub unread: u32,
+    pub created: i64,
+    pub updated: i64,
+}
+fn threads(
+    tx: &Transaction<'_>,
+    id: &str,
+    viewer: Option<&str>,
+    channel: Option<&str>,
+) -> Result<Vec<Thread>> {
+    let mut stmt = tx.prepare(&format!("{LINE}{} SELECT t.*,coalesce(r.last_read_seq,0) last, (SELECT count(*) FROM wins w WHERE
+             w.deleted=0 AND w.purged=0 AND w.channel=t.channel AND w.seq>coalesce(r.last_read_seq,0)
+             AND ?3 IN (SELECT value FROM json_each(w.audience))) unread FROM story_threads t LEFT JOIN
+             thread_read_states r ON r.story_id=t.story_id AND r.thread_id=t.id AND r.viewer_id=?3
+             WHERE t.story_id=?1 AND t.deleted_at IS NULL AND (?3 IS NULL OR ?3 IN (SELECT value FROM
+             json_each(t.participant_ids_json))) AND (?4 IS NULL OR t.channel=?4) ORDER BY t.updated_at
+             DESC,t.id",events::WINS))?;
+    let rows = stmt.query_map(params![id, None::<i64>, viewer, channel], |r| {
+        Ok(Thread {
+            input: ThreadInput {
+                id: r.get("id")?,
+                story_id: r.get("story_id")?,
+                channel: r.get("channel")?,
+                kind: r.get("surface_kind")?,
+                title: r.get("title")?,
+                participants: serde_json::from_str(&r.get::<_, String>("participant_ids_json")?)
+                    .map_err(|_| rusqlite::Error::InvalidQuery)?,
+                muted: r.get("muted")?,
+            },
+            last: r.get("last")?,
+            unread: r.get("unread")?,
+            created: r.get("created_at")?,
+            updated: r.get("updated_at")?,
+        })
+    })?;
+    Ok(rows.collect::<rusqlite::Result<_>>()?)
+}
+pub fn list_threads(tx: &Transaction<'_>, id: &str, viewer: &str) -> Result<Vec<Thread>> {
+    story(tx, id)?;
+    require_cast(tx, id, viewer)?;
+    threads(tx, id, Some(viewer), None)
+}
+pub fn upsert_thread(tx: &Transaction<'_>, mut x: ThreadInput) -> Result<Thread> {
+    let id = &x.story_id;
+    story(tx, id)?;
+    validate_channel(&x.channel)?;
+    x.participants.sort();
+    if x.participants.is_empty()
+        || x.participants.windows(2).any(|w| w[0] == w[1])
+        || x.channel.split_once(':').map(|v| v.0) != Some(x.kind.as_str())
+    {
+        return Err(INVALID);
+    }
+    if matches!(x.kind.as_str(), "dm" | "letter") {
+        if x.participants.len() != 2 {
+            return Err(INVALID);
+        }
+        let canonical = canonical_pair_channel(&x.kind, &x.participants[0], &x.participants[1])?;
+        if is_pair(&x.channel) && x.channel != canonical {
+            return Err(INVALID);
+        }
+        x.channel = canonical;
+    }
+    validate_canonical_channel_audience(tx, id, &x.channel, &[], &x.participants)?;
+    for p in &x.participants {
+        if p.trim().is_empty()
+            || !tx
+                .prepare("SELECT 1 FROM person WHERE id=? AND deleted_at IS NULL")?
+                .exists([p])?
+        {
+            return Err(INVALID);
+        }
+    }
+    if let Some(key) = &x.id {
+        if !tx.prepare(
+            "SELECT 1 FROM story_threads WHERE id=? AND story_id=? AND channel=? AND deleted_at IS
+             NULL")?.exists([key,id,&x.channel])? {return Err(StoryCoreError::Domain("THREAD_NOT_FOUND"))}
+    }
+    add_cast(tx, id, x.participants.iter())?;
+    tx.execute(
+        "INSERT INTO story_threads VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?8,NULL) ON
+             CONFLICT(story_id,channel) DO UPDATE SET
+             title=?5,participant_ids_json=?6,muted=?7,updated_at=?8,deleted_at=NULL",
+        params![
+            x.id.unwrap_or_else(new_id),
+            id,
+            x.channel,
+            x.kind,
+            x.title,
+            json!(x.participants),
+            x.muted,
+            now_ms()
+        ],
+    )?;
+    threads(tx, id, None, Some(&x.channel))?
+        .pop()
+        .ok_or(INVALID)
+}
+
+pub fn ensure_thread(
+    tx: &Transaction<'_>,
+    story: &str,
+    channel: &str,
+    audience: &[String],
+) -> Result<()> {
+    validate_canonical_channel_audience(tx, story, channel, &[], audience)?;
+    let mut ids = audience.to_vec();
+    ids.sort();
+    ids.dedup();
+    let kind = channel.split_once(':').ok_or(INVALID)?.0;
+    tx.execute(
+        "INSERT INTO story_threads VALUES(?1,?2,?3,?4,?3,?5,0,?6,?6,NULL) ON
+             CONFLICT(story_id,channel) DO UPDATE SET updated_at=?6,participant_ids_json=CASE WHEN
+             deleted_at IS NULL THEN participant_ids_json ELSE ?5 END,deleted_at=NULL",
+        params![new_id(), story, channel, kind, json!(ids), now_ms()],
+    )?;
+    Ok(())
+}
+
+pub struct Dispatch {
+    pub kind: String,
+    pub sender: String,
+    pub recipient: String,
+    pub body: String,
+}
+
+impl Dispatch {
+    fn channel(&self) -> Result<String> {
+        let prefix = match self.kind.as_str() {
+            "sms" => "dm",
+            "letter" => "letter",
+            _ => return Err(INVALID),
+        };
+        canonical_pair_channel(prefix, &self.sender, &self.recipient)
+    }
+    pub fn authorized(&self, tx: &Transaction<'_>, story: &str) -> Result<bool> {
+        if self.sender == self.recipient {
+            return Ok(false);
+        }
+        for who in [&self.sender, &self.recipient] {
+            match require_cast(tx, story, who) {
+                Err(StoryCoreError::Domain("VALIDATION_ERROR")) => return Ok(false),
+                result => result?,
+            }
+        }
+        Ok(true)
+    }
+    pub fn save(
+        &self,
+        tx: &Transaction<'_>,
+        story: &str,
+        draft: Option<&str>,
+        position: usize,
+    ) -> Result<()> {
+        if !self.authorized(tx, story)? {
+            return Ok(());
+        }
+        let channel = self.channel()?;
+        if let Some(id) = draft {
+            tx.execute(
+                "INSERT INTO held_draft_dispatches VALUES(?,?,?,?,?,?,?)",
+                params![
+                    id,
+                    position as i64,
+                    self.kind,
+                    channel,
+                    self.sender,
+                    self.recipient,
+                    self.body
+                ],
+            )?;
+        } else {
+            let mut ids = vec![self.sender.clone(), self.recipient.clone()];
+            ids.sort();
+            ensure_thread(tx, story, &channel, &ids)?;
+            append_event(
+                tx,
+                AppendEventInput {
+                    story_id: story.into(),
+                    uid: None,
+                    channel,
+                    kind: "assistant".into(),
+                    actor_id: Some(self.sender.clone()),
+                    audience_ids: ids,
+                    body: self.body.clone(),
+                    place: None,
+                    at_ms: None,
+                    meta_json: None,
+                },
+            )?;
+        }
+        Ok(())
+    }
+}
+
+pub(crate) fn held_dispatches(
+    tx: &Transaction<'_>,
+    draft: &HeldDraft,
+    commit: bool,
+) -> Result<Vec<Dispatch>> {
+    let mut out = vec![];
+    if commit {
+        let mut stmt = tx.prepare(
+            "SELECT surface_kind,target_channel,sender_id,recipient_id,body FROM held_draft_dispatches
+             WHERE draft_id=? ORDER BY position")?;
+        let rows = stmt.query_map([&draft.id], |r| {
+            Ok((
+                r.get::<_, String>(1)?,
+                Dispatch {
+                    kind: r.get(0)?,
+                    sender: r.get(2)?,
+                    recipient: r.get(3)?,
+                    body: r.get(4)?,
+                },
+            ))
+        })?;
+        for row in rows {
+            let (channel, d) = row?;
+            if draft.channel == "scene"
+                && draft.actor_id.as_ref() == Some(&d.sender)
+                && d.authorized(tx, &draft.story_id)?
+                && d.channel()? == channel
+            {
+                out.push(d)
+            }
+        }
+    }
+    tx.execute(
+        "DELETE FROM held_draft_dispatches WHERE draft_id=?",
+        [&draft.id],
+    )?;
+    Ok(out)
+}
+
+pub(crate) fn fork_surfaces(
+    tx: &Transaction<'_>,
+    parent: &str,
+    child: &str,
+    seq: i64,
+) -> Result<()> {
+    for sql in [
+        "INSERT INTO story_cast SELECT ?,person_id,added_at FROM story_cast WHERE story_id=?",
+        "INSERT INTO story_era_settings SELECT ?,era_skin,custom_labels_json,updated_at
+         FROM story_era_settings WHERE story_id=?",
+        "INSERT INTO proactive_policies SELECT ?,enabled,quiet_start_minute,quiet_end_minute,
+         min_cooldown_ms,busy_debounce_ms,max_daily_proactive,chattiness_milli,updated_at
+         FROM proactive_policies WHERE story_id=?",
+    ] {
+        tx.execute(sql, [child, parent])?;
+    }
+    tx.execute(
+        "INSERT INTO read_progress SELECT ?,viewer_id,min(last_read_seq,?),chapter_index,updated_at
+         FROM read_progress WHERE story_id=?",
+        params![child, seq, parent],
+    )?;
+
+    // Materialize parent keys before inserting into the same table. Only
+    // thread cursors refer to the generated IDs, and must be remapped here.
+    for (table, columns, predicate) in [
+        (
+            "story_threads",
+            "channel,surface_kind,title,participant_ids_json,muted,created_at,updated_at,deleted_at",
+            "deleted_at IS NULL",
+        ),
+        (
+            "character_routines",
+            "precedence_key,person_id,channel_scope,weekday_mask,start_minute,
+             end_minute,status,place,label,updated_at",
+            "1",
+        ),
+        (
+            "read_annotations",
+            "viewer_id,event_seq,event_rev,kind,start_offset,end_offset,
+             color,note,created_at,updated_at,deleted_at",
+            "deleted_at IS NULL AND event_seq<=?2",
+        ),
+    ] {
+        let mut stmt = tx.prepare(&format!(
+            "SELECT id FROM {table} WHERE story_id=?1 AND {predicate}"
+        ))?;
+        let args = params![parent, seq];
+        let keys = stmt
+            .query_map(&args[..stmt.parameter_count()], |r| r.get::<_, String>(0))?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        let mut copy = tx.prepare(&format!(
+            "INSERT INTO {table}(id,story_id,{columns})
+             SELECT ?,?,{columns} FROM {table} WHERE id=?"
+        ))?;
+        for old in keys {
+            let fresh = new_id();
+            copy.execute([&fresh, child, &old])?;
+            if table == "story_threads" {
+                tx.execute(
+                    "INSERT INTO thread_read_states
+                     SELECT ?,?,viewer_id,min(last_read_seq,?),updated_at
+                     FROM thread_read_states WHERE story_id=? AND thread_id=?",
+                    params![child, fresh, seq, parent, old],
+                )?;
+            }
+        }
+    }
+    Ok(())
+}
+
+pub fn authorized_history(
+    tx: &Transaction<'_>,
+    id: &str,
+    channel: &str,
+    viewers: &[String],
+) -> Result<Vec<EventRecord>> {
+    let mut out = vec![];
+    for e in timeline(tx, id, Some(channel), viewers, u32::MAX)?.events {
+        match validate_canonical_channel_audience(
+            tx,
+            id,
+            channel,
+            e.actor_id.as_slice(),
+            &e.audience_ids,
+        ) {
+            Ok(()) => out.push(e),
+            Err(StoryCoreError::Domain("VALIDATION_ERROR")) => continue,
+            Err(e) => return Err(e),
+        }
+    }
+    Ok(out)
+}
+
+pub struct Handoff {
+    pub story_id: String,
+    pub from: String,
+    pub speakers: Vec<String>,
+    pub audience: Vec<String>,
+    pub place: Option<String>,
+    pub note: Option<String>,
+    pub limit: u32,
+    pub confirm: bool,
+}
+pub fn handoff(
+    tx: &Transaction<'_>,
+    mut x: Handoff,
+) -> Result<(Vec<EventRecord>, String, Option<EventRecord>)> {
+    validate_channel(&x.from)?;
+    if x.from == "scene"
+        || x.speakers.is_empty()
+        || !x.speakers.iter().all(|id| x.audience.contains(id))
+    {
+        return Err(INVALID);
+    }
+    let actor = story(tx, &x.story_id)?.persona_id;
+    x.audience.extend(actor.clone());
+    x.audience.sort();
+    x.audience.dedup();
+    for p in &x.audience {
+        require_cast(tx, &x.story_id, p)?
+    }
+    let mut events = authorized_history(tx, &x.story_id, &x.from, &x.audience)?;
+    events.drain(..events.len().saturating_sub(x.limit as usize));
+    let summary = x
+        .note
+        .unwrap_or_else(|| format!("Transitioned from {}", x.from));
+    let bridge = if x.confirm {
+        let seqs: Vec<_> = events.iter().map(|e| e.seq).collect();
+        let meta = json!({"handoffFromChannel":x.from,"handoffUpToSeq":seqs.last().copied().unwrap_or(0),"handoffSourceSeqs":seqs});
+        Some(append_event(
+            tx,
+            AppendEventInput {
+                story_id: x.story_id,
+                uid: None,
+                channel: "scene".into(),
+                kind: "transition".into(),
+                actor_id: actor,
+                audience_ids: x.audience,
+                body: summary.clone(),
+                place: x.place,
+                at_ms: None,
+                meta_json: Some(meta.to_string()),
+            },
+        )?)
+    } else {
+        None
+    };
+    Ok((events, summary, bridge))
+}
+
+pub fn live_handoff(
+    tx: &Transaction<'_>,
+    story: &str,
+    audience: &[String],
+) -> Result<Vec<EventRecord>> {
+    for e in timeline(tx, story, Some("scene"), audience, u32::MAX)?
+        .events
+        .iter()
+        .rev()
+        .filter(|e| e.kind == "transition")
+    {
+        let meta: serde_json::Value = serde_json::from_str(&e.meta_json).map_err(|_| INVALID)?;
+        if let (Some(channel), Some(max), Some(seqs)) = (
+            meta["handoffFromChannel"].as_str(),
+            meta["handoffUpToSeq"].as_i64(),
+            meta["handoffSourceSeqs"].as_array(),
+        ) {
+            if channel == "scene" || validate_channel(channel).is_err() {
+                continue;
+            }
+            let keys: std::collections::HashSet<_> =
+                seqs.iter().filter_map(|n| n.as_i64()).collect();
+            return Ok(authorized_history(tx, story, channel, audience)?
+                .into_iter()
+                .filter(|x| x.seq <= max && x.seq < e.seq && keys.contains(&x.seq))
+                .collect());
+        }
+    }
+    Ok(vec![])
+}

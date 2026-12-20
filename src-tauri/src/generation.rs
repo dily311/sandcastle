@@ -25,6 +25,8 @@ mod tests;
 
 #[path = "memory_jobs.rs"]
 pub(crate) mod memory_jobs;
+#[path = "proactive.rs"]
+pub(crate) mod proactive;
 #[path = "prompt.rs"]
 mod prompt;
 use prompt::prepare;
@@ -55,6 +57,9 @@ async fn promote(mgr: &TaskManager, r: s::GenerationReceipt) -> Result<(), task_
     mgr.reconcile_receipt_to_completed(&r.task_id, &r.winning_attempt_id, r.result_json).await
 }
 pub async fn guard_transition(store: &StoryStore, mgr: &TaskManager, id: &str) -> Result<OwnedMutexGuard<()>, IpcErrorV1> {
+    if let Some(guard) = proactive::guard(store, mgr, id).await? {
+        return Ok(guard);
+    }
     let guard = store.coordinator.lock(id).await;
     let id = id.to_owned();
     if let Some(r) = store
@@ -85,8 +90,15 @@ impl TaskCompletionObserver for BudgetReconciliationObserver {
     async fn on_attempt_terminated(&self, id: &str, attempt: &str, status: TaskStatus, dispatch: DispatchState) {
         let Some(mgr) = self.mgr.upgrade() else { return };
         let budget = reconcile(&self.store.db, attempt, Some(dispatch)).await;
-        if status != TaskStatus::Completed && guard_transition(&self.store, &mgr, id).await.is_err() {
-            mgr.report_observer_failure();
+        if status != TaskStatus::Completed {
+            match guard_transition(&self.store, &mgr, id).await {
+                Ok(_guard) => {
+                    if proactive::terminated(&self.store, &mgr, id, status).await.is_err() {
+                        mgr.report_observer_failure()
+                    }
+                }
+                Err(_) => mgr.report_observer_failure(),
+            }
         }
         if budget.is_err() {
             mgr.report_observer_failure();
@@ -108,6 +120,7 @@ pub async fn initialize(mgr: &Arc<TaskManager>, store: &StoryStore) -> s::Result
         mgr: Arc::downgrade(mgr),
         store: store.clone(),
     }));
+    proactive::initialize(mgr, store).await?;
     memory_jobs::register(mgr, store);
     mgr.register_executor(Arc::new(GenerateTaskExecutor(store.clone())));
     Ok(())
@@ -128,11 +141,7 @@ fn validate(mut spec: GenerateTaskSpecV1) -> Result<GenerateTaskSpecV1, IpcError
         || (spec.user_message_body.is_some() && !spec.speaker_ids.iter().all(|id| spec.audience_ids.contains(id)))
         || spec.speaker_ids.iter().collect::<std::collections::HashSet<_>>().len() != spec.speaker_ids.len()
         || spec.temperature_milli.is_some_and(|v| v > 2000)
-        || !(matches!(spec.channel.as_str(), "scene" | "feed")
-            || spec
-                .channel
-                .split_once(':')
-                .is_some_and(|(k, v)| matches!(k, "dm" | "group" | "call") && !v.trim().is_empty()))
+        || s::validate_channel(&spec.channel).is_err()
     {
         return Err(invalid());
     }
@@ -156,7 +165,13 @@ fn event(spec: &GenerateTaskSpecV1, body: String, attempt: Option<&str>) -> s::A
         meta_json: None,
     }
 }
+fn authorize(tx: &Tx<'_>, spec: &GenerateTaskSpecV1) -> s::Result<()> {
+    let mut actors = spec.speaker_ids.clone();
+    actors.extend(spec.user_actor_id.clone());
+    s::validate_canonical_channel_audience(tx, &spec.story_id, &spec.channel, &actors, &spec.audience_ids)
+}
 fn ensure(tx: &Tx<'_>, spec: &GenerateTaskSpecV1) -> s::Result<()> {
+    authorize(tx, spec)?;
     if let Some(body) = &spec.user_message_body {
         s::ensure_user_event(tx, &spec.request_id, event(spec, body.clone(), None))?;
     }
@@ -169,6 +184,7 @@ pub async fn admit(store: &StoryStore, mgr: &Arc<TaskManager>, spec: GenerateTas
         .db
         .execute_read(move |tx| {
             s::story(tx, &check.story_id)?;
+            authorize(tx, &check)?;
             p::profile_metadata(tx, &check.profile_id).map_err(provider_error)?;
             for person in check.speaker_ids.iter().chain(&check.audience_ids).chain(&check.user_actor_id) {
                 s::person_name(tx, person)?;
@@ -244,6 +260,7 @@ struct GenerationSnapshot {
     speaker_latest_seqs: Vec<i64>,
     library_fingerprint: [u8; 32],
     memory_fingerprint: [u8; 32],
+    handoff_digest: [u8; 32],
     diag: p::CacheDiagnostics,
 }
 struct Prepared {
@@ -264,13 +281,28 @@ struct Prepared {
 }
 fn memories(tx: &Tx<'_>, spec: &GenerateTaskSpecV1, viewers: &[String]) -> s::Result<(memory_core::MemorySnapshot, [u8; 32])> {
     let group = spec.group_secret_filter || spec.channel.starts_with("group:") || viewers.len() >= 2;
-    let snapshot = memory_core::list_memories(tx, &spec.story_id, viewers, group, false)?;
+    let strict = spec.channel == "scene" || s::is_pair(&spec.channel);
+    let destination = if strict { destination(tx, spec)? } else { viewers.to_vec() };
+    let snapshot = memory_core::list_authorized_memories(tx, &spec.story_id, viewers, group, false, &destination, strict)?;
     let mut value = serde_json::to_value(&snapshot).map_err(|_| s::INVALID)?;
     value.as_object_mut().ok_or(s::INVALID)?.remove("revision");
     let bytes = serde_json::to_vec(&value).map_err(|_| s::INVALID)?;
     Ok((snapshot, Sha256::digest(bytes).into()))
 }
+fn destination(tx: &Tx<'_>, spec: &GenerateTaskSpecV1) -> s::Result<Vec<String>> {
+    let mut ids = spec.audience_ids.clone();
+    ids.extend(spec.speaker_ids.clone());
+    if spec.channel == "scene" {
+        ids.extend(s::story(tx, &spec.story_id)?.persona_id)
+    }
+    ids.sort();
+    ids.dedup();
+    Ok(ids)
+}
 fn effective_viewers(tx: &Tx<'_>, spec: &GenerateTaskSpecV1) -> s::Result<Vec<String>> {
+    if s::is_pair(&spec.channel) {
+        return destination(tx, spec);
+    }
     let persona = s::story(tx, &spec.story_id)?.persona_id;
     let mut viewers = spec.speaker_ids.clone();
     viewers.extend(spec.audience_ids.iter().filter(|id| Some(id.as_str()) != persona.as_deref()).cloned());
@@ -299,6 +331,8 @@ impl GenerationSnapshot {
             Some("channel_advanced")
         } else if effective_viewers(tx, &self.spec)? != self.viewers || s::speaker_latest_seqs(tx, id, &self.viewers)? != self.speaker_latest_seqs {
             Some("speaker_other_channel_advanced")
+        } else if prompt::handoff(tx, &self.spec)?.1 != self.handoff_digest {
+            Some("handoff_changed")
         } else if memories(tx, &self.spec, &self.viewers)?.1 != self.memory_fingerprint {
             Some("memory_changed")
         } else {
@@ -313,7 +347,20 @@ impl GenerationSnapshot {
             text,
             amount,
             usage,
+            dispatches,
         } = completion;
+        let mut authorized = vec![];
+        for d in dispatches {
+            let d = s::Dispatch {
+                kind: d.kind.into(),
+                sender: self.spec.speaker_ids[0].clone(),
+                recipient: d.recipient,
+                body: d.body,
+            };
+            if d.authorized(tx, &self.spec.story_id)? {
+                authorized.push(d)
+            }
+        }
         let (conflict, seq) = self.conflict(tx)?;
         BudgetLedger::finish_with_usage(tx, &format!("attempt:{attempt}"), "settled", Some(amount), usage.as_ref(), Utc::now()).map_err(provider_error)?;
         self.diag.actual_cached_tokens = usage.and_then(|u| u.cached_tokens);
@@ -348,12 +395,20 @@ impl GenerationSnapshot {
             )
         };
         let result = serde_json::to_string(&payload).map_err(|_| s::INVALID)?;
+        for (i, d) in authorized.into_iter().enumerate() {
+            let draft = match &target {
+                s::GenerationTarget::Draft(id) => Some(*id),
+                _ => None,
+            };
+            d.save(tx, &self.spec.story_id, draft, i)?;
+        }
         memory_core::recall::record(tx, &target, &self.recall.used_memories)?;
         s::insert_receipt(tx, &task, &self.spec.request_id, &attempt, target, &result)?;
         Ok(result)
     }
 }
 struct Completion {
+    dispatches: Vec<tavern::SurfaceDispatch>,
     task: String,
     attempt: String,
     text: String,
@@ -394,45 +449,21 @@ impl GenerateTaskExecutor {
             let copy = spec.clone();
             db.execute_control_write(move |tx| ensure(tx, &copy)).await?;
         }
-        let Prepared {
-            snapshot,
-            request,
-            profile,
-            key,
-            pricing,
-            estimate,
-            rules,
-            character,
-            user,
-            rollover,
-            ..
-        } = prepare(store, spec).await?;
-        let adapter = adapter(store, &profile, key.as_deref()).map_err(provider_error)?;
-        let epoch = snapshot.diag.epoch;
-        let story = snapshot.spec.story_id.clone();
+        let prepared = prepare(store, spec).await?;
+        let adapter = adapter(store, &prepared.profile, prepared.key.as_deref()).map_err(provider_error)?;
+        let epoch = prepared.snapshot.diag.epoch;
+        let story = prepared.snapshot.spec.story_id.clone();
         let key = format!("attempt:{}", ctx.attempt_id);
         let reserve_key = key.clone();
-        let profile = snapshot.spec.profile_id.clone();
+        let profile = prepared.snapshot.spec.profile_id.clone();
+        let estimate = prepared.estimate;
+        let rollover = prepared.rollover;
         let token = ctx.cancel_token().clone();
         db.execute_control_write(move |tx| {
             if token.is_cancelled() {
                 return Err(Domain("TASK_CANCELLED"));
             }
-            if let Some(cutoff) = rollover {
-                // A concurrent edit must never be overwritten by a prospective rollover.
-                let updated = tx.execute(
-                    "UPDATE story SET cache_epoch=?1 WHERE id=?2 AND cache_epoch=?1-1 AND purged=0 AND deleted_at IS NULL",
-                    (epoch, &story),
-                )?;
-                if updated != 1 {
-                    return Err(Domain("CACHE_EPOCH_CHANGED"));
-                }
-                tx.execute(
-                    "INSERT INTO story_library_links(story_id,zone1_cutoff_seq,updated_at) VALUES(?1,?2,?3)
-                     ON CONFLICT(story_id) DO UPDATE SET zone1_cutoff_seq=?2,updated_at=?3",
-                    (&story, cutoff, s::now_ms()),
-                )?;
-            }
+            apply_rollover(tx, &story, epoch, rollover)?;
             BudgetLedger::reserve(tx, &profile, &reserve_key, "main_generate", estimate, Utc::now()).map_err(provider_error)
         })
         .await?;
@@ -443,44 +474,8 @@ impl GenerateTaskExecutor {
             }
             return Err(Domain(err.code()));
         }
-        let mut text = String::new();
-        let mut filter = tavern::StreamingThinkFilter::default();
-        let mut overflow = false;
-        let stream_cancel = ctx.cancel_token().child_token();
-        let mut last = None;
-        let mut chunks = 0u32;
-        let response = adapter
-            .stream_generate(&request, &stream_cancel, &mut |delta| {
-                if overflow {
-                    return;
-                }
-                let visible = filter.push(delta);
-                if text.len().saturating_add(visible.len()) > MAX_ASSISTANT_TEXT_BYTES {
-                    overflow = true;
-                    stream_cancel.cancel();
-                    return;
-                }
-                if visible.is_empty() {
-                    return;
-                }
-                text.push_str(&visible);
-                chunks = chunks.saturating_add(1);
-                if last.is_none_or(|t: std::time::Instant| t.elapsed().as_millis() >= 50) {
-                    ctx.report_progress(chunks, None, text.clone());
-                    last = Some(std::time::Instant::now());
-                }
-            })
-            .await;
-        let tail = filter.finish();
-        let usage = match if overflow || text.len().saturating_add(tail.len()) > MAX_ASSISTANT_TEXT_BYTES {
-            Err(p::ProviderCallError {
-                error: p::ProviderError::Stream,
-                billing_certainty: p::BillingCertainty::Uncertain,
-            })
-        } else {
-            response
-        } {
-            Ok(usage) => usage,
+        let (text, dispatches, usage) = match generate_once(&*adapter, &prepared, ctx).await {
+            Ok(out) => out,
             Err(err) => {
                 let status = if err.billing_certainty == p::BillingCertainty::DefinitivelyUnbilled {
                     "released"
@@ -492,19 +487,7 @@ impl GenerateTaskExecutor {
                 return Err(provider_error(err.error));
             }
         };
-        text.push_str(&tail);
-        let text = tavern::lint_assistant_response(
-            &text,
-            &rules,
-            &tavern::RegexContext {
-                character: &character,
-                user: &user,
-                depth: 0,
-            },
-            false,
-        )
-        .text;
-        ctx.report_progress(chunks, Some(chunks), text.clone());
+        let Prepared { snapshot, pricing, .. } = prepared;
         let settled = usage.and_then(|u| pricing.settle(&u).ok().map(|amount| (u, amount)));
         let (usage, amount) = settled.map_or((None, estimate), |(u, n)| (Some(u), n));
         ctx.hit_failpoint("before_generation_finalize");
@@ -518,6 +501,7 @@ impl GenerateTaskExecutor {
             return Ok(ExecutorOutcome::Cancelled);
         }
         let completion = Completion {
+            dispatches,
             task: task.id.clone(),
             attempt: ctx.attempt_id.clone(),
             text,
@@ -529,4 +513,96 @@ impl GenerateTaskExecutor {
         ctx.finalize_completed_now(result).await.map_err(|e| Domain(e.code()))?;
         Ok(ExecutorOutcome::AlreadyFinalized)
     }
+}
+
+fn apply_rollover(tx: &Tx<'_>, story: &str, epoch: i64, rollover: Option<i64>) -> s::Result<()> {
+    if let Some(cutoff) = rollover {
+        // A concurrent edit must never be overwritten by a prospective rollover.
+        let updated = tx.execute(
+            "UPDATE story SET cache_epoch=?1 WHERE id=?2 AND cache_epoch=?1-1 AND purged=0 AND deleted_at IS NULL",
+            (epoch, &story),
+        )?;
+        if updated != 1 {
+            return Err(Domain("CACHE_EPOCH_CHANGED"));
+        }
+        tx.execute(
+            "INSERT INTO story_library_links(story_id,zone1_cutoff_seq,updated_at) VALUES(?1,?2,?3)
+                     ON CONFLICT(story_id) DO UPDATE SET zone1_cutoff_seq=?2,updated_at=?3",
+            (&story, cutoff, s::now_ms()),
+        )?;
+    }
+    Ok(())
+}
+
+async fn generate_once(
+    adapter: &dyn ProviderAdapter,
+    prepared: &Prepared,
+    ctx: &TaskContext,
+) -> Result<(String, Vec<tavern::SurfaceDispatch>, Option<p::Usage>), p::ProviderCallError> {
+    let mut text = String::new();
+    let mut filter = tavern::StreamingThinkFilter::default();
+    let mut surface = (prepared.snapshot.spec.channel == "scene").then(tavern::StreamingSurfaceFilter::default);
+    let mut total = 0usize;
+    let mut overflow = false;
+    let stream_cancel = ctx.cancel_token().child_token();
+    let mut last = None;
+    let mut chunks = 0u32;
+    let response = adapter
+        .stream_generate(&prepared.request, &stream_cancel, &mut |delta| {
+            if overflow {
+                return;
+            }
+            let visible = filter.push(delta);
+            total = total.saturating_add(visible.len());
+            if total > MAX_ASSISTANT_TEXT_BYTES {
+                overflow = true;
+                stream_cancel.cancel();
+                return;
+            }
+            if visible.is_empty() {
+                return;
+            }
+            let public = if let Some(f) = &mut surface {
+                f.push(&visible);
+                f.visible()
+            } else {
+                text.push_str(&visible);
+                &text
+            };
+            chunks = chunks.saturating_add(1);
+            if last.is_none_or(|t: std::time::Instant| t.elapsed().as_millis() >= 50) {
+                ctx.report_progress(chunks, None, public.to_owned());
+                last = Some(std::time::Instant::now());
+            }
+        })
+        .await;
+    let tail = filter.finish();
+    let usage = if overflow || total.saturating_add(tail.len()) > MAX_ASSISTANT_TEXT_BYTES {
+        Err(p::ProviderCallError {
+            error: p::ProviderError::Stream,
+            billing_certainty: p::BillingCertainty::Uncertain,
+        })
+    } else {
+        response
+    }?;
+    let (text, dispatches) = if let Some(mut f) = surface {
+        f.push(&tail);
+        f.finish()
+    } else {
+        text.push_str(&tail);
+        (text, vec![])
+    };
+    let text = tavern::lint_assistant_response(
+        &text,
+        &prepared.rules,
+        &tavern::RegexContext {
+            character: &prepared.character,
+            user: &prepared.user,
+            depth: 0,
+        },
+        false,
+    )
+    .text;
+    ctx.report_progress(chunks, Some(chunks), text.clone());
+    Ok((text, dispatches, usage))
 }
