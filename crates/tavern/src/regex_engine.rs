@@ -1,0 +1,291 @@
+use crate::{Result, TavernError};
+use serde::{Deserialize, Serialize};
+pub const MAX_RULES: usize = 128;
+pub const MAX_PATTERN_BYTES: usize = 2048;
+pub const MAX_REPLACEMENT_BYTES: usize = 4096;
+pub const MAX_COMPILED_REGEX_BYTES: usize = 2 * 1024 * 1024;
+pub const MAX_INPUT_BYTES: usize = 256 * 1024;
+pub const MAX_OUTPUT_BYTES: usize = 256 * 1024;
+pub const MAX_MATCHES_PER_RULE: usize = 1024;
+pub const MAX_TOTAL_MATCHES: usize = 8192;
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum RegexPlacement {
+    UserInput,
+    AiOutput,
+    WorldInfo,
+    Prompt,
+    Other,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RegexTarget {
+    Prompt,
+    Stored,
+}
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, Default, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum MacroMode {
+    #[default]
+    None,
+    Raw,
+    Escaped,
+}
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct RegexScript {
+    pub id: String,
+    #[serde(alias = "script_name")]
+    pub script_name: String,
+    #[serde(alias = "find_regex")]
+    pub find_regex: String,
+    #[serde(alias = "replace_string")]
+    pub replace_string: String,
+    #[serde(alias = "trim_strings")]
+    pub trim_strings: Vec<String>,
+    pub placement: Vec<RegexPlacement>,
+    pub disabled: bool,
+    #[serde(alias = "markdown_only")]
+    pub markdown_only: bool,
+    #[serde(alias = "prompt_only")]
+    pub prompt_only: bool,
+    #[serde(alias = "run_on_edit")]
+    pub run_on_edit: bool,
+    #[serde(alias = "substitute_regex")]
+    pub substitute_regex: MacroMode,
+    #[serde(alias = "min_depth")]
+    pub min_depth: Option<u32>,
+    #[serde(alias = "max_depth")]
+    pub max_depth: Option<u32>,
+}
+#[derive(Default, Clone, Copy)]
+pub struct RegexContext<'a> {
+    pub character: &'a str,
+    pub user: &'a str,
+    pub depth: u32,
+}
+#[derive(Debug, Default)]
+pub struct RegexOutput {
+    pub text: String,
+    pub skipped_rules: u32,
+    pub applied_rules: u32,
+}
+fn push(s: &mut String, v: &str, limit: usize) -> Option<()> {
+    if s.len().checked_add(v.len())? > limit {
+        return None;
+    }
+    s.push_str(v);
+    Some(())
+}
+pub fn expand_macros_bounded(
+    template: &str,
+    character: &str,
+    user: &str,
+    limit: usize,
+) -> Option<String> {
+    expand(template, character, user, limit, false)
+}
+fn expand(mut t: &str, character: &str, user: &str, limit: usize, escape: bool) -> Option<String> {
+    let mut out = String::new();
+    while let Some((lit, rest)) = t.split_once("{{") {
+        push(&mut out, lit, limit)?;
+        let value = if let Some(end) = rest.strip_prefix("char}}") {
+            t = end;
+            character
+        } else if let Some(end) = rest.strip_prefix("user}}") {
+            t = end;
+            user
+        } else {
+            push(&mut out, "{{", limit)?;
+            t = rest;
+            continue;
+        };
+        if escape {
+            for c in value.chars() {
+                if regex::escape(c.encode_utf8(&mut [0; 4])).len() != c.len_utf8() {
+                    push(&mut out, "\\", limit)?;
+                }
+                push(&mut out, c.encode_utf8(&mut [0; 4]), limit)?;
+            }
+        } else {
+            push(&mut out, value, limit)?;
+        }
+    }
+    push(&mut out, t, limit)?;
+    Some(out)
+}
+fn compile(r: &RegexScript, c: &RegexContext) -> Option<(fancy_regex::Regex, bool)> {
+    if r.find_regex.is_empty()
+        || r.find_regex.len() > MAX_PATTERN_BYTES
+        || r.replace_string.len() > MAX_REPLACEMENT_BYTES
+    {
+        return None;
+    }
+    let (pat, flags) = if let Some(rest) = r.find_regex.strip_prefix('/') {
+        rest.rsplit_once('/')?
+    } else {
+        (r.find_regex.as_str(), "")
+    };
+    let mut mods = String::new();
+    let mut global = false;
+    for ch in flags.chars() {
+        match ch {
+            'g' if !global => global = true,
+            'i' | 's' | 'm' if !mods.contains(ch) => mods.push(ch),
+            _ => return None,
+        }
+    }
+    let mut source = if mods.is_empty() {
+        String::new()
+    } else {
+        format!("(?{mods})")
+    };
+    let pat = if r.substitute_regex == MacroMode::None {
+        pat.to_owned()
+    } else {
+        expand(
+            pat,
+            c.character,
+            c.user,
+            MAX_PATTERN_BYTES,
+            r.substitute_regex == MacroMode::Escaped,
+        )?
+    };
+    push(&mut source, &pat, MAX_PATTERN_BYTES)?;
+    let re = fancy_regex::RegexBuilder::new(&source)
+        .delegate_size_limit(MAX_COMPILED_REGEX_BYTES)
+        .delegate_dfa_size_limit(MAX_COMPILED_REGEX_BYTES)
+        // Do not rewrite nested repeats before the VM applies its backtracking budget.
+        .optimize(false)
+        .max_prog_size(MAX_COMPILED_REGEX_BYTES)
+        .backtrack_limit(10_000)
+        .build()
+        .ok()?;
+    Some((re, global))
+}
+pub fn validate_regex_script(r: &RegexScript) -> Result<()> {
+    compile(
+        r,
+        &RegexContext {
+            character: "char",
+            user: "user",
+            depth: 0,
+        },
+    )
+    .ok_or(TavernError::Regex)?;
+    Ok(())
+}
+fn replace(
+    r: &RegexScript,
+    c: &RegexContext,
+    s: &str,
+    total: &mut usize,
+) -> Option<(String, bool)> {
+    if s.len() > MAX_INPUT_BYTES {
+        return None;
+    }
+    let (re, global) = compile(r, c)?;
+    let repl = expand_macros_bounded(
+        &r.replace_string,
+        c.character,
+        c.user,
+        MAX_REPLACEMENT_BYTES,
+    )?;
+    let mut out = String::new();
+    let mut cursor = 0;
+    let mut pos = 0;
+    let mut count = 0;
+    while let Some(caps) = re.captures_from_pos(s, pos).ok()? {
+        if count >= MAX_MATCHES_PER_RULE || *total >= MAX_TOTAL_MATCHES {
+            return None;
+        }
+        count += 1;
+        *total += 1;
+        let m = caps.get(0)?;
+        push(&mut out, &s[cursor..m.start()], MAX_OUTPUT_BYTES)?;
+        let mut tail = repl.as_str();
+        while let Some((literal, next)) = tail.split_once('$') {
+            push(&mut out, literal, MAX_OUTPUT_BYTES)?;
+            let digits = next.bytes().take_while(u8::is_ascii_digit).count();
+            if digits > 0 {
+                let index = next[..digits].parse::<usize>().ok()?;
+                if let Some(group) = (index < caps.len()).then(|| caps.get(index)).flatten() {
+                    if r.trim_strings.is_empty() {
+                        push(&mut out, group.as_str(), MAX_OUTPUT_BYTES)?;
+                        tail = &next[digits..];
+                        continue;
+                    }
+                    let mut text = group.as_str().to_string();
+                    for trim in r.trim_strings.iter().filter(|x| !x.is_empty()) {
+                        text = text.replace(trim, "");
+                    }
+                    push(&mut out, &text, MAX_OUTPUT_BYTES)?;
+                }
+                tail = &next[digits..];
+            } else {
+                push(&mut out, "$", MAX_OUTPUT_BYTES)?;
+                tail = next.strip_prefix('$').unwrap_or(next);
+            }
+        }
+        push(&mut out, tail, MAX_OUTPUT_BYTES)?;
+        cursor = m.end();
+        pos = cursor;
+        if !global || pos == s.len() {
+            break;
+        }
+        if m.start() == m.end() {
+            pos += s[pos..].chars().next()?.len_utf8();
+        }
+    }
+    push(&mut out, &s[cursor..], MAX_OUTPUT_BYTES)?;
+    Some((out, count != 0))
+}
+pub struct RegexProcessor<'a>(pub &'a [RegexScript]);
+impl RegexProcessor<'_> {
+    pub fn apply_world_info(&self, s: &str, c: &RegexContext) -> String {
+        self.apply_prompt(s, RegexPlacement::WorldInfo, c)
+    }
+    pub fn apply_prompt(&self, s: &str, p: RegexPlacement, c: &RegexContext) -> String {
+        self.apply(s, p, RegexTarget::Prompt, c, false).text
+    }
+    pub fn apply(
+        &self,
+        s: &str,
+        p: RegexPlacement,
+        target: RegexTarget,
+        c: &RegexContext,
+        edit: bool,
+    ) -> RegexOutput {
+        let mut out = RegexOutput {
+            text: s.into(),
+            ..Default::default()
+        };
+        let mut total = 0;
+        for (i, r) in self.0.iter().enumerate() {
+            if r.disabled
+                || r.markdown_only
+                || r.prompt_only && target == RegexTarget::Stored
+                || edit && !r.run_on_edit
+                || r.min_depth.is_some_and(|n| c.depth < n)
+                || r.max_depth.is_some_and(|n| c.depth > n)
+                || !(r.placement.contains(&p)
+                    || target == RegexTarget::Prompt
+                        && r.placement.contains(&RegexPlacement::Prompt))
+            {
+                continue;
+            }
+            if i >= MAX_RULES || total >= MAX_TOTAL_MATCHES {
+                out.skipped_rules += 1;
+                continue;
+            }
+            match replace(r, c, &out.text, &mut total) {
+                Some((text, true)) => {
+                    out.text = text;
+                    out.applied_rules += 1
+                }
+                Some(_) => {}
+                None => out.skipped_rules += 1,
+            }
+        }
+        out
+    }
+}

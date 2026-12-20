@@ -211,7 +211,7 @@ pub fn fork_story(
         return Err(Error::Domain("FORK_SEQ_OUT_OF_RANGE"));
     }
     let rev = bump_revision(tx)?;
-    Ok(tx.query_row(
+    let child=tx.query_row(
         "INSERT INTO story(id, title, parent_id, fork_seq, fork_revision, persona_id, clock_driver,
                  clock_at, clock_anchor_real_at, clock_paused, clock_cap_hours, meta_json, created_at,
                  updated_at)
@@ -219,7 +219,9 @@ pub fn fork_story(
                  clock_paused, clock_cap_hours, meta_json,?5,?5 FROM story WHERE id=?6 RETURNING *",
         params![new_id(), title, seq, rev, now_ms(), parent],
         story_row,
-    )?)
+    )?;
+    crate::library::fork_library(tx, parent, &child.id, seq)?;
+    Ok(child)
 }
 
 pub fn soft_delete(tx: &Transaction<'_>, kind: &str, id: &str) -> Result<i64> {

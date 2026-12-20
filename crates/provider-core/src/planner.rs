@@ -5,8 +5,10 @@ use std::ops::Range;
 use tokio_util::sync::CancellationToken;
 #[derive(Default)]
 pub struct PromptZones {
-    pub fixed_prefix: String,
-    pub dynamic_suffix: String,
+    pub fixed_system: String,
+    pub zone1_history: Vec<Message>,
+    pub dynamic_context: String,
+    pub zone2_messages: Vec<Message>,
 }
 
 pub struct CacheDiagnostics {
@@ -20,10 +22,30 @@ pub struct CacheDiagnostics {
 }
 
 impl CacheDiagnostics {
-    pub fn new(zones: &PromptZones, epoch: i64, prefix_tokens: u32, dynamic_tokens: u32) -> Self {
+    pub fn new(
+        kind: &str,
+        zones: &PromptZones,
+        epoch: i64,
+        prefix_tokens: u32,
+        dynamic_tokens: u32,
+    ) -> Self {
         Self {
             epoch,
-            prefix_hash: format!("{:x}", Sha256::digest(zones.fixed_prefix.as_bytes())),
+            prefix_hash: format!(
+                "{:x}",
+                Sha256::digest(
+                    serde_json::json!([
+                        kind,
+                        zones.fixed_system,
+                        zones
+                            .zone1_history
+                            .iter()
+                            .map(|m| (m.model, &m.text))
+                            .collect::<Vec<_>>()
+                    ])
+                    .to_string()
+                )
+            ),
             prefix_tokens,
             dynamic_tokens,
             actual_cached_tokens: None,
@@ -190,7 +212,7 @@ pub fn list_cache_diagnostics(
 #[derive(Default)]
 pub struct GenerateRequest {
     pub zones: PromptZones,
-    pub messages: Vec<Message>,
+
     pub model: String,
     pub max_output_tokens: u32,
     pub temperature_milli: Option<u32>,
@@ -198,145 +220,136 @@ pub struct GenerateRequest {
     pub top_k: Option<u32>,
     pub thinking_level: Option<String>,
 }
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Message {
     pub model: bool,
     pub text: String,
 }
-pub struct Turn {
-    pub at_ms: i64,
-    pub model: bool,
-    pub text: String,
+impl Message {
+    pub fn tokens(&self) -> u32 {
+        tokens(&self.text).saturating_add(8)
+    }
 }
-pub struct PromptInput {
-    pub system: String,
-    pub clock_ms: i64,
-    pub pinned: Vec<String>,
-    pub memory: Vec<String>,
-    pub history: Vec<Turn>,
-    pub input: Option<String>,
-}
-
-// Charge one token per UTF-8 byte plus framing. Clip only at whole-record
-// boundaries, keeping pinned items and the current input mandatory.
 fn tokens(s: &str) -> u32 {
     u32::try_from(s.len()).unwrap_or(u32::MAX)
 }
-fn count(items: &[String]) -> u32 {
-    items.iter().fold(0u32, |n, s| n.saturating_add(tokens(s)))
+fn charge(msgs: &[Message]) -> u32 {
+    msgs.iter()
+        .fold(0u32, |sum, m| sum.saturating_add(m.tokens()))
 }
-fn take_tail(items: Vec<String>, mut budget: u32) -> Vec<String> {
-    let mut out = vec![];
-    for s in items.into_iter().rev() {
-        let Some(left) = budget.checked_sub(tokens(&s)) else {
+fn tail(mut msgs: Vec<Message>, mut budget: u32) -> Vec<Message> {
+    let mut split = msgs.len();
+    for m in msgs.iter().rev() {
+        let Some(left) = budget.checked_sub(m.tokens()) else {
             break;
         };
         budget = left;
-        out.push(s)
+        split -= 1;
     }
-    out.reverse();
+    msgs.split_off(split)
+}
+pub(crate) fn merged(msgs: impl IntoIterator<Item = Message>) -> Vec<Message> {
+    let mut out: Vec<Message> = vec![];
+    for m in msgs {
+        if m.text.is_empty() {
+            continue;
+        }
+        if let Some(last) = out.last_mut().filter(|x| x.model == m.model) {
+            last.text.push_str("\n\n");
+            last.text.push_str(&m.text)
+        } else {
+            out.push(m)
+        }
+    }
     out
 }
+pub struct PromptInput {
+    pub system: String,
+    pub dynamic: String,
+    pub pinned: Vec<String>,
+    pub memory: Vec<String>,
+    pub history: Vec<Message>,
+    pub recent: Vec<Message>,
+    pub input: String,
+    pub injections: Vec<(usize, Message)>,
+}
 impl PromptZones {
+    pub(crate) fn suffix(&self) -> Vec<Message> {
+        merged(
+            std::iter::once(Message {
+                model: false,
+                text: self.dynamic_context.clone(),
+            })
+            .chain(self.zone2_messages.iter().cloned()),
+        )
+    }
     pub fn assemble(
         x: PromptInput,
         p: &ProviderProfile,
         epoch: i64,
-    ) -> Result<(GenerateRequest, CacheDiagnostics)> {
-        let clock =
-            chrono::DateTime::from_timestamp_millis(x.clock_ms).ok_or(ProviderError::Validation)?;
-        let mut dynamic = format!(
-            "Story time: {}\nMemory:\n",
-            clock.format("%Y-%m-%dT%H:%M:%S%.3fZ")
-        );
-        let input = x.input.unwrap_or_else(|| "Continue the story.".into());
-        let mut older = vec![];
-        let mut recent = vec![];
-        let split = x.history.len().saturating_sub(10);
-        for (i, turn) in x.history.into_iter().enumerate() {
-            let d = chrono::DateTime::from_timestamp_millis(turn.at_ms)
-                .ok_or(ProviderError::Validation)?;
-            let text = format!("\n[{}] {}\n", d.format("%Y-%m-%d"), turn.text);
-            if i < split {
-                older.push(text)
-            } else {
-                recent.push(Message {
-                    model: turn.model,
-                    text,
-                })
-            }
-        }
+    ) -> Result<(GenerateRequest, CacheDiagnostics, ContextPlanResult)> {
+        let fixed = tokens(&x.system).saturating_add(16);
+        let available = p.max_context_tokens.saturating_sub(p.max_output_tokens);
+        let cap = (u64::from(available.saturating_sub(fixed)) * 3 / 5) as u32;
+        let zone1_history = merged(tail(x.history, cap));
+        let prefix = fixed.saturating_add(charge(&zone1_history));
+        let mut dynamic = x.dynamic;
+        let input = Message {
+            model: false,
+            text: x.input,
+        };
+        let sum = |v: &[String]| v.iter().fold(0u32, |a, m| a.saturating_add(tokens(m)));
+        let mandatory = x
+            .injections
+            .iter()
+            .fold(input.tokens(), |n, (_, m)| n.saturating_add(m.tokens()));
         let config = ContextPlanInput {
             max_context_tokens: p.max_context_tokens,
             max_output_tokens: p.max_output_tokens,
-            static_system_tokens: tokens(&x.system)
-                .saturating_add(tokens(&dynamic))
-                .saturating_add(32),
-            current_user_input_tokens: tokens(&input).saturating_add(8),
-            pinned_memory_tokens: count(&x.pinned),
-            active_short_term_tokens: count(&x.memory),
-            recent_k_tokens: recent.iter().fold(0u32, |n, m| {
-                n.saturating_add(tokens(&m.text)).saturating_add(8)
-            }),
+            static_system_tokens: prefix.saturating_add(tokens(&dynamic)).saturating_add(16),
+            current_user_input_tokens: mandatory,
+            pinned_memory_tokens: sum(&x.pinned),
+            active_short_term_tokens: sum(&x.memory),
+            recent_k_tokens: charge(&x.recent),
         };
         let plan = plan_four_buckets(&config)?;
-        let mut fixed = x.system;
-        for item in take_tail(older, plan.bucket4_zone1_history_budget) {
-            fixed.push_str(&item)
+        for line in x.pinned {
+            dynamic.push_str(&line)
         }
-        for item in x.pinned {
-            dynamic.push_str(&item)
-        }
-        let mut available = plan.bucket1_used_tokens - config.pinned_memory_tokens;
-        for item in x.memory {
-            if let Some(left) = available.checked_sub(tokens(&item)) {
-                dynamic.push_str(&item);
-                available = left
+        let mut left = plan.bucket1_used_tokens - config.pinned_memory_tokens;
+        for line in x.memory {
+            if let Some(rest) = left.checked_sub(tokens(&line)) {
+                dynamic.push_str(&line);
+                left = rest
             }
         }
-        let mut messages = vec![];
-        for msg in recent.into_iter().rev() {
-            let Some(left) = available.checked_sub(tokens(&msg.text).saturating_add(8)) else {
-                break;
-            };
-            available = left;
-            messages.push(msg);
+        let mut messages = tail(x.recent, left);
+        messages.push(input);
+        let len = messages.len();
+        let mut inserts = x.injections;
+        inserts.sort_by_key(|(depth, _)| len.saturating_sub(*depth));
+        for (i, (depth, msg)) in inserts.into_iter().enumerate() {
+            messages.insert(len.saturating_sub(depth) + i, msg)
         }
-        messages.reverse();
-        messages.push(Message {
-            model: false,
-            text: input,
-        });
-        let mut suffix = dynamic.clone();
-        for msg in &messages {
-            suffix.push_str("\n\n");
-            suffix.push_str(&msg.text)
-        }
-        messages.insert(
-            0,
-            Message {
-                model: false,
-                text: dynamic,
-            },
-        );
+        let suffix = tokens(&dynamic)
+            .saturating_add(16)
+            .saturating_add(charge(&messages));
         let zones = Self {
-            fixed_prefix: fixed,
-            dynamic_suffix: suffix,
+            fixed_system: x.system,
+            zone1_history,
+            dynamic_context: dynamic,
+            zone2_messages: messages,
         };
-        let diag = CacheDiagnostics::new(
-            &zones,
-            epoch,
-            tokens(&zones.fixed_prefix).saturating_add(16),
-            tokens(&zones.dynamic_suffix).saturating_add(16 + 6 * (messages.len() as u32 - 1)),
-        );
+        let diag = CacheDiagnostics::new(&p.provider_kind, &zones, epoch, prefix, suffix);
         Ok((
             GenerateRequest {
                 zones,
-                messages,
-                max_output_tokens: p.max_output_tokens,
                 model: p.default_model.clone(),
+                max_output_tokens: p.max_output_tokens,
                 ..Default::default()
             },
             diag,
+            plan,
         ))
     }
 }

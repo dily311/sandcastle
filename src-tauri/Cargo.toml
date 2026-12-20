@@ -24,6 +24,7 @@ phase0-fault-inject = []
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
+tavern = { path = "../crates/tavern" }
 async-trait="0.1"
 sha2="0.10"
 story-core = { path = "../crates/story-core" }

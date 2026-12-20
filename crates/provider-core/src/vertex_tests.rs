@@ -49,21 +49,57 @@ fn effective_price_boundary_and_flat_long_context() {
     let rates = |t, loc| Pricing::resolve("vertex", "gemini-3.8-flash", loc, t).unwrap();
     let early = rates(1798761599999, "global");
     assert_eq!(
-        (early.input, early.cached, early.output),
+        (early.base.input, early.base.cache_read, early.base.output),
         (750000, 75000, 3750000)
     );
-    assert_eq!(early.cost(1_000_000, 0, 0), 750_000);
-    assert_eq!(early.cost(1_000_000, 1_000_000, 1_000_000), 3_825_000);
+    assert_eq!(
+        early
+            .settle(&Usage {
+                input_tokens: 1_000_000,
+                cached_tokens: Some(0),
+                output_tokens: 0,
+                ..Default::default()
+            })
+            .unwrap(),
+        750_000
+    );
+    assert_eq!(
+        early
+            .settle(&Usage {
+                input_tokens: 1_000_000,
+                cached_tokens: Some(1_000_000),
+                output_tokens: 1_000_000,
+                ..Default::default()
+            })
+            .unwrap(),
+        3_825_000
+    );
     let late = rates(1798761600000, "global");
     assert_eq!(
-        (late.input, late.cached, late.output),
+        (late.base.input, late.base.cache_read, late.base.output),
         (1500000, 150000, 7500000)
     );
     assert_eq!(
-        rates(1798761600000, "us-east1").cost(1_000_000, 0, 1_000_000),
+        rates(1798761600000, "us-east1")
+            .settle(&Usage {
+                input_tokens: 1_000_000,
+                cached_tokens: Some(0),
+                output_tokens: 1_000_000,
+                ..Default::default()
+            })
+            .unwrap(),
         9_900_000
     );
-    assert_eq!(late.cost(2, 1, 1), 11);
+    assert_eq!(
+        late.settle(&Usage {
+            input_tokens: 2,
+            cached_tokens: Some(1),
+            output_tokens: 1,
+            ..Default::default()
+        })
+        .unwrap(),
+        11
+    );
     assert!(matches!(
         Pricing::resolve("vertex", "other", "global", 0),
         Err(ProviderError::ModelUnpriced)
@@ -106,8 +142,9 @@ fn request() -> GenerateRequest {
         model: "gemini-3.8-flash".into(),
         max_output_tokens: 128,
         zones: PromptZones {
-            fixed_prefix: "system".into(),
-            dynamic_suffix: "question".into(),
+            fixed_system: "system".into(),
+            dynamic_context: "question".into(),
+            ..Default::default()
         },
         ..Default::default()
     }
@@ -147,7 +184,7 @@ async fn no_redirect_retry_or_credential_leak() {
         assert!(!format!("{err:?}").contains("TOKEN"));
         assert_eq!(
             err.billing_certainty,
-            if (400..500).contains(&status) {
+            if matches!(status, 400 | 401 | 403 | 404) {
                 BillingCertainty::DefinitivelyUnbilled
             } else {
                 BillingCertainty::Uncertain
@@ -188,7 +225,8 @@ async fn list_models_on_trusted_path_with_quota_project() {
 #[test]
 fn merges_turns_and_encodes_generation_options() {
     let mut req = request();
-    req.messages = vec![
+    req.zones.dynamic_context.clear();
+    req.zones.zone2_messages = vec![
         Message {
             model: false,
             text: "A".into(),

@@ -1,4 +1,5 @@
 use super::*;
+use crate::gemini_wire::body;
 use gcp_auth::{CustomServiceAccount, TokenProvider};
 use serde_json::{json, Value};
 use std::{
@@ -22,7 +23,7 @@ pub struct ProviderCallError {
     pub billing_certainty: BillingCertainty,
 }
 impl ProviderCallError {
-    fn unbilled(error: ProviderError) -> Self {
+    pub(crate) fn unbilled(error: ProviderError) -> Self {
         Self {
             error,
             billing_certainty: BillingCertainty::DefinitivelyUnbilled,
@@ -58,6 +59,9 @@ pub struct VertexCredential {
     key: String,
 }
 impl VertexCredential {
+    pub fn location(&self) -> &str {
+        &self.location
+    }
     pub fn parse(raw: &str, base_url: &str) -> Result<Self> {
         let base = validate_location(base_url)?;
         let outer: Value = serde_json::from_str(raw).map_err(|_| ProviderError::Auth)?;
@@ -140,11 +144,7 @@ pub struct VertexGeminiAdapter {
 }
 impl VertexGeminiAdapter {
     fn client() -> Result<reqwest::Client> {
-        reqwest::Client::builder()
-            .redirect(reqwest::redirect::Policy::none())
-            .retry(reqwest::retry::never())
-            .build()
-            .map_err(|_| ProviderError::Http)
+        wire::builder().build().map_err(|_| ProviderError::Http)
     }
     pub fn new(id: &str, credential: VertexCredential, cache: &VertexAuthCache) -> Result<Self> {
         let VertexCredential {
@@ -201,79 +201,10 @@ impl VertexGeminiAdapter {
             "{}/v1/projects/{}/locations/{}/publishers/google/models/{}:streamGenerateContent?alt=sse",
             self.host, self.project, self.location, req.model
         );
-        let mut response = self
-            .client
-            .post(url)
-            .bearer_auth(token)
-            .json(&body(req))
-            .send()
-            .await
-            .map_err(|_| ProviderCallError::uncertain(ProviderError::Http))?;
-        if !response.status().is_success() {
-            return Err(match response.status().as_u16() {
-                400 | 401 | 403 | 404 | 429 => ProviderCallError::unbilled(ProviderError::Http),
-                _ => ProviderCallError::uncertain(ProviderError::Http),
-            });
-        }
-        let mut stream = Sse::default();
-        loop {
-            let next = tokio::select! {
-                biased;
-                _ = cancel.cancelled() => return Err(ProviderCallError::uncertain(ProviderError::Cancelled)),
-                chunk = response.chunk() => chunk.map_err(|_| ProviderCallError::uncertain(ProviderError::Stream))?,
-            };
-            let Some(chunk) = next else { break };
-            stream
-                .push(&chunk, sink)
-                .map_err(ProviderCallError::uncertain)?;
-        }
-        if !stream.finished || !stream.visible || !stream.buffer.is_empty() {
-            return Err(ProviderCallError::uncertain(ProviderError::Stream));
-        }
-        Ok(stream.usage())
+        let request = self.client.post(url).bearer_auth(token).json(&body(req));
+        wire::stream(request, wire::Wire::Gemini, cancel, sink).await
     }
 }
-
-fn body(req: &GenerateRequest) -> Value {
-    let mut turns: Vec<(bool, String)> = vec![];
-    for m in &req.messages {
-        if m.text.is_empty() {
-            continue;
-        }
-        if let Some((_, text)) = turns.last_mut().filter(|(model, _)| *model == m.model) {
-            text.push_str("\n\n");
-            text.push_str(&m.text)
-        } else {
-            turns.push((m.model, m.text.clone()))
-        }
-    }
-    if turns.is_empty() {
-        turns.push((false, req.zones.dynamic_suffix.clone()))
-    }
-    let contents: Vec<_> = turns
-        .into_iter()
-        .map(|(model, text)| json!({"role":if model{"model"}else{"user"},"parts":[{"text":text}]}))
-        .collect();
-    let mut config = json!({"maxOutputTokens":req.max_output_tokens});
-    if let Some(t) = req.temperature_milli {
-        config["temperature"] = json!(f64::from(t) / 1000.0)
-    }
-    if let Some(p) = req.top_p {
-        config["topP"] = json!(p)
-    }
-    if let Some(k) = req.top_k {
-        config["topK"] = json!(k)
-    }
-    if let Some(level) = &req.thinking_level {
-        config["thinkingConfig"] = json!({"thinkingLevel":level})
-    }
-    let mut body = json!({"contents":contents,"generationConfig":config});
-    if !req.zones.fixed_prefix.is_empty() {
-        body["systemInstruction"] = json!({"parts":[{"text":req.zones.fixed_prefix}]})
-    }
-    body
-}
-
 #[async_trait::async_trait]
 impl ProviderAdapter for VertexGeminiAdapter {
     async fn stream(
@@ -285,21 +216,17 @@ impl ProviderAdapter for VertexGeminiAdapter {
         Err(ProviderError::Validation)
     }
     async fn list_models(&self, cancel: &CancellationToken) -> Result<Vec<String>> {
-        let bearer = self.token(cancel).await?;
         let fetch = async {
+            let bearer = self.token(cancel).await?;
             let url = format!("{}/v1beta1/publishers/google/models", self.host);
-            let res = self
-                .client
-                .get(url)
-                .header("x-goog-user-project", &self.project)
-                .bearer_auth(bearer)
-                .send()
-                .await
-                .map_err(|_| ProviderError::Http)?;
-            if !res.status().is_success() {
-                return Err(ProviderError::Http);
-            }
-            let data: Value = res.json().await.map_err(|_| ProviderError::Http)?;
+            let data = wire::list(
+                self.client
+                    .get(url)
+                    .header("x-goog-user-project", &self.project)
+                    .bearer_auth(bearer),
+                cancel,
+            )
+            .await?;
             let models = data
                 .get("publisherModels")
                 .or_else(|| data.get("models"))
@@ -313,7 +240,7 @@ impl ProviderAdapter for VertexGeminiAdapter {
         tokio::select! {
             biased;
             _ = cancel.cancelled() => Err(ProviderError::Cancelled),
-            result = fetch => result,
+            result = tokio::time::timeout(std::time::Duration::from_secs(30),fetch) => result.map_err(|_|ProviderError::Http)?,
         }
     }
     async fn stream_generate(
@@ -331,100 +258,19 @@ impl ProviderAdapter for VertexGeminiAdapter {
         .map_err(ProviderCallError::unbilled)?;
         if req.max_output_tokens == 0
             || req.temperature_milli.is_some_and(|t| t > 2000)
-            || (req.messages.iter().all(|m| m.text.is_empty())
-                && req.zones.dynamic_suffix.is_empty())
+            || (req.zones.zone2_messages.is_empty() && req.zones.dynamic_context.is_empty())
         {
             return Err(ProviderCallError::unbilled(ProviderError::Validation));
         }
-        let token = self
-            .token(cancel)
+        let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(600);
+        let token = tokio::time::timeout(std::time::Duration::from_secs(60), self.token(cancel))
             .await
+            .map_err(|_| ProviderCallError::unbilled(ProviderError::Auth))?
             .map_err(ProviderCallError::unbilled)?;
         tokio::select! {
             biased;
             _ = cancel.cancelled() => Err(ProviderCallError::uncertain(ProviderError::Cancelled)),
-            result = self.send(req, token, cancel, sink) => result,
+            result = tokio::time::timeout_at(deadline,self.send(req, token, cancel, sink)) => result.map_err(|_|ProviderCallError::uncertain(ProviderError::Stream))?,
         }
-    }
-}
-
-#[derive(Default)]
-struct Sse {
-    buffer: Vec<u8>,
-    input: Option<u32>,
-    candidates: Option<u32>,
-    thoughts: u32,
-    cached: Option<u32>,
-    finished: bool,
-    visible: bool,
-}
-impl Sse {
-    // Metadata may arrive incrementally. Counts are cumulative. With no
-    // complete usage, leave the caller's conservative estimate in effect.
-    fn usage(&self) -> Option<Usage> {
-        Some(Usage {
-            input_tokens: self.input?,
-            output_tokens: self.candidates?.saturating_add(self.thoughts),
-            cached_tokens: self.cached,
-            cache_write_tokens: None,
-        })
-    }
-    fn push(&mut self, bytes: &[u8], sink: &mut (dyn for<'a> FnMut(&'a str) + Send)) -> Result<()> {
-        for &b in bytes {
-            self.buffer.push(b);
-            if self.buffer.len() > 8 * 1024 * 1024 {
-                return Err(ProviderError::Stream);
-            }
-            if b == b'\n' && (self.buffer.ends_with(b"\n\n") || self.buffer.ends_with(b"\r\n\r\n"))
-            {
-                let event = std::str::from_utf8(&self.buffer).map_err(|_| ProviderError::Stream)?;
-                let payload = event
-                    .lines()
-                    .filter_map(|line| line.strip_prefix("data:"))
-                    .collect::<Vec<_>>()
-                    .join("\n");
-                if payload.trim() == "[DONE]" {
-                    self.finished = true
-                } else if !payload.is_empty() {
-                    let v: Value =
-                        serde_json::from_str(&payload).map_err(|_| ProviderError::Stream)?;
-                    if v.get("error").is_some()
-                        || (v.get("candidates").is_none() && v.get("usageMetadata").is_none())
-                    {
-                        return Err(ProviderError::Stream);
-                    }
-                    let candidate = &v["candidates"][0];
-                    if let Some(parts) = candidate["content"]["parts"].as_array() {
-                        for part in parts {
-                            if part["thought"] == true {
-                                continue;
-                            }
-                            if let Some(text) = part["text"].as_str() {
-                                self.visible |= !text.is_empty();
-                                sink(text);
-                            }
-                        }
-                    }
-                    self.finished |= candidate["finishReason"].is_string();
-                    if let Some(meta) = v.get("usageMetadata") {
-                        let count = |name: &str| -> Result<Option<u32>> {
-                            meta.get(name)
-                                .map(|x| {
-                                    x.as_u64()
-                                        .and_then(|n| u32::try_from(n).ok())
-                                        .ok_or(ProviderError::Stream)
-                                })
-                                .transpose()
-                        };
-                        self.input = count("promptTokenCount")?.or(self.input);
-                        self.candidates = count("candidatesTokenCount")?.or(self.candidates);
-                        self.thoughts = count("thoughtsTokenCount")?.unwrap_or(self.thoughts);
-                        self.cached = count("cachedContentTokenCount")?.or(self.cached);
-                    }
-                }
-                self.buffer.clear();
-            }
-        }
-        Ok(())
     }
 }

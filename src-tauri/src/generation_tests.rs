@@ -1,4 +1,6 @@
 use super::*;
+#[path = "generation_phase3_tests.rs"]
+mod phase3;
 use std::time::Duration;
 use task_core::{FailpointHook, NoopEventSink, TaskManagerConfig, TaskStatus};
 fn input(id: &str) -> GenerateTaskSpecV1 {
@@ -293,11 +295,10 @@ async fn snapshot_conflicts_settle_and_resolve_once() {
 #[tokio::test]
 async fn group_privacy_is_enforced_in_both_zones() {
     let env = Env::new(None).await;
-    let store = env.store.clone();
     env.store
         .db
         .execute_write(move |tx| {
-            let mut spec = input("privacy");
+            let spec = input("privacy");
             assert!(!spec.group_secret_filter);
             let mut private = event(&spec, "HIDDEN".into(), None);
             private.audience_ids = vec!["y".into()];
@@ -315,8 +316,12 @@ async fn group_privacy_is_enforced_in_both_zones() {
                     ..Default::default()
                 },
             )?;
-            for _ in 0..12 {
-                s::append_event(tx, event(&spec, "public".into(), None))?;
+            for i in 0..21 {
+                let mut msg = event(&spec, "public".into(), None);
+                if i % 2 == 0 {
+                    msg.kind = "assistant".into();
+                }
+                s::append_event(tx, msg)?;
             }
             for (owner, topic, value, seq) in [("y", "only", "HIDDEN", 2), ("y", "agree", "shared", 3), ("m", "agree", "shared", 3)] {
                 memory_core::upsert_belief(
@@ -334,18 +339,20 @@ async fn group_privacy_is_enforced_in_both_zones() {
                     },
                 )?;
             }
-            let zones = prepare(tx, &store, spec.clone())?.request.zones;
-            assert!(zones.fixed_prefix.contains("[1970-01-01]"));
-            assert!(!zones.fixed_prefix.contains("HIDDEN"));
-            assert!(!zones.dynamic_suffix.contains("HIDDEN"));
-            assert!(zones.dynamic_suffix.contains("shared_beliefs"));
-            assert_eq!(zones.dynamic_suffix.matches("public").count(), 10);
-            spec.speaker_ids.pop();
-            assert!(prepare(tx, &store, spec)?.request.zones.dynamic_suffix.contains("HIDDEN"));
             Ok(())
         })
         .await
         .unwrap();
+    let mut spec = input("privacy");
+    let zones = prepare(&env.store, spec.clone()).await.unwrap().request.zones;
+    assert!(zones.zone1_history[0].text.contains("[1970-01-01]"));
+    assert!(!zones.fixed_system.contains("HIDDEN"));
+    assert!(!zones.zone1_history.iter().chain(&zones.zone2_messages).any(|m| m.text.contains("HIDDEN")));
+    assert!(!zones.dynamic_context.contains("HIDDEN"));
+    assert!(zones.dynamic_context.contains("shared_beliefs"));
+    assert_eq!(zones.zone2_messages.iter().filter(|m| m.text.contains("public")).count(), 10);
+    spec.speaker_ids.pop();
+    assert!(prepare(&env.store, spec).await.unwrap().request.zones.dynamic_context.contains("HIDDEN"));
     env.close().await;
 }
 
@@ -364,14 +371,18 @@ async fn prefix_hash_stable_on_day_change() {
         .unwrap();
     // Change only the clock, keeping confirmed history identical.
     for day in [0, 86400000] {
-        let store = env.store.clone();
         env.store
             .db
             .execute_write(move |tx| {
                 tx.execute("UPDATE story SET clock_at=?", [day])?;
-                let prepared = prepare(tx, &store, input("date"))?;
-                prepared.snapshot.diag.record(tx, "s").map_err(provider_error)
+                Ok(())
             })
+            .await
+            .unwrap();
+        let prepared = prepare(&env.store, input("date")).await.unwrap();
+        env.store
+            .db
+            .execute_write(move |tx| prepared.snapshot.diag.record(tx, "s").map_err(provider_error))
             .await
             .unwrap();
     }
@@ -395,13 +406,16 @@ impl TaskExecutor for CrashWindow {
         if request != "local" {
             ctx.authorize_dispatch().await.unwrap();
         }
-        let store = self.0.clone();
+        let won = if request == "won" {
+            Some(prepare(&self.0, input("won")).await.unwrap().snapshot)
+        } else {
+            None
+        };
         self.0
             .db
             .execute_control_write(move |tx| {
                 BudgetLedger::reserve(tx, "p", &format!("attempt:{attempt}"), "main_generate", 1, Utc::now()).map_err(provider_error)?;
-                if request == "won" {
-                    let snap = prepare(tx, &store, input("won"))?.snapshot;
+                if let Some(snap) = won {
                     snap.commit(
                         tx,
                         Completion {
@@ -623,10 +637,8 @@ async fn live_vertex_gemini_3_8_flash_end_to_end() {
         }
     }
 
-    let creds_path = std::env::var("GOOGLE_APPLICATION_CREDENTIALS")
-        .expect("GOOGLE_APPLICATION_CREDENTIALS must be set for live Vertex test");
-    let sa_json = std::fs::read_to_string(&creds_path)
-        .expect("failed to read GOOGLE_APPLICATION_CREDENTIALS file");
+    let creds_path = std::env::var("GOOGLE_APPLICATION_CREDENTIALS").expect("GOOGLE_APPLICATION_CREDENTIALS must be set for live Vertex test");
+    let sa_json = std::fs::read_to_string(&creds_path).expect("failed to read GOOGLE_APPLICATION_CREDENTIALS file");
 
     let dir = tempfile::tempdir().unwrap();
     let progress_count = Arc::new(AtomicUsize::new(0));
@@ -676,9 +688,7 @@ async fn live_vertex_gemini_3_8_flash_end_to_end() {
     let secrets2 = store.secrets.clone();
     let has_secret = store
         .db
-        .execute_read(move |tx| {
-            Ok(provider_core::set_secret(tx, secrets2.as_ref(), "live-vertex", Some(&sa_json)).unwrap())
-        })
+        .execute_read(move |tx| Ok(provider_core::set_secret(tx, secrets2.as_ref(), "live-vertex", Some(&sa_json)).unwrap()))
         .await
         .unwrap();
     assert!(has_secret, "Windows generational CredMan secret must store Vertex SA JSON");
@@ -708,7 +718,11 @@ async fn live_vertex_gemini_3_8_flash_end_to_end() {
     // 1. Live list_models check
     let models = models(&store, "live-vertex".into()).await;
     match &models {
-        Ok(list) => println!("[LIVE VERTEX] list_models PASS: {} models (has gemini-3.8-flash={})", list.len(), list.iter().any(|m| m == "gemini-3.8-flash")),
+        Ok(list) => println!(
+            "[LIVE VERTEX] list_models PASS: {} models (has gemini-3.8-flash={})",
+            list.len(),
+            list.iter().any(|m| m == "gemini-3.8-flash")
+        ),
         Err(e) => println!("[LIVE VERTEX] list_models note: {}", e),
     }
 

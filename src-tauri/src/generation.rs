@@ -23,6 +23,11 @@ use tokio::sync::{Mutex as AsyncMutex, OwnedMutexGuard};
 #[path = "generation_tests.rs"]
 mod tests;
 
+#[path = "prompt.rs"]
+mod prompt;
+use prompt::prepare;
+pub(crate) use prompt::preview_prompt;
+const MAX_ASSISTANT_TEXT_BYTES: usize = 1024 * 1024;
 type GenerateTaskSpecV1 = StartGenerateInputV1;
 const GENERATE: &str = "generate_v1";
 
@@ -117,6 +122,7 @@ fn validate(mut spec: GenerateTaskSpecV1) -> Result<GenerateTaskSpecV1, IpcError
     spec.thinking_level = normalize_optional_id(spec.thinking_level);
     spec.user_message_body = spec.user_message_body.map(content).transpose()?;
     if spec.speaker_ids.is_empty()
+        || (spec.user_message_body.is_some() && !spec.speaker_ids.iter().all(|id| spec.audience_ids.contains(id)))
         || spec.speaker_ids.iter().collect::<std::collections::HashSet<_>>().len() != spec.speaker_ids.len()
         || spec.temperature_milli.is_some_and(|v| v > 2000)
         || !(matches!(spec.channel.as_str(), "scene" | "feed")
@@ -185,55 +191,68 @@ pub async fn admit(store: &StoryStore, mgr: &Arc<TaskManager>, spec: GenerateTas
     Ok(result)
 }
 
-fn adapter(store: &StoryStore, profile: &p::ProviderProfile, key: Option<String>) -> p::Result<(Box<dyn ProviderAdapter>, String)> {
+fn adapter(store: &StoryStore, profile: &p::ProviderProfile, key: Option<&str>) -> p::Result<Box<dyn ProviderAdapter>> {
     if !profile.enabled {
         return Err(p::ProviderError::Validation);
     }
+    let base = profile.pricing_target()?;
     if profile.provider_kind == "fake" {
-        return Ok((
-            Box::new(p::FakeProviderAdapter {
-                chunks: vec!["The story ".into(), "continues.".into()],
-            }),
-            "global".into(),
-        ));
+        return Ok(Box::new(p::FakeProviderAdapter {
+            chunks: vec!["The story ".into(), "continues.".into()],
+        }));
     }
-    if profile.provider_kind != "vertex" {
-        return Err(p::ProviderError::ModelUnpriced);
+    if profile.provider_kind == "openai" && base.starts_with("http://") {
+        return Ok(Box::new(p::OpenAiCompatAdapter::new(&base, None)?));
     }
-    p::validate_location(&profile.base_url)?;
-    let key = key.ok_or(p::ProviderError::SecretMissing)?;
-    let secret = store.secrets.get(&key)?.ok_or(p::ProviderError::SecretMissing)?;
-    let credential = p::VertexCredential::parse(secret.expose(), &profile.base_url)?;
-    let a = p::VertexGeminiAdapter::new(&profile.id, credential, &store.auth)?;
-    let loc = a.location().to_owned();
-    Ok((Box::new(a), loc))
+    let secret = profile.credential(store.secrets.as_ref(), key)?;
+    let raw = secret.expose();
+    match profile.provider_kind.as_str() {
+        "vertex" => {
+            let credential = p::VertexCredential::parse(raw, &profile.base_url)?;
+            if credential.location() != base {
+                return Err(p::ProviderError::SecretMissing);
+            }
+            Ok(Box::new(p::VertexGeminiAdapter::new(
+                key.ok_or(p::ProviderError::SecretMissing)?,
+                credential,
+                &store.auth,
+            )?))
+        }
+        "openai" => Ok(Box::new(p::OpenAiCompatAdapter::new(&base, Some(raw))?)),
+        "gemini" => Ok(Box::new(p::GeminiAiStudioAdapter::new(&base, raw)?)),
+        "claude" => Ok(Box::new(p::ClaudeAdapter::new(&base, raw)?)),
+        _ => Err(p::ProviderError::Validation),
+    }
 }
 pub async fn models(store: &StoryStore, id: String) -> s::Result<Vec<String>> {
-    let copy = store.clone();
-    let (a, profile) = store
-        .db
-        .execute_read(move |tx| {
-            let (profile, key) = p::profile_metadata(tx, &id).map_err(provider_error)?;
-            Ok((adapter(&copy, &profile, key).map_err(provider_error)?.0, profile))
-        })
-        .await?;
+    let (profile, key) = store.db.execute_read(move |tx| p::profile_metadata(tx, &id).map_err(provider_error)).await?;
+    let a = adapter(store, &profile, key.as_deref()).map_err(provider_error)?;
     if profile.provider_kind == "fake" {
         return Ok(vec![profile.default_model]);
     }
     a.list_models(&Default::default()).await.map_err(provider_error)
 }
-
 struct GenerationSnapshot {
     spec: GenerateTaskSpecV1,
     clock: s::ClockConfig,
     latest_channel_seq: i64,
     speaker_latest_seqs: Vec<i64>,
+    library_fingerprint: [u8; 32],
     memory_fingerprint: [u8; 32],
     diag: p::CacheDiagnostics,
 }
 struct Prepared {
     snapshot: GenerationSnapshot,
-    adapter: Box<dyn ProviderAdapter>,
+    profile: p::ProviderProfile,
+    key: Option<String>,
+    plan: p::ContextPlanResult,
+    rules: Vec<tavern::RegexScript>,
+    character: String,
+    user: String,
+    constant: u32,
+    keyword: u32,
+    fallback: bool,
+    rollover: Option<i64>,
     request: p::GenerateRequest,
     pricing: p::Pricing,
     estimate: i64,
@@ -241,7 +260,9 @@ struct Prepared {
 fn memories(tx: &Tx<'_>, spec: &GenerateTaskSpecV1) -> s::Result<(memory_core::MemorySnapshot, [u8; 32])> {
     let group = spec.speaker_ids.len() >= 2 || spec.group_secret_filter;
     let snapshot = memory_core::list_memories(tx, &spec.story_id, &spec.speaker_ids, group, false)?;
-    let bytes = serde_json::to_vec(&snapshot).map_err(|_| s::INVALID)?;
+    let mut value = serde_json::to_value(&snapshot).map_err(|_| s::INVALID)?;
+    value.as_object_mut().ok_or(s::INVALID)?.remove("revision");
+    let bytes = serde_json::to_vec(&value).map_err(|_| s::INVALID)?;
     Ok((snapshot, Sha256::digest(bytes).into()))
 }
 fn prompt_memory(m: &memory_core::MemorySnapshot) -> s::Result<(Vec<String>, Vec<String>)> {
@@ -259,75 +280,6 @@ fn prompt_memory(m: &memory_core::MemorySnapshot) -> s::Result<(Vec<String>, Vec
     Ok((pinned, others))
 }
 
-fn prepare(tx: &Tx<'_>, store: &StoryStore, spec: GenerateTaskSpecV1) -> s::Result<Prepared> {
-    let id = &spec.story_id;
-    let viewers = if spec.speaker_ids.len() >= 2 { spec.speaker_ids.as_slice() } else { &[] };
-    let timeline = s::timeline(tx, id, Some(&spec.channel), viewers, u32::MAX)?;
-    let story = timeline.story;
-    let meta = s::raw_story_meta(tx, id)?.ok_or(Domain("STORY_NOT_FOUND"))?;
-    let (memory, memory_fingerprint) = memories(tx, &spec)?;
-    let (pinned, memory) = prompt_memory(&memory)?;
-    let (profile, key) = p::profile_metadata(tx, &spec.profile_id).map_err(provider_error)?;
-    let mut system = "Continue the story in character as the listed speakers.\n".to_string();
-    for who in spec.speaker_ids.iter().chain(&story.persona_id) {
-        let (name, card): (String, String) = tx.query_row("SELECT name,card_json FROM person WHERE id=? AND deleted_at IS NULL", [who], |r| {
-            Ok((r.get(0)?, r.get(1)?))
-        })?;
-        let role = if spec.speaker_ids.contains(who) { "Speaker" } else { "Persona" };
-        system.push_str(&format!("{role} {name}: {card}\n"));
-    }
-    let current = format!("user:{}", spec.request_id);
-    let history = timeline
-        .events
-        .into_iter()
-        .filter(|e| e.uid != current)
-        .map(|e| p::Turn {
-            at_ms: e.at_ms,
-            model: e.kind == "assistant",
-            text: format!("{}: {}", e.actor_name.unwrap_or(e.kind), e.body),
-        })
-        .collect();
-    let (mut request, diag) = p::PromptZones::assemble(
-        p::PromptInput {
-            system,
-            clock_ms: story.clock.effective_clock_at_ms,
-            pinned,
-            memory,
-            history,
-            input: spec.user_message_body.clone(),
-        },
-        &profile,
-        meta.cache_epoch,
-    )
-    .map_err(provider_error)?;
-    if let Some(model) = &spec.model_override {
-        request.model = model.clone()
-    }
-    request.temperature_milli = spec.temperature_milli;
-    request.thinking_level = spec.thinking_level.clone();
-    let resolve = |loc: &str| p::Pricing::resolve(&profile.provider_kind, &request.model, loc, s::now_ms()).map_err(provider_error);
-    // Reject unpriced overrides before touching the credential store.
-    resolve("global")?;
-    let (adapter, location) = adapter(store, &profile, key).map_err(provider_error)?;
-    let pricing = resolve(&location)?;
-    let estimate = pricing.cost(diag.prefix_tokens.saturating_add(diag.dynamic_tokens), 0, request.max_output_tokens);
-    let snapshot = GenerationSnapshot {
-        latest_channel_seq: s::latest_channel_seq(tx, id, &spec.channel)?,
-        speaker_latest_seqs: s::speaker_latest_seqs(tx, id, &spec.speaker_ids)?,
-        spec,
-        clock: meta.clock,
-        memory_fingerprint,
-        diag,
-    };
-    Ok(Prepared {
-        snapshot,
-        request,
-        adapter,
-        pricing,
-        estimate,
-    })
-}
-
 impl GenerationSnapshot {
     fn conflict(&self, tx: &Tx<'_>) -> s::Result<(Option<&'static str>, i64)> {
         let id = &self.spec.story_id;
@@ -335,7 +287,9 @@ impl GenerationSnapshot {
             return Ok((Some("story_deleted"), self.latest_channel_seq));
         };
         let seq = s::latest_channel_seq(tx, id, &self.spec.channel)?;
-        let reason = if meta.cache_epoch != self.diag.epoch {
+        let reason = if prompt::library_fingerprint(tx, &self.spec)? != self.library_fingerprint {
+            Some("library_changed")
+        } else if meta.cache_epoch != self.diag.epoch {
             Some("cache_epoch_changed")
         } else if meta.clock != self.clock {
             Some("clock_changed")
@@ -429,18 +383,30 @@ impl GenerateTaskExecutor {
             });
         }
         let spec: GenerateTaskSpecV1 = serde_json::from_str(&task.spec_json).map_err(|_| s::INVALID)?;
+        let spec = validate(spec).map_err(|_| s::INVALID)?;
+        if spec.request_id != task.request_id {
+            return Err(s::INVALID);
+        }
         if spec.user_message_body.is_some() {
             let copy = spec.clone();
             db.execute_control_write(move |tx| ensure(tx, &copy)).await?;
         }
-        let copy = store.clone();
         let Prepared {
             snapshot,
             request,
-            adapter,
+            profile,
+            key,
             pricing,
             estimate,
-        } = db.execute_read(move |tx| prepare(tx, &copy, spec)).await?;
+            rules,
+            character,
+            user,
+            rollover,
+            ..
+        } = prepare(store, spec).await?;
+        let adapter = adapter(store, &profile, key.as_deref()).map_err(provider_error)?;
+        let epoch = snapshot.diag.epoch;
+        let story = snapshot.spec.story_id.clone();
         let key = format!("attempt:{}", ctx.attempt_id);
         let reserve_key = key.clone();
         let profile = snapshot.spec.profile_id.clone();
@@ -448,6 +414,21 @@ impl GenerateTaskExecutor {
         db.execute_control_write(move |tx| {
             if token.is_cancelled() {
                 return Err(Domain("TASK_CANCELLED"));
+            }
+            if let Some(cutoff) = rollover {
+                // A concurrent edit must never be overwritten by a prospective rollover.
+                let updated = tx.execute(
+                    "UPDATE story SET cache_epoch=?1 WHERE id=?2 AND cache_epoch=?1-1 AND purged=0 AND deleted_at IS NULL",
+                    (epoch, &story),
+                )?;
+                if updated != 1 {
+                    return Err(Domain("CACHE_EPOCH_CHANGED"));
+                }
+                tx.execute(
+                    "INSERT INTO story_library_links(story_id,zone1_cutoff_seq,updated_at) VALUES(?1,?2,?3)
+                     ON CONFLICT(story_id) DO UPDATE SET zone1_cutoff_seq=?2,updated_at=?3",
+                    (&story, cutoff, s::now_ms()),
+                )?;
             }
             BudgetLedger::reserve(tx, &profile, &reserve_key, "main_generate", estimate, Utc::now()).map_err(provider_error)
         })
@@ -460,11 +441,26 @@ impl GenerateTaskExecutor {
             return Err(Domain(err.code()));
         }
         let mut text = String::new();
+        let mut filter = tavern::StreamingThinkFilter::default();
+        let mut overflow = false;
+        let stream_cancel = ctx.cancel_token().child_token();
         let mut last = None;
         let mut chunks = 0u32;
         let response = adapter
-            .stream_generate(&request, ctx.cancel_token(), &mut |delta| {
-                text.push_str(delta);
+            .stream_generate(&request, &stream_cancel, &mut |delta| {
+                if overflow {
+                    return;
+                }
+                let visible = filter.push(delta);
+                if text.len().saturating_add(visible.len()) > MAX_ASSISTANT_TEXT_BYTES {
+                    overflow = true;
+                    stream_cancel.cancel();
+                    return;
+                }
+                if visible.is_empty() {
+                    return;
+                }
+                text.push_str(&visible);
                 chunks = chunks.saturating_add(1);
                 if last.is_none_or(|t: std::time::Instant| t.elapsed().as_millis() >= 50) {
                     ctx.report_progress(chunks, None, text.clone());
@@ -472,7 +468,15 @@ impl GenerateTaskExecutor {
                 }
             })
             .await;
-        let usage = match response {
+        let tail = filter.finish();
+        let usage = match if overflow || text.len().saturating_add(tail.len()) > MAX_ASSISTANT_TEXT_BYTES {
+            Err(p::ProviderCallError {
+                error: p::ProviderError::Stream,
+                billing_certainty: p::BillingCertainty::Uncertain,
+            })
+        } else {
+            response
+        } {
             Ok(usage) => usage,
             Err(err) => {
                 let status = if err.billing_certainty == p::BillingCertainty::DefinitivelyUnbilled {
@@ -485,10 +489,21 @@ impl GenerateTaskExecutor {
                 return Err(provider_error(err.error));
             }
         };
+        text.push_str(&tail);
+        let text = tavern::lint_assistant_response(
+            &text,
+            &rules,
+            &tavern::RegexContext {
+                character: &character,
+                user: &user,
+                depth: 0,
+            },
+            false,
+        )
+        .text;
         ctx.report_progress(chunks, Some(chunks), text.clone());
-        let amount = usage
-            .map(|u| pricing.cost(u.input_tokens, u.cached_tokens.unwrap_or_default(), u.output_tokens))
-            .unwrap_or(estimate);
+        let settled = usage.and_then(|u| pricing.settle(&u).ok().map(|amount| (u, amount)));
+        let (usage, amount) = settled.map_or((None, estimate), |(u, n)| (Some(u), n));
         ctx.hit_failpoint("before_generation_finalize");
         let _guard = store.coordinator.lock(&task.id).await;
         if ctx.is_cancelled() {
