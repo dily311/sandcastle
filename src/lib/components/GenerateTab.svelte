@@ -3,16 +3,19 @@
 	import { parseCsvIds } from "$/lib/phase1Store.svelte";
 	import type { Phase2Store } from "$/lib/phase2Store.svelte";
 	import type { Phase3Store } from "$/lib/phase3Store.svelte";
+	import type { Phase4Store } from "$/lib/phase4Store.svelte";
 
 	let {
 		phase1,
 		phase2,
 		phase3,
+		phase4,
 		disabled = false,
 	}: {
 		phase1: Phase1Store;
 		phase2: Phase2Store;
 		phase3?: Phase3Store;
+		phase4?: Phase4Store;
 		disabled?: boolean;
 	} = $props();
 
@@ -30,6 +33,7 @@
 	let thinkingLevel = $state("low");
 	let swipeSeq = $state("1");
 	let swipeIndex = $state(0);
+	let auditSeq = $state("2");
 
 	$effect(() => {
 		if (phase1.activeStoryId && !phase1.stories.some(s => s.id === storyId)) {
@@ -110,6 +114,11 @@
 		if (!phase3 || !storyId.trim() || !swipeSeq.trim()) return;
 		await phase3.selectSwipe(storyId, swipeSeq, Number(swipeIndex));
 		await phase1.refreshStoryState(storyId);
+	}
+
+	async function handleLoadUsedMemories() {
+		if (!phase4 || !storyId.trim() || !auditSeq.trim()) return;
+		await phase4.getUsedForEvent(storyId, auditSeq);
 	}
 </script>
 
@@ -383,6 +392,38 @@
 			</table>
 		</div>
 	</section>
+
+	{#if phase4}
+		<section aria-label="Used Memories Audit">
+			<header>
+				<h2>Used Memories (Audit) <small>{phase4.usedMemories.length}</small></h2>
+				<div class="row">
+					<input class="swipe-num" aria-label="Used memories event seq" placeholder="seq" bind:value={auditSeq} {disabled} />
+					<button type="button" disabled={disabled || phase4.usedMemoriesBusy} onclick={handleLoadUsedMemories}>
+						Used Memories (Audit)
+					</button>
+				</div>
+			</header>
+			{#if phase4.usedMemoriesError}<p role="alert" class="error">{phase4.usedMemoriesError}</p>{/if}
+			<ul class="compact-list">
+				{#each phase4.usedMemories as ref (ref.position)}
+					<li>
+						<div class="draft-meta">
+							<div>
+								<code>#{ref.position}</code>
+								<span class="badge">{ref.memoryKind}</span>
+								<code>{ref.memoryId}</code>
+								<small>{ref.storyDate}</small>
+							</div>
+							<div>{ref.label}</div>
+						</div>
+					</li>
+				{:else}
+					<li><small>No used memories recorded for seq {phase4.usedMemoriesSeq || auditSeq}</small></li>
+				{/each}
+			</ul>
+		</section>
+	{/if}
 </div>
 
 <style>
