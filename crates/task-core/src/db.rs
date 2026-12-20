@@ -29,6 +29,8 @@ use crate::{
     repo::{InterruptedBatch, TaskRepo},
 };
 
+type AttemptState = Option<(crate::TaskStatus, crate::DispatchState)>;
+type Reconciled = Option<(TaskRecord, u64)>;
 const NORMAL_MAILBOX_CAP: usize = 128;
 const CONTROL_MAILBOX_CAP: usize = 256;
 
@@ -91,6 +93,16 @@ pub(crate) enum NormalCmd {
 /// Reserved control & terminal lane: never starved by normal traffic.
 #[derive(Debug)]
 pub(crate) enum ControlCmd {
+    AttemptState {
+        id: String,
+        reply: oneshot::Sender<Result<AttemptState, TaskCoreError>>,
+    },
+    Reconcile {
+        id: String,
+        winner: String,
+        text: String,
+        reply: oneshot::Sender<Result<Reconciled, TaskCoreError>>,
+    },
     CompleteAttempt {
         task_id: String,
         attempt_id: String,
@@ -358,6 +370,35 @@ impl DbActorHandle {
         .await
     }
 
+    pub(crate) async fn attempt_state(&self, id: &str) -> Result<AttemptState, TaskCoreError> {
+        let (reply, rx) = oneshot::channel();
+        self.send_control(
+            ControlCmd::AttemptState {
+                id: id.into(),
+                reply,
+            },
+            rx,
+        )
+        .await
+    }
+    pub(crate) async fn reconcile(
+        &self,
+        id: &str,
+        winner: &str,
+        text: String,
+    ) -> Result<Reconciled, TaskCoreError> {
+        let (reply, rx) = oneshot::channel();
+        self.send_control(
+            ControlCmd::Reconcile {
+                id: id.into(),
+                winner: winner.into(),
+                text,
+                reply,
+            },
+            rx,
+        )
+        .await
+    }
     pub(crate) async fn complete_attempt(
         &self,
         task_id: String,
@@ -700,6 +741,19 @@ enum ControlFlow {
 
 fn handle_control(repo: &mut TaskRepo, cmd: ControlCmd) -> ControlFlow {
     match cmd {
+        ControlCmd::AttemptState { id, reply } => {
+            let _ = reply.send(repo.attempt_state(&id));
+            ControlFlow::Continue
+        }
+        ControlCmd::Reconcile {
+            id,
+            winner,
+            text,
+            reply,
+        } => {
+            let _ = reply.send(repo.reconcile(&id, &winner, &text));
+            ControlFlow::Continue
+        }
         ControlCmd::CompleteAttempt {
             task_id,
             attempt_id,

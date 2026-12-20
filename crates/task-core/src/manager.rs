@@ -62,7 +62,19 @@ struct PendingEntry {
     expected_version: u64,
 }
 
+#[async_trait::async_trait]
+pub trait TaskCompletionObserver: Send + Sync {
+    async fn on_attempt_terminated(
+        &self,
+        task_id: &str,
+        attempt_id: &str,
+        final_status: TaskStatus,
+        dispatch_state: crate::DispatchState,
+    );
+}
+
 pub struct TaskManager {
+    observer: Mutex<Option<Arc<dyn TaskCompletionObserver>>>,
     db: DbActorHandle,
     executors: Mutex<HashMap<&'static str, Arc<dyn TaskExecutor>>>,
     events: Arc<dyn TaskEventSink>,
@@ -117,6 +129,7 @@ impl TaskManager {
 
         Arc::new(Self {
             db,
+            observer: Mutex::new(None),
             executors: Mutex::new(executors),
             events,
             semaphore: Arc::new(Semaphore::new(concurrency)),
@@ -133,6 +146,32 @@ impl TaskManager {
         })
     }
 
+    pub fn register_completion_observer(&self, observer: Arc<dyn TaskCompletionObserver>) {
+        *self.observer.lock().unwrap_or_else(|e| e.into_inner()) = Some(observer);
+    }
+    pub async fn lookup_attempt_dispatch_state(
+        &self,
+        id: &str,
+    ) -> Result<Option<crate::DispatchState>, TaskCoreError> {
+        Ok(self.db.attempt_state(id).await?.map(|(_, d)| d))
+    }
+    pub async fn reconcile_receipt_to_completed(
+        &self,
+        id: &str,
+        winner: &str,
+        text: String,
+    ) -> Result<(), TaskCoreError> {
+        if let Some((task, rev)) = self.db.reconcile(id, winner, text).await? {
+            self.emit_lifecycle(
+                rev,
+                task.id,
+                Some(winner.into()),
+                TaskStatus::Completed,
+                task.version,
+            );
+        }
+        Ok(())
+    }
     pub fn register_executor(&self, executor: Arc<dyn TaskExecutor>) {
         let mut map = self.executors.lock().unwrap_or_else(|e| e.into_inner());
         map.insert(executor.task_type(), executor);
@@ -158,6 +197,10 @@ impl TaskManager {
             return Err(TaskCoreError::Degraded(reason));
         }
         Ok(())
+    }
+
+    pub fn report_observer_failure(&self) {
+        self.mark_degraded("COMPLETION_OBSERVER_FAILED");
     }
 
     fn mark_degraded(&self, reason: &str) {
@@ -188,15 +231,42 @@ impl TaskManager {
     ) -> Result<SubmitResult, TaskCoreError> {
         self.ensure_healthy_and_open()?;
         spec.validate()?;
-        let (spec_json, fingerprint) = spec.canonical_json_and_fingerprint(FAKE_TASK_TYPE)?;
+        let spec_json =
+            serde_json::to_string(&spec).map_err(|e| TaskCoreError::InvalidInput(e.to_string()))?;
+        self.submit_custom(
+            request_id,
+            FAKE_TASK_TYPE.into(),
+            spec.scope_key,
+            spec.spec_version,
+            spec_json,
+        )
+        .await
+    }
+
+    pub async fn submit_custom(
+        self: &Arc<Self>,
+        request_id: String,
+        task_type: String,
+        scope_key: String,
+        spec_version: u32,
+        spec_json: String,
+    ) -> Result<SubmitResult, TaskCoreError> {
+        self.ensure_healthy_and_open()?;
+        if task_type.trim().is_empty()
+            || serde_json::from_str::<serde_json::Value>(&spec_json).is_err()
+        {
+            return Err(TaskCoreError::InvalidInput("invalid task spec".into()));
+        }
+        let (spec_json, fingerprint) =
+            crate::model::fingerprint(&task_type, spec_version, &scope_key, spec_json)?;
 
         let result = self
             .db
             .submit_task(
                 request_id,
-                FAKE_TASK_TYPE.to_owned(),
-                spec.scope_key,
-                spec.spec_version,
+                task_type,
+                scope_key,
+                spec_version,
                 spec_json,
                 fingerprint,
                 self.max_pending,
@@ -603,7 +673,48 @@ impl TaskManager {
             Err(_) => return true,
         };
 
-        let (task, attempt, rev) = started;
+        let (task, attempt, _) = &started;
+        let task_id = task.id.clone();
+        let attempt_id = attempt.id.clone();
+        let safe = self.supervise(started, cancel).await;
+        // Keep the worker registered until the observer has drained, including forced aborts.
+        let observer = self
+            .observer
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
+        if let Some(observer) = observer {
+            let (status, dispatch) = self
+                .db
+                .attempt_state(&attempt_id)
+                .await
+                .ok()
+                .flatten()
+                .unwrap_or((
+                    TaskStatus::Interrupted,
+                    crate::DispatchState::MayHaveDispatched,
+                ));
+            if AssertUnwindSafe(observer.on_attempt_terminated(
+                &task_id,
+                &attempt_id,
+                status,
+                dispatch,
+            ))
+            .catch_unwind()
+            .await
+            .is_err()
+            {
+                self.mark_degraded("COMPLETION_OBSERVER_PANIC");
+            }
+        }
+        safe
+    }
+
+    async fn supervise(
+        self: &Arc<Self>,
+        (task, attempt, rev): (TaskRecord, crate::AttemptRecord, u64),
+        cancel: CancellationToken,
+    ) -> bool {
         #[cfg(test)]
         if let Some(hook) = &self.failpoint {
             hook("after_start_attempt");
@@ -672,6 +783,7 @@ impl TaskManager {
             self.failpoint.clone(),
         );
 
+        let completion = ctx.completion.clone();
         let task_for_worker = task.clone();
         if cancel.is_cancelled() || self.shutting_down.load(Ordering::SeqCst) {
             return true;
@@ -725,9 +837,19 @@ impl TaskManager {
             }
         };
 
+        if let Some(&(rev, version)) = completion.get() {
+            self.emit_lifecycle(
+                rev,
+                task.id.clone(),
+                Some(attempt.id.clone()),
+                TaskStatus::Completed,
+                version,
+            );
+        }
         // Finalize DB outcome ONLY if not already cancelled/interrupted (fenced in DbActor).
         if !cancel.is_cancelled() && !self.shutting_down.load(Ordering::SeqCst) {
             match outcome {
+                Some(Ok(ExecutorOutcome::AlreadyFinalized)) if completion.get().is_some() => {}
                 Some(Ok(ExecutorOutcome::Completed { result_text })) => {
                     if let Ok((done_task, done_rev)) = self
                         .db
@@ -763,7 +885,7 @@ impl TaskManager {
                         );
                     }
                 }
-                Some(Ok(ExecutorOutcome::Cancelled)) => {
+                Some(Ok(ExecutorOutcome::Cancelled | ExecutorOutcome::AlreadyFinalized)) => {
                     // If executor returned Cancelled without an external cancel commit, fail safely.
                     let err_info = TaskErrorInfo::new("TASK_CANCELLED", "worker stopped", false);
                     if let Ok((failed_task, fail_rev)) = self

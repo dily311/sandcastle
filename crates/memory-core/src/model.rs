@@ -9,7 +9,7 @@ pub struct UpsertShortTermNoteInput {
     pub pinned: Option<bool>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(serde::Serialize, Debug, Clone, PartialEq, Eq)]
 pub struct ShortTermNote {
     pub id: String,
     pub story_id: String,
@@ -39,7 +39,7 @@ pub struct UpsertWorldFactInput {
     pub witness_ids: Option<Vec<String>>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(serde::Serialize, Debug, Clone, PartialEq, Eq)]
 pub struct WorldFact {
     pub id: String,
     pub story_id: String,
@@ -71,7 +71,7 @@ pub struct UpsertBeliefInput {
     pub is_private: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(serde::Serialize, Debug, Clone, PartialEq, Eq)]
 pub struct CharacterBelief {
     pub id: String,
     pub story_id: String,
@@ -90,7 +90,7 @@ pub struct CharacterBelief {
     pub suppressed: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(serde::Serialize, Debug, Clone, PartialEq, Eq)]
 pub struct CharacterMemory {
     pub id: String,
     pub story_id: String,
@@ -109,7 +109,7 @@ pub struct CharacterMemory {
     pub suppressed: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(serde::Serialize, Debug, Clone, PartialEq, Eq)]
 pub struct SharedBeliefProjection {
     pub topic_key: String,
     pub value: String,

@@ -257,3 +257,55 @@ pub fn search(
     }
     visible(tx, id, None, Some(query), viewers, limit)
 }
+
+pub fn ensure_user_event(
+    tx: &Transaction<'_>,
+    request: &str,
+    mut input: AppendEventInput,
+) -> Result<()> {
+    let uid = format!("user:{request}");
+    let matches: Option<bool> = tx
+        .query_row(
+            "SELECT story_id=? AND channel=? AND actor_id IS ? AND body=? FROM event WHERE uid=?",
+            params![
+                input.story_id,
+                input.channel,
+                input.actor_id,
+                input.body,
+                uid
+            ],
+            |r| r.get(0),
+        )
+        .optional()?;
+    match matches {
+        Some(true) => Ok(()),
+        Some(false) => Err(INVALID),
+        None => {
+            input.uid = Some(uid);
+            append_event(tx, input)?;
+            Ok(())
+        }
+    }
+}
+pub fn latest_channel_seq(tx: &Transaction<'_>, id: &str, channel: &str) -> Result<i64> {
+    Ok(tx.query_row(
+        &format!(
+            "{LINE}{WINS} SELECT coalesce(max(seq),0) FROM wins
+           WHERE deleted=0 AND purged=0 AND channel=?3"
+        ),
+        params![id, None::<i64>, channel],
+        |r| r.get(0),
+    )?)
+}
+pub fn speaker_latest_seqs(
+    tx: &Transaction<'_>,
+    id: &str,
+    speakers: &[String],
+) -> Result<Vec<i64>> {
+    let mut stmt=tx.prepare(&format!("{LINE}{WINS} SELECT coalesce(max(seq),0) FROM wins
+           WHERE deleted=0 AND purged=0 AND (actor_id=?3 OR ?3 IN (SELECT value FROM json_each(audience)))"))?;
+    speakers
+        .iter()
+        .map(|speaker| Ok(stmt.query_row(params![id, None::<i64>, speaker], |r| r.get(0))?))
+        .collect()
+}

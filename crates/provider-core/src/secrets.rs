@@ -59,24 +59,126 @@ impl PlatformSecretStore {
     }
 }
 
+#[cfg(any(windows, test))]
+mod chunks {
+    use super::*;
+    const CHUNK_BYTES: usize = 1000;
+    const PREFIX: &str = "\u{1}sandcastle-v3-chunks:";
+    pub(super) trait Blobs {
+        fn read(&self, name: &str) -> Result<Option<Vec<u8>>>;
+        fn write(&mut self, name: &str, value: Option<&[u8]>) -> Result<()>;
+    }
+    fn manifest(raw: &str) -> Result<Option<(&str, usize)>> {
+        let Some(data) = raw.strip_prefix(PREFIX) else {
+            return Ok(None);
+        };
+        let (generation, count) = data.split_once(':').ok_or(SecretStoreError)?;
+        if generation.len() != 16 || !generation.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return Err(SecretStoreError);
+        }
+        let count = count
+            .parse::<usize>()
+            .ok()
+            .filter(|&n| n > 0)
+            .ok_or(SecretStoreError)?;
+        Ok(Some((generation, count)))
+    }
+    fn name(key: &str) -> Result<String> {
+        Ok(format!(
+            "Sandcastle.v3/{}",
+            PlatformSecretStore::token(key)?
+        ))
+    }
+    fn root(db: &impl Blobs, name: &str) -> Result<Option<String>> {
+        db.read(name)?
+            .map(|b| String::from_utf8(b).map_err(|_| SecretStoreError))
+            .transpose()
+    }
+    pub(super) fn get(db: &impl Blobs, key: &str) -> Result<Option<Secret>> {
+        let name = name(key)?;
+        let Some(value) = root(db, &name)? else {
+            return Ok(None);
+        };
+        let Some((generation, n)) = manifest(&value)? else {
+            return Ok(Some(Secret(value)));
+        };
+        let mut data = Vec::new();
+        for i in 0..n {
+            data.extend(
+                db.read(&format!("{name}#{generation}#{i}"))?
+                    .ok_or(SecretStoreError)?,
+            );
+        }
+        Ok(Some(Secret(
+            String::from_utf8(data).map_err(|_| SecretStoreError)?,
+        )))
+    }
+    fn cleanup(db: &mut impl Blobs, name: &str, generation: &str, n: usize) {
+        for i in 0..n {
+            let _ = db.write(&format!("{name}#{generation}#{i}"), None);
+        }
+    }
+    pub(super) fn set(db: &mut impl Blobs, key: &str, value: Option<&str>) -> Result<()> {
+        let name = name(key)?;
+        let previous = root(db, &name)?.unwrap_or_default();
+        let old = manifest(&previous)?;
+        if let Some(v) = value.filter(|v| v.len() > 2000) {
+            let generation = loop {
+                let id = format!("{:016x}", uuid::Uuid::new_v4().as_u128() as u64);
+                if old.is_none_or(|(g, _)| g != id) {
+                    break id;
+                }
+            };
+            let chunks = v.as_bytes().chunks(CHUNK_BYTES);
+            let count = chunks.len();
+            for (i, chunk) in chunks.enumerate() {
+                if let Err(err) = db.write(&format!("{name}#{generation}#{i}"), Some(chunk)) {
+                    cleanup(db, &name, &generation, i);
+                    return Err(err);
+                }
+            }
+            if let Err(err) = db.write(
+                &name,
+                Some(format!("{PREFIX}{generation}:{count}").as_bytes()),
+            ) {
+                cleanup(db, &name, &generation, count);
+                return Err(err);
+            }
+        } else {
+            if value.is_some_and(|v| v.starts_with(PREFIX)) {
+                return Err(SecretStoreError);
+            }
+            db.write(&name, value.map(str::as_bytes))?;
+        }
+        if let Some((generation, count)) = old {
+            cleanup(db, &name, generation, count)
+        }
+        Ok(())
+    }
+}
 #[cfg(windows)]
 mod windows {
     use super::*;
     use windows_sys::Win32::Security::Credentials::*;
-    fn target(key: &str) -> Result<Vec<u16>> {
-        Ok(
-            format!("Sandcastle.v3/{}", PlatformSecretStore::token(key)?)
-                .encode_utf16()
-                .chain([0])
-                .collect(),
-        )
+    fn target(key: &str) -> Vec<u16> {
+        key.encode_utf16().chain([0]).collect()
     }
     fn missing() -> bool {
         std::io::Error::last_os_error().raw_os_error() == Some(1168)
     }
+    struct Credentials;
+    static LOCK: Mutex<Credentials> = Mutex::new(Credentials);
     impl SecretStore for PlatformSecretStore {
         fn get(&self, key: &str) -> Result<Option<Secret>> {
-            let name = target(key)?;
+            chunks::get(&*LOCK.lock().map_err(|_| SecretStoreError)?, key)
+        }
+        fn set(&self, key: &str, value: Option<&str>) -> Result<()> {
+            chunks::set(&mut *LOCK.lock().map_err(|_| SecretStoreError)?, key, value)
+        }
+    }
+    impl chunks::Blobs for Credentials {
+        fn read(&self, key: &str) -> Result<Option<Vec<u8>>> {
+            let name = target(key);
             let mut ptr = std::ptr::null_mut();
             // SAFETY: NUL-terminated name and writable out pointer. Copy the OS-owned
             // blob before releasing its single allocation with CredFree.
@@ -99,17 +201,15 @@ mod windows {
                     .to_vec()
                 };
                 CredFree(ptr.cast());
-                String::from_utf8(data)
-                    .map(|s| Some(Secret(s)))
-                    .map_err(|_| SecretStoreError)
+                Ok(Some(data))
             }
         }
-        fn set(&self, key: &str, value: Option<&str>) -> Result<()> {
-            let mut name = target(key)?;
+        fn write(&mut self, key: &str, value: Option<&[u8]>) -> Result<()> {
+            let mut name = target(key);
             // SAFETY: all pointers refer to live buffers through the synchronous API call.
             let success = unsafe {
                 if let Some(v) = value {
-                    let mut bytes = v.as_bytes().to_vec();
+                    let mut bytes = v.to_vec();
                     let entry = CREDENTIALW {
                         Type: CRED_TYPE_GENERIC,
                         TargetName: name.as_mut_ptr(),
@@ -194,5 +294,60 @@ mod unix {
             }
             Ok(())
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{chunks::*, *};
+    #[derive(Default)]
+    struct Mock {
+        data: HashMap<String, Vec<u8>>,
+        fail: Option<usize>,
+    }
+    impl Blobs for Mock {
+        fn read(&self, k: &str) -> Result<Option<Vec<u8>>> {
+            Ok(self.data.get(k).cloned())
+        }
+        fn write(&mut self, k: &str, v: Option<&[u8]>) -> Result<()> {
+            if let Some(v) = v {
+                if let Some(i) = &mut self.fail {
+                    if *i == 0 {
+                        return Err(SecretStoreError);
+                    }
+                    *i -= 1;
+                }
+                self.data.insert(k.into(), v.into());
+            } else {
+                self.data.remove(k);
+            }
+            Ok(())
+        }
+    }
+    #[test]
+    fn generational_secrets_rollback_and_gc() {
+        let mut db = Mock::default();
+        let key = &uuid::Uuid::new_v4().to_string();
+        let mut sa = serde_json::json!({"type":"service_account","private_key":"한".repeat(1350)})
+            .to_string();
+        sa.push_str(&" ".repeat(4096 - sa.len()));
+        set(&mut db, key, Some(&sa)).unwrap();
+        assert_eq!(get(&db, key).unwrap().unwrap().expose(), sa);
+        assert_eq!(db.data.len(), 6);
+        let old = db.data.clone();
+        for n in [2, 5] {
+            db.fail = Some(n);
+            assert!(set(&mut db, key, Some(&"x".repeat(4096))).is_err());
+            assert_eq!(db.data, old);
+            assert_eq!(get(&db, key).unwrap().unwrap().expose(), sa);
+        }
+        db.fail = None;
+        set(&mut db, key, Some("small")).unwrap();
+        assert_eq!(db.data.len(), 1);
+        assert_eq!(get(&db, key).unwrap().unwrap().expose(), "small");
+        set(&mut db, key, Some(&sa)).unwrap();
+        set(&mut db, key, None).unwrap();
+        assert!(db.data.is_empty());
+        assert!(get(&db, key).unwrap().is_none());
     }
 }

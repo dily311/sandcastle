@@ -2,7 +2,7 @@ use super::*;
 use std::collections::{BTreeMap, HashSet};
 use story_core::{event_audience, tip_seq, StoryCoreError, INVALID};
 
-#[derive(Debug)]
+#[derive(serde::Serialize, Debug)]
 pub struct Version {
     pub kind: String,
     pub id: String,
@@ -146,7 +146,7 @@ pub(crate) fn character_memory(tx: &Transaction<'_>, id: &str) -> Result<Charact
     )
 }
 
-#[derive(Debug)]
+#[derive(serde::Serialize, Debug)]
 pub struct Summary {
     pub version: Version,
     pub lineage_id: String,
@@ -156,7 +156,7 @@ pub struct Summary {
     pub witness_ids: Vec<String>,
 }
 
-#[derive(Debug, Default)]
+#[derive(serde::Serialize, Debug, Default)]
 pub struct MemorySnapshot {
     pub revision: i64,
     pub short_term_notes: Vec<ShortTermNote>,

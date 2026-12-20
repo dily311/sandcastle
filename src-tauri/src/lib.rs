@@ -4,6 +4,7 @@ pub mod diag;
 pub mod ipc;
 pub mod lifecycle;
 mod story_store;
+mod generation;
 #[cfg(feature = "phase0-fault-inject")]
 mod soak_driver;
 

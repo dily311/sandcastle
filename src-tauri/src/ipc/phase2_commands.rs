@@ -1,4 +1,4 @@
-//! Phase 2 v1 IPC command entrypoints (Stage A frozen stubs; Stage B replaces with live generation pipeline).
+//! Generation, review and provider discovery.
 
 use tauri::State;
 
@@ -10,58 +10,109 @@ use crate::{
     AppState,
 };
 
-fn phase2_stub_err(cmd: &str) -> IpcErrorV1 {
-    IpcErrorV1 {
-        code: "STORY_STORE_UNAVAILABLE".to_owned(),
-        message: format!("Phase 2 backend generation pipeline not yet wired for `{cmd}`"),
-        retryable: true,
+use super::phase1_commands::{provider_error, ready, required, track};
+use crate::generation;
+use story_core as s;
+
+impl From<s::HeldDraft> for HeldDraftV1 {
+    fn from(x: s::HeldDraft) -> Self {
+        Self {
+            id: x.id,
+            attempt_id: x.attempt_id,
+            story_id: x.story_id,
+            channel: x.channel,
+            actor_id: x.actor_id,
+            audience_ids: x.audience_ids,
+            content: x.content,
+            conflict_reason: x.conflict_reason,
+            snapshot_seq: x.snapshot_seq.to_string(),
+            current_seq: x.current_seq.to_string(),
+            status: match x.status.as_str() {
+                "committed" => HeldDraftStatusV1::Committed,
+                "discarded" => HeldDraftStatusV1::Discarded,
+                _ => HeldDraftStatusV1::Pending,
+            },
+            created_at_ms: x.created_at_ms.to_string(),
+            resolved_at_ms: x.resolved_at_ms.map(|n| n.to_string()),
+        }
     }
 }
 
 #[tauri::command]
 #[specta::specta]
-pub async fn generate_start_v1(
-    _state: State<'_, AppState>,
-    _input: StartGenerateInputV1,
-) -> Result<TaskSubmitResultV1, IpcErrorV1> {
-    Err(phase2_stub_err("generate_start_v1"))
+pub async fn generate_start_v1(state: State<'_, AppState>, input: StartGenerateInputV1) -> Result<TaskSubmitResultV1, IpcErrorV1> {
+    let store = ready(&state)?;
+    let mgr = super::require_engine(&state)?;
+    let res = generation::admit(store, &mgr, input).await?;
+    Ok(TaskSubmitResultV1 {
+        task: super::convert::from_task(res.task),
+        deduplicated: res.deduplicated,
+    })
 }
 
 #[tauri::command]
 #[specta::specta]
-pub async fn generate_list_held_drafts_v1(
-    _state: State<'_, AppState>,
-    _story_id: String,
-    _include_resolved: bool,
-) -> Result<Vec<HeldDraftV1>, IpcErrorV1> {
-    Err(phase2_stub_err("generate_list_held_drafts_v1"))
+pub async fn generate_list_held_drafts_v1(state: State<'_, AppState>, story_id: String, include_resolved: bool) -> Result<Vec<HeldDraftV1>, IpcErrorV1> {
+    let id = required(story_id)?;
+    let drafts = ready(&state)?
+        .db
+        .execute_read(move |tx| s::list_held_drafts(tx, &id, include_resolved))
+        .await
+        .map_err(|e| track(&state, e))?;
+    Ok(drafts.into_iter().map(Into::into).collect())
 }
 
 #[tauri::command]
 #[specta::specta]
 pub async fn generate_resolve_held_draft_v1(
-    _state: State<'_, AppState>,
-    _draft_id: String,
-    _action: HeldDraftActionV1,
+    state: State<'_, AppState>,
+    draft_id: String,
+    action: HeldDraftActionV1,
 ) -> Result<ResolveHeldDraftResultV1, IpcErrorV1> {
-    Err(phase2_stub_err("generate_resolve_held_draft_v1"))
+    let id = required(draft_id)?;
+    let (draft, event) = ready(&state)?
+        .db
+        .execute_write(move |tx| s::resolve_held_draft(tx, &id, action == HeldDraftActionV1::CommitAnyway))
+        .await
+        .map_err(|e| track(&state, e))?;
+    Ok(ResolveHeldDraftResultV1 {
+        draft: draft.into(),
+        committed_event: event.map(TryInto::try_into).transpose()?,
+    })
 }
 
 #[tauri::command]
 #[specta::specta]
-pub async fn generate_list_cache_diagnostics_v1(
-    _state: State<'_, AppState>,
-    _story_id: String,
-    _limit: u32,
-) -> Result<Vec<CacheDiagnosticV1>, IpcErrorV1> {
-    Err(phase2_stub_err("generate_list_cache_diagnostics_v1"))
+pub async fn generate_list_cache_diagnostics_v1(state: State<'_, AppState>, story_id: String, limit: u32) -> Result<Vec<CacheDiagnosticV1>, IpcErrorV1> {
+    let id = required(story_id)?;
+    let story_id_copy = id.clone();
+    let rows = ready(&state)?
+        .db
+        .execute_read(move |tx| provider_core::list_cache_diagnostics(tx, &id, limit).map_err(provider_error))
+        .await
+        .map_err(|e| track(&state, e))?;
+    Ok(rows
+        .into_iter()
+        .map(|row| {
+            let x = row.data;
+            CacheDiagnosticV1 {
+                id: row.id,
+                story_id: story_id_copy.clone(),
+                epoch: x.epoch.to_string(),
+                prefix_hash: x.prefix_hash,
+                prefix_tokens: x.prefix_tokens,
+                dynamic_tokens: x.dynamic_tokens,
+                actual_cached_tokens: x.actual_cached_tokens,
+                cache_write_tokens: x.cache_write_tokens,
+                break_reason: x.break_reason,
+                created_at_ms: row.created_at_ms.to_string(),
+            }
+        })
+        .collect())
 }
 
 #[tauri::command]
 #[specta::specta]
-pub async fn provider_list_models_v1(
-    _state: State<'_, AppState>,
-    _profile_id: String,
-) -> Result<Vec<String>, IpcErrorV1> {
-    Err(phase2_stub_err("provider_list_models_v1"))
+pub async fn provider_list_models_v1(state: State<'_, AppState>, profile_id: String) -> Result<Vec<String>, IpcErrorV1> {
+    generation::models(ready(&state)?, required(profile_id)?).await.map_err(|e| track(&state, e))
 }
