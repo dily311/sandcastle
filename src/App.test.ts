@@ -221,4 +221,41 @@ describe("Phase 0 diagnostic task harness", () => {
 			return auditSection;
 		})).toBeInTheDocument();
 	});
+
+	it("mounts Phase 5 Surfaces & Schedule tab and exercises Era skin, threads, handoff, ReadView, and scheduler controls", async () => {
+		const transport = createMockTransport();
+		render(App, { transport, preview: true });
+		expect(await screen.findByText("sess-0001")).toBeInTheDocument();
+
+		await fireEvent.click(screen.getByRole("tab", { name: "Surfaces & Schedule" }));
+		const threadsRegion = await screen.findByRole("region", { name: "Threads" });
+		expect(await waitFor(() => {
+			expect(threadsRegion).toHaveTextContent("Yuna DM");
+			expect(threadsRegion).toHaveTextContent("unread=1");
+			return threadsRegion;
+		})).toBeInTheDocument();
+
+		// Switch era skin and verify notice
+		await fireEvent.change(screen.getByLabelText("Era skin"), { target: { value: "fantasy_scroll" } });
+		await fireEvent.click(screen.getByRole("button", { name: "Apply Era Skin" }));
+		expect(await screen.findByText(/Era skin set to fantasy_scroll/)).toBeInTheDocument();
+
+		// Preview S2 handoff (0 writes)
+		await fireEvent.click(screen.getByRole("button", { name: "Preview Handoff" }));
+		const handoffRegion = await screen.findByRole("region", { name: "S2 Handoff" });
+		expect(await waitFor(() => {
+			expect(handoffRegion).toHaveTextContent("PREVIEW");
+			expect(handoffRegion).toHaveTextContent("Eligible preview events: 1");
+			return handoffRegion;
+		})).toBeInTheDocument();
+
+		// Trigger S12 busy-wake and verify scheduled event list updates
+		await fireEvent.click(screen.getByRole("button", { name: "Trigger Busy-Wake" }));
+		const schedRegion = await screen.findByRole("region", { name: "S12 Proactive Scheduler" });
+		expect(await waitFor(() => {
+			expect(schedRegion).toHaveTextContent("delayed_reply");
+			expect(schedRegion).toHaveTextContent("nudges=1");
+			return schedRegion;
+		})).toBeInTheDocument();
+	});
 });

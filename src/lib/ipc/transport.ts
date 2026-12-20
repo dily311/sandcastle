@@ -14,8 +14,9 @@ import { createPhase1MockState, phase1Fixtures } from "./phase1Mock";
 import { createPhase2MockHandlers, phase2Fixtures } from "./phase2Mock";
 import { createPhase3MockHandlers, phase3Fixtures } from "./phase3Mock";
 import { createPhase4MockHandlers, phase4Fixtures } from "./phase4Mock";
+import { canonicalPairChannel, createPhase5MockHandlers, phase5Fixtures } from "./phase5Mock";
 
-export { phase1Fixtures, phase2Fixtures, phase3Fixtures, phase4Fixtures };
+export { canonicalPairChannel, phase1Fixtures, phase2Fixtures, phase3Fixtures, phase4Fixtures, phase5Fixtures };
 
 export interface TaskTransport {
 	commands: typeof commands;
@@ -214,6 +215,7 @@ export function createMockTransport(initial: MockFixtures = {}) {
 	const phase2Handlers = createPhase2MockHandlers(requireStoryReady, phase1State, taskBridge);
 	const phase3Handlers = createPhase3MockHandlers(requireStoryReady, phase1State);
 	const phase4Handlers = createPhase4MockHandlers(requireStoryReady, phase1State, taskBridge);
+	const phase5Handlers = createPhase5MockHandlers(requireStoryReady, phase1State, taskBridge);
 
 	const mock: typeof commands = {
 		healthV1: async () => structuredClone(health),
@@ -290,18 +292,7 @@ export function createMockTransport(initial: MockFixtures = {}) {
 		...phase2Handlers,
 		...phase3Handlers,
 		...phase4Handlers,
-		surfaceSetEraV1: async () => { throw { code: "NOT_IMPLEMENTED", message: "Phase 5 Stage A stub", retryable: false }; },
-		surfaceUpsertThreadV1: async () => { throw { code: "NOT_IMPLEMENTED", message: "Phase 5 Stage A stub", retryable: false }; },
-		surfaceListThreadsV1: async () => { throw { code: "NOT_IMPLEMENTED", message: "Phase 5 Stage A stub", retryable: false }; },
-		surfaceHandoffToSceneV1: async () => { throw { code: "NOT_IMPLEMENTED", message: "Phase 5 Stage A stub", retryable: false }; },
-		readViewGetV1: async () => { throw { code: "NOT_IMPLEMENTED", message: "Phase 5 Stage A stub", retryable: false }; },
-		readAnnotationUpsertV1: async () => { throw { code: "NOT_IMPLEMENTED", message: "Phase 5 Stage A stub", retryable: false }; },
-		readProgressSetV1: async () => { throw { code: "NOT_IMPLEMENTED", message: "Phase 5 Stage A stub", retryable: false }; },
-		scheduleUpsertRoutineV1: async () => { throw { code: "NOT_IMPLEMENTED", message: "Phase 5 Stage A stub", retryable: false }; },
-		scheduleSetProactivePolicyV1: async () => { throw { code: "NOT_IMPLEMENTED", message: "Phase 5 Stage A stub", retryable: false }; },
-		scheduleEvaluateAndEnqueueV1: async () => { throw { code: "NOT_IMPLEMENTED", message: "Phase 5 Stage A stub", retryable: false }; },
-		scheduleListEventsV1: async () => { throw { code: "NOT_IMPLEMENTED", message: "Phase 5 Stage A stub", retryable: false }; },
-		scheduleCancelEventV1: async () => { throw { code: "NOT_IMPLEMENTED", message: "Phase 5 Stage A stub", retryable: false }; },
+		...phase5Handlers,
 	};
 	return {
 		commands: mock,

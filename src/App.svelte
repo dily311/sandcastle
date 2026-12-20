@@ -7,14 +7,16 @@
 	import ProviderTab from "$/lib/components/ProviderTab.svelte";
 	import GenerateTab from "$/lib/components/GenerateTab.svelte";
 	import LibraryTab from "$/lib/components/LibraryTab.svelte";
+	import SurfacesTab from "$/lib/components/SurfacesTab.svelte";
 	import type { TaskTransport } from "$/lib/ipc/transport";
 	import { createPhase1Store } from "$/lib/phase1Store.svelte";
 	import { createPhase2Store } from "$/lib/phase2Store.svelte";
 	import { createPhase3Store } from "$/lib/phase3Store.svelte";
 	import { createPhase4Store } from "$/lib/phase4Store.svelte";
+	import { createPhase5Store } from "$/lib/phase5Store.svelte";
 	import { createTaskStore } from "$/lib/taskStore.svelte";
 
-	type TabId = "tasks" | "story" | "memory" | "provider" | "generate" | "library";
+	type TabId = "tasks" | "story" | "memory" | "provider" | "generate" | "library" | "surfaces";
 
 	let { transport, preview = false }: { transport: TaskTransport; preview?: boolean } = $props();
 	const store = createTaskStore(untrack(() => transport));
@@ -22,6 +24,7 @@
 	const phase2 = createPhase2Store(untrack(() => transport));
 	const phase3 = createPhase3Store(untrack(() => transport));
 	const phase4 = createPhase4Store(untrack(() => transport));
+	const phase5 = createPhase5Store(untrack(() => transport));
 	let activeTab = $state<TabId>("tasks");
 	let health = $derived(store.health);
 	let phase = $derived(health?.lifecycleState);
@@ -64,6 +67,15 @@
 			]).then(() => {
 				const sid = phase1.activeStoryId || phase1.stories[0]?.id || "story-root";
 				void phase3.getStoryBinding(sid);
+			});
+		} else if (tab === "surfaces") {
+			void (phase1.stories.length === 0 ? phase1.refreshStoryState() : Promise.resolve()).then(() => {
+				const sid = phase1.activeStoryId || phase1.stories[0]?.id || "story-root";
+				const vid = phase5.activeViewerId || "person-me";
+				phase5.activeStoryId = sid;
+				void phase5.listThreads(sid, vid);
+				void phase5.getReadView(sid, vid);
+				void phase5.listEvents(sid, phase5.includeTerminalEvents);
 			});
 		}
 	}
@@ -108,10 +120,12 @@
 		void store.start();
 		void phase2.start();
 		void phase4.start();
+		void phase5.start();
 		return () => {
 			store.destroy();
 			phase2.destroy();
 			phase4.destroy();
+			phase5.destroy();
 		};
 	});
 </script>
@@ -131,6 +145,7 @@
 		<button role="tab" type="button" aria-selected={activeTab === "provider"} onclick={() => selectTab("provider")}>Provider & Budget</button>
 		<button role="tab" type="button" aria-selected={activeTab === "generate"} onclick={() => selectTab("generate")}>Chat (Generate)</button>
 		<button role="tab" type="button" aria-selected={activeTab === "library"} onclick={() => selectTab("library")}>Library</button>
+		<button role="tab" type="button" aria-selected={activeTab === "surfaces"} onclick={() => selectTab("surfaces")}>Surfaces & Schedule</button>
 	</div>
 
 	{#if activeTab === "tasks"}
@@ -266,6 +281,8 @@
 		<ProviderTab {phase1} {phase2} disabled={phase1Disabled} />
 	{:else if activeTab === "library"}
 		<LibraryTab {phase1} {phase3} disabled={phase1Disabled} />
+	{:else if activeTab === "surfaces"}
+		<SurfacesTab {phase1} {phase5} disabled={phase1Disabled} />
 	{:else}
 		<GenerateTab {phase1} {phase2} {phase3} {phase4} disabled={phase1Disabled} />
 	{/if}
