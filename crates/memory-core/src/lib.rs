@@ -1,19 +1,42 @@
 #![cfg_attr(not(test), deny(clippy::unwrap_used, clippy::expect_used))]
 
+pub mod compress;
+pub mod extract;
 mod model;
+mod ops;
 mod read;
+pub mod recall;
 mod write;
 pub use model::*;
+use ops::*;
 pub use read::*;
 use rusqlite::{params, Transaction};
 use story_core::{EventMutationHook, MutationContext, Result, LINE};
 pub use write::*;
 
+fn hash(value: impl serde::Serialize) -> Result<String> {
+    use sha2::{Digest, Sha256};
+    Ok(format!(
+        "{:x}",
+        Sha256::digest(serde_json::to_vec(&value).map_err(|_| story_core::INVALID)?)
+    ))
+}
+
 pub const SCHEMA_V1_SQL: &str = include_str!("../0002_memory_v1.sql");
 pub struct MemoryMutationHook;
 
 impl EventMutationHook for MemoryMutationHook {
+    fn after_event_mutated(&self, tx: &Transaction<'_>, ctx: &MutationContext<'_>) -> Result<()> {
+        if story_core::memory_ops_installed(tx)? {
+            // Cross-channel compression may lose coverage on several channels.
+            story_core::recompute_all_watermarks(tx, ctx.branch_id)?;
+        }
+        Ok(())
+    }
     fn before_event_mutated(&self, tx: &Transaction<'_>, ctx: &MutationContext<'_>) -> Result<()> {
+        if story_core::memory_ops_installed(tx)? {
+            return invalidate_event(tx, ctx);
+        }
         // Do not rank these candidates: a later fork may bypass a shadow at a higher seq.
         // UNION (distinct) also terminates if a lineage edge forms a cycle.
         let sql = format!(

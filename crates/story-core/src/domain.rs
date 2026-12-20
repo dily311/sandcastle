@@ -221,6 +221,7 @@ pub fn fork_story(
         story_row,
     )?;
     crate::library::fork_library(tx, parent, &child.id, seq)?;
+    crate::recompute_all_watermarks(tx, &child.id)?;
     Ok(child)
 }
 

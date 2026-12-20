@@ -141,6 +141,16 @@ pub fn resolve_held_draft(
     } else {
         None
     };
+    if memory_ops_installed(tx)? {
+        if let Some(e) = &event {
+            tx.execute("INSERT INTO memory_generation_usages SELECT ?,?,position,memory_kind,memory_id,label,story_date
+                FROM held_draft_memory_usages WHERE draft_id=?",params![d.story_id,e.seq,id])?;
+        }
+        tx.execute(
+            "DELETE FROM held_draft_memory_usages WHERE draft_id=?",
+            [id],
+        )?;
+    }
     d.status = if commit { "committed" } else { "discarded" }.into();
     d.resolved_at_ms = Some(now_ms());
     tx.execute(
@@ -200,16 +210,24 @@ pub fn lookup_receipt(
     task: &str,
     request: Option<&str>,
 ) -> Result<Option<GenerationReceipt>> {
+    let sql = if memory_ops_installed(tx)? {
+        "SELECT task_id,winning_attempt_id,result_json FROM generation_receipts WHERE task_id=?1 OR request_id=?2
+         UNION ALL SELECT task_id,attempt_id,result_json FROM memory_job_receipts WHERE task_id=?1 OR request_id=?2"
+    } else {
+        "SELECT * FROM generation_receipts WHERE task_id=? OR request_id=?"
+    };
     Ok(tx
-        .query_row(
-            "SELECT * FROM generation_receipts WHERE task_id=? OR request_id=?",
-            params![task, request],
-            receipt,
-        )
+        .query_row(sql, params![task, request], receipt)
         .optional()?)
 }
 pub fn list_receipts(tx: &Transaction<'_>) -> Result<Vec<GenerationReceipt>> {
-    let mut stmt = tx.prepare("SELECT * FROM generation_receipts")?;
+    let sql = if memory_ops_installed(tx)? {
+        "SELECT task_id,winning_attempt_id,result_json FROM generation_receipts
+         UNION ALL SELECT task_id,attempt_id,result_json FROM memory_job_receipts"
+    } else {
+        "SELECT * FROM generation_receipts"
+    };
+    let mut stmt = tx.prepare(sql)?;
     let rows = stmt.query_map([], receipt)?;
     Ok(rows.collect::<rusqlite::Result<_>>()?)
 }

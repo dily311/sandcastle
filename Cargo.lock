@@ -1931,8 +1931,11 @@ dependencies = [
 name = "memory-core"
 version = "0.1.0"
 dependencies = [
+ "chrono",
  "rusqlite",
  "serde",
+ "serde_json",
+ "sha2 0.10.9",
  "story-core",
  "tempfile",
  "tokio",

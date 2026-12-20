@@ -2,8 +2,11 @@ use super::*;
 use std::collections::{BTreeMap, HashSet};
 use story_core::{event_audience, tip_seq, StoryCoreError, INVALID};
 
-#[derive(serde::Serialize, Debug)]
+#[derive(serde::Serialize, Debug, Clone, PartialEq, Eq)]
 pub struct Version {
+    pub key1: String,
+    pub key2: Option<String>,
+    pub anchor: i64,
     pub kind: String,
     pub id: String,
     pub status: String,
@@ -34,7 +37,7 @@ pub(crate) fn winners(
                 WHERE i.memory_kind=w.memory_kind AND i.memory_id=w.id
                   AND i.created_rev<=l.upto_rev AND i.source_event_seq<=l.upto_seq
             ) THEN CASE WHEN memory_kind='short_term_note' THEN 'expired' ELSE 'stale' END
-            ELSE status END AS effective_status
+            ELSE status END AS effective_status,key1,key2,anchor
         FROM ranked w WHERE rank=1 ORDER BY created_rev,id"
     );
     let mut stmt = tx.prepare(&sql)?;
@@ -46,6 +49,9 @@ pub(crate) fn winners(
             suppressed: r.get(3)?,
             user_override: r.get(4)?,
             status: r.get(5)?,
+            key1: r.get(6)?,
+            key2: r.get(7)?,
+            anchor: r.get(8)?,
         })
     })?;
     Ok(rows.collect::<rusqlite::Result<_>>()?)
@@ -149,6 +155,8 @@ pub(crate) fn character_memory(tx: &Transaction<'_>, id: &str) -> Result<Charact
 #[derive(serde::Serialize, Debug)]
 pub struct Summary {
     pub version: Version,
+    pub title: String,
+    pub story_date: String,
     pub lineage_id: String,
     pub start_seq: i64,
     pub end_seq: i64,
@@ -159,6 +167,7 @@ pub struct Summary {
 #[derive(serde::Serialize, Debug, Default)]
 pub struct MemorySnapshot {
     pub revision: i64,
+    pub origin_dates: BTreeMap<i64, String>,
     pub short_term_notes: Vec<ShortTermNote>,
     pub world_facts: Vec<WorldFact>,
     pub beliefs: Vec<CharacterBelief>,
@@ -203,7 +212,8 @@ pub fn list_memories(
     group: bool,
     include_inactive: bool,
 ) -> Result<MemorySnapshot> {
-    if group && viewers.iter().collect::<HashSet<_>>().len() < 2 {
+    let unique = viewers.iter().collect::<HashSet<_>>().len();
+    if group && unique == 0 {
         return Err(INVALID);
     }
     let mut out = MemorySnapshot {
@@ -237,7 +247,7 @@ pub fn list_memories(
                     continue;
                 }
                 if group {
-                    if active && !b.is_private {
+                    if unique >= 2 && active && !b.is_private {
                         agreement
                             .entry((b.topic_key, b.value.trim().to_lowercase()))
                             .or_default()
@@ -265,13 +275,28 @@ pub fn list_memories(
                     continue;
                 }
                 let episode = v.kind == "episode";
-                let table = if episode { "episodes" } else { "arc_blocks" };
-                let (lineage_id, start_seq, end_seq, summary) = tx.query_row(
-                    &format!("SELECT lineage_id,start_seq,end_seq,summary FROM {table} WHERE id=?"),
-                    [&v.id],
-                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
-                )?;
+                let sql = if episode {
+                    "SELECT lineage_id,start_seq,end_seq,summary,title,story_date FROM episodes WHERE id=?"
+                } else if story_core::memory_ops_installed(tx)? {
+                    "SELECT b.lineage_id,b.start_seq,b.end_seq,b.summary,b.title,a.end_date
+                        FROM arc_blocks b JOIN arcs a ON a.id=b.arc_id WHERE b.id=?"
+                } else {
+                    "SELECT lineage_id,start_seq,end_seq,summary,'','' FROM arc_blocks WHERE id=?"
+                };
+                let (lineage_id, start_seq, end_seq, summary, title, story_date) =
+                    tx.query_row(sql, [&v.id], |r| {
+                        Ok((
+                            r.get(0)?,
+                            r.get(1)?,
+                            r.get(2)?,
+                            r.get(3)?,
+                            r.get(4)?,
+                            r.get(5)?,
+                        ))
+                    })?;
                 let item = Summary {
+                    title,
+                    story_date,
                     version: v,
                     lineage_id,
                     start_seq,
@@ -298,5 +323,91 @@ pub fn list_memories(
             });
         }
     }
+    // Notes and beliefs have no stored date. Resolve their branch-local event
+    // dates only after projection, so hidden memories cannot affect the snapshot.
+    if !viewers.is_empty() && story_core::memory_ops_installed(tx)? {
+        let anchors = out
+            .short_term_notes
+            .iter()
+            .map(|n| n.origin_seq)
+            .chain(out.beliefs.iter().map(|b| b.origin_seq))
+            .chain(
+                out.character_memories
+                    .iter()
+                    .filter(|c| c.story_date.is_empty())
+                    .map(|c| c.origin_seq),
+            )
+            .chain(
+                out.world_facts
+                    .iter()
+                    .filter(|f| f.story_date.is_empty())
+                    .map(|f| f.origin_seq),
+            );
+        for seq in anchors.filter(|&n| n > 0) {
+            if let std::collections::btree_map::Entry::Vacant(entry) = out.origin_dates.entry(seq) {
+                entry.insert(extract::event_date(
+                    story_core::winner(tx, story, seq)?.at_ms,
+                ));
+            }
+        }
+    }
     Ok(out)
+}
+
+pub fn validate_viewers(tx: &Transaction<'_>, ids: &[String]) -> Result<()> {
+    if ids.is_empty() || ids.iter().collect::<HashSet<_>>().len() != ids.len() {
+        return Err(INVALID);
+    }
+    for id in ids {
+        if id.trim().is_empty()
+            || !tx
+                .prepare("SELECT 1 FROM person WHERE id=? AND deleted_at IS NULL")?
+                .exists([id])?
+        {
+            return Err(INVALID);
+        }
+    }
+    Ok(())
+}
+pub fn visible_arcs(
+    tx: &Transaction<'_>,
+    story: &str,
+    blocks: &[Summary],
+    include_inactive: bool,
+) -> Result<Vec<Version>> {
+    let mut result = vec![];
+    let mut stmt = tx.prepare(
+        "SELECT 1 FROM arc_block_memberships WHERE block_id=?1
+         AND (arc_id=?2 OR arc_id=(SELECT source_arc_id FROM arc_version_sources WHERE arc_id=?2))",
+    )?;
+    for v in winners(tx, story, Some("arc"))? {
+        if !include_inactive && (v.suppressed || v.status != "active") {
+            continue;
+        }
+        for b in blocks {
+            if stmt.exists([&b.version.id, &v.id])? {
+                result.push(v);
+                break;
+            }
+        }
+    }
+    Ok(result)
+}
+
+pub fn watermarks(tx: &Transaction<'_>, story: &str, channel: &str) -> Result<(i64, i64, u32)> {
+    let mut stale = 0;
+    for v in winners(tx, story, None)? {
+        if matches!(v.status.as_str(), "stale" | "expired")
+            && v.anchor > 0
+            && story_core::winner(tx, story, v.anchor)?.channel == channel
+        {
+            stale += 1;
+        }
+    }
+    Ok(tx.query_row(
+        "SELECT coalesce(max(last_extracted_seq),0),coalesce(max(last_compressed_seq),0)
+         FROM memory_extraction_watermarks WHERE story_id=? AND channel=?",
+        [story, channel],
+        |r| Ok((r.get(0)?, r.get(1)?, stale)),
+    )?)
 }

@@ -57,7 +57,8 @@ pub(super) fn library_fingerprint(tx: &Tx<'_>, spec: &GenerateTaskSpecV1) -> s::
 }
 struct Source {
     spec: GenerateTaskSpecV1,
-    profile: p::ProviderProfile,
+    profile: Option<p::ProviderProfile>,
+    viewers: Vec<String>,
     key: Option<String>,
     cards: Vec<(String, String)>,
     events: Vec<s::EventRecord>,
@@ -72,12 +73,12 @@ struct Source {
 }
 fn load(tx: &Tx<'_>, spec: GenerateTaskSpecV1) -> s::Result<Source> {
     let id = &spec.story_id;
-    let viewers = spec.speaker_ids.as_slice();
-    let timeline = s::timeline(tx, id, Some(&spec.channel), viewers, u32::MAX)?;
+    let viewers = effective_viewers(tx, &spec)?;
+    let timeline = s::timeline(tx, id, Some(&spec.channel), &viewers, u32::MAX)?;
     let current = format!("user:{}", spec.request_id);
-    let events = timeline.events.into_iter().filter(|e| e.uid != current).collect();
+    let events = timeline.events.into_iter().filter(|e| spec.request_id.is_empty() || e.uid != current).collect();
     let mut cards = vec![];
-    for who in viewers.iter().chain(&timeline.story.persona_id) {
+    for who in spec.speaker_ids.iter().chain(&timeline.story.persona_id) {
         cards.push(tx.query_row("SELECT name,card_json FROM person WHERE id=? AND deleted_at IS NULL", [who], |r| {
             Ok((r.get(0)?, r.get(1)?))
         })?);
@@ -85,17 +86,23 @@ fn load(tx: &Tx<'_>, spec: GenerateTaskSpecV1) -> s::Result<Source> {
     for person in spec.audience_ids.iter().chain(&spec.user_actor_id) {
         s::person_name(tx, person)?;
     }
-    let (memory, memory_fingerprint) = memories(tx, &spec)?;
-    let (profile, key) = p::profile_metadata(tx, &spec.profile_id).map_err(provider_error)?;
-    if !profile.enabled {
-        return Err(s::INVALID);
-    }
+    let (memory, memory_fingerprint) = memories(tx, &spec, &viewers)?;
+    let (profile, key) = if spec.profile_id.is_empty() {
+        (None, None)
+    } else {
+        let (p, k) = p::profile_metadata(tx, &spec.profile_id).map_err(provider_error)?;
+        if !p.enabled {
+            return Err(s::INVALID);
+        }
+        (Some(p), k)
+    };
     Ok(Source {
         meta: s::raw_story_meta(tx, id)?.ok_or(Domain("STORY_NOT_FOUND"))?,
         now: timeline.story.clock.effective_clock_at_ms,
         cutoff: s::library_binding(tx, id)?.cutoff,
         latest: s::latest_channel_seq(tx, id, &spec.channel)?,
-        speakers: s::speaker_latest_seqs(tx, id, viewers)?,
+        speakers: s::speaker_latest_seqs(tx, id, &viewers)?,
+        viewers,
         library: Library::load(tx, &spec)?,
         memory,
         memory_fingerprint,
@@ -198,26 +205,56 @@ fn turn(e: &s::EventRecord, depth: usize, ctx: RegexContext<'_>, processor: &Reg
         text: format!("[{}] {}: {}", date.format("%Y-%m-%d"), e.actor_name.as_deref().unwrap_or(&e.kind), body),
     })
 }
+struct Window {
+    epoch: i64,
+    cutoff: i64,
+    rolled: bool,
+    split: usize,
+    corpus: Vec<String>,
+    ranked: Ranked,
+}
+impl Source {
+    fn window(&self) -> s::Result<Window> {
+        let (epoch, cutoff, rolled) = compute_effective_epoch_and_cutoff(&self.events, self.meta.cache_epoch, self.cutoff)?;
+        let split = self.events.iter().rposition(|e| e.seq <= cutoff && e.kind == "assistant").map_or(0, |i| i + 1);
+        let corpus = ranking_corpus(&self.events[split..], &self.spec);
+        let ranked = Ranked::new(&self.memory, &corpus, self.now);
+        Ok(Window {
+            epoch,
+            cutoff,
+            rolled,
+            split,
+            corpus,
+            ranked,
+        })
+    }
+}
 fn assemble_generation(source: Source) -> s::Result<Prepared> {
+    let Window {
+        epoch,
+        cutoff,
+        rolled,
+        split,
+        corpus,
+        ranked,
+    } = source.window()?;
     let Source {
         spec,
-        mut profile,
+        profile,
+        viewers,
         key,
         cards,
         events,
-        memory,
         memory_fingerprint,
         library,
         meta,
         now,
-        cutoff,
         latest,
         speakers,
+        ..
     } = source;
-    let (epoch, cutoff, rolled) = compute_effective_epoch_and_cutoff(&events, meta.cache_epoch, cutoff)?;
-    let split = events.iter().rposition(|e| e.seq <= cutoff && e.kind == "assistant").map_or(0, |i| i + 1);
     let (old, recent) = events.split_at(split);
-    let (pinned, memory) = prompt_memory(&memory)?;
+    let mut profile = profile.ok_or(s::INVALID)?;
     let library_fingerprint = library.fingerprint()?;
     let character = cards.first().ok_or(s::INVALID)?.0.clone();
     let user = cards.get(spec.speaker_ids.len()).map_or_else(|| "User".into(), |x| x.0.clone());
@@ -288,11 +325,6 @@ fn assemble_generation(source: Source) -> s::Result<Prepared> {
     let clock = chrono::DateTime::from_timestamp_millis(now).ok_or(s::INVALID)?;
     let delta = events.last().map_or(0, |e| now.saturating_sub(e.at_ms));
     let mut dynamic = format!("Story time: {} (delta {delta} ms)\n", clock.format("%Y-%m-%dT%H:%M:%S%.3fZ"));
-    let corpus: Vec<_> = recent
-        .iter()
-        .map(|e| e.body.to_lowercase())
-        .chain(spec.user_message_body.iter().map(|s| s.to_lowercase()))
-        .collect();
     let (mut constant, mut keyword) = (0, 0);
     for mut book in books {
         book.entries.sort_by_key(|e| std::cmp::Reverse(e.order));
@@ -323,12 +355,13 @@ fn assemble_generation(source: Source) -> s::Result<Prepared> {
         .as_deref()
         .map(|s| processor.apply_prompt(s, RegexPlacement::UserInput, &ctx))
         .unwrap_or_else(|| "Continue the story.".into());
-    let (mut request, diag, plan) = p::PromptZones::assemble(
+    let (mut request, diag, plan, selected) = p::PromptZones::assemble_ranked(
         p::PromptInput {
             system,
             dynamic,
-            pinned,
-            memory,
+            pinned: ranked.lines(0),
+            short_term: ranked.lines(1),
+            recalled_memory: ranked.lines(2),
             history,
             recent,
             input,
@@ -336,6 +369,7 @@ fn assemble_generation(source: Source) -> s::Result<Prepared> {
         },
         &profile,
         epoch,
+        &ranked.short_ranks,
     )
     .map_err(provider_error)?;
     if let Some(model) = &spec.model_override {
@@ -352,7 +386,11 @@ fn assemble_generation(source: Source) -> s::Result<Prepared> {
     let estimate = pricing
         .estimate_reservation(diag.prefix_tokens, diag.dynamic_tokens, request.max_output_tokens)
         .map_err(provider_error)?;
+    let short = plan.bucket1_used_tokens.saturating_sub(ranked.pinned_tokens());
+    let recall = ranked.accept(now, short, plan.bucket2_dynamic_budget, selected);
     let snapshot = GenerationSnapshot {
+        recall,
+        viewers,
         spec,
         clock: meta.clock,
         latest_channel_seq: latest,
@@ -403,4 +441,139 @@ pub(crate) async fn preview_prompt(store: &StoryStore, spec: GenerateTaskSpecV1)
         plan: a.plan.try_into().map_err(|_| s::INVALID)?,
         estimated_microusd: a.estimate.to_string(),
     })
+}
+
+fn ranking_corpus(events: &[s::EventRecord], spec: &GenerateTaskSpecV1) -> Vec<String> {
+    events
+        .iter()
+        .map(|e| e.body.to_lowercase())
+        .chain(spec.user_message_body.iter().map(|s| s.to_lowercase()))
+        .collect()
+}
+
+// Keep the global rank alongside each bucket so that independently budgeted
+// records can be emitted and audited in the same priority order.
+pub(super) struct Recall {
+    now: i64,
+    short: u32,
+    recalled: u32,
+    formatted_block: String,
+    pub(super) used_memories: Vec<memory_core::recall::UsedMemoryRef>,
+}
+impl Recall {
+    pub(super) fn into_preview(self, story_id: String) -> ipc::MemoryRecallPreviewV1 {
+        ipc::MemoryRecallPreviewV1 {
+            story_id,
+            effective_clock_at_ms: self.now.to_string(),
+            short_term_budget_tokens: self.short,
+            recalled_budget_tokens: self.recalled,
+            estimated_tokens: self.formatted_block.len() as u32,
+            formatted_block: self.formatted_block,
+            used_memories: self.used_memories.into_iter().map(Into::into).collect(),
+        }
+    }
+}
+#[derive(Default)]
+struct Ranked {
+    buckets: [Vec<(usize, memory_core::recall::Record)>; 3],
+    short_ranks: Vec<usize>,
+}
+impl Ranked {
+    fn new(snapshot: &memory_core::MemorySnapshot, corpus: &[String], now: i64) -> Self {
+        let mut out = Self::default();
+        for (rank, r) in memory_core::recall::rank_and_format_memories(snapshot, corpus, now).into_iter().enumerate() {
+            let bucket = if r.pinned {
+                0
+            } else if r.reference.memory_kind == "short_term_note" {
+                out.short_ranks.push(out.buckets[2].len());
+                1
+            } else {
+                2
+            };
+            out.buckets[bucket].push((rank, r));
+        }
+        out
+    }
+    fn lines(&self, b: usize) -> Vec<String> {
+        self.buckets[b].iter().map(|(_, r)| r.line.clone()).collect()
+    }
+    fn pinned_tokens(&self) -> u32 {
+        self.buckets[0].iter().fold(0u32, |n, (_, r)| n.saturating_add(r.line.len() as u32))
+    }
+    fn accept(&self, now: i64, short: u32, recalled: u32, indices: p::SelectedMemoryIndices) -> Recall {
+        let mut selected = vec![];
+        for (bucket, ids) in self
+            .buckets
+            .iter()
+            .zip([indices.pinned_indices, indices.short_term_indices, indices.recalled_indices])
+        {
+            selected.extend(ids.into_iter().map(|i| &bucket[i]));
+        }
+        selected.sort_by_key(|(rank, _)| *rank);
+        let mut formatted_block = String::new();
+        let mut used_memories = vec![];
+        for (_, r) in selected {
+            formatted_block.push_str(&r.line);
+            let mut item = r.reference.clone();
+            item.position = used_memories.len() as u32;
+            used_memories.push(item);
+        }
+        Recall {
+            now,
+            short,
+            recalled,
+            formatted_block,
+            used_memories,
+        }
+    }
+}
+pub(crate) async fn preview_recall(store: &StoryStore, x: ipc::MemoryRecallPreviewInputV1) -> s::Result<ipc::MemoryRecallPreviewV1> {
+    let explicit = match (x.short_term_budget_tokens, x.recalled_budget_tokens) {
+        (Some(a), Some(b)) => Some((a, b)),
+        (None, None) if x.profile_id.is_some() => None,
+        _ => return Err(s::INVALID),
+    };
+    let absent = x.request_id.is_none();
+    let mut spec = validate(GenerateTaskSpecV1 {
+        story_id: x.story_id,
+        channel: x.channel,
+        speaker_ids: x.speaker_ids,
+        audience_ids: x.audience_ids,
+        group_secret_filter: x.group_secret_filter,
+        request_id: x.request_id.unwrap_or_else(|| "preview".into()),
+        user_message_body: x.user_message_body,
+        profile_id: x.profile_id.unwrap_or_else(|| "preview".into()),
+        model_override: None,
+        user_actor_id: None,
+        temperature_milli: None,
+        thinking_level: None,
+    })
+    .map_err(|_| s::INVALID)?;
+    if absent {
+        spec.request_id.clear();
+    }
+    if explicit.is_some() {
+        spec.profile_id.clear();
+    }
+    let source = store
+        .db
+        .execute_read(move |tx| {
+            memory_core::validate_viewers(tx, &spec.speaker_ids)?;
+            if !spec.audience_ids.is_empty() {
+                memory_core::validate_viewers(tx, &spec.audience_ids)?;
+            }
+            load(tx, spec)
+        })
+        .await?;
+    tokio::task::spawn_blocking(move || {
+        let Some((short, recalled)) = explicit else {
+            let snapshot = assemble_generation(source)?.snapshot;
+            return Ok(snapshot.recall.into_preview(snapshot.spec.story_id));
+        };
+        let ranked = source.window()?.ranked;
+        let (selected, _) = p::select_memory_for_buckets(&ranked.lines(0), &ranked.lines(1), &ranked.lines(2), short, recalled);
+        Ok(ranked.accept(source.now, short, recalled, selected).into_preview(source.spec.story_id))
+    })
+    .await
+    .map_err(|_| s::INVALID)?
 }
