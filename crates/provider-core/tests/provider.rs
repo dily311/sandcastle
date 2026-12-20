@@ -73,6 +73,14 @@ fn hard_daily_monthly_caps_include_unresolved_and_settled() -> Result<()> {
     assert_eq!(AUTO_RETRIES, 0);
     assert!(!tx.prepare("SELECT 1 FROM budget_ledger")?.exists([])?);
     let reserve = |key, n, at| BudgetLedger::reserve(&tx, "id", key, "main_generate", n, at);
+    reserve("zero", 0, now)?;
+    assert!(BudgetLedger::finish(&tx, "zero", "released", Some(1), now).is_err());
+    BudgetLedger::finish(&tx, "zero", "released", Some(0), now)?;
+    assert!(tx.query_row(
+        "SELECT settled_microusd IS NULL FROM budget_ledger WHERE request_id='zero'",
+        [],
+        |r| r.get::<_, bool>(0)
+    )?);
     reserve("a", 8, now)?;
     BudgetLedger::finish(&tx, "a", "settled", Some(5), now)?;
     reserve("b", 3, now)?;
@@ -170,5 +178,44 @@ async fn hard_stop_before_stream_and_disjoint_history() -> Result<()> {
         plan_four_buckets(&x),
         Err(ProviderError::ContextLimitExceeded { .. })
     ));
+    Ok(())
+}
+
+#[test]
+fn settlement_records_usage_and_is_immune_to_reconciliation() -> Result<()> {
+    let mut db = Connection::open_in_memory()?;
+    db.execute_batch(SCHEMA_V1_SQL)?;
+    let tx = db.transaction()?;
+    profile(&tx, &InMemorySecretStore::default())?;
+    let now = Utc::now();
+    let rates = Pricing {
+        input: 1_000_000,
+        cached: 500_000,
+        output: 2_000_000,
+    };
+    let estimate = rates.cost(50, 0, 10);
+    BudgetLedger::reserve(&tx, "id", "attempt:a", "main_generate", estimate, now)?;
+    let usage = Usage {
+        input_tokens: 30,
+        output_tokens: 4,
+        cached_tokens: Some(10),
+        cache_write_tokens: Some(3),
+    };
+    BudgetLedger::finish_with_usage(
+        &tx,
+        "attempt:a",
+        "settled",
+        Some(rates.cost(30, 10, 4)),
+        Some(&usage),
+        now,
+    )?;
+    assert!(!BudgetLedger::reconcile_if_reserved(
+        &tx,
+        "attempt:a",
+        true,
+        now
+    )?);
+    let actual:(i64,i64,i64,i64,i64,i64)=tx.query_row("SELECT estimated_microusd,settled_microusd,input_tokens,output_tokens,cached_tokens,cache_write_tokens FROM budget_ledger",[],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?,r.get(5)?)))?;
+    assert_eq!(actual, (70, 33, 30, 4, 10, 3));
     Ok(())
 }

@@ -1,6 +1,8 @@
 #![cfg_attr(not(test), deny(clippy::unwrap_used, clippy::expect_used))]
 
 mod budget;
+mod vertex;
+pub use vertex::*;
 mod model;
 mod planner;
 mod secrets;
@@ -15,6 +17,18 @@ pub const SCHEMA_V1_SQL: &str = include_str!("../0003_provider_meta_v1.sql");
 pub type Result<T> = std::result::Result<T, ProviderError>;
 #[derive(Debug, thiserror::Error)]
 pub enum ProviderError {
+    #[error("MODEL_UNPRICED")]
+    ModelUnpriced,
+    #[error("SECRET_MISSING")]
+    SecretMissing,
+    #[error("PROVIDER_AUTH_FAILED")]
+    Auth,
+    #[error("PROVIDER_HTTP_ERROR")]
+    Http,
+    #[error("PROVIDER_STREAM_ERROR")]
+    Stream,
+    #[error("TASK_CANCELLED")]
+    Cancelled,
     #[error("SECRET_STORE_ERROR")]
     SecretStoreError,
     #[error("PROVIDER_PROFILE_NOT_FOUND")]
@@ -35,8 +49,8 @@ pub enum ProviderError {
     Sql(#[from] rusqlite::Error),
 }
 
-fn profile(db: &Connection, store: &dyn SecretStore, id: &str) -> Result<ProviderProfile> {
-    let (mut result, key) = db
+pub fn profile_metadata(db: &Connection, id: &str) -> Result<(ProviderProfile, Option<String>)> {
+    let data = db
         .query_row("SELECT * FROM provider_profiles WHERE id=?", [id], |r| {
             Ok((
                 ProviderProfile {
@@ -57,6 +71,11 @@ fn profile(db: &Connection, store: &dyn SecretStore, id: &str) -> Result<Provide
         })
         .optional()?
         .ok_or(ProviderError::ProfileNotFound)?;
+    Ok(data)
+}
+
+fn profile(db: &Connection, store: &dyn SecretStore, id: &str) -> Result<ProviderProfile> {
+    let (mut result, key) = profile_metadata(db, id)?;
     if let Some(key) = key {
         result.has_secret = store.has(&key)?;
     }
@@ -74,6 +93,9 @@ pub fn upsert_profile(
     store: &dyn SecretStore,
     x: UpsertProviderProfileInput,
 ) -> Result<ProviderProfile> {
+    if x.provider_kind == "vertex" {
+        validate_location(x.base_url.as_deref().unwrap_or_default())?;
+    }
     let id = x.id.unwrap_or_else(|| Uuid::new_v4().to_string());
     tx.execute(
         "INSERT INTO provider_profiles(id, name, provider_kind, base_url, default_model, secret_ref,

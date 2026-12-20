@@ -49,7 +49,7 @@ fn person_row(r: &Row<'_>) -> rusqlite::Result<PersonRecord> {
     })
 }
 
-pub(crate) fn person_name(tx: &Transaction<'_>, id: &str) -> Result<String> {
+pub fn person_name(tx: &Transaction<'_>, id: &str) -> Result<String> {
     tx.query_row(
         "SELECT name FROM person WHERE id=? AND deleted_at IS NULL",
         [id],
@@ -134,7 +134,7 @@ fn story_row(r: &Row<'_>) -> rusqlite::Result<StoryRecord> {
     })
 }
 
-pub(crate) fn story(tx: &Transaction<'_>, id: &str) -> Result<StoryRecord> {
+pub fn story(tx: &Transaction<'_>, id: &str) -> Result<StoryRecord> {
     tx.query_row(
         "SELECT * FROM story WHERE id=? AND deleted_at IS NULL AND purged=0",
         [id],

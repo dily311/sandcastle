@@ -178,28 +178,36 @@ impl FakeTaskSpec {
     pub fn canonical_json_and_fingerprint(&self, task_type: &str) -> Result<(String, String), TaskCoreError> {
         let json = serde_json::to_string(self)
             .map_err(|e| TaskCoreError::InvalidInput(format!("spec serialization failed: {e}")))?;
-        if json.len() > MAX_SPEC_JSON_BYTES {
-            return Err(TaskCoreError::InvalidInput(format!(
-                "spec payload exceeds limit ({} > {MAX_SPEC_JSON_BYTES} bytes)",
-                json.len()
-            )));
-        }
-        let mut hasher = Sha256::new();
-        hasher.update(task_type.as_bytes());
-        hasher.update(b"\0");
-        hasher.update(self.spec_version.to_le_bytes());
-        hasher.update(b"\0");
-        hasher.update(self.scope_key.as_bytes());
-        hasher.update(b"\0");
-        hasher.update(json.as_bytes());
-        let digest = hasher.finalize();
-        let hex = digest.iter().fold(String::with_capacity(64), |mut acc, b| {
-            use std::fmt::Write;
-            let _ = write!(&mut acc, "{b:02x}");
-            acc
-        });
-        Ok((json, hex))
+        fingerprint(task_type, self.spec_version, &self.scope_key, json)
     }
+}
+pub(crate) fn fingerprint(
+    task_type: &str,
+    spec_version: u32,
+    scope_key: &str,
+    json: String,
+) -> Result<(String, String), TaskCoreError> {
+    if json.len() > MAX_SPEC_JSON_BYTES {
+        return Err(TaskCoreError::InvalidInput(format!(
+            "spec payload exceeds limit ({} > {MAX_SPEC_JSON_BYTES} bytes)",
+            json.len()
+        )));
+    }
+    let mut hasher = Sha256::new();
+    hasher.update(task_type.as_bytes());
+    hasher.update(b"\0");
+    hasher.update(spec_version.to_le_bytes());
+    hasher.update(b"\0");
+    hasher.update(scope_key.as_bytes());
+    hasher.update(b"\0");
+    hasher.update(json.as_bytes());
+    let digest = hasher.finalize();
+    let hex = digest.iter().fold(String::with_capacity(64), |mut acc, b| {
+        use std::fmt::Write;
+        let _ = write!(&mut acc, "{b:02x}");
+        acc
+    });
+    Ok((json, hex))
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

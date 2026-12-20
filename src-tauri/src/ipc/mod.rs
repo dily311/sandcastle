@@ -176,6 +176,17 @@ pub async fn task_submit_v1(
     })
 }
 
+async fn guard_task_transition(
+    state: &AppState,
+    engine: &TaskManager,
+    id: &str,
+) -> Result<Option<tokio::sync::OwnedMutexGuard<()>>, IpcErrorV1> {
+    match state.store.get() {
+        Some(store) => crate::generation::guard_transition(store, engine, id).await.map(Some),
+        None => Ok(None),
+    }
+}
+
 #[tauri::command]
 #[specta::specta]
 pub async fn task_cancel_v1(
@@ -185,6 +196,7 @@ pub async fn task_cancel_v1(
 ) -> Result<CancelOutcomeV1, IpcErrorV1> {
     let engine = require_engine(&state)?;
     let ver = convert::parse_u64_decimal("expectedVersion", &expected_version)?;
+    let _guard = guard_task_transition(&state, &engine, &task_id).await?;
     let outcome = engine
         .cancel(&task_id, ver)
         .await
@@ -202,6 +214,7 @@ pub async fn task_resume_v1(
 ) -> Result<TaskRecordV1, IpcErrorV1> {
     let engine = require_engine(&state)?;
     let ver = convert::parse_u64_decimal("expectedVersion", &expected_version)?;
+    let _guard = guard_task_transition(&state, &engine, &task_id).await?;
     let task = engine
         .resume(&task_id, ver, acknowledge_risk)
         .await
@@ -218,6 +231,7 @@ pub async fn task_dismiss_v1(
 ) -> Result<TaskRecordV1, IpcErrorV1> {
     let engine = require_engine(&state)?;
     let ver = convert::parse_u64_decimal("expectedVersion", &expected_version)?;
+    let _guard = guard_task_transition(&state, &engine, &task_id).await?;
     let task = engine
         .dismiss(&task_id, ver)
         .await

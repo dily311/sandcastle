@@ -10,29 +10,35 @@ use provider_core as p;
 use story_core as s;
 use tauri::State;
 
-fn error(code: &str) -> IpcErrorV1 {
+pub(crate) fn error(code: &str) -> IpcErrorV1 {
     IpcErrorV1 {
         code: code.into(),
         message: code.into(),
         retryable: matches!(code, "STORY_STORE_UNAVAILABLE" | "STORY_DB_QUEUE_FULL"),
     }
 }
-fn ready(state: &AppState) -> Result<&StoryStore, IpcErrorV1> {
+pub(crate) fn ready(state: &AppState) -> Result<&StoryStore, IpcErrorV1> {
     state
         .store
         .get()
         .filter(|_| matches!(state.lifecycle.current_state(), AppLifecycleState::Ready))
         .ok_or_else(|| error("STORY_STORE_UNAVAILABLE"))
 }
-fn track(state: &AppState, err: s::StoryCoreError) -> IpcErrorV1 {
+pub(crate) fn track(state: &AppState, err: s::StoryCoreError) -> IpcErrorV1 {
     if matches!(err, s::StoryCoreError::ActorLost) {
         state.lifecycle.enter_degraded(err.code());
     }
     error(err.code())
 }
-fn provider_error(e: p::ProviderError) -> s::StoryCoreError {
+pub(crate) fn provider_error(e: p::ProviderError) -> s::StoryCoreError {
     use p::ProviderError::*;
     s::StoryCoreError::Domain(match e {
+        ModelUnpriced => "MODEL_UNPRICED",
+        SecretMissing => "SECRET_MISSING",
+        Auth => "PROVIDER_AUTH_FAILED",
+        Http => "PROVIDER_HTTP_ERROR",
+        Stream => "PROVIDER_STREAM_ERROR",
+        Cancelled => "TASK_CANCELLED",
         SecretStoreError => "SECRET_STORE_ERROR",
         ProfileNotFound => "PROVIDER_PROFILE_NOT_FOUND",
         PaidCallDisabled => "PAID_CALL_DISABLED",
@@ -42,22 +48,22 @@ fn provider_error(e: p::ProviderError) -> s::StoryCoreError {
         Sql(err) => return err.into(),
     })
 }
-fn invalid() -> IpcErrorV1 {
+pub(crate) fn invalid() -> IpcErrorV1 {
     error("VALIDATION_ERROR")
 }
-fn normalize_optional_id(id: Option<String>) -> Option<String> {
+pub(crate) fn normalize_optional_id(id: Option<String>) -> Option<String> {
     id.map(|v| v.trim().to_owned()).filter(|v| !v.is_empty())
 }
-fn required(s: String) -> Result<String, IpcErrorV1> {
+pub(crate) fn required(s: String) -> Result<String, IpcErrorV1> {
     normalize_optional_id(Some(s)).ok_or_else(invalid)
 }
-fn content(value: String) -> Result<String, IpcErrorV1> {
+pub(crate) fn content(value: String) -> Result<String, IpcErrorV1> {
     if value.trim().is_empty() {
         return Err(invalid());
     }
     Ok(value)
 }
-fn ids(values: Vec<String>) -> Result<Vec<String>, IpcErrorV1> {
+pub(crate) fn ids(values: Vec<String>) -> Result<Vec<String>, IpcErrorV1> {
     values.into_iter().map(required).collect()
 }
 fn decimal(value: String) -> Result<i64, IpcErrorV1> {
@@ -462,10 +468,16 @@ pub async fn provider_set_secret_v1(state: State<'_, AppState>, profile_id: Stri
     let store = ready(&state)?;
     let profile_id = required(profile_id)?;
     let id = profile_id.clone();
+    let auth = store.auth.clone();
     let secrets = store.secrets.clone();
     let result = store
         .db
-        .execute_read(move |tx| p::set_secret(tx, secrets.as_ref(), &id, secret.as_deref()).map_err(provider_error))
+        .execute_read(move |tx| {
+            let has = p::set_secret(tx, secrets.as_ref(), &id, secret.as_deref())
+                .map_err(provider_error)?;
+            auth.clear(&id);
+            Ok(has)
+        })
         .await
         .map_err(|err| track(&state, err))?;
     Ok(SecretStatusV1 {

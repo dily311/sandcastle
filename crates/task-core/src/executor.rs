@@ -31,6 +31,7 @@ pub enum ExecutorOutcome {
     Completed { result_text: String },
     Failed(TaskErrorInfo),
     Cancelled,
+    AlreadyFinalized,
 }
 
 /// Optional deterministic hook for child-process crash/failpoint tests.
@@ -45,6 +46,7 @@ pub struct TaskContext {
     cancel: CancellationToken,
     db: DbActorHandle,
     progress_seq: AtomicU64,
+    pub(crate) completion: Arc<std::sync::OnceLock<(u64, u64)>>,
     publish_progress: ProgressPublisher,
     failpoint: Option<FailpointHook>,
 }
@@ -69,9 +71,25 @@ impl TaskContext {
             cancel,
             db,
             progress_seq: AtomicU64::new(0),
+            completion: Arc::default(),
             publish_progress,
             failpoint,
         }
+    }
+
+    /// Commit while the caller still holds its external finalization lock.
+    pub async fn finalize_completed_now(&self, result_text: String) -> Result<(), TaskCoreError> {
+        let (task, revision) = self
+            .db
+            .complete_attempt(
+                self.task_id.clone(),
+                self.attempt_id.clone(),
+                self.task_version,
+                result_text,
+            )
+            .await?;
+        let _ = self.completion.set((revision, task.version));
+        Ok(())
     }
 
     pub fn cancel_token(&self) -> &CancellationToken {

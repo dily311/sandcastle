@@ -78,3 +78,13 @@ mod model;
 pub use model::*;
 mod events;
 pub use events::*;
+
+pub const GENERATION_MIGRATION: SchemaMigration = SchemaMigration {
+    id: 4,
+    name: "0004_generation_v1",
+    sql: include_str!("../0004_generation_v1.sql"),
+};
+pub use rusqlite::Transaction as StoryTransaction;
+
+mod generation;
+pub use generation::*;

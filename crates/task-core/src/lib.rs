@@ -11,8 +11,14 @@ pub(crate) mod state;
 
 pub const CRATE_VERSION: &str = env!("CARGO_PKG_VERSION");
 
-pub use executor::{ExecutorOutcome, FailpointHook, FakeTaskExecutor, NoopEventSink, TaskContext, TaskEventSink, TaskExecutor};
-pub use manager::{TaskManager, TaskManagerConfig, ABORT_JOIN_TIMEOUT, CANCEL_GRACE, DEFAULT_CONCURRENCY};
+pub use executor::{
+    ExecutorOutcome, FailpointHook, FakeTaskExecutor, NoopEventSink, TaskContext, TaskEventSink,
+    TaskExecutor,
+};
+pub use manager::{
+    TaskCompletionObserver, TaskManager, TaskManagerConfig, ABORT_JOIN_TIMEOUT, CANCEL_GRACE,
+    DEFAULT_CONCURRENCY,
+};
 pub use model::{
     has_unresolved_effect, AttemptRecord, AttemptStatus, CancelOutcome, DbMetaInfo, DispatchState,
     EngineHealthStats, FakeBehavior, FakeTaskSpec, ProgressSnapshot, RevisionSnapshot,

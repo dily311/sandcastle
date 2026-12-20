@@ -138,6 +138,7 @@ fn initialize(path: &Path, migrations: Vec<SchemaMigration>) -> Result<Connectio
 
 type Job = Box<dyn FnOnce(&mut Connection) + Send>;
 enum Control {
+    Run(Job),
     DrainAndClose(oneshot::Sender<bool>),
 }
 struct Actor {
@@ -185,19 +186,36 @@ impl StoryDbActor {
                     return;
                 }
                 loop {
-                    if let Ok(Control::DrainAndClose(done)) = stop.try_recv() {
-                        for run in rx.try_iter() {
+                    // Admission and the close barrier are serialized by jobs.
+                    // No accepted control write can follow DrainAndClose.
+                    match stop.try_recv() {
+                        Ok(Control::Run(run)) => {
                             run(&mut db);
+                            continue;
                         }
-                        let _ = done.send(db.close().is_ok());
-                        return;
+                        Ok(Control::DrainAndClose(done)) => {
+                            for run in rx.try_iter() {
+                                run(&mut db);
+                            }
+                            let _ = done.send(db.close().is_ok());
+                            return;
+                        }
+                        Err(_) => {}
                     }
                     match rx.try_recv() {
                         Ok(run) => run(&mut db),
                         Err(mpsc::TryRecvError::Empty) => thread::park(),
                         Err(mpsc::TryRecvError::Disconnected) => {
-                            if let Ok(Control::DrainAndClose(done)) = stop.try_recv() {
-                                let _ = done.send(db.close().is_ok());
+                            // Sender dropped between the two polls. Finish any
+                            // accepted controls (including a racing close).
+                            for cmd in stop.try_iter() {
+                                match cmd {
+                                    Control::Run(run) => run(&mut db),
+                                    Control::DrainAndClose(done) => {
+                                        let _ = done.send(db.close().is_ok());
+                                        return;
+                                    }
+                                }
                             }
                             return;
                         }
@@ -213,6 +231,7 @@ impl StoryDbActor {
     }
     async fn execute<R: Send + 'static>(
         &self,
+        priority: bool,
         behavior: TransactionBehavior,
         f: impl FnOnce(&Transaction<'_>) -> Result<R> + Send + 'static,
     ) -> Result<R> {
@@ -226,17 +245,21 @@ impl StoryDbActor {
             })();
             let _ = send.send(result);
         });
-        self.0
-            .jobs
-            .lock()
-            .map_err(|_| Error::ActorLost)?
-            .as_ref()
-            .ok_or(Error::Unavailable)?
-            .try_send(job)
-            .map_err(|e| match e {
-                TrySendError::Full(_) => Error::QueueFull,
-                TrySendError::Disconnected(_) => Error::ActorLost,
-            })?;
+        {
+            let admission = self.0.jobs.lock().map_err(|_| Error::ActorLost)?;
+            let normal = admission.as_ref().ok_or(Error::Unavailable)?;
+            if priority {
+                self.0
+                    .control
+                    .send(Control::Run(job))
+                    .map_err(|_| Error::ActorLost)?;
+            } else {
+                normal.try_send(job).map_err(|e| match e {
+                    TrySendError::Full(_) => Error::QueueFull,
+                    TrySendError::Disconnected(_) => Error::ActorLost,
+                })?;
+            }
+        }
         self.0.thread.unpark();
         recv.await.map_err(|_| Error::ActorLost)?
     }
@@ -244,13 +267,25 @@ impl StoryDbActor {
         &self,
         f: impl FnOnce(&Transaction<'_>) -> Result<R> + Send + 'static,
     ) -> Result<R> {
-        self.execute(TransactionBehavior::Deferred, f).await
+        self.execute(false, TransactionBehavior::Deferred, f).await
     }
     pub async fn execute_write<R: Send + 'static>(
         &self,
         f: impl FnOnce(&Transaction<'_>) -> Result<R> + Send + 'static,
     ) -> Result<R> {
-        self.execute(TransactionBehavior::Immediate, f).await
+        self.execute(false, TransactionBehavior::Immediate, f).await
+    }
+    pub async fn execute_control_read<R: Send + 'static>(
+        &self,
+        f: impl FnOnce(&Transaction<'_>) -> Result<R> + Send + 'static,
+    ) -> Result<R> {
+        self.execute(true, TransactionBehavior::Deferred, f).await
+    }
+    pub async fn execute_control_write<R: Send + 'static>(
+        &self,
+        f: impl FnOnce(&Transaction<'_>) -> Result<R> + Send + 'static,
+    ) -> Result<R> {
+        self.execute(true, TransactionBehavior::Immediate, f).await
     }
     pub fn begin_close(&self) -> Option<oneshot::Receiver<bool>> {
         let mut jobs = self.0.jobs.lock().ok()?;

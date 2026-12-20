@@ -5,6 +5,7 @@ edition = "2021"
 license = "AGPL-3.0"
 
 [dependencies]
+serde = { version="1", features=["derive"] }
 rusqlite = { version = "0.39", features = ["bundled", "serde_json"] }
 story-core = { path = "../story-core" }
 

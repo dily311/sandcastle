@@ -4,13 +4,16 @@ use std::{path::Path, sync::Arc, time::Instant};
 use story_core::{Result, SchemaMigration, StoryDbActor};
 use task_core::{ShutdownDrainOutcome, TaskManager};
 
+#[derive(Clone)]
 pub struct StoryStore {
+    pub coordinator: Arc<crate::generation::AttemptFinalizeCoordinator>,
+    pub auth: Arc<provider_core::VertexAuthCache>,
     pub db: StoryDbActor,
     pub hook: Arc<memory_core::MemoryMutationHook>,
     pub secrets: Arc<dyn SecretStore>,
 }
 impl StoryStore {
-    fn open_file(dir: &Path) -> Result<Self> {
+    pub(crate) fn open_file(dir: &Path) -> Result<Self> {
         let migrations = vec![
             story_core::STORY_MIGRATION,
             SchemaMigration {
@@ -23,9 +26,12 @@ impl StoryStore {
                 name: "0003_provider_meta_v1",
                 sql: provider_core::SCHEMA_V1_SQL,
             },
+            story_core::GENERATION_MIGRATION,
         ];
         let db = StoryDbActor::open_file(dir.join("story.db"), migrations)?;
         Ok(Self {
+            auth: Arc::default(),
+            coordinator: Arc::default(),
             db,
             hook: Arc::new(memory_core::MemoryMutationHook),
             secrets: Arc::new(PlatformSecretStore::new(dir)),
@@ -37,8 +43,20 @@ fn record_cleanup(ctrl: &LifecycleController, outcome: ShutdownDrainOutcome) {
         ctrl.force_unclean_exit("STARTUP_CLEANUP_DEGRADED");
     }
 }
-pub async fn open_after_tasks(dir: &Path, mgr: &TaskManager, ctrl: &LifecycleController) -> Result<StoryStore> {
-    let result = StoryStore::open_file(dir);
+pub async fn open_after_tasks(dir: &Path, mgr: &Arc<TaskManager>, ctrl: &LifecycleController) -> Result<StoryStore> {
+    let result = match StoryStore::open_file(dir) {
+        Ok(store) => match crate::generation::initialize(mgr, &store).await {
+            Ok(()) => Ok(store),
+            Err(err) => {
+                record_cleanup(ctrl, mgr.shutdown(SHUTDOWN_DEADLINE).await);
+                if !store.db.drain_and_close(SHUTDOWN_DEADLINE).await {
+                    ctrl.force_unclean_exit("STARTUP_CLEANUP_DEGRADED");
+                }
+                return Err(err);
+            }
+        },
+        Err(err) => Err(err),
+    };
     if result.is_err() {
         record_cleanup(ctrl, mgr.shutdown(SHUTDOWN_DEADLINE).await);
     }
@@ -124,7 +142,7 @@ mod tests {
             db.execute_read(|tx| Ok(tx.query_row("SELECT schema_version FROM story_meta", [], |r| r.get::<_, i64>(0))?))
                 .await
                 .unwrap(),
-            3
+            4
         );
         let (entered, waiting) = tokio::sync::oneshot::channel();
         let (release, blocked) = std::sync::mpsc::channel();
@@ -161,4 +179,43 @@ mod tests {
         );
         assert!(db.execute_read(|_| Ok(())).await.is_err());
     }
+}
+
+#[tokio::test]
+async fn backup_v3_before_generation_migration() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("story.db");
+    let db = StoryDbActor::open_file(
+        path.clone(),
+        vec![
+            story_core::STORY_MIGRATION,
+            SchemaMigration {
+                id: 2,
+                name: "0002_memory_v1",
+                sql: memory_core::SCHEMA_V1_SQL,
+            },
+            SchemaMigration {
+                id: 3,
+                name: "0003_provider_meta_v1",
+                sql: provider_core::SCHEMA_V1_SQL,
+            },
+        ],
+    )
+    .unwrap();
+    assert!(db.drain_and_close(SHUTDOWN_DEADLINE).await);
+    let store = StoryStore::open_file(dir.path()).unwrap();
+    store
+        .db
+        .execute_read(|tx| {
+            assert_eq!(tx.query_row("SELECT count(*) FROM generation_receipts", [], |r| r.get::<_, i64>(0))?, 0);
+            assert!(!tx.prepare("PRAGMA foreign_key_check")?.exists([])?);
+            Ok(())
+        })
+        .await
+        .unwrap();
+    assert!(std::fs::read_dir(dir.path().join("backups"))
+        .unwrap()
+        .flatten()
+        .any(|e| e.file_name().to_string_lossy().starts_with("story-pre-v4-")));
+    assert!(store.db.drain_and_close(SHUTDOWN_DEADLINE).await);
 }

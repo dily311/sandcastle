@@ -497,6 +497,55 @@ impl TaskRepo {
         })
     }
 
+    pub(crate) fn attempt_state(
+        &self,
+        id: &str,
+    ) -> Result<Option<(TaskStatus, DispatchState)>, TaskCoreError> {
+        let row = self
+            .conn
+            .query_row(
+                "SELECT status,dispatch_state FROM task_attempts WHERE id=?",
+                [id],
+                |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)),
+            )
+            .optional()
+            .map_err(db_err)?;
+        row.map(|(s, d)| Ok((parse_task_status(&s)?, parse_dispatch_state(&d)?)))
+            .transpose()
+    }
+
+    pub(crate) fn reconcile(
+        &mut self,
+        id: &str,
+        winner: &str,
+        text: &str,
+    ) -> Result<Option<(TaskRecord, u64)>, TaskCoreError> {
+        let tx = self
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(db_err)?;
+        let Some(task) = read_task_with_attempts_opt(&tx, id)? else {
+            return Ok(None);
+        };
+        if task.status.is_terminal() {
+            return Ok(None);
+        }
+        if !matches!(
+            task.status,
+            TaskStatus::Running | TaskStatus::Failed | TaskStatus::Interrupted
+        ) || task
+            .active_attempt_id
+            .as_deref()
+            .is_some_and(|active| active != winner)
+        {
+            return Err(TaskCoreError::StaleAttemptWrite {
+                task_id: id.into(),
+                attempt_id: winner.into(),
+            });
+        }
+        Self::finish_completion(tx, id, winner, task.version, text, true).map(Some)
+    }
+
     pub(crate) fn complete_attempt(
         &mut self,
         task_id: &str,
@@ -508,7 +557,23 @@ impl TaskRepo {
             .conn
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(db_err)?;
-
+        Self::finish_completion(
+            tx,
+            task_id,
+            attempt_id,
+            expected_task_version,
+            result_text,
+            false,
+        )
+    }
+    fn finish_completion(
+        tx: Transaction<'_>,
+        task_id: &str,
+        attempt_id: &str,
+        expected_task_version: u64,
+        result_text: &str,
+        receipt: bool,
+    ) -> Result<(TaskRecord, u64), TaskCoreError> {
         let ts = now_ms();
         let result_json = serde_json::to_string(&serde_json::json!({ "text": result_text }))
             .map_err(|e| TaskCoreError::Database(e.to_string()))?;
@@ -523,10 +588,17 @@ impl TaskRepo {
                      version = version + 1,
                      updated_at = ?2
                  WHERE id = ?3
-                   AND status = 'running'
-                   AND active_attempt_id = ?4
+                   AND ((status = 'running' AND active_attempt_id = ?4)
+                        OR (?6 AND status IN ('failed','interrupted')) )
                    AND version = ?5",
-                params![result_json, ts, task_id, attempt_id, expected_task_version as i64],
+                params![
+                    result_json,
+                    ts,
+                    task_id,
+                    attempt_id,
+                    expected_task_version as i64,
+                    receipt
+                ],
             )
             .map_err(db_err)?;
 
@@ -547,8 +619,8 @@ impl TaskRepo {
                      END,
                      finished_at = ?1,
                      error_json = NULL
-                 WHERE id = ?2 AND task_id = ?3 AND status = 'running'",
-                params![ts, attempt_id, task_id],
+                 WHERE id = ?2 AND task_id = ?3 AND (status = 'running' OR (?4 AND status IN ('failed','interrupted')))",
+                params![ts, attempt_id, task_id, receipt],
             )
             .map_err(db_err)?;
 
