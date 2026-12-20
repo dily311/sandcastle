@@ -1,7 +1,17 @@
 #![cfg_attr(not(test), deny(clippy::unwrap_used, clippy::expect_used))]
 
+pub const SURFACES_MIGRATION: SchemaMigration = SchemaMigration {
+    needs_fk_rebuild: true,
+    id: 7,
+    name: "0007_surfaces_schedule_v1",
+    sql: include_str!("../0007_surfaces_schedule_v1.sql"),
+};
+mod surfaces;
+pub use surfaces::*;
 mod actor;
 mod domain;
+pub mod read_view;
+pub mod schedule;
 pub use actor::*;
 pub use domain::*;
 use rusqlite::Transaction;
@@ -87,11 +97,12 @@ mod events;
 pub use events::*;
 
 pub const GENERATION_MIGRATION: SchemaMigration = SchemaMigration {
+    needs_fk_rebuild: false,
     id: 4,
     name: "0004_generation_v1",
     sql: include_str!("../0004_generation_v1.sql"),
 };
-pub use rusqlite::Transaction as StoryTransaction;
+pub use rusqlite::{self, Transaction as StoryTransaction};
 
 mod generation;
 pub use generation::*;

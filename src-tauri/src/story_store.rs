@@ -6,6 +6,7 @@ use task_core::{ShutdownDrainOutcome, TaskManager};
 
 #[derive(Clone)]
 pub struct StoryStore {
+    pub(crate) task_path:std::path::PathBuf,
     pub coordinator: Arc<crate::generation::AttemptFinalizeCoordinator>,
     pub auth: Arc<provider_core::VertexAuthCache>,
     pub db: StoryDbActor,
@@ -13,14 +14,18 @@ pub struct StoryStore {
     pub secrets: Arc<dyn SecretStore>,
 }
 fn migrations() -> Vec<SchemaMigration> {
+    use sha2::{Digest, Sha256};
+    story_core::install_pair_digest(|bytes| Sha256::digest(bytes).into());
     vec![
         story_core::STORY_MIGRATION,
         SchemaMigration {
+            needs_fk_rebuild: false,
             id: 2,
             name: "0002_memory_v1",
             sql: memory_core::SCHEMA_V1_SQL,
         },
         SchemaMigration {
+            needs_fk_rebuild: false,
             id: 3,
             name: "0003_provider_meta_v1",
             sql: provider_core::SCHEMA_V1_SQL,
@@ -28,6 +33,7 @@ fn migrations() -> Vec<SchemaMigration> {
         story_core::GENERATION_MIGRATION,
         story_core::LIBRARY_MIGRATION,
         story_core::MEMORY_OPS_MIGRATION,
+        story_core::SURFACES_MIGRATION,
     ]
 }
 impl StoryStore {
@@ -35,6 +41,7 @@ impl StoryStore {
         let migrations = migrations();
         let db = StoryDbActor::open_file(dir.join("story.db"), migrations)?;
         Ok(Self {
+            task_path:dir.join("tasks.db"),
             auth: Arc::default(),
             coordinator: Arc::default(),
             db,
@@ -147,7 +154,7 @@ mod tests {
             db.execute_read(|tx| Ok(tx.query_row("SELECT schema_version FROM story_meta", [], |r| r.get::<_, i64>(0))?))
                 .await
                 .unwrap(),
-            6
+            7
         );
         let (entered, waiting) = tokio::sync::oneshot::channel();
         let (release, blocked) = std::sync::mpsc::channel();
@@ -188,10 +195,24 @@ mod tests {
 
 #[tokio::test]
 async fn standalone_and_combined_migration_backups() {
-    for (from, to) in [(3, 4), (4, 5), (3, 5), (5, 6), (3, 6)] {
+    for (from, to) in [(3, 4), (4, 5), (3, 5), (5, 6), (3, 6), (6, 7), (3, 7)] {
         let dir = tempfile::tempdir().unwrap();
         let open = |n| StoryDbActor::open_file(dir.path().join("story.db"), migrations().into_iter().take(n).collect()).unwrap();
-        assert!(open(from).drain_and_close(SHUTDOWN_DEADLINE).await);
+        let old = open(from);
+        old.execute_write(|tx| {
+            tx.execute_batch(
+                "INSERT INTO person(id,kind,name,created_at,updated_at) VALUES('a','persona','A',0,0);
+            INSERT INTO story(id,title,persona_id,clock_at,created_at,updated_at) VALUES('s','Book','a',0,0,0);
+            INSERT INTO event(story_id,seq,uid,at_ms,real_at_ms,channel,kind,body) VALUES('s',1,'uid',0,0,'scene','user','preserved');
+            INSERT INTO event_audience VALUES('s',1,'a');
+            INSERT INTO threads(id,story_id,channel,created_at) VALUES('t','s','scene',0);
+            INSERT INTO thread_events(story_id,seq,thread_id,op) VALUES('s',1,'t','create');",
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+        assert!(old.drain_and_close(SHUTDOWN_DEADLINE).await);
         let db = open(to);
         db.execute_read(move |tx| {
             assert_eq!(tx.query_row("SELECT schema_version FROM story_meta", [], |r| r.get::<_, i64>(0))?, to as i64);
@@ -201,6 +222,38 @@ async fn standalone_and_combined_migration_backups() {
         })
         .await
         .unwrap();
+        if to == 7 {
+            db.execute_write(|tx| {
+                assert_eq!(tx.query_row("PRAGMA foreign_keys", [], |r| r.get::<_, u32>(0))?, 1);
+                assert_eq!(tx.query_row("PRAGMA legacy_alter_table", [], |r| r.get::<_, u32>(0))?, 0);
+                assert!(tx.prepare("SELECT 1 FROM event_body_fts WHERE event_body_fts MATCH 'preserved'")?.exists([])?);
+                story_core::require_cast(tx, "s", "a")?;
+                for (i, c) in ["board:town", "letter:p_123456789012345678901234", "notice:guild"].into_iter().enumerate() {
+                    let n = i as i64 + 2;
+                    tx.execute(
+                        "INSERT INTO event(story_id,seq,uid,at_ms,real_at_ms,channel,kind,body) VALUES('s',?1,?2,0,0,?2,'assistant','inserted')",
+                        (n, c),
+                    )?;
+                    tx.execute("INSERT INTO threads(id,story_id,channel,created_at) VALUES(?1,'s',?1,0)", [c])?;
+                    tx.execute(
+                        "INSERT INTO held_drafts(id,attempt_id,story_id,channel,audience_ids_json,content,conflict_reason,snapshot_seq,current_seq,created_at)
+                        VALUES(?1,?1,'s',?1,'[]','','test',0,0,0)",
+                        [c],
+                    )?;
+                    assert!(tx.prepare("SELECT 1 FROM event_body_fts WHERE event_body_fts MATCH 'inserted'")?.exists([])?);
+                    tx.execute("UPDATE event SET body='modified' WHERE seq=?", [n])?;
+                    assert!(tx.prepare("SELECT 1 FROM event_body_fts WHERE event_body_fts MATCH 'modified'")?.exists([])?);
+                    tx.execute("DELETE FROM event WHERE seq=?", [n])?;
+                    assert!(!tx
+                        .prepare("SELECT 1 FROM event_body_fts WHERE event_body_fts MATCH 'modified OR inserted'")?
+                        .exists([])?);
+                }
+                assert!(!tx.prepare("PRAGMA foreign_key_check")?.exists([])?);
+                Ok(())
+            })
+            .await
+            .unwrap();
+        }
         assert!(std::fs::read_dir(dir.path().join("backups"))
             .unwrap()
             .flatten()

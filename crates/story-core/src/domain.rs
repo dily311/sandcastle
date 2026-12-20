@@ -1,4 +1,7 @@
-use crate::{model::*, new_id, now_ms, Result, StoryCoreError as Error, INVALID};
+use crate::{
+    add_cast, fork_surfaces, model::*, new_id, now_ms, surfaces_installed, Result,
+    StoryCoreError as Error, INVALID,
+};
 use rusqlite::{params, OptionalExtension, Row, Transaction};
 
 // Both cutoffs are cumulative, including when an intermediate shadow is bypassed.
@@ -149,7 +152,7 @@ pub fn create_story(tx: &Transaction<'_>, x: CreateStoryInput) -> Result<StoryRe
         person_name(tx, id)?;
     }
     bump_revision(tx)?;
-    Ok(tx.query_row(
+    let record = tx.query_row(
         "INSERT INTO story(id, title, persona_id, clock_driver, clock_at, clock_cap_hours,
                  meta_json, created_at, updated_at, clock_anchor_real_at)
              VALUES(?1,?2,?3,?4,?5,?6, coalesce(?7, '{}'),?8,?8,
@@ -165,7 +168,11 @@ pub fn create_story(tx: &Transaction<'_>, x: CreateStoryInput) -> Result<StoryRe
             now_ms(),
         ],
         story_row,
-    )?)
+    )?;
+    if surfaces_installed(tx)? {
+        add_cast(tx, &record.id, record.persona_id.iter())?;
+    }
+    Ok(record)
 }
 
 pub fn list_stories(tx: &Transaction<'_>, deleted: bool) -> Result<Vec<StoryRecord>> {
@@ -222,6 +229,9 @@ pub fn fork_story(
     )?;
     crate::library::fork_library(tx, parent, &child.id, seq)?;
     crate::recompute_all_watermarks(tx, &child.id)?;
+    if surfaces_installed(tx)? {
+        fork_surfaces(tx, parent, &child.id, seq)?;
+    }
     Ok(child)
 }
 

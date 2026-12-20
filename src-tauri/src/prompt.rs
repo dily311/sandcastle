@@ -55,7 +55,21 @@ impl Library {
 pub(super) fn library_fingerprint(tx: &Tx<'_>, spec: &GenerateTaskSpecV1) -> s::Result<[u8; 32]> {
     Library::load(tx, spec)?.fingerprint()
 }
+pub(super) fn handoff(tx: &Tx<'_>, spec: &GenerateTaskSpecV1) -> s::Result<(String, [u8; 32])> {
+    let mut recap = String::new();
+    let mut hash = Sha256::new();
+    if spec.channel == "scene" {
+        for e in s::live_handoff(tx, &spec.story_id, &destination(tx, spec)?)? {
+            let row = json!([e.seq, e.rev, e.channel, e.actor_name, e.body]).to_string();
+            hash.update(row.as_bytes());
+            line(&mut recap, &row)?;
+        }
+    }
+    Ok((recap, hash.finalize().into()))
+}
 struct Source {
+    recap: String,
+    handoff_digest: [u8; 32],
     spec: GenerateTaskSpecV1,
     profile: Option<p::ProviderProfile>,
     viewers: Vec<String>,
@@ -73,12 +87,15 @@ struct Source {
 }
 fn load(tx: &Tx<'_>, spec: GenerateTaskSpecV1) -> s::Result<Source> {
     let id = &spec.story_id;
+    authorize(tx, &spec)?;
     let viewers = effective_viewers(tx, &spec)?;
-    let timeline = s::timeline(tx, id, Some(&spec.channel), &viewers, u32::MAX)?;
+    let story = s::story(tx, id)?;
+    let history = s::authorized_history(tx, id, &spec.channel, &viewers)?;
+    let (recap, handoff_digest) = handoff(tx, &spec)?;
     let current = format!("user:{}", spec.request_id);
-    let events = timeline.events.into_iter().filter(|e| spec.request_id.is_empty() || e.uid != current).collect();
+    let events = history.into_iter().filter(|e| spec.request_id.is_empty() || e.uid != current).collect();
     let mut cards = vec![];
-    for who in spec.speaker_ids.iter().chain(&timeline.story.persona_id) {
+    for who in spec.speaker_ids.iter().chain(&story.persona_id) {
         cards.push(tx.query_row("SELECT name,card_json FROM person WHERE id=? AND deleted_at IS NULL", [who], |r| {
             Ok((r.get(0)?, r.get(1)?))
         })?);
@@ -97,8 +114,10 @@ fn load(tx: &Tx<'_>, spec: GenerateTaskSpecV1) -> s::Result<Source> {
         (Some(p), k)
     };
     Ok(Source {
+        recap,
+        handoff_digest,
         meta: s::raw_story_meta(tx, id)?.ok_or(Domain("STORY_NOT_FOUND"))?,
-        now: timeline.story.clock.effective_clock_at_ms,
+        now: story.clock.effective_clock_at_ms,
         cutoff: s::library_binding(tx, id)?.cutoff,
         latest: s::latest_channel_seq(tx, id, &spec.channel)?,
         speakers: s::speaker_latest_seqs(tx, id, &viewers)?,
@@ -239,6 +258,8 @@ fn assemble_generation(source: Source) -> s::Result<Prepared> {
         ranked,
     } = source.window()?;
     let Source {
+        recap,
+        handoff_digest,
         spec,
         profile,
         viewers,
@@ -339,6 +360,10 @@ fn assemble_generation(source: Source) -> s::Result<Prepared> {
             }
         }
     }
+    if !recap.is_empty() {
+        line(&mut dynamic, "Recent handoff:")?;
+        line(&mut dynamic, &recap)?;
+    }
     line(&mut dynamic, "Memory:")?;
     let history = old
         .iter()
@@ -389,6 +414,7 @@ fn assemble_generation(source: Source) -> s::Result<Prepared> {
     let short = plan.bucket1_used_tokens.saturating_sub(ranked.pinned_tokens());
     let recall = ranked.accept(now, short, plan.bucket2_dynamic_budget, selected);
     let snapshot = GenerationSnapshot {
+        handoff_digest,
         recall,
         viewers,
         spec,

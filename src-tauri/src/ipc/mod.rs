@@ -249,6 +249,9 @@ pub async fn task_cancel_v1(
         .cancel(&task_id, ver)
         .await
         .map_err(|err| map_and_track_degraded(&state, err))?;
+    if let (Some(store), task_core::CancelOutcome::Cancelled { task, .. }) = (state.store.get(), &outcome) {
+        crate::generation::proactive::cancelled(store, task).await?;
+    }
     Ok(convert::from_cancel_outcome(outcome))
 }
 
@@ -284,6 +287,9 @@ pub async fn task_dismiss_v1(
         .dismiss(&task_id, ver)
         .await
         .map_err(|err| map_and_track_degraded(&state, err))?;
+    if let Some(store) = state.store.get() {
+        crate::generation::proactive::cancelled(store, &task).await?;
+    }
     Ok(convert::from_task(task))
 }
 

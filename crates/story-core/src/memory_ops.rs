@@ -2,6 +2,7 @@ use crate::*;
 use rusqlite::params;
 
 pub const MEMORY_OPS_MIGRATION: SchemaMigration = SchemaMigration {
+    needs_fk_rebuild: false,
     id: 6,
     name: "0006_memory_ops_v1",
     sql: include_str!("../0006_memory_ops_v1.sql"),

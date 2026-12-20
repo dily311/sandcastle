@@ -13,12 +13,14 @@ use std::{
 use tokio::sync::oneshot;
 
 pub struct SchemaMigration {
+    pub needs_fk_rebuild: bool,
     pub id: u32,
     pub name: &'static str,
     pub sql: &'static str,
 }
 
 pub const STORY_MIGRATION: SchemaMigration = SchemaMigration {
+    needs_fk_rebuild: false,
     id: 1,
     name: "0001_story_v1",
     sql: crate::SCHEMA_V1_SQL,
@@ -69,8 +71,18 @@ fn backup(conn: &Connection, path: &Path, target: u32) -> Result<()> {
     Ok(())
 }
 
+struct RebuildGuard<'a>(&'a Connection);
+
+impl Drop for RebuildGuard<'_> {
+    fn drop(&mut self) {
+        let _ = self
+            .0
+            .execute_batch("PRAGMA foreign_keys=ON; PRAGMA legacy_alter_table=OFF;");
+    }
+}
+
 fn initialize(path: &Path, migrations: Vec<SchemaMigration>) -> Result<Connection> {
-    let mut db = Connection::open(path)?;
+    let db = Connection::open(path)?;
     db.execute_batch(
         "PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA foreign_keys=ON; PRAGMA busy_timeout=500;",
     )?;
@@ -116,24 +128,33 @@ fn initialize(path: &Path, migrations: Vec<SchemaMigration>) -> Result<Connectio
         backup(&db, path, supported)?;
     }
     for migration in migrations.into_iter().filter(|m| i64::from(m.id) > found) {
-        let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        tx.execute_batch(migration.sql)?;
-        if migration.id == 1 {
-            tx.execute(
-                "INSERT INTO story_meta(id,database_id,schema_version) VALUES(1,?1,1)",
-                [new_id()],
-            )?;
-        }
-        tx.execute(
-            "UPDATE story_meta SET schema_version=?1 WHERE id=1",
-            [migration.id],
-        )?;
-        if tx.prepare("PRAGMA foreign_key_check")?.exists([])? {
-            return Err(Error::MigrationIntegrityFailed);
-        }
-        tx.commit()?;
+        migrate(&db, migration)?;
     }
     Ok(db)
+}
+
+fn migrate(db: &Connection, migration: SchemaMigration) -> Result<()> {
+    let _restore = migration.needs_fk_rebuild.then_some(db).map(RebuildGuard);
+    if migration.needs_fk_rebuild {
+        db.execute_batch("PRAGMA foreign_keys=OFF; PRAGMA legacy_alter_table=ON;")?;
+    }
+    let tx = Transaction::new_unchecked(db, TransactionBehavior::Immediate)?;
+    tx.execute_batch(migration.sql)?;
+    if migration.id == 1 {
+        tx.execute(
+            "INSERT INTO story_meta(id,database_id,schema_version) VALUES(1,?1,1)",
+            [new_id()],
+        )?;
+    }
+    tx.execute(
+        "UPDATE story_meta SET schema_version=?1 WHERE id=1",
+        [migration.id],
+    )?;
+    if tx.prepare("PRAGMA foreign_key_check")?.exists([])? {
+        return Err(Error::MigrationIntegrityFailed);
+    }
+    tx.commit()?;
+    Ok(())
 }
 
 type Job = Box<dyn FnOnce(&mut Connection) + Send>;
@@ -302,4 +323,40 @@ impl StoryDbActor {
         };
         !budget.is_zero() && matches!(tokio::time::timeout(budget, recv).await, Ok(Ok(true)))
     }
+}
+
+#[test]
+fn failed_rebuild_rolls_back_before_restoring_both_pragmas() {
+    let db = Connection::open_in_memory().unwrap();
+    db.execute_batch("PRAGMA foreign_keys=ON;").unwrap();
+    migrate(&db, STORY_MIGRATION).unwrap();
+    let broken=SchemaMigration{
+        id:7,name:"broken",needs_fk_rebuild:true,
+        sql:"INSERT INTO story(id,title,persona_id,clock_at,created_at,updated_at) VALUES('bad','bad','missing',0,0,0);",
+    };
+    assert!(matches!(
+        migrate(&db, broken),
+        Err(Error::MigrationIntegrityFailed)
+    ));
+    assert_eq!(
+        db.query_row("PRAGMA foreign_keys", [], |r| r.get::<_, i64>(0))
+            .unwrap(),
+        1
+    );
+    assert_eq!(
+        db.query_row("PRAGMA legacy_alter_table", [], |r| r.get::<_, i64>(0))
+            .unwrap(),
+        0
+    );
+    assert!(!db
+        .prepare("SELECT 1 FROM story")
+        .unwrap()
+        .exists([])
+        .unwrap());
+    assert_eq!(
+        db.query_row("SELECT schema_version FROM story_meta", [], |r| r
+            .get::<_, i64>(0))
+            .unwrap(),
+        1
+    );
 }

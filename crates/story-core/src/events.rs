@@ -58,6 +58,16 @@ pub fn next_seq(tx: &Transaction<'_>, id: &str) -> Result<i64> {
 pub fn append_event(tx: &Transaction<'_>, x: AppendEventInput) -> Result<EventRecord> {
     let id = &x.story_id;
     let clock = story(tx, id)?.clock;
+    if surfaces_installed(tx)? {
+        validate_canonical_channel_audience(
+            tx,
+            id,
+            &x.channel,
+            x.actor_id.as_slice(),
+            &x.audience_ids,
+        )?;
+        add_cast(tx, id, x.actor_id.iter().chain(&x.audience_ids))?;
+    }
     let seq = next_seq(tx, id)?;
     let name = x
         .actor_id
@@ -216,6 +226,12 @@ pub fn mutate_event(
     )?;
     hook.after_event_mutated(tx, &ctx)?;
     if purge {
+        if surfaces_installed(tx)? {
+            tx.execute(
+                "DELETE FROM read_annotations WHERE story_id=? AND event_seq=?",
+                params![id, seq],
+            )?;
+        }
         if memory_ops_installed(tx)? {
             tx.execute(
                 "DELETE FROM memory_generation_usages WHERE story_id=? AND event_seq=?",
@@ -343,6 +359,15 @@ pub fn ensure_user_event(
     request: &str,
     mut input: AppendEventInput,
 ) -> Result<()> {
+    if surfaces_installed(tx)? {
+        validate_canonical_channel_audience(
+            tx,
+            &input.story_id,
+            &input.channel,
+            input.actor_id.as_slice(),
+            &input.audience_ids,
+        )?;
+    }
     let uid = format!("user:{request}");
     let matches: Option<bool> = tx
         .query_row(
