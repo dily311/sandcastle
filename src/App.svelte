@@ -5,15 +5,18 @@
 	import StoryTab from "$/lib/components/StoryTab.svelte";
 	import MemoryTab from "$/lib/components/MemoryTab.svelte";
 	import ProviderTab from "$/lib/components/ProviderTab.svelte";
+	import GenerateTab from "$/lib/components/GenerateTab.svelte";
 	import type { TaskTransport } from "$/lib/ipc/transport";
 	import { createPhase1Store } from "$/lib/phase1Store.svelte";
+	import { createPhase2Store } from "$/lib/phase2Store.svelte";
 	import { createTaskStore } from "$/lib/taskStore.svelte";
 
-	type TabId = "tasks" | "story" | "memory" | "provider";
+	type TabId = "tasks" | "story" | "memory" | "provider" | "generate";
 
 	let { transport, preview = false }: { transport: TaskTransport; preview?: boolean } = $props();
 	const store = createTaskStore(untrack(() => transport));
 	const phase1 = createPhase1Store(untrack(() => transport));
+	const phase2 = createPhase2Store(untrack(() => transport));
 	let activeTab = $state<TabId>("tasks");
 	let health = $derived(store.health);
 	let phase = $derived(health?.lifecycleState);
@@ -34,6 +37,16 @@
 				: phase1.refreshMemory());
 		} else if (tab === "provider" && phase1.profiles.length === 0) {
 			void phase1.refreshProviderState();
+		} else if (tab === "generate") {
+			void Promise.all([
+				phase1.stories.length === 0 ? phase1.refreshStoryState() : Promise.resolve(),
+				phase1.profiles.length === 0 ? phase1.refreshProviderState() : Promise.resolve(),
+			]).then(() => {
+				const sid = phase1.activeStoryId || phase1.stories[0]?.id || "story-root";
+				phase2.activeStoryId = sid;
+				void phase2.refreshHeldDrafts(sid);
+				void phase2.refreshCacheDiagnostics(sid);
+			});
 		}
 	}
 
@@ -75,7 +88,11 @@
 
 	onMount(() => {
 		void store.start();
-		return store.destroy;
+		void phase2.start();
+		return () => {
+			store.destroy();
+			phase2.destroy();
+		};
 	});
 </script>
 
@@ -92,6 +109,7 @@
 		<button role="tab" type="button" aria-selected={activeTab === "story"} onclick={() => selectTab("story")}>Story & CoW</button>
 		<button role="tab" type="button" aria-selected={activeTab === "memory"} onclick={() => selectTab("memory")}>Memory</button>
 		<button role="tab" type="button" aria-selected={activeTab === "provider"} onclick={() => selectTab("provider")}>Provider & Budget</button>
+		<button role="tab" type="button" aria-selected={activeTab === "generate"} onclick={() => selectTab("generate")}>Chat (Generate)</button>
 	</div>
 
 	{#if activeTab === "tasks"}
@@ -223,8 +241,10 @@
 		<StoryTab {phase1} disabled={phase1Disabled} />
 	{:else if activeTab === "memory"}
 		<MemoryTab {phase1} disabled={phase1Disabled} />
+	{:else if activeTab === "provider"}
+		<ProviderTab {phase1} {phase2} disabled={phase1Disabled} />
 	{:else}
-		<ProviderTab {phase1} disabled={phase1Disabled} />
+		<GenerateTab {phase1} {phase2} disabled={phase1Disabled} />
 	{/if}
 </main>
 

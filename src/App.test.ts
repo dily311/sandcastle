@@ -95,4 +95,34 @@ describe("Phase 0 diagnostic task harness", () => {
 		await fireEvent.click(screen.getByRole("button", { name: "Plan Context" }));
 		expect(await screen.findByText(/CONTEXT_LIMIT_EXCEEDED/)).toBeInTheDocument();
 	});
+
+	it("exercises Phase 2 Chat (Generate) tab, held drafts, cache diagnostics, and Vertex preset", async () => {
+		const transport = createMockTransport();
+		render(App, { transport, preview: true });
+		expect(await screen.findByText("sess-0001")).toBeInTheDocument();
+
+		// Provider tab: Vertex gemini-3.8-flash preset helper fills form and saves profile
+		await fireEvent.click(screen.getByRole("tab", { name: "Provider & Budget" }));
+		await fireEvent.click(screen.getByRole("button", { name: "Fill Vertex gemini-3.8-flash Preset" }));
+		expect(screen.getByLabelText("Profile ID")).toHaveValue("prof-vertex-38flash");
+		expect(screen.getByLabelText("Profile default model")).toHaveValue("gemini-3.8-flash");
+		expect(screen.getByLabelText("Profile base URL")).toHaveValue("global");
+		await fireEvent.click(screen.getByRole("button", { name: "Save Profile" }));
+		expect(await screen.findByText("prof-vertex-38flash", { selector: "code" })).toBeInTheDocument();
+
+		// Switch to Chat (Generate) tab
+		await fireEvent.click(screen.getByRole("tab", { name: "Chat (Generate)" }));
+		expect(await screen.findByText("draft-001", { selector: "code" })).toBeInTheDocument();
+		expect(await screen.findByText("2400")).toBeInTheDocument();
+
+		// Commit the seeded held draft
+		await fireEvent.click(screen.getByRole("button", { name: "Commit Anyway" }));
+		expect(await screen.findByText(/Committed held draft draft-001/)).toBeInTheDocument();
+
+		// Run a fake generation and wait for streaming completion + outcome
+		await fireEvent.input(screen.getByLabelText("User message body"), { target: { value: "Hello from UI test" } });
+		await fireEvent.click(screen.getByRole("button", { name: "Generate" }));
+		expect(await screen.findByText(/Committed event #/, {}, { timeout: 2000 })).toBeInTheDocument();
+		expect(screen.getByLabelText("Streaming output")).toHaveTextContent("[fake-v1]");
+	});
 });
