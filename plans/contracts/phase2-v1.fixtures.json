@@ -1,0 +1,154 @@
+{
+  "startInput": {
+    "requestId": "gen-req-001",
+    "storyId": "story-root",
+    "channel": "scene",
+    "profileId": "prof-vertex-38flash",
+    "modelOverride": null,
+    "speakerIds": ["person-yuna"],
+    "audienceIds": ["person-me", "person-yuna"],
+    "userMessageBody": "See you at the bookstore!",
+    "userActorId": "person-me",
+    "groupSecretFilter": false,
+    "temperatureMilli": 700,
+    "thinkingLevel": "low"
+  },
+  "vertexProfile": {
+    "id": "prof-vertex-38flash",
+    "name": "Vertex AI Gemini 3.8 Flash",
+    "providerKind": "vertex",
+    "baseUrl": "global",
+    "defaultModel": "gemini-3.8-flash",
+    "hasSecret": true,
+    "maxContextTokens": 1048576,
+    "maxOutputTokens": 8192,
+    "enabled": true,
+    "createdAtMs": "1766188800000",
+    "updatedAtMs": "1766188800000"
+  },
+  "models": [
+    "gemini-3.8-flash",
+    "gemini-2.5-flash"
+  ],
+  "outcomes": {
+    "committed": {
+      "outcome": "committed",
+      "eventUid": "gen:attempt-001",
+      "eventSeq": "3",
+      "settledMicrousd": "412",
+      "prefixHash": "a1b2c3d4e5f60708a1b2c3d4e5f60708a1b2c3d4e5f60708a1b2c3d4e5f60708"
+    },
+    "heldDraft": {
+      "outcome": "heldDraft",
+      "draftId": "draft-001",
+      "conflictReason": "channel_advanced",
+      "settledMicrousd": "412",
+      "prefixHash": "a1b2c3d4e5f60708a1b2c3d4e5f60708a1b2c3d4e5f60708a1b2c3d4e5f60708"
+    }
+  },
+  "heldDrafts": [
+    {
+      "id": "draft-001",
+      "attemptId": "attempt-002",
+      "storyId": "story-root",
+      "channel": "scene",
+      "actorId": "person-yuna",
+      "audienceIds": ["person-me", "person-yuna"],
+      "content": "Wait, I already arrived at the bookstore!",
+      "conflictReason": "channel_advanced",
+      "snapshotSeq": "2",
+      "currentSeq": "3",
+      "status": "pending",
+      "createdAtMs": "1766188805000",
+      "resolvedAtMs": null
+    }
+  ],
+  "resolveResult": {
+    "draft": {
+      "id": "draft-001",
+      "attemptId": "attempt-002",
+      "storyId": "story-root",
+      "channel": "scene",
+      "actorId": "person-yuna",
+      "audienceIds": ["person-me", "person-yuna"],
+      "content": "Wait, I already arrived at the bookstore!",
+      "conflictReason": "channel_advanced",
+      "snapshotSeq": "2",
+      "currentSeq": "3",
+      "status": "committed",
+      "createdAtMs": "1766188805000",
+      "resolvedAtMs": "1766188809000"
+    },
+    "committedEvent": {
+      "storyId": "story-root",
+      "ownerStoryId": "story-root",
+      "seq": "4",
+      "uid": "draft:draft-001",
+      "originUid": null,
+      "atMs": "1766214000000",
+      "realAtMs": "1766188809000",
+      "channel": "scene",
+      "kind": "message",
+      "actorId": "person-yuna",
+      "actorName": "Yuna",
+      "place": null,
+      "body": "Wait, I already arrived at the bookstore!",
+      "audienceIds": ["person-me", "person-yuna"],
+      "metaJson": "{}",
+      "deleted": false,
+      "purged": false,
+      "rev": "1"
+    }
+  },
+  "cacheDiagnostics": [
+    {
+      "id": "diag-001",
+      "storyId": "story-root",
+      "epoch": "1",
+      "prefixHash": "a1b2c3d4e5f60708a1b2c3d4e5f60708a1b2c3d4e5f60708a1b2c3d4e5f60708",
+      "prefixTokens": 2400,
+      "dynamicTokens": 320,
+      "actualCachedTokens": 2048,
+      "cacheWriteTokens": null,
+      "breakReason": null,
+      "createdAtMs": "1766188805000"
+    }
+  ],
+  "errors": {
+    "secretMissing": {
+      "code": "SECRET_MISSING",
+      "message": "Provider credential not configured",
+      "retryable": false
+    },
+    "modelUnpriced": {
+      "code": "MODEL_UNPRICED",
+      "message": "Model is not in the verified pricing table",
+      "retryable": false
+    },
+    "providerAuthFailed": {
+      "code": "PROVIDER_AUTH_FAILED",
+      "message": "Vertex service account authentication failed",
+      "retryable": false
+    },
+    "providerHttpError": {
+      "code": "PROVIDER_HTTP_ERROR",
+      "message": "Vertex API returned HTTP 429",
+      "retryable": false
+    },
+    "providerStreamError": {
+      "code": "PROVIDER_STREAM_ERROR",
+      "message": "Vertex SSE stream terminated unexpectedly",
+      "retryable": false
+    },
+    "heldDraftNotFound": {
+      "code": "HELD_DRAFT_NOT_FOUND",
+      "message": "Held draft not found",
+      "retryable": false
+    },
+    "heldDraftAlreadyResolved": {
+      "code": "HELD_DRAFT_ALREADY_RESOLVED",
+      "message": "Held draft was already resolved",
+      "retryable": false
+    }
+  }
+}

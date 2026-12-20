@@ -3,6 +3,8 @@ pub mod convert;
 pub mod phase1_commands;
 pub mod phase1_contract;
 mod phase1_convert;
+pub mod phase2_commands;
+pub mod phase2_contract;
 
 use std::sync::{atomic::Ordering, Arc};
 
@@ -14,6 +16,8 @@ use crate::{diag::panic_log, AppState};
 pub use contract::*;
 pub use phase1_commands::*;
 pub use phase1_contract::*;
+pub use phase2_commands::*;
+pub use phase2_contract::*;
 
 pub fn specta_builder() -> Builder<tauri::Wry> {
     Builder::<tauri::Wry>::new()
@@ -54,8 +58,15 @@ pub fn specta_builder() -> Builder<tauri::Wry> {
             provider_get_budget_v1,
             provider_set_budget_policy_v1,
             provider_plan_context_v1,
+            // Phase 2 Vertical Generation & Vertex AI commands
+            generate_start_v1,
+            generate_list_held_drafts_v1,
+            generate_resolve_held_draft_v1,
+            generate_list_cache_diagnostics_v1,
+            provider_list_models_v1,
         ])
         .events(collect_events![TaskEventV1])
+        .typ::<GenerateOutcomePayloadV1>()
 }
 
 pub fn export_bindings(path: &str) -> Result<(), String> {
@@ -367,5 +378,41 @@ mod tests {
             serde_json::from_value(root["errors"]["paidCallDisabled"].clone()).unwrap();
         let _err_fork: IpcErrorV1 =
             serde_json::from_value(root["errors"]["forkSeqOutOfRange"].clone()).unwrap();
+    }
+
+    #[test]
+    fn phase2_golden_contract_fixtures_deserialize_strictly() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../plans/contracts/phase2-v1.fixtures.json");
+        let raw = std::fs::read_to_string(&path).expect("phase2 golden fixture file missing");
+        let root: serde_json::Value = serde_json::from_str(&raw).unwrap();
+
+        let _start: StartGenerateInputV1 =
+            serde_json::from_value(root["startInput"].clone()).unwrap();
+        let _vprof: ProviderProfileV1 =
+            serde_json::from_value(root["vertexProfile"].clone()).unwrap();
+        let _models: Vec<String> = serde_json::from_value(root["models"].clone()).unwrap();
+        let _c: GenerateOutcomePayloadV1 =
+            serde_json::from_value(root["outcomes"]["committed"].clone()).unwrap();
+        let _h: GenerateOutcomePayloadV1 =
+            serde_json::from_value(root["outcomes"]["heldDraft"].clone()).unwrap();
+        let _drafts: Vec<HeldDraftV1> =
+            serde_json::from_value(root["heldDrafts"].clone()).unwrap();
+        let _resolved: ResolveHeldDraftResultV1 =
+            serde_json::from_value(root["resolveResult"].clone()).unwrap();
+        let _diags: Vec<CacheDiagnosticV1> =
+            serde_json::from_value(root["cacheDiagnostics"].clone()).unwrap();
+        for key in [
+            "secretMissing",
+            "modelUnpriced",
+            "providerAuthFailed",
+            "providerHttpError",
+            "providerStreamError",
+            "heldDraftNotFound",
+            "heldDraftAlreadyResolved",
+        ] {
+            let _err: IpcErrorV1 =
+                serde_json::from_value(root["errors"][key].clone()).unwrap();
+        }
     }
 }

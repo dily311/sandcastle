@@ -38,6 +38,11 @@ export const commands = {
 	providerGetBudgetV1: (options?: InvokeOptions) => __TAURI_INVOKE<BudgetSnapshotV1_Serialize>("provider_get_budget_v1", undefined, options),
 	providerSetBudgetPolicyV1: (input: SetBudgetPolicyInputV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<BudgetPolicyV1_Serialize>("provider_set_budget_policy_v1", { input }, options),
 	providerPlanContextV1: (input: ContextPlanInputV1, options?: InvokeOptions) => __TAURI_INVOKE<ContextPlanResultV1>("provider_plan_context_v1", { input }, options),
+	generateStartV1: (input: StartGenerateInputV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<TaskSubmitResultV1_Serialize>("generate_start_v1", { input }, options),
+	generateListHeldDraftsV1: (storyId: string, includeResolved: boolean, options?: InvokeOptions) => __TAURI_INVOKE<HeldDraftV1_Serialize[]>("generate_list_held_drafts_v1", { storyId, includeResolved }, options),
+	generateResolveHeldDraftV1: (draftId: string, action: HeldDraftActionV1, options?: InvokeOptions) => __TAURI_INVOKE<ResolveHeldDraftResultV1_Serialize>("generate_resolve_held_draft_v1", { draftId, action }, options),
+	generateListCacheDiagnosticsV1: (storyId: string, limit: number, options?: InvokeOptions) => __TAURI_INVOKE<CacheDiagnosticV1_Serialize[]>("generate_list_cache_diagnostics_v1", { storyId, limit }, options),
+	providerListModelsV1: (profileId: string, options?: InvokeOptions) => __TAURI_INVOKE<string[]>("provider_list_models_v1", { profileId }, options),
 };
 
 /** Events */
@@ -142,6 +147,34 @@ export type BudgetSnapshotV1_Serialize = {
 	monthlySpentMicrousd: string,
 	reservedMicrousd: string,
 	unresolvedCount: number,
+};
+
+export type CacheDiagnosticV1 = CacheDiagnosticV1_Serialize | CacheDiagnosticV1_Deserialize;
+
+export type CacheDiagnosticV1_Deserialize = {
+	id: string,
+	storyId: string,
+	epoch: string,
+	prefixHash: string,
+	prefixTokens: number,
+	dynamicTokens: number,
+	actualCachedTokens?: number | null,
+	cacheWriteTokens?: number | null,
+	breakReason?: string | null,
+	createdAtMs: string,
+};
+
+export type CacheDiagnosticV1_Serialize = {
+	id: string,
+	storyId: string,
+	epoch: string,
+	prefixHash: string,
+	prefixTokens: number,
+	dynamicTokens: number,
+	actualCachedTokens: number | null,
+	cacheWriteTokens: number | null,
+	breakReason: string | null,
+	createdAtMs: string,
 };
 
 export type CancelOutcomeV1 = CancelOutcomeV1_Serialize | CancelOutcomeV1_Deserialize;
@@ -382,6 +415,9 @@ export type FrontendErrorV1_Serialize = {
 	stack: string | null,
 };
 
+/**  JSON payload serialized into `TaskRecordV1.resultText` upon `generate_v1` completion. */
+export type GenerateOutcomePayloadV1 = { outcome: "committed"; eventUid: string; eventSeq: string; settledMicrousd: string; prefixHash: string } | { outcome: "heldDraft"; draftId: string; conflictReason: string; settledMicrousd: string; prefixHash: string };
+
 export type HealthSnapshotV1 = HealthSnapshotV1_Serialize | HealthSnapshotV1_Deserialize;
 
 export type HealthSnapshotV1_Deserialize = {
@@ -422,6 +458,44 @@ export type HealthSnapshotV1_Serialize = {
 	leakedWorkers: number,
 	frontendMountCount: number,
 	lastHeartbeatMs: string,
+};
+
+export type HeldDraftActionV1 = "commit_anyway" | "discard";
+
+export type HeldDraftStatusV1 = "pending" | "committed" | "discarded";
+
+export type HeldDraftV1 = HeldDraftV1_Serialize | HeldDraftV1_Deserialize;
+
+export type HeldDraftV1_Deserialize = {
+	id: string,
+	attemptId: string,
+	storyId: string,
+	channel: string,
+	actorId?: string | null,
+	audienceIds: string[],
+	content: string,
+	conflictReason: string,
+	snapshotSeq: string,
+	currentSeq: string,
+	status: HeldDraftStatusV1,
+	createdAtMs: string,
+	resolvedAtMs?: string | null,
+};
+
+export type HeldDraftV1_Serialize = {
+	id: string,
+	attemptId: string,
+	storyId: string,
+	channel: string,
+	actorId: string | null,
+	audienceIds: string[],
+	content: string,
+	conflictReason: string,
+	snapshotSeq: string,
+	currentSeq: string,
+	status: HeldDraftStatusV1,
+	createdAtMs: string,
+	resolvedAtMs: string | null,
 };
 
 export type IpcErrorV1 = {
@@ -558,6 +632,18 @@ export type ProviderProfileV1 = {
 	updatedAtMs: string,
 };
 
+export type ResolveHeldDraftResultV1 = ResolveHeldDraftResultV1_Serialize | ResolveHeldDraftResultV1_Deserialize;
+
+export type ResolveHeldDraftResultV1_Deserialize = {
+	draft: HeldDraftV1_Deserialize,
+	committedEvent?: EventRecordV1_Deserialize | null,
+};
+
+export type ResolveHeldDraftResultV1_Serialize = {
+	draft: HeldDraftV1_Serialize,
+	committedEvent: EventRecordV1_Serialize | null,
+};
+
 export type RevisionSnapshotV1 = {
 	databaseId: string,
 	revision: string,
@@ -635,6 +721,40 @@ export type SoftDeleteResultV1 = {
 	targetKind: DeleteTargetKindV1,
 	targetId: string,
 	deletedAtMs: string,
+};
+
+export type StartGenerateInputV1 = StartGenerateInputV1_Serialize | StartGenerateInputV1_Deserialize;
+
+export type StartGenerateInputV1_Deserialize = {
+	requestId: string,
+	storyId: string,
+	channel: string,
+	profileId: string,
+	modelOverride?: string | null,
+	speakerIds: string[],
+	audienceIds: string[],
+	userMessageBody?: string | null,
+	userActorId?: string | null,
+	groupSecretFilter: boolean,
+	/**  Optional fixed-point temperature scaled by 1000 (e.g. 700 = 0.700; 0..=2000). */
+	temperatureMilli?: number | null,
+	thinkingLevel?: string | null,
+};
+
+export type StartGenerateInputV1_Serialize = {
+	requestId: string,
+	storyId: string,
+	channel: string,
+	profileId: string,
+	modelOverride: string | null,
+	speakerIds: string[],
+	audienceIds: string[],
+	userMessageBody: string | null,
+	userActorId: string | null,
+	groupSecretFilter: boolean,
+	/**  Optional fixed-point temperature scaled by 1000 (e.g. 700 = 0.700; 0..=2000). */
+	temperatureMilli: number | null,
+	thinkingLevel: string | null,
 };
 
 export type StoryClockSnapshotV1 = StoryClockSnapshotV1_Serialize | StoryClockSnapshotV1_Deserialize;

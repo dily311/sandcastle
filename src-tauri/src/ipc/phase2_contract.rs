@@ -1,0 +1,103 @@
+//! Frozen Phase 2 v1 vertical-slice generation & Vertex AI IPC wire contract.
+//!
+//! All 64-bit integers (`snapshotSeq`, `currentSeq`, `epoch`, `eventSeq`,
+//! `settledMicrousd`, `createdAtMs`, `resolvedAtMs`) cross IPC as decimal strings.
+//! Temperature uses fixed-point milli-units (`temperatureMilli`, 0..=2000) to avoid float drift.
+
+use serde::{Deserialize, Serialize};
+use specta::Type;
+
+use crate::ipc::phase1_contract::EventRecordV1;
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct StartGenerateInputV1 {
+    pub request_id: String,
+    pub story_id: String,
+    pub channel: String,
+    pub profile_id: String,
+    pub model_override: Option<String>,
+    pub speaker_ids: Vec<String>,
+    pub audience_ids: Vec<String>,
+    pub user_message_body: Option<String>,
+    pub user_actor_id: Option<String>,
+    pub group_secret_filter: bool,
+    /// Optional fixed-point temperature scaled by 1000 (e.g. 700 = 0.700; 0..=2000).
+    pub temperature_milli: Option<u32>,
+    pub thinking_level: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "snake_case")]
+pub enum HeldDraftStatusV1 {
+    Pending,
+    Committed,
+    Discarded,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct HeldDraftV1 {
+    pub id: String,
+    pub attempt_id: String,
+    pub story_id: String,
+    pub channel: String,
+    pub actor_id: Option<String>,
+    pub audience_ids: Vec<String>,
+    pub content: String,
+    pub conflict_reason: String,
+    pub snapshot_seq: String,
+    pub current_seq: String,
+    pub status: HeldDraftStatusV1,
+    pub created_at_ms: String,
+    pub resolved_at_ms: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "snake_case")]
+pub enum HeldDraftActionV1 {
+    CommitAnyway,
+    Discard,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct ResolveHeldDraftResultV1 {
+    pub draft: HeldDraftV1,
+    pub committed_event: Option<EventRecordV1>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct CacheDiagnosticV1 {
+    pub id: String,
+    pub story_id: String,
+    pub epoch: String,
+    pub prefix_hash: String,
+    pub prefix_tokens: u32,
+    pub dynamic_tokens: u32,
+    pub actual_cached_tokens: Option<u32>,
+    pub cache_write_tokens: Option<u32>,
+    pub break_reason: Option<String>,
+    pub created_at_ms: String,
+}
+
+/// JSON payload serialized into `TaskRecordV1.resultText` upon `generate_v1` completion.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(tag = "outcome", rename_all = "camelCase")]
+pub enum GenerateOutcomePayloadV1 {
+    #[serde(rename_all = "camelCase")]
+    Committed {
+        event_uid: String,
+        event_seq: String,
+        settled_microusd: String,
+        prefix_hash: String,
+    },
+    #[serde(rename_all = "camelCase")]
+    HeldDraft {
+        draft_id: String,
+        conflict_reason: String,
+        settled_microusd: String,
+        prefix_hash: String,
+    },
+}

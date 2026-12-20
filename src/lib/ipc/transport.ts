@@ -262,6 +262,12 @@ export function createMockTransport(initial: MockFixtures = {}) {
 			return structuredClone(task);
 		},
 		...createPhase1MockHandlers(requireStoryReady),
+		// Phase 2 Stage A stubs (expanded by Phase 2 frontend harness)
+		generateStartV1: async () => { throw { code: "STORY_STORE_UNAVAILABLE", message: "Phase 2 stub", retryable: true }; },
+		generateListHeldDraftsV1: async () => { throw { code: "STORY_STORE_UNAVAILABLE", message: "Phase 2 stub", retryable: true }; },
+		generateResolveHeldDraftV1: async () => { throw { code: "STORY_STORE_UNAVAILABLE", message: "Phase 2 stub", retryable: true }; },
+		generateListCacheDiagnosticsV1: async () => { throw { code: "STORY_STORE_UNAVAILABLE", message: "Phase 2 stub", retryable: true }; },
+		providerListModelsV1: async () => { throw { code: "STORY_STORE_UNAVAILABLE", message: "Phase 2 stub", retryable: true }; },
 	};
 	return {
 		commands: mock,
