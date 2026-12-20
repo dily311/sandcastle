@@ -73,7 +73,9 @@ pub fn health_v1(state: State<'_, AppState>) -> HealthSnapshotV1 {
             .process_failed_count
             .load(Ordering::SeqCst),
     );
-    #[cfg(not(target_os = "windows"))]
+    #[cfg(target_os = "android")]
+    let (webview_version, webview_process_failures) = (std::env::var("SANDCASTLE_V3_ANDROID_WEBVIEW_VERSION").ok(), 0);
+    #[cfg(not(any(target_os = "windows", target_os = "android")))]
     let (webview_version, webview_process_failures) = (None, 0);
 
     let (active_workers, pending_count, available_permits, leaked_workers) =

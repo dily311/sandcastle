@@ -13,7 +13,7 @@
 - **Ownership**:
   - `plans/contracts/**`, `src/lib/bindings.ts`, `scripts/soak/**`: **Orchestrator (Antigravity)** only. `bindings.ts` generated strictly via `cargo run --bin export-bindings` (0-diff enforced).
   - `crates/**`, `src-tauri/**`: **Backend Track — GPT Astra 6.3** (primary Rust backend implementer & P0 reviewer).
-  - `src/**` (except `src/lib/bindings.ts`), `e2e/**`: **Lightweight Test Frontend Track — Antigravity / Gemini Hydrogen** (kept minimal for contract/behavior verification only; production UI will be built externally).
+  - `src/**` (except `src/lib/bindings.ts`), `e2e/**`: **Lightweight Test Frontend Track — Antigravity / Gemini Helium** (kept minimal for contract/behavior verification only; production UI will be built externally).
 - **Collaboration Rule**: Antigravity leads/orchestrates & integrates; GPT Astra 6.3 implements backend slices and performs P0 reviews (**PASS if 0 P0s**) strictly in English.
 
 ---

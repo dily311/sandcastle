@@ -77,6 +77,7 @@ fn resolve_runtime_data_dir(app: &tauri::App) -> Result<PathBuf, String> {
         .map_err(|err| format!("failed to resolve app_data_dir: {err}"))
 }
 
+#[cfg(any(desktop, feature = "phase0-fault-inject"))]
 fn trigger_nonblocking_shutdown(app: &tauri::AppHandle, reason: &'static str) {
     let Some(state) = app.try_state::<AppState>() else {
         app.exit(0);
@@ -93,12 +94,21 @@ fn trigger_nonblocking_shutdown(app: &tauri::AppHandle, reason: &'static str) {
     let handle = app.clone();
     tauri::async_runtime::spawn(async move {
         let _clean = ctrl.run_bounded_shutdown(prior_state, SHUTDOWN_DEADLINE).await;
+        #[cfg(all(target_os = "android", feature = "phase0-fault-inject"))]
+        diag::android::flush_mirror().await;
         handle.exit(0);
     });
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    // WRY owns Activity reattachment. Only the first entry may build the runtime
+    // and schedule startup recovery, including while initialization is in flight.
+    #[cfg(target_os = "android")]
+    if !diag::android::claim_process_start() {
+        return;
+    }
+
     // 1. Earliest panic hook installed BEFORE tauri::Builder::default().
     let early_dir = diag::resolve_early_data_dir();
     panic_log::install_earliest(early_dir.as_deref());
@@ -120,7 +130,11 @@ pub fn run() {
 
             let _ = std::fs::create_dir_all(&data_dir);
             panic_log::rotate_on_startup(&data_dir);
+            #[cfg(target_os = "android")]
+            diag::android::start_mirror(&data_dir);
             let logger = DiagLogger::with_data_dir(&data_dir);
+            #[cfg(target_os = "android")]
+            diag::android::record_lifecycle_event(&logger, "ProcessStart");
             logger.info(
                 "app",
                 format!(

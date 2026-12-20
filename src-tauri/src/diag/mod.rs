@@ -6,7 +6,7 @@ pub mod session;
 #[cfg(target_os = "windows")]
 pub mod webview_win;
 
-#[cfg(target_os = "android")]
+#[cfg(any(target_os = "android", test))]
 pub mod android;
 
 use std::path::PathBuf;

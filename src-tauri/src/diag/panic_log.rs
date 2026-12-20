@@ -86,7 +86,7 @@ pub fn rotate_on_startup(app_data_dir: &Path) {
     let Ok(text) = std::fs::read_to_string(&path) else {
         return;
     };
-    let half = text.len() / 2;
+    let half = text.floor_char_boundary(text.len() / 2);
     let cut = text[half..].find('\n').map_or(text.len(), |i| half + i + 1);
     let _ = std::fs::write(&path, &text[cut..]);
 }

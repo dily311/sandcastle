@@ -85,10 +85,12 @@ impl DiagLogger {
         guard.ring.push_back(entry.clone());
 
         if let Some(path) = guard.file_path.as_ref() {
-            if let Ok(mut file) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
-                if let Ok(line) = serde_json::to_string(&entry) {
+            if let Ok(line) = serde_json::to_string(&entry) {
+                if let Ok(mut file) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
                     let _ = writeln!(file, "{line}");
                 }
+                #[cfg(target_os = "android")]
+                super::android::mirror_app_line(line);
             }
         }
     }
@@ -117,7 +119,7 @@ impl DiagLogger {
     }
 }
 
-fn rotate_if_needed(path: &Path) {
+pub(super) fn rotate_if_needed(path: &Path) {
     let Ok(meta) = std::fs::metadata(path) else {
         return;
     };
@@ -127,7 +129,7 @@ fn rotate_if_needed(path: &Path) {
     let Ok(text) = std::fs::read_to_string(path) else {
         return;
     };
-    let half = text.len() / 2;
+    let half = text.floor_char_boundary(text.len() / 2);
     let cut = text[half..].find('\n').map_or(text.len(), |i| half + i + 1);
     let _ = std::fs::write(path, &text[cut..]);
 }

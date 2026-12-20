@@ -135,6 +135,8 @@ fn write_atomic(path: &Path, record: &SessionRecord) -> Result<(), std::io::Erro
         let _ = fs::remove_file(path);
         fs::rename(&tmp, path)?;
     }
+    #[cfg(target_os = "android")]
+    super::android::mirror_snapshot(path, data);
     Ok(())
 }
 

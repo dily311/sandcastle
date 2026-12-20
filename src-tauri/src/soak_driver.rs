@@ -46,8 +46,12 @@ pub(super) fn configure(
 
 fn publish(path: &Path, value: &Value) -> io::Result<()> {
     let tmp = path.with_extension("tmp");
-    fs::write(&tmp, serde_json::to_vec(value)?)?;
-    fs::rename(tmp, path)
+    let data = serde_json::to_vec(value)?;
+    fs::write(&tmp, &data)?;
+    fs::rename(tmp, path)?;
+    #[cfg(target_os = "android")]
+    crate::diag::android::mirror_snapshot(path, data);
+    Ok(())
 }
 
 pub(super) async fn run(scenario: String, mgr: Arc<TaskManager>, logs: PathBuf) -> io::Result<()> {
