@@ -1,5 +1,7 @@
 pub mod contract;
 pub mod convert;
+pub mod notify_commands;
+pub mod notify_contract;
 pub mod phase1_commands;
 pub mod phase1_contract;
 mod phase1_convert;
@@ -22,6 +24,8 @@ use tauri_specta::{collect_commands, collect_events, Builder};
 
 use crate::{diag::panic_log, AppState};
 pub use contract::*;
+pub use notify_commands::*;
+pub use notify_contract::*;
 pub use phase1_commands::*;
 pub use phase1_contract::*;
 pub use phase2_commands::*;
@@ -124,6 +128,12 @@ pub fn specta_builder() -> Builder<tauri::Wry> {
             backup_export_v1,
             backup_inspect_v1,
             backup_restore_v1,
+            // Notification & Disguise Mode (일코모드) commands
+            notify_get_settings_v1,
+            notify_set_settings_v1,
+            notify_set_focus_v1,
+            notify_request_permission_v1,
+            notify_send_test_v1,
         ])
         .events(collect_events![TaskEventV1])
         .typ::<GenerateOutcomePayloadV1>()
@@ -131,6 +141,7 @@ pub fn specta_builder() -> Builder<tauri::Wry> {
         .typ::<MemoryCompressOutcomePayloadV1>()
         .typ::<ProactiveDeliverOutcomePayloadV1>()
         .typ::<SyncRunOutcomePayloadV1>()
+        .typ::<NotifyOpenPayloadV1>()
 }
 
 pub fn export_bindings(path: &str) -> Result<(), String> {

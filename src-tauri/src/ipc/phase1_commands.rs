@@ -560,6 +560,7 @@ mod tests {
         let state = AppState {
             lifecycle: crate::lifecycle::LifecycleController::new(Default::default()),
             app_data_dir: Default::default(),
+            notify: std::sync::Arc::new(crate::notify::NotifyService::open(std::path::Path::new(""))),
             engine: Default::default(),
             store: Default::default(),
         };

@@ -1,22 +1,66 @@
 package com.dilly311.sandcastle.v3
 
+import android.Manifest
 import android.app.ActivityManager
+import android.content.Intent
 import android.os.Build
 import android.os.Bundle
 import android.os.Process
 import android.system.Os
 import android.util.Log
+import android.webkit.JavascriptInterface
+import android.webkit.WebView
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.webkit.WebViewCompat
+import com.dilly311.sandcastle.v3.notify.NotifyPoster
 import java.io.File
 import java.util.UUID
 import org.json.JSONObject
 
 private const val TAG = "SandcastleV3Diag"
 
+class NotifyOpenBridge {
+  @Volatile var pending: String? = null
+
+  @JavascriptInterface
+  fun take(): String? {
+    val p = pending
+    pending = null
+    return p
+  }
+}
+
 class MainActivity : TauriActivity() {
   private lateinit var activityInstanceId: String
   private var diagDir: File? = null
+  private val notifyOpen = NotifyOpenBridge()
+  private var webView: WebView? = null
+  private var pendingPermissionCallback: ((Boolean) -> Unit)? = null
+  private val notifyPermissionLauncher =
+    registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+      val cb = pendingPermissionCallback
+      pendingPermissionCallback = null
+      cb?.invoke(granted)
+    }
+
+  fun requestNotifyPermission(callback: (Boolean) -> Unit) {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU || NotifyPoster.hasPermission(applicationContext)) {
+      callback(true)
+      return
+    }
+    runOnUiThread {
+      pendingPermissionCallback?.invoke(false)
+      pendingPermissionCallback = callback
+      notifyPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+    }
+  }
+
+  override fun onWebViewCreate(webView: WebView) {
+    super.onWebViewCreate(webView)
+    this.webView = webView
+    webView.addJavascriptInterface(notifyOpen, "SandcastleNotify")
+  }
 
   override fun onCreate(savedInstanceState: Bundle?) {
     activityInstanceId = UUID.randomUUID().toString()
@@ -26,6 +70,21 @@ class MainActivity : TauriActivity() {
     recordWebViewPackage()
     enableEdgeToEdge()
     super.onCreate(savedInstanceState)
+    if (savedInstanceState == null) takeNotifyOpen(intent)
+  }
+
+  override fun onNewIntent(intent: Intent) {
+    super.onNewIntent(intent)
+    if (takeNotifyOpen(intent)) {
+      webView?.evaluateJavascript("window.dispatchEvent(new Event('sc-notify-open'))", null)
+    }
+  }
+
+  private fun takeNotifyOpen(intent: Intent?): Boolean {
+    val open = intent?.getStringExtra(NotifyPoster.EXTRA_OPEN) ?: return false
+    intent.removeExtra(NotifyPoster.EXTRA_OPEN)
+    notifyOpen.pending = open
+    return true
   }
 
   private fun configureEnvironment() {

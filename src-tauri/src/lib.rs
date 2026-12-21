@@ -3,6 +3,7 @@
 pub mod diag;
 pub mod ipc;
 pub mod lifecycle;
+pub mod notify;
 mod story_store;
 mod generation;
 #[cfg(feature = "phase0-fault-inject")]
@@ -33,6 +34,7 @@ use crate::{
 pub struct AppState {
     pub lifecycle: LifecycleController,
     pub app_data_dir: PathBuf,
+    pub notify: Arc<notify::NotifyService>,
     store: Arc<std::sync::OnceLock<story_store::StoryStore>>,
     engine: Arc<Mutex<Option<Arc<TaskManager>>>>,
 }
@@ -63,6 +65,14 @@ impl TauriTaskEventSink {
 
 impl TaskEventSink for TauriTaskEventSink {
     fn emit(&self, event: TaskEvent) {
+        if let TaskEvent::LifecycleChanged {
+            ref task_id,
+            status,
+            ..
+        } = event
+        {
+            notify::on_task_lifecycle_changed(self.app.clone(), task_id.clone(), status);
+        }
         let wire = ipc::convert::from_event(event);
         let _ = wire.emit(&self.app);
     }
@@ -118,7 +128,10 @@ pub fn run() {
     let early_dir_for_setup = early_dir.clone();
 
     let specta = ipc::specta_builder();
-    let builder = tauri::Builder::default()
+    let builder = tauri::Builder::default();
+    #[cfg(target_os = "android")]
+    let builder = builder.plugin(notify::android::plugin());
+    let builder = builder
         .invoke_handler(specta.invoke_handler())
         .setup(move |app| {
             specta.mount_events(app);
@@ -162,10 +175,13 @@ pub fn run() {
             }
 
             let store = Arc::new(std::sync::OnceLock::new());
+            let notify_service = Arc::new(notify::NotifyService::open(&data_dir));
+            notify::init_on_startup(app.handle(), &notify_service.settings());
             app.manage(AppState {
                 store: store.clone(),
                 lifecycle: lifecycle.clone(),
                 app_data_dir: data_dir.clone(),
+                notify: notify_service,
                 engine: engine_slot.clone(),
             });
 

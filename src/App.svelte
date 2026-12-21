@@ -9,6 +9,7 @@
 	import LibraryTab from "$/lib/components/LibraryTab.svelte";
 	import SurfacesTab from "$/lib/components/SurfacesTab.svelte";
 	import SyncBackupTab from "$/lib/components/SyncBackupTab.svelte";
+	import NotifyTab from "$/lib/components/NotifyTab.svelte";
 	import type { TaskTransport } from "$/lib/ipc/transport";
 	import { createPhase1Store } from "$/lib/phase1Store.svelte";
 	import { createPhase2Store } from "$/lib/phase2Store.svelte";
@@ -16,9 +17,10 @@
 	import { createPhase4Store } from "$/lib/phase4Store.svelte";
 	import { createPhase5Store } from "$/lib/phase5Store.svelte";
 	import { createPhase6Store } from "$/lib/phase6Store.svelte";
+	import { createNotifyStore } from "$/lib/notifyStore.svelte";
 	import { createTaskStore } from "$/lib/taskStore.svelte";
 
-	type TabId = "tasks" | "story" | "memory" | "provider" | "generate" | "library" | "surfaces" | "sync";
+	type TabId = "tasks" | "story" | "memory" | "provider" | "generate" | "library" | "surfaces" | "sync" | "notify";
 
 	let { transport, preview = false }: { transport: TaskTransport; preview?: boolean } = $props();
 	const store = createTaskStore(untrack(() => transport));
@@ -28,6 +30,7 @@
 	const phase4 = createPhase4Store(untrack(() => transport));
 	const phase5 = createPhase5Store(untrack(() => transport));
 	const phase6 = createPhase6Store(untrack(() => transport));
+	const notify = createNotifyStore(untrack(() => transport));
 	let activeTab = $state<TabId>("tasks");
 	let health = $derived(store.health);
 	let phase = $derived(health?.lifecycleState);
@@ -85,6 +88,8 @@
 				phase6.refreshStatus(),
 				phase6.listConflicts({ unresolvedOnly: phase6.conflictsUnresolvedOnly }),
 			]);
+		} else if (tab === "notify" && !notify.settings) {
+			void notify.loadSettings();
 		}
 	}
 
@@ -130,7 +135,17 @@
 		void phase4.start();
 		void phase5.start();
 		void phase6.start();
+		const syncVisibility = () => {
+			void notify.setFocus({
+				visible: !document.hidden,
+				storyId: phase1.activeStoryId || null,
+				channel: null,
+			});
+		};
+		syncVisibility();
+		document.addEventListener("visibilitychange", syncVisibility);
 		return () => {
+			document.removeEventListener("visibilitychange", syncVisibility);
 			store.destroy();
 			phase2.destroy();
 			phase4.destroy();
@@ -157,6 +172,7 @@
 		<button role="tab" type="button" aria-selected={activeTab === "library"} onclick={() => selectTab("library")}>Library</button>
 		<button role="tab" type="button" aria-selected={activeTab === "surfaces"} onclick={() => selectTab("surfaces")}>Surfaces & Schedule</button>
 		<button role="tab" type="button" aria-selected={activeTab === "sync"} onclick={() => selectTab("sync")}>Sync & Backup</button>
+		<button role="tab" type="button" aria-selected={activeTab === "notify"} onclick={() => selectTab("notify")}>Notifications</button>
 	</div>
 
 	{#if activeTab === "tasks"}
@@ -296,6 +312,8 @@
 		<SurfacesTab {phase1} {phase5} disabled={phase1Disabled} />
 	{:else if activeTab === "sync"}
 		<SyncBackupTab {phase6} disabled={phase1Disabled} />
+	{:else if activeTab === "notify"}
+		<NotifyTab {notify} disabled={phase1Disabled} />
 	{:else}
 		<GenerateTab {phase1} {phase2} {phase3} {phase4} disabled={phase1Disabled} />
 	{/if}

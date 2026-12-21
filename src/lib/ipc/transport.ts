@@ -15,6 +15,7 @@ import { createPhase2MockHandlers, phase2Fixtures } from "./phase2Mock";
 import { createPhase3MockHandlers, phase3Fixtures } from "./phase3Mock";
 import { createPhase4MockHandlers, phase4Fixtures } from "./phase4Mock";
 import { canonicalPairChannel, createPhase5MockHandlers, phase5Fixtures } from "./phase5Mock";
+import { createNotifyMockHandlers } from "./notifyMock";
 import { createPhase6MockHandlers, phase6Fixtures } from "./phase6Mock";
 
 export {
@@ -226,6 +227,7 @@ export function createMockTransport(initial: MockFixtures = {}) {
 	const phase4Handlers = createPhase4MockHandlers(requireStoryReady, phase1State, taskBridge);
 	const phase5Handlers = createPhase5MockHandlers(requireStoryReady, phase1State, taskBridge);
 	const phase6Handlers = createPhase6MockHandlers(requireStoryReady, taskBridge);
+	const notifyHandlers = createNotifyMockHandlers();
 
 	const mock: typeof commands = {
 		healthV1: async () => structuredClone(health),
@@ -304,6 +306,7 @@ export function createMockTransport(initial: MockFixtures = {}) {
 		...phase4Handlers,
 		...phase5Handlers,
 		...phase6Handlers,
+		...notifyHandlers,
 	};
 	return {
 		commands: mock,

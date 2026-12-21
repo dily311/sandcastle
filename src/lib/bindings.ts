@@ -83,6 +83,11 @@ export const commands = {
 	backupExportV1: (input: BackupExportInputV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<BackupExportResultV1>("backup_export_v1", { input }, options),
 	backupInspectV1: (input: BackupInspectInputV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<BackupManifestV1_Serialize>("backup_inspect_v1", { input }, options),
 	backupRestoreV1: (input: BackupRestoreInputV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<BackupRestoreResultV1>("backup_restore_v1", { input }, options),
+	notifyGetSettingsV1: (options?: InvokeOptions) => __TAURI_INVOKE<NotifySettingsV1_Serialize>("notify_get_settings_v1", undefined, options),
+	notifySetSettingsV1: (input: NotifySettingsV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<NotifySettingsV1_Serialize>("notify_set_settings_v1", { input }, options),
+	notifySetFocusV1: (input: NotifyFocusInputV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<null>("notify_set_focus_v1", { input }, options),
+	notifyRequestPermissionV1: (options?: InvokeOptions) => __TAURI_INVOKE<NotifyPermissionStatusV1>("notify_request_permission_v1", undefined, options),
+	notifySendTestV1: (input: NotifyTestInputV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<NotifyPreviewResultV1_Serialize>("notify_send_test_v1", { input }, options),
 };
 
 /** Events */
@@ -994,6 +999,139 @@ export type MutateMemoryItemInputV1 = {
 	action: MemoryMutationActionV1,
 };
 
+export type NotifyFocusInputV1 = NotifyFocusInputV1_Serialize | NotifyFocusInputV1_Deserialize;
+
+export type NotifyFocusInputV1_Deserialize = {
+	visible: boolean,
+	storyId?: string | null,
+	channel?: string | null,
+};
+
+export type NotifyFocusInputV1_Serialize = {
+	visible: boolean,
+	storyId: string | null,
+	channel: string | null,
+};
+
+export type NotifyKindsV1 = NotifyKindsV1_Serialize | NotifyKindsV1_Deserialize;
+
+export type NotifyKindsV1_Deserialize = {
+	reply?: boolean,
+	proactive?: boolean,
+	task?: boolean,
+	failure?: boolean,
+	sync?: boolean,
+};
+
+export type NotifyKindsV1_Serialize = {
+	reply: boolean,
+	proactive: boolean,
+	task: boolean,
+	failure: boolean,
+	sync: boolean,
+};
+
+export type NotifyOpenPayloadV1 = NotifyOpenPayloadV1_Serialize | NotifyOpenPayloadV1_Deserialize;
+
+export type NotifyOpenPayloadV1_Deserialize = {
+	storyId?: string | null,
+	channel?: string | null,
+};
+
+export type NotifyOpenPayloadV1_Serialize = {
+	storyId: string | null,
+	channel: string | null,
+};
+
+export type NotifyPermissionStatusV1 = {
+	granted: boolean,
+	platform: string,
+};
+
+export type NotifyPreviewResultV1 = NotifyPreviewResultV1_Serialize | NotifyPreviewResultV1_Deserialize;
+
+export type NotifyPreviewResultV1_Deserialize = {
+	title: string,
+	body: string,
+	disguised: boolean,
+	circleIcon: boolean,
+	iconPath?: string | null,
+	silent: boolean,
+	dispatched: boolean,
+	platform: string,
+};
+
+export type NotifyPreviewResultV1_Serialize = {
+	title: string,
+	body: string,
+	disguised: boolean,
+	circleIcon: boolean,
+	iconPath: string | null,
+	silent: boolean,
+	dispatched: boolean,
+	platform: string,
+};
+
+export type NotifySettingsV1 = NotifySettingsV1_Serialize | NotifySettingsV1_Deserialize;
+
+export type NotifySettingsV1_Deserialize = {
+	enabled?: boolean,
+	/**  Disguise mode (일코모드): hides character name, avatar, and RP message preview. */
+	disguiseMode?: boolean,
+	/**  Custom notification title used when disguise_mode is enabled (blank -> neutral default). */
+	disguiseTitle?: string,
+	/**  Custom notification body used when disguise_mode is enabled (blank -> neutral default). */
+	disguiseBody?: string,
+	/**  Optional local image path used as notification icon when disguise_mode is enabled. */
+	disguiseIconPath?: string | null,
+	soundMode?: NotifySoundModeV1,
+	kinds?: NotifyKindsV1_Deserialize,
+	quietHours?: QuietHoursV1_Deserialize,
+	/**  UI language ("ko" or "en") used for neutral fallback labels. */
+	language?: string,
+};
+
+export type NotifySettingsV1_Serialize = {
+	enabled: boolean,
+	/**  Disguise mode (일코모드): hides character name, avatar, and RP message preview. */
+	disguiseMode: boolean,
+	/**  Custom notification title used when disguise_mode is enabled (blank -> neutral default). */
+	disguiseTitle: string,
+	/**  Custom notification body used when disguise_mode is enabled (blank -> neutral default). */
+	disguiseBody: string,
+	/**  Optional local image path used as notification icon when disguise_mode is enabled. */
+	disguiseIconPath: string | null,
+	soundMode: NotifySoundModeV1,
+	kinds: NotifyKindsV1_Serialize,
+	quietHours: QuietHoursV1_Serialize,
+	/**  UI language ("ko" or "en") used for neutral fallback labels. */
+	language: string,
+};
+
+export type NotifySoundModeV1 = "default" | "mute";
+
+export type NotifyTestInputV1 = NotifyTestInputV1_Serialize | NotifyTestInputV1_Deserialize;
+
+export type NotifyTestInputV1_Deserialize = {
+	characterName?: string | null,
+	sampleMessage?: string | null,
+	characterAvatarPath?: string | null,
+	storyId?: string | null,
+	channel?: string | null,
+	/**  Optional override for disguise_mode during preview/test without mutating saved settings. */
+	disguiseModeOverride?: boolean | null,
+};
+
+export type NotifyTestInputV1_Serialize = {
+	characterName: string | null,
+	sampleMessage: string | null,
+	characterAvatarPath: string | null,
+	storyId: string | null,
+	channel: string | null,
+	/**  Optional override for disguise_mode during preview/test without mutating saved settings. */
+	disguiseModeOverride: boolean | null,
+};
+
 export type PersonKindV1 = "character" | "cast" | "persona";
 
 export type PersonRecordV1 = PersonRecordV1_Serialize | PersonRecordV1_Deserialize;
@@ -1126,6 +1264,20 @@ export type ProviderProfileV1 = {
 	enabled: boolean,
 	createdAtMs: string,
 	updatedAtMs: string,
+};
+
+export type QuietHoursV1 = QuietHoursV1_Serialize | QuietHoursV1_Deserialize;
+
+export type QuietHoursV1_Deserialize = {
+	enabled?: boolean,
+	start?: string,
+	end?: string,
+};
+
+export type QuietHoursV1_Serialize = {
+	enabled: boolean,
+	start: string,
+	end: string,
 };
 
 export type ReadAnnotationKindV1 = "highlight" | "bookmark" | "note";
