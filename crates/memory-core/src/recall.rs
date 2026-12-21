@@ -16,11 +16,12 @@ pub fn record(
     target: &GenerationTarget<'_>,
     used: &[UsedMemoryRef],
 ) -> Result<()> {
-    for u in used {
-        match target {
-            GenerationTarget::Event(e) => tx.execute(
-                "INSERT INTO memory_generation_usages VALUES(?,?,?,?,?,?,?)",
-                params![
+    match target {
+        GenerationTarget::Event(e) => {
+            let mut stmt =
+                tx.prepare_cached("INSERT INTO memory_generation_usages VALUES(?,?,?,?,?,?,?)")?;
+            for u in used {
+                stmt.execute(params![
                     e.story_id,
                     e.seq,
                     u.position,
@@ -28,20 +29,23 @@ pub fn record(
                     u.memory_id,
                     u.label,
                     u.story_date
-                ],
-            )?,
-            GenerationTarget::Draft(id) => tx.execute(
-                "INSERT INTO held_draft_memory_usages VALUES(?,?,?,?,?,?)",
-                params![
+                ])?;
+            }
+        }
+        GenerationTarget::Draft(id) => {
+            let mut stmt =
+                tx.prepare_cached("INSERT INTO held_draft_memory_usages VALUES(?,?,?,?,?,?)")?;
+            for u in used {
+                stmt.execute(params![
                     id,
                     u.position,
                     u.memory_kind,
                     u.memory_id,
                     u.label,
                     u.story_date
-                ],
-            )?,
-        };
+                ])?;
+            }
+        }
     }
     Ok(())
 }
@@ -51,7 +55,7 @@ pub fn used_for_event(tx: &Transaction<'_>, story: &str, seq: i64) -> Result<Vec
     if e.deleted || e.purged {
         return Err(s::EVENT_NOT_FOUND);
     }
-    let mut stmt = tx.prepare(
+    let mut stmt = tx.prepare_cached(
         "SELECT position,memory_kind,memory_id,label,story_date FROM memory_generation_usages
          WHERE story_id=? AND event_seq=? ORDER BY position",
     )?;
@@ -73,14 +77,14 @@ fn tokens(text: &str) -> HashSet<String> {
         .map(str::to_lowercase)
         .collect()
 }
-fn relative(date: &str, now: i64) -> String {
-    let Some(today) = DateTime::from_timestamp_millis(now) else {
+fn relative(date: &str, today: Option<NaiveDate>) -> String {
+    let Some(today) = today else {
         return String::new();
     };
     let Ok(day) = NaiveDate::parse_from_str(date, "%Y-%m-%d") else {
         return String::new();
     };
-    match (today.date_naive() - day).num_days() {
+    match (today - day).num_days() {
         0 => "today".into(),
         1 => "1 day ago".into(),
         n if n > 1 => format!("{n} days ago"),
@@ -95,6 +99,8 @@ pub struct Record {
 
 pub fn rank_and_format_memories(m: &MemorySnapshot, corpus: &[String], now: i64) -> Vec<Record> {
     let query: HashSet<_> = corpus.iter().flat_map(|s| tokens(s)).collect();
+    let today = DateTime::from_timestamp_millis(now).map(|dt| dt.date_naive());
+    let mut matched = HashSet::new();
     let mut ranked = vec![];
     let mut add = |kind: &str,
                    id: &str,
@@ -104,9 +110,20 @@ pub fn rank_and_format_memories(m: &MemorySnapshot, corpus: &[String], now: i64)
                    date: &str,
                    label: &str,
                    body: String| {
-        let score = tokens(&format!("{label} {body}"))
-            .intersection(&query)
-            .count();
+        let score = if query.is_empty() {
+            0
+        } else {
+            matched.clear();
+            for text in [label, body.as_str()] {
+                for raw in text.split(|c: char| !c.is_alphanumeric()).filter(|s| !s.is_empty()) {
+                    let lower = raw.to_lowercase();
+                    if query.contains(&lower) {
+                        matched.insert(lower);
+                    }
+                }
+            }
+            matched.len()
+        };
         if pinned {
             priority = 0
         } else if priority == 3 && score == 0 {
@@ -130,7 +147,7 @@ pub fn rank_and_format_memories(m: &MemorySnapshot, corpus: &[String], now: i64)
             label: label.into(),
             story_date: date.into(),
         };
-        let time = relative(date, now);
+        let time = relative(date, today);
         let time = match (date.is_empty(), time.is_empty() || date == time.as_str()) {
             (true, _) => String::new(),
             (_, true) => format!(" [{date}]"),

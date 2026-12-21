@@ -486,3 +486,136 @@ fn mid_branch_all_eligible_statuses_and_transitive_cascade() -> Result<()> {
     }
     Ok(())
 }
+
+#[test]
+fn deep_fork_authorized_memories_leapfrog_private_sources_and_origin_dates() -> Result<()> {
+    let mut conn = db();
+    conn.execute_batch(s::GENERATION_MIGRATION.sql).unwrap();
+    conn.execute_batch(s::MEMORY_OPS_MIGRATION.sql).unwrap();
+    let tx = conn.transaction()?;
+
+    // Seed 10 events on root 'A' across multiple days and channels (scene + dm:y)
+    let day_ms = 86_400_000_i64;
+    for seq in 1..=10_i64 {
+        let is_dm = seq == 3 || seq == 7;
+        s::append_event(
+            &tx,
+            s::AppendEventInput {
+                story_id: "A".into(),
+                uid: None,
+                channel: if is_dm { "dm:y" } else { "scene" }.into(),
+                kind: "talk".into(),
+                actor_id: Some("y".into()),
+                place: None,
+                body: format!("ev-{seq}"),
+                audience_ids: if is_dm {
+                    vec!["me".into(), "y".into()]
+                } else {
+                    everyone()
+                },
+                at_ms: Some(seq * day_ms),
+                meta_json: None,
+            },
+        )?;
+    }
+
+    // Seed > 4 distinct belief anchors (1, 3, 5, 6, 7, 9, 10) to exercise Leapfrog seeks
+    for &seq in &[1_i64, 3, 5, 6, 7, 9, 10] {
+        upsert_belief(
+            &tx,
+            UpsertBeliefInput {
+                story_id: "A".into(),
+                owner_id: "y".into(),
+                topic_key: format!("t{seq}"),
+                value: format!("v{seq}"),
+                detail: String::new(),
+                source_kind: "witnessed".into(),
+                origin_fact_id: None,
+                origin_seq: Some(seq),
+                is_private: false,
+            },
+        )?;
+    }
+
+    // Build an 8-level fork chain; shadow event 4 (non-target) and soft-delete DM event 7 on mid-branch
+    let mut tip_branch = "A".to_owned();
+    for depth in 1..=8 {
+        tip_branch = fork(&tx, &tip_branch, 10);
+        if depth == 4 {
+            s::mutate_event(
+                &tx,
+                &MemoryMutationHook,
+                &tip_branch,
+                4,
+                s::EventMutation::EditBody("shadow-non-target".into()),
+            )?;
+            s::mutate_event(
+                &tx,
+                &MemoryMutationHook,
+                &tip_branch,
+                7,
+                s::EventMutation::SoftDelete,
+            )?;
+        }
+    }
+    // User-override belief t7 on tip_branch so it stays active despite event 7 deletion,
+    // testing that check_private_sources still hides it because DM event 7 is deleted on lineage!
+    let t7_id = winners_including_deleted(&tx, &tip_branch, Some("character_belief"))?
+        .into_iter()
+        .find(|v| v.key2.as_deref() == Some("t7"))
+        .unwrap()
+        .id;
+    mutate_item(
+        &tx,
+        &tip_branch,
+        "character_belief",
+        &t7_id,
+        Mutation::Edit("manual-t7".into()),
+    )?;
+
+    // Destination ['me', 'y', 'm'] excludes Minji from dm:y (events 3 and 7):
+    // both t3 (DM missing 'm') and t7 (deleted DM) must be hidden, AND neither 3 nor 7 may leak into origin_dates!
+    let public_dest = everyone();
+    let snap_public = list_authorized_memories(
+        &tx,
+        &tip_branch,
+        &["y".into()],
+        false,
+        false,
+        &public_dest,
+        true,
+    )?;
+    let keys_public: Vec<&str> = snap_public
+        .beliefs
+        .iter()
+        .map(|b| b.topic_key.as_str())
+        .collect();
+    assert_eq!(keys_public, ["t1", "t5", "t6", "t9", "t10"]);
+    assert!(!snap_public.origin_dates.contains_key(&3));
+    assert!(!snap_public.origin_dates.contains_key(&7));
+    assert_eq!(
+        snap_public.origin_dates.keys().copied().collect::<Vec<_>>(),
+        vec![1, 5, 6, 9, 10]
+    );
+
+    // Destination ['me', 'y'] authorizes live dm:y (event 3), while deleted dm:y (event 7) stays hidden!
+    let pair_dest = vec!["me".into(), "y".into()];
+    let snap_pair = list_authorized_memories(
+        &tx,
+        &tip_branch,
+        &["y".into()],
+        false,
+        false,
+        &pair_dest,
+        true,
+    )?;
+    let keys_pair: Vec<&str> = snap_pair
+        .beliefs
+        .iter()
+        .map(|b| b.topic_key.as_str())
+        .collect();
+    assert_eq!(keys_pair, ["t1", "t3", "t5", "t6", "t9", "t10"]);
+    assert!(snap_pair.origin_dates.contains_key(&3));
+    assert!(!snap_pair.origin_dates.contains_key(&7));
+    Ok(())
+}

@@ -77,12 +77,14 @@
 | **`timeline` (깊이 32, 최근 50건)** | **208.67 ms** | 469.29 ms | 469.29 ms | 32단계 재귀 계보 조회 |
 | **`timeline` (깊이 64, 최근 50건)** | **228.53 ms** | 453.01 ms | 453.01 ms | 최대 64단계 깊이에서도 선형 이하 지연 |
 | **FTS5 `search` (깊이 32, 20,320건)** | **60.64 ms** | 125.72 ms | 125.72 ms | 한국어 trigram 전문 검색 |
-| **`list_authorized_memories` (깊이 32, 단일, 5k 기억)** | **16,720.55 ms** | 35,880.49 ms | 35,880.49 ms | **병목 포착 (후속 최적화 대상)** |
-| **`list_authorized_memories` (깊이 32, 단체, 5k 기억)** | **13,940.79 ms** | 30,215.34 ms | 30,215.34 ms | **병목 포착 (후속 최적화 대상)** |
+| **`list_authorized_memories` (깊이 32, 단일, 5k 기억)** | **16,720.55 ms → 26.24 ms** | 35,880.49 ms → **34.86 ms** | **34.86 ms** | **637× (p50) / 1,029× (p95) 최적화 완료** |
+| **`list_authorized_memories` (깊이 32, 단체, 5k 기억)** | **13,940.79 ms → 32.12 ms** | 30,215.34 ms → **43.92 ms** | **43.92 ms** | **434× (p50) / 688× (p95) 최적화 완료** |
 
-- **포착된 성능 병목 진단 (`crates/memory-core/src/read.rs`)**:
-  - `list_authorized_memories`가 5,000개 승자 기억마다 개별 SQL로 `witnesses()` / 본문 테이블 조회 / 앵커 날짜 조회를 수행(N+1)하고, `winners()` 내부 `EXISTS (SELECT 1 FROM memory_invalidations i JOIN line l ...)`가 행마다 32단계 `line` CTE를 재결합합니다.
-  - 일반적인 스토리(기억 수백 건)에서는 빠르지만, **기억이 수천 건 이상 누적된 깊은 분기**에서는 배치 로딩 + `line` CTE 사전 구체화로 수십 ms 수준까지 개선할 여지가 큽니다.
+- **최적화 내역 (`crates/memory-core/src/{read.rs, lib.rs, recall.rs}`, Schema v8 변경 0건)**:
+  - 행별 32단계 재귀 `line` CTE 재결합(`EXISTS (SELECT 1 FROM memory_invalidations i JOIN line l ...)`)을 단일 인덱스 프리로드(`InvalidatedByKind`) + `HashSet` O(1) 조회로 치환.
+  - 7-way `UNION ALL` 뷰 + 5,000건 N+1 본문 재조회를 테이블별 인덱스 MVCC 랭킹(`idx_<table>_revision(story_id, created_rev DESC)`)과 단일 패스 전체 컬럼 프로젝션으로 통합.
+  - `check_private_sources`/`safe_for_group`/`origin_dates`/`watermarks`의 ~3,000회 개별 `story_core::winner` 호출을 Leapfrog B-Tree 배치 해석기(`BranchEventResolver`) + 지연 `event_audience` 로딩으로 통합.
+  - 병합 트리 독립 실측: RSS `13.46 MiB`, DB `24.54 MiB`, `memory_list(depth=32, single)` **26.24 ms p50 / 34.86 ms p95**, `memory_list(depth=32, group)` **32.12 ms p50 / 43.92 ms p95**. (`crates/memory-core/tests/mvcc.rs` 회귀 테스트 추가 포함 `memory-core` 18/18 PASS)
 
 ---
 

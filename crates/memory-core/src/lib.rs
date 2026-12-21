@@ -89,7 +89,7 @@ fn witnesses(tx: &Transaction<'_>, kind: &str, id: &str) -> Result<Vec<String>> 
     let Some((table, key)) = witness_table(kind) else {
         return Ok(vec![]);
     };
-    let mut stmt = tx.prepare(&format!(
+    let mut stmt = tx.prepare_cached(&format!(
         "SELECT person_id FROM {table} WHERE {key}=? ORDER BY person_id"
     ))?;
     let rows = stmt.query_map([id], |r| r.get(0))?;
@@ -97,8 +97,9 @@ fn witnesses(tx: &Transaction<'_>, kind: &str, id: &str) -> Result<Vec<String>> 
 }
 
 fn sources(tx: &Transaction<'_>, kind: &str, id: &str) -> Result<Vec<i64>> {
-    let mut stmt =
-        tx.prepare("SELECT event_seq FROM memory_sources WHERE memory_kind=? AND memory_id=? ORDER BY event_seq")?;
+    let mut stmt = tx.prepare_cached(
+        "SELECT event_seq FROM memory_sources WHERE memory_kind=? AND memory_id=? ORDER BY event_seq",
+    )?;
     let rows = stmt.query_map([kind, id], |r| r.get(0))?;
     Ok(rows.collect::<rusqlite::Result<_>>()?)
 }
