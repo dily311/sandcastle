@@ -226,21 +226,18 @@ pub struct Message {
     pub text: String,
 }
 impl Message {
-    pub fn tokens(&self) -> u32 {
-        tokens(&self.text).saturating_add(8)
+    pub fn tokens(&self, counter: TokenCounter) -> u32 {
+        counter.count(&self.text).saturating_add(8)
     }
 }
-fn tokens(s: &str) -> u32 {
-    u32::try_from(s.len()).unwrap_or(u32::MAX)
-}
-fn charge(msgs: &[Message]) -> u32 {
+fn charge(counter: TokenCounter, msgs: &[Message]) -> u32 {
     msgs.iter()
-        .fold(0u32, |sum, m| sum.saturating_add(m.tokens()))
+        .fold(0u32, |sum, m| sum.saturating_add(m.tokens(counter)))
 }
-fn tail_split(msgs: &[Message], mut budget: u32) -> (usize, u32) {
+fn tail_split(counter: TokenCounter, msgs: &[Message], mut budget: u32) -> (usize, u32) {
     let mut split = msgs.len();
     for m in msgs.iter().rev() {
-        let Some(left) = budget.checked_sub(m.tokens()) else {
+        let Some(left) = budget.checked_sub(m.tokens(counter)) else {
             break;
         };
         budget = left;
@@ -248,8 +245,8 @@ fn tail_split(msgs: &[Message], mut budget: u32) -> (usize, u32) {
     }
     (split, budget)
 }
-fn tail(mut msgs: Vec<Message>, budget: u32) -> Vec<Message> {
-    let (split, _) = tail_split(&msgs, budget);
+fn tail(counter: TokenCounter, mut msgs: Vec<Message>, budget: u32) -> Vec<Message> {
+    let (split, _) = tail_split(counter, &msgs, budget);
     msgs.split_off(split)
 }
 pub(crate) const LEADING_USER_ANCHOR: &str = "[Story begins]";
@@ -266,19 +263,23 @@ pub(crate) fn wire_zone1_history(zones: &PromptZones) -> Vec<Message> {
     }
     history
 }
-fn zone1_tail(mut history: Vec<Message>, cap: u32) -> (Vec<Message>, u32) {
-    let (mut split, left) = tail_split(&history, cap);
+fn zone1_tail(
+    counter: TokenCounter,
+    mut history: Vec<Message>,
+    cap: u32,
+) -> (Vec<Message>, u32) {
+    let (mut split, left) = tail_split(counter, &history, cap);
     let first_is_model =
         |s: &[Message]| s.iter().find(|m| !m.text.is_empty()).is_some_and(|m| m.model);
     if !first_is_model(&history[split..]) {
         return (merged(history.split_off(split)), 0);
     }
-    let anchor_tokens = tokens(LEADING_USER_ANCHOR).saturating_add(8);
+    let anchor_tokens = counter.count(LEADING_USER_ANCHOR).saturating_add(8);
     if left < anchor_tokens {
         let Some(reduced) = cap.checked_sub(anchor_tokens) else {
             return (vec![], 0);
         };
-        split = tail_split(&history, reduced).0;
+        split = tail_split(counter, &history, reduced).0;
     }
     let kept = merged(history.split_off(split));
     let extra = if kept.first().is_some_and(|m| m.model) {
@@ -321,10 +322,14 @@ pub struct SelectedMemoryIndices {
     pub recalled_indices: Vec<usize>,
 }
 
-pub fn select_fitting_records(items: &[String], mut budget: u32) -> (Vec<usize>, u32) {
+pub fn select_fitting_records(
+    counter: TokenCounter,
+    items: &[String],
+    mut budget: u32,
+) -> (Vec<usize>, u32) {
     let mut accepted = Vec::new();
     for (index, item) in items.iter().enumerate() {
-        if let Some(left) = budget.checked_sub(tokens(item)) {
+        if let Some(left) = budget.checked_sub(counter.count(item)) {
             accepted.push(index);
             budget = left;
         }
@@ -332,14 +337,15 @@ pub fn select_fitting_records(items: &[String], mut budget: u32) -> (Vec<usize>,
     (accepted, budget)
 }
 pub fn select_memory_for_buckets(
+    counter: TokenCounter,
     pinned: &[String],
     short_term: &[String],
     recalled: &[String],
     short_budget: u32,
     recall_budget: u32,
 ) -> (SelectedMemoryIndices, u32) {
-    let (short_term_indices, left) = select_fitting_records(short_term, short_budget);
-    let (recalled_indices, _) = select_fitting_records(recalled, recall_budget);
+    let (short_term_indices, left) = select_fitting_records(counter, short_term, short_budget);
+    let (recalled_indices, _) = select_fitting_records(counter, recalled, recall_budget);
     (
         SelectedMemoryIndices {
             pinned_indices: (0..pinned.len()).collect(),
@@ -369,11 +375,12 @@ impl PromptZones {
         ContextPlanResult,
         SelectedMemoryIndices,
     )> {
-        Self::assemble_ranked(x, p, epoch, &[])
+        Self::assemble_ranked(x, p, &p.default_model, epoch, &[])
     }
     pub fn assemble_ranked(
         x: PromptInput,
         p: &ProviderProfile,
+        model: &str,
         epoch: i64,
         short_term_ranks: &[usize],
     ) -> Result<(
@@ -382,34 +389,38 @@ impl PromptZones {
         ContextPlanResult,
         SelectedMemoryIndices,
     )> {
-        let fixed = tokens(&x.system).saturating_add(16);
+        let counter = TokenCounter::new(&p.provider_kind, model);
+        let fixed = counter.count(&x.system).saturating_add(16);
         let available = p.max_context_tokens.saturating_sub(p.max_output_tokens);
         let cap = (u64::from(available.saturating_sub(fixed)) * 3 / 5) as u32;
-        let (zone1_history, anchor_tokens) = zone1_tail(x.history, cap);
+        let (zone1_history, anchor_tokens) = zone1_tail(counter, x.history, cap);
         let prefix = fixed
-            .saturating_add(charge(&zone1_history))
+            .saturating_add(charge(counter, &zone1_history))
             .saturating_add(anchor_tokens);
         let mut dynamic = x.dynamic;
         let input = Message {
             model: false,
             text: x.input,
         };
-        let sum = |v: &[String]| v.iter().fold(0u32, |a, m| a.saturating_add(tokens(m)));
+        let sum = |v: &[String]| v.iter().fold(0u32, |a, m| a.saturating_add(counter.count(m)));
         let mandatory = x
             .injections
             .iter()
-            .fold(input.tokens(), |n, (_, m)| n.saturating_add(m.tokens()));
+            .fold(input.tokens(counter), |n, (_, m)| {
+                n.saturating_add(m.tokens(counter))
+            });
         let config = ContextPlanInput {
             max_context_tokens: p.max_context_tokens,
             max_output_tokens: p.max_output_tokens,
-            static_system_tokens: prefix.saturating_add(tokens(&dynamic)).saturating_add(16),
+            static_system_tokens: prefix.saturating_add(counter.count(&dynamic)).saturating_add(16),
             current_user_input_tokens: mandatory,
             pinned_memory_tokens: sum(&x.pinned),
             active_short_term_tokens: sum(&x.short_term),
-            recent_k_tokens: charge(&x.recent),
+            recent_k_tokens: charge(counter, &x.recent),
         };
         let plan = plan_four_buckets(&config)?;
         let (selected, left) = select_memory_for_buckets(
+            counter,
             &x.pinned,
             &x.short_term,
             &x.recalled_memory,
@@ -432,7 +443,7 @@ impl PromptZones {
         for j in recalled {
             dynamic.push_str(&x.recalled_memory[j]);
         }
-        let mut messages = tail(x.recent, left);
+        let mut messages = tail(counter, x.recent, left);
         messages.push(input);
         let len = messages.len();
         let mut inserts = x.injections;
@@ -440,9 +451,9 @@ impl PromptZones {
         for (i, (depth, msg)) in inserts.into_iter().enumerate() {
             messages.insert(len.saturating_sub(depth) + i, msg)
         }
-        let suffix = tokens(&dynamic)
+        let suffix = counter.count(&dynamic)
             .saturating_add(16)
-            .saturating_add(charge(&messages));
+            .saturating_add(charge(counter, &messages));
         let zones = Self {
             fixed_system: x.system,
             zone1_history,
@@ -453,7 +464,7 @@ impl PromptZones {
         Ok((
             GenerateRequest {
                 zones,
-                model: p.default_model.clone(),
+                model: model.into(),
                 max_output_tokens: p.max_output_tokens,
                 ..Default::default()
             },
@@ -469,17 +480,18 @@ mod memory_tests {
     use super::*;
     #[test]
     fn whole_records_and_independent_budgets() {
-        let records = vec![
-            "too long".to_string(),
-            "é".to_string(),
-            "abc".to_string(),
-            "a".to_string(),
-        ];
-        assert_eq!(select_fitting_records(&records, 3), (vec![1, 3], 0));
-        let (accepted, left) = select_memory_for_buckets(&["pin".into()], &records, &records, 2, 5);
+        // 4, 1, 3 and 1 tokens.
+        let records = ["one two three four", "one", "one two three", "two"].map(String::from);
+        let counter = TokenCounter::new("fake", "");
+        assert_eq!(
+            select_fitting_records(counter, &records, 3),
+            (vec![1, 3], 1)
+        );
+        let (accepted, left) =
+            select_memory_for_buckets(counter, &["pin".into()], &records, &records, 1, 4);
         assert_eq!(accepted.pinned_indices, [0]);
         assert_eq!(accepted.short_term_indices, [1]);
-        assert_eq!(accepted.recalled_indices, [1, 2]);
+        assert_eq!(accepted.recalled_indices, [0]);
         assert_eq!(left, 0);
     }
 }

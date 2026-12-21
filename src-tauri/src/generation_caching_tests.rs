@@ -20,7 +20,7 @@ async fn context_full_overflow_preserves_zone1_prefix_across_trimming_and_rollov
                     {
                         "uid": 1,
                         "keys": ["always"],
-                        "content": format!("Constant world setting: {}", "C".repeat(600)),
+                        "content": format!("Constant world setting: {}", "7".repeat(600)),
                         "constant": true,
                         "enabled": true,
                         "order": 100
@@ -28,7 +28,7 @@ async fn context_full_overflow_preserves_zone1_prefix_across_trimming_and_rollov
                     {
                         "uid": 2,
                         "keys": ["lighthouse"],
-                        "content": format!("Dynamic lighthouse lore: {}", "K".repeat(400)),
+                        "content": format!("Dynamic lighthouse lore: {}", "8".repeat(400)),
                         "constant": false,
                         "enabled": true,
                         "order": 90
@@ -103,7 +103,7 @@ async fn context_full_overflow_preserves_zone1_prefix_across_trimming_and_rollov
         let keyword = if round % 2 == 1 { "lighthouse" } else { "harbor" };
         let body = format!(
             "Round {round:02} mentions {keyword} while discussing long archival notes: {}",
-            "X".repeat(1_300)
+            "9".repeat(1_300)
         );
         let mut spec = input(&format!("cache-round-{round:02}"));
         spec.user_message_body = Some(body);
@@ -803,8 +803,9 @@ async fn leading_assistant_greeting_and_rollover_inserts_fixed_user_anchor() {
     assert!(z1[0].model, "assistant-only rollover freezes assistant history into Zone 1");
     assert!(z1[0].text.contains("Greeting from character before any user reply."));
     assert!(z1[0].text.contains("Assistant monologue turn 12."));
+    let count = |text: &str| p::TokenCounter::new("fake", "").count(text);
     assert!(
-        prep_after.snapshot.diag.prefix_tokens > prep_after.request.zones.fixed_system.len() as u32 + z1[0].text.len() as u32 + 24,
+        prep_after.snapshot.diag.prefix_tokens > count(&prep_after.request.zones.fixed_system) + count(&z1[0].text) + 24,
         "prefix_tokens must reserve budget for wire synthetic user anchor when Zone 1 starts with assistant"
     );
 

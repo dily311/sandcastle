@@ -196,9 +196,9 @@ async fn fingerprints_are_content_based_and_branch_local() {
 #[tokio::test]
 async fn expanded_templates_fail_before_reservation() {
     for (index, (name, content)) in [
-        ("x".repeat(2048), "{{char}}".repeat(129)),
-        ("x".repeat(200), "{{char}}".repeat(600)),
-        ("x".repeat(2000), "{{char}}".repeat(120)),
+        ("7".repeat(2048), "{{char}}".repeat(129)),
+        ("7".repeat(200), "{{char}}".repeat(600)),
+        ("7".repeat(2000), "{{char}}".repeat(120)),
     ]
     .into_iter()
     .enumerate()
@@ -242,10 +242,10 @@ async fn expanded_lore_regex_and_claude_limit_are_mandatory() {
                 if case == "regex" {
                     s::library_upsert(
                         tx,
-                        item("regex", "r", json!({"findRegex":"/x/g","replaceString":"y".repeat(1000),"placement":[1]})),
+                        item("regex", "r", json!({"findRegex":"/x/g","replaceString":"7".repeat(1000),"placement":[1]})),
                     )?;
                 } else {
-                    let text = if case == "claude" { "x".repeat(200001) } else { "{{char}}".repeat(26000) };
+                    let text = if case == "claude" { "7".repeat(200001) } else { "{{char}}9999".repeat(26000) };
                     s::library_upsert(
                         tx,
                         item(

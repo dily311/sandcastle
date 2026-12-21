@@ -394,6 +394,8 @@ fn assemble_generation(source: Source, handoff_guidance: Option<String>) -> s::R
         .as_deref()
         .map(|s| processor.apply_prompt(s, RegexPlacement::UserInput, &ctx))
         .unwrap_or_else(|| "Continue the story.".into());
+    let model = spec.model_override.as_deref().unwrap_or(&profile.default_model);
+    let counter = p::TokenCounter::new(&profile.provider_kind, model);
     let (mut request, diag, plan, selected) = p::PromptZones::assemble_ranked(
         p::PromptInput {
             system,
@@ -407,13 +409,11 @@ fn assemble_generation(source: Source, handoff_guidance: Option<String>) -> s::R
             injections,
         },
         &profile,
+        model,
         epoch,
         &ranked.short_ranks,
     )
     .map_err(provider_error)?;
-    if let Some(model) = &spec.model_override {
-        request.model = model.clone()
-    }
     request.temperature_milli = spec
         .temperature_milli
         .or_else(|| preset.as_ref()?.temperature.map(|v| (v * 1000.0).round() as u32));
@@ -425,8 +425,8 @@ fn assemble_generation(source: Source, handoff_guidance: Option<String>) -> s::R
     let estimate = pricing
         .estimate_reservation(diag.prefix_tokens, diag.dynamic_tokens, request.max_output_tokens)
         .map_err(provider_error)?;
-    let short = plan.bucket1_used_tokens.saturating_sub(ranked.pinned_tokens());
-    let recall = ranked.accept(now, short, plan.bucket2_dynamic_budget, selected);
+    let short = plan.bucket1_used_tokens.saturating_sub(ranked.pinned_tokens(counter));
+    let recall = ranked.accept(counter, now, short, plan.bucket2_dynamic_budget, selected);
     let snapshot = GenerationSnapshot {
         handoff_digest,
         recall,
@@ -506,6 +506,7 @@ pub(super) struct Recall {
     short: u32,
     recalled: u32,
     formatted_block: String,
+    estimated_tokens: u32,
     pub(super) used_memories: Vec<memory_core::recall::UsedMemoryRef>,
 }
 impl Recall {
@@ -515,7 +516,7 @@ impl Recall {
             effective_clock_at_ms: self.now.to_string(),
             short_term_budget_tokens: self.short,
             recalled_budget_tokens: self.recalled,
-            estimated_tokens: self.formatted_block.len() as u32,
+            estimated_tokens: self.estimated_tokens,
             formatted_block: self.formatted_block,
             used_memories: self.used_memories.into_iter().map(Into::into).collect(),
         }
@@ -545,10 +546,10 @@ impl Ranked {
     fn lines(&self, b: usize) -> Vec<String> {
         self.buckets[b].iter().map(|(_, r)| r.line.clone()).collect()
     }
-    fn pinned_tokens(&self) -> u32 {
-        self.buckets[0].iter().fold(0u32, |n, (_, r)| n.saturating_add(r.line.len() as u32))
+    fn pinned_tokens(&self, counter: p::TokenCounter) -> u32 {
+        self.buckets[0].iter().fold(0u32, |n, (_, r)| n.saturating_add(counter.count(&r.line)))
     }
-    fn accept(&self, now: i64, short: u32, recalled: u32, indices: p::SelectedMemoryIndices) -> Recall {
+    fn accept(&self, counter: p::TokenCounter, now: i64, short: u32, recalled: u32, indices: p::SelectedMemoryIndices) -> Recall {
         let mut selected = vec![];
         for (bucket, ids) in self
             .buckets
@@ -570,6 +571,7 @@ impl Ranked {
             now,
             short,
             recalled,
+            estimated_tokens: counter.count(&formatted_block),
             formatted_block,
             used_memories,
         }
@@ -618,9 +620,11 @@ pub(crate) async fn preview_recall(store: &StoryStore, x: ipc::MemoryRecallPrevi
             let snapshot = assemble_generation(source, None)?.snapshot;
             return Ok(snapshot.recall.into_preview(snapshot.spec.story_id));
         };
+        // Explicit budgets name no model, so these are plain Gemma tokens.
+        let counter = p::TokenCounter::new("gemini", "");
         let ranked = source.window()?.ranked;
-        let (selected, _) = p::select_memory_for_buckets(&ranked.lines(0), &ranked.lines(1), &ranked.lines(2), short, recalled);
-        Ok(ranked.accept(source.now, short, recalled, selected).into_preview(source.spec.story_id))
+        let (selected, _) = p::select_memory_for_buckets(counter, &ranked.lines(0), &ranked.lines(1), &ranked.lines(2), short, recalled);
+        Ok(ranked.accept(counter, source.now, short, recalled, selected).into_preview(source.spec.story_id))
     })
     .await
     .map_err(|_| s::INVALID)?

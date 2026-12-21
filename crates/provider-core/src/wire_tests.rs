@@ -177,15 +177,15 @@ fn wire_prefix_bytes_stay_identical_when_zone2_trims_under_full_context() {
         created_at_ms: 0,
         updated_at_ms: 0,
     };
-    let system = format!("Fixed system prompt: {}", "S".repeat(600));
+    let system = format!("Fixed system prompt: {}", "1".repeat(600));
     let history = vec![
         Message {
             model: false,
-            text: format!("[2025-01-01] User: {}", "H".repeat(500)),
+            text: format!("[2025-01-01] User: {}", "2".repeat(500)),
         },
         Message {
             model: true,
-            text: format!("[2025-01-01] Yuna: {}", "A".repeat(500)),
+            text: format!("[2025-01-01] Yuna: {}", "3".repeat(500)),
         },
     ];
 
@@ -200,11 +200,11 @@ fn wire_prefix_bytes_stay_identical_when_zone2_trims_under_full_context() {
         // Grow Zone 2 recent history well past remaining context budget (~1,900 bytes).
         recent.push(Message {
             model: false,
-            text: format!("[2025-01-02] User turn {turn}: {}", "U".repeat(450)),
+            text: format!("[2025-01-02] User turn {turn}: {}", "4".repeat(450)),
         });
         recent.push(Message {
             model: true,
-            text: format!("[2025-01-02] Yuna turn {turn}: {}", "R".repeat(450)),
+            text: format!("[2025-01-02] Yuna turn {turn}: {}", "5".repeat(450)),
         });
         let raw_recent_len = recent.len();
         let (mut req, diag, _plan, _sel) = PromptZones::assemble(
@@ -216,7 +216,7 @@ fn wire_prefix_bytes_stay_identical_when_zone2_trims_under_full_context() {
                 recalled_memory: vec![format!("[recall] Turn {turn} recalled fact\n")],
                 history: history.clone(),
                 recent: recent.clone(),
-                input: format!("Current user input #{turn}: {}", "I".repeat(200)),
+                input: format!("Current user input #{turn}: {}", "6".repeat(200)),
                 injections: vec![],
             },
             &profile,
@@ -408,9 +408,9 @@ fn leading_assistant_zone1_wire_starts_with_user_for_all_providers() {
         (
             "odd_cap_truncation",
             vec![
-                Message { model: false, text: format!("User 1: {}", "U".repeat(800)) },
+                Message { model: false, text: format!("User 1: {}", "4".repeat(800)) },
                 Message { model: true, text: "Yuna 1: Short reply.".into() },
-                Message { model: false, text: format!("User 2: {}", "U".repeat(500)) },
+                Message { model: false, text: format!("User 2: {}", "4".repeat(500)) },
                 Message { model: true, text: "Yuna 2: Another short reply.".into() },
             ],
         ),

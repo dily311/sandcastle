@@ -602,7 +602,7 @@ async fn preview_exact_indices_and_nested_purge_provenance() {
                     },
                 )?;
             }
-            for (topic, text) in [("missing", "X".repeat(3000)), ("needle", "kept".into()), ("filler", "more".into())] {
+            for (topic, text) in [("missing", "9".repeat(3000)), ("needle", "kept".into()), ("filler", "more".into())] {
                 m::upsert_character_memory(
                     tx,
                     m::CharacterMemoryInput {

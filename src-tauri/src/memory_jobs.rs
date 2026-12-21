@@ -324,11 +324,12 @@ fn prepare_calls(store: &StoryStore, work: &Work, spec: &Spec, profile: p::Provi
     let model = spec.model.as_ref().unwrap_or(&profile.default_model);
     let target = profile.pricing_target().map_err(provider_error)?;
     let pricing = p::Pricing::resolve(&profile.provider_kind, model, &target, s::now_ms()).map_err(provider_error)?;
+    let counter = p::TokenCounter::new(&profile.provider_kind, model);
     let mut requests = vec![];
     let mut estimate = 0i64;
     for prompt in prompts {
-        let tokens = u32::try_from(prompt.len()).map_err(|_| s::INVALID)?.saturating_add(32);
-        let fixed = u32::try_from(system.len()).map_err(|_| s::INVALID)?.saturating_add(16);
+        let tokens = counter.count(&prompt).saturating_add(32);
+        let fixed = counter.count(&system).saturating_add(16);
         if prompt.len() > 2 * 1024 * 1024 || tokens.saturating_add(fixed) > profile.max_context_tokens.saturating_sub(profile.max_output_tokens) {
             return Err(Domain("CONTEXT_LIMIT_EXCEEDED"));
         }
