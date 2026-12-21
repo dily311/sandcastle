@@ -144,12 +144,17 @@ fn request_breakpoints() {
     }
     let b = claude_body(&r);
     assert_eq!(b["system"][0]["cache_control"]["type"], "ephemeral");
+    // req() has assistant-only zone1_history, so wire_zone1_history prepends the fixed user anchor
+    assert_eq!(b["messages"][0]["role"], "user");
+    assert_eq!(b["messages"][0]["content"][0]["text"], "[Story begins]");
+    assert!(b["messages"][0]["content"][0]["cache_control"].is_null());
+    assert_eq!(b["messages"][1]["role"], "assistant");
     assert_eq!(
-        b["messages"][0]["content"][0]["cache_control"]["type"],
+        b["messages"][1]["content"][0]["cache_control"]["type"],
         "ephemeral"
     );
-    assert_eq!(b["messages"][1]["role"], "user");
-    assert!(b["messages"][1]["content"][0]["cache_control"].is_null());
+    assert_eq!(b["messages"][2]["role"], "user");
+    assert!(b["messages"][2]["content"][0]["cache_control"].is_null());
 }
 
 #[test]
@@ -332,4 +337,312 @@ async fn trusted_lists_and_no_production_override() {
     let sent = join.join().unwrap().to_lowercase();
     assert!(sent.contains("get /v1/models "));
     assert!(sent.contains("anthropic-version: 2023-06-01"));
+}
+
+#[test]
+fn leading_assistant_zone1_wire_starts_with_user_for_all_providers() {
+    let profile = ProviderProfile {
+        id: "p-asst".into(),
+        name: "Leading Assistant Test".into(),
+        provider_kind: "claude".into(),
+        base_url: String::new(),
+        default_model: "claude-sonnet-4-5".into(),
+        has_secret: false,
+        secret_bound_target: None,
+        max_context_tokens: 2_000,
+        max_output_tokens: 200,
+        enabled: true,
+        created_at_ms: 0,
+        updated_at_ms: 0,
+    };
+
+    // Case 1: Assistant-only greeting/monologue frozen into Zone 1
+    // Case 2: User/assistant history where 60% cap cuts right before an assistant message
+    let cases = vec![
+        (
+            "assistant_only",
+            vec![
+                Message { model: true, text: "[2026-01-01] Yuna: Welcome to Port Aurelia.".into() },
+                Message { model: true, text: "[2026-01-01] Yuna: The lanterns are lit.".into() },
+            ],
+        ),
+        (
+            "odd_cap_truncation",
+            vec![
+                Message { model: false, text: format!("User 1: {}", "U".repeat(800)) },
+                Message { model: true, text: "Yuna 1: Short reply.".into() },
+                Message { model: false, text: format!("User 2: {}", "U".repeat(500)) },
+                Message { model: true, text: "Yuna 2: Another short reply.".into() },
+            ],
+        ),
+    ];
+
+    for (label, history) in cases {
+        let mut baseline_hash = None::<String>;
+        for turn in 0..3 {
+            let (mut req, diag, _, _) = PromptZones::assemble(
+                PromptInput {
+                    system: "Fixed system prompt.".into(),
+                    dynamic: format!("Story time: 2026-01-02T00:{turn:02}:00Z\nMemory:\n"),
+                    pinned: vec![],
+                    short_term: vec![],
+                    recalled_memory: vec![],
+                    history: history.clone(),
+                    recent: vec![Message {
+                        model: true,
+                        text: format!("Recent turn {turn}"),
+                    }],
+                    input: "Continue the story.".into(),
+                    injections: vec![],
+                },
+                &profile,
+                1,
+            )
+            .unwrap();
+            let z1 = &req.zones.zone1_history;
+            assert!(!z1.is_empty(), "{label}: expected non-empty zone1_history");
+            assert!(z1.last().unwrap().model, "{label}: zone1_history must end on assistant role");
+
+            let wire_z1 = wire_zone1_history(&req.zones);
+            assert!(!wire_z1[0].model, "{label}: wire zone1_history[0] must be user role");
+            assert_eq!(wire_z1[0].text, "[Story begins]", "{label}: expected fixed synthetic user anchor");
+            assert!(wire_z1.last().unwrap().model, "{label}: wire zone1_history must end on assistant role");
+
+            if let Some(h) = &baseline_hash {
+                assert_eq!(h, &diag.prefix_hash, "{label}: prefix_hash drifted on turn {turn}");
+            } else {
+                baseline_hash = Some(diag.prefix_hash.clone());
+            }
+
+            let z1_len = wire_z1.len();
+            // Claude wire: messages[0] MUST be "user", last Zone 1 msg has ephemeral cache breakpoint
+            let c = claude_body(&req);
+            assert_eq!(c["messages"][0]["role"], "user", "{label}: Claude messages[0] must be user");
+            assert_eq!(c["messages"][z1_len - 1]["role"], "assistant");
+            assert_eq!(c["messages"][z1_len - 1]["content"][0]["cache_control"]["type"], "ephemeral");
+            assert_eq!(c["messages"][z1_len]["role"], "user");
+
+            // Gemini wire: contents[0] MUST be "user"
+            req.model = "gemini-4-neon".into();
+            let g = crate::gemini_wire::body(&req);
+            assert_eq!(g["contents"][0]["role"], "user", "{label}: Gemini contents[0] must be user");
+            assert_eq!(g["contents"][z1_len - 1]["role"], "model");
+            assert_eq!(g["contents"][z1_len]["role"], "user");
+
+            // OpenAI wire: messages[0] is system, messages[1] MUST be "user"
+            req.model = "gpt-4o".into();
+            let o = openai_body(&req, "api.openai.com");
+            assert_eq!(o["messages"][0]["role"], "system");
+            assert_eq!(o["messages"][1]["role"], "user", "{label}: OpenAI messages[1] must be user");
+            assert_eq!(o["messages"][z1_len]["role"], "assistant");
+        }
+    }
+}
+
+#[tokio::test]
+#[ignore = "live Gemini 4 family implicit caching diagnostic (AI Studio + Vertex AI)"]
+async fn live_gemini4_implicit_caching_probe() {
+    fn build_lore(chapters: usize) -> String {
+        let mut s = String::from(
+            "The Obsidian Citadel of Veyra stands atop a volcanic caldera with twelve concentric archives. ",
+        );
+        for i in 1..=chapters {
+            s.push_str(&format!(
+                "Chronicle {i:03}: Archivist Sera recorded basalt fissure #{i}, obsidian mirror angle, geothermal vent pressure, brass astrolabe alignment, courier pigeon timestamps, and guild treasury ledger checksums across ward {i}. "
+            ));
+        }
+        s
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    async fn run_probe(
+        label: &str,
+        url: &str,
+        api_key: Option<&str>,
+        bearer: Option<&str>,
+        provider_kind: &str,
+        model: &str,
+        chapters: usize,
+        turns: usize,
+        max_ctx: u32,
+        leading_assistant_only: bool,
+    ) {
+        let client = builder().build().unwrap();
+        let profile = ProviderProfile {
+            id: "probe".into(),
+            name: label.into(),
+            provider_kind: provider_kind.into(),
+            base_url: if provider_kind == "vertex" {
+                "global".into()
+            } else {
+                String::new()
+            },
+            default_model: model.into(),
+            has_secret: false,
+            secret_bound_target: None,
+            max_context_tokens: max_ctx,
+            max_output_tokens: 256,
+            enabled: true,
+            created_at_ms: 0,
+            updated_at_ms: 0,
+        };
+        let system = build_lore(chapters);
+        let history = if leading_assistant_only {
+            vec![Message {
+                model: true,
+                text: "[2026-01-01] Sera: Welcome to the Obsidian Citadel. The caldera vents are calm today.".into(),
+            }]
+        } else {
+            vec![
+                Message {
+                    model: false,
+                    text: "[2026-01-01] User: Sera, open Chronicle 001 and check the basalt mirror alignment.".into(),
+                },
+                Message {
+                    model: true,
+                    text: "[2026-01-01] Sera: Chronicle 001 is open. All twelve concentric archives report nominal readings.".into(),
+                },
+            ]
+        };
+
+        let mut recent = Vec::new();
+        for idx in 1..=6 {
+            recent.push(Message {
+                model: idx % 2 == 0,
+                text: format!(
+                    "[2026-01-02] {}: Patrol log #{idx} across caldera ward {idx}. {}",
+                    if idx % 2 == 0 { "Sera" } else { "User" },
+                    "Caldera telemetry verified. ".repeat(60)
+                ),
+            });
+        }
+
+        let mut first_hash = None::<String>;
+        for turn in 1..=turns {
+            recent.push(Message {
+                model: false,
+                text: format!(
+                    "[2026-01-02] User: Patrol update {turn} for ward {turn}. {}",
+                    "Extra live turn payload. ".repeat(40)
+                ),
+            });
+            let raw_recent = recent.len();
+            let (mut req, diag, _, _) = PromptZones::assemble(
+                PromptInput {
+                    system: system.clone(),
+                    dynamic: format!("Story time: 2026-01-02T01:{turn:02}:00Z\nMemory:\n"),
+                    pinned: vec![],
+                    short_term: vec![],
+                    recalled_memory: vec![],
+                    history: history.clone(),
+                    recent: recent.clone(),
+                    input: format!("Turn {turn}: Reply in one short sentence confirming ward {turn} status."),
+                    injections: vec![],
+                },
+                &profile,
+                1,
+            )
+            .unwrap();
+            req.temperature_milli = Some(100);
+            req.thinking_level = Some("low".into());
+            let trimmed = req.zones.zone2_messages.len() < raw_recent + 1;
+            if let Some(h) = &first_hash {
+                assert_eq!(h, &diag.prefix_hash, "{label} prefix_hash drifted on turn {turn}");
+            } else {
+                first_hash = Some(diag.prefix_hash.clone());
+            }
+
+            let mut req_builder = client.post(url).json(&crate::gemini_wire::body(&req));
+            if let Some(k) = api_key {
+                req_builder = req_builder.header("x-goog-api-key", k);
+            }
+            if let Some(b) = bearer {
+                req_builder = req_builder.bearer_auth(b);
+            }
+            let resp = match req_builder.send().await {
+                Ok(r) => r,
+                Err(e) => {
+                    println!("[GEMINI4 PROBE] {label} turn={turn} SEND_ERR={e}");
+                    return;
+                }
+            };
+            let status = resp.status();
+            let raw_body = resp.text().await.unwrap_or_default();
+            if !status.is_success() {
+                println!(
+                    "[GEMINI4 PROBE] {label} turn={turn} HTTP={} body={}",
+                    status.as_u16(),
+                    raw_body.chars().take(300).collect::<String>()
+                );
+                return;
+            }
+            let mut sse = Sse::default();
+            let mut reply = String::new();
+            let mut parsed_err = None;
+            if let Err(e) = sse.push(Wire::Gemini, raw_body.as_bytes(), &mut |chunk| {
+                reply.push_str(chunk);
+            }) {
+                parsed_err = Some(e);
+            }
+            let usage = sse.usage(Wire::Gemini);
+            let raw_usage: Option<String> = raw_body
+                .lines()
+                .rev()
+                .find(|l| l.contains("usageMetadata"))
+                .map(|l| l.chars().take(350).collect());
+            println!(
+                "[GEMINI4 PROBE] {label} turn={turn} trimmed={trimmed} prefix_bytes={} usage={usage:?} err={parsed_err:?} hash={}.. reply_len={} raw_usage={raw_usage:?}",
+                diag.prefix_tokens,
+                &diag.prefix_hash[..10],
+                reply.len()
+            );
+            recent.push(Message {
+                model: true,
+                text: format!("[2026-01-02] Sera: {}", reply.trim()),
+            });
+            tokio::time::sleep(Duration::from_secs(6)).await;
+        }
+    }
+
+    if let Ok(path) = std::env::var("GOOGLE_APPLICATION_CREDENTIALS") {
+        if let Ok(raw) = std::fs::read_to_string(&path) {
+            if let Ok(val) = serde_json::from_str::<Value>(&raw) {
+                if let Some(project) = val.get("project_id").and_then(Value::as_str) {
+                    if let Ok(sa) = gcp_auth::CustomServiceAccount::from_json(&raw) {
+                        use gcp_auth::TokenProvider;
+                        if let Ok(tok) = sa
+                            .token(&["https://www.googleapis.com/auth/cloud-platform"])
+                            .await
+                        {
+                            let bearer = tok.as_str();
+                            let vurl = |loc: &str, m: &str| {
+                                let host = if loc == "global" {
+                                    "https://aiplatform.googleapis.com".to_owned()
+                                } else {
+                                    format!("https://{loc}-aiplatform.googleapis.com")
+                                };
+                                format!(
+                                    "{host}/v1/projects/{project}/locations/{loc}/publishers/google/models/{m}:streamGenerateContent?alt=sse"
+                                )
+                            };
+                            // 1) Gentle paced 5-turn test on vertex global gemini-4-neon (~5.5k tokens, > 4096 floor)
+                            run_probe("vertex/global/gemini-4-neon/large(~5.5k)", &vurl("global", "gemini-4-neon"), None, Some(bearer), "vertex", "gemini-4-neon", 110, 5, 34_000, false).await;
+                            // 2) Test leading-assistant turn on vertex global gemini-4-neon
+                            run_probe("vertex/global/gemini-4-neon/leading-asst", &vurl("global", "gemini-4-neon"), None, Some(bearer), "vertex", "gemini-4-neon", 10, 1, 24_000, true).await;
+                            // 3) Check gemini-4-hydrogen & gemini-helium on global (1 turn check if capacity open, 4 turns if 200)
+                            run_probe("vertex/global/gemini-4-hydrogen/large(~5.5k)", &vurl("global", "gemini-4-hydrogen"), None, Some(bearer), "vertex", "gemini-4-hydrogen", 110, 4, 34_000, false).await;
+                            run_probe("vertex/global/gemini-helium/large(~5.5k)", &vurl("global", "gemini-helium"), None, Some(bearer), "vertex", "gemini-helium", 110, 4, 34_000, false).await;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    if let Ok(key) = std::env::var("GEMINI_API_KEY") {
+        if !key.is_empty() {
+            let surl = |m: &str| format!("{STUDIO}/v1beta/models/{m}:streamGenerateContent?alt=sse");
+            run_probe("studio/gemini-helium/large(~5.5k)", &surl("gemini-helium"), Some(&key), None, "gemini", "gemini-helium", 110, 4, 34_000, false).await;
+            run_probe("studio/gemini-4-hydrogen/large(~5.5k)", &surl("gemini-4-hydrogen"), Some(&key), None, "gemini", "gemini-4-hydrogen", 110, 4, 34_000, false).await;
+        }
+    }
 }

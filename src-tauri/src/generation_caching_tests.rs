@@ -132,6 +132,12 @@ async fn context_full_overflow_preserves_zone1_prefix_across_trimming_and_rollov
         };
         let zone2_trimmed = prepared.request.zones.zone2_messages.len() < raw_recent_count.0 + 1;
         let zone1_count = prepared.request.zones.zone1_history.len() as u32;
+        if let Some(last) = prepared.request.zones.zone1_history.last() {
+            assert!(
+                last.model,
+                "round {round}: zone1_history must end on assistant/model role so dynamic_context never merges into Zone 1"
+            );
+        }
         assert!(
             prepared.snapshot.diag.prefix_tokens + prepared.snapshot.diag.dynamic_tokens <= 11_000,
             "round {round} exceeded available context budget"
@@ -550,4 +556,266 @@ async fn live_vertex_context_full_prompt_cache_hit() {
     if let Err(err) = res {
         panic!("live Vertex context-full prompt caching test failed: {err}");
     }
+}
+
+#[tokio::test]
+async fn world_info_sorting_and_keyword_order_preserves_cache() {
+    // Part 1: Same keyword lorebook triggered in different keyword orders / synonym keywords
+    let env = Env::new(None).await;
+    env.store
+        .db
+        .execute_write(|tx| {
+            let lore_data = serde_json::json!({
+                "entries": [
+                    {
+                        "uid": 1,
+                        "keys": ["const_a"],
+                        "content": "CONST_ALPHA: The iron spires never sleep.",
+                        "constant": true,
+                        "enabled": true,
+                        "order": 100
+                    },
+                    {
+                        "uid": 2,
+                        "keys": ["const_b"],
+                        "content": "CONST_BETA: The tidal bell rings at dusk.",
+                        "constant": true,
+                        "enabled": true,
+                        "order": 100
+                    },
+                    {
+                        "uid": 10,
+                        "keys": ["lighthouse", "beacon"],
+                        "content": "KW_LIGHTHOUSE: Salt-glass lens rotates north.",
+                        "constant": false,
+                        "enabled": true,
+                        "order": 100
+                    },
+                    {
+                        "uid": 11,
+                        "keys": ["dragon", "wyrm"],
+                        "content": "KW_DRAGON: Ash-winged sentinel sleeps under pier 7.",
+                        "constant": false,
+                        "enabled": true,
+                        "order": 100
+                    },
+                    {
+                        "uid": 12,
+                        "keys": ["harbor", "pier"],
+                        "content": "KW_HARBOR: Fog lanterns line the stone quay.",
+                        "constant": false,
+                        "enabled": true,
+                        "order": 100
+                    }
+                ]
+            })
+            .to_string();
+            let lore = s::library_upsert(
+                tx,
+                s::LibraryInput {
+                    id: Some("lore-wi-order".into()),
+                    kind: "lorebook".into(),
+                    name: "WI Order Test".into(),
+                    scope: "global".into(),
+                    scope_id: None,
+                    enabled: true,
+                    sort_order: 0,
+                    data_json: lore_data,
+                    raw_json: None,
+                },
+            )?;
+            s::story_bind_library(tx, "s", None, &[lore.id])?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+
+    let mut s1 = input("wi-1");
+    s1.user_message_body = Some("First the lighthouse, then the dragon, finally the harbor.".into());
+    let p1 = prepare(&env.store, s1).await.unwrap();
+
+    let mut s2 = input("wi-2");
+    s2.user_message_body = Some("At the pier, a wyrm circled the beacon!".into());
+    let p2 = prepare(&env.store, s2).await.unwrap();
+
+    let mut s3 = input("wi-3");
+    s3.user_message_body = Some("Quiet evening with no special terms.".into());
+    let p3 = prepare(&env.store, s3).await.unwrap();
+
+    // Zone 1 prefix_hash MUST be 100% identical regardless of which keywords triggered or in what order
+    assert_eq!(p1.snapshot.diag.prefix_hash, p2.snapshot.diag.prefix_hash);
+    assert_eq!(p1.snapshot.diag.prefix_hash, p3.snapshot.diag.prefix_hash);
+    assert_eq!(p1.constant, 2);
+    assert_eq!(p1.keyword, 3);
+    assert_eq!(p2.keyword, 3);
+    assert_eq!(p3.keyword, 0);
+
+    // Zone 2 dynamic_context keyword lore order MUST be identical between s1 (L->D->H) and s2 (H->D->L via synonyms)
+    fn extract_kw_lines(dyn_ctx: &str) -> Vec<&str> {
+        dyn_ctx.lines().filter(|l| l.starts_with("KW_")).collect()
+    }
+    assert_eq!(
+        extract_kw_lines(&p1.request.zones.dynamic_context),
+        extract_kw_lines(&p2.request.zones.dynamic_context),
+        "keyword lorebook injection order changed when keywords appeared in different order!"
+    );
+    println!(
+        "[WI TEST] keyword-order stability PASS: kw_lines={:?}",
+        extract_kw_lines(&p1.request.zones.dynamic_context)
+    );
+
+    // Part 2: Check tied `order=100` entries across Array order A, reversed Array order B, and SillyTavern Object map C!
+    let make_story_prefix = |entries_json: serde_json::Value| async {
+        let e = Env::new(None).await;
+        e.store
+            .db
+            .execute_write(move |tx| {
+                let lore = s::library_upsert(
+                    tx,
+                    s::LibraryInput {
+                        id: Some("lore-tied".into()),
+                        kind: "lorebook".into(),
+                        name: "Tied Order Lore".into(),
+                        scope: "global".into(),
+                        scope_id: None,
+                        enabled: true,
+                        sort_order: 0,
+                        data_json: serde_json::json!({ "entries": entries_json }).to_string(),
+                        raw_json: None,
+                    },
+                )?;
+                s::story_bind_library(tx, "s", None, &[lore.id])?;
+                Ok(())
+            })
+            .await
+            .unwrap();
+        let prep = prepare(&e.store, input("tied")).await.unwrap();
+        let out = (
+            prep.snapshot.diag.prefix_hash,
+            prep.request.zones.fixed_system.clone(),
+        );
+        e.close().await;
+        out
+    };
+
+    let e1 = serde_json::json!({"uid": 1, "keys": ["a"], "content": "ENTRY_1", "constant": true, "enabled": true, "order": 100});
+    let e2 = serde_json::json!({"uid": 2, "keys": ["b"], "content": "ENTRY_2", "constant": true, "enabled": true, "order": 100});
+    let e10 = serde_json::json!({"uid": 10, "keys": ["c"], "content": "ENTRY_10", "constant": true, "enabled": true, "order": 100});
+
+    let (h_arr_asc, sys_arr_asc) = make_story_prefix(serde_json::json!([e1, e2, e10])).await;
+    let (h_arr_rev, sys_arr_rev) = make_story_prefix(serde_json::json!([e10, e2, e1])).await;
+    let (h_obj, sys_obj) = make_story_prefix(serde_json::json!({"1": e1, "2": e2, "10": e10})).await;
+
+    fn order_of(sys: &str) -> Vec<&str> {
+        sys.lines().filter(|l| l.starts_with("ENTRY_")).collect()
+    }
+    assert_eq!(order_of(&sys_arr_asc), vec!["ENTRY_1", "ENTRY_2", "ENTRY_10"]);
+    assert_eq!(order_of(&sys_arr_rev), vec!["ENTRY_1", "ENTRY_2", "ENTRY_10"]);
+    assert_eq!(order_of(&sys_obj), vec!["ENTRY_1", "ENTRY_2", "ENTRY_10"]);
+    assert_eq!(
+        h_arr_asc, h_arr_rev,
+        "tied-order World Info entries must produce identical prefix_hash regardless of JSON array order"
+    );
+    assert_eq!(
+        h_arr_asc, h_obj,
+        "tied-order World Info entries must produce identical prefix_hash regardless of JSON Array vs Object format"
+    );
+    println!(
+        "[WI TIED-ORDER PASS] arr_asc==arr_rev==obj_map={:?} hash={}..",
+        order_of(&sys_arr_asc),
+        &h_arr_asc[..10],
+    );
+
+    env.close().await;
+}
+
+#[tokio::test]
+async fn leading_assistant_greeting_and_rollover_inserts_fixed_user_anchor() {
+    let env = Env::new(None).await;
+    // Seed an assistant-only greeting (seq 1) with NO user messages yet
+    env.store
+        .db
+        .execute_write(|tx| {
+            s::append_event(
+                tx,
+                s::AppendEventInput {
+                    story_id: "s".into(),
+                    uid: None,
+                    channel: "scene".into(),
+                    kind: "assistant".into(),
+                    actor_id: Some("y".into()),
+                    place: None,
+                    body: "Greeting from character before any user reply.".into(),
+                    audience_ids: vec!["m".into(), "y".into()],
+                    at_ms: Some(1_000),
+                    meta_json: None,
+                },
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+
+    // Case A: Before rollover, Continue (user_message_body = None)
+    let mut cont = input("asst-only-cont-1");
+    cont.user_message_body = None;
+    let prep_before = prepare(&env.store, cont).await.unwrap();
+    println!(
+        "[LEADING ASST] before_rollover: z1_len={} z2_len={} z2_first_model={} z2_last_text={:?}",
+        prep_before.request.zones.zone1_history.len(),
+        prep_before.request.zones.zone2_messages.len(),
+        prep_before.request.zones.zone2_messages[0].model,
+        prep_before.request.zones.zone2_messages.last().map(|m| m.text.as_str()),
+    );
+    assert_eq!(prep_before.request.zones.zone1_history.len(), 0);
+
+    // Case B: Seed 22 assistant-only messages (e.g. bot-to-bot / continue-only) to trigger rollover #1
+    env.store
+        .db
+        .execute_write(|tx| {
+            for i in 2..=22 {
+                s::append_event(
+                    tx,
+                    s::AppendEventInput {
+                        story_id: "s".into(),
+                        uid: None,
+                        channel: "scene".into(),
+                        kind: "assistant".into(),
+                        actor_id: Some("y".into()),
+                        place: None,
+                        body: format!("Assistant monologue turn {i}."),
+                        audience_ids: vec!["m".into(), "y".into()],
+                        at_ms: Some((i as i64) * 1_000),
+                        meta_json: None,
+                    },
+                )?;
+            }
+            Ok(())
+        })
+        .await
+        .unwrap();
+
+    let mut cont2 = input("asst-only-cont-2");
+    cont2.user_message_body = None;
+    let prep_after = prepare(&env.store, cont2.clone()).await.unwrap();
+    let z1 = &prep_after.request.zones.zone1_history;
+    assert_eq!(z1.len(), 1, "domain zone1_history preserves merged assistant turns without synthetic pollution");
+    assert!(z1[0].model, "assistant-only rollover freezes assistant history into Zone 1");
+    assert!(z1[0].text.contains("Greeting from character before any user reply."));
+    assert!(z1[0].text.contains("Assistant monologue turn 12."));
+    assert!(
+        prep_after.snapshot.diag.prefix_tokens > prep_after.request.zones.fixed_system.len() as u32 + z1[0].text.len() as u32 + 24,
+        "prefix_tokens must reserve budget for wire synthetic user anchor when Zone 1 starts with assistant"
+    );
+
+    // Repeating preparation after rollover must keep prefix_hash 100% deterministic
+    let mut cont3 = input("asst-only-cont-3");
+    cont3.user_message_body = None;
+    let prep_after2 = prepare(&env.store, cont3).await.unwrap();
+    assert_eq!(
+        prep_after.snapshot.diag.prefix_hash,
+        prep_after2.snapshot.diag.prefix_hash,
+        "assistant-only rollover must preserve deterministic prefix_hash across turns"
+    );
+    env.close().await;
 }

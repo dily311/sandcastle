@@ -47,6 +47,26 @@ fn tier_and_endpoint_prices() -> Result<()> {
     ] {
         assert_eq!(Pricing::resolve("openai", model, url, 0).is_ok(), ok);
     }
+    // Gemini 4 family pricing (95% cache read discount) & 4,096 min implicit cache tokens
+    for (model, exp_in, exp_cache, exp_out) in [
+        ("gemini-helium", 1_500_000, 75_000, 7_500_000),
+        ("gemini-4-helium", 1_500_000, 75_000, 7_500_000),
+        ("gemini-4-hydrogen", 1_500_000, 75_000, 7_500_000),
+        ("gemini-4-neon", 3_000_000, 150_000, 15_000_000),
+        ("gemini-4-carbon", 4_000_000, 200_000, 20_000_000),
+    ] {
+        for (kind, loc) in [("gemini", ""), ("vertex", "global")] {
+            let p = Pricing::resolve(kind, model, loc, 0)?;
+            assert_eq!(p.base.input, exp_in);
+            assert_eq!(p.base.cache_read, exp_cache);
+            assert_eq!(p.base.output, exp_out);
+            assert_eq!(provider_min_cache_tokens(kind, model), 4096);
+        }
+        let reg = Pricing::resolve("vertex", model, "us-central1", 0)?;
+        assert_eq!(reg.base.input, (exp_in * 110).div_ceil(100));
+    }
+    assert_eq!(provider_min_cache_tokens("vertex", "gemini-3.8-flash"), 4096);
+    assert_eq!(provider_min_cache_tokens("gemini", "gemini-2.5-flash"), 2048);
     Ok(())
 }
 struct NoReads;

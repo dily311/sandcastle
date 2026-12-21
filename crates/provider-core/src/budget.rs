@@ -237,6 +237,14 @@ pub fn provider_min_cache_tokens(kind: &str, model: &str) -> u32 {
     match kind {
         "fake" => 0,
         "claude" if model.contains("haiku") => 2048,
+        "gemini" | "vertex"
+            if model.starts_with("gemini-4")
+                || model.starts_with("gemini-3")
+                || model == "gemini-helium" =>
+        {
+            4096
+        }
+        "gemini" | "vertex" if model.starts_with("gemini-2.5") => 2048,
         _ => 1024,
     }
 }
@@ -278,6 +286,11 @@ impl Pricing {
         p.base = region(match kind {
             "fake" => return Ok(p),
             "vertex" | "gemini" => match model {
+                "gemini-helium" | "gemini-4-helium" | "gemini-4-hydrogen" => {
+                    rates(1500000, 75000, 0, 7500000)
+                }
+                "gemini-4-neon" => rates(3000000, 150000, 0, 15000000),
+                "gemini-4-carbon" => rates(4000000, 200000, 0, 20000000),
                 "gemini-3.8-flash" if kind == "vertex" => {
                     if now_ms < 1_798_761_600_000 {
                         rates(750000, 75000, 0, 3750000)

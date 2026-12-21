@@ -348,7 +348,18 @@ fn assemble_generation(source: Source) -> s::Result<Prepared> {
     let mut dynamic = format!("Story time: {} (delta {delta} ms)\n", clock.format("%Y-%m-%dT%H:%M:%S%.3fZ"));
     let (mut constant, mut keyword) = (0, 0);
     for mut book in books {
-        book.entries.sort_by_key(|e| std::cmp::Reverse(e.order));
+        book.entries.sort_by(|a, b| {
+            b.order
+                .cmp(&a.order)
+                .then_with(|| match (a.uid.parse::<i64>(), b.uid.parse::<i64>()) {
+                    (Ok(x), Ok(y)) => x.cmp(&y),
+                    (Ok(_), Err(_)) => std::cmp::Ordering::Less,
+                    (Err(_), Ok(_)) => std::cmp::Ordering::Greater,
+                    (Err(_), Err(_)) => a.uid.cmp(&b.uid),
+                })
+                .then_with(|| a.uid.cmp(&b.uid))
+                .then_with(|| a.content.cmp(&b.content))
+        });
         for e in book.entries.into_iter().filter(|e| e.enabled && (e.constant || triggered(e, &corpus))) {
             let text = processor.apply_world_info(&templates.expand(&e.content)?, &ctx);
             if e.constant {

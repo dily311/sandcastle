@@ -186,7 +186,7 @@ fn openai_body(req: &GenerateRequest, host: &str) -> Value {
     if !req.zones.fixed_system.is_empty() {
         messages.push(json!({"role":"system","content":req.zones.fixed_system}));
     }
-    for m in merged(req.zones.zone1_history.clone())
+    for m in wire_zone1_history(&req.zones)
         .into_iter()
         .chain(req.zones.suffix())
     {
@@ -235,7 +235,7 @@ fn claude_body(req: &GenerateRequest) -> Value {
     if !req.zones.fixed_system.is_empty() {
         body["system"] = json!([block(&req.zones.fixed_system, true)])
     }
-    let history = merged(req.zones.zone1_history.clone());
+    let history = wire_zone1_history(&req.zones);
     let n = history.len();
     body["messages"]=Value::Array(history.into_iter().chain(req.zones.suffix()).enumerate().map(|(i,m)|json!({"role":if m.model{"assistant"}else{"user"},"content":[block(&m.text,i+1==n)]})).collect());
     options(&mut body, req);

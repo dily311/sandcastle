@@ -1,7 +1,7 @@
 use super::*;
 use serde_json::{json, Value};
 pub(crate) fn body(req: &GenerateRequest) -> Value {
-    let turns = merged(req.zones.zone1_history.clone())
+    let turns = wire_zone1_history(&req.zones)
         .into_iter()
         .chain(req.zones.suffix());
     let contents: Vec<_> = turns
