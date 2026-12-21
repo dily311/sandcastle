@@ -258,4 +258,55 @@ describe("Phase 0 diagnostic task harness", () => {
 			return schedRegion;
 		})).toBeInTheDocument();
 	});
+
+	it("mounts Phase 6 Sync & Backup tab and exercises sync run, conflict resolution, blob round-trip, and backup restore guard", async () => {
+		const transport = createMockTransport();
+		render(App, { transport, preview: true });
+		expect(await screen.findByText("sess-0001")).toBeInTheDocument();
+
+		await fireEvent.click(screen.getByRole("tab", { name: "Sync & Backup" }));
+		const statusRegion = await screen.findByRole("region", { name: "Sync Status Summary" });
+		expect(await waitFor(() => {
+			expect(statusRegion).toHaveTextContent("dev-00000000-0000-4000-8000-000000000001");
+			expect(statusRegion).toHaveTextContent("a1b2c3d4e5f60708");
+			return statusRegion;
+		})).toBeInTheDocument();
+
+		// Start sync and wait for outcome readout
+		await fireEvent.click(screen.getByRole("button", { name: "Start Sync" }));
+		const outcomeBox = await screen.findByLabelText("Last sync outcome", {}, { timeout: 2000 });
+		expect(outcomeBox).toHaveTextContent("sync-run-");
+		expect(outcomeBox).toHaveTextContent("eventsMerged=");
+
+		// Resolve seeded conflict
+		const conflictRegion = screen.getByRole("region", { name: "Conflict Review" });
+		expect(conflictRegion).toHaveTextContent("conflict-001");
+		await fireEvent.click(screen.getByRole("button", { name: "Mark Resolved" }));
+		expect(await screen.findByText(/Resolved conflict-001/)).toBeInTheDocument();
+
+		// Blob Put -> Get round-trip
+		await fireEvent.click(screen.getByRole("button", { name: "Put Blob" }));
+		expect(await screen.findByLabelText("Last stored blob record")).toHaveTextContent("text/plain");
+		await fireEvent.click(screen.getByRole("button", { name: "Get Blob" }));
+		expect(await screen.findByLabelText("Retrieved blob data")).toHaveTextContent("Hello E2EE blob round-trip!");
+
+		// Backup Export -> Inspect -> Replace guard
+		await fireEvent.input(screen.getByLabelText("Backup archive path"), { target: { value: "C:/Backups/ui-smoke.scbackup" } });
+		await fireEvent.input(screen.getByLabelText("Backup passphrase"), { target: { value: "ui-secret" } });
+		await fireEvent.click(screen.getByRole("button", { name: "Export Backup" }));
+		expect(await screen.findByText(/Exported C:\/Backups\/ui-smoke\.scbackup/)).toBeInTheDocument();
+
+		await fireEvent.click(screen.getByRole("button", { name: "Inspect Backup" }));
+		const manifestBox = await screen.findByLabelText("Backup manifest");
+		expect(manifestBox).toHaveTextContent("valid=true");
+		expect(manifestBox).toHaveTextContent("encrypted=true");
+
+		await fireEvent.change(screen.getByLabelText("Backup restore mode"), { target: { value: "replace" } });
+		const restoreBtn = screen.getByRole("button", { name: "Restore Backup" });
+		expect(restoreBtn).toBeDisabled();
+		await fireEvent.click(screen.getByLabelText("Confirm replace database"));
+		expect(restoreBtn).toBeEnabled();
+		await fireEvent.click(restoreBtn);
+		expect(await screen.findByLabelText("Last restore result")).toHaveTextContent("mode=replace");
+	});
 });
