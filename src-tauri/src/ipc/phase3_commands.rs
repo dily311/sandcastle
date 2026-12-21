@@ -18,7 +18,7 @@ use tavern as t;
 fn decode<T: serde::de::DeserializeOwned>(s: String) -> Result<T, IpcErrorV1> {
     serde_json::from_value(serde_json::Value::String(s)).map_err(|_| invalid())
 }
-fn item(x: s::LibraryItem) -> Result<LibraryItemV1, IpcErrorV1> {
+pub(super) fn item(x: s::LibraryItem) -> Result<LibraryItemV1, IpcErrorV1> {
     Ok(LibraryItemV1 {
         id: x.id,
         kind: decode(x.kind)?,
@@ -50,6 +50,8 @@ fn validate_data(kind: LibraryKindV1, data: &str) -> Result<(), IpcErrorV1> {
         LibraryKindV1::Preset => t::parse_preset(b).map(drop),
         LibraryKindV1::QuickReply => t::parse_quick_replies(b).map(drop),
         LibraryKindV1::Lorebook => t::parse_lorebook(b).map(drop),
+        LibraryKindV1::StickerPack => t::parse_sticker_pack(b).map(drop),
+        LibraryKindV1::Font => t::parse_font(b).map(drop),
     }
     .map_err(|_| invalid())
 }

@@ -102,6 +102,9 @@ export const commands = {
 	assetsImportZipV1: (input: AssetImportZipInputV1, options?: InvokeOptions) => __TAURI_INVOKE<AssetImportZipResultV1>("assets_import_zip_v1", { input }, options),
 	/**  Turns dropped or picked content into a path, for platforms whose pickers give no real path. */
 	fileStageV1: (input: FileStageInputV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<string>("file_stage_v1", { input }, options),
+	stickerPackImportV1: (input: StickerPackImportInputV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<StickerPackImportResultV1_Serialize>("sticker_pack_import_v1", { input }, options),
+	/**  Accepts ttf, otf, woff, and woff2. Returns one item per family. */
+	fontImportV1: (sourcePaths: string[], options?: InvokeOptions) => __TAURI_INVOKE<LibraryItemV1_Serialize[]>("font_import_v1", { sourcePaths }, options),
 	storyListCastV1: (storyId: string, options?: InvokeOptions) => __TAURI_INVOKE<CastMemberV1[]>("story_list_cast_v1", { storyId }, options),
 	storyAddCastMemberV1: (storyId: string, personId: string, options?: InvokeOptions) => __TAURI_INVOKE<CastMemberV1[]>("story_add_cast_member_v1", { storyId, personId }, options),
 	storyRemoveCastMemberV1: (storyId: string, personId: string, options?: InvokeOptions) => __TAURI_INVOKE<CastMemberV1[]>("story_remove_cast_member_v1", { storyId, personId }, options),
@@ -164,6 +167,10 @@ export type AppSettingsPatchV1_Deserialize = {
 	clearDefaultModel?: boolean | null,
 	proactivePollIntervalSecs?: number | null,
 	deletePermanently?: boolean | null,
+	/**  An empty id goes back to the built-in font. */
+	appFontId?: string | null,
+	textFontId?: string | null,
+	monoFontId?: string | null,
 	utilityPrompts?: UtilityPromptsPatchV1_Deserialize | null,
 };
 
@@ -175,6 +182,10 @@ export type AppSettingsPatchV1_Serialize = {
 	clearDefaultModel: boolean | null,
 	proactivePollIntervalSecs: number | null,
 	deletePermanently: boolean | null,
+	/**  An empty id goes back to the built-in font. */
+	appFontId: string | null,
+	textFontId: string | null,
+	monoFontId: string | null,
 	utilityPrompts: UtilityPromptsPatchV1_Serialize | null,
 };
 
@@ -187,7 +198,11 @@ export type AppSettingsV1_Deserialize = {
 	proactivePollIntervalSecs?: number,
 	/**  Deleting skips the trash and cannot be undone. */
 	deletePermanently?: boolean,
-	utilityPrompts?: UtilityPromptsV1,
+	/**  Font item ids for the interface, the story text, and code. */
+	appFontId?: string | null,
+	textFontId?: string | null,
+	monoFontId?: string | null,
+	utilityPrompts?: UtilityPromptsV1_Deserialize,
 };
 
 export type AppSettingsV1_Serialize = {
@@ -197,7 +212,11 @@ export type AppSettingsV1_Serialize = {
 	proactivePollIntervalSecs: number,
 	/**  Deleting skips the trash and cannot be undone. */
 	deletePermanently: boolean,
-	utilityPrompts: UtilityPromptsV1,
+	/**  Font item ids for the interface, the story text, and code. */
+	appFontId: string | null,
+	textFontId: string | null,
+	monoFontId: string | null,
+	utilityPrompts: UtilityPromptsV1_Serialize,
 };
 
 export type AppendEventInputV1 = AppendEventInputV1_Serialize | AppendEventInputV1_Deserialize;
@@ -1128,7 +1147,7 @@ export type LibraryItemV1_Serialize = {
 	deletedAtMs: string | null,
 };
 
-export type LibraryKindV1 = "preset" | "lorebook" | "regex" | "quick_reply";
+export type LibraryKindV1 = "preset" | "lorebook" | "regex" | "quick_reply" | "sticker_pack" | "font";
 
 export type LibraryScopeV1 = "global" | "character" | "story";
 
@@ -2232,6 +2251,38 @@ export type StartMemoryExtractInputV1_Serialize = {
 	includeEpisode: boolean,
 };
 
+export type StickerPackImportInputV1 = StickerPackImportInputV1_Serialize | StickerPackImportInputV1_Deserialize;
+
+export type StickerPackImportInputV1_Deserialize = {
+	/**  Adds to this pack. `name` and `character_id` are only read for a new one. */
+	packId?: string | null,
+	name: string,
+	characterId?: string | null,
+	/**  Images, or ZIPs of images. */
+	sourcePaths: string[],
+};
+
+export type StickerPackImportInputV1_Serialize = {
+	/**  Adds to this pack. `name` and `character_id` are only read for a new one. */
+	packId: string | null,
+	name: string,
+	characterId: string | null,
+	/**  Images, or ZIPs of images. */
+	sourcePaths: string[],
+};
+
+export type StickerPackImportResultV1 = StickerPackImportResultV1_Serialize | StickerPackImportResultV1_Deserialize;
+
+export type StickerPackImportResultV1_Deserialize = {
+	pack: LibraryItemV1_Deserialize,
+	skipped: string[],
+};
+
+export type StickerPackImportResultV1_Serialize = {
+	pack: LibraryItemV1_Serialize,
+	skipped: string[],
+};
+
 export type StoryClockSnapshotV1 = StoryClockSnapshotV1_Serialize | StoryClockSnapshotV1_Deserialize;
 
 export type StoryClockSnapshotV1_Deserialize = {
@@ -3169,6 +3220,7 @@ export type UtilityPromptsPatchV1_Deserialize = {
 	ghostwrite?: string | null,
 	continueReply?: string | null,
 	regenerateReply?: string | null,
+	stickers?: string | null,
 };
 
 export type UtilityPromptsPatchV1_Serialize = {
@@ -3179,9 +3231,24 @@ export type UtilityPromptsPatchV1_Serialize = {
 	ghostwrite: string | null,
 	continueReply: string | null,
 	regenerateReply: string | null,
+	stickers: string | null,
 };
 
-export type UtilityPromptsV1 = {
+export type UtilityPromptsV1 = UtilityPromptsV1_Serialize | UtilityPromptsV1_Deserialize;
+
+export type UtilityPromptsV1_Deserialize = {
+	memoryExtract?: string,
+	memoryCompress?: string,
+	proactiveDm?: string,
+	handoffRecap?: string,
+	ghostwrite?: string,
+	continueReply?: string,
+	regenerateReply?: string,
+	/**  `{{stickers}}` becomes the list. Used in phone chats that have stickers. */
+	stickers?: string,
+};
+
+export type UtilityPromptsV1_Serialize = {
 	memoryExtract: string,
 	memoryCompress: string,
 	proactiveDm: string,
@@ -3189,6 +3256,8 @@ export type UtilityPromptsV1 = {
 	ghostwrite: string,
 	continueReply: string,
 	regenerateReply: string,
+	/**  `{{stickers}}` becomes the list. Used in phone chats that have stickers. */
+	stickers: string,
 };
 
 export type WorldFactKindV1 = "event" | "place" | "item" | "promise";

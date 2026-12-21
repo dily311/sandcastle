@@ -3,6 +3,8 @@ pub mod surface_tags;
 pub use surface_tags::*;
 pub mod archive;
 pub use archive::*;
+pub mod packs;
+pub use packs::*;
 pub mod export;
 pub use export::*;
 pub mod chat_jsonl;

@@ -9,7 +9,7 @@ use tauri_specta::Event;
 
 use super::phase1_commands::{error, invalid, normalize_optional_id, ready, required, track};
 use super::*;
-use crate::{story_store::StoryStore, tavern_io};
+use crate::{packs_io, story_store::StoryStore, tavern_io};
 
 const STAGING: &str = "staging";
 
@@ -74,6 +74,40 @@ pub async fn assets_import_zip_v1(
     };
     let path = input.source_path.clone();
     run(app, &state, path, move |store, _, progress| tavern_io::import_images(store, input, progress)).await
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn sticker_pack_import_v1(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    input: StickerPackImportInputV1,
+) -> Result<StickerPackImportResultV1, IpcErrorV1> {
+    let input = StickerPackImportInputV1 {
+        pack_id: normalize_optional_id(input.pack_id),
+        character_id: normalize_optional_id(input.character_id),
+        ..input
+    };
+    let (pack, skipped) = run(app, &state, String::new(), move |store, _, _| packs_io::import_stickers(store, input)).await?;
+    Ok(StickerPackImportResultV1 {
+        pack: super::phase3_commands::item(pack)?,
+        skipped,
+    })
+}
+
+/// Accepts ttf, otf, woff, and woff2. Returns one item per family.
+#[tauri::command]
+#[specta::specta]
+pub async fn font_import_v1(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    source_paths: Vec<String>,
+) -> Result<Vec<LibraryItemV1>, IpcErrorV1> {
+    run(app, &state, String::new(), move |store, _, _| packs_io::import_fonts(store, source_paths))
+        .await?
+        .into_iter()
+        .map(super::phase3_commands::item)
+        .collect()
 }
 
 fn staging_root(app: &AppHandle) -> Option<PathBuf> {

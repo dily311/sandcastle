@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 use specta::Type;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", default)]
 pub struct UtilityPromptsV1 {
     pub memory_extract: String,
     pub memory_compress: String,
@@ -20,6 +20,8 @@ pub struct UtilityPromptsV1 {
     pub ghostwrite: String,
     pub continue_reply: String,
     pub regenerate_reply: String,
+    /// `{{stickers}}` becomes the list. Used in phone chats that have stickers.
+    pub stickers: String,
 }
 
 impl Default for UtilityPromptsV1 {
@@ -32,6 +34,7 @@ impl Default for UtilityPromptsV1 {
             ghostwrite: "Write the next reply strictly from the user persona's point of view, matching the user's established voice and current scene context. Output only the reply text.".into(),
             continue_reply: "Continue seamlessly from the exact end of the previous assistant message without repeating already written sentences. Output only the continuation text.".into(),
             regenerate_reply: "Write an alternative in-character response to the preceding conversation, offering a fresh phrasing or beat while respecting all established facts.".into(),
+            stickers: "In this phone chat a sticker is a line of its own: <sticker>Pack/name</sticker>. When one fits the mood, the character may send one, using an exact name from this list without its meaning. Never invent names. Available stickers: {{stickers}}".into(),
         }
     }
 }
@@ -48,6 +51,10 @@ pub struct AppSettingsV1 {
     pub proactive_poll_interval_secs: u32,
     /// Deleting skips the trash and cannot be undone.
     pub delete_permanently: bool,
+    /// Font item ids for the interface, the story text, and code.
+    pub app_font_id: Option<String>,
+    pub text_font_id: Option<String>,
+    pub mono_font_id: Option<String>,
     pub utility_prompts: UtilityPromptsV1,
 }
 
@@ -59,6 +66,9 @@ impl Default for AppSettingsV1 {
             default_model: None,
             proactive_poll_interval_secs: 30,
             delete_permanently: false,
+            app_font_id: None,
+            text_font_id: None,
+            mono_font_id: None,
             utility_prompts: UtilityPromptsV1::default(),
         }
     }
@@ -74,6 +84,7 @@ pub struct UtilityPromptsPatchV1 {
     pub ghostwrite: Option<String>,
     pub continue_reply: Option<String>,
     pub regenerate_reply: Option<String>,
+    pub stickers: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, Type)]
@@ -86,6 +97,10 @@ pub struct AppSettingsPatchV1 {
     pub clear_default_model: Option<bool>,
     pub proactive_poll_interval_secs: Option<u32>,
     pub delete_permanently: Option<bool>,
+    /// An empty id goes back to the built-in font.
+    pub app_font_id: Option<String>,
+    pub text_font_id: Option<String>,
+    pub mono_font_id: Option<String>,
     pub utility_prompts: Option<UtilityPromptsPatchV1>,
 }
 
@@ -138,6 +153,15 @@ impl AppSettingsService {
         if let Some(permanently) = patch.delete_permanently {
             next.delete_permanently = permanently;
         }
+        for (slot, id) in [
+            (&mut next.app_font_id, patch.app_font_id),
+            (&mut next.text_font_id, patch.text_font_id),
+            (&mut next.mono_font_id, patch.mono_font_id),
+        ] {
+            if let Some(id) = id {
+                *slot = Some(id.trim().to_owned()).filter(|id| !id.is_empty());
+            }
+        }
         if let Some(p) = patch.utility_prompts {
             let defs = UtilityPromptsV1::default();
             if let Some(v) = p.memory_extract {
@@ -160,6 +184,9 @@ impl AppSettingsService {
             }
             if let Some(v) = p.regenerate_reply {
                 next.utility_prompts.regenerate_reply = if v.trim().is_empty() { defs.regenerate_reply } else { v };
+            }
+            if let Some(v) = p.stickers {
+                next.utility_prompts.stickers = if v.trim().is_empty() { defs.stickers } else { v };
             }
         }
         self.persist(&next)?;
@@ -194,8 +221,10 @@ mod tests {
     #[test]
     fn settings_saved_before_an_option_existed_are_kept() {
         let dir = tempfile::tempdir().unwrap();
-        std::fs::write(dir.path().join(FILE_NAME), r#"{"language":"en","proactivePollIntervalSecs":90}"#).unwrap();
+        std::fs::write(dir.path().join(FILE_NAME), r#"{"language":"en","proactivePollIntervalSecs":90,"utilityPrompts":{"ghostwrite":"mine"}}"#).unwrap();
         let settings = AppSettingsService::open(dir.path()).get();
+        assert_eq!(settings.utility_prompts.ghostwrite, "mine");
+        assert!(settings.utility_prompts.stickers.contains("{{stickers}}"));
         assert_eq!((settings.language.as_str(), settings.proactive_poll_interval_secs), ("en", 90));
         assert!(!settings.delete_permanently);
     }

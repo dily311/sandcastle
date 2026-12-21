@@ -12,6 +12,15 @@ struct Asset {
     identity: Value,
 }
 struct Library(Vec<Asset>);
+/// Rooms where people send stickers.
+fn on_phone(channel: &str) -> bool {
+    channel.starts_with("dm:") || channel.starts_with("group:")
+}
+/// Editable instructions from the app settings.
+struct Guidance {
+    handoff: Option<String>,
+    stickers: String,
+}
 impl Library {
     fn load(tx: &Tx<'_>, spec: &GenerateTaskSpecV1) -> s::Result<Self> {
         let mut stmt = tx.prepare(
@@ -20,11 +29,12 @@ impl Library {
  WHERE i.enabled AND i.deleted_at IS NULL AND (i.scope!='story' OR i.scope_id=?1)
  AND ((i.kind='preset' AND i.id=(SELECT preset_id FROM story_library_links WHERE story_id=?1))
  OR (i.kind='lorebook' AND (b.story_id IS NOT NULL OR (i.scope='character' AND i.scope_id IN (SELECT value FROM json_each(?2)))))
+ OR (?3 AND i.kind='sticker_pack' AND (i.scope!='character' OR i.scope_id IN (SELECT value FROM json_each(?2))))
  OR (i.kind='regex' AND (i.scope!='character' OR i.scope_id IN (SELECT value FROM json_each(?2)))))
  ORDER BY i.kind,b.story_id IS NULL,b.sort_order,CASE WHEN b.story_id IS NOT NULL THEN i.id END,
  CASE i.scope WHEN 'global' THEN 0 WHEN 'character' THEN 1 ELSE 2 END,i.sort_order,i.order_key,i.id",
         )?;
-        let rows = stmt.query_map([spec.story_id.as_str(), &json!(spec.speaker_ids).to_string()], |r| {
+        let rows = stmt.query_map((&spec.story_id, json!(spec.speaker_ids).to_string(), on_phone(&spec.channel)), |r| {
             let identity = json!([
                 r.get::<_, String>(2)?,
                 r.get::<_, String>(3)?,
@@ -248,7 +258,7 @@ impl Source {
         })
     }
 }
-fn assemble_generation(source: Source, handoff_guidance: Option<String>) -> s::Result<Prepared> {
+fn assemble_generation(source: Source, guidance: Guidance) -> s::Result<Prepared> {
     let Window {
         epoch,
         cutoff,
@@ -291,6 +301,7 @@ fn assemble_generation(source: Source, handoff_guidance: Option<String>) -> s::R
     let mut preset = None;
     let mut rules = vec![];
     let mut books = vec![];
+    let mut packs = vec![];
     for a in library.0 {
         let bytes = a.data.as_bytes();
         match a.kind.as_str() {
@@ -300,6 +311,10 @@ fn assemble_generation(source: Source, handoff_guidance: Option<String>) -> s::R
                 if rules.len() > tavern::MAX_RULES {
                     return Err(s::INVALID);
                 }
+            }
+            "sticker_pack" => {
+                let name = a.identity[5].as_str().unwrap_or_default().to_owned();
+                packs.push((name, tavern::parse_sticker_pack(bytes).map_err(|_| s::INVALID)?));
             }
             "lorebook" => books.push(tavern::parse_lorebook(bytes).map_err(|_| s::INVALID)?),
             _ => {}
@@ -342,6 +357,10 @@ fn assemble_generation(source: Source, handoff_guidance: Option<String>) -> s::R
             }
         }
     }
+    let stickers = crate::packs_io::sticker_lines(&packs);
+    if !stickers.is_empty() {
+        line(&mut system, &guidance.stickers.replace("{{stickers}}", &stickers.join(", ")))?;
+    }
     injections.extend(post);
     let clock = chrono::DateTime::from_timestamp_millis(now).ok_or(s::INVALID)?;
     let delta = events.last().map_or(0, |e| now.saturating_sub(e.at_ms));
@@ -373,7 +392,7 @@ fn assemble_generation(source: Source, handoff_guidance: Option<String>) -> s::R
     }
     if !recap.is_empty() {
         line(&mut dynamic, "Recent handoff:")?;
-        if let Some(guidance) = handoff_guidance.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        if let Some(guidance) = guidance.handoff.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
             line(&mut dynamic, &format!("Handoff guidance: {guidance}"))?;
         }
         line(&mut dynamic, &recap)?;
@@ -457,14 +476,19 @@ fn assemble_generation(source: Source, handoff_guidance: Option<String>) -> s::R
     })
 }
 pub(super) async fn prepare(store: &StoryStore, spec: GenerateTaskSpecV1) -> s::Result<Prepared> {
-    let util_handoff = store.settings.get().utility_prompts.handoff_recap;
+    let prompts = store.settings.get().utility_prompts;
+    let util_handoff = prompts.handoff_recap;
     let default_handoff = crate::app_settings::UtilityPromptsV1::default().handoff_recap;
-    let handoff_guidance = {
+    let handoff = {
         let trimmed = util_handoff.trim();
         (!trimmed.is_empty() && trimmed != default_handoff.trim()).then(|| trimmed.to_owned())
     };
+    let guidance = Guidance {
+        handoff,
+        stickers: prompts.stickers,
+    };
     let source = store.db.execute_read(move |tx| load(tx, spec)).await?;
-    tokio::task::spawn_blocking(move || assemble_generation(source, handoff_guidance))
+    tokio::task::spawn_blocking(move || assemble_generation(source, guidance))
         .await
         .map_err(|_| s::INVALID)?
 }
@@ -584,6 +608,7 @@ pub(crate) async fn preview_recall(store: &StoryStore, x: ipc::MemoryRecallPrevi
         _ => return Err(s::INVALID),
     };
     let absent = x.request_id.is_none();
+    let stickers = store.settings.get().utility_prompts.stickers;
     let mut spec = validate(GenerateTaskSpecV1 {
         story_id: x.story_id,
         channel: x.channel,
@@ -617,7 +642,11 @@ pub(crate) async fn preview_recall(store: &StoryStore, x: ipc::MemoryRecallPrevi
         .await?;
     tokio::task::spawn_blocking(move || {
         let Some((short, recalled)) = explicit else {
-            let snapshot = assemble_generation(source, None)?.snapshot;
+            let guidance = Guidance {
+                handoff: None,
+                stickers,
+            };
+            let snapshot = assemble_generation(source, guidance)?.snapshot;
             return Ok(snapshot.recall.into_preview(snapshot.spec.story_id));
         };
         // Explicit budgets name no model, so these are plain Gemma tokens.

@@ -13,4 +13,5 @@ crc32fast = "1"
 regex = "1"
 fancy-regex = "0.20.2"
 encoding_rs = "0.8"
+ttf-parser = { version = "0.25", default-features = false, features = ["std"] }
 zip = { version = "8.6", default-features = false, features = ["deflate-flate2-zlib-rs"] }

@@ -15,12 +15,10 @@ use std::{path::Path, sync::Arc, time::Instant};
 
 use provider_core::InMemorySecretStore;
 use serde_json::json;
-use sha2::{Digest, Sha256};
 use story_core::{
-    append_event, create_person, create_story, install_pair_digest, library_upsert,
-    AppendEventInput, CreatePersonInput, CreateStoryInput, LibraryInput, SchemaMigration,
-    StoryDbActor, GENERATION_MIGRATION, LIBRARY_MIGRATION, MEMORY_OPS_MIGRATION, STORY_MIGRATION,
-    SURFACES_MIGRATION, SYNC_BACKUP_MIGRATION,
+    append_event, create_person, create_story, library_upsert,
+    AppendEventInput, CreatePersonInput, CreateStoryInput, LibraryInput,
+    StoryDbActor,
 };
 use sync_core::{
     backup, blobs,
@@ -30,31 +28,7 @@ use sync_core::{
 use tempfile::tempdir;
 
 fn open_db(dir: &Path) -> StoryDbActor {
-    install_pair_digest(|bytes| Sha256::digest(bytes).into());
-    StoryDbActor::open_file(
-        dir.join("story.db"),
-        vec![
-            STORY_MIGRATION,
-            SchemaMigration {
-                id: 2,
-                needs_fk_rebuild: false,
-                name: "0002_memory_v1",
-                sql: memory_core::SCHEMA_V1_SQL,
-            },
-            SchemaMigration {
-                id: 3,
-                needs_fk_rebuild: false,
-                name: "0003_provider_meta_v1",
-                sql: provider_core::SCHEMA_V1_SQL,
-            },
-            GENERATION_MIGRATION,
-            LIBRARY_MIGRATION,
-            MEMORY_OPS_MIGRATION,
-            SURFACES_MIGRATION,
-            SYNC_BACKUP_MIGRATION,
-        ],
-    )
-    .expect("open_db failed")
+    sync_core::open_db(dir).expect("open_db failed")
 }
 
 fn make_device(dir: &Path) -> Context {

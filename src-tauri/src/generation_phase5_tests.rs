@@ -923,3 +923,37 @@ async fn deleting_skips_the_trash_only_while_the_option_is_on() {
     assert_eq!(env.count(trashed).await, 1);
     env.close().await
 }
+
+#[tokio::test]
+async fn stickers_are_offered_only_in_phone_rooms() {
+    let env = setup(None).await;
+    env.store
+        .db
+        .execute_write(|tx| {
+            let pack = |name: &str, label: &str, owner: Option<&str>| s::LibraryInput {
+                id: None,
+                kind: "sticker_pack".into(),
+                name: name.into(),
+                scope: if owner.is_some() { "character" } else { "global" }.into(),
+                scope_id: owner.map(Into::into),
+                enabled: true,
+                sort_order: 0,
+                data_json: serde_json::json!({"stickers":[{"label":label,"description":"happy","blobSha256":"a".repeat(64)}]}).to_string(),
+                raw_json: None,
+            };
+            s::library_upsert(tx, pack("Sea", "wave", None))?;
+            s::library_upsert(tx, pack("Mine", "yuna", Some("y")))?;
+            s::library_upsert(tx, pack("Other", "minji", Some("m")))?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    let mut spec = pair_spec("room");
+    spec.channel = channel("dm", "y");
+    let phone = preview_prompt(&env.store, spec.clone()).await.unwrap().zone1_system;
+    assert!(phone.contains("Sea/wave — happy, Mine/yuna — happy"), "{phone}");
+    assert!(!phone.contains("Other/minji"));
+    spec.channel = "scene".into();
+    assert!(!preview_prompt(&env.store, spec).await.unwrap().zone1_system.contains("Sea/wave"));
+    env.close().await;
+}

@@ -9,35 +9,13 @@ use memory_core::{
     list_authorized_memories, upsert_belief, upsert_short_term, upsert_world_fact,
     UpsertBeliefInput, UpsertShortTermNoteInput, UpsertWorldFactInput,
 };
-use sha2::{Digest, Sha256};
 use story_core::{
-    append_event, fork_story, search, timeline, AppendEventInput, SchemaMigration, StoryDbActor,
+    append_event, fork_story, search, timeline, AppendEventInput, StoryDbActor,
     MAX_FORK_CHAIN_DEPTH,
 };
 
 fn open_db(path: &std::path::Path) -> StoryDbActor {
-    story_core::install_pair_digest(|bytes| Sha256::digest(bytes).into());
-    let migrations = vec![
-        story_core::STORY_MIGRATION,
-        SchemaMigration {
-            needs_fk_rebuild: false,
-            id: 2,
-            name: "0002_memory_v1",
-            sql: memory_core::SCHEMA_V1_SQL,
-        },
-        SchemaMigration {
-            needs_fk_rebuild: false,
-            id: 3,
-            name: "0003_provider_meta_v1",
-            sql: provider_core::SCHEMA_V1_SQL,
-        },
-        story_core::GENERATION_MIGRATION,
-        story_core::LIBRARY_MIGRATION,
-        story_core::MEMORY_OPS_MIGRATION,
-        story_core::SURFACES_MIGRATION,
-        story_core::SYNC_BACKUP_MIGRATION,
-    ];
-    StoryDbActor::open_file(path.to_path_buf(), migrations).expect("open benchmark db")
+    sync_core::open_db(path).expect("open benchmark db")
 }
 
 #[cfg(target_os = "windows")]
@@ -85,8 +63,8 @@ fn stats_ms(samples: &mut [f64]) -> (f64, f64, f64) {
 #[ignore = "heavy scale benchmark (20,000+ events, 5,000 memories, 32/64-level deep CoW forks)"]
 async fn deep_cow_20k_events_5k_memories_latency_and_rss() {
     let dir = tempfile::tempdir().unwrap();
-    let db_path = dir.path().join("scale_cow.db");
-    let db = open_db(&db_path);
+    let db_path = dir.path().join("story.db");
+    let db = open_db(dir.path());
     let rss_start = current_rss_mib();
 
     const ROOT_EVENTS: usize = 20_000;

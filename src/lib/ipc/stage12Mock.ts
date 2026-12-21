@@ -73,6 +73,7 @@ const defaultUtilityPrompts = () => ({
 	ghostwrite: "Write the next reply from the user persona's point of view.",
 	continueReply: "Continue seamlessly from the end of the previous assistant message.",
 	regenerateReply: "Write an alternative in-character response.",
+	stickers: "Available stickers: {{stickers}}",
 });
 
 function mockPerson(id: string, name = id, metaJson = "{}"): PersonRecordV1_Serialize {
@@ -124,6 +125,9 @@ export function createStage12MockHandlers(requireStoryReady: () => void): Stage1
 		defaultModel: null,
 		proactivePollIntervalSecs: 30,
 		deletePermanently: false,
+		appFontId: null,
+		textFontId: null,
+		monoFontId: null,
 		utilityPrompts: defaultUtilityPrompts(),
 	};
 	let serial = 0;
@@ -289,6 +293,9 @@ export function createStage12MockHandlers(requireStoryReady: () => void): Stage1
 						: patch.defaultModel,
 				proactivePollIntervalSecs: patch.proactivePollIntervalSecs ?? settings.proactivePollIntervalSecs,
 				deletePermanently: patch.deletePermanently ?? settings.deletePermanently,
+				appFontId: patch.appFontId === undefined ? settings.appFontId : patch.appFontId || null,
+				textFontId: patch.textFontId === undefined ? settings.textFontId : patch.textFontId || null,
+				monoFontId: patch.monoFontId === undefined ? settings.monoFontId : patch.monoFontId || null,
 				utilityPrompts: {
 					memoryExtract: patch.utilityPrompts?.memoryExtract ?? settings.utilityPrompts.memoryExtract,
 					memoryCompress: patch.utilityPrompts?.memoryCompress ?? settings.utilityPrompts.memoryCompress,
@@ -297,6 +304,7 @@ export function createStage12MockHandlers(requireStoryReady: () => void): Stage1
 					ghostwrite: patch.utilityPrompts?.ghostwrite ?? settings.utilityPrompts.ghostwrite,
 					continueReply: patch.utilityPrompts?.continueReply ?? settings.utilityPrompts.continueReply,
 					regenerateReply: patch.utilityPrompts?.regenerateReply ?? settings.utilityPrompts.regenerateReply,
+					stickers: patch.utilityPrompts?.stickers ?? settings.utilityPrompts.stickers,
 				},
 			};
 			return structuredClone(settings);

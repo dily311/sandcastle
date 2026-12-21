@@ -14,9 +14,8 @@ use std::{
 use base64::{engine::general_purpose::STANDARD, Engine};
 use provider_core::{InMemorySecretStore, SecretStore};
 use serde_json::Value;
-use sha2::{Digest, Sha256};
 use story_core::{
-    append_event, set_era, story_bind_library, winner, AppendEventInput, SchemaMigration,
+    append_event, set_era, story_bind_library, winner, AppendEventInput,
     StoryDbActor,
 };
 use sync_core::{
@@ -25,28 +24,7 @@ use sync_core::{
 };
 
 fn open_db(dir: &Path) -> Result<StoryDbActor, Box<dyn std::error::Error>> {
-    story_core::install_pair_digest(|bytes| Sha256::digest(bytes).into());
-    let migrations = vec![
-        story_core::STORY_MIGRATION,
-        SchemaMigration {
-            needs_fk_rebuild: false,
-            id: 2,
-            name: "0002_memory_v1",
-            sql: memory_core::SCHEMA_V1_SQL,
-        },
-        SchemaMigration {
-            needs_fk_rebuild: false,
-            id: 3,
-            name: "0003_provider_meta_v1",
-            sql: provider_core::SCHEMA_V1_SQL,
-        },
-        story_core::GENERATION_MIGRATION,
-        story_core::LIBRARY_MIGRATION,
-        story_core::MEMORY_OPS_MIGRATION,
-        story_core::SURFACES_MIGRATION,
-        story_core::SYNC_BACKUP_MIGRATION,
-    ];
-    Ok(StoryDbActor::open_file(dir.join("story.db"), migrations)?)
+    Ok(sync_core::open_db(dir)?)
 }
 
 async fn make_ctx(

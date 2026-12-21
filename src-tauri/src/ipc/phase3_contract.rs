@@ -17,6 +17,8 @@ pub enum LibraryKindV1 {
     Lorebook,
     Regex,
     QuickReply,
+    StickerPack,
+    Font,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]

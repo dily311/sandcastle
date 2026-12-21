@@ -10,10 +10,9 @@
 use provider_core::{
     delete_profile, list_profiles, upsert_profile, InMemorySecretStore, UpsertProviderProfileInput,
 };
-use sha2::{Digest, Sha256};
 use story_core::{
     self as s, read_view as rv, schedule as q, AppendEventInput, CreatePersonInput,
-    CreateStoryInput, EntityAssets, EventMutationHook, MutationContext, SchemaMigration,
+    CreateStoryInput, EntityAssets, EventMutationHook, MutationContext,
     StoryDbActor, StoryTransaction, ThreadInput, UpdatePersonInput, UpdateStoryInput,
 };
 use tavern as t;
@@ -29,35 +28,14 @@ impl EventMutationHook for NoopHook {
     }
 }
 
-fn open_full_v8_db(path: &std::path::Path) -> StoryDbActor {
-    s::install_pair_digest(|bytes| Sha256::digest(bytes).into());
-    let migrations = vec![
-        s::STORY_MIGRATION,
-        SchemaMigration {
-            needs_fk_rebuild: false,
-            id: 2,
-            name: "0002_memory_v1",
-            sql: memory_core::SCHEMA_V1_SQL,
-        },
-        SchemaMigration {
-            needs_fk_rebuild: false,
-            id: 3,
-            name: "0003_provider_meta_v1",
-            sql: provider_core::SCHEMA_V1_SQL,
-        },
-        s::GENERATION_MIGRATION,
-        s::LIBRARY_MIGRATION,
-        s::MEMORY_OPS_MIGRATION,
-        s::SURFACES_MIGRATION,
-        s::SYNC_BACKUP_MIGRATION,
-    ];
-    StoryDbActor::open_file(path.to_path_buf(), migrations).expect("open v8 db")
+fn open_full_db(path: &std::path::Path) -> StoryDbActor {
+    sync_core::open_db(path).expect("open db")
 }
 
 #[tokio::test]
 async fn delayed_reply_at_midnight_blocks_proactive_until_delivered_or_cancelled() {
     let dir = tempfile::tempdir().expect("tempdir");
-    let db = open_full_v8_db(&dir.path().join("proactive_lock.db"));
+    let db = open_full_db(dir.path());
     let secrets = InMemorySecretStore::default();
 
     db.execute_write(move |tx| {
@@ -237,7 +215,7 @@ async fn delayed_reply_at_midnight_blocks_proactive_until_delivered_or_cancelled
 #[tokio::test]
 async fn stage12_crud_pagination_swipes_assets_and_chat_jsonl_end_to_end() {
     let dir = tempfile::tempdir().expect("tempdir");
-    let db = open_full_v8_db(&dir.path().join("stage12.db"));
+    let db = open_full_db(dir.path());
     let secrets = InMemorySecretStore::default();
 
     // Verify AppSettingsService atomic persistence & reset

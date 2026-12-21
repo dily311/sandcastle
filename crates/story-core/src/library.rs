@@ -8,6 +8,12 @@ pub const LIBRARY_MIGRATION: SchemaMigration = SchemaMigration {
     name: "0005_library_v1",
     sql: include_str!("../0005_library_v1.sql"),
 };
+pub const LIBRARY_KINDS_MIGRATION: SchemaMigration = SchemaMigration {
+    needs_fk_rebuild: true,
+    id: 9,
+    name: "0009_library_kinds_v1",
+    sql: include_str!("../0009_library_kinds_v1.sql"),
+};
 const MISSING: StoryCoreError = StoryCoreError::Domain("LIBRARY_ITEM_NOT_FOUND");
 pub(crate) fn installed(tx: &Transaction<'_>) -> Result<bool> {
     Ok(tx
@@ -72,7 +78,7 @@ fn invalidate(tx: &Transaction<'_>, item: &LibraryItem) -> Result<()> {
     bump_revision(tx)?;
     tx.execute("UPDATE story SET cache_epoch=cache_epoch+1 WHERE deleted_at IS NULL AND purged=0 AND
  (?1='character' OR (?1='story' AND id=?2) OR (?1='global' AND
- (?3='regex' OR (?3='preset' AND id IN (SELECT story_id FROM story_library_links WHERE preset_id=?4))
+ (?3 IN ('regex','sticker_pack','status_panel') OR (?3='preset' AND id IN (SELECT story_id FROM story_library_links WHERE preset_id=?4))
  OR (?3='lorebook' AND id IN (SELECT story_id FROM story_lorebooks WHERE lorebook_id=?4)))))",params![item.scope,item.scope_id,item.kind,item.id])?;
     Ok(())
 }

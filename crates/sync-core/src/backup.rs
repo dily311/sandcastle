@@ -136,7 +136,7 @@ impl BackupArchiveManifestV1 {
     }
     fn check_header_common(&self, expected_format_version: u32) -> Result<()> {
         if self.format_version != expected_format_version
-            || !(1..=8).contains(&self.schema_version)
+            || !(1..=crate::migrations().len() as u32).contains(&self.schema_version)
             || self.database_id.trim().is_empty()
             || self.device_id.trim().is_empty()
             || self.source_restore_generation == 0
@@ -907,17 +907,8 @@ fn scratch() -> Result<Connection> {
     db.execute_batch(
         "PRAGMA temp_store=MEMORY; PRAGMA foreign_keys=OFF; PRAGMA legacy_alter_table=ON;",
     )?;
-    for sql in [
-        story_core::SCHEMA_V1_SQL,
-        memory_core::SCHEMA_V1_SQL,
-        provider_core::SCHEMA_V1_SQL,
-        story_core::GENERATION_MIGRATION.sql,
-        story_core::LIBRARY_MIGRATION.sql,
-        story_core::MEMORY_OPS_MIGRATION.sql,
-        story_core::SURFACES_MIGRATION.sql,
-        story_core::SYNC_BACKUP_MIGRATION.sql,
-    ] {
-        db.execute_batch(sql)?;
+    for migration in crate::migrations() {
+        db.execute_batch(migration.sql)?;
     }
     db.execute_batch(
         "DELETE FROM budget_policy; PRAGMA legacy_alter_table=OFF; PRAGMA foreign_keys=ON;",
@@ -935,7 +926,7 @@ type TableSchemas = HashMap<&'static str, (String, Vec<(String, String)>)>;
 fn init_scratch_meta(tx: &Transaction<'_>, manifest: &BackupArchiveManifestV1) -> Result<()> {
     tx.execute_batch("PRAGMA defer_foreign_keys=ON;")?;
     tx.execute(
-        "INSERT INTO story_meta VALUES(1,?,8,?,?)",
+        "INSERT INTO story_meta VALUES(1,?,9,?,?)",
         params![
             manifest.database_id,
             manifest.source_revision,

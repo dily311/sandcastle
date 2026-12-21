@@ -4,6 +4,8 @@ use serde::{Deserialize, Serialize};
 use specta::Type;
 use tauri_specta::Event;
 
+use crate::ipc::phase3_contract::LibraryItemV1;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "snake_case")]
 pub enum TavernArchiveKindV1 {
@@ -83,4 +85,22 @@ pub struct ArchiveProgressV1 {
     pub path: String,
     pub done: u32,
     pub total: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct StickerPackImportInputV1 {
+    /// Adds to this pack. `name` and `character_id` are only read for a new one.
+    pub pack_id: Option<String>,
+    pub name: String,
+    pub character_id: Option<String>,
+    /// Images, or ZIPs of images.
+    pub source_paths: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct StickerPackImportResultV1 {
+    pub pack: LibraryItemV1,
+    pub skipped: Vec<String>,
 }

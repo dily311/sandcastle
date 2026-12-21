@@ -10,10 +10,9 @@ use memory_core::{
     list_authorized_memories, upsert_short_term, MemoryMutationHook,
     UpsertShortTermNoteInput,
 };
-use sha2::{Digest, Sha256};
 use story_core::{
     self as s, read_view as rv, AppendEventInput, CreatePersonInput, CreateStoryInput,
-    EventMutationHook, LibraryInput, MutationContext, SchemaMigration, SnsCommentInput,
+    EventMutationHook, LibraryInput, MutationContext, SnsCommentInput,
     SnsPostInput, StoryDbActor, StoryTransaction,
 };
 use tavern as t;
@@ -29,35 +28,14 @@ impl EventMutationHook for NoopHook {
     }
 }
 
-fn open_full_v8_db(path: &std::path::Path) -> StoryDbActor {
-    s::install_pair_digest(|bytes| Sha256::digest(bytes).into());
-    let migrations = vec![
-        s::STORY_MIGRATION,
-        SchemaMigration {
-            needs_fk_rebuild: false,
-            id: 2,
-            name: "0002_memory_v1",
-            sql: memory_core::SCHEMA_V1_SQL,
-        },
-        SchemaMigration {
-            needs_fk_rebuild: false,
-            id: 3,
-            name: "0003_provider_meta_v1",
-            sql: provider_core::SCHEMA_V1_SQL,
-        },
-        s::GENERATION_MIGRATION,
-        s::LIBRARY_MIGRATION,
-        s::MEMORY_OPS_MIGRATION,
-        s::SURFACES_MIGRATION,
-        s::SYNC_BACKUP_MIGRATION,
-    ];
-    StoryDbActor::open_file(path.to_path_buf(), migrations).expect("open v8 db")
+fn open_full_db(path: &std::path::Path) -> StoryDbActor {
+    sync_core::open_db(path).expect("open db")
 }
 
 #[tokio::test]
 async fn extras_all_six_features_end_to_end_on_schema_v8() {
     let dir = tempfile::tempdir().expect("tempdir");
-    let db = open_full_v8_db(&dir.path().join("extras_e2e.db"));
+    let db = open_full_db(dir.path());
 
     db.execute_write(|tx| {
         // Seed persona + 2 characters + 1 disposable character

@@ -8,7 +8,7 @@ use std::{
     },
     time::Instant,
 };
-use story_core::{Result, SchemaMigration, StoryDbActor};
+use story_core::{Result, StoryDbActor};
 use task_core::{ShutdownDrainOutcome, TaskManager};
 use tokio::sync::{Mutex, RwLock};
 
@@ -41,30 +41,6 @@ pub struct StoryStore {
     pub secrets: Arc<dyn SecretStore>,
     pub settings: Arc<crate::app_settings::AppSettingsService>,
 }
-fn migrations() -> Vec<SchemaMigration> {
-    use sha2::{Digest, Sha256};
-    story_core::install_pair_digest(|bytes| Sha256::digest(bytes).into());
-    vec![
-        story_core::STORY_MIGRATION,
-        SchemaMigration {
-            needs_fk_rebuild: false,
-            id: 2,
-            name: "0002_memory_v1",
-            sql: memory_core::SCHEMA_V1_SQL,
-        },
-        SchemaMigration {
-            needs_fk_rebuild: false,
-            id: 3,
-            name: "0003_provider_meta_v1",
-            sql: provider_core::SCHEMA_V1_SQL,
-        },
-        story_core::GENERATION_MIGRATION,
-        story_core::LIBRARY_MIGRATION,
-        story_core::MEMORY_OPS_MIGRATION,
-        story_core::SURFACES_MIGRATION,
-        story_core::SYNC_BACKUP_MIGRATION,
-    ]
-}
 impl StoryStore {
     pub(crate) async fn operation(&self) -> Self {
         let mut store = self.clone();
@@ -85,8 +61,7 @@ impl StoryStore {
     }
 
     pub(crate) fn open_file(dir: &Path) -> Result<Self> {
-        let migrations = migrations();
-        let db = StoryDbActor::open_file(dir.join("story.db"), migrations)?;
+        let db = sync_core::open_db(dir)?;
         Ok(Self {
             task_path: dir.join("tasks.db"),
             data_dir: dir.to_owned(),
@@ -229,7 +204,7 @@ mod tests {
             db.execute_read(|tx| Ok(tx.query_row("SELECT schema_version FROM story_meta", [], |r| r.get::<_, i64>(0))?))
                 .await
                 .unwrap(),
-            8
+            9
         );
         let (entered, waiting) = tokio::sync::oneshot::channel();
         let (release, blocked) = std::sync::mpsc::channel();
@@ -285,9 +260,10 @@ async fn standalone_and_combined_migration_backups() {
         (5, 8),
         (6, 8),
         (7, 8),
+        (8, 9),
     ] {
         let dir = tempfile::tempdir().unwrap();
-        let open = |n| StoryDbActor::open_file(dir.path().join("story.db"), migrations().into_iter().take(n).collect()).unwrap();
+        let open = |n| StoryDbActor::open_file(dir.path().join("story.db"), sync_core::migrations().into_iter().take(n).collect()).unwrap();
         let old = open(from);
         old.execute_write(move |tx| {
             tx.execute_batch(
@@ -298,6 +274,13 @@ async fn standalone_and_combined_migration_backups() {
             INSERT INTO threads(id,story_id,channel,created_at) VALUES('t','s','scene',0);
             INSERT INTO thread_events(story_id,seq,thread_id,op) VALUES('s',1,'t','create');",
             )?;
+            if to == 9 {
+                tx.execute_batch(
+                    "INSERT INTO story_cast VALUES('s','a',0);
+                     INSERT INTO library_items VALUES('book','lorebook','Harbor','global',NULL,1,0,'book','{}','{}',1,2,NULL);
+                     INSERT INTO story_lorebooks VALUES('s','book',0);",
+                )?;
+            }
             if to == 8 {
                 assert!(!story_core::sync_v8_installed(tx)?);
                 tx.execute_batch(
@@ -335,6 +318,19 @@ async fn standalone_and_combined_migration_backups() {
                 assert!(tx
                     .prepare("SELECT 1 FROM sync_entity_provenance WHERE entity_kind='legacy_thread' AND updated_at=0")?
                     .exists([])?);
+                Ok(())
+            })
+            .await
+            .unwrap();
+        }
+        if to == 9 {
+            db.execute_write(|tx| {
+                let book = story_core::library_list(tx, None, false)?.remove(0);
+                assert_eq!((book.name.as_str(), book.updated_at), ("Harbor", 2));
+                assert_eq!(story_core::library_binding(tx, "s")?.lorebook_ids, ["book"]);
+                tx.execute("UPDATE library_items SET kind='font'", [])?;
+                assert!(tx.execute("UPDATE library_items SET kind='unknown'", []).is_err());
+                assert!(tx.execute("DELETE FROM library_items", []).is_err());
                 Ok(())
             })
             .await
