@@ -230,22 +230,27 @@ pub async fn task_submit_v1(
 ) -> Result<TaskSubmitResultV1, IpcErrorV1> {
     let engine = require_engine(&state)?;
     let core_spec = convert::to_core_spec(spec);
-    let res = engine
-        .submit_fake(request_id, core_spec)
-        .await
-        .map_err(|err| map_and_track_degraded(&state, err))?;
+    let res = match state.store.get() {
+        Some(store) => crate::generation::task_envelope::submit_fake(store, &engine, request_id, core_spec).await,
+        None => engine.submit_fake(request_id, core_spec).await,
+    }
+    .map_err(|err| map_and_track_degraded(&state, err))?;
     Ok(TaskSubmitResultV1 {
         task: convert::from_task(res.task),
         deduplicated: res.deduplicated,
     })
 }
 
+async fn task_operation(state: &AppState) -> Option<crate::story_store::StoryStore> {
+    Some(state.store.get()?.operation().await)
+}
+
 async fn guard_task_transition(
-    state: &AppState,
+    store: Option<&crate::story_store::StoryStore>,
     engine: &TaskManager,
     id: &str,
 ) -> Result<Option<tokio::sync::OwnedMutexGuard<()>>, IpcErrorV1> {
-    match state.store.get() {
+    match store {
         Some(store) => crate::generation::guard_transition(store, engine, id).await.map(Some),
         None => Ok(None),
     }
@@ -260,12 +265,13 @@ pub async fn task_cancel_v1(
 ) -> Result<CancelOutcomeV1, IpcErrorV1> {
     let engine = require_engine(&state)?;
     let ver = convert::parse_u64_decimal("expectedVersion", &expected_version)?;
-    let _guard = guard_task_transition(&state, &engine, &task_id).await?;
+    let operation = task_operation(&state).await;
+    let _guard = guard_task_transition(operation.as_ref(), &engine, &task_id).await?;
     let outcome = engine
         .cancel(&task_id, ver)
         .await
         .map_err(|err| map_and_track_degraded(&state, err))?;
-    if let (Some(store), task_core::CancelOutcome::Cancelled { task, .. }) = (state.store.get(), &outcome) {
+    if let (Some(store), task_core::CancelOutcome::Cancelled { task, .. }) = (operation.as_ref(), &outcome) {
         crate::generation::proactive::cancelled(store, task).await?;
     }
     Ok(convert::from_cancel_outcome(outcome))
@@ -281,7 +287,11 @@ pub async fn task_resume_v1(
 ) -> Result<TaskRecordV1, IpcErrorV1> {
     let engine = require_engine(&state)?;
     let ver = convert::parse_u64_decimal("expectedVersion", &expected_version)?;
-    let _guard = guard_task_transition(&state, &engine, &task_id).await?;
+    let operation = task_operation(&state).await;
+    let _guard = guard_task_transition(operation.as_ref(), &engine, &task_id).await?;
+    if let Some(store) = &operation {
+        crate::generation::task_envelope::verify_resume(store, &engine, &task_id).await?;
+    }
     let task = engine
         .resume(&task_id, ver, acknowledge_risk)
         .await
@@ -298,12 +308,13 @@ pub async fn task_dismiss_v1(
 ) -> Result<TaskRecordV1, IpcErrorV1> {
     let engine = require_engine(&state)?;
     let ver = convert::parse_u64_decimal("expectedVersion", &expected_version)?;
-    let _guard = guard_task_transition(&state, &engine, &task_id).await?;
+    let operation = task_operation(&state).await;
+    let _guard = guard_task_transition(operation.as_ref(), &engine, &task_id).await?;
     let task = engine
         .dismiss(&task_id, ver)
         .await
         .map_err(|err| map_and_track_degraded(&state, err))?;
-    if let Some(store) = state.store.get() {
+    if let Some(store) = &operation {
         crate::generation::proactive::cancelled(store, &task).await?;
     }
     Ok(convert::from_task(task))

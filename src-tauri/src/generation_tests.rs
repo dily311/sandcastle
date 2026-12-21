@@ -5,6 +5,8 @@ mod phase3;
 mod phase4;
 #[path = "generation_phase5_tests.rs"]
 mod phase5;
+#[path = "generation_phase6_tests.rs"]
+mod phase6;
 use std::time::Duration;
 use task_core::{FailpointHook, NoopEventSink, TaskManagerConfig, TaskStatus};
 fn input(id: &str) -> GenerateTaskSpecV1 {

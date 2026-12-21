@@ -243,5 +243,6 @@ pub fn story_create_with_greeting(
             ],
         )?;
     }
+    finalize_initial_event_hash(tx, &id, event.seq)?;
     timeline(tx, &id, None, &[], 1)
 }

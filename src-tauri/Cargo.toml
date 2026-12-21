@@ -30,6 +30,7 @@ sha2="0.10"
 story-core = { path = "../crates/story-core" }
 memory-core = { path = "../crates/memory-core" }
 provider-core = { path = "../crates/provider-core" }
+sync-core = { path = "../crates/sync-core" }
 task-core = { path = "../crates/task-core" }
 tauri = { version = "2", features = [] }
 serde = { version = "1", features = ["derive"] }

@@ -1,12 +1,39 @@
 use crate::lifecycle::{LifecycleController, ResourceDrainFn, ResourceDrainOutcome, SHUTDOWN_DEADLINE};
 use provider_core::{PlatformSecretStore, SecretStore};
-use std::{path::Path, sync::Arc, time::Instant};
+use std::{
+    path::{Path, PathBuf},
+    sync::{
+        atomic::{AtomicU64, Ordering},
+        Arc,
+    },
+    time::Instant,
+};
 use story_core::{Result, SchemaMigration, StoryDbActor};
 use task_core::{ShutdownDrainOutcome, TaskManager};
+use tokio::sync::{Mutex, RwLock};
+
+#[derive(Clone, Default)]
+pub(crate) struct MaintenanceGate {
+    pub(crate) lock: Arc<RwLock<()>>,
+    pub(crate) generation: Arc<AtomicU64>,
+    #[cfg(test)]
+    pub(crate) checkpoint: Option<task_core::FailpointHook>,
+}
+impl MaintenanceGate {
+    pub(crate) fn current(&self) -> u64 {
+        self.generation.load(Ordering::SeqCst)
+    }
+}
 
 #[derive(Clone)]
 pub struct StoryStore {
-    pub(crate) task_path:std::path::PathBuf,
+    pub(crate) task_path: PathBuf,
+    pub(crate) data_dir: PathBuf,
+    pub(crate) gate: MaintenanceGate,
+    pub(crate) sync_run_lock: Arc<Mutex<()>>,
+    // This reader spans awaits between jobs. Each queued job retains
+    // a second reader independently, even on caller cancellation.
+    _op_guard: Option<Arc<tokio::sync::OwnedRwLockReadGuard<()>>>,
     pub coordinator: Arc<crate::generation::AttemptFinalizeCoordinator>,
     pub auth: Arc<provider_core::VertexAuthCache>,
     pub db: StoryDbActor,
@@ -34,14 +61,37 @@ fn migrations() -> Vec<SchemaMigration> {
         story_core::LIBRARY_MIGRATION,
         story_core::MEMORY_OPS_MIGRATION,
         story_core::SURFACES_MIGRATION,
+        story_core::SYNC_BACKUP_MIGRATION,
     ]
 }
 impl StoryStore {
+    pub(crate) async fn operation(&self) -> Self {
+        let mut store = self.clone();
+        if store._op_guard.is_none() {
+            store._op_guard = Some(Arc::new(self.gate.lock.clone().read_owned().await));
+            let job_guard = Arc::new(self.gate.lock.clone().read_owned().await);
+            store.db = self.db.with_guard(job_guard);
+        }
+        store
+    }
+
+    pub(crate) fn sync_context(&self) -> sync_core::config::Context {
+        sync_core::config::Context {
+            db: self.db.clone(),
+            data_dir: self.data_dir.clone(),
+            secrets: self.secrets.clone(),
+        }
+    }
+
     pub(crate) fn open_file(dir: &Path) -> Result<Self> {
         let migrations = migrations();
         let db = StoryDbActor::open_file(dir.join("story.db"), migrations)?;
         Ok(Self {
-            task_path:dir.join("tasks.db"),
+            task_path: dir.join("tasks.db"),
+            data_dir: dir.to_owned(),
+            gate: MaintenanceGate::default(),
+            sync_run_lock: Arc::default(),
+            _op_guard: None,
             auth: Arc::default(),
             coordinator: Arc::default(),
             db,
@@ -154,7 +204,7 @@ mod tests {
             db.execute_read(|tx| Ok(tx.query_row("SELECT schema_version FROM story_meta", [], |r| r.get::<_, i64>(0))?))
                 .await
                 .unwrap(),
-            7
+            8
         );
         let (entered, waiting) = tokio::sync::oneshot::channel();
         let (release, blocked) = std::sync::mpsc::channel();
@@ -195,11 +245,26 @@ mod tests {
 
 #[tokio::test]
 async fn standalone_and_combined_migration_backups() {
-    for (from, to) in [(3, 4), (4, 5), (3, 5), (5, 6), (3, 6), (6, 7), (3, 7)] {
+    for (from, to) in [
+        (3, 4),
+        (4, 5),
+        (3, 5),
+        (5, 6),
+        (3, 6),
+        (6, 7),
+        (3, 7),
+        (1, 8),
+        (2, 8),
+        (3, 8),
+        (4, 8),
+        (5, 8),
+        (6, 8),
+        (7, 8),
+    ] {
         let dir = tempfile::tempdir().unwrap();
         let open = |n| StoryDbActor::open_file(dir.path().join("story.db"), migrations().into_iter().take(n).collect()).unwrap();
         let old = open(from);
-        old.execute_write(|tx| {
+        old.execute_write(move |tx| {
             tx.execute_batch(
                 "INSERT INTO person(id,kind,name,created_at,updated_at) VALUES('a','persona','A',0,0);
             INSERT INTO story(id,title,persona_id,clock_at,created_at,updated_at) VALUES('s','Book','a',0,0,0);
@@ -208,6 +273,15 @@ async fn standalone_and_combined_migration_backups() {
             INSERT INTO threads(id,story_id,channel,created_at) VALUES('t','s','scene',0);
             INSERT INTO thread_events(story_id,seq,thread_id,op) VALUES('s',1,'t','create');",
             )?;
+            if to == 8 {
+                assert!(!story_core::sync_v8_installed(tx)?);
+                tx.execute_batch(
+                    "INSERT INTO story(id,title,parent_id,fork_seq,fork_revision,clock_at,created_at,updated_at)
+                     VALUES('child','Historical','s',1,0,0,0,0);
+                     INSERT INTO event(story_id,seq,uid,origin_uid,at_ms,real_at_ms,channel,kind,body)
+                     VALUES('child',1,'legacy-copy','uid',0,0,'scene','user','historical');",
+                )?;
+            }
             Ok(())
         })
         .await
@@ -222,7 +296,26 @@ async fn standalone_and_combined_migration_backups() {
         })
         .await
         .unwrap();
-        if to == 7 {
+        if to == 8 {
+            db.execute_read(|tx| {
+                let (gen, device): (i64, String) = tx.query_row(
+                    "SELECT restore_generation,device_id FROM story_meta JOIN sync_device_config USING(id) WHERE id = 1",
+                    [],
+                    |r| Ok((r.get(0)?, r.get(1)?)),
+                )?;
+                assert_eq!(gen, 1);
+                assert_eq!(uuid::Uuid::parse_str(&device).unwrap().get_version_num(), 4);
+                assert_eq!(story_core::winner(tx, "child", 1)?.uid, story_core::det_shadow_uid("child", 1, "uid"));
+                assert_eq!(story_core::current_event_hash(tx, "s", 1)?.len(), 64);
+                assert!(tx
+                    .prepare("SELECT 1 FROM sync_entity_provenance WHERE entity_kind='legacy_thread' AND updated_at=0")?
+                    .exists([])?);
+                Ok(())
+            })
+            .await
+            .unwrap();
+        }
+        if to >= 7 {
             db.execute_write(|tx| {
                 assert_eq!(tx.query_row("PRAGMA foreign_keys", [], |r| r.get::<_, u32>(0))?, 1);
                 assert_eq!(tx.query_row("PRAGMA legacy_alter_table", [], |r| r.get::<_, u32>(0))?, 0);

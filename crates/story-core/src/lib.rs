@@ -6,6 +6,8 @@ pub const SURFACES_MIGRATION: SchemaMigration = SchemaMigration {
     name: "0007_surfaces_schedule_v1",
     sql: include_str!("../0007_surfaces_schedule_v1.sql"),
 };
+mod sync;
+pub use sync::*;
 mod surfaces;
 pub use surfaces::*;
 mod actor;

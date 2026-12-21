@@ -130,6 +130,9 @@ fn initialize(path: &Path, migrations: Vec<SchemaMigration>) -> Result<Connectio
     for migration in migrations.into_iter().filter(|m| i64::from(m.id) > found) {
         migrate(&db, migration)?;
     }
+    if supported >= 8 {
+        crate::sync::install_provenance(&db)?;
+    }
     Ok(db)
 }
 
@@ -145,6 +148,9 @@ fn migrate(db: &Connection, migration: SchemaMigration) -> Result<()> {
             "INSERT INTO story_meta(id,database_id,schema_version) VALUES(1,?1,1)",
             [new_id()],
         )?;
+    }
+    if migration.id == 8 {
+        crate::sync::initialize(&tx)?;
     }
     tx.execute(
         "UPDATE story_meta SET schema_version=?1 WHERE id=1",
@@ -180,7 +186,7 @@ impl Drop for Actor {
 }
 
 #[derive(Clone)]
-pub struct StoryDbActor(Arc<Actor>);
+pub struct StoryDbActor(Arc<Actor>, Option<Arc<dyn Send + Sync>>);
 impl StoryDbActor {
     pub fn open_file(path: PathBuf, migrations: Vec<SchemaMigration>) -> Result<Self> {
         Self::with_capacity(path, migrations, 128)
@@ -244,11 +250,14 @@ impl StoryDbActor {
                 }
             })?;
         opened.recv().map_err(|_| Error::ActorLost)??;
-        Ok(Self(Arc::new(Actor {
-            jobs: Mutex::new(Some(jobs)),
-            control,
-            thread: handle.thread().clone(),
-        })))
+        Ok(Self(
+            Arc::new(Actor {
+                jobs: Mutex::new(Some(jobs)),
+                control,
+                thread: handle.thread().clone(),
+            }),
+            None,
+        ))
     }
     async fn execute<R: Send + 'static>(
         &self,
@@ -256,14 +265,76 @@ impl StoryDbActor {
         behavior: TransactionBehavior,
         f: impl FnOnce(&Transaction<'_>) -> Result<R> + Send + 'static,
     ) -> Result<R> {
+        self.transaction(priority, behavior, f, |_| {}).await
+    }
+    pub fn with_guard(&self, guard: Arc<dyn Send + Sync>) -> Self {
+        Self(self.0.clone(), Some(guard))
+    }
+    pub async fn execute_control_write_with_post_commit<R: Send + 'static>(
+        &self,
+        tx_fn: impl FnOnce(&Transaction<'_>) -> Result<R> + Send + 'static,
+        post_commit_fn: impl FnOnce(&R) + Send + 'static,
+    ) -> Result<R> {
+        self.transaction(true, TransactionBehavior::Immediate, tx_fn, post_commit_fn)
+            .await
+    }
+    async fn transaction<R: Send + 'static>(
+        &self,
+        priority: bool,
+        behavior: TransactionBehavior,
+        f: impl FnOnce(&Transaction<'_>) -> Result<R> + Send + 'static,
+        after: impl FnOnce(&R) + Send + 'static,
+    ) -> Result<R> {
+        self.submit(priority, move |db| {
+            let tx = db.transaction_with_behavior(behavior)?;
+            let out = f(&tx)?;
+            tx.commit()?;
+            after(&out);
+            Ok(out)
+        })
+        .await
+    }
+    pub async fn vacuum_into(&self, dest: PathBuf) -> Result<()> {
+        self.submit(true, move |db| {
+            let parent = dest.parent().ok_or(Error::Configuration)?;
+            if !db.is_autocommit() || dest.try_exists()? {
+                return Err(Error::Configuration);
+            }
+            fs::create_dir_all(parent)?;
+            db.execute(
+                "VACUUM INTO ?1",
+                [dest.to_str().ok_or(Error::Configuration)?],
+            )?;
+            let mut backups = Vec::new();
+            for file in fs::read_dir(parent)? {
+                let file = file?;
+                if file.file_type()?.is_file()
+                    && file
+                        .file_name()
+                        .to_str()
+                        .is_some_and(|n| n.starts_with("story-pre-restore-") && n.ends_with(".db"))
+                {
+                    backups.push((file.metadata()?.modified()?, file.path()));
+                }
+            }
+            backups.sort_unstable();
+            for (_, path) in backups.into_iter().rev().skip(5) {
+                fs::remove_file(path)?;
+            }
+            Ok(())
+        })
+        .await
+    }
+    async fn submit<R: Send + 'static>(
+        &self,
+        priority: bool,
+        run: impl FnOnce(&mut Connection) -> Result<R> + Send + 'static,
+    ) -> Result<R> {
         let (send, recv) = oneshot::channel();
+        let guard = self.1.clone();
         let job = Box::new(move |db: &mut Connection| {
-            let result = (|| {
-                let tx = db.transaction_with_behavior(behavior)?;
-                let out = f(&tx)?;
-                tx.commit()?;
-                Ok(out)
-            })();
+            let result = run(db);
+            drop(guard);
             let _ = send.send(result);
         });
         {

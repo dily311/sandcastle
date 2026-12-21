@@ -1,0 +1,169 @@
+use super::*;
+use story_core::*;
+mod convergence;
+#[tokio::test]
+async fn migration_tracks_offline_mutations_and_cancelled_post_commit() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = test_db(dir.path());
+    db.execute_write(|tx| {
+        tx.execute_batch(
+            "INSERT INTO person(id,kind,name,created_at,updated_at) VALUES('a','persona','A',1,1);
+ INSERT INTO story(id,title,persona_id,clock_at,created_at,updated_at) VALUES('s','A','a',0,1,1);
+ INSERT INTO threads(id,story_id,channel,created_at) VALUES('t','s','scene',1);",
+        )?;
+        assert_eq!(
+            tx.query_row("SELECT count(*) FROM sync_entity_provenance", [], |r| r
+                .get::<_, u32>(0))?,
+            3
+        );
+        Ok(())
+    })
+    .await
+    .unwrap();
+    let (ready, started) = tokio::sync::oneshot::channel();
+    let (send, wait) = std::sync::mpsc::channel();
+    let (done, finished) = tokio::sync::oneshot::channel();
+    let job = db.clone();
+    let task = tokio::spawn(async move {
+        job.execute_control_write_with_post_commit(
+            move |tx| {
+                ready.send(()).unwrap();
+                wait.recv().unwrap();
+                bump_revision(tx)
+            },
+            move |n| done.send(*n).unwrap(),
+        )
+        .await
+    });
+    started.await.unwrap();
+    task.abort();
+    send.send(()).unwrap();
+    assert_eq!(finished.await.unwrap(), 1);
+    db.vacuum_into(dir.path().join("copy.db")).await.unwrap();
+    assert!(dir.path().join("copy.db").is_file());
+}
+
+use crate::merge::{apply, Domain, Quota};
+async fn export(db: &StoryDbActor) -> Domain {
+    db.execute_read(crate::merge::snapshot).await.unwrap()
+}
+async fn import(db: &StoryDbActor, domain: Domain) -> crate::merge::Stats {
+    db.execute_write(move |tx| apply(tx, &domain, "peer", "test", &mut Quota::default()))
+        .await
+        .unwrap()
+}
+pub(crate) fn append(tx: &StoryTransaction, story: &str, uid: &str) -> Result<EventRecord> {
+    append_event(
+        tx,
+        AppendEventInput {
+            story_id: story.into(),
+            uid: Some(uid.into()),
+            actor_id: Some("a".into()),
+            channel: "scene".into(),
+            kind: "user".into(),
+            body: uid.into(),
+            audience_ids: vec!["a".into()],
+            at_ms: None,
+            meta_json: None,
+            place: None,
+        },
+    )
+}
+pub(crate) async fn init(db: &StoryDbActor) {
+    db.execute_write(|tx| {
+        tx.execute_batch(
+            "INSERT INTO person(id,kind,name,created_at,updated_at) VALUES('a','persona','A',1,1);
+ INSERT INTO story(id,title,persona_id,clock_at,created_at,updated_at) VALUES('s','A','a',0,1,1);",
+        )?;
+        append(tx, "s", "common")?;
+        Ok(())
+    })
+    .await
+    .unwrap();
+}
+#[tokio::test]
+async fn bidirectional_divergence_reparents_children_retires_override_and_routes_requests() {
+    let a = tempfile::tempdir().unwrap();
+    let b = tempfile::tempdir().unwrap();
+    let (a, b) = (test_db(a.path()), test_db(b.path()));
+    init(&a).await;
+    import(&b, export(&a).await).await;
+    a.execute_write(|tx| {
+        append(tx, "s", "winner")?;
+        tx.execute("UPDATE event SET real_at_ms=1 WHERE uid='winner'", [])?;
+        finalize_initial_event_hash(tx, "s", 2)
+    })
+    .await
+    .unwrap();
+    let child=b.execute_write(|tx|{
+ append(tx,"s","user:loser")?;
+ append(tx,"s","continuation")?;
+ tx.execute_batch("INSERT INTO short_term_notes(id,story_id,kind,note_key,body,user_override,origin_seq,created_rev,created_at,updated_at)
+ VALUES('m','s','goal','g','old',1,2,1,1,1);
+ INSERT INTO read_annotations(id,story_id,viewer_id,event_seq,event_rev,kind,created_at,updated_at) VALUES('ann','s','a',2,1,'bookmark',1,1)")?;
+ tx.execute_batch("INSERT INTO memory_extraction_spans VALUES('span','s','scene',2,3,1,1);
+ INSERT INTO memory_extraction_span_events VALUES('span',2);
+ INSERT INTO short_term_notes(id,story_id,kind,note_key,body,origin_seq,created_rev,created_at,updated_at)
+ VALUES('normal','s','goal','n','old',3,1,1,1);")?;
+ let child=fork_story(tx,"s",3,"child")?.id;
+ let grand=fork_story(tx,&child,3,"grandchild")?.id;
+ for id in [&child,&grand]{
+ tx.execute("INSERT INTO memory_invalidations VALUES('short_term_note','normal',?,4,3)",[id])?;
+ tx.execute("INSERT INTO memory_extraction_span_invalidations VALUES('span',?,4,2)",[id])?;
+ }
+ Ok(child)
+ }).await.unwrap();
+    let (da, db) = (export(&a).await, export(&b).await);
+    assert_eq!(import(&b, da).await.forks, 1);
+    assert_eq!(import(&a, db).await.forks, 1);
+    let f=b.execute_read(move|tx|{
+ let (f,e)=find_user_event_for_request(tx,"s","loser")?.unwrap();
+ assert_eq!(e.seq,2);
+ assert_eq!(story(tx,&child)?.parent_id.as_deref(),Some(f.as_str()));
+ assert_eq!(winner(tx,&child,3)?.uid,"continuation");
+ assert!(!tx.prepare("SELECT 1 FROM read_annotations WHERE story_id='s'")?.exists([])?);
+ assert!(tx.prepare("SELECT 1 FROM read_annotations WHERE story_id=?")?.exists([&f])?);
+ let retired=memory_core::winners_including_deleted(tx,"s",None)?;
+ assert_eq!(retired.len(),2);
+ assert!(retired.iter().all(|m|m.suppressed && !m.user_override && m.anchor==2 && m.id.starts_with("syncretire-")));
+ assert!(memory_core::winners_including_deleted(tx,&f,None)?.iter().any(|m|m.user_override));
+ for sql in ["SELECT count(*) FROM memory_invalidations i JOIN short_term_notes m ON i.memory_id=m.id WHERE m.story_id=? AND i.story_id<>'s'",
+ "SELECT count(*) FROM memory_extraction_span_invalidations i JOIN memory_extraction_spans s ON i.span_id=s.id WHERE s.story_id=? AND i.story_id<>'s'"]{
+ assert_eq!(tx.query_row(sql,[&f],|r|r.get::<_,i64>(0))?,2);
+ }
+ Ok(f)
+ }).await.unwrap();
+    let target = f.clone();
+    b.execute_write(move |tx| append(tx, &target, "four"))
+        .await
+        .unwrap();
+    for _ in 0..2 {
+        assert_eq!(import(&a, export(&b).await).await.forks, 0);
+        assert_eq!(import(&b, export(&a).await).await.forks, 0);
+    }
+    for db in [a, b] {
+        let f = f.clone();
+        db.execute_read(move |tx| {
+            assert_eq!(winner(tx, "s", 2)?.uid, "winner");
+            assert_eq!(winner(tx, &f, 2)?.uid, "user:loser");
+            assert_eq!(winner(tx, &f, 3)?.uid, "continuation");
+            assert_eq!(winner(tx, &f, 4)?.uid, "four");
+            assert_eq!(
+                tx.query_row("SELECT count(*) FROM event WHERE seq=1", [], |r| r
+                    .get::<_, i64>(0))?,
+                1
+            );
+            assert_eq!(
+                tx.query_row(
+                    "SELECT count(*) FROM event_body_fts WHERE event_body_fts MATCH 'continuation'",
+                    [],
+                    |r| r.get::<_, i64>(0)
+                )?,
+                1
+            );
+            Ok(())
+        })
+        .await
+        .unwrap();
+    }
+}

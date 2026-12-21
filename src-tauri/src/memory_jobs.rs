@@ -92,6 +92,7 @@ impl Job {
     }
 }
 pub(crate) async fn admit(store: &StoryStore, mgr: &Arc<TaskManager>, job: Job) -> Result<task_core::SubmitResult, IpcErrorV1> {
+    let store = &store.operation().await;
     let (kind, json) = match &job {
         Job::Extract(x) => (EXTRACT, serde_json::to_string(x)),
         Job::Compress(x) => (COMPRESS, serde_json::to_string(x)),
@@ -110,7 +111,8 @@ pub(crate) async fn admit(store: &StoryStore, mgr: &Arc<TaskManager>, job: Job) 
         })
         .await
         .map_err(|e| error(e.code()))?;
-    mgr.submit_custom(request, kind.into(), scope, 1, json.map_err(|_| invalid())?)
+    let (version, json) = task_envelope::encode(store, json.map_err(|_| invalid())?)?;
+    mgr.submit_custom(request, kind.into(), scope, version, json)
         .await
         .map_err(ipc::convert::map_error)
 }
@@ -118,8 +120,8 @@ pub(crate) async fn admit(store: &StoryStore, mgr: &Arc<TaskManager>, job: Job) 
 struct MemoryExtractExecutor(StoryStore);
 struct MemoryCompressExecutor(StoryStore);
 pub(super) fn register(mgr: &TaskManager, store: &StoryStore) {
-    mgr.register_executor(Arc::new(MemoryExtractExecutor(store.clone())));
-    mgr.register_executor(Arc::new(MemoryCompressExecutor(store.clone())));
+    task_envelope::register(mgr, store, MemoryExtractExecutor);
+    task_envelope::register(mgr, store, MemoryCompressExecutor);
 }
 #[async_trait::async_trait]
 impl TaskExecutor for MemoryExtractExecutor {

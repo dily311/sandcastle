@@ -103,10 +103,14 @@ pub fn append_event(tx: &Transaction<'_>, x: AppendEventInput) -> Result<EventRe
         )?;
     }
     tx.execute("UPDATE story SET updated_at=? WHERE id=?", params![now, id])?;
+    if sync_v8_installed(tx)? {
+        tx.execute("UPDATE event SET origin_device_id=(SELECT device_id FROM sync_device_config WHERE id=1) WHERE story_id=? AND seq=?",(id,seq))?;
+        seed_event_hash(tx, id, seq, None)?;
+    }
     winner(tx, id, seq)
 }
 
-fn snapshot(tx: &Transaction<'_>, target: &str, e: &EventRecord) -> Result<()> {
+pub fn snapshot(tx: &Transaction<'_>, target: &str, e: &EventRecord) -> Result<()> {
     tx.execute(
         "INSERT INTO event(story_id, seq, uid, origin_uid, at_ms, real_at_ms, channel, kind,
                  actor_id, actor_name, place, body, meta_json, deleted, purged, rev, base_rev,
@@ -114,7 +118,7 @@ fn snapshot(tx: &Transaction<'_>, target: &str, e: &EventRecord) -> Result<()> {
              SELECT ?1, seq,?2, coalesce(origin_uid, uid), at_ms, real_at_ms, channel, kind, actor_id,
                  actor_name, place, body, meta_json, deleted, purged, rev, rev, origin_device_id
              FROM event WHERE story_id=?3 AND seq=?4",
-        params![target, new_id(), e.owner_story_id, e.seq],
+        params![target, det_shadow_uid(target,e.seq,e.origin_uid.as_deref().unwrap_or(&e.uid)), e.owner_story_id, e.seq],
     )?;
     tx.execute(
         "INSERT INTO event_audience SELECT ?, seq,
@@ -126,13 +130,28 @@ fn snapshot(tx: &Transaction<'_>, target: &str, e: &EventRecord) -> Result<()> {
         FROM memory_generation_usages WHERE story_id=? AND event_seq=?",params![target,e.owner_story_id,e.seq])?;
     }
     if library::installed(tx)? {
-        let mut stmt = tx.prepare("SELECT id FROM event_swipes WHERE story_id=? AND seq=?")?;
+        let mut stmt =
+            tx.prepare("SELECT id,swipe_index FROM event_swipes WHERE story_id=? AND seq=?")?;
         let ids = stmt
-            .query_map(params![e.owner_story_id, e.seq], |r| r.get::<_, String>(0))?
+            .query_map(params![e.owner_story_id, e.seq], |r| {
+                Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?))
+            })?
             .collect::<rusqlite::Result<Vec<_>>>()?;
-        for id in ids {
-            tx.execute("INSERT INTO event_swipes SELECT ?,?,seq,swipe_index,body,is_active,created_at FROM event_swipes WHERE id=?",params![new_id(),target,id])?;
+        for (id, index) in ids {
+            tx.execute("INSERT INTO event_swipes SELECT ?,?,seq,swipe_index,body,is_active,created_at FROM event_swipes WHERE id=?",params![det_swipe_id(target,e.seq,index),target,id])?;
         }
+    }
+    if surfaces_installed(tx)? {
+        for person in e.actor_id.iter().chain(&e.audience_ids) {
+            tx.execute(
+                "INSERT OR IGNORE INTO story_cast VALUES(?,?,?)",
+                (target, person, now_ms()),
+            )?;
+        }
+    }
+    if sync_v8_installed(tx)? {
+        current_event_hash(tx, &e.owner_story_id, e.seq)?;
+        tx.execute("INSERT INTO event_version_ancestry SELECT ?,seq,version_hash,parent_hash,rev,device_id,created_at FROM event_version_ancestry WHERE story_id=? AND seq=?",(target,&e.owner_story_id,e.seq))?;
     }
     Ok(())
 }
@@ -152,6 +171,51 @@ pub fn mutate_event(
     op: EventMutation,
 ) -> Result<EventRecord> {
     tip_seq(tx, id)?;
+    let purge = matches!(op, EventMutation::Purge);
+    let e = mutate_one(tx, hook, id, seq, op)?;
+    if purge && sync_v8_installed(tx)? {
+        purge_family(
+            tx,
+            hook,
+            id,
+            sync_logical_identity(&e.uid, e.origin_uid.as_deref()),
+        )?;
+    }
+    Ok(e)
+}
+
+pub fn purge_family(
+    tx: &Transaction<'_>,
+    hook: &dyn EventMutationHook,
+    id: &str,
+    logical: &str,
+) -> Result<()> {
+    for member in conflict_family_stories(tx, id)? {
+        let mut stmt=tx.prepare("SELECT seq,uid,origin_uid FROM event WHERE story_id=?1 AND purged=0 AND (uid=?2 OR origin_uid=?2)")?;
+        let rows = stmt
+            .query_map((&member, logical), |r| {
+                Ok((
+                    r.get::<_, i64>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, Option<String>>(2)?,
+                ))
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        for (seq, uid, origin) in rows {
+            if sync_logical_identity(&uid, origin.as_deref()) == logical {
+                mutate_one(tx, hook, &member, seq, EventMutation::Purge)?;
+            }
+        }
+    }
+    Ok(())
+}
+fn mutate_one(
+    tx: &Transaction<'_>,
+    hook: &dyn EventMutationHook,
+    id: &str,
+    seq: i64,
+    op: EventMutation,
+) -> Result<EventRecord> {
     let e = winner(tx, id, seq)?;
     if e.purged || (e.deleted && !matches!(op, EventMutation::Purge)) {
         return Err(EVENT_NOT_FOUND);
@@ -196,6 +260,11 @@ pub fn mutate_event(
         snapshot(tx, id, &e)?;
     }
     let purge = matches!(op, EventMutation::Purge);
+    let parent = if sync_v8_installed(tx)? {
+        Some(current_event_hash(tx, id, seq)?)
+    } else {
+        None
+    };
     let body = match op {
         EventMutation::EditBody(b) => {
             if swipes {
@@ -224,8 +293,11 @@ pub fn mutate_event(
         "UPDATE event SET body=?,deleted=?,purged=?,rev=rev+1 WHERE story_id=? AND seq=?",
         params![body, is_delete, purge, id, seq],
     )?;
-    hook.after_event_mutated(tx, &ctx)?;
     if purge {
+        tx.execute(
+            "UPDATE event SET meta_json='{}',actor_name=NULL,place=NULL WHERE story_id=? AND seq=?",
+            (id, seq),
+        )?;
         if surfaces_installed(tx)? {
             tx.execute(
                 "DELETE FROM read_annotations WHERE story_id=? AND event_seq=?",
@@ -249,6 +321,11 @@ pub fn mutate_event(
             params![id, seq],
         )?;
     }
+    if let Some(parent) = parent {
+        tx.execute("UPDATE event SET base_rev=rev-1,origin_device_id=(SELECT device_id FROM sync_device_config WHERE id=1) WHERE story_id=? AND seq=?",(id,seq))?;
+        seed_event_hash(tx, id, seq, Some(&parent))?;
+    }
+    hook.after_event_mutated(tx, &ctx)?;
     tx.execute(
         "UPDATE story SET updated_at=?,cache_epoch=cache_epoch+1 WHERE id=?",
         params![now_ms(), id],
@@ -354,43 +431,77 @@ pub fn search(
     visible(tx, id, None, Some(query), viewers, limit)
 }
 
+pub fn find_user_event_for_request(
+    tx: &Transaction<'_>,
+    original: &str,
+    request: &str,
+) -> Result<Option<(String, EventRecord)>> {
+    let uid = format!("user:{request}");
+    let mut id = original.to_owned();
+    let mut routed = None;
+    let v8 = sync_v8_installed(tx)?;
+    for _ in 0..=MAX_FORK_CHAIN_DEPTH {
+        if v8 {
+            if let Some((next,k))=tx.query_row("SELECT current_story_id,current_seq FROM sync_request_routes WHERE original_story_id=? AND request_uid=?",(&id,&uid),|r|Ok((r.get::<_,String>(0)?,r.get::<_,i64>(1)?))).optional()?{
+ routed=Some(k);
+ if id!=next{id=next;continue}
+ }
+        }
+        let k = match routed {
+            Some(k) => k,
+            None => {
+                let Some(k)=tx.query_row("SELECT seq FROM event WHERE story_id=?1 AND (uid=?2 OR origin_uid=?2) ORDER BY uid=?2 DESC LIMIT 1",(&id,&uid),|r|r.get(0)).optional()? else{return Ok(None)};
+                k
+            }
+        };
+        let e = winner(tx, &id, k)?;
+        if e.owner_story_id != id
+            || (e.uid != uid && e.origin_uid.as_deref() != Some(&uid))
+            || e.deleted
+            || e.purged
+        {
+            return Err(INVALID);
+        }
+        return Ok(Some((id, e)));
+    }
+    Err(INVALID)
+}
 pub fn ensure_user_event(
     tx: &Transaction<'_>,
     request: &str,
     mut input: AppendEventInput,
-) -> Result<()> {
-    if surfaces_installed(tx)? {
-        validate_canonical_channel_audience(
-            tx,
-            &input.story_id,
-            &input.channel,
-            input.actor_id.as_slice(),
-            &input.audience_ids,
-        )?;
+) -> Result<(String, EventRecord)> {
+    if let Some((id, e)) = find_user_event_for_request(tx, &input.story_id, request)? {
+        if surfaces_installed(tx)? {
+            validate_canonical_channel_audience(
+                tx,
+                &id,
+                &input.channel,
+                input.actor_id.as_slice(),
+                &input.audience_ids,
+            )?;
+        }
+        input.audience_ids.sort();
+        input.audience_ids.dedup();
+        if e.channel != input.channel
+            || e.actor_id != input.actor_id
+            || e.body != input.body
+            || e.kind != input.kind
+            || e.audience_ids != input.audience_ids
+        {
+            return Err(INVALID);
+        }
+        return Ok((id, e));
     }
     let uid = format!("user:{request}");
-    let matches: Option<bool> = tx
-        .query_row(
-            "SELECT story_id=? AND channel=? AND actor_id IS ? AND body=? FROM event WHERE uid=?",
-            params![
-                input.story_id,
-                input.channel,
-                input.actor_id,
-                input.body,
-                uid
-            ],
-            |r| r.get(0),
-        )
-        .optional()?;
-    match matches {
-        Some(true) => Ok(()),
-        Some(false) => Err(INVALID),
-        None => {
-            input.uid = Some(uid);
-            append_event(tx, input)?;
-            Ok(())
-        }
+    if tx
+        .prepare("SELECT 1 FROM event WHERE uid=?")?
+        .exists([&uid])?
+    {
+        return Err(INVALID);
     }
+    input.uid = Some(uid);
+    Ok((input.story_id.clone(), append_event(tx, input)?))
 }
 pub fn latest_channel_seq(tx: &Transaction<'_>, id: &str, channel: &str) -> Result<i64> {
     Ok(tx.query_row(
