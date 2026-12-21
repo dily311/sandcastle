@@ -38,7 +38,9 @@ impl Run<'_> {
         }
         for blob in &required_blobs {
             blob.validate()?;
-            blob.load(&self.ctx.data_dir)?;
+            if !blobs::verify_present(&self.ctx.data_dir, &blob.sha256, blob.byte_len)? {
+                return Err(Domain("BLOB_NOT_FOUND"));
+            }
         }
         let mut bundle = SyncBundleV1 {
             format_version: 1,

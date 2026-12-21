@@ -41,6 +41,13 @@ pub fn read(data_dir: &Path, hash: &str) -> Result<Vec<u8>> {
     }
     Ok(bytes)
 }
+pub fn verify_present(data_dir: &Path, hash: &str, expected_len: usize) -> Result<bool> {
+    match dir(data_dir, hash)?.file_len(hash, MAX_BLOB_BYTES) {
+        Ok(len) => Ok(len == expected_len as u64),
+        Err(StoryCoreError::Io(e)) if e.kind() == io::ErrorKind::NotFound => Ok(false),
+        Err(e) => Err(e),
+    }
+}
 pub fn stage(data_dir: &Path, hash: &str, bytes: &[u8]) -> Result<()> {
     if bytes.len() > MAX_BLOB_BYTES {
         return Err(Domain("BLOB_TOO_LARGE"));

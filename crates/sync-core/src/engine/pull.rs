@@ -40,7 +40,9 @@ impl Run<'_> {
             if !hashes.insert(blob.sha256.as_str()) {
                 return Err(invalid());
             }
-            if blob.load(&self.ctx.data_dir).is_ok() {
+            if blobs::verify_present(&self.ctx.data_dir, &blob.sha256, blob.byte_len)
+                .unwrap_or(false)
+            {
                 continue;
             }
             self.usage.blob(blob.byte_len)?;

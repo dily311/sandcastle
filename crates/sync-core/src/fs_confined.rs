@@ -1,6 +1,7 @@
 //! All user-selected paths are validated before opening or publishing files.
 //! Retain the directory handles across each entire operation.
 use crate::Result;
+use sha2::{Digest, Sha256};
 use std::{
     fs::File,
     io::{self, Read, Write},
@@ -17,6 +18,7 @@ mod windows;
 use windows::Dir;
 
 pub const MAX_BACKUP_FILE_BYTES: usize = 128 * 1024 * 1024;
+pub const MAX_STREAMING_BACKUP_FILE_BYTES: u64 = 64 * 1024 * 1024 * 1024;
 const UNSAFE: StoryCoreError = Domain("SYNC_UNSAFE_PATH");
 const NOT_FOUND: StoryCoreError = Domain("SYNC_TARGET_NOT_FOUND");
 pub(crate) struct Directory(Dir);
@@ -68,6 +70,38 @@ impl Directory {
     pub(crate) fn list(&self, max: usize) -> Result<Vec<String>> {
         self.0.list(max)
     }
+    pub(crate) fn file_len(&self, name: &str, max: usize) -> Result<u64> {
+        leaf(name)?;
+        let file = self.0.file(name)?;
+        let len = file.metadata()?.len();
+        if len > max as u64 {
+            return Err(crate::invalid());
+        }
+        Ok(len)
+    }
+    pub(crate) fn stream_hash(&self, name: &str, max: usize) -> Result<(u64, String)> {
+        leaf(name)?;
+        let mut file = self.0.file(name)?;
+        let len = file.metadata()?.len();
+        if len > max as u64 {
+            return Err(crate::invalid());
+        }
+        let mut hasher = Sha256::new();
+        let mut buf = vec![0u8; 256 * 1024];
+        let mut total = 0u64;
+        loop {
+            let n = file.read(&mut buf)?;
+            if n == 0 {
+                break;
+            }
+            total = total.checked_add(n as u64).ok_or_else(crate::invalid)?;
+            if total > max as u64 {
+                return Err(crate::invalid());
+            }
+            hasher.update(&buf[..n]);
+        }
+        Ok((total, format!("{:x}", hasher.finalize())))
+    }
     pub(crate) fn read(&self, name: &str, max: usize) -> Result<Vec<u8>> {
         leaf(name)?;
         let file = self.0.file(name)?;
@@ -118,6 +152,38 @@ fn external(data_dir: &Path, path: &Path) -> Result<(Directory, String)> {
         return Err(UNSAFE);
     }
     Ok((dir, name.to_owned()))
+}
+pub fn open_external_read(data_dir: &Path, path: &Path) -> Result<(File, u64)> {
+    let (dir, name) = external(data_dir, path)?;
+    let file = dir.0.file(&name).map_err(|e| {
+        if e.code() == "SYNC_UNSAFE_PATH" {
+            e
+        } else {
+            Domain("BACKUP_INVALID")
+        }
+    })?;
+    let len = file
+        .metadata()
+        .map_err(|_| Domain("BACKUP_INVALID"))?
+        .len();
+    Ok((file, len))
+}
+pub fn write_external_stream<F>(data_dir: &Path, path: &Path, write_fn: F) -> Result<()>
+where
+    F: FnOnce(&mut File) -> Result<()>,
+{
+    let (dir, name) = external(data_dir, path)?;
+    let temp = format!(".{}.tmp", story_core::new_id());
+    let mut file = dir.0.create(&temp)?;
+    let outcome = (|| -> Result<bool> {
+        write_fn(&mut file)?;
+        file.sync_all()?;
+        dir.0.publish(&file, &temp, &name, true)
+    })();
+    if !matches!(outcome, Ok(true)) {
+        dir.0.cleanup(&file, &temp);
+    }
+    outcome.map(|_| ())
 }
 pub fn read_external(data_dir: &Path, path: &Path, max: usize) -> Result<Vec<u8>> {
     let (dir, name) = external(data_dir, path)?;

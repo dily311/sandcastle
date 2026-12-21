@@ -496,3 +496,120 @@ async fn missing_required_parent_excludes_entire_block_key_and_colliding_fact_id
         integrity(tx)
     }).await.unwrap();
 }
+
+#[tokio::test]
+async fn scbk_v2_streaming_round_trip_encryption_tamper_and_replace() {
+    let source = tempdir().unwrap();
+    let dest = tempdir().unwrap();
+    let outside = tempdir().unwrap();
+    let (a, b) = (test_db(source.path()), test_db(dest.path()));
+    seed(&a).await;
+    memory(&a).await;
+
+    let blob1 = vec![0xABu8; 256 * 1024];
+    let blob2 = vec![0xCDu8; 300 * 1024];
+    let h1 = sha(&blob1);
+    let h2 = sha(&blob2);
+    blobs::stage(source.path(), &h1, &blob1).unwrap();
+    blobs::stage(source.path(), &h2, &blob2).unwrap();
+    let (h1c, h2c, len1, len2) = (h1.clone(), h2.clone(), blob1.len() as i64, blob2.len() as i64);
+    a.execute_write(move |tx| {
+        tx.execute(
+            "INSERT INTO sync_blobs VALUES(?,'image/png',?,10)",
+            params![h1c, len1],
+        )?;
+        tx.execute(
+            "INSERT INTO sync_blobs VALUES(?,'image/png',?,11)",
+            params![h2c, len2],
+        )?;
+        Ok(())
+    })
+    .await
+    .unwrap();
+
+    // 1) Plaintext SCBK v2 round-trip
+    let plain_path = outside.path().join("stream-plain.scbackup");
+    let exp_plain = export_v2(
+        a.execute_read(snapshot).await.unwrap(),
+        source.path(),
+        &plain_path,
+        None,
+    )
+    .unwrap();
+    assert_eq!(exp_plain.manifest.format_version, 2);
+    assert!(!exp_plain.manifest.encrypted);
+    assert_eq!(exp_plain.manifest.blobs_count, 2);
+    let raw_plain = std::fs::read(&plain_path).unwrap();
+    assert_eq!(&raw_plain[..8], b"SCBK\x02\x00\x00\x00");
+    assert_eq!(exp_plain.archive_sha256, sha(&raw_plain));
+
+    let arch_plain = read(dest.path(), &plain_path, None).unwrap();
+    assert_eq!(arch_plain.manifest.format_version, 2);
+    arch_plain.stage(dest.path()).unwrap();
+    assert_eq!(blobs::read(dest.path(), &h1).unwrap(), blob1);
+    assert_eq!(blobs::read(dest.path(), &h2).unwrap(), blob2);
+
+    // 2) Encrypted SCBK v2 round-trip + tamper checks + replace restore
+    let enc_path = outside.path().join("stream-enc.scbackup");
+    let pass = Some("streaming-v2-secret");
+    let exp_enc = export_v2(
+        a.execute_read(snapshot).await.unwrap(),
+        source.path(),
+        &enc_path,
+        pass,
+    )
+    .unwrap();
+    assert_eq!(exp_enc.manifest.format_version, 2);
+    assert!(exp_enc.manifest.encrypted);
+    let raw_enc = std::fs::read(&enc_path).unwrap();
+    assert_eq!(&raw_enc[..8], b"SCBK\x02\x00\x01\x00");
+    assert!(!String::from_utf8_lossy(&raw_enc).contains("archival phrase"));
+    assert_eq!(exp_enc.archive_sha256, sha(&raw_enc));
+
+    // Missing / wrong passphrase errors preserved
+    assert_eq!(
+        read(dest.path(), &enc_path, None).err().unwrap().code(),
+        "BACKUP_PASSPHRASE_REQUIRED"
+    );
+    assert_eq!(
+        read(dest.path(), &enc_path, Some("wrong-pass"))
+            .err()
+            .unwrap()
+            .code(),
+        "SYNC_PASSPHRASE_MISMATCH"
+    );
+
+    // Trailing byte rejection
+    let trail_path = outside.path().join("trail.scbackup");
+    let mut trail = raw_enc.clone();
+    trail.push(0);
+    std::fs::write(&trail_path, &trail).unwrap();
+    assert!(read(dest.path(), &trail_path, pass).is_err());
+
+    // Mid-payload flip rejection
+    let flip_path = outside.path().join("flip.scbackup");
+    let mut flipped = raw_enc.clone();
+    let mid = flipped.len() / 2;
+    flipped[mid] ^= 0x40;
+    std::fs::write(&flip_path, &flipped).unwrap();
+    assert!(read(dest.path(), &flip_path, pass).is_err());
+
+    // Truncated EOF rejection
+    let trunc_path = outside.path().join("trunc.scbackup");
+    std::fs::write(&trunc_path, &raw_enc[..raw_enc.len() - 10]).unwrap();
+    assert!(read(dest.path(), &trunc_path, pass).is_err());
+
+    // Full encrypted replace restore into fresh DB b
+    let arch_enc = read(dest.path(), &enc_path, pass).unwrap();
+    let dest2 = tempdir().unwrap();
+    arch_enc.stage(dest2.path()).unwrap();
+    assert_eq!(blobs::read(dest2.path(), &h1).unwrap(), blob1);
+    assert_eq!(blobs::read(dest2.path(), &h2).unwrap(), blob2);
+    let restored = b
+        .execute_write(move |tx| replace(tx, arch_enc))
+        .await
+        .unwrap();
+    assert_eq!(restored.blobs_restored, 2);
+    assert_eq!(restored.events_restored, 1);
+    assert_eq!(restored.people_restored, 1);
+}

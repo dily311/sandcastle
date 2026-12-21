@@ -115,23 +115,61 @@ impl SyncTarget for FolderTarget {
         validate_prefix(prefix)?;
         let (parent, filter) = prefix.split_once('/').ok_or(UNSAFE)?;
         let dir = self.root.child(parent)?;
-        let mut entries = Vec::new();
+        let mut items = Vec::new();
         for leaf in dir.list(MAX_REMOTE_LIST_ENTRIES)? {
             if !filter.is_empty() && leaf != filter {
                 continue;
             }
             let name = format!("{parent}/{leaf}");
             let Ok(cap) = limit(&name) else { continue };
-            let bytes = dir.read(&leaf, cap)?;
-            entries.push(RemoteEntry {
-                name,
-                size: bytes.len() as u64,
-                version_tag: sha(&bytes),
-                created_time: None,
-                remote_id: None,
-            });
+            items.push((leaf, name, cap));
         }
-        Ok(entries)
+        if items.len() < 8 {
+            let mut entries = Vec::with_capacity(items.len());
+            for (leaf, name, cap) in items {
+                let (size, version_tag) = dir.stream_hash(&leaf, cap)?;
+                entries.push(RemoteEntry {
+                    name,
+                    size,
+                    version_tag,
+                    created_time: None,
+                    remote_id: None,
+                });
+            }
+            return Ok(entries);
+        }
+        let workers = std::thread::available_parallelism()
+            .map(|n| n.get().min(8))
+            .unwrap_or(4)
+            .min(items.len());
+        let chunk_size = items.len().div_ceil(workers);
+        let dir_ref = &dir;
+        let entries: Result<Vec<RemoteEntry>> = std::thread::scope(|scope| {
+            let mut handles = Vec::with_capacity(workers);
+            for chunk in items.chunks(chunk_size) {
+                handles.push(scope.spawn(move || -> Result<Vec<RemoteEntry>> {
+                    let mut out = Vec::with_capacity(chunk.len());
+                    for (leaf, name, cap) in chunk {
+                        let (size, version_tag) = dir_ref.stream_hash(leaf, *cap)?;
+                        out.push(RemoteEntry {
+                            name: name.clone(),
+                            size,
+                            version_tag,
+                            created_time: None,
+                            remote_id: None,
+                        });
+                    }
+                    Ok(out)
+                }));
+            }
+            let mut all = Vec::with_capacity(items.len());
+            for h in handles {
+                let part = h.join().map_err(|_| REMOTE)??;
+                all.extend(part);
+            }
+            Ok(all)
+        });
+        entries
     }
     async fn get_bytes(&self, name: &str, max: usize) -> Result<Vec<u8>> {
         let (dir, leaf) = self.location(name)?;
