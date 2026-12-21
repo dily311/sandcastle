@@ -92,6 +92,20 @@ pub trait EventMutationHook: Send + Sync {
         Ok(())
     }
     fn before_event_mutated(&self, tx: &Transaction<'_>, ctx: &MutationContext<'_>) -> Result<()>;
+    /// The story's own events are gone and no surviving branch inherits from it.
+    fn story_purged(&self, _tx: &Transaction<'_>, _story_id: &str) -> Result<()> {
+        Ok(())
+    }
+    /// Returns how many notes up to `after_seq` ended with the chapter.
+    fn chapter_split(
+        &self,
+        _tx: &Transaction<'_>,
+        _story_id: &str,
+        _after_seq: i64,
+        _chapter_seq: i64,
+    ) -> Result<u32> {
+        Ok(0)
+    }
 }
 mod model;
 pub use model::*;

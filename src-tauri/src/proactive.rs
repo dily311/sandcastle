@@ -327,6 +327,14 @@ pub(crate) async fn poll_all_due(store: &StoryStore, mgr: &Arc<TaskManager>) -> 
     submitted
 }
 
+fn wall_clock(now: i64) -> q::WallClock {
+    let offset = chrono::DateTime::from_timestamp_millis(now).map_or(0, |t| t.with_timezone(&chrono::Local).offset().local_minus_utc());
+    q::WallClock {
+        now,
+        utc_offset_ms: i64::from(offset) * 1000,
+    }
+}
+
 pub(crate) async fn evaluate(store: &StoryStore, mgr: &Arc<TaskManager>, x: ipc::EvaluateProactiveInputV1) -> Result<ipc::ProactiveEvalResultV1, IpcErrorV1> {
     let store = &store.operation().await;
     validate_overrides(&x, cfg!(test))?;
@@ -365,7 +373,7 @@ pub(crate) async fn evaluate(store: &StoryStore, mgr: &Arc<TaskManager>, x: ipc:
         };
         store
             .db
-            .execute_write(move |tx| q::evaluate(tx, event, x.mode == Mode::BusyWake, now, n))
+            .execute_write(move |tx| q::evaluate(tx, event, x.mode == Mode::BusyWake, wall_clock(now), n))
             .await
             .map_err(map)?
     };
@@ -543,7 +551,7 @@ impl ProactiveDeliverExecutor {
                 .execute_control_write(move |tx| {
                     let now = Utc::now();
                     let e = claim;
-                    if let Some(reason) = q::live_gate(tx, &e, now.timestamp_millis())? {
+                    if let Some(reason) = q::live_gate(tx, &e, wall_clock(now.timestamp_millis()))? {
                         return Ok(Some(reason));
                     }
                     apply_rollover(tx, &e.story, epoch, rollover)?;

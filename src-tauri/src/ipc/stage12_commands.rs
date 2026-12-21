@@ -957,10 +957,11 @@ pub async fn slash_execute_v1(
             })
         }
         "chapter" => {
+            let hook = store.hook.clone();
             if parsed.args.first().is_some_and(|a| a.eq_ignore_ascii_case("auto")) {
                 let (markers, expired) = store
                     .db
-                    .execute_write(move |tx| s::auto_split_chapters(tx, &sid, &audience_ids, 6, 40))
+                    .execute_write(move |tx| s::auto_split_chapters(tx, hook.as_ref(), &sid, &audience_ids, 6, 40))
                     .await
                     .map_err(|e| track(&state, e))?;
                 Ok(SlashExecuteResultV1 {
@@ -977,7 +978,7 @@ pub async fn slash_execute_v1(
                     .db
                     .execute_write(move |tx| {
                         let tip = s::tip_seq(tx, &sid)?;
-                        s::split_chapter(tx, &sid, tip, &title, audience_ids, false)
+                        s::split_chapter(tx, hook.as_ref(), &sid, tip, &title, audience_ids, false)
                     })
                     .await
                     .map_err(|e| track(&state, e))?;

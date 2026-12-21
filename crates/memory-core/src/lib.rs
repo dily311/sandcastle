@@ -26,6 +26,18 @@ pub const SCHEMA_V1_SQL: &str = include_str!("../0002_memory_v1.sql");
 pub struct MemoryMutationHook;
 
 impl EventMutationHook for MemoryMutationHook {
+    fn story_purged(&self, tx: &Transaction<'_>, story_id: &str) -> Result<()> {
+        erase_story(tx, story_id)
+    }
+    fn chapter_split(
+        &self,
+        tx: &Transaction<'_>,
+        story_id: &str,
+        after_seq: i64,
+        chapter_seq: i64,
+    ) -> Result<u32> {
+        expire_chapter_notes(tx, story_id, after_seq, chapter_seq)
+    }
     fn after_event_mutated(&self, tx: &Transaction<'_>, ctx: &MutationContext<'_>) -> Result<()> {
         if story_core::memory_ops_installed(tx)? {
             // Cross-channel compression may lose coverage on several channels.

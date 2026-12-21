@@ -7,7 +7,8 @@
 //! 6. Persisted chapters, short-term intent/rule expiry, ReadView integration, and idempotent auto-split
 
 use memory_core::{
-    list_authorized_memories, upsert_short_term, UpsertShortTermNoteInput,
+    list_authorized_memories, upsert_short_term, MemoryMutationHook,
+    UpsertShortTermNoteInput,
 };
 use sha2::{Digest, Sha256};
 use story_core::{
@@ -349,7 +350,7 @@ async fn extras_all_six_features_end_to_end_on_schema_v8() {
         )?;
 
         let (auto_chapters, expired_count) =
-            s::auto_split_chapters(tx, &s1.id, &[me.id.clone(), yuna.id.clone()], 6, 40)?;
+            s::auto_split_chapters(tx, &MemoryMutationHook, &s1.id, &[me.id.clone(), yuna.id.clone()], 6, 40)?;
         assert_eq!(auto_chapters.len(), 1);
         assert_eq!(expired_count, 1, "unpinned intent should expire while pinned rule survives");
         let auth_mem =
@@ -360,7 +361,7 @@ async fn extras_all_six_features_end_to_end_on_schema_v8() {
 
         // Second auto_split_chapters must be strictly idempotent
         let (auto_again, _) =
-            s::auto_split_chapters(tx, &s1.id, &[me.id.clone(), yuna.id.clone()], 6, 40)?;
+            s::auto_split_chapters(tx, &MemoryMutationHook, &s1.id, &[me.id.clone(), yuna.id.clone()], 6, 40)?;
         assert!(auto_again.is_empty());
 
         // Rename chapter and confirm ReadView breaks on it
@@ -394,7 +395,7 @@ async fn extras_all_six_features_end_to_end_on_schema_v8() {
         assert!(s::story(tx, &s2.id).is_ok());
 
         let after_31d = d_disp + 31 * 86_400_000;
-        let purge_res = s::purge_trash(tx, None, None, s::DEFAULT_TRASH_RETENTION_DAYS, after_31d)?;
+        let purge_res = s::purge_trash(tx, &MemoryMutationHook, None, None, s::DEFAULT_TRASH_RETENTION_DAYS, after_31d)?;
         assert_eq!(purge_res.purged_stories, 1); // s1
         assert_eq!(purge_res.purged_people, 1); // disposable hard-deleted
         assert_eq!(purge_res.scrubbed_referenced_people, 1); // yuna PII-scrubbed cleanly

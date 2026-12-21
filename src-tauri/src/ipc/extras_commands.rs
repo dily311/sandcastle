@@ -208,10 +208,11 @@ pub async fn trash_purge_v1(
     }
     let days = input.retention_days.unwrap_or(s::DEFAULT_TRASH_RETENTION_DAYS);
     let now = s::now_ms();
+    let hook = store.hook.clone();
     let res = store
         .db
         .execute_write(move |tx| {
-            s::purge_trash(tx, kind.as_deref(), target.as_deref(), days, now)
+            s::purge_trash(tx, hook.as_ref(), kind.as_deref(), target.as_deref(), days, now)
         })
         .await
         .map_err(|e| track(&state, e))?;
@@ -645,9 +646,10 @@ pub async fn chapter_split_v1(
     let after_seq = decimal(input.after_seq)?;
     let title = required(input.title)?;
     let audience = ids(input.audience_ids)?;
+    let hook = store.hook.clone();
     let (marker, expired) = store
         .db
-        .execute_write(move |tx| s::split_chapter(tx, &sid, after_seq, &title, audience, false))
+        .execute_write(move |tx| s::split_chapter(tx, hook.as_ref(), &sid, after_seq, &title, audience, false))
         .await
         .map_err(|e| track(&state, e))?;
     Ok(ChapterSplitResultV1 {
@@ -703,9 +705,10 @@ pub async fn chapter_auto_split_v1(
     let viewers = ids(input.viewer_ids)?;
     let gap_hours = input.gap_hours.unwrap_or(6);
     let max_events = input.max_events_per_chapter.unwrap_or(40);
+    let hook = store.hook.clone();
     let (markers, expired) = store
         .db
-        .execute_write(move |tx| s::auto_split_chapters(tx, &sid, &viewers, gap_hours, max_events))
+        .execute_write(move |tx| s::auto_split_chapters(tx, hook.as_ref(), &sid, &viewers, gap_hours, max_events))
         .await
         .map_err(|e| track(&state, e))?;
     Ok(ChapterAutoSplitResultV1 {

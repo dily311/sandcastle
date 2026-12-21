@@ -39,11 +39,12 @@ pub fn tip_seq(tx: &Transaction<'_>, id: &str) -> Result<i64> {
     .ok_or(STORY_MISSING)
 }
 
+/// Also answers for trashed and purged stories, whose tombstones keep synchronizing.
 pub fn tip_seq_including_deleted(tx: &Transaction<'_>, id: &str) -> Result<i64> {
     tx.query_row(
         "SELECT max(coalesce(fork_seq, 0), coalesce((SELECT max(seq) FROM event WHERE story_id=?1),
                  0))
-             FROM story WHERE id=?1 AND purged=0",
+             FROM story WHERE id=?1",
         [id],
         |r| r.get(0),
     )

@@ -175,7 +175,10 @@ async fn empty_value_sync_conflict_probe() {
     let e2 = tempfile::tempdir().unwrap();
     let (db_e1, db_e2) = (test_db(e1.path()), test_db(e2.path()));
     let s_empty = import(&db_e2, export(&db_e1).await).await;
-    assert_eq!((s_empty.events, s_empty.forks, s_empty.conflicts), (0, 0, 0));
+    assert_eq!(
+        (s_empty.events, s_empty.forks, s_empty.conflicts),
+        (0, 0, 0)
+    );
 
     // 2) Device A populated (with empty optional fields: place=None, meta_json="{}", card_json="{}"),
     //    Device B completely empty -> pull + push back -> 0 conflicts
@@ -186,7 +189,10 @@ async fn empty_value_sync_conflict_probe() {
     let st_pull = import(&b, export(&a).await).await;
     assert_eq!((st_pull.forks, st_pull.conflicts), (0, 0));
     let st_back = import(&a, export(&b).await).await;
-    assert_eq!((st_back.events, st_back.forks, st_back.conflicts), (0, 0, 0));
+    assert_eq!(
+        (st_back.events, st_back.forks, st_back.conflicts),
+        (0, 0, 0)
+    );
 
     // 3) Both devices independently save IDENTICAL empty/default entity values
     //    (e.g. story_era_settings='modern'/'{}', story_library_links with preset=NULL & empty lorebooks)
@@ -237,4 +243,125 @@ async fn empty_value_sync_conflict_probe() {
         st_real.conflicts, 1,
         "genuine semantic divergence on entity must still record 1 entity_lww_resolved conflict"
     );
+}
+
+async fn trash_and_purge(db: &StoryDbActor, id: &str) {
+    let id = id.to_owned();
+    db.execute_write(move |tx| {
+        soft_delete(tx, "story", &id)?;
+        purge_trash(
+            tx,
+            &memory_core::MemoryMutationHook,
+            Some("story"),
+            Some(&id),
+            30,
+            now_ms(),
+        )?;
+        Ok(())
+    })
+    .await
+    .unwrap();
+}
+async fn remember(db: &StoryDbActor) {
+    db.execute_write(|tx| {
+        append(tx, "s", "second")?;
+        memory_core::upsert_world_fact(
+            tx,
+            memory_core::UpsertWorldFactInput {
+                story_id: "s".into(),
+                kind: "event".into(),
+                fact_key: "k".into(),
+                title: "secret".into(),
+                detail: "secret".into(),
+                status: None,
+                origin_seq: Some(1),
+                story_date: None,
+                volatile: None,
+                witness_ids: None,
+            },
+        )?;
+        tx.execute(
+            "INSERT INTO memory_generation_usages VALUES('s',2,0,'world_fact','k','label','')",
+            [],
+        )?;
+        Ok(())
+    })
+    .await
+    .unwrap();
+}
+async fn leftovers(db: &StoryDbActor, id: &'static str) -> (i64, i64) {
+    db.execute_read(move |tx| {
+        let n = |sql: &str| tx.query_row(sql, [id], |r| r.get(0));
+        Ok((
+            n("SELECT count(*) FROM event WHERE story_id=? AND (NOT purged OR body<>'')")?,
+            n("SELECT count(*) FROM memory_versions WHERE story_id=?")?,
+        ))
+    })
+    .await
+    .unwrap()
+}
+
+#[tokio::test]
+async fn purged_story_stays_synchronizable_restorable_and_leaves_nothing_behind() {
+    let (a_dir, b_dir, out) = (
+        tempfile::tempdir().unwrap(),
+        tempfile::tempdir().unwrap(),
+        tempfile::tempdir().unwrap(),
+    );
+    let (a, b) = (test_db(a_dir.path()), test_db(b_dir.path()));
+    init(&a).await;
+    remember(&a).await;
+    import(&b, export(&a).await).await;
+    b.execute_write(|tx| {
+        append(tx, "s", "unseen by a")?;
+        Ok(())
+    })
+    .await
+    .unwrap();
+    tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    trash_and_purge(&a, "s").await;
+    assert_eq!(leftovers(&a, "s").await, (0, 0));
+
+    let archive = out.path().join("a.scbackup");
+    let snapshot = a.execute_read(crate::backup::snapshot).await.unwrap();
+    crate::backup::export(snapshot, a_dir.path(), &archive, None).unwrap();
+    crate::backup::read(a_dir.path(), &archive, None).unwrap();
+
+    // A bundle written before the other device learned of the purge must not revive anything.
+    import(&a, export(&b).await).await;
+    assert_eq!(leftovers(&a, "s").await, (0, 0));
+    import(&b, export(&a).await).await;
+    assert_eq!(leftovers(&b, "s").await, (0, 0));
+    import(&a, export(&b).await).await;
+    assert_eq!(leftovers(&a, "s").await, (0, 0));
+    assert_eq!(import(&b, export(&a).await).await.forks, 0);
+}
+
+#[tokio::test]
+async fn purged_parent_is_erased_once_its_last_branch_is_gone() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = test_db(dir.path());
+    init(&db).await;
+    remember(&db).await;
+    let (mid, leaf) = db
+        .execute_write(|tx| {
+            let mid = fork_story(tx, "s", 2, "mid")?.id;
+            let leaf = fork_story(tx, &mid, 2, "leaf")?.id;
+            Ok((mid, leaf))
+        })
+        .await
+        .unwrap();
+    trash_and_purge(&db, "s").await;
+    trash_and_purge(&db, &mid).await;
+    assert_eq!(leftovers(&db, "s").await, (2, 1));
+    let reader = leaf.clone();
+    db.execute_read(move |tx| {
+        assert_eq!(winner(tx, &reader, 1)?.body, "common");
+        Ok(())
+    })
+    .await
+    .unwrap();
+    trash_and_purge(&db, &leaf).await;
+    assert_eq!(leftovers(&db, "s").await, (0, 0));
+    export(&db).await;
 }

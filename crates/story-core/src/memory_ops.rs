@@ -21,7 +21,9 @@ pub fn recompute_all_watermarks(tx: &Transaction<'_>, story: &str) -> Result<()>
     }
     let mut stmt = tx.prepare(&format!("{LINE}{WINS} SELECT channel FROM wins UNION SELECT channel FROM memory_extraction_watermarks WHERE story_id=?1"))?;
     let channels = stmt
-        .query_map(params![story, None::<i64>], |r| r.get::<_, String>(0))?
+        .query_map(params![story, FIRST_SEQ, LAST_SEQ], |r| {
+            r.get::<_, String>(0)
+        })?
         .collect::<rusqlite::Result<Vec<_>>>()?;
     for channel in channels {
         recompute_channel_watermarks(tx, story, &channel)?;
@@ -43,7 +45,7 @@ pub fn recompute_channel_watermarks(
     extracted AS (
         SELECT se.event_seq FROM memory_extraction_spans s JOIN line l USING(story_id)
         JOIN memory_extraction_span_events se ON se.span_id=s.id
-        WHERE s.channel=?3 AND s.end_seq<=l.upto_seq AND s.created_rev<=l.upto_rev
+        WHERE s.channel=?4 AND s.end_seq<=l.upto_seq AND s.created_rev<=l.upto_rev
         AND NOT EXISTS(SELECT 1 FROM memory_extraction_span_invalidations i JOIN line li USING(story_id)
           WHERE i.span_id=s.id AND i.created_rev<=li.upto_rev AND i.source_event_seq<=li.upto_seq)
     ), blocks AS (
@@ -56,12 +58,12 @@ pub fn recompute_channel_watermarks(
             WHERE i.memory_kind='arc_block' AND i.memory_id=b.id AND i.created_rev<=l.upto_rev AND i.source_event_seq<=l.upto_seq))
     ), prefix AS (
         SELECT seq, min(seq IN extracted) OVER(ORDER BY seq) ex, min(seq IN compressed) OVER(ORDER BY seq) co
-        FROM wins WHERE NOT deleted AND NOT purged AND channel=?3
+        FROM wins WHERE NOT deleted AND NOT purged AND channel=?4
     )
     INSERT INTO memory_extraction_watermarks
-    SELECT ?1,?3,coalesce(max(seq) FILTER(WHERE ex),0),coalesce(max(seq) FILTER(WHERE co),0),?4 FROM prefix WHERE true
+    SELECT ?1,?4,coalesce(max(seq) FILTER(WHERE ex),0),coalesce(max(seq) FILTER(WHERE co),0),?5 FROM prefix WHERE true
     ON CONFLICT(story_id,channel) DO UPDATE SET last_extracted_seq=excluded.last_extracted_seq,
         last_compressed_seq=excluded.last_compressed_seq,updated_at=excluded.updated_at"),
-        params![story,None::<i64>,channel,now_ms()])?;
+        params![story,FIRST_SEQ,LAST_SEQ,channel,now_ms()])?;
     Ok(())
 }

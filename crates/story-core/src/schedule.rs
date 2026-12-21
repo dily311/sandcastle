@@ -1,4 +1,5 @@
 //! Story time drives routines. Rate limits and deadlines use wall time.
+//! Quiet hours and the daily cap follow the device's local day.
 use crate::*;
 use rusqlite::{params, OptionalExtension, Row};
 pub const DAY: i64 = 86_400_000;
@@ -14,6 +15,21 @@ pub struct Routine {
     pub status: String,
     pub place: String,
     pub label: String,
+}
+/// A wall-clock instant together with the device's UTC offset at that instant.
+#[derive(Clone, Copy, Debug)]
+pub struct WallClock {
+    pub now: i64,
+    pub utc_offset_ms: i64,
+}
+impl WallClock {
+    fn minute(self) -> u32 {
+        minute(self.now.saturating_add(self.utc_offset_ms))
+    }
+    fn day_start(self) -> i64 {
+        let local = self.now.saturating_add(self.utc_offset_ms);
+        self.now.saturating_sub(local.rem_euclid(DAY))
+    }
 }
 fn minute(ms: i64) -> u32 {
     (ms.rem_euclid(DAY) / 60000) as u32
@@ -45,8 +61,8 @@ pub fn evaluate_routine_at<'a>(
             )
         })
 }
-pub fn in_quiet_hours(now: i64, start: u32, end: u32) -> bool {
-    let m = minute(now);
+pub fn in_quiet_hours(wall: WallClock, start: u32, end: u32) -> bool {
+    let m = wall.minute();
     if start > end {
         m >= start || m < end
     } else {
@@ -395,7 +411,7 @@ impl Gate {
         &self,
         tx: &Transaction<'_>,
         e: &Event,
-        now: i64,
+        wall: WallClock,
         roll: Option<u32>,
     ) -> Result<Option<&'static str>> {
         let p = &self.policy;
@@ -414,17 +430,18 @@ impl Gate {
                 "routine_busy"
             }));
         }
-        if in_quiet_hours(now, p.start, p.end) {
+        if in_quiet_hours(wall, p.start, p.end) {
             return Ok(Some("quiet_hours"));
         }
-        if self.cooling(tx, e, now)? {
+        if self.cooling(tx, e, wall.now)? {
             return Ok(Some("cooldown_active"));
         }
-        let count:i64=tx.query_row(
+        let count: i64 = tx.query_row(
             "SELECT count(*) FROM scheduled_events WHERE story_id=?1 AND id!=?2 AND
-             ((status='delivered' AND quota_day_utc=?3) OR (status='dispatched' AND (quota_day_utc=?3
-             OR quota_day_utc IS NULL)))",
-        params![e.story,e.id,now.div_euclid(DAY)],|r|r.get(0))?;
+             status IN ('delivered','dispatched') AND coalesce(dispatched_at_ms,?3)>=?4",
+            params![e.story, e.id, wall.now, wall.day_start()],
+            |r| r.get(0),
+        )?;
         if count >= i64::from(p.max) {
             return Ok(Some("daily_cap"));
         }
@@ -445,9 +462,10 @@ pub fn evaluate(
     tx: &Transaction<'_>,
     mut e: Event,
     wake: bool,
-    now: i64,
+    wall: WallClock,
     roll: u32,
 ) -> Result<Evaluation> {
+    let now = wall.now;
     e.audience.sort();
     e.audience.dedup();
     e.authorize(tx)?;
@@ -489,7 +507,7 @@ pub fn evaluate(
         if e.kind == "delayed_reply" {
             return Err(INVALID);
         }
-        if let Some(reason) = gate.blocked(tx, &e, now, Some(roll))? {
+        if let Some(reason) = gate.blocked(tx, &e, wall, Some(roll))? {
             return Ok(result(reason, None));
         }
     }
@@ -535,12 +553,13 @@ pub fn claim(tx: &Transaction<'_>, id: &str, now: i64, only: Option<&str>) -> Re
     claims.sort_by_key(|e| (e.real_due, e.id.clone()));
     Ok(claims)
 }
-pub fn live_gate(tx: &Transaction<'_>, e: &Event, now: i64) -> Result<Option<&'static str>> {
+pub fn live_gate(tx: &Transaction<'_>, e: &Event, wall: WallClock) -> Result<Option<&'static str>> {
+    let now = wall.now;
     e.authorize(tx)?;
     if !matches_request(tx, &e.id, &e.request())? || get(tx, &e.id)?.status != "dispatched" {
         return Err(INVALID);
     }
-    let blocked = Gate::load(tx, e)?.blocked(tx, e, now, None)?;
+    let blocked = Gate::load(tx, e)?.blocked(tx, e, wall, None)?;
     if blocked.is_none()
         && tx.execute(
             "UPDATE scheduled_events SET dispatched_at_ms=?1,quota_day_utc=?2,updated_at=?1 WHERE

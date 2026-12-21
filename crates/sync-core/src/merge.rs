@@ -224,6 +224,7 @@ pub fn apply(
         let id = s.id()?;
         m.story(s)?;
         m.events(s)?;
+        sc::scrub_purged_lineage(tx, &Hook, id)?;
         tx.execute("UPDATE story_library_links SET zone1_cutoff_seq=?1 WHERE story_id=?2 AND zone1_cutoff_seq>?1",(sc::tip_seq_including_deleted(tx,id)?,id))?;
         m.touched.insert(id.to_owned());
     }

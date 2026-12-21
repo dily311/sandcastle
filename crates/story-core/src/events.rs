@@ -1,13 +1,46 @@
 use crate::*;
 use rusqlite::{params, OptionalExtension, Row};
 
+/// Lineage winners whose seq lies in `?2..=?3`. The bounds let SQLite seek instead of scan.
 pub(crate) const WINS: &str = ", ranked AS (
  SELECT e.*,row_number() OVER (PARTITION BY e.seq ORDER BY l.depth) AS rank
- FROM line l JOIN event e USING(story_id) WHERE e.seq<=l.upto_seq AND (?2 IS NULL OR e.seq=?2)
+ FROM line l CROSS JOIN event e ON e.story_id=l.story_id AND e.seq BETWEEN ?2 AND min(l.upto_seq,?3)
 ), wins AS (
  SELECT *, (SELECT json_group_array(person_id ORDER BY person_id) FROM event_audience a
  WHERE a.story_id=r.story_id AND a.seq=r.seq) audience FROM ranked r WHERE rank=1
 )";
+pub(crate) const FIRST_SEQ: i64 = 1;
+pub(crate) const LAST_SEQ: i64 = i64::MAX;
+
+/// Consecutive, growing seq windows covering `lo..=hi` from the newest or the oldest end.
+/// Reading a page then costs roughly the page, not the whole story.
+fn seq_windows(
+    lo: i64,
+    hi: i64,
+    limit: u32,
+    newest_first: bool,
+) -> impl Iterator<Item = (i64, i64)> {
+    let mut rest = (lo <= hi).then_some((lo, hi));
+    let mut size = i64::from(limit).saturating_mul(2).max(256);
+    std::iter::from_fn(move || {
+        let (lo, hi) = rest?;
+        let window = if newest_first {
+            (lo.max(hi.saturating_sub(size - 1)), hi)
+        } else {
+            (lo, hi.min(lo.saturating_add(size - 1)))
+        };
+        rest = if window == (lo, hi) {
+            None
+        } else if newest_first {
+            Some((lo, window.0 - 1))
+        } else {
+            Some((window.1 + 1, hi))
+        };
+        size = size.saturating_mul(4);
+        Some(window)
+    })
+}
+
 fn event_row(id: &str, r: &Row<'_>) -> rusqlite::Result<EventRecord> {
     let json: serde_json::Value = r.get("audience")?;
     let audience_ids = serde_json::from_value(json).map_err(|_| rusqlite::Error::InvalidQuery)?;
@@ -33,14 +66,20 @@ fn event_row(id: &str, r: &Row<'_>) -> rusqlite::Result<EventRecord> {
     })
 }
 
-pub fn winner(tx: &Transaction<'_>, id: &str, seq: i64) -> Result<EventRecord> {
-    tx.query_row(
-        &format!("{LINE}{WINS} SELECT * FROM wins"),
-        params![id, seq],
-        |r| event_row(id, r),
+fn winner_sql() -> String {
+    format!(
+        "{LINE} SELECT e.*,(SELECT json_group_array(person_id ORDER BY person_id)
+             FROM event_audience a WHERE a.story_id=e.story_id AND a.seq=e.seq) audience
+         FROM line l CROSS JOIN event e ON e.story_id=l.story_id AND e.seq=?2
+         WHERE ?2<=l.upto_seq ORDER BY l.depth LIMIT 1"
     )
-    .optional()?
-    .ok_or(EVENT_NOT_FOUND)
+}
+
+pub fn winner(tx: &Transaction<'_>, id: &str, seq: i64) -> Result<EventRecord> {
+    tx.prepare_cached(&winner_sql())?
+        .query_row(params![id, seq], |r| event_row(id, r))
+        .optional()?
+        .ok_or(EVENT_NOT_FOUND)
 }
 
 pub fn event_audience(tx: &Transaction<'_>, id: &str, seq: i64) -> Result<Vec<String>> {
@@ -260,83 +299,45 @@ fn mutate_one(
     if e.owner_story_id != id {
         snapshot(tx, id, &e)?;
     }
-    let purge = matches!(op, EventMutation::Purge);
-    let parent = if sync_v8_installed(tx)? {
-        Some(current_event_hash(tx, id, seq)?)
+    if matches!(op, EventMutation::Purge) {
+        erase_event(tx, id, seq)?;
     } else {
-        None
-    };
-    let mut next_meta: Option<String> = None;
-    let body = match op {
-        EventMutation::EditBody(b) => {
-            if swipes {
-                tx.execute(
-                    "UPDATE event_swipes SET body=? WHERE story_id=? AND seq=? AND is_active=1",
-                    params![b, id, seq],
-                )?;
-            }
-            b
-        }
-        EventMutation::EditMeta(m) => {
-            next_meta = Some(m);
-            e.body
-        }
-        EventMutation::SelectSwipe(index) => {
+        with_new_version(tx, id, seq, || {
+            let mut next_meta: Option<String> = None;
+            let body = match op {
+                EventMutation::EditBody(b) => {
+                    if swipes {
+                        tx.execute(
+                            "UPDATE event_swipes SET body=? WHERE story_id=? AND seq=? AND is_active=1",
+                            params![b, id, seq],
+                        )?;
+                    }
+                    b
+                }
+                EventMutation::EditMeta(m) => {
+                    next_meta = Some(m);
+                    e.body
+                }
+                EventMutation::SelectSwipe(index) => {
+                    tx.execute(
+                        "UPDATE event_swipes SET is_active=0 WHERE story_id=? AND seq=?",
+                        params![id, seq],
+                    )?;
+                    tx.execute(
+                        "UPDATE event_swipes SET is_active=1 WHERE story_id=? AND seq=? AND swipe_index=?",
+                        params![id, seq, index],
+                    )?;
+                    selected.ok_or(NO_SWIPE)?
+                }
+                EventMutation::SoftDelete | EventMutation::Purge => e.body,
+            };
             tx.execute(
-                "UPDATE event_swipes SET is_active=0 WHERE story_id=? AND seq=?",
-                params![id, seq],
+                "UPDATE event SET body=?,meta_json=coalesce(?,meta_json),deleted=?,rev=rev+1
+                 WHERE story_id=? AND seq=?",
+                params![body, next_meta, is_delete, id, seq],
             )?;
-            tx.execute(
-                "UPDATE event_swipes SET is_active=1 WHERE story_id=? AND seq=? AND swipe_index=?",
-                params![id, seq, index],
-            )?;
-            selected.ok_or(NO_SWIPE)?
-        }
-        EventMutation::SoftDelete => e.body,
-        EventMutation::Purge => String::new(),
-    };
-    if let Some(meta) = next_meta {
-        tx.execute(
-            "UPDATE event SET body=?,meta_json=?,deleted=?,purged=?,rev=rev+1 WHERE story_id=? AND seq=?",
-            params![body, meta, is_delete, purge, id, seq],
-        )?;
-    } else {
-        tx.execute(
-            "UPDATE event SET body=?,deleted=?,purged=?,rev=rev+1 WHERE story_id=? AND seq=?",
-            params![body, is_delete, purge, id, seq],
-        )?;
-    }
-    if purge {
-        tx.execute(
-            "UPDATE event SET meta_json='{}',actor_name=NULL,place=NULL WHERE story_id=? AND seq=?",
-            (id, seq),
-        )?;
-        if surfaces_installed(tx)? {
-            tx.execute(
-                "DELETE FROM read_annotations WHERE story_id=? AND event_seq=?",
-                params![id, seq],
-            )?;
-        }
-        if memory_ops_installed(tx)? {
-            tx.execute(
-                "DELETE FROM memory_generation_usages WHERE story_id=? AND event_seq=?",
-                params![id, seq],
-            )?;
-        }
-        if swipes {
-            tx.execute(
-                "DELETE FROM event_swipes WHERE story_id=? AND seq=?",
-                params![id, seq],
-            )?;
-        }
-        tx.execute(
-            "DELETE FROM event_audience WHERE story_id=? AND seq=?",
-            params![id, seq],
-        )?;
-    }
-    if let Some(parent) = parent {
-        tx.execute("UPDATE event SET base_rev=rev-1,origin_device_id=(SELECT device_id FROM sync_device_config WHERE id=1) WHERE story_id=? AND seq=?",(id,seq))?;
-        seed_event_hash(tx, id, seq, Some(&parent))?;
+            Ok(())
+        })?;
     }
     hook.after_event_mutated(tx, &ctx)?;
     tx.execute(
@@ -344,6 +345,51 @@ fn mutate_one(
         params![now_ms(), id],
     )?;
     winner(tx, id, seq)
+}
+
+/// Records the change made by `write` as the next link of the event's version chain.
+fn with_new_version(
+    tx: &Transaction<'_>,
+    id: &str,
+    seq: i64,
+    write: impl FnOnce() -> Result<()>,
+) -> Result<()> {
+    if !sync_v8_installed(tx)? {
+        return write();
+    }
+    let parent = current_event_hash(tx, id, seq)?;
+    write()?;
+    tx.execute("UPDATE event SET base_rev=rev-1,origin_device_id=(SELECT device_id FROM sync_device_config WHERE id=1) WHERE story_id=? AND seq=?",(id,seq))?;
+    seed_event_hash(tx, id, seq, Some(&parent))?;
+    Ok(())
+}
+
+/// Leaves only a synchronizable tombstone of a physical event row.
+pub(crate) fn erase_event(tx: &Transaction<'_>, id: &str, seq: i64) -> Result<()> {
+    let mut dependents = vec![("event_audience", "seq")];
+    if library::installed(tx)? {
+        dependents.push(("event_swipes", "seq"));
+    }
+    if memory_ops_installed(tx)? {
+        dependents.push(("memory_generation_usages", "event_seq"));
+    }
+    if surfaces_installed(tx)? {
+        dependents.push(("read_annotations", "event_seq"));
+    }
+    with_new_version(tx, id, seq, || {
+        tx.execute(
+            "UPDATE event SET body='',meta_json='{}',actor_name=NULL,place=NULL,
+             deleted=1,purged=1,rev=rev+1 WHERE story_id=? AND seq=?",
+            (id, seq),
+        )?;
+        for (table, column) in dependents {
+            tx.execute(
+                &format!("DELETE FROM {table} WHERE story_id=? AND {column}=?"),
+                (id, seq),
+            )?;
+        }
+        Ok(())
+    })
 }
 
 pub fn channel_range(
@@ -354,58 +400,45 @@ pub fn channel_range(
     end: i64,
     limit: u32,
 ) -> Result<Vec<EventRecord>> {
-    let mut stmt = tx.prepare(&format!(
-        "{LINE}{WINS} SELECT * FROM wins WHERE channel=?3 AND seq BETWEEN ?4 AND ?5
-         AND deleted=0 AND purged=0 ORDER BY seq LIMIT ?6"
-    ))?;
-    let rows = stmt.query_map(
-        params![story, None::<i64>, channel, start, end, limit],
-        |r| event_row(story, r),
-    )?;
-    Ok(rows.collect::<rusqlite::Result<_>>()?)
+    let end = end.min(tip_seq_including_deleted(tx, story)?);
+    visible(tx, story, Some(channel), &[], (start, end), limit, false)
 }
 
+/// Readable events in `range`, in ascending seq order. A `limit` keeps the newest or oldest ones.
 fn visible(
     tx: &Transaction<'_>,
     id: &str,
     channel: Option<&str>,
-    query: Option<&str>,
     viewers: &[String],
+    range: (i64, i64),
     limit: u32,
+    newest_first: bool,
 ) -> Result<Vec<EventRecord>> {
-    // A trigram index cannot match one or two characters. Use a literal scan for these.
-    let (predicate, needle) = match query {
-        None => ("?5 IS NULL", None),
-        Some(q) if q.chars().count() < 3 => {
-            ("instr(lower(w.body),lower(?5))>0", Some(q.to_owned()))
-        }
-        Some(q) => (
-            "(w.story_id,w.seq) IN (
-            SELECT m.story_id,m.seq FROM event_body_fts f
-            JOIN event_fts_map m ON f.rowid=m.id WHERE event_body_fts MATCH ?5
-        )",
-            Some(format!("\"{}\"", q.replace('"', "\"\""))),
-        ),
-    };
-    let sql = format!(
+    let order = if newest_first { "DESC" } else { "ASC" };
+    let mut stmt = tx.prepare(&format!(
         "{LINE}{WINS} SELECT * FROM wins w WHERE deleted=0 AND purged=0
- AND (?3 IS NULL OR channel=?3)
- AND NOT EXISTS(SELECT value FROM json_each(?4) EXCEPT SELECT value FROM json_each(w.audience))
- AND {predicate} ORDER BY seq DESC LIMIT ?6"
-    );
-    let mut stmt = tx.prepare(&sql)?;
-    let rows = stmt.query_map(
-        params![
-            id,
-            None::<i64>,
-            channel,
-            serde_json::json!(viewers),
-            needle,
-            limit
-        ],
-        |r| event_row(id, r),
-    )?;
-    Ok(rows.collect::<rusqlite::Result<_>>()?)
+         AND (?4 IS NULL OR channel=?4)
+         AND NOT EXISTS(SELECT value FROM json_each(?5) EXCEPT SELECT value FROM json_each(w.audience))
+         ORDER BY seq {order} LIMIT ?6"
+    ))?;
+    let viewers = serde_json::json!(viewers);
+    let mut events = vec![];
+    for (lo, hi) in seq_windows(range.0, range.1, limit, newest_first) {
+        let left = i64::from(limit) - events.len() as i64;
+        let rows = stmt.query_map(params![id, lo, hi, channel, viewers, left], |r| {
+            event_row(id, r)
+        })?;
+        for row in rows {
+            events.push(row?);
+        }
+        if events.len() as i64 >= i64::from(limit) {
+            break;
+        }
+    }
+    if newest_first {
+        events.reverse();
+    }
+    Ok(events)
 }
 
 pub fn timeline(
@@ -420,8 +453,8 @@ pub fn timeline(
         tx.query_row("SELECT database_id,revision FROM story_meta", [], |r| {
             Ok((r.get(0)?, r.get(1)?))
         })?;
-    let mut events = visible(tx, id, channel, None, viewers, limit)?;
-    events.reverse();
+    let range = (FIRST_SEQ, tip_seq(tx, id)?);
+    let events = visible(tx, id, channel, viewers, range, limit, true)?;
     Ok(StoryTimeline {
         story,
         database_id,
@@ -459,38 +492,18 @@ pub fn timeline_page(
         })?;
     let capped = limit.clamp(1, 500);
     let fetch_limit = capped.saturating_add(1);
-    let (order_sql, cursor_sql, cursor_val, reverse_after) = match (before_seq, after_seq) {
-        (Some(before), None) => ("DESC", "AND w.seq < ?5", Some(before), true),
-        (None, Some(after)) => ("ASC", "AND w.seq > ?5", Some(after), false),
-        (None, None) => ("DESC", "AND (?5 IS NULL)", None, true),
-        (Some(_), Some(_)) => return Err(INVALID),
-    };
-    let sql = format!(
-        "{LINE}{WINS} SELECT * FROM wins w WHERE deleted=0 AND purged=0
-         AND (?3 IS NULL OR channel=?3)
-         AND NOT EXISTS(SELECT value FROM json_each(?4) EXCEPT SELECT value FROM json_each(w.audience))
-         {cursor_sql}
-         ORDER BY w.seq {order_sql} LIMIT ?6"
+    let tip = tip_seq(tx, id)?;
+    let newest_first = after_seq.is_none();
+    let range = (
+        after_seq.map_or(FIRST_SEQ, |n| n.saturating_add(1).max(FIRST_SEQ)),
+        before_seq.map_or(tip, |n| n.saturating_sub(1).min(tip)),
     );
-    let mut stmt = tx.prepare(&sql)?;
-    let rows = stmt.query_map(
-        params![
-            id,
-            None::<i64>,
-            channel,
-            serde_json::json!(viewers),
-            cursor_val,
-            fetch_limit
-        ],
-        |r| event_row(id, r),
-    )?;
-    let mut events: Vec<EventRecord> = rows.collect::<rusqlite::Result<_>>()?;
+    let mut events = visible(tx, id, channel, viewers, range, fetch_limit, newest_first)?;
     let has_more = events.len() > capped as usize;
-    if has_more {
-        events.truncate(capped as usize);
-    }
-    if reverse_after {
-        events.reverse();
+    if has_more && newest_first {
+        events.remove(0);
+    } else if has_more {
+        events.pop();
     }
     let next_before_seq = events.first().map(|e| e.seq);
     let next_after_seq = events.last().map(|e| e.seq);
@@ -624,7 +637,34 @@ pub fn search(
     if query.trim().is_empty() {
         return Err(INVALID);
     }
-    visible(tx, id, None, Some(query), viewers, limit)
+    // A trigram index cannot match one or two characters. Use a literal scan for these.
+    let (predicate, needle) = if query.chars().count() < 3 {
+        ("instr(lower(w.body),lower(?4))>0", query.to_owned())
+    } else {
+        (
+            "(w.story_id,w.seq) IN (
+            SELECT m.story_id,m.seq FROM event_body_fts f
+            JOIN event_fts_map m ON f.rowid=m.id WHERE event_body_fts MATCH ?4)",
+            format!("\"{}\"", query.replace('"', "\"\"")),
+        )
+    };
+    let mut stmt = tx.prepare(&format!(
+        "{LINE}{WINS} SELECT * FROM wins w WHERE deleted=0 AND purged=0
+         AND NOT EXISTS(SELECT value FROM json_each(?5) EXCEPT SELECT value FROM json_each(w.audience))
+         AND {predicate} ORDER BY seq DESC LIMIT ?6"
+    ))?;
+    let rows = stmt.query_map(
+        params![
+            id,
+            FIRST_SEQ,
+            LAST_SEQ,
+            needle,
+            serde_json::json!(viewers),
+            limit
+        ],
+        |r| event_row(id, r),
+    )?;
+    Ok(rows.collect::<rusqlite::Result<_>>()?)
 }
 
 pub fn find_user_event_for_request(
@@ -700,24 +740,110 @@ pub fn ensure_user_event(
     Ok((input.story_id.clone(), append_event(tx, input)?))
 }
 pub fn latest_channel_seq(tx: &Transaction<'_>, id: &str, channel: &str) -> Result<i64> {
-    Ok(tx.query_row(
-        &format!(
-            "{LINE}{WINS} SELECT coalesce(max(seq),0) FROM wins
-           WHERE deleted=0 AND purged=0 AND channel=?3"
-        ),
-        params![id, None::<i64>, channel],
-        |r| r.get(0),
-    )?)
+    let range = (FIRST_SEQ, tip_seq_including_deleted(tx, id)?);
+    let events = visible(tx, id, Some(channel), &[], range, 1, true)?;
+    Ok(events.first().map_or(0, |e| e.seq))
 }
 pub fn speaker_latest_seqs(
     tx: &Transaction<'_>,
     id: &str,
     speakers: &[String],
 ) -> Result<Vec<i64>> {
-    let mut stmt=tx.prepare(&format!("{LINE}{WINS} SELECT coalesce(max(seq),0) FROM wins
-           WHERE deleted=0 AND purged=0 AND (actor_id=?3 OR ?3 IN (SELECT value FROM json_each(audience)))"))?;
+    let mut stmt = tx.prepare(&format!(
+        "{LINE}{WINS} SELECT max(seq) FROM wins WHERE deleted=0 AND purged=0
+         AND (actor_id=?4 OR ?4 IN (SELECT value FROM json_each(audience)))"
+    ))?;
+    let tip = tip_seq_including_deleted(tx, id)?;
     speakers
         .iter()
-        .map(|speaker| Ok(stmt.query_row(params![id, None::<i64>, speaker], |r| r.get(0))?))
+        .map(|speaker| {
+            for (lo, hi) in seq_windows(FIRST_SEQ, tip, 1, true) {
+                let found: Option<i64> =
+                    stmt.query_row(params![id, lo, hi, speaker], |r| r.get(0))?;
+                if let Some(seq) = found {
+                    return Ok(seq);
+                }
+            }
+            Ok(0)
+        })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn seq_windows_cover_every_position_once_from_either_end() {
+        for (lo, hi) in [(1, 0), (1, 1), (1, 256), (1, 257), (7, 50_000)] {
+            for newest_first in [true, false] {
+                let mut windows: Vec<_> = seq_windows(lo, hi, 50, newest_first).collect();
+                if newest_first {
+                    windows.reverse();
+                }
+                let mut next = lo;
+                for (a, b) in windows {
+                    assert_eq!(a, next);
+                    assert!(b >= a);
+                    next = b + 1;
+                }
+                assert_eq!(next, hi.max(lo - 1) + 1);
+            }
+        }
+        assert_eq!(
+            seq_windows(1, 100_000, 50, true).next(),
+            Some((99_745, 100_000))
+        );
+        assert_eq!(seq_windows(1, 9, u32::MAX, true).count(), 1);
+    }
+
+    #[test]
+    fn reading_one_event_costs_the_same_in_a_long_story() {
+        let mut db = rusqlite::Connection::open_in_memory().unwrap();
+        db.execute_batch(SCHEMA_V1_SQL).unwrap();
+        db.execute_batch(
+            "INSERT INTO story_meta VALUES(1,'db',1,0);
+             INSERT INTO story(id,title,clock_at,created_at,updated_at) VALUES('s','S',0,0,0);",
+        )
+        .unwrap();
+        let tx = db.transaction().unwrap();
+        let mut cost = vec![];
+        for total in [20, 2_000] {
+            for _ in tip_seq(&tx, "s").unwrap()..total {
+                append_event(
+                    &tx,
+                    AppendEventInput {
+                        story_id: "s".into(),
+                        uid: None,
+                        channel: "scene".into(),
+                        kind: "user".into(),
+                        actor_id: None,
+                        place: None,
+                        body: "line".into(),
+                        audience_ids: vec![],
+                        at_ms: None,
+                        meta_json: None,
+                    },
+                )
+                .unwrap();
+            }
+            let mut stmt = tx.prepare(&winner_sql()).unwrap();
+            let seq: i64 = stmt.query_row(params!["s", 10], |r| r.get("seq")).unwrap();
+            assert_eq!(seq, 10);
+            cost.push(stmt.get_status(rusqlite::StatementStatus::VmStep));
+        }
+        assert_eq!(cost[0], cost[1]);
+        let page = |before, after| {
+            let page = timeline_page(&tx, "s", Some("scene"), &[], before, after, 50).unwrap();
+            let seqs: Vec<_> = page.events.iter().map(|e| e.seq).collect();
+            (seqs[0], seqs[seqs.len() - 1], seqs.len(), page.has_more)
+        };
+        assert_eq!(page(None, None), (1_951, 2_000, 50, true));
+        assert_eq!(page(Some(1_951), None), (1_901, 1_950, 50, true));
+        assert_eq!(page(Some(11), None), (1, 10, 10, false));
+        assert_eq!(page(None, Some(0)), (1, 50, 50, true));
+        assert_eq!(page(None, Some(1_990)), (1_991, 2_000, 10, false));
+        assert_eq!(latest_channel_seq(&tx, "s", "scene").unwrap(), 2_000);
+        assert_eq!(latest_channel_seq(&tx, "s", "dm:x").unwrap(), 0);
+    }
 }

@@ -574,3 +574,57 @@ fn replacing_episode_and_mutating_tier_two_invalidate_descendants() -> Result<()
     assert_eq!(mark(&tx, "s").1, 0);
     Ok(())
 }
+
+#[test]
+fn a_chapter_ends_notes_only_in_its_own_branch() -> Result<()> {
+    for split_parent in [true, false] {
+        let mut c = db(true);
+        let tx = c.transaction()?;
+        for _ in 0..4 {
+            append(&tx, &["a", "b"])?;
+        }
+        for (key, kind, pinned) in [
+            ("plan", "intent", false),
+            ("pin", "rule", true),
+            ("aim", "goal", false),
+        ] {
+            upsert_short_term(
+                &tx,
+                UpsertShortTermNoteInput {
+                    story_id: "s".into(),
+                    kind: kind.into(),
+                    note_key: key.into(),
+                    body: "promise".into(),
+                    origin_seq: Some(1),
+                    witness_ids: None,
+                    pinned: Some(pinned),
+                },
+            )?;
+        }
+        let child = s::fork_story(&tx, "s", 4, "child")?.id;
+        let (split, other) = if split_parent {
+            ("s", child.as_str())
+        } else {
+            (child.as_str(), "s")
+        };
+        let audience = vec!["a".into(), "b".into()];
+        let (chapter, ended) =
+            s::split_chapter(&tx, &MemoryMutationHook, split, 4, "Two", audience, false)?;
+        assert_eq!(ended, 1);
+        let expired = |story: &str| {
+            snapshot(&tx, story)
+                .short_term_notes
+                .into_iter()
+                .filter(|n| n.status == "expired")
+                .map(|n| n.note_key)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(expired(split), ["plan"]);
+        assert!(expired(other).is_empty());
+        let after = s::fork_story(&tx, split, chapter.seq, "after")?.id;
+        assert_eq!(expired(&after), ["plan"]);
+        let before = s::fork_story(&tx, split, 4, "before")?.id;
+        assert!(expired(&before).is_empty());
+    }
+    Ok(())
+}

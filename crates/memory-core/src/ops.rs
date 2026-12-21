@@ -117,3 +117,68 @@ pub(crate) fn propagate(
     }
     Ok(())
 }
+
+/// Ends the branch's own view of chapter-scoped notes. The rows stay untouched because
+/// other branches read the same ones.
+pub(crate) fn expire_chapter_notes(
+    tx: &Transaction<'_>,
+    story: &str,
+    after_seq: i64,
+    chapter_seq: i64,
+) -> Result<u32> {
+    let ended: Vec<_> = winners(tx, story, Some("short_term_note"))?
+        .into_iter()
+        .filter(|v| {
+            matches!(v.key1.as_str(), "intent" | "rule")
+                && v.anchor <= after_seq
+                && v.status == "active"
+                && !v.pinned
+                && !v.user_override
+        })
+        .collect();
+    if !ended.is_empty() {
+        let rev = story_core::bump_revision(tx)?;
+        for v in &ended {
+            tx.execute(
+                "INSERT INTO memory_invalidations VALUES(?,?,?,?,?)",
+                params![v.kind, v.id, story, rev, chapter_seq],
+            )?;
+        }
+    }
+    Ok(ended.len() as u32)
+}
+
+pub(crate) fn erase_story(tx: &Transaction<'_>, story: &str) -> Result<()> {
+    const OWNED: &str = "SELECT id FROM memory_versions WHERE story_id=?1";
+    let mut deletes = vec![
+        "memory_invalidations WHERE story_id=?1".to_owned(),
+        format!("memory_invalidations WHERE memory_id IN ({OWNED})"),
+        "memory_sources WHERE story_id=?1".into(),
+        "memory_edges WHERE story_id=?1".into(),
+        format!("arc_version_sources WHERE arc_id IN ({OWNED})"),
+    ];
+    if story_core::memory_ops_installed(tx)? {
+        deletes.extend([
+            format!("memory_auto_origins WHERE memory_id IN ({OWNED})"),
+            "memory_version_edges WHERE story_id=?1".into(),
+            "memory_extraction_span_invalidations WHERE story_id=?1".into(),
+            "memory_extraction_spans WHERE story_id=?1".into(),
+            "memory_extraction_watermarks WHERE story_id=?1".into(),
+        ]);
+    }
+    for table in [
+        "short_term_notes",
+        "character_beliefs",
+        "world_facts",
+        "character_memories",
+        "episodes",
+        "arc_blocks",
+        "arcs",
+    ] {
+        deletes.push(format!("{table} WHERE story_id=?1"));
+    }
+    for target in deletes {
+        tx.execute(&format!("DELETE FROM {target}"), [story])?;
+    }
+    Ok(())
+}

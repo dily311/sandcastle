@@ -224,41 +224,80 @@ fn purge_single_library_item(tx: &Transaction<'_>, id: &str) -> Result<bool> {
     Ok(true)
 }
 
-fn purge_single_story(tx: &Transaction<'_>, id: &str) -> Result<bool> {
-    let exists = tx
-        .prepare("SELECT 1 FROM story WHERE id = ?1 AND deleted_at IS NOT NULL AND purged = 0")?
-        .exists([id])?;
-    if !exists {
-        return Ok(false);
+fn purge_single_story(
+    tx: &Transaction<'_>,
+    hook: &dyn EventMutationHook,
+    id: &str,
+) -> Result<bool> {
+    let purged = tx.execute(
+        "UPDATE story SET purged = 1, title = '[Purged]', meta_json = '{}', updated_at = ?2
+         WHERE id = ?1 AND deleted_at IS NOT NULL AND purged = 0",
+        params![id, now_ms()],
+    )? > 0;
+    if purged {
+        scrub_purged_lineage(tx, hook, id)?;
     }
-    let now = now_ms();
-    // Preserve CoW integrity for any non-purged child branches by keeping the tombstoned
-    // story header with `purged = 1` while scrubbing uninherited content.
-    let has_live_children = tx
-        .prepare("SELECT 1 FROM story WHERE parent_id = ?1 AND purged = 0")?
-        .exists([id])?;
-    tx.execute(
-        "UPDATE story SET purged = 1, title = '[Purged]', meta_json = '{}', updated_at = ?2 WHERE id = ?1",
-        params![id, now],
+    Ok(purged)
+}
+
+/// Erases a purged story, then every purged ancestor it was the last reader of.
+/// Stories that a surviving branch still inherits from keep their content.
+pub fn scrub_purged_lineage(
+    tx: &Transaction<'_>,
+    hook: &dyn EventMutationHook,
+    id: &str,
+) -> Result<()> {
+    let mut survivors = tx.prepare(
+        "WITH RECURSIVE branch(id, purged) AS (
+             SELECT id, purged FROM story WHERE id = ?1
+             UNION ALL
+             SELECT s.id, s.purged FROM story s JOIN branch b ON s.parent_id = b.id
+         ) SELECT 1 FROM branch WHERE purged = 0",
     )?;
-    if !has_live_children {
-        tx.execute(
-            "UPDATE event SET body = '', meta_json = '{}', actor_name = NULL, place = NULL,
-             deleted = 1, purged = 1 WHERE story_id = ?1",
-            [id],
-        )?;
-        tx.execute("DELETE FROM event_audience WHERE story_id = ?1", [id])?;
-        tx.execute("DELETE FROM event_swipes WHERE story_id = ?1", [id])?;
-        if surfaces_installed(tx)? {
-            tx.execute("DELETE FROM read_annotations WHERE story_id = ?1", [id])?;
-            tx.execute("DELETE FROM read_progress WHERE story_id = ?1", [id])?;
-            tx.execute("DELETE FROM thread_read_states WHERE story_id = ?1", [id])?;
-            tx.execute("DELETE FROM story_threads WHERE story_id = ?1", [id])?;
-            tx.execute("DELETE FROM character_routines WHERE story_id = ?1", [id])?;
-            tx.execute("DELETE FROM story_cast WHERE story_id = ?1", [id])?;
+    let mut remaining = tx.prepare("SELECT seq FROM event WHERE story_id = ?1 AND purged = 0")?;
+    for (story_id, ..) in lineage_of(tx, id)? {
+        if survivors.exists([&story_id])? {
+            break;
         }
+        let seqs = remaining
+            .query_map([&story_id], |r| r.get(0))?
+            .collect::<rusqlite::Result<Vec<i64>>>()?;
+        for seq in seqs {
+            erase_event(tx, &story_id, seq)?;
+        }
+        if surfaces_installed(tx)? {
+            for table in [
+                "read_annotations",
+                "read_progress",
+                "thread_events",
+                "thread_read_states",
+                "story_threads",
+                "character_routines",
+            ] {
+                tx.execute(
+                    &format!("DELETE FROM {table} WHERE story_id = ?1"),
+                    [&story_id],
+                )?;
+            }
+            tx.execute(
+                "DELETE FROM held_draft_dispatches
+                 WHERE draft_id IN (SELECT id FROM held_drafts WHERE story_id = ?1)",
+                [&story_id],
+            )?;
+            tx.execute(
+                "UPDATE held_drafts SET content = '', status = 'discarded', resolved_at = ?2
+                 WHERE story_id = ?1 AND content <> ''",
+                params![story_id, now_ms()],
+            )?;
+            tx.execute(
+                "UPDATE scheduled_events SET status = 'cancelled', updated_at = ?2
+                 WHERE story_id = ?1 AND status = 'pending'",
+                params![story_id, now_ms()],
+            )?;
+        }
+        hook.story_purged(tx, &story_id)?;
     }
-    Ok(true)
+    Ok(())
 }
 
 fn person_has_references(tx: &Transaction<'_>, id: &str) -> Result<bool> {
@@ -305,7 +344,9 @@ fn person_has_references(tx: &Transaction<'_>, id: &str) -> Result<bool> {
 
 fn purge_single_person(tx: &Transaction<'_>, id: &str) -> Result<(bool, bool)> {
     let exists = tx
-        .prepare("SELECT 1 FROM person WHERE id = ?1 AND deleted_at IS NOT NULL AND name <> '[Purged]'")?
+        .prepare(
+            "SELECT 1 FROM person WHERE id = ?1 AND deleted_at IS NOT NULL AND name <> '[Purged]'",
+        )?
         .exists([id])?;
     if !exists {
         return Ok((false, false));
@@ -328,6 +369,7 @@ fn purge_single_person(tx: &Transaction<'_>, id: &str) -> Result<(bool, bool)> {
 
 pub fn purge_trash(
     tx: &Transaction<'_>,
+    hook: &dyn EventMutationHook,
     entity_kind: Option<&str>,
     id: Option<&str>,
     retention_days: u32,
@@ -337,7 +379,7 @@ pub fn purge_trash(
     match (entity_kind, id) {
         (Some(kind), Some(target_id)) => match kind {
             "story" => {
-                if !purge_single_story(tx, target_id)? {
+                if !purge_single_story(tx, hook, target_id)? {
                     return Err(StoryCoreError::Domain("TRASH_ITEM_NOT_FOUND"));
                 }
                 res.purged_stories = 1;
@@ -365,7 +407,7 @@ pub fn purge_trash(
                 .collect();
             for item in expired {
                 match item.entity_kind.as_str() {
-                    "story" if purge_single_story(tx, &item.id)? => res.purged_stories += 1,
+                    "story" if purge_single_story(tx, hook, &item.id)? => res.purged_stories += 1,
                     "library_item" if purge_single_library_item(tx, &item.id)? => {
                         res.purged_library_items += 1
                     }
@@ -738,33 +780,9 @@ pub fn list_chapters(
         .collect())
 }
 
-fn expire_short_term_on_chapter(
-    tx: &Transaction<'_>,
-    story_id: &str,
-    upto_seq: i64,
-) -> Result<u32> {
-    if !tx
-        .prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='short_term_notes'")?
-        .exists([])?
-    {
-        return Ok(0);
-    }
-    let n = tx.execute(
-        "UPDATE short_term_notes
-         SET status = 'expired', updated_at = ?3
-         WHERE story_id = ?1
-           AND origin_seq <= ?2
-           AND kind IN ('intent', 'rule')
-           AND status = 'active'
-           AND pinned = 0
-           AND user_override = 0",
-        params![story_id, upto_seq, now_ms()],
-    )?;
-    Ok(n as u32)
-}
-
 pub fn split_chapter(
     tx: &Transaction<'_>,
+    hook: &dyn EventMutationHook,
     story_id: &str,
     after_seq: i64,
     title: &str,
@@ -804,7 +822,7 @@ pub fn split_chapter(
             meta_json: Some(meta.to_string()),
         },
     )?;
-    let expired = expire_short_term_on_chapter(tx, story_id, after_seq)?;
+    let expired = hook.chapter_split(tx, story_id, after_seq, ev.seq)?;
     Ok((parse_chapter_marker(&ev), expired))
 }
 
@@ -852,6 +870,7 @@ pub fn delete_chapter(
 /// consecutive scene events accumulate. Fully idempotent on repeated calls.
 pub fn auto_split_chapters(
     tx: &Transaction<'_>,
+    hook: &dyn EventMutationHook,
     story_id: &str,
     viewers: &[String],
     gap_hours: u32,
@@ -906,14 +925,8 @@ pub fn auto_split_chapters(
                 }
                 _ => format!("Chapter {chapter_count} — {date_str}"),
             };
-            let (marker, expired) = split_chapter(
-                tx,
-                story_id,
-                prev_seq,
-                &title,
-                viewers.to_vec(),
-                true,
-            )?;
+            let (marker, expired) =
+                split_chapter(tx, hook, story_id, prev_seq, &title, viewers.to_vec(), true)?;
             total_expired += expired;
             created.push(marker);
             segment_count = 0;
@@ -1133,14 +1146,41 @@ mod tests {
             },
         )
         .unwrap();
-        let (auto1, _) = auto_split_chapters(&tx, &s1.id, &[me.id.clone(), yuna.id.clone()], 4, 40).unwrap();
+        let (auto1, _) = auto_split_chapters(
+            &tx,
+            &NoopMutationHook,
+            &s1.id,
+            &[me.id.clone(), yuna.id.clone()],
+            4,
+            40,
+        )
+        .unwrap();
         assert_eq!(auto1.len(), 1);
-        let (auto2, _) = auto_split_chapters(&tx, &s1.id, &[me.id.clone(), yuna.id.clone()], 4, 40).unwrap();
+        let (auto2, _) = auto_split_chapters(
+            &tx,
+            &NoopMutationHook,
+            &s1.id,
+            &[me.id.clone(), yuna.id.clone()],
+            4,
+            40,
+        )
+        .unwrap();
         assert_eq!(auto2.len(), 0, "auto_split_chapters must be idempotent");
-        let renamed = rename_chapter(&tx, &NoopMutationHook, &s1.id, auto1[0].seq, "Dawn at the Lighthouse").unwrap();
+        let renamed = rename_chapter(
+            &tx,
+            &NoopMutationHook,
+            &s1.id,
+            auto1[0].seq,
+            "Dawn at the Lighthouse",
+        )
+        .unwrap();
         assert_eq!(renamed.title, "Dawn at the Lighthouse");
         delete_chapter(&tx, &NoopMutationHook, &s1.id, auto1[0].seq).unwrap();
-        assert!(list_chapters(&tx, &s1.id, &[me.id.clone(), yuna.id.clone()]).unwrap().is_empty());
+        assert!(
+            list_chapters(&tx, &s1.id, &[me.id.clone(), yuna.id.clone()])
+                .unwrap()
+                .is_empty()
+        );
 
         // 5) Trash list, restore, and 30-day permanent purge
         let del_at = soft_delete(&tx, "person", &temp_char.id).unwrap();
@@ -1154,9 +1194,19 @@ mod tests {
         assert!(story(&tx, &s2.id).is_ok());
 
         let after_31_days = del_at + 31 * DAY_MS;
-        let purged = purge_trash(&tx, None, None, DEFAULT_TRASH_RETENTION_DAYS, after_31_days).unwrap();
+        let purged = purge_trash(
+            &tx,
+            &NoopMutationHook,
+            None,
+            None,
+            DEFAULT_TRASH_RETENTION_DAYS,
+            after_31_days,
+        )
+        .unwrap();
         assert_eq!(purged.purged_people, 1);
-        assert!(list_trash(&tx, DEFAULT_TRASH_RETENTION_DAYS, after_31_days).unwrap().is_empty());
+        assert!(list_trash(&tx, DEFAULT_TRASH_RETENTION_DAYS, after_31_days)
+            .unwrap()
+            .is_empty());
 
         tx.commit().unwrap();
     }

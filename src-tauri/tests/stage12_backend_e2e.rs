@@ -144,6 +144,7 @@ async fn delayed_reply_at_midnight_blocks_proactive_until_delivered_or_cancelled
             },
         )?;
 
+        let utc = |now| q::WallClock { now, utc_offset_ms: 0 };
         let make_ev = |kind: &str| q::Event {
             id: s::new_id(),
             story: st.id.clone(),
@@ -171,12 +172,12 @@ async fn delayed_reply_at_midnight_blocks_proactive_until_delivered_or_cancelled
         assert_eq!(scheduled_reply.real_due, t_0000);
 
         // 2) At 23:30 and 23:59, proactive MUST be blocked with "pending_reply_scheduled"
-        let eval_2330 = q::evaluate(tx, make_ev("proactive_dm"), false, t_2330, 0)?;
+        let eval_2330 = q::evaluate(tx, make_ev("proactive_dm"), false, utc(t_2330), 0)?;
         assert_eq!(eval_2330.decision, "pending_reply_scheduled");
         assert!(eval_2330.event.is_none());
         assert!(eval_2330.claims.is_empty());
 
-        let eval_2359 = q::evaluate(tx, make_ev("proactive_dm"), false, t_2359, 0)?;
+        let eval_2359 = q::evaluate(tx, make_ev("proactive_dm"), false, utc(t_2359), 0)?;
         assert_eq!(eval_2359.decision, "pending_reply_scheduled");
         assert!(eval_2359.claims.is_empty());
 
@@ -190,11 +191,11 @@ async fn delayed_reply_at_midnight_blocks_proactive_until_delivered_or_cancelled
         assert_eq!(claims[0].id, scheduled_reply.id);
 
         // Even while the delayed reply is `dispatched` (in-flight), proactive stays blocked!
-        let eval_inflight = q::evaluate(tx, make_ev("proactive_dm"), false, t_0000 + 1_000, 0)?;
+        let eval_inflight = q::evaluate(tx, make_ev("proactive_dm"), false, utc(t_0000 + 1_000), 0)?;
         assert_eq!(eval_inflight.decision, "pending_reply_scheduled");
 
         // Mark delayed reply delivered at 00:00
-        assert!(q::live_gate(tx, &claims[0], t_0000)?.is_none());
+        assert!(q::live_gate(tx, &claims[0], utc(t_0000))?.is_none());
         assert!(q::terminal(
             tx,
             &claims[0].id,
@@ -210,9 +211,22 @@ async fn delayed_reply_at_midnight_blocks_proactive_until_delivered_or_cancelled
         )?;
 
         // 4) After 00:00 delivery & cooldown elapsed (01:00), proactive is unblocked again!
-        let eval_0100 = q::evaluate(tx, make_ev("proactive_dm"), false, t_0100, 0)?;
+        let eval_0100 = q::evaluate(tx, make_ev("proactive_dm"), false, utc(t_0100), 0)?;
         assert_eq!(eval_0100.decision, "allowed_scheduled");
         assert!(eval_0100.event.is_some());
+
+        // 5) Quiet hours and the daily cap follow the device's local day, not UTC (Seoul, UTC+9)
+        let seoul = |now| q::WallClock { now, utc_offset_ms: 9 * 3_600_000 };
+        let local_midnight = t_0000 + 15 * 3_600_000;
+        let decide = |now| Ok::<_, s::StoryCoreError>(q::evaluate(tx, make_ev("proactive_dm"), false, seoul(now), 0)?.decision);
+        tx.execute_batch("UPDATE proactive_policies SET quiet_start_minute = 1380, quiet_end_minute = 420, min_cooldown_ms = 0")?;
+        assert_eq!(decide(local_midnight - 3_600_000)?, "quiet_hours");
+        assert_eq!(decide(local_midnight + 7 * 3_600_000 - 1)?, "quiet_hours");
+        assert_eq!(decide(local_midnight - 3_600_000 - 1)?, "allowed_scheduled");
+        tx.execute_batch("UPDATE proactive_policies SET quiet_start_minute = 0, quiet_end_minute = 0, max_daily_proactive = 1;
+            UPDATE scheduled_events SET status = 'cancelled' WHERE status = 'dispatched'")?;
+        assert_eq!(decide(local_midnight - 1)?, "daily_cap");
+        assert_eq!(decide(local_midnight)?, "allowed_scheduled");
 
         Ok(())
     })

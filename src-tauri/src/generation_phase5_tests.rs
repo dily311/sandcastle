@@ -420,9 +420,10 @@ async fn conservative_routines_fork_policy_and_overrides() {
     x.now_real_ms = None;
     x.deterministic_roll_milli = Some(0);
     assert!(proactive::validate_overrides(&x, false).is_err());
-    assert!(q::in_quiet_hours(0, 1380, 420));
-    assert!(!q::in_quiet_hours(0, 0, 0));
-    assert!(q::in_quiet_hours(60000, 1, 2));
+    let utc = |now| q::WallClock { now, utc_offset_ms: 0 };
+    assert!(q::in_quiet_hours(utc(0), 1380, 420));
+    assert!(!q::in_quiet_hours(utc(0), 0, 0));
+    assert!(q::in_quiet_hours(utc(60000), 1, 2));
     evaluate(&env, Mode::BusyWake).await;
     env.store
         .db

@@ -446,6 +446,8 @@ impl Merge<'_, '_> {
                 self.entity(table, e)?;
             }
         }
+        // Erase first: the incoming tombstones then match instead of purging one by one.
+        sc::scrub_purged_lineage(tx, &Hook, id)?;
         if !exists {
             if let Some(p) = row.data["parentId"].as_str() {
                 self.historical_prefix(s, p)?;

@@ -349,6 +349,7 @@ pub fn run() {
                         .execute_write(move |tx| {
                             story_core::purge_trash(
                                 tx,
+                                &memory_core::MemoryMutationHook,
                                 None,
                                 None,
                                 story_core::DEFAULT_TRASH_RETENTION_DAYS,

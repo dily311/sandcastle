@@ -218,14 +218,7 @@ pub fn mark_thread_read(
         Some(n) if n >= 0 => n,
         Some(_) => return Err(INVALID),
         None => {
-            let events = timeline(
-                tx,
-                story_id,
-                Some(&channel),
-                &[viewer_id.to_owned()],
-                1,
-            )?
-            .events;
+            let events = timeline(tx, story_id, Some(&channel), &[viewer_id.to_owned()], 1)?.events;
             events.last().map_or(0, |e| e.seq)
         }
     };
@@ -283,29 +276,34 @@ fn threads(
 ) -> Result<Vec<Thread>> {
     let mut stmt = tx.prepare(&format!("{LINE}{} SELECT t.*,coalesce(r.last_read_seq,0) last, (SELECT count(*) FROM wins w WHERE
              w.deleted=0 AND w.purged=0 AND w.channel=t.channel AND w.seq>coalesce(r.last_read_seq,0)
-             AND ?3 IN (SELECT value FROM json_each(w.audience))) unread FROM story_threads t LEFT JOIN
-             thread_read_states r ON r.story_id=t.story_id AND r.thread_id=t.id AND r.viewer_id=?3
-             WHERE t.story_id=?1 AND t.deleted_at IS NULL AND (?3 IS NULL OR ?3 IN (SELECT value FROM
-             json_each(t.participant_ids_json))) AND (?4 IS NULL OR t.channel=?4) ORDER BY t.updated_at
+             AND ?4 IN (SELECT value FROM json_each(w.audience))) unread FROM story_threads t LEFT JOIN
+             thread_read_states r ON r.story_id=t.story_id AND r.thread_id=t.id AND r.viewer_id=?4
+             WHERE t.story_id=?1 AND t.deleted_at IS NULL AND (?4 IS NULL OR ?4 IN (SELECT value FROM
+             json_each(t.participant_ids_json))) AND (?5 IS NULL OR t.channel=?5) ORDER BY t.updated_at
              DESC,t.id",events::WINS))?;
-    let rows = stmt.query_map(params![id, None::<i64>, viewer, channel], |r| {
-        Ok(Thread {
-            input: ThreadInput {
-                id: r.get("id")?,
-                story_id: r.get("story_id")?,
-                channel: r.get("channel")?,
-                kind: r.get("surface_kind")?,
-                title: r.get("title")?,
-                participants: serde_json::from_str(&r.get::<_, String>("participant_ids_json")?)
+    let rows = stmt.query_map(
+        params![id, events::FIRST_SEQ, events::LAST_SEQ, viewer, channel],
+        |r| {
+            Ok(Thread {
+                input: ThreadInput {
+                    id: r.get("id")?,
+                    story_id: r.get("story_id")?,
+                    channel: r.get("channel")?,
+                    kind: r.get("surface_kind")?,
+                    title: r.get("title")?,
+                    participants: serde_json::from_str(
+                        &r.get::<_, String>("participant_ids_json")?,
+                    )
                     .map_err(|_| rusqlite::Error::InvalidQuery)?,
-                muted: r.get("muted")?,
-            },
-            last: r.get("last")?,
-            unread: r.get("unread")?,
-            created: r.get("created_at")?,
-            updated: r.get("updated_at")?,
-        })
-    })?;
+                    muted: r.get("muted")?,
+                },
+                last: r.get("last")?,
+                unread: r.get("unread")?,
+                created: r.get("created_at")?,
+                updated: r.get("updated_at")?,
+            })
+        },
+    )?;
     Ok(rows.collect::<rusqlite::Result<_>>()?)
 }
 pub fn list_threads(tx: &Transaction<'_>, id: &str, viewer: &str) -> Result<Vec<Thread>> {
