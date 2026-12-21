@@ -343,10 +343,7 @@ struct TrackingDrive {
 }
 
 impl TrackingDrive {
-    fn new(
-        inner: GoogleDriveTarget,
-        created_by_name: Arc<Mutex<HashMap<String, String>>>,
-    ) -> Self {
+    fn new(inner: GoogleDriveTarget, created_by_name: Arc<Mutex<HashMap<String, String>>>) -> Self {
         Self {
             inner,
             created_by_name,
@@ -511,7 +508,10 @@ async fn tracking_drive_records_only_confirmed_created_ids_and_ignores_foreign_o
     );
     let expected = HashMap::from([
         (META.to_owned(), sha(META.as_bytes())),
-        ("devices/dev1.scsync".to_owned(), sha(b"devices/dev1.scsync")),
+        (
+            "devices/dev1.scsync".to_owned(),
+            sha(b"devices/dev1.scsync"),
+        ),
     ]);
     assert_eq!(*created_by_name.lock().unwrap(), expected);
 }
@@ -663,25 +663,23 @@ async fn live_google_drive_appdata_two_device_e2ee_sync_and_refresh() {
         let _conv_a = sync(&a, &ta, "full", false)
             .await
             .map_err(|e| format!("sync a converge: {e}"))?;
-        let fork_a: String = a
-            .db
-            .execute_read(|tx| {
-                Ok(tx.query_row(
-                    "SELECT id FROM story WHERE id LIKE 'syncfork-%'",
-                    [],
-                    |r| r.get(0),
-                )?)
+        let fork_a: String =
+            a.db.execute_read(|tx| {
+                Ok(
+                    tx.query_row("SELECT id FROM story WHERE id LIKE 'syncfork-%'", [], |r| {
+                        r.get(0)
+                    })?,
+                )
             })
             .await
             .map_err(|e| format!("query fork_a: {e}"))?;
-        let fork_b: String = b
-            .db
-            .execute_read(|tx| {
-                Ok(tx.query_row(
-                    "SELECT id FROM story WHERE id LIKE 'syncfork-%'",
-                    [],
-                    |r| r.get(0),
-                )?)
+        let fork_b: String =
+            b.db.execute_read(|tx| {
+                Ok(
+                    tx.query_row("SELECT id FROM story WHERE id LIKE 'syncfork-%'", [], |r| {
+                        r.get(0)
+                    })?,
+                )
             })
             .await
             .map_err(|e| format!("query fork_b: {e}"))?;
@@ -691,7 +689,9 @@ async fn live_google_drive_appdata_two_device_e2ee_sync_and_refresh() {
         let cnt_a = count(&a, "SELECT count(*) FROM story WHERE id LIKE 'syncfork-%'").await;
         let cnt_b = count(&b, "SELECT count(*) FROM story WHERE id LIKE 'syncfork-%'").await;
         if cnt_a != 1 || cnt_b != 1 {
-            return Err(format!("expected 1 syncfork on each device, got a={cnt_a} b={cnt_b}"));
+            return Err(format!(
+                "expected 1 syncfork on each device, got a={cnt_a} b={cnt_b}"
+            ));
         }
 
         // 5) Idempotent re-sync on both devices produces 0 changes

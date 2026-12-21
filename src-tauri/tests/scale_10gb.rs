@@ -16,9 +16,7 @@ use std::{path::Path, sync::Arc, time::Instant};
 use provider_core::InMemorySecretStore;
 use serde_json::json;
 use story_core::{
-    append_event, create_person, create_story, library_upsert,
-    AppendEventInput, CreatePersonInput, CreateStoryInput, LibraryInput,
-    StoryDbActor,
+    append_event, create_person, create_story, library_upsert, AppendEventInput, CreatePersonInput, CreateStoryInput, LibraryInput, StoryDbActor,
 };
 use sync_core::{
     backup, blobs,
@@ -44,11 +42,7 @@ fn crc32_table() -> [u32; 256] {
     for (i, slot) in table.iter_mut().enumerate() {
         let mut c = i as u32;
         for _ in 0..8 {
-            c = if (c & 1) != 0 {
-                0xEDB8_8320 ^ (c >> 1)
-            } else {
-                c >> 1
-            };
+            c = if (c & 1) != 0 { 0xEDB8_8320 ^ (c >> 1) } else { c >> 1 };
         }
         *slot = c;
     }
@@ -73,16 +67,8 @@ fn b64_encode(input: &[u8]) -> String {
         let n = (b0 << 16) | (b1 << 8) | b2;
         out.push(LUT[((n >> 18) & 63) as usize] as char);
         out.push(LUT[((n >> 12) & 63) as usize] as char);
-        out.push(if chunk.len() > 1 {
-            LUT[((n >> 6) & 63) as usize] as char
-        } else {
-            '='
-        });
-        out.push(if chunk.len() > 2 {
-            LUT[(n & 63) as usize] as char
-        } else {
-            '='
-        });
+        out.push(if chunk.len() > 1 { LUT[((n >> 6) & 63) as usize] as char } else { '=' });
+        out.push(if chunk.len() > 2 { LUT[(n & 63) as usize] as char } else { '=' });
     }
     out
 }
@@ -96,13 +82,7 @@ fn push_png_chunk(out: &mut Vec<u8>, table: &[u32; 256], kind: &[u8; 4], data: &
     out.extend_from_slice(&c.to_be_bytes());
 }
 
-fn build_tavern_png(
-    idx: usize,
-    idat_len: usize,
-    crc_table: &[u32; 256],
-    buf: &mut Vec<u8>,
-    idat: &mut Vec<u8>,
-) {
+fn build_tavern_png(idx: usize, idat_len: usize, crc_table: &[u32; 256], buf: &mut Vec<u8>, idat: &mut Vec<u8>) {
     buf.clear();
     buf.extend_from_slice(b"\x89PNG\r\n\x1a\n");
 
@@ -273,10 +253,7 @@ async fn scale_10gb_tavern_import_streaming_backup_and_resumable_sync() {
         // Persist person + embedded lorebook + sync_blobs row in Device A story.db
         let card_name = card.name.clone();
         let card_json = serde_json::to_string(&card).expect("card json");
-        let lore_json = card
-            .character_book
-            .as_ref()
-            .map(|b| serde_json::to_string(b).expect("lore json"));
+        let lore_json = card.character_book.as_ref().map(|b| serde_json::to_string(b).expect("lore json"));
         let created_at = story_core::now_ms();
         dev_a
             .db
@@ -494,11 +471,7 @@ async fn scale_10gb_tavern_import_streaming_backup_and_resumable_sync() {
     let t_rest = Instant::now();
     let dev_c = make_device(&dev_c_dir);
     archive.stage(&dev_c_dir).expect("archive stage blobs");
-    let restored = dev_c
-        .db
-        .execute_write(move |tx| backup::replace(tx, archive))
-        .await
-        .expect("backup replace");
+    let restored = dev_c.db.execute_write(move |tx| backup::replace(tx, archive)).await.expect("backup replace");
     let rest_secs = t_rest.elapsed().as_secs_f64();
     assert_eq!(restored.people_restored, (CARD_COUNT + 1) as u32);
     assert_eq!(restored.blobs_restored, CARD_COUNT as u32);
@@ -634,18 +607,11 @@ async fn scale_10gb_tavern_import_streaming_backup_and_resumable_sync() {
     let prep_idem = engine::prepare(&dev_b, &cfg_b, "pull_only", false, async { Ok(()) })
         .await
         .expect("idempotent pull");
-    let idem_out = dev_b
-        .db
-        .execute_write(move |tx| prep_idem.apply(tx, "bench-idem"))
-        .await
-        .expect("apply idem");
+    let idem_out = dev_b.db.execute_write(move |tx| prep_idem.apply(tx, "bench-idem")).await.expect("apply idem");
     assert_eq!(idem_out["eventsMerged"], 0);
     assert_eq!(idem_out["blobsDownloaded"], 0);
     assert_eq!(idem_out["idempotentSkips"], 1);
-    println!(
-        "[10GB BENCH] Idempotent Re-Sync PASS: 0 changes in {:.2}s",
-        t_idem.elapsed().as_secs_f64()
-    );
+    println!("[10GB BENCH] Idempotent Re-Sync PASS: 0 changes in {:.2}s", t_idem.elapsed().as_secs_f64());
     println!("================================================================");
     println!("[10GB BENCH] ALL STAGES PASSED! Cleaning up temporary 10 GiB workspace...");
     println!("================================================================");

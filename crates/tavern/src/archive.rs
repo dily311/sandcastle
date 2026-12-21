@@ -27,7 +27,10 @@ pub fn image_type(bytes: &[u8]) -> Option<(&'static str, &'static str)> {
         Some(("image/gif", "gif"))
     } else if bytes.starts_with(b"RIFF") && bytes.get(8..12) == Some(b"WEBP") {
         Some(("image/webp", "webp"))
-    } else if bytes.get(4..12).is_some_and(|b| b == b"ftypavif" || b == b"ftypavis") {
+    } else if bytes
+        .get(4..12)
+        .is_some_and(|b| b == b"ftypavif" || b == b"ftypavis")
+    {
         Some(("image/avif", "avif"))
     } else {
         None
@@ -45,7 +48,9 @@ impl ArchiveEntry {
         self.path.last().map_or("", String::as_str)
     }
     pub fn stem(&self) -> &str {
-        self.name().rsplit_once('.').map_or(self.name(), |(stem, _)| stem)
+        self.name()
+            .rsplit_once('.')
+            .map_or(self.name(), |(stem, _)| stem)
     }
     pub fn extension(&self) -> String {
         self.name()
@@ -54,7 +59,10 @@ impl ArchiveEntry {
             .unwrap_or_default()
     }
     pub fn is_image(&self) -> bool {
-        matches!(self.extension().as_str(), "png" | "jpg" | "jpeg" | "gif" | "webp" | "avif")
+        matches!(
+            self.extension().as_str(),
+            "png" | "jpg" | "jpeg" | "gif" | "webp" | "avif"
+        )
     }
     fn joined(&self) -> String {
         self.path.join("/")
@@ -87,7 +95,9 @@ fn safe_path(name: &str) -> Option<Vec<String>> {
         .filter(|part| !part.is_empty() && *part != ".")
         .map(|part| part.trim().to_owned())
         .collect();
-    let bad = |part: &String| part.is_empty() || part.starts_with('.') || part == "__MACOSX" || part.contains([':', '\0']);
+    let bad = |part: &String| {
+        part.is_empty() || part.starts_with('.') || part == "__MACOSX" || part.contains([':', '\0'])
+    };
     (!parts.is_empty() && !name.starts_with(['/', '\\']) && !parts.iter().any(bad)).then_some(parts)
 }
 
@@ -108,17 +118,29 @@ impl<R: Read + Seek> Archive<R> {
                 continue;
             }
             let entry = ArchiveEntry { index, path };
-            let bomb = file.size() > 1024 * 1024 && file.size() / file.compressed_size().max(1) > MAX_RATIO;
-            if file.is_symlink() || file.encrypted() || bomb || file.size() > MAX_ARCHIVE_ENTRY_BYTES {
+            let bomb = file.size() > 1024 * 1024
+                && file.size() / file.compressed_size().max(1) > MAX_RATIO;
+            if file.is_symlink()
+                || file.encrypted()
+                || bomb
+                || file.size() > MAX_ARCHIVE_ENTRY_BYTES
+            {
                 skipped.push(entry.joined());
             } else {
                 entries.push(entry);
             }
         }
-        Ok(Self { zip, entries, skipped })
+        Ok(Self {
+            zip,
+            entries,
+            skipped,
+        })
     }
     pub fn read(&mut self, entry: &ArchiveEntry) -> Result<Vec<u8>> {
-        let file = self.zip.by_index(entry.index).map_err(|_| TavernError::Invalid)?;
+        let file = self
+            .zip
+            .by_index(entry.index)
+            .map_err(|_| TavernError::Invalid)?;
         let mut bytes = vec![];
         // The declared size is not trusted.
         file.take(MAX_ARCHIVE_ENTRY_BYTES + 1)
@@ -132,7 +154,12 @@ impl<R: Read + Seek> Archive<R> {
     /// Images with the label each one gets: `smile`, or `v1/smile` when versions are folders.
     /// A single folder around everything is only packaging.
     pub fn labelled_images(&self) -> Result<Vec<(String, ArchiveEntry)>> {
-        let images: Vec<_> = self.entries.iter().filter(|e| e.is_image()).cloned().collect();
+        let images: Vec<_> = self
+            .entries
+            .iter()
+            .filter(|e| e.is_image())
+            .cloned()
+            .collect();
         if images.len() > MAX_ARCHIVE_IMAGES {
             return Err(TavernError::Limit);
         }
@@ -144,7 +171,11 @@ fn label_images(images: Vec<ArchiveEntry>) -> Vec<(String, ArchiveEntry)> {
     let folders = |e: &ArchiveEntry| e.path[..e.path.len() - 1].to_vec();
     let mut wrapper = images.first().map(folders).unwrap_or_default();
     for image in &images {
-        let common = folders(image).iter().zip(&wrapper).take_while(|(a, b)| a == b).count();
+        let common = folders(image)
+            .iter()
+            .zip(&wrapper)
+            .take_while(|(a, b)| a == b)
+            .count();
         wrapper.truncate(common);
     }
     let mut taken = HashSet::new();
@@ -164,7 +195,11 @@ fn label_images(images: Vec<ArchiveEntry>) -> Vec<(String, ArchiveEntry)> {
 /// Shortens `raw` and appends ` (2)`, ` (3)`… until it is new, ignoring case.
 pub fn unique(raw: &str, taken: &mut HashSet<String>) -> String {
     let clean: String = raw.trim().chars().take(MAX_LABEL_CHARS).collect();
-    let base = if clean.trim().is_empty() { "unnamed" } else { clean.trim() };
+    let base = if clean.trim().is_empty() {
+        "unnamed"
+    } else {
+        clean.trim()
+    };
     let mut name = base.to_owned();
     let mut n = 2;
     while !taken.insert(name.to_lowercase()) {
@@ -178,7 +213,13 @@ pub fn unique(raw: &str, taken: &mut HashSet<String>) -> String {
 pub fn file_stem(raw: &str) -> String {
     let clean: String = raw
         .chars()
-        .map(|c| if c.is_control() || "<>:\"/\\|?*".contains(c) { '_' } else { c })
+        .map(|c| {
+            if c.is_control() || "<>:\"/\\|?*".contains(c) {
+                '_'
+            } else {
+                c
+            }
+        })
         .collect();
     clean.trim().trim_matches('.').trim().to_owned()
 }
@@ -218,8 +259,12 @@ impl<R: Read + Seek> Archive<R> {
             return Err(TavernError::Limit);
         }
         let json: Value = serde_json::from_slice(&card)?;
-        let mut files: HashMap<String, ArchiveEntry> =
-            self.entries.iter().filter(|e| e.is_image()).map(|e| (e.joined(), e.clone())).collect();
+        let mut files: HashMap<String, ArchiveEntry> = self
+            .entries
+            .iter()
+            .filter(|e| e.is_image())
+            .map(|e| (e.joined(), e.clone()))
+            .collect();
         let (mut images, mut skipped) = (vec![], 0);
         let mut found = vec![];
         for asset in json["data"]["assets"].as_array().into_iter().flatten() {
@@ -229,9 +274,13 @@ impl<R: Read + Seek> Archive<R> {
                 continue;
             }
             // The specification itself spells it "embeded".
-            let path = uri.strip_prefix("embeded://").or(uri.strip_prefix("embedded://"));
+            let path = uri
+                .strip_prefix("embeded://")
+                .or(uri.strip_prefix("embedded://"));
             let image = if let Some(path) = path {
-                files.remove(path.trim_start_matches('/')).map(CharxImage::Entry)
+                files
+                    .remove(path.trim_start_matches('/'))
+                    .map(CharxImage::Entry)
             } else {
                 uri.strip_prefix("data:image/")
                     .and_then(|data| data.split_once(";base64,"))
@@ -239,23 +288,41 @@ impl<R: Read + Seek> Archive<R> {
                     .map(CharxImage::Inline)
             };
             match image {
-                Some(image) => found.push((text("type").to_ascii_lowercase(), text("name").to_owned(), image)),
+                Some(image) => found.push((
+                    text("type").to_ascii_lowercase(),
+                    text("name").to_owned(),
+                    image,
+                )),
                 None => skipped += 1,
             }
         }
         let mut rest: Vec<_> = files.into_values().collect();
         rest.sort_by_key(|e| e.index);
         for entry in rest {
-            let kind = entry.path.iter().rev().nth(1).filter(|dir| *dir != "images");
-            let kind = kind.or(entry.path.iter().rev().nth(2)).cloned().unwrap_or_default();
-            found.push((kind.to_ascii_lowercase(), entry.stem().to_owned(), CharxImage::Entry(entry)));
+            let kind = entry
+                .path
+                .iter()
+                .rev()
+                .nth(1)
+                .filter(|dir| *dir != "images");
+            let kind = kind
+                .or(entry.path.iter().rev().nth(2))
+                .cloned()
+                .unwrap_or_default();
+            found.push((
+                kind.to_ascii_lowercase(),
+                entry.stem().to_owned(),
+                CharxImage::Entry(entry),
+            ));
         }
         if found.len() > MAX_ARCHIVE_IMAGES {
             return Err(TavernError::Limit);
         }
         let main = |kind: &str| {
             let of_kind = |(k, _, _): &&(String, String, CharxImage)| k == kind;
-            let named = found.iter().position(|a| of_kind(&a) && a.1.eq_ignore_ascii_case("main"));
+            let named = found
+                .iter()
+                .position(|a| of_kind(&a) && a.1.eq_ignore_ascii_case("main"));
             named.or(found.iter().position(|a| of_kind(&a)))
         };
         let (avatar, background) = (main("icon"), main("background"));
@@ -276,7 +343,11 @@ impl<R: Read + Seek> Archive<R> {
             };
             images.push((slot, image));
         }
-        Ok(Charx { card, images, skipped })
+        Ok(Charx {
+            card,
+            images,
+            skipped,
+        })
     }
 }
 
@@ -302,7 +373,9 @@ impl<W: Write + Seek> ArchiveWriter<W> {
             CompressionMethod::Deflated
         };
         let options = SimpleFileOptions::default().compression_method(method);
-        self.0.start_file(path, options).map_err(|_| TavernError::Write)?;
+        self.0
+            .start_file(path, options)
+            .map_err(|_| TavernError::Write)?;
         self.0.write_all(bytes).map_err(|_| TavernError::Write)
     }
     pub fn finish(self) -> Result<W> {
@@ -360,7 +433,9 @@ impl ArchiveEntry {
         match (parent(1), self.name()) {
             (_, "settings.json") => return Some(UserFile::Settings),
             (_, "personas.json") => return Some(UserFile::Personas),
-            (Some("characters"), _) if json || self.extension() == "png" => return Some(UserFile::Character),
+            (Some("characters"), _) if json || self.extension() == "png" => {
+                return Some(UserFile::Character)
+            }
             (Some("worlds"), _) if json => return Some(UserFile::Lorebook),
             (Some("OpenAI Settings"), _) if json => return Some(UserFile::Preset),
             (Some("QuickReplies"), _) if json => return Some(UserFile::QuickReply),
@@ -374,12 +449,25 @@ impl ArchiveEntry {
         if !self.is_image() {
             return None;
         }
-        if let Some(at) = self.path.iter().position(|p| p == "characters").filter(|at| at + 2 < n) {
+        if let Some(at) = self
+            .path
+            .iter()
+            .position(|p| p == "characters")
+            .filter(|at| at + 2 < n)
+        {
             let inner = &self.path[at + 2..n - 1];
-            let label = inner.iter().map(String::as_str).chain([self.stem()]).collect::<Vec<_>>().join("/");
+            let label = inner
+                .iter()
+                .map(String::as_str)
+                .chain([self.stem()])
+                .collect::<Vec<_>>()
+                .join("/");
             return Some(UserFile::CharacterImage(self.path[at + 1].clone(), label));
         }
-        self.path[..n - 1].iter().any(|p| p == "backgrounds").then_some(UserFile::Background)
+        self.path[..n - 1]
+            .iter()
+            .any(|p| p == "backgrounds")
+            .then_some(UserFile::Background)
     }
 }
 
@@ -401,7 +489,11 @@ pub fn parse_personas(bytes: &[u8]) -> Result<Vec<Persona>> {
         .filter_map(|(avatar, name)| {
             Some(Persona {
                 avatar: avatar.clone(),
-                name: name.as_str().map(str::trim).filter(|n| !n.is_empty())?.to_owned(),
+                name: name
+                    .as_str()
+                    .map(str::trim)
+                    .filter(|n| !n.is_empty())?
+                    .to_owned(),
                 description: root["persona_descriptions"][avatar]["description"]
                     .as_str()
                     .unwrap_or_default()
@@ -413,10 +505,18 @@ pub fn parse_personas(bytes: &[u8]) -> Result<Vec<Persona>> {
     Ok(personas)
 }
 pub fn export_personas(personas: &[Persona]) -> Value {
-    let names: serde_json::Map<_, _> = personas.iter().map(|p| (p.avatar.clone(), p.name.clone().into())).collect();
+    let names: serde_json::Map<_, _> = personas
+        .iter()
+        .map(|p| (p.avatar.clone(), p.name.clone().into()))
+        .collect();
     let descriptions: serde_json::Map<_, _> = personas
         .iter()
-        .map(|p| (p.avatar.clone(), serde_json::json!({"description":p.description,"position":0})))
+        .map(|p| {
+            (
+                p.avatar.clone(),
+                serde_json::json!({"description":p.description,"position":0}),
+            )
+        })
         .collect();
     serde_json::json!({"personas":names,"persona_descriptions":descriptions})
 }
@@ -450,7 +550,12 @@ mod tests {
     fn labels(files: &[&str]) -> Vec<String> {
         let files: Vec<_> = files.iter().map(|f| (*f, PIXEL)).collect();
         let archive = Archive::open(zip_of(&files)).unwrap();
-        archive.labelled_images().unwrap().into_iter().map(|(label, _)| label).collect()
+        archive
+            .labelled_images()
+            .unwrap()
+            .into_iter()
+            .map(|(label, _)| label)
+            .collect()
     }
 
     #[test]
@@ -475,21 +580,37 @@ mod tests {
 
     #[test]
     fn image_labels_follow_version_folders_without_the_wrapper() {
-        assert_eq!(labels(&["pack/smile.png", "pack/cry.PNG", "pack/readme.txt"]), ["smile", "cry"]);
-        assert_eq!(labels(&["pack/v1/smile.png", "pack/v2/smile.png", "pack/cry.png"]), ["v1/smile", "v2/smile", "cry"]);
-        assert_eq!(labels(&["v1/a/smile.png", "v1/b/smile.png", "v2/smile.png"]), ["v1/smile", "v1/smile (2)", "v2/smile"]);
+        assert_eq!(
+            labels(&["pack/smile.png", "pack/cry.PNG", "pack/readme.txt"]),
+            ["smile", "cry"]
+        );
+        assert_eq!(
+            labels(&["pack/v1/smile.png", "pack/v2/smile.png", "pack/cry.png"]),
+            ["v1/smile", "v2/smile", "cry"]
+        );
+        assert_eq!(
+            labels(&["v1/a/smile.png", "v1/b/smile.png", "v2/smile.png"]),
+            ["v1/smile", "v1/smile (2)", "v2/smile"]
+        );
         assert_eq!(labels(&["smile.png", "smile.webp"]), ["smile", "smile (2)"]);
     }
 
     #[test]
     fn korean_windows_names_are_readable() {
-        assert_eq!(entry_name(&[0xBF, 0xF4, 0xC0, 0xBD, b'.', b'p', b'n', b'g']), "웃음.png");
+        assert_eq!(
+            entry_name(&[0xBF, 0xF4, 0xC0, 0xBD, b'.', b'p', b'n', b'g']),
+            "웃음.png"
+        );
         assert_eq!(entry_name("웃음.png".as_bytes()), "웃음.png");
     }
 
     #[test]
     fn charx_round_trips_card_and_every_image_slot() {
-        let card = Card { name: "Yuna".into(), first_mes: "안녕".into(), ..Default::default() };
+        let card = Card {
+            name: "Yuna".into(),
+            first_mes: "안녕".into(),
+            ..Default::default()
+        };
         let images = [
             (ImageSlot::Avatar, 1u8),
             (ImageSlot::Background, 2),
@@ -499,7 +620,9 @@ mod tests {
             (ImageSlot::Expression("icon/alt".into()), 6),
         ];
         let mut writer = ArchiveWriter::new(Cursor::new(vec![]));
-        writer.add_charx(&card, &images, |n| Ok([PIXEL, &[*n]].concat())).unwrap();
+        writer
+            .add_charx(&card, &images, |n| Ok([PIXEL, &[*n]].concat()))
+            .unwrap();
         let mut archive = Archive::open(writer.finish().unwrap()).unwrap();
         assert!(archive.is_charx());
         let charx = archive.charx().unwrap();
@@ -507,7 +630,9 @@ mod tests {
         assert_eq!(charx.skipped, 0);
         let mut read = vec![];
         for (slot, image) in charx.images {
-            let CharxImage::Entry(entry) = image else { panic!("inline") };
+            let CharxImage::Entry(entry) = image else {
+                panic!("inline")
+            };
             read.push((slot, *archive.read(&entry).unwrap().last().unwrap()));
         }
         assert_eq!(read, images);
@@ -531,22 +656,43 @@ mod tests {
         .unwrap();
         let charx = archive.charx().unwrap();
         let slots: Vec<_> = charx.images.iter().map(|(slot, _)| slot.clone()).collect();
-        assert_eq!(slots, [
-            ImageSlot::Expression("joy".into()),
-            ImageSlot::Background,
-            ImageSlot::Avatar,
-            ImageSlot::Expression("asset/undeclared".into()),
-        ]);
+        assert_eq!(
+            slots,
+            [
+                ImageSlot::Expression("joy".into()),
+                ImageSlot::Background,
+                ImageSlot::Avatar,
+                ImageSlot::Expression("asset/undeclared".into()),
+            ]
+        );
         assert_eq!(charx.skipped, 1);
     }
 
     #[test]
     fn user_folder_files_are_recognized_below_any_wrapper() {
-        let kind = |path: &str| ArchiveEntry { index: 0, path: safe_path(path).unwrap() }.user_file();
-        assert_eq!(kind("data/default-user/characters/Yuna.png"), Some(UserFile::Character));
-        assert_eq!(kind("characters/Yuna/v1/smile.webp"), Some(UserFile::CharacterImage("Yuna".into(), "v1/smile".into())));
-        assert_eq!(kind("default-user/chats/Yuna/2024.jsonl"), Some(UserFile::Chat("Yuna".into())));
-        assert_eq!(kind("default-user/worlds/Harbor.json"), Some(UserFile::Lorebook));
+        let kind = |path: &str| {
+            ArchiveEntry {
+                index: 0,
+                path: safe_path(path).unwrap(),
+            }
+            .user_file()
+        };
+        assert_eq!(
+            kind("data/default-user/characters/Yuna.png"),
+            Some(UserFile::Character)
+        );
+        assert_eq!(
+            kind("characters/Yuna/v1/smile.webp"),
+            Some(UserFile::CharacterImage("Yuna".into(), "v1/smile".into()))
+        );
+        assert_eq!(
+            kind("default-user/chats/Yuna/2024.jsonl"),
+            Some(UserFile::Chat("Yuna".into()))
+        );
+        assert_eq!(
+            kind("default-user/worlds/Harbor.json"),
+            Some(UserFile::Lorebook)
+        );
         assert_eq!(kind("OpenAI Settings/My.json"), Some(UserFile::Preset));
         assert_eq!(kind("User Avatars/me.png"), Some(UserFile::PersonaAvatar));
         assert_eq!(kind("backgrounds/night/a.jpg"), Some(UserFile::Background));
@@ -555,10 +701,18 @@ mod tests {
 
     #[test]
     fn personas_come_from_either_file() {
-        let personas = [Persona { avatar: "me.png".into(), name: "나".into(), description: "여행자".into() }];
+        let personas = [Persona {
+            avatar: "me.png".into(),
+            name: "나".into(),
+            description: "여행자".into(),
+        }];
         let file = export_personas(&personas);
-        assert_eq!(parse_personas(file.to_string().as_bytes()).unwrap(), personas);
-        let settings = serde_json::json!({"power_user":file,"extension_settings":{"regex":[]}}).to_string();
+        assert_eq!(
+            parse_personas(file.to_string().as_bytes()).unwrap(),
+            personas
+        );
+        let settings =
+            serde_json::json!({"power_user":file,"extension_settings":{"regex":[]}}).to_string();
         assert_eq!(parse_personas(settings.as_bytes()).unwrap(), personas);
         assert!(settings_regex(settings.as_bytes()).unwrap().is_empty());
     }

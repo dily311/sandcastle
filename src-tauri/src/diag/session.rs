@@ -118,13 +118,8 @@ impl SessionSentinel {
 
 fn write_atomic(path: &Path, record: &SessionRecord) -> Result<(), std::io::Error> {
     let tmp = path.with_extension("json.tmp");
-    let data = serde_json::to_vec_pretty(record)
-        .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
-    let mut file = fs::OpenOptions::new()
-        .create(true)
-        .write(true)
-        .truncate(true)
-        .open(&tmp)?;
+    let data = serde_json::to_vec_pretty(record).map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
+    let mut file = fs::OpenOptions::new().create(true).write(true).truncate(true).open(&tmp)?;
     file.write_all(&data)?;
     file.sync_all()?;
     drop(file);

@@ -10,11 +10,11 @@ use serde_json::{json, Map, Value};
 const MINIMAL_1X1_PNG: &[u8] = &[
     0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, // PNG signature
     0x00, 0x00, 0x00, 0x0d, b'I', b'H', b'D', b'R', // IHDR
-    0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x06, 0x00, 0x00, 0x00,
-    0x1f, 0x15, 0xc4, 0x89, // IHDR CRC
+    0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x06, 0x00, 0x00, 0x00, 0x1f, 0x15, 0xc4,
+    0x89, // IHDR CRC
     0x00, 0x00, 0x00, 0x0a, b'I', b'D', b'A', b'T', // IDAT
-    0x78, 0x9c, 0x63, 0x00, 0x01, 0x00, 0x00, 0x05, 0x00, 0x01,
-    0x0d, 0x0a, 0x2d, 0xb4, // IDAT CRC
+    0x78, 0x9c, 0x63, 0x00, 0x01, 0x00, 0x00, 0x05, 0x00, 0x01, 0x0d, 0x0a, 0x2d,
+    0xb4, // IDAT CRC
     0x00, 0x00, 0x00, 0x00, b'I', b'E', b'N', b'D', // IEND
     0xae, 0x42, 0x60, 0x82, // IEND CRC
 ];
@@ -91,7 +91,9 @@ fn canonical_lorebook_value(book: &Lorebook) -> Value {
 }
 
 pub fn export_lorebook_json(book: &Lorebook) -> Result<String> {
-    Ok(serde_json::to_string_pretty(&canonical_lorebook_value(book))?)
+    Ok(serde_json::to_string_pretty(&canonical_lorebook_value(
+        book,
+    ))?)
 }
 
 /// SillyTavern stores these two enums as numbers.
@@ -151,12 +153,25 @@ pub fn export_preset_value(preset: &Preset, raw: &str) -> Value {
             })
         })
         .collect();
-    let enabled = |id: &String| preset.prompts.iter().find(|p| p.identifier == *id).is_none_or(|p| p.enabled);
+    let enabled = |id: &String| {
+        preset
+            .prompts
+            .iter()
+            .find(|p| p.identifier == *id)
+            .is_none_or(|p| p.enabled)
+    };
     let mut order = preset.prompt_order.clone();
     if order.is_empty() {
-        order = preset.prompts.iter().map(|p| p.identifier.clone()).collect();
+        order = preset
+            .prompts
+            .iter()
+            .map(|p| p.identifier.clone())
+            .collect();
     }
-    let order: Vec<_> = order.iter().map(|id| json!({"identifier": id, "enabled": enabled(id)})).collect();
+    let order: Vec<_> = order
+        .iter()
+        .map(|id| json!({"identifier": id, "enabled": enabled(id)}))
+        .collect();
     // The id SillyTavern uses for the order shared by all characters.
     out["prompt_order"] = json!([{"character_id": 100001, "order": order}]);
     for (key, value) in [
@@ -182,7 +197,9 @@ pub fn export_quick_replies_value(set: &QuickReplySet) -> Value {
         .entries
         .iter()
         .enumerate()
-        .map(|(i, q)| json!({"id": i + 1, "label": q.label, "message": q.message, "title": q.title}))
+        .map(
+            |(i, q)| json!({"id": i + 1, "label": q.label, "message": q.message, "title": q.title}),
+        )
         .collect();
     json!({"version": 2, "name": set.name, "qrList": list})
 }
@@ -406,7 +423,10 @@ mod tests {
             let parsed_json = parse_card(json_str.as_bytes()).unwrap();
             assert_eq!(parsed_json.name, "Yuna");
             assert_eq!(parsed_json.description, card.description);
-            assert_eq!(parsed_json.character_book.as_ref().unwrap().entries.len(), 2);
+            assert_eq!(
+                parsed_json.character_book.as_ref().unwrap().entries.len(),
+                2
+            );
             assert_eq!(parsed_json.regex_scripts.len(), 1);
 
             let png_bytes = export_card_png(&card, None, v3).unwrap();
@@ -443,10 +463,21 @@ mod tests {
         let scripts = export_regex_value(&sample_card().regex_scripts);
         assert_eq!(scripts[0]["placement"], json!([2]));
         assert_eq!(scripts[0]["substituteRegex"], 0);
-        assert_eq!(parse_regex_scripts(scripts.to_string().as_bytes()).unwrap()[0].placement, [RegexPlacement::AiOutput]);
+        assert_eq!(
+            parse_regex_scripts(scripts.to_string().as_bytes()).unwrap()[0].placement,
+            [RegexPlacement::AiOutput]
+        );
 
-        let set = QuickReplySet { name: "a".into(), entries: vec![QuickReply { label: "l".into(), message: "m".into(), title: String::new() }] };
-        let set = parse_quick_replies(export_quick_replies_value(&set).to_string().as_bytes()).unwrap();
+        let set = QuickReplySet {
+            name: "a".into(),
+            entries: vec![QuickReply {
+                label: "l".into(),
+                message: "m".into(),
+                title: String::new(),
+            }],
+        };
+        let set =
+            parse_quick_replies(export_quick_replies_value(&set).to_string().as_bytes()).unwrap();
         assert_eq!(set.entries[0].message, "m");
     }
 

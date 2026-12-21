@@ -5,15 +5,11 @@
 use std::collections::BTreeSet;
 
 use story_core as s;
-use tavern as t;
 use tauri::State;
+use tavern as t;
 
 use crate::{
-    ipc::{
-        contract::IpcErrorV1,
-        extras_contract::*,
-        phase1_contract::EventRecordV1,
-    },
+    ipc::{contract::IpcErrorV1, extras_contract::*, phase1_contract::EventRecordV1},
     tavern_io, AppState,
 };
 
@@ -26,13 +22,7 @@ fn decode<T: serde::de::DeserializeOwned>(value: String) -> Result<T, IpcErrorV1
 fn sanitize_file_stem(raw: &str, fallback: &str) -> String {
     let cleaned: String = raw
         .chars()
-        .map(|c| {
-            if c.is_alphanumeric() || matches!(c, '-' | '_' | ' ') {
-                c
-            } else {
-                '_'
-            }
-        })
+        .map(|c| if c.is_alphanumeric() || matches!(c, '-' | '_' | ' ') { c } else { '_' })
         .collect();
     let trimmed = cleaned.trim().replace(' ', "_");
     if trimmed.is_empty() {
@@ -76,10 +66,7 @@ fn chapter_marker_v1(m: s::ChapterMarker) -> ChapterMarkerV1 {
 
 #[tauri::command]
 #[specta::specta]
-pub async fn story_search_global_v1(
-    state: State<'_, AppState>,
-    input: GlobalSearchInputV1,
-) -> Result<Vec<GlobalSearchHitV1>, IpcErrorV1> {
+pub async fn story_search_global_v1(state: State<'_, AppState>, input: GlobalSearchInputV1) -> Result<Vec<GlobalSearchHitV1>, IpcErrorV1> {
     let store = ready(&state)?;
     let query = required(input.query)?;
     let viewers = ids(input.viewer_ids)?;
@@ -109,10 +96,7 @@ pub async fn story_search_global_v1(
 
 #[tauri::command]
 #[specta::specta]
-pub async fn trash_list_v1(
-    state: State<'_, AppState>,
-    retention_days: Option<u32>,
-) -> Result<Vec<TrashItemV1>, IpcErrorV1> {
+pub async fn trash_list_v1(state: State<'_, AppState>, retention_days: Option<u32>) -> Result<Vec<TrashItemV1>, IpcErrorV1> {
     let store = ready(&state)?;
     let days = retention_days.unwrap_or(s::DEFAULT_TRASH_RETENTION_DAYS);
     let now = s::now_ms();
@@ -137,11 +121,7 @@ pub async fn trash_list_v1(
 
 #[tauri::command]
 #[specta::specta]
-pub async fn trash_restore_v1(
-    state: State<'_, AppState>,
-    entity_kind: TrashEntityKindV1,
-    id: String,
-) -> Result<(), IpcErrorV1> {
+pub async fn trash_restore_v1(state: State<'_, AppState>, entity_kind: TrashEntityKindV1, id: String) -> Result<(), IpcErrorV1> {
     let store = ready(&state)?.operation().await;
     let kind = encode(entity_kind)?;
     let target = required(id)?;
@@ -154,10 +134,7 @@ pub async fn trash_restore_v1(
 
 #[tauri::command]
 #[specta::specta]
-pub async fn trash_purge_v1(
-    state: State<'_, AppState>,
-    input: TrashPurgeInputV1,
-) -> Result<TrashPurgeResultV1, IpcErrorV1> {
+pub async fn trash_purge_v1(state: State<'_, AppState>, input: TrashPurgeInputV1) -> Result<TrashPurgeResultV1, IpcErrorV1> {
     let store = ready(&state)?.operation().await;
     let scope = match input {
         TrashPurgeInputV1::Items { items } => s::PurgeScope::Items(
@@ -177,9 +154,7 @@ pub async fn trash_purge_v1(
         },
         TrashPurgeInputV1::All => s::PurgeScope::All,
     };
-    let res = s::purge_trash(&store.db, store.hook.clone(), scope)
-        .await
-        .map_err(|e| track(&state, e))?;
+    let res = s::purge_trash(&store.db, store.hook.clone(), scope).await.map_err(|e| track(&state, e))?;
     Ok(TrashPurgeResultV1 {
         purged_stories: res.purged_stories,
         purged_people: res.purged_people,
@@ -195,17 +170,12 @@ pub async fn trash_purge_v1(
 
 #[tauri::command]
 #[specta::specta]
-pub async fn tavern_export_character_v1(
-    state: State<'_, AppState>,
-    input: TavernExportCharacterInputV1,
-) -> Result<TavernExportResultV1, IpcErrorV1> {
+pub async fn tavern_export_character_v1(state: State<'_, AppState>, input: TavernExportCharacterInputV1) -> Result<TavernExportResultV1, IpcErrorV1> {
     let store = ready(&state)?;
     let person_id = required(input.person_id)?;
     let include_lib = input.include_character_library.unwrap_or(true);
     let base_png = match input.base_png_base64 {
-        Some(ref b64) if !b64.trim().is_empty() => {
-            Some(t::decode_import(b64).map_err(map_tavern_export_error)?)
-        }
+        Some(ref b64) if !b64.trim().is_empty() => Some(t::decode_import(b64).map_err(map_tavern_export_error)?),
         _ => None,
     };
     let pid_for_read = person_id.clone();
@@ -213,11 +183,7 @@ pub async fn tavern_export_character_v1(
         .db
         .execute_read(move |tx| {
             let p = s::person(tx, &pid_for_read)?;
-            let items = if include_lib {
-                s::library_list(tx, None, false)?
-            } else {
-                Vec::new()
-            };
+            let items = if include_lib { s::library_list(tx, None, false)? } else { Vec::new() };
             Ok((p, items))
         })
         .await
@@ -230,28 +196,22 @@ pub async fn tavern_export_character_v1(
         TavernExportFormatV1::JsonV2 => (
             format!("{stem}.json"),
             "application/json".to_owned(),
-            t::export_card_json(&card, false)
-                .map_err(map_tavern_export_error)?
-                .into_bytes(),
+            t::export_card_json(&card, false).map_err(map_tavern_export_error)?.into_bytes(),
         ),
         TavernExportFormatV1::JsonV3 => (
             format!("{stem}.v3.json"),
             "application/json".to_owned(),
-            t::export_card_json(&card, true)
-                .map_err(map_tavern_export_error)?
-                .into_bytes(),
+            t::export_card_json(&card, true).map_err(map_tavern_export_error)?.into_bytes(),
         ),
         TavernExportFormatV1::PngV2 => (
             format!("{stem}.png"),
             "image/png".to_owned(),
-            t::export_card_png(&card, base_png.as_deref(), false)
-                .map_err(map_tavern_export_error)?,
+            t::export_card_png(&card, base_png.as_deref(), false).map_err(map_tavern_export_error)?,
         ),
         TavernExportFormatV1::PngV3 => (
             format!("{stem}.png"),
             "image/png".to_owned(),
-            t::export_card_png(&card, base_png.as_deref(), true)
-                .map_err(map_tavern_export_error)?,
+            t::export_card_png(&card, base_png.as_deref(), true).map_err(map_tavern_export_error)?,
         ),
     };
     let size_bytes = u32::try_from(bytes.len()).map_err(|_| error("TAVERN_EXPORT_TOO_LARGE"))?;
@@ -265,10 +225,7 @@ pub async fn tavern_export_character_v1(
 
 #[tauri::command]
 #[specta::specta]
-pub async fn tavern_export_lorebook_v1(
-    state: State<'_, AppState>,
-    library_item_id: String,
-) -> Result<TavernExportResultV1, IpcErrorV1> {
+pub async fn tavern_export_lorebook_v1(state: State<'_, AppState>, library_item_id: String) -> Result<TavernExportResultV1, IpcErrorV1> {
     let store = ready(&state)?;
     let item_id = required(library_item_id)?;
     let item = store
@@ -299,19 +256,14 @@ pub async fn tavern_export_lorebook_v1(
 
 #[tauri::command]
 #[specta::specta]
-pub async fn tavern_export_bundle_v1(
-    state: State<'_, AppState>,
-    input: TavernExportBundleInputV1,
-) -> Result<TavernExportResultV1, IpcErrorV1> {
+pub async fn tavern_export_bundle_v1(state: State<'_, AppState>, input: TavernExportBundleInputV1) -> Result<TavernExportResultV1, IpcErrorV1> {
     let store = ready(&state)?;
     let person_id = required(input.person_id)?;
     let requested_lorebooks: BTreeSet<String> = ids(input.lorebook_ids)?.into_iter().collect();
     let include_char_lib = input.include_character_library.unwrap_or(true);
     let include_png = input.include_png.unwrap_or(false);
     let base_png = match input.base_png_base64 {
-        Some(ref b64) if !b64.trim().is_empty() => {
-            Some(t::decode_import(b64).map_err(map_tavern_export_error)?)
-        }
+        Some(ref b64) if !b64.trim().is_empty() => Some(t::decode_import(b64).map_err(map_tavern_export_error)?),
         _ => None,
     };
 
@@ -330,8 +282,7 @@ pub async fn tavern_export_bundle_v1(
     let card = tavern_io::card_of(&person, if include_char_lib { &all_items } else { &[] });
     let character_card = t::export_card_value(&card, true).map_err(map_tavern_export_error)?;
     let character_png_b64 = if include_png {
-        let png = t::export_card_png(&card, base_png.as_deref(), true)
-            .map_err(map_tavern_export_error)?;
+        let png = t::export_card_png(&card, base_png.as_deref(), true).map_err(map_tavern_export_error)?;
         Some(t::encode_base64(&png))
     } else {
         None
@@ -341,9 +292,7 @@ pub async fn tavern_export_bundle_v1(
     let mut regex_scripts = Vec::new();
     let mut seen_lore = BTreeSet::new();
     for item in &all_items {
-        let owned_by_char = include_char_lib
-            && item.scope == "character"
-            && item.scope_id.as_deref() == Some(&person.id);
+        let owned_by_char = include_char_lib && item.scope == "character" && item.scope_id.as_deref() == Some(&person.id);
         if item.kind == "lorebook" && (requested_lorebooks.contains(&item.id) || owned_by_char) {
             if !seen_lore.insert(item.id.clone()) {
                 continue;
@@ -351,18 +300,15 @@ pub async fn tavern_export_bundle_v1(
             let book: t::Lorebook = serde_json::from_str(&item.data_json)
                 .or_else(|_| t::parse_lorebook(item.data_json.as_bytes()).map_err(|_| invalid()))
                 .map_err(|_| invalid())?;
-            let canonical_str =
-                t::export_lorebook_json(&book).map_err(map_tavern_export_error)?;
-            let data: serde_json::Value =
-                serde_json::from_str(&canonical_str).map_err(|_| invalid())?;
+            let canonical_str = t::export_lorebook_json(&book).map_err(map_tavern_export_error)?;
+            let data: serde_json::Value = serde_json::from_str(&canonical_str).map_err(|_| invalid())?;
             lorebooks.push(t::ExportedLorebookEntry {
                 id: item.id.clone(),
                 name: item.name.clone(),
                 data,
             });
         } else if item.kind == "regex" && owned_by_char {
-            let data: serde_json::Value =
-                serde_json::from_str(&item.data_json).map_err(|_| invalid())?;
+            let data: serde_json::Value = serde_json::from_str(&item.data_json).map_err(|_| invalid())?;
             regex_scripts.push(t::ExportedRegexBundleItem {
                 id: item.id.clone(),
                 name: item.name.clone(),
@@ -398,27 +344,16 @@ pub async fn tavern_export_bundle_v1(
 
 #[tauri::command]
 #[specta::specta]
-pub async fn story_list_cast_v1(
-    state: State<'_, AppState>,
-    story_id: String,
-) -> Result<Vec<CastMemberV1>, IpcErrorV1> {
+pub async fn story_list_cast_v1(state: State<'_, AppState>, story_id: String) -> Result<Vec<CastMemberV1>, IpcErrorV1> {
     let store = ready(&state)?;
     let sid = required(story_id)?;
-    let rows = store
-        .db
-        .execute_read(move |tx| s::list_cast(tx, &sid))
-        .await
-        .map_err(|e| track(&state, e))?;
+    let rows = store.db.execute_read(move |tx| s::list_cast(tx, &sid)).await.map_err(|e| track(&state, e))?;
     rows.into_iter().map(cast_member_v1).collect()
 }
 
 #[tauri::command]
 #[specta::specta]
-pub async fn story_add_cast_member_v1(
-    state: State<'_, AppState>,
-    story_id: String,
-    person_id: String,
-) -> Result<Vec<CastMemberV1>, IpcErrorV1> {
+pub async fn story_add_cast_member_v1(state: State<'_, AppState>, story_id: String, person_id: String) -> Result<Vec<CastMemberV1>, IpcErrorV1> {
     let store = ready(&state)?.operation().await;
     let sid = required(story_id)?;
     let pid = required(person_id)?;
@@ -432,11 +367,7 @@ pub async fn story_add_cast_member_v1(
 
 #[tauri::command]
 #[specta::specta]
-pub async fn story_remove_cast_member_v1(
-    state: State<'_, AppState>,
-    story_id: String,
-    person_id: String,
-) -> Result<Vec<CastMemberV1>, IpcErrorV1> {
+pub async fn story_remove_cast_member_v1(state: State<'_, AppState>, story_id: String, person_id: String) -> Result<Vec<CastMemberV1>, IpcErrorV1> {
     let store = ready(&state)?.operation().await;
     let sid = required(story_id)?;
     let pid = required(person_id)?;
@@ -454,10 +385,7 @@ pub async fn story_remove_cast_member_v1(
 
 #[tauri::command]
 #[specta::specta]
-pub async fn surface_sns_post_v1(
-    state: State<'_, AppState>,
-    input: SnsCreatePostInputV1,
-) -> Result<EventRecordV1, IpcErrorV1> {
+pub async fn surface_sns_post_v1(state: State<'_, AppState>, input: SnsCreatePostInputV1) -> Result<EventRecordV1, IpcErrorV1> {
     let store = ready(&state)?.operation().await;
     let req = s::SnsPostInput {
         story_id: required(input.story_id)?,
@@ -485,10 +413,7 @@ pub async fn surface_sns_post_v1(
 
 #[tauri::command]
 #[specta::specta]
-pub async fn surface_sns_comment_v1(
-    state: State<'_, AppState>,
-    input: SnsCreateCommentInputV1,
-) -> Result<EventRecordV1, IpcErrorV1> {
+pub async fn surface_sns_comment_v1(state: State<'_, AppState>, input: SnsCreateCommentInputV1) -> Result<EventRecordV1, IpcErrorV1> {
     let store = ready(&state)?.operation().await;
     let req = s::SnsCommentInput {
         story_id: required(input.story_id)?,
@@ -509,10 +434,7 @@ pub async fn surface_sns_comment_v1(
 
 #[tauri::command]
 #[specta::specta]
-pub async fn surface_sns_react_v1(
-    state: State<'_, AppState>,
-    input: SnsReactInputV1,
-) -> Result<EventRecordV1, IpcErrorV1> {
+pub async fn surface_sns_react_v1(state: State<'_, AppState>, input: SnsReactInputV1) -> Result<EventRecordV1, IpcErrorV1> {
     let store = ready(&state)?.operation().await;
     let sid = required(input.story_id)?;
     let seq = decimal(input.post_seq)?;
@@ -521,9 +443,7 @@ pub async fn surface_sns_react_v1(
     let hook = store.hook.clone();
     let ev = store
         .db
-        .execute_write(move |tx| {
-            s::sns_toggle_reaction(tx, hook.as_ref(), &sid, seq, &actor, &reaction)
-        })
+        .execute_write(move |tx| s::sns_toggle_reaction(tx, hook.as_ref(), &sid, seq, &actor, &reaction))
         .await
         .map_err(|e| track(&state, e))?;
     ev.try_into()
@@ -531,10 +451,7 @@ pub async fn surface_sns_react_v1(
 
 #[tauri::command]
 #[specta::specta]
-pub async fn surface_sns_list_feed_v1(
-    state: State<'_, AppState>,
-    input: SnsListFeedInputV1,
-) -> Result<Vec<SnsFeedPostV1>, IpcErrorV1> {
+pub async fn surface_sns_list_feed_v1(state: State<'_, AppState>, input: SnsListFeedInputV1) -> Result<Vec<SnsFeedPostV1>, IpcErrorV1> {
     let store = ready(&state)?;
     let sid = required(input.story_id)?;
     let channel = required(input.channel)?;
@@ -580,11 +497,7 @@ pub async fn surface_sns_list_feed_v1(
 
 #[tauri::command]
 #[specta::specta]
-pub async fn chapter_list_v1(
-    state: State<'_, AppState>,
-    story_id: String,
-    viewer_ids: Vec<String>,
-) -> Result<Vec<ChapterMarkerV1>, IpcErrorV1> {
+pub async fn chapter_list_v1(state: State<'_, AppState>, story_id: String, viewer_ids: Vec<String>) -> Result<Vec<ChapterMarkerV1>, IpcErrorV1> {
     let store = ready(&state)?;
     let sid = required(story_id)?;
     let viewers = ids(viewer_ids)?;
@@ -598,10 +511,7 @@ pub async fn chapter_list_v1(
 
 #[tauri::command]
 #[specta::specta]
-pub async fn chapter_split_v1(
-    state: State<'_, AppState>,
-    input: ChapterSplitInputV1,
-) -> Result<ChapterSplitResultV1, IpcErrorV1> {
+pub async fn chapter_split_v1(state: State<'_, AppState>, input: ChapterSplitInputV1) -> Result<ChapterSplitResultV1, IpcErrorV1> {
     let store = ready(&state)?.operation().await;
     let sid = required(input.story_id)?;
     let after_seq = decimal(input.after_seq)?;
@@ -621,10 +531,7 @@ pub async fn chapter_split_v1(
 
 #[tauri::command]
 #[specta::specta]
-pub async fn chapter_rename_v1(
-    state: State<'_, AppState>,
-    input: ChapterRenameInputV1,
-) -> Result<ChapterMarkerV1, IpcErrorV1> {
+pub async fn chapter_rename_v1(state: State<'_, AppState>, input: ChapterRenameInputV1) -> Result<ChapterMarkerV1, IpcErrorV1> {
     let store = ready(&state)?.operation().await;
     let sid = required(input.story_id)?;
     let seq = decimal(input.chapter_seq)?;
@@ -640,10 +547,7 @@ pub async fn chapter_rename_v1(
 
 #[tauri::command]
 #[specta::specta]
-pub async fn chapter_delete_v1(
-    state: State<'_, AppState>,
-    input: ChapterDeleteInputV1,
-) -> Result<(), IpcErrorV1> {
+pub async fn chapter_delete_v1(state: State<'_, AppState>, input: ChapterDeleteInputV1) -> Result<(), IpcErrorV1> {
     let store = ready(&state)?.operation().await;
     let sid = required(input.story_id)?;
     let seq = decimal(input.chapter_seq)?;
@@ -657,10 +561,7 @@ pub async fn chapter_delete_v1(
 
 #[tauri::command]
 #[specta::specta]
-pub async fn chapter_auto_split_v1(
-    state: State<'_, AppState>,
-    input: ChapterAutoSplitInputV1,
-) -> Result<ChapterAutoSplitResultV1, IpcErrorV1> {
+pub async fn chapter_auto_split_v1(state: State<'_, AppState>, input: ChapterAutoSplitInputV1) -> Result<ChapterAutoSplitResultV1, IpcErrorV1> {
     let store = ready(&state)?.operation().await;
     let sid = required(input.story_id)?;
     let viewers = ids(input.viewer_ids)?;

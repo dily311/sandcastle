@@ -512,7 +512,12 @@ async fn scbk_v2_streaming_round_trip_encryption_tamper_and_replace() {
     let h2 = sha(&blob2);
     blobs::stage(source.path(), &h1, &blob1).unwrap();
     blobs::stage(source.path(), &h2, &blob2).unwrap();
-    let (h1c, h2c, len1, len2) = (h1.clone(), h2.clone(), blob1.len() as i64, blob2.len() as i64);
+    let (h1c, h2c, len1, len2) = (
+        h1.clone(),
+        h2.clone(),
+        blob1.len() as i64,
+        blob2.len() as i64,
+    );
     a.execute_write(move |tx| {
         tx.execute(
             "INSERT INTO sync_blobs VALUES(?,'image/png',?,10)",
@@ -645,10 +650,7 @@ async fn scbk_v2_enforces_symmetric_36mib_line_cap_and_round_trips_large_library
     assert_eq!(exp.manifest.library_items_count, 1);
 
     let arch = read(dest.path(), &v2_path, None).unwrap();
-    let restored = b
-        .execute_write(move |tx| replace(tx, arch))
-        .await
-        .unwrap();
+    let restored = b.execute_write(move |tx| replace(tx, arch)).await.unwrap();
     assert_eq!(restored.library_items_restored, 1);
 
     // 2) Oversized row (> 36 MiB V2_MAX_LINE_BYTES) is rejected in snapshot/append_line BEFORE export/publish
@@ -848,7 +850,10 @@ async fn exact_v1_wire_len_matches_export_v1_byte_for_byte_and_switches_at_exact
         let p = outside.path().join(format!("exact-{label}.scbackup"));
         let out = export_v1(snap, source.path(), &p, pass).unwrap();
         let disk_len = std::fs::metadata(&p).unwrap().len();
-        assert_eq!(predicted, out.byte_len, "predicted != out.byte_len ({label})");
+        assert_eq!(
+            predicted, out.byte_len,
+            "predicted != out.byte_len ({label})"
+        );
         assert_eq!(predicted, disk_len, "predicted != disk_len ({label})");
     }
 

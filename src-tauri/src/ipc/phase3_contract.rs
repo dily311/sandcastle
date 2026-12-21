@@ -6,9 +6,7 @@
 use serde::{Deserialize, Serialize};
 use specta::Type;
 
-use crate::ipc::phase1_contract::{
-    ContextPlanResultV1, CreateStoryInputV1, PersonRecordV1, ProviderKindV1,
-};
+use crate::ipc::phase1_contract::{ContextPlanResultV1, CreateStoryInputV1, PersonRecordV1, ProviderKindV1};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "snake_case")]

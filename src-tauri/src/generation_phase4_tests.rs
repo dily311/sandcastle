@@ -936,8 +936,7 @@ async fn live_phase4_extract_and_compress_end_to_end() {
     memory_jobs::admit(&store, &mgr, Job::Extract(ext_in)).await.unwrap();
     let ext_task = wait_task(&mgr, "live-p4-ext-1").await;
     assert_eq!(ext_task.status, TaskStatus::Completed, "extract failed: {:?}", ext_task.error);
-    let ext_out: ipc::MemoryExtractOutcomePayloadV1 =
-        serde_json::from_str(ext_task.result_text.as_deref().unwrap()).unwrap();
+    let ext_out: ipc::MemoryExtractOutcomePayloadV1 = serde_json::from_str(ext_task.result_text.as_deref().unwrap()).unwrap();
     println!("[LIVE PHASE 4 EXTRACT] PASS {:?}", ext_out);
     assert!(ext_out.written_episode, "live extraction must produce Tier 1 episode");
 
@@ -956,8 +955,7 @@ async fn live_phase4_extract_and_compress_end_to_end() {
     memory_jobs::admit(&store, &mgr, Job::Compress(cmp_in)).await.unwrap();
     let cmp_task = wait_task(&mgr, "live-p4-cmp-1").await;
     assert_eq!(cmp_task.status, TaskStatus::Completed, "compress failed: {:?}", cmp_task.error);
-    let cmp_out: ipc::MemoryCompressOutcomePayloadV1 =
-        serde_json::from_str(cmp_task.result_text.as_deref().unwrap()).unwrap();
+    let cmp_out: ipc::MemoryCompressOutcomePayloadV1 = serde_json::from_str(cmp_task.result_text.as_deref().unwrap()).unwrap();
     println!("[LIVE PHASE 4 COMPRESS] PASS {:?}", cmp_out);
     assert_eq!(cmp_out.created_blocks, 1);
     assert_eq!(cmp_out.reused_blocks, 0);
@@ -977,8 +975,7 @@ async fn live_phase4_extract_and_compress_end_to_end() {
     memory_jobs::admit(&store, &mgr, Job::Compress(cmp_reuse)).await.unwrap();
     let reuse_task = wait_task(&mgr, "live-p4-cmp-reuse").await;
     assert_eq!(reuse_task.status, TaskStatus::Completed, "reuse compress failed: {:?}", reuse_task.error);
-    let reuse_out: ipc::MemoryCompressOutcomePayloadV1 =
-        serde_json::from_str(reuse_task.result_text.as_deref().unwrap()).unwrap();
+    let reuse_out: ipc::MemoryCompressOutcomePayloadV1 = serde_json::from_str(reuse_task.result_text.as_deref().unwrap()).unwrap();
     println!("[LIVE PHASE 4 REUSE] PASS {:?}", reuse_out);
     assert_eq!(reuse_out.created_blocks, 0);
     assert_eq!(reuse_out.reused_blocks, 1);

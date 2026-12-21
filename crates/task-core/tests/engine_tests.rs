@@ -9,9 +9,8 @@ use std::{
 };
 
 use task_core::{
-    CancelOutcome, DispatchState, FakeBehavior, FakeTaskSpec,
-    ShutdownDrainOutcome, TaskCoreError, TaskEvent, TaskEventSink, TaskManager, TaskManagerConfig,
-    TaskRecord, TaskStatus,
+    CancelOutcome, DispatchState, FakeBehavior, FakeTaskSpec, ShutdownDrainOutcome, TaskCoreError,
+    TaskEvent, TaskEventSink, TaskManager, TaskManagerConfig, TaskRecord, TaskStatus,
 };
 
 struct RecordingSink {
@@ -36,7 +35,11 @@ impl TaskEventSink for RecordingSink {
     }
 }
 
-async fn wait_for_status(mgr: &TaskManager, task_id: &str, pred: impl Fn(TaskStatus) -> bool) -> TaskRecord {
+async fn wait_for_status(
+    mgr: &TaskManager,
+    task_id: &str,
+    pred: impl Fn(TaskStatus) -> bool,
+) -> TaskRecord {
     for _ in 0..200 {
         let snap = mgr.snapshot().await.unwrap();
         if let Some(t) = snap.tasks.into_iter().find(|t| t.id == task_id) {
@@ -109,7 +112,10 @@ async fn idempotent_burst_executes_once_and_rejects_mismatched_input() {
     assert!(matches!(conflict, Err(TaskCoreError::IdempotencyConflict)));
 
     mgr.verify_invariants().await.unwrap();
-    assert_eq!(mgr.shutdown(Duration::from_secs(2)).await, ShutdownDrainOutcome::ClosedCleanly);
+    assert_eq!(
+        mgr.shutdown(Duration::from_secs(2)).await,
+        ShutdownDrainOutcome::ClosedCleanly
+    );
 }
 
 #[tokio::test]
@@ -167,7 +173,10 @@ async fn checkpoint_vs_cancel_race_never_orphans_running_task() {
     assert!(cancelled_count + completed_count == 25);
     assert_eq!(mgr.health_stats().await.available_permits, 4);
     mgr.verify_invariants().await.unwrap();
-    assert_eq!(mgr.shutdown(Duration::from_secs(2)).await, ShutdownDrainOutcome::ClosedCleanly);
+    assert_eq!(
+        mgr.shutdown(Duration::from_secs(2)).await,
+        ShutdownDrainOutcome::ClosedCleanly
+    );
 }
 
 #[tokio::test]
@@ -186,7 +195,10 @@ async fn completion_first_and_cancellation_first_deterministic_schedules() {
             dispatch_first: false,
         },
     };
-    let s1 = mgr.submit_fake("det-complete-first".into(), fast).await.unwrap();
+    let s1 = mgr
+        .submit_fake("det-complete-first".into(), fast)
+        .await
+        .unwrap();
     let done = wait_for_status(&mgr, &s1.task.id, |s| s == TaskStatus::Completed).await;
     let res1 = mgr.cancel(&done.id, done.version).await.unwrap();
     assert!(matches!(
@@ -206,7 +218,10 @@ async fn completion_first_and_cancellation_first_deterministic_schedules() {
             cooperative: false,
         },
     };
-    let s2 = mgr.submit_fake("det-cancel-first".into(), hang).await.unwrap();
+    let s2 = mgr
+        .submit_fake("det-cancel-first".into(), hang)
+        .await
+        .unwrap();
     let running = wait_for_status(&mgr, &s2.task.id, |s| s == TaskStatus::Running).await;
     // Wait briefly so dispatch_first commits MayHaveDispatched.
     tokio::time::sleep(Duration::from_millis(40)).await;
@@ -230,7 +245,10 @@ async fn completion_first_and_cancellation_first_deterministic_schedules() {
     assert_eq!(stats.leaked_workers, 0);
 
     mgr.verify_invariants().await.unwrap();
-    assert_eq!(mgr.shutdown(Duration::from_secs(2)).await, ShutdownDrainOutcome::ClosedCleanly);
+    assert_eq!(
+        mgr.shutdown(Duration::from_secs(2)).await,
+        ShutdownDrainOutcome::ClosedCleanly
+    );
 }
 
 #[tokio::test]
@@ -263,13 +281,19 @@ async fn worker_panic_is_contained_and_subsequent_task_succeeds() {
             dispatch_first: false,
         },
     };
-    let s2 = mgr.submit_fake("after-panic-2".into(), ok_spec).await.unwrap();
+    let s2 = mgr
+        .submit_fake("after-panic-2".into(), ok_spec)
+        .await
+        .unwrap();
     let done = wait_for_status(&mgr, &s2.task.id, |s| s == TaskStatus::Completed).await;
     assert_eq!(done.result_text.as_deref(), Some("alive-after-panic"));
     assert_eq!(mgr.health_stats().await.available_permits, 4);
 
     mgr.verify_invariants().await.unwrap();
-    assert_eq!(mgr.shutdown(Duration::from_secs(2)).await, ShutdownDrainOutcome::ClosedCleanly);
+    assert_eq!(
+        mgr.shutdown(Duration::from_secs(2)).await,
+        ShutdownDrainOutcome::ClosedCleanly
+    );
 }
 
 #[tokio::test]
@@ -300,23 +324,35 @@ async fn concurrency_cap_and_queue_full_bound_are_enforced() {
     // 2 running + 3 pending = 5 accepted; 6th must fail with QueueFull.
     let mut ids = Vec::new();
     for i in 0..2 {
-        let s = mgr.submit_fake(format!("run-{i}"), hang.clone()).await.unwrap();
+        let s = mgr
+            .submit_fake(format!("run-{i}"), hang.clone())
+            .await
+            .unwrap();
         ids.push(s.task.id);
     }
     for id in &ids {
         wait_for_status(&mgr, id, |s| s == TaskStatus::Running).await;
     }
     for i in 0..3 {
-        let s = mgr.submit_fake(format!("pend-{i}"), hang.clone()).await.unwrap();
+        let s = mgr
+            .submit_fake(format!("pend-{i}"), hang.clone())
+            .await
+            .unwrap();
         ids.push(s.task.id);
     }
 
     let overflow = mgr.submit_fake("overflow-6".into(), hang.clone()).await;
-    assert!(matches!(overflow, Err(TaskCoreError::QueueFull { limit: 3 })));
+    assert!(matches!(
+        overflow,
+        Err(TaskCoreError::QueueFull { limit: 3 })
+    ));
     assert_eq!(mgr.health_stats().await.available_permits, 0);
 
     // Shutdown cleanly interrupts all 5 and closes DB.
-    assert_eq!(mgr.shutdown(Duration::from_secs(2)).await, ShutdownDrainOutcome::ClosedCleanly);
+    assert_eq!(
+        mgr.shutdown(Duration::from_secs(2)).await,
+        ShutdownDrainOutcome::ClosedCleanly
+    );
     assert!(!events.lock().unwrap().is_empty());
 }
 
@@ -406,7 +442,8 @@ fn run_crash_fixture_external_kill(db_path: &std::path::Path, mode: &str, req_id
 }
 
 #[tokio::test]
-async fn real_child_process_crash_after_dispatch_auth_preserves_uncertainty_and_requires_risk_ack() {
+async fn real_child_process_crash_after_dispatch_auth_preserves_uncertainty_and_requires_risk_ack()
+{
     let dir = tempfile::tempdir().unwrap();
     let db = dir.path().join("crash-dispatch.db");
 
@@ -421,18 +458,27 @@ async fn real_child_process_crash_after_dispatch_auth_preserves_uncertainty_and_
     assert_eq!(task.status, TaskStatus::Interrupted);
     assert!(task.has_unresolved_effect);
     assert_eq!(task.attempts.len(), 1);
-    assert_eq!(task.attempts[0].dispatch_state, DispatchState::MayHaveDispatched);
+    assert_eq!(
+        task.attempts[0].dispatch_state,
+        DispatchState::MayHaveDispatched
+    );
 
     // Resume without acknowledge_risk MUST be rejected.
     let denied = mgr.resume(&task.id, task.version, false).await;
-    assert!(matches!(denied, Err(TaskCoreError::RiskAcknowledgmentRequired)));
+    assert!(matches!(
+        denied,
+        Err(TaskCoreError::RiskAcknowledgmentRequired)
+    ));
 
     // Explicit resume with acknowledge_risk=true runs Attempt 2; Attempt 1 keeps MayHaveDispatched.
     let resumed = mgr.resume(&task.id, task.version, true).await.unwrap();
     assert_eq!(resumed.status, TaskStatus::Pending);
     let done = wait_for_status(&mgr, &task.id, |s| s == TaskStatus::Completed).await;
     assert_eq!(done.attempts.len(), 2);
-    assert_eq!(done.attempts[0].dispatch_state, DispatchState::MayHaveDispatched);
+    assert_eq!(
+        done.attempts[0].dispatch_state,
+        DispatchState::MayHaveDispatched
+    );
     assert_eq!(done.attempts[1].dispatch_state, DispatchState::Confirmed);
     assert!(
         done.has_unresolved_effect,
@@ -440,7 +486,10 @@ async fn real_child_process_crash_after_dispatch_auth_preserves_uncertainty_and_
     );
 
     mgr.verify_invariants().await.unwrap();
-    assert_eq!(mgr.shutdown(Duration::from_secs(2)).await, ShutdownDrainOutcome::ClosedCleanly);
+    assert_eq!(
+        mgr.shutdown(Duration::from_secs(2)).await,
+        ShutdownDrainOutcome::ClosedCleanly
+    );
 }
 
 #[tokio::test]
@@ -460,10 +509,16 @@ async fn real_child_process_crash_after_external_effect_dismiss_preserves_dispat
     let dismissed = mgr.dismiss(&task.id, task.version).await.unwrap();
     assert_eq!(dismissed.status, TaskStatus::Cancelled);
     assert!(dismissed.has_unresolved_effect);
-    assert_eq!(dismissed.attempts[0].dispatch_state, DispatchState::MayHaveDispatched);
+    assert_eq!(
+        dismissed.attempts[0].dispatch_state,
+        DispatchState::MayHaveDispatched
+    );
 
     mgr.verify_invariants().await.unwrap();
-    assert_eq!(mgr.shutdown(Duration::from_secs(2)).await, ShutdownDrainOutcome::ClosedCleanly);
+    assert_eq!(
+        mgr.shutdown(Duration::from_secs(2)).await,
+        ShutdownDrainOutcome::ClosedCleanly
+    );
 }
 
 #[tokio::test]
@@ -484,15 +539,22 @@ async fn real_child_process_crash_after_commit_before_reply_is_idempotently_reco
         },
     };
     let replay = mgr.submit_fake("req-commit-1".into(), spec).await.unwrap();
-    assert!(replay.deduplicated, "retrying same requestId after lost reply must deduplicate");
+    assert!(
+        replay.deduplicated,
+        "retrying same requestId after lost reply must deduplicate"
+    );
     assert_eq!(replay.task.status, TaskStatus::Interrupted);
 
     mgr.verify_invariants().await.unwrap();
-    assert_eq!(mgr.shutdown(Duration::from_secs(2)).await, ShutdownDrainOutcome::ClosedCleanly);
+    assert_eq!(
+        mgr.shutdown(Duration::from_secs(2)).await,
+        ShutdownDrainOutcome::ClosedCleanly
+    );
 }
 
 #[tokio::test]
-async fn real_child_process_hard_kill_pending_and_running_stream_resume_reconstructs_identical_spec() {
+async fn real_child_process_hard_kill_pending_and_running_stream_resume_reconstructs_identical_spec(
+) {
     // 1. Kill while Pending (zero attempts) -> restart -> explicit resume runs exact spec.
     let dir1 = tempfile::tempdir().unwrap();
     let db1 = dir1.path().join("kill-pending.db");
@@ -509,11 +571,17 @@ async fn real_child_process_hard_kill_pending_and_running_stream_resume_reconstr
     assert!(target1.attempts.is_empty());
     assert!(!target1.has_unresolved_effect);
 
-    let _ = mgr1.resume(&target1.id, target1.version, false).await.unwrap();
+    let _ = mgr1
+        .resume(&target1.id, target1.version, false)
+        .await
+        .unwrap();
     let done1 = wait_for_status(&mgr1, &target1.id, |s| s == TaskStatus::Completed).await;
     assert_eq!(done1.result_text.as_deref(), Some("resumed-from-pending"));
     mgr1.verify_invariants().await.unwrap();
-    assert_eq!(mgr1.shutdown(Duration::from_secs(2)).await, ShutdownDrainOutcome::ClosedCleanly);
+    assert_eq!(
+        mgr1.shutdown(Duration::from_secs(2)).await,
+        ShutdownDrainOutcome::ClosedCleanly
+    );
 
     // 2. Kill while Running stream (after checkpoint + dispatch) -> restart -> resume reconstructs stream.
     let dir2 = tempfile::tempdir().unwrap();
@@ -530,12 +598,22 @@ async fn real_child_process_hard_kill_pending_and_running_stream_resume_reconstr
     assert_eq!(target2.status, TaskStatus::Interrupted);
     assert!(target2.has_unresolved_effect);
     assert!(target2.attempts[0].checkpoint_seq >= 1);
-    assert!(target2.attempts[0].checkpoint_text.as_deref().unwrap_or("").starts_with("one-"));
+    assert!(target2.attempts[0]
+        .checkpoint_text
+        .as_deref()
+        .unwrap_or("")
+        .starts_with("one-"));
 
-    let _ = mgr2.resume(&target2.id, target2.version, true).await.unwrap();
+    let _ = mgr2
+        .resume(&target2.id, target2.version, true)
+        .await
+        .unwrap();
     let done2 = wait_for_status(&mgr2, &target2.id, |s| s == TaskStatus::Completed).await;
     assert_eq!(done2.result_text.as_deref(), Some("one-two-three"));
     assert_eq!(done2.attempts.len(), 2);
     mgr2.verify_invariants().await.unwrap();
-    assert_eq!(mgr2.shutdown(Duration::from_secs(2)).await, ShutdownDrainOutcome::ClosedCleanly);
+    assert_eq!(
+        mgr2.shutdown(Duration::from_secs(2)).await,
+        ShutdownDrainOutcome::ClosedCleanly
+    );
 }

@@ -115,7 +115,13 @@ impl InvalidatedByKind {
 
 fn kind_version_spec(
     kind: &str,
-) -> Option<(&'static str, &'static str, &'static str, &'static str, &'static str)> {
+) -> Option<(
+    &'static str,
+    &'static str,
+    &'static str,
+    &'static str,
+    &'static str,
+)> {
     match kind {
         "short_term_note" => Some((
             "short_term_notes",
@@ -145,7 +151,13 @@ fn kind_version_spec(
             "t.topic_key",
             "t.owner_id, t.topic_key",
         )),
-        "episode" => Some(("episodes", "end_seq", "t.lineage_id", "NULL", "t.lineage_id")),
+        "episode" => Some((
+            "episodes",
+            "end_seq",
+            "t.lineage_id",
+            "NULL",
+            "t.lineage_id",
+        )),
         "arc_block" => Some((
             "arc_blocks",
             "end_seq",
@@ -216,11 +228,7 @@ fn collect_kind_versions(
     Ok(())
 }
 
-fn winners_inner(
-    tx: &Transaction<'_>,
-    story: &str,
-    kind: Option<&str>,
-) -> Result<Vec<Version>> {
+fn winners_inner(tx: &Transaction<'_>, story: &str, kind: Option<&str>) -> Result<Vec<Version>> {
     let inv = InvalidatedByKind::load(tx, story)?;
     let mut items = Vec::new();
     if let Some(k) = kind {
@@ -843,8 +851,12 @@ pub fn list_authorized_memories(
                 suppressed,
             };
             if check_private_sources {
-                let seqs =
-                    fetch_sources_with_anchor(&mut src_stmt, "character_belief", &b.id, b.origin_seq)?;
+                let seqs = fetch_sources_with_anchor(
+                    &mut src_stmt,
+                    "character_belief",
+                    &b.id,
+                    b.origin_seq,
+                )?;
                 needed_event_seqs.extend_from_slice(&seqs);
                 belief_candidates.push((b, seqs));
             } else if group {
@@ -886,7 +898,12 @@ pub fn list_authorized_memories(
             "SELECT event_seq FROM memory_sources
              WHERE memory_kind = ?1 AND memory_id = ?2 ORDER BY event_seq",
         )?;
-        let mut rows = stmt.query(params![story, viewers_empty, &viewers_json, include_inactive])?;
+        let mut rows = stmt.query(params![
+            story,
+            viewers_empty,
+            &viewers_json,
+            include_inactive
+        ])?;
         while let Some(r) = rows.next()? {
             let id: String = r.get(0)?;
             let origin_seq: i64 = r.get(7)?;
@@ -920,8 +937,12 @@ pub fn list_authorized_memories(
                 suppressed,
             };
             if check_private_sources || group {
-                let seqs =
-                    fetch_sources_with_anchor(&mut src_stmt, "character_memory", &m.id, m.origin_seq)?;
+                let seqs = fetch_sources_with_anchor(
+                    &mut src_stmt,
+                    "character_memory",
+                    &m.id,
+                    m.origin_seq,
+                )?;
                 needed_event_seqs.extend_from_slice(&seqs);
                 cmem_candidates.push((m, seqs));
             } else {
@@ -952,7 +973,8 @@ pub fn list_authorized_memories(
         if check_private_sources && resolver.is_hidden_private_source(&seqs, destination)? {
             continue;
         }
-        if group && (m.is_private || m.origin_seq == 0 || !resolver.is_safe_for_group(&seqs, viewers)?)
+        if group
+            && (m.is_private || m.origin_seq == 0 || !resolver.is_safe_for_group(&seqs, viewers)?)
         {
             continue;
         }

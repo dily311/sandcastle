@@ -158,9 +158,7 @@ pub fn import_fonts(store: &StoryStore, paths: Vec<String>) -> s::Result<Vec<s::
         let mut items = vec![];
         for (name, faces) in families {
             let old = existing.iter().find(|x| x.name == name);
-            let mut font = old
-                .and_then(|x| t::parse_font(x.data_json.as_bytes()).ok())
-                .unwrap_or_default();
+            let mut font = old.and_then(|x| t::parse_font(x.data_json.as_bytes()).ok()).unwrap_or_default();
             for face in faces {
                 font.faces.retain(|f| (f.weight, f.italic) != (face.weight, face.italic));
                 font.faces.push(face);
@@ -232,7 +230,11 @@ mod tests {
 
         let zip = files.path().join("more.zip");
         let mut writer = t::ArchiveWriter::new(File::create(&zip).unwrap());
-        for (name, bytes) in [("p/웃음.png", [PNG, b"2"].concat()), ("p/v2/cry.png", [PNG, b"3"].concat()), ("p/bad.png", b"text".to_vec())] {
+        for (name, bytes) in [
+            ("p/웃음.png", [PNG, b"2"].concat()),
+            ("p/v2/cry.png", [PNG, b"3"].concat()),
+            ("p/bad.png", b"text".to_vec()),
+        ] {
             writer.add(name, &bytes).unwrap();
         }
         writer.finish().unwrap();
@@ -244,7 +246,10 @@ mod tests {
             sticker_lines(&[(pack.name.clone(), stickers.clone())]),
             ["바다 친구/웃음", "바다 친구/웃음 (2)", "바다 친구/v2 cry"]
         );
-        assert_eq!(sync_core::blobs::read(data.path(), &stickers.stickers[2].blob_sha256).unwrap(), [PNG, b"3"].concat());
+        assert_eq!(
+            sync_core::blobs::read(data.path(), &stickers.stickers[2].blob_sha256).unwrap(),
+            [PNG, b"3"].concat()
+        );
 
         let id = pack.id.clone();
         store
@@ -282,11 +287,11 @@ mod tests {
         assert_eq!(faces.iter().map(|f| f.weight).collect::<Vec<_>>(), [400, 700]);
         assert_eq!(sync_core::blobs::read(data.path(), &faces[1].blob_sha256).unwrap(), b"wOF2-newer");
 
-        let mixed = vec![
-            file(files.path(), "Ok-Regular.woff2", b"wOF2"),
-            file(files.path(), "pack.ttc", b"ttcf----"),
-        ];
-        assert_eq!(blocking(&store, move |st| import_fonts(st, mixed)).await.unwrap_err().code(), "FONT_UNSUPPORTED");
+        let mixed = vec![file(files.path(), "Ok-Regular.woff2", b"wOF2"), file(files.path(), "pack.ttc", b"ttcf----")];
+        assert_eq!(
+            blocking(&store, move |st| import_fonts(st, mixed)).await.unwrap_err().code(),
+            "FONT_UNSUPPORTED"
+        );
         let fonts = store.db.execute_read(|tx| s::library_list(tx, Some("font"), true)).await.unwrap();
         assert_eq!(fonts.len(), 2);
     }

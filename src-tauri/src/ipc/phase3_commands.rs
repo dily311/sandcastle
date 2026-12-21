@@ -191,7 +191,9 @@ pub async fn story_bind_library_v1(state: State<'_, AppState>, input: BindStoryL
     let story = required(input.story_id)?;
     let preset = input.preset_id.map(required).transpose()?;
     let books = ids(input.lorebook_ids)?;
-    ready(&state)?.operation().await
+    ready(&state)?
+        .operation()
+        .await
         .db
         .execute_write(move |tx| s::story_bind_library(tx, &story, preset.as_deref(), &books))
         .await
@@ -228,7 +230,9 @@ pub async fn story_create_with_greeting_v1(state: State<'_, AppState>, input: Cr
     let audience = ids(input.audience_ids)?;
     let body = content(input.greeting_body)?;
     let alternates = input.alternate_greetings.into_iter().map(content).collect::<Result<_, _>>()?;
-    ready(&state)?.operation().await
+    ready(&state)?
+        .operation()
+        .await
         .db
         .execute_write(move |tx| s::story_create_with_greeting(tx, x, character, audience, body, alternates))
         .await

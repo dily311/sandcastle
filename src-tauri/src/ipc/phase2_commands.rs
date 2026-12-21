@@ -70,7 +70,9 @@ pub async fn generate_resolve_held_draft_v1(
     action: HeldDraftActionV1,
 ) -> Result<ResolveHeldDraftResultV1, IpcErrorV1> {
     let id = required(draft_id)?;
-    let (draft, event) = ready(&state)?.operation().await
+    let (draft, event) = ready(&state)?
+        .operation()
+        .await
         .db
         .execute_write(move |tx| s::resolve_held_draft(tx, &id, action == HeldDraftActionV1::CommitAnyway))
         .await

@@ -522,7 +522,8 @@ impl DbActorHandle {
 
     pub(crate) async fn pending_count(&self) -> Result<u32, TaskCoreError> {
         let (reply, rx) = oneshot::channel();
-        self.send_normal(NormalCmd::PendingCount { reply }, rx).await
+        self.send_normal(NormalCmd::PendingCount { reply }, rx)
+            .await
     }
 
     pub(crate) async fn verify_invariants(&self) -> Result<(), TaskCoreError> {
@@ -540,10 +541,13 @@ impl DbActorHandle {
         }
         let (reply, rx) = oneshot::channel();
         let started = Instant::now();
-        tokio::time::timeout(budget, self.control_tx.send(ControlCmd::DrainAndClose { reply }))
-            .await
-            .map_err(|_| TaskCoreError::Database("shutdown control send timed out".into()))?
-            .map_err(|_| TaskCoreError::Degraded("DB_ACTOR_LOST".into()))?;
+        tokio::time::timeout(
+            budget,
+            self.control_tx.send(ControlCmd::DrainAndClose { reply }),
+        )
+        .await
+        .map_err(|_| TaskCoreError::Database("shutdown control send timed out".into()))?
+        .map_err(|_| TaskCoreError::Degraded("DB_ACTOR_LOST".into()))?;
         self.actor_thread.unpark();
 
         let remaining = budget.saturating_sub(started.elapsed());
@@ -776,7 +780,8 @@ fn handle_control(repo: &mut TaskRepo, cmd: ControlCmd) -> ControlFlow {
             error,
             reply,
         } => {
-            let _ = reply.send(repo.fail_attempt(&task_id, &attempt_id, expected_task_version, &error));
+            let _ =
+                reply.send(repo.fail_attempt(&task_id, &attempt_id, expected_task_version, &error));
             ControlFlow::Continue
         }
         ControlCmd::CancelTask {
@@ -844,7 +849,8 @@ fn handle_normal(repo: &mut TaskRepo, cmd: NormalCmd, is_draining: bool) {
                 let _ = reply.send(Err(TaskCoreError::ShuttingDown));
                 return;
             }
-            let _ = reply.send(repo.authorize_dispatch(&task_id, &attempt_id, expected_task_version));
+            let _ =
+                reply.send(repo.authorize_dispatch(&task_id, &attempt_id, expected_task_version));
         }
         NormalCmd::SaveCheckpoint {
             task_id,

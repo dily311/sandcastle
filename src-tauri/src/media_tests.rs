@@ -116,7 +116,12 @@ fn old_sound_makes_room_and_pictures_come_out_of_zips() {
     let old = dir.path().join("old");
     std::fs::File::create(&old).unwrap().set_len(MAX_SPEECH_CACHE_BYTES).unwrap();
     std::fs::File::open(&old).unwrap();
-    std::fs::File::options().write(true).open(&old).unwrap().set_modified(SystemTime::UNIX_EPOCH).unwrap();
+    std::fs::File::options()
+        .write(true)
+        .open(&old)
+        .unwrap()
+        .set_modified(SystemTime::UNIX_EPOCH)
+        .unwrap();
     keep_speech(dir.path(), &dir.path().join("new"), b"RIFF").unwrap();
     assert!(!old.exists() && dir.path().join("new").exists());
 
@@ -169,7 +174,14 @@ async fn live_speech_and_translation() {
     assert!(text.contains('*') && text.contains("Yuna") && text.contains('\n'));
     assert!(prompt.unwrap().to_lowercase().contains("lighthouse"));
     let spent = count(&store, "SELECT sum(settled_microusd) FROM budget_ledger WHERE status='settled'").await;
-    assert_eq!(count(&store, "SELECT count(*) FROM budget_ledger WHERE status<>'settled' OR settled_microusd>estimated_microusd").await, 0);
+    assert_eq!(
+        count(
+            &store,
+            "SELECT count(*) FROM budget_ledger WHERE status<>'settled' OR settled_microusd>estimated_microusd"
+        )
+        .await,
+        0
+    );
     println!("[LIVE STUDIO] settled_microusd={spent}");
 }
 
@@ -200,5 +212,12 @@ async fn live_picture_lands_under_its_message() {
     if let Ok(path) = std::env::var("SANDCASTLE_PICTURE_OUT") {
         std::fs::write(path, bytes).unwrap();
     }
-    assert_eq!(count(&store, "SELECT count(*) FROM budget_ledger WHERE status='settled' AND settled_microusd BETWEEN 1 AND estimated_microusd").await, 1);
+    assert_eq!(
+        count(
+            &store,
+            "SELECT count(*) FROM budget_ledger WHERE status='settled' AND settled_microusd BETWEEN 1 AND estimated_microusd"
+        )
+        .await,
+        1
+    );
 }

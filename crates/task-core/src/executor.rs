@@ -111,14 +111,21 @@ impl TaskContext {
         }
         let ack = self
             .db
-            .authorize_dispatch(self.task_id.clone(), self.attempt_id.clone(), self.task_version)
+            .authorize_dispatch(
+                self.task_id.clone(),
+                self.attempt_id.clone(),
+                self.task_version,
+            )
             .await?;
         self.hit_failpoint("after_dispatch_auth_before_send");
         Ok(ack)
     }
 
     /// Persists an attempt-scoped checkpoint (does not mutate `tasks.version`).
-    pub async fn save_checkpoint(&self, text: impl Into<String>) -> Result<WriteAck, TaskCoreError> {
+    pub async fn save_checkpoint(
+        &self,
+        text: impl Into<String>,
+    ) -> Result<WriteAck, TaskCoreError> {
         if self.cancel.is_cancelled() {
             return Err(TaskCoreError::StaleAttemptWrite {
                 task_id: self.task_id.clone(),

@@ -6,13 +6,9 @@
 use std::time::Instant;
 
 use memory_core::{
-    list_authorized_memories, upsert_belief, upsert_short_term, upsert_world_fact,
-    UpsertBeliefInput, UpsertShortTermNoteInput, UpsertWorldFactInput,
+    list_authorized_memories, upsert_belief, upsert_short_term, upsert_world_fact, UpsertBeliefInput, UpsertShortTermNoteInput, UpsertWorldFactInput,
 };
-use story_core::{
-    append_event, fork_story, search, timeline, AppendEventInput, StoryDbActor,
-    MAX_FORK_CHAIN_DEPTH,
-};
+use story_core::{append_event, fork_story, search, timeline, AppendEventInput, StoryDbActor, MAX_FORK_CHAIN_DEPTH};
 
 fn open_db(path: &std::path::Path) -> StoryDbActor {
     sync_core::open_db(path).expect("open benchmark db")
@@ -22,11 +18,7 @@ fn open_db(path: &std::path::Path) -> StoryDbActor {
 fn current_rss_mib() -> f64 {
     let pid = std::process::id();
     let out = std::process::Command::new("powershell")
-        .args([
-            "-NoProfile",
-            "-Command",
-            &format!("(Get-Process -Id {pid}).WorkingSet64"),
-        ])
+        .args(["-NoProfile", "-Command", &format!("(Get-Process -Id {pid}).WorkingSet64")])
         .output();
     match out {
         Ok(o) => String::from_utf8_lossy(&o.stdout)
@@ -113,9 +105,7 @@ async fn deep_cow_20k_events_5k_memories_latency_and_rss() {
                         actor_id: Some(if idx % 2 == 1 { "me" } else { "yuna" }.into()),
                         channel: "scene".into(),
                         kind: if idx % 2 == 1 { "user" } else { "assistant" }.into(),
-                        body: format!(
-                            "사건 #{idx:05}: {marker} — Port Aurelia terraced pier log entry {idx} with coastal beacon status."
-                        ),
+                        body: format!("사건 #{idx:05}: {marker} — Port Aurelia terraced pier log entry {idx} with coastal beacon status."),
                         audience_ids: audience,
                         at_ms: Some((idx as i64) * 60_000),
                         meta_json: None,
@@ -257,9 +247,7 @@ async fn deep_cow_20k_events_5k_memories_latency_and_rss() {
         let id32 = depth32_id.clone();
         let t0 = Instant::now();
         let res = db
-            .execute_read(move |tx| {
-                timeline(tx, &id32, Some("scene"), &["me".into(), "yuna".into()], 50)
-            })
+            .execute_read(move |tx| timeline(tx, &id32, Some("scene"), &["me".into(), "yuna".into()], 50))
             .await
             .unwrap();
         tl32_recent_ms.push(t0.elapsed().as_secs_f64() * 1000.0);
@@ -268,9 +256,7 @@ async fn deep_cow_20k_events_5k_memories_latency_and_rss() {
         let id64 = depth64_id.clone();
         let t0 = Instant::now();
         let res = db
-            .execute_read(move |tx| {
-                timeline(tx, &id64, Some("scene"), &["me".into(), "yuna".into()], 50)
-            })
+            .execute_read(move |tx| timeline(tx, &id64, Some("scene"), &["me".into(), "yuna".into()], 50))
             .await
             .unwrap();
         tl64_recent_ms.push(t0.elapsed().as_secs_f64() * 1000.0);
@@ -279,9 +265,7 @@ async fn deep_cow_20k_events_5k_memories_latency_and_rss() {
         let id32 = depth32_id.clone();
         let t0 = Instant::now();
         let hits = db
-            .execute_read(move |tx| {
-                search(tx, &id32, "빨간 목도리", &["me".into(), "yuna".into()], 50)
-            })
+            .execute_read(move |tx| search(tx, &id32, "빨간 목도리", &["me".into(), "yuna".into()], 50))
             .await
             .unwrap();
         fts32_ms.push(t0.elapsed().as_secs_f64() * 1000.0);
@@ -290,17 +274,7 @@ async fn deep_cow_20k_events_5k_memories_latency_and_rss() {
         let id32 = depth32_id.clone();
         let t0 = Instant::now();
         let snap_s = db
-            .execute_read(move |tx| {
-                list_authorized_memories(
-                    tx,
-                    &id32,
-                    &["me".into(), "yuna".into()],
-                    false,
-                    false,
-                    &["me".into(), "yuna".into()],
-                    true,
-                )
-            })
+            .execute_read(move |tx| list_authorized_memories(tx, &id32, &["me".into(), "yuna".into()], false, false, &["me".into(), "yuna".into()], true))
             .await
             .unwrap();
         mem32_single_ms.push(t0.elapsed().as_secs_f64() * 1000.0);
@@ -339,30 +313,14 @@ async fn deep_cow_20k_events_5k_memories_latency_and_rss() {
     println!(
         "Dataset: physical_events={physical_rows} (20,000 root + 64x5 CoW branches, 0 copied prefix rows), memories=5,000 (2k world_facts + 2k beliefs + 1k short_term), db_size={db_size_mib:.2} MiB"
     );
-    println!(
-        "Seed timings: 20k_events={seed_events_s:.2}s, 5k_memories={seed_mem_s:.2}s"
-    );
-    println!(
-        "Memory RSS: start={rss_start:.2} MiB | after_seed={rss_after_seed:.2} MiB | after_queries={rss_after_queries:.2} MiB"
-    );
-    println!(
-        "fork_story(+5 ev, depths 1..64): p50={f_p50:.2}ms p95={f_p95:.2}ms max={f_max:.2}ms"
-    );
-    println!(
-        "timeline(depth=32, limit=50):    p50={t32_p50:.2}ms p95={t32_p95:.2}ms max={t32_max:.2}ms"
-    );
-    println!(
-        "timeline(depth=64, limit=50):    p50={t64_p50:.2}ms p95={t64_p95:.2}ms max={t64_max:.2}ms"
-    );
-    println!(
-        "FTS5 search(depth=32, 20k+ ev):  p50={fts_p50:.2}ms p95={fts_p95:.2}ms max={fts_max:.2}ms"
-    );
-    println!(
-        "memory_list(depth=32, single):   p50={ms_p50:.2}ms p95={ms_p95:.2}ms max={ms_max:.2}ms"
-    );
-    println!(
-        "memory_list(depth=32, group):    p50={mg_p50:.2}ms p95={mg_p95:.2}ms max={mg_max:.2}ms"
-    );
+    println!("Seed timings: 20k_events={seed_events_s:.2}s, 5k_memories={seed_mem_s:.2}s");
+    println!("Memory RSS: start={rss_start:.2} MiB | after_seed={rss_after_seed:.2} MiB | after_queries={rss_after_queries:.2} MiB");
+    println!("fork_story(+5 ev, depths 1..64): p50={f_p50:.2}ms p95={f_p95:.2}ms max={f_max:.2}ms");
+    println!("timeline(depth=32, limit=50):    p50={t32_p50:.2}ms p95={t32_p95:.2}ms max={t32_max:.2}ms");
+    println!("timeline(depth=64, limit=50):    p50={t64_p50:.2}ms p95={t64_p95:.2}ms max={t64_max:.2}ms");
+    println!("FTS5 search(depth=32, 20k+ ev):  p50={fts_p50:.2}ms p95={fts_p95:.2}ms max={fts_max:.2}ms");
+    println!("memory_list(depth=32, single):   p50={ms_p50:.2}ms p95={ms_p95:.2}ms max={ms_max:.2}ms");
+    println!("memory_list(depth=32, group):    p50={mg_p50:.2}ms p95={mg_p95:.2}ms max={mg_max:.2}ms");
 
     assert!(db.drain_and_close(std::time::Duration::from_secs(10)).await);
 }

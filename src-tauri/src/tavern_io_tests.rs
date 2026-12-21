@@ -48,15 +48,16 @@ async fn seeded(dir: &Path) -> StoryStore {
         let blob = stage_image(dir, &bytes).unwrap();
         (ImageSlot::Expression(label.into()), blob)
     };
-    let images = vec![
-        expression("smile", png(2)),
-        expression("v1/smile", picture(image::ImageFormat::Jpeg, 3)),
-    ];
+    let images = vec![expression("smile", png(2)), expression("v1/smile", picture(image::ImageFormat::Jpeg, 3))];
     let (yuna, _) = commit(&store, decoded, images).await.unwrap();
     let yuna = yuna.unwrap().id;
     for (kind, name, data) in [
         ("preset", "Main", json!({"prompts":[{"identifier":"main","role":"system","content":"Stay."}]})),
-        ("regex", "Clean", json!([{"scriptName":"a","findRegex":"/x/g","replaceString":"","placement":[2]}])),
+        (
+            "regex",
+            "Clean",
+            json!([{"scriptName":"a","findRegex":"/x/g","replaceString":"","placement":[2]}]),
+        ),
         ("quick_reply", "Quick", json!({"name":"Quick","qrList":[{"label":"hi","message":"hello"}]})),
         ("lorebook", "Harbor", json!({"entries":{"0":{"uid":0,"key":["a"],"content":"b"}}})),
     ] {
@@ -187,7 +188,11 @@ async fn one_character_travels_as_charx() {
     let (a, b, out) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
     let path = out.path().join("yuna.charx");
     let store = seeded(a.path()).await;
-    let person = read(&store, |tx| s::list_people(tx, false)).await.into_iter().find(|p| p.name == "유나").unwrap();
+    let person = read(&store, |tx| s::list_people(tx, false))
+        .await
+        .into_iter()
+        .find(|p| p.name == "유나")
+        .unwrap();
     let input = TavernArchiveExportInputV1 {
         dest_path: path.to_string_lossy().into_owned(),
         person_id: Some(person.id),
@@ -206,10 +211,22 @@ async fn one_character_travels_as_charx() {
 async fn image_packs_merge_or_replace_and_leave_the_avatar_alone() {
     let (a, out) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
     let store = seeded(a.path()).await;
-    let person = read(&store, |tx| s::list_people(tx, false)).await.into_iter().find(|p| p.name == "유나").unwrap();
+    let person = read(&store, |tx| s::list_people(tx, false))
+        .await
+        .into_iter()
+        .find(|p| p.name == "유나")
+        .unwrap();
     let avatar = s::EntityAssets::from_meta(&person.meta_json).avatar_blob_sha256;
     let zip = out.path().join("pack.zip");
-    zip_at(&zip, &[("pack/smile.png", &png(9)), ("pack/cry.webp", &png(8)), ("pack/fake.png", b"text"), ("pack/a.txt", b"x")]);
+    zip_at(
+        &zip,
+        &[
+            ("pack/smile.png", &png(9)),
+            ("pack/cry.webp", &png(8)),
+            ("pack/fake.png", b"text"),
+            ("pack/a.txt", b"x"),
+        ],
+    );
     for (replace_all, expected) in [(false, vec!["cry", "smile", "v1/smile"]), (true, vec!["cry", "smile"])] {
         let input = AssetImportZipInputV1 {
             target_kind: AssetTargetKindV1::Person,
@@ -253,5 +270,8 @@ async fn one_broken_file_does_not_stop_a_folder_import() {
     assert_eq!(got.warnings.len(), 3);
     let plain = out.path().join("plain.zip");
     zip_at(&plain, &[("readme.txt", b"x")]);
-    assert_eq!(blocking(&store, move |st| import_archive(st, &plain, &quiet)).await.unwrap_err().code(), "TAVERN_PARSE_ERROR");
+    assert_eq!(
+        blocking(&store, move |st| import_archive(st, &plain, &quiet)).await.unwrap_err().code(),
+        "TAVERN_PARSE_ERROR"
+    );
 }

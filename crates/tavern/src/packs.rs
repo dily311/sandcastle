@@ -26,13 +26,22 @@ pub struct StickerPack {
 pub fn sticker_label(raw: &str) -> String {
     let clean: String = raw
         .chars()
-        .map(|c| if c.is_control() || "<>/\"".contains(c) { ' ' } else { c })
+        .map(|c| {
+            if c.is_control() || "<>/\"".contains(c) {
+                ' '
+            } else {
+                c
+            }
+        })
         .collect();
     clean.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 fn sha(text: &str) -> bool {
-    text.len() == 64 && text.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+    text.len() == 64
+        && text
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
 
 pub fn parse_sticker_pack(bytes: &[u8]) -> Result<StickerPack> {
@@ -40,7 +49,10 @@ pub fn parse_sticker_pack(bytes: &[u8]) -> Result<StickerPack> {
     let mut labels = HashSet::new();
     let valid = pack.stickers.len() <= MAX_PACK_STICKERS
         && pack.stickers.iter().all(|s| {
-            !s.label.is_empty() && s.label == sticker_label(&s.label) && sha(&s.blob_sha256) && labels.insert(s.label.to_lowercase())
+            !s.label.is_empty()
+                && s.label == sticker_label(&s.label)
+                && sha(&s.blob_sha256)
+                && labels.insert(s.label.to_lowercase())
         });
     valid.then_some(pack).ok_or(TavernError::Invalid)
 }
@@ -91,10 +103,11 @@ pub fn parse_font(bytes: &[u8]) -> Result<Font> {
     let font: Font = serde_json::from_slice(bytes)?;
     let mut styles = HashSet::new();
     let valid = !font.faces.is_empty()
-        && font
-            .faces
-            .iter()
-            .all(|f| sha(&f.blob_sha256) && (1..=1000).contains(&f.weight) && styles.insert((f.weight, f.italic)));
+        && font.faces.iter().all(|f| {
+            sha(&f.blob_sha256)
+                && (1..=1000).contains(&f.weight)
+                && styles.insert((f.weight, f.italic))
+        });
     valid.then_some(font).ok_or(TavernError::Invalid)
 }
 
@@ -115,7 +128,8 @@ pub fn font_info(bytes: &[u8], file_stem: &str) -> FontInfo {
                 .filter(|n| !n.trim().is_empty())
         };
         return FontInfo {
-            family: name(ttf_parser::name_id::TYPOGRAPHIC_FAMILY).or_else(|| name(ttf_parser::name_id::FAMILY)),
+            family: name(ttf_parser::name_id::TYPOGRAPHIC_FAMILY)
+                .or_else(|| name(ttf_parser::name_id::FAMILY)),
             weight: face.weight().to_number().clamp(1, 1000),
             italic: face.is_italic(),
         };
@@ -135,10 +149,14 @@ pub fn font_info(bytes: &[u8], file_stem: &str) -> FontInfo {
     let (family, style) = file_stem.rsplit_once(['-', '_']).unwrap_or((file_stem, ""));
     let style = style.to_ascii_lowercase();
     let italic = style.contains("italic");
-    let weight = WEIGHTS.iter().find(|(name, _)| style.contains(name)).map(|(_, w)| *w);
+    let weight = WEIGHTS
+        .iter()
+        .find(|(name, _)| style.contains(name))
+        .map(|(_, w)| *w);
     let known = weight.is_some() || italic;
     FontInfo {
-        family: Some(if known { family } else { file_stem }.trim().to_owned()).filter(|n| !n.is_empty()),
+        family: Some(if known { family } else { file_stem }.trim().to_owned())
+            .filter(|n| !n.is_empty()),
         weight: weight.unwrap_or(400),
         italic,
     }
@@ -153,12 +171,22 @@ mod tests {
         let pack = |labels: &[&str]| {
             let stickers = labels
                 .iter()
-                .map(|l| Sticker { label: l.to_string(), description: String::new(), blob_sha256: "a".repeat(64) })
+                .map(|l| Sticker {
+                    label: l.to_string(),
+                    description: String::new(),
+                    blob_sha256: "a".repeat(64),
+                })
                 .collect();
             serde_json::to_vec(&StickerPack { stickers }).unwrap()
         };
         assert!(parse_sticker_pack(&pack(&["웃음", "cry 2"])).is_ok());
-        for bad in [vec!["a/b"], vec!["<x>"], vec![""], vec![" a"], vec!["A", "a"]] {
+        for bad in [
+            vec!["a/b"],
+            vec!["<x>"],
+            vec![""],
+            vec![" a"],
+            vec!["A", "a"],
+        ] {
             assert!(parse_sticker_pack(&pack(&bad)).is_err(), "{bad:?}");
         }
         assert_eq!(sticker_label(" v1/<웃음>\n"), "v1 웃음");
@@ -167,8 +195,22 @@ mod tests {
     #[test]
     fn web_fonts_are_described_by_their_file_name() {
         let info = |name| font_info(b"wOF2", name);
-        assert_eq!(info("Pretendard-SemiBoldItalic"), FontInfo { family: Some("Pretendard".into()), weight: 600, italic: true });
-        assert_eq!(info("Nanum-Gothic"), FontInfo { family: Some("Nanum-Gothic".into()), weight: 400, italic: false });
+        assert_eq!(
+            info("Pretendard-SemiBoldItalic"),
+            FontInfo {
+                family: Some("Pretendard".into()),
+                weight: 600,
+                italic: true
+            }
+        );
+        assert_eq!(
+            info("Nanum-Gothic"),
+            FontInfo {
+                family: Some("Nanum-Gothic".into()),
+                weight: 400,
+                italic: false
+            }
+        );
         assert_eq!(FontFormat::detect(b"ttcf...."), None);
     }
 }

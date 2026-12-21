@@ -1,9 +1,8 @@
 //! Zero-unwrap conversions between pure-Rust `task_core` domain models and frozen `v1` IPC DTOs.
 
 use task_core::{
-    AttemptRecord, AttemptStatus, CancelOutcome, DispatchState, FakeBehavior, FakeTaskSpec,
-    ProgressSnapshot, RevisionSnapshot, TaskCoreError, TaskErrorInfo, TaskEvent, TaskRecord,
-    TaskSnapshot, TaskStatus,
+    AttemptRecord, AttemptStatus, CancelOutcome, DispatchState, FakeBehavior, FakeTaskSpec, ProgressSnapshot, RevisionSnapshot, TaskCoreError, TaskErrorInfo,
+    TaskEvent, TaskRecord, TaskSnapshot, TaskStatus,
 };
 
 use super::contract::*;
@@ -57,13 +56,7 @@ pub fn to_core_spec(spec: FakeTaskSpecV1) -> FakeTaskSpec {
             retryable,
             dispatch_first,
         },
-        FakeBehaviorV1::HangUntilCancel {
-            dispatch_first,
-            cooperative,
-        } => FakeBehavior::HangUntilCancel {
-            dispatch_first,
-            cooperative,
-        },
+        FakeBehaviorV1::HangUntilCancel { dispatch_first, cooperative } => FakeBehavior::HangUntilCancel { dispatch_first, cooperative },
         FakeBehaviorV1::Panic {
             delay_ms,
             message,
@@ -154,16 +147,12 @@ pub fn from_task(t: TaskRecord) -> TaskRecordV1 {
 
 pub fn from_cancel_outcome(outcome: CancelOutcome) -> CancelOutcomeV1 {
     match outcome {
-        CancelOutcome::Cancelled { task, .. } => CancelOutcomeV1::Cancelled {
-            task: from_task(task),
-        },
+        CancelOutcome::Cancelled { task, .. } => CancelOutcomeV1::Cancelled { task: from_task(task) },
         CancelOutcome::AlreadyTerminal { status, task } => CancelOutcomeV1::AlreadyTerminal {
             status: from_status(status),
             task: from_task(task),
         },
-        CancelOutcome::AlreadyInterrupted { task } => CancelOutcomeV1::AlreadyInterrupted {
-            task: from_task(task),
-        },
+        CancelOutcome::AlreadyInterrupted { task } => CancelOutcomeV1::AlreadyInterrupted { task: from_task(task) },
         CancelOutcome::VersionConflict {
             current_version,
             current_status,
@@ -221,10 +210,7 @@ pub fn from_event(ev: TaskEvent) -> TaskEventV1 {
             status: from_status(status),
             version: version.to_string(),
         },
-        TaskEvent::ProgressUpdated {
-            database_id,
-            progress,
-        } => TaskEventV1::ProgressUpdated {
+        TaskEvent::ProgressUpdated { database_id, progress } => TaskEventV1::ProgressUpdated {
             database_id,
             progress: from_progress(progress),
         },

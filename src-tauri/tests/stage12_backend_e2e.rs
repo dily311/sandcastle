@@ -7,23 +7,16 @@
 //! 6. Entity avatar/background/expression SHA-256 asset helpers
 //! 7. Slash command catalog & parsing
 
-use provider_core::{
-    delete_profile, list_profiles, upsert_profile, InMemorySecretStore, UpsertProviderProfileInput,
-};
+use provider_core::{delete_profile, list_profiles, upsert_profile, InMemorySecretStore, UpsertProviderProfileInput};
 use story_core::{
-    self as s, read_view as rv, schedule as q, AppendEventInput, CreatePersonInput,
-    CreateStoryInput, EntityAssets, EventMutationHook, MutationContext,
+    self as s, read_view as rv, schedule as q, AppendEventInput, CreatePersonInput, CreateStoryInput, EntityAssets, EventMutationHook, MutationContext,
     StoryDbActor, StoryTransaction, ThreadInput, UpdatePersonInput, UpdateStoryInput,
 };
 use tavern as t;
 
 struct NoopHook;
 impl EventMutationHook for NoopHook {
-    fn before_event_mutated(
-        &self,
-        _: &StoryTransaction<'_>,
-        _: &MutationContext<'_>,
-    ) -> s::Result<()> {
+    fn before_event_mutated(&self, _: &StoryTransaction<'_>, _: &MutationContext<'_>) -> s::Result<()> {
         Ok(())
     }
 }
@@ -174,14 +167,7 @@ async fn delayed_reply_at_midnight_blocks_proactive_until_delivered_or_cancelled
 
         // Mark delayed reply delivered at 00:00
         assert!(q::live_gate(tx, &claims[0], utc(t_0000))?.is_none());
-        assert!(q::terminal(
-            tx,
-            &claims[0].id,
-            &claims[0].request(),
-            "delivered",
-            "",
-            Some(1),
-        )?);
+        assert!(q::terminal(tx, &claims[0].id, &claims[0].request(), "delivered", "", Some(1),)?);
         // Backdate delivered_at_ms to t_0000 so cooldown calculation at t_0100 is deterministic
         tx.execute(
             "UPDATE scheduled_events SET delivered_at_ms = ?1 WHERE id = ?2",
@@ -194,15 +180,20 @@ async fn delayed_reply_at_midnight_blocks_proactive_until_delivered_or_cancelled
         assert!(eval_0100.event.is_some());
 
         // 5) Quiet hours and the daily cap follow the device's local day, not UTC (Seoul, UTC+9)
-        let seoul = |now| q::WallClock { now, utc_offset_ms: 9 * 3_600_000 };
+        let seoul = |now| q::WallClock {
+            now,
+            utc_offset_ms: 9 * 3_600_000,
+        };
         let local_midnight = t_0000 + 15 * 3_600_000;
         let decide = |now| Ok::<_, s::StoryCoreError>(q::evaluate(tx, make_ev("proactive_dm"), false, seoul(now), 0)?.decision);
         tx.execute_batch("UPDATE proactive_policies SET quiet_start_minute = 1380, quiet_end_minute = 420, min_cooldown_ms = 0")?;
         assert_eq!(decide(local_midnight - 3_600_000)?, "quiet_hours");
         assert_eq!(decide(local_midnight + 7 * 3_600_000 - 1)?, "quiet_hours");
         assert_eq!(decide(local_midnight - 3_600_000 - 1)?, "allowed_scheduled");
-        tx.execute_batch("UPDATE proactive_policies SET quiet_start_minute = 0, quiet_end_minute = 0, max_daily_proactive = 1;
-            UPDATE scheduled_events SET status = 'cancelled' WHERE status = 'dispatched'")?;
+        tx.execute_batch(
+            "UPDATE proactive_policies SET quiet_start_minute = 0, quiet_end_minute = 0, max_daily_proactive = 1;
+            UPDATE scheduled_events SET status = 'cancelled' WHERE status = 'dispatched'",
+        )?;
         assert_eq!(decide(local_midnight - 1)?, "daily_cap");
         assert_eq!(decide(local_midnight)?, "allowed_scheduled");
 
@@ -235,16 +226,10 @@ async fn stage12_crud_pagination_swipes_assets_and_chat_jsonl_end_to_end() {
         .unwrap();
     assert_eq!(updated_settings.language, "en");
     assert_eq!(updated_settings.proactive_poll_interval_secs, 45);
-    assert_eq!(
-        updated_settings.utility_prompts.ghostwrite,
-        "Custom ghostwrite prompt"
-    );
+    assert_eq!(updated_settings.utility_prompts.ghostwrite, "Custom ghostwrite prompt");
     let reopened = sandcastle_lib::app_settings::AppSettingsService::open(dir.path());
     assert_eq!(reopened.get().language, "en");
-    assert_eq!(
-        reopened.get().utility_prompts.ghostwrite,
-        "Custom ghostwrite prompt"
-    );
+    assert_eq!(reopened.get().utility_prompts.ghostwrite, "Custom ghostwrite prompt");
     let reset = reopened.reset_utility_prompts().unwrap();
     assert_ne!(reset.utility_prompts.ghostwrite, "Custom ghostwrite prompt");
 
@@ -387,13 +372,7 @@ async fn stage12_crud_pagination_swipes_assets_and_chat_jsonl_end_to_end() {
         )?;
         let listed = s::list_threads(tx, &st.id, &me.id)?;
         assert_eq!(listed[0].unread, 1);
-        let read_thread = s::mark_thread_read(
-            tx,
-            &st.id,
-            thread.input.id.as_deref().unwrap(),
-            &me.id,
-            None,
-        )?;
+        let read_thread = s::mark_thread_read(tx, &st.id, thread.input.id.as_deref().unwrap(), &me.id, None)?;
         assert_eq!(read_thread.unread, 0);
         assert_eq!(read_thread.last, dm_ev.seq);
         s::delete_thread(tx, &st.id, thread.input.id.as_deref().unwrap())?;
@@ -459,55 +438,23 @@ async fn stage12_crud_pagination_swipes_assets_and_chat_jsonl_end_to_end() {
             )?;
             scene_seqs.push(ev.seq);
         }
-        let p1 = s::timeline_page(
-            tx,
-            &st.id,
-            Some("scene"),
-            std::slice::from_ref(&me.id),
-            None,
-            None,
-            5,
-        )?;
+        let p1 = s::timeline_page(tx, &st.id, Some("scene"), std::slice::from_ref(&me.id), None, None, 5)?;
         assert_eq!(p1.events.len(), 5);
         assert!(p1.has_more);
         assert_eq!(p1.events.last().unwrap().body, "Scene line #12");
 
-        let p2 = s::timeline_page(
-            tx,
-            &st.id,
-            Some("scene"),
-            std::slice::from_ref(&me.id),
-            p1.next_before_seq,
-            None,
-            5,
-        )?;
+        let p2 = s::timeline_page(tx, &st.id, Some("scene"), std::slice::from_ref(&me.id), p1.next_before_seq, None, 5)?;
         assert_eq!(p2.events.len(), 5);
         assert!(p2.has_more);
         assert_eq!(p2.events.last().unwrap().body, "Scene line #7");
 
-        let p3 = s::timeline_page(
-            tx,
-            &st.id,
-            Some("scene"),
-            std::slice::from_ref(&me.id),
-            p2.next_before_seq,
-            None,
-            5,
-        )?;
+        let p3 = s::timeline_page(tx, &st.id, Some("scene"), std::slice::from_ref(&me.id), p2.next_before_seq, None, 5)?;
         assert_eq!(p3.events.len(), 2);
         assert!(!p3.has_more);
         assert_eq!(p3.events.first().unwrap().body, "Scene line #1");
 
         // Forward cursor check
-        let fwd = s::timeline_page(
-            tx,
-            &st.id,
-            Some("scene"),
-            std::slice::from_ref(&me.id),
-            None,
-            Some(scene_seqs[4]),
-            4,
-        )?;
+        let fwd = s::timeline_page(tx, &st.id, Some("scene"), std::slice::from_ref(&me.id), None, Some(scene_seqs[4]), 4)?;
         assert_eq!(fwd.events.len(), 4);
         assert!(fwd.has_more);
         assert_eq!(fwd.events.first().unwrap().body, "Scene line #6");
@@ -515,13 +462,7 @@ async fn stage12_crud_pagination_swipes_assets_and_chat_jsonl_end_to_end() {
         // Append swipe on last scene event & verify fork isolation
         let target_seq = *scene_seqs.last().unwrap();
         let fork = s::fork_story(tx, &st.id, target_seq, "Swipe Fork")?;
-        let (swiped_fork, idx) = s::append_swipe(
-            tx,
-            &NoopHook,
-            &fork.id,
-            target_seq,
-            "Alternative Scene line #12".into(),
-        )?;
+        let (swiped_fork, idx) = s::append_swipe(tx, &NoopHook, &fork.id, target_seq, "Alternative Scene line #12".into())?;
         assert_eq!(idx, 1);
         assert_eq!(swiped_fork.body, "Alternative Scene line #12");
         assert_eq!(s::list_swipes(tx, &fork.id, target_seq)?.len(), 2);
@@ -564,10 +505,7 @@ async fn stage12_crud_pagination_swipes_assets_and_chat_jsonl_end_to_end() {
 
         // 6) Slash catalog sanity
         assert!(t::slash_command_catalog().len() >= 16);
-        assert_eq!(
-            t::parse_slash_command("/clock +2h").unwrap().name,
-            "clock"
-        );
+        assert_eq!(t::parse_slash_command("/clock +2h").unwrap().name, "clock");
 
         Ok(())
     })

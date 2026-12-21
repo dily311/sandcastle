@@ -1,4 +1,6 @@
 use super::*;
+#[path = "generation_caching_tests.rs"]
+mod caching;
 #[path = "generation_phase3_tests.rs"]
 mod phase3;
 #[path = "generation_phase4_tests.rs"]
@@ -7,8 +9,6 @@ mod phase4;
 mod phase5;
 #[path = "generation_phase6_tests.rs"]
 mod phase6;
-#[path = "generation_caching_tests.rs"]
-mod caching;
 use std::time::Duration;
 use task_core::{FailpointHook, NoopEventSink, TaskManagerConfig, TaskStatus};
 fn input(id: &str) -> GenerateTaskSpecV1 {

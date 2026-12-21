@@ -266,15 +266,23 @@ impl OAuthSessionManager {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .remove(opts.session_id.trim())
-            .ok_or(story_core::StoryCoreError::Domain("OAUTH_SESSION_NOT_FOUND"))?;
+            .ok_or(story_core::StoryCoreError::Domain(
+                "OAUTH_SESSION_NOT_FOUND",
+            ))?;
 
-        let (code, returned_state) = match opts.code.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        let (code, returned_state) = match opts
+            .code
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
             Some(manual_code) => (manual_code.to_owned(), opts.state.unwrap_or_default()),
             None => {
                 let rx = session
                     .rx
                     .ok_or(story_core::StoryCoreError::Domain("OAUTH_CODE_REQUIRED"))?;
-                let timeout = Duration::from_secs(u64::from(opts.timeout_secs.unwrap_or(120).clamp(5, 300)));
+                let timeout =
+                    Duration::from_secs(u64::from(opts.timeout_secs.unwrap_or(120).clamp(5, 300)));
                 let payload = tokio::time::timeout(timeout, rx)
                     .await
                     .map_err(|_| story_core::StoryCoreError::Domain("OAUTH_TIMEOUT"))?

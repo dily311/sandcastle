@@ -40,21 +40,42 @@ pub type MediaResult = std::result::Result<Media, ProviderCallError>;
 
 /// The most a request can cost, before it is sent.
 pub fn estimate_speech(pricing: &Pricing, request: &SpeechRequest) -> Result<i64> {
-    let chars = u32::try_from(request.text.chars().count()).map_err(|_| ProviderError::Validation)?;
-    pricing.estimate_reservation(0, chars.saturating_mul(4), chars.saturating_mul(SPEECH_TOKENS_PER_CHAR).saturating_add(200))
+    let chars =
+        u32::try_from(request.text.chars().count()).map_err(|_| ProviderError::Validation)?;
+    pricing.estimate_reservation(
+        0,
+        chars.saturating_mul(4),
+        chars
+            .saturating_mul(SPEECH_TOKENS_PER_CHAR)
+            .saturating_add(200),
+    )
 }
 pub fn estimate_image(pricing: &Pricing, request: &ImageRequest) -> Result<i64> {
-    let chars = u32::try_from(request.prompt.chars().count()).map_err(|_| ProviderError::Validation)?;
+    let chars =
+        u32::try_from(request.prompt.chars().count()).map_err(|_| ProviderError::Validation)?;
     pricing.estimate_reservation(0, chars.saturating_mul(4), IMAGE_TOKENS)
 }
 
 /// The closest ratio Gemini accepts.
 fn aspect_ratio(width: u32, height: u32) -> &'static str {
     let wanted = f64::from(width.max(1)) / f64::from(height.max(1));
-    [("9:16", 9.0 / 16.0), ("2:3", 2.0 / 3.0), ("3:4", 0.75), ("1:1", 1.0), ("4:3", 4.0 / 3.0), ("3:2", 1.5), ("16:9", 16.0 / 9.0)]
-        .into_iter()
-        .min_by(|a, b| (a.1 / wanted).ln().abs().total_cmp(&(b.1 / wanted).ln().abs()))
-        .map_or("1:1", |(name, _)| name)
+    [
+        ("9:16", 9.0 / 16.0),
+        ("2:3", 2.0 / 3.0),
+        ("3:4", 0.75),
+        ("1:1", 1.0),
+        ("4:3", 4.0 / 3.0),
+        ("3:2", 1.5),
+        ("16:9", 16.0 / 9.0),
+    ]
+    .into_iter()
+    .min_by(|a, b| {
+        (a.1 / wanted)
+            .ln()
+            .abs()
+            .total_cmp(&(b.1 / wanted).ln().abs())
+    })
+    .map_or("1:1", |(name, _)| name)
 }
 fn gemini_speech(r: &SpeechRequest) -> Value {
     json!({
@@ -131,16 +152,26 @@ fn gemini_media(body: &[u8]) -> Result<Media> {
     let mut bytes = STANDARD
         .decode(data["data"].as_str().unwrap_or_default())
         .map_err(|_| ProviderError::Stream)?;
-    let mime = data["mimeType"].as_str().unwrap_or_default().to_ascii_lowercase();
+    let mime = data["mimeType"]
+        .as_str()
+        .unwrap_or_default()
+        .to_ascii_lowercase();
     if mime.starts_with("audio/l16") || mime.contains("pcm") {
-        let rate = mime.split("rate=").nth(1).and_then(|r| r.split(';').next()?.trim().parse().ok());
+        let rate = mime
+            .split("rate=")
+            .nth(1)
+            .and_then(|r| r.split(';').next()?.trim().parse().ok());
         bytes = wav(&bytes, rate.unwrap_or(24_000));
     }
     let meta = &v["usageMetadata"];
-    let usage = match (wire::count(meta, "promptTokenCount")?, wire::count(meta, "candidatesTokenCount")?) {
+    let usage = match (
+        wire::count(meta, "promptTokenCount")?,
+        wire::count(meta, "candidatesTokenCount")?,
+    ) {
         (Some(input_tokens), Some(output)) => Some(Usage {
             input_tokens,
-            output_tokens: output.saturating_add(wire::count(meta, "thoughtsTokenCount")?.unwrap_or(0)),
+            output_tokens: output
+                .saturating_add(wire::count(meta, "thoughtsTokenCount")?.unwrap_or(0)),
             ..Default::default()
         }),
         _ => None,
@@ -148,7 +179,10 @@ fn gemini_media(body: &[u8]) -> Result<Media> {
     Ok(Media { bytes, usage })
 }
 
-async fn send(request: reqwest::RequestBuilder, cancel: &CancellationToken) -> std::result::Result<Vec<u8>, ProviderCallError> {
+async fn send(
+    request: reqwest::RequestBuilder,
+    cancel: &CancellationToken,
+) -> std::result::Result<Vec<u8>, ProviderCallError> {
     let read = async {
         let mut res = request
             .timeout(TIMEOUT)
@@ -162,7 +196,11 @@ async fn send(request: reqwest::RequestBuilder, cancel: &CancellationToken) -> s
             });
         }
         let mut body = vec![];
-        while let Some(chunk) = res.chunk().await.map_err(|_| ProviderCallError::uncertain(ProviderError::Stream))? {
+        while let Some(chunk) = res
+            .chunk()
+            .await
+            .map_err(|_| ProviderCallError::uncertain(ProviderError::Stream))?
+        {
             if body.len().saturating_add(chunk.len()) > MAX_MEDIA_BODY_BYTES {
                 return Err(ProviderCallError::uncertain(ProviderError::Stream));
             }
@@ -184,16 +222,23 @@ pub enum MediaClient {
 }
 impl MediaClient {
     async fn gemini(&self, model: &str, body: Value, cancel: &CancellationToken) -> MediaResult {
-        let plain = !model.is_empty() && model.bytes().all(|b| b.is_ascii_alphanumeric() || b"-._".contains(&b));
+        let plain = !model.is_empty()
+            && model
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"-._".contains(&b));
         if !plain {
             return Err(ProviderCallError::unbilled(ProviderError::Validation));
         }
         let request = match self {
             Self::Studio(key) => {
-                let mut header = reqwest::header::HeaderValue::from_str(key).map_err(|_| ProviderCallError::unbilled(ProviderError::Auth))?;
+                let mut header = reqwest::header::HeaderValue::from_str(key)
+                    .map_err(|_| ProviderCallError::unbilled(ProviderError::Auth))?;
                 header.set_sensitive(true);
                 client()?
-                    .post(format!("{}/v1beta/models/{model}:generateContent", wire::STUDIO))
+                    .post(format!(
+                        "{}/v1beta/models/{model}:generateContent",
+                        wire::STUDIO
+                    ))
                     .header("x-goog-api-key", header)
             }
             Self::Vertex(adapter) => adapter
@@ -202,7 +247,8 @@ impl MediaClient {
                 .map_err(ProviderCallError::unbilled)?,
             Self::NovelAi(_) => return Err(ProviderCallError::unbilled(ProviderError::Validation)),
         };
-        gemini_media(&send(request.json(&body), cancel).await?).map_err(ProviderCallError::uncertain)
+        gemini_media(&send(request.json(&body), cancel).await?)
+            .map_err(ProviderCallError::uncertain)
     }
     pub async fn speech(&self, r: &SpeechRequest, cancel: &CancellationToken) -> MediaResult {
         let Self::NovelAi(key) = self else {
@@ -247,14 +293,29 @@ mod tests {
                 "usageMetadata":{"promptTokenCount":12,"candidatesTokenCount":100,"thoughtsTokenCount":3}})
             .to_string()
         };
-        let got = gemini_media(answer("audio/L16;codec=pcm;rate=16000", &[1, 2, 3, 4]).as_bytes()).unwrap();
-        assert_eq!((&got.bytes[..4], &got.bytes[8..16], got.bytes.len()), (&b"RIFF"[..], &b"WAVEfmt "[..], 48));
-        assert_eq!(u32::from_le_bytes(got.bytes[24..28].try_into().unwrap()), 16_000);
+        let got = gemini_media(answer("audio/L16;codec=pcm;rate=16000", &[1, 2, 3, 4]).as_bytes())
+            .unwrap();
+        assert_eq!(
+            (&got.bytes[..4], &got.bytes[8..16], got.bytes.len()),
+            (&b"RIFF"[..], &b"WAVEfmt "[..], 48)
+        );
+        assert_eq!(
+            u32::from_le_bytes(got.bytes[24..28].try_into().unwrap()),
+            16_000
+        );
         assert_eq!(&got.bytes[36..40], b"data");
         let usage = got.usage.unwrap();
         assert_eq!((usage.input_tokens, usage.output_tokens), (12, 103));
-        assert_eq!(gemini_media(answer("image/png", b"png").as_bytes()).unwrap().bytes, b"png");
-        for refused in [json!({"candidates":[{"finishReason":"SAFETY"}]}), json!({"promptFeedback":{}})] {
+        assert_eq!(
+            gemini_media(answer("image/png", b"png").as_bytes())
+                .unwrap()
+                .bytes,
+            b"png"
+        );
+        for refused in [
+            json!({"candidates":[{"finishReason":"SAFETY"}]}),
+            json!({"promptFeedback":{}}),
+        ] {
             assert!(gemini_media(refused.to_string().as_bytes()).is_err());
         }
     }
@@ -271,12 +332,24 @@ mod tests {
         let now = 1_797_900_000_000;
         let speech = Pricing::resolve("gemini", "gemini-3.8-flash-tts", "", now).unwrap();
         // A real call: 14 characters, 12 tokens in, 103 out.
-        let request = SpeechRequest { text: "안녕, 다시 만나서 반가워.".into(), ..Default::default() };
-        let real = speech.settle(&Usage { input_tokens: 12, output_tokens: 103, ..Default::default() }).unwrap();
+        let request = SpeechRequest {
+            text: "안녕, 다시 만나서 반가워.".into(),
+            ..Default::default()
+        };
+        let real = speech
+            .settle(&Usage {
+                input_tokens: 12,
+                output_tokens: 103,
+                ..Default::default()
+            })
+            .unwrap();
         assert!(estimate_speech(&speech, &request).unwrap() >= real);
         let image = Pricing::resolve("vertex", "gemini-3.1-flash-image", "global", now).unwrap();
         assert!(estimate_image(&image, &ImageRequest::default()).unwrap() >= 67_200);
-        assert_eq!(Pricing::resolve("novelai", "v2", "", now).unwrap(), Pricing::default());
+        assert_eq!(
+            Pricing::resolve("novelai", "v2", "", now).unwrap(),
+            Pricing::default()
+        );
         assert!(Pricing::resolve("gemini", "gemini-9-image", "", now).is_err());
     }
 }

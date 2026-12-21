@@ -429,7 +429,10 @@ async fn same_length_corrupted_local_blob_fails_push_closed_and_repairs_on_pull(
     let corrupt_same_len = b"corrupted-17-byte";
     assert_eq!(valid_bytes.len(), corrupt_same_len.len());
     let hash = a
-        .blob_put("application/octet-stream".into(), STANDARD.encode(valid_bytes))
+        .blob_put(
+            "application/octet-stream".into(),
+            STANDARD.encode(valid_bytes),
+        )
         .await
         .unwrap()["sha256"]
         .as_str()
@@ -439,10 +442,7 @@ async fn same_length_corrupted_local_blob_fails_push_closed_and_repairs_on_pull(
     // Publish valid blob + bundle from A so matching remote evidence exists in sync_remote_blobs.
     let first_push = sync(&a, &target_a, "push_only", true).await.unwrap();
     assert_eq!(first_push["blobsUploaded"], 1);
-    assert_eq!(
-        count(&a, "SELECT count(*) FROM sync_remote_blobs").await,
-        1
-    );
+    assert_eq!(count(&a, "SELECT count(*) FROM sync_remote_blobs").await, 1);
 
     // 1) Corrupt A's local blob in place with exact same byte length.
     // Even though matching remote evidence exists (and even with or without new events),
@@ -469,7 +469,9 @@ async fn same_length_corrupted_local_blob_fails_push_closed_and_repairs_on_pull(
 
     // Restore A's valid local blob so A can publish generation 2 cleanly.
     std::fs::write(&local_a_blob, valid_bytes).unwrap();
-    assert!(sync(&a, &target_a, "push_only", false).await.unwrap()["pushedBundleSha256"].is_string());
+    assert!(
+        sync(&a, &target_a, "push_only", false).await.unwrap()["pushedBundleSha256"].is_string()
+    );
 
     // 2) Pre-seed B's local blob directory with a same-length corrupted file for `hash`.
     // Pull MUST detect the SHA-256 mismatch, re-download from remote, and repair local bytes!

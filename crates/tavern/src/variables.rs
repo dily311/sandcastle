@@ -50,7 +50,11 @@ pub struct StatusPanel {
 }
 
 fn valid_key(key: &str) -> bool {
-    !key.is_empty() && key == key.trim() && key.chars().count() <= MAX_KEY_CHARS && !key.contains("::") && !key.contains(['{', '}', '<', '>'])
+    !key.is_empty()
+        && key == key.trim()
+        && key.chars().count() <= MAX_KEY_CHARS
+        && !key.contains("::")
+        && !key.contains(['{', '}', '<', '>'])
 }
 
 pub fn parse_status_panel(bytes: &[u8]) -> Result<StatusPanel> {
@@ -61,7 +65,9 @@ pub fn parse_status_panel(bytes: &[u8]) -> Result<StatusPanel> {
         && panel.variables.iter().all(|d| {
             valid_key(&d.key)
                 && keys.insert(&d.key)
-                && d.default.as_ref().is_none_or(|v| coerce(d.kind, v).is_some())
+                && d.default
+                    .as_ref()
+                    .is_none_or(|v| coerce(d.kind, v).is_some())
                 && d.min.zip(d.max).is_none_or(|(lo, hi)| lo <= hi)
                 && d.max_step.is_none_or(|n| n > 0.0)
         });
@@ -71,7 +77,9 @@ pub fn parse_status_panel(bytes: &[u8]) -> Result<StatusPanel> {
 pub type Values = BTreeMap<String, Value>;
 
 pub fn text(value: &Value) -> String {
-    value.as_str().map_or_else(|| value.to_string(), str::to_owned)
+    value
+        .as_str()
+        .map_or_else(|| value.to_string(), str::to_owned)
 }
 fn number(n: f64) -> Option<Value> {
     if n.fract() == 0.0 && n.abs() < 9e15 {
@@ -81,21 +89,34 @@ fn number(n: f64) -> Option<Value> {
     }
 }
 fn as_number(value: &Value) -> Option<f64> {
-    value.as_f64().or_else(|| value.as_str()?.trim().parse().ok()).filter(|n| n.is_finite())
+    value
+        .as_f64()
+        .or_else(|| value.as_str()?.trim().parse().ok())
+        .filter(|n| n.is_finite())
 }
 fn coerce(kind: VariableKind, value: &Value) -> Option<Value> {
     match kind {
         VariableKind::Number => number(as_number(value)?),
-        VariableKind::Boolean => value.as_bool().or_else(|| value.as_str()?.trim().parse().ok()).map(Value::Bool),
+        VariableKind::Boolean => value
+            .as_bool()
+            .or_else(|| value.as_str()?.trim().parse().ok())
+            .map(Value::Bool),
         VariableKind::Text if value.is_array() || value.is_object() || value.is_null() => None,
-        VariableKind::Text => Some(text(value)).filter(|t| t.len() <= MAX_VALUE_BYTES).map(Value::String),
+        VariableKind::Text => Some(text(value))
+            .filter(|t| t.len() <= MAX_VALUE_BYTES)
+            .map(Value::String),
     }
 }
 /// Without a definition the spelling decides, like SillyTavern does.
 fn untyped(value: &Value) -> Option<Value> {
     match value {
         Value::String(s) => {
-            let plain = s.trim().parse::<f64>().ok().and_then(number).filter(|n| text(n) == s.trim());
+            let plain = s
+                .trim()
+                .parse::<f64>()
+                .ok()
+                .and_then(number)
+                .filter(|n| text(n) == s.trim());
             plain.or_else(|| coerce(VariableKind::Text, value))
         }
         Value::Number(_) | Value::Bool(_) => Some(value.clone()),
@@ -122,7 +143,11 @@ fn next_tag(text: &str) -> Option<(&str, &str, &str)> {
     let start = lower.find(OPEN)?;
     let inner = start + lower[start..].find('>')? + 1;
     let end = inner + lower[inner..].find(CLOSE)?;
-    Some((&text[..start], &text[inner..end], &text[end + CLOSE.len()..]))
+    Some((
+        &text[..start],
+        &text[inner..end],
+        &text[end + CLOSE.len()..],
+    ))
 }
 
 /// Calls `found` for each setter macro and returns the text without them.
@@ -242,7 +267,11 @@ pub struct VariableState {
 impl VariableState {
     /// Later panels win, so pass the most specific one last.
     pub fn new<'a>(panels: impl IntoIterator<Item = &'a StatusPanel>) -> Self {
-        let defs = panels.into_iter().flat_map(|p| &p.variables).map(|d| (d.key.clone(), d.clone())).collect();
+        let defs = panels
+            .into_iter()
+            .flat_map(|p| &p.variables)
+            .map(|d| (d.key.clone(), d.clone()))
+            .collect();
         Self {
             defs,
             values: Values::new(),
@@ -258,21 +287,33 @@ impl VariableState {
     pub fn apply(&mut self, change: &Change, trusted: bool) -> Option<Applied> {
         let def = self.defs.get(&change.key);
         let allowed = trusted || def.map_or(change.macro_form, |d| d.ai_write);
-        if !allowed || (!self.values.contains_key(&change.key) && self.values.len() >= MAX_VARIABLES) {
+        if !allowed
+            || (!self.values.contains_key(&change.key) && self.values.len() >= MAX_VARIABLES)
+        {
             return None;
         }
         let from = self.get(&change.key);
         let old = from.as_ref().and_then(as_number);
         let mut to = match &change.op {
             Op::Set(value) => def.map_or_else(|| untyped(value), |d| coerce(d.kind, value))?,
-            Op::Add(_) if def.is_some_and(|d| d.kind != VariableKind::Number) || (from.is_some() && old.is_none()) => return None,
+            Op::Add(_)
+                if def.is_some_and(|d| d.kind != VariableKind::Number)
+                    || (from.is_some() && old.is_none()) =>
+            {
+                return None
+            }
             Op::Add(n) => number(old.unwrap_or(0.0) + n)?,
         };
-        if let Some((def, mut n)) = def.filter(|d| d.kind == VariableKind::Number).zip(as_number(&to)) {
+        if let Some((def, mut n)) = def
+            .filter(|d| d.kind == VariableKind::Number)
+            .zip(as_number(&to))
+        {
             if let Some((step, old)) = def.max_step.zip(old).filter(|_| !trusted) {
                 n = n.clamp(old - step, old + step);
             }
-            n = n.max(def.min.unwrap_or(f64::MIN)).min(def.max.unwrap_or(f64::MAX));
+            n = n
+                .max(def.min.unwrap_or(f64::MIN))
+                .min(def.max.unwrap_or(f64::MAX));
             to = number(n)?;
         }
         if from.as_ref() == Some(&to) {
@@ -286,7 +327,10 @@ impl VariableState {
         })
     }
     pub fn read(&mut self, body: &str, trusted: bool) -> Vec<Applied> {
-        variable_changes(body).iter().filter_map(|c| self.apply(c, trusted)).collect()
+        variable_changes(body)
+            .iter()
+            .filter_map(|c| self.apply(c, trusted))
+            .collect()
     }
     /// One line per variable the model may see.
     pub fn prompt_lines(&self) -> Vec<String> {
@@ -313,7 +357,9 @@ impl VariableState {
                     "" => String::new(),
                     text => format!(" — {text}"),
                 };
-                let value = self.get(&d.key).map_or_else(|| "(unset)".to_owned(), |v| text(&v));
+                let value = self
+                    .get(&d.key)
+                    .map_or_else(|| "(unset)".to_owned(), |v| text(&v));
                 format!("- {} ({}){meaning}: {value}", d.key, notes.join(", "))
             })
             .collect()
@@ -330,7 +376,9 @@ impl VariableState {
                 continue;
             };
             let whole = format!("{{{{{inner}}}}}");
-            let getter = inner.split_once("::").filter(|(name, _)| name.trim().eq_ignore_ascii_case("getvar"));
+            let getter = inner
+                .split_once("::")
+                .filter(|(name, _)| name.trim().eq_ignore_ascii_case("getvar"));
             if let Some((_, key)) = getter {
                 out.push_str(&self.get(key.trim()).map(|v| text(&v)).unwrap_or_default());
             } else {
@@ -375,7 +423,9 @@ pub fn render_panel(template: &str, state: &VariableState, character: &str, user
         let name = inner.trim();
         match name.split_once("::") {
             Some((get, key)) if get.trim().eq_ignore_ascii_case("getvar") => {
-                out.push_str(&escape(&state.get(key.trim()).map(|v| text(&v)).unwrap_or_default()));
+                out.push_str(&escape(
+                    &state.get(key.trim()).map(|v| text(&v)).unwrap_or_default(),
+                ));
             }
             None if name.eq_ignore_ascii_case("char") => out.push_str(&escape(character)),
             None if name.eq_ignore_ascii_case("user") => out.push_str(&escape(user)),
@@ -411,10 +461,22 @@ mod tests {
         let mut s = state();
         let body = r#"다쳤다. <updateVar>{"add":{"hp":-30,"unknown":1},"set":{"door":"true","secret":"told"}}</updateVar>"#;
         let applied = s.read(body, false);
-        assert_eq!(applied.iter().map(|a| (a.key.as_str(), a.to.clone())).collect::<Vec<_>>(), [("door", json!(true)), ("hp", json!(40))]);
+        assert_eq!(
+            applied
+                .iter()
+                .map(|a| (a.key.as_str(), a.to.clone()))
+                .collect::<Vec<_>>(),
+            [("door", json!(true)), ("hp", json!(40))]
+        );
         assert_eq!(applied[1].from, Some(json!(50)));
-        s.read(r#"<updateVar>{"set":{"hp":500,"secret":"told"}}</updateVar>"#, true);
-        assert_eq!((s.get("hp"), s.get("secret")), (Some(json!(100)), Some(json!("told"))));
+        s.read(
+            r#"<updateVar>{"set":{"hp":500,"secret":"told"}}</updateVar>"#,
+            true,
+        );
+        assert_eq!(
+            (s.get("hp"), s.get("secret")),
+            (Some(json!(100)), Some(json!("told")))
+        );
         assert!(s.read(r#"<updateVar>{"set":{"hp":[1],"door":"maybe"}}</updateVar><updateVar>broken</updateVar>"#, true).is_empty());
     }
 
@@ -422,18 +484,41 @@ mod tests {
     fn sillytavern_macros_need_no_definition() {
         let mut s = state();
         s.read("{{setvar::gold::10}}{{addvar::gold::2.5}}{{incvar::day}}{{setvar::mood::happy}}{{addvar::mood::1}}", false);
-        assert_eq!((s.get("gold"), s.get("day"), s.get("mood")), (Some(json!(12.5)), Some(json!(1)), Some(json!("happy"))));
+        assert_eq!(
+            (s.get("gold"), s.get("day"), s.get("mood")),
+            (Some(json!(12.5)), Some(json!(1)), Some(json!("happy")))
+        );
         s.read("{{setvar::secret::told}}{{setvar::code::007}}", false);
-        assert_eq!(s.get("secret"), Some(json!("none")), "a defined variable keeps its rules");
+        assert_eq!(
+            s.get("secret"),
+            Some(json!("none")),
+            "a defined variable keeps its rules"
+        );
         assert_eq!(s.get("code"), Some(json!("007")));
-        assert_eq!(s.expand("{{setvar::a::1}}[{{getvar::a}}/{{getvar::gold}}/{{getvar::none}}] {{char}} {{open"), "[1/12.5/] {{char}} {{open");
+        assert_eq!(
+            s.expand(
+                "{{setvar::a::1}}[{{getvar::a}}/{{getvar::gold}}/{{getvar::none}}] {{char}} {{open"
+            ),
+            "[1/12.5/] {{char}} {{open"
+        );
     }
 
     #[test]
     fn readers_never_see_the_machinery() {
-        assert_eq!(strip_variables("안녕. \n<updateVar>{\"add\":{\"hp\":1}}</updateVar>\n"), "안녕.");
-        assert_eq!(strip_variables("a<UPDATEVAR x=1>{}</updatevar>b{{setvar::a::b}}c"), "abc");
-        for partial in ["말 <", "말 <upd", "말 <updateVar>{\"set\"", "말 <updateVar>{}</update"] {
+        assert_eq!(
+            strip_variables("안녕. \n<updateVar>{\"add\":{\"hp\":1}}</updateVar>\n"),
+            "안녕."
+        );
+        assert_eq!(
+            strip_variables("a<UPDATEVAR x=1>{}</updatevar>b{{setvar::a::b}}c"),
+            "abc"
+        );
+        for partial in [
+            "말 <",
+            "말 <upd",
+            "말 <updateVar>{\"set\"",
+            "말 <updateVar>{}</update",
+        ] {
             assert_eq!(strip_variables(partial), "말", "{partial}");
         }
         for plain in ["1 < 2", "a <b>c</b> ", "{{char}} {{getvar::x}}"] {
@@ -445,7 +530,15 @@ mod tests {
     fn panels_escape_values_and_prompts_show_only_readable_ones() {
         let mut s = state();
         s.read("{{setvar::secret::<b>&}}", true);
-        assert_eq!(render_panel("<i>{{getvar::secret}}</i> {{char}} {{x}} {{getvar::hp}}", &s, "A<", "u"), "<i>&lt;b&gt;&amp;</i> A&lt; {{x}} 50");
+        assert_eq!(
+            render_panel(
+                "<i>{{getvar::secret}}</i> {{char}} {{x}} {{getvar::hp}}",
+                &s,
+                "A<",
+                "u"
+            ),
+            "<i>&lt;b&gt;&amp;</i> A&lt; {{x}} 50"
+        );
         assert_eq!(
             s.prompt_lines(),
             [
@@ -465,7 +558,10 @@ mod tests {
             json!({"variables":[{"key":"a","kind":"number","default":"x"}]}),
             json!({"variables":[{"key":"a","min":2,"max":1}]}),
         ] {
-            assert!(parse_status_panel(bad.to_string().as_bytes()).is_err(), "{bad}");
+            assert!(
+                parse_status_panel(bad.to_string().as_bytes()).is_err(),
+                "{bad}"
+            );
         }
     }
 }

@@ -10,11 +10,7 @@ use crate::variables;
 /// Values and filled panels after `at_seq`, or now without it.
 #[tauri::command]
 #[specta::specta]
-pub async fn story_variables_v1(
-    state: State<'_, AppState>,
-    story_id: String,
-    at_seq: Option<String>,
-) -> Result<StoryVariablesV1, IpcErrorV1> {
+pub async fn story_variables_v1(state: State<'_, AppState>, story_id: String, at_seq: Option<String>) -> Result<StoryVariablesV1, IpcErrorV1> {
     let story = required(story_id)?;
     let upto = at_seq.map(decimal).transpose()?;
     ready(&state)?
@@ -86,11 +82,7 @@ pub async fn story_variable_history_v1(state: State<'_, AppState>, story_id: Str
 /// Changes values by hand. The change belongs to this branch, like a message.
 #[tauri::command]
 #[specta::specta]
-pub async fn story_variables_set_v1(
-    state: State<'_, AppState>,
-    story_id: String,
-    values: Vec<VariableValueV1>,
-) -> Result<StoryVariablesV1, IpcErrorV1> {
+pub async fn story_variables_set_v1(state: State<'_, AppState>, story_id: String, values: Vec<VariableValueV1>) -> Result<StoryVariablesV1, IpcErrorV1> {
     let story = required(story_id)?;
     let values = values
         .into_iter()

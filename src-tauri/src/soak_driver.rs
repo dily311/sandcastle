@@ -8,10 +8,7 @@ use std::{
 };
 
 use serde_json::{json, Value};
-use task_core::{
-    CancelOutcome, FakeBehavior, FakeTaskSpec, TaskCoreError, TaskManager, TaskManagerConfig,
-    TaskRecord, TaskStatus,
-};
+use task_core::{CancelOutcome, FakeBehavior, FakeTaskSpec, TaskCoreError, TaskManager, TaskManagerConfig, TaskRecord, TaskStatus};
 use tokio::time::{sleep, timeout};
 use uuid::Uuid;
 
@@ -22,11 +19,7 @@ const WAIT: Duration = Duration::from_secs(10);
 const POLL: Duration = Duration::from_millis(20);
 const KILL: &str = "mid_task_hard_kill";
 
-pub(super) fn configure(
-    mut config: TaskManagerConfig,
-    scenario: Option<&str>,
-    ctrl: &LifecycleController,
-) -> TaskManagerConfig {
+pub(super) fn configure(mut config: TaskManagerConfig, scenario: Option<&str>, ctrl: &LifecycleController) -> TaskManagerConfig {
     if scenario == Some(KILL) {
         // Keep the committed checkpoint live even if the external harness is slow.
         // A normal close must still be able to interrupt and join this worker.
@@ -98,12 +91,7 @@ async fn submit(mgr: &Arc<TaskManager>, behavior: FakeBehavior) -> SoakResult<Ta
     Ok(mgr.submit_fake(Uuid::new_v4().to_string(), spec).await?.task)
 }
 
-async fn wait_for(
-    mgr: &Arc<TaskManager>,
-    task: TaskRecord,
-    status: TaskStatus,
-    ready: impl Fn(&TaskRecord) -> bool,
-) -> SoakResult<TaskRecord> {
+async fn wait_for(mgr: &Arc<TaskManager>, task: TaskRecord, status: TaskStatus, ready: impl Fn(&TaskRecord) -> bool) -> SoakResult<TaskRecord> {
     // Replaying the same request ID and spec is an indexed, idempotent read.
     // Avoid materializing the entire task history on every poll of a long soak.
     let spec: FakeTaskSpec = serde_json::from_str(&task.spec_json)?;
@@ -118,11 +106,7 @@ async fn wait_for(
                 return Ok(current);
             }
             if !matches!(current.status, TaskStatus::Running | TaskStatus::Pending) {
-                return Err(format!(
-                    "{} expected {status:?}, got {:?} ({:?})",
-                    task.id, current.status, current.error
-                )
-                .into());
+                return Err(format!("{} expected {status:?}, got {:?} ({:?})", task.id, current.status, current.error).into());
             }
             sleep(POLL).await;
         }
@@ -171,10 +155,8 @@ async fn release_worker_panic(mgr: &Arc<TaskManager>) -> SoakResult<Value> {
         return Err("unexpected post-panic result".into());
     }
     mgr.verify_invariants().await?;
-    Ok(
-        json!({"details": {"failedTaskId": panic.id, "completedTaskId": done.id,
-        "error": panic.error, "hasUnresolvedEffect": panic.has_unresolved_effect}}),
-    )
+    Ok(json!({"details": {"failedTaskId": panic.id, "completedTaskId": done.id,
+        "error": panic.error, "hasUnresolvedEffect": panic.has_unresolved_effect}}))
 }
 
 async fn mid_task_hard_kill(mgr: &Arc<TaskManager>, logs: &Path) -> SoakResult<Value> {
@@ -210,9 +192,7 @@ async fn verify_recovery_and_resume(mgr: &Arc<TaskManager>, logs: &Path) -> Soak
     let interrupted = snapshot
         .tasks
         .into_iter()
-        .find(|t| {
-            t.status == TaskStatus::Interrupted && t.has_unresolved_effect && flag["taskId"] == t.id
-        })
+        .find(|t| t.status == TaskStatus::Interrupted && t.has_unresolved_effect && flag["taskId"] == t.id)
         .ok_or("missing interrupted task with unresolved dispatch from ready flag")?;
     let id = &interrupted.id;
     let version = interrupted.version;
@@ -240,8 +220,7 @@ async fn cancel_hang(mgr: &Arc<TaskManager>, cooperative: bool) -> SoakResult<()
     let running = wait_for(mgr, task, TaskStatus::Running, |t| t.has_unresolved_effect).await?;
     match mgr.cancel(&running.id, running.version).await? {
         CancelOutcome::Cancelled {
-            cancelled_attempt_id: Some(_),
-            ..
+            cancelled_attempt_id: Some(_), ..
         } => Ok(()),
         other => Err(format!("unexpected cancellation: {other:?}").into()),
     }
@@ -318,17 +297,13 @@ mod tests {
         let mgr = TaskManager::open_file_default(dir.path().join("tasks.db")).unwrap();
         let logs = dir.path().join("logs");
         let result = logs.join("soak_result.json");
-        run("release_worker_panic".into(), mgr.clone(), logs.clone())
-            .await
-            .unwrap();
+        run("release_worker_panic".into(), mgr.clone(), logs.clone()).await.unwrap();
         let report = read_json(&result);
         assert_eq!(report["scenario"], "release_worker_panic");
         assert_eq!(report["passed"], true, "{report}");
         assert_eq!(report["details"]["error"]["code"], "TASK_WORKER_PANIC");
         assert_eq!(report["details"]["hasUnresolvedEffect"], true);
-        run("verify_recovery_and_resume".into(), mgr.clone(), logs)
-            .await
-            .unwrap();
+        run("verify_recovery_and_resume".into(), mgr.clone(), logs).await.unwrap();
         let report = read_json(&result);
         assert_eq!(report["scenario"], "verify_recovery_and_resume");
         assert_eq!(report["passed"], false);
@@ -348,14 +323,7 @@ mod tests {
             assert_eq!(report[status.as_str()], count);
         }
         let stats = mgr.health_stats().await;
-        assert_eq!(
-            (
-                stats.active_workers,
-                stats.available_permits,
-                stats.leaked_workers
-            ),
-            (0, 4, 0)
-        );
+        assert_eq!((stats.active_workers, stats.available_permits, stats.leaked_workers), (0, 4, 0));
         assert_eq!(mgr.shutdown(WAIT).await, ShutdownDrainOutcome::ClosedCleanly);
     }
 
@@ -366,8 +334,7 @@ mod tests {
             let dir = PathBuf::from(path);
             let ctrl = LifecycleController::new(Default::default());
             let config = configure(TaskManagerConfig::default(), Some(KILL), &ctrl);
-            let mgr =
-                TaskManager::open_file(dir.join("tasks.db"), Arc::new(NoopEventSink), config).unwrap();
+            let mgr = TaskManager::open_file(dir.join("tasks.db"), Arc::new(NoopEventSink), config).unwrap();
             run(KILL.into(), mgr, dir.join("logs")).await.unwrap();
             panic!("hard-kill driver returned before external kill");
         }
@@ -376,10 +343,7 @@ mod tests {
         let logs = dir.path().join("logs");
         let flag = logs.join("soak_ready.flag");
         let mut child = std::process::Command::new(std::env::current_exe().unwrap())
-            .args([
-                "--exact",
-                "soak_driver::tests::hard_kill_then_resume_flagged_task",
-            ])
+            .args(["--exact", "soak_driver::tests::hard_kill_then_resume_flagged_task"])
             .env(CHILD_DIR, dir.path())
             .spawn()
             .unwrap();
@@ -396,9 +360,7 @@ mod tests {
         assert_eq!(ready["taskId"], task.id);
         assert_eq!(ready["version"], task.version - 1);
         assert_eq!(task.attempts[0].checkpoint_seq, 1);
-        run("verify_recovery_and_resume".into(), mgr.clone(), logs.clone())
-            .await
-            .unwrap();
+        run("verify_recovery_and_resume".into(), mgr.clone(), logs.clone()).await.unwrap();
         let report = read_json(&logs.join("soak_result.json"));
         assert_eq!(report["passed"], true, "{report}");
         assert_eq!(report["details"]["taskId"], ready["taskId"]);

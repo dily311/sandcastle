@@ -115,7 +115,10 @@ pub fn rank_and_format_memories(m: &MemorySnapshot, corpus: &[String], now: i64)
         } else {
             matched.clear();
             for text in [label, body.as_str()] {
-                for raw in text.split(|c: char| !c.is_alphanumeric()).filter(|s| !s.is_empty()) {
+                for raw in text
+                    .split(|c: char| !c.is_alphanumeric())
+                    .filter(|s| !s.is_empty())
+                {
                     let lower = raw.to_lowercase();
                     if query.contains(&lower) {
                         matched.insert(lower);

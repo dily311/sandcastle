@@ -10,7 +10,11 @@ use story_core::{self as s, StoryCoreError::Domain};
 use sync_core::blobs::Blob;
 use tokio::sync::Semaphore;
 
-use crate::{app_settings::MediaChoiceV1, ipc::{phase1_commands::provider_error, *}, story_store::StoryStore};
+use crate::{
+    app_settings::MediaChoiceV1,
+    ipc::{phase1_commands::provider_error, *},
+    story_store::StoryStore,
+};
 
 pub const ILLUSTRATION: &str = "illustration";
 const ILLUSTRATIONS: &str = "notice:illustrations";
@@ -46,9 +50,7 @@ async fn paid<T>(store: &StoryStore, profile: &str, pricing: p::Pricing, estimat
     };
     store
         .db
-        .execute_control_write(move |tx| {
-            p::BudgetLedger::finish_with_usage(tx, &key, status, amount, usage.as_ref(), Utc::now()).map_err(provider_error)
-        })
+        .execute_control_write(move |tx| p::BudgetLedger::finish_with_usage(tx, &key, status, amount, usage.as_ref(), Utc::now()).map_err(provider_error))
         .await?;
     reply.map(|(value, _)| value).map_err(|err| provider_error(err.error))
 }
@@ -64,19 +66,11 @@ async fn choose(store: &StoryStore, choice: &MediaChoiceV1) -> s::Result<Chosen>
         return Err(DISABLED);
     }
     let id = choice.profile_id.clone().ok_or(Domain("PROVIDER_PROFILE_NOT_FOUND"))?;
-    let (profile, key) = store
-        .db
-        .execute_read(move |tx| p::profile_metadata(tx, &id).map_err(provider_error))
-        .await?;
+    let (profile, key) = store.db.execute_read(move |tx| p::profile_metadata(tx, &id).map_err(provider_error)).await?;
     let model = Some(choice.model.trim()).filter(|m| !m.is_empty()).unwrap_or(&profile.default_model).to_owned();
     let target = profile.pricing_target().map_err(provider_error)?;
     let pricing = p::Pricing::resolve(&profile.provider_kind, &model, &target, s::now_ms()).map_err(provider_error)?;
-    Ok(Chosen {
-        profile,
-        key,
-        model,
-        pricing,
-    })
+    Ok(Chosen { profile, key, model, pricing })
 }
 
 async fn write_text(store: &StoryStore, chosen: &Chosen, system: String, text: String) -> s::Result<String> {
@@ -158,10 +152,7 @@ pub async fn translate(store: &StoryStore, input: TranslateInputV1) -> s::Result
         store
             .db
             .execute_write(move |tx| {
-                tx.execute(
-                    "INSERT OR REPLACE INTO translations VALUES(?,?,?,?)",
-                    (key.0, key.1, saved, s::now_ms()),
-                )?;
+                tx.execute("INSERT OR REPLACE INTO translations VALUES(?,?,?,?)", (key.0, key.1, saved, s::now_ms()))?;
                 tx.execute(
                     "DELETE FROM translations WHERE (source_sha256,language) IN
                      (SELECT source_sha256,language FROM translations ORDER BY created_at DESC LIMIT -1 OFFSET ?)",
@@ -176,12 +167,7 @@ pub async fn translate(store: &StoryStore, input: TranslateInputV1) -> s::Result
 }
 
 fn client(store: &StoryStore, chosen: &Chosen) -> s::Result<p::MediaClient> {
-    let secret = || {
-        chosen
-            .profile
-            .credential(store.secrets.as_ref(), chosen.key.as_deref())
-            .map_err(provider_error)
-    };
+    let secret = || chosen.profile.credential(store.secrets.as_ref(), chosen.key.as_deref()).map_err(provider_error);
     Ok(match chosen.profile.provider_kind.as_str() {
         "gemini" => p::MediaClient::Studio(secret()?.expose().to_owned()),
         "novelai" => p::MediaClient::NovelAi(secret()?.expose().to_owned()),

@@ -561,7 +561,10 @@ impl FolderImport<'_> {
         let mut personas = vec![];
         let mut seen = HashSet::new();
         for entry in file.iter().chain(&settings) {
-            let result = archive.read(entry).map_err(parse_error).and_then(|b| t::parse_personas(&b).map_err(parse_error));
+            let result = archive
+                .read(entry)
+                .map_err(parse_error)
+                .and_then(|b| t::parse_personas(&b).map_err(parse_error));
             for persona in self.keep(entry.name(), result)?.unwrap_or_default() {
                 if seen.insert(persona.avatar.clone()) {
                     personas.push(persona);
@@ -569,7 +572,10 @@ impl FolderImport<'_> {
             }
         }
         if let Some(entry) = &settings {
-            let result = archive.read(entry).map_err(parse_error).and_then(|b| t::settings_regex(&b).map_err(parse_error));
+            let result = archive
+                .read(entry)
+                .map_err(parse_error)
+                .and_then(|b| t::settings_regex(&b).map_err(parse_error));
             let scripts = self.keep(entry.name(), result)?.unwrap_or_default();
             if !scripts.is_empty() {
                 let decoded = decode(json(scripts)?.into_bytes(), "SillyTavern", ("global", None));
@@ -666,10 +672,7 @@ pub fn import_images(store: &StoryStore, input: AssetImportZipInputV1, progress:
     let mut skipped = std::mem::take(&mut archive.skipped);
     let mut staged = vec![];
     for (label, entry) in images {
-        let blob = archive
-            .read(&entry)
-            .map_err(parse_error)
-            .and_then(|bytes| stage_image(&store.data_dir, &bytes));
+        let blob = archive.read(&entry).map_err(parse_error).and_then(|bytes| stage_image(&store.data_dir, &bytes));
         match blob {
             Ok(blob) => {
                 labels.push(label.clone());
@@ -710,9 +713,7 @@ pub fn import_images(store: &StoryStore, input: AssetImportZipInputV1, progress:
 pub fn card_of(person: &s::PersonRecord, library: &[s::LibraryItem]) -> t::Card {
     let mut card: t::Card = serde_json::from_str(&person.card_json).unwrap_or_default();
     card.name = person.name.clone();
-    let owned = library
-        .iter()
-        .filter(|x| x.scope == "character" && x.scope_id.as_deref() == Some(&person.id));
+    let owned = library.iter().filter(|x| x.scope == "character" && x.scope_id.as_deref() == Some(&person.id));
     for item in owned {
         if item.kind == "lorebook" && card.character_book.is_none() {
             card.character_book = serde_json::from_str(&item.data_json).ok();
@@ -773,11 +774,7 @@ type Writer = ArchiveWriter<std::io::BufWriter<File>>;
 
 fn export_charx(store: &StoryStore, id: &str, writer: &mut Writer) -> s::Result<TavernArchiveCountsV1> {
     let id = id.to_owned();
-    let (person, library) = Handle::current().block_on(
-        store
-            .db
-            .execute_read(move |tx| Ok((s::person(tx, &id)?, s::library_list(tx, None, false)?))),
-    )?;
+    let (person, library) = Handle::current().block_on(store.db.execute_read(move |tx| Ok((s::person(tx, &id)?, s::library_list(tx, None, false)?))))?;
     let mut counts = TavernArchiveCountsV1 {
         characters: 1,
         ..Default::default()

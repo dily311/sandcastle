@@ -65,8 +65,14 @@ fn tier_and_endpoint_prices() -> Result<()> {
         let reg = Pricing::resolve("vertex", model, "us-central1", 0)?;
         assert_eq!(reg.base.input, (exp_in * 110).div_ceil(100));
     }
-    assert_eq!(provider_min_cache_tokens("vertex", "gemini-3.8-flash"), 4096);
-    assert_eq!(provider_min_cache_tokens("gemini", "gemini-2.5-flash"), 2048);
+    assert_eq!(
+        provider_min_cache_tokens("vertex", "gemini-3.8-flash"),
+        4096
+    );
+    assert_eq!(
+        provider_min_cache_tokens("gemini", "gemini-2.5-flash"),
+        2048
+    );
     Ok(())
 }
 struct NoReads;

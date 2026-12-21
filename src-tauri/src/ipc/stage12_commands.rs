@@ -8,8 +8,8 @@ use provider_core as p;
 use serde_json::json;
 use story_core::{self as s, read_view as rv, schedule as q};
 use sync_core::oauth::{OAuthCompleteOptions, OAuthStartOptions};
-use tavern as t;
 use tauri::State;
+use tavern as t;
 
 use crate::{
     app_settings::{AppSettingsPatchV1, AppSettingsV1},
@@ -18,10 +18,7 @@ use crate::{
         contract::{IpcErrorV1, TaskSubmitResultV1},
         extras_contract::TavernExportResultV1,
         phase1_contract::{EventRecordV1, PersonRecordV1, StoryRecordV1},
-        phase5_contract::{
-            CharacterRoutineV1, EraSkinV1, RoutineStatusV1, ScheduledEventV1,
-            StoryEraSettingsV1, StoryThreadV1, SurfaceKindV1,
-        },
+        phase5_contract::{CharacterRoutineV1, EraSkinV1, RoutineStatusV1, ScheduledEventV1, StoryEraSettingsV1, StoryThreadV1, SurfaceKindV1},
         phase6_contract::SyncStatusV1,
         stage12_contract::*,
     },
@@ -30,10 +27,7 @@ use crate::{
 };
 
 use super::{
-    phase1_commands::{
-        content, decimal, error, ids, invalid, normalize_optional_id, provider_error, ready,
-        required, track,
-    },
+    phase1_commands::{content, decimal, error, ids, invalid, normalize_optional_id, provider_error, ready, required, track},
     require_engine,
 };
 
@@ -77,13 +71,7 @@ fn routine_v1(r: q::RoutineRecord) -> Result<CharacterRoutineV1, IpcErrorV1> {
 fn sanitize_stem(raw: &str, fallback: &str) -> String {
     let cleaned: String = raw
         .chars()
-        .map(|c| {
-            if c.is_alphanumeric() || matches!(c, '-' | '_' | ' ') {
-                c
-            } else {
-                '_'
-            }
-        })
+        .map(|c| if c.is_alphanumeric() || matches!(c, '-' | '_' | ' ') { c } else { '_' })
         .collect();
     let trimmed = cleaned.trim().replace(' ', "_");
     if trimmed.is_empty() {
@@ -99,10 +87,7 @@ fn sanitize_stem(raw: &str, fallback: &str) -> String {
 
 #[tauri::command]
 #[specta::specta]
-pub async fn story_update_person_v1(
-    state: State<'_, AppState>,
-    input: UpdatePersonInputV1,
-) -> Result<PersonRecordV1, IpcErrorV1> {
+pub async fn story_update_person_v1(state: State<'_, AppState>, input: UpdatePersonInputV1) -> Result<PersonRecordV1, IpcErrorV1> {
     let store = ready(&state)?.operation().await;
     let req = s::UpdatePersonInput {
         id: required(input.id)?,
@@ -120,10 +105,7 @@ pub async fn story_update_person_v1(
 
 #[tauri::command]
 #[specta::specta]
-pub async fn story_update_v1(
-    state: State<'_, AppState>,
-    input: UpdateStoryInputV1,
-) -> Result<StoryRecordV1, IpcErrorV1> {
+pub async fn story_update_v1(state: State<'_, AppState>, input: UpdateStoryInputV1) -> Result<StoryRecordV1, IpcErrorV1> {
     let store = ready(&state)?.operation().await;
     let req = s::UpdateStoryInput {
         id: required(input.id)?,
@@ -132,31 +114,19 @@ pub async fn story_update_v1(
         clear_persona: input.clear_persona.unwrap_or(false),
         meta_json: input.meta_json,
     };
-    let row = store
-        .db
-        .execute_write(move |tx| s::update_story(tx, req))
-        .await
-        .map_err(|e| track(&state, e))?;
+    let row = store.db.execute_write(move |tx| s::update_story(tx, req)).await.map_err(|e| track(&state, e))?;
     row.try_into()
 }
 
 #[tauri::command]
 #[specta::specta]
-pub async fn person_set_assets_v1(
-    state: State<'_, AppState>,
-    input: EntityAssetsInputV1,
-) -> Result<PersonRecordV1, IpcErrorV1> {
+pub async fn person_set_assets_v1(state: State<'_, AppState>, input: EntityAssetsInputV1) -> Result<PersonRecordV1, IpcErrorV1> {
     let store = ready(&state)?.operation().await;
     let target_id = required(input.target_id)?;
     let assets = s::EntityAssets {
         avatar_blob_sha256: normalize_optional_id(input.avatar_blob_sha256),
         background_blob_sha256: normalize_optional_id(input.background_blob_sha256),
-        expressions: input
-            .expressions
-            .unwrap_or_default()
-            .into_iter()
-            .map(|e| (e.label, e.blob_sha256))
-            .collect(),
+        expressions: input.expressions.unwrap_or_default().into_iter().map(|e| (e.label, e.blob_sha256)).collect(),
     };
     let row = store
         .db
@@ -168,21 +138,13 @@ pub async fn person_set_assets_v1(
 
 #[tauri::command]
 #[specta::specta]
-pub async fn story_set_assets_v1(
-    state: State<'_, AppState>,
-    input: EntityAssetsInputV1,
-) -> Result<StoryRecordV1, IpcErrorV1> {
+pub async fn story_set_assets_v1(state: State<'_, AppState>, input: EntityAssetsInputV1) -> Result<StoryRecordV1, IpcErrorV1> {
     let store = ready(&state)?.operation().await;
     let target_id = required(input.target_id)?;
     let assets = s::EntityAssets {
         avatar_blob_sha256: normalize_optional_id(input.avatar_blob_sha256),
         background_blob_sha256: normalize_optional_id(input.background_blob_sha256),
-        expressions: input
-            .expressions
-            .unwrap_or_default()
-            .into_iter()
-            .map(|e| (e.label, e.blob_sha256))
-            .collect(),
+        expressions: input.expressions.unwrap_or_default().into_iter().map(|e| (e.label, e.blob_sha256)).collect(),
     };
     let row = store
         .db
@@ -194,10 +156,7 @@ pub async fn story_set_assets_v1(
 
 #[tauri::command]
 #[specta::specta]
-pub async fn provider_delete_profile_v1(
-    state: State<'_, AppState>,
-    profile_id: String,
-) -> Result<DeleteProfileResultV1, IpcErrorV1> {
+pub async fn provider_delete_profile_v1(state: State<'_, AppState>, profile_id: String) -> Result<DeleteProfileResultV1, IpcErrorV1> {
     let store = ready(&state)?.operation().await;
     let id = required(profile_id)?;
     let secrets = store.secrets.clone();
@@ -214,17 +173,10 @@ pub async fn provider_delete_profile_v1(
 
 #[tauri::command]
 #[specta::specta]
-pub async fn surface_get_era_v1(
-    state: State<'_, AppState>,
-    story_id: String,
-) -> Result<StoryEraSettingsV1, IpcErrorV1> {
+pub async fn surface_get_era_v1(state: State<'_, AppState>, story_id: String) -> Result<StoryEraSettingsV1, IpcErrorV1> {
     let store = ready(&state)?;
     let sid = required(story_id)?;
-    let row = store
-        .db
-        .execute_read(move |tx| s::get_era(tx, &sid))
-        .await
-        .map_err(|e| track(&state, e))?;
+    let row = store.db.execute_read(move |tx| s::get_era(tx, &sid)).await.map_err(|e| track(&state, e))?;
     Ok(StoryEraSettingsV1 {
         story_id: row.story_id,
         era_skin: decode::<EraSkinV1>(row.era_skin)?,
@@ -235,10 +187,7 @@ pub async fn surface_get_era_v1(
 
 #[tauri::command]
 #[specta::specta]
-pub async fn surface_mark_thread_read_v1(
-    state: State<'_, AppState>,
-    input: MarkThreadReadInputV1,
-) -> Result<StoryThreadV1, IpcErrorV1> {
+pub async fn surface_mark_thread_read_v1(state: State<'_, AppState>, input: MarkThreadReadInputV1) -> Result<StoryThreadV1, IpcErrorV1> {
     let store = ready(&state)?.operation().await;
     let sid = required(input.story_id)?;
     let tid = required(input.thread_id)?;
@@ -254,10 +203,7 @@ pub async fn surface_mark_thread_read_v1(
 
 #[tauri::command]
 #[specta::specta]
-pub async fn surface_delete_thread_v1(
-    state: State<'_, AppState>,
-    input: DeleteThreadInputV1,
-) -> Result<(), IpcErrorV1> {
+pub async fn surface_delete_thread_v1(state: State<'_, AppState>, input: DeleteThreadInputV1) -> Result<(), IpcErrorV1> {
     let store = ready(&state)?.operation().await;
     let sid = required(input.story_id)?;
     let tid = required(input.thread_id)?;
@@ -270,10 +216,7 @@ pub async fn surface_delete_thread_v1(
 
 #[tauri::command]
 #[specta::specta]
-pub async fn read_annotation_delete_v1(
-    state: State<'_, AppState>,
-    input: DeleteAnnotationInputV1,
-) -> Result<(), IpcErrorV1> {
+pub async fn read_annotation_delete_v1(state: State<'_, AppState>, input: DeleteAnnotationInputV1) -> Result<(), IpcErrorV1> {
     let store = ready(&state)?.operation().await;
     let sid = required(input.story_id)?;
     let viewer = required(input.viewer_id)?;
@@ -287,11 +230,7 @@ pub async fn read_annotation_delete_v1(
 
 #[tauri::command]
 #[specta::specta]
-pub async fn schedule_list_routines_v1(
-    state: State<'_, AppState>,
-    story_id: String,
-    person_id: Option<String>,
-) -> Result<Vec<CharacterRoutineV1>, IpcErrorV1> {
+pub async fn schedule_list_routines_v1(state: State<'_, AppState>, story_id: String, person_id: Option<String>) -> Result<Vec<CharacterRoutineV1>, IpcErrorV1> {
     let store = ready(&state)?;
     let sid = required(story_id)?;
     let pid = normalize_optional_id(person_id);
@@ -305,10 +244,7 @@ pub async fn schedule_list_routines_v1(
 
 #[tauri::command]
 #[specta::specta]
-pub async fn schedule_delete_routine_v1(
-    state: State<'_, AppState>,
-    input: DeleteRoutineInputV1,
-) -> Result<(), IpcErrorV1> {
+pub async fn schedule_delete_routine_v1(state: State<'_, AppState>, input: DeleteRoutineInputV1) -> Result<(), IpcErrorV1> {
     let store = ready(&state)?.operation().await;
     let sid = required(input.story_id)?;
     let rid = required(input.routine_id)?;
@@ -325,10 +261,7 @@ pub async fn schedule_delete_routine_v1(
 
 #[tauri::command]
 #[specta::specta]
-pub async fn story_timeline_page_v1(
-    state: State<'_, AppState>,
-    input: TimelinePageInputV1,
-) -> Result<TimelinePageV1, IpcErrorV1> {
+pub async fn story_timeline_page_v1(state: State<'_, AppState>, input: TimelinePageInputV1) -> Result<TimelinePageV1, IpcErrorV1> {
     let store = ready(&state)?;
     let sid = required(input.story_id)?;
     let channel = normalize_optional_id(input.channel);
@@ -338,16 +271,10 @@ pub async fn story_timeline_page_v1(
     let limit = input.limit.unwrap_or(50);
     let page = store
         .db
-        .execute_read(move |tx| {
-            s::timeline_page(tx, &sid, channel.as_deref(), &viewers, before, after, limit)
-        })
+        .execute_read(move |tx| s::timeline_page(tx, &sid, channel.as_deref(), &viewers, before, after, limit))
         .await
         .map_err(|e| track(&state, e))?;
-    let events: Vec<EventRecordV1> = page
-        .events
-        .into_iter()
-        .map(TryInto::try_into)
-        .collect::<Result<_, _>>()?;
+    let events: Vec<EventRecordV1> = page.events.into_iter().map(TryInto::try_into).collect::<Result<_, _>>()?;
     Ok(TimelinePageV1 {
         story: page.story.try_into()?,
         database_id: page.database_id,
@@ -361,11 +288,7 @@ pub async fn story_timeline_page_v1(
 
 #[tauri::command]
 #[specta::specta]
-pub async fn story_list_swipes_v1(
-    state: State<'_, AppState>,
-    story_id: String,
-    event_seq: String,
-) -> Result<Vec<EventSwipeV1>, IpcErrorV1> {
+pub async fn story_list_swipes_v1(state: State<'_, AppState>, story_id: String, event_seq: String) -> Result<Vec<EventSwipeV1>, IpcErrorV1> {
     let store = ready(&state)?;
     let sid = required(story_id)?;
     let seq = decimal(event_seq)?;
@@ -391,10 +314,7 @@ pub async fn story_list_swipes_v1(
 
 #[tauri::command]
 #[specta::specta]
-pub async fn schedule_delayed_reply_v1(
-    state: State<'_, AppState>,
-    input: ScheduleDelayedReplyInputV1,
-) -> Result<ScheduledEventV1, IpcErrorV1> {
+pub async fn schedule_delayed_reply_v1(state: State<'_, AppState>, input: ScheduleDelayedReplyInputV1) -> Result<ScheduledEventV1, IpcErrorV1> {
     let store = ready(&state)?;
     proactive::schedule_delayed_reply(store, input).await
 }
@@ -405,10 +325,7 @@ pub async fn schedule_delayed_reply_v1(
 
 #[tauri::command]
 #[specta::specta]
-pub async fn generate_action_v1(
-    state: State<'_, AppState>,
-    input: GenerateActionInputV1,
-) -> Result<TaskSubmitResultV1, IpcErrorV1> {
+pub async fn generate_action_v1(state: State<'_, AppState>, input: GenerateActionInputV1) -> Result<TaskSubmitResultV1, IpcErrorV1> {
     let store = ready(&state)?;
     let mgr = require_engine(&state)?;
     let res = actions::admit_action(store, &mgr, input).await?;
@@ -424,10 +341,7 @@ pub async fn generate_action_v1(
 
 #[tauri::command]
 #[specta::specta]
-pub async fn sync_oauth_start_v1(
-    state: State<'_, AppState>,
-    input: SyncOAuthStartInputV1,
-) -> Result<SyncOAuthStartResultV1, IpcErrorV1> {
+pub async fn sync_oauth_start_v1(state: State<'_, AppState>, input: SyncOAuthStartInputV1) -> Result<SyncOAuthStartResultV1, IpcErrorV1> {
     let _store = ready(&state)?;
     let res = state
         .oauth
@@ -450,10 +364,7 @@ pub async fn sync_oauth_start_v1(
 
 #[tauri::command]
 #[specta::specta]
-pub async fn sync_oauth_complete_v1(
-    state: State<'_, AppState>,
-    input: SyncOAuthCompleteInputV1,
-) -> Result<SyncStatusV1, IpcErrorV1> {
+pub async fn sync_oauth_complete_v1(state: State<'_, AppState>, input: SyncOAuthCompleteInputV1) -> Result<SyncStatusV1, IpcErrorV1> {
     let store = ready(&state)?.operation().await;
     let ctx = store.sync_context();
     let status = state
@@ -485,25 +396,14 @@ pub fn app_settings_get_v1(state: State<'_, AppState>) -> AppSettingsV1 {
 
 #[tauri::command]
 #[specta::specta]
-pub fn app_settings_set_v1(
-    state: State<'_, AppState>,
-    patch: AppSettingsPatchV1,
-) -> Result<AppSettingsV1, IpcErrorV1> {
-    state
-        .settings
-        .update(patch)
-        .map_err(|_| error("APP_SETTINGS_IO_ERROR"))
+pub fn app_settings_set_v1(state: State<'_, AppState>, patch: AppSettingsPatchV1) -> Result<AppSettingsV1, IpcErrorV1> {
+    state.settings.update(patch).map_err(|_| error("APP_SETTINGS_IO_ERROR"))
 }
 
 #[tauri::command]
 #[specta::specta]
-pub fn app_settings_reset_prompts_v1(
-    state: State<'_, AppState>,
-) -> Result<AppSettingsV1, IpcErrorV1> {
-    state
-        .settings
-        .reset_utility_prompts()
-        .map_err(|_| error("APP_SETTINGS_IO_ERROR"))
+pub fn app_settings_reset_prompts_v1(state: State<'_, AppState>) -> Result<AppSettingsV1, IpcErrorV1> {
+    state.settings.reset_utility_prompts().map_err(|_| error("APP_SETTINGS_IO_ERROR"))
 }
 
 /// Erases every story, setting, key, and automatic backup on this device, then restarts.
@@ -531,13 +431,9 @@ pub fn data_reset_all_v1(app: tauri::AppHandle, state: State<'_, AppState>, conf
 
 #[tauri::command]
 #[specta::specta]
-pub async fn tavern_import_chat_jsonl_v1(
-    state: State<'_, AppState>,
-    input: TavernImportChatJsonlInputV1,
-) -> Result<TavernImportChatJsonlResultV1, IpcErrorV1> {
+pub async fn tavern_import_chat_jsonl_v1(state: State<'_, AppState>, input: TavernImportChatJsonlInputV1) -> Result<TavernImportChatJsonlResultV1, IpcErrorV1> {
     let store = ready(&state)?.operation().await;
-    let raw_bytes = t::decode_import(&input.payload_base64)
-        .map_err(|_| error("TAVERN_PARSE_ERROR"))?;
+    let raw_bytes = t::decode_import(&input.payload_base64).map_err(|_| error("TAVERN_PARSE_ERROR"))?;
     let log = t::parse_chat_jsonl(&raw_bytes).map_err(|_| error("TAVERN_PARSE_ERROR"))?;
     let target = tavern_io::ChatTarget {
         story_id: normalize_optional_id(input.story_id),
@@ -561,10 +457,7 @@ pub async fn tavern_import_chat_jsonl_v1(
 
 #[tauri::command]
 #[specta::specta]
-pub async fn tavern_export_chat_jsonl_v1(
-    state: State<'_, AppState>,
-    input: TavernExportChatJsonlInputV1,
-) -> Result<TavernExportResultV1, IpcErrorV1> {
+pub async fn tavern_export_chat_jsonl_v1(state: State<'_, AppState>, input: TavernExportChatJsonlInputV1) -> Result<TavernExportResultV1, IpcErrorV1> {
     let store = ready(&state)?;
     let sid = required(input.story_id)?;
     let channel = normalize_optional_id(input.channel);
@@ -634,10 +527,7 @@ fn parse_clock_delta_ms(arg: &str) -> Option<i64> {
 
 #[tauri::command]
 #[specta::specta]
-pub async fn slash_execute_v1(
-    state: State<'_, AppState>,
-    input: SlashExecuteInputV1,
-) -> Result<SlashExecuteResultV1, IpcErrorV1> {
+pub async fn slash_execute_v1(state: State<'_, AppState>, input: SlashExecuteInputV1) -> Result<SlashExecuteResultV1, IpcErrorV1> {
     let Some(parsed) = t::parse_slash_command(&input.input) else {
         return Ok(SlashExecuteResultV1 {
             command: String::new(),
@@ -667,11 +557,7 @@ pub async fn slash_execute_v1(
         return Ok(SlashExecuteResultV1 {
             command: cmd,
             handled: true,
-            message: if summary.is_empty() {
-                "Unknown command".into()
-            } else {
-                summary
-            },
+            message: if summary.is_empty() { "Unknown command".into() } else { summary },
             created_event: None,
             submitted_task: None,
             data_json: serde_json::to_string(&filtered).ok(),
@@ -684,10 +570,8 @@ pub async fn slash_execute_v1(
     let actor_id = normalize_optional_id(input.actor_id);
     let speaker_ids = ids(input.speaker_ids)?;
     let audience_ids = ids(input.audience_ids)?;
-    let profile_id = normalize_optional_id(input.profile_id)
-        .or_else(|| state.settings.get().default_profile_id);
-    let model_override = normalize_optional_id(input.model_override)
-        .or_else(|| state.settings.get().default_model);
+    let profile_id = normalize_optional_id(input.profile_id).or_else(|| state.settings.get().default_profile_id);
+    let model_override = normalize_optional_id(input.model_override).or_else(|| state.settings.get().default_model);
 
     match cmd.as_str() {
         "send" | "sys" => {
@@ -726,16 +610,8 @@ pub async fn slash_execute_v1(
         }
         "note" => {
             let body = content(parsed.args.join(" "))?;
-            let kind = parsed
-                .flags
-                .get("kind")
-                .cloned()
-                .unwrap_or_else(|| "intent".into());
-            let note_key = parsed
-                .flags
-                .get("key")
-                .cloned()
-                .unwrap_or_else(|| format!("slash.{}", s::new_id()));
+            let kind = parsed.flags.get("kind").cloned().unwrap_or_else(|| "intent".into());
+            let note_key = parsed.flags.get("key").cloned().unwrap_or_else(|| format!("slash.{}", s::new_id()));
             let pinned = parsed.flags.contains_key("pin");
             let note = store
                 .db
@@ -818,10 +694,7 @@ pub async fn slash_execute_v1(
             Ok(SlashExecuteResultV1 {
                 command: cmd,
                 handled: true,
-                message: format!(
-                    "Story clock updated (effectiveAtMs={}, paused={})",
-                    snap.effective_clock_at_ms, snap.paused
-                ),
+                message: format!("Story clock updated (effectiveAtMs={}, paused={})", snap.effective_clock_at_ms, snap.paused),
                 created_event: None,
                 submitted_task: None,
                 data_json: Some(
@@ -918,11 +791,7 @@ pub async fn slash_execute_v1(
                         .await
                         .map_err(|e| track(&state, e))?
                 }
-                _ => store
-                    .db
-                    .execute_read(move |tx| s::list_cast(tx, &sid))
-                    .await
-                    .map_err(|e| track(&state, e))?,
+                _ => store.db.execute_read(move |tx| s::list_cast(tx, &sid)).await.map_err(|e| track(&state, e))?,
             };
             let names: Vec<_> = members.iter().map(|m| m.name.clone()).collect();
             Ok(SlashExecuteResultV1 {
@@ -932,7 +801,11 @@ pub async fn slash_execute_v1(
                 created_event: None,
                 submitted_task: None,
                 data_json: Some(
-                    json!(members.into_iter().map(|m| json!({"personId": m.person_id, "name": m.name, "kind": m.kind})).collect::<Vec<_>>()).to_string(),
+                    json!(members
+                        .into_iter()
+                        .map(|m| json!({"personId": m.person_id, "name": m.name, "kind": m.kind}))
+                        .collect::<Vec<_>>())
+                    .to_string(),
                 ),
             })
         }
@@ -951,15 +824,9 @@ pub async fn slash_execute_v1(
                 confirm,
             };
             let (preview, summary, bridge) = if confirm {
-                store
-                    .db
-                    .execute_write(move |tx| s::handoff(tx, handoff_input))
-                    .await
+                store.db.execute_write(move |tx| s::handoff(tx, handoff_input)).await
             } else {
-                store
-                    .db
-                    .execute_read(move |tx| s::handoff(tx, handoff_input))
-                    .await
+                store.db.execute_read(move |tx| s::handoff(tx, handoff_input)).await
             }
             .map_err(|e| track(&state, e))?;
             Ok(SlashExecuteResultV1 {
@@ -976,12 +843,7 @@ pub async fn slash_execute_v1(
             })
         }
         "swipe" => {
-            let index: u32 = parsed
-                .args
-                .first()
-                .ok_or_else(invalid)?
-                .parse()
-                .map_err(|_| invalid())?;
+            let index: u32 = parsed.args.first().ok_or_else(invalid)?.parse().map_err(|_| invalid())?;
             let seq_opt = parsed.flags.get("seq").cloned().map(decimal).transpose()?;
             let hook = store.hook.clone();
             let ev = store
@@ -991,13 +853,7 @@ pub async fn slash_execute_v1(
                         Some(s) => s,
                         None => s::latest_channel_seq(tx, &sid, &channel)?,
                     };
-                    s::mutate_event(
-                        tx,
-                        hook.as_ref(),
-                        &sid,
-                        seq,
-                        s::EventMutation::SelectSwipe(index),
-                    )
+                    s::mutate_event(tx, hook.as_ref(), &sid, seq, s::EventMutation::SelectSwipe(index))
                 })
                 .await
                 .map_err(|e| track(&state, e))?;
@@ -1045,13 +901,7 @@ pub async fn slash_execute_v1(
                     message: format!("Found {} match(es)", hits.len()),
                     created_event: None,
                     submitted_task: None,
-                    data_json: Some(
-                        json!(hits
-                            .into_iter()
-                            .map(|e| json!({"seq": e.seq.to_string(), "body": e.body}))
-                            .collect::<Vec<_>>())
-                        .to_string(),
-                    ),
+                    data_json: Some(json!(hits.into_iter().map(|e| json!({"seq": e.seq.to_string(), "body": e.body})).collect::<Vec<_>>()).to_string()),
                 })
             }
         }

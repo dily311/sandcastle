@@ -132,7 +132,12 @@ impl GoogleDriveTarget {
         Ok(target)
     }
     #[cfg(test)]
-    pub(crate) async fn put_bytes_by_id(&self, name: &str, id: &str, data: &[u8]) -> Result<String> {
+    pub(crate) async fn put_bytes_by_id(
+        &self,
+        name: &str,
+        id: &str,
+        data: &[u8],
+    ) -> Result<String> {
         if name == META {
             return Err(CONFLICT);
         }

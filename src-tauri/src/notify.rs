@@ -18,9 +18,8 @@ use tauri::{AppHandle, Manager};
 
 use crate::{
     ipc::{
-        GenerateOutcomePayloadV1, NotifyFocusInputV1, NotifyOpenPayloadV1, NotifyPermissionStatusV1,
-        NotifyPreviewResultV1, NotifySettingsV1, NotifySoundModeV1, NotifyTestInputV1,
-        ProactiveDeliverOutcomePayloadV1, QuietHoursV1,
+        GenerateOutcomePayloadV1, NotifyFocusInputV1, NotifyOpenPayloadV1, NotifyPermissionStatusV1, NotifyPreviewResultV1, NotifySettingsV1,
+        NotifySoundModeV1, NotifyTestInputV1, ProactiveDeliverOutcomePayloadV1, QuietHoursV1,
     },
     AppState,
 };
@@ -93,10 +92,7 @@ impl NotifyService {
     }
 
     pub fn settings(&self) -> NotifySettingsV1 {
-        self.settings
-            .read()
-            .unwrap_or_else(|e| e.into_inner())
-            .clone()
+        self.settings.read().unwrap_or_else(|e| e.into_inner()).clone()
     }
 
     pub fn update_settings(&self, mut next: NotifySettingsV1) -> Result<NotifySettingsV1, String> {
@@ -110,14 +106,8 @@ impl NotifyService {
     pub fn set_focus(&self, input: NotifyFocusInputV1) {
         let mut guard = self.focus.write().unwrap_or_else(|e| e.into_inner());
         guard.visible = input.visible;
-        guard.story_id = input
-            .story_id
-            .map(|s| s.trim().to_owned())
-            .filter(|s| !s.is_empty());
-        guard.channel = input
-            .channel
-            .map(|s| s.trim().to_owned())
-            .filter(|s| !s.is_empty());
+        guard.story_id = input.story_id.map(|s| s.trim().to_owned()).filter(|s| !s.is_empty());
+        guard.channel = input.channel.map(|s| s.trim().to_owned()).filter(|s| !s.is_empty());
     }
 
     pub fn viewing_target(&self, story_id: Option<&str>, channel: Option<&str>) -> bool {
@@ -126,11 +116,7 @@ impl NotifyService {
             return false;
         }
         match (story_id, guard.story_id.as_deref()) {
-            (Some(target), Some(current)) if target == current => {
-                channel.is_none()
-                    || guard.channel.is_none()
-                    || guard.channel.as_deref() == channel
-            }
+            (Some(target), Some(current)) if target == current => channel.is_none() || guard.channel.is_none() || guard.channel.as_deref() == channel,
             _ => false,
         }
     }
@@ -170,35 +156,14 @@ fn validate_hhmm(raw: &str) -> bool {
 }
 
 fn sanitize_settings(cfg: &mut NotifySettingsV1) -> Result<(), String> {
-    cfg.disguise_title = cfg
-        .disguise_title
-        .trim()
-        .chars()
-        .take(TITLE_MAX_CHARS)
-        .collect();
-    cfg.disguise_body = cfg
-        .disguise_body
-        .trim()
-        .chars()
-        .take(DISGUISE_BODY_MAX_CHARS)
-        .collect();
-    cfg.disguise_icon_path = cfg
-        .disguise_icon_path
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(str::to_owned);
-    if cfg.quiet_hours.enabled
-        && (!validate_hhmm(&cfg.quiet_hours.start) || !validate_hhmm(&cfg.quiet_hours.end))
-    {
+    cfg.disguise_title = cfg.disguise_title.trim().chars().take(TITLE_MAX_CHARS).collect();
+    cfg.disguise_body = cfg.disguise_body.trim().chars().take(DISGUISE_BODY_MAX_CHARS).collect();
+    cfg.disguise_icon_path = cfg.disguise_icon_path.as_deref().map(str::trim).filter(|s| !s.is_empty()).map(str::to_owned);
+    if cfg.quiet_hours.enabled && (!validate_hhmm(&cfg.quiet_hours.start) || !validate_hhmm(&cfg.quiet_hours.end)) {
         return Err("quietHours.start and quietHours.end must be valid HH:MM values".to_owned());
     }
     let lang = cfg.language.trim().to_ascii_lowercase();
-    cfg.language = if lang.starts_with("en") {
-        "en".to_owned()
-    } else {
-        "ko".to_owned()
-    };
+    cfg.language = if lang.starts_with("en") { "en".to_owned() } else { "ko".to_owned() };
     Ok(())
 }
 
@@ -239,10 +204,7 @@ fn strip_block_tag(input: &str, tag: &str) -> String {
             break;
         };
         let after_open = start + open.len();
-        let valid_boundary = rest[after_open..]
-            .chars()
-            .next()
-            .is_some_and(|c| c == '>' || c.is_whitespace() || c == '/');
+        let valid_boundary = rest[after_open..].chars().next().is_some_and(|c| c == '>' || c.is_whitespace() || c == '/');
         if !valid_boundary {
             out.push_str(&rest[..after_open]);
             rest = &rest[after_open..];
@@ -263,17 +225,7 @@ fn strip_block_tag(input: &str, tag: &str) -> String {
 /// Sanitizes an RP reply into a clean single-line notification preview (strips reasoning/HTML/markdown).
 pub fn preview_message(raw: &str) -> String {
     let mut s = raw.to_owned();
-    for tag in [
-        "thought",
-        "thinking",
-        "updatevar",
-        "status",
-        "cg",
-        "image",
-        "illust",
-        "style",
-        "script",
-    ] {
+    for tag in ["thought", "thinking", "updatevar", "status", "cg", "image", "illust", "style", "script"] {
         s = strip_block_tag(&s, tag);
     }
     let mut no_tags = String::with_capacity(s.len());
@@ -289,11 +241,7 @@ pub fn preview_message(raw: &str) -> String {
             _ => {}
         }
     }
-    let cleaned = no_tags
-        .replace("**", "")
-        .replace("__", "")
-        .replace("~~", "")
-        .replace('`', "");
+    let cleaned = no_tags.replace("**", "").replace("__", "").replace("~~", "").replace('`', "");
     let mut collapsed = String::new();
     for line in cleaned.lines() {
         let trimmed = line.trim().trim_start_matches(['#', '>']).trim();
@@ -314,19 +262,14 @@ pub fn preview_message(raw: &str) -> String {
 }
 
 fn existing_file_path(path: Option<&str>) -> Option<String> {
-    path.map(str::trim)
-        .filter(|p| !p.is_empty() && Path::new(p).is_file())
-        .map(str::to_owned)
+    path.map(str::trim).filter(|p| !p.is_empty() && Path::new(p).is_file()).map(str::to_owned)
 }
 
 /// Resolves the final OS notification payload according to Disguise Mode (일코모드).
 ///
 /// Guarantee: when `cfg.disguise_mode` is `true`, neither `input.target_name`,
 /// `input.message_text`, nor `input.character_avatar_path` can ever appear in the output.
-pub fn resolve_notification(
-    cfg: &NotifySettingsV1,
-    input: &NotifyInput,
-) -> ResolvedNotification {
+pub fn resolve_notification(cfg: &NotifySettingsV1, input: &NotifyInput) -> ResolvedNotification {
     let silent = matches!(cfg.sound_mode, NotifySoundModeV1::Mute);
     if cfg.disguise_mode {
         let title_raw = cfg.disguise_title.trim();
@@ -457,12 +400,9 @@ pub fn platform_name() -> &'static str {
 fn app_in_front(app: &AppHandle) -> bool {
     #[cfg(desktop)]
     {
-        app.webview_windows().iter().any(|(label, w)| {
-            label == "main"
-                && !w.is_minimized().unwrap_or(false)
-                && w.is_visible().unwrap_or(true)
-                && w.is_focused().unwrap_or(false)
-        })
+        app.webview_windows()
+            .iter()
+            .any(|(label, w)| label == "main" && !w.is_minimized().unwrap_or(false) && w.is_visible().unwrap_or(true) && w.is_focused().unwrap_or(false))
     }
     #[cfg(not(desktop))]
     {
@@ -535,11 +475,7 @@ pub fn check_or_request_permission(app: &AppHandle) -> Result<NotifyPermissionSt
     }
 }
 
-pub fn send_test(
-    app: &AppHandle,
-    service: &NotifyService,
-    input: NotifyTestInputV1,
-) -> Result<NotifyPreviewResultV1, String> {
+pub fn send_test(app: &AppHandle, service: &NotifyService, input: NotifyTestInputV1) -> Result<NotifyPreviewResultV1, String> {
     let mut cfg = service.settings();
     if let Some(override_mode) = input.disguise_mode_override {
         cfg.disguise_mode = override_mode;
@@ -549,11 +485,7 @@ pub fn send_test(
         .as_deref()
         .map(str::trim)
         .filter(|s| !s.is_empty())
-        .unwrap_or(if is_english(&cfg.language) {
-            "Yuna"
-        } else {
-            "유나"
-        })
+        .unwrap_or(if is_english(&cfg.language) { "Yuna" } else { "유나" })
         .to_owned();
     let sample_msg = input
         .sample_message
@@ -629,10 +561,8 @@ pub fn on_task_lifecycle_changed(app: AppHandle, task_id: String, status: TaskSt
                 let Some(GenerateOutcomePayloadV1::Committed { event_uid, .. }) = parsed else {
                     return;
                 };
-                let (story_id, char_name, body, channel) =
-                    load_event_preview_by_uid(&state, &event_uid).await;
-                let target_name =
-                    char_name.unwrap_or_else(|| default_app_title(&cfg.language).to_owned());
+                let (story_id, char_name, body, channel) = load_event_preview_by_uid(&state, &event_uid).await;
+                let target_name = char_name.unwrap_or_else(|| default_app_title(&cfg.language).to_owned());
                 let fallback_body = if en {
                     format!("Reply from {target_name} arrived")
                 } else {
@@ -662,8 +592,7 @@ pub fn on_task_lifecycle_changed(app: AppHandle, task_id: String, status: TaskSt
                 let Ok(seq) = seq_str.parse::<i64>() else {
                     return;
                 };
-                let (story_id, char_name, body, channel) =
-                    load_scheduled_event_preview(&state, &outcome.scheduled_event_id, seq).await;
+                let (story_id, char_name, body, channel) = load_scheduled_event_preview(&state, &outcome.scheduled_event_id, seq).await;
                 let target_name = char_name.unwrap_or_else(|| default_app_title(&cfg.language).to_owned());
                 let fallback_body = if en {
                     format!("New message from {target_name}")
@@ -684,12 +613,7 @@ pub fn on_task_lifecycle_changed(app: AppHandle, task_id: String, status: TaskSt
                 kind: Some(NotifyKind::Sync),
                 character_context: false,
                 target_name: if en { "Sync" } else { "동기화" }.to_owned(),
-                fallback_body: if en {
-                    "Sync completed"
-                } else {
-                    "동기화가 완료되었습니다"
-                }
-                .to_owned(),
+                fallback_body: if en { "Sync completed" } else { "동기화가 완료되었습니다" }.to_owned(),
                 message_text: None,
                 character_avatar_path: None,
                 open: NotifyOpenPayloadV1::default(),
@@ -717,12 +641,7 @@ pub fn on_task_lifecycle_changed(app: AppHandle, task_id: String, status: TaskSt
         if !allowed(&cfg, kind, now_minutes(), false) {
             return;
         }
-        if app_in_front(&app)
-            || state.notify.viewing_target(
-                input.open.story_id.as_deref(),
-                input.open.channel.as_deref(),
-            )
-        {
+        if app_in_front(&app) || state.notify.viewing_target(input.open.story_id.as_deref(), input.open.channel.as_deref()) {
             return;
         }
         let resolved = resolve_notification(&cfg, &input);
@@ -730,10 +649,7 @@ pub fn on_task_lifecycle_changed(app: AppHandle, task_id: String, status: TaskSt
     });
 }
 
-async fn load_event_preview_by_uid(
-    state: &AppState,
-    event_uid: &str,
-) -> (Option<String>, Option<String>, Option<String>, Option<String>) {
+async fn load_event_preview_by_uid(state: &AppState, event_uid: &str) -> (Option<String>, Option<String>, Option<String>, Option<String>) {
     let Some(store) = state.store.get() else {
         return (None, None, None, None);
     };
@@ -764,11 +680,7 @@ async fn load_event_preview_by_uid(
         .unwrap_or((None, None, None, None))
 }
 
-async fn load_event_preview(
-    state: &AppState,
-    story_id: &str,
-    seq: Option<i64>,
-) -> (Option<String>, Option<String>, Option<String>) {
+async fn load_event_preview(state: &AppState, story_id: &str, seq: Option<i64>) -> (Option<String>, Option<String>, Option<String>) {
     let Some(seq) = seq else {
         return (None, None, None);
     };
@@ -787,13 +699,7 @@ async fn load_event_preview(
                  ORDER BY e.rev DESC
                  LIMIT 1",
                 (sid, seq),
-                |r| {
-                    Ok((
-                        r.get::<_, Option<String>>(0)?,
-                        r.get::<_, Option<String>>(1)?,
-                        r.get::<_, Option<String>>(2)?,
-                    ))
-                },
+                |r| Ok((r.get::<_, Option<String>>(0)?, r.get::<_, Option<String>>(1)?, r.get::<_, Option<String>>(2)?)),
             );
             Ok(row.unwrap_or((None, None, None)))
         })
@@ -814,11 +720,7 @@ async fn load_scheduled_event_preview(
         .db
         .execute_read(move |tx| {
             Ok(tx
-                .query_row(
-                    "SELECT story_id FROM scheduled_events WHERE id = ?1",
-                    [id],
-                    |r| r.get::<_, String>(0),
-                )
+                .query_row("SELECT story_id FROM scheduled_events WHERE id = ?1", [id], |r| r.get::<_, String>(0))
                 .ok())
         })
         .await
@@ -831,12 +733,7 @@ async fn load_scheduled_event_preview(
 }
 
 #[cfg(target_os = "windows")]
-fn show_os_notification(
-    app: &AppHandle,
-    cfg: &NotifySettingsV1,
-    resolved: &ResolvedNotification,
-    open: &NotifyOpenPayloadV1,
-) -> Result<(), String> {
+fn show_os_notification(app: &AppHandle, cfg: &NotifySettingsV1, resolved: &ResolvedNotification, open: &NotifyOpenPayloadV1) -> Result<(), String> {
     use tauri_winrt_notification::{Duration, IconCrop, Sound, Toast};
 
     let base_aumid = app.config().identifier.clone();
@@ -855,10 +752,7 @@ fn show_os_notification(
     let body = resolved.body.clone();
     let circle_icon = resolved.circle_icon;
     let silent = resolved.silent;
-    let icon = resolved
-        .icon_path
-        .as_deref()
-        .map(|p| p.strip_prefix(r"\\?\").unwrap_or(p).to_owned());
+    let icon = resolved.icon_path.as_deref().map(|p| p.strip_prefix(r"\\?\").unwrap_or(p).to_owned());
     let app_for_click = app.clone();
     let open = open.clone();
 
@@ -869,11 +763,7 @@ fn show_os_notification(
             .duration(Duration::Short)
             .sound(if silent { None } else { Some(Sound::Default) });
         if let Some(ref icon_path) = icon {
-            let crop = if circle_icon {
-                IconCrop::Circular
-            } else {
-                IconCrop::Square
-            };
+            let crop = if circle_icon { IconCrop::Circular } else { IconCrop::Square };
             toast = toast.icon(Path::new(icon_path), crop, "");
         }
         let click_handle = app_for_click.clone();
@@ -912,9 +802,7 @@ pub(crate) fn ensure_windows_aumid(aumid: &str, display_name: &str) -> bool {
         sync::{Mutex, OnceLock},
     };
     use windows::core::PCWSTR;
-    use windows::Win32::System::Registry::{
-        RegCloseKey, RegCreateKeyW, RegSetValueExW, HKEY, HKEY_CURRENT_USER, REG_DWORD, REG_SZ,
-    };
+    use windows::Win32::System::Registry::{RegCloseKey, RegCreateKeyW, RegSetValueExW, HKEY, HKEY_CURRENT_USER, REG_DWORD, REG_SZ};
 
     static CACHE: OnceLock<Mutex<HashMap<String, String>>> = OnceLock::new();
     let cache = CACHE.get_or_init(|| Mutex::new(HashMap::new()));
@@ -930,45 +818,20 @@ pub(crate) fn ensure_windows_aumid(aumid: &str, display_name: &str) -> bool {
         .collect();
     let mut hkey = HKEY::default();
     // SAFETY: subkey is NUL-terminated UTF-16 and hkey is a valid stack pointer.
-    let ok = unsafe {
-        RegCreateKeyW(HKEY_CURRENT_USER, PCWSTR(subkey.as_ptr()), &mut hkey).is_ok()
-    };
+    let ok = unsafe { RegCreateKeyW(HKEY_CURRENT_USER, PCWSTR(subkey.as_ptr()), &mut hkey).is_ok() };
     if !ok {
         return false;
     }
-    let name_key: Vec<u16> = "DisplayName"
-        .encode_utf16()
-        .chain(std::iter::once(0))
-        .collect();
-    let name_val: Vec<u16> = display_name
-        .encode_utf16()
-        .chain(std::iter::once(0))
-        .collect();
+    let name_key: Vec<u16> = "DisplayName".encode_utf16().chain(std::iter::once(0)).collect();
+    let name_val: Vec<u16> = display_name.encode_utf16().chain(std::iter::once(0)).collect();
     // SAFETY: name_val is a valid UTF-16 slice; byte length is name_val.len() * 2.
-    let name_bytes: &[u8] = unsafe {
-        std::slice::from_raw_parts(name_val.as_ptr().cast::<u8>(), name_val.len() * 2)
-    };
-    let show_key: Vec<u16> = "ShowInSettings"
-        .encode_utf16()
-        .chain(std::iter::once(0))
-        .collect();
+    let name_bytes: &[u8] = unsafe { std::slice::from_raw_parts(name_val.as_ptr().cast::<u8>(), name_val.len() * 2) };
+    let show_key: Vec<u16> = "ShowInSettings".encode_utf16().chain(std::iter::once(0)).collect();
     let show_bytes = 1u32.to_le_bytes();
     // SAFETY: keys and values are valid UTF-16 / DWORD buffers for the open hkey.
     unsafe {
-        let _ = RegSetValueExW(
-            hkey,
-            PCWSTR(name_key.as_ptr()),
-            Some(0),
-            REG_SZ,
-            Some(name_bytes),
-        );
-        let _ = RegSetValueExW(
-            hkey,
-            PCWSTR(show_key.as_ptr()),
-            Some(0),
-            REG_DWORD,
-            Some(&show_bytes),
-        );
+        let _ = RegSetValueExW(hkey, PCWSTR(name_key.as_ptr()), Some(0), REG_SZ, Some(name_bytes));
+        let _ = RegSetValueExW(hkey, PCWSTR(show_key.as_ptr()), Some(0), REG_DWORD, Some(&show_bytes));
         let _ = RegCloseKey(hkey);
     }
     if let Ok(mut guard) = cache.lock() {
@@ -978,30 +841,13 @@ pub(crate) fn ensure_windows_aumid(aumid: &str, display_name: &str) -> bool {
 }
 
 #[cfg(target_os = "android")]
-fn show_os_notification(
-    app: &AppHandle,
-    _cfg: &NotifySettingsV1,
-    resolved: &ResolvedNotification,
-    open: &NotifyOpenPayloadV1,
-) -> Result<(), String> {
-    let key = open
-        .story_id
-        .as_deref()
-        .unwrap_or(&resolved.title);
-    android::run(
-        app,
-        "show",
-        android::payload(stable_notification_id(key), resolved, open, None),
-    )
+fn show_os_notification(app: &AppHandle, _cfg: &NotifySettingsV1, resolved: &ResolvedNotification, open: &NotifyOpenPayloadV1) -> Result<(), String> {
+    let key = open.story_id.as_deref().unwrap_or(&resolved.title);
+    android::run(app, "show", android::payload(stable_notification_id(key), resolved, open, None))
 }
 
 #[cfg(not(any(target_os = "windows", target_os = "android")))]
-fn show_os_notification(
-    _app: &AppHandle,
-    _cfg: &NotifySettingsV1,
-    _resolved: &ResolvedNotification,
-    _open: &NotifyOpenPayloadV1,
-) -> Result<(), String> {
+fn show_os_notification(_app: &AppHandle, _cfg: &NotifySettingsV1, _resolved: &ResolvedNotification, _open: &NotifyOpenPayloadV1) -> Result<(), String> {
     Err("OS notifications are only implemented for Windows and Android".to_owned())
 }
 
@@ -1021,10 +867,7 @@ pub mod android {
     pub fn plugin() -> TauriPlugin<Wry> {
         Builder::<Wry>::new("sc-notify")
             .setup(|app, api| {
-                let h = api.register_android_plugin(
-                    "com.dilly311.sandcastle.v3.notify",
-                    "NotifyPlugin",
-                )?;
+                let h = api.register_android_plugin("com.dilly311.sandcastle.v3.notify", "NotifyPlugin")?;
                 app.manage(Handle(h));
                 Ok(())
             })
@@ -1046,12 +889,7 @@ pub mod android {
         at: Option<i64>,
     }
 
-    pub fn payload(
-        id: i32,
-        r: &ResolvedNotification,
-        open: &NotifyOpenPayloadV1,
-        at: Option<i64>,
-    ) -> Payload {
+    pub fn payload(id: i32, r: &ResolvedNotification, open: &NotifyOpenPayloadV1, at: Option<i64>) -> Payload {
         Payload {
             id,
             title: r.title.clone(),
@@ -1084,10 +922,7 @@ pub mod android {
         let h = app
             .try_state::<Handle>()
             .ok_or_else(|| "android sc-notify plugin is not registered".to_owned())?;
-        let resp: PermissionResp = h
-            .0
-            .run_mobile_plugin("requestPermission", serde_json::json!({}))
-            .map_err(|e| e.to_string())?;
+        let resp: PermissionResp = h.0.run_mobile_plugin("requestPermission", serde_json::json!({})).map_err(|e| e.to_string())?;
         Ok(resp.granted)
     }
 }
@@ -1135,10 +970,7 @@ mod tests {
         assert!(!off.disguised);
         assert_eq!(off.title, "유나");
         assert_eq!(off.body, "보고 싶었어, 사랑해!");
-        assert_eq!(
-            off.icon_path.as_deref(),
-            Some(char_img.to_string_lossy().as_ref())
-        );
+        assert_eq!(off.icon_path.as_deref(), Some(char_img.to_string_lossy().as_ref()));
         assert!(off.circle_icon);
 
         // 2) 일코모드 ON with blank custom fields: neutral defaults, ZERO leakage of 유나/사랑해/avatar
@@ -1163,10 +995,7 @@ mod tests {
         assert!(on_custom.disguised);
         assert_eq!(on_custom.title, "캘린더 일정 알림");
         assert_eq!(on_custom.body, "오늘 오후 3시 회의 확인");
-        assert_eq!(
-            on_custom.icon_path.as_deref(),
-            Some(custom_img.to_string_lossy().as_ref())
-        );
+        assert_eq!(on_custom.icon_path.as_deref(), Some(custom_img.to_string_lossy().as_ref()));
         assert!(!on_custom.circle_icon);
         assert!(on_custom.silent);
 

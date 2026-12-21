@@ -37,10 +37,7 @@ impl InstanceLock {
             .write(true)
             .truncate(false)
             .open(&path)
-            .map_err(|source| InstanceLockError::Io {
-                path: path.clone(),
-                source,
-            })?;
+            .map_err(|source| InstanceLockError::Io { path: path.clone(), source })?;
 
         match file.try_lock() {
             Ok(()) => {

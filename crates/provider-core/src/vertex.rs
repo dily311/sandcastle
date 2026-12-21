@@ -206,7 +206,10 @@ impl VertexGeminiAdapter {
         let token = tokio::time::timeout(std::time::Duration::from_secs(60), self.token(cancel))
             .await
             .map_err(|_| ProviderError::Auth)??;
-        Ok(self.client.post(self.model_url(model, method)).bearer_auth(token))
+        Ok(self
+            .client
+            .post(self.model_url(model, method))
+            .bearer_auth(token))
     }
     async fn send(
         &self,

@@ -113,7 +113,9 @@ pub async fn memory_upsert_character_memory_v1(state: State<'_, AppState>, input
         origin_seq: input.origin_seq.map(decimal).transpose()?,
         is_private: input.is_private,
     };
-    ready(&state)?.operation().await
+    ready(&state)?
+        .operation()
+        .await
         .db
         .execute_write(move |tx| {
             m::validate_viewers(tx, std::slice::from_ref(&x.owner_id))?;

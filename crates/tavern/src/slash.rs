@@ -110,13 +110,15 @@ pub fn slash_command_catalog() -> Vec<SlashCommandSpec> {
             name: "gen".into(),
             aliases: vec![],
             usage: "/gen <prompt>".into(),
-            description: "Run a utility generation with story context without committing an event".into(),
+            description: "Run a utility generation with story context without committing an event"
+                .into(),
         },
         SlashCommandSpec {
             name: "genraw".into(),
             aliases: vec![],
             usage: "/genraw <prompt>".into(),
-            description: "Run a raw prompt generation without story history or committing an event".into(),
+            description: "Run a raw prompt generation without story history or committing an event"
+                .into(),
         },
     ]
 }
@@ -215,7 +217,8 @@ mod tests {
     #[test]
     fn parses_aliases_quotes_and_flags() {
         assert!(parse_slash_command("hello world").is_none());
-        let cmd = parse_slash_command("/remember --kind=rule --pin \"Never open the north gate\"").unwrap();
+        let cmd = parse_slash_command("/remember --kind=rule --pin \"Never open the north gate\"")
+            .unwrap();
         assert_eq!(cmd.name, "note");
         assert_eq!(cmd.flags.get("kind").map(String::as_str), Some("rule"));
         assert_eq!(cmd.flags.get("pin").map(String::as_str), Some("true"));

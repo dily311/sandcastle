@@ -60,11 +60,7 @@ pub enum DispatchStateV1 {
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum FakeBehaviorV1 {
     #[serde(rename_all = "camelCase")]
-    Succeed {
-        delay_ms: u32,
-        result_text: String,
-        dispatch_first: bool,
-    },
+    Succeed { delay_ms: u32, result_text: String, dispatch_first: bool },
     #[serde(rename_all = "camelCase")]
     Stream {
         chunks: Vec<String>,
@@ -80,16 +76,9 @@ pub enum FakeBehaviorV1 {
         dispatch_first: bool,
     },
     #[serde(rename_all = "camelCase")]
-    HangUntilCancel {
-        dispatch_first: bool,
-        cooperative: bool,
-    },
+    HangUntilCancel { dispatch_first: bool, cooperative: bool },
     #[serde(rename_all = "camelCase")]
-    Panic {
-        delay_ms: u32,
-        message: String,
-        dispatch_first: bool,
-    },
+    Panic { delay_ms: u32, message: String, dispatch_first: bool },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
@@ -253,8 +242,5 @@ pub enum TaskEventV1 {
         version: String,
     },
     #[serde(rename_all = "camelCase")]
-    ProgressUpdated {
-        database_id: String,
-        progress: ProgressSnapshotV1,
-    },
+    ProgressUpdated { database_id: String, progress: ProgressSnapshotV1 },
 }

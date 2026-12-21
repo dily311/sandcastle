@@ -179,10 +179,7 @@ pub fn open_external_read(data_dir: &Path, path: &Path) -> Result<(File, u64)> {
             Domain("BACKUP_INVALID")
         }
     })?;
-    let len = file
-        .metadata()
-        .map_err(|_| Domain("BACKUP_INVALID"))?
-        .len();
+    let len = file.metadata().map_err(|_| Domain("BACKUP_INVALID"))?.len();
     Ok((file, len))
 }
 pub fn write_external_stream<F>(data_dir: &Path, path: &Path, write_fn: F) -> Result<()>

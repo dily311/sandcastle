@@ -72,12 +72,7 @@ async fn context_full_overflow_preserves_zone1_prefix_across_trimming_and_rollov
         zone2_trimmed: bool,
     }
 
-    let base_epoch = env
-        .store
-        .db
-        .execute_read(|tx| Ok(s::story(tx, "s")?.cache_epoch))
-        .await
-        .unwrap();
+    let base_epoch = env.store.db.execute_read(|tx| Ok(s::story(tx, "s")?.cache_epoch)).await.unwrap();
 
     let mut snapshots: Vec<TurnSnapshot> = Vec::new();
     let mut epoch0_hash = None::<String>;
@@ -111,13 +106,9 @@ async fn context_full_overflow_preserves_zone1_prefix_across_trimming_and_rollov
         // Inspect assembled prompt right before admitting to verify Zone 2 trimming explicitly
         let prepared = prepare(&env.store, spec.clone()).await.unwrap();
         let raw_recent_count = {
-            let cutoff = prepared.rollover.unwrap_or(
-                env.store
-                    .db
-                    .execute_read(|tx| Ok(s::library_binding(tx, "s")?.cutoff))
-                    .await
-                    .unwrap(),
-            );
+            let cutoff = prepared
+                .rollover
+                .unwrap_or(env.store.db.execute_read(|tx| Ok(s::library_binding(tx, "s")?.cutoff)).await.unwrap());
             env.store
                 .db
                 .execute_read(move |tx| {
@@ -253,10 +244,8 @@ async fn live_vertex_context_full_prompt_cache_hit() {
         }
     }
 
-    let creds_path = std::env::var("GOOGLE_APPLICATION_CREDENTIALS")
-        .expect("GOOGLE_APPLICATION_CREDENTIALS must be set for live Vertex caching test");
-    let sa_json = std::fs::read_to_string(&creds_path)
-        .expect("failed to read GOOGLE_APPLICATION_CREDENTIALS file");
+    let creds_path = std::env::var("GOOGLE_APPLICATION_CREDENTIALS").expect("GOOGLE_APPLICATION_CREDENTIALS must be set for live Vertex caching test");
+    let sa_json = std::fs::read_to_string(&creds_path).expect("failed to read GOOGLE_APPLICATION_CREDENTIALS file");
 
     let dir = tempfile::tempdir().unwrap();
     let progress_count = Arc::new(AtomicUsize::new(0));
@@ -272,9 +261,7 @@ async fn live_vertex_context_full_prompt_cache_hit() {
     // so Gemini 3.8 Flash's implicit server-side prefix cache triggers reliably, while setting
     // max_context_tokens tight enough (30_256 bytes) that Zone 2 is ALREADY 100% FULL and
     // trimming old Zone 2 turns on every single live request!
-    let mut world_lore = String::from(
-        "The Coastal Archives of Port Aurelia form an intricate civic network built across seven terraced piers. ",
-    );
+    let mut world_lore = String::from("The Coastal Archives of Port Aurelia form an intricate civic network built across seven terraced piers. ");
     for chapter in 1..=85 {
         world_lore.push_str(&format!(
             "Record {chapter:02}: Keeper Yuna cataloged lantern ledger #{chapter}, noting tide height, brass barometer drift, salt-glass lens calibration, harbor bell intervals, and courier vessel arrivals from the northern shoals. "
@@ -334,7 +321,11 @@ async fn live_vertex_context_full_prompt_cache_hit() {
             // Seed 2 frozen Zone 1 history events (seq 1..=2) and freeze zone1_cutoff_seq = 2
             for (kind, actor, body) in [
                 ("user", "me", "Yuna, open ledger #01 and verify the coastal beacon inventory."),
-                ("assistant", "yuna", "Ledger #01 is open. All seven terraced piers report normal glass pressure."),
+                (
+                    "assistant",
+                    "yuna",
+                    "Ledger #01 is open. All seven terraced piers report normal glass pressure.",
+                ),
             ] {
                 s::append_event(
                     tx,
@@ -352,10 +343,7 @@ async fn live_vertex_context_full_prompt_cache_hit() {
                     },
                 )?;
             }
-            tx.execute(
-                "UPDATE story_library_links SET zone1_cutoff_seq=2 WHERE story_id='live-cache'",
-                [],
-            )?;
+            tx.execute("UPDATE story_library_links SET zone1_cutoff_seq=2 WHERE story_id='live-cache'", [])?;
 
             // Seed 6 large Zone 2 turns (~2,000 bytes each = ~12,000 bytes > remaining ~9,000 byte Zone 2 budget)
             // so context is ALREADY 100% FULL and trimming Zone 2 on every single live turn!
@@ -390,9 +378,7 @@ async fn live_vertex_context_full_prompt_cache_hit() {
     let secrets2 = store.secrets.clone();
     assert!(store
         .db
-        .execute_write(move |tx| {
-            Ok(provider_core::set_secret(tx, secrets2.as_ref(), "live-vertex-cache", Some(&sa_json)).unwrap())
-        })
+        .execute_write(move |tx| { Ok(provider_core::set_secret(tx, secrets2.as_ref(), "live-vertex-cache", Some(&sa_json)).unwrap()) })
         .await
         .unwrap());
 
@@ -690,10 +676,7 @@ async fn world_info_sorting_and_keyword_order_preserves_cache() {
             .await
             .unwrap();
         let prep = prepare(&e.store, input("tied")).await.unwrap();
-        let out = (
-            prep.snapshot.diag.prefix_hash,
-            prep.request.zones.fixed_system.clone(),
-        );
+        let out = (prep.snapshot.diag.prefix_hash, prep.request.zones.fixed_system.clone());
         e.close().await;
         out
     };
@@ -814,8 +797,7 @@ async fn leading_assistant_greeting_and_rollover_inserts_fixed_user_anchor() {
     cont3.user_message_body = None;
     let prep_after2 = prepare(&env.store, cont3).await.unwrap();
     assert_eq!(
-        prep_after.snapshot.diag.prefix_hash,
-        prep_after2.snapshot.diag.prefix_hash,
+        prep_after.snapshot.diag.prefix_hash, prep_after2.snapshot.diag.prefix_hash,
         "assistant-only rollover must preserve deterministic prefix_hash across turns"
     );
     env.close().await;

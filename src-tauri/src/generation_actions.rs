@@ -7,18 +7,12 @@
 use super::*;
 use ipc::{
     phase1_commands::{decimal, invalid, normalize_optional_id, provider_error, required},
-    stage12_contract::{
-        GenerateActionInputV1, GenerateActionModeV1, GenerateActionOutcomePayloadV1,
-    },
+    stage12_contract::{GenerateActionInputV1, GenerateActionModeV1, GenerateActionOutcomePayloadV1},
 };
 
 pub(super) const GENERATE_ACTION: &str = "generate_action_v1";
 
-pub(crate) async fn admit_action(
-    store: &StoryStore,
-    mgr: &Arc<TaskManager>,
-    input: GenerateActionInputV1,
-) -> Result<task_core::SubmitResult, IpcErrorV1> {
+pub(crate) async fn admit_action(store: &StoryStore, mgr: &Arc<TaskManager>, input: GenerateActionInputV1) -> Result<task_core::SubmitResult, IpcErrorV1> {
     let spec = validate_action(input)?;
     let store = store.operation().await;
     let check = spec.clone();
@@ -45,15 +39,11 @@ fn validate_action(mut spec: GenerateActionInputV1) -> Result<GenerateActionInpu
     spec.audience_ids = ids(spec.audience_ids)?;
     spec.model_override = normalize_optional_id(spec.model_override);
     spec.thinking_level = normalize_optional_id(spec.thinking_level);
-    if spec.speaker_ids.is_empty()
-        || spec.temperature_milli.is_some_and(|v| v > 2000)
-        || s::validate_channel(&spec.channel).is_err()
-    {
+    if spec.speaker_ids.is_empty() || spec.temperature_milli.is_some_and(|v| v > 2000) || s::validate_channel(&spec.channel).is_err() {
         return Err(invalid());
     }
     match &spec.action {
-        GenerateActionModeV1::Regenerate { target_event_seq }
-        | GenerateActionModeV1::Continue { target_event_seq } => {
+        GenerateActionModeV1::Regenerate { target_event_seq } | GenerateActionModeV1::Continue { target_event_seq } => {
             if decimal(target_event_seq.clone())? <= 0 {
                 return Err(invalid());
             }
@@ -71,9 +61,7 @@ fn validate_action(mut spec: GenerateActionInputV1) -> Result<GenerateActionInpu
 fn authorize_action(tx: &Tx<'_>, spec: &GenerateActionInputV1) -> s::Result<()> {
     let base = to_base_spec(spec);
     authorize(tx, &base)?;
-    if let GenerateActionModeV1::Regenerate { target_event_seq }
-    | GenerateActionModeV1::Continue { target_event_seq } = &spec.action
-    {
+    if let GenerateActionModeV1::Regenerate { target_event_seq } | GenerateActionModeV1::Continue { target_event_seq } = &spec.action {
         let seq: i64 = target_event_seq.parse().map_err(|_| s::INVALID)?;
         let target = s::winner(tx, &spec.story_id, seq)?;
         if target.deleted || target.purged || target.channel != spec.channel {
@@ -127,17 +115,13 @@ impl GenerateActionExecutor {
         let db = &store.db;
         let id = task.id.clone();
         let request_id = task.request_id.clone();
-        if let Some(receipt) = db
-            .execute_control_read(move |tx| s::lookup_receipt(tx, &id, Some(&request_id)))
-            .await?
-        {
+        if let Some(receipt) = db.execute_control_read(move |tx| s::lookup_receipt(tx, &id, Some(&request_id))).await? {
             return Ok(ExecutorOutcome::Completed {
                 result_text: receipt.result_json,
             });
         }
 
-        let spec: GenerateActionInputV1 =
-            serde_json::from_str(&task.spec_json).map_err(|_| s::INVALID)?;
+        let spec: GenerateActionInputV1 = serde_json::from_str(&task.spec_json).map_err(|_| s::INVALID)?;
         let spec = validate_action(spec).map_err(|_| s::INVALID)?;
         if spec.request_id != task.request_id {
             return Err(s::INVALID);
@@ -172,11 +156,7 @@ impl GenerateActionExecutor {
                 }
                 if !prompts.regenerate_reply.trim().is_empty() {
                     prepared.request.zones.dynamic_context.push_str("\n\n[Regenerate]\n");
-                    prepared
-                        .request
-                        .zones
-                        .dynamic_context
-                        .push_str(prompts.regenerate_reply.trim());
+                    prepared.request.zones.dynamic_context.push_str(prompts.regenerate_reply.trim());
                 }
                 prepared.request.zones.zone2_messages.push(p::Message {
                     model: false,
@@ -198,17 +178,10 @@ impl GenerateActionExecutor {
                     prepared.request.zones.zone2_messages.pop();
                 }
                 prepared.request.zones.dynamic_context.push_str("\n\n[Continue]\n");
-                prepared
-                    .request
-                    .zones
-                    .dynamic_context
-                    .push_str(prompts.continue_reply.trim());
+                prepared.request.zones.dynamic_context.push_str(prompts.continue_reply.trim());
                 prepared.request.zones.zone2_messages.push(p::Message {
                     model: false,
-                    text: format!(
-                        "Continue seamlessly from the end of this passage:\n{}",
-                        target.body
-                    ),
+                    text: format!("Continue seamlessly from the end of this passage:\n{}", target.body),
                 });
             }
             GenerateActionModeV1::Ghostwrite { hint } => {
@@ -222,11 +195,7 @@ impl GenerateActionExecutor {
                     prepared.request.zones.zone2_messages.pop();
                 }
                 prepared.request.zones.dynamic_context.push_str("\n\n[Ghostwrite]\n");
-                prepared
-                    .request
-                    .zones
-                    .dynamic_context
-                    .push_str(prompts.ghostwrite.trim());
+                prepared.request.zones.dynamic_context.push_str(prompts.ghostwrite.trim());
                 let user_prompt = match hint.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
                     Some(h) => format!("Draft the next reply for the user persona. Guidance: {h}"),
                     None => "Draft the next reply for the user persona.".into(),
@@ -264,16 +233,11 @@ impl GenerateActionExecutor {
         }
 
         let call_kind = match &spec.action {
-            GenerateActionModeV1::Regenerate { .. } | GenerateActionModeV1::Continue { .. } => {
-                "main_generate"
-            }
-            GenerateActionModeV1::Ghostwrite { .. } | GenerateActionModeV1::UtilityGen { .. } => {
-                "utility"
-            }
+            GenerateActionModeV1::Regenerate { .. } | GenerateActionModeV1::Continue { .. } => "main_generate",
+            GenerateActionModeV1::Ghostwrite { .. } | GenerateActionModeV1::UtilityGen { .. } => "utility",
         };
 
-        let adapter =
-            adapter(store, &prepared.profile, prepared.key.as_deref()).map_err(provider_error)?;
+        let adapter = adapter(store, &prepared.profile, prepared.key.as_deref()).map_err(provider_error)?;
         let key = format!("attempt:{}", ctx.attempt_id);
         let reserve_key = key.clone();
         let profile = spec.profile_id.clone();
@@ -283,16 +247,13 @@ impl GenerateActionExecutor {
             if token.is_cancelled() {
                 return Err(Domain("TASK_CANCELLED"));
             }
-            BudgetLedger::reserve(tx, &profile, &reserve_key, call_kind, estimate, Utc::now())
-                .map_err(provider_error)
+            BudgetLedger::reserve(tx, &profile, &reserve_key, call_kind, estimate, Utc::now()).map_err(provider_error)
         })
         .await?;
 
         if let Err(err) = ctx.authorize_dispatch().await {
             reconcile(db, &ctx.attempt_id, Some(DispatchState::NotDispatched)).await?;
-            if ctx.is_cancelled()
-                || matches!(err, task_core::TaskCoreError::StaleAttemptWrite { .. })
-            {
+            if ctx.is_cancelled() || matches!(err, task_core::TaskCoreError::StaleAttemptWrite { .. }) {
                 return Ok(ExecutorOutcome::Cancelled);
             }
             return Err(Domain(err.code()));
@@ -306,10 +267,8 @@ impl GenerateActionExecutor {
                 } else {
                     "unresolved"
                 };
-                db.execute_control_write(move |tx| {
-                    BudgetLedger::finish(tx, &key, status, None, Utc::now()).map_err(provider_error)
-                })
-                .await?;
+                db.execute_control_write(move |tx| BudgetLedger::finish(tx, &key, status, None, Utc::now()).map_err(provider_error))
+                    .await?;
                 return Err(provider_error(err.error));
             }
         };
@@ -320,15 +279,7 @@ impl GenerateActionExecutor {
         if ctx.is_cancelled() {
             let status = if usage.is_some() { "settled" } else { "unresolved" };
             db.execute_control_write(move |tx| {
-                BudgetLedger::finish_with_usage(
-                    tx,
-                    &key,
-                    status,
-                    usage.map(|_| amount),
-                    usage.as_ref(),
-                    Utc::now(),
-                )
-                .map_err(provider_error)
+                BudgetLedger::finish_with_usage(tx, &key, status, usage.map(|_| amount), usage.as_ref(), Utc::now()).map_err(provider_error)
             })
             .await?;
             return Ok(ExecutorOutcome::Cancelled);
@@ -342,21 +293,12 @@ impl GenerateActionExecutor {
         let action_mode = spec.action.clone();
         let result_json = db
             .execute_control_write(move |tx| {
-                BudgetLedger::finish_with_usage(
-                    tx,
-                    &key,
-                    "settled",
-                    Some(amount),
-                    usage.as_ref(),
-                    Utc::now(),
-                )
-                .map_err(provider_error)?;
+                BudgetLedger::finish_with_usage(tx, &key, "settled", Some(amount), usage.as_ref(), Utc::now()).map_err(provider_error)?;
                 let settled_microusd = amount.to_string();
                 let (payload, receipt_event) = match action_mode {
                     GenerateActionModeV1::Regenerate { .. } => {
                         let seq = target_seq_val.ok_or(s::INVALID)?;
-                        let (ev, swipe_index) =
-                            s::append_swipe(tx, hook.as_ref(), &story_id, seq, text)?;
+                        let (ev, swipe_index) = s::append_swipe(tx, hook.as_ref(), &story_id, seq, text)?;
                         (
                             GenerateActionOutcomePayloadV1::SwipeAppended {
                                 event_uid: ev.uid.clone(),
@@ -370,22 +312,14 @@ impl GenerateActionExecutor {
                     GenerateActionModeV1::Continue { .. } => {
                         let seq = target_seq_val.ok_or(s::INVALID)?;
                         let cur = s::winner(tx, &story_id, seq)?;
-                        let glue = if cur.body.ends_with(char::is_whitespace)
-                            || text.starts_with(char::is_whitespace)
-                        {
+                        let glue = if cur.body.ends_with(char::is_whitespace) || text.starts_with(char::is_whitespace) {
                             ""
                         } else {
                             " "
                         };
                         let combined = format!("{}{glue}{text}", cur.body);
                         let appended_chars = text.chars().count() as u32;
-                        let ev = s::mutate_event(
-                            tx,
-                            hook.as_ref(),
-                            &story_id,
-                            seq,
-                            s::EventMutation::EditBody(combined),
-                        )?;
+                        let ev = s::mutate_event(tx, hook.as_ref(), &story_id, seq, s::EventMutation::EditBody(combined))?;
                         (
                             GenerateActionOutcomePayloadV1::Continued {
                                 event_uid: ev.uid.clone(),
@@ -396,33 +330,19 @@ impl GenerateActionExecutor {
                             Some(ev),
                         )
                     }
-                    GenerateActionModeV1::Ghostwrite { .. }
-                    | GenerateActionModeV1::UtilityGen { .. } => (
-                        GenerateActionOutcomePayloadV1::Draft {
-                            text,
-                            settled_microusd,
-                        },
-                        None,
-                    ),
+                    GenerateActionModeV1::Ghostwrite { .. } | GenerateActionModeV1::UtilityGen { .. } => {
+                        (GenerateActionOutcomePayloadV1::Draft { text, settled_microusd }, None)
+                    }
                 };
                 let json = serde_json::to_string(&payload).map_err(|_| s::INVALID)?;
                 if let Some(ref ev) = receipt_event {
-                    s::insert_receipt(
-                        tx,
-                        &task_id,
-                        &req_id,
-                        &attempt_id,
-                        s::GenerationTarget::Event(ev),
-                        &json,
-                    )?;
+                    s::insert_receipt(tx, &task_id, &req_id, &attempt_id, s::GenerationTarget::Event(ev), &json)?;
                 }
                 Ok(json)
             })
             .await?;
 
-        ctx.finalize_completed_now(result_json)
-            .await
-            .map_err(|e| Domain(e.code()))?;
+        ctx.finalize_completed_now(result_json).await.map_err(|e| Domain(e.code()))?;
         Ok(ExecutorOutcome::AlreadyFinalized)
     }
 }

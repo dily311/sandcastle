@@ -977,7 +977,8 @@ async fn prompts_carry_current_values_instead_of_old_blocks() {
             };
             let panel = serde_json::json!({"variables":[{"key":"hp","kind":"number","default":50,"aiWrite":true}]});
             s::library_upsert(tx, item("status_panel", panel))?;
-            let preset = serde_json::json!({"prompts":[{"identifier":"a","content":"{{setvar::tone::calm}}Tone {{getvar::tone}}, hp {{getvar::hp}}, {{char}}."}]});
+            let preset =
+                serde_json::json!({"prompts":[{"identifier":"a","content":"{{setvar::tone::calm}}Tone {{getvar::tone}}, hp {{getvar::hp}}, {{char}}."}]});
             s::library_upsert(tx, item("preset", preset))?;
             s::story_bind_library(tx, "s", Some("preset"), &[])?;
             append(tx, "scene", "ouch <updateVar>{\"add\":{\"hp\":-8}}</updateVar>", &["y", "me"], 0)?;

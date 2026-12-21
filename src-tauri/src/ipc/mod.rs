@@ -1,13 +1,11 @@
-pub mod contract;
-pub mod convert;
 pub mod archive_commands;
 pub mod archive_contract;
-pub mod variables_commands;
-pub mod variables_contract;
-pub mod media_commands;
-pub mod media_contract;
+pub mod contract;
+pub mod convert;
 pub mod extras_commands;
 pub mod extras_contract;
+pub mod media_commands;
+pub mod media_contract;
 pub mod notify_commands;
 pub mod notify_contract;
 pub mod phase1_commands;
@@ -25,6 +23,8 @@ pub mod phase6_commands;
 pub mod phase6_contract;
 pub mod stage12_commands;
 pub mod stage12_contract;
+pub mod variables_commands;
+pub mod variables_contract;
 
 use std::sync::{atomic::Ordering, Arc};
 
@@ -33,15 +33,13 @@ use tauri::State;
 use tauri_specta::{collect_commands, collect_events, Builder};
 
 use crate::{diag::panic_log, AppState};
-pub use contract::*;
 pub use archive_commands::*;
 pub use archive_contract::*;
-pub use variables_commands::*;
-pub use variables_contract::*;
-pub use media_commands::*;
-pub use media_contract::*;
+pub use contract::*;
 pub use extras_commands::*;
 pub use extras_contract::*;
+pub use media_commands::*;
+pub use media_contract::*;
 pub use notify_commands::*;
 pub use notify_contract::*;
 pub use phase1_commands::*;
@@ -58,6 +56,8 @@ pub use phase6_commands::*;
 pub use phase6_contract::*;
 pub use stage12_commands::*;
 pub use stage12_contract::*;
+pub use variables_commands::*;
+pub use variables_contract::*;
 
 pub fn specta_builder() -> Builder<tauri::Wry> {
     Builder::<tauri::Wry>::new()
@@ -242,10 +242,7 @@ fn require_engine(state: &AppState) -> Result<Arc<TaskManager>, IpcErrorV1> {
 fn map_and_track_degraded(state: &AppState, err: TaskCoreError) -> IpcErrorV1 {
     if let TaskCoreError::Degraded(ref reason) = err {
         state.lifecycle.enter_degraded(reason.clone());
-        state
-            .lifecycle
-            .logger
-            .error("task", format!("Task engine entered Degraded: {reason}"));
+        state.lifecycle.logger.error("task", format!("Task engine entered Degraded: {reason}"));
     }
     convert::map_error(err)
 }
@@ -265,32 +262,22 @@ pub fn health_v1(state: State<'_, AppState>) -> HealthSnapshotV1 {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .clone(),
-        state
-            .lifecycle
-            .webview_telemetry
-            .process_failed_count
-            .load(Ordering::SeqCst),
+        state.lifecycle.webview_telemetry.process_failed_count.load(Ordering::SeqCst),
     );
     #[cfg(target_os = "android")]
     let (webview_version, webview_process_failures) = (std::env::var("SANDCASTLE_V3_ANDROID_WEBVIEW_VERSION").ok(), 0);
     #[cfg(not(any(target_os = "windows", target_os = "android")))]
     let (webview_version, webview_process_failures) = (None, 0);
 
-    let (active_workers, pending_count, available_permits, leaked_workers) =
-        if let Some(engine) = state.engine() {
-            let stats = engine.health_stats_sync();
-            if let Some(reason) = stats.degraded_reason {
-                state.lifecycle.enter_degraded(reason);
-            }
-            (
-                stats.active_workers,
-                stats.pending_count,
-                stats.available_permits,
-                stats.leaked_workers,
-            )
-        } else {
-            (0, 0, 0, 0)
-        };
+    let (active_workers, pending_count, available_permits, leaked_workers) = if let Some(engine) = state.engine() {
+        let stats = engine.health_stats_sync();
+        if let Some(reason) = stats.degraded_reason {
+            state.lifecycle.enter_degraded(reason);
+        }
+        (stats.active_workers, stats.pending_count, stats.available_permits, stats.leaked_workers)
+    } else {
+        (0, 0, 0, 0)
+    };
 
     HealthSnapshotV1 {
         lifecycle_state: state.lifecycle.current_state(),
@@ -315,11 +302,7 @@ pub fn health_v1(state: State<'_, AppState>) -> HealthSnapshotV1 {
 
 #[tauri::command]
 #[specta::specta]
-pub async fn task_submit_v1(
-    state: State<'_, AppState>,
-    request_id: String,
-    spec: FakeTaskSpecV1,
-) -> Result<TaskSubmitResultV1, IpcErrorV1> {
+pub async fn task_submit_v1(state: State<'_, AppState>, request_id: String, spec: FakeTaskSpecV1) -> Result<TaskSubmitResultV1, IpcErrorV1> {
     let engine = require_engine(&state)?;
     let core_spec = convert::to_core_spec(spec);
     let res = match state.store.get() {
@@ -350,19 +333,12 @@ async fn guard_task_transition(
 
 #[tauri::command]
 #[specta::specta]
-pub async fn task_cancel_v1(
-    state: State<'_, AppState>,
-    task_id: String,
-    expected_version: String,
-) -> Result<CancelOutcomeV1, IpcErrorV1> {
+pub async fn task_cancel_v1(state: State<'_, AppState>, task_id: String, expected_version: String) -> Result<CancelOutcomeV1, IpcErrorV1> {
     let engine = require_engine(&state)?;
     let ver = convert::parse_u64_decimal("expectedVersion", &expected_version)?;
     let operation = task_operation(&state).await;
     let _guard = guard_task_transition(operation.as_ref(), &engine, &task_id).await?;
-    let outcome = engine
-        .cancel(&task_id, ver)
-        .await
-        .map_err(|err| map_and_track_degraded(&state, err))?;
+    let outcome = engine.cancel(&task_id, ver).await.map_err(|err| map_and_track_degraded(&state, err))?;
     if let (Some(store), task_core::CancelOutcome::Cancelled { task, .. }) = (operation.as_ref(), &outcome) {
         crate::generation::proactive::cancelled(store, task).await?;
     }
@@ -371,12 +347,7 @@ pub async fn task_cancel_v1(
 
 #[tauri::command]
 #[specta::specta]
-pub async fn task_resume_v1(
-    state: State<'_, AppState>,
-    task_id: String,
-    expected_version: String,
-    acknowledge_risk: bool,
-) -> Result<TaskRecordV1, IpcErrorV1> {
+pub async fn task_resume_v1(state: State<'_, AppState>, task_id: String, expected_version: String, acknowledge_risk: bool) -> Result<TaskRecordV1, IpcErrorV1> {
     let engine = require_engine(&state)?;
     let ver = convert::parse_u64_decimal("expectedVersion", &expected_version)?;
     let operation = task_operation(&state).await;
@@ -393,19 +364,12 @@ pub async fn task_resume_v1(
 
 #[tauri::command]
 #[specta::specta]
-pub async fn task_dismiss_v1(
-    state: State<'_, AppState>,
-    task_id: String,
-    expected_version: String,
-) -> Result<TaskRecordV1, IpcErrorV1> {
+pub async fn task_dismiss_v1(state: State<'_, AppState>, task_id: String, expected_version: String) -> Result<TaskRecordV1, IpcErrorV1> {
     let engine = require_engine(&state)?;
     let ver = convert::parse_u64_decimal("expectedVersion", &expected_version)?;
     let operation = task_operation(&state).await;
     let _guard = guard_task_transition(operation.as_ref(), &engine, &task_id).await?;
-    let task = engine
-        .dismiss(&task_id, ver)
-        .await
-        .map_err(|err| map_and_track_degraded(&state, err))?;
+    let task = engine.dismiss(&task_id, ver).await.map_err(|err| map_and_track_degraded(&state, err))?;
     if let Some(store) = &operation {
         crate::generation::proactive::cancelled(store, &task).await?;
     }
@@ -416,10 +380,7 @@ pub async fn task_dismiss_v1(
 #[specta::specta]
 pub async fn task_snapshot_v1(state: State<'_, AppState>) -> Result<TaskSnapshotV1, IpcErrorV1> {
     let engine = require_engine(&state)?;
-    let snap = engine
-        .snapshot()
-        .await
-        .map_err(|err| map_and_track_degraded(&state, err))?;
+    let snap = engine.snapshot().await.map_err(|err| map_and_track_degraded(&state, err))?;
     let session_id = state.lifecycle.snapshot_meta().session_id.unwrap_or_default();
     Ok(convert::from_snapshot(snap, session_id))
 }
@@ -428,10 +389,7 @@ pub async fn task_snapshot_v1(state: State<'_, AppState>) -> Result<TaskSnapshot
 #[specta::specta]
 pub async fn task_revision_v1(state: State<'_, AppState>) -> Result<RevisionSnapshotV1, IpcErrorV1> {
     let engine = require_engine(&state)?;
-    let rev = engine
-        .revision()
-        .await
-        .map_err(|err| map_and_track_degraded(&state, err))?;
+    let rev = engine.revision().await.map_err(|err| map_and_track_degraded(&state, err))?;
     Ok(convert::from_revision(rev))
 }
 
@@ -463,10 +421,7 @@ pub fn diag_heartbeat_v1(state: State<'_, AppState>, mounted: Option<bool>) {
     state.lifecycle.record_heartbeat();
     if mounted == Some(true) {
         let count = state.lifecycle.record_frontend_mount();
-        state
-            .lifecycle
-            .logger
-            .info("frontend", format!("Frontend mounted (count={count})"));
+        state.lifecycle.logger.info("frontend", format!("Frontend mounted (count={count})"));
     }
 }
 
@@ -479,11 +434,8 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let generated_path = dir.path().join("bindings.ts");
         export_bindings(generated_path.to_str().unwrap()).unwrap();
-        let generated = std::fs::read_to_string(&generated_path)
-            .unwrap()
-            .replace("\r\n", "\n");
-        let committed_path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../src/lib/bindings.ts");
+        let generated = std::fs::read_to_string(&generated_path).unwrap().replace("\r\n", "\n");
+        let committed_path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../src/lib/bindings.ts");
         let committed = std::fs::read_to_string(&committed_path)
             .expect("src/lib/bindings.ts must exist; run `cargo run --bin export-bindings`")
             .replace("\r\n", "\n");
@@ -495,100 +447,63 @@ mod tests {
 
     #[test]
     fn golden_contract_fixtures_deserialize_strictly() {
-        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../plans/contracts/phase0-v1.fixtures.json");
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../plans/contracts/phase0-v1.fixtures.json");
         let raw = std::fs::read_to_string(&path).expect("golden fixture file missing");
         let root: serde_json::Value = serde_json::from_str(&raw).unwrap();
 
-        let _ready: HealthSnapshotV1 =
-            serde_json::from_value(root["healthStates"]["ready"].clone()).unwrap();
-        let _init_fail: HealthSnapshotV1 =
-            serde_json::from_value(root["healthStates"]["initializationFailed"].clone()).unwrap();
-        let _degraded: HealthSnapshotV1 =
-            serde_json::from_value(root["healthStates"]["degraded"].clone()).unwrap();
-        let _snapshot: TaskSnapshotV1 =
-            serde_json::from_value(root["snapshot"].clone()).unwrap();
-        let _vc: CancelOutcomeV1 =
-            serde_json::from_value(root["cancelOutcomes"]["versionConflict"].clone()).unwrap();
-        let _nf: CancelOutcomeV1 =
-            serde_json::from_value(root["cancelOutcomes"]["notFound"].clone()).unwrap();
-        let _e1: IpcErrorV1 =
-            serde_json::from_value(root["errors"]["idempotencyConflict"].clone()).unwrap();
-        let _e2: IpcErrorV1 =
-            serde_json::from_value(root["errors"]["riskAckRequired"].clone()).unwrap();
-        let _e3: IpcErrorV1 =
-            serde_json::from_value(root["errors"]["engineUnavailable"].clone()).unwrap();
-        let _events: Vec<TaskEventV1> =
-            serde_json::from_value(root["events"].clone()).unwrap();
+        let _ready: HealthSnapshotV1 = serde_json::from_value(root["healthStates"]["ready"].clone()).unwrap();
+        let _init_fail: HealthSnapshotV1 = serde_json::from_value(root["healthStates"]["initializationFailed"].clone()).unwrap();
+        let _degraded: HealthSnapshotV1 = serde_json::from_value(root["healthStates"]["degraded"].clone()).unwrap();
+        let _snapshot: TaskSnapshotV1 = serde_json::from_value(root["snapshot"].clone()).unwrap();
+        let _vc: CancelOutcomeV1 = serde_json::from_value(root["cancelOutcomes"]["versionConflict"].clone()).unwrap();
+        let _nf: CancelOutcomeV1 = serde_json::from_value(root["cancelOutcomes"]["notFound"].clone()).unwrap();
+        let _e1: IpcErrorV1 = serde_json::from_value(root["errors"]["idempotencyConflict"].clone()).unwrap();
+        let _e2: IpcErrorV1 = serde_json::from_value(root["errors"]["riskAckRequired"].clone()).unwrap();
+        let _e3: IpcErrorV1 = serde_json::from_value(root["errors"]["engineUnavailable"].clone()).unwrap();
+        let _events: Vec<TaskEventV1> = serde_json::from_value(root["events"].clone()).unwrap();
     }
 
     #[test]
     fn phase1_golden_contract_fixtures_deserialize_strictly() {
-        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../plans/contracts/phase1-v1.fixtures.json");
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../plans/contracts/phase1-v1.fixtures.json");
         let raw = std::fs::read_to_string(&path).expect("phase1 golden fixture file missing");
         let root: serde_json::Value = serde_json::from_str(&raw).unwrap();
 
-        let _people: Vec<PersonRecordV1> =
-            serde_json::from_value(root["people"].clone()).unwrap();
-        let _stories: Vec<StoryRecordV1> =
-            serde_json::from_value(root["stories"].clone()).unwrap();
-        let _timeline: StoryTimelineV1 =
-            serde_json::from_value(root["timeline"].clone()).unwrap();
-        let _mem_single: MemorySnapshotV1 =
-            serde_json::from_value(root["memorySingleSpeaker"].clone()).unwrap();
-        let _mem_group: MemorySnapshotV1 =
-            serde_json::from_value(root["memoryGroupFiltered"].clone()).unwrap();
-        assert!(
-            _mem_group.beliefs.is_empty(),
-            "group_secret_filter fixture must have empty raw beliefs"
-        );
+        let _people: Vec<PersonRecordV1> = serde_json::from_value(root["people"].clone()).unwrap();
+        let _stories: Vec<StoryRecordV1> = serde_json::from_value(root["stories"].clone()).unwrap();
+        let _timeline: StoryTimelineV1 = serde_json::from_value(root["timeline"].clone()).unwrap();
+        let _mem_single: MemorySnapshotV1 = serde_json::from_value(root["memorySingleSpeaker"].clone()).unwrap();
+        let _mem_group: MemorySnapshotV1 = serde_json::from_value(root["memoryGroupFiltered"].clone()).unwrap();
+        assert!(_mem_group.beliefs.is_empty(), "group_secret_filter fixture must have empty raw beliefs");
         assert!(
             !_mem_group.shared_beliefs.is_empty(),
             "group_secret_filter fixture must include sharedBeliefs projection"
         );
-        let _mut_res: MemoryMutationResultV1 =
-            serde_json::from_value(root["memoryMutationResult"].clone()).unwrap();
-        let _profiles: Vec<ProviderProfileV1> =
-            serde_json::from_value(root["providerProfiles"].clone()).unwrap();
-        let _budget: BudgetSnapshotV1 =
-            serde_json::from_value(root["budgetSnapshot"].clone()).unwrap();
-        let _plan: ContextPlanResultV1 =
-            serde_json::from_value(root["contextPlan"].clone()).unwrap();
-        let _err_store: IpcErrorV1 =
-            serde_json::from_value(root["errors"]["storyStoreUnavailable"].clone()).unwrap();
-        let _err_ctx: IpcErrorV1 =
-            serde_json::from_value(root["errors"]["contextLimitExceeded"].clone()).unwrap();
-        let _err_budget: IpcErrorV1 =
-            serde_json::from_value(root["errors"]["budgetExceeded"].clone()).unwrap();
-        let _err_paid: IpcErrorV1 =
-            serde_json::from_value(root["errors"]["paidCallDisabled"].clone()).unwrap();
-        let _err_fork: IpcErrorV1 =
-            serde_json::from_value(root["errors"]["forkSeqOutOfRange"].clone()).unwrap();
+        let _mut_res: MemoryMutationResultV1 = serde_json::from_value(root["memoryMutationResult"].clone()).unwrap();
+        let _profiles: Vec<ProviderProfileV1> = serde_json::from_value(root["providerProfiles"].clone()).unwrap();
+        let _budget: BudgetSnapshotV1 = serde_json::from_value(root["budgetSnapshot"].clone()).unwrap();
+        let _plan: ContextPlanResultV1 = serde_json::from_value(root["contextPlan"].clone()).unwrap();
+        let _err_store: IpcErrorV1 = serde_json::from_value(root["errors"]["storyStoreUnavailable"].clone()).unwrap();
+        let _err_ctx: IpcErrorV1 = serde_json::from_value(root["errors"]["contextLimitExceeded"].clone()).unwrap();
+        let _err_budget: IpcErrorV1 = serde_json::from_value(root["errors"]["budgetExceeded"].clone()).unwrap();
+        let _err_paid: IpcErrorV1 = serde_json::from_value(root["errors"]["paidCallDisabled"].clone()).unwrap();
+        let _err_fork: IpcErrorV1 = serde_json::from_value(root["errors"]["forkSeqOutOfRange"].clone()).unwrap();
     }
 
     #[test]
     fn phase2_golden_contract_fixtures_deserialize_strictly() {
-        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../plans/contracts/phase2-v1.fixtures.json");
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../plans/contracts/phase2-v1.fixtures.json");
         let raw = std::fs::read_to_string(&path).expect("phase2 golden fixture file missing");
         let root: serde_json::Value = serde_json::from_str(&raw).unwrap();
 
-        let _start: StartGenerateInputV1 =
-            serde_json::from_value(root["startInput"].clone()).unwrap();
-        let _vprof: ProviderProfileV1 =
-            serde_json::from_value(root["vertexProfile"].clone()).unwrap();
+        let _start: StartGenerateInputV1 = serde_json::from_value(root["startInput"].clone()).unwrap();
+        let _vprof: ProviderProfileV1 = serde_json::from_value(root["vertexProfile"].clone()).unwrap();
         let _models: Vec<String> = serde_json::from_value(root["models"].clone()).unwrap();
-        let _c: GenerateOutcomePayloadV1 =
-            serde_json::from_value(root["outcomes"]["committed"].clone()).unwrap();
-        let _h: GenerateOutcomePayloadV1 =
-            serde_json::from_value(root["outcomes"]["heldDraft"].clone()).unwrap();
-        let _drafts: Vec<HeldDraftV1> =
-            serde_json::from_value(root["heldDrafts"].clone()).unwrap();
-        let _resolved: ResolveHeldDraftResultV1 =
-            serde_json::from_value(root["resolveResult"].clone()).unwrap();
-        let _diags: Vec<CacheDiagnosticV1> =
-            serde_json::from_value(root["cacheDiagnostics"].clone()).unwrap();
+        let _c: GenerateOutcomePayloadV1 = serde_json::from_value(root["outcomes"]["committed"].clone()).unwrap();
+        let _h: GenerateOutcomePayloadV1 = serde_json::from_value(root["outcomes"]["heldDraft"].clone()).unwrap();
+        let _drafts: Vec<HeldDraftV1> = serde_json::from_value(root["heldDrafts"].clone()).unwrap();
+        let _resolved: ResolveHeldDraftResultV1 = serde_json::from_value(root["resolveResult"].clone()).unwrap();
+        let _diags: Vec<CacheDiagnosticV1> = serde_json::from_value(root["cacheDiagnostics"].clone()).unwrap();
         for key in [
             "secretMissing",
             "modelUnpriced",
@@ -598,176 +513,108 @@ mod tests {
             "heldDraftNotFound",
             "heldDraftAlreadyResolved",
         ] {
-            let _err: IpcErrorV1 =
-                serde_json::from_value(root["errors"][key].clone()).unwrap();
+            let _err: IpcErrorV1 = serde_json::from_value(root["errors"][key].clone()).unwrap();
         }
     }
 
     #[test]
     fn phase3_golden_contract_fixtures_deserialize_strictly() {
-        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../plans/contracts/phase3-v1.fixtures.json");
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../plans/contracts/phase3-v1.fixtures.json");
         let raw = std::fs::read_to_string(&path).expect("phase3 golden fixture file missing");
         let root: serde_json::Value = serde_json::from_str(&raw).unwrap();
 
-        let _items: Vec<LibraryItemV1> =
-            serde_json::from_value(root["libraryItems"].clone()).unwrap();
-        let _upsert: UpsertLibraryItemInputV1 =
-            serde_json::from_value(root["upsertInput"].clone()).unwrap();
-        let _del: LibraryDeleteResultV1 =
-            serde_json::from_value(root["deleteResult"].clone()).unwrap();
-        let _import_in: TavernImportInputV1 =
-            serde_json::from_value(root["tavernImportInput"].clone()).unwrap();
-        let _import_res: TavernImportResultV1 =
-            serde_json::from_value(root["tavernImportResult"].clone()).unwrap();
-        let _bind_in: BindStoryLibraryInputV1 =
-            serde_json::from_value(root["bindInput"].clone()).unwrap();
-        let _binding: StoryLibraryBindingV1 =
-            serde_json::from_value(root["storyBinding"].clone()).unwrap();
-        let _greet_in: CreateStoryWithGreetingInputV1 =
-            serde_json::from_value(root["createWithGreetingInput"].clone()).unwrap();
-        let _regex_in: RegexPreviewInputV1 =
-            serde_json::from_value(root["regexPreviewInput"].clone()).unwrap();
-        let _regex_res: RegexPreviewResultV1 =
-            serde_json::from_value(root["regexPreviewResult"].clone()).unwrap();
-        let _preview: PromptPreviewV1 =
-            serde_json::from_value(root["promptPreview"].clone()).unwrap();
+        let _items: Vec<LibraryItemV1> = serde_json::from_value(root["libraryItems"].clone()).unwrap();
+        let _upsert: UpsertLibraryItemInputV1 = serde_json::from_value(root["upsertInput"].clone()).unwrap();
+        let _del: LibraryDeleteResultV1 = serde_json::from_value(root["deleteResult"].clone()).unwrap();
+        let _import_in: TavernImportInputV1 = serde_json::from_value(root["tavernImportInput"].clone()).unwrap();
+        let _import_res: TavernImportResultV1 = serde_json::from_value(root["tavernImportResult"].clone()).unwrap();
+        let _bind_in: BindStoryLibraryInputV1 = serde_json::from_value(root["bindInput"].clone()).unwrap();
+        let _binding: StoryLibraryBindingV1 = serde_json::from_value(root["storyBinding"].clone()).unwrap();
+        let _greet_in: CreateStoryWithGreetingInputV1 = serde_json::from_value(root["createWithGreetingInput"].clone()).unwrap();
+        let _regex_in: RegexPreviewInputV1 = serde_json::from_value(root["regexPreviewInput"].clone()).unwrap();
+        let _regex_res: RegexPreviewResultV1 = serde_json::from_value(root["regexPreviewResult"].clone()).unwrap();
+        let _preview: PromptPreviewV1 = serde_json::from_value(root["promptPreview"].clone()).unwrap();
         for key in ["tavernParseError", "libraryItemNotFound", "swipeNotFound"] {
-            let _err: IpcErrorV1 =
-                serde_json::from_value(root["errors"][key].clone()).unwrap();
+            let _err: IpcErrorV1 = serde_json::from_value(root["errors"][key].clone()).unwrap();
         }
     }
 
     #[test]
     fn phase4_golden_contract_fixtures_deserialize_strictly() {
-        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../plans/contracts/phase4-v1.fixtures.json");
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../plans/contracts/phase4-v1.fixtures.json");
         let raw = std::fs::read_to_string(&path).expect("phase4 golden fixture file missing");
         let root: serde_json::Value = serde_json::from_str(&raw).unwrap();
 
-        let _ext_in: StartMemoryExtractInputV1 =
-            serde_json::from_value(root["extractInput"].clone()).unwrap();
-        let _cmp_in: StartMemoryCompressInputV1 =
-            serde_json::from_value(root["compressInput"].clone()).unwrap();
-        let _cm_in: UpsertCharacterMemoryInputV1 =
-            serde_json::from_value(root["upsertCharacterMemoryInput"].clone()).unwrap();
-        let _cms: Vec<CharacterMemoryV1> =
-            serde_json::from_value(root["characterMemories"].clone()).unwrap();
-        let _sums: MemorySummariesV1 =
-            serde_json::from_value(root["summaries"].clone()).unwrap();
-        let _used: Vec<UsedMemoryRefV1> =
-            serde_json::from_value(root["usedMemories"].clone()).unwrap();
-        let _wm: MemoryWatermarkV1 =
-            serde_json::from_value(root["watermark"].clone()).unwrap();
-        let _rec_in: MemoryRecallPreviewInputV1 =
-            serde_json::from_value(root["recallPreviewInput"].clone()).unwrap();
-        let _rec: MemoryRecallPreviewV1 =
-            serde_json::from_value(root["recallPreview"].clone()).unwrap();
-        let _ext_out: MemoryExtractOutcomePayloadV1 =
-            serde_json::from_value(root["extractOutcome"].clone()).unwrap();
-        let _cmp_out: MemoryCompressOutcomePayloadV1 =
-            serde_json::from_value(root["compressOutcome"].clone()).unwrap();
-        for key in [
-            "memoryExtractParseError",
-            "memorySourceChanged",
-            "memoryNothingToCompress",
-        ] {
-            let _err: IpcErrorV1 =
-                serde_json::from_value(root["errors"][key].clone()).unwrap();
+        let _ext_in: StartMemoryExtractInputV1 = serde_json::from_value(root["extractInput"].clone()).unwrap();
+        let _cmp_in: StartMemoryCompressInputV1 = serde_json::from_value(root["compressInput"].clone()).unwrap();
+        let _cm_in: UpsertCharacterMemoryInputV1 = serde_json::from_value(root["upsertCharacterMemoryInput"].clone()).unwrap();
+        let _cms: Vec<CharacterMemoryV1> = serde_json::from_value(root["characterMemories"].clone()).unwrap();
+        let _sums: MemorySummariesV1 = serde_json::from_value(root["summaries"].clone()).unwrap();
+        let _used: Vec<UsedMemoryRefV1> = serde_json::from_value(root["usedMemories"].clone()).unwrap();
+        let _wm: MemoryWatermarkV1 = serde_json::from_value(root["watermark"].clone()).unwrap();
+        let _rec_in: MemoryRecallPreviewInputV1 = serde_json::from_value(root["recallPreviewInput"].clone()).unwrap();
+        let _rec: MemoryRecallPreviewV1 = serde_json::from_value(root["recallPreview"].clone()).unwrap();
+        let _ext_out: MemoryExtractOutcomePayloadV1 = serde_json::from_value(root["extractOutcome"].clone()).unwrap();
+        let _cmp_out: MemoryCompressOutcomePayloadV1 = serde_json::from_value(root["compressOutcome"].clone()).unwrap();
+        for key in ["memoryExtractParseError", "memorySourceChanged", "memoryNothingToCompress"] {
+            let _err: IpcErrorV1 = serde_json::from_value(root["errors"][key].clone()).unwrap();
         }
     }
 
     #[test]
     fn phase5_golden_contract_fixtures_deserialize_strictly() {
-        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../plans/contracts/phase5-v1.fixtures.json");
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../plans/contracts/phase5-v1.fixtures.json");
         let raw = std::fs::read_to_string(&path).expect("phase5 golden fixture file missing");
         let root: serde_json::Value = serde_json::from_str(&raw).unwrap();
 
-        let _era_in: SetStoryEraInputV1 =
-            serde_json::from_value(root["setEraInput"].clone()).unwrap();
-        let _era: StoryEraSettingsV1 =
-            serde_json::from_value(root["eraSettings"].clone()).unwrap();
-        let _thread_in: UpsertThreadInputV1 =
-            serde_json::from_value(root["upsertThreadInput"].clone()).unwrap();
-        let _threads: Vec<StoryThreadV1> =
-            serde_json::from_value(root["threads"].clone()).unwrap();
-        let _handoff_in: SceneHandoffInputV1 =
-            serde_json::from_value(root["handoffInput"].clone()).unwrap();
-        let _handoff_res: SceneHandoffResultV1 =
-            serde_json::from_value(root["handoffResult"].clone()).unwrap();
-        let _rv_q: ReadViewQueryV1 =
-            serde_json::from_value(root["readViewQuery"].clone()).unwrap();
-        let _rv: ReadViewSnapshotV1 =
-            serde_json::from_value(root["readView"].clone()).unwrap();
-        let _ann_in: UpsertReadAnnotationInputV1 =
-            serde_json::from_value(root["upsertAnnotationInput"].clone()).unwrap();
-        let _ann: ReadAnnotationV1 =
-            serde_json::from_value(root["annotation"].clone()).unwrap();
-        let _prog_in: SetReadProgressInputV1 =
-            serde_json::from_value(root["setProgressInput"].clone()).unwrap();
-        let _prog: ReadProgressV1 =
-            serde_json::from_value(root["progress"].clone()).unwrap();
-        let _rout_in: UpsertRoutineInputV1 =
-            serde_json::from_value(root["upsertRoutineInput"].clone()).unwrap();
-        let _rout: CharacterRoutineV1 =
-            serde_json::from_value(root["routine"].clone()).unwrap();
-        let _pol_in: SetProactivePolicyInputV1 =
-            serde_json::from_value(root["setPolicyInput"].clone()).unwrap();
-        let _pol: ProactivePolicyV1 =
-            serde_json::from_value(root["policy"].clone()).unwrap();
-        let _eval_in: EvaluateProactiveInputV1 =
-            serde_json::from_value(root["evaluateInput"].clone()).unwrap();
-        let _eval_res: ProactiveEvalResultV1 =
-            serde_json::from_value(root["evaluateResult"].clone()).unwrap();
-        let _ev: ScheduledEventV1 =
-            serde_json::from_value(root["scheduledEvent"].clone()).unwrap();
-        let _out: ProactiveDeliverOutcomePayloadV1 =
-            serde_json::from_value(root["deliverOutcome"].clone()).unwrap();
+        let _era_in: SetStoryEraInputV1 = serde_json::from_value(root["setEraInput"].clone()).unwrap();
+        let _era: StoryEraSettingsV1 = serde_json::from_value(root["eraSettings"].clone()).unwrap();
+        let _thread_in: UpsertThreadInputV1 = serde_json::from_value(root["upsertThreadInput"].clone()).unwrap();
+        let _threads: Vec<StoryThreadV1> = serde_json::from_value(root["threads"].clone()).unwrap();
+        let _handoff_in: SceneHandoffInputV1 = serde_json::from_value(root["handoffInput"].clone()).unwrap();
+        let _handoff_res: SceneHandoffResultV1 = serde_json::from_value(root["handoffResult"].clone()).unwrap();
+        let _rv_q: ReadViewQueryV1 = serde_json::from_value(root["readViewQuery"].clone()).unwrap();
+        let _rv: ReadViewSnapshotV1 = serde_json::from_value(root["readView"].clone()).unwrap();
+        let _ann_in: UpsertReadAnnotationInputV1 = serde_json::from_value(root["upsertAnnotationInput"].clone()).unwrap();
+        let _ann: ReadAnnotationV1 = serde_json::from_value(root["annotation"].clone()).unwrap();
+        let _prog_in: SetReadProgressInputV1 = serde_json::from_value(root["setProgressInput"].clone()).unwrap();
+        let _prog: ReadProgressV1 = serde_json::from_value(root["progress"].clone()).unwrap();
+        let _rout_in: UpsertRoutineInputV1 = serde_json::from_value(root["upsertRoutineInput"].clone()).unwrap();
+        let _rout: CharacterRoutineV1 = serde_json::from_value(root["routine"].clone()).unwrap();
+        let _pol_in: SetProactivePolicyInputV1 = serde_json::from_value(root["setPolicyInput"].clone()).unwrap();
+        let _pol: ProactivePolicyV1 = serde_json::from_value(root["policy"].clone()).unwrap();
+        let _eval_in: EvaluateProactiveInputV1 = serde_json::from_value(root["evaluateInput"].clone()).unwrap();
+        let _eval_res: ProactiveEvalResultV1 = serde_json::from_value(root["evaluateResult"].clone()).unwrap();
+        let _ev: ScheduledEventV1 = serde_json::from_value(root["scheduledEvent"].clone()).unwrap();
+        let _out: ProactiveDeliverOutcomePayloadV1 = serde_json::from_value(root["deliverOutcome"].clone()).unwrap();
         for key in ["threadNotFound", "scheduledEventNotFound"] {
-            let _err: IpcErrorV1 =
-                serde_json::from_value(root["errors"][key].clone()).unwrap();
+            let _err: IpcErrorV1 = serde_json::from_value(root["errors"][key].clone()).unwrap();
         }
     }
 
     #[test]
     fn phase6_golden_contract_fixtures_deserialize_strictly() {
-        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../plans/contracts/phase6-v1.fixtures.json");
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../plans/contracts/phase6-v1.fixtures.json");
         let raw = std::fs::read_to_string(&path).expect("phase6 golden fixture file missing");
         let root: serde_json::Value = serde_json::from_str(&raw).unwrap();
 
         let _status: SyncStatusV1 = serde_json::from_value(root["syncStatus"].clone()).unwrap();
-        let _cfg_in: SyncConfigureInputV1 =
-            serde_json::from_value(root["configureInput"].clone()).unwrap();
-        let _start_in: SyncStartInputV1 =
-            serde_json::from_value(root["startInput"].clone()).unwrap();
-        let _outcome: SyncRunOutcomePayloadV1 =
-            serde_json::from_value(root["runOutcome"].clone()).unwrap();
-        let _list_in: SyncListConflictsInputV1 =
-            serde_json::from_value(root["listConflictsInput"].clone()).unwrap();
-        let _conflicts: Vec<SyncMergeRecordV1> =
-            serde_json::from_value(root["conflicts"].clone()).unwrap();
-        let _res_in: SyncResolveConflictInputV1 =
-            serde_json::from_value(root["resolveConflictInput"].clone()).unwrap();
-        let _blob_put: BlobPutInputV1 =
-            serde_json::from_value(root["blobPutInput"].clone()).unwrap();
+        let _cfg_in: SyncConfigureInputV1 = serde_json::from_value(root["configureInput"].clone()).unwrap();
+        let _start_in: SyncStartInputV1 = serde_json::from_value(root["startInput"].clone()).unwrap();
+        let _outcome: SyncRunOutcomePayloadV1 = serde_json::from_value(root["runOutcome"].clone()).unwrap();
+        let _list_in: SyncListConflictsInputV1 = serde_json::from_value(root["listConflictsInput"].clone()).unwrap();
+        let _conflicts: Vec<SyncMergeRecordV1> = serde_json::from_value(root["conflicts"].clone()).unwrap();
+        let _res_in: SyncResolveConflictInputV1 = serde_json::from_value(root["resolveConflictInput"].clone()).unwrap();
+        let _blob_put: BlobPutInputV1 = serde_json::from_value(root["blobPutInput"].clone()).unwrap();
         let _blob_rec: BlobRecordV1 = serde_json::from_value(root["blobRecord"].clone()).unwrap();
-        let _blob_get: BlobGetInputV1 =
-            serde_json::from_value(root["blobGetInput"].clone()).unwrap();
+        let _blob_get: BlobGetInputV1 = serde_json::from_value(root["blobGetInput"].clone()).unwrap();
         let _blob_data: BlobDataV1 = serde_json::from_value(root["blobData"].clone()).unwrap();
-        let _exp_in: BackupExportInputV1 =
-            serde_json::from_value(root["backupExportInput"].clone()).unwrap();
-        let _exp_res: BackupExportResultV1 =
-            serde_json::from_value(root["backupExportResult"].clone()).unwrap();
-        let _insp_in: BackupInspectInputV1 =
-            serde_json::from_value(root["backupInspectInput"].clone()).unwrap();
-        let _manifest: BackupManifestV1 =
-            serde_json::from_value(root["backupManifest"].clone()).unwrap();
-        let _rest_in: BackupRestoreInputV1 =
-            serde_json::from_value(root["backupRestoreInput"].clone()).unwrap();
-        let _rest_res: BackupRestoreResultV1 =
-            serde_json::from_value(root["backupRestoreResult"].clone()).unwrap();
+        let _exp_in: BackupExportInputV1 = serde_json::from_value(root["backupExportInput"].clone()).unwrap();
+        let _exp_res: BackupExportResultV1 = serde_json::from_value(root["backupExportResult"].clone()).unwrap();
+        let _insp_in: BackupInspectInputV1 = serde_json::from_value(root["backupInspectInput"].clone()).unwrap();
+        let _manifest: BackupManifestV1 = serde_json::from_value(root["backupManifest"].clone()).unwrap();
+        let _rest_in: BackupRestoreInputV1 = serde_json::from_value(root["backupRestoreInput"].clone()).unwrap();
+        let _rest_res: BackupRestoreResultV1 = serde_json::from_value(root["backupRestoreResult"].clone()).unwrap();
         for key in [
             "syncNotConfigured",
             "syncRemoteNotInitialized",

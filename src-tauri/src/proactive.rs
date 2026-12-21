@@ -301,21 +301,13 @@ pub(crate) async fn schedule_delayed_reply(
 pub(crate) async fn poll_all_due(store: &StoryStore, mgr: &Arc<TaskManager>) -> usize {
     let store = store.operation().await;
     let now = Utc::now().timestamp_millis();
-    let Ok(story_ids) = store
-        .db
-        .execute_read(move |tx| q::list_due_story_ids(tx, now))
-        .await
-    else {
+    let Ok(story_ids) = store.db.execute_read(move |tx| q::list_due_story_ids(tx, now)).await else {
         return 0;
     };
     let mut submitted = 0usize;
     for story_id in story_ids {
         let sid = story_id.clone();
-        let Ok(claims) = store
-            .db
-            .execute_write(move |tx| q::claim(tx, &sid, now, None))
-            .await
-        else {
+        let Ok(claims) = store.db.execute_write(move |tx| q::claim(tx, &sid, now, None)).await else {
             continue;
         };
         for event in claims {

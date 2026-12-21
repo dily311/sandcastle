@@ -175,7 +175,10 @@ impl FakeTaskSpec {
     }
 
     /// Canonical SHA-256 fingerprint of `(task_type, spec_version, scope_key, canonical_spec_json)`.
-    pub fn canonical_json_and_fingerprint(&self, task_type: &str) -> Result<(String, String), TaskCoreError> {
+    pub fn canonical_json_and_fingerprint(
+        &self,
+        task_type: &str,
+    ) -> Result<(String, String), TaskCoreError> {
         let json = serde_json::to_string(self)
             .map_err(|e| TaskCoreError::InvalidInput(format!("spec serialization failed: {e}")))?;
         fingerprint(task_type, self.spec_version, &self.scope_key, json)
@@ -433,6 +436,9 @@ impl TaskCoreError {
     }
 
     pub fn retryable(&self) -> bool {
-        matches!(self, Self::QueueFull { .. } | Self::Database(_) | Self::Degraded(_))
+        matches!(
+            self,
+            Self::QueueFull { .. } | Self::Database(_) | Self::Degraded(_)
+        )
     }
 }

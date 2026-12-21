@@ -78,16 +78,15 @@ pub(crate) fn scheduled(e: q::Event) -> Result<ScheduledEventV1, IpcErrorV1> {
 
 #[tauri::command]
 #[specta::specta]
-pub async fn surface_set_era_v1(
-    _state: State<'_, AppState>,
-    _input: SetStoryEraInputV1,
-) -> Result<StoryEraSettingsV1, IpcErrorV1> {
+pub async fn surface_set_era_v1(_state: State<'_, AppState>, _input: SetStoryEraInputV1) -> Result<StoryEraSettingsV1, IpcErrorV1> {
     let x = _input;
     let skin = encode(x.era_skin)?;
     let labels = x.custom_labels_json.unwrap_or_else(|| "{}".into());
     let data = labels.clone();
     let id = x.story_id.clone();
-    let updated = ready(&_state)?.operation().await
+    let updated = ready(&_state)?
+        .operation()
+        .await
         .db
         .execute_write(move |tx| s::set_era(tx, &id, &skin, &data))
         .await
@@ -102,10 +101,7 @@ pub async fn surface_set_era_v1(
 
 #[tauri::command]
 #[specta::specta]
-pub async fn surface_upsert_thread_v1(
-    _state: State<'_, AppState>,
-    _input: UpsertThreadInputV1,
-) -> Result<StoryThreadV1, IpcErrorV1> {
+pub async fn surface_upsert_thread_v1(_state: State<'_, AppState>, _input: UpsertThreadInputV1) -> Result<StoryThreadV1, IpcErrorV1> {
     let x = _input;
     let input = s::ThreadInput {
         id: x.id,
@@ -117,7 +113,9 @@ pub async fn surface_upsert_thread_v1(
         muted: x.muted,
     };
     thread(
-        ready(&_state)?.operation().await
+        ready(&_state)?
+            .operation()
+            .await
             .db
             .execute_write(move |tx| s::upsert_thread(tx, input))
             .await
@@ -127,11 +125,7 @@ pub async fn surface_upsert_thread_v1(
 
 #[tauri::command]
 #[specta::specta]
-pub async fn surface_list_threads_v1(
-    _state: State<'_, AppState>,
-    _story_id: String,
-    _viewer_id: String,
-) -> Result<Vec<StoryThreadV1>, IpcErrorV1> {
+pub async fn surface_list_threads_v1(_state: State<'_, AppState>, _story_id: String, _viewer_id: String) -> Result<Vec<StoryThreadV1>, IpcErrorV1> {
     ready(&_state)?
         .db
         .execute_read(move |tx| s::list_threads(tx, &_story_id, &_viewer_id))
@@ -144,10 +138,7 @@ pub async fn surface_list_threads_v1(
 
 #[tauri::command]
 #[specta::specta]
-pub async fn surface_handoff_to_scene_v1(
-    _state: State<'_, AppState>,
-    _input: SceneHandoffInputV1,
-) -> Result<SceneHandoffResultV1, IpcErrorV1> {
+pub async fn surface_handoff_to_scene_v1(_state: State<'_, AppState>, _input: SceneHandoffInputV1) -> Result<SceneHandoffResultV1, IpcErrorV1> {
     let x = _input;
     let from_channel = x.from_channel.clone();
     let input = s::Handoff {
@@ -178,10 +169,7 @@ pub async fn surface_handoff_to_scene_v1(
 
 #[tauri::command]
 #[specta::specta]
-pub async fn read_view_get_v1(
-    _state: State<'_, AppState>,
-    _input: ReadViewQueryV1,
-) -> Result<ReadViewSnapshotV1, IpcErrorV1> {
+pub async fn read_view_get_v1(_state: State<'_, AppState>, _input: ReadViewQueryV1) -> Result<ReadViewSnapshotV1, IpcErrorV1> {
     let x = _input.clone();
     let snap = ready(&_state)?
         .db
@@ -232,10 +220,7 @@ pub async fn read_view_get_v1(
 
 #[tauri::command]
 #[specta::specta]
-pub async fn read_annotation_upsert_v1(
-    _state: State<'_, AppState>,
-    _input: UpsertReadAnnotationInputV1,
-) -> Result<ReadAnnotationV1, IpcErrorV1> {
+pub async fn read_annotation_upsert_v1(_state: State<'_, AppState>, _input: UpsertReadAnnotationInputV1) -> Result<ReadAnnotationV1, IpcErrorV1> {
     let x = _input;
     let a = rv::Annotation {
         id: x.id.unwrap_or_else(s::new_id),
@@ -251,7 +236,9 @@ pub async fn read_annotation_upsert_v1(
         updated: 0,
     };
     annotation(
-        ready(&_state)?.operation().await
+        ready(&_state)?
+            .operation()
+            .await
             .db
             .execute_write(move |tx| rv::annotate(tx, a))
             .await
@@ -261,13 +248,12 @@ pub async fn read_annotation_upsert_v1(
 
 #[tauri::command]
 #[specta::specta]
-pub async fn read_progress_set_v1(
-    _state: State<'_, AppState>,
-    _input: SetReadProgressInputV1,
-) -> Result<ReadProgressV1, IpcErrorV1> {
+pub async fn read_progress_set_v1(_state: State<'_, AppState>, _input: SetReadProgressInputV1) -> Result<ReadProgressV1, IpcErrorV1> {
     let x = _input.clone();
     let seq = decimal(x.last_read_seq)?;
-    let p = ready(&_state)?.operation().await
+    let p = ready(&_state)?
+        .operation()
+        .await
         .db
         .execute_write(move |tx| rv::set_progress(tx, &x.story_id, &x.viewer_id, seq, x.chapter_index))
         .await
@@ -277,10 +263,7 @@ pub async fn read_progress_set_v1(
 
 #[tauri::command]
 #[specta::specta]
-pub async fn schedule_upsert_routine_v1(
-    _state: State<'_, AppState>,
-    _input: UpsertRoutineInputV1,
-) -> Result<CharacterRoutineV1, IpcErrorV1> {
+pub async fn schedule_upsert_routine_v1(_state: State<'_, AppState>, _input: UpsertRoutineInputV1) -> Result<CharacterRoutineV1, IpcErrorV1> {
     let x = _input;
     let id = x.id.unwrap_or_else(s::new_id);
     let scope = x.channel_scope.unwrap_or_else(|| "*".into());
@@ -297,7 +280,9 @@ pub async fn schedule_upsert_routine_v1(
     };
     let story = x.story_id.clone();
     let person = x.person_id.clone();
-    let updated = ready(&_state)?.operation().await
+    let updated = ready(&_state)?
+        .operation()
+        .await
         .db
         .execute_write(move |tx| q::upsert_routine(tx, &story, &person, &row))
         .await
@@ -319,10 +304,7 @@ pub async fn schedule_upsert_routine_v1(
 
 #[tauri::command]
 #[specta::specta]
-pub async fn schedule_set_proactive_policy_v1(
-    _state: State<'_, AppState>,
-    _input: SetProactivePolicyInputV1,
-) -> Result<ProactivePolicyV1, IpcErrorV1> {
+pub async fn schedule_set_proactive_policy_v1(_state: State<'_, AppState>, _input: SetProactivePolicyInputV1) -> Result<ProactivePolicyV1, IpcErrorV1> {
     let x = _input;
     let p = q::Policy {
         enabled: x.enabled,
@@ -334,7 +316,9 @@ pub async fn schedule_set_proactive_policy_v1(
         chat: x.chattiness_milli,
     };
     let story = x.story_id.clone();
-    let updated = ready(&_state)?.operation().await
+    let updated = ready(&_state)?
+        .operation()
+        .await
         .db
         .execute_write(move |tx| q::set_policy(tx, &story, &p))
         .await
@@ -354,20 +338,13 @@ pub async fn schedule_set_proactive_policy_v1(
 
 #[tauri::command]
 #[specta::specta]
-pub async fn schedule_evaluate_and_enqueue_v1(
-    _state: State<'_, AppState>,
-    _input: EvaluateProactiveInputV1,
-) -> Result<ProactiveEvalResultV1, IpcErrorV1> {
+pub async fn schedule_evaluate_and_enqueue_v1(_state: State<'_, AppState>, _input: EvaluateProactiveInputV1) -> Result<ProactiveEvalResultV1, IpcErrorV1> {
     proactive::evaluate(ready(&_state)?, &super::require_engine(&_state)?, _input).await
 }
 
 #[tauri::command]
 #[specta::specta]
-pub async fn schedule_list_events_v1(
-    _state: State<'_, AppState>,
-    _story_id: String,
-    _include_terminal: bool,
-) -> Result<Vec<ScheduledEventV1>, IpcErrorV1> {
+pub async fn schedule_list_events_v1(_state: State<'_, AppState>, _story_id: String, _include_terminal: bool) -> Result<Vec<ScheduledEventV1>, IpcErrorV1> {
     ready(&_state)?
         .db
         .execute_read(move |tx| q::list(tx, &_story_id, _include_terminal))
@@ -380,9 +357,6 @@ pub async fn schedule_list_events_v1(
 
 #[tauri::command]
 #[specta::specta]
-pub async fn schedule_cancel_event_v1(
-    _state: State<'_, AppState>,
-    _event_id: String,
-) -> Result<ScheduledEventV1, IpcErrorV1> {
+pub async fn schedule_cancel_event_v1(_state: State<'_, AppState>, _event_id: String) -> Result<ScheduledEventV1, IpcErrorV1> {
     scheduled(proactive::cancel(ready(&_state)?, &super::require_engine(&_state)?, _event_id).await?)
 }

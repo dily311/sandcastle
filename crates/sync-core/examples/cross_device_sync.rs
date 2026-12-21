@@ -15,8 +15,7 @@ use base64::{engine::general_purpose::STANDARD, Engine};
 use provider_core::{InMemorySecretStore, SecretStore};
 use serde_json::Value;
 use story_core::{
-    append_event, set_era, story_bind_library, winner, AppendEventInput,
-    StoryDbActor,
+    append_event, set_era, story_bind_library, winner, AppendEventInput, StoryDbActor,
 };
 use sync_core::{
     config::{Context, Input},
@@ -86,10 +85,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             let blob = ctx
                 .blob_put("image/png".into(), STANDARD.encode(&payload))
                 .await?;
-            let sha_hex = blob["sha256"]
-                .as_str()
-                .ok_or("missing sha256")?
-                .to_owned();
+            let sha_hex = blob["sha256"].as_str().ok_or("missing sha256")?.to_owned();
             let sha_for_db = sha_hex.clone();
             ctx.db
                 .execute_write(move |tx| {
@@ -234,11 +230,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                         [],
                         |r| r.get(0),
                     )?;
-                    let seq1_rows: i64 = tx.query_row(
-                        "SELECT count(*) FROM event WHERE seq=1",
-                        [],
-                        |r| r.get(0),
-                    )?;
+                    let seq1_rows: i64 =
+                        tx.query_row("SELECT count(*) FROM event WHERE seq=1", [], |r| r.get(0))?;
                     let mut st = tx.prepare("SELECT kind FROM sync_merge_records ORDER BY kind")?;
                     let kinds = st
                         .query_map([], |r| r.get::<_, String>(0))?
@@ -274,11 +267,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                         [],
                         |r| r.get(0),
                     )?;
-                    let seq1_rows: i64 = tx.query_row(
-                        "SELECT count(*) FROM event WHERE seq=1",
-                        [],
-                        |r| r.get(0),
-                    )?;
+                    let seq1_rows: i64 =
+                        tx.query_row("SELECT count(*) FROM event WHERE seq=1", [], |r| r.get(0))?;
                     let mut st = tx.prepare("SELECT kind FROM sync_merge_records ORDER BY kind")?;
                     let kinds = st
                         .query_map([], |r| r.get::<_, String>(0))?

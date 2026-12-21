@@ -3,15 +3,16 @@
 //! Uses `WebviewWindow::with_webview` to attach `ProcessFailed` and capture the
 //! WebView2 runtime version without replacing Tauri's WebView setup.
 
-use std::{io::Write, path::PathBuf, sync::{Arc, Mutex}};
+use std::{
+    io::Write,
+    path::PathBuf,
+    sync::{Arc, Mutex},
+};
 
 use serde::Serialize;
 use tauri::WebviewWindow;
 use webview2_com::{
-    Microsoft::Web::WebView2::Win32::{
-        ICoreWebView2ProcessFailedEventArgs2, COREWEBVIEW2_PROCESS_FAILED_KIND,
-        COREWEBVIEW2_PROCESS_FAILED_REASON,
-    },
+    Microsoft::Web::WebView2::Win32::{ICoreWebView2ProcessFailedEventArgs2, COREWEBVIEW2_PROCESS_FAILED_KIND, COREWEBVIEW2_PROCESS_FAILED_REASON},
     ProcessFailedEventHandler,
 };
 use windows_core::{Interface, PWSTR};
@@ -35,12 +36,7 @@ struct WebViewFailureRecord {
     process_description: Option<String>,
 }
 
-pub fn attach(
-    window: &WebviewWindow,
-    logger: DiagLogger,
-    app_data_dir: PathBuf,
-    telemetry: WebViewTelemetry,
-) {
+pub fn attach(window: &WebviewWindow, logger: DiagLogger, app_data_dir: PathBuf, telemetry: WebViewTelemetry) {
     let log_file = app_data_dir.join("logs").join("webview.jsonl");
     let logger_for_err = logger.clone();
 

@@ -210,7 +210,9 @@ fn wire_prefix_bytes_stay_identical_when_zone2_trims_under_full_context() {
         let (mut req, diag, _plan, _sel) = PromptZones::assemble(
             PromptInput {
                 system: system.clone(),
-                dynamic: format!("Story time: 2025-01-02T00:{turn:02}:00Z\nKeyword lore #{turn}\nMemory:\n"),
+                dynamic: format!(
+                    "Story time: 2025-01-02T00:{turn:02}:00Z\nKeyword lore #{turn}\nMemory:\n"
+                ),
                 pinned: vec!["[pinned] Harbor oath\n".into()],
                 short_term: vec![format!("[goal] Turn {turn} active objective\n")],
                 recalled_memory: vec![format!("[recall] Turn {turn} recalled fact\n")],
@@ -238,7 +240,10 @@ fn wire_prefix_bytes_stay_identical_when_zone2_trims_under_full_context() {
         // 1) Prefix hash must stay 100% identical across all turns
         match &baseline_hash {
             None => baseline_hash = Some(diag.prefix_hash.clone()),
-            Some(expected) => assert_eq!(&diag.prefix_hash, expected, "prefix_hash drifted on turn {turn}"),
+            Some(expected) => assert_eq!(
+                &diag.prefix_hash, expected,
+                "prefix_hash drifted on turn {turn}"
+            ),
         }
 
         // 2) Gemini wire body: systemInstruction + contents[..z1_len] byte-for-byte identical
@@ -249,7 +254,10 @@ fn wire_prefix_bytes_stay_identical_when_zone2_trims_under_full_context() {
         );
         match &baseline_gemini_prefix {
             None => baseline_gemini_prefix = Some(g_prefix),
-            Some(expected) => assert_eq!(&g_prefix, expected, "Gemini wire prefix drifted on turn {turn}"),
+            Some(expected) => assert_eq!(
+                &g_prefix, expected,
+                "Gemini wire prefix drifted on turn {turn}"
+            ),
         }
         // Dynamic context starts a fresh user turn after Zone 1's model turn (never merged into Zone 1)
         assert_eq!(g["contents"][z1_len - 1]["role"], "model");
@@ -259,7 +267,10 @@ fn wire_prefix_bytes_stay_identical_when_zone2_trims_under_full_context() {
         req.model = "claude-sonnet-4-5".into();
         let c = claude_body(&req);
         assert_eq!(c["system"][0]["cache_control"]["type"], "ephemeral");
-        assert_eq!(c["messages"][z1_len - 1]["content"][0]["cache_control"]["type"], "ephemeral");
+        assert_eq!(
+            c["messages"][z1_len - 1]["content"][0]["cache_control"]["type"],
+            "ephemeral"
+        );
         assert!(c["messages"][z1_len]["content"][0]["cache_control"].is_null());
         let c_prefix = (
             c["system"].clone(),
@@ -267,7 +278,10 @@ fn wire_prefix_bytes_stay_identical_when_zone2_trims_under_full_context() {
         );
         match &baseline_claude_prefix {
             None => baseline_claude_prefix = Some(c_prefix),
-            Some(expected) => assert_eq!(&c_prefix, expected, "Claude wire prefix drifted on turn {turn}"),
+            Some(expected) => assert_eq!(
+                &c_prefix, expected,
+                "Claude wire prefix drifted on turn {turn}"
+            ),
         }
 
         // 4) OpenAI wire body: messages[0..=z1_len] (system + zone1_history) identical
@@ -276,7 +290,10 @@ fn wire_prefix_bytes_stay_identical_when_zone2_trims_under_full_context() {
         let o_prefix = o["messages"].as_array().unwrap()[..=z1_len].to_vec();
         match &baseline_openai_prefix {
             None => baseline_openai_prefix = Some(o_prefix),
-            Some(expected) => assert_eq!(&o_prefix, expected, "OpenAI wire prefix drifted on turn {turn}"),
+            Some(expected) => assert_eq!(
+                &o_prefix, expected,
+                "OpenAI wire prefix drifted on turn {turn}"
+            ),
         }
     }
     assert!(
@@ -290,15 +307,25 @@ async fn novelai_request_shape_and_model_fallback() {
     r.model = "glm-4-6".into();
     r.top_k = Some(40);
     let body = novelai_body(&r);
-    assert_eq!(body["messages"][0], json!({"role":"system","content":"sys"}));
+    assert_eq!(
+        body["messages"][0],
+        json!({"role":"system","content":"sys"})
+    );
     assert_eq!(body["top_k"], 40);
     assert_eq!(body["enable_thinking"], false);
-    for unsupported in ["stream_options", "reasoning_effort", "max_completion_tokens"] {
+    for unsupported in [
+        "stream_options",
+        "reasoning_effort",
+        "max_completion_tokens",
+    ] {
         assert!(body.get(unsupported).is_none());
     }
     let (url, join) = server(200, r#"{"object":"list","data":[]}"#.into());
     let adapter = NovelAiAdapter::new_with_test_endpoint(url, "TOKEN");
-    let models = adapter.list_models(&CancellationToken::new()).await.unwrap();
+    let models = adapter
+        .list_models(&CancellationToken::new())
+        .await
+        .unwrap();
     assert_eq!(models, NOVELAI_MODELS);
     join.join().unwrap();
     assert!(NovelAiAdapter::new("https://elsewhere.test", "TOKEN").is_err());
@@ -401,17 +428,35 @@ fn leading_assistant_zone1_wire_starts_with_user_for_all_providers() {
         (
             "assistant_only",
             vec![
-                Message { model: true, text: "[2026-01-01] Yuna: Welcome to Port Aurelia.".into() },
-                Message { model: true, text: "[2026-01-01] Yuna: The lanterns are lit.".into() },
+                Message {
+                    model: true,
+                    text: "[2026-01-01] Yuna: Welcome to Port Aurelia.".into(),
+                },
+                Message {
+                    model: true,
+                    text: "[2026-01-01] Yuna: The lanterns are lit.".into(),
+                },
             ],
         ),
         (
             "odd_cap_truncation",
             vec![
-                Message { model: false, text: format!("User 1: {}", "4".repeat(800)) },
-                Message { model: true, text: "Yuna 1: Short reply.".into() },
-                Message { model: false, text: format!("User 2: {}", "4".repeat(500)) },
-                Message { model: true, text: "Yuna 2: Another short reply.".into() },
+                Message {
+                    model: false,
+                    text: format!("User 1: {}", "4".repeat(800)),
+                },
+                Message {
+                    model: true,
+                    text: "Yuna 1: Short reply.".into(),
+                },
+                Message {
+                    model: false,
+                    text: format!("User 2: {}", "4".repeat(500)),
+                },
+                Message {
+                    model: true,
+                    text: "Yuna 2: Another short reply.".into(),
+                },
             ],
         ),
     ];
@@ -440,15 +485,30 @@ fn leading_assistant_zone1_wire_starts_with_user_for_all_providers() {
             .unwrap();
             let z1 = &req.zones.zone1_history;
             assert!(!z1.is_empty(), "{label}: expected non-empty zone1_history");
-            assert!(z1.last().unwrap().model, "{label}: zone1_history must end on assistant role");
+            assert!(
+                z1.last().unwrap().model,
+                "{label}: zone1_history must end on assistant role"
+            );
 
             let wire_z1 = wire_zone1_history(&req.zones);
-            assert!(!wire_z1[0].model, "{label}: wire zone1_history[0] must be user role");
-            assert_eq!(wire_z1[0].text, "[Story begins]", "{label}: expected fixed synthetic user anchor");
-            assert!(wire_z1.last().unwrap().model, "{label}: wire zone1_history must end on assistant role");
+            assert!(
+                !wire_z1[0].model,
+                "{label}: wire zone1_history[0] must be user role"
+            );
+            assert_eq!(
+                wire_z1[0].text, "[Story begins]",
+                "{label}: expected fixed synthetic user anchor"
+            );
+            assert!(
+                wire_z1.last().unwrap().model,
+                "{label}: wire zone1_history must end on assistant role"
+            );
 
             if let Some(h) = &baseline_hash {
-                assert_eq!(h, &diag.prefix_hash, "{label}: prefix_hash drifted on turn {turn}");
+                assert_eq!(
+                    h, &diag.prefix_hash,
+                    "{label}: prefix_hash drifted on turn {turn}"
+                );
             } else {
                 baseline_hash = Some(diag.prefix_hash.clone());
             }
@@ -456,15 +516,24 @@ fn leading_assistant_zone1_wire_starts_with_user_for_all_providers() {
             let z1_len = wire_z1.len();
             // Claude wire: messages[0] MUST be "user", last Zone 1 msg has ephemeral cache breakpoint
             let c = claude_body(&req);
-            assert_eq!(c["messages"][0]["role"], "user", "{label}: Claude messages[0] must be user");
+            assert_eq!(
+                c["messages"][0]["role"], "user",
+                "{label}: Claude messages[0] must be user"
+            );
             assert_eq!(c["messages"][z1_len - 1]["role"], "assistant");
-            assert_eq!(c["messages"][z1_len - 1]["content"][0]["cache_control"]["type"], "ephemeral");
+            assert_eq!(
+                c["messages"][z1_len - 1]["content"][0]["cache_control"]["type"],
+                "ephemeral"
+            );
             assert_eq!(c["messages"][z1_len]["role"], "user");
 
             // Gemini wire: contents[0] MUST be "user"
             req.model = "gemini-4-neon".into();
             let g = crate::gemini_wire::body(&req);
-            assert_eq!(g["contents"][0]["role"], "user", "{label}: Gemini contents[0] must be user");
+            assert_eq!(
+                g["contents"][0]["role"], "user",
+                "{label}: Gemini contents[0] must be user"
+            );
             assert_eq!(g["contents"][z1_len - 1]["role"], "model");
             assert_eq!(g["contents"][z1_len]["role"], "user");
 
@@ -472,7 +541,10 @@ fn leading_assistant_zone1_wire_starts_with_user_for_all_providers() {
             req.model = "gpt-4o".into();
             let o = openai_body(&req, "api.openai.com");
             assert_eq!(o["messages"][0]["role"], "system");
-            assert_eq!(o["messages"][1]["role"], "user", "{label}: OpenAI messages[1] must be user");
+            assert_eq!(
+                o["messages"][1]["role"], "user",
+                "{label}: OpenAI messages[1] must be user"
+            );
             assert_eq!(o["messages"][z1_len]["role"], "assistant");
         }
     }
@@ -575,7 +647,9 @@ async fn live_gemini4_implicit_caching_probe() {
                     recalled_memory: vec![],
                     history: history.clone(),
                     recent: recent.clone(),
-                    input: format!("Turn {turn}: Reply in one short sentence confirming ward {turn} status."),
+                    input: format!(
+                        "Turn {turn}: Reply in one short sentence confirming ward {turn} status."
+                    ),
                     injections: vec![],
                 },
                 &profile,
@@ -586,7 +660,10 @@ async fn live_gemini4_implicit_caching_probe() {
             req.thinking_level = Some("low".into());
             let trimmed = req.zones.zone2_messages.len() < raw_recent + 1;
             if let Some(h) = &first_hash {
-                assert_eq!(h, &diag.prefix_hash, "{label} prefix_hash drifted on turn {turn}");
+                assert_eq!(
+                    h, &diag.prefix_hash,
+                    "{label} prefix_hash drifted on turn {turn}"
+                );
             } else {
                 first_hash = Some(diag.prefix_hash.clone());
             }
@@ -665,12 +742,60 @@ async fn live_gemini4_implicit_caching_probe() {
                                 )
                             };
                             // 1) Gentle paced 5-turn test on vertex global gemini-4-neon (~5.5k tokens, > 4096 floor)
-                            run_probe("vertex/global/gemini-4-neon/large(~5.5k)", &vurl("global", "gemini-4-neon"), None, Some(bearer), "vertex", "gemini-4-neon", 110, 5, 34_000, false).await;
+                            run_probe(
+                                "vertex/global/gemini-4-neon/large(~5.5k)",
+                                &vurl("global", "gemini-4-neon"),
+                                None,
+                                Some(bearer),
+                                "vertex",
+                                "gemini-4-neon",
+                                110,
+                                5,
+                                34_000,
+                                false,
+                            )
+                            .await;
                             // 2) Test leading-assistant turn on vertex global gemini-4-neon
-                            run_probe("vertex/global/gemini-4-neon/leading-asst", &vurl("global", "gemini-4-neon"), None, Some(bearer), "vertex", "gemini-4-neon", 10, 1, 24_000, true).await;
+                            run_probe(
+                                "vertex/global/gemini-4-neon/leading-asst",
+                                &vurl("global", "gemini-4-neon"),
+                                None,
+                                Some(bearer),
+                                "vertex",
+                                "gemini-4-neon",
+                                10,
+                                1,
+                                24_000,
+                                true,
+                            )
+                            .await;
                             // 3) Check gemini-4-hydrogen & gemini-helium on global (1 turn check if capacity open, 4 turns if 200)
-                            run_probe("vertex/global/gemini-4-hydrogen/large(~5.5k)", &vurl("global", "gemini-4-hydrogen"), None, Some(bearer), "vertex", "gemini-4-hydrogen", 110, 4, 34_000, false).await;
-                            run_probe("vertex/global/gemini-helium/large(~5.5k)", &vurl("global", "gemini-helium"), None, Some(bearer), "vertex", "gemini-helium", 110, 4, 34_000, false).await;
+                            run_probe(
+                                "vertex/global/gemini-4-hydrogen/large(~5.5k)",
+                                &vurl("global", "gemini-4-hydrogen"),
+                                None,
+                                Some(bearer),
+                                "vertex",
+                                "gemini-4-hydrogen",
+                                110,
+                                4,
+                                34_000,
+                                false,
+                            )
+                            .await;
+                            run_probe(
+                                "vertex/global/gemini-helium/large(~5.5k)",
+                                &vurl("global", "gemini-helium"),
+                                None,
+                                Some(bearer),
+                                "vertex",
+                                "gemini-helium",
+                                110,
+                                4,
+                                34_000,
+                                false,
+                            )
+                            .await;
                         }
                     }
                 }
@@ -679,9 +804,34 @@ async fn live_gemini4_implicit_caching_probe() {
     }
     if let Ok(key) = std::env::var("GEMINI_API_KEY") {
         if !key.is_empty() {
-            let surl = |m: &str| format!("{STUDIO}/v1beta/models/{m}:streamGenerateContent?alt=sse");
-            run_probe("studio/gemini-helium/large(~5.5k)", &surl("gemini-helium"), Some(&key), None, "gemini", "gemini-helium", 110, 4, 34_000, false).await;
-            run_probe("studio/gemini-4-hydrogen/large(~5.5k)", &surl("gemini-4-hydrogen"), Some(&key), None, "gemini", "gemini-4-hydrogen", 110, 4, 34_000, false).await;
+            let surl =
+                |m: &str| format!("{STUDIO}/v1beta/models/{m}:streamGenerateContent?alt=sse");
+            run_probe(
+                "studio/gemini-helium/large(~5.5k)",
+                &surl("gemini-helium"),
+                Some(&key),
+                None,
+                "gemini",
+                "gemini-helium",
+                110,
+                4,
+                34_000,
+                false,
+            )
+            .await;
+            run_probe(
+                "studio/gemini-4-hydrogen/large(~5.5k)",
+                &surl("gemini-4-hydrogen"),
+                Some(&key),
+                None,
+                "gemini",
+                "gemini-4-hydrogen",
+                110,
+                4,
+                34_000,
+                false,
+            )
+            .await;
         }
     }
 }

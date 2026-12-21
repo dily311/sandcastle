@@ -258,7 +258,9 @@ impl Archive {
                 let mut reader = file.try_clone().map_err(|_| BAD)?;
                 let mut buf = Vec::new();
                 for rec in records {
-                    reader.seek(SeekFrom::Start(rec.data_offset)).map_err(|_| BAD)?;
+                    reader
+                        .seek(SeekFrom::Start(rec.data_offset))
+                        .map_err(|_| BAD)?;
                     buf.resize(rec.chunk_len as usize, 0);
                     reader.read_exact(&mut buf).map_err(|_| BAD)?;
                     let plain = match keys {
@@ -309,7 +311,11 @@ fn v2_projected_payload_len(
     blobs: &BTreeMap<String, usize>,
     encrypted: bool,
 ) -> Result<u64> {
-    let overhead = if encrypted { crypto::OVERHEAD as u64 } else { 0 };
+    let overhead = if encrypted {
+        crypto::OVERHEAD as u64
+    } else {
+        0
+    };
     let mut total = 0u64;
     if jsonl_len > 0 {
         let chunks = jsonl_len.div_ceil(V2_JSONL_CHUNK_BYTES) as u64;
@@ -469,7 +475,11 @@ fn exact_v1_wire_len(snapshot: &Snapshot, encrypted: bool) -> Result<u64> {
         proto.key_fingerprint = None;
     }
     let v1_manifest_len = serde_json::to_vec(&proto).map_err(|_| BAD)?.len() as u64;
-    let overhead = if encrypted { crypto::OVERHEAD as u64 } else { 0 };
+    let overhead = if encrypted {
+        crypto::OVERHEAD as u64
+    } else {
+        0
+    };
     12u64
         .checked_add(v1_manifest_len)
         .and_then(|n| n.checked_add(8))
@@ -710,9 +720,12 @@ fn decode_v2(file: File, total_len: u64, pass: Option<&str>) -> Result<Archive> 
     let mut meta_prefix = [0u8; 6];
     reader.read_exact(&mut meta_prefix).map_err(|_| BAD)?;
     let flags = u16::from_le_bytes([meta_prefix[0], meta_prefix[1]]);
-    let manifest_len =
-        u32::from_le_bytes([meta_prefix[2], meta_prefix[3], meta_prefix[4], meta_prefix[5]])
-            as usize;
+    let manifest_len = u32::from_le_bytes([
+        meta_prefix[2],
+        meta_prefix[3],
+        meta_prefix[4],
+        meta_prefix[5],
+    ]) as usize;
     if flags > 1
         || manifest_len > V2_MAX_MANIFEST_BYTES
         || (manifest_len as u64)

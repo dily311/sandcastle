@@ -263,14 +263,13 @@ pub(crate) fn wire_zone1_history(zones: &PromptZones) -> Vec<Message> {
     }
     history
 }
-fn zone1_tail(
-    counter: TokenCounter,
-    mut history: Vec<Message>,
-    cap: u32,
-) -> (Vec<Message>, u32) {
+fn zone1_tail(counter: TokenCounter, mut history: Vec<Message>, cap: u32) -> (Vec<Message>, u32) {
     let (mut split, left) = tail_split(counter, &history, cap);
-    let first_is_model =
-        |s: &[Message]| s.iter().find(|m| !m.text.is_empty()).is_some_and(|m| m.model);
+    let first_is_model = |s: &[Message]| {
+        s.iter()
+            .find(|m| !m.text.is_empty())
+            .is_some_and(|m| m.model)
+    };
     if !first_is_model(&history[split..]) {
         return (merged(history.split_off(split)), 0);
     }
@@ -402,7 +401,10 @@ impl PromptZones {
             model: false,
             text: x.input,
         };
-        let sum = |v: &[String]| v.iter().fold(0u32, |a, m| a.saturating_add(counter.count(m)));
+        let sum = |v: &[String]| {
+            v.iter()
+                .fold(0u32, |a, m| a.saturating_add(counter.count(m)))
+        };
         let mandatory = x
             .injections
             .iter()
@@ -412,7 +414,9 @@ impl PromptZones {
         let config = ContextPlanInput {
             max_context_tokens: p.max_context_tokens,
             max_output_tokens: p.max_output_tokens,
-            static_system_tokens: prefix.saturating_add(counter.count(&dynamic)).saturating_add(16),
+            static_system_tokens: prefix
+                .saturating_add(counter.count(&dynamic))
+                .saturating_add(16),
             current_user_input_tokens: mandatory,
             pinned_memory_tokens: sum(&x.pinned),
             active_short_term_tokens: sum(&x.short_term),
@@ -451,7 +455,8 @@ impl PromptZones {
         for (i, (depth, msg)) in inserts.into_iter().enumerate() {
             messages.insert(len.saturating_sub(depth) + i, msg)
         }
-        let suffix = counter.count(&dynamic)
+        let suffix = counter
+            .count(&dynamic)
             .saturating_add(16)
             .saturating_add(charge(counter, &messages));
         let zones = Self {

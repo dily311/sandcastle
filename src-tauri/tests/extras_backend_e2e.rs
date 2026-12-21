@@ -6,24 +6,16 @@
 //! 5. Structured SNS feed posts, comments, reaction toggles, and fork isolation
 //! 6. Persisted chapters, short-term intent/rule expiry, ReadView integration, and idempotent auto-split
 
-use memory_core::{
-    list_authorized_memories, upsert_short_term, MemoryMutationHook,
-    UpsertShortTermNoteInput,
-};
+use memory_core::{list_authorized_memories, upsert_short_term, MemoryMutationHook, UpsertShortTermNoteInput};
 use story_core::{
-    self as s, read_view as rv, AppendEventInput, CreatePersonInput, CreateStoryInput,
-    EventMutationHook, LibraryInput, MutationContext, SnsCommentInput,
+    self as s, read_view as rv, AppendEventInput, CreatePersonInput, CreateStoryInput, EventMutationHook, LibraryInput, MutationContext, SnsCommentInput,
     SnsPostInput, StoryDbActor, StoryTransaction,
 };
 use tavern as t;
 
 struct NoopHook;
 impl EventMutationHook for NoopHook {
-    fn before_event_mutated(
-        &self,
-        _: &StoryTransaction<'_>,
-        _: &MutationContext<'_>,
-    ) -> s::Result<()> {
+    fn before_event_mutated(&self, _: &StoryTransaction<'_>, _: &MutationContext<'_>) -> s::Result<()> {
         Ok(())
     }
 }
@@ -327,36 +319,26 @@ async fn extras_all_six_features_end_to_end_on_schema_v8() {
             },
         )?;
 
-        let (auto_chapters, expired_count) =
-            s::auto_split_chapters(tx, &MemoryMutationHook, &s1.id, &[me.id.clone(), yuna.id.clone()], 6, 40)?;
+        let (auto_chapters, expired_count) = s::auto_split_chapters(tx, &MemoryMutationHook, &s1.id, &[me.id.clone(), yuna.id.clone()], 6, 40)?;
         assert_eq!(auto_chapters.len(), 1);
         assert_eq!(expired_count, 1, "unpinned intent should expire while pinned rule survives");
-        let auth_mem =
-            list_authorized_memories(tx, &s1.id, std::slice::from_ref(&me.id), false, false, &[], false)
-                .unwrap();
+        let auth_mem = list_authorized_memories(tx, &s1.id, std::slice::from_ref(&me.id), false, false, &[], false).unwrap();
         assert_eq!(auth_mem.short_term_notes.len(), 1);
         assert_eq!(auth_mem.short_term_notes[0].note_key, "st.pinned");
 
         // Second auto_split_chapters must be strictly idempotent
-        let (auto_again, _) =
-            s::auto_split_chapters(tx, &MemoryMutationHook, &s1.id, &[me.id.clone(), yuna.id.clone()], 6, 40)?;
+        let (auto_again, _) = s::auto_split_chapters(tx, &MemoryMutationHook, &s1.id, &[me.id.clone(), yuna.id.clone()], 6, 40)?;
         assert!(auto_again.is_empty());
 
         // Rename chapter and confirm ReadView breaks on it
-        let renamed = s::rename_chapter(
-            tx,
-            &NoopHook,
-            &s1.id,
-            auto_chapters[0].seq,
-            "Chapter 2 — After the Storm",
-        )?;
+        let renamed = s::rename_chapter(tx, &NoopHook, &s1.id, auto_chapters[0].seq, "Chapter 2 — After the Storm")?;
         assert_eq!(renamed.title, "Chapter 2 — After the Storm");
         let rv_snap = rv::snapshot(tx, &s1.id, &me.id)?;
         assert!(rv_snap.chapters.len() >= 2);
-        assert!(rv_snap.chapters.iter().any(|ch| {
-            ch.first()
-                .is_some_and(|ev| ev.kind == "chapter" && ev.body == "Chapter 2 — After the Storm")
-        }));
+        assert!(rv_snap
+            .chapters
+            .iter()
+            .any(|ch| { ch.first().is_some_and(|ev| ev.kind == "chapter" && ev.body == "Chapter 2 — After the Storm") }));
 
         // 6) Trash list, restore, and 30-day permanent purge (referenced vs unreferenced + CoW child survival)
         let d_disp = s::soft_delete(tx, "person", &disposable.id)?;
@@ -373,7 +355,10 @@ async fn extras_all_six_features_end_to_end_on_schema_v8() {
         assert!(s::story(tx, &s2.id).is_ok());
 
         let after_31d = d_disp + 31 * 86_400_000;
-        let expired = s::PurgeScope::Expired { retention_days: s::DEFAULT_TRASH_RETENTION_DAYS, now: after_31d };
+        let expired = s::PurgeScope::Expired {
+            retention_days: s::DEFAULT_TRASH_RETENTION_DAYS,
+            now: after_31d,
+        };
         let mut purge_res = s::TrashPurgeResult::default();
         for item in s::trash_in_scope(tx, expired)? {
             purge_res += s::purge_trash_item(tx, &MemoryMutationHook, &item)?;
@@ -382,7 +367,7 @@ async fn extras_all_six_features_end_to_end_on_schema_v8() {
         assert_eq!(purge_res.purged_people, 1); // disposable hard-deleted
         assert_eq!(purge_res.scrubbed_referenced_people, 1); // yuna PII-scrubbed cleanly
         assert_eq!(purge_res.purged_library_items, 1); // char_lore hard-deleted
-        // Live child fork must still read cleanly!
+                                                       // Live child fork must still read cleanly!
         let fork_tl = s::timeline(tx, &fork.id, None, std::slice::from_ref(&me.id), 50)?;
         assert!(!fork_tl.events.is_empty());
 

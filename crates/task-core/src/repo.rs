@@ -50,12 +50,19 @@ impl TaskRepo {
         Self::init_conn(conn, true)
     }
 
-    fn init_conn(mut conn: Connection, in_memory: bool) -> Result<(Self, DbMetaInfo), TaskCoreError> {
+    fn init_conn(
+        mut conn: Connection,
+        in_memory: bool,
+    ) -> Result<(Self, DbMetaInfo), TaskCoreError> {
         // Apply Phase 0 required PRAGMAs.
-        conn.pragma_update(None, "journal_mode", "WAL").map_err(db_err)?;
-        conn.pragma_update(None, "synchronous", "FULL").map_err(db_err)?;
-        conn.pragma_update(None, "foreign_keys", "ON").map_err(db_err)?;
-        conn.pragma_update(None, "busy_timeout", 500_i64).map_err(db_err)?;
+        conn.pragma_update(None, "journal_mode", "WAL")
+            .map_err(db_err)?;
+        conn.pragma_update(None, "synchronous", "FULL")
+            .map_err(db_err)?;
+        conn.pragma_update(None, "foreign_keys", "ON")
+            .map_err(db_err)?;
+        conn.pragma_update(None, "busy_timeout", 500_i64)
+            .map_err(db_err)?;
 
         // Verify effective PRAGMAs & record SQLite version.
         let sqlite_version: String = conn
@@ -165,10 +172,7 @@ impl TaskRepo {
             revision,
         };
 
-        Ok((
-            Self { conn, database_id },
-            meta,
-        ))
+        Ok((Self { conn, database_id }, meta))
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -184,7 +188,9 @@ impl TaskRepo {
     ) -> Result<SubmitResult, TaskCoreError> {
         let req_id = request_id.trim();
         if req_id.is_empty() {
-            return Err(TaskCoreError::InvalidInput("request_id cannot be empty".into()));
+            return Err(TaskCoreError::InvalidInput(
+                "request_id cannot be empty".into(),
+            ));
         }
 
         let tx = self
@@ -217,7 +223,11 @@ impl TaskRepo {
         }
 
         let pending_count: i64 = tx
-            .query_row("SELECT COUNT(*) FROM tasks WHERE status = 'pending'", [], |r| r.get(0))
+            .query_row(
+                "SELECT COUNT(*) FROM tasks WHERE status = 'pending'",
+                [],
+                |r| r.get(0),
+            )
             .map_err(db_err)?;
         if pending_count as usize >= max_pending {
             return Err(TaskCoreError::QueueFull { limit: max_pending });
@@ -651,8 +661,8 @@ impl TaskRepo {
             .map_err(db_err)?;
 
         let ts = now_ms();
-        let error_json = serde_json::to_string(error)
-            .map_err(|e| TaskCoreError::Database(e.to_string()))?;
+        let error_json =
+            serde_json::to_string(error).map_err(|e| TaskCoreError::Database(e.to_string()))?;
 
         let task_changed = tx
             .execute(
@@ -666,7 +676,13 @@ impl TaskRepo {
                    AND status = 'running'
                    AND active_attempt_id = ?4
                    AND version = ?5",
-                params![error_json, ts, task_id, attempt_id, expected_task_version as i64],
+                params![
+                    error_json,
+                    ts,
+                    task_id,
+                    attempt_id,
+                    expected_task_version as i64
+                ],
             )
             .map_err(db_err)?;
 
@@ -833,7 +849,11 @@ impl TaskRepo {
         }
 
         let pending_count: i64 = tx
-            .query_row("SELECT COUNT(*) FROM tasks WHERE status = 'pending'", [], |r| r.get(0))
+            .query_row(
+                "SELECT COUNT(*) FROM tasks WHERE status = 'pending'",
+                [],
+                |r| r.get(0),
+            )
             .map_err(db_err)?;
         if pending_count as usize >= max_pending {
             return Err(TaskCoreError::QueueFull { limit: max_pending });
@@ -898,7 +918,10 @@ impl TaskRepo {
             });
         }
         validate_transition(existing.status, TaskStatus::Cancelled)?;
-        if !matches!(existing.status, TaskStatus::Interrupted | TaskStatus::Failed) {
+        if !matches!(
+            existing.status,
+            TaskStatus::Interrupted | TaskStatus::Failed
+        ) {
             return Err(TaskCoreError::InvalidTransition {
                 from: existing.status,
                 to: TaskStatus::Cancelled,
@@ -1064,7 +1087,11 @@ impl TaskRepo {
     pub(crate) fn pending_count(&self) -> Result<u32, TaskCoreError> {
         let count: i64 = self
             .conn
-            .query_row("SELECT COUNT(*) FROM tasks WHERE status = 'pending'", [], |r| r.get(0))
+            .query_row(
+                "SELECT COUNT(*) FROM tasks WHERE status = 'pending'",
+                [],
+                |r| r.get(0),
+            )
             .map_err(db_err)?;
         Ok(u32::try_from(count).unwrap_or(u32::MAX))
     }
@@ -1137,7 +1164,10 @@ fn extract_text_field(json_opt: Option<String>) -> Option<String> {
     Some(raw)
 }
 
-fn read_task_with_attempts(tx: &Transaction<'_>, task_id: &str) -> Result<TaskRecord, TaskCoreError> {
+fn read_task_with_attempts(
+    tx: &Transaction<'_>,
+    task_id: &str,
+) -> Result<TaskRecord, TaskCoreError> {
     read_task_with_attempts_opt(tx, task_id)?
         .ok_or_else(|| TaskCoreError::NotFound(task_id.to_owned()))
 }

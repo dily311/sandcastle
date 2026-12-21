@@ -38,8 +38,7 @@ pub enum AppLifecycleState {
 }
 
 /// Optional async drain hook for live engine resources (TaskManager + DbActor in Step 2).
-pub type ResourceDrainFn =
-    Box<dyn FnOnce(Duration) -> std::pin::Pin<Box<dyn std::future::Future<Output = ResourceDrainOutcome> + Send>> + Send>;
+pub type ResourceDrainFn = Box<dyn FnOnce(Duration) -> std::pin::Pin<Box<dyn std::future::Future<Output = ResourceDrainOutcome> + Send>> + Send>;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ResourceDrainOutcome {
@@ -100,11 +99,7 @@ impl LifecycleController {
     }
 
     pub fn current_state(&self) -> AppLifecycleState {
-        self.inner
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .state
-            .clone()
+        self.inner.lock().unwrap_or_else(|e| e.into_inner()).state.clone()
     }
 
     pub fn is_exit_authorized(&self) -> bool {
@@ -112,10 +107,7 @@ impl LifecycleController {
     }
 
     pub fn is_draining_or_authorized(&self) -> bool {
-        matches!(
-            self.current_state(),
-            AppLifecycleState::Draining | AppLifecycleState::ExitAuthorized
-        )
+        matches!(self.current_state(), AppLifecycleState::Draining | AppLifecycleState::ExitAuthorized)
     }
 
     /// Registers acquired startup resources atomically while fencing against shutdown.
@@ -143,10 +135,7 @@ impl LifecycleController {
         guard.sqlite_version = sqlite_version;
         guard.pragmas_verified = pragmas_verified;
 
-        if matches!(
-            guard.state,
-            AppLifecycleState::Draining | AppLifecycleState::ExitAuthorized
-        ) {
+        if matches!(guard.state, AppLifecycleState::Draining | AppLifecycleState::ExitAuthorized) {
             // The shutdown waiter will collect the hook under this same mutex.
             guard.resource_drain = resource_drain;
             guard.init_finished = true;
@@ -163,13 +152,7 @@ impl LifecycleController {
         Ok(())
     }
 
-    pub fn complete_startup_failed(
-        &self,
-        code: impl Into<String>,
-        message: impl Into<String>,
-        lock: Option<InstanceLock>,
-        session: Option<SessionSentinel>,
-    ) {
+    pub fn complete_startup_failed(&self, code: impl Into<String>, message: impl Into<String>, lock: Option<InstanceLock>, session: Option<SessionSentinel>) {
         let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         if guard.shutdown_past_init_fence {
             drop(guard);
@@ -183,10 +166,7 @@ impl LifecycleController {
             guard.previous_session_unclean = s.previous().unclean;
             guard.session = Some(s);
         }
-        if !matches!(
-            guard.state,
-            AppLifecycleState::Draining | AppLifecycleState::ExitAuthorized
-        ) {
+        if !matches!(guard.state, AppLifecycleState::Draining | AppLifecycleState::ExitAuthorized) {
             guard.state = AppLifecycleState::InitializationFailed {
                 code: code.into(),
                 message: message.into(),
@@ -215,13 +195,8 @@ impl LifecycleController {
 
     pub fn enter_degraded(&self, reason: impl Into<String>) {
         let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-        if !matches!(
-            guard.state,
-            AppLifecycleState::Draining | AppLifecycleState::ExitAuthorized
-        ) {
-            guard.state = AppLifecycleState::Degraded {
-                reason: reason.into(),
-            };
+        if !matches!(guard.state, AppLifecycleState::Draining | AppLifecycleState::ExitAuthorized) {
+            guard.state = AppLifecycleState::Degraded { reason: reason.into() };
         }
     }
 
@@ -250,11 +225,7 @@ impl LifecycleController {
         // 1. If startup init was still in flight, wait up to remaining budget for init fence.
         loop {
             let notified = self.init_done_notify.notified();
-            let done = self
-                .inner
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .init_finished;
+            let done = self.inner.lock().unwrap_or_else(|e| e.into_inner()).init_finished;
             if done {
                 break;
             }
@@ -330,7 +301,8 @@ impl LifecycleController {
             } else {
                 // Retain exclusive OS lock until process termination so no second instance
                 // can open the DB while an unclosed actor/worker might still exist.
-                self.logger.warn("lifecycle", "Retaining OS instance lock until process exit due to incomplete drain");
+                self.logger
+                    .warn("lifecycle", "Retaining OS instance lock until process exit due to incomplete drain");
                 lock.retain_until_process_exit();
             }
         }
@@ -363,8 +335,7 @@ impl LifecycleController {
     }
 
     pub fn record_heartbeat(&self) {
-        self.last_heartbeat_ms
-            .store(chrono::Utc::now().timestamp_millis(), Ordering::Relaxed);
+        self.last_heartbeat_ms.store(chrono::Utc::now().timestamp_millis(), Ordering::Relaxed);
     }
 
     pub fn record_frontend_mount(&self) -> u32 {
@@ -409,9 +380,7 @@ mod tests {
             InstanceLock::acquire(dir.path()),
             Err(crate::diag::instance_lock::InstanceLockError::AlreadyRunning { .. })
         ));
-        let record: crate::diag::session::SessionRecord = serde_json::from_slice(
-            &std::fs::read(SessionSentinel::path_for(dir.path())).unwrap(),
-        ).unwrap();
+        let record: crate::diag::session::SessionRecord = serde_json::from_slice(&std::fs::read(SessionSentinel::path_for(dir.path())).unwrap()).unwrap();
         assert!(!record.clean_exit);
         assert_eq!(record.exit_reason.as_deref(), Some("ShutdownTimedOut"));
     }
@@ -436,9 +405,7 @@ mod tests {
             assert!(res.is_err(), "late init must be fenced out once draining started");
         });
 
-        let clean = ctrl
-            .run_bounded_shutdown(AppLifecycleState::Starting, Duration::from_secs(1))
-            .await;
+        let clean = ctrl.run_bounded_shutdown(AppLifecycleState::Starting, Duration::from_secs(1)).await;
         assert!(clean);
         assert!(ctrl.is_exit_authorized());
         // Lock was cleanly released after drain.
@@ -461,9 +428,7 @@ mod tests {
             })
         });
 
-        assert!(ctrl
-            .complete_startup_ready(lock, session, None, None, false, Some(hook))
-            .is_ok());
+        assert!(ctrl.complete_startup_ready(lock, session, None, None, false, Some(hook)).is_ok());
         ctrl.enter_degraded("LEAKED_WORKER");
 
         let prior = ctrl.try_begin_draining().unwrap();

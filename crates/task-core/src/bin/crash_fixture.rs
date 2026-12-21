@@ -13,9 +13,7 @@
 
 use std::{path::PathBuf, sync::Arc, time::Duration};
 
-use task_core::{
-    FakeBehavior, FakeTaskSpec, NoopEventSink, TaskManager, TaskManagerConfig,
-};
+use task_core::{FakeBehavior, FakeTaskSpec, NoopEventSink, TaskManager, TaskManagerConfig};
 
 #[tokio::main]
 async fn main() {

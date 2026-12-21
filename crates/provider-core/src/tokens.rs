@@ -29,7 +29,9 @@ static PIECES: LazyLock<Pieces> = LazyLock::new(|| {
     // bytes, which only makes prompts shorter.
     let _ = flate2::read::DeflateDecoder::new(PACKED).read_to_end(&mut raw);
     let raw: &'static [u8] = raw.leak();
-    let (count, mut rest) = raw.split_first_chunk().map_or((0, raw), |(n, rest)| (u32::from_le_bytes(*n), rest));
+    let (count, mut rest) = raw
+        .split_first_chunk()
+        .map_or((0, raw), |(n, rest)| (u32::from_le_bytes(*n), rest));
     let mut next = || {
         let (len, tail) = rest.split_first()?;
         let (piece, tail) = tail.split_at_checked(usize::from(*len))?;
@@ -38,7 +40,9 @@ static PIECES: LazyLock<Pieces> = LazyLock::new(|| {
     };
     Pieces {
         merged: (0..count).map_while(|rank| Some((next()?, rank))).collect(),
-        singles: std::iter::from_fn(&mut next).map(|piece| (piece, ())).collect(),
+        singles: std::iter::from_fn(&mut next)
+            .map(|piece| (piece, ()))
+            .collect(),
     }
 });
 
@@ -94,7 +98,11 @@ fn split(text: &str) -> Split {
         let piece = &bytes[start[i]..start[end[i]]];
         let known = end[i] - i > 1 || pieces.singles.contains_key(piece);
         let tokens = if known { 1 } else { piece.len() as u32 };
-        if piece.is_ascii() || piece.strip_prefix(SPACE.as_bytes()).is_some_and(<[u8]>::is_ascii) {
+        if piece.is_ascii()
+            || piece
+                .strip_prefix(SPACE.as_bytes())
+                .is_some_and(<[u8]>::is_ascii)
+        {
             out.ascii = out.ascii.saturating_add(tokens);
         } else {
             out.wide = out.wide.saturating_add(tokens);
@@ -132,25 +140,28 @@ impl TokenCounter {
     pub fn new(provider_kind: &str, model: &str) -> Self {
         let model = model.to_ascii_lowercase();
         let has = |names: &[&str]| names.iter().any(|name| model.contains(name));
-        let wide_percent = if matches!(provider_kind, "gemini" | "vertex" | "fake") || has(&["gemini", "gemma"]) {
-            100
-        } else if provider_kind == "claude" || has(&["claude"]) {
-            190
-        } else if has(&["gpt", "qwen"]) {
-            115
-        } else if has(&["deepseek"]) {
-            135
-        } else {
-            // GLM, and a cautious guess for vocabularies that were not measured.
-            155
-        };
+        let wide_percent =
+            if matches!(provider_kind, "gemini" | "vertex" | "fake") || has(&["gemini", "gemma"]) {
+                100
+            } else if provider_kind == "claude" || has(&["claude"]) {
+                190
+            } else if has(&["gpt", "qwen"]) {
+                115
+            } else if has(&["deepseek"]) {
+                135
+            } else {
+                // GLM, and a cautious guess for vocabularies that were not measured.
+                155
+            };
         Self { wide_percent }
     }
 
     pub fn count(self, text: &str) -> u32 {
         let split = cached(text);
         let wide = (u64::from(split.wide) * u64::from(self.wide_percent)).div_ceil(100);
-        split.ascii.saturating_add(wide.try_into().unwrap_or(u32::MAX))
+        split
+            .ascii
+            .saturating_add(wide.try_into().unwrap_or(u32::MAX))
     }
 }
 
@@ -185,7 +196,10 @@ mod tests {
         assert!(count("novelai", "glm-4-6", KO) > base * 14 / 10);
         assert!((KO.len() as u32) > count("claude", "claude-haiku-4-5", KO));
         let english = "She stepped closer.";
-        assert_eq!(count("claude", "claude-haiku-4-5", english), count("gemini", "", english));
+        assert_eq!(
+            count("claude", "claude-haiku-4-5", english),
+            count("gemini", "", english)
+        );
     }
 
     #[test]

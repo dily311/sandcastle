@@ -294,21 +294,20 @@ pub(crate) async fn purge_if_permanent(store: &StoryStore, kind: &str, ids: &[St
 
 pub(crate) async fn delete(store: &StoryStore, kind: &str, ids: &[String]) -> s::Result<(i64, bool)> {
     let (table, targets) = (kind.to_owned(), ids.to_vec());
-    let at = store
-        .db
-        .execute_write(move |tx| s::soft_delete_all(tx, &table, &targets))
-        .await?;
+    let at = store.db.execute_write(move |tx| s::soft_delete_all(tx, &table, &targets)).await?;
     Ok((at, purge_if_permanent(store, kind, ids).await?))
 }
 
 #[tauri::command]
 #[specta::specta]
-pub async fn story_soft_delete_v1(state: State<'_, AppState>, target_kind: DeleteTargetKindV1, target_ids: Vec<String>) -> Result<SoftDeleteResultV1, IpcErrorV1> {
+pub async fn story_soft_delete_v1(
+    state: State<'_, AppState>,
+    target_kind: DeleteTargetKindV1,
+    target_ids: Vec<String>,
+) -> Result<SoftDeleteResultV1, IpcErrorV1> {
     let store = ready(&state)?.operation().await;
     let target_ids = ids(target_ids)?;
-    let (deleted_at, permanent) = delete(&store, &encode(target_kind)?, &target_ids)
-        .await
-        .map_err(|err| track(&state, err))?;
+    let (deleted_at, permanent) = delete(&store, &encode(target_kind)?, &target_ids).await.map_err(|err| track(&state, err))?;
     Ok(SoftDeleteResultV1 {
         target_ids,
         target_kind,
@@ -497,10 +496,11 @@ pub async fn provider_set_secret_v1(state: State<'_, AppState>, profile_id: Stri
     let result = store
         .db
         .execute_write(move |tx| {
-            let (_,old_key)=p::profile_metadata(tx,&id).map_err(provider_error)?;
-            let has = p::set_secret(tx, secrets.as_ref(), &id, secret.as_deref())
-                .map_err(provider_error)?;
-            if let Some(key)=old_key{auth.clear(&key);}
+            let (_, old_key) = p::profile_metadata(tx, &id).map_err(provider_error)?;
+            let has = p::set_secret(tx, secrets.as_ref(), &id, secret.as_deref()).map_err(provider_error)?;
+            if let Some(key) = old_key {
+                auth.clear(&key);
+            }
             Ok(has)
         })
         .await

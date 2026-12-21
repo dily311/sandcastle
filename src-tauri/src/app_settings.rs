@@ -288,7 +288,11 @@ mod tests {
     #[test]
     fn settings_saved_before_an_option_existed_are_kept() {
         let dir = tempfile::tempdir().unwrap();
-        std::fs::write(dir.path().join(FILE_NAME), r#"{"language":"en","proactivePollIntervalSecs":90,"utilityPrompts":{"ghostwrite":"mine"}}"#).unwrap();
+        std::fs::write(
+            dir.path().join(FILE_NAME),
+            r#"{"language":"en","proactivePollIntervalSecs":90,"utilityPrompts":{"ghostwrite":"mine"}}"#,
+        )
+        .unwrap();
         let settings = AppSettingsService::open(dir.path()).get();
         assert_eq!(settings.utility_prompts.ghostwrite, "mine");
         assert!(settings.utility_prompts.stickers.contains("{{stickers}}"));

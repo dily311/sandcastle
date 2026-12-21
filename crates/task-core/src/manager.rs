@@ -19,8 +19,8 @@ use tokio_util::sync::CancellationToken;
 use crate::{
     db::DbActorHandle,
     executor::{
-        ExecutorOutcome, FailpointHook, FakeTaskExecutor, NoopEventSink, TaskContext, TaskEventSink,
-        TaskExecutor,
+        ExecutorOutcome, FailpointHook, FakeTaskExecutor, NoopEventSink, TaskContext,
+        TaskEventSink, TaskExecutor,
     },
     model::{
         CancelOutcome, EngineHealthStats, FakeTaskSpec, ProgressSnapshot, RevisionSnapshot,
@@ -115,7 +115,11 @@ impl TaskManager {
     }
 
     pub fn open_file_default(db_path: PathBuf) -> Result<Arc<Self>, TaskCoreError> {
-        Self::open_file(db_path, Arc::new(NoopEventSink), TaskManagerConfig::default())
+        Self::open_file(
+            db_path,
+            Arc::new(NoopEventSink),
+            TaskManagerConfig::default(),
+        )
     }
 
     fn from_actor(
@@ -213,7 +217,14 @@ impl TaskManager {
         }
     }
 
-    fn emit_lifecycle(&self, revision: u64, task_id: String, attempt_id: Option<String>, status: TaskStatus, version: u64) {
+    fn emit_lifecycle(
+        &self,
+        revision: u64,
+        task_id: String,
+        attempt_id: Option<String>,
+        status: TaskStatus,
+        version: u64,
+    ) {
         self.events.emit(TaskEvent::LifecycleChanged {
             database_id: self.db.meta().database_id.clone(),
             revision,
@@ -332,13 +343,19 @@ impl TaskManager {
             }
             // Clear active progress for cancelled task.
             {
-                let mut prog = self.active_progress.lock().unwrap_or_else(|e| e.into_inner());
+                let mut prog = self
+                    .active_progress
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner());
                 prog.remove(&task.id);
             }
             // Signal matching active worker (if running). Permit remains held by supervisor
             // until the worker JoinHandle terminates!
             if cancelled_attempt_id.is_some() {
-                let active = self.active_workers.lock().unwrap_or_else(|e| e.into_inner());
+                let active = self
+                    .active_workers
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner());
                 // The successful cancel transaction matched this exact Running version.
                 if let Some(entry) = active.get(&(task.id.clone(), expected_version)) {
                     entry.cancel.cancel();
@@ -378,7 +395,13 @@ impl TaskManager {
                 }
             })?;
 
-        self.emit_lifecycle(rev, task.id.clone(), None, TaskStatus::Pending, task.version);
+        self.emit_lifecycle(
+            rev,
+            task.id.clone(),
+            None,
+            TaskStatus::Pending,
+            task.version,
+        );
         self.enqueue_pending(task.id.clone(), task.version);
         self.pump_queue();
         Ok(task)
@@ -400,7 +423,13 @@ impl TaskManager {
                 }
             })?;
 
-        self.emit_lifecycle(rev, task.id.clone(), None, TaskStatus::Cancelled, task.version);
+        self.emit_lifecycle(
+            rev,
+            task.id.clone(),
+            None,
+            TaskStatus::Cancelled,
+            task.version,
+        );
         Ok(task)
     }
 
@@ -411,7 +440,10 @@ impl TaskManager {
             }
         })?;
         // Attach only ephemeral progress whose task is currently running and attempt matches.
-        let prog_map = self.active_progress.lock().unwrap_or_else(|e| e.into_inner());
+        let prog_map = self
+            .active_progress
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         let mut active_progress = Vec::new();
         for task in &snap.tasks {
             if task.status == TaskStatus::Running {
@@ -514,7 +546,10 @@ impl TaskManager {
         let mut all_workers_exited = true;
         loop {
             let waiters: Vec<watch::Receiver<bool>> = {
-                let active = self.active_workers.lock().unwrap_or_else(|e| e.into_inner());
+                let active = self
+                    .active_workers
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner());
                 active
                     .values()
                     .map(|entry| {
@@ -619,7 +654,12 @@ impl TaskManager {
                 drop(permit);
                 // A producer may have queued work and failed to acquire this
                 // last permit between pop_front and drop.
-                if !self.pending_queue.lock().unwrap_or_else(|e| e.into_inner()).is_empty() {
+                if !self
+                    .pending_queue
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .is_empty()
+                {
                     continue;
                 }
                 break;
@@ -638,16 +678,28 @@ impl TaskManager {
         let cancel = CancellationToken::new();
         let (done_tx, done_rx) = watch::channel(false);
         {
-            let mut active = self.active_workers.lock().unwrap_or_else(|e| e.into_inner());
+            let mut active = self
+                .active_workers
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
             if self.shutting_down.load(Ordering::SeqCst) {
                 return;
             }
-            active.insert(key.clone(), ActiveWorkerEntry { cancel: cancel.clone(), done_rx });
+            active.insert(
+                key.clone(),
+                ActiveWorkerEntry {
+                    cancel: cancel.clone(),
+                    done_rx,
+                },
+            );
         }
 
         let permit_safe_to_release = self.run_attempt(entry, cancel).await;
         {
-            let mut active = self.active_workers.lock().unwrap_or_else(|e| e.into_inner());
+            let mut active = self
+                .active_workers
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
             if permit_safe_to_release {
                 drop(permit);
             } else {
@@ -929,7 +981,10 @@ impl TaskManager {
 
         // A resume may already be publishing progress for a new attempt.
         {
-            let mut prog = self.active_progress.lock().unwrap_or_else(|e| e.into_inner());
+            let mut prog = self
+                .active_progress
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
             if prog
                 .get(&task.id)
                 .is_some_and(|p| p.attempt_id == attempt.id)
@@ -964,7 +1019,11 @@ mod tests {
     // while the scheduler thread still holds its permit.
     fn paused_manager(
         point: &'static str,
-    ) -> (Arc<TaskManager>, Arc<tokio::sync::Notify>, std::sync::mpsc::Sender<()>) {
+    ) -> (
+        Arc<TaskManager>,
+        Arc<tokio::sync::Notify>,
+        std::sync::mpsc::Sender<()>,
+    ) {
         let reached = Arc::new(tokio::sync::Notify::new());
         let signal = reached.clone();
         let (release, wait) = std::sync::mpsc::channel();
@@ -1001,7 +1060,10 @@ mod tests {
         tokio::time::timeout(Duration::from_secs(2), async {
             loop {
                 let stats = mgr.health_stats_sync();
-                if stats.pending_count == 0 && stats.active_workers == 0 && stats.available_permits == 1 {
+                if stats.pending_count == 0
+                    && stats.active_workers == 0
+                    && stats.available_permits == 1
+                {
                     assert_eq!(stats.leaked_workers, 0);
                     break;
                 }
@@ -1015,25 +1077,39 @@ mod tests {
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn cancel_between_start_commit_and_worker_spawn_releases_permit() {
         let (mgr, reached, release) = paused_manager("after_start_attempt");
-        mgr.submit_fake("cancel-start".into(), hanging_spec()).await.unwrap();
-        tokio::time::timeout(Duration::from_secs(2), reached.notified()).await.unwrap();
+        mgr.submit_fake("cancel-start".into(), hanging_spec())
+            .await
+            .unwrap();
+        tokio::time::timeout(Duration::from_secs(2), reached.notified())
+            .await
+            .unwrap();
         let running = &mgr.snapshot().await.unwrap().tasks[0];
         assert_eq!(running.status, TaskStatus::Running);
         assert!(matches!(
             mgr.cancel(&running.id, running.version).await.unwrap(),
-            CancelOutcome::Cancelled { cancelled_attempt_id: Some(_), .. }
+            CancelOutcome::Cancelled {
+                cancelled_attempt_id: Some(_),
+                ..
+            }
         ));
         release.send(()).unwrap();
         wait_for_idle(&mgr).await;
-        assert_eq!(mgr.snapshot().await.unwrap().tasks[0].status, TaskStatus::Cancelled);
+        assert_eq!(
+            mgr.snapshot().await.unwrap().tasks[0].status,
+            TaskStatus::Cancelled
+        );
         mgr.verify_invariants().await.unwrap();
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn shutdown_waits_for_starting_supervisor() {
         let (mgr, reached, release) = paused_manager("after_start_attempt");
-        mgr.submit_fake("shutdown-start".into(), hanging_spec()).await.unwrap();
-        tokio::time::timeout(Duration::from_secs(2), reached.notified()).await.unwrap();
+        mgr.submit_fake("shutdown-start".into(), hanging_spec())
+            .await
+            .unwrap();
+        tokio::time::timeout(Duration::from_secs(2), reached.notified())
+            .await
+            .unwrap();
         assert_eq!(mgr.health_stats_sync().active_workers, 1);
         let shutdown = mgr.shutdown(Duration::from_secs(2));
         tokio::pin!(shutdown);
@@ -1056,7 +1132,9 @@ mod tests {
         let (mgr, reached, release) = paused_manager("empty_queue_before_release");
         let pump = mgr.clone();
         let pumping = tokio::spawn(async move { pump.pump_queue() });
-        tokio::time::timeout(Duration::from_secs(2), reached.notified()).await.unwrap();
+        tokio::time::timeout(Duration::from_secs(2), reached.notified())
+            .await
+            .unwrap();
         let spec = FakeTaskSpec {
             behavior: FakeBehavior::Succeed {
                 delay_ms: 1,
@@ -1070,7 +1148,10 @@ mod tests {
         release.send(()).unwrap();
         pumping.await.unwrap();
         wait_for_idle(&mgr).await;
-        assert_eq!(mgr.snapshot().await.unwrap().tasks[0].status, TaskStatus::Completed);
+        assert_eq!(
+            mgr.snapshot().await.unwrap().tasks[0].status,
+            TaskStatus::Completed
+        );
     }
 
     #[tokio::test]
@@ -1083,19 +1164,26 @@ mod tests {
             "CREATE TRIGGER reject_interrupt BEFORE UPDATE OF status ON tasks
              WHEN NEW.status = 'interrupted'
              BEGIN SELECT RAISE(ABORT, 'forced interrupt failure'); END;",
-        ).unwrap();
-        mgr.submit_fake("interrupt".into(), hanging_spec()).await.unwrap();
+        )
+        .unwrap();
+        mgr.submit_fake("interrupt".into(), hanging_spec())
+            .await
+            .unwrap();
         assert_eq!(
             mgr.shutdown(Duration::from_secs(2)).await,
             ShutdownDrainOutcome::TimedOutOrDegraded
         );
-        let status: String = db.query_row("SELECT status FROM tasks", [], |r| r.get(0)).unwrap();
+        let status: String = db
+            .query_row("SELECT status FROM tasks", [], |r| r.get(0))
+            .unwrap();
         assert!(matches!(status.as_str(), "pending" | "running"));
     }
 
     #[tokio::test]
     async fn db_actor_death_enters_degraded_without_hanging_callers() {
-        let mgr = TaskManager::open_in_memory(Arc::new(NoopEventSink), TaskManagerConfig::default()).unwrap();
+        let mgr =
+            TaskManager::open_in_memory(Arc::new(NoopEventSink), TaskManagerConfig::default())
+                .unwrap();
         mgr.simulate_db_actor_death_for_test().await;
 
         let spec = FakeTaskSpec {
@@ -1107,7 +1195,10 @@ mod tests {
                 dispatch_first: false,
             },
         };
-        let err = mgr.submit_fake("after-death".into(), spec).await.unwrap_err();
+        let err = mgr
+            .submit_fake("after-death".into(), spec)
+            .await
+            .unwrap_err();
         assert!(matches!(err, TaskCoreError::Degraded(_)));
         let stats = mgr.health_stats().await;
         assert_eq!(stats.degraded_reason.as_deref(), Some("DB_ACTOR_LOST"));
@@ -1117,7 +1208,9 @@ mod tests {
 
     #[tokio::test]
     async fn stale_attempt_cannot_corrupt_newer_resumed_attempt() {
-        let mgr = TaskManager::open_in_memory(Arc::new(NoopEventSink), TaskManagerConfig::default()).unwrap();
+        let mgr =
+            TaskManager::open_in_memory(Arc::new(NoopEventSink), TaskManagerConfig::default())
+                .unwrap();
         let db = mgr.db_handle_for_test();
 
         // Manually drive Attempt 1 via db handle, interrupt, resume as Attempt 2, then try stale Attempt 1 writes.
@@ -1132,10 +1225,21 @@ mod tests {
         };
         let (spec_json, fp) = spec.canonical_json_and_fingerprint(FAKE_TASK_TYPE).unwrap();
         let sub = db
-            .submit_task("req-fence".into(), FAKE_TASK_TYPE.into(), "fence".into(), 1, spec_json, fp, 64)
+            .submit_task(
+                "req-fence".into(),
+                FAKE_TASK_TYPE.into(),
+                "fence".into(),
+                1,
+                spec_json,
+                fp,
+                64,
+            )
             .await
             .unwrap();
-        let (t1, att1, _) = db.start_attempt(sub.task.id.clone(), sub.task.version).await.unwrap();
+        let (t1, att1, _) = db
+            .start_attempt(sub.task.id.clone(), sub.task.version)
+            .await
+            .unwrap();
         let v1_running = t1.version;
 
         // Interrupt all -> Attempt 1 interrupted.
@@ -1144,37 +1248,60 @@ mod tests {
         let interrupted_ver = snap.tasks[0].version;
 
         // User resumes -> Attempt 2 starts.
-        let (resumed, _) = db.resume_task(sub.task.id.clone(), interrupted_ver, false, 64).await.unwrap();
-        let (t2, att2, _) = db.start_attempt(resumed.id.clone(), resumed.version).await.unwrap();
+        let (resumed, _) = db
+            .resume_task(sub.task.id.clone(), interrupted_ver, false, 64)
+            .await
+            .unwrap();
+        let (t2, att2, _) = db
+            .start_attempt(resumed.id.clone(), resumed.version)
+            .await
+            .unwrap();
         assert_ne!(att1.id, att2.id);
 
         // Stale Attempt 1 tries checkpoint, dispatch auth, and completion using either old OR current version!
         assert!(matches!(
-            db.save_checkpoint(t1.id.clone(), att1.id.clone(), v1_running, "stale".into()).await,
+            db.save_checkpoint(t1.id.clone(), att1.id.clone(), v1_running, "stale".into())
+                .await,
             Err(TaskCoreError::StaleAttemptWrite { .. })
         ));
         assert!(matches!(
-            db.save_checkpoint(t1.id.clone(), att1.id.clone(), t2.version, "stale".into()).await,
+            db.save_checkpoint(t1.id.clone(), att1.id.clone(), t2.version, "stale".into())
+                .await,
             Err(TaskCoreError::StaleAttemptWrite { .. })
         ));
         assert!(matches!(
-            db.authorize_dispatch(t1.id.clone(), att1.id.clone(), t2.version).await,
+            db.authorize_dispatch(t1.id.clone(), att1.id.clone(), t2.version)
+                .await,
             Err(TaskCoreError::StaleAttemptWrite { .. })
         ));
         assert!(matches!(
-            db.complete_attempt(t1.id.clone(), att1.id.clone(), t2.version, "stale-result".into()).await,
+            db.complete_attempt(
+                t1.id.clone(),
+                att1.id.clone(),
+                t2.version,
+                "stale-result".into()
+            )
+            .await,
             Err(TaskCoreError::StaleAttemptWrite { .. })
         ));
 
         // Attempt 2 completes cleanly and invariants hold.
         let (done, _) = db
-            .complete_attempt(t2.id.clone(), att2.id.clone(), t2.version, "attempt2-ok".into())
+            .complete_attempt(
+                t2.id.clone(),
+                att2.id.clone(),
+                t2.version,
+                "attempt2-ok".into(),
+            )
             .await
             .unwrap();
         assert_eq!(done.status, TaskStatus::Completed);
         assert_eq!(done.result_text.as_deref(), Some("attempt2-ok"));
         assert_eq!(done.attempts.len(), 2);
-        assert_eq!(done.attempts[0].dispatch_state, DispatchState::NotDispatched);
+        assert_eq!(
+            done.attempts[0].dispatch_state,
+            DispatchState::NotDispatched
+        );
         db.verify_invariants().await.unwrap();
     }
 }

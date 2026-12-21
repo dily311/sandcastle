@@ -83,18 +83,8 @@ fn record_cleanup(ctrl: &LifecycleController, outcome: ShutdownDrainOutcome) {
     }
 }
 #[cfg(test)]
-pub async fn open_after_tasks(
-    dir: &Path,
-    mgr: &Arc<TaskManager>,
-    ctrl: &LifecycleController,
-) -> Result<StoryStore> {
-    open_after_tasks_with_settings(
-        dir,
-        mgr,
-        ctrl,
-        Arc::new(crate::app_settings::AppSettingsService::open(dir)),
-    )
-    .await
+pub async fn open_after_tasks(dir: &Path, mgr: &Arc<TaskManager>, ctrl: &LifecycleController) -> Result<StoryStore> {
+    open_after_tasks_with_settings(dir, mgr, ctrl, Arc::new(crate::app_settings::AppSettingsService::open(dir))).await
 }
 
 pub async fn open_after_tasks_with_settings(

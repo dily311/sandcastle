@@ -35,11 +35,7 @@ async fn run<T: Send + 'static>(
 /// Imports a `.charx` character or a ZIP of SillyTavern's `data/default-user`.
 #[tauri::command]
 #[specta::specta]
-pub async fn tavern_import_archive_v1(
-    app: AppHandle,
-    state: State<'_, AppState>,
-    source_path: String,
-) -> Result<TavernArchiveImportResultV1, IpcErrorV1> {
+pub async fn tavern_import_archive_v1(app: AppHandle, state: State<'_, AppState>, source_path: String) -> Result<TavernArchiveImportResultV1, IpcErrorV1> {
     let path = required(source_path)?;
     run(app, &state, path, tavern_io::import_archive).await
 }
@@ -62,11 +58,7 @@ pub async fn tavern_export_archive_v1(
 /// Adds every image of a ZIP as an expression. Folders become versions: `v1/smile`.
 #[tauri::command]
 #[specta::specta]
-pub async fn assets_import_zip_v1(
-    app: AppHandle,
-    state: State<'_, AppState>,
-    input: AssetImportZipInputV1,
-) -> Result<AssetImportZipResultV1, IpcErrorV1> {
+pub async fn assets_import_zip_v1(app: AppHandle, state: State<'_, AppState>, input: AssetImportZipInputV1) -> Result<AssetImportZipResultV1, IpcErrorV1> {
     let input = AssetImportZipInputV1 {
         target_id: required(input.target_id)?,
         source_path: required(input.source_path)?,
@@ -98,11 +90,7 @@ pub async fn sticker_pack_import_v1(
 /// Accepts ttf, otf, woff, and woff2. Returns one item per family.
 #[tauri::command]
 #[specta::specta]
-pub async fn font_import_v1(
-    app: AppHandle,
-    state: State<'_, AppState>,
-    source_paths: Vec<String>,
-) -> Result<Vec<LibraryItemV1>, IpcErrorV1> {
+pub async fn font_import_v1(app: AppHandle, state: State<'_, AppState>, source_paths: Vec<String>) -> Result<Vec<LibraryItemV1>, IpcErrorV1> {
     run(app, &state, String::new(), move |store, _, _| packs_io::import_fonts(store, source_paths))
         .await?
         .into_iter()
@@ -124,9 +112,7 @@ pub fn clear_staging(app: &AppHandle) {
 pub(crate) fn stage(root: &Path, input: FileStageInputV1) -> Result<PathBuf, IpcErrorV1> {
     use std::io::Write;
     let failed = |_| error("FILE_STAGE_ERROR");
-    let bytes = base64::engine::general_purpose::STANDARD
-        .decode(input.data_base64)
-        .map_err(|_| invalid())?;
+    let bytes = base64::engine::general_purpose::STANDARD.decode(input.data_base64).map_err(|_| invalid())?;
     let path = match input.append_to.map(PathBuf::from) {
         Some(path) => {
             let inside = path.starts_with(root) && !path.components().any(|c| c == Component::ParentDir);

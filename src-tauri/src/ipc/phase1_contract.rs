@@ -113,7 +113,9 @@ pub struct AppendEventInputV1 {
 #[serde(tag = "op", rename_all = "camelCase")]
 pub enum EventMutationOpV1 {
     #[serde(rename_all = "camelCase")]
-    EditBody { body: String },
+    EditBody {
+        body: String,
+    },
     SoftDelete,
     Purge,
 }
