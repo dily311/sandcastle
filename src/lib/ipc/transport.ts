@@ -15,8 +15,17 @@ import { createPhase2MockHandlers, phase2Fixtures } from "./phase2Mock";
 import { createPhase3MockHandlers, phase3Fixtures } from "./phase3Mock";
 import { createPhase4MockHandlers, phase4Fixtures } from "./phase4Mock";
 import { canonicalPairChannel, createPhase5MockHandlers, phase5Fixtures } from "./phase5Mock";
+import { createPhase6MockHandlers, phase6Fixtures } from "./phase6Mock";
 
-export { canonicalPairChannel, phase1Fixtures, phase2Fixtures, phase3Fixtures, phase4Fixtures, phase5Fixtures };
+export {
+	canonicalPairChannel,
+	phase1Fixtures,
+	phase2Fixtures,
+	phase3Fixtures,
+	phase4Fixtures,
+	phase5Fixtures,
+	phase6Fixtures,
+};
 
 export interface TaskTransport {
 	commands: typeof commands;
@@ -216,6 +225,7 @@ export function createMockTransport(initial: MockFixtures = {}) {
 	const phase3Handlers = createPhase3MockHandlers(requireStoryReady, phase1State);
 	const phase4Handlers = createPhase4MockHandlers(requireStoryReady, phase1State, taskBridge);
 	const phase5Handlers = createPhase5MockHandlers(requireStoryReady, phase1State, taskBridge);
+	const phase6Handlers = createPhase6MockHandlers(requireStoryReady, taskBridge);
 
 	const mock: typeof commands = {
 		healthV1: async () => structuredClone(health),
@@ -293,16 +303,7 @@ export function createMockTransport(initial: MockFixtures = {}) {
 		...phase3Handlers,
 		...phase4Handlers,
 		...phase5Handlers,
-		syncGetStatusV1: async () => { throw phase1Fixtures.errors.storyStoreUnavailable; },
-		syncConfigureV1: async () => { throw phase1Fixtures.errors.storyStoreUnavailable; },
-		syncStartV1: async () => { throw phase1Fixtures.errors.storyStoreUnavailable; },
-		syncListConflictsV1: async () => { throw phase1Fixtures.errors.storyStoreUnavailable; },
-		syncResolveConflictV1: async () => { throw phase1Fixtures.errors.storyStoreUnavailable; },
-		blobPutV1: async () => { throw phase1Fixtures.errors.storyStoreUnavailable; },
-		blobGetV1: async () => { throw phase1Fixtures.errors.storyStoreUnavailable; },
-		backupExportV1: async () => { throw phase1Fixtures.errors.storyStoreUnavailable; },
-		backupInspectV1: async () => { throw phase1Fixtures.errors.storyStoreUnavailable; },
-		backupRestoreV1: async () => { throw phase1Fixtures.errors.storyStoreUnavailable; },
+		...phase6Handlers,
 	};
 	return {
 		commands: mock,
