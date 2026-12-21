@@ -405,13 +405,7 @@ impl SyncTarget for TrackingDrive {
                 None => Err(REMOTE),
             },
             Some(expected_id) => {
-                let entries = self.inner.list(name).await?;
-                if entries.len() != 1
-                    || entries[0].remote_id.as_deref() != Some(expected_id.as_str())
-                {
-                    return Err(REMOTE);
-                }
-                let tag = self.inner.put_bytes(name, data).await?;
+                let tag = self.inner.put_bytes_by_id(name, &expected_id, data).await?;
                 if Self::parse_id(&tag)? != expected_id {
                     return Err(REMOTE);
                 }

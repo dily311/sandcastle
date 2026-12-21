@@ -131,6 +131,13 @@ impl GoogleDriveTarget {
         target.oauth = format!("{host}/token");
         Ok(target)
     }
+    #[cfg(test)]
+    pub(crate) async fn put_bytes_by_id(&self, name: &str, id: &str, data: &[u8]) -> Result<String> {
+        if name == META {
+            return Err(CONFLICT);
+        }
+        self.upload(name, data, Some(id.to_owned())).await
+    }
     fn location(&self, s: &str) -> Result<Url> {
         let url = Url::parse(s).map_err(|_| REMOTE)?;
         let base = Url::parse(&self.upload).map_err(|_| REMOTE)?;
