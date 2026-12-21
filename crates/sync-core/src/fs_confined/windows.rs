@@ -248,11 +248,14 @@ impl Dir {
         _temp: &str,
         name: &str,
         replace: bool,
-    ) -> Result<bool> {
-        let parent = self.handles.last().ok_or(UNSAFE)?.as_raw_handle();
+    ) -> PublishOutcome {
+        let Some(last) = self.handles.last() else {
+            return PublishOutcome::FailedBeforePublish(UNSAFE);
+        };
+        let parent = last.as_raw_handle();
         let encoded: Vec<u16> = name.encode_utf16().collect();
         if encoded.len() > 255 {
-            return Err(UNSAFE);
+            return PublishOutcome::FailedBeforePublish(UNSAFE);
         }
         let length = size_of::<FILE_RENAME_INFO>() + encoded.len() * 2;
         // Use word-aligned storage for FILE_RENAME_INFO and its trailing UTF-16 buffer.
@@ -294,21 +297,29 @@ impl Dir {
                     )
                 };
                 if code >= 0 {
-                    return self.flush(file);
+                    return match self.flush(file) {
+                        Ok(()) => PublishOutcome::Published,
+                        Err(e) => PublishOutcome::FailedAfterPublish(e),
+                    };
                 }
                 // SAFETY: pure NTSTATUS conversion.
                 err = io::Error::from_raw_os_error(unsafe { RtlNtStatusToDosError(code) } as i32);
             }
             if !replace && err.kind() == io::ErrorKind::AlreadyExists {
-                return Ok(false);
+                return PublishOutcome::AlreadyExists;
             }
-            return Err(err.into());
+            return PublishOutcome::FailedBeforePublish(err.into());
         }
-        self.flush(file)
+        match self.flush(file) {
+            Ok(()) => PublishOutcome::Published,
+            Err(e) => PublishOutcome::FailedAfterPublish(e),
+        }
     }
-    fn flush(&self, file: &File) -> Result<bool> {
+    fn flush(&self, file: &File) -> Result<()> {
         let parent = self.parent()?.as_raw_handle();
         file.sync_all()?;
+        #[cfg(test)]
+        super::check_test_flush_fault()?;
         // SAFETY: parent is borrowed from the retained directory handle.
         if unsafe { FlushFileBuffers(parent) } == 0 {
             let err = io::Error::last_os_error();
@@ -316,7 +327,7 @@ impl Dir {
                 return Err(err.into());
             }
         }
-        Ok(true)
+        Ok(())
     }
     fn remove(file: &File) -> Result<()> {
         let info = FILE_DISPOSITION_INFO { DeleteFile: true };

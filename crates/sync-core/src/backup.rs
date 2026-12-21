@@ -31,7 +31,7 @@ pub const MAX_BACKUP_FILE_BYTES: usize = 128 * 1024 * 1024;
 const MAX_DB_JSONL_BYTES: usize = 512 * 1024 * 1024;
 const V2_MAX_MANIFEST_BYTES: usize = 64 * 1024;
 const V2_JSONL_CHUNK_BYTES: usize = 4 * 1024 * 1024;
-const V2_MAX_LINE_BYTES: usize = 8 * 1024 * 1024;
+const V2_MAX_LINE_BYTES: usize = 36 * 1024 * 1024;
 const V2_REC_JSONL: u8 = 1;
 const V2_REC_BLOB: u8 = 2;
 const V2_REC_EOF: u8 = 3;
@@ -143,6 +143,16 @@ impl BackupArchiveManifestV1 {
             || self.source_restore_generation > i64::MAX as u64
             || self.source_revision < 0
             || self.source_revision == i64::MAX
+            || [
+                self.people_count,
+                self.stories_count,
+                self.events_count,
+                self.library_items_count,
+                self.memory_items_count,
+                self.blobs_count,
+            ]
+            .into_iter()
+            .any(|n| n > 100_000)
         {
             return Err(BAD);
         }
@@ -359,7 +369,9 @@ fn blob_sizes(db: &Connection) -> Result<BTreeMap<String, usize>> {
 
 fn append_line(out: &mut Vec<u8>, table: &str, fields: &[Value]) -> Result<()> {
     let row = serde_json::to_vec(&(table, fields)).map_err(|_| BAD)?;
-    if out.len().checked_add(row.len()).ok_or(BAD)? >= MAX_DB_JSONL_BYTES {
+    if row.len() > V2_MAX_LINE_BYTES
+        || out.len().checked_add(row.len()).ok_or(BAD)? >= MAX_DB_JSONL_BYTES
+    {
         return Err(BAD);
     }
     out.extend_from_slice(&row);
@@ -425,16 +437,45 @@ pub fn snapshot(tx: &Transaction<'_>) -> Result<Snapshot> {
     })
 }
 
-fn fits_in_v1(jsonl_len: usize, blobs: &BTreeMap<String, usize>, encrypted: bool) -> bool {
-    let mut est = jsonl_len as u64 + 8192 + if encrypted { crypto::OVERHEAD as u64 } else { 0 };
-    for &size in blobs.values() {
-        let b64 = (size as u64).div_ceil(3).saturating_mul(4);
-        est = est.saturating_add(96).saturating_add(b64);
-        if est > MAX_BACKUP_FILE_BYTES as u64 {
-            return false;
+fn exact_v1_wire_len(snapshot: &Snapshot, encrypted: bool) -> Result<u64> {
+    let mut v1_jsonl_len = snapshot.jsonl.len() as u64;
+    for (hash, &size) in &snapshot.blobs {
+        if !blobs::valid_hash(hash) || size > blobs::MAX_BLOB_BYTES {
+            return Err(BAD);
         }
+        let line_len = 81u64
+            .checked_add((size as u64).div_ceil(3).saturating_mul(4))
+            .ok_or(BAD)?;
+        v1_jsonl_len = v1_jsonl_len.checked_add(line_len).ok_or(BAD)?;
     }
-    est <= MAX_BACKUP_FILE_BYTES as u64
+    let mut proto = snapshot.manifest.clone();
+    proto.format_version = 1;
+    proto.payload_sha256 = "0".repeat(64);
+    if encrypted {
+        proto.encrypted = true;
+        proto.kdf = Some("argon2id".into());
+        proto.kdf_memory_kib = Some(65536);
+        proto.kdf_iterations = Some(3);
+        proto.kdf_parallelism = Some(1);
+        proto.kdf_salt_b64 = Some("A".repeat(24));
+        proto.key_fingerprint = Some("0".repeat(16));
+    } else {
+        proto.encrypted = false;
+        proto.kdf = None;
+        proto.kdf_memory_kib = None;
+        proto.kdf_iterations = None;
+        proto.kdf_parallelism = None;
+        proto.kdf_salt_b64 = None;
+        proto.key_fingerprint = None;
+    }
+    let v1_manifest_len = serde_json::to_vec(&proto).map_err(|_| BAD)?.len() as u64;
+    let overhead = if encrypted { crypto::OVERHEAD as u64 } else { 0 };
+    12u64
+        .checked_add(v1_manifest_len)
+        .and_then(|n| n.checked_add(8))
+        .and_then(|n| n.checked_add(v1_jsonl_len))
+        .and_then(|n| n.checked_add(overhead))
+        .ok_or(BAD)
 }
 
 pub fn export(
@@ -443,7 +484,10 @@ pub fn export(
     path: &Path,
     pass: Option<&str>,
 ) -> Result<Export> {
-    if !fits_in_v1(snapshot.jsonl.len(), &snapshot.blobs, pass.is_some()) {
+    if matches!(pass, Some("")) {
+        return Err(NEED_PASS);
+    }
+    if exact_v1_wire_len(&snapshot, pass.is_some())? > MAX_BACKUP_FILE_BYTES as u64 {
         return export_v2(snapshot, data_dir, path, pass);
     }
     export_v1(snapshot, data_dir, path, pass)
@@ -710,6 +754,7 @@ fn decode_v2(file: File, total_len: u64, pass: Option<&str>) -> Result<Archive> 
     let schemas = load_schemas(&tx)?;
 
     let mut jsonl_hasher = Sha256::new();
+    let mut decoded_jsonl_bytes = 0usize;
     let mut pending_line = Vec::<u8>::new();
     let mut seen_blobs = BTreeMap::<String, usize>::new();
     let mut blob_records = Vec::<V2BlobIndex>::new();
@@ -754,9 +799,13 @@ fn decode_v2(file: File, total_len: u64, pass: Option<&str>) -> Result<Archive> 
 
         match kind {
             V2_REC_JSONL => {
-                if saw_blob {
+                if saw_blob || plain.is_empty() {
                     return Err(BAD);
                 }
+                decoded_jsonl_bytes = decoded_jsonl_bytes
+                    .checked_add(plain.len())
+                    .filter(|n| *n <= MAX_DB_JSONL_BYTES)
+                    .ok_or(BAD)?;
                 jsonl_hasher.update(&plain);
                 for &b in &plain {
                     if b == b'\n' {
@@ -771,7 +820,10 @@ fn decode_v2(file: File, total_len: u64, pass: Option<&str>) -> Result<Archive> 
                 }
             }
             V2_REC_BLOB => {
-                if !pending_line.is_empty() || plain.len() < 64 {
+                if !pending_line.is_empty()
+                    || plain.len() < 64
+                    || seen_blobs.len() >= manifest.blobs_count as usize
+                {
                     return Err(BAD);
                 }
                 saw_blob = true;

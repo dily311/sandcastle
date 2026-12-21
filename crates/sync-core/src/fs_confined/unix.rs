@@ -146,9 +146,15 @@ impl Dir {
         temp: &str,
         dest: &str,
         replace: bool,
-    ) -> Result<bool> {
-        let from = name(temp)?;
-        let to = name(dest)?;
+    ) -> PublishOutcome {
+        let from = match name(temp) {
+            Ok(s) => s,
+            Err(e) => return PublishOutcome::FailedBeforePublish(e),
+        };
+        let to = match name(dest) {
+            Ok(s) => s,
+            Err(e) => return PublishOutcome::FailedBeforePublish(e),
+        };
         let fd = self.fd();
         // SAFETY: paths are single components relative to this pinned directory.
         let status = unsafe {
@@ -161,15 +167,25 @@ impl Dir {
         if status < 0 {
             let e = io::Error::last_os_error();
             if !replace && e.kind() == io::ErrorKind::AlreadyExists {
-                return Ok(false);
+                return PublishOutcome::AlreadyExists;
             }
-            return Err(e.into());
+            return PublishOutcome::FailedBeforePublish(e.into());
         }
         if !replace {
-            self.delete(temp)?;
+            if let Err(e) = self.delete(temp) {
+                return PublishOutcome::FailedAfterPublish(e);
+            }
         }
+        match self.flush() {
+            Ok(()) => PublishOutcome::Published,
+            Err(e) => PublishOutcome::FailedAfterPublish(e),
+        }
+    }
+    fn flush(&self) -> Result<()> {
+        #[cfg(test)]
+        super::check_test_flush_fault()?;
         self.0.sync_all()?;
-        Ok(true)
+        Ok(())
     }
     pub(super) fn delete(&self, s: &str) -> Result<()> {
         let path = name(s)?;

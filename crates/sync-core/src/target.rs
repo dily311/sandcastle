@@ -103,6 +103,21 @@ impl FolderTarget {
         Ok(dir.write(leaf, data, replace)?.then(|| sha(data)))
     }
 }
+fn hash_chunk(dir: &Directory, chunk: &[(String, String, usize)]) -> Result<Vec<RemoteEntry>> {
+    let mut out = Vec::with_capacity(chunk.len());
+    for (leaf, name, cap) in chunk {
+        let (size, version_tag) = dir.stream_hash(leaf, *cap)?;
+        out.push(RemoteEntry {
+            name: name.clone(),
+            size,
+            version_tag,
+            created_time: None,
+            remote_id: None,
+        });
+    }
+    Ok(out)
+}
+
 #[async_trait::async_trait]
 impl SyncTarget for FolderTarget {
     fn kind(&self) -> &'static str {
@@ -125,18 +140,7 @@ impl SyncTarget for FolderTarget {
             items.push((leaf, name, cap));
         }
         if items.len() < 8 {
-            let mut entries = Vec::with_capacity(items.len());
-            for (leaf, name, cap) in items {
-                let (size, version_tag) = dir.stream_hash(&leaf, cap)?;
-                entries.push(RemoteEntry {
-                    name,
-                    size,
-                    version_tag,
-                    created_time: None,
-                    remote_id: None,
-                });
-            }
-            return Ok(entries);
+            return hash_chunk(&dir, &items);
         }
         let workers = std::thread::available_parallelism()
             .map(|n| n.get().min(8))
@@ -144,32 +148,30 @@ impl SyncTarget for FolderTarget {
             .min(items.len());
         let chunk_size = items.len().div_ceil(workers);
         let dir_ref = &dir;
-        let entries: Result<Vec<RemoteEntry>> = std::thread::scope(|scope| {
-            let mut handles = Vec::with_capacity(workers);
+        enum ChunkWork<'scope> {
+            Spawned(std::thread::ScopedJoinHandle<'scope, Result<Vec<RemoteEntry>>>),
+            Inline(Result<Vec<RemoteEntry>>),
+        }
+        std::thread::scope(|scope| {
+            let mut tasks = Vec::with_capacity(workers);
             for chunk in items.chunks(chunk_size) {
-                handles.push(scope.spawn(move || -> Result<Vec<RemoteEntry>> {
-                    let mut out = Vec::with_capacity(chunk.len());
-                    for (leaf, name, cap) in chunk {
-                        let (size, version_tag) = dir_ref.stream_hash(leaf, *cap)?;
-                        out.push(RemoteEntry {
-                            name: name.clone(),
-                            size,
-                            version_tag,
-                            created_time: None,
-                            remote_id: None,
-                        });
-                    }
-                    Ok(out)
-                }));
+                match std::thread::Builder::new()
+                    .spawn_scoped(scope, move || hash_chunk(dir_ref, chunk))
+                {
+                    Ok(handle) => tasks.push(ChunkWork::Spawned(handle)),
+                    Err(_) => tasks.push(ChunkWork::Inline(hash_chunk(dir_ref, chunk))),
+                }
             }
             let mut all = Vec::with_capacity(items.len());
-            for h in handles {
-                let part = h.join().map_err(|_| REMOTE)??;
+            for task in tasks {
+                let part = match task {
+                    ChunkWork::Spawned(h) => h.join().map_err(|_| REMOTE)??,
+                    ChunkWork::Inline(res) => res?,
+                };
                 all.extend(part);
             }
             Ok(all)
-        });
-        entries
+        })
     }
     async fn get_bytes(&self, name: &str, max: usize) -> Result<Vec<u8>> {
         let (dir, leaf) = self.location(name)?;

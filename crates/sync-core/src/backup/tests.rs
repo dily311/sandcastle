@@ -613,3 +613,312 @@ async fn scbk_v2_streaming_round_trip_encryption_tamper_and_replace() {
     assert_eq!(restored.events_restored, 1);
     assert_eq!(restored.people_restored, 1);
 }
+
+#[tokio::test]
+async fn scbk_v2_enforces_symmetric_36mib_line_cap_and_round_trips_large_library_item() {
+    let source = tempdir().unwrap();
+    let dest = tempdir().unwrap();
+    let outside = tempdir().unwrap();
+    let (a, b) = (test_db(source.path()), test_db(dest.path()));
+    seed(&a).await;
+
+    // 1) Valid large library item (> 8 MiB old cap, <= 36 MiB new cap: ~12 MiB row) round-trips cleanly
+    let chunk_6m = format!("{{\"payload\":\"{}\"}}", "x".repeat(6 * 1024 * 1024));
+    let c1 = chunk_6m.clone();
+    let c2 = chunk_6m.clone();
+    a.execute_write(move |tx| {
+        tx.execute(
+            "INSERT INTO library_items(id,kind,name,order_key,data_json,raw_json,created_at,updated_at)
+             VALUES('large-ok','lorebook','LargeLore','a',?,?,1,2)",
+            params![c1, c2],
+        )?;
+        Ok(())
+    })
+    .await
+    .unwrap();
+
+    let v2_path = outside.path().join("large-valid.scbackup");
+    let snap_valid = a.execute_read(snapshot).await.unwrap();
+    assert!(snap_valid.jsonl.len() > 12 * 1024 * 1024);
+    let exp = export_v2(snap_valid, source.path(), &v2_path, None).unwrap();
+    assert_eq!(exp.manifest.format_version, 2);
+    assert_eq!(exp.manifest.library_items_count, 1);
+
+    let arch = read(dest.path(), &v2_path, None).unwrap();
+    let restored = b
+        .execute_write(move |tx| replace(tx, arch))
+        .await
+        .unwrap();
+    assert_eq!(restored.library_items_restored, 1);
+
+    // 2) Oversized row (> 36 MiB V2_MAX_LINE_BYTES) is rejected in snapshot/append_line BEFORE export/publish
+    let over_19m = format!("{{\"payload\":\"{}\"}}", "y".repeat(19 * 1024 * 1024));
+    let o1 = over_19m.clone();
+    let o2 = over_19m;
+    a.execute_write(move |tx| {
+        tx.execute(
+            "INSERT INTO library_items(id,kind,name,order_key,data_json,raw_json,created_at,updated_at)
+             VALUES('too-big','lorebook','TooBig','b',?,?,1,2)",
+            params![o1, o2],
+        )?;
+        Ok(())
+    })
+    .await
+    .unwrap();
+    let err = a.execute_read(snapshot).await.err().unwrap();
+    assert_eq!(err.code(), "BACKUP_INVALID");
+}
+
+fn build_raw_v2_archive(manifest: &BackupArchiveManifestV1, records: &[(u8, &[u8])]) -> Vec<u8> {
+    let manifest_json = serde_json::to_vec(manifest).unwrap();
+    let mut payload = Vec::new();
+    for (kind, plain) in records {
+        payload.push(*kind);
+        payload.extend_from_slice(&(plain.len() as u32).to_le_bytes());
+        payload.extend_from_slice(plain);
+    }
+    let mut out = Vec::with_capacity(20 + manifest_json.len() + payload.len());
+    out.extend_from_slice(b"SCBK\x02\x00");
+    out.extend_from_slice(&0u16.to_le_bytes());
+    out.extend_from_slice(&(manifest_json.len() as u32).to_le_bytes());
+    out.extend_from_slice(&manifest_json);
+    out.extend_from_slice(&(payload.len() as u64).to_le_bytes());
+    out.extend_from_slice(&payload);
+    out
+}
+
+#[tokio::test]
+async fn scbk_v2_decode_enforces_manifest_caps_empty_jsonl_and_incremental_blob_bounds() {
+    let source = tempdir().unwrap();
+    let outside = tempdir().unwrap();
+    let a = test_db(source.path());
+    seed(&a).await;
+
+    let base_snap = a.execute_read(snapshot).await.unwrap();
+    let mut base_manifest = base_snap.manifest.clone();
+    base_manifest.format_version = 2;
+    base_manifest.payload_sha256 = v2_payload_digest(&sha(&base_snap.jsonl), &base_snap.blobs);
+
+    // (a) Manifest blobs_count > 100_000 rejected immediately BEFORE reading any payload record
+    let mut over_count_manifest = base_manifest.clone();
+    over_count_manifest.blobs_count = 100_001;
+    let over_count_bytes = build_raw_v2_archive(
+        &over_count_manifest,
+        &[(V2_REC_JSONL, &base_snap.jsonl), (V2_REC_EOF, &[])],
+    );
+    let over_count_path = outside.path().join("over-blobs-count.scbackup");
+    std::fs::write(&over_count_path, &over_count_bytes).unwrap();
+    assert_eq!(
+        read(source.path(), &over_count_path, None)
+            .err()
+            .unwrap()
+            .code(),
+        "BACKUP_INVALID"
+    );
+
+    // (b) Empty V2_REC_JSONL chunk rejected
+    let empty_jsonl_bytes = build_raw_v2_archive(
+        &base_manifest,
+        &[
+            (V2_REC_JSONL, &[]),
+            (V2_REC_JSONL, &base_snap.jsonl),
+            (V2_REC_EOF, &[]),
+        ],
+    );
+    let empty_jsonl_path = outside.path().join("empty-jsonl-chunk.scbackup");
+    std::fs::write(&empty_jsonl_path, &empty_jsonl_bytes).unwrap();
+    assert_eq!(
+        read(source.path(), &empty_jsonl_path, None)
+            .err()
+            .unwrap()
+            .code(),
+        "BACKUP_INVALID"
+    );
+
+    // (c) Extra V2_REC_BLOB exceeding manifest.blobs_count (0 -> 1 and 1 -> 2) rejected incrementally
+    let extra_blob_raw = b"unexpected-blob";
+    let extra_hash = sha(extra_blob_raw);
+    let mut blob_rec = Vec::with_capacity(64 + extra_blob_raw.len());
+    blob_rec.extend_from_slice(extra_hash.as_bytes());
+    blob_rec.extend_from_slice(extra_blob_raw);
+    let extra_blob_bytes = build_raw_v2_archive(
+        &base_manifest,
+        &[
+            (V2_REC_JSONL, &base_snap.jsonl),
+            (V2_REC_BLOB, &blob_rec),
+            (V2_REC_EOF, &[]),
+        ],
+    );
+    let extra_blob_path = outside.path().join("extra-blob.scbackup");
+    std::fs::write(&extra_blob_path, &extra_blob_bytes).unwrap();
+    assert_eq!(
+        read(source.path(), &extra_blob_path, None)
+            .err()
+            .unwrap()
+            .code(),
+        "BACKUP_INVALID"
+    );
+
+    let second_blob_raw = b"second-unexpected-blob";
+    let second_hash = sha(second_blob_raw);
+    let mut second_blob_rec = Vec::with_capacity(64 + second_blob_raw.len());
+    second_blob_rec.extend_from_slice(second_hash.as_bytes());
+    second_blob_rec.extend_from_slice(second_blob_raw);
+    let mut one_blob_manifest = base_manifest.clone();
+    one_blob_manifest.blobs_count = 1;
+    let two_blobs_bytes = build_raw_v2_archive(
+        &one_blob_manifest,
+        &[
+            (V2_REC_JSONL, &base_snap.jsonl),
+            (V2_REC_BLOB, &blob_rec),
+            (V2_REC_BLOB, &second_blob_rec),
+            (V2_REC_EOF, &[]),
+        ],
+    );
+    let two_blobs_path = outside.path().join("two-blobs-when-one.scbackup");
+    std::fs::write(&two_blobs_path, &two_blobs_bytes).unwrap();
+    assert_eq!(
+        read(source.path(), &two_blobs_path, None)
+            .err()
+            .unwrap()
+            .code(),
+        "BACKUP_INVALID"
+    );
+
+    // (d) decode_v2 also enforces V2_MAX_LINE_BYTES (36 MiB) across chunked JSONL records
+    let ten_mib_no_newline = vec![b'a'; 10 * 1024 * 1024];
+    let over_line_bytes = build_raw_v2_archive(
+        &base_manifest,
+        &[
+            (V2_REC_JSONL, &ten_mib_no_newline),
+            (V2_REC_JSONL, &ten_mib_no_newline),
+            (V2_REC_JSONL, &ten_mib_no_newline),
+            (V2_REC_JSONL, &ten_mib_no_newline),
+            (V2_REC_EOF, &[]),
+        ],
+    );
+    let over_line_path = outside.path().join("over-line-36m.scbackup");
+    std::fs::write(&over_line_path, &over_line_bytes).unwrap();
+    assert_eq!(
+        read(source.path(), &over_line_path, None)
+            .err()
+            .unwrap()
+            .code(),
+        "BACKUP_INVALID"
+    );
+}
+
+#[tokio::test]
+async fn exact_v1_wire_len_matches_export_v1_byte_for_byte_and_switches_at_exact_128mib() {
+    let source = tempdir().unwrap();
+    let outside = tempdir().unwrap();
+    let a = test_db(source.path());
+    seed(&a).await;
+
+    // Cover all mod-3 Base64 padding remainders (0, 1, 2) across multiple blobs
+    for (idx, payload) in [
+        b"".as_slice(),
+        b"a".as_slice(),
+        b"ab".as_slice(),
+        b"abc".as_slice(),
+        &[0x5Au8; 1025],
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let h = sha(payload);
+        blobs::stage(source.path(), &h, payload).unwrap();
+        let len = payload.len() as i64;
+        let ts = idx as i64 + 1;
+        a.execute_write(move |tx| {
+            tx.execute(
+                "INSERT INTO sync_blobs VALUES(?,'application/octet-stream',?,?)",
+                params![h, len, ts],
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    }
+
+    // 1) Byte-for-byte accuracy for both plaintext and encrypted v1 archives with blobs
+    for (label, pass) in [("plain", None), ("enc", Some("exact-wire-pass"))] {
+        let snap = a.execute_read(snapshot).await.unwrap();
+        let predicted = exact_v1_wire_len(&snap, pass.is_some()).unwrap();
+        let p = outside.path().join(format!("exact-{label}.scbackup"));
+        let out = export_v1(snap, source.path(), &p, pass).unwrap();
+        let disk_len = std::fs::metadata(&p).unwrap().len();
+        assert_eq!(predicted, out.byte_len, "predicted != out.byte_len ({label})");
+        assert_eq!(predicted, disk_len, "predicted != disk_len ({label})");
+    }
+
+    // 2) Boundary selection tests:
+    //    - JSONL of (128 MiB - 4096) with 0 blobs -> fits <= 128 MiB -> selects SCBK v1
+    //    - JSONL of 128 MiB -> total > 128 MiB -> selects SCBK v2
+    //    - Exact wire total == 128 MiB -> selects SCBK v1; exact wire total == 128 MiB + 1 -> selects SCBK v2
+    let clean_dir = tempdir().unwrap();
+    let clean_db = test_db(clean_dir.path());
+    seed(&clean_db).await;
+    let base = clean_db.execute_read(snapshot).await.unwrap();
+    let base_overhead = exact_v1_wire_len(&base, false).unwrap() as usize - base.jsonl.len();
+
+    let make_padded_snapshot = |target_jsonl_len: usize| -> Snapshot {
+        assert!(target_jsonl_len > base.jsonl.len() + 64);
+        let mut jsonl = base.jsonl.clone();
+        // Append valid `read_progress` or comment-free JSONL padding? `export` passes `jsonl`
+        // verbatim without re-parsing; let's pad an existing valid event body row so the archive
+        // is even structurally valid if needed, or pad `jsonl` buffer to exact length for `export`!
+        let extra = target_jsonl_len - jsonl.len();
+        jsonl.extend(std::iter::repeat_n(b' ', extra - 1));
+        jsonl.push(b'\n');
+        Snapshot {
+            manifest: base.manifest.clone(),
+            jsonl,
+            blobs: BTreeMap::new(),
+        }
+    };
+
+    // (i) 128 MiB - 4096 JSONL -> selects v1
+    let near_path = outside.path().join("near-128m.scbackup");
+    let near_out = export(
+        make_padded_snapshot(MAX_BACKUP_FILE_BYTES - 4096),
+        clean_dir.path(),
+        &near_path,
+        None,
+    )
+    .unwrap();
+    assert_eq!(near_out.manifest.format_version, 1);
+
+    // (ii) 128 MiB JSONL -> selects v2
+    let at_128m_jsonl_path = outside.path().join("jsonl-128m.scbackup");
+    let at_128m_jsonl_out = export(
+        make_padded_snapshot(MAX_BACKUP_FILE_BYTES),
+        clean_dir.path(),
+        &at_128m_jsonl_path,
+        None,
+    )
+    .unwrap();
+    assert_eq!(at_128m_jsonl_out.manifest.format_version, 2);
+
+    // (iii) Exact wire total == MAX_BACKUP_FILE_BYTES (128 MiB) -> selects v1
+    let exact_128m_wire_jsonl = MAX_BACKUP_FILE_BYTES - base_overhead;
+    let exact_fit_snap = make_padded_snapshot(exact_128m_wire_jsonl);
+    assert_eq!(
+        exact_v1_wire_len(&exact_fit_snap, false).unwrap(),
+        MAX_BACKUP_FILE_BYTES as u64
+    );
+    let exact_fit_path = outside.path().join("exact-fit-128m.scbackup");
+    let exact_fit_out = export(exact_fit_snap, clean_dir.path(), &exact_fit_path, None).unwrap();
+    assert_eq!(exact_fit_out.manifest.format_version, 1);
+    assert_eq!(exact_fit_out.byte_len, MAX_BACKUP_FILE_BYTES as u64);
+
+    // (iv) Exact wire total == MAX_BACKUP_FILE_BYTES + 1 -> selects v2
+    let plus_one_snap = make_padded_snapshot(exact_128m_wire_jsonl + 1);
+    assert_eq!(
+        exact_v1_wire_len(&plus_one_snap, false).unwrap(),
+        MAX_BACKUP_FILE_BYTES as u64 + 1
+    );
+    let plus_one_path = outside.path().join("plus-one-128m.scbackup");
+    let plus_one_out = export(plus_one_snap, clean_dir.path(), &plus_one_path, None).unwrap();
+    assert_eq!(plus_one_out.manifest.format_version, 2);
+}

@@ -41,12 +41,22 @@ pub fn read(data_dir: &Path, hash: &str) -> Result<Vec<u8>> {
     }
     Ok(bytes)
 }
-pub fn verify_present(data_dir: &Path, hash: &str, expected_len: usize) -> Result<bool> {
-    match dir(data_dir, hash)?.file_len(hash, MAX_BLOB_BYTES) {
-        Ok(len) => Ok(len == expected_len as u64),
-        Err(StoryCoreError::Io(e)) if e.kind() == io::ErrorKind::NotFound => Ok(false),
-        Err(e) => Err(e),
+pub fn verify_hash(data_dir: &Path, hash: &str, expected_len: usize) -> Result<()> {
+    let (len, digest) = dir(data_dir, hash)?
+        .stream_hash(hash, MAX_BLOB_BYTES)
+        .map_err(|e| match e {
+            StoryCoreError::Io(e) if e.kind() == io::ErrorKind::NotFound => {
+                Domain("BLOB_NOT_FOUND")
+            }
+            _ => CORRUPTED,
+        })?;
+    if len != expected_len as u64 || digest != hash {
+        return Err(CORRUPTED);
     }
+    Ok(())
+}
+pub fn has_verified(data_dir: &Path, hash: &str, expected_len: usize) -> bool {
+    verify_hash(data_dir, hash, expected_len).is_ok()
 }
 pub fn stage(data_dir: &Path, hash: &str, bytes: &[u8]) -> Result<()> {
     if bytes.len() > MAX_BLOB_BYTES {

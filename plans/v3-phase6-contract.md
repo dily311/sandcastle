@@ -503,14 +503,31 @@ pub trait SyncTarget: Send + Sync {
 
 ## 6. Unified Backup / Inspect / Restore (`crates/sync-core/src/backup.rs`)
 
-### 6.1 Archive Format (`SCBK` v1) & Authenticated KDF Manifest
-- Binary framing: `[magic: b"SCBK" (4B)] [version: u16 LE = 1 (2B)] [flags: u16 LE (bit0 = encrypted; bits 1..15 MUST be 0)] [manifest_len: u32 LE] [manifest_json: UTF-8] [payload_len: u64 LE] [payload_bytes]`.
+### 6.1 Archive Formats (`SCBK` v1 & Streaming `SCBK` v2) & Authenticated KDF Manifest
+- **`SCBK` v1 Binary Framing (`version = 1`, in-memory archives `<= 128 MiB`)**: `[magic: b"SCBK" (4B)] [version: u16 LE = 1 (2B)] [flags: u16 LE (bit0 = encrypted; bits 1..15 MUST be 0)] [manifest_len: u32 LE] [manifest_json: UTF-8] [payload_len: u64 LE] [payload_bytes]`.
 - Exact length = `20 + manifest_len + payload_len` (0 trailing bytes!), `manifest.encrypted == ((flags & 1) != 0)`, `schemaVersion ∈ [1, 8]`.
 - **Frozen Internal Archive Manifest (`BackupArchiveManifestV1`, JSON inside header, authenticated as AEAD AAD when encrypted)**:
-  - `format_version: 1`, `schema_version: 8`, `database_id`, `source_restore_generation: u64` (`story_meta.restore_generation` at export — solves P0 #10!), `device_id`, `source_revision: i64`, `encrypted: bool`
+  - `format_version: 1 | 2`, `schema_version: 8`, `database_id`, `source_restore_generation: u64` (`story_meta.restore_generation` at export — solves P0 #10!), `device_id`, `source_revision: i64`, `encrypted: bool`
   - Iff `encrypted == true`: `kdf: Some("argon2id")`, `kdf_memory_kib: Some(u32)` (`[65536, 262144]`), `kdf_iterations: Some(u32)` (`[3, 10]`), `kdf_parallelism: Some(u32)` (`[1, 4]`), `kdf_salt_b64: Some(String)` (decoded len `== 16`), `key_fingerprint: Some(String)` (16 lowercase hex). Iff `encrypted == false`, all 6 MUST be `None`.
   - `payload_sha256`, `people_count`, `stories_count`, `events_count`, `library_items_count`, `memory_items_count`, `blobs_count`, `exported_at_ms`.
-- Decryption works on a fresh install with an **empty `SecretStore`** using `(user_passphrase, manifest.kdf_*)` + AAD = exact header + manifest bytes.
+- Decryption works on a fresh install with an **empty `SecretStore`** using `(user_passphrase, manifest.kdf_*)` + AAD = exact header + manifest bytes (v1) or header-hash-bound per-chunk AAD (v2).
+- **Exact `SCBK` v1 → v2 Automatic Threshold**:
+  - `export` computes the exact serialized `SCBK` v1 wire length before writing: for each `(sha256, size)` in `blobs`, `["blob",["<64hex>","<b64>"]]\n` is `81 + size.div_ceil(3) * 4` bytes; `v1_jsonl_len = jsonl.len() + sum_blob_lines`; `v1_manifest_len` is serialized from an exact prototype `BackupArchiveManifestV1` (`format_version = 1`, 64-hex `payload_sha256`, and exact Argon2id KDF fields when `encrypted`); `exact_v1_len = 12 + v1_manifest_len + 8 + v1_jsonl_len + (if encrypted { 47 } else { 0 })`.
+  - `SCBK` v1 is retained whenever `exact_v1_len <= MAX_BACKUP_FILE_BYTES` (`128 MiB`), and streaming `SCBK` v2 (`version = 2`) is selected automatically ONLY when `exact_v1_len > 128 MiB`.
+- **`SCBK` v2 Streaming Archive Extension (`version = 2`, archives up to `MAX_STREAMING_BACKUP_FILE_BYTES = 64 GiB`)**:
+  - Header framing: `[magic: b"SCBK" (4B)] [version: u16 LE = 2 (2B)] [flags: u16 LE (0 or 1)] [manifest_len: u32 LE (<= V2_MAX_MANIFEST_BYTES = 64 KiB)] [manifest_json: UTF-8 (format_version = 2)] [payload_len: u64 LE] [record_stream]`, with exact file length `20 + manifest_len + payload_len <= 64 GiB` (0 trailing bytes).
+  - Record stream inside `payload_len`: contiguous sequence of `[record_kind: u8] [chunk_len: u32 LE] [chunk_wire_bytes]`:
+    - `1` (`V2_REC_JSONL`): non-empty UTF-8 DB JSONL slice (`4 MiB` export chunks), strictly preceding any `V2_REC_BLOB` record.
+    - `2` (`V2_REC_BLOB`): raw binary blob record with plaintext `[64-byte lowercase ASCII hex sha256 || raw_blob_bytes]` (`raw_blob_bytes.len() <= MAX_BLOB_BYTES = 16 MiB`, zero Base64 expansion).
+    - `3` (`V2_REC_EOF`): mandatory authenticated terminal `EOF` sentinel with empty plaintext at `consumed == payload_len` (defeating truncation and trailing-record splice attacks).
+  - Per-chunk `XChaCha20-Poly1305` (`SCE2` `Kind::Backup`) AAD when `encrypted == true`: 41-byte `SHA-256(header || manifest) || record_index_u64_le || record_kind_u8` where `header || manifest = b"SCBK\x02\x00" || flags_le || manifest_len_le || manifest_json` and `record_index` increments monotonically (`0, 1, 2, ...`) across every record including `EOF`.
+  - `manifest.payload_sha256` (v2): `hex(SHA-256("scbk-v2-payload\0" || jsonl_sha256_hex || "\n" || sorted_blobs("<sha256>:<byte_len_u64_le>\n")))`.
+  - Symmetric JSONL & Incremental Caps:
+    - `MAX_STREAMING_BACKUP_FILE_BYTES = 64 GiB`, `MAX_DB_JSONL_BYTES = 512 MiB`, `V2_MAX_LINE_BYTES = 36 MiB` (supporting valid `library_items` with up to `16 MiB` `data_json` + `16 MiB` `raw_json`, enforced identically on serialized rows in `append_line` during snapshot/export and on `pending_line` in `decode_v2`).
+    - Before KDF or reading any payload record, `decode_v2` verifies all 6 manifest count fields (`people_count`, `stories_count`, `events_count`, `library_items_count`, `memory_items_count`, `blobs_count`) are `<= 100_000`.
+    - On every `V2_REC_JSONL` record, `decode_v2` rejects empty chunks (`plain.is_empty()`) and enforces cumulative `decoded_jsonl_bytes <= MAX_DB_JSONL_BYTES` (`512 MiB`) via `checked_add` BEFORE scanning or inserting rows.
+    - On every `V2_REC_BLOB` record, `decode_v2` verifies `seen_blobs.len() < manifest.blobs_count as usize` BEFORE inserting into `seen_blobs` or `blob_records`, preventing unbounded memory growth.
+  - Open-Handle `BlobSource::StreamingV2` Staging: `decode_v2` verifies every blob's SHA-256 and byte length in a single streaming pass while indexing `(record_index, data_offset, chunk_len, hash, byte_len)` and retaining a cloned confined `File` handle, so `Archive::stage` seeks, re-authenticates (when encrypted), and stages blobs directly from the retained open handle without holding multi-gigabyte blob payloads in RAM or re-opening paths.
 - Complete v1–v8 domain table coverage (ZERO secrets; `provider_profiles` scrubbed to `secret_ref=NULL, secret_bound_target=NULL`; includes `story.conflict_source_story_id` and `sync_request_routes`; excludes `budget_ledger`, `cache_diagnostics`, `held_drafts`/`_dispatches`/`_memory_usages`, task receipts, `scheduled_events`, `sync_device_config`, `sync_target_state`, `sync_peer_watermarks`, `sync_applied_bundles`, `sync_remote_blobs`, `backup_restore_rev_maps`, and FTS5 tables).
 
 ### 6.2 `StoryDbActor::vacuum_into`, Cancellation-Safe `MaintenanceGate` & Restore Protocol

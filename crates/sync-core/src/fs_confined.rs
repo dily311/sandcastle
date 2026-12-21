@@ -23,6 +23,26 @@ const UNSAFE: StoryCoreError = Domain("SYNC_UNSAFE_PATH");
 const NOT_FOUND: StoryCoreError = Domain("SYNC_TARGET_NOT_FOUND");
 pub(crate) struct Directory(Dir);
 
+pub(super) enum PublishOutcome {
+    Published,
+    AlreadyExists,
+    FailedBeforePublish(StoryCoreError),
+    FailedAfterPublish(StoryCoreError),
+}
+
+#[cfg(test)]
+std::thread_local! {
+    static FAIL_POST_PUBLISH_FLUSH: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+#[cfg(test)]
+pub(super) fn check_test_flush_fault() -> io::Result<()> {
+    if FAIL_POST_PUBLISH_FLUSH.with(std::cell::Cell::get) {
+        return Err(io::Error::other("simulated post-publish flush failure"));
+    }
+    Ok(())
+}
+
 fn leaf(name: &str) -> Result<()> {
     if name.is_empty()
         || name == "."
@@ -69,15 +89,6 @@ impl Directory {
     }
     pub(crate) fn list(&self, max: usize) -> Result<Vec<String>> {
         self.0.list(max)
-    }
-    pub(crate) fn file_len(&self, name: &str, max: usize) -> Result<u64> {
-        leaf(name)?;
-        let file = self.0.file(name)?;
-        let len = file.metadata()?.len();
-        if len > max as u64 {
-            return Err(crate::invalid());
-        }
-        Ok(len)
     }
     pub(crate) fn stream_hash(&self, name: &str, max: usize) -> Result<(u64, String)> {
         leaf(name)?;
@@ -131,16 +142,22 @@ impl Directory {
         }
         let temp = format!(".{}.tmp", story_core::new_id());
         let mut file = self.0.create(&temp)?;
-        let mut publish = || -> Result<bool> {
-            file.write_all(data)?;
-            file.sync_all()?;
-            self.0.publish(&file, &temp, name, replace)
-        };
-        let outcome = publish();
-        if !matches!(outcome, Ok(true)) {
-            self.0.cleanup(&file, &temp)
+        if let Err(e) = file.write_all(data).and_then(|()| file.sync_all()) {
+            self.0.cleanup(&file, &temp);
+            return Err(e.into());
         }
-        outcome
+        match self.0.publish(&file, &temp, name, replace) {
+            PublishOutcome::Published => Ok(true),
+            PublishOutcome::AlreadyExists => {
+                self.0.cleanup(&file, &temp);
+                Ok(false)
+            }
+            PublishOutcome::FailedBeforePublish(e) => {
+                self.0.cleanup(&file, &temp);
+                Err(e)
+            }
+            PublishOutcome::FailedAfterPublish(e) => Err(e),
+        }
     }
 }
 
@@ -175,15 +192,22 @@ where
     let (dir, name) = external(data_dir, path)?;
     let temp = format!(".{}.tmp", story_core::new_id());
     let mut file = dir.0.create(&temp)?;
-    let outcome = (|| -> Result<bool> {
-        write_fn(&mut file)?;
-        file.sync_all()?;
-        dir.0.publish(&file, &temp, &name, true)
-    })();
-    if !matches!(outcome, Ok(true)) {
+    if let Err(e) = write_fn(&mut file).and_then(|()| Ok(file.sync_all()?)) {
         dir.0.cleanup(&file, &temp);
+        return Err(e);
     }
-    outcome.map(|_| ())
+    match dir.0.publish(&file, &temp, &name, true) {
+        PublishOutcome::Published => Ok(()),
+        PublishOutcome::AlreadyExists => {
+            dir.0.cleanup(&file, &temp);
+            Err(Domain("BACKUP_INVALID"))
+        }
+        PublishOutcome::FailedBeforePublish(e) => {
+            dir.0.cleanup(&file, &temp);
+            Err(e)
+        }
+        PublishOutcome::FailedAfterPublish(e) => Err(e),
+    }
 }
 pub fn read_external(data_dir: &Path, path: &Path, max: usize) -> Result<Vec<u8>> {
     let (dir, name) = external(data_dir, path)?;
@@ -247,5 +271,69 @@ mod tests {
         assert!(Directory::open(&link).is_err());
         assert!(Directory::open(&link.join("inside")).is_err());
         assert!(dir.child("link").is_err());
+    }
+
+    #[test]
+    fn post_publish_flush_failure_preserves_published_destination() {
+        struct FaultGuard;
+        impl Drop for FaultGuard {
+            fn drop(&mut self) {
+                FAIL_POST_PUBLISH_FLUSH.with(|f| f.set(false));
+            }
+        }
+        let base = tempfile::tempdir().unwrap();
+        let data = base.path().join("private");
+        let ext = base.path().join("external");
+        std::fs::create_dir(&data).unwrap();
+        std::fs::create_dir(&ext).unwrap();
+
+        let dir = Directory::open(&ext).unwrap();
+        assert!(dir.write("dest", b"original", false).unwrap());
+        assert_eq!(dir.read("dest", 64).unwrap(), b"original");
+
+        // 1) Directory::write(replace = true) post-publish flush error MUST NOT delete destination
+        FAIL_POST_PUBLISH_FLUSH.with(|f| f.set(true));
+        let _guard = FaultGuard;
+        assert!(dir.write("dest", b"replacement", true).is_err());
+        assert_eq!(dir.read("dest", 64).unwrap(), b"replacement");
+        assert_eq!(dir.list(10).unwrap(), vec!["dest".to_owned()]);
+
+        // 2) Directory::write(replace = false) post-publish flush error MUST leave newly published file intact
+        assert!(dir.write("created_once", b"fresh", false).is_err());
+        assert_eq!(dir.read("created_once", 64).unwrap(), b"fresh");
+        let mut listed = dir.list(10).unwrap();
+        listed.sort();
+        assert_eq!(listed, vec!["created_once".to_owned(), "dest".to_owned()]);
+
+        // 3) write_external_stream post-publish flush error MUST leave streamed destination intact
+        FAIL_POST_PUBLISH_FLUSH.with(|f| f.set(false));
+        let archive_path = ext.join("archive.scbackup");
+        write_external(&data, &archive_path, b"v1-prior").unwrap();
+        FAIL_POST_PUBLISH_FLUSH.with(|f| f.set(true));
+        assert!(write_external_stream(&data, &archive_path, |f| {
+            f.write_all(b"v2-published")?;
+            Ok(())
+        })
+        .is_err());
+        FAIL_POST_PUBLISH_FLUSH.with(|f| f.set(false));
+        assert_eq!(std::fs::read(&archive_path).unwrap(), b"v2-published");
+
+        // 4) Pre-publish stream error still cleans up temp file and leaves prior destination intact
+        assert!(write_external_stream(&data, &archive_path, |f| {
+            f.write_all(b"aborted-partial")?;
+            Err(Domain("BACKUP_INVALID"))
+        })
+        .is_err());
+        assert_eq!(std::fs::read(&archive_path).unwrap(), b"v2-published");
+        let mut after = dir.list(10).unwrap();
+        after.sort();
+        assert_eq!(
+            after,
+            vec![
+                "archive.scbackup".to_owned(),
+                "created_once".to_owned(),
+                "dest".to_owned()
+            ]
+        );
     }
 }

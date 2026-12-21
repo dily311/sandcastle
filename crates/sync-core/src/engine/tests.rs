@@ -410,3 +410,79 @@ async fn authenticated_ancestry_resumes_and_repairs_without_partial_domain_write
     sync(&c, &t, "pull_only", false).await.unwrap();
     assert_eq!(count(&c, rev).await, 261);
 }
+
+#[tokio::test]
+async fn same_length_corrupted_local_blob_fails_push_closed_and_repairs_on_pull() {
+    let (_da, a) = device();
+    let (_db, b) = device();
+    let remote = tempdir().unwrap();
+    let target_a = FolderTarget::new(&a.data_dir, remote.path()).unwrap();
+    let target_b = FolderTarget::new(&b.data_dir, remote.path()).unwrap();
+    for ctx in [&a, &b] {
+        ctx.configure(folder(remote.path(), "blob-verify-pass"))
+            .await
+            .unwrap();
+    }
+    init(&a.db).await;
+
+    let valid_bytes = b"authentic-17-byte";
+    let corrupt_same_len = b"corrupted-17-byte";
+    assert_eq!(valid_bytes.len(), corrupt_same_len.len());
+    let hash = a
+        .blob_put("application/octet-stream".into(), STANDARD.encode(valid_bytes))
+        .await
+        .unwrap()["sha256"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+
+    // Publish valid blob + bundle from A so matching remote evidence exists in sync_remote_blobs.
+    let first_push = sync(&a, &target_a, "push_only", true).await.unwrap();
+    assert_eq!(first_push["blobsUploaded"], 1);
+    assert_eq!(
+        count(&a, "SELECT count(*) FROM sync_remote_blobs").await,
+        1
+    );
+
+    // 1) Corrupt A's local blob in place with exact same byte length.
+    // Even though matching remote evidence exists (and even with or without new events),
+    // push MUST fail closed with BLOB_CORRUPTED!
+    let local_a_blob = a.data_dir.join("blobs").join(&hash);
+    std::fs::write(&local_a_blob, corrupt_same_len).unwrap();
+    assert_eq!(
+        sync(&a, &target_a, "push_only", false)
+            .await
+            .unwrap_err()
+            .code(),
+        "BLOB_CORRUPTED"
+    );
+    a.db.execute_write(|tx| crate::tests::append(tx, "s", "after-corrupt"))
+        .await
+        .unwrap();
+    assert_eq!(
+        sync(&a, &target_a, "push_only", false)
+            .await
+            .unwrap_err()
+            .code(),
+        "BLOB_CORRUPTED"
+    );
+
+    // Restore A's valid local blob so A can publish generation 2 cleanly.
+    std::fs::write(&local_a_blob, valid_bytes).unwrap();
+    assert!(sync(&a, &target_a, "push_only", false).await.unwrap()["pushedBundleSha256"].is_string());
+
+    // 2) Pre-seed B's local blob directory with a same-length corrupted file for `hash`.
+    // Pull MUST detect the SHA-256 mismatch, re-download from remote, and repair local bytes!
+    let local_b_blobs_dir = b.data_dir.join("blobs");
+    std::fs::create_dir_all(&local_b_blobs_dir).unwrap();
+    let local_b_blob = local_b_blobs_dir.join(&hash);
+    std::fs::write(&local_b_blob, corrupt_same_len).unwrap();
+
+    let pulled = sync(&b, &target_b, "pull_only", false).await.unwrap();
+    assert_eq!(pulled["blobsDownloaded"], 1);
+    assert_eq!(std::fs::read(&local_b_blob).unwrap(), valid_bytes);
+    assert_eq!(
+        b.blob_get(hash).await.unwrap()["dataB64"],
+        STANDARD.encode(valid_bytes)
+    );
+}

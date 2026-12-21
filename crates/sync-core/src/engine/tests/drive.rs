@@ -10,6 +10,7 @@ struct Remote {
     files: HashMap<String, Vec<u8>>,
     session: String,
     refreshes: usize,
+    expected_secret: Option<String>,
     redirects: usize,
     location: Option<String>,
     fail_blob: bool,
@@ -38,10 +39,15 @@ impl Remote {
         }
         if path == "/token" {
             assert_eq!(method, "POST");
-            assert!(
-                body == b"grant_type=refresh_token&client_id=client&refresh_token=keep"
-                    || body
-                        == b"grant_type=refresh_token&client_id=client&refresh_token=keep&client_secret=desktop-sec",
+            let expected = match self.expected_secret.as_deref() {
+                None => "grant_type=refresh_token&client_id=client&refresh_token=keep".to_owned(),
+                Some(sec) => format!(
+                    "grant_type=refresh_token&client_id=client&refresh_token=keep&client_secret={sec}"
+                ),
+            };
+            assert_eq!(
+                body,
+                expected.as_bytes(),
                 "unexpected refresh body: {}",
                 String::from_utf8_lossy(&body)
             );
@@ -304,6 +310,7 @@ async fn drive_two_devices_repair_versions_and_stop_on_ambiguous_meta() {
 async fn desktop_client_secret_is_sent_and_preserved_across_refresh() {
     let (_dir, a) = device();
     let (host, state) = server().await;
+    state.lock().unwrap().expected_secret = Some("desktop-sec".into());
     a.configure(Input {
         target_kind: "google_drive".into(),
         passphrase: Some("drive pass".into()),
@@ -369,36 +376,60 @@ async fn live_google_drive_appdata_two_device_e2ee_sync_and_refresh() {
         .await
         .unwrap();
     }
-    let ta = GoogleDriveTarget::new(&a, &a.current().await.unwrap()).unwrap();
-    let tb = GoogleDriveTarget::new(&b, &b.current().await.unwrap()).unwrap();
+    let dev_a_cfg = a.current().await.unwrap();
+    let dev_b_cfg = b.current().await.unwrap();
+    let dev_a_id = dev_a_cfg.device_id.clone();
+    let dev_b_id = dev_b_cfg.device_id.clone();
+    let ta = GoogleDriveTarget::new(&a, &dev_a_cfg).unwrap();
+    let tb = GoogleDriveTarget::new(&b, &dev_b_cfg).unwrap();
 
     // 1) Prove live 401 refresh works against https://oauth2.googleapis.com/token
+    //    AND preflight ALL THREE prefixes so we NEVER touch pre-existing user sync data!
     let (slot_before, _) = a.token().await.unwrap();
-    let pre_meta = ta.list(META).await.expect("live Drive list(META) with 401 refresh failed");
+    for prefix in [META, "devices/", "blobs/"] {
+        let entries = ta
+            .list(prefix)
+            .await
+            .unwrap_or_else(|e| panic!("live Drive preflight list({prefix}) failed: {e}"));
+        assert!(
+            entries.is_empty(),
+            "Refusing to run live test: appDataFolder already contains pre-existing sync object(s) under {prefix}"
+        );
+    }
     let (slot_after, _) = a.token().await.unwrap();
-    assert_ne!(slot_before, slot_after, "401 refresh must rotate bare-UUID secret slot");
-    assert!(
-        pre_meta.is_empty(),
-        "Refusing to run live test: appDataFolder already contains meta/sync_meta.json (will not touch existing user sync data)"
+    assert_ne!(
+        slot_before, slot_after,
+        "401 refresh must rotate bare-UUID secret slot"
     );
 
-    // Always clean up all files created in appDataFolder during this test!
-    async fn cleanup(ctx: &Context, target: &GoogleDriveTarget) {
+    // Explicitly track ONLY the exact remote file names created by this test run!
+    let mut created_names = HashSet::<String>::new();
+
+    async fn cleanup(
+        ctx: &Context,
+        target: &GoogleDriveTarget,
+        created_names: &HashSet<String>,
+    ) {
+        if created_names.is_empty() {
+            return;
+        }
         let http = reqwest::Client::new();
         if let Ok((_, tok_raw)) = ctx.token().await {
             if let Ok(v) = serde_json::from_str::<Value>(&tok_raw) {
                 if let Some(access) = v["access_token"].as_str() {
-                    for prefix in [META, "devices/", "blobs/"] {
-                        if let Ok(entries) = target.list(prefix).await {
+                    for name in created_names {
+                        if let Ok(entries) = target.list(name).await {
                             for e in entries {
-                                if let Some(id) = e.remote_id {
-                                    let _ = http
-                                        .delete(format!(
-                                            "https://www.googleapis.com/drive/v3/files/{id}"
-                                        ))
-                                        .bearer_auth(access)
-                                        .send()
-                                        .await;
+                                if e.name == *name && created_names.contains(&e.name) {
+                                    if let Some(id) = e.remote_id {
+                                        let _ = http
+                                            .delete(format!(
+                                                "https://www.googleapis.com/drive/v3/files/{id}"
+                                            ))
+                                            .bearer_auth(access)
+                                            .send()
+                                            .await;
+                                    }
                                 }
                             }
                         }
@@ -421,6 +452,9 @@ async fn live_google_drive_appdata_two_device_e2ee_sync_and_refresh() {
             .as_str()
             .ok_or_else(|| "missing blob sha256".to_owned())?
             .to_owned();
+        created_names.insert(META.to_owned());
+        created_names.insert(format!("blobs/{blob_hash}"));
+        created_names.insert(format!("devices/{dev_a_id}.scsync"));
         let push_a = sync(&a, &ta, "full", true)
             .await
             .map_err(|e| format!("push_a: {e}"))?;
@@ -453,6 +487,7 @@ async fn live_google_drive_appdata_two_device_e2ee_sync_and_refresh() {
         sync(&a, &ta, "full", false)
             .await
             .map_err(|e| format!("sync a push seq2: {e}"))?;
+        created_names.insert(format!("devices/{dev_b_id}.scsync"));
         let conv_b = sync(&b, &tb, "full", false)
             .await
             .map_err(|e| format!("sync b diverge: {e}"))?;
@@ -511,7 +546,7 @@ async fn live_google_drive_appdata_two_device_e2ee_sync_and_refresh() {
     }
     .await;
 
-    cleanup(&a, &ta).await;
+    cleanup(&a, &ta, &created_names).await;
     if let Err(err) = res {
         panic!("live Google Drive appDataFolder E2EE sync test failed: {err}");
     }
