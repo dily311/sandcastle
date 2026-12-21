@@ -73,6 +73,64 @@ pub fn upsert_routine(tx: &Transaction<'_>, id: &str, person: &str, r: &Routine)
     Ok(now)
 }
 
+pub struct RoutineRecord {
+    pub id: String,
+    pub story_id: String,
+    pub person_id: String,
+    pub scope: String,
+    pub mask: u32,
+    pub start: u32,
+    pub end: u32,
+    pub status: String,
+    pub place: String,
+    pub label: String,
+    pub updated_at_ms: i64,
+}
+
+pub fn list_routines(
+    tx: &Transaction<'_>,
+    story_id: &str,
+    person_id: Option<&str>,
+) -> Result<Vec<RoutineRecord>> {
+    story(tx, story_id)?;
+    let mut stmt = tx.prepare(
+        "SELECT id, story_id, person_id, channel_scope, weekday_mask, start_minute, end_minute,
+                status, place, label, updated_at
+         FROM character_routines
+         WHERE story_id = ?1 AND (?2 IS NULL OR person_id = ?2)
+         ORDER BY person_id, start_minute, id",
+    )?;
+    let rows = stmt.query_map(params![story_id, person_id], |r| {
+        Ok(RoutineRecord {
+            id: r.get(0)?,
+            story_id: r.get(1)?,
+            person_id: r.get(2)?,
+            scope: r.get(3)?,
+            mask: r.get(4)?,
+            start: r.get(5)?,
+            end: r.get(6)?,
+            status: r.get(7)?,
+            place: r.get(8)?,
+            label: r.get(9)?,
+            updated_at_ms: r.get(10)?,
+        })
+    })?;
+    Ok(rows.collect::<rusqlite::Result<_>>()?)
+}
+
+pub fn delete_routine(tx: &Transaction<'_>, story_id: &str, routine_id: &str) -> Result<()> {
+    story(tx, story_id)?;
+    let n = tx.execute(
+        "DELETE FROM character_routines WHERE id = ?1 AND story_id = ?2",
+        params![routine_id, story_id],
+    )?;
+    if n == 0 {
+        return Err(StoryCoreError::Domain("ROUTINE_NOT_FOUND"));
+    }
+    bump_revision(tx)?;
+    Ok(())
+}
+
 pub struct Policy {
     pub enabled: bool,
     pub start: u32,
@@ -177,6 +235,94 @@ pub fn list(tx: &Transaction<'_>, id: &str, all: bool) -> Result<Vec<Event>> {
     Ok(rows.collect::<rusqlite::Result<_>>()?)
 }
 
+fn has_pending_delayed_reply(tx: &Transaction<'_>, e: &Event) -> Result<bool> {
+    Ok(tx
+        .prepare(
+            "SELECT 1 FROM scheduled_events
+             WHERE story_id = ?1
+               AND (actor_id = ?2 OR channel = ?3)
+               AND kind = 'delayed_reply'
+               AND status IN ('pending', 'dispatched')
+               AND id != ?4",
+        )?
+        .exists(params![e.story, e.actor, e.channel, e.id])?)
+}
+
+/// Schedules (or updates/coalesces) a delayed reply for an explicit target wall-clock
+/// timestamp (e.g. 00:00). While this reply remains `pending` or `dispatched`, all
+/// proactive outreach for that actor/channel is suppressed until it completes or is cancelled.
+pub fn schedule_delayed_reply(
+    tx: &Transaction<'_>,
+    mut e: Event,
+    real_due_at_ms: i64,
+    now: i64,
+) -> Result<Event> {
+    if real_due_at_ms < now {
+        return Err(INVALID);
+    }
+    e.audience.sort();
+    e.audience.dedup();
+    e.kind = "delayed_reply".into();
+    e.authorize(tx)?;
+    let clock = story(tx, &e.story)?.clock.effective_clock_at_ms;
+    if let Some(active) = tx
+        .query_row(
+            "SELECT * FROM scheduled_events
+             WHERE story_id = ?1 AND channel = ?2 AND actor_id = ?3
+               AND kind = 'delayed_reply' AND status IN ('pending', 'dispatched')",
+            [&e.story, &e.channel, &e.actor],
+            event,
+        )
+        .optional()?
+    {
+        if active.status == "dispatched" {
+            return Ok(active);
+        }
+        tx.execute(
+            "UPDATE scheduled_events
+             SET real_due_at_ms = ?1, due_at_ms = ?2, nudge_count = nudge_count + 1,
+                 trigger_reason = 'scheduled_reply_at', updated_at = ?3
+             WHERE id = ?4 AND status = 'pending'",
+            params![real_due_at_ms, clock, now, active.id],
+        )?;
+        return get(tx, &active.id);
+    }
+    tx.execute(
+        "INSERT INTO scheduled_events(
+             id,story_id,channel,kind,actor_id,audience_ids_json,profile_id,model_override,
+             due_at_ms,real_due_at_ms,trigger_reason,last_wake_at_ms,created_at,updated_at)
+         VALUES(?1,?2,?3,'delayed_reply',?4,?5,?6,?7,?8,?9,'scheduled_reply_at',?10,?10,?10)",
+        params![
+            e.id,
+            e.story,
+            e.channel,
+            e.actor,
+            serde_json::json!(e.audience),
+            e.profile,
+            e.model,
+            clock,
+            real_due_at_ms,
+            now
+        ],
+    )?;
+    get(tx, &e.id)
+}
+
+pub fn list_due_story_ids(tx: &Transaction<'_>, now: i64) -> Result<Vec<String>> {
+    let mut stmt = tx.prepare(
+        "SELECT DISTINCT se.story_id
+         FROM scheduled_events se
+         JOIN story s ON s.id = se.story_id
+         WHERE se.status = 'pending'
+           AND se.real_due_at_ms <= ?1
+           AND s.deleted_at IS NULL
+           AND s.purged = 0
+         ORDER BY se.story_id",
+    )?;
+    let rows = stmt.query_map([now], |r| r.get::<_, String>(0))?;
+    Ok(rows.collect::<rusqlite::Result<_>>()?)
+}
+
 struct Gate {
     policy: Policy,
     clock: i64,
@@ -255,6 +401,11 @@ impl Gate {
         let p = &self.policy;
         if !p.enabled {
             return Ok(Some("disabled"));
+        }
+        // If a delayed reply is already scheduled/pending (e.g. scheduled for 00:00),
+        // suppress all proactive contact until that reply is delivered or cancelled.
+        if e.kind != "delayed_reply" && has_pending_delayed_reply(tx, e)? {
+            return Ok(Some("pending_reply_scheduled"));
         }
         if self.routine != "free" {
             return Ok(Some(if self.routine == "sleep" {

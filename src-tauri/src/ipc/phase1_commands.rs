@@ -561,6 +561,8 @@ mod tests {
             lifecycle: crate::lifecycle::LifecycleController::new(Default::default()),
             app_data_dir: Default::default(),
             notify: std::sync::Arc::new(crate::notify::NotifyService::open(std::path::Path::new(""))),
+            settings: std::sync::Arc::new(crate::app_settings::AppSettingsService::open(std::path::Path::new(""))),
+            oauth: std::sync::Arc::new(sync_core::oauth::OAuthSessionManager::default()),
             engine: Default::default(),
             store: Default::default(),
         };

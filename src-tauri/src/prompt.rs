@@ -248,7 +248,7 @@ impl Source {
         })
     }
 }
-fn assemble_generation(source: Source) -> s::Result<Prepared> {
+fn assemble_generation(source: Source, handoff_guidance: Option<String>) -> s::Result<Prepared> {
     let Window {
         epoch,
         cutoff,
@@ -373,6 +373,9 @@ fn assemble_generation(source: Source) -> s::Result<Prepared> {
     }
     if !recap.is_empty() {
         line(&mut dynamic, "Recent handoff:")?;
+        if let Some(guidance) = handoff_guidance.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+            line(&mut dynamic, &format!("Handoff guidance: {guidance}"))?;
+        }
         line(&mut dynamic, &recap)?;
     }
     line(&mut dynamic, "Memory:")?;
@@ -454,8 +457,16 @@ fn assemble_generation(source: Source) -> s::Result<Prepared> {
     })
 }
 pub(super) async fn prepare(store: &StoryStore, spec: GenerateTaskSpecV1) -> s::Result<Prepared> {
+    let util_handoff = store.settings.get().utility_prompts.handoff_recap;
+    let default_handoff = crate::app_settings::UtilityPromptsV1::default().handoff_recap;
+    let handoff_guidance = {
+        let trimmed = util_handoff.trim();
+        (!trimmed.is_empty() && trimmed != default_handoff.trim()).then(|| trimmed.to_owned())
+    };
     let source = store.db.execute_read(move |tx| load(tx, spec)).await?;
-    tokio::task::spawn_blocking(move || assemble_generation(source)).await.map_err(|_| s::INVALID)?
+    tokio::task::spawn_blocking(move || assemble_generation(source, handoff_guidance))
+        .await
+        .map_err(|_| s::INVALID)?
 }
 pub(crate) async fn preview_prompt(store: &StoryStore, spec: GenerateTaskSpecV1) -> s::Result<ipc::PromptPreviewV1> {
     let spec = validate(spec).map_err(|_| s::INVALID)?;
@@ -604,7 +615,7 @@ pub(crate) async fn preview_recall(store: &StoryStore, x: ipc::MemoryRecallPrevi
         .await?;
     tokio::task::spawn_blocking(move || {
         let Some((short, recalled)) = explicit else {
-            let snapshot = assemble_generation(source)?.snapshot;
+            let snapshot = assemble_generation(source, None)?.snapshot;
             return Ok(snapshot.recall.into_preview(snapshot.spec.story_id));
         };
         let ranked = source.window()?.ranked;

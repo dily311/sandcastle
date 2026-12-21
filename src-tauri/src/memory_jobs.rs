@@ -301,10 +301,26 @@ struct Calls {
     limit: usize,
 }
 fn prepare_calls(store: &StoryStore, work: &Work, spec: &Spec, profile: p::ProviderProfile, key: Option<String>) -> s::Result<Option<Calls>> {
-    let (system, prompts, limit) = work.prompts();
+    let (base_system, prompts, limit) = work.prompts();
     if prompts.is_empty() {
         return Ok(None);
     }
+    let util_prompts = store.settings.get().utility_prompts;
+    let default_prompts = crate::app_settings::UtilityPromptsV1::default();
+    let custom_guidance = match work {
+        Work::Extract(..) => {
+            let v = util_prompts.memory_extract.trim();
+            (!v.is_empty() && v != default_prompts.memory_extract.trim()).then_some(v)
+        }
+        Work::Compress(..) => {
+            let v = util_prompts.memory_compress.trim();
+            (!v.is_empty() && v != default_prompts.memory_compress.trim()).then_some(v)
+        }
+    };
+    let system = match custom_guidance {
+        Some(extra) => format!("{base_system}\n\n[User Utility Prompt]\n{extra}"),
+        None => base_system.to_owned(),
+    };
     let model = spec.model.as_ref().unwrap_or(&profile.default_model);
     let target = profile.pricing_target().map_err(provider_error)?;
     let pricing = p::Pricing::resolve(&profile.provider_kind, model, &target, s::now_ms()).map_err(provider_error)?;
@@ -312,14 +328,14 @@ fn prepare_calls(store: &StoryStore, work: &Work, spec: &Spec, profile: p::Provi
     let mut estimate = 0i64;
     for prompt in prompts {
         let tokens = u32::try_from(prompt.len()).map_err(|_| s::INVALID)?.saturating_add(32);
-        let fixed = system.len() as u32 + 16;
+        let fixed = u32::try_from(system.len()).map_err(|_| s::INVALID)?.saturating_add(16);
         if prompt.len() > 2 * 1024 * 1024 || tokens.saturating_add(fixed) > profile.max_context_tokens.saturating_sub(profile.max_output_tokens) {
             return Err(Domain("CONTEXT_LIMIT_EXCEEDED"));
         }
         let cost = pricing.estimate_reservation(fixed, tokens, profile.max_output_tokens).map_err(provider_error)?;
         estimate = estimate.checked_add(cost).ok_or(s::INVALID)?;
         let zones = p::PromptZones {
-            fixed_system: system.into(),
+            fixed_system: system.clone(),
             zone2_messages: vec![p::Message { model: false, text: prompt }],
             ..Default::default()
         };

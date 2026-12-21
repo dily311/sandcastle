@@ -256,6 +256,77 @@ fn roll(story: &str, actor: &str, channel: &str, now: i64) -> u32 {
     hash.iter().fold(0u32, |v, &b| (v * 256 + u32::from(b)) % 1000)
 }
 
+pub(crate) async fn schedule_delayed_reply(
+    store: &StoryStore,
+    x: ipc::stage12_contract::ScheduleDelayedReplyInputV1,
+) -> Result<ipc::ScheduledEventV1, IpcErrorV1> {
+    let store = &store.operation().await;
+    let now = Utc::now().timestamp_millis();
+    let real_due_at_ms = decimal(x.real_due_at_ms)?;
+    let story = required(x.story_id)?;
+    let channel = required(x.channel)?;
+    let actor = required(x.actor_id)?;
+    let profile = required(x.profile_id)?;
+    let model = normalize_optional_id(x.model_override);
+    let audience = ids(x.audience_ids)?;
+    let event = q::Event {
+        id: s::new_id(),
+        story,
+        channel,
+        actor,
+        kind: "delayed_reply".into(),
+        profile,
+        model,
+        audience,
+        due: 0,
+        real_due: real_due_at_ms,
+        status: String::new(),
+        reason: String::new(),
+        task: None,
+        seq: None,
+        nudges: 0,
+        created: now,
+        updated: now,
+    };
+    let saved = store
+        .db
+        .execute_write(move |tx| q::schedule_delayed_reply(tx, event, real_due_at_ms, now))
+        .await
+        .map_err(map)?;
+    scheduled(saved)
+}
+
+/// Polls all stories for pending scheduled events whose `real_due_at_ms <= now`
+/// and submits them to the `TaskManager`. Returns total tasks submitted.
+pub(crate) async fn poll_all_due(store: &StoryStore, mgr: &Arc<TaskManager>) -> usize {
+    let store = store.operation().await;
+    let now = Utc::now().timestamp_millis();
+    let Ok(story_ids) = store
+        .db
+        .execute_read(move |tx| q::list_due_story_ids(tx, now))
+        .await
+    else {
+        return 0;
+    };
+    let mut submitted = 0usize;
+    for story_id in story_ids {
+        let sid = story_id.clone();
+        let Ok(claims) = store
+            .db
+            .execute_write(move |tx| q::claim(tx, &sid, now, None))
+            .await
+        else {
+            continue;
+        };
+        for event in claims {
+            if let Ok(Some(_)) = submit(&store, mgr, event).await {
+                submitted += 1;
+            }
+        }
+    }
+    submitted
+}
+
 pub(crate) async fn evaluate(store: &StoryStore, mgr: &Arc<TaskManager>, x: ipc::EvaluateProactiveInputV1) -> Result<ipc::ProactiveEvalResultV1, IpcErrorV1> {
     let store = &store.operation().await;
     validate_overrides(&x, cfg!(test))?;
@@ -445,7 +516,14 @@ impl ProactiveDeliverExecutor {
             })
             .await?
         };
-        let prepared = prepare(store, generation_spec(&e)?).await?;
+        let mut prepared = prepare(store, generation_spec(&e)?).await?;
+        let util_proactive = store.settings.get().utility_prompts.proactive_dm;
+        let default_proactive = crate::app_settings::UtilityPromptsV1::default().proactive_dm;
+        let custom_proactive = util_proactive.trim();
+        if !custom_proactive.is_empty() && custom_proactive != default_proactive.trim() {
+            prepared.request.zones.dynamic_context.push_str("\n\n[Proactive Guidance]\n");
+            prepared.request.zones.dynamic_context.push_str(custom_proactive);
+        }
         let adapter = adapter(store, &prepared.profile, prepared.key.as_deref()).map_err(provider_error)?;
         let key = format!("attempt:{}", ctx.attempt_id);
         let reserve = key.clone();

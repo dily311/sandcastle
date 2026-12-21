@@ -48,4 +48,5 @@ pub mod crypto;
 pub mod engine;
 pub mod fs_confined;
 pub mod merge;
+pub mod oauth;
 pub mod target;

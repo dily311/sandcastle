@@ -17,6 +17,8 @@ pub mod phase5_commands;
 pub mod phase5_contract;
 pub mod phase6_commands;
 pub mod phase6_contract;
+pub mod stage12_commands;
+pub mod stage12_contract;
 
 use std::sync::{atomic::Ordering, Arc};
 
@@ -42,6 +44,8 @@ pub use phase5_commands::*;
 pub use phase5_contract::*;
 pub use phase6_commands::*;
 pub use phase6_contract::*;
+pub use stage12_commands::*;
+pub use stage12_contract::*;
 
 pub fn specta_builder() -> Builder<tauri::Wry> {
     Builder::<tauri::Wry>::new()
@@ -158,9 +162,36 @@ pub fn specta_builder() -> Builder<tauri::Wry> {
             chapter_rename_v1,
             chapter_delete_v1,
             chapter_auto_split_v1,
+            // Stage 1 & Stage 2 completeness commands (CRUD, Pagination, Swipes, Delayed Reply,
+            // Generation Modes, OAuth2 PKCE, App Settings, Chat JSONL IO, Assets, Slash Commands)
+            story_update_person_v1,
+            story_update_v1,
+            person_set_assets_v1,
+            story_set_assets_v1,
+            provider_delete_profile_v1,
+            surface_get_era_v1,
+            surface_mark_thread_read_v1,
+            surface_delete_thread_v1,
+            read_annotation_delete_v1,
+            schedule_list_routines_v1,
+            schedule_delete_routine_v1,
+            story_timeline_page_v1,
+            story_list_swipes_v1,
+            schedule_delayed_reply_v1,
+            generate_action_v1,
+            sync_oauth_start_v1,
+            sync_oauth_complete_v1,
+            app_settings_get_v1,
+            app_settings_set_v1,
+            app_settings_reset_prompts_v1,
+            tavern_import_chat_jsonl_v1,
+            tavern_export_chat_jsonl_v1,
+            slash_list_commands_v1,
+            slash_execute_v1,
         ])
         .events(collect_events![TaskEventV1])
         .typ::<GenerateOutcomePayloadV1>()
+        .typ::<GenerateActionOutcomePayloadV1>()
         .typ::<MemoryExtractOutcomePayloadV1>()
         .typ::<MemoryCompressOutcomePayloadV1>()
         .typ::<ProactiveDeliverOutcomePayloadV1>()

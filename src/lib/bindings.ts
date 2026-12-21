@@ -107,6 +107,30 @@ export const commands = {
 	chapterRenameV1: (input: ChapterRenameInputV1, options?: InvokeOptions) => __TAURI_INVOKE<ChapterMarkerV1>("chapter_rename_v1", { input }, options),
 	chapterDeleteV1: (input: ChapterDeleteInputV1, options?: InvokeOptions) => __TAURI_INVOKE<null>("chapter_delete_v1", { input }, options),
 	chapterAutoSplitV1: (input: ChapterAutoSplitInputV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<ChapterAutoSplitResultV1>("chapter_auto_split_v1", { input }, options),
+	storyUpdatePersonV1: (input: UpdatePersonInputV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<PersonRecordV1_Serialize>("story_update_person_v1", { input }, options),
+	storyUpdateV1: (input: UpdateStoryInputV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<StoryRecordV1_Serialize>("story_update_v1", { input }, options),
+	personSetAssetsV1: (input: EntityAssetsInputV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<PersonRecordV1_Serialize>("person_set_assets_v1", { input }, options),
+	storySetAssetsV1: (input: EntityAssetsInputV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<StoryRecordV1_Serialize>("story_set_assets_v1", { input }, options),
+	providerDeleteProfileV1: (profileId: string, options?: InvokeOptions) => __TAURI_INVOKE<DeleteProfileResultV1>("provider_delete_profile_v1", { profileId }, options),
+	surfaceGetEraV1: (storyId: string, options?: InvokeOptions) => __TAURI_INVOKE<StoryEraSettingsV1>("surface_get_era_v1", { storyId }, options),
+	surfaceMarkThreadReadV1: (input: MarkThreadReadInputV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<StoryThreadV1>("surface_mark_thread_read_v1", { input }, options),
+	surfaceDeleteThreadV1: (input: DeleteThreadInputV1, options?: InvokeOptions) => __TAURI_INVOKE<null>("surface_delete_thread_v1", { input }, options),
+	readAnnotationDeleteV1: (input: DeleteAnnotationInputV1, options?: InvokeOptions) => __TAURI_INVOKE<null>("read_annotation_delete_v1", { input }, options),
+	scheduleListRoutinesV1: (storyId: string, personId: string | null, options?: InvokeOptions) => __TAURI_INVOKE<CharacterRoutineV1[]>("schedule_list_routines_v1", { storyId, personId }, options),
+	scheduleDeleteRoutineV1: (input: DeleteRoutineInputV1, options?: InvokeOptions) => __TAURI_INVOKE<null>("schedule_delete_routine_v1", { input }, options),
+	storyTimelinePageV1: (input: TimelinePageInputV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<TimelinePageV1_Serialize>("story_timeline_page_v1", { input }, options),
+	storyListSwipesV1: (storyId: string, eventSeq: string, options?: InvokeOptions) => __TAURI_INVOKE<EventSwipeV1[]>("story_list_swipes_v1", { storyId, eventSeq }, options),
+	scheduleDelayedReplyV1: (input: ScheduleDelayedReplyInputV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<ScheduledEventV1_Serialize>("schedule_delayed_reply_v1", { input }, options),
+	generateActionV1: (input: GenerateActionInputV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<TaskSubmitResultV1_Serialize>("generate_action_v1", { input }, options),
+	syncOauthStartV1: (input: SyncOAuthStartInputV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<SyncOAuthStartResultV1>("sync_oauth_start_v1", { input }, options),
+	syncOauthCompleteV1: (input: SyncOAuthCompleteInputV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<SyncStatusV1_Serialize>("sync_oauth_complete_v1", { input }, options),
+	appSettingsGetV1: (options?: InvokeOptions) => __TAURI_INVOKE<AppSettingsV1_Serialize>("app_settings_get_v1", undefined, options),
+	appSettingsSetV1: (patch: AppSettingsPatchV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<AppSettingsV1_Serialize>("app_settings_set_v1", { patch }, options),
+	appSettingsResetPromptsV1: (options?: InvokeOptions) => __TAURI_INVOKE<AppSettingsV1_Serialize>("app_settings_reset_prompts_v1", undefined, options),
+	tavernImportChatJsonlV1: (input: TavernImportChatJsonlInputV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<TavernImportChatJsonlResultV1>("tavern_import_chat_jsonl_v1", { input }, options),
+	tavernExportChatJsonlV1: (input: TavernExportChatJsonlInputV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<TavernExportResultV1>("tavern_export_chat_jsonl_v1", { input }, options),
+	slashListCommandsV1: (options?: InvokeOptions) => __TAURI_INVOKE<SlashCommandSpecV1[]>("slash_list_commands_v1", undefined, options),
+	slashExecuteV1: (input: SlashExecuteInputV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<SlashExecuteResultV1_Serialize>("slash_execute_v1", { input }, options),
 };
 
 /** Events */
@@ -116,6 +140,46 @@ export const events = {
 
 /* Types */
 export type AppLifecycleState = { phase: "starting" } | { phase: "ready" } | { phase: "initializationFailed"; code: string; message: string } | { phase: "degraded"; reason: string } | { phase: "draining" } | { phase: "exitAuthorized" };
+
+export type AppSettingsPatchV1 = AppSettingsPatchV1_Serialize | AppSettingsPatchV1_Deserialize;
+
+export type AppSettingsPatchV1_Deserialize = {
+	language?: string | null,
+	defaultProfileId?: string | null,
+	clearDefaultProfile?: boolean | null,
+	defaultModel?: string | null,
+	clearDefaultModel?: boolean | null,
+	proactivePollIntervalSecs?: number | null,
+	utilityPrompts?: UtilityPromptsPatchV1_Deserialize | null,
+};
+
+export type AppSettingsPatchV1_Serialize = {
+	language: string | null,
+	defaultProfileId: string | null,
+	clearDefaultProfile: boolean | null,
+	defaultModel: string | null,
+	clearDefaultModel: boolean | null,
+	proactivePollIntervalSecs: number | null,
+	utilityPrompts: UtilityPromptsPatchV1_Serialize | null,
+};
+
+export type AppSettingsV1 = AppSettingsV1_Serialize | AppSettingsV1_Deserialize;
+
+export type AppSettingsV1_Deserialize = {
+	language: string,
+	defaultProfileId?: string | null,
+	defaultModel?: string | null,
+	proactivePollIntervalSecs: number,
+	utilityPrompts: UtilityPromptsV1,
+};
+
+export type AppSettingsV1_Serialize = {
+	language: string,
+	defaultProfileId: string | null,
+	defaultModel: string | null,
+	proactivePollIntervalSecs: number,
+	utilityPrompts: UtilityPromptsV1,
+};
 
 export type AppendEventInputV1 = AppendEventInputV1_Serialize | AppendEventInputV1_Deserialize;
 
@@ -612,7 +676,28 @@ export type CreateStoryWithGreetingInputV1_Serialize = {
 	alternateGreetings: string[],
 };
 
+export type DeleteAnnotationInputV1 = {
+	storyId: string,
+	viewerId: string,
+	annotationId: string,
+};
+
+export type DeleteProfileResultV1 = {
+	deleted: boolean,
+	disabledDueToHistory: boolean,
+};
+
+export type DeleteRoutineInputV1 = {
+	storyId: string,
+	routineId: string,
+};
+
 export type DeleteTargetKindV1 = "person" | "story";
+
+export type DeleteThreadInputV1 = {
+	storyId: string,
+	threadId: string,
+};
 
 export type DiagLogEntry = {
 	/**  Unix epoch milliseconds as decimal string (64-bit safe over IPC). */
@@ -637,6 +722,22 @@ export type DiagTailV1_Serialize = {
 };
 
 export type DispatchStateV1 = "not_dispatched" | "may_have_dispatched" | "confirmed";
+
+export type EntityAssetsInputV1 = EntityAssetsInputV1_Serialize | EntityAssetsInputV1_Deserialize;
+
+export type EntityAssetsInputV1_Deserialize = {
+	targetId: string,
+	avatarBlobSha256?: string | null,
+	backgroundBlobSha256?: string | null,
+	expressions?: ExpressionAssetV1[] | null,
+};
+
+export type EntityAssetsInputV1_Serialize = {
+	targetId: string,
+	avatarBlobSha256: string | null,
+	backgroundBlobSha256: string | null,
+	expressions: ExpressionAssetV1[] | null,
+};
 
 export type EraSkinV1 = "modern" | "historical_letter" | "fantasy_scroll" | "scifi_comm";
 
@@ -718,6 +819,18 @@ export type EventRecordV1_Serialize = {
 	rev: string,
 };
 
+export type EventSwipeV1 = {
+	swipeIndex: number,
+	body: string,
+	isActive: boolean,
+	createdAtMs: string,
+};
+
+export type ExpressionAssetV1 = {
+	label: string,
+	blobSha256: string,
+};
+
 export type FakeBehaviorV1 = FakeBehaviorV1_Serialize | FakeBehaviorV1_Deserialize;
 
 export type FakeBehaviorV1_Deserialize = { kind: "succeed"; delayMs: number; resultText: string; dispatchFirst: boolean } | { kind: "stream"; chunks: string[]; chunkDelayMs: number; dispatchBeforeChunk?: number | null } | { kind: "fail"; delayMs: number; code: string; message: string; retryable: boolean; dispatchFirst: boolean } | { kind: "hangUntilCancel"; dispatchFirst: boolean; cooperative: boolean } | { kind: "panic"; delayMs: number; message: string; dispatchFirst: boolean };
@@ -757,6 +870,45 @@ export type FrontendErrorV1_Serialize = {
 	message: string,
 	stack: string | null,
 };
+
+export type GenerateActionInputV1 = GenerateActionInputV1_Serialize | GenerateActionInputV1_Deserialize;
+
+export type GenerateActionInputV1_Deserialize = {
+	requestId: string,
+	storyId: string,
+	channel: string,
+	profileId: string,
+	modelOverride?: string | null,
+	speakerIds: string[],
+	audienceIds: string[],
+	groupSecretFilter: boolean,
+	temperatureMilli?: number | null,
+	thinkingLevel?: string | null,
+	action: GenerateActionModeV1_Deserialize,
+};
+
+export type GenerateActionInputV1_Serialize = {
+	requestId: string,
+	storyId: string,
+	channel: string,
+	profileId: string,
+	modelOverride: string | null,
+	speakerIds: string[],
+	audienceIds: string[],
+	groupSecretFilter: boolean,
+	temperatureMilli: number | null,
+	thinkingLevel: string | null,
+	action: GenerateActionModeV1_Serialize,
+};
+
+export type GenerateActionModeV1 = GenerateActionModeV1_Serialize | GenerateActionModeV1_Deserialize;
+
+export type GenerateActionModeV1_Deserialize = { mode: "regenerate"; targetEventSeq: string } | { mode: "continue"; targetEventSeq: string } | { mode: "ghostwrite"; hint?: string | null } | { mode: "utility_gen"; prompt: string; raw: boolean };
+
+export type GenerateActionModeV1_Serialize = { mode: "regenerate"; targetEventSeq: string } | { mode: "continue"; targetEventSeq: string } | { mode: "ghostwrite"; hint: string | null } | { mode: "utility_gen"; prompt: string; raw: boolean };
+
+/**  JSON payload serialized into `TaskRecordV1.resultText` upon `generate_action_v1` completion. */
+export type GenerateActionOutcomePayloadV1 = { outcome: "swipeAppended"; eventUid: string; eventSeq: string; swipeIndex: number; settledMicrousd: string } | { outcome: "continued"; eventUid: string; eventSeq: string; appendedChars: number; settledMicrousd: string } | { outcome: "draft"; text: string; settledMicrousd: string };
 
 /**  JSON payload serialized into `TaskRecordV1.resultText` upon `generate_v1` completion. */
 export type GenerateOutcomePayloadV1 = { outcome: "committed"; eventUid: string; eventSeq: string; settledMicrousd: string; prefixHash: string } | { outcome: "heldDraft"; draftId: string; conflictReason: string; settledMicrousd: string; prefixHash: string };
@@ -915,6 +1067,22 @@ export type LibraryItemV1_Serialize = {
 export type LibraryKindV1 = "preset" | "lorebook" | "regex" | "quick_reply";
 
 export type LibraryScopeV1 = "global" | "character" | "story";
+
+export type MarkThreadReadInputV1 = MarkThreadReadInputV1_Serialize | MarkThreadReadInputV1_Deserialize;
+
+export type MarkThreadReadInputV1_Deserialize = {
+	storyId: string,
+	threadId: string,
+	viewerId: string,
+	lastReadSeq?: string | null,
+};
+
+export type MarkThreadReadInputV1_Serialize = {
+	storyId: string,
+	threadId: string,
+	viewerId: string,
+	lastReadSeq: string | null,
+};
 
 export type MemoryArcItemV1 = {
 	id: string,
@@ -1581,6 +1749,30 @@ export type SceneHandoffResultV1_Serialize = {
 	bridgeEvent: EventRecordV1_Serialize | null,
 };
 
+export type ScheduleDelayedReplyInputV1 = ScheduleDelayedReplyInputV1_Serialize | ScheduleDelayedReplyInputV1_Deserialize;
+
+export type ScheduleDelayedReplyInputV1_Deserialize = {
+	storyId: string,
+	channel: string,
+	actorId: string,
+	audienceIds: string[],
+	profileId: string,
+	modelOverride?: string | null,
+	/**  Target wall-clock epoch milliseconds (e.g. next 00:00). */
+	realDueAtMs: string,
+};
+
+export type ScheduleDelayedReplyInputV1_Serialize = {
+	storyId: string,
+	channel: string,
+	actorId: string,
+	audienceIds: string[],
+	profileId: string,
+	modelOverride: string | null,
+	/**  Target wall-clock epoch milliseconds (e.g. next 00:00). */
+	realDueAtMs: string,
+};
+
 export type ScheduledEventKindV1 = "proactive_dm" | "incoming_call" | "delayed_reply" | "letter_delivery";
 
 export type ScheduledEventStatusV1 = "pending" | "dispatched" | "delivered" | "cancelled" | "failed" | "skipped";
@@ -1726,6 +1918,57 @@ export type ShortTermNoteV1 = {
 };
 
 export type ShortTermStatusV1 = "active" | "done" | "expired";
+
+export type SlashCommandSpecV1 = {
+	name: string,
+	aliases: string[],
+	usage: string,
+	description: string,
+};
+
+export type SlashExecuteInputV1 = SlashExecuteInputV1_Serialize | SlashExecuteInputV1_Deserialize;
+
+export type SlashExecuteInputV1_Deserialize = {
+	storyId: string,
+	channel: string,
+	input: string,
+	actorId?: string | null,
+	speakerIds: string[],
+	audienceIds: string[],
+	profileId?: string | null,
+	modelOverride?: string | null,
+};
+
+export type SlashExecuteInputV1_Serialize = {
+	storyId: string,
+	channel: string,
+	input: string,
+	actorId: string | null,
+	speakerIds: string[],
+	audienceIds: string[],
+	profileId: string | null,
+	modelOverride: string | null,
+};
+
+export type SlashExecuteResultV1 = SlashExecuteResultV1_Serialize | SlashExecuteResultV1_Deserialize;
+
+export type SlashExecuteResultV1_Deserialize = {
+	command: string,
+	handled: boolean,
+	message: string,
+	createdEvent?: EventRecordV1_Deserialize | null,
+	submittedTask?: TaskSubmitResultV1_Deserialize | null,
+	dataJson?: string | null,
+};
+
+export type SlashExecuteResultV1_Serialize = {
+	command: string,
+	handled: boolean,
+	message: string,
+	createdEvent: EventRecordV1_Serialize | null,
+	submittedTask: TaskSubmitResultV1_Serialize | null,
+	dataJson: string | null,
+};
 
 export type SnsCommentV1 = SnsCommentV1_Serialize | SnsCommentV1_Deserialize;
 
@@ -2121,6 +2364,46 @@ export type SyncMergeRecordV1_Serialize = {
 	createdAt: string,
 };
 
+export type SyncOAuthCompleteInputV1 = SyncOAuthCompleteInputV1_Serialize | SyncOAuthCompleteInputV1_Deserialize;
+
+export type SyncOAuthCompleteInputV1_Deserialize = {
+	sessionId: string,
+	code?: string | null,
+	state?: string | null,
+	timeoutSecs?: number | null,
+};
+
+export type SyncOAuthCompleteInputV1_Serialize = {
+	sessionId: string,
+	code: string | null,
+	state: string | null,
+	timeoutSecs: number | null,
+};
+
+export type SyncOAuthStartInputV1 = SyncOAuthStartInputV1_Serialize | SyncOAuthStartInputV1_Deserialize;
+
+export type SyncOAuthStartInputV1_Deserialize = {
+	clientId: string,
+	clientSecret?: string | null,
+	redirectUri?: string | null,
+	loginHint?: string | null,
+};
+
+export type SyncOAuthStartInputV1_Serialize = {
+	clientId: string,
+	clientSecret: string | null,
+	redirectUri: string | null,
+	loginHint: string | null,
+};
+
+export type SyncOAuthStartResultV1 = {
+	sessionId: string,
+	authUrl: string,
+	state: string,
+	redirectUri: string,
+	loopbackActive: boolean,
+};
+
 export type SyncResolveConflictInputV1 = {
 	conflictId: string,
 	action: SyncConflictActionV1,
@@ -2346,6 +2629,20 @@ export type TavernExportCharacterInputV1_Serialize = {
 	includeCharacterLibrary: boolean | null,
 };
 
+export type TavernExportChatJsonlInputV1 = TavernExportChatJsonlInputV1_Serialize | TavernExportChatJsonlInputV1_Deserialize;
+
+export type TavernExportChatJsonlInputV1_Deserialize = {
+	storyId: string,
+	channel?: string | null,
+	viewerIds?: string[] | null,
+};
+
+export type TavernExportChatJsonlInputV1_Serialize = {
+	storyId: string,
+	channel: string | null,
+	viewerIds: string[] | null,
+};
+
 export type TavernExportFormatV1 = "json_v2" | "json_v3" | "png_v2" | "png_v3";
 
 export type TavernExportResultV1 = {
@@ -2353,6 +2650,32 @@ export type TavernExportResultV1 = {
 	mimeType: string,
 	payloadBase64: string,
 	sizeBytes: number,
+};
+
+export type TavernImportChatJsonlInputV1 = TavernImportChatJsonlInputV1_Serialize | TavernImportChatJsonlInputV1_Deserialize;
+
+export type TavernImportChatJsonlInputV1_Deserialize = {
+	payloadBase64: string,
+	storyId?: string | null,
+	title?: string | null,
+	personaId: string,
+	characterId: string,
+	channel?: string | null,
+};
+
+export type TavernImportChatJsonlInputV1_Serialize = {
+	payloadBase64: string,
+	storyId: string | null,
+	title: string | null,
+	personaId: string,
+	characterId: string,
+	channel: string | null,
+};
+
+export type TavernImportChatJsonlResultV1 = {
+	storyId: string,
+	importedEvents: number,
+	importedSwipes: number,
 };
 
 export type TavernImportInputV1 = TavernImportInputV1_Serialize | TavernImportInputV1_Deserialize;
@@ -2389,6 +2712,48 @@ export type TavernImportResultV1_Serialize = {
 	alternateGreetingCount: number,
 };
 
+export type TimelinePageInputV1 = TimelinePageInputV1_Serialize | TimelinePageInputV1_Deserialize;
+
+export type TimelinePageInputV1_Deserialize = {
+	storyId: string,
+	channel?: string | null,
+	viewerIds?: string[] | null,
+	beforeSeq?: string | null,
+	afterSeq?: string | null,
+	limit?: number | null,
+};
+
+export type TimelinePageInputV1_Serialize = {
+	storyId: string,
+	channel: string | null,
+	viewerIds: string[] | null,
+	beforeSeq: string | null,
+	afterSeq: string | null,
+	limit: number | null,
+};
+
+export type TimelinePageV1 = TimelinePageV1_Serialize | TimelinePageV1_Deserialize;
+
+export type TimelinePageV1_Deserialize = {
+	story: StoryRecordV1_Deserialize,
+	databaseId: string,
+	revision: string,
+	events: EventRecordV1_Deserialize[],
+	hasMore: boolean,
+	nextBeforeSeq?: string | null,
+	nextAfterSeq?: string | null,
+};
+
+export type TimelinePageV1_Serialize = {
+	story: StoryRecordV1_Serialize,
+	databaseId: string,
+	revision: string,
+	events: EventRecordV1_Serialize[],
+	hasMore: boolean,
+	nextBeforeSeq: string | null,
+	nextAfterSeq: string | null,
+};
+
 export type TrashEntityKindV1 = "story" | "person" | "library_item";
 
 export type TrashItemV1 = {
@@ -2419,6 +2784,40 @@ export type TrashPurgeResultV1 = {
 	purgedPeople: number,
 	purgedLibraryItems: number,
 	scrubbedReferencedPeople: number,
+};
+
+export type UpdatePersonInputV1 = UpdatePersonInputV1_Serialize | UpdatePersonInputV1_Deserialize;
+
+export type UpdatePersonInputV1_Deserialize = {
+	id: string,
+	name?: string | null,
+	cardJson?: string | null,
+	metaJson?: string | null,
+};
+
+export type UpdatePersonInputV1_Serialize = {
+	id: string,
+	name: string | null,
+	cardJson: string | null,
+	metaJson: string | null,
+};
+
+export type UpdateStoryInputV1 = UpdateStoryInputV1_Serialize | UpdateStoryInputV1_Deserialize;
+
+export type UpdateStoryInputV1_Deserialize = {
+	id: string,
+	title?: string | null,
+	personaId?: string | null,
+	clearPersona?: boolean | null,
+	metaJson?: string | null,
+};
+
+export type UpdateStoryInputV1_Serialize = {
+	id: string,
+	title: string | null,
+	personaId: string | null,
+	clearPersona: boolean | null,
+	metaJson: string | null,
 };
 
 export type UpsertBeliefInputV1 = UpsertBeliefInputV1_Serialize | UpsertBeliefInputV1_Deserialize;
@@ -2655,6 +3054,38 @@ export type UsedMemoryRefV1 = {
 	memoryId: string,
 	label: string,
 	storyDate: string,
+};
+
+export type UtilityPromptsPatchV1 = UtilityPromptsPatchV1_Serialize | UtilityPromptsPatchV1_Deserialize;
+
+export type UtilityPromptsPatchV1_Deserialize = {
+	memoryExtract?: string | null,
+	memoryCompress?: string | null,
+	proactiveDm?: string | null,
+	handoffRecap?: string | null,
+	ghostwrite?: string | null,
+	continueReply?: string | null,
+	regenerateReply?: string | null,
+};
+
+export type UtilityPromptsPatchV1_Serialize = {
+	memoryExtract: string | null,
+	memoryCompress: string | null,
+	proactiveDm: string | null,
+	handoffRecap: string | null,
+	ghostwrite: string | null,
+	continueReply: string | null,
+	regenerateReply: string | null,
+};
+
+export type UtilityPromptsV1 = {
+	memoryExtract: string,
+	memoryCompress: string,
+	proactiveDm: string,
+	handoffRecap: string,
+	ghostwrite: string,
+	continueReply: string,
+	regenerateReply: string,
 };
 
 export type WorldFactKindV1 = "event" | "place" | "item" | "promise";

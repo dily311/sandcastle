@@ -68,6 +68,25 @@ pub fn annotate(tx: &Transaction<'_>, x: Annotation) -> Result<Annotation> {
     ).optional()?.ok_or(INVALID)
 }
 
+pub fn delete_annotation(
+    tx: &Transaction<'_>,
+    story_id: &str,
+    viewer_id: &str,
+    annotation_id: &str,
+) -> Result<()> {
+    validate(tx, story_id, viewer_id)?;
+    let n = tx.execute(
+        "UPDATE read_annotations SET deleted_at = ?4, updated_at = ?4
+         WHERE id = ?1 AND story_id = ?2 AND viewer_id = ?3 AND deleted_at IS NULL",
+        params![annotation_id, story_id, viewer_id, now_ms()],
+    )?;
+    if n == 0 {
+        return Err(StoryCoreError::Domain("ANNOTATION_NOT_FOUND"));
+    }
+    bump_revision(tx)?;
+    Ok(())
+}
+
 pub struct Progress {
     pub seq: i64,
     pub chapter: u32,

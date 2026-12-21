@@ -1,5 +1,6 @@
 #![cfg_attr(not(test), deny(clippy::unwrap_used, clippy::expect_used))]
 
+pub mod app_settings;
 pub mod diag;
 pub mod ipc;
 pub mod lifecycle;
@@ -35,6 +36,8 @@ pub struct AppState {
     pub lifecycle: LifecycleController,
     pub app_data_dir: PathBuf,
     pub notify: Arc<notify::NotifyService>,
+    pub settings: Arc<app_settings::AppSettingsService>,
+    pub oauth: Arc<sync_core::oauth::OAuthSessionManager>,
     store: Arc<std::sync::OnceLock<story_store::StoryStore>>,
     engine: Arc<Mutex<Option<Arc<TaskManager>>>>,
 }
@@ -176,12 +179,16 @@ pub fn run() {
 
             let store = Arc::new(std::sync::OnceLock::new());
             let notify_service = Arc::new(notify::NotifyService::open(&data_dir));
+            let settings_service = Arc::new(app_settings::AppSettingsService::open(&data_dir));
+            let oauth_manager = Arc::new(sync_core::oauth::OAuthSessionManager::default());
             notify::init_on_startup(app.handle(), &notify_service.settings());
             app.manage(AppState {
                 store: store.clone(),
                 lifecycle: lifecycle.clone(),
                 app_data_dir: data_dir.clone(),
                 notify: notify_service,
+                settings: settings_service.clone(),
+                oauth: oauth_manager,
                 engine: engine_slot.clone(),
             });
 
@@ -297,7 +304,7 @@ pub fn run() {
                     ),
                 );
 
-                let domain = match story_store::open_after_tasks(&init_dir, &mgr, &init_ctrl).await {
+                let domain = match story_store::open_after_tasks_with_settings(&init_dir, &mgr, &init_ctrl, settings_service.clone()).await {
                     Ok(domain) => domain,
                     Err(err) => {
                         init_ctrl.logger.error("db", err.to_string());
@@ -310,8 +317,30 @@ pub fn run() {
                 let drain_hook = story_store::composite_drain(mgr.clone(), domain.db.clone());
                 let trash_db = domain.db.clone();
                 let trash_logger = init_ctrl.logger.clone();
+                let sched_store = domain.clone();
+                let sched_mgr = mgr.clone();
+                let sched_ctrl = init_ctrl.clone();
+                let sched_settings = settings_service.clone();
                 let _ = store.set(domain);
                 *engine_slot.lock().unwrap_or_else(|e| e.into_inner()) = Some(mgr.clone());
+
+                // Background proactive due-event scheduler loop (automatically exits on Draining).
+                tauri::async_runtime::spawn(async move {
+                    loop {
+                        let interval_secs = sched_settings.get().proactive_poll_interval_secs;
+                        let sleep_secs = if interval_secs == 0 { 60 } else { u64::from(interval_secs.max(5)) };
+                        tokio::time::sleep(Duration::from_secs(sleep_secs)).await;
+                        match sched_ctrl.current_state() {
+                            lifecycle::AppLifecycleState::Ready => {
+                                if interval_secs > 0 {
+                                    let _ = generation::proactive::poll_all_due(&sched_store, &sched_mgr).await;
+                                }
+                            }
+                            lifecycle::AppLifecycleState::Starting => continue,
+                            _ => break,
+                        }
+                    }
+                });
 
                 // Best-effort non-blocking 30-day expired trash permanent purge on startup.
                 tauri::async_runtime::spawn(async move {

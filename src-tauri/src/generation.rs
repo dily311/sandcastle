@@ -23,6 +23,8 @@ use tokio::sync::{Mutex as AsyncMutex, OwnedMutexGuard};
 #[path = "generation_tests.rs"]
 mod tests;
 
+#[path = "generation_actions.rs"]
+pub(crate) mod actions;
 #[path = "memory_jobs.rs"]
 pub(crate) mod memory_jobs;
 #[path = "proactive.rs"]
@@ -134,6 +136,7 @@ pub async fn initialize(mgr: &Arc<TaskManager>, store: &StoryStore) -> s::Result
     proactive::initialize(mgr, store).await?;
     memory_jobs::register(mgr, store);
     task_envelope::register(mgr, store, GenerateTaskExecutor);
+    actions::register(mgr, store);
     task_envelope::register(mgr, store, |_| task_core::FakeTaskExecutor::new());
     sync_jobs::register(mgr, store);
     Ok(())

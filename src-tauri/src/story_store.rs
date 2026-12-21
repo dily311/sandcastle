@@ -39,6 +39,7 @@ pub struct StoryStore {
     pub db: StoryDbActor,
     pub hook: Arc<memory_core::MemoryMutationHook>,
     pub secrets: Arc<dyn SecretStore>,
+    pub settings: Arc<crate::app_settings::AppSettingsService>,
 }
 fn migrations() -> Vec<SchemaMigration> {
     use sha2::{Digest, Sha256};
@@ -97,6 +98,7 @@ impl StoryStore {
             db,
             hook: Arc::new(memory_core::MemoryMutationHook),
             secrets: Arc::new(PlatformSecretStore::new(dir)),
+            settings: Arc::new(crate::app_settings::AppSettingsService::open(dir)),
         })
     }
 }
@@ -105,18 +107,41 @@ fn record_cleanup(ctrl: &LifecycleController, outcome: ShutdownDrainOutcome) {
         ctrl.force_unclean_exit("STARTUP_CLEANUP_DEGRADED");
     }
 }
-pub async fn open_after_tasks(dir: &Path, mgr: &Arc<TaskManager>, ctrl: &LifecycleController) -> Result<StoryStore> {
+#[cfg(test)]
+pub async fn open_after_tasks(
+    dir: &Path,
+    mgr: &Arc<TaskManager>,
+    ctrl: &LifecycleController,
+) -> Result<StoryStore> {
+    open_after_tasks_with_settings(
+        dir,
+        mgr,
+        ctrl,
+        Arc::new(crate::app_settings::AppSettingsService::open(dir)),
+    )
+    .await
+}
+
+pub async fn open_after_tasks_with_settings(
+    dir: &Path,
+    mgr: &Arc<TaskManager>,
+    ctrl: &LifecycleController,
+    settings: Arc<crate::app_settings::AppSettingsService>,
+) -> Result<StoryStore> {
     let result = match StoryStore::open_file(dir) {
-        Ok(store) => match crate::generation::initialize(mgr, &store).await {
-            Ok(()) => Ok(store),
-            Err(err) => {
-                record_cleanup(ctrl, mgr.shutdown(SHUTDOWN_DEADLINE).await);
-                if !store.db.drain_and_close(SHUTDOWN_DEADLINE).await {
-                    ctrl.force_unclean_exit("STARTUP_CLEANUP_DEGRADED");
+        Ok(mut store) => {
+            store.settings = settings;
+            match crate::generation::initialize(mgr, &store).await {
+                Ok(()) => Ok(store),
+                Err(err) => {
+                    record_cleanup(ctrl, mgr.shutdown(SHUTDOWN_DEADLINE).await);
+                    if !store.db.drain_and_close(SHUTDOWN_DEADLINE).await {
+                        ctrl.force_unclean_exit("STARTUP_CLEANUP_DEGRADED");
+                    }
+                    return Err(err);
                 }
-                return Err(err);
             }
-        },
+        }
         Err(err) => Err(err),
     };
     if result.is_err() {

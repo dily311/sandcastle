@@ -218,3 +218,51 @@ pub fn set_secret(
     }
     Ok(secret.is_some())
 }
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DeleteProfileResult {
+    pub deleted: bool,
+    pub disabled_due_to_history: bool,
+}
+
+pub fn delete_profile(
+    tx: &Transaction<'_>,
+    store: &dyn SecretStore,
+    id: &str,
+) -> Result<DeleteProfileResult> {
+    let (_p, key) = profile_metadata(tx, id)?;
+    let mut referenced = tx
+        .prepare("SELECT 1 FROM budget_ledger WHERE profile_id = ?1")?
+        .exists([id])?;
+    if !referenced
+        && tx
+            .prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='scheduled_events'")?
+            .exists([])?
+    {
+        referenced = tx
+            .prepare("SELECT 1 FROM scheduled_events WHERE profile_id = ?1")?
+            .exists([id])?;
+    }
+    let result = if referenced {
+        tx.execute(
+            "UPDATE provider_profiles
+             SET enabled = 0, secret_ref = NULL, secret_bound_target = NULL, updated_at = ?2
+             WHERE id = ?1",
+            params![id, chrono::Utc::now().timestamp_millis()],
+        )?;
+        DeleteProfileResult {
+            deleted: false,
+            disabled_due_to_history: true,
+        }
+    } else {
+        tx.execute("DELETE FROM provider_profiles WHERE id = ?1", [id])?;
+        DeleteProfileResult {
+            deleted: true,
+            disabled_due_to_history: false,
+        }
+    };
+    if let Some(old) = key {
+        store.set(&old, None)?;
+    }
+    Ok(result)
+}

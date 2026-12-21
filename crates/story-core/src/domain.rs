@@ -98,6 +98,192 @@ pub fn list_people(tx: &Transaction<'_>, deleted: bool) -> Result<Vec<PersonReco
     Ok(rows.collect::<rusqlite::Result<_>>()?)
 }
 
+pub struct UpdatePersonInput {
+    pub id: String,
+    pub name: Option<String>,
+    pub card_json: Option<String>,
+    pub meta_json: Option<String>,
+}
+
+pub fn update_person(tx: &Transaction<'_>, x: UpdatePersonInput) -> Result<PersonRecord> {
+    if let Some(ref name) = x.name {
+        if name.trim().is_empty() {
+            return Err(INVALID);
+        }
+    }
+    if let Some(ref card) = x.card_json {
+        if serde_json::from_str::<serde_json::Value>(card).is_err() {
+            return Err(INVALID);
+        }
+    }
+    if let Some(ref meta) = x.meta_json {
+        if !matches!(
+            serde_json::from_str::<serde_json::Value>(meta),
+            Ok(serde_json::Value::Object(_))
+        ) {
+            return Err(INVALID);
+        }
+    }
+    let updated = tx
+        .query_row(
+            "UPDATE person SET
+                 name = coalesce(?2, name),
+                 card_json = coalesce(?3, card_json),
+                 meta_json = coalesce(?4, meta_json),
+                 updated_at = ?5
+             WHERE id = ?1 AND deleted_at IS NULL
+             RETURNING *",
+            params![x.id, x.name, x.card_json, x.meta_json, now_ms()],
+            person_row,
+        )
+        .optional()?
+        .ok_or(PERSON_MISSING)?;
+    bump_revision(tx)?;
+    Ok(updated)
+}
+
+pub struct UpdateStoryInput {
+    pub id: String,
+    pub title: Option<String>,
+    pub persona_id: Option<String>,
+    pub clear_persona: bool,
+    pub meta_json: Option<String>,
+}
+
+pub fn update_story(tx: &Transaction<'_>, x: UpdateStoryInput) -> Result<StoryRecord> {
+    if let Some(ref title) = x.title {
+        if title.trim().is_empty() {
+            return Err(INVALID);
+        }
+    }
+    if let Some(ref pid) = x.persona_id {
+        person_name(tx, pid)?;
+    }
+    if let Some(ref meta) = x.meta_json {
+        if !matches!(
+            serde_json::from_str::<serde_json::Value>(meta),
+            Ok(serde_json::Value::Object(_))
+        ) {
+            return Err(INVALID);
+        }
+    }
+    let existing = story(tx, &x.id)?;
+    let next_persona = if x.clear_persona {
+        None
+    } else if x.persona_id.is_some() {
+        x.persona_id
+    } else {
+        existing.persona_id
+    };
+    let updated = tx
+        .query_row(
+            "UPDATE story SET
+                 title = coalesce(?2, title),
+                 persona_id = ?3,
+                 meta_json = coalesce(?4, meta_json),
+                 updated_at = ?5
+             WHERE id = ?1 AND deleted_at IS NULL AND purged = 0
+             RETURNING *",
+            params![x.id, x.title, next_persona, x.meta_json, now_ms()],
+            story_row,
+        )
+        .optional()?
+        .ok_or(STORY_MISSING)?;
+    if surfaces_installed(tx)? {
+        add_cast(tx, &updated.id, updated.persona_id.iter())?;
+    }
+    bump_revision(tx)?;
+    Ok(updated)
+}
+
+fn validate_sha256_hex(s: &str) -> Result<()> {
+    if s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit()) {
+        Ok(())
+    } else {
+        Err(INVALID)
+    }
+}
+
+pub struct EntityAssets {
+    pub avatar_blob_sha256: Option<String>,
+    pub background_blob_sha256: Option<String>,
+    pub expressions: Vec<(String, String)>,
+}
+
+fn merge_assets_json(current_meta: &str, assets: &EntityAssets) -> Result<String> {
+    if let Some(ref sha) = assets.avatar_blob_sha256 {
+        validate_sha256_hex(sha)?;
+    }
+    if let Some(ref sha) = assets.background_blob_sha256 {
+        validate_sha256_hex(sha)?;
+    }
+    let mut expr_map = serde_json::Map::new();
+    for (label, sha) in &assets.expressions {
+        let key = label.trim();
+        if key.is_empty() {
+            return Err(INVALID);
+        }
+        validate_sha256_hex(sha)?;
+        expr_map.insert(key.to_owned(), serde_json::Value::String(sha.to_lowercase()));
+    }
+    let mut root: serde_json::Value =
+        serde_json::from_str(current_meta).unwrap_or_else(|_| serde_json::json!({}));
+    let obj = root.as_object_mut().ok_or(INVALID)?;
+    obj.insert(
+        "assets".into(),
+        serde_json::json!({
+            "avatarBlobSha256": assets.avatar_blob_sha256.as_ref().map(|s| s.to_lowercase()),
+            "backgroundBlobSha256": assets.background_blob_sha256.as_ref().map(|s| s.to_lowercase()),
+            "expressions": serde_json::Value::Object(expr_map),
+        }),
+    );
+    Ok(root.to_string())
+}
+
+pub fn set_person_assets(
+    tx: &Transaction<'_>,
+    person_id: &str,
+    assets: &EntityAssets,
+) -> Result<PersonRecord> {
+    let existing = tx
+        .query_row(
+            "SELECT * FROM person WHERE id = ?1 AND deleted_at IS NULL",
+            [person_id],
+            person_row,
+        )
+        .optional()?
+        .ok_or(PERSON_MISSING)?;
+    let next_meta = merge_assets_json(&existing.meta_json, assets)?;
+    update_person(
+        tx,
+        UpdatePersonInput {
+            id: person_id.to_owned(),
+            name: None,
+            card_json: None,
+            meta_json: Some(next_meta),
+        },
+    )
+}
+
+pub fn set_story_assets(
+    tx: &Transaction<'_>,
+    story_id: &str,
+    assets: &EntityAssets,
+) -> Result<StoryRecord> {
+    let existing = story(tx, story_id)?;
+    let next_meta = merge_assets_json(&existing.meta_json, assets)?;
+    update_story(
+        tx,
+        UpdateStoryInput {
+            id: story_id.to_owned(),
+            title: None,
+            persona_id: None,
+            clear_persona: false,
+            meta_json: Some(next_meta),
+        },
+    )
+}
+
 pub const GLOBAL_CAP_HOURS: u32 = 24;
 pub fn effective_clock(
     clock: &StoryClockSnapshot,

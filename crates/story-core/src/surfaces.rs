@@ -161,6 +161,104 @@ pub fn set_era(tx: &Transaction<'_>, id: &str, skin: &str, labels: &str) -> Resu
     Ok(now)
 }
 
+pub struct EraSettings {
+    pub story_id: String,
+    pub era_skin: String,
+    pub custom_labels_json: String,
+    pub updated_at_ms: i64,
+}
+
+pub fn get_era(tx: &Transaction<'_>, id: &str) -> Result<EraSettings> {
+    let s = story(tx, id)?;
+    Ok(tx
+        .query_row(
+            "SELECT era_skin, custom_labels_json, updated_at FROM story_era_settings WHERE story_id = ?1",
+            [id],
+            |r| {
+                Ok(EraSettings {
+                    story_id: id.to_owned(),
+                    era_skin: r.get(0)?,
+                    custom_labels_json: r.get(1)?,
+                    updated_at_ms: r.get(2)?,
+                })
+            },
+        )
+        .optional()?
+        .unwrap_or(EraSettings {
+            story_id: id.to_owned(),
+            era_skin: "modern".into(),
+            custom_labels_json: "{}".into(),
+            updated_at_ms: s.updated_at_ms,
+        }))
+}
+
+pub fn mark_thread_read(
+    tx: &Transaction<'_>,
+    story_id: &str,
+    thread_id: &str,
+    viewer_id: &str,
+    seq: Option<i64>,
+) -> Result<Thread> {
+    story(tx, story_id)?;
+    require_cast(tx, story_id, viewer_id)?;
+    let (channel, participants_json): (String, String) = tx
+        .query_row(
+            "SELECT channel, participant_ids_json FROM story_threads
+             WHERE id = ?1 AND story_id = ?2 AND deleted_at IS NULL",
+            [thread_id, story_id],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()?
+        .ok_or(StoryCoreError::Domain("THREAD_NOT_FOUND"))?;
+    let members: Vec<String> = serde_json::from_str(&participants_json).map_err(|_| INVALID)?;
+    if !members.iter().any(|m| m == viewer_id) {
+        return Err(INVALID);
+    }
+    let target_seq = match seq {
+        Some(n) if n >= 0 => n,
+        Some(_) => return Err(INVALID),
+        None => {
+            let events = timeline(
+                tx,
+                story_id,
+                Some(&channel),
+                &[viewer_id.to_owned()],
+                1,
+            )?
+            .events;
+            events.last().map_or(0, |e| e.seq)
+        }
+    };
+    let now = now_ms();
+    tx.execute(
+        "INSERT INTO thread_read_states(story_id, thread_id, viewer_id, last_read_seq, updated_at)
+         VALUES(?1, ?2, ?3, ?4, ?5)
+         ON CONFLICT(story_id, thread_id, viewer_id) DO UPDATE SET
+             last_read_seq = max(last_read_seq, excluded.last_read_seq),
+             updated_at = excluded.updated_at",
+        params![story_id, thread_id, viewer_id, target_seq, now],
+    )?;
+    bump_revision(tx)?;
+    threads(tx, story_id, Some(viewer_id), Some(&channel))?
+        .into_iter()
+        .find(|t| t.input.id.as_deref() == Some(thread_id))
+        .ok_or(StoryCoreError::Domain("THREAD_NOT_FOUND"))
+}
+
+pub fn delete_thread(tx: &Transaction<'_>, story_id: &str, thread_id: &str) -> Result<()> {
+    story(tx, story_id)?;
+    let n = tx.execute(
+        "UPDATE story_threads SET deleted_at = ?3, updated_at = ?3
+         WHERE id = ?1 AND story_id = ?2 AND deleted_at IS NULL",
+        params![thread_id, story_id, now_ms()],
+    )?;
+    if n == 0 {
+        return Err(StoryCoreError::Domain("THREAD_NOT_FOUND"));
+    }
+    bump_revision(tx)?;
+    Ok(())
+}
+
 pub struct ThreadInput {
     pub id: Option<String>,
     pub story_id: String,

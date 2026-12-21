@@ -430,6 +430,189 @@ pub fn timeline(
     })
 }
 
+pub struct TimelinePage {
+    pub story: StoryRecord,
+    pub database_id: String,
+    pub revision: i64,
+    pub events: Vec<EventRecord>,
+    pub has_more: bool,
+    pub next_before_seq: Option<i64>,
+    pub next_after_seq: Option<i64>,
+}
+
+pub fn timeline_page(
+    tx: &Transaction<'_>,
+    id: &str,
+    channel: Option<&str>,
+    viewers: &[String],
+    before_seq: Option<i64>,
+    after_seq: Option<i64>,
+    limit: u32,
+) -> Result<TimelinePage> {
+    if before_seq.is_some() && after_seq.is_some() {
+        return Err(INVALID);
+    }
+    let story = story(tx, id)?;
+    let (database_id, revision) =
+        tx.query_row("SELECT database_id,revision FROM story_meta", [], |r| {
+            Ok((r.get(0)?, r.get(1)?))
+        })?;
+    let capped = limit.clamp(1, 500);
+    let fetch_limit = capped.saturating_add(1);
+    let (order_sql, cursor_sql, cursor_val, reverse_after) = match (before_seq, after_seq) {
+        (Some(before), None) => ("DESC", "AND w.seq < ?5", Some(before), true),
+        (None, Some(after)) => ("ASC", "AND w.seq > ?5", Some(after), false),
+        (None, None) => ("DESC", "AND (?5 IS NULL)", None, true),
+        (Some(_), Some(_)) => return Err(INVALID),
+    };
+    let sql = format!(
+        "{LINE}{WINS} SELECT * FROM wins w WHERE deleted=0 AND purged=0
+         AND (?3 IS NULL OR channel=?3)
+         AND NOT EXISTS(SELECT value FROM json_each(?4) EXCEPT SELECT value FROM json_each(w.audience))
+         {cursor_sql}
+         ORDER BY w.seq {order_sql} LIMIT ?6"
+    );
+    let mut stmt = tx.prepare(&sql)?;
+    let rows = stmt.query_map(
+        params![
+            id,
+            None::<i64>,
+            channel,
+            serde_json::json!(viewers),
+            cursor_val,
+            fetch_limit
+        ],
+        |r| event_row(id, r),
+    )?;
+    let mut events: Vec<EventRecord> = rows.collect::<rusqlite::Result<_>>()?;
+    let has_more = events.len() > capped as usize;
+    if has_more {
+        events.truncate(capped as usize);
+    }
+    if reverse_after {
+        events.reverse();
+    }
+    let next_before_seq = events.first().map(|e| e.seq);
+    let next_after_seq = events.last().map(|e| e.seq);
+    Ok(TimelinePage {
+        story,
+        database_id,
+        revision,
+        events,
+        has_more,
+        next_before_seq,
+        next_after_seq,
+    })
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SwipeRecord {
+    pub swipe_index: u32,
+    pub body: String,
+    pub is_active: bool,
+    pub created_at_ms: i64,
+}
+
+pub fn list_swipes(tx: &Transaction<'_>, story_id: &str, seq: i64) -> Result<Vec<SwipeRecord>> {
+    let e = winner(tx, story_id, seq)?;
+    if e.deleted || e.purged {
+        return Err(EVENT_NOT_FOUND);
+    }
+    if !library::installed(tx)? {
+        return Ok(vec![SwipeRecord {
+            swipe_index: 0,
+            body: e.body,
+            is_active: true,
+            created_at_ms: e.real_at_ms,
+        }]);
+    }
+    let mut stmt = tx.prepare(
+        "SELECT swipe_index, body, is_active, created_at
+         FROM event_swipes
+         WHERE story_id = ?1 AND seq = ?2
+         ORDER BY swipe_index ASC",
+    )?;
+    let rows: Vec<SwipeRecord> = stmt
+        .query_map(params![e.owner_story_id, seq], |r| {
+            Ok(SwipeRecord {
+                swipe_index: r.get(0)?,
+                body: r.get(1)?,
+                is_active: r.get(2)?,
+                created_at_ms: r.get(3)?,
+            })
+        })?
+        .collect::<rusqlite::Result<_>>()?;
+    if rows.is_empty() {
+        Ok(vec![SwipeRecord {
+            swipe_index: 0,
+            body: e.body,
+            is_active: true,
+            created_at_ms: e.real_at_ms,
+        }])
+    } else {
+        Ok(rows)
+    }
+}
+
+pub fn append_swipe(
+    tx: &Transaction<'_>,
+    hook: &dyn EventMutationHook,
+    story_id: &str,
+    seq: i64,
+    new_body: String,
+) -> Result<(EventRecord, u32)> {
+    if new_body.trim().is_empty() {
+        return Err(INVALID);
+    }
+    let existing = winner(tx, story_id, seq)?;
+    if existing.deleted || existing.purged {
+        return Err(EVENT_NOT_FOUND);
+    }
+    if !library::installed(tx)? {
+        let updated = mutate_event(tx, hook, story_id, seq, EventMutation::EditBody(new_body))?;
+        return Ok((updated, 0));
+    }
+    // Materialize CoW snapshot on `story_id` first if inherited, preserving parent's swipes untouched.
+    let updated = mutate_event(
+        tx,
+        hook,
+        story_id,
+        seq,
+        EventMutation::EditBody(existing.body.clone()),
+    )?;
+    let count: i64 = tx.query_row(
+        "SELECT count(*) FROM event_swipes WHERE story_id = ?1 AND seq = ?2",
+        params![story_id, seq],
+        |r| r.get(0),
+    )?;
+    let now = now_ms();
+    if count == 0 {
+        tx.execute(
+            "INSERT INTO event_swipes(id, story_id, seq, swipe_index, body, is_active, created_at)
+             VALUES(?1, ?2, ?3, 0, ?4, 1, ?5)",
+            params![new_id(), story_id, seq, updated.body, updated.real_at_ms],
+        )?;
+    }
+    let next_index: u32 = tx.query_row(
+        "SELECT coalesce(max(swipe_index), -1) + 1 FROM event_swipes WHERE story_id = ?1 AND seq = ?2",
+        params![story_id, seq],
+        |r| r.get(0),
+    )?;
+    tx.execute(
+        "INSERT INTO event_swipes(id, story_id, seq, swipe_index, body, is_active, created_at)
+         VALUES(?1, ?2, ?3, ?4, ?5, 0, ?6)",
+        params![new_id(), story_id, seq, next_index, new_body, now],
+    )?;
+    let final_event = mutate_event(
+        tx,
+        hook,
+        story_id,
+        seq,
+        EventMutation::SelectSwipe(next_index),
+    )?;
+    Ok((final_event, next_index))
+}
+
 pub fn search(
     tx: &Transaction<'_>,
     id: &str,

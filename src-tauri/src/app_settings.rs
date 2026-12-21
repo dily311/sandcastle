@@ -1,0 +1,178 @@
+//! Persistent global application settings and customizable utility prompt overrides.
+//!
+//! Stored atomically in `<app_data_dir>/app_settings.json` (zero SQLite schema changes).
+
+use std::{
+    path::{Path, PathBuf},
+    sync::Mutex,
+};
+
+use serde::{Deserialize, Serialize};
+use specta::Type;
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct UtilityPromptsV1 {
+    pub memory_extract: String,
+    pub memory_compress: String,
+    pub proactive_dm: String,
+    pub handoff_recap: String,
+    pub ghostwrite: String,
+    pub continue_reply: String,
+    pub regenerate_reply: String,
+}
+
+impl Default for UtilityPromptsV1 {
+    fn default() -> Self {
+        Self {
+            memory_extract: "Extract only durable facts, promises, character beliefs, and witness boundaries grounded strictly in the recent events. Return valid JSON only.".into(),
+            memory_compress: "Summarize the provided event span chronologically while preserving all witness boundaries, open promises, and key plot details.".into(),
+            proactive_dm: "Send a natural, in-character proactive check-in message consistent with the character's current routine and recent shared memories.".into(),
+            handoff_recap: "Summarize the recent phone conversation concisely so the scene transition feels seamless.".into(),
+            ghostwrite: "Write the next reply strictly from the user persona's point of view, matching the user's established voice and current scene context. Output only the reply text.".into(),
+            continue_reply: "Continue seamlessly from the exact end of the previous assistant message without repeating already written sentences. Output only the continuation text.".into(),
+            regenerate_reply: "Write an alternative in-character response to the preceding conversation, offering a fresh phrasing or beat while respecting all established facts.".into(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct AppSettingsV1 {
+    pub language: String,
+    pub default_profile_id: Option<String>,
+    pub default_model: Option<String>,
+    pub proactive_poll_interval_secs: u32,
+    pub utility_prompts: UtilityPromptsV1,
+}
+
+impl Default for AppSettingsV1 {
+    fn default() -> Self {
+        Self {
+            language: "ko".into(),
+            default_profile_id: None,
+            default_model: None,
+            proactive_poll_interval_secs: 30,
+            utility_prompts: UtilityPromptsV1::default(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct UtilityPromptsPatchV1 {
+    pub memory_extract: Option<String>,
+    pub memory_compress: Option<String>,
+    pub proactive_dm: Option<String>,
+    pub handoff_recap: Option<String>,
+    pub ghostwrite: Option<String>,
+    pub continue_reply: Option<String>,
+    pub regenerate_reply: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct AppSettingsPatchV1 {
+    pub language: Option<String>,
+    pub default_profile_id: Option<String>,
+    pub clear_default_profile: Option<bool>,
+    pub default_model: Option<String>,
+    pub clear_default_model: Option<bool>,
+    pub proactive_poll_interval_secs: Option<u32>,
+    pub utility_prompts: Option<UtilityPromptsPatchV1>,
+}
+
+pub struct AppSettingsService {
+    path: PathBuf,
+    state: Mutex<AppSettingsV1>,
+}
+
+impl AppSettingsService {
+    pub fn open(data_dir: &Path) -> Self {
+        let path = data_dir.join("app_settings.json");
+        let loaded = std::fs::read_to_string(&path)
+            .ok()
+            .and_then(|raw| serde_json::from_str::<AppSettingsV1>(&raw).ok())
+            .unwrap_or_default();
+        Self {
+            path,
+            state: Mutex::new(loaded),
+        }
+    }
+
+    pub fn get(&self) -> AppSettingsV1 {
+        self.state.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+
+    pub fn update(&self, patch: AppSettingsPatchV1) -> Result<AppSettingsV1, String> {
+        let mut guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        let mut next = guard.clone();
+        if let Some(lang) = patch.language {
+            let trimmed = lang.trim().to_ascii_lowercase();
+            if trimmed == "ko" || trimmed == "en" {
+                next.language = trimmed;
+            }
+        }
+        if patch.clear_default_profile == Some(true) {
+            next.default_profile_id = None;
+        } else if let Some(pid) = patch.default_profile_id {
+            let trimmed = pid.trim();
+            next.default_profile_id = (!trimmed.is_empty()).then(|| trimmed.to_owned());
+        }
+        if patch.clear_default_model == Some(true) {
+            next.default_model = None;
+        } else if let Some(model) = patch.default_model {
+            let trimmed = model.trim();
+            next.default_model = (!trimmed.is_empty()).then(|| trimmed.to_owned());
+        }
+        if let Some(interval) = patch.proactive_poll_interval_secs {
+            next.proactive_poll_interval_secs = interval.min(3600);
+        }
+        if let Some(p) = patch.utility_prompts {
+            let defs = UtilityPromptsV1::default();
+            if let Some(v) = p.memory_extract {
+                next.utility_prompts.memory_extract = if v.trim().is_empty() { defs.memory_extract } else { v };
+            }
+            if let Some(v) = p.memory_compress {
+                next.utility_prompts.memory_compress = if v.trim().is_empty() { defs.memory_compress } else { v };
+            }
+            if let Some(v) = p.proactive_dm {
+                next.utility_prompts.proactive_dm = if v.trim().is_empty() { defs.proactive_dm } else { v };
+            }
+            if let Some(v) = p.handoff_recap {
+                next.utility_prompts.handoff_recap = if v.trim().is_empty() { defs.handoff_recap } else { v };
+            }
+            if let Some(v) = p.ghostwrite {
+                next.utility_prompts.ghostwrite = if v.trim().is_empty() { defs.ghostwrite } else { v };
+            }
+            if let Some(v) = p.continue_reply {
+                next.utility_prompts.continue_reply = if v.trim().is_empty() { defs.continue_reply } else { v };
+            }
+            if let Some(v) = p.regenerate_reply {
+                next.utility_prompts.regenerate_reply = if v.trim().is_empty() { defs.regenerate_reply } else { v };
+            }
+        }
+        self.persist(&next)?;
+        *guard = next.clone();
+        Ok(next)
+    }
+
+    pub fn reset_utility_prompts(&self) -> Result<AppSettingsV1, String> {
+        let mut guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        let mut next = guard.clone();
+        next.utility_prompts = UtilityPromptsV1::default();
+        self.persist(&next)?;
+        *guard = next.clone();
+        Ok(next)
+    }
+
+    fn persist(&self, settings: &AppSettingsV1) -> Result<(), String> {
+        if let Some(parent) = self.path.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        let tmp = self.path.with_extension("json.tmp");
+        let bytes = serde_json::to_vec_pretty(settings).map_err(|e| e.to_string())?;
+        std::fs::write(&tmp, bytes).map_err(|e| e.to_string())?;
+        std::fs::rename(&tmp, &self.path).map_err(|e| e.to_string())
+    }
+}
