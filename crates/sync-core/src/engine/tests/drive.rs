@@ -339,20 +339,33 @@ async fn desktop_client_secret_is_sent_and_preserved_across_refresh() {
 
 struct TrackingDrive {
     inner: GoogleDriveTarget,
-    created_ids: Arc<Mutex<Vec<String>>>,
+    created_by_name: Arc<Mutex<HashMap<String, String>>>,
 }
 
 impl TrackingDrive {
-    fn new(inner: GoogleDriveTarget, created_ids: Arc<Mutex<Vec<String>>>) -> Self {
-        Self { inner, created_ids }
-    }
-    fn record_version_tag(&self, tag: &str) {
-        if let Some(id) = tag.split(':').next().filter(|s| !s.is_empty()) {
-            let mut ids = self.created_ids.lock().unwrap();
-            if !ids.iter().any(|existing| existing == id) {
-                ids.push(id.to_owned());
-            }
+    fn new(
+        inner: GoogleDriveTarget,
+        created_by_name: Arc<Mutex<HashMap<String, String>>>,
+    ) -> Self {
+        Self {
+            inner,
+            created_by_name,
         }
+    }
+    fn parse_id(tag: &str) -> Result<String> {
+        tag.split(':')
+            .next()
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned)
+            .ok_or(REMOTE)
+    }
+    fn record_created(&self, name: &str, tag: &str) -> Result<()> {
+        let id = Self::parse_id(tag)?;
+        self.created_by_name
+            .lock()
+            .unwrap()
+            .insert(name.to_owned(), id);
+        Ok(())
     }
 }
 
@@ -379,14 +392,37 @@ impl SyncTarget for TrackingDrive {
         self.inner.get_bytes_by_id(name, remote_id, max_bytes).await
     }
     async fn put_bytes(&self, name: &str, data: &[u8]) -> Result<String> {
-        let tag = self.inner.put_bytes(name, data).await?;
-        self.record_version_tag(&tag);
-        Ok(tag)
+        if name == META {
+            return Err(CONFLICT);
+        }
+        let owned_id = self.created_by_name.lock().unwrap().get(name).cloned();
+        match owned_id {
+            None => match self.inner.put_bytes_if_absent(name, data).await? {
+                Some(tag) => {
+                    self.record_created(name, &tag)?;
+                    Ok(tag)
+                }
+                None => Err(REMOTE),
+            },
+            Some(expected_id) => {
+                let entries = self.inner.list(name).await?;
+                if entries.len() != 1
+                    || entries[0].remote_id.as_deref() != Some(expected_id.as_str())
+                {
+                    return Err(REMOTE);
+                }
+                let tag = self.inner.put_bytes(name, data).await?;
+                if Self::parse_id(&tag)? != expected_id {
+                    return Err(REMOTE);
+                }
+                Ok(tag)
+            }
+        }
     }
     async fn put_bytes_if_absent(&self, name: &str, data: &[u8]) -> Result<Option<String>> {
         let res = self.inner.put_bytes_if_absent(name, data).await?;
         if let Some(ref tag) = res {
-            self.record_version_tag(tag);
+            self.record_created(name, tag)?;
         }
         Ok(res)
     }
@@ -403,8 +439,8 @@ async fn tracking_drive_records_only_confirmed_created_ids_and_ignores_foreign_o
     let (_da, a) = device();
     let (_df, foreign) = device();
     let (host, state) = server().await;
-    let created_ids = Arc::new(Mutex::new(Vec::<String>::new()));
-    let td = TrackingDrive::new(drive(&a, &host, "fresh").await, created_ids.clone());
+    let created_by_name = Arc::new(Mutex::new(HashMap::<String, String>::new()));
+    let td = TrackingDrive::new(drive(&a, &host, "fresh").await, created_by_name.clone());
 
     // Foreign concurrent initializer creates META with a different passphrase after preflight.
     foreign
@@ -426,21 +462,42 @@ async fn tracking_drive_records_only_confirmed_created_ids_and_ignores_foreign_o
     // 1) Existing META causes put_bytes_if_absent -> Ok(None) and sync -> SYNC_PASSPHRASE_MISMATCH;
     //    TrackingDrive MUST NOT record the foreign META's remote_id!
     assert!(td.put_bytes_if_absent(META, b"{}").await.unwrap().is_none());
-    assert!(created_ids.lock().unwrap().is_empty());
+    assert!(created_by_name.lock().unwrap().is_empty());
     assert_eq!(
         sync(&a, &td, "full", true).await.unwrap_err().code(),
         "SYNC_PASSPHRASE_MISMATCH"
     );
-    assert!(created_ids.lock().unwrap().is_empty());
+    assert!(created_by_name.lock().unwrap().is_empty());
 
-    // 2) Failed upload (503) MUST NOT record any remote_id!
+    // 2) Concurrently created foreign blob under `blobs/<hash>`:
+    //    `TrackingDrive::put_bytes` MUST reject with SYNC_REMOTE_ERROR without overwriting or recording!
     state.lock().unwrap().files.clear();
-    state.lock().unwrap().fail_blob = true;
-    let blob_name = format!("blobs/{}", sha(b"payload"));
-    assert!(td.put_bytes(&blob_name, b"SCE2-blob").await.is_err());
-    assert!(created_ids.lock().unwrap().is_empty());
+    let foreign_blob_name = format!("blobs/{}", sha(b"foreign-concurrent-blob"));
+    state
+        .lock()
+        .unwrap()
+        .files
+        .insert(foreign_blob_name.clone(), b"SCE2-foreign-bytes".to_vec());
+    assert_eq!(
+        td.put_bytes(&foreign_blob_name, b"SCE2-overwrite-attempt")
+            .await
+            .unwrap_err()
+            .code(),
+        "SYNC_REMOTE_ERROR"
+    );
+    assert_eq!(
+        state.lock().unwrap().files[&foreign_blob_name],
+        b"SCE2-foreign-bytes"
+    );
+    assert!(created_by_name.lock().unwrap().is_empty());
 
-    // 3) Successful creates record exact remote_ids once (deduplicated across subsequent updates).
+    // 3) Failed upload (503) on an untracked blob MUST NOT record any remote_id!
+    state.lock().unwrap().fail_blob = true;
+    let failed_blob_name = format!("blobs/{}", sha(b"our-new-blob"));
+    assert!(td.put_bytes(&failed_blob_name, b"SCE2-blob").await.is_err());
+    assert!(created_by_name.lock().unwrap().is_empty());
+
+    // 4) Successful creates record exact (name -> remote_id) and permit updates ONLY to owned IDs.
     state.lock().unwrap().fail_blob = false;
     assert!(td.put_bytes_if_absent(META, b"{}").await.unwrap().is_some());
     assert!(td.put_bytes_if_absent(META, b"{}").await.unwrap().is_none());
@@ -451,9 +508,18 @@ async fn tracking_drive_records_only_confirmed_created_ids_and_ignores_foreign_o
         .await
         .unwrap();
     assert_eq!(
-        *created_ids.lock().unwrap(),
-        vec![sha(META.as_bytes()), sha(b"devices/dev1.scsync")]
+        state.lock().unwrap().files["devices/dev1.scsync"],
+        b"SCE2-v2"
     );
+    assert_eq!(
+        state.lock().unwrap().files[&foreign_blob_name],
+        b"SCE2-foreign-bytes"
+    );
+    let expected = HashMap::from([
+        (META.to_owned(), sha(META.as_bytes())),
+        ("devices/dev1.scsync".to_owned(), sha(b"devices/dev1.scsync")),
+    ]);
+    assert_eq!(*created_by_name.lock().unwrap(), expected);
 }
 
 #[tokio::test]
@@ -497,14 +563,14 @@ async fn live_google_drive_appdata_two_device_e2ee_sync_and_refresh() {
     }
     let dev_a_cfg = a.current().await.unwrap();
     let dev_b_cfg = b.current().await.unwrap();
-    let created_ids = Arc::new(Mutex::new(Vec::<String>::new()));
+    let created_by_name = Arc::new(Mutex::new(HashMap::<String, String>::new()));
     let ta = TrackingDrive::new(
         GoogleDriveTarget::new(&a, &dev_a_cfg).unwrap(),
-        created_ids.clone(),
+        created_by_name.clone(),
     );
     let tb = TrackingDrive::new(
         GoogleDriveTarget::new(&b, &dev_b_cfg).unwrap(),
-        created_ids.clone(),
+        created_by_name.clone(),
     );
 
     // 1) Prove live 401 refresh works against https://oauth2.googleapis.com/token
@@ -526,8 +592,10 @@ async fn live_google_drive_appdata_two_device_e2ee_sync_and_refresh() {
         "401 refresh must rotate bare-UUID secret slot"
     );
 
-    async fn cleanup(ctx: &Context, created_ids: &Mutex<Vec<String>>) {
-        let ids = created_ids.lock().unwrap().clone();
+    async fn cleanup(ctx: &Context, created_by_name: &Mutex<HashMap<String, String>>) {
+        let mut ids: Vec<String> = created_by_name.lock().unwrap().values().cloned().collect();
+        ids.sort();
+        ids.dedup();
         if ids.is_empty() {
             return;
         }
@@ -650,7 +718,7 @@ async fn live_google_drive_appdata_two_device_e2ee_sync_and_refresh() {
     }
     .await;
 
-    cleanup(&a, &created_ids).await;
+    cleanup(&a, &created_by_name).await;
     if let Err(err) = res {
         panic!("live Google Drive appDataFolder E2EE sync test failed: {err}");
     }
