@@ -254,17 +254,11 @@ pub fn scrub_purged_lineage(
              SELECT s.id, s.purged FROM story s JOIN branch b ON s.parent_id = b.id
          ) SELECT 1 FROM branch WHERE purged = 0",
     )?;
-    let mut remaining = tx.prepare("SELECT seq FROM event WHERE story_id = ?1 AND purged = 0")?;
     for (story_id, ..) in lineage_of(tx, id)? {
         if survivors.exists([&story_id])? {
             break;
         }
-        let seqs = remaining
-            .query_map([&story_id], |r| r.get(0))?
-            .collect::<rusqlite::Result<Vec<i64>>>()?;
-        for seq in seqs {
-            erase_event(tx, &story_id, seq)?;
-        }
+        erase_events(tx, &story_id, (FIRST_SEQ, LAST_SEQ))?;
         if surfaces_installed(tx)? {
             for table in [
                 "read_annotations",

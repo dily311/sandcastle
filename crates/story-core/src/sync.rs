@@ -130,7 +130,7 @@ pub fn seed_event_hash(
     Ok(hash)
 }
 pub fn current_event_hash(tx: &Transaction<'_>, id: &str, seq: i64) -> Result<String> {
-    if let Some(hash)=tx.query_row("SELECT version_hash FROM event_version_ancestry WHERE story_id=? AND seq=? ORDER BY rev DESC LIMIT 1",(id,seq),|r|r.get(0)).optional()?{return Ok(hash)}
+    if let Some(hash)=tx.prepare_cached("SELECT version_hash FROM event_version_ancestry WHERE story_id=? AND seq=? ORDER BY rev DESC LIMIT 1")?.query_row((id,seq),|r|r.get(0)).optional()?{return Ok(hash)}
     seed_event_hash(tx, id, seq, None)
 }
 pub fn finalize_initial_event_hash(tx: &Transaction<'_>, id: &str, seq: i64) -> Result<()> {

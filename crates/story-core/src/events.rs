@@ -300,7 +300,7 @@ fn mutate_one(
         snapshot(tx, id, &e)?;
     }
     if matches!(op, EventMutation::Purge) {
-        erase_event(tx, id, seq)?;
+        erase_events(tx, id, (seq, seq))?;
     } else {
         with_new_version(tx, id, seq, || {
             let mut next_meta: Option<String> = None;
@@ -364,8 +364,31 @@ fn with_new_version(
     Ok(())
 }
 
-/// Leaves only a synchronizable tombstone of a physical event row.
-pub(crate) fn erase_event(tx: &Transaction<'_>, id: &str, seq: i64) -> Result<()> {
+/// Leaves only synchronizable tombstones of the story's own events in `range`.
+/// Works on the whole range at once because a purged story can hold tens of thousands.
+pub(crate) fn erase_events(tx: &Transaction<'_>, id: &str, range: (i64, i64)) -> Result<()> {
+    let (lo, hi) = range;
+    let versioned = sync_v8_installed(tx)?;
+    let mut tombstones = vec![];
+    if versioned {
+        let mut stmt = tx.prepare(
+            "SELECT *,'[]' audience FROM event
+             WHERE story_id=? AND seq BETWEEN ? AND ? AND purged=0",
+        )?;
+        let rows = stmt.query_map(params![id, lo, hi], |r| event_row(id, r))?;
+        for row in rows {
+            let mut e = row?;
+            let parent = current_event_hash(tx, id, e.seq)?;
+            e.purged = true;
+            let hash = event_version_hash(&e, &[], Some(&parent))?;
+            tombstones.push((e.seq, e.rev + 1, hash, parent));
+        }
+    }
+    tx.execute(
+        "UPDATE event SET body='',meta_json='{}',actor_name=NULL,place=NULL,
+         deleted=1,purged=1,rev=rev+1 WHERE story_id=? AND seq BETWEEN ? AND ? AND purged=0",
+        params![id, lo, hi],
+    )?;
     let mut dependents = vec![("event_audience", "seq")];
     if library::installed(tx)? {
         dependents.push(("event_swipes", "seq"));
@@ -376,20 +399,29 @@ pub(crate) fn erase_event(tx: &Transaction<'_>, id: &str, seq: i64) -> Result<()
     if surfaces_installed(tx)? {
         dependents.push(("read_annotations", "event_seq"));
     }
-    with_new_version(tx, id, seq, || {
+    for (table, column) in dependents {
         tx.execute(
-            "UPDATE event SET body='',meta_json='{}',actor_name=NULL,place=NULL,
-             deleted=1,purged=1,rev=rev+1 WHERE story_id=? AND seq=?",
-            (id, seq),
+            &format!("DELETE FROM {table} WHERE story_id=? AND {column} BETWEEN ? AND ?"),
+            params![id, lo, hi],
         )?;
-        for (table, column) in dependents {
-            tx.execute(
-                &format!("DELETE FROM {table} WHERE story_id=? AND {column}=?"),
-                (id, seq),
-            )?;
+    }
+    if versioned {
+        let device: String = tx.query_row(
+            "SELECT device_id FROM sync_device_config WHERE id=1",
+            [],
+            |r| r.get(0),
+        )?;
+        let now = now_ms();
+        let mut stamp = tx.prepare(
+            "UPDATE event SET base_rev=rev-1,origin_device_id=? WHERE story_id=? AND seq=?",
+        )?;
+        let mut link = tx.prepare("INSERT INTO event_version_ancestry VALUES(?,?,?,?,?,?,?)")?;
+        for (seq, rev, hash, parent) in tombstones {
+            stamp.execute(params![device, id, seq])?;
+            link.execute(params![id, seq, hash, parent, rev, device, now])?;
         }
-        Ok(())
-    })
+    }
+    Ok(())
 }
 
 pub fn channel_range(
