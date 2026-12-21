@@ -26,7 +26,7 @@ use crate::{
         stage12_contract::*,
     },
     lifecycle::AppLifecycleState,
-    AppState,
+    tavern_io, AppState,
 };
 
 use super::{
@@ -539,114 +539,23 @@ pub async fn tavern_import_chat_jsonl_v1(
     let raw_bytes = t::decode_import(&input.payload_base64)
         .map_err(|_| error("TAVERN_PARSE_ERROR"))?;
     let log = t::parse_chat_jsonl(&raw_bytes).map_err(|_| error("TAVERN_PARSE_ERROR"))?;
-    let persona_id = required(input.persona_id)?;
-    let character_id = required(input.character_id)?;
-    let story_id_opt = normalize_optional_id(input.story_id);
-    let title_opt = normalize_optional_id(input.title);
-    let channel = normalize_optional_id(input.channel).unwrap_or_else(|| "scene".into());
+    let target = tavern_io::ChatTarget {
+        story_id: normalize_optional_id(input.story_id),
+        title: normalize_optional_id(input.title),
+        persona_id: required(input.persona_id)?,
+        character_id: required(input.character_id)?,
+        channel: normalize_optional_id(input.channel).unwrap_or_else(|| "scene".into()),
+    };
     let hook = store.hook.clone();
-
-    let (story_id, imported_events, imported_swipes) = store
+    let chat = store
         .db
-        .execute_write(move |tx| {
-            s::person_name(tx, &persona_id)?;
-            s::person_name(tx, &character_id)?;
-            let sid = match story_id_opt {
-                Some(id) => {
-                    s::story(tx, &id)?;
-                    id
-                }
-                None => {
-                    let title = title_opt.unwrap_or_else(|| {
-                        if log.header.character_name.trim().is_empty() {
-                            "Imported Chat".into()
-                        } else {
-                            format!("{} — Imported", log.header.character_name.trim())
-                        }
-                    });
-                    let first_ts = log
-                        .messages
-                        .first()
-                        .and_then(|m| m.at_ms)
-                        .unwrap_or_else(s::now_ms);
-                    s::create_story(
-                        tx,
-                        s::CreateStoryInput {
-                            id: None,
-                            title,
-                            persona_id: Some(persona_id.clone()),
-                            clock_driver: "manual".into(),
-                            initial_clock_at_ms: first_ts,
-                            clock_cap_hours: None,
-                            meta_json: None,
-                        },
-                    )?
-                    .id
-                }
-            };
-            s::add_cast_member(tx, &sid, &character_id)?;
-            let audience = vec![persona_id.clone(), character_id.clone()];
-            let mut ev_count = 0u32;
-            let mut swipe_count = 0u32;
-
-            for msg in log.messages {
-                let (kind, actor_id) = if msg.is_system {
-                    ("system".to_owned(), None)
-                } else if msg.is_user {
-                    ("user".to_owned(), Some(persona_id.clone()))
-                } else {
-                    ("assistant".to_owned(), Some(character_id.clone()))
-                };
-                let initial_body = msg
-                    .swipes
-                    .first()
-                    .cloned()
-                    .unwrap_or_else(|| msg.mes.clone());
-                if initial_body.trim().is_empty() {
-                    continue;
-                }
-                let ev = s::append_event(
-                    tx,
-                    s::AppendEventInput {
-                        story_id: sid.clone(),
-                        uid: None,
-                        channel: channel.clone(),
-                        kind,
-                        actor_id,
-                        place: None,
-                        body: initial_body,
-                        audience_ids: audience.clone(),
-                        at_ms: msg.at_ms,
-                        meta_json: None,
-                    },
-                )?;
-                ev_count += 1;
-                if msg.swipes.len() > 1 {
-                    for alt in msg.swipes.iter().skip(1) {
-                        if !alt.trim().is_empty() {
-                            s::append_swipe(tx, hook.as_ref(), &sid, ev.seq, alt.clone())?;
-                            swipe_count += 1;
-                        }
-                    }
-                    let target_idx = (msg.swipe_id as u32).min((msg.swipes.len() - 1) as u32);
-                    let _ = s::mutate_event(
-                        tx,
-                        hook.as_ref(),
-                        &sid,
-                        ev.seq,
-                        s::EventMutation::SelectSwipe(target_idx),
-                    );
-                }
-            }
-            Ok((sid, ev_count, swipe_count))
-        })
+        .execute_write(move |tx| tavern_io::import_chat(tx, hook.as_ref(), log, target))
         .await
         .map_err(|e| track(&state, e))?;
-
     Ok(TavernImportChatJsonlResultV1 {
-        story_id,
-        imported_events,
-        imported_swipes,
+        story_id: chat.story_id,
+        imported_events: chat.events,
+        imported_swipes: chat.swipes,
     })
 }
 
@@ -665,59 +574,7 @@ pub async fn tavern_export_chat_jsonl_v1(
         .db
         .execute_read(move |tx| {
             let tl = s::timeline(tx, &sid, channel.as_deref(), &viewers, u32::MAX)?;
-            let user_name = tl
-                .story
-                .persona_id
-                .as_deref()
-                .and_then(|pid| s::person_name(tx, pid).ok())
-                .unwrap_or_else(|| "User".into());
-            let mut char_name = tl.story.title.clone();
-            let mut messages = Vec::with_capacity(tl.events.len());
-            for ev in tl.events {
-                if ev.kind == "chapter" {
-                    continue;
-                }
-                let is_user = ev.kind == "user"
-                    || (ev.actor_id.is_some() && ev.actor_id == tl.story.persona_id);
-                let is_system = ev.kind == "system" || ev.kind == "narrator";
-                let name = ev.actor_name.clone().unwrap_or_else(|| {
-                    if is_user {
-                        user_name.clone()
-                    } else if is_system {
-                        "System".into()
-                    } else {
-                        char_name.clone()
-                    }
-                });
-                if !is_user && !is_system && char_name == tl.story.title {
-                    char_name = name.clone();
-                }
-                let swipe_rows = s::list_swipes(tx, &sid, ev.seq).unwrap_or_default();
-                let swipe_id = swipe_rows
-                    .iter()
-                    .position(|sw| sw.is_active)
-                    .unwrap_or(0);
-                let swipes: Vec<String> = swipe_rows.into_iter().map(|sw| sw.body).collect();
-                messages.push(t::TavernChatMessage {
-                    name,
-                    is_user,
-                    is_system,
-                    send_date: Some(ev.at_ms.to_string()),
-                    mes: ev.body,
-                    swipes,
-                    swipe_id,
-                    at_ms: Some(ev.at_ms),
-                });
-            }
-            let log = t::TavernChatLog {
-                header: t::TavernChatHeader {
-                    user_name,
-                    character_name: char_name,
-                    create_date: Some(tl.story.created_at_ms.to_string()),
-                    chat_metadata: json!({ "sandcastleStoryId": tl.story.id }),
-                },
-                messages,
-            };
+            let log = tavern_io::chat_log(tx, &tl.story, tl.events)?;
             Ok((tl.story.title, log))
         })
         .await

@@ -1,6 +1,8 @@
 #![cfg_attr(not(test), deny(clippy::unwrap_used, clippy::expect_used))]
 pub mod surface_tags;
 pub use surface_tags::*;
+pub mod archive;
+pub use archive::*;
 pub mod export;
 pub use export::*;
 pub mod chat_jsonl;
@@ -28,6 +30,8 @@ pub enum TavernError {
     Invalid,
     #[error("Invalid regex script")]
     Regex,
+    #[error("Cannot write the archive")]
+    Write,
     #[error("Invalid JSON")]
     Json(#[from] serde_json::Error),
 }

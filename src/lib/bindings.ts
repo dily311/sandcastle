@@ -95,6 +95,13 @@ export const commands = {
 	tavernExportCharacterV1: (input: TavernExportCharacterInputV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<TavernExportResultV1>("tavern_export_character_v1", { input }, options),
 	tavernExportLorebookV1: (libraryItemId: string, options?: InvokeOptions) => __TAURI_INVOKE<TavernExportResultV1>("tavern_export_lorebook_v1", { libraryItemId }, options),
 	tavernExportBundleV1: (input: TavernExportBundleInputV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<TavernExportResultV1>("tavern_export_bundle_v1", { input }, options),
+	/**  Imports a `.charx` character or a ZIP of SillyTavern's `data/default-user`. */
+	tavernImportArchiveV1: (sourcePath: string, options?: InvokeOptions) => __TAURI_INVOKE<TavernArchiveImportResultV1>("tavern_import_archive_v1", { sourcePath }, options),
+	tavernExportArchiveV1: (input: TavernArchiveExportInputV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<TavernArchiveCountsV1>("tavern_export_archive_v1", { input }, options),
+	/**  Adds every image of a ZIP as an expression. Folders become versions: `v1/smile`. */
+	assetsImportZipV1: (input: AssetImportZipInputV1, options?: InvokeOptions) => __TAURI_INVOKE<AssetImportZipResultV1>("assets_import_zip_v1", { input }, options),
+	/**  Turns dropped or picked content into a path, for platforms whose pickers give no real path. */
+	fileStageV1: (input: FileStageInputV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<string>("file_stage_v1", { input }, options),
 	storyListCastV1: (storyId: string, options?: InvokeOptions) => __TAURI_INVOKE<CastMemberV1[]>("story_list_cast_v1", { storyId }, options),
 	storyAddCastMemberV1: (storyId: string, personId: string, options?: InvokeOptions) => __TAURI_INVOKE<CastMemberV1[]>("story_add_cast_member_v1", { storyId, personId }, options),
 	storyRemoveCastMemberV1: (storyId: string, personId: string, options?: InvokeOptions) => __TAURI_INVOKE<CastMemberV1[]>("story_remove_cast_member_v1", { storyId, personId }, options),
@@ -140,6 +147,7 @@ export const commands = {
 
 /** Events */
 export const events = {
+	archiveProgressV1: makeEvent<ArchiveProgressV1, ArchiveProgressV1>("archive-progress-v1"),
 	taskEvent: makeEvent<TaskEventV1_Serialize, TaskEventV1_Deserialize>("task://event"),
 };
 
@@ -219,6 +227,28 @@ export type AppendEventInputV1_Serialize = {
 	atMs: string | null,
 	metaJson: string | null,
 };
+
+export type ArchiveProgressV1 = {
+	path: string,
+	done: number,
+	total: number,
+};
+
+export type AssetImportZipInputV1 = {
+	targetKind: AssetTargetKindV1,
+	targetId: string,
+	sourcePath: string,
+	/**  Drops the current expressions first. Otherwise same labels are replaced and others stay. */
+	replaceAll: boolean,
+};
+
+export type AssetImportZipResultV1 = {
+	/**  Labels in archive order. */
+	labels: string[],
+	skipped: string[],
+};
+
+export type AssetTargetKindV1 = "person" | "story";
 
 export type AttemptRecordV1 = AttemptRecordV1_Serialize | AttemptRecordV1_Deserialize;
 
@@ -865,6 +895,22 @@ export type FakeTaskSpecV1_Serialize = {
 	specVersion: number,
 	scopeKey: string,
 	behavior: FakeBehaviorV1_Serialize,
+};
+
+export type FileStageInputV1 = FileStageInputV1_Serialize | FileStageInputV1_Deserialize;
+
+export type FileStageInputV1_Deserialize = {
+	fileName: string,
+	dataBase64: string,
+	/**  Path from an earlier call, to continue a file sent in pieces. */
+	appendTo?: string | null,
+};
+
+export type FileStageInputV1_Serialize = {
+	fileName: string,
+	dataBase64: string,
+	/**  Path from an earlier call, to continue a file sent in pieces. */
+	appendTo: string | null,
 };
 
 export type ForkStoryInputV1 = {
@@ -2612,6 +2658,42 @@ export type TaskSubmitResultV1_Serialize = {
 	task: TaskRecordV1_Serialize,
 	deduplicated: boolean,
 };
+
+/**  Counts of one import or export. `warnings` names what was left out. */
+export type TavernArchiveCountsV1 = {
+	characters: number,
+	personas: number,
+	images: number,
+	chats: number,
+	lorebooks: number,
+	presets: number,
+	regexSets: number,
+	quickReplies: number,
+	warnings: string[],
+};
+
+export type TavernArchiveExportInputV1 = TavernArchiveExportInputV1_Serialize | TavernArchiveExportInputV1_Deserialize;
+
+export type TavernArchiveExportInputV1_Deserialize = {
+	destPath: string,
+	/**  One character as `.charx`. Without it, everything as a SillyTavern `default-user` ZIP. */
+	personId?: string | null,
+};
+
+export type TavernArchiveExportInputV1_Serialize = {
+	destPath: string,
+	/**  One character as `.charx`. Without it, everything as a SillyTavern `default-user` ZIP. */
+	personId: string | null,
+};
+
+export type TavernArchiveImportResultV1 = {
+	kind: TavernArchiveKindV1,
+	createdPersonIds: string[],
+	createdStoryIds: string[],
+	counts: TavernArchiveCountsV1,
+};
+
+export type TavernArchiveKindV1 = "charx" | "user_folder";
 
 export type TavernDetectedKindV1 = "character" | "preset" | "lorebook" | "regex" | "quick_reply";
 

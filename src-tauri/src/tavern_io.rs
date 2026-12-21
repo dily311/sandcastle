@@ -1,0 +1,932 @@
+//! Moves characters, images, chats, and library items between the store and SillyTavern files.
+//! Images are staged as blobs first; the rows that name them commit together afterwards.
+
+use std::{
+    collections::{HashMap, HashSet},
+    fs::File,
+    io::BufReader,
+    path::Path,
+    time::{Duration, Instant},
+};
+
+use story_core::{self as s, StoryCoreError::Domain, StoryTransaction as Tx};
+use sync_core::blobs::{self, Blob};
+use tavern::{self as t, Archive, ArchiveWriter, CharxImage, ImageSlot, UserFile};
+use tokio::runtime::Handle;
+
+use crate::{ipc::*, story_store::StoryStore};
+
+pub type Progress<'a> = &'a dyn Fn(u32, u32);
+const PARSE: s::StoryCoreError = Domain("TAVERN_PARSE_ERROR");
+const EXPORT: s::StoryCoreError = Domain("TAVERN_EXPORT_ERROR");
+const EVERY: Duration = Duration::from_millis(100);
+
+fn parse_error(err: t::TavernError) -> s::StoryCoreError {
+    match err {
+        t::TavernError::Limit => Domain("TAVERN_IMPORT_TOO_LARGE"),
+        t::TavernError::Regex => s::INVALID,
+        _ => PARSE,
+    }
+}
+
+struct Ticker<'a> {
+    report: Progress<'a>,
+    total: u32,
+    done: u32,
+    last: Option<Instant>,
+}
+impl<'a> Ticker<'a> {
+    fn new(report: Progress<'a>, total: usize) -> Self {
+        Self {
+            report,
+            total: total as u32,
+            done: 0,
+            last: None,
+        }
+    }
+    fn tick(&mut self) {
+        self.done += 1;
+        if self.done == self.total || self.last.is_none_or(|at| at.elapsed() >= EVERY) {
+            self.last = Some(Instant::now());
+            (self.report)(self.done, self.total);
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Single files
+// ---------------------------------------------------------------------------
+
+pub struct Decoded {
+    pub kind: t::Kind,
+    pub person: Option<s::CreatePersonInput>,
+    pub items: Vec<s::LibraryInput>,
+    pub greetings: u32,
+    /// The picture that carried the card.
+    pub avatar: Option<Vec<u8>>,
+}
+
+fn json(value: impl serde::Serialize) -> s::Result<String> {
+    serde_json::to_string(&value).map_err(|_| s::INVALID)
+}
+
+/// `scope` applies to library files. Everything inside a character belongs to that character.
+pub fn decode(bytes: Vec<u8>, name: &str, scope: (&str, Option<String>)) -> s::Result<Decoded> {
+    let kind = t::detect(&bytes).map_err(parse_error)?;
+    let mut out = Decoded {
+        kind,
+        person: None,
+        items: vec![],
+        greetings: 0,
+        avatar: None,
+    };
+    let (mut scope, mut owner) = (scope.0.to_owned(), scope.1);
+    let mut rows: Vec<(&str, String, Option<String>)> = vec![];
+    if kind == t::Kind::Character {
+        let card = t::parse_card(&bytes).map_err(parse_error)?;
+        out.greetings = card.alternate_greetings.len() as u32;
+        let id = s::new_id();
+        scope = "character".into();
+        owner = Some(id.clone());
+        out.person = Some(s::CreatePersonInput {
+            id: Some(id),
+            kind: "character".into(),
+            name: card.name.clone(),
+            card_json: Some(json(&card)?),
+            meta_json: Some(json(serde_json::json!({"creator_notes":card.creator_notes,"tags":card.tags}))?),
+        });
+        if let Some(book) = card.character_book {
+            rows.push(("lorebook", json(book)?, None));
+        }
+        if !card.regex_scripts.is_empty() {
+            rows.push(("regex", json(card.regex_scripts)?, None));
+        }
+        out.avatar = t::image_type(&bytes).is_some().then_some(bytes);
+    } else {
+        let raw = String::from_utf8(bytes).map_err(|_| PARSE)?;
+        let bytes = raw.as_bytes();
+        let (label, data) = match kind {
+            t::Kind::Preset => {
+                let preset = t::parse_preset(bytes).map_err(parse_error)?;
+                if !preset.regex_scripts.is_empty() {
+                    rows.push(("regex", json(&preset.regex_scripts)?, None));
+                }
+                ("preset", json(preset)?)
+            }
+            t::Kind::Lorebook => ("lorebook", json(t::parse_lorebook(bytes).map_err(parse_error)?)?),
+            t::Kind::Regex => ("regex", json(t::parse_regex_scripts(bytes).map_err(parse_error)?)?),
+            t::Kind::QuickReply => ("quick_reply", json(t::parse_quick_replies(bytes).map_err(parse_error)?)?),
+            t::Kind::Character => return Err(s::INVALID),
+        };
+        rows.insert(0, (label, data, Some(raw)));
+    }
+    out.items = rows
+        .into_iter()
+        .map(|(kind, data_json, raw_json)| s::LibraryInput {
+            id: None,
+            kind: kind.into(),
+            name: name.to_owned(),
+            scope: scope.clone(),
+            scope_id: owner.clone(),
+            enabled: true,
+            sort_order: 0,
+            data_json,
+            raw_json,
+        })
+        .collect();
+    Ok(out)
+}
+
+fn stage_image(dir: &Path, bytes: &[u8]) -> s::Result<Blob> {
+    let (mime, _) = t::image_type(bytes).ok_or(s::INVALID)?;
+    Blob::stage(dir, mime, bytes)
+}
+
+fn place(assets: &mut s::EntityAssets, slot: ImageSlot, sha: String) {
+    match slot {
+        ImageSlot::Avatar => assets.avatar_blob_sha256 = Some(sha),
+        ImageSlot::Background => assets.background_blob_sha256 = Some(sha),
+        ImageSlot::Expression(label) => match assets.expressions.iter_mut().find(|(l, _)| *l == label) {
+            Some((_, old)) => *old = sha,
+            None => assets.expressions.push((label, sha)),
+        },
+    }
+}
+
+fn register(tx: &Tx<'_>, assets: &mut s::EntityAssets, images: Vec<(ImageSlot, Blob)>) -> s::Result<()> {
+    for (slot, blob) in images {
+        blob.register(tx)?;
+        place(assets, slot, blob.sha256);
+    }
+    Ok(())
+}
+
+pub type Created = (Option<s::PersonRecord>, Vec<s::LibraryItem>);
+pub async fn commit(store: &StoryStore, decoded: Decoded, mut images: Vec<(ImageSlot, Blob)>) -> s::Result<Created> {
+    if let Some(avatar) = &decoded.avatar {
+        if !images.iter().any(|(slot, _)| *slot == ImageSlot::Avatar) {
+            images.push((ImageSlot::Avatar, stage_image(&store.data_dir, avatar)?));
+        }
+    }
+    let Decoded { person, items, .. } = decoded;
+    store
+        .db
+        .execute_write(move |tx| {
+            let mut person = person.map(|p| s::create_person(tx, p)).transpose()?;
+            if let Some(created) = person.as_mut().filter(|_| !images.is_empty()) {
+                let mut assets = s::EntityAssets::default();
+                register(tx, &mut assets, images)?;
+                *created = s::set_person_assets(tx, &created.id, &assets)?;
+            }
+            let items = items.into_iter().map(|x| s::library_upsert(tx, x)).collect::<s::Result<_>>()?;
+            Ok((person, items))
+        })
+        .await
+}
+
+// ---------------------------------------------------------------------------
+// Chats
+// ---------------------------------------------------------------------------
+
+pub struct ChatTarget {
+    pub story_id: Option<String>,
+    pub title: Option<String>,
+    pub persona_id: String,
+    pub character_id: String,
+    pub channel: String,
+}
+pub struct ImportedChat {
+    pub story_id: String,
+    pub events: u32,
+    pub swipes: u32,
+}
+
+pub fn import_chat(tx: &Tx<'_>, hook: &dyn s::EventMutationHook, log: t::TavernChatLog, target: ChatTarget) -> s::Result<ImportedChat> {
+    let ChatTarget {
+        story_id,
+        title,
+        persona_id,
+        character_id,
+        channel,
+    } = target;
+    s::person_name(tx, &persona_id)?;
+    s::person_name(tx, &character_id)?;
+    let created = story_id.is_none();
+    let story_id = match story_id {
+        Some(id) => s::story(tx, &id)?.id,
+        None => {
+            let name = log.header.character_name.trim();
+            let title = title.unwrap_or_else(|| match name {
+                "" => "Imported Chat".into(),
+                name => format!("{name} — Imported"),
+            });
+            s::create_story(
+                tx,
+                s::CreateStoryInput {
+                    id: None,
+                    title,
+                    persona_id: Some(persona_id.clone()),
+                    clock_driver: "manual".into(),
+                    initial_clock_at_ms: log.messages.iter().find_map(|m| m.at_ms).unwrap_or_else(s::now_ms),
+                    clock_cap_hours: None,
+                    meta_json: None,
+                },
+            )?
+            .id
+        }
+    };
+    s::add_cast_member(tx, &story_id, &character_id)?;
+    let audience = vec![persona_id.clone(), character_id.clone()];
+    let mut out = ImportedChat {
+        story_id,
+        events: 0,
+        swipes: 0,
+    };
+    for msg in log.messages {
+        let (kind, actor_id) = if msg.is_system {
+            ("system", None)
+        } else if msg.is_user {
+            ("user", Some(persona_id.clone()))
+        } else {
+            ("assistant", Some(character_id.clone()))
+        };
+        let body = msg.swipes.first().unwrap_or(&msg.mes).clone();
+        if body.trim().is_empty() {
+            continue;
+        }
+        let event = s::append_event(
+            tx,
+            s::AppendEventInput {
+                story_id: out.story_id.clone(),
+                uid: None,
+                channel: channel.clone(),
+                kind: kind.into(),
+                actor_id,
+                place: None,
+                body,
+                audience_ids: audience.clone(),
+                at_ms: msg.at_ms,
+                meta_json: None,
+            },
+        )?;
+        out.events += 1;
+        let mut chosen = None;
+        for (i, swipe) in msg.swipes.iter().enumerate().skip(1).filter(|(_, swipe)| !swipe.trim().is_empty()) {
+            let (_, index) = s::append_swipe(tx, hook, &out.story_id, event.seq, swipe.clone())?;
+            out.swipes += 1;
+            if i == msg.swipe_id {
+                chosen = Some(index);
+            }
+        }
+        if msg.swipes.len() > 1 {
+            s::mutate_event(tx, hook, &out.story_id, event.seq, s::EventMutation::SelectSwipe(chosen.unwrap_or(0)))?;
+        }
+    }
+    // A new story continues where the chat ended.
+    let last = s::timeline(tx, &out.story_id, None, &[], 1)?.events.pop();
+    if let Some(event) = last.filter(|_| created) {
+        s::set_clock(
+            tx,
+            s::SetClockInput {
+                story_id: out.story_id.clone(),
+                driver: None,
+                clock_at_ms: Some(event.at_ms),
+                paused: None,
+                story_cap_hours: None,
+                clear_story_cap: Some(false),
+            },
+        )?;
+    }
+    Ok(out)
+}
+
+pub fn chat_log(tx: &Tx<'_>, story: &s::StoryRecord, events: Vec<s::EventRecord>) -> s::Result<t::TavernChatLog> {
+    let persona = story.persona_id.as_deref();
+    let user_name = persona.and_then(|id| s::person_name(tx, id).ok()).unwrap_or_else(|| "User".into());
+    let mut character_name = None;
+    let mut messages = Vec::with_capacity(events.len());
+    for event in events.into_iter().filter(|e| e.kind != "chapter") {
+        let is_user = event.kind == "user" || (event.actor_id.is_some() && event.actor_id.as_deref() == persona);
+        let is_system = matches!(event.kind.as_str(), "system" | "narrator");
+        let name = match event.actor_name {
+            Some(name) => name,
+            None if is_user => user_name.clone(),
+            None if is_system => "System".into(),
+            None => character_name.clone().unwrap_or_else(|| story.title.clone()),
+        };
+        if !is_user && !is_system && character_name.is_none() {
+            character_name = Some(name.clone());
+        }
+        let swipes = s::list_swipes(tx, &story.id, event.seq)?;
+        messages.push(t::TavernChatMessage {
+            name,
+            is_user,
+            is_system,
+            send_date: Some(event.at_ms.to_string()),
+            mes: event.body,
+            swipe_id: swipes.iter().position(|x| x.is_active).unwrap_or(0),
+            swipes: swipes.into_iter().map(|x| x.body).collect(),
+            at_ms: Some(event.at_ms),
+        });
+    }
+    Ok(t::TavernChatLog {
+        header: t::TavernChatHeader {
+            user_name,
+            character_name: character_name.unwrap_or_else(|| story.title.clone()),
+            create_date: Some(story.created_at_ms.to_string()),
+            chat_metadata: serde_json::json!({ "sandcastleStoryId": story.id }),
+        },
+        messages,
+    })
+}
+
+// ---------------------------------------------------------------------------
+// Archive import
+// ---------------------------------------------------------------------------
+
+type Source = Archive<BufReader<File>>;
+fn open(path: &Path) -> s::Result<Source> {
+    Archive::open(BufReader::new(File::open(path)?)).map_err(parse_error)
+}
+
+/// Runs on a blocking thread because archives are read synchronously.
+pub fn import_archive(store: &StoryStore, path: &Path, progress: Progress<'_>) -> s::Result<TavernArchiveImportResultV1> {
+    let mut archive = open(path)?;
+    if archive.is_charx() {
+        return import_charx(store, &mut archive, path, progress);
+    }
+    if !archive.entries.iter().any(|e| e.user_file().is_some()) {
+        return Err(PARSE);
+    }
+    let mut import = FolderImport {
+        store,
+        db: Handle::current(),
+        out: empty(TavernArchiveKindV1::UserFolder),
+        ticker: Ticker::new(progress, archive.entries.len()),
+    };
+    import.out.counts.warnings.append(&mut archive.skipped);
+    import.run(&mut archive)?;
+    Ok(import.out)
+}
+
+fn empty(kind: TavernArchiveKindV1) -> TavernArchiveImportResultV1 {
+    TavernArchiveImportResultV1 {
+        kind,
+        created_person_ids: vec![],
+        created_story_ids: vec![],
+        counts: Default::default(),
+    }
+}
+
+fn import_charx(store: &StoryStore, archive: &mut Source, path: &Path, progress: Progress<'_>) -> s::Result<TavernArchiveImportResultV1> {
+    let mut out = empty(TavernArchiveKindV1::Charx);
+    let charx = archive.charx().map_err(parse_error)?;
+    let name = path.file_stem().and_then(|n| n.to_str()).unwrap_or("character");
+    let decoded = decode(charx.card, name, ("global", None))?;
+    if decoded.person.is_none() {
+        return Err(PARSE);
+    }
+    let mut ticker = Ticker::new(progress, charx.images.len());
+    let mut images = vec![];
+    for (slot, image) in charx.images {
+        let staged = match image {
+            CharxImage::Entry(entry) => archive.read(&entry).map_err(parse_error),
+            CharxImage::Inline(bytes) => Ok(bytes),
+        }
+        .and_then(|bytes| stage_image(&store.data_dir, &bytes));
+        match staged {
+            Ok(blob) => images.push((slot, blob)),
+            Err(s::StoryCoreError::Io(err)) => return Err(err.into()),
+            Err(_) => out.counts.warnings.push(format!("{slot:?}")),
+        }
+        ticker.tick();
+    }
+    if charx.skipped > 0 {
+        out.counts.warnings.push(format!("{} assets are remote, missing, or not images", charx.skipped));
+    }
+    out.counts.warnings.append(&mut archive.skipped);
+    out.counts.images = images.len() as u32;
+    let (person, items) = Handle::current().block_on(commit(store, decoded, images))?;
+    out.counts.characters = 1;
+    out.counts.count_items(&items);
+    out.created_person_ids.extend(person.map(|p| p.id));
+    Ok(out)
+}
+
+impl TavernArchiveCountsV1 {
+    fn count_items(&mut self, items: &[s::LibraryItem]) {
+        for item in items {
+            match item.kind.as_str() {
+                "lorebook" => self.lorebooks += 1,
+                "preset" => self.presets += 1,
+                "regex" => self.regex_sets += 1,
+                _ => self.quick_replies += 1,
+            }
+        }
+    }
+}
+
+struct FolderImport<'a> {
+    store: &'a StoryStore,
+    db: Handle,
+    out: TavernArchiveImportResultV1,
+    ticker: Ticker<'a>,
+}
+impl FolderImport<'_> {
+    fn warn(&mut self, name: &str, err: &s::StoryCoreError) {
+        self.out.counts.warnings.push(format!("{name}: {}", err.code()));
+    }
+    /// One broken file does not stop the rest. A lost database or a full disk does.
+    fn keep<T>(&mut self, name: &str, result: s::Result<T>) -> s::Result<Option<T>> {
+        match result {
+            Ok(value) => Ok(Some(value)),
+            Err(err @ (s::StoryCoreError::Io(_) | s::StoryCoreError::ActorLost | s::StoryCoreError::Unavailable)) => Err(err),
+            Err(err) => {
+                self.warn(name, &err);
+                Ok(None)
+            }
+        }
+    }
+    fn run(&mut self, archive: &mut Source) -> s::Result<()> {
+        let mut files: Vec<(UserFile, t::ArchiveEntry)> = vec![];
+        let mut backgrounds = 0;
+        for entry in &archive.entries {
+            match entry.user_file() {
+                Some(UserFile::Background) => backgrounds += 1,
+                Some(kind) => files.push((kind, entry.clone())),
+                None => {}
+            }
+        }
+        if backgrounds > 0 {
+            self.out.counts.warnings.push(format!("backgrounds: {backgrounds} images have no place here"));
+        }
+        let mut images: HashMap<String, Vec<(String, t::ArchiveEntry)>> = HashMap::new();
+        let mut avatars = HashMap::new();
+        let mut chats = vec![];
+        let mut characters = vec![];
+        let mut library = vec![];
+        let mut settings = None;
+        let mut personas_file = None;
+        for (kind, entry) in files {
+            match kind {
+                UserFile::Character => characters.push(entry),
+                UserFile::CharacterImage(owner, label) => images.entry(owner).or_default().push((label, entry)),
+                UserFile::Chat(owner) => chats.push((owner, entry)),
+                UserFile::Settings => settings = Some(entry),
+                UserFile::Personas => personas_file = Some(entry),
+                UserFile::PersonaAvatar => {
+                    avatars.insert(entry.name().to_owned(), entry);
+                }
+                UserFile::Lorebook | UserFile::Preset | UserFile::QuickReply | UserFile::Regex => library.push(entry),
+                UserFile::Background => {}
+            }
+        }
+        self.ticker.total = (characters.len() + library.len() + chats.len() + 1) as u32;
+
+        for entry in library {
+            let result = archive.read(&entry).map_err(parse_error).and_then(|bytes| {
+                let decoded = decode(bytes, entry.stem(), ("global", None))?;
+                if decoded.person.is_some() {
+                    return Err(PARSE);
+                }
+                self.db.block_on(commit(self.store, decoded, vec![]))
+            });
+            if let Some((_, items)) = self.keep(entry.name(), result)? {
+                self.out.counts.count_items(&items);
+            }
+            self.ticker.tick();
+        }
+
+        let mut ids: HashMap<String, String> = HashMap::new();
+        for entry in characters {
+            let owned = images.remove(entry.stem()).unwrap_or_default();
+            let result = self.character(archive, &entry, owned);
+            if let Some(id) = self.keep(entry.name(), result)? {
+                ids.insert(entry.stem().to_owned(), id);
+            }
+            self.ticker.tick();
+        }
+        for owner in images.into_keys() {
+            self.warn(&owner, &Domain("PERSON_NOT_FOUND"));
+        }
+
+        let personas = self.personas(archive, settings, personas_file, &avatars)?;
+        self.ticker.tick();
+        for (owner, entry) in chats {
+            let result = match ids.get(&owner) {
+                Some(character) => self.chat(archive, &entry, character, &personas),
+                None => Err(Domain("PERSON_NOT_FOUND")),
+            };
+            if let Some(chat) = self.keep(&format!("{owner}/{}", entry.name()), result)? {
+                self.out.counts.chats += 1;
+                self.out.created_story_ids.push(chat);
+            }
+            self.ticker.tick();
+        }
+        Ok(())
+    }
+    fn character(&mut self, archive: &mut Source, entry: &t::ArchiveEntry, images: Vec<(String, t::ArchiveEntry)>) -> s::Result<String> {
+        let decoded = decode(archive.read(entry).map_err(parse_error)?, entry.stem(), ("global", None))?;
+        if decoded.person.is_none() {
+            return Err(PARSE);
+        }
+        let mut taken = HashSet::new();
+        let mut staged = vec![];
+        for (label, image) in images {
+            let result = archive
+                .read(&image)
+                .map_err(parse_error)
+                .and_then(|bytes| stage_image(&self.store.data_dir, &bytes));
+            if let Some(blob) = self.keep(image.name(), result)? {
+                staged.push((ImageSlot::Expression(t::unique(&label, &mut taken)), blob));
+            }
+        }
+        let count = staged.len() as u32;
+        let (person, items) = self.db.block_on(commit(self.store, decoded, staged))?;
+        let id = person.ok_or(PARSE)?.id;
+        self.out.counts.characters += 1;
+        self.out.counts.images += count;
+        self.out.counts.count_items(&items);
+        self.out.created_person_ids.push(id.clone());
+        Ok(id)
+    }
+    /// Created personas by name.
+    fn personas(
+        &mut self,
+        archive: &mut Source,
+        settings: Option<t::ArchiveEntry>,
+        file: Option<t::ArchiveEntry>,
+        avatars: &HashMap<String, t::ArchiveEntry>,
+    ) -> s::Result<HashMap<String, String>> {
+        let mut personas = vec![];
+        let mut seen = HashSet::new();
+        for entry in file.iter().chain(&settings) {
+            let result = archive.read(entry).map_err(parse_error).and_then(|b| t::parse_personas(&b).map_err(parse_error));
+            for persona in self.keep(entry.name(), result)?.unwrap_or_default() {
+                if seen.insert(persona.avatar.clone()) {
+                    personas.push(persona);
+                }
+            }
+        }
+        if let Some(entry) = &settings {
+            let result = archive.read(entry).map_err(parse_error).and_then(|b| t::settings_regex(&b).map_err(parse_error));
+            let scripts = self.keep(entry.name(), result)?.unwrap_or_default();
+            if !scripts.is_empty() {
+                let decoded = decode(json(scripts)?.into_bytes(), "SillyTavern", ("global", None));
+                let result = decoded.and_then(|decoded| self.db.block_on(commit(self.store, decoded, vec![])));
+                if let Some((_, items)) = self.keep("settings.json", result)? {
+                    self.out.counts.count_items(&items);
+                }
+            }
+        }
+        let mut ids = HashMap::new();
+        for persona in personas {
+            let mut images = vec![];
+            if let Some(entry) = avatars.get(&persona.avatar) {
+                let result = archive
+                    .read(entry)
+                    .map_err(parse_error)
+                    .and_then(|bytes| stage_image(&self.store.data_dir, &bytes));
+                images.extend(self.keep(entry.name(), result)?.map(|blob| (ImageSlot::Avatar, blob)));
+            }
+            let id = self.persona(&persona.name, &persona.description, images)?;
+            ids.entry(persona.name).or_insert(id);
+        }
+        Ok(ids)
+    }
+    fn persona(&mut self, name: &str, description: &str, images: Vec<(ImageSlot, Blob)>) -> s::Result<String> {
+        let card = t::Card {
+            name: name.into(),
+            description: description.into(),
+            ..Default::default()
+        };
+        let decoded = Decoded {
+            kind: t::Kind::Character,
+            person: Some(s::CreatePersonInput {
+                id: None,
+                kind: "persona".into(),
+                name: name.into(),
+                card_json: Some(json(card)?),
+                meta_json: None,
+            }),
+            items: vec![],
+            greetings: 0,
+            avatar: None,
+        };
+        let (person, _) = self.db.block_on(commit(self.store, decoded, images))?;
+        let id = person.ok_or(PARSE)?.id;
+        self.out.counts.personas += 1;
+        self.out.created_person_ids.push(id.clone());
+        Ok(id)
+    }
+    fn chat(&mut self, archive: &mut Source, entry: &t::ArchiveEntry, character: &str, personas: &HashMap<String, String>) -> s::Result<String> {
+        let log = t::parse_chat_jsonl(&archive.read(entry).map_err(parse_error)?).map_err(parse_error)?;
+        let name = log.messages.iter().find(|m| m.is_user).map_or(&log.header.user_name, |m| &m.name);
+        let name = if name.trim().is_empty() { "User" } else { name.trim() }.to_owned();
+        let persona_id = match personas.get(&name) {
+            Some(id) => id.clone(),
+            None => {
+                // Reuse a persona already in the app before making one for this chat.
+                let wanted = name.clone();
+                let found = self.db.block_on(self.store.db.execute_read(move |tx| {
+                    Ok(s::list_people(tx, false)?
+                        .into_iter()
+                        .find(|p| p.kind == "persona" && p.name == wanted)
+                        .map(|p| p.id))
+                }))?;
+                match found {
+                    Some(id) => id,
+                    None => self.persona(&name, "", vec![])?,
+                }
+            }
+        };
+        let target = ChatTarget {
+            story_id: None,
+            title: Some(entry.stem().to_owned()),
+            persona_id,
+            character_id: character.into(),
+            channel: "scene".into(),
+        };
+        let hook = self.store.hook.clone();
+        let chat = self
+            .db
+            .block_on(self.store.db.execute_write(move |tx| import_chat(tx, hook.as_ref(), log, target)))?;
+        Ok(chat.story_id)
+    }
+}
+
+pub fn import_images(store: &StoryStore, input: AssetImportZipInputV1, progress: Progress<'_>) -> s::Result<AssetImportZipResultV1> {
+    let mut archive = open(Path::new(&input.source_path))?;
+    let images = archive.labelled_images().map_err(parse_error)?;
+    if images.is_empty() {
+        return Err(PARSE);
+    }
+    let mut ticker = Ticker::new(progress, images.len());
+    let mut labels = vec![];
+    let mut skipped = std::mem::take(&mut archive.skipped);
+    let mut staged = vec![];
+    for (label, entry) in images {
+        let blob = archive
+            .read(&entry)
+            .map_err(parse_error)
+            .and_then(|bytes| stage_image(&store.data_dir, &bytes));
+        match blob {
+            Ok(blob) => {
+                labels.push(label.clone());
+                staged.push((ImageSlot::Expression(label), blob));
+            }
+            Err(err @ s::StoryCoreError::Io(_)) => return Err(err),
+            Err(_) => skipped.push(entry.path.join("/")),
+        }
+        ticker.tick();
+    }
+    if staged.is_empty() {
+        return Err(PARSE);
+    }
+    Handle::current().block_on(store.db.execute_write(move |tx| {
+        let id = &input.target_id;
+        let meta = match input.target_kind {
+            AssetTargetKindV1::Person => s::person(tx, id)?.meta_json,
+            AssetTargetKindV1::Story => s::story(tx, id)?.meta_json,
+        };
+        let mut assets = s::EntityAssets::from_meta(&meta);
+        if input.replace_all {
+            assets.expressions.clear();
+        }
+        register(tx, &mut assets, staged)?;
+        match input.target_kind {
+            AssetTargetKindV1::Person => s::set_person_assets(tx, id, &assets).map(drop),
+            AssetTargetKindV1::Story => s::set_story_assets(tx, id, &assets).map(drop),
+        }
+    }))?;
+    Ok(AssetImportZipResultV1 { labels, skipped })
+}
+
+// ---------------------------------------------------------------------------
+// Archive export
+// ---------------------------------------------------------------------------
+
+/// The person's card with its own lorebook and scripts put back inside.
+pub fn card_of(person: &s::PersonRecord, library: &[s::LibraryItem]) -> t::Card {
+    let mut card: t::Card = serde_json::from_str(&person.card_json).unwrap_or_default();
+    card.name = person.name.clone();
+    let owned = library
+        .iter()
+        .filter(|x| x.scope == "character" && x.scope_id.as_deref() == Some(&person.id));
+    for item in owned {
+        if item.kind == "lorebook" && card.character_book.is_none() {
+            card.character_book = serde_json::from_str(&item.data_json).ok();
+        } else if item.kind == "regex" && card.regex_scripts.is_empty() {
+            card.regex_scripts = serde_json::from_str(&item.data_json).unwrap_or_default();
+        }
+    }
+    card
+}
+
+fn slots(assets: s::EntityAssets) -> Vec<(ImageSlot, String)> {
+    let avatar = assets.avatar_blob_sha256.map(|sha| (ImageSlot::Avatar, sha));
+    let background = assets.background_blob_sha256.map(|sha| (ImageSlot::Background, sha));
+    let expressions = assets.expressions.into_iter().map(|(label, sha)| (ImageSlot::Expression(label), sha));
+    avatar.into_iter().chain(background).chain(expressions).collect()
+}
+
+/// The avatar as PNG, because only PNG can carry a card.
+pub fn avatar_png(dir: &Path, person: &s::PersonRecord) -> Option<Vec<u8>> {
+    let sha = s::EntityAssets::from_meta(&person.meta_json).avatar_blob_sha256?;
+    let bytes = blobs::read(dir, &sha).ok()?;
+    if t::image_type(&bytes)?.1 == "png" {
+        return Some(bytes);
+    }
+    let mut png = std::io::Cursor::new(vec![]);
+    image::load_from_memory(&bytes).ok()?.write_to(&mut png, image::ImageFormat::Png).ok()?;
+    Some(png.into_inner())
+}
+
+/// The finished archive replaces `dest` only when every part was written.
+pub fn export_archive(store: &StoryStore, input: TavernArchiveExportInputV1, progress: Progress<'_>) -> s::Result<TavernArchiveCountsV1> {
+    let dest = Path::new(&input.dest_path);
+    let parent = dest.parent().filter(|p| !p.as_os_str().is_empty()).ok_or(s::INVALID)?.canonicalize()?;
+    if parent.starts_with(store.data_dir.canonicalize()?) {
+        return Err(s::INVALID);
+    }
+    let temp = parent.join(format!(".{}.tmp", s::new_id()));
+    let write = || {
+        let mut writer = ArchiveWriter::new(std::io::BufWriter::new(File::create(&temp)?));
+        let counts = match &input.person_id {
+            Some(id) => export_charx(store, id, &mut writer),
+            None => export_folder(store, &mut writer, progress),
+        }?;
+        let file = writer.finish().map_err(|_| EXPORT)?.into_inner().map_err(|e| e.into_error())?;
+        file.sync_all()?;
+        drop(file);
+        std::fs::rename(&temp, dest)?;
+        Ok(counts)
+    };
+    let result = write();
+    if result.is_err() {
+        let _ = std::fs::remove_file(&temp);
+    }
+    result
+}
+
+type Writer = ArchiveWriter<std::io::BufWriter<File>>;
+
+fn export_charx(store: &StoryStore, id: &str, writer: &mut Writer) -> s::Result<TavernArchiveCountsV1> {
+    let id = id.to_owned();
+    let (person, library) = Handle::current().block_on(
+        store
+            .db
+            .execute_read(move |tx| Ok((s::person(tx, &id)?, s::library_list(tx, None, false)?))),
+    )?;
+    let mut counts = TavernArchiveCountsV1 {
+        characters: 1,
+        ..Default::default()
+    };
+    let mut images = vec![];
+    for (slot, sha) in slots(s::EntityAssets::from_meta(&person.meta_json)) {
+        if blobs::read(&store.data_dir, &sha).is_ok_and(|b| t::image_type(&b).is_some()) {
+            images.push((slot, sha));
+        } else {
+            counts.warnings.push(format!("{slot:?}"));
+        }
+    }
+    counts.images = images.len() as u32;
+    writer
+        .add_charx(&card_of(&person, &library), &images, |sha| {
+            blobs::read(&store.data_dir, sha).map_err(|_| t::TavernError::Invalid)
+        })
+        .map_err(|_| EXPORT)?;
+    Ok(counts)
+}
+
+fn export_folder(store: &StoryStore, writer: &mut Writer, progress: Progress<'_>) -> s::Result<TavernArchiveCountsV1> {
+    const ROOT: &str = "default-user";
+    let db = Handle::current();
+    let (people, library, stories) = db.block_on(store.db.execute_read(|tx| {
+        let stories = s::list_stories(tx, false)?;
+        let mut cast = vec![];
+        for story in stories {
+            let mut members = s::list_cast(tx, &story.id)?;
+            members.sort_by_key(|m| m.added_at_ms);
+            cast.push((story, members));
+        }
+        Ok((s::list_people(tx, false)?, s::library_list(tx, None, false)?, cast))
+    }))?;
+    let mut counts = TavernArchiveCountsV1::default();
+    let mut ticker = Ticker::new(progress, people.len() + library.len() + stories.len());
+    let mut add = |path: String, bytes: &[u8]| writer.add(&format!("{ROOT}/{path}"), bytes).map_err(|_| EXPORT);
+    let pretty = |value: &serde_json::Value| serde_json::to_vec_pretty(value).map_err(|_| EXPORT);
+    let mut names = [HashSet::new(), HashSet::new()];
+    let mut stems = HashMap::new();
+    let mut personas = vec![];
+    for person in &people {
+        let is_persona = person.kind == "persona";
+        let stem = t::unique(&t::file_stem(&person.name), &mut names[usize::from(is_persona)]);
+        let assets = s::EntityAssets::from_meta(&person.meta_json);
+        if is_persona {
+            let card = card_of(person, &[]);
+            let avatar = format!("{stem}.png");
+            if let Some(png) = avatar_png(&store.data_dir, person) {
+                add(format!("User Avatars/{avatar}"), &png)?;
+            }
+            personas.push(t::Persona {
+                avatar,
+                name: person.name.clone(),
+                description: card.description,
+            });
+            counts.personas += 1;
+        } else {
+            let base = avatar_png(&store.data_dir, person);
+            let card = card_of(person, &library);
+            match t::export_card_png(&card, base.as_deref(), true).or_else(|_| t::export_card_png(&card, None, true)) {
+                Ok(png) => {
+                    add(format!("characters/{stem}.png"), &png)?;
+                    counts.characters += 1;
+                }
+                Err(_) => counts.warnings.push(format!("characters/{stem}")),
+            }
+            let mut taken = HashSet::new();
+            for (label, sha) in assets.expressions {
+                let bytes = blobs::read(&store.data_dir, &sha).ok();
+                let Some((bytes, ext)) = bytes.and_then(|b| t::image_type(&b).map(|(_, ext)| (b, ext))) else {
+                    counts.warnings.push(format!("{stem}/{label}"));
+                    continue;
+                };
+                let label = label.split('/').map(t::file_stem).filter(|p| !p.is_empty()).collect::<Vec<_>>().join("/");
+                add(format!("characters/{stem}/{}.{ext}", t::unique(&label, &mut taken)), &bytes)?;
+                counts.images += 1;
+            }
+            stems.insert(person.id.clone(), stem);
+        }
+        ticker.tick();
+    }
+    if !personas.is_empty() {
+        add("personas.json".into(), &pretty(&t::export_personas(&personas))?)?;
+    }
+
+    let mut taken: HashMap<&str, HashSet<String>> = HashMap::new();
+    for item in library.iter().filter(|x| x.scope != "character") {
+        let bytes = item.data_json.as_bytes();
+        let (folder, value) = match item.kind.as_str() {
+            "lorebook" => (
+                "worlds",
+                t::parse_lorebook(bytes)
+                    .and_then(|x| t::export_lorebook_json(&x))
+                    .and_then(|x| Ok(serde_json::from_str(&x)?)),
+            ),
+            "preset" => ("OpenAI Settings", t::parse_preset(bytes).map(|x| t::export_preset_value(&x, &item.raw_json))),
+            "regex" => ("regex", t::parse_regex_scripts(bytes).map(|x| t::export_regex_value(&x))),
+            _ => ("QuickReplies", t::parse_quick_replies(bytes).map(|x| t::export_quick_replies_value(&x))),
+        };
+        let stem = t::unique(&t::file_stem(&item.name), taken.entry(folder).or_default());
+        match value {
+            Ok(value) => {
+                add(format!("{folder}/{stem}.json"), &pretty(&value)?)?;
+                counts.count_items(std::slice::from_ref(item));
+            }
+            Err(_) => counts.warnings.push(format!("{folder}/{stem}")),
+        }
+        ticker.tick();
+    }
+
+    let mut chat_names: HashMap<String, HashSet<String>> = HashMap::new();
+    for (story, cast) in stories {
+        let title = story.title.clone();
+        let Some(owner) = cast.iter().find_map(|m| stems.get(&m.person_id)) else {
+            counts.warnings.push(format!("chats/{title}"));
+            continue;
+        };
+        // Phone rooms are separate chats there. They stay separate files.
+        let logs = db.block_on(store.db.execute_read(move |tx| {
+            let mut channels: Vec<(String, Vec<s::EventRecord>)> = vec![];
+            for event in s::timeline(tx, &story.id, None, &[], u32::MAX)?.events {
+                match channels.iter_mut().find(|(name, _)| *name == event.channel) {
+                    Some((_, events)) => events.push(event),
+                    None => channels.push((event.channel.clone(), vec![event])),
+                }
+            }
+            channels
+                .into_iter()
+                .map(|(name, events)| Ok((name, chat_log(tx, &story, events)?)))
+                .collect::<s::Result<Vec<_>>>()
+        }))?;
+        for (channel, log) in logs {
+            let kind = channel.split(':').next().unwrap_or_default();
+            let name = if kind == "scene" { title.clone() } else { format!("{title} - {kind}") };
+            let name = t::unique(&t::file_stem(&name), chat_names.entry(owner.clone()).or_default());
+            match t::export_chat_jsonl(&log) {
+                Ok(text) => {
+                    add(format!("chats/{owner}/{name}.jsonl"), text.as_bytes())?;
+                    counts.chats += 1;
+                }
+                Err(_) => counts.warnings.push(format!("chats/{owner}/{name}")),
+            }
+        }
+        ticker.tick();
+    }
+    Ok(counts)
+}
+
+#[cfg(test)]
+#[path = "tavern_io_tests.rs"]
+mod tests;

@@ -14,7 +14,7 @@ use crate::{
         extras_contract::*,
         phase1_contract::EventRecordV1,
     },
-    AppState,
+    tavern_io, AppState,
 };
 
 use super::phase1_commands::{content, decimal, encode, error, ids, invalid, ready, required, track};
@@ -48,48 +48,6 @@ fn map_tavern_export_error(err: t::TavernError) -> IpcErrorV1 {
         t::TavernError::Invalid | t::TavernError::InvalidChunk => invalid(),
         _ => error("TAVERN_EXPORT_ERROR"),
     }
-}
-
-fn build_card_from_person(
-    person: &s::PersonRecord,
-    char_library: &[s::LibraryItem],
-    include_character_library: bool,
-) -> Result<t::Card, IpcErrorV1> {
-    let mut card: t::Card = serde_json::from_str(&person.card_json).unwrap_or_else(|_| t::Card {
-        name: person.name.clone(),
-        description: String::new(),
-        personality: String::new(),
-        scenario: String::new(),
-        first_mes: String::new(),
-        alternate_greetings: Vec::new(),
-        mes_example: String::new(),
-        system_prompt: String::new(),
-        post_history_instructions: String::new(),
-        creator_notes: String::new(),
-        tags: Vec::new(),
-        character_book: None,
-        regex_scripts: Vec::new(),
-    });
-    if card.name.trim().is_empty() {
-        card.name = person.name.clone();
-    }
-    if include_character_library {
-        for item in char_library {
-            if item.scope != "character" || item.scope_id.as_deref() != Some(&person.id) {
-                continue;
-            }
-            if item.kind == "lorebook" && card.character_book.is_none() {
-                if let Ok(book) = serde_json::from_str::<t::Lorebook>(&item.data_json) {
-                    card.character_book = Some(book);
-                }
-            } else if item.kind == "regex" && card.regex_scripts.is_empty() {
-                if let Ok(scripts) = serde_json::from_str::<Vec<t::RegexScript>>(&item.data_json) {
-                    card.regex_scripts = scripts;
-                }
-            }
-        }
-    }
-    Ok(card)
 }
 
 fn cast_member_v1(c: s::CastMember) -> Result<CastMemberV1, IpcErrorV1> {
@@ -254,10 +212,7 @@ pub async fn tavern_export_character_v1(
     let (person, lib_items) = store
         .db
         .execute_read(move |tx| {
-            let p = s::list_people(tx, false)?
-                .into_iter()
-                .find(|p| p.id == pid_for_read)
-                .ok_or(s::StoryCoreError::Domain("PERSON_NOT_FOUND"))?;
+            let p = s::person(tx, &pid_for_read)?;
             let items = if include_lib {
                 s::library_list(tx, None, false)?
             } else {
@@ -267,8 +222,9 @@ pub async fn tavern_export_character_v1(
         })
         .await
         .map_err(|e| track(&state, e))?;
+    let base_png = base_png.or_else(|| tavern_io::avatar_png(&store.data_dir, &person));
 
-    let card = build_card_from_person(&person, &lib_items, include_lib)?;
+    let card = tavern_io::card_of(&person, &lib_items);
     let stem = sanitize_file_stem(&card.name, "character");
     let (file_name, mime_type, bytes) = match input.format {
         TavernExportFormatV1::JsonV2 => (
@@ -363,17 +319,15 @@ pub async fn tavern_export_bundle_v1(
     let (person, all_items) = store
         .db
         .execute_read(move |tx| {
-            let p = s::list_people(tx, false)?
-                .into_iter()
-                .find(|p| p.id == pid_for_read)
-                .ok_or(s::StoryCoreError::Domain("PERSON_NOT_FOUND"))?;
+            let p = s::person(tx, &pid_for_read)?;
             let items = s::library_list(tx, None, false)?;
             Ok((p, items))
         })
         .await
         .map_err(|e| track(&state, e))?;
+    let base_png = base_png.or_else(|| tavern_io::avatar_png(&store.data_dir, &person));
 
-    let card = build_card_from_person(&person, &all_items, include_char_lib)?;
+    let card = tavern_io::card_of(&person, if include_char_lib { &all_items } else { &[] });
     let character_card = t::export_card_value(&card, true).map_err(map_tavern_export_error)?;
     let character_png_b64 = if include_png {
         let png = t::export_card_png(&card, base_png.as_deref(), true)

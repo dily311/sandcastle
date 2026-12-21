@@ -78,6 +78,17 @@ pub struct Blob {
     pub created_at: i64,
 }
 impl Blob {
+    /// Writes the content. The blob counts as stored once `register` commits.
+    pub fn stage(data_dir: &Path, mime_type: &str, bytes: &[u8]) -> Result<Self> {
+        let blob = Self {
+            sha256: sha(bytes),
+            mime_type: mime_type.into(),
+            byte_len: bytes.len(),
+            created_at: now_ms(),
+        };
+        stage(data_dir, &blob.sha256, bytes)?;
+        Ok(blob)
+    }
     pub(crate) fn validate(&self) -> Result<()> {
         if !valid_hash(&self.sha256)
             || self.mime_type.trim().is_empty()
@@ -89,7 +100,7 @@ impl Blob {
         }
         Ok(())
     }
-    pub(crate) fn register(&self, tx: &Transaction) -> Result<()> {
+    pub fn register(&self, tx: &Transaction) -> Result<()> {
         self.validate()?;
         tx.execute("INSERT INTO sync_blobs(sha256,mime_type,byte_len,created_at) VALUES(?,?,?,?) ON CONFLICT(sha256) DO NOTHING",
             params![self.sha256,self.mime_type,self.byte_len as i64,self.created_at])?;
@@ -125,13 +136,7 @@ impl Context {
             return Err(INVALID);
         }
         let bytes = STANDARD.decode(data_b64).map_err(|_| INVALID)?;
-        let blob = Blob {
-            sha256: sha(&bytes),
-            mime_type,
-            byte_len: bytes.len(),
-            created_at: now_ms(),
-        };
-        stage(&self.data_dir, &blob.sha256, &bytes)?;
+        let blob = Blob::stage(&self.data_dir, &mime_type, &bytes)?;
         self.db.execute_write(move|tx|{
             blob.register(tx)?;
             let b=tx.query_row("SELECT sha256,mime_type,byte_len,created_at FROM sync_blobs WHERE sha256=?",[blob.sha256],Blob::row)?;

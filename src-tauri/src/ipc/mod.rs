@@ -1,5 +1,7 @@
 pub mod contract;
 pub mod convert;
+pub mod archive_commands;
+pub mod archive_contract;
 pub mod extras_commands;
 pub mod extras_contract;
 pub mod notify_commands;
@@ -28,6 +30,8 @@ use tauri_specta::{collect_commands, collect_events, Builder};
 
 use crate::{diag::panic_log, AppState};
 pub use contract::*;
+pub use archive_commands::*;
+pub use archive_contract::*;
 pub use extras_commands::*;
 pub use extras_contract::*;
 pub use notify_commands::*;
@@ -150,6 +154,10 @@ pub fn specta_builder() -> Builder<tauri::Wry> {
             tavern_export_character_v1,
             tavern_export_lorebook_v1,
             tavern_export_bundle_v1,
+            tavern_import_archive_v1,
+            tavern_export_archive_v1,
+            assets_import_zip_v1,
+            file_stage_v1,
             story_list_cast_v1,
             story_add_cast_member_v1,
             story_remove_cast_member_v1,
@@ -190,7 +198,7 @@ pub fn specta_builder() -> Builder<tauri::Wry> {
             slash_list_commands_v1,
             slash_execute_v1,
         ])
-        .events(collect_events![TaskEventV1])
+        .events(collect_events![TaskEventV1, ArchiveProgressV1])
         .typ::<GenerateOutcomePayloadV1>()
         .typ::<GenerateActionOutcomePayloadV1>()
         .typ::<MemoryExtractOutcomePayloadV1>()

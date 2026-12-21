@@ -1,0 +1,151 @@
+//! IPC handlers for archives read from and written to disk paths.
+
+use std::path::{Component, Path, PathBuf};
+
+use base64::Engine;
+use story_core as s;
+use tauri::{AppHandle, Manager, State};
+use tauri_specta::Event;
+
+use super::phase1_commands::{error, invalid, normalize_optional_id, ready, required, track};
+use super::*;
+use crate::{story_store::StoryStore, tavern_io};
+
+const STAGING: &str = "staging";
+
+async fn run<T: Send + 'static>(
+    app: AppHandle,
+    state: &AppState,
+    path: String,
+    work: impl FnOnce(&StoryStore, &Path, tavern_io::Progress<'_>) -> s::Result<T> + Send + 'static,
+) -> Result<T, IpcErrorV1> {
+    let store = ready(state)?.operation().await;
+    tokio::task::spawn_blocking(move || {
+        let progress = |done, total| {
+            let path = path.clone();
+            let _ = ArchiveProgressV1 { path, done, total }.emit(&app);
+        };
+        work(&store, Path::new(&path), &progress)
+    })
+    .await
+    .map_err(|_| error("TAVERN_PARSE_ERROR"))?
+    .map_err(|err| track(state, err))
+}
+
+/// Imports a `.charx` character or a ZIP of SillyTavern's `data/default-user`.
+#[tauri::command]
+#[specta::specta]
+pub async fn tavern_import_archive_v1(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    source_path: String,
+) -> Result<TavernArchiveImportResultV1, IpcErrorV1> {
+    let path = required(source_path)?;
+    run(app, &state, path, tavern_io::import_archive).await
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn tavern_export_archive_v1(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    input: TavernArchiveExportInputV1,
+) -> Result<TavernArchiveCountsV1, IpcErrorV1> {
+    let input = TavernArchiveExportInputV1 {
+        dest_path: required(input.dest_path)?,
+        person_id: normalize_optional_id(input.person_id),
+    };
+    let path = input.dest_path.clone();
+    run(app, &state, path, move |store, _, progress| tavern_io::export_archive(store, input, progress)).await
+}
+
+/// Adds every image of a ZIP as an expression. Folders become versions: `v1/smile`.
+#[tauri::command]
+#[specta::specta]
+pub async fn assets_import_zip_v1(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    input: AssetImportZipInputV1,
+) -> Result<AssetImportZipResultV1, IpcErrorV1> {
+    let input = AssetImportZipInputV1 {
+        target_id: required(input.target_id)?,
+        source_path: required(input.source_path)?,
+        ..input
+    };
+    let path = input.source_path.clone();
+    run(app, &state, path, move |store, _, progress| tavern_io::import_images(store, input, progress)).await
+}
+
+fn staging_root(app: &AppHandle) -> Option<PathBuf> {
+    Some(app.path().app_cache_dir().ok()?.join(STAGING))
+}
+
+/// Staged files are only needed until their import ends.
+pub fn clear_staging(app: &AppHandle) {
+    if let Some(root) = staging_root(app) {
+        let _ = std::fs::remove_dir_all(root);
+    }
+}
+
+pub(crate) fn stage(root: &Path, input: FileStageInputV1) -> Result<PathBuf, IpcErrorV1> {
+    use std::io::Write;
+    let failed = |_| error("FILE_STAGE_ERROR");
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(input.data_base64)
+        .map_err(|_| invalid())?;
+    let path = match input.append_to.map(PathBuf::from) {
+        Some(path) => {
+            let inside = path.starts_with(root) && !path.components().any(|c| c == Component::ParentDir);
+            if !inside || !path.is_file() {
+                return Err(invalid());
+            }
+            path
+        }
+        None => {
+            let name = tavern::file_stem(&input.file_name);
+            let dir = root.join(s::new_id());
+            std::fs::create_dir_all(&dir).map_err(failed)?;
+            dir.join(if name.is_empty() { "file" } else { &name })
+        }
+    };
+    let mut file = std::fs::OpenOptions::new().create(true).append(true).open(&path).map_err(failed)?;
+    file.write_all(&bytes).map_err(failed)?;
+    Ok(path)
+}
+
+/// Turns dropped or picked content into a path, for platforms whose pickers give no real path.
+#[tauri::command]
+#[specta::specta]
+pub async fn file_stage_v1(app: AppHandle, input: FileStageInputV1) -> Result<String, IpcErrorV1> {
+    let root = staging_root(&app).ok_or_else(|| error("FILE_STAGE_ERROR"))?;
+    tokio::task::spawn_blocking(move || stage(&root, input))
+        .await
+        .map_err(|_| error("FILE_STAGE_ERROR"))?
+        .map(|path| path.to_string_lossy().into_owned())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn staged_files_grow_in_pieces_and_never_leave_the_staging_folder() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join(STAGING);
+        let outside = dir.path().join("outside");
+        std::fs::write(&outside, "x").unwrap();
+        let input = |name: &str, append_to: Option<&Path>| FileStageInputV1 {
+            file_name: name.into(),
+            data_base64: "aGk=".into(),
+            append_to: append_to.map(|p| p.to_string_lossy().into_owned()),
+        };
+        let path = stage(&root, input("../../웃음.zip", None)).unwrap();
+        assert!(path.starts_with(&root));
+        assert!(path.to_string_lossy().ends_with("웃음.zip"));
+        assert_eq!(stage(&root, input("", Some(&path))).unwrap(), path);
+        assert_eq!(std::fs::read(&path).unwrap(), b"hihi");
+        assert!(stage(&root, input("", Some(&outside))).is_err());
+        assert!(stage(&root, input("", Some(&root.join("../outside")))).is_err());
+        assert_eq!(std::fs::read(&outside).unwrap(), b"x");
+    }
+}

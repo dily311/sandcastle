@@ -65,6 +65,16 @@ fn person_row(r: &Row<'_>) -> rusqlite::Result<PersonRecord> {
     })
 }
 
+pub fn person(tx: &Transaction<'_>, id: &str) -> Result<PersonRecord> {
+    tx.query_row(
+        "SELECT * FROM person WHERE id = ?1 AND deleted_at IS NULL",
+        [id],
+        person_row,
+    )
+    .optional()?
+    .ok_or(PERSON_MISSING)
+}
+
 pub fn person_name(tx: &Transaction<'_>, id: &str) -> Result<String> {
     tx.query_row(
         "SELECT name FROM person WHERE id=? AND deleted_at IS NULL",
@@ -205,10 +215,30 @@ fn validate_sha256_hex(s: &str) -> Result<()> {
     }
 }
 
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct EntityAssets {
     pub avatar_blob_sha256: Option<String>,
     pub background_blob_sha256: Option<String>,
     pub expressions: Vec<(String, String)>,
+}
+
+impl EntityAssets {
+    /// Reads what `set_person_assets` and `set_story_assets` wrote.
+    pub fn from_meta(meta_json: &str) -> Self {
+        let meta: serde_json::Value = serde_json::from_str(meta_json).unwrap_or_default();
+        let assets = &meta["assets"];
+        let text = |v: &serde_json::Value| v.as_str().map(str::to_owned);
+        Self {
+            avatar_blob_sha256: text(&assets["avatarBlobSha256"]),
+            background_blob_sha256: text(&assets["backgroundBlobSha256"]),
+            expressions: assets["expressions"]
+                .as_object()
+                .into_iter()
+                .flatten()
+                .filter_map(|(label, sha)| Some((label.clone(), text(sha)?)))
+                .collect(),
+        }
+    }
 }
 
 fn merge_assets_json(current_meta: &str, assets: &EntityAssets) -> Result<String> {
@@ -249,14 +279,7 @@ pub fn set_person_assets(
     person_id: &str,
     assets: &EntityAssets,
 ) -> Result<PersonRecord> {
-    let existing = tx
-        .query_row(
-            "SELECT * FROM person WHERE id = ?1 AND deleted_at IS NULL",
-            [person_id],
-            person_row,
-        )
-        .optional()?
-        .ok_or(PERSON_MISSING)?;
+    let existing = person(tx, person_id)?;
     let next_meta = merge_assets_json(&existing.meta_json, assets)?;
     update_person(
         tx,

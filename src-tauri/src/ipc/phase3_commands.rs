@@ -9,15 +9,12 @@ use crate::{
         phase2_contract::StartGenerateInputV1,
         phase3_contract::*,
     },
-    AppState,
+    tavern_io, AppState,
 };
 
 use super::phase1_commands::{content, decimal, encode, error, ids, invalid, normalize_optional_id, purge_if_permanent, ready, required, track};
 use story_core as s;
 use tavern as t;
-fn json(value: impl serde::Serialize) -> Result<String, IpcErrorV1> {
-    serde_json::to_string(&value).map_err(|_| invalid())
-}
 fn decode<T: serde::de::DeserializeOwned>(s: String) -> Result<T, IpcErrorV1> {
     serde_json::from_value(serde_json::Value::String(s)).map_err(|_| invalid())
 }
@@ -56,92 +53,11 @@ fn validate_data(kind: LibraryKindV1, data: &str) -> Result<(), IpcErrorV1> {
     }
     .map_err(|_| invalid())
 }
-struct Assets {
-    kind: TavernDetectedKindV1,
-    person: Option<s::CreatePersonInput>,
-    items: Vec<s::LibraryInput>,
-    count: u32,
-}
-fn parse_error(e: t::TavernError) -> IpcErrorV1 {
-    if matches!(e, t::TavernError::Regex) {
-        invalid()
-    } else {
-        error("TAVERN_PARSE_ERROR")
-    }
-}
-fn decode_assets(input: TavernImportInputV1) -> Result<Assets, IpcErrorV1> {
-    let b = t::decode_import(&input.payload_base64).map_err(parse_error)?;
+fn decode_input(input: TavernImportInputV1) -> Result<tavern_io::Decoded, IpcErrorV1> {
+    let bytes = t::decode_import(&input.payload_base64).map_err(|_| error("TAVERN_PARSE_ERROR"))?;
     let name = required(input.file_name)?;
-    let mut scope = encode(input.scope.unwrap_or(LibraryScopeV1::Global))?;
-    let mut owner = input.scope_id;
-    let mut items = vec![];
-    let mut person = None;
-    let mut count = 0;
-    let mut rows = vec![];
-    let kind = match t::detect(&b).map_err(parse_error)? {
-        t::Kind::Character => {
-            let card = t::parse_card(&b).map_err(parse_error)?;
-            count = card.alternate_greetings.len() as u32;
-            let id = s::new_id();
-            scope = "character".into();
-            owner = Some(id.clone());
-            person = Some(s::CreatePersonInput {
-                id: Some(id),
-                kind: "character".into(),
-                name: card.name.clone(),
-                card_json: Some(json(&card)?),
-                meta_json: Some(json(serde_json::json!({"creator_notes":card.creator_notes,"tags":card.tags}))?),
-            });
-            if let Some(book) = card.character_book {
-                rows.push(("lorebook", json(book)?, None));
-            }
-            if !card.regex_scripts.is_empty() {
-                rows.push(("regex", json(card.regex_scripts)?, None));
-            }
-            TavernDetectedKindV1::Character
-        }
-        kind => {
-            let raw = String::from_utf8(b).map_err(|_| error("TAVERN_PARSE_ERROR"))?;
-            let bytes = raw.as_bytes();
-            let (kind, label, data) = match kind {
-                t::Kind::Preset => {
-                    let preset = t::parse_preset(bytes).map_err(parse_error)?;
-                    if !preset.regex_scripts.is_empty() {
-                        rows.push(("regex", json(&preset.regex_scripts)?, None));
-                    }
-                    (TavernDetectedKindV1::Preset, "preset", json(preset)?)
-                }
-                t::Kind::Lorebook => (
-                    TavernDetectedKindV1::Lorebook,
-                    "lorebook",
-                    json(t::parse_lorebook(bytes).map_err(parse_error)?)?,
-                ),
-                t::Kind::Regex => (TavernDetectedKindV1::Regex, "regex", json(t::parse_regex_scripts(bytes).map_err(parse_error)?)?),
-                t::Kind::QuickReply => (
-                    TavernDetectedKindV1::QuickReply,
-                    "quick_reply",
-                    json(t::parse_quick_replies(bytes).map_err(parse_error)?)?,
-                ),
-                _ => return Err(invalid()),
-            };
-            rows.insert(0, (label, data, Some(raw)));
-            kind
-        }
-    };
-    for (label, data_json, raw_json) in rows {
-        items.push(s::LibraryInput {
-            id: None,
-            kind: label.into(),
-            name: name.clone(),
-            scope: scope.clone(),
-            scope_id: owner.clone(),
-            enabled: true,
-            sort_order: 0,
-            data_json,
-            raw_json,
-        });
-    }
-    Ok(Assets { kind, person, items, count })
+    let scope = encode(input.scope.unwrap_or(LibraryScopeV1::Global))?;
+    tavern_io::decode(bytes, &name, (&scope, input.scope_id)).map_err(|e| error(e.code()))
 }
 fn preview_regex(input: RegexPreviewInputV1, data: Vec<String>) -> Result<RegexPreviewResultV1, IpcErrorV1> {
     if input.sample_text.len() > t::MAX_INPUT_BYTES {
@@ -185,21 +101,21 @@ fn preview_regex(input: RegexPreviewInputV1, data: Vec<String>) -> Result<RegexP
 #[specta::specta]
 pub async fn tavern_import_v1(state: State<'_, AppState>, input: TavernImportInputV1) -> Result<TavernImportResultV1, IpcErrorV1> {
     let store = ready(&state)?.operation().await;
-    let Assets { kind, person, items, count } = tokio::task::spawn_blocking(move || decode_assets(input)).await.map_err(|_| invalid())??;
-    let (person, items) = store
-        .db
-        .execute_write(move |tx| {
-            let created = person.map(|p| s::create_person(tx, p)).transpose()?;
-            let rows = items.into_iter().map(|x| s::library_upsert(tx, x)).collect::<s::Result<Vec<_>>>()?;
-            Ok((created, rows))
-        })
-        .await
-        .map_err(|e| track(&state, e))?;
+    let decoded = tokio::task::spawn_blocking(move || decode_input(input)).await.map_err(|_| invalid())??;
+    let detected_kind = match decoded.kind {
+        t::Kind::Character => TavernDetectedKindV1::Character,
+        t::Kind::Preset => TavernDetectedKindV1::Preset,
+        t::Kind::Lorebook => TavernDetectedKindV1::Lorebook,
+        t::Kind::Regex => TavernDetectedKindV1::Regex,
+        t::Kind::QuickReply => TavernDetectedKindV1::QuickReply,
+    };
+    let alternate_greeting_count = decoded.greetings;
+    let (person, items) = tavern_io::commit(&store, decoded, vec![]).await.map_err(|e| track(&state, e))?;
     Ok(TavernImportResultV1 {
-        detected_kind: kind,
+        detected_kind,
         created_person: person.map(TryInto::try_into).transpose()?,
         created_items: items.into_iter().map(item).collect::<Result<_, _>>()?,
-        alternate_greeting_count: count,
+        alternate_greeting_count,
     })
 }
 
@@ -371,9 +287,9 @@ mod tests {
     #[test]
     fn fixture_assets() {
         let v: serde_json::Value = serde_json::from_str(include_str!("../../../plans/contracts/phase3-v1.fixtures.json")).unwrap();
-        let data = decode_assets(serde_json::from_value(v["tavernImportInput"].clone()).unwrap()).unwrap();
+        let data = decode_input(serde_json::from_value(v["tavernImportInput"].clone()).unwrap()).unwrap();
         assert_eq!(data.person.unwrap().name, "Yuna");
-        assert_eq!(data.count, 1);
+        assert_eq!(data.greetings, 1);
         let rows: Vec<LibraryItemV1> = serde_json::from_value(v["libraryItems"].clone()).unwrap();
         for item in &rows {
             validate_data(item.kind, &item.data_json).unwrap();

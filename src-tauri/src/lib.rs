@@ -8,6 +8,7 @@ pub mod lifecycle;
 pub mod notify;
 mod story_store;
 mod generation;
+mod tavern_io;
 #[cfg(feature = "phase0-fault-inject")]
 mod soak_driver;
 
@@ -153,6 +154,7 @@ pub fn run() {
 
             let _ = std::fs::create_dir_all(&data_dir);
             let reset = data_reset::run_pending(&data_dir, &provider_core::PlatformSecretStore::new(&data_dir));
+            ipc::clear_staging(app.handle());
             panic_log::rotate_on_startup(&data_dir);
             #[cfg(target_os = "android")]
             diag::android::start_mirror(&data_dir);

@@ -32,6 +32,41 @@ pub struct TavernChatLog {
     pub messages: Vec<TavernChatMessage>,
 }
 
+/// Handles the spellings SillyTavern has used: `2024-05-01T13:05:09.120Z`,
+/// `2024-5-1@13h5m9s`, `2024-5-1 @13h 5m 9s 120ms`, and `May 1, 2024 1:05pm`.
+/// Zones are ignored because story time is a wall clock.
+fn parse_send_date(raw: &str) -> Option<i64> {
+    const MONTHS: [&str; 12] = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
+    let text = raw.trim().to_ascii_lowercase();
+    if let Ok(ms) = text.parse::<i64>() {
+        return Some(ms);
+    }
+    let numbers: Vec<i64> = text
+        .split(|c: char| !c.is_ascii_digit())
+        .filter(|s| !s.is_empty())
+        .map_while(|s| s.parse().ok())
+        .collect();
+    let at = |i: usize| numbers.get(i).copied();
+    let named = MONTHS.iter().position(|m| text.starts_with(m)).map(|m| m as i64 + 1);
+    let (year, month, day, mut hour, minute, second, ms) = match named {
+        Some(month) => (at(1)?, month, at(0)?, at(2)?, at(3)?, 0, 0),
+        None => (at(0)?, at(1)?, at(2)?, at(3)?, at(4)?, at(5).unwrap_or(0), at(6).filter(|n| *n < 1000).unwrap_or(0)),
+    };
+    if named.is_some() {
+        hour = hour % 12 + if text.ends_with("pm") { 12 } else { 0 };
+    }
+    let valid = (1970..10_000).contains(&year)
+        && (1..=12).contains(&month)
+        && (1..=31).contains(&day)
+        && (0..24).contains(&hour)
+        && (0..60).contains(&minute)
+        && (0..=60).contains(&second);
+    // Days since 1970 in the proleptic Gregorian calendar, with years starting in March.
+    let (y, m) = if month > 2 { (year, month - 3) } else { (year - 1, month + 9) };
+    let days = y * 365 + y / 4 - y / 100 + y / 400 + (m * 153 + 2) / 5 + day - 1 - 719_468;
+    valid.then_some((((days * 24 + hour) * 60 + minute) * 60 + second) * 1000 + ms)
+}
+
 pub fn parse_chat_jsonl(bytes: &[u8]) -> Result<TavernChatLog> {
     if bytes.len() > MAX_IMPORT_BYTES {
         return Err(TavernError::Limit);
@@ -103,7 +138,8 @@ pub fn parse_chat_jsonl(bytes: &[u8]) -> Result<TavernChatLog> {
         let at_ms = obj
             .get("send_date")
             .and_then(Value::as_i64)
-            .or_else(|| obj.get("at_ms").and_then(Value::as_i64));
+            .or_else(|| obj.get("at_ms").and_then(Value::as_i64))
+            .or_else(|| send_date.as_deref().and_then(parse_send_date));
         let mut swipes: Vec<String> = obj
             .get("swipes")
             .and_then(Value::as_array)
@@ -189,6 +225,19 @@ pub fn export_chat_jsonl(log: &TavernChatLog) -> Result<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn send_dates_in_every_spelling() {
+        let noon = 1_714_568_709_000; // 2024-05-01 13:05:09
+        assert_eq!(parse_send_date("2024-05-01T13:05:09.120Z"), Some(noon + 120));
+        assert_eq!(parse_send_date("2024-5-1@13h5m9s"), Some(noon));
+        assert_eq!(parse_send_date("2024-5-1 @13h 5m 9s 120ms"), Some(noon + 120));
+        assert_eq!(parse_send_date("May 1, 2024 1:05pm"), Some(noon - 9_000));
+        assert_eq!(parse_send_date("May 1, 2024 12:05am"), Some(noon - 9_000 - 13 * 3_600_000));
+        assert_eq!(parse_send_date("1714568709000"), Some(noon));
+        assert_eq!(parse_send_date("yesterday"), None);
+    }
+
 
     #[test]
     fn chat_jsonl_round_trips_header_messages_and_swipes() {

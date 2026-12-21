@@ -1,0 +1,86 @@
+//! Files too large for one IPC message: `.charx`, SillyTavern user folders, and image packs.
+
+use serde::{Deserialize, Serialize};
+use specta::Type;
+use tauri_specta::Event;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "snake_case")]
+pub enum TavernArchiveKindV1 {
+    Charx,
+    UserFolder,
+}
+
+/// Counts of one import or export. `warnings` names what was left out.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct TavernArchiveCountsV1 {
+    pub characters: u32,
+    pub personas: u32,
+    pub images: u32,
+    pub chats: u32,
+    pub lorebooks: u32,
+    pub presets: u32,
+    pub regex_sets: u32,
+    pub quick_replies: u32,
+    pub warnings: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct TavernArchiveImportResultV1 {
+    pub kind: TavernArchiveKindV1,
+    pub created_person_ids: Vec<String>,
+    pub created_story_ids: Vec<String>,
+    pub counts: TavernArchiveCountsV1,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct TavernArchiveExportInputV1 {
+    pub dest_path: String,
+    /// One character as `.charx`. Without it, everything as a SillyTavern `default-user` ZIP.
+    pub person_id: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "snake_case")]
+pub enum AssetTargetKindV1 {
+    Person,
+    Story,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct AssetImportZipInputV1 {
+    pub target_kind: AssetTargetKindV1,
+    pub target_id: String,
+    pub source_path: String,
+    /// Drops the current expressions first. Otherwise same labels are replaced and others stay.
+    pub replace_all: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct AssetImportZipResultV1 {
+    /// Labels in archive order.
+    pub labels: Vec<String>,
+    pub skipped: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct FileStageInputV1 {
+    pub file_name: String,
+    pub data_base64: String,
+    /// Path from an earlier call, to continue a file sent in pieces.
+    pub append_to: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type, Event)]
+#[serde(rename_all = "camelCase")]
+pub struct ArchiveProgressV1 {
+    pub path: String,
+    pub done: u32,
+    pub total: u32,
+}

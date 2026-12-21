@@ -1,0 +1,257 @@
+use super::*;
+use serde_json::json;
+use std::io::Write as _;
+
+fn picture(format: image::ImageFormat, shade: u8) -> Vec<u8> {
+    let mut out = std::io::Cursor::new(vec![]);
+    image::RgbImage::from_pixel(2, 2, image::Rgb([shade, 0, 0])).write_to(&mut out, format).unwrap();
+    out.into_inner()
+}
+fn png(shade: u8) -> Vec<u8> {
+    picture(image::ImageFormat::Png, shade)
+}
+fn zip_at(path: &Path, files: &[(&str, &[u8])]) {
+    let mut writer = ArchiveWriter::new(File::create(path).unwrap());
+    for (name, bytes) in files {
+        writer.add(name, bytes).unwrap();
+    }
+    writer.finish().unwrap().flush().unwrap();
+}
+async fn blocking<T: Send + 'static>(store: &StoryStore, work: impl FnOnce(&StoryStore) -> T + Send + 'static) -> T {
+    let store = store.clone();
+    tokio::task::spawn_blocking(move || work(&store)).await.unwrap()
+}
+async fn read<T: Send + 'static>(store: &StoryStore, work: impl FnOnce(&Tx<'_>) -> s::Result<T> + Send + 'static) -> T {
+    store.db.execute_read(work).await.unwrap()
+}
+fn quiet(_: u32, _: u32) {}
+
+async fn seeded(dir: &Path) -> StoryStore {
+    let store = StoryStore::open_file(dir).unwrap();
+    let card = t::Card {
+        name: "유나".into(),
+        first_mes: "안녕".into(),
+        character_book: Some(t::Lorebook {
+            entries: vec![t::LoreEntry {
+                uid: "1".into(),
+                keys: vec!["pier".into()],
+                content: "Pier 7".into(),
+                enabled: true,
+                ..Default::default()
+            }],
+        }),
+        ..Default::default()
+    };
+    let bytes = t::export_card_png(&card, Some(&png(1)), true).unwrap();
+    let decoded = decode(bytes, "yuna.png", ("global", None)).unwrap();
+    let expression = |label: &str, bytes: Vec<u8>| {
+        let blob = stage_image(dir, &bytes).unwrap();
+        (ImageSlot::Expression(label.into()), blob)
+    };
+    let images = vec![
+        expression("smile", png(2)),
+        expression("v1/smile", picture(image::ImageFormat::Jpeg, 3)),
+    ];
+    let (yuna, _) = commit(&store, decoded, images).await.unwrap();
+    let yuna = yuna.unwrap().id;
+    for (kind, name, data) in [
+        ("preset", "Main", json!({"prompts":[{"identifier":"main","role":"system","content":"Stay."}]})),
+        ("regex", "Clean", json!([{"scriptName":"a","findRegex":"/x/g","replaceString":"","placement":[2]}])),
+        ("quick_reply", "Quick", json!({"name":"Quick","qrList":[{"label":"hi","message":"hello"}]})),
+        ("lorebook", "Harbor", json!({"entries":{"0":{"uid":0,"key":["a"],"content":"b"}}})),
+    ] {
+        let decoded = decode(data.to_string().into_bytes(), name, ("global", None)).unwrap();
+        assert_eq!(decoded.items[0].kind, kind);
+        commit(&store, decoded, vec![]).await.unwrap();
+    }
+    let hook = store.hook.clone();
+    store
+        .db
+        .execute_write(move |tx| {
+            let me = s::create_person(
+                tx,
+                s::CreatePersonInput {
+                    id: None,
+                    kind: "persona".into(),
+                    name: "나".into(),
+                    card_json: Some(json!({"name":"나","description":"여행자"}).to_string()),
+                    meta_json: None,
+                },
+            )?;
+            let message = |is_user, swipes: &[&str], swipe_id: usize, at_ms| t::TavernChatMessage {
+                name: if is_user { "나" } else { "유나" }.into(),
+                is_user,
+                is_system: false,
+                send_date: None,
+                mes: swipes[swipe_id].to_owned(),
+                swipes: swipes.iter().map(|x| x.to_string()).collect(),
+                swipe_id,
+                at_ms: Some(at_ms),
+            };
+            let log = t::TavernChatLog {
+                header: t::TavernChatHeader {
+                    user_name: "나".into(),
+                    character_name: "유나".into(),
+                    create_date: None,
+                    chat_metadata: json!({}),
+                },
+                messages: vec![message(true, &["왔어"], 0, 1_000), message(false, &["", "어서 와", "늦었네"], 2, 2_000)],
+            };
+            let target = |story_id, channel: String| ChatTarget {
+                story_id,
+                title: Some("등대: 첫날?".into()),
+                persona_id: me.id.clone(),
+                character_id: yuna.clone(),
+                channel,
+            };
+            let mut log = log;
+            log.messages[1].swipes[0] = "안녕?".into();
+            let phone = log.clone();
+            let story = import_chat(tx, hook.as_ref(), log, target(None, "scene".into()))?;
+            assert_eq!((story.events, story.swipes), (2, 2));
+            assert_eq!(s::story(tx, &story.story_id)?.clock.effective_clock_at_ms, 2_000);
+            let dm = s::canonical_pair_channel("dm", &me.id, &yuna)?;
+            import_chat(tx, hook.as_ref(), phone, target(Some(story.story_id), dm))?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    store
+}
+
+#[tokio::test]
+async fn everything_survives_a_trip_through_a_sillytavern_folder() {
+    let (a, b, out) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let zip = out.path().join("st.zip");
+    let store = seeded(a.path()).await;
+    let input = |dest: &Path| TavernArchiveExportInputV1 {
+        dest_path: dest.to_string_lossy().into_owned(),
+        person_id: None,
+    };
+    let inside = input(&a.path().join("x.zip"));
+    assert!(blocking(&store, move |st| export_archive(st, inside, &quiet)).await.is_err());
+    let whole = input(&zip);
+    let sent = blocking(&store, move |st| export_archive(st, whole, &quiet)).await.unwrap();
+    assert_eq!(sent.warnings, [""; 0]);
+    assert_eq!((sent.characters, sent.personas, sent.images, sent.chats), (1, 1, 2, 2));
+    assert_eq!((sent.lorebooks, sent.presets, sent.regex_sets, sent.quick_replies), (1, 1, 1, 1));
+    assert_eq!(std::fs::read_dir(out.path()).unwrap().count(), 1, "no temporary file is left");
+
+    let store = StoryStore::open_file(b.path()).unwrap();
+    let source = zip.clone();
+    let got = blocking(&store, move |st| import_archive(st, &source, &quiet)).await.unwrap();
+    assert_eq!(got.kind, TavernArchiveKindV1::UserFolder);
+    assert_eq!(got.counts.warnings, [""; 0]);
+    assert_eq!((got.counts.characters, got.counts.personas, got.counts.images, got.counts.chats), (1, 1, 2, 2));
+    // The character's own lorebook travels inside the card.
+    assert_eq!(got.counts.lorebooks, 2);
+    assert_eq!(got.created_person_ids.len(), 2);
+
+    let people = read(&store, |tx| s::list_people(tx, false)).await;
+    let yuna = people.iter().find(|p| p.name == "유나").unwrap();
+    let assets = s::EntityAssets::from_meta(&yuna.meta_json);
+    let labels: Vec<_> = assets.expressions.iter().map(|(l, _)| l.as_str()).collect();
+    assert_eq!(labels, ["smile", "v1/smile"]);
+    assert!(blobs::read(b.path(), &assets.avatar_blob_sha256.unwrap()).unwrap().starts_with(b"\x89PNG"));
+    let me = people.iter().find(|p| p.name == "나").unwrap();
+    assert_eq!(serde_json::from_str::<serde_json::Value>(&me.card_json).unwrap()["description"], "여행자");
+
+    let ids = got.created_story_ids;
+    let bodies = read(&store, move |tx| {
+        ids.iter()
+            .map(|id| {
+                let timeline = s::timeline(tx, id, None, &[], 10)?;
+                assert_eq!(s::list_swipes(tx, id, 2)?.len(), 3);
+                assert_eq!(timeline.events[1].at_ms, 2_000);
+                Ok((timeline.story.title, timeline.events.pop_body()))
+            })
+            .collect::<s::Result<Vec<_>>>()
+    })
+    .await;
+    let mut titles: Vec<_> = bodies.iter().map(|(title, _)| title.as_str()).collect();
+    titles.sort_unstable();
+    assert_eq!(titles, ["등대_ 첫날_", "등대_ 첫날_ - dm"]);
+    assert!(bodies.iter().all(|(_, body)| body == "늦었네"));
+}
+trait PopBody {
+    fn pop_body(self) -> String;
+}
+impl PopBody for Vec<s::EventRecord> {
+    fn pop_body(mut self) -> String {
+        self.pop().unwrap().body
+    }
+}
+
+#[tokio::test]
+async fn one_character_travels_as_charx() {
+    let (a, b, out) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let path = out.path().join("yuna.charx");
+    let store = seeded(a.path()).await;
+    let person = read(&store, |tx| s::list_people(tx, false)).await.into_iter().find(|p| p.name == "유나").unwrap();
+    let input = TavernArchiveExportInputV1 {
+        dest_path: path.to_string_lossy().into_owned(),
+        person_id: Some(person.id),
+    };
+    assert_eq!(blocking(&store, move |st| export_archive(st, input, &quiet)).await.unwrap().images, 3);
+
+    let store = StoryStore::open_file(b.path()).unwrap();
+    let got = blocking(&store, move |st| import_archive(st, &path, &quiet)).await.unwrap();
+    assert_eq!((got.kind, got.counts.images, got.counts.lorebooks), (TavernArchiveKindV1::Charx, 3, 1));
+    let id = got.created_person_ids[0].clone();
+    let copy = read(&store, move |tx| s::person(tx, &id)).await;
+    assert_eq!(s::EntityAssets::from_meta(&copy.meta_json), s::EntityAssets::from_meta(&person.meta_json));
+}
+
+#[tokio::test]
+async fn image_packs_merge_or_replace_and_leave_the_avatar_alone() {
+    let (a, out) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let store = seeded(a.path()).await;
+    let person = read(&store, |tx| s::list_people(tx, false)).await.into_iter().find(|p| p.name == "유나").unwrap();
+    let avatar = s::EntityAssets::from_meta(&person.meta_json).avatar_blob_sha256;
+    let zip = out.path().join("pack.zip");
+    zip_at(&zip, &[("pack/smile.png", &png(9)), ("pack/cry.webp", &png(8)), ("pack/fake.png", b"text"), ("pack/a.txt", b"x")]);
+    for (replace_all, expected) in [(false, vec!["cry", "smile", "v1/smile"]), (true, vec!["cry", "smile"])] {
+        let input = AssetImportZipInputV1 {
+            target_kind: AssetTargetKindV1::Person,
+            target_id: person.id.clone(),
+            source_path: zip.to_string_lossy().into_owned(),
+            replace_all,
+        };
+        let got = blocking(&store, move |st| import_images(st, input, &quiet)).await.unwrap();
+        assert_eq!(got.labels, ["smile", "cry"]);
+        assert_eq!(got.skipped, ["pack/fake.png"]);
+        let id = person.id.clone();
+        let now = s::EntityAssets::from_meta(&read(&store, move |tx| s::person(tx, &id)).await.meta_json);
+        assert_eq!(now.avatar_blob_sha256, avatar);
+        let labels: Vec<_> = now.expressions.iter().map(|(l, _)| l.as_str()).collect();
+        assert_eq!(labels, expected);
+        let smile = now.expressions.iter().find(|(l, _)| l == "smile").unwrap();
+        assert_eq!(blobs::read(a.path(), &smile.1).unwrap(), png(9));
+    }
+}
+
+#[tokio::test]
+async fn one_broken_file_does_not_stop_a_folder_import() {
+    let (a, out) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let zip = out.path().join("st.zip");
+    let card = json!({"spec":"chara_card_v2","data":{"name":"A"}}).to_string();
+    let chat = "{\"user_name\":\"Me\",\"character_name\":\"A\"}\n{\"name\":\"Me\",\"is_user\":true,\"mes\":\"hi\",\"send_date\":\"May 1, 2024 1:05pm\"}";
+    zip_at(
+        &zip,
+        &[
+            ("characters/A.json", card.as_bytes()),
+            ("characters/broken.png", b"nope"),
+            ("chats/A/one.jsonl", chat.as_bytes()),
+            ("chats/A/two.jsonl", chat.as_bytes()),
+            ("chats/Nobody/x.jsonl", chat.as_bytes()),
+            ("backgrounds/night.png", &png(1)),
+        ],
+    );
+    let store = StoryStore::open_file(a.path()).unwrap();
+    let got = blocking(&store, move |st| import_archive(st, &zip, &quiet)).await.unwrap().counts;
+    assert_eq!((got.characters, got.chats, got.personas), (1, 2, 1), "both chats share one persona");
+    assert_eq!(got.warnings.len(), 3);
+    let plain = out.path().join("plain.zip");
+    zip_at(&plain, &[("readme.txt", b"x")]);
+    assert_eq!(blocking(&store, move |st| import_archive(st, &plain, &quiet)).await.unwrap_err().code(), "TAVERN_PARSE_ERROR");
+}

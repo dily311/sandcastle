@@ -94,6 +94,99 @@ pub fn export_lorebook_json(book: &Lorebook) -> Result<String> {
     Ok(serde_json::to_string_pretty(&canonical_lorebook_value(book))?)
 }
 
+/// SillyTavern stores these two enums as numbers.
+pub fn export_regex_value(scripts: &[RegexScript]) -> Value {
+    let placement = |p: &RegexPlacement| match p {
+        RegexPlacement::UserInput => Some(1),
+        RegexPlacement::AiOutput => Some(2),
+        RegexPlacement::WorldInfo => Some(5),
+        RegexPlacement::Prompt => Some(6),
+        RegexPlacement::Other => None,
+    };
+    scripts
+        .iter()
+        .map(|r| {
+            json!({
+                "id": r.id,
+                "scriptName": r.script_name,
+                "findRegex": r.find_regex,
+                "replaceString": r.replace_string,
+                "trimStrings": r.trim_strings,
+                "placement": r.placement.iter().filter_map(placement).collect::<Vec<u8>>(),
+                "disabled": r.disabled,
+                "markdownOnly": r.markdown_only,
+                "promptOnly": r.prompt_only,
+                "runOnEdit": r.run_on_edit,
+                "substituteRegex": match r.substitute_regex {
+                    MacroMode::None => 0,
+                    MacroMode::Raw => 1,
+                    MacroMode::Escaped => 2,
+                },
+                "minDepth": r.min_depth,
+                "maxDepth": r.max_depth,
+            })
+        })
+        .collect()
+}
+
+/// Writes the edited values over `raw`, which keeps the settings this app does not use.
+pub fn export_preset_value(preset: &Preset, raw: &str) -> Value {
+    let mut out = serde_json::from_str::<Value>(raw)
+        .ok()
+        .filter(Value::is_object)
+        .unwrap_or_else(|| json!({}));
+    out["prompts"] = preset
+        .prompts
+        .iter()
+        .map(|p| {
+            json!({
+                "identifier": p.identifier,
+                "name": p.name,
+                "role": p.role,
+                "content": p.content,
+                "enabled": p.enabled,
+                "marker": p.marker,
+                "injection_position": p.injection_position,
+                "injection_depth": p.injection_depth,
+            })
+        })
+        .collect();
+    let enabled = |id: &String| preset.prompts.iter().find(|p| p.identifier == *id).is_none_or(|p| p.enabled);
+    let mut order = preset.prompt_order.clone();
+    if order.is_empty() {
+        order = preset.prompts.iter().map(|p| p.identifier.clone()).collect();
+    }
+    let order: Vec<_> = order.iter().map(|id| json!({"identifier": id, "enabled": enabled(id)})).collect();
+    // The id SillyTavern uses for the order shared by all characters.
+    out["prompt_order"] = json!([{"character_id": 100001, "order": order}]);
+    for (key, value) in [
+        ("temperature", json!(preset.temperature)),
+        ("openai_max_tokens", json!(preset.max_tokens)),
+        ("top_p", json!(preset.top_p)),
+        ("top_k", json!(preset.top_k)),
+    ] {
+        if !value.is_null() {
+            out[key] = value;
+        }
+    }
+    for own_spelling in ["promptOrder", "maxTokens", "topP", "topK", "regexScripts"] {
+        if let Some(map) = out.as_object_mut() {
+            map.remove(own_spelling);
+        }
+    }
+    out
+}
+
+pub fn export_quick_replies_value(set: &QuickReplySet) -> Value {
+    let list: Vec<_> = set
+        .entries
+        .iter()
+        .enumerate()
+        .map(|(i, q)| json!({"id": i + 1, "label": q.label, "message": q.message, "title": q.title}))
+        .collect();
+    json!({"version": 2, "name": set.name, "qrList": list})
+}
+
 pub fn export_card_value(card: &Card, v3: bool) -> Result<Value> {
     if card.name.trim().is_empty() {
         return Err(TavernError::Invalid);
@@ -116,7 +209,7 @@ pub fn export_card_value(card: &Card, v3: bool) -> Result<Value> {
         data["character_book"] = canonical_lorebook_value(book);
     }
     if !card.regex_scripts.is_empty() {
-        data["extensions"]["regex_scripts"] = serde_json::to_value(&card.regex_scripts)?;
+        data["extensions"]["regex_scripts"] = export_regex_value(&card.regex_scripts);
     }
     Ok(json!({
         "spec": if v3 { "chara_card_v3" } else { "chara_card_v2" },
@@ -329,6 +422,32 @@ mod tests {
             let parsed_png2 = parse_card(&png_bytes2).unwrap();
             assert_eq!(parsed_png2.name, "Yuna");
         }
+    }
+
+    #[test]
+    fn presets_scripts_and_replies_use_sillytavern_spelling() {
+        let raw = r#"{"temperature":1,"openai_max_tokens":300,"wi_format":"{0}","prompts":[
+            {"identifier":"main","role":"system","content":"old","enabled":true},
+            {"identifier":"nsfw","role":"system","content":"x"}],
+            "prompt_order":[{"character_id":100001,"order":[{"identifier":"nsfw","enabled":false},{"identifier":"main","enabled":true}]}]}"#;
+        let mut preset = parse_preset(raw.as_bytes()).unwrap();
+        preset.prompts[0].content = "edited".into();
+        let out = export_preset_value(&preset, raw);
+        assert_eq!(out["wi_format"], "{0}");
+        let again = parse_preset(out.to_string().as_bytes()).unwrap();
+        assert_eq!(again.prompts[0].content, "edited");
+        assert!(!again.prompts[1].enabled);
+        assert_eq!(again.prompt_order, ["nsfw", "main"]);
+        assert_eq!(again.max_tokens, Some(300));
+
+        let scripts = export_regex_value(&sample_card().regex_scripts);
+        assert_eq!(scripts[0]["placement"], json!([2]));
+        assert_eq!(scripts[0]["substituteRegex"], 0);
+        assert_eq!(parse_regex_scripts(scripts.to_string().as_bytes()).unwrap()[0].placement, [RegexPlacement::AiOutput]);
+
+        let set = QuickReplySet { name: "a".into(), entries: vec![QuickReply { label: "l".into(), message: "m".into(), title: String::new() }] };
+        let set = parse_quick_replies(export_quick_replies_value(&set).to_string().as_bytes()).unwrap();
+        assert_eq!(set.entries[0].message, "m");
     }
 
     #[test]
