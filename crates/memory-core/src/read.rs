@@ -57,6 +57,48 @@ pub(crate) fn winners(
     Ok(rows.collect::<rusqlite::Result<_>>()?)
 }
 
+pub fn winners_including_deleted(
+    tx: &Transaction<'_>,
+    story: &str,
+    kind: Option<&str>,
+) -> Result<Vec<Version>> {
+    story_core::tip_seq_including_deleted(tx, story)?;
+    let sql = format!(
+        "{LINE}, ranked AS (
+            SELECT v.*, row_number() OVER (
+                PARTITION BY v.memory_kind, v.key1, v.key2
+                ORDER BY l.depth ASC, v.created_rev DESC
+            ) AS rank
+            FROM memory_versions v JOIN line l USING(story_id)
+            WHERE v.anchor <= l.upto_seq AND v.created_rev <= l.upto_rev
+              AND (?2 IS NULL OR v.memory_kind=?2)
+        )
+        SELECT memory_kind, id, pinned, suppressed, user_override,
+            CASE WHEN NOT user_override AND EXISTS (
+                SELECT 1 FROM memory_invalidations i JOIN line l USING(story_id)
+                WHERE i.memory_kind=w.memory_kind AND i.memory_id=w.id
+                  AND i.created_rev<=l.upto_rev AND i.source_event_seq<=l.upto_seq
+            ) THEN CASE WHEN memory_kind='short_term_note' THEN 'expired' ELSE 'stale' END
+            ELSE status END AS effective_status,key1,key2,anchor
+        FROM ranked w WHERE rank=1 ORDER BY created_rev,id"
+    );
+    let mut stmt = tx.prepare(&sql)?;
+    let rows = stmt.query_map(params![story, kind], |r| {
+        Ok(Version {
+            kind: r.get(0)?,
+            id: r.get(1)?,
+            pinned: r.get(2)?,
+            suppressed: r.get(3)?,
+            user_override: r.get(4)?,
+            status: r.get(5)?,
+            key1: r.get(6)?,
+            key2: r.get(7)?,
+            anchor: r.get(8)?,
+        })
+    })?;
+    Ok(rows.collect::<rusqlite::Result<_>>()?)
+}
+
 pub(crate) fn short_term_note(tx: &Transaction<'_>, id: &str) -> Result<ShortTermNote> {
     let ids = witnesses(tx, "short_term_note", id)?;
     Ok(

@@ -1,106 +1,309 @@
-//! Phase 6 Stage A frozen command stubs (implemented in Stage B by Backend track).
-
+//! Phase 6 IPC. Keep task specifications, credentials and internal archive
+//! metadata on the Rust side of the frozen wire contract.
+use super::{
+    contract::{IpcErrorV1, TaskRecordV1},
+    phase1_commands::{error, invalid, ready, required, track},
+    phase6_contract::*,
+};
+use crate::{generation::sync_jobs, story_store::StoryStore, AppState};
+use std::{
+    path::Path,
+    sync::{atomic::Ordering, Arc},
+};
+use story_core::{self as s, StoryCoreError::Domain, StoryTransaction as Tx};
+use sync_core::backup;
+use task_core::{TaskManager, TaskStatus};
 use tauri::State;
 
-use crate::{
-    ipc::{
-        contract::{IpcErrorV1, TaskRecordV1},
-        phase6_contract::*,
-    },
-    AppState,
-};
+fn wire<T: serde::de::DeserializeOwned>(value: serde_json::Value) -> Result<T, IpcErrorV1> {
+    serde_json::from_value(value).map_err(|_| invalid())
+}
 
-fn not_implemented(cmd: &str) -> IpcErrorV1 {
-    IpcErrorV1 {
-        code: "STORY_STORE_UNAVAILABLE".to_owned(),
-        message: format!("{cmd} is frozen in Stage A and pending Stage B implementation"),
-        retryable: false,
+#[tauri::command]
+#[specta::specta]
+pub async fn sync_get_status_v1(state: State<'_, AppState>) -> Result<SyncStatusV1, IpcErrorV1> {
+    let store = ready(&state)?.operation().await;
+    wire(store.sync_context().status().await.map_err(|e| track(&state, e))?)
+}
+
+pub(crate) async fn configure(store: &StoryStore, input: SyncConfigureInputV1) -> Result<SyncStatusV1, IpcErrorV1> {
+    let store = store.operation().await;
+    let lock = store.sync_run_lock.clone().try_lock_owned().map_err(|_| error("SYNC_IN_PROGRESS"))?;
+    let input = sync_core::config::Input {
+        target_kind: super::phase1_commands::encode(input.target_kind)?,
+        folder_path: input.folder_path,
+        drive_client_id: input.drive_client_id,
+        drive_account_hint: input.drive_account_hint,
+        passphrase: input.passphrase,
+        drive_token_json: input.drive_token_json,
+        clear_passphrase: input.clear_passphrase,
+        clear_drive_token: input.clear_drive_token,
+    };
+    // Slot rotation must finish (including cleanup) even if IPC disconnects.
+    tokio::spawn(async move {
+        let _lock = lock;
+        let context = store.sync_context();
+        context.configure(input).await.map_err(|e| error(e.code()))?;
+        wire(context.status().await.map_err(|e| error(e.code()))?)
+    })
+    .await
+    .map_err(|_| error("STORY_STORE_UNAVAILABLE"))?
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn sync_configure_v1(state: State<'_, AppState>, input: SyncConfigureInputV1) -> Result<SyncStatusV1, IpcErrorV1> {
+    configure(ready(&state)?, input).await
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn sync_start_v1(state: State<'_, AppState>, input: SyncStartInputV1) -> Result<TaskRecordV1, IpcErrorV1> {
+    let task = sync_jobs::admit(ready(&state)?, &super::require_engine(&state)?, input).await?;
+    Ok(super::convert::from_task(task))
+}
+
+fn conflicts(tx: &Tx<'_>, story: Option<String>, unresolved: bool, id: Option<&str>) -> s::Result<Vec<SyncMergeRecordV1>> {
+    let mut stmt = tx.prepare(
+        "SELECT id,sync_run_id,kind,story_id,fork_story_id,CAST(fork_seq AS TEXT),remote_device_id,event_uid,
+                details_json,resolved,CAST(resolved_at AS TEXT),CAST(created_at AS TEXT)
+         FROM sync_merge_records WHERE (?1 IS NULL OR story_id=?1 OR fork_story_id=?1)
+         AND (NOT ?2 OR resolved=0) AND (?3 IS NULL OR id=?3) ORDER BY created_at DESC,id",
+    )?;
+    let mut rows = stmt.query((story, unresolved, id))?;
+    let mut records = Vec::new();
+    while let Some(r) = rows.next()? {
+        records.push(SyncMergeRecordV1 {
+            id: r.get(0)?,
+            sync_run_id: r.get(1)?,
+            kind: serde_json::from_value(serde_json::Value::String(r.get(2)?)).map_err(|_| s::INVALID)?,
+            story_id: r.get(3)?,
+            fork_story_id: r.get(4)?,
+            fork_seq: r.get(5)?,
+            remote_device_id: r.get(6)?,
+            event_uid: r.get(7)?,
+            details_json: r.get(8)?,
+            resolved: r.get(9)?,
+            resolved_at: r.get(10)?,
+            created_at: r.get(11)?,
+        })
     }
+    Ok(records)
 }
 
 #[tauri::command]
 #[specta::specta]
-pub async fn sync_get_status_v1(_state: State<'_, AppState>) -> Result<SyncStatusV1, IpcErrorV1> {
-    Err(not_implemented("sync_get_status_v1"))
+pub async fn sync_list_conflicts_v1(state: State<'_, AppState>, input: SyncListConflictsInputV1) -> Result<Vec<SyncMergeRecordV1>, IpcErrorV1> {
+    let story = input.story_id.map(required).transpose()?;
+    ready(&state)?
+        .db
+        .execute_read(move |tx| conflicts(tx, story, input.unresolved_only.unwrap_or(false), None))
+        .await
+        .map_err(|e| track(&state, e))
+}
+
+fn resolve(tx: &Tx<'_>, id: String, action: SyncConflictActionV1) -> s::Result<SyncMergeRecordV1> {
+    let mut record = conflicts(tx, None, false, Some(&id))?.pop().ok_or(Domain("SYNC_CONFLICT_NOT_FOUND"))?;
+    if record.resolved {
+        return Ok(record);
+    }
+    if action != SyncConflictActionV1::MarkResolved {
+        let fork = record.fork_story_id.as_deref().filter(|fork| *fork != record.story_id).ok_or(s::INVALID)?;
+        let remove = if action == SyncConflictActionV1::KeepOriginalSoftDeleteFork {
+            fork
+        } else {
+            &record.story_id
+        };
+        s::soft_delete(tx, "story", remove)?;
+    }
+    let now = s::now_ms();
+    tx.execute("UPDATE sync_merge_records SET resolved=1,resolved_at=? WHERE id=?", (now, id))?;
+    record.resolved = true;
+    record.resolved_at = Some(now.to_string());
+    Ok(record)
 }
 
 #[tauri::command]
 #[specta::specta]
-pub async fn sync_configure_v1(
-    _state: State<'_, AppState>,
-    _input: SyncConfigureInputV1,
-) -> Result<SyncStatusV1, IpcErrorV1> {
-    Err(not_implemented("sync_configure_v1"))
+pub async fn sync_resolve_conflict_v1(state: State<'_, AppState>, input: SyncResolveConflictInputV1) -> Result<SyncMergeRecordV1, IpcErrorV1> {
+    let store = ready(&state)?.operation().await;
+    let id = required(input.conflict_id)?;
+    store
+        .db
+        .execute_write(move |tx| resolve(tx, id, input.action))
+        .await
+        .map_err(|e| track(&state, e))
 }
 
 #[tauri::command]
 #[specta::specta]
-pub async fn sync_start_v1(
-    _state: State<'_, AppState>,
-    _input: SyncStartInputV1,
-) -> Result<TaskRecordV1, IpcErrorV1> {
-    Err(not_implemented("sync_start_v1"))
+pub async fn blob_put_v1(state: State<'_, AppState>, input: BlobPutInputV1) -> Result<BlobRecordV1, IpcErrorV1> {
+    let store = ready(&state)?.operation().await;
+    wire(
+        store
+            .sync_context()
+            .blob_put(input.mime_type, input.data_b64)
+            .await
+            .map_err(|e| track(&state, e))?,
+    )
 }
 
 #[tauri::command]
 #[specta::specta]
-pub async fn sync_list_conflicts_v1(
-    _state: State<'_, AppState>,
-    _input: SyncListConflictsInputV1,
-) -> Result<Vec<SyncMergeRecordV1>, IpcErrorV1> {
-    Err(not_implemented("sync_list_conflicts_v1"))
+pub async fn blob_get_v1(state: State<'_, AppState>, input: BlobGetInputV1) -> Result<BlobDataV1, IpcErrorV1> {
+    let store = ready(&state)?.operation().await;
+    wire(store.sync_context().blob_get(input.sha256).await.map_err(|e| track(&state, e))?)
+}
+
+async fn blocking<T: Send + 'static>(f: impl FnOnce() -> s::Result<T> + Send + 'static) -> s::Result<T> {
+    tokio::task::spawn_blocking(f).await.map_err(|_| Domain("BACKUP_INVALID"))?
+}
+
+pub(crate) async fn export(store: &StoryStore, input: BackupExportInputV1) -> s::Result<BackupExportResultV1> {
+    let store = store.operation().await;
+    let snapshot = store.db.execute_control_write(backup::snapshot).await?;
+    blocking(move || {
+        let out = backup::export(snapshot, &store.data_dir, Path::new(&input.dest_path), input.passphrase.as_deref())?;
+        let m = out.manifest;
+        Ok(BackupExportResultV1 {
+            path: input.dest_path,
+            archive_sha256: out.archive_sha256,
+            byte_len: out.byte_len.to_string(),
+            encrypted: m.encrypted,
+            schema_version: m.schema_version,
+            people_count: m.people_count,
+            stories_count: m.stories_count,
+            events_count: m.events_count,
+            library_items_count: m.library_items_count,
+            memory_items_count: m.memory_items_count,
+            blobs_count: m.blobs_count,
+            exported_at_ms: m.exported_at_ms.to_string(),
+        })
+    })
+    .await
 }
 
 #[tauri::command]
 #[specta::specta]
-pub async fn sync_resolve_conflict_v1(
-    _state: State<'_, AppState>,
-    _input: SyncResolveConflictInputV1,
-) -> Result<SyncMergeRecordV1, IpcErrorV1> {
-    Err(not_implemented("sync_resolve_conflict_v1"))
+pub async fn backup_export_v1(state: State<'_, AppState>, input: BackupExportInputV1) -> Result<BackupExportResultV1, IpcErrorV1> {
+    export(ready(&state)?, input).await.map_err(|e| track(&state, e))
+}
+
+async fn read_archive(store: &StoryStore, path: String, pass: Option<String>) -> s::Result<backup::Archive> {
+    let dir = store.data_dir.clone();
+    blocking(move || backup::read(&dir, Path::new(&path), pass.as_deref())).await
 }
 
 #[tauri::command]
 #[specta::specta]
-pub async fn blob_put_v1(
-    _state: State<'_, AppState>,
-    _input: BlobPutInputV1,
-) -> Result<BlobRecordV1, IpcErrorV1> {
-    Err(not_implemented("blob_put_v1"))
+pub async fn backup_inspect_v1(state: State<'_, AppState>, input: BackupInspectInputV1) -> Result<BackupManifestV1, IpcErrorV1> {
+    let m = read_archive(ready(&state)?, input.source_path, input.passphrase)
+        .await
+        .map_err(|e| track(&state, e))?
+        .manifest;
+    Ok(BackupManifestV1 {
+        format_version: m.format_version,
+        schema_version: m.schema_version,
+        database_id: m.database_id,
+        device_id: m.device_id,
+        encrypted: m.encrypted,
+        key_fingerprint: m.key_fingerprint,
+        payload_sha256: m.payload_sha256,
+        people_count: m.people_count,
+        stories_count: m.stories_count,
+        events_count: m.events_count,
+        library_items_count: m.library_items_count,
+        memory_items_count: m.memory_items_count,
+        blobs_count: m.blobs_count,
+        exported_at_ms: m.exported_at_ms.to_string(),
+        valid: true,
+    })
+}
+
+const BUSY: s::StoryCoreError = Domain("RESTORE_BLOCKED_ACTIVE_TASKS");
+
+pub(crate) async fn restore(store: &StoryStore, mgr: &TaskManager, input: BackupRestoreInputV1) -> s::Result<BackupRestoreResultV1> {
+    let mode = input.mode;
+    if mode == BackupRestoreModeV1::Replace && input.confirm_replace != Some(true) {
+        return Err(s::INVALID);
+    }
+    let archive = read_archive(store, input.source_path, input.passphrase).await?;
+    let store = match mode {
+        BackupRestoreModeV1::Merge => store.operation().await,
+        BackupRestoreModeV1::Replace => {
+            let exclusive = store.gate.lock.clone().try_write_owned().map_err(|_| BUSY)?;
+            let stats = mgr.health_stats_sync();
+            if stats.active_workers != 0
+                || stats.pending_count != 0
+                || stats.leaked_workers != 0
+                || mgr
+                    .snapshot()
+                    .await
+                    .map_err(|_| Domain("TASK_ENGINE_UNAVAILABLE"))?
+                    .tasks
+                    .iter()
+                    .any(|t| matches!(t.status, TaskStatus::Pending | TaskStatus::Running))
+            {
+                return Err(BUSY);
+            }
+            let mut scoped = store.clone();
+            scoped.db = store.db.with_guard(Arc::new(exclusive));
+            scoped
+        }
+    };
+    let path = store
+        .data_dir
+        .join("backups")
+        .join(format!("story-pre-restore-{}-{}.db", s::now_ms(), s::new_id()));
+    #[cfg(test)]
+    if let Some(check) = &store.gate.checkpoint {
+        check("before_vacuum");
+    }
+    store.db.vacuum_into(path.clone()).await?;
+    let dir = store.data_dir.clone();
+    let fence = store.db.clone();
+    let archive = blocking(move || {
+        let _fence = fence;
+        archive.stage(&dir)?;
+        Ok(archive)
+    })
+    .await?;
+    let out = match mode {
+        BackupRestoreModeV1::Merge => {
+            #[cfg(test)]
+            if let Some(check) = &store.gate.checkpoint {
+                check("after_staging");
+            }
+            store.db.execute_write(move |tx| backup::merge(tx, archive)).await?
+        }
+        BackupRestoreModeV1::Replace => {
+            let generation = store.gate.generation.clone();
+            store
+                .db
+                .execute_control_write_with_post_commit(
+                    move |tx| backup::replace(tx, archive),
+                    move |out| generation.store(out.generation, Ordering::SeqCst),
+                )
+                .await?
+        }
+    };
+    Ok(BackupRestoreResultV1 {
+        mode,
+        pre_restore_backup_path: path.to_string_lossy().into_owned(),
+        people_restored: out.people_restored,
+        stories_restored: out.stories_restored,
+        events_restored: out.events_restored,
+        library_items_restored: out.library_items_restored,
+        memory_items_restored: out.memory_items_restored,
+        blobs_restored: out.blobs_restored,
+        auto_forks_created: out.auto_forks_created,
+        restored_at_ms: s::now_ms().to_string(),
+    })
 }
 
 #[tauri::command]
 #[specta::specta]
-pub async fn blob_get_v1(
-    _state: State<'_, AppState>,
-    _input: BlobGetInputV1,
-) -> Result<BlobDataV1, IpcErrorV1> {
-    Err(not_implemented("blob_get_v1"))
-}
-
-#[tauri::command]
-#[specta::specta]
-pub async fn backup_export_v1(
-    _state: State<'_, AppState>,
-    _input: BackupExportInputV1,
-) -> Result<BackupExportResultV1, IpcErrorV1> {
-    Err(not_implemented("backup_export_v1"))
-}
-
-#[tauri::command]
-#[specta::specta]
-pub async fn backup_inspect_v1(
-    _state: State<'_, AppState>,
-    _input: BackupInspectInputV1,
-) -> Result<BackupManifestV1, IpcErrorV1> {
-    Err(not_implemented("backup_inspect_v1"))
-}
-
-#[tauri::command]
-#[specta::specta]
-pub async fn backup_restore_v1(
-    _state: State<'_, AppState>,
-    _input: BackupRestoreInputV1,
-) -> Result<BackupRestoreResultV1, IpcErrorV1> {
-    Err(not_implemented("backup_restore_v1"))
+pub async fn backup_restore_v1(state: State<'_, AppState>, input: BackupRestoreInputV1) -> Result<BackupRestoreResultV1, IpcErrorV1> {
+    let mgr = super::require_engine(&state)?;
+    restore(ready(&state)?, &mgr, input).await.map_err(|e| track(&state, e))
 }

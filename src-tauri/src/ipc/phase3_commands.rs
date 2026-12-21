@@ -184,7 +184,7 @@ fn preview_regex(input: RegexPreviewInputV1, data: Vec<String>) -> Result<RegexP
 #[tauri::command]
 #[specta::specta]
 pub async fn tavern_import_v1(state: State<'_, AppState>, input: TavernImportInputV1) -> Result<TavernImportResultV1, IpcErrorV1> {
-    let store = ready(&state)?;
+    let store = ready(&state)?.operation().await;
     let Assets { kind, person, items, count } = tokio::task::spawn_blocking(move || decode_assets(input)).await.map_err(|_| invalid())??;
     let (person, items) = store
         .db
@@ -220,7 +220,7 @@ pub async fn library_list_v1(state: State<'_, AppState>, kind: Option<LibraryKin
 #[tauri::command]
 #[specta::specta]
 pub async fn library_upsert_v1(state: State<'_, AppState>, input: UpsertLibraryItemInputV1) -> Result<LibraryItemV1, IpcErrorV1> {
-    let store = ready(&state)?;
+    let store = ready(&state)?.operation().await;
     let x = tokio::task::spawn_blocking(move || {
         validate_data(input.kind, &input.data_json)?;
         if let Some(raw) = &input.raw_json {
@@ -250,7 +250,7 @@ pub async fn library_upsert_v1(state: State<'_, AppState>, input: UpsertLibraryI
 pub async fn library_soft_delete_v1(state: State<'_, AppState>, id: String) -> Result<LibraryDeleteResultV1, IpcErrorV1> {
     let id = required(id)?;
     let key = id.clone();
-    let at = ready(&state)?
+    let at = ready(&state)?.operation().await
         .db
         .execute_write(move |tx| s::library_soft_delete(tx, &key))
         .await
@@ -267,7 +267,7 @@ pub async fn story_bind_library_v1(state: State<'_, AppState>, input: BindStoryL
     let story = required(input.story_id)?;
     let preset = input.preset_id.map(required).transpose()?;
     let books = ids(input.lorebook_ids)?;
-    ready(&state)?
+    ready(&state)?.operation().await
         .db
         .execute_write(move |tx| s::story_bind_library(tx, &story, preset.as_deref(), &books))
         .await
@@ -304,7 +304,7 @@ pub async fn story_create_with_greeting_v1(state: State<'_, AppState>, input: Cr
     let audience = ids(input.audience_ids)?;
     let body = content(input.greeting_body)?;
     let alternates = input.alternate_greetings.into_iter().map(content).collect::<Result<_, _>>()?;
-    ready(&state)?
+    ready(&state)?.operation().await
         .db
         .execute_write(move |tx| s::story_create_with_greeting(tx, x, character, audience, body, alternates))
         .await
@@ -315,7 +315,7 @@ pub async fn story_create_with_greeting_v1(state: State<'_, AppState>, input: Cr
 #[tauri::command]
 #[specta::specta]
 pub async fn story_select_swipe_v1(state: State<'_, AppState>, story_id: String, seq: String, swipe_index: u32) -> Result<EventRecordV1, IpcErrorV1> {
-    let store = ready(&state)?;
+    let store = ready(&state)?.operation().await;
     let id = required(story_id)?;
     let seq = decimal(seq)?;
     let hook = store.hook.clone();

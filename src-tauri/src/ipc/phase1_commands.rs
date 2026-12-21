@@ -94,7 +94,7 @@ fn convert_all<T, U: TryFrom<T, Error = IpcErrorV1>>(rows: Vec<T>) -> Result<Vec
 #[tauri::command]
 #[specta::specta]
 pub async fn story_create_person_v1(state: State<'_, AppState>, input: CreatePersonInputV1) -> Result<PersonRecordV1, IpcErrorV1> {
-    let store = ready(&state)?;
+    let store = ready(&state)?.operation().await;
     let x = s::CreatePersonInput {
         id: normalize_optional_id(input.id),
         kind: encode(input.kind)?,
@@ -126,7 +126,7 @@ pub async fn story_list_people_v1(state: State<'_, AppState>, include_deleted: b
 #[tauri::command]
 #[specta::specta]
 pub async fn story_create_v1(state: State<'_, AppState>, input: CreateStoryInputV1) -> Result<StoryRecordV1, IpcErrorV1> {
-    let store = ready(&state)?;
+    let store = ready(&state)?.operation().await;
     let x = s::CreateStoryInput {
         id: normalize_optional_id(input.id),
         title: required(input.title)?,
@@ -160,7 +160,7 @@ pub async fn story_list_v1(state: State<'_, AppState>, include_deleted: bool) ->
 #[tauri::command]
 #[specta::specta]
 pub async fn story_append_event_v1(state: State<'_, AppState>, input: AppendEventInputV1) -> Result<EventRecordV1, IpcErrorV1> {
-    let store = ready(&state)?;
+    let store = ready(&state)?.operation().await;
     let x = s::AppendEventInput {
         story_id: required(input.story_id)?,
         uid: normalize_optional_id(input.uid),
@@ -184,7 +184,7 @@ pub async fn story_append_event_v1(state: State<'_, AppState>, input: AppendEven
 #[tauri::command]
 #[specta::specta]
 pub async fn story_mutate_event_v1(state: State<'_, AppState>, input: MutateEventInputV1) -> Result<EventRecordV1, IpcErrorV1> {
-    let store = ready(&state)?;
+    let store = ready(&state)?.operation().await;
     let id = required(input.story_id)?;
     let seq = decimal(input.seq)?;
     let hook = store.hook.clone();
@@ -204,7 +204,7 @@ pub async fn story_mutate_event_v1(state: State<'_, AppState>, input: MutateEven
 #[tauri::command]
 #[specta::specta]
 pub async fn story_fork_v1(state: State<'_, AppState>, input: ForkStoryInputV1) -> Result<StoryRecordV1, IpcErrorV1> {
-    let store = ready(&state)?;
+    let store = ready(&state)?.operation().await;
     let parent = required(input.parent_story_id)?;
     let seq = decimal(input.fork_seq)?;
     let title = required(input.title)?;
@@ -261,7 +261,7 @@ pub async fn story_search_v1(
 #[tauri::command]
 #[specta::specta]
 pub async fn story_set_clock_v1(state: State<'_, AppState>, input: SetClockInputV1) -> Result<StoryClockSnapshotV1, IpcErrorV1> {
-    let store = ready(&state)?;
+    let store = ready(&state)?.operation().await;
     let x = s::SetClockInput {
         story_id: required(input.story_id)?,
         driver: input.driver.map(encode).transpose()?,
@@ -277,7 +277,7 @@ pub async fn story_set_clock_v1(state: State<'_, AppState>, input: SetClockInput
 #[tauri::command]
 #[specta::specta]
 pub async fn story_soft_delete_v1(state: State<'_, AppState>, target_kind: DeleteTargetKindV1, target_id: String) -> Result<SoftDeleteResultV1, IpcErrorV1> {
-    let store = ready(&state)?;
+    let store = ready(&state)?.operation().await;
     let target_id = required(target_id)?;
     let id = target_id.clone();
     let kind = encode(target_kind)?;
@@ -300,7 +300,7 @@ pub async fn story_soft_delete_v1(state: State<'_, AppState>, target_kind: Delet
 #[tauri::command]
 #[specta::specta]
 pub async fn memory_upsert_short_term_v1(state: State<'_, AppState>, input: UpsertShortTermNoteInputV1) -> Result<ShortTermNoteV1, IpcErrorV1> {
-    let store = ready(&state)?;
+    let store = ready(&state)?.operation().await;
     let x = m::UpsertShortTermNoteInput {
         story_id: required(input.story_id)?,
         kind: encode(input.kind)?,
@@ -321,7 +321,7 @@ pub async fn memory_upsert_short_term_v1(state: State<'_, AppState>, input: Upse
 #[tauri::command]
 #[specta::specta]
 pub async fn memory_upsert_world_fact_v1(state: State<'_, AppState>, input: UpsertWorldFactInputV1) -> Result<WorldFactV1, IpcErrorV1> {
-    let store = ready(&state)?;
+    let store = ready(&state)?.operation().await;
     let x = m::UpsertWorldFactInput {
         story_id: required(input.story_id)?,
         kind: encode(input.kind)?,
@@ -345,7 +345,7 @@ pub async fn memory_upsert_world_fact_v1(state: State<'_, AppState>, input: Upse
 #[tauri::command]
 #[specta::specta]
 pub async fn memory_upsert_belief_v1(state: State<'_, AppState>, input: UpsertBeliefInputV1) -> Result<CharacterBeliefV1, IpcErrorV1> {
-    let store = ready(&state)?;
+    let store = ready(&state)?.operation().await;
     let x = m::UpsertBeliefInput {
         story_id: required(input.story_id)?,
         owner_id: required(input.owner_id)?,
@@ -391,7 +391,7 @@ pub async fn memory_list_v1(state: State<'_, AppState>, query: MemoryQueryV1) ->
 #[tauri::command]
 #[specta::specta]
 pub async fn memory_mutate_item_v1(state: State<'_, AppState>, input: MutateMemoryItemInputV1) -> Result<MemoryMutationResultV1, IpcErrorV1> {
-    let store = ready(&state)?;
+    let store = ready(&state)?.operation().await;
     let story_id = required(input.story_id)?;
     let id = story_id.clone();
     let item = required(input.item_id)?;
@@ -429,7 +429,7 @@ pub async fn memory_mutate_item_v1(state: State<'_, AppState>, input: MutateMemo
 #[tauri::command]
 #[specta::specta]
 pub async fn provider_upsert_profile_v1(state: State<'_, AppState>, input: UpsertProviderProfileInputV1) -> Result<ProviderProfileV1, IpcErrorV1> {
-    let store = ready(&state)?;
+    let store = ready(&state)?.operation().await;
     let x = p::UpsertProviderProfileInput {
         id: normalize_optional_id(input.id),
         name: required(input.name)?,
@@ -465,7 +465,7 @@ pub async fn provider_list_profiles_v1(state: State<'_, AppState>) -> Result<Vec
 #[tauri::command]
 #[specta::specta]
 pub async fn provider_set_secret_v1(state: State<'_, AppState>, profile_id: String, secret: Option<String>) -> Result<SecretStatusV1, IpcErrorV1> {
-    let store = ready(&state)?;
+    let store = ready(&state)?.operation().await;
     let profile_id = required(profile_id)?;
     let id = profile_id.clone();
     let auth = store.auth.clone();
@@ -503,7 +503,7 @@ pub async fn provider_get_budget_v1(state: State<'_, AppState>) -> Result<Budget
 #[tauri::command]
 #[specta::specta]
 pub async fn provider_set_budget_policy_v1(state: State<'_, AppState>, input: SetBudgetPolicyInputV1) -> Result<BudgetPolicyV1, IpcErrorV1> {
-    let store = ready(&state)?;
+    let store = ready(&state)?.operation().await;
     let policy = p::BudgetPolicy {
         auto_paid_enabled: input.auto_paid_enabled,
         daily_limit_microusd: input.daily_limit_microusd.map(amount).transpose()?,

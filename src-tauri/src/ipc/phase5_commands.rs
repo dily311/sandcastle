@@ -87,7 +87,7 @@ pub async fn surface_set_era_v1(
     let labels = x.custom_labels_json.unwrap_or_else(|| "{}".into());
     let data = labels.clone();
     let id = x.story_id.clone();
-    let updated = ready(&_state)?
+    let updated = ready(&_state)?.operation().await
         .db
         .execute_write(move |tx| s::set_era(tx, &id, &skin, &data))
         .await
@@ -117,7 +117,7 @@ pub async fn surface_upsert_thread_v1(
         muted: x.muted,
     };
     thread(
-        ready(&_state)?
+        ready(&_state)?.operation().await
             .db
             .execute_write(move |tx| s::upsert_thread(tx, input))
             .await
@@ -160,7 +160,7 @@ pub async fn surface_handoff_to_scene_v1(
         limit: x.max_bridge_events.unwrap_or(6),
         confirm: x.confirm,
     };
-    let db = &ready(&_state)?.db;
+    let db = &ready(&_state)?.operation().await.db;
     let (events, handoff_summary, bridge) = if x.confirm {
         db.execute_write(move |tx| s::handoff(tx, input)).await
     } else {
@@ -246,7 +246,7 @@ pub async fn read_annotation_upsert_v1(
         updated: 0,
     };
     annotation(
-        ready(&_state)?
+        ready(&_state)?.operation().await
             .db
             .execute_write(move |tx| rv::annotate(tx, a))
             .await
@@ -262,7 +262,7 @@ pub async fn read_progress_set_v1(
 ) -> Result<ReadProgressV1, IpcErrorV1> {
     let x = _input.clone();
     let seq = decimal(x.last_read_seq)?;
-    let p = ready(&_state)?
+    let p = ready(&_state)?.operation().await
         .db
         .execute_write(move |tx| rv::set_progress(tx, &x.story_id, &x.viewer_id, seq, x.chapter_index))
         .await
@@ -292,7 +292,7 @@ pub async fn schedule_upsert_routine_v1(
     };
     let story = x.story_id.clone();
     let person = x.person_id.clone();
-    let updated = ready(&_state)?
+    let updated = ready(&_state)?.operation().await
         .db
         .execute_write(move |tx| q::upsert_routine(tx, &story, &person, &row))
         .await
@@ -329,7 +329,7 @@ pub async fn schedule_set_proactive_policy_v1(
         chat: x.chattiness_milli,
     };
     let story = x.story_id.clone();
-    let updated = ready(&_state)?
+    let updated = ready(&_state)?.operation().await
         .db
         .execute_write(move |tx| q::set_policy(tx, &story, &p))
         .await

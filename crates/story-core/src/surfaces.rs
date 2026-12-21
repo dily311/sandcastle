@@ -106,6 +106,50 @@ pub fn validate_canonical_channel_audience(
     Ok(())
 }
 
+pub fn validate_historical_thread_import(
+    tx: &Transaction<'_>,
+    story: &str,
+    channel: &str,
+    participants: &[String],
+) -> Result<()> {
+    if participants.is_empty()
+        || participants.windows(2).any(|w| w[0] >= w[1])
+        || (matches!(channel.split_once(':').map(|v| v.0), Some("dm" | "letter"))
+            && !is_pair(channel))
+    {
+        return Err(INVALID);
+    }
+    validate_historical_event_import(tx, story, channel, None, participants)
+}
+pub fn validate_historical_event_import(
+    tx: &Transaction<'_>,
+    story: &str,
+    channel: &str,
+    actor: Option<&str>,
+    audience: &[String],
+) -> Result<()> {
+    validate_channel(channel)?;
+    tip_seq_including_deleted(tx, story)?;
+    let mut st=tx.prepare("SELECT 1 FROM story_cast c JOIN person p ON p.id=c.person_id WHERE c.story_id=? AND p.id=?")?;
+    for person in actor.into_iter().chain(audience.iter().map(String::as_str)) {
+        if !st.exists([story, person])? {
+            return Err(INVALID);
+        }
+    }
+    if is_pair(channel)
+        && (audience.len() != 2
+            || canonical_pair_channel(
+                channel.split_once(':').ok_or(INVALID)?.0,
+                &audience[0],
+                &audience[1],
+            )? != channel
+            || actor.is_some_and(|a| !audience.iter().any(|p| p == a)))
+    {
+        return Err(INVALID);
+    }
+    Ok(())
+}
+
 pub fn set_era(tx: &Transaction<'_>, id: &str, skin: &str, labels: &str) -> Result<i64> {
     story(tx, id)?;
     let now = now_ms();

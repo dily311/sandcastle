@@ -1,0 +1,185 @@
+//! All user-selected paths are validated before opening or publishing files.
+//! Retain the directory handles across each entire operation.
+use crate::Result;
+use std::{
+    fs::File,
+    io::{self, Read, Write},
+    path::{Component, Path, PathBuf},
+};
+use story_core::StoryCoreError::{self, Domain};
+#[cfg(unix)]
+mod unix;
+#[cfg(unix)]
+use unix::Dir;
+#[cfg(windows)]
+mod windows;
+#[cfg(windows)]
+use windows::Dir;
+
+pub const MAX_BACKUP_FILE_BYTES: usize = 128 * 1024 * 1024;
+const UNSAFE: StoryCoreError = Domain("SYNC_UNSAFE_PATH");
+const NOT_FOUND: StoryCoreError = Domain("SYNC_TARGET_NOT_FOUND");
+pub(crate) struct Directory(Dir);
+
+fn leaf(name: &str) -> Result<()> {
+    if name.is_empty()
+        || name == "."
+        || name == ".."
+        || name.contains(['\\', '/', ':', '\0'])
+        || name.ends_with([' ', '.'])
+    {
+        return Err(UNSAFE);
+    }
+    Ok(())
+}
+
+fn inside(a: &Path, b: &Path) -> bool {
+    #[cfg(windows)]
+    {
+        Path::new(&a.to_string_lossy().to_lowercase())
+            .starts_with(b.to_string_lossy().to_lowercase())
+    }
+    #[cfg(unix)]
+    {
+        a.starts_with(b)
+    }
+}
+
+impl Directory {
+    pub(crate) fn open(path: &Path) -> Result<Self> {
+        Dir::root(path).map(Self)
+    }
+    pub(crate) fn external(data_dir: &Path, path: &Path, folder: bool) -> Result<(Self, PathBuf)> {
+        let dir = Self::open(path)?;
+        let protected = data_dir.canonicalize().map_err(|_| UNSAFE)?;
+        #[cfg(windows)]
+        let canonical = dir.0.canonical()?;
+        #[cfg(unix)]
+        let canonical = dir.0.canonical(path)?;
+        if inside(&canonical, &protected) || (folder && inside(&protected, &canonical)) {
+            return Err(UNSAFE);
+        }
+        Ok((dir, canonical))
+    }
+    pub(crate) fn child(&self, name: &str) -> Result<Self> {
+        leaf(name)?;
+        self.0.child(name, true).map(Self)
+    }
+    pub(crate) fn list(&self, max: usize) -> Result<Vec<String>> {
+        self.0.list(max)
+    }
+    pub(crate) fn read(&self, name: &str, max: usize) -> Result<Vec<u8>> {
+        leaf(name)?;
+        let file = self.0.file(name)?;
+        let len = file.metadata()?.len();
+        if len > max as u64 {
+            return Err(crate::invalid());
+        }
+        let mut bytes = Vec::with_capacity(len as usize);
+        file.take((max as u64).checked_add(1).ok_or_else(crate::invalid)?)
+            .read_to_end(&mut bytes)?;
+        if bytes.len() > max {
+            return Err(crate::invalid());
+        }
+        Ok(bytes)
+    }
+    pub(crate) fn delete(&self, name: &str) -> Result<()> {
+        leaf(name)?;
+        self.0.delete(name)
+    }
+    pub(crate) fn write(&self, name: &str, data: &[u8], replace: bool) -> Result<bool> {
+        leaf(name)?;
+        match self.0.file(name) {
+            Ok(_) if !replace => return Ok(false),
+            Ok(_) => {}
+            Err(StoryCoreError::Io(e)) if e.kind() == io::ErrorKind::NotFound => {}
+            Err(e) => return Err(e),
+        }
+        let temp = format!(".{}.tmp", story_core::new_id());
+        let mut file = self.0.create(&temp)?;
+        let mut publish = || -> Result<bool> {
+            file.write_all(data)?;
+            file.sync_all()?;
+            self.0.publish(&file, &temp, name, replace)
+        };
+        let outcome = publish();
+        if !matches!(outcome, Ok(true)) {
+            self.0.cleanup(&file, &temp)
+        }
+        outcome
+    }
+}
+
+fn external(data_dir: &Path, path: &Path) -> Result<(Directory, String)> {
+    let name = path.file_name().and_then(|n| n.to_str()).ok_or(UNSAFE)?;
+    leaf(name)?;
+    let (dir, canonical) = Directory::external(data_dir, path.parent().ok_or(UNSAFE)?, false)?;
+    if inside(&canonical.join(name), &data_dir.canonicalize()?) {
+        return Err(UNSAFE);
+    }
+    Ok((dir, name.to_owned()))
+}
+pub fn read_external(data_dir: &Path, path: &Path, max: usize) -> Result<Vec<u8>> {
+    let (dir, name) = external(data_dir, path)?;
+    dir.read(&name, max.min(MAX_BACKUP_FILE_BYTES))
+        .map_err(|e| {
+            if e.code() == "SYNC_UNSAFE_PATH" {
+                e
+            } else {
+                Domain("BACKUP_INVALID")
+            }
+        })
+}
+pub fn write_external(data_dir: &Path, path: &Path, bytes: &[u8]) -> Result<()> {
+    if bytes.len() > MAX_BACKUP_FILE_BYTES {
+        return Err(Domain("BACKUP_INVALID"));
+    }
+    let (dir, name) = external(data_dir, path)?;
+    dir.write(&name, bytes, true)?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn replacement_create_only_and_exclusion() {
+        let base = tempfile::tempdir().unwrap();
+        let data = base.path().join("private");
+        std::fs::create_dir(&data).unwrap();
+        let dir = Directory::open(base.path()).unwrap();
+        assert!(Directory::external(&data, base.path(), true).is_err());
+        std::fs::create_dir(data.join("inside")).unwrap();
+        assert!(Directory::external(&data, &data, true).is_err());
+        assert!(Directory::external(&data, &data.join("inside"), true).is_err());
+        assert!(write_external(&data, &data.join("story.db"), b"unsafe").is_err());
+        assert!(dir.write("file", b"first", false).unwrap());
+        assert!(!dir.write("file", b"second", false).unwrap());
+        assert_eq!(dir.read("file", 10).unwrap(), b"first");
+        assert!(dir.write("file", b"second", true).unwrap());
+        assert!(dir.read("file", 5).is_err());
+        assert_eq!(dir.read("file", 6).unwrap(), b"second");
+        assert!(dir.read("../file", 10).is_err());
+        let link = base.path().join("link");
+        #[cfg(unix)]
+        let symlink = std::os::unix::fs::symlink(&data, &link);
+        #[cfg(windows)]
+        let symlink = std::os::windows::fs::symlink_dir(&data, &link);
+        #[cfg(windows)]
+        if symlink.is_err() {
+            // Junctions don't require the developer-mode symlink privilege.
+            assert!(std::process::Command::new("cmd.exe")
+                .current_dir(base.path())
+                .args(["/D", "/C", "mklink", "/J", "link", "private"])
+                .output()
+                .unwrap()
+                .status
+                .success());
+        }
+        #[cfg(unix)]
+        symlink.unwrap();
+        assert!(Directory::open(&link).is_err());
+        assert!(Directory::open(&link.join("inside")).is_err());
+        assert!(dir.child("link").is_err());
+    }
+}

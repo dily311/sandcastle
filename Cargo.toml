@@ -1,6 +1,13 @@
 [workspace]
-members = ["crates/tavern", "crates/task-core", "crates/story-core", "crates/memory-core", "crates/provider-core", "src-tauri"]
+members = ["crates/tavern", "crates/task-core", "crates/story-core", "crates/memory-core", "crates/provider-core", "crates/sync-core", "src-tauri"]
 resolver = "2"
+
+# Exercise production Argon2id parameters on every protocol test handshake.
+[profile.test.package.argon2]
+opt-level = 3
+
+[profile.test.package.blake2]
+opt-level = 3
 
 [profile.release]
 # Phase 0 contract: preserve unwinding and symbols so worker panic containment

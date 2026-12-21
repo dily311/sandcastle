@@ -29,6 +29,10 @@ pub(crate) mod memory_jobs;
 pub(crate) mod proactive;
 #[path = "prompt.rs"]
 mod prompt;
+#[path = "sync_jobs.rs"]
+pub(crate) mod sync_jobs;
+#[path = "task_envelope.rs"]
+pub(crate) mod task_envelope;
 use prompt::prepare;
 pub(crate) use prompt::{preview_prompt, preview_recall};
 const MAX_ASSISTANT_TEXT_BYTES: usize = 1024 * 1024;
@@ -61,6 +65,7 @@ pub async fn guard_transition(store: &StoryStore, mgr: &TaskManager, id: &str) -
         return Ok(guard);
     }
     let guard = store.coordinator.lock(id).await;
+    sync_jobs::promote_receipts(store, mgr, Some(id)).await.map_err(|e| error(e.code()))?;
     let id = id.to_owned();
     if let Some(r) = store
         .db
@@ -89,11 +94,12 @@ struct BudgetReconciliationObserver {
 impl TaskCompletionObserver for BudgetReconciliationObserver {
     async fn on_attempt_terminated(&self, id: &str, attempt: &str, status: TaskStatus, dispatch: DispatchState) {
         let Some(mgr) = self.mgr.upgrade() else { return };
-        let budget = reconcile(&self.store.db, attempt, Some(dispatch)).await;
+        let store = self.store.operation().await;
+        let budget = reconcile(&store.db, attempt, Some(dispatch)).await;
         if status != TaskStatus::Completed {
-            match guard_transition(&self.store, &mgr, id).await {
+            match guard_transition(&store, &mgr, id).await {
                 Ok(_guard) => {
-                    if proactive::terminated(&self.store, &mgr, id, status).await.is_err() {
+                    if proactive::terminated(&store, &mgr, id, status).await.is_err() {
                         mgr.report_observer_failure()
                     }
                 }
@@ -108,6 +114,11 @@ impl TaskCompletionObserver for BudgetReconciliationObserver {
 
 pub async fn initialize(mgr: &Arc<TaskManager>, store: &StoryStore) -> s::Result<()> {
     let db = &store.db;
+    let generation = db
+        .execute_control_read(|tx| Ok(tx.query_row("SELECT restore_generation FROM story_meta WHERE id=1", [], |r| r.get::<_, i64>(0))?))
+        .await?;
+    store.gate.generation.store(generation as u64, std::sync::atomic::Ordering::SeqCst);
+    sync_jobs::promote_receipts(store, mgr, None).await?;
     for receipt in db.execute_control_read(s::list_receipts).await? {
         promote(mgr, receipt).await.map_err(|e| Domain(e.code()))?;
     }
@@ -122,7 +133,9 @@ pub async fn initialize(mgr: &Arc<TaskManager>, store: &StoryStore) -> s::Result
     }));
     proactive::initialize(mgr, store).await?;
     memory_jobs::register(mgr, store);
-    mgr.register_executor(Arc::new(GenerateTaskExecutor(store.clone())));
+    task_envelope::register(mgr, store, GenerateTaskExecutor);
+    task_envelope::register(mgr, store, |_| task_core::FakeTaskExecutor::new());
+    sync_jobs::register(mgr, store);
     Ok(())
 }
 
@@ -170,19 +183,29 @@ fn authorize(tx: &Tx<'_>, spec: &GenerateTaskSpecV1) -> s::Result<()> {
     actors.extend(spec.user_actor_id.clone());
     s::validate_canonical_channel_audience(tx, &spec.story_id, &spec.channel, &actors, &spec.audience_ids)
 }
-fn ensure(tx: &Tx<'_>, spec: &GenerateTaskSpecV1) -> s::Result<()> {
-    authorize(tx, spec)?;
+fn ensure(tx: &Tx<'_>, spec: &GenerateTaskSpecV1) -> s::Result<(String, Option<i64>)> {
+    let mut effective = spec.clone();
+    let mut seq = None;
     if let Some(body) = &spec.user_message_body {
-        s::ensure_user_event(tx, &spec.request_id, event(spec, body.clone(), None))?;
+        let (story_id, user) = s::ensure_user_event(tx, &spec.request_id, event(spec, body.clone(), None))?;
+        effective.story_id = story_id;
+        seq = Some(user.seq);
     }
-    Ok(())
+    authorize(tx, &effective)?;
+    Ok((effective.story_id, seq))
 }
 pub async fn admit(store: &StoryStore, mgr: &Arc<TaskManager>, spec: GenerateTaskSpecV1) -> Result<task_core::SubmitResult, IpcErrorV1> {
     let spec = validate(spec)?;
-    let check = spec.clone();
+    let store = &store.operation().await;
+    let mut check = spec.clone();
     store
         .db
         .execute_read(move |tx| {
+            if check.user_message_body.is_some() {
+                if let Some((story, _)) = s::find_user_event_for_request(tx, &check.story_id, &check.request_id)? {
+                    check.story_id = story;
+                }
+            }
             s::story(tx, &check.story_id)?;
             authorize(tx, &check)?;
             p::profile_metadata(tx, &check.profile_id).map_err(provider_error)?;
@@ -193,13 +216,18 @@ pub async fn admit(store: &StoryStore, mgr: &Arc<TaskManager>, spec: GenerateTas
         })
         .await
         .map_err(|e| error(e.code()))?;
+    #[cfg(test)]
+    if let Some(check) = &store.gate.checkpoint {
+        check("before_generation_submit");
+    }
     let json = serde_json::to_string(&spec).map_err(|_| invalid())?;
+    let (version, json) = task_envelope::encode(store, json)?;
     let result = mgr
         .submit_custom(
             spec.request_id.clone(),
             GENERATE.into(),
             format!("story:{}:{}", spec.story_id, spec.channel),
-            1,
+            version,
             json,
         )
         .await
@@ -445,11 +473,15 @@ impl GenerateTaskExecutor {
         if spec.request_id != task.request_id {
             return Err(s::INVALID);
         }
+        let mut effective = spec.clone();
+        let mut route = None;
         if spec.user_message_body.is_some() {
             let copy = spec.clone();
-            db.execute_control_write(move |tx| ensure(tx, &copy)).await?;
+            let (story, seq) = db.execute_control_write(move |tx| ensure(tx, &copy)).await?;
+            effective.story_id = story;
+            route = Some((spec, seq));
         }
-        let prepared = prepare(store, spec).await?;
+        let prepared = prepare(store, effective).await?;
         let adapter = adapter(store, &prepared.profile, prepared.key.as_deref()).map_err(provider_error)?;
         let epoch = prepared.snapshot.diag.epoch;
         let story = prepared.snapshot.spec.story_id.clone();
@@ -462,6 +494,15 @@ impl GenerateTaskExecutor {
         db.execute_control_write(move |tx| {
             if token.is_cancelled() {
                 return Err(Domain("TASK_CANCELLED"));
+            }
+            if let Some((source, seq)) = &route {
+                let (resolved, event) = s::find_user_event_for_request(tx, &source.story_id, &source.request_id)?.ok_or(s::INVALID)?;
+                if resolved != story || Some(event.seq) != *seq || event.deleted || event.purged || Some(&event.body) != source.user_message_body.as_ref() {
+                    return Err(s::INVALID);
+                }
+                let mut effective = source.clone();
+                effective.story_id = resolved;
+                authorize(tx, &effective)?;
             }
             apply_rollover(tx, &story, epoch, rollover)?;
             BudgetLedger::reserve(tx, &profile, &reserve_key, "main_generate", estimate, Utc::now()).map_err(provider_error)

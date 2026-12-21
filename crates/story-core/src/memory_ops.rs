@@ -19,7 +19,7 @@ pub fn recompute_all_watermarks(tx: &Transaction<'_>, story: &str) -> Result<()>
     if !memory_ops_installed(tx)? {
         return Ok(());
     }
-    let mut stmt = tx.prepare(&format!("{LINE}{WINS} SELECT DISTINCT channel FROM wins"))?;
+    let mut stmt = tx.prepare(&format!("{LINE}{WINS} SELECT channel FROM wins UNION SELECT channel FROM memory_extraction_watermarks WHERE story_id=?1"))?;
     let channels = stmt
         .query_map(params![story, None::<i64>], |r| r.get::<_, String>(0))?
         .collect::<rusqlite::Result<Vec<_>>>()?;

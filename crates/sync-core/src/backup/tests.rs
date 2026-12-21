@@ -1,0 +1,498 @@
+use super::*;
+use crate::test_db;
+use story_core::{append_event, mutate_event, AppendEventInput, EventMutation, StoryDbActor};
+use tempfile::tempdir;
+
+async fn seed(db: &StoryDbActor) {
+    db.execute_write(|tx|{
+        tx.execute_batch("
+            INSERT INTO person(id,kind,name,created_at,updated_at) VALUES('p','persona','Reader',1,1);
+            INSERT INTO story(id,title,persona_id,clock_at,created_at,updated_at) VALUES('s','Book','p',0,1,1);
+            INSERT INTO provider_profiles VALUES('profile','Archive','fake','','model','DO-NOT-EXPORT',10,2,1,2,3,'BOUND-SECRET');
+            UPDATE sync_device_config SET passphrase_secret_ref='LOCAL-SECRET';
+            UPDATE budget_policy SET daily_limit_microusd=45;
+        ")?;
+        append_event(tx,AppendEventInput{story_id:"s".into(),uid:Some("original".into()),actor_id:Some("p".into()),
+            channel:"scene".into(),kind:"user".into(),body:"archival phrase".into(),audience_ids:vec!["p".into()],
+            at_ms:None,meta_json:None,place:None})?;
+        Ok(())
+    }).await.unwrap();
+}
+
+async fn memory(db: &StoryDbActor) {
+    db.execute_write(|tx|{
+        tx.execute_batch("
+            INSERT INTO short_term_notes(id,story_id,kind,note_key,body,origin_seq,created_rev,created_at,updated_at) VALUES
+            ('before','s','goal','key','first',0,2,1,2),('after','s','goal','key','latest',1,3,1,3),
+            ('manual','s','rule','manual','manual',0,4,1,4);
+            INSERT INTO short_term_note_witnesses VALUES('manual','p');
+            INSERT INTO memory_auto_origins VALUES('short_term_note','after');
+            INSERT INTO world_facts(id,story_id,kind,fact_key,title,origin_seq,created_rev,created_at,updated_at)
+              VALUES('fact','s','place','city','London',1,5,1,1);
+            INSERT INTO character_beliefs(id,story_id,owner_id,topic_key,value,origin_fact_id,origin_seq,created_rev,updated_at)
+              VALUES('belief','s','p','day','Friday','fact',0,6,1);
+            INSERT INTO memory_extraction_spans VALUES('span','s','scene',1,1,6,1);
+            INSERT INTO memory_extraction_span_events VALUES('span',1);
+            INSERT INTO memory_generation_usages VALUES('s',1,0,'short_term_note','manual','label','');
+            UPDATE story_meta SET revision=6;
+        ")?;
+        Ok(())
+    }).await.unwrap();
+}
+async fn plain(db: &StoryDbActor) -> Archive {
+    let mut data = db.execute_read(snapshot).await.unwrap();
+    data.manifest.payload_sha256 = sha(&data.jsonl);
+    validate(data.manifest, &data.jsonl).unwrap()
+}
+async fn apply(db: &StoryDbActor, a: Archive) -> Restored {
+    db.execute_write(move |tx| merge(tx, a)).await.unwrap()
+}
+
+#[tokio::test]
+async fn local_winner_blocks_suppressed_invalidated_expired_and_older_histories() {
+    let source = tempdir().unwrap();
+    let dest = tempdir().unwrap();
+    let (a, b) = (test_db(source.path()), test_db(dest.path()));
+    seed(&a).await;
+    apply(&b, plain(&a).await).await;
+    for (db, remote) in [(&a, true), (&b, false)] {
+        db.execute_write(move|tx|{
+            for key in ["suppressed","invalidated","expired","older","newer"] {
+                if remote {
+                    tx.execute("INSERT INTO short_term_notes(id,story_id,kind,note_key,body,origin_seq,created_rev,created_at,updated_at)
+                        VALUES(?1||'-early','s','goal',?1,'early',0,2,1,8)",[key])?;
+                    tx.execute("INSERT INTO short_term_notes(id,story_id,kind,note_key,body,status,suppressed,origin_seq,created_rev,created_at,updated_at)
+                        VALUES(?1,'s','goal',?1,'latest',CASE ?1 WHEN 'expired' THEN 'expired' ELSE 'active' END,
+                        ?1='suppressed',0,3,1,CASE ?1 WHEN 'older' THEN 4 ELSE 9 END)",[key])?;
+                }else {
+                    tx.execute("INSERT INTO short_term_notes(id,story_id,kind,note_key,body,origin_seq,created_rev,created_at,updated_at)
+                        VALUES(?1||'-local','s','goal',?1,'mine',0,2,1,5)",[key])?;
+                }
+            }
+            if remote {
+                tx.execute("INSERT INTO memory_invalidations VALUES('short_term_note','invalidated','s',4,1)",[])?;
+            }
+            tx.execute("UPDATE story_meta SET revision=4",[])?;
+            Ok(())
+        }).await.unwrap();
+    }
+    assert_eq!(apply(&b, plain(&a).await).await.memory_items_restored, 2);
+    b.execute_read(|tx| {
+        assert_eq!(count(tx, "short_term_notes")?, 7);
+        for w in memory_core::winners_including_deleted(tx, "s", None)? {
+            assert!(w.id.ends_with("-local") || w.id == "newer");
+        }
+        assert_eq!(count(tx, "memory_invalidations")?, 0);
+        Ok(())
+    })
+    .await
+    .unwrap();
+}
+
+async fn dependencies(a: &StoryDbActor) -> String {
+    a.execute_write(|tx|{
+        let child=story_core::fork_story(tx,"s",1,"Fork")?.id;
+        tx.execute("INSERT INTO short_term_notes(id,story_id,kind,note_key,body,origin_seq,created_rev,created_at,updated_at)
+            VALUES('note',?,'goal','goal','text',1,3,1,8)",[&child])?;
+        tx.execute("INSERT INTO short_term_note_sources VALUES('note',?,1)",[&child])?;
+        tx.execute_batch("
+            INSERT INTO episodes(id,lineage_id,story_id,start_seq,end_seq,created_rev,story_date,title,summary,created_at,updated_at)
+            VALUES('ep','epl','s',1,1,4,'day','title','summary',1,1);
+            INSERT INTO episode_witnesses VALUES('ep','p');
+            INSERT INTO arcs(id,lineage_id,story_id,tier,start_seq,end_seq,created_rev,start_date,end_date,title,created_at,updated_at)
+            VALUES('arc','al','s',2,1,1,5,'date','date','arc',1,1),
+                  ('arc2','al','s',2,1,1,6,'date','date','renamed',1,2);
+            INSERT INTO arc_version_sources VALUES('arc2','arc');
+            INSERT INTO arc_blocks(id,lineage_id,arc_id,arc_lineage_id,story_id,start_seq,end_seq,witness_key,created_rev,summary,created_at,updated_at)
+            VALUES('block','bl','arc','al','s',1,1,'p',5,'text',1,1);
+            INSERT INTO arc_block_witnesses VALUES('block','p');
+            INSERT INTO arc_block_memberships VALUES('arc','block'),('arc2','block');
+            INSERT INTO memory_edges VALUES('episode','epl','arc_block','bl','s');
+            INSERT INTO memory_version_edges VALUES('episode','ep','arc_block','block','s',5);
+            INSERT INTO memory_sources VALUES('episode','ep','s',1),('arc_block','block','s',1);
+            UPDATE story_meta SET revision=6;")?;
+        Ok(child)
+    }).await.unwrap()
+}
+
+#[tokio::test]
+async fn dependencies_and_inherited_event_anchors_survive_merge_and_replay() {
+    let source = tempdir().unwrap();
+    let dest = tempdir().unwrap();
+    let (a, b) = (test_db(source.path()), test_db(dest.path()));
+    seed(&a).await;
+    let child = dependencies(&a).await;
+    let first = apply(&b, plain(&a).await).await;
+    assert_eq!(first.memory_items_restored, 5);
+    assert_eq!(apply(&b, plain(&a).await).await.memory_items_restored, 0);
+    b.execute_read(move |tx| {
+        assert!(tx
+            .prepare("SELECT 1 FROM short_term_note_sources WHERE story_id=? AND event_seq=1")?
+            .exists([child])?);
+        for table in [
+            "arc_block_witnesses",
+            "episode_witnesses",
+            "memory_edges",
+            "memory_version_edges",
+            "arc_version_sources",
+        ] {
+            assert_eq!(count(tx, table)?, 1, "{table}");
+        }
+        assert_eq!(count(tx, "arc_block_memberships")?, 2);
+        assert_eq!(count(tx, "memory_sources")?, 2);
+        integrity(tx)
+    })
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
+async fn scbk_plain_scrubs_secrets_and_checks_length_counts_blob_and_paths() {
+    let data = tempdir().unwrap();
+    let outside = tempdir().unwrap();
+    let db = test_db(data.path());
+    seed(&db).await;
+    let blob = b"file";
+    let hash = sha(blob);
+    blobs::stage(data.path(), &hash, blob).unwrap();
+    db.execute_write(move |tx| {
+        tx.execute("INSERT INTO sync_blobs VALUES(?,'text/plain',4,3)", [hash])?;
+        Ok(())
+    })
+    .await
+    .unwrap();
+    let path = outside.path().join("book.scbackup");
+    let out = export(
+        db.execute_read(snapshot).await.unwrap(),
+        data.path(),
+        &path,
+        None,
+    )
+    .unwrap();
+    let mut bytes = std::fs::read(&path).unwrap();
+    assert_eq!(out.archive_sha256, sha(&bytes));
+    assert_eq!(out.byte_len, bytes.len() as u64);
+    assert_eq!(&bytes[..8], b"SCBK\x01\x00\x00\x00");
+    for needle in [
+        "DO-NOT-EXPORT",
+        "BOUND-SECRET",
+        "LOCAL-SECRET",
+        "budget_ledger",
+    ] {
+        assert!(!String::from_utf8_lossy(&bytes).contains(needle));
+    }
+    let a = read(data.path(), &path, None).unwrap();
+    let fresh = tempdir().unwrap();
+    a.stage(fresh.path()).unwrap();
+    assert_eq!(blobs::read(fresh.path(), &sha(blob)).unwrap(), blob);
+    assert!(read(data.path(), &data.path().join("story.db"), None).is_err());
+    assert!(export(
+        db.execute_read(snapshot).await.unwrap(),
+        data.path(),
+        &data.path().join("bad"),
+        None
+    )
+    .is_err());
+    for i in [0, 4, 6, 7, 8, 9, 11, bytes.len() - 1] {
+        bytes[i] ^= 0x80;
+        assert!(decode(&bytes, None).is_err());
+        bytes[i] ^= 0x80;
+    }
+    let mut wrong = bytes.clone();
+    let start = wrong
+        .windows(15)
+        .position(|s| s == b"\"eventsCount\":1")
+        .unwrap();
+    wrong[start + 14] = b'2';
+    assert!(decode(&wrong, None).is_err());
+    bytes.push(1);
+    assert!(decode(&bytes, None).is_err());
+    let mut bad = db.execute_read(snapshot).await.unwrap();
+    bad.manifest.blobs_count = 1;
+    append_line(
+        &mut bad.jsonl,
+        "blob",
+        &[sha(b"bad").into(), STANDARD.encode(b"bad").into()],
+    )
+    .unwrap();
+    assert!(validate(bad.manifest, &bad.jsonl).is_err());
+}
+
+#[tokio::test]
+async fn encrypted_aad_kdf_and_replace_preserve_local_ledger_and_peer_pin() {
+    let source = tempdir().unwrap();
+    let dest = tempdir().unwrap();
+    let (a, b) = (test_db(source.path()), test_db(dest.path()));
+    seed(&a).await;
+    memory(&a).await;
+    let outside = tempdir().unwrap();
+    let path = outside.path().join("book.scbackup");
+    let pass = Some("test passphrase");
+    let out = export(
+        a.execute_read(snapshot).await.unwrap(),
+        source.path(),
+        &path,
+        pass,
+    )
+    .unwrap();
+    assert!(out.manifest.encrypted);
+    let mut trailing = std::fs::read(&path).unwrap();
+    trailing.push(0);
+    assert!(decode(&trailing, pass).is_err());
+    let bytes = std::fs::read(&path).unwrap();
+    assert!(!String::from_utf8_lossy(&bytes).contains("archival phrase"));
+    assert!(matches!(
+        decode(&bytes, None),
+        Err(StoryCoreError::Domain("BACKUP_PASSPHRASE_REQUIRED"))
+    ));
+    for (needle, byte) in [
+        ("65536", b'5'),
+        ("\"kdfSaltB64\":\"", b'!'),
+        ("\"deviceId\":\"", b'X'),
+    ] {
+        let mut corrupt = bytes.clone();
+        let at = bytes
+            .windows(needle.len())
+            .position(|s| s == needle.as_bytes())
+            .unwrap();
+        corrupt[if needle == "65536" {
+            at
+        } else {
+            at + needle.len()
+        }] = byte;
+        assert!(decode(&corrupt, pass).is_err());
+    }
+    // The fresh store has no keyring and does not know the source device.
+    let archive = read(dest.path(), &path, pass).unwrap();
+    let prior=b.execute_write(|tx|{
+        tx.execute_batch("
+            INSERT INTO provider_profiles VALUES('profile','Prior','fake','','model','old',10,2,1,2,3,'target'),
+                ('orphan','Local','fake','','model','old',10,2,1,2,3,'target');
+            INSERT INTO budget_ledger(id,request_id,profile_id,call_kind,status,estimated_microusd,created_at) VALUES
+                ('a','a','profile','utility','reserved',1,1),('b','b','orphan','utility','reserved',1,1);
+            INSERT INTO sync_peer_watermarks VALUES('t','g','peer',7,lower(hex(zeroblob(32))),1);
+            INSERT INTO sync_target_state(target_key,key_generation_id,active_meta_version_tag,kdf_salt_b64,key_fingerprint,last_pushed_logical_digest,updated_at)
+                VALUES('t','g','version','salt','0123456789abcdef',lower(hex(zeroblob(32))),1);
+            INSERT INTO story(id,title,clock_at,created_at,updated_at) VALUES('old','Prior',0,1,1);
+            INSERT INTO event(story_id,seq,uid,at_ms,real_at_ms,channel,kind,body) VALUES('old',1,'old',0,1,'scene','user','erased phrase');
+            UPDATE story_meta SET revision=42;
+        ")?;
+        Ok(tx.query_row("SELECT device_id FROM sync_device_config",[],|r|r.get::<_,String>(0))?)
+    }).await.unwrap();
+    let path = dest.path().join("backups").join("story-pre-restore-42.db");
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    b.vacuum_into(path.clone()).await.unwrap();
+    assert!(path.is_file());
+    let result = b
+        .execute_control_write(move |tx| replace(tx, archive))
+        .await
+        .unwrap();
+    assert_eq!(result.generation, 2);
+    b.execute_read(move |tx|{
+        assert_eq!(count(tx,"budget_ledger")?,2);
+        assert_eq!(count(tx,"memory_versions")?,5);
+        assert!(tx.prepare("SELECT 1 FROM story_meta WHERE revision=43 AND restore_generation=2")?.exists([])?);
+        assert!(tx.prepare("SELECT 1 FROM budget_policy WHERE daily_limit_microusd=45")?.exists([])?);
+        assert!(!tx.prepare("SELECT 1 FROM provider_profiles WHERE secret_ref IS NOT NULL OR secret_bound_target IS NOT NULL")?.exists([])?);
+        assert!(tx.prepare("SELECT 1 FROM provider_profiles WHERE id='orphan' AND enabled=0")?.exists([])?);
+        assert!(tx.prepare("SELECT 1 FROM provider_profiles WHERE id='profile' AND name='Archive'")?.exists([])?);
+        assert!(tx.prepare("SELECT 1 FROM sync_peer_watermarks WHERE highest_seen_generation=7")?.exists([])?);
+        assert!(tx.prepare("SELECT 1 FROM sync_target_state WHERE key_generation_id='g' AND last_pushed_logical_digest IS NULL")?.exists([])?);
+        assert!(tx.prepare("SELECT 1 FROM sync_device_config WHERE device_id=?")?.exists([prior])?);
+        assert!(tx.prepare("SELECT 1 FROM event_body_fts WHERE event_body_fts MATCH 'archival'")?.exists([])?);
+        assert!(!tx.prepare("SELECT 1 FROM event_body_fts WHERE event_body_fts MATCH 'erased'")?.exists([])?);
+        integrity(tx)
+    }).await.unwrap();
+}
+
+#[tokio::test]
+async fn merge_replay_and_replaced_histories_do_not_alias_source_revisions() {
+    let source = tempdir().unwrap();
+    let dest = tempdir().unwrap();
+    let (a, b) = (test_db(source.path()), test_db(dest.path()));
+    seed(&a).await;
+    memory(&a).await;
+    assert_eq!(apply(&b, plain(&a).await).await.memory_items_restored, 5);
+    assert_eq!(apply(&b, plain(&a).await).await.memory_items_restored, 0);
+    a.execute_write(|tx| {
+        tx.execute("UPDATE story_meta SET restore_generation=2", [])?;
+        Ok(())
+    })
+    .await
+    .unwrap();
+    apply(&b, plain(&a).await).await;
+    b.execute_read(|tx|{
+        assert_eq!(count(tx,"memory_versions")?,5);
+        assert_eq!(count(tx,"backup_restore_rev_maps")?,10);
+        assert!(!tx.prepare("SELECT source_rev FROM backup_restore_rev_maps GROUP BY source_rev HAVING count(DISTINCT local_rev)<>2")?.exists([])?);
+        assert_eq!(count(tx,"memory_generation_usages")?,1);
+        assert!(tx.prepare("SELECT 1 FROM character_beliefs WHERE origin_fact_id='fact'")?.exists([])?);
+        assert!(tx.prepare("SELECT 1 FROM memory_extraction_watermarks WHERE last_extracted_seq=1")?.exists([])?);
+        integrity(tx)
+    }).await.unwrap();
+}
+
+#[tokio::test]
+async fn edited_or_purged_anchor_blocks_whole_key_spans_and_usages() {
+    for op in [
+        EventMutation::EditBody("local".into()),
+        EventMutation::Purge,
+    ] {
+        let source = tempdir().unwrap();
+        let dest = tempdir().unwrap();
+        let (a, b) = (test_db(source.path()), test_db(dest.path()));
+        seed(&a).await;
+        apply(&b, plain(&a).await).await;
+        memory(&a).await;
+        b.execute_write(move|tx|{
+            mutate_event(tx,&memory_core::MemoryMutationHook,"s",1,op)?;
+            tx.execute_batch("INSERT INTO short_term_notes(id,story_id,kind,note_key,body,origin_seq,created_rev,created_at,updated_at)
+                VALUES('local','s','goal','key','local',0,1,1,1);")?;
+            Ok(())
+        }).await.unwrap();
+        apply(&b, plain(&a).await).await;
+        b.execute_read(|tx| {
+            assert_eq!(count(tx, "memory_extraction_spans")?, 0);
+            assert_eq!(count(tx, "memory_generation_usages")?, 0);
+            assert_eq!(count(tx, "memory_invalidations")?, 0);
+            assert_eq!(count(tx, "world_facts")?, 0);
+            assert_eq!(count(tx, "short_term_notes")?, 2);
+            assert!(!tx
+                .prepare("SELECT 1 FROM short_term_notes WHERE id IN ('before','after')")?
+                .exists([])?);
+            assert!(tx
+                .prepare("SELECT 1 FROM character_beliefs WHERE origin_fact_id IS NULL")?
+                .exists([])?);
+            assert!(!tx
+                .prepare("SELECT 1 FROM memory_extraction_watermarks WHERE last_extracted_seq>0")?
+                .exists([])?);
+            integrity(tx)
+        })
+        .await
+        .unwrap();
+    }
+}
+
+#[tokio::test]
+async fn complete_archive_replays_domain_tables_and_restores_request_routes() {
+    let (d1, d2, out) = (tempdir().unwrap(), tempdir().unwrap(), tempdir().unwrap());
+    let (a, b) = (test_db(d1.path()), test_db(d2.path()));
+    seed(&a).await;
+    memory(&a).await;
+    let child = dependencies(&a).await;
+    let hash = sha(b"blob");
+    blobs::stage(d1.path(), &hash, b"blob").unwrap();
+    a.execute_write(move|tx|{
+        tx.execute_batch("INSERT INTO library_items(id,kind,name,order_key,data_json,raw_json,created_at,updated_at)
+          VALUES('l','lorebook','Book','a','{}','{}',1,2);
+          INSERT INTO story_library_links VALUES('s',NULL,1,2);
+          INSERT INTO story_lorebooks VALUES('s','l',1);
+          INSERT INTO story_era_settings(story_id,updated_at) VALUES('s',2);
+          INSERT INTO threads VALUES('legacy','s','scene','chat',1);
+          INSERT INTO thread_events VALUES('s',1,'legacy','create','{}');
+          INSERT INTO thread_prefs VALUES('s','legacy','{}');
+          INSERT INTO story_threads VALUES('room','s','group:x','group','Room','[\"p\"]',0,1,2,NULL);
+          INSERT INTO thread_read_states VALUES('s','room','p',1,2);
+          INSERT INTO character_routines(id,precedence_key,story_id,person_id,start_minute,end_minute,status,updated_at)
+          VALUES('routine','key','s','p',0,10,'free',1);
+          INSERT INTO proactive_policies(story_id,updated_at) VALUES('s',1);
+          INSERT INTO event_swipes VALUES('swipe','s',1,0,'archival phrase',1,1);
+          UPDATE event SET uid='user:original';
+          INSERT INTO read_annotations(id,story_id,viewer_id,event_seq,event_rev,kind,created_at,updated_at)
+          VALUES('bookmark','s','p',1,1,'bookmark',1,2);
+          INSERT INTO read_progress VALUES('s','p',1,0,2);
+          INSERT INTO character_memories(id,story_id,owner_id,topic_key,summary,origin_seq,created_rev,created_at,updated_at)
+          VALUES('cm','s','p','topic','summary',1,6,1,2);
+          INSERT INTO world_fact_witnesses VALUES('fact','p');
+          INSERT INTO memory_invalidations VALUES('short_term_note','before','s',6,1);
+          INSERT INTO memory_extraction_span_invalidations VALUES('span','s',6,1);
+          INSERT OR REPLACE INTO memory_extraction_watermarks VALUES('s','scene',0,0,2);
+          INSERT INTO sync_branch_routes VALUES('peer','s',1,'user:original','s',1);
+          INSERT INTO sync_merge_records(id,sync_run_id,kind,story_id,remote_device_id,created_at)
+          VALUES('merge','run','entity_lww_resolved','s','peer',1);")?;
+        tx.execute("INSERT INTO sync_request_routes VALUES(?,'user:original','s',1,1)",[child])?;
+        tx.execute("INSERT INTO sync_blobs VALUES(?,'text/plain',4,1)",[hash])?;
+        story_core::finalize_initial_event_hash(tx,"s",1)?;
+        for table in TABLES{assert!(count(tx,table)?>0,"fixture missing {table}");}
+        Ok(())
+    }).await.unwrap();
+    for pass in [None, Some("archive-pass")] {
+        let file = out.path().join("all.scbackup");
+        export(
+            a.execute_read(snapshot).await.unwrap(),
+            d1.path(),
+            &file,
+            pass,
+        )
+        .unwrap();
+        for replacing in [false, false, true] {
+            let archive = read(d2.path(), &file, pass).unwrap();
+            archive.stage(d2.path()).unwrap();
+            b.execute_control_write(move |tx| {
+                let mut counts = vec![];
+                for table in TABLES {
+                    counts.push((table, count(&archive.source, table)?));
+                }
+                if replacing {
+                    replace(tx, archive)?;
+                } else {
+                    merge(tx, archive)?;
+                }
+                for (table, n) in counts {
+                    if *table != "memory_extraction_watermarks" || replacing {
+                        assert_eq!(count(tx, table)?, n, "{table} replace={replacing}");
+                    }
+                }
+                let original: String = tx.query_row(
+                    "SELECT original_story_id FROM sync_request_routes",
+                    [],
+                    |r| r.get(0),
+                )?;
+                assert_eq!(
+                    story_core::find_user_event_for_request(tx, &original, "original")?
+                        .unwrap()
+                        .0,
+                    "s"
+                );
+                integrity(tx)
+            })
+            .await
+            .unwrap();
+        }
+    }
+}
+
+#[tokio::test]
+async fn missing_required_parent_excludes_entire_block_key_and_colliding_fact_id_is_remapped() {
+    let (d1, d2) = (tempdir().unwrap(), tempdir().unwrap());
+    let (a, b) = (test_db(d1.path()), test_db(d2.path()));
+    seed(&a).await;
+    apply(&b, plain(&a).await).await;
+    memory(&a).await;
+    dependencies(&a).await;
+    a.execute_write(|tx|{
+        tx.execute_batch("INSERT INTO arcs(id,lineage_id,story_id,tier,start_seq,end_seq,created_rev,start_date,end_date,title,created_at,updated_at)
+            VALUES('lost','other','s',2,1,1,7,'date','date','losing',1,2);
+            INSERT INTO arc_blocks(id,lineage_id,arc_id,arc_lineage_id,story_id,start_seq,end_seq,witness_key,created_rev,summary,created_at,updated_at)
+            VALUES('new-block','bl','lost','al','s',1,1,'p',8,'superseding',1,3);
+            UPDATE story_meta SET revision=8;")?;
+        Ok(())
+    }).await.unwrap();
+    b.execute_write(|tx|{
+        tx.execute_batch("INSERT INTO arcs(id,lineage_id,story_id,tier,start_seq,end_seq,created_rev,start_date,end_date,title,created_at,updated_at)
+            VALUES('local','other','s',2,1,1,2,'date','date','local',1,9);
+            INSERT INTO world_facts(id,story_id,kind,fact_key,title,origin_seq,created_rev,created_at,updated_at)
+            VALUES('fact','s','place','different','Paris',1,3,1,3);
+            UPDATE story_meta SET revision=3;")?;
+        Ok(())
+    }).await.unwrap();
+    for _ in 0..2 {
+        apply(&b, plain(&a).await).await;
+    }
+    b.execute_read(|tx|{
+        assert_eq!(count(tx,"arc_blocks")?,0);
+        assert_eq!(count(tx,"world_facts")?,2);
+        assert!(tx.prepare("SELECT 1 FROM character_beliefs b JOIN world_facts f ON f.id=b.origin_fact_id WHERE f.id<>'fact' AND f.title='London'")?.exists([])?);
+        integrity(tx)
+    }).await.unwrap();
+}

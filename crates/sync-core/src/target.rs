@@ -1,0 +1,150 @@
+use crate::{
+    blobs::{valid_hash, MAX_BLOB_BYTES},
+    config::folder_key,
+    crypto::OVERHEAD,
+    fs_confined::Directory,
+    invalid, sha, Result,
+};
+use std::path::Path;
+use story_core::StoryCoreError::{self, Domain};
+mod drive;
+pub(crate) use drive::validate_token;
+pub use drive::GoogleDriveTarget;
+
+pub const MAX_REMOTE_LIST_ENTRIES: usize = 5000;
+pub const MAX_BUNDLE_JSON_BYTES: usize = 32 * 1024 * 1024;
+pub const MAX_META_BYTES: usize = 64 * 1024;
+pub const META: &str = "meta/sync_meta.json";
+pub(crate) const REMOTE: StoryCoreError = Domain("SYNC_REMOTE_ERROR");
+pub(crate) const CONFLICT: StoryCoreError = Domain("SYNC_INIT_CONFLICT");
+const UNSAFE: StoryCoreError = Domain("SYNC_UNSAFE_PATH");
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RemoteEntry {
+    pub name: String,
+    pub size: u64,
+    pub version_tag: String,
+    pub created_time: Option<String>,
+    pub remote_id: Option<String>,
+}
+#[async_trait::async_trait]
+pub trait SyncTarget: Send + Sync {
+    fn kind(&self) -> &'static str;
+    fn target_key(&self) -> String;
+    async fn list(&self, prefix: &str) -> Result<Vec<RemoteEntry>>;
+    async fn get_bytes(&self, name: &str, max_bytes: usize) -> Result<Vec<u8>>;
+    async fn get_bytes_by_id(
+        &self,
+        name: &str,
+        _remote_id: &str,
+        max_bytes: usize,
+    ) -> Result<Vec<u8>> {
+        self.get_bytes(name, max_bytes).await
+    }
+    async fn put_bytes(&self, name: &str, data: &[u8]) -> Result<String>;
+    async fn put_bytes_if_absent(&self, name: &str, data: &[u8]) -> Result<Option<String>>;
+    async fn delete(&self, name: &str) -> Result<()>;
+    async fn delete_by_id(&self, _name: &str, _remote_id: &str) -> Result<()> {
+        Ok(())
+    }
+}
+
+fn valid_id(id: &str) -> bool {
+    (1..=64).contains(&id.len())
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+}
+pub(crate) fn device(name: &str) -> Option<&str> {
+    name.strip_prefix("devices/")?
+        .strip_suffix(".scsync")
+        .filter(|id| valid_id(id))
+}
+fn limit(name: &str) -> Result<usize> {
+    if name == META {
+        Ok(MAX_META_BYTES)
+    } else if device(name).is_some() {
+        Ok(MAX_BUNDLE_JSON_BYTES + OVERHEAD)
+    } else if name.strip_prefix("blobs/").is_some_and(valid_hash) {
+        Ok(MAX_BLOB_BYTES + OVERHEAD)
+    } else {
+        Err(UNSAFE)
+    }
+}
+fn validate_prefix(prefix: &str) -> Result<()> {
+    if matches!(prefix, "devices/" | "blobs/") {
+        return Ok(());
+    }
+    limit(prefix).map(|_| ())
+}
+
+pub struct FolderTarget {
+    root: Directory,
+    key: String,
+}
+impl FolderTarget {
+    pub fn new(data_dir: &Path, folder: &Path) -> Result<Self> {
+        let (dir, path) = Directory::external(data_dir, folder, true)?;
+        Ok(Self {
+            root: dir.child("sandcastle-sync")?,
+            key: folder_key(&path),
+        })
+    }
+    fn location<'a>(&self, name: &'a str) -> Result<(Directory, &'a str)> {
+        limit(name)?;
+        let (dir, leaf) = name.split_once('/').ok_or(UNSAFE)?;
+        Ok((self.root.child(dir)?, leaf))
+    }
+    fn put(&self, name: &str, data: &[u8], replace: bool) -> Result<Option<String>> {
+        if data.len() > limit(name)? {
+            return Err(invalid());
+        }
+        let (dir, leaf) = self.location(name)?;
+        Ok(dir.write(leaf, data, replace)?.then(|| sha(data)))
+    }
+}
+#[async_trait::async_trait]
+impl SyncTarget for FolderTarget {
+    fn kind(&self) -> &'static str {
+        "folder"
+    }
+    fn target_key(&self) -> String {
+        self.key.clone()
+    }
+    async fn list(&self, prefix: &str) -> Result<Vec<RemoteEntry>> {
+        validate_prefix(prefix)?;
+        let (parent, filter) = prefix.split_once('/').ok_or(UNSAFE)?;
+        let dir = self.root.child(parent)?;
+        let mut entries = Vec::new();
+        for leaf in dir.list(MAX_REMOTE_LIST_ENTRIES)? {
+            if !filter.is_empty() && leaf != filter {
+                continue;
+            }
+            let name = format!("{parent}/{leaf}");
+            let Ok(cap) = limit(&name) else { continue };
+            let bytes = dir.read(&leaf, cap)?;
+            entries.push(RemoteEntry {
+                name,
+                size: bytes.len() as u64,
+                version_tag: sha(&bytes),
+                created_time: None,
+                remote_id: None,
+            });
+        }
+        Ok(entries)
+    }
+    async fn get_bytes(&self, name: &str, max: usize) -> Result<Vec<u8>> {
+        let (dir, leaf) = self.location(name)?;
+        dir.read(leaf, max.min(limit(name)?))
+    }
+    async fn put_bytes(&self, name: &str, data: &[u8]) -> Result<String> {
+        self.put(name, data, true)?.ok_or(REMOTE)
+    }
+    async fn put_bytes_if_absent(&self, name: &str, data: &[u8]) -> Result<Option<String>> {
+        self.put(name, data, false)
+    }
+    async fn delete(&self, name: &str) -> Result<()> {
+        let (dir, leaf) = self.location(name)?;
+        dir.delete(leaf)
+    }
+}

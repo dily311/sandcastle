@@ -73,7 +73,8 @@ pub struct AppendEventInput {
     pub meta_json: Option<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct EventRecord {
     pub story_id: String,
     pub owner_story_id: String,

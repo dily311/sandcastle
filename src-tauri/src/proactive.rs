@@ -20,10 +20,11 @@ fn identity(task: &TaskRecord) -> Option<String> {
     parse_identity(&task.task_type, task.spec_version, &task.spec_json, &task.request_id)
 }
 fn parse_identity(kind: &str, version: u32, json: &str, key: &str) -> Option<String> {
-    if kind != PROACTIVE_DELIVER || version != 1 {
+    if kind != PROACTIVE_DELIVER {
         return None;
     }
-    let spec: Spec = serde_json::from_str(json).ok()?;
+    let (_, json) = task_envelope::decode(version, json).ok()?;
+    let spec: Spec = serde_json::from_str(&json).ok()?;
     (key == format!("proactive:{}", spec.scheduled_event_id)).then_some(spec.scheduled_event_id)
 }
 
@@ -42,7 +43,7 @@ async fn links(store: &StoryStore, mgr: &TaskManager, only: Option<&str>) -> s::
     if tasks.len() < task_core::model::MAX_SNAPSHOT_TASKS || only.is_some_and(|id| tasks.iter().any(|t| t.id == id)) {
         return Ok(tasks
             .into_iter()
-            .filter(|t| only.is_none_or(|id| id == t.id))
+            .filter(|t| only.is_none_or(|id| id == t.id) && task_envelope::verify(store, t.spec_version, &t.spec_json).is_ok())
             .filter_map(|t| {
                 Some(Link {
                     event: identity(&t)?,
@@ -53,6 +54,7 @@ async fn links(store: &StoryStore, mgr: &TaskManager, only: Option<&str>) -> s::
             })
             .collect());
     }
+    let generation = store.gate.current();
     let path = store.task_path.clone();
     let expected = mgr.meta().database_id.clone();
     let only = only.map(str::to_owned);
@@ -67,7 +69,11 @@ async fn links(store: &StoryStore, mgr: &TaskManager, only: Option<&str>) -> s::
         let mut out = vec![];
         while let Some(r) = rows.next()? {
             let request: String = r.get(1)?;
-            if let Some(event) = parse_identity(&r.get::<_, String>(2)?, r.get(3)?, &r.get::<_, String>(4)?, &request) {
+            let json: String = r.get(4)?;
+            if task_envelope::decode(r.get(3)?, &json)?.0 != generation {
+                continue;
+            }
+            if let Some(event) = parse_identity(&r.get::<_, String>(2)?, r.get(3)?, &json, &request) {
                 out.push(Link {
                     task: r.get(0)?,
                     request,
@@ -133,6 +139,9 @@ async fn end(store: &StoryStore, id: String, status: &'static str, reason: &'sta
 
 /// Caller holds the transition guard until this write commits.
 pub(crate) async fn cancelled(store: &StoryStore, task: &TaskRecord) -> Result<(), IpcErrorV1> {
+    if task_envelope::verify(store, task.spec_version, &task.spec_json).is_err() {
+        return Ok(());
+    }
     if let Some(id) = identity(task) {
         end(store, id, "cancelled", "").await.map_err(map)?
     }
@@ -168,11 +177,12 @@ pub(super) async fn initialize(mgr: &Arc<TaskManager>, store: &StoryStore) -> s:
             None => end(store, e.id, "failed", "admission_interrupted").await?,
         }
     }
-    mgr.register_executor(Arc::new(ProactiveDeliverExecutor(store.clone())));
+    task_envelope::register(mgr, store, ProactiveDeliverExecutor);
     Ok(())
 }
 
 pub(crate) async fn cancel(store: &StoryStore, mgr: &Arc<TaskManager>, id: String) -> Result<q::Event, IpcErrorV1> {
+    let store = &store.operation().await;
     let key = format!("proactive:{id}");
     let _guard = store.coordinator.lock(&key).await;
     let event = id.clone();
@@ -247,6 +257,7 @@ fn roll(story: &str, actor: &str, channel: &str, now: i64) -> u32 {
 }
 
 pub(crate) async fn evaluate(store: &StoryStore, mgr: &Arc<TaskManager>, x: ipc::EvaluateProactiveInputV1) -> Result<ipc::ProactiveEvalResultV1, IpcErrorV1> {
+    let store = &store.operation().await;
     validate_overrides(&x, cfg!(test))?;
     let now = x.now_real_ms.map(decimal).transpose()?.unwrap_or_else(|| Utc::now().timestamp_millis());
     let story = required(x.story_id)?;
@@ -325,8 +336,9 @@ async fn submit(store: &StoryStore, mgr: &Arc<TaskManager>, e: q::Event) -> Resu
         scheduled_event_id: e.id.clone(),
     })
     .map_err(|_| invalid())?;
+    let (version, spec) = task_envelope::encode(store, spec)?;
     match mgr
-        .submit_custom(key, PROACTIVE_DELIVER.into(), format!("story:{}:{}", e.story, e.channel), 1, spec)
+        .submit_custom(key, PROACTIVE_DELIVER.into(), format!("story:{}:{}", e.story, e.channel), version, spec)
         .await
     {
         Ok(res) => Ok(Some(res)),
