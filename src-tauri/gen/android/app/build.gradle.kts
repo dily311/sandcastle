@@ -14,7 +14,25 @@ val tauriProperties = Properties().apply {
     }
 }
 
+// storeFile, password, and keyAlias. Written by the release workflow and never committed.
+val keystoreProperties = Properties().apply {
+    val propFile = rootProject.file("keystore.properties")
+    if (propFile.exists()) {
+        propFile.inputStream().use { load(it) }
+    }
+}
+
 android {
+    signingConfigs {
+        if (keystoreProperties.containsKey("storeFile")) {
+            create("release") {
+                storeFile = file(keystoreProperties.getProperty("storeFile"))
+                storePassword = keystoreProperties.getProperty("password")
+                keyAlias = keystoreProperties.getProperty("keyAlias")
+                keyPassword = keystoreProperties.getProperty("password")
+            }
+        }
+    }
     compileSdk = 37
     namespace = "com.dilly311.sandcastle.v3"
     defaultConfig {
@@ -27,6 +45,7 @@ android {
     }
     buildTypes {
         getByName("debug") {
+            applicationIdSuffix = ".dev"
             manifestPlaceholders["usesCleartextTraffic"] = "true"
             isDebuggable = true
             isJniDebuggable = true
@@ -42,6 +61,7 @@ android {
             packaging {
                 jniLibs.keepDebugSymbols.add("*/arm64-v8a/*.so")
             }
+            signingConfigs.findByName("release")?.let { signingConfig = it }
             // Local device qualification only. Never override configured or injected signing.
             val hasReleaseSigning = signingConfig != null ||
                 signingConfigs.findByName("release") != null ||

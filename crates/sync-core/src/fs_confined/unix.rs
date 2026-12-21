@@ -33,6 +33,15 @@ impl Dir {
         if !path.is_absolute() {
             return Err(UNSAFE);
         }
+        // In an app process Android makes /data/user/0 a link to /data/data.
+        // Only the system can create it, so it is the one link followed here.
+        #[cfg(target_os = "android")]
+        let resolved = match path.strip_prefix("/data/user/0") {
+            Ok(rest) => Path::new("/data/data").join(rest),
+            Err(_) => path.to_path_buf(),
+        };
+        #[cfg(target_os = "android")]
+        let path = resolved.as_path();
         // Android permits traversal of ancestors such as /data without
         // granting enumeration. Only the chosen directory needs a syncable fd.
         #[cfg(any(target_os = "android", target_os = "linux"))]
@@ -156,9 +165,18 @@ impl Dir {
             Err(e) => return PublishOutcome::FailedBeforePublish(e),
         };
         let fd = self.fd();
+        // Android forbids hard links, so create-only is a check and a rename.
+        #[cfg(target_os = "android")]
+        if !replace {
+            match self.file(dest) {
+                Ok(_) => return PublishOutcome::AlreadyExists,
+                Err(StoryCoreError::Io(e)) if e.kind() == io::ErrorKind::NotFound => {}
+                Err(e) => return PublishOutcome::FailedBeforePublish(e),
+            }
+        }
         // SAFETY: paths are single components relative to this pinned directory.
         let status = unsafe {
-            if replace {
+            if replace || cfg!(target_os = "android") {
                 libc::renameat(fd, from.as_ptr(), fd, to.as_ptr())
             } else {
                 libc::linkat(fd, from.as_ptr(), fd, to.as_ptr(), 0)
@@ -171,7 +189,7 @@ impl Dir {
             }
             return PublishOutcome::FailedBeforePublish(e.into());
         }
-        if !replace {
+        if !replace && !cfg!(target_os = "android") {
             if let Err(e) = self.delete(temp) {
                 return PublishOutcome::FailedAfterPublish(e);
             }
