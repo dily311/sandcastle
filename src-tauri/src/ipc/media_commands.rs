@@ -1,0 +1,59 @@
+//! IPC handlers for translation, speech, and pictures.
+
+use std::future::Future;
+
+use base64::Engine;
+use story_core as s;
+use tauri::State;
+
+use super::phase1_commands::{decimal, error, normalize_optional_id, ready, required, track};
+use super::*;
+use crate::{media, story_store::StoryStore};
+
+/// Keeps a paid call going when the page that asked for it goes away.
+async fn run<T, F>(state: &AppState, work: impl FnOnce(StoryStore) -> F) -> Result<T, IpcErrorV1>
+where
+    T: Send + 'static,
+    F: Future<Output = s::Result<T>> + Send + 'static,
+{
+    let store = ready(state)?.operation().await;
+    tokio::spawn(work(store))
+        .await
+        .map_err(|_| error("STORY_STORE_UNAVAILABLE"))?
+        .map_err(|err| track(state, err))
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn translate_v1(state: State<'_, AppState>, input: TranslateInputV1) -> Result<Vec<String>, IpcErrorV1> {
+    run(&state, |store| async move { media::translate(&store, input).await }).await
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn speech_v1(state: State<'_, AppState>, input: SpeechInputV1) -> Result<SpeechResultV1, IpcErrorV1> {
+    let (bytes, mime) = run(&state, |store| async move { media::speak(&store, input).await }).await?;
+    Ok(SpeechResultV1 {
+        mime_type: mime.into(),
+        data_base64: base64::engine::general_purpose::STANDARD.encode(bytes),
+    })
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn image_generate_v1(state: State<'_, AppState>, input: ImageGenerateInputV1) -> Result<ImageGenerateResultV1, IpcErrorV1> {
+    let input = ImageGenerateInputV1 {
+        story_id: normalize_optional_id(input.story_id),
+        after_seq: normalize_optional_id(input.after_seq),
+        ..input
+    };
+    run(&state, |store| async move { media::draw(&store, input).await }).await
+}
+
+/// Writes an image prompt for the scene that ends at `seq`.
+#[tauri::command]
+#[specta::specta]
+pub async fn image_prompt_v1(state: State<'_, AppState>, story_id: String, seq: String) -> Result<String, IpcErrorV1> {
+    let (story, seq) = (required(story_id)?, decimal(seq)?);
+    run(&state, |store| async move { media::describe_scene(&store, story, seq).await }).await
+}

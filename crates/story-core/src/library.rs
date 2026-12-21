@@ -14,6 +14,12 @@ pub const LIBRARY_KINDS_MIGRATION: SchemaMigration = SchemaMigration {
     name: "0009_library_kinds_v1",
     sql: include_str!("../0009_library_kinds_v1.sql"),
 };
+pub const TRANSLATION_CACHE_MIGRATION: SchemaMigration = SchemaMigration {
+    needs_fk_rebuild: false,
+    id: 10,
+    name: "0010_translation_cache_v1",
+    sql: include_str!("../0010_translation_cache_v1.sql"),
+};
 const MISSING: StoryCoreError = StoryCoreError::Domain("LIBRARY_ITEM_NOT_FOUND");
 pub(crate) fn installed(tx: &Transaction<'_>) -> Result<bool> {
     Ok(tx

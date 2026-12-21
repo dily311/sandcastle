@@ -88,7 +88,7 @@ fn owned_files(dir: &Path) -> io::Result<Vec<PathBuf>> {
     for entry in fs::read_dir(dir)? {
         let entry = entry?;
         let owned = entry.file_name().to_str().is_some_and(|name| {
-            matches!(name, "blobs" | "backups" | "logs" | "secrets")
+            matches!(name, "blobs" | "backups" | "logs" | "secrets" | "speech")
                 || ["story.db", "tasks.db"]
                     .iter()
                     .any(|db| name == *db || name.strip_prefix(db).is_some_and(|rest| rest.starts_with('-')))
@@ -147,7 +147,7 @@ mod tests {
             .unwrap();
         store.sync_context().blob_put("image/png".into(), "aGk=".into()).await.unwrap();
         store.settings.update(Default::default()).unwrap();
-        for name in ["logs", "backups"] {
+        for name in ["logs", "backups", "speech"] {
             fs::create_dir_all(dir.join(name)).unwrap();
             fs::write(dir.join(name).join("old"), "x").unwrap();
         }

@@ -111,6 +111,11 @@ export const commands = {
 	storyVariableHistoryV1: (storyId: string, options?: InvokeOptions) => __TAURI_INVOKE<VariableStepV1_Serialize[]>("story_variable_history_v1", { storyId }, options),
 	/**  Changes values by hand. The change belongs to this branch, like a message. */
 	storyVariablesSetV1: (storyId: string, values: VariableValueV1[], options?: InvokeOptions) => __TAURI_INVOKE<StoryVariablesV1_Serialize>("story_variables_set_v1", { storyId, values }, options),
+	translateV1: (input: TranslateInputV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<string[]>("translate_v1", { input }, options),
+	speechV1: (input: SpeechInputV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<SpeechResultV1>("speech_v1", { input }, options),
+	imageGenerateV1: (input: ImageGenerateInputV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<ImageGenerateResultV1_Serialize>("image_generate_v1", { input }, options),
+	/**  Writes an image prompt for the scene that ends at `seq`. */
+	imagePromptV1: (storyId: string, seq: string, options?: InvokeOptions) => __TAURI_INVOKE<string>("image_prompt_v1", { storyId, seq }, options),
 	storyListCastV1: (storyId: string, options?: InvokeOptions) => __TAURI_INVOKE<CastMemberV1[]>("story_list_cast_v1", { storyId }, options),
 	storyAddCastMemberV1: (storyId: string, personId: string, options?: InvokeOptions) => __TAURI_INVOKE<CastMemberV1[]>("story_add_cast_member_v1", { storyId, personId }, options),
 	storyRemoveCastMemberV1: (storyId: string, personId: string, options?: InvokeOptions) => __TAURI_INVOKE<CastMemberV1[]>("story_remove_cast_member_v1", { storyId, personId }, options),
@@ -177,6 +182,7 @@ export type AppSettingsPatchV1_Deserialize = {
 	appFontId?: string | null,
 	textFontId?: string | null,
 	monoFontId?: string | null,
+	media?: MediaSettingsV1_Deserialize | null,
 	utilityPrompts?: UtilityPromptsPatchV1_Deserialize | null,
 };
 
@@ -192,6 +198,7 @@ export type AppSettingsPatchV1_Serialize = {
 	appFontId: string | null,
 	textFontId: string | null,
 	monoFontId: string | null,
+	media: MediaSettingsV1_Serialize | null,
 	utilityPrompts: UtilityPromptsPatchV1_Serialize | null,
 };
 
@@ -208,6 +215,7 @@ export type AppSettingsV1_Deserialize = {
 	appFontId?: string | null,
 	textFontId?: string | null,
 	monoFontId?: string | null,
+	media?: MediaSettingsV1_Deserialize,
 	utilityPrompts?: UtilityPromptsV1_Deserialize,
 };
 
@@ -222,6 +230,7 @@ export type AppSettingsV1_Serialize = {
 	appFontId: string | null,
 	textFontId: string | null,
 	monoFontId: string | null,
+	media: MediaSettingsV1_Serialize,
 	utilityPrompts: UtilityPromptsV1_Serialize,
 };
 
@@ -1108,6 +1117,50 @@ export type HeldDraftV1_Serialize = {
 	resolvedAtMs: string | null,
 };
 
+export type ImageGenerateInputV1 = ImageGenerateInputV1_Serialize | ImageGenerateInputV1_Deserialize;
+
+export type ImageGenerateInputV1_Deserialize = {
+	prompt: string,
+	negative?: string | null,
+	width?: number | null,
+	height?: number | null,
+	seed?: number | null,
+	/**  With `after_seq`, also places the picture under that message. */
+	storyId?: string | null,
+	afterSeq?: string | null,
+};
+
+export type ImageGenerateInputV1_Serialize = {
+	prompt: string,
+	negative: string | null,
+	width: number | null,
+	height: number | null,
+	seed: number | null,
+	/**  With `after_seq`, also places the picture under that message. */
+	storyId: string | null,
+	afterSeq: string | null,
+};
+
+export type ImageGenerateResultV1 = ImageGenerateResultV1_Serialize | ImageGenerateResultV1_Deserialize;
+
+export type ImageGenerateResultV1_Deserialize = {
+	blobSha256: string,
+	mimeType: string,
+	byteLen: number,
+	seed: number,
+	/**  The `illustration` event, in channel `notice:illustrations`. */
+	eventSeq?: string | null,
+};
+
+export type ImageGenerateResultV1_Serialize = {
+	blobSha256: string,
+	mimeType: string,
+	byteLen: number,
+	seed: number,
+	/**  The `illustration` event, in channel `notice:illustrations`. */
+	eventSeq: string | null,
+};
+
 export type IpcErrorV1 = {
 	code: string,
 	message: string,
@@ -1171,6 +1224,55 @@ export type MarkThreadReadInputV1_Serialize = {
 	threadId: string,
 	viewerId: string,
 	lastReadSeq: string | null,
+};
+
+/**  Off by default, because turning it on is the consent to pay. */
+export type MediaChoiceV1 = MediaChoiceV1_Serialize | MediaChoiceV1_Deserialize;
+
+/**  Off by default, because turning it on is the consent to pay. */
+export type MediaChoiceV1_Deserialize = {
+	enabled?: boolean,
+	profileId?: string | null,
+	/**  Empty uses the profile's default model. */
+	model?: string,
+};
+
+/**  Off by default, because turning it on is the consent to pay. */
+export type MediaChoiceV1_Serialize = {
+	enabled: boolean,
+	profileId: string | null,
+	/**  Empty uses the profile's default model. */
+	model: string,
+};
+
+export type MediaSettingsV1 = MediaSettingsV1_Serialize | MediaSettingsV1_Deserialize;
+
+export type MediaSettingsV1_Deserialize = {
+	translation?: MediaChoiceV1_Deserialize,
+	translationLanguage?: string,
+	speech?: MediaChoiceV1_Deserialize,
+	/**  Used for people without a voice of their own. */
+	voice?: string,
+	image?: MediaChoiceV1_Deserialize,
+	/**  Added after every image prompt. */
+	imageStyle?: string,
+	imageNegative?: string,
+	imageWidth?: number,
+	imageHeight?: number,
+};
+
+export type MediaSettingsV1_Serialize = {
+	translation: MediaChoiceV1_Serialize,
+	translationLanguage: string,
+	speech: MediaChoiceV1_Serialize,
+	/**  Used for people without a voice of their own. */
+	voice: string,
+	image: MediaChoiceV1_Serialize,
+	/**  Added after every image prompt. */
+	imageStyle: string,
+	imageNegative: string,
+	imageWidth: number,
+	imageHeight: number,
 };
 
 export type MemoryArcItemV1 = {
@@ -2178,6 +2280,27 @@ export type SoftDeleteResultV1 = {
 	permanent: boolean,
 };
 
+export type SpeechInputV1 = SpeechInputV1_Serialize | SpeechInputV1_Deserialize;
+
+export type SpeechInputV1_Deserialize = {
+	text: string,
+	/**  Uses `voice` in this person's `metaJson`. */
+	personId?: string | null,
+	voice?: string | null,
+};
+
+export type SpeechInputV1_Serialize = {
+	text: string,
+	/**  Uses `voice` in this person's `metaJson`. */
+	personId: string | null,
+	voice: string | null,
+};
+
+export type SpeechResultV1 = {
+	mimeType: string,
+	dataBase64: string,
+};
+
 export type StartGenerateInputV1 = StartGenerateInputV1_Serialize | StartGenerateInputV1_Deserialize;
 
 export type StartGenerateInputV1_Deserialize = {
@@ -2954,6 +3077,24 @@ export type TimelinePageV1_Serialize = {
 	nextAfterSeq: string | null,
 };
 
+export type TranslateInputV1 = TranslateInputV1_Serialize | TranslateInputV1_Deserialize;
+
+export type TranslateInputV1_Deserialize = {
+	texts: string[],
+	/**  Defaults to the language in the settings. */
+	language?: string | null,
+	/**  Pays again even when a translation is cached. */
+	refresh: boolean,
+};
+
+export type TranslateInputV1_Serialize = {
+	texts: string[],
+	/**  Defaults to the language in the settings. */
+	language: string | null,
+	/**  Pays again even when a translation is cached. */
+	refresh: boolean,
+};
+
 export type TrashEntityKindV1 = "story" | "person" | "library_item";
 
 export type TrashItemV1 = {
@@ -3269,6 +3410,8 @@ export type UtilityPromptsPatchV1_Deserialize = {
 	regenerateReply?: string | null,
 	stickers?: string | null,
 	variables?: string | null,
+	translate?: string | null,
+	imagePrompt?: string | null,
 };
 
 export type UtilityPromptsPatchV1_Serialize = {
@@ -3281,6 +3424,8 @@ export type UtilityPromptsPatchV1_Serialize = {
 	regenerateReply: string | null,
 	stickers: string | null,
 	variables: string | null,
+	translate: string | null,
+	imagePrompt: string | null,
 };
 
 export type UtilityPromptsV1 = UtilityPromptsV1_Serialize | UtilityPromptsV1_Deserialize;
@@ -3297,6 +3442,9 @@ export type UtilityPromptsV1_Deserialize = {
 	stickers?: string,
 	/**  `{{variables}}` becomes the readable variables with their rules and values. */
 	variables?: string,
+	/**  `{{language}}` is the target. */
+	translate?: string,
+	imagePrompt?: string,
 };
 
 export type UtilityPromptsV1_Serialize = {
@@ -3311,6 +3459,9 @@ export type UtilityPromptsV1_Serialize = {
 	stickers: string,
 	/**  `{{variables}}` becomes the readable variables with their rules and values. */
 	variables: string,
+	/**  `{{language}}` is the target. */
+	translate: string,
+	imagePrompt: string,
 };
 
 export type VariableStepV1 = VariableStepV1_Serialize | VariableStepV1_Deserialize;

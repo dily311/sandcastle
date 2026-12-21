@@ -190,6 +190,24 @@ impl VertexGeminiAdapter {
             Auth::Static(s) => Ok(s.clone()),
         }
     }
+    fn model_url(&self, model: &str, method: &str) -> String {
+        format!(
+            "{}/v1/projects/{}/locations/{}/publishers/google/models/{model}:{method}",
+            self.host, self.project, self.location
+        )
+    }
+    /// An authorized request for a method that answers in one piece.
+    pub(crate) async fn model_request(
+        &self,
+        model: &str,
+        method: &str,
+        cancel: &CancellationToken,
+    ) -> Result<reqwest::RequestBuilder> {
+        let token = tokio::time::timeout(std::time::Duration::from_secs(60), self.token(cancel))
+            .await
+            .map_err(|_| ProviderError::Auth)??;
+        Ok(self.client.post(self.model_url(model, method)).bearer_auth(token))
+    }
     async fn send(
         &self,
         req: &GenerateRequest,
@@ -197,10 +215,7 @@ impl VertexGeminiAdapter {
         cancel: &CancellationToken,
         sink: &mut (dyn for<'a> FnMut(&'a str) + Send),
     ) -> CallResult {
-        let url = format!(
-            "{}/v1/projects/{}/locations/{}/publishers/google/models/{}:streamGenerateContent?alt=sse",
-            self.host, self.project, self.location, req.model
-        );
+        let url = self.model_url(&req.model, "streamGenerateContent?alt=sse");
         let request = self.client.post(url).bearer_auth(token).json(&body(req));
         wire::stream(request, wire::Wire::Gemini, cancel, sink).await
     }

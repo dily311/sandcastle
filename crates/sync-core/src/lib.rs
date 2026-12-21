@@ -27,6 +27,7 @@ pub fn migrations() -> Vec<story_core::SchemaMigration> {
         SURFACES_MIGRATION,
         SYNC_BACKUP_MIGRATION,
         LIBRARY_KINDS_MIGRATION,
+        TRANSLATION_CACHE_MIGRATION,
     ]
 }
 pub fn open_db(dir: &std::path::Path) -> Result<story_core::StoryDbActor> {

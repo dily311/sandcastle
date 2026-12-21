@@ -241,7 +241,7 @@ pub async fn admit(store: &StoryStore, mgr: &Arc<TaskManager>, spec: GenerateTas
     Ok(result)
 }
 
-fn adapter(store: &StoryStore, profile: &p::ProviderProfile, key: Option<&str>) -> p::Result<Box<dyn ProviderAdapter>> {
+pub(crate) fn adapter(store: &StoryStore, profile: &p::ProviderProfile, key: Option<&str>) -> p::Result<Box<dyn ProviderAdapter>> {
     if !profile.enabled {
         return Err(p::ProviderError::Validation);
     }

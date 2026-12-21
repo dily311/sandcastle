@@ -1,0 +1,379 @@
+//! Translation, speech, and pictures. Each is off until the person turns it on, runs once per
+//! request, and reserves its cost first like every other paid call.
+
+use std::{future::Future, path::Path, sync::LazyLock, time::SystemTime};
+
+use chrono::Utc;
+use provider_core as p;
+use sha2::{Digest, Sha256};
+use story_core::{self as s, StoryCoreError::Domain};
+use sync_core::blobs::Blob;
+use tokio::sync::Semaphore;
+
+use crate::{app_settings::MediaChoiceV1, ipc::{phase1_commands::provider_error, *}, story_store::StoryStore};
+
+pub const ILLUSTRATION: &str = "illustration";
+const ILLUSTRATIONS: &str = "notice:illustrations";
+const SPEECH_DIR: &str = "speech";
+const MAX_SPEECH_CHARS: usize = 5_000;
+const MAX_SPEECH_CACHE_BYTES: u64 = 200 * 1024 * 1024;
+const MAX_TRANSLATIONS: i64 = 20_000;
+const MAX_TEXTS: usize = 50;
+const DISABLED: s::StoryCoreError = Domain("FEATURE_DISABLED");
+/// Providers limit parallel requests harder than the task engine does.
+static CALLS: LazyLock<Semaphore> = LazyLock::new(|| Semaphore::new(2));
+
+type Reply<T> = Result<(T, Option<p::Usage>), p::ProviderCallError>;
+
+/// Reserves, calls, and settles. A crash in between is settled on the next start through the
+/// same `attempt:` prefix that tasks use.
+async fn paid<T>(store: &StoryStore, profile: &str, pricing: p::Pricing, estimate: i64, call: impl Future<Output = Reply<T>>) -> s::Result<T> {
+    let _permit = CALLS.acquire().await.map_err(|_| s::StoryCoreError::Unavailable)?;
+    let key = format!("attempt:{}", s::new_id());
+    let (id, reserve) = (profile.to_owned(), key.clone());
+    store
+        .db
+        .execute_control_write(move |tx| p::BudgetLedger::reserve(tx, &id, &reserve, "utility", estimate, Utc::now()).map_err(provider_error))
+        .await?;
+    let reply = call.await;
+    let (status, amount, usage) = match &reply {
+        Ok((_, usage)) => {
+            let settled = usage.and_then(|u| pricing.settle(&u).ok());
+            ("settled", Some(settled.unwrap_or(estimate)), *usage)
+        }
+        Err(err) if err.billing_certainty == p::BillingCertainty::DefinitivelyUnbilled => ("released", None, None),
+        Err(_) => ("unresolved", None, None),
+    };
+    store
+        .db
+        .execute_control_write(move |tx| {
+            p::BudgetLedger::finish_with_usage(tx, &key, status, amount, usage.as_ref(), Utc::now()).map_err(provider_error)
+        })
+        .await?;
+    reply.map(|(value, _)| value).map_err(|err| provider_error(err.error))
+}
+
+struct Chosen {
+    profile: p::ProviderProfile,
+    key: Option<String>,
+    model: String,
+    pricing: p::Pricing,
+}
+async fn choose(store: &StoryStore, choice: &MediaChoiceV1) -> s::Result<Chosen> {
+    if !choice.enabled {
+        return Err(DISABLED);
+    }
+    let id = choice.profile_id.clone().ok_or(Domain("PROVIDER_PROFILE_NOT_FOUND"))?;
+    let (profile, key) = store
+        .db
+        .execute_read(move |tx| p::profile_metadata(tx, &id).map_err(provider_error))
+        .await?;
+    let model = Some(choice.model.trim()).filter(|m| !m.is_empty()).unwrap_or(&profile.default_model).to_owned();
+    let target = profile.pricing_target().map_err(provider_error)?;
+    let pricing = p::Pricing::resolve(&profile.provider_kind, &model, &target, s::now_ms()).map_err(provider_error)?;
+    Ok(Chosen {
+        profile,
+        key,
+        model,
+        pricing,
+    })
+}
+
+async fn write_text(store: &StoryStore, chosen: &Chosen, system: String, text: String) -> s::Result<String> {
+    let counter = p::TokenCounter::new(&chosen.profile.provider_kind, &chosen.model);
+    let (fixed, input) = (counter.count(&system).saturating_add(16), counter.count(&text).saturating_add(16));
+    let output = chosen.profile.max_output_tokens;
+    if fixed.saturating_add(input) > chosen.profile.max_context_tokens.saturating_sub(output) {
+        return Err(Domain("CONTEXT_LIMIT_EXCEEDED"));
+    }
+    let estimate = chosen.pricing.estimate_reservation(fixed, input, output).map_err(provider_error)?;
+    let adapter = crate::generation::adapter(store, &chosen.profile, chosen.key.as_deref()).map_err(provider_error)?;
+    let request = p::GenerateRequest {
+        zones: p::PromptZones {
+            fixed_system: system,
+            zone2_messages: vec![p::Message { model: false, text }],
+            ..Default::default()
+        },
+        model: chosen.model.clone(),
+        max_output_tokens: output,
+        ..Default::default()
+    };
+    let call = async {
+        let mut raw = String::new();
+        let usage = adapter.stream_generate(&request, &Default::default(), &mut |delta| raw.push_str(delta)).await?;
+        Ok((raw, usage))
+    };
+    let raw = paid(store, &chosen.profile.id, chosen.pricing, estimate, call).await?;
+    let text = tavern::normalize_response(&raw);
+    if text.is_empty() {
+        return Err(Domain("PROVIDER_STREAM_ERROR"));
+    }
+    Ok(text)
+}
+
+fn sha(parts: &[&str]) -> String {
+    let mut hash = Sha256::new();
+    for part in parts {
+        hash.update((part.len() as u64).to_le_bytes());
+        hash.update(part);
+    }
+    format!("{:x}", hash.finalize())
+}
+
+/// Translations in input order. Finished ones are kept even when a later one fails.
+pub async fn translate(store: &StoryStore, input: TranslateInputV1) -> s::Result<Vec<String>> {
+    let settings = store.settings.get();
+    let language = input.language.unwrap_or(settings.media.translation_language);
+    let language = language.trim().to_owned();
+    if language.is_empty() || input.texts.len() > MAX_TEXTS {
+        return Err(s::INVALID);
+    }
+    let chosen = choose(store, &settings.media.translation).await?;
+    let system = settings.utility_prompts.translate.replace("{{language}}", &language);
+    let mut out = vec![];
+    for text in input.texts {
+        let text = tavern::strip_variables(&text);
+        if text.trim().is_empty() {
+            out.push(text);
+            continue;
+        }
+        let key = (sha(&[&text]), language.clone());
+        if !input.refresh {
+            let key = key.clone();
+            let known = store
+                .db
+                .execute_read(move |tx| {
+                    let mut stmt = tx.prepare("SELECT body FROM translations WHERE source_sha256=? AND language=?")?;
+                    let mut rows = stmt.query(key)?;
+                    Ok(rows.next()?.map(|r| r.get::<_, String>(0)).transpose()?)
+                })
+                .await?;
+            if let Some(body) = known {
+                out.push(body);
+                continue;
+            }
+        }
+        let body = write_text(store, &chosen, system.clone(), text).await?;
+        let saved = body.clone();
+        store
+            .db
+            .execute_write(move |tx| {
+                tx.execute(
+                    "INSERT OR REPLACE INTO translations VALUES(?,?,?,?)",
+                    (key.0, key.1, saved, s::now_ms()),
+                )?;
+                tx.execute(
+                    "DELETE FROM translations WHERE (source_sha256,language) IN
+                     (SELECT source_sha256,language FROM translations ORDER BY created_at DESC LIMIT -1 OFFSET ?)",
+                    [MAX_TRANSLATIONS],
+                )?;
+                Ok(())
+            })
+            .await?;
+        out.push(body);
+    }
+    Ok(out)
+}
+
+fn client(store: &StoryStore, chosen: &Chosen) -> s::Result<p::MediaClient> {
+    let secret = || {
+        chosen
+            .profile
+            .credential(store.secrets.as_ref(), chosen.key.as_deref())
+            .map_err(provider_error)
+    };
+    Ok(match chosen.profile.provider_kind.as_str() {
+        "gemini" => p::MediaClient::Studio(secret()?.expose().to_owned()),
+        "novelai" => p::MediaClient::NovelAi(secret()?.expose().to_owned()),
+        "vertex" => {
+            let credential = p::VertexCredential::parse(secret()?.expose(), &chosen.profile.base_url).map_err(provider_error)?;
+            let id = chosen.key.as_deref().ok_or(Domain("SECRET_MISSING"))?;
+            p::MediaClient::Vertex(p::VertexGeminiAdapter::new(id, credential, &store.auth).map_err(provider_error)?)
+        }
+        _ => return Err(Domain("MEDIA_UNSUPPORTED")),
+    })
+}
+
+fn sound_type(bytes: &[u8]) -> &'static str {
+    if bytes.starts_with(b"RIFF") {
+        "audio/wav"
+    } else {
+        "audio/mpeg"
+    }
+}
+
+fn person_voice(person: &s::PersonRecord) -> Option<String> {
+    let meta: serde_json::Value = serde_json::from_str(&person.meta_json).ok()?;
+    Some(meta["voice"].as_str()?.trim().to_owned()).filter(|v| !v.is_empty())
+}
+
+/// Sound is cached as files outside the synced blobs, because it can always be made again.
+pub async fn speak(store: &StoryStore, input: SpeechInputV1) -> s::Result<(Vec<u8>, &'static str)> {
+    let settings = store.settings.get().media;
+    let text = tavern::strip_variables(&input.text).trim().to_owned();
+    if text.is_empty() || text.chars().count() > MAX_SPEECH_CHARS {
+        return Err(s::INVALID);
+    }
+    let chosen = choose(store, &settings.speech).await?;
+    let voice = match (input.voice, input.person_id) {
+        (Some(voice), _) if !voice.trim().is_empty() => voice,
+        (_, Some(id)) => person_voice(&store.db.execute_read(move |tx| s::person(tx, &id)).await?).unwrap_or(settings.voice),
+        _ => settings.voice,
+    };
+    let request = p::SpeechRequest {
+        model: chosen.model.clone(),
+        text,
+        voice,
+    };
+    let dir = store.data_dir.join(SPEECH_DIR);
+    let file = dir.join(sha(&[&chosen.profile.provider_kind, &request.model, &request.voice, &request.text]));
+    if let Ok(bytes) = tokio::fs::read(&file).await {
+        return Ok((bytes.clone(), sound_type(&bytes)));
+    }
+    let client = client(store, &chosen)?;
+    let estimate = p::estimate_speech(&chosen.pricing, &request).map_err(provider_error)?;
+    let call = async { client.speech(&request, &Default::default()).await.map(|m| (m.bytes, m.usage)) };
+    let bytes = paid(store, &chosen.profile.id, chosen.pricing, estimate, call).await?;
+    if bytes.is_empty() {
+        return Err(Domain("PROVIDER_STREAM_ERROR"));
+    }
+    // The sound is already paid for, so a full disk only loses the cache.
+    let kept = bytes.clone();
+    let _ = tokio::task::spawn_blocking(move || keep_speech(&dir, &file, &kept)).await;
+    Ok((bytes.clone(), sound_type(&bytes)))
+}
+
+fn keep_speech(dir: &Path, file: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    std::fs::create_dir_all(dir)?;
+    let temp = file.with_extension("tmp");
+    std::fs::write(&temp, bytes)?;
+    std::fs::rename(temp, file)?;
+    let mut files = vec![];
+    for entry in std::fs::read_dir(dir)? {
+        let entry = entry?;
+        let meta = entry.metadata()?;
+        files.push((meta.modified().unwrap_or(SystemTime::UNIX_EPOCH), meta.len(), entry.path()));
+    }
+    files.sort_unstable_by(|a, b| b.cmp(a));
+    let mut total = 0u64;
+    for (_, len, path) in files {
+        total = total.saturating_add(len);
+        if total > MAX_SPEECH_CACHE_BYTES {
+            let _ = std::fs::remove_file(path);
+        }
+    }
+    Ok(())
+}
+
+/// NovelAI wraps the picture in a ZIP.
+fn unwrap_picture(bytes: Vec<u8>) -> s::Result<Vec<u8>> {
+    const BAD: s::StoryCoreError = Domain("PROVIDER_STREAM_ERROR");
+    if tavern::image_type(&bytes).is_some() {
+        return Ok(bytes);
+    }
+    let mut archive = tavern::Archive::open(std::io::Cursor::new(bytes)).map_err(|_| BAD)?;
+    let entry = archive.entries.iter().find(|e| e.is_image()).cloned().ok_or(BAD)?;
+    let bytes = archive.read(&entry).map_err(|_| BAD)?;
+    tavern::image_type(&bytes).map(|_| bytes).ok_or(BAD)
+}
+
+pub async fn draw(store: &StoryStore, input: ImageGenerateInputV1) -> s::Result<ImageGenerateResultV1> {
+    let settings = store.settings.get().media;
+    let prompt = input.prompt.trim().to_owned();
+    let (width, height) = (input.width.unwrap_or(settings.image_width), input.height.unwrap_or(settings.image_height));
+    if prompt.is_empty() || !(64..=4096).contains(&width) || !(64..=4096).contains(&height) {
+        return Err(s::INVALID);
+    }
+    let anchor = match (input.story_id, input.after_seq) {
+        (Some(story), Some(seq)) => {
+            let seq = seq.parse::<i64>().map_err(|_| s::INVALID)?;
+            // Checked before paying.
+            let id = story.clone();
+            let event = store.db.execute_read(move |tx| s::winner(tx, &id, seq)).await?;
+            if event.deleted || event.purged {
+                return Err(s::EVENT_NOT_FOUND);
+            }
+            Some((story, event))
+        }
+        (None, None) => None,
+        _ => return Err(s::INVALID),
+    };
+    let chosen = choose(store, &settings.image).await?;
+    let request = p::ImageRequest {
+        model: chosen.model.clone(),
+        prompt: match settings.image_style.trim() {
+            "" => prompt.clone(),
+            style => format!("{prompt}, {style}"),
+        },
+        negative: input.negative.unwrap_or(settings.image_negative),
+        width,
+        height,
+        seed: input.seed.unwrap_or_else(|| uuid::Uuid::new_v4().as_u128() as u32),
+    };
+    let client = client(store, &chosen)?;
+    let estimate = p::estimate_image(&chosen.pricing, &request).map_err(provider_error)?;
+    let call = async { client.image(&request, &Default::default()).await.map(|m| (m.bytes, m.usage)) };
+    let bytes = unwrap_picture(paid(store, &chosen.profile.id, chosen.pricing, estimate, call).await?)?;
+    let (mime, _) = tavern::image_type(&bytes).ok_or(s::INVALID)?;
+    let blob = Blob::stage(&store.data_dir, mime, &bytes)?;
+    let mut result = ImageGenerateResultV1 {
+        blob_sha256: blob.sha256.clone(),
+        mime_type: mime.into(),
+        byte_len: blob.byte_len as u32,
+        seed: request.seed,
+        event_seq: None,
+    };
+    let seq = store
+        .db
+        .execute_write(move |tx| {
+            blob.register(tx)?;
+            let Some((story, event)) = anchor else { return Ok(None) };
+            let persona = s::story(tx, &story)?.persona_id;
+            let meta = serde_json::json!({"blobSha256":blob.sha256,"afterSeq":event.seq.to_string()});
+            let event = s::append_event(
+                tx,
+                s::AppendEventInput {
+                    story_id: story,
+                    uid: None,
+                    channel: ILLUSTRATIONS.into(),
+                    kind: ILLUSTRATION.into(),
+                    audience_ids: persona.iter().cloned().collect(),
+                    actor_id: persona,
+                    place: None,
+                    body: prompt,
+                    at_ms: Some(event.at_ms),
+                    meta_json: Some(meta.to_string()),
+                },
+            )?;
+            Ok(Some(event.seq.to_string()))
+        })
+        .await?;
+    result.event_seq = seq;
+    Ok(result)
+}
+
+/// Turns the messages up to `seq` into a picture description, with the translation model.
+pub async fn describe_scene(store: &StoryStore, story: String, seq: i64) -> s::Result<String> {
+    let settings = store.settings.get();
+    let mut choice = settings.media.translation;
+    // Drawing needs words first, so either switch is consent.
+    choice.enabled |= settings.media.image.enabled;
+    let chosen = choose(store, &choice).await?;
+    let scene = store
+        .db
+        .execute_read(move |tx| {
+            let last = s::winner(tx, &story, seq)?;
+            let page = s::timeline_page(tx, &story, Some(&last.channel), &[], Some(seq.saturating_add(1)), None, 6)?;
+            let lines = page.events.iter().map(|e| {
+                let name = e.actor_name.as_deref().unwrap_or(&e.kind);
+                format!("{name}: {}", tavern::strip_variables(&e.body))
+            });
+            Ok(lines.collect::<Vec<_>>().join("\n\n"))
+        })
+        .await?;
+    write_text(store, &chosen, settings.utility_prompts.image_prompt, scene).await
+}
+
+#[cfg(test)]
+#[path = "media_tests.rs"]
+mod tests;

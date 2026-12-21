@@ -926,9 +926,10 @@ type TableSchemas = HashMap<&'static str, (String, Vec<(String, String)>)>;
 fn init_scratch_meta(tx: &Transaction<'_>, manifest: &BackupArchiveManifestV1) -> Result<()> {
     tx.execute_batch("PRAGMA defer_foreign_keys=ON;")?;
     tx.execute(
-        "INSERT INTO story_meta VALUES(1,?,9,?,?)",
+        "INSERT INTO story_meta VALUES(1,?,?,?,?)",
         params![
             manifest.database_id,
+            crate::migrations().len() as i64,
             manifest.source_revision,
             i64::try_from(manifest.source_restore_generation).map_err(|_| BAD)?
         ],

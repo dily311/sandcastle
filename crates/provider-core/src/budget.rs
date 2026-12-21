@@ -311,6 +311,19 @@ impl Pricing {
                     rates(250000, 25000, 0, 1500000)
                 }
                 "gemini-2.5-flash" => rates(300000, 30000, 0, 2500000),
+                // Output of the models below is sound or pictures.
+                "gemini-3.8-flash-tts" => {
+                    if now_ms < 1_798_761_600_000 {
+                        rates(500000, 0, 0, 9000000)
+                    } else {
+                        rates(1000000, 0, 0, 18000000)
+                    }
+                }
+                "gemini-3.1-flash-tts-preview" => rates(1000000, 0, 0, 20000000),
+                "gemini-2.5-flash-image" => rates(300000, 0, 0, 30000000),
+                "gemini-3.1-flash-lite-image" => rates(250000, 0, 0, 30000000),
+                "gemini-3.1-flash-image" => rates(500000, 0, 0, 60000000),
+                "gemini-3-pro-image" => rates(2000000, 0, 0, 120000000),
                 "gemini-2.5-pro" => {
                     p.long_context_threshold = Some(200000);
                     p.long_context = Some(region(rates(2500000, 250000, 0, 15000000)));

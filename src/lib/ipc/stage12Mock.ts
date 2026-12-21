@@ -65,6 +65,21 @@ type Stage12Commands = Pick<
 	| "slashExecuteV1"
 >;
 
+const defaultMedia = (): AppSettingsV1_Serialize["media"] => {
+	const off = () => ({ enabled: false, profileId: null, model: "" });
+	return {
+		translation: off(),
+		translationLanguage: "Korean",
+		speech: off(),
+		voice: "Kore",
+		image: off(),
+		imageStyle: "",
+		imageNegative: "",
+		imageWidth: 832,
+		imageHeight: 1216,
+	};
+};
+
 const defaultUtilityPrompts = () => ({
 	memoryExtract: "Extract durable facts and witness boundaries as valid JSON.",
 	memoryCompress: "Summarize the event span chronologically while preserving witness boundaries.",
@@ -75,6 +90,8 @@ const defaultUtilityPrompts = () => ({
 	regenerateReply: "Write an alternative in-character response.",
 	stickers: "Available stickers: {{stickers}}",
 	variables: "Current story state: {{variables}}",
+	translate: "Translate into {{language}}.",
+	imagePrompt: "Describe the scene as an image prompt.",
 });
 
 function mockPerson(id: string, name = id, metaJson = "{}"): PersonRecordV1_Serialize {
@@ -129,6 +146,7 @@ export function createStage12MockHandlers(requireStoryReady: () => void): Stage1
 		appFontId: null,
 		textFontId: null,
 		monoFontId: null,
+		media: defaultMedia(),
 		utilityPrompts: defaultUtilityPrompts(),
 	};
 	let serial = 0;
@@ -297,6 +315,7 @@ export function createStage12MockHandlers(requireStoryReady: () => void): Stage1
 				appFontId: patch.appFontId === undefined ? settings.appFontId : patch.appFontId || null,
 				textFontId: patch.textFontId === undefined ? settings.textFontId : patch.textFontId || null,
 				monoFontId: patch.monoFontId === undefined ? settings.monoFontId : patch.monoFontId || null,
+				media: patch.media ? ({ ...settings.media, ...patch.media } as AppSettingsV1_Serialize["media"]) : settings.media,
 				utilityPrompts: {
 					memoryExtract: patch.utilityPrompts?.memoryExtract ?? settings.utilityPrompts.memoryExtract,
 					memoryCompress: patch.utilityPrompts?.memoryCompress ?? settings.utilityPrompts.memoryCompress,
@@ -307,6 +326,8 @@ export function createStage12MockHandlers(requireStoryReady: () => void): Stage1
 					regenerateReply: patch.utilityPrompts?.regenerateReply ?? settings.utilityPrompts.regenerateReply,
 					stickers: patch.utilityPrompts?.stickers ?? settings.utilityPrompts.stickers,
 					variables: patch.utilityPrompts?.variables ?? settings.utilityPrompts.variables,
+					translate: patch.utilityPrompts?.translate ?? settings.utilityPrompts.translate,
+					imagePrompt: patch.utilityPrompts?.imagePrompt ?? settings.utilityPrompts.imagePrompt,
 				},
 			};
 			return structuredClone(settings);

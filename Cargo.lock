@@ -2719,6 +2719,7 @@ name = "provider-core"
 version = "0.1.0"
 dependencies = [
  "async-trait",
+ "base64 0.22.1",
  "chrono",
  "flate2",
  "gcp_auth",

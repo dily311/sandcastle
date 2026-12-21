@@ -24,6 +24,9 @@ pub struct UtilityPromptsV1 {
     pub stickers: String,
     /// `{{variables}}` becomes the readable variables with their rules and values.
     pub variables: String,
+    /// `{{language}}` is the target.
+    pub translate: String,
+    pub image_prompt: String,
 }
 
 impl Default for UtilityPromptsV1 {
@@ -38,11 +41,54 @@ impl Default for UtilityPromptsV1 {
             regenerate_reply: "Write an alternative in-character response to the preceding conversation, offering a fresh phrasing or beat while respecting all established facts.".into(),
             stickers: "In this phone chat a sticker is a line of its own: <sticker>Pack/name</sticker>. When one fits the mood, the character may send one, using an exact name from this list without its meaning. Never invent names. Available stickers: {{stickers}}".into(),
             variables: "Current story state:\n{{variables}}\nWhen this reply changes a writable value, end it with one block: <updateVar>{\"set\":{\"name\":value},\"add\":{\"name\":amount}}</updateVar>. Use the exact names, stay inside the limits, and leave the block out when nothing changed. Never mention these values as a list in the story.".into(),
+            translate: "Translate the message into {{language}}. Keep names, tone, line breaks, and markup such as *asterisks* and HTML tags. Output only the translation.".into(),
+            image_prompt: "Describe the last moment of this scene as one English image prompt of comma-separated phrases: who is visible, looks, clothes, pose, expression, place, light, and mood. Leave out names, dialogue, and anything unseen. Output only the prompt.".into(),
         }
     }
 }
 
 pub const FILE_NAME: &str = "app_settings.json";
+
+/// Off by default, because turning it on is the consent to pay.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase", default)]
+pub struct MediaChoiceV1 {
+    pub enabled: bool,
+    pub profile_id: Option<String>,
+    /// Empty uses the profile's default model.
+    pub model: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase", default)]
+pub struct MediaSettingsV1 {
+    pub translation: MediaChoiceV1,
+    pub translation_language: String,
+    pub speech: MediaChoiceV1,
+    /// Used for people without a voice of their own.
+    pub voice: String,
+    pub image: MediaChoiceV1,
+    /// Added after every image prompt.
+    pub image_style: String,
+    pub image_negative: String,
+    pub image_width: u32,
+    pub image_height: u32,
+}
+impl Default for MediaSettingsV1 {
+    fn default() -> Self {
+        Self {
+            translation: Default::default(),
+            translation_language: "Korean".into(),
+            speech: Default::default(),
+            voice: "Kore".into(),
+            image: Default::default(),
+            image_style: String::new(),
+            image_negative: String::new(),
+            image_width: 832,
+            image_height: 1216,
+        }
+    }
+}
 
 // `default` keeps the saved file readable when a setting is added.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
@@ -58,6 +104,7 @@ pub struct AppSettingsV1 {
     pub app_font_id: Option<String>,
     pub text_font_id: Option<String>,
     pub mono_font_id: Option<String>,
+    pub media: MediaSettingsV1,
     pub utility_prompts: UtilityPromptsV1,
 }
 
@@ -72,6 +119,7 @@ impl Default for AppSettingsV1 {
             app_font_id: None,
             text_font_id: None,
             mono_font_id: None,
+            media: Default::default(),
             utility_prompts: UtilityPromptsV1::default(),
         }
     }
@@ -89,6 +137,8 @@ pub struct UtilityPromptsPatchV1 {
     pub regenerate_reply: Option<String>,
     pub stickers: Option<String>,
     pub variables: Option<String>,
+    pub translate: Option<String>,
+    pub image_prompt: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, Type)]
@@ -105,6 +155,7 @@ pub struct AppSettingsPatchV1 {
     pub app_font_id: Option<String>,
     pub text_font_id: Option<String>,
     pub mono_font_id: Option<String>,
+    pub media: Option<MediaSettingsV1>,
     pub utility_prompts: Option<UtilityPromptsPatchV1>,
 }
 
@@ -166,6 +217,9 @@ impl AppSettingsService {
                 *slot = Some(id.trim().to_owned()).filter(|id| !id.is_empty());
             }
         }
+        if let Some(media) = patch.media {
+            next.media = media;
+        }
         if let Some(p) = patch.utility_prompts {
             let defs = UtilityPromptsV1::default();
             if let Some(v) = p.memory_extract {
@@ -194,6 +248,12 @@ impl AppSettingsService {
             }
             if let Some(v) = p.variables {
                 next.utility_prompts.variables = if v.trim().is_empty() { defs.variables } else { v };
+            }
+            if let Some(v) = p.translate {
+                next.utility_prompts.translate = if v.trim().is_empty() { defs.translate } else { v };
+            }
+            if let Some(v) = p.image_prompt {
+                next.utility_prompts.image_prompt = if v.trim().is_empty() { defs.image_prompt } else { v };
             }
         }
         self.persist(&next)?;

@@ -1,0 +1,21 @@
+import type { commands } from "$/lib/bindings";
+
+type MediaCommands = Pick<typeof commands, "translateV1" | "speechV1" | "imageGenerateV1" | "imagePromptV1">;
+
+export function createMediaMockHandlers(requireStoryReady: () => void): MediaCommands {
+	return {
+		translateV1: async input => {
+			requireStoryReady();
+			return input.texts.map(text => (text.trim() ? `[${input.language ?? "Korean"}] ${text}` : text));
+		},
+		speechV1: async () => {
+			requireStoryReady();
+			return { mimeType: "audio/wav", dataBase64: "UklGRiQAAABXQVZFZm10IBAAAAABAAEAwF0AAIC7AAACABAAZGF0YQAAAAA=" };
+		},
+		imageGenerateV1: async input => {
+			requireStoryReady();
+			return { blobSha256: "a".repeat(64), mimeType: "image/png", byteLen: 0, seed: input.seed ?? 1, eventSeq: input.afterSeq ? "999" : null };
+		},
+		imagePromptV1: async () => "a lighthouse in fog, soft light",
+	};
+}

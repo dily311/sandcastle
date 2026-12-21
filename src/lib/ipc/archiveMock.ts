@@ -1,4 +1,4 @@
-import type { LibraryItemV1_Serialize, LibraryKindV1, StoryVariableV1, TavernArchiveCountsV1, commands } from "$/lib/bindings";
+import type { LibraryItemV1_Serialize, LibraryKindV1, StoryVariableV1_Serialize, TavernArchiveCountsV1, commands } from "$/lib/bindings";
 
 type ArchiveCommands = Pick<typeof commands, "tavernImportArchiveV1" | "tavernExportArchiveV1" | "assetsImportZipV1" | "fileStageV1" | "stickerPackImportV1" | "fontImportV1" | "storyVariablesV1" | "storyVariableHistoryV1" | "storyVariablesSetV1">;
 
@@ -30,7 +30,7 @@ const item = (kind: LibraryKindV1, name: string, data: unknown): LibraryItemV1_S
 });
 
 export function createArchiveMockHandlers(requireStoryReady: () => void): ArchiveCommands {
-	let variables: StoryVariableV1[] = [];
+	let variables: StoryVariableV1_Serialize[] = [];
 	return {
 		tavernImportArchiveV1: async sourcePath => {
 			requireStoryReady();
