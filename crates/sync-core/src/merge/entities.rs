@@ -248,6 +248,63 @@ pub(super) fn snapshot(tx: &Transaction<'_>) -> Result<Domain> {
     }
     Ok(d)
 }
+fn canonical_semantic_value(v: &Value) -> Value {
+    match v {
+        Value::Object(m) => {
+            let mut out = serde_json::Map::new();
+            for (k, val) in m {
+                if matches!(k.as_str(), "updatedAt" | "createdAt" | "addedAt") {
+                    continue;
+                }
+                let norm = canonical_semantic_value(val);
+                // Treat null and empty string uniformly as empty optional values.
+                if matches!(&norm, Value::Null) || norm.as_str() == Some("") {
+                    out.insert(k.clone(), Value::Null);
+                } else {
+                    out.insert(k.clone(), norm);
+                }
+            }
+            Value::Object(out)
+        }
+        Value::Array(a) => Value::Array(a.iter().map(canonical_semantic_value).collect()),
+        other => other.clone(),
+    }
+}
+
+fn load_local_entity_json(
+    tx: &Transaction<'_>,
+    table: &str,
+    keys: &[&str],
+    e: &Entity,
+) -> Result<Option<Value>> {
+    let cols = sc::entity_columns(tx, table)?;
+    let fields = cols
+        .iter()
+        .map(|c| format!("'{}',{c}", sc::wire_field(c)))
+        .collect::<Vec<_>>()
+        .join(",");
+    let where_clause = keys
+        .iter()
+        .enumerate()
+        .map(|(i, k)| format!("{k}=?{}", i + 1))
+        .collect::<Vec<_>>()
+        .join(" AND ");
+    let key_vals: Vec<&str> = keys
+        .iter()
+        .map(|k| e.text(&sc::wire_field(k)))
+        .collect::<Result<Vec<_>>>()?;
+    let sql = format!("SELECT json_object({fields}) FROM {table} WHERE {where_clause}");
+    let mut row: Option<Value> = tx
+        .query_row(&sql, rusqlite::params_from_iter(key_vals), |r| r.get(0))
+        .optional()?;
+    if table == "story_lorebooks" {
+        if let Some(ref mut v) = row {
+            v["active"] = json!(true);
+        }
+    }
+    Ok(row)
+}
+
 impl Merge<'_, '_> {
     pub(super) fn entity(&mut self, table: &str, e: &Entity) -> Result<()> {
         let tx = self.tx;
@@ -261,17 +318,23 @@ impl Merge<'_, '_> {
             if old.payload_sha256 != stamp.payload_sha256
                 && old.provenance_device_id != stamp.provenance_device_id
             {
-                if let Some(id) = e.data["storyId"]
-                    .as_str()
-                    .or_else(|| (kind == "story").then_some(key.as_str()))
-                {
-                    self.record(
-                        "entity_lww_resolved",
-                        id,
-                        None,
-                        None,
-                        &format!("{kind}:{key}:{}", stamp.payload_sha256),
-                    )?;
+                let local_row = load_local_entity_json(tx, table, keys, e)?;
+                let semantically_same = local_row.as_ref().is_some_and(|local| {
+                    canonical_semantic_value(local) == canonical_semantic_value(&e.data)
+                });
+                if !semantically_same {
+                    if let Some(id) = e.data["storyId"]
+                        .as_str()
+                        .or_else(|| (kind == "story").then_some(key.as_str()))
+                    {
+                        self.record(
+                            "entity_lww_resolved",
+                            id,
+                            None,
+                            None,
+                            &format!("{kind}:{key}:{}", stamp.payload_sha256),
+                        )?;
+                    }
                 }
             }
             if old.rank() <= stamp.rank() {

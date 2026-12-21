@@ -167,3 +167,74 @@ async fn bidirectional_divergence_reparents_children_retires_override_and_routes
         .unwrap();
     }
 }
+
+#[tokio::test]
+async fn empty_value_sync_conflict_probe() {
+    // 1) Both devices empty -> 0 conflicts
+    let e1 = tempfile::tempdir().unwrap();
+    let e2 = tempfile::tempdir().unwrap();
+    let (db_e1, db_e2) = (test_db(e1.path()), test_db(e2.path()));
+    let s_empty = import(&db_e2, export(&db_e1).await).await;
+    assert_eq!((s_empty.events, s_empty.forks, s_empty.conflicts), (0, 0, 0));
+
+    // 2) Device A populated (with empty optional fields: place=None, meta_json="{}", card_json="{}"),
+    //    Device B completely empty -> pull + push back -> 0 conflicts
+    let a_dir = tempfile::tempdir().unwrap();
+    let b_dir = tempfile::tempdir().unwrap();
+    let (a, b) = (test_db(a_dir.path()), test_db(b_dir.path()));
+    init(&a).await;
+    let st_pull = import(&b, export(&a).await).await;
+    assert_eq!((st_pull.forks, st_pull.conflicts), (0, 0));
+    let st_back = import(&a, export(&b).await).await;
+    assert_eq!((st_back.events, st_back.forks, st_back.conflicts), (0, 0, 0));
+
+    // 3) Both devices independently save IDENTICAL empty/default entity values
+    //    (e.g. story_era_settings='modern'/'{}', story_library_links with preset=NULL & empty lorebooks)
+    //    at different timestamps (different updated_at, different device_id) -> check if false conflict triggers!
+    a.execute_write(|tx| {
+        set_era(tx, "s", "modern", "{}")?;
+        story_bind_library(tx, "s", None, &[])?;
+        Ok(())
+    })
+    .await
+    .unwrap();
+    tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    b.execute_write(|tx| {
+        set_era(tx, "s", "modern", "{}")?;
+        story_bind_library(tx, "s", None, &[])?;
+        Ok(())
+    })
+    .await
+    .unwrap();
+
+    let st_ab = import(&b, export(&a).await).await;
+    let st_ba = import(&a, export(&b).await).await;
+    assert_eq!(
+        st_ab.conflicts, 0,
+        "identical empty/default entities must NOT trigger false entity_lww_resolved conflicts"
+    );
+    assert_eq!(
+        st_ba.conflicts, 0,
+        "identical empty/default entities must NOT trigger false entity_lww_resolved conflicts on reverse sync"
+    );
+
+    // 4) Genuine semantic divergence on an entity MUST still record entity_lww_resolved!
+    a.execute_write(|tx| {
+        set_era(tx, "s", "historical_letter", r#"{"scene":"Salon"}"#)?;
+        Ok(())
+    })
+    .await
+    .unwrap();
+    tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    b.execute_write(|tx| {
+        set_era(tx, "s", "fantasy_scroll", r#"{"scene":"Tower"}"#)?;
+        Ok(())
+    })
+    .await
+    .unwrap();
+    let st_real = import(&a, export(&b).await).await;
+    assert_eq!(
+        st_real.conflicts, 1,
+        "genuine semantic divergence on entity must still record 1 entity_lww_resolved conflict"
+    );
+}
