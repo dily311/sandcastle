@@ -12,10 +12,12 @@ mod surfaces;
 pub use surfaces::*;
 mod actor;
 mod domain;
+pub mod extras;
 pub mod read_view;
 pub mod schedule;
 pub use actor::*;
 pub use domain::*;
+pub use extras::*;
 use rusqlite::Transaction;
 use std::time::{SystemTime, UNIX_EPOCH};
 

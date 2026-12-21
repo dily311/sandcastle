@@ -88,6 +88,25 @@ export const commands = {
 	notifySetFocusV1: (input: NotifyFocusInputV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<null>("notify_set_focus_v1", { input }, options),
 	notifyRequestPermissionV1: (options?: InvokeOptions) => __TAURI_INVOKE<NotifyPermissionStatusV1>("notify_request_permission_v1", undefined, options),
 	notifySendTestV1: (input: NotifyTestInputV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<NotifyPreviewResultV1_Serialize>("notify_send_test_v1", { input }, options),
+	storySearchGlobalV1: (input: GlobalSearchInputV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<GlobalSearchHitV1_Serialize[]>("story_search_global_v1", { input }, options),
+	trashListV1: (retentionDays: number | null, options?: InvokeOptions) => __TAURI_INVOKE<TrashItemV1[]>("trash_list_v1", { retentionDays }, options),
+	trashRestoreV1: (entityKind: TrashEntityKindV1, id: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("trash_restore_v1", { entityKind, id }, options),
+	trashPurgeV1: (input: TrashPurgeInputV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<TrashPurgeResultV1>("trash_purge_v1", { input }, options),
+	tavernExportCharacterV1: (input: TavernExportCharacterInputV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<TavernExportResultV1>("tavern_export_character_v1", { input }, options),
+	tavernExportLorebookV1: (libraryItemId: string, options?: InvokeOptions) => __TAURI_INVOKE<TavernExportResultV1>("tavern_export_lorebook_v1", { libraryItemId }, options),
+	tavernExportBundleV1: (input: TavernExportBundleInputV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<TavernExportResultV1>("tavern_export_bundle_v1", { input }, options),
+	storyListCastV1: (storyId: string, options?: InvokeOptions) => __TAURI_INVOKE<CastMemberV1[]>("story_list_cast_v1", { storyId }, options),
+	storyAddCastMemberV1: (storyId: string, personId: string, options?: InvokeOptions) => __TAURI_INVOKE<CastMemberV1[]>("story_add_cast_member_v1", { storyId, personId }, options),
+	storyRemoveCastMemberV1: (storyId: string, personId: string, options?: InvokeOptions) => __TAURI_INVOKE<CastMemberV1[]>("story_remove_cast_member_v1", { storyId, personId }, options),
+	surfaceSnsPostV1: (input: SnsCreatePostInputV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<EventRecordV1_Serialize>("surface_sns_post_v1", { input }, options),
+	surfaceSnsCommentV1: (input: SnsCreateCommentInputV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<EventRecordV1_Serialize>("surface_sns_comment_v1", { input }, options),
+	surfaceSnsReactV1: (input: SnsReactInputV1, options?: InvokeOptions) => __TAURI_INVOKE<EventRecordV1_Serialize>("surface_sns_react_v1", { input }, options),
+	surfaceSnsListFeedV1: (input: SnsListFeedInputV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<SnsFeedPostV1_Serialize[]>("surface_sns_list_feed_v1", { input }, options),
+	chapterListV1: (storyId: string, viewerIds: string[], options?: InvokeOptions) => __TAURI_INVOKE<ChapterMarkerV1[]>("chapter_list_v1", { storyId, viewerIds }, options),
+	chapterSplitV1: (input: ChapterSplitInputV1, options?: InvokeOptions) => __TAURI_INVOKE<ChapterSplitResultV1>("chapter_split_v1", { input }, options),
+	chapterRenameV1: (input: ChapterRenameInputV1, options?: InvokeOptions) => __TAURI_INVOKE<ChapterMarkerV1>("chapter_rename_v1", { input }, options),
+	chapterDeleteV1: (input: ChapterDeleteInputV1, options?: InvokeOptions) => __TAURI_INVOKE<null>("chapter_delete_v1", { input }, options),
+	chapterAutoSplitV1: (input: ChapterAutoSplitInputV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<ChapterAutoSplitResultV1>("chapter_auto_split_v1", { input }, options),
 };
 
 /** Events */
@@ -380,6 +399,66 @@ export type CancelOutcomeV1 = CancelOutcomeV1_Serialize | CancelOutcomeV1_Deseri
 export type CancelOutcomeV1_Deserialize = { outcome: "cancelled"; task: TaskRecordV1_Deserialize } | { outcome: "alreadyTerminal"; status: TaskStatusV1; task: TaskRecordV1_Deserialize } | { outcome: "alreadyInterrupted"; task: TaskRecordV1_Deserialize } | { outcome: "versionConflict"; currentVersion: string; currentStatus: TaskStatusV1 } | { outcome: "notFound" };
 
 export type CancelOutcomeV1_Serialize = { outcome: "cancelled"; task: TaskRecordV1_Serialize } | { outcome: "alreadyTerminal"; status: TaskStatusV1; task: TaskRecordV1_Serialize } | { outcome: "alreadyInterrupted"; task: TaskRecordV1_Serialize } | { outcome: "versionConflict"; currentVersion: string; currentStatus: TaskStatusV1 } | { outcome: "notFound" };
+
+export type CastMemberV1 = {
+	personId: string,
+	name: string,
+	kind: PersonKindV1,
+	addedAtMs: string,
+};
+
+export type ChapterAutoSplitInputV1 = ChapterAutoSplitInputV1_Serialize | ChapterAutoSplitInputV1_Deserialize;
+
+export type ChapterAutoSplitInputV1_Deserialize = {
+	storyId: string,
+	viewerIds: string[],
+	gapHours?: number | null,
+	maxEventsPerChapter?: number | null,
+};
+
+export type ChapterAutoSplitInputV1_Serialize = {
+	storyId: string,
+	viewerIds: string[],
+	gapHours: number | null,
+	maxEventsPerChapter: number | null,
+};
+
+export type ChapterAutoSplitResultV1 = {
+	chapters: ChapterMarkerV1[],
+	expiredShortTermCount: number,
+};
+
+export type ChapterDeleteInputV1 = {
+	storyId: string,
+	chapterSeq: string,
+};
+
+export type ChapterMarkerV1 = {
+	seq: string,
+	uid: string,
+	title: string,
+	afterSeq: string,
+	atMs: string,
+	autoGenerated: boolean,
+};
+
+export type ChapterRenameInputV1 = {
+	storyId: string,
+	chapterSeq: string,
+	newTitle: string,
+};
+
+export type ChapterSplitInputV1 = {
+	storyId: string,
+	afterSeq: string,
+	title: string,
+	audienceIds: string[],
+};
+
+export type ChapterSplitResultV1 = {
+	chapter: ChapterMarkerV1,
+	expiredShortTermCount: number,
+};
 
 export type CharacterBeliefV1 = CharacterBeliefV1_Serialize | CharacterBeliefV1_Deserialize;
 
@@ -681,6 +760,34 @@ export type FrontendErrorV1_Serialize = {
 
 /**  JSON payload serialized into `TaskRecordV1.resultText` upon `generate_v1` completion. */
 export type GenerateOutcomePayloadV1 = { outcome: "committed"; eventUid: string; eventSeq: string; settledMicrousd: string; prefixHash: string } | { outcome: "heldDraft"; draftId: string; conflictReason: string; settledMicrousd: string; prefixHash: string };
+
+export type GlobalSearchHitV1 = GlobalSearchHitV1_Serialize | GlobalSearchHitV1_Deserialize;
+
+export type GlobalSearchHitV1_Deserialize = {
+	storyId: string,
+	storyTitle: string,
+	event: EventRecordV1_Deserialize,
+};
+
+export type GlobalSearchHitV1_Serialize = {
+	storyId: string,
+	storyTitle: string,
+	event: EventRecordV1_Serialize,
+};
+
+export type GlobalSearchInputV1 = GlobalSearchInputV1_Serialize | GlobalSearchInputV1_Deserialize;
+
+export type GlobalSearchInputV1_Deserialize = {
+	query: string,
+	viewerIds: string[],
+	limit?: number | null,
+};
+
+export type GlobalSearchInputV1_Serialize = {
+	query: string,
+	viewerIds: string[],
+	limit: number | null,
+};
 
 export type HealthSnapshotV1 = HealthSnapshotV1_Serialize | HealthSnapshotV1_Deserialize;
 
@@ -1620,6 +1727,110 @@ export type ShortTermNoteV1 = {
 
 export type ShortTermStatusV1 = "active" | "done" | "expired";
 
+export type SnsCommentV1 = SnsCommentV1_Serialize | SnsCommentV1_Deserialize;
+
+export type SnsCommentV1_Deserialize = {
+	event: EventRecordV1_Deserialize,
+	parentEventSeq: string,
+};
+
+export type SnsCommentV1_Serialize = {
+	event: EventRecordV1_Serialize,
+	parentEventSeq: string,
+};
+
+export type SnsCreateCommentInputV1 = SnsCreateCommentInputV1_Serialize | SnsCreateCommentInputV1_Deserialize;
+
+export type SnsCreateCommentInputV1_Deserialize = {
+	storyId: string,
+	channel: string,
+	parentEventSeq: string,
+	actorId: string,
+	audienceIds: string[],
+	body: string,
+	atMs?: string | null,
+};
+
+export type SnsCreateCommentInputV1_Serialize = {
+	storyId: string,
+	channel: string,
+	parentEventSeq: string,
+	actorId: string,
+	audienceIds: string[],
+	body: string,
+	atMs: string | null,
+};
+
+export type SnsCreatePostInputV1 = SnsCreatePostInputV1_Serialize | SnsCreatePostInputV1_Deserialize;
+
+export type SnsCreatePostInputV1_Deserialize = {
+	storyId: string,
+	channel: string,
+	actorId: string,
+	audienceIds: string[],
+	body: string,
+	tags?: string[] | null,
+	repostOfSeq?: string | null,
+	atMs?: string | null,
+};
+
+export type SnsCreatePostInputV1_Serialize = {
+	storyId: string,
+	channel: string,
+	actorId: string,
+	audienceIds: string[],
+	body: string,
+	tags: string[] | null,
+	repostOfSeq: string | null,
+	atMs: string | null,
+};
+
+export type SnsFeedPostV1 = SnsFeedPostV1_Serialize | SnsFeedPostV1_Deserialize;
+
+export type SnsFeedPostV1_Deserialize = {
+	event: EventRecordV1_Deserialize,
+	tags: string[],
+	repostOfSeq?: string | null,
+	reactions: SnsReactionBucketV1[],
+	comments: SnsCommentV1_Deserialize[],
+};
+
+export type SnsFeedPostV1_Serialize = {
+	event: EventRecordV1_Serialize,
+	tags: string[],
+	repostOfSeq: string | null,
+	reactions: SnsReactionBucketV1[],
+	comments: SnsCommentV1_Serialize[],
+};
+
+export type SnsListFeedInputV1 = SnsListFeedInputV1_Serialize | SnsListFeedInputV1_Deserialize;
+
+export type SnsListFeedInputV1_Deserialize = {
+	storyId: string,
+	channel: string,
+	viewerIds: string[],
+	limit?: number | null,
+};
+
+export type SnsListFeedInputV1_Serialize = {
+	storyId: string,
+	channel: string,
+	viewerIds: string[],
+	limit: number | null,
+};
+
+export type SnsReactInputV1 = {
+	storyId: string,
+	postSeq: string,
+	actorId: string,
+	reaction: string,
+};
+
+export type SnsReactionBucketV1 = {
+	reaction: string,
+	actorIds: string[],
+};
+
 export type SoftDeleteResultV1 = {
 	targetKind: DeleteTargetKindV1,
 	targetId: string,
@@ -2101,6 +2312,49 @@ export type TaskSubmitResultV1_Serialize = {
 
 export type TavernDetectedKindV1 = "character" | "preset" | "lorebook" | "regex" | "quick_reply";
 
+export type TavernExportBundleInputV1 = TavernExportBundleInputV1_Serialize | TavernExportBundleInputV1_Deserialize;
+
+export type TavernExportBundleInputV1_Deserialize = {
+	personId: string,
+	lorebookIds: string[],
+	includeCharacterLibrary?: boolean | null,
+	includePng?: boolean | null,
+	basePngBase64?: string | null,
+};
+
+export type TavernExportBundleInputV1_Serialize = {
+	personId: string,
+	lorebookIds: string[],
+	includeCharacterLibrary: boolean | null,
+	includePng: boolean | null,
+	basePngBase64: string | null,
+};
+
+export type TavernExportCharacterInputV1 = TavernExportCharacterInputV1_Serialize | TavernExportCharacterInputV1_Deserialize;
+
+export type TavernExportCharacterInputV1_Deserialize = {
+	personId: string,
+	format: TavernExportFormatV1,
+	basePngBase64?: string | null,
+	includeCharacterLibrary?: boolean | null,
+};
+
+export type TavernExportCharacterInputV1_Serialize = {
+	personId: string,
+	format: TavernExportFormatV1,
+	basePngBase64: string | null,
+	includeCharacterLibrary: boolean | null,
+};
+
+export type TavernExportFormatV1 = "json_v2" | "json_v3" | "png_v2" | "png_v3";
+
+export type TavernExportResultV1 = {
+	fileName: string,
+	mimeType: string,
+	payloadBase64: string,
+	sizeBytes: number,
+};
+
 export type TavernImportInputV1 = TavernImportInputV1_Serialize | TavernImportInputV1_Deserialize;
 
 export type TavernImportInputV1_Deserialize = {
@@ -2133,6 +2387,38 @@ export type TavernImportResultV1_Serialize = {
 	createdPerson: PersonRecordV1_Serialize | null,
 	createdItems: LibraryItemV1_Serialize[],
 	alternateGreetingCount: number,
+};
+
+export type TrashEntityKindV1 = "story" | "person" | "library_item";
+
+export type TrashItemV1 = {
+	entityKind: TrashEntityKindV1,
+	id: string,
+	label: string,
+	deletedAtMs: string,
+	purgeAfterMs: string,
+	expired: boolean,
+};
+
+export type TrashPurgeInputV1 = TrashPurgeInputV1_Serialize | TrashPurgeInputV1_Deserialize;
+
+export type TrashPurgeInputV1_Deserialize = {
+	entityKind?: TrashEntityKindV1 | null,
+	id?: string | null,
+	retentionDays?: number | null,
+};
+
+export type TrashPurgeInputV1_Serialize = {
+	entityKind: TrashEntityKindV1 | null,
+	id: string | null,
+	retentionDays: number | null,
+};
+
+export type TrashPurgeResultV1 = {
+	purgedStories: number,
+	purgedPeople: number,
+	purgedLibraryItems: number,
+	scrubbedReferencedPeople: number,
 };
 
 export type UpsertBeliefInputV1 = UpsertBeliefInputV1_Serialize | UpsertBeliefInputV1_Deserialize;

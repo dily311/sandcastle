@@ -158,6 +158,7 @@ pub fn snapshot(tx: &Transaction<'_>, target: &str, e: &EventRecord) -> Result<(
 const NO_SWIPE: StoryCoreError = StoryCoreError::Domain("SWIPE_NOT_FOUND");
 pub enum EventMutation {
     EditBody(String),
+    EditMeta(String),
     SelectSwipe(u32),
     SoftDelete,
     Purge,
@@ -265,6 +266,7 @@ fn mutate_one(
     } else {
         None
     };
+    let mut next_meta: Option<String> = None;
     let body = match op {
         EventMutation::EditBody(b) => {
             if swipes {
@@ -274,6 +276,10 @@ fn mutate_one(
                 )?;
             }
             b
+        }
+        EventMutation::EditMeta(m) => {
+            next_meta = Some(m);
+            e.body
         }
         EventMutation::SelectSwipe(index) => {
             tx.execute(
@@ -289,10 +295,17 @@ fn mutate_one(
         EventMutation::SoftDelete => e.body,
         EventMutation::Purge => String::new(),
     };
-    tx.execute(
-        "UPDATE event SET body=?,deleted=?,purged=?,rev=rev+1 WHERE story_id=? AND seq=?",
-        params![body, is_delete, purge, id, seq],
-    )?;
+    if let Some(meta) = next_meta {
+        tx.execute(
+            "UPDATE event SET body=?,meta_json=?,deleted=?,purged=?,rev=rev+1 WHERE story_id=? AND seq=?",
+            params![body, meta, is_delete, purge, id, seq],
+        )?;
+    } else {
+        tx.execute(
+            "UPDATE event SET body=?,deleted=?,purged=?,rev=rev+1 WHERE story_id=? AND seq=?",
+            params![body, is_delete, purge, id, seq],
+        )?;
+    }
     if purge {
         tx.execute(
             "UPDATE event SET meta_json='{}',actor_name=NULL,place=NULL WHERE story_id=? AND seq=?",

@@ -127,6 +127,7 @@ pub fn snapshot(tx: &Transaction<'_>, id: &str, viewer: &str) -> Result<Snapshot
     let mut prev = None;
     for e in events {
         if e.kind == "transition"
+            || e.kind == "chapter"
             || prev.is_none_or(|last: i64| {
                 e.at_ms.div_euclid(86_400_000) != last.div_euclid(86_400_000)
                     || e.at_ms.saturating_sub(last) >= 14_400_000

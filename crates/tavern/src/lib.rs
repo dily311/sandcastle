@@ -1,6 +1,8 @@
 #![cfg_attr(not(test), deny(clippy::unwrap_used, clippy::expect_used))]
 pub mod surface_tags;
 pub use surface_tags::*;
+pub mod export;
+pub use export::*;
 mod lint;
 mod parser;
 mod png;

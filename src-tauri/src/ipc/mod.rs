@@ -1,5 +1,7 @@
 pub mod contract;
 pub mod convert;
+pub mod extras_commands;
+pub mod extras_contract;
 pub mod notify_commands;
 pub mod notify_contract;
 pub mod phase1_commands;
@@ -24,6 +26,8 @@ use tauri_specta::{collect_commands, collect_events, Builder};
 
 use crate::{diag::panic_log, AppState};
 pub use contract::*;
+pub use extras_commands::*;
+pub use extras_contract::*;
 pub use notify_commands::*;
 pub use notify_contract::*;
 pub use phase1_commands::*;
@@ -134,6 +138,26 @@ pub fn specta_builder() -> Builder<tauri::Wry> {
             notify_set_focus_v1,
             notify_request_permission_v1,
             notify_send_test_v1,
+            // Extended v3 backend commands (Global Search, Trash, Export, Cast, SNS Feed, Chapters)
+            story_search_global_v1,
+            trash_list_v1,
+            trash_restore_v1,
+            trash_purge_v1,
+            tavern_export_character_v1,
+            tavern_export_lorebook_v1,
+            tavern_export_bundle_v1,
+            story_list_cast_v1,
+            story_add_cast_member_v1,
+            story_remove_cast_member_v1,
+            surface_sns_post_v1,
+            surface_sns_comment_v1,
+            surface_sns_react_v1,
+            surface_sns_list_feed_v1,
+            chapter_list_v1,
+            chapter_split_v1,
+            chapter_rename_v1,
+            chapter_delete_v1,
+            chapter_auto_split_v1,
         ])
         .events(collect_events![TaskEventV1])
         .typ::<GenerateOutcomePayloadV1>()

@@ -308,8 +308,51 @@ pub fn run() {
                     }
                 };
                 let drain_hook = story_store::composite_drain(mgr.clone(), domain.db.clone());
+                let trash_db = domain.db.clone();
+                let trash_logger = init_ctrl.logger.clone();
                 let _ = store.set(domain);
                 *engine_slot.lock().unwrap_or_else(|e| e.into_inner()) = Some(mgr.clone());
+
+                // Best-effort non-blocking 30-day expired trash permanent purge on startup.
+                tauri::async_runtime::spawn(async move {
+                    let now = story_core::now_ms();
+                    match trash_db
+                        .execute_write(move |tx| {
+                            story_core::purge_trash(
+                                tx,
+                                None,
+                                None,
+                                story_core::DEFAULT_TRASH_RETENTION_DAYS,
+                                now,
+                            )
+                        })
+                        .await
+                    {
+                        Ok(res)
+                            if res.purged_stories
+                                + res.purged_people
+                                + res.purged_library_items
+                                + res.scrubbed_referenced_people
+                                > 0 =>
+                        {
+                            trash_logger.info(
+                                "trash",
+                                format!(
+                                    "Startup 30-day trash purge: stories={}, people={}, library_items={}, scrubbed_people={}",
+                                    res.purged_stories,
+                                    res.purged_people,
+                                    res.purged_library_items,
+                                    res.scrubbed_referenced_people
+                                ),
+                            );
+                        }
+                        Ok(_) => {}
+                        Err(err) => {
+                            trash_logger
+                                .warn("trash", format!("Startup 30-day trash purge skipped: {err}"));
+                        }
+                    }
+                });
 
                 let res = init_ctrl.complete_startup_ready(
                     lock,

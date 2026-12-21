@@ -198,6 +198,11 @@ pub async fn read_view_get_v1(
             .to_string();
         let start_seq = first.seq.to_string();
         let end_seq = events.last().ok_or_else(invalid)?.seq.to_string();
+        let title = if first.kind == "chapter" && !first.body.trim().is_empty() {
+            first.body.trim().to_owned()
+        } else {
+            format!("Chapter {} \u{2014} {story_date}", i + 1)
+        };
         let mut items = vec![];
         for e in events {
             items.push(ReadViewItemV1 {
@@ -208,7 +213,7 @@ pub async fn read_view_get_v1(
         }
         chapters.push(ReadViewChapterV1 {
             chapter_index,
-            title: format!("Chapter {} \u{2014} {story_date}", i + 1),
+            title,
             story_date,
             start_seq,
             end_seq,

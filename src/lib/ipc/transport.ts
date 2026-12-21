@@ -16,6 +16,7 @@ import { createPhase3MockHandlers, phase3Fixtures } from "./phase3Mock";
 import { createPhase4MockHandlers, phase4Fixtures } from "./phase4Mock";
 import { canonicalPairChannel, createPhase5MockHandlers, phase5Fixtures } from "./phase5Mock";
 import { createNotifyMockHandlers } from "./notifyMock";
+import { createExtrasMockHandlers } from "./extrasMock";
 import { createPhase6MockHandlers, phase6Fixtures } from "./phase6Mock";
 
 export {
@@ -307,6 +308,7 @@ export function createMockTransport(initial: MockFixtures = {}) {
 		...phase5Handlers,
 		...phase6Handlers,
 		...notifyHandlers,
+		...createExtrasMockHandlers(requireStoryReady),
 	};
 	return {
 		commands: mock,
