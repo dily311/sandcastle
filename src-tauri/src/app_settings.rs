@@ -36,13 +36,18 @@ impl Default for UtilityPromptsV1 {
     }
 }
 
+pub const FILE_NAME: &str = "app_settings.json";
+
+// `default` keeps the saved file readable when a setting is added.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", default)]
 pub struct AppSettingsV1 {
     pub language: String,
     pub default_profile_id: Option<String>,
     pub default_model: Option<String>,
     pub proactive_poll_interval_secs: u32,
+    /// Deleting skips the trash and cannot be undone.
+    pub delete_permanently: bool,
     pub utility_prompts: UtilityPromptsV1,
 }
 
@@ -53,6 +58,7 @@ impl Default for AppSettingsV1 {
             default_profile_id: None,
             default_model: None,
             proactive_poll_interval_secs: 30,
+            delete_permanently: false,
             utility_prompts: UtilityPromptsV1::default(),
         }
     }
@@ -79,6 +85,7 @@ pub struct AppSettingsPatchV1 {
     pub default_model: Option<String>,
     pub clear_default_model: Option<bool>,
     pub proactive_poll_interval_secs: Option<u32>,
+    pub delete_permanently: Option<bool>,
     pub utility_prompts: Option<UtilityPromptsPatchV1>,
 }
 
@@ -89,7 +96,7 @@ pub struct AppSettingsService {
 
 impl AppSettingsService {
     pub fn open(data_dir: &Path) -> Self {
-        let path = data_dir.join("app_settings.json");
+        let path = data_dir.join(FILE_NAME);
         let loaded = std::fs::read_to_string(&path)
             .ok()
             .and_then(|raw| serde_json::from_str::<AppSettingsV1>(&raw).ok())
@@ -127,6 +134,9 @@ impl AppSettingsService {
         }
         if let Some(interval) = patch.proactive_poll_interval_secs {
             next.proactive_poll_interval_secs = interval.min(3600);
+        }
+        if let Some(permanently) = patch.delete_permanently {
+            next.delete_permanently = permanently;
         }
         if let Some(p) = patch.utility_prompts {
             let defs = UtilityPromptsV1::default();
@@ -174,5 +184,19 @@ impl AppSettingsService {
         let bytes = serde_json::to_vec_pretty(settings).map_err(|e| e.to_string())?;
         std::fs::write(&tmp, bytes).map_err(|e| e.to_string())?;
         std::fs::rename(&tmp, &self.path).map_err(|e| e.to_string())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn settings_saved_before_an_option_existed_are_kept() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join(FILE_NAME), r#"{"language":"en","proactivePollIntervalSecs":90}"#).unwrap();
+        let settings = AppSettingsService::open(dir.path()).get();
+        assert_eq!((settings.language.as_str(), settings.proactive_poll_interval_secs), ("en", 90));
+        assert!(!settings.delete_permanently);
     }
 }

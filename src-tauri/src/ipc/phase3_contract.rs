@@ -63,6 +63,8 @@ pub struct UpsertLibraryItemInputV1 {
 pub struct LibraryDeleteResultV1 {
     pub id: String,
     pub deleted_at_ms: String,
+    /// `false` means the item is in the trash.
+    pub permanent: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]

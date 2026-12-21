@@ -190,6 +190,8 @@ pub struct SoftDeleteResultV1 {
     pub target_kind: DeleteTargetKindV1,
     pub target_ids: Vec<String>,
     pub deleted_at_ms: String,
+    /// `false` means the items are in the trash.
+    pub permanent: bool,
 }
 
 // ============================================================================

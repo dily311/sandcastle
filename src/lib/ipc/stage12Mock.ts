@@ -58,6 +58,7 @@ type Stage12Commands = Pick<
 	| "appSettingsGetV1"
 	| "appSettingsSetV1"
 	| "appSettingsResetPromptsV1"
+	| "dataResetAllV1"
 	| "tavernImportChatJsonlV1"
 	| "tavernExportChatJsonlV1"
 	| "slashListCommandsV1"
@@ -122,6 +123,7 @@ export function createStage12MockHandlers(requireStoryReady: () => void): Stage1
 		defaultProfileId: null,
 		defaultModel: null,
 		proactivePollIntervalSecs: 30,
+		deletePermanently: false,
 		utilityPrompts: defaultUtilityPrompts(),
 	};
 	let serial = 0;
@@ -286,6 +288,7 @@ export function createStage12MockHandlers(requireStoryReady: () => void): Stage1
 						? settings.defaultModel
 						: patch.defaultModel,
 				proactivePollIntervalSecs: patch.proactivePollIntervalSecs ?? settings.proactivePollIntervalSecs,
+				deletePermanently: patch.deletePermanently ?? settings.deletePermanently,
 				utilityPrompts: {
 					memoryExtract: patch.utilityPrompts?.memoryExtract ?? settings.utilityPrompts.memoryExtract,
 					memoryCompress: patch.utilityPrompts?.memoryCompress ?? settings.utilityPrompts.memoryCompress,
@@ -302,6 +305,7 @@ export function createStage12MockHandlers(requireStoryReady: () => void): Stage1
 			settings = { ...settings, utilityPrompts: defaultUtilityPrompts() };
 			return structuredClone(settings);
 		},
+		dataResetAllV1: async () => ({ restarting: true }),
 		tavernImportChatJsonlV1: async (input: TavernImportChatJsonlInputV1_Deserialize): Promise<TavernImportChatJsonlResultV1> => {
 			requireStoryReady();
 			return {

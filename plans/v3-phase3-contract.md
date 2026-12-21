@@ -457,6 +457,7 @@ pub struct UpsertLibraryItemInputV1 {
 pub struct LibraryDeleteResultV1 {
     pub id: String,
     pub deleted_at_ms: String,
+    pub permanent: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]

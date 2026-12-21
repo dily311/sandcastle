@@ -56,7 +56,8 @@
   },
   "deleteResult": {
     "id": "lib-lore-bookstore",
-    "deletedAtMs": "1766188900000"
+    "deletedAtMs": "1766188900000",
+    "permanent": false
   },
   "tavernImportInput": {
     "fileName": "yuna-v2.json",

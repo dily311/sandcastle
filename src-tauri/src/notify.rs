@@ -33,7 +33,7 @@ pub const DEFAULT_DISGUISE_BODY_KO: &str = "확인이 필요한 알림이 있습
 pub const DEFAULT_DISGUISE_BODY_EN: &str = "You have a new update to review.";
 pub const OPEN_EVENT: &str = "notify:open";
 
-const SETTINGS_FILE_NAME: &str = "notify_settings.json";
+pub(crate) const SETTINGS_FILE_NAME: &str = "notify_settings.json";
 const PREVIEW_MAX_CHARS: usize = 120;
 const TITLE_MAX_CHARS: usize = 80;
 const DISGUISE_BODY_MAX_CHARS: usize = 160;

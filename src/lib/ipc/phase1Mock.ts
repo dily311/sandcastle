@@ -834,7 +834,7 @@ export function createPhase1MockState(requireReady: () => void): Phase1MockConte
 				target.updatedAtMs = ts;
 			}
 			bumpRevision();
-			return { targetKind, targetIds: ids, deletedAtMs: ts };
+			return { targetKind, targetIds: ids, deletedAtMs: ts, permanent: false };
 		},
 
 		memoryUpsertShortTermV1: async input => {

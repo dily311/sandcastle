@@ -25,6 +25,7 @@ use crate::{
         phase6_contract::SyncStatusV1,
         stage12_contract::*,
     },
+    lifecycle::AppLifecycleState,
     AppState,
 };
 
@@ -503,6 +504,25 @@ pub fn app_settings_reset_prompts_v1(
         .settings
         .reset_utility_prompts()
         .map_err(|_| error("APP_SETTINGS_IO_ERROR"))
+}
+
+/// Erases every story, setting, key, and automatic backup on this device, then restarts.
+/// Exported backups and the copy on the sync target stay.
+#[tauri::command]
+#[specta::specta]
+pub fn data_reset_all_v1(app: tauri::AppHandle, state: State<'_, AppState>, confirm: bool) -> Result<DataResetResultV1, IpcErrorV1> {
+    if !confirm {
+        return Err(invalid());
+    }
+    match state.lifecycle.current_state() {
+        AppLifecycleState::Ready | AppLifecycleState::Degraded { .. } => {}
+        // A broken database is when a reset is needed most, but another process's data is not ours.
+        AppLifecycleState::InitializationFailed { code, .. } if code != "INSTANCE_ALREADY_RUNNING" => {}
+        _ => return Err(error("STORY_STORE_UNAVAILABLE")),
+    }
+    crate::data_reset::request(&state.app_data_dir).map_err(|_| error("DATA_RESET_IO_ERROR"))?;
+    crate::trigger_nonblocking_shutdown(&app, "data_reset", cfg!(desktop));
+    Ok(DataResetResultV1 { restarting: cfg!(desktop) })
 }
 
 // ---------------------------------------------------------------------------

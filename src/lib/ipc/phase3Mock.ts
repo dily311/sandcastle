@@ -580,7 +580,7 @@ export function createPhase3MockHandlers(
 			const ts = nowMs();
 			item.deletedAtMs = ts;
 			item.updatedAtMs = ts;
-			return { id: item.id, deletedAtMs: ts };
+			return { id: item.id, deletedAtMs: ts, permanent: false };
 		},
 
 		storyBindLibraryV1: async input => {

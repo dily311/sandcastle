@@ -889,3 +889,37 @@ async fn registered_thread_membership_and_live_gate_revalidate_before_spending()
     assert!(evaluate(&env, Mode::PollDue).await.submitted_tasks.is_empty());
     env.close().await
 }
+
+#[tokio::test]
+async fn deleting_skips_the_trash_only_while_the_option_is_on() {
+    use crate::{app_settings::AppSettingsPatchV1, ipc::phase1_commands::delete};
+    let env = setup(None).await;
+    env.store
+        .db
+        .execute_write(|tx| {
+            append(tx, "scene", "secret", &["y", "me"], 0)?;
+            tx.execute_batch("INSERT INTO story(id,title,clock_at,created_at,updated_at) VALUES('b','B',0,0,0),('c','C',0,0,0)")?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    let option = |on| AppSettingsPatchV1 {
+        delete_permanently: Some(on),
+        ..Default::default()
+    };
+    let trashed = "SELECT count(*) FROM story WHERE deleted_at IS NOT NULL AND NOT purged";
+
+    assert!(!delete(&env.store, "story", &["c".into()]).await.unwrap().1);
+    assert_eq!(env.count(trashed).await, 1);
+
+    env.store.settings.update(option(true)).unwrap();
+    // One wrong pick still deletes nothing.
+    assert!(delete(&env.store, "story", &["s".into(), "ghost".into()]).await.is_err());
+    assert_eq!(env.count("SELECT count(*) FROM event WHERE body='secret'").await, 1);
+    assert!(delete(&env.store, "story", &["s".into(), "b".into()]).await.unwrap().1);
+    assert_eq!(env.count("SELECT count(*) FROM event WHERE body='secret'").await, 0);
+    assert_eq!(env.count("SELECT count(*) FROM story WHERE purged").await, 2);
+    // What was already in the trash stays recoverable.
+    assert_eq!(env.count(trashed).await, 1);
+    env.close().await
+}

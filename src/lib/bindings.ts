@@ -127,6 +127,11 @@ export const commands = {
 	appSettingsGetV1: (options?: InvokeOptions) => __TAURI_INVOKE<AppSettingsV1_Serialize>("app_settings_get_v1", undefined, options),
 	appSettingsSetV1: (patch: AppSettingsPatchV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<AppSettingsV1_Serialize>("app_settings_set_v1", { patch }, options),
 	appSettingsResetPromptsV1: (options?: InvokeOptions) => __TAURI_INVOKE<AppSettingsV1_Serialize>("app_settings_reset_prompts_v1", undefined, options),
+	/**
+	 *  Erases every story, setting, key, and automatic backup on this device, then restarts.
+	 *  Exported backups and the copy on the sync target stay.
+	 */
+	dataResetAllV1: (confirm: boolean, options?: InvokeOptions) => __TAURI_INVOKE<DataResetResultV1>("data_reset_all_v1", { confirm }, options),
 	tavernImportChatJsonlV1: (input: TavernImportChatJsonlInputV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<TavernImportChatJsonlResultV1>("tavern_import_chat_jsonl_v1", { input }, options),
 	tavernExportChatJsonlV1: (input: TavernExportChatJsonlInputV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<TavernExportResultV1>("tavern_export_chat_jsonl_v1", { input }, options),
 	slashListCommandsV1: (options?: InvokeOptions) => __TAURI_INVOKE<SlashCommandSpecV1[]>("slash_list_commands_v1", undefined, options),
@@ -150,6 +155,7 @@ export type AppSettingsPatchV1_Deserialize = {
 	defaultModel?: string | null,
 	clearDefaultModel?: boolean | null,
 	proactivePollIntervalSecs?: number | null,
+	deletePermanently?: boolean | null,
 	utilityPrompts?: UtilityPromptsPatchV1_Deserialize | null,
 };
 
@@ -160,17 +166,20 @@ export type AppSettingsPatchV1_Serialize = {
 	defaultModel: string | null,
 	clearDefaultModel: boolean | null,
 	proactivePollIntervalSecs: number | null,
+	deletePermanently: boolean | null,
 	utilityPrompts: UtilityPromptsPatchV1_Serialize | null,
 };
 
 export type AppSettingsV1 = AppSettingsV1_Serialize | AppSettingsV1_Deserialize;
 
 export type AppSettingsV1_Deserialize = {
-	language: string,
+	language?: string,
 	defaultProfileId?: string | null,
 	defaultModel?: string | null,
-	proactivePollIntervalSecs: number,
-	utilityPrompts: UtilityPromptsV1,
+	proactivePollIntervalSecs?: number,
+	/**  Deleting skips the trash and cannot be undone. */
+	deletePermanently?: boolean,
+	utilityPrompts?: UtilityPromptsV1,
 };
 
 export type AppSettingsV1_Serialize = {
@@ -178,6 +187,8 @@ export type AppSettingsV1_Serialize = {
 	defaultProfileId: string | null,
 	defaultModel: string | null,
 	proactivePollIntervalSecs: number,
+	/**  Deleting skips the trash and cannot be undone. */
+	deletePermanently: boolean,
 	utilityPrompts: UtilityPromptsV1,
 };
 
@@ -676,6 +687,11 @@ export type CreateStoryWithGreetingInputV1_Serialize = {
 	alternateGreetings: string[],
 };
 
+export type DataResetResultV1 = {
+	/**  `false` where the app can only close, so the user has to open it again. */
+	restarting: boolean,
+};
+
 export type DeleteAnnotationInputV1 = {
 	storyId: string,
 	viewerId: string,
@@ -1030,6 +1046,8 @@ export type IpcErrorV1 = {
 export type LibraryDeleteResultV1 = {
 	id: string,
 	deletedAtMs: string,
+	/**  `false` means the item is in the trash. */
+	permanent: boolean,
 };
 
 export type LibraryItemV1 = LibraryItemV1_Serialize | LibraryItemV1_Deserialize;
@@ -2078,6 +2096,8 @@ export type SoftDeleteResultV1 = {
 	targetKind: DeleteTargetKindV1,
 	targetIds: string[],
 	deletedAtMs: string,
+	/**  `false` means the items are in the trash. */
+	permanent: boolean,
 };
 
 export type StartGenerateInputV1 = StartGenerateInputV1_Serialize | StartGenerateInputV1_Deserialize;

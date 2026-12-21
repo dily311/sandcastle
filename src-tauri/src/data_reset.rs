@@ -1,0 +1,222 @@
+//! Factory reset. The running app only records the request, because its own databases and logs
+//! are open. The next start erases everything before any of those files is opened again.
+
+use std::{
+    fs, io,
+    path::{Path, PathBuf},
+    time::Duration,
+};
+
+use provider_core::SecretStore;
+use serde::{Deserialize, Serialize};
+use story_core::rusqlite::{Connection, OpenFlags};
+
+use crate::{app_settings, diag::instance_lock::InstanceLock, notify};
+
+const ATTEMPTS: u32 = if cfg!(test) { 3 } else { 25 };
+const RETRY_DELAY: Duration = Duration::from_millis(200);
+
+#[derive(Serialize, Deserialize)]
+struct Request {
+    /// Keyring references only, never the secrets. `None` when the database was unreadable.
+    secret_refs: Option<Vec<String>>,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum Outcome {
+    NotRequested,
+    Erased { all_secrets_erased: bool },
+}
+
+fn marker(dir: &Path) -> PathBuf {
+    dir.join("state").join("reset-requested.json")
+}
+
+fn secret_refs(dir: &Path) -> story_core::rusqlite::Result<Vec<String>> {
+    let db = Connection::open_with_flags(dir.join("story.db"), OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+    let mut stmt = db.prepare(
+        "SELECT secret_ref FROM provider_profiles WHERE secret_ref IS NOT NULL
+         UNION SELECT passphrase_secret_ref FROM sync_device_config WHERE passphrase_secret_ref IS NOT NULL
+         UNION SELECT drive_token_secret_ref FROM sync_device_config WHERE drive_token_secret_ref IS NOT NULL",
+    )?;
+    let refs = stmt.query_map([], |r| r.get(0))?.collect();
+    refs
+}
+
+pub fn request(dir: &Path) -> io::Result<()> {
+    let path = marker(dir);
+    let tmp = path.with_extension("tmp");
+    fs::create_dir_all(dir.join("state"))?;
+    let file = fs::File::create(&tmp)?;
+    serde_json::to_writer(
+        &file,
+        &Request {
+            secret_refs: secret_refs(dir).ok(),
+        },
+    )?;
+    file.sync_all()?;
+    fs::rename(tmp, path)
+}
+
+/// Must run before anything in `dir` is opened. An error leaves the request in place, and the
+/// app must not start on the half-erased data.
+pub fn run_pending(dir: &Path, secrets: &dyn SecretStore) -> io::Result<Outcome> {
+    let path = marker(dir);
+    if !path.try_exists()? {
+        return Ok(Outcome::NotRequested);
+    }
+    // The process that asked for the reset may still be exiting.
+    let _lock = retry(|| InstanceLock::acquire(dir).map_err(io::Error::other))?;
+    let refs = fs::read(&path)
+        .ok()
+        .and_then(|raw| serde_json::from_slice::<Request>(&raw).ok())
+        .and_then(|request| request.secret_refs);
+    let all_secrets_erased = refs.is_some_and(|refs| {
+        // Not `all`: one failure must not keep the others.
+        refs.iter().filter(|key| secrets.set(key, None).is_err()).count() == 0
+    });
+    for target in owned_files(dir)? {
+        retry(|| remove(&target))?;
+    }
+    retry(|| fs::remove_file(&path))?;
+    Ok(Outcome::Erased { all_secrets_erased })
+}
+
+/// Names what the app writes instead of clearing the folder, which can be a custom location.
+fn owned_files(dir: &Path) -> io::Result<Vec<PathBuf>> {
+    let mut found = vec![dir.join("state").join("session.json")];
+    for entry in fs::read_dir(dir)? {
+        let entry = entry?;
+        let owned = entry.file_name().to_str().is_some_and(|name| {
+            matches!(name, "blobs" | "backups" | "logs" | "secrets")
+                || ["story.db", "tasks.db"]
+                    .iter()
+                    .any(|db| name == *db || name.strip_prefix(db).is_some_and(|rest| rest.starts_with('-')))
+                || [app_settings::FILE_NAME, notify::SETTINGS_FILE_NAME]
+                    .iter()
+                    .any(|file| name == *file || name.strip_suffix(".tmp") == Some(file))
+        });
+        if owned {
+            found.push(entry.path());
+        }
+    }
+    Ok(found)
+}
+
+fn remove(path: &Path) -> io::Result<()> {
+    let result = match fs::symlink_metadata(path) {
+        Ok(meta) if meta.is_dir() => fs::remove_dir_all(path),
+        Ok(_) => fs::remove_file(path),
+        Err(err) => Err(err),
+    };
+    match result {
+        Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(()),
+        other => other,
+    }
+}
+
+fn retry<T>(mut run: impl FnMut() -> io::Result<T>) -> io::Result<T> {
+    for _ in 1..ATTEMPTS {
+        if let Ok(value) = run() {
+            return Ok(value);
+        }
+        std::thread::sleep(RETRY_DELAY);
+    }
+    run()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::story_store::StoryStore;
+    use provider_core::InMemorySecretStore;
+
+    async fn used_folder(dir: &Path) {
+        let store = StoryStore::open_file(dir).unwrap();
+        store
+            .db
+            .execute_write(|tx| {
+                tx.execute_batch(
+                    "INSERT INTO person(id,kind,name,created_at,updated_at) VALUES('p','persona','Me',1,1);
+                     INSERT INTO provider_profiles VALUES('a','A','fake','','m','key-a',10,2,1,1,1,NULL);
+                     UPDATE sync_device_config SET passphrase_secret_ref='key-pass',drive_token_secret_ref='key-drive'",
+                )?;
+                Ok(())
+            })
+            .await
+            .unwrap();
+        store.sync_context().blob_put("image/png".into(), "aGk=".into()).await.unwrap();
+        store.settings.update(Default::default()).unwrap();
+        for name in ["logs", "backups"] {
+            fs::create_dir_all(dir.join(name)).unwrap();
+            fs::write(dir.join(name).join("old"), "x").unwrap();
+        }
+        for name in ["tasks.db", "tasks.db-wal", notify::SETTINGS_FILE_NAME, "my-notes.txt", "story.db.txt"] {
+            fs::write(dir.join(name), "x").unwrap();
+        }
+        request(dir).unwrap();
+        assert!(dir.join("story.db").exists(), "nothing is erased while the app is running");
+        assert!(store.db.drain_and_close(Duration::from_secs(5)).await);
+    }
+    fn names(dir: &Path) -> Vec<String> {
+        let mut names: Vec<_> = fs::read_dir(dir)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().into_string().unwrap())
+            .collect();
+        names.sort();
+        names
+    }
+
+    #[tokio::test]
+    async fn next_start_erases_app_data_and_secrets_but_not_foreign_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let secrets = InMemorySecretStore::default();
+        assert_eq!(run_pending(dir.path(), &secrets).unwrap(), Outcome::NotRequested);
+        for key in ["key-a", "key-pass", "key-drive", "someone-else"] {
+            secrets.set(key, Some("value")).unwrap();
+        }
+        used_folder(dir.path()).await;
+        let done = run_pending(dir.path(), &secrets).unwrap();
+        assert_eq!(done, Outcome::Erased { all_secrets_erased: true });
+        assert_eq!(names(dir.path()), ["my-notes.txt", "state", "story.db.txt"]);
+        assert_eq!(names(&dir.path().join("state")), ["instance.lock"]);
+        for key in ["key-a", "key-pass", "key-drive"] {
+            assert!(!secrets.has(key).unwrap());
+        }
+        assert!(secrets.has("someone-else").unwrap());
+
+        // A second start keeps what was made after the reset.
+        let store = StoryStore::open_file(dir.path()).unwrap();
+        assert_eq!(run_pending(dir.path(), &secrets).unwrap(), Outcome::NotRequested);
+        let people: i64 = store
+            .db
+            .execute_read(|tx| Ok(tx.query_row("SELECT count(*) FROM person", [], |r| r.get(0))?))
+            .await
+            .unwrap();
+        assert_eq!(people, 0);
+    }
+
+    #[tokio::test]
+    async fn a_folder_in_use_is_left_alone_and_the_request_survives() {
+        let dir = tempfile::tempdir().unwrap();
+        used_folder(dir.path()).await;
+        let lock = InstanceLock::acquire(dir.path()).unwrap();
+        let path = dir.path().to_owned();
+        let blocked = tokio::task::spawn_blocking(move || run_pending(&path, &InMemorySecretStore::default()));
+        assert!(blocked.await.unwrap().is_err());
+        assert!(dir.path().join("story.db").exists());
+        drop(lock);
+        let done = run_pending(dir.path(), &InMemorySecretStore::default()).unwrap();
+        assert_eq!(done, Outcome::Erased { all_secrets_erased: true });
+    }
+
+    #[test]
+    fn an_unreadable_database_can_still_be_reset() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(dir.path().join("story.db"), "broken").unwrap();
+        request(dir.path()).unwrap();
+        let done = run_pending(dir.path(), &InMemorySecretStore::default()).unwrap();
+        assert_eq!(done, Outcome::Erased { all_secrets_erased: false });
+        assert!(!dir.path().join("story.db").exists());
+    }
+}

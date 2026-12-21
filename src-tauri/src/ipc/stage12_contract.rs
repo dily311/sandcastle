@@ -302,3 +302,10 @@ pub struct SlashExecuteResultV1 {
     pub submitted_task: Option<TaskSubmitResultV1>,
     pub data_json: Option<String>,
 }
+
+#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct DataResetResultV1 {
+    /// `false` where the app can only close, so the user has to open it again.
+    pub restarting: bool,
+}

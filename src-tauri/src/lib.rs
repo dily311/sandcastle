@@ -1,6 +1,7 @@
 #![cfg_attr(not(test), deny(clippy::unwrap_used, clippy::expect_used))]
 
 pub mod app_settings;
+mod data_reset;
 pub mod diag;
 pub mod ipc;
 pub mod lifecycle;
@@ -93,8 +94,7 @@ fn resolve_runtime_data_dir(app: &tauri::App) -> Result<PathBuf, String> {
         .map_err(|err| format!("failed to resolve app_data_dir: {err}"))
 }
 
-#[cfg(any(desktop, feature = "phase0-fault-inject"))]
-fn trigger_nonblocking_shutdown(app: &tauri::AppHandle, reason: &'static str) {
+pub(crate) fn trigger_nonblocking_shutdown(app: &tauri::AppHandle, reason: &'static str, restart: bool) {
     let Some(state) = app.try_state::<AppState>() else {
         app.exit(0);
         return;
@@ -112,7 +112,11 @@ fn trigger_nonblocking_shutdown(app: &tauri::AppHandle, reason: &'static str) {
         let _clean = ctrl.run_bounded_shutdown(prior_state, SHUTDOWN_DEADLINE).await;
         #[cfg(all(target_os = "android", feature = "phase0-fault-inject"))]
         diag::android::flush_mirror().await;
-        handle.exit(0);
+        if restart {
+            handle.request_restart();
+        } else {
+            handle.exit(0);
+        }
     });
 }
 
@@ -148,6 +152,7 @@ pub fn run() {
             };
 
             let _ = std::fs::create_dir_all(&data_dir);
+            let reset = data_reset::run_pending(&data_dir, &provider_core::PlatformSecretStore::new(&data_dir));
             panic_log::rotate_on_startup(&data_dir);
             #[cfg(target_os = "android")]
             diag::android::start_mirror(&data_dir);
@@ -254,6 +259,21 @@ pub fn run() {
                             session.previous().previous_exit_reason
                         ),
                     );
+                }
+
+                match reset {
+                    Ok(data_reset::Outcome::NotRequested) => {}
+                    Ok(data_reset::Outcome::Erased { all_secrets_erased }) => {
+                        init_ctrl.logger.info("reset", "All app data was erased on request");
+                        if !all_secrets_erased {
+                            init_ctrl.logger.warn("reset", "Some stored keys could not be found or erased");
+                        }
+                    }
+                    Err(err) => {
+                        init_ctrl.logger.error("reset", format!("Data reset incomplete: {err}"));
+                        init_ctrl.complete_startup_failed("DATA_RESET_INCOMPLETE", err.to_string(), Some(lock), Some(session));
+                        return;
+                    }
                 }
 
                 // Optional simulated init failure for Step 0C/Step 4 degraded shell tests.
@@ -392,7 +412,7 @@ pub fn run() {
                             if let Err(err) = soak_driver::run(scenario, mgr, init_dir.join("logs")).await {
                                 init_ctrl.logger.error("soak", format!("Failed to write soak result: {err}"));
                             }
-                            trigger_nonblocking_shutdown(&app_handle, "soak_complete");
+                            trigger_nonblocking_shutdown(&app_handle, "soak_complete", false);
                         }
                     }
                     Err(Some(drain)) => {
@@ -432,7 +452,7 @@ pub fn run() {
                 }
             }
             api.prevent_close();
-            trigger_nonblocking_shutdown(app_handle, "WindowEvent::CloseRequested");
+            trigger_nonblocking_shutdown(app_handle, "WindowEvent::CloseRequested", false);
         }
         #[cfg(desktop)]
         tauri::RunEvent::ExitRequested { api, .. } => {
@@ -442,7 +462,7 @@ pub fn run() {
                 }
             }
             api.prevent_exit();
-            trigger_nonblocking_shutdown(app_handle, "RunEvent::ExitRequested");
+            trigger_nonblocking_shutdown(app_handle, "RunEvent::ExitRequested", false);
         }
         #[cfg(target_os = "android")]
         tauri::RunEvent::WindowEvent {

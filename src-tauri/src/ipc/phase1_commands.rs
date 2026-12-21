@@ -274,22 +274,45 @@ pub async fn story_set_clock_v1(state: State<'_, AppState>, input: SetClockInput
     result.try_into()
 }
 
+/// Follows the "delete permanently" setting for items that were just moved to the trash.
+/// Going through the trash keeps the first step all-or-nothing and a failed purge recoverable.
+pub(crate) async fn purge_if_permanent(store: &StoryStore, kind: &str, ids: &[String]) -> s::Result<bool> {
+    if !store.settings.get().delete_permanently {
+        return Ok(false);
+    }
+    let items = ids
+        .iter()
+        .map(|id| s::TrashKey {
+            entity_kind: kind.into(),
+            id: id.clone(),
+        })
+        .collect();
+    s::purge_trash(&store.db, store.hook.clone(), s::PurgeScope::Items(items)).await?;
+    Ok(true)
+}
+
+pub(crate) async fn delete(store: &StoryStore, kind: &str, ids: &[String]) -> s::Result<(i64, bool)> {
+    let (table, targets) = (kind.to_owned(), ids.to_vec());
+    let at = store
+        .db
+        .execute_write(move |tx| s::soft_delete_all(tx, &table, &targets))
+        .await?;
+    Ok((at, purge_if_permanent(store, kind, ids).await?))
+}
+
 #[tauri::command]
 #[specta::specta]
 pub async fn story_soft_delete_v1(state: State<'_, AppState>, target_kind: DeleteTargetKindV1, target_ids: Vec<String>) -> Result<SoftDeleteResultV1, IpcErrorV1> {
     let store = ready(&state)?.operation().await;
     let target_ids = ids(target_ids)?;
-    let targets = target_ids.clone();
-    let kind = encode(target_kind)?;
-    let result = store
-        .db
-        .execute_write(move |tx| s::soft_delete_all(tx, &kind, &targets))
+    let (deleted_at, permanent) = delete(&store, &encode(target_kind)?, &target_ids)
         .await
         .map_err(|err| track(&state, err))?;
     Ok(SoftDeleteResultV1 {
         target_ids,
         target_kind,
-        deleted_at_ms: result.to_string(),
+        deleted_at_ms: deleted_at.to_string(),
+        permanent,
     })
 }
 
