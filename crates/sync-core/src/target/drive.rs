@@ -13,6 +13,7 @@ const FIELDS: &str = "id,name,size,createdTime,headRevisionId,sha256Checksum,md5
 struct Token {
     access_token: String,
     refresh_token: Option<String>,
+    client_secret: Option<String>,
 }
 fn parse_token(s: &str) -> Result<Token> {
     let token: Token = serde_json::from_str(s).map_err(|_| REMOTE)?;
@@ -165,14 +166,18 @@ impl GoogleDriveTarget {
                 parse_token(&raw)?
             } else {
                 let refresh = token.refresh_token.as_deref().ok_or(REMOTE)?;
+                let mut form = vec![
+                    ("grant_type", "refresh_token"),
+                    ("client_id", self.client_id.as_str()),
+                    ("refresh_token", refresh),
+                ];
+                if let Some(secret) = token.client_secret.as_deref().filter(|s| !s.is_empty()) {
+                    form.push(("client_secret", secret));
+                }
                 let response = self
                     .client
                     .post(&self.oauth)
-                    .form(&[
-                        ("grant_type", "refresh_token"),
-                        ("client_id", &self.client_id),
-                        ("refresh_token", refresh),
-                    ])
+                    .form(&form)
                     .send()
                     .await
                     .map_err(|_| REMOTE)?;
@@ -181,10 +186,17 @@ impl GoogleDriveTarget {
                 if fresh.refresh_token.is_none() {
                     fresh.refresh_token = Some(refresh.to_owned())
                 }
-                let value = Zeroizing::new(
-                    json!({"access_token":fresh.access_token,"refresh_token":fresh.refresh_token})
-                        .to_string(),
-                );
+                if fresh.client_secret.is_none() {
+                    fresh.client_secret = token.client_secret.clone();
+                }
+                let mut payload = json!({
+                    "access_token": fresh.access_token,
+                    "refresh_token": fresh.refresh_token,
+                });
+                if let Some(secret) = fresh.client_secret.as_deref().filter(|s| !s.is_empty()) {
+                    payload["client_secret"] = json!(secret);
+                }
+                let value = Zeroizing::new(payload.to_string());
                 self.ctx.refresh_token(id, &value).await?;
                 fresh
             }

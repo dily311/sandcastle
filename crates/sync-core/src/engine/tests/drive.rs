@@ -38,9 +38,12 @@ impl Remote {
         }
         if path == "/token" {
             assert_eq!(method, "POST");
-            assert_eq!(
-                body,
-                b"grant_type=refresh_token&client_id=client&refresh_token=keep"
+            assert!(
+                body == b"grant_type=refresh_token&client_id=client&refresh_token=keep"
+                    || body
+                        == b"grant_type=refresh_token&client_id=client&refresh_token=keep&client_secret=desktop-sec",
+                "unexpected refresh body: {}",
+                String::from_utf8_lossy(&body)
             );
             self.refreshes += 1;
             return ok(json!({"access_token":"fresh"}));
@@ -295,4 +298,221 @@ async fn drive_two_devices_repair_versions_and_stop_on_ambiguous_meta() {
     );
     assert_eq!(state.lock().unwrap().publications, before);
     assert_eq!(state.lock().unwrap().deletes, 0);
+}
+
+#[tokio::test]
+async fn desktop_client_secret_is_sent_and_preserved_across_refresh() {
+    let (_dir, a) = device();
+    let (host, state) = server().await;
+    a.configure(Input {
+        target_kind: "google_drive".into(),
+        passphrase: Some("drive pass".into()),
+        drive_client_id: Some("client".into()),
+        drive_token_json: Some(
+            json!({
+                "access_token": "expired",
+                "refresh_token": "keep",
+                "client_secret": "desktop-sec"
+            })
+            .to_string(),
+        ),
+        ..Default::default()
+    })
+    .await
+    .unwrap();
+    let t = GoogleDriveTarget::loopback(&a, &a.current().await.unwrap(), &host).unwrap();
+    t.list(META).await.unwrap();
+    assert_eq!(state.lock().unwrap().refreshes, 1);
+    let (_, raw) = a.token().await.unwrap();
+    let saved: Value = serde_json::from_str(&raw).unwrap();
+    assert_eq!(saved["access_token"], "fresh");
+    assert_eq!(saved["refresh_token"], "keep");
+    assert_eq!(saved["client_secret"], "desktop-sec");
+}
+
+#[tokio::test]
+#[ignore = "live real Google Drive appDataFolder E2EE sync test; requires SANDCASTLE_LIVE_DRIVE_CLIENT_ID and SANDCASTLE_LIVE_DRIVE_TOKEN_PATH"]
+async fn live_google_drive_appdata_two_device_e2ee_sync_and_refresh() {
+    let client_id = std::env::var("SANDCASTLE_LIVE_DRIVE_CLIENT_ID")
+        .expect("SANDCASTLE_LIVE_DRIVE_CLIENT_ID must be set");
+    let token_path = std::env::var("SANDCASTLE_LIVE_DRIVE_TOKEN_PATH")
+        .expect("SANDCASTLE_LIVE_DRIVE_TOKEN_PATH must be set");
+    let raw_token = std::fs::read_to_string(&token_path).expect("failed to read token file");
+    let parsed: Value = serde_json::from_str(&raw_token).expect("invalid token JSON");
+    let refresh_token = parsed["refresh_token"]
+        .as_str()
+        .expect("refresh_token missing")
+        .to_owned();
+    let client_secret = parsed["client_secret"].as_str().map(str::to_owned);
+
+    // Intentionally start with an expired access_token to exercise real RFC 6749 §6 401 refresh!
+    let mut expired_seed = json!({
+        "access_token": "ya29.intentionally-expired-for-live-refresh-test",
+        "refresh_token": refresh_token,
+    });
+    if let Some(sec) = client_secret.as_deref() {
+        expired_seed["client_secret"] = json!(sec);
+    }
+
+    let (_da, a) = device();
+    let (_db, b) = device();
+    let pass = format!("live-drive-e2ee-{}", story_core::new_id());
+
+    for (ctx, tok) in [(&a, expired_seed.to_string()), (&b, raw_token.clone())] {
+        ctx.configure(Input {
+            target_kind: "google_drive".into(),
+            passphrase: Some(pass.clone()),
+            drive_client_id: Some(client_id.clone()),
+            drive_token_json: Some(tok),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    }
+    let ta = GoogleDriveTarget::new(&a, &a.current().await.unwrap()).unwrap();
+    let tb = GoogleDriveTarget::new(&b, &b.current().await.unwrap()).unwrap();
+
+    // 1) Prove live 401 refresh works against https://oauth2.googleapis.com/token
+    let (slot_before, _) = a.token().await.unwrap();
+    let pre_meta = ta.list(META).await.expect("live Drive list(META) with 401 refresh failed");
+    let (slot_after, _) = a.token().await.unwrap();
+    assert_ne!(slot_before, slot_after, "401 refresh must rotate bare-UUID secret slot");
+    assert!(
+        pre_meta.is_empty(),
+        "Refusing to run live test: appDataFolder already contains meta/sync_meta.json (will not touch existing user sync data)"
+    );
+
+    // Always clean up all files created in appDataFolder during this test!
+    async fn cleanup(ctx: &Context, target: &GoogleDriveTarget) {
+        let http = reqwest::Client::new();
+        if let Ok((_, tok_raw)) = ctx.token().await {
+            if let Ok(v) = serde_json::from_str::<Value>(&tok_raw) {
+                if let Some(access) = v["access_token"].as_str() {
+                    for prefix in [META, "devices/", "blobs/"] {
+                        if let Ok(entries) = target.list(prefix).await {
+                            for e in entries {
+                                if let Some(id) = e.remote_id {
+                                    let _ = http
+                                        .delete(format!(
+                                            "https://www.googleapis.com/drive/v3/files/{id}"
+                                        ))
+                                        .bearer_auth(access)
+                                        .send()
+                                        .await;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    let res: std::result::Result<(), String> = async {
+        // 2) Device A initializes remote, creates story + event + blob, pushes E2EE bundle
+        init(&a.db).await;
+        let blob_hash = a
+            .blob_put(
+                "image/png".into(),
+                STANDARD.encode(b"live-drive-e2ee-blob-payload"),
+            )
+            .await
+            .map_err(|e| format!("blob_put: {e}"))?["sha256"]
+            .as_str()
+            .ok_or_else(|| "missing blob sha256".to_owned())?
+            .to_owned();
+        let push_a = sync(&a, &ta, "full", true)
+            .await
+            .map_err(|e| format!("push_a: {e}"))?;
+        if push_a["blobsUploaded"] != 1 || !push_a["pushedBundleSha256"].is_string() {
+            return Err(format!("unexpected push_a: {push_a}"));
+        }
+
+        // 3) Device B pulls E2EE bundle + blob from real Google Drive appDataFolder
+        let pull_b = sync(&b, &tb, "pull_only", false)
+            .await
+            .map_err(|e| format!("pull_b: {e}"))?;
+        if pull_b["eventsMerged"] != 1 || pull_b["blobsDownloaded"] != 1 {
+            return Err(format!("unexpected pull_b: {pull_b}"));
+        }
+        let got_blob = b
+            .blob_get(blob_hash)
+            .await
+            .map_err(|e| format!("blob_get: {e}"))?;
+        if got_blob["dataB64"] != STANDARD.encode(b"live-drive-e2ee-blob-payload") {
+            return Err("downloaded blob payload mismatch".into());
+        }
+
+        // 4) Offline divergence on seq=2 (S5 auto-fork) across both devices -> bidirectional convergence
+        a.db.execute_write(|tx| crate::tests::append(tx, "s", "live-a-seq2"))
+            .await
+            .map_err(|e| format!("append a: {e}"))?;
+        b.db.execute_write(|tx| crate::tests::append(tx, "s", "live-b-seq2"))
+            .await
+            .map_err(|e| format!("append b: {e}"))?;
+        sync(&a, &ta, "full", false)
+            .await
+            .map_err(|e| format!("sync a push seq2: {e}"))?;
+        let conv_b = sync(&b, &tb, "full", false)
+            .await
+            .map_err(|e| format!("sync b diverge: {e}"))?;
+        if conv_b["autoForksCreated"] != 1 {
+            return Err(format!("expected conv_b autoForksCreated=1, got {conv_b}"));
+        }
+        let _conv_a = sync(&a, &ta, "full", false)
+            .await
+            .map_err(|e| format!("sync a converge: {e}"))?;
+        let fork_a: String = a
+            .db
+            .execute_read(|tx| {
+                Ok(tx.query_row(
+                    "SELECT id FROM story WHERE id LIKE 'syncfork-%'",
+                    [],
+                    |r| r.get(0),
+                )?)
+            })
+            .await
+            .map_err(|e| format!("query fork_a: {e}"))?;
+        let fork_b: String = b
+            .db
+            .execute_read(|tx| {
+                Ok(tx.query_row(
+                    "SELECT id FROM story WHERE id LIKE 'syncfork-%'",
+                    [],
+                    |r| r.get(0),
+                )?)
+            })
+            .await
+            .map_err(|e| format!("query fork_b: {e}"))?;
+        if fork_a != fork_b {
+            return Err(format!("fork IDs diverged: a={fork_a}, b={fork_b}"));
+        }
+        let cnt_a = count(&a, "SELECT count(*) FROM story WHERE id LIKE 'syncfork-%'").await;
+        let cnt_b = count(&b, "SELECT count(*) FROM story WHERE id LIKE 'syncfork-%'").await;
+        if cnt_a != 1 || cnt_b != 1 {
+            return Err(format!("expected 1 syncfork on each device, got a={cnt_a} b={cnt_b}"));
+        }
+
+        // 5) Idempotent re-sync on both devices produces 0 changes
+        let idem_a = sync(&a, &ta, "full", false)
+            .await
+            .map_err(|e| format!("idem_a: {e}"))?;
+        let idem_b = sync(&b, &tb, "full", false)
+            .await
+            .map_err(|e| format!("idem_b: {e}"))?;
+        if idem_a["eventsMerged"] != 0
+            || idem_a["autoForksCreated"] != 0
+            || idem_b["eventsMerged"] != 0
+            || idem_b["autoForksCreated"] != 0
+        {
+            return Err(format!("non-idempotent resync: a={idem_a}, b={idem_b}"));
+        }
+        Ok(())
+    }
+    .await;
+
+    cleanup(&a, &ta).await;
+    if let Err(err) = res {
+        panic!("live Google Drive appDataFolder E2EE sync test failed: {err}");
+    }
 }
