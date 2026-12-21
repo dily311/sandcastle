@@ -26,7 +26,7 @@ export const commands = {
 	storyTimelineV1: (storyId: string, channel: string | null, viewerIds: string[] | null, limit: number, options?: InvokeOptions) => __TAURI_INVOKE<StoryTimelineV1_Serialize>("story_timeline_v1", { storyId, channel, viewerIds, limit }, options),
 	storySearchV1: (storyId: string, query: string, viewerIds: string[] | null, limit: number, options?: InvokeOptions) => __TAURI_INVOKE<EventRecordV1_Serialize[]>("story_search_v1", { storyId, query, viewerIds, limit }, options),
 	storySetClockV1: (input: SetClockInputV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<StoryClockSnapshotV1_Serialize>("story_set_clock_v1", { input }, options),
-	storySoftDeleteV1: (targetKind: DeleteTargetKindV1, targetId: string, options?: InvokeOptions) => __TAURI_INVOKE<SoftDeleteResultV1>("story_soft_delete_v1", { targetKind, targetId }, options),
+	storySoftDeleteV1: (targetKind: DeleteTargetKindV1, targetIds: string[], options?: InvokeOptions) => __TAURI_INVOKE<SoftDeleteResultV1>("story_soft_delete_v1", { targetKind, targetIds }, options),
 	memoryUpsertShortTermV1: (input: UpsertShortTermNoteInputV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<ShortTermNoteV1>("memory_upsert_short_term_v1", { input }, options),
 	memoryUpsertWorldFactV1: (input: UpsertWorldFactInputV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<WorldFactV1>("memory_upsert_world_fact_v1", { input }, options),
 	memoryUpsertBeliefV1: (input: UpsertBeliefInputV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<CharacterBeliefV1_Serialize>("memory_upsert_belief_v1", { input }, options),
@@ -2076,7 +2076,7 @@ export type SnsReactionBucketV1 = {
 
 export type SoftDeleteResultV1 = {
 	targetKind: DeleteTargetKindV1,
-	targetId: string,
+	targetIds: string[],
 	deletedAtMs: string,
 };
 
@@ -2765,25 +2765,26 @@ export type TrashItemV1 = {
 	expired: boolean,
 };
 
+export type TrashKeyV1 = {
+	entityKind: TrashEntityKindV1,
+	id: string,
+};
+
+/**  `all` empties the trash regardless of the retention period. */
 export type TrashPurgeInputV1 = TrashPurgeInputV1_Serialize | TrashPurgeInputV1_Deserialize;
 
-export type TrashPurgeInputV1_Deserialize = {
-	entityKind?: TrashEntityKindV1 | null,
-	id?: string | null,
-	retentionDays?: number | null,
-};
+/**  `all` empties the trash regardless of the retention period. */
+export type TrashPurgeInputV1_Deserialize = { scope: "items"; items: TrashKeyV1[] } | { scope: "expired"; retentionDays?: number | null } | { scope: "all" };
 
-export type TrashPurgeInputV1_Serialize = {
-	entityKind: TrashEntityKindV1 | null,
-	id: string | null,
-	retentionDays: number | null,
-};
+/**  `all` empties the trash regardless of the retention period. */
+export type TrashPurgeInputV1_Serialize = { scope: "items"; items: TrashKeyV1[] } | { scope: "expired"; retentionDays: number | null } | { scope: "all" };
 
 export type TrashPurgeResultV1 = {
 	purgedStories: number,
 	purgedPeople: number,
 	purgedLibraryItems: number,
 	scrubbedReferencedPeople: number,
+	skipped: number,
 };
 
 export type UpdatePersonInputV1 = UpdatePersonInputV1_Serialize | UpdatePersonInputV1_Deserialize;

@@ -395,7 +395,11 @@ async fn extras_all_six_features_end_to_end_on_schema_v8() {
         assert!(s::story(tx, &s2.id).is_ok());
 
         let after_31d = d_disp + 31 * 86_400_000;
-        let purge_res = s::purge_trash(tx, &MemoryMutationHook, None, None, s::DEFAULT_TRASH_RETENTION_DAYS, after_31d)?;
+        let expired = s::PurgeScope::Expired { retention_days: s::DEFAULT_TRASH_RETENTION_DAYS, now: after_31d };
+        let mut purge_res = s::TrashPurgeResult::default();
+        for item in s::trash_in_scope(tx, expired)? {
+            purge_res += s::purge_trash_item(tx, &MemoryMutationHook, &item)?;
+        }
         assert_eq!(purge_res.purged_stories, 1); // s1
         assert_eq!(purge_res.purged_people, 1); // disposable hard-deleted
         assert_eq!(purge_res.scrubbed_referenced_people, 1); // yuna PII-scrubbed cleanly

@@ -201,19 +201,25 @@ pub async fn trash_purge_v1(
     input: TrashPurgeInputV1,
 ) -> Result<TrashPurgeResultV1, IpcErrorV1> {
     let store = ready(&state)?.operation().await;
-    let kind = input.entity_kind.map(encode).transpose()?;
-    let target = input.id.map(required).transpose()?;
-    if kind.is_some() != target.is_some() {
-        return Err(invalid());
-    }
-    let days = input.retention_days.unwrap_or(s::DEFAULT_TRASH_RETENTION_DAYS);
-    let now = s::now_ms();
-    let hook = store.hook.clone();
-    let res = store
-        .db
-        .execute_write(move |tx| {
-            s::purge_trash(tx, hook.as_ref(), kind.as_deref(), target.as_deref(), days, now)
-        })
+    let scope = match input {
+        TrashPurgeInputV1::Items { items } => s::PurgeScope::Items(
+            items
+                .into_iter()
+                .map(|x| {
+                    Ok(s::TrashKey {
+                        entity_kind: encode(x.entity_kind)?,
+                        id: required(x.id)?,
+                    })
+                })
+                .collect::<Result<_, IpcErrorV1>>()?,
+        ),
+        TrashPurgeInputV1::Expired { retention_days } => s::PurgeScope::Expired {
+            retention_days: retention_days.unwrap_or(s::DEFAULT_TRASH_RETENTION_DAYS),
+            now: s::now_ms(),
+        },
+        TrashPurgeInputV1::All => s::PurgeScope::All,
+    };
+    let res = s::purge_trash(&store.db, store.hook.clone(), scope)
         .await
         .map_err(|e| track(&state, e))?;
     Ok(TrashPurgeResultV1 {
@@ -221,6 +227,7 @@ pub async fn trash_purge_v1(
         purged_people: res.purged_people,
         purged_library_items: res.purged_library_items,
         scrubbed_referenced_people: res.scrubbed_referenced_people,
+        skipped: res.skipped,
     })
 }
 

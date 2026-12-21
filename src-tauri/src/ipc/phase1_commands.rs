@@ -276,18 +276,18 @@ pub async fn story_set_clock_v1(state: State<'_, AppState>, input: SetClockInput
 
 #[tauri::command]
 #[specta::specta]
-pub async fn story_soft_delete_v1(state: State<'_, AppState>, target_kind: DeleteTargetKindV1, target_id: String) -> Result<SoftDeleteResultV1, IpcErrorV1> {
+pub async fn story_soft_delete_v1(state: State<'_, AppState>, target_kind: DeleteTargetKindV1, target_ids: Vec<String>) -> Result<SoftDeleteResultV1, IpcErrorV1> {
     let store = ready(&state)?.operation().await;
-    let target_id = required(target_id)?;
-    let id = target_id.clone();
+    let target_ids = ids(target_ids)?;
+    let targets = target_ids.clone();
     let kind = encode(target_kind)?;
     let result = store
         .db
-        .execute_write(move |tx| s::soft_delete(tx, &kind, &id))
+        .execute_write(move |tx| s::soft_delete_all(tx, &kind, &targets))
         .await
         .map_err(|err| track(&state, err))?;
     Ok(SoftDeleteResultV1 {
-        target_id,
+        target_ids,
         target_kind,
         deleted_at_ms: result.to_string(),
     })

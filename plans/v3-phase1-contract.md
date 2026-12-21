@@ -232,7 +232,7 @@ All Phase 0 commands remain UNCHANGED. New commands added to `specta_builder()`:
 - `story_timeline_v1(story_id: String, channel: Option<String>, viewer_ids: Option<Vec<String>>, limit: u32) -> Result<StoryTimelineV1, IpcErrorV1>`
 - `story_search_v1(story_id: String, query: String, viewer_ids: Option<Vec<String>>, limit: u32) -> Result<Vec<EventRecordV1>, IpcErrorV1>`
 - `story_set_clock_v1(input: SetClockInputV1) -> Result<StoryClockSnapshotV1, IpcErrorV1>`
-- `story_soft_delete_v1(target_kind: DeleteTargetKindV1, target_id: String) -> Result<SoftDeleteResultV1, IpcErrorV1>`
+- `story_soft_delete_v1(target_kind: DeleteTargetKindV1, target_ids: Vec<String>) -> Result<SoftDeleteResultV1, IpcErrorV1>` (all targets or none)
 
 ### 5.2 Memory Commands (Branch-Explicit CoW!)
 - `memory_upsert_short_term_v1(input: UpsertShortTermNoteInputV1) -> Result<ShortTermNoteV1, IpcErrorV1>`

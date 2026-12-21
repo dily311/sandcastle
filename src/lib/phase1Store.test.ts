@@ -81,7 +81,7 @@ describe("Phase 1 store & fixture-backed mock", () => {
 
 		// Soft delete person hides them unless includeDeleted=true
 		const deleted = await store.softDelete("person", createdPerson!.id);
-		expect(deleted?.targetId).toBe(createdPerson!.id);
+		expect(deleted?.targetIds).toEqual([createdPerson!.id]);
 		expect(store.people.some(p => p.id === createdPerson!.id)).toBe(false);
 		store.includeDeleted = true;
 		await store.refreshStoryState();

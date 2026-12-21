@@ -247,20 +247,18 @@ async fn empty_value_sync_conflict_probe() {
 
 async fn trash_and_purge(db: &StoryDbActor, id: &str) {
     let id = id.to_owned();
-    db.execute_write(move |tx| {
-        soft_delete(tx, "story", &id)?;
-        purge_trash(
-            tx,
-            &memory_core::MemoryMutationHook,
-            Some("story"),
-            Some(&id),
-            30,
-            now_ms(),
-        )?;
-        Ok(())
-    })
-    .await
-    .unwrap();
+    let item = TrashKey {
+        entity_kind: "story".into(),
+        id: id.clone(),
+    };
+    db.execute_write(move |tx| soft_delete(tx, "story", &id))
+        .await
+        .unwrap();
+    let hook = std::sync::Arc::new(memory_core::MemoryMutationHook);
+    let done = purge_trash(db, hook, PurgeScope::Items(vec![item]))
+        .await
+        .unwrap();
+    assert_eq!((done.purged_stories, done.skipped), (1, 0));
 }
 async fn remember(db: &StoryDbActor) {
     db.execute_write(|tx| {
@@ -363,5 +361,82 @@ async fn purged_parent_is_erased_once_its_last_branch_is_gone() {
     .unwrap();
     trash_and_purge(&db, &leaf).await;
     assert_eq!(leftovers(&db, "s").await, (0, 0));
+    export(&db).await;
+}
+
+#[tokio::test]
+async fn several_stories_are_trashed_together_then_picked_or_emptied() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = test_db(dir.path());
+    init(&db).await;
+    let hook = std::sync::Arc::new(memory_core::MemoryMutationHook);
+    let ids = db
+        .execute_write(|tx| {
+            let mut ids = vec!["s".to_owned()];
+            for title in ["b", "c", "d"] {
+                ids.push(fork_story(tx, "s", 1, title)?.id);
+            }
+            Ok(ids)
+        })
+        .await
+        .unwrap();
+    let live = || async {
+        db.execute_read(|tx| list_stories(tx, false))
+            .await
+            .unwrap()
+            .len()
+    };
+    let trashed = || async {
+        let list = db.execute_read(|tx| list_trash(tx, 30, now_ms())).await;
+        list.unwrap().len()
+    };
+
+    // One wrong pick leaves every story where it was.
+    let mut wrong = ids.clone();
+    wrong.push("ghost".into());
+    let err = db
+        .execute_write(move |tx| soft_delete_all(tx, "story", &wrong))
+        .await
+        .unwrap_err();
+    assert_eq!(err.code(), "STORY_NOT_FOUND");
+    assert_eq!((live().await, trashed().await), (4, 0));
+
+    let picked = ids[..3].to_vec();
+    db.execute_write(move |tx| soft_delete_all(tx, "story", &picked))
+        .await
+        .unwrap();
+    assert_eq!((live().await, trashed().await), (1, 3));
+
+    // Selected items go. One that was already gone is only counted, so a retry is harmless.
+    let pick = |id: &str| TrashKey {
+        entity_kind: "story".into(),
+        id: id.into(),
+    };
+    for expected in [(2, 0), (0, 2)] {
+        let scope = PurgeScope::Items(vec![pick(&ids[0]), pick(&ids[1])]);
+        let done = purge_trash(&db, hook.clone(), scope).await.unwrap();
+        assert_eq!((done.purged_stories, done.skipped), expected);
+    }
+    // Emptying ignores the 30 days, and never touches what is not in the trash.
+    let fresh = PurgeScope::Expired {
+        retention_days: 30,
+        now: now_ms(),
+    };
+    assert_eq!(
+        purge_trash(&db, hook.clone(), fresh)
+            .await
+            .unwrap()
+            .purged_stories,
+        0
+    );
+    let done = purge_trash(&db, hook, PurgeScope::All).await.unwrap();
+    assert_eq!(
+        (done.purged_stories, trashed().await, live().await),
+        (1, 0, 1)
+    );
+    let survivor = ids[3].clone();
+    db.execute_read(move |tx| winner(tx, &survivor, 1))
+        .await
+        .unwrap();
     export(&db).await;
 }

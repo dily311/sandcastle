@@ -56,10 +56,23 @@ pub struct TrashItemV1 {
 
 #[derive(Debug, Clone, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
-pub struct TrashPurgeInputV1 {
-    pub entity_kind: Option<TrashEntityKindV1>,
-    pub id: Option<String>,
-    pub retention_days: Option<u32>,
+pub struct TrashKeyV1 {
+    pub entity_kind: TrashEntityKindV1,
+    pub id: String,
+}
+
+/// `all` empties the trash regardless of the retention period.
+#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+#[serde(tag = "scope", rename_all = "camelCase")]
+pub enum TrashPurgeInputV1 {
+    Items {
+        items: Vec<TrashKeyV1>,
+    },
+    #[serde(rename_all = "camelCase")]
+    Expired {
+        retention_days: Option<u32>,
+    },
+    All,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Type)]
@@ -69,6 +82,7 @@ pub struct TrashPurgeResultV1 {
     pub purged_people: u32,
     pub purged_library_items: u32,
     pub scrubbed_referenced_people: u32,
+    pub skipped: u32,
 }
 
 // ---------------------------------------------------------------------------

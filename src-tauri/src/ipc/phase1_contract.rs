@@ -188,7 +188,7 @@ pub enum DeleteTargetKindV1 {
 #[serde(rename_all = "camelCase")]
 pub struct SoftDeleteResultV1 {
     pub target_kind: DeleteTargetKindV1,
-    pub target_id: String,
+    pub target_ids: Vec<String>,
     pub deleted_at_ms: String,
 }
 

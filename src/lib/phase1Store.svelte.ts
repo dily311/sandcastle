@@ -302,13 +302,13 @@ export function createPhase1Store({ commands }: TaskTransport) {
 		}
 	}
 
-	async function softDelete(targetKind: DeleteTargetKind, targetId: string) {
+	async function softDelete(targetKind: DeleteTargetKind, ...targetIds: string[]) {
 		storyBusy = true;
 		storyError = "";
 		storyNotice = "";
 		try {
-			const result = await commands.storySoftDeleteV1(targetKind, targetId.trim());
-			storyNotice = `Soft-deleted ${result.targetKind} ${result.targetId}`;
+			const result = await commands.storySoftDeleteV1(targetKind, targetIds.map(id => id.trim()));
+			storyNotice = `Soft-deleted ${result.targetKind} ${result.targetIds.join(", ")}`;
 			await refreshStoryState();
 			return result;
 		} catch (error) {

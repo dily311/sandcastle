@@ -8,7 +8,7 @@
 use crate::*;
 use rusqlite::params;
 use serde_json::{json, Value};
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, sync::Arc};
 
 pub const DEFAULT_TRASH_RETENTION_DAYS: u32 = 30;
 const DAY_MS: i64 = 86_400_000;
@@ -77,6 +77,29 @@ pub struct TrashPurgeResult {
     pub purged_people: u32,
     pub purged_library_items: u32,
     pub scrubbed_referenced_people: u32,
+    /// Requested items that were no longer in the trash.
+    pub skipped: u32,
+}
+impl std::ops::AddAssign for TrashPurgeResult {
+    fn add_assign(&mut self, other: Self) {
+        self.purged_stories += other.purged_stories;
+        self.purged_people += other.purged_people;
+        self.purged_library_items += other.purged_library_items;
+        self.scrubbed_referenced_people += other.scrubbed_referenced_people;
+        self.skipped += other.skipped;
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TrashKey {
+    pub entity_kind: String,
+    pub id: String,
+}
+
+pub enum PurgeScope {
+    Items(Vec<TrashKey>),
+    Expired { retention_days: u32, now: i64 },
+    All,
 }
 
 pub fn list_trash(tx: &Transaction<'_>, retention_days: u32, now: i64) -> Result<Vec<TrashItem>> {
@@ -361,73 +384,67 @@ fn purge_single_person(tx: &Transaction<'_>, id: &str) -> Result<(bool, bool)> {
     }
 }
 
-pub fn purge_trash(
+pub fn trash_in_scope(tx: &Transaction<'_>, scope: PurgeScope) -> Result<Vec<TrashKey>> {
+    let (retention_days, now) = match scope {
+        PurgeScope::Items(items) => return Ok(items),
+        PurgeScope::Expired {
+            retention_days,
+            now,
+        } => (retention_days, now),
+        PurgeScope::All => (DEFAULT_TRASH_RETENTION_DAYS, i64::MAX),
+    };
+    Ok(list_trash(tx, retention_days, now)?
+        .into_iter()
+        .filter(|item| item.expired)
+        .map(|item| TrashKey {
+            entity_kind: item.entity_kind,
+            id: item.id,
+        })
+        .collect())
+}
+
+pub fn purge_trash_item(
     tx: &Transaction<'_>,
     hook: &dyn EventMutationHook,
-    entity_kind: Option<&str>,
-    id: Option<&str>,
-    retention_days: u32,
-    now: i64,
+    item: &TrashKey,
 ) -> Result<TrashPurgeResult> {
     let mut res = TrashPurgeResult::default();
-    match (entity_kind, id) {
-        (Some(kind), Some(target_id)) => match kind {
-            "story" => {
-                if !purge_single_story(tx, hook, target_id)? {
-                    return Err(StoryCoreError::Domain("TRASH_ITEM_NOT_FOUND"));
-                }
-                res.purged_stories = 1;
-            }
-            "person" => {
-                let (deleted, scrubbed) = purge_single_person(tx, target_id)?;
-                if !deleted && !scrubbed {
-                    return Err(StoryCoreError::Domain("TRASH_ITEM_NOT_FOUND"));
-                }
-                res.purged_people = u32::from(deleted);
-                res.scrubbed_referenced_people = u32::from(scrubbed);
-            }
-            "library_item" => {
-                if !purge_single_library_item(tx, target_id)? {
-                    return Err(StoryCoreError::Domain("TRASH_ITEM_NOT_FOUND"));
-                }
-                res.purged_library_items = 1;
-            }
-            _ => return Err(INVALID),
-        },
-        (None, None) => {
-            let expired: Vec<TrashItem> = list_trash(tx, retention_days, now)?
-                .into_iter()
-                .filter(|item| item.expired)
-                .collect();
-            for item in expired {
-                match item.entity_kind.as_str() {
-                    "story" if purge_single_story(tx, hook, &item.id)? => res.purged_stories += 1,
-                    "library_item" if purge_single_library_item(tx, &item.id)? => {
-                        res.purged_library_items += 1
-                    }
-                    "person" => {
-                        let (deleted, scrubbed) = purge_single_person(tx, &item.id)?;
-                        res.purged_people += u32::from(deleted);
-                        res.scrubbed_referenced_people += u32::from(scrubbed);
-                    }
-                    _ => {}
-                }
-            }
+    match item.entity_kind.as_str() {
+        "story" => res.purged_stories = purge_single_story(tx, hook, &item.id)?.into(),
+        "library_item" => {
+            res.purged_library_items = purge_single_library_item(tx, &item.id)?.into();
+        }
+        "person" => {
+            let (deleted, scrubbed) = purge_single_person(tx, &item.id)?;
+            res.purged_people = deleted.into();
+            res.scrubbed_referenced_people = scrubbed.into();
         }
         _ => return Err(INVALID),
     }
-    if res.purged_stories
-        + res.purged_people
-        + res.purged_library_items
-        + res.scrubbed_referenced_people
-        > 0
-    {
+    if res == TrashPurgeResult::default() {
+        res.skipped = 1;
+    } else {
         bump_revision(tx)?;
     }
-    if tx.prepare("PRAGMA foreign_key_check")?.exists([])? {
-        return Err(INVALID);
-    }
     Ok(res)
+}
+
+/// Commits each item separately so other reads and writes run in between.
+/// After an error the finished items stay purged, and the same call can be repeated.
+pub async fn purge_trash(
+    db: &StoryDbActor,
+    hook: Arc<dyn EventMutationHook>,
+    scope: PurgeScope,
+) -> Result<TrashPurgeResult> {
+    let items = db.execute_read(move |tx| trash_in_scope(tx, scope)).await?;
+    let mut total = TrashPurgeResult::default();
+    for item in items {
+        let hook = hook.clone();
+        total += db
+            .execute_write(move |tx| purge_trash_item(tx, hook.as_ref(), &item))
+            .await?;
+    }
+    Ok(total)
 }
 
 // ---------------------------------------------------------------------------
@@ -1188,15 +1205,16 @@ mod tests {
         assert!(story(&tx, &s2.id).is_ok());
 
         let after_31_days = del_at + 31 * DAY_MS;
-        let purged = purge_trash(
+        let expired = trash_in_scope(
             &tx,
-            &NoopMutationHook,
-            None,
-            None,
-            DEFAULT_TRASH_RETENTION_DAYS,
-            after_31_days,
+            PurgeScope::Expired {
+                retention_days: DEFAULT_TRASH_RETENTION_DAYS,
+                now: after_31_days,
+            },
         )
         .unwrap();
+        assert_eq!(expired.len(), 1);
+        let purged = purge_trash_item(&tx, &NoopMutationHook, &expired[0]).unwrap();
         assert_eq!(purged.purged_people, 1);
         assert!(list_trash(&tx, DEFAULT_TRASH_RETENTION_DAYS, after_31_days)
             .unwrap()

@@ -819,22 +819,22 @@ export function createPhase1MockState(requireReady: () => void): Phase1MockConte
 			return structuredClone(computeClock(story));
 		},
 
-		storySoftDeleteV1: async (targetKind, targetId) => {
+		storySoftDeleteV1: async (targetKind, targetIds) => {
 			requireReady();
-			const id = requireText(targetId, "targetId");
-			const ts = nowMs();
-			if (targetKind === "person") {
+			const ids = targetIds.map(id => requireText(id, "targetIds"));
+			const targets = ids.map(id => {
+				if (targetKind === "story") return getStory(id);
 				const person = people.find(p => p.id === id);
 				if (!person) throw { code: "PERSON_NOT_FOUND", message: `Person ${id} not found`, retryable: false } satisfies IpcErrorV1;
-				person.deletedAtMs = ts;
-				person.updatedAtMs = ts;
-			} else {
-				const story = getStory(id);
-				story.deletedAtMs = ts;
-				story.updatedAtMs = ts;
+				return person;
+			});
+			const ts = nowMs();
+			for (const target of targets) {
+				target.deletedAtMs = ts;
+				target.updatedAtMs = ts;
 			}
 			bumpRevision();
-			return { targetKind, targetId: id, deletedAtMs: ts };
+			return { targetKind, targetIds: ids, deletedAtMs: ts };
 		},
 
 		memoryUpsertShortTermV1: async input => {

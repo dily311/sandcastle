@@ -117,10 +117,11 @@ export function createExtrasMockHandlers(requireStoryReady: () => void): ExtrasC
 			let purgedLibraryItems = 0;
 			for (let i = trash.length - 1; i >= 0; i--) {
 				const item = trash[i];
-				const targeted = input.entityKind != null && input.id != null;
-				const match = targeted
-					? item.entityKind === input.entityKind && item.id === input.id
-					: item.expired;
+				const match =
+					input.scope === "all" ||
+					(input.scope === "items"
+						? input.items.some(x => x.entityKind === item.entityKind && x.id === item.id)
+						: item.expired);
 				if (!match) continue;
 				if (item.entityKind === "story") purgedStories++;
 				else if (item.entityKind === "person") purgedPeople++;
@@ -132,6 +133,7 @@ export function createExtrasMockHandlers(requireStoryReady: () => void): ExtrasC
 				purgedPeople,
 				purgedLibraryItems,
 				scrubbedReferencedPeople: 0,
+				skipped: input.scope === "items" ? input.items.length - purgedStories - purgedPeople - purgedLibraryItems : 0,
 			};
 		},
 		tavernExportCharacterV1: async (input: TavernExportCharacterInputV1_Deserialize): Promise<TavernExportResultV1> => {

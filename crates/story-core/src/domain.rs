@@ -225,7 +225,10 @@ fn merge_assets_json(current_meta: &str, assets: &EntityAssets) -> Result<String
             return Err(INVALID);
         }
         validate_sha256_hex(sha)?;
-        expr_map.insert(key.to_owned(), serde_json::Value::String(sha.to_lowercase()));
+        expr_map.insert(
+            key.to_owned(),
+            serde_json::Value::String(sha.to_lowercase()),
+        );
     }
     let mut root: serde_json::Value =
         serde_json::from_str(current_meta).unwrap_or_else(|_| serde_json::json!({}));
@@ -435,20 +438,27 @@ pub fn fork_story(
 }
 
 pub fn soft_delete(tx: &Transaction<'_>, kind: &str, id: &str) -> Result<i64> {
+    soft_delete_all(tx, kind, std::slice::from_ref(&id))
+}
+
+/// Moves every listed item to the trash, or none when any of them is missing.
+pub fn soft_delete_all<S: AsRef<str>>(tx: &Transaction<'_>, kind: &str, ids: &[S]) -> Result<i64> {
     let missing = match kind {
         "person" => PERSON_MISSING,
         "story" => STORY_MISSING,
         _ => return Err(INVALID),
     };
+    if ids.is_empty() {
+        return Err(INVALID);
+    }
     let at = now_ms();
-    if tx.execute(
-        &format!(
-            "UPDATE {kind} SET deleted_at=?1,updated_at=?1 WHERE id=?2 AND deleted_at IS NULL"
-        ),
-        params![at, id],
-    )? == 0
-    {
-        return Err(missing);
+    let mut stmt = tx.prepare(&format!(
+        "UPDATE {kind} SET deleted_at=?1,updated_at=?1 WHERE id=?2 AND deleted_at IS NULL"
+    ))?;
+    for id in ids {
+        if stmt.execute(params![at, id.as_ref()])? == 0 {
+            return Err(missing);
+        }
     }
     bump_revision(tx)?;
     Ok(at)

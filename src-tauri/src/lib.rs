@@ -344,19 +344,11 @@ pub fn run() {
 
                 // Best-effort non-blocking 30-day expired trash permanent purge on startup.
                 tauri::async_runtime::spawn(async move {
-                    let now = story_core::now_ms();
-                    match trash_db
-                        .execute_write(move |tx| {
-                            story_core::purge_trash(
-                                tx,
-                                &memory_core::MemoryMutationHook,
-                                None,
-                                None,
-                                story_core::DEFAULT_TRASH_RETENTION_DAYS,
-                                now,
-                            )
-                        })
-                        .await
+                    let scope = story_core::PurgeScope::Expired {
+                        retention_days: story_core::DEFAULT_TRASH_RETENTION_DAYS,
+                        now: story_core::now_ms(),
+                    };
+                    match story_core::purge_trash(&trash_db, Arc::new(memory_core::MemoryMutationHook), scope).await
                     {
                         Ok(res)
                             if res.purged_stories
