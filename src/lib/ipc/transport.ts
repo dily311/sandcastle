@@ -293,6 +293,16 @@ export function createMockTransport(initial: MockFixtures = {}) {
 		...phase3Handlers,
 		...phase4Handlers,
 		...phase5Handlers,
+		syncGetStatusV1: async () => { throw phase1Fixtures.errors.storyStoreUnavailable; },
+		syncConfigureV1: async () => { throw phase1Fixtures.errors.storyStoreUnavailable; },
+		syncStartV1: async () => { throw phase1Fixtures.errors.storyStoreUnavailable; },
+		syncListConflictsV1: async () => { throw phase1Fixtures.errors.storyStoreUnavailable; },
+		syncResolveConflictV1: async () => { throw phase1Fixtures.errors.storyStoreUnavailable; },
+		blobPutV1: async () => { throw phase1Fixtures.errors.storyStoreUnavailable; },
+		blobGetV1: async () => { throw phase1Fixtures.errors.storyStoreUnavailable; },
+		backupExportV1: async () => { throw phase1Fixtures.errors.storyStoreUnavailable; },
+		backupInspectV1: async () => { throw phase1Fixtures.errors.storyStoreUnavailable; },
+		backupRestoreV1: async () => { throw phase1Fixtures.errors.storyStoreUnavailable; },
 	};
 	return {
 		commands: mock,

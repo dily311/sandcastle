@@ -1,0 +1,183 @@
+{
+  "syncStatus": {
+    "deviceId": "dev-00000000-0000-4000-8000-000000000001",
+    "targetKind": "folder",
+    "folderPath": "C:/SandcastleSync",
+    "driveClientId": null,
+    "driveAccountHint": null,
+    "hasPassphrase": true,
+    "hasDriveToken": false,
+    "keyFingerprint": "a1b2c3d4e5f60708",
+    "lastSyncAtMs": "1766275200000",
+    "lastSyncStatus": "ok",
+    "lastSyncError": null,
+    "localBlobCount": 2,
+    "unresolvedConflictCount": 1
+  },
+  "configureInput": {
+    "targetKind": "folder",
+    "folderPath": "C:/SandcastleSync",
+    "driveClientId": null,
+    "driveAccountHint": null,
+    "passphrase": "test-sync-passphrase",
+    "driveTokenJson": null,
+    "clearPassphrase": false,
+    "clearDriveToken": false
+  },
+  "startInput": {
+    "requestId": "req-sync-001",
+    "mode": "full",
+    "allowInitializeRemote": true
+  },
+  "runOutcome": {
+    "syncRunId": "sync-run-001",
+    "targetKind": "folder",
+    "mode": "full",
+    "pushedBundleSha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+    "blobsUploaded": 1,
+    "blobsDownloaded": 1,
+    "bundlesApplied": 1,
+    "idempotentSkips": 0,
+    "eventsMerged": 3,
+    "autoForksCreated": 1,
+    "editConflictsRecorded": 0,
+    "completedAtMs": "1766275260000"
+  },
+  "listConflictsInput": {
+    "storyId": "story-root",
+    "unresolvedOnly": true
+  },
+  "conflicts": [
+    {
+      "id": "conflict-001",
+      "syncRunId": "sync-run-001",
+      "kind": "auto_fork",
+      "storyId": "story-root",
+      "forkStoryId": "syncfork-0123456789abcdef01234567",
+      "forkSeq": "2",
+      "remoteDeviceId": "dev-00000000-0000-4000-8000-000000000002",
+      "eventUid": "evt-remote-002",
+      "detailsJson": "{\"reason\":\"divergent_seq\",\"seq\":2}",
+      "resolved": false,
+      "resolvedAt": null,
+      "createdAt": "1766275255000"
+    }
+  ],
+  "resolveConflictInput": {
+    "conflictId": "conflict-001",
+    "action": "mark_resolved"
+  },
+  "blobPutInput": {
+    "mimeType": "image/png",
+    "dataB64": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/iZk9HQAAAABJRU5ErkJggg=="
+  },
+  "blobRecord": {
+    "sha256": "fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210",
+    "mimeType": "image/png",
+    "byteLen": 70,
+    "createdAt": "1766275200000"
+  },
+  "blobGetInput": {
+    "sha256": "fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210"
+  },
+  "blobData": {
+    "sha256": "fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210",
+    "mimeType": "image/png",
+    "byteLen": 70,
+    "dataB64": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/iZk9HQAAAABJRU5ErkJggg=="
+  },
+  "backupExportInput": {
+    "destPath": "C:/SandcastleBackups/snap-001.scbackup",
+    "passphrase": "backup-passphrase"
+  },
+  "backupExportResult": {
+    "path": "C:/SandcastleBackups/snap-001.scbackup",
+    "archiveSha256": "abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789",
+    "byteLen": "4096",
+    "encrypted": true,
+    "schemaVersion": 8,
+    "peopleCount": 2,
+    "storiesCount": 1,
+    "eventsCount": 5,
+    "libraryItemsCount": 3,
+    "memoryItemsCount": 4,
+    "blobsCount": 1,
+    "exportedAtMs": "1766275300000"
+  },
+  "backupInspectInput": {
+    "sourcePath": "C:/SandcastleBackups/snap-001.scbackup",
+    "passphrase": "backup-passphrase"
+  },
+  "backupManifest": {
+    "formatVersion": 1,
+    "schemaVersion": 8,
+    "databaseId": "db-00000000-0000-4000-8000-000000000001",
+    "deviceId": "dev-00000000-0000-4000-8000-000000000001",
+    "encrypted": true,
+    "keyFingerprint": "a1b2c3d4e5f60708",
+    "payloadSha256": "111122223333444455556666777788889999aaaabbbbccccddddeeeeffff0000",
+    "peopleCount": 2,
+    "storiesCount": 1,
+    "eventsCount": 5,
+    "libraryItemsCount": 3,
+    "memoryItemsCount": 4,
+    "blobsCount": 1,
+    "exportedAtMs": "1766275300000",
+    "valid": true
+  },
+  "backupRestoreInput": {
+    "sourcePath": "C:/SandcastleBackups/snap-001.scbackup",
+    "passphrase": "backup-passphrase",
+    "mode": "merge",
+    "confirmReplace": false
+  },
+  "backupRestoreResult": {
+    "mode": "merge",
+    "preRestoreBackupPath": "C:/AppData/backups/story-pre-restore-1766275350000.db",
+    "peopleRestored": 2,
+    "storiesRestored": 1,
+    "eventsRestored": 5,
+    "libraryItemsRestored": 3,
+    "memoryItemsRestored": 4,
+    "blobsRestored": 1,
+    "autoForksCreated": 0,
+    "restoredAtMs": "1766275355000"
+  },
+  "errors": {
+    "syncNotConfigured": {
+      "code": "SYNC_NOT_CONFIGURED",
+      "message": "Sync target is not configured.",
+      "retryable": false
+    },
+    "syncRemoteNotInitialized": {
+      "code": "SYNC_REMOTE_NOT_INITIALIZED",
+      "message": "Remote target has no sync_meta.json; set allowInitializeRemote=true to initialize.",
+      "retryable": false
+    },
+    "syncPassphraseMismatch": {
+      "code": "SYNC_PASSPHRASE_MISMATCH",
+      "message": "Passphrase does not match remote key check sentinel.",
+      "retryable": false
+    },
+    "syncConflictNotFound": {
+      "code": "SYNC_CONFLICT_NOT_FOUND",
+      "message": "Conflict record not found.",
+      "retryable": false
+    },
+    "blobNotFound": {
+      "code": "BLOB_NOT_FOUND",
+      "message": "Requested blob was not found.",
+      "retryable": false
+    },
+    "backupPassphraseRequired": {
+      "code": "BACKUP_PASSPHRASE_REQUIRED",
+      "message": "Encrypted backup requires a passphrase.",
+      "retryable": false
+    },
+    "restoreBlockedActiveTasks": {
+      "code": "RESTORE_BLOCKED_ACTIVE_TASKS",
+      "message": "Cannot replace database while background tasks are pending or running.",
+      "retryable": true
+    }
+  }
+}

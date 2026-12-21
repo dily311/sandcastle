@@ -11,6 +11,8 @@ pub mod phase4_commands;
 pub mod phase4_contract;
 pub mod phase5_commands;
 pub mod phase5_contract;
+pub mod phase6_commands;
+pub mod phase6_contract;
 
 use std::sync::{atomic::Ordering, Arc};
 
@@ -30,6 +32,8 @@ pub use phase4_commands::*;
 pub use phase4_contract::*;
 pub use phase5_commands::*;
 pub use phase5_contract::*;
+pub use phase6_commands::*;
+pub use phase6_contract::*;
 
 pub fn specta_builder() -> Builder<tauri::Wry> {
     Builder::<tauri::Wry>::new()
@@ -109,12 +113,24 @@ pub fn specta_builder() -> Builder<tauri::Wry> {
             schedule_evaluate_and_enqueue_v1,
             schedule_list_events_v1,
             schedule_cancel_event_v1,
+            // Phase 6 E2EE Two-Device Sync, Blobs & Unified Backup/Restore commands
+            sync_get_status_v1,
+            sync_configure_v1,
+            sync_start_v1,
+            sync_list_conflicts_v1,
+            sync_resolve_conflict_v1,
+            blob_put_v1,
+            blob_get_v1,
+            backup_export_v1,
+            backup_inspect_v1,
+            backup_restore_v1,
         ])
         .events(collect_events![TaskEventV1])
         .typ::<GenerateOutcomePayloadV1>()
         .typ::<MemoryExtractOutcomePayloadV1>()
         .typ::<MemoryCompressOutcomePayloadV1>()
         .typ::<ProactiveDeliverOutcomePayloadV1>()
+        .typ::<SyncRunOutcomePayloadV1>()
 }
 
 pub fn export_bindings(path: &str) -> Result<(), String> {
@@ -608,6 +624,57 @@ mod tests {
         for key in ["threadNotFound", "scheduledEventNotFound"] {
             let _err: IpcErrorV1 =
                 serde_json::from_value(root["errors"][key].clone()).unwrap();
+        }
+    }
+
+    #[test]
+    fn phase6_golden_contract_fixtures_deserialize_strictly() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../plans/contracts/phase6-v1.fixtures.json");
+        let raw = std::fs::read_to_string(&path).expect("phase6 golden fixture file missing");
+        let root: serde_json::Value = serde_json::from_str(&raw).unwrap();
+
+        let _status: SyncStatusV1 = serde_json::from_value(root["syncStatus"].clone()).unwrap();
+        let _cfg_in: SyncConfigureInputV1 =
+            serde_json::from_value(root["configureInput"].clone()).unwrap();
+        let _start_in: SyncStartInputV1 =
+            serde_json::from_value(root["startInput"].clone()).unwrap();
+        let _outcome: SyncRunOutcomePayloadV1 =
+            serde_json::from_value(root["runOutcome"].clone()).unwrap();
+        let _list_in: SyncListConflictsInputV1 =
+            serde_json::from_value(root["listConflictsInput"].clone()).unwrap();
+        let _conflicts: Vec<SyncMergeRecordV1> =
+            serde_json::from_value(root["conflicts"].clone()).unwrap();
+        let _res_in: SyncResolveConflictInputV1 =
+            serde_json::from_value(root["resolveConflictInput"].clone()).unwrap();
+        let _blob_put: BlobPutInputV1 =
+            serde_json::from_value(root["blobPutInput"].clone()).unwrap();
+        let _blob_rec: BlobRecordV1 = serde_json::from_value(root["blobRecord"].clone()).unwrap();
+        let _blob_get: BlobGetInputV1 =
+            serde_json::from_value(root["blobGetInput"].clone()).unwrap();
+        let _blob_data: BlobDataV1 = serde_json::from_value(root["blobData"].clone()).unwrap();
+        let _exp_in: BackupExportInputV1 =
+            serde_json::from_value(root["backupExportInput"].clone()).unwrap();
+        let _exp_res: BackupExportResultV1 =
+            serde_json::from_value(root["backupExportResult"].clone()).unwrap();
+        let _insp_in: BackupInspectInputV1 =
+            serde_json::from_value(root["backupInspectInput"].clone()).unwrap();
+        let _manifest: BackupManifestV1 =
+            serde_json::from_value(root["backupManifest"].clone()).unwrap();
+        let _rest_in: BackupRestoreInputV1 =
+            serde_json::from_value(root["backupRestoreInput"].clone()).unwrap();
+        let _rest_res: BackupRestoreResultV1 =
+            serde_json::from_value(root["backupRestoreResult"].clone()).unwrap();
+        for key in [
+            "syncNotConfigured",
+            "syncRemoteNotInitialized",
+            "syncPassphraseMismatch",
+            "syncConflictNotFound",
+            "blobNotFound",
+            "backupPassphraseRequired",
+            "restoreBlockedActiveTasks",
+        ] {
+            let _err: IpcErrorV1 = serde_json::from_value(root["errors"][key].clone()).unwrap();
         }
     }
 }

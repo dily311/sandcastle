@@ -73,6 +73,16 @@ export const commands = {
 	scheduleEvaluateAndEnqueueV1: (input: EvaluateProactiveInputV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<ProactiveEvalResultV1_Serialize>("schedule_evaluate_and_enqueue_v1", { input }, options),
 	scheduleListEventsV1: (storyId: string, includeTerminal: boolean, options?: InvokeOptions) => __TAURI_INVOKE<ScheduledEventV1_Serialize[]>("schedule_list_events_v1", { storyId, includeTerminal }, options),
 	scheduleCancelEventV1: (eventId: string, options?: InvokeOptions) => __TAURI_INVOKE<ScheduledEventV1_Serialize>("schedule_cancel_event_v1", { eventId }, options),
+	syncGetStatusV1: (options?: InvokeOptions) => __TAURI_INVOKE<SyncStatusV1_Serialize>("sync_get_status_v1", undefined, options),
+	syncConfigureV1: (input: SyncConfigureInputV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<SyncStatusV1_Serialize>("sync_configure_v1", { input }, options),
+	syncStartV1: (input: SyncStartInputV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<TaskRecordV1_Serialize>("sync_start_v1", { input }, options),
+	syncListConflictsV1: (input: SyncListConflictsInputV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<SyncMergeRecordV1_Serialize[]>("sync_list_conflicts_v1", { input }, options),
+	syncResolveConflictV1: (input: SyncResolveConflictInputV1, options?: InvokeOptions) => __TAURI_INVOKE<SyncMergeRecordV1_Serialize>("sync_resolve_conflict_v1", { input }, options),
+	blobPutV1: (input: BlobPutInputV1, options?: InvokeOptions) => __TAURI_INVOKE<BlobRecordV1>("blob_put_v1", { input }, options),
+	blobGetV1: (input: BlobGetInputV1, options?: InvokeOptions) => __TAURI_INVOKE<BlobDataV1>("blob_get_v1", { input }, options),
+	backupExportV1: (input: BackupExportInputV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<BackupExportResultV1>("backup_export_v1", { input }, options),
+	backupInspectV1: (input: BackupInspectInputV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<BackupManifestV1_Serialize>("backup_inspect_v1", { input }, options),
+	backupRestoreV1: (input: BackupRestoreInputV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<BackupRestoreResultV1>("backup_restore_v1", { input }, options),
 };
 
 /** Events */
@@ -141,6 +151,121 @@ export type AttemptRecordV1_Serialize = {
 
 export type AttemptStatusV1 = "running" | "completed" | "failed" | "cancelled" | "interrupted";
 
+export type BackupExportInputV1 = BackupExportInputV1_Serialize | BackupExportInputV1_Deserialize;
+
+export type BackupExportInputV1_Deserialize = {
+	destPath: string,
+	/**  Optional passphrase for E2EE XChaCha20-Poly1305 encryption of the backup file. */
+	passphrase?: string | null,
+};
+
+export type BackupExportInputV1_Serialize = {
+	destPath: string,
+	/**  Optional passphrase for E2EE XChaCha20-Poly1305 encryption of the backup file. */
+	passphrase: string | null,
+};
+
+export type BackupExportResultV1 = {
+	path: string,
+	archiveSha256: string,
+	/**  Decimal u64 archive byte length. */
+	byteLen: string,
+	encrypted: boolean,
+	schemaVersion: number,
+	peopleCount: number,
+	storiesCount: number,
+	eventsCount: number,
+	libraryItemsCount: number,
+	memoryItemsCount: number,
+	blobsCount: number,
+	/**  Decimal i64 Unix epoch milliseconds. */
+	exportedAtMs: string,
+};
+
+export type BackupInspectInputV1 = BackupInspectInputV1_Serialize | BackupInspectInputV1_Deserialize;
+
+export type BackupInspectInputV1_Deserialize = {
+	sourcePath: string,
+	passphrase?: string | null,
+};
+
+export type BackupInspectInputV1_Serialize = {
+	sourcePath: string,
+	passphrase: string | null,
+};
+
+export type BackupManifestV1 = BackupManifestV1_Serialize | BackupManifestV1_Deserialize;
+
+export type BackupManifestV1_Deserialize = {
+	formatVersion: number,
+	schemaVersion: number,
+	databaseId: string,
+	deviceId: string,
+	encrypted: boolean,
+	keyFingerprint?: string | null,
+	payloadSha256: string,
+	peopleCount: number,
+	storiesCount: number,
+	eventsCount: number,
+	libraryItemsCount: number,
+	memoryItemsCount: number,
+	blobsCount: number,
+	/**  Decimal i64 Unix epoch milliseconds. */
+	exportedAtMs: string,
+	valid: boolean,
+};
+
+export type BackupManifestV1_Serialize = {
+	formatVersion: number,
+	schemaVersion: number,
+	databaseId: string,
+	deviceId: string,
+	encrypted: boolean,
+	keyFingerprint: string | null,
+	payloadSha256: string,
+	peopleCount: number,
+	storiesCount: number,
+	eventsCount: number,
+	libraryItemsCount: number,
+	memoryItemsCount: number,
+	blobsCount: number,
+	/**  Decimal i64 Unix epoch milliseconds. */
+	exportedAtMs: string,
+	valid: boolean,
+};
+
+export type BackupRestoreInputV1 = BackupRestoreInputV1_Serialize | BackupRestoreInputV1_Deserialize;
+
+export type BackupRestoreInputV1_Deserialize = {
+	sourcePath: string,
+	passphrase?: string | null,
+	mode: BackupRestoreModeV1,
+	confirmReplace?: boolean | null,
+};
+
+export type BackupRestoreInputV1_Serialize = {
+	sourcePath: string,
+	passphrase: string | null,
+	mode: BackupRestoreModeV1,
+	confirmReplace: boolean | null,
+};
+
+export type BackupRestoreModeV1 = "merge" | "replace";
+
+export type BackupRestoreResultV1 = {
+	mode: BackupRestoreModeV1,
+	preRestoreBackupPath: string,
+	peopleRestored: number,
+	storiesRestored: number,
+	eventsRestored: number,
+	libraryItemsRestored: number,
+	memoryItemsRestored: number,
+	blobsRestored: number,
+	autoForksCreated: number,
+	/**  Decimal i64 Unix epoch milliseconds. */
+	restoredAtMs: string,
+};
+
 export type BeliefSourceKindV1 = "witnessed" | "heard" | "inferred" | "user";
 
 export type BeliefStatusV1 = "active" | "stale";
@@ -157,6 +282,30 @@ export type BindStoryLibraryInputV1_Serialize = {
 	storyId: string,
 	presetId: string | null,
 	lorebookIds: string[],
+};
+
+export type BlobDataV1 = {
+	sha256: string,
+	mimeType: string,
+	byteLen: number,
+	dataB64: string,
+};
+
+export type BlobGetInputV1 = {
+	sha256: string,
+};
+
+export type BlobPutInputV1 = {
+	mimeType: string,
+	dataB64: string,
+};
+
+export type BlobRecordV1 = {
+	sha256: string,
+	mimeType: string,
+	byteLen: number,
+	/**  Decimal i64 Unix epoch milliseconds. */
+	createdAt: string,
 };
 
 export type BudgetPolicyV1 = BudgetPolicyV1_Serialize | BudgetPolicyV1_Deserialize;
@@ -1526,6 +1675,183 @@ export type StoryTimelineV1_Serialize = {
 };
 
 export type SurfaceKindV1 = "dm" | "group" | "call" | "board" | "letter" | "notice";
+
+export type SyncConfigureInputV1 = SyncConfigureInputV1_Serialize | SyncConfigureInputV1_Deserialize;
+
+export type SyncConfigureInputV1_Deserialize = {
+	targetKind: SyncTargetKindV1,
+	folderPath?: string | null,
+	driveClientId?: string | null,
+	driveAccountHint?: string | null,
+	/**  Optional E2EE passphrase (stored ONLY in OS SecretStore; omitted = keep existing). */
+	passphrase?: string | null,
+	/**  Optional Google Drive OAuth token JSON (stored ONLY in OS SecretStore; omitted = keep existing). */
+	driveTokenJson?: string | null,
+	clearPassphrase?: boolean | null,
+	clearDriveToken?: boolean | null,
+};
+
+export type SyncConfigureInputV1_Serialize = {
+	targetKind: SyncTargetKindV1,
+	folderPath: string | null,
+	driveClientId: string | null,
+	driveAccountHint: string | null,
+	/**  Optional E2EE passphrase (stored ONLY in OS SecretStore; omitted = keep existing). */
+	passphrase: string | null,
+	/**  Optional Google Drive OAuth token JSON (stored ONLY in OS SecretStore; omitted = keep existing). */
+	driveTokenJson: string | null,
+	clearPassphrase: boolean | null,
+	clearDriveToken: boolean | null,
+};
+
+export type SyncConflictActionV1 = "mark_resolved" | "keep_original_soft_delete_fork" | "keep_fork_soft_delete_original";
+
+export type SyncListConflictsInputV1 = SyncListConflictsInputV1_Serialize | SyncListConflictsInputV1_Deserialize;
+
+export type SyncListConflictsInputV1_Deserialize = {
+	storyId?: string | null,
+	unresolvedOnly?: boolean | null,
+};
+
+export type SyncListConflictsInputV1_Serialize = {
+	storyId: string | null,
+	unresolvedOnly: boolean | null,
+};
+
+export type SyncMergeKindV1 = "auto_fork" | "event_edit_conflict" | "entity_lww_resolved";
+
+export type SyncMergeRecordV1 = SyncMergeRecordV1_Serialize | SyncMergeRecordV1_Deserialize;
+
+export type SyncMergeRecordV1_Deserialize = {
+	id: string,
+	syncRunId: string,
+	kind: SyncMergeKindV1,
+	storyId: string,
+	forkStoryId?: string | null,
+	/**  Decimal i64 sequence number when applicable. */
+	forkSeq?: string | null,
+	remoteDeviceId: string,
+	eventUid?: string | null,
+	detailsJson: string,
+	resolved: boolean,
+	/**  Decimal i64 Unix epoch milliseconds. */
+	resolvedAt?: string | null,
+	/**  Decimal i64 Unix epoch milliseconds. */
+	createdAt: string,
+};
+
+export type SyncMergeRecordV1_Serialize = {
+	id: string,
+	syncRunId: string,
+	kind: SyncMergeKindV1,
+	storyId: string,
+	forkStoryId: string | null,
+	/**  Decimal i64 sequence number when applicable. */
+	forkSeq: string | null,
+	remoteDeviceId: string,
+	eventUid: string | null,
+	detailsJson: string,
+	resolved: boolean,
+	/**  Decimal i64 Unix epoch milliseconds. */
+	resolvedAt: string | null,
+	/**  Decimal i64 Unix epoch milliseconds. */
+	createdAt: string,
+};
+
+export type SyncResolveConflictInputV1 = {
+	conflictId: string,
+	action: SyncConflictActionV1,
+};
+
+export type SyncRunModeV1 = "full" | "push_only" | "pull_only";
+
+export type SyncRunOutcomePayloadV1 = SyncRunOutcomePayloadV1_Serialize | SyncRunOutcomePayloadV1_Deserialize;
+
+export type SyncRunOutcomePayloadV1_Deserialize = {
+	syncRunId: string,
+	targetKind: SyncTargetKindV1,
+	mode: SyncRunModeV1,
+	pushedBundleSha256?: string | null,
+	blobsUploaded: number,
+	blobsDownloaded: number,
+	bundlesApplied: number,
+	idempotentSkips: number,
+	eventsMerged: number,
+	autoForksCreated: number,
+	editConflictsRecorded: number,
+	/**  Decimal i64 Unix epoch milliseconds. */
+	completedAtMs: string,
+};
+
+export type SyncRunOutcomePayloadV1_Serialize = {
+	syncRunId: string,
+	targetKind: SyncTargetKindV1,
+	mode: SyncRunModeV1,
+	pushedBundleSha256: string | null,
+	blobsUploaded: number,
+	blobsDownloaded: number,
+	bundlesApplied: number,
+	idempotentSkips: number,
+	eventsMerged: number,
+	autoForksCreated: number,
+	editConflictsRecorded: number,
+	/**  Decimal i64 Unix epoch milliseconds. */
+	completedAtMs: string,
+};
+
+export type SyncStartInputV1 = SyncStartInputV1_Serialize | SyncStartInputV1_Deserialize;
+
+export type SyncStartInputV1_Deserialize = {
+	requestId: string,
+	mode: SyncRunModeV1,
+	/**  Must be explicitly `Some(true)` to initialize an empty remote target's `meta/sync_meta.json`. */
+	allowInitializeRemote?: boolean | null,
+};
+
+export type SyncStartInputV1_Serialize = {
+	requestId: string,
+	mode: SyncRunModeV1,
+	/**  Must be explicitly `Some(true)` to initialize an empty remote target's `meta/sync_meta.json`. */
+	allowInitializeRemote: boolean | null,
+};
+
+export type SyncStatusV1 = SyncStatusV1_Serialize | SyncStatusV1_Deserialize;
+
+export type SyncStatusV1_Deserialize = {
+	deviceId: string,
+	targetKind: SyncTargetKindV1,
+	folderPath?: string | null,
+	driveClientId?: string | null,
+	driveAccountHint?: string | null,
+	hasPassphrase: boolean,
+	hasDriveToken: boolean,
+	keyFingerprint?: string | null,
+	/**  Decimal i64 Unix epoch milliseconds. */
+	lastSyncAtMs?: string | null,
+	lastSyncStatus: string,
+	lastSyncError?: string | null,
+	localBlobCount: number,
+	unresolvedConflictCount: number,
+};
+
+export type SyncStatusV1_Serialize = {
+	deviceId: string,
+	targetKind: SyncTargetKindV1,
+	folderPath: string | null,
+	driveClientId: string | null,
+	driveAccountHint: string | null,
+	hasPassphrase: boolean,
+	hasDriveToken: boolean,
+	keyFingerprint: string | null,
+	/**  Decimal i64 Unix epoch milliseconds. */
+	lastSyncAtMs: string | null,
+	lastSyncStatus: string,
+	lastSyncError: string | null,
+	localBlobCount: number,
+	unresolvedConflictCount: number,
+};
+
+export type SyncTargetKindV1 = "none" | "folder" | "google_drive";
 
 export type TaskErrorV1 = {
 	code: string,
