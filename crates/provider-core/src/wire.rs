@@ -12,6 +12,9 @@ pub const MAX_STREAM_TOTAL_BYTES: usize = 8 * 1024 * 1024;
 pub const MAX_MODELS_BODY_BYTES: usize = 4 * 1024 * 1024;
 pub(crate) const STUDIO: &str = "https://generativelanguage.googleapis.com";
 pub(crate) const ANTHROPIC: &str = "https://api.anthropic.com";
+pub(crate) const NOVELAI: &str = "https://text.novelai.net/oa/v1";
+// The listing endpoint is empty for some subscription tiers.
+const NOVELAI_MODELS: [&str; 2] = ["glm-4-6", "xialong-v1"];
 pub(crate) type Sink<'a> = dyn for<'b> FnMut(&'b str) + Send + 'a;
 pub(crate) fn builder() -> reqwest::ClientBuilder {
     Client::builder()
@@ -125,6 +128,7 @@ async fn pinned(url: &Url) -> Result<Client> {
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Wire {
     OpenAi,
+    NovelAi,
     Gemini,
     Claude,
 }
@@ -136,6 +140,7 @@ struct Endpoint {
 pub struct OpenAiCompatAdapter(Endpoint);
 pub struct GeminiAiStudioAdapter(Endpoint);
 pub struct ClaudeAdapter(Endpoint);
+pub struct NovelAiAdapter(Endpoint);
 impl OpenAiCompatAdapter {
     pub fn new(base: &str, key: Option<&str>) -> Result<Self> {
         let base = validate_openai_base_url(base)?;
@@ -181,7 +186,17 @@ macro_rules! fixed_endpoint {
 }
 fixed_endpoint!(ClaudeAdapter, ANTHROPIC, Wire::Claude);
 fixed_endpoint!(GeminiAiStudioAdapter, STUDIO, Wire::Gemini);
-fn openai_body(req: &GenerateRequest, host: &str) -> Value {
+fixed_endpoint!(NovelAiAdapter, NOVELAI, Wire::NovelAi);
+fn novelai_body(req: &GenerateRequest) -> Value {
+    let mut body = json!({"model":req.model,"messages":openai_messages(req),"stream":true,
+        "max_tokens":req.max_output_tokens,"enable_thinking":req.thinking_level.is_some()});
+    if let Some(k) = req.top_k {
+        body["top_k"] = k.into();
+    }
+    options(&mut body, req);
+    body
+}
+fn openai_messages(req: &GenerateRequest) -> Vec<Value> {
     let mut messages = vec![];
     if !req.zones.fixed_system.is_empty() {
         messages.push(json!({"role":"system","content":req.zones.fixed_system}));
@@ -192,7 +207,10 @@ fn openai_body(req: &GenerateRequest, host: &str) -> Value {
     {
         messages.push(json!({"role":if m.model{"assistant"}else{"user"},"content":m.text}));
     }
-    let mut body = json!({"model":req.model,"messages":messages,"stream":true});
+    messages
+}
+fn openai_body(req: &GenerateRequest, host: &str) -> Value {
+    let mut body = json!({"model":req.model,"messages":openai_messages(req),"stream":true});
     if matches!(
         host,
         "api.openai.com" | "openrouter.ai" | "integrate.api.nvidia.com" | "api.deepseek.com"
@@ -255,6 +273,7 @@ impl Endpoint {
                     "/chat/completions".to_owned(),
                     openai_body(r, url.host_str().unwrap_or_default()),
                 ),
+                Wire::NovelAi => ("/chat/completions".into(), novelai_body(r)),
                 Wire::Claude => ("/v1/messages".into(), claude_body(r)),
                 Wire::Gemini => (
                     format!("/v1beta/models/{}:streamGenerateContent?alt=sse", r.model),
@@ -264,7 +283,7 @@ impl Endpoint {
             client.post(format!("{}{path}", self.base)).json(&body)
         } else {
             let path = match self.wire {
-                Wire::OpenAi => "/models",
+                Wire::OpenAi | Wire::NovelAi => "/models",
                 Wire::Claude => "/v1/models",
                 Wire::Gemini => "/v1beta/models?pageSize=1000",
             };
@@ -277,7 +296,7 @@ impl Endpoint {
             reqwest::header::HeaderValue::from_str(key).map_err(|_| ProviderError::Auth)?;
         header.set_sensitive(true);
         Ok(match self.wire {
-            Wire::OpenAi => request.bearer_auth(key),
+            Wire::OpenAi | Wire::NovelAi => request.bearer_auth(key),
             Wire::Claude => request
                 .header("x-api-key", header)
                 .header("anthropic-version", "2023-06-01"),
@@ -306,6 +325,9 @@ impl Endpoint {
                 }
             })
             .collect();
+        if self.wire == Wire::NovelAi && models.is_empty() {
+            models = NOVELAI_MODELS.map(String::from).into();
+        }
         models.sort();
         Ok(models)
     }
@@ -322,6 +344,7 @@ impl Endpoint {
             Wire::OpenAi => ("openai", self.base.as_str()),
             Wire::Gemini => ("gemini", ""),
             Wire::Claude => ("claude", ""),
+            Wire::NovelAi => ("novelai", ""),
         };
         Pricing::resolve(kind, &r.model, base, chrono::Utc::now().timestamp_millis())
             .map_err(ProviderCallError::unbilled)?;
@@ -369,6 +392,7 @@ macro_rules! adapter {
 adapter!(OpenAiCompatAdapter);
 adapter!(ClaudeAdapter);
 adapter!(GeminiAiStudioAdapter);
+adapter!(NovelAiAdapter);
 pub(crate) async fn list(req: RequestBuilder, cancel: &CancellationToken) -> Result<Value> {
     let read = async {
         let mut res = req
@@ -495,7 +519,7 @@ impl Sse {
                 Some("error") => return Err(ProviderError::Stream),
                 _ => {}
             },
-            Wire::OpenAi => {
+            Wire::OpenAi | Wire::NovelAi => {
                 self.emit(&v["choices"][0]["delta"]["content"], sink);
                 if let Some(u) = v.get("usage").filter(|v| !v.is_null()) {
                     self.input = count(u, "prompt_tokens")?.or(self.input);
@@ -528,7 +552,7 @@ impl Sse {
                     .collect::<Vec<_>>()
                     .join("\n");
                 self.buffer.clear();
-                if payload.trim() == "[DONE]" && wire == Wire::OpenAi {
+                if payload.trim() == "[DONE]" && matches!(wire, Wire::OpenAi | Wire::NovelAi) {
                     self.finished = true
                 } else if !payload.is_empty() {
                     self.frame(

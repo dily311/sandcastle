@@ -42,6 +42,8 @@ pub enum ProviderError {
     ProfileNotFound,
     #[error("PAID_CALL_DISABLED")]
     PaidCallDisabled,
+    #[error("PROVIDER_MANUAL_ONLY")]
+    ManualOnly,
     #[error("BUDGET_EXCEEDED")]
     BudgetExceeded,
     #[error("CONTEXT_LIMIT_EXCEEDED")]
@@ -91,7 +93,7 @@ fn canonical_base(kind: &str, base: &str) -> Result<String> {
         "fake" => Ok(String::new()),
         "vertex" => Ok(validate_location(base)?.into()),
         "openai" => validate_openai_base_url(base),
-        "gemini" | "claude" if base.is_empty() => Ok(String::new()),
+        "gemini" | "claude" | "novelai" if base.is_empty() => Ok(String::new()),
         _ => Err(ProviderError::Validation),
     }
 }

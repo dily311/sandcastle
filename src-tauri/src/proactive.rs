@@ -560,7 +560,7 @@ impl ProactiveDeliverExecutor {
                 })
                 .await;
             let skip = match result {
-                Err(Domain(code @ ("BUDGET_EXCEEDED" | "PAID_CALL_DISABLED" | "CACHE_EPOCH_CHANGED"))) => Some(code),
+                Err(Domain(code @ ("BUDGET_EXCEEDED" | "PAID_CALL_DISABLED" | "PROVIDER_MANUAL_ONLY" | "CACHE_EPOCH_CHANGED"))) => Some(code),
                 other => other?,
             };
             if let Some(reason) = skip {

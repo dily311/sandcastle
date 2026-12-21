@@ -42,6 +42,7 @@ pub(crate) fn provider_error(e: p::ProviderError) -> s::StoryCoreError {
         SecretStoreError => "SECRET_STORE_ERROR",
         ProfileNotFound => "PROVIDER_PROFILE_NOT_FOUND",
         PaidCallDisabled => "PAID_CALL_DISABLED",
+        ManualOnly => "PROVIDER_MANUAL_ONLY",
         BudgetExceeded => "BUDGET_EXCEEDED",
         ContextLimitExceeded { .. } => "CONTEXT_LIMIT_EXCEEDED",
         Validation | InvalidUsage => "VALIDATION_ERROR",

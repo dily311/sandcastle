@@ -91,6 +91,7 @@ fn req() -> GenerateRequest {
 async fn wire_streams() {
     let cases=[
  (Wire::OpenAi,"gpt-5","data: {\"choices\":[{\"delta\":{\"reasoning_content\":\"secret\",\"content\":\"한국\"}}],\"usage\":{\"prompt_tokens\":4,\"completion_tokens\":2}}\n\ndata: [DONE]\n\n"),
+ (Wire::NovelAi,"glm-4-6","data: {\"choices\":[{\"delta\":{\"reasoning_content\":\"secret\",\"content\":\"한국\"}}],\"usage\":{\"prompt_tokens\":4,\"completion_tokens\":2}}\n\ndata: [DONE]\n\n"),
  (Wire::Claude,"claude-opus-4-5","data: {\"type\":\"message_start\",\"message\":{\"usage\":{\"input_tokens\":4,\"cache_read_input_tokens\":1,\"cache_creation_input_tokens\":1}}}\n\ndata: {\"type\":\"content_block_delta\",\"delta\":{\"type\":\"text_delta\",\"text\":\"한국\"}}\n\ndata: {\"type\":\"message_delta\",\"usage\":{\"output_tokens\":2}}\n\ndata: {\"type\":\"message_stop\"}\n\n"),
  (Wire::Gemini,"gemini-2.5-pro","data: {\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"한국\"}]},\"finishReason\":\"STOP\"}],\"usageMetadata\":{\"promptTokenCount\":4,\"candidatesTokenCount\":2}}\n\n")];
     for (wire, model, data) in cases {
@@ -102,6 +103,7 @@ async fn wire_streams() {
                     Box::new(GeminiAiStudioAdapter::new_with_test_endpoint(base, "TOKEN"))
                 }
                 Wire::Claude => Box::new(ClaudeAdapter::new_with_test_endpoint(base, "TOKEN")),
+                Wire::NovelAi => Box::new(NovelAiAdapter::new_with_test_endpoint(base, "TOKEN")),
             };
             let mut r = req();
             r.model = model.into();
@@ -113,6 +115,8 @@ async fn wire_streams() {
             assert!(!sent.lines().next().unwrap().contains("token"));
             if wire == Wire::OpenAi {
                 assert!(!sent.contains("authorization"))
+            } else if wire == Wire::NovelAi {
+                assert!(sent.contains("authorization: bearer token"))
             } else {
                 assert!(sent.contains("key: token"))
             }
@@ -279,6 +283,41 @@ fn wire_prefix_bytes_stay_identical_when_zone2_trims_under_full_context() {
         trimmed_turns >= 4,
         "expected Zone 2 trimming under full context on >=4 turns, saw {trimmed_turns}"
     );
+}
+#[tokio::test]
+async fn novelai_request_shape_and_model_fallback() {
+    let mut r = req();
+    r.model = "glm-4-6".into();
+    r.top_k = Some(40);
+    let body = novelai_body(&r);
+    assert_eq!(body["messages"][0], json!({"role":"system","content":"sys"}));
+    assert_eq!(body["top_k"], 40);
+    assert_eq!(body["enable_thinking"], false);
+    for unsupported in ["stream_options", "reasoning_effort", "max_completion_tokens"] {
+        assert!(body.get(unsupported).is_none());
+    }
+    let (url, join) = server(200, r#"{"object":"list","data":[]}"#.into());
+    let adapter = NovelAiAdapter::new_with_test_endpoint(url, "TOKEN");
+    let models = adapter.list_models(&CancellationToken::new()).await.unwrap();
+    assert_eq!(models, NOVELAI_MODELS);
+    join.join().unwrap();
+    assert!(NovelAiAdapter::new("https://elsewhere.test", "TOKEN").is_err());
+}
+#[test]
+fn novelai_never_runs_without_a_person() {
+    let mut db = rusqlite::Connection::open_in_memory().unwrap();
+    db.execute_batch(SCHEMA_V1_SQL).unwrap();
+    db.execute_batch(
+        "INSERT INTO provider_profiles VALUES('n','N','novelai','','glm-4-6',NULL,8000,500,1,0,0);
+         UPDATE budget_policy SET auto_paid_enabled=1;",
+    )
+    .unwrap();
+    let tx = db.transaction().unwrap();
+    let reserve = |kind: &str| BudgetLedger::reserve(&tx, "n", kind, kind, 0, chrono::Utc::now());
+    for kind in ["memory_extract", "memory_compress", "proactive_contact"] {
+        assert!(matches!(reserve(kind), Err(ProviderError::ManualOnly)));
+    }
+    reserve("main_generate").unwrap();
 }
 #[tokio::test]
 async fn caps_and_listing() {

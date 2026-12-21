@@ -76,13 +76,20 @@ impl BudgetLedger {
         }
         let snap = Self::snapshot(tx, now)?;
         let p = snap.policy;
-        if !p.auto_paid_enabled
-            && matches!(
-                kind,
-                "memory_extract" | "memory_compress" | "proactive_contact"
-            )
-        {
-            return Err(ProviderError::PaidCallDisabled);
+        if matches!(
+            kind,
+            "memory_extract" | "memory_compress" | "proactive_contact"
+        ) {
+            if !p.auto_paid_enabled {
+                return Err(ProviderError::PaidCallDisabled);
+            }
+            // NovelAI's terms require a person to start every generation.
+            if tx
+                .prepare("SELECT 1 FROM provider_profiles WHERE id=? AND provider_kind='novelai'")?
+                .exists([profile])?
+            {
+                return Err(ProviderError::ManualOnly);
+            }
         }
         for (spent, limit) in [
             (snap.daily_spent_microusd, p.daily_limit_microusd),
@@ -284,7 +291,8 @@ impl Pricing {
             r
         };
         p.base = region(match kind {
-            "fake" => return Ok(p),
+            // NovelAI text is covered by the subscription.
+            "fake" | "novelai" => return Ok(p),
             "vertex" | "gemini" => match model {
                 "gemini-helium" | "gemini-4-helium" | "gemini-4-hydrogen" => {
                     rates(1500000, 75000, 0, 7500000)

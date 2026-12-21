@@ -271,6 +271,7 @@ fn adapter(store: &StoryStore, profile: &p::ProviderProfile, key: Option<&str>) 
         "openai" => Ok(Box::new(p::OpenAiCompatAdapter::new(&base, Some(raw))?)),
         "gemini" => Ok(Box::new(p::GeminiAiStudioAdapter::new(&base, raw)?)),
         "claude" => Ok(Box::new(p::ClaudeAdapter::new(&base, raw)?)),
+        "novelai" => Ok(Box::new(p::NovelAiAdapter::new(&base, raw)?)),
         _ => Err(p::ProviderError::Validation),
     }
 }
