@@ -165,7 +165,7 @@ struct Responses {
 impl Work {
     fn prompts(&self) -> (&'static str, Vec<String>, usize) {
         match self {
-            Self::Extract(span, episode) => (extract::INSTRUCTIONS, vec![span.prompt(*episode)], extract::MAX_EXTRACT_RESPONSE_BYTES),
+            Self::Extract(span, episode) => (extract::INSTRUCTIONS, vec![span.prompt(*episode, tavern::strip_variables)], extract::MAX_EXTRACT_RESPONSE_BYTES),
             Self::Compress(plan, hint) => (compress::INSTRUCTIONS, plan.prompts(hint.as_deref()), compress::MAX_COMPRESS_RESPONSE_BYTES),
         }
     }

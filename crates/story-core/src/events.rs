@@ -699,6 +699,41 @@ pub fn search(
     Ok(rows.collect::<rusqlite::Result<_>>()?)
 }
 
+pub struct Mention {
+    pub seq: i64,
+    pub at_ms: i64,
+    pub kind: String,
+    pub body: String,
+}
+/// Visible events whose body matches a full-text query, oldest first. Starts from the index, so
+/// a long story costs only its matches.
+pub fn events_mentioning(
+    tx: &Transaction<'_>,
+    id: &str,
+    query: &str,
+    upto: i64,
+) -> Result<Vec<Mention>> {
+    let mut stmt = tx.prepare_cached(&format!(
+        "{LINE} SELECT e.seq,e.at_ms,e.kind,e.body FROM event_body_fts f
+         CROSS JOIN event_fts_map m ON m.id=f.rowid
+         CROSS JOIN line l ON l.story_id=m.story_id AND m.seq<=min(l.upto_seq,?3)
+         CROSS JOIN event e ON e.story_id=m.story_id AND e.seq=m.seq
+         WHERE event_body_fts MATCH ?2 AND e.deleted=0 AND e.purged=0
+         AND NOT EXISTS(SELECT 1 FROM line n JOIN event x ON x.story_id=n.story_id AND x.seq=e.seq
+             WHERE n.depth<l.depth AND x.seq<=n.upto_seq)
+         ORDER BY e.seq"
+    ))?;
+    let rows = stmt.query_map(params![id, query, upto], |r| {
+        Ok(Mention {
+            seq: r.get(0)?,
+            at_ms: r.get(1)?,
+            kind: r.get(2)?,
+            body: r.get(3)?,
+        })
+    })?;
+    Ok(rows.collect::<rusqlite::Result<_>>()?)
+}
+
 pub fn find_user_event_for_request(
     tx: &Transaction<'_>,
     original: &str,

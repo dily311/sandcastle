@@ -105,6 +105,12 @@ export const commands = {
 	stickerPackImportV1: (input: StickerPackImportInputV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<StickerPackImportResultV1_Serialize>("sticker_pack_import_v1", { input }, options),
 	/**  Accepts ttf, otf, woff, and woff2. Returns one item per family. */
 	fontImportV1: (sourcePaths: string[], options?: InvokeOptions) => __TAURI_INVOKE<LibraryItemV1_Serialize[]>("font_import_v1", { sourcePaths }, options),
+	/**  Values and filled panels after `at_seq`, or now without it. */
+	storyVariablesV1: (storyId: string, atSeq: string | null, options?: InvokeOptions) => __TAURI_INVOKE<StoryVariablesV1_Serialize>("story_variables_v1", { storyId, atSeq }, options),
+	/**  Every change in story order, for graphs and "back to this message". */
+	storyVariableHistoryV1: (storyId: string, options?: InvokeOptions) => __TAURI_INVOKE<VariableStepV1_Serialize[]>("story_variable_history_v1", { storyId }, options),
+	/**  Changes values by hand. The change belongs to this branch, like a message. */
+	storyVariablesSetV1: (storyId: string, values: VariableValueV1[], options?: InvokeOptions) => __TAURI_INVOKE<StoryVariablesV1_Serialize>("story_variables_set_v1", { storyId, values }, options),
 	storyListCastV1: (storyId: string, options?: InvokeOptions) => __TAURI_INVOKE<CastMemberV1[]>("story_list_cast_v1", { storyId }, options),
 	storyAddCastMemberV1: (storyId: string, personId: string, options?: InvokeOptions) => __TAURI_INVOKE<CastMemberV1[]>("story_add_cast_member_v1", { storyId, personId }, options),
 	storyRemoveCastMemberV1: (storyId: string, personId: string, options?: InvokeOptions) => __TAURI_INVOKE<CastMemberV1[]>("story_remove_cast_member_v1", { storyId, personId }, options),
@@ -1147,7 +1153,7 @@ export type LibraryItemV1_Serialize = {
 	deletedAtMs: string | null,
 };
 
-export type LibraryKindV1 = "preset" | "lorebook" | "regex" | "quick_reply" | "sticker_pack" | "font";
+export type LibraryKindV1 = "preset" | "lorebook" | "regex" | "quick_reply" | "sticker_pack" | "font" | "status_panel";
 
 export type LibraryScopeV1 = "global" | "character" | "story";
 
@@ -1767,6 +1773,13 @@ export type RegexPreviewResultV1 = {
 	outputText: string,
 	appliedRuleCount: number,
 	skippedRuleCount: number,
+};
+
+export type RenderedPanelV1 = {
+	itemId: string,
+	name: string,
+	/**  The author's HTML with escaped values. Show it in a sandboxed frame. */
+	html: string,
 };
 
 export type ResolveHeldDraftResultV1 = ResolveHeldDraftResultV1_Serialize | ResolveHeldDraftResultV1_Deserialize;
@@ -2395,6 +2408,40 @@ export type StoryTimelineV1_Serialize = {
 	databaseId: string,
 	revision: string,
 	events: EventRecordV1_Serialize[],
+};
+
+export type StoryVariableV1 = StoryVariableV1_Serialize | StoryVariableV1_Deserialize;
+
+export type StoryVariableV1_Deserialize = {
+	key: string,
+	/**  JSON text of a string, number, or boolean. `null` when unset. */
+	valueJson: string,
+	/**  Whether a status panel defines it. */
+	defined: boolean,
+	/**  The message that last changed it. Absent while the default applies. */
+	changedSeq?: string | null,
+};
+
+export type StoryVariableV1_Serialize = {
+	key: string,
+	/**  JSON text of a string, number, or boolean. `null` when unset. */
+	valueJson: string,
+	/**  Whether a status panel defines it. */
+	defined: boolean,
+	/**  The message that last changed it. Absent while the default applies. */
+	changedSeq: string | null,
+};
+
+export type StoryVariablesV1 = StoryVariablesV1_Serialize | StoryVariablesV1_Deserialize;
+
+export type StoryVariablesV1_Deserialize = {
+	variables: StoryVariableV1_Deserialize[],
+	panels: RenderedPanelV1[],
+};
+
+export type StoryVariablesV1_Serialize = {
+	variables: StoryVariableV1_Serialize[],
+	panels: RenderedPanelV1[],
 };
 
 export type SurfaceKindV1 = "dm" | "group" | "call" | "board" | "letter" | "notice";
@@ -3221,6 +3268,7 @@ export type UtilityPromptsPatchV1_Deserialize = {
 	continueReply?: string | null,
 	regenerateReply?: string | null,
 	stickers?: string | null,
+	variables?: string | null,
 };
 
 export type UtilityPromptsPatchV1_Serialize = {
@@ -3232,6 +3280,7 @@ export type UtilityPromptsPatchV1_Serialize = {
 	continueReply: string | null,
 	regenerateReply: string | null,
 	stickers: string | null,
+	variables: string | null,
 };
 
 export type UtilityPromptsV1 = UtilityPromptsV1_Serialize | UtilityPromptsV1_Deserialize;
@@ -3246,6 +3295,8 @@ export type UtilityPromptsV1_Deserialize = {
 	regenerateReply?: string,
 	/**  `{{stickers}}` becomes the list. Used in phone chats that have stickers. */
 	stickers?: string,
+	/**  `{{variables}}` becomes the readable variables with their rules and values. */
+	variables?: string,
 };
 
 export type UtilityPromptsV1_Serialize = {
@@ -3258,6 +3309,31 @@ export type UtilityPromptsV1_Serialize = {
 	regenerateReply: string,
 	/**  `{{stickers}}` becomes the list. Used in phone chats that have stickers. */
 	stickers: string,
+	/**  `{{variables}}` becomes the readable variables with their rules and values. */
+	variables: string,
+};
+
+export type VariableStepV1 = VariableStepV1_Serialize | VariableStepV1_Deserialize;
+
+export type VariableStepV1_Deserialize = {
+	seq: string,
+	atMs: string,
+	key: string,
+	fromJson?: string | null,
+	toJson: string,
+};
+
+export type VariableStepV1_Serialize = {
+	seq: string,
+	atMs: string,
+	key: string,
+	fromJson: string | null,
+	toJson: string,
+};
+
+export type VariableValueV1 = {
+	key: string,
+	valueJson: string,
 };
 
 export type WorldFactKindV1 = "event" | "place" | "item" | "promise";

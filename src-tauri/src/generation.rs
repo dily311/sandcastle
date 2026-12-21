@@ -616,7 +616,7 @@ async fn generate_once(
             };
             chunks = chunks.saturating_add(1);
             if last.is_none_or(|t: std::time::Instant| t.elapsed().as_millis() >= 50) {
-                ctx.report_progress(chunks, None, public.to_owned());
+                ctx.report_progress(chunks, None, tavern::strip_variables(public));
                 last = Some(std::time::Instant::now());
             }
         })
@@ -648,6 +648,6 @@ async fn generate_once(
         false,
     )
     .text;
-    ctx.report_progress(chunks, Some(chunks), text.clone());
+    ctx.report_progress(chunks, Some(chunks), tavern::strip_variables(&text));
     Ok((text, dispatches, usage))
 }

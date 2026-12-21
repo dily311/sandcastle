@@ -74,6 +74,7 @@ const defaultUtilityPrompts = () => ({
 	continueReply: "Continue seamlessly from the end of the previous assistant message.",
 	regenerateReply: "Write an alternative in-character response.",
 	stickers: "Available stickers: {{stickers}}",
+	variables: "Current story state: {{variables}}",
 });
 
 function mockPerson(id: string, name = id, metaJson = "{}"): PersonRecordV1_Serialize {
@@ -305,6 +306,7 @@ export function createStage12MockHandlers(requireStoryReady: () => void): Stage1
 					continueReply: patch.utilityPrompts?.continueReply ?? settings.utilityPrompts.continueReply,
 					regenerateReply: patch.utilityPrompts?.regenerateReply ?? settings.utilityPrompts.regenerateReply,
 					stickers: patch.utilityPrompts?.stickers ?? settings.utilityPrompts.stickers,
+					variables: patch.utilityPrompts?.variables ?? settings.utilityPrompts.variables,
 				},
 			};
 			return structuredClone(settings);

@@ -2,6 +2,8 @@ pub mod contract;
 pub mod convert;
 pub mod archive_commands;
 pub mod archive_contract;
+pub mod variables_commands;
+pub mod variables_contract;
 pub mod extras_commands;
 pub mod extras_contract;
 pub mod notify_commands;
@@ -32,6 +34,8 @@ use crate::{diag::panic_log, AppState};
 pub use contract::*;
 pub use archive_commands::*;
 pub use archive_contract::*;
+pub use variables_commands::*;
+pub use variables_contract::*;
 pub use extras_commands::*;
 pub use extras_contract::*;
 pub use notify_commands::*;
@@ -160,6 +164,9 @@ pub fn specta_builder() -> Builder<tauri::Wry> {
             file_stage_v1,
             sticker_pack_import_v1,
             font_import_v1,
+            story_variables_v1,
+            story_variable_history_v1,
+            story_variables_set_v1,
             story_list_cast_v1,
             story_add_cast_member_v1,
             story_remove_cast_member_v1,

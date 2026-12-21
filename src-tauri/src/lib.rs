@@ -10,6 +10,7 @@ mod story_store;
 mod generation;
 mod tavern_io;
 mod packs_io;
+mod variables;
 #[cfg(feature = "phase0-fault-inject")]
 mod soak_driver;
 

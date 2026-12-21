@@ -20,6 +20,7 @@ fn on_phone(channel: &str) -> bool {
 struct Guidance {
     handoff: Option<String>,
     stickers: String,
+    variables: String,
 }
 impl Library {
     fn load(tx: &Tx<'_>, spec: &GenerateTaskSpecV1) -> s::Result<Self> {
@@ -94,6 +95,7 @@ struct Source {
     cutoff: i64,
     latest: i64,
     speakers: Vec<i64>,
+    variables: tavern::VariableState,
 }
 fn load(tx: &Tx<'_>, spec: GenerateTaskSpecV1) -> s::Result<Source> {
     let id = &spec.story_id;
@@ -133,6 +135,7 @@ fn load(tx: &Tx<'_>, spec: GenerateTaskSpecV1) -> s::Result<Source> {
         speakers: s::speaker_latest_seqs(tx, id, &viewers)?,
         viewers,
         library: Library::load(tx, &spec)?,
+        variables: crate::variables::replay(tx, id, &crate::variables::panels(tx, id)?, None)?.0,
         memory,
         memory_fingerprint,
         profile,
@@ -153,12 +156,15 @@ fn compute_effective_epoch_and_cutoff(events: &[s::EventRecord], epoch: i64, cut
 }
 struct Templates<'a> {
     ctx: RegexContext<'a>,
+    /// Presets may set their own values while the prompt is built. Those are not kept.
+    variables: tavern::VariableState,
     left: usize,
 }
 impl Templates<'_> {
     fn expand(&mut self, s: &str) -> s::Result<String> {
         let out = tavern::expand_macros_bounded(s, self.ctx.character, self.ctx.user, self.left.min(MAX_TEMPLATE_BLOCK_BYTES)).ok_or(LIMIT)?;
-        self.left -= out.len();
+        let out = if out.contains("::") { self.variables.expand(&out) } else { out };
+        self.left = self.left.checked_sub(out.len()).ok_or(LIMIT)?;
         Ok(out)
     }
 }
@@ -227,7 +233,7 @@ fn preset_blocks(preset: &tavern::Preset, templates: &mut Templates<'_>, system:
 fn turn(e: &s::EventRecord, depth: usize, ctx: RegexContext<'_>, processor: &RegexProcessor<'_>) -> s::Result<p::Message> {
     let model = e.kind == "assistant";
     let placement = if model { RegexPlacement::AiOutput } else { RegexPlacement::UserInput };
-    let body = processor.apply_prompt(&e.body, placement, &RegexContext { depth: depth as u32, ..ctx });
+    let body = processor.apply_prompt(&tavern::strip_variables(&e.body), placement, &RegexContext { depth: depth as u32, ..ctx });
     let date = chrono::DateTime::from_timestamp_millis(e.at_ms).ok_or(s::INVALID)?;
     Ok(p::Message {
         model,
@@ -282,6 +288,7 @@ fn assemble_generation(source: Source, guidance: Guidance) -> s::Result<Prepared
         now,
         latest,
         speakers,
+        variables,
         ..
     } = source;
     let (old, recent) = events.split_at(split);
@@ -294,8 +301,10 @@ fn assemble_generation(source: Source, guidance: Guidance) -> s::Result<Prepared
         user: &user,
         depth: 0,
     };
+    let state_lines = variables.prompt_lines();
     let mut templates = Templates {
         ctx,
+        variables,
         left: MAX_TOTAL_EXPANDED_TEMPLATE_BYTES,
     };
     let mut preset = None;
@@ -397,6 +406,9 @@ fn assemble_generation(source: Source, guidance: Guidance) -> s::Result<Prepared
         }
         line(&mut dynamic, &recap)?;
     }
+    if !state_lines.is_empty() {
+        line(&mut dynamic, &guidance.variables.replace("{{variables}}", &state_lines.join("\n")))?;
+    }
     line(&mut dynamic, "Memory:")?;
     let history = old
         .iter()
@@ -411,7 +423,7 @@ fn assemble_generation(source: Source, guidance: Guidance) -> s::Result<Prepared
     let input = spec
         .user_message_body
         .as_deref()
-        .map(|s| processor.apply_prompt(s, RegexPlacement::UserInput, &ctx))
+        .map(|s| processor.apply_prompt(&tavern::strip_variables(s), RegexPlacement::UserInput, &ctx))
         .unwrap_or_else(|| "Continue the story.".into());
     let model = spec.model_override.as_deref().unwrap_or(&profile.default_model);
     let counter = p::TokenCounter::new(&profile.provider_kind, model);
@@ -486,6 +498,7 @@ pub(super) async fn prepare(store: &StoryStore, spec: GenerateTaskSpecV1) -> s::
     let guidance = Guidance {
         handoff,
         stickers: prompts.stickers,
+        variables: prompts.variables,
     };
     let source = store.db.execute_read(move |tx| load(tx, spec)).await?;
     tokio::task::spawn_blocking(move || assemble_generation(source, guidance))
@@ -608,7 +621,7 @@ pub(crate) async fn preview_recall(store: &StoryStore, x: ipc::MemoryRecallPrevi
         _ => return Err(s::INVALID),
     };
     let absent = x.request_id.is_none();
-    let stickers = store.settings.get().utility_prompts.stickers;
+    let prompts = store.settings.get().utility_prompts;
     let mut spec = validate(GenerateTaskSpecV1 {
         story_id: x.story_id,
         channel: x.channel,
@@ -644,7 +657,8 @@ pub(crate) async fn preview_recall(store: &StoryStore, x: ipc::MemoryRecallPrevi
         let Some((short, recalled)) = explicit else {
             let guidance = Guidance {
                 handoff: None,
-                stickers,
+                stickers: prompts.stickers,
+                variables: prompts.variables,
             };
             let snapshot = assemble_generation(source, guidance)?.snapshot;
             return Ok(snapshot.recall.into_preview(snapshot.spec.story_id));

@@ -140,6 +140,7 @@ pub fn snapshot(tx: &Transaction<'_>, id: &str, viewer: &str) -> Result<Snapshot
         .optional()?
         .unwrap_or_else(|| "modern".into());
     let mut events = timeline(tx, id, None, &[viewer.to_owned()], u32::MAX)?.events;
+    events.retain(|e| e.kind != "variables");
     events.sort_by_key(|e| (e.at_ms, e.seq));
     let mut chapters: Vec<Vec<EventRecord>> = vec![];
     let mut visible = BTreeMap::new();

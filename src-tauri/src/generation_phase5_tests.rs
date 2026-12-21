@@ -957,3 +957,50 @@ async fn stickers_are_offered_only_in_phone_rooms() {
     assert!(!preview_prompt(&env.store, spec).await.unwrap().zone1_system.contains("Sea/wave"));
     env.close().await;
 }
+
+#[tokio::test]
+async fn prompts_carry_current_values_instead_of_old_blocks() {
+    let env = setup(None).await;
+    env.store
+        .db
+        .execute_write(|tx| {
+            let item = |kind: &str, data: serde_json::Value| s::LibraryInput {
+                id: Some(kind.into()),
+                kind: kind.into(),
+                name: kind.into(),
+                scope: "global".into(),
+                scope_id: None,
+                enabled: true,
+                sort_order: 0,
+                data_json: data.to_string(),
+                raw_json: None,
+            };
+            let panel = serde_json::json!({"variables":[{"key":"hp","kind":"number","default":50,"aiWrite":true}]});
+            s::library_upsert(tx, item("status_panel", panel))?;
+            let preset = serde_json::json!({"prompts":[{"identifier":"a","content":"{{setvar::tone::calm}}Tone {{getvar::tone}}, hp {{getvar::hp}}, {{char}}."}]});
+            s::library_upsert(tx, item("preset", preset))?;
+            s::story_bind_library(tx, "s", Some("preset"), &[])?;
+            append(tx, "scene", "ouch <updateVar>{\"add\":{\"hp\":-8}}</updateVar>", &["y", "me"], 0)?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    let mut spec = pair_spec("vars");
+    spec.user_message_body = Some("rest {{setvar::hp::44}}".into());
+    let zones = prepare(&env.store, spec).await.unwrap().request.zones;
+    assert!(zones.fixed_system.contains("Tone calm, hp 42, Yuna."), "{}", zones.fixed_system);
+    assert!(zones.dynamic_context.contains("- hp (number, writable): 42"));
+    let messages: Vec<_> = zones.zone1_history.iter().chain(&zones.zone2_messages).map(|m| m.text.as_str()).collect();
+    assert_eq!(messages.len(), 2);
+    assert!(messages[0].ends_with(": ouch") && messages[1] == "rest ", "{messages:?}");
+    // Values set while building a prompt are not story values.
+    env.store
+        .db
+        .execute_read(|tx| {
+            assert!(ipc::view(tx, "s", None)?.variables.iter().all(|v| v.key != "tone"));
+            Ok(())
+        })
+        .await
+        .unwrap();
+    env.close().await;
+}

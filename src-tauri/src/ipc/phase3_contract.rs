@@ -19,6 +19,7 @@ pub enum LibraryKindV1 {
     QuickReply,
     StickerPack,
     Font,
+    StatusPanel,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]

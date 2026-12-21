@@ -1,6 +1,6 @@
-import type { LibraryItemV1_Serialize, LibraryKindV1, TavernArchiveCountsV1, commands } from "$/lib/bindings";
+import type { LibraryItemV1_Serialize, LibraryKindV1, StoryVariableV1, TavernArchiveCountsV1, commands } from "$/lib/bindings";
 
-type ArchiveCommands = Pick<typeof commands, "tavernImportArchiveV1" | "tavernExportArchiveV1" | "assetsImportZipV1" | "fileStageV1" | "stickerPackImportV1" | "fontImportV1">;
+type ArchiveCommands = Pick<typeof commands, "tavernImportArchiveV1" | "tavernExportArchiveV1" | "assetsImportZipV1" | "fileStageV1" | "stickerPackImportV1" | "fontImportV1" | "storyVariablesV1" | "storyVariableHistoryV1" | "storyVariablesSetV1">;
 
 const counts = (characters: number): TavernArchiveCountsV1 => ({
 	characters,
@@ -30,6 +30,7 @@ const item = (kind: LibraryKindV1, name: string, data: unknown): LibraryItemV1_S
 });
 
 export function createArchiveMockHandlers(requireStoryReady: () => void): ArchiveCommands {
+	let variables: StoryVariableV1[] = [];
 	return {
 		tavernImportArchiveV1: async sourcePath => {
 			requireStoryReady();
@@ -55,6 +56,19 @@ export function createArchiveMockHandlers(requireStoryReady: () => void): Archiv
 		fontImportV1: async () => {
 			requireStoryReady();
 			return [item("font", "Mock Sans", { faces: [] })];
+		},
+		storyVariablesV1: async () => {
+			requireStoryReady();
+			return { variables: structuredClone(variables), panels: [] };
+		},
+		storyVariableHistoryV1: async () => [],
+		storyVariablesSetV1: async (_storyId, values) => {
+			requireStoryReady();
+			for (const { key, valueJson } of values) {
+				variables = variables.filter(v => v.key !== key);
+				variables.push({ key, valueJson, defined: false, changedSeq: "1" });
+			}
+			return { variables: structuredClone(variables), panels: [] };
 		},
 		fileStageV1: async input => input.appendTo ?? `/mock-staging/${input.fileName}`,
 	};

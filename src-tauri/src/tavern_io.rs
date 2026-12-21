@@ -900,6 +900,9 @@ fn export_folder(store: &StoryStore, writer: &mut Writer, progress: Progress<'_>
         let logs = db.block_on(store.db.execute_read(move |tx| {
             let mut channels: Vec<(String, Vec<s::EventRecord>)> = vec![];
             for event in s::timeline(tx, &story.id, None, &[], u32::MAX)?.events {
+                if event.kind == crate::variables::KIND {
+                    continue;
+                }
                 match channels.iter_mut().find(|(name, _)| *name == event.channel) {
                     Some((_, events)) => events.push(event),
                     None => channels.push((event.channel.clone(), vec![event])),

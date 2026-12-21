@@ -22,6 +22,8 @@ pub struct UtilityPromptsV1 {
     pub regenerate_reply: String,
     /// `{{stickers}}` becomes the list. Used in phone chats that have stickers.
     pub stickers: String,
+    /// `{{variables}}` becomes the readable variables with their rules and values.
+    pub variables: String,
 }
 
 impl Default for UtilityPromptsV1 {
@@ -35,6 +37,7 @@ impl Default for UtilityPromptsV1 {
             continue_reply: "Continue seamlessly from the exact end of the previous assistant message without repeating already written sentences. Output only the continuation text.".into(),
             regenerate_reply: "Write an alternative in-character response to the preceding conversation, offering a fresh phrasing or beat while respecting all established facts.".into(),
             stickers: "In this phone chat a sticker is a line of its own: <sticker>Pack/name</sticker>. When one fits the mood, the character may send one, using an exact name from this list without its meaning. Never invent names. Available stickers: {{stickers}}".into(),
+            variables: "Current story state:\n{{variables}}\nWhen this reply changes a writable value, end it with one block: <updateVar>{\"set\":{\"name\":value},\"add\":{\"name\":amount}}</updateVar>. Use the exact names, stay inside the limits, and leave the block out when nothing changed. Never mention these values as a list in the story.".into(),
         }
     }
 }
@@ -85,6 +88,7 @@ pub struct UtilityPromptsPatchV1 {
     pub continue_reply: Option<String>,
     pub regenerate_reply: Option<String>,
     pub stickers: Option<String>,
+    pub variables: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, Type)]
@@ -187,6 +191,9 @@ impl AppSettingsService {
             }
             if let Some(v) = p.stickers {
                 next.utility_prompts.stickers = if v.trim().is_empty() { defs.stickers } else { v };
+            }
+            if let Some(v) = p.variables {
+                next.utility_prompts.variables = if v.trim().is_empty() { defs.variables } else { v };
             }
         }
         self.persist(&next)?;
