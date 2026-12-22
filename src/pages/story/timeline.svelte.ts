@@ -3,7 +3,7 @@ import { SvelteSet } from "svelte/reactivity";
 import { CAUGHT_UP, CHAPTER, isSeen, parse } from "$/app/people";
 import type { AppState } from "$/app/state.svelte";
 import { t } from "$/i18n/index.svelte";
-import type { ChapterMarkerV1 as Chapter, EventRecordV1_Serialize as StoryEvent, HeldDraftV1_Serialize as HeldDraft, TaskRecordV1_Serialize as Task } from "$/lib/bindings";
+import type { CardNodeV1 as Node, ChapterMarkerV1 as Chapter, EventRecordV1_Serialize as StoryEvent, HeldDraftV1_Serialize as HeldDraft, TaskRecordV1_Serialize as Task } from "$/lib/bindings";
 import { showError } from "$/ui/notices.svelte";
 
 const PAGE = 50;
@@ -40,6 +40,9 @@ export function createTimeline(app: AppState, id: string, room?: Room) {
 	let chapters = $state.raw<Chapter[]>([]);
 	/** Stays until the finished reply is in the list, so the text never blinks. After a stop it is the only full copy. */
 	let live = $state.raw<{ task: string; text: string } | null>(null);
+	/** Entries as they look, with display regexes and story cards. */
+	let looks = $state.raw(new Map<string, Node[]>());
+	let liveLook = $state.raw<{ text: string; nodes: Node[] } | null>(null);
 	let loadingOlder = false;
 	let refreshes = 0;
 	/** The same words sent again after an error are the same request, not a second one. */
@@ -72,6 +75,8 @@ export function createTimeline(app: AppState, id: string, room?: Room) {
 		if (act?.mode === "ghostwrite" && latest.status === "cancelled") return null;
 		return { status: latest.status, error: latest.error, text: act ? "" : seen.length > saved.length ? seen : saved };
 	});
+	/** Also between the end of a reply and its arrival in the list, so that nothing old shows in between. */
+	const active = $derived(busy(latest) || (latest?.status === "completed" && live?.task === latest.id));
 	const stamp = $derived(`${app.changes}:${latest?.id}:${latest?.status}`);
 
 	$effect(() => {
@@ -94,6 +99,21 @@ export function createTimeline(app: AppState, id: string, room?: Room) {
 		});
 	});
 
+	// Cards take shape while they are written.
+	let drawing = false;
+	$effect(() => {
+		const text = live?.text ?? "";
+		if (drawing || !text.includes("<") || liveLook?.text === text) return;
+		drawing = true;
+		commands
+			.storyRenderEntriesV1({ storyId: id, entries: [{ text, fromModel: true, depth: 0 }], streaming: true })
+			.then(
+				([nodes]) => (liveLook = { text, nodes }),
+				() => (liveLook = { text, nodes: [] }),
+			)
+			.finally(() => (drawing = false));
+	});
+
 	/** A draft goes to the field where the person writes, also when they were elsewhere while it was written. */
 	function finishDraft(task: Task) {
 		if (!app.drafting.delete(task.requestId)) return;
@@ -102,22 +122,49 @@ export function createTimeline(app: AppState, id: string, room?: Room) {
 		if (text) app.write(id, text.trim());
 		if (task.status !== "failed") live = null;
 	}
-	async function refresh() {
-		const mine = ++refreshes;
+	const lookKey = (event: StoryEvent) => `${event.seq}:${event.rev}`;
+	const AT_ONCE = 200;
+	/** Asked for before the entries are shown, so that nothing changes its look afterwards. */
+	async function dress(list: StoryEvent[]) {
+		const shown = list.filter(e => e.kind !== "variables" && e.kind !== CHAPTER);
+		const next = new Map<string, Node[]>();
+		try {
+			for (let at = 0; at < shown.length; at += AT_ONCE) {
+				const part = shown.slice(at, at + AT_ONCE);
+				const entries = part.map((e, i) => ({ text: e.body, fromModel: !mine(e), depth: shown.length - 1 - at - i }));
+				const drawn = await commands.storyRenderEntriesV1({ storyId: id, entries, streaming: false });
+				part.forEach((e, i) => next.set(lookKey(e), drawn[i]));
+			}
+		} catch {
+			// Without it an entry is still readable as plain Markdown.
+		}
+		return next;
+	}
+	/** Settles once what is shown is at least as new as the call. */
+	let refreshing: Promise<void> = Promise.resolve();
+	function refresh(): Promise<void> {
+		return (refreshing = load());
+	}
+	async function load() {
+		const turn = ++refreshes;
 		try {
 			const [page, held, marks] = await Promise.all([commands.storyTimelinePageV1({ storyId: id, limit: PAGE, ...only }), commands.generateListHeldDraftsV1(id, false), room ? [] : commands.chapterListV1(id, [])]);
-			if (mine !== refreshes) return;
+			if (turn !== refreshes) return refreshing;
 			const from = page.events[0] && BigInt(page.events[0].seq);
 			const older = from === undefined ? [] : all.filter(e => BigInt(e.seq) < from);
 			const joined = page.hasMore && all.length > 0 && page.events.some(e => e.seq === all.at(-1)?.seq);
-			all = joined ? [...older, ...page.events] : page.events;
+			const next = joined ? [...older, ...page.events] : page.events;
+			const dressed = await dress(next);
+			if (turn !== refreshes) return refreshing;
+			looks = dressed;
+			all = next;
 			if (!joined) hasMore = page.hasMore;
 			drafts = held.filter(d => d.channel === channel);
 			chapters = marks;
 			app.keepStory(page.story);
 			loaded = true;
 		} catch (error) {
-			if (mine === refreshes) showError(t("error.load"), error);
+			if (turn === refreshes) showError(t("error.load"), error);
 		}
 	}
 	async function older() {
@@ -126,8 +173,11 @@ export function createTimeline(app: AppState, id: string, room?: Room) {
 		try {
 			const first = all[0].seq;
 			const page = await commands.storyTimelinePageV1({ storyId: id, beforeSeq: first, limit: PAGE, ...only });
+			const next = [...page.events, ...all];
+			const dressed = await dress(next);
 			if (all[0]?.seq !== first) return;
-			all = [...page.events, ...all];
+			looks = dressed;
+			all = next;
 			hasMore = page.hasMore;
 		} catch (error) {
 			showError(t("error.load"), error);
@@ -153,7 +203,7 @@ export function createTimeline(app: AppState, id: string, room?: Room) {
 	return {
 		/** While another try is written, the one it replaces is out of the way. */
 		get events() {
-			return busy(latest) && act?.mode === "regenerate" ? events.filter(e => e.seq !== act.seq) : events;
+			return active && act?.mode === "regenerate" ? events.filter(e => e.seq !== act.seq) : events;
 		},
 		/** The chapters that start before entry `i`, or after the last one. */
 		chaptersAt(i: number): Chapter[] {
@@ -168,7 +218,7 @@ export function createTimeline(app: AppState, id: string, room?: Room) {
 			return loaded;
 		},
 		get writing() {
-			return starting || busy(latest);
+			return starting || active;
 		},
 		/** The reply so far. Empty while the model has not said anything. */
 		get live() {
@@ -177,11 +227,16 @@ export function createTimeline(app: AppState, id: string, room?: Room) {
 		},
 		/** What is being added to an entry. */
 		get addition() {
-			return busy(latest) && act?.mode === "continue" ? { seq: act.seq, text: live?.text ?? "" } : null;
+			return active && act?.mode === "continue" ? { seq: act.seq, text: live?.text ?? "" } : null;
 		},
 		/** A draft of the person's own words, while it is written. */
 		get draft() {
 			return busy(latest) && act?.mode === "ghostwrite" ? (live?.text ?? "") : null;
+		},
+		nodesOf: (event: StoryEvent) => looks.get(lookKey(event)),
+		/** The reply so far with its cards. Null while it is only words. */
+		get liveNodes() {
+			return live?.text.includes("<") && liveLook?.nodes.length ? liveLook.nodes : null;
 		},
 		get lastReply() {
 			return lastReply;
@@ -282,8 +337,8 @@ export function createTimeline(app: AppState, id: string, room?: Room) {
 			if (!stopped?.text) return;
 			try {
 				await commands.storyAppendEventV1({ storyId: id, channel, kind: "assistant", actorId: asked()?.narrator ? null : (to ?? cast[0] ?? null), audienceIds: audience(), body: stopped.text });
-				await settle();
 				await refresh();
+				await settle();
 			} catch (error) {
 				showError(t("error.save"), error);
 			}

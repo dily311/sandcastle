@@ -44,6 +44,7 @@ export function createApp(transport: TaskTransport) {
 	let loaded = $state(false);
 	/** The characters picked beforehand, while the new story dialog is open. */
 	let creating = $state.raw<string[] | null>(null);
+	let searching = $state<string | null>(null);
 	const replaced = new SvelteMap<string, string>();
 	/** Goes up when an event was written from outside the page that shows the story. */
 	let changes = $state(0);
@@ -144,6 +145,15 @@ export function createApp(transport: TaskTransport) {
 				() => {}, // A card without its last words is still a card.
 			);
 		},
+		get everyStory() {
+			return stories;
+		},
+		/** The story to search first, or "" for all of them. Null while nothing is searched. */
+		get searching() {
+			return searching;
+		},
+		search: (story = "") => void (searching = story),
+		endSearch: () => void (searching = null),
 		get creating() {
 			return creating;
 		},
@@ -420,7 +430,7 @@ export function createApp(transport: TaskTransport) {
 		found: () => void (sought = null),
 		person: (id: string | null) => people.find(p => p.id === id),
 		/** Shows the choice at once and takes it back if it cannot be saved. */
-		async change(patch: Partial<Pick<Settings, "theme" | "colorMode" | "language" | "defaultProfileId" | "defaultPersonaId" | "media" | "chapterRecent">>) {
+		async change(patch: Partial<Pick<Settings, "theme" | "colorMode" | "language" | "defaultProfileId" | "defaultPersonaId" | "media" | "chapterRecent" | "storyCards">>) {
 			if (!settings) return;
 			const before = settings;
 			show({ ...settings, ...patch });

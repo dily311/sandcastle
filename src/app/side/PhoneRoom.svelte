@@ -3,6 +3,7 @@
 	import type { StoryRecordV1_Serialize as Story, StoryThreadV1 as Thread } from "$/lib/bindings";
 	import { explain } from "$/i18n/errors";
 	import { language, t } from "$/i18n/index.svelte";
+	import Rendered from "$/pages/story/Rendered.svelte";
 	import { createTimeline } from "$/pages/story/timeline.svelte";
 	import Button from "$/ui/Button.svelte";
 	import Face from "$/ui/Face.svelte";
@@ -59,7 +60,7 @@
 		{#if i === 0 || at - Number(room.events[i - 1].atMs) >= GAP}<time>{when(at, language())}</time>{/if}
 		<div class="message" class:mine>
 			{#if people.length > 1 && !mine}<small>{event.actorName}</small>{/if}
-			<div class="bubble"><Markdown text={event.body} /></div>
+			<div class="bubble">{#if room.nodesOf(event)}<Rendered nodes={room.nodesOf(event)!} actorId={event.actorId} />{:else}<Markdown text={event.body} />{/if}</div>
 		</div>
 	{:else}
 		{#if room.loaded && room.live === null}<p class="note">{t("phone.nothing")}</p>{/if}

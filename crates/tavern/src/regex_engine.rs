@@ -21,6 +21,8 @@ pub enum RegexPlacement {
 pub enum RegexTarget {
     Prompt,
     Stored,
+    /// On screen only.
+    Display,
 }
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, Default, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
@@ -56,6 +58,16 @@ pub struct RegexScript {
     pub min_depth: Option<u32>,
     #[serde(alias = "max_depth")]
     pub max_depth: Option<u32>,
+}
+impl RegexScript {
+    /// `markdownOnly` rules change what is shown. With `promptOnly` as well, also what is sent.
+    fn is_for(&self, target: RegexTarget) -> bool {
+        match target {
+            RegexTarget::Display => self.markdown_only,
+            RegexTarget::Prompt => !self.markdown_only || self.prompt_only,
+            RegexTarget::Stored => !self.markdown_only,
+        }
+    }
 }
 #[derive(Default, Clone, Copy)]
 pub struct RegexContext<'a> {
@@ -262,7 +274,7 @@ impl RegexProcessor<'_> {
         let mut total = 0;
         for (i, r) in self.0.iter().enumerate() {
             if r.disabled
-                || r.markdown_only
+                || !r.is_for(target)
                 || r.prompt_only && target == RegexTarget::Stored
                 || edit && !r.run_on_edit
                 || r.min_depth.is_some_and(|n| c.depth < n)

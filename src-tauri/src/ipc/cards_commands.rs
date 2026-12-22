@@ -47,6 +47,26 @@ pub async fn story_cards_render_v1(state: State<'_, AppState>, input: RenderCard
     Ok(input.texts.iter().map(|text| draw(text).into_iter().map(node).collect()).collect())
 }
 
+/// What to draw for entries of a story: the display regexes, then the story cards.
+#[tauri::command]
+#[specta::specta]
+pub async fn story_render_entries_v1(state: State<'_, AppState>, input: RenderEntriesInputV1) -> Result<Vec<Vec<CardNodeV1>>, IpcErrorV1> {
+    let story = required(input.story_id)?;
+    if input.entries.len() > MAX_TEXTS {
+        return Err(invalid());
+    }
+    let look = ready(&state)?
+        .db
+        .execute_read(move |tx| cards::look(tx, &story))
+        .await
+        .map_err(|e| track(&state, e))?;
+    Ok(input
+        .entries
+        .iter()
+        .map(|e| look.draw(&e.text, e.from_model, e.depth, input.streaming).into_iter().map(node).collect())
+        .collect())
+}
+
 /// Cards the model can use in this story.
 #[tauri::command]
 #[specta::specta]

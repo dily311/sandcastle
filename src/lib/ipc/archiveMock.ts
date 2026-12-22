@@ -3,7 +3,7 @@ import type { CardNodeV1, LibraryItemV1_Serialize, LibraryKindV1, StoryVariableV
 // Tags are drawn by the backend. The mock shows every text as Markdown.
 const markdown = (text: string): CardNodeV1[] => [{ kind: "markdown", text, props: {}, children: [] }];
 
-type ArchiveCommands = Pick<typeof commands, "tavernImportArchiveV1" | "tavernExportArchiveV1" | "assetsImportZipV1" | "fileStageV1" | "stickerPackImportV1" | "fontImportV1" | "storyVariablesV1" | "storyVariableHistoryV1" | "storyVariablesSetV1" | "storyCardsRenderV1" | "storyCardsListV1" | "storyCardPreviewV1">;
+type ArchiveCommands = Pick<typeof commands, "tavernImportArchiveV1" | "tavernExportArchiveV1" | "assetsImportZipV1" | "fileStageV1" | "stickerPackImportV1" | "fontImportV1" | "storyVariablesV1" | "storyVariableHistoryV1" | "storyVariablesSetV1" | "storyCardsRenderV1" | "storyRenderEntriesV1" | "storyCardsListV1" | "storyCardPreviewV1">;
 
 const counts = (characters: number): TavernArchiveCountsV1 => ({
 	characters,
@@ -31,6 +31,13 @@ const item = (kind: LibraryKindV1, name: string, data: unknown): LibraryItemV1_S
 	updatedAtMs: "0",
 	deletedAtMs: null,
 });
+
+/** Enough of the real parser for a message with choices. */
+const choices = (text: string): CardNodeV1[] =>
+	text.split(/(<Choice>[^<]*<\/Choice>)/).filter(part => part.trim()).map(part => {
+		const found = /^<Choice>([^<]*)<\/Choice>$/.exec(part);
+		return { kind: found ? "choice" : "markdown", text: found ? found[1] : part, props: {}, children: [] };
+	});
 
 export function createArchiveMockHandlers(requireStoryReady: () => void): ArchiveCommands {
 	let variables: StoryVariableV1_Serialize[] = [];
@@ -76,6 +83,10 @@ export function createArchiveMockHandlers(requireStoryReady: () => void): Archiv
 		storyCardsRenderV1: async input => {
 			requireStoryReady();
 			return input.texts.map(markdown);
+		},
+		storyRenderEntriesV1: async input => {
+			requireStoryReady();
+			return input.entries.map(e => choices(e.text));
 		},
 		storyCardsListV1: async () => {
 			requireStoryReady();

@@ -13,6 +13,7 @@
 	import Overview from "./side/Overview.svelte";
 	import Phone from "./side/Phone.svelte";
 	import Pictures from "./side/Pictures.svelte";
+	import Status from "./side/Status.svelte";
 	import Times from "./side/Times.svelte";
 	import World from "./side/World.svelte";
 	import { useApp } from "./state.svelte";
@@ -27,6 +28,7 @@
 		{ id: "cast", icon: "characters", view: Cast },
 		{ id: "memory", icon: "memory", view: Memories },
 		{ id: "phone", icon: "phone", view: Phone },
+		{ id: "status", icon: "status", view: Status },
 		{ id: "context", icon: "gauge", view: Context },
 		{ id: "pictures", icon: "image", view: Pictures },
 		{ id: "world", icon: "world", view: World },

@@ -745,6 +745,39 @@ describe("앱 뼈대", () => {
 		});
 	});
 
+	it("선택지는 이야기의 끝에 있을 때만 고를 수 있고, 고른 것만 남는다", async () => {
+		history.replaceState(null, "", "#/story/story-root");
+		const transport = createMockTransport();
+		await transport.commands.storyAddCastMemberV1("story-root", "person-yuna");
+		const say = (actorId: string, body: string) => transport.commands.storyAppendEventV1({ storyId: "story-root", channel: "scene", kind: "message", actorId, audienceIds: ["person-me", "person-yuna"], body });
+		await say("person-yuna", "어떻게 할까? <Choice>문을 연다</Choice><Choice>돌아간다</Choice>");
+		render(App, { transport });
+		await nav();
+		const main = within(screen.getByRole("main"));
+		await fireEvent.click(await main.findByRole("button", { name: "문을 연다" }));
+		await waitFor(() => expect(main.queryByRole("button", { name: "돌아간다" })).toBeNull());
+		expect(main.getByRole("button", { name: "문을 연다" })).toBeDisabled();
+		const { events } = await transport.commands.storyTimelinePageV1({ storyId: "story-root" });
+		expect(events.map(e => e.body)).toContain("문을 연다");
+	});
+
+	it("대화를 찾아 그 메시지로 간다", async () => {
+		history.replaceState(null, "", "#/");
+		const transport = createMockTransport();
+		const { events } = await transport.commands.storyTimelinePageV1({ storyId: "story-root" });
+		vi.spyOn(transport.commands, "storySearchGlobalV1").mockImplementation(async ({ query }) => (query === "bookstore" ? [{ storyId: "story-root", storyTitle: "Bookstore Saturday", event: events[0] }] : []));
+		render(App, { transport });
+		await nav();
+		await fireEvent.keyDown(window, { key: "k", ctrlKey: true });
+		const ask = within(await screen.findByRole("dialog", { name: "대화 찾기" }));
+		await fireEvent.input(ask.getByRole("searchbox"), { target: { value: "없는 말" } });
+		expect(await ask.findByText("맞는 항목이 없습니다.")).toBeInTheDocument();
+		await fireEvent.input(ask.getByRole("searchbox"), { target: { value: "bookstore" } });
+		await fireEvent.click(await ask.findByRole("button", { name: /Bookstore Saturday/ }));
+		const main = within(screen.getByRole("main"));
+		await waitFor(() => expect(main.getByText(/meet at the bookstore/).closest("[data-seq]")).toHaveClass("marked"));
+	});
+
 	describe("오른쪽 칸", () => {
 		async function open(prepare?: (commands: ReturnType<typeof createMockTransport>["commands"]) => Promise<unknown>) {
 			history.replaceState(null, "", "#/story/story-root");
@@ -1107,6 +1140,18 @@ describe("앱 뼈대", () => {
 			await fireEvent.input(again.getByRole("searchbox", { name: "월드인포에서 찾기" }), { target: { value: "없는 말" } });
 			expect(again.queryByText("만지면 가끔 따뜻하다.")).toBeNull();
 			expect(side).toBeDefined();
+		});
+
+		it("상태창에서 변수를 더하고 고친다", async () => {
+			const { transport, side } = await open("상태창");
+			const set = vi.spyOn(transport.commands, "storyVariablesSetV1");
+			await fireEvent.input(await side.findByRole("textbox", { name: "이름" }), { target: { value: "호감도" } });
+			await fireEvent.input(side.getByRole("textbox", { name: "값" }), { target: { value: "30" } });
+			await fireEvent.click(side.getByRole("button", { name: "변수 더하기" }));
+			const field = await side.findByRole("textbox", { name: "호감도" });
+			expect(field).toHaveValue("30");
+			await fireEvent.change(field, { target: { value: "45" } });
+			await waitFor(() => expect(set.mock.calls.map(c => c[1])).toEqual([[{ key: "호감도", valueJson: "30" }], [{ key: "호감도", valueJson: "45" }]]));
 		});
 
 		it("이야기마다 글자 크기와 글꼴을 다르게 둔다", async () => {

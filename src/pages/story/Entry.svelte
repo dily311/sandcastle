@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { tick, untrack } from "svelte";
-	import type { EventRecordV1_Serialize as StoryEvent } from "$/lib/bindings";
+	import type { CardNodeV1 as Node, EventRecordV1_Serialize as StoryEvent } from "$/lib/bindings";
 	import type { Bookmark } from "$/app/marks.svelte";
 	import { CAUGHT_UP } from "$/app/people";
 	import { useApp } from "$/app/state.svelte";
@@ -12,10 +12,11 @@
 	import Picture from "$/ui/Picture.svelte";
 	import { attachmentsOf } from "./timeline.svelte";
 	import { paint, rangeOf } from "./passages";
+	import Rendered from "./Rendered.svelte";
 	import Speaker from "./Speaker.svelte";
 
 	/** `addition` is more of the same entry, still being written. */
-	let { event, mine, time, marked = false, addition = null, items = [], bookmarks = [], editing = false, onedit, oncancel }: { event: StoryEvent; mine: boolean; time: boolean; marked?: boolean; addition?: string | null; items?: MenuItem[]; bookmarks?: Bookmark[]; editing?: boolean; onedit?: (body: string) => void; oncancel?: () => void } = $props();
+	let { event, mine, time, marked = false, addition = null, items = [], nodes, answer = null, onchoose = null, bookmarks = [], editing = false, onedit, oncancel }: { event: StoryEvent; mine: boolean; time: boolean; marked?: boolean; addition?: string | null; items?: MenuItem[]; nodes?: Node[]; answer?: string | null; onchoose?: ((text: string) => void) | null; bookmarks?: Bookmark[]; editing?: boolean; onedit?: (body: string) => void; oncancel?: () => void } = $props();
 	const app = useApp();
 	const actor = $derived(app.person(event.actorId));
 	const name = $derived(actor?.name ?? event.actorName);
@@ -47,7 +48,7 @@
 {:else if event.channel !== "scene"}
 	<section class="phone" class:marked data-seq={event.seq}>
 		<Icon name="phone" />
-		<div><b>{name ?? t("nav.phone")}</b><Markdown text={event.body} /></div>
+		<div><b>{name ?? t("nav.phone")}</b>{#if nodes}<Rendered {nodes} actorId={event.actorId} />{:else}<Markdown text={event.body} />{/if}</div>
 	</section>
 {:else}
 	<section class:mine class:marked data-seq={event.seq}>
@@ -63,7 +64,7 @@
 					<div><Button look="primary" type="submit" disabled={!draft.trim()}>{t("common.save")}</Button><Button onclick={() => oncancel?.()}>{t("common.cancel")}</Button></div>
 				</form>
 			{:else}
-				<div class="body" {@attach highlight}><Markdown text={addition ? `${event.body} ${addition}` : event.body} /></div>
+				<div class="body" {@attach highlight}>{#if nodes && !addition}<Rendered {nodes} actorId={event.actorId} {answer} {onchoose} />{:else}<Markdown text={addition ? `${event.body} ${addition}` : event.body} />{/if}</div>
 			{/if}
 			{#if pictures.length}<div class="pictures">{#each pictures as sha, i (i)}<Picture sha256={sha} />{/each}</div>{/if}
 		</Speaker>

@@ -123,6 +123,8 @@ export const commands = {
 	storyCastsV1: (options?: InvokeOptions) => __TAURI_INVOKE<StoryCastV1[]>("story_casts_v1", undefined, options),
 	/**  What to draw for each text, in order. Variable blocks are left out. */
 	storyCardsRenderV1: (input: RenderCardsInputV1, options?: InvokeOptions) => __TAURI_INVOKE<CardNodeV1[][]>("story_cards_render_v1", { input }, options),
+	/**  What to draw for entries of a story: the display regexes, then the story cards. */
+	storyRenderEntriesV1: (input: RenderEntriesInputV1, options?: InvokeOptions) => __TAURI_INVOKE<CardNodeV1[][]>("story_render_entries_v1", { input }, options),
 	/**  Cards the model can use in this story. */
 	storyCardsListV1: (storyId: string, options?: InvokeOptions) => __TAURI_INVOKE<ActiveCardV1_Serialize[]>("story_cards_list_v1", { storyId }, options),
 	/**  Draws `sample` with an unsaved card, for the editor. Fails when the card is not valid. */
@@ -2091,6 +2093,22 @@ export type RenderCardsInputV1 = {
 	texts: string[],
 	/**  The texts are still being written. Open tags are drawn as far as they go. */
 	streaming: boolean,
+};
+
+export type RenderEntriesInputV1 = {
+	storyId: string,
+	/**  Up to 200 entries as they are stored. */
+	entries: RenderedEntryInputV1[],
+	/**  The texts are still being written. Open tags are drawn as far as they go. */
+	streaming: boolean,
+};
+
+export type RenderedEntryInputV1 = {
+	text: string,
+	/**  The model wrote it, or a character says it. */
+	fromModel: boolean,
+	/**  How many entries come after it. */
+	depth: number,
 };
 
 export type RenderedPanelV1 = {

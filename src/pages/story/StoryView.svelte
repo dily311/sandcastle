@@ -19,6 +19,7 @@
 	import Composer from "./Composer.svelte";
 	import Entry from "./Entry.svelte";
 	import { rangeOf, type Passage } from "./passages";
+	import Rendered from "./Rendered.svelte";
 	import SelectionBar from "./SelectionBar.svelte";
 	import Speaker from "./Speaker.svelte";
 	import Swipes from "./Swipes.svelte";
@@ -141,6 +142,11 @@
 		}
 		app.touch();
 	}
+	/** What the person said next. */
+	const answerTo = (i: number) => {
+		const next = timeline.events[i + 1];
+		return next && timeline.mine(next) ? next.body : null;
+	};
 	const replies = $derived(!reading && !picked && !timeline.writing ? timeline.lastReply : null);
 	const timeOf = (i: number) => {
 		const at = Number(timeline.events[i].atMs);
@@ -163,7 +169,7 @@
 						<div inert><Entry {event} mine={timeline.mine(event)} time={false} /></div>
 					</label>
 				{:else}
-					<Entry {event} mine={timeline.mine(event)} time={timeOf(i)} marked={marked === event.seq} addition={timeline.addition?.seq === event.seq ? timeline.addition.text : null} items={menuOf(event)} bookmarks={bookmarks.filter(b => b.seq === event.seq)} editing={editing === event.seq} onedit={body => ((editing = null), void timeline.edit(event, body))} oncancel={() => (editing = null)} />
+					<Entry {event} mine={timeline.mine(event)} time={timeOf(i)} marked={marked === event.seq} addition={timeline.addition?.seq === event.seq ? timeline.addition.text : null} items={menuOf(event)} nodes={timeline.nodesOf(event)} answer={answerTo(i)} onchoose={i === timeline.events.length - 1 && !timeline.writing && !reading ? text => void send(text) : null} bookmarks={bookmarks.filter(b => b.seq === event.seq)} editing={editing === event.seq} onedit={body => ((editing = null), void timeline.edit(event, body))} oncancel={() => (editing = null)} />
 				{/if}
 			{:else}
 				{#if timeline.loaded && timeline.live === null}<p class="empty">{t("story.empty")}</p>{/if}
@@ -173,7 +179,7 @@
 			{#if timeline.live !== null}
 				<section aria-label={t("story.writing")} aria-busy="true">
 					<Speaker person={writer}>
-						{#if timeline.live}<Markdown text={timeline.live} />{:else}<p class="waiting" role="status">{t("story.writing")}</p>{/if}
+						{#if timeline.liveNodes}<Rendered nodes={timeline.liveNodes} />{:else if timeline.live}<Markdown text={timeline.live} />{:else}<p class="waiting" role="status">{t("story.writing")}</p>{/if}
 					</Speaker>
 				</section>
 			{:else if timeline.stopped && !reading}

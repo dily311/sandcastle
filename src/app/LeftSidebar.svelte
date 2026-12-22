@@ -30,6 +30,7 @@
 
 <aside aria-label={t("side.left")}>
 	<nav aria-label={t("nav.label")}>
+		<button type="button" class="item" title="Ctrl+K" onclick={() => app.search()}><Icon name="search" />{t("search.title")}</button>
 		{#each items as page (page)}{@render link(page)}{/each}
 	</nav>
 	<StoryList
@@ -76,6 +77,14 @@
 		flex-direction: column;
 		gap: 1px;
 		padding: var(--space-2) var(--side-gap) 0;
+	}
+	button.item {
+		border: 0;
+		background: transparent;
+		text-align: left;
+	}
+	button.item:hover {
+		background: var(--bg-hover);
 	}
 	.item {
 		display: flex;

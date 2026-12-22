@@ -2,6 +2,7 @@
 	import { useApp } from "$/app/state.svelte";
 	import { t } from "$/i18n/index.svelte";
 	import IconButton from "$/ui/IconButton.svelte";
+	import Switch from "$/ui/Switch.svelte";
 	import Group from "./Group.svelte";
 	import Row from "./Row.svelte";
 	import Section from "./Section.svelte";
@@ -22,6 +23,7 @@
 					<IconButton icon="up" label={t("chapters.more")} disabled={recent >= MOST} onclick={() => app.change({ chapterRecent: recent + 1 })} />
 				</div>
 			</Row>
+			<Row label={t("settings.storyCards")} help={t("settings.storyCardsHelp")}><Switch label={t("settings.storyCards")} checked={app.settings.storyCards} onchange={storyCards => app.change({ storyCards })} /></Row>
 		</Group>
 	{/if}
 </Section>

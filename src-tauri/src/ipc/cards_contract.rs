@@ -50,6 +50,26 @@ pub struct RenderCardsInputV1 {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
+pub struct RenderedEntryInputV1 {
+    pub text: String,
+    /// The model wrote it, or a character says it.
+    pub from_model: bool,
+    /// How many entries come after it.
+    pub depth: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct RenderEntriesInputV1 {
+    pub story_id: String,
+    /// Up to 200 entries as they are stored.
+    pub entries: Vec<RenderedEntryInputV1>,
+    /// The texts are still being written. Open tags are drawn as far as they go.
+    pub streaming: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
 pub struct ActiveCardV1 {
     /// The library item. Absent for a built-in card.
     pub item_id: Option<String>,

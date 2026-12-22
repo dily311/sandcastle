@@ -14,6 +14,7 @@
 	import NewStoryDialog from "./NewStoryDialog.svelte";
 	import RightSidebar from "./RightSidebar.svelte";
 	import type { Side } from "./router.svelte";
+	import SearchDialog from "./SearchDialog.svelte";
 	import TopBar from "./TopBar.svelte";
 
 	let { degraded }: { degraded: boolean } = $props();
@@ -63,7 +64,15 @@
 	};
 </script>
 
-<svelte:window onkeydown={e => e.key === "Escape" && router.drawer && router.closeDrawer()} />
+<svelte:window
+	onkeydown={e => {
+		if (e.key === "Escape" && router.drawer) router.closeDrawer();
+		if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
+			e.preventDefault();
+			app.search(story?.id);
+		}
+	}}
+/>
 
 {#snippet column(side: Side, content: Snippet)}
 	{#if layout.narrow}
@@ -89,6 +98,7 @@
 		{/if}
 	</div>
 {/snippet}
+{#if app.searching !== null}<SearchDialog storyId={app.searching || null} onclose={app.endSearch} />{/if}
 {#if app.creating}<NewStoryDialog cast={app.creating} onclose={app.endNewStory} />{/if}
 
 {#snippet left()}<LeftSidebar />{/snippet}
