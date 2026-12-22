@@ -48,7 +48,13 @@
 	$effect(() => {
 		if ((open || page !== "home") && app.router.drawer !== "left") return opened(back);
 	});
-	const clock = $derived(new Date(Number(story.clock.effectiveClockAtMs)));
+	/** A story that follows the real time was read at some moment, and time went on. */
+	let now = $state(Date.now());
+	$effect(() => {
+		const timer = setInterval(() => (now = Date.now()), 10_000);
+		return () => clearInterval(timer);
+	});
+	const clock = $derived(new Date(daily ? now : Number(story.clock.effectiveClockAtMs)));
 	const hour = $derived(clock.toLocaleTimeString(language(), { hour: "numeric", minute: "2-digit", hour12: false }));
 	const wallpaper = $derived(persona && assetsOf(persona).background);
 	let gathering = $state(false);
