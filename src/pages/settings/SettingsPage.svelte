@@ -8,11 +8,13 @@
 	import AboutSection from "./AboutSection.svelte";
 	import BudgetSection from "./BudgetSection.svelte";
 	import ContextSection from "./ContextSection.svelte";
+	import DataSection from "./DataSection.svelte";
 	import GeneralSection from "./GeneralSection.svelte";
 	import NotificationsSection from "./NotificationsSection.svelte";
 	import MediaSection from "./MediaSection.svelte";
 	import PromptsSection from "./PromptsSection.svelte";
 	import ProvidersSection from "./ProvidersSection.svelte";
+	import SyncSection from "./SyncSection.svelte";
 	import ThemeSection from "./ThemeSection.svelte";
 
 	let { tab, item }: { tab: SettingsTab | undefined; item: string | undefined } = $props();
@@ -21,16 +23,16 @@
 	const groups: { title: TextKey; tabs: SettingsTab[] }[] = [
 		{ title: "settings.group.app", tabs: ["general", "theme", "notifications"] },
 		{ title: "settings.group.ai", tabs: ["providers", "context", "prompts", "media", "budget"] },
-		{ title: "settings.group.manage", tabs: ["about"] },
+		{ title: "settings.group.manage", tabs: ["sync", "data", "about"] },
 	];
-	const views: Record<SettingsTab, Component<any>> = { general: GeneralSection, theme: ThemeSection, notifications: NotificationsSection, providers: ProvidersSection, context: ContextSection, prompts: PromptsSection, media: MediaSection, budget: BudgetSection, about: AboutSection };
+	const views: Record<SettingsTab, Component<any>> = { general: GeneralSection, theme: ThemeSection, notifications: NotificationsSection, providers: ProvidersSection, context: ContextSection, prompts: PromptsSection, media: MediaSection, budget: BudgetSection, sync: SyncSection, data: DataSection, about: AboutSection };
 	const current = $derived(tab ?? "general");
 	const View = $derived(views[current]);
 	// A phone shows the list or one section, never both.
 	const list = $derived(!layout.narrow || !tab);
 	const body = $derived(!layout.narrow || tab);
 
-	const icons: Partial<Record<SettingsTab, IconName>> = { context: "gauge", prompts: "read", media: "translate", notifications: "bell" };
+	const icons: Partial<Record<SettingsTab, IconName>> = { context: "gauge", prompts: "read", media: "translate", sync: "refresh", data: "library", notifications: "bell" };
 	let query = $state("");
 	const words = $derived(query.trim().toLocaleLowerCase());
 	const matches = (id: SettingsTab) => `${t(`settings.${id}`)} ${t(`settings.${id}.words`)}`.toLocaleLowerCase().includes(words);

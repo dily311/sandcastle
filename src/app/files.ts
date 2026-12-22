@@ -45,7 +45,7 @@ export function pick(accept: string, multiple: boolean): Promise<File[]> {
 /** Android's WebView cannot download, so the activity asks where to put the file. */
 declare global {
 	interface Window {
-		SandcastleFiles?: { save(name: string, mimeType: string, dataBase64: string): void };
+		SandcastleFiles?: { save(name: string, mimeType: string, dataBase64: string): void; saveFrom?(path: string, name: string, mimeType: string): void };
 	}
 }
 export async function saveFile(name: string, blob: Blob): Promise<void> {
@@ -55,4 +55,27 @@ export async function saveFile(name: string, blob: Blob): Promise<void> {
 	link.download = name;
 	link.click();
 	setTimeout(() => URL.revokeObjectURL(link.href), 60_000);
+}
+/** Hands over a file the engine wrote to a path from `fileOutV1`. */
+export async function saveWritten(commands: typeof Commands, path: string, name: string, mimeType: string): Promise<void> {
+	if (window.SandcastleFiles?.saveFrom) return window.SandcastleFiles.saveFrom(path, name, mimeType);
+	const parts: Uint8Array<ArrayBuffer>[] = [];
+	for (let offset: string | null = "0"; offset !== null; ) {
+		const piece: { dataBase64: string; nextOffset: string | null } = await commands.fileReadV1(path, offset);
+		parts.push(Uint8Array.from(atob(piece.dataBase64), c => c.charCodeAt(0)));
+		offset = piece.nextOffset;
+	}
+	await saveFile(name, new Blob(parts, { type: mimeType }));
+}
+/** Any picture the page can show, as base64 of a PNG. */
+export async function asPng(url: string): Promise<string> {
+	const image = new Image();
+	image.src = url;
+	await image.decode();
+	const canvas = document.createElement("canvas");
+	canvas.width = image.naturalWidth;
+	canvas.height = image.naturalHeight;
+	canvas.getContext("2d")!.drawImage(image, 0, 0);
+	const blob = await new Promise<Blob>((done, fail) => canvas.toBlob(made => (made ? done(made) : fail(new Error("no picture"))), "image/png"));
+	return base64(blob);
 }

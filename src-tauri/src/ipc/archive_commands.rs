@@ -109,14 +109,17 @@ pub fn clear_staging(app: &AppHandle) {
     }
 }
 
+fn staged(root: &Path, path: &Path) -> bool {
+    path.starts_with(root) && !path.components().any(|c| c == Component::ParentDir) && path.is_file()
+}
+
 pub(crate) fn stage(root: &Path, input: FileStageInputV1) -> Result<PathBuf, IpcErrorV1> {
     use std::io::Write;
     let failed = |_| error("FILE_STAGE_ERROR");
     let bytes = base64::engine::general_purpose::STANDARD.decode(input.data_base64).map_err(|_| invalid())?;
     let path = match input.append_to.map(PathBuf::from) {
         Some(path) => {
-            let inside = path.starts_with(root) && !path.components().any(|c| c == Component::ParentDir);
-            if !inside || !path.is_file() {
+            if !staged(root, &path) {
                 return Err(invalid());
             }
             path
@@ -144,6 +147,47 @@ pub async fn file_stage_v1(app: AppHandle, input: FileStageInputV1) -> Result<St
         .map(|path| path.to_string_lossy().into_owned())
 }
 
+/// A place to write an export to. The page then hands the file to the person.
+#[tauri::command]
+#[specta::specta]
+pub async fn file_out_v1(app: AppHandle, file_name: String) -> Result<String, IpcErrorV1> {
+    let root = staging_root(&app).ok_or_else(|| error("FILE_STAGE_ERROR"))?;
+    let name = tavern::file_stem(&file_name);
+    let dir = root.join(s::new_id());
+    std::fs::create_dir_all(&dir).map_err(|_| error("FILE_STAGE_ERROR"))?;
+    Ok(dir.join(if name.is_empty() { "file" } else { &name }).to_string_lossy().into_owned())
+}
+
+const PIECE: usize = 3 * 256 * 1024;
+fn piece(root: &Path, path: &Path, offset: u64) -> Result<FilePieceV1, IpcErrorV1> {
+    use std::io::{Read, Seek, SeekFrom};
+    if !staged(root, path) {
+        return Err(invalid());
+    }
+    let failed = |_| error("FILE_STAGE_ERROR");
+    let mut file = std::fs::File::open(path).map_err(failed)?;
+    let size = file.metadata().map_err(failed)?.len();
+    file.seek(SeekFrom::Start(offset)).map_err(failed)?;
+    let mut bytes = vec![];
+    file.take(PIECE as u64).read_to_end(&mut bytes).map_err(failed)?;
+    let next = offset + bytes.len() as u64;
+    Ok(FilePieceV1 {
+        data_base64: base64::engine::general_purpose::STANDARD.encode(bytes),
+        next_offset: (next < size).then(|| next.to_string()),
+    })
+}
+
+/// Reads an exported file in pieces. Only files made with `file_out_v1` or `file_stage_v1` can be read.
+#[tauri::command]
+#[specta::specta]
+pub async fn file_read_v1(app: AppHandle, path: String, offset: String) -> Result<FilePieceV1, IpcErrorV1> {
+    let root = staging_root(&app).ok_or_else(|| error("FILE_STAGE_ERROR"))?;
+    let offset = offset.parse().map_err(|_| invalid())?;
+    tokio::task::spawn_blocking(move || piece(&root, Path::new(&path), offset))
+        .await
+        .map_err(|_| error("FILE_STAGE_ERROR"))?
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -165,6 +209,12 @@ mod tests {
         assert_eq!(stage(&root, input("", Some(&path))).unwrap(), path);
         assert_eq!(std::fs::read(&path).unwrap(), b"hihi");
         assert!(stage(&root, input("", Some(&outside))).is_err());
+        let all = piece(&root, &path, 0).unwrap();
+        assert_eq!((all.data_base64.as_str(), all.next_offset), ("aGloaQ==", None));
+        std::fs::write(&path, vec![7; PIECE + 1]).unwrap();
+        assert_eq!(piece(&root, &path, 0).unwrap().next_offset, Some(PIECE.to_string()));
+        assert_eq!(piece(&root, &path, PIECE as u64).unwrap().next_offset, None);
+        assert!(piece(&root, &outside, 0).is_err());
         assert!(stage(&root, input("", Some(&root.join("../outside")))).is_err());
         assert_eq!(std::fs::read(&outside).unwrap(), b"x");
     }

@@ -1,3 +1,11 @@
+<script lang="ts" module>
+	declare global {
+		interface Window {
+			SandcastleNotify?: { take(): string | null };
+		}
+	}
+</script>
+
 <script lang="ts">
 	import { onMount, untrack } from "svelte";
 	import type { TaskTransport } from "$/lib/ipc/transport";
@@ -6,29 +14,39 @@
 	import EmptyState from "$/ui/EmptyState.svelte";
 	import Toasts from "$/ui/Toasts.svelte";
 	import { showError } from "$/ui/notices.svelte";
+	import { parse } from "./people";
 	import { createApp, provideApp } from "./state.svelte";
-	import { restoreAppearance } from "./appearance.svelte";
+	import { restoreAppearance, restoreOwnThemes } from "./appearance.svelte";
 	import AppShell from "./AppShell.svelte";
 
 	let { transport, preview = false }: { transport: TaskTransport; preview?: boolean } = $props();
+	restoreOwnThemes();
 	restoreAppearance();
 	const app = provideApp(createApp(untrack(() => transport)));
 	const phase = $derived(app.tasks.health?.lifecycleState);
 	const ready = $derived(phase?.phase === "ready" || phase?.phase === "degraded");
 
+	function openTarget(storyId: string, channel: string | null) {
+		app.router.go({ page: "story", id: storyId });
+		if (!channel || channel === "scene") return;
+		app.setRoom(storyId, channel);
+		app.openPanel("phone");
+	}
 	onMount(() => {
 		void app.tasks.start();
 		const saveFailed = () => showError(t("error.export"), "SAVE_FAILED");
 		window.addEventListener("sc-save-failed", saveFailed);
-		const listening = transport.onOpen?.(({ storyId, channel }) => {
-			if (!storyId) return;
-			app.router.go({ page: "story", id: storyId });
-			if (!channel || channel === "scene") return;
-			app.setRoom(storyId, channel);
-			app.openPanel("phone");
-		});
+		// On Android the pressed notification waits until the page asks.
+		const pressed = () => {
+			const target = parse(window.SandcastleNotify?.take() ?? "{}");
+			if (typeof target.storyId === "string") openTarget(target.storyId, typeof target.channel === "string" ? target.channel : null);
+		};
+		window.addEventListener("sc-notify-open", pressed);
+		pressed();
+		const listening = transport.onOpen?.(({ storyId, channel }) => void (storyId && openTarget(storyId, channel)));
 		return () => {
 			window.removeEventListener("sc-save-failed", saveFailed);
+			window.removeEventListener("sc-notify-open", pressed);
 			void listening?.then(stop => stop());
 			app.destroy();
 		};

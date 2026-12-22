@@ -1272,6 +1272,95 @@ describe("앱 뼈대", () => {
 		await waitFor(async () => expect((await transport.commands.appSettingsGetV1()).utilityPrompts.ghostwrite).toBe(first));
 	});
 
+	it("테마를 복제해 색을 고치면 바로 입고, 지우면 기본 테마로 돌아온다", async () => {
+		history.replaceState(null, "", "#/settings/theme");
+		const transport = createMockTransport();
+		render(App, { transport });
+		await fireEvent.click(await screen.findByRole("button", { name: "지금 테마를 복제해서 고치기" }));
+		const ask = within(await screen.findByRole("dialog", { name: "테마 고치기" }));
+		await fireEvent.input(ask.getByRole("textbox", { name: "이름" }), { target: { value: "바다" } });
+		await fireEvent.input(ask.getByLabelText("본문 바탕"), { target: { value: "#123456" } });
+		const mine = async () => (await transport.commands.libraryListV1("theme", false))[0];
+		await waitFor(async () => expect(await mine()).toMatchObject({ name: "바다" }), { timeout: 2000 });
+		const { id, dataJson } = await mine();
+		expect(JSON.parse(dataJson).light["bg-main"]).toBe("#123456");
+		expect(document.documentElement.dataset.theme).toBe(id);
+		expect(document.getElementById("own-themes")!.textContent).toContain("--bg-main:#123456");
+		await fireEvent.click(screen.getByRole("button", { name: "지우기", hidden: true }));
+		await waitFor(() => expect(document.documentElement.dataset.theme).toBe("sketchbook"));
+		await waitFor(() => expect(document.getElementById("own-themes")!.textContent).toBe(""));
+	});
+
+	it("즐겨찾는 인물과 읽던 이야기가 홈에 나온다", async () => {
+		history.replaceState(null, "", "#/characters/person-yuna");
+		render(App, { transport: createMockTransport() });
+		await fireEvent.click(await screen.findByRole("button", { name: "즐겨찾기" }));
+		await screen.findByRole("button", { name: "즐겨찾기 풀기" });
+		await fireEvent.click(within(await nav()).getByRole("link", { name: "홈" }));
+		const main = within(screen.getByRole("main"));
+		expect(await main.findByRole("link", { name: /Yuna/ })).toHaveAttribute("href", "#/characters/person-yuna");
+		expect(within(main.getByRole("region", { name: "이어 읽기" })).getByRole("link")).toHaveTextContent("Bookstore Saturday");
+	});
+
+	describe("데이터와 동기화", () => {
+		async function open(hash: string, prepare?: (t: ReturnType<typeof createMockTransport>) => void) {
+			history.replaceState(null, "", hash);
+			const transport = createMockTransport();
+			prepare?.(transport);
+			render(App, { transport });
+			await screen.findByRole("navigation", { name: "설정 목록" });
+			const press = async (name: string) => fireEvent.click(await screen.findByRole("button", { name }));
+			return { transport, press };
+		}
+
+		it("휴지통에서 되살리고, 영구 삭제는 한 번 묻는다", async () => {
+			let things = ["story", "person"].map(kind => ({ entityKind: kind as "story" | "person", id: kind, label: kind === "story" ? "지운 이야기" : "지운 인물", deletedAtMs: "1", purgeAfterMs: "2", expired: false }));
+			const { transport, press } = await open("#/settings/data", ({ commands }) => {
+				vi.spyOn(commands, "trashListV1").mockImplementation(async () => things);
+				vi.spyOn(commands, "trashRestoreV1").mockImplementation(async (_, id) => ((things = things.filter(x => x.id !== id)), null));
+			});
+			const purge = vi.spyOn(transport.commands, "trashPurgeV1");
+			await press("지운 이야기 되살리기");
+			await waitFor(() => expect(screen.queryByText("지운 이야기")).toBeNull());
+			await press("지운 인물 영구 삭제");
+			expect(purge).not.toHaveBeenCalled();
+			await fireEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "지우기" }));
+			await waitFor(() => expect(purge).toHaveBeenCalledWith({ scope: "items", items: [{ entityKind: "person", id: "person" }] }));
+		});
+
+		it("모두 지우기는 낱말을 적어야 눌린다", async () => {
+			const { transport, press } = await open("#/settings/data");
+			const reset = vi.spyOn(transport.commands, "dataResetAllV1").mockResolvedValue({ restarting: true });
+			await press("모두 지우기");
+			const ask = within(await screen.findByRole("dialog"));
+			expect(ask.getByRole("button", { name: "모두 지우기" })).toBeDisabled();
+			await fireEvent.input(ask.getByRole("textbox"), { target: { value: "지우기" } });
+			await fireEvent.click(ask.getByRole("button", { name: "모두 지우기" }));
+			await waitFor(() => expect(reset).toHaveBeenCalledWith(true));
+		});
+
+		it("백업을 파일로 내보낸다", async () => {
+			const { transport, press } = await open("#/settings/data");
+			const written = vi.spyOn(transport.commands, "backupExportV1");
+			const link = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+			URL.createObjectURL ??= () => "blob:file";
+			await press("파일로 저장");
+			await waitFor(() => expect(link).toHaveBeenCalled());
+			expect(written.mock.calls[0][0]).toMatchObject({ passphrase: null });
+			link.mockRestore();
+		});
+
+		it("처음 동기화할 때는 이 기기가 처음인지 묻는다", async () => {
+			const { transport, press } = await open("#/settings/sync", ({ commands }) => {
+				vi.spyOn(commands, "syncGetStatusV1").mockResolvedValue({ deviceId: "d", targetKind: "folder", folderPath: "D:/Sync", driveClientId: null, driveAccountHint: null, hasPassphrase: true, hasDriveToken: false, keyFingerprint: null, lastSyncAtMs: null, lastSyncStatus: "never", lastSyncError: null, localBlobCount: 0, unresolvedConflictCount: 0 });
+			});
+			const start = vi.spyOn(transport.commands, "syncStartV1").mockResolvedValue({} as never);
+			await press("지금 동기화");
+			await press("이 기기가 처음");
+			await waitFor(() => expect(start.mock.calls[0][0]).toMatchObject({ mode: "full", allowInitializeRemote: true }));
+		});
+	});
+
 	describe("서재", () => {
 		async function open(hash: string) {
 			history.replaceState(null, "", hash);

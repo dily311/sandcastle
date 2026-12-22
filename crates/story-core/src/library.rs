@@ -26,6 +26,12 @@ pub const STORY_CARDS_MIGRATION: SchemaMigration = SchemaMigration {
     name: "0011_story_cards_v1",
     sql: include_str!("../0011_story_cards_v1.sql"),
 };
+pub const THEMES_MIGRATION: SchemaMigration = SchemaMigration {
+    needs_fk_rebuild: true,
+    id: 13,
+    name: "0013_themes_v1",
+    sql: include_str!("../0013_themes_v1.sql"),
+};
 const MISSING: StoryCoreError = StoryCoreError::Domain("LIBRARY_ITEM_NOT_FOUND");
 pub(crate) fn installed(tx: &Transaction<'_>) -> Result<bool> {
     Ok(tx

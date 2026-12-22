@@ -7,7 +7,7 @@
 </script>
 
 <div class="gallery" role="radiogroup" aria-label={t("settings.theme")}>
-	{#each themes as theme (theme.id)}
+	{#each themes() as theme (theme.id)}
 		<!-- The card wears the theme, so its colors are the real tokens. -->
 		<label data-theme={theme.id} data-mode={shownMode()} class:on={theme.id === value}>
 			<input class="sr-only" type="radio" {name} checked={theme.id === value} onchange={() => onchange(theme.id)} />

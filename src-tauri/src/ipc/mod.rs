@@ -175,6 +175,8 @@ pub fn specta_builder() -> Builder<tauri::Wry> {
             tavern_export_archive_v1,
             assets_import_zip_v1,
             file_stage_v1,
+            file_out_v1,
+            file_read_v1,
             sticker_pack_import_v1,
             font_import_v1,
             story_variables_v1,

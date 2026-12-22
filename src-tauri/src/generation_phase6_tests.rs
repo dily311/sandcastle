@@ -104,7 +104,7 @@ async fn replacement_fences_old_resumes_and_rehydrates_generation_after_restart(
     )
     .await
     .unwrap();
-    assert_eq!(output.schema_version, 12);
+    assert_eq!(output.schema_version, 13);
     let mut input = BackupRestoreInputV1 {
         source_path: path,
         passphrase: None,

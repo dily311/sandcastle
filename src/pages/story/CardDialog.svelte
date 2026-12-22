@@ -42,7 +42,7 @@
 	const looks = $state(saved());
 	$effect(() => localStorage.setItem(KEY, JSON.stringify(looks)));
 
-	const schemes = themes.flatMap(theme => (["light", "dark"] as const).map(mode => ({ value: `${theme.id} ${mode}`, label: `${theme.name} · ${t(`settings.mode.${mode}`)}`, theme: theme.id, mode })));
+	const schemes = themes().flatMap(theme => (["light", "dark"] as const).map(mode => ({ value: `${theme.id} ${mode}`, label: `${theme.name} · ${t(`settings.mode.${mode}`)}`, theme: theme.id, mode })));
 	const { dataset } = document.documentElement;
 	const scheme = $derived(schemes.find(s => s.value === looks.look) ?? schemes.find(s => s.theme === dataset.theme && s.mode === dataset.mode) ?? schemes[0]);
 	const base = $derived(colorsOf(scheme.theme, scheme.mode));

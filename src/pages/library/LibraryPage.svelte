@@ -47,9 +47,10 @@
 		story_card: { tag: "Note", description: "", attributes: [{ name: "title", description: "", default: "" }], template: '<Box tone="paper"><Text bold>{{title}}</Text>{{children}}</Box>' },
 		quick_reply: { name: "", entries: [] },
 		font: { faces: [] },
+		theme: { light: {}, dark: {} },
 	};
 	async function create() {
-		const made = await library.add(kind, t(`library.new.${kind === "quick_reply" || kind === "font" ? "preset" : kind}`), first[kind]);
+		const made = await library.add(kind, t(`library.new.${kind === "quick_reply" || kind === "font" || kind === "theme" ? "preset" : kind}`), first[kind]);
 		if (made) open(made);
 	}
 	async function bring() {

@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { untrack } from "svelte";
 	import { pick } from "$/app/files";
-	import { cardText, greetingsOf, tagsOf, withCard, type CardField } from "$/app/people";
+	import { cardText, greetingsOf, isFavorite, tagsOf, withCard, type CardField } from "$/app/people";
 	import { useApp } from "$/app/state.svelte";
 	import { t } from "$/i18n/index.svelte";
 	import type { PersonRecordV1_Serialize as Person } from "$/lib/bindings";
@@ -9,8 +9,11 @@
 	import Dialog from "$/ui/Dialog.svelte";
 	import GrowingText from "$/ui/GrowingText.svelte";
 	import IconButton from "$/ui/IconButton.svelte";
+	import Menu from "$/ui/Menu.svelte";
 	import Portrait from "$/ui/Portrait.svelte";
 	import StoryGrid from "$/ui/StoryGrid.svelte";
+
+	import Expressions from "./Expressions.svelte";
 
 	let { person }: { person: Person } = $props();
 	const app = useApp();
@@ -60,7 +63,8 @@
 				{:else}
 					<Button disabled={app.persona?.id === person.id} onclick={() => app.change({ defaultPersonaId: person.id })}>{t(app.persona?.id === person.id ? "people.isDefault" : "providers.makeDefault")}</Button>
 				{/if}
-				<Button look="danger" onclick={() => (deleting = true)}>{t("stories.delete")}</Button>
+				<IconButton icon="heart" label={t(isFavorite(person) ? "people.unfavorite" : "people.favorite")} aria-pressed={isFavorite(person)} onclick={() => app.favor(person.id, !isFavorite(person))} />
+				<Menu icon="dots" label={t("stories.menu", { title: person.name })} items={[...(isCharacter ? [{ label: t("people.exportPng"), icon: "image" as const, run: () => app.exportPerson(person.id, "png_v3") }, { label: t("people.exportJson"), icon: "download" as const, run: () => app.exportPerson(person.id, "json_v3") }] : []), { label: t("stories.delete"), icon: "trash", danger: true, separated: isCharacter, run: () => (deleting = true) }]} />
 			</div>
 		</div>
 	</header>
@@ -76,6 +80,7 @@
 			{/each}
 			<Button onclick={() => greetings.push("")}>{t("card.addGreeting")}</Button>
 		</section>
+		<Expressions {person} />
 		<details>
 			<summary>{t("providers.details")}</summary>
 			<div class="more">{#each advanced as key (key)}{@render field(key)}{/each}</div>
@@ -211,5 +216,8 @@
 		.name {
 			font-size: var(--fs-subsection-heading);
 		}
+	}
+	.actions :global([aria-pressed="true"]) {
+		color: var(--red);
 	}
 </style>

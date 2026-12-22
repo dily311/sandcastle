@@ -111,6 +111,7 @@ export const ILLUSTRATION = "illustration";
 /** Kinds that keep the books of a story and are not something that happened in it. */
 export const isNote = (kind: string) => kind === "variables" || kind === CAUGHT_UP || kind === CHAPTER || kind === ILLUSTRATION;
 
+export const isFavorite = (person: { metaJson: string }) => parse(person.metaJson).favorite === true;
 export const isPinned = (story: { metaJson: string }) => parse(story.metaJson).pinned === true;
 /** A copy is a branch that stands beside its original instead of inside it. */
 export const isCopy = (story: { metaJson: string }) => parse(story.metaJson).copy === true;

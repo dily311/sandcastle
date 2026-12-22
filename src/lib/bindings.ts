@@ -104,6 +104,10 @@ export const commands = {
 	assetsImportZipV1: (input: AssetImportZipInputV1, options?: InvokeOptions) => __TAURI_INVOKE<AssetImportZipResultV1>("assets_import_zip_v1", { input }, options),
 	/**  Turns dropped or picked content into a path, for platforms whose pickers give no real path. */
 	fileStageV1: (input: FileStageInputV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<string>("file_stage_v1", { input }, options),
+	/**  A place to write an export to. The page then hands the file to the person. */
+	fileOutV1: (fileName: string, options?: InvokeOptions) => __TAURI_INVOKE<string>("file_out_v1", { fileName }, options),
+	/**  Reads an exported file in pieces. Only files made with `file_out_v1` or `file_stage_v1` can be read. */
+	fileReadV1: (path: string, offset: string, options?: InvokeOptions) => __TAURI_INVOKE<FilePieceV1_Serialize>("file_read_v1", { path, offset }, options),
 	stickerPackImportV1: (input: StickerPackImportInputV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<StickerPackImportResultV1_Serialize>("sticker_pack_import_v1", { input }, options),
 	/**  Accepts ttf, otf, woff, and woff2. Returns one item per family. */
 	fontImportV1: (sourcePaths: string[], options?: InvokeOptions) => __TAURI_INVOKE<LibraryItemV1_Serialize[]>("font_import_v1", { sourcePaths }, options),
@@ -1056,6 +1060,20 @@ export type FakeTaskSpecV1_Serialize = {
 	behavior: FakeBehaviorV1_Serialize,
 };
 
+export type FilePieceV1 = FilePieceV1_Serialize | FilePieceV1_Deserialize;
+
+export type FilePieceV1_Deserialize = {
+	dataBase64: string,
+	/**  Where the next piece starts. Absent after the last one. */
+	nextOffset?: string | null,
+};
+
+export type FilePieceV1_Serialize = {
+	dataBase64: string,
+	/**  Where the next piece starts. Absent after the last one. */
+	nextOffset: string | null,
+};
+
 export type FileStageInputV1 = FileStageInputV1_Serialize | FileStageInputV1_Deserialize;
 
 export type FileStageInputV1_Deserialize = {
@@ -1333,7 +1351,7 @@ export type LibraryItemV1_Serialize = {
 	deletedAtMs: string | null,
 };
 
-export type LibraryKindV1 = "preset" | "lorebook" | "regex" | "quick_reply" | "sticker_pack" | "font" | "status_panel" | "story_card";
+export type LibraryKindV1 = "preset" | "lorebook" | "regex" | "quick_reply" | "sticker_pack" | "font" | "status_panel" | "story_card" | "theme";
 
 export type LibraryScopeV1 = "global" | "character" | "story";
 

@@ -11,8 +11,8 @@ import type { TaskTransport } from "$/lib/ipc/transport";
 import { createTaskStore } from "$/lib/taskStore.svelte";
 import { t } from "$/i18n/index.svelte";
 import { showError, showInfo } from "$/ui/notices.svelte";
-import { applyAppearance } from "./appearance.svelte";
-import { base64, pick, shrink, stage } from "./files";
+import { applyAppearance, setOwnThemes } from "./appearance.svelte";
+import { asPng, base64, pick, saveFile, shrink, stage } from "./files";
 import { createFonts } from "./fonts";
 import { createLibrary } from "./library.svelte";
 import { createLayout } from "./layout.svelte";
@@ -99,6 +99,7 @@ export function createApp(transport: TaskTransport) {
 			casts = new Map(lists[2].map(c => [c.storyId, c.personIds]));
 			show(saved);
 			void fonts.apply(saved);
+			void library.load().then(() => setOwnThemes(library.all("theme")), () => {});
 			loaded = true;
 		} catch (error) {
 			showError(t("error.load"), error);
@@ -214,7 +215,7 @@ export function createApp(transport: TaskTransport) {
 				return null;
 			}
 		},
-		async savePerson(id: string, patch: { name?: string; cardJson?: string }) {
+		async savePerson(id: string, patch: { name?: string; cardJson?: string; metaJson?: string }) {
 			try {
 				keepPerson(await commands.storyUpdatePersonV1({ id, ...patch }));
 			} catch (error) {
@@ -229,6 +230,30 @@ export function createApp(transport: TaskTransport) {
 				keepPerson(await commands.personSetAssetsV1({ targetId: id, avatarBlobSha256: sha256, backgroundBlobSha256: background, expressions }));
 			} catch (error) {
 				showError(t("error.picture"), error);
+			}
+		},
+		async setExpressions(id: string, expressions: { label: string; blobSha256: string }[]) {
+			try {
+				const { avatar, background } = assetsOf(people.find(p => p.id === id)!);
+				keepPerson(await commands.personSetAssetsV1({ targetId: id, avatarBlobSha256: avatar, backgroundBlobSha256: background, expressions }));
+			} catch (error) {
+				showError(t("error.save"), error);
+			}
+		},
+		async favor(id: string, on: boolean) {
+			const person = people.find(p => p.id === id);
+			if (person) await this.savePerson(id, { metaJson: JSON.stringify({ ...parse(person.metaJson), favorite: on || undefined }) });
+		},
+		/** A card other apps can read. A picture card needs the picture as PNG. */
+		async exportPerson(id: string, format: "png_v3" | "json_v3") {
+			try {
+				const person = people.find(p => p.id === id)!;
+				const avatar = assetsOf(person).avatar;
+				const url = format === "png_v3" && avatar ? await pictures.url(avatar) : null;
+				const file = await commands.tavernExportCharacterV1({ personId: id, format, basePngBase64: url && (await asPng(url)), includeCharacterLibrary: true });
+				await saveFile(file.fileName, new Blob([Uint8Array.from(atob(file.payloadBase64), c => c.charCodeAt(0))], { type: file.mimeType }));
+			} catch (error) {
+				showError(t("error.export"), error);
 			}
 		},
 		async removePerson(id: string) {

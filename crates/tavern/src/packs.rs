@@ -2,7 +2,7 @@
 
 use super::*;
 use serde::{Deserialize, Serialize};
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 
 pub const MAX_PACK_STICKERS: usize = 500;
 
@@ -162,6 +162,32 @@ pub fn font_info(bytes: &[u8], file_stem: &str) -> FontInfo {
     }
 }
 
+/// Colors a person chose, by token name, for light and for dark.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Theme {
+    pub light: BTreeMap<String, String>,
+    pub dark: BTreeMap<String, String>,
+}
+/// Only `#rrggbb` under plain names, because the page writes them into a style sheet.
+pub fn parse_theme(bytes: &[u8]) -> Result<Theme> {
+    let theme: Theme = serde_json::from_slice(bytes)?;
+    let name = |n: &str| {
+        !n.is_empty() && n.len() <= 40 && n.chars().all(|c| c.is_ascii_lowercase() || c == '-')
+    };
+    let color = |v: &str| {
+        v.strip_prefix('#')
+            .is_some_and(|hex| hex.len() == 6 && hex.chars().all(|c| c.is_ascii_hexdigit()))
+    };
+    let valid = theme
+        .light
+        .iter()
+        .chain(&theme.dark)
+        .all(|(n, v)| name(n) && color(v))
+        && theme.light.len().max(theme.dark.len()) <= 60;
+    valid.then_some(theme).ok_or(TavernError::Invalid)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -212,5 +238,17 @@ mod tests {
             }
         );
         assert_eq!(FontFormat::detect(b"ttcf...."), None);
+    }
+
+    #[test]
+    fn themes_hold_nothing_but_colors() {
+        assert!(parse_theme(br##"{"light":{"bg-main":"#FFFFFF"},"dark":{}}"##).is_ok());
+        for bad in [
+            r##"{"light":{"bg-main":"red;} body{display:none"},"dark":{}}"##,
+            r##"{"light":{"bg}main":"#FFFFFF"},"dark":{}}"##,
+            r##"{"light":{}}"##,
+        ] {
+            assert!(parse_theme(bad.as_bytes()).is_err(), "{bad}");
+        }
     }
 }

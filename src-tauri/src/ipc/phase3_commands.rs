@@ -54,6 +54,7 @@ fn validate_data(kind: LibraryKindV1, data: &str) -> Result<(), IpcErrorV1> {
         LibraryKindV1::Font => t::parse_font(b).map(drop),
         LibraryKindV1::StatusPanel => t::parse_status_panel(b).map(drop),
         LibraryKindV1::StoryCard => t::parse_story_card(b).map(drop),
+        LibraryKindV1::Theme => t::parse_theme(b).map(drop),
     }
     .map_err(|_| invalid())
 }

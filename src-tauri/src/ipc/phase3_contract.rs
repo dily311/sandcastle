@@ -19,6 +19,7 @@ pub enum LibraryKindV1 {
     Font,
     StatusPanel,
     StoryCard,
+    Theme,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]

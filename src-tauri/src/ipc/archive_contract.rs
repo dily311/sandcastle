@@ -79,6 +79,14 @@ pub struct FileStageInputV1 {
     pub append_to: Option<String>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct FilePieceV1 {
+    pub data_base64: String,
+    /// Where the next piece starts. Absent after the last one.
+    pub next_offset: Option<String>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type, Event)]
 #[serde(rename_all = "camelCase")]
 pub struct ArchiveProgressV1 {

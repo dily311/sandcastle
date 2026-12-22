@@ -19,6 +19,7 @@ import androidx.core.view.WindowCompat
 import androidx.webkit.WebViewCompat
 import com.dilly311.sandcastle.v3.notify.NotifyPoster
 import java.io.File
+import java.io.OutputStream
 import java.util.UUID
 import org.json.JSONObject
 
@@ -50,14 +51,14 @@ class SystemBars(private val activity: MainActivity) {
 
 /** Asks where to put a file and writes it there. A WebView cannot download by itself. */
 class FileSaver(private val activity: MainActivity) {
-  private var pending: ByteArray? = null
+  private var pending: ((OutputStream) -> Unit)? = null
   private val launcher = activity.registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
-    val bytes = pending
+    val write = pending
     pending = null
     val uri = result.data?.data
-    if (result.resultCode != Activity.RESULT_OK || uri == null || bytes == null) return@registerForActivityResult
+    if (result.resultCode != Activity.RESULT_OK || uri == null || write == null) return@registerForActivityResult
     Thread {
-      runCatching { activity.contentResolver.openOutputStream(uri, "wt")!!.use { it.write(bytes) } }
+      runCatching { activity.contentResolver.openOutputStream(uri, "wt")!!.use(write) }
         .onFailure {
           Log.w(TAG, "Failed to save a file", it)
           activity.tellPage("sc-save-failed")
@@ -68,8 +69,20 @@ class FileSaver(private val activity: MainActivity) {
   @JavascriptInterface
   fun save(name: String, mimeType: String, dataBase64: String) {
     val bytes = Base64.decode(dataBase64, Base64.DEFAULT)
+    ask(name, mimeType) { it.write(bytes) }
+  }
+
+  /** For exports too large to pass through the page. Only what the app put in its cache. */
+  @JavascriptInterface
+  fun saveFrom(path: String, name: String, mimeType: String) {
+    val file = File(path).canonicalFile
+    if (!file.startsWith(activity.cacheDir.canonicalFile) || !file.isFile) return activity.tellPage("sc-save-failed")
+    ask(name, mimeType) { out -> file.inputStream().use { it.copyTo(out) } }
+  }
+
+  private fun ask(name: String, mimeType: String, write: (OutputStream) -> Unit) {
     activity.runOnUiThread {
-      pending = bytes
+      pending = write
       launcher.launch(
         Intent(Intent.ACTION_CREATE_DOCUMENT)
           .addCategory(Intent.CATEGORY_OPENABLE)
