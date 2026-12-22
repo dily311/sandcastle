@@ -11,7 +11,7 @@
 	import Picture from "$/ui/Picture.svelte";
 	import { moment as when } from "$/ui/time";
 	import { saveFile } from "../files";
-	import { assetsOf, chapterNotesOf } from "../people";
+	import { assetsOf, chapterNotesOf, ILLUSTRATION, parse } from "../people";
 	import { useApp } from "../state.svelte";
 	import { createChronicle } from "./chronicle.svelte";
 	import Filters from "./Filters.svelte";
@@ -30,7 +30,11 @@
 		/** The entry it was shown in. Pictures of people have none. */
 		seq: string | null;
 	}
-	const inStory = $derived(chronicle.events.flatMap(e => attachmentsOf(e).map((sha256, i): Shot => ({ key: `${e.seq}:${i}`, sha256, label: when(Number(e.atMs), language()), seq: e.seq }))).toReversed());
+	const picturesOf = (e: (typeof chronicle.events)[number]) => {
+		const drawn = e.kind === ILLUSTRATION ? parse(e.metaJson).blobSha256 : null;
+		return typeof drawn === "string" ? [drawn] : attachmentsOf(e);
+	};
+	const inStory = $derived(chronicle.events.flatMap(e => picturesOf(e).map((sha256, i): Shot => ({ key: `${e.seq}:${i}`, sha256, label: when(Number(e.atMs), language()), seq: e.seq }))).toReversed());
 	const ofPeople = $derived(
 		[story.personaId, ...app.castOf(story.id)]
 			.flatMap(id => app.person(id) ?? [])
@@ -94,6 +98,7 @@
 				{@const key = chapter.seq}
 				<Button disabled={notes.banners[key] === shot.sha256} onclick={() => app.patchStoryMeta(story.id, { chapters: { ...notes, banners: { ...notes.banners, [key]: shot.sha256 } } })}><Icon name="list" small />{t("pictures.banner")}</Button>
 			{/if}
+			<Button onclick={() => app.setCover(story.id, shot.sha256)}><Icon name="book" small />{t("pictures.cover")}</Button>
 			<Button onclick={() => save(shot)}><Icon name="download" small />{t("common.save")}</Button>
 		</div>
 	</Dialog>

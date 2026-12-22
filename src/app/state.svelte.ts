@@ -13,6 +13,7 @@ import { t } from "$/i18n/index.svelte";
 import { showError, showInfo } from "$/ui/notices.svelte";
 import { applyAppearance } from "./appearance.svelte";
 import { base64, pick, shrink, stage } from "./files";
+import { createFonts } from "./fonts";
 import { createLibrary } from "./library.svelte";
 import { createLayout } from "./layout.svelte";
 import { assetsOf, castOrderOf, CAUGHT_UP, generationOf, isCopy, parse, tellingOf, type View } from "./people";
@@ -21,6 +22,7 @@ import { createPictures } from "./pictures";
 import { createMarks } from "./marks.svelte";
 import { createProviders } from "./providers.svelte";
 import { createRouter } from "./router.svelte";
+import { createSpeech } from "./speech.svelte";
 
 export interface NewStory {
 	title: string;
@@ -38,6 +40,9 @@ export function createApp(transport: TaskTransport) {
 	const router = createRouter();
 	const layout = createLayout();
 	const providers = createProviders(commands);
+	const pictures = createPictures(commands);
+	const library = createLibrary(commands);
+	const fonts = createFonts(library, pictures);
 	let settings = $state.raw<Settings | null>(null);
 	let stories = $state.raw<Story[]>([]);
 	let people = $state.raw<Person[]>([]);
@@ -93,6 +98,7 @@ export function createApp(transport: TaskTransport) {
 			[stories, people] = lists;
 			casts = new Map(lists[2].map(c => [c.storyId, c.personIds]));
 			show(saved);
+			void fonts.apply(saved);
 			loaded = true;
 		} catch (error) {
 			showError(t("error.load"), error);
@@ -106,9 +112,10 @@ export function createApp(transport: TaskTransport) {
 		router,
 		layout,
 		providers,
-		pictures: createPictures(commands),
-		library: createLibrary(commands),
+		pictures,
+		library,
 		marks: createMarks(commands),
+		speech: createSpeech(commands),
 		get settings() {
 			return settings;
 		},
@@ -367,6 +374,17 @@ export function createApp(transport: TaskTransport) {
 				return null;
 			}
 		},
+		/** The picture on the card of a story. Null goes back to the drawing. */
+		async setCover(id: string, sha256: string | null) {
+			const story = this.story(id);
+			if (!story) return;
+			const { avatar, expressions } = assetsOf(story);
+			try {
+				this.keepStory(await commands.storySetAssetsV1({ targetId: id, avatarBlobSha256: avatar, backgroundBlobSha256: sha256, expressions }));
+			} catch (error) {
+				showError(t("error.save"), error);
+			}
+		},
 		/** Goes on from an event, or from the last one, in another story: a branch inside this one, or a copy beside it. */
 		async split(id: string, kind: "branch" | "copy", from: { seq?: string; title?: string } = {}) {
 			const story = this.story(id);
@@ -450,14 +468,30 @@ export function createApp(transport: TaskTransport) {
 		found: () => void (sought = null),
 		person: (id: string | null) => people.find(p => p.id === id),
 		/** Shows the choice at once and takes it back if it cannot be saved. */
-		async change(patch: Partial<Pick<Settings, "theme" | "colorMode" | "language" | "defaultProfileId" | "defaultPersonaId" | "media" | "chapterRecent" | "storyCards">>) {
+		async change(patch: Partial<Pick<Settings, "theme" | "colorMode" | "language" | "defaultProfileId" | "defaultPersonaId" | "media" | "chapterRecent" | "storyCards" | "appFontId" | "textFontId" | "monoFontId" | "deletePermanently">>) {
 			if (!settings) return;
 			const before = settings;
 			show({ ...settings, ...patch });
 			try {
-				show(await commands.appSettingsSetV1({ ...patch, clearDefaultProfile: patch.defaultProfileId === null }));
+				const saved = await commands.appSettingsSetV1({ ...patch, clearDefaultProfile: patch.defaultProfileId === null });
+				show(saved);
+				void fonts.apply(saved);
 			} catch (error) {
 				show(before);
+				showError(t("error.save"), error);
+			}
+		},
+		async savePrompt(key: keyof Settings["utilityPrompts"], text: string) {
+			try {
+				show(await commands.appSettingsSetV1({ utilityPrompts: { [key]: text } }));
+			} catch (error) {
+				showError(t("error.save"), error);
+			}
+		},
+		async resetPrompts() {
+			try {
+				show(await commands.appSettingsResetPromptsV1());
+			} catch (error) {
 				showError(t("error.save"), error);
 			}
 		},
@@ -484,6 +518,7 @@ export function createApp(transport: TaskTransport) {
 		},
 		destroy() {
 			outreach.destroy();
+			this.speech.stop();
 			tasks.destroy();
 			router.destroy();
 			layout.destroy();

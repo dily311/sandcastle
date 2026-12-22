@@ -1,6 +1,6 @@
 import { untrack } from "svelte";
 import { SvelteSet } from "svelte/reactivity";
-import { CAUGHT_UP, CHAPTER, isSeen, parse } from "$/app/people";
+import { CAUGHT_UP, CHAPTER, ILLUSTRATION, isSeen, parse } from "$/app/people";
 import type { AppState } from "$/app/state.svelte";
 import { t } from "$/i18n/index.svelte";
 import type { CardNodeV1 as Node, ChapterMarkerV1 as Chapter, EventRecordV1_Serialize as StoryEvent, HeldDraftV1_Serialize as HeldDraft, TaskRecordV1_Serialize as Task } from "$/lib/bindings";
@@ -54,7 +54,7 @@ export function createTimeline(app: AppState, id: string, room?: Room) {
 	const story = $derived(app.story(id));
 	const persona = $derived(story?.personaId ?? null);
 	const cast = $derived(room?.others ?? app.castOf(id));
-	const events = $derived(all.filter(e => e.kind !== "variables" && e.kind !== CHAPTER && isSeen(e, persona)));
+	const events = $derived(all.filter(e => e.kind !== "variables" && e.kind !== CHAPTER && e.kind !== ILLUSTRATION && isSeen(e, persona)));
 	/** Gathering memories happens in the same place, but is not a reply. */
 	const latest = $derived(
 		tasks.snapshot?.tasks.filter(task => task.scopeKey === `story:${id}:${channel}` && !task.taskType.startsWith("memory_")).reduce<Task | undefined>((a, b) => (!a || BigInt(b.createdAtMs) > BigInt(a.createdAtMs) ? b : a), undefined),
@@ -126,7 +126,7 @@ export function createTimeline(app: AppState, id: string, room?: Room) {
 	const AT_ONCE = 200;
 	/** Asked for before the entries are shown, so that nothing changes its look afterwards. */
 	async function dress(list: StoryEvent[]) {
-		const shown = list.filter(e => e.kind !== "variables" && e.kind !== CHAPTER);
+		const shown = list.filter(e => e.kind !== "variables" && e.kind !== CHAPTER && e.kind !== ILLUSTRATION);
 		const next = new Map<string, Node[]>();
 		try {
 			for (let at = 0; at < shown.length; at += AT_ONCE) {
@@ -233,6 +233,8 @@ export function createTimeline(app: AppState, id: string, room?: Room) {
 		get draft() {
 			return busy(latest) && act?.mode === "ghostwrite" ? (live?.text ?? "") : null;
 		},
+		/** Pictures drawn for an entry, with the event that holds each. */
+		drawnFor: (event: StoryEvent) => all.filter(e => e.kind === ILLUSTRATION && parse(e.metaJson).afterSeq === event.seq).flatMap(e => { const sha = parse(e.metaJson).blobSha256; return typeof sha === "string" ? [{ seq: e.seq, sha256: sha }] : []; }),
 		nodesOf: (event: StoryEvent) => looks.get(lookKey(event)),
 		/** The reply so far with its cards. Null while it is only words. */
 		get liveNodes() {

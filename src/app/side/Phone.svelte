@@ -7,6 +7,7 @@
 	import Icon from "$/ui/Icon.svelte";
 	import { showError } from "$/ui/notices.svelte";
 	import { moment as when } from "$/ui/time";
+	import { isNote } from "../people";
 	import { useApp } from "../state.svelte";
 	import { createChronicle } from "./chronicle.svelte";
 	import { plain } from "./moments";
@@ -45,7 +46,7 @@
 			showError(t("error.load"), error);
 		}
 	}
-	const last = (thread: Thread | undefined) => thread && chronicle.events.findLast(e => e.channel === thread.channel && e.kind !== "variables");
+	const last = (thread: Thread | undefined) => thread && chronicle.events.findLast(e => e.channel === thread.channel && !isNote(e.kind));
 	const contacts = $derived.by(() => {
 		const others = (thread: Thread) => thread.participantIds.filter(id => id !== story.personaId);
 		// Messages stay when the other one is no longer in the cast.

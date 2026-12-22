@@ -1,5 +1,5 @@
 import type { ChapterMarkerV1 as Chapter, EventRecordV1_Serialize as StoryEvent } from "$/lib/bindings";
-import { CAUGHT_UP, CHAPTER } from "../people";
+import { isNote } from "../people";
 
 /** Story time that passes before what follows is something else. */
 const GAP = 30 * 60_000;
@@ -33,7 +33,7 @@ export const plain = (text: string) =>
 		.replace(/\s+/g, " ")
 		.trim();
 
-export const isEntry = (e: StoryEvent) => e.kind !== "variables" && e.kind !== CAUGHT_UP && e.kind !== CHAPTER;
+export const isEntry = (e: StoryEvent) => !isNote(e.kind);
 
 export function sectionsOf(events: StoryEvent[], chapters: Chapter[]): Section[] {
 	const starts = [{ seq: "0", title: "", afterSeq: "0" }, ...chapters.toSorted((a, b) => Number(BigInt(a.afterSeq) - BigInt(b.afterSeq)) || Number(BigInt(a.seq) - BigInt(b.seq)))];

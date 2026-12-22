@@ -121,7 +121,7 @@ fn elsewhere(tx: &Tx<'_>, story: &str) -> s::Result<Vec<String>> {
     let mut lines: Vec<_> = events
         .iter()
         .rev()
-        .filter(|e| e.channel != "scene" && e.kind != crate::variables::KIND)
+        .filter(|e| e.channel != "scene" && !is_note(e))
         .take(ELSEWHERE)
         .map(|e| {
             let place = e.channel.split(':').next().unwrap_or_default();
@@ -231,7 +231,7 @@ impl Chapters {
 }
 /// Bookkeeping that is not part of what happened.
 fn is_note(e: &s::EventRecord) -> bool {
-    e.kind == crate::variables::KIND || e.kind == s::CAUGHT_UP || e.kind == CHAPTER
+    [crate::variables::KIND, s::CAUGHT_UP, CHAPTER, crate::media::ILLUSTRATION].contains(&e.kind.as_str())
 }
 fn load(tx: &Tx<'_>, spec: GenerateTaskSpecV1, chapter_recent: u32) -> s::Result<Source> {
     let id = &spec.story_id;

@@ -1230,6 +1230,48 @@ describe("앱 뼈대", () => {
 		});
 	});
 
+	it("번역과 음성, 그림은 켜야 메뉴에 나오고, 그린 그림은 메시지 아래에 붙는다", async () => {
+		history.replaceState(null, "", "#/story/story-root");
+		const transport = createMockTransport();
+		const { media } = await transport.commands.appSettingsGetV1();
+		await transport.commands.storyAddCastMemberV1("story-root", "person-yuna");
+		await transport.commands.appSettingsSetV1({ media: { ...media, translation: { ...media.translation, enabled: true, profileId: "p" }, image: { ...media.image, enabled: true, profileId: "p" } } });
+		const draw = vi.spyOn(transport.commands, "imageGenerateV1");
+		render(App, { transport });
+		await nav();
+		const main = within(screen.getByRole("main"));
+		const choose = async (item: string) => {
+			await fireEvent.click(await main.findByRole("button", { name: "Me 메시지 메뉴" }));
+			await fireEvent.click(await main.findByRole("menuitem", { name: item }));
+		};
+		await choose("번역");
+		expect(await main.findByText(/^\[Korean\] Let's meet/)).toBeInTheDocument();
+		await choose("원문 보기");
+		expect(await main.findByText(/^Let's meet at the bookstore/)).toBeInTheDocument();
+		await fireEvent.click(main.getByRole("button", { name: "Me 메시지 메뉴" }));
+		expect(main.queryByRole("menuitem", { name: "소리 내어 읽기" })).toBeNull();
+		await fireEvent.click(main.getByRole("menuitem", { name: "장면 그리기" }));
+		const ask = within(await screen.findByRole("dialog", { name: "장면 그리기" }));
+		await fireEvent.click(ask.getByRole("button", { name: "장면 설명 받기" }));
+		await waitFor(() => expect(ask.getByRole("textbox")).toHaveValue("a lighthouse in fog, soft light"));
+		await fireEvent.click(ask.getByRole("button", { name: "그리기" }));
+		await waitFor(() => expect(draw).toHaveBeenCalledWith({ prompt: "a lighthouse in fog, soft light", storyId: "story-root", afterSeq: "1" }));
+	});
+
+	it("안내문을 고치고 처음대로 돌린다", async () => {
+		history.replaceState(null, "", "#/settings/prompts");
+		const transport = createMockTransport();
+		render(App, { transport });
+		const first = (await transport.commands.appSettingsGetV1()).utilityPrompts.ghostwrite;
+		const field = await screen.findByRole("textbox", { name: "대필" });
+		await fireEvent.input(field, { target: { value: "Write one short line." } });
+		await fireEvent.change(field);
+		await waitFor(async () => expect((await transport.commands.appSettingsGetV1()).utilityPrompts.ghostwrite).toBe("Write one short line."));
+		await fireEvent.click(screen.getByRole("button", { name: "모두 처음대로" }));
+		await fireEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "처음대로" }));
+		await waitFor(async () => expect((await transport.commands.appSettingsGetV1()).utilityPrompts.ghostwrite).toBe(first));
+	});
+
 	describe("서재", () => {
 		async function open(hash: string) {
 			history.replaceState(null, "", hash);
@@ -1268,7 +1310,7 @@ describe("앱 뼈대", () => {
 			await fireEvent.click(ask.getByRole("button", { name: "저장" }));
 			expect(await main.findByRole("heading", { level: 2, name: "차분한 문체" })).toBeInTheDocument();
 			await press("차분한 문체 메뉴");
-			await fireEvent.click(await main.findByRole("menuitem", { name: /삭제/ }));
+			await fireEvent.click(await main.findByRole("menuitem", { name: "지우기…" }));
 			await fireEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "지우기" }));
 			await waitFor(async () => expect((await items("preset")).map(i => i.name)).not.toContain("차분한 문체"));
 		});

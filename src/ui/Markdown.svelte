@@ -60,6 +60,7 @@
 	pre {
 		border-radius: 0.25rem;
 		background: var(--bg-sunken);
+		font-family: var(--font-mono);
 		font-size: 0.875em;
 	}
 	code {

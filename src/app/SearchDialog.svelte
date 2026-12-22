@@ -6,6 +6,7 @@
 	import RadioGroup from "$/ui/RadioGroup.svelte";
 	import TextField from "$/ui/TextField.svelte";
 	import { moment as when } from "$/ui/time";
+	import { isNote } from "./people";
 	import { plain } from "./side/moments";
 	import { useApp } from "./state.svelte";
 
@@ -37,7 +38,7 @@
 		try {
 			const found = (await Promise.all(readers.map(async id => (await app.commands.storySearchGlobalV1({ query: words, viewerIds: [id], limit: MOST })).filter(h => app.readerOf(h.storyId) === id)))).flat();
 			if (mine !== turn) return;
-			hits = found.filter(h => h.event.kind !== "variables").sort((a, b) => Number(BigInt(b.event.realAtMs) - BigInt(a.event.realAtMs)));
+			hits = found.filter(h => !isNote(h.event.kind)).sort((a, b) => Number(BigInt(b.event.realAtMs) - BigInt(a.event.realAtMs)));
 			done = words;
 		} catch (error) {
 			if (mine === turn) showError(t("error.load"), error);

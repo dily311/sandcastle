@@ -16,7 +16,7 @@
 	import Speaker from "./Speaker.svelte";
 
 	/** `addition` is more of the same entry, still being written. */
-	let { event, mine, time, marked = false, addition = null, items = [], nodes, answer = null, onchoose = null, bookmarks = [], editing = false, onedit, oncancel }: { event: StoryEvent; mine: boolean; time: boolean; marked?: boolean; addition?: string | null; items?: MenuItem[]; nodes?: Node[]; answer?: string | null; onchoose?: ((text: string) => void) | null; bookmarks?: Bookmark[]; editing?: boolean; onedit?: (body: string) => void; oncancel?: () => void } = $props();
+	let { event, mine, time, marked = false, addition = null, items = [], nodes, drawn = [], translation = null, answer = null, onchoose = null, bookmarks = [], editing = false, onedit, oncancel }: { event: StoryEvent; mine: boolean; time: boolean; marked?: boolean; addition?: string | null; items?: MenuItem[]; nodes?: Node[]; drawn?: { seq: string; sha256: string }[]; translation?: string | null; answer?: string | null; onchoose?: ((text: string) => void) | null; bookmarks?: Bookmark[]; editing?: boolean; onedit?: (body: string) => void; oncancel?: () => void } = $props();
 	const app = useApp();
 	const actor = $derived(app.person(event.actorId));
 	const name = $derived(actor?.name ?? event.actorName);
@@ -64,9 +64,10 @@
 					<div><Button look="primary" type="submit" disabled={!draft.trim()}>{t("common.save")}</Button><Button onclick={() => oncancel?.()}>{t("common.cancel")}</Button></div>
 				</form>
 			{:else}
-				<div class="body" {@attach highlight}>{#if nodes && !addition}<Rendered {nodes} actorId={event.actorId} {answer} {onchoose} />{:else}<Markdown text={addition ? `${event.body} ${addition}` : event.body} />{/if}</div>
+				<div class="body" {@attach highlight}>{#if translation !== null}<Markdown text={translation} />{:else if nodes && !addition}<Rendered {nodes} actorId={event.actorId} {answer} {onchoose} />{:else}<Markdown text={addition ? `${event.body} ${addition}` : event.body} />{/if}</div>
 			{/if}
-			{#if pictures.length}<div class="pictures">{#each pictures as sha, i (i)}<Picture sha256={sha} />{/each}</div>{/if}
+			{#if translation !== null}<p class="translated">{t("entry.translated")}</p>{/if}
+			{#if pictures.length || drawn.length}<div class="pictures">{#each pictures as sha, i (i)}<Picture sha256={sha} />{/each}{#each drawn as one (one.seq)}<Picture sha256={one.sha256} />{/each}</div>{/if}
 		</Speaker>
 	</section>
 {/if}
@@ -150,6 +151,11 @@
 		padding: var(--space-2) var(--space-3);
 		border-radius: var(--radius-sm);
 		background: var(--accent-soft);
+	}
+	.translated {
+		margin-top: var(--space-1);
+		color: var(--text-secondary);
+		font-size: var(--fs-caption);
 	}
 	.pictures {
 		display: flex;

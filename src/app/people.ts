@@ -106,6 +106,10 @@ export function chapterNotesOf(story: { metaJson: string }): ChapterNotes {
 }
 export const castOrderOf = (story: { metaJson: string }) => strings(parse(story.metaJson).castOrder);
 export const CHAPTER = "chapter";
+/** A picture that was drawn for the entry in its `metaJson.afterSeq`. */
+export const ILLUSTRATION = "illustration";
+/** Kinds that keep the books of a story and are not something that happened in it. */
+export const isNote = (kind: string) => kind === "variables" || kind === CAUGHT_UP || kind === CHAPTER || kind === ILLUSTRATION;
 
 export const isPinned = (story: { metaJson: string }) => parse(story.metaJson).pinned === true;
 /** A copy is a branch that stands beside its original instead of inside it. */

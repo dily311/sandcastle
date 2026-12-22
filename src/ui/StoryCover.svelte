@@ -22,14 +22,17 @@
 </script>
 
 <script lang="ts">
+	import { assetsOf } from "$/app/people";
+	import Picture from "./Picture.svelte";
 	import { seed } from "./seed";
 
-	let { id }: { id: string } = $props();
-	const number = $derived(seed(id));
+	let { story }: { story: { id: string; metaJson: string } } = $props();
+	const number = $derived(seed(story.id));
+	const own = $derived(assetsOf(story).background);
 </script>
 
 <div style:--tone="var({tones[number % tones.length]})" aria-hidden="true">
-	<svg viewBox="0 0 160 100"><path d={drawings[(number >>> 5) % drawings.length]} /></svg>
+	{#if own}<Picture sha256={own} />{:else}<svg viewBox="0 0 160 100"><path d={drawings[(number >>> 5) % drawings.length]} /></svg>{/if}
 </div>
 
 <style>
@@ -39,6 +42,11 @@
 		justify-content: center;
 		height: 8.75rem;
 		background: color-mix(in srgb, var(--tone) 45%, var(--bg-sunken));
+	}
+	div > :global(img) {
+		width: 100%;
+		height: 100%;
+		object-fit: cover;
 	}
 	svg {
 		height: 100%;

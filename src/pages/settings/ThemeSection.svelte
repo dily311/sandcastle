@@ -3,6 +3,7 @@
 	import { t } from "$/i18n/index.svelte";
 	import type { ColorModeV1 } from "$/lib/bindings";
 	import RadioGroup from "$/ui/RadioGroup.svelte";
+	import FontsGroup from "./FontsGroup.svelte";
 	import Group from "./Group.svelte";
 	import Row from "./Row.svelte";
 	import Section from "./Section.svelte";
@@ -27,5 +28,6 @@
 		<Group title={t("settings.gallery")}>
 			<ThemeGallery value={app.settings.theme} onchange={theme => app.change({ theme })} />
 		</Group>
+		<FontsGroup />
 	{/if}
 </Section>

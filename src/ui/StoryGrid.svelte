@@ -25,7 +25,7 @@
 					app.router.go({ page: "story", id: story.id });
 				}}
 			>
-				<StoryCover id={story.id} />
+				<StoryCover {story} />
 				<div class="body">
 					<h3 id="{id}-{story.id}">{story.title}</h3>
 					<p>{app.preview(story.id) || t("stories.empty")}</p>

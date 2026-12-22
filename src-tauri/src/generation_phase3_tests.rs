@@ -180,8 +180,12 @@ async fn secrets(env: &Env) {
                 ("open talk", "scene", vec!["me", "y"]),
                 ("whispered", "scene", vec!["y", "m"]),
                 ("letter", "feed", vec!["y", "m"]),
+                ("a drawing of it", "notice:illustrations", vec!["me"]),
             ] {
                 let mut e = event(&input("old"), body.into(), None);
+                if channel == "notice:illustrations" {
+                    e.kind = crate::media::ILLUSTRATION.into();
+                }
                 e.channel = channel.into();
                 e.audience_ids = heard.into_iter().map(Into::into).collect();
                 s::append_event(tx, e)?;
@@ -219,7 +223,7 @@ async fn a_narrator_knows_what_the_chosen_view_allows() {
         for word in known {
             assert!(prompt.contains(word), "{view:?} misses {word}: {prompt}");
         }
-        for word in hidden {
+        for word in hidden.into_iter().chain(["a drawing of it"]) {
             assert!(!prompt.contains(word), "{view:?} leaks {word}: {prompt}");
         }
         assert!(prompt.contains("what Traveler says or does"));

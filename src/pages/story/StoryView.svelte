@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { tick, untrack } from "svelte";
-	import { SvelteSet } from "svelte/reactivity";
+	import { SvelteMap, SvelteSet } from "svelte/reactivity";
 	import type { EventRecordV1_Serialize as StoryEvent, StoryRecordV1_Serialize as Story } from "$/lib/bindings";
 	import { lookOf } from "$/app/people";
 	import { lookStyle } from "$/app/side/look";
@@ -17,6 +17,7 @@
 	import Markdown from "$/ui/Markdown.svelte";
 	import CardDialog, { type CardText } from "./CardDialog.svelte";
 	import Composer from "./Composer.svelte";
+	import DrawDialog from "./DrawDialog.svelte";
 	import Entry from "./Entry.svelte";
 	import { rangeOf, type Passage } from "./passages";
 	import Rendered from "./Rendered.svelte";
@@ -105,6 +106,28 @@
 	let card = $state.raw<CardText | null>(null);
 	/** An entry that something new starts at, while its name is asked. */
 	let naming = $state.raw<{ event: StoryEvent; kind: "branch" | "chapter" } | null>(null);
+	/** Entries shown in the other language, until the story is left. */
+	const translated = new SvelteMap<string, string>();
+	const media = $derived(app.settings?.media);
+	let drawing = $state.raw<StoryEvent | null>(null);
+	async function translate(event: StoryEvent) {
+		const key = `${event.seq}:${event.rev}`;
+		if (translated.delete(key)) return;
+		try {
+			const [text] = await app.commands.translateV1({ texts: [event.body], language: null, refresh: false });
+			translated.set(key, text);
+		} catch (error) {
+			showError(t("error.translate"), error);
+		}
+	}
+	function toolsFor(event: StoryEvent): MenuItem[] {
+		const key = `${event.seq}:${event.rev}`;
+		return [
+			...(media?.translation.enabled ? [{ label: t(translated.has(key) ? "entry.original" : "entry.translate"), icon: "translate" as const, run: () => translate(event) }] : []),
+			...(media?.speech.enabled ? [{ label: t(app.speech.speaking === key ? "entry.quiet" : "entry.speak"), icon: "speaker" as const, run: () => (app.speech.speaking === key ? app.speech.stop() : void app.speech.say(key, translated.get(key) ?? event.body, event.actorId)) }] : []),
+			...(media?.image.enabled && !reading ? [{ label: t("entry.draw"), icon: "image" as const, run: () => (drawing = event) }] : []),
+		].map((item, i) => ({ ...item, separated: i === 0 }));
+	}
 	let recalling = $state.raw<StoryEvent | null>(null);
 	let removing = $state.raw<StoryEvent | null>(null);
 
@@ -119,7 +142,7 @@
 	const cardOf = (event: StoryEvent, text = event.body): CardText => ({ text, speaker: app.person(event.actorId)?.name ?? event.actorName ?? "", at: Number(event.atMs) });
 	const at = (p: Passage) => timeline.events.find(e => e.seq === p.seq);
 	function menuOf(event: StoryEvent): MenuItem[] {
-		if (reading) return [{ label: t("entry.copy"), icon: "copy", run: () => copy(event.body) }, { label: t("entry.card"), icon: "card", run: () => (card = cardOf(event)) }];
+		if (reading) return [{ label: t("entry.copy"), icon: "copy", run: () => copy(event.body) }, { label: t("entry.card"), icon: "card", run: () => (card = cardOf(event)) }, ...toolsFor(event)];
 		const kept = bookmarks.find(b => b.seq === event.seq && !b.text);
 		return [
 			{ label: t("entry.copy"), icon: "copy", run: () => copy(event.body) },
@@ -129,6 +152,7 @@
 			...(timeline.mine(event) || event.kind === "transition" ? [] : [{ label: t("entry.memories"), icon: "memory" as const, run: () => (recalling = event) }]),
 			{ label: t("entry.branch"), icon: "branch", separated: true, run: () => (naming = { event, kind: "branch" }) },
 			{ label: t("entry.chapter"), icon: "list", run: () => (naming = { event, kind: "chapter" }) },
+			...toolsFor(event),
 			{ label: t("entry.delete"), icon: "trash", danger: true, separated: true, disabled: timeline.writing, run: () => (removing = event) },
 		];
 	}
@@ -172,7 +196,7 @@
 						<div inert><Entry {event} mine={timeline.mine(event)} time={false} /></div>
 					</label>
 				{:else}
-					<Entry {event} mine={timeline.mine(event)} time={timeOf(i)} marked={marked === event.seq} addition={timeline.addition?.seq === event.seq ? timeline.addition.text : null} items={menuOf(event)} nodes={timeline.nodesOf(event)} answer={answerTo(i)} onchoose={i === timeline.events.length - 1 && !timeline.writing && !reading ? text => void send(text) : null} bookmarks={bookmarks.filter(b => b.seq === event.seq)} editing={editing === event.seq} onedit={body => ((editing = null), void timeline.edit(event, body))} oncancel={() => (editing = null)} />
+					<Entry {event} mine={timeline.mine(event)} time={timeOf(i)} marked={marked === event.seq} addition={timeline.addition?.seq === event.seq ? timeline.addition.text : null} items={menuOf(event)} nodes={timeline.nodesOf(event)} drawn={timeline.drawnFor(event)} translation={translated.get(`${event.seq}:${event.rev}`) ?? null} answer={answerTo(i)} onchoose={i === timeline.events.length - 1 && !timeline.writing && !reading ? text => void send(text) : null} bookmarks={bookmarks.filter(b => b.seq === event.seq)} editing={editing === event.seq} onedit={body => ((editing = null), void timeline.edit(event, body))} oncancel={() => (editing = null)} />
 				{/if}
 			{:else}
 				{#if timeline.loaded && timeline.live === null}<p class="empty">{t("story.empty")}</p>{/if}
@@ -244,6 +268,7 @@
 		onclose={() => (naming = null)}
 	/>
 {/if}
+{#if drawing}<DrawDialog {story} event={drawing} onclose={() => (drawing = null)} />{/if}
 {#if recalling}<UsedMemories {story} event={recalling} onclose={() => (recalling = null)} />{/if}
 {#if removing}
 	{@const event = removing}

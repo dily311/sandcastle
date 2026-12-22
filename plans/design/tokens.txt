@@ -11,6 +11,7 @@
   --font-ui: 'Plus Jakarta Sans Variable', 'Pretendard Variable', system-ui, sans-serif;
   --font-heading: 'Plus Jakarta Sans Variable', 'Pretendard Variable', system-ui, sans-serif;
   --font-story: 'Plus Jakarta Sans Variable', 'Pretendard Variable', system-ui, sans-serif;
+  --font-mono: Consolas, ui-monospace, monospace;
   --font-serif: 'Noto Serif KR', 'Nanum Myeongjo', Batang, 'Noto Serif CJK KR', Georgia, serif; /* offered per story */
   --fs-display: 2.5rem;
   --fs-page-heading: 2.25rem;
