@@ -112,7 +112,7 @@ Three regions: left sidebar, main content, right sidebar.
 
 * export, delete
 
-On desktop, menus open right below the button that opened them, or at the pointer on right-click, and never run off the screen. On a phone, the menus listed in section 6 open as bottom sheets instead.
+On desktop, menus open right below the button that opened them, or at the pointer on right-click, and never run off the screen. On a phone, every menu opens as a bottom sheet instead (section 6).
 
 ## 6. Mobile layout
 
@@ -126,7 +126,9 @@ On desktop, menus open right below the button that opened them, or at the pointe
 
 * Panels with many options split them into tabs rather than one long scroll.
 
-**Bottom sheets.** On a phone, these open as a sheet that slides up from the bottom edge instead of a small menu. The same items appear as a menu on desktop.
+**Bottom sheets.** On a phone, every menu opens as a sheet that slides up from the bottom edge. There are no small floating menus on a phone. The same items appear as a menu on desktop. Among them:
+
+* The story list in the left drawer: the menu of each story and folder, and the filter panel with its settings one per line. The sheet covers the whole screen width, not only the drawer, and the drawer stays open behind it.
 
 * Top bar “…” menu: the story menu in a story, and on a character page everything about that character (edit, change picture, favorite, cover, export, delete). A phone has one “…” in the top bar, not a second one in the page.
 
@@ -134,7 +136,9 @@ On desktop, menus open right below the button that opened them, or at the pointe
 
 * Message menu in a phone room: copy, edit, redo the last reply, translate, read aloud, delete.
 
-* Card menus: characters in the Characters grid and in the Cast tab, pictures, and items in the Library.
+* The menu of a room and of a contact on the phone.
+
+* Card and row menus: characters in the Characters grid and in the Cast tab, personas, memories, chapters, bookmarks, pictures, themes, models, and items in the Library.
 
 * Sort and filter on Stories, Characters, and the Library. One button replaces the two on desktop and opens a single sheet with both: a title, reset (only while something is set) and close at the top, then a group of choices for sort and one for filter. Choices apply at once and the sheet stays open, so that several can be changed.
 
@@ -146,13 +150,15 @@ On desktop, menus open right below the button that opened them, or at the pointe
 
 * Actions for the current line on the Game page.
 
+* Editing a phone profile (section 10). This one is a form, with cancel and save at the bottom.
+
 How a sheet behaves:
 
 * It spans the full width, with rounded top corners, a small handle, and a dimmed page behind it. It is as tall as its content, at most three quarters of the screen, and scrolls inside. It keeps clear of the system navigation bar.
 
 * Rows are about 42px high with icon, label, and the current value or a check mark. Nested items unfold beneath their row, never beside it. Destructive items come last, set apart and in the danger color.
 
-* Choosing an item closes it, except in sort and filter. Pressing outside, swiping it down, and the system back button also close it.
+* Choosing an item closes it, except in filters and sorting. Pressing outside, swiping it down, and the system back button also close it.
 
 * Where there is no text to select, such as a card, a list item, the quick reply button, or the line on the Game page, holding a finger down opens the same sheet as its “…” button. On messages, holding selects text.
 
@@ -296,7 +302,15 @@ All channels of a story share one fictional timeline. A message can arrange a me
 
 * Messages: rooms with one person or a group, newest first, pinned rooms on top.
 
-* A room’s header: back, picture and name, search, mute, call, and a menu (invite or remove people, peek, where the AI writes both sides, redo the last reply, wallpaper, capture as a picture, pin, first messages and schedule, delete room).
+* A room’s header: back, picture and name (pressing them opens the profile), search, mute, call, and a menu (invite or remove people, peek, where the AI writes both sides, redo the last reply, wallpaper, capture as a picture, pin, first messages and schedule, delete room).
+
+* Profile: a full-screen page for each contact and for the persona, opened from Contacts, from a room’s header, and from a face in a room. A background picture fills it. At the top are close, let the AI decorate it, change the background, and edit. Above the middle are small widgets, shown only when filled: a profile song (cover, title, artist, like, play) and a handwritten-looking note. Below them are a large portrait, the name, the status message, and what the person is doing now according to their schedule. At the bottom are three actions: message, edit profile, and let the AI decorate it.
+
+* Editing a profile opens a bottom sheet with status message, note, song title and artist, and background (a gallery of earlier backgrounds, choose a picture, back to the default). Both on a phone and on desktop the sheet slides up inside the phone, at most about four fifths of its height. The song is a title for show; no music file is attached.
+
+* Letting the AI decorate a profile fills in the status message, note, and song in character. It runs only when pressed, shows that it is working, and never touches the background.
+
+* The status message also appears beside the name in Contacts.
 
 * The input has a “+” that opens a drawer below it, in the place of the keyboard, with a grid of colored icon tiles: photo, emoticons, send money, schedule a message, write for me, get another reply, send without a reply, write as them, quick replies, meet in person. This drawer matters most on mobile; design it with care. Send without a reply and write as them stay on until turned off, and the input says so.
 
@@ -370,7 +384,7 @@ A list of sections on the left with search and a few group labels, and the chose
 
   * Memory: memory summaries, number of messages sent whole for each summarized chapter (5 to 10), memory prompts.
 
-  * Phone: prompts for writing first, schedules, calls, transfers, and emoticons.
+  * Phone: prompts for writing first, schedules, calls, transfers, emoticons, and profiles.
 
   * Variables: the prompt that lets the AI read and change variables.
 
@@ -412,7 +426,7 @@ The real app uses Tauri, Svelte, Vite, pure CSS, PixiJS for games, a Rust backen
 
 Reusable components: sidebars, icon buttons, search fields, tabs, searchable pickers, dropdowns, toggles, character and story cards, narrative entries, chapter heads, phone lines, memory cards, context menus, dialogs, drawers, bottom sheets, tooltips, toasts, task indicators, and empty, loading, and error states.
 
-Demonstrate: sidebar toggle, resize, and swipe, bottom sheets for menus and for sort and filter on mobile, tab switching and reordering, the filter panel, story switching, chapter navigation, the four message styles and profile shapes, opening a room from a line in the story, the phone’s “+” drawer, a call, bookmarks, image cards, memory inspection, branch creation and switching, simulated AI generation with stop and retry, a story with its own theme, disguise mode, and light and dark themes.
+Demonstrate: sidebar toggle, resize, and swipe, bottom sheets for menus and for sort and filter on mobile, tab switching and reordering, the filter panel, story switching, chapter navigation, the four message styles and profile shapes, opening a room from a line in the story, the phone’s “+” drawer, a phone profile and its editing sheet, a call, bookmarks, image cards, memory inspection, branch creation and switching, simulated AI generation with stop and retry, a story with its own theme, disguise mode, and light and dark themes.
 
 Include empty, loading, error, and populated states.
 
@@ -438,3 +452,5 @@ Use these when the interface is shown in Korean.
 | Conflicts | 충돌 | 함께 고친 곳 |
 | Turn off during quiet hours | 방해 금지 시간에 알림 끄기 | 조용한 시간 두기 |
 | Test notification | 알림 테스트 | 시험 알림 보내기 |
+| Let the AI decorate | AI로 꾸미기 | |
+| Status message | 상태 메시지 | |
