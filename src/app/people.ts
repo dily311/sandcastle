@@ -90,8 +90,6 @@ export function lookOf(story: { metaJson: string }): Look {
 	return { size: number(saved.size), width: number(saved.width), line: number(saved.line), font: saved.font === "serif" ? "serif" : "sans" };
 }
 export interface ChapterNotes {
-	/** How many of the latest entries of a summarized chapter are still sent whole. */
-	recent: number;
 	/** By the `seq` of the chapter's event. What came before the first chapter is "0". */
 	summaries: Record<string, { text: string; off: boolean }>;
 	/** Pictures at the head of chapters, by the same key. */
@@ -104,7 +102,7 @@ export function chapterNotesOf(story: { metaJson: string }): ChapterNotes {
 		return [seq, { text: typeof text === "string" ? text : "", off: off === true }] as const;
 	});
 	const banners = Object.entries(object(saved.banners)).filter((entry): entry is [string, string] => typeof entry[1] === "string");
-	return { recent: typeof saved.recent === "number" ? Math.min(10, Math.max(5, saved.recent)) : 8, summaries: Object.fromEntries(summaries), banners: Object.fromEntries(banners) };
+	return { summaries: Object.fromEntries(summaries), banners: Object.fromEntries(banners) };
 }
 export const castOrderOf = (story: { metaJson: string }) => strings(parse(story.metaJson).castOrder);
 export const CHAPTER = "chapter";

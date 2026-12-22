@@ -7,11 +7,12 @@ const SLOP = 10;
 /** A flick is at least this fast (px/ms) and this long, and ends while still moving. */
 const FLICK = { speed: 0.4, distance: 30, pause: 100 };
 
-const drawerWidth = () => Math.min(window.innerWidth * 0.86, 320 * textScale());
+/** The right one is full of details, so it takes the whole screen. */
+const drawerWidth = (side: Side) => (side === "right" ? window.innerWidth : Math.min(window.innerWidth * 0.86, 320 * textScale()));
 
 /** Leaves the touch to whatever already uses it. */
 function taken(target: EventTarget | null): boolean {
-	if (!(target instanceof Element) || target.closest("dialog, [popover], input[type=range]")) return true;
+	if (!(target instanceof Element) || target.closest("dialog, [popover], input[type=range], [data-drag]")) return true;
 	if (!window.getSelection()?.isCollapsed) return true;
 	for (let e: Element | null = target; e && e !== document.body; e = e.parentElement) {
 		if (e.scrollWidth > e.clientWidth && /auto|scroll/.test(getComputedStyle(e).overflowX)) return true;
@@ -78,7 +79,7 @@ export function createDrawers(router: Router, enabled: () => boolean, can: (side
 				}
 				side = touch.side = next;
 				touch.from = router.drawer ? 1 : 0;
-				touch.width = drawerWidth();
+				touch.width = drawerWidth(next);
 			}
 			const elapsed = e.timeStamp - touch.lastAt;
 			if (elapsed > 0) touch.speed = (x - touch.lastX) / elapsed;

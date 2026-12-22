@@ -17,6 +17,8 @@ export const limits = { left: { min: 220, max: 420, normal: 272 }, right: { min:
 interface Saved {
 	open: Record<Side, boolean>;
 	width: Record<Side, number>;
+	/** Panels of the right column, in the order the person gave them. */
+	tabs: string[];
 }
 
 /** Column sizes belong to this window, so they are not synced settings. */
@@ -33,6 +35,7 @@ export function createLayout() {
 	};
 	const open = $state({ left: saved.open?.left ?? true, right: saved.open?.right ?? true });
 	const width = $state({ left: clamp("left", saved.width?.left), right: clamp("right", saved.width?.right) });
+	let tabs = $state.raw<string[]>(Array.isArray(saved.tabs) ? saved.tabs : []);
 	const query = window.matchMedia("(max-width: 900px)");
 	let narrow = $state(query.matches);
 	const onchange = () => (narrow = query.matches);
@@ -52,13 +55,20 @@ export function createLayout() {
 		}
 	};
 	viewport?.addEventListener("resize", fit);
-	const save = () => localStorage.setItem(KEY, JSON.stringify({ open, width }));
+	const save = () => localStorage.setItem(KEY, JSON.stringify({ open, width, tabs }));
 
 	return {
 		open,
 		width,
 		get narrow() {
 			return narrow;
+		},
+		get tabs() {
+			return tabs;
+		},
+		sortTabs(next: string[]) {
+			tabs = next;
+			save();
 		},
 		toggle(side: Side) {
 			open[side] = !open[side];

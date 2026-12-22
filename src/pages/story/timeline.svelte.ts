@@ -253,6 +253,16 @@ export function createTimeline(app: AppState, id: string, room?: Room) {
 				showError(t("error.save"), error);
 			}
 		},
+		async edit(event: StoryEvent, body: string) {
+			if (body.trim() && body !== event.body) {
+				try {
+					await commands.storyMutateEventV1({ storyId: id, seq: event.seq, mutation: { op: "editBody", body } });
+				} catch (error) {
+					showError(t("error.save"), error);
+				}
+			}
+			await refresh();
+		},
 		async remove(seqs: Iterable<string>) {
 			try {
 				for (const seq of seqs) await commands.storyMutateEventV1({ storyId: id, seq, mutation: { op: "softDelete" } });

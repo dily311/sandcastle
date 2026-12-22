@@ -63,10 +63,10 @@
 - 크기는 rem으로 적는다(16px = 1rem). px는 2px 이하의 선, 그림자, 화면 폭 기준에만 쓴다. 코드로 너비를 계산할 때는 `textScale()`을 곱한다. Android의 글자 크기 설정은 글자만 바꾸고 rem 길이는 바꾸지 않는다.
 - 목록 줄 높이는 `--row-height`(PC 30px, 폰 36px)를 쓴다. 왼쪽 칸은 폰에서 32px다.
 - 파일 이름이 대소문자만 다르면 Windows에서 겹친다(`App.svelte`와 `app.svelte.ts`).
-- 오른쪽 칸은 `src/app/side`다. 개요와 컨텍스트의 배치는 1.0을 따른다. 나머지 탭의 배치는 `참고용/sandcastle-v2`(git 제외, 이 컴퓨터에만 있다)를 따랐다. 새 탭은 `RightSidebar.svelte`의 `tabs`에 더한다. 1.0의 자물쇠는 두지 않는다: 이야기의 값은 언제나 그 이야기의 것이다.
+- 오른쪽 칸은 `src/app/side`다. 개요와 컨텍스트의 배치는 1.0을 따른다. 나머지 탭의 배치는 `참고용/sandcastle-v2`(git 제외, 이 컴퓨터에만 있다)를 따랐다. 탭 순서는 이 창의 것이라 `layout.tabs`에 둔다. 900px 이하에서는 화면 전체를 차지한다. 새 탭은 `RightSidebar.svelte`의 `all`에 더한다. 1.0의 자물쇠는 두지 않는다: 이야기의 값은 언제나 그 이야기의 것이다.
 - 메모와 작가 노트는 이야기 `metaJson`의 `memo`와 `authorNote: { text, depth }`다. 작가 노트만 프롬프트에 들어간다.
 - 서술 방식은 이야기 `metaJson`의 `narrator: { view, focusId }`다(`app.telling(id)`). `characters`가 아니면 답에 인물이 붙지 않는다. 아는 범위는 백엔드가 정한다: `omniscient`는 모든 채널과 기억, `limited`·`observer`·`first_person`은 시점 인물이 겪은 것만. 전지적 서술자는 "겪은 것 밖을 보지 않는다"의 단 하나뿐인 예외이고, 사용자가 고른 것이다. 등장인물이 없으면 기본이 전지적이다. 지시문은 앱 설정의 `narrator*`.
-- 챕터의 요약과 배너는 이야기 `metaJson`의 `chapters: { recent, summaries, banners }`다. 열쇠는 챕터 사건의 `seq`이고, 첫 챕터 앞은 `"0"`이다. 요약은 다음 챕터가 시작된 뒤부터 쓰이고, 그 챕터를 모두 겪지 않은 사람에게는 쓰지 않는다(`prompt.rs`의 `Chapters`).
+- 챕터의 요약과 배너는 이야기 `metaJson`의 `chapters: { summaries, banners }`다. 그대로 보낼 메시지 수는 앱 설정의 `chapterRecent`다(설정 > 컨텍스트). 열쇠는 챕터 사건의 `seq`이고, 첫 챕터 앞은 `"0"`이다. 요약은 다음 챕터가 시작된 뒤부터 쓰이고, 그 챕터를 모두 겪지 않은 사람에게는 쓰지 않는다(`prompt.rs`의 `Chapters`).
 - 이야기마다 다른 모양은 `metaJson`의 `look`, 등장인물 순서는 `castOrder`다.
 - 다른 칸에서 본문의 한 자리로 갈 때는 `app.show(이야기, seq)`를 쓴다. 본문 밖에서 사건을 썼으면 `app.touch()`로 알린다.
 - 기억 정리도 답 쓰기와 같은 `scopeKey`를 쓴다. 답을 찾을 때는 `memory_`로 시작하는 작업을 뺀다.

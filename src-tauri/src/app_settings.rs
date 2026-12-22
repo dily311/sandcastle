@@ -132,6 +132,8 @@ pub struct AppSettingsV1 {
     pub delete_permanently: bool,
     /// Lets the model write story cards. Existing ones are always drawn.
     pub story_cards: bool,
+    /// How many of the latest entries of a summarized chapter are still sent whole.
+    pub chapter_recent: u32,
     /// Font item ids for the interface, the story text, and code.
     pub app_font_id: Option<String>,
     pub text_font_id: Option<String>,
@@ -152,6 +154,7 @@ impl Default for AppSettingsV1 {
             proactive_poll_interval_secs: 30,
             delete_permanently: false,
             story_cards: false,
+            chapter_recent: 8,
             app_font_id: None,
             text_font_id: None,
             mono_font_id: None,
@@ -197,6 +200,8 @@ pub struct AppSettingsPatchV1 {
     pub proactive_poll_interval_secs: Option<u32>,
     pub delete_permanently: Option<bool>,
     pub story_cards: Option<bool>,
+    /// From 5 to 10.
+    pub chapter_recent: Option<u32>,
     /// An empty id goes back to the built-in font.
     pub app_font_id: Option<String>,
     pub text_font_id: Option<String>,
@@ -267,6 +272,9 @@ impl AppSettingsService {
         }
         if let Some(on) = patch.story_cards {
             next.story_cards = on;
+        }
+        if let Some(n) = patch.chapter_recent {
+            next.chapter_recent = n.clamp(5, 10);
         }
         for (slot, id) in [
             (&mut next.app_font_id, patch.app_font_id),

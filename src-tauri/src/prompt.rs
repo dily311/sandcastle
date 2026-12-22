@@ -175,7 +175,6 @@ impl AuthorNote {
 #[derive(Default, serde::Deserialize)]
 #[serde(default)]
 struct Chapters {
-    recent: Option<usize>,
     summaries: HashMap<String, ChapterSummary>,
 }
 #[derive(Default, serde::Deserialize)]
@@ -185,7 +184,6 @@ struct ChapterSummary {
     off: bool,
 }
 const CHAPTER: &str = "chapter";
-const CHAPTER_RECENT: usize = 8;
 impl Chapters {
     fn of(meta_json: &str) -> Self {
         let mut meta: Value = serde_json::from_str(meta_json).unwrap_or_default();
@@ -193,7 +191,7 @@ impl Chapters {
     }
     /// Puts the summary of a finished chapter in place of all but its latest entries.
     /// A summary tells everything in the chapter, so it is only for those who know all of it.
-    fn condense(&self, all: &[s::EventRecord], mut known: Vec<s::EventRecord>) -> Vec<s::EventRecord> {
+    fn condense(&self, keep: usize, all: &[s::EventRecord], mut known: Vec<s::EventRecord>) -> Vec<s::EventRecord> {
         let mut starts: Vec<_> = all
             .iter()
             .filter(|e| e.kind == CHAPTER)
@@ -202,7 +200,6 @@ impl Chapters {
             .collect();
         starts.sort();
         starts.insert(0, (0, 0, String::new()));
-        let keep = self.recent.unwrap_or(CHAPTER_RECENT).clamp(5, 10);
         for pair in starts.windows(2) {
             let ((from, seq, title), until) = (&pair[0], pair[1].0);
             let Some(summary) = self.summaries.get(&seq.to_string()).filter(|c| !c.off && !c.text.trim().is_empty()) else {
@@ -236,7 +233,7 @@ impl Chapters {
 fn is_note(e: &s::EventRecord) -> bool {
     e.kind == crate::variables::KIND || e.kind == s::CAUGHT_UP || e.kind == CHAPTER
 }
-fn load(tx: &Tx<'_>, spec: GenerateTaskSpecV1) -> s::Result<Source> {
+fn load(tx: &Tx<'_>, spec: GenerateTaskSpecV1, chapter_recent: u32) -> s::Result<Source> {
     let id = &spec.story_id;
     authorize(tx, &spec)?;
     let viewers = effective_viewers(tx, &spec)?;
@@ -249,7 +246,7 @@ fn load(tx: &Tx<'_>, spec: GenerateTaskSpecV1) -> s::Result<Source> {
     }
     let chapters = Chapters::of(&story.meta_json);
     if spec.channel == "scene" && !chapters.summaries.is_empty() {
-        history = chapters.condense(&s::timeline(tx, id, Some("scene"), &[], u32::MAX)?.events, history);
+        history = chapters.condense(chapter_recent as usize, &s::timeline(tx, id, Some("scene"), &[], u32::MAX)?.events, history);
     }
     let (recap, handoff_digest) = handoff(tx, &spec)?;
     let current = format!("user:{}", spec.request_id);
@@ -760,8 +757,10 @@ fn assemble_generation(source: Source, guidance: Guidance) -> s::Result<Prepared
     })
 }
 pub(super) async fn prepare(store: &StoryStore, spec: GenerateTaskSpecV1) -> s::Result<Prepared> {
-    let guidance = Guidance::new(store.settings.get());
-    let source = store.db.execute_read(move |tx| load(tx, spec)).await?;
+    let settings = store.settings.get();
+    let chapter_recent = settings.chapter_recent;
+    let guidance = Guidance::new(settings);
+    let source = store.db.execute_read(move |tx| load(tx, spec, chapter_recent)).await?;
     let mut prepared = tokio::task::spawn_blocking(move || assemble_generation(source, guidance))
         .await
         .map_err(|_| s::INVALID)??;
@@ -914,6 +913,7 @@ pub(crate) async fn preview_recall(store: &StoryStore, x: ipc::MemoryRecallPrevi
     if explicit.is_some() {
         spec.profile_id.clear();
     }
+    let chapter_recent = settings.chapter_recent;
     let source = store
         .db
         .execute_read(move |tx| {
@@ -921,7 +921,7 @@ pub(crate) async fn preview_recall(store: &StoryStore, x: ipc::MemoryRecallPrevi
             if !spec.audience_ids.is_empty() {
                 memory_core::validate_viewers(tx, &spec.audience_ids)?;
             }
-            load(tx, spec)
+            load(tx, spec, chapter_recent)
         })
         .await?;
     tokio::task::spawn_blocking(move || {

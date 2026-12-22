@@ -1,14 +1,14 @@
 import { tick } from "svelte";
 
-/** Reordering a list by a grip, with a pointer or the arrow keys. `move` runs as things pass each other, `done` once at the end. */
-export function createSorting(move: (from: number, to: number) => void, done: () => void) {
+/** Reordering a list, or a row when `across`, by a grip, with a pointer or the arrow keys. `move` runs as things pass each other, `done` once at the end. */
+export function createSorting(move: (from: number, to: number) => void, done: () => void, across = false) {
 	let held = $state<number | null>(null);
 	let list: HTMLElement | undefined;
 
 	function onmove(e: PointerEvent) {
 		if (held === null || !list) return;
 		const rows = [...list.children].map(row => row.getBoundingClientRect());
-		let to = rows.findIndex(box => e.clientY < box.top + box.height / 2);
+		let to = rows.findIndex(box => across ? e.clientX < box.left + box.width / 2 : e.clientY < box.top + box.height / 2);
 		if (to < 0) to = rows.length - 1;
 		else if (to > held) to -= 1;
 		if (to === held) return;

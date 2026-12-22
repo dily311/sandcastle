@@ -1,7 +1,10 @@
 <script lang="ts">
+	import { tick } from "svelte";
 	import type { StoryRecordV1_Serialize as Story } from "$/lib/bindings";
 	import { t } from "$/i18n/index.svelte";
 	import Icon from "$/ui/Icon.svelte";
+	import IconButton from "$/ui/IconButton.svelte";
+	import { createSorting, moved } from "$/ui/sorting.svelte";
 	import Appearance from "./side/Appearance.svelte";
 	import Cast from "./side/Cast.svelte";
 	import Chapters from "./side/Chapters.svelte";
@@ -16,7 +19,8 @@
 
 	let { story }: { story: Story } = $props();
 	const app = useApp();
-	const tabs = [
+	const { layout, router } = app;
+	const all = [
 		{ id: "overview", icon: "general", view: null },
 		{ id: "chapters", icon: "list", view: Chapters },
 		{ id: "timeline", icon: "branch", view: Times },
@@ -28,8 +32,29 @@
 		{ id: "world", icon: "world", view: World },
 		{ id: "appearance", icon: "theme", view: Appearance },
 	] as const;
-	type Tab = (typeof tabs)[number]["id"];
+	type Tab = (typeof all)[number]["id"];
 	let tab = $state<Tab>("overview");
+	const place = (one: Tab) => {
+		const at = layout.tabs.indexOf(one);
+		return at < 0 ? layout.tabs.length : at;
+	};
+	const saved = $derived(all.toSorted((a, b) => place(a.id) - place(b.id)));
+	/** The order while an icon is dragged. */
+	let moving = $state.raw<typeof saved | null>(null);
+	const tabs = $derived(moving ?? saved);
+	/** Letting go of a dragged icon is not a press. */
+	let dragged = false;
+	const sorting = createSorting(
+		(from, to) => {
+			dragged = true;
+			moving = moved(tabs, from, to);
+		},
+		() => {
+			if (moving) layout.sortTabs(moving.map(one => one.id));
+			moving = null;
+		},
+		true,
+	);
 	const Current = $derived(tabs.find(one => one.id === tab)?.view);
 	const id = $props.id();
 
@@ -39,18 +64,21 @@
 		if (!step) return;
 		e.preventDefault();
 		const at = tabs.findIndex(one => one.id === tab);
-		tab = tabs[(at + step + tabs.length) % tabs.length].id;
-		const next = document.getElementById(`${id}-${tab}`);
-		next?.focus();
-		next?.scrollIntoView?.({ inline: "nearest", block: "nearest" });
+		if (e.shiftKey) {
+			if (at + step in tabs) layout.sortTabs(moved(tabs, at, at + step).map(one => one.id));
+		} else tab = tabs[(at + step + tabs.length) % tabs.length].id;
+		void tick().then(() => document.getElementById(`${id}-${tab}`)?.focus());
 	}
 </script>
 
 <aside aria-label={t("side.right")}>
-	<div class="tabs" role="tablist" aria-label={t("side.right")} tabindex="-1" {onkeydown}>
-		{#each tabs as one (one.id)}
-			<button type="button" role="tab" id="{id}-{one.id}" aria-selected={tab === one.id} aria-controls="{id}-panel" tabindex={tab === one.id ? 0 : -1} aria-label={t(`side.${one.id}`)} title={t(`side.${one.id}`)} onclick={() => (tab = one.id)}><Icon name={one.icon} /></button>
+	<div class="bar">
+	<div class="tabs" data-drag {@attach sorting.list} role="tablist" aria-label={t("side.right")} tabindex="-1" {onkeydown}>
+		{#each tabs as one, i (one.id)}
+			<button type="button" role="tab" class:held={sorting.held === i && moving} id="{id}-{one.id}" aria-selected={tab === one.id} aria-controls="{id}-panel" tabindex={tab === one.id ? 0 : -1} aria-label={t(`side.${one.id}`)} title={t(`side.${one.id}`)} onpointerdown={e => ((dragged = false), sorting.grip(i).onpointerdown(e))} onclick={() => dragged || (tab = one.id)}><Icon name={one.icon} /></button>
 		{/each}
+	</div>
+	{#if layout.narrow}<IconButton icon="close" label={t("side.close")} onclick={() => router.closeDrawer()} />{/if}
 	</div>
 	<div class="content" role="tabpanel" id="{id}-panel" aria-labelledby="{id}-{tab}">
 		{#key story.id}
@@ -66,20 +94,24 @@
 		height: 100%;
 		padding: var(--safe-top) var(--safe-right) var(--safe-bottom) 0;
 	}
-	.tabs {
+	.bar {
 		display: flex;
 		flex-shrink: 0;
 		align-items: center;
 		height: var(--topbar-height);
 		padding: 0 var(--space-2);
-		overflow-x: auto;
-		scrollbar-width: none;
-		/* Sliding along the tabs is not closing the drawer. */
-		touch-action: pan-x;
+	}
+	.tabs {
+		display: flex;
+		flex: 1;
+		min-width: 0;
+		/* A finger moves the icons here. */
+		touch-action: none;
 	}
 	[role="tab"] {
 		display: grid;
-		flex: 1 0 1.875rem;
+		flex: 1 1 1.875rem;
+		min-width: 0;
 		place-items: center;
 		max-width: 2.5rem;
 		height: 2.125rem;
@@ -95,6 +127,9 @@
 	[aria-selected="true"] {
 		background: var(--bg-active);
 		color: var(--text-primary);
+	}
+	.held {
+		background: var(--accent-soft);
 	}
 	.content {
 		flex: 1;

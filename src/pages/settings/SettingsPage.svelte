@@ -6,6 +6,7 @@
 	import Icon from "$/ui/Icon.svelte";
 	import AboutSection from "./AboutSection.svelte";
 	import BudgetSection from "./BudgetSection.svelte";
+	import ContextSection from "./ContextSection.svelte";
 	import GeneralSection from "./GeneralSection.svelte";
 	import ProvidersSection from "./ProvidersSection.svelte";
 	import ThemeSection from "./ThemeSection.svelte";
@@ -15,10 +16,10 @@
 
 	const groups: { title: TextKey; tabs: SettingsTab[] }[] = [
 		{ title: "settings.group.app", tabs: ["general", "theme"] },
-		{ title: "settings.group.ai", tabs: ["providers", "budget"] },
+		{ title: "settings.group.ai", tabs: ["providers", "context", "budget"] },
 		{ title: "settings.group.manage", tabs: ["about"] },
 	];
-	const views: Record<SettingsTab, Component<any>> = { general: GeneralSection, theme: ThemeSection, providers: ProvidersSection, budget: BudgetSection, about: AboutSection };
+	const views: Record<SettingsTab, Component<any>> = { general: GeneralSection, theme: ThemeSection, providers: ProvidersSection, context: ContextSection, budget: BudgetSection, about: AboutSection };
 	const current = $derived(tab ?? "general");
 	const View = $derived(views[current]);
 	// A phone shows the list or one section, never both.
@@ -47,7 +48,7 @@
 						onclick={e => {
 							e.preventDefault();
 							router.go({ page: "settings", tab: id });
-						}}><Icon name={id} />{t(`settings.${id}`)}</a
+						}}><Icon name={id === "context" ? "gauge" : id} />{t(`settings.${id}`)}</a
 					>
 				{/each}
 			{:else}

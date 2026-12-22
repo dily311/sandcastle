@@ -2,7 +2,7 @@
 	import type { Snippet } from "svelte";
 	import { opened } from "./overlays";
 
-	let { title, onclose, children }: { title: string; onclose: () => void; children: Snippet } = $props();
+	let { title, wide = false, onclose, children }: { title: string; wide?: boolean; onclose: () => void; children: Snippet } = $props();
 	const id = $props.id();
 
 	function open(element: HTMLDialogElement) {
@@ -11,7 +11,7 @@
 	}
 </script>
 
-<dialog {@attach open} aria-labelledby="{id}-title" {onclose} onclick={e => e.target === e.currentTarget && e.currentTarget.close()}>
+<dialog class:wide {@attach open} aria-labelledby="{id}-title" {onclose} onclick={e => e.target === e.currentTarget && e.currentTarget.close()}>
 	<div class="body">
 		<h2 id="{id}-title">{title}</h2>
 		{@render children()}
@@ -28,6 +28,9 @@
 		border-radius: var(--radius-md);
 		background: var(--bg-main);
 		color: var(--text-primary);
+	}
+	dialog.wide {
+		width: min(60rem, calc(100vw - 2 * var(--space-4)));
 	}
 	dialog::backdrop {
 		background: var(--overlay);

@@ -92,3 +92,9 @@ a {
 		transition-duration: 0s !important;
 	}
 }
+
+/* Bookmarked words. */
+::highlight(bookmark) {
+	background-color: var(--accent-soft);
+	color: var(--text-primary);
+}

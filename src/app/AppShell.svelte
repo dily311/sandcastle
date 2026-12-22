@@ -168,6 +168,7 @@
 	}
 	.drawer.right {
 		right: 0;
+		width: 100%;
 	}
 	.overlay {
 		position: absolute;

@@ -135,7 +135,15 @@ async fn summarize(env: &Env, chapters: serde_json::Value) -> String {
 async fn a_finished_chapter_is_told_by_its_summary_and_latest_lines() {
     let env = Env::new(None).await;
     chapters(&env, &["y", "m"]).await;
-    let first = |text: &str, off: bool| json!({"recent":5,"summaries":{"0":{"text":text,"off":off}}});
+    let recent = |n| {
+        let patch = crate::app_settings::AppSettingsPatchV1 {
+            chapter_recent: Some(n),
+            ..Default::default()
+        };
+        env.store.settings.update(patch).unwrap().chapter_recent
+    };
+    assert_eq!((recent(99), recent(5)), (10, 5));
+    let first = |text: &str, off: bool| json!({"summaries":{"0":{"text":text,"off":off}}});
     let told = summarize(&env, first("They met at sea.", false)).await;
     assert!(told.contains("Chapter summary: They met at sea."), "{told}");
     assert!(!told.contains("line 07") && told.contains("line 08") && told.contains("after two"), "{told}");

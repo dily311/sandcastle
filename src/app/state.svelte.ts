@@ -17,6 +17,7 @@ import { createLibrary } from "./library.svelte";
 import { createLayout } from "./layout.svelte";
 import { assetsOf, castOrderOf, CAUGHT_UP, generationOf, isCopy, parse, tellingOf, type View } from "./people";
 import { createPictures } from "./pictures";
+import { createMarks } from "./marks.svelte";
 import { createProviders } from "./providers.svelte";
 import { createRouter } from "./router.svelte";
 
@@ -50,7 +51,7 @@ export function createApp(transport: TaskTransport) {
 	/** Which half of the timeline panel is shown. Going to a branch keeps it. */
 	let branching = $state(false);
 	/** The entry of a story to show next. */
-	let sought = $state.raw<{ story: string; seq: string } | null>(null);
+	let sought = $state.raw<{ story: string; seq: string; words: string } | null>(null);
 	let lastStory = $state(localStorage.getItem(LAST_STORY));
 
 	const recent = $derived(stories.filter(s => !parentOf(s)).sort((a, b) => Number(BigInt(b.updatedAtMs) - BigInt(a.updatedAtMs))));
@@ -102,6 +103,7 @@ export function createApp(transport: TaskTransport) {
 		providers,
 		pictures: createPictures(commands),
 		library: createLibrary(commands),
+		marks: createMarks(commands),
 		get settings() {
 			return settings;
 		},
@@ -382,6 +384,8 @@ export function createApp(transport: TaskTransport) {
 		},
 		/** Ids of the characters who appear, without the persona. */
 		castOf,
+		/** Whose reading this is: the persona, or the first character of a story without one. */
+		readerOf: (id: string) => stories.find(s => s.id === id)?.personaId ?? castOf(id)[0] ?? null,
 		async removeCast(id: string, personId: string) {
 			try {
 				await commands.storyRemoveCastMemberV1(id, personId);
@@ -399,8 +403,9 @@ export function createApp(transport: TaskTransport) {
 			return this.patchStoryMeta(id, { castOrder: order });
 		},
 		/** Shows an entry of a story, on a phone in place of the drawer. */
-		show(story: string, seq: string) {
-			sought = { story, seq };
+		show(story: string, seq: string, words = "") {
+			sought = { story, seq, words };
+			if (router.route.page !== "story" || router.route.id !== story) return router.go({ page: "story", id: story });
 			if (router.drawer) router.closeDrawer();
 		},
 		get branching() {
@@ -415,7 +420,7 @@ export function createApp(transport: TaskTransport) {
 		found: () => void (sought = null),
 		person: (id: string | null) => people.find(p => p.id === id),
 		/** Shows the choice at once and takes it back if it cannot be saved. */
-		async change(patch: Partial<Pick<Settings, "theme" | "colorMode" | "language" | "defaultProfileId" | "defaultPersonaId" | "media">>) {
+		async change(patch: Partial<Pick<Settings, "theme" | "colorMode" | "language" | "defaultProfileId" | "defaultPersonaId" | "media" | "chapterRecent">>) {
 			if (!settings) return;
 			const before = settings;
 			show({ ...settings, ...patch });

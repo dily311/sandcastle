@@ -1,0 +1,268 @@
+<script lang="ts" module>
+	export interface CardText {
+		text: string;
+		speaker: string;
+		/** Story time. */
+		at: number;
+	}
+</script>
+
+<script lang="ts">
+	import type { StoryRecordV1_Serialize as Story } from "$/lib/bindings";
+	import { pick, saveFile } from "$/app/files";
+	import { themes } from "$/app/appearance.svelte";
+	import { assetsOf } from "$/app/people";
+	import { useApp } from "$/app/state.svelte";
+	import { language, t } from "$/i18n/index.svelte";
+	import Button from "$/ui/Button.svelte";
+	import Dialog from "$/ui/Dialog.svelte";
+	import Icon from "$/ui/Icon.svelte";
+	import { showError, showInfo } from "$/ui/notices.svelte";
+	import Picture from "$/ui/Picture.svelte";
+	import RadioGroup from "$/ui/RadioGroup.svelte";
+	import Select from "$/ui/Select.svelte";
+	import Slider from "$/ui/Slider.svelte";
+	import Switch from "$/ui/Switch.svelte";
+	import TextField from "$/ui/TextField.svelte";
+	import { aligns, colorsOf, designs, drawCard, fonts, mask, pngOf, ratios, type Align, type CardFont, type Design, type Ratio } from "./card";
+
+	/** Turns words of a story into a picture to keep or share. */
+	let { story, card, pictures = [], onclose }: { story: Story; card: CardText; pictures?: string[]; onclose: () => void } = $props();
+	const app = useApp();
+	const KEY = "sandcastle.card";
+	const first = { ratio: "1:1" as Ratio, design: "none" as Design, look: "", ground: "", text: "", accent: "", font: "story" as CardFont, align: "left" as Align, size: null as number | null, line: null as number | null, shade: true, speaker: true, time: false, hidden: "", replaced: "" };
+	function saved(): typeof first {
+		try {
+			return { ...first, ...JSON.parse(localStorage.getItem(KEY) ?? "{}") };
+		} catch {
+			return { ...first };
+		}
+	}
+	/** The next card starts out looking the same. */
+	const looks = $state(saved());
+	$effect(() => localStorage.setItem(KEY, JSON.stringify(looks)));
+
+	const schemes = themes.flatMap(theme => (["light", "dark"] as const).map(mode => ({ value: `${theme.id} ${mode}`, label: `${theme.name} · ${t(`settings.mode.${mode}`)}`, theme: theme.id, mode })));
+	const { dataset } = document.documentElement;
+	const scheme = $derived(schemes.find(s => s.value === looks.look) ?? schemes.find(s => s.theme === dataset.theme && s.mode === dataset.mode) ?? schemes[0]);
+	const base = $derived(colorsOf(scheme.theme, scheme.mode));
+	const parts = ["ground", "text", "accent"] as const;
+
+	let background = $state<string | null>(null);
+	const offered = $derived([...new Set([...pictures, ...[story.personaId, ...app.castOf(story.id)].flatMap(id => app.person(id) ?? []).flatMap(p => {
+		const { avatar, background: own, expressions } = assetsOf(p);
+		return [avatar, own, ...expressions.map(e => e.blobSha256)].filter(x => x !== null);
+	})])]);
+	let own = $state<string[]>([]);
+
+	let canvas: HTMLCanvasElement | null = null;
+	let shown = $state("");
+	let turn = 0;
+	$effect(() => {
+		const time = new Date(card.at).toLocaleString(language(), { dateStyle: "long", timeStyle: "short" });
+		const input = {
+			text: mask(card.text, looks.hidden, looks.replaced),
+			speaker: looks.speaker ? card.speaker : "",
+			caption: looks.time ? time : "",
+			ratio: looks.ratio,
+			design: looks.design,
+			colors: { ...base, ground: looks.ground || base.ground, text: looks.text || base.text, accent: looks.accent || base.accent },
+			font: looks.font,
+			align: looks.align,
+			size: looks.size,
+			line: looks.line,
+			shade: looks.shade,
+		};
+		void paint(input, background);
+	});
+	async function paint(input: Omit<Parameters<typeof drawCard>[0], "picture">, sha: string | null) {
+		const mine = ++turn;
+		try {
+			const drawn = await drawCard({ ...input, picture: sha ? await load(sha) : null });
+			if (mine !== turn) return;
+			canvas = drawn;
+			shown = drawn.toDataURL("image/png");
+		} catch (error) {
+			if (mine === turn) showError(t("card.failed"), error);
+		}
+	}
+	async function load(sha: string): Promise<HTMLImageElement | null> {
+		const url = await app.pictures.url(sha);
+		if (!url) return null;
+		const image = new Image();
+		image.src = url;
+		await image.decode();
+		return image;
+	}
+	async function upload() {
+		const [file] = await pick("image/*", false);
+		const sha = file && (await app.savePicture(file));
+		if (!sha) return;
+		own = [sha, ...own];
+		background = sha;
+	}
+	async function copy() {
+		if (!canvas) return;
+		try {
+			await navigator.clipboard.write([new ClipboardItem({ "image/png": pngOf(canvas) })]);
+			showInfo(t("entry.copied"));
+		} catch (error) {
+			showError(t("error.copy"), error);
+		}
+	}
+	async function save() {
+		if (!canvas) return;
+		try {
+			await saveFile(`card-${new Date().toISOString().slice(0, 19).replace(/[-:T]/g, "")}.png`, await pngOf(canvas));
+		} catch (error) {
+			showError(t("error.export"), error);
+		}
+	}
+	/** The color field knows only #rrggbb. */
+	const plain = (color: string) => (/^#[0-9a-f]{6}$/i.test(color) ? color : "#888888");
+</script>
+
+<Dialog title={t("entry.card")} wide {onclose}>
+	<div class="card">
+		<div class="preview">{#if shown}<img src={shown} alt={t("card.preview")} />{/if}</div>
+		<div class="options">
+			<div class="field"><span>{t("card.picture")}</span>
+				<div class="pictures" role="radiogroup" aria-label={t("card.picture")}>
+					<button type="button" role="radio" aria-checked={background === null} aria-label={t("side.none")} title={t("side.none")} onclick={() => (background = null)}><Icon name="close" small /></button>
+					{#each [...own, ...offered] as sha, i (sha)}
+						<button type="button" role="radio" aria-checked={background === sha} aria-label={t("card.pictureNo", { count: String(i + 1) })} onclick={() => (background = sha)}><Picture sha256={sha} /></button>
+					{/each}
+					<button type="button" aria-label={t("card.upload")} title={t("card.upload")} onclick={upload}><Icon name="plus" small /></button>
+				</div>
+			</div>
+			{#if background}<div class="row"><span aria-hidden="true">{t("card.shade")}</span><Switch label={t("card.shade")} checked={looks.shade} onchange={on => (looks.shade = on)} /></div>{/if}
+			<div class="row"><span>{t("card.ratio")}</span><RadioGroup label={t("card.ratio")} value={looks.ratio} options={(Object.keys(ratios) as Ratio[]).map(r => ({ value: r, label: r }))} onchange={r => (looks.ratio = r)} /></div>
+			<div class="row"><span aria-hidden="true">{t("card.design")}</span><Select label={t("card.design")} value={looks.design} options={designs.map(d => ({ value: d, label: t(`card.design.${d}`) }))} onchange={d => (looks.design = d)} /></div>
+			<div class="row"><span aria-hidden="true">{t("card.colors")}</span><Select label={t("card.colors")} value={scheme.value} options={schemes} onchange={look => Object.assign(looks, { look, ground: "", text: "", accent: "" })} /></div>
+			<div class="row"><span>{t("card.ownColors")}</span>
+				<div class="swatches">
+					{#each parts as part (part)}<label title={t(`card.color.${part}`)}><input type="color" aria-label={t(`card.color.${part}`)} value={plain(looks[part] || base[part])} oninput={e => (looks[part] = e.currentTarget.value)} />{t(`card.color.${part}`)}</label>{/each}
+				</div>
+			</div>
+			<div class="row"><span>{t("card.align")}</span><RadioGroup label={t("card.align")} value={looks.align} options={aligns.map(a => ({ value: a, label: t(`card.align.${a}`) }))} onchange={a => (looks.align = a)} /></div>
+			<div class="row"><span>{t("look.font")}</span><RadioGroup label={t("look.font")} value={looks.font} options={fonts.map(f => ({ value: f, label: t(`card.font.${f}`) }))} onchange={f => (looks.font = f)} /></div>
+			<Slider label={t("card.size")} bind:value={looks.size} min={24} max={72} step={2} rest={44} unset={t("card.fit")} />
+			<Slider label={t("look.line")} bind:value={looks.line} min={1.1} max={2.6} step={0.1} rest={1.6} unset={t("look.normal")} />
+			{#if card.speaker}<div class="row"><span aria-hidden="true">{t("card.speaker")}</span><Switch label={t("card.speaker")} checked={looks.speaker} onchange={on => (looks.speaker = on)} /></div>{/if}
+			<div class="row"><span aria-hidden="true">{t("card.time")}</span><Switch label={t("card.time")} checked={looks.time} onchange={on => (looks.time = on)} /></div>
+			<TextField label={t("card.hidden")} placeholder={t("lore.keysPlaceholder")} bind:value={looks.hidden} />
+			<TextField label={t("card.replaced")} placeholder={t("card.replacedPlaceholder")} bind:value={looks.replaced} />
+		</div>
+	</div>
+	<div class="actions"><Button onclick={copy}><Icon name="copy" small />{t("entry.copy")}</Button><Button look="primary" onclick={save}><Icon name="download" small />{t("common.save")}</Button></div>
+</Dialog>
+
+<style>
+	.card {
+		display: grid;
+		grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr);
+		gap: var(--space-5);
+		height: min(65vh, 40rem);
+	}
+	.preview {
+		display: grid;
+		grid-template-rows: minmax(0, 1fr);
+		place-items: center;
+		min-height: 0;
+		padding: var(--space-3);
+		border-radius: var(--radius-md);
+		background: var(--bg-sunken);
+	}
+	.preview img {
+		max-width: 100%;
+		max-height: 100%;
+		border-radius: 0.25rem;
+		object-fit: contain;
+	}
+	.options {
+		display: flex;
+		flex-direction: column;
+		gap: var(--space-3);
+		min-width: 0;
+		padding-right: var(--space-1);
+		overflow-y: auto;
+	}
+	.field,
+	.row {
+		font-size: var(--fs-secondary);
+	}
+	.row {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		justify-content: space-between;
+		gap: var(--space-1) var(--space-3);
+		--bg-main: var(--bg-sunken);
+	}
+	.pictures {
+		display: flex;
+		gap: var(--space-2);
+		margin-top: var(--space-1);
+		padding: 2px;
+		overflow-x: auto;
+	}
+	.pictures button {
+		display: grid;
+		flex-shrink: 0;
+		place-items: center;
+		width: 2.75rem;
+		height: 2.75rem;
+		padding: 0;
+		overflow: hidden;
+		border: 0;
+		border-radius: var(--radius-sm);
+		background: var(--bg-sunken);
+	}
+	.pictures button[aria-checked="true"] {
+		outline: 2px solid var(--accent);
+	}
+	.pictures :global(img) {
+		width: 100%;
+		height: 100%;
+		object-fit: cover;
+	}
+	.swatches {
+		display: flex;
+		gap: var(--space-3);
+	}
+	.swatches label {
+		display: inline-flex;
+		align-items: center;
+		gap: 0.25rem;
+		font-size: var(--fs-caption);
+	}
+	input[type="color"] {
+		width: 1.75rem;
+		height: 1.75rem;
+		padding: 0;
+		border: 0;
+		border-radius: 0.375rem;
+		background: none;
+		cursor: pointer;
+	}
+	.actions {
+		display: flex;
+		justify-content: flex-end;
+		gap: var(--space-2);
+	}
+	@media (max-width: 900px) {
+		.card {
+			grid-template-columns: minmax(0, 1fr);
+			height: auto;
+		}
+		.preview {
+			position: sticky;
+			z-index: 1;
+			top: 0;
+			height: 38vh;
+		}
+		.options {
+			overflow: visible;
+		}
+	}
+</style>

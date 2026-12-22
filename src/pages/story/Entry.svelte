@@ -1,20 +1,39 @@
 <script lang="ts">
+	import { tick, untrack } from "svelte";
 	import type { EventRecordV1_Serialize as StoryEvent } from "$/lib/bindings";
+	import type { Bookmark } from "$/app/marks.svelte";
 	import { CAUGHT_UP } from "$/app/people";
 	import { useApp } from "$/app/state.svelte";
 	import { language, t } from "$/i18n/index.svelte";
 	import Icon from "$/ui/Icon.svelte";
+	import Button from "$/ui/Button.svelte";
+	import Menu, { type MenuItem } from "$/ui/Menu.svelte";
 	import Markdown from "$/ui/Markdown.svelte";
 	import Picture from "$/ui/Picture.svelte";
 	import { attachmentsOf } from "./timeline.svelte";
+	import { paint, rangeOf } from "./passages";
 	import Speaker from "./Speaker.svelte";
 
 	/** `addition` is more of the same entry, still being written. */
-	let { event, mine, time, marked = false, addition = null }: { event: StoryEvent; mine: boolean; time: boolean; marked?: boolean; addition?: string | null } = $props();
+	let { event, mine, time, marked = false, addition = null, items = [], bookmarks = [], editing = false, onedit, oncancel }: { event: StoryEvent; mine: boolean; time: boolean; marked?: boolean; addition?: string | null; items?: MenuItem[]; bookmarks?: Bookmark[]; editing?: boolean; onedit?: (body: string) => void; oncancel?: () => void } = $props();
 	const app = useApp();
 	const actor = $derived(app.person(event.actorId));
 	const name = $derived(actor?.name ?? event.actorName);
 	const pictures = $derived(attachmentsOf(event));
+	let draft = $state("");
+	$effect(() => {
+		if (editing) draft = untrack(() => event.body);
+	});
+	const kept = $derived(bookmarks.length > 0);
+	/** Paints the bookmarked words in the text. */
+	const highlight = (element: HTMLElement) => {
+		void event.rev;
+		const words = bookmarks.flatMap(b => b.text || []);
+		const owner = event.seq;
+		// The words are drawn first.
+		void tick().then(() => element.isConnected && paint(owner, words.flatMap(text => rangeOf(element, text) ?? [])));
+		return () => paint(owner, []);
+	};
 	const at = $derived(new Date(Number(event.atMs)));
 </script>
 
@@ -32,7 +51,20 @@
 	</section>
 {:else}
 	<section class:mine class:marked data-seq={event.seq}>
-		<Speaker person={actor} {name}><div class="body"><Markdown text={addition ? `${event.body} ${addition}` : event.body} /></div>
+		<Speaker person={actor} {name}>
+			{#snippet tools()}
+				{#if kept}<span class="mark" title={t("entry.bookmarked")}><Icon name="bookmark" small /><span class="sr-only">{t("entry.bookmarked")}</span></span>{/if}
+				{#if items.length && !editing}<span class="menu"><Menu label={t("entry.menu", { name: name ?? t("entry.narration") })} {items} /></span>{/if}
+			{/snippet}
+			{#if editing}
+				<form onsubmit={e => (e.preventDefault(), onedit?.(draft))}>
+					<!-- svelte-ignore a11y_autofocus -->
+					<textarea autofocus bind:value={draft} aria-label={t("entry.edit")} onkeydown={e => e.key === "Escape" && (e.stopPropagation(), oncancel?.())}></textarea>
+					<div><Button look="primary" type="submit" disabled={!draft.trim()}>{t("common.save")}</Button><Button onclick={() => oncancel?.()}>{t("common.cancel")}</Button></div>
+				</form>
+			{:else}
+				<div class="body" {@attach highlight}><Markdown text={addition ? `${event.body} ${addition}` : event.body} /></div>
+			{/if}
 			{#if pictures.length}<div class="pictures">{#each pictures as sha, i (i)}<Picture sha256={sha} />{/each}</div>{/if}
 		</Speaker>
 	</section>
@@ -52,6 +84,52 @@
 		100% {
 			outline: 2px solid transparent;
 			outline-offset: 0.5rem;
+		}
+	}
+	.menu,
+	.mark {
+		display: inline-flex;
+		align-items: center;
+		color: var(--text-secondary);
+	}
+	.mark {
+		color: var(--accent);
+	}
+	.menu :global(button[aria-haspopup]) {
+		width: 1.625rem;
+		height: 1.625rem;
+	}
+	form {
+		display: flex;
+		flex-direction: column;
+		gap: var(--space-2);
+	}
+	form div {
+		display: flex;
+		gap: var(--space-2);
+	}
+	textarea {
+		width: 100%;
+		min-height: 6rem;
+		max-height: 60vh;
+		padding: var(--space-3);
+		border: 0;
+		border-radius: var(--radius-sm);
+		background: var(--bg-sunken);
+		font-family: var(--font-story);
+		font-size: var(--fs-story);
+		line-height: var(--lh-story);
+		resize: vertical;
+		field-sizing: content;
+	}
+	@media (hover: hover) {
+		.menu {
+			opacity: 0;
+		}
+		section:hover .menu,
+		.menu:focus-within,
+		.menu:has(:global([aria-expanded="true"])) {
+			opacity: 1;
 		}
 	}
 	.time {

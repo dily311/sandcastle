@@ -15,7 +15,7 @@
 	import { chapterNotesOf } from "../people";
 	import { useApp } from "../state.svelte";
 	import { createChronicle } from "./chronicle.svelte";
-	import type { Section } from "./moments";
+	import { plain, type Section } from "./moments";
 	import Panel from "./Panel.svelte";
 
 	let { story }: { story: Story } = $props();
@@ -32,6 +32,9 @@
 	/** The entry a new chapter follows. */
 	let after = $state("");
 
+	const reader = $derived(app.readerOf(story.id));
+	const bookmarks = $derived(app.marks.of(story.id));
+	const wordsOf = (seq: string) => plain(chronicle.events.find(e => e.seq === seq)?.body ?? "");
 	const name = (section: Section) => section.title || t("chapters.opening");
 	const save = (change: Partial<typeof notes>) => app.patchStoryMeta(story.id, { chapters: { ...notes, ...change } });
 	const summarize = (seq: string, change: Partial<{ text: string; off: boolean }>) => save({ summaries: { ...notes.summaries, [seq]: { ...(notes.summaries[seq] ?? { text: "", off: false }), ...change } } });
@@ -75,18 +78,6 @@
 </script>
 
 <Panel>
-	<div class="recent">
-		<div>
-			<b>{t("chapters.recent")}</b>
-			<span role="group" aria-label={t("chapters.recent")}>
-				<IconButton icon="down" label={t("chapters.fewer")} disabled={notes.recent <= 5} onclick={() => save({ recent: notes.recent - 1 })} />
-				<output>{notes.recent}</output>
-				<IconButton icon="up" label={t("chapters.more")} disabled={notes.recent >= 10} onclick={() => save({ recent: notes.recent + 1 })} />
-			</span>
-		</div>
-		<p class="note">{t("chapters.recentHelp", { count: String(notes.recent) })}</p>
-	</div>
-
 	<div class="list">
 		{#each chronicle.sections as section, i (section.seq)}
 			{@const summary = notes.summaries[section.seq]}
@@ -131,6 +122,17 @@
 			{#if chronicle.loaded}<p class="note">{t("story.empty")}</p>{/if}
 		{/each}
 	</div>
+	{#if bookmarks.length}
+		<section aria-label={t("chapters.bookmarks")}>
+			<h2>{t("chapters.bookmarks")}</h2>
+			{#each bookmarks as bookmark (bookmark.id)}
+				<div class="bookmark">
+					<button type="button" class="moment" title={t("moment.open")} onclick={() => app.show(story.id, bookmark.seq, bookmark.text)}><Icon name="bookmark" small /><span>{bookmark.text || wordsOf(bookmark.seq)}</span></button>
+					<IconButton icon="close" label={t("side.delete", { name: bookmark.text || wordsOf(bookmark.seq) })} onclick={() => reader && app.marks.remove(story.id, reader, bookmark.id)} />
+				</div>
+			{/each}
+		</section>
+	{/if}
 	<Button disabled={!chronicle.events.length} onclick={() => ask(null)}><Icon name="plus" small />{t("chapters.new")}</Button>
 </Panel>
 
@@ -147,7 +149,6 @@
 {/if}
 
 <style>
-	.recent,
 	.list,
 	.body,
 	.summary,
@@ -164,25 +165,6 @@
 		margin-bottom: var(--space-1);
 		font-size: var(--fs-secondary);
 		font-weight: var(--fw-medium);
-	}
-	.recent > div {
-		display: flex;
-		align-items: center;
-		justify-content: space-between;
-		gap: var(--space-2);
-		font-size: var(--fs-secondary);
-	}
-	.recent span {
-		display: inline-flex;
-		flex-shrink: 0;
-		align-items: center;
-		border-radius: var(--radius-sm);
-		background: var(--bg-main);
-	}
-	output {
-		min-width: 1.5rem;
-		font-variant-numeric: tabular-nums;
-		text-align: center;
 	}
 	article {
 		border-radius: var(--radius-sm);
@@ -276,6 +258,17 @@
 	.use {
 		margin-left: auto;
 		font-size: var(--fs-caption);
+	}
+	.bookmark {
+		display: flex;
+		align-items: center;
+	}
+	.bookmark .moment {
+		flex: 1;
+		min-width: 0;
+	}
+	section {
+		--space-3: 0.25rem;
 	}
 	.moment {
 		display: flex;

@@ -1,20 +1,28 @@
 <script lang="ts">
 	import { tick, untrack } from "svelte";
 	import { SvelteSet } from "svelte/reactivity";
-	import type { StoryRecordV1_Serialize as Story } from "$/lib/bindings";
+	import type { EventRecordV1_Serialize as StoryEvent, StoryRecordV1_Serialize as Story } from "$/lib/bindings";
 	import { lookOf } from "$/app/people";
 	import { lookStyle } from "$/app/side/look";
 	import { useApp } from "$/app/state.svelte";
 	import { explain } from "$/i18n/errors";
 	import { t } from "$/i18n/index.svelte";
+	import NameDialog from "$/ui/NameDialog.svelte";
 	import Button from "$/ui/Button.svelte";
+	import type { MenuItem } from "$/ui/Menu.svelte";
+	import { showError, showInfo } from "$/ui/notices.svelte";
+	import { plain } from "$/app/side/moments";
+	import Dialog from "$/ui/Dialog.svelte";
 	import IconButton from "$/ui/IconButton.svelte";
 	import Markdown from "$/ui/Markdown.svelte";
+	import CardDialog, { type CardText } from "./CardDialog.svelte";
 	import Composer from "./Composer.svelte";
 	import Entry from "./Entry.svelte";
+	import { rangeOf, type Passage } from "./passages";
+	import SelectionBar from "./SelectionBar.svelte";
 	import Speaker from "./Speaker.svelte";
 	import Swipes from "./Swipes.svelte";
-	import { createTimeline } from "./timeline.svelte";
+	import { attachmentsOf, createTimeline } from "./timeline.svelte";
 
 	let { story }: { story: Story } = $props();
 	const app = useApp();
@@ -32,9 +40,9 @@
 
 	$effect(() => {
 		const sought = app.sought;
-		if (sought?.story === story.id && timeline.loaded) untrack(() => void find(sought.seq));
+		if (sought?.story === story.id && timeline.loaded) untrack(() => void find(sought.seq, sought.words));
 	});
-	async function find(seq: string) {
+	async function find(seq: string, words: string) {
 		app.found();
 		const wanted = BigInt(seq);
 		while (timeline.hasMore && timeline.events.length && BigInt(timeline.events[0].seq) > wanted) {
@@ -48,7 +56,11 @@
 		atEnd = false;
 		marked = entry.seq;
 		await tick();
-		scroller?.querySelector(`[data-seq="${entry.seq}"]`)?.scrollIntoView?.({ block: "center" });
+		const element = scroller?.querySelector(`[data-seq="${entry.seq}"]`);
+		element?.scrollIntoView?.({ block: "center" });
+		// A long entry may have the words out of sight.
+		const passage = words && element && rangeOf(element, words)?.getBoundingClientRect?.();
+		if (passage && scroller) scroller.scrollTop += passage.top - scroller.getBoundingClientRect().top - scroller.clientHeight / 2;
 		setTimeout(() => marked === entry.seq && (marked = null), 2000);
 	}
 
@@ -84,6 +96,51 @@
 		picked = null;
 		await timeline.remove(seqs);
 	}
+	const reader = $derived(app.readerOf(story.id));
+	const bookmarks = $derived(app.marks.of(story.id));
+	$effect(() => void app.marks.load(story.id, reader));
+	let editing = $state<string | null>(null);
+	let card = $state.raw<CardText | null>(null);
+	/** An entry that something new starts at, while its name is asked. */
+	let naming = $state.raw<{ event: StoryEvent; kind: "branch" | "chapter" } | null>(null);
+	let removing = $state.raw<StoryEvent | null>(null);
+
+	async function copy(text: string) {
+		try {
+			await navigator.clipboard.writeText(text);
+			showInfo(t("entry.copied"));
+		} catch (error) {
+			showError(t("error.copy"), error);
+		}
+	}
+	const cardOf = (event: StoryEvent, text = event.body): CardText => ({ text, speaker: app.person(event.actorId)?.name ?? event.actorName ?? "", at: Number(event.atMs) });
+	const at = (p: Passage) => timeline.events.find(e => e.seq === p.seq);
+	function menuOf(event: StoryEvent): MenuItem[] {
+		if (reading) return [{ label: t("entry.copy"), icon: "copy", run: () => copy(event.body) }, { label: t("entry.card"), icon: "card", run: () => (card = cardOf(event)) }];
+		const kept = bookmarks.find(b => b.seq === event.seq && !b.text);
+		return [
+			{ label: t("entry.copy"), icon: "copy", run: () => copy(event.body) },
+			{ label: t("entry.edit"), icon: "edit", disabled: timeline.writing, run: () => (editing = event.seq) },
+			...(reader && event.audienceIds.includes(reader) ? [{ label: t(kept ? "entry.unbookmark" : "entry.bookmark"), icon: "bookmark" as const, separated: true, run: () => (kept ? app.marks.remove(story.id, reader, kept.id) : app.marks.add(story.id, reader, event)) }] : []),
+			{ label: t("entry.card"), icon: "card", run: () => (card = cardOf(event)) },
+			{ label: t("entry.branch"), icon: "branch", separated: true, run: () => (naming = { event, kind: "branch" }) },
+			{ label: t("entry.chapter"), icon: "list", run: () => (naming = { event, kind: "chapter" }) },
+			{ label: t("entry.delete"), icon: "trash", danger: true, separated: true, disabled: timeline.writing, run: () => (removing = event) },
+		];
+	}
+	async function named(name: string) {
+		const now = naming!;
+		naming = null;
+		if (now.kind === "branch") return app.split(story.id, "branch", { seq: now.event.seq, title: name });
+		const i = timeline.events.findIndex(e => e.seq === now.event.seq);
+		const audienceIds = [...new Set([story.personaId, ...app.castOf(story.id)].filter(id => id !== null))];
+		try {
+			await app.commands.chapterSplitV1({ storyId: story.id, afterSeq: timeline.events[i - 1]?.seq ?? "0", title: name, audienceIds });
+		} catch (error) {
+			showError(t("error.save"), error);
+		}
+		app.touch();
+	}
 	const replies = $derived(!reading && !picked && !timeline.writing ? timeline.lastReply : null);
 	const timeOf = (i: number) => {
 		const at = Number(timeline.events[i].atMs);
@@ -106,7 +163,7 @@
 						<div inert><Entry {event} mine={timeline.mine(event)} time={false} /></div>
 					</label>
 				{:else}
-					<Entry {event} mine={timeline.mine(event)} time={timeOf(i)} marked={marked === event.seq} addition={timeline.addition?.seq === event.seq ? timeline.addition.text : null} />
+					<Entry {event} mine={timeline.mine(event)} time={timeOf(i)} marked={marked === event.seq} addition={timeline.addition?.seq === event.seq ? timeline.addition.text : null} items={menuOf(event)} bookmarks={bookmarks.filter(b => b.seq === event.seq)} editing={editing === event.seq} onedit={body => ((editing = null), void timeline.edit(event, body))} oncancel={() => (editing = null)} />
 				{/if}
 			{:else}
 				{#if timeline.loaded && timeline.live === null}<p class="empty">{t("story.empty")}</p>{/if}
@@ -145,6 +202,17 @@
 			{/each}
 		</article>
 	</div>
+	{#if scroller && !picked}
+		<SelectionBar
+			within={scroller}
+			onbookmark={reader && !reading ? p => void app.marks.add(story.id, reader, p, p.text) : null}
+			oncard={p => {
+				const event = at(p);
+				if (event) card = cardOf(event, p.text);
+			}}
+			oncopy={copy}
+		/>
+	{/if}
 	{#if !atEnd}<div class="end"><IconButton icon="down" label={t("story.toEnd")} onclick={toEnd} /></div>{/if}
 	{#if picked}
 		<div class="picking" role="toolbar" aria-label={t("story.pickMany")}>
@@ -157,7 +225,30 @@
 	{/if}
 </div>
 
+{#if card}<CardDialog {story} {card} pictures={timeline.events.flatMap(attachmentsOf)} onclose={() => (card = null)} />{/if}
+{#if naming}
+	<NameDialog
+		title={t(naming.kind === "branch" ? "entry.branch" : "entry.chapter")}
+		label={t(naming.kind === "branch" ? "times.name" : "chapters.title")}
+		value={naming.kind === "branch" ? t("stories.branchOf", { title: story.title }) : plain(naming.event.body).slice(0, 20).trim()}
+		onsave={named}
+		onclose={() => (naming = null)}
+	/>
+{/if}
+{#if removing}
+	{@const event = removing}
+	<Dialog title={t("entry.deleteTitle")} onclose={() => (removing = null)}>
+		<p class="empty">{t("entry.deleteBody")}</p>
+		<div class="confirm"><Button onclick={() => (removing = null)}>{t("common.cancel")}</Button><Button look="danger" onclick={() => (void timeline.remove([event.seq]), (removing = null))}>{t("stories.deleteConfirm")}</Button></div>
+	</Dialog>
+{/if}
+
 <style>
+	.confirm {
+		display: flex;
+		justify-content: flex-end;
+		gap: var(--space-2);
+	}
 	.story {
 		position: relative;
 		display: flex;
