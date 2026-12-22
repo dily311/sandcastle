@@ -1,9 +1,10 @@
 name: Release
 
-# 태그 v<버전>을 달면 설치 파일을 만들어 GitHub 릴리스 "초안"에 올린다 (CLAUDE.md 1-E-4, ADR-010).
+# 태그 v<버전>을 달면 설치 파일을 만들어 GitHub 릴리스 "초안"에 올린다.
 # 초안은 사람이 확인하고 공개한다. 앱의 "새 버전 확인"은 공개된 릴리스만 본다.
-#   1) pnpm version:set 0.2.0 → CHANGELOG.md 적기 → 커밋
-#   2) git tag v0.2.0 && git push origin v0.2.0
+#   1) node scripts/version.mjs 3.0.0 → CHANGELOG.md 적기 → 커밋
+#   2) git tag v3.0.0 && git push origin v3.0.0
+# 버전에 -alpha 같은 꼬리가 있으면 시험판으로 올라간다.
 # 서명: Windows는 아직 코드 서명 없음(결정 2026-11-17). Android는 GitHub Secrets의 키로 서명
 #   ANDROID_KEYSTORE_BASE64  키 파일(.jks)을 base64로
 #   ANDROID_KEYSTORE_PASSWORD
@@ -30,7 +31,6 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
         with:
-          workspaces: src-tauri
           key: release
       - run: pnpm install --frozen-lockfile
       - name: 태그와 버전이 같은지
@@ -42,9 +42,6 @@ jobs:
       - uses: tauri-apps/tauri-action@v0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          # 구글 드라이브 동기화 (2-D). 없으면 드라이브 연결이 없는 빌드 (docs/배포.md)
-          GOOGLE_CLIENT_ID: ${{ secrets.GOOGLE_CLIENT_ID }}
-          GOOGLE_CLIENT_SECRET: ${{ secrets.GOOGLE_CLIENT_SECRET }}
         with:
           tagName: ${{ github.ref_name }}
           releaseName: Sandcastle ${{ github.ref_name }}
@@ -52,7 +49,7 @@ jobs:
             변경 내역: CHANGELOG.md
             Windows 설치 파일은 아직 코드 서명이 없어 처음 실행할 때 SmartScreen 경고가 뜰 수 있음 ("추가 정보" → "실행").
           releaseDraft: true
-          prerelease: false
+          prerelease: ${{ contains(github.ref_name, '-') }}
 
   android:
     needs: windows
@@ -75,7 +72,6 @@ jobs:
           targets: aarch64-linux-android,armv7-linux-androideabi,i686-linux-android,x86_64-linux-android
       - uses: Swatinem/rust-cache@v2
         with:
-          workspaces: src-tauri
           key: release-android
       - run: pnpm install --frozen-lockfile
       - name: 서명 키 (GitHub Secrets → keystore.properties, 저장소에는 넣지 않음)

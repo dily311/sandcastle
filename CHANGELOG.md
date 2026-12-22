@@ -1,7 +1,18 @@
 # 변경 내역
 
-버전은 `package.json` 한 곳에서 정한다 (`pnpm version:set 0.2.0`, CLAUDE.md 1-E-1). 태그 `v<버전>`을 달면 릴리스 워크플로가 설치 파일을 만든다.
+버전은 `package.json` 한 곳에서 정한다 (`node scripts/version.mjs 0.2.0`). 태그 `v<버전>`을 달면 릴리스 워크플로가 설치 파일을 만든다.
 결정은 ADR, 상세 이력은 git log.
+
+## 3.0.0-alpha.1 — 백엔드 마감
+
+화면은 아직 시험용이다. 이 판부터 IPC 계약은 더하기만 한다(`plans/v3-release.md`).
+
+- 공급자: NovelAI 텍스트, Gemma 4 토크나이저로 실제에 맞는 토큰 계산
+- 가져오기·내보내기: `.charx`, SillyTavern `default-user` 폴더 전체 ZIP, 이미지 ZIP 일괄 추가
+- 스티커 팩, 사용자 글꼴, 대화 변수와 상태창
+- 번역, 음성(NovelAI·Gemini), 그림(Gemini·NovelAI). 기본 꺼짐
+- 여러 개 삭제, 휴지통 비우기, 바로 영구 삭제 옵션, 전체 데이터 초기화
+- 고침: 영구 삭제 뒤 동기화·백업 실패, 긴 이야기의 조회 속도, 분기 사이 기억 누출, 선톡 시간대
 
 ## 1.0.0 — 옛 구조의 마지막 판 (0.6.0 포함)
 

@@ -1,36 +1,49 @@
-# AI Game Chat — scalable MVP
+# 샌드캐슬 (Sandcastle)
 
-Stack: Tauri 2 + Svelte 5 + Vite + TypeScript + Pure CSS + PixiJS 8 + Rust/reqwest.
+캐릭터가 하나로 이어진 시간 속에 살아 있는 개인용 AI 채팅 앱입니다. Windows와 Android에서 돌고, 앱 서버는 없습니다.
 
-## Product boundary
-- Local-first desktop/mobile application.
-- No application server.
-- Rust owns provider HTTP calls so API keys do not live in the Svelte/WebView networking layer.
-- Chat mode is the primary product.
-- Game mode is a separate runtime that can consume the same conversation/state layer.
+v3는 백엔드가 마감된 상태이고 화면은 새로 만드는 중입니다. 지금 `src/`에 있는 화면은 기능을 확인하는 시험용입니다.
 
-## 현재 상태
-- 저장소: SQLite(sqlx) + 파일 기반 마이그레이션 (`src-tauri/src/db/migrations`)
-- API 키: OS 보안 저장소(keyring). 프로바이더 HTTP 호출은 Rust 어댑터(OpenAI 호환, Claude, Gemini, Vertex AI, NovelAI)
-- 채팅 생성은 작업(Task)으로 실행되어 대화를 오가도 이어지고, 앱을 다시 켜면 중단된 생성을 복구할 수 있다
-- 게임 모드: 이벤트 구동 엔진, .tgame 패키지 가져오기/내보내기, 책갈피 분기
+## 구조
+
+- **사건 로그**: 채팅, 문자, 통화, SNS, 선톡이 모두 같은 이야기의 사건입니다. 분기는 바뀐 사건만 따로 가집니다.
+- **기억**: 그 사람이 겪은 사건에서만 뽑고 떠올립니다. 요약은 언제든 다시 만들 수 있습니다.
+- **기기 간 동기화**: 폴더나 Google Drive에 암호화해서 올립니다.
+
+| 위치 | 하는 일 |
+|---|---|
+| `crates/story-core` | 사건, 분기, 휴지통, 선톡 일정, 마이그레이션 |
+| `crates/memory-core` | 기억 추출, 압축, 회상 |
+| `crates/provider-core` | OpenAI 호환, Claude, Gemini, Vertex AI, NovelAI, 예산, 토큰 계산 |
+| `crates/sync-core` | 암호화 동기화, 백업, blob |
+| `crates/task-core` | 중단과 재시작을 견디는 작업 실행 |
+| `crates/tavern` | SillyTavern 형식, ZIP, 변수 |
+| `src-tauri` | Tauri 명령, 알림, Android 연결 |
+| `src` | 화면 (Svelte 5) |
+
+API 키는 Windows에서는 자격 증명 관리자에, Android에서는 앱 전용 저장소에 둡니다.
 
 ## 실행
+
 ```bash
 pnpm install
-pnpm tauri:dev
+pnpm tauri dev
+pnpm tauri android dev
 ```
 
-Android는 Tauri Android 타깃을 초기화한 뒤 `pnpm android:dev`로 실행한다. 링커 설정은 `src-tauri/.cargo/config.toml`.
+Android 디버그 빌드는 앱 ID에 `.dev`가 붙어 정식 앱과 나란히 설치됩니다.
 
 ## 검사
+
 ```bash
-pnpm check        # Svelte·TS 타입 검사
-pnpm test:run     # 프론트 단위 테스트 (Vitest)
-cd src-tauri && cargo test && cargo clippy --all-targets
+pnpm check
+pnpm test:run
+cargo fmt --all --check
+cargo clippy --workspace --all-targets -- -D warnings
+cargo test --workspace
 ```
 
-프론트 바인딩(`src/ipc/bindings.ts`)은 Rust 커맨드에서 생성된다. 커맨드를 바꾸면 `cargo run --bin export-bindings`로 다시 만든다. CI(`.github/workflows/ci.yml`)가 위 검사와 바인딩 최신 여부를 확인한다.
+`src/lib/bindings.ts`는 Rust 명령에서 만듭니다. 명령을 바꾸면 `cargo run --bin export-bindings`를 다시 실행합니다. 계약 동결과 릴리스 절차는 [plans/v3-release.md](plans/v3-release.md)에 있습니다.
 
 ## License
 This project is licensed under the **GNU Affero General Public License v3.0 (AGPL-3.0)** - see the [LICENSE](LICENSE) file for details.
@@ -38,3 +51,6 @@ This project is licensed under the **GNU Affero General Public License v3.0 (AGP
 요약: 개조 재배포 다 가능. 출처와 소스코드 공개 필수
 다만 개조 재배포 시 문제 책임 소재는 해당 프로젝트에 없음
 개조버전 오류에 대한 문의의 경우 이곳에 남기지 말것
+
+## Third-party data
+`crates/provider-core/assets/gemma4-pieces.bin` is derived from the tokenizer of [Gemma 4](https://huggingface.co/google/gemma-4-E4B-it) by Google, licensed under Apache-2.0.

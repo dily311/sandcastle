@@ -1,7 +1,7 @@
 {
   "name": "sandcastle-v3",
   "private": true,
-  "version": "3.0.0-alpha.0",
+  "version": "3.0.0-alpha.1",
   "type": "module",
   "license": "AGPL-3.0",
   "scripts": {
