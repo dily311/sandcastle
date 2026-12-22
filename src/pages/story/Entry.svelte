@@ -61,7 +61,7 @@
 {:else if event.channel !== "scene"}
 	<!-- svelte-ignore a11y_no_static_element_interactions -->
 	<section class="phone" class:marked data-seq={event.seq} {oncontextmenu}>
-		<Icon name="phone" />
+		<Icon name={event.channel.startsWith("call:") ? "call" : "phone"} />
 		<div><span class="who"><b>{name ?? t("nav.phone")}</b>{@render more()}</span>{#if editing}{@render editor()}{:else if nodes}<Rendered {nodes} actorId={event.actorId} />{:else}<Markdown text={event.body} />{/if}</div>
 	</section>
 {:else}

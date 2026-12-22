@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { untrack } from "svelte";
 	import type { CharacterRoutineV1 as Routine, ProactivePolicyV1 as Policy, ScheduledEventV1_Serialize as Plan, RoutineStatusV1 as Status, StoryRecordV1_Serialize as Story } from "$/lib/bindings";
 	import { language, t } from "$/i18n/index.svelte";
 	import Button from "$/ui/Button.svelte";
@@ -43,7 +44,11 @@
 			showError(t("error.load"), error);
 		}
 	}
-	$effect(() => void load());
+	$effect(() => {
+		void app.changes;
+		untrack(() => void load());
+	});
+	const without = $derived(people.filter(p => !routines.some(r => r.personId === p.id)));
 	async function change(patch: Partial<Policy>) {
 		if (!policy) return;
 		const { updatedAtMs: _, ...input } = { ...policy, ...patch };
@@ -127,6 +132,11 @@
 		{:else}
 			<p>{t("life.none")}</p>
 		{/each}
+		{#if app.outreach.writing && people.some(p => p.id === app.outreach.writing)}
+			<p role="status">{t("life.making", { name: app.person(app.outreach.writing)?.name ?? "" })}</p>
+		{:else if app.generation(story.id)}
+			{#each without as person (person.id)}<div><Button onclick={() => app.outreach.writeWeek(story.id, person.id)}><Icon name="refresh" small />{t("life.make", { name: person.name })}</Button></div>{/each}
+		{/if}
 	</section>
 </div>
 

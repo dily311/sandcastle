@@ -128,10 +128,22 @@ fn elsewhere(tx: &Tx<'_>, story: &str) -> s::Result<Vec<String>> {
         .query_map([story], |r| r.get::<_, String>(0))?
         .map(|id| id.map_err(Into::into))
         .collect::<s::Result<Vec<_>>>()?;
-    let mut lines: Vec<_> = events
+    let told = events
         .iter()
+        .filter(|e| e.channel != "scene" && e.audience_ids.iter().all(|id| cast.contains(id)));
+    Ok(latest_lines(told))
+}
+/// Two people who text also call each other. Each room hears what was said in the other.
+fn other_room(channel: &str) -> Option<String> {
+    let key = |prefix: &str| channel.strip_prefix(prefix);
+    key("call:p_")
+        .map(|k| format!("dm:p_{k}"))
+        .or_else(|| key("dm:p_").map(|k| format!("call:p_{k}")))
+}
+fn latest_lines<'a>(events: impl DoubleEndedIterator<Item = &'a s::EventRecord>) -> Vec<String> {
+    let mut lines: Vec<_> = events
         .rev()
-        .filter(|e| e.channel != "scene" && !is_note(e) && e.audience_ids.iter().all(|id| cast.contains(id)))
+        .filter(|e| !is_note(e))
         .take(ELSEWHERE)
         .map(|e| {
             let place = e.channel.split(':').next().unwrap_or_default();
@@ -140,7 +152,7 @@ fn elsewhere(tx: &Tx<'_>, story: &str) -> s::Result<Vec<String>> {
         })
         .collect();
     lines.reverse();
-    Ok(lines)
+    lines
 }
 struct Source {
     recap: String,
@@ -313,12 +325,16 @@ fn load(tx: &Tx<'_>, spec: GenerateTaskSpecV1, remembering: Option<usize>) -> s:
         cutoff: s::library_binding(tx, id)?.cutoff,
         latest: s::latest_channel_seq(tx, id, &spec.channel)?,
         speakers: s::speaker_latest_seqs(tx, id, &viewers)?,
-        viewers,
         library: Library::load(tx, &spec)?,
         variables: crate::variables::replay(tx, id, &crate::variables::panels(tx, id)?, None)?.0,
         story_cards: crate::cards::active_cards(tx, id)?,
         author_note: AuthorNote::of(&story.meta_json),
-        elsewhere: if omniscient(&spec) { elsewhere(tx, id)? } else { vec![] },
+        elsewhere: match other_room(&spec.channel) {
+            _ if omniscient(&spec) => elsewhere(tx, id)?,
+            Some(other) => latest_lines(s::authorized_history(tx, id, &other, &viewers)?.iter()),
+            None => vec![],
+        },
+        viewers,
         focus,
         memory,
         memory_fingerprint,

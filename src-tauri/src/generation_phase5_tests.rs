@@ -963,6 +963,33 @@ async fn stickers_are_offered_only_in_phone_rooms() {
 }
 
 #[tokio::test]
+async fn a_call_knows_the_texts_and_texts_know_the_call() {
+    let env = setup(None).await;
+    let (dm, call) = (channel("dm", "y"), channel("dm", "y").replace("dm:", "call:"));
+    let rooms = (dm.clone(), call.clone(), channel("dm", "m"));
+    env.store
+        .db
+        .execute_write(move |tx| {
+            append(tx, &rooms.0, "see you at noon", &["me", "y"], 1)?;
+            append(tx, &rooms.1, "I can hear the sea", &["me", "y"], 2)?;
+            append(tx, &rooms.2, "only for minji", &["me", "m"], 3)?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    let mut spec = pair_spec("room");
+    for (here, told) in [(&call, "(dm) Me: see you at noon"), (&dm, "(call) Me: I can hear the sea")] {
+        spec.channel = here.clone();
+        let prompt = serde_json::to_string(&preview_prompt(&env.store, spec.clone()).await.unwrap()).unwrap();
+        assert!(prompt.contains(told), "{prompt}");
+        assert!(!prompt.contains("only for minji"));
+        assert_eq!(prompt.contains("This is a voice call"), here == &call);
+        assert_eq!(prompt.contains("<transfer amount"), here == &dm);
+    }
+    env.close().await;
+}
+
+#[tokio::test]
 async fn prompts_carry_current_values_instead_of_old_blocks() {
     let env = setup(None).await;
     env.store

@@ -1,24 +1,30 @@
 <script lang="ts">
 	import { untrack } from "svelte";
-	import type { StoryRecordV1_Serialize as Story, StoryThreadV1 as Thread } from "$/lib/bindings";
+	import type { EventRecordV1_Serialize as StoryEvent, StoryRecordV1_Serialize as Story, StoryThreadV1 as Thread } from "$/lib/bindings";
 	import { explain } from "$/i18n/errors";
 	import { language, t } from "$/i18n/index.svelte";
 	import Dialog from "$/ui/Dialog.svelte";
 	import Picture from "$/ui/Picture.svelte";
 	import TextField from "$/ui/TextField.svelte";
-	import { stickersOf } from "$/pages/story/rendered";
+	import { stickersOf, transfersIn, transferText, type Transfer } from "$/pages/story/rendered";
 	import Rendered from "$/pages/story/Rendered.svelte";
-	import { createTimeline } from "$/pages/story/timeline.svelte";
+	import { attachmentsOf, createTimeline } from "$/pages/story/timeline.svelte";
 	import Button from "$/ui/Button.svelte";
 	import Face from "$/ui/Face.svelte";
+	import Icon from "$/ui/Icon.svelte";
 	import IconButton from "$/ui/IconButton.svelte";
 	import Markdown from "$/ui/Markdown.svelte";
+	import Menu, { type MenuItem } from "$/ui/Menu.svelte";
 	import { showError } from "$/ui/notices.svelte";
 	import { moment as when } from "$/ui/time";
+	import { pick } from "../files";
 	import { isDaily } from "../people";
+	import { isSlash, quickButtons, suggest, type QuickButton } from "../slash/commands";
+	import { createRunner } from "../slash/runner.svelte";
+	import SlashMenu from "../slash/SlashMenu.svelte";
 	import { useApp } from "../state.svelte";
 
-	let { story, thread, onback }: { story: Story; thread: Thread; onback: () => void } = $props();
+	let { story, thread, onback, oncall = null }: { story: Story; thread: Thread; onback: () => void; oncall?: (() => void) | null } = $props();
 	const app = useApp();
 	const others = untrack(() => thread.participantIds.filter(id => id !== story.personaId));
 	const room = createTimeline(app, untrack(() => story.id), { channel: untrack(() => thread.channel), others });
@@ -67,25 +73,87 @@
 	}
 	const packs = $derived(app.library.all("sticker_pack").filter(p => p.enabled && (p.scope === "global" || (p.scope === "story" ? p.scopeId === story.id : others.includes(p.scopeId ?? "")))));
 	let sticking = $state(false);
+	/** Goes out at once. `as` decides whose words it is and whether a reply is asked for. */
+	async function deliver(body: string, attachments: string[] = []) {
+		if (as) {
+			const done = await room.append(as === "me" ? story.personaId : as, body, attachments);
+			if (done) app.touch();
+			return done;
+		}
+		return room.send(body, null, attachments);
+	}
 	function stick(pack: string, label: string) {
 		sticking = false;
-		setDraft(`${draft.trim()}\n<sticker>${pack}/${label}</sticker>`.trim());
-		void send();
+		if (!room.writing) void deliver(`<sticker>${pack}/${label}</sticker>`);
 	}
 	async function send(e?: Event) {
 		e?.preventDefault();
-		const text = draft.trim();
-		if (!text || room.writing) return;
+		const [text, shown] = [draft.trim(), pictures];
+		if ((!text && !shown.length) || room.writing || runner.running) return;
 		setDraft("");
-		if (!(await room.send(text, null)) && !draft) setDraft(text);
+		if (isSlash(text) && !shown.length) return runner.run(text);
+		app.unsent.attach(KEY, []);
+		if (await deliver(text || t("phone.photo"), shown)) return;
+		if (!app.unsent.get(KEY)) setDraft(text);
+		if (!app.unsent.pictures(KEY).length) app.unsent.attach(KEY, shown);
 	}
+
+	/** Someone else whose words are being written, or the person without wanting an answer. */
+	let as = $state<string | null>(null);
+	const pictures = $derived(app.unsent.pictures(KEY));
+	const MOST = 4;
+	async function attach(files: File[]) {
+		for (const file of files.filter(f => f.type.startsWith("image/")).slice(0, MOST - pictures.length)) {
+			const sha = await app.savePicture(file);
+			if (sha) app.unsent.attach(KEY, [...app.unsent.pictures(KEY), sha]);
+		}
+	}
+	const runner = createRunner(() => ({ app, storyId: story.id, channel: thread.channel, timeline: room, input: { get: () => app.unsent.get(KEY), set: setDraft } }));
+	const suggestions = $derived(suggest(draft, thread.channel));
+	const buttons = $derived(quickButtons(app, story.id));
+	function press({ message, send: now }: QuickButton) {
+		if (isSlash(message)) return void runner.run(message);
+		if (now) return void deliver(message);
+		setDraft(draft.trim() ? `${draft}\n${message}` : message);
+	}
+	let paying = $state(false);
+	let amount = $state<number | null>(null);
+	let memo = $state("");
+	function pay(e: SubmitEvent) {
+		e.preventDefault();
+		if (!amount || room.writing) return;
+		paying = false;
+		void deliver(transferText({ amount: Math.round(amount), memo: memo.trim(), status: null }));
+		[amount, memo] = [null, ""];
+	}
+	/** Money is answered by a later message of the other side about the same amount. */
+	const outcome = (event: StoryEvent) => (sent: Transfer) =>
+		room.events
+			.filter(e => BigInt(e.seq) > BigInt(event.seq) && e.actorId !== event.actorId)
+			.flatMap(e => transfersIn(e.body))
+			.find(x => x.status && x.amount === sent.amount)?.status ?? null;
+	const answer = async (sent: Transfer, status: "accepted" | "returned") => {
+		if (await room.append(story.personaId, transferText({ ...sent, memo: "", status }))) app.touch();
+	};
+	const ready = $derived(!!app.generation(story.id) && !room.writing);
+	const items = $derived<MenuItem[]>([
+		{ label: t("phone.addPicture"), icon: "image", disabled: pictures.length >= MOST, run: async () => attach(await pick("image/*", true)) },
+		...(packs.length ? [{ label: t("phone.stickers"), icon: "smile" as const, run: () => (sticking = !sticking) }] : []),
+		{ label: t("money.title"), icon: "won", run: () => (paying = true) },
+		...(buttons.length ? [{ label: t("quick.bar"), icon: "bolt" as const, items: buttons.map(b => ({ label: b.label, disabled: room.writing, run: () => press(b) })) }] : []),
+		{ label: t("phone.draft"), icon: "edit", separated: true, disabled: !ready, run: () => void room.act("ghostwrite", draft.trim()) },
+		{ label: t("phone.more"), icon: "chat", disabled: !ready || !room.events.length, run: () => void room.send("", null) },
+		{ label: t("phone.again"), icon: "refresh", disabled: !ready || !room.lastReply, run: () => void room.act("regenerate") },
+		{ label: t("phone.quiet"), icon: "mute", separated: true, checked: as === "me", run: () => (as = as === "me" ? null : "me") },
+		...people.map(p => ({ label: t("phone.as", { name: p.name }), icon: "person" as const, checked: as === p.id, run: () => (as = as === p.id ? null : p.id) })),
+	]);
 </script>
 
 <header>
 	<IconButton icon="back" label={t("phone.back")} onclick={onback} />
 	{#if people[0]}<Face person={people[0]} size="1.75rem" />{/if}
 	<b>{thread.title}</b>
-	<span class="end"><IconButton icon="stories" label={t(daily ? "phone.meetNew" : "phone.meet")} disabled={!room.events.length || room.writing} onclick={() => (meeting = true)} /></span>
+	<span class="end">{#if oncall}<IconButton icon="call" label={t("call.start")} disabled={!ready} onclick={oncall} />{/if}<IconButton icon="stories" label={t(daily ? "phone.meetNew" : "phone.meet")} disabled={!room.events.length || room.writing} onclick={() => (meeting = true)} /></span>
 </header>
 <div class="messages" bind:this={list}>
 	{#each room.events as event, i (event.seq)}
@@ -94,7 +162,8 @@
 		{#if i === 0 || at - Number(room.events[i - 1].atMs) >= GAP}<time>{when(at, language())}</time>{/if}
 		<div class="message" class:mine>
 			{#if people.length > 1 && !mine}<small>{event.actorName}</small>{/if}
-			<div class="bubble">{#if room.nodesOf(event)}<Rendered nodes={room.nodesOf(event)!} actorId={event.actorId} />{:else}<Markdown text={event.body} />{/if}</div>
+			{#each attachmentsOf(event) as sha, a (a)}<div class="photo"><Picture sha256={sha} /></div>{/each}
+			<div class="bubble">{#if room.nodesOf(event)}<Rendered nodes={room.nodesOf(event)!} actorId={event.actorId} money={{ outcome: outcome(event), reply: mine ? undefined : answer }} />{:else}<Markdown text={event.body} />{/if}</div>
 		</div>
 	{:else}
 		{#if room.loaded && room.live === null}<p class="note">{t("phone.nothing")}</p>{/if}
@@ -128,14 +197,31 @@
 		{/each}
 	</div>
 {/if}
+{#if as}<div class="mode">{as === "me" ? t("phone.quietOn") : t("phone.asOn", { name: app.person(as)?.name ?? "" })}<IconButton icon="close" label={t("phone.modeOff")} onclick={() => (as = null)} /></div>{/if}
+{#if pictures.length}
+	<ul>
+		{#each pictures as sha, i (sha)}<li><button type="button" aria-label={t("compose.removePicture")} onclick={() => app.unsent.attach(KEY, pictures.filter((_, at) => at !== i))}><Picture sha256={sha} /><Icon name="close" small /></button></li>{/each}
+	</ul>
+{/if}
+{#if suggestions.length && draft.length > 1}<SlashMenu options={suggestions} at={-1} onpick={name => setDraft(`/${name} `)} />{/if}
 <form onsubmit={send}>
-	{#if packs.length}<IconButton icon="smile" label={t("phone.stickers")} aria-expanded={sticking} onclick={() => (sticking = !sticking)} />{/if}
+	<Menu icon="plus" label={t("story.add")} {items} />
 	<textarea rows="1" aria-label={t("phone.message")} placeholder={t("phone.message")} bind:value={() => draft, setDraft} onkeydown={e => e.key === "Enter" && !e.shiftKey && !e.isComposing && void send(e)}></textarea>
-	{#if room.writing}<IconButton icon="stop" label={t("story.stop")} onclick={() => room.stop()} />
-	{:else}<IconButton icon="send" label={t("phone.send")} type="submit" disabled={!draft.trim() || !app.generation(story.id)} />{/if}
+	{#if runner.running}<IconButton icon="stop" label={t("slash.stop")} onclick={runner.stop} />
+	{:else if room.writing}<IconButton icon="stop" label={t("story.stop")} onclick={() => room.stop()} />
+	{:else}<IconButton icon="send" label={t("phone.send")} type="submit" disabled={(!draft.trim() && !pictures.length) || (!as && !app.generation(story.id))} />{/if}
 </form>
 {#if !app.generation(story.id)}<p class="note">{t("story.noProvider")}</p>{/if}
 
+{#if paying}
+	<Dialog title={t("money.title")} onclose={() => (paying = false)}>
+		<form class="meet" onsubmit={pay}>
+			<label>{t("money.how")}<input type="number" min="1" step="1" required inputmode="numeric" bind:value={amount} /></label>
+			<TextField label={t("money.memo")} bind:value={memo} />
+			<Button look="primary" type="submit" disabled={!amount || (!as && !ready)}>{t("money.send")}</Button>
+		</form>
+	</Dialog>
+{/if}
 {#if meeting}
 	<Dialog title={t(daily ? "phone.meetNew" : "phone.meet")} onclose={() => (meeting = false)}>
 		<form class="meet" onsubmit={meet}>
@@ -149,7 +235,67 @@
 
 <style>
 	.end {
+		display: flex;
 		margin-left: auto;
+	}
+	.mode {
+		display: flex;
+		flex-shrink: 0;
+		align-items: center;
+		justify-content: space-between;
+		padding-left: var(--space-3);
+		border-radius: var(--radius-sm);
+		background: var(--accent-soft);
+		font-size: var(--fs-caption);
+	}
+	.photo {
+		margin-bottom: var(--space-1);
+	}
+	.photo :global(img) {
+		max-width: 100%;
+		max-height: 14rem;
+		border-radius: var(--radius-sm);
+	}
+	ul {
+		display: flex;
+		flex-shrink: 0;
+		gap: var(--space-2);
+		margin: 0;
+		padding: 0;
+		overflow-x: auto;
+		list-style: none;
+	}
+	li button {
+		position: relative;
+		width: 3.5rem;
+		height: 3.5rem;
+		padding: 0;
+		overflow: hidden;
+		border: 0;
+		border-radius: var(--radius-sm);
+	}
+	li :global(img) {
+		width: 100%;
+		height: 100%;
+		object-fit: cover;
+	}
+	li :global(svg) {
+		position: absolute;
+		top: 0.125rem;
+		right: 0.125rem;
+		border-radius: 50%;
+		background: var(--bg-main);
+	}
+	label {
+		display: flex;
+		flex-direction: column;
+		gap: var(--space-1);
+	}
+	label input {
+		padding: var(--space-2) var(--space-3);
+		border: 0;
+		border-radius: var(--radius-sm);
+		background: var(--field);
 	}
 	.stickers {
 		display: grid;

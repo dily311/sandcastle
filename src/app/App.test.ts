@@ -1202,7 +1202,88 @@ describe("앱 뼈대", () => {
 			await press("문자 목록으로");
 			expect(within(await side.findByRole("list", { name: "문자" })).getAllByText(/Minji/)).not.toHaveLength(0);
 			await press("홈으로");
-			expect(await side.findByRole("navigation", { name: "독" })).toBeInTheDocument();
+			expect(await side.findByRole("navigation", { name: "폰 앱" })).toBeInTheDocument();
+		});
+
+		it("문자의 + 메뉴로 답 없이 보내고, 상대의 말을 적고, 송금을 주고받는다", async () => {
+			const { transport, side, press, dialog } = await open("폰");
+			const start = vi.spyOn(transport.commands, "generateStartV1");
+			await press("연락처");
+			await press(/^Minji/);
+			const field = await side.findByRole("textbox", { name: "문자" });
+			const menu = async (name: string) => {
+				await press("추가");
+				await fireEvent.click(await side.findByRole(/받지|말로/.test(name) ? "menuitemradio" : "menuitem", { name }));
+			};
+			const send = async (text: string) => {
+				await fireEvent.input(field, { target: { value: text } });
+				await fireEvent.submit(field.closest("form")!);
+			};
+			await menu("답장 받지 않기");
+			await send("혼잣말이야");
+			expect(await side.findByText("혼잣말이야")).toBeInTheDocument();
+			await press("그만하기");
+			await menu("Minji의 말로 쓰기");
+			await send('<transfer amount="30000">커피값</transfer>');
+			expect(await side.findByText("30,000원")).toBeInTheDocument();
+			expect(side.getByText("커피값")).toBeInTheDocument();
+			await press("그만하기");
+			await press("받기");
+			expect(await side.findByText("돈을 받았습니다")).toBeInTheDocument();
+			expect(side.getByText("받음")).toBeInTheDocument();
+			expect(side.queryByRole("button", { name: "받기" })).toBeNull();
+			expect(start).not.toHaveBeenCalled();
+			await menu("송금");
+			const ask = await dialog("송금");
+			await fireEvent.input(ask.getByRole("spinbutton"), { target: { value: "5000" } });
+			await fireEvent.submit(ask.getByRole("spinbutton").closest("form")!);
+			await waitFor(() => expect(start.mock.calls[0]?.[0].userMessageBody).toBe('<transfer amount="5000"></transfer>'));
+		});
+
+		it("전화를 걸면 상대가 먼저 받고, 끊으면 문자방에 통화한 시간이 남는다", async () => {
+			const { transport, side, press } = await open("폰");
+			const start = vi.spyOn(transport.commands, "generateStartV1");
+			await press("연락처");
+			await press(/^Minji/);
+			await press("전화 걸기");
+			const call = within(await side.findByRole("region", { name: "Minji와(과) 통화" }));
+			await waitFor(() => expect(start).toHaveBeenCalledTimes(1));
+			const [asked] = start.mock.calls[0];
+			expect(asked).toMatchObject({ speakerIds: ["person-minji"], narrator: null, userMessageBody: "(전화를 걸었다)" });
+			expect(asked.channel).toMatch(/^call:p_/);
+			const say = call.getByRole("textbox", { name: "할 말" });
+			await waitFor(() => expect(say).toBeEnabled(), { timeout: 4000 });
+			expect(call.getByRole("timer")).toHaveTextContent(/^0:0\d$/);
+			expect(call.queryByText("(전화를 걸었다)")).toBeNull();
+			await fireEvent.input(say, { target: { value: "잘 들려?" } });
+			await fireEvent.submit(say.closest("form")!);
+			expect(await call.findByText("잘 들려?")).toBeInTheDocument();
+			await press("전화 끊기");
+			expect(await side.findByRole("textbox", { name: "문자" })).toBeInTheDocument();
+			expect(await side.findByText("통화")).toBeInTheDocument();
+			const { events } = await transport.commands.storyTimelinePageV1({ storyId: "story-root", channel: asked.channel.replace("call:", "dm:") });
+			expect(events.at(-1)!.body).toMatch(/^<call>0:0\d<\/call>$/);
+		});
+
+		it("선톡을 켜면 일과가 없는 인물마다 한 번만 일과를 만든다", async () => {
+			const { transport, press, side, meta } = await open("폰");
+			const write = vi.spyOn(transport.commands, "routineGenerateV1");
+			await press("일과");
+			const policy = await transport.commands.scheduleGetProactivePolicyV1("story-root");
+			const first = await side.findByRole("switch", { name: "선톡" });
+			if (policy.enabled) await fireEvent.click(first);
+			await waitFor(() => expect(first).not.toBeChecked());
+			expect(write).not.toHaveBeenCalled();
+			await fireEvent.click(first);
+			await waitFor(() => expect(write.mock.calls.map(c => c[1]).toSorted()).toEqual(["person-minji", "person-yuna"]));
+			await waitFor(async () => expect((await meta()).routinesAsked).toHaveLength(2));
+			await fireEvent.click(first);
+			await waitFor(() => expect(first).not.toBeChecked());
+			await fireEvent.click(first);
+			await waitFor(() => expect(first).toBeChecked());
+			expect(write).toHaveBeenCalledTimes(2);
+			await press("Yuna의 일과 만들기");
+			await waitFor(() => expect(write).toHaveBeenCalledTimes(3));
 		});
 
 		it("폰에서 만나기로 하면 장면이 이어진다", async () => {

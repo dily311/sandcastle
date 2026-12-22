@@ -16,6 +16,7 @@
 	import { createChronicle } from "./chronicle.svelte";
 	import { plain } from "./moments";
 	import GroupDialog from "./GroupDialog.svelte";
+	import PhoneCall from "./PhoneCall.svelte";
 	import PhoneFeed from "./PhoneFeed.svelte";
 	import PhoneLife from "./PhoneLife.svelte";
 	import PhoneRoom from "./PhoneRoom.svelte";
@@ -31,14 +32,16 @@
 	const daily = $derived(isDaily(story));
 	const icons = { memory: "memory", messages: "chat", contacts: "characters", feed: "heart", pictures: "image", life: "clock" } as const;
 	type AppName = keyof typeof icons;
-	const grid = $derived<AppName[]>(daily ? ["pictures", "life", "memory"] : ["pictures", "life"]);
-	const dock: AppName[] = ["messages", "contacts", "feed"];
+	const grid = $derived<AppName[]>(["messages", "contacts", "feed", "pictures", "life", ...(daily ? (["memory"] as const) : [])]);
 	const persona = $derived(app.person(story.personaId));
 	let threads = $state.raw<Thread[]>([]);
+	let calls = $state.raw<string[]>([]);
 	const open = $derived(app.room?.story === story.id ? threads.find(x => x.channel === app.room!.channel) : undefined);
+	let calling = $state(false);
 	const enter = (thread: Thread | null) => app.setRoom(story.id, thread?.channel ?? null);
 	let page = $state<AppName | "home">("home");
 	function back() {
+		if (calling) return void (calling = false);
 		if (!open) return void (page = "home");
 		enter(null);
 		page = "messages";
@@ -46,7 +49,7 @@
 	}
 	// Android's back button goes through the phone first, unless something lies over it.
 	$effect(() => {
-		if ((open || page !== "home") && app.router.drawer !== "left") return opened(back);
+		if ((open || page !== "home" || calling) && app.router.drawer !== "left") return opened(back);
 	});
 	/** A story that follows the real time was read at some moment, and time went on. */
 	let now = $state(Date.now());
@@ -67,7 +70,9 @@
 	async function load() {
 		if (!story.personaId) return;
 		try {
-			threads = (await commands.surfaceListThreadsV1(story.id, story.personaId)).filter(thread => thread.surfaceKind === "dm" || thread.surfaceKind === "group");
+			const all = await commands.surfaceListThreadsV1(story.id, story.personaId);
+			calls = all.filter(x => x.surfaceKind === "call").map(x => x.channel);
+			threads = all.filter(x => x.surfaceKind === "dm" || x.surfaceKind === "group");
 		} catch (error) {
 			showError(t("error.load"), error);
 		}
@@ -108,13 +113,12 @@
 		{#if !open && page === "home" && wallpaper}<div class="picture"><Picture sha256={wallpaper} /></div>{/if}
 		<div class="status"><time>{hour}</time><span><Icon name="signal" small /><Icon name="battery" small /></span></div>
 		{#if open}
-			<div class="room">{#key open.id}<PhoneRoom {story} thread={open} onback={back} />{/key}</div>
+			<div class="room">{#key open.id}{#if calling && open.surfaceKind === "dm"}<PhoneCall {story} thread={open} onend={() => ((calling = false), void load())} />{:else}<PhoneRoom {story} thread={open} onback={back} oncall={open.surfaceKind === "dm" ? () => (calling = true) : null} />{/if}{/key}</div>
 		{:else if page === "home"}
 			<div class="home">
 				<div class="clock"><b>{hour}</b><span>{clock.toLocaleDateString(language(), { month: "long", day: "numeric", weekday: "long" })}</span><small>{t("phone.owner", { name: persona.name })}</small></div>
 				{@render chooser?.()}
 				<nav class="grid" aria-label={t("phone.apps")}>{#each grid as one (one)}{@render launcher(one)}{/each}</nav>
-				<nav class="dock" aria-label={t("phone.dock")}>{#each dock as one (one)}{@render launcher(one)}{/each}</nav>
 			</div>
 		{:else}
 			<header>
@@ -128,7 +132,7 @@
 				{:else if page === "life"}
 					<PhoneLife {story} />
 				{:else if page === "memory"}
-					<div class="pictures"><Memories {story} rooms={threads.map(x => x.channel)} /></div>
+					<div class="pictures"><Memories {story} rooms={[...threads.map(x => x.channel), ...calls]} /></div>
 				{:else if page === "pictures"}
 					<div class="pictures"><Pictures {story} /></div>
 				{:else}
@@ -150,7 +154,7 @@
 				{/if}
 			</div>
 		{/if}
-		{#if open || page !== "home"}<button type="button" class="pill" aria-label={t("phone.home")} title={t("phone.home")} onclick={() => (enter(null), (page = "home"), void load())}><i></i></button>{/if}
+		{#if open || page !== "home"}<button type="button" class="pill" aria-label={t("phone.home")} title={t("phone.home")} onclick={() => ((calling = false), enter(null), (page = "home"), void load())}><i></i></button>{/if}
 	</div>
 {/if}
 {#snippet launcher(one: AppName)}
@@ -239,14 +243,6 @@
 		display: grid;
 		grid-template-columns: repeat(4, 1fr);
 		gap: var(--space-4) var(--space-2);
-	}
-	.dock {
-		display: flex;
-		justify-content: space-around;
-		margin-top: auto;
-		padding: var(--space-3);
-		border-radius: 1.5rem;
-		background: color-mix(in srgb, var(--bg-main) 55%, transparent);
 	}
 	.app {
 		display: flex;

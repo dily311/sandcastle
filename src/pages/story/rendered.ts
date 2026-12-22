@@ -11,13 +11,38 @@ export const isPage = (text: string) => /<(div|style|table|details|section|artic
 /** The page such a text makes. The HTML may stand in a code block, and Markdown around it still counts. */
 export const pageOf = (text: string): string => marked.parse(text.replace(/```(?:html|xml)?\s*\n([\s\S]*?)```/g, (whole, inside: string) => (isPage(inside) ? `\n\n${inside.replace(/\n\s*\n/g, "\n")}\n\n` : whole)), { gfm: true, breaks: true, async: false });
 
-/** Splits words at stickers: `<sticker>Pack/name</sticker>`. */
-export function stickersIn(text: string): { words?: string; sticker?: { pack: string; label: string } }[] {
-	return text.split(/(<sticker>[^<]*<\/sticker>)/i).filter(part => part.trim()).map(part => {
-		const found = /^<sticker>\s*([^/<]+)\/([^<]+?)\s*<\/sticker>$/i.exec(part);
-		return found ? { sticker: { pack: found[1].trim(), label: found[2] } } : { words: part };
-	});
+export interface Transfer {
+	amount: number;
+	memo: string;
+	/** Given when it answers money that came from the other one. */
+	status: "accepted" | "returned" | null;
 }
+export interface Part {
+	words?: string;
+	sticker?: { pack: string; label: string };
+	transfer?: Transfer;
+	/** How long a finished call was. Empty when nobody picked up. */
+	call?: string;
+}
+/** Splits words at what is sent on the phone: `<sticker>Pack/name</sticker>`, `<transfer amount="1000">memo</transfer>`, `<call>3:12</call>`. */
+export function partsOf(text: string): Part[] {
+	return text
+		.split(/(<sticker>[^<]*<\/sticker>|<transfer\b[^>]*\/>|<transfer\b[^>]*>[^<]*<\/transfer>|<call>[^<]*<\/call>)/i)
+		.filter(part => part.trim())
+		.map(part => {
+			const sticker = /^<sticker>\s*([^/<]+)\/([^<]+?)\s*<\/sticker>$/i.exec(part);
+			if (sticker) return { sticker: { pack: sticker[1].trim(), label: sticker[2] } };
+			const call = /^<call>([^<]*)<\/call>$/i.exec(part);
+			if (call) return { call: call[1].trim() };
+			const transfer = /^<transfer\b([^>]*?)\/?>([^<]*)/i.exec(part);
+			const amount = Number(/amount=["']?([\d,]+)/i.exec(transfer?.[1] ?? "")?.[1].replaceAll(",", ""));
+			if (!transfer || !(amount > 0)) return { words: part };
+			const status = /status=["']?(accepted|returned)/i.exec(transfer[1])?.[1].toLowerCase() as "accepted" | "returned" | undefined;
+			return { transfer: { amount, memo: transfer[2].trim(), status: status ?? null } };
+		});
+}
+export const transferText = ({ amount, memo, status }: Transfer) => `<transfer amount="${amount}"${status ? ` status="${status}"` : ""}>${memo.replace(/[<>]/g, "")}</transfer>`;
+export const transfersIn = (text: string) => partsOf(text).flatMap(p => p.transfer ?? []);
 export interface Sticker {
 	label: string;
 	description: string;

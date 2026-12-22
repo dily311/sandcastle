@@ -2,14 +2,16 @@
 	import type { CardNodeV1 as Node } from "$/lib/bindings";
 	import { assetsOf } from "$/app/people";
 	import { useApp } from "$/app/state.svelte";
-	import { t } from "$/i18n/index.svelte";
+	import { language, t } from "$/i18n/index.svelte";
+	import Button from "$/ui/Button.svelte";
 	import Frame from "$/ui/Frame.svelte";
+	import Icon from "$/ui/Icon.svelte";
 	import Markdown from "$/ui/Markdown.svelte";
 	import Picture from "$/ui/Picture.svelte";
-	import { chosenOf, isPage, pageOf, stickersIn, stickersOf, toneOf } from "./rendered";
+	import { chosenOf, isPage, pageOf, partsOf, stickersOf, toneOf, type Transfer } from "./rendered";
 
 	/** The parts of an entry: text, story cards, and choices. What the model wrote never becomes a style or an address. */
-	let { nodes, actorId = null, answer = null, onchoose = null }: { nodes: Node[]; actorId?: string | null; answer?: string | null; onchoose?: ((text: string) => void) | null } = $props();
+	let { nodes, actorId = null, answer = null, onchoose = null, money = null }: { nodes: Node[]; actorId?: string | null; answer?: string | null; onchoose?: ((text: string) => void) | null; money?: { outcome: (transfer: Transfer) => Transfer["status"]; reply?: (transfer: Transfer, status: "accepted" | "returned") => void } | null } = $props();
 	const app = useApp();
 	/** Once one was taken, the others are gone. */
 	const chosen = $derived(onchoose ? null : chosenOf(nodes, answer));
@@ -29,11 +31,25 @@
 		{@const { kind, text, props, children } = node}
 		{#if kind === "markdown"}
 			{#if isPage(text)}<Frame html={pageOf(text)} title={t("entry.page")} />{:else}
-				{#each stickersIn(text) as part, p (p)}
+				{#each partsOf(text) as part, p (p)}
 					{#if part.words}<Markdown text={part.words} />
 					{:else if part.sticker}
 						{@const sha = stickerOf(part.sticker)}
 						<div class="sticker">{#if sha}<Picture sha256={sha} />{:else}<span class="words muted">[{part.sticker.label}]</span>{/if}</div>
+					{:else if part.transfer}
+						{@const sent = part.transfer}
+						{@const outcome = sent.status ? null : money?.outcome(sent)}
+						<div class="phone-card">
+							<Icon name="won" />
+							<div>
+								<b>{t("money.amount", { amount: sent.amount.toLocaleString(language()) })}</b>
+								{#if sent.memo}<span>{sent.memo}</span>{/if}
+								<small>{t(sent.status ? `money.${sent.status}` : outcome ? `money.was.${outcome}` : "money.sent")}</small>
+								{#if money?.reply && !sent.status && !outcome}<span class="answers"><Button look="primary" onclick={() => money!.reply!(sent, "accepted")}>{t("money.accept")}</Button><Button onclick={() => money!.reply!(sent, "returned")}>{t("money.return")}</Button></span>{/if}
+							</div>
+						</div>
+					{:else if part.call !== undefined}
+						<div class="phone-card"><Icon name="call" /><div><b>{t("call.title")}</b><small>{part.call || t("call.missed")}</small></div></div>
 					{/if}
 				{/each}
 			{/if}
@@ -170,6 +186,27 @@
 	.picture :global(img) {
 		max-width: min(100%, 16rem);
 		border-radius: var(--radius-sm);
+	}
+	.phone-card {
+		display: flex;
+		align-items: flex-start;
+		gap: var(--space-3);
+		min-width: 9rem;
+		padding: var(--space-1) 0;
+	}
+	.phone-card > div,
+	.phone-card span {
+		display: flex;
+		flex-direction: column;
+	}
+	.phone-card small {
+		color: var(--text-secondary);
+		font-size: var(--fs-caption);
+	}
+	.phone-card .answers {
+		flex-flow: row wrap;
+		gap: var(--space-1);
+		margin-top: var(--space-2);
 	}
 	.sticker :global(img) {
 		width: 6rem;

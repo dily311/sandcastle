@@ -19,7 +19,7 @@ import { createFonts } from "./fonts";
 import { createLibrary } from "./library.svelte";
 import { createLayout } from "./layout.svelte";
 import { assetsOf, dailyId, castOrderOf, CAUGHT_UP, fillNames, generationOf, greetingsOf, isDaily, isFromDaily, isSeen, isCopy, parse, tellingOf, type View } from "./people";
-import { createOutreach } from "./outreach";
+import { createOutreach } from "./outreach.svelte";
 import { createPictures } from "./pictures";
 import { createMarks } from "./marks.svelte";
 import { createProviders } from "./providers.svelte";

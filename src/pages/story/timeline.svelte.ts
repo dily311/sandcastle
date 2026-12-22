@@ -329,6 +329,17 @@ export function createTimeline(app: AppState, id: string, room?: Room) {
 			}
 			await refresh();
 		},
+		/** Adds something without asking for a reply. */
+		async append(actorId: string | null, body: string, attachments: string[] = []) {
+			try {
+				await commands.storyAppendEventV1({ storyId: id, channel, kind: actorId === persona ? "user" : "assistant", actorId, audienceIds: audience(), body, metaJson: attachments.length ? JSON.stringify({ attachments }) : null });
+				await refresh();
+				return true;
+			} catch (error) {
+				showError(t("error.save"), error);
+				return false;
+			}
+		},
 		async remove(seqs: Iterable<string>) {
 			try {
 				for (const seq of seqs) await commands.storyMutateEventV1({ storyId: id, seq, mutation: { op: "softDelete" } });
