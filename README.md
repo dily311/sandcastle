@@ -54,3 +54,5 @@ This project is licensed under the **GNU Affero General Public License v3.0 (AGP
 
 ## Third-party data
 `crates/provider-core/assets/gemma4-pieces.bin` is derived from the tokenizer of [Gemma 4](https://huggingface.co/google/gemma-4-E4B-it) by Google, licensed under Apache-2.0.
+
+`src/styles`의 글꼴 Plus Jakarta Sans와 Pretendard는 SIL Open Font License 1.1입니다.

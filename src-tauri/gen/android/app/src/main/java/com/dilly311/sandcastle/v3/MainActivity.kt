@@ -12,6 +12,7 @@ import android.webkit.JavascriptInterface
 import android.webkit.WebView
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.view.WindowCompat
 import androidx.webkit.WebViewCompat
 import com.dilly311.sandcastle.v3.notify.NotifyPoster
 import java.io.File
@@ -28,6 +29,19 @@ class NotifyOpenBridge {
     val p = pending
     pending = null
     return p
+  }
+}
+
+/** The page draws behind the system bars, so their icons follow the app's theme, not the device's. */
+class SystemBars(private val activity: MainActivity) {
+  @JavascriptInterface
+  fun setDark(dark: Boolean) {
+    activity.runOnUiThread {
+      WindowCompat.getInsetsController(activity.window, activity.window.decorView).run {
+        isAppearanceLightStatusBars = !dark
+        isAppearanceLightNavigationBars = !dark
+      }
+    }
   }
 }
 
@@ -60,6 +74,7 @@ class MainActivity : TauriActivity() {
     super.onWebViewCreate(webView)
     this.webView = webView
     webView.addJavascriptInterface(notifyOpen, "SandcastleNotify")
+    webView.addJavascriptInterface(SystemBars(this), "SandcastleBars")
   }
 
   override fun onCreate(savedInstanceState: Bundle?) {

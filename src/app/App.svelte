@@ -1,0 +1,88 @@
+<script lang="ts">
+	import { onMount, untrack } from "svelte";
+	import type { TaskTransport } from "$/lib/ipc/transport";
+	import { t } from "$/i18n/index.svelte";
+	import Button from "$/ui/Button.svelte";
+	import EmptyState from "$/ui/EmptyState.svelte";
+	import Toasts from "$/ui/Toasts.svelte";
+	import { createApp, provideApp } from "./state.svelte";
+	import { restoreAppearance } from "./appearance";
+	import AppShell from "./AppShell.svelte";
+
+	let { transport, preview = false }: { transport: TaskTransport; preview?: boolean } = $props();
+	restoreAppearance();
+	const app = provideApp(createApp(untrack(() => transport)));
+	const phase = $derived(app.tasks.health?.lifecycleState);
+	const ready = $derived(phase?.phase === "ready" || phase?.phase === "degraded");
+
+	onMount(() => {
+		void app.tasks.start();
+		return () => app.destroy();
+	});
+	$effect(() => {
+		if (ready) untrack(() => void app.load());
+	});
+	// Notifications stay quiet about the story on screen.
+	$effect(() => {
+		const { route } = app.router;
+		if (!ready) return;
+		const report = () =>
+			void app.commands
+				.notifySetFocusV1({ visible: !document.hidden, storyId: route.page === "story" ? route.id : null, channel: null })
+				.catch(() => {});
+		report();
+		document.addEventListener("visibilitychange", report);
+		return () => document.removeEventListener("visibilitychange", report);
+	});
+</script>
+
+<svelte:head><title>Sandcastle</title></svelte:head>
+
+{#if app.router.route.page === "diagnostics"}
+	<div class="diagnostics">
+		<div class="back"><Button onclick={() => app.router.go({ page: "settings" })}>{t("nav.back")}</Button></div>
+		{#await import("$/dev/Diagnostics.svelte") then { default: Diagnostics }}
+			<Diagnostics {transport} {preview} />
+		{/await}
+	</div>
+{:else if phase?.phase === "initializationFailed"}
+	<main>
+		<EmptyState title={t("start.failed")} body={t("start.failedBody")}>
+			<code>{phase.code} · {phase.message}</code>
+			<Button onclick={() => app.router.go({ page: "diagnostics" })}>{t("settings.diagnostics")}</Button>
+		</EmptyState>
+	</main>
+{:else if ready}
+	<AppShell degraded={phase?.phase === "degraded"} />
+{:else}
+	<main><p role="status">{t("start.waiting")}</p></main>
+{/if}
+<Toasts />
+
+<style>
+	main {
+		display: flex;
+		height: 100%;
+		align-items: center;
+		justify-content: center;
+		padding: var(--safe-top) var(--safe-right) var(--safe-bottom) var(--safe-left);
+	}
+	code {
+		font-size: var(--fs-caption);
+		user-select: text;
+	}
+	.diagnostics {
+		height: 100%;
+		padding: var(--safe-top) var(--safe-right) var(--safe-bottom) var(--safe-left);
+		overflow-y: auto;
+		background: #121318;
+		color: #e6e8ef;
+		color-scheme: dark;
+	}
+	.back {
+		padding: var(--space-2);
+	}
+	.back :global(button) {
+		color: var(--text-primary);
+	}
+</style>

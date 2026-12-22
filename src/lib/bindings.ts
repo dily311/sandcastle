@@ -196,6 +196,8 @@ export type AppSettingsPatchV1 = AppSettingsPatchV1_Serialize | AppSettingsPatch
 
 export type AppSettingsPatchV1_Deserialize = {
 	language?: string | null,
+	theme?: string | null,
+	colorMode?: ColorModeV1 | null,
 	defaultProfileId?: string | null,
 	clearDefaultProfile?: boolean | null,
 	defaultModel?: string | null,
@@ -213,6 +215,8 @@ export type AppSettingsPatchV1_Deserialize = {
 
 export type AppSettingsPatchV1_Serialize = {
 	language: string | null,
+	theme: string | null,
+	colorMode: ColorModeV1 | null,
 	defaultProfileId: string | null,
 	clearDefaultProfile: boolean | null,
 	defaultModel: string | null,
@@ -232,6 +236,9 @@ export type AppSettingsV1 = AppSettingsV1_Serialize | AppSettingsV1_Deserialize;
 
 export type AppSettingsV1_Deserialize = {
 	language?: string,
+	/**  A theme name from the interface. */
+	theme?: string,
+	colorMode?: ColorModeV1,
 	defaultProfileId?: string | null,
 	defaultModel?: string | null,
 	proactivePollIntervalSecs?: number,
@@ -249,6 +256,9 @@ export type AppSettingsV1_Deserialize = {
 
 export type AppSettingsV1_Serialize = {
 	language: string,
+	/**  A theme name from the interface. */
+	theme: string,
+	colorMode: ColorModeV1,
 	defaultProfileId: string | null,
 	defaultModel: string | null,
 	proactivePollIntervalSecs: number,
@@ -731,6 +741,10 @@ export type CharacterRoutineV1 = {
 };
 
 export type ClockDriverV1 = "realtime" | "narrative" | "manual";
+
+export type ColorModeV1 = 
+/**  Follows the device. */
+"system" | "light" | "dark";
 
 export type ContextPlanInputV1 = {
 	maxContextTokens: number,

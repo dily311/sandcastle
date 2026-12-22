@@ -1,0 +1,125 @@
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/svelte";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { createMockTransport, fixtures } from "$/lib/ipc/transport";
+import { setNarrow } from "../../vitest.setup";
+import App from "./App.svelte";
+
+beforeEach(() => {
+	history.replaceState(null, "", "#/");
+	localStorage.clear();
+	setNarrow(false);
+});
+afterEach(cleanup);
+
+const nav = () => screen.findByRole("navigation", { name: "화면" });
+const story = async () => within(await screen.findByRole("region", { name: "최근 이야기" })).findByRole("link", { name: "Bookstore Saturday" });
+
+describe("앱 뼈대", () => {
+	it("열면 이야기 목록이 보이고, 고르면 가운데와 오른쪽 칸이 그 이야기로 바뀐다", async () => {
+		render(App, { transport: createMockTransport() });
+		await fireEvent.click(await story());
+		expect(await screen.findByRole("heading", { level: 1, name: "Bookstore Saturday" })).toBeInTheDocument();
+		expect(await story()).toHaveAttribute("aria-current", "page");
+		expect(screen.getByRole("complementary", { name: "이야기 정보" })).toBeInTheDocument();
+		await fireEvent.click(within(await nav()).getByRole("link", { name: "홈" }));
+		await waitFor(() => expect(screen.queryByRole("complementary", { name: "이야기 정보" })).toBeNull());
+	});
+
+	it("갈라진 이야기는 목록에 없고, 열면 원래 이야기가 골라져 있다", async () => {
+		history.replaceState(null, "", "#/story/story-fork-b");
+		render(App, { transport: createMockTransport() });
+		expect(await screen.findByRole("heading", { level: 1, name: "Bookstore Saturday (Alt)" })).toBeInTheDocument();
+		expect(await story()).toHaveAttribute("aria-current", "page");
+		expect(screen.queryByRole("link", { name: /Alt/ })).toBeNull();
+		await fireEvent.click(within(await nav()).getByRole("link", { name: "이야기" }));
+		expect(await within(screen.getByRole("main")).findByRole("link", { name: "Bookstore Saturday" })).toBeInTheDocument();
+	});
+
+	it("넓은 화면에서 접은 칸은 다시 열어도 접혀 있다", async () => {
+		const first = render(App, { transport: createMockTransport() });
+		await nav();
+		await fireEvent.click(screen.getByRole("button", { name: "왼쪽 칸 접기" }));
+		expect(screen.queryByRole("navigation", { name: "화면" })).toBeNull();
+		first.unmount();
+		render(App, { transport: createMockTransport() });
+		expect(await screen.findByRole("button", { name: "왼쪽 칸 펴기" })).toBeInTheDocument();
+		expect(screen.queryByRole("navigation", { name: "화면" })).toBeNull();
+	});
+
+	it("폰에서는 서랍으로 열리고, 뒤로 가기는 화면이 아니라 서랍을 닫는다", async () => {
+		setNarrow(true);
+		history.replaceState(null, "", "#/settings");
+		render(App, { transport: createMockTransport() });
+		await screen.findByRole("heading", { level: 1, name: "설정" });
+		expect(screen.queryByRole("navigation", { name: "화면" })).toBeNull();
+		await fireEvent.click(screen.getByRole("button", { name: "왼쪽 칸 펴기" }));
+		await nav();
+		history.back();
+		await waitFor(() => expect(screen.queryByRole("navigation", { name: "화면" })).toBeNull());
+		expect(screen.getByRole("heading", { level: 1, name: "설정" })).toBeInTheDocument();
+	});
+
+	it("폰의 서랍에서 이야기를 고르면 서랍이 닫히고, 뒤로 가면 있던 화면이다", async () => {
+		setNarrow(true);
+		history.replaceState(null, "", "#/settings");
+		render(App, { transport: createMockTransport() });
+		await fireEvent.click(await screen.findByRole("button", { name: "왼쪽 칸 펴기" }));
+		await fireEvent.click(await story());
+		expect(await screen.findByRole("heading", { level: 1, name: "Bookstore Saturday" })).toBeInTheDocument();
+		expect(screen.queryByRole("navigation", { name: "화면" })).toBeNull();
+		history.back();
+		expect(await screen.findByRole("heading", { level: 1, name: "설정" })).toBeInTheDocument();
+	});
+
+	it("테마와 밝기와 언어를 고르면 바로 바뀌고 저장된다", async () => {
+		const transport = createMockTransport();
+		history.replaceState(null, "", "#/settings");
+		render(App, { transport });
+		await fireEvent.click(await screen.findByRole("radio", { name: "Blush" }));
+		await fireEvent.click(screen.getByRole("radio", { name: "어둡게" }));
+		await waitFor(() => expect(document.documentElement.dataset).toMatchObject({ theme: "blush", mode: "dark" }));
+		await fireEvent.click(screen.getByRole("radio", { name: "English" }));
+		expect(await screen.findByRole("heading", { level: 1, name: "Settings" })).toBeInTheDocument();
+		expect(await transport.commands.appSettingsGetV1()).toMatchObject({ theme: "blush", colorMode: "dark", language: "en" });
+	});
+
+	it("저장에 실패하면 원래대로 돌리고 알린다", async () => {
+		const transport = createMockTransport();
+		vi.spyOn(transport.commands, "appSettingsSetV1").mockRejectedValue({ code: "SETTINGS_SAVE_FAILED", message: "disk full" });
+		history.replaceState(null, "", "#/settings");
+		render(App, { transport });
+		await fireEvent.click(await screen.findByRole("radio", { name: "Blush" }));
+		expect(await screen.findByRole("alert")).toHaveTextContent("SETTINGS_SAVE_FAILED");
+		expect(document.documentElement.dataset.theme).toBe("sketchbook");
+		expect(screen.getByRole("radio", { name: "Sketchbook" })).toBeChecked();
+	});
+
+	it("이야기 메뉴에서 이름을 바꾸고, 지울 때는 한 번 묻는다", async () => {
+		const transport = createMockTransport();
+		const remove = vi.spyOn(transport.commands, "storySoftDeleteV1");
+		render(App, { transport });
+		await story();
+		await fireEvent.click(screen.getByRole("button", { name: "Bookstore Saturday 메뉴" }));
+		await fireEvent.click(screen.getByRole("menuitem", { name: "이름 바꾸기" }));
+		const field = screen.getByRole("textbox", { name: "제목" });
+		await fireEvent.input(field, { target: { value: "토요일 서점" } });
+		await fireEvent.submit(field.closest("form")!);
+		await screen.findAllByRole("link", { name: "토요일 서점" });
+
+		await fireEvent.click(screen.getByRole("button", { name: "토요일 서점 메뉴" }));
+		await fireEvent.click(screen.getByRole("menuitem", { name: "지우기…" }));
+		expect(remove).not.toHaveBeenCalled();
+		await fireEvent.click(screen.getByRole("button", { name: "지우기" }));
+		await waitFor(() => expect(screen.queryByRole("link", { name: "토요일 서점" })).toBeNull());
+		expect(remove).toHaveBeenCalledOnce();
+	});
+
+	it("시작하지 못하면 이유를 보여 주고, 일부만 되면 띠로 알린다", async () => {
+		const failed = render(App, { transport: createMockTransport({ health: fixtures.healthStates.initializationFailed }) });
+		expect(await screen.findByRole("heading", { name: "앱을 시작하지 못했습니다" })).toBeInTheDocument();
+		expect(screen.getByText(/DB_OPEN_FAILED/)).toBeInTheDocument();
+		failed.unmount();
+		render(App, { transport: createMockTransport({ health: fixtures.healthStates.degraded }) });
+		expect(await screen.findByText(/일부 기능이 멈췄습니다/)).toBeInTheDocument();
+	});
+});

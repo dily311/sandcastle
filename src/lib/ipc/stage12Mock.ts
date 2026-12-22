@@ -140,6 +140,8 @@ function mockStory(id: string, title = "Mock Story", metaJson = "{}"): StoryReco
 export function createStage12MockHandlers(requireStoryReady: () => void): Stage12Commands {
 	let settings: AppSettingsV1_Serialize = {
 		language: "ko",
+		theme: "sketchbook",
+		colorMode: "system",
 		defaultProfileId: null,
 		defaultModel: null,
 		proactivePollIntervalSecs: 30,
@@ -302,6 +304,8 @@ export function createStage12MockHandlers(requireStoryReady: () => void): Stage1
 		appSettingsSetV1: async (patch: AppSettingsPatchV1_Deserialize): Promise<AppSettingsV1_Serialize> => {
 			settings = {
 				language: patch.language ?? settings.language,
+				theme: patch.theme ?? settings.theme,
+				colorMode: patch.colorMode ?? settings.colorMode,
 				defaultProfileId: patch.clearDefaultProfile
 					? null
 					: patch.defaultProfileId === undefined

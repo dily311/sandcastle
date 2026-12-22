@@ -93,11 +93,24 @@ impl Default for MediaSettingsV1 {
     }
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "snake_case")]
+pub enum ColorModeV1 {
+    /// Follows the device.
+    #[default]
+    System,
+    Light,
+    Dark,
+}
+
 // `default` keeps the saved file readable when a setting is added.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase", default)]
 pub struct AppSettingsV1 {
     pub language: String,
+    /// A theme name from the interface.
+    pub theme: String,
+    pub color_mode: ColorModeV1,
     pub default_profile_id: Option<String>,
     pub default_model: Option<String>,
     pub proactive_poll_interval_secs: u32,
@@ -117,6 +130,8 @@ impl Default for AppSettingsV1 {
     fn default() -> Self {
         Self {
             language: "ko".into(),
+            theme: "sketchbook".into(),
+            color_mode: Default::default(),
             default_profile_id: None,
             default_model: None,
             proactive_poll_interval_secs: 30,
@@ -152,6 +167,8 @@ pub struct UtilityPromptsPatchV1 {
 #[serde(rename_all = "camelCase")]
 pub struct AppSettingsPatchV1 {
     pub language: Option<String>,
+    pub theme: Option<String>,
+    pub color_mode: Option<ColorModeV1>,
     pub default_profile_id: Option<String>,
     pub clear_default_profile: Option<bool>,
     pub default_model: Option<String>,
@@ -197,6 +214,14 @@ impl AppSettingsService {
             if trimmed == "ko" || trimmed == "en" {
                 next.language = trimmed;
             }
+        }
+        if let Some(theme) = patch.theme {
+            next.theme = Some(theme.trim().to_owned())
+                .filter(|t| !t.is_empty())
+                .unwrap_or_else(|| AppSettingsV1::default().theme);
+        }
+        if let Some(mode) = patch.color_mode {
+            next.color_mode = mode;
         }
         if patch.clear_default_profile == Some(true) {
             next.default_profile_id = None;
@@ -312,5 +337,6 @@ mod tests {
         assert!(settings.utility_prompts.stickers.contains("{{stickers}}"));
         assert_eq!((settings.language.as_str(), settings.proactive_poll_interval_secs), ("en", 90));
         assert!(!settings.delete_permanently);
+        assert_eq!((settings.theme.as_str(), settings.color_mode), ("sketchbook", ColorModeV1::System));
     }
 }

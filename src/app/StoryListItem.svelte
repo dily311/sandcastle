@@ -1,0 +1,70 @@
+<script lang="ts">
+	import type { StoryRecordV1_Serialize as Story } from "$/lib/bindings";
+	import { t } from "$/i18n/index.svelte";
+	import Menu from "$/ui/Menu.svelte";
+	import StorySticker from "$/ui/StorySticker.svelte";
+	import { useApp } from "./state.svelte";
+	import { href } from "./router.svelte";
+
+	interface Props {
+		story: Story;
+		onopen: (e: MouseEvent) => void;
+		onrename: () => void;
+		ondelete: () => void;
+	}
+	let { story, onopen, onrename, ondelete }: Props = $props();
+	const app = useApp();
+	const active = $derived(app.router.route.page === "story" && app.mainStory(app.router.route.id)?.id === story.id);
+</script>
+
+<li class:active>
+	<a href={href({ page: "story", id: story.id })} aria-current={active ? "page" : undefined} onclick={onopen}>
+		<StorySticker id={story.id} /><span>{story.title}</span>
+	</a>
+	<Menu
+		label={t("stories.menu", { title: story.title })}
+		items={[
+			{ label: t("stories.rename"), run: onrename },
+			{ label: t("stories.delete"), danger: true, run: ondelete },
+		]}
+	/>
+</li>
+
+<style>
+	li {
+		display: flex;
+		align-items: center;
+		border-radius: var(--radius-sm);
+	}
+	li:hover {
+		background: var(--bg-hover);
+	}
+	li.active {
+		background: var(--bg-main);
+		font-weight: var(--fw-bold);
+	}
+	a {
+		display: flex;
+		flex: 1;
+		align-items: center;
+		gap: 10px;
+		min-width: 0;
+		min-height: 36px;
+		padding: 0 0 0 10px;
+	}
+	span {
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+	@media (hover: hover) {
+		li:not(:hover, :focus-within, .active) :global([aria-haspopup]) {
+			opacity: 0;
+		}
+	}
+	@media (pointer: coarse) {
+		a {
+			min-height: var(--touch-target);
+		}
+	}
+</style>

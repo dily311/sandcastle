@@ -1,21 +1,25 @@
+import "@fontsource-variable/plus-jakarta-sans/wght.css";
+import "@fontsource-variable/plus-jakarta-sans/wght-italic.css";
+import "pretendard/dist/web/variable/pretendardvariable.css";
+import "./styles/tokens.css";
+import "./styles/base.css";
 import { isTauri } from "@tauri-apps/api/core";
 import { mount } from "svelte";
-import App from "./App.svelte";
+import App from "./app/App.svelte";
 import { createMockTransport, createTauriTransport } from "./lib/ipc/transport";
 
 const preview = !isTauri();
 const transport = preview ? createMockTransport() : createTauriTransport();
 
 function reportFrontendError(kind: string, message: string, stack?: string) {
-	void transport.commands.diagReportFrontendErrorV1({ kind, message, stack: stack ?? null })
-		.catch(() => {}); // Reporting failures must not trigger another rejection.
+	void transport.commands.diagReportFrontendErrorV1({ kind, message, stack: stack ?? null }).catch(() => {}); // Reporting failures must not trigger another rejection.
 }
 
-window.addEventListener("error", (ev) => {
+window.addEventListener("error", ev => {
 	reportFrontendError("window.error", ev.message || "Unknown error", ev.error?.stack);
 });
 
-window.addEventListener("unhandledrejection", (ev) => {
+window.addEventListener("unhandledrejection", ev => {
 	const reason = ev.reason;
 	const msg = reason instanceof Error ? reason.message : String(reason);
 	const stack = reason instanceof Error ? reason.stack : undefined;
@@ -26,8 +30,4 @@ const target = document.getElementById("app");
 if (target) {
 	mount(App, { target, props: { transport, preview } });
 }
-
-const splash = document.getElementById("boot-splash");
-if (splash) {
-	splash.remove();
-}
+document.getElementById("boot-splash")?.remove();
