@@ -581,27 +581,16 @@ pub const CAUGHT_UP: &str = "caught_up";
 pub struct CaughtUp(std::collections::HashMap<String, (i64, Option<String>)>);
 impl CaughtUp {
     pub fn load(tx: &Transaction<'_>, story: &str) -> Result<Self> {
-        let mut told = tx.prepare_cached("SELECT 1 FROM event WHERE story_id=? AND kind=?")?;
-        for (id, ..) in lineage_of(tx, story)? {
-            if told.exists([id.as_str(), CAUGHT_UP])? {
-                return Ok(Self::of(
-                    &timeline(tx, story, Some("scene"), &[], u32::MAX)?.events,
-                ));
-            }
-        }
-        Ok(Self::default())
-    }
-    fn of(events: &[EventRecord]) -> Self {
         let mut out = std::collections::HashMap::new();
-        for e in events.iter().filter(|e| e.kind == CAUGHT_UP) {
-            if let Some(person) = &e.actor_id {
+        for e in scenes_of_kind(tx, story, CAUGHT_UP)? {
+            if let Some(person) = e.actor_id {
                 let meta: serde_json::Value =
                     serde_json::from_str(&e.meta_json).unwrap_or_default();
                 let teller = meta["from"].as_str().map(str::to_owned);
-                out.insert(person.clone(), (e.seq, teller));
+                out.insert(person, (e.seq, teller));
             }
         }
-        Self(out)
+        Ok(Self(out))
     }
     /// Whether everyone was there, or was told by someone who was.
     pub fn all_know(&self, people: &[String], seq: i64, heard: &[String]) -> bool {
@@ -614,6 +603,52 @@ impl CaughtUp {
     }
 }
 
+/// Hands over what the viewers may know of a room, until `take` has enough and says false.
+/// In the scene that is also what they were told.
+pub fn walk_known(
+    tx: &Transaction<'_>,
+    id: &str,
+    channel: &str,
+    viewers: &[String],
+    range: (i64, i64),
+    newest_first: bool,
+    mut take: impl FnMut(EventRecord) -> Result<bool>,
+) -> Result<()> {
+    let told = channel == "scene" && !viewers.is_empty();
+    let caught = match told {
+        true => CaughtUp::load(tx, id)?,
+        false => CaughtUp::default(),
+    };
+    let sought = if told { &[] } else { viewers };
+    // Few groups of people talk in one room, so each is checked once.
+    let mut allowed = std::collections::HashMap::new();
+    walk(tx, id, channel, sought, range, newest_first, |e| {
+        if told && !caught.all_know(viewers, e.seq, &e.audience_ids) {
+            return Ok(true);
+        }
+        let who = (e.actor_id.clone(), e.audience_ids.clone());
+        let fits = match allowed.get(&who) {
+            Some(fits) => *fits,
+            None => {
+                let actor = e.actor_id.as_slice();
+                let fits = match validate_canonical_channel_audience(
+                    tx,
+                    id,
+                    channel,
+                    actor,
+                    &e.audience_ids,
+                ) {
+                    Ok(()) => true,
+                    Err(StoryCoreError::Domain("VALIDATION_ERROR")) => false,
+                    Err(e) => return Err(e),
+                };
+                allowed.insert(who, fits);
+                fits
+            }
+        };
+        Ok(!fits || take(e)?)
+    })
+}
 pub fn authorized_history(
     tx: &Transaction<'_>,
     id: &str,
@@ -621,26 +656,10 @@ pub fn authorized_history(
     viewers: &[String],
 ) -> Result<Vec<EventRecord>> {
     let mut out = vec![];
-    let told = channel == "scene" && !viewers.is_empty();
-    let sought = if told { &[] } else { viewers };
-    let events = timeline(tx, id, Some(channel), sought, u32::MAX)?.events;
-    let caught = CaughtUp::of(&events);
-    for e in events {
-        if told && !caught.all_know(viewers, e.seq, &e.audience_ids) {
-            continue;
-        }
-        match validate_canonical_channel_audience(
-            tx,
-            id,
-            channel,
-            e.actor_id.as_slice(),
-            &e.audience_ids,
-        ) {
-            Ok(()) => out.push(e),
-            Err(StoryCoreError::Domain("VALIDATION_ERROR")) => continue,
-            Err(e) => return Err(e),
-        }
-    }
+    walk_known(tx, id, channel, viewers, (1, i64::MAX), false, |e| {
+        out.push(e);
+        Ok(true)
+    })?;
     Ok(out)
 }
 
@@ -706,11 +725,11 @@ pub fn live_handoff(
     story: &str,
     audience: &[String],
 ) -> Result<Vec<EventRecord>> {
-    for e in timeline(tx, story, Some("scene"), audience, u32::MAX)?
-        .events
+    let heard = |e: &&EventRecord| audience.iter().all(|id| e.audience_ids.contains(id));
+    for e in scenes_of_kind(tx, story, "transition")?
         .iter()
         .rev()
-        .filter(|e| e.kind == "transition")
+        .filter(heard)
     {
         let meta: serde_json::Value = serde_json::from_str(&e.meta_json).map_err(|_| INVALID)?;
         if let (Some(channel), Some(max), Some(seqs)) = (
@@ -723,10 +742,15 @@ pub fn live_handoff(
             }
             let keys: std::collections::HashSet<_> =
                 seqs.iter().filter_map(|n| n.as_i64()).collect();
-            return Ok(authorized_history(tx, story, channel, audience)?
-                .into_iter()
-                .filter(|x| x.seq <= max && x.seq < e.seq && keys.contains(&x.seq))
-                .collect());
+            let range = (keys.iter().copied().min().unwrap_or(1), max.min(e.seq - 1));
+            let mut out = vec![];
+            walk_known(tx, story, channel, audience, range, false, |x| {
+                if keys.contains(&x.seq) {
+                    out.push(x);
+                }
+                Ok(true)
+            })?;
+            return Ok(out);
         }
     }
     Ok(vec![])

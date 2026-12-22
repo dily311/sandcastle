@@ -263,7 +263,7 @@ async fn someone_added_to_a_card_joins_its_stories_except_where_taken_out() {
 async fn a_memory_is_found_by_another_name_of_the_person() {
     let env = Env::new(None).await;
     let people = card(&env).await;
-    let first = people[0].clone();
+    let (first, everyone) = (people[0].clone(), people.clone());
     let story = env
         .store
         .db
@@ -283,12 +283,13 @@ async fn a_memory_is_found_by_another_name_of_the_person() {
                 },
             )?;
             let story = s::start_story(tx, from_card())?.id;
-            for (topic, summary) in [("a", "빵을 샀다"), ("b", "하나 몰래 편지를 읽었다"), ("c", "길을 걸었다")] {
+            // Alike but for whose they are.
+            for (topic, summary, owner) in [("a", "빵을 샀다", 1), ("b", "편지를 읽었다", 0), ("c", "길을 걸었다", 2)] {
                 memory_core::upsert_character_memory(
                     tx,
                     memory_core::CharacterMemoryInput {
                         story_id: story.clone(),
-                        owner_id: first.clone(),
+                        owner_id: everyone[owner].clone(),
                         topic_key: topic.into(),
                         summary: summary.into(),
                         origin_seq: Some(1),

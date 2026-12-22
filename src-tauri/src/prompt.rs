@@ -17,6 +17,7 @@ fn on_phone(channel: &str) -> bool {
     channel.starts_with("dm:") || channel.starts_with("group:")
 }
 /// Editable instructions from the app settings.
+#[derive(Clone)]
 struct Guidance {
     handoff: Option<String>,
     stickers: String,
@@ -64,7 +65,7 @@ impl Guidance {
 }
 /// What a request asks for besides the next reply. It is part of the prompt before anything is
 /// counted, so that the budget covers what is really sent.
-#[derive(Default)]
+#[derive(Default, Clone)]
 pub(super) struct Direction {
     pub heading: &'static str,
     /// An editable instruction. Empty adds nothing.
@@ -142,17 +143,30 @@ const ELSEWHERE: usize = 20;
 const ELSEWHERE_CHARS: usize = 300;
 /// The latest letters, messages, and calls, for the author.
 fn elsewhere(tx: &Tx<'_>, story: &str) -> s::Result<Vec<String>> {
-    let events = s::timeline(tx, story, None, &[], u32::MAX)?.events;
     // A story that began on the phone also inherits talks with people who are not in it.
     let mut stmt = tx.prepare("SELECT person_id FROM story_cast WHERE story_id=?")?;
     let cast = stmt
         .query_map([story], |r| r.get::<_, String>(0))?
         .map(|id| id.map_err(Into::into))
         .collect::<s::Result<Vec<_>>>()?;
-    let told = events
-        .iter()
-        .filter(|e| e.channel != "scene" && e.audience_ids.iter().all(|id| cast.contains(id)));
-    Ok(latest_lines(told))
+    let mut latest = vec![];
+    s::walk_outside(tx, story, "scene", |e| {
+        if !is_note(&e) && e.audience_ids.iter().all(|id| cast.contains(id)) {
+            latest.push(e);
+        }
+        Ok(latest.len() < ELSEWHERE)
+    })?;
+    Ok(lines(latest))
+}
+fn latest_in(tx: &Tx<'_>, story: &str, channel: &str, viewers: &[String]) -> s::Result<Vec<String>> {
+    let mut latest = vec![];
+    s::walk_known(tx, story, channel, viewers, (1, i64::MAX), true, |e| {
+        if !is_note(&e) {
+            latest.push(e);
+        }
+        Ok(latest.len() < ELSEWHERE)
+    })?;
+    Ok(lines(latest))
 }
 /// Two people who text also call each other. Each room hears what was said in the other.
 fn other_room(channel: &str) -> Option<String> {
@@ -161,19 +175,13 @@ fn other_room(channel: &str) -> Option<String> {
         .map(|k| format!("dm:p_{k}"))
         .or_else(|| key("dm:p_").map(|k| format!("call:p_{k}")))
 }
-fn latest_lines<'a>(events: impl DoubleEndedIterator<Item = &'a s::EventRecord>) -> Vec<String> {
-    let mut lines: Vec<_> = events
-        .rev()
-        .filter(|e| !is_note(e))
-        .take(ELSEWHERE)
-        .map(|e| {
-            let place = e.channel.split(':').next().unwrap_or_default();
-            let text: String = tavern::event_text(&e.body).chars().take(ELSEWHERE_CHARS).collect();
-            format!("({place}) {}: {text}", e.actor_name.as_deref().unwrap_or("Someone"))
-        })
-        .collect();
-    lines.reverse();
-    lines
+fn lines(latest: Vec<s::EventRecord>) -> Vec<String> {
+    let told = latest.iter().rev().map(|e| {
+        let place = e.channel.split(':').next().unwrap_or_default();
+        let text: String = tavern::event_text(&e.body).chars().take(ELSEWHERE_CHARS).collect();
+        format!("({place}) {}: {text}", e.actor_name.as_deref().unwrap_or("Someone"))
+    });
+    told.collect()
 }
 /// Whose words come into the prompt, and as what.
 struct Card {
@@ -241,6 +249,8 @@ struct Source {
     /// Other names people go by, and the names their memories have.
     aliases: Vec<(String, String)>,
     events: Vec<s::EventRecord>,
+    /// There is more before these. They must overflow what fits, or the prompt would miss some.
+    cut: bool,
     memory: memory_core::MemorySnapshot,
     memory_fingerprint: [u8; 32],
     library: Library,
@@ -289,37 +299,96 @@ impl Chapters {
         let mut meta: Value = serde_json::from_str(meta_json).unwrap_or_default();
         meta.get_mut("chapters").and_then(|v| serde_json::from_value(v.take()).ok()).unwrap_or_default()
     }
-    /// Puts the summary of a finished chapter in place of all but its latest entries.
-    /// A summary tells everything in the chapter, so it is only for those who know all of it.
-    fn condense(&self, keep: usize, all: &[s::EventRecord], mut known: Vec<s::EventRecord>) -> Vec<s::EventRecord> {
-        let starts = chapter_starts(all);
-        for pair in starts.windows(2) {
-            let ((from, seq, title), until) = (&pair[0], pair[1].0);
-            let Some(summary) = self.summaries.get(&seq.to_string()).filter(|c| !c.off && !c.text.trim().is_empty()) else {
+    fn summary(&self, seq: i64) -> Option<&str> {
+        let summary = self.summaries.get(&seq.to_string()).filter(|c| !c.off)?;
+        Some(summary.text.trim()).filter(|text| !text.is_empty())
+    }
+}
+/// The end of a story, gathered from the newest entry back until it is more than a prompt can hold.
+struct Past {
+    /// Newest first.
+    events: Vec<s::EventRecord>,
+    want: usize,
+    bytes: usize,
+    cutoff: i64,
+    /// Every entry after the cutoff counts, unless a new cutoff can already be told from these.
+    settled: bool,
+}
+impl Past {
+    fn full(&self) -> bool {
+        self.settled && self.bytes >= self.want
+    }
+    fn add(&mut self, e: s::EventRecord) {
+        // Up to two of them may be left out later.
+        let new_cutoff = self.events.len() >= KEPT_WHOLE + 2 && e.kind == "assistant";
+        self.settled |= e.seq <= self.cutoff || (new_cutoff && e.seq > self.cutoff);
+        self.bytes += e.body.len();
+        self.events.push(e);
+    }
+    /// Reads backwards. A finished chapter with a summary is told by it and its latest entries.
+    /// The summary tells everything in the chapter, so it is only for the author, who knows it all.
+    fn gather(
+        tx: &Tx<'_>,
+        spec: &GenerateTaskSpecV1,
+        viewers: &[String],
+        told: Option<(&Chapters, usize)>,
+        cutoff: i64,
+        want: usize,
+    ) -> s::Result<(Vec<s::EventRecord>, bool)> {
+        let (id, channel) = (&spec.story_id, &spec.channel);
+        let starts = match told {
+            Some(_) => chapter_starts(&s::scenes_of_kind(tx, id, CHAPTER)?),
+            None => vec![(0, 0, String::new())],
+        };
+        let mut past = Self {
+            events: vec![],
+            want,
+            bytes: 0,
+            cutoff,
+            settled: false,
+        };
+        let mut until = i64::MAX;
+        for (from, seq, title) in starts.iter().rev() {
+            let range = (from.saturating_add(1), until);
+            let finished = until != i64::MAX;
+            until = *from;
+            if past.full() {
+                past.events.reverse();
+                return Ok((past.events, true));
+            }
+            let summary = told.filter(|_| finished).and_then(|(c, keep)| Some((c.summary(*seq)?, keep)));
+            let Some((text, keep)) = summary else {
+                s::walk_known(tx, id, channel, viewers, range, true, |e| {
+                    if !is_note(&e) {
+                        past.add(e);
+                    }
+                    Ok(!past.full())
+                })?;
                 continue;
             };
-            let within = |e: &&s::EventRecord| e.seq > *from && e.seq <= until;
-            let first = known.partition_point(|e| e.seq <= *from);
-            let end = known.partition_point(|e| e.seq <= until);
-            let count = end - first;
-            if count <= keep || all.iter().filter(within).filter(|e| !is_note(e)).count() != count {
-                continue;
+            let mut latest = vec![];
+            s::walk_known(tx, id, channel, viewers, range, true, |e| {
+                if !is_note(&e) {
+                    latest.push(e);
+                }
+                Ok(latest.len() <= keep)
+            })?;
+            if let Some(told) = latest.get_mut(keep) {
+                s::walk_known(tx, id, channel, viewers, range, false, |e| {
+                    told.at_ms = e.at_ms;
+                    Ok(is_note(&e))
+                })?;
+                told.kind = "Chapter summary".into();
+                told.actor_id = None;
+                told.actor_name = None;
+                told.meta_json = "{}".into();
+                told.body = [title.trim(), text].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join("\n");
             }
-            let last = end - keep;
-            let mut told = known[last - 1].clone();
-            told.at_ms = known[first].at_ms;
-            told.kind = "Chapter summary".into();
-            told.actor_id = None;
-            told.actor_name = None;
-            told.meta_json = "{}".into();
-            told.body = [title.trim(), summary.text.trim()]
-                .into_iter()
-                .filter(|s| !s.is_empty())
-                .collect::<Vec<_>>()
-                .join("\n");
-            known.splice(first..last, [told]);
+            latest.into_iter().for_each(|e| past.add(e));
         }
-        known
+        let cut = past.full();
+        past.events.reverse();
+        Ok((past.events, cut))
     }
 }
 /// Where chapters begin, as the entry before, their own `seq`, and their title.
@@ -354,17 +423,26 @@ fn is_note(e: &s::EventRecord) -> bool {
 fn remembering(settings: &crate::app_settings::AppSettingsV1) -> Option<usize> {
     settings.memory_summaries.then_some(settings.chapter_recent as usize)
 }
-fn load(tx: &Tx<'_>, spec: GenerateTaskSpecV1, remembering: Option<usize>) -> s::Result<Source> {
+/// `more` asks for that many times what usually fills a prompt.
+fn load(tx: &Tx<'_>, spec: GenerateTaskSpecV1, remembering: Option<usize>, more: usize) -> s::Result<Source> {
     let id = &spec.story_id;
     authorize(tx, &spec)?;
     let viewers = effective_viewers(tx, &spec)?;
     let story = s::story(tx, id)?;
-    let mut history = s::authorized_history(tx, id, &spec.channel, &viewers)?;
-    history.retain(|e| !is_note(e));
+    let (profile, key) = if spec.profile_id.is_empty() {
+        (None, None)
+    } else {
+        let (p, k) = p::profile_metadata(tx, &spec.profile_id).map_err(provider_error)?;
+        if !p.enabled {
+            return Err(s::INVALID);
+        }
+        (Some(p), k)
+    };
+    let cutoff = s::library_binding(tx, id)?.cutoff;
     let chapters = Chapters::of(&story.meta_json);
-    if let Some(recent) = remembering.filter(|_| spec.channel == "scene" && !chapters.summaries.is_empty()) {
-        history = chapters.condense(recent, &s::timeline(tx, id, Some("scene"), &[], u32::MAX)?.events, history);
-    }
+    let told = remembering.filter(|_| reads_all(&spec) && !chapters.summaries.is_empty());
+    let want = profile.as_ref().map_or(0, |p| history_share(p) as usize * BYTES_PER_TOKEN).saturating_mul(more);
+    let (history, cut) = Past::gather(tx, &spec, &viewers, told.map(|keep| (&chapters, keep)), cutoff, want)?;
     let (recap, handoff_digest) = handoff(tx, &spec)?;
     let current = format!("user:{}", spec.request_id);
     let events = history.into_iter().filter(|e| spec.request_id.is_empty() || e.uid != current).collect();
@@ -378,21 +456,13 @@ fn load(tx: &Tx<'_>, spec: GenerateTaskSpecV1, remembering: Option<usize>) -> s:
     }
     let followed = spec.narrator.as_ref().and_then(|n| n.focus_id.as_ref().or(story.persona_id.as_ref()));
     let focus = followed.map(|id| s::person_name(tx, id)).transpose()?;
-    let (profile, key) = if spec.profile_id.is_empty() {
-        (None, None)
-    } else {
-        let (p, k) = p::profile_metadata(tx, &spec.profile_id).map_err(provider_error)?;
-        if !p.enabled {
-            return Err(s::INVALID);
-        }
-        (Some(p), k)
-    };
     Ok(Source {
         recap,
         handoff_digest,
         meta: s::raw_story_meta(tx, id)?.ok_or(Domain("STORY_NOT_FOUND"))?,
         now: story.clock.effective_clock_at_ms,
-        cutoff: s::library_binding(tx, id)?.cutoff,
+        cutoff,
+        cut,
         latest: s::latest_channel_seq(tx, id, &spec.channel)?,
         speakers: s::speaker_latest_seqs(tx, id, &viewers)?,
         library: Library::load(tx, &spec)?,
@@ -401,7 +471,7 @@ fn load(tx: &Tx<'_>, spec: GenerateTaskSpecV1, remembering: Option<usize>) -> s:
         author_note: AuthorNote::of(&story.meta_json),
         elsewhere: match other_room(&spec.channel) {
             _ if reads_all(&spec) => elsewhere(tx, id)?,
-            Some(other) => latest_lines(s::authorized_history(tx, id, &other, &viewers)?.iter()),
+            Some(other) => latest_in(tx, id, &other, &viewers)?,
             None => vec![],
         },
         viewers,
@@ -417,10 +487,18 @@ fn load(tx: &Tx<'_>, spec: GenerateTaskSpecV1, remembering: Option<usize>) -> s:
         spec,
     })
 }
+/// More than text has. A wrong guess only costs reading a second time.
+const BYTES_PER_TOKEN: usize = 8;
+/// The most tokens that old entries may take.
+fn history_share(profile: &p::ProviderProfile) -> u32 {
+    (u64::from(profile.max_context_tokens.saturating_sub(profile.max_output_tokens)) * 3 / 5) as u32
+}
+/// The newest entries that never become part of the cached history.
+const KEPT_WHOLE: usize = 10;
 fn compute_effective_epoch_and_cutoff(events: &[s::EventRecord], epoch: i64, cutoff: i64) -> s::Result<(i64, i64, bool)> {
     let after = &events[events.partition_point(|e| e.seq <= cutoff)..];
-    if after.len() > 20 {
-        if let Some(event) = after[..after.len() - 10].iter().rev().find(|e| e.kind == "assistant") {
+    if after.len() > 2 * KEPT_WHOLE {
+        if let Some(event) = after[..after.len() - KEPT_WHOLE].iter().rev().find(|e| e.kind == "assistant") {
             return Ok((epoch.checked_add(1).ok_or(s::INVALID)?, event.seq, true));
         }
     }
@@ -585,7 +663,8 @@ impl Source {
         })
     }
 }
-fn assemble_generation(source: Source, guidance: Guidance, direction: Direction) -> s::Result<Prepared> {
+/// Nothing when more of the past is needed to fill the prompt.
+fn assemble_generation(source: Source, guidance: Guidance, direction: Direction) -> s::Result<Option<Prepared>> {
     let Window {
         epoch,
         cutoff,
@@ -615,6 +694,7 @@ fn assemble_generation(source: Source, guidance: Guidance, direction: Direction)
         author_note,
         elsewhere,
         focus,
+        cut,
         ..
     } = source;
     let cards_on = guidance.cards.is_some();
@@ -818,7 +898,12 @@ fn assemble_generation(source: Source, guidance: Guidance, direction: Direction)
             }
             Ok(told)
         })
-        .collect::<s::Result<_>>()?;
+        .collect::<s::Result<Vec<_>>>()?;
+    let model = spec.model_override.as_deref().unwrap_or(&profile.default_model);
+    let counter = p::TokenCounter::new(&profile.provider_kind, model);
+    if cut && !direction.bare && history.iter().fold(0u32, |n, m| n.saturating_add(m.tokens(counter))) <= history_share(&profile) {
+        return Ok(None);
+    }
     let recent = recent
         .iter()
         .enumerate()
@@ -841,8 +926,6 @@ fn assemble_generation(source: Source, guidance: Guidance, direction: Direction)
     if direction.bare {
         injections.clear();
     }
-    let model = spec.model_override.as_deref().unwrap_or(&profile.default_model);
-    let counter = p::TokenCounter::new(&profile.provider_kind, model);
     let others = injections.iter().fold(
         p::Message {
             images: vec![],
@@ -904,7 +987,7 @@ fn assemble_generation(source: Source, guidance: Guidance, direction: Direction)
         library_fingerprint,
         diag,
     };
-    Ok(Prepared {
+    Ok(Some(Prepared {
         snapshot,
         request,
         pricing,
@@ -920,20 +1003,29 @@ fn assemble_generation(source: Source, guidance: Guidance, direction: Direction)
         keyword,
         fallback: preset.is_none(),
         rollover: rolled.then_some(cutoff),
-    })
+    }))
 }
 pub(super) async fn prepare(store: &StoryStore, spec: GenerateTaskSpecV1) -> s::Result<Prepared> {
     prepare_directed(store, spec, Direction::default()).await
+}
+async fn assemble(store: &StoryStore, spec: GenerateTaskSpecV1, remembering: Option<usize>, guidance: Guidance, direction: Direction) -> s::Result<Prepared> {
+    let mut more = 1;
+    loop {
+        let (spec, guidance, direction) = (spec.clone(), guidance.clone(), direction.clone());
+        let mut source = store.db.execute_read(move |tx| load(tx, spec, remembering, more)).await?;
+        source.events.retain(|e| Some(e.seq) != direction.without);
+        let made = tokio::task::spawn_blocking(move || assemble_generation(source, guidance, direction));
+        if let Some(prepared) = made.await.map_err(|_| s::INVALID)?? {
+            return Ok(prepared);
+        }
+        more = more.saturating_mul(4);
+    }
 }
 pub(super) async fn prepare_directed(store: &StoryStore, spec: GenerateTaskSpecV1, direction: Direction) -> s::Result<Prepared> {
     let settings = store.settings.get();
     let remembering = remembering(&settings);
     let guidance = Guidance::new(settings);
-    let mut source = store.db.execute_read(move |tx| load(tx, spec, remembering)).await?;
-    source.events.retain(|e| Some(e.seq) != direction.without);
-    let mut prepared = tokio::task::spawn_blocking(move || assemble_generation(source, guidance, direction))
-        .await
-        .map_err(|_| s::INVALID)??;
+    let mut prepared = assemble(store, spec, remembering, guidance, direction).await?;
     show_pictures(store, &mut prepared.request.zones).await;
     Ok(prepared)
 }
@@ -1084,25 +1176,27 @@ pub(crate) async fn preview_recall(store: &StoryStore, x: ipc::MemoryRecallPrevi
         spec.profile_id.clear();
     }
     let remembering = remembering(&settings);
-    let source = store
+    let people = [spec.speaker_ids.clone(), spec.audience_ids.clone()];
+    store
         .db
         .execute_read(move |tx| {
-            memory_core::validate_viewers(tx, &spec.speaker_ids)?;
-            if !spec.audience_ids.is_empty() {
-                memory_core::validate_viewers(tx, &spec.audience_ids)?;
+            memory_core::validate_viewers(tx, &people[0])?;
+            if !people[1].is_empty() {
+                memory_core::validate_viewers(tx, &people[1])?;
             }
-            load(tx, spec, remembering)
+            Ok(())
         })
         .await?;
-    tokio::task::spawn_blocking(move || {
-        let Some((short, recalled)) = explicit else {
-            let guidance = Guidance {
-                handoff: None,
-                ..Guidance::new(settings)
-            };
-            let snapshot = assemble_generation(source, guidance, Direction::default())?.snapshot;
-            return Ok(snapshot.recall.into_preview(snapshot.spec.story_id));
+    let Some((short, recalled)) = explicit else {
+        let guidance = Guidance {
+            handoff: None,
+            ..Guidance::new(settings)
         };
+        let snapshot = assemble(store, spec, remembering, guidance, Direction::default()).await?.snapshot;
+        return Ok(snapshot.recall.into_preview(snapshot.spec.story_id));
+    };
+    let source = store.db.execute_read(move |tx| load(tx, spec, remembering, 1)).await?;
+    tokio::task::spawn_blocking(move || {
         // Explicit budgets name no model, so these are plain Gemma tokens.
         let counter = p::TokenCounter::new("gemini", "");
         let ranked = source.window()?.ranked;
@@ -1111,4 +1205,65 @@ pub(crate) async fn preview_recall(store: &StoryStore, x: ipc::MemoryRecallPrevi
     })
     .await
     .map_err(|_| s::INVALID)?
+}
+#[cfg(test)]
+pub(super) mod tests {
+    use super::*;
+    /// The history as it was gathered before: all of it, and then the summaries put in place.
+    fn everything(tx: &Tx<'_>, spec: &GenerateTaskSpecV1, keep: Option<usize>) -> s::Result<Vec<s::EventRecord>> {
+        let viewers = effective_viewers(tx, spec)?;
+        let mut known = s::authorized_history(tx, &spec.story_id, &spec.channel, &viewers)?;
+        known.retain(|e| !is_note(e));
+        let chapters = Chapters::of(&s::story(tx, &spec.story_id)?.meta_json);
+        let Some(keep) = keep.filter(|_| spec.channel == "scene") else {
+            return Ok(known);
+        };
+        let starts = chapter_starts(&s::timeline(tx, &spec.story_id, Some("scene"), &[], u32::MAX)?.events);
+        for pair in starts.windows(2) {
+            let ((from, seq, title), until) = (&pair[0], pair[1].0);
+            let Some(text) = chapters.summary(*seq) else { continue };
+            let first = known.partition_point(|e| e.seq <= *from);
+            let end = known.partition_point(|e| e.seq <= until);
+            if end - first <= keep {
+                continue;
+            }
+            let last = end - keep;
+            let mut told = known[last - 1].clone();
+            told.at_ms = known[first].at_ms;
+            told.kind = "Chapter summary".into();
+            (told.actor_id, told.actor_name, told.meta_json) = (None, None, "{}".into());
+            told.body = if title.is_empty() { text.into() } else { format!("{title}\n{text}") };
+            known.splice(first..last, [told]);
+        }
+        Ok(known)
+    }
+    /// What is sent, and what would be sent had the whole story been read. Then how much was read.
+    pub async fn both_ways(store: &StoryStore, spec: GenerateTaskSpecV1) -> [String; 2] {
+        let settings = store.settings.get();
+        let (keep, guidance) = (remembering(&settings), Guidance::new(settings));
+        let whole = spec.clone();
+        let mut source = store
+            .db
+            .execute_read(move |tx| {
+                let events = everything(tx, &whole, keep)?;
+                Ok(Source {
+                    events,
+                    cut: false,
+                    ..load(tx, whole, keep, 1)?
+                })
+            })
+            .await
+            .unwrap();
+        let current = format!("user:{}", spec.request_id);
+        source.events.retain(|e| e.uid != current);
+        let whole = assemble_generation(source, guidance, Direction::default()).unwrap().unwrap();
+        let short = prepare(store, spec).await.unwrap();
+        [short, whole].map(|p| {
+            let zones = &p.request.zones;
+            let told = |messages: &[p::Message]| messages.iter().map(|m| (m.model, m.text.clone(), m.images.len())).collect::<Vec<_>>();
+            let lines = (told(&zones.zone1_history), told(&zones.zone2_messages));
+            let count = (p.snapshot.diag.prefix_hash, p.snapshot.diag.dynamic_tokens, p.history.tokens, p.rollover);
+            format!("{}\n{}\n{lines:?}\n{count:?}", zones.fixed_system, zones.dynamic_context)
+        })
+    }
 }

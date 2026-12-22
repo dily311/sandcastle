@@ -511,30 +511,8 @@ pub fn comes_up(name: &str, tie: &HostTie, recent: &[String]) -> bool {
 pub const PRESENCE: &str = "presence";
 /// The people of a story who are not in the scene now. Someone who joins later is.
 pub fn absent(tx: &Transaction<'_>, story_id: &str) -> Result<Vec<String>> {
-    let lineage: Vec<_> = lineage_of(tx, story_id)?
-        .into_iter()
-        .map(|(id, ..)| id)
-        .collect();
-    let seqs = tx
-        .prepare(
-            "SELECT DISTINCT seq FROM event WHERE kind=? AND channel='scene'
-             AND story_id IN (SELECT value FROM json_each(?)) ORDER BY seq DESC",
-        )?
-        .query_map((PRESENCE, json!(lineage).to_string()), |r| {
-            r.get::<_, i64>(0)
-        })?
-        .collect::<rusqlite::Result<Vec<_>>>()?;
-    for seq in seqs {
-        let e = match winner(tx, story_id, seq) {
-            Err(StoryCoreError::Domain("EVENT_NOT_FOUND")) => continue,
-            found => found?,
-        };
-        // A branch can hold something else at the same place.
-        if e.kind == PRESENCE && !e.deleted && !e.purged {
-            return Ok(strings(meta(&e.meta_json).get("absentIds")));
-        }
-    }
-    Ok(vec![])
+    let last = scenes_of_kind(tx, story_id, PRESENCE)?.pop();
+    Ok(last.map_or_else(Vec::new, |e| strings(meta(&e.meta_json).get("absentIds"))))
 }
 /// Writes down who is not in the scene from here on. Everyone who sees the change has lived
 /// through it.

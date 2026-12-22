@@ -10,6 +10,7 @@ pub(super) async fn long_story(env: &Env, events: i64, chapters: i64) {
   CASE WHEN i%10=0 THEN 'dm:p_scale' ELSE 'scene' END,
   CASE WHEN i%2 THEN 'user' ELSE 'assistant' END,'y','Yuna',
   '사건 '||i||'. 항구에는 안개가 내렸고 유나는 등대 쪽으로 걸었다. '||printf('%.*c',CASE WHEN i%2 THEN 20 ELSE 260 END,'가') FROM n;
+ INSERT OR IGNORE INTO story_cast VALUES('s','y',0),('s','m',0);
  INSERT INTO event_audience SELECT 's',seq,'y' FROM event WHERE story_id='s';
  INSERT INTO event_audience SELECT 's',seq,'m' FROM event WHERE story_id='s' AND seq%3;"
     );
@@ -59,6 +60,38 @@ async fn long_stories_are_ready_quickly() {
             "{events} events, {chapters} chapters: median {} ms, worst {} ms, {tokens} tokens",
             times[6], times[11]
         );
+        env.close().await;
+    }
+}
+
+#[tokio::test]
+async fn reading_only_the_end_sends_the_very_same_prompt() {
+    for (events, chapters, cutoff) in [(30, 0, 0), (3_000, 0, 0), (3_000, 0, 2_950), (3_000, 0, 200), (3_000, 6, 0), (3_000, 6, 2_800)] {
+        let env = Env::new(None).await;
+        long_story(&env, events, chapters).await;
+        env.store
+            .db
+            .execute_write(move |tx| {
+                tx.execute(
+                    "INSERT INTO story_library_links(story_id,zone1_cutoff_seq,updated_at) VALUES('s',?1,0) ON CONFLICT DO UPDATE SET zone1_cutoff_seq=?1",
+                    [cutoff],
+                )?;
+                // Some rows that never reach a prompt, near the end and at a chapter's edges.
+                tx.execute("UPDATE event SET deleted=1 WHERE seq%97=0", [])?;
+                tx.execute("UPDATE event SET kind='variables' WHERE seq%89=0", [])?;
+                Ok(())
+            })
+            .await
+            .unwrap();
+        for memory_summaries in [true, false] {
+            let patch = crate::app_settings::AppSettingsPatchV1 {
+                memory_summaries: Some(memory_summaries),
+                ..Default::default()
+            };
+            env.store.settings.update(patch).unwrap();
+            let [short, whole] = prompt::tests::both_ways(&env.store, input("scale")).await;
+            assert!(short == whole, "{events} {chapters} {cutoff} {memory_summaries}");
+        }
         env.close().await;
     }
 }
