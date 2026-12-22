@@ -43,7 +43,7 @@
 		<div class="menu">
 			<Menu icon="sort" label={t("stories.sort")} items={sorts.map(s => ({ label: t(`stories.sort.${s}`), checked: s === sort, run: () => (sort = s) }))} />
 		</div>
-		<Button look="primary" onclick={app.newStory}><span class="plus"><Icon name="plus" /></span>{t("stories.new")}</Button>
+		<Button look="primary" onclick={() => app.newStory()}><span class="plus"><Icon name="plus" /></span>{t("stories.new")}</Button>
 	</div>
 	{#if shown.length}
 		<StoryGrid stories={shown} />

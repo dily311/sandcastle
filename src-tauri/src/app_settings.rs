@@ -113,6 +113,8 @@ pub struct AppSettingsV1 {
     pub color_mode: ColorModeV1,
     pub default_profile_id: Option<String>,
     pub default_model: Option<String>,
+    /// Who the person is in a new story.
+    pub default_persona_id: Option<String>,
     pub proactive_poll_interval_secs: u32,
     /// Deleting skips the trash and cannot be undone.
     pub delete_permanently: bool,
@@ -134,6 +136,7 @@ impl Default for AppSettingsV1 {
             color_mode: Default::default(),
             default_profile_id: None,
             default_model: None,
+            default_persona_id: None,
             proactive_poll_interval_secs: 30,
             delete_permanently: false,
             story_cards: false,
@@ -173,6 +176,8 @@ pub struct AppSettingsPatchV1 {
     pub clear_default_profile: Option<bool>,
     pub default_model: Option<String>,
     pub clear_default_model: Option<bool>,
+    /// An empty id clears it.
+    pub default_persona_id: Option<String>,
     pub proactive_poll_interval_secs: Option<u32>,
     pub delete_permanently: Option<bool>,
     pub story_cards: Option<bool>,
@@ -234,6 +239,9 @@ impl AppSettingsService {
         } else if let Some(model) = patch.default_model {
             let trimmed = model.trim();
             next.default_model = (!trimmed.is_empty()).then(|| trimmed.to_owned());
+        }
+        if let Some(id) = patch.default_persona_id {
+            next.default_persona_id = Some(id.trim().to_owned()).filter(|id| !id.is_empty());
         }
         if let Some(interval) = patch.proactive_poll_interval_secs {
             next.proactive_poll_interval_secs = interval.min(3600);

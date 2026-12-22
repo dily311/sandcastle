@@ -1,11 +1,12 @@
 <script lang="ts">
 	import type { StoryRecordV1_Serialize as Story } from "$/lib/bindings";
 	import { t } from "$/i18n/index.svelte";
+	import Face from "$/ui/Face.svelte";
 	import Icon from "$/ui/Icon.svelte";
 	import { useApp } from "./state.svelte";
 	import DeleteStoryDialog from "./DeleteStoryDialog.svelte";
 	import { href, type Route } from "./router.svelte";
-	import StoryDialog from "./StoryDialog.svelte";
+	import RenameStoryDialog from "./RenameStoryDialog.svelte";
 	import StoryList from "./StoryList.svelte";
 
 	const app = useApp();
@@ -21,7 +22,7 @@
 	}
 </script>
 
-{#snippet link(page: (typeof items)[number] | "settings")}
+{#snippet link(page: (typeof items)[number])}
 	<a class="item" href={href({ page })} aria-current={router.route.page === page ? "page" : undefined} onclick={e => follow(e, { page })}>
 		<Icon name={page} />{t(`nav.${page}`)}
 	</a>
@@ -36,10 +37,19 @@
 		onrename={story => (renaming = story)}
 		ondelete={story => (deleting = story)}
 	/>
-	<footer>{@render link("settings")}</footer>
+	<footer>
+		{#if app.persona}
+			<a class="item persona" href={href({ page: "personas" })} aria-current={router.route.page === "personas" ? "page" : undefined} onclick={e => follow(e, { page: "personas" })}>
+				<Face person={app.persona} size="1.5rem" /><span>{app.persona.name}</span>
+			</a>
+		{:else}
+			<a class="item persona" href={href({ page: "personas" })} onclick={e => follow(e, { page: "personas" })}><Icon name="characters" />{t("story.persona")}</a>
+		{/if}
+		<a class="item settings" href={href({ page: "settings" })} aria-label={t("nav.settings")} title={t("nav.settings")} aria-current={router.route.page === "settings" ? "page" : undefined} onclick={e => follow(e, { page: "settings" })}><Icon name="settings" /></a>
+	</footer>
 </aside>
 
-{#if renaming}<StoryDialog story={renaming} onclose={() => (renaming = null)} />{/if}
+{#if renaming}<RenameStoryDialog story={renaming} onclose={() => (renaming = null)} />{/if}
 {#if deleting}<DeleteStoryDialog story={deleting} onclose={() => (deleting = null)} />{/if}
 
 <style>
@@ -82,6 +92,21 @@
 		width: 1rem;
 		height: 1rem;
 	}
+	.persona {
+		flex: 1;
+		min-width: 0;
+		min-height: 2.25rem;
+	}
+	.persona span {
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+	.settings {
+		justify-content: center;
+		width: 2.25rem;
+		padding: 0;
+	}
 	.item:hover {
 		background: var(--bg-hover);
 		color: var(--text-primary);
@@ -91,6 +116,8 @@
 		color: var(--text-primary);
 	}
 	footer {
+		display: flex;
+		gap: var(--space-1);
 		padding: var(--space-2) var(--side-gap) calc(var(--space-2) + var(--safe-bottom));
 		background: var(--bg-sunken);
 	}

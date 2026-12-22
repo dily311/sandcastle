@@ -212,6 +212,8 @@ export type AppSettingsPatchV1_Deserialize = {
 	clearDefaultProfile?: boolean | null,
 	defaultModel?: string | null,
 	clearDefaultModel?: boolean | null,
+	/**  An empty id clears it. */
+	defaultPersonaId?: string | null,
 	proactivePollIntervalSecs?: number | null,
 	deletePermanently?: boolean | null,
 	storyCards?: boolean | null,
@@ -231,6 +233,8 @@ export type AppSettingsPatchV1_Serialize = {
 	clearDefaultProfile: boolean | null,
 	defaultModel: string | null,
 	clearDefaultModel: boolean | null,
+	/**  An empty id clears it. */
+	defaultPersonaId: string | null,
 	proactivePollIntervalSecs: number | null,
 	deletePermanently: boolean | null,
 	storyCards: boolean | null,
@@ -251,6 +255,8 @@ export type AppSettingsV1_Deserialize = {
 	colorMode?: ColorModeV1,
 	defaultProfileId?: string | null,
 	defaultModel?: string | null,
+	/**  Who the person is in a new story. */
+	defaultPersonaId?: string | null,
 	proactivePollIntervalSecs?: number,
 	/**  Deleting skips the trash and cannot be undone. */
 	deletePermanently?: boolean,
@@ -271,6 +277,8 @@ export type AppSettingsV1_Serialize = {
 	colorMode: ColorModeV1,
 	defaultProfileId: string | null,
 	defaultModel: string | null,
+	/**  Who the person is in a new story. */
+	defaultPersonaId: string | null,
 	proactivePollIntervalSecs: number,
 	/**  Deleting skips the trash and cannot be undone. */
 	deletePermanently: boolean,

@@ -3,6 +3,7 @@
 	import { t } from "$/i18n/index.svelte";
 	import HomePage from "$/pages/HomePage.svelte";
 	import SettingsPage from "$/pages/settings/SettingsPage.svelte";
+	import PeoplePage from "$/pages/PeoplePage.svelte";
 	import SoonPage from "$/pages/SoonPage.svelte";
 	import StoriesPage from "$/pages/StoriesPage.svelte";
 	import StoryPage from "$/pages/StoryPage.svelte";
@@ -10,9 +11,9 @@
 	import { createDrawers } from "./drawer.svelte";
 	import LeftSidebar from "./LeftSidebar.svelte";
 	import { limits, textScale } from "./layout.svelte";
+	import NewStoryDialog from "./NewStoryDialog.svelte";
 	import RightSidebar from "./RightSidebar.svelte";
 	import type { Side } from "./router.svelte";
-	import StoryDialog from "./StoryDialog.svelte";
 	import TopBar from "./TopBar.svelte";
 
 	let { degraded }: { degraded: boolean } = $props();
@@ -88,7 +89,7 @@
 		{/if}
 	</div>
 {/snippet}
-{#if app.creating}<StoryDialog onclose={app.endNewStory} />{/if}
+{#if app.creating}<NewStoryDialog cast={app.creating} onclose={app.endNewStory} />{/if}
 
 {#snippet left()}<LeftSidebar />{/snippet}
 {#snippet right()}{#if story}<RightSidebar {story} />{/if}{/snippet}
@@ -106,6 +107,8 @@
 				<SettingsPage tab={route.tab} item={route.item} />
 			{:else if route.page === "stories"}
 				<StoriesPage />
+			{:else if route.page === "characters" || route.page === "personas"}
+				<PeoplePage page={route.page} id={route.id} />
 			{:else if route.page === "home"}
 				<HomePage />
 			{:else}

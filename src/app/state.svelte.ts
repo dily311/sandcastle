@@ -7,11 +7,22 @@ import type {
 import type { TaskTransport } from "$/lib/ipc/transport";
 import { createTaskStore } from "$/lib/taskStore.svelte";
 import { t } from "$/i18n/index.svelte";
-import { showError } from "$/ui/notices.svelte";
+import { showError, showInfo } from "$/ui/notices.svelte";
 import { applyAppearance } from "./appearance.svelte";
+import { base64, pick, shrink, stage } from "./files";
 import { createLayout } from "./layout.svelte";
+import { assetsOf } from "./people";
+import { createPictures } from "./pictures";
 import { createProviders } from "./providers.svelte";
 import { createRouter } from "./router.svelte";
+
+export interface NewStory {
+	title: string;
+	personaId: string | null;
+	cast: string[];
+	/** The opening, and the ones to swipe to. */
+	greeting: { characterId: string; body: string; others: string[] } | null;
+}
 
 const LAST_STORY = "sandcastle.lastStory";
 
@@ -26,7 +37,8 @@ export function createApp(transport: TaskTransport) {
 	let people = $state.raw<Person[]>([]);
 	let casts = $state.raw(new Map<string, string[]>());
 	let loaded = $state(false);
-	let creating = $state(false);
+	/** The characters picked beforehand, while the new story dialog is open. */
+	let creating = $state.raw<string[] | null>(null);
 	let previews = $state.raw(new Map<string, { at: string; text: string }>());
 	let lastStory = $state(localStorage.getItem(LAST_STORY));
 
@@ -35,6 +47,9 @@ export function createApp(transport: TaskTransport) {
 	/** A branch whose original was deleted stands on its own. */
 	function parentOf(story: Story) {
 		return stories.find(s => s.id === story.parentId);
+	}
+	function keepPerson(saved: Person) {
+		people = people.map(p => (p.id === saved.id ? saved : p));
 	}
 	function show(next: Settings) {
 		settings = next;
@@ -65,6 +80,7 @@ export function createApp(transport: TaskTransport) {
 		router,
 		layout,
 		providers,
+		pictures: createPictures(commands),
 		get settings() {
 			return settings;
 		},
@@ -106,18 +122,96 @@ export function createApp(transport: TaskTransport) {
 		get creating() {
 			return creating;
 		},
-		newStory: () => void (creating = true),
-		endNewStory: () => void (creating = false),
-		async create(title: string, personaId: string | null) {
+		newStory: (cast: string[] = []) => void (creating = cast),
+		endNewStory: () => void (creating = null),
+		/** Starts a story. The provider and model of the day stay with it, whatever the app uses later. */
+		async create(input: NewStory) {
+			const profile = providers.get(settings?.defaultProfileId) ?? providers.list[0];
+			const generation = profile && { profileId: profile.id, model: profile.defaultModel };
+			const story = {
+				title: input.title,
+				personaId: input.personaId,
+				clockDriver: "narrative" as const,
+				initialClockAtMs: String(Date.now()),
+				metaJson: JSON.stringify(generation ? { generation } : {}),
+			};
 			try {
-				const story = await commands.storyCreateV1({ title, personaId, clockDriver: "narrative", initialClockAtMs: String(Date.now()) });
-				stories = [...stories, story];
-				router.go({ page: "story", id: story.id });
+				let created: Story;
+				if (input.greeting) {
+					const { characterId, body, others } = input.greeting;
+					const audienceIds = [...new Set([input.personaId, ...input.cast].filter(id => id !== null))];
+					created = (await commands.storyCreateWithGreetingV1({ story, characterId, audienceIds, greetingBody: body, alternateGreetings: others })).story;
+				} else created = await commands.storyCreateV1(story);
+				for (const person of input.cast) await commands.storyAddCastMemberV1(created.id, person);
+				casts = new Map(casts).set(created.id, input.cast);
+				stories = [...stories, created];
+				router.go({ page: "story", id: created.id });
 				return true;
 			} catch (error) {
 				showError(t("error.create"), error);
 				return false;
 			}
+		},
+		get persona() {
+			return people.find(p => p.id === settings?.defaultPersonaId) ?? people.find(p => p.kind === "persona");
+		},
+		async createPerson(kind: "character" | "persona", name: string) {
+			try {
+				const person = await commands.storyCreatePersonV1({ kind, name });
+				people = [...people, person];
+				return person;
+			} catch (error) {
+				showError(t("error.save"), error);
+				return null;
+			}
+		},
+		async savePerson(id: string, patch: { name?: string; cardJson?: string }) {
+			try {
+				keepPerson(await commands.storyUpdatePersonV1({ id, ...patch }));
+			} catch (error) {
+				showError(t("error.save"), error);
+			}
+		},
+		async setAvatar(id: string, file: File) {
+			try {
+				const picture = await shrink(file);
+				const { sha256 } = await commands.blobPutV1({ mimeType: picture.type, dataB64: await base64(picture) });
+				const { background, expressions } = assetsOf(people.find(p => p.id === id)!);
+				keepPerson(await commands.personSetAssetsV1({ targetId: id, avatarBlobSha256: sha256, backgroundBlobSha256: background, expressions }));
+			} catch (error) {
+				showError(t("error.picture"), error);
+			}
+		},
+		async removePerson(id: string) {
+			try {
+				await commands.storySoftDeleteV1("person", [id]);
+				people = people.filter(p => p.id !== id);
+				return true;
+			} catch (error) {
+				showError(t("error.delete"), error);
+				return false;
+			}
+		},
+		/** Cards as pictures, JSON, or charx, and whole SillyTavern folders as ZIP. Returns the new characters. */
+		async importCards(): Promise<string[]> {
+			const created: string[] = [];
+			for (const file of await pick(".png,.json,.charx,.zip", true)) {
+				try {
+					if (/\.(charx|zip)$/i.test(file.name)) created.push(...(await commands.tavernImportArchiveV1(await stage(commands, file))).createdPersonIds);
+					else {
+						const result = await commands.tavernImportV1({ fileName: file.name, payloadBase64: await base64(file) });
+						if (result.createdPerson) created.push(result.createdPerson.id);
+						else showInfo(t("people.importedLibrary", { file: file.name }));
+					}
+				} catch (error) {
+					showError(t("error.import", { file: file.name }), error);
+				}
+			}
+			if (created.length) {
+				await load();
+				if (created.length > 1) showInfo(t("people.imported", { count: String(created.length) }));
+			}
+			return created;
 		},
 		story: (id: string) => stories.find(s => s.id === id),
 		/** The story in the list that `id` belongs to. */
@@ -134,7 +228,7 @@ export function createApp(transport: TaskTransport) {
 		castOf: (id: string) => casts.get(id) ?? [],
 		person: (id: string | null) => people.find(p => p.id === id),
 		/** Shows the choice at once and takes it back if it cannot be saved. */
-		async change(patch: Partial<Pick<Settings, "theme" | "colorMode" | "language" | "defaultProfileId">>) {
+		async change(patch: Partial<Pick<Settings, "theme" | "colorMode" | "language" | "defaultProfileId" | "defaultPersonaId">>) {
 			if (!settings) return;
 			const before = settings;
 			show({ ...settings, ...patch });

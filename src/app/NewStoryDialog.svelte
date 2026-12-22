@@ -1,0 +1,180 @@
+<script lang="ts">
+	import { SvelteSet } from "svelte/reactivity";
+	import { untrack } from "svelte";
+	import { t } from "$/i18n/index.svelte";
+	import Button from "$/ui/Button.svelte";
+	import Dialog from "$/ui/Dialog.svelte";
+	import Face from "$/ui/Face.svelte";
+	import Select from "$/ui/Select.svelte";
+	import TextField from "$/ui/TextField.svelte";
+	import { byName } from "./listing.svelte";
+	import { fillNames, greetingsOf } from "./people";
+	import { useApp } from "./state.svelte";
+
+	let { cast: initial, onclose }: { cast: string[]; onclose: () => void } = $props();
+	const app = useApp();
+	/** Longer lists get a search field. */
+	const MANY = 8;
+	const personas = $derived(app.people.filter(p => p.kind === "persona"));
+	const characters = $derived(app.people.filter(p => p.kind === "character").toSorted((a, b) => byName(a.name, b.name)));
+	const cast = new SvelteSet<string>(untrack(() => initial));
+	let title = $state("");
+	let persona = $state(untrack(() => app.persona?.id ?? ""));
+	let query = $state("");
+	let greeting = $state("0");
+	let busy = $state(false);
+
+	const chosen = $derived([...cast].flatMap(id => app.person(id) ?? []));
+	// The first character with something to say opens the story.
+	const opener = $derived(chosen.find(p => greetingsOf(p).length));
+	const greetings = $derived(opener ? greetingsOf(opener).map(text => fillNames(text, opener.name, app.person(persona)?.name ?? "User")) : []);
+	const opening = $derived(greetings[Number(greeting)]);
+	const suggested = $derived(chosen.map(p => p.name).join(", ") || t("stories.new"));
+	const listed = $derived(characters.filter(p => p.name.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase())));
+
+	$effect(() => {
+		void opener?.id;
+		greeting = "0";
+	});
+	async function create(e: SubmitEvent) {
+		e.preventDefault();
+		if (busy) return;
+		busy = true;
+		const others = greetings.filter((_, i) => String(i) !== greeting);
+		const done = await app.create({
+			title: title.trim() || suggested,
+			personaId: persona || null,
+			cast: [...cast],
+			greeting: opener && opening ? { characterId: opener.id, body: opening, others } : null,
+		});
+		busy = false;
+		if (done) onclose();
+	}
+</script>
+
+<Dialog title={t("stories.new")} {onclose}>
+	<form onsubmit={create}>
+		<TextField label={t("stories.title")} placeholder={suggested} maxlength={200} bind:value={title} />
+		<div class="field">
+			<span aria-hidden="true">{t("story.persona")}</span>
+			<Select
+				label={t("story.persona")}
+				value={persona}
+				options={[...personas.map(p => ({ value: p.id, label: p.name })), { value: "", label: t("story.nobody") }]}
+				onchange={id => (persona = id)}
+			/>
+		</div>
+		<fieldset>
+			<legend>{t("story.cast")}</legend>
+			{#if characters.length > MANY}<TextField bare label={t("people.search")} type="search" placeholder={t("people.search")} bind:value={query} />{/if}
+			<div class="cast">
+				{#each listed as p (p.id)}
+					<label class:on={cast.has(p.id)}>
+						<input class="sr-only" type="checkbox" checked={cast.has(p.id)} onchange={e => (e.currentTarget.checked ? cast.add(p.id) : cast.delete(p.id))} />
+						<Face person={p} size="1.5rem" />{p.name}
+					</label>
+				{:else}
+					<p>{t(characters.length ? "common.noMatch" : "people.noCharactersBody")}</p>
+				{/each}
+			</div>
+		</fieldset>
+		{#if opener}
+			<div class="field">
+				<span aria-hidden="true">{t("story.opening")}</span>
+				<Select
+					label={t("story.opening")}
+					value={greeting}
+					options={[...greetings.map((_, i) => ({ value: String(i), label: t("card.greeting", { n: String(i + 1) }) })), { value: "none", label: t("story.noOpening") }]}
+					onchange={value => (greeting = value)}
+				/>
+				{#if opening}<p class="opening">{opening}</p>{/if}
+			</div>
+		{/if}
+		<div class="actions">
+			<Button onclick={onclose}>{t("common.cancel")}</Button>
+			<Button look="primary" type="submit" disabled={busy}>{t("stories.create")}</Button>
+		</div>
+	</form>
+</Dialog>
+
+<style>
+	form {
+		display: flex;
+		flex-direction: column;
+		gap: var(--space-4);
+		--field: var(--bg-sunken);
+	}
+	.field {
+		display: flex;
+		flex-direction: column;
+		gap: var(--space-1);
+	}
+	.field > span,
+	legend {
+		padding: 0;
+		color: var(--text-secondary);
+		font-size: var(--fs-secondary);
+	}
+	.field :global(select) {
+		width: 100%;
+		height: 2.5rem;
+		background: var(--bg-sunken);
+	}
+	fieldset {
+		min-width: 0;
+		margin: 0;
+		padding: 0;
+		border: 0;
+	}
+	legend {
+		margin-bottom: var(--space-1);
+	}
+	.cast {
+		display: flex;
+		flex-wrap: wrap;
+		gap: var(--space-1);
+		max-height: 11rem;
+		margin-top: var(--space-1);
+		overflow-y: auto;
+	}
+	label {
+		position: relative;
+		display: inline-flex;
+		align-items: center;
+		gap: var(--space-2);
+		min-height: 2.25rem;
+		padding: 0 var(--space-3) 0 0.375rem;
+		border-radius: var(--radius-sm);
+		background: var(--bg-sunken);
+		font-size: var(--fs-secondary);
+		cursor: pointer;
+	}
+	label:hover {
+		background: var(--bg-hover);
+	}
+	.on {
+		background: var(--accent-soft);
+		font-weight: var(--fw-bold);
+	}
+	label:has(:focus-visible) {
+		outline: 2px solid var(--focus-ring);
+		outline-offset: -2px;
+	}
+	p {
+		color: var(--text-secondary);
+		font-size: var(--fs-secondary);
+	}
+	.opening {
+		max-height: 7.5rem;
+		padding: var(--space-2) var(--space-3);
+		overflow-y: auto;
+		border-radius: var(--radius-sm);
+		background: var(--bg-sunken);
+		white-space: pre-wrap;
+	}
+	.actions {
+		display: flex;
+		justify-content: flex-end;
+		gap: var(--space-2);
+	}
+</style>

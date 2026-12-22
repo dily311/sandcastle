@@ -387,12 +387,77 @@ describe("앱 뼈대", () => {
 			const { page } = await open();
 			await fireEvent.click(page.getByRole("button", { name: "새 이야기" }));
 			const dialog = within(screen.getByRole("dialog"));
-			expect(dialog.getByRole("button", { name: "만들기" })).toBeDisabled();
 			await fireEvent.input(dialog.getByRole("textbox", { name: "제목" }), { target: { value: "첫눈" } });
 			await fireEvent.click(dialog.getByRole("button", { name: "만들기" }));
 			expect(await screen.findByRole("heading", { level: 1, name: "첫눈" })).toBeInTheDocument();
 			expect(screen.queryByRole("dialog")).toBeNull();
 			expect(within(screen.getByRole("complementary", { name: "이야기 정보" })).getByText("Me")).toBeInTheDocument();
+		});
+	});
+
+	describe("캐릭터와 페르소나", () => {
+		const card = { spec: "chara_card_v2", data: { name: "하루", description: "등대지기", first_mes: "{{user}}, 왔구나. 나는 {{char}}야.", alternate_greetings: ["비가 오네."], extensions: { kept: 1 } } };
+		/** Answers the next file window with these files. */
+		function choose(...files: File[]) {
+			vi.spyOn(HTMLInputElement.prototype, "click").mockImplementationOnce(function (this: HTMLInputElement) {
+				Object.defineProperty(this, "files", { value: files });
+				this.dispatchEvent(new Event("change"));
+			});
+		}
+		async function open(hash: string) {
+			history.replaceState(null, "", hash);
+			const transport = createMockTransport();
+			render(App, { transport });
+			await nav();
+			return { transport, page: within(screen.getByRole("main")) };
+		}
+
+		it("카드를 가져와 첫 인사로 이야기를 시작한다", async () => {
+			const { transport, page } = await open("#/characters");
+			const start = vi.spyOn(transport.commands, "storyCreateWithGreetingV1");
+			choose(new File([JSON.stringify(card)], "haru.json", { type: "application/json" }));
+			await fireEvent.click(page.getByRole("button", { name: "카드 가져오기" }));
+			expect(await page.findByRole("textbox", { name: "인사 2" })).toHaveValue("비가 오네.");
+			await fireEvent.click(page.getByRole("button", { name: "이야기 시작" }));
+			const dialog = within(screen.getByRole("dialog"));
+			expect(dialog.getByRole("checkbox", { name: /하루/ })).toBeChecked();
+			expect(dialog.getByText("Me, 왔구나. 나는 하루야.")).toBeInTheDocument();
+			await fireEvent.click(dialog.getByRole("button", { name: "만들기" }));
+			expect(await screen.findByRole("heading", { level: 1, name: "하루" })).toBeInTheDocument();
+			const sent = start.mock.calls[0][0];
+			expect(sent).toMatchObject({ greetingBody: "Me, 왔구나. 나는 하루야.", alternateGreetings: ["비가 오네."] });
+			expect(sent.audienceIds).toEqual([sent.story.personaId, sent.characterId]);
+		});
+
+		it("읽지 못하는 파일은 이름과 함께 알린다", async () => {
+			const { page } = await open("#/characters");
+			choose(new File(["not a card"], "memo.json"));
+			await fireEvent.click(page.getByRole("button", { name: "카드 가져오기" }));
+			expect(await screen.findByRole("alert")).toHaveTextContent("memo.json");
+		});
+
+		it("카드를 고쳐도 화면에 없는 내용은 남는다", async () => {
+			const { transport, page } = await open("#/characters");
+			choose(new File([JSON.stringify(card)], "haru.json"));
+			await fireEvent.click(page.getByRole("button", { name: "카드 가져오기" }));
+			const field = await page.findByRole("textbox", { name: "설명" });
+			const person = (await transport.commands.storyListPeopleV1(false)).find(p => p.name === "하루")!;
+			await fireEvent.input(field, { target: { value: "바다를 떠난 등대지기" } });
+			await fireEvent.change(field);
+			await waitFor(async () => {
+				const saved = (await transport.commands.storyListPeopleV1(false)).find(p => p.id === person.id)!;
+				expect(saved.cardJson).toBe(person.cardJson.replace("등대지기", "바다를 떠난 등대지기"));
+			});
+		});
+
+		it("새 페르소나를 기본으로 정하면 왼쪽 아래에 보인다", async () => {
+			const { page } = await open("#/personas");
+			await fireEvent.click(page.getByRole("button", { name: "새 페르소나" }));
+			const name = await page.findByRole("textbox", { name: "이름" });
+			await fireEvent.input(name, { target: { value: "여행자" } });
+			await fireEvent.change(name);
+			await fireEvent.click(page.getByRole("button", { name: "기본으로 쓰기" }));
+			expect(await within(screen.getByRole("contentinfo")).findByRole("link", { name: "여행자" })).toBeInTheDocument();
 		});
 	});
 

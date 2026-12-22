@@ -37,10 +37,6 @@ import { phase6Fixtures } from "./phase6Mock";
 
 type Stage12Commands = Pick<
 	typeof commands,
-	| "storyUpdatePersonV1"
-	| "storyUpdateV1"
-	| "personSetAssetsV1"
-	| "storySetAssetsV1"
 	| "surfaceGetEraV1"
 	| "surfaceMarkThreadReadV1"
 	| "surfaceDeleteThreadV1"
@@ -142,6 +138,7 @@ export function createStage12MockHandlers(requireStoryReady: () => void): Stage1
 		colorMode: "system",
 		defaultProfileId: null,
 		defaultModel: null,
+		defaultPersonaId: null,
 		proactivePollIntervalSecs: 30,
 		deletePermanently: false,
 		storyCards: false,
@@ -154,22 +151,6 @@ export function createStage12MockHandlers(requireStoryReady: () => void): Stage1
 	let serial = 0;
 
 	return {
-		storyUpdatePersonV1: async (input: UpdatePersonInputV1_Deserialize): Promise<PersonRecordV1_Serialize> => {
-			requireStoryReady();
-			return mockPerson(input.id, input.name ?? input.id, input.metaJson ?? "{}");
-		},
-		storyUpdateV1: async (input: UpdateStoryInputV1_Deserialize): Promise<StoryRecordV1_Serialize> => {
-			requireStoryReady();
-			return mockStory(input.id, input.title ?? "Updated Story", input.metaJson ?? "{}");
-		},
-		personSetAssetsV1: async (input: EntityAssetsInputV1_Deserialize): Promise<PersonRecordV1_Serialize> => {
-			requireStoryReady();
-			return mockPerson(input.targetId, input.targetId, JSON.stringify({ assets: input }));
-		},
-		storySetAssetsV1: async (input: EntityAssetsInputV1_Deserialize): Promise<StoryRecordV1_Serialize> => {
-			requireStoryReady();
-			return mockStory(input.targetId, "Story", JSON.stringify({ assets: input }));
-		},
 		surfaceGetEraV1: async (storyId: string): Promise<StoryEraSettingsV1> => {
 			requireStoryReady();
 			return {
@@ -310,6 +291,7 @@ export function createStage12MockHandlers(requireStoryReady: () => void): Stage1
 					: patch.defaultModel === undefined
 						? settings.defaultModel
 						: patch.defaultModel,
+				defaultPersonaId: patch.defaultPersonaId === undefined ? settings.defaultPersonaId : patch.defaultPersonaId || null,
 				proactivePollIntervalSecs: patch.proactivePollIntervalSecs ?? settings.proactivePollIntervalSecs,
 				deletePermanently: patch.deletePermanently ?? settings.deletePermanently,
 				storyCards: patch.storyCards ?? settings.storyCards,

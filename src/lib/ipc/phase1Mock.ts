@@ -1,4 +1,5 @@
 import type {
+	EntityAssetsInputV1_Deserialize as EntityAssets,
 	CharacterBeliefV1_Serialize as CharacterBelief,
 	CharacterMemoryV1 as CharacterMemory,
 	ContextPlanInputV1 as ContextPlanInput,
@@ -51,6 +52,10 @@ type Phase1Commands = Pick<
 	| "storyListPeopleV1"
 	| "storyCreateV1"
 	| "storyListV1"
+	| "storyUpdateV1"
+	| "storyUpdatePersonV1"
+	| "personSetAssetsV1"
+	| "storySetAssetsV1"
 	| "storyAppendEventV1"
 	| "storyMutateEventV1"
 	| "storyForkV1"
@@ -548,6 +553,26 @@ export function createPhase1MockState(requireReady: () => void): Phase1MockConte
 		};
 	}
 
+	function existing<T extends { id: string }>(rows: T[], id: string): T {
+		const found = rows.find(r => r.id === id);
+		if (!found) throw { code: "VALIDATION_ERROR", message: `${id} not found`, retryable: false } satisfies IpcErrorV1;
+		return found;
+	}
+	function touched<T extends { updatedAtMs: string }>(row: T): T {
+		row.updatedAtMs = nowMs();
+		bumpRevision();
+		return structuredClone(row);
+	}
+	function withAssets<T extends { metaJson: string }>(row: T, input: EntityAssets): T {
+		const assets = {
+			avatarBlobSha256: input.avatarBlobSha256 ?? null,
+			backgroundBlobSha256: input.backgroundBlobSha256 ?? null,
+			expressions: Object.fromEntries((input.expressions ?? []).map(e => [e.label, e.blobSha256])),
+		};
+		row.metaJson = JSON.stringify({ ...JSON.parse(row.metaJson), assets });
+		return row;
+	}
+
 	const handlers: Phase1Commands = {
 		storyCreatePersonV1: async input => {
 			requireReady();
@@ -572,6 +597,34 @@ export function createPhase1MockState(requireReady: () => void): Phase1MockConte
 			return structuredClone(person);
 		},
 
+		storyUpdatePersonV1: async input => {
+			requireReady();
+			const person = existing(people, input.id);
+			if (input.name) person.name = input.name;
+			if (input.cardJson) person.cardJson = input.cardJson;
+			if (input.metaJson) person.metaJson = input.metaJson;
+			return touched(person);
+		},
+		storyUpdateV1: async input => {
+			requireReady();
+			const story = existing(stories, input.id);
+			if (input.title) story.title = input.title;
+			if (input.clearPersona) story.personaId = null;
+			else if (input.personaId) story.personaId = input.personaId;
+			if (input.metaJson) story.metaJson = input.metaJson;
+			touched(story);
+			return structuredClone({ ...story, clock: computeClock(story) });
+		},
+		personSetAssetsV1: async input => {
+			requireReady();
+			return touched(withAssets(existing(people, input.targetId), input));
+		},
+		storySetAssetsV1: async input => {
+			requireReady();
+			const story = withAssets(existing(stories, input.targetId), input);
+			touched(story);
+			return structuredClone({ ...story, clock: computeClock(story) });
+		},
 		storyListPeopleV1: async includeDeleted => {
 			requireReady();
 			return structuredClone(people.filter(p => includeDeleted || p.deletedAtMs === null));

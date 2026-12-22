@@ -88,7 +88,7 @@
 	<div class="head">
 		<h2>{character?.name ?? t("stories.recent")}</h2>
 		<div class="view" class:on={view.changed}><OptionsPanel icon="filter" label={t("stories.filter")} {settings} onreset={view.changed ? () => view.reset() : undefined} /></div>
-		<IconButton icon="plus" label={t("stories.new")} onclick={app.newStory} />
+		<IconButton icon="plus" label={t("stories.new")} onclick={() => app.newStory()} />
 	</div>
 	<label class="search">
 		<Icon name="search" /><span class="sr-only">{t("stories.search")}</span>

@@ -19,18 +19,24 @@
 		if (router.route.page === "settings" && router.route.tab) return t(`settings.${router.route.tab}`);
 		return page === "diagnostics" ? "" : t(`nav.${page}` satisfies TextKey);
 	});
-	const above = $derived<Route>(router.route.page === "settings" && router.route.item ? { page: "settings", tab: router.route.tab } : { page: "settings" });
-	const inSettings = $derived(layout.narrow && router.route.page === "settings" && router.route.tab !== undefined);
+	/** The list this page came from, for the pages a phone shows one at a time. */
+	const above = $derived.by((): Route | null => {
+		const { route } = router;
+		if ((route.page === "characters" || route.page === "personas") && route.id) return { page: route.page };
+		if (route.page !== "settings" || !route.tab) return null;
+		return route.item ? { page: "settings", tab: route.tab } : { page: "settings" };
+	});
+	const inside = $derived(layout.narrow && above !== null);
 </script>
 
 <header>
-	{#if inSettings}
-		<IconButton icon="back" label={t("nav.back")} onclick={() => router.up(above)} />
+	{#if inside}
+		<IconButton icon="back" label={t("nav.back")} onclick={() => router.up(above!)} />
 	{:else}
 	<IconButton icon="left" label={t(leftOpen ? "side.leftClose" : "side.leftOpen")} aria-expanded={leftOpen} onclick={() => toggle("left")} />
 	{/if}
 	<!-- Hidden where the sidebar or the settings section already shows the name. -->
-	<h1><span class:sr-only={!story && (!layout.narrow || inSettings)}>{title}</span></h1>
+	<h1><span class:sr-only={!story && (!layout.narrow || inside)}>{title}</span></h1>
 	{#if story}
 		<IconButton icon="right" label={t(rightOpen ? "side.rightClose" : "side.rightOpen")} aria-expanded={rightOpen} onclick={() => toggle("right")} />
 	{/if}

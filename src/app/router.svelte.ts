@@ -1,14 +1,16 @@
 import { closeNewest } from "$/ui/overlays";
 
-export const pages = ["home", "stories", "characters", "phone", "library", "world", "settings", "diagnostics"] as const;
+export const pages = ["home", "stories", "characters", "phone", "library", "world", "personas", "settings", "diagnostics"] as const;
 export type Page = (typeof pages)[number];
 export const settingsTabs = ["general", "theme", "providers", "budget", "about"] as const;
 export type SettingsTab = (typeof settingsTabs)[number];
-export type Route = { page: Exclude<Page, "settings"> } | { page: "settings"; tab?: SettingsTab; item?: string } | { page: "story"; id: string };
+type PeoplePage = "characters" | "personas";
+export type Route = { page: Exclude<Page, "settings" | PeoplePage> } | { page: PeoplePage; id?: string } | { page: "settings"; tab?: SettingsTab; item?: string } | { page: "story"; id: string };
 export type Side = "left" | "right";
 
 export function href(route: Route): string {
 	if (route.page === "story") return `#/story/${encodeURIComponent(route.id)}`;
+	if ((route.page === "characters" || route.page === "personas") && route.id) return `#/${route.page}/${encodeURIComponent(route.id)}`;
 	if (route.page === "settings" && route.tab) return `#/settings/${route.tab}${route.item ? `/${encodeURIComponent(route.item)}` : ""}`;
 	return route.page === "home" ? "#/" : `#/${route.page}`;
 }
@@ -24,8 +26,10 @@ export function parse(hash: string): Route {
 			}
 		});
 	if (name === "story" && id) return { page: "story", id };
+	if (name === "characters" || name === "personas") return { page: name, id: id || undefined };
 	if (name === "settings") return { page: "settings", tab: settingsTabs.find(x => x === id), item: item || undefined };
-	return { page: pages.find(p => p === name) ?? "home" };
+	const plain = pages.filter((p): p is Exclude<Page, "settings" | PeoplePage> => p !== "settings" && p !== "characters" && p !== "personas");
+	return { page: plain.find(p => p === name) ?? "home" };
 }
 
 interface Entry {
