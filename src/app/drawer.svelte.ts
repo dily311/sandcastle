@@ -11,7 +11,7 @@ const drawerWidth = () => Math.min(window.innerWidth * 0.86, 320 * textScale());
 
 /** Leaves the touch to whatever already uses it. */
 function taken(target: EventTarget | null): boolean {
-	if (!(target instanceof Element) || target.closest("dialog, [role=menu], input[type=range]")) return true;
+	if (!(target instanceof Element) || target.closest("dialog, [popover], input[type=range]")) return true;
 	if (!window.getSelection()?.isCollapsed) return true;
 	for (let e: Element | null = target; e && e !== document.body; e = e.parentElement) {
 		if (e.scrollWidth > e.clientWidth && /auto|scroll/.test(getComputedStyle(e).overflowX)) return true;

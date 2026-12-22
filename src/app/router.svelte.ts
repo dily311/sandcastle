@@ -1,3 +1,5 @@
+import { closeNewest } from "$/ui/overlays";
+
 export const pages = ["home", "stories", "characters", "phone", "library", "world", "settings", "diagnostics"] as const;
 export type Page = (typeof pages)[number];
 export const settingsTabs = ["general", "theme", "about"] as const;
@@ -53,6 +55,7 @@ export function createRouter() {
 	window.addEventListener("popstate", sync);
 	// The WebView would skip entries made by a swipe, because a swipe is not a press.
 	window.sandcastleBack = () => {
+		if (closeNewest()) return true;
 		if (!entry().depth) return false;
 		history.back();
 		return true;

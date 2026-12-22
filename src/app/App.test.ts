@@ -186,10 +186,11 @@ describe("앱 뼈대", () => {
 		});
 	});
 
-	describe("왼쪽 목록의 묶기와 거르기", () => {
-		async function open() {
+	describe("왼쪽 목록의 필터", () => {
+		async function open(extras = 0) {
 			const transport = createMockTransport();
 			const { commands } = transport;
+			for (let i = 0; i < extras; i++) await commands.storyCreatePersonV1({ kind: "character", name: `손님 ${i}` });
 			const add = async (title: string, ...cast: string[]) => {
 				const { id } = await commands.storyCreateV1({ title, personaId: "person-me", clockDriver: "manual", initialClockAtMs: "0" });
 				for (const person of cast) await commands.storyAddCastMemberV1(id, person);
@@ -198,39 +199,83 @@ describe("앱 뼈대", () => {
 			await add("셋이서", "person-yuna", "person-minji");
 			await add("혼잣말");
 			render(App, { transport });
-			await screen.findByRole("button", { name: "목록 보기 설정" });
-			const side = within(screen.getByRole("complementary", { name: "이동과 이야기" }));
-			const choose = async (name: string) => {
-				await fireEvent.click(side.getByRole("button", { name: "목록 보기 설정" }));
-				await fireEvent.click(side.getByRole("menuitemradio", { name }));
+			const side = within(await screen.findByRole("complementary", { name: "이동과 이야기" }));
+			await side.findAllByRole("button", { name: /메뉴$/ });
+			const panel = () => within(side.getByRole("dialog", { name: "필터" }));
+			const toggle = () => fireEvent.click(side.getByRole("button", { name: "필터" }));
+			/** Opens a setting's page and picks from it, then closes the panel. */
+			const choose = async (setting: RegExp, ...names: string[]) => {
+				await toggle();
+				await fireEvent.click(panel().getByRole("button", { name: setting }));
+				for (const name of names) await fireEvent.click(panel().getByRole("radio", { name }));
+				await toggle();
 			};
-			const titles = (at = side) => at.queryAllByRole("link").map(a => a.textContent?.trim()).filter(x => ["등대", "셋이서", "혼잣말"].includes(x ?? ""));
-			return { side, choose, titles };
+			const mine = ["등대", "셋이서", "혼잣말"];
+			const titles = (group?: string) =>
+				(group ? within(side.getByRole("group", { name: group })) : side)
+					.queryAllByRole("link")
+					.map(a => a.textContent?.trim() ?? "")
+					.filter(x => mine.includes(x));
+			const groups = () => side.queryAllByRole("group").map(g => within(g).getAllByRole("button")[0].textContent?.replace(/\d+/, "").trim());
+			return { commands, side, panel, toggle, choose, titles, groups };
 		}
 
-		it("캐릭터별로 묶으면 나오는 캐릭터마다 보이고, 묶음은 접힌다", async () => {
+		it("캐릭터로 그룹화하면 나오는 캐릭터마다 보이고, 그룹은 접힌다", async () => {
 			const { side, choose, titles } = await open();
-			await choose("캐릭터별");
-			const group = (name: string) => within(side.getByRole("group", { name }));
-			expect(titles(group("Yuna") as typeof side).sort()).toEqual(["등대", "셋이서"]);
-			expect(titles(group("Minji") as typeof side)).toEqual(["셋이서"]);
-			expect(titles(group("등장인물 없음") as typeof side)).toContain("혼잣말");
-			await fireEvent.click(side.getByRole("button", { name: "Yuna" }));
-			expect(titles(group("Yuna") as typeof side)).toEqual([]);
+			await choose(/^그룹화 기준/, "캐릭터");
+			expect(titles("Yuna 2").sort()).toEqual(["등대", "셋이서"]);
+			expect(titles("Minji 1")).toEqual(["셋이서"]);
+			expect(titles("등장인물 없음 2")).toEqual(["혼잣말"]);
+			await fireEvent.click(side.getByRole("button", { name: "Yuna 2" }));
+			expect(titles("Yuna 2")).toEqual([]);
 		});
 
-		it("캐릭터로 거르고 정렬한 것은 다시 열어도 그대로고, 처음대로 돌릴 수 있다", async () => {
+		it("그룹과 이야기를 각각 다른 기준과 방향으로 정렬한다", async () => {
+			const { side, choose, titles, groups, toggle, panel } = await open();
+			await toggle();
+			expect(panel().queryByRole("button", { name: /^그룹 정렬 기준/ })).toBeNull();
+			await toggle();
+			await choose(/^그룹화 기준/, "캐릭터");
+			expect(groups()).toEqual(["Minji", "Yuna", "등장인물 없음"]);
+			await choose(/^그룹 정렬 기준/, "이야기 수");
+			expect(groups()).toEqual(["Yuna", "Minji", "등장인물 없음"]);
+			await choose(/^그룹 정렬 기준/, "오름차순");
+			expect(groups()).toEqual(["Minji", "Yuna", "등장인물 없음"]);
+			await choose(/^정렬 기준/, "제목");
+			expect(titles("Yuna 2")).toEqual(["등대", "셋이서"]);
+			await choose(/^정렬 기준/, "내림차순");
+			expect(titles("Yuna 2")).toEqual(["셋이서", "등대"]);
+			await choose(/^그룹화 기준/, "페르소나");
+			expect(side.getByRole("group", { name: "Me 4" })).toBeInTheDocument();
+		});
+
+		it("필터는 다시 열어도 그대로고, 처음대로 돌릴 수 있다", async () => {
 			const first = await open();
-			await first.choose("Minji");
+			await first.choose(/^캐릭터 필터/, "Minji");
 			expect(first.titles()).toEqual(["셋이서"]);
 			expect(first.side.getByRole("heading", { name: "Minji" })).toBeInTheDocument();
 			cleanup();
 			const again = await open();
 			await waitFor(() => expect(again.titles()).toEqual(["셋이서"]));
-			await fireEvent.click(again.side.getByRole("button", { name: "목록 보기 설정" }));
-			await fireEvent.click(again.side.getByRole("menuitem", { name: "처음대로" }));
+			await again.toggle();
+			expect(again.panel().getByRole("button", { name: /^캐릭터 필터/ })).toHaveTextContent("Minji");
+			await fireEvent.click(again.panel().getByRole("button", { name: "처음대로" }));
 			expect(again.titles()).toHaveLength(3);
-			expect(again.side.getByRole("heading", { name: "최근 이야기" })).toBeInTheDocument();
+			expect(again.panel().queryByRole("button", { name: "처음대로" })).toBeNull();
+		});
+
+		it("캐릭터가 많으면 이름으로 찾고, 뒤로 가기는 창부터 닫는다", async () => {
+			const { side, panel, toggle, titles } = await open(30);
+			await toggle();
+			await fireEvent.click(panel().getByRole("button", { name: /^캐릭터 필터/ }));
+			expect(panel().getAllByRole("radio").length).toBeGreaterThan(30);
+			await fireEvent.input(panel().getByRole("searchbox"), { target: { value: "yun" } });
+			expect(panel().getAllByRole("radio").map(r => r.textContent)).toEqual(["Yuna"]);
+			await fireEvent.click(panel().getByRole("radio", { name: "Yuna" }));
+			expect(panel().getByRole("button", { name: /^정렬 기준/ })).toBeInTheDocument();
+			expect(titles().sort()).toEqual(["등대", "셋이서"]);
+			expect(window.sandcastleBack!()).toBe(true);
+			await waitFor(() => expect(side.queryByRole("dialog")).toBeNull());
 		});
 	});
 
@@ -258,15 +303,15 @@ describe("앱 뼈대", () => {
 			expect(page.getByRole("link", { name: "가을 편지" })).not.toHaveTextContent("보던 이야기");
 		});
 
-		it("찾기, 거르기, 정렬이 된다", async () => {
+		it("찾기, 필터, 정렬이 된다", async () => {
 			const { page, titles } = await open();
-			await fireEvent.click(page.getByRole("button", { name: "정렬" }));
-			await fireEvent.click(page.getByRole("menuitemradio", { name: "제목 순" }));
+			await fireEvent.click(page.getByRole("button", { name: "정렬 기준" }));
+			await fireEvent.click(page.getByRole("menuitemradio", { name: "제목" }));
 			expect(titles()).toEqual(["가을 편지", "하늘 등대", "Bookstore Saturday"]);
-			await fireEvent.click(page.getByRole("button", { name: "거르기" }));
+			await fireEvent.click(page.getByRole("button", { name: "필터" }));
 			await fireEvent.click(page.getByRole("menuitemradio", { name: "갈라진 이야기가 있는 것" }));
 			expect(titles()).toEqual(["Bookstore Saturday"]);
-			await fireEvent.click(page.getByRole("button", { name: "거르기" }));
+			await fireEvent.click(page.getByRole("button", { name: "필터" }));
 			await fireEvent.click(page.getByRole("menuitemradio", { name: "모두" }));
 			await fireEvent.input(page.getByRole("searchbox"), { target: { value: "등대" } });
 			expect(titles()).toEqual(["하늘 등대"]);

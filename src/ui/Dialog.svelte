@@ -1,11 +1,13 @@
 <script lang="ts">
 	import type { Snippet } from "svelte";
+	import { opened } from "./overlays";
 
 	let { title, onclose, children }: { title: string; onclose: () => void; children: Snippet } = $props();
 	const id = $props.id();
 
 	function open(element: HTMLDialogElement) {
 		element.showModal();
+		return opened(() => element.close());
 	}
 </script>
 

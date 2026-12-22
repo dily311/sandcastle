@@ -58,7 +58,7 @@
 - 돈이 드는 버튼은 누를 때만 호출한다. 자동 재시도는 없다.
 - 글꼴은 영문 Plus Jakarta Sans, 한글 Pretendard다(둘 다 OFL, 앱에 들어 있음). 색·간격은 `src/styles/tokens.css`만 쓴다.
 - 화면의 글은 `src/i18n`의 ko와 en에 함께 넣는다. 한쪽이 빠지면 `pnpm check`가 실패한다.
-- 서랍과 화면 이동은 브라우저 기록을 함께 쓴다(`src/app/router.svelte.ts`). 새로 여는 겹침 화면도 뒤로 가기로 닫혀야 한다. Android의 뒤로 가기는 `window.sandcastleBack`이 정한다.
+- 서랍과 화면 이동은 브라우저 기록을 함께 쓴다(`src/app/router.svelte.ts`). 새로 여는 겹침 화면도 뒤로 가기로 닫혀야 한다. Android의 뒤로 가기는 `window.sandcastleBack`이 정한다. 떠 있는 창은 `src/ui/overlays.ts`에 등록하면 뒤로 가기가 가장 나중에 연 것부터 닫는다(`Dialog`와 `Popover`는 이미 한다).
 - 옆으로 밀기는 서랍의 것이다. 옆으로 스크롤하는 부품은 `touch-action: pan-x pan-y`를 스스로 정한다.
 - 떠 있는 메뉴와 대화 상자는 최상위 층(`popover`, `<dialog>`)에 연다. 움직이는 서랍 안에서는 `position: fixed`의 기준이 서랍이 된다.
 - 크기는 rem으로 적는다(16px = 1rem). px는 2px 이하의 선, 그림자, 화면 폭 기준에만 쓴다. 코드로 너비를 계산할 때는 `textScale()`을 곱한다. Android의 글자 크기 설정은 글자만 바꾸고 rem 길이는 바꾸지 않는다.

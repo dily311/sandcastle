@@ -75,16 +75,23 @@ class MainActivity : TauriActivity() {
   override val handleBackNavigation = false
   private val back = object : OnBackPressedCallback(true) {
     override fun handleOnBackPressed() {
-      val view = webView ?: return leave()
+      val view = webView
+      if (view == null) {
+        moveTaskToBack(true)
+        return
+      }
       view.evaluateJavascript("window.sandcastleBack ? window.sandcastleBack() : false") { handled ->
-        if (handled != "true") leave()
+        if (handled != "true") moveTaskToBack(true)
       }
     }
+  }
 
-    private fun leave() {
-      isEnabled = false
-      onBackPressedDispatcher.onBackPressed()
-      isEnabled = true
+  // Tauri's own plugin also listens for back, and the listener added last is asked first.
+  override fun onWebViewHistoryChanged(webView: WebView) {
+    super.onWebViewHistoryChanged(webView)
+    runOnUiThread {
+      back.remove()
+      onBackPressedDispatcher.addCallback(this, back)
     }
   }
 

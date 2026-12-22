@@ -21,5 +21,5 @@ HTMLDialogElement.prototype.close ??= function () {
 	this.dispatchEvent(new Event("close"));
 };
 HTMLElement.prototype.showPopover ??= function () {
-	this.removeAttribute("popover");
+	this.style.display = "block";
 };
