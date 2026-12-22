@@ -14,9 +14,11 @@
 	import { paint, rangeOf } from "./passages";
 	import Rendered from "./Rendered.svelte";
 	import Speaker from "./Speaker.svelte";
+	import TimeMark from "./TimeMark.svelte";
+	import { moment, since } from "$/ui/time";
 
 	/** `addition` is more of the same entry, still being written. */
-	let { event, mine, time, marked = false, addition = null, items = [], nodes, drawn = [], translation = null, answer = null, onchoose = null, bookmarks = [], editing = false, onedit, oncancel }: { event: StoryEvent; mine: boolean; time: boolean; marked?: boolean; addition?: string | null; items?: MenuItem[]; nodes?: Node[]; drawn?: { seq: string; sha256: string }[]; translation?: string | null; answer?: string | null; onchoose?: ((text: string) => void) | null; bookmarks?: Bookmark[]; editing?: boolean; onedit?: (body: string) => void; oncancel?: () => void } = $props();
+	let { event, mine, time, number = null, tokens = null, now = Date.now(), marked = false, addition = null, items = [], nodes, drawn = [], translation = null, answer = null, onchoose = null, bookmarks = [], editing = false, onedit, oncancel }: { event: StoryEvent; mine: boolean; time: boolean; number?: number | null; tokens?: number | null; now?: number; marked?: boolean; addition?: string | null; items?: MenuItem[]; nodes?: Node[]; drawn?: { seq: string; sha256: string }[]; translation?: string | null; answer?: string | null; onchoose?: ((text: string) => void) | null; bookmarks?: Bookmark[]; editing?: boolean; onedit?: (body: string) => void; oncancel?: () => void } = $props();
 	const app = useApp();
 	const actor = $derived(app.person(event.actorId));
 	const name = $derived(actor?.name ?? event.actorName);
@@ -35,7 +37,7 @@
 		void tick().then(() => element.isConnected && paint(owner, words.flatMap(text => rangeOf(element, text) ?? [])));
 		return () => paint(owner, []);
 	};
-	const at = $derived(new Date(Number(event.atMs)));
+	const written = $derived(Number(event.realAtMs));
 	let menu = $state<ReturnType<typeof Menu>>();
 	const oncontextmenu = (e: MouseEvent) => menu?.onContext(e);
 </script>
@@ -50,25 +52,19 @@
 		<div><Button look="primary" type="submit" disabled={!draft.trim()}>{t("common.save")}</Button><Button onclick={() => oncancel?.()}>{t("common.cancel")}</Button></div>
 	</form>
 {/snippet}
-{#if time}
-	<p class="time"><Icon name="clock" small /><time datetime={at.toISOString()}>{at.toLocaleString(language(), { dateStyle: "long", timeStyle: "short" })}</time>{#if event.place} · {event.place}{/if}</p>
-{/if}
+{#if time}<TimeMark atMs={event.atMs} place={event.place} />{/if}
 {#if event.kind === "transition"}
 	<!-- svelte-ignore a11y_no_static_element_interactions -->
 	<div class="transition" class:marked data-seq={event.seq} {oncontextmenu}>{#if editing}{@render editor()}{:else}<p>{event.body}</p>{@render more()}{/if}</div>
 {:else if event.kind === CAUGHT_UP}
 	<p class="told" class:marked data-seq={event.seq}>{t("cast.caughtUpLine", { name: name ?? "" })}</p>
-{:else if event.channel !== "scene"}
-	<!-- svelte-ignore a11y_no_static_element_interactions -->
-	<section class="phone" class:marked data-seq={event.seq} {oncontextmenu}>
-		<Icon name={event.channel.startsWith("call:") ? "call" : "phone"} />
-		<div><span class="who"><b>{name ?? t("nav.phone")}</b>{@render more()}</span>{#if editing}{@render editor()}{:else if nodes}<Rendered {nodes} actorId={event.actorId} />{:else}<Markdown text={event.body} />{/if}</div>
-	</section>
 {:else}
 	<!-- svelte-ignore a11y_no_static_element_interactions -->
 	<section class:mine class:marked data-seq={event.seq} {oncontextmenu}>
-		<Speaker person={actor} {name}>
+		<Speaker person={actor} {name} {number}>
 			{#snippet tools()}
+				{#if app.settings?.messageLook.showTime}<time datetime={new Date(written).toISOString()} title={moment(written, language())}>{since(written, language(), now)}</time>{/if}
+				{#if tokens !== null}<small title={t("entry.tokensHelp")}>{t("entry.tokens", { count: tokens.toLocaleString(language()) })}</small>{/if}
 				{#if kept}<span class="mark" title={t("entry.bookmarked")}><Icon name="bookmark" small /><span class="sr-only">{t("entry.bookmarked")}</span></span>{/if}
 				{@render more()}
 			{/snippet}
@@ -145,17 +141,10 @@
 			opacity: 1;
 		}
 	}
-	.time {
-		display: flex;
-		align-self: center;
-		align-items: center;
-		gap: 0.375rem;
-		padding: 0.25rem 0.625rem;
-		border-radius: var(--radius-sm);
-		background: var(--bg-sunken);
+	time,
+	small {
 		color: var(--text-secondary);
 		font-size: var(--fs-caption);
-		font-weight: var(--fw-medium);
 	}
 	.mine .body {
 		width: fit-content;
@@ -163,22 +152,35 @@
 		border-radius: var(--radius-sm);
 		background: var(--accent-soft);
 	}
-	:global([data-bubbles]) .body {
+	:global([data-messages="card"]) .body {
+		width: auto;
+		padding: var(--space-3) var(--space-4);
+		border-radius: var(--radius-md);
+		background: var(--bg-sunken);
+	}
+	:global([data-messages="card"]) .mine .body {
+		background: var(--accent-soft);
+	}
+	:global([data-messages="bubble"]) .body {
 		width: fit-content;
 		padding: var(--space-2) var(--space-3);
 		border-radius: var(--radius-sm);
+		background: var(--bg-sunken);
+	}
+	/* These themes have a ground of their own behind the bubbles. */
+	:global([data-bubbles][data-messages="bubble"]) .body {
 		background: var(--bg-main);
 	}
-	:global([data-bubbles]) .mine {
+	:global([data-messages="bubble"]) .mine {
 		max-width: 85%;
 		margin-left: auto;
 	}
-	:global([data-bubbles]) .mine .body {
+	:global([data-messages="bubble"]) .mine .body {
 		margin-left: auto;
 		background: var(--accent);
 		color: var(--accent-contrast);
 	}
-	:global([data-bubbles]) .mine :global(:is(.line, .head)) {
+	:global([data-messages="bubble"]) .mine :global(:is(.line, .head)) {
 		flex-direction: row-reverse;
 	}
 	.translated {
@@ -197,25 +199,10 @@
 		max-height: 16rem;
 		border-radius: var(--radius-sm);
 	}
-	.phone {
-		display: flex;
-		gap: var(--space-3);
-		width: fit-content;
-		max-width: 27rem;
-		padding: var(--space-3) var(--space-4);
-		border-radius: var(--radius-md);
-		background: var(--bg-sunken);
-		font-size: var(--fs-secondary);
-	}
 	.told {
 		color: var(--text-secondary);
 		font-size: var(--fs-caption);
 		text-align: center;
-	}
-	.who {
-		display: flex;
-		align-items: center;
-		gap: var(--space-1);
 	}
 	.transition {
 		position: relative;

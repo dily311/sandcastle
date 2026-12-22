@@ -1,4 +1,4 @@
-import type { AppSettingsV1_Serialize as Settings, LibraryItemV1_Serialize as Item } from "$/lib/bindings";
+import type { AppSettingsV1_Serialize as Settings, MessageStyleV1 as MessageStyle, LibraryItemV1_Serialize as Item } from "$/lib/bindings";
 import { cssOf, themeOf } from "./themes";
 import { setLanguage, t } from "$/i18n/index.svelte";
 
@@ -19,7 +19,7 @@ const builtIn: Dress[] = [
 let own = $state.raw<Dress[]>([]);
 export const themes = (): Dress[] => [...builtIn.map(x => (x.id === MESSENGER ? { ...x, name: t("theme.kakao") } : x)), ...own];
 export const isBuiltIn = (id: string) => builtIn.some(x => x.id === id);
-export type Appearance = Pick<Settings, "theme" | "colorMode" | "language">;
+export type Appearance = Pick<Settings, "theme" | "colorMode" | "language"> & { messages: MessageStyle };
 
 const KEY = "sandcastle.appearance";
 const dark = () => window.matchMedia("(prefers-color-scheme: dark)");
@@ -28,7 +28,7 @@ let mode = $state<"light" | "dark">("light");
 export const shownMode = () => mode;
 /** What the open story wears. Not kept: the next start is not in a story yet. */
 let story: string | null = null;
-let current: Appearance = { theme: "sketchbook", colorMode: "system", language: "ko" };
+let current: Appearance = { theme: "sketchbook", colorMode: "system", language: "ko", messages: "theme" };
 
 function paint() {
 	const root = document.documentElement;
@@ -37,6 +37,7 @@ function paint() {
 	const worn = all.find(x => x.id === story) ?? all.find(x => x.id === current.theme) ?? builtIn[0];
 	root.dataset.theme = worn.id;
 	root.toggleAttribute("data-bubbles", worn.bubbles === true);
+	root.dataset.messages = current.messages !== "theme" ? current.messages : worn.bubbles ? "bubble" : "plain";
 	root.dataset.mode = mode = isDark ? "dark" : "light";
 	// Android draws its status icons over the page.
 	(window as { SandcastleBars?: { setDark(dark: boolean): void } }).SandcastleBars?.setDark(isDark);
@@ -46,7 +47,7 @@ export function wearForStory(theme: string | null) {
 	paint();
 }
 export function applyAppearance(next: Appearance) {
-	current = { theme: next.theme, colorMode: next.colorMode, language: next.language };
+	current = { theme: next.theme, colorMode: next.colorMode, language: next.language, messages: next.messages };
 	localStorage.setItem(KEY, JSON.stringify(current));
 	setLanguage(current.language);
 	paint();

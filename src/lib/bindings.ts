@@ -134,6 +134,8 @@ export const commands = {
 	storyCardsRenderV1: (input: RenderCardsInputV1, options?: InvokeOptions) => __TAURI_INVOKE<CardNodeV1[][]>("story_cards_render_v1", { input }, options),
 	/**  What to draw for entries of a story: the display regexes, then the story cards. */
 	storyRenderEntriesV1: (input: RenderEntriesInputV1, options?: InvokeOptions) => __TAURI_INVOKE<CardNodeV1[][]>("story_render_entries_v1", { input }, options),
+	/**  About how many tokens the model reads each text as, in order. Counted here, without a call. */
+	tokensCountV1: (providerKind: string, model: string, texts: string[], options?: InvokeOptions) => __TAURI_INVOKE<number[]>("tokens_count_v1", { providerKind, model, texts }, options),
 	/**  Cards the model can use in this story. */
 	storyCardsListV1: (storyId: string, options?: InvokeOptions) => __TAURI_INVOKE<ActiveCardV1_Serialize[]>("story_cards_list_v1", { storyId }, options),
 	/**  Draws `sample` with an unsaved card, for the editor. Fails when the card is not valid. */
@@ -226,6 +228,7 @@ export type AppSettingsPatchV1_Deserialize = {
 	theme?: string | null,
 	disguiseTheme?: string | null,
 	textLook?: TextLookV1_Deserialize | null,
+	messageLook?: MessageLookV1_Deserialize | null,
 	colorMode?: ColorModeV1 | null,
 	defaultProfileId?: string | null,
 	clearDefaultProfile?: boolean | null,
@@ -252,6 +255,7 @@ export type AppSettingsPatchV1_Serialize = {
 	theme: string | null,
 	disguiseTheme: string | null,
 	textLook: TextLookV1_Serialize | null,
+	messageLook: MessageLookV1_Serialize | null,
 	colorMode: ColorModeV1 | null,
 	defaultProfileId: string | null,
 	clearDefaultProfile: boolean | null,
@@ -283,6 +287,7 @@ export type AppSettingsV1_Deserialize = {
 	disguiseTheme?: string,
 	colorMode?: ColorModeV1,
 	textLook?: TextLookV1_Deserialize,
+	messageLook?: MessageLookV1_Deserialize,
 	defaultProfileId?: string | null,
 	defaultModel?: string | null,
 	/**  Who the person is in a new story. */
@@ -312,6 +317,7 @@ export type AppSettingsV1_Serialize = {
 	disguiseTheme: string,
 	colorMode: ColorModeV1,
 	textLook: TextLookV1_Serialize,
+	messageLook: MessageLookV1_Serialize,
 	defaultProfileId: string | null,
 	defaultModel: string | null,
 	/**  Who the person is in a new story. */
@@ -1089,6 +1095,8 @@ export type ExpressionAssetV1 = {
 	blobSha256: string,
 };
 
+export type FaceShapeV1 = "circle" | "rounded" | "portrait" | "none";
+
 export type FakeBehaviorV1 = FakeBehaviorV1_Serialize | FakeBehaviorV1_Deserialize;
 
 export type FakeBehaviorV1_Deserialize = { kind: "succeed"; delayMs: number; resultText: string; dispatchFirst: boolean } | { kind: "stream"; chunks: string[]; chunkDelayMs: number; dispatchBeforeChunk?: number | null } | { kind: "fail"; delayMs: number; code: string; message: string; retryable: boolean; dispatchFirst: boolean } | { kind: "hangUntilCancel"; dispatchFirst: boolean; cooperative: boolean } | { kind: "panic"; delayMs: number; message: string; dispatchFirst: boolean };
@@ -1670,6 +1678,35 @@ export type MemoryWatermarkV1 = {
 	lastCompressedSeq: string,
 	staleCount: number,
 };
+
+/**  How messages stand in a story. */
+export type MessageLookV1 = MessageLookV1_Serialize | MessageLookV1_Deserialize;
+
+/**  How messages stand in a story. */
+export type MessageLookV1_Deserialize = {
+	style?: MessageStyleV1,
+	characterFace?: FaceShapeV1,
+	personaFace?: FaceShapeV1,
+	showTime?: boolean,
+	showNumber?: boolean,
+	showTokens?: boolean,
+};
+
+/**  How messages stand in a story. */
+export type MessageLookV1_Serialize = {
+	style: MessageStyleV1,
+	characterFace: FaceShapeV1,
+	personaFace: FaceShapeV1,
+	showTime: boolean,
+	showNumber: boolean,
+	showTokens: boolean,
+};
+
+export type MessageStyleV1 = 
+/**  Bubbles when the theme has them, plain text otherwise. */
+"theme" | "plain" | 
+/**  Every message in a card as wide as the page. */
+"card" | "bubble";
 
 /**  Micro-USD per million tokens. Unknown cache prices count as plain input. */
 export type ModelPriceV1 = ModelPriceV1_Serialize | ModelPriceV1_Deserialize;

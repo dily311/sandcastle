@@ -3,15 +3,17 @@
 	import { chapterNotesOf } from "$/app/people";
 	import { removeBanner, removeChapter, renameChapter } from "$/app/side/chapters";
 	import { useApp } from "$/app/state.svelte";
-	import { t } from "$/i18n/index.svelte";
+	import { language, t } from "$/i18n/index.svelte";
 	import Menu, { type MenuItem } from "$/ui/Menu.svelte";
 	import NameDialog from "$/ui/NameDialog.svelte";
 	import Picture from "$/ui/Picture.svelte";
+	import ChapterScene from "./ChapterScene.svelte";
 
 	/** Where a chapter begins. What comes before the first one is chapter "0". */
-	let { story, seq, title, number, fixed }: { story: Story; seq: string; title: string; number: number; fixed: boolean } = $props();
+	let { story, seq, title, number, at, fixed }: { story: Story; seq: string; title: string; number: number; at: number | null; fixed: boolean } = $props();
 	const app = useApp();
 	const banner = $derived(chapterNotesOf(story).banners[seq]);
+	const day = $derived(at === null ? "" : new Date(at).toLocaleDateString(language(), { month: "long", day: "numeric" }));
 	let menu = $state<ReturnType<typeof Menu>>();
 	let renaming = $state(false);
 	const items = $derived<MenuItem[]>(
@@ -27,9 +29,9 @@
 
 <!-- svelte-ignore a11y_no_static_element_interactions -->
 <div class="chapter" oncontextmenu={e => menu?.onContext(e)}>
-	{#if banner}<div class="banner"><Picture sha256={banner} /></div>{/if}
-	<small>{t("chapters.number", { count: String(number) })}</small>
-	<div class="title"><h2>{title}</h2>{#if items.length}<span><Menu bind:this={menu} label={t("chapters.menu", { name: title })} {items} /></span>{/if}</div>
+	<small><span>{t("chapters.number", { count: String(number), padded: String(number).padStart(2, "0") })}</span>{#if day}<span>{day}</span>{/if}</small>
+	<div class="title"><h2>{title}</h2>{#if items.length}<span class="menu"><Menu bind:this={menu} label={t("chapters.menu", { name: title })} {items} /></span>{/if}</div>
+	<div class="picture"><div class="frame">{#if banner}<Picture sha256={banner} />{:else}<ChapterScene />{/if}</div></div>
 </div>
 {#if renaming}<NameDialog title={t("stories.rename")} label={t("chapters.title")} value={title} onsave={name => ((renaming = false), void renameChapter(app, story, seq, name))} onclose={() => (renaming = false)} />{/if}
 
@@ -38,26 +40,18 @@
 		display: flex;
 		flex-direction: column;
 		align-items: center;
-		gap: var(--space-1);
-		padding: var(--space-6) 0 var(--space-3);
+		gap: var(--space-2);
+		padding: var(--space-8) 0 var(--space-3);
 		text-align: center;
 	}
-	.banner {
-		width: 100%;
-		margin-bottom: var(--space-3);
-	}
-	.banner :global(img) {
-		width: 100%;
-		height: 9rem;
-		border-radius: var(--radius-md);
-		object-fit: cover;
-	}
 	small {
-		padding: 0.125rem 0.625rem;
-		border-radius: 0.375rem;
-		background: var(--accent-soft);
+		color: var(--text-secondary);
 		font-size: var(--fs-caption);
-		font-weight: var(--fw-bold);
+		letter-spacing: 0.14em;
+		text-transform: uppercase;
+	}
+	small span + span::before {
+		content: " · ";
 	}
 	/* The menu does not push the title off the middle. */
 	.title {
@@ -66,24 +60,60 @@
 		padding: 0 var(--space-8);
 	}
 	h2 {
-		font-size: var(--fs-section-heading);
-		font-weight: var(--fw-heavy);
+		font-family: var(--font-chapter);
+		font-size: var(--fs-page-heading);
+		font-weight: var(--fw-regular);
+		line-height: 1.3;
 		overflow-wrap: anywhere;
 	}
-	span {
+	.picture {
+		position: relative;
+		width: 100%;
+		margin-top: var(--space-4);
+	}
+	.picture::before {
+		position: absolute;
+		z-index: 1;
+		top: -0.5rem;
+		left: 50%;
+		width: 4.375rem;
+		height: 1.0625rem;
+		background: var(--scene-tape);
+		content: "";
+		transform: translateX(-50%) rotate(-4deg);
+	}
+	.frame {
+		height: 7rem;
+		overflow: hidden;
+	}
+	.frame :global(img) {
+		width: 100%;
+		height: 100%;
+		object-fit: cover;
+	}
+	.menu {
 		position: absolute;
 		top: 50%;
 		right: 0;
 		transform: translateY(-50%);
 	}
 	@media (hover: hover) {
-		span {
+		.menu {
 			opacity: 0;
 		}
-		.chapter:hover span,
-		span:focus-within,
-		span:has(:global([aria-expanded="true"])) {
+		.chapter:hover .menu,
+		.menu:focus-within,
+		.menu:has(:global([aria-expanded="true"])) {
 			opacity: 1;
+		}
+	}
+	@media (max-width: 900px) {
+		h2 {
+			font-size: 1.75rem;
+		}
+		/* Low enough that the whole scene fits. */
+		.frame {
+			height: 5.25rem;
 		}
 	}
 </style>

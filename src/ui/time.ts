@@ -15,5 +15,10 @@ export function ago(at: number, language: string, now = Date.now()): string {
 	const sameYear = new Date(at).getFullYear() === new Date(now).getFullYear();
 	return new Date(at).toLocaleDateString(language, { year: sameYear ? undefined : "numeric", month: "short", day: "numeric" });
 }
+/** The same, but counts the days of the last month. */
+export function since(at: number, language: string, now = Date.now()): string {
+	const days = Math.round((new Date(now).setHours(0, 0, 0, 0) - new Date(at).setHours(0, 0, 0, 0)) / (24 * HOUR));
+	return days > 1 && days <= 30 ? new Intl.RelativeTimeFormat(language).format(-days, "day") : ago(at, language, now);
+}
 /** A point in story time, short enough for a panel. */
 export const moment = (at: number, language: string) => new Date(at).toLocaleString(language, { dateStyle: "medium", timeStyle: "short" });

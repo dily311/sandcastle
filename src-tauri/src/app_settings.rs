@@ -143,6 +143,52 @@ pub struct TextLookV1 {
     pub serif: bool,
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "snake_case")]
+pub enum MessageStyleV1 {
+    /// Bubbles when the theme has them, plain text otherwise.
+    #[default]
+    Theme,
+    Plain,
+    /// Every message in a card as wide as the page.
+    Card,
+    Bubble,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "snake_case")]
+pub enum FaceShapeV1 {
+    #[default]
+    Circle,
+    Rounded,
+    Portrait,
+    None,
+}
+
+/// How messages stand in a story.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase", default)]
+pub struct MessageLookV1 {
+    pub style: MessageStyleV1,
+    pub character_face: FaceShapeV1,
+    pub persona_face: FaceShapeV1,
+    pub show_time: bool,
+    pub show_number: bool,
+    pub show_tokens: bool,
+}
+impl Default for MessageLookV1 {
+    fn default() -> Self {
+        Self {
+            style: Default::default(),
+            character_face: Default::default(),
+            persona_face: Default::default(),
+            show_time: true,
+            show_number: true,
+            show_tokens: false,
+        }
+    }
+}
+
 // `default` keeps the saved file readable when a setting is added.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase", default)]
@@ -154,6 +200,7 @@ pub struct AppSettingsV1 {
     pub disguise_theme: String,
     pub color_mode: ColorModeV1,
     pub text_look: TextLookV1,
+    pub message_look: MessageLookV1,
     pub default_profile_id: Option<String>,
     pub default_model: Option<String>,
     /// Who the person is in a new story.
@@ -182,6 +229,7 @@ impl Default for AppSettingsV1 {
             theme: "sketchbook".into(),
             disguise_theme: "kakao".into(),
             text_look: Default::default(),
+            message_look: Default::default(),
             color_mode: Default::default(),
             default_profile_id: None,
             default_model: None,
@@ -233,6 +281,7 @@ pub struct AppSettingsPatchV1 {
     pub theme: Option<String>,
     pub disguise_theme: Option<String>,
     pub text_look: Option<TextLookV1>,
+    pub message_look: Option<MessageLookV1>,
     pub color_mode: Option<ColorModeV1>,
     pub default_profile_id: Option<String>,
     pub clear_default_profile: Option<bool>,
@@ -302,6 +351,9 @@ impl AppSettingsService {
                 line: look.line.map(|n| n.clamp(130, 230)),
                 serif: look.serif,
             };
+        }
+        if let Some(look) = patch.message_look {
+            next.message_look = look;
         }
         if let Some(mode) = patch.color_mode {
             next.color_mode = mode;
@@ -458,5 +510,6 @@ mod tests {
         assert!(!settings.delete_permanently);
         assert_eq!((settings.theme.as_str(), settings.color_mode), ("sketchbook", ColorModeV1::System));
         assert_eq!((settings.disguise_theme.as_str(), settings.text_look), ("kakao", TextLookV1::default()));
+        assert_eq!(settings.message_look, MessageLookV1::default());
     }
 }

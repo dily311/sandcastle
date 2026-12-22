@@ -15,23 +15,35 @@
 	import Dialog from "$/ui/Dialog.svelte";
 	import IconButton from "$/ui/IconButton.svelte";
 	import Markdown from "$/ui/Markdown.svelte";
+	import { blocksOf } from "./blocks";
 	import CardDialog, { type CardText } from "./CardDialog.svelte";
 	import ChapterHead from "./ChapterHead.svelte";
 	import Composer from "./Composer.svelte";
 	import DrawDialog from "./DrawDialog.svelte";
 	import Entry from "./Entry.svelte";
+	import { createMeasures } from "./measures.svelte";
 	import { rangeOf, type Passage } from "./passages";
 	import Rendered from "./Rendered.svelte";
 	import { keepPlace, placeOf } from "./places";
 	import SelectionBar from "./SelectionBar.svelte";
 	import Speaker from "./Speaker.svelte";
 	import Swipes from "./Swipes.svelte";
+	import TalkLine from "./TalkLine.svelte";
+	import TimeMark from "./TimeMark.svelte";
 	import UsedMemories from "./UsedMemories.svelte";
 	import { attachmentsOf, createTimeline } from "./timeline.svelte";
 
 	let { story }: { story: Story } = $props();
 	const app = useApp();
 	const timeline = createTimeline(app, untrack(() => story.id));
+	const measures = createMeasures(app, untrack(() => story.id), timeline);
+	const blocks = $derived(blocksOf(timeline.events, i => timeline.chaptersAt(i).length > 0));
+	/** For how long ago things were written. */
+	let now = $state(Date.now());
+	$effect(() => {
+		const timer = setInterval(() => (now = Date.now()), 60_000);
+		return () => clearInterval(timer);
+	});
 	/** Story time that passes between two entries before it is worth saying. */
 	const GAP = 30 * 60_000;
 	/** How close to the end still counts as reading the end. */
@@ -77,14 +89,15 @@
 		const entry = timeline.events.find(e => BigInt(e.seq) >= wanted) ?? timeline.events.at(-1);
 		if (!entry) return;
 		atEnd = false;
-		if (!quietly) marked = entry.seq;
+		const shown = blocks.find(b => b.talk?.events.includes(entry))?.seq ?? entry.seq;
+		if (!quietly) marked = shown;
 		await tick();
-		const element = scroller?.querySelector(`[data-seq="${entry.seq}"]`);
+		const element = scroller?.querySelector(`[data-seq="${shown}"]`);
 		element?.scrollIntoView?.({ block: quietly ? "start" : "center" });
 		// A long entry may have the words out of sight.
 		const passage = words && element && rangeOf(element, words)?.getBoundingClientRect?.();
 		if (passage && scroller) scroller.scrollTop += passage.top - scroller.getBoundingClientRect().top - scroller.clientHeight / 2;
-		setTimeout(() => marked === entry.seq && (marked = null), 2000);
+		setTimeout(() => marked === shown && (marked = null), 2000);
 	}
 
 	const toEnd = () => scroller?.scrollTo({ top: scroller.scrollHeight });
@@ -196,28 +209,37 @@
 		return next && timeline.mine(next) ? next.body : null;
 	};
 	const replies = $derived(!reading && !picked && !timeline.writing ? timeline.lastReply : null);
-	const timeOf = (i: number) => {
-		const at = Number(timeline.events[i].atMs);
-		return i === 0 ? !timeline.hasMore : Math.abs(at - Number(timeline.events[i - 1].atMs)) >= GAP;
+	/** Whether the time is worth saying before a block. */
+	const timeOf = (b: number) => {
+		const at = (block: number) => Number(timeline.events[blocks[block].at].atMs);
+		return b === 0 ? !timeline.hasMore : Math.abs(at(b) - at(b - 1)) >= GAP;
+	};
+	const beganAt = (i: number) => {
+		const first = timeline.events[i];
+		return first ? Number(first.atMs) : null;
 	};
 	const writer = $derived(app.telling(story.id).view === "characters" ? app.person(target ?? app.castOf(story.id)[0] ?? null) : undefined);
 </script>
 
-{#snippet chapters(i: number)}{#each timeline.chaptersAt(i) as chapter (chapter.seq)}<ChapterHead {story} {...chapter} fixed={reading || picked !== null} />{/each}{/snippet}
+{#snippet chapters(i: number)}{#each timeline.chaptersAt(i) as chapter (chapter.seq)}<ChapterHead {story} {...chapter} at={beganAt(i)} fixed={reading || picked !== null} />{/each}{/snippet}
 
 <div class="story" style={look}>
 	<div class="scroller" bind:this={scroller} {onscroll}>
 		<article {@attach follow}>
-			{#each timeline.events as event, i (event.seq)}
+			{#each blocks as { seq, at: i, talk }, b (seq)}
+				{@const event = timeline.events[i]}
 				{@render chapters(i)}
-				{#if picked}
+				{#if talk}
+					{#if timeOf(b)}<TimeMark atMs={event.atMs} />{/if}
+					<TalkLine {story} {talk} {seq} marked={marked === seq} />
+				{:else if picked}
 					{@const marks = picked}
 					<label class="pick" class:on={marks.has(event.seq)}>
 						<input type="checkbox" aria-label={t("story.pick")} checked={marks.has(event.seq)} onchange={e => (e.currentTarget.checked ? marks.add(event.seq) : marks.delete(event.seq))} />
 						<div inert><Entry {event} mine={timeline.mine(event)} time={false} /></div>
 					</label>
 				{:else}
-					<Entry {event} mine={timeline.mine(event)} time={timeOf(i)} marked={marked === event.seq} addition={timeline.addition?.seq === event.seq ? timeline.addition.text : null} items={menuOf(event)} nodes={timeline.nodesOf(event)} drawn={timeline.drawnFor(event)} translation={translated.get(`${event.seq}:${event.rev}`) ?? null} answer={answerTo(i)} onchoose={i === timeline.events.length - 1 && !timeline.writing && !reading ? text => void send(text) : null} bookmarks={bookmarks.filter(b => b.seq === event.seq)} editing={editing === event.seq} onedit={body => ((editing = null), void timeline.edit(event, body))} oncancel={() => (editing = null)} />
+					<Entry {event} mine={timeline.mine(event)} time={timeOf(b)} number={measures.numberOf(event)} tokens={measures.tokensOf(event)} {now} marked={marked === event.seq} addition={timeline.addition?.seq === event.seq ? timeline.addition.text : null} items={menuOf(event)} nodes={timeline.nodesOf(event)} drawn={timeline.drawnFor(event)} translation={translated.get(`${event.seq}:${event.rev}`) ?? null} answer={answerTo(i)} onchoose={i === timeline.events.length - 1 && !timeline.writing && !reading ? text => void send(text) : null} bookmarks={bookmarks.filter(b => b.seq === event.seq)} editing={editing === event.seq} onedit={body => ((editing = null), void timeline.edit(event, body))} oncancel={() => (editing = null)} />
 				{/if}
 			{:else}
 				{#if timeline.loaded && timeline.live === null}<p class="empty">{t("story.empty")}</p>{/if}

@@ -67,6 +67,17 @@ pub async fn story_render_entries_v1(state: State<'_, AppState>, input: RenderEn
         .collect())
 }
 
+/// About how many tokens the model reads each text as, in order. Counted here, without a call.
+#[tauri::command]
+#[specta::specta]
+pub async fn tokens_count_v1(provider_kind: String, model: String, texts: Vec<String>) -> Result<Vec<u32>, IpcErrorV1> {
+    if texts.len() > MAX_TEXTS {
+        return Err(invalid());
+    }
+    let counter = provider_core::TokenCounter::new(&provider_kind, &model);
+    Ok(texts.iter().map(|text| counter.count(text)).collect())
+}
+
 /// Cards the model can use in this story.
 #[tauri::command]
 #[specta::specta]

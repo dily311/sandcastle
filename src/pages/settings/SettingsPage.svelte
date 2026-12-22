@@ -6,32 +6,37 @@
 	import Icon from "$/ui/Icon.svelte";
 	import type { IconName } from "$/ui/icons";
 	import BudgetSection from "./BudgetSection.svelte";
+	import ChatSection from "./ChatSection.svelte";
 	import DataSection from "./DataSection.svelte";
 	import GeneralSection from "./GeneralSection.svelte";
+	import ImageSection from "./ImageSection.svelte";
 	import NotificationsSection from "./NotificationsSection.svelte";
-	import MediaSection from "./MediaSection.svelte";
+	import MemorySection from "./MemorySection.svelte";
+	import PhoneSection from "./PhoneSection.svelte";
 	import PresetsSection from "./PresetsSection.svelte";
-	import PromptsSection from "./PromptsSection.svelte";
 	import ProvidersSection from "./ProvidersSection.svelte";
+	import SpeechSection from "./SpeechSection.svelte";
 	import SyncSection from "./SyncSection.svelte";
 	import ThemeSection from "./ThemeSection.svelte";
+	import VariablesSection from "./VariablesSection.svelte";
 
 	let { tab, item }: { tab: SettingsTab | undefined; item: string | undefined } = $props();
 	const { router, layout } = useApp();
 
 	const groups: { title: TextKey; tabs: SettingsTab[] }[] = [
 		{ title: "settings.group.app", tabs: ["general", "theme", "notifications"] },
-		{ title: "settings.group.ai", tabs: ["providers", "presets", "prompts", "media", "budget"] },
+		{ title: "settings.group.story", tabs: ["chat", "memory", "phone", "variables", "speech", "image"] },
+		{ title: "settings.group.ai", tabs: ["providers", "presets", "budget"] },
 		{ title: "settings.group.manage", tabs: ["sync", "data"] },
 	];
-	const views: Record<SettingsTab, Component<any>> = { general: GeneralSection, theme: ThemeSection, notifications: NotificationsSection, providers: ProvidersSection, presets: PresetsSection, prompts: PromptsSection, media: MediaSection, budget: BudgetSection, sync: SyncSection, data: DataSection };
+	const views: Record<SettingsTab, Component<any>> = { general: GeneralSection, theme: ThemeSection, notifications: NotificationsSection, providers: ProvidersSection, presets: PresetsSection, chat: ChatSection, memory: MemorySection, phone: PhoneSection, variables: VariablesSection, speech: SpeechSection, image: ImageSection, budget: BudgetSection, sync: SyncSection, data: DataSection };
 	const current = $derived(tab ?? "general");
 	const View = $derived(views[current]);
 	// A phone shows the list or one section, never both.
 	const list = $derived(!layout.narrow || !tab);
 	const body = $derived(!layout.narrow || tab);
 
-	const icons: Partial<Record<SettingsTab, IconName>> = { presets: "list", prompts: "read", media: "translate", sync: "refresh", data: "library", notifications: "bell" };
+	const icons: Partial<Record<SettingsTab, IconName>> = { presets: "list", variables: "status", speech: "speaker", sync: "refresh", data: "library", notifications: "bell" };
 	let scroller = $state<HTMLElement>();
 	// A page inside a section starts at its top.
 	$effect(() => {

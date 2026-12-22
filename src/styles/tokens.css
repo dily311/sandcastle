@@ -13,6 +13,7 @@
   --font-story: 'Plus Jakarta Sans Variable', 'Pretendard Variable', system-ui, sans-serif;
   --font-mono: Consolas, ui-monospace, monospace;
   --font-serif: 'Noto Serif KR', 'Nanum Myeongjo', Batang, 'Noto Serif CJK KR', Georgia, serif; /* offered per story */
+  --font-chapter: Georgia, 'Noto Serif KR', 'Nanum Myeongjo', Batang, 'Noto Serif CJK KR', serif;
   --fs-display: 2.5rem;
   --fs-page-heading: 2.25rem;
   --fs-section-heading: 1.5rem;
@@ -289,11 +290,28 @@
 }
 :root,
 [data-mode="light"] {
+  /* The drawing at the head of a chapter. */
+  --scene-sky: #DAE3D8;
+  --scene-far: #B5C5AF;
+  --scene-near: #91A78C;
+  --scene-roof: #68796A;
+  --scene-wall: #EDE6D4;
+  --scene-door: #9A8468;
+  --scene-sun: #F3EDD8;
+  --scene-tape: rgba(233, 217, 176, 0.85);
   --mood-calm: var(--blue-soft);
   --mood-happy: var(--green-soft);
   --mood-tense: var(--orange-soft);
 }
 [data-mode="dark"] {
+  --scene-sky: #2C3633;
+  --scene-far: #3D4D44;
+  --scene-near: #526757;
+  --scene-roof: #7D9181;
+  --scene-wall: #C9BFA6;
+  --scene-door: #6E5C46;
+  --scene-sun: #EDE3C2;
+  --scene-tape: rgba(214, 196, 150, 0.6);
   --mood-calm: var(--blue);
   --mood-happy: var(--green);
   --mood-tense: var(--orange);

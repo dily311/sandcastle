@@ -1032,6 +1032,8 @@ describe("앱 뼈대", () => {
 			expect(await main.findByRole("heading", { level: 2, name: "비 갠 뒤" })).toBeInTheDocument();
 			expect(main.getByText("1장")).toBeInTheDocument();
 			expect(main.getByText("2장")).toBeInTheDocument();
+			expect(main.getByText("2장").parentElement).toHaveTextContent(/\d+월 \d+일/);
+			expect(main.getByText("2장").closest(".chapter")!.querySelector("svg.scene")).toBeInTheDocument();
 			expect(side.queryByRole("button", { name: /새 챕터/ })).toBeNull();
 			await press(/시작/);
 			expect(within(side.getByRole("region", { name: "시작" })).getByRole("listitem")).toHaveTextContent(/^#1Let's meet/);
@@ -1090,7 +1092,7 @@ describe("앱 뼈대", () => {
 
 		it("챕터마다 그대로 보낼 메시지 수는 설정에서 정한다", async () => {
 			const transport = createMockTransport();
-			history.replaceState(null, "", "#/settings/prompts");
+			history.replaceState(null, "", "#/settings/memory");
 			render(App, { transport });
 			await fireEvent.click(await screen.findByRole("button", { name: "늘리기" }));
 			await waitFor(async () => expect((await transport.commands.appSettingsGetV1()).chapterRecent).toBe(9));
@@ -1166,7 +1168,7 @@ describe("앱 뼈대", () => {
 			expect(await side.findByRole("group", { name: "챕터 요약" })).toBeInTheDocument();
 			expect((await transport.commands.appSettingsGetV1()).memorySummaries).toBe(true);
 			cleanup();
-			history.replaceState(null, "", "#/settings/prompts");
+			history.replaceState(null, "", "#/settings/memory");
 			render(App, { transport });
 			await fireEvent.click(await screen.findByRole("switch", { name: "메모리 요약" }));
 			await waitFor(async () => expect((await transport.commands.appSettingsGetV1()).memorySummaries).toBe(false));
@@ -1536,8 +1538,8 @@ describe("앱 뼈대", () => {
 		await waitFor(() => expect(draw).toHaveBeenCalledWith({ prompt: "a lighthouse in fog, soft light", storyId: "story-root", afterSeq: "1" }));
 	});
 
-	it("유틸 프롬프트를 고치고 처음대로 돌린다", async () => {
-		history.replaceState(null, "", "#/settings/prompts");
+	it("유틸 프롬프트를 고치고, 비우면 기본값으로 돌아온다", async () => {
+		history.replaceState(null, "", "#/settings/chat");
 		const transport = createMockTransport();
 		render(App, { transport });
 		const first = (await transport.commands.appSettingsGetV1()).utilityPrompts.ghostwrite;
@@ -1547,9 +1549,96 @@ describe("앱 뼈대", () => {
 		await fireEvent.input(field, { target: { value: "Write one short line." } });
 		await fireEvent.change(field);
 		await waitFor(async () => expect((await transport.commands.appSettingsGetV1()).utilityPrompts.ghostwrite).toBe("Write one short line."));
-		await fireEvent.click(screen.getByRole("button", { name: "모두 기본값으로" }));
-		await fireEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "초기화" }));
+		await fireEvent.input(field, { target: { value: "" } });
+		await fireEvent.change(field);
+		await waitFor(() => expect(field).toHaveValue(first));
 		await waitFor(async () => expect((await transport.commands.appSettingsGetV1()).utilityPrompts.ghostwrite).toBe(first));
+	});
+
+	describe("메시지의 모습", () => {
+		async function open(prepare?: (t: ReturnType<typeof createMockTransport>) => Promise<unknown>) {
+			const transport = createMockTransport();
+			await prepare?.(transport);
+			history.replaceState(null, "", "#/story/story-root");
+			render(App, { transport });
+			await screen.findByRole("heading", { level: 1, name: "Bookstore Saturday" });
+			const main = within(screen.getByRole("main"));
+			await main.findByText(/meet at the bookstore/);
+			return { transport, main };
+		}
+		const look = async (t: ReturnType<typeof createMockTransport>, patch: object) => t.commands.appSettingsSetV1({ messageLook: { ...(await t.commands.appSettingsGetV1()).messageLook, ...patch } });
+		const say = (t: ReturnType<typeof createMockTransport>, channel: string, body: string) => t.commands.storyAppendEventV1({ storyId: "story-root", channel, kind: "assistant", actorId: "person-minji", audienceIds: ["person-me", "person-minji"], body });
+
+		it("이름 옆에 쓴 시간이, 프로필 아래에 번호가 보이고, 끄면 사라진다", async () => {
+			const first = await open();
+			const entry = first.main.getByText(/meet at the bookstore/).closest("section")!;
+			expect(entry.querySelector("time")).toHaveAttribute("title");
+			expect(within(entry).getByText("#1")).toBeInTheDocument();
+			expect(within(entry).queryByText(/토큰/)).toBeNull();
+			cleanup();
+			const { main } = await open(t => look(t, { showTime: false, showNumber: false, showTokens: true }));
+			const again = main.getByText(/meet at the bookstore/).closest("section")!;
+			expect(again.querySelector("time")).toBeNull();
+			expect(within(again).queryByText("#1")).toBeNull();
+			expect(await within(again).findByText(/^\d+ 토큰$/)).toBeInTheDocument();
+		});
+
+		it("앞의 메시지를 아직 읽어 오지 않은 긴 이야기에서도 번호가 맞다", async () => {
+			const { main } = await open(async t => {
+				for (let i = 0; i < 60; i++) await say(t, "scene", `line ${i}`);
+				const { events } = await t.commands.storyTimelinePageV1({ storyId: "story-root", limit: 1 });
+				await t.commands.storyMutateEventV1({ storyId: "story-root", seq: events[0].seq, mutation: { op: "editBody", body: "meet at the bookstore, the last" } });
+			});
+			const last = main.getByText(/the last$/).closest("section")!;
+			const side = within(screen.getByRole("complementary", { name: "이야기 정보" }));
+			await fireEvent.click(side.getByRole("tab", { name: "목차" }));
+			const total = (await side.findAllByRole("listitem")).length;
+			expect(total).toBeGreaterThan(60);
+			expect(await within(last).findByText(`#${total}`)).toBeInTheDocument();
+		});
+
+		it("문자는 몇 건을 나눴다고만 보이고, 누르면 그 대화방이 열린다", async () => {
+			const { main } = await open(async t => {
+				await t.commands.surfaceUpsertThreadV1({ storyId: "story-root", channel: "dm:new", surfaceKind: "dm", title: "Minji", participantIds: ["person-me", "person-minji"], muted: false });
+				const [thread] = (await t.commands.surfaceListThreadsV1("story-root", "person-me")).filter(x => x.surfaceKind === "dm");
+				await say(t, "scene", "잠깐만.");
+				for (const body of ["도착했어", "어디야?", "입구 앞"]) await say(t, thread.channel, body);
+			});
+			expect(main.queryByText("도착했어")).toBeNull();
+			const line = await main.findByRole("button", { name: /Minji.* 문자 3건을 나눴다/ });
+			await fireEvent.click(line);
+			const side = within(screen.getByRole("complementary", { name: "이야기 정보" }));
+			expect(await side.findByRole("textbox", { name: "문자" })).toBeInTheDocument();
+			expect(await side.findByText("입구 앞")).toBeInTheDocument();
+		});
+
+		it("메시지 스타일과 프로필 모양은 대화 설정에서 고르고, 일코 모드에서는 테마를 따른다", async () => {
+			const transport = createMockTransport();
+			history.replaceState(null, "", "#/settings/chat");
+			render(App, { transport });
+			const sample = await screen.findByRole("group", { name: "미리보기" });
+			await fireEvent.change(screen.getByRole("combobox", { name: "메시지 스타일" }), { target: { value: "card" } });
+			await fireEvent.change(screen.getByRole("combobox", { name: "캐릭터 프로필 모양" }), { target: { value: "none" } });
+			await waitFor(() => expect(document.documentElement).toHaveAttribute("data-messages", "card"));
+			await waitFor(() => expect(sample.querySelectorAll(".side")).toHaveLength(1));
+			expect((await transport.commands.appSettingsGetV1()).messageLook).toMatchObject({ style: "card", characterFace: "none", personaFace: "circle" });
+			await fireEvent.click(within(screen.getByRole("navigation", { name: "설정 목록" })).getByRole("link", { name: "일반" }));
+			await fireEvent.click(await screen.findByRole("switch", { name: "일코 모드" }));
+			await waitFor(() => expect(document.documentElement).toHaveAttribute("data-messages", "bubble"));
+		});
+
+		it("기능마다 설정 화면이 따로 있고, 지시문은 그것을 쓰는 기능의 화면에 있다", async () => {
+			const transport = createMockTransport();
+			await transport.commands.appSettingsSetV1({ utilityPrompts: { call: "mine" } });
+			history.replaceState(null, "", "#/settings/phone");
+			render(App, { transport });
+			const list = within(await screen.findByRole("navigation", { name: "설정 목록" }));
+			for (const name of ["대화", "메모리", "폰", "변수", "음성", "이미지"]) expect(list.getByRole("link", { name })).toBeInTheDocument();
+			expect(await screen.findByRole("textbox", { name: "전화 통화", hidden: true })).toHaveValue("mine");
+			expect(screen.queryByRole("textbox", { name: "대필", hidden: true })).toBeNull();
+			await fireEvent.click(list.getByRole("link", { name: "대화" }));
+			expect(await screen.findByRole("switch", { name: "번역" })).toBeInTheDocument();
+		});
 	});
 
 	describe("내 테마", () => {
@@ -1768,8 +1857,8 @@ describe("앱 뼈대", () => {
 			await press("이야기 시작", ask as never);
 			expect(await screen.findByRole("heading", { level: 1, name: "한강" })).toBeInTheDocument();
 			expect(await main.findByText("한강에서 만났다.")).toBeInTheDocument();
-			expect(main.getByText("주말에 뭐 해?")).toBeInTheDocument();
-			expect(main.queryByText("유나에게만 하는 말")).toBeNull();
+			expect(main.getByRole("button", { name: /^Minji.*문자 \d건을 나눴다/ })).toBeInTheDocument();
+			expect(main.queryByText(/Yuna/)).toBeNull();
 			const made = (await transport.commands.storyListV1(false)).find(s => s.title === "한강")!;
 			expect((await transport.commands.storyListCastV1(made.id)).map(c => c.personId)).not.toContain("person-yuna");
 			await fireEvent.click(within(await nav()).getByRole("link", { name: "이야기" }));

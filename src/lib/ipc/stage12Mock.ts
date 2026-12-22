@@ -139,6 +139,7 @@ export function createStage12MockHandlers(requireStoryReady: () => void): Stage1
 		theme: "sketchbook",
 		disguiseTheme: "kakao",
 		textLook: { size: null, width: null, line: null, serif: false },
+		messageLook: { style: "theme", characterFace: "circle", personaFace: "circle", showTime: true, showNumber: true, showTokens: false },
 		colorMode: "system",
 		defaultProfileId: null,
 		defaultModel: null,
@@ -249,6 +250,7 @@ export function createStage12MockHandlers(requireStoryReady: () => void): Stage1
 				theme: patch.theme ?? settings.theme,
 				disguiseTheme: patch.disguiseTheme || settings.disguiseTheme,
 				textLook: patch.textLook ? { size: null, width: null, line: null, serif: false, ...patch.textLook } : settings.textLook,
+				messageLook: { ...settings.messageLook, ...patch.messageLook },
 				colorMode: patch.colorMode ?? settings.colorMode,
 				defaultProfileId: patch.clearDefaultProfile
 					? null
@@ -270,29 +272,13 @@ export function createStage12MockHandlers(requireStoryReady: () => void): Stage1
 				textFontId: patch.textFontId === undefined ? settings.textFontId : patch.textFontId || null,
 				monoFontId: patch.monoFontId === undefined ? settings.monoFontId : patch.monoFontId || null,
 				media: patch.media ? ({ ...settings.media, ...patch.media } as AppSettingsV1_Serialize["media"]) : settings.media,
-				utilityPrompts: {
-					memoryExtract: patch.utilityPrompts?.memoryExtract ?? settings.utilityPrompts.memoryExtract,
-					memoryCompress: patch.utilityPrompts?.memoryCompress ?? settings.utilityPrompts.memoryCompress,
-					proactiveDm: patch.utilityPrompts?.proactiveDm ?? settings.utilityPrompts.proactiveDm,
-					narratorOmniscient: patch.utilityPrompts?.narratorOmniscient ?? settings.utilityPrompts.narratorOmniscient,
-					narratorLimited: patch.utilityPrompts?.narratorLimited ?? settings.utilityPrompts.narratorLimited,
-					narratorObserver: patch.utilityPrompts?.narratorObserver ?? settings.utilityPrompts.narratorObserver,
-					narratorFirstPerson: patch.utilityPrompts?.narratorFirstPerson ?? settings.utilityPrompts.narratorFirstPerson,
-					handoffRecap: patch.utilityPrompts?.handoffRecap ?? settings.utilityPrompts.handoffRecap,
-					ghostwrite: patch.utilityPrompts?.ghostwrite ?? settings.utilityPrompts.ghostwrite,
-					continueReply: patch.utilityPrompts?.continueReply ?? settings.utilityPrompts.continueReply,
-					regenerateReply: patch.utilityPrompts?.regenerateReply ?? settings.utilityPrompts.regenerateReply,
-					stickers: patch.utilityPrompts?.stickers ?? settings.utilityPrompts.stickers,
-					variables: patch.utilityPrompts?.variables ?? settings.utilityPrompts.variables,
-					cards: patch.utilityPrompts?.cards ?? settings.utilityPrompts.cards,
-					translate: patch.utilityPrompts?.translate ?? settings.utilityPrompts.translate,
-					aside: patch.utilityPrompts?.aside ?? settings.utilityPrompts.aside,
-					routine: patch.utilityPrompts?.routine ?? settings.utilityPrompts.routine,
-					call: patch.utilityPrompts?.call ?? settings.utilityPrompts.call,
-					transfer: patch.utilityPrompts?.transfer ?? settings.utilityPrompts.transfer,
-					chapterSummary: patch.utilityPrompts?.chapterSummary ?? settings.utilityPrompts.chapterSummary,
-					imagePrompt: patch.utilityPrompts?.imagePrompt ?? settings.utilityPrompts.imagePrompt,
-				},
+				utilityPrompts: Object.fromEntries(
+					Object.entries(settings.utilityPrompts).map(([name, now]) => {
+						const key = name as keyof AppSettingsV1_Serialize["utilityPrompts"];
+						const text = patch.utilityPrompts?.[key];
+						return [key, text == null ? now : text.trim() ? text : defaultUtilityPrompts()[key]];
+					}),
+				) as AppSettingsV1_Serialize["utilityPrompts"],
 			};
 			return structuredClone(settings);
 		},

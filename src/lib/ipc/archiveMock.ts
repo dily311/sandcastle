@@ -3,7 +3,7 @@ import type { CardNodeV1, LibraryItemV1_Serialize, LibraryKindV1, StoryVariableV
 // Tags are drawn by the backend. The mock shows every text as Markdown.
 const markdown = (text: string): CardNodeV1[] => [{ kind: "markdown", text, props: {}, children: [] }];
 
-type ArchiveCommands = Pick<typeof commands, "tavernImportArchiveV1" | "tavernExportArchiveV1" | "assetsImportZipV1" | "fileStageV1" | "fileOutV1" | "fileReadV1" | "stickerPackImportV1" | "fontImportV1" | "storyVariablesV1" | "storyVariableHistoryV1" | "storyVariablesSetV1" | "storyCardsRenderV1" | "storyRenderEntriesV1" | "storyCardsListV1" | "storyCardPreviewV1">;
+type ArchiveCommands = Pick<typeof commands, "tavernImportArchiveV1" | "tavernExportArchiveV1" | "assetsImportZipV1" | "fileStageV1" | "fileOutV1" | "fileReadV1" | "stickerPackImportV1" | "fontImportV1" | "storyVariablesV1" | "storyVariableHistoryV1" | "storyVariablesSetV1" | "storyCardsRenderV1" | "storyRenderEntriesV1" | "storyCardsListV1" | "storyCardPreviewV1" | "tokensCountV1">;
 
 const counts = (characters: number): TavernArchiveCountsV1 => ({
 	characters,
@@ -88,6 +88,7 @@ export function createArchiveMockHandlers(requireStoryReady: () => void): Archiv
 			requireStoryReady();
 			return input.entries.map(e => choices(e.text));
 		},
+		tokensCountV1: async (_kind, _model, texts) => texts.map(text => Math.ceil(text.length / 2)),
 		storyCardsListV1: async () => {
 			requireStoryReady();
 			return [];

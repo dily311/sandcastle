@@ -40,6 +40,15 @@
 	let calling = $state(false);
 	const enter = (thread: Thread | null) => app.setRoom(story.id, thread?.channel ?? null);
 	let page = $state<AppName | "home">("home");
+	// The feed has no room of its own, but can be asked for like one.
+	$effect(() => {
+		if (app.room?.story !== story.id || app.room.channel !== "feed") return;
+		untrack(() => {
+			enter(null);
+			calling = false;
+			page = "feed";
+		});
+	});
 	function back() {
 		if (calling) return void (calling = false);
 		if (!open) return void (page = "home");

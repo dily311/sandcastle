@@ -92,7 +92,8 @@ export function createApp(transport: TaskTransport) {
 	/** Disguise mode wears its own theme over the picked one. */
 	function dress() {
 		if (!settings) return;
-		applyAppearance({ ...settings, theme: notify?.disguiseMode ? settings.disguiseTheme : settings.theme });
+		const disguised = notify?.disguiseMode;
+		applyAppearance({ ...settings, theme: disguised ? settings.disguiseTheme : settings.theme, messages: disguised ? "theme" : settings.messageLook.style });
 		wearLook(lookFrom(settings.textLook));
 	}
 	/** In the order the person gave them, then as they were added. */
@@ -632,7 +633,7 @@ export function createApp(transport: TaskTransport) {
 		found: () => void (sought = null),
 		person: (id: string | null) => people.find(p => p.id === id),
 		/** Shows the choice at once and takes it back if it cannot be saved. */
-		async change(patch: Partial<Pick<Settings, "theme" | "disguiseTheme" | "textLook" | "colorMode" | "language" | "defaultProfileId" | "defaultPersonaId" | "media" | "memorySummaries" | "chapterRecent" | "storyCards" | "appFontId" | "textFontId" | "monoFontId" | "deletePermanently">>) {
+		async change(patch: Partial<Pick<Settings, "theme" | "disguiseTheme" | "textLook" | "messageLook" | "colorMode" | "language" | "defaultProfileId" | "defaultPersonaId" | "media" | "memorySummaries" | "chapterRecent" | "storyCards" | "appFontId" | "textFontId" | "monoFontId" | "deletePermanently">>) {
 			if (!settings) return;
 			const before = settings;
 			show({ ...settings, ...patch });
@@ -660,13 +661,6 @@ export function createApp(transport: TaskTransport) {
 			try {
 				const saved = await writes.run("settings", () => commands.appSettingsSetV1({ utilityPrompts: { [key]: text } }));
 				if (writes.idle("settings")) show(saved);
-			} catch (error) {
-				showError(t("error.save"), error);
-			}
-		},
-		async resetPrompts() {
-			try {
-				show(await commands.appSettingsResetPromptsV1());
 			} catch (error) {
 				showError(t("error.save"), error);
 			}
