@@ -112,7 +112,7 @@ Three regions: left sidebar, main content, right sidebar.
 
 * export, delete
 
-Menus open right below the button that opened them and never run off the screen.
+On desktop, menus open right below the button that opened them, or at the pointer on right-click, and never run off the screen. On a phone, the menus listed in section 6 open as bottom sheets instead.
 
 ## 6. Mobile layout
 
@@ -125,6 +125,38 @@ Menus open right below the button that opened them and never run off the screen.
 * The button that jumps to the end of the story sits at the right edge, not in the middle.
 
 * Panels with many options split them into tabs rather than one long scroll.
+
+**Bottom sheets.** On a phone, these open as a sheet that slides up from the bottom edge instead of a small menu. The same items appear as a menu on desktop.
+
+* Top bar “…” menu: the story menu in a story, and on a character page everything about that character (edit, change picture, favorite, cover, export, delete). A phone has one “…” in the top bar, not a second one in the page.
+
+* Message menu in the story, opened from its “…” button.
+
+* Message menu in a phone room: copy, edit, redo the last reply, translate, read aloud, delete.
+
+* Card menus: characters in the Characters grid and in the Cast tab, pictures, and items in the Library.
+
+* Sort and filter on Stories, Characters, and the Library. One button replaces the two on desktop and opens a single sheet with both: a title, reset (only while something is set) and close at the top, then a group of choices for sort and one for filter. Choices apply at once and the sheet stays open, so that several can be changed.
+
+* Split buttons: the format list beside Export, and import beside Create.
+
+* Add buttons that pick from a list, such as world info in Overview or emoticon packs.
+
+* Quick reply options (hide the bar, settings).
+
+* Actions for the current line on the Game page.
+
+How a sheet behaves:
+
+* It spans the full width, with rounded top corners, a small handle, and a dimmed page behind it. It is as tall as its content, at most three quarters of the screen, and scrolls inside. It keeps clear of the system navigation bar.
+
+* Rows are about 42px high with icon, label, and the current value or a check mark. Nested items unfold beneath their row, never beside it. Destructive items come last, set apart and in the danger color.
+
+* Choosing an item closes it, except in sort and filter. Pressing outside, swiping it down, and the system back button also close it.
+
+* Where there is no text to select, such as a card, a list item, the quick reply button, or the line on the Game page, holding a finger down opens the same sheet as its “…” button. On messages, holding selects text.
+
+* Dialogs that ask for confirmation or a name stay centered. The phone’s “+” drawer is not a sheet: it takes the place of the keyboard, dims nothing, and stays open beside the input (section 10).
 
 ## 7. Story workspace (center)
 
@@ -378,9 +410,9 @@ The real app uses Tauri, Svelte, Vite, pure CSS, PixiJS for games, a Rust backen
 
 ## 16. Prototype checklist
 
-Reusable components: sidebars, icon buttons, search fields, tabs, searchable pickers, dropdowns, toggles, character and story cards, narrative entries, chapter heads, phone lines, memory cards, context menus, dialogs, drawers, tooltips, toasts, task indicators, and empty, loading, and error states.
+Reusable components: sidebars, icon buttons, search fields, tabs, searchable pickers, dropdowns, toggles, character and story cards, narrative entries, chapter heads, phone lines, memory cards, context menus, dialogs, drawers, bottom sheets, tooltips, toasts, task indicators, and empty, loading, and error states.
 
-Demonstrate: sidebar toggle, resize, and swipe, tab switching and reordering, the filter panel, story switching, chapter navigation, the four message styles and profile shapes, opening a room from a line in the story, the phone’s “+” drawer, a call, bookmarks, image cards, memory inspection, branch creation and switching, simulated AI generation with stop and retry, a story with its own theme, disguise mode, and light and dark themes.
+Demonstrate: sidebar toggle, resize, and swipe, bottom sheets for menus and for sort and filter on mobile, tab switching and reordering, the filter panel, story switching, chapter navigation, the four message styles and profile shapes, opening a room from a line in the story, the phone’s “+” drawer, a call, bookmarks, image cards, memory inspection, branch creation and switching, simulated AI generation with stop and retry, a story with its own theme, disguise mode, and light and dark themes.
 
 Include empty, loading, error, and populated states.
 
