@@ -22,19 +22,15 @@ Sandcastle is built around stories, characters, and one shared narrative timelin
 
 * Story: one ongoing narrative with its cast, chapters, memories, world info, and branches. A one-on-one chat is simply a story with a cast of one.
 
-* Cast: the characters taking part in a story. A story can have several, or none: without a cast, a narrator tells the story. Characters can be added or removed at any time. When adding one, the user chooses whether they know the story so far or only what happens from now on.
+* Cast: the characters taking part in a story. A story can have several, or none: without a cast, a narrator tells the story. Characters can be added or removed at any time. When adding one, the user can choose that they know the story so far. This matters on the phone, where people know only what they lived through.
 
-* Host card: a card that holds a whole world instead of one person. It has its own cast, and it also carries the world info, regexes, preset, status panels, and openings that belong to that world. A story started from it has everything in place at once. The host writes the replies and is not a person in the story: it has no phone and remembers nothing itself. Each cast member is a separate person who remembers only the scenes they were in. A card becomes a host as soon as it has a cast; there is no switch for it.
+* Host card: a card that holds a whole world instead of one person. It has its own cast, and it also carries the world info, regexes, preset, status panels, and openings that belong to that world. A story started from it has everything in place at once. The host writes the replies and is not a person in the story: it has no phone and remembers nothing itself. Each cast member is a separate person with their own memories. A card becomes a host as soon as it has a cast; there is no switch for it.
 
 * Persona: the user’s own in-story identity (avatar and name).
 
-* Narration: who tells the story, chosen per story. It decides what the AI may know.
+* Narration: who tells the story, chosen per story. It is a way of writing only: the characters themselves (the default with a cast), an all-knowing narrator (the default without one), third person limited, third person observer, or first person. The last three follow one chosen person.
 
-  * The characters: each knows only what they lived through. This is the default when there is a cast.
-
-  * All-knowing narrator: knows every scene, message, secret, and memory. This is the default without a cast.
-
-  * Third person limited, third person observer, and first person: only what one chosen person lived through.
+* Who knows what: in the story, the AI is the author. It reads everything in the story, and what each character lets on is up to its writing. On the phone, a person knows only what they lived through themselves.
 
 * World info: a named book of lore entries attached to a character or a story.
 
@@ -232,7 +228,7 @@ Design every tab as a compact inspector, not a dashboard: consistent input heigh
 
 1. **This story.** Two-column rows with the label on the left and the control on the right: API (add button), model (button that adds a model by name), preset (edit button), persona (manage button), told by, whom it follows (only for narrators limited to one person), time (button that changes the story clock), and writes first (switch, with a “?”). API, model, preset, and persona open a searchable picker. The selections are copied from the defaults when the story is created and are independent afterward. A preset is shared: editing it affects every story that uses it.
 
-2. **Cast.** Small tags with the picture and name, a remove button, and an add button. In a story from a host card, the card’s name stands above them and opens its page. When the card has gained members since, a quiet line offers to add them.
+2. **Cast.** Small tags with the picture and name, a remove button, and an add button. In a story from a host card, the card’s name stands above them and opens its page. People added to the card later appear here by themselves. Someone removed here stays out of this story.
 
 3. **World info.** Two labeled groups in the same tag style: books that come with the host card or a cast character (every story with them) and books of this story only. Tags have small text and a neutral color. Pressing a name opens the book in the Library.
 
@@ -280,7 +276,7 @@ Images of this story: attached, drawn, and sent on the phone. A picture can beco
 
 ### Cast
 
-Portraits and key information. Add, remove, and reorder members. The first one answers first. In a story from a host card, each portrait also has a switch for whether that person is in the current scene. Whoever is not there does not learn what happens in it.
+Portraits and key information. Add, remove, and reorder members. The first one answers first. In a story from a host card, each portrait also has a switch for whether that person is in the current scene. Whoever is not there does not know about it when they write on the phone.
 
 ### Status
 
@@ -376,13 +372,15 @@ An optional assistant that operates outside the fiction. It can summarize the st
 
 Memory must be understandable to non-technical users. Keep the tab brief, with four parts: a button that gathers memories and says how many entries wait, chapter summaries, summaries, and memories.
 
-* Cards show two lines and open when pressed. Each can show its content, who knows it, who does not, story time, and a link to the original entry. A memory can be marked as important, edited, or forgotten.
+* Cards show two lines and open when pressed. Each can show its content, story time, and a link to the original entry. An opened card also says who lived through it, since that decides who can bring it up on the phone. A memory can be marked as important, edited, or forgotten.
 
-* What is shown is chosen in a small view menu: by person, by kind, and forgotten ones.
+* What is shown is chosen in a small view menu: by kind and forgotten ones. The Memory app on the phone also chooses by person.
 
 * A chapter summary can be written by hand or by the AI, edited, and switched off. Once the next chapter has begun, the AI receives the summary with only the last messages of that chapter.
 
-* Make it obvious that different characters know different things. A character never recalls what they did not live through; only the all-knowing narrator does. Knowledge separation still depends on the AI model, so the interface labels who knows what but does not promise perfect secrecy.
+* In the story, memories are one shared collection for the author, not sorted by who knows them. On the phone, make it obvious that different people know different things: a person never brings up what they did not live through.
+
+* Memories follow the user to every device, with everything that was edited, pinned, or forgotten.
 
 * Memory summaries can be switched off for the whole app. The tab then says so and offers to turn them on.
 
