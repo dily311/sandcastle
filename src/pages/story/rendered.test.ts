@@ -4,7 +4,7 @@ import { chosenOf, isPage, pageOf, toneOf } from "./rendered";
 
 const choice = (text: string): Node => ({ kind: "choice", text, props: {}, children: [] });
 
-describe("꾸민 글", () => {
+describe("서식이 있는 글", () => {
 	it("코드 블록에 든 HTML도 화면으로 보고, 말 속의 꺾쇠는 글이다", () => {
 		expect(isPage("3 < 5 이고 <3")).toBe(false);
 		expect(isPage("```html\n<div>체력</div>\n```")).toBe(true);
