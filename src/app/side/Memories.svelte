@@ -12,6 +12,7 @@
 	import Switch from "$/ui/Switch.svelte";
 	import TextField from "$/ui/TextField.svelte";
 	import { useApp } from "../state.svelte";
+	import ChapterSummaries from "./ChapterSummaries.svelte";
 	import Filters from "./Filters.svelte";
 	import { isEntry } from "./moments";
 	import { memoriesOf, type Memory } from "./memories";
@@ -154,6 +155,10 @@
 
 <Panel>
 	<Filters label={t("memory.views")} value={view} options={views.map(v => ({ value: v, label: t(`memory.${v}`) }))} onchange={value => (view = value)} />
+	{#if view === "summaries"}
+		<ChapterSummaries {story} />
+		<h2>{t("memory.gathered")}</h2>
+	{/if}
 	{#if view !== "recalled"}
 		<div class="row">
 			<span aria-hidden="true">{t("memory.viewer")}</span>

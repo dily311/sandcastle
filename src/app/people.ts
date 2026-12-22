@@ -118,6 +118,11 @@ export const folderOf = (story: { metaJson: string }): string => {
 	const { folder } = parse(story.metaJson);
 	return typeof folder === "string" ? folder.trim() : "";
 };
+/** The theme a story wears in place of the app's. */
+export const themeIdOf = (story: { metaJson: string }): string | null => {
+	const { theme } = parse(story.metaJson);
+	return typeof theme === "string" ? theme : null;
+};
 export const isFavorite = (person: { metaJson: string }) => parse(person.metaJson).favorite === true;
 export const isPinned = (story: { metaJson: string }) => parse(story.metaJson).pinned === true;
 /** A copy is a branch that stands beside its original instead of inside it. */

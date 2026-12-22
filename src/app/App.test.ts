@@ -1026,13 +1026,16 @@ describe("앱 뼈대", () => {
 			expect(main.getByText("챕터 2")).toBeInTheDocument();
 			expect(side.queryByRole("button", { name: /새 챕터/ })).toBeNull();
 			await press(/첫 부분/);
-			await press("요약 쓰기");
-			await press("AI에게 쓰게 하기");
+			expect(side.getByRole("listitem")).toHaveTextContent(/^1Let's meet/);
+			expect(side.queryByText(/요약/)).toBeNull();
+			await fireEvent.click(side.getByRole("tab", { name: "기억" }));
+			const first = within(await side.findByRole("article", { name: "첫 부분" }));
+			await press("AI에게 쓰게 하기", first);
 			await waitFor(() => expect(side.getByRole("textbox", { name: "요약" })).toHaveValue("둘은 서점에서 만나기로 했다."));
 			await type(side as never, "요약", "서점에서 만나기로 했다.");
 			await press("저장");
 			await waitFor(async () => expect((await meta()).chapters.summaries["0"]).toEqual({ text: "서점에서 만나기로 했다.", off: false }));
-			await fireEvent.click(side.getByRole("switch", { name: "요약 사용" }));
+			await fireEvent.click(await side.findByRole("switch", { name: "첫 부분 요약 사용" }));
 			await waitFor(async () => expect((await meta()).chapters.summaries["0"].off).toBe(true));
 			await fireEvent.contextMenu(main.getByRole("heading", { level: 2, name: "비 갠 뒤" }));
 			await fireEvent.click(await main.findByRole("menuitem", { name: "챕터 구분 없애기" }));
@@ -1229,30 +1232,13 @@ describe("앱 뼈대", () => {
 			await waitFor(() => expect(routine.mock.calls.map(c => [c[0].startMinute, c[0].endMinute])).toEqual([[1320, 1440], [0, 360]]));
 		});
 
-		it("월드인포를 처음 쓰면 이 이야기의 로어북이 생기고, 항목을 끄고 찾는다", async () => {
-			const { transport, side, press, dialog, type } = await open("월드인포", c => c.storyBindLibraryV1({ storyId: "story-root", presetId: null, lorebookIds: [] }));
-			for (const book of await transport.commands.libraryListV1("lorebook", false)) await transport.commands.librarySoftDeleteV1(book.id);
-			cleanup();
-			render(App, { transport });
-			await nav();
-			const again = within(await screen.findByRole("complementary", { name: "이야기 정보" }));
-			await fireEvent.click(again.getByRole("tab", { name: "월드인포" }));
-			await press("첫 항목 쓰기", again);
-			const ask = await dialog("새 항목");
-			await type(ask, "이름", "초록 문");
-			await type(ask, "키워드", "초록 문, 셋째 층");
-			await type(ask, "내용", "만지면 가끔 따뜻하다.");
-			await press("저장", ask);
-			expect(await again.findByText("만지면 가끔 따뜻하다.")).toBeInTheDocument();
-			expect(again.getByText("초록 문, 셋째 층")).toBeInTheDocument();
+		it("개요에서 이 이야기의 로어북을 만들면 붙고, 열려서 쓸 수 있다", async () => {
+			const { transport, side, main, pick } = await open("개요");
+			expect(side.queryByRole("tab", { name: "월드인포" })).toBeNull();
+			await pick("이 이야기 전용에 넣기", "새 로어북");
+			await main.findAllByRole("heading", { level: 2, name: "Bookstore Saturday의 세계" });
 			const { lorebookIds } = await transport.commands.storyGetLibraryBindingV1("story-root");
-			const entry = async () => JSON.parse((await transport.commands.libraryListV1("lorebook", false)).find(b => b.id === lorebookIds[0])!.dataJson).entries[0];
-			expect(await entry()).toMatchObject({ comment: "초록 문", keys: ["초록 문", "셋째 층"], enabled: true });
-			await fireEvent.click(again.getByRole("switch", { name: "초록 문 사용" }));
-			await waitFor(async () => expect(await entry()).toMatchObject({ enabled: false }));
-			await fireEvent.input(again.getByRole("searchbox", { name: "월드인포 검색" }), { target: { value: "없는 말" } });
-			expect(again.queryByText("만지면 가끔 따뜻하다.")).toBeNull();
-			expect(side).toBeDefined();
+			expect(location.hash).toBe(`#/world/${lorebookIds.at(-1)}`);
 		});
 
 		it("상태창에서 변수를 더하고 고친다", async () => {
@@ -1268,13 +1254,32 @@ describe("앱 뼈대", () => {
 		});
 
 		it("이야기마다 글자 크기와 글꼴을 다르게 둔다", async () => {
-			const { side, main, press, meta } = await open("모양");
+			const { side, main, press, meta } = await open("테마");
 			await fireEvent.input(side.getByRole("slider", { name: "글자 크기 (%)" }), { target: { value: "120" } });
 			await fireEvent.click(side.getByRole("radio", { name: "명조" }));
 			await waitFor(async () => expect((await meta()).look).toMatchObject({ size: 120, font: "serif" }), { timeout: 2000 });
 			await waitFor(() => expect(main.getByText(/meet at the bookstore/).closest(".story")!.getAttribute("style")).toContain("--font-serif"));
 			await press("처음대로");
 			await waitFor(async () => expect(await meta()).not.toHaveProperty("look"), { timeout: 2000 });
+		});
+
+		it("이야기마다 테마를 정하면 그 이야기에서만 입고, 일코 모드에서는 입지 않는다", async () => {
+			const { transport, side, meta } = await open("테마");
+			const worn = () => document.documentElement.dataset.theme;
+			expect(side.getByRole("radio", { name: "앱 테마 따르기" })).toBeChecked();
+			await fireEvent.click(side.getByRole("radio", { name: "Blush" }));
+			await waitFor(() => expect(worn()).toBe("blush"));
+			expect((await meta()).theme).toBe("blush");
+			expect((await transport.commands.appSettingsGetV1()).theme).toBe("sketchbook");
+			await fireEvent.click(within(await nav()).getByRole("link", { name: "홈" }));
+			await waitFor(() => expect(worn()).toBe("sketchbook"));
+			cleanup();
+			await transport.commands.notifySetSettingsV1({ ...(await transport.commands.notifyGetSettingsV1()), disguiseMode: true });
+			history.replaceState(null, "", "#/story/story-root");
+			render(App, { transport });
+			await nav();
+			await waitFor(() => expect(worn()).toBe("kakao"));
+			await transport.commands.notifySetSettingsV1({ ...(await transport.commands.notifyGetSettingsV1()), disguiseMode: false });
 		});
 
 		it("그림 탭은 이야기에 붙인 그림을 모으고, 크게 보다가 그 장면으로 간다", async () => {
@@ -1605,14 +1610,23 @@ describe("앱 뼈대", () => {
 			await fireEvent.click(page.getByRole("button", { name: "카드 가져오기" }));
 			expect(await page.findByRole("textbox", { name: "인사 2" })).toHaveValue("비가 오네.");
 			await fireEvent.click(page.getByRole("button", { name: "이야기 시작" }));
-			const dialog = within(screen.getByRole("dialog"));
-			expect(dialog.getByRole("checkbox", { name: /하루/ })).toBeChecked();
-			expect(dialog.getByText("Me, 왔구나. 나는 하루야.")).toBeInTheDocument();
-			await fireEvent.click(dialog.getByRole("button", { name: "만들기" }));
 			expect(await screen.findByRole("heading", { level: 1, name: "하루" })).toBeInTheDocument();
 			const sent = start.mock.calls[0][0];
 			expect(sent).toMatchObject({ greetingBody: "Me, 왔구나. 나는 하루야.", alternateGreetings: ["비가 오네."] });
 			expect(sent.audienceIds).toEqual([sent.story.personaId, sent.characterId]);
+		});
+
+		it("목록에서 즐겨찾고, 메뉴로 세부 정보를 열고 바로 시작한다", async () => {
+			const { transport, page } = await open("#/characters");
+			await fireEvent.click(await page.findByRole("button", { name: "Yuna 즐겨찾기" }));
+			expect(await page.findByRole("button", { name: "Yuna 즐겨찾기 풀기" })).toHaveAttribute("aria-pressed", "true");
+			await fireEvent.contextMenu(page.getByRole("heading", { level: 3, name: "Yuna" }));
+			expect(page.getAllByRole("menuitem").map(i => i.textContent)).toEqual(["이야기 시작", "세부 정보", "즐겨찾기 풀기", "그림 카드(PNG)로 내보내기", "JSON으로 내보내기", "지우기…"]);
+			await fireEvent.click(page.getByRole("menuitem", { name: "이야기 시작" }));
+			expect(await screen.findByRole("heading", { level: 1, name: "Yuna" })).toBeInTheDocument();
+			expect(screen.queryByRole("dialog")).toBeNull();
+			const made = (await transport.commands.storyListV1(false)).find(s => s.title === "Yuna")!;
+			expect((await transport.commands.storyListCastV1(made.id)).map(c => c.personId)).toContain("person-yuna");
 		});
 
 		it("읽지 못하는 파일은 이름과 함께 알린다", async () => {

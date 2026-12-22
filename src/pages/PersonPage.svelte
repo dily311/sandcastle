@@ -6,14 +6,15 @@
 	import { t } from "$/i18n/index.svelte";
 	import type { PersonRecordV1_Serialize as Person } from "$/lib/bindings";
 	import Button from "$/ui/Button.svelte";
-	import Dialog from "$/ui/Dialog.svelte";
 	import GrowingText from "$/ui/GrowingText.svelte";
 	import IconButton from "$/ui/IconButton.svelte";
 	import Menu from "$/ui/Menu.svelte";
 	import Portrait from "$/ui/Portrait.svelte";
 	import StoryGrid from "$/ui/StoryGrid.svelte";
 
+	import DeletePersonDialog from "./DeletePersonDialog.svelte";
 	import Expressions from "./Expressions.svelte";
+	import { personMenu } from "./personMenu.svelte";
 
 	let { person }: { person: Person } = $props();
 	const app = useApp();
@@ -35,9 +36,11 @@
 		const [file] = await pick("image/*", false);
 		if (file) await app.setAvatar(person.id, file);
 	}
-	async function remove() {
-		deleting = false;
-		if (await app.removePerson(person.id)) app.router.up({ page });
+	let starting = $state(false);
+	async function start() {
+		starting = true;
+		await app.startWith(person);
+		starting = false;
 	}
 </script>
 
@@ -59,12 +62,12 @@
 			{#if tagsOf(person).length}<p class="tags">{#each tagsOf(person) as tag, i (i)}<span>{tag}</span>{/each}</p>{/if}
 			<div class="actions">
 				{#if isCharacter}
-					<Button look="primary" onclick={() => app.newStory([person.id])}>{t("people.start")}</Button>
+					<Button look="primary" disabled={starting} onclick={start}>{t("people.start")}</Button>
 				{:else}
 					<Button disabled={app.persona?.id === person.id} onclick={() => app.change({ defaultPersonaId: person.id })}>{t(app.persona?.id === person.id ? "people.isDefault" : "providers.makeDefault")}</Button>
 				{/if}
 				<IconButton icon="heart" label={t(isFavorite(person) ? "people.unfavorite" : "people.favorite")} aria-pressed={isFavorite(person)} onclick={() => app.favor(person.id, !isFavorite(person))} />
-				<Menu icon="dots" label={t("stories.menu", { title: person.name })} items={[...(isCharacter ? [{ label: t("people.exportPng"), icon: "image" as const, run: () => app.exportPerson(person.id, "png_v3") }, { label: t("people.exportJson"), icon: "download" as const, run: () => app.exportPerson(person.id, "json_v3") }] : []), { label: t("stories.delete"), icon: "trash", danger: true, separated: isCharacter, run: () => (deleting = true) }]} />
+				<Menu icon="dots" label={t("stories.menu", { title: person.name })} items={personMenu(app, person, () => (deleting = true)).slice(1)} />
 			</div>
 		</div>
 	</header>
@@ -94,15 +97,7 @@
 	{/if}
 </article>
 
-{#if deleting}
-	<Dialog title={t("people.deleteTitle", { name: person.name })} onclose={() => (deleting = false)}>
-		<p>{t(app.settings?.deletePermanently ? "people.deletePermanentBody" : "people.deleteBody")}</p>
-		<div class="actions end">
-			<Button onclick={() => (deleting = false)}>{t("common.cancel")}</Button>
-			<Button look="danger" onclick={remove}>{t("stories.deleteConfirm")}</Button>
-		</div>
-	</Dialog>
-{/if}
+{#if deleting}<DeletePersonDialog {person} ondeleted={() => app.router.up({ page })} onclose={() => (deleting = false)} />{/if}
 
 <style>
 	article {
@@ -169,9 +164,6 @@
 		gap: var(--space-2);
 		margin-top: auto;
 	}
-	.end {
-		justify-content: flex-end;
-	}
 	section {
 		display: flex;
 		flex-direction: column;
@@ -201,10 +193,6 @@
 		flex-direction: column;
 		gap: var(--space-5);
 		margin-top: var(--space-4);
-	}
-	p {
-		color: var(--text-secondary);
-		font-size: var(--fs-secondary);
 	}
 	@media (max-width: 900px) {
 		article {

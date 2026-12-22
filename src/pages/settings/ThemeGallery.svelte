@@ -3,20 +3,22 @@
 	import { t } from "$/i18n/index.svelte";
 	import Menu, { type MenuItem } from "$/ui/Menu.svelte";
 
-	let { value, menu, onchange }: { value: string; menu: (theme: Dress) => MenuItem[]; onchange: (theme: string) => void } = $props();
+	/** `app` is the theme that a story without its own wears, as the first choice. */
+	let { value, app, menu, onchange }: { value: string; app?: string; menu?: (theme: Dress) => MenuItem[]; onchange: (theme: string) => void } = $props();
 	const name = $props.id();
+	const all = $derived([...(app ? [{ id: "", wears: app, name: t("look.appTheme") }] : []), ...themes().map(x => ({ ...x, wears: x.id }))]);
 </script>
 
 <div class="gallery" role="radiogroup" aria-label={t("settings.theme")}>
-	{#each themes() as theme (theme.id)}
+	{#each all as theme (theme.id)}
 		<!-- The card wears the theme, so its colors are the real tokens. -->
-		<div class="card" data-theme={theme.id} data-mode={shownMode()} class:on={theme.id === value}>
+		<div class="card" data-theme={theme.wears} data-mode={shownMode()} class:on={theme.id === value}>
 		<label>
 			<input class="sr-only" type="radio" {name} checked={theme.id === value} onchange={() => onchange(theme.id)} />
 			<span class="stripes" aria-hidden="true"><i></i><i></i><i></i></span>
 			<span class="foot"><span class="dot"></span><b>{theme.name}</b><span class="accent"></span></span>
 		</label>
-		<div class="menu"><Menu label={t("stories.menu", { title: theme.name })} items={menu(theme)} /></div>
+		{#if menu}<div class="menu"><Menu label={t("stories.menu", { title: theme.name })} items={menu(theme)} /></div>{/if}
 		</div>
 	{/each}
 </div>

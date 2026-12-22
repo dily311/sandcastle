@@ -8,16 +8,16 @@
 		label: string;
 	}
 	/** What is attached, as chips. The rest is one menu away. */
-	let { label, picked, others, onadd, onremove, onimport }: { label: string; picked: Entry[]; others: Entry[]; onadd: (id: string) => void; onremove: (id: string) => void; onimport: () => void } = $props();
+	let { label, picked, others, onadd, onremove, onimport, onopen, onnew }: { label: string; picked: Entry[]; others: Entry[]; onadd: (id: string) => void; onremove: (id: string) => void; onimport: () => void; onopen: (id: string) => void; onnew?: () => void } = $props();
 </script>
 
 <div role="group" aria-label={label}>
 	{#each picked as entry (entry.id)}
-		<span class="chip"><span>{entry.label}</span><button type="button" aria-label={t("side.detach", { name: entry.label })} onclick={() => onremove(entry.id)}><Icon name="close" small /></button></span>
+		<span class="chip"><button type="button" class="name" title={t("side.edit", { name: entry.label })} onclick={() => onopen(entry.id)}>{entry.label}</button><button type="button" aria-label={t("side.detach", { name: entry.label })} onclick={() => onremove(entry.id)}><Icon name="close" small /></button></span>
 	{:else}
 		<span class="none">{t("side.none")}</span>
 	{/each}
-	<Menu icon="plus" label={t("side.attach", { name: label })} items={[...others.map(o => ({ label: o.label, run: () => onadd(o.id) })), { label: t("side.fromFile"), run: onimport }]} />
+	<Menu icon="plus" label={t("side.attach", { name: label })} items={[...others.map(o => ({ label: o.label, run: () => onadd(o.id) })), ...(onnew ? [{ label: t("library.new.lorebook"), run: onnew }] : []), { label: t("side.fromFile"), run: onimport }]} />
 </div>
 
 <style>
@@ -39,13 +39,6 @@
 		background: var(--bg-active);
 		font-size: var(--fs-caption);
 	}
-	.chip span {
-		min-width: 0;
-		overflow: hidden;
-		padding-left: var(--space-2);
-		text-overflow: ellipsis;
-		white-space: nowrap;
-	}
 	.chip button {
 		display: grid;
 		place-items: center;
@@ -54,6 +47,16 @@
 		padding: 0;
 		border: 0;
 		background: transparent;
+	}
+	.chip .name {
+		display: block;
+		width: auto;
+		min-width: 0;
+		overflow: hidden;
+		padding-left: var(--space-2);
+		font-weight: var(--fw-medium);
+		text-overflow: ellipsis;
+		white-space: nowrap;
 	}
 	.none {
 		padding-left: var(--space-2);

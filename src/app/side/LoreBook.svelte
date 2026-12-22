@@ -9,14 +9,14 @@
 	import { useApp } from "../state.svelte";
 	import { loreOf, withLore, type Lore } from "./lore";
 
-	/** The entries of one lorebook that hold `words`. `starting` opens the first one to write. */
-	let { book, words = "", starting = false }: { book: Item; words?: string; starting?: boolean } = $props();
+	/** The entries of one lorebook that hold `words`. */
+	let { book, words = "" }: { book: Item; words?: string } = $props();
 	const { library } = useApp();
 	const lore = $derived(loreOf(book));
 	const rows = $derived(lore.map((lore, index) => ({ lore, index })).filter(({ lore }) => [lore.name, lore.content, ...lore.keys].join("\n").toLocaleLowerCase().includes(words)));
 	const title = (lore: Lore) => lore.name || lore.keys[0] || t("lore.unnamed");
 	// svelte-ignore state_referenced_locally
-	let editing = $state<number | null>(starting ? 0 : null);
+	let editing = $state<number | null>(null);
 	let name = $state("");
 	let keys = $state("");
 	let content = $state("");

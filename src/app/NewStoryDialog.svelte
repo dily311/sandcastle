@@ -11,13 +11,13 @@
 	import { fillNames, greetingsOf } from "./people";
 	import { useApp } from "./state.svelte";
 
-	let { cast: initial, onclose }: { cast: string[]; onclose: () => void } = $props();
+	let { onclose }: { onclose: () => void } = $props();
 	const app = useApp();
 	/** Longer lists get a search field. */
 	const MANY = 8;
 	const personas = $derived(app.people.filter(p => p.kind === "persona"));
 	const characters = $derived(app.people.filter(p => p.kind === "character").toSorted((a, b) => byName(a.name, b.name)));
-	const cast = new SvelteSet<string>(untrack(() => initial));
+	const cast = new SvelteSet<string>();
 	let title = $state("");
 	let persona = $state(untrack(() => app.persona?.id ?? ""));
 	let query = $state("");

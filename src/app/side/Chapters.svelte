@@ -1,14 +1,11 @@
 <script lang="ts">
 	import type { StoryRecordV1_Serialize as Story } from "$/lib/bindings";
 	import { language, t } from "$/i18n/index.svelte";
-	import Button from "$/ui/Button.svelte";
 	import Icon from "$/ui/Icon.svelte";
 	import IconButton from "$/ui/IconButton.svelte";
 	import Menu, { type MenuItem } from "$/ui/Menu.svelte";
-	import { showError } from "$/ui/notices.svelte";
 	import NameDialog from "$/ui/NameDialog.svelte";
 	import Picture from "$/ui/Picture.svelte";
-	import Switch from "$/ui/Switch.svelte";
 	import { moment as when } from "$/ui/time";
 	import { chapterNotesOf } from "../people";
 	import { useApp } from "../state.svelte";
@@ -19,37 +16,17 @@
 
 	let { story }: { story: Story } = $props();
 	const app = useApp();
-	const { commands } = app;
 	const chronicle = createChronicle(app, () => story);
 	const notes = $derived(chapterNotesOf(story));
 	/** The latest chapter is open until another one is picked. */
 	let picked = $state<string | null | undefined>(undefined);
 	const open = $derived(picked === undefined ? chronicle.sections.at(-1)?.seq : picked);
-	let editing = $state<string | null>(null);
-	let draft = $state("");
 	let renaming = $state.raw<Section | null>(null);
 
 	const reader = $derived(app.readerOf(story.id));
 	const bookmarks = $derived(app.marks.of(story.id));
 	const wordsOf = (seq: string) => plain(chronicle.events.find(e => e.seq === seq)?.body ?? "");
-	/** The chapter whose summary is being written by the model. */
-	let asking = $state<string | null>(null);
-	async function writeFor(seq: string) {
-		const choice = app.generation(story.id);
-		if (!choice || asking) return;
-		asking = seq;
-		try {
-			const text = await commands.chapterSummarizeV1(story.id, seq, choice.profile.id, choice.model);
-			if (editing === seq) draft = text;
-			else void summarize(seq, { text });
-		} catch (error) {
-			showError(t("chapters.askFailed"), error);
-		}
-		asking = null;
-	}
 	const name = (section: Section) => section.title || t("chapters.opening");
-	const save = (change: Partial<typeof notes>) => app.patchStoryMeta(story.id, { chapters: { ...notes, ...change } });
-	const summarize = (seq: string, change: Partial<{ text: string; off: boolean }>) => save({ summaries: { ...notes.summaries, [seq]: { ...(notes.summaries[seq] ?? { text: "", off: false }), ...change } } });
 	const menu = (section: Section): MenuItem[] => [
 		...(section.seq === "0" ? [] : [{ label: t("stories.rename"), icon: "edit" as const, run: () => void (renaming = section) }]),
 		...(notes.banners[section.seq] ? [{ label: t("chapters.noBanner"), icon: "image" as const, run: () => void removeBanner(app, story, section.seq) }] : []),
@@ -60,13 +37,11 @@
 <Panel>
 	<div class="list">
 		{#each chronicle.sections as section, i (section.seq)}
-			{@const summary = notes.summaries[section.seq]}
 			{@const first = section.moments[0]}
 			<article class:open={open === section.seq} aria-label={name(section)}>
 				<div class="head">
 					<button type="button" aria-expanded={open === section.seq} onclick={() => (picked = open === section.seq ? null : section.seq)}>
 						<Icon name="forward" small /><span class="number">{i + 1}</span><span class="name">{name(section)}</span>
-						{#if summary?.text}<span class="tag" class:off={summary.off}>{t("chapters.summary")}</span>{/if}
 					</button>
 					{#if menu(section).length}<Menu label={t("chapters.menu", { name: name(section) })} items={menu(section)} />{/if}
 				</div>
@@ -74,28 +49,15 @@
 					<div class="body">
 						{#if notes.banners[section.seq]}<div class="banner"><Picture sha256={notes.banners[section.seq]} /></div>{/if}
 						{#if first}<p class="note time"><Icon name="clock" small />{when(first.from, language())} – {when(section.moments.at(-1)!.to, language())}</p>{/if}
-						{#if editing === section.seq}
-							<textarea bind:value={draft} rows="5" aria-label={t("chapters.summary")} placeholder={t("chapters.summaryPlaceholder")}></textarea>
-							<div class="actions">
-								<Button look="primary" onclick={() => (void summarize(section.seq, { text: draft.trim() }), (editing = null))}>{t("common.save")}</Button>
-								<Button onclick={() => (editing = null)}>{t("common.cancel")}</Button>
-								{#if app.generation(story.id) && section.moments.length}<Button disabled={asking !== null} onclick={() => writeFor(section.seq)}>{t(asking === section.seq ? "chapters.asking" : "chapters.ask")}</Button>{/if}
-							</div>
-						{:else}
-							<div class="summary">
-								<p class:note={!summary?.text}>{summary?.text || t("chapters.noSummary")}</p>
-								<div class="actions">
-									<Button onclick={() => ((draft = summary?.text ?? ""), (editing = section.seq))}><Icon name="edit" small />{t(summary?.text ? "chapters.edit" : "chapters.write")}</Button>
-									{#if summary?.text}<span class="use"><span aria-hidden="true">{t("chapters.use")}</span><Switch label={t("chapters.use")} checked={!summary.off} onchange={on => summarize(section.seq, { off: !on })} /></span>{/if}
-								</div>
-								{#if summary?.text && !summary.off && !section.finished}<p class="note">{t("chapters.later")}</p>{/if}
-							</div>
-						{/if}
-						{#each section.moments as moment (moment.seq)}
-							<button type="button" class="moment" title={t("moment.open")} onclick={() => app.show(story.id, moment.seq)}><Icon name={moment.channel === "scene" ? "stories" : "phone"} small /><span>{moment.title}</span></button>
+						{#if section.moments.length}
+							<ol>
+								{#each section.moments as moment, n (moment.seq)}
+									<li><button type="button" class="moment" title={t("moment.open")} onclick={() => app.show(story.id, moment.seq)}><b>{n + 1}</b><span>{moment.title}</span>{#if moment.channel !== "scene"}<Icon name="phone" small />{/if}</button></li>
+								{/each}
+							</ol>
 						{:else}
 							<p class="note">{t("chapters.empty")}</p>
-						{/each}
+						{/if}
 					</div>
 				{/if}
 			</article>
@@ -114,7 +76,6 @@
 			{/each}
 		</section>
 	{/if}
-	{#if chronicle.events.length}<p class="note">{t("chapters.howTo")}</p>{/if}
 </Panel>
 
 {#if renaming}
@@ -124,8 +85,7 @@
 
 <style>
 	.list,
-	.body,
-	.summary {
+	.body {
 		display: flex;
 		flex-direction: column;
 		gap: var(--space-2);
@@ -182,21 +142,8 @@
 		text-overflow: ellipsis;
 		white-space: nowrap;
 	}
-	.tag {
-		padding: 0.0625rem 0.375rem;
-		border-radius: 0.375rem;
-		background: var(--accent-soft);
-		font-size: var(--fs-caption);
-	}
-	.off {
-		background: var(--bg-active);
-		color: var(--text-secondary);
-	}
 	.body {
 		padding: 0 var(--space-3) var(--space-3);
-	}
-	.body textarea {
-		background: var(--bg-sunken);
 	}
 	.banner :global(img) {
 		width: 100%;
@@ -209,23 +156,6 @@
 		align-items: center;
 		gap: 0.375rem;
 	}
-	.summary {
-		font-size: var(--fs-secondary);
-		white-space: pre-line;
-	}
-	.actions {
-		flex-wrap: wrap;
-	}
-	.actions,
-	.use {
-		display: flex;
-		align-items: center;
-		gap: var(--space-2);
-	}
-	.use {
-		margin-left: auto;
-		font-size: var(--fs-caption);
-	}
 	.bookmark {
 		display: flex;
 		align-items: center;
@@ -237,8 +167,21 @@
 	section {
 		--space-3: 0.25rem;
 	}
+	ol {
+		margin: 0;
+		padding: 0;
+		list-style: none;
+	}
+	.moment b {
+		flex-shrink: 0;
+		min-width: 1.25rem;
+		font-size: var(--fs-caption);
+		font-variant-numeric: tabular-nums;
+		text-align: right;
+	}
 	.moment {
 		display: flex;
+		width: 100%;
 		align-items: center;
 		gap: var(--space-2);
 		min-height: 2rem;
@@ -254,6 +197,7 @@
 		flex-shrink: 0;
 	}
 	.moment span {
+		flex: 1;
 		overflow: hidden;
 		text-overflow: ellipsis;
 		white-space: nowrap;

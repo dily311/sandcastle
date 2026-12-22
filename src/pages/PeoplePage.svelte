@@ -1,5 +1,6 @@
 <script lang="ts">
-	import { cardText, tagsOf } from "$/app/people";
+	import type { PersonRecordV1_Serialize as Person } from "$/lib/bindings";
+	import { cardText, isFavorite, tagsOf } from "$/app/people";
 	import { byName } from "$/app/listing.svelte";
 	import { href } from "$/app/router.svelte";
 	import { useApp } from "$/app/state.svelte";
@@ -7,7 +8,11 @@
 	import Button from "$/ui/Button.svelte";
 	import EmptyState from "$/ui/EmptyState.svelte";
 	import Icon from "$/ui/Icon.svelte";
+	import IconButton from "$/ui/IconButton.svelte";
+	import Menu, { type MenuItem } from "$/ui/Menu.svelte";
 	import Portrait from "$/ui/Portrait.svelte";
+	import DeletePersonDialog from "./DeletePersonDialog.svelte";
+	import { personMenu } from "./personMenu.svelte";
 	import PersonPage from "./PersonPage.svelte";
 
 	/** Characters, or the person's own personas. One of them opens with `id`. */
@@ -21,6 +26,13 @@
 		const words = query.trim().toLocaleLowerCase();
 		return all.filter(p => `${p.name} ${tagsOf(p).join(" ")}`.toLocaleLowerCase().includes(words));
 	});
+	const menus: Record<string, ReturnType<typeof Menu> | undefined> = $state({});
+	let deleting = $state.raw<Person | null>(null);
+	const itemsOf = (p: Person): MenuItem[] => [
+		...(p.kind === "character" ? [{ label: t("people.start"), icon: "stories" as const, run: () => void app.startWith(p) }] : []),
+		{ label: t("people.details"), icon: "read", run: () => app.router.go({ page, id: p.id }) },
+		...personMenu(app, p, () => (deleting = p)),
+	];
 	let busy = $state(false);
 
 	async function importCards() {
@@ -50,7 +62,7 @@
 		{#if shown.length}
 			<ul>
 				{#each shown as p (p.id)}
-					<li>
+					<li oncontextmenu={e => menus[p.id]?.onContext(e, true)}>
 						<a
 							href={href({ page, id: p.id })}
 							onclick={e => {
@@ -63,6 +75,10 @@
 							{#if p.id === app.persona?.id && page === "personas"}<span class="badge">{t("providers.default")}</span>{/if}
 							<p>{cardText(p, "description")}</p>
 						</a>
+						<div class="over">
+							<IconButton icon="heart" label={t(isFavorite(p) ? "people.unfavoriteOf" : "people.favoriteOf", { name: p.name })} aria-pressed={isFavorite(p)} onclick={() => app.favor(p.id, !isFavorite(p))} />
+							<Menu bind:this={menus[p.id]} icon="dots" label={t("stories.menu", { title: p.name })} items={itemsOf(p)} />
+						</div>
 					</li>
 				{/each}
 			</ul>
@@ -71,6 +87,8 @@
 		{/if}
 	</div>
 {/if}
+
+{#if deleting}<DeletePersonDialog person={deleting} onclose={() => (deleting = null)} />{/if}
 
 <style>
 	.page {
@@ -123,6 +141,23 @@
 		margin: 0;
 		padding: 0;
 		list-style: none;
+	}
+	li {
+		position: relative;
+		min-width: 0;
+	}
+	.over {
+		position: absolute;
+		top: var(--space-2);
+		right: var(--space-2);
+		display: flex;
+		gap: var(--space-1);
+	}
+	.over :global(button:not([role])) {
+		background: var(--bg-main);
+	}
+	.over :global([aria-pressed="true"]) {
+		color: var(--red);
 	}
 	a {
 		display: block;

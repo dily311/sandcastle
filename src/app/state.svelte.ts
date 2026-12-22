@@ -17,7 +17,7 @@ import { asPng, base64, pick, saveFile, shrink, stage } from "./files";
 import { createFonts } from "./fonts";
 import { createLibrary } from "./library.svelte";
 import { createLayout } from "./layout.svelte";
-import { assetsOf, castOrderOf, CAUGHT_UP, generationOf, isCopy, parse, tellingOf, type View } from "./people";
+import { assetsOf, castOrderOf, CAUGHT_UP, fillNames, generationOf, greetingsOf, isCopy, parse, tellingOf, type View } from "./people";
 import { createOutreach } from "./outreach";
 import { createPictures } from "./pictures";
 import { createMarks } from "./marks.svelte";
@@ -52,8 +52,7 @@ export function createApp(transport: TaskTransport) {
 	let people = $state.raw<Person[]>([]);
 	let casts = $state.raw(new Map<string, string[]>());
 	let loaded = $state(false);
-	/** The characters picked beforehand, while the new story dialog is open. */
-	let creating = $state.raw<string[] | null>(null);
+	let creating = $state(false);
 	let searching = $state<string | null>(null);
 	const replaced = new SvelteMap<string, string>();
 	/** Goes up when an event was written from outside the page that shows the story. */
@@ -197,8 +196,14 @@ export function createApp(transport: TaskTransport) {
 		get creating() {
 			return creating;
 		},
-		newStory: (cast: string[] = []) => void (creating = cast),
-		endNewStory: () => void (creating = null),
+		newStory: () => void (creating = true),
+		endNewStory: () => void (creating = false),
+		/** Starts a story with one character at once. Their other openings can be swiped to. */
+		startWith(person: Person) {
+			const persona = this.persona;
+			const [body, ...others] = greetingsOf(person).map(text => fillNames(text, person.name, persona?.name ?? "User"));
+			return this.create({ title: person.name, personaId: persona?.id ?? null, cast: [person.id], greeting: body ? { characterId: person.id, body, others } : null });
+		},
 		/** Starts a story. The provider and model of the day stay with it, whatever the app uses later. */
 		async create(input: NewStory) {
 			const profile = providers.get(settings?.defaultProfileId) ?? providers.list[0];

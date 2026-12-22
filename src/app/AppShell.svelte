@@ -9,10 +9,12 @@
 	import StoriesPage from "$/pages/StoriesPage.svelte";
 	import StoryPage from "$/pages/story/StoryPage.svelte";
 	import { useApp } from "./state.svelte";
+	import { wearForStory } from "./appearance.svelte";
 	import { createDrawers } from "./drawer.svelte";
 	import LeftSidebar from "./LeftSidebar.svelte";
 	import { limits, textScale } from "./layout.svelte";
 	import NewStoryDialog from "./NewStoryDialog.svelte";
+	import { themeIdOf } from "./people";
 	import RightSidebar from "./RightSidebar.svelte";
 	import type { Side } from "./router.svelte";
 	import SearchDialog from "./SearchDialog.svelte";
@@ -30,6 +32,11 @@
 	);
 	$effect(() => {
 		if (story) app.visit(story.id);
+	});
+	const theme = $derived(story && !app.notify?.disguiseMode ? themeIdOf(story) : null);
+	$effect(() => {
+		wearForStory(theme);
+		return () => wearForStory(null);
 	});
 	const shown = (side: Side) => (layout.narrow ? drawers.side === side : layout.open[side]);
 	const expanded = (side: Side) => (layout.narrow ? router.drawer === side : layout.open[side]);
@@ -100,7 +107,7 @@
 	</div>
 {/snippet}
 {#if app.searching !== null}<SearchDialog storyId={app.searching || null} onclose={app.endSearch} />{/if}
-{#if app.creating}<NewStoryDialog cast={app.creating} onclose={app.endNewStory} />{/if}
+{#if app.creating}<NewStoryDialog onclose={app.endNewStory} />{/if}
 
 {#snippet left()}<LeftSidebar />{/snippet}
 {#snippet right()}{#if story}<RightSidebar {story} />{/if}{/snippet}

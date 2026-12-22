@@ -26,17 +26,24 @@ const dark = () => window.matchMedia("(prefers-color-scheme: dark)");
 let mode = $state<"light" | "dark">("light");
 /** What the brightness setting comes to right now. */
 export const shownMode = () => mode;
+/** What the open story wears. Not kept: the next start is not in a story yet. */
+let story: string | null = null;
 let current: Appearance = { theme: "sketchbook", colorMode: "system", language: "ko" };
 
 function paint() {
 	const root = document.documentElement;
 	const isDark = current.colorMode === "dark" || (current.colorMode === "system" && dark().matches);
-	const worn = [...builtIn, ...own].find(x => x.id === current.theme) ?? builtIn[0];
+	const all = [...builtIn, ...own];
+	const worn = all.find(x => x.id === story) ?? all.find(x => x.id === current.theme) ?? builtIn[0];
 	root.dataset.theme = worn.id;
 	root.toggleAttribute("data-bubbles", worn.bubbles === true);
 	root.dataset.mode = mode = isDark ? "dark" : "light";
 	// Android draws its status icons over the page.
 	(window as { SandcastleBars?: { setDark(dark: boolean): void } }).SandcastleBars?.setDark(isDark);
+}
+export function wearForStory(theme: string | null) {
+	story = theme;
+	paint();
 }
 export function applyAppearance(next: Appearance) {
 	current = { theme: next.theme, colorMode: next.colorMode, language: next.language };

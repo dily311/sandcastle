@@ -28,10 +28,10 @@
 	const shown = $derived(inside === null ? items : (items[inside]?.items ?? items));
 	let list = $state<HTMLElement>();
 	let popover = $state<ReturnType<typeof Popover>>();
-	/** For a press of the right button on what the menu belongs to. */
-	export function onContext(e: MouseEvent) {
+	/** For a press of the right button on what the menu belongs to. `link` when that is a link itself. */
+	export function onContext(e: MouseEvent, link = false) {
 		// A finger held down selects words, and links and fields have menus of their own.
-		if (!items.length || (e as PointerEvent).pointerType === "touch" || (e.target as Element).closest("a, input, textarea, [popover]")) return;
+		if (!items.length || (e as PointerEvent).pointerType === "touch" || (e.target as Element).closest(`${link ? "" : "a, "}input, textarea, [popover]`)) return;
 		e.preventDefault();
 		popover?.openAt(e.clientX, e.clientY);
 	}

@@ -45,6 +45,13 @@
 	const bound = $derived(library.binding(story.id)?.lorebookIds ?? []);
 	const chip = (item: { id: string; name: string }) => ({ id: item.id, label: item.name });
 	const bind = (lorebookIds: string[]) => library.bind(story.id, { lorebookIds });
+	const openBook = (id: string) => app.router.go({ page: "world", id });
+	async function newBook() {
+		const made = await library.add("lorebook", t("lore.bookOf", { title: story.title }), { entries: [] });
+		if (!made) return;
+		await bind([...bound, made.id]);
+		openBook(made.id);
+	}
 
 	const regexes = $derived(
 		[
@@ -144,6 +151,7 @@
 					onadd={id => library.save(library.get(id)!, { enabled: true })}
 					onremove={id => library.save(library.get(id)!, { enabled: false })}
 					onimport={() => library.importFile("lorebook", "character", person.id)}
+					onopen={openBook}
 				/>
 			</div>
 		{/each}
@@ -155,6 +163,8 @@
 				others={books.filter(b => !bound.includes(b.id)).map(chip)}
 				onadd={id => bind([...bound, id])}
 				onremove={id => bind(bound.filter(b => b !== id))}
+				onopen={openBook}
+				onnew={newBook}
 				onimport={async () => {
 					const added = await library.importFile("lorebook");
 					if (added.length) await bind([...bound, ...added.map(b => b.id)]);

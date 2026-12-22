@@ -15,7 +15,6 @@
 	import Pictures from "./side/Pictures.svelte";
 	import Status from "./side/Status.svelte";
 	import Branches from "./side/Branches.svelte";
-	import World from "./side/World.svelte";
 	import { useApp } from "./state.svelte";
 
 	let { story }: { story: Story } = $props();
@@ -31,7 +30,6 @@
 		{ id: "status", icon: "status", view: Status },
 		{ id: "context", icon: "gauge", view: Context },
 		{ id: "pictures", icon: "image", view: Pictures },
-		{ id: "world", icon: "world", view: World },
 		{ id: "appearance", icon: "theme", view: Appearance },
 	] as const;
 	type Tab = (typeof all)[number]["id"];
