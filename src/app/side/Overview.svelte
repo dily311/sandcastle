@@ -179,7 +179,7 @@
 			</div>
 		{/each}
 		<div class="books">
-			<span>{t("side.loreStory")} <small class="note">{t("side.loreStoryHelp")}</small></span>
+			<span>{t("side.loreStory")}</span>
 			<Chips
 				label={t("side.loreStory")}
 				picked={bound.flatMap(id => library.get(id) ?? []).map(chip)}

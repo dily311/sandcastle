@@ -172,7 +172,7 @@
 	form {
 		display: flex;
 		flex-direction: column;
-		gap: var(--space-2);
+		gap: var(--space-3);
 	}
 	form {
 		gap: var(--space-3);

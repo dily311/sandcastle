@@ -25,6 +25,7 @@
 		background: var(--bg-sunken);
 		font-size: var(--fs-secondary);
 		font-weight: var(--fw-medium);
+		overflow-wrap: break-word;
 	}
 	button:hover:enabled {
 		background: var(--bg-hover);

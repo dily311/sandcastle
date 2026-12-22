@@ -226,4 +226,12 @@
 			gap: var(--space-3);
 		}
 	}
+	@media (max-width: 560px) {
+		label {
+			flex-basis: 100%;
+		}
+		.tools > :global(button) {
+			flex: 1;
+		}
+	}
 </style>

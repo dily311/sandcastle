@@ -177,4 +177,12 @@
 		justify-content: flex-end;
 		gap: var(--space-2);
 	}
+	@media (max-width: 560px) {
+		.search {
+			flex-basis: 100%;
+		}
+		.tools > :global(button) {
+			flex: 1;
+		}
+	}
 </style>

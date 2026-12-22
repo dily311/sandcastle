@@ -192,6 +192,7 @@
 	.actions {
 		display: flex;
 		flex-wrap: wrap;
+		align-items: flex-end;
 		gap: var(--space-2);
 		margin-top: auto;
 	}
@@ -270,9 +271,6 @@
 		header {
 			flex-wrap: wrap;
 			gap: var(--space-4);
-		}
-		.actions {
-			flex-basis: 100%;
 		}
 	}
 </style>
