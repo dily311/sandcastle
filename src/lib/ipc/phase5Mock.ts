@@ -75,6 +75,7 @@ type Phase5Commands = Pick<
 	| "readAnnotationUpsertV1"
 	| "readProgressSetV1"
 	| "scheduleUpsertRoutineV1"
+	| "scheduleGetProactivePolicyV1"
 	| "scheduleSetProactivePolicyV1"
 	| "scheduleEvaluateAndEnqueueV1"
 	| "scheduleListEventsV1"
@@ -1112,6 +1113,11 @@ export function createPhase5MockHandlers(
 			routines.push(created);
 			const { precedenceKey: _pk, ...pub } = created;
 			return structuredClone(pub);
+		},
+
+		scheduleGetProactivePolicyV1: async storyId => {
+			requireStoryReady();
+			return structuredClone(policies.get(storyId) ?? defaultPolicy(storyId));
 		},
 
 		scheduleSetProactivePolicyV1: async input => {

@@ -69,6 +69,8 @@ export const commands = {
 	readAnnotationUpsertV1: (input: UpsertReadAnnotationInputV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<ReadAnnotationV1_Serialize>("read_annotation_upsert_v1", { input }, options),
 	readProgressSetV1: (input: SetReadProgressInputV1, options?: InvokeOptions) => __TAURI_INVOKE<ReadProgressV1>("read_progress_set_v1", { input }, options),
 	scheduleUpsertRoutineV1: (input: UpsertRoutineInputV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<CharacterRoutineV1>("schedule_upsert_routine_v1", { input }, options),
+	/**  How a story's characters may write first. Off until the person turns it on. */
+	scheduleGetProactivePolicyV1: (storyId: string, options?: InvokeOptions) => __TAURI_INVOKE<ProactivePolicyV1>("schedule_get_proactive_policy_v1", { storyId }, options),
 	scheduleSetProactivePolicyV1: (input: SetProactivePolicyInputV1, options?: InvokeOptions) => __TAURI_INVOKE<ProactivePolicyV1>("schedule_set_proactive_policy_v1", { input }, options),
 	scheduleEvaluateAndEnqueueV1: (input: EvaluateProactiveInputV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<ProactiveEvalResultV1_Serialize>("schedule_evaluate_and_enqueue_v1", { input }, options),
 	scheduleListEventsV1: (storyId: string, includeTerminal: boolean, options?: InvokeOptions) => __TAURI_INVOKE<ScheduledEventV1_Serialize[]>("schedule_list_events_v1", { storyId, includeTerminal }, options),

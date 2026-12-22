@@ -30,6 +30,7 @@ export function createLibrary(commands: typeof Commands) {
 	return {
 		load,
 		get: (id: string | null | undefined) => items.find(i => i.id === id),
+		all: (kind: Kind) => items.filter(i => i.kind === kind),
 		/** One kind in the order it applies, or by name where there is no order. */
 		of: (kind: Kind, scope: Scope, scopeId: string | null = null) =>
 			items.filter(i => i.kind === kind && i.scope === scope && i.scopeId === scopeId).toSorted((a, b) => a.sortOrder - b.sortOrder || byName(a.name, b.name)),

@@ -1,4 +1,6 @@
+import { listen } from "@tauri-apps/api/event";
 import { commands, events } from "$/lib/bindings";
+import type { NotifyOpenPayloadV1_Serialize as NotifyOpen } from "$/lib/bindings";
 import type {
 	CancelOutcomeV1_Serialize as CancelOutcome,
 	DiagTailV1_Serialize as DiagTail,
@@ -37,10 +39,12 @@ export {
 export interface TaskTransport {
 	commands: typeof commands;
 	events: { taskEvent: Pick<typeof events.taskEvent, "listen"> };
+	/** A notification was pressed. */
+	onOpen?: (cb: (target: NotifyOpen) => void) => Promise<() => void>;
 }
 
 export function createTauriTransport(): TaskTransport {
-	return { commands, events };
+	return { commands, events, onOpen: cb => listen<NotifyOpen>("notify:open", e => cb(e.payload)) };
 }
 
 export const fixtures: {

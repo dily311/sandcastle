@@ -4,6 +4,7 @@
 	import HomePage from "$/pages/HomePage.svelte";
 	import SettingsPage from "$/pages/settings/SettingsPage.svelte";
 	import PeoplePage from "$/pages/PeoplePage.svelte";
+	import PhonePage from "$/pages/PhonePage.svelte";
 	import SoonPage from "$/pages/SoonPage.svelte";
 	import StoriesPage from "$/pages/StoriesPage.svelte";
 	import StoryPage from "$/pages/story/StoryPage.svelte";
@@ -119,6 +120,8 @@
 				<StoriesPage />
 			{:else if route.page === "characters" || route.page === "personas"}
 				<PeoplePage page={route.page} id={route.id} />
+			{:else if route.page === "phone"}
+				<PhonePage />
 			{:else if route.page === "home"}
 				<HomePage />
 			{:else}

@@ -3,6 +3,10 @@
 	import type { StoryRecordV1_Serialize as Story, StoryThreadV1 as Thread } from "$/lib/bindings";
 	import { explain } from "$/i18n/errors";
 	import { language, t } from "$/i18n/index.svelte";
+	import Dialog from "$/ui/Dialog.svelte";
+	import Picture from "$/ui/Picture.svelte";
+	import TextField from "$/ui/TextField.svelte";
+	import { stickersOf } from "$/pages/story/rendered";
 	import Rendered from "$/pages/story/Rendered.svelte";
 	import { createTimeline } from "$/pages/story/timeline.svelte";
 	import Button from "$/ui/Button.svelte";
@@ -39,6 +43,30 @@
 			untrack(() => app.touch());
 		}
 	});
+	let meeting = $state(false);
+	let place = $state("");
+	let note = $state("");
+	/** Goes on in the scene, with what was said here in mind. */
+	async function meet(e: SubmitEvent) {
+		e.preventDefault();
+		meeting = false;
+		const audienceIds = [story.personaId, ...others].filter(id => id !== null);
+		const body = note.trim() || (place.trim() ? t("phone.metAt", { place: place.trim() }) : t("phone.met", { names: people.map(p => p.name).join(", ") }));
+		try {
+			const { bridgeEvent } = await app.commands.surfaceHandoffToSceneV1({ storyId: story.id, fromChannel: thread.channel, speakerIds: others, audienceIds, targetPlace: place.trim() || null, summaryNote: body, confirm: true });
+			app.touch();
+			if (bridgeEvent) app.show(story.id, bridgeEvent.seq);
+		} catch (error) {
+			showError(t("error.save"), error);
+		}
+	}
+	const packs = $derived(app.library.all("sticker_pack").filter(p => p.enabled && (p.scope === "global" || (p.scope === "story" ? p.scopeId === story.id : others.includes(p.scopeId ?? "")))));
+	let sticking = $state(false);
+	function stick(pack: string, label: string) {
+		sticking = false;
+		draft = `${draft.trim()}\n<sticker>${pack}/${label}</sticker>`.trim();
+		void send();
+	}
 	async function send(e?: Event) {
 		e?.preventDefault();
 		const text = draft.trim();
@@ -52,6 +80,7 @@
 	<IconButton icon="back" label={t("phone.back")} onclick={onback} />
 	{#if people[0]}<Face person={people[0]} size="1.75rem" />{/if}
 	<b>{thread.title}</b>
+	<span class="end"><IconButton icon="stories" label={t("phone.meet")} disabled={!room.events.length || room.writing} onclick={() => (meeting = true)} /></span>
 </header>
 <div class="messages" bind:this={list}>
 	{#each room.events as event, i (event.seq)}
@@ -85,14 +114,69 @@
 		</div>
 	{/each}
 </div>
+{#if sticking}
+	<div class="stickers" role="group" aria-label={t("phone.stickers")}>
+		{#each packs as pack (pack.id)}
+			{#each stickersOf(pack) as sticker (sticker.label)}
+				<button type="button" aria-label={sticker.label} title={sticker.description || sticker.label} onclick={() => stick(pack.name, sticker.label)}><Picture sha256={sticker.blobSha256} /></button>
+			{/each}
+		{/each}
+	</div>
+{/if}
 <form onsubmit={send}>
+	{#if packs.length}<IconButton icon="smile" label={t("phone.stickers")} aria-expanded={sticking} onclick={() => (sticking = !sticking)} />{/if}
 	<textarea rows="1" aria-label={t("phone.message")} placeholder={t("phone.message")} bind:value={draft} onkeydown={e => e.key === "Enter" && !e.shiftKey && !e.isComposing && void send(e)}></textarea>
 	{#if room.writing}<IconButton icon="stop" label={t("story.stop")} onclick={() => room.stop()} />
 	{:else}<IconButton icon="send" label={t("phone.send")} type="submit" disabled={!draft.trim() || !app.generation(story.id)} />{/if}
 </form>
 {#if !app.generation(story.id)}<p class="note">{t("story.noProvider")}</p>{/if}
 
+{#if meeting}
+	<Dialog title={t("phone.meet")} onclose={() => (meeting = false)}>
+		<form class="meet" onsubmit={meet}>
+			<TextField label={t("life.place")} placeholder={t("phone.placeExample")} bind:value={place} />
+			<TextField label={t("phone.note")} placeholder={t("phone.noteExample")} bind:value={note} />
+			<p class="note">{t("phone.meetHelp")}</p>
+			<Button look="primary" type="submit">{t("phone.goMeet")}</Button>
+		</form>
+	</Dialog>
+{/if}
+
 <style>
+	.end {
+		margin-left: auto;
+	}
+	.stickers {
+		display: grid;
+		flex-shrink: 0;
+		grid-template-columns: repeat(auto-fill, minmax(3.5rem, 1fr));
+		gap: var(--space-1);
+		max-height: 10rem;
+		overflow-y: auto;
+	}
+	.stickers button {
+		padding: 0.25rem;
+		border: 0;
+		border-radius: 0.375rem;
+		background: transparent;
+	}
+	.stickers button:hover {
+		background: var(--bg-hover);
+	}
+	.stickers :global(img) {
+		width: 100%;
+		aspect-ratio: 1;
+		object-fit: contain;
+	}
+	.meet {
+		flex-direction: column;
+		align-items: stretch;
+		padding: 0;
+		background: none;
+	}
+	.meet .note {
+		margin: 0;
+	}
 	header,
 	form {
 		display: flex;

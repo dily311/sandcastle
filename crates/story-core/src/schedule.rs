@@ -156,6 +156,39 @@ pub struct Policy {
     pub max: u32,
     pub chat: u32,
 }
+/// The saved policy and when it was saved, or the one in effect before anyone chose.
+pub fn policy(tx: &Transaction<'_>, story_id: &str) -> Result<(Policy, i64)> {
+    let saved = tx
+        .query_row(
+            "SELECT * FROM proactive_policies WHERE story_id=?",
+            [story_id],
+            |r| {
+                let policy = Policy {
+                    enabled: r.get(1)?,
+                    start: r.get(2)?,
+                    end: r.get(3)?,
+                    cooldown: r.get(4)?,
+                    debounce: r.get(5)?,
+                    max: r.get(6)?,
+                    chat: r.get(7)?,
+                };
+                Ok((policy, r.get(8)?))
+            },
+        )
+        .optional()?;
+    Ok(saved.unwrap_or((
+        Policy {
+            enabled: false,
+            start: 1380,
+            end: 420,
+            cooldown: 1800000,
+            debounce: 300000,
+            max: 5,
+            chat: 500,
+        },
+        0,
+    )))
+}
 pub fn set_policy(tx: &Transaction<'_>, story_id: &str, p: &Policy) -> Result<i64> {
     story(tx, story_id)?;
     let now = now_ms();
@@ -347,32 +380,7 @@ struct Gate {
 impl Gate {
     fn load(tx: &Transaction<'_>, e: &Event) -> Result<Self> {
         let clock = story(tx, &e.story)?.clock.effective_clock_at_ms;
-        let policy = tx
-            .query_row(
-                "SELECT * FROM proactive_policies WHERE story_id=?",
-                [&e.story],
-                |r| {
-                    Ok(Policy {
-                        enabled: r.get(1)?,
-                        start: r.get(2)?,
-                        end: r.get(3)?,
-                        cooldown: r.get(4)?,
-                        debounce: r.get(5)?,
-                        max: r.get(6)?,
-                        chat: r.get(7)?,
-                    })
-                },
-            )
-            .optional()?
-            .unwrap_or(Policy {
-                enabled: false,
-                start: 1380,
-                end: 420,
-                cooldown: 1800000,
-                debounce: 300000,
-                max: 5,
-                chat: 500,
-            });
+        let policy = policy(tx, &e.story)?.0;
         let mut stmt =
             tx.prepare("SELECT * FROM character_routines WHERE story_id=? AND person_id=?")?;
         let routines = stmt

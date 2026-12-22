@@ -16,6 +16,7 @@ import { base64, pick, shrink, stage } from "./files";
 import { createLibrary } from "./library.svelte";
 import { createLayout } from "./layout.svelte";
 import { assetsOf, castOrderOf, CAUGHT_UP, generationOf, isCopy, parse, tellingOf, type View } from "./people";
+import { createOutreach } from "./outreach";
 import { createPictures } from "./pictures";
 import { createMarks } from "./marks.svelte";
 import { createProviders } from "./providers.svelte";
@@ -51,6 +52,9 @@ export function createApp(transport: TaskTransport) {
 	let previews = $state.raw(new Map<string, { at: string; text: string }>());
 	/** Which half of the timeline panel is shown. Going to a branch keeps it. */
 	let branching = $state(false);
+	let panel = $state("overview");
+	/** Whose messages are open on the phone of the story. */
+	let room = $state<{ story: string; channel: string } | null>(null);
 	/** The entry of a story to show next. */
 	let sought = $state.raw<{ story: string; seq: string; words: string } | null>(null);
 	let lastStory = $state(localStorage.getItem(LAST_STORY));
@@ -95,7 +99,7 @@ export function createApp(transport: TaskTransport) {
 		}
 	}
 
-	return {
+	const app = {
 		transport,
 		commands,
 		tasks,
@@ -418,12 +422,28 @@ export function createApp(transport: TaskTransport) {
 			if (router.route.page !== "story" || router.route.id !== story) return router.go({ page: "story", id: story });
 			if (router.drawer) router.closeDrawer();
 		},
+		/** Which part of the right column is shown. */
+		get panel() {
+			return panel;
+		},
+		set panel(next: string) {
+			panel = next;
+		},
+		openPanel(next: string) {
+			panel = next;
+			if (layout.narrow) router.openDrawer("right");
+			else if (!layout.open.right) layout.toggle("right");
+		},
 		get branching() {
 			return branching;
 		},
 		set branching(on: boolean) {
 			branching = on;
 		},
+		get room() {
+			return room;
+		},
+		setRoom: (story: string, channel: string | null) => void (room = channel ? { story, channel } : null),
 		get sought() {
 			return sought;
 		},
@@ -463,11 +483,18 @@ export function createApp(transport: TaskTransport) {
 			}
 		},
 		destroy() {
+			outreach.destroy();
 			tasks.destroy();
 			router.destroy();
 			layout.destroy();
 		},
+		/** Lets characters write first, where that is allowed. */
+		get outreach() {
+			return outreach;
+		},
 	};
+	const outreach = createOutreach(() => app);
+	return app;
 }
 export type AppState = ReturnType<typeof createApp>;
 export const [useApp, provideApp] = createContext<AppState>();

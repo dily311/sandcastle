@@ -23,6 +23,7 @@
 	import SelectionBar from "./SelectionBar.svelte";
 	import Speaker from "./Speaker.svelte";
 	import Swipes from "./Swipes.svelte";
+	import UsedMemories from "./UsedMemories.svelte";
 	import { attachmentsOf, createTimeline } from "./timeline.svelte";
 
 	let { story }: { story: Story } = $props();
@@ -104,6 +105,7 @@
 	let card = $state.raw<CardText | null>(null);
 	/** An entry that something new starts at, while its name is asked. */
 	let naming = $state.raw<{ event: StoryEvent; kind: "branch" | "chapter" } | null>(null);
+	let recalling = $state.raw<StoryEvent | null>(null);
 	let removing = $state.raw<StoryEvent | null>(null);
 
 	async function copy(text: string) {
@@ -124,6 +126,7 @@
 			{ label: t("entry.edit"), icon: "edit", disabled: timeline.writing, run: () => (editing = event.seq) },
 			...(reader && event.audienceIds.includes(reader) ? [{ label: t(kept ? "entry.unbookmark" : "entry.bookmark"), icon: "bookmark" as const, separated: true, run: () => (kept ? app.marks.remove(story.id, reader, kept.id) : app.marks.add(story.id, reader, event)) }] : []),
 			{ label: t("entry.card"), icon: "card", run: () => (card = cardOf(event)) },
+			...(timeline.mine(event) || event.kind === "transition" ? [] : [{ label: t("entry.memories"), icon: "memory" as const, run: () => (recalling = event) }]),
 			{ label: t("entry.branch"), icon: "branch", separated: true, run: () => (naming = { event, kind: "branch" }) },
 			{ label: t("entry.chapter"), icon: "list", run: () => (naming = { event, kind: "chapter" }) },
 			{ label: t("entry.delete"), icon: "trash", danger: true, separated: true, disabled: timeline.writing, run: () => (removing = event) },
@@ -241,6 +244,7 @@
 		onclose={() => (naming = null)}
 	/>
 {/if}
+{#if recalling}<UsedMemories {story} event={recalling} onclose={() => (recalling = null)} />{/if}
 {#if removing}
 	{@const event = removing}
 	<Dialog title={t("entry.deleteTitle")} onclose={() => (removing = null)}>

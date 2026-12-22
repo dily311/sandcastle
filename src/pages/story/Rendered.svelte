@@ -6,7 +6,7 @@
 	import Frame from "$/ui/Frame.svelte";
 	import Markdown from "$/ui/Markdown.svelte";
 	import Picture from "$/ui/Picture.svelte";
-	import { chosenOf, isPage, pageOf, toneOf } from "./rendered";
+	import { chosenOf, isPage, pageOf, stickersIn, stickersOf, toneOf } from "./rendered";
 
 	/** The parts of an entry: text, story cards, and choices. What the model wrote never becomes a style or an address. */
 	let { nodes, actorId = null, answer = null, onchoose = null }: { nodes: Node[]; actorId?: string | null; answer?: string | null; onchoose?: ((text: string) => void) | null } = $props();
@@ -17,6 +17,7 @@
 		const person = app.person(actorId);
 		return person && assetsOf(person).expressions.find(e => e.label.toLowerCase() === label?.toLowerCase())?.blobSha256;
 	};
+	const stickerOf = ({ pack, label }: { pack: string; label: string }) => app.library.all("sticker_pack").filter(p => p.name === pack).flatMap(stickersOf).find(s => s.label === label)?.blobSha256;
 	const share = (props: Node["props"]) => {
 		const [value, max] = [Number(props.value), Number(props.max || 100)];
 		return max > 0 ? Math.min(100, Math.max(0, (value / max) * 100)) : 0;
@@ -27,7 +28,15 @@
 	{#each nodes as node, i (i)}
 		{@const { kind, text, props, children } = node}
 		{#if kind === "markdown"}
-			{#if isPage(text)}<Frame html={pageOf(text)} title={t("entry.page")} />{:else if text.trim()}<Markdown {text} />{/if}
+			{#if isPage(text)}<Frame html={pageOf(text)} title={t("entry.page")} />{:else}
+				{#each stickersIn(text) as part, p (p)}
+					{#if part.words}<Markdown text={part.words} />
+					{:else if part.sticker}
+						{@const sha = stickerOf(part.sticker)}
+						<div class="sticker">{#if sha}<Picture sha256={sha} />{:else}<span class="words muted">[{part.sticker.label}]</span>{/if}</div>
+					{/if}
+				{/each}
+			{/if}
 		{:else if kind === "box"}
 			<div class="box {toneOf(props.tone)}">{@render draw(children)}</div>
 		{:else if kind === "row"}
@@ -161,6 +170,11 @@
 	.picture :global(img) {
 		max-width: min(100%, 16rem);
 		border-radius: var(--radius-sm);
+	}
+	.sticker :global(img) {
+		width: 6rem;
+		height: 6rem;
+		object-fit: contain;
 	}
 	hr {
 		width: 100%;

@@ -4,10 +4,12 @@
 	import { useApp } from "$/app/state.svelte";
 	import { t, type TextKey } from "$/i18n/index.svelte";
 	import Icon from "$/ui/Icon.svelte";
+	import type { IconName } from "$/ui/icons";
 	import AboutSection from "./AboutSection.svelte";
 	import BudgetSection from "./BudgetSection.svelte";
 	import ContextSection from "./ContextSection.svelte";
 	import GeneralSection from "./GeneralSection.svelte";
+	import NotificationsSection from "./NotificationsSection.svelte";
 	import ProvidersSection from "./ProvidersSection.svelte";
 	import ThemeSection from "./ThemeSection.svelte";
 
@@ -15,17 +17,18 @@
 	const { router, layout } = useApp();
 
 	const groups: { title: TextKey; tabs: SettingsTab[] }[] = [
-		{ title: "settings.group.app", tabs: ["general", "theme"] },
+		{ title: "settings.group.app", tabs: ["general", "theme", "notifications"] },
 		{ title: "settings.group.ai", tabs: ["providers", "context", "budget"] },
 		{ title: "settings.group.manage", tabs: ["about"] },
 	];
-	const views: Record<SettingsTab, Component<any>> = { general: GeneralSection, theme: ThemeSection, providers: ProvidersSection, context: ContextSection, budget: BudgetSection, about: AboutSection };
+	const views: Record<SettingsTab, Component<any>> = { general: GeneralSection, theme: ThemeSection, notifications: NotificationsSection, providers: ProvidersSection, context: ContextSection, budget: BudgetSection, about: AboutSection };
 	const current = $derived(tab ?? "general");
 	const View = $derived(views[current]);
 	// A phone shows the list or one section, never both.
 	const list = $derived(!layout.narrow || !tab);
 	const body = $derived(!layout.narrow || tab);
 
+	const icons: Partial<Record<SettingsTab, IconName>> = { context: "gauge", notifications: "bell" };
 	let query = $state("");
 	const words = $derived(query.trim().toLocaleLowerCase());
 	const matches = (id: SettingsTab) => `${t(`settings.${id}`)} ${t(`settings.${id}.words`)}`.toLocaleLowerCase().includes(words);
@@ -48,7 +51,7 @@
 						onclick={e => {
 							e.preventDefault();
 							router.go({ page: "settings", tab: id });
-						}}><Icon name={id === "context" ? "gauge" : id} />{t(`settings.${id}`)}</a
+						}}><Icon name={icons[id] ?? (id as IconName)} />{t(`settings.${id}`)}</a
 					>
 				{/each}
 			{:else}

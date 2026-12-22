@@ -10,6 +10,9 @@
 	import { useApp } from "../state.svelte";
 	import { createChronicle } from "./chronicle.svelte";
 	import { plain } from "./moments";
+	import GroupDialog from "./GroupDialog.svelte";
+	import PhoneFeed from "./PhoneFeed.svelte";
+	import PhoneLife from "./PhoneLife.svelte";
 	import PhoneRoom from "./PhoneRoom.svelte";
 
 	/** This story's phone: the persona's messages with everyone in it. */
@@ -17,9 +20,17 @@
 	const app = useApp();
 	const { commands } = app;
 	const chronicle = createChronicle(app, () => story);
+	const apps = [
+		{ id: "messages", icon: "phone" },
+		{ id: "feed", icon: "image" },
+		{ id: "life", icon: "clock" },
+	] as const;
 	const persona = $derived(app.person(story.personaId));
 	let threads = $state.raw<Thread[]>([]);
-	let open = $state.raw<Thread | null>(null);
+	const open = $derived(app.room?.story === story.id ? threads.find(x => x.channel === app.room!.channel) : undefined);
+	const enter = (thread: Thread | null) => app.setRoom(story.id, thread?.channel ?? null);
+	let page = $state<"messages" | "feed" | "life">("messages");
+	let gathering = $state(false);
 
 	const stamp = $derived(`${app.changes}:${story.updatedAtMs}:${story.personaId}`);
 	$effect(() => {
@@ -45,10 +56,12 @@
 		return [...direct, ...groups].sort((a, b) => Number(at(b) - at(a)));
 	});
 	async function call(contact: (typeof contacts)[number]) {
-		if (contact.thread) return void (open = contact.thread);
+		if (contact.thread) return enter(contact.thread);
 		if (!contact.person || !story.personaId) return;
 		try {
-			open = await commands.surfaceUpsertThreadV1({ storyId: story.id, channel: "dm:new", surfaceKind: "dm", title: contact.name, participantIds: [story.personaId, contact.person.id], muted: false });
+			const made = await commands.surfaceUpsertThreadV1({ storyId: story.id, channel: "dm:new", surfaceKind: "dm", title: contact.name, participantIds: [story.personaId, contact.person.id], muted: false });
+			threads = [made, ...threads.filter(x => x.id !== made.id)];
+			enter(made);
 		} catch (error) {
 			showError(t("error.create"), error);
 		}
@@ -61,7 +74,11 @@
 	<div class="device">
 		<p class="status"><time>{when(Number(story.clock.effectiveClockAtMs), language())}</time><Icon name="phone" small /></p>
 		{#if open}
-			{#key open.id}<PhoneRoom {story} thread={open} onback={() => ((open = null), void load())} />{/key}
+			{#key open.id}<PhoneRoom {story} thread={open} onback={() => (enter(null), void load())} />{/key}
+		{:else if page === "feed"}
+			<PhoneFeed {story} />
+		{:else if page === "life"}
+			<PhoneLife {story} />
 		{:else}
 			<ul aria-label={t("phone.contacts")}>
 				{#each contacts as contact (contact.thread?.id ?? contact.person?.id)}
@@ -77,10 +94,18 @@
 				{:else}
 					<li class="none">{t("cast.nobody")}</li>
 				{/each}
+				{#if contacts.length > 1}<li><button type="button" class="more" onclick={() => (gathering = true)}><Icon name="plus" small />{t("phone.newGroup")}</button></li>{/if}
 			</ul>
+		{/if}
+		{#if !open}
+			<nav aria-label={t("phone.apps")}>
+				{#each apps as one (one.id)}<button type="button" aria-current={page === one.id ? "page" : undefined} onclick={() => (page = one.id)}><Icon name={one.icon} />{t(`phone.${one.id}`)}</button>{/each}
+			</nav>
 		{/if}
 	</div>
 {/if}
+
+{#if gathering}<GroupDialog {story} onmade={thread => ((threads = [thread, ...threads]), enter(thread))} onclose={() => (gathering = false)} />{/if}
 
 <style>
 	.device {
@@ -102,6 +127,8 @@
 		font-size: var(--fs-caption);
 	}
 	ul {
+		flex: 1;
+		min-height: 0;
 		margin: 0;
 		padding: 0;
 		overflow-y: auto;
@@ -121,6 +148,27 @@
 	}
 	button:hover {
 		background: var(--bg-hover);
+	}
+	.more {
+		color: var(--text-secondary);
+		font-size: var(--fs-secondary);
+	}
+	nav {
+		display: flex;
+		flex-shrink: 0;
+	}
+	nav button {
+		flex: 1;
+		flex-direction: column;
+		gap: 0.125rem;
+		min-height: 0;
+		color: var(--text-secondary);
+		font-size: var(--fs-caption);
+		text-align: center;
+	}
+	nav [aria-current] {
+		color: var(--text-primary);
+		font-weight: var(--fw-bold);
 	}
 	.text {
 		display: flex;

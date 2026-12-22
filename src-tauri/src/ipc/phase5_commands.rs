@@ -302,6 +302,33 @@ pub async fn schedule_upsert_routine_v1(_state: State<'_, AppState>, _input: Ups
     })
 }
 
+/// How a story's characters may write first. Off until the person turns it on.
+#[tauri::command]
+#[specta::specta]
+pub async fn schedule_get_proactive_policy_v1(state: State<'_, AppState>, story_id: String) -> Result<ProactivePolicyV1, IpcErrorV1> {
+    let id = required(story_id)?;
+    let story = id.clone();
+    let (p, updated) = ready(&state)?
+        .db
+        .execute_read(move |tx| {
+            s::story(tx, &story)?;
+            q::policy(tx, &story)
+        })
+        .await
+        .map_err(|e| track(&state, e))?;
+    Ok(ProactivePolicyV1 {
+        story_id: id,
+        enabled: p.enabled,
+        quiet_start_minute: p.start,
+        quiet_end_minute: p.end,
+        min_cooldown_ms: p.cooldown.to_string(),
+        busy_debounce_ms: p.debounce.to_string(),
+        max_daily_proactive: p.max,
+        chattiness_milli: p.chat,
+        updated_at_ms: updated.to_string(),
+    })
+}
+
 #[tauri::command]
 #[specta::specta]
 pub async fn schedule_set_proactive_policy_v1(_state: State<'_, AppState>, _input: SetProactivePolicyInputV1) -> Result<ProactivePolicyV1, IpcErrorV1> {

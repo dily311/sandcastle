@@ -141,6 +141,7 @@ pub fn specta_builder() -> Builder<tauri::Wry> {
             read_annotation_upsert_v1,
             read_progress_set_v1,
             schedule_upsert_routine_v1,
+            schedule_get_proactive_policy_v1,
             schedule_set_proactive_policy_v1,
             schedule_evaluate_and_enqueue_v1,
             schedule_list_events_v1,

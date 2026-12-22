@@ -1116,6 +1116,56 @@ describe("앱 뼈대", () => {
 			expect(await side.findByRole("list", { name: "연락처" })).toBeInTheDocument();
 		});
 
+		it("폰에서 만나기로 하면 장면이 이어진다", async () => {
+			const { main, side, press, dialog, type } = await open("폰");
+			await press(/^Yuna/);
+			await press("만나서 이어 가기");
+			const ask = await dialog("만나서 이어 가기");
+			await type(ask, "곳", "항구");
+			await press("장면으로", ask);
+			expect(await main.findByText("항구에서 만났다.")).toBeInTheDocument();
+			expect(side).toBeDefined();
+		});
+
+		it("단체방을 만들고, 피드에 글과 댓글을 올린다", async () => {
+			const { transport, side, press, dialog, type } = await open("폰");
+			await press("단체방 만들기");
+			const ask = await dialog("단체방 만들기");
+			for (const box of ask.getAllByRole("checkbox")) await fireEvent.click(box);
+			await press("만들기", ask);
+			await press("연락처로");
+			expect(await side.findByRole("button", { name: /Yuna, |Minji, / })).toBeInTheDocument();
+			await press("피드");
+			await type(side as never, "무슨 일이 있었나요?", "비 갠 항구");
+			await press("올리기");
+			await side.findByText("비 갠 항구");
+			await press("좋아요");
+			await side.findByRole("button", { name: /좋아요 1/ });
+			await press("댓글");
+			await type(side as never, "댓글", "예쁘다");
+			await fireEvent.submit(side.getByRole("textbox", { name: "댓글" }).closest("form")!);
+			await side.findByText("예쁘다");
+			expect((await transport.commands.surfaceSnsListFeedV1({ storyId: "story-root", channel: "feed", viewerIds: ["person-me"] }))[0].comments).toHaveLength(1);
+		});
+
+		it("먼저 연락은 켜야 물어보고, 밤을 넘기는 일과는 이틀로 나뉜다", async () => {
+			const { transport, side, press, dialog, type } = await open("폰", async c => {
+				await c.scheduleSetProactivePolicyV1({ storyId: "story-root", enabled: false, quietStartMinute: 1380, quietEndMinute: 420, minCooldownMs: "1800000", busyDebounceMs: "300000", maxDailyProactive: 5, chattinessMilli: 500 });
+			});
+			const evaluate = vi.spyOn(transport.commands, "scheduleEvaluateAndEnqueueV1").mockResolvedValue({ decision: "quiet_hours", routineStatus: "free", scheduledEvent: null, submittedTasks: [] });
+			const routine = vi.spyOn(transport.commands, "scheduleUpsertRoutineV1");
+			await press("일과");
+			await fireEvent.click(await side.findByRole("switch", { name: "먼저 연락" }));
+			await waitFor(() => expect(evaluate).toHaveBeenCalled());
+			await press("일과 더하기");
+			const ask = await dialog("일과");
+			await type(ask, "하는 일", "야간 근무");
+			await fireEvent.input(ask.getByLabelText("시작"), { target: { value: "22:00" } });
+			await fireEvent.input(ask.getByLabelText("끝"), { target: { value: "06:00" } });
+			await press("저장", ask);
+			await waitFor(() => expect(routine.mock.calls.map(c => [c[0].startMinute, c[0].endMinute])).toEqual([[1320, 1440], [0, 360]]));
+		});
+
 		it("월드인포를 처음 쓰면 이 이야기의 로어북이 생기고, 항목을 끄고 찾는다", async () => {
 			const { transport, side, press, dialog, type } = await open("월드인포", c => c.storyBindLibraryV1({ storyId: "story-root", presetId: null, lorebookIds: [] }));
 			for (const book of await transport.commands.libraryListV1("lorebook", false)) await transport.commands.librarySoftDeleteV1(book.id);

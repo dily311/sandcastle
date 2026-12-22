@@ -35,7 +35,7 @@
 		{ id: "appearance", icon: "theme", view: Appearance },
 	] as const;
 	type Tab = (typeof all)[number]["id"];
-	let tab = $state<Tab>("overview");
+	const tab = $derived<Tab>(all.find(one => one.id === app.panel)?.id ?? "overview");
 	const place = (one: Tab) => {
 		const at = layout.tabs.indexOf(one);
 		return at < 0 ? layout.tabs.length : at;
@@ -68,7 +68,7 @@
 		const at = tabs.findIndex(one => one.id === tab);
 		if (e.shiftKey) {
 			if (at + step in tabs) layout.sortTabs(moved(tabs, at, at + step).map(one => one.id));
-		} else tab = tabs[(at + step + tabs.length) % tabs.length].id;
+		} else app.panel = tabs[(at + step + tabs.length) % tabs.length].id;
 		void tick().then(() => document.getElementById(`${id}-${tab}`)?.focus());
 	}
 </script>
@@ -77,14 +77,14 @@
 	<div class="bar">
 	<div class="tabs" data-drag {@attach sorting.list} role="tablist" aria-label={t("side.right")} tabindex="-1" {onkeydown}>
 		{#each tabs as one, i (one.id)}
-			<button type="button" role="tab" class:held={sorting.held === i && moving} id="{id}-{one.id}" aria-selected={tab === one.id} aria-controls="{id}-panel" tabindex={tab === one.id ? 0 : -1} aria-label={t(`side.${one.id}`)} title={t(`side.${one.id}`)} onpointerdown={e => ((dragged = false), sorting.grip(i).onpointerdown(e))} onclick={() => dragged || (tab = one.id)}><Icon name={one.icon} /></button>
+			<button type="button" role="tab" class:held={sorting.held === i && moving} id="{id}-{one.id}" aria-selected={tab === one.id} aria-controls="{id}-panel" tabindex={tab === one.id ? 0 : -1} aria-label={t(`side.${one.id}`)} title={t(`side.${one.id}`)} onpointerdown={e => ((dragged = false), sorting.grip(i).onpointerdown(e))} onclick={() => dragged || (app.panel = one.id)}><Icon name={one.icon} /></button>
 		{/each}
 	</div>
 	{#if layout.narrow}<IconButton icon="close" label={t("side.close")} onclick={() => router.closeDrawer()} />{/if}
 	</div>
 	<div class="content" role="tabpanel" id="{id}-panel" aria-labelledby="{id}-{tab}">
 		{#key story.id}
-			{#if Current}<Current {story} />{:else}<Overview {story} onpreset={() => (tab = "context")} />{/if}
+			{#if Current}<Current {story} />{:else}<Overview {story} onpreset={() => (app.panel = "context")} />{/if}
 		{/key}
 	</div>
 </aside>

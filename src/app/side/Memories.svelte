@@ -43,7 +43,8 @@
 		tasks.snapshot?.tasks.filter(task => task.taskType === "memory_extract_v1" && task.scopeKey === `story:${story.id}:${SCENE}`).reduce<NonNullable<typeof tasks.snapshot>["tasks"][number] | undefined>((a, b) => (!a || BigInt(b.createdAtMs) > BigInt(a.createdAtMs) ? b : a), undefined),
 	);
 	const working = $derived(work?.status === "pending" || work?.status === "running");
-	const stamp = $derived(JSON.stringify([app.changes, story.updatedAtMs, work?.id, work?.status, viewer, hidden, people.map(p => p.id)]));
+	const joining = $derived(tasks.snapshot?.tasks.some(task => task.taskType === "memory_compress_v1" && task.scopeKey === `story:${story.id}:${SCENE}` && (task.status === "pending" || task.status === "running")) ?? false);
+	const stamp = $derived(JSON.stringify([app.changes, story.updatedAtMs, work?.id, work?.status, joining, viewer, hidden, people.map(p => p.id)]));
 	$effect(() => {
 		void stamp;
 		untrack(() => void load());
@@ -98,6 +99,22 @@
 		if (memory && draft.trim() && draft.trim() !== memory.editable) void change(memory, { action: "edit", text: draft.trim() });
 	}
 	let starting = $state(false);
+	/** Summaries that no longer one covers yet. Enough of them can become one. */
+	const FEWEST = 4;
+	const loose = $derived(all.filter(m => m.kind === "episode" && !m.hidden && !m.over));
+	async function join() {
+		if (!request || joining) return;
+		try {
+			const { episodes } = await commands.memoryListSummariesV1(story.id, [app.readerOf(story.id) ?? ""], false);
+			const seqs = episodes.flatMap(e => [BigInt(e.startSeq), BigInt(e.endSeq)]);
+			if (!seqs.length) return;
+			const [startSeq, endSeq] = [seqs.reduce((a, b) => (a < b ? a : b)), seqs.reduce((a, b) => (a > b ? a : b))].map(String);
+			await commands.memoryCompressStartV1({ requestId: crypto.randomUUID(), storyId: story.id, channel: SCENE, tier: 2, startSeq, endSeq, profileId: request.profileId, modelOverride: request.modelOverride });
+			await tasks.resync();
+		} catch (error) {
+			showError(t("error.send"), error);
+		}
+	}
 	async function remember() {
 		if (!request || starting || working) return;
 		starting = true;
@@ -167,6 +184,7 @@
 		{#if allowed}
 			<Button disabled={!request || working || starting} onclick={remember}><Icon name="memory" small />{t("memory.start")}</Button>
 			<p class="note">{t("memory.cost")}</p>
+			{#if loose.length >= FEWEST}<Button disabled={!request || joining} onclick={join}><Icon name="list" small />{t(joining ? "memory.joining" : "memory.join", { count: String(loose.length) })}</Button>{/if}
 		{:else if allowed === false}
 			<p class="note">{t("memory.notAllowed")}</p>
 			<Button onclick={() => app.router.go({ page: "settings", tab: "budget" })}>{t("memory.allow")}</Button>

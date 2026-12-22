@@ -20,8 +20,16 @@
 		void app.tasks.start();
 		const saveFailed = () => showError(t("error.export"), "SAVE_FAILED");
 		window.addEventListener("sc-save-failed", saveFailed);
+		const listening = transport.onOpen?.(({ storyId, channel }) => {
+			if (!storyId) return;
+			app.router.go({ page: "story", id: storyId });
+			if (!channel || channel === "scene") return;
+			app.setRoom(storyId, channel);
+			app.openPanel("phone");
+		});
 		return () => {
 			window.removeEventListener("sc-save-failed", saveFailed);
+			void listening?.then(stop => stop());
 			app.destroy();
 		};
 	});
