@@ -1,0 +1,275 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Final · Sketchbook · Story workspace</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:ital,wght@0,400;0,500;0,600;0,700;0,800;1,400&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+.th-sketch.m-light{--bg-app:#E9E9E6;--bg-side:#F6F6F3;--bg-main:#FCFCFA;--bg-sunk:#F0F0EC;--bg-hover:#E6E6E1;--bg-active:#E8E8E2;--text:#141414;--text-2:#575753;--accent:#F3CF6B;--accent-ink:#141414;--accent-soft:#FCEDC2;--mood-a:#D9DEFB;--mood-b:#C5ECDB;--mood-c:#F9D0BC;--mood-ink:#141414;--danger:#A3372A;--focus:#141414}
+.th-blush.m-light{--bg-app:#F2E3DB;--bg-side:#F7ECE6;--bg-main:#FCF6F2;--bg-sunk:#F4E6DF;--bg-hover:#EBD6CB;--bg-active:#E9D3C7;--text:#3B2A24;--text-2:#6E5348;--accent:#7E5235;--accent-ink:#FFF8F3;--accent-soft:#F4D6D0;--mood-a:#DADDF0;--mood-b:#CFE6D6;--mood-c:#F6CDBE;--mood-ink:#3B2A24;--danger:#9B3C2B;--focus:#7E5235}
+.th-sketch.m-dark{--bg-app:#101010;--bg-side:#171717;--bg-main:#1C1C1C;--bg-sunk:#262626;--bg-hover:#2F2F2F;--bg-active:#333333;--text:#F2F2EE;--text-2:#A9A9A3;--accent:#E9C764;--accent-ink:#141414;--accent-soft:#3E3520;--mood-a:#9AA6EE;--mood-b:#8ED3B4;--mood-c:#EDA88A;--mood-ink:#141414;--danger:#F09A86;--focus:#E9C764}
+.th-blush.m-dark{--bg-app:#211816;--bg-side:#291E1B;--bg-main:#1B1412;--bg-sunk:#2E221E;--bg-hover:#382A25;--bg-active:#45332B;--text:#F2E5DD;--text-2:#C7AC9F;--accent:#E6B48C;--accent-ink:#2A1A10;--accent-soft:#4A302B;--mood-a:#A9AED6;--mood-b:#9CC7AC;--mood-c:#E3A892;--mood-ink:#241713;--danger:#EE9C86;--focus:#E6B48C}
+.app{--f-ui:'Plus Jakarta Sans',system-ui,sans-serif;--f-head:'Plus Jakarta Sans',system-ui,sans-serif;--f-story:'Plus Jakarta Sans',system-ui,sans-serif;--r-sm:8px;--r-md:14px;--ctl:32px;--ic:18px;--sp:8px;position:relative;height:900px;display:flex;background:var(--bg-app);color:var(--text);font:15px/1.5 var(--f-ui);overflow:hidden}
+.app button,.app input,.app select,.app textarea{font:inherit;color:inherit}.app svg{width:var(--ic);height:var(--ic);flex-shrink:0;fill:none;stroke:currentColor;stroke-width:1.75;stroke-linecap:round;stroke-linejoin:round}.app :focus-visible{outline:2px solid var(--focus);outline-offset:2px}.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+.ib{width:var(--ctl);height:var(--ctl);display:inline-flex;align-items:center;justify-content:center;border:0;border-radius:var(--r-sm);background:transparent;color:var(--text-2);cursor:pointer}.ib:hover{background:var(--bg-hover);color:var(--text)}
+.ni{display:flex;align-items:center;gap:10px;height:34px;padding:0 10px;border-radius:var(--r-sm);color:var(--text-2);text-decoration:none;font-weight:600}.ni:hover{background:var(--bg-hover);color:var(--text)}.ni.on{background:var(--bg-active);color:var(--text)}
+.st{display:flex;align-items:center;gap:10px;min-height:36px;padding:4px 10px;border-radius:var(--r-sm);color:var(--text);text-decoration:none}.st:hover{background:var(--bg-hover)}.st.on{background:var(--bg-main)}.st .mk{display:none;margin-left:auto}.st:hover .mk,.st.on .mk{display:inline-flex}.em{width:24px;text-align:center}
+.lbl{font-size:.75rem;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:var(--text-2)}
+.rs{width:340px;flex-shrink:0;display:flex;flex-direction:column;background:var(--bg-side);position:relative}.tab{width:34px;height:34px;display:inline-flex;align-items:center;justify-content:center;border:0;border-radius:var(--r-sm);background:transparent;color:var(--text-2);cursor:pointer}.tab:hover{background:var(--bg-hover)}.tab.on{background:var(--accent);color:var(--accent-ink)}
+.sec{background:var(--bg-sunk);border-radius:var(--r-md);padding:12px;display:flex;flex-direction:column;gap:10px}.row{display:grid;grid-template-columns:92px minmax(0,1fr) auto;gap:6px;align-items:center;font-size:.875rem}.sel{height:var(--ctl);min-width:0;width:100%;border:0;border-radius:var(--r-sm);background:var(--bg-main);padding:0 8px}.tag{display:inline-flex;align-items:center;gap:4px;height:26px;padding:0 4px 0 8px;border-radius:var(--r-sm);background:var(--bg-main);font-size:.8125rem}.ta{width:100%;box-sizing:border-box;border:0;border-radius:var(--r-sm);background:var(--bg-main);padding:8px;resize:vertical;font-size:.875rem}
+.grip{position:absolute;top:0;bottom:0;width:6px;cursor:col-resize}.grip:hover{background:var(--bg-hover)}
+.entry{position:relative;padding:6px 10px;margin:0 -10px;border-radius:var(--r-md)}.entry:hover{background:var(--bg-sunk)}.acts{display:none;position:absolute;top:-14px;right:8px;gap:2px;padding:2px;border-radius:var(--r-sm);background:var(--bg-side);box-shadow:0 2px 6px rgba(60,30,20,.12)}.entry:hover .acts,.entry:focus-within .acts{display:flex}.acts .ib{width:28px;height:28px}
+.who{display:flex;align-items:center;gap:8px;font-weight:700;font-size:.9375rem;color:var(--text)}.mood{width:26px;height:26px;border-radius:8px;display:inline-flex;align-items:center;justify-content:center;color:var(--mood-ink)}.mood svg{width:22px;height:22px;stroke-width:1.5}.say{font-family:var(--f-story);font-size:1.03rem;line-height:1.8;margin:6px 0 0 34px}.nar{font-family:var(--f-story);font-size:1.03rem;line-height:1.85;margin:0;color:var(--text)}.act{font-style:italic;color:var(--text-2)}
+.ch{display:flex;flex-direction:column;align-items:flex-start;justify-content:space-between;gap:12px;width:100%;min-height:96px;padding:12px;border:0;border-radius:var(--r-sm);background:var(--bg-sunk);text-align:left;cursor:pointer;font-size:.9375rem}.ch:hover{background:var(--bg-hover)}.ch.on{background:var(--accent);color:var(--accent-ink);cursor:default;max-width:220px}.ch.ro{cursor:default;opacity:.7}.ch.ro:hover{background:var(--bg-sunk)}.ch b{width:26px;height:26px;border-radius:50%;background:var(--accent);color:var(--accent-ink);display:inline-flex;align-items:center;justify-content:center;font-size:.8125rem}.ch.on b{display:none}
+.seg{display:flex;padding:3px;border-radius:8px;background:var(--bg-sunk)}.seg button{height:28px;padding:0 12px;border:0;border-radius:6px;background:transparent;color:var(--text-2);cursor:pointer;font-size:.875rem;font-weight:600}.seg button.on{background:var(--bg-main);color:var(--text);box-shadow:0 1px 2px rgba(60,30,20,.12)}
+.charm{display:flex;flex-direction:column;align-items:center;border:0;background:transparent;cursor:pointer;padding:0;color:var(--text-2)}.charm i{width:1px;height:10px;background:var(--text-2);opacity:.5}.charm span{min-width:30px;height:24px;padding:0 7px;display:flex;align-items:center;justify-content:center;border-radius:8px;background:var(--bg-sunk);font-size:.75rem;font-weight:700}.charm:hover span{background:var(--bg-hover)}.charm.on span{background:var(--accent);color:var(--accent-ink)}.charm i{width:1.5px}
+.send{height:36px;display:inline-flex;align-items:center;gap:6px;padding:0 14px;border:0;border-radius:8px;background:var(--accent);color:var(--accent-ink);font-weight:700;cursor:pointer}.dots span{display:inline-block;width:6px;height:6px;margin-right:4px;border-radius:50%;background:var(--accent);animation:bl 1.2s infinite}.dots span:nth-child(2){animation-delay:.2s}.dots span:nth-child(3){animation-delay:.4s}@keyframes bl{0%,100%{opacity:.25}50%{opacity:1}}
+@media (prefers-reduced-motion:reduce){.dots span{animation:none;opacity:.8}}
+@media (max-width:900px){.ls,.rs{position:absolute;top:0;bottom:0;z-index:5;box-shadow:0 0 0 100vmax rgba(30,15,10,.35)}.ls{left:0;width:86%;max-width:320px}.rs{right:0;width:90%;max-width:360px}.grip{display:none}.ib,.tab{min-width:44px;min-height:44px}}
+</style>
+<style>.app{height:100vh;min-height:620px}[data-sc]{display:contents}[data-sc][hidden]{display:none}</style>
+</head>
+<body>
+<div class="app th-sketch m-light">
+  <div data-sc="left">
+  <aside class="ls" aria-label="Navigation and stories">
+    <nav aria-label="Pages" style="display: flex; flex-direction: column; gap: 2px; padding: 14px 10px 10px">
+      <a class="ni" href="#"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 11l9-7 9 7v9a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"></path></svg>Home</a>
+      <a class="ni on" href="#" aria-current="page"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5a2 2 0 0 1 2-2h13v16H6a2 2 0 0 0-2 2z"></path><path d="M4 21V5"></path></svg>Stories</a>
+      <a class="ni" href="#"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="3.5"></circle><path d="M2.5 20c.8-3.6 3.4-5.5 6.5-5.5s5.7 1.9 6.5 5.5M16 4.5a3.5 3.5 0 0 1 0 7M18 14.8c1.9.7 3.1 2.4 3.5 5.2"></path></svg>Characters</a>
+      <a class="ni" href="#"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="2.5" width="10" height="19" rx="2"></rect><path d="M11 18.5h2"></path></svg>Phone</a>
+      <a class="ni" href="#"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="6" height="16" rx="1"></rect><rect x="11" y="4" width="4" height="16" rx="1"></rect><path d="M17.5 5l3 .8-3 14.2-3-.7"></path></svg>Library</a>
+      <a class="ni" href="#"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"></circle><path d="M3 12h18M12 3c2.5 2.7 3.8 5.7 3.8 9s-1.3 6.3-3.8 9c-2.5-2.7-3.8-5.7-3.8-9S9.5 5.7 12 3z"></path></svg>World Information</a>
+    </nav>
+    <div style="flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 8px; padding: 8px 10px; overflow-y: auto">
+      <div style="display: flex; align-items: center; gap: 6px; padding: 0 4px">
+        <h2 style="margin: 0; flex: 1; font-size: 1rem; font-weight: 800">Recent stories</h2>
+        <button class="ib" type="button" aria-label="New story" title="New story"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"></path></svg></button>
+      </div>
+      <label style="display: flex; align-items: center; gap: 8px; height: 34px; padding: 0 10px; border-radius: var(--r-sm); background: var(--bg-sunk); color: var(--text-2)">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"></circle><path d="M20 20l-3.5-3.5"></path></svg>
+        <span class="sr">Search stories</span><input type="search" placeholder="Search" style="flex: 1; min-width: 0; border: 0; outline: 0; background: transparent">
+      </label>
+      <div class="lbl" style="padding: 8px 10px 2px">Pinned</div>
+      <div class="st on"><span class="em" aria-hidden="true"><svg viewBox="0 0 22 22" style="width: 22px; height: 22px; stroke: var(--mood-ink); stroke-width: 1.4"><rect width="22" height="22" rx="6" style="fill: var(--mood-a); stroke: none"></rect><circle cx="8" cy="10" r="1.5" style="fill: var(--mood-ink); stroke: none"></circle><circle cx="14" cy="10" r="1.5" style="fill: var(--mood-ink); stroke: none"></circle><path d="M8 14.5q3 2 6 0"></path></svg></span><a href="#" aria-current="true" style="flex: 1; min-width: 0; color: inherit; text-decoration: none; font-weight: 700;">The Lantern Ferry</a><button class="ib mk" type="button" aria-label="Story menu" style="width: 26px; height: 26px"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h.01M12 12h.01M19 12h.01"></path></svg></button></div>
+      <div class="st"><span class="em" aria-hidden="true"><svg viewBox="0 0 22 22" style="width: 22px; height: 22px; stroke: var(--mood-ink); stroke-width: 1.4"><rect width="22" height="22" rx="6" style="fill: var(--mood-b); stroke: none"></rect><circle cx="8" cy="10" r="1.5" style="fill: var(--mood-ink); stroke: none"></circle><circle cx="14" cy="10" r="1.5" style="fill: var(--mood-ink); stroke: none"></circle><path d="M8 14h6"></path></svg></span><a href="#" style="flex: 1; min-width: 0; color: inherit; text-decoration: none;">Tea at the Hollow Inn</a><button class="ib mk" type="button" aria-label="Story menu" style="width: 26px; height: 26px"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h.01M12 12h.01M19 12h.01"></path></svg></button></div>
+      <div class="lbl" style="padding: 8px 10px 2px">Recent</div>
+      <div class="st"><span class="em" aria-hidden="true"><svg viewBox="0 0 22 22" style="width: 22px; height: 22px; stroke: var(--mood-ink); stroke-width: 1.4"><rect width="22" height="22" rx="6" style="fill: var(--mood-c); stroke: none"></rect><circle cx="8" cy="10" r="1.5" style="fill: var(--mood-ink); stroke: none"></circle><circle cx="14" cy="10" r="1.5" style="fill: var(--mood-ink); stroke: none"></circle><path d="M8 15q3-2 6 0"></path></svg></span><a href="#" style="flex: 1; min-width: 0; color: inherit; text-decoration: none;">Night Shift, Ward Nine</a><button class="ib mk" type="button" aria-label="Story menu" style="width: 26px; height: 26px"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h.01M12 12h.01M19 12h.01"></path></svg></button></div>
+      <div class="st"><span class="em" aria-hidden="true"><svg viewBox="0 0 22 22" style="width: 22px; height: 22px; stroke: var(--mood-ink); stroke-width: 1.4"><rect width="22" height="22" rx="6" style="fill: var(--accent-soft); stroke: none"></rect><circle cx="8" cy="10" r="1.5" style="fill: var(--mood-ink); stroke: none"></circle><circle cx="14" cy="10" r="1.5" style="fill: var(--mood-ink); stroke: none"></circle><path d="M8 14q3 3 6 0"></path></svg></span><a href="#" style="flex: 1; min-width: 0; color: inherit; text-decoration: none;">The Glass Orchard</a><button class="ib mk" type="button" aria-label="Story menu" style="width: 26px; height: 26px"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h.01M12 12h.01M19 12h.01"></path></svg></button></div>
+      <div class="st"><span class="em" aria-hidden="true"><svg viewBox="0 0 22 22" style="width: 22px; height: 22px; stroke: var(--mood-ink); stroke-width: 1.4"><rect width="22" height="22" rx="6" style="fill: var(--mood-a); stroke: none"></rect><circle cx="8" cy="10" r="1.5" style="fill: var(--mood-ink); stroke: none"></circle><circle cx="14" cy="10" r="1.5" style="fill: var(--mood-ink); stroke: none"></circle><path d="M9 14.5h4"></path></svg></span><a href="#" style="flex: 1; min-width: 0; color: inherit; text-decoration: none;">Letters to Juno</a><button class="ib mk" type="button" aria-label="Story menu" style="width: 26px; height: 26px"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h.01M12 12h.01M19 12h.01"></path></svg></button></div>
+      <a class="st" href="#" style="color: var(--text-2)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"></path></svg><span>Drafts</span><span style="margin-left: auto; font-size: .75rem">4</span></a>
+    </div>
+    <div style="display: flex; align-items: center; gap: 6px; padding: 10px; background: var(--bg-sunk)">
+      <button type="button" style="flex: 1; min-width: 0; display: flex; align-items: center; gap: 10px; height: 44px; padding: 0 8px; border: 0; border-radius: var(--r-sm); background: transparent; cursor: pointer; text-align: left">
+        <span style="width: 30px; height: 30px; border-radius: 8px; background: var(--accent); color: var(--accent-ink); display: flex; align-items: center; justify-content: center; font-family: var(--f-head); font-weight: 700">R</span>
+        <span style="display: flex; flex-direction: column; line-height: 1.2"><b style="font-size: .9375rem">Rin</b><span style="font-size: .75rem; color: var(--text-2)">Persona</span></span>
+      </button>
+      <button class="ib" type="button" aria-label="Settings" title="Settings"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"></circle><path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3M5.3 5.3l2.1 2.1M16.6 16.6l2.1 2.1M5.3 18.7l2.1-2.1M16.6 7.4l2.1-2.1"></path></svg></button>
+    </div>
+    <div class="grip" style="right: 0" aria-hidden="true"></div>
+  </aside>
+  </div>
+
+  <main style="flex: 1; min-width: 0; display: flex; flex-direction: column; background: var(--bg-main)">
+    <div style="position: relative; height: 56px; flex-shrink: 0; display: flex; align-items: center; gap: 10px; padding: 0 12px">
+      <button class="ib" type="button" aria-label="Hide left sidebar" title="Hide left sidebar" data-act="toggleLeft"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"></rect><path d="M9 4v16"></path></svg></button>
+      <div style="min-width: 0; display: flex; align-items: baseline; gap: 10px">
+        <h1 style="margin: 0; font-size: 1.125rem; font-weight: 800; white-space: nowrap">The Lantern Ferry</h1>
+        <span style="font-size: .875rem; color: var(--text-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis">Chapter 3 · Fog over Halden</span>
+      </div>
+      <span style="flex: 1"></span>
+      <div class="seg" role="group" aria-label="Display mode">
+        <button type="button" class="on" aria-pressed="true" data-act="showNar">Narrative</button>
+        <button type="button" class="" aria-pressed="false" data-act="showGame">Game</button>
+      </div>
+      <label style="display: flex; align-items: center; gap: 6px; height: 32px; padding: 0 4px 0 8px; border-radius: var(--r-sm); background: var(--bg-sunk); color: var(--text-2)"><svg viewBox="0 0 24 24" aria-hidden="true" style="width: 16px; height: 16px"><path d="M12 3a9 9 0 1 0 0 18c1.2 0 1.8-.8 1.8-1.7 0-1.3-1.3-1.6-1.3-2.8 0-1 .8-1.6 1.8-1.6H17a4 4 0 0 0 4-4C21 6.4 17 3 12 3z"></path><circle cx="7.5" cy="11" r="1"></circle><circle cx="10.5" cy="7.5" r="1"></circle><circle cx="15" cy="7.5" r="1"></circle></svg><span class="sr">Theme</span><select data-theme-select="" style="height: 30px; border: 0; background: transparent; color: var(--text); font-size: .8125rem; font-weight: 600; cursor: pointer"><option value="sketch-light">Sketchbook · Light</option><option value="sketch-dark">Sketchbook · Dark</option><option value="blush-light">Blush · Light</option><option value="blush-dark">Blush · Dark</option></select></label>
+      <button class="ib" type="button" aria-label="Hide right sidebar" title="Hide right sidebar" data-act="toggleRight"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"></rect><path d="M15 4v16"></path></svg></button>
+      <div style="position: absolute; top: 50px; right: 128px; z-index: 2; display: flex; flex-direction: column; align-items: center">
+        <svg viewBox="0 0 24 24" aria-hidden="true" style="width: 16px; height: 16px; color: var(--text-2)"><circle cx="12" cy="12" r="8"></circle></svg>
+        <div role="group" aria-label="Branches" style="display: flex; gap: 6px; margin-top: -4px; padding-top: 0; border-top: 1px solid transparent">
+          <button type="button" class="charm" title="Main storyline" aria-pressed="false" data-act="branch"><i></i><span>Main</span></button><button type="button" class="charm" title="Theo stayed aboard" aria-pressed="false" data-act="branch"><i></i><span>Stayed</span></button><button type="button" class="charm on" title="The ledger" aria-pressed="true" data-act="branch"><i></i><span>Ledger</span></button>
+          <button type="button" class="charm" title="New branch from an earlier entry"><i></i><span aria-label="New branch">+</span></button>
+        </div>
+      </div>
+    </div>
+
+    <div data-sc="isNar">
+    <div style="flex: 1; min-height: 0; overflow-y: auto; padding: 44px 28px 24px">
+      <article style="max-width: 660px; margin: 0 auto; display: flex; flex-direction: column; gap: 18px">
+        <header style="display: flex; align-items: center; gap: 20px; padding: 18px 20px; border-radius: var(--r-md); background: var(--accent-soft)">
+          <span style="flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px">
+            <span class="lbl" style="color: var(--text)">Chapter 3</span>
+            <h2 style="margin: 0; font-size: 2.25rem; line-height: 1.1; font-weight: 800; letter-spacing: -.02em">Fog over Halden</h2>
+            <span style="font-size: .875rem; color: var(--text-2)">Day 12, evening to midnight · 14 entries</span>
+          </span>
+          <svg viewBox="0 0 160 100" aria-hidden="true" style="width: 160px; height: 100px; stroke: var(--text); stroke-width: 1.6">
+            <path d="M8 78c14-6 22 6 36 0s22-6 36 0 22 6 36 0 22-6 36 0"></path>
+            <path d="M14 90c14-5 22 5 36 0s22-5 36 0 22 5 36 0"></path>
+            <path d="M40 66h82l-10 12H52z"></path>
+            <path d="M62 66V40h30v26M62 50h30"></path>
+            <path d="M104 66V30"></path><path d="M104 30c4 0 7 3 7 7v6h-14v-6c0-4 3-7 7-7z"></path><path d="M100 46h8"></path>
+            <path d="M118 22c4-8 12-10 18-6M24 30c6-6 16-6 22 0M30 20q4-3 8 0" stroke-dasharray="2 4"></path>
+          </svg>
+        </header>
+        <div style="align-self: flex-start; display: flex; align-items: center; gap: 6px; height: 28px; padding: 0 10px; border-radius: 8px; background: var(--bg-sunk); font-size: .8125rem; font-weight: 600; color: var(--text-2)"><svg viewBox="0 0 24 24" aria-hidden="true" style="width: 15px; height: 15px"><circle cx="12" cy="12" r="9"></circle><path d="M12 7v5l3 2"></path></svg>Day 12 · 9:40 PM · The ferry deck</div>
+        <div class="entry"><p class="nar">The fog rolled in off the strait so thick that the lantern at the bow looked like a coin dropped into milk. Somewhere below, the engine coughed twice and settled into a low hum.</p></div>
+        <div class="entry">
+          <div class="who"><span class="mood" style="background: var(--mood-a)" title="Mira feels uneasy"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="8.5" cy="10" r="2.2"></circle><circle cx="15.5" cy="10" r="2.2"></circle><path d="M6 6.5l3 1M18 6.5l-3 1M9 16.5q3-1.5 6 0"></path></svg></span>Mira</div>
+          <p class="say"><span class="act">She braces a boot against the coil of rope and squints into the white.</span> “Hold the rail, Rin. If we drift past the second buoy, we’re in Halden waters whether we like it or not.”</p>
+          <div class="acts" role="toolbar" aria-label="Entry actions"><button class="ib" type="button" aria-label="Edit"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h4L19 9l-4-4L4 16z"></path></svg></button><button class="ib" type="button" aria-label="Regenerate"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2.3 5.7M20 5v6h-6"></path></svg></button><button class="ib" type="button" aria-label="Copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="8" width="12" height="12" rx="2"></rect><path d="M16 8V5a1 1 0 0 0-1-1H5a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h3"></path></svg></button><button class="ib" type="button" aria-label="Create branch here"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="6" cy="5" r="2"></circle><circle cx="6" cy="19" r="2"></circle><circle cx="18" cy="8" r="2"></circle><path d="M6 7v10M18 10c0 4-6 3-12 7"></path></svg></button><button class="ib" type="button" aria-label="More: bookmark, inspect, delete"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h.01M12 12h.01M19 12h.01"></path></svg></button></div>
+        </div>
+        <div class="entry">
+          <div class="who"><span class="mood" style="background: var(--accent); color: var(--accent-ink)" title="You"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="10.5" r="1.4"></circle><circle cx="15" cy="10.5" r="1.4"></circle><path d="M9 15q3 2 6 0"></path></svg></span>Rin</div>
+          <p class="say"><mark style="background: var(--accent-soft); color: inherit; padding: 2px 3px">“Then let’s not drift. Theo, you said the old chart marks a channel here?”</mark></p>
+        </div>
+        <div class="entry">
+          <div class="who"><span class="mood" style="background: var(--mood-b)" title="Theo is amused"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6.5 10.5q2-2.5 4 0M13.5 10.5q2-2.5 4 0M8.5 14.5q3.5 3 7 0"></path></svg></span>Theo</div>
+          <p class="say">“Marks it, yes. Trusts it, no.” <span class="act">He unrolls the chart across a crate and pins the corners with two tin cups.</span> “Whoever drew this was either a genius or very drunk.”</p>
+          <div class="acts" role="toolbar" aria-label="Entry actions"><button class="ib" type="button" aria-label="Edit"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h4L19 9l-4-4L4 16z"></path></svg></button><button class="ib" type="button" aria-label="Regenerate"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2.3 5.7M20 5v6h-6"></path></svg></button><button class="ib" type="button" aria-label="Copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="8" width="12" height="12" rx="2"></rect><path d="M16 8V5a1 1 0 0 0-1-1H5a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h3"></path></svg></button><button class="ib" type="button" aria-label="Create branch here"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="6" cy="5" r="2"></circle><circle cx="6" cy="19" r="2"></circle><circle cx="18" cy="8" r="2"></circle><path d="M6 7v10M18 10c0 4-6 3-12 7"></path></svg></button><button class="ib" type="button" aria-label="More: bookmark, inspect, delete"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h.01M12 12h.01M19 12h.01"></path></svg></button></div>
+        </div>
+        <a href="#" class="entry" style="display: flex; gap: 12px; align-items: flex-start; max-width: 440px; margin: 0 0 0 34px; padding: 12px 14px; background: var(--bg-sunk); color: inherit; text-decoration: none">
+          <span style="width: 32px; height: 32px; flex-shrink: 0; border-radius: 50%; background: var(--accent); color: var(--accent-ink); display: flex; align-items: center; justify-content: center"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="2.5" width="10" height="19" rx="2"></rect><path d="M11 18.5h2"></path></svg></span>
+          <span style="display: flex; flex-direction: column; gap: 2px; min-width: 0">
+            <span style="font-size: .8125rem; color: var(--text-2)"><b style="color: var(--text)">Juno Hale</b> · Day 12 · 9:52 PM</span>
+            <span style="font-size: .9375rem">Harbor office is locked tonight. Key’s under the blue pot. Don’t let Mira see the ledger.</span>
+            <span style="font-size: .8125rem; font-weight: 700; text-decoration: underline; text-decoration-color: var(--accent); text-decoration-thickness: 3px">Open thread</span>
+          </span>
+        </a>
+        <div style="display: flex; align-items: center; gap: 8px; font-size: .8125rem; color: var(--text-2)"><svg viewBox="0 0 24 24" aria-hidden="true" style="width: 15px; height: 15px"><path d="M12 3a6 6 0 0 0-6 6c0 2.2 1.2 3.6 2 4.5V17h8v-3.5c.8-.9 2-2.3 2-4.5a6 6 0 0 0-6-6zM9.5 20.5h5"></path></svg>Memory saved · Only Rin knows about the ledger</div>
+        <div style="display: flex; align-items: center; gap: 14px; padding: 18px 0 4px; color: var(--text-2)">
+          <svg viewBox="0 0 120 12" preserveAspectRatio="none" aria-hidden="true" style="flex: 1; width: auto; height: 12px; stroke-width: 1.5"><path d="M2 6c8-6 12 6 20 0s12-6 20 0 12 6 20 0 12-6 20 0 12 6 20 0 12-6 16 0"></path></svg>
+          <span style="font-weight: 700; color: var(--text)">Later, the harbor office</span>
+          <svg viewBox="0 0 120 12" preserveAspectRatio="none" aria-hidden="true" style="flex: 1; width: auto; height: 12px; stroke-width: 1.5"><path d="M2 6c8-6 12 6 20 0s12-6 20 0 12 6 20 0 12-6 20 0 12 6 20 0 12-6 16 0"></path></svg>
+        </div>
+        <div style="align-self: flex-start; display: flex; align-items: center; gap: 6px; height: 28px; padding: 0 10px; border-radius: 8px; background: var(--bg-sunk); font-size: .8125rem; font-weight: 600; color: var(--text-2)"><svg viewBox="0 0 24 24" aria-hidden="true" style="width: 15px; height: 15px"><circle cx="12" cy="12" r="9"></circle><path d="M12 7v5l3 2"></path></svg>Day 12 · 11:15 PM</div>
+        <div class="entry"><p class="nar">The key was exactly where Juno said. Inside, the office smelled of wet paper and lamp oil. The ledger sat open on the desk, as if someone had left in a hurry.</p></div>
+        <div class="entry">
+          <div class="who"><span class="mood" style="background: var(--mood-c)" title="Mira is wary"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="8.5" cy="11" r="2"></circle><circle cx="15.5" cy="11" r="2"></circle><path d="M6 8h5M13 8h5M10 16h4"></path></svg></span>Mira</div>
+          <p class="say">“You’re quiet. That usually means you know something I don’t.”</p>
+          <div role="group" aria-label="Choices" style="display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 8px; margin: 14px 0 0 34px">
+            <button type="button" class="ch" data-act="pick" data-i="0"><b>1</b>Show Mira the ledger</button><button type="button" class="ch" data-act="pick" data-i="1"><b>2</b>Say nothing and pocket it</button><button type="button" class="ch" data-act="pick" data-i="2"><b>3</b>Ask Theo to keep watch outside</button>
+          </div>
+          <div class="acts" role="toolbar" aria-label="Entry actions"><button class="ib" type="button" aria-label="Edit"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h4L19 9l-4-4L4 16z"></path></svg></button><button class="ib" type="button" aria-label="Regenerate"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2.3 5.7M20 5v6h-6"></path></svg></button><button class="ib" type="button" aria-label="Copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="8" width="12" height="12" rx="2"></rect><path d="M16 8V5a1 1 0 0 0-1-1H5a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h3"></path></svg></button><button class="ib" type="button" aria-label="Create branch here"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="6" cy="5" r="2"></circle><circle cx="6" cy="19" r="2"></circle><circle cx="18" cy="8" r="2"></circle><path d="M6 7v10M18 10c0 4-6 3-12 7"></path></svg></button><button class="ib" type="button" aria-label="More: bookmark, inspect, delete"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h.01M12 12h.01M19 12h.01"></path></svg></button></div>
+        </div>
+        
+        
+        
+      </article>
+    </div>
+    </div>
+
+    <div data-sc="isGame" hidden>
+    <div style="flex: 1; min-height: 0; display: flex; gap: 12px; padding: 44px 20px 12px">
+      <div style="position: relative; flex: 1; min-width: 0; border-radius: var(--r-md); overflow: hidden; background: var(--bg-sunk)">
+        <div data-picture-slot style="position: absolute; inset: 0; background: var(--bg-sunk); display: flex; align-items: flex-start; justify-content: center; padding-top: 40px; color: var(--text-2); font-size: .8125rem">Scene background · harbor office</div>
+        <div data-picture-slot style="position: absolute; left: 12%; bottom: 150px; width: 180px; height: 300px; border-radius: var(--r-md); background: var(--bg-hover); display: flex; align-items: center; justify-content: center; color: var(--text-2); font-size: .8125rem">Mira</div>
+        <div data-picture-slot style="position: absolute; right: 12%; bottom: 150px; width: 170px; height: 280px; border-radius: var(--r-md); background: var(--bg-hover); display: flex; align-items: center; justify-content: center; color: var(--text-2); font-size: .8125rem">Theo</div>
+        <div style="position: absolute; left: 16px; right: 16px; bottom: 16px; padding: 14px 16px; border-radius: var(--r-md); background: var(--bg-main)">
+          <div class="who"><span class="mood" style="background: var(--mood-c)" title="Mira is wary"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="8.5" cy="11" r="2"></circle><circle cx="15.5" cy="11" r="2"></circle><path d="M6 8h5M13 8h5M10 16h4"></path></svg></span>Mira</div>
+          <p class="say" style="margin-bottom: 10px">“You’re quiet. That usually means you know something I don’t.”</p>
+          <div role="group" aria-label="Choices" style="display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 6px">
+            <button type="button" class="ch" data-act="pick" data-i="0"><b>1</b>Show Mira the ledger</button><button type="button" class="ch" data-act="pick" data-i="1"><b>2</b>Say nothing and pocket it</button><button type="button" class="ch" data-act="pick" data-i="2"><b>3</b>Ask Theo to keep watch outside</button>
+          </div>
+        </div>
+      </div>
+      <div style="width: 200px; flex-shrink: 0; display: flex; flex-direction: column; gap: 10px">
+        <section class="sec"><h3 class="lbl" style="margin: 0">Objective</h3><p style="margin: 0; font-size: .875rem">Find out who tore the last page of the ledger.</p></section>
+        <section class="sec"><h3 class="lbl" style="margin: 0">Inventory</h3><p style="margin: 0; font-size: .875rem">Harbor office key</p></section>
+        <section class="sec"><h3 class="lbl" style="margin: 0">Map</h3><p style="margin: 0; font-size: .875rem; color: var(--text-2)">No places found yet.</p></section>
+      </div>
+    </div>
+    </div>
+
+    <div style="flex-shrink: 0; padding: 8px 28px 20px">
+      <div style="max-width: 660px; margin: 0 auto; padding: 8px 8px 8px 12px; border-radius: 12px; background: var(--bg-sunk)">
+        <label class="sr" for="fin-msg">Write the next turn</label>
+        <textarea id="fin-msg" rows="2" placeholder="What happens next?" style="width: 100%; box-sizing: border-box; border: 0; outline: 0; resize: none; background: transparent; padding: 6px 2px; font-family: var(--f-story); font-size: 1rem; line-height: 1.6"></textarea>
+        <div style="display: flex; align-items: center; gap: 4px">
+          <button class="ib" type="button" aria-label="Attach" title="Attach"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11.5l-8.2 8.2a5 5 0 0 1-7.1-7.1l8.5-8.5a3.3 3.3 0 0 1 4.7 4.7l-8.5 8.5a1.7 1.7 0 0 1-2.4-2.4L15 7"></path></svg></button>
+          <label style="display: flex; align-items: center; gap: 4px; height: 32px; padding: 0 6px; border-radius: var(--r-sm); color: var(--text-2); font-size: .8125rem"><span>To</span><select aria-label="Target character" style="border: 0; background: transparent; font-weight: 700; color: var(--text)"><option>Everyone</option><option>Mira</option><option>Theo</option></select></label>
+          <button class="ib" type="button" aria-label="Generation settings" title="Generation settings"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h10M18 7h2M4 17h4M12 17h8"></path><circle cx="16" cy="7" r="2"></circle><circle cx="10" cy="17" r="2"></circle></svg></button>
+          <span style="flex: 1"></span>
+          
+          
+            <button class="send" type="button" data-act="send">Continue<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5M6 11l6-6 6 6"></path></svg></button>
+          
+        </div>
+      </div>
+    </div>
+  </main>
+
+  <div data-sc="right">
+  <aside class="rs" aria-label="Story inspector">
+    <div class="grip" style="left: 0" aria-hidden="true"></div>
+    <div role="tablist" aria-label="Inspector" style="flex-shrink: 0; display: flex; gap: 2px; padding: 12px 10px 8px">
+      <button class="tab on" type="button" role="tab" aria-selected="true" aria-label="Overview" title="Overview"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="2"></rect><path d="M3 9h18M9 21V9"></path></svg></button>
+      <button class="tab" type="button" role="tab" aria-selected="false" aria-label="Chapters" title="Chapters"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6h11M9 12h11M9 18h11M4.5 6h.01M4.5 12h.01M4.5 18h.01"></path></svg></button>
+      <button class="tab" type="button" role="tab" aria-selected="false" aria-label="Timeline and Branches" title="Timeline and Branches"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="6" cy="5" r="2"></circle><circle cx="6" cy="19" r="2"></circle><circle cx="18" cy="8" r="2"></circle><path d="M6 7v10M18 10c0 4-6 3-12 7"></path></svg></button>
+      <button class="tab" type="button" role="tab" aria-selected="false" aria-label="Cast" title="Cast"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="3.5"></circle><path d="M2.5 20c.8-3.6 3.4-5.5 6.5-5.5s5.7 1.9 6.5 5.5M16 4.5a3.5 3.5 0 0 1 0 7M18 14.8c1.9.7 3.1 2.4 3.5 5.2"></path></svg></button>
+      <button class="tab" type="button" role="tab" aria-selected="false" aria-label="Memory" title="Memory"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a6 6 0 0 0-6 6c0 2.2 1.2 3.6 2 4.5V17h8v-3.5c.8-.9 2-2.3 2-4.5a6 6 0 0 0-6-6zM9.5 20.5h5"></path></svg></button>
+      <button class="tab" type="button" role="tab" aria-selected="false" aria-label="Phone" title="Phone"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="2.5" width="10" height="19" rx="2"></rect><path d="M11 18.5h2"></path></svg></button>
+      <button class="tab" type="button" role="tab" aria-selected="false" aria-label="Context" title="Context"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l9 5-9 5-9-5zM3 13l9 5 9-5"></path></svg></button>
+      <span style="flex: 1"></span>
+      <button class="tab" type="button" aria-haspopup="menu" aria-label="More tabs" title="Generation, Assets, World Information, Appearance, Assistant"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h.01M12 12h.01M19 12h.01"></path></svg></button>
+    </div>
+    <div role="tabpanel" aria-label="Overview" style="flex: 1; min-height: 0; overflow-y: auto; padding: 4px 12px 16px; display: flex; flex-direction: column; gap: 10px">
+      <section class="sec">
+        <h3 class="lbl" style="margin: 0">Story</h3>
+        <div class="row"><span>API profile</span><select class="sel" aria-label="API profile"><option>Home server</option></select><button class="ib" type="button" aria-label="Add API profile"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"></path></svg></button></div>
+        <div class="row"><span>Model</span><select class="sel" aria-label="Model"><option>story-large-2</option></select><button class="ib" type="button" aria-label="More model options"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h.01M12 12h.01M19 12h.01"></path></svg></button></div>
+        <div class="row"><span>Prompt preset</span><select class="sel" aria-label="Prompt preset"><option>Slow novelist</option></select><button class="ib" type="button" aria-label="Open prompt editor"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h4L19 9l-4-4L4 16z"></path></svg></button></div>
+        <div class="row"><span>Persona</span><span style="display: flex; align-items: center; gap: 8px; min-width: 0"><span style="width: 24px; height: 24px; border-radius: 6px; background: var(--accent); color: var(--accent-ink); display: flex; align-items: center; justify-content: center; font-size: .75rem; font-weight: 700">R</span>Rin</span><button type="button" style="height: 28px; padding: 0 8px; border: 0; border-radius: var(--r-sm); background: var(--bg-main); cursor: pointer; font-size: .8125rem; font-weight: 600">Change</button></div>
+      </section>
+      <section class="sec">
+        <h3 class="lbl" style="margin: 0">World information</h3>
+        <div style="font-size: .8125rem; color: var(--text-2)">From the cast</div>
+        <div style="display: flex; flex-wrap: wrap; gap: 6px"><span class="tag">Halden Strait <button class="ib" type="button" aria-label="Remove Halden Strait" style="width: 22px; height: 22px">×</button></span><span class="tag">Cartographers’ Guild <button class="ib" type="button" aria-label="Remove Cartographers’ Guild" style="width: 22px; height: 22px">×</button></span><button type="button" class="tag" style="border: 0; cursor: pointer; padding: 0 8px; color: var(--text-2)">+ Add</button></div>
+        <div style="font-size: .8125rem; color: var(--text-2)">This story only</div>
+        <div style="display: flex; flex-wrap: wrap; gap: 6px"><span style="font-size: .8125rem; color: var(--text-2)">No books attached yet.</span><button type="button" class="tag" style="border: 0; cursor: pointer; padding: 0 8px; color: var(--text-2)">+ Add</button></div>
+      </section>
+      <section class="sec">
+        <label class="lbl" for="fin-memo">Memo</label>
+        <textarea id="fin-memo" class="ta" rows="2">Ask about Mira’s brother before chapter 4.</textarea>
+      </section>
+      <section class="sec" style="background: var(--accent-soft)">
+        <div style="display: flex; align-items: center; gap: 6px"><label class="lbl" for="fin-note" style="flex: 1">Author’s note</label><button class="ib" type="button" aria-label="What is the author’s note?" title="Sent to the AI at the chosen depth" style="width: 24px; height: 24px"><svg viewBox="0 0 24 24" aria-hidden="true" style="width: 16px; height: 16px"><circle cx="12" cy="12" r="9"></circle><path d="M12 11v5M12 8h.01"></path></svg></button></div>
+        <textarea id="fin-note" class="ta" rows="2" style="font-family: var(--f-story); font-style: italic">Keep the fog oppressive. Mira hides fear behind jokes.</textarea>
+        <label style="display: flex; align-items: center; gap: 8px; font-size: .8125rem">Insertion depth <input type="number" value="4" min="0" style="width: 56px; height: 28px; border: 0; border-radius: var(--r-sm); background: var(--bg-main); padding: 0 6px"></label>
+      </section>
+      <section class="sec">
+        <div style="display: flex; align-items: center"><h3 class="lbl" style="margin: 0; flex: 1">Regex scripts</h3><span style="font-size: .8125rem; color: var(--text-2)">5 active</span></div>
+        <button type="button" style="display: flex; align-items: center; gap: 8px; height: 32px; padding: 0 6px; border: 0; border-radius: var(--r-sm); background: var(--bg-main); cursor: pointer; font-size: .875rem" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true" style="width: 14px; height: 14px"><path d="M9 6l6 6-6 6"></path></svg><span style="flex: 1; text-align: left">Global</span><span style="color: var(--text-2)">3 of 4</span></button>
+        <button type="button" style="display: flex; align-items: center; gap: 8px; height: 32px; padding: 0 6px; border: 0; border-radius: var(--r-sm); background: var(--bg-main); cursor: pointer; font-size: .875rem" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true" style="width: 14px; height: 14px"><path d="M9 6l6 6-6 6"></path></svg><span style="flex: 1; text-align: left">Character</span><span style="color: var(--text-2)">2 of 3</span></button>
+      </section>
+      <section class="sec">
+        <h3 class="lbl" style="margin: 0">Export</h3>
+        <div style="display: flex; gap: 6px"><button type="button" class="send" style="height: 32px">Export</button><select class="sel" aria-label="Export format"><option>Markdown</option><option>SillyTavern JSONL</option><option>Plain text</option></select></div>
+        <p style="margin: 0; font-size: .8125rem; color: var(--text-2)">Chapters and scenes as headings, readable anywhere.</p>
+      </section>
+      <button type="button" style="align-self: flex-start; height: 32px; padding: 0 10px; border: 0; border-radius: var(--r-sm); background: transparent; color: var(--danger); cursor: pointer; font-size: .875rem; font-weight: 600">Delete story…</button>
+    </div>
+  </aside>
+  </div>
+</div>
+<script>
+(function(){
+  var app=document.querySelector('.app');
+  function blk(n){return document.querySelector('[data-sc="'+n+'"]');}
+  if(window.matchMedia('(max-width: 900px)').matches){blk('left').hidden=true;blk('right').hidden=true;}
+  var ts=document.querySelector('[data-theme-select]'); if(ts) ts.addEventListener('change',function(){var p=ts.value.split('-');app.className='app th-'+p[0]+' m-'+p[1];});
+  document.addEventListener('click',function(e){
+    var t=e.target.closest('[data-act]'); if(!t) return; var a=t.dataset.act;
+    if(a==='toggleLeft'||a==='toggleRight'){var k=blk(a==='toggleLeft'?'left':'right');k.hidden=!k.hidden;}
+    else if(a==='toggleTheme'){var d=app.classList.toggle('t-dark');app.classList.toggle('t-light',!d);t.setAttribute('aria-label',d?'Light theme':'Dark theme');}
+    else if(a==='showNar'||a==='showGame'){var g=a==='showGame';blk('isNar').hidden=g;blk('isGame').hidden=!g;
+      t.parentNode.querySelectorAll('button').forEach(function(x){var on=x===t;x.classList.toggle('on',on);x.setAttribute('aria-pressed',on);});}
+    else if(a==='pick'){var i=t.dataset.i;document.querySelectorAll('[data-act="pick"]').forEach(function(x){x.disabled=true;if(x.dataset.i===i){x.classList.add('on');}else{x.style.display='none';}});}
+    else if(a==='branch'){t.parentNode.querySelectorAll('.charm').forEach(function(x){var on=x===t;x.classList.toggle('on',on);x.setAttribute('aria-pressed',on);});}
+  });
+})();
+</script>
+</body>
+</html>

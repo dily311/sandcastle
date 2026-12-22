@@ -4,7 +4,7 @@
 > **기준선(읽기 전용 참조)**:
 > - v1 `main`: `33e16141` · 현재 `v3` 브랜치 분기점(v1 기반): `c8fd1dd8` (정리 전 `v1-main`, `v1-v3-branchpoint` 태그 부여)
 > - `v2-core` 워크트리: `bb21669b` (추적 마이그레이션 21개 + 미커밋 작업트리 `0022`~`0023` 포함)
-> - 에이전트 간 영문 정본 계약서: `plans/v3-task-contract.md`
+> - 에이전트 간 영문 정본 계약서: `plans/archive/v3-task-contract.md`
 > - **주의**: 이 문서는 앞으로 검증할 계획이다. v2 강제 종료의 근본 원인은 여전히 **미확인**이며, 0단계 통과 전에는 어떤 제품 기능도 `v3`에 넣지 않는다.
 
 ---
@@ -42,7 +42,7 @@
 
 | 단계 | 목표 | 백엔드 트랙 (`crates/**`, `src-tauri/**`) | 프론트엔드 트랙 (`src/**`) | 통과 기준 (Exit Gate) |
 |---|---|---|---|---|
-| **0단계**<br>셸 + Task 안정화 | Windows·Android 앱·Task 생명주기, 충돌 관측성, 복구, 동시성 실측 검증 | `0A~0C`: 최소 관측 셸 + WebView2/Android 텔레메트리<br>`0D`: `*_v1` DTO·스텁·`export-bindings`·`bindings.ts`·골든 픽스처<br>`1·2`: 순수 Rust `crates/task-core` + 단일 쓰기 DB 액터 + 실구현 교체·강등 시작 | `0C`: 최소 부팅·하트비트 프로브<br>`3`(`0D` 이후 병렬): 진단용 Task 하네스 UI + 스냅샷/리비전 동기화 스토어 (제품 UI 아님) | Rust/Vitest/IPC 전체 통과 + `bindings.ts` 0-diff + Windows/Android 패키지 소크(시작/종료 100회, 강제종료 복구 20회, 30분 연속, 렌더러 종료·릴리스 워커 패닉 격리) + `plans/v3-phase0-report.md` |
+| **0단계**<br>셸 + Task 안정화 | Windows·Android 앱·Task 생명주기, 충돌 관측성, 복구, 동시성 실측 검증 | `0A~0C`: 최소 관측 셸 + WebView2/Android 텔레메트리<br>`0D`: `*_v1` DTO·스텁·`export-bindings`·`bindings.ts`·골든 픽스처<br>`1·2`: 순수 Rust `crates/task-core` + 단일 쓰기 DB 액터 + 실구현 교체·강등 시작 | `0C`: 최소 부팅·하트비트 프로브<br>`3`(`0D` 이후 병렬): 진단용 Task 하네스 UI + 스냅샷/리비전 동기화 스토어 (제품 UI 아님) | Rust/Vitest/IPC 전체 통과 + `bindings.ts` 0-diff + Windows/Android 패키지 소크(시작/종료 100회, 강제종료 복구 20회, 30분 연속, 렌더러 종료·릴리스 워커 패닉 격리) + `plans/archive/v3-phase0-report.md` |
 | **1단계**<br>도메인·IPC 경계 확정 | 0단계 통과 후 제품 도메인 경계·불변식·계약 확정 | `story-core`, `provider-core`, `memory-core` 경계, 스키마 v1, 마이그레이션/롤백 전략, v1/v2 함정 ADR 기록 | v1 화면 목록 및 Kimi 디자인 초안 검토, 토큰·레이아웃·계약 Mock 하네스 설계(도메인/IPC 암묵 결정 금지) | 용어집, 불변식, ADR, 버전 IPC 계약서 + 생성된 `bindings.ts` + 골든 픽스처 합의 |
 | **2단계**<br>첫 세로 조각 & 공급자 기반 | 저장 → Task → 가짜/실공급자 → 화면 최소 종단 연결 | `crates/story-core`(최소 이야기·사건 로그·CoW 기초·단일 시계), `crates/provider-core`(어댑터 트레이트 + 1개 실공급자·스트리밍 + OS 키링 `secret_store` + 예산 가드) | `AppShell`, `Sidebar`, `Titlebar`, 설정(API 키·프로필·예산), 최소 `ChatView` (`bindings.ts`+Mock → 실IPC 전환) | 가짜·실공급자 1종 세로 시나리오 통과(Windows/Android) + 0단계 안정성 회귀 통과 |
 | **3단계**<br>핵심 이야기·서재·다중 공급자 | 완전한 대화, 중첩 CoW 분기, 서재, 프리셋, SillyTavern 가져오기, 전 공급자 | 중첩 CoW 분기/안전 삭제/휴지통/FTS5, `crates/tavern`, 나머지 공급자(OpenAI/Claude/Gemini/Vertex/NAI), 정규식/린트, 2-Zone 프롬프트·Cache Epoch 진단 | 캐릭터·페르소나·로어북·프리셋·이미지·정규식 화면, `BranchTree`, `ContextMeter`, 온보딩, i18n/a11y 검사 | **S6, S7-C, S10, S10-A(핵심), S10-B, S11/A/B** + 실공급자 캐시 실측 + 0단계 회귀 |
@@ -130,14 +130,14 @@
 
 | 단계 | 트랙 | 브랜치 | 산출물 | 게이트 |
 |---|---|---|---|---|
-| **0A** | 지휘자 + 아스트라 | `v3` | `plans/v3-plan.md`, `plans/v3-task-contract.md` 동결, v1 기준선 태그, 소크 수치 임계치·외부 오라클 명세 | 아스트라 **PASS** (완료) |
+| **0A** | 지휘자 + 아스트라 | `v3` | `plans/archive/v3-plan.md`, `plans/archive/v3-task-contract.md` 동결, v1 기준선 태그, 소크 수치 임계치·외부 오라클 명세 | 아스트라 **PASS** (완료) |
 | **0B** | 직렬 셸 | `v3` | `v3` 최소 워크스페이스 정리(`com.dilly311.sandcastle.v3`), 최우선 패닉 훅, OS 단독 잠금, `session.json`, WebView2/Android 텔레메트리, 비패닉 `setup()`, 범용 종료 가드 | Windows/Android 개발·패키지 빌드 성공 |
 | **0C** | 직렬 셸 검증 | `v3` | 빈 셸 패키지 스모크(시작/종료, `Starting` 중 닫기, 렌더러 종료 관측, JS 하트비트·마운트). 빈 셸 장애 시 엔진 통합 차단 | 빈 셸 예기치 않은 종료 0건 |
 | **0D** | 직렬 계약·바인딩 | `v3` | `*_v1` DTO·스텁 커맨드·`export-bindings` 구현, `src/lib/bindings.ts` 및 `plans/contracts/phase0-v1.fixtures.json` 커밋 | `export-bindings` 0-diff, `cargo check`, `pnpm check` 통과 |
 | **1** | 백엔드 (3과 병렬) | `v3-be/task-core` | 순수 Rust `crates/task-core`, 불변식 검사기, 결정적 가짜 워커, 자식 프로세스 강제 종료 테스트 하네스 | `cargo test -p task-core` (P0 11건 + P1 10건) + `clippy` 0경고 |
 | **3** | 프론트 (1과 병렬) | `v3-fe/task-harness` | 진단용 Task 하네스 UI, `taskStore.svelte.ts`(스냅샷+주기적 `task_revision_v1` 동기화), JS 오류/하트비트 브리지(골든 Mock 연결) | `pnpm check`, `pnpm test:run` 통과 |
 | **2** | 수직 통합 | `v3` | `v3-be/task-core` + `v3-fe/task-harness` 병합, 스텁→실구현 교체, Mock 해제, 강등 시작·범용 종료·Android 프로세스 스코프 연결 | `export-bindings` 0-diff, Rust IPC 통합 시험, `pnpm tauri dev` 실동작 확인 |
-| **4** | 패키지 소크·판정 | `v3` | `scripts/soak/` 외부 오라클 작성 및 Windows·Android 패키지 소크 실행(결함 주입은 전용 테스트 빌드 피처로 격리), `plans/v3-phase0-report.md` 기록 | **Windows**: 시작/종료 100회, 작업 중 강제종료 복구 20회, 30분 연속, 렌더러 종료, 릴리스 워커 패닉 격리<br>**Android**: 동일 횟수/시간 + 백그라운드/복귀·Activity 재생성·프로세스 사망 구분 검증<br>예상 외 종료·불변식 위반·자동 재실행 0건 (미실행 플랫폼은 `UNVERIFIED`로 통과 불가) |
+| **4** | 패키지 소크·판정 | `v3` | `scripts/soak/` 외부 오라클 작성 및 Windows·Android 패키지 소크 실행(결함 주입은 전용 테스트 빌드 피처로 격리), `plans/archive/v3-phase0-report.md` 기록 | **Windows**: 시작/종료 100회, 작업 중 강제종료 복구 20회, 30분 연속, 렌더러 종료, 릴리스 워커 패닉 격리<br>**Android**: 동일 횟수/시간 + 백그라운드/복귀·Activity 재생성·프로세스 사망 구분 검증<br>예상 외 종료·불변식 위반·자동 재실행 0건 (미실행 플랫폼은 `UNVERIFIED`로 통과 불가) |
 
 ### 필수 자동/패키지 테스트 체크리스트 (P0 11건 + P1 10건)
 - **P0**: ① 재개 후 구 시도 지연 완료 펜스 ② 체크포인트-취소 경합 고아 0건 ③ 동일 DB 이중 실행 차단 ④ 선기록(`MayHaveDispatched`) 후 전송 전 강제종료 ⑤ 외부 실행 후 커밋 전 강제종료 시 자동 재실행 0건 ⑥ 커밋 후 IPC 응답 유실 시 동일 `request_id` 멱등 복구 ⑦ 종료 중 DB 메일박스 포화 시 마감 내 종료·정직한 센티넬 ⑧ 패키지 앱 DB 초기화 실패 시 진단 셸 유지·정상 종료 ⑨ `Starting`/`InitializationFailed`/`Degraded`(DB 액터 손실 및 누수 워커+생존 액터 포함) 상태 창 닫기 ⑩ `Pending`/`Running` 강제종료→재시작→명시적 재개 시 동일 `spec_version`/`spec_json` 복원 ⑪ 릴리스 빌드 워커 패닉 생존 및 후속 작업 성공.

@@ -1,7 +1,7 @@
 # Sandcastle v3 — Phase 5 상세 설계서 (다중 표면 채널 · 시대 스킨 · 다시 읽기 · 일과/선톡)
 
 > **기준선**: Phase 4 완료 커밋 `b41f1f90` (`v3` 브랜치, Rust 127/127 · fault-inject 130/130 · clippy 0경고 · Vitest 52/52 · Windows 릴리스 스모크 4/4 · Android arm64 APK 통과 · 실제 `gemini-3-flash-preview` 3분할 추출·Tier 2 압축·0-호출 재사용 실측 통과)  
-> **영문 정본 계약서**: `plans/v3-phase5-contract.md` (Rev 5)  
+> **영문 정본 계약서**: `plans/archive/v3-phase5-contract.md` (Rev 5)  
 > **상태**: 확정 (PASS / APPROVED — GPT 아스트라 6.3 5라운드 P0 검토 완료, P0 0건)
 
 ---

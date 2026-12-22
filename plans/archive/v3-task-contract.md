@@ -1,7 +1,7 @@
 # Sandcastle v3 — Canonical Phase 0 Contract & Parallel Execution Spec (Approved)
 
 > **Approval**: `PASS / APPROVED` by GPT Astra 6.3 (`gpt-6.3-astra`, 0 P0 blockers remaining, 2026-12-20).
-> **Language**: English canonical reference for agent-to-agent execution (Antigravity Lead + GPT Astra 6.3 Partner). Korean master plan: `plans/v3-plan.md`.
+> **Language**: English canonical reference for agent-to-agent execution (Antigravity Lead + GPT Astra 6.3 Partner). Korean master plan: `plans/archive/v3-plan.md`.
 > **Baselines**: v1 `main` = `33e16141` (`v1-main`), current `v3` = `c8fd1dd8` (`v1-v3-branchpoint`), `v2-core` = `bb21669b` (+ uncommitted working tree). v2 force-close root cause remains **unconfirmed**.
 
 ---
@@ -22,14 +22,14 @@
 
 | Step | Mode | Branch | Deliverable | Gate |
 |---|---|---|---|---|
-| **0A** | Serial | `v3` | Freeze contract (`plans/v3-plan.md`, `plans/v3-task-contract.md`), tag v1 baselines, define numeric soak thresholds & external oracle spec. | Astra PASS (Done) |
+| **0A** | Serial | `v3` | Freeze contract (`plans/archive/v3-plan.md`, `plans/archive/v3-task-contract.md`), tag v1 baselines, define numeric soak thresholds & external oracle spec. | Astra PASS (Done) |
 | **0B** | Serial | `v3` | Clean `v3` to `["crates/task-core", "src-tauri"]` (`com.dilly311.sandcastle.v3`), release `panic = "unwind"`, `debug = 1`, `strip = false`, `#![deny(clippy::unwrap_used, clippy::expect_used)]`, earliest panic hook, OS exclusive DB lock, `session.json`, WebView2 `ProcessFailed`/`BrowserProcessExited` adapter, Android lifecycle + `ApplicationExitInfo` + `onRenderProcessGone` spike, non-panicking `setup()`, universal resource-driven shutdown guard. | Win + Android dev & packaged builds succeed |
 | **0C** | Serial | `v3` | Empty-shell packaged smoke tests (startup/close, close during `Starting`, renderer-kill telemetry, JS heartbeat/mount). Empty-shell failure blocks engine work. | 0 unexplained exits |
 | **0D** | Serial | `v3` | Implement `*_v1` DTOs, stub Tauri commands, `export-bindings`; commit `src/lib/bindings.ts` + `plans/contracts/phase0-v1.fixtures.json`. | `export-bindings` 0-diff, `cargo check`, `pnpm check` |
 | **1** | Parallel (with 3) | `v3-be/task-core` | Pure-Rust `crates/task-core`: private `state.rs`, `0001_tasks.sql`, supervised `DbActor`, fenced CAS `repo`, `TaskManager`, commit-first cancel, dual-level panic supervision, fake scripted executors, invariant checker, child-process crash fixture. | `cargo test -p task-core` (11 P0 + 10 P1) + `clippy` 0 warnings |
 | **3** | Parallel (with 1) | `v3-fe/task-harness` | Minimal Svelte 5 Diagnostic Harness UI + `taskStore.svelte.ts` (snapshot + 2s `task_revision_v1` reconciliation + attempt-matched progress) + JS error/heartbeat bridge against committed `bindings.ts` + golden mock. | `pnpm check`, `pnpm test:run` |
 | **2** | Serial Integration | `v3` | Merge `v3-be/task-core` & `v3-fe/task-harness`, replace command stubs with real engine, disable mocks, wire degraded startup + universal shutdown + Android process-scoped manager. | `export-bindings` 0-diff, Rust IPC integration tests, `pnpm tauri dev` smoke |
-| **4** | Qualification | `v3` | External oracle soak (`scripts/soak/`), packaged Windows & Android runs (fault injection feature-gated to test build only), evidence report `plans/v3-phase0-report.md`. | Win: 100x restart, 20x hard-kill, 30m soak, renderer kill, release panic containment; Android: same + bg/fg, Activity recreation vs process death. 0 unexpected exits, 0 invariant violations, 0 auto-resends. Unrun platform = `UNVERIFIED`. |
+| **4** | Qualification | `v3` | External oracle soak (`scripts/soak/`), packaged Windows & Android runs (fault injection feature-gated to test build only), evidence report `plans/archive/v3-phase0-report.md`. | Win: 100x restart, 20x hard-kill, 30m soak, renderer kill, release panic containment; Android: same + bg/fg, Activity recreation vs process death. 0 unexpected exits, 0 invariant violations, 0 auto-resends. Unrun platform = `UNVERIFIED`. |
 
 ---
 

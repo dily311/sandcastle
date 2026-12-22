@@ -1,0 +1,154 @@
+/* Sandcastle v3 design tokens.
+   Usage: import once (e.g. in app.css). On <html> set:
+     data-theme = "sketchbook" (default) | "blush"   -> which palette
+     data-mode  = "light" (default) | "dark"          -> light or dark version of it
+   Every theme defines the same color variables below, so components never change.
+   To add a theme: copy one theme's two blocks, rename the data-theme value, change the colors. */
+
+:root {
+  /* Typography */
+  --font-ui: 'Plus Jakarta Sans', system-ui, sans-serif;
+  --font-heading: 'Plus Jakarta Sans', system-ui, sans-serif;
+  --font-story: 'Plus Jakarta Sans', system-ui, sans-serif;
+  --fs-display: 2.5rem;
+  --fs-page-heading: 2.25rem;
+  --fs-section-heading: 1.5rem;
+  --fs-subsection-heading: 1.125rem;
+  --fs-body: 1rem;
+  --fs-story: 1.03rem;
+  --fs-secondary: 0.875rem;
+  --fs-caption: 0.75rem;
+  --fw-regular: 400;
+  --fw-medium: 600;
+  --fw-bold: 700;
+  --fw-heavy: 800;
+  --lh-ui: 1.5;
+  --lh-story: 1.8;
+
+  /* Spacing */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+  --space-8: 32px;
+  --space-10: 44px;
+
+  /* Radii */
+  --radius-sm: 8px;
+  --radius-md: 14px;
+  --radius-round: 50%; /* avatars and choice numbers only, never buttons */
+
+  /* Icons */
+  --icon-size: 18px;
+  --icon-size-sm: 15px;
+  --icon-stroke: 1.75;
+  --sticker-size: 26px;
+
+  /* Component dimensions */
+  --control-height: 32px;
+  --touch-target: 44px;
+  --topbar-height: 56px;
+  --sidebar-left-width: 272px;
+  --sidebar-right-width: 340px;
+  --narrative-max-width: 660px;
+  --choice-min-height: 96px;
+  --mobile-breakpoint: 900px; /* reference only: media queries can't read variables */
+
+  /* Shadows (use sparingly) */
+  --shadow-popover: 0 2px 6px rgba(60, 30, 20, 0.12);
+}
+
+/* Theme: Sketchbook (default) */
+:root,
+:root[data-theme="sketchbook"][data-mode="light"] {
+  --bg-app: #E9E9E6;
+  --bg-sidebar: #F6F6F3;
+  --bg-main: #FCFCFA;
+  --bg-sunken: #F0F0EC;
+  --bg-hover: #E6E6E1;
+  --bg-active: #E8E8E2;
+  --text-primary: #141414;
+  --text-secondary: #575753;
+  --accent: #F3CF6B;
+  --accent-contrast: #141414;
+  --accent-soft: #FCEDC2;
+  --mood-calm: #D9DEFB;
+  --mood-happy: #C5ECDB;
+  --mood-tense: #F9D0BC;
+  --mood-ink: #141414;
+  --danger: #A3372A;
+  --focus-ring: #141414;
+  --disabled-opacity: 0.5;
+  --overlay: rgba(20, 20, 20, 0.35);
+}
+
+:root[data-mode="dark"],
+:root[data-theme="sketchbook"][data-mode="dark"] {
+  --bg-app: #101010;
+  --bg-sidebar: #171717;
+  --bg-main: #1C1C1C;
+  --bg-sunken: #262626;
+  --bg-hover: #2F2F2F;
+  --bg-active: #333333;
+  --text-primary: #F2F2EE;
+  --text-secondary: #A9A9A3;
+  --accent: #E9C764;
+  --accent-contrast: #141414;
+  --accent-soft: #3E3520;
+  --mood-calm: #9AA6EE;
+  --mood-happy: #8ED3B4;
+  --mood-tense: #EDA88A;
+  --mood-ink: #141414;
+  --danger: #F09A86;
+  --focus-ring: #E9C764;
+  --disabled-opacity: 0.5;
+  --overlay: rgba(0, 0, 0, 0.5);
+}
+
+/* Theme: Blush */
+:root[data-theme="blush"],
+:root[data-theme="blush"][data-mode="light"] {
+  --bg-app: #F2E3DB;
+  --bg-sidebar: #F7ECE6;
+  --bg-main: #FCF6F2;
+  --bg-sunken: #F4E6DF;
+  --bg-hover: #EBD6CB;
+  --bg-active: #E9D3C7;
+  --text-primary: #3B2A24;
+  --text-secondary: #6E5348;
+  --accent: #7E5235;
+  --accent-contrast: #FFF8F3;
+  --accent-soft: #F4D6D0;
+  --mood-calm: #DADDF0;
+  --mood-happy: #CFE6D6;
+  --mood-tense: #F6CDBE;
+  --mood-ink: #3B2A24;
+  --danger: #9B3C2B;
+  --focus-ring: #7E5235;
+  --disabled-opacity: 0.5;
+  --overlay: rgba(30, 15, 10, 0.35);
+}
+
+:root[data-theme="blush"][data-mode="dark"] {
+  --bg-app: #211816;
+  --bg-sidebar: #291E1B;
+  --bg-main: #1B1412;
+  --bg-sunken: #2E221E;
+  --bg-hover: #382A25;
+  --bg-active: #45332B;
+  --text-primary: #F2E5DD;
+  --text-secondary: #C7AC9F;
+  --accent: #E6B48C;
+  --accent-contrast: #2A1A10;
+  --accent-soft: #4A302B;
+  --mood-calm: #A9AED6;
+  --mood-happy: #9CC7AC;
+  --mood-tense: #E3A892;
+  --mood-ink: #241713;
+  --danger: #EE9C86;
+  --focus-ring: #E6B48C;
+  --disabled-opacity: 0.5;
+  --overlay: rgba(0, 0, 0, 0.5);
+}

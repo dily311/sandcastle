@@ -1,7 +1,7 @@
 # Sandcastle v3 — Phase 3 상세 설계서 (서재 · SillyTavern `crates/tavern` · 정규식/린트 · 다중 공급자 · 2-Zone 캐시 고도화)
 
 > **기준선**: Phase 2 완료 커밋 `ab4ef653` (`v3` 브랜치, Rust 78/78 · fault-inject 81/81 · clippy 0경고 · Vitest 36/36 · Windows & Android arm64 릴리스 빌드 통과 · 실제 Vertex AI `gemini-3.8-flash` 종단 실호출 PASS)  
-> **영문 정본 계약서**: `plans/v3-phase3-contract.md` (Rev 4)  
+> **영문 정본 계약서**: `plans/archive/v3-phase3-contract.md` (Rev 4)  
 > **상태**: 확정 (PASS / APPROVED — GPT 아스트라 6.3 4라운드 P0 검토 완료, P0 0건)
 
 ---
@@ -36,7 +36,7 @@ Phase 0~2의 안정적 Task·Story/CoW·Memory MVCC·Vertex 세로 조각 위에
 
 ## 2. Stage A → B → C 병렬 실행 계획
 
-1. **검토 게이트**: GPT 아스트라 6.3에게 `plans/v3-phase3-contract.md` P0 검토 요청 (P0 0건 시 즉시 통과).
+1. **검토 게이트**: GPT 아스트라 6.3에게 `plans/archive/v3-phase3-contract.md` P0 검토 요청 (P0 0건 시 즉시 통과).
 2. **Stage A (지휘자 Antigravity, `v3`)**: Phase 3 DTO·스텁 10개·골든 픽스처(`plans/contracts/phase3-v1.fixtures.json`)·`src/lib/bindings.ts` 동결.
 3. **Stage B (병렬 워크트리)**:
    - **백엔드 (`v3-be/phase3-library-providers`, GPT 아스트라 6.3)**: `crates/tavern` + `0005_library_v1.sql` + `provider-core`(OpenAI/Gemini/Claude 어댑터 + 정확한 캐시 과금) + 2-Zone 프리셋/로어/정규식 조립기 + 실IPC 10개 + 전체 P0/S11/S7-C 테스트.

@@ -1,7 +1,7 @@
 # Full 30-Minute (1,800s) Windows Packaged Mixed Workload Soak Qualification
 #
 # Monitors real host PID, RSS MiB, PrivateMemory MiB, Handle count every 15s,
-# checks post-warmup (5m -> 30m) drift against plans/v3-task-contract.md thresholds,
+# checks post-warmup (5m -> 30m) drift against plans/archive/v3-task-contract.md thresholds,
 # verifies 0 WebView2 ProcessFailed records, cleanExit=true, exitCode=0, and invariants.
 
 param(

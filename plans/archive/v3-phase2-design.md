@@ -1,7 +1,7 @@
 # Sandcastle v3 — Phase 2 상세 설계서 (첫 세로 조각 & Vertex AI `gemini-3.8-flash` 공급자 기반)
 
 > **기준선**: Phase 1 완료 커밋 `034f384a` (`v3` 브랜치, Rust 54/54 · fault-inject 57/57 · clippy 0경고 · Vitest 29/29 · Windows 이중 DB 패키지 스모크 4/4 통과)  
-> **영문 정본 계약서**: `plans/v3-phase2-contract.md`  
+> **영문 정본 계약서**: `plans/archive/v3-phase2-contract.md`  
 > **실공급자 1종 확정**: **Google Vertex AI Gemini (`vertex`)**, 기본 검증 모델 **`gemini-3.8-flash`**  
 > **상태**: 확정 (`PASS / APPROVED` · 2026-12-20, GPT 아스트라 6.3 4차 검토 / 잔여 P0 차단 결함 0건)
 
@@ -45,7 +45,7 @@ Phase 0의 `TaskManager` 안정성과 Phase 1의 `story-core`/`memory-core`/`pro
 
 ## 3. Stage A → B → C 병렬 실행 계획
 
-1. **검토 게이트**: GPT 아스트라 6.3에게 `plans/v3-phase2-contract.md` P0 검토 요청 (P0 0건 시 즉시 통과).
+1. **검토 게이트**: GPT 아스트라 6.3에게 `plans/archive/v3-phase2-contract.md` P0 검토 요청 (P0 0건 시 즉시 통과).
 2. **Stage A (지휘자 Antigravity, `v3`)**: Phase 2 DTO·스텁 5개·골든 픽스처(`plans/contracts/phase2-v1.fixtures.json`)·`src/lib/bindings.ts` 동결.
 3. **Stage B (병렬 워크트리)**:
    - **백엔드 (`v3-be/phase2-vertical`, GPT 아스트라 6.3)**: `task-core::submit_custom`, `provider-core`(Windows 청킹 `PlatformSecretStore` + `VertexGeminiAdapter` + SSE + `FakeProviderAdapter` + 2-Zone 조립기), `0004_generation_v1.sql` (`held_drafts`), `src-tauri` `GenerateTaskExecutor` + 크래시 예산 정산 + 5개 실IPC + 전체 통합/로컬 HTTP 모의 Vertex 테스트.

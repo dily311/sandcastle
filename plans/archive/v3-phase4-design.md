@@ -1,7 +1,7 @@
 # Sandcastle v3 — Phase 4 상세 설계서 (3분할 기억 추출 · Tier 2/3 목격자 격리 압축 · 회상/순위 · 사용 기억 출처)
 
 > **기준선**: Phase 3 완료 커밋 `81f28b2d` (`v3` 브랜치, Rust 104/104 · fault-inject 107/107 · clippy 0경고 · Vitest 44/44 · Windows 릴리스 스모크 4/4 · Android arm64 APK 통과 · 4개 실 API 종단 통과)  
-> **영문 정본 계약서**: `plans/v3-phase4-contract.md` (Rev 5)  
+> **영문 정본 계약서**: `plans/archive/v3-phase4-contract.md` (Rev 5)  
 > **상태**: 확정 (PASS / APPROVED — GPT 아스트라 6.3 5라운드 P0 검토 완료, P0 0건)
 
 ---

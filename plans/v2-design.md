@@ -19,7 +19,7 @@
 
 이 문서는 설계만 다룬다. 코드는 바꾸지 않았다.
 
-단계별 실행 계획은 [v2-roadmap.md](v2-roadmap.md)에 있다.
+단계별 실행 계획은 [v2-roadmap.md](archive/v2-roadmap.md)에 있다.
 
 ## 북극성: 진짜 의도
 

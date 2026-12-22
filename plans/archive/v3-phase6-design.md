@@ -2,7 +2,7 @@
 
 > **상태**: 확정 (GPT 아스트라 6.3 최종 P0 검토 통과 — Rev 16, P0 0건)  
 > **기준 커밋**: `7e06d77c` (`v3` 브랜치, 0~5단계 100% 통과)  
-> **영문 정본 계약서**: `plans/v3-phase6-contract.md`
+> **영문 정본 계약서**: `plans/archive/v3-phase6-contract.md`
 
 ---
 
@@ -45,7 +45,7 @@
 
 | 트랙 | 담당 | 소유 범위 | 검증 기준 |
 |---|---|---|---|
-| **Stage A (계약 동결)** | 지휘자 (Antigravity) | `plans/v3-phase6-contract.md`, `plans/contracts/phase6-v1.fixtures.json`, `src-tauri/src/ipc/phase6_contract.rs`, `phase6_commands.rs`, `src/lib/bindings.ts` | GPT 아스트라 6.3 P0 0건 승인 + `export-bindings` 0-diff + 골든 픽스처 통과 |
+| **Stage A (계약 동결)** | 지휘자 (Antigravity) | `plans/archive/v3-phase6-contract.md`, `plans/contracts/phase6-v1.fixtures.json`, `src-tauri/src/ipc/phase6_contract.rs`, `phase6_commands.rs`, `src/lib/bindings.ts` | GPT 아스트라 6.3 P0 0건 승인 + `export-bindings` 0-diff + 골든 픽스처 통과 |
 | **Stage B 백엔드** | GPT 아스트라 6.3 | `Cargo.toml`, `crates/sync-core/**`, `crates/story-core/**`, `src-tauri/**` | `cargo test --workspace`, `--features phase0-fault-inject`, `clippy -D warnings` 0경고, `bindings.ts` 0-diff |
 | **Stage B 테스트 프론트** | Gemini Helium | `src/lib/ipc/phase6Mock.ts`, `src/lib/phase6Store.svelte.ts`, `src/lib/components/SyncBackupTab.svelte`, `src/lib/phase6Store.test.ts`, `src/App.svelte`, `src/App.test.ts` | `pnpm check` 0오류, `pnpm build`, Vitest 전량 통과 |
 | **Stage C 수직 통합 & 최종 릴리스 검증** | 지휘자 (Antigravity) | `v3` 병합, 전체 Rust/Vitest/Clippy, Windows 릴리스+스모크(4/4), Android arm64 APK, 실공급자 포함 S1~S12 최종 검증 | 전 플랫폼 통과 + Phase 0 안정성 회귀 0건 |

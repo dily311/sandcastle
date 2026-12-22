@@ -1,7 +1,7 @@
 # Sandcastle v3 — Phase 1 상세 설계서 (도메인·IPC 경계 확정 및 기반 구현)
 
 > **기준선**: Phase 0 완료 커밋 `cfa2f856` (검증 바이너리 `1aa59bfd`, Windows + Android 16 실기기 자격 게이트 100% 통과)  
-> **영문 정본 계약서 (에이전트 간 협업용)**: `plans/v3-phase1-contract.md`  
+> **영문 정본 계약서 (에이전트 간 협업용)**: `plans/archive/v3-phase1-contract.md`  
 > **상태**: 확정 (`PASS / APPROVED` · 2026-12-20, GPT 아스트라 6.3 8차 검토 / 잔여 P0 차단 결함 0건)
 
 ---
@@ -134,7 +134,7 @@ Phase 0 커맨드 10개는 **무변경 100% 보존**하고, 아래 도메인 경
 
 ## 7. Stage A → B → C 병렬 실행 계획
 
-1. **검토 게이트**: GPT 아스트라 6.3에게 `plans/v3-phase1-contract.md` P0 검토 요청 (P0 0건 시 즉시 통과).
+1. **검토 게이트**: GPT 아스트라 6.3에게 `plans/archive/v3-phase1-contract.md` P0 검토 요청 (P0 0건 시 즉시 통과).
 2. **Stage A (지휘자 Antigravity, `v3`)**: Phase 1 DTO·스텁 커맨드·골든 픽스처(`plans/contracts/phase1-v1.fixtures.json`)·`src/lib/bindings.ts` 생성 및 0-diff 커밋.
 3. **Stage B (병렬 워크트리)**:
    - **백엔드 (`v3-be/phase1-domain`, GPT 아스트라 6.3)**: `crates/story-core`, `crates/memory-core`, `crates/provider-core` 구현 + `src-tauri` 통합(이중 DB 액터·통합 종료 드레인·실구현 교체) + S6/S7-B/S7-C/S10/S10-A1..A7 단위/통합 테스트 + `clippy -D warnings`.
