@@ -131,7 +131,7 @@
 		width: 2.5rem;
 		height: 2.25rem;
 		background: var(--accent);
-		color: var(--accent-icon);
+		color: var(--accent-contrast);
 	}
 	.writing :global(button),
 	.writing :global(button:hover:enabled) {
