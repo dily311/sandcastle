@@ -343,7 +343,7 @@ export function createPhase2MockHandlers(
 				id: "mock-gen-" + bridge.nextSerial(),
 				requestId: input.requestId,
 				taskType: "generate_v1",
-				scopeKey: `${input.storyId}:${input.channel}`,
+				scopeKey: `story:${input.storyId}:${input.channel}`,
 				specVersion: 1,
 				status: "pending",
 				version: "1",

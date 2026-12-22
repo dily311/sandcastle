@@ -52,6 +52,7 @@ type Phase1Commands = Pick<
 	| "storyListPeopleV1"
 	| "storyCreateV1"
 	| "storyListV1"
+	| "storyTimelinePageV1"
 	| "storyUpdateV1"
 	| "storyUpdatePersonV1"
 	| "personSetAssetsV1"
@@ -825,6 +826,27 @@ export function createPhase1MockState(requireReady: () => void): Phase1MockConte
 			};
 		},
 
+		storyTimelinePageV1: async input => {
+			requireReady();
+			const story = getStory(input.storyId);
+			const viewers = input.viewerIds ?? [];
+			const seen = resolveEvents(input.storyId).filter(
+				e =>
+					!e.deleted && !e.purged && (!input.channel || e.channel === input.channel) && viewers.every(v => e.audienceIds.includes(v)) &&
+					(!input.beforeSeq || BigInt(e.seq) < BigInt(input.beforeSeq)) && (!input.afterSeq || BigInt(e.seq) > BigInt(input.afterSeq)),
+			);
+			const limit = input.limit ?? 50;
+			const page = input.afterSeq ? seen.slice(0, limit) : seen.slice(-limit);
+			return structuredClone({
+				story: { ...story, clock: computeClock(story) },
+				databaseId,
+				revision: revision.toString(),
+				events: page,
+				hasMore: seen.length > limit,
+				nextBeforeSeq: page[0]?.seq ?? null,
+				nextAfterSeq: page.at(-1)?.seq ?? null,
+			});
+		},
 		storyPreviewsV1: async storyIds => {
 			requireReady();
 			return storyIds.map(storyId => {

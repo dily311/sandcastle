@@ -1182,7 +1182,7 @@ export function createPhase5MockHandlers(
 						id: "mock-proactive-" + bridge.nextSerial(),
 						requestId,
 						taskType: "proactive_deliver_v1",
-						scopeKey: `${ev.storyId}:${ev.channel}`,
+						scopeKey: `story:${ev.storyId}:${ev.channel}`,
 						specVersion: 1,
 						status: "pending",
 						version: "1",

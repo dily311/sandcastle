@@ -1,28 +1,28 @@
 <script lang="ts">
-	import type { CastMemberV1, StoryRecordV1_Serialize as Story } from "$/lib/bindings";
+	import type { StoryRecordV1_Serialize as Story } from "$/lib/bindings";
 	import { language, t } from "$/i18n/index.svelte";
-	import { showError } from "$/ui/notices.svelte";
+	import Face from "$/ui/Face.svelte";
+	import AddCast from "./AddCast.svelte";
+	import { href } from "./router.svelte";
 	import { useApp } from "./state.svelte";
 
 	let { story }: { story: Story } = $props();
 	const app = useApp();
-	let cast = $state.raw<CastMemberV1[]>([]);
+	const cast = $derived(app.castOf(story.id).flatMap(id => app.person(id) ?? []));
 	const time = $derived(new Date(Number(story.clock.effectiveClockAtMs)).toLocaleString(language(), { dateStyle: "long", timeStyle: "short" }));
-
-	$effect(() => {
-		let current = true;
-		app.commands.storyListCastV1(story.id).then(
-			found => current && (cast = found),
-			error => current && showError(t("error.load"), error),
-		);
-		return () => (current = false);
-	});
 </script>
 
 <aside aria-label={t("side.right")}>
 	<dl>
 		<div><dt>{t("story.persona")}</dt><dd>{app.person(story.personaId)?.name ?? t("story.nobody")}</dd></div>
-		<div><dt>{t("story.cast")}</dt><dd>{cast.filter(c => c.personId !== story.personaId).map(c => c.name).join(", ") || t("story.nobody")}</dd></div>
+		<div>
+			<dt class="cast">{t("story.cast")}<AddCast {story} /></dt>
+			{#each cast as person (person.id)}
+				<dd><a href={href({ page: "characters", id: person.id })}><Face {person} size="1.5rem" />{person.name}</a></dd>
+			{:else}
+				<dd>{t("story.nobody")}</dd>
+			{/each}
+		</div>
 		<div><dt>{t("story.clock")}</dt><dd>{time}</dd></div>
 	</dl>
 </aside>
@@ -50,5 +50,19 @@
 	dd {
 		margin: 0;
 		font-size: var(--fs-secondary);
+	}
+	.cast {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+	}
+	a {
+		display: flex;
+		align-items: center;
+		gap: var(--space-2);
+		min-height: 2rem;
+	}
+	a:hover {
+		text-decoration: underline;
 	}
 </style>

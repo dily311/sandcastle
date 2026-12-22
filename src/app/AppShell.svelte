@@ -6,7 +6,7 @@
 	import PeoplePage from "$/pages/PeoplePage.svelte";
 	import SoonPage from "$/pages/SoonPage.svelte";
 	import StoriesPage from "$/pages/StoriesPage.svelte";
-	import StoryPage from "$/pages/StoryPage.svelte";
+	import StoryPage from "$/pages/story/StoryPage.svelte";
 	import { useApp } from "./state.svelte";
 	import { createDrawers } from "./drawer.svelte";
 	import LeftSidebar from "./LeftSidebar.svelte";
@@ -123,7 +123,7 @@
 	.shell {
 		position: relative;
 		display: flex;
-		height: 100%;
+		height: calc(100% - var(--keyboard));
 		overflow: hidden;
 	}
 	main {

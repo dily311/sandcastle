@@ -3,13 +3,14 @@
 	import { useApp } from "$/app/state.svelte";
 	import { t } from "$/i18n/index.svelte";
 	import EmptyState from "$/ui/EmptyState.svelte";
+	import StoryView from "./StoryView.svelte";
 
 	let { story }: { story: Story | undefined } = $props();
 	const app = useApp();
 </script>
 
 {#if story}
-	<EmptyState title={t("soon.title")} body={t("soon.body")} />
+	{#key story.id}<StoryView {story} />{/key}
 {:else if app.loaded}
 	<EmptyState title={t("stories.missing")} body={t("stories.missingBody")} />
 {/if}

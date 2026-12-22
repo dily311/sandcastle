@@ -37,6 +37,21 @@ export function createLayout() {
 	let narrow = $state(query.matches);
 	const onchange = () => (narrow = query.matches);
 	query.addEventListener("change", onchange);
+	const viewport = window.visualViewport;
+	/** On Android the keyboard covers the page instead of making it smaller. */
+	const fit = () => {
+		const covered = Math.round(window.innerHeight - viewport!.height * viewport!.scale);
+		const { style } = document.documentElement;
+		if (covered > 60) {
+			style.setProperty("--keyboard", `${covered}px`);
+			style.setProperty("--safe-bottom", "0px");
+			window.scrollTo(0, 0);
+		} else {
+			style.removeProperty("--keyboard");
+			style.removeProperty("--safe-bottom");
+		}
+	};
+	viewport?.addEventListener("resize", fit);
 	const save = () => localStorage.setItem(KEY, JSON.stringify({ open, width }));
 
 	return {
@@ -55,6 +70,7 @@ export function createLayout() {
 		},
 		destroy() {
 			query.removeEventListener("change", onchange);
+			viewport?.removeEventListener("resize", fit);
 		},
 	};
 }

@@ -27,8 +27,6 @@ import type {
 	TavernExportResultV1,
 	TavernImportChatJsonlInputV1_Deserialize,
 	TavernImportChatJsonlResultV1,
-	TimelinePageInputV1_Deserialize,
-	TimelinePageV1_Serialize,
 	UpdatePersonInputV1_Deserialize,
 	UpdateStoryInputV1_Deserialize,
 	commands,
@@ -43,7 +41,6 @@ type Stage12Commands = Pick<
 	| "readAnnotationDeleteV1"
 	| "scheduleListRoutinesV1"
 	| "scheduleDeleteRoutineV1"
-	| "storyTimelinePageV1"
 	| "storyListSwipesV1"
 	| "scheduleDelayedReplyV1"
 	| "generateActionV1"
@@ -192,18 +189,6 @@ export function createStage12MockHandlers(requireStoryReady: () => void): Stage1
 		scheduleDeleteRoutineV1: async (_input: DeleteRoutineInputV1): Promise<null> => {
 			requireStoryReady();
 			return null;
-		},
-		storyTimelinePageV1: async (input: TimelinePageInputV1_Deserialize): Promise<TimelinePageV1_Serialize> => {
-			requireStoryReady();
-			return {
-				story: mockStory(input.storyId),
-				databaseId: "mock-db",
-				revision: "1",
-				events: [],
-				hasMore: false,
-				nextBeforeSeq: null,
-				nextAfterSeq: null,
-			};
 		},
 		storyListSwipesV1: async (_storyId: string, _eventSeq: string): Promise<EventSwipeV1[]> => {
 			requireStoryReady();

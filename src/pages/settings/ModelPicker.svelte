@@ -6,7 +6,7 @@
 	import { dollars } from "$/ui/money";
 	import TextField from "$/ui/TextField.svelte";
 
-	let { profile, onpick }: { profile: Profile; onpick: (model: CatalogModel) => void } = $props();
+	let { profile, current = profile.defaultModel, onpick }: { profile: Profile; current?: string; onpick: (model: CatalogModel) => void } = $props();
 	const app = useApp();
 	/** Some services list hundreds. Typing narrows them down. */
 	const SHOWN = 60;
@@ -24,7 +24,7 @@
 </script>
 
 {#snippet option(model: CatalogModel, label: string, detail: string)}
-	<button type="button" role="option" aria-selected={model.id === profile.defaultModel} onclick={() => onpick(model)}><b>{label}</b><span>{detail}</span></button>
+	<button type="button" role="option" aria-selected={model.id === current} onclick={() => onpick(model)}><b>{label}</b><span>{detail}</span></button>
 {/snippet}
 
 <div class="picker">

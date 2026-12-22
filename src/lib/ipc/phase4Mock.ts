@@ -448,7 +448,7 @@ export function createPhase4MockHandlers(
 				id: "mock-mem-ext-" + bridge.nextSerial(),
 				requestId,
 				taskType: "memory_extract_v1",
-				scopeKey: `${storyId}:${channel}`,
+				scopeKey: `story:${storyId}:${channel}`,
 				specVersion: 1,
 				status: "pending",
 				version: "1",

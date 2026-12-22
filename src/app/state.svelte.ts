@@ -1,5 +1,6 @@
 import { createContext } from "svelte";
 import type {
+	CatalogModelV1_Serialize as CatalogModel,
 	AppSettingsV1_Serialize as Settings,
 	PersonRecordV1_Serialize as Person,
 	StoryRecordV1_Serialize as Story,
@@ -11,7 +12,7 @@ import { showError, showInfo } from "$/ui/notices.svelte";
 import { applyAppearance } from "./appearance.svelte";
 import { base64, pick, shrink, stage } from "./files";
 import { createLayout } from "./layout.svelte";
-import { assetsOf } from "./people";
+import { assetsOf, generationOf, parse } from "./people";
 import { createPictures } from "./pictures";
 import { createProviders } from "./providers.svelte";
 import { createRouter } from "./router.svelte";
@@ -214,6 +215,37 @@ export function createApp(transport: TaskTransport) {
 			return created;
 		},
 		story: (id: string) => stories.find(s => s.id === id),
+		/** Takes in what a story became while it was read or written. */
+		keepStory(saved: Story) {
+			const known = stories.find(s => s.id === saved.id);
+			if (known && known.updatedAtMs !== saved.updatedAtMs) stories = stories.map(s => (s.id === saved.id ? saved : s));
+		},
+		/** What a story writes with: its own choice while that provider exists, then the app's. */
+		generation(id: string) {
+			const saved = generationOf(this.story(id) ?? { metaJson: "{}" });
+			const own = providers.get(saved.profileId);
+			const profile = own ?? providers.get(settings?.defaultProfileId) ?? providers.list[0];
+			return profile && { profile, model: (own && saved.model) || profile.defaultModel };
+		},
+		async setGeneration(id: string, profileId: string, model: string, listed?: CatalogModel) {
+			try {
+				if (listed?.source === "offered" && listed.price) await providers.setPrice(profileId, model, listed.price);
+				const metaJson = JSON.stringify({ ...parse(this.story(id)?.metaJson ?? "{}"), generation: { profileId, model } });
+				this.keepStory(await commands.storyUpdateV1({ id, metaJson }));
+			} catch (error) {
+				showError(t("error.save"), error);
+			}
+		},
+		async addCast(id: string, personId: string) {
+			try {
+				await commands.storyAddCastMemberV1(id, personId);
+				casts = new Map(casts).set(id, [...(casts.get(id) ?? []), personId]);
+			} catch (error) {
+				showError(t("error.save"), error);
+			}
+		},
+		/** What was typed and not sent yet, by story. */
+		unsent: new Map<string, string>(),
 		/** The story in the list that `id` belongs to. */
 		mainStory(id: string) {
 			let story = stories.find(s => s.id === id);

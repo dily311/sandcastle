@@ -395,6 +395,103 @@ describe("앱 뼈대", () => {
 		});
 	});
 
+	describe("이야기 쓰기", () => {
+		async function open(transport = createMockTransport()) {
+			history.replaceState(null, "", "#/story/story-root");
+			render(App, { transport });
+			await nav();
+			const main = within(screen.getByRole("main"));
+			await main.findByText(/meet at the bookstore/);
+			await fireEvent.click(main.getByRole("button", { name: "등장인물 더하기" }));
+			await fireEvent.click(main.getByRole("menuitem", { name: "Yuna" }));
+			const input = await main.findByRole("textbox", { name: "다음에 무슨 일이 일어날까요?" });
+			return { transport, main, input, say: (value: string) => fireEvent.input(input, { target: { value } }) };
+		}
+
+		it("보낸 말에 답이 흘러나오고, 끝나면 이야기에 남는다", async () => {
+			const { transport, main, input, say } = await open();
+			const start = vi.spyOn(transport.commands, "generateStartV1");
+			await say("같이 가자");
+			await fireEvent.keyDown(input, { key: "Enter" });
+			expect(await main.findByText("같이 가자")).toBeInTheDocument();
+			expect(input).toHaveValue("");
+			expect(await main.findByRole("region", { name: "쓰는 중…" })).toBeInTheDocument();
+			expect(main.getByRole("button", { name: "멈추기" })).toBeInTheDocument();
+			await waitFor(() => expect(main.queryByRole("region", { name: "쓰는 중…" })).toBeNull());
+			expect(main.getAllByText(/ready to continue the scene/)).toHaveLength(1);
+			const sent = start.mock.calls[0][0];
+			expect(sent.userMessageBody).toBe("같이 가자");
+			expect(sent.audienceIds).toEqual(expect.arrayContaining([sent.userActorId, ...sent.speakerIds]));
+			expect(start).toHaveBeenCalledOnce();
+		});
+
+		it("빈칸으로 보내면 말없이 이어 간다. 한글을 조합하는 중의 Enter는 보내지 않는다", async () => {
+			const { transport, main, input, say } = await open();
+			const start = vi.spyOn(transport.commands, "generateStartV1");
+			await say("안");
+			await fireEvent.keyDown(input, { key: "Enter", isComposing: true });
+			expect(start).not.toHaveBeenCalled();
+			await say("");
+			await fireEvent.click(main.getByRole("button", { name: "이어 가기" }));
+			await waitFor(() => expect(start).toHaveBeenCalledOnce());
+			expect(start.mock.calls[0][0]).toMatchObject({ userMessageBody: null, userActorId: null });
+		});
+
+		it("멈추면 쓰던 만큼을 남길 수 있다", async () => {
+			const { main, say } = await open();
+			await say("잠깐");
+			await fireEvent.click(main.getByRole("button", { name: "보내기" }));
+			await main.findByText(/Responding in/);
+			await fireEvent.click(main.getByRole("button", { name: "멈추기" }));
+			const stopped = within(await main.findByRole("group", { name: "답을 멈췄습니다." }));
+			await fireEvent.click(stopped.getByRole("button", { name: "여기까지 남기기" }));
+			await waitFor(() => expect(main.queryByRole("group", { name: "답을 멈췄습니다." })).toBeNull());
+			expect(main.getAllByText(/Responding in/)).toHaveLength(1);
+			expect(main.getByRole("button", { name: "이어 가기" })).toBeInTheDocument();
+		});
+
+		it("보내지 못하면 이유를 보여 주고 쓴 글을 돌려준다", async () => {
+			const { transport, input, say } = await open();
+			const start = vi.spyOn(transport.commands, "generateStartV1").mockRejectedValueOnce({ code: "BUDGET_EXCEEDED", message: "limit", retryable: false });
+			await say("긴 편지");
+			await fireEvent.keyDown(input, { key: "Enter" });
+			expect(await screen.findByRole("alert")).toHaveTextContent("BUDGET_EXCEEDED");
+			expect(input).toHaveValue("긴 편지");
+			await fireEvent.keyDown(input, { key: "Enter" });
+			await waitFor(() => expect(start).toHaveBeenCalledTimes(2));
+			expect(start.mock.calls[1][0].requestId).toBe(start.mock.calls[0][0].requestId);
+		});
+
+		it("쓰는 동안 이야기가 바뀌면 답을 보류하고, 고르면 넣는다", async () => {
+			const { main, say } = await open();
+			await say("[conflict] 어디야?");
+			await fireEvent.click(main.getByRole("button", { name: "보내기" }));
+			const reply = () => main.getAllByRole("group", { name: "보류된 답" }).find(g => /어디야|conflict/.test(g.textContent ?? ""))!;
+			await waitFor(() => expect(reply()).toBeTruthy());
+			const before = main.getAllByRole("group", { name: "보류된 답" }).length;
+			await fireEvent.click(within(reply()).getByRole("button", { name: "이야기에 넣기" }));
+			await waitFor(() => expect(main.queryAllByRole("group", { name: "보류된 답" })).toHaveLength(before - 1));
+			expect(main.getByText(/ready to continue the scene/)).toBeInTheDocument();
+		});
+
+		it("이야기마다 모델을 고르고, 다른 이야기는 그대로다", async () => {
+			const transport = createMockTransport();
+			const profile = await transport.commands.providerUpsertProfileV1({ name: "내 AI", providerKind: "openai", baseUrl: "https://example.com", defaultModel: "mock/known", maxContextTokens: 32000, maxOutputTokens: 4000, enabled: true });
+			await transport.commands.providerSetSecretV1(profile.id, "mock");
+			const { main } = await open(transport);
+			await fireEvent.click(main.getByRole("button", { name: "이 이야기의 모델" }));
+			const dialog = within(screen.getByRole("dialog"));
+			await fireEvent.change(dialog.getByRole("combobox", { name: "공급자" }), { target: { value: profile.id } });
+			expect(await dialog.findByText("mock/known")).toBeInTheDocument();
+			await fireEvent.click(dialog.getByRole("button", { name: "모델 고르기" }));
+			await fireEvent.click(await dialog.findByRole("option", { name: /mock\/offered/ }));
+			expect(await dialog.findByText("mock/offered")).toBeInTheDocument();
+			const stories = await transport.commands.storyListV1(false);
+			expect(stories.find(s => s.id === "story-root")!.metaJson).toContain("mock/offered");
+			expect((await transport.commands.providerListProfilesV1()).every(p => p.defaultModel !== "mock/offered")).toBe(true);
+		});
+	});
+
 	describe("캐릭터와 페르소나", () => {
 		const card = { spec: "chara_card_v2", data: { name: "하루", description: "등대지기", first_mes: "{{user}}, 왔구나. 나는 {{char}}야.", alternate_greetings: ["비가 오네."], extensions: { kept: 1 } } };
 		/** Answers the next file window with these files. */

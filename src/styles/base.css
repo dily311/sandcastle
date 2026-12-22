@@ -1,5 +1,7 @@
 :root {
 	/* The system bars overlap the page on phones. */
+	/* How much of the page the keyboard covers. `layout.svelte.ts` measures it. */
+	--keyboard: 0px;
 	--safe-top: env(safe-area-inset-top, 0px);
 	--safe-bottom: env(safe-area-inset-bottom, 0px);
 	--safe-left: env(safe-area-inset-left, 0px);
