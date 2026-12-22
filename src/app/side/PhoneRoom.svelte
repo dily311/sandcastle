@@ -153,7 +153,7 @@
 	<IconButton icon="back" label={t("phone.back")} onclick={onback} />
 	{#if people[0]}<Face person={people[0]} size="1.75rem" />{/if}
 	<b>{thread.title}</b>
-	<span class="end">{#if oncall}<IconButton icon="call" label={t("call.start")} disabled={!ready} onclick={oncall} />{/if}<IconButton icon="stories" label={t(daily ? "phone.meetNew" : "phone.meet")} disabled={!room.events.length || room.writing} onclick={() => (meeting = true)} /></span>
+	<span class="end">{#if oncall}<IconButton icon="call" label={t("call.start")} disabled={!ready} onclick={oncall} />{/if}<IconButton icon="characters" label={t(daily ? "phone.meetNew" : "phone.meet")} disabled={!room.events.length || room.writing} onclick={() => (meeting = true)} /></span>
 </header>
 <div class="messages" bind:this={list}>
 	{#each room.events as event, i (event.seq)}
