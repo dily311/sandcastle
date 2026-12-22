@@ -7,7 +7,7 @@
 
 	/** Makes one picture of the marked messages. `list` shows only those while `shooting`. */
 	let { list, count, anonymous = $bindable(), shooting = $bindable(), onclose }: { list: HTMLElement; count: number; anonymous: boolean; shooting: boolean; onclose: () => void } = $props();
-	async function shoot(): Promise<Blob | null> {
+	async function shoot(): Promise<Blob> {
 		shooting = true;
 		await tick();
 		try {
@@ -18,27 +18,28 @@
 				if (color !== "transparent" && !/, 0\)$/.test(color)) ground = color;
 			}
 			// Putting the Korean font into the picture takes many seconds.
-			return await toBlob(list, { pixelRatio: 2, skipFonts: true, width: list.offsetWidth, height: list.scrollHeight, backgroundColor: ground || "white" });
+			const picture = await toBlob(list, { filter: node => !node.classList?.contains("away"), pixelRatio: 2, skipFonts: true, width: list.offsetWidth, height: list.scrollHeight, backgroundColor: ground || "white" });
+			if (!picture) throw new Error("no picture");
+			return picture;
 		} finally {
 			shooting = false;
 		}
 	}
-	async function use(what: (picture: Blob) => Promise<unknown>) {
+	async function use(what: () => Promise<unknown>) {
 		try {
-			const picture = await shoot();
-			if (!picture) throw new Error("no picture");
-			await what(picture);
+			await what();
 			onclose();
 		} catch (error) {
 			showError(t("capture.failed"), error);
 		}
 	}
-	const save = () => use(picture => saveFile(`capture-${new Date().toISOString().slice(0, 19).replace(/[-:T]/g, "")}.png`, picture));
-	const copy = () => use(async picture => (await navigator.clipboard.write([new ClipboardItem({ "image/png": picture })]), showInfo(t("entry.copied"))));
+	const save = () => use(async () => saveFile(`capture-${new Date().toISOString().slice(0, 19).replace(/[-:T]/g, "")}.png`, await shoot()));
+	// The clipboard only listens right after the press, so it gets a promise of the picture.
+	const copy = () => use(async () => (await navigator.clipboard.write([new ClipboardItem({ "image/png": shoot() })]), showInfo(t("entry.copied"))));
 </script>
 
 <div role="toolbar" aria-label={t("capture.title")}>
-	<span>{count ? t("story.picked", { count: String(count) }) : t("capture.pick")}</span>
+	<span role="status">{shooting ? t("capture.making") : count ? t("story.picked", { count: String(count) }) : t("capture.pick")}</span>
 	<label><input type="checkbox" bind:checked={anonymous} />{t("capture.anonymous")}</label>
 	<p>
 		<Button onclick={onclose}>{t("common.cancel")}</Button>

@@ -1176,4 +1176,5 @@ export const en: Record<keyof typeof ko, string> = {
 	"capture.mark": "Pick for the capture",
 	"capture.anonymous": "Hide names",
 	"capture.failed": "Could not capture",
+	"capture.making": "Making…",
 };

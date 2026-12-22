@@ -1174,4 +1174,5 @@ export const ko = {
 	"capture.mark": "캡처할 메시지로 선택",
 	"capture.anonymous": "이름 숨기기",
 	"capture.failed": "캡처하지 못했습니다",
+	"capture.making": "만드는 중…",
 };
