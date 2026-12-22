@@ -183,7 +183,7 @@ struct ChapterSummary {
     text: String,
     off: bool,
 }
-const CHAPTER: &str = "chapter";
+pub(crate) const CHAPTER: &str = "chapter";
 impl Chapters {
     fn of(meta_json: &str) -> Self {
         let mut meta: Value = serde_json::from_str(meta_json).unwrap_or_default();

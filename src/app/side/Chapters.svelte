@@ -2,18 +2,17 @@
 	import type { StoryRecordV1_Serialize as Story } from "$/lib/bindings";
 	import { language, t } from "$/i18n/index.svelte";
 	import Button from "$/ui/Button.svelte";
-	import Dialog from "$/ui/Dialog.svelte";
 	import Icon from "$/ui/Icon.svelte";
 	import IconButton from "$/ui/IconButton.svelte";
 	import Menu, { type MenuItem } from "$/ui/Menu.svelte";
 	import { showError } from "$/ui/notices.svelte";
-	import Picker from "$/ui/Picker.svelte";
+	import NameDialog from "$/ui/NameDialog.svelte";
 	import Picture from "$/ui/Picture.svelte";
 	import Switch from "$/ui/Switch.svelte";
-	import TextField from "$/ui/TextField.svelte";
 	import { moment as when } from "$/ui/time";
 	import { chapterNotesOf } from "../people";
 	import { useApp } from "../state.svelte";
+	import { removeBanner, removeChapter, renameChapter } from "./chapters";
 	import { createChronicle } from "./chronicle.svelte";
 	import { plain, type Section } from "./moments";
 	import Panel from "./Panel.svelte";
@@ -28,10 +27,7 @@
 	const open = $derived(picked === undefined ? chronicle.sections.at(-1)?.seq : picked);
 	let editing = $state<string | null>(null);
 	let draft = $state("");
-	let dialog = $state<{ rename: string | null } | null>(null);
-	let title = $state("");
-	/** The entry a new chapter follows. */
-	let after = $state("");
+	let renaming = $state.raw<Section | null>(null);
 
 	const reader = $derived(app.readerOf(story.id));
 	const bookmarks = $derived(app.marks.of(story.id));
@@ -54,41 +50,10 @@
 	const name = (section: Section) => section.title || t("chapters.opening");
 	const save = (change: Partial<typeof notes>) => app.patchStoryMeta(story.id, { chapters: { ...notes, ...change } });
 	const summarize = (seq: string, change: Partial<{ text: string; off: boolean }>) => save({ summaries: { ...notes.summaries, [seq]: { ...(notes.summaries[seq] ?? { text: "", off: false }), ...change } } });
-	const without = <T,>(all: Record<string, T>, seq: string) => Object.fromEntries(Object.entries(all).filter(([key]) => key !== seq));
-
-	async function write(work: () => Promise<unknown>) {
-		try {
-			await work();
-		} catch (error) {
-			showError(t("error.save"), error);
-		}
-		app.touch();
-	}
-	/** A chapter can start at any moment, or with what comes next. */
-	const places = $derived([{ value: "", label: t("chapters.next") }, ...chronicle.moments.toReversed().map(m => ({ value: m.after, label: m.title, detail: when(m.from, language()) }))]);
-	function ask(rename: Section | null) {
-		title = rename?.title ?? t("chapters.numbered", { count: String(chronicle.sections.length + 1) });
-		after = "";
-		dialog = { rename: rename?.seq ?? null };
-	}
-	function submit(e: SubmitEvent) {
-		e.preventDefault();
-		if (!title.trim() || !dialog) return;
-		const { rename } = dialog;
-		const last = chronicle.events.at(-1)?.seq ?? "0";
-		const audienceIds = [...new Set([story.personaId, ...app.castOf(story.id)].filter(id => id !== null))];
-		dialog = null;
-		picked = undefined;
-		void write(() => (rename ? commands.chapterRenameV1({ storyId: story.id, chapterSeq: rename, newTitle: title.trim() }) : commands.chapterSplitV1({ storyId: story.id, afterSeq: after || last, title: title.trim(), audienceIds })));
-	}
-	async function remove(section: Section) {
-		await write(() => commands.chapterDeleteV1({ storyId: story.id, chapterSeq: section.seq }));
-		await save({ summaries: without(notes.summaries, section.seq), banners: without(notes.banners, section.seq) });
-	}
 	const menu = (section: Section): MenuItem[] => [
-		...(section.seq === "0" ? [] : [{ label: t("stories.rename"), icon: "edit" as const, run: () => ask(section) }]),
-		...(notes.banners[section.seq] ? [{ label: t("chapters.noBanner"), icon: "image" as const, run: () => save({ banners: without(notes.banners, section.seq) }) }] : []),
-		...(section.seq === "0" ? [] : [{ label: t("chapters.remove"), icon: "trash" as const, danger: true, run: () => remove(section) }]),
+		...(section.seq === "0" ? [] : [{ label: t("stories.rename"), icon: "edit" as const, run: () => void (renaming = section) }]),
+		...(notes.banners[section.seq] ? [{ label: t("chapters.noBanner"), icon: "image" as const, run: () => void removeBanner(app, story, section.seq) }] : []),
+		...(section.seq === "0" ? [] : [{ label: t("chapters.remove"), icon: "trash" as const, danger: true, run: () => void removeChapter(app, story, section.seq) }]),
 	];
 </script>
 
@@ -149,38 +114,21 @@
 			{/each}
 		</section>
 	{/if}
-	<Button disabled={!chronicle.events.length} onclick={() => ask(null)}><Icon name="plus" small />{t("chapters.new")}</Button>
+	{#if chronicle.events.length}<p class="note">{t("chapters.howTo")}</p>{/if}
 </Panel>
 
-{#if dialog}
-	<Dialog title={t(dialog.rename ? "stories.rename" : "chapters.new")} onclose={() => (dialog = null)}>
-		<form onsubmit={submit}>
-			<TextField label={t("chapters.title")} bind:value={title} />
-			{#if !dialog.rename}
-				<div><span class="label">{t("chapters.start")}</span><Picker label={t("chapters.start")} value={after} options={places} onchange={value => (after = value)} /></div>
-			{/if}
-			<Button look="primary" type="submit" disabled={!title.trim()}>{t("common.save")}</Button>
-		</form>
-	</Dialog>
+{#if renaming}
+	{@const { seq, title } = renaming}
+	<NameDialog title={t("stories.rename")} label={t("chapters.title")} value={title} onsave={name => ((renaming = null), void renameChapter(app, story, seq, name))} onclose={() => (renaming = null)} />
 {/if}
 
 <style>
 	.list,
 	.body,
-	.summary,
-	form {
+	.summary {
 		display: flex;
 		flex-direction: column;
 		gap: var(--space-2);
-	}
-	form {
-		gap: var(--space-4);
-	}
-	.label {
-		display: block;
-		margin-bottom: var(--space-1);
-		font-size: var(--fs-secondary);
-		font-weight: var(--fw-medium);
 	}
 	article {
 		border-radius: var(--radius-sm);

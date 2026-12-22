@@ -187,6 +187,7 @@ pub fn specta_builder() -> Builder<tauri::Wry> {
             provider_model_price_v1,
             provider_set_model_price_v1,
             story_previews_v1,
+            story_lengths_v1,
             story_casts_v1,
             story_cards_render_v1,
             story_render_entries_v1,

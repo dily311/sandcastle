@@ -27,26 +27,36 @@
 	const NARROWEST = 256;
 	let open = $state(false);
 	let button = $state<HTMLButtonElement>();
+	/** Where it was asked for with the right button, in place of the button. */
+	let spot = $state.raw<{ x: number; y: number } | null>(null);
+
+	export function openAt(x: number, y: number) {
+		spot = { x, y };
+		open = true;
+		onopen?.();
+	}
 
 	function toggle() {
+		spot = null;
 		open = !open;
 		if (open) onopen?.();
 	}
 	function hide(refocus = false) {
 		open = false;
-		if (refocus) button?.focus();
+		if (refocus) button?.focus({ preventScroll: true });
 	}
 	/** Lives in the top layer: neither a scrolling list nor a moving drawer shifts or clips it. */
 	function place(panel: HTMLElement) {
 		const fit = () => {
-			const box = button!.getBoundingClientRect();
+			const wide = face ? 0 : panel.offsetWidth;
+			const box = spot ? new DOMRect(spot.x + wide, spot.y, 0, 0) : button!.getBoundingClientRect();
 			const height = window.visualViewport?.height ?? window.innerHeight;
 			const above = box.top - GAP - EDGE;
 			const below = height - box.bottom - GAP - EDGE;
 			const up = over ? panel.scrollHeight < above : above > below && (changes || panel.scrollHeight > below);
-			const wide = face ? Math.min(Math.max(box.width, NARROWEST * textScale()), window.innerWidth - 2 * EDGE) : panel.offsetWidth;
-			if (face) panel.style.width = `${wide}px`;
-			panel.style.right = `${Math.max(EDGE, Math.min(window.innerWidth - box.right, window.innerWidth - EDGE - wide))}px`;
+			const room = face ? Math.min(Math.max(box.width, NARROWEST * textScale()), window.innerWidth - 2 * EDGE) : wide;
+			if (face) panel.style.width = `${room}px`;
+			panel.style.right = `${Math.max(EDGE, Math.min(window.innerWidth - box.right, window.innerWidth - EDGE - room))}px`;
 			panel.style.top = up ? "auto" : `${box.bottom + GAP}px`;
 			panel.style.bottom = up ? `${window.innerHeight - box.top + GAP}px` : "auto";
 			// Not under the system bars.

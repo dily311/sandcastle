@@ -1,13 +1,16 @@
 <script lang="ts">
-	import { untrack } from "svelte";
+	import { type Snippet, untrack } from "svelte";
 	import type { PersonRecordV1_Serialize as Person, StoryRecordV1_Serialize as Story, StoryThreadV1 as Thread } from "$/lib/bindings";
 	import { language, t } from "$/i18n/index.svelte";
+	import Button from "$/ui/Button.svelte";
 	import EmptyState from "$/ui/EmptyState.svelte";
 	import Face from "$/ui/Face.svelte";
 	import Icon from "$/ui/Icon.svelte";
+	import IconButton from "$/ui/IconButton.svelte";
 	import { showError } from "$/ui/notices.svelte";
-	import { moment as when } from "$/ui/time";
-	import { isNote } from "../people";
+	import { opened } from "$/ui/overlays";
+	import Picture from "$/ui/Picture.svelte";
+	import { assetsOf, isNote } from "../people";
 	import { useApp } from "../state.svelte";
 	import { createChronicle } from "./chronicle.svelte";
 	import { plain } from "./moments";
@@ -15,22 +18,35 @@
 	import PhoneFeed from "./PhoneFeed.svelte";
 	import PhoneLife from "./PhoneLife.svelte";
 	import PhoneRoom from "./PhoneRoom.svelte";
+	import Pictures from "./Pictures.svelte";
 
-	/** This story's phone: the persona's messages with everyone in it. */
-	let { story }: { story: Story } = $props();
+	/** This story's phone, with the persona's messages. `bare` fills its place, like a phone in the hand. `chooser` stands on the home screen. */
+	let { story, bare = false, chooser }: { story: Story; bare?: boolean; chooser?: Snippet } = $props();
 	const app = useApp();
 	const { commands } = app;
 	const chronicle = createChronicle(app, () => story);
-	const apps = [
-		{ id: "messages", icon: "phone" },
-		{ id: "feed", icon: "image" },
-		{ id: "life", icon: "clock" },
-	] as const;
+	const icons = { messages: "chat", contacts: "characters", feed: "heart", pictures: "image", life: "clock" } as const;
+	type AppName = keyof typeof icons;
+	const grid: AppName[] = ["pictures", "life"];
+	const dock: AppName[] = ["messages", "contacts", "feed"];
 	const persona = $derived(app.person(story.personaId));
 	let threads = $state.raw<Thread[]>([]);
 	const open = $derived(app.room?.story === story.id ? threads.find(x => x.channel === app.room!.channel) : undefined);
 	const enter = (thread: Thread | null) => app.setRoom(story.id, thread?.channel ?? null);
-	let page = $state<"messages" | "feed" | "life">("messages");
+	let page = $state<AppName | "home">("home");
+	function back() {
+		if (!open) return void (page = "home");
+		enter(null);
+		page = "messages";
+		void load();
+	}
+	// Android's back button goes through the phone first, unless something lies over it.
+	$effect(() => {
+		if ((open || page !== "home") && app.router.drawer !== "left") return opened(back);
+	});
+	const clock = $derived(new Date(Number(story.clock.effectiveClockAtMs)));
+	const hour = $derived(clock.toLocaleTimeString(language(), { hour: "numeric", minute: "2-digit", hour12: false }));
+	const wallpaper = $derived(persona && assetsOf(persona).background);
 	let gathering = $state(false);
 
 	const stamp = $derived(`${app.changes}:${story.updatedAtMs}:${story.personaId}`);
@@ -56,6 +72,8 @@
 		const at = (c: { thread: Thread | undefined }) => BigInt(last(c.thread)?.seq ?? 0);
 		return [...direct, ...groups].sort((a, b) => Number(at(b) - at(a)));
 	});
+	const chats = $derived(contacts.filter(c => c.thread && (c.thread.surfaceKind === "group" || last(c.thread))));
+	const unread = $derived(threads.reduce((sum, thread) => sum + thread.unreadCount, 0));
 	async function call(contact: (typeof contacts)[number]) {
 		if (contact.thread) return enter(contact.thread);
 		if (!contact.person || !story.personaId) return;
@@ -72,60 +90,251 @@
 {#if !persona}
 	<EmptyState title={t("phone.noPersona")} body={t("phone.noPersonaHelp")} />
 {:else}
-	<div class="device">
-		<p class="status"><time>{when(Number(story.clock.effectiveClockAtMs), language())}</time><Icon name="phone" small /></p>
+	<div class="device" class:bare class:wall={!open && page === "home"}>
+		{#if !open && page === "home" && wallpaper}<div class="picture"><Picture sha256={wallpaper} /></div>{/if}
+		<div class="status"><time>{hour}</time><span><Icon name="signal" small /><Icon name="battery" small /></span></div>
 		{#if open}
-			{#key open.id}<PhoneRoom {story} thread={open} onback={() => (enter(null), void load())} />{/key}
-		{:else if page === "feed"}
-			<PhoneFeed {story} />
-		{:else if page === "life"}
-			<PhoneLife {story} />
+			<div class="room">{#key open.id}<PhoneRoom {story} thread={open} onback={back} />{/key}</div>
+		{:else if page === "home"}
+			<div class="home">
+				<div class="clock"><b>{hour}</b><span>{clock.toLocaleDateString(language(), { month: "long", day: "numeric", weekday: "long" })}</span><small>{t("phone.owner", { name: persona.name })}</small></div>
+				{@render chooser?.()}
+				<nav class="grid" aria-label={t("phone.apps")}>{#each grid as one (one)}{@render launcher(one)}{/each}</nav>
+				<nav class="dock" aria-label={t("phone.dock")}>{#each dock as one (one)}{@render launcher(one)}{/each}</nav>
+			</div>
 		{:else}
-			<ul aria-label={t("phone.contacts")}>
-				{#each contacts as contact (contact.thread?.id ?? contact.person?.id)}
-					{@const words = last(contact.thread)}
-					{@const unread = contact.thread?.unreadCount ?? 0}
-					<li>
-						<button type="button" onclick={() => call(contact)}>
-							{#if contact.person}<Face person={contact.person} size="2.25rem" />{/if}
-							<span class="text"><b>{contact.name}</b><small>{words ? plain(words.body) : t("phone.nothing")}</small></span>
-							{#if unread}<span class="unread" aria-label={t("phone.unread", { count: String(unread) })}>{unread}</span>{/if}
-						</button>
-					</li>
+			<header>
+				<IconButton icon="back" label={t("nav.back")} onclick={back} />
+				<h2>{t(`phone.${page}`)}</h2>
+				{#if page === "messages" && contacts.length > 1}<IconButton icon="plus" label={t("phone.newGroup")} onclick={() => (gathering = true)} />{/if}
+			</header>
+			<div class="screen">
+				{#if page === "feed"}
+					<PhoneFeed {story} />
+				{:else if page === "life"}
+					<PhoneLife {story} />
+				{:else if page === "pictures"}
+					<div class="pictures"><Pictures {story} /></div>
 				{:else}
-					<li class="none">{t("cast.nobody")}</li>
-				{/each}
-				{#if contacts.length > 1}<li><button type="button" class="more" onclick={() => (gathering = true)}><Icon name="plus" small />{t("phone.newGroup")}</button></li>{/if}
-			</ul>
+					<ul aria-label={t(`phone.${page}`)}>
+						{#each page === "messages" ? chats : contacts.filter(c => c.person && c.thread?.surfaceKind !== "group") as contact (contact.thread?.id ?? contact.person?.id)}
+							{@const words = last(contact.thread)}
+							{@const count = contact.thread?.unreadCount ?? 0}
+							<li>
+								<button type="button" onclick={() => call(contact)}>
+									{#if contact.person}<Face person={contact.person} size="2.5rem" />{/if}
+									<span class="text"><b>{contact.name}</b>{#if page === "messages"}<small>{words ? plain(words.body) : t("phone.nothing")}</small>{/if}</span>
+									{#if page === "messages" && count}<span class="unread" aria-label={t("phone.unread", { count: String(count) })}>{count}</span>{/if}
+								</button>
+							</li>
+						{:else}
+							<li class="none">{#if page === "messages"}<p>{t("phone.none")}</p><p>{t("phone.start")}</p><Button onclick={() => (page = "contacts")}>{t("phone.contacts")}</Button>{:else}{t("cast.nobody")}{/if}</li>
+						{/each}
+					</ul>
+				{/if}
+			</div>
 		{/if}
-		{#if !open}
-			<nav aria-label={t("phone.apps")}>
-				{#each apps as one (one.id)}<button type="button" aria-current={page === one.id ? "page" : undefined} onclick={() => (page = one.id)}><Icon name={one.icon} />{t(`phone.${one.id}`)}</button>{/each}
-			</nav>
-		{/if}
+		{#if open || page !== "home"}<button type="button" class="pill" aria-label={t("phone.home")} title={t("phone.home")} onclick={() => (enter(null), (page = "home"), void load())}><i></i></button>{/if}
 	</div>
 {/if}
+{#snippet launcher(one: AppName)}
+	{@const count = one === "messages" ? unread : 0}
+	<button type="button" class="app {one}" aria-label={count ? t("phone.unreadAll", { name: t(`phone.${one}`), count: String(count) }) : undefined} onclick={() => (page = one)}><span class="icon"><Icon name={icons[one]} />{#if count}<i>{count}</i>{/if}</span>{t(`phone.${one}`)}</button>
+{/snippet}
 
 {#if gathering}<GroupDialog {story} onmade={thread => ((threads = [thread, ...threads]), enter(thread))} onclose={() => (gathering = false)} />{/if}
 
 <style>
 	.device {
+		position: relative;
 		display: flex;
 		flex-direction: column;
-		gap: var(--space-2);
 		height: calc(100% - var(--space-3));
 		margin: 0 var(--space-3) var(--space-3);
-		padding: var(--space-3);
+		overflow: hidden;
 		border-radius: var(--radius-md);
 		background: var(--bg-main);
 	}
+	.bare {
+		height: 100%;
+		margin: 0;
+		border-radius: 0;
+	}
+	.wall {
+		background: linear-gradient(160deg, var(--sky-soft), var(--purple-soft) 55%, var(--pink-soft));
+	}
+	.picture,
+	.picture::after {
+		position: absolute;
+		inset: 0;
+	}
+	/* Words stay readable on any picture. */
+	.picture::after {
+		background: color-mix(in srgb, var(--bg-main) 50%, transparent);
+		content: "";
+	}
+	.picture :global(img) {
+		width: 100%;
+		height: 100%;
+		object-fit: cover;
+	}
 	.status {
+		position: relative;
 		display: flex;
 		flex-shrink: 0;
 		align-items: center;
 		justify-content: space-between;
-		color: var(--text-secondary);
+		padding: var(--space-2) var(--space-5) var(--space-1);
 		font-size: var(--fs-caption);
+		font-weight: var(--fw-bold);
+	}
+	.status span {
+		display: flex;
+		gap: 0.25rem;
+	}
+	.home {
+		position: relative;
+		display: flex;
+		flex: 1;
+		flex-direction: column;
+		gap: var(--space-5);
+		min-height: 0;
+		padding: var(--space-6) var(--space-5) var(--space-5);
+		overflow-y: auto;
+		--field: color-mix(in srgb, var(--bg-main) 70%, transparent);
+	}
+	.clock {
+		display: flex;
+		flex-direction: column;
+		align-items: center;
+		font-size: var(--fs-secondary);
+	}
+	.clock b {
+		font-size: 3.5rem;
+		font-weight: var(--fw-regular);
+		font-variant-numeric: tabular-nums;
+		line-height: 1.1;
+	}
+	.clock small {
+		margin-top: var(--space-1);
+		font-size: var(--fs-caption);
+	}
+	.grid {
+		display: grid;
+		grid-template-columns: repeat(4, 1fr);
+		gap: var(--space-4) var(--space-2);
+	}
+	.dock {
+		display: flex;
+		justify-content: space-around;
+		margin-top: auto;
+		padding: var(--space-3);
+		border-radius: 1.5rem;
+		background: color-mix(in srgb, var(--bg-main) 55%, transparent);
+	}
+	.app {
+		display: flex;
+		flex-direction: column;
+		align-items: center;
+		gap: 0.375rem;
+		padding: 0;
+		border: 0;
+		background: none;
+		font-size: var(--fs-caption);
+		font-weight: var(--fw-medium);
+	}
+	.icon {
+		position: relative;
+		display: grid;
+		place-items: center;
+		width: 3.25rem;
+		height: 3.25rem;
+		border-radius: var(--radius-md);
+		background: var(--tone);
+		color: var(--bg-main);
+	}
+	.icon > :global(svg) {
+		width: 1.625rem;
+		height: 1.625rem;
+	}
+	.app:hover .icon {
+		filter: brightness(1.08);
+	}
+	.messages {
+		--tone: var(--green);
+	}
+	.contacts {
+		--tone: var(--blue);
+	}
+	.feed {
+		--tone: var(--pink);
+	}
+	.app.pictures {
+		--tone: var(--purple);
+	}
+	.life {
+		--tone: var(--orange);
+	}
+	.icon i,
+	.unread {
+		display: grid;
+		place-items: center;
+		min-width: 1.25rem;
+		height: 1.25rem;
+		padding: 0 0.375rem;
+		border-radius: 0.375rem;
+		background: var(--red);
+		color: var(--bg-main);
+		font-size: var(--fs-caption);
+		font-style: normal;
+		font-weight: var(--fw-bold);
+	}
+	.icon i {
+		position: absolute;
+		top: -0.375rem;
+		right: -0.375rem;
+	}
+	header {
+		display: flex;
+		flex-shrink: 0;
+		align-items: center;
+		gap: var(--space-1);
+		padding: var(--space-1) var(--space-3) var(--space-2);
+	}
+	h2 {
+		flex: 1;
+		font-size: var(--fs-subsection-heading);
+		font-weight: var(--fw-heavy);
+	}
+	.room,
+	.screen {
+		display: flex;
+		flex: 1;
+		flex-direction: column;
+		gap: var(--space-2);
+		min-height: 0;
+		padding: 0 var(--space-3);
+	}
+	.screen .pictures {
+		flex: 1;
+		min-height: 0;
+		margin: 0 calc(-1 * var(--space-4));
+		overflow-y: auto;
+	}
+	.pill {
+		display: grid;
+		flex-shrink: 0;
+		place-items: center;
+		height: 1.75rem;
+		padding: 0;
+		border: 0;
+		background: none;
+	}
+	.pill i {
+		width: 7rem;
+		height: 0.25rem;
+		border-radius: 0.125rem;
+		background: var(--text-primary);
 	}
 	ul {
 		flex: 1;
@@ -135,41 +344,20 @@
 		overflow-y: auto;
 		list-style: none;
 	}
-	button {
+	li button {
 		display: flex;
 		align-items: center;
 		gap: var(--space-3);
 		width: 100%;
-		min-height: 3.25rem;
+		min-height: 3.5rem;
 		padding: var(--space-2);
 		border: 0;
 		border-radius: var(--radius-sm);
 		background: transparent;
 		text-align: left;
 	}
-	button:hover {
+	li button:hover {
 		background: var(--bg-hover);
-	}
-	.more {
-		color: var(--text-secondary);
-		font-size: var(--fs-secondary);
-	}
-	nav {
-		display: flex;
-		flex-shrink: 0;
-	}
-	nav button {
-		flex: 1;
-		flex-direction: column;
-		gap: 0.125rem;
-		min-height: 0;
-		color: var(--text-secondary);
-		font-size: var(--fs-caption);
-		text-align: center;
-	}
-	nav [aria-current] {
-		color: var(--text-primary);
-		font-weight: var(--fw-bold);
 	}
 	.text {
 		display: flex;
@@ -178,31 +366,27 @@
 		min-width: 0;
 		font-size: var(--fs-secondary);
 	}
-	b,
-	small {
+	.text b,
+	.text small {
 		overflow: hidden;
 		text-overflow: ellipsis;
 		white-space: nowrap;
 	}
-	small,
+	.text small,
 	.none {
 		color: var(--text-secondary);
 		font-size: var(--fs-caption);
 	}
 	.none {
-		padding: var(--space-6) 0;
+		display: flex;
+		flex-direction: column;
+		align-items: center;
+		gap: var(--space-2);
+		padding: var(--space-8) 0;
 		text-align: center;
 	}
-	.unread {
-		display: grid;
-		place-items: center;
-		min-width: 1.25rem;
-		height: 1.25rem;
-		padding: 0 0.375rem;
-		border-radius: 0.375rem;
-		background: var(--accent);
-		color: var(--accent-contrast);
-		font-size: var(--fs-caption);
-		font-weight: var(--fw-bold);
+	.none :global(button) {
+		width: auto;
+		min-height: 0;
 	}
 </style>

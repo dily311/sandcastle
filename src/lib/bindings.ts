@@ -126,6 +126,8 @@ export const commands = {
 	providerSetModelPriceV1: (profileId: string, model: string, price: ModelPriceV1_Deserialize | null, options?: InvokeOptions) => __TAURI_INVOKE<CatalogModelV1_Serialize>("provider_set_model_price_v1", { profileId, model, price }, options),
 	/**  Last words for story cards, in the order asked. Up to 500 stories. */
 	storyPreviewsV1: (storyIds: string[], options?: InvokeOptions) => __TAURI_INVOKE<StoryPreviewV1[]>("story_previews_v1", { storyIds }, options),
+	/**  How long stories are and where they branched, in the order asked. Up to 500 stories. */
+	storyLengthsV1: (storyIds: string[], options?: InvokeOptions) => __TAURI_INVOKE<StoryLengthV1_Serialize[]>("story_lengths_v1", { storyIds }, options),
 	/**  Who appears in each story, for grouping and filtering the list. Stories without characters are left out. */
 	storyCastsV1: (options?: InvokeOptions) => __TAURI_INVOKE<StoryCastV1[]>("story_casts_v1", undefined, options),
 	/**  What to draw for each text, in order. Variable blocks are left out. */
@@ -2709,6 +2711,25 @@ export type StoryEraSettingsV1 = {
 	eraSkin: EraSkinV1,
 	customLabelsJson: string,
 	updatedAtMs: string,
+};
+
+/**  Entries are numbered as the reader meets them, without the notes a story keeps about itself. */
+export type StoryLengthV1 = StoryLengthV1_Serialize | StoryLengthV1_Deserialize;
+
+/**  Entries are numbered as the reader meets them, without the notes a story keeps about itself. */
+export type StoryLengthV1_Deserialize = {
+	storyId: string,
+	entries: number,
+	/**  The number of the entry a branch left its parent at. */
+	forkedAt?: number | null,
+};
+
+/**  Entries are numbered as the reader meets them, without the notes a story keeps about itself. */
+export type StoryLengthV1_Serialize = {
+	storyId: string,
+	entries: number,
+	/**  The number of the entry a branch left its parent at. */
+	forkedAt: number | null,
 };
 
 export type StoryLibraryBindingV1 = StoryLibraryBindingV1_Serialize | StoryLibraryBindingV1_Deserialize;

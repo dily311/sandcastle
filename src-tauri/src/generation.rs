@@ -30,7 +30,7 @@ pub(crate) mod memory_jobs;
 #[path = "proactive.rs"]
 pub(crate) mod proactive;
 #[path = "prompt.rs"]
-mod prompt;
+pub(crate) mod prompt;
 #[path = "sync_jobs.rs"]
 pub(crate) mod sync_jobs;
 #[path = "task_envelope.rs"]

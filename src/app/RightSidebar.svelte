@@ -14,7 +14,7 @@
 	import Phone from "./side/Phone.svelte";
 	import Pictures from "./side/Pictures.svelte";
 	import Status from "./side/Status.svelte";
-	import Times from "./side/Times.svelte";
+	import Branches from "./side/Branches.svelte";
 	import World from "./side/World.svelte";
 	import { useApp } from "./state.svelte";
 
@@ -24,7 +24,7 @@
 	const all = [
 		{ id: "overview", icon: "general", view: null },
 		{ id: "chapters", icon: "list", view: Chapters },
-		{ id: "timeline", icon: "branch", view: Times },
+		{ id: "timeline", icon: "branch", view: Branches },
 		{ id: "cast", icon: "characters", view: Cast },
 		{ id: "memory", icon: "memory", view: Memories },
 		{ id: "phone", icon: "phone", view: Phone },
@@ -84,7 +84,7 @@
 	</div>
 	<div class="content" role="tabpanel" id="{id}-panel" aria-labelledby="{id}-{tab}">
 		{#key story.id}
-			{#if Current}<Current {story} />{:else}<Overview {story} onpreset={() => (app.panel = "context")} />{/if}
+			{#if tab === "phone"}<Phone {story} bare={layout.narrow} />{:else if Current}<Current {story} />{:else}<Overview {story} onpreset={() => (app.panel = "context")} />{/if}
 		{/key}
 	</div>
 </aside>

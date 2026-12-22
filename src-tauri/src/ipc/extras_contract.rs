@@ -272,6 +272,16 @@ pub struct ChapterAutoSplitResultV1 {
     pub expired_short_term_count: u32,
 }
 
+/// Entries are numbered as the reader meets them, without the notes a story keeps about itself.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct StoryLengthV1 {
+    pub story_id: String,
+    pub entries: u32,
+    /// The number of the entry a branch left its parent at.
+    pub forked_at: Option<u32>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct StoryPreviewV1 {

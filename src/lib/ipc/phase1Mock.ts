@@ -62,6 +62,7 @@ type Phase1Commands = Pick<
 	| "storyForkV1"
 	| "storyTimelineV1"
 	| "storyPreviewsV1"
+	| "storyLengthsV1"
 	| "storySearchV1"
 	| "storySetClockV1"
 	| "storySoftDeleteV1"
@@ -847,6 +848,15 @@ export function createPhase1MockState(requireReady: () => void): Phase1MockConte
 				nextAfterSeq: page.at(-1)?.seq ?? null,
 			});
 		},
+		storyLengthsV1: async storyIds => {
+			requireReady();
+			return storyIds.map(storyId => {
+				const { personaId, forkSeq } = getStory(storyId);
+				const seen = resolveEvents(storyId).filter(e => !e.deleted && !e.purged && !["variables", "caught_up", "chapter", "illustration"].includes(e.kind) && (!personaId || e.audienceIds.includes(personaId)));
+				return { storyId, entries: seen.length, forkedAt: forkSeq === null ? null : seen.filter(e => BigInt(e.seq) <= BigInt(forkSeq)).length };
+			});
+		},
+
 		storyPreviewsV1: async storyIds => {
 			requireReady();
 			return storyIds.map(storyId => {

@@ -1,5 +1,5 @@
 <script lang="ts">
-	import type { CharacterRoutineV1 as Routine, ProactivePolicyV1 as Policy, RoutineStatusV1 as Status, StoryRecordV1_Serialize as Story } from "$/lib/bindings";
+	import type { CharacterRoutineV1 as Routine, ProactivePolicyV1 as Policy, ScheduledEventV1_Serialize as Plan, RoutineStatusV1 as Status, StoryRecordV1_Serialize as Story } from "$/lib/bindings";
 	import { language, t } from "$/i18n/index.svelte";
 	import Button from "$/ui/Button.svelte";
 	import Dialog from "$/ui/Dialog.svelte";
@@ -11,6 +11,7 @@
 	import Slider from "$/ui/Slider.svelte";
 	import Switch from "$/ui/Switch.svelte";
 	import TextField from "$/ui/TextField.svelte";
+	import { moment as when } from "$/ui/time";
 	import { useApp } from "../state.svelte";
 
 	/** When people are free, and whether they may write first. */
@@ -20,6 +21,7 @@
 	const people = $derived(app.castOf(story.id).flatMap(id => app.person(id) ?? []));
 	let routines = $state.raw<Routine[]>([]);
 	let policy = $state.raw<Policy | null>(null);
+	let plans = $state.raw<Plan[]>([]);
 	let allowed = $state(true);
 	let editing = $state<{ id: string | null; personId: string; days: boolean[]; from: string; to: string; status: Status; place: string; label: string } | null>(null);
 
@@ -34,7 +36,8 @@
 
 	async function load() {
 		try {
-			const [found, saved, budget] = await Promise.all([commands.scheduleListRoutinesV1(story.id, null), commands.scheduleGetProactivePolicyV1(story.id), commands.providerGetBudgetV1()]);
+			const [found, saved, budget, planned] = await Promise.all([commands.scheduleListRoutinesV1(story.id, null), commands.scheduleGetProactivePolicyV1(story.id), commands.providerGetBudgetV1(), commands.scheduleListEventsV1(story.id, false)]);
+			plans = planned;
 			routines = found.toSorted((a, b) => a.startMinute - b.startMinute);
 			policy = saved;
 			allowed = budget.policy.autoPaidEnabled;
@@ -78,6 +81,14 @@
 		}
 		await load();
 	}
+	async function cancel(plan: Plan) {
+		try {
+			await commands.scheduleCancelEventV1(plan.id);
+		} catch (error) {
+			showError(t("error.delete"), error);
+		}
+		await load();
+	}
 	async function remove(r: Routine) {
 		try {
 			await commands.scheduleDeleteRoutineV1({ storyId: story.id, routineId: r.id });
@@ -99,6 +110,14 @@
 				<Slider label={t("life.perDay")} bind:value={() => policy!.maxDailyProactive, n => void change({ maxDailyProactive: n ?? 5 })} min={1} max={20} step={1} rest={5} />
 				<div class="line"><span>{t("life.quiet")}</span><span class="times"><input type="time" aria-label={t("life.quietFrom")} value={clock(policy.quietStartMinute)} onchange={e => e.currentTarget.value && change({ quietStartMinute: minutes(e.currentTarget.value) })} /> – <input type="time" aria-label={t("life.quietTo")} value={clock(policy.quietEndMinute)} onchange={e => e.currentTarget.value && change({ quietEndMinute: minutes(e.currentTarget.value) })} /></span></div>
 			{/if}
+		</section>
+	{/if}
+	{#if plans.length}
+		<section aria-label={t("plan.title")}>
+			<b>{t("plan.title")}</b>
+			{#each plans as plan (plan.id)}
+				<div class="routine"><span class="plan"><b>{app.person(plan.actorId)?.name}</b><small>{t(`plan.${plan.kind}`)} · {when(Number(plan.dueAtMs), language())}</small></span><IconButton icon="close" label={t("plan.cancel")} onclick={() => cancel(plan)} /></div>
+			{/each}
 		</section>
 	{/if}
 	<section aria-label={t("life.routines")}>
@@ -168,6 +187,7 @@
 		border-radius: var(--radius-sm);
 		background: var(--bg-sunken);
 	}
+	.plan,
 	.routine button:first-child {
 		display: flex;
 		flex: 1;

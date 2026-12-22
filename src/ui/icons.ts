@@ -59,6 +59,9 @@ export const icons = {
 	sort: "M8 19V5M4.500 8.500L8 5l3.500 3.500M16 5v14M12.500 15.500L16 19l3.500-3.500",
 	clock: "M3 12a9 9 0 1 0 18 0a9 9 0 1 0-18 0M12 7v5l3 2",
 	plus: "M12 5v14M5 12h14",
+	chat: "M20 4H4a1 1 0 0 0-1 1v11a1 1 0 0 0 1 1h3v4l5-4h8a1 1 0 0 0 1-1V5a1 1 0 0 0-1-1z",
+	signal: "M4 20v-3M9 20v-7M14 20V9M19 20V4",
+	battery: "M4 7h13a2 2 0 0 1 2 2v6a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V9a2 2 0 0 1 2-2zM22 11v2M6 10v4M10 10v4M14 10v4",
 	back: "M15 5l-7 7 7 7",
 };
 export type IconName = keyof typeof icons;

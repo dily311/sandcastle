@@ -36,33 +36,43 @@
 		return () => paint(owner, []);
 	};
 	const at = $derived(new Date(Number(event.atMs)));
+	let menu = $state<ReturnType<typeof Menu>>();
+	const oncontextmenu = (e: MouseEvent) => menu?.onContext(e);
 </script>
 
+{#snippet more()}
+	{#if items.length && !editing}<span class="menu"><Menu bind:this={menu} label={t("entry.menu", { name: name ?? t("entry.narration") })} {items} /></span>{/if}
+{/snippet}
+{#snippet editor()}
+	<form onsubmit={e => (e.preventDefault(), onedit?.(draft))}>
+		<!-- svelte-ignore a11y_autofocus -->
+		<textarea autofocus bind:value={draft} aria-label={t("entry.edit")} onkeydown={e => e.key === "Escape" && (e.stopPropagation(), oncancel?.())}></textarea>
+		<div><Button look="primary" type="submit" disabled={!draft.trim()}>{t("common.save")}</Button><Button onclick={() => oncancel?.()}>{t("common.cancel")}</Button></div>
+	</form>
+{/snippet}
 {#if time}
 	<p class="time"><Icon name="clock" small /><time datetime={at.toISOString()}>{at.toLocaleString(language(), { dateStyle: "long", timeStyle: "short" })}</time>{#if event.place} · {event.place}{/if}</p>
 {/if}
 {#if event.kind === "transition"}
-	<p class="transition" class:marked data-seq={event.seq}>{event.body}</p>
+	<!-- svelte-ignore a11y_no_static_element_interactions -->
+	<div class="transition" class:marked data-seq={event.seq} {oncontextmenu}>{#if editing}{@render editor()}{:else}<p>{event.body}</p>{@render more()}{/if}</div>
 {:else if event.kind === CAUGHT_UP}
 	<p class="told" class:marked data-seq={event.seq}>{t("cast.caughtUpLine", { name: name ?? "" })}</p>
 {:else if event.channel !== "scene"}
-	<section class="phone" class:marked data-seq={event.seq}>
+	<!-- svelte-ignore a11y_no_static_element_interactions -->
+	<section class="phone" class:marked data-seq={event.seq} {oncontextmenu}>
 		<Icon name="phone" />
-		<div><b>{name ?? t("nav.phone")}</b>{#if nodes}<Rendered {nodes} actorId={event.actorId} />{:else}<Markdown text={event.body} />{/if}</div>
+		<div><span class="who"><b>{name ?? t("nav.phone")}</b>{@render more()}</span>{#if editing}{@render editor()}{:else if nodes}<Rendered {nodes} actorId={event.actorId} />{:else}<Markdown text={event.body} />{/if}</div>
 	</section>
 {:else}
-	<section class:mine class:marked data-seq={event.seq}>
+	<!-- svelte-ignore a11y_no_static_element_interactions -->
+	<section class:mine class:marked data-seq={event.seq} {oncontextmenu}>
 		<Speaker person={actor} {name}>
 			{#snippet tools()}
 				{#if kept}<span class="mark" title={t("entry.bookmarked")}><Icon name="bookmark" small /><span class="sr-only">{t("entry.bookmarked")}</span></span>{/if}
-				{#if items.length && !editing}<span class="menu"><Menu label={t("entry.menu", { name: name ?? t("entry.narration") })} {items} /></span>{/if}
+				{@render more()}
 			{/snippet}
-			{#if editing}
-				<form onsubmit={e => (e.preventDefault(), onedit?.(draft))}>
-					<!-- svelte-ignore a11y_autofocus -->
-					<textarea autofocus bind:value={draft} aria-label={t("entry.edit")} onkeydown={e => e.key === "Escape" && (e.stopPropagation(), oncancel?.())}></textarea>
-					<div><Button look="primary" type="submit" disabled={!draft.trim()}>{t("common.save")}</Button><Button onclick={() => oncancel?.()}>{t("common.cancel")}</Button></div>
-				</form>
+			{#if editing}{@render editor()}
 			{:else}
 				<div class="body" {@attach highlight}>{#if translation !== null}<Markdown text={translation} />{:else if nodes && !addition}<Rendered {nodes} actorId={event.actorId} {answer} {onchoose} />{:else}<Markdown text={addition ? `${event.body} ${addition}` : event.body} />{/if}</div>
 			{/if}
@@ -129,6 +139,7 @@
 			opacity: 0;
 		}
 		section:hover .menu,
+		.transition:hover .menu,
 		.menu:focus-within,
 		.menu:has(:global([aria-expanded="true"])) {
 			opacity: 1;
@@ -201,9 +212,21 @@
 		font-size: var(--fs-caption);
 		text-align: center;
 	}
+	.who {
+		display: flex;
+		align-items: center;
+		gap: var(--space-1);
+	}
 	.transition {
-		padding: var(--space-3) 0;
+		position: relative;
+		padding: var(--space-3) var(--space-8);
 		font-weight: var(--fw-bold);
 		text-align: center;
+	}
+	.transition .menu {
+		position: absolute;
+		top: 50%;
+		right: 0;
+		transform: translateY(-50%);
 	}
 </style>

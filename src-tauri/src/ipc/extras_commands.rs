@@ -579,6 +579,28 @@ pub async fn chapter_auto_split_v1(state: State<'_, AppState>, input: ChapterAut
     })
 }
 
+/// How long stories are and where they branched, in the order asked. Up to 500 stories.
+#[tauri::command]
+#[specta::specta]
+pub async fn story_lengths_v1(state: State<'_, AppState>, story_ids: Vec<String>) -> Result<Vec<StoryLengthV1>, IpcErrorV1> {
+    if story_ids.len() > 500 {
+        return Err(invalid());
+    }
+    ready(&state)?
+        .db
+        .execute_read(move |tx| {
+            story_ids
+                .into_iter()
+                .map(|story_id| {
+                    let (entries, forked_at) = crate::previews::length(tx, &story_id)?;
+                    Ok(StoryLengthV1 { story_id, entries, forked_at })
+                })
+                .collect()
+        })
+        .await
+        .map_err(|e| track(&state, e))
+}
+
 /// Last words for story cards, in the order asked. Up to 500 stories.
 #[tauri::command]
 #[specta::specta]

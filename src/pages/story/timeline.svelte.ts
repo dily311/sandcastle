@@ -160,7 +160,7 @@ export function createTimeline(app: AppState, id: string, room?: Room) {
 			all = next;
 			if (!joined) hasMore = page.hasMore;
 			drafts = held.filter(d => d.channel === channel);
-			chapters = marks;
+			chapters = marks.toSorted((a, b) => Number(BigInt(a.afterSeq) - BigInt(b.afterSeq)) || Number(BigInt(a.seq) - BigInt(b.seq)));
 			app.keepStory(page.story);
 			loaded = true;
 		} catch (error) {
@@ -206,10 +206,13 @@ export function createTimeline(app: AppState, id: string, room?: Room) {
 			return active && act?.mode === "regenerate" ? events.filter(e => e.seq !== act.seq) : events;
 		},
 		/** The chapters that start before entry `i`, or after the last one. */
-		chaptersAt(i: number): Chapter[] {
+		chaptersAt(i: number): { seq: string; title: string; number: number }[] {
 			const from = i === 0 ? (hasMore ? null : -1n) : BigInt(events[i - 1].seq);
 			const to = i < events.length ? BigInt(events[i].seq) : null;
-			return chapters.filter(c => from !== null && BigInt(c.afterSeq) >= from && (to === null || BigInt(c.afterSeq) < to));
+			// What was told before the first chapter counts as one, like in the side panel.
+			const opening = chapters.length > 0 && (hasMore || (events.length > 0 && BigInt(events[0].seq) <= BigInt(chapters[0].afterSeq)));
+			const here = chapters.flatMap((c, at) => (from !== null && BigInt(c.afterSeq) >= from && (to === null || BigInt(c.afterSeq) < to) ? [{ seq: c.seq, title: c.title, number: at + (opening ? 2 : 1) }] : []));
+			return opening && i === 0 && !hasMore ? [{ seq: "0", title: t("chapters.opening"), number: 1 }, ...here] : here;
 		},
 		get hasMore() {
 			return hasMore;

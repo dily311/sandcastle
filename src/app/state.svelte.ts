@@ -59,8 +59,6 @@ export function createApp(transport: TaskTransport) {
 	/** Goes up when an event was written from outside the page that shows the story. */
 	let changes = $state(0);
 	let previews = $state.raw(new Map<string, { at: string; text: string }>());
-	/** Which half of the timeline panel is shown. Going to a branch keeps it. */
-	let branching = $state(false);
 	let panel = $state("overview");
 	/** Whose messages are open on the phone of the story. */
 	let room = $state<{ story: string; channel: string } | null>(null);
@@ -506,12 +504,6 @@ export function createApp(transport: TaskTransport) {
 			panel = next;
 			if (layout.narrow) router.openDrawer("right");
 			else if (!layout.open.right) layout.toggle("right");
-		},
-		get branching() {
-			return branching;
-		},
-		set branching(on: boolean) {
-			branching = on;
 		},
 		get room() {
 			return room;

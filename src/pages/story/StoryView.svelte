@@ -16,6 +16,7 @@
 	import IconButton from "$/ui/IconButton.svelte";
 	import Markdown from "$/ui/Markdown.svelte";
 	import CardDialog, { type CardText } from "./CardDialog.svelte";
+	import ChapterHead from "./ChapterHead.svelte";
 	import Composer from "./Composer.svelte";
 	import DrawDialog from "./DrawDialog.svelte";
 	import Entry from "./Entry.svelte";
@@ -202,7 +203,7 @@
 	const writer = $derived(app.telling(story.id).view === "characters" ? app.person(target ?? app.castOf(story.id)[0] ?? null) : undefined);
 </script>
 
-{#snippet chapters(i: number)}{#each timeline.chaptersAt(i) as chapter (chapter.seq)}<h2>{chapter.title}</h2>{/each}{/snippet}
+{#snippet chapters(i: number)}{#each timeline.chaptersAt(i) as chapter (chapter.seq)}<ChapterHead {story} {...chapter} fixed={reading || picked !== null} />{/each}{/snippet}
 
 <div class="story" style={look}>
 	<div class="scroller" bind:this={scroller} {onscroll}>
@@ -327,12 +328,6 @@
 		min-height: 100%;
 		margin: 0 auto;
 		padding: var(--space-4) var(--space-5) var(--space-6);
-	}
-	h2 {
-		padding: var(--space-5) 0 var(--space-2);
-		font-size: var(--fs-section-heading);
-		font-weight: var(--fw-heavy);
-		text-align: center;
 	}
 	.empty {
 		margin: auto;
