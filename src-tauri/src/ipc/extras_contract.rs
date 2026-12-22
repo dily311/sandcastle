@@ -271,3 +271,11 @@ pub struct ChapterAutoSplitResultV1 {
     pub chapters: Vec<ChapterMarkerV1>,
     pub expired_short_term_count: u32,
 }
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct StoryPreviewV1 {
+    pub story_id: String,
+    /// The last words of the scene that the persona saw, without markup. Empty for a new story.
+    pub text: String,
+}

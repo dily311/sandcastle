@@ -1,13 +1,16 @@
 <script lang="ts">
 	import { tick } from "svelte";
 	import IconButton from "./IconButton.svelte";
+	import type { IconName } from "./icons";
 
 	interface Item {
 		label: string;
 		danger?: boolean;
+		/** Given for one choice out of several. */
+		checked?: boolean;
 		run: () => void;
 	}
-	let { label, items }: { label: string; items: Item[] } = $props();
+	let { label, items, icon = "more" }: { label: string; items: Item[]; icon?: IconName } = $props();
 	let open = $state(false);
 	let place = $state("");
 	let button = $state<HTMLButtonElement>();
@@ -22,7 +25,7 @@
 		// The top layer: neither a scrolling list nor a moving drawer shifts or clips it.
 		list?.showPopover?.();
 		if (list && list.getBoundingClientRect().bottom > window.innerHeight - 8) place = right + `bottom: ${window.innerHeight - box.top + 4}px`;
-		list?.querySelector("button")?.focus();
+		(list?.querySelector<HTMLElement>("[aria-checked=true]") ?? list?.querySelector("button"))?.focus();
 	}
 	function hide(refocus = false) {
 		open = false;
@@ -47,13 +50,14 @@
 	onscrollcapture={() => open && hide()}
 />
 
-<IconButton icon="more" {label} aria-haspopup="menu" aria-expanded={open} bind:element={button} onclick={() => (open ? hide() : show())} />
+<IconButton {icon} {label} aria-haspopup="menu" aria-expanded={open} bind:element={button} onclick={() => (open ? hide() : show())} />
 {#if open}
 	<div class="menu" role="menu" popover="manual" tabindex="-1" aria-label={label} style={place} bind:this={list} {onkeydown}>
 		{#each items as item (item.label)}
 			<button
 				type="button"
-				role="menuitem"
+				role={item.checked === undefined ? "menuitem" : "menuitemradio"}
+				aria-checked={item.checked}
 				class:danger={item.danger}
 				onclick={() => {
 					hide(true);
@@ -91,6 +95,10 @@
 	button:hover,
 	button:focus-visible {
 		background: var(--bg-hover);
+	}
+	[aria-checked="true"] {
+		background: var(--bg-active);
+		font-weight: var(--fw-bold);
 	}
 	.danger {
 		color: var(--danger);

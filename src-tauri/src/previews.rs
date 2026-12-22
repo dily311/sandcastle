@@ -1,0 +1,59 @@
+//! The last words of a story, for its card in the library.
+
+use story_core::{self as s, StoryTransaction as Tx};
+
+/// Messages looked at before giving up on finding words. Pictures and variable blocks have none.
+const LOOK_BACK: u32 = 5;
+
+/// Only what the story's persona saw. Empty when nothing was said yet.
+pub fn last_words(tx: &Tx<'_>, story: &str) -> s::Result<String> {
+    let viewers: Vec<String> = s::story(tx, story)?.persona_id.into_iter().collect();
+    let page = s::timeline_page(tx, story, Some("scene"), &viewers, None, None, LOOK_BACK)?;
+    let words = |e: &s::EventRecord| crate::notify::preview_message(&tavern::spoken_text(&e.body)).replace('*', "");
+    Ok(page.events.iter().rev().map(words).find(|text| !text.is_empty()).unwrap_or_default())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::story_store::StoryStore;
+
+    #[tokio::test]
+    async fn shows_the_last_words_the_persona_saw() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = StoryStore::open_file(dir.path()).unwrap();
+        store
+            .db
+            .execute_write(|tx| {
+                tx.execute_batch(
+                    "INSERT INTO person(id,name,kind,created_at,updated_at) VALUES('me','나','persona',0,0),('y','유나','character',0,0);
+                     INSERT INTO story(id,title,persona_id,clock_at,created_at,updated_at) VALUES('s','S','me',0,0,0);",
+                )?;
+                assert_eq!(last_words(tx, "s")?, "");
+                let say = |body: &str, seen_by: &[&str]| {
+                    s::append_event(
+                        tx,
+                        s::AppendEventInput {
+                            story_id: "s".into(),
+                            uid: None,
+                            channel: "scene".into(),
+                            kind: "assistant".into(),
+                            actor_id: Some("y".into()),
+                            place: None,
+                            body: body.into(),
+                            audience_ids: seen_by.iter().map(|x| (*x).into()).collect(),
+                            at_ms: None,
+                            meta_json: None,
+                        },
+                    )
+                };
+                say("*등대 불이 켜진다.*\n<Item name=\"열쇠\">차갑다.</Item>", &["me", "y"])?;
+                say("<updateVar>{\"set\":{\"a\":1}}</updateVar>", &["me", "y"])?;
+                say("혼자만의 비밀", &["y"])?;
+                assert_eq!(last_words(tx, "s")?, "등대 불이 켜진다. 열쇠: 차갑다.");
+                Ok(())
+            })
+            .await
+            .unwrap();
+    }
+}

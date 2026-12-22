@@ -175,6 +175,7 @@ pub fn specta_builder() -> Builder<tauri::Wry> {
             story_variables_v1,
             story_variable_history_v1,
             story_variables_set_v1,
+            story_previews_v1,
             story_cards_render_v1,
             story_cards_list_v1,
             story_card_preview_v1,

@@ -55,6 +55,7 @@ type Phase1Commands = Pick<
 	| "storyMutateEventV1"
 	| "storyForkV1"
 	| "storyTimelineV1"
+	| "storyPreviewsV1"
 	| "storySearchV1"
 	| "storySetClockV1"
 	| "storySoftDeleteV1"
@@ -768,6 +769,15 @@ export function createPhase1MockState(requireReady: () => void): Phase1MockConte
 				revision: revision.toString(),
 				events: structuredClone(filtered),
 			};
+		},
+
+		storyPreviewsV1: async storyIds => {
+			requireReady();
+			return storyIds.map(storyId => {
+				const { personaId } = getStory(storyId);
+				const seen = resolveEvents(storyId).filter(e => !e.deleted && !e.purged && e.channel === "scene" && (!personaId || e.audienceIds.includes(personaId)));
+				return { storyId, text: seen.at(-1)?.body ?? "" };
+			});
 		},
 
 		storySearchV1: async (storyId, query, viewerIds, limit) => {

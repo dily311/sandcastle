@@ -186,6 +186,59 @@ describe("앱 뼈대", () => {
 		});
 	});
 
+	describe("이야기 화면", () => {
+		async function open() {
+			const transport = createMockTransport();
+			for (const title of ["가을 편지", "하늘 등대"]) {
+				await transport.commands.storyCreateV1({ title, personaId: null, clockDriver: "manual", initialClockAtMs: "0" });
+			}
+			history.replaceState(null, "", "#/stories");
+			render(App, { transport });
+			await nav();
+			const page = within(screen.getByRole("main"));
+			await page.findByRole("link", { name: "가을 편지" });
+			return { page, titles: () => page.queryAllByRole("link").map(a => within(a).getByRole("heading").textContent) };
+		}
+
+		it("카드에 제목과 마지막 장면과 때가 보이고, 보던 이야기에 표시가 있다", async () => {
+			localStorage.setItem("sandcastle.lastStory", "story-root");
+			const { page } = await open();
+			const card = page.getByRole("link", { name: "Bookstore Saturday" });
+			await waitFor(() => expect(card).toHaveTextContent(/bookstore/i));
+			expect(card).toHaveTextContent("보던 이야기");
+			expect(page.getByRole("link", { name: "가을 편지" })).toHaveTextContent("아직 아무 일도 일어나지 않았습니다.");
+			expect(page.getByRole("link", { name: "가을 편지" })).not.toHaveTextContent("보던 이야기");
+		});
+
+		it("찾기, 거르기, 정렬이 된다", async () => {
+			const { page, titles } = await open();
+			await fireEvent.click(page.getByRole("button", { name: "정렬" }));
+			await fireEvent.click(page.getByRole("menuitemradio", { name: "제목 순" }));
+			expect(titles()).toEqual(["가을 편지", "하늘 등대", "Bookstore Saturday"]);
+			await fireEvent.click(page.getByRole("button", { name: "거르기" }));
+			await fireEvent.click(page.getByRole("menuitemradio", { name: "갈라진 이야기가 있는 것" }));
+			expect(titles()).toEqual(["Bookstore Saturday"]);
+			await fireEvent.click(page.getByRole("button", { name: "거르기" }));
+			await fireEvent.click(page.getByRole("menuitemradio", { name: "모두" }));
+			await fireEvent.input(page.getByRole("searchbox"), { target: { value: "등대" } });
+			expect(titles()).toEqual(["하늘 등대"]);
+			await fireEvent.input(page.getByRole("searchbox"), { target: { value: "없는 말" } });
+			expect(page.getByText("맞는 이야기가 없습니다.")).toBeInTheDocument();
+		});
+
+		it("새 이야기를 만들면 바로 그 이야기가 열린다", async () => {
+			const { page } = await open();
+			await fireEvent.click(page.getByRole("button", { name: "새 이야기" }));
+			const dialog = within(screen.getByRole("dialog"));
+			expect(dialog.getByRole("button", { name: "만들기" })).toBeDisabled();
+			await fireEvent.input(dialog.getByRole("textbox", { name: "제목" }), { target: { value: "첫눈" } });
+			await fireEvent.click(dialog.getByRole("button", { name: "만들기" }));
+			expect(await screen.findByRole("heading", { level: 1, name: "첫눈" })).toBeInTheDocument();
+			expect(screen.queryByRole("dialog")).toBeNull();
+			expect(within(screen.getByRole("complementary", { name: "이야기 정보" })).getByText("Me")).toBeInTheDocument();
+		});
+	});
+
 	it("이야기 메뉴에서 이름을 바꾸고, 지울 때는 한 번 묻는다", async () => {
 		const transport = createMockTransport();
 		const remove = vi.spyOn(transport.commands, "storySoftDeleteV1");

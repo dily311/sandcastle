@@ -111,6 +111,8 @@ export const commands = {
 	storyVariableHistoryV1: (storyId: string, options?: InvokeOptions) => __TAURI_INVOKE<VariableStepV1_Serialize[]>("story_variable_history_v1", { storyId }, options),
 	/**  Changes values by hand. The change belongs to this branch, like a message. */
 	storyVariablesSetV1: (storyId: string, values: VariableValueV1[], options?: InvokeOptions) => __TAURI_INVOKE<StoryVariablesV1_Serialize>("story_variables_set_v1", { storyId, values }, options),
+	/**  Last words for story cards, in the order asked. Up to 500 stories. */
+	storyPreviewsV1: (storyIds: string[], options?: InvokeOptions) => __TAURI_INVOKE<StoryPreviewV1[]>("story_previews_v1", { storyIds }, options),
 	/**  What to draw for each text, in order. Variable blocks are left out. */
 	storyCardsRenderV1: (input: RenderCardsInputV1, options?: InvokeOptions) => __TAURI_INVOKE<CardNodeV1[][]>("story_cards_render_v1", { input }, options),
 	/**  Cards the model can use in this story. */
@@ -2547,6 +2549,12 @@ export type StoryLibraryBindingV1_Serialize = {
 	lorebookIds: string[],
 	fallbackPresetUsed: boolean,
 	cacheEpoch: string,
+};
+
+export type StoryPreviewV1 = {
+	storyId: string,
+	/**  The last words of the scene that the persona saw, without markup. Empty for a new story. */
+	text: string,
 };
 
 export type StoryRecordV1 = StoryRecordV1_Serialize | StoryRecordV1_Deserialize;

@@ -12,6 +12,7 @@
 	import { limits, textScale } from "./layout.svelte";
 	import RightSidebar from "./RightSidebar.svelte";
 	import type { Side } from "./router.svelte";
+	import StoryDialog from "./StoryDialog.svelte";
 	import TopBar from "./TopBar.svelte";
 
 	let { degraded }: { degraded: boolean } = $props();
@@ -24,6 +25,9 @@
 		() => layout.narrow,
 		side => side === "left" || story !== undefined,
 	);
+	$effect(() => {
+		if (story) app.visit(story.id);
+	});
 	const shown = (side: Side) => (layout.narrow ? drawers.side === side : layout.open[side]);
 	const expanded = (side: Side) => (layout.narrow ? router.drawer === side : layout.open[side]);
 	const slide = (side: Side) => `translateX(${(drawers.position - 1) * (side === "left" ? 100 : -100)}%)`;
@@ -84,6 +88,8 @@
 		{/if}
 	</div>
 {/snippet}
+{#if app.creating}<StoryDialog onclose={app.endNewStory} />{/if}
+
 {#snippet left()}<LeftSidebar />{/snippet}
 {#snippet right()}{#if story}<RightSidebar {story} />{/if}{/snippet}
 

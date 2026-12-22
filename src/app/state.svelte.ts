@@ -12,6 +12,8 @@ import { applyAppearance, type Appearance } from "./appearance.svelte";
 import { createLayout } from "./layout.svelte";
 import { createRouter } from "./router.svelte";
 
+const LAST_STORY = "sandcastle.lastStory";
+
 export function createApp(transport: TaskTransport) {
 	const { commands } = transport;
 	const tasks = createTaskStore(transport);
@@ -21,6 +23,9 @@ export function createApp(transport: TaskTransport) {
 	let stories = $state.raw<Story[]>([]);
 	let people = $state.raw<Person[]>([]);
 	let loaded = $state(false);
+	let creating = $state(false);
+	let previews = $state.raw(new Map<string, { at: string; text: string }>());
+	let lastStory = $state(localStorage.getItem(LAST_STORY));
 
 	const recent = $derived(stories.filter(s => !parentOf(s)).sort((a, b) => Number(BigInt(b.updatedAtMs) - BigInt(a.updatedAtMs))));
 
@@ -67,6 +72,46 @@ export function createApp(transport: TaskTransport) {
 			return loaded;
 		},
 		load,
+		get lastStory() {
+			return lastStory;
+		},
+		/** Remembers which story was read last on this device. */
+		visit(id: string) {
+			const main = this.mainStory(id);
+			if (!main || main.id === lastStory) return;
+			lastStory = main.id;
+			localStorage.setItem(LAST_STORY, main.id);
+		},
+		hasBranches: (id: string) => stories.some(s => s.parentId === id),
+		preview: (id: string) => previews.get(id)?.text ?? "",
+		/** Fetches the last words of stories that changed since they were last shown. */
+		loadPreviews(shown: Story[]) {
+			const stale = shown.filter(s => previews.get(s.id)?.at !== s.updatedAtMs);
+			if (!stale.length) return;
+			commands.storyPreviewsV1(stale.map(s => s.id).slice(0, 500)).then(
+				found => {
+					const at = new Map(stale.map(s => [s.id, s.updatedAtMs]));
+					previews = new Map([...previews, ...found.map(p => [p.storyId, { at: at.get(p.storyId) ?? "", text: p.text }] as const)]);
+				},
+				() => {}, // A card without its last words is still a card.
+			);
+		},
+		get creating() {
+			return creating;
+		},
+		newStory: () => void (creating = true),
+		endNewStory: () => void (creating = false),
+		async create(title: string, personaId: string | null) {
+			try {
+				const story = await commands.storyCreateV1({ title, personaId, clockDriver: "narrative", initialClockAtMs: String(Date.now()) });
+				stories = [...stories, story];
+				router.go({ page: "story", id: story.id });
+				return true;
+			} catch (error) {
+				showError(t("error.create"), error);
+				return false;
+			}
+		},
 		story: (id: string) => stories.find(s => s.id === id),
 		/** The story in the list that `id` belongs to. */
 		mainStory(id: string) {

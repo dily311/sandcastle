@@ -10,6 +10,7 @@ pub mod lifecycle;
 mod media;
 pub mod notify;
 mod packs_io;
+mod previews;
 #[cfg(feature = "phase0-fault-inject")]
 mod soak_driver;
 mod story_store;

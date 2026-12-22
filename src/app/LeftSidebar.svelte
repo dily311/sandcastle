@@ -2,10 +2,11 @@
 	import type { StoryRecordV1_Serialize as Story } from "$/lib/bindings";
 	import { t } from "$/i18n/index.svelte";
 	import Icon from "$/ui/Icon.svelte";
+	import IconButton from "$/ui/IconButton.svelte";
 	import { useApp } from "./state.svelte";
 	import DeleteStoryDialog from "./DeleteStoryDialog.svelte";
 	import { href, type Route } from "./router.svelte";
-	import RenameStoryDialog from "./RenameStoryDialog.svelte";
+	import StoryDialog from "./StoryDialog.svelte";
 	import StoryListItem from "./StoryListItem.svelte";
 
 	const app = useApp();
@@ -34,7 +35,10 @@
 		{#each items as page (page)}{@render link(page)}{/each}
 	</nav>
 	<section aria-labelledby="recent-stories">
-		<h2 id="recent-stories">{t("stories.recent")}</h2>
+		<div class="head">
+			<h2 id="recent-stories">{t("stories.recent")}</h2>
+			<IconButton icon="plus" label={t("stories.new")} onclick={app.newStory} />
+		</div>
 		<label class="search">
 			<Icon name="search" /><span class="sr-only">{t("stories.search")}</span>
 			<input type="search" placeholder={t("stories.search")} bind:value={query} />
@@ -50,7 +54,7 @@
 	<footer>{@render link("settings")}</footer>
 </aside>
 
-{#if renaming}<RenameStoryDialog story={renaming} onclose={() => (renaming = null)} />{/if}
+{#if renaming}<StoryDialog story={renaming} onclose={() => (renaming = null)} />{/if}
 {#if deleting}<DeleteStoryDialog story={deleting} onclose={() => (deleting = null)} />{/if}
 
 <style>
@@ -97,6 +101,14 @@
 		gap: var(--space-2);
 		min-height: 0;
 		padding: var(--space-2) 0.625rem 0;
+	}
+	.head {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+	}
+	.head > :global(button) {
+		height: var(--row-height);
 	}
 	h2 {
 		padding: 0 0.625rem;

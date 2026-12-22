@@ -578,3 +578,25 @@ pub async fn chapter_auto_split_v1(state: State<'_, AppState>, input: ChapterAut
         expired_short_term_count: expired,
     })
 }
+
+/// Last words for story cards, in the order asked. Up to 500 stories.
+#[tauri::command]
+#[specta::specta]
+pub async fn story_previews_v1(state: State<'_, AppState>, story_ids: Vec<String>) -> Result<Vec<StoryPreviewV1>, IpcErrorV1> {
+    if story_ids.len() > 500 {
+        return Err(invalid());
+    }
+    ready(&state)?
+        .db
+        .execute_read(move |tx| {
+            story_ids
+                .into_iter()
+                .map(|story_id| {
+                    let text = crate::previews::last_words(tx, &story_id)?;
+                    Ok(StoryPreviewV1 { story_id, text })
+                })
+                .collect()
+        })
+        .await
+        .map_err(|e| track(&state, e))
+}
