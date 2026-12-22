@@ -8,8 +8,9 @@ import type { TaskTransport } from "$/lib/ipc/transport";
 import { createTaskStore } from "$/lib/taskStore.svelte";
 import { t } from "$/i18n/index.svelte";
 import { showError } from "$/ui/notices.svelte";
-import { applyAppearance, type Appearance } from "./appearance.svelte";
+import { applyAppearance } from "./appearance.svelte";
 import { createLayout } from "./layout.svelte";
+import { createProviders } from "./providers.svelte";
 import { createRouter } from "./router.svelte";
 
 const LAST_STORY = "sandcastle.lastStory";
@@ -19,6 +20,7 @@ export function createApp(transport: TaskTransport) {
 	const tasks = createTaskStore(transport);
 	const router = createRouter();
 	const layout = createLayout();
+	const providers = createProviders(commands);
 	let settings = $state.raw<Settings | null>(null);
 	let stories = $state.raw<Story[]>([]);
 	let people = $state.raw<Person[]>([]);
@@ -45,6 +47,7 @@ export function createApp(transport: TaskTransport) {
 				commands.storyListV1(false),
 				commands.storyListPeopleV1(false),
 				commands.storyCastsV1(),
+				providers.load(),
 			]);
 			[stories, people] = lists;
 			casts = new Map(lists[2].map(c => [c.storyId, c.personIds]));
@@ -61,6 +64,7 @@ export function createApp(transport: TaskTransport) {
 		tasks,
 		router,
 		layout,
+		providers,
 		get settings() {
 			return settings;
 		},
@@ -130,12 +134,12 @@ export function createApp(transport: TaskTransport) {
 		castOf: (id: string) => casts.get(id) ?? [],
 		person: (id: string | null) => people.find(p => p.id === id),
 		/** Shows the choice at once and takes it back if it cannot be saved. */
-		async change(patch: Partial<Appearance>) {
+		async change(patch: Partial<Pick<Settings, "theme" | "colorMode" | "language" | "defaultProfileId">>) {
 			if (!settings) return;
 			const before = settings;
 			show({ ...settings, ...patch });
 			try {
-				show(await commands.appSettingsSetV1(patch));
+				show(await commands.appSettingsSetV1({ ...patch, clearDefaultProfile: patch.defaultProfileId === null }));
 			} catch (error) {
 				show(before);
 				showError(t("error.save"), error);

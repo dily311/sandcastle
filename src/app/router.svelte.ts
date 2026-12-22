@@ -2,26 +2,29 @@ import { closeNewest } from "$/ui/overlays";
 
 export const pages = ["home", "stories", "characters", "phone", "library", "world", "settings", "diagnostics"] as const;
 export type Page = (typeof pages)[number];
-export const settingsTabs = ["general", "theme", "about"] as const;
+export const settingsTabs = ["general", "theme", "providers", "budget", "about"] as const;
 export type SettingsTab = (typeof settingsTabs)[number];
-export type Route = { page: Exclude<Page, "settings"> } | { page: "settings"; tab?: SettingsTab } | { page: "story"; id: string };
+export type Route = { page: Exclude<Page, "settings"> } | { page: "settings"; tab?: SettingsTab; item?: string } | { page: "story"; id: string };
 export type Side = "left" | "right";
 
 export function href(route: Route): string {
 	if (route.page === "story") return `#/story/${encodeURIComponent(route.id)}`;
-	if (route.page === "settings" && route.tab) return `#/settings/${route.tab}`;
+	if (route.page === "settings" && route.tab) return `#/settings/${route.tab}${route.item ? `/${encodeURIComponent(route.item)}` : ""}`;
 	return route.page === "home" ? "#/" : `#/${route.page}`;
 }
 export function parse(hash: string): Route {
-	const [name, id] = hash.replace(/^#\/?/, "").split("/");
-	if (name === "story" && id) {
-		try {
-			return { page: "story", id: decodeURIComponent(id) };
-		} catch {
-			return { page: "home" };
-		}
-	}
-	if (name === "settings") return { page: "settings", tab: settingsTabs.find(x => x === id) };
+	const [name, id, item] = hash
+		.replace(/^#\/?/, "")
+		.split("/")
+		.map(part => {
+			try {
+				return decodeURIComponent(part);
+			} catch {
+				return "";
+			}
+		});
+	if (name === "story" && id) return { page: "story", id };
+	if (name === "settings") return { page: "settings", tab: settingsTabs.find(x => x === id), item: item || undefined };
 	return { page: pages.find(p => p === name) ?? "home" };
 }
 
@@ -73,6 +76,11 @@ export function createRouter() {
 			// The drawer's entry becomes the new page, so back returns to the page below it.
 			if (drawer || url === href(route)) replace({}, url);
 			else push({ from: href(route) }, url);
+			sync();
+		},
+		/** Swaps the current page, for a step nobody should go back to. */
+		replace(next: Route) {
+			replace({ from: entry().from }, href(next));
 			sync();
 		},
 		/** To the page above, without leaving a second copy of it in the history. */

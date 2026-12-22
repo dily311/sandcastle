@@ -3,7 +3,7 @@
 	import { t, type TextKey } from "$/i18n/index.svelte";
 	import IconButton from "$/ui/IconButton.svelte";
 	import { useApp } from "./state.svelte";
-	import type { Side } from "./router.svelte";
+	import type { Route, Side } from "./router.svelte";
 
 	interface Props {
 		story: Story | undefined;
@@ -19,12 +19,13 @@
 		if (router.route.page === "settings" && router.route.tab) return t(`settings.${router.route.tab}`);
 		return page === "diagnostics" ? "" : t(`nav.${page}` satisfies TextKey);
 	});
+	const above = $derived<Route>(router.route.page === "settings" && router.route.item ? { page: "settings", tab: router.route.tab } : { page: "settings" });
 	const inSettings = $derived(layout.narrow && router.route.page === "settings" && router.route.tab !== undefined);
 </script>
 
 <header>
 	{#if inSettings}
-		<IconButton icon="back" label={t("nav.back")} onclick={() => router.up({ page: "settings" })} />
+		<IconButton icon="back" label={t("nav.back")} onclick={() => router.up(above)} />
 	{:else}
 	<IconButton icon="left" label={t(leftOpen ? "side.leftClose" : "side.leftOpen")} aria-expanded={leftOpen} onclick={() => toggle("left")} />
 	{/if}

@@ -1,3 +1,5 @@
+import { explain } from "$/i18n/errors";
+
 interface Toast {
 	id: number;
 	text: string;
@@ -9,8 +11,7 @@ export const toasts = $state<Toast[]>([]);
 
 /** Errors stay until dismissed. The detail carries the backend's code. */
 export function showError(text: string, error: unknown) {
-	const known = error && typeof error === "object" && "code" in error && "message" in error;
-	const detail = known ? [...new Set([error.code, error.message])].join(" · ") : String(error);
+	const detail = explain(error);
 	if (!toasts.some(x => x.text === text && x.detail === detail)) toasts.push({ id: ++serial, text, detail });
 }
 export function dismiss(id: number) {

@@ -1,0 +1,28 @@
+import { t, type TextKey } from "./index.svelte";
+
+const known: Record<string, TextKey> = {
+	SECRET_MISSING: "error.SECRET_MISSING",
+	PROVIDER_AUTH_FAILED: "error.PROVIDER_AUTH_FAILED",
+	PROVIDER_HTTP_ERROR: "error.PROVIDER_HTTP_ERROR",
+	PROVIDER_STREAM_ERROR: "error.PROVIDER_STREAM_ERROR",
+	PROVIDER_PROFILE_NOT_FOUND: "error.PROVIDER_PROFILE_NOT_FOUND",
+	PROVIDER_MANUAL_ONLY: "error.PROVIDER_MANUAL_ONLY",
+	PAID_CALL_DISABLED: "error.PAID_CALL_DISABLED",
+	MODEL_UNPRICED: "error.MODEL_UNPRICED",
+	BUDGET_EXCEEDED: "error.BUDGET_EXCEEDED",
+	CONTEXT_LIMIT_EXCEEDED: "error.CONTEXT_LIMIT_EXCEEDED",
+	VALIDATION_ERROR: "error.VALIDATION_ERROR",
+	TAVERN_PARSE_ERROR: "error.TAVERN_PARSE_ERROR",
+};
+
+export function codeOf(error: unknown): string | null {
+	return error && typeof error === "object" && "code" in error && typeof error.code === "string" ? error.code : null;
+}
+/** What went wrong in words, then the code for the log. */
+export function explain(error: unknown): string {
+	const code = codeOf(error);
+	if (!code) return error instanceof Error ? error.message : String(error);
+	if (known[code]) return `${t(known[code])} (${code})`;
+	const message = error && typeof error === "object" && "message" in error ? String(error.message) : code;
+	return [...new Set([code, message])].join(" · ");
+}

@@ -1,6 +1,7 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/svelte";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createMockTransport, fixtures } from "$/lib/ipc/transport";
+import { toasts } from "$/ui/notices.svelte";
 import { setNarrow } from "../../vitest.setup";
 import App from "./App.svelte";
 
@@ -9,7 +10,10 @@ beforeEach(() => {
 	localStorage.clear();
 	setNarrow(false);
 });
-afterEach(cleanup);
+afterEach(() => {
+	cleanup();
+	toasts.length = 0;
+});
 
 const nav = () => screen.findByRole("navigation", { name: "화면" });
 const story = async () => within(await screen.findByRole("region", { name: "최근 이야기" })).findByRole("link", { name: "Bookstore Saturday" });
@@ -183,6 +187,66 @@ describe("앱 뼈대", () => {
 			await swipe([[600], [500], [300]]);
 			expect(right()).toBeNull();
 			expect(document.querySelector(".overlay")).toBeNull();
+		});
+	});
+
+	describe("공급자와 예산", () => {
+		it("처음 켠 사람이 키를 넣고 모델을 고른다. 단가를 모르면 적어야 한다", async () => {
+			const transport = createMockTransport();
+			await transport.commands.providerDeleteProfileV1("prof-fake-default");
+			history.replaceState(null, "", "#/settings/providers");
+			render(App, { transport });
+			expect(await screen.findByText("아직 연결한 공급자가 없습니다.")).toBeInTheDocument();
+			await fireEvent.click(screen.getByRole("button", { name: "공급자 추가" }));
+			await fireEvent.click(await screen.findByRole("radio", { name: "OpenRouter" }));
+			expect(screen.getByRole("button", { name: "연결" })).toBeDisabled();
+			await fireEvent.input(screen.getByLabelText("API 키"), { target: { value: "sk-test" } });
+			await fireEvent.click(screen.getByRole("button", { name: "연결" }));
+			await fireEvent.click(await screen.findByRole("button", { name: "모델 고르기" }));
+
+			await fireEvent.click(await screen.findByRole("option", { name: /mock\/offered/ }));
+			expect(await screen.findByText("100만 토큰에 입력 $0.10, 출력 $0.50")).toBeInTheDocument();
+			const [profile] = await transport.commands.providerListProfilesV1();
+			expect(profile).toMatchObject({ defaultModel: "mock/offered", maxContextTokens: 64_000, hasSecret: true });
+			expect(await transport.commands.appSettingsGetV1()).toMatchObject({ defaultProfileId: profile.id });
+			expect((await transport.commands.providerModelPriceV1(profile.id, "mock/offered")).source).toBe("saved");
+
+			await fireEvent.click(screen.getByRole("button", { name: "모델 고르기" }));
+			await fireEvent.click(await screen.findByRole("option", { name: /mock\/unknown/ }));
+			expect(await screen.findByText(/단가를 몰라/)).toBeInTheDocument();
+			await fireEvent.input(screen.getByLabelText("입력 100만 토큰 ($)"), { target: { value: "0.2" } });
+			await fireEvent.input(screen.getByLabelText("출력 100만 토큰 ($)"), { target: { value: "1" } });
+			await fireEvent.change(screen.getByLabelText("출력 100만 토큰 ($)"));
+			expect(await screen.findByText("100만 토큰에 입력 $0.20, 출력 $1.00")).toBeInTheDocument();
+			expect((await transport.commands.providerListProfilesV1())[0].maxContextTokens).toBe(32_000);
+		});
+
+		it("키가 틀리면 이유를 보여 주고 아무것도 남기지 않는다", async () => {
+			const transport = createMockTransport();
+			vi.spyOn(transport.commands, "providerModelCatalogV1").mockRejectedValue({ code: "PROVIDER_HTTP_ERROR", message: "PROVIDER_HTTP_ERROR", retryable: false });
+			history.replaceState(null, "", "#/settings/providers/new");
+			render(App, { transport });
+			await fireEvent.click(await screen.findByRole("radio", { name: "Claude" }));
+			await fireEvent.input(screen.getByLabelText("API 키"), { target: { value: "wrong" } });
+			await fireEvent.click(screen.getByRole("button", { name: "연결" }));
+			expect(await screen.findByRole("alert")).toHaveTextContent("키와 모델을 확인해 주세요");
+			expect(await transport.commands.providerListProfilesV1()).toHaveLength(1);
+		});
+
+		it("예산 한도를 정하고, 금액이 아니면 되돌린다", async () => {
+			const transport = createMockTransport();
+			history.replaceState(null, "", "#/settings/budget");
+			render(App, { transport });
+			const daily = await screen.findByLabelText("하루 한도 ($)");
+			expect(daily).toHaveValue("5");
+			await fireEvent.input(daily, { target: { value: "1.5" } });
+			await fireEvent.change(daily);
+			await waitFor(async () => expect((await transport.commands.providerGetBudgetV1()).policy.dailyLimitMicrousd).toBe("1500000"));
+			await fireEvent.input(daily, { target: { value: "많이" } });
+			await fireEvent.change(daily);
+			await waitFor(() => expect(screen.getByLabelText("하루 한도 ($)")).toHaveValue("1.5"));
+			await fireEvent.click(screen.getByRole("switch", { name: "스스로 부르기" }));
+			await waitFor(async () => expect((await transport.commands.providerGetBudgetV1()).policy.autoPaidEnabled).toBe(true));
 		});
 	});
 

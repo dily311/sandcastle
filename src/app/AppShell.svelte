@@ -103,7 +103,7 @@
 			{#if route.page === "story"}
 				<StoryPage {story} />
 			{:else if route.page === "settings"}
-				<SettingsPage tab={route.tab} />
+				<SettingsPage tab={route.tab} item={route.item} />
 			{:else if route.page === "stories"}
 				<StoriesPage />
 			{:else if route.page === "home"}

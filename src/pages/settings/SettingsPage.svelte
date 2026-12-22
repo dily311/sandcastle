@@ -5,17 +5,20 @@
 	import { t, type TextKey } from "$/i18n/index.svelte";
 	import Icon from "$/ui/Icon.svelte";
 	import AboutSection from "./AboutSection.svelte";
+	import BudgetSection from "./BudgetSection.svelte";
 	import GeneralSection from "./GeneralSection.svelte";
+	import ProvidersSection from "./ProvidersSection.svelte";
 	import ThemeSection from "./ThemeSection.svelte";
 
-	let { tab }: { tab: SettingsTab | undefined } = $props();
+	let { tab, item }: { tab: SettingsTab | undefined; item: string | undefined } = $props();
 	const { router, layout } = useApp();
 
 	const groups: { title: TextKey; tabs: SettingsTab[] }[] = [
 		{ title: "settings.group.app", tabs: ["general", "theme"] },
+		{ title: "settings.group.ai", tabs: ["providers", "budget"] },
 		{ title: "settings.group.manage", tabs: ["about"] },
 	];
-	const views: Record<SettingsTab, Component> = { general: GeneralSection, theme: ThemeSection, about: AboutSection };
+	const views: Record<SettingsTab, Component<any>> = { general: GeneralSection, theme: ThemeSection, providers: ProvidersSection, budget: BudgetSection, about: AboutSection };
 	const current = $derived(tab ?? "general");
 	const View = $derived(views[current]);
 	// A phone shows the list or one section, never both.
@@ -54,7 +57,7 @@
 	{/if}
 	{#if body}
 		<div class="body">
-			{#key current}<div class="inner"><View /></div>{/key}
+			{#key current}<div class="inner"><View {item} /></div>{/key}
 		</div>
 	{/if}
 </div>
