@@ -6,7 +6,7 @@
 	import { dollars } from "$/ui/money";
 	import TextField from "$/ui/TextField.svelte";
 
-	let { profile, current = profile.defaultModel, onpick }: { profile: Profile; current?: string; onpick: (model: CatalogModel) => void } = $props();
+	let { profile, current = profile.defaultModel, floating = false, onpick }: { profile: Profile; current?: string; /** In a panel that scrolls by itself. */ floating?: boolean; onpick: (model: CatalogModel) => void } = $props();
 	const app = useApp();
 	/** Some services list hundreds. Typing narrows them down. */
 	const SHOWN = 60;
@@ -27,8 +27,8 @@
 	<button type="button" role="option" aria-selected={model.id === current} onclick={() => onpick(model)}><b>{label}</b><span>{detail}</span></button>
 {/snippet}
 
-<div class="picker">
-	<TextField label={t("providers.searchModel")} type="search" bind:value={query} />
+<div class="picker" class:floating>
+	<div class="search"><TextField label={t("providers.searchModel")} type="search" bare={floating} data-first placeholder={floating ? t("providers.searchModel") : undefined} bind:value={query} /></div>
 	{#await load}
 		<p role="status">{t("start.waiting")}</p>
 	{:then models}
@@ -50,6 +50,19 @@
 		flex-direction: column;
 		gap: var(--space-2);
 		padding: var(--space-2) 0 var(--space-3);
+	}
+	.floating {
+		padding: 0;
+		--field: var(--bg-sunken);
+	}
+	.floating .search {
+		position: sticky;
+		z-index: 1;
+		top: 0;
+	}
+	.floating .list {
+		max-height: none;
+		overflow: visible;
 	}
 	.list {
 		max-height: 22rem;

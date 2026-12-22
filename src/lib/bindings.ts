@@ -3599,6 +3599,7 @@ export type UtilityPromptsPatchV1_Deserialize = {
 	stickers?: string | null,
 	variables?: string | null,
 	cards?: string | null,
+	narrator?: string | null,
 	translate?: string | null,
 	imagePrompt?: string | null,
 };
@@ -3614,6 +3615,7 @@ export type UtilityPromptsPatchV1_Serialize = {
 	stickers: string | null,
 	variables: string | null,
 	cards: string | null,
+	narrator: string | null,
 	translate: string | null,
 	imagePrompt: string | null,
 };
@@ -3634,6 +3636,8 @@ export type UtilityPromptsV1_Deserialize = {
 	variables?: string,
 	/**  `{{cards}}` becomes the tags in effect. Used while story cards are on. */
 	cards?: string,
+	/**  Used in a story where no character is there to speak. */
+	narrator?: string,
 	/**  `{{language}}` is the target. */
 	translate?: string,
 	imagePrompt?: string,
@@ -3653,6 +3657,8 @@ export type UtilityPromptsV1_Serialize = {
 	variables: string,
 	/**  `{{cards}}` becomes the tags in effect. Used while story cards are on. */
 	cards: string,
+	/**  Used in a story where no character is there to speak. */
+	narrator: string,
 	/**  `{{language}}` is the target. */
 	translate: string,
 	imagePrompt: string,

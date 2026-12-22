@@ -2,7 +2,6 @@
 	import { untrack } from "svelte";
 	import type { StoryRecordV1_Serialize as Story } from "$/lib/bindings";
 	import AddCastDialog from "$/app/AddCastDialog.svelte";
-	import AddCast from "$/app/AddCast.svelte";
 	import { useApp } from "$/app/state.svelte";
 	import { t } from "$/i18n/index.svelte";
 	import Button from "$/ui/Button.svelte";
@@ -46,8 +45,6 @@
 <div class="composer">
 	{#if !choice}
 		<div class="missing"><p>{t("story.noProvider")}</p><Button look="primary" onclick={() => app.router.go({ page: "settings", tab: "providers", item: "new" })}>{t("providers.add")}</Button></div>
-	{:else if !cast.length}
-		<div class="missing"><p>{t("story.noCast")}</p><AddCast {story} /></div>
 	{:else}
 		<form
 			onsubmit={e => {

@@ -1,5 +1,7 @@
 <script lang="ts">
 	import type { Snippet } from "svelte";
+	import { textScale } from "$/app/layout.svelte";
+	import Icon from "./Icon.svelte";
 	import IconButton from "./IconButton.svelte";
 	import type { IconName } from "./icons";
 	import { opened } from "./overlays";
@@ -11,14 +13,25 @@
 		/** The content changes while open, so the side with more room is taken from the start. */
 		changes?: boolean;
 		onkeydown?: (e: KeyboardEvent, panel: HTMLElement) => void;
+		/** Opens over the button when there is room, so that what is below stays readable. */
+		above?: boolean;
+		/** What the button shows. Then it is as wide as its place, and so is the panel. */
+		button?: Snippet;
+		onopen?: () => void;
 		children: Snippet<[close: () => void]>;
 	}
-	let { label, icon, role, changes = false, onkeydown, children }: Props = $props();
+	let { label, icon, role, changes = false, above: over = false, button: face, onopen, onkeydown, children }: Props = $props();
 	const GAP = 4;
 	const EDGE = 8;
+	/** Narrower lists cut off most names. */
+	const NARROWEST = 256;
 	let open = $state(false);
 	let button = $state<HTMLButtonElement>();
 
+	function toggle() {
+		open = !open;
+		if (open) onopen?.();
+	}
 	function hide(refocus = false) {
 		open = false;
 		if (refocus) button?.focus();
@@ -30,8 +43,10 @@
 			const height = window.visualViewport?.height ?? window.innerHeight;
 			const above = box.top - GAP - EDGE;
 			const below = height - box.bottom - GAP - EDGE;
-			const up = above > below && (changes || panel.scrollHeight > below);
-			panel.style.right = `${Math.max(EDGE, window.innerWidth - box.right)}px`;
+			const up = over ? panel.scrollHeight < above : above > below && (changes || panel.scrollHeight > below);
+			const wide = face ? Math.min(Math.max(box.width, NARROWEST * textScale()), window.innerWidth - 2 * EDGE) : panel.offsetWidth;
+			if (face) panel.style.width = `${wide}px`;
+			panel.style.right = `${Math.max(EDGE, Math.min(window.innerWidth - box.right, window.innerWidth - EDGE - wide))}px`;
 			panel.style.top = up ? "auto" : `${box.bottom + GAP}px`;
 			panel.style.bottom = up ? `${window.innerHeight - box.top + GAP}px` : "auto";
 			// Not under the system bars.
@@ -39,7 +54,9 @@
 		};
 		panel.showPopover?.();
 		fit();
-		(panel.querySelector<HTMLElement>("[aria-checked=true]") ?? panel.querySelector("button"))?.focus();
+		// On a phone the search field would bring up the keyboard over the list.
+		const search = window.matchMedia("(pointer: coarse)").matches ? null : panel.querySelector<HTMLElement>("[data-first]");
+		(search ?? panel.querySelector<HTMLElement>("[aria-checked=true], [aria-selected=true]") ?? panel.querySelector("button") ?? panel).focus();
 		// The keyboard covers part of the screen. That changes the room, not the place.
 		const width = window.innerWidth;
 		const resized = () => (window.innerWidth === width ? fit() : hide());
@@ -60,7 +77,11 @@
 
 <svelte:window onpointerdown={e => open && !inside(e, panel) && hide()} onscrollcapture={e => open && movesButton(e) && hide()} />
 
-<IconButton {icon} {label} aria-haspopup={role} aria-expanded={open} bind:element={button} onclick={() => (open = !open)} />
+{#if face}
+	<button type="button" class="wide" aria-label={label} title={label} aria-haspopup={role} aria-expanded={open} bind:this={button} onclick={toggle}>{@render face()}<Icon name={icon} small /></button>
+{:else}
+	<IconButton {icon} {label} aria-haspopup={role} aria-expanded={open} bind:element={button} onclick={toggle} />
+{/if}
 {#if open}
 	<div
 		class="panel"
@@ -83,6 +104,26 @@
 {/if}
 
 <style>
+	.wide {
+		display: flex;
+		align-items: center;
+		gap: var(--space-2);
+		width: 100%;
+		min-width: 0;
+		height: 2.25rem;
+		padding: 0 0.625rem 0 var(--space-3);
+		border: 0;
+		border-radius: var(--radius-sm);
+		background: var(--bg-main);
+		font-size: var(--fs-secondary);
+		font-weight: var(--fw-medium);
+	}
+	.wide:hover {
+		background: var(--bg-hover);
+	}
+	.wide > :global(svg) {
+		color: var(--text-secondary);
+	}
 	.panel {
 		position: fixed;
 		inset: auto;

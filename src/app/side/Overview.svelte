@@ -1,12 +1,11 @@
 <script lang="ts">
 	import type { StoryRecordV1_Serialize as Story } from "$/lib/bindings";
 	import { language, t } from "$/i18n/index.svelte";
-	import ModelPicker from "$/pages/settings/ModelPicker.svelte";
 	import Button from "$/ui/Button.svelte";
 	import Face from "$/ui/Face.svelte";
 	import Icon from "$/ui/Icon.svelte";
 	import IconButton from "$/ui/IconButton.svelte";
-	import Select from "$/ui/Select.svelte";
+	import Picker from "$/ui/Picker.svelte";
 	import AddCast from "../AddCast.svelte";
 	import DeleteStoryDialog from "../DeleteStoryDialog.svelte";
 	import { byName } from "../listing.svelte";
@@ -14,6 +13,7 @@
 	import { useApp } from "../state.svelte";
 	import Chips from "./Chips.svelte";
 	import ExportStory from "./ExportStory.svelte";
+	import ModelSelect from "./ModelSelect.svelte";
 	import Notes from "./Notes.svelte";
 	import Panel from "./Panel.svelte";
 	import PresetSelect from "./PresetSelect.svelte";
@@ -29,7 +29,6 @@
 	const personas = $derived(app.people.filter(p => p.kind === "persona").toSorted((a, b) => byName(a.name, b.name)));
 	const cast = $derived(app.castOf(story.id).flatMap(id => app.person(id) ?? []));
 	const time = $derived(new Date(Number(story.clock.effectiveClockAtMs)).toLocaleString(language(), { dateStyle: "long", timeStyle: "short" }));
-	let picking = $state(false);
 	let deleting = $state(false);
 	/** The character a new regex is for. */
 	let adding = $state<string | null>(null);
@@ -61,7 +60,7 @@
 			<span aria-hidden="true">API</span>
 			<div class="control">
 				{#if choice}
-					<Select label={t("settings.providers")} value={choice.profile.id} options={providers.list.map(p => ({ value: p.id, label: p.name }))} onchange={useProfile} />
+					<Picker label={t("settings.providers")} value={choice.profile.id} options={providers.list.map(p => ({ value: p.id, label: p.name, detail: p.defaultModel }))} onchange={useProfile} />
 				{:else}
 					<span class="note">{t("story.nobody")}</span>
 				{/if}
@@ -71,20 +70,8 @@
 		{#if choice}
 			<div class="row">
 				<span aria-hidden="true">{t("providers.model")}</span>
-				<div class="control">
-					<button type="button" class="pick" aria-expanded={picking} title={choice.model} aria-label="{t('providers.chooseModel')}: {choice.model}" onclick={() => (picking = !picking)}><span>{choice.model}</span><Icon name="down" small /></button>
-				</div>
+				<div class="control"><ModelSelect {story} {choice} /></div>
 			</div>
-			{#if picking}
-				<ModelPicker
-					profile={choice.profile}
-					current={choice.model}
-					onpick={async model => {
-						picking = false;
-						await app.setGeneration(story.id, choice.profile.id, model.id, model);
-					}}
-				/>
-			{/if}
 		{/if}
 		<div class="row">
 			<span aria-hidden="true">{t("side.preset")}</span>
@@ -96,7 +83,7 @@
 		<div class="row">
 			<span aria-hidden="true">{t("story.persona")}</span>
 			<div class="control">
-				<Select label={t("story.persona")} value={persona?.id ?? ""} options={[...personas.map(p => ({ value: p.id, label: p.name })), { value: "", label: t("story.nobody") }]} onchange={id => app.setPersona(story.id, id || null)} />
+				<Picker label={t("story.persona")} value={persona?.id ?? ""} options={[...personas.map(p => ({ value: p.id, label: p.name, person: p })), { value: "", label: t("story.nobody") }]} onchange={id => app.setPersona(story.id, id || null)} />
 				<IconButton icon="characters" label={t("side.managePersonas")} onclick={() => app.router.go({ page: "personas" })} />
 			</div>
 		</div>
@@ -195,25 +182,6 @@
 	}
 	a:hover {
 		text-decoration: underline;
-	}
-	.control .pick {
-		display: flex;
-		align-items: center;
-		justify-content: space-between;
-		gap: var(--space-2);
-		width: 100%;
-		height: 2.25rem;
-		padding: 0 0.625rem 0 var(--space-3);
-		border: 0;
-		border-radius: var(--radius-sm);
-		background: var(--bg-main);
-		font-size: var(--fs-secondary);
-		font-weight: var(--fw-medium);
-	}
-	.pick span {
-		overflow: hidden;
-		text-overflow: ellipsis;
-		white-space: nowrap;
 	}
 	.books {
 		display: flex;

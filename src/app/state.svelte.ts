@@ -237,11 +237,11 @@ export function createApp(transport: TaskTransport) {
 				showError(t("error.save"), error);
 			}
 		},
-		/** What a reply in the scene is asked with. Null while there is nobody or nothing to write it. */
+		/** What a reply in the scene is asked with. A narrator writes when the story has no characters. Null while no provider is there. */
 		generationRequest(id: string) {
 			const choice = this.generation(id);
 			const speakerIds = casts.get(id) ?? [];
-			if (!choice || !speakerIds.length) return null;
+			if (!choice) return null;
 			const persona = this.story(id)?.personaId ?? null;
 			return {
 				storyId: id,

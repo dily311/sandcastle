@@ -396,14 +396,13 @@ describe("앱 뼈대", () => {
 	});
 
 	describe("이야기 쓰기", () => {
-		async function open(transport = createMockTransport()) {
+		async function open(transport = createMockTransport(), cast = ["person-yuna"]) {
 			history.replaceState(null, "", "#/story/story-root");
+			for (const person of cast) await transport.commands.storyAddCastMemberV1("story-root", person);
 			render(App, { transport });
 			await nav();
 			const main = within(screen.getByRole("main"));
 			await main.findByText(/meet at the bookstore/);
-			await fireEvent.click(main.getByRole("button", { name: "등장인물 더하기" }));
-			await fireEvent.click(main.getByRole("menuitem", { name: "Yuna" }));
 			const input = await main.findByRole("textbox", { name: "다음에 무슨 일이 일어날까요?" });
 			return { transport, main, input, say: (value: string) => fireEvent.input(input, { target: { value } }) };
 		}
@@ -423,6 +422,16 @@ describe("앱 뼈대", () => {
 			expect(sent.userMessageBody).toBe("같이 가자");
 			expect(sent.audienceIds).toEqual(expect.arrayContaining([sent.userActorId, ...sent.speakerIds]));
 			expect(start).toHaveBeenCalledOnce();
+		});
+
+		it("등장인물이 없어도 이야기를 이어 간다", async () => {
+			const { transport, main, say } = await open(undefined, []);
+			const start = vi.spyOn(transport.commands, "generateStartV1");
+			await say("숲길을 걷는다");
+			await fireEvent.click(main.getByRole("button", { name: "보내기" }));
+			expect(await main.findByText(/ready to continue the scene/)).toBeInTheDocument();
+			expect(start.mock.calls[0][0]).toMatchObject({ speakerIds: [], groupSecretFilter: false });
+			expect(start.mock.calls[0][0].audienceIds).toEqual([start.mock.calls[0][0].userActorId]);
 		});
 
 		it("빈칸으로 보내면 말없이 이어 간다. 한글을 조합하는 중의 Enter는 보내지 않는다", async () => {
@@ -510,9 +519,12 @@ describe("앱 뼈대", () => {
 			await transport.commands.providerSetSecretV1(profile.id, "mock");
 			const { main } = await open(transport);
 			const side = within(screen.getByRole("complementary", { name: "이야기 정보" }));
-			await fireEvent.change(side.getByRole("combobox", { name: "공급자" }), { target: { value: profile.id } });
+			await fireEvent.click(side.getByRole("button", { name: /^공급자:/ }));
+			await fireEvent.input(side.getByRole("searchbox", { name: "찾기" }), { target: { value: "내 ai" } });
+			expect(side.getAllByRole("option")).toHaveLength(1);
+			await fireEvent.keyDown(side.getByRole("searchbox", { name: "찾기" }), { key: "Enter" });
 			expect(await side.findByText("mock/known")).toBeInTheDocument();
-			await fireEvent.click(side.getByRole("button", { name: /모델 선택/ }));
+			await fireEvent.click(side.getByRole("button", { name: /^모델:/ }));
 			await fireEvent.click(await side.findByRole("option", { name: /mock\/offered/ }));
 			expect(await side.findByText("mock/offered")).toBeInTheDocument();
 			const stories = await transport.commands.storyListV1(false);
@@ -589,11 +601,11 @@ describe("앱 뼈대", () => {
 		it("컨텍스트에서 토큰과 비용을 보고, 새 프리셋의 블록을 고치면 저절로 저장된다", async () => {
 			const { transport, side } = await open();
 			const start = vi.spyOn(transport.commands, "generateStartV1");
-			await transport.commands.storyBindLibraryV1({ storyId: "story-root", presetId: null, lorebookIds: [] });
 			await fireEvent.click(side.getByRole("tab", { name: "컨텍스트" }));
 			expect(await side.findByText(/^설정·캐릭터 [\d,]+$/)).toBeInTheDocument();
 			expect(side.getByText("예상 비용")).toBeInTheDocument();
-			await fireEvent.change(await side.findByRole("combobox", { name: "프리셋" }), { target: { value: "" } });
+			await fireEvent.click(await side.findByRole("button", { name: /^프리셋: Sandcastle/ }));
+			await fireEvent.click(side.getByRole("option", { name: "앱 기본값" }));
 			await fireEvent.click(await side.findByRole("button", { name: "새 프리셋" }));
 			await fireEvent.click(await side.findByRole("button", { name: "기본 지시" }));
 			await fireEvent.input(side.getByRole("textbox", { name: "내용" }), { target: { value: "한국어로 쓴다." } });

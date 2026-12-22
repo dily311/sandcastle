@@ -63,6 +63,8 @@
 - 파일 이름이 대소문자만 다르면 Windows에서 겹친다(`App.svelte`와 `app.svelte.ts`).
 - 오른쪽 칸은 `src/app/side`다. 개요와 컨텍스트의 배치는 1.0을 따른다. 다른 탭은 `RightSidebar.svelte`의 `tabs`에 더한다. 1.0의 자물쇠는 두지 않는다: 이야기의 값은 언제나 그 이야기의 것이다.
 - 메모와 작가 노트는 이야기 `metaJson`의 `memo`와 `authorNote: { text, depth }`다. 작가 노트만 프롬프트에 들어간다.
+- 등장인물이 없는 이야기는 서술자가 쓴다(`speakerIds: []`, 장면에서만). 지시문은 앱 설정의 `narrator`다. 서술자는 페르소나가 겪은 것만 안다. 나중에 더한 등장인물은 그 전 일을 모른다.
+- 고르는 목록이 길어질 수 있으면 `Select` 대신 검색되는 `Picker`를 쓴다.
 - 라이브러리 항목은 소속을 바꿀 수 없다. 캐릭터의 로어북을 빼면 지우지 않고 끈다.
 - 파일 저장은 `saveFile()`을 쓴다. Android WebView는 내려받기를 못 해서 `window.SandcastleFiles`가 저장할 곳을 묻는다.
 - 새 설정은 `src/pages/settings`에 화면을 더하고 `settingsTabs`에 올린다.

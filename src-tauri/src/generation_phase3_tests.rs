@@ -98,6 +98,65 @@ async fn author_note_goes_in_at_its_depth_and_is_not_counted_as_history() {
     env.close().await;
 }
 #[tokio::test]
+async fn a_narrator_tells_a_story_without_characters_and_knows_only_what_the_persona_saw() {
+    let env = Env::new(None).await;
+    env.store
+        .db
+        .execute_write(|tx| {
+            tx.execute(
+                "INSERT INTO person(id,name,kind,created_at,updated_at) VALUES('me','Traveler','persona',0,0)",
+                [],
+            )?;
+            for (body, heard) in [("seen by me", vec!["me"]), ("their secret", vec!["y"]), ("told to no one", vec![])] {
+                let mut e = event(&input("old"), body.into(), None);
+                e.audience_ids = heard.into_iter().map(Into::into).collect();
+                s::append_event(tx, e)?;
+            }
+            Ok(())
+        })
+        .await
+        .unwrap();
+    for (persona, audience, known, hidden) in [
+        ("'me'", vec!["me".to_owned()], "seen by me", ["their secret", "told to no one"]),
+        ("NULL", vec![], "told to no one", ["their secret", "seen by me"]),
+    ] {
+        let persona_sql = format!("UPDATE story SET persona_id={persona}");
+        env.store
+            .db
+            .execute_write(move |tx| Ok(tx.execute(&persona_sql, []).map(|_| ())?))
+            .await
+            .unwrap();
+        let mut spec = input(&format!("narrate {persona}"));
+        spec.speaker_ids.clear();
+        spec.audience_ids = audience.clone();
+        let zones = prepare(&env.store, spec.clone()).await.unwrap().request.zones;
+        assert!(zones.fixed_system.contains("tell the story as its narrator"));
+        assert!(!zones.fixed_system.contains("Speaker"));
+        let told: String = zones.zone1_history.iter().chain(&zones.zone2_messages).map(|m| m.text.as_str()).collect();
+        assert!(told.contains(known), "{told}");
+        assert!(hidden.iter().all(|h| !told.contains(h)), "{told}");
+        let request = spec.request_id.clone();
+        admit(&env.store, &env.mgr, spec).await.unwrap();
+        let done = env.wait(&request).await;
+        assert_eq!(done.status, TaskStatus::Completed, "{:?}", done.error);
+        let (actor, heard) = env
+            .store
+            .db
+            .execute_read(|tx| {
+                let last = s::timeline(tx, "s", None, &[], u32::MAX)?.events.pop().unwrap();
+                Ok((last.actor_id, last.audience_ids))
+            })
+            .await
+            .unwrap();
+        assert_eq!((actor, heard), (None, audience));
+    }
+    let mut phone = input("phone");
+    phone.speaker_ids.clear();
+    phone.channel = "dm:x".into();
+    assert!(admit(&env.store, &env.mgr, phone).await.is_err());
+    env.close().await;
+}
+#[tokio::test]
 async fn single_and_group_privacy_and_frozen_depth() {
     let env = Env::new(None).await;
     env.store.db.execute_write(|tx|{

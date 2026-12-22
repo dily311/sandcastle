@@ -3,11 +3,13 @@
 	import type { StoryRecordV1_Serialize as Story } from "$/lib/bindings";
 	import { t } from "$/i18n/index.svelte";
 	import { autosave } from "$/ui/autosave.svelte";
+	import Hint from "$/ui/Hint.svelte";
 	import { notesOf } from "../people";
 	import { useApp } from "../state.svelte";
 
 	let { story }: { story: Story } = $props();
 	const app = useApp();
+	const id = $props.id();
 	const DEEPEST = 50;
 	const saved = $derived(notesOf(story));
 	let memo = $state(untrack(() => saved.memo));
@@ -31,8 +33,7 @@
 <section>
 	<h2>{t("side.authorNote")}</h2>
 	<textarea class="sent" rows="4" bind:value={text} aria-label={t("side.authorNote")} placeholder={t("side.authorNotePlaceholder")} onblur={save}></textarea>
-	<label><span>{t("side.depth")}</span><input type="number" min="0" max={DEEPEST} bind:value={depth} onblur={() => ((depth = deep), save())} /></label>
-	<p class="note">{t("side.depthHelp")}</p>
+	<div class="depth"><label for="{id}-depth">{t("side.depth")}</label><input id="{id}-depth" type="number" min="0" max={DEEPEST} bind:value={depth} onblur={() => ((depth = deep), save())} /><Hint label={t("side.aboutDepth")} text={t("side.depthHelp")} /></div>
 </section>
 
 <style>
@@ -40,9 +41,10 @@
 	section .sent {
 		background: var(--accent-soft);
 	}
-	label {
+	.depth {
 		display: grid;
-		grid-template-columns: 4rem 5.5rem;
+		grid-template-columns: 4rem 5.5rem auto;
+		justify-content: start;
 		align-items: center;
 		gap: var(--space-2);
 		font-size: var(--fs-secondary);

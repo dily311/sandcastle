@@ -143,6 +143,10 @@ pub async fn initialize(mgr: &Arc<TaskManager>, store: &StoryStore) -> s::Result
     Ok(())
 }
 
+/// A scene can be told by a narrator. Everywhere else someone has to be the one who writes.
+fn may_speak(speakers: &[String], channel: &str) -> bool {
+    !speakers.is_empty() || channel == "scene"
+}
 fn validate(mut spec: GenerateTaskSpecV1) -> Result<GenerateTaskSpecV1, IpcErrorV1> {
     spec.request_id = required(spec.request_id)?;
     spec.story_id = required(spec.story_id)?;
@@ -154,7 +158,7 @@ fn validate(mut spec: GenerateTaskSpecV1) -> Result<GenerateTaskSpecV1, IpcError
     spec.model_override = normalize_optional_id(spec.model_override);
     spec.thinking_level = normalize_optional_id(spec.thinking_level);
     spec.user_message_body = spec.user_message_body.map(content).transpose()?;
-    if spec.speaker_ids.is_empty()
+    if !may_speak(&spec.speaker_ids, &spec.channel)
         || (spec.user_message_body.is_some() && !spec.speaker_ids.iter().all(|id| spec.audience_ids.contains(id)))
         || spec.speaker_ids.iter().collect::<std::collections::HashSet<_>>().len() != spec.speaker_ids.len()
         || spec.temperature_milli.is_some_and(|v| v > 2000)
@@ -328,6 +332,9 @@ struct Prepared {
     estimate: i64,
 }
 fn memories(tx: &Tx<'_>, spec: &GenerateTaskSpecV1, viewers: &[String]) -> s::Result<(memory_core::MemorySnapshot, [u8; 32])> {
+    if viewers.is_empty() {
+        return Ok((Default::default(), [0; 32]));
+    }
     let group = spec.group_secret_filter || spec.channel.starts_with("group:") || viewers.len() >= 2;
     let strict = spec.channel == "scene" || s::is_pair(&spec.channel);
     let destination = if strict { destination(tx, spec)? } else { viewers.to_vec() };
@@ -357,7 +364,11 @@ fn effective_viewers(tx: &Tx<'_>, spec: &GenerateTaskSpecV1) -> s::Result<Vec<St
     viewers.sort();
     viewers.dedup();
     if viewers.is_empty() {
-        return Err(s::INVALID);
+        if !may_speak(&viewers, &spec.channel) {
+            return Err(s::INVALID);
+        }
+        // A narrator knows what the persona lived through, and nothing else.
+        viewers.extend(persona);
     }
     Ok(viewers)
 }
@@ -398,10 +409,12 @@ impl GenerationSnapshot {
             dispatches,
         } = completion;
         let mut authorized = vec![];
-        for d in dispatches {
+        // Nobody is there to hold the phone when a narrator writes.
+        let sender = self.spec.speaker_ids.first();
+        for (d, sender) in dispatches.into_iter().zip(sender.into_iter().cycle()) {
             let d = s::Dispatch {
                 kind: d.kind.into(),
-                sender: self.spec.speaker_ids[0].clone(),
+                sender: sender.clone(),
                 recipient: d.recipient,
                 body: d.body,
             };

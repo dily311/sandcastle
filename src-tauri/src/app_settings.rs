@@ -26,6 +26,8 @@ pub struct UtilityPromptsV1 {
     pub variables: String,
     /// `{{cards}}` becomes the tags in effect. Used while story cards are on.
     pub cards: String,
+    /// Used in a story where no character is there to speak.
+    pub narrator: String,
     /// `{{language}}` is the target.
     pub translate: String,
     pub image_prompt: String,
@@ -44,6 +46,7 @@ impl Default for UtilityPromptsV1 {
             stickers: "In this phone chat a sticker is a line of its own: <sticker>Pack/name</sticker>. When one fits the mood, the character may send one, using an exact name from this list without its meaning. Never invent names. Available stickers: {{stickers}}".into(),
             variables: "Current story state:\n{{variables}}\nWhen this reply changes a writable value, end it with one block: <updateVar>{\"set\":{\"name\":value},\"add\":{\"name\":amount}}</updateVar>. Use the exact names, stay inside the limits, and leave the block out when nothing changed. Never mention these values as a list in the story.".into(),
             cards: "Some things in the story can appear as cards, written inside the reply with these tags:\n{{cards}}\nUse a tag only when that very object is read, handed over, or examined closely in this reply. Never bring in an object just to show a card: small talk, quiet moments, and passing props such as a cup of tea stay in prose, so most replies have no card. For an object with a layout of its own that no tag fits, such as a receipt, ticket, sign, or phone screen, build one <Box> from <Row>, <Text bold>, <Badge>, <Bar label=\"\" value=\"\" max=\"\" />, and <Divider />. Only at a real turning point, end the reply with two or three lines like <Choice>what the user could say or do</Choice>. Quote every attribute, close every tag, and put long text between tags. Keep telling the story around a card, and do not repeat its content in prose. Never write HTML, styles, or other tags.".into(),
+            narrator: "No characters have been set for this scene, so tell the story as its narrator. Describe the place, what happens, and whoever turns up, and speak for them when they talk. Never decide what the user's persona says, does, or feels. Leave room for the user to act.".into(),
             translate: "Translate the message into {{language}}. Keep names, tone, line breaks, and markup such as *asterisks* and HTML tags. Output only the translation.".into(),
             image_prompt: "Describe the last moment of this scene as one English image prompt of comma-separated phrases: who is visible, looks, clothes, pose, expression, place, light, and mood. Leave out names, dialogue, and anything unseen. Output only the prompt.".into(),
         }
@@ -162,6 +165,7 @@ pub struct UtilityPromptsPatchV1 {
     pub stickers: Option<String>,
     pub variables: Option<String>,
     pub cards: Option<String>,
+    pub narrator: Option<String>,
     pub translate: Option<String>,
     pub image_prompt: Option<String>,
 }
@@ -274,6 +278,9 @@ impl AppSettingsService {
             }
             if let Some(v) = p.proactive_dm {
                 next.utility_prompts.proactive_dm = if v.trim().is_empty() { defs.proactive_dm } else { v };
+            }
+            if let Some(v) = p.narrator {
+                next.utility_prompts.narrator = if v.trim().is_empty() { defs.narrator } else { v };
             }
             if let Some(v) = p.handoff_recap {
                 next.utility_prompts.handoff_recap = if v.trim().is_empty() { defs.handoff_recap } else { v };

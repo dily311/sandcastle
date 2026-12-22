@@ -37,7 +37,7 @@
 		max-width: 100%;
 		border-radius: 0.375rem;
 		background: var(--accent-soft);
-		font-size: var(--fs-secondary);
+		font-size: var(--fs-caption);
 	}
 	.chip span {
 		min-width: 0;

@@ -39,7 +39,7 @@ fn validate_action(mut spec: GenerateActionInputV1) -> Result<GenerateActionInpu
     spec.audience_ids = ids(spec.audience_ids)?;
     spec.model_override = normalize_optional_id(spec.model_override);
     spec.thinking_level = normalize_optional_id(spec.thinking_level);
-    if spec.speaker_ids.is_empty() || spec.temperature_milli.is_some_and(|v| v > 2000) || s::validate_channel(&spec.channel).is_err() {
+    if !may_speak(&spec.speaker_ids, &spec.channel) || spec.temperature_milli.is_some_and(|v| v > 2000) || s::validate_channel(&spec.channel).is_err() {
         return Err(invalid());
     }
     match &spec.action {

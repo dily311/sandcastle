@@ -163,7 +163,7 @@ export function createTimeline(app: AppState, id: string) {
 		async keep(to: string | null) {
 			if (!stopped?.text) return;
 			try {
-				await commands.storyAppendEventV1({ storyId: id, channel: SCENE, kind: "assistant", actorId: to ?? cast[0], audienceIds: audience(), body: stopped.text });
+				await commands.storyAppendEventV1({ storyId: id, channel: SCENE, kind: "assistant", actorId: to ?? cast[0] ?? null, audienceIds: audience(), body: stopped.text });
 				await settle();
 				await refresh();
 			} catch (error) {

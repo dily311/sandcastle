@@ -28,16 +28,27 @@
 	}
 </script>
 
-<div>
+<div class="split">
 	<Button look="primary" disabled={busy} onclick={run}>{t("export.run")}</Button>
 	<Menu icon="down" label={t("export.format")} items={formats.map(f => ({ label: t(`export.${f}`), checked: f === format, run: () => choose(f) }))} />
 </div>
 <p class="note">{t(`export.${format}`)} · {t(`export.${format}Help`)}</p>
 
 <style>
-	div {
+	.split {
 		display: flex;
-		align-items: center;
-		gap: var(--space-1);
+		gap: 2px;
+	}
+	.split > :global(button.primary) {
+		flex: 1;
+		min-height: 2.25rem;
+		border-radius: var(--radius-sm) 0 0 var(--radius-sm);
+	}
+	.split > :global(button[aria-haspopup]) {
+		width: 2.5rem;
+		height: 2.25rem;
+		border-radius: 0 var(--radius-sm) var(--radius-sm) 0;
+		background: var(--accent);
+		color: var(--accent-contrast);
 	}
 </style>

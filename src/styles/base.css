@@ -8,6 +8,8 @@
 	--safe-right: env(safe-area-inset-right, 0px);
 	/* A decorative icon beside the label of an accent button. */
 	--accent-icon: #ffffff;
+	/* Behind the button that deletes. */
+	--danger-soft: color-mix(in srgb, var(--danger) 14%, var(--bg-main));
 	/* Sidebar and list rows. */
 	--row-height: 1.875rem;
 	color-scheme: light;

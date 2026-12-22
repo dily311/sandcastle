@@ -85,7 +85,7 @@ function normalizeStartInput(input: StartGenerateInput) {
 	const channel = requireText(input.channel, "channel");
 	const profileId = requireText(input.profileId, "profileId");
 	const speakerIds = [...new Set((input.speakerIds ?? []).map(s => s.trim()).filter(Boolean))];
-	if (speakerIds.length === 0) {
+	if (speakerIds.length === 0 && channel !== "scene") {
 		throw { code: "VALIDATION_ERROR", message: "speakerIds must contain at least one ID", retryable: false } satisfies IpcErrorV1;
 	}
 	const audienceIds = [...new Set((input.audienceIds ?? []).map(s => s.trim()).filter(Boolean))];
@@ -251,7 +251,7 @@ export function createPhase2MockHandlers(
 					attemptId,
 					storyId: input.storyId,
 					channel: input.channel,
-					actorId: input.speakerIds[0],
+					actorId: input.speakerIds[0] ?? null,
 					audienceIds: input.audienceIds.length > 0 ? input.audienceIds : input.speakerIds,
 					content: fullText,
 					conflictReason: "channel_advanced",
@@ -277,7 +277,7 @@ export function createPhase2MockHandlers(
 					uid: eventUid,
 					channel: input.channel,
 					kind: "message",
-					actorId: input.speakerIds[0],
+					actorId: input.speakerIds[0] ?? null,
 					body: fullText,
 					audienceIds: input.audienceIds.length > 0 ? input.audienceIds : input.speakerIds,
 				});

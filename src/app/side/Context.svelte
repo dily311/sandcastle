@@ -73,7 +73,7 @@
 	<section>
 		<h2>{t("side.context")}<IconButton icon="read" label={t("side.readPrompt")} disabled={!preview} onclick={() => (reading = true)} /></h2>
 		{#if problem}<p class="note" role="alert">{problem}</p>
-		{:else if !request}<p class="note">{t(app.generation(story.id) ? "story.noCast" : "story.noProvider")}</p>
+		{:else if !request}<p class="note">{t("story.noProvider")}</p>
 		{:else if preview}<Meter {preview} {price} {caches} {today} preset={preset?.name ?? t("side.noPreset")} />
 		{:else}<p class="note" role="status">{t("start.waiting")}</p>{/if}
 	</section>
