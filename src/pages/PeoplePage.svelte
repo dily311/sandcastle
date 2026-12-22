@@ -63,22 +63,25 @@
 			<ul>
 				{#each shown as p (p.id)}
 					<li oncontextmenu={e => menus[p.id]?.onContext(e, true)}>
-						<a
-							href={href({ page, id: p.id })}
-							onclick={e => {
-								e.preventDefault();
-								app.router.go({ page, id: p.id });
-							}}
-						>
-							<div class="picture"><Portrait person={p} /></div>
-							<h3>{p.name}</h3>
-							{#if p.id === app.persona?.id && page === "personas"}<span class="badge">{t("providers.default")}</span>{/if}
-							<p>{cardText(p, "description")}</p>
-						</a>
-						<div class="over">
-							<IconButton icon="heart" label={t(isFavorite(p) ? "people.unfavoriteOf" : "people.favoriteOf", { name: p.name })} aria-pressed={isFavorite(p)} onclick={() => app.favor(p.id, !isFavorite(p))} />
-							<Menu bind:this={menus[p.id]} icon="dots" label={t("stories.menu", { title: p.name })} items={itemsOf(p)} />
+						<div class="picture"><Portrait person={p} /></div>
+						<div class="title">
+							<h3>
+								<!-- Covers the card, under the buttons. -->
+								<a
+									href={href({ page, id: p.id })}
+									onclick={e => {
+										e.preventDefault();
+										app.router.go({ page, id: p.id });
+									}}>{p.name}</a
+								>
+							</h3>
+							<span>
+								<IconButton icon="heart" label={t(isFavorite(p) ? "people.unfavoriteOf" : "people.favoriteOf", { name: p.name })} aria-pressed={isFavorite(p)} onclick={() => app.favor(p.id, !isFavorite(p))} />
+								<Menu bind:this={menus[p.id]} icon="dots" label={t("stories.menu", { title: p.name })} items={itemsOf(p)} />
+							</span>
 						</div>
+						{#if p.id === app.persona?.id && page === "personas"}<small class="badge">{t("providers.default")}</small>{/if}
+						<p>{cardText(p, "description")}</p>
 					</li>
 				{/each}
 			</ul>
@@ -146,22 +149,36 @@
 		position: relative;
 		min-width: 0;
 	}
-	.over {
+	a::after {
 		position: absolute;
-		top: var(--space-2);
-		right: var(--space-2);
+		inset: 0;
+		border-radius: var(--radius-md);
+		content: "";
+	}
+	a:focus-visible {
+		outline: 0;
+	}
+	a:focus-visible::after {
+		outline: 2px solid var(--focus-ring);
+	}
+	.title {
 		display: flex;
+		align-items: center;
 		gap: var(--space-1);
+		margin-top: var(--space-1);
 	}
-	.over :global(button:not([role])) {
-		background: var(--bg-main);
+	.title span {
+		position: relative;
+		z-index: 1;
+		display: flex;
+		flex-shrink: 0;
 	}
-	.over :global([aria-pressed="true"]) {
+	.title span > :global(button:not([role])) {
+		width: 2rem;
+		height: 2rem;
+	}
+	.title :global([aria-pressed="true"]) {
 		color: var(--red);
-	}
-	a {
-		display: block;
-		height: 100%;
 	}
 	.picture {
 		aspect-ratio: 3 / 4;
@@ -170,11 +187,12 @@
 		background: var(--bg-sunken);
 		font-size: 3rem;
 	}
-	a:hover .picture {
+	li:hover .picture {
 		opacity: 0.88;
 	}
 	h3 {
-		margin-top: var(--space-2);
+		flex: 1;
+		min-width: 0;
 		overflow: hidden;
 		font-size: var(--fs-body);
 		font-weight: var(--fw-heavy);

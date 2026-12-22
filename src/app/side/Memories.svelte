@@ -5,15 +5,15 @@
 	import { t } from "$/i18n/index.svelte";
 	import Button from "$/ui/Button.svelte";
 	import Dialog from "$/ui/Dialog.svelte";
+	import EmptyState from "$/ui/EmptyState.svelte";
+	import Hint from "$/ui/Hint.svelte";
 	import Icon from "$/ui/Icon.svelte";
 	import Menu from "$/ui/Menu.svelte";
 	import { showError } from "$/ui/notices.svelte";
-	import Picker from "$/ui/Picker.svelte";
-	import Switch from "$/ui/Switch.svelte";
+	import OptionsPanel, { type Setting } from "$/ui/OptionsPanel.svelte";
 	import TextField from "$/ui/TextField.svelte";
 	import { useApp } from "../state.svelte";
 	import ChapterSummaries from "./ChapterSummaries.svelte";
-	import Filters from "./Filters.svelte";
 	import { isEntry } from "./moments";
 	import { memoriesOf, type Memory } from "./memories";
 	import Panel from "./Panel.svelte";
@@ -22,12 +22,15 @@
 	let { story }: { story: Story } = $props();
 	const app = useApp();
 	const { commands, tasks } = app;
-	const views = ["summaries", "pinned", "knowledge", "feelings", "recent", "recalled"] as const;
-	let view = $state<(typeof views)[number]>("summaries");
 	let viewer = $state("");
 	let hidden = $state(false);
 	let all = $state.raw<Memory[]>([]);
 	let used = $state.raw<Used[]>([]);
+	/** The card that is read in full. */
+	let open = $state<string | null>(null);
+	/** Cards drawn before "more" is pressed. */
+	const PAGE = 20;
+	let most = $state(PAGE);
 	/** How many entries came after the last one that was gathered. */
 	let waiting = $state<{ count: number; more: boolean } | null>(null);
 	/** Gathering is one of the calls the person allows in the budget settings. */
@@ -72,18 +75,19 @@
 			if (mine === asked) showError(t("error.load"), error);
 		}
 	}
-	const shown = $derived.by(() => {
-		if (view === "pinned") return all.filter(m => m.pinned);
-		if (view === "recalled") return used.flatMap(u => all.find(m => m.id === u.memoryId) ?? []);
-		return all.filter(m => m.group === view);
-	});
-	/** What is known about one thing, next to each other: people may know it differently, or not at all. */
-	const topics = $derived.by(() => {
-		const found = new Map<string, Memory[]>();
-		for (const m of shown) found.set(m.topic, [...(found.get(m.topic) ?? []), m]);
-		return [...found.values()];
-	});
-	const unaware = (group: Memory[]) => (viewer ? [] : people.filter(p => !group.some(m => m.who.includes(p.id))));
+	/** What matters most comes first. */
+	const inOrder = $derived(all.toSorted((a, b) => Number(b.pinned) - Number(a.pinned)));
+	const summaries = $derived(inOrder.filter(m => m.group === "summaries"));
+	const facts = $derived(inOrder.filter(m => m.group !== "summaries"));
+	const recalled = $derived(new Set(used.map(u => u.memoryId)));
+	/** People may know a thing differently, or not at all. */
+	const unaware = (m: Memory) => (viewer || m.group !== "knowledge" ? [] : people.filter(p => !all.some(one => one.topic === m.topic && one.who.includes(p.id))));
+	/** Beliefs and feelings are one person's. */
+	const ownerOf = (m: Memory) => (m.kind === "character_belief" || m.kind === "character_memory" ? app.person(m.who[0])?.name : undefined);
+	const settings = $derived<Setting[]>([
+		{ id: "viewer", label: t("memory.viewer"), choices: [{ label: t("memory.everyone"), checked: !viewer, pick: () => (viewer = "") }, ...people.map(p => ({ label: p.name, checked: viewer === p.id, pick: () => (viewer = p.id) }))] },
+		{ id: "hidden", label: t("memory.showForgotten"), choices: [false, true].map(on => ({ label: t(on ? "memory.show" : "memory.hide"), checked: hidden === on, pick: () => (hidden = on) })) },
+	]);
 
 	async function change(memory: Memory, action: Change) {
 		try {
@@ -131,12 +135,12 @@
 </script>
 
 {#snippet card(memory: Memory)}
-	<article class:pinned={memory.pinned} class:faded={memory.hidden || memory.over}>
-		<div class="text">
-			{#if memory.title}<b>{memory.title}</b>{/if}
-			<p>{memory.text}</p>
-			{#if memory.detail && memory.detail !== memory.text}<p class="note">{memory.detail}</p>{/if}
-		</div>
+	{@const full = open === `${memory.kind}:${memory.id}`}
+	<li class:faded={memory.hidden || memory.over}>
+		<button type="button" aria-expanded={full} onclick={() => (open = full ? null : `${memory.kind}:${memory.id}`)}>
+			{#if memory.pinned}<Icon name="pin" small />{/if}
+			<span class="text" class:full>{#if memory.title}<b>{memory.title}</b>{" · "}{:else if ownerOf(memory)}<small>{ownerOf(memory)}</small>{" "}{/if}{memory.text}</span>
+		</button>
 		<Menu
 			label={t("memory.menu", { text: memory.title || memory.text })}
 			items={[
@@ -146,55 +150,52 @@
 				{ label: t(memory.hidden ? "memory.restore" : "memory.forget"), icon: memory.hidden ? "undo" : "trash", danger: !memory.hidden, separated: true, run: () => change(memory, { action: memory.hidden ? "unsuppress" : "suppress" }) },
 			]}
 		/>
-		<footer>
-			<People ids={memory.who} />
-			<span>{[memory.date, memory.pinned && t("memory.important"), memory.hidden ? t("memory.forgotten") : memory.over && t("memory.over")].filter(Boolean).join(" · ")}</span>
-		</footer>
-	</article>
+		{#if full}
+			<div class="more">
+				{#if memory.detail && memory.detail !== memory.text}<p>{memory.detail}</p>{/if}
+				<People ids={memory.who} />
+				{#if unaware(memory).length}<p>{t("memory.unaware", { names: unaware(memory).map(p => p.name).join(", ") })}</p>{/if}
+				<p>{[t(`memory.${memory.group}`), memory.date, memory.hidden ? t("memory.forgotten") : memory.over && t("memory.over"), recalled.has(memory.id) && t("memory.next")].filter(Boolean).join(" · ")}</p>
+			</div>
+		{/if}
+	</li>
 {/snippet}
 
 <Panel>
-	<Filters label={t("memory.views")} value={view} options={views.map(v => ({ value: v, label: t(`memory.${v}`) }))} onchange={value => (view = value)} />
-	{#if view === "summaries"}
-		<ChapterSummaries {story} />
-		<h2>{t("memory.gathered")}</h2>
-	{/if}
-	{#if view !== "recalled"}
-		<div class="row">
-			<span aria-hidden="true">{t("memory.viewer")}</span>
-			<div class="control"><Picker label={t("memory.viewer")} value={viewer} options={[{ value: "", label: t("memory.everyone") }, ...people.map(p => ({ value: p.id, label: p.name, person: p }))]} onchange={value => (viewer = value)} /></div>
-		</div>
+	{#if app.settings && !app.settings.memorySummaries}
+		<EmptyState title={t("memory.off")}><Button onclick={() => app.change({ memorySummaries: true })}>{t("memory.turnOn")}</Button></EmptyState>
 	{:else}
-		<p class="note">{t(request?.narrator ? "memory.recalledNarrator" : "memory.recalledHelp")}</p>
+		<section aria-label={t("memory.remember")}>
+			<div class="top">
+				<p class="note" role="status">{working ? t("memory.working") : waiting?.count ? t("memory.waiting", { count: `${waiting.count}${waiting.more ? "+" : ""}` }) : loaded ? t("memory.done") : ""}</p>
+				<OptionsPanel icon="filter" label={t("memory.options")} {settings} onreset={viewer || hidden ? () => ((viewer = ""), (hidden = false)) : undefined} />
+			</div>
+			{#if work?.status === "failed"}<p class="problem" role="alert">{explain(work.error)}</p>{/if}
+			{#if allowed}
+				<div class="top"><Button disabled={!request || working || starting} onclick={remember}><Icon name="memory" small />{t("memory.start")}</Button><Hint label={t("memory.aboutCost")} text={t("memory.cost")} /></div>
+			{:else if allowed === false}
+				<p class="note">{t("memory.notAllowed")}</p>
+				<Button onclick={() => app.router.go({ page: "settings", tab: "budget" })}>{t("memory.allow")}</Button>
+			{/if}
+		</section>
+		<ChapterSummaries {story} />
+		{#if summaries.length}
+			<details open>
+				<summary>{t("memory.summaries")} <small>{summaries.length}</small></summary>
+				<ul aria-label={t("memory.summaries")}>{#each summaries as memory (`${memory.kind}:${memory.id}`)}{@render card(memory)}{/each}</ul>
+				{#if allowed && loose.length >= FEWEST}<Button disabled={!request || joining} onclick={join}><Icon name="list" small />{t(joining ? "memory.joining" : "memory.join", { count: String(loose.length) })}</Button>{/if}
+			</details>
+		{/if}
+		<details open>
+			<summary>{t("side.memory")} <small>{facts.length}</small></summary>
+			{#if facts.length}
+				<ul aria-label={t("side.memory")}>{#each facts.slice(0, most) as memory (`${memory.kind}:${memory.id}`)}{@render card(memory)}{/each}</ul>
+				{#if facts.length > most}<Button onclick={() => (most += PAGE)}>{t("library.moreImages")}</Button>{/if}
+			{:else if loaded}
+				<p class="note">{t("memory.nothing")}</p>
+			{/if}
+		</details>
 	{/if}
-	<div class="list">
-		{#if view === "knowledge"}
-			{#each topics as group (group[0].id)}
-				<div class="topic">
-					{#each group as memory (memory.id)}{@render card(memory)}{/each}
-					{#if unaware(group).length}<p class="note">{t("memory.unaware", { names: unaware(group).map(p => p.name).join(", ") })}</p>{/if}
-				</div>
-			{/each}
-		{:else}
-			{#each shown as memory (`${memory.kind}:${memory.id}`)}{@render card(memory)}{/each}
-		{/if}
-		{#if loaded && !shown.length}<p class="none">{t("memory.nothing")}</p>{/if}
-	</div>
-	<div class="toggle"><span aria-hidden="true">{t("memory.showForgotten")}</span><Switch label={t("memory.showForgotten")} checked={hidden} onchange={on => (hidden = on)} /></div>
-	<hr />
-	<section>
-		<h2>{t("memory.remember")}</h2>
-		<p class="note" role="status">{working ? t("memory.working") : waiting?.count ? t("memory.waiting", { count: `${waiting.count}${waiting.more ? "+" : ""}` }) : loaded ? t("memory.done") : ""}</p>
-		{#if work?.status === "failed"}<p class="problem" role="alert">{explain(work.error)}</p>{/if}
-		{#if allowed}
-			<Button disabled={!request || working || starting} onclick={remember}><Icon name="memory" small />{t("memory.start")}</Button>
-			<p class="note">{t("memory.cost")}</p>
-			{#if loose.length >= FEWEST}<Button disabled={!request || joining} onclick={join}><Icon name="list" small />{t(joining ? "memory.joining" : "memory.join", { count: String(loose.length) })}</Button>{/if}
-		{:else if allowed === false}
-			<p class="note">{t("memory.notAllowed")}</p>
-			<Button onclick={() => app.router.go({ page: "settings", tab: "budget" })}>{t("memory.allow")}</Button>
-		{/if}
-	</section>
 </Panel>
 
 {#if editing}
@@ -208,66 +209,87 @@
 {/if}
 
 <style>
-	.list,
-	.topic,
 	form {
 		display: flex;
 		flex-direction: column;
-		gap: var(--space-2);
-	}
-	form {
 		gap: var(--space-4);
 	}
-	.topic {
-		gap: 0.125rem;
-		padding-bottom: var(--space-2);
+	.top {
+		display: flex;
+		align-items: center;
+		gap: var(--space-1);
 	}
-	article {
+	.top p {
+		flex: 1;
+	}
+	summary {
+		margin-bottom: var(--space-2);
+		color: var(--text-secondary);
+		font-size: var(--fs-caption);
+		font-weight: var(--fw-bold);
+		cursor: pointer;
+	}
+	summary small {
+		font-weight: var(--fw-regular);
+	}
+	ul {
+		display: flex;
+		flex-direction: column;
+		gap: 0.125rem;
+		margin: 0 0 var(--space-2);
+		padding: 0;
+		list-style: none;
+	}
+	li {
 		display: grid;
 		grid-template-columns: minmax(0, 1fr) auto;
-		gap: 0 var(--space-1);
-		padding: var(--space-2) var(--space-2) var(--space-2) var(--space-3);
+		align-items: start;
 		border-radius: var(--radius-sm);
 		background: var(--bg-main);
 		font-size: var(--fs-secondary);
 	}
-	.pinned {
-		box-shadow: inset 0.1875rem 0 0 var(--accent);
+	li > button {
+		display: flex;
+		gap: 0.375rem;
+		min-width: 0;
+		padding: var(--space-2) var(--space-3);
+		border: 0;
+		border-radius: var(--radius-sm);
+		background: transparent;
+		text-align: left;
+	}
+	li > button > :global(svg) {
+		flex-shrink: 0;
+		margin-top: 0.1875rem;
+		color: var(--accent);
+	}
+	.text {
+		display: -webkit-box;
+		overflow: hidden;
+		-webkit-box-orient: vertical;
+		-webkit-line-clamp: 2;
+		line-clamp: 2;
+		overflow-wrap: anywhere;
+	}
+	.text small {
+		color: var(--text-secondary);
+		font-size: var(--fs-caption);
+	}
+	.full {
+		display: block;
+		white-space: pre-line;
 	}
 	.faded .text {
 		opacity: 0.55;
 	}
-	.text {
-		padding-top: 0.25rem;
-		overflow-wrap: anywhere;
-		user-select: text;
-	}
-	footer {
+	.more {
 		display: flex;
 		grid-column: 1 / -1;
-		align-items: center;
-		justify-content: space-between;
-		gap: var(--space-2);
-		min-width: 0;
-		margin-top: var(--space-2);
+		flex-direction: column;
+		gap: var(--space-1);
+		padding: 0 var(--space-3) var(--space-2);
 		color: var(--text-secondary);
 		font-size: var(--fs-caption);
-	}
-	footer > span {
-		flex-shrink: 0;
-	}
-	.none {
-		padding: var(--space-5) 0;
-		color: var(--text-secondary);
-		font-size: var(--fs-secondary);
-		text-align: center;
-	}
-	.toggle {
-		display: flex;
-		align-items: center;
-		justify-content: space-between;
-		gap: var(--space-2);
-		font-size: var(--fs-secondary);
 	}
 	form .note {
 		color: var(--text-secondary);

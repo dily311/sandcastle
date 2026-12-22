@@ -31,7 +31,11 @@ impl From<m::recall::UsedMemoryRef> for UsedMemoryRefV1 {
 }
 async fn submit(state: &AppState, job: Job) -> Result<TaskSubmitResultV1, IpcErrorV1> {
     let mgr = super::require_engine(state)?;
-    let result = memory_jobs::admit(ready(state)?, &mgr, job).await?;
+    let store = ready(state)?;
+    if !store.settings.get().memory_summaries {
+        return Err(super::phase1_commands::error("MEMORY_OFF"));
+    }
+    let result = memory_jobs::admit(store, &mgr, job).await?;
     Ok(TaskSubmitResultV1 {
         task: super::convert::from_task(result.task),
         deduplicated: result.deduplicated,

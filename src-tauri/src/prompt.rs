@@ -250,7 +250,11 @@ pub(crate) fn chapter_text(tx: &Tx<'_>, story: &str, seq: i64) -> s::Result<Stri
 fn is_note(e: &s::EventRecord) -> bool {
     [crate::variables::KIND, s::CAUGHT_UP, CHAPTER, crate::media::ILLUSTRATION].contains(&e.kind.as_str())
 }
-fn load(tx: &Tx<'_>, spec: GenerateTaskSpecV1, chapter_recent: u32) -> s::Result<Source> {
+/// How many entries of a summarized chapter stay whole. None while memories and summaries are off.
+fn remembering(settings: &crate::app_settings::AppSettingsV1) -> Option<usize> {
+    settings.memory_summaries.then_some(settings.chapter_recent as usize)
+}
+fn load(tx: &Tx<'_>, spec: GenerateTaskSpecV1, remembering: Option<usize>) -> s::Result<Source> {
     let id = &spec.story_id;
     authorize(tx, &spec)?;
     let viewers = effective_viewers(tx, &spec)?;
@@ -262,8 +266,8 @@ fn load(tx: &Tx<'_>, spec: GenerateTaskSpecV1, chapter_recent: u32) -> s::Result
         history.retain(|e| e.audience_ids.is_empty());
     }
     let chapters = Chapters::of(&story.meta_json);
-    if spec.channel == "scene" && !chapters.summaries.is_empty() {
-        history = chapters.condense(chapter_recent as usize, &s::timeline(tx, id, Some("scene"), &[], u32::MAX)?.events, history);
+    if let Some(recent) = remembering.filter(|_| spec.channel == "scene" && !chapters.summaries.is_empty()) {
+        history = chapters.condense(recent, &s::timeline(tx, id, Some("scene"), &[], u32::MAX)?.events, history);
     }
     let (recap, handoff_digest) = handoff(tx, &spec)?;
     let current = format!("user:{}", spec.request_id);
@@ -277,7 +281,10 @@ fn load(tx: &Tx<'_>, spec: GenerateTaskSpecV1, chapter_recent: u32) -> s::Result
     for person in spec.audience_ids.iter().chain(&spec.user_actor_id) {
         s::person_name(tx, person)?;
     }
-    let (memory, memory_fingerprint) = memories(tx, &spec, &viewers)?;
+    let (mut memory, memory_fingerprint) = memories(tx, &spec, &viewers)?;
+    if remembering.is_none() {
+        memory = Default::default();
+    }
     let focus = viewers.first().map(|id| s::person_name(tx, id)).transpose()?;
     let (profile, key) = if spec.profile_id.is_empty() {
         (None, None)
@@ -775,9 +782,9 @@ fn assemble_generation(source: Source, guidance: Guidance) -> s::Result<Prepared
 }
 pub(super) async fn prepare(store: &StoryStore, spec: GenerateTaskSpecV1) -> s::Result<Prepared> {
     let settings = store.settings.get();
-    let chapter_recent = settings.chapter_recent;
+    let remembering = remembering(&settings);
     let guidance = Guidance::new(settings);
-    let source = store.db.execute_read(move |tx| load(tx, spec, chapter_recent)).await?;
+    let source = store.db.execute_read(move |tx| load(tx, spec, remembering)).await?;
     let mut prepared = tokio::task::spawn_blocking(move || assemble_generation(source, guidance))
         .await
         .map_err(|_| s::INVALID)??;
@@ -930,7 +937,7 @@ pub(crate) async fn preview_recall(store: &StoryStore, x: ipc::MemoryRecallPrevi
     if explicit.is_some() {
         spec.profile_id.clear();
     }
-    let chapter_recent = settings.chapter_recent;
+    let remembering = remembering(&settings);
     let source = store
         .db
         .execute_read(move |tx| {
@@ -938,7 +945,7 @@ pub(crate) async fn preview_recall(store: &StoryStore, x: ipc::MemoryRecallPrevi
             if !spec.audience_ids.is_empty() {
                 memory_core::validate_viewers(tx, &spec.audience_ids)?;
             }
-            load(tx, spec, chapter_recent)
+            load(tx, spec, remembering)
         })
         .await?;
     tokio::task::spawn_blocking(move || {

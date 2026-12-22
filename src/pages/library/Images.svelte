@@ -1,4 +1,5 @@
 <script lang="ts">
+	import type { Snippet } from "svelte";
 	import type { BlobRecordV1 as Kept } from "$/lib/bindings";
 	import { saveFile } from "$/app/files";
 	import Filters from "$/app/side/Filters.svelte";
@@ -9,9 +10,13 @@
 	import EmptyState from "$/ui/EmptyState.svelte";
 	import Icon from "$/ui/Icon.svelte";
 	import { showError } from "$/ui/notices.svelte";
+	import TextField from "$/ui/TextField.svelte";
+	import { assetsOf, chapterNotesOf } from "$/app/people";
+	import { stickersOf } from "$/pages/story/rendered";
 	import Picture from "$/ui/Picture.svelte";
 
-	/** Every picture kept in the app, and who uses it. */
+	/** Every picture kept in the app, and who uses it. `children` stand between the search and the pictures. */
+	let { children }: { children: Snippet } = $props();
 	const app = useApp();
 	const PAGE = 60;
 	const wheres = ["all", "people", "items", "stories", "rest"] as const;
@@ -27,19 +32,27 @@
 			error => showError(t("error.load"), error),
 		);
 	});
+	let query = $state("");
+	const words = $derived(query.trim().toLocaleLowerCase());
 	/** Pictures are named by hash wherever they are used. */
 	const uses = $derived.by(() => {
 		const found = new Map<string, { where: Where; name: string }[]>();
-		const look = (where: Where, name: string, json: string) => {
-			for (const [sha] of json.matchAll(/\b[0-9a-f]{64}\b/g)) found.set(sha, [...(found.get(sha) ?? []), { where, name }]);
-		};
-		for (const p of app.people) look("people", p.name, p.metaJson);
-		for (const i of app.library.all("sticker_pack")) look("items", i.name, i.dataJson);
-		for (const s of app.everyStory) look("stories", s.title, s.metaJson);
+		const note = (sha: string | null, where: Where, name: string) => sha && found.set(sha, [...(found.get(sha) ?? []), { where, name }]);
+		for (const p of app.people) {
+			const { avatar, background, expressions } = assetsOf(p);
+			note(avatar, "people", p.name);
+			note(background, "people", t("pictures.background", { name: p.name }));
+			for (const e of expressions) note(e.blobSha256, "people", `${p.name} · ${e.label}`);
+		}
+		for (const pack of app.library.all("sticker_pack")) for (const s of stickersOf(pack)) note(s.blobSha256, "items", `${pack.name} · ${s.label}`);
+		for (const s of app.everyStory) {
+			note(assetsOf(s).background, "stories", s.title);
+			for (const sha of Object.values(chapterNotesOf(s).banners)) note(sha, "stories", s.title);
+		}
 		return found;
 	});
-	const matching = $derived((kept ?? []).filter(k => where === "all" || (where === "rest" ? !uses.has(k.sha256) : uses.get(k.sha256)?.some(u => u.where === where))));
 	const nameOf = (k: Kept) => [...new Set(uses.get(k.sha256)?.map(u => u.name))].join(", ") || new Date(Number(k.createdAt)).toLocaleDateString(language());
+	const matching = $derived((kept ?? []).filter(k => (where === "all" || (where === "rest" ? !uses.has(k.sha256) : uses.get(k.sha256)?.some(u => u.where === where))) && nameOf(k).toLocaleLowerCase().includes(words)));
 	async function save({ sha256, mimeType }: Kept) {
 		try {
 			const { dataB64 } = await app.commands.blobGetV1({ sha256 });
@@ -50,6 +63,8 @@
 	}
 </script>
 
+<TextField label={t("library.searchImages")} bare type="search" placeholder={t("library.searchImages")} bind:value={query} />
+{@render children()}
 <Filters label={t("pictures.show")} value={where} options={wheres.map(value => ({ value, label: t(`library.imageOf.${value}`) }))} onchange={value => ((where = value), (most = PAGE))} />
 {#if matching.length}
 	<ul aria-label={t("library.image")}>
@@ -59,7 +74,7 @@
 	</ul>
 	{#if matching.length > most}<div><Button onclick={() => (most += PAGE)}>{t("library.moreImages")}</Button></div>{/if}
 {:else if kept}
-	<EmptyState title={t("library.noImages")} />
+	<EmptyState title={t(kept.length ? "common.noMatch" : "library.noImages")} />
 {/if}
 {#if open}
 	{@const shot = open}

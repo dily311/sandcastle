@@ -232,6 +232,7 @@ export type AppSettingsPatchV1_Deserialize = {
 	proactivePollIntervalSecs?: number | null,
 	deletePermanently?: boolean | null,
 	storyCards?: boolean | null,
+	memorySummaries?: boolean | null,
 	/**  From 5 to 10. */
 	chapterRecent?: number | null,
 	/**  An empty id goes back to the built-in font. */
@@ -257,6 +258,7 @@ export type AppSettingsPatchV1_Serialize = {
 	proactivePollIntervalSecs: number | null,
 	deletePermanently: boolean | null,
 	storyCards: boolean | null,
+	memorySummaries: boolean | null,
 	/**  From 5 to 10. */
 	chapterRecent: number | null,
 	/**  An empty id goes back to the built-in font. */
@@ -286,6 +288,8 @@ export type AppSettingsV1_Deserialize = {
 	deletePermanently?: boolean,
 	/**  Lets the model write story cards. Existing ones are always drawn. */
 	storyCards?: boolean,
+	/**  Gathers and joins memories, and tells the model what they and the chapter summaries say. */
+	memorySummaries?: boolean,
 	/**  How many of the latest entries of a summarized chapter are still sent whole. */
 	chapterRecent?: number,
 	/**  Font item ids for the interface, the story text, and code. */
@@ -313,6 +317,8 @@ export type AppSettingsV1_Serialize = {
 	deletePermanently: boolean,
 	/**  Lets the model write story cards. Existing ones are always drawn. */
 	storyCards: boolean,
+	/**  Gathers and joins memories, and tells the model what they and the chapter summaries say. */
+	memorySummaries: boolean,
 	/**  How many of the latest entries of a summarized chapter are still sent whole. */
 	chapterRecent: number,
 	/**  Font item ids for the interface, the story text, and code. */

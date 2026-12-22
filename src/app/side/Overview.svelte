@@ -45,7 +45,7 @@
 	const bound = $derived(library.binding(story.id)?.lorebookIds ?? []);
 	const chip = (item: { id: string; name: string }) => ({ id: item.id, label: item.name });
 	const bind = (lorebookIds: string[]) => library.bind(story.id, { lorebookIds });
-	const openBook = (id: string) => app.router.go({ page: "world", id });
+	const openBook = (id: string) => app.router.go({ page: "library", id });
 	async function newBook() {
 		const made = await library.add("lorebook", t("lore.bookOf", { title: story.title }), { entries: [] });
 		if (!made) return;

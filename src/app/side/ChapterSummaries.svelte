@@ -15,6 +15,8 @@
 	const summaries = $derived(chapterNotesOf(story).summaries);
 	const choice = $derived(app.generation(story.id));
 	let editing = $state<string | null>(null);
+	/** The chapter that is read in full, with what can be done about it. */
+	let open = $state<string | null>(null);
 	let draft = $state("");
 	/** The chapter whose summary is being written by the model. */
 	let asking = $state<string | null>(null);
@@ -45,23 +47,25 @@
 </script>
 
 {#if chronicle.sections.length}
-	<section aria-label={t("chapters.summaries")}>
-		<h2>{t("chapters.summaries")}</h2>
+	<details open>
+		<summary>{t("chapters.summaries")} <small>{chronicle.sections.filter(s => summaries[s.seq]?.text).length}/{chronicle.sections.length}</small></summary>
+		<div class="list" role="group" aria-label={t("chapters.summaries")}>
 		{#each chronicle.sections as section, i (section.seq)}
 			{@const summary = summaries[section.seq]}
+			{@const full = open === section.seq || editing === section.seq}
 			{@const name = section.title || t("chapters.opening")}
 			<article aria-label={name}>
 				<div class="head">
-					<span class="number">{i + 1}</span><b>{name}</b>
+					<button type="button" aria-expanded={full} onclick={() => (open = full ? null : section.seq)}><span class="number">{i + 1}</span><b>{name}</b></button>
 					{#if summary?.text && editing !== section.seq}<Switch label={t("chapters.useOf", { name })} checked={!summary.off} onchange={on => save(section.seq, { off: !on })} />{/if}
 				</div>
 				{#if editing === section.seq}
 					<textarea bind:value={draft} rows="5" aria-label={t("chapters.summary")} placeholder={t("chapters.summaryPlaceholder")}></textarea>
 				{:else if summary?.text}
-					<p class:off={summary.off}>{summary.text}</p>
-					{#if !summary.off && !section.finished}<p class="note">{t("chapters.later")}</p>{/if}
+					<p class:off={summary.off} class:brief={!full}>{summary.text}</p>
+					{#if full && !summary.off && !section.finished}<p class="note">{t("chapters.later")}</p>{/if}
 				{/if}
-				<div class="actions">
+				{#if full}<div class="actions">
 					{#if editing === section.seq}
 						<Button look="primary" onclick={() => (void save(section.seq, { text: draft.trim() }), (editing = null))}>{t("common.save")}</Button>
 						<Button onclick={() => (editing = null)}>{t("common.cancel")}</Button>
@@ -69,18 +73,52 @@
 						<Button onclick={() => edit(section.seq)}>{t(summary?.text ? "chapters.edit" : "chapters.write")}</Button>
 					{/if}
 					{#if choice && section.moments.length}<Button disabled={asking !== null} onclick={() => ask(section.seq)}>{t(asking === section.seq ? "chapters.asking" : "chapters.ask")}</Button>{/if}
-				</div>
+				</div>{/if}
 			</article>
 		{/each}
-	</section>
+		</div>
+	</details>
 {/if}
 
 <style>
+	.list {
+		display: flex;
+		flex-direction: column;
+		gap: 0.125rem;
+	}
+	summary {
+		margin-bottom: var(--space-2);
+		color: var(--text-secondary);
+		font-size: var(--fs-caption);
+		font-weight: var(--fw-bold);
+		cursor: pointer;
+	}
+	summary small {
+		font-weight: var(--fw-regular);
+	}
+	.head button:first-child {
+		display: flex;
+		flex: 1;
+		align-items: center;
+		gap: var(--space-2);
+		min-width: 0;
+		padding: 0;
+		border: 0;
+		background: transparent;
+		text-align: left;
+	}
+	.brief {
+		display: -webkit-box;
+		overflow: hidden;
+		-webkit-box-orient: vertical;
+		-webkit-line-clamp: 2;
+		line-clamp: 2;
+	}
 	article {
 		display: flex;
 		flex-direction: column;
 		gap: var(--space-2);
-		padding: var(--space-3);
+		padding: var(--space-2) var(--space-3);
 		border-radius: var(--radius-sm);
 		background: var(--bg-main);
 		font-size: var(--fs-secondary);

@@ -550,6 +550,13 @@ async fn scarf_recall_after_300_events_open_promises_and_stable_prefix() {
     env.sql("UPDATE story SET clock_at=2592000000").await;
     let late = preview_prompt(&env.store, spec.clone()).await.unwrap();
     assert_eq!(first.prefix_hash, late.prefix_hash);
+    let remember = |on| crate::app_settings::AppSettingsPatchV1 {
+        memory_summaries: Some(on),
+        ..Default::default()
+    };
+    env.store.settings.update(remember(false)).unwrap();
+    assert!(preview_recall(&env.store, preview(&spec)).await.unwrap().used_memories.is_empty());
+    env.store.settings.update(remember(true)).unwrap();
     let recall = preview_recall(&env.store, preview(&spec)).await.unwrap();
     assert_eq!(
         recall.used_memories.iter().map(|r| r.label.as_str()).collect::<Vec<_>>(),

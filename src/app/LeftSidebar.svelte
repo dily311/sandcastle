@@ -11,7 +11,7 @@
 
 	const app = useApp();
 	const { router } = app;
-	const items = ["home", "stories", "characters", "phone", "library", "world"] as const;
+	const items = ["home", "stories", "characters", "phone", "library"] as const;
 	let renaming = $state.raw<Story | null>(null);
 	let deleting = $state.raw<Story | null>(null);
 

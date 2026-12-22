@@ -90,7 +90,7 @@
 		</div>
 		{@render children?.()}
 		{#if shown.length}
-			<ul aria-label={t(lore ? "nav.world" : `library.${plain(kind) as "preset"}`)}>
+			<ul aria-label={t(`library.${plain(kind)}`)}>
 				{#each shown as i (i.id)}
 					<li class:off={!i.enabled}>
 						<button type="button" onclick={() => onopen(i)}><b>{i.name}</b>{#if uses(i).length}<small>{uses(i).join(" · ")}</small>{/if}</button>
@@ -100,7 +100,7 @@
 				{/each}
 			</ul>
 		{:else}
-			<EmptyState title={t(all.length ? "common.noMatch" : "library.empty")} body={lore && !all.length ? t("library.lorebookHelp") : undefined} />
+			<EmptyState title={t(all.length ? "common.noMatch" : "library.empty")} />
 		{/if}
 	</div>
 {/if}

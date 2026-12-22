@@ -31,6 +31,8 @@
 <Section title={t("settings.prompts")} lead={t("settings.promptsLead")}>
 	{#if app.settings}
 		<Group title={t("settings.sending")}>
+			<Row label={t("settings.memory")} help={t("settings.memoryHelp")}><Switch label={t("settings.memory")} checked={app.settings.memorySummaries} onchange={memorySummaries => app.change({ memorySummaries })} /></Row>
+			{#if app.settings.memorySummaries}
 			<Row label={t("chapters.recent")} help={t("chapters.recentHelp", { count: String(recent) })}>
 				<div class="steps" role="group" aria-label={t("chapters.recent")}>
 					<IconButton icon="down" label={t("chapters.fewer")} disabled={recent <= FEWEST} onclick={() => app.change({ chapterRecent: recent - 1 })} />
@@ -38,6 +40,7 @@
 					<IconButton icon="up" label={t("chapters.more")} disabled={recent >= MOST} onclick={() => app.change({ chapterRecent: recent + 1 })} />
 				</div>
 			</Row>
+			{/if}
 			<Row label={t("settings.storyCards")} help={t("settings.storyCardsHelp")}><Switch label={t("settings.storyCards")} checked={app.settings.storyCards} onchange={storyCards => app.change({ storyCards })} /></Row>
 		</Group>
 		{#each groups as group (group.title)}

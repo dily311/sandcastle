@@ -52,6 +52,7 @@
 	<header>
 		<button type="button" class="picture" aria-label={t("people.picture")} title={t("people.picture")} onclick={changePicture}><Portrait {person} /></button>
 		<div class="head">
+			<div class="title">
 			<input
 				class="name"
 				aria-label={t("providers.name")}
@@ -59,6 +60,9 @@
 				bind:value={name}
 				onchange={() => (name.trim() ? app.savePerson(person.id, { name: name.trim() }) : (name = person.name))}
 			/>
+				<IconButton icon="heart" label={t(isFavorite(person) ? "people.unfavorite" : "people.favorite")} aria-pressed={isFavorite(person)} onclick={() => app.favor(person.id, !isFavorite(person))} />
+				<Menu icon="dots" label={t("stories.menu", { title: person.name })} items={personMenu(app, person, () => (deleting = true)).slice(1)} />
+			</div>
 			{#if tagsOf(person).length}<p class="tags">{#each tagsOf(person) as tag, i (i)}<span>{tag}</span>{/each}</p>{/if}
 			<div class="actions">
 				{#if isCharacter}
@@ -66,8 +70,6 @@
 				{:else}
 					<Button disabled={app.persona?.id === person.id} onclick={() => app.change({ defaultPersonaId: person.id })}>{t(app.persona?.id === person.id ? "people.isDefault" : "providers.makeDefault")}</Button>
 				{/if}
-				<IconButton icon="heart" label={t(isFavorite(person) ? "people.unfavorite" : "people.favorite")} aria-pressed={isFavorite(person)} onclick={() => app.favor(person.id, !isFavorite(person))} />
-				<Menu icon="dots" label={t("stories.menu", { title: person.name })} items={personMenu(app, person, () => (deleting = true)).slice(1)} />
 			</div>
 		</div>
 	</header>
@@ -131,7 +133,14 @@
 		gap: var(--space-3);
 		min-width: 0;
 	}
+	.title {
+		display: flex;
+		align-items: center;
+		gap: var(--space-1);
+	}
 	.name {
+		flex: 1;
+		min-width: 0;
 		width: 100%;
 		padding: 0 var(--space-2);
 		margin-left: calc(-1 * var(--space-2));
@@ -205,7 +214,7 @@
 			font-size: var(--fs-subsection-heading);
 		}
 	}
-	.actions :global([aria-pressed="true"]) {
+	.title :global([aria-pressed="true"]) {
 		color: var(--red);
 	}
 </style>
