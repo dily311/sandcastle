@@ -26,6 +26,8 @@ pub struct UtilityPromptsV1 {
     pub variables: String,
     /// `{{cards}}` becomes the tags in effect. Used while story cards are on.
     pub cards: String,
+    /// Told when no narrator is chosen.
+    pub author: String,
     /// Told by a narrator who knows everything. In all four, `{{focus}}` is the one followed.
     pub narrator_omniscient: String,
     pub narrator_limited: String,
@@ -59,6 +61,7 @@ impl Default for UtilityPromptsV1 {
             stickers: "In this phone chat a sticker is a line of its own: <sticker>Pack/name</sticker>. When one fits the mood, the character may send one, using an exact name from this list without its meaning. Never invent names. Available stickers: {{stickers}}".into(),
             variables: "Current story state:\n{{variables}}\nWhen this reply changes a writable value, end it with one block: <updateVar>{\"set\":{\"name\":value},\"add\":{\"name\":amount}}</updateVar>. Use the exact names, stay inside the limits, and leave the block out when nothing changed. Never mention these values as a list in the story.".into(),
             cards: "Some things in the story can appear as cards, written inside the reply with these tags:\n{{cards}}\nUse a tag only when that very object is read, handed over, or examined closely in this reply. Never bring in an object just to show a card: small talk, quiet moments, and passing props such as a cup of tea stay in prose, so most replies have no card. For an object with a layout of its own that no tag fits, such as a receipt, ticket, sign, or phone screen, build one <Box> from <Row>, <Text bold>, <Badge>, <Bar label=\"\" value=\"\" max=\"\" />, and <Divider />. Only at a real turning point, end the reply with two or three lines like <Choice>what the user could say or do</Choice>. Quote every attribute, close every tag, and put long text between tags. Keep telling the story around a card, and do not repeat its content in prose. Never write HTML, styles, or other tags.".into(),
+            author: "You are the author of this story and know everything in it: every scene, message, and memory. The characters do not. Let each one act and speak only from what they could have seen, heard, or been told, and keep secrets kept until the story reveals them.".into(),
             narrator_omniscient: "Tell the story as an all-knowing narrator. You know every event, message, secret, and thought, including what people keep from each other, and may look into any mind when it serves the story. Nobody in the story learns something just because you know it. Never decide what {{user}} says or does, and leave room for {{user}} to act.".into(),
             narrator_limited: "Tell the story in the third person, staying close to {{focus}}. Tell only what {{focus}} sees, hears, remembers, thinks, and feels. Everyone else is seen from the outside: never state their thoughts, or anything {{focus}} has no way to know. Never decide what {{user}} says or does, and leave room for {{user}} to act.".into(),
             narrator_observer: "Tell the story in the third person like a camera beside {{focus}}. Report only what could be seen and heard there. Never state a thought or feeling, not even of {{focus}}: let faces, actions, and words show them. Never decide what {{user}} says or does, and leave room for {{user}} to act.".into(),
@@ -261,6 +264,7 @@ pub struct UtilityPromptsPatchV1 {
     pub stickers: Option<String>,
     pub variables: Option<String>,
     pub cards: Option<String>,
+    pub author: Option<String>,
     pub narrator_omniscient: Option<String>,
     pub narrator_limited: Option<String>,
     pub narrator_observer: Option<String>,
@@ -410,6 +414,9 @@ impl AppSettingsService {
             }
             if let Some(v) = p.proactive_dm {
                 next.utility_prompts.proactive_dm = if v.trim().is_empty() { defs.proactive_dm } else { v };
+            }
+            if let Some(v) = p.author {
+                next.utility_prompts.author = if v.trim().is_empty() { defs.author } else { v };
             }
             if let Some(v) = p.narrator_omniscient {
                 next.utility_prompts.narrator_omniscient = if v.trim().is_empty() { defs.narrator_omniscient } else { v };

@@ -430,6 +430,9 @@ async fn authenticated_listeners_singleton_groups_and_conflicts() {
             .unwrap();
     }
     let mut spec = private("private");
+    let scene = prepare(&env.store, spec.clone()).await.unwrap();
+    assert!(scene.request.zones.dynamic_context.contains("HIDDEN"), "the author knows");
+    spec.channel = "group:g".into();
     // Omitting the authenticated persona must not bypass source visibility.
     assert!(!prepare(&env.store, spec.clone())
         .await
@@ -446,15 +449,6 @@ async fn authenticated_listeners_singleton_groups_and_conflicts() {
         .zones
         .dynamic_context
         .contains("HIDDEN"));
-    spec.channel = "group:g".into();
-    assert!(!prepare(&env.store, spec.clone())
-        .await
-        .unwrap()
-        .request
-        .zones
-        .dynamic_context
-        .contains("HIDDEN"));
-    spec.channel = "scene".into();
     spec.audience_ids.push("m".into());
     spec.user_actor_id = Some("m".into());
     let prepared = prepare(&env.store, spec.clone()).await.unwrap();
@@ -566,7 +560,8 @@ async fn scarf_recall_after_300_events_open_promises_and_stable_prefix() {
     let mut minji = spec.clone();
     minji.speaker_ids = vec!["m".into()];
     minji.audience_ids = minji.speaker_ids.clone();
-    for x in [minji, input("group")] {
+    for mut x in [minji, input("group")] {
+        x.channel = "group:g".into();
         assert!(!preview_recall(&env.store, preview(&x)).await.unwrap().formatted_block.contains("my red scarf"));
     }
     for status in ["done", "cancelled", "stale"] {

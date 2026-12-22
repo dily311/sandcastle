@@ -71,6 +71,7 @@ const defaultUtilityPrompts = () => ({
 	memoryExtract: "Extract durable facts and witness boundaries as valid JSON.",
 	memoryCompress: "Summarize the event span chronologically while preserving witness boundaries.",
 	proactiveDm: "Send a natural in-character proactive check-in message.",
+	author: "You are the author.",
 	narratorOmniscient: "Tell the story as a narrator.",
 	narratorLimited: "Tell the story as a narrator.",
 	narratorObserver: "Tell the story as a narrator.",

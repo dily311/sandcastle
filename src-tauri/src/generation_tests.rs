@@ -244,10 +244,6 @@ async fn snapshot_conflicts_settle_and_resolve_once() {
             "INSERT INTO event(story_id,seq,uid,at_ms,real_at_ms,channel,kind,body) VALUES('s',2,'more',1,1,'scene','talk','hi')",
             "channel_advanced",
         ),
-        (
-            "INSERT INTO event(story_id,seq,uid,at_ms,real_at_ms,channel,kind,body,actor_id) VALUES('s',2,'more',1,1,'dm:y','talk','hi','y')",
-            "speaker_other_channel_advanced",
-        ),
         ("UPDATE short_term_notes SET body='edited'", "memory_changed"),
         ("UPDATE short_term_notes SET suppressed=1", "memory_changed"),
     ] {
@@ -320,12 +316,13 @@ async fn snapshot_conflicts_settle_and_resolve_once() {
 }
 
 #[tokio::test]
-async fn group_privacy_is_enforced_in_both_zones() {
+async fn a_group_chat_holds_only_what_all_of_it_knows() {
     let env = Env::new(None).await;
     env.store
         .db
         .execute_write(move |tx| {
-            let spec = input("privacy");
+            let mut spec = input("privacy");
+            spec.channel = "group:book".into();
             assert!(!spec.group_secret_filter);
             let mut private = event(&spec, "HIDDEN".into(), None);
             private.audience_ids = vec!["y".into()];
@@ -370,7 +367,10 @@ async fn group_privacy_is_enforced_in_both_zones() {
         })
         .await
         .unwrap();
+    let author = prepare(&env.store, input("author")).await.unwrap().request.zones;
+    assert!(author.dynamic_context.contains("HIDDEN"), "the story itself is told by someone who knows");
     let mut spec = input("privacy");
+    spec.channel = "group:book".into();
     let zones = prepare(&env.store, spec.clone()).await.unwrap().request.zones;
     assert!(zones.zone1_history[0].text.contains("[1970-01-01]"));
     assert!(!zones.fixed_system.contains("HIDDEN"));
@@ -379,16 +379,11 @@ async fn group_privacy_is_enforced_in_both_zones() {
     assert!(zones.dynamic_context.contains("shared_beliefs"));
     assert_eq!(zones.zone2_messages.iter().filter(|m| m.text.contains("public")).count(), 10);
     spec.speaker_ids.pop();
-    for channel in ["scene", "group:book"] {
-        let mut untrusted = spec.clone();
-        untrusted.channel = channel.into();
-        untrusted.user_actor_id = Some("m".into());
-        let zones = prepare(&env.store, untrusted).await.unwrap().request.zones;
-        assert!(!zones.dynamic_context.contains("HIDDEN"));
-        assert!(!zones.zone1_history.iter().chain(&zones.zone2_messages).any(|m| m.text.contains("HIDDEN")));
-    }
-    spec.audience_ids.remove(0);
-    assert!(prepare(&env.store, spec).await.unwrap().request.zones.dynamic_context.contains("HIDDEN"));
+    let mut untrusted = spec.clone();
+    untrusted.user_actor_id = Some("m".into());
+    let zones = prepare(&env.store, untrusted).await.unwrap().request.zones;
+    assert!(!zones.dynamic_context.contains("HIDDEN"));
+    assert!(!zones.zone1_history.iter().chain(&zones.zone2_messages).any(|m| m.text.contains("HIDDEN")));
     env.close().await;
 }
 

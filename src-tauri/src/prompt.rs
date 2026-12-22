@@ -24,6 +24,8 @@ struct Guidance {
     transfer: String,
     variables: String,
     narrators: [String; 4],
+    /// For replies the characters give themselves.
+    author: String,
     /// Absent while story cards are off.
     cards: Option<String>,
 }
@@ -52,6 +54,7 @@ impl Guidance {
                 prompts.narrator_observer,
                 prompts.narrator_first_person,
             ],
+            author: prompts.author,
             cards: settings.story_cards.then_some(prompts.cards),
         }
     }
@@ -117,13 +120,8 @@ pub(super) fn library_fingerprint(tx: &Tx<'_>, spec: &GenerateTaskSpecV1) -> s::
 pub(super) fn handoff(tx: &Tx<'_>, spec: &GenerateTaskSpecV1) -> s::Result<(String, [u8; 32])> {
     let mut recap = String::new();
     let mut hash = Sha256::new();
-    let listeners = if spec.narrator.is_some() {
-        effective_viewers(tx, spec)?
-    } else {
-        destination(tx, spec)?
-    };
-    if spec.channel == "scene" && (omniscient(spec) || !listeners.is_empty()) {
-        for e in s::live_handoff(tx, &spec.story_id, &listeners)? {
+    if reads_all(spec) {
+        for e in s::live_handoff(tx, &spec.story_id, &[])? {
             let row = json!([e.seq, e.rev, e.channel, e.actor_name, tavern::event_text(&e.body)]).to_string();
             hash.update(row.as_bytes());
             line(&mut recap, &row)?;
@@ -133,7 +131,7 @@ pub(super) fn handoff(tx: &Tx<'_>, spec: &GenerateTaskSpecV1) -> s::Result<(Stri
 }
 const ELSEWHERE: usize = 20;
 const ELSEWHERE_CHARS: usize = 300;
-/// The latest letters, messages, and calls. Only a narrator who knows everything may read them all.
+/// The latest letters, messages, and calls, for the author.
 fn elsewhere(tx: &Tx<'_>, story: &str) -> s::Result<Vec<String>> {
     let events = s::timeline(tx, story, None, &[], u32::MAX)?.events;
     // A story that began on the phone also inherits talks with people who are not in it.
@@ -297,10 +295,6 @@ fn load(tx: &Tx<'_>, spec: GenerateTaskSpecV1, remembering: Option<usize>) -> s:
     let story = s::story(tx, id)?;
     let mut history = s::authorized_history(tx, id, &spec.channel, &viewers)?;
     history.retain(|e| !is_note(e));
-    if viewers.is_empty() && !omniscient(&spec) {
-        // Asking for no one in particular finds everything, so what others heard is taken out again.
-        history.retain(|e| e.audience_ids.is_empty());
-    }
     let chapters = Chapters::of(&story.meta_json);
     if let Some(recent) = remembering.filter(|_| spec.channel == "scene" && !chapters.summaries.is_empty()) {
         history = chapters.condense(recent, &s::timeline(tx, id, Some("scene"), &[], u32::MAX)?.events, history);
@@ -321,7 +315,8 @@ fn load(tx: &Tx<'_>, spec: GenerateTaskSpecV1, remembering: Option<usize>) -> s:
     if remembering.is_none() {
         memory = Default::default();
     }
-    let focus = viewers.first().map(|id| s::person_name(tx, id)).transpose()?;
+    let followed = spec.narrator.as_ref().and_then(|n| n.focus_id.as_ref().or(story.persona_id.as_ref()));
+    let focus = followed.map(|id| s::person_name(tx, id)).transpose()?;
     let (profile, key) = if spec.profile_id.is_empty() {
         (None, None)
     } else {
@@ -344,7 +339,7 @@ fn load(tx: &Tx<'_>, spec: GenerateTaskSpecV1, remembering: Option<usize>) -> s:
         story_cards: crate::cards::active_cards(tx, id)?,
         author_note: AuthorNote::of(&story.meta_json),
         elsewhere: match other_room(&spec.channel) {
-            _ if omniscient(&spec) => elsewhere(tx, id)?,
+            _ if reads_all(&spec) => elsewhere(tx, id)?,
             Some(other) => latest_lines(s::authorized_history(tx, id, &other, &viewers)?.iter()),
             None => vec![],
         },
@@ -609,6 +604,8 @@ fn assemble_generation(source: Source, guidance: Guidance, direction: Direction)
         let focus = focus.as_deref().unwrap_or("the people in the scene");
         let words = guidance.narrator(narrator.view).replace("{{focus}}", focus);
         line(&mut system, &templates.expand(&words)?)?;
+    } else if reads_all(&spec) {
+        line(&mut system, &templates.expand(&guidance.author)?)?;
     }
     let mut post = vec![];
     for (i, (name, raw)) in cards.iter().enumerate() {

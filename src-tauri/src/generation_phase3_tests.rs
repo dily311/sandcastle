@@ -176,11 +176,11 @@ async fn a_finished_chapter_is_told_by_its_summary_and_latest_lines() {
     env.close().await;
 }
 #[tokio::test]
-async fn a_chapter_summary_is_not_for_those_who_missed_part_of_it() {
+async fn a_chapter_summary_stands_for_all_of_it_whoever_was_there() {
     let env = Env::new(None).await;
     chapters(&env, &["m"]).await;
     let told = summarize(&env, json!({"summaries":{"0":{"text":"Minji hid the key."}}})).await;
-    assert!(told.contains("line 01") && !told.contains("line 02") && !told.contains("hid the key"), "{told}");
+    assert!(told.contains("hid the key") && !told.contains("line 01"), "{told}");
     env.close().await;
 }
 /// The persona and Yuna talk, Yuna confides in Minji, and Yuna writes to Minji.
@@ -217,16 +217,24 @@ pub(super) fn everything(z: &p::PromptZones) -> String {
     format!("{}\n{}\n{}", z.fixed_system, z.dynamic_context, turns.join("\n"))
 }
 #[tokio::test]
-async fn a_narrator_knows_what_the_chosen_view_allows() {
+async fn every_way_of_telling_reads_everything_and_is_only_told_differently() {
     let env = Env::new(None).await;
     secrets(&env).await;
     use NarratorViewV1::*;
+    let asked = prepare(&env.store, input("characters")).await.unwrap().request.zones;
+    let prompt = everything(&asked);
+    assert!(
+        ["open talk", "whispered", "letter", "You are the author"]
+            .iter()
+            .all(|word| prompt.contains(word)),
+        "{prompt}"
+    );
     let mut told = vec![];
-    for (view, focus, known, hidden) in [
-        (Omniscient, None, vec!["open talk", "whispered", "letter", "all-knowing"], vec![]),
-        (Limited, None, vec!["open talk", "close to Traveler"], vec!["whispered", "letter"]),
-        (Observer, Some("m"), vec!["whispered", "camera beside Minji"], vec!["open talk", "letter"]),
-        (FirstPerson, Some("y"), vec!["open talk", "whispered", "voice of Yuna"], vec!["letter"]),
+    for (view, focus, way) in [
+        (Omniscient, None, "all-knowing"),
+        (Limited, None, "close to Traveler"),
+        (Observer, Some("m"), "camera beside Minji"),
+        (FirstPerson, Some("y"), "voice of Yuna"),
     ] {
         let mut spec = input(&format!("{view:?}"));
         spec.speaker_ids = if view == Limited { vec![] } else { spec.speaker_ids };
@@ -237,12 +245,10 @@ async fn a_narrator_knows_what_the_chosen_view_allows() {
             focus_id: focus.map(Into::into),
         });
         let prompt = everything(&prepare(&env.store, spec.clone()).await.unwrap().request.zones);
-        for word in known {
+        for word in ["open talk", "whispered", "letter", way] {
             assert!(prompt.contains(word), "{view:?} misses {word}: {prompt}");
         }
-        for word in hidden.into_iter().chain(["a drawing of it"]) {
-            assert!(!prompt.contains(word), "{view:?} leaks {word}: {prompt}");
-        }
+        assert!(!prompt.contains("a drawing of it") && !prompt.contains("You are the author"));
         assert!(prompt.contains("what Traveler says or does"));
         assert!(!prompt.contains("Speaker"));
         let id = spec.request_id.clone();
@@ -268,11 +274,13 @@ async fn a_narrator_knows_what_the_chosen_view_allows() {
     env.close().await;
 }
 #[tokio::test]
-async fn someone_told_the_story_so_far_knows_what_the_teller_heard() {
+async fn on_the_phone_someone_told_the_story_so_far_knows_what_the_teller_heard() {
     let env = Env::new(None).await;
     secrets(&env).await;
     let ask = |id: &str| {
         let mut spec = input(id);
+        spec.channel = s::canonical_pair_channel("dm", "m", "me").unwrap();
+        spec.user_actor_id = Some("me".into());
         spec.speaker_ids = vec!["m".into()];
         spec.audience_ids = vec!["m".into(), "me".into()];
         spec
@@ -299,6 +307,8 @@ async fn someone_told_the_story_so_far_knows_what_the_teller_heard() {
         .unwrap();
     let before = everything(&prepare(&env.store, ask("a")).await.unwrap().request.zones);
     assert!(!before.contains("open talk") && !before.contains("a day summed up"));
+    let scene = everything(&prepare(&env.store, input("scene")).await.unwrap().request.zones);
+    assert!(scene.contains("a day summed up"));
     env.store
         .db
         .execute_write(|tx| {
@@ -314,23 +324,17 @@ async fn someone_told_the_story_so_far_knows_what_the_teller_heard() {
         .await
         .unwrap();
     let after = everything(&prepare(&env.store, ask("b")).await.unwrap().request.zones);
-    assert!(after.contains("open talk") && after.contains("a day summed up"), "{after}");
+    assert!(after.contains("a day summed up"), "{after}");
     assert!(!after.contains("after she left"));
     assert!(!after.contains("told\n") && !after.contains(": told"));
-    // Yuna is still the only one of the two who was told nothing new.
-    let mut both = input("c");
-    both.audience_ids.push("me".into());
-    let both = everything(&prepare(&env.store, both).await.unwrap().request.zones);
-    assert!(both.contains("open talk") && both.contains("whispered"));
     env.close().await;
 }
 #[tokio::test]
-async fn single_and_group_privacy_and_frozen_depth() {
+async fn card_fields_and_depth_stay_as_they_were_frozen() {
     let env = Env::new(None).await;
     env.store.db.execute_write(|tx|{
  tx.execute("UPDATE person SET card_json=?",[json!({"description":"allowed {{char}}","character_book":"hidden","extensions":{"regex_scripts":"hidden"},"creator_notes":"hidden","alternate_greetings":["hidden"]}).to_string()])?;
  let mut old=event(&input("old"),"before".into(),None);old.kind="assistant".into();s::append_event(tx,old)?;
- let mut private=event(&input("old"),"secretword".into(),None);private.audience_ids=vec!["m".into()];s::append_event(tx,private)?;
  let mut lore=item("lorebook","book",json!({"entries":[{"keys":["secretword"],"content":"hidden"},{"keys":["rain"],"content":"x".repeat(60000)}]}));lore.scope="character".into();lore.scope_id=Some("y".into());s::library_upsert(tx,lore)?;
  for (id,f,r) in [("b","middle","after"),("a","before","middle")]{
  s::library_upsert(tx,item("regex",id,json!({"findRegex":f,"replaceString":r,"maxDepth":0,"placement":[2],"promptOnly":true})))?;}
@@ -343,7 +347,6 @@ async fn single_and_group_privacy_and_frozen_depth() {
         assert!(!z.fixed_system.contains("hidden"));
         assert!(z.zone1_history[0].text.contains("after"));
         assert_eq!(before.keyword, 0);
-        assert!(!z.zone2_messages.iter().any(|m| m.text.contains("secretword")));
         env.sql("UPDATE story SET clock_at=clock_at+86400000").await;
         let mut rain = spec.clone();
         rain.user_message_body = Some("RAIN".into());
@@ -876,4 +879,54 @@ async fn live_phase3_multi_provider_free_end_to_end() {
         .await;
     }
     assert!(ran_any, "Set at least one of GEMINI_API_KEY, OPENROUTER_API_KEY, or NVIDIA_API_KEY");
+}
+
+#[tokio::test]
+async fn the_author_reads_each_memory_once_with_names_and_only_of_this_story() {
+    let env = Env::new(None).await;
+    secrets(&env).await;
+    env.store
+        .db
+        .execute_write(|tx| {
+            tx.execute(
+                "INSERT INTO person(id,name,kind,created_at,updated_at) VALUES('z','Stranger','character',0,0)",
+                [],
+            )?;
+            let mut all = event(&input("old"), "everyone was there".into(), None);
+            all.audience_ids = ["y", "m", "z", "me"].map(Into::into).to_vec();
+            let seq = s::append_event(tx, all)?.seq;
+            for (owner, value) in [("y", "the shop closes early"), ("m", "the shop closes early"), ("z", "someone else's business")] {
+                memory_core::upsert_belief(
+                    tx,
+                    memory_core::UpsertBeliefInput {
+                        story_id: "s".into(),
+                        owner_id: owner.into(),
+                        topic_key: "shop".into(),
+                        value: value.into(),
+                        detail: String::new(),
+                        source_kind: "witnessed".into(),
+                        origin_fact_id: None,
+                        origin_seq: Some(seq),
+                        is_private: false,
+                    },
+                )?;
+            }
+            Ok(())
+        })
+        .await
+        .unwrap();
+    let read = |id: &'static str| async { everything(&prepare(&env.store, input(id)).await.unwrap().request.zones) };
+    let prompt = read("a").await;
+    assert_eq!(prompt.matches("the shop closes early").count(), 1, "{prompt}");
+    assert!(prompt.contains("Yuna: the shop") || prompt.contains("Minji: the shop"), "{prompt}");
+    assert!(prompt.contains("Stranger: someone else's business"));
+
+    env.sql("DELETE FROM story_cast WHERE person_id='z'; UPDATE story SET meta_json='{\"fromDaily\":true}'")
+        .await;
+    let prompt = read("b").await;
+    assert!(
+        prompt.contains("the shop closes early") && !prompt.contains("someone else's business"),
+        "{prompt}"
+    );
+    env.close().await;
 }

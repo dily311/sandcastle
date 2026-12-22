@@ -355,19 +355,31 @@ struct Prepared {
     estimate: i64,
 }
 fn memories(tx: &Tx<'_>, spec: &GenerateTaskSpecV1, viewers: &[String]) -> s::Result<(memory_core::MemorySnapshot, [u8; 32])> {
-    let narrated = spec.narrator.is_some();
-    if narrated && viewers.is_empty() && !omniscient(spec) {
-        return Ok((Default::default(), [0; 32]));
-    }
-    let group = !narrated && (spec.group_secret_filter || spec.channel.starts_with("group:") || viewers.len() >= 2);
-    // A narrator speaks to the reader, so nobody in the scene overhears what is known.
-    let strict = !narrated && (spec.channel == "scene" || s::is_pair(&spec.channel));
-    let destination = if strict { destination(tx, spec)? } else { viewers.to_vec() };
-    let snapshot = memory_core::list_authorized_memories(tx, &spec.story_id, viewers, group, false, &destination, strict)?;
+    let id = &spec.story_id;
+    let mut snapshot = if reads_all(spec) {
+        let mut all = memory_core::list_authorized_memories(tx, id, &[], false, false, &[], false)?;
+        if came_from_phone(&s::story(tx, id)?) {
+            let cast: Vec<_> = s::list_cast(tx, id)?.into_iter().map(|c| c.person_id).collect();
+            all.keep_among(&cast);
+        }
+        all.merge_same_beliefs();
+        all
+    } else {
+        let group = spec.group_secret_filter || spec.channel.starts_with("group:") || viewers.len() >= 2;
+        let pair = s::is_pair(&spec.channel);
+        let destination = if pair { destination(tx, spec)? } else { viewers.to_vec() };
+        memory_core::list_authorized_memories(tx, id, viewers, group, false, &destination, pair)?
+    };
+    let names = s::list_people(tx, true)?.into_iter().map(|p| (p.id, p.name)).collect();
+    snapshot.name_owners(&names);
     let mut value = serde_json::to_value(&snapshot).map_err(|_| s::INVALID)?;
     value.as_object_mut().ok_or(s::INVALID)?.remove("revision");
     let bytes = serde_json::to_vec(&value).map_err(|_| s::INVALID)?;
     Ok((snapshot, Sha256::digest(bytes).into()))
+}
+/// A story that began on the everyday phone brought the talks with everyone else along.
+fn came_from_phone(story: &s::StoryRecord) -> bool {
+    serde_json::from_str::<serde_json::Value>(&story.meta_json).is_ok_and(|meta| meta["fromDaily"] == true)
 }
 fn destination(tx: &Tx<'_>, spec: &GenerateTaskSpecV1) -> s::Result<Vec<String>> {
     let mut ids = spec.audience_ids.clone();
@@ -379,21 +391,20 @@ fn destination(tx: &Tx<'_>, spec: &GenerateTaskSpecV1) -> s::Result<Vec<String>>
     ids.dedup();
     Ok(ids)
 }
-fn omniscient(spec: &GenerateTaskSpecV1) -> bool {
-    spec.narrator.as_ref().is_some_and(|n| n.view == NarratorViewV1::Omniscient)
+/// In the story itself the model is the author: it reads everything, and what each person lets on is
+/// up to its writing. On the phone people know only what they lived through.
+fn reads_all(spec: &GenerateTaskSpecV1) -> bool {
+    spec.channel == "scene"
 }
-/// Whose experience bounds what is known. Empty for a narrator who knows everything, or who has no one to follow.
+/// Whose experience bounds what is known. Empty for the author, who knows everything.
 fn effective_viewers(tx: &Tx<'_>, spec: &GenerateTaskSpecV1) -> s::Result<Vec<String>> {
+    if reads_all(spec) {
+        return Ok(vec![]);
+    }
     if s::is_pair(&spec.channel) {
         return destination(tx, spec);
     }
     let persona = s::story(tx, &spec.story_id)?.persona_id;
-    if let Some(narrator) = &spec.narrator {
-        return Ok(match narrator.view {
-            NarratorViewV1::Omniscient => vec![],
-            _ => narrator.focus_id.clone().or(persona).into_iter().collect(),
-        });
-    }
     let mut viewers = spec.speaker_ids.clone();
     viewers.extend(spec.audience_ids.iter().filter(|id| Some(id.as_str()) != persona.as_deref()).cloned());
     viewers.sort();

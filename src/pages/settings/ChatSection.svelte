@@ -11,7 +11,7 @@
 
 	const app = useApp();
 	const writing = ["ghostwrite", "continueReply", "regenerateReply", "aside"] as const;
-	const narrators = ["narratorOmniscient", "narratorLimited", "narratorObserver", "narratorFirstPerson"] as const;
+	const narrators = ["author", "narratorOmniscient", "narratorLimited", "narratorObserver", "narratorFirstPerson"] as const;
 </script>
 
 <Section title={t("settings.chat")} lead={t("settings.chatLead")}>

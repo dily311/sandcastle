@@ -3842,6 +3842,7 @@ export type UtilityPromptsPatchV1_Deserialize = {
 	stickers?: string | null,
 	variables?: string | null,
 	cards?: string | null,
+	author?: string | null,
 	narratorOmniscient?: string | null,
 	narratorLimited?: string | null,
 	narratorObserver?: string | null,
@@ -3866,6 +3867,7 @@ export type UtilityPromptsPatchV1_Serialize = {
 	stickers: string | null,
 	variables: string | null,
 	cards: string | null,
+	author: string | null,
 	narratorOmniscient: string | null,
 	narratorLimited: string | null,
 	narratorObserver: string | null,
@@ -3895,6 +3897,8 @@ export type UtilityPromptsV1_Deserialize = {
 	variables?: string,
 	/**  `{{cards}}` becomes the tags in effect. Used while story cards are on. */
 	cards?: string,
+	/**  Told when no narrator is chosen. */
+	author?: string,
 	/**  Told by a narrator who knows everything. In all four, `{{focus}}` is the one followed. */
 	narratorOmniscient?: string,
 	narratorLimited?: string,
@@ -3929,6 +3933,8 @@ export type UtilityPromptsV1_Serialize = {
 	variables: string,
 	/**  `{{cards}}` becomes the tags in effect. Used while story cards are on. */
 	cards: string,
+	/**  Told when no narrator is chosen. */
+	author: string,
 	/**  Told by a narrator who knows everything. In all four, `{{focus}}` is the one followed. */
 	narratorOmniscient: string,
 	narratorLimited: string,

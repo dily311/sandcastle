@@ -393,6 +393,46 @@ pub struct MemorySnapshot {
     pub arcs: Vec<Version>,
 }
 
+impl MemorySnapshot {
+    /// Leaves out what anyone outside of `people` had a part in.
+    pub fn keep_among(&mut self, people: &[String]) {
+        let known = |id: &String| people.contains(id);
+        let all = |ids: &[String]| ids.iter().all(known);
+        self.short_term_notes.retain(|m| all(&m.witness_ids));
+        self.world_facts.retain(|m| all(&m.witness_ids));
+        self.beliefs.retain(|m| known(&m.owner_id));
+        self.character_memories.retain(|m| known(&m.owner_id));
+        self.episodes.retain(|m| all(&m.witness_ids));
+        self.arc_blocks.retain(|m| all(&m.witness_ids));
+    }
+    /// What several people hold to be true is told once, in the version someone cared for most.
+    pub fn merge_same_beliefs(&mut self) {
+        let care = |b: &CharacterBelief| (b.pinned, b.user_override);
+        let mut kept: Vec<CharacterBelief> = vec![];
+        for belief in std::mem::take(&mut self.beliefs) {
+            let same = |b: &&mut CharacterBelief| {
+                b.topic_key == belief.topic_key && b.value == belief.value
+            };
+            match kept.iter_mut().find(same) {
+                Some(other) if care(&belief) > care(other) => *other = belief,
+                Some(_) => {}
+                None => kept.push(belief),
+            }
+        }
+        self.beliefs = kept;
+    }
+    /// The model knows people by name, not by id.
+    pub fn name_owners(&mut self, names: &HashMap<String, String>) {
+        let beliefs = self.beliefs.iter_mut().map(|m| &mut m.owner_id);
+        let memories = self.character_memories.iter_mut().map(|m| &mut m.owner_id);
+        for owner in beliefs.chain(memories) {
+            if let Some(name) = names.get(owner) {
+                owner.clone_from(name);
+            }
+        }
+    }
+}
+
 fn all_present(viewers: &[String], ids: &[String]) -> bool {
     viewers.iter().all(|v| ids.contains(v))
 }

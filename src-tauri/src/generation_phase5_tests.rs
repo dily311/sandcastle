@@ -289,12 +289,11 @@ async fn handoff_and_pinned_compressed_recall_enforce_destination_and_live_diges
         })
         .await
         .unwrap();
-    for c in ["scene".into(), channel("dm", "y"), channel("letter", "y")] {
+    let scene = prepare(&env.store, pair_spec("author")).await.unwrap();
+    assert!(scene.request.zones.dynamic_context.contains("HIDDEN"));
+    for c in [channel("dm", "y"), channel("letter", "y")] {
         let mut x = pair_spec("dest");
         x.channel = c;
-        if x.channel == "scene" {
-            x.audience_ids.pop();
-        }
         let a = prepare(&env.store, x).await.unwrap();
         assert!(a.snapshot.recall.used_memories.is_empty());
         assert!(!a.request.zones.dynamic_context.contains("HIDDEN"));
