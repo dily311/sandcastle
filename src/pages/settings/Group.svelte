@@ -9,7 +9,7 @@
 
 <style>
 	h3 {
-		margin: var(--space-6) 0 var(--space-3);
+		margin: var(--space-3) 0 calc(-1 * var(--space-1));
 		font-size: var(--fs-body);
 		font-weight: var(--fw-bold);
 	}

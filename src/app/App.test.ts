@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createMockTransport, fixtures } from "$/lib/ipc/transport";
 import { toasts } from "$/ui/notices.svelte";
 import { setNarrow } from "../../vitest.setup";
+import { keepPlace } from "$/pages/story/places";
 import App from "./App.svelte";
 
 beforeEach(() => {
@@ -759,6 +760,28 @@ describe("앱 뼈대", () => {
 		expect(main.getByRole("button", { name: "문을 연다" })).toBeDisabled();
 		const { events } = await transport.commands.storyTimelinePageV1({ storyId: "story-root" });
 		expect(events.map(e => e.body)).toContain("문을 연다");
+	});
+
+	it("읽던 자리를 기억하고, 끝까지 읽었으면 끝에서 연다", async () => {
+		const open = async () => {
+			history.replaceState(null, "", "#/story/story-root");
+			const scrolled = vi.fn();
+			HTMLElement.prototype.scrollIntoView = function (this: HTMLElement) {
+				scrolled(this.dataset.seq);
+			};
+			render(App, { transport: createMockTransport() });
+			await nav();
+			await within(screen.getByRole("main")).findByText(/meet at the bookstore/);
+			return scrolled;
+		};
+		keepPlace("story-root", "1");
+		const back = await open();
+		await waitFor(() => expect(back).toHaveBeenCalledWith("1"));
+		expect(document.querySelector(".marked")).toBeNull();
+		cleanup();
+		keepPlace("story-root", null);
+		expect(await open()).not.toHaveBeenCalled();
+		Reflect.deleteProperty(HTMLElement.prototype, "scrollIntoView");
 	});
 
 	it("대화를 찾아 그 메시지로 간다", async () => {

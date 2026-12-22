@@ -21,6 +21,7 @@
 	import Entry from "./Entry.svelte";
 	import { rangeOf, type Passage } from "./passages";
 	import Rendered from "./Rendered.svelte";
+	import { keepPlace, placeOf } from "./places";
 	import SelectionBar from "./SelectionBar.svelte";
 	import Speaker from "./Speaker.svelte";
 	import Swipes from "./Swipes.svelte";
@@ -45,7 +46,25 @@
 		const sought = app.sought;
 		if (sought?.story === story.id && timeline.loaded) untrack(() => void find(sought.seq, sought.words));
 	});
-	async function find(seq: string, words: string) {
+	/** Back to where the reader was, once the story is there. */
+	let returned = false;
+	$effect(() => {
+		if (!timeline.loaded || returned) return;
+		returned = true;
+		const seq = placeOf(story.id);
+		if (seq && !app.sought) untrack(() => void find(seq, "", true));
+	});
+	let leaving: ReturnType<typeof setTimeout>;
+	function remember() {
+		clearTimeout(leaving);
+		leaving = setTimeout(() => {
+			if (!scroller) return;
+			const top = scroller.getBoundingClientRect().top;
+			const first = [...scroller.querySelectorAll<HTMLElement>("[data-seq]")].find(e => e.getBoundingClientRect().bottom > top);
+			keepPlace(story.id, atEnd ? null : (first?.dataset.seq ?? null));
+		}, 300);
+	}
+	async function find(seq: string, words: string, quietly = false) {
 		app.found();
 		const wanted = BigInt(seq);
 		while (timeline.hasMore && timeline.events.length && BigInt(timeline.events[0].seq) > wanted) {
@@ -57,10 +76,10 @@
 		const entry = timeline.events.find(e => BigInt(e.seq) >= wanted) ?? timeline.events.at(-1);
 		if (!entry) return;
 		atEnd = false;
-		marked = entry.seq;
+		if (!quietly) marked = entry.seq;
 		await tick();
 		const element = scroller?.querySelector(`[data-seq="${entry.seq}"]`);
-		element?.scrollIntoView?.({ block: "center" });
+		element?.scrollIntoView?.({ block: quietly ? "start" : "center" });
 		// A long entry may have the words out of sight.
 		const passage = words && element && rangeOf(element, words)?.getBoundingClientRect?.();
 		if (passage && scroller) scroller.scrollTop += passage.top - scroller.getBoundingClientRect().top - scroller.clientHeight / 2;
@@ -71,6 +90,7 @@
 	async function onscroll() {
 		if (!scroller) return;
 		atEnd = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < NEAR;
+		remember();
 		if (scroller.scrollTop > 600 || !timeline.hasMore) return;
 		const fromEnd = scroller.scrollHeight - scroller.scrollTop;
 		const count = timeline.events.length;

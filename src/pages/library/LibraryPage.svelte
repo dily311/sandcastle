@@ -103,7 +103,7 @@
 				{/each}
 			</ul>
 		{:else}
-			<EmptyState title={t(all.length ? "common.noMatch" : "library.empty")} body={all.length ? undefined : t(lore ? "library.lorebookHelp" : `library.${picked}Help`)} />
+			<EmptyState title={t(all.length ? "common.noMatch" : "library.empty")} body={lore && !all.length ? t("library.lorebookHelp") : undefined} />
 		{/if}
 	</div>
 {/if}

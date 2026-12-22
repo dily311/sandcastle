@@ -24,7 +24,7 @@
 | **F2 이야기 다루기** | 화면 있음 | 묶음(이야기를 폴더로), 기분 스티커 |
 | **F3 기억** | 화면 있음 | 기억 자동 정리, 도우미 탭 |
 | **F4 폰과 생활** | 화면 있음 | 시대 스킨, 통화, 피드에 인물이 스스로 쓰기 |
-| **F5 서재와 읽기** | 화면 있음 | 읽던 자리로 돌아오기, 테마의 배경 그림과 CSS 조각, 빠른 답장 |
+| **F5 서재와 읽기** | 화면 있음 | 테마의 배경 그림과 CSS 조각, 빠른 답장 |
 | **F6 지키기** | 화면 있음 | 두 기기와 실제 Google Drive로 확인 |
 | **F7 내보내기** | 안 함 | 접근성·다국어 점검, 디버그 심볼 분리, 푸시해서 CI와 릴리스 확인, `3.0.0` |
 
@@ -77,6 +77,7 @@
 - 번역·음성·그림과 "먼저 연락"은 켜는 것이 동의다. 앞의 셋은 켠 뒤에도 누를 때만 부른다. 챕터 요약 쓰기는 누르는 것이 동의다.
 - 큰 파일은 `fileOutV1` 자리에 백엔드가 쓰고 `saveWritten()`이 건넨다. Android는 화면을 거치지 않고 바로 옮긴다.
 - 내 테마는 라이브러리의 `theme`이고 `#rrggbb`만 담는다. 다음 시작 때 바로 입도록 `localStorage`에도 둔다.
+- `tauri.conf.json`의 `dangerousDisableAssetCspModification`은 `style-src`에만 둔다. 없으면 Tauri의 nonce가 `unsafe-inline`을 무효로 만들어, 내 테마와 격리 프레임의 스타일이 실제 앱에서만 사라진다. 브라우저 시험으로는 보이지 않는다.
 - 새 설정은 `src/pages/settings`에 화면을 더하고 `settingsTabs`에 올린다.
 - Android에서 키보드가 올라와도 `innerHeight`는 줄지 않는다. `layout.svelte.ts`가 `visualViewport`로 가려진 만큼을 재서 `--keyboard`에 두고, 앱 뼈대가 그만큼 짧아진다.
 - 이야기가 쓰는 공급자와 모델은 이야기 `metaJson`의 `generation: { profileId, model }`이다. 만들 때 기본값을 복사하고, 그 공급자가 없어지면 앱 기본값을 쓴다(`app.generation(id)`).
