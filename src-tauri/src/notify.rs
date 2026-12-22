@@ -481,7 +481,7 @@ pub fn send_test(app: &AppHandle, service: &NotifyService, input: NotifyTestInpu
     let fallback_body = if is_english(&cfg.language) {
         format!("Reply from {char_name} arrived")
     } else {
-        format!("{char_name}의 응답이 도착함")
+        format!("{char_name}의 답장이 도착했습니다")
     };
     let notify_input = NotifyInput {
         character_context: true,
@@ -545,7 +545,7 @@ pub fn on_task_lifecycle_changed(app: AppHandle, task_id: String, status: TaskSt
                 let fallback_body = if en {
                     format!("Reply from {target_name} arrived")
                 } else {
-                    format!("{target_name}의 응답이 도착함")
+                    format!("{target_name}의 답장이 도착했습니다")
                 };
                 NotifyInput {
                     character_context: true,
@@ -575,7 +575,7 @@ pub fn on_task_lifecycle_changed(app: AppHandle, task_id: String, status: TaskSt
                 let fallback_body = if en {
                     format!("New message from {target_name}")
                 } else {
-                    format!("{target_name}에게서 메시지가 옴")
+                    format!("{target_name}에게서 메시지가 왔습니다")
                 };
                 NotifyInput {
                     character_context: true,
@@ -610,7 +610,7 @@ pub fn on_task_lifecycle_changed(app: AppHandle, task_id: String, status: TaskSt
             _ => return,
         };
 
-        if !allowed(&cfg, now_minutes(), false) {
+        if !allowed(&cfg, now_minutes(), false) || is_muted(&state, &input.open).await {
             return;
         }
         if app_in_front(&app) || state.notify.viewing_target(input.open.story_id.as_deref(), input.open.channel.as_deref()) {
@@ -621,6 +621,21 @@ pub fn on_task_lifecycle_changed(app: AppHandle, task_id: String, status: TaskSt
     });
 }
 
+/// Whether the person silenced the room this comes from.
+async fn is_muted(state: &AppState, open: &NotifyOpenPayloadV1) -> bool {
+    let (Some(store), Some(story), Some(channel)) = (state.store.get(), open.story_id.clone(), open.channel.clone()) else {
+        return false;
+    };
+    store
+        .db
+        .execute_read(move |tx| {
+            Ok(tx
+                .prepare("SELECT 1 FROM story_threads WHERE story_id=? AND channel=? AND muted AND deleted_at IS NULL")?
+                .exists([story, channel])?)
+        })
+        .await
+        .unwrap_or(false)
+}
 async fn load_event_preview_by_uid(state: &AppState, event_uid: &str) -> (Option<String>, Option<String>, Option<String>, Option<String>) {
     let Some(store) = state.store.get() else {
         return (None, None, None, None);
@@ -925,7 +940,7 @@ mod tests {
         let input = NotifyInput {
             character_context: true,
             target_name: "유나".into(),
-            fallback_body: "유나의 응답이 도착함".into(),
+            fallback_body: "유나의 답장이 도착했습니다".into(),
             message_text: Some("<thought>숨길 생각</thought>**보고 싶었어, 사랑해!**".into()),
             character_avatar_path: Some(char_img.to_string_lossy().into_owned()),
             open: NotifyOpenPayloadV1 {
@@ -1060,7 +1075,7 @@ mod tests {
             &NotifyInput {
                 character_context: true,
                 target_name: "유나".into(),
-                fallback_body: "유나의 응답이 도착함".into(),
+                fallback_body: "유나의 답장이 도착했습니다".into(),
                 message_text: Some("비밀 RP 메시지 내용".into()),
                 character_avatar_path: None,
                 open: NotifyOpenPayloadV1::default(),

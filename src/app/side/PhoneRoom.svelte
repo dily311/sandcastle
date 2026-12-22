@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { untrack } from "svelte";
+	import { SvelteMap, SvelteSet } from "svelte/reactivity";
 	import type { EventRecordV1_Serialize as StoryEvent, StoryRecordV1_Serialize as Story, StoryThreadV1 as Thread } from "$/lib/bindings";
 	import { explain } from "$/i18n/errors";
 	import { language, t } from "$/i18n/index.svelte";
@@ -14,19 +15,39 @@
 	import Icon from "$/ui/Icon.svelte";
 	import IconButton from "$/ui/IconButton.svelte";
 	import Markdown from "$/ui/Markdown.svelte";
+	import { opened } from "$/ui/overlays";
+	import { ask } from "$/ui/asking.svelte";
 	import Menu, { type MenuItem } from "$/ui/Menu.svelte";
-	import { showError } from "$/ui/notices.svelte";
+	import { showError, showInfo } from "$/ui/notices.svelte";
 	import { moment as when } from "$/ui/time";
 	import { pick } from "../files";
-	import { isDaily } from "../people";
+	import { laterOf } from "../later.svelte";
+	import { isDaily, othersIn, roomLook, withRoom } from "../people";
 	import { isSlash, quickButtons, suggest, type QuickButton } from "../slash/commands";
 	import { createRunner } from "../slash/runner.svelte";
+	import QuickReplyBar from "../slash/QuickReplyBar.svelte";
 	import SlashMenu from "../slash/SlashMenu.svelte";
+	import GroupDialog from "./GroupDialog.svelte";
+	import LaterDialog from "./LaterDialog.svelte";
+	import PhoneTray, { type Tile } from "./PhoneTray.svelte";
+	import RoomCapture from "./RoomCapture.svelte";
+	import RoomLookDialog from "./RoomLookDialog.svelte";
 	import { useApp } from "../state.svelte";
 
-	let { story, thread, onback, oncall = null }: { story: Story; thread: Thread; onback: () => void; oncall?: (() => void) | null } = $props();
+	interface Props {
+		story: Story;
+		thread: Thread;
+		onback: () => void;
+		oncall?: (() => void) | null;
+		/** Something about the room itself changed. */
+		onchanged: () => void;
+		/** Shows when people are free. */
+		onlife: () => void;
+		onopen: (thread: Thread) => void;
+	}
+	let { story, thread, onback, oncall = null, onchanged, onlife, onopen }: Props = $props();
 	const app = useApp();
-	const others = untrack(() => thread.participantIds.filter(id => id !== story.personaId));
+	const others = untrack(() => othersIn(story, thread));
 	const room = createTimeline(app, untrack(() => story.id), { channel: untrack(() => thread.channel), others });
 	const GAP = 10 * 60_000;
 	const KEY = untrack(() => `${story.id}/${thread.channel}`);
@@ -37,7 +58,7 @@
 	const people = $derived(others.flatMap(id => app.person(id) ?? []));
 
 	$effect(() => {
-		void [latest, room.live, room.stopped];
+		void [latest, room.live, room.stopped, tray, waiting.length];
 		if (list) list.scrollTop = list.scrollHeight;
 	});
 	$effect(() => {
@@ -72,7 +93,11 @@
 		}
 	}
 	const packs = $derived(app.library.all("sticker_pack").filter(p => p.enabled && (p.scope === "global" || (p.scope === "story" ? p.scopeId === story.id : others.includes(p.scopeId ?? "")))));
-	let sticking = $state(false);
+	/** What lies open under the field. */
+	let tray = $state<"plus" | "stickers" | "quick" | null>(null);
+	$effect(() => {
+		if (tray) return opened(() => (tray = null));
+	});
 	/** Goes out at once. `as` decides whose words it is and whether a reply is asked for. */
 	async function deliver(body: string, attachments: string[] = []) {
 		if (as) {
@@ -83,7 +108,7 @@
 		return room.send(body, null, attachments);
 	}
 	function stick(pack: string, label: string) {
-		sticking = false;
+		tray = null;
 		if (!room.writing) void deliver(`<sticker>${pack}/${label}</sticker>`);
 	}
 	async function send(e?: Event) {
@@ -135,36 +160,166 @@
 	const answer = async (sent: Transfer, status: "accepted" | "returned") => {
 		if (await room.append(story.personaId, transferText({ ...sent, memo: "", status }))) app.touch();
 	};
+	const menus = new SvelteMap<string, Menu>();
+	/** The wall. Its address is only known once the picture is read. */
+	const paper = (element: HTMLElement) => {
+		let gone = false;
+		if (wall) void wall.then(url => !gone && (element.style.backgroundImage = url ? `url("${url}")` : ""));
+		return () => {
+			gone = true;
+			element.style.backgroundImage = "";
+		};
+	};
 	const ready = $derived(!!app.generation(story.id) && !room.writing);
-	const items = $derived<MenuItem[]>([
-		{ label: t("phone.addPicture"), icon: "image", disabled: pictures.length >= MOST, run: async () => attach(await pick("image/*", true)) },
-		...(packs.length ? [{ label: t("phone.stickers"), icon: "smile" as const, run: () => (sticking = !sticking) }] : []),
-		{ label: t("money.title"), icon: "won", run: () => (paying = true) },
-		...(buttons.length ? [{ label: t("quick.bar"), icon: "bolt" as const, items: buttons.map(b => ({ label: b.label, disabled: room.writing, run: () => press(b) })) }] : []),
-		{ label: t("phone.draft"), icon: "edit", separated: true, disabled: !ready, run: () => void room.act("ghostwrite", draft.trim()) },
-		{ label: t("phone.more"), icon: "chat", disabled: !ready || !room.events.length, run: () => void room.send("", null) },
-		{ label: t("phone.again"), icon: "refresh", disabled: !ready || !room.lastReply, run: () => void room.act("regenerate") },
-		{ label: t("phone.quiet"), icon: "mute", separated: true, checked: as === "me", run: () => (as = as === "me" ? null : "me") },
-		...people.map(p => ({ label: t("phone.as", { name: p.name }), icon: "person" as const, checked: as === p.id, run: () => (as = as === p.id ? null : p.id) })),
+	/** Runs what a tile stands for and gives the place back to the messages. */
+	const then = (run: () => unknown) => () => ((tray = null), void run());
+	/** Writes in someone else's place. In a group it asks whose. */
+	async function impersonate() {
+		if (as && as !== "me") return void (as = null);
+		if (people.length === 1) return void (as = people[0].id);
+		const name = await ask({ kind: "choose", title: t("phone.as"), choices: people.map(p => p.name) });
+		as = people.find(p => p.name === name)?.id ?? null;
+	}
+	let planning = $state(false);
+	const waiting = $derived(laterOf(story).filter(l => l.channel === thread.channel).toSorted((a, b) => a.at - b.at));
+	const tiles = $derived<Tile[]>([
+		{ label: t("phone.photoTile"), icon: "image", tone: "green", disabled: pictures.length >= MOST, run: then(async () => attach(await pick("image/*", true))) },
+		{ label: t("phone.stickers"), icon: "smile", tone: "pink", run: () => (tray = "stickers") },
+		{ label: t("money.title"), icon: "won", tone: "yellow", run: then(() => (paying = true)) },
+		{ label: t("later.tile"), icon: "clock", tone: "sky", run: then(() => (planning = true)) },
+		{ label: t("phone.draft"), icon: "edit", tone: "purple", disabled: !ready, run: then(() => room.act("ghostwrite", draft.trim())) },
+		{ label: t("phone.more"), icon: "chat", tone: "blue", disabled: !ready || !room.events.length, run: then(() => room.send("", null)) },
+		{ label: t("phone.quiet"), icon: "mute", tone: "gray", on: as === "me", run: then(() => (as = as === "me" ? null : "me")) },
+		{ label: t("phone.as"), icon: "person", tone: "orange", on: !!as && as !== "me", run: then(impersonate) },
+		{ label: t("quick.bar"), icon: "bolt", tone: "yellow", run: () => (tray = "quick") },
+		{ label: t(daily ? "phone.meetNew" : "phone.meet"), icon: "characters", tone: "red", disabled: !room.events.length || room.writing, run: then(() => (meeting = true)) },
 	]);
+
+	const look = $derived(roomLook(story, thread.channel));
+	const wall = $derived(look.image ? app.pictures.url(look.image) : null);
+	let inviting = $state(false);
+	let walling = $state(false);
+	/** Messages marked for a picture, while they are being marked. */
+	let picked = $state.raw<SvelteSet<string> | null>(null);
+	const newTime = (i: number) => i === 0 || Number(room.events[i].atMs) - Number(room.events[i - 1].atMs) >= GAP;
+	/** Whether a time stands over something marked. */
+	const marksUnder = (i: number) => {
+		const next = room.events.findIndex((_, at) => at > i && newTime(at));
+		return room.events.slice(i, next < 0 ? undefined : next).some(e => picked?.has(e.seq));
+	};
+	let anonymous = $state(false);
+	let shooting = $state(false);
+	async function mute() {
+		const { id, storyId, channel, surfaceKind, title, participantIds, muted } = thread;
+		try {
+			await app.commands.surfaceUpsertThreadV1({ id, storyId, channel, surfaceKind, title, participantIds, muted: !muted });
+			onchanged();
+		} catch (error) {
+			showError(t("error.save"), error);
+		}
+	}
+	/** Takes the messages out of the story too. What people remember stays. */
+	async function clear() {
+		if ((await ask({ kind: "confirm", title: t("room.clearTitle"), body: t("room.clearBody"), yes: t("stories.deleteConfirm"), no: t("common.cancel") })) === null) return;
+		if (room.writing) await room.stop();
+		try {
+			await room.clear();
+			for (const one of waiting) await app.later.remove(one);
+			await app.commands.surfaceDeleteThreadV1({ storyId: story.id, threadId: thread.id });
+			await app.patchStoryMeta(story.id, withRoom(story, thread.channel, null));
+			app.unsent.set(KEY, "");
+			app.touch();
+			onback();
+		} catch (error) {
+			showError(t("error.delete"), error);
+		}
+	}
+	const roomItems = $derived<MenuItem[]>([
+		{ label: t("room.members"), icon: "userPlus", run: () => (inviting = true) },
+		{ label: t("room.peek"), icon: "eye", disabled: !ready || !!draft.trim() || runner.running, run: () => void runner.run("/impersonate | /send || /setinput || /trigger") },
+		{ label: t("phone.again"), icon: "refresh", disabled: !ready || !room.lastReply, run: () => void room.act("regenerate") },
+		{ label: t("room.wall"), icon: "theme", separated: true, run: () => (walling = true) },
+		{ label: t("capture.title"), icon: "scissors", disabled: !room.events.length || room.writing, run: () => ((tray = null), (picked = new SvelteSet())) },
+		{ label: t(look.pinned ? "room.unpin" : "room.pin"), icon: "pin", run: () => void app.patchStoryMeta(story.id, withRoom(story, thread.channel, { pinned: look.pinned ? undefined : true })) },
+		{ label: t("room.life"), icon: "clock", run: onlife },
+		{ label: t("room.clear"), icon: "trash", danger: true, separated: true, run: clear },
+	]);
+
+	let editing = $state.raw<StoryEvent | null>(null);
+	let edited = $state("");
+	const translated = new SvelteMap<string, string>();
+	const media = $derived(app.settings?.media);
+	async function translate(event: StoryEvent) {
+		const key = `${event.seq}:${event.rev}`;
+		if (translated.delete(key)) return;
+		try {
+			const [text] = await app.commands.translateV1({ texts: [event.body], language: null, refresh: false });
+			translated.set(key, text);
+		} catch (error) {
+			showError(t("error.translate"), error);
+		}
+	}
+	async function copy(text: string) {
+		try {
+			await navigator.clipboard.writeText(text);
+			showInfo(t("entry.copied"));
+		} catch (error) {
+			showError(t("error.copy"), error);
+		}
+	}
+	function menuOf(event: StoryEvent): MenuItem[] {
+		const key = `${event.seq}:${event.rev}`;
+		const speaking = app.speech.speaking === key;
+		return [
+			{ label: t("entry.copy"), icon: "copy", run: () => copy(event.body) },
+			{ label: t("entry.edit"), icon: "edit", disabled: room.writing, run: () => ((edited = event.body), (editing = event)) },
+			...(room.lastReply?.seq === event.seq ? [{ label: t("phone.again"), icon: "refresh" as const, disabled: !ready, run: () => void room.act("regenerate") }] : []),
+			...(media?.translation.enabled ? [{ label: t(translated.has(key) ? "entry.original" : "entry.translate"), icon: "translate" as const, run: () => translate(event) }] : []),
+			...(media?.speech.enabled ? [{ label: t(speaking ? "entry.quiet" : "entry.speak"), icon: "speaker" as const, run: () => (speaking ? app.speech.stop() : void app.speech.say(key, event.body, event.actorId)) }] : []),
+			{ label: t("entry.delete"), icon: "trash", danger: true, separated: true, disabled: room.writing, run: async () => (await room.remove([event.seq]), app.touch()) },
+		];
+	}
 </script>
 
 <header>
 	<IconButton icon="back" label={t("phone.back")} onclick={onback} />
 	{#if people[0]}<Face person={people[0]} size="1.75rem" />{/if}
 	<b>{thread.title}</b>
-	<span class="end">{#if oncall}<IconButton icon="call" label={t("call.start")} disabled={!ready} onclick={oncall} />{/if}<IconButton icon="characters" label={t(daily ? "phone.meetNew" : "phone.meet")} disabled={!room.events.length || room.writing} onclick={() => (meeting = true)} /></span>
+	<span class="end">
+		<IconButton icon="search" label={t("search.title")} onclick={() => app.search(story.id)} />
+		<IconButton icon={thread.muted ? "bellOff" : "bell"} label={t(thread.muted ? "room.unmute" : "room.mute")} onclick={mute} />
+		{#if oncall}<IconButton icon="call" label={t("call.start")} disabled={!ready} onclick={oncall} />{/if}
+		<Menu icon="menu" label={t("room.menu")} items={roomItems} />
+	</span>
 </header>
-<div class="messages" bind:this={list}>
+{#snippet message(event: StoryEvent, mine: boolean)}
+	{#if people.length > 1 && !mine}<small class="name">{anonymous && picked ? "" : event.actorName}</small>{/if}
+	{#each attachmentsOf(event) as sha, a (a)}<div class="photo"><Picture sha256={sha} /></div>{/each}
+	<div class="bubble">
+		{#if translated.has(`${event.seq}:${event.rev}`)}<Markdown text={translated.get(`${event.seq}:${event.rev}`)!} />
+		{:else if room.nodesOf(event)}<Rendered nodes={room.nodesOf(event)!} actorId={event.actorId} money={{ outcome: outcome(event), reply: mine || picked ? undefined : answer }} />
+		{:else}<Markdown text={event.body} />{/if}
+	</div>
+{/snippet}
+<div class="messages" class:shooting class:walled={!!look.image} bind:this={list} style:background-color={look.ground && !look.image ? `var(--${look.ground}-soft)` : null} {@attach paper}>
 	{#each room.events as event, i (event.seq)}
 		{@const mine = room.mine(event)}
 		{@const at = Number(event.atMs)}
-		{#if i === 0 || at - Number(room.events[i - 1].atMs) >= GAP}<time>{when(at, language())}</time>{/if}
-		<div class="message" class:mine>
-			{#if people.length > 1 && !mine}<small>{event.actorName}</small>{/if}
-			{#each attachmentsOf(event) as sha, a (a)}<div class="photo"><Picture sha256={sha} /></div>{/each}
-			<div class="bubble">{#if room.nodesOf(event)}<Rendered nodes={room.nodesOf(event)!} actorId={event.actorId} money={{ outcome: outcome(event), reply: mine ? undefined : answer }} />{:else}<Markdown text={event.body} />{/if}</div>
-		</div>
+		{#if newTime(i)}<time class:away={picked && !marksUnder(i)}>{when(at, language())}</time>{/if}
+		{#if picked}
+			{@const marks = picked}
+			<label class="pick" class:mine class:away={!marks.has(event.seq)}>
+				<input type="checkbox" aria-label={t("capture.mark")} checked={marks.has(event.seq)} onchange={e => (e.currentTarget.checked ? marks.add(event.seq) : marks.delete(event.seq))} />
+				<div class="message" class:mine inert>{@render message(event, mine)}</div>
+			</label>
+		{:else}
+			{@const menu = menus.get(event.seq)}
+			<!-- svelte-ignore a11y_no_static_element_interactions -->
+			<div class="message" class:mine oncontextmenu={e => menu?.onContext(e)}>
+				{@render message(event, mine)}
+				<span class="more"><Menu bind:this={() => menus.get(event.seq), one => void (one ? menus.set(event.seq, one) : menus.delete(event.seq))} icon="more" label={t("entry.menu", { name: event.actorName ?? "" })} items={menuOf(event)} /></span>
+			</div>
+		{/if}
 	{:else}
 		{#if room.loaded && room.live === null}<p class="note">{t("phone.nothing")}</p>{/if}
 	{/each}
@@ -187,16 +342,17 @@
 			<div><Button onclick={() => room.resolve(held, true)}>{t("story.useHeld")}</Button><Button onclick={() => room.resolve(held, false)}>{t("story.discard")}</Button></div>
 		</div>
 	{/each}
-</div>
-{#if sticking}
-	<div class="stickers" role="group" aria-label={t("phone.stickers")}>
-		{#each packs as pack (pack.id)}
-			{#each stickersOf(pack) as sticker (sticker.label)}
-				<button type="button" aria-label={sticker.label} title={sticker.description || sticker.label} onclick={() => stick(pack.name, sticker.label)}><Picture sha256={sticker.blobSha256} /></button>
-			{/each}
+	{#if !picked}
+		{#each waiting as one (one.id)}
+			<div class="message mine later" role="group" aria-label={t("later.waiting")}>
+				<div class="bubble"><Markdown text={one.body} /></div>
+				<span><Icon name="clock" small /><small>{one.failed ? t("later.failed") : when(one.at, language())}</small><Button disabled={room.writing || app.later.sending(one)} onclick={() => app.later.send(one)}>{t("later.now")}</Button><IconButton icon="close" label={t("later.cancel")} onclick={() => app.later.remove(one)} /></span>
+			</div>
 		{/each}
-	</div>
-{/if}
+	{/if}
+</div>
+{#if picked && list}<RoomCapture {list} count={picked.size} bind:anonymous bind:shooting onclose={() => (picked = null)} />
+{:else}
 {#if as}<div class="mode">{as === "me" ? t("phone.quietOn") : t("phone.asOn", { name: app.person(as)?.name ?? "" })}<IconButton icon="close" label={t("phone.modeOff")} onclick={() => (as = null)} /></div>{/if}
 {#if pictures.length}
 	<ul>
@@ -205,13 +361,42 @@
 {/if}
 {#if suggestions.length && draft.length > 1}<SlashMenu options={suggestions} at={-1} onpick={name => setDraft(`/${name} `)} />{/if}
 <form onsubmit={send}>
-	<Menu icon="plus" label={t("story.add")} {items} />
-	<textarea rows="1" aria-label={t("phone.message")} placeholder={t("phone.message")} bind:value={() => draft, setDraft} onkeydown={e => e.key === "Enter" && !e.shiftKey && !e.isComposing && void send(e)}></textarea>
+	<span class="plus" class:turned={tray !== null}><IconButton icon="plus" label={t("story.add")} aria-expanded={tray !== null} onclick={() => ((document.activeElement as HTMLElement | null)?.blur(), (tray = tray ? null : "plus"))} /></span>
+	<textarea rows="1" aria-label={t("phone.message")} placeholder={t("phone.message")} bind:value={() => draft, setDraft} onfocus={() => (tray = null)} onkeydown={e => e.key === "Enter" && !e.shiftKey && !e.isComposing && void send(e)}></textarea>
 	{#if runner.running}<IconButton icon="stop" label={t("slash.stop")} onclick={runner.stop} />
 	{:else if room.writing}<IconButton icon="stop" label={t("story.stop")} onclick={() => room.stop()} />
 	{:else}<IconButton icon="send" label={t("phone.send")} type="submit" disabled={(!draft.trim() && !pictures.length) || (!as && !app.generation(story.id))} />{/if}
 </form>
 {#if !app.generation(story.id)}<p class="note">{t("story.noProvider")}</p>{/if}
+{#if tray === "plus"}<PhoneTray {tiles} />
+{:else if tray === "stickers"}
+	<div class="stickers" role="group" aria-label={t("phone.stickers")}>
+		{#each packs as pack (pack.id)}
+			{#each stickersOf(pack) as sticker (sticker.label)}
+				<button type="button" aria-label={sticker.label} title={sticker.description || sticker.label} onclick={() => stick(pack.name, sticker.label)}><Picture sha256={sticker.blobSha256} /></button>
+			{/each}
+		{:else}
+			<p class="note empty">{t("phone.noStickers")} <Button onclick={() => app.router.go({ page: "library" })}>{t("nav.library")}</Button></p>
+		{/each}
+	</div>
+{:else if tray === "quick"}
+	{#if buttons.length}<QuickReplyBar {buttons} disabled={room.writing || runner.running} onpress={button => ((tray = null), press(button))} />
+	{:else}<p class="note empty">{t("phone.noQuick")} <Button onclick={() => app.router.go({ page: "library" })}>{t("nav.library")}</Button></p>{/if}
+{/if}
+{/if}
+
+{#if planning}<LaterDialog {story} channel={thread.channel} to={others} text={draft} attachments={pictures} onsaved={() => (setDraft(""), app.unsent.attach(KEY, []))} onclose={() => (planning = false)} />{/if}
+{#if inviting}<GroupDialog {story} from={thread} onmade={made => (onchanged(), made.id !== thread.id && onopen(made))} onclose={() => (inviting = false)} />{/if}
+{#if walling}<RoomLookDialog {story} channel={thread.channel} people={others} onclose={() => (walling = false)} />{/if}
+{#if editing}
+	{@const event = editing}
+	<Dialog title={t("room.edit")} onclose={() => (editing = null)}>
+		<form class="meet" onsubmit={async e => (e.preventDefault(), (editing = null), edited.trim() && (await room.edit(event, edited.trim())), app.touch())}>
+			<textarea class="edit" rows="4" aria-label={t("phone.message")} bind:value={edited}></textarea>
+			<Button look="primary" type="submit" disabled={!edited.trim()}>{t("common.save")}</Button>
+		</form>
+	</Dialog>
+{/if}
 
 {#if paying}
 	<Dialog title={t("money.title")} onclose={() => (paying = false)}>
@@ -347,7 +532,9 @@
 		flex-direction: column;
 		gap: var(--space-2);
 		min-height: 0;
+		padding: var(--space-2);
 		overflow-y: auto;
+		border-radius: var(--radius-sm);
 		--fs-story: var(--fs-secondary);
 		--lh-story: 1.5;
 	}
@@ -364,8 +551,98 @@
 		margin: auto;
 	}
 	.message {
+		position: relative;
 		align-self: flex-start;
-		max-width: 85%;
+		max-width: 80%;
+	}
+	.more {
+		position: absolute;
+		right: -2rem;
+		bottom: 0;
+		opacity: 0.45;
+	}
+	.mine > .more {
+		right: auto;
+		left: -2rem;
+	}
+	.more:hover,
+	.more:focus-within {
+		opacity: 1;
+	}
+	.more :global(button) {
+		width: 1.75rem;
+		min-width: 0;
+		height: 1.75rem;
+		min-height: 0;
+	}
+	.pick {
+		flex-direction: row;
+		align-items: center;
+		gap: var(--space-3);
+	}
+	.pick.mine {
+		align-self: stretch;
+		justify-content: space-between;
+	}
+	.pick input {
+		flex-shrink: 0;
+		padding: 0;
+	}
+	.later .bubble {
+		opacity: 0.6;
+	}
+	.later > span {
+		display: flex;
+		align-items: center;
+		justify-content: flex-end;
+		gap: 0.25rem;
+	}
+	.walled {
+		background-position: center;
+		background-size: cover;
+	}
+	.walled time,
+	.walled .name {
+		align-self: center;
+		padding: 0 0.375rem;
+		border-radius: 0.25rem;
+		background: var(--bg-main);
+	}
+	.shooting {
+		flex: none;
+		width: 24rem;
+		height: auto;
+		overflow: visible;
+	}
+	/* The picture is drawn with the fonts of the system, so the lines have to break for them too. */
+	.shooting,
+	.shooting :global(*) {
+		font-family: sans-serif !important;
+	}
+	.shooting .pick.mine {
+		justify-content: flex-end;
+	}
+	.shooting .away,
+	.shooting .pick input {
+		display: none;
+	}
+	.plus {
+		transition: rotate 0.15s;
+	}
+	.turned {
+		rotate: 45deg;
+	}
+	.empty {
+		grid-column: 1 / -1;
+		padding: var(--space-3);
+		text-align: center;
+	}
+	.meet .edit {
+		max-height: 50vh;
+		padding: var(--space-2) var(--space-3);
+		border-radius: var(--radius-sm);
+		background: var(--field);
+		resize: vertical;
 	}
 	.mine {
 		align-self: flex-end;

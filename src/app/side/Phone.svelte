@@ -10,7 +10,7 @@
 	import { showError } from "$/ui/notices.svelte";
 	import { opened } from "$/ui/overlays";
 	import Picture from "$/ui/Picture.svelte";
-	import { assetsOf, isDaily, isFromDaily, isNote } from "../people";
+	import { assetsOf, isDaily, isFromDaily, isNote, othersIn, roomLook } from "../people";
 	import { byName } from "../listing.svelte";
 	import { useApp } from "../state.svelte";
 	import { createChronicle } from "./chronicle.svelte";
@@ -88,7 +88,8 @@
 		const direct = [...new Set([...cast, ...wrote])].flatMap(id => app.person(id) ?? []).map(person => ({ person: person as Person | undefined, name: person.name, thread: threads.find(x => x.surfaceKind === "dm" && others(x).includes(person.id)) }));
 		const groups = here.filter(x => x.surfaceKind === "group").map(thread => ({ person: app.person(others(thread)[0]), name: thread.title, thread }));
 		const at = (c: { thread: Thread | undefined }) => BigInt(last(c.thread)?.seq ?? 0);
-		return [...direct, ...groups].sort((a, b) => Number(at(b) - at(a)));
+		const pinned = (c: { thread: Thread | undefined }) => Number(!!c.thread && roomLook(story, c.thread.channel).pinned === true);
+		return [...direct, ...groups].sort((a, b) => pinned(b) - pinned(a) || Number(at(b) - at(a)));
 	});
 	const chats = $derived(contacts.filter(c => c.thread && (c.thread.surfaceKind === "group" || last(c.thread))));
 	const unread = $derived(contacts.flatMap(c => c.thread ?? []).reduce((sum, thread) => sum + thread.unreadCount, 0));
@@ -113,7 +114,7 @@
 		{#if !open && page === "home" && wallpaper}<div class="picture"><Picture sha256={wallpaper} /></div>{/if}
 		<div class="status"><time>{hour}</time><span><Icon name="signal" small /><Icon name="battery" small /></span></div>
 		{#if open}
-			<div class="room">{#key open.id}{#if calling && open.surfaceKind === "dm"}<PhoneCall {story} thread={open} onend={() => ((calling = false), void load())} />{:else}<PhoneRoom {story} thread={open} onback={back} oncall={open.surfaceKind === "dm" ? () => (calling = true) : null} />{/if}{/key}</div>
+			<div class="room">{#key `${open.id}:${othersIn(story, open)}`}{#if calling && open.surfaceKind === "dm"}<PhoneCall {story} thread={open} onend={() => ((calling = false), void load())} />{:else}<PhoneRoom {story} thread={open} onback={back} onchanged={load} onlife={() => (enter(null), (page = "life"))} onopen={enter} oncall={open.surfaceKind === "dm" ? () => (calling = true) : null} />{/if}{/key}</div>
 		{:else if page === "home"}
 			<div class="home">
 				<div class="clock"><b>{hour}</b><span>{clock.toLocaleDateString(language(), { month: "long", day: "numeric", weekday: "long" })}</span><small>{t("phone.owner", { name: persona.name })}</small></div>
@@ -143,7 +144,7 @@
 							<li>
 								<button type="button" onclick={() => call(contact)}>
 									{#if contact.person}<Face person={contact.person} size="2.5rem" />{/if}
-									<span class="text"><b>{contact.name}</b>{#if page === "messages"}<small>{words ? plain(words.body) : t("phone.nothing")}</small>{/if}</span>
+									<span class="text"><b>{contact.name}{#if contact.thread && roomLook(story, contact.thread.channel).pinned}<Icon name="pin" small />{/if}{#if contact.thread?.muted}<Icon name="bellOff" small />{/if}</b>{#if page === "messages"}<small>{words ? plain(words.body) : t("phone.nothing")}</small>{/if}</span>
 									{#if page === "messages" && count}<span class="unread" aria-label={t("phone.unread", { count: String(count) })}>{count}</span>{/if}
 								</button>
 							</li>

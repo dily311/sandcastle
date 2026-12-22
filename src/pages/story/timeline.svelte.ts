@@ -348,6 +348,15 @@ export function createTimeline(app: AppState, id: string, room?: Room) {
 			}
 			await refresh();
 		},
+		/** Takes out everything ever said here, also what is not loaded. */
+		async clear() {
+			for (;;) {
+				const { events: some } = await commands.storyTimelinePageV1({ storyId: id, limit: PAGE, channel });
+				if (!some.length) break;
+				for (const { seq } of some) await commands.storyMutateEventV1({ storyId: id, seq, mutation: { op: "softDelete" } });
+			}
+			await refresh();
+		},
 		async stop() {
 			if (latest && busy(latest)) await tasks.cancel(latest.id, latest.version);
 		},

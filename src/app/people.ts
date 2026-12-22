@@ -135,3 +135,23 @@ export const isFromDaily = (story: { metaJson: string }) => parse(story.metaJson
 /** Letters between other people are not the reader's to see. `cast` is given for stories that began on the phone: talks with others came along, and are not part of them. */
 export const isSeen = (event: { channel: string; audienceIds: string[] }, personaId: string | null, cast?: string[]) =>
 	event.channel === "scene" || ((!personaId || event.audienceIds.includes(personaId)) && (!cast || event.audienceIds.every(id => id === personaId || cast.includes(id))));
+
+/** How one room on a phone looks, and who was sent out of it. */
+export interface RoomLook {
+	ground?: string;
+	image?: string;
+	pinned?: boolean;
+	left?: string[];
+}
+const roomsOf = (story: { metaJson: string }): Record<string, RoomLook> => {
+	const { rooms } = parse(story.metaJson);
+	return rooms && typeof rooms === "object" && !Array.isArray(rooms) ? (rooms as Record<string, RoomLook>) : {};
+};
+export const roomLook = (story: { metaJson: string }, channel: string): RoomLook => roomsOf(story)[channel] ?? {};
+export const withRoom = (story: { metaJson: string }, channel: string, change: RoomLook | null) => {
+	const { [channel]: now, ...rest } = roomsOf(story);
+	return { rooms: change ? { ...rest, [channel]: { ...now, ...change } } : rest };
+};
+/** Who the person talks to in a room. Someone sent out stays in what was said before. */
+export const othersIn = (story: { metaJson: string; personaId: string | null }, thread: { channel: string; participantIds: string[] }) =>
+	thread.participantIds.filter(id => id !== story.personaId && !roomLook(story, thread.channel).left?.includes(id));

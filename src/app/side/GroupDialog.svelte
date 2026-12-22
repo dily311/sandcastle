@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { untrack } from "svelte";
 	import type { StoryRecordV1_Serialize as Story, StoryThreadV1 as Thread } from "$/lib/bindings";
 	import { t } from "$/i18n/index.svelte";
 	import Button from "$/ui/Button.svelte";
@@ -7,21 +8,32 @@
 	import { showError } from "$/ui/notices.svelte";
 	import TextField from "$/ui/TextField.svelte";
 	import { byName } from "../listing.svelte";
-	import { isDaily } from "../people";
+	import { isDaily, othersIn, withRoom } from "../people";
 	import { useApp } from "../state.svelte";
 
-	let { story, onmade, onclose }: { story: Story; onmade: (thread: Thread) => void; onclose: () => void } = $props();
+	/** A new group, or who is in the one given. From a room of two the other one comes along. */
+	let { story, from, onmade, onclose }: { story: Story; from?: Thread; onmade: (thread: Thread) => void; onclose: () => void } = $props();
 	const app = useApp();
 	const people = $derived(isDaily(story) ? app.people.filter(p => p.kind === "character").toSorted((a, b) => byName(a.name, b.name)) : app.castOf(story.id).flatMap(id => app.person(id) ?? []));
-	let picked = $state<string[]>([]);
-	let name = $state("");
+	const group = $derived(from?.surfaceKind === "group" ? from : undefined);
+	let picked = $state<string[]>(untrack(() => (from ? othersIn(story, from) : [])));
+	let name = $state(untrack(() => (from?.surfaceKind === "group" ? from.title : "")));
+	const FEWEST = $derived(group ? 1 : 2);
 	const suggested = $derived(people.filter(p => picked.includes(p.id)).map(p => p.name).join(", "));
 
 	async function submit(e: SubmitEvent) {
 		e.preventDefault();
-		if (picked.length < 2 || !story.personaId) return;
+		if (picked.length < FEWEST || !story.personaId) return;
 		try {
 			for (const id of picked) if (!app.castOf(story.id).includes(id)) await app.addCast(story.id, id);
+			if (group) {
+				const members = [...new Set([...group.participantIds, ...picked])];
+				const left = members.filter(id => id !== story.personaId && !picked.includes(id));
+				await app.commands.surfaceUpsertThreadV1({ id: group.id, storyId: story.id, channel: group.channel, surfaceKind: "group", title: name.trim() || suggested, participantIds: members, muted: group.muted });
+				await app.patchStoryMeta(story.id, withRoom(story, group.channel, { left: left.length ? left : undefined }));
+				onmade(group);
+				return onclose();
+			}
 			onmade(await app.commands.surfaceUpsertThreadV1({ storyId: story.id, channel: `group:${crypto.randomUUID()}`, surfaceKind: "group", title: name.trim() || suggested, participantIds: [story.personaId, ...picked], muted: false }));
 			onclose();
 		} catch (error) {
@@ -30,16 +42,16 @@
 	}
 </script>
 
-<Dialog title={t("phone.newGroup")} {onclose}>
+<Dialog title={t(from ? "room.members" : "phone.newGroup")} {onclose}>
 	<form onsubmit={submit}>
 		<TextField label={t("times.name")} placeholder={suggested} bind:value={name} />
 		<fieldset>
-			<legend>{t("phone.members")}</legend>
+			<legend>{t(group ? "room.who" : "phone.members")}</legend>
 			{#each people as person (person.id)}
 				<label><input type="checkbox" value={person.id} bind:group={picked} /><Face {person} size="1.75rem" />{person.name}</label>
 			{/each}
 		</fieldset>
-		<Button look="primary" type="submit" disabled={picked.length < 2}>{t("phone.makeGroup")}</Button>
+		<Button look="primary" type="submit" disabled={picked.length < FEWEST}>{t(group ? "common.save" : "phone.makeGroup")}</Button>
 	</form>
 </Dialog>
 

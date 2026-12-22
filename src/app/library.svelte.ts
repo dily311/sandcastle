@@ -8,6 +8,7 @@ import type {
 import { t } from "$/i18n/index.svelte";
 import { showError } from "$/ui/notices.svelte";
 import { base64, pick } from "./files";
+import { createWrites } from "./writes";
 import { byName } from "./listing.svelte";
 
 /** Presets, lorebooks, and regexes, and which of them each story uses. */
@@ -25,6 +26,7 @@ export function createLibrary(commands: typeof Commands) {
 			return null;
 		}
 	}
+	const writes = createWrites();
 	const load = async () => void (items = await commands.libraryListV1(null, false));
 
 	return {
@@ -50,10 +52,18 @@ export function createLibrary(commands: typeof Commands) {
 		/** Saves new contents. What the original file held besides is kept. */
 		save: (item: Item, change: Partial<Pick<Item, "name" | "enabled" | "sortOrder" | "dataJson">>) =>
 			attempt(async () => {
-				const { id, kind, name, scope, scopeId, enabled, sortOrder, dataJson } = { ...item, ...change };
-				const saved = await commands.libraryUpsertV1({ id, kind, name, scope, scopeId, enabled, sortOrder, dataJson, rawJson: null });
-				keep(saved);
-				return saved;
+				const before = items.find(i => i.id === item.id) ?? item;
+				const next = { ...before, ...change };
+				keep(next);
+				const { id, kind, name, scope, scopeId, enabled, sortOrder, dataJson } = next;
+				try {
+					const saved = await writes.run(id, () => commands.libraryUpsertV1({ id, kind, name, scope, scopeId, enabled, sortOrder, dataJson, rawJson: null }));
+					if (writes.idle(id)) keep(saved);
+					return saved;
+				} catch (error) {
+					if (writes.idle(id)) keep(before);
+					throw error;
+				}
 			}),
 		add: (kind: Kind, name: string, data: unknown, scope: Scope = "global", scopeId: string | null = null) =>
 			attempt(async () => {

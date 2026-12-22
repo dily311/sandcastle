@@ -1213,17 +1213,18 @@ describe("앱 뼈대", () => {
 			const field = await side.findByRole("textbox", { name: "문자" });
 			const menu = async (name: string) => {
 				await press("추가");
-				await fireEvent.click(await side.findByRole(/받지|말로/.test(name) ? "menuitemradio" : "menuitem", { name }));
+				await fireEvent.click(within(await side.findByRole("group", { name: "보내기 메뉴" })).getByRole("button", { name }));
+				expect(side.queryByRole("group", { name: "보내기 메뉴" })).toBeNull();
 			};
 			const send = async (text: string) => {
 				await fireEvent.input(field, { target: { value: text } });
 				await fireEvent.submit(field.closest("form")!);
 			};
-			await menu("답장 받지 않고 보내기");
+			await menu("몰래 보내기");
 			await send("혼잣말이야");
 			expect(await side.findByText("혼잣말이야")).toBeInTheDocument();
 			await press("그만하기");
-			await menu("Minji의 말로 쓰기");
+			await menu("사칭");
 			await send('<transfer amount="30000">커피값</transfer>');
 			expect(await side.findByText("30,000원")).toBeInTheDocument();
 			expect(side.getByText("커피값")).toBeInTheDocument();
@@ -1238,6 +1239,72 @@ describe("앱 뼈대", () => {
 			await fireEvent.input(ask.getByRole("spinbutton"), { target: { value: "5000" } });
 			await fireEvent.submit(ask.getByRole("spinbutton").closest("form")!);
 			await waitFor(() => expect(start.mock.calls[0]?.[0].userMessageBody).toBe('<transfer amount="5000"></transfer>'));
+		});
+
+		it("예약한 메시지는 때가 되면 한 번 나가고, 그전에는 취소할 수 있다", async () => {
+			const { transport, side, press, dialog, meta } = await open("폰");
+			const start = vi.spyOn(transport.commands, "generateStartV1");
+			await press("연락처");
+			await press(/^Minji/);
+			await fireEvent.input(await side.findByRole("textbox", { name: "문자" }), { target: { value: "생일 축하해" } });
+			const plan = async () => {
+				await press("추가");
+				await press("예약");
+				return dialog("메시지 예약");
+			};
+			const ask = await plan();
+			expect(ask.getByRole("textbox", { name: "문자" })).toHaveValue("생일 축하해");
+			await press("1시간 뒤", ask);
+			await fireEvent.submit(ask.getByRole("textbox", { name: "문자" }).closest("form")!);
+			const waiting = within(await side.findByRole("group", { name: "예약한 메시지" }));
+			expect(waiting.getByText("생일 축하해")).toBeInTheDocument();
+			expect(side.getByRole("textbox", { name: "문자" })).toHaveValue("");
+			await waitFor(async () => expect((await meta()).later).toHaveLength(1));
+			await fireEvent.click(waiting.getByRole("button", { name: "예약 취소" }));
+			await waitFor(async () => expect(await meta()).not.toHaveProperty("later"));
+			expect(start).not.toHaveBeenCalled();
+
+			// One whose time has come goes out by itself, once.
+			const room = (await transport.commands.surfaceListThreadsV1("story-root", "person-me")).find(x => x.participantIds.includes("person-minji"))!;
+			const due = { id: "late-1", story: "story-root", channel: room.channel, to: ["person-minji"], body: "일어났어?", attachments: [], at: Date.now() - 1000, reply: true };
+			await transport.commands.storyUpdateV1({ id: "story-root", metaJson: JSON.stringify({ later: [due, { ...due, id: "copied", story: "another" }] }) });
+			cleanup();
+			vi.useFakeTimers({ shouldAdvanceTime: true });
+			try {
+				render(App, { transport });
+				await vi.advanceTimersByTimeAsync(16_000);
+				await waitFor(() => expect(start).toHaveBeenCalled());
+				await vi.advanceTimersByTimeAsync(31_000);
+			} finally {
+				vi.useRealTimers();
+			}
+			expect(start.mock.calls.map(c => [c[0].requestId, c[0].userMessageBody, c[0].channel])).toEqual([["late-1", "일어났어?", room.channel]]);
+		});
+
+		it("대화방 메뉴에서 초대하고, 고정하고, 알림을 끄고, 방을 지운다", async () => {
+			const { transport, side, press, dialog, meta } = await open("폰");
+			await press("연락처");
+			await press(/^Minji/);
+			const field = await side.findByRole("textbox", { name: "문자" });
+			const pick = async (name: string) => {
+				await press("대화방 메뉴");
+				await fireEvent.click(await side.findByRole("menuitem", { name }));
+			};
+			await press("알림 끄기");
+			expect(await side.findByRole("button", { name: "알림 켜기" })).toBeInTheDocument();
+			await pick("대화방 고정");
+			const channel = (await transport.commands.surfaceListThreadsV1("story-root", "person-me")).find(x => x.participantIds.includes("person-minji"))!.channel;
+			await waitFor(async () => expect((await meta()).rooms).toEqual({ [channel]: { pinned: true } }));
+			await pick("배경화면");
+			await press("하늘", await dialog("배경화면"));
+			await waitFor(async () => expect((await meta()).rooms).toEqual({ [channel]: { pinned: true, ground: "sky" } }));
+			await fireEvent.input(field, { target: { value: "/send 지울 말" } });
+			await fireEvent.submit(field.closest("form")!);
+			expect(await side.findByText("지울 말")).toBeInTheDocument();
+			await pick("대화방 삭제");
+			await press("삭제", await dialog("이 대화방을 삭제할까요?"));
+			await waitFor(async () => expect((await transport.commands.storyTimelinePageV1({ storyId: "story-root", channel })).events).toHaveLength(0));
+			expect(await side.findByRole("list", { name: "문자" })).toBeInTheDocument();
 		});
 
 		it("전화를 걸면 상대가 먼저 받고, 끊으면 문자방에 통화한 시간이 남는다", async () => {
@@ -1265,10 +1332,10 @@ describe("앱 뼈대", () => {
 			expect(events.at(-1)!.body).toMatch(/^<call>0:0\d<\/call>$/);
 		});
 
-		it("선톡을 켜면 일과가 없는 인물마다 한 번만 일과를 만든다", async () => {
+		it("선톡을 켜면 스케줄이 없는 인물마다 한 번만 스케줄을 만든다", async () => {
 			const { transport, press, side, meta } = await open("폰");
 			const write = vi.spyOn(transport.commands, "routineGenerateV1");
-			await press("일과");
+			await press("스케줄");
 			const policy = await transport.commands.scheduleGetProactivePolicyV1("story-root");
 			const first = await side.findByRole("switch", { name: "선톡" });
 			if (policy.enabled) await fireEvent.click(first);
@@ -1282,7 +1349,7 @@ describe("앱 뼈대", () => {
 			await fireEvent.click(first);
 			await waitFor(() => expect(first).toBeChecked());
 			expect(write).toHaveBeenCalledTimes(2);
-			await press("Yuna의 일과 만들기");
+			await press("Yuna의 스케줄 만들기");
 			await waitFor(() => expect(write).toHaveBeenCalledTimes(3));
 		});
 
@@ -1290,6 +1357,7 @@ describe("앱 뼈대", () => {
 			const { main, side, press, dialog, type } = await open("폰");
 			await press("연락처");
 			await press(/^Yuna/);
+			await press("추가");
 			await press("만나러 가기");
 			const ask = await dialog("만나러 가기");
 			await type(ask, "장소", "항구");
@@ -1321,17 +1389,17 @@ describe("앱 뼈대", () => {
 			expect((await transport.commands.surfaceSnsListFeedV1({ storyId: "story-root", channel: "feed", viewerIds: ["person-me"] }))[0].comments).toHaveLength(1);
 		});
 
-		it("선톡은 켜야 물어보고, 밤을 넘기는 일과는 이틀로 나뉜다", async () => {
+		it("선톡은 켜야 물어보고, 밤을 넘기는 스케줄은 이틀로 나뉜다", async () => {
 			const { transport, side, press, dialog, type } = await open("폰", async c => {
 				await c.scheduleSetProactivePolicyV1({ storyId: "story-root", enabled: false, quietStartMinute: 1380, quietEndMinute: 420, minCooldownMs: "1800000", busyDebounceMs: "300000", maxDailyProactive: 5, chattinessMilli: 500 });
 			});
 			const evaluate = vi.spyOn(transport.commands, "scheduleEvaluateAndEnqueueV1").mockResolvedValue({ decision: "quiet_hours", routineStatus: "free", scheduledEvent: null, submittedTasks: [] });
 			const routine = vi.spyOn(transport.commands, "scheduleUpsertRoutineV1");
-			await press("일과");
+			await press("스케줄");
 			await fireEvent.click(await side.findByRole("switch", { name: "선톡" }));
 			await waitFor(() => expect(evaluate).toHaveBeenCalled());
-			await press("일과 추가");
-			const ask = await dialog("일과");
+			await press("스케줄 추가");
+			const ask = await dialog("스케줄");
 			await type(ask, "일정", "야간 근무");
 			await fireEvent.input(ask.getByLabelText("시작"), { target: { value: "22:00" } });
 			await fireEvent.input(ask.getByLabelText("종료"), { target: { value: "06:00" } });
@@ -1693,6 +1761,7 @@ describe("앱 뼈대", () => {
 			const daily = (await transport.commands.storyListV1(false)).find(s => s.id === "daily-person-me")!;
 			expect(daily.clock.driver).toBe("realtime");
 			expect(within(await nav()).queryByRole("link", { name: "일상 폰" })).toBeNull();
+			await press("추가");
 			await press("만나서 이야기 시작");
 			const ask = within(await screen.findByRole("dialog", { name: "만나서 이야기 시작" }));
 			await fireEvent.input(ask.getByRole("textbox", { name: "장소" }), { target: { value: "한강" } });
@@ -1923,6 +1992,40 @@ describe("앱 뼈대", () => {
 				const saved = (await transport.commands.storyListPeopleV1(false)).find(p => p.id === person.id)!;
 				expect(saved.cardJson).toBe(person.cardJson.replace("등대지기", "바다를 떠난 등대지기"));
 			});
+		});
+
+		it("저장이 오가는 동안 이어서 친 글은 옛 글로 돌아가지 않는다", async () => {
+			const { transport, page } = await open("#/characters");
+			choose(new File([JSON.stringify(card)], "haru.json"));
+			await fireEvent.click(page.getByRole("button", { name: "카드 가져오기" }));
+			await fireEvent.click(await page.findByRole("button", { name: "편집" }));
+			const [about, nature] = [await page.findByRole("textbox", { name: "설명" }), page.getByRole("textbox", { name: "성격" })];
+			const real = transport.commands.storyUpdatePersonV1;
+			let first = true;
+			vi.spyOn(transport.commands, "storyUpdatePersonV1").mockImplementation(async input => {
+				const slow = first;
+				first = false;
+				await new Promise(done => setTimeout(done, slow ? 300 : 0));
+				return real(input);
+			});
+			const write = async (field: HTMLElement, value: string) => {
+				await fireEvent.input(field, { target: { value } });
+				await fireEvent.change(field);
+			};
+			await write(about, "바다를 떠난");
+			await write(nature, "조용하다");
+			await fireEvent.input(about, { target: { value: "바다를 떠난 등대지깄" } });
+			await new Promise(done => setTimeout(done, 400));
+			expect(about).toHaveValue("바다를 떠난 등대지깄");
+			await fireEvent.input(about, { target: { value: "바다를 떠난 등대지기" } });
+			await waitFor(
+				async () => {
+					const saved = JSON.parse((await transport.commands.storyListPeopleV1(false)).find(p => p.name === "하루")!.cardJson);
+					expect(saved.data ?? saved).toMatchObject({ description: "바다를 떠난 등대지기", personality: "조용하다" });
+				},
+				{ timeout: 2500 },
+			);
+			expect(about).toHaveValue("바다를 떠난 등대지기");
 		});
 
 		it("새 페르소나를 기본으로 정하면 왼쪽 아래에 보인다", async () => {

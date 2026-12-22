@@ -27,6 +27,8 @@ import { createRouter } from "./router.svelte";
 import { lookFrom, wearLook } from "./side/look";
 import { createSpeech } from "./speech.svelte";
 import type { Theme } from "./themes";
+import { createWrites } from "./writes";
+import { createLater } from "./later.svelte";
 import { createUnsent } from "./unsent.svelte";
 
 export interface NewStory {
@@ -59,6 +61,7 @@ export function createApp(transport: TaskTransport) {
 	let creating = $state(false);
 	let searching = $state<string | null>(null);
 	const unsent = createUnsent();
+	const writes = createWrites();
 	const replaced = new SvelteMap<string, string>();
 	/** Goes up when an event was written from outside the page that shows the story. */
 	let changes = $state(0);
@@ -349,7 +352,10 @@ export function createApp(transport: TaskTransport) {
 		},
 		async savePerson(id: string, patch: { name?: string; cardJson?: string; metaJson?: string }) {
 			try {
-				keepPerson(await commands.storyUpdatePersonV1({ id, ...patch }));
+				// Shown at once and kept when saving fails, so that the next save carries it along.
+				people = people.map(p => (p.id === id ? { ...p, ...patch } : p));
+				const saved = await writes.run(id, () => commands.storyUpdatePersonV1({ id, ...patch }));
+				if (writes.idle(id)) keepPerson(saved);
 			} catch (error) {
 				showError(t("error.save"), error);
 			}
@@ -359,7 +365,8 @@ export function createApp(transport: TaskTransport) {
 				const picture = await shrink(file);
 				const { sha256 } = await commands.blobPutV1({ mimeType: picture.type, dataB64: await base64(picture) });
 				const { background, expressions } = assetsOf(people.find(p => p.id === id)!);
-				keepPerson(await commands.personSetAssetsV1({ targetId: id, avatarBlobSha256: sha256, backgroundBlobSha256: background, expressions }));
+				const saved = await writes.run(id, () => commands.personSetAssetsV1({ targetId: id, avatarBlobSha256: sha256, backgroundBlobSha256: background, expressions }));
+				if (writes.idle(id)) keepPerson(saved);
 			} catch (error) {
 				showError(t("error.picture"), error);
 			}
@@ -367,7 +374,8 @@ export function createApp(transport: TaskTransport) {
 		async setExpressions(id: string, expressions: { label: string; blobSha256: string }[]) {
 			try {
 				const { avatar, background } = assetsOf(people.find(p => p.id === id)!);
-				keepPerson(await commands.personSetAssetsV1({ targetId: id, avatarBlobSha256: avatar, backgroundBlobSha256: background, expressions }));
+				const saved = await writes.run(id, () => commands.personSetAssetsV1({ targetId: id, avatarBlobSha256: avatar, backgroundBlobSha256: background, expressions }));
+				if (writes.idle(id)) keepPerson(saved);
 			} catch (error) {
 				showError(t("error.save"), error);
 			}
@@ -423,6 +431,9 @@ export function createApp(transport: TaskTransport) {
 		/** Takes in what a story became while it was read or written. */
 		keepStory(saved: Story) {
 			const known = stories.find(s => s.id === saved.id);
+			// What was read before a change is older than what is shown.
+			if (known && BigInt(saved.updatedAtMs) < BigInt(known.updatedAtMs)) return;
+			if (known && !writes.idle(saved.id)) saved = { ...saved, metaJson: known.metaJson };
 			if (known && (known.updatedAtMs !== saved.updatedAtMs || known.metaJson !== saved.metaJson || known.personaId !== saved.personaId || known.cacheEpoch !== saved.cacheEpoch || known.clock.effectiveClockAtMs !== saved.clock.effectiveClockAtMs)) stories = stories.map(s => (s.id === saved.id ? saved : s));
 		},
 		/** What a story writes with: its own choice while that provider exists, then the app's. */
@@ -471,7 +482,8 @@ export function createApp(transport: TaskTransport) {
 		async patchStoryMeta(id: string, patch: Record<string, unknown>) {
 			try {
 				const metaJson = JSON.stringify({ ...parse(this.story(id)?.metaJson ?? "{}"), ...patch });
-				this.keepStory(await commands.storyUpdateV1({ id, metaJson }));
+				stories = stories.map(s => (s.id === id ? { ...s, metaJson } : s));
+				this.keepStory(await writes.run(id, () => commands.storyUpdateV1({ id, metaJson })));
 			} catch (error) {
 				showError(t("error.save"), error);
 			}
@@ -625,8 +637,8 @@ export function createApp(transport: TaskTransport) {
 			const before = settings;
 			show({ ...settings, ...patch });
 			try {
-				const saved = await commands.appSettingsSetV1({ ...patch, clearDefaultProfile: patch.defaultProfileId === null });
-				show(saved);
+				const saved = await writes.run("settings", () => commands.appSettingsSetV1({ ...patch, clearDefaultProfile: patch.defaultProfileId === null }));
+				if (writes.idle("settings")) show(saved);
 				void fonts.apply(saved);
 			} catch (error) {
 				show(before);
@@ -646,7 +658,8 @@ export function createApp(transport: TaskTransport) {
 		},
 		async savePrompt(key: keyof Settings["utilityPrompts"], text: string) {
 			try {
-				show(await commands.appSettingsSetV1({ utilityPrompts: { [key]: text } }));
+				const saved = await writes.run("settings", () => commands.appSettingsSetV1({ utilityPrompts: { [key]: text } }));
+				if (writes.idle("settings")) show(saved);
 			} catch (error) {
 				showError(t("error.save"), error);
 			}
@@ -681,17 +694,22 @@ export function createApp(transport: TaskTransport) {
 		},
 		destroy() {
 			outreach.destroy();
+			later.destroy();
 			this.speech.stop();
 			tasks.destroy();
 			router.destroy();
 			layout.destroy();
 		},
 		/** Lets characters write first, where that is allowed. */
+		get later() {
+			return later;
+		},
 		get outreach() {
 			return outreach;
 		},
 	};
 	const outreach = createOutreach(() => app);
+	const later = createLater(() => app);
 	return app;
 }
 export type AppState = ReturnType<typeof createApp>;

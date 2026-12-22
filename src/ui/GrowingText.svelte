@@ -1,17 +1,26 @@
 <script lang="ts">
 	import { untrack } from "svelte";
+	import { autosave } from "./autosave.svelte";
 
-	/** Text as long as it needs to be. Saved when the person leaves the field. */
+	/** Text as long as it needs to be. Saved when typing stops and when the person leaves the field. */
 	let { label, value, onchange }: { label: string; value: string; onchange: (text: string) => void } = $props();
 	let text = $state(untrack(() => value));
+	let seen = untrack(() => value);
+	// Words from outside come in only where nothing was typed since.
 	$effect(() => {
-		text = value;
+		const now = value;
+		untrack(() => {
+			if (text === seen) text = now;
+			seen = now;
+		});
 	});
+	const save = () => void (text !== seen && onchange(text));
+	autosave(() => text, save);
 </script>
 
 <label>
 	<span>{label}</span>
-	<textarea rows="2" bind:value={text} onchange={() => onchange(text)}></textarea>
+	<textarea rows="2" bind:value={text} onchange={save}></textarea>
 </label>
 
 <style>
