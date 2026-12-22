@@ -113,6 +113,8 @@ export const commands = {
 	storyVariablesSetV1: (storyId: string, values: VariableValueV1[], options?: InvokeOptions) => __TAURI_INVOKE<StoryVariablesV1_Serialize>("story_variables_set_v1", { storyId, values }, options),
 	/**  Last words for story cards, in the order asked. Up to 500 stories. */
 	storyPreviewsV1: (storyIds: string[], options?: InvokeOptions) => __TAURI_INVOKE<StoryPreviewV1[]>("story_previews_v1", { storyIds }, options),
+	/**  Who appears in each story, for grouping and filtering the list. Stories without characters are left out. */
+	storyCastsV1: (options?: InvokeOptions) => __TAURI_INVOKE<StoryCastV1[]>("story_casts_v1", undefined, options),
 	/**  What to draw for each text, in order. Variable blocks are left out. */
 	storyCardsRenderV1: (input: RenderCardsInputV1, options?: InvokeOptions) => __TAURI_INVOKE<CardNodeV1[][]>("story_cards_render_v1", { input }, options),
 	/**  Cards the model can use in this story. */
@@ -2500,6 +2502,12 @@ export type StickerPackImportResultV1_Deserialize = {
 export type StickerPackImportResultV1_Serialize = {
 	pack: LibraryItemV1_Serialize,
 	skipped: string[],
+};
+
+export type StoryCastV1 = {
+	storyId: string,
+	/**  Characters in the order they joined, without the persona. */
+	personIds: string[],
 };
 
 export type StoryClockSnapshotV1 = StoryClockSnapshotV1_Serialize | StoryClockSnapshotV1_Deserialize;

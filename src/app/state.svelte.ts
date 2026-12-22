@@ -22,6 +22,7 @@ export function createApp(transport: TaskTransport) {
 	let settings = $state.raw<Settings | null>(null);
 	let stories = $state.raw<Story[]>([]);
 	let people = $state.raw<Person[]>([]);
+	let casts = $state.raw(new Map<string, string[]>());
 	let loaded = $state(false);
 	let creating = $state(false);
 	let previews = $state.raw(new Map<string, { at: string; text: string }>());
@@ -43,8 +44,10 @@ export function createApp(transport: TaskTransport) {
 				commands.appSettingsGetV1(),
 				commands.storyListV1(false),
 				commands.storyListPeopleV1(false),
+				commands.storyCastsV1(),
 			]);
 			[stories, people] = lists;
+			casts = new Map(lists[2].map(c => [c.storyId, c.personIds]));
 			show(saved);
 			loaded = true;
 		} catch (error) {
@@ -123,6 +126,8 @@ export function createApp(transport: TaskTransport) {
 			}
 			return story;
 		},
+		/** Ids of the characters who appear, without the persona. */
+		castOf: (id: string) => casts.get(id) ?? [],
 		person: (id: string | null) => people.find(p => p.id === id),
 		/** Shows the choice at once and takes it back if it cannot be saved. */
 		async change(patch: Partial<Appearance>) {

@@ -186,6 +186,54 @@ describe("앱 뼈대", () => {
 		});
 	});
 
+	describe("왼쪽 목록의 묶기와 거르기", () => {
+		async function open() {
+			const transport = createMockTransport();
+			const { commands } = transport;
+			const add = async (title: string, ...cast: string[]) => {
+				const { id } = await commands.storyCreateV1({ title, personaId: "person-me", clockDriver: "manual", initialClockAtMs: "0" });
+				for (const person of cast) await commands.storyAddCastMemberV1(id, person);
+			};
+			await add("등대", "person-yuna");
+			await add("셋이서", "person-yuna", "person-minji");
+			await add("혼잣말");
+			render(App, { transport });
+			await screen.findByRole("button", { name: "목록 보기 설정" });
+			const side = within(screen.getByRole("complementary", { name: "이동과 이야기" }));
+			const choose = async (name: string) => {
+				await fireEvent.click(side.getByRole("button", { name: "목록 보기 설정" }));
+				await fireEvent.click(side.getByRole("menuitemradio", { name }));
+			};
+			const titles = (at = side) => at.queryAllByRole("link").map(a => a.textContent?.trim()).filter(x => ["등대", "셋이서", "혼잣말"].includes(x ?? ""));
+			return { side, choose, titles };
+		}
+
+		it("캐릭터별로 묶으면 나오는 캐릭터마다 보이고, 묶음은 접힌다", async () => {
+			const { side, choose, titles } = await open();
+			await choose("캐릭터별");
+			const group = (name: string) => within(side.getByRole("group", { name }));
+			expect(titles(group("Yuna") as typeof side).sort()).toEqual(["등대", "셋이서"]);
+			expect(titles(group("Minji") as typeof side)).toEqual(["셋이서"]);
+			expect(titles(group("등장인물 없음") as typeof side)).toContain("혼잣말");
+			await fireEvent.click(side.getByRole("button", { name: "Yuna" }));
+			expect(titles(group("Yuna") as typeof side)).toEqual([]);
+		});
+
+		it("캐릭터로 거르고 정렬한 것은 다시 열어도 그대로고, 처음대로 돌릴 수 있다", async () => {
+			const first = await open();
+			await first.choose("Minji");
+			expect(first.titles()).toEqual(["셋이서"]);
+			expect(first.side.getByRole("heading", { name: "Minji" })).toBeInTheDocument();
+			cleanup();
+			const again = await open();
+			await waitFor(() => expect(again.titles()).toEqual(["셋이서"]));
+			await fireEvent.click(again.side.getByRole("button", { name: "목록 보기 설정" }));
+			await fireEvent.click(again.side.getByRole("menuitem", { name: "처음대로" }));
+			expect(again.titles()).toHaveLength(3);
+			expect(again.side.getByRole("heading", { name: "최근 이야기" })).toBeInTheDocument();
+		});
+	});
+
 	describe("이야기 화면", () => {
 		async function open() {
 			const transport = createMockTransport();

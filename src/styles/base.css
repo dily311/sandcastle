@@ -4,6 +4,8 @@
 	--safe-bottom: env(safe-area-inset-bottom, 0px);
 	--safe-left: env(safe-area-inset-left, 0px);
 	--safe-right: env(safe-area-inset-right, 0px);
+	/* A decorative icon beside the label of an accent button. */
+	--accent-icon: #ffffff;
 	/* Sidebar and list rows. */
 	--row-height: 1.875rem;
 	color-scheme: light;

@@ -4,6 +4,8 @@
 	import type { IconName } from "./icons";
 
 	interface Item {
+		/** Neighbours with the same section are set apart under its name. */
+		section?: string;
 		label: string;
 		danger?: boolean;
 		/** Given for one choice out of several. */
@@ -11,6 +13,15 @@
 		run: () => void;
 	}
 	let { label, items, icon = "more" }: { label: string; items: Item[]; icon?: IconName } = $props();
+	const sections = $derived.by(() => {
+		const out: { name: string; items: Item[] }[] = [];
+		for (const item of items) {
+			const name = item.section ?? "";
+			if (out.at(-1)?.name === name) out.at(-1)!.items.push(item);
+			else out.push({ name, items: [item] });
+		}
+		return out;
+	});
 	let open = $state(false);
 	let place = $state("");
 	let button = $state<HTMLButtonElement>();
@@ -24,7 +35,11 @@
 		await tick();
 		// The top layer: neither a scrolling list nor a moving drawer shifts or clips it.
 		list?.showPopover?.();
-		if (list && list.getBoundingClientRect().bottom > window.innerHeight - 8) place = right + `bottom: ${window.innerHeight - box.top + 4}px`;
+		const above = box.top - 12;
+		const below = window.innerHeight - box.bottom - 12;
+		if (list && list.scrollHeight > below && above > below) place = right + `bottom: ${window.innerHeight - box.top + 4}px; max-height: ${above}px`;
+		else place += `; max-height: ${below}px`;
+		await tick();
 		(list?.querySelector<HTMLElement>("[aria-checked=true]") ?? list?.querySelector("button"))?.focus();
 	}
 	function hide(refocus = false) {
@@ -47,23 +62,28 @@
 <svelte:window
 	onpointerdown={e => open && !list?.contains(e.target as Node) && !button?.contains(e.target as Node) && hide()}
 	onresize={() => hide()}
-	onscrollcapture={() => open && hide()}
+	onscrollcapture={e => open && e.target !== list && hide()}
 />
 
 <IconButton {icon} {label} aria-haspopup="menu" aria-expanded={open} bind:element={button} onclick={() => (open ? hide() : show())} />
 {#if open}
 	<div class="menu" role="menu" popover="manual" tabindex="-1" aria-label={label} style={place} bind:this={list} {onkeydown}>
-		{#each items as item (item.label)}
-			<button
-				type="button"
-				role={item.checked === undefined ? "menuitem" : "menuitemradio"}
-				aria-checked={item.checked}
-				class:danger={item.danger}
-				onclick={() => {
-					hide(true);
-					item.run();
-				}}>{item.label}</button
-			>
+		{#each sections as section (section.name)}
+			<div role="group" aria-label={section.name || undefined}>
+				{#if section.name}<span aria-hidden="true">{section.name}</span>{/if}
+				{#each section.items as item, i (i)}
+					<button
+						type="button"
+						role={item.checked === undefined ? "menuitem" : "menuitemradio"}
+						aria-checked={item.checked}
+						class:danger={item.danger}
+						onclick={() => {
+							hide(true);
+							item.run();
+						}}>{item.label}</button
+					>
+				{/each}
+			</div>
 		{/each}
 	</div>
 {/if}
@@ -75,13 +95,25 @@
 		margin: 0;
 		border: 0;
 		color: inherit;
-		display: flex;
-		flex-direction: column;
 		min-width: 10rem;
+		overflow-y: auto;
 		padding: var(--space-1);
 		border-radius: var(--radius-sm);
 		background: var(--bg-main);
 		box-shadow: var(--shadow-popover);
+	}
+	div[role="group"] {
+		display: flex;
+		flex-direction: column;
+	}
+	div[role="group"] + div[role="group"] {
+		margin-top: var(--space-2);
+	}
+	span {
+		padding: var(--space-1) var(--space-3);
+		color: var(--text-secondary);
+		font-size: var(--fs-caption);
+		font-weight: var(--fw-bold);
 	}
 	button {
 		min-height: 2.25rem;

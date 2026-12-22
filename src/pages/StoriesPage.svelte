@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { useApp } from "$/app/state.svelte";
-	import { language, t } from "$/i18n/index.svelte";
+	import { sorted, sorts, type Sort } from "$/app/listing.svelte";
+	import { t } from "$/i18n/index.svelte";
 	import Button from "$/ui/Button.svelte";
 	import EmptyState from "$/ui/EmptyState.svelte";
 	import Icon from "$/ui/Icon.svelte";
@@ -8,9 +9,8 @@
 	import StoryGrid from "$/ui/StoryGrid.svelte";
 
 	const app = useApp();
-	const sorts = ["recent", "title", "created"] as const;
 	let query = $state("");
-	let sort = $state<(typeof sorts)[number]>("recent");
+	let sort = $state<Sort>("recent");
 	/** "all", "branched", or a persona's id. */
 	let filter = $state("all");
 
@@ -27,9 +27,7 @@
 				`${s.title} ${app.preview(s.id)}`.toLocaleLowerCase().includes(words) &&
 				(filter === "all" || (filter === "branched" ? app.hasBranches(s.id) : s.personaId === filter)),
 		);
-		if (sort === "title") found.sort((a, b) => a.title.localeCompare(b.title, language()));
-		if (sort === "created") found.sort((a, b) => Number(b.createdAtMs) - Number(a.createdAtMs));
-		return found;
+		return sorted(found, sort);
 	});
 </script>
 
@@ -45,7 +43,7 @@
 		<div class="menu">
 			<Menu icon="sort" label={t("stories.sort")} items={sorts.map(s => ({ label: t(`stories.sort.${s}`), checked: s === sort, run: () => (sort = s) }))} />
 		</div>
-		<Button look="primary" onclick={app.newStory}>{t("stories.new")}</Button>
+		<Button look="primary" onclick={app.newStory}><span class="plus"><Icon name="plus" /></span>{t("stories.new")}</Button>
 	</div>
 	{#if shown.length}
 		<StoryGrid stories={shown} />
@@ -104,6 +102,10 @@
 	.tools > :global(button) {
 		min-height: var(--tool-height);
 		white-space: nowrap;
+	}
+	.plus {
+		display: inline-flex;
+		color: var(--accent-icon);
 	}
 	@media (max-width: 900px) {
 		.page {

@@ -279,3 +279,11 @@ pub struct StoryPreviewV1 {
     /// The last words of the scene that the persona saw, without markup. Empty for a new story.
     pub text: String,
 }
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct StoryCastV1 {
+    pub story_id: String,
+    /// Characters in the order they joined, without the persona.
+    pub person_ids: Vec<String>,
+}

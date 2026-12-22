@@ -62,7 +62,8 @@
 - 옆으로 밀기는 서랍의 것이다. 옆으로 스크롤하는 부품은 `touch-action: pan-x pan-y`를 스스로 정한다.
 - 떠 있는 메뉴와 대화 상자는 최상위 층(`popover`, `<dialog>`)에 연다. 움직이는 서랍 안에서는 `position: fixed`의 기준이 서랍이 된다.
 - 크기는 rem으로 적는다(16px = 1rem). px는 2px 이하의 선, 그림자, 화면 폭 기준에만 쓴다. 코드로 너비를 계산할 때는 `textScale()`을 곱한다. Android의 글자 크기 설정은 글자만 바꾸고 rem 길이는 바꾸지 않는다.
-- 목록 줄 높이는 `--row-height`(PC 30px, 폰 36px)를 쓴다.
+- 목록 줄 높이는 `--row-height`(PC 30px, 폰 36px)를 쓴다. 왼쪽 칸은 폰에서 32px다.
+- 파일 이름이 대소문자만 다르면 Windows에서 겹친다(`App.svelte`와 `app.svelte.ts`).
 - 새 설정은 `src/pages/settings`에 화면을 더하고 `settingsTabs`에 올린다.
 - Android에서 키보드가 올라와도 `innerHeight`는 줄지 않는다. 입력창은 `visualViewport`를 따라야 한다.
 

@@ -30,6 +30,9 @@ mod tests {
                      INSERT INTO story(id,title,persona_id,clock_at,created_at,updated_at) VALUES('s','S','me',0,0,0);",
                 )?;
                 assert_eq!(last_words(tx, "s")?, "");
+                s::add_cast_member(tx, "s", "me")?;
+                s::add_cast_member(tx, "s", "y")?;
+                assert_eq!(s::all_casts(tx)?, [("s".to_owned(), "y".to_owned())], "the persona is not a character");
                 let say = |body: &str, seen_by: &[&str]| {
                     s::append_event(
                         tx,

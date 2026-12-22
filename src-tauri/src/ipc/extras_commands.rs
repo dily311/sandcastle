@@ -600,3 +600,21 @@ pub async fn story_previews_v1(state: State<'_, AppState>, story_ids: Vec<String
         .await
         .map_err(|e| track(&state, e))
 }
+
+/// Who appears in each story, for grouping and filtering the list. Stories without characters are left out.
+#[tauri::command]
+#[specta::specta]
+pub async fn story_casts_v1(state: State<'_, AppState>) -> Result<Vec<StoryCastV1>, IpcErrorV1> {
+    let rows = ready(&state)?.db.execute_read(s::all_casts).await.map_err(|e| track(&state, e))?;
+    let mut casts: Vec<StoryCastV1> = vec![];
+    for (story_id, person_id) in rows {
+        match casts.last_mut() {
+            Some(last) if last.story_id == story_id => last.person_ids.push(person_id),
+            _ => casts.push(StoryCastV1 {
+                story_id,
+                person_ids: vec![person_id],
+            }),
+        }
+    }
+    Ok(casts)
+}

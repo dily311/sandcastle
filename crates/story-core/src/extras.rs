@@ -479,6 +479,20 @@ pub fn list_cast(tx: &Transaction<'_>, story_id: &str) -> Result<Vec<CastMember>
     Ok(rows.collect::<rusqlite::Result<_>>()?)
 }
 
+/// Characters of every story in one read, in the order they joined.
+pub fn all_casts(tx: &Transaction<'_>) -> Result<Vec<(String, String)>> {
+    let mut st = tx.prepare(
+        "SELECT c.story_id, c.person_id
+         FROM story_cast c
+         JOIN person p ON p.id = c.person_id
+         JOIN story s ON s.id = c.story_id
+         WHERE p.deleted_at IS NULL AND p.kind <> 'persona' AND s.deleted_at IS NULL AND s.purged = 0
+         ORDER BY c.story_id, c.added_at, c.person_id",
+    )?;
+    let rows = st.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?;
+    Ok(rows.collect::<rusqlite::Result<_>>()?)
+}
+
 pub fn add_cast_member(
     tx: &Transaction<'_>,
     story_id: &str,

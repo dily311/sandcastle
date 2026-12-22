@@ -49,8 +49,9 @@
 		align-items: center;
 		gap: 0.625rem;
 		min-width: 0;
-		min-height: 2.25rem;
-		padding: 0 0 0 0.625rem;
+		min-height: var(--row-height);
+		padding: 0 0 0 var(--side-pad);
+		font-size: var(--side-font);
 	}
 	span {
 		overflow: hidden;
@@ -62,9 +63,7 @@
 			opacity: 0;
 		}
 	}
-	@media (pointer: coarse) {
-		a {
-			min-height: var(--touch-target);
-		}
+	li > :global([aria-haspopup]) {
+		height: var(--row-height);
 	}
 </style>

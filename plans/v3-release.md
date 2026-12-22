@@ -16,7 +16,7 @@
 | 파일 | `file_stage_v1`, `tavern_import_archive_v1`, `tavern_export_archive_v1`, `assets_import_zip_v1` | 큰 파일은 경로로 주고받는다. 경로가 없는 곳(Android 고르기 창, 끌어다 놓기)은 `file_stage_v1`로 1MB씩 올린다. 진행률은 `ArchiveProgressV1` 이벤트 |
 | 꾸미기 | `sticker_pack_import_v1`, `font_import_v1` | 라이브러리 항목이라 삭제·복원·동기화가 같다. 스티커 글은 `<sticker>팩/이름</sticker>` |
 | 변수 | `story_variables_v1`, `story_variable_history_v1`, `story_variables_set_v1` | 본문의 `<updateVar>…</updateVar>`는 화면에서 감춘다. 상태창 HTML은 격리된 프레임에서 그린다 |
-| 이야기 미리보기 | `story_previews_v1` | 이야기 카드에 쓸 마지막 장면 글. 페르소나가 본 것만 준다 |
+| 이야기 미리보기 | `story_previews_v1`, `story_casts_v1` | 이야기 카드에 쓸 마지막 장면 글(페르소나가 본 것만)과, 모든 이야기의 등장인물 |
 | 이야기 카드 | `story_cards_render_v1`, `story_cards_list_v1`, `story_card_preview_v1` | 본문의 `<Item …>` 같은 태그를 그릴 부품 나무로 바꾼다. 화면은 부품 9종만 그리면 된다. 설정 `storyCards`(기본 꺼짐)는 AI가 새로 쓰는 것만 막고, 이미 있는 카드는 늘 그린다. 틀은 라이브러리 `story_card` |
 | 번역·음성·그림 | `translate_v1`, `speech_v1`, `image_generate_v1`, `image_prompt_v1` | 기본 꺼짐. 설정 `media`에서 켠다. 그림은 `notice:illustrations` 채널의 `illustration` 사건으로 남는다 |
 | 삭제 | `trash_purge_v1`, `data_reset_all_v1`, 설정 `deletePermanently` | 전체 초기화는 앱을 다시 켠다. Android는 닫히기만 한다 |

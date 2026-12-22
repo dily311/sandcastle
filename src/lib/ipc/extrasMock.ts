@@ -35,6 +35,7 @@ type ExtrasCommands = Pick<
 	| "tavernExportLorebookV1"
 	| "tavernExportBundleV1"
 	| "storyListCastV1"
+	| "storyCastsV1"
 	| "storyAddCastMemberV1"
 	| "storyRemoveCastMemberV1"
 	| "surfaceSnsPostV1"
@@ -171,6 +172,10 @@ export function createExtrasMockHandlers(requireStoryReady: () => void): ExtrasC
 				payloadBase64: encodeBase64Utf8(payload),
 				sizeBytes: payload.length,
 			};
+		},
+		storyCastsV1: async () => {
+			requireStoryReady();
+			return [...castByStory].map(([storyId, cast]) => ({ storyId, personIds: cast.filter(c => c.kind !== "persona").map(c => c.personId) }));
 		},
 		storyListCastV1: async (storyId: string): Promise<CastMemberV1[]> => {
 			requireStoryReady();
