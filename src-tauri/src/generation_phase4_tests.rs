@@ -1151,3 +1151,23 @@ async fn another_reply_is_asked_for_without_showing_the_first() {
     assert_eq!(env.count("SELECT count(*) FROM event WHERE body='the second try'").await, 1);
     env.close().await;
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 3)]
+async fn a_reply_that_never_left_its_reasoning_is_paid_once_and_kept_to_read() {
+    let env = Env::new(None).await;
+    let server = loopback(&env).await;
+    env.start("cut").await;
+    reply(&server, 200, "<think>She would say").await;
+    let task = env.wait("cut").await;
+    assert_eq!(task.status, TaskStatus::Failed);
+    assert_eq!(task.error.unwrap().code, "REPLY_UNANSWERED");
+    assert_eq!(task.attempts[0].checkpoint_text.as_deref(), Some("She would say"));
+    assert_eq!(env.count("SELECT count(*) FROM event WHERE kind='assistant'").await, 0);
+    assert_eq!(env.count("SELECT count(*) FROM budget_ledger WHERE status='settled'").await, 1);
+
+    env.start("whole").await;
+    reply(&server, 200, "<thinking>hm</thinking>Hello").await;
+    assert_eq!(env.wait("whole").await.status, TaskStatus::Completed);
+    assert_eq!(env.count("SELECT count(*) FROM event WHERE kind='assistant' AND body='Hello'").await, 1);
+    env.close().await;
+}

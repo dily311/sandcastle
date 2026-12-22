@@ -1093,3 +1093,130 @@ async fn story_cards_reach_the_model_only_when_on() {
     assert!(words(&on)[0].contains("<Item name=\"Old key\">cold</Item>"));
     env.close().await;
 }
+
+/// Counts what is really sent, and compares it with what the budget was asked for.
+fn assert_counted(prepared: &Prepared) {
+    let counter = p::TokenCounter::new(&prepared.profile.provider_kind, &prepared.request.model);
+    let z = &prepared.request.zones;
+    let sent = z
+        .zone2_messages
+        .iter()
+        .fold(counter.count(&z.dynamic_context) + 16, |n, m| n + m.tokens(counter));
+    assert_eq!(sent, prepared.snapshot.diag.dynamic_tokens);
+}
+#[tokio::test]
+async fn whatever_is_asked_for_is_counted_before_it_is_paid_for() {
+    use ipc::{stage12_contract::GenerateActionInputV1, GenerateActionModeV1 as Mode};
+    let env = setup(None).await;
+    let long = "A very long wish. ".repeat(500);
+    let last = env
+        .store
+        .db
+        .execute_write(|tx| {
+            append(tx, "scene", "what they said", &["me", "y"], 1)?;
+            Ok(append(tx, "scene", &"the reply ".repeat(400), &["y", "me"], 2)?.seq.to_string())
+        })
+        .await
+        .unwrap();
+    let ask = |action| {
+        let base = pair_spec("ask");
+        GenerateActionInputV1 {
+            request_id: base.request_id,
+            story_id: base.story_id,
+            channel: base.channel,
+            profile_id: base.profile_id,
+            model_override: None,
+            speaker_ids: base.speaker_ids,
+            audience_ids: base.audience_ids,
+            group_secret_filter: false,
+            temperature_milli: None,
+            thinking_level: None,
+            narrator: None,
+            action,
+        }
+    };
+    let target_event_seq = last.clone();
+    let gen = |raw| Mode::UtilityGen { prompt: long.clone(), raw };
+    for action in [
+        Mode::Regenerate {
+            target_event_seq: last.clone(),
+        },
+        Mode::Continue { target_event_seq },
+        Mode::Ghostwrite { hint: Some(long.clone()) },
+        gen(false),
+        gen(true),
+    ] {
+        let spec = ask(action);
+        let direction = actions::direct(&env.store, &spec).await.unwrap();
+        let prepared = prompt::prepare_directed(&env.store, actions::to_base_spec(&spec), direction).await.unwrap();
+        assert_counted(&prepared);
+        let sent = phase3::everything(&prepared.request.zones);
+        match &spec.action {
+            Mode::Regenerate { .. } => assert!(sent.contains("what they said") && !sent.contains("the reply the reply")),
+            Mode::Continue { .. } => assert!(prepared.request.zones.zone2_messages.last().unwrap().text.contains("the reply the reply")),
+            Mode::UtilityGen { raw: true, .. } => assert!(!sent.contains("what they said")),
+            _ => assert!(sent.contains("what they said") && sent.contains("A very long wish.")),
+        }
+        assert!(!sent.contains("Continue the story."));
+    }
+
+    // The words that come with the app are sent too, and longer ones cost more.
+    let mut costs = vec![];
+    for text in [None, Some(long)] {
+        let prompts = crate::app_settings::UtilityPromptsPatchV1 {
+            proactive_dm: text.clone(),
+            ..Default::default()
+        };
+        let patch = crate::app_settings::AppSettingsPatchV1 {
+            utility_prompts: Some(prompts),
+            ..Default::default()
+        };
+        let now = env.store.settings.update(patch).unwrap().utility_prompts.proactive_dm;
+        let prepared = prompt::prepare_directed(&env.store, pair_spec("first"), proactive::direction(&env.store, "proactive_dm"))
+            .await
+            .unwrap();
+        assert_counted(&prepared);
+        assert!(prepared.request.zones.dynamic_context.contains(now.trim()));
+        costs.push(prepared.snapshot.diag.dynamic_tokens);
+    }
+    assert!(costs[1] > costs[0] + 1000);
+    assert!(proactive::direction(&env.store, "delayed_reply").guidance.is_empty());
+    env.close().await
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 3)]
+async fn failed_first_messages_count_and_stop_after_three_in_a_row() {
+    let env = setup(None).await;
+    let server = phase4::loopback(&env).await;
+    let fail = || async {
+        let req = send(&env).await;
+        phase4::reply(&server, 500, "broken").await;
+        assert_eq!(env.wait(&req).await.status, TaskStatus::Failed);
+    };
+    fail().await;
+    assert_eq!(evaluate(&env, Mode::EvaluateProactive).await.decision, "cooldown_active");
+    env.sql("UPDATE proactive_policies SET min_cooldown_ms=0,max_daily_proactive=1").await;
+    assert_eq!(evaluate(&env, Mode::EvaluateProactive).await.decision, "daily_cap");
+    env.sql("UPDATE proactive_policies SET max_daily_proactive=100").await;
+    fail().await;
+    fail().await;
+    let stopped = || async { env.store.db.execute_read(|tx| q::failing(tx, "s")).await.unwrap() };
+    assert!(stopped().await);
+    assert_eq!(evaluate(&env, Mode::EvaluateProactive).await.decision, "failing");
+    assert_eq!(env.count("SELECT count(*) FROM scheduled_events").await, 3);
+
+    // Turning it on again gives it another chance.
+    env.store
+        .db
+        .execute_write(|tx| {
+            let (policy, _) = q::policy(tx, "s")?;
+            q::set_policy(tx, "s", &policy)
+        })
+        .await
+        .unwrap();
+    assert!(!stopped().await);
+    let req = send(&env).await;
+    phase4::reply(&server, 200, "hi").await;
+    assert_eq!(env.wait(&req).await.status, TaskStatus::Completed);
+    env.close().await
+}

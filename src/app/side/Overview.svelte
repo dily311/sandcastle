@@ -69,7 +69,7 @@
 	});
 	async function letWrite(enabled: boolean) {
 		if (!policy) return;
-		const { updatedAtMs: _, ...input } = policy;
+		const { updatedAtMs: _, failing: __, ...input } = policy;
 		try {
 			policy = await app.commands.scheduleSetProactivePolicyV1({ ...input, enabled });
 			app.outreach.look();
@@ -153,6 +153,7 @@
 				<span aria-hidden="true">{t("life.first")}</span>
 				<div class="control"><Switch label={t("life.first")} checked={policy.enabled} onchange={letWrite} /><Hint label={t("life.aboutFirst")} text={t("life.firstHelp")} /></div>
 			</div>
+			{#if policy.enabled && policy.failing}<p class="note" role="alert">{t("life.failing")}</p><Button onclick={() => letWrite(true)}>{t("life.retry")}</Button>{/if}
 		{/if}
 	</section>
 	<hr />

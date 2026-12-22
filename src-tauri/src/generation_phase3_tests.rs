@@ -212,7 +212,7 @@ async fn secrets(env: &Env) {
         .await
         .unwrap();
 }
-fn everything(z: &p::PromptZones) -> String {
+pub(super) fn everything(z: &p::PromptZones) -> String {
     let turns: Vec<_> = z.zone1_history.iter().chain(&z.zone2_messages).map(|m| m.text.as_str()).collect();
     format!("{}\n{}\n{}", z.fixed_system, z.dynamic_context, turns.join("\n"))
 }

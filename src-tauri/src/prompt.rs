@@ -56,6 +56,20 @@ impl Guidance {
         }
     }
 }
+/// What a request asks for besides the next reply. It is part of the prompt before anything is
+/// counted, so that the budget covers what is really sent.
+#[derive(Default)]
+pub(super) struct Direction {
+    pub heading: &'static str,
+    /// An editable instruction. Empty adds nothing.
+    pub guidance: String,
+    /// Stands where the words of the person would.
+    pub input: Option<String>,
+    /// An entry that is left out, because it is about to be replaced.
+    pub without: Option<i64>,
+    /// Sends the input alone.
+    pub bare: bool,
+}
 impl Library {
     fn load(tx: &Tx<'_>, spec: &GenerateTaskSpecV1) -> s::Result<Self> {
         let mut stmt = tx.prepare(
@@ -506,7 +520,7 @@ impl Source {
         })
     }
 }
-fn assemble_generation(source: Source, guidance: Guidance) -> s::Result<Prepared> {
+fn assemble_generation(source: Source, guidance: Guidance, direction: Direction) -> s::Result<Prepared> {
     let Window {
         epoch,
         cutoff,
@@ -702,6 +716,10 @@ fn assemble_generation(source: Source, guidance: Guidance) -> s::Result<Prepared
     if !state_lines.is_empty() {
         line(&mut dynamic, &guidance.variables.replace("{{variables}}", &state_lines.join("\n")))?;
     }
+    let wish = direction.guidance.trim();
+    if !wish.is_empty() {
+        line(&mut dynamic, &format!("[{}]\n{wish}", direction.heading))?;
+    }
     line(&mut dynamic, "Memory:")?;
     let history = old
         .iter()
@@ -731,7 +749,11 @@ fn assemble_generation(source: Source, guidance: Guidance) -> s::Result<Prepared
         .user_message_body
         .as_deref()
         .map(|s| processor.apply_prompt(&told(s, cards_on), RegexPlacement::UserInput, &ctx))
+        .or(direction.input)
         .unwrap_or_else(|| "Continue the story.".into());
+    if direction.bare {
+        injections.clear();
+    }
     let model = spec.model_override.as_deref().unwrap_or(&profile.default_model);
     let counter = p::TokenCounter::new(&profile.provider_kind, model);
     let others = injections.iter().fold(
@@ -744,7 +766,13 @@ fn assemble_generation(source: Source, guidance: Guidance) -> s::Result<Prepared
         |n, (_, m)| n.saturating_add(m.tokens(counter)),
     );
     let other_count = injections.len() + 1;
-    let (mut request, diag, plan, selected) = p::PromptZones::assemble_ranked(
+    let parts = if direction.bare {
+        p::PromptInput {
+            system: "You are a helpful assistant.".into(),
+            input,
+            ..Default::default()
+        }
+    } else {
         p::PromptInput {
             system,
             dynamic,
@@ -756,13 +784,9 @@ fn assemble_generation(source: Source, guidance: Guidance) -> s::Result<Prepared
             input,
             input_images: spec.attachments.iter().map(|sha| picture(sha)).collect(),
             injections,
-        },
-        &profile,
-        model,
-        epoch,
-        &ranked.short_ranks,
-    )
-    .map_err(provider_error)?;
+        }
+    };
+    let (mut request, diag, plan, selected) = p::PromptZones::assemble_ranked(parts, &profile, model, epoch, &ranked.short_ranks).map_err(provider_error)?;
     request.temperature_milli = spec
         .temperature_milli
         .or_else(|| preset.as_ref()?.temperature.map(|v| (v * 1000.0).round() as u32));
@@ -812,11 +836,15 @@ fn assemble_generation(source: Source, guidance: Guidance) -> s::Result<Prepared
     })
 }
 pub(super) async fn prepare(store: &StoryStore, spec: GenerateTaskSpecV1) -> s::Result<Prepared> {
+    prepare_directed(store, spec, Direction::default()).await
+}
+pub(super) async fn prepare_directed(store: &StoryStore, spec: GenerateTaskSpecV1, direction: Direction) -> s::Result<Prepared> {
     let settings = store.settings.get();
     let remembering = remembering(&settings);
     let guidance = Guidance::new(settings);
-    let source = store.db.execute_read(move |tx| load(tx, spec, remembering)).await?;
-    let mut prepared = tokio::task::spawn_blocking(move || assemble_generation(source, guidance))
+    let mut source = store.db.execute_read(move |tx| load(tx, spec, remembering)).await?;
+    source.events.retain(|e| Some(e.seq) != direction.without);
+    let mut prepared = tokio::task::spawn_blocking(move || assemble_generation(source, guidance, direction))
         .await
         .map_err(|_| s::INVALID)??;
     show_pictures(store, &mut prepared.request.zones).await;
@@ -985,7 +1013,7 @@ pub(crate) async fn preview_recall(store: &StoryStore, x: ipc::MemoryRecallPrevi
                 handoff: None,
                 ..Guidance::new(settings)
             };
-            let snapshot = assemble_generation(source, guidance)?.snapshot;
+            let snapshot = assemble_generation(source, guidance, Direction::default())?.snapshot;
             return Ok(snapshot.recall.into_preview(snapshot.spec.story_id));
         };
         // Explicit budgets name no model, so these are plain Gemma tokens.

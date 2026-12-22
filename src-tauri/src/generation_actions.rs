@@ -9,6 +9,7 @@ use ipc::{
     phase1_commands::{decimal, invalid, normalize_optional_id, provider_error, required},
     stage12_contract::{GenerateActionInputV1, GenerateActionModeV1, GenerateActionOutcomePayloadV1},
 };
+use prompt::Direction;
 
 pub(super) const GENERATE_ACTION: &str = "generate_action_v1";
 
@@ -74,7 +75,7 @@ fn authorize_action(tx: &Tx<'_>, spec: &GenerateActionInputV1) -> s::Result<()> 
     Ok(())
 }
 
-fn to_base_spec(spec: &GenerateActionInputV1) -> GenerateTaskSpecV1 {
+pub(super) fn to_base_spec(spec: &GenerateActionInputV1) -> GenerateTaskSpecV1 {
     GenerateTaskSpecV1 {
         request_id: spec.request_id.clone(),
         story_id: spec.story_id.clone(),
@@ -114,6 +115,45 @@ impl TaskExecutor for GenerateActionExecutor {
     }
 }
 
+/// How each action turns the usual request.
+pub(super) async fn direct(store: &StoryStore, spec: &GenerateActionInputV1) -> s::Result<Direction> {
+    let prompts = store.settings.get().utility_prompts;
+    Ok(match &spec.action {
+        GenerateActionModeV1::Regenerate { target_event_seq } => Direction {
+            heading: "Regenerate",
+            guidance: prompts.regenerate_reply,
+            input: Some("Write an alternative in-character response.".into()),
+            without: Some(target_event_seq.parse().map_err(|_| s::INVALID)?),
+            ..Default::default()
+        },
+        GenerateActionModeV1::Continue { target_event_seq } => {
+            let seq: i64 = target_event_seq.parse().map_err(|_| s::INVALID)?;
+            let story = spec.story_id.clone();
+            let target = store.db.execute_read(move |tx| s::winner(tx, &story, seq)).await?;
+            Direction {
+                heading: "Continue",
+                guidance: prompts.continue_reply,
+                input: Some(format!("Continue seamlessly from the end of this passage:\n{}", target.body)),
+                ..Default::default()
+            }
+        }
+        GenerateActionModeV1::Ghostwrite { hint } => Direction {
+            heading: "Ghostwrite",
+            guidance: prompts.ghostwrite,
+            input: Some(match hint.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+                Some(h) => format!("Draft the next reply for the user persona. Guidance: {h}"),
+                None => "Draft the next reply for the user persona.".into(),
+            }),
+            ..Default::default()
+        },
+        GenerateActionModeV1::UtilityGen { prompt, raw } => Direction {
+            input: Some(prompt.clone()),
+            bare: *raw,
+            ..Default::default()
+        },
+    })
+}
+
 impl GenerateActionExecutor {
     async fn run(&self, task: &TaskRecord, ctx: &TaskContext) -> s::Result<ExecutorOutcome> {
         let store = &self.0;
@@ -132,115 +172,14 @@ impl GenerateActionExecutor {
             return Err(s::INVALID);
         }
 
-        let prompts = store.settings.get().utility_prompts;
-        let mut prepared = prepare(store, to_base_spec(&spec)).await?;
-        let mut target_seq_val: Option<i64> = None;
-
-        match &spec.action {
-            GenerateActionModeV1::Regenerate { target_event_seq } => {
-                let seq: i64 = target_event_seq.parse().map_err(|_| s::INVALID)?;
-                target_seq_val = Some(seq);
-                let sid = spec.story_id.clone();
-                let target = db.execute_read(move |tx| s::winner(tx, &sid, seq)).await?;
-                // Trim the trailing default user nudge and target assistant turn off the end
-                // of Zone 2 messages if present, then add the regenerate directive in dynamic
-                // Zone 2 so Zone 1 prefix stays intact.
-                let popped_default_nudge = prepared
-                    .request
-                    .zones
-                    .zone2_messages
-                    .last()
-                    .is_some_and(|m| !m.model && m.text == "Continue the story.");
-                if popped_default_nudge {
-                    prepared.request.zones.zone2_messages.pop();
-                }
-                // Instructions may stand after it, and the turn begins with a date and a name.
-                let turns = &mut prepared.request.zones.zone2_messages;
-                if let Some(i) = turns.iter().rposition(|m| m.model).filter(|i| turns[*i].text.ends_with(target.body.trim())) {
-                    turns.remove(i);
-                }
-                if !prompts.regenerate_reply.trim().is_empty() {
-                    prepared.request.zones.dynamic_context.push_str("\n\n[Regenerate]\n");
-                    prepared.request.zones.dynamic_context.push_str(prompts.regenerate_reply.trim());
-                }
-                prepared.request.zones.zone2_messages.push(p::Message {
-                    images: vec![],
-                    model: false,
-                    text: "Write an alternative in-character response.".into(),
-                });
+        let direction = direct(store, &spec).await?;
+        let target_seq_val = match &spec.action {
+            GenerateActionModeV1::Regenerate { target_event_seq } | GenerateActionModeV1::Continue { target_event_seq } => {
+                Some(target_event_seq.parse::<i64>().map_err(|_| s::INVALID)?)
             }
-            GenerateActionModeV1::Continue { target_event_seq } => {
-                let seq: i64 = target_event_seq.parse().map_err(|_| s::INVALID)?;
-                target_seq_val = Some(seq);
-                let sid = spec.story_id.clone();
-                let target = db.execute_read(move |tx| s::winner(tx, &sid, seq)).await?;
-                if prepared
-                    .request
-                    .zones
-                    .zone2_messages
-                    .last()
-                    .is_some_and(|m| !m.model && m.text == "Continue the story.")
-                {
-                    prepared.request.zones.zone2_messages.pop();
-                }
-                prepared.request.zones.dynamic_context.push_str("\n\n[Continue]\n");
-                prepared.request.zones.dynamic_context.push_str(prompts.continue_reply.trim());
-                prepared.request.zones.zone2_messages.push(p::Message {
-                    images: vec![],
-                    model: false,
-                    text: format!("Continue seamlessly from the end of this passage:\n{}", target.body),
-                });
-            }
-            GenerateActionModeV1::Ghostwrite { hint } => {
-                if prepared
-                    .request
-                    .zones
-                    .zone2_messages
-                    .last()
-                    .is_some_and(|m| !m.model && m.text == "Continue the story.")
-                {
-                    prepared.request.zones.zone2_messages.pop();
-                }
-                prepared.request.zones.dynamic_context.push_str("\n\n[Ghostwrite]\n");
-                prepared.request.zones.dynamic_context.push_str(prompts.ghostwrite.trim());
-                let user_prompt = match hint.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
-                    Some(h) => format!("Draft the next reply for the user persona. Guidance: {h}"),
-                    None => "Draft the next reply for the user persona.".into(),
-                };
-                prepared.request.zones.zone2_messages.push(p::Message {
-                    images: vec![],
-                    model: false,
-                    text: user_prompt,
-                });
-            }
-            GenerateActionModeV1::UtilityGen { prompt, raw } => {
-                if *raw {
-                    prepared.request.zones.fixed_system = "You are a helpful assistant.".into();
-                    prepared.request.zones.zone1_history.clear();
-                    prepared.request.zones.dynamic_context.clear();
-                    prepared.request.zones.zone2_messages = vec![p::Message {
-                        images: vec![],
-                        model: false,
-                        text: prompt.clone(),
-                    }];
-                } else {
-                    if prepared
-                        .request
-                        .zones
-                        .zone2_messages
-                        .last()
-                        .is_some_and(|m| !m.model && m.text == "Continue the story.")
-                    {
-                        prepared.request.zones.zone2_messages.pop();
-                    }
-                    prepared.request.zones.zone2_messages.push(p::Message {
-                        images: vec![],
-                        model: false,
-                        text: prompt.clone(),
-                    });
-                }
-            }
-        }
+            _ => None,
+        };
+        let prepared = prompt::prepare_directed(store, to_base_spec(&spec), direction).await?;
 
         let call_kind = match &spec.action {
             GenerateActionModeV1::Regenerate { .. } | GenerateActionModeV1::Continue { .. } => "main_generate",
@@ -269,7 +208,7 @@ impl GenerateActionExecutor {
             return Err(Domain(err.code()));
         }
 
-        let (text, _dispatches, usage) = match generate_once(&*adapter, &prepared, ctx).await {
+        let Reply { text, usage, unanswered, .. } = match generate_once(&*adapter, &prepared, ctx).await {
             Ok(out) => out,
             Err(err) => {
                 let status = if err.billing_certainty == p::BillingCertainty::DefinitivelyUnbilled {
@@ -293,6 +232,13 @@ impl GenerateActionExecutor {
             })
             .await?;
             return Ok(ExecutorOutcome::Cancelled);
+        }
+        if unanswered {
+            db.execute_control_write(move |tx| {
+                BudgetLedger::finish_with_usage(tx, &key, "settled", Some(amount), usage.as_ref(), Utc::now()).map_err(provider_error)
+            })
+            .await?;
+            return Err(Domain(UNANSWERED));
         }
 
         let hook = store.hook.clone();

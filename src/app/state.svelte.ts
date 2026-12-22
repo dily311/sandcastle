@@ -272,7 +272,7 @@ export function createApp(transport: TaskTransport) {
 				await commands.storyUpdateV1({ id: made.id, metaJson: JSON.stringify({ fromDaily: true, ...(profile && { generation: { profileId: profile.id, model: profile.defaultModel } }) }) });
 				for (const { personId } of await commands.storyListCastV1(made.id)) if (personId !== daily.personaId && !others.includes(personId)) await commands.storyRemoveCastMemberV1(made.id, personId);
 				await commands.storySetClockV1({ storyId: made.id, clockAtMs: String(Date.now()), driver: "narrative" });
-				const { updatedAtMs: _, ...policy } = await commands.scheduleGetProactivePolicyV1(made.id);
+				const { updatedAtMs: _, failing: __, ...policy } = await commands.scheduleGetProactivePolicyV1(made.id);
 				if (policy.enabled) await commands.scheduleSetProactivePolicyV1({ ...policy, enabled: false });
 				await commands.surfaceHandoffToSceneV1({ storyId: made.id, fromChannel: channel, speakerIds: others, audienceIds: [daily.personaId!, ...others], targetPlace: place || null, summaryNote: note, confirm: true });
 				await load();
@@ -323,7 +323,7 @@ export function createApp(transport: TaskTransport) {
 				} else created = await commands.storyCreateV1(story);
 				for (const person of input.cast) await commands.storyAddCastMemberV1(created.id, person);
 				if (input.writesFirst) {
-					const { updatedAtMs: _, ...policy } = await commands.scheduleGetProactivePolicyV1(created.id);
+					const { updatedAtMs: _, failing: __, ...policy } = await commands.scheduleGetProactivePolicyV1(created.id);
 					await commands.scheduleSetProactivePolicyV1({ ...policy, enabled: true });
 				}
 				casts = new Map(casts).set(created.id, input.cast);

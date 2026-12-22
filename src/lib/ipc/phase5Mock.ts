@@ -6,7 +6,7 @@ import type {
 	IpcErrorV1,
 	ProactiveDeliverOutcomePayloadV1_Serialize as ProactiveDeliverOutcomePayload,
 	ProactiveEvalResultV1_Serialize as ProactiveEvalResult,
-	ProactivePolicyV1 as ProactivePolicy,
+	ProactivePolicyV1_Serialize as ProactivePolicy,
 	ReadAnnotationKindV1 as ReadAnnotationKind,
 	ReadAnnotationV1_Serialize as ReadAnnotation,
 	ReadProgressV1 as ReadProgress,
@@ -343,6 +343,7 @@ function defaultPolicy(storyId: string): ProactivePolicy {
 		busyDebounceMs: "300000",
 		maxDailyProactive: 5,
 		chattinessMilli: 500,
+		failing: false,
 		updatedAtMs: nowMs(),
 	};
 }
@@ -1147,6 +1148,7 @@ export function createPhase5MockHandlers(
 				busyDebounceMs,
 				maxDailyProactive,
 				chattinessMilli,
+				failing: false,
 				updatedAtMs: nowMs(),
 			};
 			policies.set(storyId, next);

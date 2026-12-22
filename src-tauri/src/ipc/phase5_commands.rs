@@ -308,11 +308,11 @@ pub async fn schedule_upsert_routine_v1(_state: State<'_, AppState>, _input: Ups
 pub async fn schedule_get_proactive_policy_v1(state: State<'_, AppState>, story_id: String) -> Result<ProactivePolicyV1, IpcErrorV1> {
     let id = required(story_id)?;
     let story = id.clone();
-    let (p, updated) = ready(&state)?
+    let ((p, updated), failing) = ready(&state)?
         .db
         .execute_read(move |tx| {
             s::story(tx, &story)?;
-            q::policy(tx, &story)
+            Ok((q::policy(tx, &story)?, q::failing(tx, &story)?))
         })
         .await
         .map_err(|e| track(&state, e))?;
@@ -325,6 +325,7 @@ pub async fn schedule_get_proactive_policy_v1(state: State<'_, AppState>, story_
         busy_debounce_ms: p.debounce.to_string(),
         max_daily_proactive: p.max,
         chattiness_milli: p.chat,
+        failing,
         updated_at_ms: updated.to_string(),
     })
 }
@@ -359,6 +360,7 @@ pub async fn schedule_set_proactive_policy_v1(_state: State<'_, AppState>, _inpu
         busy_debounce_ms: x.busy_debounce_ms,
         max_daily_proactive: x.max_daily_proactive,
         chattiness_milli: x.chattiness_milli,
+        failing: false,
         updated_at_ms: updated.to_string(),
     })
 }

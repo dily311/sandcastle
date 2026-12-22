@@ -581,7 +581,12 @@ impl GenerateTaskExecutor {
             }
             return Err(Domain(err.code()));
         }
-        let (text, dispatches, usage) = match generate_once(&*adapter, &prepared, ctx).await {
+        let Reply {
+            text,
+            dispatches,
+            usage,
+            unanswered,
+        } = match generate_once(&*adapter, &prepared, ctx).await {
             Ok(out) => out,
             Err(err) => {
                 let status = if err.billing_certainty == p::BillingCertainty::DefinitivelyUnbilled {
@@ -606,6 +611,13 @@ impl GenerateTaskExecutor {
             })
             .await?;
             return Ok(ExecutorOutcome::Cancelled);
+        }
+        if unanswered {
+            db.execute_control_write(move |tx| {
+                BudgetLedger::finish_with_usage(tx, &key, "settled", Some(amount), usage.as_ref(), Utc::now()).map_err(provider_error)
+            })
+            .await?;
+            return Err(Domain(UNANSWERED));
         }
         let completion = Completion {
             dispatches,
@@ -652,11 +664,16 @@ async fn save_while_writing(ctx: &TaskContext, mut unsaved: tokio::sync::watch::
     std::future::pending().await
 }
 
-async fn generate_once(
-    adapter: &dyn ProviderAdapter,
-    prepared: &Prepared,
-    ctx: &TaskContext,
-) -> Result<(String, Vec<tavern::SurfaceDispatch>, Option<p::Usage>), p::ProviderCallError> {
+struct Reply {
+    text: String,
+    dispatches: Vec<tavern::SurfaceDispatch>,
+    usage: Option<p::Usage>,
+    /// The model ended while it was still reasoning. That text was kept as the checkpoint.
+    unanswered: bool,
+}
+const UNANSWERED: &str = "REPLY_UNANSWERED";
+
+async fn generate_once(adapter: &dyn ProviderAdapter, prepared: &Prepared, ctx: &TaskContext) -> Result<Reply, p::ProviderCallError> {
     let mut text = String::new();
     let mut filter = tavern::StreamingThinkFilter::default();
     let mut surface = (prepared.snapshot.spec.channel == "scene").then(tavern::StreamingSurfaceFilter::default);
@@ -708,6 +725,17 @@ async fn generate_once(
     } else {
         response
     }?;
+    if let Some(thought) = filter.unanswered() {
+        ctx.report_progress(chunks, Some(chunks), thought.to_owned());
+        // It was paid for, so it is there to read after a restart too.
+        let _ = ctx.save_checkpoint(thought.to_owned()).await;
+        return Ok(Reply {
+            text: String::new(),
+            dispatches: vec![],
+            usage,
+            unanswered: true,
+        });
+    }
     let (text, dispatches) = if let Some(mut f) = surface {
         f.push(&tail);
         f.finish()
@@ -727,5 +755,10 @@ async fn generate_once(
     )
     .text;
     ctx.report_progress(chunks, Some(chunks), tavern::strip_variables(&text));
-    Ok((text, dispatches, usage))
+    Ok(Reply {
+        text,
+        dispatches,
+        usage,
+        unanswered: false,
+    })
 }

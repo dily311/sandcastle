@@ -358,6 +358,7 @@ pub(crate) fn merged(msgs: impl IntoIterator<Item = Message>) -> Vec<Message> {
     }
     out
 }
+#[derive(Default)]
 pub struct PromptInput {
     pub system: String,
     pub dynamic: String,

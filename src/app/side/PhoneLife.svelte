@@ -51,7 +51,7 @@
 	const without = $derived(people.filter(p => !routines.some(r => r.personId === p.id)));
 	async function change(patch: Partial<Policy>) {
 		if (!policy) return;
-		const { updatedAtMs: _, ...input } = { ...policy, ...patch };
+		const { updatedAtMs: _, failing: __, ...input } = { ...policy, ...patch };
 		try {
 			policy = await commands.scheduleSetProactivePolicyV1(input);
 			app.outreach.look();
@@ -107,6 +107,7 @@
 		<section aria-label={t("life.first")}>
 			<div class="line"><b>{t("life.first")}</b><Switch label={t("life.first")} checked={policy.enabled} onchange={enabled => change({ enabled })} /></div>
 			<p>{t("life.firstHelp")}</p>
+			{#if policy.enabled && policy.failing}<p role="alert">{t("life.failing")}</p><Button onclick={() => change({ enabled: true })}>{t("life.retry")}</Button>{/if}
 			{#if policy.enabled}
 				<Slider label={t("life.often")} bind:value={() => Math.round(policy!.chattinessMilli / 10), n => void change({ chattinessMilli: (n ?? 50) * 10 })} min={5} max={100} step={5} rest={50} />
 				<Slider label={t("life.perDay")} bind:value={() => policy!.maxDailyProactive, n => void change({ maxDailyProactive: n ?? 5 })} min={1} max={20} step={1} rest={5} />

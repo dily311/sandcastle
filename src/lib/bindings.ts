@@ -70,8 +70,8 @@ export const commands = {
 	readProgressSetV1: (input: SetReadProgressInputV1, options?: InvokeOptions) => __TAURI_INVOKE<ReadProgressV1>("read_progress_set_v1", { input }, options),
 	scheduleUpsertRoutineV1: (input: UpsertRoutineInputV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<CharacterRoutineV1>("schedule_upsert_routine_v1", { input }, options),
 	/**  How a story's characters may write first. Off until the person turns it on. */
-	scheduleGetProactivePolicyV1: (storyId: string, options?: InvokeOptions) => __TAURI_INVOKE<ProactivePolicyV1>("schedule_get_proactive_policy_v1", { storyId }, options),
-	scheduleSetProactivePolicyV1: (input: SetProactivePolicyInputV1, options?: InvokeOptions) => __TAURI_INVOKE<ProactivePolicyV1>("schedule_set_proactive_policy_v1", { input }, options),
+	scheduleGetProactivePolicyV1: (storyId: string, options?: InvokeOptions) => __TAURI_INVOKE<ProactivePolicyV1_Serialize>("schedule_get_proactive_policy_v1", { storyId }, options),
+	scheduleSetProactivePolicyV1: (input: SetProactivePolicyInputV1, options?: InvokeOptions) => __TAURI_INVOKE<ProactivePolicyV1_Serialize>("schedule_set_proactive_policy_v1", { input }, options),
 	scheduleEvaluateAndEnqueueV1: (input: EvaluateProactiveInputV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<ProactiveEvalResultV1_Serialize>("schedule_evaluate_and_enqueue_v1", { input }, options),
 	scheduleListEventsV1: (storyId: string, includeTerminal: boolean, options?: InvokeOptions) => __TAURI_INVOKE<ScheduledEventV1_Serialize[]>("schedule_list_events_v1", { storyId, includeTerminal }, options),
 	scheduleCancelEventV1: (eventId: string, options?: InvokeOptions) => __TAURI_INVOKE<ScheduledEventV1_Serialize>("schedule_cancel_event_v1", { eventId }, options),
@@ -1979,7 +1979,9 @@ export type ProactiveEvalResultV1_Serialize = {
 	submittedTasks: TaskSubmitResultV1_Serialize[],
 };
 
-export type ProactivePolicyV1 = {
+export type ProactivePolicyV1 = ProactivePolicyV1_Serialize | ProactivePolicyV1_Deserialize;
+
+export type ProactivePolicyV1_Deserialize = {
 	storyId: string,
 	enabled: boolean,
 	quietStartMinute: number,
@@ -1988,6 +1990,22 @@ export type ProactivePolicyV1 = {
 	busyDebounceMs: string,
 	maxDailyProactive: number,
 	chattinessMilli: number,
+	/**  Stopped after several failed calls in a row. Saving the policy lets it go on. */
+	failing?: boolean,
+	updatedAtMs: string,
+};
+
+export type ProactivePolicyV1_Serialize = {
+	storyId: string,
+	enabled: boolean,
+	quietStartMinute: number,
+	quietEndMinute: number,
+	minCooldownMs: string,
+	busyDebounceMs: string,
+	maxDailyProactive: number,
+	chattinessMilli: number,
+	/**  Stopped after several failed calls in a row. Saving the policy lets it go on. */
+	failing: boolean,
 	updatedAtMs: string,
 };
 

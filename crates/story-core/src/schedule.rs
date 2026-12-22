@@ -189,6 +189,20 @@ pub fn policy(tx: &Transaction<'_>, story_id: &str) -> Result<(Policy, i64)> {
         0,
     )))
 }
+/// How many calls in a row may fail before a story stops trying.
+const STRIKES: usize = 3;
+/// Whether the latest calls all failed. Each may have been paid for, so no more are made until the
+/// person saves the policy again.
+pub fn failing(tx: &Transaction<'_>, story_id: &str) -> Result<bool> {
+    let mut stmt = tx.prepare(
+        "SELECT e.status='failed' FROM scheduled_events e JOIN proactive_policies p USING(story_id)
+         WHERE e.story_id=?1 AND e.status IN ('delivered','failed') AND e.dispatched_at_ms>p.updated_at
+         ORDER BY e.dispatched_at_ms DESC,e.id LIMIT ?2",
+    )?;
+    let rows = stmt.query_map(params![story_id, STRIKES as i64], |r| r.get::<_, bool>(0))?;
+    let latest = rows.collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(latest.len() == STRIKES && latest.iter().all(|failed| *failed))
+}
 pub fn set_policy(tx: &Transaction<'_>, story_id: &str, p: &Policy) -> Result<i64> {
     story(tx, story_id)?;
     let now = now_ms();
@@ -411,7 +425,8 @@ impl Gate {
         let last:Option<i64>=tx.query_row(
             "SELECT MAX(CASE WHEN status='delivered' THEN delivered_at_ms ELSE
              coalesce(dispatched_at_ms,claimed_at_ms) END) FROM scheduled_events WHERE story_id=? AND
-             channel=? AND actor_id=? AND id!=? AND status IN ('delivered','dispatched')",
+             channel=? AND actor_id=? AND id!=? AND (status IN ('delivered','dispatched')
+             OR (status='failed' AND dispatched_at_ms IS NOT NULL))",
             [&e.story,&e.channel,&e.actor,&e.id],|r|r.get(0))?;
         Ok(last.is_some_and(|v| now.saturating_sub(v) < self.policy.cooldown))
     }
@@ -425,6 +440,9 @@ impl Gate {
         let p = &self.policy;
         if !p.enabled {
             return Ok(Some("disabled"));
+        }
+        if failing(tx, &e.story)? {
+            return Ok(Some("failing"));
         }
         // If a delayed reply is already scheduled/pending (e.g. scheduled for 00:00),
         // suppress all proactive contact until that reply is delivered or cancelled.
@@ -446,7 +464,8 @@ impl Gate {
         }
         let count: i64 = tx.query_row(
             "SELECT count(*) FROM scheduled_events WHERE story_id=?1 AND id!=?2 AND
-             status IN ('delivered','dispatched') AND coalesce(dispatched_at_ms,?3)>=?4",
+             (status IN ('delivered','dispatched') OR (status='failed' AND dispatched_at_ms IS NOT NULL))
+             AND coalesce(dispatched_at_ms,?3)>=?4",
             params![e.story, e.id, wall.now, wall.day_start()],
             |r| r.get(0),
         )?;

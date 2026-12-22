@@ -255,6 +255,9 @@ pub struct ProactivePolicyV1 {
     pub busy_debounce_ms: String,
     pub max_daily_proactive: u32,
     pub chattiness_milli: u32,
+    /// Stopped after several failed calls in a row. Saving the policy lets it go on.
+    #[serde(default)]
+    pub failing: bool,
     pub updated_at_ms: String,
 }
 

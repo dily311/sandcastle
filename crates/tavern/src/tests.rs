@@ -117,6 +117,7 @@ fn split_reasoning() {
     assert_eq!(f.push("ink>secret</thi"), "");
     assert_eq!(f.push("nk>Hello<THINK>hidden"), "Hello");
     assert_eq!(f.finish(), "");
+    assert_eq!(f.unanswered(), None);
     let mut prompt = rule("x", "bad");
     prompt.prompt_only = true;
     assert_eq!(
@@ -129,6 +130,43 @@ fn split_reasoning() {
         .text,
         "ok\n\nz"
     );
+}
+
+#[test]
+fn reasoning_is_told_from_the_reply() {
+    let read = |text: &str| {
+        let mut f = StreamingThinkFilter::default();
+        // However it is cut, it reads the same.
+        let mut seen: String = text
+            .chars()
+            .map(|c| f.push(c.encode_utf8(&mut [0; 4])))
+            .collect();
+        seen += &f.finish();
+        let mut whole = StreamingThinkFilter::default();
+        assert_eq!(whole.push(text) + &whole.finish(), seen);
+        (seen, f.unanswered().map(str::to_owned))
+    };
+    for tag in ["think", "Thinking", "REASONING", "thought"] {
+        assert_eq!(
+            read(&format!("\n<{tag}>a < b</{tag}>안녕")).0.trim(),
+            "안녕"
+        );
+        let cut = read(&format!("<{tag}>생각하다가 끝"));
+        assert_eq!(cut, (String::new(), Some("생각하다가 끝".into())));
+        assert_eq!(
+            normalize_response(&format!("생각만 하다가</{tag}>\n안녕")),
+            "안녕"
+        );
+    }
+    // What someone in the story thinks stays in the story.
+    let told = "그가 웃었다. <thought>거짓말이야.</thought>";
+    assert_eq!(read(told), (told.into(), None));
+    assert_eq!(normalize_response(told), told);
+    assert_eq!(
+        read("<thin air> and <b>bold</b>").0,
+        "<thin air> and <b>bold</b>"
+    );
+    assert_eq!(normalize_response("only this</think>"), "only this</think>");
 }
 
 #[test]

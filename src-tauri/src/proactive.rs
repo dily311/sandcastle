@@ -479,6 +479,17 @@ fn complete(tx: &Tx<'_>, e: &q::Event, attempt: &str, seq: Option<i64>, skip: Op
     q::save_receipt(tx, e, attempt, &result)?;
     Ok(result)
 }
+/// Tells the character that they write first. A reply that was put off answers something instead.
+pub(super) fn direction(store: &StoryStore, kind: &str) -> prompt::Direction {
+    if kind == "delayed_reply" {
+        return Default::default();
+    }
+    prompt::Direction {
+        heading: "Proactive Guidance",
+        guidance: store.settings.get().utility_prompts.proactive_dm,
+        ..Default::default()
+    }
+}
 fn generation_spec(e: &q::Event) -> s::Result<GenerateTaskSpecV1> {
     validate(GenerateTaskSpecV1 {
         story_id: e.story.clone(),
@@ -518,14 +529,7 @@ impl ProactiveDeliverExecutor {
             })
             .await?
         };
-        let mut prepared = prepare(store, generation_spec(&e)?).await?;
-        let util_proactive = store.settings.get().utility_prompts.proactive_dm;
-        let default_proactive = crate::app_settings::UtilityPromptsV1::default().proactive_dm;
-        let custom_proactive = util_proactive.trim();
-        if !custom_proactive.is_empty() && custom_proactive != default_proactive.trim() {
-            prepared.request.zones.dynamic_context.push_str("\n\n[Proactive Guidance]\n");
-            prepared.request.zones.dynamic_context.push_str(custom_proactive);
-        }
+        let prepared = prompt::prepare_directed(store, generation_spec(&e)?, direction(store, &e.kind)).await?;
         let adapter = adapter(store, &prepared.profile, prepared.key.as_deref()).map_err(provider_error)?;
         let key = format!("attempt:{}", ctx.attempt_id);
         let reserve = key.clone();
@@ -572,7 +576,7 @@ impl ProactiveDeliverExecutor {
             end(store, e.id, if ctx.is_cancelled() { "cancelled" } else { "failed" }, err.code()).await?;
             return Err(Domain(err.code()));
         }
-        let (text, _, usage) = match generate_once(&*adapter, &prepared, ctx).await {
+        let Reply { text, usage, unanswered, .. } = match generate_once(&*adapter, &prepared, ctx).await {
             Ok(out) => out,
             Err(err) => {
                 let _guard = store.coordinator.lock(coord).await;
@@ -607,6 +611,10 @@ impl ProactiveDeliverExecutor {
                     q::terminal(tx, &e.id, &e.request(), "cancelled", "", None)?;
                     return Ok(None);
                 }
+                if unanswered {
+                    q::terminal(tx, &e.id, &e.request(), "failed", "provider_error", None)?;
+                    return Ok(None);
+                }
                 let current = q::get(tx, &e.id)?;
                 if current.status != "dispatched" || !q::matches_request(tx, &e.id, &e.request())? {
                     return Ok(None);
@@ -632,6 +640,7 @@ impl ProactiveDeliverExecutor {
             .await?;
         match result {
             Some(result) => finish(ctx, result).await,
+            None if unanswered && !cancel => Err(Domain(UNANSWERED)),
             None => Ok(ExecutorOutcome::Cancelled),
         }
     }

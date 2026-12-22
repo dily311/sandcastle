@@ -1422,6 +1422,18 @@ describe("앱 뼈대", () => {
 			expect(await screen.findByRole("dialog")).toBeInTheDocument();
 		});
 
+		it("선톡이 이어서 실패해 멈추면 알리고, 다시 켤 수 있다", async () => {
+			const { transport, side, press } = await open("개요", async c => {
+				const now = await c.scheduleGetProactivePolicyV1("story-root");
+				vi.spyOn(c, "scheduleGetProactivePolicyV1").mockResolvedValue({ ...now, enabled: true, failing: true });
+			});
+			const save = vi.spyOn(transport.commands, "scheduleSetProactivePolicyV1");
+			expect(await side.findByText(/선톡을 멈췄습니다/)).toBeInTheDocument();
+			await press("다시 켜기");
+			await waitFor(() => expect(side.queryByText(/선톡을 멈췄습니다/)).toBeNull());
+			expect(save.mock.calls[0][0]).toMatchObject({ storyId: "story-root", enabled: true });
+		});
+
 		it("쓰던 글은 다른 곳에 다녀오거나 앱을 다시 켜도 남고, 문자방마다 따로다", async () => {
 			const { transport, side, main, press } = await open("폰");
 			await fireEvent.input(main.getByRole("textbox", { name: "다음에 무슨 일이 일어날까요?" }), { target: { value: "비가 그치면" } });
