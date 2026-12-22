@@ -118,6 +118,19 @@ pub enum ColorModeV1 {
     Dark,
 }
 
+/// How story text looks unless a story says otherwise. None is the look of the app.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase", default)]
+pub struct TextLookV1 {
+    /// Percent.
+    pub size: Option<u32>,
+    /// Rem.
+    pub width: Option<u32>,
+    /// Hundredths.
+    pub line: Option<u32>,
+    pub serif: bool,
+}
+
 // `default` keeps the saved file readable when a setting is added.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase", default)]
@@ -125,7 +138,10 @@ pub struct AppSettingsV1 {
     pub language: String,
     /// A theme name from the interface.
     pub theme: String,
+    /// Worn in place of `theme` in disguise mode.
+    pub disguise_theme: String,
     pub color_mode: ColorModeV1,
+    pub text_look: TextLookV1,
     pub default_profile_id: Option<String>,
     pub default_model: Option<String>,
     /// Who the person is in a new story.
@@ -150,6 +166,8 @@ impl Default for AppSettingsV1 {
         Self {
             language: "ko".into(),
             theme: "sketchbook".into(),
+            disguise_theme: "kakao".into(),
+            text_look: Default::default(),
             color_mode: Default::default(),
             default_profile_id: None,
             default_model: None,
@@ -194,6 +212,8 @@ pub struct UtilityPromptsPatchV1 {
 pub struct AppSettingsPatchV1 {
     pub language: Option<String>,
     pub theme: Option<String>,
+    pub disguise_theme: Option<String>,
+    pub text_look: Option<TextLookV1>,
     pub color_mode: Option<ColorModeV1>,
     pub default_profile_id: Option<String>,
     pub clear_default_profile: Option<bool>,
@@ -249,6 +269,19 @@ impl AppSettingsService {
             next.theme = Some(theme.trim().to_owned())
                 .filter(|t| !t.is_empty())
                 .unwrap_or_else(|| AppSettingsV1::default().theme);
+        }
+        if let Some(theme) = patch.disguise_theme {
+            next.disguise_theme = Some(theme.trim().to_owned())
+                .filter(|t| !t.is_empty())
+                .unwrap_or_else(|| AppSettingsV1::default().disguise_theme);
+        }
+        if let Some(look) = patch.text_look {
+            next.text_look = TextLookV1 {
+                size: look.size.map(|n| n.clamp(80, 150)),
+                width: look.width.map(|n| n.clamp(28, 64)),
+                line: look.line.map(|n| n.clamp(130, 230)),
+                serif: look.serif,
+            };
         }
         if let Some(mode) = patch.color_mode {
             next.color_mode = mode;
@@ -389,5 +422,6 @@ mod tests {
         assert_eq!((settings.language.as_str(), settings.proactive_poll_interval_secs), ("en", 90));
         assert!(!settings.delete_permanently);
         assert_eq!((settings.theme.as_str(), settings.color_mode), ("sketchbook", ColorModeV1::System));
+        assert_eq!((settings.disguise_theme.as_str(), settings.text_look), ("kakao", TextLookV1::default()));
     }
 }

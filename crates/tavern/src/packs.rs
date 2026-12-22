@@ -168,6 +168,9 @@ pub fn font_info(bytes: &[u8], file_stem: &str) -> FontInfo {
 pub struct Theme {
     pub light: BTreeMap<String, String>,
     pub dark: BTreeMap<String, String>,
+    /// Talks look like a messenger.
+    #[serde(default)]
+    pub bubbles: bool,
 }
 /// Only `#rrggbb` under plain names, because the page writes them into a style sheet.
 pub fn parse_theme(bytes: &[u8]) -> Result<Theme> {
@@ -243,6 +246,11 @@ mod tests {
     #[test]
     fn themes_hold_nothing_but_colors() {
         assert!(parse_theme(br##"{"light":{"bg-main":"#FFFFFF"},"dark":{}}"##).is_ok());
+        assert!(
+            parse_theme(br##"{"light":{},"dark":{},"bubbles":true}"##)
+                .unwrap()
+                .bubbles
+        );
         for bad in [
             r##"{"light":{"bg-main":"red;} body{display:none"},"dark":{}}"##,
             r##"{"light":{"bg}main":"#FFFFFF"},"dark":{}}"##,

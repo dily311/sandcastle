@@ -3,6 +3,7 @@
 	import { useApp } from "$/app/state.svelte";
 	import { t } from "$/i18n/index.svelte";
 	import Button from "$/ui/Button.svelte";
+	import Icon from "$/ui/Icon.svelte";
 	import ConnectProvider from "./ConnectProvider.svelte";
 	import Group from "./Group.svelte";
 	import ProviderDetail from "./ProviderDetail.svelte";
@@ -21,6 +22,7 @@
 	{#key profile.id}<ProviderDetail {profile} />{/key}
 {:else}
 	<Section title={t("settings.providers")} lead={t("settings.providersLead")}>
+		{#snippet actions()}<Button look="primary" onclick={() => open("new")}><Icon name="plus" small />{t("providers.add")}</Button>{/snippet}
 		{#if app.providers.list.length}
 			<Group>
 				{#each app.providers.list as p (p.id)}
@@ -33,7 +35,6 @@
 		{:else if app.loaded}
 			<p>{t("providers.none")}</p>
 		{/if}
-		<div class="add"><Button look="primary" onclick={() => open("new")}>{t("providers.add")}</Button></div>
 	</Section>
 {/if}
 
@@ -49,8 +50,5 @@
 	p {
 		color: var(--text-secondary);
 		font-size: var(--fs-secondary);
-	}
-	.add {
-		margin-top: var(--space-4);
 	}
 </style>

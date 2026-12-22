@@ -154,6 +154,7 @@ pub fn specta_builder() -> Builder<tauri::Wry> {
             sync_resolve_conflict_v1,
             blob_put_v1,
             blob_get_v1,
+            blob_list_images_v1,
             backup_export_v1,
             backup_inspect_v1,
             backup_restore_v1,

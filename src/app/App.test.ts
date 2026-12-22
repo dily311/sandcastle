@@ -89,16 +89,16 @@ describe("앱 뼈대", () => {
 		expect(await transport.commands.appSettingsGetV1()).toMatchObject({ theme: "blush", colorMode: "dark", language: "en" });
 	});
 
-	it("테마 갤러리는 밝기 아래에 있고, 카드마다 그 테마의 색을 지금 밝기로 보여 준다", async () => {
+	it("테마 갤러리는 맨 아래에 있고, 카드마다 그 테마의 색을 지금 밝기로 보여 준다", async () => {
 		history.replaceState(null, "", "#/settings/theme");
 		render(App, { transport: createMockTransport() });
 		const gallery = await screen.findByRole("radiogroup", { name: "테마" });
 		const brightness = screen.getByRole("radiogroup", { name: "밝기" });
-		expect(brightness.compareDocumentPosition(gallery)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+		for (const above of [brightness, screen.getByRole("slider", { name: "글자 크기 (%)" }), screen.getByRole("heading", { name: "글꼴" })]) expect(above.compareDocumentPosition(gallery)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
 		const looks = () => [...gallery.querySelectorAll<HTMLElement>("[data-theme]")].map(e => `${e.dataset.theme} ${e.dataset.mode}`);
-		expect(looks()).toEqual(["sketchbook light", "blush light"]);
+		expect(looks()).toEqual(["sketchbook light", "blush light", "kakao light"]);
 		await fireEvent.click(within(brightness).getByRole("radio", { name: "어둡게" }));
-		await waitFor(() => expect(looks()).toEqual(["sketchbook dark", "blush dark"]));
+		await waitFor(() => expect(looks()).toEqual(["sketchbook dark", "blush dark", "kakao dark"]));
 	});
 
 	it("저장에 실패하면 원래대로 돌리고 알린다", async () => {
@@ -246,7 +246,7 @@ describe("앱 뼈대", () => {
 			await fireEvent.input(daily, { target: { value: "많이" } });
 			await fireEvent.change(daily);
 			await waitFor(() => expect(screen.getByLabelText("하루 한도 ($)")).toHaveValue("1.5"));
-			await fireEvent.click(screen.getByRole("switch", { name: "스스로 부르기" }));
+			await fireEvent.click(screen.getByRole("switch", { name: "자동 호출" }));
 			await waitFor(async () => expect((await transport.commands.providerGetBudgetV1()).policy.autoPaidEnabled).toBe(true));
 		});
 	});
@@ -533,9 +533,9 @@ describe("앱 뼈대", () => {
 			const { main } = await open(transport);
 			const side = within(screen.getByRole("complementary", { name: "이야기 정보" }));
 			await fireEvent.click(side.getByRole("button", { name: /^공급자:/ }));
-			await fireEvent.input(side.getByRole("searchbox", { name: "찾기" }), { target: { value: "내 ai" } });
+			await fireEvent.input(side.getByRole("searchbox", { name: "검색" }), { target: { value: "내 ai" } });
 			expect(side.getAllByRole("option")).toHaveLength(1);
-			await fireEvent.keyDown(side.getByRole("searchbox", { name: "찾기" }), { key: "Enter" });
+			await fireEvent.keyDown(side.getByRole("searchbox", { name: "검색" }), { key: "Enter" });
 			expect(await side.findByText("mock/known")).toBeInTheDocument();
 			await fireEvent.click(side.getByRole("button", { name: /^모델:/ }));
 			await fireEvent.click(await side.findByRole("option", { name: /mock\/offered/ }));
@@ -810,11 +810,12 @@ describe("앱 뼈대", () => {
 		render(App, { transport });
 		await nav();
 		await fireEvent.keyDown(window, { key: "k", ctrlKey: true });
-		const ask = within(await screen.findByRole("dialog", { name: "대화 찾기" }));
+		const ask = within(await screen.findByRole("dialog", { name: "대화 검색" }));
 		await fireEvent.input(ask.getByRole("searchbox"), { target: { value: "없는 말" } });
 		expect(await ask.findByText("맞는 항목이 없습니다.")).toBeInTheDocument();
 		await fireEvent.input(ask.getByRole("searchbox"), { target: { value: "bookstore" } });
-		await fireEvent.click(await ask.findByRole("button", { name: /Bookstore Saturday/ }));
+		expect(within(await ask.findByRole("list", { name: "이야기" })).getByRole("button", { name: "Bookstore Saturday" })).toBeInTheDocument();
+		await fireEvent.click(await within(await ask.findByRole("list", { name: "검색된 메시지" })).findByRole("button"));
 		const main = within(screen.getByRole("main"));
 		await waitFor(() => expect(main.getByText(/meet at the bookstore/).closest("[data-seq]")).toHaveClass("marked"));
 	});
@@ -1056,7 +1057,7 @@ describe("앱 뼈대", () => {
 
 		it("챕터마다 그대로 보낼 메시지 수는 설정에서 정한다", async () => {
 			const transport = createMockTransport();
-			history.replaceState(null, "", "#/settings/context");
+			history.replaceState(null, "", "#/settings/prompts");
 			render(App, { transport });
 			await fireEvent.click(await screen.findByRole("button", { name: "늘리기" }));
 			await waitFor(async () => expect((await transport.commands.appSettingsGetV1()).chapterRecent).toBe(9));
@@ -1132,7 +1133,7 @@ describe("앱 뼈대", () => {
 			expect(main.queryByText("쓰는 중…")).toBeNull();
 		});
 
-		it("스스로 부르기가 꺼져 있으면 기억 정리 대신 설정으로 가는 길을 보여 준다", async () => {
+		it("자동 호출이 꺼져 있으면 기억 정리 대신 설정으로 가는 길을 보여 준다", async () => {
 			const { side, press } = await open("기억", c => c.providerSetBudgetPolicyV1({ autoPaidEnabled: false, dailyLimitMicrousd: null, monthlyLimitMicrousd: null }));
 			await side.findByText(/기억을 정리할 수 없습니다/);
 			expect(side.queryByRole("button", { name: "장면 읽고 기억하기" })).toBeNull();
@@ -1191,14 +1192,14 @@ describe("앱 뼈대", () => {
 			expect((await transport.commands.surfaceSnsListFeedV1({ storyId: "story-root", channel: "feed", viewerIds: ["person-me"] }))[0].comments).toHaveLength(1);
 		});
 
-		it("먼저 연락은 켜야 물어보고, 밤을 넘기는 일과는 이틀로 나뉜다", async () => {
+		it("선톡은 켜야 물어보고, 밤을 넘기는 일과는 이틀로 나뉜다", async () => {
 			const { transport, side, press, dialog, type } = await open("폰", async c => {
 				await c.scheduleSetProactivePolicyV1({ storyId: "story-root", enabled: false, quietStartMinute: 1380, quietEndMinute: 420, minCooldownMs: "1800000", busyDebounceMs: "300000", maxDailyProactive: 5, chattinessMilli: 500 });
 			});
 			const evaluate = vi.spyOn(transport.commands, "scheduleEvaluateAndEnqueueV1").mockResolvedValue({ decision: "quiet_hours", routineStatus: "free", scheduledEvent: null, submittedTasks: [] });
 			const routine = vi.spyOn(transport.commands, "scheduleUpsertRoutineV1");
 			await press("일과");
-			await fireEvent.click(await side.findByRole("switch", { name: "먼저 연락" }));
+			await fireEvent.click(await side.findByRole("switch", { name: "선톡" }));
 			await waitFor(() => expect(evaluate).toHaveBeenCalled());
 			await press("일과 더하기");
 			const ask = await dialog("일과");
@@ -1230,7 +1231,7 @@ describe("앱 뼈대", () => {
 			expect(await entry()).toMatchObject({ comment: "초록 문", keys: ["초록 문", "셋째 층"], enabled: true });
 			await fireEvent.click(again.getByRole("switch", { name: "초록 문 사용" }));
 			await waitFor(async () => expect(await entry()).toMatchObject({ enabled: false }));
-			await fireEvent.input(again.getByRole("searchbox", { name: "월드인포에서 찾기" }), { target: { value: "없는 말" } });
+			await fireEvent.input(again.getByRole("searchbox", { name: "월드인포 검색" }), { target: { value: "없는 말" } });
 			expect(again.queryByText("만지면 가끔 따뜻하다.")).toBeNull();
 			expect(side).toBeDefined();
 		});
@@ -1301,12 +1302,14 @@ describe("앱 뼈대", () => {
 		await waitFor(() => expect(draw).toHaveBeenCalledWith({ prompt: "a lighthouse in fog, soft light", storyId: "story-root", afterSeq: "1" }));
 	});
 
-	it("안내문을 고치고 처음대로 돌린다", async () => {
+	it("유틸 프롬프트를 고치고 처음대로 돌린다", async () => {
 		history.replaceState(null, "", "#/settings/prompts");
 		const transport = createMockTransport();
 		render(App, { transport });
 		const first = (await transport.commands.appSettingsGetV1()).utilityPrompts.ghostwrite;
-		const field = await screen.findByRole("textbox", { name: "대필" });
+		await screen.findByText("대필");
+		const field = screen.getByRole("textbox", { name: "대필", hidden: true });
+		expect(field.closest("details")).not.toHaveAttribute("open");
 		await fireEvent.input(field, { target: { value: "Write one short line." } });
 		await fireEvent.change(field);
 		await waitFor(async () => expect((await transport.commands.appSettingsGetV1()).utilityPrompts.ghostwrite).toBe("Write one short line."));
@@ -1315,23 +1318,123 @@ describe("앱 뼈대", () => {
 		await waitFor(async () => expect((await transport.commands.appSettingsGetV1()).utilityPrompts.ghostwrite).toBe(first));
 	});
 
-	it("테마를 복제해 색을 고치면 바로 입고, 지우면 기본 테마로 돌아온다", async () => {
+	describe("내 테마", () => {
+		async function gallery() {
+			history.replaceState(null, "", "#/settings/theme");
+			const transport = createMockTransport();
+			render(App, { transport });
+			const choose = async (theme: string, item: string) => {
+				await fireEvent.click(await screen.findByRole("button", { name: `${theme} 메뉴` }));
+				await fireEvent.click(await screen.findByRole("menuitem", { name: item }));
+			};
+			const mine = async () => await transport.commands.libraryListV1("theme", false);
+			await screen.findByRole("radiogroup", { name: "테마" });
+			return { transport, choose, mine };
+		}
+		it("앱의 테마는 복제만 되고, 복제한 것은 새 페이지에서 미리 보며 고치고 지운다", async () => {
+			const { choose, mine } = await gallery();
+			await fireEvent.click(screen.getByRole("button", { name: "Blush 메뉴" }));
+			expect(screen.queryByRole("menuitem", { name: "테마 편집" })).toBeNull();
+			await fireEvent.click(screen.getByRole("menuitem", { name: "복제" }));
+			await screen.findByRole("radio", { name: "Blush 사본" });
+			await choose("Blush 사본", "테마 편집");
+			const [{ id }] = await mine();
+			expect(location.hash).toBe(`#/settings/theme/${id}`);
+			const preview = await screen.findByRole("region", { name: "미리 보기" });
+			expect(preview.querySelector("[data-theme]")).toHaveAttribute("data-theme", id);
+			await fireEvent.input(screen.getByRole("textbox", { name: "이름" }), { target: { value: "바다" } });
+			await fireEvent.input(screen.getByLabelText("본문 바탕"), { target: { value: "#123456" } });
+			expect(document.getElementById("own-themes")!.textContent).toContain("--bg-main:#123456");
+			expect(document.documentElement.dataset.theme).toBe("sketchbook");
+			await waitFor(async () => expect((await mine())[0]).toMatchObject({ name: "바다" }), { timeout: 2000 });
+			await fireEvent.click(screen.getByRole("button", { name: "이 테마 쓰기" }));
+			await waitFor(() => expect(document.documentElement.dataset.theme).toBe(id));
+			await fireEvent.click(screen.getByRole("button", { name: "테마 갤러리로" }));
+			await choose("바다", "지우기…");
+			await fireEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "지우기" }));
+			await waitFor(() => expect(document.documentElement.dataset.theme).toBe("sketchbook"));
+			await waitFor(() => expect(document.getElementById("own-themes")!.textContent).toBe(""));
+		});
+		it("테마 파일을 가져오고, 다른 파일이면 알린다", async () => {
+			const { mine } = await gallery();
+			const bring = async (text: string) => {
+				vi.spyOn(HTMLInputElement.prototype, "click").mockImplementationOnce(function (this: HTMLInputElement) {
+					Object.defineProperty(this, "files", { value: [new File([text], "sea.json")] });
+					this.onchange?.(new Event("change"));
+				});
+				await fireEvent.click(screen.getByRole("button", { name: "파일에서 가져오기…" }));
+			};
+			await bring('{"prompts":[]}');
+			expect(await screen.findByRole("alert")).toHaveTextContent("테마 파일이 아닙니다");
+			expect(await mine()).toEqual([]);
+			await bring('{"light":{"bg-main":"#123456"},"dark":{}}');
+			expect(await screen.findByRole("radio", { name: "sea" })).toBeInTheDocument();
+		});
+	});
+
+	it("일코 모드를 켜면 고른 테마로 바뀌고, 끄면 쓰던 테마로 돌아온다", async () => {
+		history.replaceState(null, "", "#/settings/general");
+		const transport = createMockTransport();
+		await transport.commands.libraryUpsertV1({ id: "t-work", kind: "theme", name: "업무", scope: "global", enabled: true, sortOrder: 0, dataJson: JSON.stringify({ light: {}, dark: {} }) });
+		render(App, { transport });
+		const mode = await screen.findByRole("switch", { name: "일코 모드" });
+		const root = document.documentElement;
+		await fireEvent.click(mode);
+		await waitFor(() => expect(root.dataset.theme).toBe("kakao"));
+		expect(root).toHaveAttribute("data-bubbles");
+		expect((await transport.commands.notifyGetSettingsV1()).disguiseMode).toBe(true);
+		await fireEvent.input(screen.getByRole("textbox", { name: "알림 제목" }), { target: { value: "메모" } });
+		await fireEvent.change(screen.getByRole("textbox", { name: "알림 제목" }));
+		await waitFor(async () => expect((await transport.commands.notifyGetSettingsV1()).disguiseTitle).toBe("메모"));
+		await fireEvent.change(screen.getByRole("combobox", { name: "일코 모드 테마" }), { target: { value: "t-work" } });
+		await waitFor(() => expect(root.dataset.theme).toBe("t-work"));
+		expect(root).not.toHaveAttribute("data-bubbles");
+		await fireEvent.click(mode);
+		await waitFor(() => expect(root.dataset.theme).toBe("sketchbook"));
+		expect((await transport.commands.appSettingsGetV1()).theme).toBe("sketchbook");
+	});
+
+	it("설정에서 정한 글자 크기는 모든 이야기의 기본이 된다", async () => {
 		history.replaceState(null, "", "#/settings/theme");
 		const transport = createMockTransport();
 		render(App, { transport });
-		await fireEvent.click(await screen.findByRole("button", { name: "지금 테마를 복제해서 고치기" }));
-		const ask = within(await screen.findByRole("dialog", { name: "테마 고치기" }));
-		await fireEvent.input(ask.getByRole("textbox", { name: "이름" }), { target: { value: "바다" } });
-		await fireEvent.input(ask.getByLabelText("본문 바탕"), { target: { value: "#123456" } });
-		const mine = async () => (await transport.commands.libraryListV1("theme", false))[0];
-		await waitFor(async () => expect(await mine()).toMatchObject({ name: "바다" }), { timeout: 2000 });
-		const { id, dataJson } = await mine();
-		expect(JSON.parse(dataJson).light["bg-main"]).toBe("#123456");
-		expect(document.documentElement.dataset.theme).toBe(id);
-		expect(document.getElementById("own-themes")!.textContent).toContain("--bg-main:#123456");
-		await fireEvent.click(screen.getByRole("button", { name: "지우기", hidden: true }));
-		await waitFor(() => expect(document.documentElement.dataset.theme).toBe("sketchbook"));
-		await waitFor(() => expect(document.getElementById("own-themes")!.textContent).toBe(""));
+		await fireEvent.input(await screen.findByRole("slider", { name: "글자 크기 (%)" }), { target: { value: "120" } });
+		await waitFor(async () => expect((await transport.commands.appSettingsGetV1()).textLook.size).toBe(120), { timeout: 2000 });
+		expect(document.documentElement.style.getPropertyValue("--fs-story")).toBe("1.236rem");
+	});
+
+	it("프롬프트 설정에서 프리셋을 만들고 고치고 지운다", async () => {
+		history.replaceState(null, "", "#/settings/presets");
+		const transport = createMockTransport();
+		render(App, { transport });
+		const names = async () => (await transport.commands.libraryListV1("preset", false)).map(i => i.name);
+		const before = await names();
+		await screen.findByRole("heading", { level: 2, name: "프롬프트" });
+		expect(screen.getByRole("button", { name: "파일에서 가져오기…" })).toBeInTheDocument();
+		await fireEvent.click(screen.getByRole("button", { name: "새로 만들기" }));
+		await screen.findByRole("heading", { level: 2, name: "새 프리셋" });
+		expect(location.hash).toMatch(/^#\/settings\/presets\/./);
+		await fireEvent.click(screen.getByRole("button", { name: "새 프리셋 메뉴" }));
+		await fireEvent.click(await screen.findByRole("menuitem", { name: "지우기…" }));
+		await fireEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "지우기" }));
+		await waitFor(async () => expect(await names()).toEqual(before));
+		await screen.findByRole("heading", { level: 2, name: "프롬프트" });
+	});
+
+	it("라이브러리에서 저장된 이미지를 쓰는 곳별로 본다", async () => {
+		history.replaceState(null, "", "#/library");
+		const transport = createMockTransport();
+		const { sha256 } = await transport.commands.blobPutV1({ mimeType: "image/png", dataB64: "iVBORw0KGgo=" });
+		const all = (await transport.commands.blobListImagesV1()).length;
+		await transport.commands.personSetAssetsV1({ targetId: "person-yuna", avatarBlobSha256: sha256, backgroundBlobSha256: null, expressions: [] });
+		render(App, { transport });
+		await fireEvent.click(await screen.findByRole("radio", { name: "이미지" }));
+		const images = async () => within(await screen.findByRole("list", { name: "이미지" })).getAllByRole("listitem");
+		expect(await images()).toHaveLength(all);
+		expect(all).toBeGreaterThan(1);
+		await fireEvent.click(screen.getByRole("radio", { name: "인물" }));
+		await waitFor(async () => expect(await images()).toHaveLength(1));
+		expect((await images())[0]).toHaveTextContent("Yuna");
 	});
 
 	it("즐겨찾는 인물과 읽던 이야기가 홈에 나온다", async () => {

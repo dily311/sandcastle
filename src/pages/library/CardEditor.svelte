@@ -46,7 +46,7 @@
 </script>
 
 <p>{t("library.story_cardHelp")}</p>
-{#if !app.settings?.storyCards}<p>{t("cards.off")} <Button onclick={() => app.router.go({ page: "settings", tab: "context" })}>{t("cards.turnOn")}</Button></p>{/if}
+{#if !app.settings?.storyCards}<p>{t("cards.off")} <Button onclick={() => app.router.go({ page: "settings", tab: "prompts" })}>{t("cards.turnOn")}</Button></p>{/if}
 <TextField label={t("cards.tag")} placeholder="Ticket" bind:value={tag} />
 <TextField label={t("cards.when")} placeholder={t("cards.whenPlaceholder")} bind:value={description} />
 <section>

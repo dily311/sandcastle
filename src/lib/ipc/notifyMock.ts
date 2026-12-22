@@ -15,13 +15,6 @@ export const defaultNotifySettings: NotifySettingsV1_Serialize = {
 	disguiseBody: "",
 	disguiseIconPath: null,
 	soundMode: "default",
-	kinds: {
-		reply: true,
-		proactive: true,
-		task: true,
-		failure: true,
-		sync: true,
-	},
 	quietHours: {
 		enabled: false,
 		start: "23:00",
@@ -57,13 +50,6 @@ function mergeSettings(
 		disguiseBody: input.disguiseBody ?? current.disguiseBody,
 		disguiseIconPath: input.disguiseIconPath === undefined ? current.disguiseIconPath : input.disguiseIconPath,
 		soundMode: input.soundMode ?? current.soundMode,
-		kinds: {
-			reply: input.kinds?.reply ?? current.kinds.reply,
-			proactive: input.kinds?.proactive ?? current.kinds.proactive,
-			task: input.kinds?.task ?? current.kinds.task,
-			failure: input.kinds?.failure ?? current.kinds.failure,
-			sync: input.kinds?.sync ?? current.kinds.sync,
-		},
 		quietHours: {
 			enabled: input.quietHours?.enabled ?? current.quietHours.enabled,
 			start: input.quietHours?.start ?? current.quietHours.start,

@@ -1,14 +1,23 @@
 import type { AppSettingsV1_Serialize as Settings, LibraryItemV1_Serialize as Item } from "$/lib/bindings";
-import { cssOf } from "./themes";
-import { setLanguage } from "$/i18n/index.svelte";
+import { cssOf, themeOf } from "./themes";
+import { setLanguage, t } from "$/i18n/index.svelte";
 
-const builtIn = [
+export interface Dress {
+	id: string;
+	name: string;
+	/** Talks look like a messenger. */
+	bubbles?: boolean;
+}
+/** Worn in disguise mode until another is picked. */
+export const MESSENGER = "kakao";
+const builtIn: Dress[] = [
 	{ id: "sketchbook", name: "Sketchbook" },
 	{ id: "blush", name: "Blush" },
+	{ id: MESSENGER, name: "", bubbles: true },
 ];
 /** The app's own themes and those the person made. */
-let own = $state.raw<{ id: string; name: string }[]>([]);
-export const themes = () => [...builtIn, ...own];
+let own = $state.raw<Dress[]>([]);
+export const themes = (): Dress[] => [...builtIn.map(x => (x.id === MESSENGER ? { ...x, name: t("theme.kakao") } : x)), ...own];
 export const isBuiltIn = (id: string) => builtIn.some(x => x.id === id);
 export type Appearance = Pick<Settings, "theme" | "colorMode" | "language">;
 
@@ -22,7 +31,9 @@ let current: Appearance = { theme: "sketchbook", colorMode: "system", language: 
 function paint() {
 	const root = document.documentElement;
 	const isDark = current.colorMode === "dark" || (current.colorMode === "system" && dark().matches);
-	root.dataset.theme = themes().some(x => x.id === current.theme) ? current.theme : builtIn[0].id;
+	const worn = [...builtIn, ...own].find(x => x.id === current.theme) ?? builtIn[0];
+	root.dataset.theme = worn.id;
+	root.toggleAttribute("data-bubbles", worn.bubbles === true);
 	root.dataset.mode = mode = isDark ? "dark" : "light";
 	// Android draws its status icons over the page.
 	(window as { SandcastleBars?: { setDark(dark: boolean): void } }).SandcastleBars?.setDark(isDark);
@@ -46,7 +57,7 @@ export function restoreAppearance() {
 }
 
 const OWN = "sandcastle.themes";
-function wear(items: { id: string; name: string }[], css: string) {
+function wear(items: Dress[], css: string) {
 	let sheet = document.getElementById("own-themes");
 	if (!sheet) {
 		sheet = document.createElement("style");
@@ -60,7 +71,7 @@ function wear(items: { id: string; name: string }[], css: string) {
 /** Puts the person's themes into the page, and keeps them for the next start, before the library is there. */
 export function setOwnThemes(items: Pick<Item, "id" | "name" | "dataJson">[]) {
 	const css = cssOf(items);
-	const names = items.map(({ id, name }) => ({ id, name }));
+	const names = items.map(({ id, name, dataJson }) => ({ id, name, bubbles: themeOf({ dataJson }).bubbles }));
 	localStorage.setItem(OWN, JSON.stringify({ names, css }));
 	wear(names, css);
 }

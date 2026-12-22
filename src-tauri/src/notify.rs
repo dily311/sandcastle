@@ -37,18 +37,8 @@ const PREVIEW_MAX_CHARS: usize = 120;
 const TITLE_MAX_CHARS: usize = 80;
 const DISGUISE_BODY_MAX_CHARS: usize = 160;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum NotifyKind {
-    Reply,
-    Proactive,
-    Task,
-    Failure,
-    Sync,
-}
-
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct NotifyInput {
-    pub kind: Option<NotifyKind>,
     pub character_context: bool,
     pub target_name: String,
     pub fallback_body: String,
@@ -348,18 +338,8 @@ pub fn in_quiet_hours(quiet: &QuietHoursV1, now_min: u32) -> bool {
     }
 }
 
-pub fn allowed(cfg: &NotifySettingsV1, kind: NotifyKind, now_min: u32, bypass_quiet: bool) -> bool {
-    if !cfg.enabled {
-        return false;
-    }
-    let kind_on = match kind {
-        NotifyKind::Reply => cfg.kinds.reply,
-        NotifyKind::Proactive => cfg.kinds.proactive,
-        NotifyKind::Task => cfg.kinds.task,
-        NotifyKind::Failure => cfg.kinds.failure,
-        NotifyKind::Sync => cfg.kinds.sync,
-    };
-    kind_on && (bypass_quiet || !in_quiet_hours(&cfg.quiet_hours, now_min))
+pub fn allowed(cfg: &NotifySettingsV1, now_min: u32, bypass_quiet: bool) -> bool {
+    cfg.enabled && (bypass_quiet || !in_quiet_hours(&cfg.quiet_hours, now_min))
 }
 
 fn now_minutes() -> u32 {
@@ -504,7 +484,6 @@ pub fn send_test(app: &AppHandle, service: &NotifyService, input: NotifyTestInpu
         format!("{char_name}의 응답이 도착함")
     };
     let notify_input = NotifyInput {
-        kind: Some(NotifyKind::Reply),
         character_context: true,
         target_name: char_name,
         fallback_body,
@@ -569,7 +548,6 @@ pub fn on_task_lifecycle_changed(app: AppHandle, task_id: String, status: TaskSt
                     format!("{target_name}의 응답이 도착함")
                 };
                 NotifyInput {
-                    kind: Some(NotifyKind::Reply),
                     character_context: true,
                     target_name,
                     fallback_body,
@@ -600,7 +578,6 @@ pub fn on_task_lifecycle_changed(app: AppHandle, task_id: String, status: TaskSt
                     format!("{target_name}에게서 메시지가 옴")
                 };
                 NotifyInput {
-                    kind: Some(NotifyKind::Proactive),
                     character_context: true,
                     target_name,
                     fallback_body,
@@ -610,7 +587,6 @@ pub fn on_task_lifecycle_changed(app: AppHandle, task_id: String, status: TaskSt
                 }
             }
             (TaskStatus::Completed, "sync_run_v1") => NotifyInput {
-                kind: Some(NotifyKind::Sync),
                 character_context: false,
                 target_name: if en { "Sync" } else { "동기화" }.to_owned(),
                 fallback_body: if en { "Sync completed" } else { "동기화가 완료되었습니다" }.to_owned(),
@@ -619,7 +595,6 @@ pub fn on_task_lifecycle_changed(app: AppHandle, task_id: String, status: TaskSt
                 open: NotifyOpenPayloadV1::default(),
             },
             (TaskStatus::Failed, _) => NotifyInput {
-                kind: Some(NotifyKind::Failure),
                 character_context: false,
                 target_name: default_app_title(&cfg.language).to_owned(),
                 fallback_body: if en {
@@ -635,10 +610,7 @@ pub fn on_task_lifecycle_changed(app: AppHandle, task_id: String, status: TaskSt
             _ => return,
         };
 
-        let Some(kind) = input.kind else {
-            return;
-        };
-        if !allowed(&cfg, kind, now_minutes(), false) {
+        if !allowed(&cfg, now_minutes(), false) {
             return;
         }
         if app_in_front(&app) || state.notify.viewing_target(input.open.story_id.as_deref(), input.open.channel.as_deref()) {
@@ -951,7 +923,6 @@ mod tests {
         std::fs::write(&custom_img, b"png").unwrap();
 
         let input = NotifyInput {
-            kind: Some(NotifyKind::Reply),
             character_context: true,
             target_name: "유나".into(),
             fallback_body: "유나의 응답이 도착함".into(),
@@ -1010,7 +981,7 @@ mod tests {
     }
 
     #[test]
-    fn quiet_hours_kinds_focus_and_atomic_settings_persistence() {
+    fn quiet_hours_focus_and_atomic_settings_persistence() {
         let night = QuietHoursV1 {
             enabled: true,
             start: "23:00".into(),
@@ -1021,12 +992,10 @@ mod tests {
         assert!(!in_quiet_hours(&night, 12 * 60));
 
         let mut cfg = NotifySettingsV1::default();
-        assert!(allowed(&cfg, NotifyKind::Reply, 0, false));
-        cfg.kinds.proactive = false;
-        assert!(!allowed(&cfg, NotifyKind::Proactive, 12 * 60, true));
+        assert!(allowed(&cfg, 0, false));
         cfg.quiet_hours = night;
-        assert!(!allowed(&cfg, NotifyKind::Reply, 0, false));
-        assert!(allowed(&cfg, NotifyKind::Reply, 0, true));
+        assert!(!allowed(&cfg, 0, false));
+        assert!(allowed(&cfg, 0, true));
 
         let dir = tempfile::tempdir().unwrap();
         let svc = NotifyService::open(dir.path());
@@ -1089,7 +1058,6 @@ mod tests {
         let resolved = resolve_notification(
             &cfg,
             &NotifyInput {
-                kind: Some(NotifyKind::Reply),
                 character_context: true,
                 target_name: "유나".into(),
                 fallback_body: "유나의 응답이 도착함".into(),

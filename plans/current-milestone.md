@@ -55,7 +55,7 @@
 - 오른쪽 칸은 `src/app/side`다. 개요와 컨텍스트의 배치는 1.0을 따른다. 나머지 탭의 배치는 `참고용/sandcastle-v2`(git 제외, 이 컴퓨터에만 있다)를 따랐다. 탭 순서는 이 창의 것이라 `layout.tabs`에 둔다. 900px 이하에서는 화면 전체를 차지한다. 새 탭은 `RightSidebar.svelte`의 `all`에 더한다. 1.0의 자물쇠는 두지 않는다: 이야기의 값은 언제나 그 이야기의 것이다.
 - 메모와 작가 노트는 이야기 `metaJson`의 `memo`와 `authorNote: { text, depth }`다. 작가 노트만 프롬프트에 들어간다.
 - 서술 방식은 이야기 `metaJson`의 `narrator: { view, focusId }`다(`app.telling(id)`). `characters`가 아니면 답에 인물이 붙지 않는다. 아는 범위는 백엔드가 정한다: `omniscient`는 모든 채널과 기억, `limited`·`observer`·`first_person`은 시점 인물이 겪은 것만. 전지적 서술자는 "겪은 것 밖을 보지 않는다"의 단 하나뿐인 예외이고, 사용자가 고른 것이다. 등장인물이 없으면 기본이 전지적이다. 지시문은 앱 설정의 `narrator*`.
-- 챕터의 요약과 배너는 이야기 `metaJson`의 `chapters: { summaries, banners }`다. 그대로 보낼 메시지 수는 앱 설정의 `chapterRecent`다(설정 > 컨텍스트). 열쇠는 챕터 사건의 `seq`이고, 첫 챕터 앞은 `"0"`이다. 요약은 다음 챕터가 시작된 뒤부터 쓰이고, 그 챕터를 모두 겪지 않은 사람에게는 쓰지 않는다(`prompt.rs`의 `Chapters`).
+- 챕터의 요약과 배너는 이야기 `metaJson`의 `chapters: { summaries, banners }`다. 그대로 보낼 메시지 수는 앱 설정의 `chapterRecent`다(설정 > 유틸 프롬프트). 열쇠는 챕터 사건의 `seq`이고, 첫 챕터 앞은 `"0"`이다. 요약은 다음 챕터가 시작된 뒤부터 쓰이고, 그 챕터를 모두 겪지 않은 사람에게는 쓰지 않는다(`prompt.rs`의 `Chapters`).
 - 고정과 폴더는 이야기 `metaJson`의 `pinned`와 `folder`(이름)다. 폴더는 든 이야기가 없으면 사라진다.
 - 이야기마다 다른 모양은 `metaJson`의 `look`, 등장인물 순서는 `castOrder`다.
 - 다른 칸에서 본문의 한 자리로 갈 때는 `app.show(이야기, seq)`를 쓴다. 본문 밖에서 사건을 썼으면 `app.touch()`로 알린다.
@@ -74,8 +74,11 @@
 - 이야기에서 일어난 일이 아닌 사건은 `people.ts`의 `isNote`와 `prompt.rs`의 `is_note`에 함께 적는다. 그린 그림(`illustration`)도 여기에 든다.
 - 입력칸의 바탕은 `var(--field)`다. 흰 바탕에 놓이는 곳(대화 상자, 서재)은 `--bg-sunken`으로 바꾼다.
 - 창을 닫으며 그 창의 값을 쓸 때는 값을 먼저 쓰고 닫는다. 닫은 뒤에는 `{@const}`가 비어 있다.
-- 번역·음성·그림과 "먼저 연락"은 켜는 것이 동의다. 앞의 셋은 켠 뒤에도 누를 때만 부른다. 챕터 요약 쓰기는 누르는 것이 동의다.
+- 번역·음성·그림과 "선톡"은 켜는 것이 동의다. 앞의 셋은 켠 뒤에도 누를 때만 부른다. 챕터 요약 쓰기는 누르는 것이 동의다.
 - 큰 파일은 `fileOutV1` 자리에 백엔드가 쓰고 `saveWritten()`이 건넨다. Android는 화면을 거치지 않고 바로 옮긴다.
+- 일코 모드는 알림 설정의 `disguiseMode` 하나다. 켜지면 `theme` 대신 `disguiseTheme`(처음은 `kakao`)를 입는다. 말풍선은 테마의 `bubbles`이고 `<html data-bubbles>`로 나간다. 이야기 바탕은 `--bg-chat`이다.
+- 본문 모양의 기본값은 앱 설정의 `textLook`이고, 이야기의 `look`이 덮는다.
+- 화면 말: 찾기 대신 "검색", 먼저 연락 대신 "선톡", 앱의 지시문은 "유틸 프롬프트", 이야기 프리셋은 설정에서 "프롬프트"다. 대화 검색(Ctrl+K)이 이야기 제목도 찾으므로 왼쪽 목록에는 검색칸을 두지 않는다.
 - 내 테마는 라이브러리의 `theme`이고 `#rrggbb`만 담는다. 다음 시작 때 바로 입도록 `localStorage`에도 둔다.
 - `tauri.conf.json`의 `dangerousDisableAssetCspModification`은 `style-src`에만 둔다. 없으면 Tauri의 nonce가 `unsafe-inline`을 무효로 만들어, 내 테마와 격리 프레임의 스타일이 실제 앱에서만 사라진다. 브라우저 시험으로는 보이지 않는다.
 - 새 설정은 `src/pages/settings`에 화면을 더하고 `settingsTabs`에 올린다.

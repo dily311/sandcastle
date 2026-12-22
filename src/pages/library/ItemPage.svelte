@@ -45,10 +45,6 @@
 		display: flex;
 		flex-direction: column;
 		gap: var(--space-4);
-		width: 100%;
-		max-width: 44rem;
-		margin: 0 auto;
-		padding: var(--space-2) var(--space-5) var(--space-8);
 	}
 	header {
 		display: flex;

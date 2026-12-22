@@ -46,6 +46,8 @@
 	}
 	/** Every branch holds what came before it. Once is enough, in the story where it was written. */
 	const shown = $derived(here ? hits.filter(h => h.storyId === storyId) : hits.filter(h => h.event.ownerStoryId === h.storyId));
+	/** Stories by their title. */
+	const titled = $derived(done && !here ? app.stories.filter(s => s.title.toLocaleLowerCase().includes(done.toLocaleLowerCase())) : []);
 	/** The words with a little around them. */
 	function around(body: string): [string, string, string] {
 		const text = plain(body);
@@ -60,6 +62,11 @@
 	<!-- svelte-ignore a11y_autofocus -->
 	<TextField label={t("search.words")} bare type="search" autofocus placeholder={t("search.words")} bind:value={query} />
 	{#if storyId}<RadioGroup label={t("search.where")} value={here ? "here" : "all"} options={[{ value: "here", label: t("side.thisStory") }, { value: "all", label: t("search.all") }]} onchange={value => (here = value === "here")} />{/if}
+	{#if titled.length}
+		<ul aria-label={t("search.stories")}>
+			{#each titled as story (story.id)}<li><button type="button" onclick={() => (app.router.go({ page: "story", id: story.id }), onclose())}><b>{story.title}</b></button></li>{/each}
+		</ul>
+	{/if}
 	<ul aria-label={t("search.found")}>
 		{#each shown as hit (`${hit.storyId}:${hit.event.seq}`)}
 			{@const [before, match, after] = around(hit.event.body)}
@@ -70,7 +77,7 @@
 				</button>
 			</li>
 		{:else}
-			{#if done}<li class="none">{t("common.noMatch")}</li>{/if}
+			{#if done && !titled.length}<li class="none">{t("common.noMatch")}</li>{/if}
 		{/each}
 	</ul>
 </Dialog>

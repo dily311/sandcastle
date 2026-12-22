@@ -77,13 +77,15 @@ export function tellingOf(story: { metaJson: string }): { view: View | null; foc
 /** The event that says its actor was told the story up to there. */
 export const CAUGHT_UP = "caught_up";
 
-/** How the text of a story looks. Null follows the app. */
+/** How the text of a story looks. Null follows the app, and so does "sans". */
 export interface Look {
 	size: number | null;
 	width: number | null;
 	line: number | null;
 	font: "sans" | "serif";
 }
+export const PLAIN: Look = { size: null, width: null, line: null, font: "sans" };
+export const isPlain = (look: Look) => look.size === null && look.width === null && look.line === null && look.font === "sans";
 export function lookOf(story: { metaJson: string }): Look {
 	const saved = object(parse(story.metaJson).look);
 	const number = (value: unknown) => (typeof value === "number" && Number.isFinite(value) ? value : null);

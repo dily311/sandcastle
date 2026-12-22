@@ -1,6 +1,6 @@
 /* Sandcastle v3 design tokens.
    Usage: import once (e.g. in app.css). On <html>, or on any part that previews a theme, set both:
-     data-theme = "sketchbook" (default) | "blush"   -> which palette
+     data-theme = "sketchbook" (default) | "blush" | "kakao"   -> which palette
      data-mode  = "light" (default) | "dark"          -> light or dark version of it
    Every theme defines the same color variables below, so components never change: grounds and text,
    the accent, and eight hues, each strong (--red) and soft (--red-soft).
@@ -66,6 +66,7 @@
 /* Theme: Sketchbook (default) */
 :root,
 [data-theme="sketchbook"][data-mode="light"] {
+  --bg-chat: var(--bg-main);
   --bg-app: #E9E9E6;
   --bg-sidebar: #F6F6F3;
   --bg-main: #FCFCFA;
@@ -100,6 +101,7 @@
 }
 
 [data-theme="sketchbook"][data-mode="dark"] {
+  --bg-chat: var(--bg-main);
   --bg-app: #101010;
   --bg-sidebar: #171717;
   --bg-main: #1C1C1C;
@@ -135,6 +137,7 @@
 
 /* Theme: Blush */
 [data-theme="blush"][data-mode="light"] {
+  --bg-chat: var(--bg-main);
   --bg-app: #F2E3DB;
   --bg-sidebar: #F7ECE6;
   --bg-main: #FCF6F2;
@@ -169,6 +172,7 @@
 }
 
 [data-theme="blush"][data-mode="dark"] {
+  --bg-chat: var(--bg-main);
   --bg-app: #211816;
   --bg-sidebar: #291E1B;
   --bg-main: #1B1412;
@@ -200,6 +204,77 @@
   --blue-soft: #2F3250;
   --purple: #C7AEDC;
   --purple-soft: #3C2F48;
+}
+
+/* Theme: a messenger, for disguise mode */
+[data-theme="kakao"][data-mode="light"] {
+  --bg-chat: #BACEE0;
+  --bg-app: #ECECED;
+  --bg-sidebar: #F7F7F8;
+  --bg-main: #FFFFFF;
+  --bg-sunken: #F3F3F4;
+  --bg-hover: #EAEAEB;
+  --bg-active: #E2E2E4;
+  --text-primary: #191919;
+  --text-secondary: #55585C;
+  --accent: #FEE500;
+  --accent-contrast: #191919;
+  --accent-soft: #FFF5A6;
+  --mood-ink: #191919;
+  --focus-ring: #191919;
+  --disabled-opacity: 0.5;
+  --overlay: rgba(20, 20, 20, 0.35);
+  --red: #A3372A;
+  --red-soft: #F4DAD6;
+  --pink: #D9678F;
+  --pink-soft: #FAD9E4;
+  --orange: #E08A4F;
+  --orange-soft: #F9D0BC;
+  --yellow: #F3CF6B;
+  --yellow-soft: #FCEDC2;
+  --green: #2F9468;
+  --green-soft: #C5ECDB;
+  --sky: #3E9CC4;
+  --sky-soft: #CDE8F5;
+  --blue: #5B6BD6;
+  --blue-soft: #D9DEFB;
+  --purple: #8B5FC7;
+  --purple-soft: #E6DAF8;
+}
+
+[data-theme="kakao"][data-mode="dark"] {
+  --bg-chat: #17181A;
+  --bg-app: #101011;
+  --bg-sidebar: #1B1C1E;
+  --bg-main: #242527;
+  --bg-sunken: #2F3033;
+  --bg-hover: #38393D;
+  --bg-active: #414347;
+  --text-primary: #F2F2F2;
+  --text-secondary: #B2B4B8;
+  --accent: #FEE500;
+  --accent-contrast: #191919;
+  --accent-soft: #4A4310;
+  --mood-ink: #191919;
+  --focus-ring: #FEE500;
+  --disabled-opacity: 0.5;
+  --overlay: rgba(0, 0, 0, 0.5);
+  --red: #F09A86;
+  --red-soft: #4A2A24;
+  --pink: #F0A3BE;
+  --pink-soft: #4A2A37;
+  --orange: #EDA88A;
+  --orange-soft: #4A3022;
+  --yellow: #E9C764;
+  --yellow-soft: #3E3520;
+  --green: #8ED3B4;
+  --green-soft: #1F3D31;
+  --sky: #8CC9E6;
+  --sky-soft: #1F3843;
+  --blue: #9AA6EE;
+  --blue-soft: #2A3054;
+  --purple: #C0A3EC;
+  --purple-soft: #382B4E;
 }
 
 /* What the colors mean. A theme only names its hues above; everything else takes them from here.

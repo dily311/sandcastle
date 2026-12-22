@@ -143,6 +143,19 @@ impl Context {
             Ok(json!({"sha256":b.sha256,"byteLen":b.byte_len,"mimeType":b.mime_type,"createdAt":b.created_at.to_string()}))
         }).await
     }
+    /// Every picture kept here, newest first.
+    pub async fn blob_images(&self) -> Result<Value> {
+        self.db
+            .execute_read(|tx| {
+                let mut stmt = tx.prepare("SELECT sha256,mime_type,byte_len,created_at FROM sync_blobs WHERE mime_type LIKE 'image/%' ORDER BY created_at DESC,sha256")?;
+                let rows = stmt.query_map([], Blob::row)?.collect::<rusqlite::Result<Vec<_>>>()?;
+                Ok(rows
+                    .iter()
+                    .map(|b| json!({"sha256":b.sha256,"byteLen":b.byte_len,"mimeType":b.mime_type,"createdAt":b.created_at.to_string()}))
+                    .collect())
+            })
+            .await
+    }
     pub async fn blob_get(&self, hash: String) -> Result<Value> {
         if !valid_hash(&hash) {
             return Err(Domain("BLOB_INVALID_HASH"));

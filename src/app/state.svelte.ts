@@ -4,6 +4,7 @@ import type {
 	CatalogModelV1_Serialize as CatalogModel,
 	ClockDriverV1 as ClockDriver,
 	AppSettingsV1_Serialize as Settings,
+	NotifySettingsV1_Serialize as Notify,
 	PersonRecordV1_Serialize as Person,
 	StoryRecordV1_Serialize as Story,
 } from "$/lib/bindings";
@@ -11,7 +12,7 @@ import type { TaskTransport } from "$/lib/ipc/transport";
 import { createTaskStore } from "$/lib/taskStore.svelte";
 import { t } from "$/i18n/index.svelte";
 import { showError, showInfo } from "$/ui/notices.svelte";
-import { applyAppearance, setOwnThemes } from "./appearance.svelte";
+import { applyAppearance, MESSENGER, setOwnThemes } from "./appearance.svelte";
 import { asPng, base64, pick, saveFile, shrink, stage } from "./files";
 import { createFonts } from "./fonts";
 import { createLibrary } from "./library.svelte";
@@ -22,7 +23,9 @@ import { createPictures } from "./pictures";
 import { createMarks } from "./marks.svelte";
 import { createProviders } from "./providers.svelte";
 import { createRouter } from "./router.svelte";
+import { lookFrom, wearLook } from "./side/look";
 import { createSpeech } from "./speech.svelte";
+import type { Theme } from "./themes";
 
 export interface NewStory {
 	title: string;
@@ -44,6 +47,7 @@ export function createApp(transport: TaskTransport) {
 	const library = createLibrary(commands);
 	const fonts = createFonts(library, pictures);
 	let settings = $state.raw<Settings | null>(null);
+	let notify = $state.raw<Notify | null>(null);
 	let stories = $state.raw<Story[]>([]);
 	let people = $state.raw<Person[]>([]);
 	let casts = $state.raw(new Map<string, string[]>());
@@ -75,7 +79,13 @@ export function createApp(transport: TaskTransport) {
 	}
 	function show(next: Settings) {
 		settings = next;
-		applyAppearance(next);
+		dress();
+	}
+	/** Disguise mode wears its own theme over the picked one. */
+	function dress() {
+		if (!settings) return;
+		applyAppearance({ ...settings, theme: notify?.disguiseMode ? settings.disguiseTheme : settings.theme });
+		wearLook(lookFrom(settings.textLook));
 	}
 	/** In the order the person gave them, then as they were added. */
 	function castOf(id: string): string[] {
@@ -88,8 +98,9 @@ export function createApp(transport: TaskTransport) {
 	}
 	async function load() {
 		try {
-			const [saved, ...lists] = await Promise.all([
+			const [saved, notices, ...lists] = await Promise.all([
 				commands.appSettingsGetV1(),
+				commands.notifyGetSettingsV1(),
 				commands.storyListV1(false),
 				commands.storyListPeopleV1(false),
 				commands.storyCastsV1(),
@@ -97,6 +108,7 @@ export function createApp(transport: TaskTransport) {
 			]);
 			[stories, people] = lists;
 			casts = new Map(lists[2].map(c => [c.storyId, c.personIds]));
+			notify = notices;
 			show(saved);
 			void fonts.apply(saved);
 			void library.load().then(() => setOwnThemes(library.all("theme")), () => {});
@@ -119,6 +131,24 @@ export function createApp(transport: TaskTransport) {
 		speech: createSpeech(commands),
 		get settings() {
 			return settings;
+		},
+		get notify() {
+			return notify;
+		},
+		async changeNotify(patch: Partial<Notify>) {
+			if (!notify) return false;
+			const before = notify;
+			notify = { ...notify, ...patch };
+			dress();
+			try {
+				notify = await commands.notifySetSettingsV1(notify);
+				return true;
+			} catch (error) {
+				notify = before;
+				dress();
+				showError(t("error.save"), error);
+				return false;
+			}
 		},
 		/** Newest first, without branches: those live inside their story. */
 		get stories() {
@@ -493,7 +523,7 @@ export function createApp(transport: TaskTransport) {
 		found: () => void (sought = null),
 		person: (id: string | null) => people.find(p => p.id === id),
 		/** Shows the choice at once and takes it back if it cannot be saved. */
-		async change(patch: Partial<Pick<Settings, "theme" | "colorMode" | "language" | "defaultProfileId" | "defaultPersonaId" | "media" | "chapterRecent" | "storyCards" | "appFontId" | "textFontId" | "monoFontId" | "deletePermanently">>) {
+		async change(patch: Partial<Pick<Settings, "theme" | "disguiseTheme" | "textLook" | "colorMode" | "language" | "defaultProfileId" | "defaultPersonaId" | "media" | "chapterRecent" | "storyCards" | "appFontId" | "textFontId" | "monoFontId" | "deletePermanently">>) {
 			if (!settings) return;
 			const before = settings;
 			show({ ...settings, ...patch });
@@ -505,6 +535,17 @@ export function createApp(transport: TaskTransport) {
 				show(before);
 				showError(t("error.save"), error);
 			}
+		},
+		async addTheme(name: string, theme: Theme) {
+			const made = await library.add("theme", name, theme);
+			if (made) setOwnThemes(library.all("theme"));
+			return made;
+		},
+		async removeTheme(id: string) {
+			if (settings?.theme === id) await this.change({ theme: "sketchbook" });
+			if (settings?.disguiseTheme === id) await this.change({ disguiseTheme: MESSENGER });
+			await library.remove(id);
+			setOwnThemes(library.all("theme"));
 		},
 		async savePrompt(key: keyof Settings["utilityPrompts"], text: string) {
 			try {

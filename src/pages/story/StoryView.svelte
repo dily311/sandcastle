@@ -310,6 +310,7 @@
 		flex: 1;
 		flex-direction: column;
 		min-height: 0;
+		background: var(--bg-chat);
 	}
 	.scroller {
 		flex: 1;

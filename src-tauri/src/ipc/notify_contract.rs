@@ -13,28 +13,6 @@ pub enum NotifySoundModeV1 {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase", default)]
-pub struct NotifyKindsV1 {
-    pub reply: bool,
-    pub proactive: bool,
-    pub task: bool,
-    pub failure: bool,
-    pub sync: bool,
-}
-
-impl Default for NotifyKindsV1 {
-    fn default() -> Self {
-        Self {
-            reply: true,
-            proactive: true,
-            task: true,
-            failure: true,
-            sync: true,
-        }
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
-#[serde(rename_all = "camelCase", default)]
 pub struct QuietHoursV1 {
     pub enabled: bool,
     pub start: String,
@@ -64,7 +42,6 @@ pub struct NotifySettingsV1 {
     /// Optional local image path used as notification icon when disguise_mode is enabled.
     pub disguise_icon_path: Option<String>,
     pub sound_mode: NotifySoundModeV1,
-    pub kinds: NotifyKindsV1,
     pub quiet_hours: QuietHoursV1,
     /// UI language ("ko" or "en") used for neutral fallback labels.
     pub language: String,
@@ -79,7 +56,6 @@ impl Default for NotifySettingsV1 {
             disguise_body: String::new(),
             disguise_icon_path: None,
             sound_mode: NotifySoundModeV1::Default,
-            kinds: NotifyKindsV1::default(),
             quiet_hours: QuietHoursV1::default(),
             language: "ko".to_owned(),
         }

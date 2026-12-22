@@ -82,6 +82,7 @@ export const commands = {
 	syncResolveConflictV1: (input: SyncResolveConflictInputV1, options?: InvokeOptions) => __TAURI_INVOKE<SyncMergeRecordV1_Serialize>("sync_resolve_conflict_v1", { input }, options),
 	blobPutV1: (input: BlobPutInputV1, options?: InvokeOptions) => __TAURI_INVOKE<BlobRecordV1>("blob_put_v1", { input }, options),
 	blobGetV1: (input: BlobGetInputV1, options?: InvokeOptions) => __TAURI_INVOKE<BlobDataV1>("blob_get_v1", { input }, options),
+	blobListImagesV1: (options?: InvokeOptions) => __TAURI_INVOKE<BlobRecordV1[]>("blob_list_images_v1", undefined, options),
 	backupExportV1: (input: BackupExportInputV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<BackupExportResultV1>("backup_export_v1", { input }, options),
 	backupInspectV1: (input: BackupInspectInputV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<BackupManifestV1_Serialize>("backup_inspect_v1", { input }, options),
 	backupRestoreV1: (input: BackupRestoreInputV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<BackupRestoreResultV1>("backup_restore_v1", { input }, options),
@@ -217,6 +218,8 @@ export type AppSettingsPatchV1 = AppSettingsPatchV1_Serialize | AppSettingsPatch
 export type AppSettingsPatchV1_Deserialize = {
 	language?: string | null,
 	theme?: string | null,
+	disguiseTheme?: string | null,
+	textLook?: TextLookV1_Deserialize | null,
 	colorMode?: ColorModeV1 | null,
 	defaultProfileId?: string | null,
 	clearDefaultProfile?: boolean | null,
@@ -240,6 +243,8 @@ export type AppSettingsPatchV1_Deserialize = {
 export type AppSettingsPatchV1_Serialize = {
 	language: string | null,
 	theme: string | null,
+	disguiseTheme: string | null,
+	textLook: TextLookV1_Serialize | null,
 	colorMode: ColorModeV1 | null,
 	defaultProfileId: string | null,
 	clearDefaultProfile: boolean | null,
@@ -266,7 +271,10 @@ export type AppSettingsV1_Deserialize = {
 	language?: string,
 	/**  A theme name from the interface. */
 	theme?: string,
+	/**  Worn in place of `theme` in disguise mode. */
+	disguiseTheme?: string,
 	colorMode?: ColorModeV1,
+	textLook?: TextLookV1_Deserialize,
 	defaultProfileId?: string | null,
 	defaultModel?: string | null,
 	/**  Who the person is in a new story. */
@@ -290,7 +298,10 @@ export type AppSettingsV1_Serialize = {
 	language: string,
 	/**  A theme name from the interface. */
 	theme: string,
+	/**  Worn in place of `theme` in disguise mode. */
+	disguiseTheme: string,
 	colorMode: ColorModeV1,
+	textLook: TextLookV1_Serialize,
 	defaultProfileId: string | null,
 	defaultModel: string | null,
 	/**  Who the person is in a new story. */
@@ -1694,24 +1705,6 @@ export type NotifyFocusInputV1_Serialize = {
 	channel: string | null,
 };
 
-export type NotifyKindsV1 = NotifyKindsV1_Serialize | NotifyKindsV1_Deserialize;
-
-export type NotifyKindsV1_Deserialize = {
-	reply?: boolean,
-	proactive?: boolean,
-	task?: boolean,
-	failure?: boolean,
-	sync?: boolean,
-};
-
-export type NotifyKindsV1_Serialize = {
-	reply: boolean,
-	proactive: boolean,
-	task: boolean,
-	failure: boolean,
-	sync: boolean,
-};
-
 export type NotifyOpenPayloadV1 = NotifyOpenPayloadV1_Serialize | NotifyOpenPayloadV1_Deserialize;
 
 export type NotifyOpenPayloadV1_Deserialize = {
@@ -1766,7 +1759,6 @@ export type NotifySettingsV1_Deserialize = {
 	/**  Optional local image path used as notification icon when disguise_mode is enabled. */
 	disguiseIconPath?: string | null,
 	soundMode?: NotifySoundModeV1,
-	kinds?: NotifyKindsV1_Deserialize,
 	quietHours?: QuietHoursV1_Deserialize,
 	/**  UI language ("ko" or "en") used for neutral fallback labels. */
 	language?: string,
@@ -1783,7 +1775,6 @@ export type NotifySettingsV1_Serialize = {
 	/**  Optional local image path used as notification icon when disguise_mode is enabled. */
 	disguiseIconPath: string | null,
 	soundMode: NotifySoundModeV1,
-	kinds: NotifyKindsV1_Serialize,
 	quietHours: QuietHoursV1_Serialize,
 	/**  UI language ("ko" or "en") used for neutral fallback labels. */
 	language: string,
@@ -3309,6 +3300,31 @@ export type TavernImportResultV1_Serialize = {
 	createdPerson: PersonRecordV1_Serialize | null,
 	createdItems: LibraryItemV1_Serialize[],
 	alternateGreetingCount: number,
+};
+
+/**  How story text looks unless a story says otherwise. None is the look of the app. */
+export type TextLookV1 = TextLookV1_Serialize | TextLookV1_Deserialize;
+
+/**  How story text looks unless a story says otherwise. None is the look of the app. */
+export type TextLookV1_Deserialize = {
+	/**  Percent. */
+	size?: number | null,
+	/**  Rem. */
+	width?: number | null,
+	/**  Hundredths. */
+	line?: number | null,
+	serif?: boolean,
+};
+
+/**  How story text looks unless a story says otherwise. None is the look of the app. */
+export type TextLookV1_Serialize = {
+	/**  Percent. */
+	size: number | null,
+	/**  Rem. */
+	width: number | null,
+	/**  Hundredths. */
+	line: number | null,
+	serif: boolean,
 };
 
 export type TimelinePageInputV1 = TimelinePageInputV1_Serialize | TimelinePageInputV1_Deserialize;

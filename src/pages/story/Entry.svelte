@@ -152,6 +152,24 @@
 		border-radius: var(--radius-sm);
 		background: var(--accent-soft);
 	}
+	:global([data-bubbles]) .body {
+		width: fit-content;
+		padding: var(--space-2) var(--space-3);
+		border-radius: var(--radius-sm);
+		background: var(--bg-main);
+	}
+	:global([data-bubbles]) .mine {
+		max-width: 85%;
+		margin-left: auto;
+	}
+	:global([data-bubbles]) .mine .body {
+		margin-left: auto;
+		background: var(--accent);
+		color: var(--accent-contrast);
+	}
+	:global([data-bubbles]) .mine :global(:is(.line, .head)) {
+		flex-direction: row-reverse;
+	}
 	.translated {
 		margin-top: var(--space-1);
 		color: var(--text-secondary);

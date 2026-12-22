@@ -18,11 +18,6 @@
 	let soundMode = $state<NotifySoundModeV1>("default");
 	let language = $state("ko");
 
-	let kindReply = $state(true);
-	let kindProactive = $state(true);
-	let kindTask = $state(true);
-	let kindFailure = $state(true);
-	let kindSync = $state(true);
 
 	let quietEnabled = $state(false);
 	let quietStart = $state("23:00");
@@ -42,11 +37,6 @@
 		disguiseIconPath = s.disguiseIconPath ?? "";
 		soundMode = s.soundMode;
 		language = s.language;
-		kindReply = s.kinds.reply;
-		kindProactive = s.kinds.proactive;
-		kindTask = s.kinds.task;
-		kindFailure = s.kinds.failure;
-		kindSync = s.kinds.sync;
 		quietEnabled = s.quietHours.enabled;
 		quietStart = s.quietHours.start;
 		quietEnd = s.quietHours.end;
@@ -62,13 +52,6 @@
 			disguiseIconPath: disguiseIconPath.trim() || null,
 			soundMode,
 			language,
-			kinds: {
-				reply: kindReply,
-				proactive: kindProactive,
-				task: kindTask,
-				failure: kindFailure,
-				sync: kindSync,
-			},
 			quietHours: {
 				enabled: quietEnabled,
 				start: quietStart,
@@ -153,16 +136,6 @@
 							<option value="en">en</option>
 						</select>
 					</label>
-				</div>
-
-				<div class="divider"></div>
-				<small>Notification kinds</small>
-				<div class="row">
-					<label class="check"><input type="checkbox" bind:checked={kindReply} {disabled} /> reply</label>
-					<label class="check"><input type="checkbox" bind:checked={kindProactive} {disabled} /> proactive</label>
-					<label class="check"><input type="checkbox" bind:checked={kindTask} {disabled} /> task</label>
-					<label class="check"><input type="checkbox" bind:checked={kindFailure} {disabled} /> failure</label>
-					<label class="check"><input type="checkbox" bind:checked={kindSync} {disabled} /> sync</label>
 				</div>
 
 				<div class="divider"></div>

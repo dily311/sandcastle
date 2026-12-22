@@ -14,7 +14,6 @@
 	const app = useApp();
 	const view = createStoryView();
 	const id = $props.id();
-	let query = $state("");
 	const folded = new SvelteSet<string>();
 
 	const now = $derived(view.now);
@@ -22,8 +21,7 @@
 	/** Nobody, when the remembered character was deleted. */
 	const character = $derived(characters.find(c => c.id === now.character));
 	const found = $derived.by(() => {
-		const words = query.trim().toLocaleLowerCase();
-		const matching = app.stories.filter(s => s.title.toLocaleLowerCase().includes(words) && (!character || app.castOf(s.id).includes(character.id)));
+		const matching = app.stories.filter(s => !character || app.castOf(s.id).includes(character.id));
 		return sorted(matching, now.sort, now.descending);
 	});
 	/** Whom a story is filed under: everyone who appears in it, or its persona. */
@@ -91,10 +89,6 @@
 		<div class="view" class:on={view.changed}><OptionsPanel icon="filter" label={t("stories.filter")} {settings} onreset={view.changed ? () => view.reset() : undefined} /></div>
 		<IconButton icon="plus" label={t("stories.new")} onclick={() => app.newStory()} />
 	</div>
-	<label class="search">
-		<Icon name="search" /><span class="sr-only">{t("stories.search")}</span>
-		<input type="search" placeholder={t("stories.search")} bind:value={query} />
-	</label>
 	<div class="scroll">
 		{#each groups as group (group.id)}
 			<div role="group" aria-labelledby="{id}-{group.id}">
@@ -151,33 +145,6 @@
 		font-weight: var(--fw-heavy);
 		text-overflow: ellipsis;
 		white-space: nowrap;
-	}
-	.search {
-		display: flex;
-		flex-shrink: 0;
-		align-items: center;
-		gap: var(--space-2);
-		height: var(--row-height);
-		padding: 0 var(--side-pad);
-		border-radius: var(--radius-sm);
-		background: var(--bg-sunken);
-		color: var(--text-secondary);
-		font-size: var(--side-font);
-	}
-	.search > :global(svg) {
-		width: 1rem;
-		height: 1rem;
-	}
-	.search:focus-within {
-		outline: 2px solid var(--focus-ring);
-	}
-	input {
-		flex: 1;
-		min-width: 0;
-		border: 0;
-		outline: 0;
-		background: transparent;
-		color: var(--text-primary);
 	}
 	.scroll {
 		flex: 1;

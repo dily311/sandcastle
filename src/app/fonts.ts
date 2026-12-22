@@ -43,6 +43,7 @@ export function createFonts(library: Library, files: ReturnType<typeof createPic
 				if (item) await load(item);
 				for (const name of places[id]) {
 					if (item) document.documentElement.style.setProperty(name, `${JSON.stringify(item.name)}, "Pretendard Variable", system-ui, sans-serif`);
+					else if (id === "textFontId" && settings.textLook.serif) document.documentElement.style.setProperty(name, "var(--font-serif)");
 					else document.documentElement.style.removeProperty(name);
 				}
 			}

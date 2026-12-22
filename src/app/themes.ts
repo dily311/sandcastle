@@ -2,7 +2,7 @@ import type { LibraryItemV1_Serialize as Item } from "$/lib/bindings";
 
 /** Every color a theme decides, grouped as people look for them. */
 export const colorGroups = {
-	grounds: ["bg-app", "bg-sidebar", "bg-main", "bg-sunken", "bg-hover", "bg-active"],
+	grounds: ["bg-app", "bg-sidebar", "bg-main", "bg-chat", "bg-sunken", "bg-hover", "bg-active"],
 	text: ["text-primary", "text-secondary"],
 	accent: ["accent", "accent-soft", "accent-contrast"],
 	hues: ["red", "pink", "orange", "yellow", "green", "sky", "blue", "purple"].flatMap(hue => [hue, `${hue}-soft`]),
@@ -12,15 +12,17 @@ export type Palette = Record<string, string>;
 export interface Theme {
 	light: Palette;
 	dark: Palette;
+	/** Talks look like a messenger. */
+	bubbles: boolean;
 }
 const HEX = /^#[0-9a-f]{6}$/i;
 const clean = (raw: unknown): Palette => Object.fromEntries(Object.entries(raw && typeof raw === "object" ? raw : {}).filter(([name, value]) => colorNames.includes(name) && typeof value === "string" && HEX.test(value)));
 export function themeOf(item: Pick<Item, "dataJson">): Theme {
 	try {
-		const { light, dark } = JSON.parse(item.dataJson);
-		return { light: clean(light), dark: clean(dark) };
+		const { light, dark, bubbles } = JSON.parse(item.dataJson);
+		return { light: clean(light), dark: clean(dark), bubbles: bubbles === true };
 	} catch {
-		return { light: {}, dark: {} };
+		return { light: {}, dark: {}, bubbles: false };
 	}
 }
 /** What a theme looks like right now, to start a new one from. */
@@ -33,6 +35,16 @@ export function paletteOf(theme: string, mode: "light" | "dark"): Palette {
 	probe.remove();
 	return clean(colors);
 }
+/** A theme from a file. Colors it does not name are those of the app. Null when it is no theme. */
+export function themeFrom(text: string): { name: string; theme: Theme } | null {
+	const read = themeOf({ dataJson: text });
+	if (!Object.keys(read.light).length && !Object.keys(read.dark).length) return null;
+	const { name } = JSON.parse(text);
+	return {
+		name: typeof name === "string" ? name.trim().slice(0, 80) : "",
+		theme: { light: { ...paletteOf("sketchbook", "light"), ...read.light }, dark: { ...paletteOf("sketchbook", "dark"), ...read.dark }, bubbles: read.bubbles },
+	};
+}
 /** Ids come from the engine, but they end up inside a selector. */
 const safe = (id: string) => /^[\w-]+$/.test(id);
 export const cssOf = (items: Pick<Item, "id" | "dataJson">[]): string =>
@@ -41,7 +53,7 @@ export const cssOf = (items: Pick<Item, "id" | "dataJson">[]): string =>
 		.flatMap(item => {
 			const theme = themeOf(item);
 			return (["light", "dark"] as const).map(mode => {
-				const own = Object.entries(theme[mode]).map(([name, value]) => `--${name}:${value}`);
+				const own = Object.entries({ "bg-chat": "var(--bg-main)", ...theme[mode] }).map(([name, value]) => `--${name}:${value}`);
 				return `[data-theme="${item.id}"][data-mode="${mode}"]{${[...own, "--mood-ink:#141414", "--focus-ring:var(--accent)", "--disabled-opacity:0.5", "--overlay:rgba(0,0,0,0.5)"].join(";")}}`;
 			});
 		})
@@ -57,4 +69,4 @@ export function contrast(a: string, b: string): number {
 }
 /** Pairs that are read as words on a ground, and are too close to each other. */
 export const hardToRead = (palette: Palette): [string, string][] =>
-	([["text-primary", "bg-main"], ["text-secondary", "bg-main"], ["text-secondary", "bg-sunken"], ["accent-contrast", "accent"]] as [string, string][]).filter(([a, b]) => palette[a] && palette[b] && contrast(palette[a], palette[b]) < 4.5);
+	([["text-primary", "bg-main"], ["text-secondary", "bg-main"], ["text-secondary", "bg-sunken"], ["text-primary", "bg-chat"], ["text-secondary", "bg-chat"], ["accent-contrast", "accent"]] as [string, string][]).filter(([a, b]) => palette[a] && palette[b] && contrast(palette[a], palette[b]) < 4.5);

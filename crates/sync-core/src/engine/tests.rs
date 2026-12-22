@@ -270,6 +270,7 @@ async fn authenticated_ancestry_resumes_and_repairs_without_partial_domain_write
     a.blob_put("text/plain".into(), STANDARD.encode("fixture"))
         .await
         .unwrap();
+    assert_eq!(a.blob_images().await.unwrap(), serde_json::json!([]));
     let mut first = run(&a, &t, 999).await;
     assert_eq!(
         first

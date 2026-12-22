@@ -133,6 +133,8 @@ export function createStage12MockHandlers(requireStoryReady: () => void): Stage1
 	let settings: AppSettingsV1_Serialize = {
 		language: "ko",
 		theme: "sketchbook",
+		disguiseTheme: "kakao",
+		textLook: { size: null, width: null, line: null, serif: false },
 		colorMode: "system",
 		defaultProfileId: null,
 		defaultModel: null,
@@ -240,6 +242,8 @@ export function createStage12MockHandlers(requireStoryReady: () => void): Stage1
 			settings = {
 				language: patch.language ?? settings.language,
 				theme: patch.theme ?? settings.theme,
+				disguiseTheme: patch.disguiseTheme || settings.disguiseTheme,
+				textLook: patch.textLook ? { size: null, width: null, line: null, serif: false, ...patch.textLook } : settings.textLook,
 				colorMode: patch.colorMode ?? settings.colorMode,
 				defaultProfileId: patch.clearDefaultProfile
 					? null

@@ -1077,6 +1077,7 @@ async fn pictures_are_sent_with_the_message_and_only_the_latest_stay() {
     let mut hashes = vec![];
     for data in ["QUFB", "QkJC", "Q0ND", "RERE", "RUVF"] {
         let blob = env.store.sync_context().blob_put("image/webp".into(), data.into()).await.unwrap();
+        assert_eq!(env.store.sync_context().blob_images().await.unwrap()[0]["sha256"], blob["sha256"]);
         hashes.push(blob["sha256"].as_str().unwrap().to_owned());
     }
     let ask = |id: &str, attachments: &[String]| {

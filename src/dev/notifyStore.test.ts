@@ -21,13 +21,6 @@ describe("Notify store & Disguise Mode mock", () => {
 			disguiseIconPath: "C:/icons/neutral.png",
 			soundMode: "mute",
 			language: "en",
-			kinds: {
-				reply: true,
-				proactive: false,
-				task: true,
-				failure: true,
-				sync: false,
-			},
 			quietHours: {
 				enabled: true,
 				start: "22:30",
@@ -41,7 +34,6 @@ describe("Notify store & Disguise Mode mock", () => {
 		expect(saved?.disguiseIconPath).toBe("C:/icons/neutral.png");
 		expect(saved?.soundMode).toBe("mute");
 		expect(saved?.language).toBe("en");
-		expect(saved?.kinds.proactive).toBe(false);
 		expect(saved?.quietHours.enabled).toBe(true);
 	});
 

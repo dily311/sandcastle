@@ -80,6 +80,7 @@ type Phase6Commands = Pick<
 	| "syncResolveConflictV1"
 	| "blobPutV1"
 	| "blobGetV1"
+	| "blobListImagesV1"
 	| "backupExportV1"
 	| "backupInspectV1"
 	| "backupRestoreV1"
@@ -512,6 +513,11 @@ export function createPhase6MockHandlers(
 			});
 			status.localBlobCount = blobs.size;
 			return structuredClone(record);
+		},
+
+		blobListImagesV1: async () => {
+			requireStoryReady();
+			return [...blobs.values()].map(b => structuredClone(b.record)).filter(r => r.mimeType.startsWith("image/")).reverse();
 		},
 
 		blobGetV1: async input => {

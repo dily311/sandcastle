@@ -155,6 +155,13 @@ pub async fn blob_get_v1(state: State<'_, AppState>, input: BlobGetInputV1) -> R
     wire(store.sync_context().blob_get(input.sha256).await.map_err(|e| track(&state, e))?)
 }
 
+#[tauri::command]
+#[specta::specta]
+pub async fn blob_list_images_v1(state: State<'_, AppState>) -> Result<Vec<BlobRecordV1>, IpcErrorV1> {
+    let store = ready(&state)?.operation().await;
+    wire(store.sync_context().blob_images().await.map_err(|e| track(&state, e))?)
+}
+
 async fn blocking<T: Send + 'static>(f: impl FnOnce() -> s::Result<T> + Send + 'static) -> s::Result<T> {
     tokio::task::spawn_blocking(f).await.map_err(|_| Domain("BACKUP_INVALID"))?
 }
