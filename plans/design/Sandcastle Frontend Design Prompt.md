@@ -24,6 +24,8 @@ Sandcastle is built around stories, characters, and one shared narrative timelin
 
 * Cast: the characters taking part in a story. A story can have several, or none: without a cast, a narrator tells the story. Characters can be added or removed at any time. When adding one, the user chooses whether they know the story so far or only what happens from now on.
 
+* Host card: a card that holds a whole world instead of one person. It has its own cast, and it also carries the world info, regexes, preset, status panels, and openings that belong to that world. A story started from it has everything in place at once. The host writes the replies and is not a person in the story: it has no phone and remembers nothing itself. Each cast member is a separate person who remembers only the scenes they were in. A card becomes a host as soon as it has a cast; there is no switch for it.
+
 * Persona: the user’s own in-story identity (avatar and name).
 
 * Narration: who tells the story, chosen per story. It decides what the AI may know.
@@ -106,7 +108,7 @@ Three regions: left sidebar, main content, right sidebar.
 
 * rename, pin, choose a cover, put in a folder
 
-* duplicate, branch from the last message, back to the original, list of branches
+* start again with the same setup (same cast, world info, regexes, preset, status panels, persona, narration, and theme, with none of the messages or memories), duplicate, branch from the last message, back to the original, list of branches
 
 * tell the everyday phone (section 10)
 
@@ -166,7 +168,7 @@ How a sheet behaves:
 
 ## 7. Story workspace (center)
 
-A chronological narrative that feels like a living novel. Entry types: user dialogue, character dialogue, narration, actions, scene transitions, images, story cards, interactive choices, chapter heads, story time markers, and one-line notes such as “now knows the story so far”. Narration and dialogue must look different. Several characters can speak in the same scene. Reopening a story returns to where the reader left off.
+A chronological narrative that feels like a living novel. Entry types: user dialogue, character dialogue, narration, actions, scene transitions, images, story cards, interactive choices, chapter heads, story time markers, and one-line notes such as “now knows the story so far”. Narration and dialogue must look different. Several characters can speak in the same scene, also within one reply: each line of dialogue then has its speaker’s name and picture, and a picture for their mood when there is one. Reopening a story returns to where the reader left off.
 
 **Messages**
 
@@ -230,9 +232,9 @@ Design every tab as a compact inspector, not a dashboard: consistent input heigh
 
 1. **This story.** Two-column rows with the label on the left and the control on the right: API (add button), model (button that adds a model by name), preset (edit button), persona (manage button), told by, whom it follows (only for narrators limited to one person), time (button that changes the story clock), and writes first (switch, with a “?”). API, model, preset, and persona open a searchable picker. The selections are copied from the defaults when the story is created and are independent afterward. A preset is shared: editing it affects every story that uses it.
 
-2. **Cast.** Small tags with the picture and name, a remove button, and an add button.
+2. **Cast.** Small tags with the picture and name, a remove button, and an add button. In a story from a host card, the card’s name stands above them and opens its page. When the card has gained members since, a quiet line offers to add them.
 
-3. **World info.** Two labeled groups in the same tag style: books of cast characters (every story with that character) and books of this story only. Tags have small text and a neutral color. Pressing a name opens the book in the Library.
+3. **World info.** Two labeled groups in the same tag style: books that come with the host card or a cast character (every story with them) and books of this story only. Tags have small text and a neutral color. Pressing a name opens the book in the Library.
 
 4. **Memo.** A multiline private notebook with a default height. Its placeholder says that it never goes into the prompt.
 
@@ -278,7 +280,7 @@ Images of this story: attached, drawn, and sent on the phone. A picture can beco
 
 ### Cast
 
-Portraits and key information. Add, remove, and reorder members. The first one answers first.
+Portraits and key information. Add, remove, and reorder members. The first one answers first. In a story from a host card, each portrait also has a switch for whether that person is in the current scene. Whoever is not there does not learn what happens in it.
 
 ### Status
 
@@ -396,6 +398,10 @@ Memory must be understandable to non-technical users. Keep the tab brief, with f
 
 * **Character page**, for reading: portrait, name as the main heading, about, openings to browse and start with, stories together, world info, and image assets. Buttons: continue, new story, edit. A story started from here begins with this character at once. **Editing** is a separate page with the card’s text fields, image assets, and world info. Personas have only the editing page.
 
+* **Host card page**: the same page with a badge that tells it apart, the world’s description in place of a person’s, and tabs for cast, world info, regexes, status panels, and image assets. The cast is a grid of portraits like the Characters page, with search and several at once. Members can be added new, copied from a character, or taken from entries of a lorebook: pick the entries, then choose whether the originals are switched off, deleted, or kept. A member can also be copied out as a character of its own. Each member has a name, other names it is called by, a description, whether that description is always sent or only when the name comes up, and image assets.
+
+* **New story**: started from a host card, it asks only for the persona and the opening, and shows in one line what comes along (“12 cast members, 2 books, 5 regexes”), which can be opened and changed for this story. Everyone in the cast is in the first scene unless changed. Started without a card, it asks for the cast.
+
 * **Library**: one place for presets, world info, regexes, emoticons, status panels, story cards, quick replies, and pictures. A list of kinds, then items with import, create, duplicate, export, and delete, and an editor for each kind. World info has no page of its own. Pictures shows every image in the app, with search by name and filters (people, emoticons, covers and banners, others).
 
 * **Conversation search**: finds words in every story, story titles, and phone messages, and jumps to the exact place.
@@ -488,5 +494,7 @@ Use these when the interface is shown in Korean.
 | Conflicts | 충돌 | 함께 고친 곳 |
 | Turn off during quiet hours | 방해 금지 시간에 알림 끄기 | 조용한 시간 두기 |
 | Test notification | 알림 테스트 | 시험 알림 보내기 |
+| Host card | 진행자 카드 | 다인봇 |
+| Start again with the same setup | 같은 설정으로 새로 시작 | |
 | Let the AI decorate | AI로 꾸미기 | |
 | Status message | 상태 메시지 | |
