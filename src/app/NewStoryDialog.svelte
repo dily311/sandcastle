@@ -6,6 +6,7 @@
 	import Dialog from "$/ui/Dialog.svelte";
 	import Face from "$/ui/Face.svelte";
 	import Select from "$/ui/Select.svelte";
+	import Switch from "$/ui/Switch.svelte";
 	import TextField from "$/ui/TextField.svelte";
 	import { byName } from "./listing.svelte";
 	import { fillNames, greetingsOf } from "./people";
@@ -22,6 +23,7 @@
 	let persona = $state(untrack(() => app.persona?.id ?? ""));
 	let query = $state("");
 	let greeting = $state("0");
+	let writesFirst = $state(false);
 	let busy = $state(false);
 
 	const chosen = $derived([...cast].flatMap(id => app.person(id) ?? []));
@@ -46,6 +48,7 @@
 			personaId: persona || null,
 			cast: [...cast],
 			greeting: opener && opening ? { characterId: opener.id, body: opening, others } : null,
+			writesFirst: writesFirst && !!persona && cast.size > 0,
 		});
 		busy = false;
 		if (done) onclose();
@@ -90,6 +93,9 @@
 				{#if opening}<p class="opening">{opening}</p>{/if}
 			</div>
 		{/if}
+		{#if persona && cast.size}
+			<div class="switch"><div><b>{t("life.firstNew")}</b><p>{t("life.firstHelp")}</p></div><Switch label={t("life.firstNew")} checked={writesFirst} onchange={on => (writesFirst = on)} /></div>
+		{/if}
 		<div class="actions">
 			<Button onclick={onclose}>{t("common.cancel")}</Button>
 			<Button look="primary" type="submit" disabled={busy}>{t("stories.create")}</Button>
@@ -119,6 +125,16 @@
 		width: 100%;
 		height: 2.5rem;
 		background: var(--bg-sunken);
+	}
+	.switch {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: var(--space-4);
+	}
+	.switch b {
+		font-size: var(--fs-secondary);
+		font-weight: var(--fw-medium);
 	}
 	fieldset {
 		min-width: 0;

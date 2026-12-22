@@ -504,11 +504,10 @@ export function createPhase1Store({ commands }: TaskTransport) {
 		providerNotice = "";
 		try {
 			const policy = await commands.providerSetBudgetPolicyV1({
-				autoPaidEnabled: input.autoPaidEnabled,
 				dailyLimitMicrousd: normalizeOptional(input.dailyLimitMicrousd),
 				monthlyLimitMicrousd: normalizeOptional(input.monthlyLimitMicrousd),
 			});
-			providerNotice = `Budget policy updated (autoPaid=${String(policy.autoPaidEnabled)})`;
+			providerNotice = "Budget policy updated";
 			await refreshProviderState();
 			return policy;
 		} catch (error) {

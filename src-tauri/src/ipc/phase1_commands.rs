@@ -41,7 +41,6 @@ pub(crate) fn provider_error(e: p::ProviderError) -> s::StoryCoreError {
         Cancelled => "TASK_CANCELLED",
         SecretStoreError => "SECRET_STORE_ERROR",
         ProfileNotFound => "PROVIDER_PROFILE_NOT_FOUND",
-        PaidCallDisabled => "PAID_CALL_DISABLED",
         ManualOnly => "PROVIDER_MANUAL_ONLY",
         BudgetExceeded => "BUDGET_EXCEEDED",
         ContextLimitExceeded { .. } => "CONTEXT_LIMIT_EXCEEDED",
@@ -529,7 +528,6 @@ pub async fn provider_get_budget_v1(state: State<'_, AppState>) -> Result<Budget
 pub async fn provider_set_budget_policy_v1(state: State<'_, AppState>, input: SetBudgetPolicyInputV1) -> Result<BudgetPolicyV1, IpcErrorV1> {
     let store = ready(&state)?.operation().await;
     let policy = p::BudgetPolicy {
-        auto_paid_enabled: input.auto_paid_enabled,
         daily_limit_microusd: input.daily_limit_microusd.map(amount).transpose()?,
         monthly_limit_microusd: input.monthly_limit_microusd.map(amount).transpose()?,
         updated_at_ms: s::now_ms(),

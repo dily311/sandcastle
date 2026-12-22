@@ -22,7 +22,6 @@
 	let routines = $state.raw<Routine[]>([]);
 	let policy = $state.raw<Policy | null>(null);
 	let plans = $state.raw<Plan[]>([]);
-	let allowed = $state(true);
 	let editing = $state<{ id: string | null; personId: string; days: boolean[]; from: string; to: string; status: Status; place: string; label: string } | null>(null);
 
 	const clock = (minute: number) => `${String(Math.floor(minute / 60) % 24).padStart(2, "0")}:${String(minute % 60).padStart(2, "0")}`;
@@ -36,11 +35,10 @@
 
 	async function load() {
 		try {
-			const [found, saved, budget, planned] = await Promise.all([commands.scheduleListRoutinesV1(story.id, null), commands.scheduleGetProactivePolicyV1(story.id), commands.providerGetBudgetV1(), commands.scheduleListEventsV1(story.id, false)]);
+			const [found, saved, planned] = await Promise.all([commands.scheduleListRoutinesV1(story.id, null), commands.scheduleGetProactivePolicyV1(story.id), commands.scheduleListEventsV1(story.id, false)]);
 			plans = planned;
 			routines = found.toSorted((a, b) => a.startMinute - b.startMinute);
 			policy = saved;
-			allowed = budget.policy.autoPaidEnabled;
 		} catch (error) {
 			showError(t("error.load"), error);
 		}
@@ -105,7 +103,6 @@
 			<div class="line"><b>{t("life.first")}</b><Switch label={t("life.first")} checked={policy.enabled} onchange={enabled => change({ enabled })} /></div>
 			<p>{t("life.firstHelp")}</p>
 			{#if policy.enabled}
-				{#if !allowed}<p>{t("life.notAllowed")}</p><Button onclick={() => app.router.go({ page: "settings", tab: "budget" })}>{t("memory.allow")}</Button>{/if}
 				<Slider label={t("life.often")} bind:value={() => Math.round(policy!.chattinessMilli / 10), n => void change({ chattinessMilli: (n ?? 50) * 10 })} min={5} max={100} step={5} rest={50} />
 				<Slider label={t("life.perDay")} bind:value={() => policy!.maxDailyProactive, n => void change({ maxDailyProactive: n ?? 5 })} min={1} max={20} step={1} rest={5} />
 				<div class="line"><span>{t("life.quiet")}</span><span class="times"><input type="time" aria-label={t("life.quietFrom")} value={clock(policy.quietStartMinute)} onchange={e => e.currentTarget.value && change({ quietStartMinute: minutes(e.currentTarget.value) })} /> – <input type="time" aria-label={t("life.quietTo")} value={clock(policy.quietEndMinute)} onchange={e => e.currentTarget.value && change({ quietEndMinute: minutes(e.currentTarget.value) })} /></span></div>

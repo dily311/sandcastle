@@ -33,6 +33,8 @@ export interface NewStory {
 	cast: string[];
 	/** The opening, and the ones to swipe to. */
 	greeting: { characterId: string; body: string; others: string[] } | null;
+	/** Lets the characters write to the persona unasked. */
+	writesFirst?: boolean;
 }
 
 const LAST_STORY = "sandcastle.lastStory";
@@ -223,6 +225,10 @@ export function createApp(transport: TaskTransport) {
 					created = (await commands.storyCreateWithGreetingV1({ story, characterId, audienceIds, greetingBody: body, alternateGreetings: others })).story;
 				} else created = await commands.storyCreateV1(story);
 				for (const person of input.cast) await commands.storyAddCastMemberV1(created.id, person);
+				if (input.writesFirst) {
+					const { updatedAtMs: _, ...policy } = await commands.scheduleGetProactivePolicyV1(created.id);
+					await commands.scheduleSetProactivePolicyV1({ ...policy, enabled: true });
+				}
 				casts = new Map(casts).set(created.id, input.cast);
 				stories = [...stories, created];
 				router.go({ page: "story", id: created.id });

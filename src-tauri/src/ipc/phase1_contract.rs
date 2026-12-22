@@ -506,7 +506,6 @@ pub struct SecretStatusV1 {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct BudgetPolicyV1 {
-    pub auto_paid_enabled: bool,
     pub daily_limit_microusd: Option<String>,
     pub monthly_limit_microusd: Option<String>,
     pub updated_at_ms: String,
@@ -515,7 +514,6 @@ pub struct BudgetPolicyV1 {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct SetBudgetPolicyInputV1 {
-    pub auto_paid_enabled: bool,
     pub daily_limit_microusd: Option<String>,
     pub monthly_limit_microusd: Option<String>,
 }

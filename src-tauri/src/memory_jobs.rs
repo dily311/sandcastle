@@ -381,6 +381,10 @@ async fn dispatch(store: &StoryStore, task: &TaskRecord, ctx: &TaskContext, spec
     let profile = spec.profile.clone();
     let kind = spec.kind();
     let token = ctx.cancel_token().clone();
+    // It may have been turned off while this waited.
+    if !store.settings.get().memory_summaries {
+        return Err(Domain("MEMORY_OFF"));
+    }
     store
         .db
         .execute_control_write(move |tx| {

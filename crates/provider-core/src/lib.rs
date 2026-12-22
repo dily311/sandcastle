@@ -47,8 +47,6 @@ pub enum ProviderError {
     SecretStoreError,
     #[error("PROVIDER_PROFILE_NOT_FOUND")]
     ProfileNotFound,
-    #[error("PAID_CALL_DISABLED")]
-    PaidCallDisabled,
     #[error("PROVIDER_MANUAL_ONLY")]
     ManualOnly,
     #[error("BUDGET_EXCEEDED")]

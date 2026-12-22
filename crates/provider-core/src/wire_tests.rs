@@ -343,8 +343,7 @@ fn novelai_never_runs_without_a_person() {
     db.execute_batch(SCHEMA_V1_SQL).unwrap();
     db.execute_batch(MODEL_PRICES_SQL).unwrap();
     db.execute_batch(
-        "INSERT INTO provider_profiles VALUES('n','N','novelai','','glm-4-6',NULL,8000,500,1,0,0);
-         UPDATE budget_policy SET auto_paid_enabled=1;",
+        "INSERT INTO provider_profiles VALUES('n','N','novelai','','glm-4-6',NULL,8000,500,1,0,0);",
     )
     .unwrap();
     let tx = db.transaction().unwrap();

@@ -253,7 +253,6 @@
   ],
   "budgetSnapshot": {
     "policy": {
-      "autoPaidEnabled": false,
       "dailyLimitMicrousd": "5000000",
       "monthlyLimitMicrousd": "20000000",
       "updatedAtMs": "1766188800000"

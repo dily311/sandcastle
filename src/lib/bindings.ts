@@ -569,14 +569,12 @@ export type BlobRecordV1 = {
 export type BudgetPolicyV1 = BudgetPolicyV1_Serialize | BudgetPolicyV1_Deserialize;
 
 export type BudgetPolicyV1_Deserialize = {
-	autoPaidEnabled: boolean,
 	dailyLimitMicrousd?: string | null,
 	monthlyLimitMicrousd?: string | null,
 	updatedAtMs: string,
 };
 
 export type BudgetPolicyV1_Serialize = {
-	autoPaidEnabled: boolean,
 	dailyLimitMicrousd: string | null,
 	monthlyLimitMicrousd: string | null,
 	updatedAtMs: string,
@@ -2280,13 +2278,11 @@ export type SecretStatusV1 = {
 export type SetBudgetPolicyInputV1 = SetBudgetPolicyInputV1_Serialize | SetBudgetPolicyInputV1_Deserialize;
 
 export type SetBudgetPolicyInputV1_Deserialize = {
-	autoPaidEnabled: boolean,
 	dailyLimitMicrousd?: string | null,
 	monthlyLimitMicrousd?: string | null,
 };
 
 export type SetBudgetPolicyInputV1_Serialize = {
-	autoPaidEnabled: boolean,
 	dailyLimitMicrousd: string | null,
 	monthlyLimitMicrousd: string | null,
 };

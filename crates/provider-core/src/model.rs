@@ -30,7 +30,6 @@ pub struct ProviderProfile {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BudgetPolicy {
-    pub auto_paid_enabled: bool,
     pub daily_limit_microusd: Option<i64>,
     pub monthly_limit_microusd: Option<i64>,
     pub updated_at_ms: i64,

@@ -246,8 +246,7 @@ describe("앱 뼈대", () => {
 			await fireEvent.input(daily, { target: { value: "많이" } });
 			await fireEvent.change(daily);
 			await waitFor(() => expect(screen.getByLabelText("하루 한도 ($)")).toHaveValue("1.5"));
-			await fireEvent.click(screen.getByRole("switch", { name: "자동 호출" }));
-			await waitFor(async () => expect((await transport.commands.providerGetBudgetV1()).policy.autoPaidEnabled).toBe(true));
+			expect(screen.queryByRole("switch")).toBeNull();
 		});
 	});
 
@@ -355,7 +354,7 @@ describe("앱 뼈대", () => {
 			await nav();
 			const page = within(screen.getByRole("main"));
 			await page.findByRole("link", { name: "가을 편지" });
-			return { page, titles: () => page.queryAllByRole("link").map(a => within(a).getByRole("heading").textContent) };
+			return { transport, page, titles: () => page.queryAllByRole("link").map(a => within(a).getByRole("heading").textContent) };
 		}
 
 		it("카드에 제목과 마지막 장면과 때가 보이고, 보던 이야기에 표시가 있다", async () => {
@@ -385,12 +384,17 @@ describe("앱 뼈대", () => {
 		});
 
 		it("새 이야기를 만들면 바로 그 이야기가 열린다", async () => {
-			const { page } = await open();
+			const { transport, page } = await open();
 			await fireEvent.click(page.getByRole("button", { name: "새 이야기" }));
 			const dialog = within(screen.getByRole("dialog"));
 			await fireEvent.input(dialog.getByRole("textbox", { name: "제목" }), { target: { value: "첫눈" } });
+			expect(dialog.queryByRole("switch", { name: "선톡 받기" })).toBeNull();
+			await fireEvent.click(dialog.getByRole("checkbox", { name: /Yuna/ }));
+			await fireEvent.click(dialog.getByRole("switch", { name: "선톡 받기" }));
 			await fireEvent.click(dialog.getByRole("button", { name: "만들기" }));
 			expect(await screen.findByRole("heading", { level: 1, name: "첫눈" })).toBeInTheDocument();
+			const { id } = (await transport.commands.storyListV1(false)).find(s => s.title === "첫눈")!;
+			expect((await transport.commands.scheduleGetProactivePolicyV1(id)).enabled).toBe(true);
 			expect(screen.queryByRole("dialog")).toBeNull();
 			expect(within(screen.getByRole("complementary", { name: "이야기 정보" })).getByText("Me")).toBeInTheDocument();
 		});
@@ -1160,21 +1164,13 @@ describe("앱 뼈대", () => {
 		});
 
 		it("기억 정리는 누를 때만 한 번 부른다", async () => {
-			const { transport, main, press } = await open("기억", c => c.providerSetBudgetPolicyV1({ autoPaidEnabled: true, dailyLimitMicrousd: null, monthlyLimitMicrousd: null }));
+			const { transport, main, press } = await open("기억");
 			const start = vi.spyOn(transport.commands, "memoryExtractStartV1");
 			await press("기억 정리");
 			await waitFor(() => expect(start).toHaveBeenCalledTimes(1));
 			expect(start.mock.calls[0][0]).toMatchObject({ storyId: "story-root", channel: "scene", includeEpisode: true });
 			expect(main.queryByRole("button", { name: "멈추기" })).toBeNull();
 			expect(main.queryByText("쓰는 중…")).toBeNull();
-		});
-
-		it("자동 호출이 꺼져 있으면 기억 정리 대신 설정으로 가는 길을 보여 준다", async () => {
-			const { side, press } = await open("기억", c => c.providerSetBudgetPolicyV1({ autoPaidEnabled: false, dailyLimitMicrousd: null, monthlyLimitMicrousd: null }));
-			await side.findByText(/기억을 정리할 수 없습니다/);
-			expect(side.queryByRole("button", { name: "기억 정리" })).toBeNull();
-			await press("예산 설정 열기");
-			expect(location.hash).toBe("#/settings/budget");
 		});
 
 		it("폰에서 문자를 보내면 그 사람이 답한다", async () => {

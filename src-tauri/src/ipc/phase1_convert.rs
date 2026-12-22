@@ -209,7 +209,6 @@ impl TryFrom<provider_core::BudgetPolicy> for BudgetPolicyV1 {
     type Error = IpcErrorV1;
     fn try_from(x: provider_core::BudgetPolicy) -> Result<Self, Self::Error> {
         Ok(Self {
-            auto_paid_enabled: x.auto_paid_enabled,
             daily_limit_microusd: x.daily_limit_microusd.map(|n| n.to_string()),
             monthly_limit_microusd: x.monthly_limit_microusd.map(|n| n.to_string()),
             updated_at_ms: x.updated_at_ms.to_string(),

@@ -20,7 +20,6 @@
 	let secretValue = $state("");
 
 	// Budget policy form
-	let autoPaidEnabled = $state(false);
 	let dailyLimitMicrousd = $state("5000000");
 	let monthlyLimitMicrousd = $state("20000000");
 
@@ -123,7 +122,6 @@
 	async function handleSetBudget(e: SubmitEvent) {
 		e.preventDefault();
 		await phase1.setBudgetPolicy({
-			autoPaidEnabled,
 			dailyLimitMicrousd,
 			monthlyLimitMicrousd,
 		});
@@ -240,7 +238,6 @@
 					</small>
 				{/if}
 				<form class="row" onsubmit={handleSetBudget}>
-					<label><input type="checkbox" bind:checked={autoPaidEnabled} {disabled} /> autoPaidEnabled</label>
 					<input aria-label="Daily limit microusd" placeholder="dailyLimitMicrousd" bind:value={dailyLimitMicrousd} {disabled} />
 					<input aria-label="Monthly limit microusd" placeholder="monthlyLimitMicrousd" bind:value={monthlyLimitMicrousd} {disabled} />
 					<button type="submit" {disabled}>Update Policy</button>

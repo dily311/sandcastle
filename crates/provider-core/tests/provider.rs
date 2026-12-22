@@ -62,18 +62,11 @@ fn hard_daily_monthly_caps_include_unresolved_and_settled() -> Result<()> {
     BudgetLedger::set_policy(
         &tx,
         BudgetPolicy {
-            auto_paid_enabled: false,
             daily_limit_microusd: Some(10),
             monthly_limit_microusd: Some(13),
             updated_at_ms: 0,
         },
     )?;
-    for kind in ["memory_extract", "memory_compress", "proactive_contact"] {
-        assert!(matches!(
-            BudgetLedger::reserve(&tx, "id", "blocked", kind, 1, now),
-            Err(ProviderError::PaidCallDisabled)
-        ));
-    }
     assert_eq!(AUTO_RETRIES, 0);
     assert!(!tx.prepare("SELECT 1 FROM budget_ledger")?.exists([])?);
     let reserve = |key, n, at| BudgetLedger::reserve(&tx, "id", key, "main_generate", n, at);

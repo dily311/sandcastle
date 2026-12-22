@@ -11,7 +11,6 @@ async fn seed(env: Env) -> Env {
         "INSERT INTO person(id,name,kind,created_at,updated_at) VALUES('me','Me','persona',0,0),('other','Other','character',0,0);
     UPDATE story SET persona_id='me';
     INSERT INTO story_cast VALUES('s','me',0),('s','y',0),('s','m',0);
-    UPDATE budget_policy SET auto_paid_enabled=1;
     INSERT INTO proactive_policies VALUES('s',1,0,0,60000,100,5,1000,0);",
     )
     .await;
@@ -507,15 +506,20 @@ async fn concurrent_wakes_coalesce_and_dispatch_day_survives_midnight() {
 #[tokio::test]
 async fn live_budget_skip_preparation_failure_and_rollover() {
     let env = setup(None).await;
-    env.sql("UPDATE budget_policy SET auto_paid_enabled=0").await;
+    env.sql(
+        "UPDATE budget_policy SET daily_limit_microusd=0;
+         INSERT INTO budget_ledger(id,request_id,profile_id,call_kind,status,estimated_microusd,created_at)
+         SELECT 'spent','spent',id,'main_generate','reserved',1,unixepoch()*1000 FROM provider_profiles LIMIT 1",
+    )
+    .await;
     let req = send(&env).await;
     assert_eq!(env.wait(&req).await.status, TaskStatus::Completed);
     assert_eq!(
-        env.count("SELECT count(*) FROM proactive_job_receipts WHERE result_json LIKE '%PAID_CALL_DISABLED%'")
+        env.count("SELECT count(*) FROM proactive_job_receipts WHERE result_json LIKE '%BUDGET_EXCEEDED%'")
             .await,
         1
     );
-    env.sql("UPDATE budget_policy SET auto_paid_enabled=1; UPDATE provider_profiles SET max_context_tokens=101")
+    env.sql("UPDATE budget_policy SET daily_limit_microusd=NULL; DELETE FROM budget_ledger; UPDATE provider_profiles SET max_context_tokens=101")
         .await;
     let req = send(&env).await;
     assert_eq!(env.wait(&req).await.status, TaskStatus::Failed);

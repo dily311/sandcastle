@@ -43,7 +43,6 @@ fn private(id: &str) -> GenerateTaskSpecV1 {
 }
 
 async fn seed(env: &Env, mode: &'static str) {
-    env.sql("UPDATE budget_policy SET auto_paid_enabled=1").await;
     env.store
         .db
         .execute_write(move |tx| {
@@ -702,12 +701,16 @@ async fn revalidate_persisted_jobs_before_any_dispatch() {
 async fn startup_and_transition_promote_only_the_receipted_attempt() {
     let env = Env::new(None).await;
     seed(&env, "paid").await;
-    env.sql("UPDATE budget_policy SET auto_paid_enabled=0").await;
+    let off = crate::app_settings::AppSettingsPatchV1 {
+        memory_summaries: Some(false),
+        ..Default::default()
+    };
+    env.store.settings.update(off).unwrap();
     // Simulate tasks.db lagging behind two durable story.db completions.
     for job in [extract("guard"), compress("startup", 2)] {
         let task = submit(&env, job).await;
         let done = env.wait(&task.request_id).await;
-        assert_eq!(done.error.unwrap().code, "PAID_CALL_DISABLED");
+        assert_eq!(done.error.unwrap().code, "MEMORY_OFF");
         let attempt = done.attempts[0].id.clone();
         env.store
             .db
@@ -874,7 +877,6 @@ async fn live_phase4_extract_and_compress_end_to_end() {
                 provider_core::BudgetPolicy {
                     daily_limit_microusd: Some(1_000_000),
                     monthly_limit_microusd: Some(5_000_000),
-                    auto_paid_enabled: true,
                     updated_at_ms: 0,
                 },
             )

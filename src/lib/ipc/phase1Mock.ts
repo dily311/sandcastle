@@ -1261,7 +1261,6 @@ export function createPhase1MockState(requireReady: () => void): Phase1MockConte
 			parseNonNegativeBigInt(daily, "dailyLimitMicrousd");
 			parseNonNegativeBigInt(monthly, "monthlyLimitMicrousd");
 			const nextPolicy: BudgetPolicy = {
-				autoPaidEnabled: input.autoPaidEnabled,
 				dailyLimitMicrousd: daily,
 				monthlyLimitMicrousd: monthly,
 				updatedAtMs: nowMs(),

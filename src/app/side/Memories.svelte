@@ -33,8 +33,6 @@
 	let most = $state(PAGE);
 	/** How many entries came after the last one that was gathered. */
 	let waiting = $state<{ count: number; more: boolean } | null>(null);
-	/** Gathering is one of the calls the person allows in the budget settings. */
-	let allowed = $state<boolean | null>(null);
 	let loaded = $state(false);
 	let editing = $state.raw<Memory | null>(null);
 	let draft = $state("");
@@ -57,17 +55,15 @@
 		const mine = ++asked;
 		const list = (viewerIds: string[] | null) => commands.memoryListV1({ storyId: story.id, viewerIds, groupSecretFilter: false, includeInactive: hidden });
 		try {
-			const [snapshot, known, watermark, budget, recall] = await Promise.all([
+			const [snapshot, known, watermark, recall] = await Promise.all([
 				list(viewer ? [viewer] : null),
 				Promise.all(people.map(async ({ id }) => ({ person: id, snapshot: await list([id]), summaries: await commands.memoryListSummariesV1(story.id, [id], hidden) }))),
 				commands.memoryGetWatermarkV1(story.id, SCENE),
-				commands.providerGetBudgetV1(),
 				request && !request.narrator ? commands.memoryRecallPreviewV1({ storyId: story.id, channel: SCENE, speakerIds: request.speakerIds, audienceIds: request.audienceIds, groupSecretFilter: request.groupSecretFilter, profileId: request.profileId }) : null,
 			]);
 			const rest = await commands.storyTimelinePageV1({ storyId: story.id, channel: SCENE, afterSeq: watermark.lastExtractedSeq, limit: 100 });
 			if (mine !== asked) return;
 			all = memoriesOf(snapshot, known).filter(m => !viewer || m.who.includes(viewer));
-			allowed = budget.policy.autoPaidEnabled;
 			waiting = { count: rest.events.filter(isEntry).length, more: rest.hasMore };
 			used = recall?.usedMemories ?? [];
 			loaded = true;
@@ -171,19 +167,14 @@
 				<OptionsPanel icon="filter" label={t("memory.options")} {settings} onreset={viewer || hidden ? () => ((viewer = ""), (hidden = false)) : undefined} />
 			</div>
 			{#if work?.status === "failed"}<p class="problem" role="alert">{explain(work.error)}</p>{/if}
-			{#if allowed}
-				<div class="top"><Button disabled={!request || working || starting} onclick={remember}><Icon name="memory" small />{t("memory.start")}</Button><Hint label={t("memory.aboutCost")} text={t("memory.cost")} /></div>
-			{:else if allowed === false}
-				<p class="note">{t("memory.notAllowed")}</p>
-				<Button onclick={() => app.router.go({ page: "settings", tab: "budget" })}>{t("memory.allow")}</Button>
-			{/if}
+			<div class="top"><Button disabled={!request || working || starting} onclick={remember}><Icon name="memory" small />{t("memory.start")}</Button><Hint label={t("memory.aboutCost")} text={t("memory.cost")} /></div>
 		</section>
 		<ChapterSummaries {story} />
 		{#if summaries.length}
 			<details open>
 				<summary>{t("memory.summaries")} <small>{summaries.length}</small></summary>
 				<ul aria-label={t("memory.summaries")}>{#each summaries as memory (`${memory.kind}:${memory.id}`)}{@render card(memory)}{/each}</ul>
-				{#if allowed && loose.length >= FEWEST}<Button disabled={!request || joining} onclick={join}><Icon name="list" small />{t(joining ? "memory.joining" : "memory.join", { count: String(loose.length) })}</Button>{/if}
+				{#if loose.length >= FEWEST}<Button disabled={!request || joining} onclick={join}><Icon name="list" small />{t(joining ? "memory.joining" : "memory.join", { count: String(loose.length) })}</Button>{/if}
 			</details>
 		{/if}
 		<details open>

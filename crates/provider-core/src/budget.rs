@@ -8,7 +8,6 @@ impl BudgetLedger {
         Ok(
             db.query_row("SELECT * FROM budget_policy WHERE id=1", [], |r| {
                 Ok(BudgetPolicy {
-                    auto_paid_enabled: r.get("auto_paid_enabled")?,
                     daily_limit_microusd: r.get("daily_limit_microusd")?,
                     monthly_limit_microusd: r.get("monthly_limit_microusd")?,
                     updated_at_ms: r.get("updated_at")?,
@@ -18,10 +17,9 @@ impl BudgetLedger {
     }
     pub fn set_policy(tx: &Transaction<'_>, policy: BudgetPolicy) -> Result<BudgetPolicy> {
         tx.execute(
-            "UPDATE budget_policy SET auto_paid_enabled=?, daily_limit_microusd=?,
+            "UPDATE budget_policy SET daily_limit_microusd=?,
                  monthly_limit_microusd=?, updated_at=? WHERE id=1",
             params![
-                policy.auto_paid_enabled,
                 policy.daily_limit_microusd,
                 policy.monthly_limit_microusd,
                 policy.updated_at_ms,
@@ -80,9 +78,6 @@ impl BudgetLedger {
             kind,
             "memory_extract" | "memory_compress" | "proactive_contact"
         ) {
-            if !p.auto_paid_enabled {
-                return Err(ProviderError::PaidCallDisabled);
-            }
             // NovelAI's terms require a person to start every generation.
             if tx
                 .prepare("SELECT 1 FROM provider_profiles WHERE id=? AND provider_kind='novelai'")?

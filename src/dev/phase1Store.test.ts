@@ -214,11 +214,9 @@ describe("Phase 1 store & fixture-backed mock", () => {
 
 		// Budget policy update with empty monthly limit normalized to null
 		const policy = await store.setBudgetPolicy({
-			autoPaidEnabled: true,
 			dailyLimitMicrousd: "1000000",
 			monthlyLimitMicrousd: "  ",
 		});
-		expect(policy?.autoPaidEnabled).toBe(true);
 		expect(policy?.dailyLimitMicrousd).toBe("1000000");
 		expect(policy?.monthlyLimitMicrousd).toBeNull();
 
