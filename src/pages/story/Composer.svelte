@@ -1,5 +1,9 @@
 <script lang="ts">
 	import type { StoryRecordV1_Serialize as Story } from "$/lib/bindings";
+	import { isSlash, quickButtons, suggest, type Place, type QuickButton } from "$/app/slash/commands";
+	import QuickReplyBar from "$/app/slash/QuickReplyBar.svelte";
+	import { createRunner } from "$/app/slash/runner.svelte";
+	import SlashMenu from "$/app/slash/SlashMenu.svelte";
 	import AddCastDialog from "$/app/AddCastDialog.svelte";
 	import { pick } from "$/app/files";
 	import { useApp } from "$/app/state.svelte";
@@ -38,8 +42,32 @@
 	let adding = $state(false);
 	let field = $state<HTMLTextAreaElement>();
 
+	const place = $derived<Place>({ app, storyId: story.id, channel: "scene", timeline, input: { get: () => app.unsent.get(story.id), set: setText } });
+	const runner = createRunner(() => place);
+	const suggestions = $derived(timeline.draft === null ? suggest(text, "scene") : []);
+	let at = $state(0);
+	$effect(() => {
+		void suggestions.length;
+		at = 0;
+	});
+	const complete = (name: string) => (setText(`/${name} `), field?.focus());
+	const HIDDEN = "sandcastle.quickHidden";
+	let quickHidden = $state(localStorage.getItem(HIDDEN) === "1");
+	const buttons = $derived(quickButtons(app, story.id));
+	function press({ message, send: now }: QuickButton) {
+		if (isSlash(message)) return void runner.run(message);
+		if (now) return void send(message);
+		setText(text.trim() ? `${text}\n${message}` : message);
+		field?.focus();
+	}
+
 	async function submit() {
-		if (writing) return;
+		if (writing || runner.running) return;
+		if (isSlash(text) && !pictures.length) {
+			const script = text;
+			setText("");
+			return runner.run(script);
+		}
 		const [sent, shown] = [text, pictures];
 		setText("");
 		setPictures([]);
@@ -70,10 +98,25 @@
 		...(app.canTakeBack(story.id) && !writing ? [{ label: t("compose.takeBack"), icon: "undo" as const, run: () => app.takeBack(story.id) }] : []),
 		{ label: t("compose.continue"), icon: "next", separated: true, disabled: writing, run: () => (timeline.lastReply ? timeline.act("continue") : void send("")) },
 		{ label: t("compose.regenerate"), icon: "refresh", disabled: writing || !timeline.lastReply, run: () => timeline.act("regenerate") },
+		...(buttons.length ? [{ label: t(quickHidden ? "quick.show" : "quick.hide"), icon: "bolt" as const, separated: true, run: () => localStorage.setItem(HIDDEN, (quickHidden = !quickHidden) ? "1" : "0") }] : []),
 		{ label: t("story.pickMany"), icon: "checks", separated: true, disabled: writing || !timeline.events.length, run: pickMany },
 		{ label: t("story.addCastMore"), icon: "characters", separated: true, run: () => (adding = true) },
 	]);
 	function onkeydown(e: KeyboardEvent) {
+		if (suggestions.length && !e.isComposing) {
+			const step = { ArrowDown: 1, ArrowUp: -1 }[e.key];
+			if (step) {
+				e.preventDefault();
+				at = (at + step + suggestions.length) % suggestions.length;
+				return;
+			}
+			// A command that is written in full is ready to go.
+			const whole = suggestions.some(s => `/${s.name}` === text.trim());
+			if (e.key === "Tab" || (e.key === "Enter" && !whole)) {
+				e.preventDefault();
+				return complete(suggestions[at].name);
+			}
+		}
 		// Enter also finishes a Korean syllable, and on a phone it is the only way to a new line.
 		if (e.key !== "Enter" || e.shiftKey || e.isComposing || window.matchMedia("(pointer: coarse)").matches) return;
 		e.preventDefault();
@@ -85,6 +128,8 @@
 	{#if !choice}
 		<div class="missing"><p>{t("story.noProvider")}</p><Button look="primary" onclick={() => app.router.go({ page: "settings", tab: "providers", item: "new" })}>{t("providers.add")}</Button></div>
 	{:else}
+		{#if suggestions.length}<SlashMenu options={suggestions} {at} onpick={complete} />{/if}
+		{#if buttons.length && !quickHidden}<QuickReplyBar {buttons} disabled={writing || runner.running} onpress={press} />{/if}
 		<form
 			onsubmit={e => {
 				e.preventDefault();
@@ -119,8 +164,10 @@
 				{#if cast.length > 1 && app.telling(story.id).view === "characters"}
 					<Select label={t("story.target")} value={target ?? ""} options={[{ value: "", label: t("story.everyone") }, ...cast.map(p => ({ value: p.id, label: p.name }))]} onchange={id => (target = id || null)} />
 				{/if}
-				<span class="go" class:writing>
-					{#if writing}
+				<span class="go" class:writing={writing || runner.running}>
+					{#if runner.running}
+						<IconButton icon="stop" label={t("slash.stop")} onclick={runner.stop} />
+					{:else if writing}
 						<IconButton icon="stop" label={t("story.stop")} onclick={timeline.stop} />
 					{:else}
 						<!-- The keyboard stays open for the next line. -->

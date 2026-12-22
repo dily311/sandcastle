@@ -12,6 +12,7 @@
 	import { t } from "$/i18n/index.svelte";
 	import Button from "$/ui/Button.svelte";
 	import EmptyState from "$/ui/EmptyState.svelte";
+	import Questions from "$/ui/Questions.svelte";
 	import Toasts from "$/ui/Toasts.svelte";
 	import { showError } from "$/ui/notices.svelte";
 	import { isDaily, parse } from "./people";
@@ -91,6 +92,7 @@
 {:else}
 	<main><p role="status">{t("start.waiting")}</p></main>
 {/if}
+<Questions />
 <Toasts />
 
 <style>

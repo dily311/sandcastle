@@ -7,6 +7,7 @@
 	import type { PersonRecordV1_Serialize as Person } from "$/lib/bindings";
 	import Button from "$/ui/Button.svelte";
 	import GrowingText from "$/ui/GrowingText.svelte";
+	import Icon from "$/ui/Icon.svelte";
 	import IconButton from "$/ui/IconButton.svelte";
 	import Menu from "$/ui/Menu.svelte";
 	import Portrait from "$/ui/Portrait.svelte";
@@ -22,7 +23,7 @@
 	const page = $derived(isCharacter ? ("characters" as const) : ("personas" as const));
 	const basics: CardField[] = untrack(() => (person.kind === "character" ? ["description", "personality", "scenario"] : ["description"]));
 	const advanced: CardField[] = ["mes_example", "system_prompt", "post_history_instructions"];
-	const stories = $derived(app.stories.filter(s => (isCharacter ? app.castOf(s.id).includes(person.id) : s.personaId === person.id)));
+	const stories = $derived(app.stories.filter(s => s.personaId === person.id));
 	let name = $state(untrack(() => person.name));
 	let greetings = $state(untrack(() => greetingsOf(person)));
 	let deleting = $state(false);
@@ -35,12 +36,6 @@
 	async function changePicture() {
 		const [file] = await pick("image/*", false);
 		if (file) await app.setAvatar(person.id, file);
-	}
-	let starting = $state(false);
-	async function start() {
-		starting = true;
-		await app.startWith(person);
-		starting = false;
 	}
 </script>
 
@@ -66,7 +61,7 @@
 			{#if tagsOf(person).length}<p class="tags">{#each tagsOf(person) as tag, i (i)}<span>{tag}</span>{/each}</p>{/if}
 			<div class="actions">
 				{#if isCharacter}
-					<Button look="primary" disabled={starting} onclick={start}>{t("people.start")}</Button>
+					<Button look="primary" onclick={() => app.router.up({ page, id: person.id })}><Icon name="check" small />{t("people.doneEditing")}</Button>
 				{:else}
 					<Button disabled={app.persona?.id === person.id} onclick={() => app.change({ defaultPersonaId: person.id })}>{t(app.persona?.id === person.id ? "people.isDefault" : "providers.makeDefault")}</Button>
 				{/if}
@@ -91,7 +86,7 @@
 			<div class="more">{#each advanced as key (key)}{@render field(key)}{/each}</div>
 		</details>
 	{/if}
-	{#if stories.length}
+	{#if !isCharacter && stories.length}
 		<section>
 			<h2>{t("nav.stories")}</h2>
 			<StoryGrid {stories} />
@@ -99,7 +94,7 @@
 	{/if}
 </article>
 
-{#if deleting}<DeletePersonDialog {person} ondeleted={() => app.router.up({ page })} onclose={() => (deleting = false)} />{/if}
+{#if deleting}<DeletePersonDialog {person} ondeleted={() => app.router.replace({ page })} onclose={() => (deleting = false)} />{/if}
 
 <style>
 	article {

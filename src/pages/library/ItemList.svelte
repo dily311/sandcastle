@@ -41,11 +41,11 @@
 		sticker_pack: { stickers: [] },
 		status_panel: { variables: [], template: "" },
 		story_card: { tag: "Note", description: "", attributes: [{ name: "title", description: "", default: "" }], template: '<Box tone="paper"><Text bold>{{title}}</Text>{{children}}</Box>' },
-		quick_reply: { name: "", entries: [] },
+		quick_reply: { name: t("library.new.quick_reply"), entries: [{ label: "", message: "", title: "" }], autoSend: false },
 		font: { faces: [] },
 		theme: { light: {}, dark: {} },
 	};
-	const plain = (k: Kind) => (k === "quick_reply" || k === "font" || k === "theme" ? "preset" : k);
+	const plain = (k: Kind) => (k === "font" || k === "theme" ? "preset" : k);
 	async function create() {
 		const made = await library.add(kind, t(`library.new.${plain(kind)}`), first[kind]);
 		if (made) onopen(made);

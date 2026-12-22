@@ -126,7 +126,7 @@
 			{:else if route.page === "stories"}
 				<StoriesPage />
 			{:else if route.page === "characters" || route.page === "personas"}
-				<PeoplePage page={route.page} id={route.id} />
+				<PeoplePage page={route.page} id={route.id} edit={route.edit} />
 			{:else if route.page === "library"}
 				<LibraryPage id={route.id} />
 			{:else if route.page === "phone"}

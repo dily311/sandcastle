@@ -36,6 +36,14 @@ pub struct UtilityPromptsV1 {
     pub image_prompt: String,
     /// `{{language}}` is the language of the app.
     pub chapter_summary: String,
+    /// Used by `/gen`, for words that do not go into the story by themselves.
+    pub aside: String,
+    /// Asks for a week as JSON. The card of the person follows.
+    pub routine: String,
+    /// Used on the phone while people talk by voice.
+    pub call: String,
+    /// Used in phone chats.
+    pub transfer: String,
 }
 
 impl Default for UtilityPromptsV1 {
@@ -57,6 +65,10 @@ impl Default for UtilityPromptsV1 {
             narrator_first_person: "Tell the story in the first person, in the voice of {{focus}}. Tell only what {{focus}} sees, hears, remembers, thinks, and feels, and let that voice misjudge people when {{focus}} would. Never decide what {{user}} says or does, and leave room for {{user}} to act.".into(),
             translate: "Translate the message into {{language}}. Keep names, tone, line breaks, and markup such as *asterisks* and HTML tags. Output only the translation.".into(),
             chapter_summary: "Summarize this chapter of a story in {{language}}, in at most eight sentences, in the past tense. Keep who did and said what, what changed between people, promises, places, and anything a later chapter may need. Only what happened: no judgement, no guesses, no heading. Output only the summary.".into(),
+            aside: "You help with a story. Do what the message asks, using the story so far when it is given. Output only what was asked for, in the language of the request.".into(),
+            routine: "Write the ordinary week of this person as a JSON array of 3 to 8 objects: {\"days\":[1,2,3,4,5],\"from\":\"09:00\",\"to\":\"18:00\",\"status\":\"busy\",\"place\":\"\",\"label\":\"\"}. days: 1 is Monday, 7 is Sunday. status: busy (cannot answer the phone), sleep, or free. Include sleep. Times do not overlap on one day; a night may end after midnight. label and place are a few words in {{language}}. Follow the person's job, age, and habits; guess modestly what is not said. Output only the JSON.".into(),
+            call: "This is a voice call. Write only what the speaker says aloud, one or two short spoken sentences, without narration, actions, quotation marks, tags, or pictures. Sounds heard over the phone may stand in parentheses.".into(),
+            transfer: "Money can be sent in this chat by writing <transfer amount=\"10000\">memo</transfer>, with a whole amount in won. Send money only when it truly fits the moment, never as a habit.".into(),
             image_prompt: "Describe the last moment of this scene as one English image prompt of comma-separated phrases: who is visible, looks, clothes, pose, expression, place, light, and mood. Leave out names, dialogue, and anything unseen. Output only the prompt.".into(),
         }
     }
@@ -208,6 +220,10 @@ pub struct UtilityPromptsPatchV1 {
     pub translate: Option<String>,
     pub image_prompt: Option<String>,
     pub chapter_summary: Option<String>,
+    pub aside: Option<String>,
+    pub routine: Option<String>,
+    pub call: Option<String>,
+    pub transfer: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, Type)]
@@ -378,6 +394,18 @@ impl AppSettingsService {
             }
             if let Some(v) = p.translate {
                 next.utility_prompts.translate = if v.trim().is_empty() { defs.translate } else { v };
+            }
+            if let Some(v) = p.aside {
+                next.utility_prompts.aside = if v.trim().is_empty() { defs.aside } else { v };
+            }
+            if let Some(v) = p.routine {
+                next.utility_prompts.routine = if v.trim().is_empty() { defs.routine } else { v };
+            }
+            if let Some(v) = p.call {
+                next.utility_prompts.call = if v.trim().is_empty() { defs.call } else { v };
+            }
+            if let Some(v) = p.transfer {
+                next.utility_prompts.transfer = if v.trim().is_empty() { defs.transfer } else { v };
             }
             if let Some(v) = p.chapter_summary {
                 next.utility_prompts.chapter_summary = if v.trim().is_empty() { defs.chapter_summary } else { v };

@@ -145,6 +145,10 @@ export const commands = {
 	imagePromptV1: (storyId: string, seq: string, options?: InvokeOptions) => __TAURI_INVOKE<string>("image_prompt_v1", { storyId, seq }, options),
 	/**  Writes a summary of one chapter. `chapter_seq` 0 is what came before the first chapter. */
 	chapterSummarizeV1: (storyId: string, chapterSeq: string, profileId: string, modelOverride: string | null, options?: InvokeOptions) => __TAURI_INVOKE<string>("chapter_summarize_v1", { storyId, chapterSeq, profileId, modelOverride }, options),
+	/**  Words written for a slash command. They do not go into the story by themselves. */
+	asideGenerateV1: (input: AsideInputV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<string>("aside_generate_v1", { input }, options),
+	/**  Writes a week for someone who has none yet, and returns how many routines were added. */
+	routineGenerateV1: (storyId: string, personId: string, profileId: string, modelOverride: string | null, options?: InvokeOptions) => __TAURI_INVOKE<number>("routine_generate_v1", { storyId, personId, profileId, modelOverride }, options),
 	storyListCastV1: (storyId: string, options?: InvokeOptions) => __TAURI_INVOKE<CastMemberV1[]>("story_list_cast_v1", { storyId }, options),
 	storyAddCastMemberV1: (storyId: string, personId: string, options?: InvokeOptions) => __TAURI_INVOKE<CastMemberV1[]>("story_add_cast_member_v1", { storyId, personId }, options),
 	storyRemoveCastMemberV1: (storyId: string, personId: string, options?: InvokeOptions) => __TAURI_INVOKE<CastMemberV1[]>("story_remove_cast_member_v1", { storyId, personId }, options),
@@ -361,6 +365,32 @@ export type ArchiveProgressV1 = {
 	path: string,
 	done: number,
 	total: number,
+};
+
+export type AsideInputV1 = AsideInputV1_Serialize | AsideInputV1_Deserialize;
+
+export type AsideInputV1_Deserialize = {
+	storyId: string,
+	channel: string,
+	request: string,
+	/**  In place of the utility prompt. */
+	system?: string | null,
+	/**  Sends the latest entries along. */
+	withStory: boolean,
+	profileId: string,
+	modelOverride?: string | null,
+};
+
+export type AsideInputV1_Serialize = {
+	storyId: string,
+	channel: string,
+	request: string,
+	/**  In place of the utility prompt. */
+	system: string | null,
+	/**  Sends the latest entries along. */
+	withStory: boolean,
+	profileId: string,
+	modelOverride: string | null,
 };
 
 export type AssetImportZipInputV1 = {
@@ -3733,6 +3763,10 @@ export type UtilityPromptsPatchV1_Deserialize = {
 	translate?: string | null,
 	imagePrompt?: string | null,
 	chapterSummary?: string | null,
+	aside?: string | null,
+	routine?: string | null,
+	call?: string | null,
+	transfer?: string | null,
 };
 
 export type UtilityPromptsPatchV1_Serialize = {
@@ -3753,6 +3787,10 @@ export type UtilityPromptsPatchV1_Serialize = {
 	translate: string | null,
 	imagePrompt: string | null,
 	chapterSummary: string | null,
+	aside: string | null,
+	routine: string | null,
+	call: string | null,
+	transfer: string | null,
 };
 
 export type UtilityPromptsV1 = UtilityPromptsV1_Serialize | UtilityPromptsV1_Deserialize;
@@ -3781,6 +3819,14 @@ export type UtilityPromptsV1_Deserialize = {
 	imagePrompt?: string,
 	/**  `{{language}}` is the language of the app. */
 	chapterSummary?: string,
+	/**  Used by `/gen`, for words that do not go into the story by themselves. */
+	aside?: string,
+	/**  Asks for a week as JSON. The card of the person follows. */
+	routine?: string,
+	/**  Used on the phone while people talk by voice. */
+	call?: string,
+	/**  Used in phone chats. */
+	transfer?: string,
 };
 
 export type UtilityPromptsV1_Serialize = {
@@ -3807,6 +3853,14 @@ export type UtilityPromptsV1_Serialize = {
 	imagePrompt: string,
 	/**  `{{language}}` is the language of the app. */
 	chapterSummary: string,
+	/**  Used by `/gen`, for words that do not go into the story by themselves. */
+	aside: string,
+	/**  Asks for a week as JSON. The card of the person follows. */
+	routine: string,
+	/**  Used on the phone while people talk by voice. */
+	call: string,
+	/**  Used in phone chats. */
+	transfer: string,
 };
 
 export type VariableStepV1 = VariableStepV1_Serialize | VariableStepV1_Deserialize;

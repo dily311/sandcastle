@@ -13,10 +13,11 @@
 	import Portrait from "$/ui/Portrait.svelte";
 	import DeletePersonDialog from "./DeletePersonDialog.svelte";
 	import { personMenu } from "./personMenu.svelte";
+	import CharacterPage from "./CharacterPage.svelte";
 	import PersonPage from "./PersonPage.svelte";
 
 	/** Characters, or the person's own personas. One of them opens with `id`. */
-	let { page, id }: { page: "characters" | "personas"; id: string | undefined } = $props();
+	let { page, id, edit = false }: { page: "characters" | "personas"; id: string | undefined; edit?: boolean } = $props();
 	const app = useApp();
 	const kind = $derived(page === "characters" ? "character" : "persona");
 	const person = $derived(app.person(id ?? null));
@@ -30,7 +31,7 @@
 	let deleting = $state.raw<Person | null>(null);
 	const itemsOf = (p: Person): MenuItem[] => [
 		...(p.kind === "character" ? [{ label: t("people.start"), icon: "stories" as const, run: () => void app.startWith(p) }] : []),
-		{ label: t("people.details"), icon: "read", run: () => app.router.go({ page, id: p.id }) },
+		{ label: t("people.edit"), icon: "edit", run: () => app.router.go({ page, id: p.id, edit: p.kind === "character" }) },
 		...personMenu(app, p, () => (deleting = p)),
 	];
 	let busy = $state(false);
@@ -43,12 +44,12 @@
 	}
 	async function create() {
 		const created = await app.createPerson(kind, t(kind === "character" ? "people.newCharacter" : "people.newPersona"));
-		if (created) app.router.go({ page, id: created.id });
+		if (created) app.router.go({ page, id: created.id, edit: kind === "character" });
 	}
 </script>
 
 {#if person}
-	{#key person.id}<PersonPage {person} />{/key}
+	{#key person.id}{#if edit || person.kind === "persona"}<PersonPage {person} />{:else}<CharacterPage {person} />{/if}{/key}
 {:else}
 	<div class="page">
 		<div class="tools">

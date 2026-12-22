@@ -52,3 +52,17 @@ pub struct ImageGenerateResultV1 {
     /// The `illustration` event, in channel `notice:illustrations`.
     pub event_seq: Option<String>,
 }
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct AsideInputV1 {
+    pub story_id: String,
+    pub channel: String,
+    pub request: String,
+    /// In place of the utility prompt.
+    pub system: Option<String>,
+    /// Sends the latest entries along.
+    pub with_story: bool,
+    pub profile_id: String,
+    pub model_override: Option<String>,
+}

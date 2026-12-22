@@ -20,6 +20,8 @@ fn on_phone(channel: &str) -> bool {
 struct Guidance {
     handoff: Option<String>,
     stickers: String,
+    call: String,
+    transfer: String,
     variables: String,
     narrators: [String; 4],
     /// Absent while story cards are off.
@@ -41,6 +43,8 @@ impl Guidance {
         Self {
             handoff: (!handoff.is_empty() && handoff != standard.trim()).then(|| handoff.to_owned()),
             stickers: prompts.stickers,
+            call: prompts.call,
+            transfer: prompts.transfer,
             variables: prompts.variables,
             narrators: [
                 prompts.narrator_omniscient,
@@ -616,6 +620,11 @@ fn assemble_generation(source: Source, guidance: Guidance) -> s::Result<Prepared
     let stickers = crate::packs_io::sticker_lines(&packs);
     if !stickers.is_empty() {
         line(&mut system, &guidance.stickers.replace("{{stickers}}", &stickers.join(", ")))?;
+    }
+    match spec.channel.split_once(':') {
+        Some(("call", _)) => line(&mut system, &guidance.call)?,
+        Some(("dm" | "group", _)) => line(&mut system, &guidance.transfer)?,
+        _ => {}
     }
     if let Some(guidance) = &guidance.cards {
         let lines: Vec<_> = story_cards.iter().map(|c| format!("- {}", c.prompt_line())).collect();

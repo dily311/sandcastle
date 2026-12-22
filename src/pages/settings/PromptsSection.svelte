@@ -13,10 +13,10 @@
 
 	const app = useApp();
 	const groups: { title: "prompts.writing" | "prompts.narrators" | "prompts.memory" | "prompts.tools"; keys: (keyof Prompts)[] }[] = [
-		{ title: "prompts.writing", keys: ["ghostwrite", "continueReply", "regenerateReply", "handoffRecap", "variables", "cards"] },
+		{ title: "prompts.writing", keys: ["ghostwrite", "continueReply", "regenerateReply", "handoffRecap", "variables", "cards", "aside"] },
 		{ title: "prompts.narrators", keys: ["narratorOmniscient", "narratorLimited", "narratorObserver", "narratorFirstPerson"] },
 		{ title: "prompts.memory", keys: ["memoryExtract", "memoryCompress", "chapterSummary"] },
-		{ title: "prompts.tools", keys: ["proactiveDm", "stickers", "translate", "imagePrompt"] },
+		{ title: "prompts.tools", keys: ["proactiveDm", "routine", "call", "transfer", "stickers", "translate", "imagePrompt"] },
 	];
 	const FEWEST = 5;
 	const MOST = 10;

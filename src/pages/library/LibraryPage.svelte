@@ -9,7 +9,7 @@
 	let { id }: { id: string | undefined } = $props();
 	const { library, router } = useApp();
 	const page = "library";
-	const kinds = ["preset", "lorebook", "regex", "sticker_pack", "status_panel", "story_card", "image"] as const;
+	const kinds = ["preset", "lorebook", "regex", "quick_reply", "sticker_pack", "status_panel", "story_card", "image"] as const;
 	let picked = $state<(typeof kinds)[number]>("preset");
 	const item = $derived(library.get(id));
 	// Leaving an item goes back to others like it.

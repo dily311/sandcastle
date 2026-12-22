@@ -244,6 +244,20 @@ export function createApp(transport: TaskTransport) {
 			room = channel && channel !== "scene" ? { story, channel } : null;
 			router.go({ page: "phone" });
 		},
+		/** The room with one person on the own phone, made when there is none. */
+		async writeTo(person: string) {
+			const persona = this.phoneHolder;
+			const daily = persona && (await this.ensureDaily(persona.id));
+			if (!daily) return showInfo(t("phone.needsPersona"));
+			try {
+				const known = (await commands.surfaceListThreadsV1(daily.id, persona.id)).find(x => x.surfaceKind === "dm" && x.participantIds.includes(person));
+				if (!known && !castOf(daily.id).includes(person)) await this.addCast(daily.id, person);
+				const thread = known ?? (await commands.surfaceUpsertThreadV1({ storyId: daily.id, channel: "dm:new", surfaceKind: "dm", title: people.find(p => p.id === person)?.name ?? "", participantIds: [persona.id, person], muted: false }));
+				this.openPhone(daily.id, thread.channel);
+			} catch (error) {
+				showError(t("error.create"), error);
+			}
+		},
 		/** Goes from a talk on the own phone into a new story, which remembers the talk. */
 		async meetFrom(daily: Story, channel: string, others: string[], place: string, note: string) {
 			try {
@@ -279,9 +293,10 @@ export function createApp(transport: TaskTransport) {
 			}
 		},
 		/** Starts a story with one character at once. Their other openings can be swiped to. */
-		startWith(person: Person) {
+		startWith(person: Person, greeting = 0) {
 			const persona = this.persona;
-			const [body, ...others] = greetingsOf(person).map(text => fillNames(text, person.name, persona?.name ?? "User"));
+			const all = greetingsOf(person).map(text => fillNames(text, person.name, persona?.name ?? "User"));
+			const [body, others] = [all[greeting], all.filter((_, i) => i !== greeting)];
 			return this.create({ title: person.name, personaId: persona?.id ?? null, cast: [person.id], greeting: body ? { characterId: person.id, body, others } : null });
 		},
 		/** Starts a story. The provider and model of the day stay with it, whatever the app uses later. */

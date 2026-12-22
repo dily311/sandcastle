@@ -367,12 +367,7 @@ pub async fn describe_scene(store: &StoryStore, story: String, seq: i64) -> s::R
 /// Writes what happened in the chapter that starts at `seq`. 0 is what came before the first one. Asked for by a press, so it needs no switch.
 pub async fn summarize_chapter(store: &StoryStore, story: String, seq: i64, profile_id: String, model: Option<String>) -> s::Result<String> {
     let settings = store.settings.get();
-    let choice = MediaChoiceV1 {
-        enabled: true,
-        profile_id: Some(profile_id),
-        model: model.unwrap_or_default(),
-    };
-    let chosen = choose(store, &choice).await?;
+    let chosen = asked(store, profile_id, model).await?;
     let chapter = store.db.execute_read(move |tx| crate::generation::chapter_text(tx, &story, seq)).await?;
     if chapter.is_empty() {
         return Err(s::INVALID);
@@ -380,6 +375,158 @@ pub async fn summarize_chapter(store: &StoryStore, story: String, seq: i64, prof
     let language = if settings.language == "en" { "English" } else { "Korean" };
     let system = settings.utility_prompts.chapter_summary.replace("{{language}}", language);
     write_text(store, &chosen, system, chapter).await
+}
+
+const ASIDE_ENTRIES: u32 = 30;
+/// Asked for by a command the person ran, so it needs no switch.
+pub async fn aside(store: &StoryStore, input: AsideInputV1) -> s::Result<String> {
+    let chosen = asked(store, input.profile_id, input.model_override).await?;
+    let system = input
+        .system
+        .filter(|x| !x.trim().is_empty())
+        .unwrap_or_else(|| store.settings.get().utility_prompts.aside);
+    let mut text = input.request;
+    if input.with_story {
+        let (story, channel) = (input.story_id, input.channel);
+        let lines = store
+            .db
+            .execute_read(move |tx| {
+                let viewers: Vec<String> = s::story(tx, &story)?.persona_id.into_iter().collect();
+                let page = s::timeline_page(tx, &story, Some(&channel), &viewers, None, None, ASIDE_ENTRIES)?;
+                let lines = page.events.iter().map(|e| {
+                    let name = e.actor_name.as_deref().unwrap_or("Narration");
+                    format!("{name}: {}", tavern::event_text(&e.body))
+                });
+                Ok(lines.collect::<Vec<_>>().join("\n\n"))
+            })
+            .await?;
+        text = format!("[Story so far]\n{lines}\n\n[Request]\n{text}");
+    }
+    write_text(store, &chosen, system, text).await
+}
+async fn asked(store: &StoryStore, profile_id: String, model: Option<String>) -> s::Result<Chosen> {
+    let choice = MediaChoiceV1 {
+        enabled: true,
+        profile_id: Some(profile_id),
+        model: model.unwrap_or_default(),
+    };
+    choose(store, &choice).await
+}
+
+#[derive(serde::Deserialize)]
+struct Habit {
+    days: Vec<u32>,
+    from: String,
+    to: String,
+    status: String,
+    #[serde(default)]
+    place: String,
+    #[serde(default)]
+    label: String,
+}
+const MOST_HABITS: usize = 12;
+const MOST_LABEL: usize = 60;
+/// Rows of a week. A night that goes over midnight becomes two, because the engine keeps days apart.
+fn habits(raw: &str) -> Option<Vec<s::schedule::Routine>> {
+    let json = raw.get(raw.find('[')?..=raw.rfind(']')?)?;
+    let minute = |t: &str| {
+        let (h, m) = t.trim().split_once(':')?;
+        let at = h.parse::<u32>().ok()? * 60 + m.parse::<u32>().ok()?;
+        (at <= 1440).then_some(at)
+    };
+    let short = |t: &str| t.trim().chars().take(MOST_LABEL).collect::<String>();
+    let mut rows = vec![];
+    for habit in serde_json::from_str::<Vec<Habit>>(json).ok()?.into_iter().take(MOST_HABITS) {
+        let mask = habit.days.iter().filter(|d| (1..=7).contains(*d)).fold(0, |mask, d| mask | 1 << (d - 1));
+        let (start, end) = (minute(&habit.from)? % 1440, minute(&habit.to)?);
+        if mask == 0 || !["busy", "sleep", "free"].contains(&habit.status.as_str()) || start == end {
+            continue;
+        }
+        let mut add = |mask, start, end| {
+            let id = s::new_id();
+            rows.push(s::schedule::Routine {
+                precedence: id.clone(),
+                id,
+                scope: "*".into(),
+                mask,
+                start,
+                end,
+                status: habit.status.clone(),
+                place: short(&habit.place),
+                label: short(&habit.label),
+            });
+        };
+        if start < end {
+            add(mask, start, end);
+        } else {
+            add(mask, start, 1440);
+            if end > 0 {
+                add(((mask << 1) | (mask >> 6)) & 127, 0, end);
+            }
+        }
+    }
+    (!rows.is_empty()).then_some(rows)
+}
+/// Turning on first messages asks for this, so it needs no switch of its own. Whoever has a routine keeps it.
+pub async fn write_routine(store: &StoryStore, story: String, person: String, profile_id: String, model: Option<String>) -> s::Result<u32> {
+    let chosen = asked(store, profile_id, model).await?;
+    let (id, who) = (story.clone(), person.clone());
+    let card = store
+        .db
+        .execute_read(move |tx| {
+            if !s::schedule::list_routines(tx, &id, Some(&who))?.is_empty() {
+                return Ok(None);
+            }
+            let (name, raw): (String, String) = tx.query_row("SELECT name,card_json FROM person WHERE id=? AND deleted_at IS NULL", [&who], |r| {
+                Ok((r.get(0)?, r.get(1)?))
+            })?;
+            let card: serde_json::Value = serde_json::from_str(&raw).unwrap_or_default();
+            let data = card.get("data").filter(|d| d.is_object()).unwrap_or(&card);
+            let told = ["description", "personality", "scenario"]
+                .iter()
+                .filter_map(|k| data[k].as_str())
+                .collect::<Vec<_>>();
+            Ok(Some(format!("{name}\n{}", told.join("\n"))))
+        })
+        .await?;
+    let Some(card) = card else { return Ok(0) };
+    let settings = store.settings.get();
+    let language = if settings.language == "en" { "English" } else { "Korean" };
+    let system = settings.utility_prompts.routine.replace("{{language}}", language);
+    let raw = write_text(store, &chosen, system, card).await?;
+    let rows = habits(&raw).ok_or(Domain("ROUTINE_UNREADABLE"))?;
+    let count = rows.len() as u32;
+    store
+        .db
+        .execute_write(move |tx| {
+            for row in &rows {
+                s::schedule::upsert_routine(tx, &story, &person, row)?;
+            }
+            Ok(())
+        })
+        .await?;
+    Ok(count)
+}
+
+#[cfg(test)]
+mod habit_tests {
+    #[test]
+    fn a_week_is_read_from_what_the_model_wrote() {
+        let raw = r#"Here: [{"days":[1,7],"from":"23:00","to":"07:00","status":"sleep"},{"days":[2],"from":"09:00","to":"18:00","status":"busy","label":"서점"},{"days":[],"from":"1:00","to":"2:00","status":"busy"},{"days":[1],"from":"10:00","to":"11:00","status":"dancing"}]"#;
+        let rows = super::habits(raw).unwrap();
+        let shown: Vec<_> = rows.iter().map(|r| (r.mask, r.start, r.end, r.status.as_str(), r.label.as_str())).collect();
+        assert_eq!(
+            shown,
+            [
+                (0b1000001, 1380, 1440, "sleep", ""),
+                (0b0000011, 0, 420, "sleep", ""),
+                (0b0000010, 540, 1080, "busy", "서점")
+            ]
+        );
+        for bad in ["", "no", "]x[", "[]", r#"[{"days":[1],"from":"nine","to":"10:00","status":"busy"}]"#] {
+            assert!(super::habits(bad).is_none(), "{bad}");
+        }
+    }
 }
 
 #[cfg(test)]

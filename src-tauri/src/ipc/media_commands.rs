@@ -68,6 +68,36 @@ pub async fn chapter_summarize_v1(
     .await
 }
 
+/// Words written for a slash command. They do not go into the story by themselves.
+#[tauri::command]
+#[specta::specta]
+pub async fn aside_generate_v1(state: State<'_, AppState>, input: AsideInputV1) -> Result<String, IpcErrorV1> {
+    let input = AsideInputV1 {
+        story_id: required(input.story_id)?,
+        channel: required(input.channel)?,
+        request: required(input.request)?,
+        profile_id: required(input.profile_id)?,
+        model_override: normalize_optional_id(input.model_override),
+        ..input
+    };
+    run(&state, |store| async move { media::aside(&store, input).await }).await
+}
+
+/// Writes a week for someone who has none yet, and returns how many routines were added.
+#[tauri::command]
+#[specta::specta]
+pub async fn routine_generate_v1(
+    state: State<'_, AppState>,
+    story_id: String,
+    person_id: String,
+    profile_id: String,
+    model_override: Option<String>,
+) -> Result<u32, IpcErrorV1> {
+    let (story, person, profile) = (required(story_id)?, required(person_id)?, required(profile_id)?);
+    let model = normalize_optional_id(model_override);
+    run(&state, |store| async move { media::write_routine(&store, story, person, profile, model).await }).await
+}
+
 /// Writes an image prompt for the scene that ends at `seq`.
 #[tauri::command]
 #[specta::specta]

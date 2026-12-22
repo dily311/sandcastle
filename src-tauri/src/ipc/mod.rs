@@ -198,6 +198,8 @@ pub fn specta_builder() -> Builder<tauri::Wry> {
             image_generate_v1,
             image_prompt_v1,
             chapter_summarize_v1,
+            aside_generate_v1,
+            routine_generate_v1,
             story_list_cast_v1,
             story_add_cast_member_v1,
             story_remove_cast_member_v1,

@@ -14,6 +14,7 @@
 	import TextField from "$/ui/TextField.svelte";
 	import CardEditor from "./CardEditor.svelte";
 	import PanelEditor from "./PanelEditor.svelte";
+	import QuickReplyEditor from "./QuickReplyEditor.svelte";
 	import StickerEditor from "./StickerEditor.svelte";
 
 	let { item, items }: { item: Item; items: MenuItem[] } = $props();
@@ -33,6 +34,7 @@
 	{:else if item.kind === "regex"}
 		<p>{t("library.regexHelp")}</p>
 		<div class="sheet"><Panel><RegexGroup name={item.name} items={[item]} /><Button onclick={() => (adding = true)}><Icon name="plus" small />{t("regex.new")}</Button></Panel></div>
+	{:else if item.kind === "quick_reply"}<QuickReplyEditor {item} />
 	{:else if item.kind === "sticker_pack"}<StickerEditor {item} />
 	{:else if item.kind === "status_panel"}<PanelEditor {item} />
 	{:else if item.kind === "story_card"}<CardEditor {item} />{/if}

@@ -32,6 +32,8 @@ export function createTimeline(app: AppState, id: string, room?: Room) {
 	const channel = room?.channel ?? SCENE;
 	const { commands, tasks } = app;
 	const only = room && { channel };
+	/** Where what is typed here is kept. */
+	const key = room ? `${id}/${channel}` : id;
 	let all = $state.raw<StoryEvent[]>([]);
 	let hasMore = $state(false);
 	let loaded = $state(false);
@@ -119,7 +121,7 @@ export function createTimeline(app: AppState, id: string, room?: Room) {
 		if (!app.drafting.delete(task.requestId)) return;
 		const outcome = parse(task.resultText ?? "{}");
 		const text = task.status === "completed" && typeof outcome.text === "string" ? outcome.text : live?.task === task.id ? live.text : "";
-		if (text) app.write(id, text.trim());
+		if (text) app.write(key, text.trim());
 		if (task.status !== "failed") live = null;
 	}
 	const lookKey = (event: StoryEvent) => `${event.seq}:${event.rev}`;
@@ -201,6 +203,10 @@ export function createTimeline(app: AppState, id: string, room?: Room) {
 	}
 
 	return {
+		refresh,
+		get others() {
+			return cast;
+		},
 		/** While another try is written, the one it replaces is out of the way. */
 		get events() {
 			return active && act?.mode === "regenerate" ? events.filter(e => e.seq !== act.seq) : events;

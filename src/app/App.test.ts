@@ -1528,6 +1528,64 @@ describe("앱 뼈대", () => {
 		expect(await screen.findByText("맞는 항목이 없습니다.")).toBeInTheDocument();
 	});
 
+	describe("명령어와 빠른 답장", () => {
+		async function open(prepare?: (commands: ReturnType<typeof createMockTransport>["commands"]) => Promise<unknown>) {
+			history.replaceState(null, "", "#/story/story-root");
+			const transport = createMockTransport();
+			await transport.commands.storyAddCastMemberV1("story-root", "person-yuna");
+			await prepare?.(transport.commands);
+			render(App, { transport });
+			await nav();
+			const main = within(screen.getByRole("main"));
+			const field = await main.findByRole("textbox", { name: "다음에 무슨 일이 일어날까요?" });
+			await main.findByText(/meet at the bookstore/);
+			const run = async (text: string) => {
+				await fireEvent.input(field, { target: { value: text } });
+				await fireEvent.submit(field.closest("form")!);
+			};
+			return { transport, main, field, run };
+		}
+		it("/를 치면 명령어가 나오고, 고르면 채워진다", async () => {
+			const { main, field } = await open();
+			await fireEvent.input(field, { target: { value: "/" } });
+			const list = within(await main.findByRole("listbox", { name: "명령어" }));
+			expect(list.getAllByRole("option").length).toBeGreaterThan(15);
+			await fireEvent.input(field, { target: { value: "/se" } });
+			await waitFor(() => expect(list.getAllByRole("option").map(o => o.querySelector("b")!.textContent)).toEqual(["/send", "/sendas", "/search", "/setvar"]));
+			await fireEvent.keyDown(field, { key: "ArrowDown" });
+			await fireEvent.keyDown(field, { key: "Enter" });
+			expect(field).toHaveValue("/sendas ");
+			expect(main.queryByRole("listbox")).toBeNull();
+		});
+		it("명령어는 답을 부르지 않고 글을 넣고, 이어서 실행되고, 변수는 이야기에 남는다", async () => {
+			const { transport, main, field, run } = await open();
+			const start = vi.spyOn(transport.commands, "generateStartV1");
+			await run("/setvar key=비 갰다 | /sendas name=yuna 비가 {{getvar::비}}.");
+			expect(await main.findByText("비가 갰다.")).toBeInTheDocument();
+			expect(field).toHaveValue("");
+			await waitFor(async () => expect((await transport.commands.storyVariablesV1("story-root", null)).variables).toMatchObject([{ key: "비", valueJson: '"갰다"' }]));
+			await run("/gen 날씨 한 줄");
+			await waitFor(() => expect(field).toHaveValue("부탁한 글: 날씨 한 줄"));
+			await run("/input 어디로 갈까? | /sys {{pipe}}에 도착했다.");
+			const ask = within(await screen.findByRole("dialog", { name: "어디로 갈까?" }));
+			await fireEvent.input(ask.getByRole("textbox"), { target: { value: "항구" } });
+			await fireEvent.click(ask.getByRole("button", { name: "확인" }));
+			expect(await main.findByText("항구에 도착했다.")).toBeInTheDocument();
+			expect(start).not.toHaveBeenCalled();
+			await run("/nope");
+			expect(await screen.findByRole("alert")).toHaveTextContent("/nope: 없는 명령어입니다.");
+		});
+		it("빠른 답장은 입력칸 위에 나오고, 글은 넣고 명령어는 실행한다", async () => {
+			const { main, field } = await open(c => c.libraryUpsertV1({ kind: "quick_reply", name: "자주", scope: "global", scopeId: null, enabled: true, sortOrder: 0, dataJson: JSON.stringify({ name: "자주", entries: [{ label: "인사", message: "안녕?", title: "" }, { label: "해 질 녘", message: "/sys 해가 진다.", title: "" }] }) }));
+			const bar = within(await main.findByRole("toolbar", { name: "빠른 답장" }));
+			await fireEvent.click(bar.getByRole("button", { name: "인사" }));
+			expect(field).toHaveValue("안녕?");
+			await fireEvent.click(bar.getByRole("button", { name: "해 질 녘" }));
+			expect(await main.findByText("해가 진다.")).toBeInTheDocument();
+			expect(field).toHaveValue("안녕?");
+		});
+	});
+
 	describe("일상 폰", () => {
 		async function open() {
 			history.replaceState(null, "", "#/phone");
@@ -1740,7 +1798,9 @@ describe("앱 뼈대", () => {
 			const start = vi.spyOn(transport.commands, "storyCreateWithGreetingV1");
 			choose(new File([JSON.stringify(card)], "haru.json", { type: "application/json" }));
 			await fireEvent.click(page.getByRole("button", { name: "카드 가져오기" }));
-			expect(await page.findByRole("textbox", { name: "인사 2" })).toHaveValue("비가 오네.");
+			expect(await page.findByRole("heading", { level: 2, name: "하루" })).toBeInTheDocument();
+			await fireEvent.click(page.getByRole("button", { name: "다음 인사" }));
+			expect(page.getByText("비가 오네.")).toBeInTheDocument();
 			await fireEvent.click(page.getByRole("button", { name: "이야기 시작" }));
 			expect(await screen.findByRole("heading", { level: 1, name: "하루" })).toBeInTheDocument();
 			const sent = start.mock.calls[0][0];
@@ -1748,12 +1808,12 @@ describe("앱 뼈대", () => {
 			expect(sent.audienceIds).toEqual([sent.story.personaId, sent.characterId]);
 		});
 
-		it("목록에서 즐겨찾고, 메뉴로 세부 정보를 열고 바로 시작한다", async () => {
+		it("목록에서 즐겨찾고, 메뉴로 바로 시작한다", async () => {
 			const { transport, page } = await open("#/characters");
 			await fireEvent.click(await page.findByRole("button", { name: "Yuna 즐겨찾기" }));
 			expect(await page.findByRole("button", { name: "Yuna 즐겨찾기 풀기" })).toHaveAttribute("aria-pressed", "true");
 			await fireEvent.contextMenu(page.getByRole("heading", { level: 3, name: "Yuna" }));
-			expect(page.getAllByRole("menuitem").map(i => i.textContent)).toEqual(["이야기 시작", "세부 정보", "즐겨찾기 풀기", "그림 카드(PNG)로 내보내기", "JSON으로 내보내기", "지우기…"]);
+			expect(page.getAllByRole("menuitem").map(i => i.textContent)).toEqual(["이야기 시작", "편집", "즐겨찾기 풀기", "그림 카드(PNG)로 내보내기", "JSON으로 내보내기", "지우기…"]);
 			await fireEvent.click(page.getByRole("menuitem", { name: "이야기 시작" }));
 			expect(await screen.findByRole("heading", { level: 1, name: "Yuna" })).toBeInTheDocument();
 			expect(screen.queryByRole("dialog")).toBeNull();
@@ -1772,6 +1832,8 @@ describe("앱 뼈대", () => {
 			const { transport, page } = await open("#/characters");
 			choose(new File([JSON.stringify(card)], "haru.json"));
 			await fireEvent.click(page.getByRole("button", { name: "카드 가져오기" }));
+			await fireEvent.click(await page.findByRole("button", { name: "편집" }));
+			expect(location.hash).toMatch(/\/edit$/);
 			const field = await page.findByRole("textbox", { name: "설명" });
 			const person = (await transport.commands.storyListPeopleV1(false)).find(p => p.name === "하루")!;
 			await fireEvent.input(field, { target: { value: "바다를 떠난 등대지기" } });
