@@ -130,6 +130,17 @@ pub trait ProviderAdapter: Send + Sync {
     async fn list_models(&self, _cancel: &CancellationToken) -> Result<Vec<String>> {
         Ok(vec!["fake".into()])
     }
+    /// Models with whatever else the provider says about them.
+    async fn catalog(&self, cancel: &CancellationToken) -> Result<Vec<ListedModel>> {
+        let ids = self.list_models(cancel).await?;
+        Ok(ids
+            .into_iter()
+            .map(|id| ListedModel {
+                id,
+                ..Default::default()
+            })
+            .collect())
+    }
     async fn stream_generate(
         &self,
         request: &GenerateRequest,
@@ -219,6 +230,23 @@ pub struct GenerateRequest {
     pub top_p: Option<f32>,
     pub top_k: Option<u32>,
     pub thinking_level: Option<String>,
+    /// What the budget was reserved with. Without it the built-in list must know the model.
+    pub pricing: Option<Pricing>,
+}
+impl GenerateRequest {
+    /// Adapters refuse to send a request nobody has priced.
+    pub(crate) fn require_price(&self, kind: &str, endpoint: &str) -> Result<()> {
+        match self.pricing {
+            Some(_) => Ok(()),
+            None => Pricing::resolve(
+                kind,
+                &self.model,
+                endpoint,
+                chrono::Utc::now().timestamp_millis(),
+            )
+            .map(drop),
+        }
+    }
 }
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Message {

@@ -267,13 +267,8 @@ impl ProviderAdapter for VertexGeminiAdapter {
         cancel: &CancellationToken,
         sink: &mut (dyn for<'a> FnMut(&'a str) + Send),
     ) -> CallResult {
-        Pricing::resolve(
-            "vertex",
-            &req.model,
-            &self.location,
-            chrono::Utc::now().timestamp_millis(),
-        )
-        .map_err(ProviderCallError::unbilled)?;
+        req.require_price("vertex", &self.location)
+            .map_err(ProviderCallError::unbilled)?;
         if req.max_output_tokens == 0
             || req.temperature_milli.is_some_and(|t| t > 2000)
             || (req.zones.zone2_messages.is_empty() && req.zones.dynamic_context.is_empty())

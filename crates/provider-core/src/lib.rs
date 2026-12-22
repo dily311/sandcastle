@@ -14,15 +14,18 @@ mod secrets;
 mod tokens;
 pub use tokens::*;
 mod media;
+mod prices;
 pub use budget::*;
 pub use media::*;
 pub use model::*;
 pub use planner::*;
+pub use prices::*;
 use rusqlite::{params, Connection, OptionalExtension, Transaction};
 pub use secrets::*;
 use uuid::Uuid;
 
 pub const SCHEMA_V1_SQL: &str = include_str!("../0003_provider_meta_v1.sql");
+pub const MODEL_PRICES_SQL: &str = include_str!("../0012_model_prices_v1.sql");
 pub type Result<T> = std::result::Result<T, ProviderError>;
 #[derive(Debug, thiserror::Error)]
 pub enum ProviderError {
@@ -79,12 +82,14 @@ pub fn profile_metadata(db: &Connection, id: &str) -> Result<(ProviderProfile, O
                     enabled: r.get("enabled")?,
                     created_at_ms: r.get("created_at")?,
                     updated_at_ms: r.get("updated_at")?,
+                    prices: Default::default(),
                 },
                 r.get::<_, Option<String>>("secret_ref")?,
             ))
         })
         .optional()?
         .ok_or(ProviderError::ProfileNotFound)?;
+    data.0.prices = prices::saved(db, id)?;
     data.0.has_secret = data.1.is_some() && data.0.bound_target().is_ok();
     Ok(data)
 }

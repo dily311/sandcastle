@@ -283,6 +283,15 @@ pub async fn models(store: &StoryStore, id: String) -> s::Result<Vec<String>> {
     }
     a.list_models(&Default::default()).await.map_err(provider_error)
 }
+pub async fn catalog(store: &StoryStore, id: String) -> s::Result<(p::ProviderProfile, Vec<p::ListedModel>)> {
+    let (profile, key) = store.db.execute_read(move |tx| p::profile_metadata(tx, &id).map_err(provider_error)).await?;
+    let models = adapter(store, &profile, key.as_deref())
+        .map_err(provider_error)?
+        .catalog(&Default::default())
+        .await
+        .map_err(provider_error)?;
+    Ok((profile, models))
+}
 struct GenerationSnapshot {
     recall: prompt::Recall,
     viewers: Vec<String>,

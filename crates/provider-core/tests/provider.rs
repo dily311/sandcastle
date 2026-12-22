@@ -27,6 +27,7 @@ fn only_opaque_secret_reference_reaches_sqlite() -> Result<()> {
     let secret = "private-test-value-123456789";
     let mut db = Connection::open(&path)?;
     db.execute_batch(SCHEMA_V1_SQL)?;
+    db.execute_batch(MODEL_PRICES_SQL)?;
     db.execute_batch("ALTER TABLE provider_profiles ADD COLUMN secret_bound_target TEXT")?;
     let tx = db.transaction()?;
     assert!(!profile(&tx, &store)?.has_secret);
@@ -51,6 +52,7 @@ fn only_opaque_secret_reference_reaches_sqlite() -> Result<()> {
 fn hard_daily_monthly_caps_include_unresolved_and_settled() -> Result<()> {
     let mut db = Connection::open_in_memory()?;
     db.execute_batch(SCHEMA_V1_SQL)?;
+    db.execute_batch(MODEL_PRICES_SQL)?;
     db.execute_batch("ALTER TABLE provider_profiles ADD COLUMN secret_bound_target TEXT")?;
     let tx = db.transaction()?;
     profile(&tx, &InMemorySecretStore::default())?;
@@ -188,6 +190,7 @@ async fn hard_stop_before_stream_and_disjoint_history() -> Result<()> {
 fn settlement_records_usage_and_is_immune_to_reconciliation() -> Result<()> {
     let mut db = Connection::open_in_memory()?;
     db.execute_batch(SCHEMA_V1_SQL)?;
+    db.execute_batch(MODEL_PRICES_SQL)?;
     db.execute_batch("ALTER TABLE provider_profiles ADD COLUMN secret_bound_target TEXT")?;
     let tx = db.transaction()?;
     profile(&tx, &InMemorySecretStore::default())?;

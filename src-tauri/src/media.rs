@@ -68,8 +68,7 @@ async fn choose(store: &StoryStore, choice: &MediaChoiceV1) -> s::Result<Chosen>
     let id = choice.profile_id.clone().ok_or(Domain("PROVIDER_PROFILE_NOT_FOUND"))?;
     let (profile, key) = store.db.execute_read(move |tx| p::profile_metadata(tx, &id).map_err(provider_error)).await?;
     let model = Some(choice.model.trim()).filter(|m| !m.is_empty()).unwrap_or(&profile.default_model).to_owned();
-    let target = profile.pricing_target().map_err(provider_error)?;
-    let pricing = p::Pricing::resolve(&profile.provider_kind, &model, &target, s::now_ms()).map_err(provider_error)?;
+    let pricing = profile.pricing(&model, s::now_ms()).map_err(provider_error)?;
     Ok(Chosen { profile, key, model, pricing })
 }
 
@@ -90,6 +89,7 @@ async fn write_text(store: &StoryStore, chosen: &Chosen, system: String, text: S
         },
         model: chosen.model.clone(),
         max_output_tokens: output,
+        pricing: Some(chosen.pricing),
         ..Default::default()
     };
     let call = async {

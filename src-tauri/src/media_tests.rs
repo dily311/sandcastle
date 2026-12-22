@@ -221,3 +221,31 @@ async fn live_picture_lands_under_its_message() {
         1
     );
 }
+
+/// A paid model the app does not know: refused, then priced from the provider's list and billed.
+/// Costs far less than a cent.
+#[tokio::test]
+#[ignore = "live paid OpenRouter call with OPENROUTER_API_KEY"]
+async fn live_offered_price_unlocks_a_paid_model() {
+    let dir = tempfile::tempdir().unwrap();
+    let model = "anthropic/claude-haiku-5.5";
+    let store = store_with(dir.path(), "openai", "https://openrouter.ai/api/v1", model, Some(env_key("OPENROUTER_API_KEY"))).await;
+    turn_on(&store, |_| {});
+    let refused = translate(&store, ask("안녕, 유나야.", true)).await;
+    let listed = crate::generation::catalog(&store, "p".into()).await;
+    let found = listed.as_ref().ok().and_then(|(_, all)| all.iter().find(|m| m.id == model).cloned());
+    let price = found.as_ref().and_then(|m| m.price);
+    store
+        .db
+        .execute_write(move |tx| p::set_model_price(tx, "p", model, price).map_err(provider_error))
+        .await
+        .unwrap();
+    let text = translate(&store, ask("안녕, 유나야.", true)).await;
+    forget_secret(&store).await;
+    println!("[LIVE PRICE] {found:?}\n{text:?}");
+    assert_eq!(refused.unwrap_err().code(), "MODEL_UNPRICED");
+    assert!(text.unwrap()[0].contains("Yuna"));
+    let spent = count(&store, "SELECT sum(settled_microusd) FROM budget_ledger WHERE status='settled'").await;
+    println!("[LIVE PRICE] settled_microusd={spent}");
+    assert!((1..1_000).contains(&spent));
+}

@@ -250,14 +250,32 @@ fn claude_body(req: &GenerateRequest) -> Value {
         block
     };
     let mut body = json!({"model":req.model,"max_tokens":req.max_output_tokens,"stream":true});
+    let adaptive = claude_version(&req.model).is_none_or(|v| v >= (4, 7));
+    if let Some(level) = req.thinking_level.as_ref().filter(|_| adaptive) {
+        body["output_config"] = json!({"effort":level});
+    }
     if !req.zones.fixed_system.is_empty() {
         body["system"] = json!([block(&req.zones.fixed_system, true)])
     }
     let history = wire_zone1_history(&req.zones);
     let n = history.len();
     body["messages"]=Value::Array(history.into_iter().chain(req.zones.suffix()).enumerate().map(|(i,m)|json!({"role":if m.model{"assistant"}else{"user"},"content":[block(&m.text,i+1==n)]})).collect());
-    options(&mut body, req);
+    // From 4.7 on, sampling parameters are an error.
+    if !adaptive {
+        options(&mut body, req);
+    }
     body
+}
+/// `claude-haiku-4-5-20251001` is (4, 5). Names from before Claude 4 count as old.
+pub(crate) fn claude_version(model: &str) -> Option<(u32, u32)> {
+    let model = model.rsplit('/').next()?.strip_prefix("claude-")?;
+    if model.starts_with(|c: char| c.is_ascii_digit()) {
+        return Some((3, 0));
+    }
+    let mut parts = model.split(['-', '.']).skip(1).map(str::parse::<u32>);
+    let major = parts.next()?.ok()?;
+    let minor = parts.next().and_then(|n| n.ok()).filter(|n| *n < 100);
+    Some((major, minor.unwrap_or(0)))
 }
 impl Endpoint {
     async fn request(&self, req: Option<&GenerateRequest>) -> Result<RequestBuilder> {
@@ -303,10 +321,10 @@ impl Endpoint {
             Wire::Gemini => request.header("x-goog-api-key", header),
         })
     }
-    async fn models(&self, cancel: &CancellationToken) -> Result<Vec<String>> {
+    async fn models(&self, cancel: &CancellationToken) -> Result<Vec<ListedModel>> {
         let data = list(self.request(None).await?, cancel).await?;
         let studio = self.wire == Wire::Gemini;
-        let mut models: Vec<String> = data[if studio { "models" } else { "data" }]
+        let mut models: Vec<ListedModel> = data[if studio { "models" } else { "data" }]
             .as_array()
             .ok_or(ProviderError::Http)?
             .iter()
@@ -319,16 +337,19 @@ impl Endpoint {
                     {
                         return None;
                     }
-                    Some(m["name"].as_str()?.trim_start_matches("models/").into())
+                    let id = m["name"].as_str()?.trim_start_matches("models/");
+                    Some(prices::listed(m, id))
                 } else {
-                    Some(m["id"].as_str()?.into())
+                    Some(prices::listed(m, m["id"].as_str()?))
                 }
             })
             .collect();
         if self.wire == Wire::NovelAi && models.is_empty() {
-            models = NOVELAI_MODELS.map(String::from).into();
+            models = NOVELAI_MODELS
+                .map(|id| prices::listed(&Value::Null, id))
+                .into();
         }
-        models.sort();
+        models.sort_by(|a, b| a.id.cmp(&b.id));
         Ok(models)
     }
     async fn generate(
@@ -346,7 +367,7 @@ impl Endpoint {
             Wire::Claude => ("claude", ""),
             Wire::NovelAi => ("novelai", ""),
         };
-        Pricing::resolve(kind, &r.model, base, chrono::Utc::now().timestamp_millis())
+        r.require_price(kind, base)
             .map_err(ProviderCallError::unbilled)?;
         let request = tokio::select! {
             biased;
@@ -379,6 +400,10 @@ macro_rules! adapter {
                     .map_err(|_| ProviderCallError::uncertain(ProviderError::Stream))?
             }
             async fn list_models(&self, cancel: &CancellationToken) -> Result<Vec<String>> {
+                let models = self.catalog(cancel).await?;
+                Ok(models.into_iter().map(|m| m.id).collect())
+            }
+            async fn catalog(&self, cancel: &CancellationToken) -> Result<Vec<ListedModel>> {
                 tokio::select! {
                     biased;
                     _ = cancel.cancelled() => Err(ProviderError::Cancelled),

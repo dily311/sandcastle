@@ -332,18 +332,47 @@ impl Pricing {
                 _ => return Err(ModelUnpriced),
             },
             "claude" => {
-                p.max_supported_context_tokens = Some(200000);
-                match model {
-                    "claude-opus-4-5-20251101" | "claude-opus-4-5" => {
-                        rates(5000000, 500000, 6250000, 25000000)
+                // Dated names are the same model.
+                let name = model
+                    .rsplit_once('-')
+                    .filter(|(_, date)| date.len() == 8 && date.bytes().all(|b| b.is_ascii_digit()))
+                    .map_or(model, |(name, _)| name);
+                if matches!(
+                    name,
+                    "claude-opus-4"
+                        | "claude-opus-4-1"
+                        | "claude-opus-4-5"
+                        | "claude-sonnet-4"
+                        | "claude-sonnet-4-5"
+                        | "claude-haiku-4-5"
+                ) {
+                    p.max_supported_context_tokens = Some(200000);
+                }
+                match name {
+                    "claude-fable-5-2" => rates(8000000, 200000, 10000000, 40000000),
+                    "claude-fable-5-1" => rates(10000000, 250000, 12500000, 50000000),
+                    "claude-fable-5" => rates(10000000, 1000000, 12500000, 50000000),
+                    "claude-opus-5-6" | "claude-opus-5-5" => {
+                        rates(4000000, 200000, 5000000, 20000000)
                     }
-                    "claude-opus-4-20250514" => rates(15000000, 1500000, 18750000, 75000000),
-                    "claude-sonnet-4-5-20250929"
-                    | "claude-sonnet-4-5"
-                    | "claude-sonnet-4-20250514" => rates(3000000, 300000, 3750000, 15000000),
-                    "claude-haiku-4-5-20251001" | "claude-haiku-4-5" => {
-                        rates(1000000, 100000, 1250000, 5000000)
+                    "claude-opus-5" | "claude-opus-4-8" | "claude-opus-4-7" | "claude-opus-4-6"
+                    | "claude-opus-4-5" => rates(5000000, 500000, 6250000, 25000000),
+                    "claude-opus-4-1" | "claude-opus-4" => {
+                        rates(15000000, 1500000, 18750000, 75000000)
                     }
+                    "claude-sonnet-5-6" | "claude-sonnet-5-5" => {
+                        rates(2000000, 100000, 2500000, 10000000)
+                    }
+                    "claude-sonnet-5" => rates(2000000, 200000, 2500000, 10000000),
+                    "claude-sonnet-4-6" | "claude-sonnet-4-5" | "claude-sonnet-4" => {
+                        rates(3000000, 300000, 3750000, 15000000)
+                    }
+                    "claude-haiku-5-5" => {
+                        p.long_context_threshold = Some(100000);
+                        p.long_context = Some(rates(500000, 50000, 625000, 2500000));
+                        rates(100000, 10000, 125000, 500000)
+                    }
+                    "claude-haiku-4-5" => rates(1000000, 100000, 1250000, 5000000),
                     _ => return Err(ModelUnpriced),
                 }
             }

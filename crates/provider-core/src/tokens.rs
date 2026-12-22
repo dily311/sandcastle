@@ -131,6 +131,7 @@ fn cached(text: &str) -> Split {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct TokenCounter {
+    ascii_percent: u32,
     wide_percent: u32,
 }
 
@@ -153,15 +154,24 @@ impl TokenCounter {
                 // GLM, and a cautious guess for vocabularies that were not measured.
                 155
             };
-        Self { wide_percent }
+        // Claude also splits English finer: 1.11 times Gemma's count, and 1.75 from 4.7 on.
+        let ascii_percent = match wide_percent {
+            190 if crate::claude_version(&model).is_none_or(|version| version >= (4, 7)) => 180,
+            190 => 115,
+            _ => 100,
+        };
+        Self {
+            ascii_percent,
+            wide_percent,
+        }
     }
 
     pub fn count(self, text: &str) -> u32 {
         let split = cached(text);
-        let wide = (u64::from(split.wide) * u64::from(self.wide_percent)).div_ceil(100);
-        split
-            .ascii
-            .saturating_add(wide.try_into().unwrap_or(u32::MAX))
+        let scaled = |n: u32, percent: u32| (u64::from(n) * u64::from(percent)).div_ceil(100);
+        (scaled(split.ascii, self.ascii_percent) + scaled(split.wide, self.wide_percent))
+            .try_into()
+            .unwrap_or(u32::MAX)
     }
 }
 
@@ -197,9 +207,24 @@ mod tests {
         assert!((KO.len() as u32) > count("claude", "claude-haiku-4-5", KO));
         let english = "She stepped closer.";
         assert_eq!(
-            count("claude", "claude-haiku-4-5", english),
+            count("openai", "gpt-5", english),
             count("gemini", "", english)
         );
+    }
+
+    #[test]
+    fn new_claude_counts_english_higher() {
+        // `anthropic/claude-haiku-5.5` and `claude-haiku-4.5` through OpenRouter, December 2026.
+        let english = "Yuna climbed the spiral stairs of the lighthouse and wiped the small window that faced the sea. The forecast promised thick fog tonight, so she had already replaced the wick of the lamp. ".repeat(12);
+        let count = |model| TokenCounter::new("claude", model).count(&english);
+        println!(
+            "{} {}",
+            count("claude-haiku-4-5"),
+            count("claude-haiku-5-5")
+        );
+        assert!((492..560).contains(&count("claude-haiku-4-5")));
+        assert!((779..880).contains(&count("claude-haiku-5-5")));
+        assert_eq!(count("claude-sonnet-5-6"), count("claude-opus-4-7"));
     }
 
     #[test]

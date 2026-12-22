@@ -490,8 +490,8 @@ fn assemble_generation(source: Source, guidance: Guidance) -> s::Result<Prepared
     request.top_p = preset.as_ref().and_then(|v| v.top_p).map(|v| v as f32);
     request.top_k = preset.as_ref().and_then(|v| v.top_k).and_then(|n| n.try_into().ok());
     request.thinking_level = spec.thinking_level.clone();
-    let location = profile.pricing_target().map_err(provider_error)?;
-    let pricing = p::Pricing::resolve(&profile.provider_kind, &request.model, &location, s::now_ms()).map_err(provider_error)?;
+    let pricing = profile.pricing(&request.model, s::now_ms()).map_err(provider_error)?;
+    request.pricing = Some(pricing);
     let estimate = pricing
         .estimate_reservation(diag.prefix_tokens, diag.dynamic_tokens, request.max_output_tokens)
         .map_err(provider_error)?;

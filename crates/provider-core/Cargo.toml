@@ -7,6 +7,7 @@ license = "AGPL-3.0"
 [dependencies]
 gcp_auth = { version = "0.12", features = ["webpki-roots"] }
 reqwest = { version = "0.12", default-features = false, features = ["json", "stream", "rustls-tls"] }
+serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tokio = {version="1", features=["macros","time","net"]}
 tokio-util = "0.7"

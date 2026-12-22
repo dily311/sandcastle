@@ -164,6 +164,7 @@ fn request_breakpoints() {
 #[test]
 fn wire_prefix_bytes_stay_identical_when_zone2_trims_under_full_context() {
     let profile = ProviderProfile {
+        prices: Default::default(),
         id: "p".into(),
         name: "tight".into(),
         provider_kind: "vertex".into(),
@@ -334,6 +335,7 @@ async fn novelai_request_shape_and_model_fallback() {
 fn novelai_never_runs_without_a_person() {
     let mut db = rusqlite::Connection::open_in_memory().unwrap();
     db.execute_batch(SCHEMA_V1_SQL).unwrap();
+    db.execute_batch(MODEL_PRICES_SQL).unwrap();
     db.execute_batch(
         "INSERT INTO provider_profiles VALUES('n','N','novelai','','glm-4-6',NULL,8000,500,1,0,0);
          UPDATE budget_policy SET auto_paid_enabled=1;",
@@ -408,6 +410,7 @@ async fn trusted_lists_and_no_production_override() {
 #[test]
 fn leading_assistant_zone1_wire_starts_with_user_for_all_providers() {
     let profile = ProviderProfile {
+        prices: Default::default(),
         id: "p-asst".into(),
         name: "Leading Assistant Test".into(),
         provider_kind: "claude".into(),
@@ -580,6 +583,7 @@ async fn live_gemini4_implicit_caching_probe() {
     ) {
         let client = builder().build().unwrap();
         let profile = ProviderProfile {
+            prices: Default::default(),
             id: "probe".into(),
             name: label.into(),
             provider_kind: provider_kind.into(),
@@ -834,4 +838,42 @@ async fn live_gemini4_implicit_caching_probe() {
             .await;
         }
     }
+}
+
+#[test]
+fn new_claude_models_get_effort_instead_of_sampling() {
+    let request = |model: &str| GenerateRequest {
+        model: model.into(),
+        max_output_tokens: 10,
+        temperature_milli: Some(700),
+        top_p: Some(0.5),
+        thinking_level: Some("low".into()),
+        ..Default::default()
+    };
+    for model in ["claude-sonnet-5-6", "claude-opus-4-7", "claude-fable-6"] {
+        let body = claude_body(&request(model));
+        assert!(
+            body["temperature"].is_null() && body["top_p"].is_null(),
+            "{model}"
+        );
+        assert_eq!(body["output_config"]["effort"], "low");
+    }
+    for model in [
+        "claude-haiku-4-5-20251001",
+        "claude-opus-4-20250514",
+        "claude-3-haiku",
+    ] {
+        let body = claude_body(&request(model));
+        assert_eq!(body["temperature"], 0.7, "{model}");
+        assert!(body["output_config"].is_null());
+    }
+}
+
+#[test]
+fn claude_prices_follow_the_model_name() {
+    let price = |model: &str| Pricing::resolve("claude", model, "", 0).map(|p| p.base.input);
+    assert_eq!(price("claude-opus-5-6").unwrap(), 4_000_000);
+    assert_eq!(price("claude-haiku-4-5-20251001").unwrap(), 1_000_000);
+    assert_eq!(price("claude-sonnet-5-6-20261101").unwrap(), 2_000_000);
+    assert!(price("claude-sonnet-9").is_err());
 }

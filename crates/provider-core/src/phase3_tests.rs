@@ -88,6 +88,7 @@ impl SecretStore for NoReads {
 fn binding_guard() -> Result<()> {
     let mut db = Connection::open_in_memory()?;
     db.execute_batch(SCHEMA_V1_SQL)?;
+    db.execute_batch(MODEL_PRICES_SQL)?;
     db.execute_batch("ALTER TABLE provider_profiles ADD COLUMN secret_bound_target TEXT")?;
     let tx = db.transaction()?;
     let save = |kind: &str, base: &str| {

@@ -326,8 +326,7 @@ fn prepare_calls(store: &StoryStore, work: &Work, spec: &Spec, profile: p::Provi
         None => base_system.to_owned(),
     };
     let model = spec.model.as_ref().unwrap_or(&profile.default_model);
-    let target = profile.pricing_target().map_err(provider_error)?;
-    let pricing = p::Pricing::resolve(&profile.provider_kind, model, &target, s::now_ms()).map_err(provider_error)?;
+    let pricing = profile.pricing(model, s::now_ms()).map_err(provider_error)?;
     let counter = p::TokenCounter::new(&profile.provider_kind, model);
     let mut requests = vec![];
     let mut estimate = 0i64;
@@ -349,6 +348,7 @@ fn prepare_calls(store: &StoryStore, work: &Work, spec: &Spec, profile: p::Provi
                 zones,
                 model: model.clone(),
                 max_output_tokens: profile.max_output_tokens,
+                pricing: Some(pricing),
                 ..Default::default()
             },
             cost,

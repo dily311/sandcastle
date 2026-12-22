@@ -23,6 +23,8 @@ pub mod phase5_commands;
 pub mod phase5_contract;
 pub mod phase6_commands;
 pub mod phase6_contract;
+pub mod prices_commands;
+pub mod prices_contract;
 pub mod stage12_commands;
 pub mod stage12_contract;
 pub mod variables_commands;
@@ -58,6 +60,8 @@ pub use phase5_commands::*;
 pub use phase5_contract::*;
 pub use phase6_commands::*;
 pub use phase6_contract::*;
+pub use prices_commands::*;
+pub use prices_contract::*;
 pub use stage12_commands::*;
 pub use stage12_contract::*;
 pub use variables_commands::*;
@@ -175,6 +179,9 @@ pub fn specta_builder() -> Builder<tauri::Wry> {
             story_variables_v1,
             story_variable_history_v1,
             story_variables_set_v1,
+            provider_model_catalog_v1,
+            provider_model_price_v1,
+            provider_set_model_price_v1,
             story_previews_v1,
             story_casts_v1,
             story_cards_render_v1,

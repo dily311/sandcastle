@@ -203,6 +203,7 @@ export interface Phase1MockContext {
 	updateInternalEventSwipe: (storyId: string, seqStr: string, body: string, metaJson: string) => EventRecord;
 	getTimelineSnapshot: (storyId: string) => StoryTimeline;
 	getProfile: (profileId: string) => ProviderProfile | undefined;
+	removeProfile: (profileId: string) => void;
 	hasSecret: (profileId: string) => boolean;
 	tipSeqOf: (storyId: string) => bigint;
 	appendInternalEvent: (input: {
@@ -1216,6 +1217,11 @@ export function createPhase1MockState(requireReady: () => void): Phase1MockConte
 		getProfile: profileId => {
 			const found = profiles.find(p => p.id === profileId);
 			return found ? profileView(found) : undefined;
+		},
+		removeProfile: profileId => {
+			const at = profiles.findIndex(p => p.id === profileId);
+			if (at >= 0) profiles.splice(at, 1);
+			secrets.delete(profileId);
 		},
 		hasSecret: profileId => secrets.has(profileId),
 		tipSeqOf: storyId => tipSeqOf(storyId),

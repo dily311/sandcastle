@@ -24,6 +24,8 @@ pub struct ProviderProfile {
     pub enabled: bool,
     pub created_at_ms: i64,
     pub updated_at_ms: i64,
+    /// Prices saved for models of this profile.
+    pub prices: std::collections::BTreeMap<String, crate::ModelPrice>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

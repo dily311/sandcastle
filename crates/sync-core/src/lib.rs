@@ -29,6 +29,7 @@ pub fn migrations() -> Vec<story_core::SchemaMigration> {
         LIBRARY_KINDS_MIGRATION,
         TRANSLATION_CACHE_MIGRATION,
         STORY_CARDS_MIGRATION,
+        part(12, "0012_model_prices_v1", provider_core::MODEL_PRICES_SQL),
     ]
 }
 pub fn open_db(dir: &std::path::Path) -> Result<story_core::StoryDbActor> {

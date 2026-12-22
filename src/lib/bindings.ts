@@ -111,6 +111,12 @@ export const commands = {
 	storyVariableHistoryV1: (storyId: string, options?: InvokeOptions) => __TAURI_INVOKE<VariableStepV1_Serialize[]>("story_variable_history_v1", { storyId }, options),
 	/**  Changes values by hand. The change belongs to this branch, like a message. */
 	storyVariablesSetV1: (storyId: string, values: VariableValueV1[], options?: InvokeOptions) => __TAURI_INVOKE<StoryVariablesV1_Serialize>("story_variables_set_v1", { storyId, values }, options),
+	/**  Asks the provider for its models. Not a paid call. */
+	providerModelCatalogV1: (profileId: string, options?: InvokeOptions) => __TAURI_INVOKE<CatalogModelV1_Serialize[]>("provider_model_catalog_v1", { profileId }, options),
+	/**  What a call to one model would be budgeted with, without asking the provider. */
+	providerModelPriceV1: (profileId: string, model: string, options?: InvokeOptions) => __TAURI_INVOKE<CatalogModelV1_Serialize>("provider_model_price_v1", { profileId, model }, options),
+	/**  Saves the price a model is budgeted with, or forgets it with `null`. */
+	providerSetModelPriceV1: (profileId: string, model: string, price: ModelPriceV1_Deserialize | null, options?: InvokeOptions) => __TAURI_INVOKE<CatalogModelV1_Serialize>("provider_set_model_price_v1", { profileId, model, price }, options),
 	/**  Last words for story cards, in the order asked. Up to 500 stories. */
 	storyPreviewsV1: (storyIds: string[], options?: InvokeOptions) => __TAURI_INVOKE<StoryPreviewV1[]>("story_previews_v1", { storyIds }, options),
 	/**  Who appears in each story, for grouping and filtering the list. Stories without characters are left out. */
@@ -617,6 +623,24 @@ export type CastMemberV1 = {
 	name: string,
 	kind: PersonKindV1,
 	addedAtMs: string,
+};
+
+export type CatalogModelV1 = CatalogModelV1_Serialize | CatalogModelV1_Deserialize;
+
+export type CatalogModelV1_Deserialize = {
+	id: string,
+	contextTokens?: number | null,
+	maxOutputTokens?: number | null,
+	price?: ModelPriceV1_Deserialize | null,
+	source: PriceSourceV1,
+};
+
+export type CatalogModelV1_Serialize = {
+	id: string,
+	contextTokens: number | null,
+	maxOutputTokens: number | null,
+	price: ModelPriceV1_Serialize | null,
+	source: PriceSourceV1,
 };
 
 export type ChapterAutoSplitInputV1 = ChapterAutoSplitInputV1_Serialize | ChapterAutoSplitInputV1_Deserialize;
@@ -1287,6 +1311,27 @@ export type LibraryKindV1 = "preset" | "lorebook" | "regex" | "quick_reply" | "s
 
 export type LibraryScopeV1 = "global" | "character" | "story";
 
+/**  Replaces the whole price for a prompt above `above_tokens`. */
+export type LongModelPriceV1 = LongModelPriceV1_Serialize | LongModelPriceV1_Deserialize;
+
+/**  Replaces the whole price for a prompt above `above_tokens`. */
+export type LongModelPriceV1_Deserialize = {
+	aboveTokens: number,
+	input: number,
+	output: number,
+	cacheRead?: number | null,
+	cacheWrite?: number | null,
+};
+
+/**  Replaces the whole price for a prompt above `above_tokens`. */
+export type LongModelPriceV1_Serialize = {
+	aboveTokens: number,
+	input: number,
+	output: number,
+	cacheRead: number | null,
+	cacheWrite: number | null,
+};
+
 export type MarkThreadReadInputV1 = MarkThreadReadInputV1_Serialize | MarkThreadReadInputV1_Deserialize;
 
 export type MarkThreadReadInputV1_Deserialize = {
@@ -1529,6 +1574,27 @@ export type MemoryWatermarkV1 = {
 	staleCount: number,
 };
 
+/**  Micro-USD per million tokens. Unknown cache prices count as plain input. */
+export type ModelPriceV1 = ModelPriceV1_Serialize | ModelPriceV1_Deserialize;
+
+/**  Micro-USD per million tokens. Unknown cache prices count as plain input. */
+export type ModelPriceV1_Deserialize = {
+	input: number,
+	output: number,
+	cacheRead?: number | null,
+	cacheWrite?: number | null,
+	long?: LongModelPriceV1_Deserialize | null,
+};
+
+/**  Micro-USD per million tokens. Unknown cache prices count as plain input. */
+export type ModelPriceV1_Serialize = {
+	input: number,
+	output: number,
+	cacheRead: number | null,
+	cacheWrite: number | null,
+	long: LongModelPriceV1_Serialize | null,
+};
+
 export type MutateEventInputV1 = {
 	storyId: string,
 	seq: string,
@@ -1700,6 +1766,16 @@ export type PersonRecordV1_Serialize = {
 	createdAtMs: string,
 	updatedAtMs: string,
 };
+
+export type PriceSourceV1 = 
+/**  Saved on the profile. Used for calls. */
+"saved" | 
+/**  Known to the app. Used for calls. */
+"built_in" | 
+/**  Told by the provider. Save it before the model can be called. */
+"offered" | 
+/**  Nobody knows it. The person must enter it before the model can be called. */
+"unknown";
 
 /**  JSON payload serialized into `TaskRecordV1.resultText` upon `proactive_deliver_v1` completion. */
 export type ProactiveDeliverOutcomePayloadV1 = ProactiveDeliverOutcomePayloadV1_Serialize | ProactiveDeliverOutcomePayloadV1_Deserialize;

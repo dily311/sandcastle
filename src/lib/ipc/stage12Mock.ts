@@ -3,7 +3,6 @@ import type {
 	AppSettingsV1_Serialize,
 	CharacterRoutineV1,
 	DeleteAnnotationInputV1,
-	DeleteProfileResultV1,
 	DeleteRoutineInputV1,
 	DeleteThreadInputV1,
 	EntityAssetsInputV1_Deserialize,
@@ -42,7 +41,6 @@ type Stage12Commands = Pick<
 	| "storyUpdateV1"
 	| "personSetAssetsV1"
 	| "storySetAssetsV1"
-	| "providerDeleteProfileV1"
 	| "surfaceGetEraV1"
 	| "surfaceMarkThreadReadV1"
 	| "surfaceDeleteThreadV1"
@@ -171,10 +169,6 @@ export function createStage12MockHandlers(requireStoryReady: () => void): Stage1
 		storySetAssetsV1: async (input: EntityAssetsInputV1_Deserialize): Promise<StoryRecordV1_Serialize> => {
 			requireStoryReady();
 			return mockStory(input.targetId, "Story", JSON.stringify({ assets: input }));
-		},
-		providerDeleteProfileV1: async (_profileId: string): Promise<DeleteProfileResultV1> => {
-			requireStoryReady();
-			return { deleted: true, disabledDueToHistory: false };
 		},
 		surfaceGetEraV1: async (storyId: string): Promise<StoryEraSettingsV1> => {
 			requireStoryReady();
