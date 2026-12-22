@@ -72,7 +72,7 @@
 					{:else}
 						<Button onclick={() => edit(section.seq)}>{t(summary?.text ? "chapters.edit" : "chapters.write")}</Button>
 					{/if}
-					{#if choice && section.moments.length}<Button disabled={asking !== null} onclick={() => ask(section.seq)}>{t(asking === section.seq ? "chapters.asking" : "chapters.ask")}</Button>{/if}
+					{#if choice && section.entries.length}<Button disabled={asking !== null} onclick={() => ask(section.seq)}>{t(asking === section.seq ? "chapters.asking" : "chapters.ask")}</Button>{/if}
 				</div>{/if}
 			</article>
 		{/each}

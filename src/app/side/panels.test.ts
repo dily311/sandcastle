@@ -8,21 +8,20 @@ const MINUTE = 60_000;
 const event = (seq: number, minute: number, more: Partial<StoryEvent> = {}) => ({ seq: String(seq), atMs: String(minute * MINUTE), channel: "scene", kind: "assistant", actorId: "yuna", actorName: "Yuna", body: `말 ${seq}`, ...more }) as StoryEvent;
 const chapter = (seq: number, afterSeq: number, title: string) => ({ seq: String(seq), afterSeq: String(afterSeq), title }) as Chapter;
 
-describe("장면과 챕터로 묶기", () => {
-	it("시간이 뜨거나, 장면이 바뀌거나, 문자로 넘어가면 다른 일이다", () => {
-		const [all] = sectionsOf([event(1, 0), event(2, 5, { actorId: "me" }), event(3, 60), event(4, 61, { kind: "transition", body: "**다음 날**" }), event(5, 62, { channel: "dm:a" }), event(6, 63, { kind: "variables" })], []);
-		expect(all.moments.map(m => [m.seq, m.after, m.title, m.who])).toEqual([
-			["1", "0", "말 1", ["yuna", "me"]],
-			["3", "2", "말 3", ["yuna"]],
-			["4", "3", "다음 날", ["yuna"]],
-			["5", "4", "말 5", ["yuna"]],
+describe("목차", () => {
+	it("메시지마다 이야기 전체의 번호가 붙고, 기록용 사건은 세지 않는다", () => {
+		const [all] = sectionsOf([event(1, 0), event(2, 1, { kind: "variables" }), event(3, 2, { body: "**다음 날**" }), event(5, 3, { channel: "dm:a" })], []);
+		expect(all.entries.map(e => [e.number, e.seq, e.words, e.channel])).toEqual([
+			[1, "1", "말 1", "scene"],
+			[2, "3", "다음 날", "scene"],
+			[3, "5", "말 5", "dm:a"],
 		]);
 	});
 	it("나중에 만든 챕터도 시작하는 자리에서 나뉜다", () => {
 		const sections = sectionsOf([event(1, 0), event(2, 1), event(3, 2), event(9, 2, { kind: "chapter" })], [chapter(9, 2, "바다")]);
-		expect(sections.map(s => [s.seq, s.title, s.finished, s.moments.map(m => m.seq)])).toEqual([
-			["0", "", true, ["1"]],
-			["9", "바다", false, ["3"]],
+		expect(sections.map(s => [s.seq, s.title, s.finished, s.entries.map(e => [e.number, e.seq])])).toEqual([
+			["0", "", true, [[1, "1"], [2, "2"]]],
+			["9", "바다", false, [[3, "3"]]],
 		]);
 		expect(sectionsOf([event(1, 0)], [chapter(2, 0, "처음부터")]).map(s => s.title)).toEqual(["처음부터"]);
 	});

@@ -1,32 +1,60 @@
 <script lang="ts">
+	import { SvelteSet } from "svelte/reactivity";
 	import type { StoryRecordV1_Serialize as Story } from "$/lib/bindings";
-	import { language, t } from "$/i18n/index.svelte";
+	import { t } from "$/i18n/index.svelte";
 	import Icon from "$/ui/Icon.svelte";
 	import IconButton from "$/ui/IconButton.svelte";
 	import Menu, { type MenuItem } from "$/ui/Menu.svelte";
 	import NameDialog from "$/ui/NameDialog.svelte";
-	import Picture from "$/ui/Picture.svelte";
-	import { moment as when } from "$/ui/time";
+	import TextField from "$/ui/TextField.svelte";
+	import type { Bookmark } from "../marks.svelte";
 	import { chapterNotesOf } from "../people";
 	import { useApp } from "../state.svelte";
 	import { removeBanner, removeChapter, renameChapter } from "./chapters";
 	import { createChronicle } from "./chronicle.svelte";
-	import { plain, type Section } from "./moments";
-	import Panel from "./Panel.svelte";
+	import type { Section } from "./moments";
 
+	/** The contents of a story: chapters, their entries by number, and the bookmarks under each. */
 	let { story }: { story: Story } = $props();
 	const app = useApp();
 	const chronicle = createChronicle(app, () => story);
 	const notes = $derived(chapterNotesOf(story));
-	/** The latest chapter is open until another one is picked. */
-	let picked = $state<string | null | undefined>(undefined);
-	const open = $derived(picked === undefined ? chronicle.sections.at(-1)?.seq : picked);
-	let renaming = $state.raw<Section | null>(null);
-
 	const reader = $derived(app.readerOf(story.id));
-	const bookmarks = $derived(app.marks.of(story.id));
-	const wordsOf = (seq: string) => plain(chronicle.events.find(e => e.seq === seq)?.body ?? "");
+	const marks = $derived.by(() => {
+		const found = new Map<string, Bookmark[]>();
+		for (const b of app.marks.of(story.id)) found.set(b.seq, [...(found.get(b.seq) ?? []), b]);
+		return found;
+	});
+	/** Chapters that differ from how they start out: only the latest one is open. */
+	const turned = new SvelteSet<string>();
+	const latest = $derived(chronicle.sections.at(-1)?.seq);
+	const isOpen = (seq: string) => (seq === latest) !== turned.has(seq);
+	const anyOpen = $derived(chronicle.sections.some(s => isOpen(s.seq)));
+	function turn(seq: string) {
+		if (!turned.delete(seq)) turned.add(seq);
+	}
+	function turnAll() {
+		const open = !anyOpen;
+		for (const { seq } of chronicle.sections) if (isOpen(seq) !== open) turn(seq);
+	}
+	let searching = $state(false);
+	let query = $state("");
+	let onlyMarked = $state(false);
+	const words = $derived(searching ? query.trim().toLocaleLowerCase() : "");
+	const narrowed = $derived(onlyMarked || words !== "");
+	/** While something is looked for, every chapter that has it is open. */
+	const shown = $derived(
+		chronicle.sections
+			.map((section, i) => ({
+				section,
+				number: i + 1,
+				entries: narrowed ? section.entries.filter(e => (!onlyMarked || marks.has(e.seq)) && (e.words.toLocaleLowerCase().includes(words) || marks.get(e.seq)?.some(b => b.text.toLocaleLowerCase().includes(words)))) : section.entries,
+			}))
+			.filter(x => !narrowed || x.entries.length),
+	);
+	let renaming = $state.raw<Section | null>(null);
 	const name = (section: Section) => section.title || t("chapters.opening");
+	const said = (b: Bookmark) => (b.text ? `"${b.text}"` : t("entry.bookmarked"));
 	const menu = (section: Section): MenuItem[] => [
 		...(section.seq === "0" ? [] : [{ label: t("stories.rename"), icon: "edit" as const, run: () => void (renaming = section) }]),
 		...(notes.banners[section.seq] ? [{ label: t("chapters.noBanner"), icon: "image" as const, run: () => void removeBanner(app, story, section.seq) }] : []),
@@ -34,49 +62,43 @@
 	];
 </script>
 
-<Panel>
-	<div class="list">
-		{#each chronicle.sections as section, i (section.seq)}
-			{@const first = section.moments[0]}
-			<article class:open={open === section.seq} aria-label={name(section)}>
-				<div class="head">
-					<button type="button" aria-expanded={open === section.seq} onclick={() => (picked = open === section.seq ? null : section.seq)}>
-						<Icon name="forward" small /><span class="number">{i + 1}</span><span class="name">{name(section)}</span>
-					</button>
-					{#if menu(section).length}<Menu label={t("chapters.menu", { name: name(section) })} items={menu(section)} />{/if}
-				</div>
-				{#if open === section.seq}
-					<div class="body">
-						{#if notes.banners[section.seq]}<div class="banner"><Picture sha256={notes.banners[section.seq]} /></div>{/if}
-						{#if first}<p class="note time"><Icon name="clock" small />{when(first.from, language())} – {when(section.moments.at(-1)!.to, language())}</p>{/if}
-						{#if section.moments.length}
-							<ol>
-								{#each section.moments as moment, n (moment.seq)}
-									<li><button type="button" class="moment" title={t("moment.open")} onclick={() => app.show(story.id, moment.seq)}><b>{n + 1}</b><span>{moment.title}</span>{#if moment.channel !== "scene"}<Icon name="phone" small />{/if}</button></li>
-								{/each}
-							</ol>
-						{:else}
-							<p class="note">{t("chapters.empty")}</p>
-						{/if}
-					</div>
-				{/if}
-			</article>
-		{:else}
-			{#if chronicle.loaded}<p class="note">{t("story.empty")}</p>{/if}
-		{/each}
-	</div>
-	{#if bookmarks.length}
-		<section aria-label={t("chapters.bookmarks")}>
-			<h2>{t("chapters.bookmarks")}</h2>
-			{#each bookmarks as bookmark (bookmark.id)}
-				<div class="bookmark">
-					<button type="button" class="moment" title={t("moment.open")} onclick={() => app.show(story.id, bookmark.seq, bookmark.text)}><Icon name="bookmark" small /><span>{bookmark.text || wordsOf(bookmark.seq)}</span></button>
-					<IconButton icon="close" label={t("side.delete", { name: bookmark.text || wordsOf(bookmark.seq) })} onclick={() => reader && app.marks.remove(story.id, reader, bookmark.id)} />
-				</div>
-			{/each}
+<header>
+	<h2>{t("side.chapters")}</h2>
+	<IconButton icon="search" label={t("chapters.search")} aria-pressed={searching} onclick={() => (searching = !searching)} />
+	<IconButton icon="fold" label={t(anyOpen ? "chapters.foldAll" : "chapters.openAll")} disabled={narrowed} onclick={turnAll} />
+	<IconButton icon="bookmark" label={t("chapters.onlyMarked")} aria-pressed={onlyMarked} onclick={() => (onlyMarked = !onlyMarked)} />
+</header>
+{#if searching}<div class="search"><TextField label={t("chapters.search")} bare type="search" placeholder={t("chapters.search")} bind:value={query} /></div>{/if}
+<div class="contents">
+	{#each shown as { section, number, entries } (section.seq)}
+		{@const open = narrowed || isOpen(section.seq)}
+		<section aria-label={name(section)}>
+			<div class="chapter">
+				<button type="button" aria-expanded={open} disabled={narrowed} onclick={() => turn(section.seq)}><span class="caret" class:open><Icon name="forward" small /></span><b>{t("chapters.number", { count: String(number) })} · {name(section)}</b></button>
+				{#if menu(section).length}<Menu label={t("chapters.menu", { name: name(section) })} items={menu(section)} />{/if}
+			</div>
+			{#if open}
+				<ol>
+					{#each entries as entry (entry.seq)}
+						<li>
+							<button type="button" class="entry" title={t("moment.open")} onclick={() => app.show(story.id, entry.seq)}><span class="number">#{entry.number}</span><span class="words">{entry.words}</span>{#if entry.channel !== "scene"}<Icon name="phone" small />{/if}</button>
+							{#each marks.get(entry.seq) ?? [] as mark (mark.id)}
+								<div class="mark">
+									<button type="button" title={t("moment.open")} onclick={() => app.show(story.id, mark.seq, mark.text)}><Icon name="bookmark" small /><span class="words">{said(mark)}</span></button>
+									<IconButton icon="close" label={t("side.delete", { name: said(mark) })} onclick={() => reader && app.marks.remove(story.id, reader, mark.id)} />
+								</div>
+							{/each}
+						</li>
+					{:else}
+						<li class="none">{t("chapters.empty")}</li>
+					{/each}
+				</ol>
+			{/if}
 		</section>
-	{/if}
-</Panel>
+	{:else}
+		{#if chronicle.loaded}<p class="none">{t(narrowed ? "common.noMatch" : "story.empty")}</p>{/if}
+	{/each}
+</div>
 
 {#if renaming}
 	{@const { seq, title } = renaming}
@@ -84,122 +106,121 @@
 {/if}
 
 <style>
-	.list,
-	.body {
+	header {
+		position: sticky;
+		z-index: 1;
+		top: 0;
 		display: flex;
-		flex-direction: column;
-		gap: var(--space-2);
+		align-items: center;
+		gap: var(--space-1);
+		padding: var(--space-1) var(--space-3) var(--space-1) var(--space-4);
+		border-bottom: 1px solid var(--bg-active);
+		background: var(--bg-sidebar);
+		color: var(--text-secondary);
 	}
-	article {
-		border-radius: var(--radius-sm);
+	h2 {
+		flex: 1;
+		font-size: var(--fs-secondary);
+		font-weight: var(--fw-bold);
 	}
-	.open {
-		background: var(--bg-main);
+	header :global([aria-pressed="true"]) {
+		background: var(--bg-active);
+		color: var(--text-primary);
 	}
-	.head {
+	header :global(button:disabled) {
+		opacity: 0.4;
+	}
+	.search {
+		--field: var(--bg-main);
+		padding: var(--space-2) var(--space-4) 0;
+	}
+	.contents {
+		padding: var(--space-2) var(--space-2) var(--space-4);
+		font-size: var(--fs-secondary);
+	}
+	.chapter,
+	.mark {
 		display: flex;
 		align-items: center;
 	}
-	.head > button {
+	button {
 		display: flex;
 		flex: 1;
 		align-items: center;
-		gap: var(--space-2);
 		min-width: 0;
-		min-height: 2.5rem;
-		padding: 0 var(--space-2);
 		border: 0;
 		border-radius: var(--radius-sm);
 		background: transparent;
+		color: inherit;
 		text-align: left;
 	}
-	.head > button:hover,
-	.moment:hover {
+	button:hover:enabled {
 		background: var(--bg-hover);
 	}
-	.head > button > :global(svg) {
-		flex-shrink: 0;
-		color: var(--text-secondary);
+	.chapter > button {
+		gap: var(--space-2);
+		min-height: 2.25rem;
+		padding: 0 var(--space-2);
 	}
-	.open .head > button > :global(svg) {
+	.caret {
+		display: inline-flex;
+		flex: 0 0 1.5rem;
+	}
+	.caret.open > :global(svg) {
 		transform: rotate(90deg);
 	}
-	.number {
-		display: grid;
-		flex-shrink: 0;
-		place-items: center;
-		width: 1.25rem;
-		height: 1.25rem;
-		border-radius: 0.375rem;
-		background: var(--bg-active);
-		font-size: var(--fs-caption);
-	}
-	.name {
-		flex: 1;
+	b,
+	.words {
 		overflow: hidden;
-		font-size: var(--fs-secondary);
-		font-weight: var(--fw-bold);
 		text-overflow: ellipsis;
 		white-space: nowrap;
-	}
-	.body {
-		padding: 0 var(--space-3) var(--space-3);
-	}
-	.banner :global(img) {
-		width: 100%;
-		height: 5rem;
-		border-radius: var(--radius-sm);
-		object-fit: cover;
-	}
-	.time {
-		display: flex;
-		align-items: center;
-		gap: 0.375rem;
-	}
-	.bookmark {
-		display: flex;
-		align-items: center;
-	}
-	.bookmark .moment {
-		flex: 1;
-		min-width: 0;
-	}
-	section {
-		--space-3: 0.25rem;
 	}
 	ol {
 		margin: 0;
 		padding: 0;
 		list-style: none;
 	}
-	.moment b {
-		flex-shrink: 0;
-		min-width: 1.25rem;
-		font-size: var(--fs-caption);
-		font-variant-numeric: tabular-nums;
-		text-align: right;
+	/* Long stories have thousands of these. */
+	li {
+		content-visibility: auto;
+		contain-intrinsic-height: auto 2rem;
 	}
-	.moment {
-		display: flex;
-		width: 100%;
-		align-items: center;
+	.entry {
 		gap: var(--space-2);
+		width: 100%;
 		min-height: 2rem;
 		padding: 0 var(--space-2);
-		border: 0;
-		border-radius: 0.375rem;
-		background: transparent;
+	}
+	.number {
+		flex: 0 0 auto;
+		min-width: 1.5rem;
 		color: var(--text-secondary);
-		font-size: var(--fs-secondary);
-		text-align: left;
+		font-variant-numeric: tabular-nums;
 	}
-	.moment :global(svg) {
-		flex-shrink: 0;
-	}
-	.moment span {
+	.entry .words {
 		flex: 1;
-		overflow: hidden;
-		text-overflow: ellipsis;
-		white-space: nowrap;
+	}
+	.entry > :global(svg) {
+		flex-shrink: 0;
+		color: var(--text-secondary);
+	}
+	.mark {
+		margin: 0.125rem 0 0.25rem 2.5rem;
+		border-left: 2px solid var(--accent);
+		color: var(--text-secondary);
+		font-size: var(--fs-caption);
+	}
+	.mark > button:first-child {
+		gap: 0.375rem;
+		min-height: 1.75rem;
+		padding: 0 var(--space-2);
+	}
+	.mark > button:first-child > :global(svg) {
+		flex-shrink: 0;
+		color: var(--accent);
+	}
+	.none {
+		padding: var(--space-2);
+		color: var(--text-secondary);
 	}
 </style>

@@ -736,9 +736,13 @@ describe("앱 뼈대", () => {
 			await choose("북마크");
 			expect(await main.findByText("북마크한 메시지")).toBeInTheDocument();
 			const side = within(screen.getByRole("complementary", { name: "이야기 정보" }));
-			await fireEvent.click(side.getByRole("tab", { name: "챕터와 북마크" }));
-			const kept = within(await side.findByRole("region", { name: "북마크" }));
-			await fireEvent.click(await kept.findByText(/meet at the bookstore/));
+			await fireEvent.click(side.getByRole("tab", { name: "목차" }));
+			const kept = within(await side.findByRole("region", { name: "시작" }));
+			await kept.findByText("북마크한 메시지");
+			const rows = kept.getAllByRole("listitem").length;
+			await fireEvent.click(side.getByRole("button", { name: "북마크만 보기" }));
+			expect(kept.getAllByRole("listitem").length).toBeLessThan(rows);
+			await fireEvent.click(await kept.findByText("북마크한 메시지"));
 			await waitFor(() => expect(main.getByText(/meet at the bookstore/).closest("[data-seq]")).toHaveClass("marked"));
 			await fireEvent.click(kept.getByRole("button", { name: /삭제/ }));
 			await waitFor(() => expect(main.queryByText("북마크한 메시지")).toBeNull());
@@ -749,7 +753,7 @@ describe("앱 뼈대", () => {
 			await choose("여기서 챕터 시작");
 			await fireEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "저장" }));
 			expect(await main.findByRole("heading", { level: 2 })).toHaveTextContent("Let's meet at the bo");
-			expect(main.getByText("챕터 1")).toBeInTheDocument();
+			expect(main.getByText("1장")).toBeInTheDocument();
 			const fork = vi.spyOn(transport.commands, "storyForkV1");
 			await choose("여기서 분기");
 			const ask = within(await screen.findByRole("dialog"));
@@ -1024,23 +1028,29 @@ describe("앱 뼈대", () => {
 		}
 
 		it("챕터는 본문에 번호와 제목으로 서고, 앞 챕터의 요약을 적고 끈다", async () => {
-			const { main, side, press, type, meta } = await open("챕터와 북마크", c => c.chapterSplitV1({ storyId: "story-root", afterSeq: "1", title: "비 갠 뒤", audienceIds: ["person-me"] }));
+			const { main, side, press, type, meta } = await open("목차", c => c.chapterSplitV1({ storyId: "story-root", afterSeq: "1", title: "비 갠 뒤", audienceIds: ["person-me"] }));
 			expect(await main.findByRole("heading", { level: 2, name: "비 갠 뒤" })).toBeInTheDocument();
-			expect(main.getByText("챕터 1")).toBeInTheDocument();
-			expect(main.getByText("챕터 2")).toBeInTheDocument();
+			expect(main.getByText("1장")).toBeInTheDocument();
+			expect(main.getByText("2장")).toBeInTheDocument();
 			expect(side.queryByRole("button", { name: /새 챕터/ })).toBeNull();
-			await press(/첫 부분/);
-			expect(side.getByRole("listitem")).toHaveTextContent(/^1Let's meet/);
+			await press(/시작/);
+			expect(within(side.getByRole("region", { name: "시작" })).getByRole("listitem")).toHaveTextContent(/^#1Let's meet/);
 			expect(side.queryByText(/요약/)).toBeNull();
+			await press("목차에서 검색");
+			await fireEvent.input(side.getByRole("searchbox"), { target: { value: "없는 말" } });
+			expect(side.getByText("맞는 항목이 없습니다.")).toBeInTheDocument();
+			await press("목차에서 검색");
+			await press("모두 접기");
+			expect(side.queryByRole("listitem")).toBeNull();
 			await fireEvent.click(side.getByRole("tab", { name: "기억" }));
-			const first = within(await side.findByRole("article", { name: "첫 부분" }));
-			await press(/첫 부분/, first);
+			const first = within(await side.findByRole("article", { name: "시작" }));
+			await press(/시작/, first);
 			await press("AI에게 쓰게 하기", first);
 			await waitFor(() => expect(side.getByRole("textbox", { name: "요약" })).toHaveValue("둘은 서점에서 만나기로 했다."));
 			await type(side as never, "요약", "서점에서 만나기로 했다.");
 			await press("저장");
 			await waitFor(async () => expect((await meta()).chapters.summaries["0"]).toEqual({ text: "서점에서 만나기로 했다.", off: false }));
-			await fireEvent.click(await side.findByRole("switch", { name: "첫 부분 요약 사용" }));
+			await fireEvent.click(await side.findByRole("switch", { name: "시작 요약 사용" }));
 			await waitFor(async () => expect((await meta()).chapters.summaries["0"].off).toBe(true));
 			await fireEvent.contextMenu(main.getByRole("heading", { level: 2, name: "비 갠 뒤" }));
 			await fireEvent.click(await main.findByRole("menuitem", { name: "챕터 구분 없애기" }));
@@ -1048,7 +1058,7 @@ describe("앱 뼈대", () => {
 		});
 
 		it("탭 아이콘을 끌어 순서를 바꾸면 다시 열어도 그대로고, 끈 탭이 골라지지는 않는다", async () => {
-			const { transport, side } = await open("챕터와 북마크");
+			const { transport, side } = await open("목차");
 			const names = (where = side) => where.getAllByRole("tab").map(tab => tab.getAttribute("aria-label"));
 			vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
 				return new DOMRect([...(this.parentElement?.children ?? [])].indexOf(this) * 30, 0, 30, 30);
@@ -1059,13 +1069,13 @@ describe("앱 뼈대", () => {
 			await fireEvent.pointerUp(window);
 			await fireEvent.click(phone);
 			vi.restoreAllMocks();
-			expect(names().slice(0, 3)).toEqual(["폰", "개요", "챕터와 북마크"]);
-			expect(side.getByRole("tab", { name: "챕터와 북마크" })).toHaveAttribute("aria-selected", "true");
-			await fireEvent.keyDown(side.getByRole("tab", { name: "챕터와 북마크" }), { key: "ArrowLeft", shiftKey: true });
+			expect(names().slice(0, 3)).toEqual(["폰", "개요", "목차"]);
+			expect(side.getByRole("tab", { name: "목차" })).toHaveAttribute("aria-selected", "true");
+			await fireEvent.keyDown(side.getByRole("tab", { name: "목차" }), { key: "ArrowLeft", shiftKey: true });
 			cleanup();
 			render(App, { transport });
 			const again = within(await screen.findByRole("complementary", { name: "이야기 정보" }));
-			expect(names(again).slice(0, 3)).toEqual(["폰", "챕터와 북마크", "개요"]);
+			expect(names(again).slice(0, 3)).toEqual(["폰", "목차", "개요"]);
 		});
 
 		it("폰에서는 닫기 버튼으로 본문에 돌아온다", async () => {

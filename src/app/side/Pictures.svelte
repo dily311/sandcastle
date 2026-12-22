@@ -47,7 +47,7 @@
 	const shots = $derived([...(filter === "people" ? [] : inStory), ...(filter === "story" ? [] : ofPeople)]);
 	const current = $derived(at === null ? undefined : shots[at]);
 	const step = (by: number) => (at = ((at ?? 0) + by + shots.length) % shots.length);
-	const chapter = $derived(current?.seq ? chronicle.sections.findLast(s => s.moments.length && BigInt(s.moments[0].seq) <= BigInt(current.seq!)) : undefined);
+	const chapter = $derived(current?.seq ? chronicle.sections.findLast(s => s.entries.length && BigInt(s.entries[0].seq) <= BigInt(current.seq!)) : undefined);
 	const notes = $derived(chapterNotesOf(story));
 
 	async function save(shot: Shot) {

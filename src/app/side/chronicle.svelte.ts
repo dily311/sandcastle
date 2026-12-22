@@ -40,9 +40,6 @@ export function createChronicle(app: AppState, story: () => Story) {
 		get sections() {
 			return sections;
 		},
-		get moments() {
-			return sections.flatMap(s => s.moments);
-		},
 		get loaded() {
 			return loaded;
 		},
