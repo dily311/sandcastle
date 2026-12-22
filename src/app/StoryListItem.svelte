@@ -47,10 +47,10 @@
 		display: flex;
 		flex: 1;
 		align-items: center;
-		gap: 10px;
+		gap: 0.625rem;
 		min-width: 0;
-		min-height: 36px;
-		padding: 0 0 0 10px;
+		min-height: 2.25rem;
+		padding: 0 0 0 0.625rem;
 	}
 	span {
 		overflow: hidden;

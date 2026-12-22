@@ -15,7 +15,7 @@
 <style>
 	.options {
 		display: flex;
-		padding: 3px;
+		padding: 0.1875rem;
 		border-radius: var(--radius-sm);
 		background: var(--bg-main);
 	}
@@ -23,9 +23,9 @@
 		position: relative;
 		display: flex;
 		align-items: center;
-		min-height: 28px;
+		min-height: 1.75rem;
 		padding: 0 var(--space-3);
-		border-radius: 6px;
+		border-radius: 0.375rem;
 		color: var(--text-secondary);
 		font-size: var(--fs-secondary);
 		font-weight: var(--fw-medium);

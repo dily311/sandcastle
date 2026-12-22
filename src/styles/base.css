@@ -5,13 +5,13 @@
 	--safe-left: env(safe-area-inset-left, 0px);
 	--safe-right: env(safe-area-inset-right, 0px);
 	/* Sidebar and list rows. */
-	--row-height: 30px;
+	--row-height: 1.875rem;
 	color-scheme: light;
 }
 @media (pointer: coarse) {
 	:root {
 		/* Below --touch-target on purpose: rows span the full width. */
-		--row-height: 36px;
+		--row-height: 2.25rem;
 	}
 }
 :root[data-mode="dark"] {
@@ -87,6 +87,6 @@ a {
 	*::after {
 		animation-duration: 0.01ms !important;
 		animation-iteration-count: 1 !important;
-		transition-duration: 0.01ms !important;
+		transition-duration: 0s !important;
 	}
 }

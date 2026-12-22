@@ -15,12 +15,13 @@
 
 	async function show() {
 		const box = button!.getBoundingClientRect();
-		const below = box.bottom + 48 * items.length + 16 < window.innerHeight;
-		place = `right: ${Math.max(8, window.innerWidth - box.right)}px; ` + (below ? `top: ${box.bottom + 4}px` : `bottom: ${window.innerHeight - box.top + 4}px`);
+		const right = `right: ${Math.max(8, window.innerWidth - box.right)}px; `;
+		place = right + `top: ${box.bottom + 4}px`;
 		open = true;
 		await tick();
 		// The top layer: neither a scrolling list nor a moving drawer shifts or clips it.
 		list?.showPopover?.();
+		if (list && list.getBoundingClientRect().bottom > window.innerHeight - 8) place = right + `bottom: ${window.innerHeight - box.top + 4}px`;
 		list?.querySelector("button")?.focus();
 	}
 	function hide(refocus = false) {
@@ -72,14 +73,14 @@
 		color: inherit;
 		display: flex;
 		flex-direction: column;
-		min-width: 160px;
+		min-width: 10rem;
 		padding: var(--space-1);
 		border-radius: var(--radius-sm);
 		background: var(--bg-main);
 		box-shadow: var(--shadow-popover);
 	}
 	button {
-		min-height: 36px;
+		min-height: 2.25rem;
 		padding: 0 var(--space-3);
 		border: 0;
 		border-radius: var(--radius-sm);

@@ -26,34 +26,34 @@
   --lh-story: 1.8;
 
   /* Spacing */
-  --space-1: 4px;
-  --space-2: 8px;
-  --space-3: 12px;
-  --space-4: 16px;
-  --space-5: 20px;
-  --space-6: 24px;
-  --space-8: 32px;
-  --space-10: 44px;
+  --space-1: 0.25rem;
+  --space-2: 0.5rem;
+  --space-3: 0.75rem;
+  --space-4: 1rem;
+  --space-5: 1.25rem;
+  --space-6: 1.5rem;
+  --space-8: 2rem;
+  --space-10: 2.75rem;
 
   /* Radii */
-  --radius-sm: 8px;
-  --radius-md: 14px;
+  --radius-sm: 0.5rem;
+  --radius-md: 0.875rem;
   --radius-round: 50%; /* avatars and choice numbers only, never buttons */
 
   /* Icons */
-  --icon-size: 18px;
-  --icon-size-sm: 15px;
+  --icon-size: 1.125rem;
+  --icon-size-sm: 0.9375rem;
   --icon-stroke: 1.75;
-  --sticker-size: 26px;
+  --sticker-size: 1.625rem;
 
   /* Component dimensions */
-  --control-height: 32px;
-  --touch-target: 44px;
-  --topbar-height: 56px;
-  --sidebar-left-width: 272px;
-  --sidebar-right-width: 340px;
-  --narrative-max-width: 660px;
-  --choice-min-height: 96px;
+  --control-height: 2rem;
+  --touch-target: 2.75rem;
+  --topbar-height: 3.5rem;
+  --sidebar-left-width: 17rem;
+  --sidebar-right-width: 21.25rem;
+  --narrative-max-width: 41.25rem;
+  --choice-min-height: 6rem;
   --mobile-breakpoint: 900px; /* reference only: media queries can't read variables */
 
   /* Shadows (use sparingly) */

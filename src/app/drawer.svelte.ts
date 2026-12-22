@@ -1,4 +1,5 @@
 import { Tween } from "svelte/motion";
+import { textScale } from "./layout.svelte";
 import type { Router, Side } from "./router.svelte";
 
 /** Movement before a touch counts as a direction. */
@@ -6,7 +7,7 @@ const SLOP = 10;
 /** A flick is at least this fast (px/ms) and this long, and ends while still moving. */
 const FLICK = { speed: 0.4, distance: 30, pause: 100 };
 
-export const drawerWidth = () => Math.min(window.innerWidth * 0.86, 320);
+const drawerWidth = () => Math.min(window.innerWidth * 0.86, 320 * textScale());
 
 /** Leaves the touch to whatever already uses it. */
 function taken(target: EventTarget | null): boolean {
@@ -23,7 +24,7 @@ export function createDrawers(router: Router, enabled: () => boolean, can: (side
 	const still = window.matchMedia("(prefers-reduced-motion: reduce)");
 	const position = new Tween(0, { duration: 0 });
 	let side = $state<Side | null>(null);
-	let touch: { x: number; y: number; from: number; side: Side | null; lastX: number; lastAt: number; speed: number } | null = null;
+	let touch: { x: number; y: number; from: number; side: Side | null; width: number; lastX: number; lastAt: number; speed: number } | null = null;
 
 	function glide(open: boolean) {
 		const moving = side;
@@ -61,7 +62,7 @@ export function createDrawers(router: Router, enabled: () => boolean, can: (side
 			if (e.touches.length > 1) return release(e);
 			if (!enabled() || taken(e.target)) return;
 			const { clientX: x, clientY: y } = e.touches[0];
-			touch = { x, y, from: 0, side: null, lastX: x, lastAt: e.timeStamp, speed: 0 };
+			touch = { x, y, from: 0, side: null, width: 0, lastX: x, lastAt: e.timeStamp, speed: 0 };
 		},
 		ontouchmove(e: TouchEvent) {
 			if (!touch) return;
@@ -77,12 +78,13 @@ export function createDrawers(router: Router, enabled: () => boolean, can: (side
 				}
 				side = touch.side = next;
 				touch.from = router.drawer ? 1 : 0;
+				touch.width = drawerWidth();
 			}
 			const elapsed = e.timeStamp - touch.lastAt;
 			if (elapsed > 0) touch.speed = (x - touch.lastX) / elapsed;
 			touch.lastX = x;
 			touch.lastAt = e.timeStamp;
-			const moved = (touch.side === "left" ? dx : -dx) / drawerWidth();
+			const moved = (touch.side === "left" ? dx : -dx) / touch.width;
 			void position.set(Math.min(1, Math.max(0, touch.from + moved)), { duration: 0 });
 		},
 		ontouchend: release,

@@ -9,7 +9,7 @@
 	import { useApp } from "./state.svelte";
 	import { createDrawers } from "./drawer.svelte";
 	import LeftSidebar from "./LeftSidebar.svelte";
-	import { limits } from "./layout.svelte";
+	import { limits, textScale } from "./layout.svelte";
 	import RightSidebar from "./RightSidebar.svelte";
 	import type { Side } from "./router.svelte";
 	import TopBar from "./TopBar.svelte";
@@ -36,8 +36,9 @@
 	function drag(side: Side, start: PointerEvent) {
 		const handle = start.currentTarget as HTMLElement;
 		const from = layout.width[side];
+		const scale = textScale();
 		handle.setPointerCapture(start.pointerId);
-		const move = (e: PointerEvent) => layout.resize(side, from + (e.clientX - start.clientX) * (side === "left" ? 1 : -1));
+		const move = (e: PointerEvent) => layout.resize(side, from + ((e.clientX - start.clientX) / scale) * (side === "left" ? 1 : -1));
 		const stop = () => handle.removeEventListener("pointermove", move);
 		handle.addEventListener("pointermove", move);
 		handle.addEventListener("lostpointercapture", stop, { once: true });
@@ -63,7 +64,7 @@
 	{#if layout.narrow}
 		<button class="overlay" type="button" tabindex="-1" aria-label={t("side.close")} style:opacity={drawers.position} onclick={() => router.closeDrawer()}></button>
 	{/if}
-	<div class="column {side}" class:drawer={layout.narrow} tabindex="-1" style:width={layout.narrow ? null : `${layout.width[side]}px`} style:transform={layout.narrow ? slide(side) : null} {@attach focusInside}>
+	<div class="column {side}" class:drawer={layout.narrow} tabindex="-1" style:width={layout.narrow ? null : `${layout.width[side] / 16}rem`} style:transform={layout.narrow ? slide(side) : null} {@attach focusInside}>
 		{@render content()}
 		{#if !layout.narrow}
 			<!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
@@ -151,7 +152,7 @@
 		z-index: 10;
 		top: 0;
 		bottom: 0;
-		width: min(86%, 320px);
+		width: min(86%, 20rem);
 	}
 	.drawer.left {
 		left: 0;
@@ -171,7 +172,7 @@
 		z-index: 1;
 		top: 0;
 		bottom: 0;
-		width: 6px;
+		width: 0.375rem;
 		cursor: col-resize;
 		touch-action: none;
 	}

@@ -44,7 +44,7 @@
 		font-size: var(--fs-secondary);
 	}
 	input {
-		min-height: 40px;
+		min-height: 2.5rem;
 		padding: 0 var(--space-3);
 		border: 0;
 		border-radius: var(--radius-sm);

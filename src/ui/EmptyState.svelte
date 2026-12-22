@@ -25,8 +25,8 @@
 		text-align: center;
 	}
 	svg {
-		width: 120px;
-		height: 12px;
+		width: 7.5rem;
+		height: 0.75rem;
 		fill: none;
 		stroke: var(--text-secondary);
 		stroke-width: 1.5;

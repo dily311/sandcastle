@@ -1,6 +1,17 @@
 import type { Side } from "./router.svelte";
 
 const KEY = "sandcastle.layout";
+/** How much larger than normal a rem is. Measured, because Android's text size setting changes
+ *  what the root font size reads as, but not the length of a rem. */
+export function textScale() {
+	const probe = document.createElement("div");
+	probe.style.cssText = "position: absolute; visibility: hidden; width: 100rem";
+	document.body.append(probe);
+	const width = probe.offsetWidth;
+	probe.remove();
+	return width ? width / 1600 : 1;
+}
+/** Widths are pixels at the normal text size. */
 export const limits = { left: { min: 220, max: 420, normal: 272 }, right: { min: 280, max: 560, normal: 340 } };
 
 interface Saved {

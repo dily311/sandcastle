@@ -70,7 +70,7 @@
 		flex-direction: column;
 		flex-shrink: 0;
 		gap: 1px;
-		width: 240px;
+		width: 15rem;
 		padding: var(--space-1) var(--space-3) var(--space-4);
 		overflow-y: auto;
 	}
@@ -83,7 +83,7 @@
 		align-items: center;
 		gap: var(--space-2);
 		height: var(--row-height);
-		padding: 0 10px;
+		padding: 0 0.625rem;
 		border-radius: var(--radius-sm);
 		background: var(--bg-sunken);
 		color: var(--text-secondary);
@@ -101,7 +101,7 @@
 		color: var(--text-primary);
 	}
 	p {
-		margin: var(--space-4) 10px var(--space-1);
+		margin: var(--space-4) 0.625rem var(--space-1);
 		color: var(--text-secondary);
 		font-size: var(--fs-caption);
 		font-weight: var(--fw-bold);
@@ -109,17 +109,17 @@
 	a {
 		display: flex;
 		align-items: center;
-		gap: 10px;
+		gap: 0.625rem;
 		min-height: var(--row-height);
-		padding: 0 10px;
+		padding: 0 0.625rem;
 		border-radius: var(--radius-sm);
 		color: var(--text-secondary);
 		font-size: var(--fs-secondary);
 		font-weight: var(--fw-medium);
 	}
 	a > :global(svg) {
-		width: 16px;
-		height: 16px;
+		width: 1rem;
+		height: 1rem;
 	}
 	a:hover {
 		background: var(--bg-hover);
@@ -135,7 +135,7 @@
 		overflow-y: auto;
 	}
 	.inner {
-		max-width: 720px;
+		max-width: 45rem;
 		margin: 0 auto;
 		padding: var(--space-6) var(--space-6) var(--space-8);
 	}

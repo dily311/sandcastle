@@ -30,7 +30,7 @@
 		display: flex;
 		align-items: flex-start;
 		gap: var(--space-2);
-		max-width: 420px;
+		max-width: 26.25rem;
 		padding: var(--space-3);
 		border-radius: var(--radius-sm);
 		background: var(--text-primary);

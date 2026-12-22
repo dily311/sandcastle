@@ -18,7 +18,7 @@
 
 <style>
 	dialog {
-		width: min(420px, calc(100vw - 2 * var(--space-4)));
+		width: min(26.25rem, calc(100vw - 2 * var(--space-4)));
 		max-height: calc(100dvh - var(--safe-top) - var(--safe-bottom) - 2 * var(--space-4));
 		padding: 0;
 		overflow-y: auto;

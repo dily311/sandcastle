@@ -20,7 +20,7 @@
 	}
 	.text {
 		display: flex;
-		flex: 1 1 200px;
+		flex: 1 1 12.5rem;
 		flex-direction: column;
 	}
 	b {
