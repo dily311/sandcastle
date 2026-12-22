@@ -10,7 +10,7 @@
 ## 딛고 서는 것
 
 - **계약**: [v3-release.md](v3-release.md)와 `src/lib/bindings.ts`. 명령과 형식은 더하기만 한다.
-- **화면 명세**: [Sandcastle Frontend Design Prompt](<design/Sandcastle Frontend Design Prompt.md>). 무엇을 어디에 두는지는 이 문서를 따른다.
+- **화면 명세**: [Sandcastle Frontend Design Prompt](<design/Sandcastle Frontend Design Prompt.md>). 무엇을 어디에 두는지는 이 문서를 따른다. 생김새는 새로 디자인할 예정이라 이 문서는 아래 시안과 토큰을 따르지 않는다. 새 디자인이 나올 때까지 앱은 지금 토큰을 쓴다.
 - **디자인**: [design/HANDOFF.md](design/HANDOFF.md)와 토큰 [design/tokens.txt](design/tokens.txt). 시안 [design/sketchbook.txt](design/sketchbook.txt)은 확장자를 `.html`로 바꾸면 브라우저에서 열린다. 시안의 HTML과 스크립트는 옮기지 않고 Svelte 부품으로 다시 만든다.
 - **목**: `src/lib/ipc/*Mock.ts`. 브라우저만으로 화면을 만들고 시험한다.
 
