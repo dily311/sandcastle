@@ -147,11 +147,9 @@
 	.stopped > p {
 		color: var(--text-secondary);
 		font-size: var(--fs-secondary);
-		text-align: center;
 	}
 	.stopped > div:last-child {
 		display: flex;
-		justify-content: center;
 		flex-wrap: wrap;
 		gap: var(--space-2);
 	}
@@ -168,6 +166,13 @@
 		box-shadow: var(--shadow-popover);
 	}
 	@media (max-width: 900px) {
+		.end {
+			align-self: flex-end;
+		}
+		.end :global(button) {
+			right: var(--space-3);
+			transform: none;
+		}
 		article {
 			padding: var(--space-2) var(--space-4) var(--space-4);
 		}

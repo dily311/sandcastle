@@ -66,7 +66,7 @@
 						<IconButton icon="stop" label={t("story.stop")} onclick={stop} />
 					{:else}
 						<!-- The keyboard stays open for the next line. -->
-						<IconButton icon={text.trim() ? "up" : "forward"} label={t(text.trim() ? "story.send" : "story.continue")} type="submit" onpointerdown={e => document.activeElement === field && e.preventDefault()} />
+						<IconButton icon="send" label={t(text.trim() ? "story.send" : "story.continue")} type="submit" onpointerdown={e => document.activeElement === field && e.preventDefault()} />
 					{/if}
 				</span>
 			</div>
@@ -131,7 +131,7 @@
 		width: 2.5rem;
 		height: 2.25rem;
 		background: var(--accent);
-		color: var(--accent-contrast);
+		color: var(--accent-icon);
 	}
 	.writing :global(button),
 	.writing :global(button:hover:enabled) {
