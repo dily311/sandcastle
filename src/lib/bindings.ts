@@ -1386,6 +1386,8 @@ export type MediaSettingsV1 = MediaSettingsV1_Serialize | MediaSettingsV1_Deseri
 export type MediaSettingsV1_Deserialize = {
 	translation?: MediaChoiceV1_Deserialize,
 	translationLanguage?: string,
+	/**  What the person's own words are turned into before they are sent. */
+	inputLanguage?: string,
 	speech?: MediaChoiceV1_Deserialize,
 	/**  Used for people without a voice of their own. */
 	voice?: string,
@@ -1400,6 +1402,8 @@ export type MediaSettingsV1_Deserialize = {
 export type MediaSettingsV1_Serialize = {
 	translation: MediaChoiceV1_Serialize,
 	translationLanguage: string,
+	/**  What the person's own words are turned into before they are sent. */
+	inputLanguage: string,
 	speech: MediaChoiceV1_Serialize,
 	/**  Used for people without a voice of their own. */
 	voice: string,
@@ -2523,6 +2527,8 @@ export type StartGenerateInputV1_Deserialize = {
 	thinkingLevel?: string | null,
 	/**  Someone outside the scene tells it, instead of the speakers. Only in the scene. */
 	narrator?: NarratorV1_Deserialize | null,
+	/**  Hashes of pictures shown with the message. At most four. */
+	attachments?: string[],
 };
 
 export type StartGenerateInputV1_Serialize = {
@@ -2541,6 +2547,8 @@ export type StartGenerateInputV1_Serialize = {
 	thinkingLevel: string | null,
 	/**  Someone outside the scene tells it, instead of the speakers. Only in the scene. */
 	narrator?: NarratorV1_Serialize,
+	/**  Hashes of pictures shown with the message. At most four. */
+	attachments?: string[],
 };
 
 export type StartMemoryCompressInputV1 = StartMemoryCompressInputV1_Serialize | StartMemoryCompressInputV1_Deserialize;

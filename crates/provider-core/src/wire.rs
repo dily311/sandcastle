@@ -188,7 +188,7 @@ fixed_endpoint!(ClaudeAdapter, ANTHROPIC, Wire::Claude);
 fixed_endpoint!(GeminiAiStudioAdapter, STUDIO, Wire::Gemini);
 fixed_endpoint!(NovelAiAdapter, NOVELAI, Wire::NovelAi);
 fn novelai_body(req: &GenerateRequest) -> Value {
-    let mut body = json!({"model":req.model,"messages":openai_messages(req),"stream":true,
+    let mut body = json!({"model":req.model,"messages":openai_messages(req, false),"stream":true,
         "max_tokens":req.max_output_tokens,"enable_thinking":req.thinking_level.is_some()});
     if let Some(k) = req.top_k {
         body["top_k"] = k.into();
@@ -196,7 +196,8 @@ fn novelai_body(req: &GenerateRequest) -> Value {
     options(&mut body, req);
     body
 }
-fn openai_messages(req: &GenerateRequest) -> Vec<Value> {
+/// Without `pictures` only the words are sent, for services that cannot look.
+fn openai_messages(req: &GenerateRequest, pictures: bool) -> Vec<Value> {
     let mut messages = vec![];
     if !req.zones.fixed_system.is_empty() {
         messages.push(json!({"role":"system","content":req.zones.fixed_system}));
@@ -205,12 +206,24 @@ fn openai_messages(req: &GenerateRequest) -> Vec<Value> {
         .into_iter()
         .chain(req.zones.suffix())
     {
-        messages.push(json!({"role":if m.model{"assistant"}else{"user"},"content":m.text}));
+        let content = if m.images.is_empty() || !pictures {
+            json!(m.text)
+        } else {
+            let shown = m.images.iter().map(|i| {
+                let url = format!("data:{};base64,{}", i.mime_type, i.data);
+                json!({"type":"image_url","image_url":{"url":url}})
+            });
+            [json!({"type":"text","text":m.text})]
+                .into_iter()
+                .chain(shown)
+                .collect()
+        };
+        messages.push(json!({"role":if m.model{"assistant"}else{"user"},"content":content}));
     }
     messages
 }
 fn openai_body(req: &GenerateRequest, host: &str) -> Value {
-    let mut body = json!({"model":req.model,"messages":openai_messages(req),"stream":true});
+    let mut body = json!({"model":req.model,"messages":openai_messages(req, true),"stream":true});
     if matches!(
         host,
         "api.openai.com" | "openrouter.ai" | "integrate.api.nvidia.com" | "api.deepseek.com"
@@ -259,7 +272,11 @@ fn claude_body(req: &GenerateRequest) -> Value {
     }
     let history = wire_zone1_history(&req.zones);
     let n = history.len();
-    body["messages"]=Value::Array(history.into_iter().chain(req.zones.suffix()).enumerate().map(|(i,m)|json!({"role":if m.model{"assistant"}else{"user"},"content":[block(&m.text,i+1==n)]})).collect());
+    body["messages"]=Value::Array(history.into_iter().chain(req.zones.suffix()).enumerate().map(|(i,m)|{
+        let pictures = m.images.iter().map(|p| json!({"type":"image","source":{"type":"base64","media_type":p.mime_type,"data":p.data}}));
+        let content: Vec<_> = pictures.chain([block(&m.text,i+1==n)]).collect();
+        json!({"role":if m.model{"assistant"}else{"user"},"content":content})
+    }).collect());
     // From 4.7 on, sampling parameters are an error.
     if !adaptive {
         options(&mut body, req);

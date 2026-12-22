@@ -78,6 +78,7 @@ fn req() -> GenerateRequest {
         zones: PromptZones {
             fixed_system: "sys".into(),
             zone1_history: vec![Message {
+                images: vec![],
                 model: true,
                 text: "old".into(),
             }],
@@ -181,10 +182,12 @@ fn wire_prefix_bytes_stay_identical_when_zone2_trims_under_full_context() {
     let system = format!("Fixed system prompt: {}", "1".repeat(600));
     let history = vec![
         Message {
+            images: vec![],
             model: false,
             text: format!("[2025-01-01] User: {}", "2".repeat(500)),
         },
         Message {
+            images: vec![],
             model: true,
             text: format!("[2025-01-01] Yuna: {}", "3".repeat(500)),
         },
@@ -200,10 +203,12 @@ fn wire_prefix_bytes_stay_identical_when_zone2_trims_under_full_context() {
     for turn in 0..6 {
         // Grow Zone 2 recent history well past remaining context budget (~1,900 bytes).
         recent.push(Message {
+            images: vec![],
             model: false,
             text: format!("[2025-01-02] User turn {turn}: {}", "4".repeat(450)),
         });
         recent.push(Message {
+            images: vec![],
             model: true,
             text: format!("[2025-01-02] Yuna turn {turn}: {}", "5".repeat(450)),
         });
@@ -219,6 +224,7 @@ fn wire_prefix_bytes_stay_identical_when_zone2_trims_under_full_context() {
                 recalled_memory: vec![format!("[recall] Turn {turn} recalled fact\n")],
                 history: history.clone(),
                 recent: recent.clone(),
+                input_images: vec![],
                 input: format!("Current user input #{turn}: {}", "6".repeat(200)),
                 injections: vec![],
             },
@@ -432,10 +438,12 @@ fn leading_assistant_zone1_wire_starts_with_user_for_all_providers() {
             "assistant_only",
             vec![
                 Message {
+                    images: vec![],
                     model: true,
                     text: "[2026-01-01] Yuna: Welcome to Port Aurelia.".into(),
                 },
                 Message {
+                    images: vec![],
                     model: true,
                     text: "[2026-01-01] Yuna: The lanterns are lit.".into(),
                 },
@@ -445,18 +453,22 @@ fn leading_assistant_zone1_wire_starts_with_user_for_all_providers() {
             "odd_cap_truncation",
             vec![
                 Message {
+                    images: vec![],
                     model: false,
                     text: format!("User 1: {}", "4".repeat(800)),
                 },
                 Message {
+                    images: vec![],
                     model: true,
                     text: "Yuna 1: Short reply.".into(),
                 },
                 Message {
+                    images: vec![],
                     model: false,
                     text: format!("User 2: {}", "4".repeat(500)),
                 },
                 Message {
+                    images: vec![],
                     model: true,
                     text: "Yuna 2: Another short reply.".into(),
                 },
@@ -476,9 +488,11 @@ fn leading_assistant_zone1_wire_starts_with_user_for_all_providers() {
                     recalled_memory: vec![],
                     history: history.clone(),
                     recent: vec![Message {
+                        images: vec![],
                         model: true,
                         text: format!("Recent turn {turn}"),
                     }],
+                    input_images: vec![],
                     input: "Continue the story.".into(),
                     injections: vec![],
                 },
@@ -603,17 +617,17 @@ async fn live_gemini4_implicit_caching_probe() {
         };
         let system = build_lore(chapters);
         let history = if leading_assistant_only {
-            vec![Message {
+            vec![Message { images: vec![],
                 model: true,
                 text: "[2026-01-01] Sera: Welcome to the Obsidian Citadel. The caldera vents are calm today.".into(),
             }]
         } else {
             vec![
-                Message {
+                Message { images: vec![],
                     model: false,
                     text: "[2026-01-01] User: Sera, open Chronicle 001 and check the basalt mirror alignment.".into(),
                 },
-                Message {
+                Message { images: vec![],
                     model: true,
                     text: "[2026-01-01] Sera: Chronicle 001 is open. All twelve concentric archives report nominal readings.".into(),
                 },
@@ -623,6 +637,7 @@ async fn live_gemini4_implicit_caching_probe() {
         let mut recent = Vec::new();
         for idx in 1..=6 {
             recent.push(Message {
+                images: vec![],
                 model: idx % 2 == 0,
                 text: format!(
                     "[2026-01-02] {}: Patrol log #{idx} across caldera ward {idx}. {}",
@@ -635,6 +650,7 @@ async fn live_gemini4_implicit_caching_probe() {
         let mut first_hash = None::<String>;
         for turn in 1..=turns {
             recent.push(Message {
+                images: vec![],
                 model: false,
                 text: format!(
                     "[2026-01-02] User: Patrol update {turn} for ward {turn}. {}",
@@ -651,6 +667,7 @@ async fn live_gemini4_implicit_caching_probe() {
                     recalled_memory: vec![],
                     history: history.clone(),
                     recent: recent.clone(),
+                    input_images: vec![],
                     input: format!(
                         "Turn {turn}: Reply in one short sentence confirming ward {turn} status."
                     ),
@@ -717,6 +734,7 @@ async fn live_gemini4_implicit_caching_probe() {
                 reply.len()
             );
             recent.push(Message {
+                images: vec![],
                 model: true,
                 text: format!("[2026-01-02] Sera: {}", reply.trim()),
             });
@@ -876,4 +894,52 @@ fn claude_prices_follow_the_model_name() {
     assert_eq!(price("claude-haiku-4-5-20251001").unwrap(), 1_000_000);
     assert_eq!(price("claude-sonnet-5-6-20261101").unwrap(), 2_000_000);
     assert!(price("claude-sonnet-9").is_err());
+}
+
+#[test]
+fn pictures_go_with_the_words_they_came_with() {
+    let picture = Picture {
+        sha256: "a".into(),
+        mime_type: "image/webp".into(),
+        data: "QUJD".into(),
+    };
+    let look = Message {
+        model: false,
+        text: "look".into(),
+        images: vec![picture],
+    };
+    let counter = TokenCounter::new("fake", "");
+    assert!(look.tokens(counter) > PICTURE_TOKENS);
+    let req = GenerateRequest {
+        zones: PromptZones {
+            dynamic_context: "now".into(),
+            zone2_messages: vec![look],
+            ..Default::default()
+        },
+        model: "m".into(),
+        ..Default::default()
+    };
+    let last = |body: Value, key: &str| body[key].as_array().unwrap().last().unwrap().clone();
+    let gemini = last(crate::gemini_wire::body(&req), "contents");
+    assert_eq!(
+        gemini["parts"][0]["inlineData"],
+        json!({"mimeType":"image/webp","data":"QUJD"})
+    );
+    assert_eq!(gemini["parts"][1]["text"], "now\n\nlook");
+    let openai = last(openai_body(&req, "x"), "messages");
+    assert_eq!(openai["content"][0]["text"], "now\n\nlook");
+    assert_eq!(
+        openai["content"][1]["image_url"]["url"],
+        "data:image/webp;base64,QUJD"
+    );
+    let claude = last(claude_body(&req), "messages");
+    assert_eq!(
+        claude["content"][0]["source"],
+        json!({"type":"base64","media_type":"image/webp","data":"QUJD"})
+    );
+    assert_eq!(claude["content"][1]["text"], "now\n\nlook");
+    assert_eq!(
+        last(novelai_body(&req), "messages")["content"],
+        "now\n\nlook"
+    );
 }

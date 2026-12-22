@@ -493,6 +493,7 @@ fn generation_spec(e: &q::Event) -> s::Result<GenerateTaskSpecV1> {
         temperature_milli: None,
         thinking_level: None,
         narrator: None,
+        attachments: vec![],
         group_secret_filter: false,
     })
     .map_err(|_| s::INVALID)

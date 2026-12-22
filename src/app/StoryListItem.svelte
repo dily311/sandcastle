@@ -1,8 +1,10 @@
 <script lang="ts">
 	import type { StoryRecordV1_Serialize as Story } from "$/lib/bindings";
 	import { t } from "$/i18n/index.svelte";
+	import Icon from "$/ui/Icon.svelte";
 	import Menu from "$/ui/Menu.svelte";
 	import StorySticker from "$/ui/StorySticker.svelte";
+	import { isPinned } from "./people";
 	import { useApp } from "./state.svelte";
 	import { href } from "./router.svelte";
 
@@ -19,13 +21,14 @@
 
 <li class:active>
 	<a href={href({ page: "story", id: story.id })} aria-current={active ? "page" : undefined} onclick={onopen}>
-		<StorySticker id={story.id} /><span>{story.title}</span>
+		<StorySticker id={story.id} /><span>{story.title}</span>{#if isPinned(story)}<Icon name="pin" small />{/if}
 	</a>
 	<Menu
 		label={t("stories.menu", { title: story.title })}
 		items={[
-			{ label: t("stories.rename"), run: onrename },
-			{ label: t("stories.delete"), danger: true, run: ondelete },
+			{ label: t("stories.rename"), icon: "edit", run: onrename },
+			{ label: t(isPinned(story) ? "menu.unpin" : "menu.pin"), icon: "pin", run: () => app.patchStoryMeta(story.id, { pinned: isPinned(story) ? undefined : true }) },
+			{ label: t("stories.delete"), icon: "trash", danger: true, separated: true, run: ondelete },
 		]}
 	/>
 </li>
@@ -52,6 +55,10 @@
 		min-height: var(--row-height);
 		padding: 0 0 0 var(--side-pad);
 		font-size: var(--side-font);
+	}
+	a > :global(svg:last-child:not(:first-child)) {
+		margin-left: auto;
+		color: var(--text-secondary);
 	}
 	span {
 		overflow: hidden;

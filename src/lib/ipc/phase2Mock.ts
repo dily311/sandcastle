@@ -99,6 +99,7 @@ function normalizeStartInput(input: StartGenerateInput) {
 	}
 	return {
 		narrator: input.narrator ?? null,
+		attachments: input.attachments ?? [],
 		requestId,
 		storyId,
 		channel,
@@ -333,6 +334,7 @@ export function createPhase2MockHandlers(
 					kind: "message",
 					actorId: input.userActorId,
 					body: input.userMessageBody,
+					metaJson: input.attachments.length ? JSON.stringify({ attachments: input.attachments }) : undefined,
 					audienceIds: userAudience,
 				});
 			}

@@ -263,10 +263,24 @@ impl GenerateRequest {
 pub struct Message {
     pub model: bool,
     pub text: String,
+    pub images: Vec<Picture>,
 }
+/// A picture shown to the model. `data` is base64, and empty until it is read for sending.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Picture {
+    pub sha256: String,
+    pub mime_type: String,
+    pub data: String,
+}
+/// About the most any provider counts for one picture of the size this app sends.
+pub const PICTURE_TOKENS: u32 = 1600;
 impl Message {
     pub fn tokens(&self, counter: TokenCounter) -> u32 {
-        counter.count(&self.text).saturating_add(8)
+        let pictures = PICTURE_TOKENS.saturating_mul(self.images.len() as u32);
+        counter
+            .count(&self.text)
+            .saturating_add(8)
+            .saturating_add(pictures)
     }
 }
 fn charge(counter: TokenCounter, msgs: &[Message]) -> u32 {
@@ -295,6 +309,7 @@ pub(crate) fn wire_zone1_history(zones: &PromptZones) -> Vec<Message> {
         history.insert(
             0,
             Message {
+                images: vec![],
                 model: false,
                 text: LEADING_USER_ANCHOR.into(),
             },
@@ -330,12 +345,13 @@ fn zone1_tail(counter: TokenCounter, mut history: Vec<Message>, cap: u32) -> (Ve
 pub(crate) fn merged(msgs: impl IntoIterator<Item = Message>) -> Vec<Message> {
     let mut out: Vec<Message> = vec![];
     for m in msgs {
-        if m.text.is_empty() {
+        if m.text.is_empty() && m.images.is_empty() {
             continue;
         }
         if let Some(last) = out.last_mut().filter(|x| x.model == m.model) {
             last.text.push_str("\n\n");
-            last.text.push_str(&m.text)
+            last.text.push_str(&m.text);
+            last.images.extend(m.images)
         } else {
             out.push(m)
         }
@@ -351,6 +367,7 @@ pub struct PromptInput {
     pub history: Vec<Message>,
     pub recent: Vec<Message>,
     pub input: String,
+    pub input_images: Vec<Picture>,
     pub injections: Vec<(usize, Message)>,
 }
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -397,6 +414,7 @@ impl PromptZones {
     pub(crate) fn suffix(&self) -> Vec<Message> {
         merged(
             std::iter::once(Message {
+                images: vec![],
                 model: false,
                 text: self.dynamic_context.clone(),
             })
@@ -437,6 +455,7 @@ impl PromptZones {
             .saturating_add(anchor_tokens);
         let mut dynamic = x.dynamic;
         let input = Message {
+            images: x.input_images,
             model: false,
             text: x.input,
         };

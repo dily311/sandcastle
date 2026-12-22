@@ -228,14 +228,17 @@ fn merges_turns_and_encodes_generation_options() {
     req.zones.dynamic_context.clear();
     req.zones.zone2_messages = vec![
         Message {
+            images: vec![],
             model: false,
             text: "A".into(),
         },
         Message {
+            images: vec![],
             model: false,
             text: "B".into(),
         },
         Message {
+            images: vec![],
             model: true,
             text: "C".into(),
         },

@@ -84,7 +84,11 @@ async fn write_text(store: &StoryStore, chosen: &Chosen, system: String, text: S
     let request = p::GenerateRequest {
         zones: p::PromptZones {
             fixed_system: system,
-            zone2_messages: vec![p::Message { model: false, text }],
+            zone2_messages: vec![p::Message {
+                images: vec![],
+                model: false,
+                text,
+            }],
             ..Default::default()
         },
         model: chosen.model.clone(),

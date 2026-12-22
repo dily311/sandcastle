@@ -5,12 +5,16 @@
 	import { language, t } from "$/i18n/index.svelte";
 	import Icon from "$/ui/Icon.svelte";
 	import Markdown from "$/ui/Markdown.svelte";
+	import Picture from "$/ui/Picture.svelte";
+	import { attachmentsOf } from "./timeline.svelte";
 	import Speaker from "./Speaker.svelte";
 
-	let { event, mine, time }: { event: StoryEvent; mine: boolean; time: boolean } = $props();
+	/** `addition` is more of the same entry, still being written. */
+	let { event, mine, time, addition = null }: { event: StoryEvent; mine: boolean; time: boolean; addition?: string | null } = $props();
 	const app = useApp();
 	const actor = $derived(app.person(event.actorId));
 	const name = $derived(actor?.name ?? event.actorName);
+	const pictures = $derived(attachmentsOf(event));
 	const at = $derived(new Date(Number(event.atMs)));
 </script>
 
@@ -28,7 +32,9 @@
 	</section>
 {:else}
 	<section class:mine>
-		<Speaker person={actor} {name}><div class="body"><Markdown text={event.body} /></div></Speaker>
+		<Speaker person={actor} {name}><div class="body"><Markdown text={addition ? `${event.body} ${addition}` : event.body} /></div>
+			{#if pictures.length}<div class="pictures">{#each pictures as sha, i (i)}<Picture sha256={sha} />{/each}</div>{/if}
+		</Speaker>
 	</section>
 {/if}
 
@@ -50,6 +56,17 @@
 		padding: var(--space-2) var(--space-3);
 		border-radius: var(--radius-sm);
 		background: var(--accent-soft);
+	}
+	.pictures {
+		display: flex;
+		flex-wrap: wrap;
+		gap: var(--space-2);
+		margin-top: var(--space-2);
+	}
+	.pictures :global(img) {
+		max-width: min(100%, 16rem);
+		max-height: 16rem;
+		border-radius: var(--radius-sm);
 	}
 	.phone {
 		display: flex;

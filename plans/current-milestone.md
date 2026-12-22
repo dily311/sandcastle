@@ -43,9 +43,8 @@
 - **표시용 정규식**(F2): SillyTavern의 `markdownOnly` 규칙을 읽고 보관하지만 화면용으로 적용하는 명령이 없다.
 - **선택지**(F2): 명세는 `<choices>`, 지금 카드는 `<Choice>`다. 하나로 맞춘다. 고른 것은 다음 사용자 사건이 그 선택지와 같은지로 알 수 있어 따로 저장하지 않아도 되는지 먼저 본다.
 - **챕터 요약**(F2): 요약이 있는 챕터는 요약과 마지막 몇 건만 보내야 한다. 지금 챕터에는 제목과 범위만 있다.
-- **고정과 묶음**(F2): 이야기를 고정하거나 폴더로 묶는 값이 없다.
+- **묶음**(F2): 이야기를 폴더로 묶는 값이 없다. 고정은 이야기 `metaJson`의 `pinned`다.
 - **기분 스티커**(F2): 대사마다 붙는 기분 값이 없다. 변수로 표현할 수 있는지 먼저 본다.
-- **첨부**(F2): 메시지에 그림을 붙여 모델에 보내는 길이 없다.
 
 ## 화면에서 지킬 것
 
@@ -68,6 +67,10 @@
 - 고르는 목록이 길어질 수 있으면 `Select` 대신 검색되는 `Picker`를 쓴다.
 - 라이브러리 항목은 소속을 바꿀 수 없다. 캐릭터의 로어북을 빼면 지우지 않고 끈다.
 - 파일 저장은 `saveFile()`을 쓴다. Android WebView는 내려받기를 못 해서 `window.SandcastleFiles`가 저장할 곳을 묻는다.
+- 색은 `src/styles/tokens.css`의 여덟 색(`--red`, `--pink`, `--orange`, `--yellow`, `--green`, `--sky`, `--blue`, `--purple`)과 그 연한 색(`-soft`)에서 나온다. 테마는 이 색과 바탕·글자색만 정하고, `--danger`·`--good`·`--mood-*`는 거기서 가져온다. 부품에 색을 직접 적으면 `tokens.test.ts`가 실패한다.
+- 재생성, 이어 받기, 대필은 요청 id가 `regenerate:<seq>:`, `continue:<seq>:`, `ghostwrite::`로 시작한다. 앱을 껐다 켜도 무엇을 하던 중인지 여기서 안다(`timeline.svelte.ts`).
+- 이야기 복제는 마지막 사건에서 갈라진 분기에 `metaJson.copy`를 단 것이다. 목록에서 원래 이야기 안이 아니라 옆에 선다.
+- 메시지에 붙인 그림은 사건 `metaJson.attachments`(blob 해시)다. 모델에는 최근 네 장만 보내고, 그 전 것은 있었다고만 알린다. NovelAI에는 글만 보낸다.
 - 새 설정은 `src/pages/settings`에 화면을 더하고 `settingsTabs`에 올린다.
 - Android에서 키보드가 올라와도 `innerHeight`는 줄지 않는다. `layout.svelte.ts`가 `visualViewport`로 가려진 만큼을 재서 `--keyboard`에 두고, 앱 뼈대가 그만큼 짧아진다.
 - 이야기가 쓰는 공급자와 모델은 이야기 `metaJson`의 `generation: { profileId, model }`이다. 만들 때 기본값을 복사하고, 그 공급자가 없어지면 앱 기본값을 쓴다(`app.generation(id)`).

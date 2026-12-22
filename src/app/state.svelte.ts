@@ -1,4 +1,5 @@
 import { createContext } from "svelte";
+import { SvelteMap, SvelteSet } from "svelte/reactivity";
 import type {
 	CatalogModelV1_Serialize as CatalogModel,
 	ClockDriverV1 as ClockDriver,
@@ -14,7 +15,7 @@ import { applyAppearance } from "./appearance.svelte";
 import { base64, pick, shrink, stage } from "./files";
 import { createLibrary } from "./library.svelte";
 import { createLayout } from "./layout.svelte";
-import { assetsOf, CAUGHT_UP, generationOf, parse, tellingOf, type View } from "./people";
+import { assetsOf, CAUGHT_UP, generationOf, isCopy, parse, tellingOf, type View } from "./people";
 import { createPictures } from "./pictures";
 import { createProviders } from "./providers.svelte";
 import { createRouter } from "./router.svelte";
@@ -42,6 +43,7 @@ export function createApp(transport: TaskTransport) {
 	let loaded = $state(false);
 	/** The characters picked beforehand, while the new story dialog is open. */
 	let creating = $state.raw<string[] | null>(null);
+	const replaced = new SvelteMap<string, string>();
 	/** Goes up when an event was written from outside the page that shows the story. */
 	let changes = $state(0);
 	let previews = $state.raw(new Map<string, { at: string; text: string }>());
@@ -51,7 +53,7 @@ export function createApp(transport: TaskTransport) {
 
 	/** A branch whose original was deleted stands on its own. */
 	function parentOf(story: Story) {
-		return stories.find(s => s.id === story.parentId);
+		return isCopy(story) ? undefined : stories.find(s => s.id === story.parentId);
 	}
 	function keepPerson(saved: Person) {
 		people = people.map(p => (p.id === saved.id ? saved : p));
@@ -111,7 +113,9 @@ export function createApp(transport: TaskTransport) {
 			lastStory = main.id;
 			localStorage.setItem(LAST_STORY, main.id);
 		},
-		hasBranches: (id: string) => stories.some(s => s.parentId === id),
+		branchesOf: (id: string) => stories.filter(s => parentOf(s)?.id === id),
+		parentOf,
+		hasBranches: (id: string) => stories.some(s => parentOf(s)?.id === id),
 		preview: (id: string) => previews.get(id)?.text ?? "",
 		/** Fetches the last words of stories that changed since they were last shown. */
 		loadPreviews(shown: Story[]) {
@@ -310,7 +314,47 @@ export function createApp(transport: TaskTransport) {
 			}
 		},
 		/** What was typed and not sent yet, by story. */
-		unsent: new Map<string, string>(),
+		unsent: new SvelteMap<string, string>(),
+		/** Replaces what is typed, remembering it so that it can be taken back. */
+		write(id: string, text: string) {
+			replaced.set(id, this.unsent.get(id) ?? "");
+			this.unsent.set(id, text);
+		},
+		canTakeBack: (id: string) => replaced.has(id),
+		takeBack(id: string) {
+			this.unsent.set(id, replaced.get(id) ?? "");
+			replaced.delete(id);
+		},
+		/** Requests for a draft of the person's own words that were made since the app opened. */
+		drafting: new Set<string>(),
+		/** Stories shown for reading only. */
+		reading: new SvelteSet<string>(),
+		async savePicture(file: File): Promise<string | null> {
+			try {
+				const picture = await shrink(file, 1536);
+				return (await commands.blobPutV1({ mimeType: picture.type, dataB64: await base64(picture) })).sha256;
+			} catch (error) {
+				showError(t("error.picture"), error);
+				return null;
+			}
+		},
+		/** Goes on from the last event in another story: a branch inside this one, or a copy beside it. */
+		async split(id: string, kind: "branch" | "copy") {
+			const story = this.story(id);
+			if (!story) return;
+			try {
+				const { events } = await commands.storyTimelinePageV1({ storyId: id, limit: 1 });
+				if (!events.length) return showInfo(t("stories.nothingYet"));
+				const title = t(kind === "copy" ? "stories.copyOf" : "stories.branchOf", { title: story.title });
+				const made = await commands.storyForkV1({ parentStoryId: id, forkSeq: events[0].seq, title });
+				const metaJson = JSON.stringify({ ...parse(story.metaJson), pinned: undefined, copy: kind === "copy" || undefined });
+				stories = [...stories, await commands.storyUpdateV1({ id: made.id, metaJson })];
+				casts = new Map(casts).set(made.id, casts.get(id) ?? []);
+				router.go({ page: "story", id: made.id });
+			} catch (error) {
+				showError(t("error.create"), error);
+			}
+		},
 		/** The story in the list that `id` belongs to. */
 		mainStory(id: string) {
 			let story = stories.find(s => s.id === id);
@@ -325,7 +369,7 @@ export function createApp(transport: TaskTransport) {
 		castOf: (id: string) => casts.get(id) ?? [],
 		person: (id: string | null) => people.find(p => p.id === id),
 		/** Shows the choice at once and takes it back if it cannot be saved. */
-		async change(patch: Partial<Pick<Settings, "theme" | "colorMode" | "language" | "defaultProfileId" | "defaultPersonaId">>) {
+		async change(patch: Partial<Pick<Settings, "theme" | "colorMode" | "language" | "defaultProfileId" | "defaultPersonaId" | "media">>) {
 			if (!settings) return;
 			const before = settings;
 			show({ ...settings, ...patch });

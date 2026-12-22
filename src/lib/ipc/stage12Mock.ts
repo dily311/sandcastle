@@ -6,8 +6,6 @@ import type {
 	DeleteRoutineInputV1,
 	DeleteThreadInputV1,
 	EntityAssetsInputV1_Deserialize,
-	EventSwipeV1,
-	GenerateActionInputV1_Deserialize,
 	MarkThreadReadInputV1_Deserialize,
 	PersonRecordV1_Serialize,
 	ScheduleDelayedReplyInputV1_Deserialize,
@@ -22,7 +20,6 @@ import type {
 	SyncOAuthStartInputV1_Deserialize,
 	SyncOAuthStartResultV1,
 	SyncStatusV1_Serialize,
-	TaskSubmitResultV1_Serialize,
 	TavernExportChatJsonlInputV1_Deserialize,
 	TavernExportResultV1,
 	TavernImportChatJsonlInputV1_Deserialize,
@@ -41,9 +38,7 @@ type Stage12Commands = Pick<
 	| "readAnnotationDeleteV1"
 	| "scheduleListRoutinesV1"
 	| "scheduleDeleteRoutineV1"
-	| "storyListSwipesV1"
 	| "scheduleDelayedReplyV1"
-	| "generateActionV1"
 	| "syncOauthStartV1"
 	| "syncOauthCompleteV1"
 	| "appSettingsGetV1"
@@ -61,6 +56,7 @@ const defaultMedia = (): AppSettingsV1_Serialize["media"] => {
 	return {
 		translation: off(),
 		translationLanguage: "Korean",
+		inputLanguage: "English",
 		speech: off(),
 		voice: "Kore",
 		image: off(),
@@ -194,10 +190,6 @@ export function createStage12MockHandlers(requireStoryReady: () => void): Stage1
 			requireStoryReady();
 			return null;
 		},
-		storyListSwipesV1: async (_storyId: string, _eventSeq: string): Promise<EventSwipeV1[]> => {
-			requireStoryReady();
-			return [];
-		},
 		scheduleDelayedReplyV1: async (input: ScheduleDelayedReplyInputV1_Deserialize): Promise<ScheduledEventV1_Serialize> => {
 			requireStoryReady();
 			const now = Date.now().toString();
@@ -219,29 +211,6 @@ export function createStage12MockHandlers(requireStoryReady: () => void): Stage1
 				nudgeCount: 0,
 				createdAtMs: now,
 				updatedAtMs: now,
-			};
-		},
-		generateActionV1: async (input: GenerateActionInputV1_Deserialize): Promise<TaskSubmitResultV1_Serialize> => {
-			requireStoryReady();
-			const now = Date.now().toString();
-			return {
-				deduplicated: false,
-				task: {
-					id: `mock-action-${++serial}`,
-					requestId: input.requestId,
-					taskType: "generate_action_v1",
-					scopeKey: `story:${input.storyId}:${input.channel}`,
-					specVersion: 1,
-					status: "pending",
-					version: "1",
-					activeAttemptId: null,
-					hasUnresolvedEffect: false,
-					resultText: null,
-					error: null,
-					attempts: [],
-					createdAtMs: now,
-					updatedAtMs: now,
-				},
 			};
 		},
 		syncOauthStartV1: async (input: SyncOAuthStartInputV1_Deserialize): Promise<SyncOAuthStartResultV1> => {

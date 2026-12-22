@@ -38,6 +38,8 @@ pub(crate) mod task_envelope;
 use prompt::prepare;
 pub(crate) use prompt::{preview_prompt, preview_recall};
 const CHECKPOINT_INTERVAL: std::time::Duration = std::time::Duration::from_secs(1);
+/// Pictures that go with one message, and also how many of the latest ones the model is shown.
+const MAX_ATTACHMENTS: usize = 4;
 const MAX_ASSISTANT_TEXT_BYTES: usize = 1024 * 1024;
 type GenerateTaskSpecV1 = StartGenerateInputV1;
 const GENERATE: &str = "generate_v1";
@@ -166,6 +168,8 @@ fn validate(mut spec: GenerateTaskSpecV1) -> Result<GenerateTaskSpecV1, IpcError
         narrator.focus_id = normalize_optional_id(narrator.focus_id.take());
     }
     if !has_writer(&spec.speaker_ids, &spec.narrator, &spec.channel)
+        || spec.attachments.len() > MAX_ATTACHMENTS
+        || (!spec.attachments.is_empty() && spec.user_message_body.is_none())
         || (spec.user_message_body.is_some() && !spec.speaker_ids.iter().all(|id| spec.audience_ids.contains(id)))
         || spec.speaker_ids.iter().collect::<std::collections::HashSet<_>>().len() != spec.speaker_ids.len()
         || spec.temperature_milli.is_some_and(|v| v > 2000)
@@ -190,7 +194,7 @@ fn event(spec: &GenerateTaskSpecV1, body: String, attempt: Option<&str>) -> s::A
         body,
         audience_ids: spec.audience_ids.clone(),
         at_ms: None,
-        meta_json: None,
+        meta_json: (attempt.is_none() && !spec.attachments.is_empty()).then(|| serde_json::json!({"attachments": spec.attachments}).to_string()),
     }
 }
 fn authorize(tx: &Tx<'_>, spec: &GenerateTaskSpecV1) -> s::Result<()> {
@@ -224,6 +228,12 @@ pub async fn admit(store: &StoryStore, mgr: &Arc<TaskManager>, spec: GenerateTas
             s::story(tx, &check.story_id)?;
             authorize(tx, &check)?;
             p::profile_metadata(tx, &check.profile_id).map_err(provider_error)?;
+            let mut picture = tx.prepare("SELECT 1 FROM sync_blobs WHERE sha256=? AND mime_type LIKE 'image/%'")?;
+            for sha in &check.attachments {
+                if !picture.exists([sha])? {
+                    return Err(Domain("BLOB_NOT_FOUND"));
+                }
+            }
             for person in check
                 .speaker_ids
                 .iter()

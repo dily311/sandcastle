@@ -76,3 +76,7 @@ export function tellingOf(story: { metaJson: string }): { view: View | null; foc
 }
 /** The event that says its actor was told the story up to there. */
 export const CAUGHT_UP = "caught_up";
+
+export const isPinned = (story: { metaJson: string }) => parse(story.metaJson).pinned === true;
+/** A copy is a branch that stands beside its original instead of inside it. */
+export const isCopy = (story: { metaJson: string }) => parse(story.metaJson).copy === true;

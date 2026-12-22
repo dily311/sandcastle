@@ -1069,3 +1069,75 @@ async fn cache_records_carry_the_input_the_provider_counted() {
     assert_eq!(input().await, [None]);
     env.close().await;
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 3)]
+async fn pictures_are_sent_with_the_message_and_only_the_latest_stay() {
+    let env = Env::new(None).await;
+    let server = loopback(&env).await;
+    let mut hashes = vec![];
+    for data in ["QUFB", "QkJC", "Q0ND", "RERE", "RUVF"] {
+        let blob = env.store.sync_context().blob_put("image/webp".into(), data.into()).await.unwrap();
+        hashes.push(blob["sha256"].as_str().unwrap().to_owned());
+    }
+    let ask = |id: &str, attachments: &[String]| {
+        let mut spec = input(id);
+        spec.attachments = attachments.to_vec();
+        spec
+    };
+    let code = |spec| async { admit(&env.store, &env.mgr, spec).await.unwrap_err().code };
+    assert_eq!(code(ask("many", &hashes)).await, "VALIDATION_ERROR");
+    assert_eq!(code(ask("lost", &["f".repeat(64)])).await, "BLOB_NOT_FOUND");
+    let mut wordless = ask("wordless", &hashes[..1]);
+    wordless.user_message_body = None;
+    assert_eq!(code(wordless).await, "VALIDATION_ERROR");
+
+    admit(&env.store, &env.mgr, ask("first", &hashes[..2])).await.unwrap();
+    let sent = reply(&server, 200, "I see").await;
+    assert!(sent.contains("data:image/webp;base64,QUFB") && sent.contains("base64,QkJC"));
+    assert_eq!(env.wait("first").await.status, TaskStatus::Completed);
+    assert_eq!(
+        env.count("SELECT count(*) FROM event WHERE kind='user' AND json_array_length(meta_json,'$.attachments')=2")
+            .await,
+        1
+    );
+
+    admit(&env.store, &env.mgr, ask("second", &hashes[2..])).await.unwrap();
+    let sent = reply(&server, 200, "more").await;
+    assert!(["QkJC", "Q0ND", "RERE", "RUVF"].iter().all(|data| sent.contains(&format!("base64,{data}"))));
+    assert!(!sent.contains("base64,QUFB") && sent.contains("no longer shown"));
+    assert_eq!(env.wait("second").await.status, TaskStatus::Completed);
+    env.close().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 3)]
+async fn another_reply_is_asked_for_without_showing_the_first() {
+    let env = Env::new(None).await;
+    let server = loopback(&env).await;
+    env.start("once").await;
+    reply(&server, 200, "the first try").await;
+    assert_eq!(env.wait("once").await.status, TaskStatus::Completed);
+    let seq = env.count("SELECT max(seq) FROM event").await;
+    let spec = ipc::GenerateActionInputV1 {
+        request_id: "again".into(),
+        story_id: "s".into(),
+        channel: "scene".into(),
+        profile_id: "p".into(),
+        model_override: None,
+        speaker_ids: vec!["y".into(), "m".into()],
+        audience_ids: vec!["m".into(), "y".into()],
+        group_secret_filter: false,
+        temperature_milli: None,
+        thinking_level: None,
+        narrator: None,
+        action: ipc::GenerateActionModeV1::Regenerate {
+            target_event_seq: seq.to_string(),
+        },
+    };
+    actions::admit_action(&env.store, &env.mgr, spec).await.unwrap();
+    let sent = reply(&server, 200, "the second try").await;
+    assert!(sent.contains("hello") && !sent.contains("the first try"), "{sent}");
+    assert_eq!(env.wait("again").await.status, TaskStatus::Completed);
+    assert_eq!(env.count("SELECT count(*) FROM event_swipes").await, 2);
+    assert_eq!(env.count("SELECT count(*) FROM event WHERE body='the second try'").await, 1);
+    env.close().await;
+}

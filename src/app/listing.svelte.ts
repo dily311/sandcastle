@@ -1,5 +1,6 @@
 import type { StoryRecordV1_Serialize as Story } from "$/lib/bindings";
 import { language } from "$/i18n/index.svelte";
+import { isPinned } from "./people";
 
 export const sorts = ["recent", "title", "created"] as const;
 export type Sort = (typeof sorts)[number];
@@ -15,8 +16,9 @@ const rising: Record<Sort, (a: Story, b: Story) => number> = {
 	title: (a, b) => byName(a.title, b.title),
 	created: (a, b) => Number(a.createdAtMs) - Number(b.createdAtMs),
 };
+/** Pinned stories stay on top, whatever the order. */
 export function sorted(stories: Story[], sort: Sort, descending = startsDescending(sort)): Story[] {
-	return stories.toSorted((a, b) => (descending ? -1 : 1) * rising[sort](a, b));
+	return stories.toSorted((a, b) => Number(isPinned(b)) - Number(isPinned(a)) || (descending ? -1 : 1) * rising[sort](a, b));
 }
 
 export interface StoryGroup {

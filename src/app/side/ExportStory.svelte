@@ -51,4 +51,8 @@
 		background: var(--accent);
 		color: var(--accent-contrast);
 	}
+	p {
+		color: var(--text-secondary);
+		font-size: var(--fs-caption);
+	}
 </style>

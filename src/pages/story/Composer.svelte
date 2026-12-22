@@ -1,39 +1,77 @@
 <script lang="ts">
-	import { untrack } from "svelte";
 	import type { StoryRecordV1_Serialize as Story } from "$/lib/bindings";
 	import AddCastDialog from "$/app/AddCastDialog.svelte";
+	import { pick } from "$/app/files";
 	import { useApp } from "$/app/state.svelte";
 	import { t } from "$/i18n/index.svelte";
 	import Button from "$/ui/Button.svelte";
 	import IconButton from "$/ui/IconButton.svelte";
-	import Menu from "$/ui/Menu.svelte";
+	import Icon from "$/ui/Icon.svelte";
+	import Menu, { type MenuItem } from "$/ui/Menu.svelte";
+	import { showError } from "$/ui/notices.svelte";
+	import Picture from "$/ui/Picture.svelte";
 	import Select from "$/ui/Select.svelte";
+	import type { Timeline } from "./timeline.svelte";
+	import TranslationDialog from "./TranslationDialog.svelte";
 
 	interface Props {
 		story: Story;
-		writing: boolean;
+		timeline: Timeline;
 		/** Who answers. Everyone when null. */
 		target: string | null;
-		send: (text: string) => Promise<boolean>;
-		stop: () => Promise<void>;
+		send: (text: string, attachments?: string[]) => Promise<boolean>;
+		pickMany: () => void;
 	}
-	let { story, writing, target = $bindable(), send, stop }: Props = $props();
+	let { story, timeline, target = $bindable(), send, pickMany }: Props = $props();
 	const app = useApp();
 	const cast = $derived(app.castOf(story.id).flatMap(id => app.person(id) ?? []));
 	const choice = $derived(app.generation(story.id));
-	let text = $state(untrack(() => app.unsent.get(story.id) ?? ""));
+	const writing = $derived(timeline.writing);
+	/** What is typed. A draft shows here while it is written, and cannot be typed over. */
+	const text = $derived(timeline.draft ?? app.unsent.get(story.id) ?? "");
+	const setText = (next: string) => app.unsent.set(story.id, next);
+	const MOST = 4;
+	let pictures = $state<string[]>([]);
+	let asking = $state(false);
+	const media = $derived(app.settings?.media);
 	let adding = $state(false);
 	let field = $state<HTMLTextAreaElement>();
 
-	$effect(() => {
-		app.unsent.set(story.id, text);
-	});
 	async function submit() {
 		if (writing) return;
-		const sent = text;
-		text = "";
-		if (!(await send(sent.trim())) && !text) text = sent;
+		const [sent, shown] = [text, pictures];
+		setText("");
+		pictures = [];
+		// A picture alone still needs words to stand beside in the story.
+		if (await send(sent.trim() || (shown.length ? t("story.showsPicture") : ""), shown)) return;
+		if (!app.unsent.get(story.id)) setText(sent);
+		pictures = shown;
 	}
+	async function attach(files: File[]) {
+		for (const file of files.filter(f => f.type.startsWith("image/")).slice(0, MOST - pictures.length)) {
+			const sha = await app.savePicture(file);
+			if (sha) pictures.push(sha);
+		}
+	}
+	async function translate() {
+		if (!media?.translation.enabled) return void (asking = true);
+		try {
+			const [translated] = await app.commands.translateV1({ texts: [text], language: media.inputLanguage, refresh: false });
+			app.write(story.id, translated);
+		} catch (error) {
+			showError(t("error.translate"), error);
+		}
+	}
+	const items = $derived<MenuItem[]>([
+		{ label: t("compose.picture"), icon: "image", disabled: pictures.length >= MOST, run: async () => attach(await pick("image/*", true)) },
+		{ label: t("compose.ghostwrite"), icon: "edit", disabled: writing, run: () => timeline.act("ghostwrite", text.trim()) },
+		{ label: t("compose.translate"), icon: "translate", disabled: writing || !text.trim(), run: translate },
+		...(app.canTakeBack(story.id) && !writing ? [{ label: t("compose.takeBack"), icon: "undo" as const, run: () => app.takeBack(story.id) }] : []),
+		{ label: t("compose.continue"), icon: "next", separated: true, disabled: writing, run: () => (timeline.lastReply ? timeline.act("continue") : void send("")) },
+		{ label: t("compose.regenerate"), icon: "refresh", disabled: writing || !timeline.lastReply, run: () => timeline.act("regenerate") },
+		{ label: t("story.pickMany"), icon: "checks", separated: true, disabled: writing || !timeline.events.length, run: pickMany },
+		{ label: t("story.addCastMore"), icon: "characters", separated: true, run: () => (adding = true) },
+	]);
 	function onkeydown(e: KeyboardEvent) {
 		// Enter also finishes a Korean syllable, and on a phone it is the only way to a new line.
 		if (e.key !== "Enter" || e.shiftKey || e.isComposing || window.matchMedia("(pointer: coarse)").matches) return;
@@ -52,24 +90,47 @@
 				void submit();
 			}}
 		>
-			<textarea bind:this={field} bind:value={text} rows="1" aria-label={t("story.input")} placeholder={t("story.input")} {onkeydown}></textarea>
+			{#if pictures.length}
+				<ul>
+					{#each pictures as sha, i (sha)}
+						<li><Picture sha256={sha} /><button type="button" aria-label={t("compose.removePicture")} onclick={() => pictures.splice(i, 1)}><Icon name="close" small /></button></li>
+					{/each}
+				</ul>
+			{/if}
+			<textarea
+				bind:this={field}
+				value={text}
+				readonly={timeline.draft !== null}
+				rows="1"
+				aria-label={t("story.input")}
+				placeholder={t(timeline.draft === null ? "story.input" : "compose.drafting")}
+				{onkeydown}
+				oninput={e => setText(e.currentTarget.value)}
+				onpaste={e => {
+					const files = [...(e.clipboardData?.files ?? [])];
+					if (!files.length) return;
+					e.preventDefault();
+					void attach(files);
+				}}
+			></textarea>
 			<div class="tools">
-				<Menu icon="plus" label={t("story.add")} items={[{ label: t("story.addCastMore"), run: () => (adding = true) }]} />
+				<Menu icon="plus" label={t("story.add")} {items} />
 				{#if cast.length > 1 && app.telling(story.id).view === "characters"}
 					<Select label={t("story.target")} value={target ?? ""} options={[{ value: "", label: t("story.everyone") }, ...cast.map(p => ({ value: p.id, label: p.name }))]} onchange={id => (target = id || null)} />
 				{/if}
 				<span class="go" class:writing>
 					{#if writing}
-						<IconButton icon="stop" label={t("story.stop")} onclick={stop} />
+						<IconButton icon="stop" label={t("story.stop")} onclick={timeline.stop} />
 					{:else}
 						<!-- The keyboard stays open for the next line. -->
-						<IconButton icon="send" label={t(text.trim() ? "story.send" : "story.continue")} type="submit" onpointerdown={e => document.activeElement === field && e.preventDefault()} />
+						<IconButton icon="send" label={t(text.trim() || pictures.length ? "story.send" : "story.continue")} type="submit" onpointerdown={e => document.activeElement === field && e.preventDefault()} />
 					{/if}
 				</span>
 			</div>
 		</form>
 	{/if}
 </div>
+{#if asking}<TranslationDialog onclose={() => (asking = false)} ondone={translate} />{/if}
 {#if adding}<AddCastDialog {story} onclose={() => (adding = false)} />{/if}
 
 <style>
@@ -99,6 +160,39 @@
 		padding: var(--space-3) var(--space-4);
 		color: var(--text-secondary);
 		font-size: var(--fs-secondary);
+	}
+	ul {
+		display: flex;
+		gap: var(--space-2);
+		margin: 0 0 var(--space-2);
+		padding: 0;
+		list-style: none;
+	}
+	li {
+		position: relative;
+		width: 4rem;
+		height: 4rem;
+		overflow: hidden;
+		border-radius: var(--radius-sm);
+		background: var(--bg-active);
+	}
+	li :global(img) {
+		width: 100%;
+		height: 100%;
+		object-fit: cover;
+	}
+	li button {
+		position: absolute;
+		top: 0.125rem;
+		right: 0.125rem;
+		display: grid;
+		place-items: center;
+		width: 1.5rem;
+		height: 1.5rem;
+		padding: 0;
+		border: 0;
+		border-radius: 0.375rem;
+		background: var(--bg-main);
 	}
 	textarea {
 		display: block;

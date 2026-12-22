@@ -1,0 +1,41 @@
+<script lang="ts">
+	import type { StoryRecordV1_Serialize as Story } from "$/lib/bindings";
+	import { t } from "$/i18n/index.svelte";
+	import Dialog from "$/ui/Dialog.svelte";
+	import Menu, { type MenuItem } from "$/ui/Menu.svelte";
+	import DeleteStoryDialog from "./DeleteStoryDialog.svelte";
+	import { isPinned } from "./people";
+	import RenameStoryDialog from "./RenameStoryDialog.svelte";
+	import ExportStory from "./side/ExportStory.svelte";
+	import { useApp } from "./state.svelte";
+
+	let { story, listOpen, toggleList }: { story: Story; listOpen: boolean; toggleList: () => void } = $props();
+	const app = useApp();
+	const { router } = app;
+	const pages = ["home", "stories", "characters", "phone", "library", "world", "settings"] as const;
+	let asking = $state<"rename" | "export" | "delete" | null>(null);
+	const parent = $derived(app.parentOf(story));
+	const branches = $derived(app.branchesOf(story.id));
+	const reading = $derived(app.reading.has(story.id));
+	const pinned = $derived(isPinned(story));
+
+	const items = $derived<MenuItem[]>([
+		{ label: t(listOpen ? "menu.closeList" : "menu.openList"), icon: "left", run: toggleList },
+		{ label: t("menu.goTo"), icon: "undo", separated: true, items: pages.map(page => ({ label: t(`nav.${page}`), icon: page, run: () => router.go({ page }) })) },
+		{ label: t("stories.new"), icon: "plus", separated: true, run: () => app.newStory() },
+		{ label: t("menu.read"), icon: "book", separated: true, checked: reading, run: () => void (reading ? app.reading.delete(story.id) : app.reading.add(story.id)) },
+		{ label: t("stories.rename"), icon: "edit", separated: true, run: () => (asking = "rename") },
+		{ label: t(pinned ? "menu.unpin" : "menu.pin"), icon: "pin", run: () => app.patchStoryMeta(story.id, { pinned: pinned ? undefined : true }) },
+		{ label: t("menu.copy"), icon: "copy", separated: true, run: () => app.split(story.id, "copy") },
+		{ label: t("menu.branch"), icon: "branch", run: () => app.split(story.id, "branch") },
+		...(parent ? [{ label: t("menu.toParent"), icon: "back" as const, run: () => router.go({ page: "story", id: parent.id }) }] : []),
+		...(branches.length ? [{ label: t("menu.branches"), icon: "branch" as const, items: branches.map(b => ({ label: b.title, run: () => router.go({ page: "story", id: b.id }) })) }] : []),
+		{ label: t("menu.export"), icon: "download", separated: true, run: () => (asking = "export") },
+		{ label: t("stories.delete"), icon: "trash", danger: true, run: () => (asking = "delete") },
+	]);
+</script>
+
+<Menu icon="dots" label={t("stories.menu", { title: story.title })} {items} />
+{#if asking === "rename"}<RenameStoryDialog {story} onclose={() => (asking = null)} />{/if}
+{#if asking === "delete"}<DeleteStoryDialog {story} onclose={() => (asking = null)} />{/if}
+{#if asking === "export"}<Dialog title={t("export.title")} onclose={() => (asking = null)}><ExportStory {story} /></Dialog>{/if}

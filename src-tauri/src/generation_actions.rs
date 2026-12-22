@@ -89,6 +89,7 @@ fn to_base_spec(spec: &GenerateActionInputV1) -> GenerateTaskSpecV1 {
         temperature_milli: spec.temperature_milli,
         thinking_level: spec.thinking_level.clone(),
         narrator: spec.narrator.clone(),
+        attachments: vec![],
     }
 }
 
@@ -153,16 +154,17 @@ impl GenerateActionExecutor {
                 if popped_default_nudge {
                     prepared.request.zones.zone2_messages.pop();
                 }
-                if let Some(last) = prepared.request.zones.zone2_messages.last() {
-                    if last.model && last.text == target.body {
-                        prepared.request.zones.zone2_messages.pop();
-                    }
+                // Instructions may stand after it, and the turn begins with a date and a name.
+                let turns = &mut prepared.request.zones.zone2_messages;
+                if let Some(i) = turns.iter().rposition(|m| m.model).filter(|i| turns[*i].text.ends_with(target.body.trim())) {
+                    turns.remove(i);
                 }
                 if !prompts.regenerate_reply.trim().is_empty() {
                     prepared.request.zones.dynamic_context.push_str("\n\n[Regenerate]\n");
                     prepared.request.zones.dynamic_context.push_str(prompts.regenerate_reply.trim());
                 }
                 prepared.request.zones.zone2_messages.push(p::Message {
+                    images: vec![],
                     model: false,
                     text: "Write an alternative in-character response.".into(),
                 });
@@ -184,6 +186,7 @@ impl GenerateActionExecutor {
                 prepared.request.zones.dynamic_context.push_str("\n\n[Continue]\n");
                 prepared.request.zones.dynamic_context.push_str(prompts.continue_reply.trim());
                 prepared.request.zones.zone2_messages.push(p::Message {
+                    images: vec![],
                     model: false,
                     text: format!("Continue seamlessly from the end of this passage:\n{}", target.body),
                 });
@@ -205,6 +208,7 @@ impl GenerateActionExecutor {
                     None => "Draft the next reply for the user persona.".into(),
                 };
                 prepared.request.zones.zone2_messages.push(p::Message {
+                    images: vec![],
                     model: false,
                     text: user_prompt,
                 });
@@ -215,6 +219,7 @@ impl GenerateActionExecutor {
                     prepared.request.zones.zone1_history.clear();
                     prepared.request.zones.dynamic_context.clear();
                     prepared.request.zones.zone2_messages = vec![p::Message {
+                        images: vec![],
                         model: false,
                         text: prompt.clone(),
                     }];
@@ -229,6 +234,7 @@ impl GenerateActionExecutor {
                         prepared.request.zones.zone2_messages.pop();
                     }
                     prepared.request.zones.zone2_messages.push(p::Message {
+                        images: vec![],
                         model: false,
                         text: prompt.clone(),
                     });

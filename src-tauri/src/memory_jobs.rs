@@ -340,7 +340,11 @@ fn prepare_calls(store: &StoryStore, work: &Work, spec: &Spec, profile: p::Provi
         estimate = estimate.checked_add(cost).ok_or(s::INVALID)?;
         let zones = p::PromptZones {
             fixed_system: system.clone(),
-            zone2_messages: vec![p::Message { model: false, text: prompt }],
+            zone2_messages: vec![p::Message {
+                images: vec![],
+                model: false,
+                text: prompt,
+            }],
             ..Default::default()
         };
         requests.push((

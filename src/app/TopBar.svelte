@@ -2,6 +2,7 @@
 	import type { StoryRecordV1_Serialize as Story } from "$/lib/bindings";
 	import { t, type TextKey } from "$/i18n/index.svelte";
 	import IconButton from "$/ui/IconButton.svelte";
+	import StoryMenu from "./StoryMenu.svelte";
 	import { useApp } from "./state.svelte";
 	import type { Route, Side } from "./router.svelte";
 
@@ -38,6 +39,7 @@
 	<!-- Hidden where the sidebar or the settings section already shows the name. -->
 	<h1><span class:sr-only={!story && (!layout.narrow || inside)}>{title}</span></h1>
 	{#if story}
+		<StoryMenu {story} listOpen={leftOpen} toggleList={() => toggle("left")} />
 		<IconButton icon="right" label={t(rightOpen ? "side.rightClose" : "side.rightOpen")} aria-expanded={rightOpen} onclick={() => toggle("right")} />
 	{/if}
 </header>

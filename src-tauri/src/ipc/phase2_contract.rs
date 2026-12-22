@@ -28,6 +28,9 @@ pub struct StartGenerateInputV1 {
     /// Someone outside the scene tells it, instead of the speakers. Only in the scene.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub narrator: Option<NarratorV1>,
+    /// Hashes of pictures shown with the message. At most four.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub attachments: Vec<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]

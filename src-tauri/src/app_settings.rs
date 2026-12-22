@@ -76,6 +76,8 @@ pub struct MediaChoiceV1 {
 pub struct MediaSettingsV1 {
     pub translation: MediaChoiceV1,
     pub translation_language: String,
+    /// What the person's own words are turned into before they are sent.
+    pub input_language: String,
     pub speech: MediaChoiceV1,
     /// Used for people without a voice of their own.
     pub voice: String,
@@ -91,6 +93,7 @@ impl Default for MediaSettingsV1 {
         Self {
             translation: Default::default(),
             translation_language: "Korean".into(),
+            input_language: "English".into(),
             speech: Default::default(),
             voice: "Kore".into(),
             image: Default::default(),

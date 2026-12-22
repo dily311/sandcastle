@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { tick, untrack } from "svelte";
+	import { SvelteSet } from "svelte/reactivity";
 	import type { StoryRecordV1_Serialize as Story } from "$/lib/bindings";
 	import { useApp } from "$/app/state.svelte";
 	import { explain } from "$/i18n/errors";
@@ -10,6 +11,7 @@
 	import Composer from "./Composer.svelte";
 	import Entry from "./Entry.svelte";
 	import Speaker from "./Speaker.svelte";
+	import Swipes from "./Swipes.svelte";
 	import { createTimeline } from "./timeline.svelte";
 
 	let { story }: { story: Story } = $props();
@@ -43,10 +45,19 @@
 		watch.observe(content.parentElement!);
 		return () => watch.disconnect();
 	}
-	async function send(text: string) {
+	async function send(text: string, attachments: string[] = []) {
 		atEnd = true;
-		return timeline.send(text, target);
+		return timeline.send(text, target, attachments);
 	}
+	const reading = $derived(app.reading.has(story.id));
+	/** Entries marked for deletion, while they are being picked. */
+	let picked = $state.raw<SvelteSet<string> | null>(null);
+	async function removePicked() {
+		const seqs = [...(picked ?? [])];
+		picked = null;
+		await timeline.remove(seqs);
+	}
+	const replies = $derived(!reading && !picked && !timeline.writing ? timeline.lastReply : null);
 	const timeOf = (i: number) => {
 		const at = Number(timeline.events[i].atMs);
 		return i === 0 ? !timeline.hasMore : Math.abs(at - Number(timeline.events[i - 1].atMs)) >= GAP;
@@ -58,17 +69,26 @@
 	<div class="scroller" bind:this={scroller} {onscroll}>
 		<article {@attach follow}>
 			{#each timeline.events as event, i (event.seq)}
-				<Entry {event} mine={event.kind === "user" || (event.actorId !== null && event.actorId === story.personaId)} time={timeOf(i)} />
+				{#if picked}
+					{@const marks = picked}
+					<label class="pick" class:on={marks.has(event.seq)}>
+						<input type="checkbox" aria-label={t("story.pick")} checked={marks.has(event.seq)} onchange={e => (e.currentTarget.checked ? marks.add(event.seq) : marks.delete(event.seq))} />
+						<div inert><Entry {event} mine={timeline.mine(event)} time={false} /></div>
+					</label>
+				{:else}
+					<Entry {event} mine={timeline.mine(event)} time={timeOf(i)} addition={timeline.addition?.seq === event.seq ? timeline.addition.text : null} />
+				{/if}
 			{:else}
 				{#if timeline.loaded && timeline.live === null}<p class="empty">{t("story.empty")}</p>{/if}
 			{/each}
+			{#if replies}{#key replies.rev}<Swipes storyId={story.id} event={replies} onselect={i => timeline.swipe(replies, i)} />{/key}{/if}
 			{#if timeline.live !== null}
 				<section aria-label={t("story.writing")} aria-busy="true">
 					<Speaker person={writer}>
 						{#if timeline.live}<Markdown text={timeline.live} />{:else}<p class="waiting" role="status">{t("story.writing")}</p>{/if}
 					</Speaker>
 				</section>
-			{:else if timeline.stopped}
+			{:else if timeline.stopped && !reading}
 				{@const { status, error, text } = timeline.stopped}
 				<section class="stopped" role="group" aria-label={t("story.stopped")}>
 					<span class="close"><IconButton icon="close" label={t("common.close")} onclick={() => timeline.dismiss()} /></span>
@@ -81,7 +101,7 @@
 					</div>
 				</section>
 			{/if}
-			{#each timeline.drafts as draft (draft.id)}
+			{#each reading ? [] : timeline.drafts as draft (draft.id)}
 				<section class="stopped" role="group" aria-label={t("story.held")}>
 					<span class="close"><IconButton icon="close" label={t("common.close")} onclick={() => timeline.hide(draft)} /></span>
 					<Markdown text={draft.content} />
@@ -95,7 +115,15 @@
 		</article>
 	</div>
 	{#if !atEnd}<div class="end"><IconButton icon="down" label={t("story.toEnd")} onclick={toEnd} /></div>{/if}
-	<Composer {story} writing={timeline.writing} {send} stop={timeline.stop} bind:target />
+	{#if picked}
+		<div class="picking" role="toolbar" aria-label={t("story.pickMany")}>
+			<span>{t("story.picked", { count: String(picked.size) })}</span>
+			<Button onclick={() => (picked = null)}>{t("common.cancel")}</Button>
+			<Button look="danger" disabled={!picked.size} onclick={removePicked}>{t("stories.deleteConfirm")}</Button>
+		</div>
+	{:else if !reading}
+		<Composer {story} {timeline} {send} pickMany={() => (picked = new SvelteSet())} bind:target />
+	{/if}
 </div>
 
 <style>
@@ -160,6 +188,43 @@
 		display: flex;
 		flex-wrap: wrap;
 		gap: var(--space-2);
+	}
+	.pick {
+		display: flex;
+		align-items: flex-start;
+		gap: var(--space-3);
+		padding: var(--space-2);
+		border-radius: var(--radius-md);
+		cursor: pointer;
+	}
+	.pick:hover {
+		background: var(--bg-sunken);
+	}
+	.pick.on {
+		background: var(--danger-soft);
+	}
+	.pick input {
+		width: 1.125rem;
+		height: 1.125rem;
+		margin: 0.25rem 0 0;
+		accent-color: var(--danger);
+	}
+	.pick div {
+		flex: 1;
+		min-width: 0;
+	}
+	.picking {
+		display: flex;
+		align-items: center;
+		gap: var(--space-2);
+		width: 100%;
+		max-width: calc(var(--narrative-max-width) + 2 * var(--space-5));
+		margin: 0 auto;
+		padding: var(--space-3) var(--space-5) var(--space-4);
+		font-size: var(--fs-secondary);
+	}
+	.picking span {
+		flex: 1;
 	}
 	.end {
 		position: relative;

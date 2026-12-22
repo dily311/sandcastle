@@ -5,7 +5,14 @@ pub(crate) fn body(req: &GenerateRequest) -> Value {
         .into_iter()
         .chain(req.zones.suffix());
     let contents: Vec<_> = turns
-        .map(|m| json!({"role":if m.model{"model"}else{"user"},"parts":[{"text":m.text}]}))
+        .map(|m| {
+            let pictures = m
+                .images
+                .iter()
+                .map(|i| json!({"inlineData":{"mimeType":i.mime_type,"data":i.data}}));
+            let parts: Vec<_> = pictures.chain([json!({"text":m.text})]).collect();
+            json!({"role":if m.model{"model"}else{"user"},"parts":parts})
+        })
         .collect();
     let mut config = json!({"maxOutputTokens":req.max_output_tokens});
     if let Some(t) = req.temperature_milli {

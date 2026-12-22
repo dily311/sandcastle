@@ -1,19 +1,42 @@
-<script lang="ts">
+<script lang="ts" module>
 	import type { IconName } from "./icons";
-	import Popover from "./Popover.svelte";
 
-	interface Item {
+	export interface MenuItem {
 		label: string;
+		icon?: IconName;
 		danger?: boolean;
+		disabled?: boolean;
+		/** A line above, where another kind of thing starts. */
+		separated?: boolean;
 		/** Given for one choice out of several. */
 		checked?: boolean;
-		run: () => void;
+		/** Opens these in place of the list. */
+		items?: MenuItem[];
+		run?: () => void;
 	}
-	let { label, items, icon = "more" }: { label: string; items: Item[]; icon?: IconName } = $props();
+</script>
 
+<script lang="ts">
+	import { tick } from "svelte";
+	import { t } from "$/i18n/index.svelte";
+	import Icon from "./Icon.svelte";
+	import Popover from "./Popover.svelte";
+
+	let { label, items, icon = "more" }: { label: string; items: MenuItem[]; icon?: IconName } = $props();
+	/** Position of the item whose own items are shown. */
+	let inside = $state<number | null>(null);
+	const shown = $derived(inside === null ? items : (items[inside]?.items ?? items));
+	let list = $state<HTMLElement>();
+
+	async function enter(next: number | null) {
+		inside = next;
+		await tick();
+		list?.querySelector("button")?.focus();
+	}
 	function onkeydown(e: KeyboardEvent, panel: HTMLElement) {
-		const options = [...panel.querySelectorAll("button")];
+		const options = [...panel.querySelectorAll<HTMLButtonElement>("button:enabled")];
 		const at = options.indexOf(document.activeElement as HTMLButtonElement);
+		if (e.key === "ArrowLeft" && inside !== null) void enter(null);
 		const next = { ArrowDown: at + 1, ArrowUp: at - 1, Home: 0, End: -1 }[e.key];
 		if (next === undefined) return;
 		e.preventDefault();
@@ -21,26 +44,38 @@
 	}
 </script>
 
-<Popover {label} {icon} role="menu" {onkeydown}>
+<Popover {label} {icon} role="menu" {onkeydown} onopen={() => (inside = null)}>
 	{#snippet children(close)}
-		{#each items as item, i (i)}
-			<button
-				type="button"
-				role={item.checked === undefined ? "menuitem" : "menuitemradio"}
-				aria-checked={item.checked}
-				class:danger={item.danger}
-				onclick={() => {
-					close();
-					item.run();
-				}}>{item.label}</button
-			>
-		{/each}
+		<div bind:this={list}>
+			{#if inside !== null}
+				<button type="button" role="menuitem" class="up" onclick={() => enter(null)}><Icon name="back" small />{items[inside].label}</button>
+			{/if}
+			{#each shown as item, i (i)}
+				{#if item.separated}<hr />{/if}
+				<button
+					type="button"
+					role={item.checked === undefined ? "menuitem" : "menuitemradio"}
+					aria-checked={item.checked}
+					aria-haspopup={item.items ? "menu" : undefined}
+					class:danger={item.danger}
+					disabled={item.disabled}
+					onclick={() => {
+						if (item.items) return void enter(i);
+						close();
+						item.run?.();
+					}}>{#if item.icon}<Icon name={item.icon} small />{/if}<span>{item.label}</span>{#if item.items}<Icon name="forward" small />{:else if item.checked && item.icon}<Icon name="check" small />{/if}</button
+				>
+			{/each}
+			{#if !shown.length}<p>{t("side.none")}</p>{/if}
+		</div>
 	{/snippet}
 </Popover>
 
 <style>
 	button {
-		display: block;
+		display: flex;
+		align-items: center;
+		gap: 0.625rem;
 		width: 100%;
 		min-height: 2.25rem;
 		padding: 0 var(--space-3);
@@ -50,7 +85,16 @@
 		font-size: var(--fs-secondary);
 		text-align: left;
 	}
-	button:hover,
+	button > :global(svg) {
+		color: var(--text-secondary);
+	}
+	span {
+		flex: 1;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+	button:hover:enabled,
 	button:focus-visible {
 		background: var(--bg-hover);
 	}
@@ -58,7 +102,23 @@
 		background: var(--bg-active);
 		font-weight: var(--fw-bold);
 	}
-	.danger {
+	.danger,
+	.danger > :global(svg) {
 		color: var(--danger);
+	}
+	.up {
+		color: var(--text-secondary);
+		font-weight: var(--fw-bold);
+	}
+	hr {
+		height: 1px;
+		margin: 0.25rem var(--space-1);
+		border: 0;
+		background: var(--bg-active);
+	}
+	p {
+		padding: var(--space-2) var(--space-3);
+		color: var(--text-secondary);
+		font-size: var(--fs-secondary);
 	}
 </style>

@@ -303,6 +303,7 @@ fn preset_blocks(preset: &tavern::Preset, templates: &mut Templates<'_>, system:
             injections.push((
                 depth,
                 p::Message {
+                    images: vec![],
                     model: b.role == "assistant",
                     text,
                 },
@@ -321,12 +322,45 @@ fn told(body: &str, cards_on: bool) -> String {
         tavern::event_text(body)
     }
 }
+/// Hashes of the pictures shown with a message.
+fn pictures(meta_json: &str) -> Vec<p::Picture> {
+    let meta: Value = serde_json::from_str(meta_json).unwrap_or_default();
+    let hashes = meta["attachments"].as_array().into_iter().flatten().filter_map(Value::as_str);
+    hashes.map(picture).collect()
+}
+fn picture(sha256: &str) -> p::Picture {
+    p::Picture {
+        sha256: sha256.into(),
+        ..Default::default()
+    }
+}
+/// Reads the latest pictures. Older ones are only mentioned, because each is paid for every time.
+async fn show_pictures(store: &StoryStore, zones: &mut p::PromptZones) {
+    let mut left = MAX_ATTACHMENTS;
+    for message in zones.zone2_messages.iter_mut().rev() {
+        let mut shown = vec![];
+        for mut picture in std::mem::take(&mut message.images).into_iter().rev() {
+            let blob = store.sync_context().blob_get(picture.sha256.clone()).await;
+            let read = blob.ok().filter(|_| left > 0);
+            if let Some((Some(mime), Some(data))) = read.as_ref().map(|b| (b["mimeType"].as_str(), b["dataB64"].as_str())) {
+                (picture.mime_type, picture.data) = (mime.into(), data.into());
+                shown.push(picture);
+                left -= 1;
+            } else {
+                message.text.push_str("\n(A picture that is no longer shown.)");
+            }
+        }
+        shown.reverse();
+        message.images = shown;
+    }
+}
 fn turn(e: &s::EventRecord, depth: usize, ctx: RegexContext<'_>, processor: &RegexProcessor<'_>, cards_on: bool) -> s::Result<p::Message> {
     let model = e.kind == "assistant";
     let placement = if model { RegexPlacement::AiOutput } else { RegexPlacement::UserInput };
     let body = processor.apply_prompt(&told(&e.body, cards_on), placement, &RegexContext { depth: depth as u32, ..ctx });
     let date = chrono::DateTime::from_timestamp_millis(e.at_ms).ok_or(s::INVALID)?;
     Ok(p::Message {
+        images: pictures(&e.meta_json),
         model,
         text: format!("[{}] {}: {}", date.format("%Y-%m-%d"), e.actor_name.as_deref().unwrap_or(&e.kind), body),
     })
@@ -468,7 +502,14 @@ fn assemble_generation(source: Source, guidance: Guidance) -> s::Result<Prepared
             if let Some(t) = data[k].as_str().filter(|s| !s.is_empty()) {
                 let block = templates.expand(t)?;
                 if k == "post_history_instructions" {
-                    post.push((0, p::Message { model: false, text: block }));
+                    post.push((
+                        0,
+                        p::Message {
+                            images: vec![],
+                            model: false,
+                            text: block,
+                        },
+                    ));
                 } else {
                     line(&mut system, &block)?;
                 }
@@ -486,7 +527,14 @@ fn assemble_generation(source: Source, guidance: Guidance) -> s::Result<Prepared
     injections.extend(post);
     if let Some(note) = author_note {
         let text = templates.expand(&note.text)?;
-        injections.push((note.depth.saturating_add(1), p::Message { model: false, text }));
+        injections.push((
+            note.depth.saturating_add(1),
+            p::Message {
+                images: vec![],
+                model: false,
+                text,
+            },
+        ));
     }
     let clock = chrono::DateTime::from_timestamp_millis(now).ok_or(s::INVALID)?;
     let delta = events.last().map_or(0, |e| now.saturating_sub(e.at_ms));
@@ -536,7 +584,13 @@ fn assemble_generation(source: Source, guidance: Guidance) -> s::Result<Prepared
     let history = old
         .iter()
         .enumerate()
-        .map(|(i, e)| turn(e, old.len() - 1 - i, ctx, &processor, cards_on))
+        .map(|(i, e)| {
+            let mut told = turn(e, old.len() - 1 - i, ctx, &processor, cards_on)?;
+            for _ in std::mem::take(&mut told.images) {
+                told.text.push_str("\n(A picture that is no longer shown.)");
+            }
+            Ok(told)
+        })
         .collect::<s::Result<_>>()?;
     let recent = recent
         .iter()
@@ -560,6 +614,7 @@ fn assemble_generation(source: Source, guidance: Guidance) -> s::Result<Prepared
     let counter = p::TokenCounter::new(&profile.provider_kind, model);
     let others = injections.iter().fold(
         p::Message {
+            images: vec![],
             model: false,
             text: input.clone(),
         }
@@ -577,6 +632,7 @@ fn assemble_generation(source: Source, guidance: Guidance) -> s::Result<Prepared
             history,
             recent,
             input,
+            input_images: spec.attachments.iter().map(|sha| picture(sha)).collect(),
             injections,
         },
         &profile,
@@ -636,9 +692,11 @@ fn assemble_generation(source: Source, guidance: Guidance) -> s::Result<Prepared
 pub(super) async fn prepare(store: &StoryStore, spec: GenerateTaskSpecV1) -> s::Result<Prepared> {
     let guidance = Guidance::new(store.settings.get());
     let source = store.db.execute_read(move |tx| load(tx, spec)).await?;
-    tokio::task::spawn_blocking(move || assemble_generation(source, guidance))
+    let mut prepared = tokio::task::spawn_blocking(move || assemble_generation(source, guidance))
         .await
-        .map_err(|_| s::INVALID)?
+        .map_err(|_| s::INVALID)??;
+    show_pictures(store, &mut prepared.request.zones).await;
+    Ok(prepared)
 }
 pub(crate) async fn preview_prompt(store: &StoryStore, spec: GenerateTaskSpecV1) -> s::Result<ipc::PromptPreviewV1> {
     let spec = validate(spec).map_err(|_| s::INVALID)?;
@@ -777,6 +835,7 @@ pub(crate) async fn preview_recall(store: &StoryStore, x: ipc::MemoryRecallPrevi
         temperature_milli: None,
         thinking_level: None,
         narrator: None,
+        attachments: vec![],
     })
     .map_err(|_| s::INVALID)?;
     if absent {

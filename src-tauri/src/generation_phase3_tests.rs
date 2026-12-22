@@ -666,6 +666,7 @@ async fn live_phase3_multi_provider_free_end_to_end() {
                 temperature_milli: Some(200),
                 thinking_level: None,
                 narrator: None,
+                attachments: vec![],
             };
             let prev = preview_prompt(&store, req.clone()).await.unwrap();
             assert_eq!(prev.resolved_model, *model_name);
