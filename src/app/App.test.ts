@@ -549,6 +549,13 @@ describe("앱 뼈대", () => {
 			await waitFor(async () => expect(await meta()).not.toHaveProperty("authorNote"));
 		});
 
+		it("칸을 벗어나지 않고 바로 다른 탭으로 가도 메모가 남는다", async () => {
+			const { side, meta } = await open();
+			await fireEvent.input(side.getByRole("textbox", { name: "메모" }), { target: { value: "우산" } });
+			await fireEvent.click(side.getByRole("tab", { name: "컨텍스트" }));
+			await waitFor(async () => expect(await meta()).toMatchObject({ memo: "우산" }), { timeout: 400 });
+		});
+
 		it("로어북을 이 이야기에 넣고 뺀다", async () => {
 			const { transport, side } = await open(c => c.libraryUpsertV1({ kind: "lorebook", name: "항구 마을", scope: "global", enabled: true, sortOrder: 0, dataJson: '{"entries":[]}' }));
 			const books = async () => (await transport.commands.storyGetLibraryBindingV1("story-root")).lorebookIds.length;

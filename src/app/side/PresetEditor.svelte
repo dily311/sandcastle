@@ -1,7 +1,8 @@
 <script lang="ts">
-	import { onDestroy, untrack } from "svelte";
+	import { untrack } from "svelte";
 	import type { LibraryItemV1_Serialize as Item } from "$/lib/bindings";
 	import { t } from "$/i18n/index.svelte";
+	import { autosave } from "$/ui/autosave.svelte";
 	import Button from "$/ui/Button.svelte";
 	import Icon from "$/ui/Icon.svelte";
 	import Select from "$/ui/Select.svelte";
@@ -14,7 +15,6 @@
 	/** Changes save themselves once typing stops. */
 	let { preset }: { preset: Item } = $props();
 	const { library } = useApp();
-	const PAUSE = 700;
 	const start = untrack(() => readPreset(preset.dataJson));
 	let options = $state(start.options);
 	let blocks = $state(start.blocks.map((block, key) => ({ key, block })));
@@ -32,12 +32,7 @@
 		last = written;
 		if (!(await library.save(preset, { dataJson: written }))) last = "";
 	}
-	$effect(() => {
-		void written;
-		const timer = setTimeout(save, PAUSE);
-		return () => clearTimeout(timer);
-	});
-	onDestroy(() => void save());
+	autosave(() => written, save);
 
 	function add() {
 		open = next;
