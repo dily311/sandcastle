@@ -26,6 +26,8 @@
 	let caches = $state.raw<Cache[]>([]);
 	let budget = $state.raw<Budget | null>(null);
 	let reading = $state(false);
+	/** How many replies the cache history goes back. */
+	const REPLIES = 12;
 	let asked = 0;
 
 	/** Counts what the next reply would send. Nothing is sent. */
@@ -36,7 +38,7 @@
 			const [seen, known, last, spent] = await Promise.all([
 				commands.generatePreviewPromptV1({ ...request, requestId: crypto.randomUUID() }),
 				app.providers.price(request.profileId, request.modelOverride),
-				commands.generateListCacheDiagnosticsV1(story.id, 5),
+				commands.generateListCacheDiagnosticsV1(story.id, REPLIES),
 				commands.providerGetBudgetV1(),
 			]);
 			if (mine !== asked) return;

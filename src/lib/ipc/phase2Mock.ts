@@ -237,6 +237,7 @@ export function createPhase2MockHandlers(
 				actualCachedTokens: breakReason ? 0 : 2048,
 				cacheWriteTokens: breakReason ? 2400 : null,
 				breakReason,
+				inputTokens: 2580 + fullText.length,
 				createdAtMs: nowMs(),
 			};
 			cacheDiagnostics.unshift(diagEntry);

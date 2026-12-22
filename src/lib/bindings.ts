@@ -575,6 +575,8 @@ export type CacheDiagnosticV1_Deserialize = {
 	actualCachedTokens?: number | null,
 	cacheWriteTokens?: number | null,
 	breakReason?: string | null,
+	/**  The whole prompt as the provider counted it, cached part included. */
+	inputTokens?: number | null,
 	createdAtMs: string,
 };
 
@@ -588,6 +590,8 @@ export type CacheDiagnosticV1_Serialize = {
 	actualCachedTokens: number | null,
 	cacheWriteTokens: number | null,
 	breakReason: string | null,
+	/**  The whole prompt as the provider counted it, cached part included. */
+	inputTokens: number | null,
 	createdAtMs: string,
 };
 

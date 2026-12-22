@@ -417,7 +417,7 @@ async fn prefix_hash_stable_on_day_change() {
         let prepared = prepare(&env.store, input("date")).await.unwrap();
         env.store
             .db
-            .execute_write(move |tx| prepared.snapshot.diag.record(tx, "s").map_err(provider_error))
+            .execute_write(move |tx| prepared.snapshot.diag.record(tx, "s", &s::new_id()).map_err(provider_error))
             .await
             .unwrap();
     }

@@ -2,6 +2,9 @@
 	import type { CacheDiagnosticV1_Serialize as Cache, CatalogModelV1_Serialize as CatalogModel, PromptPreviewV1 as Preview } from "$/lib/bindings";
 	import { language, t } from "$/i18n/index.svelte";
 	import { dollars } from "$/ui/money";
+	import Tooltip from "$/ui/Tooltip.svelte";
+	import { judge, turnsOf, type Verdict } from "./cache";
+	import CacheHistory from "./CacheHistory.svelte";
 
 	interface Props {
 		preview: Preview;
@@ -21,10 +24,17 @@
 	const share = (value: number) => `${Math.min(100, (value / limit) * 100)}%`;
 	const cost = (tokens: number, rate: number) => (tokens * rate) / 1e6;
 	const usd = (micro: number) => dollars(micro, language());
-	const last = $derived(caches.find(c => c.actualCachedTokens !== null));
-	const hit = $derived(last?.actualCachedTokens ?? 0);
-	const cache = $derived(!last ? "idle" : hit > 0 ? "active" : "broken");
-	let explained = $state(false);
+	const turns = $derived(turnsOf(caches));
+	/** The verdict changes by itself when the cache runs out. */
+	let now = $state(Date.now());
+	$effect(() => {
+		void caches;
+		now = Date.now();
+		const timer = setInterval(() => (now = Date.now()), 30_000);
+		return () => clearInterval(timer);
+	});
+	const cache = $derived(judge(caches, preview, now));
+	const reason = (one: Verdict["reasons"][number]) => t(one.key, Object.fromEntries(Object.entries(one.values ?? {}).map(([name, value]) => [name, n(value)])));
 </script>
 
 <div class="meter">
@@ -42,21 +52,25 @@
 	<div class="cost">
 		<div class="line">
 			<span>{t("meter.cost")} <small>{t("meter.once")}</small></span>
-			<button type="button" class={cache} aria-expanded={explained} aria-label="{t('meter.cache')}: {t(`meter.cache.${cache}`)}" title={t(`meter.cache.${cache}`)} onclick={() => (explained = !explained)}><i></i></button>
+			<Tooltip label="{t('meter.cache')}: {t(`meter.cache.${cache.state}`)}">
+				{#snippet trigger()}<i class={cache.state}></i>{/snippet}
+				<b>{t(`meter.cache.${cache.state}`)}</b>
+				{#each cache.reasons as one (one.key)}<p>{reason(one)}</p>{/each}
+			</Tooltip>
 			{#if price?.price}
 				<b>{usd(cost(preview.inputTokens, price.price.input))} ~ {usd(cost(preview.inputTokens, price.price.input) + cost(reserved, price.price.output))}</b>
 			{:else}
-				<span class="note">{t("providers.noPrice")}</span>
+				<span>{t("providers.noPrice")}</span>
 			{/if}
 		</div>
 		{#if price?.price}
 			<p class="note">{t("meter.costInput", { tokens: n(preview.inputTokens), cost: usd(cost(preview.inputTokens, price.price.input)) })} · {t("meter.costOutput", { tokens: n(reserved), cost: usd(cost(reserved, price.price.output)) })}</p>
 			<p class="note">{preview.resolvedModel} · {usd(price.price.input)}/{usd(price.price.output)} / 1M</p>
+		{:else}
+			<p class="note">{t("meter.noPrice", { model: preview.resolvedModel })}</p>
 		{/if}
 		{#if today}<p class="note">{t("budget.today")} {today}</p>{/if}
-		{#if explained}
-			<p class="note">{t(`meter.cache.${cache}`)}{#if last} · {t("meter.cacheLast", { cached: n(hit), total: n(last.prefixTokens + last.dynamicTokens) })}{/if}</p>
-		{/if}
+		{#if turns.length}<CacheHistory {turns} />{/if}
 	</div>
 </div>
 
@@ -139,33 +153,21 @@
 	.line > :last-child {
 		margin-left: auto;
 	}
-	.line b {
+	.line > b {
 		color: var(--text-primary);
 		font-size: var(--fs-secondary);
 		font-variant-numeric: tabular-nums;
 	}
-	button {
-		display: grid;
-		place-items: center;
-		padding: 0;
-		border: 0;
-		border-radius: 0.375rem;
-		background: transparent;
-	}
-	button:hover {
-		background: var(--bg-hover);
-	}
-	button i {
-		width: 0.5625rem;
-		height: 0.5625rem;
-		border-radius: 0.1875rem;
+	.line i {
+		width: 0.625rem;
+		height: 0.625rem;
+		border-radius: 50%;
 		background: var(--text-secondary);
 	}
-	.active i {
-		background: var(--mood-happy);
-		box-shadow: 0 0 0 1px var(--text-secondary);
+	.line .active {
+		background: var(--good);
 	}
-	.broken i {
+	.line .broken {
 		background: var(--danger);
 	}
 </style>

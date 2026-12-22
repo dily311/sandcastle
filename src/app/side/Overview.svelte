@@ -1,7 +1,9 @@
 <script lang="ts">
 	import type { StoryRecordV1_Serialize as Story } from "$/lib/bindings";
 	import { language, t } from "$/i18n/index.svelte";
+	import AddModel from "$/pages/settings/AddModel.svelte";
 	import Button from "$/ui/Button.svelte";
+	import Dialog from "$/ui/Dialog.svelte";
 	import Face from "$/ui/Face.svelte";
 	import Icon from "$/ui/Icon.svelte";
 	import IconButton from "$/ui/IconButton.svelte";
@@ -12,6 +14,7 @@
 	import { views } from "../people";
 	import { href } from "../router.svelte";
 	import { useApp } from "../state.svelte";
+	import ClockDialog from "./ClockDialog.svelte";
 	import Chips from "./Chips.svelte";
 	import ExportStory from "./ExportStory.svelte";
 	import ModelSelect from "./ModelSelect.svelte";
@@ -33,6 +36,8 @@
 	const telling = $derived(app.telling(story.id));
 	const tell = (change: { view?: string; focusId?: string }) => app.patchStoryMeta(story.id, { narrator: { view: telling.view, focusId: telling.focus?.id ?? null, ...change } });
 	let deleting = $state(false);
+	let naming = $state(false);
+	let setting = $state(false);
 	/** The character a new regex is for. */
 	let adding = $state<string | null>(null);
 
@@ -73,7 +78,10 @@
 		{#if choice}
 			<div class="row">
 				<span aria-hidden="true">{t("providers.model")}</span>
-				<div class="control"><ModelSelect {story} {choice} /></div>
+				<div class="control">
+					<ModelSelect {story} {choice} />
+					<IconButton icon="plus" label={t("providers.addModel")} onclick={() => (naming = true)} />
+				</div>
 			</div>
 		{/if}
 		<div class="row">
@@ -104,7 +112,7 @@
 				</div>
 			</div>
 		{/if}
-		<div class="row top">
+		<div class="row">
 			<span>{t("story.cast")}</span>
 			<div class="control">
 				<div class="cast">
@@ -117,7 +125,10 @@
 				<AddCast {story} />
 			</div>
 		</div>
-		<div class="row"><span>{t("side.time")}</span><span>{time}</span></div>
+		<div class="row">
+			<span>{t("side.time")}</span>
+			<div class="control"><span>{time}</span><IconButton icon="clock" label={t("clock.title")} onclick={() => (setting = true)} /></div>
+		</div>
 	</section>
 	<hr />
 	<section>
@@ -174,6 +185,12 @@
 	<Button look="danger" onclick={() => (deleting = true)}><Icon name="trash" small />{t("side.deleteStory")}</Button>
 </Panel>
 
+{#if setting}<ClockDialog {story} onclose={() => (setting = false)} />{/if}
+{#if naming && choice}
+	<Dialog title={t("providers.addModel")} onclose={() => (naming = false)}>
+		<AddModel profile={choice.profile} name="" onadd={model => app.setGeneration(story.id, choice.profile.id, model.id, model)} oncancel={() => (naming = false)} />
+	</Dialog>
+{/if}
 {#if deleting}<DeleteStoryDialog {story} onclose={() => (deleting = false)} />{/if}
 {#if adding}
 	{@const owner = adding}
@@ -181,12 +198,6 @@
 {/if}
 
 <style>
-	.top {
-		align-items: start;
-	}
-	.top > span {
-		padding-top: 0.375rem;
-	}
 	.cast {
 		display: flex;
 		flex-direction: column;

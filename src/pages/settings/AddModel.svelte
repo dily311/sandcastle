@@ -56,8 +56,8 @@
 	.add {
 		display: flex;
 		flex-direction: column;
-		gap: var(--space-2);
-		padding: var(--space-2);
+		gap: var(--space-3);
+		--field: var(--bg-sunken);
 	}
 	div > div {
 		display: grid;

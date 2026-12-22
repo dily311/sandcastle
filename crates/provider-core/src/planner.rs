@@ -53,13 +53,14 @@ impl CacheDiagnostics {
             break_reason: None,
         }
     }
-    pub fn record(&self, tx: &Transaction<'_>, story_id: &str) -> Result<()> {
+    /// `request` is the call's id in the budget ledger, which has what the provider counted.
+    pub fn record(&self, tx: &Transaction<'_>, story_id: &str, request: &str) -> Result<()> {
         tx.execute(
             "INSERT INTO cache_diagnostics(id, story_id, epoch, prefix_hash, prefix_tokens,
                  dynamic_tokens, actual_cached_tokens, cache_write_tokens, break_reason, created_at)
              VALUES(?,?,?,?,?,?,?,?,?,?)",
             params![
-                Uuid::new_v4().to_string(),
+                request,
                 story_id,
                 self.epoch,
                 self.prefix_hash,
@@ -194,6 +195,8 @@ pub async fn stream_planned(
 pub struct DiagnosticRecord {
     pub id: String,
     pub created_at_ms: i64,
+    /// The whole prompt as the provider counted it, cached part included.
+    pub input_tokens: Option<u32>,
     pub data: CacheDiagnostics,
 }
 pub fn list_cache_diagnostics(
@@ -201,11 +204,19 @@ pub fn list_cache_diagnostics(
     id: &str,
     limit: u32,
 ) -> Result<Vec<DiagnosticRecord>> {
-    let mut stmt=db.prepare("SELECT * FROM cache_diagnostics WHERE story_id=? ORDER BY created_at DESC,rowid DESC LIMIT ?")?;
+    let mut stmt = db.prepare(
+        "SELECT c.*, nullif(l.input_tokens + CASE p.provider_kind WHEN 'claude' THEN
+             coalesce(l.cached_tokens,0) + coalesce(l.cache_write_tokens,0) ELSE 0 END, 0) AS input_tokens
+         FROM cache_diagnostics c
+         LEFT JOIN budget_ledger l ON l.request_id=c.id
+         LEFT JOIN provider_profiles p ON p.id=l.profile_id
+         WHERE c.story_id=? ORDER BY c.created_at DESC,c.rowid DESC LIMIT ?",
+    )?;
     let rows = stmt.query_map(params![id, limit], |r| {
         Ok(DiagnosticRecord {
             id: r.get("id")?,
             created_at_ms: r.get("created_at")?,
+            input_tokens: r.get("input_tokens")?,
             data: CacheDiagnostics {
                 epoch: r.get("epoch")?,
                 prefix_hash: r.get("prefix_hash")?,

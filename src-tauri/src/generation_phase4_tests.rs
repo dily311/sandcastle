@@ -1043,3 +1043,29 @@ async fn a_reply_is_saved_while_it_is_written() {
     assert_eq!(env.wait("half").await.status, TaskStatus::Failed);
     env.close().await;
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 3)]
+async fn cache_records_carry_the_input_the_provider_counted() {
+    let env = Env::new(None).await;
+    let server = loopback(&env).await;
+    env.start("counted").await;
+    reply(&server, 200, "hello").await;
+    assert_eq!(env.wait("counted").await.status, TaskStatus::Completed);
+    let input = || async {
+        let rows = env
+            .store
+            .db
+            .execute_read(|tx| p::list_cache_diagnostics(tx, "s", 5).map_err(provider_error))
+            .await
+            .unwrap();
+        rows.iter().map(|r| r.input_tokens).collect::<Vec<_>>()
+    };
+    assert_eq!(input().await, [Some(12)]);
+    // Claude counts what the cache served apart from the rest.
+    env.sql("UPDATE budget_ledger SET cached_tokens=5,cache_write_tokens=2; UPDATE provider_profiles SET provider_kind='claude'")
+        .await;
+    assert_eq!(input().await, [Some(19)]);
+    env.sql("DELETE FROM budget_ledger").await;
+    assert_eq!(input().await, [None]);
+    env.close().await;
+}

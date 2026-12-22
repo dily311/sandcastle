@@ -45,7 +45,7 @@
 	{/await}
 	{#if adding}
 		<AddModel {profile} name={query.trim()} onadd={onpick} oncancel={() => (adding = false)} />
-	{:else}
+	{:else if !floating}
 		<Button onclick={() => (adding = true)}><Icon name="plus" small />{t("providers.addModel")}</Button>
 	{/if}
 </div>

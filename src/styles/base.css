@@ -8,6 +8,8 @@
 	--safe-right: env(safe-area-inset-right, 0px);
 	/* A decorative icon beside the label of an accent button. */
 	--accent-icon: #ffffff;
+	/* Something that works as it should. */
+	--good: color-mix(in srgb, var(--mood-happy) 55%, #1f7a4d);
 	/* Behind the button that deletes. */
 	--danger-soft: color-mix(in srgb, var(--danger) 14%, var(--bg-main));
 	/* Sidebar and list rows. */

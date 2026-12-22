@@ -447,7 +447,9 @@ impl GenerationSnapshot {
         BudgetLedger::finish_with_usage(tx, &format!("attempt:{attempt}"), "settled", Some(amount), usage.as_ref(), Utc::now()).map_err(provider_error)?;
         self.diag.actual_cached_tokens = usage.and_then(|u| u.cached_tokens);
         self.diag.cache_write_tokens = usage.and_then(|u| u.cache_write_tokens);
-        self.diag.record(tx, &self.spec.story_id).map_err(provider_error)?;
+        self.diag
+            .record(tx, &self.spec.story_id, &format!("attempt:{attempt}"))
+            .map_err(provider_error)?;
         let event = event(&self.spec, text, Some(&attempt));
         let prefix_hash = self.diag.prefix_hash;
         let settled_microusd = amount.to_string();

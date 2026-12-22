@@ -1,6 +1,7 @@
 import { createContext } from "svelte";
 import type {
 	CatalogModelV1_Serialize as CatalogModel,
+	ClockDriverV1 as ClockDriver,
 	AppSettingsV1_Serialize as Settings,
 	PersonRecordV1_Serialize as Person,
 	StoryRecordV1_Serialize as Story,
@@ -225,7 +226,7 @@ export function createApp(transport: TaskTransport) {
 		/** Takes in what a story became while it was read or written. */
 		keepStory(saved: Story) {
 			const known = stories.find(s => s.id === saved.id);
-			if (known && (known.updatedAtMs !== saved.updatedAtMs || known.metaJson !== saved.metaJson || known.personaId !== saved.personaId || known.cacheEpoch !== saved.cacheEpoch)) stories = stories.map(s => (s.id === saved.id ? saved : s));
+			if (known && (known.updatedAtMs !== saved.updatedAtMs || known.metaJson !== saved.metaJson || known.personaId !== saved.personaId || known.cacheEpoch !== saved.cacheEpoch || known.clock.effectiveClockAtMs !== saved.clock.effectiveClockAtMs)) stories = stories.map(s => (s.id === saved.id ? saved : s));
 		},
 		/** What a story writes with: its own choice while that provider exists, then the app's. */
 		generation(id: string) {
@@ -276,6 +277,16 @@ export function createApp(transport: TaskTransport) {
 				this.keepStory(await commands.storyUpdateV1({ id, metaJson }));
 			} catch (error) {
 				showError(t("error.save"), error);
+			}
+		},
+		async setClock(id: string, change: { clockAtMs: string | null; driver: ClockDriver }) {
+			try {
+				const clock = await commands.storySetClockV1({ storyId: id, ...change });
+				stories = stories.map(s => (s.id === id ? { ...s, clock } : s));
+				return true;
+			} catch (error) {
+				showError(t("error.save"), error);
+				return false;
 			}
 		},
 		async setPersona(id: string, personaId: string | null) {

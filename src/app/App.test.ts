@@ -527,7 +527,6 @@ describe("앱 뼈대", () => {
 			await fireEvent.click(side.getByRole("button", { name: /^모델:/ }));
 			await fireEvent.click(await side.findByRole("option", { name: /mock\/offered/ }));
 			expect(await side.findByText("mock/offered")).toBeInTheDocument();
-			await fireEvent.click(side.getByRole("button", { name: /^모델:/ }));
 			await fireEvent.click(side.getByRole("button", { name: "모델 추가" }));
 			const form = within(side.getByRole("group", { name: "모델 추가" }));
 			await fireEvent.input(form.getByRole("textbox", { name: "모델 이름" }), { target: { value: "my/tune" } });
@@ -624,6 +623,32 @@ describe("앱 뼈대", () => {
 			expect(await within(screen.getByRole("main")).findByText("Minji · 지금까지의 이야기를 알게 됨")).toBeInTheDocument();
 			expect(append.mock.calls[0][0]).toMatchObject({ kind: "caught_up", actorId: "person-minji", channel: "scene" });
 			expect(JSON.parse(append.mock.calls[0][0].metaJson!)).toEqual({ from: "person-me" });
+		});
+
+		it("시각을 바꾸면 이야기의 시계가 바뀐다", async () => {
+			const { transport, side } = await open();
+			await fireEvent.click(side.getByRole("button", { name: "시각 바꾸기" }));
+			const dialog = within(screen.getByRole("dialog"));
+			await fireEvent.input(dialog.getByLabelText("시각"), { target: { value: "1999-12-31T23:50" } });
+			await fireEvent.click(dialog.getByRole("button", { name: "저장" }));
+			expect(await side.findByText(/1999년 12월 31일/)).toBeInTheDocument();
+			const { clock } = (await transport.commands.storyListV1(false)).find(s => s.id === "story-root")!;
+			expect(Number(clock.effectiveClockAtMs)).toBe(new Date("1999-12-31T23:50").getTime());
+		});
+
+		it("캐시가 왜 그런지 점에 대면 보이고, 최근 응답 캐시는 눌러야 열린다", async () => {
+			const { side } = await open();
+			await fireEvent.click(side.getByRole("tab", { name: "컨텍스트" }));
+			const dot = await side.findByRole("button", { name: /^캐싱 상태/ });
+			await fireEvent.click(dot);
+			expect(side.getByRole("tooltip").querySelectorAll("p").length).toBeGreaterThan(0);
+			await fireEvent.click(dot);
+			expect(side.queryByRole("tooltip")).toBeNull();
+			const recent = side.getByText("최근 응답 캐시").closest("details")!;
+			expect(recent).not.toHaveAttribute("open");
+			await fireEvent.click(side.getByText("최근 응답 캐시"));
+			expect(recent).toHaveAttribute("open");
+			expect(side.getByText(/^직전 응답: 입력/)).toBeInTheDocument();
 		});
 
 		it("정규식을 더하고, 끄고, 순서를 바꾸고, 지운다", async () => {

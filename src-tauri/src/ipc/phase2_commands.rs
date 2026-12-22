@@ -107,6 +107,7 @@ pub async fn generate_list_cache_diagnostics_v1(state: State<'_, AppState>, stor
                 actual_cached_tokens: x.actual_cached_tokens,
                 cache_write_tokens: x.cache_write_tokens,
                 break_reason: x.break_reason,
+                input_tokens: row.input_tokens,
                 created_at_ms: row.created_at_ms.to_string(),
             }
         })

@@ -102,6 +102,9 @@ pub struct CacheDiagnosticV1 {
     pub actual_cached_tokens: Option<u32>,
     pub cache_write_tokens: Option<u32>,
     pub break_reason: Option<String>,
+    /// The whole prompt as the provider counted it, cached part included.
+    #[serde(default)]
+    pub input_tokens: Option<u32>,
     pub created_at_ms: String,
 }
 
