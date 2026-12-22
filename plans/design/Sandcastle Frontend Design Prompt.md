@@ -198,6 +198,10 @@ A chronological narrative that feels like a living novel. Entry types: user dial
 
 * What was typed stays in the field when a character writes first, when the user moves to another page, and after a restart.
 
+**Reasoning.** What the AI thought before answering stands above its reply as one quiet line, never as part of the story. While it thinks, the line is open and the text runs in it, small and muted. When the answer begins it folds by itself into “Thought for 12 seconds”, and pressing it opens it again. If the reply ended while still thinking, the message says so and offers to try again or to use the text as the reply.
+
+**External media.** Pictures, sound, and video from the web are not loaded unless allowed in Settings. Until then a small box in their place names the site and offers to show it once.
+
 **Replies.** The last reply can be tried again, and earlier tries are kept: a small “2 / 3” control moves between them.
 
 **Held and stopped replies.** If the story changed while a reply was being written, the reply is offered in a card with left-aligned text, use and discard buttons, and a close button. A stopped or interrupted reply keeps what was already written and offers to keep it, try again, or discard it.
@@ -252,7 +256,7 @@ What will be sent to the AI for the next reply.
 
 * Recent reply cache: closed at first, showing only the average hit rate. Pressing it opens one bar per recent reply, split into read from cache and newly computed, a legend, and the last reply’s numbers.
 
-* The prompt can be read in full, and the preset can be edited as an ordered list of blocks that can be toggled and reordered. Say that changes save themselves and apply to every story with this preset.
+* The prompt can be read in full, and the preset can be edited as an ordered list of blocks that can be toggled and reordered. Say that changes save themselves and apply to every story with this preset. Below the blocks is a folded group with the utility prompts (see Prompts in Settings).
 
 ### Contents
 
@@ -420,7 +424,7 @@ A list of sections on the left with search and a few group labels, and the chose
 
 * Stories
 
-  * Chat: message look with a live preview (section 7), translation, story cards and choices, writing and narrator prompts.
+  * Chat: message look with a live preview (section 7), reasoning (fold when done, always closed, hidden), external media (switch, off at first, with a “?” that says the site can see the IP address and time, and that the address itself is written by the AI), translation, story cards and choices, writing and narrator prompts.
 
   * Memory: memory summaries, number of messages sent whole for each summarized chapter (5 to 10), memory prompts.
 
@@ -436,9 +440,9 @@ A list of sections on the left with search and a few group labels, and the chose
 
 * AI
 
-  * Providers: connections, keys (masked), models, and prices. The add button stands beside the section title, so it is in reach however long the list is.
+  * Providers: connections, keys (masked), models, and prices. Each model has a reasoning format: automatic, or typed in as the text it starts with and the text it ends with. The add button stands beside the section title, so it is in reach however long the list is.
 
-  * Prompts: presets that can be created, imported, edited, duplicated, exported, and deleted.
+  * Prompts: presets that can be created, imported, edited, duplicated, exported, and deleted. Each preset can also override the utility prompts for the stories that use it. They are listed by feature and folded. Each row shows a small label for where its text comes from (this preset, app settings, or default), and opening it shows the text that applies now as a placeholder to write over, with a button to take the override back. Prompts that are added to replies also have a switch for whether they are sent at all; prompts that are a task of their own, such as translation, have none. A switch for a feature that is off in the app is disabled and says so.
 
   * Budget: spending and limits.
 
@@ -494,5 +498,7 @@ Use these when the interface is shown in Korean.
 | Test notification | 알림 테스트 | 시험 알림 보내기 |
 | Host card | 진행자 카드 | 다인봇 |
 | Start again with the same setup | 같은 설정으로 새로 시작 | |
+| Reasoning | 추론 | |
+| External media | 외부 미디어 | |
 | Let the AI decorate | AI로 꾸미기 | |
 | Status message | 상태 메시지 | |
