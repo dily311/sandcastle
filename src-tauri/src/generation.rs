@@ -471,7 +471,10 @@ impl GenerationSnapshot {
         self.diag
             .record(tx, &self.spec.story_id, &format!("attempt:{attempt}"))
             .map_err(provider_error)?;
-        let event = event(&self.spec, text, Some(&attempt));
+        let mut event = event(&self.spec, text, Some(&attempt));
+        if self.spec.channel == "scene" && self.spec.speaker_ids.len() > 1 && s::story_host(tx, &self.spec.story_id)?.is_some() {
+            event.actor_id = None;
+        }
         let prefix_hash = self.diag.prefix_hash;
         let settled_microusd = amount.to_string();
         let committed;

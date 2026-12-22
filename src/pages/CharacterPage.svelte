@@ -1,10 +1,11 @@
 <script lang="ts">
 	import type { PersonRecordV1_Serialize as Person } from "$/lib/bindings";
-	import { assetsOf, cardText, fillNames, greetingsOf, isFavorite, parse, tagsOf } from "$/app/people";
+	import { assetsOf, cardText, fillNames, greetingsOf, hostIdOf, isFavorite, parse, tagsOf } from "$/app/people";
 	import { useApp } from "$/app/state.svelte";
 	import { language, t } from "$/i18n/index.svelte";
 	import Button from "$/ui/Button.svelte";
 	import Dialog from "$/ui/Dialog.svelte";
+	import Face from "$/ui/Face.svelte";
 	import Icon from "$/ui/Icon.svelte";
 	import IconButton from "$/ui/IconButton.svelte";
 	import Markdown from "$/ui/Markdown.svelte";
@@ -24,8 +25,9 @@
 	/** What the maker of the card says to people comes before what the card says to the model. */
 	const about = $derived(fill(String(parse(person.metaJson).creator_notes ?? "").trim() || cardText(person, "description").trim()));
 	const greetings = $derived(greetingsOf(person).map(fill));
-	const stories = $derived(app.stories.filter(s => app.castOf(s.id).includes(person.id)));
+	const stories = $derived(app.stories.filter(s => hostIdOf(s) === person.id || app.castOf(s.id).includes(person.id)));
 	const last = $derived(stories[0]);
+	const cast = $derived(app.hostCastOf(person.id));
 	/** Longer words start out folded. */
 	const LONG = 400;
 	let whole = $state(false);
@@ -57,7 +59,7 @@
 			<div class="actions">
 				{#if last}<Button look="primary" onclick={() => app.router.go({ page: "story", id: last.id })}><Icon name="stories" small />{t("people.goOn")}</Button>{/if}
 				<Button look={last ? undefined : "primary"} disabled={busy} onclick={() => start(0)}><Icon name="plus" small />{t(last ? "people.startNew" : "people.start")}</Button>
-				<Button onclick={() => app.writeTo(person.id)}><Icon name="chat" small />{t("people.write")}</Button>
+				{#if !cast.length}<Button onclick={() => app.writeTo(person.id)}><Icon name="chat" small />{t("people.write")}</Button>{/if}
 			</div>
 		</div>
 	</header>
@@ -71,6 +73,12 @@
 			<div><Button onclick={edit}><Icon name="edit" small />{t("people.edit")}</Button></div>
 		{/if}
 	</section>
+	{#if cast.length}
+		<section>
+			<h3>{t("host.cast")}</h3>
+			<div class="cast">{#each cast as one (one.id)}<Button onclick={() => app.router.go({ page: "characters", id: one.id, edit: true })}><Face person={one} size="1.5rem" />{one.name}</Button>{/each}</div>
+		</section>
+	{/if}
 	{#if greetings.length}
 		<section>
 			<div class="line">
@@ -184,6 +192,11 @@
 		background: var(--bg-sunken);
 		color: var(--text-secondary);
 		font-size: var(--fs-caption);
+	}
+	.cast {
+		display: flex;
+		flex-wrap: wrap;
+		gap: var(--space-2);
 	}
 	.note {
 		color: var(--text-secondary);

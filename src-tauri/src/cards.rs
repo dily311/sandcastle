@@ -1,5 +1,7 @@
 //! Story cards in effect for a story: the built-in ones and those in the library.
 
+use std::collections::HashMap;
+
 use story_core::{self as s, StoryTransaction as Tx};
 use tavern::{self as t, StoryCard};
 
@@ -31,6 +33,8 @@ pub struct Look {
     rules: Vec<t::RegexScript>,
     character: String,
     user: String,
+    /// Lowercase names and aliases, and who they are.
+    names: HashMap<String, String>,
 }
 impl Look {
     pub fn draw(&self, text: &str, from_model: bool, depth: u32, streaming: bool) -> Vec<t::CardNode> {
@@ -45,7 +49,12 @@ impl Look {
             t::RegexPlacement::UserInput
         };
         let shown = t::RegexProcessor(&self.rules).apply(&t::strip_variables(text), place, t::RegexTarget::Display, &context, false);
-        t::render_cards(&shown.text, &self.cards, streaming)
+        let nodes = t::render_cards(&shown.text, &self.cards, streaming);
+        if from_model {
+            t::split_speech(nodes, &|name| self.names.get(&name.to_lowercase()).cloned())
+        } else {
+            nodes
+        }
     }
 }
 pub fn look(tx: &Tx<'_>, story: &str) -> s::Result<Look> {
@@ -58,12 +67,24 @@ pub fn look(tx: &Tx<'_>, story: &str) -> s::Result<Look> {
         Some(id) => s::person_name(tx, id)?,
         None => "User".into(),
     };
+    let host = s::story_host(tx, story)?;
     let cast = s::list_cast(tx, story)?;
+    let mut names = HashMap::new();
+    for member in cast.iter().filter(|c| c.kind != "persona") {
+        let tie = s::tie_of(&s::person(tx, &member.person_id)?).unwrap_or_default();
+        for name in tie.aliases.into_iter().chain([member.name.clone()]) {
+            names.insert(name.trim().to_lowercase(), member.person_id.clone());
+        }
+    }
     Ok(Look {
         cards: active_cards(tx, story)?,
         rules,
-        character: cast.into_iter().find(|c| c.kind != "persona").map_or(record.title, |c| c.name),
+        character: host
+            .map(|h| h.name)
+            .or_else(|| cast.into_iter().find(|c| c.kind != "persona").map(|c| c.name))
+            .unwrap_or(record.title),
         user,
+        names,
     })
 }
 
@@ -82,6 +103,7 @@ mod tests {
             rules: t::parse_regex_scripts(rules.to_string().as_bytes()).unwrap(),
             character: "유나".into(),
             user: "나".into(),
+            names: HashMap::new(),
         };
         look.draw(text, from_model, depth, false).into_iter().map(|n| n.text).collect()
     }

@@ -23,6 +23,7 @@ pub(crate) fn node(x: t::CardNode) -> CardNodeV1 {
             K::Bar => CardNodeKindV1::Bar,
             K::Divider => CardNodeKindV1::Divider,
             K::Choice => CardNodeKindV1::Choice,
+            K::Speech => CardNodeKindV1::Speech,
         },
         text: x.text,
         props: x.props,

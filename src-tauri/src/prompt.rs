@@ -26,6 +26,8 @@ struct Guidance {
     narrators: [String; 4],
     /// For replies the characters give themselves.
     author: String,
+    /// How a card with its own people writes who speaks.
+    speakers: String,
     /// Absent while story cards are off.
     cards: Option<String>,
 }
@@ -55,6 +57,7 @@ impl Guidance {
                 prompts.narrator_first_person,
             ],
             author: prompts.author,
+            speakers: prompts.speakers,
             cards: settings.story_cards.then_some(prompts.cards),
         }
     }
@@ -75,6 +78,12 @@ pub(super) struct Direction {
 }
 impl Library {
     fn load(tx: &Tx<'_>, spec: &GenerateTaskSpecV1) -> s::Result<Self> {
+        let mut owners = if reads_all(spec) {
+            s::library_owners(tx, &spec.story_id)?
+        } else {
+            s::story_host(tx, &spec.story_id)?.map(|h| h.id).into_iter().collect()
+        };
+        owners.extend(spec.speaker_ids.clone());
         let mut stmt = tx.prepare(
             "SELECT i.kind,i.data_json,i.id,i.scope,i.scope_id,i.sort_order,i.order_key,i.name,b.sort_order
  FROM library_items i LEFT JOIN story_lorebooks b ON i.id=b.lorebook_id AND b.story_id=?1
@@ -86,7 +95,7 @@ impl Library {
  ORDER BY i.kind,b.story_id IS NULL,b.sort_order,CASE WHEN b.story_id IS NOT NULL THEN i.id END,
  CASE i.scope WHEN 'global' THEN 0 WHEN 'character' THEN 1 ELSE 2 END,i.sort_order,i.order_key,i.id",
         )?;
-        let rows = stmt.query_map((&spec.story_id, json!(spec.speaker_ids).to_string(), on_phone(&spec.channel)), |r| {
+        let rows = stmt.query_map((&spec.story_id, json!(owners).to_string(), on_phone(&spec.channel)), |r| {
             let identity = json!([
                 r.get::<_, String>(2)?,
                 r.get::<_, String>(3)?,
@@ -166,6 +175,48 @@ fn latest_lines<'a>(events: impl DoubleEndedIterator<Item = &'a s::EventRecord>)
     lines.reverse();
     lines
 }
+/// Whose words come into the prompt, and as what.
+struct Card {
+    id: String,
+    role: &'static str,
+    name: String,
+    json: String,
+    /// Told only when it comes up.
+    tie: Option<s::HostTie>,
+}
+impl Card {
+    fn of(role: &'static str, person: s::PersonRecord) -> Self {
+        Self {
+            role,
+            tie: None,
+            id: person.id,
+            name: person.name,
+            json: person.card_json,
+        }
+    }
+}
+fn cards(tx: &Tx<'_>, spec: &GenerateTaskSpecV1, persona: Option<&String>) -> s::Result<(Vec<Card>, bool)> {
+    let host = s::story_host(tx, &spec.story_id)?;
+    let told_by_host = host.is_some() && reads_all(spec);
+    let mut cards: Vec<_> = host.into_iter().map(|h| Card::of("Story", h)).collect();
+    let role = if spec.narrator.is_some() || told_by_host { "Character" } else { "Speaker" };
+    if told_by_host {
+        // Everyone, whoever answers, so that choosing someone does not change what stands first.
+        for member in s::list_cast(tx, &spec.story_id)?.into_iter().filter(|c| c.kind != "persona") {
+            let person = s::person(tx, &member.person_id)?;
+            let tie = s::tie_of(&person).filter(|t| !t.always);
+            cards.push(Card { tie, ..Card::of(role, person) });
+        }
+    } else {
+        for id in &spec.speaker_ids {
+            cards.push(Card::of(role, s::person(tx, id)?));
+        }
+    }
+    if let Some(id) = persona {
+        cards.push(Card::of("Persona", s::person(tx, id)?));
+    }
+    Ok((cards, told_by_host))
+}
 struct Source {
     recap: String,
     handoff_digest: [u8; 32],
@@ -173,7 +224,8 @@ struct Source {
     profile: Option<p::ProviderProfile>,
     viewers: Vec<String>,
     key: Option<String>,
-    cards: Vec<(String, String)>,
+    cards: Vec<Card>,
+    told_by_host: bool,
     events: Vec<s::EventRecord>,
     memory: memory_core::MemorySnapshot,
     memory_fingerprint: [u8; 32],
@@ -302,12 +354,7 @@ fn load(tx: &Tx<'_>, spec: GenerateTaskSpecV1, remembering: Option<usize>) -> s:
     let (recap, handoff_digest) = handoff(tx, &spec)?;
     let current = format!("user:{}", spec.request_id);
     let events = history.into_iter().filter(|e| spec.request_id.is_empty() || e.uid != current).collect();
-    let mut cards = vec![];
-    for who in spec.speaker_ids.iter().chain(&story.persona_id) {
-        cards.push(tx.query_row("SELECT name,card_json FROM person WHERE id=? AND deleted_at IS NULL", [who], |r| {
-            Ok((r.get(0)?, r.get(1)?))
-        })?);
-    }
+    let (cards, told_by_host) = cards(tx, &spec, story.persona_id.as_ref())?;
     for person in spec.audience_ids.iter().chain(&spec.user_actor_id) {
         s::person_name(tx, person)?;
     }
@@ -350,6 +397,7 @@ fn load(tx: &Tx<'_>, spec: GenerateTaskSpecV1, remembering: Option<usize>) -> s:
         profile,
         key,
         cards,
+        told_by_host,
         events,
         spec,
     })
@@ -532,6 +580,7 @@ fn assemble_generation(source: Source, guidance: Guidance, direction: Direction)
         viewers,
         key,
         cards,
+        told_by_host,
         events,
         memory_fingerprint,
         library,
@@ -551,11 +600,14 @@ fn assemble_generation(source: Source, guidance: Guidance, direction: Direction)
     let mut profile = profile.ok_or(s::INVALID)?;
     let library_fingerprint = library.fingerprint()?;
     let narrated = spec.narrator.is_some();
-    let character = cards
-        .first()
-        .filter(|_| !spec.speaker_ids.is_empty())
-        .map_or_else(|| "Narrator".into(), |x| x.0.clone());
-    let user = cards.get(spec.speaker_ids.len()).map_or_else(|| "User".into(), |x| x.0.clone());
+    let character = match cards.first() {
+        Some(host) if told_by_host => host.name.clone(),
+        _ => cards
+            .iter()
+            .find(|c| c.role == "Speaker" || c.role == "Character")
+            .map_or("Narrator".into(), |c| c.name.clone()),
+    };
+    let user = cards.iter().find(|c| c.role == "Persona").map_or("User".into(), |c| c.name.clone());
     let ctx = RegexContext {
         character: &character,
         user: &user,
@@ -607,15 +659,24 @@ fn assemble_generation(source: Source, guidance: Guidance, direction: Direction)
     } else if reads_all(&spec) {
         line(&mut system, &templates.expand(&guidance.author)?)?;
     }
+    if told_by_host {
+        let names: Vec<_> = cards.iter().filter(|c| c.role == "Character").map(|c| c.name.as_str()).collect();
+        let words = templates.expand(&guidance.speakers)?;
+        line(&mut system, &words.replace("{{names}}", &names.join(", ")))?;
+    }
     let mut post = vec![];
-    for (i, (name, raw)) in cards.iter().enumerate() {
-        let role = match (i < spec.speaker_ids.len(), narrated) {
-            (true, false) => "Speaker",
-            (true, true) => "Character",
-            _ => "Persona",
+    let mut came_up = String::new();
+    for card in &cards {
+        let system = match &card.tie {
+            Some(tie) if !s::comes_up(&card.name, tie, &corpus) => continue,
+            Some(_) => &mut came_up,
+            None => &mut system,
         };
-        line(&mut system, &format!("{role} {}", templates.expand(name)?))?;
-        let v: Value = serde_json::from_str(raw).map_err(|_| s::INVALID)?;
+        // In the words about someone, the character is that person.
+        let own = matches!(card.role, "Speaker" | "Character");
+        templates.ctx.character = if own { &card.name } else { &character };
+        line(system, &format!("{} {}", card.role, templates.expand(&card.name)?))?;
+        let v: Value = serde_json::from_str(&card.json).map_err(|_| s::INVALID)?;
         let data = v.get("data").filter(|a| a.is_object()).unwrap_or(&v);
         for k in [
             "description",
@@ -639,11 +700,12 @@ fn assemble_generation(source: Source, guidance: Guidance, direction: Direction)
                         },
                     ));
                 } else {
-                    line(&mut system, &block)?;
+                    line(system, &block)?;
                 }
             }
         }
     }
+    templates.ctx.character = &character;
     let stickers = crate::packs_io::sticker_lines(&packs);
     if !stickers.is_empty() {
         line(&mut system, &guidance.stickers.replace("{{stickers}}", &stickers.join(", ")))?;
@@ -672,6 +734,7 @@ fn assemble_generation(source: Source, guidance: Guidance, direction: Direction)
     let clock = chrono::DateTime::from_timestamp_millis(now).ok_or(s::INVALID)?;
     let delta = events.last().map_or(0, |e| now.saturating_sub(e.at_ms));
     let mut dynamic = format!("Story time: {} (delta {delta} ms)\n", clock.format("%Y-%m-%dT%H:%M:%S%.3fZ"));
+    dynamic.push_str(&came_up);
     let (mut constant, mut keyword) = (0, 0);
     for mut book in books {
         book.entries.sort_by(|a, b| {
@@ -712,6 +775,11 @@ fn assemble_generation(source: Source, guidance: Guidance, direction: Direction)
     }
     if !state_lines.is_empty() {
         line(&mut dynamic, &guidance.variables.replace("{{variables}}", &state_lines.join("\n")))?;
+    }
+    if let (true, [only]) = (told_by_host && !narrated, spec.speaker_ids.as_slice()) {
+        if let Some(card) = cards.iter().find(|c| c.id == *only) {
+            line(&mut dynamic, &format!("In this reply only {} speaks.", card.name))?;
+        }
     }
     let wish = direction.guidance.trim();
     if !wish.is_empty() {

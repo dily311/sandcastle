@@ -49,7 +49,7 @@
 </script>
 
 {#if person}
-	{#key person.id}{#if edit || person.kind === "persona"}<PersonPage {person} />{:else}<CharacterPage {person} />{/if}{/key}
+	{#key person.id}{#if edit || person.kind !== "character"}<PersonPage {person} />{:else}<CharacterPage {person} />{/if}{/key}
 {:else}
 	<div class="page">
 		<div class="tools">

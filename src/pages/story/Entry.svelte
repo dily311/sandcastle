@@ -2,7 +2,7 @@
 	import { tick, untrack } from "svelte";
 	import type { CardNodeV1 as Node, EventRecordV1_Serialize as StoryEvent } from "$/lib/bindings";
 	import type { Bookmark } from "$/app/marks.svelte";
-	import { CAUGHT_UP } from "$/app/people";
+	import { CAUGHT_UP, PRESENCE } from "$/app/people";
 	import { useApp } from "$/app/state.svelte";
 	import { language, t } from "$/i18n/index.svelte";
 	import Icon from "$/ui/Icon.svelte";
@@ -53,7 +53,7 @@
 	</form>
 {/snippet}
 {#if time}<TimeMark atMs={event.atMs} place={event.place} />{/if}
-{#if event.kind === "transition"}
+{#if event.kind === "transition" || event.kind === PRESENCE}
 	<!-- svelte-ignore a11y_no_static_element_interactions -->
 	<div class="transition" class:marked data-seq={event.seq} {oncontextmenu}>{#if editing}{@render editor()}{:else}<p>{event.body}</p>{@render more()}{/if}</div>
 {:else if event.kind === CAUGHT_UP}

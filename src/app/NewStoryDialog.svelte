@@ -38,6 +38,13 @@
 		void opener?.id;
 		greeting = "0";
 	});
+	/** A card with people of its own brings them along, and is a story by itself. */
+	function pick(id: string, on: boolean) {
+		const isHost = (one: string) => app.hostCastOf(one).length > 0;
+		if (!on) return cast.delete(id);
+		if (isHost(id) || [...cast].some(isHost)) cast.clear();
+		cast.add(id);
+	}
 	async function create(e: SubmitEvent) {
 		e.preventDefault();
 		if (busy) return;
@@ -73,7 +80,7 @@
 			<div class="cast">
 				{#each listed as p (p.id)}
 					<label class:on={cast.has(p.id)}>
-						<input class="sr-only" type="checkbox" checked={cast.has(p.id)} onchange={e => (e.currentTarget.checked ? cast.add(p.id) : cast.delete(p.id))} />
+						<input class="sr-only" type="checkbox" checked={cast.has(p.id)} onchange={e => pick(p.id, e.currentTarget.checked)} />
 						<Face person={p} size="1.5rem" />{p.name}
 					</label>
 				{:else}

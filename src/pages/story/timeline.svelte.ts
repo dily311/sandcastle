@@ -1,6 +1,6 @@
 import { untrack } from "svelte";
 import { SvelteSet } from "svelte/reactivity";
-import { CAUGHT_UP, CHAPTER, ILLUSTRATION, parse } from "$/app/people";
+import { CAUGHT_UP, CHAPTER, ILLUSTRATION, PRESENCE, parse } from "$/app/people";
 import type { AppState } from "$/app/state.svelte";
 import { t } from "$/i18n/index.svelte";
 import type { CardNodeV1 as Node, ChapterMarkerV1 as Chapter, EventRecordV1_Serialize as StoryEvent, HeldDraftV1_Serialize as HeldDraft, TaskRecordV1_Serialize as Task } from "$/lib/bindings";
@@ -55,7 +55,7 @@ export function createTimeline(app: AppState, id: string, room?: Room) {
 
 	const story = $derived(app.story(id));
 	const persona = $derived(story?.personaId ?? null);
-	const cast = $derived(room?.others ?? app.castOf(id));
+	const cast = $derived(room?.others ?? app.hereOf(id));
 	const events = $derived(all.filter(e => e.kind !== "variables" && e.kind !== CHAPTER && e.kind !== ILLUSTRATION && app.sees(id, e)));
 	/** Gathering memories happens in the same place, but is not a reply. */
 	const latest = $derived(
@@ -66,7 +66,7 @@ export function createTimeline(app: AppState, id: string, room?: Room) {
 	/** The reply the story ends with, if it does. */
 	const lastReply = $derived.by(() => {
 		const last = events.at(-1);
-		return last && last.channel === channel && !mine(last) && last.kind !== "transition" && last.kind !== CAUGHT_UP ? last : null;
+		return last && last.channel === channel && !mine(last) && last.kind !== "transition" && last.kind !== CAUGHT_UP && last.kind !== PRESENCE ? last : null;
 	});
 	const stopped = $derived.by(() => {
 		if (!latest || busy(latest) || latest.status === "completed" || settled.has(latest.id)) return null;
@@ -105,7 +105,7 @@ export function createTimeline(app: AppState, id: string, room?: Room) {
 	let drawing = false;
 	$effect(() => {
 		const text = live?.text ?? "";
-		if (drawing || !text.includes("<") || liveLook?.text === text) return;
+		if (drawing || !/<|^\[.+\]\s*[:：]/m.test(text) || liveLook?.text === text) return;
 		drawing = true;
 		commands
 			.storyRenderEntriesV1({ storyId: id, entries: [{ text, fromModel: true, depth: 0 }], streaming: true })
@@ -150,7 +150,7 @@ export function createTimeline(app: AppState, id: string, room?: Room) {
 	async function load() {
 		const turn = ++refreshes;
 		try {
-			const [page, held, marks] = await Promise.all([commands.storyTimelinePageV1({ storyId: id, limit: PAGE, ...only }), commands.generateListHeldDraftsV1(id, false), room ? [] : commands.chapterListV1(id, [])]);
+			const [page, held, marks] = await Promise.all([commands.storyTimelinePageV1({ storyId: id, limit: PAGE, ...only }), commands.generateListHeldDraftsV1(id, false), room ? [] : commands.chapterListV1(id, []), room ? null : app.readAbsent(id)]);
 			if (turn !== refreshes) return refreshing;
 			const from = page.events[0] && BigInt(page.events[0].seq);
 			const older = from === undefined ? [] : all.filter(e => BigInt(e.seq) < from);
@@ -247,7 +247,7 @@ export function createTimeline(app: AppState, id: string, room?: Room) {
 		nodesOf: (event: StoryEvent) => looks.get(lookKey(event)),
 		/** The reply so far with its cards. Null while it is only words. */
 		get liveNodes() {
-			return live?.text.includes("<") && liveLook?.nodes.length ? liveLook.nodes : null;
+			return live && liveLook?.nodes.length && live.text.startsWith(liveLook.text) ? liveLook.nodes : null;
 		},
 		get lastReply() {
 			return lastReply;

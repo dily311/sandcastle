@@ -5,6 +5,8 @@ pub mod archive;
 pub use archive::*;
 pub mod cards;
 pub use cards::*;
+mod speech;
+pub use speech::*;
 pub mod packs;
 pub mod variables;
 pub use packs::*;

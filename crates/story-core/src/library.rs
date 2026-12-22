@@ -92,25 +92,17 @@ pub fn library_list(
     let rows = stmt.query_map(params![kind, deleted], row)?;
     Ok(rows.collect::<rusqlite::Result<_>>()?)
 }
-/// Enabled items a story uses, most specific last. A branch keeps the items of the stories it
-/// came from.
+/// Enabled items a story uses, most specific last. A branch has its own copies of what the story
+/// it came from had.
 pub fn library_in_scope(tx: &Transaction<'_>, story: &str, kind: &str) -> Result<Vec<LibraryItem>> {
-    let lineage: Vec<_> = lineage_of(tx, story)?
-        .into_iter()
-        .map(|(id, ..)| id)
-        .collect();
-    let cast: Vec<_> = list_cast(tx, story)?
-        .into_iter()
-        .map(|c| c.person_id)
-        .collect();
+    let owners = library_owners(tx, story)?;
     let mut items = library_list(tx, Some(kind), false)?;
     items.retain(|item| {
-        let owned = |ids: &[String]| item.scope_id.as_ref().is_some_and(|id| ids.contains(id));
         item.enabled
             && match item.scope.as_str() {
                 "global" => true,
-                "character" => owned(&cast),
-                _ => owned(&lineage),
+                "character" => item.scope_id.as_ref().is_some_and(|id| owners.contains(id)),
+                _ => item.scope_id.as_deref() == Some(story),
             }
     });
     Ok(items)
@@ -261,11 +253,23 @@ pub fn story_create_with_greeting(
         return Err(INVALID);
     }
     let id = create_story(tx, input)?.id;
+    open_story(tx, &id, Some(character), audience, body, alternates)?;
+    timeline(tx, &id, None, &[], 1)
+}
+/// The first words of a story. The others can be swiped to.
+pub(crate) fn open_story(
+    tx: &Transaction<'_>,
+    id: &str,
+    actor_id: Option<String>,
+    audience: Vec<String>,
+    body: String,
+    alternates: Vec<String>,
+) -> Result<()> {
     let event = append_event(
         tx,
         AppendEventInput {
-            story_id: id.clone(),
-            actor_id: Some(character),
+            story_id: id.to_owned(),
+            actor_id,
             audience_ids: audience,
             channel: "scene".into(),
             kind: "assistant".into(),
@@ -290,6 +294,5 @@ pub fn story_create_with_greeting(
             ],
         )?;
     }
-    finalize_initial_event_hash(tx, &id, event.seq)?;
-    timeline(tx, &id, None, &[], 1)
+    finalize_initial_event_hash(tx, id, event.seq)
 }

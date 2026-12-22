@@ -132,6 +132,22 @@ export const commands = {
 	storyCastsV1: (options?: InvokeOptions) => __TAURI_INVOKE<StoryCastV1[]>("story_casts_v1", undefined, options),
 	/**  What to draw for each text, in order. Variable blocks are left out. */
 	storyCardsRenderV1: (input: RenderCardsInputV1, options?: InvokeOptions) => __TAURI_INVOKE<CardNodeV1[][]>("story_cards_render_v1", { input }, options),
+	hostGetV1: (personId: string, options?: InvokeOptions) => __TAURI_INVOKE<HostV1_Serialize>("host_get_v1", { personId }, options),
+	hostCastUpsertV1: (input: HostCastUpsertInputV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<HostV1_Serialize>("host_cast_upsert_v1", { input }, options),
+	/**  `person_ids` are all of them, in the new order. */
+	hostCastReorderV1: (hostId: string, personIds: string[], options?: InvokeOptions) => __TAURI_INVOKE<HostV1_Serialize>("host_cast_reorder_v1", { hostId, personIds }, options),
+	/**  Stories they are already in keep them. */
+	hostCastRemoveV1: (hostId: string, personId: string, options?: InvokeOptions) => __TAURI_INVOKE<HostV1_Serialize>("host_cast_remove_v1", { hostId, personId }, options),
+	/**  Copies people into a card. Without `to`, copies them out as characters. The copies come back. */
+	hostCastCopyV1: (personIds: string[], to: string | null, options?: InvokeOptions) => __TAURI_INVOKE<PersonRecordV1_Serialize[]>("host_cast_copy_v1", { personIds, to }, options),
+	/**  Makes people of a card from entries of a lorebook. */
+	hostCastFromLorebookV1: (input: HostCastFromLorebookInputV1, options?: InvokeOptions) => __TAURI_INVOKE<HostV1_Serialize>("host_cast_from_lorebook_v1", { input }, options),
+	/**  Starts a story with everything in place, or not at all. */
+	storyStartV1: (input: StoryStartInputV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<StoryRecordV1_Serialize>("story_start_v1", { input }, options),
+	/**  The people of a story who are not in the scene now. */
+	sceneAbsentGetV1: (storyId: string, options?: InvokeOptions) => __TAURI_INVOKE<string[]>("scene_absent_get_v1", { storyId }, options),
+	/**  Writes down who is not in the scene from here on. `body` says it in the words of the person. */
+	sceneAbsentSetV1: (storyId: string, absentIds: string[], body: string, options?: InvokeOptions) => __TAURI_INVOKE<EventRecordV1_Serialize>("scene_absent_set_v1", { storyId, absentIds, body }, options),
 	/**  What to draw for entries of a story: the display regexes, then the story cards. */
 	storyRenderEntriesV1: (input: RenderEntriesInputV1, options?: InvokeOptions) => __TAURI_INVOKE<CardNodeV1[][]>("story_render_entries_v1", { input }, options),
 	/**  About how many tokens the model reads each text as, in order. Counted here, without a call. */
@@ -711,7 +727,9 @@ export type CardNodeKindV1 =
 /**  `value`, `max`, `label`, `tone`. The numbers are checked. */
 "bar" | "divider" | 
 /**  Pressing it sends `text`. */
-"choice";
+"choice" | 
+/**  What one person says, in `children`. `personId`, `name`, and `mood`, which may name an image of them. */
+"speech";
 
 /**
  *  `props` hold only the names listed for the kind. Their values come from the model, so map
@@ -1342,6 +1360,78 @@ export type HeldDraftV1_Serialize = {
 	resolvedAtMs: string | null,
 };
 
+export type HostCastFromLorebookInputV1 = {
+	hostId: string,
+	lorebookId: string,
+	entryIds: string[],
+	/**  What happens to the entries they are made from. */
+	original: LoreOriginalV1,
+};
+
+export type HostCastUpsertInputV1 = HostCastUpsertInputV1_Serialize | HostCastUpsertInputV1_Deserialize;
+
+export type HostCastUpsertInputV1_Deserialize = {
+	hostId: string,
+	/**  Absent adds someone, who also joins the stories of this card. */
+	personId?: string | null,
+	name: string,
+	cardJson?: string | null,
+	always: boolean,
+	keys: string[],
+	aliases: string[],
+};
+
+export type HostCastUpsertInputV1_Serialize = {
+	hostId: string,
+	/**  Absent adds someone, who also joins the stories of this card. */
+	personId: string | null,
+	name: string,
+	cardJson: string | null,
+	always: boolean,
+	keys: string[],
+	aliases: string[],
+};
+
+export type HostMemberV1 = HostMemberV1_Serialize | HostMemberV1_Deserialize;
+
+export type HostMemberV1_Deserialize = {
+	person: PersonRecordV1_Deserialize,
+	/**  Describes them every time. Otherwise only when their name, an alias, or a key comes up. */
+	always: boolean,
+	keys: string[],
+	aliases: string[],
+};
+
+export type HostMemberV1_Serialize = {
+	person: PersonRecordV1_Serialize,
+	/**  Describes them every time. Otherwise only when their name, an alias, or a key comes up. */
+	always: boolean,
+	keys: string[],
+	aliases: string[],
+};
+
+export type HostV1 = HostV1_Serialize | HostV1_Deserialize;
+
+export type HostV1_Deserialize = {
+	personId: string,
+	/**  In their order. Someone without any is an ordinary character. */
+	cast: HostMemberV1_Deserialize[],
+	lorebooks: number,
+	regexes: number,
+	statusPanels: number,
+	presetId?: string | null,
+};
+
+export type HostV1_Serialize = {
+	personId: string,
+	/**  In their order. Someone without any is an ordinary character. */
+	cast: HostMemberV1_Serialize[],
+	lorebooks: number,
+	regexes: number,
+	statusPanels: number,
+	presetId: string | null,
+};
+
 export type ImageGenerateInputV1 = ImageGenerateInputV1_Serialize | ImageGenerateInputV1_Deserialize;
 
 export type ImageGenerateInputV1_Deserialize = {
@@ -1455,6 +1545,8 @@ export type LongModelPriceV1_Serialize = {
 	cacheRead: number | null,
 	cacheWrite: number | null,
 };
+
+export type LoreOriginalV1 = "disable" | "delete" | "keep";
 
 export type MarkThreadReadInputV1 = MarkThreadReadInputV1_Serialize | MarkThreadReadInputV1_Deserialize;
 
@@ -2900,6 +2992,46 @@ export type StoryRecordV1_Serialize = {
 	updatedAtMs: string,
 };
 
+export type StoryStartFromV1 = 
+/**  A card with its own people. */
+{ kind: "host"; id: string } | { kind: "people"; ids: string[] } | 
+/**  The setup of a story, with none of what happened in it. */
+{ kind: "story"; id: string };
+
+export type StoryStartInputV1 = StoryStartInputV1_Serialize | StoryStartInputV1_Deserialize;
+
+export type StoryStartInputV1_Deserialize = {
+	from: StoryStartFromV1,
+	title?: string | null,
+	personaId?: string | null,
+	/**  Absent takes everyone. */
+	castIds?: string[] | null,
+	/**  Who says the opening. Absent for one told by a card. */
+	openerId?: string | null,
+	/**  The first is told, the others can be swiped to. */
+	openings: string[],
+	/**  Added to the metadata of the story. */
+	metaJson?: string | null,
+	/**  Lets the people of the story write first. */
+	writesFirst: boolean,
+};
+
+export type StoryStartInputV1_Serialize = {
+	from: StoryStartFromV1,
+	title: string | null,
+	personaId: string | null,
+	/**  Absent takes everyone. */
+	castIds: string[] | null,
+	/**  Who says the opening. Absent for one told by a card. */
+	openerId: string | null,
+	/**  The first is told, the others can be swiped to. */
+	openings: string[],
+	/**  Added to the metadata of the story. */
+	metaJson: string | null,
+	/**  Lets the people of the story write first. */
+	writesFirst: boolean,
+};
+
 export type StoryThreadV1 = {
 	id: string,
 	storyId: string,
@@ -3843,6 +3975,7 @@ export type UtilityPromptsPatchV1_Deserialize = {
 	variables?: string | null,
 	cards?: string | null,
 	author?: string | null,
+	speakers?: string | null,
 	narratorOmniscient?: string | null,
 	narratorLimited?: string | null,
 	narratorObserver?: string | null,
@@ -3868,6 +4001,7 @@ export type UtilityPromptsPatchV1_Serialize = {
 	variables: string | null,
 	cards: string | null,
 	author: string | null,
+	speakers: string | null,
 	narratorOmniscient: string | null,
 	narratorLimited: string | null,
 	narratorObserver: string | null,
@@ -3899,6 +4033,8 @@ export type UtilityPromptsV1_Deserialize = {
 	cards?: string,
 	/**  Told when no narrator is chosen. */
 	author?: string,
+	/**  Used in scenes of a card with its own people. `{{names}}` is who they are. */
+	speakers?: string,
 	/**  Told by a narrator who knows everything. In all four, `{{focus}}` is the one followed. */
 	narratorOmniscient?: string,
 	narratorLimited?: string,
@@ -3935,6 +4071,8 @@ export type UtilityPromptsV1_Serialize = {
 	cards: string,
 	/**  Told when no narrator is chosen. */
 	author: string,
+	/**  Used in scenes of a card with its own people. `{{names}}` is who they are. */
+	speakers: string,
 	/**  Told by a narrator who knows everything. In all four, `{{focus}}` is the one followed. */
 	narratorOmniscient: string,
 	narratorLimited: string,

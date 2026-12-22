@@ -106,6 +106,17 @@ export function chapterNotesOf(story: { metaJson: string }): ChapterNotes {
 	const banners = Object.entries(object(saved.banners)).filter((entry): entry is [string, string] => typeof entry[1] === "string");
 	return { summaries: Object.fromEntries(summaries), banners: Object.fromEntries(banners) };
 }
+/** The card someone belongs to, and their place in it. */
+export const hostTieOf = (person: { metaJson: string }) => {
+	const { id, order } = object(parse(person.metaJson).host);
+	return typeof id === "string" && id ? { id, order: Number(order) || 0 } : null;
+};
+export const hostIdOf = (story: { metaJson: string }) => {
+	const { hostId } = parse(story.metaJson);
+	return typeof hostId === "string" ? hostId : null;
+};
+/** Someone came into the scene or left it. */
+export const PRESENCE = "presence";
 export const castOrderOf = (story: { metaJson: string }) => strings(parse(story.metaJson).castOrder);
 export const CHAPTER = "chapter";
 /** A picture that was drawn for the entry in its `metaJson.afterSeq`. */

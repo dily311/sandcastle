@@ -483,6 +483,11 @@ pub fn soft_delete_all<S: AsRef<str>>(tx: &Transaction<'_>, kind: &str, ids: &[S
             return Err(missing);
         }
     }
+    if kind == "person" {
+        for id in ids {
+            crate::host::trash_host(tx, id.as_ref(), at)?;
+        }
+    }
     bump_revision(tx)?;
     Ok(at)
 }

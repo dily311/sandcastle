@@ -14,14 +14,16 @@
 	import StoryGrid from "$/ui/StoryGrid.svelte";
 
 	import DeletePersonDialog from "./DeletePersonDialog.svelte";
+	import HostCast from "./HostCast.svelte";
 	import Expressions from "./Expressions.svelte";
 	import { personMenu } from "./personMenu.svelte";
 
 	let { person }: { person: Person } = $props();
 	const app = useApp();
-	const isCharacter = $derived(person.kind === "character");
+	const isCharacter = $derived(person.kind !== "persona");
+	const isCard = $derived(person.kind === "character");
 	const page = $derived(isCharacter ? ("characters" as const) : ("personas" as const));
-	const basics: CardField[] = untrack(() => (person.kind === "character" ? ["description", "personality", "scenario"] : ["description"]));
+	const basics: CardField[] = untrack(() => (person.kind !== "persona" ? ["description", "personality", "scenario"] : ["description"]));
 	const advanced: CardField[] = ["mes_example", "system_prompt", "post_history_instructions"];
 	const stories = $derived(app.stories.filter(s => s.personaId === person.id));
 	let name = $state(untrack(() => person.name));
@@ -69,7 +71,7 @@
 		</div>
 	</header>
 	{#each basics as key (key)}{@render field(key)}{/each}
-	{#if isCharacter}
+	{#if isCard}
 		<section>
 			<h2>{t("card.greetings")}</h2>
 			{#each greetings as _, i (i)}
@@ -80,6 +82,9 @@
 			{/each}
 			<Button onclick={() => greetings.push("")}>{t("card.addGreeting")}</Button>
 		</section>
+		<HostCast host={person} />
+	{/if}
+	{#if isCharacter}
 		<Expressions {person} />
 		<details>
 			<summary>{t("providers.details")}</summary>

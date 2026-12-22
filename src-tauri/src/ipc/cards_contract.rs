@@ -25,6 +25,8 @@ pub enum CardNodeKindV1 {
     Divider,
     /// Pressing it sends `text`.
     Choice,
+    /// What one person says, in `children`. `personId`, `name`, and `mood`, which may name an image of them.
+    Speech,
 }
 
 /// `props` hold only the names listed for the kind. Their values come from the model, so map

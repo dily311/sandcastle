@@ -247,6 +247,7 @@ pub fn apply(
     {
         return Err(invalid());
     }
+    sc::settle_hosts(tx)?;
     for id in &m.touched {
         sc::recompute_all_watermarks(tx, id)?;
     }

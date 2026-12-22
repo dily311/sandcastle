@@ -198,11 +198,14 @@ pub fn restore_trash(tx: &Transaction<'_>, entity_kind: &str, id: &str) -> Resul
              WHERE id = ?2 AND deleted_at IS NOT NULL AND purged = 0",
             params![now, id],
         )?,
-        "person" => tx.execute(
-            "UPDATE person SET deleted_at = NULL, updated_at = ?1
-             WHERE id = ?2 AND deleted_at IS NOT NULL AND name <> '[Purged]'",
-            params![now, id],
-        )?,
+        "person" => {
+            crate::host::restore_host(tx, id, now)?;
+            tx.execute(
+                "UPDATE person SET deleted_at = NULL, updated_at = ?1
+                 WHERE id = ?2 AND deleted_at IS NOT NULL AND name <> '[Purged]'",
+                params![now, id],
+            )?
+        }
         "library_item" => {
             let n = tx.execute(
                 "UPDATE library_items SET deleted_at = NULL, updated_at = ?1
@@ -504,6 +507,7 @@ pub fn add_cast_member(
         "INSERT OR IGNORE INTO story_cast(story_id, person_id, added_at) VALUES(?1, ?2, ?3)",
         params![story_id, person_id, now_ms()],
     )?;
+    crate::host::leave_out(tx, story_id, person_id, false)?;
     bump_revision(tx)?;
     list_cast(tx, story_id)
 }
@@ -521,6 +525,7 @@ pub fn remove_cast_member(
         "DELETE FROM story_cast WHERE story_id = ?1 AND person_id = ?2",
         params![story_id, person_id],
     )?;
+    crate::host::leave_out(tx, story_id, person_id, true)?;
     bump_revision(tx)?;
     list_cast(tx, story_id)
 }

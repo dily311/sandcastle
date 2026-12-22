@@ -18,7 +18,7 @@ import { asPng, base64, pick, saveFile, shrink, stage } from "./files";
 import { createFonts } from "./fonts";
 import { createLibrary } from "./library.svelte";
 import { createLayout } from "./layout.svelte";
-import { assetsOf, dailyId, castOrderOf, CAUGHT_UP, fillNames, generationOf, greetingsOf, isDaily, isFromDaily, isSeen, isCopy, parse, tellingOf, type View } from "./people";
+import { assetsOf, dailyId, castOrderOf, CAUGHT_UP, fillNames, generationOf, greetingsOf, hostIdOf, hostTieOf, isDaily, isFromDaily, isSeen, isCopy, parse, tellingOf, type View } from "./people";
 import { createOutreach } from "./outreach.svelte";
 import { createPictures } from "./pictures";
 import { createMarks } from "./marks.svelte";
@@ -57,6 +57,8 @@ export function createApp(transport: TaskTransport) {
 	let stories = $state.raw<Story[]>([]);
 	let people = $state.raw<Person[]>([]);
 	let casts = $state.raw(new Map<string, string[]>());
+	/** Who of a story is not in the scene now. */
+	let absent = $state.raw(new Map<string, string[]>());
 	let loaded = $state(false);
 	let creating = $state(false);
 	let searching = $state<string | null>(null);
@@ -104,6 +106,20 @@ export function createApp(transport: TaskTransport) {
 		if (!order.length) return cast;
 		const place = (person: string) => (order.includes(person) ? order.indexOf(person) : order.length);
 		return cast.toSorted((a, b) => place(a) - place(b));
+	}
+	const hereOf = (id: string) => {
+		const [cast, gone] = [castOf(id), absent.get(id) ?? []];
+		const here = cast.filter(person => !gone.includes(person));
+		return here.length ? here : cast;
+	};
+	const hostCastOf = (id: string) => people.flatMap(p => { const tie = hostTieOf(p); return tie?.id === id ? [{ person: p, order: tie.order }] : []; }).sort((a, b) => a.order - b.order).map(c => c.person);
+	async function readCasts() {
+		casts = new Map((await commands.storyCastsV1()).map(c => [c.storyId, c.personIds]));
+	}
+	/** The engine also notes in the story who was taken out of it. */
+	async function rereadStory(id: string) {
+		const { story } = await commands.storyTimelinePageV1({ storyId: id, limit: 1 });
+		stories = stories.map(s => (s.id === id ? story : s));
 	}
 	const dailies = new Map<string, Promise<Story | null>>();
 	async function makeDaily(persona: string): Promise<Story | null> {
@@ -300,33 +316,42 @@ export function createApp(transport: TaskTransport) {
 		startWith(person: Person, greeting = 0) {
 			const persona = this.persona;
 			const all = greetingsOf(person).map(text => fillNames(text, person.name, persona?.name ?? "User"));
-			const [body, others] = [all[greeting], all.filter((_, i) => i !== greeting)];
-			return this.create({ title: person.name, personaId: persona?.id ?? null, cast: [person.id], greeting: body ? { characterId: person.id, body, others } : null });
+			const body = all[greeting];
+			return this.create({ title: person.name, personaId: persona?.id ?? null, cast: [person.id], greeting: body ? { characterId: person.id, body, others: all.filter((_, i) => i !== greeting) } : null });
 		},
 		/** Starts a story. The provider and model of the day stay with it, whatever the app uses later. */
 		async create(input: NewStory) {
 			const profile = providers.get(settings?.defaultProfileId) ?? providers.list[0];
 			const generation = profile && { profileId: profile.id, model: profile.defaultModel };
-			const story = {
+			const host = input.cast.find(id => hostCastOf(id).length);
+			return this.begin({
+				from: host ? { kind: "host", id: host } : { kind: "people", ids: input.cast },
 				title: input.title,
 				personaId: input.personaId,
-				clockDriver: "narrative" as const,
-				initialClockAtMs: String(Date.now()),
+				openerId: host ? null : (input.greeting?.characterId ?? null),
+				openings: input.greeting ? [input.greeting.body, ...input.greeting.others] : [],
 				metaJson: JSON.stringify(generation ? { generation } : {}),
-			};
+				writesFirst: input.writesFirst ?? false,
+			});
+		},
+		/** A story with the setup of another and nothing that happened in it. */
+		async startAgain(id: string) {
+			const story = this.story(id);
+			if (!story) return false;
+			const opener = [hostIdOf(story), ...castOf(id)].flatMap(one => people.find(p => p.id === one) ?? []).find(p => greetingsOf(p).length);
+			const persona = people.find(p => p.id === story.personaId)?.name ?? "User";
+			return this.begin({
+				from: { kind: "story", id },
+				title: story.title,
+				openerId: opener && opener.id !== hostIdOf(story) ? opener.id : null,
+				openings: opener ? greetingsOf(opener).map(text => fillNames(text, opener.name, persona)) : [],
+				writesFirst: false,
+			});
+		},
+		async begin(input: Parameters<typeof commands.storyStartV1>[0]) {
 			try {
-				let created: Story;
-				if (input.greeting) {
-					const { characterId, body, others } = input.greeting;
-					const audienceIds = [...new Set([input.personaId, ...input.cast].filter(id => id !== null))];
-					created = (await commands.storyCreateWithGreetingV1({ story, characterId, audienceIds, greetingBody: body, alternateGreetings: others })).story;
-				} else created = await commands.storyCreateV1(story);
-				for (const person of input.cast) await commands.storyAddCastMemberV1(created.id, person);
-				if (input.writesFirst) {
-					const { updatedAtMs: _, failing: __, ...policy } = await commands.scheduleGetProactivePolicyV1(created.id);
-					await commands.scheduleSetProactivePolicyV1({ ...policy, enabled: true });
-				}
-				casts = new Map(casts).set(created.id, input.cast);
+				const created = await commands.storyStartV1(input);
+				await readCasts();
 				stories = [...stories, created];
 				router.go({ page: "story", id: created.id });
 				return true;
@@ -400,7 +425,7 @@ export function createApp(transport: TaskTransport) {
 		async removePerson(id: string) {
 			try {
 				await commands.storySoftDeleteV1("person", [id]);
-				people = people.filter(p => p.id !== id);
+				people = people.filter(p => p.id !== id && hostTieOf(p)?.id !== id);
 				return true;
 			} catch (error) {
 				showError(t("error.delete"), error);
@@ -464,7 +489,7 @@ export function createApp(transport: TaskTransport) {
 		/** What a reply in the scene is asked with. Null while no provider is there. */
 		generationRequest(id: string) {
 			const choice = this.generation(id);
-			const speakerIds = castOf(id);
+			const speakerIds = hereOf(id);
 			if (!choice) return null;
 			const persona = this.story(id)?.personaId ?? null;
 			const { view, focus } = this.telling(id);
@@ -511,6 +536,7 @@ export function createApp(transport: TaskTransport) {
 			try {
 				await commands.storyAddCastMemberV1(id, personId);
 				casts = new Map(casts).set(id, [...(casts.get(id) ?? []), personId]);
+				await rereadStory(id);
 				if (!told) return;
 				const from = this.story(id)?.personaId ?? null;
 				await commands.storyAppendEventV1({ storyId: id, channel: "scene", kind: CAUGHT_UP, actorId: personId, audienceIds: [...new Set([from, ...(casts.get(id) ?? [])].filter(p => p !== null))], body: t("cast.caughtUp"), metaJson: JSON.stringify({ from }) });
@@ -585,12 +611,43 @@ export function createApp(transport: TaskTransport) {
 		},
 		/** Ids of the characters who appear, without the persona. */
 		castOf,
+		/** Those of them who are in the scene now. */
+		hereOf,
+		async readAbsent(id: string) {
+			if (castOf(id).length > 1) absent = new Map(absent).set(id, await commands.sceneAbsentGetV1(id));
+		},
+		/** Someone leaves the scene, or comes back. On the phone they know only what they were there for. */
+		async setHere(id: string, person: Person, here: boolean) {
+			const gone = castOf(id).filter(p => !hereOf(id).includes(p) && p !== person.id);
+			const absentIds = here ? gone : [...gone, person.id];
+			try {
+				await commands.sceneAbsentSetV1(id, absentIds, t(here ? "cast.cameLine" : "cast.leftLine", { name: person.name }));
+				absent = new Map(absent).set(id, absentIds);
+				changes++;
+			} catch (error) {
+				showError(t("error.save"), error);
+			}
+		},
+		/** The people of a card, in its order. A card without any is an ordinary character. */
+		hostCastOf,
+		/** Changes who belongs to a card. They are read again, because stories of the card change with it. */
+		async changeHost(work: () => Promise<unknown>) {
+			try {
+				await work();
+				[people] = await Promise.all([commands.storyListPeopleV1(false), readCasts(), library.load()]);
+				return true;
+			} catch (error) {
+				showError(t("error.save"), error);
+				return false;
+			}
+		},
 		/** Whose reading this is: the persona, or the first character of a story without one. */
 		readerOf: (id: string) => stories.find(s => s.id === id)?.personaId ?? castOf(id)[0] ?? null,
 		async removeCast(id: string, personId: string) {
 			try {
 				await commands.storyRemoveCastMemberV1(id, personId);
 				casts = new Map(casts).set(id, (casts.get(id) ?? []).filter(p => p !== personId));
+				await rereadStory(id);
 			} catch (error) {
 				showError(t("error.save"), error);
 			}

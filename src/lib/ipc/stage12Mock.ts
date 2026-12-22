@@ -72,6 +72,7 @@ const defaultUtilityPrompts = () => ({
 	memoryCompress: "Summarize the event span chronologically while preserving witness boundaries.",
 	proactiveDm: "Send a natural in-character proactive check-in message.",
 	author: "You are the author.",
+	speakers: "Write [Name|mood]: words.",
 	narratorOmniscient: "Tell the story as a narrator.",
 	narratorLimited: "Tell the story as a narrator.",
 	narratorObserver: "Tell the story as a narrator.",

@@ -6,6 +6,7 @@
 	import Face from "$/ui/Face.svelte";
 	import Icon from "$/ui/Icon.svelte";
 	import IconButton from "$/ui/IconButton.svelte";
+	import Switch from "$/ui/Switch.svelte";
 	import AddCastDialog from "../AddCastDialog.svelte";
 	import { cardText, tagsOf } from "../people";
 	import { href } from "../router.svelte";
@@ -15,6 +16,7 @@
 
 	let { story }: { story: Story } = $props();
 	const app = useApp();
+	const here = $derived(app.hereOf(story.id));
 	const cast = $derived(app.castOf(story.id).flatMap(id => app.person(id) ?? []));
 	let adding = $state(false);
 </script>
@@ -28,13 +30,14 @@
 				<li>
 					<Face {person} size="2.5rem" />
 					<div class="who"><a href={href({ page: "characters", id: person.id })}>{person.name}</a>{#if about}<small>{about}</small>{/if}</div>
+					{#if cast.length > 1}<span title={t("cast.here")}><Switch label={t("cast.hereOf", { name: person.name })} checked={here.includes(person.id)} disabled={here.length === 1 && here[0] === person.id} onchange={on => app.setHere(story.id, person, on)} /></span>{/if}
 					<IconButton icon="up" label={t("cast.earlier", { name: person.name })} disabled={i === 0} onclick={() => app.moveCast(story.id, person.id, -1)} />
 					<IconButton icon="down" label={t("cast.later", { name: person.name })} disabled={i === cast.length - 1} onclick={() => app.moveCast(story.id, person.id, 1)} />
 					<IconButton icon="close" label={t("side.detach", { name: person.name })} onclick={() => app.removeCast(story.id, person.id)} />
 				</li>
 			{/each}
 		</ul>
-		<p class="note">{t("cast.orderHelp")}</p>
+		<p class="note">{t("cast.orderHelp")}{#if cast.length > 1}<br />{t("cast.hereHelp")}{/if}</p>
 	{:else}
 		<EmptyState title={t("cast.nobody")} body={t("cast.nobodyHelp")} />
 	{/if}

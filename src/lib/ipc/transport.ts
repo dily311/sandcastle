@@ -22,6 +22,7 @@ import { createActionMockHandlers } from "./actionMock";
 import { createArchiveMockHandlers } from "./archiveMock";
 import { createMediaMockHandlers } from "./mediaMock";
 import { createExtrasMockHandlers } from "./extrasMock";
+import { createHostMockHandlers } from "./hostMock";
 import { createPricesMockHandlers } from "./pricesMock";
 import { createStage12MockHandlers } from "./stage12Mock";
 import { createPhase6MockHandlers, phase6Fixtures } from "./phase6Mock";
@@ -319,6 +320,7 @@ export function createMockTransport(initial: MockFixtures = {}) {
 		...phase6Handlers,
 		...notifyHandlers,
 		...createExtrasMockHandlers(requireStoryReady),
+		...createHostMockHandlers(() => mock),
 		...createArchiveMockHandlers(requireStoryReady),
 		...createMediaMockHandlers(requireStoryReady),
 		...createStage12MockHandlers(requireStoryReady),

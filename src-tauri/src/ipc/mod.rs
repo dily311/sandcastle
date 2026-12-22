@@ -6,6 +6,8 @@ pub mod contract;
 pub mod convert;
 pub mod extras_commands;
 pub mod extras_contract;
+pub mod host_commands;
+pub mod host_contract;
 pub mod media_commands;
 pub mod media_contract;
 pub mod notify_commands;
@@ -44,6 +46,8 @@ pub use cards_contract::*;
 pub use contract::*;
 pub use extras_commands::*;
 pub use extras_contract::*;
+pub use host_commands::*;
+pub use host_contract::*;
 pub use media_commands::*;
 pub use media_contract::*;
 pub use notify_commands::*;
@@ -190,6 +194,15 @@ pub fn specta_builder() -> Builder<tauri::Wry> {
             story_lengths_v1,
             story_casts_v1,
             story_cards_render_v1,
+            host_get_v1,
+            host_cast_upsert_v1,
+            host_cast_reorder_v1,
+            host_cast_remove_v1,
+            host_cast_copy_v1,
+            host_cast_from_lorebook_v1,
+            story_start_v1,
+            scene_absent_get_v1,
+            scene_absent_set_v1,
             story_render_entries_v1,
             tokens_count_v1,
             story_cards_list_v1,

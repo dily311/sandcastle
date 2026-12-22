@@ -1,9 +1,10 @@
 <script lang="ts">
-	import type { CardNodeV1 as Node } from "$/lib/bindings";
+	import type { CardNodeV1 as Node, PersonRecordV1_Serialize as Person } from "$/lib/bindings";
 	import { assetsOf } from "$/app/people";
 	import { useApp } from "$/app/state.svelte";
 	import { language, t } from "$/i18n/index.svelte";
 	import Button from "$/ui/Button.svelte";
+	import Face from "$/ui/Face.svelte";
 	import Frame from "$/ui/Frame.svelte";
 	import Icon from "$/ui/Icon.svelte";
 	import Markdown from "$/ui/Markdown.svelte";
@@ -19,6 +20,8 @@
 		const person = app.person(actorId);
 		return person && assetsOf(person).expressions.find(e => e.label.toLowerCase() === label?.toLowerCase())?.blobSha256;
 	};
+	/** The picture of someone in this mood, when there is one. */
+	const moodOf = (person: Person | undefined, mood: string | undefined) => person && mood && assetsOf(person).expressions.find(e => e.label.toLowerCase() === mood.toLowerCase())?.blobSha256;
 	const stickerOf = ({ pack, label }: { pack: string; label: string }) => app.library.all("sticker_pack").filter(p => p.name === pack).flatMap(stickersOf).find(s => s.label === label)?.blobSha256;
 	const share = (props: Node["props"]) => {
 		const [value, max] = [Number(props.value), Number(props.max || 100)];
@@ -68,6 +71,13 @@
 			<div class="bar {toneOf(props.tone)}"><span>{props.label}</span><span>{props.value} / {props.max || 100}</span><progress max="100" value={share(props)} aria-label={props.label}></progress></div>
 		{:else if kind === "divider"}
 			<hr />
+		{:else if kind === "speech"}
+			{@const speaker = app.person(props.personId)}
+			{@const mood = moodOf(speaker, props.mood)}
+			<div class="speech">
+				{#if speaker}<Face person={mood ? { ...speaker, metaJson: JSON.stringify({ assets: { avatarBlobSha256: mood } }) } : speaker} size="2.25rem" />{/if}
+				<div><b>{props.name}{#if props.mood}<small>{props.mood}</small>{/if}</b>{@render draw(children)}</div>
+			</div>
 		{:else if kind === "choice" && (onchoose || chosen === null || chosen === text)}
 			<button type="button" class="choice" class:chosen={chosen === text} disabled={!onchoose} onclick={() => onchoose?.(text)}>{#if children.length}{@render draw(children)}{:else}{text}{/if}</button>
 		{/if}
@@ -91,6 +101,24 @@
 		border-radius: var(--radius-md);
 		background: var(--bg-sunken);
 		box-shadow: inset 0.1875rem 0 0 var(--tone);
+	}
+	.speech {
+		display: flex;
+		gap: var(--space-3);
+	}
+	.speech > div {
+		flex: 1;
+		min-width: 0;
+	}
+	.speech b {
+		display: flex;
+		align-items: baseline;
+		gap: var(--space-2);
+		font-size: var(--fs-secondary);
+	}
+	.speech small {
+		color: var(--text-secondary);
+		font-weight: var(--fw-regular);
 	}
 	.gray {
 		--tone: var(--bg-active);

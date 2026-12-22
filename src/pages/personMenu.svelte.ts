@@ -8,7 +8,7 @@ import type { MenuItem } from "$/ui/Menu.svelte";
 export function personMenu(app: AppState, person: Person, ondelete: () => void): MenuItem[] {
 	const favorite = isFavorite(person);
 	const more: MenuItem[] =
-		person.kind === "character"
+		person.kind !== "persona"
 			? [
 					{ label: t("people.exportPng"), icon: "image", run: () => void app.exportPerson(person.id, "png_v3") },
 					{ label: t("people.exportJson"), icon: "download", run: () => void app.exportPerson(person.id, "json_v3") },

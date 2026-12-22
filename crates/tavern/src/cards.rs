@@ -30,6 +30,8 @@ pub enum CardNodeKind {
     Divider,
     /// Sends `text` as the reply when pressed.
     Choice,
+    /// What one person says. The model never writes it as a tag.
+    Speech,
 }
 impl CardNodeKind {
     fn primitive(name: &str) -> Option<(Self, &'static [&'static str])> {
@@ -708,7 +710,7 @@ pub fn event_text(body: &str) -> String {
 }
 /// A message as words for people: speech, translation, and notifications.
 pub fn spoken_text(body: &str) -> String {
-    plain(body, false)
+    crate::speech::plain_lines(&plain(body, false))
 }
 
 #[cfg(test)]

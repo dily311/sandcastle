@@ -35,6 +35,11 @@ export const loreOf = (item: Item): Lore[] =>
 		enabled: typeof e.disable === "boolean" ? !e.disable : e.enabled !== false,
 	}));
 
+/** The ids the engine knows the entries by. */
+export const entryIdsOf = (item: Item): string[] => {
+	const { ids, list } = read(item);
+	return list.map((e, i) => (typeof e.uid === "string" || typeof e.uid === "number" ? String(e.uid) : ids[i]));
+};
 const written = (raw: Raw, lore: Lore): Raw => {
 	const { disable: _, ...rest } = raw;
 	return { ...rest, comment: lore.name, ["key" in raw && !("keys" in raw) ? "key" : "keys"]: lore.keys, content: lore.content, constant: lore.constant, enabled: lore.enabled };
