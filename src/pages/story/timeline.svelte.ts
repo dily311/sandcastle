@@ -25,6 +25,7 @@ export function createTimeline(app: AppState, id: string) {
 	let unsent: { key: string; requestId: string } | null = null;
 	const watched = new SvelteSet<string>();
 	const settled = new SvelteSet<string>();
+	const hidden = new SvelteSet<string>();
 
 	const story = $derived(app.story(id));
 	const persona = $derived(story?.personaId ?? null);
@@ -126,7 +127,7 @@ export function createTimeline(app: AppState, id: string) {
 			return stopped;
 		},
 		get drafts() {
-			return drafts;
+			return drafts.filter(d => !hidden.has(d.id));
 		},
 		older,
 		/** Sends `text`, or asks for more of the story when there is none. False when nothing was sent. */
@@ -159,6 +160,8 @@ export function createTimeline(app: AppState, id: string) {
 			if (latest && busy(latest)) await tasks.cancel(latest.id, latest.version);
 		},
 		dismiss: settle,
+		/** Out of sight until the story is opened again. Nothing is decided about it. */
+		hide: (draft: HeldDraft) => void hidden.add(draft.id),
 		/** Puts what a stopped reply had written into the story. */
 		async keep(to: string | null) {
 			if (!stopped?.text) return;

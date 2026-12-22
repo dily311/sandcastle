@@ -513,6 +513,18 @@ describe("앱 뼈대", () => {
 			expect(start.mock.calls[0][0].speakerIds).toEqual(["person-minji"]);
 		});
 
+		it("보류된 답을 정하지 않고 닫아 두면, 다시 열 때까지 보이지 않는다", async () => {
+			const { transport, main } = await open();
+			const resolve = vi.spyOn(transport.commands, "generateResolveHeldDraftV1");
+			const card = await main.findByRole("group", { name: "보류된 답" });
+			await fireEvent.click(within(card).getByRole("button", { name: "닫기" }));
+			expect(main.queryByRole("group", { name: "보류된 답" })).toBeNull();
+			expect(resolve).not.toHaveBeenCalled();
+			await fireEvent.click(within(await nav()).getByRole("link", { name: "홈" }));
+			await fireEvent.click(await story());
+			expect(await main.findByRole("group", { name: "보류된 답" })).toBeInTheDocument();
+		});
+
 		it("이야기마다 모델을 고르고, 다른 이야기는 그대로다", async () => {
 			const transport = createMockTransport();
 			const profile = await transport.commands.providerUpsertProfileV1({ name: "내 AI", providerKind: "openai", baseUrl: "https://example.com", defaultModel: "mock/known", maxContextTokens: 32000, maxOutputTokens: 4000, enabled: true });

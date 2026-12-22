@@ -2,7 +2,8 @@
    Usage: import once (e.g. in app.css). On <html>, or on any part that previews a theme, set both:
      data-theme = "sketchbook" (default) | "blush"   -> which palette
      data-mode  = "light" (default) | "dark"          -> light or dark version of it
-   Every theme defines the same color variables below, so components never change.
+   Every theme defines the same color variables below, so components never change: grounds and text,
+   the accent, and eight hues, each strong (--red) and soft (--red-soft).
    To add a theme: copy one theme's two blocks, rename the data-theme value, change the colors. */
 
 :root {
@@ -71,17 +72,29 @@
   --bg-active: #E8E8E2;
   --text-primary: #141414;
   --text-secondary: #575753;
-  --accent: #F3CF6B;
+  --accent: var(--yellow);
   --accent-contrast: #141414;
-  --accent-soft: #FCEDC2;
-  --mood-calm: #D9DEFB;
-  --mood-happy: #C5ECDB;
-  --mood-tense: #F9D0BC;
+  --accent-soft: var(--yellow-soft);
   --mood-ink: #141414;
-  --danger: #A3372A;
   --focus-ring: #141414;
   --disabled-opacity: 0.5;
   --overlay: rgba(20, 20, 20, 0.35);
+  --red: #A3372A;
+  --red-soft: #F4DAD6;
+  --pink: #D9678F;
+  --pink-soft: #FAD9E4;
+  --orange: #E08A4F;
+  --orange-soft: #F9D0BC;
+  --yellow: #F3CF6B;
+  --yellow-soft: #FCEDC2;
+  --green: #2F9468;
+  --green-soft: #C5ECDB;
+  --sky: #3E9CC4;
+  --sky-soft: #CDE8F5;
+  --blue: #5B6BD6;
+  --blue-soft: #D9DEFB;
+  --purple: #8B5FC7;
+  --purple-soft: #E6DAF8;
 }
 
 [data-theme="sketchbook"][data-mode="dark"] {
@@ -93,17 +106,29 @@
   --bg-active: #333333;
   --text-primary: #F2F2EE;
   --text-secondary: #A9A9A3;
-  --accent: #E9C764;
+  --accent: var(--yellow);
   --accent-contrast: #141414;
-  --accent-soft: #3E3520;
-  --mood-calm: #9AA6EE;
-  --mood-happy: #8ED3B4;
-  --mood-tense: #EDA88A;
+  --accent-soft: var(--yellow-soft);
   --mood-ink: #141414;
-  --danger: #F09A86;
   --focus-ring: #E9C764;
   --disabled-opacity: 0.5;
   --overlay: rgba(0, 0, 0, 0.5);
+  --red: #F09A86;
+  --red-soft: #4A2A24;
+  --pink: #F0A3BE;
+  --pink-soft: #4A2A37;
+  --orange: #EDA88A;
+  --orange-soft: #4A3022;
+  --yellow: #E9C764;
+  --yellow-soft: #3E3520;
+  --green: #8ED3B4;
+  --green-soft: #1F3D31;
+  --sky: #8CC9E6;
+  --sky-soft: #1F3843;
+  --blue: #9AA6EE;
+  --blue-soft: #2A3054;
+  --purple: #C0A3EC;
+  --purple-soft: #382B4E;
 }
 
 /* Theme: Blush */
@@ -118,15 +143,27 @@
   --text-secondary: #6E5348;
   --accent: #7E5235;
   --accent-contrast: #FFF8F3;
-  --accent-soft: #F4D6D0;
-  --mood-calm: #DADDF0;
-  --mood-happy: #CFE6D6;
-  --mood-tense: #F6CDBE;
+  --accent-soft: var(--pink-soft);
   --mood-ink: #3B2A24;
-  --danger: #9B3C2B;
   --focus-ring: #7E5235;
   --disabled-opacity: 0.5;
   --overlay: rgba(30, 15, 10, 0.35);
+  --red: #9B3C2B;
+  --red-soft: #F1D5CE;
+  --pink: #C4697A;
+  --pink-soft: #F4D6D0;
+  --orange: #C4703F;
+  --orange-soft: #F6CDBE;
+  --yellow: #D9A441;
+  --yellow-soft: #F6E3B8;
+  --green: #4E8A68;
+  --green-soft: #CFE6D6;
+  --sky: #4F8FA8;
+  --sky-soft: #D0E5EC;
+  --blue: #6470B0;
+  --blue-soft: #DADDF0;
+  --purple: #8A63A6;
+  --purple-soft: #E6D8EE;
 }
 
 [data-theme="blush"][data-mode="dark"] {
@@ -140,13 +177,47 @@
   --text-secondary: #C7AC9F;
   --accent: #E6B48C;
   --accent-contrast: #2A1A10;
-  --accent-soft: #4A302B;
-  --mood-calm: #A9AED6;
-  --mood-happy: #9CC7AC;
-  --mood-tense: #E3A892;
+  --accent-soft: var(--pink-soft);
   --mood-ink: #241713;
-  --danger: #EE9C86;
   --focus-ring: #E6B48C;
   --disabled-opacity: 0.5;
   --overlay: rgba(0, 0, 0, 0.5);
+  --red: #EE9C86;
+  --red-soft: #4A2720;
+  --pink: #EDAFB4;
+  --pink-soft: #4A302B;
+  --orange: #E3A892;
+  --orange-soft: #4A3226;
+  --yellow: #E6C98C;
+  --yellow-soft: #453722;
+  --green: #9CC7AC;
+  --green-soft: #26392E;
+  --sky: #9CC5D4;
+  --sky-soft: #24363D;
+  --blue: #A9AED6;
+  --blue-soft: #2F3250;
+  --purple: #C7AEDC;
+  --purple-soft: #3C2F48;
+}
+
+/* What the colors mean. A theme only names its hues above; everything else takes them from here.
+   On every themed part, not just :root, so that a preview shows its own theme. */
+:root,
+[data-theme] {
+  --danger: var(--red);
+  --danger-soft: var(--red-soft);
+  --good: var(--green);
+  /* A decorative icon beside the label of an accent button. */
+  --accent-icon: #FFFFFF;
+}
+:root,
+[data-mode="light"] {
+  --mood-calm: var(--blue-soft);
+  --mood-happy: var(--green-soft);
+  --mood-tense: var(--orange-soft);
+}
+[data-mode="dark"] {
+  --mood-calm: var(--blue);
+  --mood-happy: var(--green);
+  --mood-tense: var(--orange);
 }

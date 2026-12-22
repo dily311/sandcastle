@@ -71,17 +71,19 @@
 			{:else if timeline.stopped}
 				{@const { status, error, text } = timeline.stopped}
 				<section class="stopped" role="group" aria-label={t("story.stopped")}>
+					<span class="close"><IconButton icon="close" label={t("common.close")} onclick={() => timeline.dismiss()} /></span>
 					{#if text}<Speaker person={writer}><Markdown {text} /></Speaker>{/if}
 					<p role="status">{status === "failed" ? `${t("story.failed")} ${explain(error)}` : t(status === "interrupted" ? "story.interrupted" : "story.stopped")}</p>
 					<div>
 						{#if text}<Button onclick={() => timeline.keep(target)}>{t("story.keep")}</Button>{/if}
 						<Button onclick={() => send("")}>{t("story.again")}</Button>
-						<Button onclick={() => timeline.dismiss()}>{t(text ? "story.discard" : "common.close")}</Button>
+						{#if text}<Button onclick={() => timeline.dismiss()}>{t("story.discard")}</Button>{/if}
 					</div>
 				</section>
 			{/if}
 			{#each timeline.drafts as draft (draft.id)}
 				<section class="stopped" role="group" aria-label={t("story.held")}>
+					<span class="close"><IconButton icon="close" label={t("common.close")} onclick={() => timeline.hide(draft)} /></span>
 					<Markdown text={draft.content} />
 					<p>{t("story.heldBody")}</p>
 					<div>
@@ -134,11 +136,17 @@
 			opacity: 0.4;
 		}
 	}
+	.close {
+		position: absolute;
+		top: 0.25rem;
+		right: 0.25rem;
+	}
 	.stopped {
+		position: relative;
 		display: flex;
 		flex-direction: column;
 		gap: var(--space-3);
-		padding: var(--space-4);
+		padding: var(--space-4) var(--space-10) var(--space-4) var(--space-4);
 		border-radius: var(--radius-md);
 		background: var(--bg-hover);
 		/* Buttons and quotes stand out from the card. */
