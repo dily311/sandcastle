@@ -4,6 +4,7 @@
 	import Face from "$/ui/Face.svelte";
 	import AddCast from "./AddCast.svelte";
 	import { href } from "./router.svelte";
+	import StoryModel from "./StoryModel.svelte";
 	import { useApp } from "./state.svelte";
 
 	let { story }: { story: Story } = $props();
@@ -25,6 +26,7 @@
 		</div>
 		<div><dt>{t("story.clock")}</dt><dd>{time}</dd></div>
 	</dl>
+	<StoryModel {story} />
 </aside>
 
 <style>

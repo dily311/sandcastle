@@ -202,7 +202,7 @@ describe("앱 뼈대", () => {
 			expect(screen.getByRole("button", { name: "연결" })).toBeDisabled();
 			await fireEvent.input(screen.getByLabelText("API 키"), { target: { value: "sk-test" } });
 			await fireEvent.click(screen.getByRole("button", { name: "연결" }));
-			await fireEvent.click(await screen.findByRole("button", { name: "모델 고르기" }));
+			await fireEvent.click(await screen.findByRole("button", { name: "모델 선택" }));
 
 			await fireEvent.click(await screen.findByRole("option", { name: /mock\/offered/ }));
 			expect(await screen.findByText("100만 토큰에 입력 $0.10, 출력 $0.50")).toBeInTheDocument();
@@ -211,7 +211,7 @@ describe("앱 뼈대", () => {
 			expect(await transport.commands.appSettingsGetV1()).toMatchObject({ defaultProfileId: profile.id });
 			expect((await transport.commands.providerModelPriceV1(profile.id, "mock/offered")).source).toBe("saved");
 
-			await fireEvent.click(screen.getByRole("button", { name: "모델 고르기" }));
+			await fireEvent.click(screen.getByRole("button", { name: "모델 선택" }));
 			await fireEvent.click(await screen.findByRole("option", { name: /mock\/unknown/ }));
 			expect(await screen.findByText(/단가를 몰라/)).toBeInTheDocument();
 			await fireEvent.input(screen.getByLabelText("입력 100만 토큰 ($)"), { target: { value: "0.2" } });
@@ -491,18 +491,31 @@ describe("앱 뼈대", () => {
 			expect(main.getByText(/ready to continue the scene/)).toBeInTheDocument();
 		});
 
+		it("입력창의 + 에서 등장인물을 더하면 답할 사람을 정할 수 있다", async () => {
+			const { transport, main } = await open();
+			const start = vi.spyOn(transport.commands, "generateStartV1");
+			await fireEvent.click(main.getByRole("button", { name: "더하기" }));
+			await fireEvent.click(main.getByRole("menuitem", { name: "등장인물 더하기…" }));
+			await fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: /Minji/ }));
+			const target = await main.findByRole("combobox", { name: "답할 사람" });
+			await fireEvent.change(target, { target: { value: "person-minji" } });
+			await fireEvent.click(main.getByRole("button", { name: "이어 가기" }));
+			await waitFor(() => expect(start).toHaveBeenCalledOnce());
+			expect(start.mock.calls[0][0].speakerIds).toEqual(["person-minji"]);
+		});
+
 		it("이야기마다 모델을 고르고, 다른 이야기는 그대로다", async () => {
 			const transport = createMockTransport();
 			const profile = await transport.commands.providerUpsertProfileV1({ name: "내 AI", providerKind: "openai", baseUrl: "https://example.com", defaultModel: "mock/known", maxContextTokens: 32000, maxOutputTokens: 4000, enabled: true });
 			await transport.commands.providerSetSecretV1(profile.id, "mock");
 			const { main } = await open(transport);
-			await fireEvent.click(main.getByRole("button", { name: "이 이야기의 모델" }));
-			const dialog = within(screen.getByRole("dialog"));
-			await fireEvent.change(dialog.getByRole("combobox", { name: "공급자" }), { target: { value: profile.id } });
-			expect(await dialog.findByText("mock/known")).toBeInTheDocument();
-			await fireEvent.click(dialog.getByRole("button", { name: "모델 고르기" }));
-			await fireEvent.click(await dialog.findByRole("option", { name: /mock\/offered/ }));
-			expect(await dialog.findByText("mock/offered")).toBeInTheDocument();
+			expect(main.queryByRole("button", { name: "이 이야기의 모델" })).toBeNull();
+			const side = within(screen.getByRole("region", { name: "이 이야기의 모델" }));
+			await fireEvent.change(side.getByRole("combobox", { name: "공급자" }), { target: { value: profile.id } });
+			expect(await side.findByText("mock/known")).toBeInTheDocument();
+			await fireEvent.click(side.getByRole("button", { name: "모델 선택" }));
+			await fireEvent.click(await side.findByRole("option", { name: /mock\/offered/ }));
+			expect(await side.findByText("mock/offered")).toBeInTheDocument();
 			const stories = await transport.commands.storyListV1(false);
 			expect(stories.find(s => s.id === "story-root")!.metaJson).toContain("mock/offered");
 			expect((await transport.commands.providerListProfilesV1()).every(p => p.defaultModel !== "mock/offered")).toBe(true);

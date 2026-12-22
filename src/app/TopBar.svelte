@@ -55,7 +55,7 @@
 		flex: 1;
 		min-width: 0;
 		overflow: hidden;
-		font-size: var(--fs-subsection-heading);
+		font-size: var(--fs-body);
 		font-weight: var(--fw-heavy);
 		text-overflow: ellipsis;
 		white-space: nowrap;

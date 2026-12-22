@@ -138,7 +138,7 @@
 		border: 0;
 		border-radius: var(--radius-sm);
 		background: transparent;
-		font-size: var(--fs-page-heading);
+		font-size: var(--fs-section-heading);
 		font-weight: var(--fw-heavy);
 		line-height: 1.3;
 	}
@@ -209,7 +209,7 @@
 			width: 6.5rem;
 		}
 		.name {
-			font-size: var(--fs-section-heading);
+			font-size: var(--fs-subsection-heading);
 		}
 	}
 </style>

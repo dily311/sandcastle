@@ -25,6 +25,8 @@ export const icons = {
 	check: "M5 12.500l4.500 4.500L19 7.500",
 	down: "M6 9l6 6 6-6",
 	up: "M12 19V5M6 11l6-6 6 6",
+	forward: "M5 6l7 6-7 6zM13 6l7 6-7 6z",
+	stop: "M7 7h10v10H7z",
 	filter: "M4 7h16M7 12h10M10 17h4",
 	sort: "M8 19V5M4.500 8.500L8 5l3.500 3.500M16 5v14M12.500 15.500L16 19l3.500-3.500",
 	clock: "M3 12a9 9 0 1 0 18 0a9 9 0 1 0-18 0M12 7v5l3 2",

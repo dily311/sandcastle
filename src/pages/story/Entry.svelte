@@ -25,15 +25,14 @@
 	</section>
 {:else}
 	<section class:mine>
-		<Speaker person={actor} {name} />
-		<div class="body"><Markdown text={event.body} /></div>
+		<Speaker person={actor} {name}><div class="body"><Markdown text={event.body} /></div></Speaker>
 	</section>
 {/if}
 
 <style>
 	.time {
 		display: flex;
-		align-self: flex-start;
+		align-self: center;
 		align-items: center;
 		gap: 0.375rem;
 		padding: 0.25rem 0.625rem;

@@ -1,14 +1,14 @@
 <script lang="ts">
 	import { untrack } from "svelte";
 	import type { StoryRecordV1_Serialize as Story } from "$/lib/bindings";
+	import AddCastDialog from "$/app/AddCastDialog.svelte";
 	import AddCast from "$/app/AddCast.svelte";
 	import { useApp } from "$/app/state.svelte";
 	import { t } from "$/i18n/index.svelte";
 	import Button from "$/ui/Button.svelte";
-	import Icon from "$/ui/Icon.svelte";
 	import IconButton from "$/ui/IconButton.svelte";
+	import Menu from "$/ui/Menu.svelte";
 	import Select from "$/ui/Select.svelte";
-	import ModelDialog from "./ModelDialog.svelte";
 
 	interface Props {
 		story: Story;
@@ -23,7 +23,7 @@
 	const cast = $derived(app.castOf(story.id).flatMap(id => app.person(id) ?? []));
 	const choice = $derived(app.generation(story.id));
 	let text = $state(untrack(() => app.unsent.get(story.id) ?? ""));
-	let choosing = $state(false);
+	let adding = $state(false);
 	let field = $state<HTMLTextAreaElement>();
 
 	$effect(() => {
@@ -57,23 +57,23 @@
 		>
 			<textarea bind:this={field} bind:value={text} rows="1" aria-label={t("story.input")} placeholder={t("story.input")} {onkeydown}></textarea>
 			<div class="tools">
-				<IconButton icon="general" label={t("story.model")} onclick={() => (choosing = true)} />
+				<Menu icon="plus" label={t("story.add")} items={[{ label: t("story.addCastMore"), run: () => (adding = true) }]} />
 				{#if cast.length > 1}
 					<Select label={t("story.target")} value={target ?? ""} options={[{ value: "", label: t("story.everyone") }, ...cast.map(p => ({ value: p.id, label: p.name }))]} onchange={id => (target = id || null)} />
-				{:else}
-					<span class="model">{choice.model}</span>
 				{/if}
-				{#if writing}
-					<Button onclick={stop}>{t("story.stop")}</Button>
-				{:else}
-					<!-- The keyboard stays open for the next line. -->
-					<Button look="primary" type="submit" onpointerdown={e => document.activeElement === field && e.preventDefault()}>{t(text.trim() ? "story.send" : "story.continue")}<span class="arrow"><Icon name="up" small /></span></Button>
-				{/if}
+				<span class="go" class:writing>
+					{#if writing}
+						<IconButton icon="stop" label={t("story.stop")} onclick={stop} />
+					{:else}
+						<!-- The keyboard stays open for the next line. -->
+						<IconButton icon={text.trim() ? "up" : "forward"} label={t(text.trim() ? "story.send" : "story.continue")} type="submit" onpointerdown={e => document.activeElement === field && e.preventDefault()} />
+					{/if}
+				</span>
 			</div>
 		</form>
 	{/if}
 </div>
-{#if choosing}<ModelDialog {story} onclose={() => (choosing = false)} />{/if}
+{#if adding}<AddCastDialog {story} onclose={() => (adding = false)} />{/if}
 
 <style>
 	.composer {
@@ -122,33 +122,25 @@
 		gap: var(--space-1);
 		margin-top: var(--space-1);
 	}
-	.tools > :global(button) {
-		flex-shrink: 0;
-	}
-	.tools > :global(button:not([aria-label])) {
-		min-height: 2.25rem;
+	.go {
+		display: inline-flex;
 		margin-left: auto;
-		padding: 0 var(--space-4);
-		white-space: nowrap;
 	}
-	.tools > :global(button.plain:not([aria-label])) {
+	.go :global(button),
+	.go :global(button:hover:enabled) {
+		width: 2.5rem;
+		height: 2.25rem;
+		background: var(--accent);
+		color: var(--accent-contrast);
+	}
+	.writing :global(button),
+	.writing :global(button:hover:enabled) {
 		background: var(--bg-active);
+		color: var(--text-primary);
 	}
 	.tools :global(select) {
 		min-width: 0;
 		background: transparent;
-	}
-	.model {
-		min-width: 0;
-		overflow: hidden;
-		color: var(--text-secondary);
-		font-size: var(--fs-caption);
-		text-overflow: ellipsis;
-		white-space: nowrap;
-	}
-	.arrow {
-		display: inline-flex;
-		color: var(--accent-icon);
 	}
 	@media (max-width: 900px) {
 		.composer {

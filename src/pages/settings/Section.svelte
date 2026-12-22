@@ -10,7 +10,7 @@
 
 <style>
 	h2 {
-		font-size: var(--fs-section-heading);
+		font-size: var(--fs-subsection-heading);
 		font-weight: var(--fw-heavy);
 	}
 	p {

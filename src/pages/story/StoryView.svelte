@@ -64,13 +64,14 @@
 			{/each}
 			{#if timeline.live !== null}
 				<section aria-label={t("story.writing")} aria-busy="true">
-					<Speaker person={writer} />
-					{#if timeline.live}<Markdown text={timeline.live} />{:else}<p class="waiting" role="status">{t("story.writing")}</p>{/if}
+					<Speaker person={writer}>
+						{#if timeline.live}<Markdown text={timeline.live} />{:else}<p class="waiting" role="status">{t("story.writing")}</p>{/if}
+					</Speaker>
 				</section>
 			{:else if timeline.stopped}
 				{@const { status, error, text } = timeline.stopped}
 				<section class="stopped" role="group" aria-label={t("story.stopped")}>
-					{#if text}<div><Speaker person={writer} /><Markdown {text} /></div>{/if}
+					{#if text}<Speaker person={writer}><Markdown {text} /></Speaker>{/if}
 					<p role="status">{status === "failed" ? `${t("story.failed")} ${explain(error)}` : t(status === "interrupted" ? "story.interrupted" : "story.stopped")}</p>
 					<div>
 						{#if text}<Button onclick={() => timeline.keep(target)}>{t("story.keep")}</Button>{/if}
@@ -122,6 +123,7 @@
 	.empty {
 		margin: auto;
 		color: var(--text-secondary);
+		text-align: center;
 	}
 	.waiting {
 		color: var(--text-secondary);
@@ -145,9 +147,11 @@
 	.stopped > p {
 		color: var(--text-secondary);
 		font-size: var(--fs-secondary);
+		text-align: center;
 	}
 	.stopped > div:last-child {
 		display: flex;
+		justify-content: center;
 		flex-wrap: wrap;
 		gap: var(--space-2);
 	}
