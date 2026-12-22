@@ -4,7 +4,15 @@
 	--safe-bottom: env(safe-area-inset-bottom, 0px);
 	--safe-left: env(safe-area-inset-left, 0px);
 	--safe-right: env(safe-area-inset-right, 0px);
+	/* Sidebar and list rows. */
+	--row-height: 30px;
 	color-scheme: light;
+}
+@media (pointer: coarse) {
+	:root {
+		/* Below --touch-target on purpose: rows span the full width. */
+		--row-height: 36px;
+	}
 }
 :root[data-mode="dark"] {
 	color-scheme: dark;

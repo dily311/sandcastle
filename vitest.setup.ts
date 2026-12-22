@@ -1,7 +1,7 @@
 import "@testing-library/jest-dom/vitest";
 import { vi } from "vitest";
 
-// jsdom has neither of these.
+// jsdom has none of these.
 let narrow = false;
 export function setNarrow(value: boolean) {
 	narrow = value;
@@ -19,4 +19,7 @@ HTMLDialogElement.prototype.showModal ??= function () {
 HTMLDialogElement.prototype.close ??= function () {
 	this.open = false;
 	this.dispatchEvent(new Event("close"));
+};
+HTMLElement.prototype.showPopover ??= function () {
+	this.removeAttribute("popover");
 };

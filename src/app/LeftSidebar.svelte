@@ -71,7 +71,7 @@
 		display: flex;
 		align-items: center;
 		gap: 10px;
-		min-height: 30px;
+		min-height: var(--row-height);
 		padding: 0 10px;
 		border-radius: var(--radius-sm);
 		color: var(--text-secondary);
@@ -108,11 +108,16 @@
 		flex-shrink: 0;
 		align-items: center;
 		gap: var(--space-2);
-		height: 34px;
+		height: var(--row-height);
 		padding: 0 10px;
 		border-radius: var(--radius-sm);
 		background: var(--bg-sunken);
 		color: var(--text-secondary);
+		font-size: var(--fs-secondary);
+	}
+	.search > :global(svg) {
+		width: 16px;
+		height: 16px;
 	}
 	.search:focus-within {
 		outline: 2px solid var(--focus-ring);
@@ -140,14 +145,5 @@
 	footer {
 		padding: 10px 10px calc(10px + var(--safe-bottom));
 		background: var(--bg-sunken);
-	}
-	@media (pointer: coarse) {
-		/* Smaller than --touch-target on purpose: full-width rows are easy to hit. */
-		.item {
-			min-height: 36px;
-		}
-		.search {
-			min-height: var(--touch-target);
-		}
 	}
 </style>

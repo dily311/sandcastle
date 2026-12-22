@@ -82,11 +82,12 @@
 		flex-shrink: 0;
 		align-items: center;
 		gap: var(--space-2);
-		height: 34px;
+		height: var(--row-height);
 		padding: 0 10px;
 		border-radius: var(--radius-sm);
 		background: var(--bg-sunken);
 		color: var(--text-secondary);
+		font-size: var(--fs-secondary);
 	}
 	.search:focus-within {
 		outline: 2px solid var(--focus-ring);
@@ -109,7 +110,7 @@
 		display: flex;
 		align-items: center;
 		gap: 10px;
-		min-height: 30px;
+		min-height: var(--row-height);
 		padding: 0 10px;
 		border-radius: var(--radius-sm);
 		color: var(--text-secondary);
@@ -141,12 +142,6 @@
 	@media (max-width: 900px) {
 		.inner {
 			padding: var(--space-3) var(--space-4) var(--space-6);
-		}
-	}
-	@media (pointer: coarse) {
-		a,
-		.search {
-			min-height: var(--touch-target);
 		}
 	}
 </style>

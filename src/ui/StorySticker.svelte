@@ -9,7 +9,7 @@
 <svg viewBox="0 0 22 22" aria-hidden="true" style:color={tones[seed % 4] === "--accent-soft" ? "var(--text-primary)" : "var(--mood-ink)"}>
 	<rect width="22" height="22" rx="6" style:fill="var({tones[seed % 4]})" />
 	<circle cx="8" cy="10" r="1.5" /><circle cx="14" cy="10" r="1.5" />
-	<path d={mouths[(seed >> 4) % 4]} />
+	<path d={mouths[(seed >>> 4) % 4]} />
 </svg>
 
 <style>

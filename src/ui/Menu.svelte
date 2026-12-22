@@ -15,11 +15,12 @@
 
 	async function show() {
 		const box = button!.getBoundingClientRect();
-		// Fixed, so a scrolling list cannot cut the menu off.
 		const below = box.bottom + 48 * items.length + 16 < window.innerHeight;
 		place = `right: ${Math.max(8, window.innerWidth - box.right)}px; ` + (below ? `top: ${box.bottom + 4}px` : `bottom: ${window.innerHeight - box.top + 4}px`);
 		open = true;
 		await tick();
+		// The top layer: neither a scrolling list nor a moving drawer shifts or clips it.
+		list?.showPopover?.();
 		list?.querySelector("button")?.focus();
 	}
 	function hide(refocus = false) {
@@ -47,7 +48,7 @@
 
 <IconButton icon="more" {label} aria-haspopup="menu" aria-expanded={open} bind:element={button} onclick={() => (open ? hide() : show())} />
 {#if open}
-	<div class="menu" role="menu" tabindex="-1" aria-label={label} style={place} bind:this={list} {onkeydown}>
+	<div class="menu" role="menu" popover="manual" tabindex="-1" aria-label={label} style={place} bind:this={list} {onkeydown}>
 		{#each items as item (item.label)}
 			<button
 				type="button"
@@ -65,7 +66,10 @@
 <style>
 	.menu {
 		position: fixed;
-		z-index: 20;
+		inset: auto;
+		margin: 0;
+		border: 0;
+		color: inherit;
 		display: flex;
 		flex-direction: column;
 		min-width: 160px;

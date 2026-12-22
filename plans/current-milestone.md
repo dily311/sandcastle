@@ -53,6 +53,8 @@
 - 화면의 글은 `src/i18n`의 ko와 en에 함께 넣는다. 한쪽이 빠지면 `pnpm check`가 실패한다.
 - 서랍과 화면 이동은 브라우저 기록을 함께 쓴다(`src/app/router.svelte.ts`). 새로 여는 겹침 화면도 뒤로 가기로 닫혀야 한다. Android의 뒤로 가기는 `window.sandcastleBack`이 정한다.
 - 옆으로 밀기는 서랍의 것이다. 옆으로 스크롤하는 부품은 `touch-action: pan-x pan-y`를 스스로 정한다.
+- 떠 있는 메뉴와 대화 상자는 최상위 층(`popover`, `<dialog>`)에 연다. 움직이는 서랍 안에서는 `position: fixed`의 기준이 서랍이 된다.
+- 목록 줄 높이는 `--row-height`(PC 30px, 폰 36px)를 쓴다.
 - 새 설정은 `src/pages/settings`에 화면을 더하고 `settingsTabs`에 올린다.
 - Android에서 키보드가 올라와도 `innerHeight`는 줄지 않는다. 입력창은 `visualViewport`를 따라야 한다.
 
