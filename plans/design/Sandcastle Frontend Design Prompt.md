@@ -214,9 +214,15 @@ A chronological narrative that feels like a living novel. Entry types: user dial
 
 ## 8. Right sidebar
 
-A horizontal icon tab bar sits at the top. Do not use a vertical icon rail. Tabs have tooltips and clear active states, and the bar stays visible while the content scrolls. Tabs can be dragged into another order, which is remembered.
+A horizontal icon tab bar sits at the top. Do not use a vertical icon rail. Tabs have tooltips and clear active states, and the bar stays visible while the content scrolls.
 
-Tabs: Overview, Contents, Branches, Cast, Memory, Phone, Status, Context, Pictures, Theme. An Assistant tab may follow (section 11).
+* When the tabs do not fit, the bar scrolls sideways: by wheel or trackpad on desktop, by swiping on a phone. There is no overflow menu. An icon cut off at the edge shows that there is more, and the chosen tab is always scrolled into view.
+
+* On desktop, tabs can be dragged into another order, which is remembered. On a phone they cannot be moved, so that swiping only ever scrolls the bar.
+
+* On a phone the chosen tab also shows its name, and the close button stays fixed beside the bar.
+
+Tabs, in this order: Overview, Context, Contents, Memory, Branches, Pictures, Cast, Status, Theme, Phone. An Assistant tab may follow (section 11).
 
 Design every tab as a compact inspector, not a dashboard: consistent input heights and corner radii, few cards, neutral colors for inactive controls. In rows with a label and a value, every action button sits at the right end, and labels, values, and buttons share one center line. Values belong to the story and are saved as they are typed; there are no save buttons and no lock icons.
 
@@ -238,34 +244,6 @@ Design every tab as a compact inspector, not a dashboard: consistent input heigh
 
 8. **Delete this story.** Full width at the very bottom, with a pale red background. A confirmation dialog is required.
 
-### Contents
-
-* A header with search, fold all, and show only bookmarks.
-
-* Chapters collapse and expand, each with its picture beneath the title. Below are its messages, one line each with number and first words. Bookmarked words sit under their message. Pressing a line jumps to it. No times are shown.
-
-* Chapters are made only from the entry menu. Do not put a new chapter button or an explanation here. Chapter summaries live in Memory.
-
-### Branches
-
-A graph of the story and its branches: lines that split where a branch left, a circle and a name for each story, the current one marked, with number of entries and last activity. Pressing a name or circle opens that story, and pressing a fork jumps to the message where it split. No timeline of events here.
-
-### Cast
-
-Portraits and key information. Add, remove, and reorder members. The first one answers first.
-
-### Memory
-
-See section 12.
-
-### Phone
-
-This story’s phone. See section 10.
-
-### Status
-
-Status panels designed in the Library (health, affection, inventory, and so on), and below them the story’s variables, which can be added and edited. A changed value links to the message that changed it.
-
 ### Context
 
 What will be sent to the AI for the next reply.
@@ -278,13 +256,41 @@ What will be sent to the AI for the next reply.
 
 * The prompt can be read in full, and the preset can be edited as an ordered list of blocks that can be toggled and reordered. Say that changes save themselves and apply to every story with this preset.
 
+### Contents
+
+* A header with search, fold all, and show only bookmarks.
+
+* Chapters collapse and expand, each with its picture beneath the title. Below are its messages, one line each with number and first words. Bookmarked words sit under their message. Pressing a line jumps to it. No times are shown.
+
+* Chapters are made only from the entry menu. Do not put a new chapter button or an explanation here. Chapter summaries live in Memory.
+
+### Memory
+
+See section 12.
+
+### Branches
+
+A graph of the story and its branches: lines that split where a branch left, a circle and a name for each story, the current one marked, with number of entries and last activity. Pressing a name or circle opens that story, and pressing a fork jumps to the message where it split. No timeline of events here.
+
 ### Pictures
 
 Images of this story: attached, drawn, and sent on the phone. A picture can become the story cover or a chapter picture.
 
+### Cast
+
+Portraits and key information. Add, remove, and reorder members. The first one answers first.
+
+### Status
+
+Status panels designed in the Library (health, affection, inventory, and so on), and below them the story’s variables, which can be added and edited. A changed value links to the message that changed it.
+
 ### Theme
 
 The theme of this story only, chosen from the same gallery as in Settings, and its text size, width, line spacing, and font. While the story is open, the whole app wears its theme.
+
+### Phone
+
+This story’s phone. See section 10.
 
 ## 9. Navigation rules
 
@@ -294,11 +300,31 @@ The theme of this story only, chosen from the same gallery as in Settings, and i
 
 * Going back always returns to the previous place, with its scroll position.
 
+**Always expect a lot of data.** This app is used every day for years. Design every list, picker, and panel for a full one first, then for an empty one. Expect thousands of characters and pictures, hundreds of stories, hundreds of lorebooks with hundreds of entries each, a story with tens of thousands of messages and dozens of chapters, hundreds of memories per character, and rooms with years of messages.
+
+* Every list that can grow has search, and where it helps, filters, sorting, and grouping. Choosing from many things uses a searchable picker, never a long dropdown or a wall of checkboxes.
+
+* Lists load as they are scrolled and show placeholders of the final size, so that nothing jumps. They keep their position when the user comes back.
+
+* Headings stay in view while their group scrolls, and groups can be folded. Show the total count, and how many match a search.
+
+* Long stories and rooms can be entered anywhere: by chapter, by date, by search result, or at the end.
+
+* Tags and chips wrap to a few lines at most, then fold into “+12”. Long names are cut with an ellipsis and shown whole in a tooltip. Badges stop at “99+”.
+
+* Wherever many things can pile up, several can be selected and moved, exported, or deleted at once. Long work shows its progress and can be cancelled.
+
 ## 10. Phone, everyday phone, and branches
 
 All channels of a story share one fictional timeline. A message can arrange a meeting that later happens as a scene.
 
-**The phone** looks and works like a phone in the hand: a status bar, a home screen with a clock, date, and wallpaper, and app icons with unread badges. There is no dock. A bar at the bottom returns home. Apps: Messages, Contacts, Feed, Photos, Daily life. On a real phone it fills the screen without any frame; on desktop it has one.
+**The phone** looks and works like a phone in the hand: a status bar, a home screen with a clock, date, and wallpaper, and app icons with unread badges. There is no dock. A bar at the bottom returns home. Apps: Messages, Contacts, Feed, Photos, Daily life, Settings. Every app looks like an app on a real phone, with its own header and lists, not like a page of Sandcastle.
+
+* Never draw a device around it: no bezel, no rounded phone outline, no fixed phone size. The phone fills the space it is given.
+
+* On a phone and in the right sidebar it is one column, with one screen at a time.
+
+* On the Phone page on desktop it uses the whole main area, like the same system on a tablet. Messages, Contacts, and Settings show their list and the open room, profile, or page side by side. The home screen spreads its icons over the wide wallpaper. Lines of text and bubbles keep a comfortable width. It narrows back to one column step by step as the window shrinks.
 
 * Messages: rooms with one person or a group, newest first, pinned rooms on top.
 
@@ -306,11 +332,21 @@ All channels of a story share one fictional timeline. A message can arrange a me
 
 * Profile: a full-screen page for each contact and for the persona, opened from Contacts, from a room’s header, and from a face in a room. A background picture fills it. At the top are close, let the AI decorate it, change the background, and edit. Above the middle are small widgets, shown only when filled: a profile song (cover, title, artist, like, play) and a handwritten-looking note. Below them are a large portrait, the name, the status message, and what the person is doing now according to their schedule. At the bottom are three actions: message, edit profile, and let the AI decorate it.
 
-* Editing a profile opens a bottom sheet with status message, note, song title and artist, and background (a gallery of earlier backgrounds, choose a picture, back to the default). Both on a phone and on desktop the sheet slides up inside the phone, at most about four fifths of its height. The song is a title for show; no music file is attached.
+* Editing a profile opens a bottom sheet with status message, note, song title and artist, and background (a gallery of earlier backgrounds, choose a picture, back to the default). The sheet is at most about four fifths of the screen high. On desktop the same form opens beside the profile instead. The song is a title for show; no music file is attached.
 
 * Letting the AI decorate a profile fills in the status message, note, and song in character. It runs only when pressed, shows that it is working, and never touches the background.
 
 * The status message also appears beside the name in Contacts.
+
+* Settings, an app on the home screen like on a real phone, with a list of pages:
+
+  * Contacts: add a contact from all characters (searchable, several at once), hide or remove one. Removing a contact keeps the conversation until it is deleted on its own.
+
+  * Wallpaper: home screen and default room background, from earlier pictures or a new one.
+
+  * Design: light or dark, bubble style, colors, and icon style of the phone. It may differ from the app’s theme and stays inside the phone.
+
+  * Personas: whose phone this is. Each persona has their own contacts, rooms, wallpaper, and design. The page lists every persona with the number of contacts and conversations and the size of their data. Opening one shows its contacts and conversation history, where rooms can be searched, opened, exported, and deleted one by one or several at once. Switching persona switches the whole phone.
 
 * The input has a “+” that opens a drawer below it, in the place of the keyboard, with a grid of colored icon tiles: photo, emoticons, send money, schedule a message, write for me, get another reply, send without a reply, write as them, quick replies, meet in person. This drawer matters most on mobile; design it with care. Send without a reply and write as them stay on until turned off, and the input says so.
 
@@ -324,9 +360,9 @@ All channels of a story share one fictional timeline. A message can arrange a me
 
 * Daily life: whether characters write first, how often, at most how many a day, quiet hours, and each character’s weekly schedule. Turning on writing first makes a schedule for everyone who has none.
 
-**The story’s phone** is the Phone tab in the right sidebar.
+**The story’s phone** is the Phone tab in the right sidebar. It has the same apps and screens in one column. Its contacts are the story’s cast, and more can be added.
 
-**The everyday phone** is the Phone page in the left navigation. It belongs to the persona, stands outside every story, and follows the real time. Every character can be written to without starting a story. It also has a Memory app. “Meet and start a story” begins a new story that remembers these messages. In the other direction nothing happens by itself: “Tell the everyday phone” in the story menu passes on a short account of a story, and the user picks who remembers it.
+**The everyday phone** is the Phone page in the left navigation. It belongs to the persona, stands outside every story, and follows the real time. Any character added to its contacts can be written to without starting a story. It also has a Memory app. “Meet and start a story” begins a new story that remembers these messages. In the other direction nothing happens by itself: “Tell the everyday phone” in the story menu passes on a short account of a story, and the user picks who remembers it.
 
 **Branches**: create an alternative from an earlier entry, switch between branches, show which one is active, and return to the original. Avoid version-control jargon. Branches live inside the story, not in the left sidebar list.
 
@@ -426,9 +462,9 @@ The real app uses Tauri, Svelte, Vite, pure CSS, PixiJS for games, a Rust backen
 
 Reusable components: sidebars, icon buttons, search fields, tabs, searchable pickers, dropdowns, toggles, character and story cards, narrative entries, chapter heads, phone lines, memory cards, context menus, dialogs, drawers, bottom sheets, tooltips, toasts, task indicators, and empty, loading, and error states.
 
-Demonstrate: sidebar toggle, resize, and swipe, bottom sheets for menus and for sort and filter on mobile, tab switching and reordering, the filter panel, story switching, chapter navigation, the four message styles and profile shapes, opening a room from a line in the story, the phone’s “+” drawer, a phone profile and its editing sheet, a call, bookmarks, image cards, memory inspection, branch creation and switching, simulated AI generation with stop and retry, a story with its own theme, disguise mode, and light and dark themes.
+Demonstrate: sidebar toggle, resize, and swipe, bottom sheets for menus and for sort and filter on mobile, tab switching, scrolling, and reordering, the filter panel, story switching, chapter navigation, the four message styles and profile shapes, opening a room from a line in the story, the phone on a wide and a narrow screen, the phone’s settings with several personas, the phone’s “+” drawer, a phone profile and its editing sheet, a call, bookmarks, image cards, memory inspection, branch creation and switching, simulated AI generation with stop and retry, a story with its own theme, disguise mode, and light and dark themes.
 
-Include empty, loading, error, and populated states.
+Include empty, loading, error, and populated states. The mock data also has one very full case for each main list: hundreds of characters, a long story with many chapters, a full contact list, and a room with a long history.
 
 The visual experience should be quiet enough for everyday use and expressive enough to make fictional worlds feel alive. Prioritize immersion, consistency, user ownership, readability, and exploration.
 
