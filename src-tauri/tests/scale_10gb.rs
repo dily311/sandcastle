@@ -442,7 +442,12 @@ async fn scale_10gb_tavern_import_streaming_backup_and_resumable_sync() {
     let backup_pass = Some("scale-10gb-e2ee-passphrase");
 
     let t_exp = Instant::now();
-    let snap = dev_a.db.execute_read(backup::snapshot).await.expect("backup snapshot");
+    let home = dev_a.data_dir.clone();
+    let snap = dev_a
+        .db
+        .execute_read(move |tx| backup::snapshot(tx, &home, &Default::default()))
+        .await
+        .expect("backup snapshot");
     let exported = backup::export(snap, &dev_a_dir, &backup_path, backup_pass).expect("backup export");
     let exp_secs = t_exp.elapsed().as_secs_f64();
     assert_eq!(exported.manifest.format_version, 2, "must auto-select streaming SCBK v2");

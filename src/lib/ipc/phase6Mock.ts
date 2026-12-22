@@ -316,6 +316,8 @@ export function createPhase6MockHandlers(
 					mode,
 					pushedBundleSha256:
 						mode === "pull_only" ? null : sha256Hex(`bundle:${syncRunId}:${completedAtMs}`),
+					piecesSent: mode === "pull_only" ? 0 : 1,
+					piecesReceived: mode === "push_only" ? 0 : 1,
 					blobsUploaded: mode === "pull_only" ? 0 : Math.min(blobs.size, 1),
 					blobsDownloaded: mode === "push_only" ? 0 : 1,
 					blobsRestored: 0,
@@ -559,6 +561,7 @@ export function createPhase6MockHandlers(
 				memoryItemsCount: phase6Fixtures.backupExportResult.memoryItemsCount,
 				blobsCount: blobs.size,
 				blobsLost: 0,
+				usedPercent: 1,
 				exportedAtMs,
 			};
 

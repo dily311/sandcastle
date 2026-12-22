@@ -96,6 +96,11 @@ pub struct SyncRunOutcomePayloadV1 {
     pub target_kind: SyncTargetKindV1,
     pub mode: SyncRunModeV1,
     pub pushed_bundle_sha256: Option<String>,
+    /// Pieces of the state that differed from what the other side had.
+    #[serde(default)]
+    pub pieces_sent: u32,
+    #[serde(default)]
+    pub pieces_received: u32,
     pub blobs_uploaded: u32,
     pub blobs_downloaded: u32,
     /// Files that were gone or broken here and came back from the remote.
@@ -205,6 +210,8 @@ pub struct BackupExportResultV1 {
     /// Pictures whose files are gone. Everything else was saved.
     #[serde(default)]
     pub blobs_lost: u32,
+    /// How much of what a backup can hold is used, in percent.
+    pub used_percent: u32,
     /// Decimal i64 Unix epoch milliseconds.
     pub exported_at_ms: String,
 }

@@ -1,6 +1,6 @@
 //! Wire snapshots and transaction-local conflict resolution. All SQLite access
 //! uses the caller's transaction, including ancestry seeding on first export.
-use crate::{invalid, sha, Result};
+use crate::{invalid, sha, Result, TOO_LARGE};
 use memory_core::MemoryMutationHook as Hook;
 use rusqlite::{params, OptionalExtension, Transaction};
 use serde::{Deserialize, Serialize};
@@ -19,6 +19,7 @@ mod history;
 #[cfg(test)]
 mod limits;
 mod memories;
+pub mod pieces;
 mod relocate;
 use entities::{Entity, Story};
 use history::Event;
@@ -30,6 +31,9 @@ pub struct Stats {
     pub conflicts: u32,
     pub routes: HashMap<(String, i64), String>,
 }
+/// Far beyond what a person writes. Keeps a broken device from filling this one.
+const MAX_EVENTS: usize = 2_000_000;
+const MAX_BYTES: usize = 4 * 1024 * 1024 * 1024 - 1;
 #[derive(Default)]
 pub struct Quota {
     events: usize,
@@ -40,8 +44,8 @@ impl Quota {
         self.events = self
             .events
             .checked_add(1)
-            .filter(|v| *v <= 50_000)
-            .ok_or_else(invalid)?;
+            .filter(|v| *v <= MAX_EVENTS)
+            .ok_or(TOO_LARGE)?;
         for text in [&ev.row.body, &ev.row.meta_json]
             .into_iter()
             .chain(ev.swipes.iter().map(|x| &x.1))
@@ -49,8 +53,8 @@ impl Quota {
             self.bytes = self
                 .bytes
                 .checked_add(text.len())
-                .filter(|v| *v <= 64 * 1024 * 1024)
-                .ok_or_else(invalid)?;
+                .filter(|v| *v <= MAX_BYTES)
+                .ok_or(TOO_LARGE)?;
         }
         Ok(())
     }
@@ -114,7 +118,8 @@ impl Domain {
         self.resolve_sparse(story, seq)
             .map(|e| e.version_hash.as_str())
     }
-    pub fn validate(&self) -> Result<()> {
+    /// Everything but the events.
+    fn validate_head(&self) -> Result<()> {
         let mut depths = HashMap::new();
         for s in &self.stories {
             let id = s.id()?;
@@ -129,14 +134,6 @@ impl Domain {
             {
                 return Err(invalid());
             }
-            if let Some(parent) = s.parent() {
-                let ev = self
-                    .resolve_sparse(parent, s.cutoff())
-                    .ok_or_else(invalid)?;
-                if s.fork_event_uid.as_deref() != Some(ev.logical()) {
-                    return Err(invalid());
-                }
-            }
             s.validate()?;
         }
         for e in self
@@ -146,6 +143,20 @@ impl Domain {
             .chain(&self.read_annotations)
         {
             e.validate()?;
+        }
+        Ok(())
+    }
+    pub fn validate(&self) -> Result<()> {
+        self.validate_head()?;
+        for s in &self.stories {
+            if let Some(parent) = s.parent() {
+                let ev = self
+                    .resolve_sparse(parent, s.cutoff())
+                    .ok_or_else(invalid)?;
+                if s.fork_event_uid.as_deref() != Some(ev.logical()) {
+                    return Err(invalid());
+                }
+            }
         }
         let mut previous = None;
         let mut uids = HashSet::new();

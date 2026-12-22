@@ -32,6 +32,18 @@ pub const THEMES_MIGRATION: SchemaMigration = SchemaMigration {
     name: "0013_themes_v1",
     sql: include_str!("../0013_themes_v1.sql"),
 };
+pub const SYNC_PIECES_MIGRATION: SchemaMigration = SchemaMigration {
+    needs_fk_rebuild: false,
+    id: 14,
+    name: "0014_sync_pieces_v1",
+    sql: include_str!("../0014_sync_pieces_v1.sql"),
+};
+pub const EVENT_LOOKUP_MIGRATION: SchemaMigration = SchemaMigration {
+    needs_fk_rebuild: false,
+    id: 15,
+    name: "0015_event_lookup_v1",
+    sql: include_str!("../0015_event_lookup_v1.sql"),
+};
 const MISSING: StoryCoreError = StoryCoreError::Domain("LIBRARY_ITEM_NOT_FOUND");
 pub(crate) fn installed(tx: &Transaction<'_>) -> Result<bool> {
     Ok(tx

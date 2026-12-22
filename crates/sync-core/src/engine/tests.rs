@@ -4,6 +4,8 @@ use std::{path::Path, sync::Arc};
 use tempfile::{tempdir, TempDir};
 
 mod drive;
+mod memories;
+mod scale;
 
 #[tokio::test]
 async fn full_folder_rounds_converge_and_stop_publishing_after_conflict() {
@@ -210,44 +212,136 @@ async fn pinned_targets_are_independent_and_cannot_be_rekeyed() {
     );
 }
 
-// Start near the real cumulative limit to exercise continuation without
-// committing thousands of tiny files on every test run.
-async fn run<'a>(ctx: &'a Context, target: &'a dyn SyncTarget, spent: usize) -> Run<'a> {
+async fn pin(ctx: &Context, target: &dyn SyncTarget) -> Pin {
     let cfg = ctx.current().await.unwrap();
-    let pin = handshake::open(ctx, &cfg, target, true, &mut Some(async { Ok(()) }))
+    handshake::open(ctx, &cfg, target, true, &mut Some(async { Ok(()) }))
         .await
-        .unwrap();
-    Run {
-        ctx,
-        target,
-        pin,
-        prepared: Prepared {
-            cfg,
-            mode: "full".into(),
-            pushed: None,
-            uploaded: 0,
-            downloaded: 0,
-            restored: 0,
-            lost: 0,
-            staged: vec![],
-        },
-        usage: Usage {
-            blob_count: spent,
-            ..Default::default()
-        },
+        .unwrap()
+}
+/// A folder that stops working after some reads and writes of pieces.
+struct Flaky<'a> {
+    inner: &'a FolderTarget,
+    left: std::sync::atomic::AtomicI32,
+}
+impl<'a> Flaky<'a> {
+    fn new(inner: &'a FolderTarget, left: i32) -> Self {
+        Self {
+            inner,
+            left: left.into(),
+        }
+    }
+    fn spend(&self, name: &str) -> Result<()> {
+        use std::sync::atomic::Ordering::SeqCst;
+        if name.starts_with("pieces/") && self.left.fetch_sub(1, SeqCst) <= 0 {
+            return Err(REMOTE);
+        }
+        Ok(())
     }
 }
-#[tokio::test]
-async fn authenticated_ancestry_resumes_and_repairs_without_partial_domain_writes() {
-    let (_da, a) = device();
-    let (_db, b) = device();
-    let path = tempdir().unwrap();
-    let t = FolderTarget::new(&a.data_dir, path.path()).unwrap();
-    for ctx in [&a, &b] {
-        ctx.configure(folder(path.path(), "pass")).await.unwrap();
+#[async_trait::async_trait]
+impl SyncTarget for Flaky<'_> {
+    fn kind(&self) -> &'static str {
+        self.inner.kind()
     }
-    init(&a.db).await;
-    sync(&a, &t, "push_only", true).await.unwrap();
+    fn target_key(&self) -> String {
+        self.inner.target_key()
+    }
+    async fn list(&self, prefix: &str) -> Result<Vec<RemoteEntry>> {
+        self.inner.list(prefix).await
+    }
+    async fn get_bytes(&self, name: &str, max: usize) -> Result<Vec<u8>> {
+        self.spend(name)?;
+        self.inner.get_bytes(name, max).await
+    }
+    async fn put_bytes(&self, name: &str, data: &[u8]) -> Result<String> {
+        self.spend(name)?;
+        self.inner.put_bytes(name, data).await
+    }
+    async fn put_bytes_if_absent(&self, name: &str, data: &[u8]) -> Result<Option<String>> {
+        self.inner.put_bytes_if_absent(name, data).await
+    }
+    async fn delete(&self, name: &str) -> Result<()> {
+        self.inner.delete(name).await
+    }
+}
+/// Two devices that share a folder. The first has one story and has published it.
+async fn pair() -> ([(TempDir, Context); 2], TempDir, FolderTarget) {
+    let devices = [device(), device()];
+    let remote = tempdir().unwrap();
+    let target = FolderTarget::new(&devices[0].1.data_dir, remote.path()).unwrap();
+    for (_, ctx) in &devices {
+        ctx.configure(folder(remote.path(), "pass")).await.unwrap();
+    }
+    init(&devices[0].1.db).await;
+    sync(&devices[0].1, &target, "push_only", true)
+        .await
+        .unwrap();
+    (devices, remote, target)
+}
+async fn say(ctx: &Context, from: i64, to: i64) {
+    ctx.db
+        .execute_write(move |tx| {
+            for n in from..=to {
+                crate::tests::append(tx, "s", &format!("line-{n:05}"))?;
+            }
+            Ok(())
+        })
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn one_more_line_sends_only_what_it_touched() {
+    let ([(_h1, a), (_h2, b)], _remote, target) = pair().await;
+    say(&a, 1, 2500).await;
+    let first = sync(&a, &target, "full", false).await.unwrap();
+    let all = first["piecesSent"].as_u64().unwrap();
+    assert!(all >= 5, "{first}");
+    let got = sync(&b, &target, "full", false).await.unwrap();
+    assert_eq!(got["eventsMerged"], 2501);
+    for n in 0..3 {
+        say(&a, 3000 + n, 3000 + n).await;
+        let sent = sync(&a, &target, "full", false).await.unwrap();
+        assert!(sent["piecesSent"].as_u64().unwrap() <= 2, "{sent}");
+        let got = sync(&b, &target, "full", false).await.unwrap();
+        assert_eq!(got["eventsMerged"], 1);
+        assert!(got["piecesReceived"].as_u64().unwrap() <= 2, "{got}");
+    }
+    // What nobody lists any more is gone after a while.
+    let listed = target.list("pieces/").await.unwrap().len() as u64;
+    assert!(listed <= 2 * all + 8, "{listed} for {all}");
+}
+
+#[tokio::test]
+async fn an_interrupted_exchange_goes_on_where_it_stopped() {
+    let ([(_h1, a), (_h2, b)], _remote, target) = pair().await;
+    say(&a, 1, 2500).await;
+    let mut tries = 0;
+    let sent = loop {
+        match sync(&a, &Flaky::new(&target, 3), "push_only", false).await {
+            Ok(done) => break done,
+            Err(e) => assert_eq!(e.code(), "SYNC_REMOTE_ERROR"),
+        }
+        tries += 1;
+    };
+    assert!(tries > 0 && sent["piecesSent"].as_u64().unwrap() <= 3);
+    let mut tries = 0;
+    loop {
+        match sync(&b, &Flaky::new(&target, 3), "pull_only", false).await {
+            Ok(_) => break,
+            Err(e) => assert_eq!(e.code(), "SYNC_REMOTE_ERROR"),
+        }
+        // Nothing half-told is ever shown.
+        assert_eq!(count(&b, "SELECT count(*) FROM event").await, 0);
+        tries += 1;
+    }
+    assert!(tries > 0);
+    assert_eq!(count(&b, "SELECT count(*) FROM event").await, 2501);
+}
+
+#[tokio::test]
+async fn a_long_history_and_rollbacks_are_told_apart() {
+    let ([(_da, a), (_db, b)], path, t) = pair().await;
     sync(&b, &t, "pull_only", false).await.unwrap();
     let name = t.list("devices/").await.unwrap().remove(0).name;
     let gen1 = t.get_bytes(&name, MAX_BUNDLE_JSON_BYTES).await.unwrap();
@@ -269,146 +363,80 @@ async fn authenticated_ancestry_resumes_and_repairs_without_partial_domain_write
     })
     .await
     .unwrap();
-    a.blob_put("text/plain".into(), STANDARD.encode("fixture"))
-        .await
-        .unwrap();
-    assert_eq!(a.blob_images().await.unwrap(), serde_json::json!([]));
-    let mut first = run(&a, &t, 999).await;
-    assert_eq!(
-        first
-            .push(&mut Some(async { Ok(()) }))
-            .await
-            .unwrap_err()
-            .code(),
-        "SYNC_QUOTA_CONTINUE"
-    );
-    assert_eq!(count(&a, "SELECT count(*) FROM sync_blobs").await, 2);
-    assert_eq!(count(&a, "SELECT count(*) FROM sync_remote_blobs").await, 1);
-    assert_eq!(
-        t.get_bytes(&name, MAX_BUNDLE_JSON_BYTES).await.unwrap(),
-        gen2
-    );
-    assert_eq!(
-        sync(&a, &t, "push_only", false).await.unwrap()["blobsUploaded"],
-        1
-    );
+    sync(&a, &t, "push_only", false).await.unwrap();
     let gen3 = t.get_bytes(&name, MAX_BUNDLE_JSON_BYTES).await.unwrap();
-    let mut pull = run(&b, &t, 999).await;
-    assert_eq!(pull.pull().await.unwrap_err().code(), "SYNC_QUOTA_CONTINUE");
     let watermark = "SELECT highest_seen_generation FROM sync_peer_watermarks";
     let rev = "SELECT rev FROM event WHERE story_id='s' AND seq=1";
+    sync(&b, &t, "pull_only", false).await.unwrap();
     assert_eq!(count(&b, watermark).await, 3);
-    assert_eq!(count(&b, rev).await, 1);
-    t.put_bytes(&name, &gen2).await.unwrap();
-    assert_eq!(
-        sync(&b, &t, "pull_only", false).await.unwrap_err().code(),
-        "SYNC_ROLLBACK_DETECTED"
-    );
-    t.put_bytes(&name, &gen3).await.unwrap();
-    assert_eq!(
-        sync(&b, &t, "pull_only", false).await.unwrap()["blobsDownloaded"],
-        1
-    );
     assert_eq!(count(&b, rev).await, 261);
     assert_eq!(
         count(&b, "SELECT count(*) FROM event_version_ancestry").await,
         261
     );
-    // A fresh peer accepts the same digest at generation 3 and fences generation 2.
-    let (_dc, c) = device();
-    c.configure(folder(path.path(), "pass")).await.unwrap();
-    t.put_bytes(&name, &gen1).await.unwrap();
-    sync(&c, &t, "pull_only", false).await.unwrap();
-    let mut bundle: SyncBundleV1 = serde_json::from_slice(
-        &pull
-            .pin
-            .keys
-            .open(Kind::Bundle, pull.aad("bundle", &name).as_bytes(), &gen1)
-            .unwrap(),
-    )
-    .unwrap();
-    for generation in [3, 2] {
-        bundle.device_generation = generation;
-        let data = pull
-            .pin
-            .keys
-            .seal(
-                Kind::Bundle,
-                pull.aad("bundle", &name).as_bytes(),
-                &serde_json::to_vec(&bundle).unwrap(),
-            )
-            .unwrap();
-        t.put_bytes(&name, &data).await.unwrap();
-        let result = sync(&c, &t, "pull_only", false).await;
-        if generation == 3 {
-            assert_eq!(result.unwrap()["idempotentSkips"], 1)
-        } else {
-            assert_eq!(result.unwrap_err().code(), "SYNC_ROLLBACK_DETECTED")
-        }
-        assert_eq!(count(&c, watermark).await, 3);
-        assert_eq!(
-            count(&c, "SELECT applied_generation FROM sync_applied_bundles").await,
-            3
-        );
-    }
-    // Same generation, different digest must be rejected before downloading blobs.
-    t.put_bytes(&name, &gen3).await.unwrap();
+    t.put_bytes(&name, &gen2).await.unwrap();
     assert_eq!(
-        sync(&c, &t, "pull_only", false).await.unwrap_err().code(),
+        sync(&b, &t, "pull_only", false).await.unwrap_err().code(),
+        "SYNC_ROLLBACK_DETECTED"
+    );
+    // Another content under a number that was seen before.
+    let pin = pin(&a, &t).await;
+    let aad = format!("sandcastle-e2ee-v1:1:bundle:{name}:{}", pin.generation);
+    let open = |data: &[u8]| -> SyncBundleV2 {
+        let plain = pin.keys.open(Kind::Bundle, aad.as_bytes(), data).unwrap();
+        serde_json::from_slice(&plain).unwrap()
+    };
+    let seal = |value: Value| {
+        let plain = serde_json::to_vec(&value).unwrap();
+        pin.keys.seal(Kind::Bundle, aad.as_bytes(), &plain).unwrap()
+    };
+    let mut forged = open(&gen2);
+    forged.device_generation = 3;
+    t.put_bytes(&name, &seal(json!(forged))).await.unwrap();
+    assert_eq!(
+        sync(&b, &t, "pull_only", false).await.unwrap_err().code(),
         "SYNC_GENERATION_CONFLICT"
     );
-    let blob = format!("blobs/{}", sha(b"fixture"));
-    // Roll back the published bundle as well as removing the required blob.
-    t.put_bytes(&name, &gen1).await.unwrap();
-    t.delete(&blob).await.unwrap();
-    assert!(sync(&a, &t, "push_only", false).await.unwrap()["pushedBundleSha256"].is_string());
-    t.delete(&blob).await.unwrap();
-    assert_eq!(
-        sync(&c, &t, "pull_only", false).await.unwrap_err().code(),
-        "SYNC_MISSING_BLOB"
-    );
-    assert_eq!(count(&c, watermark).await, 4);
-    t.put_bytes(&name, &gen1).await.unwrap();
-    sync(&a, &t, "push_only", false).await.unwrap();
-    t.put_bytes(&blob, &[0; OVERHEAD + 7]).await.unwrap();
-    assert_eq!(
-        sync(&c, &t, "pull_only", false).await.unwrap_err().code(),
-        "SYNC_BLOB_INTEGRITY_FAILED"
-    );
-    assert_eq!(count(&c, watermark).await, 5);
-    assert_eq!(count(&c, rev).await, 1);
-    assert_eq!(count(&c, "SELECT count(*) FROM sync_blobs").await, 0);
-    let repaired = sync(&a, &t, "push_only", false).await.unwrap();
-    assert_eq!(repaired["blobsUploaded"], 1);
-    assert!(repaired["pushedBundleSha256"].is_null());
-    let mut malformed: SyncBundleV1 = serde_json::from_slice(
-        &pull
-            .pin
-            .keys
-            .open(Kind::Bundle, pull.aad("bundle", &name).as_bytes(), &gen3)
-            .unwrap(),
-    )
-    .unwrap();
-    malformed.required_blobs[0].byte_len += 1;
-    malformed.logical_digest = malformed.digest().unwrap();
-    malformed.device_generation = 6;
-    let data = pull
-        .pin
-        .keys
-        .seal(
-            Kind::Bundle,
-            pull.aad("bundle", &name).as_bytes(),
-            &serde_json::to_vec(&malformed).unwrap(),
-        )
-        .unwrap();
-    t.put_bytes(&name, &data).await.unwrap();
-    assert_eq!(
-        sync(&c, &t, "pull_only", false).await.unwrap_err().code(),
-        "SYNC_BLOB_INTEGRITY_FAILED"
-    );
-    for _ in 0..2 {
-        t.put_bytes(&name, &gen1).await.unwrap();
-        sync(&a, &t, "push_only", false).await.unwrap();
+    // Someone who made up a digest, and programs of another age.
+    let (_dc, c) = device();
+    c.configure(folder(path.path(), "pass")).await.unwrap();
+    let mut wrong = open(&gen3);
+    wrong.pieces.pop();
+    for (value, code) in [
+        (json!(wrong), "SYNC_BUNDLE_INVALID"),
+        (json!({"formatVersion": 1}), "SYNC_OTHER_DEVICE_OUTDATED"),
+        (json!({"formatVersion": 3}), "SYNC_THIS_DEVICE_OUTDATED"),
+    ] {
+        t.put_bytes(&name, &seal(value)).await.unwrap();
+        assert_eq!(
+            sync(&c, &t, "pull_only", false).await.unwrap_err().code(),
+            code
+        );
+    }
+    // A piece that is broken or gone is put back by the one who has it.
+    t.put_bytes(&name, &gen3).await.unwrap();
+    let piece = t.list("pieces/").await.unwrap();
+    let used = open(&gen3).pieces[0].sha256.clone();
+    let piece = piece.iter().find(|e| e.name.ends_with(&used)).unwrap();
+    for (bytes, code) in [
+        (
+            Some(vec![0; piece.size as usize]),
+            "SYNC_BLOB_INTEGRITY_FAILED",
+        ),
+        (None, "SYNC_MISSING_BLOB"),
+    ] {
+        match bytes {
+            Some(bytes) => drop(t.put_bytes(&piece.name, &bytes).await.unwrap()),
+            None => t.delete(&piece.name).await.unwrap(),
+        }
+        std::fs::remove_dir_all(c.data_dir.join("sync-pieces")).ok();
+        assert_eq!(
+            sync(&c, &t, "pull_only", false).await.unwrap_err().code(),
+            code
+        );
+        assert_eq!(count(&c, "SELECT count(*) FROM event").await, 0);
+        let repaired = sync(&a, &t, "push_only", false).await.unwrap();
+        assert_eq!(repaired["piecesSent"], 1);
     }
     sync(&c, &t, "pull_only", false).await.unwrap();
     assert_eq!(count(&c, rev).await, 261);

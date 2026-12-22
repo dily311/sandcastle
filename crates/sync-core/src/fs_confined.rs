@@ -3,9 +3,12 @@
 use crate::Result;
 use sha2::{Digest, Sha256};
 use std::{
+    collections::HashMap,
     fs::File,
     io::{self, Read, Write},
     path::{Component, Path, PathBuf},
+    sync::{LazyLock, Mutex},
+    time::{Duration, SystemTime},
 };
 use story_core::StoryCoreError::{self, Domain};
 #[cfg(unix)]
@@ -17,7 +20,6 @@ mod windows;
 #[cfg(windows)]
 use windows::Dir;
 
-pub const MAX_BACKUP_FILE_BYTES: usize = 128 * 1024 * 1024;
 pub const MAX_STREAMING_BACKUP_FILE_BYTES: u64 = 64 * 1024 * 1024 * 1024;
 const UNSAFE: StoryCoreError = Domain("SYNC_UNSAFE_PATH");
 const NOT_FOUND: StoryCoreError = Domain("SYNC_TARGET_NOT_FOUND");
@@ -117,6 +119,30 @@ impl Directory {
         }
         Ok((total, format!("{:x}", hasher.finalize())))
     }
+    /// The same, but a file that has not changed since it was last read is not read again.
+    /// `scope` says which folder this is.
+    pub(crate) fn known_hash(&self, scope: &str, name: &str, max: usize) -> Result<(u64, String)> {
+        type Known = HashMap<(String, String), (u64, SystemTime, String)>;
+        static KNOWN: LazyLock<Mutex<Known>> = LazyLock::new(Default::default);
+        // Two writes this close together can carry the same time.
+        const SETTLED: Duration = Duration::from_secs(3);
+        leaf(name)?;
+        let meta = self.0.file(name)?.metadata()?;
+        let (len, at) = (meta.len(), meta.modified()?);
+        let key = (scope.to_owned(), name.to_owned());
+        let known = || KNOWN.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some((_, _, hash)) = known()
+            .get(&key)
+            .filter(|(size, time, _)| (*size, *time) == (len, at) && len <= max as u64)
+        {
+            return Ok((len, hash.clone()));
+        }
+        let found = self.stream_hash(name, max)?;
+        if at.elapsed().is_ok_and(|age| age > SETTLED) && found.0 == len {
+            known().insert(key, (len, at, found.1.clone()));
+        }
+        Ok(found)
+    }
     pub(crate) fn read(&self, name: &str, max: usize) -> Result<Vec<u8>> {
         leaf(name)?;
         let file = self.0.file(name)?;
@@ -210,29 +236,12 @@ where
         PublishOutcome::FailedAfterPublish(e) => Err(e),
     }
 }
-pub fn read_external(data_dir: &Path, path: &Path, max: usize) -> Result<Vec<u8>> {
-    let (dir, name) = external(data_dir, path)?;
-    dir.read(&name, max.min(MAX_BACKUP_FILE_BYTES))
-        .map_err(|e| {
-            if e.code() == "SYNC_UNSAFE_PATH" {
-                e
-            } else {
-                Domain("BACKUP_INVALID")
-            }
-        })
-}
-pub fn write_external(data_dir: &Path, path: &Path, bytes: &[u8]) -> Result<()> {
-    if bytes.len() > MAX_BACKUP_FILE_BYTES {
-        return Err(Domain("BACKUP_INVALID"));
-    }
-    let (dir, name) = external(data_dir, path)?;
-    dir.write(&name, bytes, true)?;
-    Ok(())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    fn write_external(data_dir: &Path, path: &Path, bytes: &[u8]) -> Result<()> {
+        write_external_stream(data_dir, path, |file| Ok(file.write_all(bytes)?))
+    }
     #[test]
     fn replacement_create_only_and_exclusion() {
         let base = tempfile::tempdir().unwrap();

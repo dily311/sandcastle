@@ -1,6 +1,7 @@
 <script lang="ts">
 	import type { SyncConflictActionV1 as Action, SyncMergeRecordV1_Serialize as Conflict, SyncOAuthStartResultV1 as Login, SyncStatusV1_Serialize as Status, SyncTargetKindV1 as Target } from "$/lib/bindings";
 	import { useApp } from "$/app/state.svelte";
+	import { explain } from "$/i18n/errors";
 	import { language, t } from "$/i18n/index.svelte";
 	import Button from "$/ui/Button.svelte";
 	import Dialog from "$/ui/Dialog.svelte";
@@ -126,7 +127,7 @@
 				<Row label={t("sync.now")} help={status.lastSyncAtMs ? t("sync.last", { time: ago(Number(status.lastSyncAtMs), language()) }) : t("sync.never")}><Button look="primary" disabled={!ready || running} onclick={() => (status!.lastSyncAtMs ? sync() : (asking = true))}>{t(running ? "sync.running" : "sync.start")}</Button></Row>
 				{#if pictures.restored}<p class="note">{t("sync.restored", { count: String(pictures.restored) })}</p>{/if}
 				{#if pictures.lost}<p role="alert" class="problem">{t("sync.lost", { count: String(pictures.lost) })}</p>{/if}
-				{#if status.lastSyncError}<p role="alert" class="problem">{status.lastSyncError}</p>{/if}
+				{#if status.lastSyncError}<p role="alert" class="problem">{explain({ code: status.lastSyncError })}</p>{/if}
 			</Group>
 		{/if}
 		{#if conflicts.length}

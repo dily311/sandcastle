@@ -2,15 +2,15 @@
 //! changes before Prepared::apply are local export bookkeeping, authenticated
 //! key pins, transfer evidence, generation reservations and peer watermarks.
 use crate::{
-    blobs::{self, Blob, ANCESTRY, INTEGRITY},
+    blobs::{self, Blob, INTEGRITY},
     config::{Config, Context, CHANGED, NOT_CONFIGURED},
     crypto::{self, Keys, Kind, OVERHEAD},
-    invalid, merge, sha,
+    invalid, memory, merge, sha,
     target::{
         self, FolderTarget, GoogleDriveTarget, RemoteEntry, SyncTarget, CONFLICT,
         MAX_BUNDLE_JSON_BYTES, META, REMOTE,
     },
-    Result,
+    Result, TOO_LARGE,
 };
 use base64::{engine::general_purpose::STANDARD, Engine};
 use rusqlite::{params, OptionalExtension, Transaction};
@@ -19,6 +19,8 @@ use serde_json::{json, Value};
 use std::{
     collections::{HashMap, HashSet},
     future::Future,
+    path::Path,
+    sync::Mutex,
 };
 use story_core::{
     new_id, now_ms,
@@ -27,78 +29,72 @@ use story_core::{
 mod handshake;
 mod pull;
 mod push;
+mod store;
 #[cfg(test)]
 mod tests;
 
 pub const MAX_REMOTE_DEVICES_PER_RUN: usize = 64;
-pub const MAX_RUN_BUNDLE_BYTES: usize = 64 * 1024 * 1024;
-pub const MAX_RUN_BLOB_COUNT: usize = 1000;
-pub const MAX_RUN_BLOB_BYTES: usize = 128 * 1024 * 1024;
-const CONTINUE: StoryCoreError = Domain("SYNC_QUOTA_CONTINUE");
+const FORMAT: u16 = 2;
+const BLOBS: &str = "sync_remote_blobs";
+const PIECES: &str = "sync_remote_pieces";
 const MISSING: StoryCoreError = Domain("SYNC_MISSING_BLOB");
 
-#[derive(Default)]
-struct Usage {
-    bundle_bytes: usize,
-    blob_count: usize,
-    blob_bytes: usize,
-}
-impl Usage {
-    fn bundle(&mut self, bytes: usize) -> Result<()> {
-        self.bundle_bytes = self
-            .bundle_bytes
-            .checked_add(bytes)
-            .filter(|n| *n <= MAX_RUN_BUNDLE_BYTES)
-            .ok_or_else(invalid)?;
-        Ok(())
-    }
-    fn blob(&mut self, len: usize) -> Result<()> {
-        self.blob_count = self
-            .blob_count
-            .checked_add(1)
-            .filter(|n| *n <= MAX_RUN_BLOB_COUNT)
-            .ok_or(CONTINUE)?;
-        self.blob_bytes = self
-            .blob_bytes
-            .checked_add(len)
-            .filter(|n| *n <= MAX_RUN_BLOB_BYTES)
-            .ok_or(CONTINUE)?;
-        Ok(())
-    }
-}
-
+/// A part of what a device has, named by its content.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct SyncBundleV1 {
+pub struct Piece {
+    pub sha256: String,
+    pub byte_len: usize,
+}
+/// What a device has. The pieces themselves lie next to it.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SyncBundleV2 {
     pub format_version: u16,
     pub device_id: String,
     pub device_generation: u64,
+    pub database_id: String,
+    pub restore_generation: i64,
     pub key_generation_id: String,
     pub key_fingerprint: String,
     pub exported_at_ms: i64,
     pub logical_digest: String,
     pub required_blobs: Vec<Blob>,
-    #[serde(flatten)]
-    pub domain: merge::Domain,
+    pub pieces: Vec<Piece>,
+    /// Pieces of the version before, for whoever is still reading it.
+    pub retired: Vec<String>,
 }
-impl SyncBundleV1 {
+impl SyncBundleV2 {
     fn digest(&self) -> Result<String> {
-        Ok(sha(&serde_json::to_vec(&(
+        let content = (
+            &self.database_id,
+            self.restore_generation,
             &self.required_blobs,
-            &self.domain,
-        ))
-        .map_err(|_| invalid())?))
+            &self.pieces,
+        );
+        Ok(sha(&serde_json::to_vec(&content).map_err(|_| invalid())?))
     }
 }
+struct Received {
+    domain: merge::Domain,
+    memories: Mutex<rusqlite::Connection>,
+}
 struct Staged {
-    bundle: SyncBundleV1,
+    bundle: SyncBundleV2,
     hash: String,
-    skip: bool,
+    /// None when it has been taken over before.
+    received: Option<Received>,
 }
 pub struct Prepared {
     cfg: Config,
+    key_generation: String,
     mode: String,
     pushed: Option<String>,
+    /// Pictures read from the remote, and their versions there.
+    fetched: Vec<(String, String)>,
+    /// Pieces sent and received.
+    sent: u32,
+    received: u32,
     uploaded: u32,
     downloaded: u32,
     restored: u32,
@@ -114,23 +110,34 @@ impl Prepared {
         for staged in self
             .staged
             .iter()
-            .filter(|s| s.skip)
-            .chain(self.staged.iter().filter(|s| !s.skip))
+            .filter(|s| s.received.is_none())
+            .chain(self.staged.iter().filter(|s| s.received.is_some()))
         {
             let bundle = &staged.bundle;
             let skip = pull::watermark(tx, &self.cfg.target_key, bundle)?;
-            let stats = if staged.skip {
+            let stats = if let Some(received) = &staged.received {
+                for blob in &bundle.required_blobs {
+                    blob.register(tx)?
+                }
+                applied += 1;
+                let before = memory::forks(tx)?;
+                let domain = &received.domain;
+                let mut stats = merge::apply(tx, domain, &bundle.device_id, run_id, &mut quota)?;
+                let peer = memory::Peer {
+                    database_id: &bundle.database_id,
+                    generation: bundle.restore_generation,
+                    device_id: &bundle.device_id,
+                    rows: &*received.memories.lock().map_err(|_| invalid())?,
+                    domain,
+                };
+                stats.conflicts += memory::merge(tx, &peer, &stats.routes, &before, run_id)?;
+                stats
+            } else {
                 if !skip {
                     return Err(CHANGED);
                 }
                 skips += 1;
                 merge::Stats::default()
-            } else {
-                for blob in &bundle.required_blobs {
-                    blob.register(tx)?
-                }
-                applied += 1;
-                merge::apply(tx, &bundle.domain, &bundle.device_id, run_id, &mut quota)?
             };
             events += stats.events;
             forks += stats.forks;
@@ -142,6 +149,21 @@ impl Prepared {
                 events_merged=excluded.events_merged,forks_created=excluded.forks_created,conflicts_recorded=excluded.conflicts_recorded,applied_at=excluded.applied_at",
                 params![self.cfg.target_key,bundle.key_generation_id,bundle.device_id,bundle.device_generation as i64,bundle.logical_digest,staged.hash,bundle.exported_at_ms,stats.events,stats.forks,stats.conflicts,now_ms()])?;
         }
+        for (hash, version) in &self.fetched {
+            if tx
+                .prepare_cached("SELECT 1 FROM sync_blobs WHERE sha256=?")?
+                .exists([hash])?
+            {
+                push::evidence(
+                    tx,
+                    BLOBS,
+                    &self.cfg.target_key,
+                    &self.key_generation,
+                    hash,
+                    version,
+                )?;
+            }
+        }
         let now = now_ms();
         let status = if forks > 0 || edits > 0 {
             "conflict_forked"
@@ -151,7 +173,7 @@ impl Prepared {
         tx.execute("UPDATE sync_device_config SET last_sync_at_ms=?1,last_sync_status=?2,last_sync_error=NULL,updated_at=?1 WHERE id=1",(now,status))?;
         Ok(
             json!({"syncRunId":run_id,"targetKind":self.cfg.target_kind,"mode":self.mode,
-            "pushedBundleSha256":self.pushed,"blobsUploaded":self.uploaded,"blobsDownloaded":self.downloaded,"blobsRestored":self.restored,"blobsLost":self.lost,
+            "pushedBundleSha256":self.pushed,"piecesSent":self.sent,"piecesReceived":self.received,"blobsUploaded":self.uploaded,"blobsDownloaded":self.downloaded,"blobsRestored":self.restored,"blobsLost":self.lost,
             "bundlesApplied":applied,"idempotentSkips":skips,"eventsMerged":events,"autoForksCreated":forks,
             "editConflictsRecorded":edits,"completedAtMs":now.to_string()}),
         )
@@ -167,8 +189,13 @@ struct Run<'a> {
     ctx: &'a Context,
     target: &'a dyn SyncTarget,
     pin: Pin,
-    usage: Usage,
     prepared: Prepared,
+    /// Pieces this device listed two versions ago.
+    garbage: Vec<String>,
+    /// The pieces of this device.
+    own: HashSet<String>,
+    /// What lies on the remote, read once when something is needed from there.
+    listing: tokio::sync::OnceCell<HashMap<String, Vec<RemoteEntry>>>,
 }
 impl Run<'_> {
     fn aad(&self, kind: &str, name: &str) -> String {
@@ -244,8 +271,12 @@ pub async fn prepare_with_target(
     let pin = handshake::open(ctx, cfg, target, initialize, &mut auth).await?;
     let prepared = Prepared {
         cfg: cfg.clone(),
+        key_generation: pin.generation.clone(),
         mode: mode.to_string(),
         pushed: None,
+        fetched: vec![],
+        sent: 0,
+        received: 0,
         uploaded: 0,
         downloaded: 0,
         restored: 0,
@@ -257,7 +288,9 @@ pub async fn prepare_with_target(
         target,
         pin,
         prepared,
-        usage: Usage::default(),
+        garbage: vec![],
+        own: HashSet::new(),
+        listing: Default::default(),
     };
     if mode != "pull_only" {
         run.push(&mut auth).await?

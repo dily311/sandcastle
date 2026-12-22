@@ -231,7 +231,8 @@ pub fn purge_family(
     logical: &str,
 ) -> Result<()> {
     for member in conflict_family_stories(tx, id)? {
-        let mut stmt=tx.prepare("SELECT seq,uid,origin_uid FROM event WHERE story_id=?1 AND purged=0 AND (uid=?2 OR origin_uid=?2)")?;
+        let mut stmt=tx.prepare("SELECT seq,uid,origin_uid FROM event WHERE uid=?2 AND +story_id=?1 AND purged=0
+            UNION SELECT seq,uid,origin_uid FROM event WHERE origin_uid=?2 AND +story_id=?1 AND purged=0")?;
         let rows = stmt
             .query_map((&member, logical), |r| {
                 Ok((
@@ -471,6 +472,89 @@ fn visible(
         events.reverse();
     }
     Ok(events)
+}
+
+/// Hands over the readable events of `range` one by one, until `take` has enough and says false.
+pub fn walk(
+    tx: &Transaction<'_>,
+    id: &str,
+    channel: &str,
+    viewers: &[String],
+    range: (i64, i64),
+    newest_first: bool,
+    mut take: impl FnMut(EventRecord) -> Result<bool>,
+) -> Result<()> {
+    const PAGE: u32 = 512;
+    let order = if newest_first { "DESC" } else { "ASC" };
+    let mut stmt = tx.prepare_cached(&format!(
+        "{LINE}{WINS} SELECT * FROM wins w WHERE deleted=0 AND purged=0 AND channel=?4
+         AND NOT EXISTS(SELECT value FROM json_each(?5) EXCEPT SELECT value FROM json_each(w.audience))
+         ORDER BY seq {order}"
+    ))?;
+    let viewers = serde_json::json!(viewers);
+    let (lo, hi) = (range.0.max(FIRST_SEQ), range.1.min(tip_seq(tx, id)?));
+    for (lo, hi) in seq_windows(lo, hi, PAGE, newest_first) {
+        let mut rows = stmt.query(params![id, lo, hi, channel, viewers])?;
+        while let Some(row) = rows.next()? {
+            if !take(event_row(id, row)?)? {
+                return Ok(());
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Readable events among the positions that `candidates` finds in the line, newest first.
+fn picked(
+    tx: &Transaction<'_>,
+    id: &str,
+    candidates: &[&str],
+    wanted: &str,
+    mut take: impl FnMut(EventRecord) -> Result<bool>,
+) -> Result<()> {
+    // Each condition has its own query, because an OR would read the whole story.
+    let found = candidates.iter().map(|candidate| {
+        format!(
+            "SELECT e.seq FROM line l CROSS JOIN event e
+             ON e.story_id=l.story_id AND e.seq<=l.upto_seq AND {candidate}"
+        )
+    });
+    let found = found.collect::<Vec<_>>().join(" UNION ");
+    let mut stmt = tx.prepare_cached(&format!(
+        "{LINE} SELECT DISTINCT seq FROM ({found}) ORDER BY seq DESC"
+    ))?;
+    let mut rows = stmt.query(params![id, wanted])?;
+    while let Some(row) = rows.next()? {
+        let e = winner(tx, id, row.get(0)?)?;
+        if !e.deleted && !e.purged && !take(e)? {
+            break;
+        }
+    }
+    Ok(())
+}
+/// The readable scene events of one kind, oldest first.
+pub fn scenes_of_kind(tx: &Transaction<'_>, id: &str, kind: &str) -> Result<Vec<EventRecord>> {
+    let mut out = vec![];
+    picked(tx, id, &["e.kind=?2"], kind, |e| {
+        if e.kind == kind && e.channel == "scene" {
+            out.push(e);
+        }
+        Ok(true)
+    })?;
+    out.reverse();
+    Ok(out)
+}
+/// The readable events outside of `channel`, newest first, until `take` says false.
+pub fn walk_outside(
+    tx: &Transaction<'_>,
+    id: &str,
+    channel: &str,
+    mut take: impl FnMut(EventRecord) -> Result<bool>,
+) -> Result<()> {
+    let elsewhere = &["e.channel<?2", "e.channel>?2"];
+    picked(tx, id, elsewhere, channel, |e| {
+        Ok(e.channel == channel || take(e)?)
+    })
 }
 
 pub fn timeline(
@@ -753,7 +837,8 @@ pub fn find_user_event_for_request(
         let k = match routed {
             Some(k) => k,
             None => {
-                let Some(k)=tx.query_row("SELECT seq FROM event WHERE story_id=?1 AND (uid=?2 OR origin_uid=?2) ORDER BY uid=?2 DESC LIMIT 1",(&id,&uid),|r|r.get(0)).optional()? else{return Ok(None)};
+                let Some(k)=tx.query_row("SELECT seq FROM (SELECT seq,1 own FROM event WHERE uid=?2 AND +story_id=?1
+                    UNION SELECT seq,0 FROM event WHERE origin_uid=?2 AND +story_id=?1) ORDER BY own DESC,seq LIMIT 1",(&id,&uid),|r|r.get(0)).optional()? else{return Ok(None)};
                 k
             }
         };

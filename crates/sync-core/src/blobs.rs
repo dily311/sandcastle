@@ -11,8 +11,6 @@ use story_core::{
 };
 
 pub const MAX_BLOB_BYTES: usize = 16 * 1024 * 1024;
-pub const MAX_ANCESTRY_CHUNK_BYTES: usize = 1024 * 1024;
-pub const ANCESTRY: &str = "application/x-sandcastle-ancestry-chunk+json";
 pub(crate) const INTEGRITY: StoryCoreError = Domain("SYNC_BLOB_INTEGRITY_FAILED");
 const CORRUPTED: StoryCoreError = Domain("BLOB_CORRUPTED");
 pub fn valid_hash(hash: &str) -> bool {
@@ -43,7 +41,7 @@ pub fn read(data_dir: &Path, hash: &str) -> Result<Vec<u8>> {
 }
 pub fn verify_hash(data_dir: &Path, hash: &str, expected_len: usize) -> Result<()> {
     let (len, digest) = dir(data_dir, hash)?
-        .stream_hash(hash, MAX_BLOB_BYTES)
+        .known_hash(&data_dir.to_string_lossy(), hash, MAX_BLOB_BYTES)
         .map_err(|e| match e {
             StoryCoreError::Io(e) if e.kind() == io::ErrorKind::NotFound => {
                 Domain("BLOB_NOT_FOUND")
@@ -98,7 +96,6 @@ impl Blob {
             || self.mime_type.trim().is_empty()
             || self.mime_type.len() > 256
             || self.byte_len > MAX_BLOB_BYTES
-            || (self.mime_type == ANCESTRY && self.byte_len > MAX_ANCESTRY_CHUNK_BYTES)
         {
             return Err(invalid());
         }
@@ -119,8 +116,10 @@ impl Blob {
         })
     }
     pub(crate) fn all(tx: &Transaction) -> Result<Vec<Self>> {
-        let mut stmt=tx.prepare("SELECT sha256,mime_type,byte_len,created_at FROM sync_blobs WHERE mime_type<>? ORDER BY sha256")?;
-        let rows = stmt.query_map([ANCESTRY], Self::row)?;
+        let mut stmt = tx.prepare(
+            "SELECT sha256,mime_type,byte_len,created_at FROM sync_blobs ORDER BY sha256",
+        )?;
+        let rows = stmt.query_map([], Self::row)?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
     pub(crate) fn load(&self, path: &Path) -> Result<Vec<u8>> {
@@ -136,7 +135,7 @@ impl Context {
         if data_b64.len() > MAX_BLOB_BYTES.div_ceil(3) * 4 {
             return Err(Domain("BLOB_TOO_LARGE"));
         }
-        if mime_type.trim().is_empty() || mime_type.len() > 256 || mime_type == ANCESTRY {
+        if mime_type.trim().is_empty() || mime_type.len() > 256 {
             return Err(INVALID);
         }
         let bytes = STANDARD.decode(data_b64).map_err(|_| INVALID)?;

@@ -87,6 +87,30 @@ impl EventMutationHook for MemoryMutationHook {
     }
 }
 
+/// Drops what the AI wrote from one reading, and all that was made out of it.
+pub fn forget_reading(
+    tx: &Transaction<'_>,
+    story: &str,
+    span: &str,
+    written: &[(String, String)],
+    rev: i64,
+    seq: i64,
+) -> Result<()> {
+    tx.execute(
+        "INSERT OR IGNORE INTO memory_extraction_span_invalidations VALUES(?,?,?,?)",
+        params![span, story, rev, seq],
+    )?;
+    let ids: Vec<_> = written.iter().map(|(_, id)| id.as_str()).collect();
+    invalidate_downstream_from_versions(tx, story, &ids, rev, seq)?;
+    for (kind, id) in written {
+        tx.execute(
+            "INSERT OR IGNORE INTO memory_invalidations VALUES(?,?,?,?,?)",
+            params![kind, id, story, rev, seq],
+        )?;
+    }
+    Ok(())
+}
+
 fn witness_table(kind: &str) -> Option<(&'static str, &'static str)> {
     match kind {
         "short_term_note" => Some(("short_term_note_witnesses", "note_id")),

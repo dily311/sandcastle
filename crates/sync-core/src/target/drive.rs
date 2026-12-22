@@ -299,7 +299,6 @@ impl SyncTarget for GoogleDriveTarget {
         let mut metadata = None;
         let mut token = None::<String>;
         let mut seen = HashSet::new();
-        let mut count = 0usize;
         loop {
             let mut req = self.client.get(format!("{}/files", self.api)).query(&[
                 ("spaces", "appDataFolder"),
@@ -313,10 +312,6 @@ impl SyncTarget for GoogleDriveTarget {
             let page: Page =
                 serde_json::from_slice(&bounded(self.send(req).await?, 4 * 1024 * 1024).await?)
                     .map_err(|_| REMOTE)?;
-            count = count.checked_add(page.files.len()).ok_or_else(invalid)?;
-            if count > MAX_REMOTE_LIST_ENTRIES {
-                return Err(invalid());
-            }
             for f in page.files {
                 let name = f.get("name").and_then(|v| v.as_str()).ok_or(REMOTE)?;
                 if !(if prefix.ends_with('/') {
@@ -343,7 +338,7 @@ impl SyncTarget for GoogleDriveTarget {
             let Some(next) = page.next_page_token else {
                 break;
             };
-            if seen.len() >= MAX_REMOTE_LIST_ENTRIES || !seen.insert(next.clone()) {
+            if !seen.insert(next.clone()) {
                 return Err(REMOTE);
             }
             token = Some(next)

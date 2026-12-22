@@ -189,6 +189,14 @@ impl Merge<'_, '_> {
         )?;
         Ok(())
     }
+    /// Whether this very version is already here. It is, for nearly everything in a later sync.
+    fn same(&self, id: &str, r: &Event) -> Result<bool> {
+        let mut here = self.tx.prepare_cached(
+            "SELECT 1 FROM event e JOIN event_version_ancestry v USING(story_id,seq,rev)
+             WHERE e.story_id=? AND e.seq=? AND e.uid=? AND v.version_hash=?",
+        )?;
+        Ok(here.exists((id, r.row.seq, &r.row.uid, &r.version_hash))?)
+    }
     pub(super) fn events(&mut self, s: &Story) -> Result<()> {
         let id = s.id()?;
         let mut target = id.to_owned();
@@ -197,6 +205,10 @@ impl Merge<'_, '_> {
         if let Some(positions) = self.domain.index().positions.get(id) {
             for (&k, &i) in positions {
                 let r = &self.domain.events[i];
+                if target == id && self.same(id, r)? {
+                    self.stats.routes.insert((id.into(), k), target.clone());
+                    continue;
+                }
                 if !r.row.purged {
                     sc::validate_historical_event_import(
                         self.tx,
@@ -245,7 +257,8 @@ impl Merge<'_, '_> {
             let mut matches = Vec::new();
             let mut live = Vec::new();
             for branch in &family {
-                let mut q=tx.prepare("SELECT uid,origin_uid,purged,seq FROM event WHERE story_id=?1 AND (uid=?2 OR origin_uid=?2)")?;
+                let mut q=tx.prepare("SELECT uid,origin_uid,purged,seq FROM event WHERE uid=?2 AND +story_id=?1
+                    UNION SELECT uid,origin_uid,purged,seq FROM event WHERE origin_uid=?2 AND +story_id=?1")?;
                 let mut rows = q.query((branch, logical))?;
                 while let Some(row) = rows.next()? {
                     if identity(

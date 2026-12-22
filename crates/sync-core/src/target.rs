@@ -11,8 +11,9 @@ mod drive;
 pub(crate) use drive::validate_token;
 pub use drive::GoogleDriveTarget;
 
-pub const MAX_REMOTE_LIST_ENTRIES: usize = 5000;
 pub const MAX_BUNDLE_JSON_BYTES: usize = 32 * 1024 * 1024;
+/// One line can be this long. Pieces are otherwise about a megabyte.
+pub const MAX_PIECE_BYTES: usize = 40 * 1024 * 1024;
 pub const MAX_META_BYTES: usize = 64 * 1024;
 pub const META: &str = "meta/sync_meta.json";
 pub(crate) const REMOTE: StoryCoreError = Domain("SYNC_REMOTE_ERROR");
@@ -65,6 +66,8 @@ fn limit(name: &str) -> Result<usize> {
         Ok(MAX_META_BYTES)
     } else if device(name).is_some() {
         Ok(MAX_BUNDLE_JSON_BYTES + OVERHEAD)
+    } else if name.strip_prefix("pieces/").is_some_and(valid_hash) {
+        Ok(MAX_PIECE_BYTES + OVERHEAD)
     } else if name.strip_prefix("blobs/").is_some_and(valid_hash) {
         Ok(MAX_BLOB_BYTES + OVERHEAD)
     } else {
@@ -72,7 +75,7 @@ fn limit(name: &str) -> Result<usize> {
     }
 }
 fn validate_prefix(prefix: &str) -> Result<()> {
-    if matches!(prefix, "devices/" | "blobs/") {
+    if matches!(prefix, "devices/" | "blobs/" | "pieces/") {
         return Ok(());
     }
     limit(prefix).map(|_| ())
@@ -103,10 +106,14 @@ impl FolderTarget {
         Ok(dir.write(leaf, data, replace)?.then(|| sha(data)))
     }
 }
-fn hash_chunk(dir: &Directory, chunk: &[(String, String, usize)]) -> Result<Vec<RemoteEntry>> {
+fn hash_chunk(
+    scope: &str,
+    dir: &Directory,
+    chunk: &[(String, String, usize)],
+) -> Result<Vec<RemoteEntry>> {
     let mut out = Vec::with_capacity(chunk.len());
     for (leaf, name, cap) in chunk {
-        let (size, version_tag) = dir.stream_hash(leaf, *cap)?;
+        let (size, version_tag) = dir.known_hash(scope, leaf, *cap)?;
         out.push(RemoteEntry {
             name: name.clone(),
             size,
@@ -130,24 +137,27 @@ impl SyncTarget for FolderTarget {
         validate_prefix(prefix)?;
         let (parent, filter) = prefix.split_once('/').ok_or(UNSAFE)?;
         let dir = self.root.child(parent)?;
+        let scope = format!("{}/{parent}", self.key);
         let mut items = Vec::new();
-        for leaf in dir.list(MAX_REMOTE_LIST_ENTRIES)? {
-            if !filter.is_empty() && leaf != filter {
-                continue;
-            }
+        let leaves = match filter {
+            "" => dir.list(usize::MAX)?,
+            name if dir.len(name).is_ok() => vec![name.to_owned()],
+            _ => vec![],
+        };
+        for leaf in leaves {
             let name = format!("{parent}/{leaf}");
             let Ok(cap) = limit(&name) else { continue };
             items.push((leaf, name, cap));
         }
         if items.len() < 8 {
-            return hash_chunk(&dir, &items);
+            return hash_chunk(&scope, &dir, &items);
         }
         let workers = std::thread::available_parallelism()
             .map(|n| n.get().min(8))
             .unwrap_or(4)
             .min(items.len());
         let chunk_size = items.len().div_ceil(workers);
-        let dir_ref = &dir;
+        let (dir_ref, folder) = (&dir, scope.as_str());
         enum ChunkWork<'scope> {
             Spawned(std::thread::ScopedJoinHandle<'scope, Result<Vec<RemoteEntry>>>),
             Inline(Result<Vec<RemoteEntry>>),
@@ -156,10 +166,10 @@ impl SyncTarget for FolderTarget {
             let mut tasks = Vec::with_capacity(workers);
             for chunk in items.chunks(chunk_size) {
                 match std::thread::Builder::new()
-                    .spawn_scoped(scope, move || hash_chunk(dir_ref, chunk))
+                    .spawn_scoped(scope, move || hash_chunk(folder, dir_ref, chunk))
                 {
                     Ok(handle) => tasks.push(ChunkWork::Spawned(handle)),
-                    Err(_) => tasks.push(ChunkWork::Inline(hash_chunk(dir_ref, chunk))),
+                    Err(_) => tasks.push(ChunkWork::Inline(hash_chunk(folder, dir_ref, chunk))),
                 }
             }
             let mut all = Vec::with_capacity(items.len());

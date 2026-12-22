@@ -4,6 +4,8 @@ pub use story_core::Result;
 pub fn invalid() -> story_core::StoryCoreError {
     story_core::StoryCoreError::Domain("SYNC_BUNDLE_INVALID")
 }
+pub(crate) const TOO_LARGE: story_core::StoryCoreError =
+    story_core::StoryCoreError::Domain("SYNC_TOO_LARGE");
 pub fn sha(bytes: &[u8]) -> String {
     use sha2::{Digest, Sha256};
     format!("{:x}", Sha256::digest(bytes))
@@ -31,6 +33,8 @@ pub fn migrations() -> Vec<story_core::SchemaMigration> {
         STORY_CARDS_MIGRATION,
         part(12, "0012_model_prices_v1", provider_core::MODEL_PRICES_SQL),
         THEMES_MIGRATION,
+        SYNC_PIECES_MIGRATION,
+        EVENT_LOOKUP_MIGRATION,
     ]
 }
 pub fn open_db(dir: &std::path::Path) -> Result<story_core::StoryDbActor> {
@@ -51,6 +55,7 @@ pub mod config;
 pub mod crypto;
 pub mod engine;
 pub mod fs_confined;
+mod memory;
 pub mod merge;
 pub mod oauth;
 pub mod target;

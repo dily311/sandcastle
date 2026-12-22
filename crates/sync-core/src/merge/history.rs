@@ -17,18 +17,12 @@ pub(super) struct Event {
     pub origin_device_id: Option<String>,
     pub version_hash: String,
     pub version_history: Vec<Version>,
-    ancestry_head_chunk_sha256: Option<String>,
     pub swipes: Vec<sc::SyncSwipe>,
     pub thread_event: Option<(String, String, String)>,
+    /// Point at memories, whose ids may differ on another device. They travel with the memories.
+    #[serde(skip)]
     pub usages: Vec<(i64, String, String, String, String)>,
 }
-#[derive(Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct Chunk {
-    entries: Vec<Version>,
-    prev_chunk_sha256: Option<String>,
-}
-
 impl Event {
     pub fn load(tx: &Transaction<'_>, story: &str, k: i64) -> Result<Self> {
         let row = winner(tx, story, k)?;
@@ -48,7 +42,6 @@ impl Event {
             version_hash,
             version_history,
             origin_device_id,
-            ancestry_head_chunk_sha256: None,
             swipes,
             thread_event,
             usages,
@@ -78,7 +71,6 @@ impl Event {
     pub fn validate(&self) -> Result<()> {
         let e = &self.row;
         if e.uid.trim().is_empty()
-            || self.ancestry_head_chunk_sha256.is_some()
             || e.audience_ids.windows(2).any(|p| p[0] >= p[1])
             || self.swipes.windows(2).any(|p| p[0].0 >= p[1].0)
             || (e.purged
@@ -200,66 +192,4 @@ fn is_hash(s: &str) -> bool {
     s.len() == 64
         && s.bytes()
             .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
-}
-impl Domain {
-    pub fn split_chunks(&mut self) -> Result<Vec<(String, Vec<u8>)>> {
-        let mut blobs = BTreeMap::new();
-        for e in &mut self.events {
-            let n = e.version_history.len().saturating_sub(256);
-            if n == 0 {
-                continue;
-            }
-            let rest = e.version_history.split_off(n);
-            let older = std::mem::replace(&mut e.version_history, rest);
-            for versions in older.chunks(3072) {
-                let chunk = Chunk {
-                    entries: versions.to_vec(),
-                    prev_chunk_sha256: e.ancestry_head_chunk_sha256.take(),
-                };
-                let data = serde_json::to_vec(&chunk).map_err(|_| invalid())?;
-                if data.len() > 1024 * 1024 {
-                    return Err(invalid());
-                }
-                let hash = sha(&data);
-                e.ancestry_head_chunk_sha256 = Some(hash.clone());
-                blobs.insert(hash, data);
-            }
-        }
-        Ok(blobs.into_iter().collect())
-    }
-    pub fn expand_chunks(&mut self, mut read: impl FnMut(&str) -> Result<Vec<u8>>) -> Result<()> {
-        for e in &mut self.events {
-            if e.version_history.len() > 256
-                || (e.ancestry_head_chunk_sha256.is_some() && e.version_history.len() != 256)
-            {
-                return Err(invalid());
-            }
-            let mut seen = HashSet::new();
-            let mut chunks = Vec::new();
-            while let Some(hash) = e.ancestry_head_chunk_sha256.take() {
-                if !is_hash(&hash) || !seen.insert(hash.clone()) {
-                    return Err(invalid());
-                }
-                let bytes = read(&hash)?;
-                if bytes.len() > 1024 * 1024 || sha(&bytes) != hash {
-                    return Err(invalid());
-                }
-                let chunk: Chunk = serde_json::from_slice(&bytes).map_err(|_| invalid())?;
-                if chunk.entries.is_empty() || chunk.entries.len() > 4096 {
-                    return Err(invalid());
-                }
-                chunks.push(chunk.entries);
-                e.ancestry_head_chunk_sha256 = chunk.prev_chunk_sha256;
-            }
-            if !chunks.is_empty() {
-                e.version_history = chunks
-                    .into_iter()
-                    .rev()
-                    .flatten()
-                    .chain(std::mem::take(&mut e.version_history))
-                    .collect();
-            }
-        }
-        Ok(())
-    }
 }

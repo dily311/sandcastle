@@ -9,16 +9,16 @@ async fn exact_materialization_boundaries_include_metadata_swipes_and_prior_bund
     let e = &mut domain.events[0];
     e.swipes.push((0, "other".into(), true));
     let mut quota = Quota {
-        events: 49_999,
-        bytes: 64 * 1024 * 1024 - e.row.body.len() - e.row.meta_json.len() - 5,
+        events: MAX_EVENTS - 1,
+        bytes: MAX_BYTES - e.row.body.len() - e.row.meta_json.len() - 5,
     };
     quota.charge(e).unwrap();
-    assert_eq!((quota.events, quota.bytes), (50_000, 64 * 1024 * 1024));
+    assert_eq!((quota.events, quota.bytes), (MAX_EVENTS, MAX_BYTES));
     quota.bytes = 0;
-    assert_eq!(quota.charge(e).unwrap_err().code(), "SYNC_BUNDLE_INVALID");
+    assert_eq!(quota.charge(e).unwrap_err().code(), "SYNC_TOO_LARGE");
     quota.events = 0;
-    quota.bytes = 64 * 1024 * 1024 - e.row.body.len() - e.row.meta_json.len();
-    assert_eq!(quota.charge(e).unwrap_err().code(), "SYNC_BUNDLE_INVALID");
+    quota.bytes = MAX_BYTES - e.row.body.len() - e.row.meta_json.len();
+    assert_eq!(quota.charge(e).unwrap_err().code(), "SYNC_TOO_LARGE");
 }
 
 #[tokio::test]

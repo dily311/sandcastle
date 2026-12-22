@@ -173,7 +173,7 @@ pub(crate) async fn export(store: &StoryStore, input: BackupExportInputV1) -> s:
         .db
         .execute_control_write(move |tx| {
             let missing = backup::missing_blobs(tx, &dir)?;
-            Ok((backup::snapshot_without(tx, &missing)?, missing.len() as u32))
+            Ok((backup::snapshot(tx, &dir, &missing)?, missing.len() as u32))
         })
         .await?;
     blocking(move || {
@@ -192,6 +192,7 @@ pub(crate) async fn export(store: &StoryStore, input: BackupExportInputV1) -> s:
             memory_items_count: m.memory_items_count,
             blobs_count: m.blobs_count,
             blobs_lost,
+            used_percent: out.used_percent,
             exported_at_ms: m.exported_at_ms.to_string(),
         })
     })

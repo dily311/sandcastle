@@ -39,9 +39,10 @@
 		work("export", "data.backupFailed", async () => {
 			const name = `sandcastle-${stamp()}.scbackup`;
 			const path = await commands.fileOutV1(name);
-			const { blobsLost } = await commands.backupExportV1({ destPath: path, passphrase: passphrase || null });
+			const { blobsLost, usedPercent } = await commands.backupExportV1({ destPath: path, passphrase: passphrase || null });
 			await saveWritten(commands, path, name, "application/octet-stream");
 			if (blobsLost) showInfo(t("data.lost", { count: String(blobsLost) }));
+			if (usedPercent >= 80) showInfo(t("data.filling", { percent: String(usedPercent) }));
 			passphrase = "";
 		});
 	const archive = () =>

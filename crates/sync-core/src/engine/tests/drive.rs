@@ -17,7 +17,6 @@ struct Remote {
     duplicate_on: Option<usize>,
     lists: usize,
     publications: usize,
-    deletes: usize,
 }
 fn info(name: &str, bytes: &[u8]) -> Value {
     json!({"name":name,"id":sha(name.as_bytes()),"size":bytes.len().to_string(),"headRevisionId":"r","sha256Checksum":sha(bytes)})
@@ -34,7 +33,8 @@ impl Remote {
         let args: HashMap<_, _> = url.query_pairs().collect();
         let path = url.path();
         if method == "DELETE" {
-            self.deletes += 1;
+            self.files
+                .retain(|name, _| !path.ends_with(&sha(name.as_bytes())));
             return ok(json!({}));
         }
         if path == "/token" {
@@ -264,7 +264,8 @@ async fn drive_two_devices_repair_versions_and_stop_on_ambiguous_meta() {
     let own = format!("devices/{}.scsync", a.current().await.unwrap().device_id);
     {
         let mut r = state.lock().unwrap();
-        assert_eq!(r.publications, 2);
+        // The picture, everything else in one piece, and the list of both.
+        assert_eq!(r.publications, 3);
         for key in [format!("blobs/{hash}"), own.clone()] {
             r.files.get_mut(&key).unwrap()[35] ^= 1;
         }
@@ -274,7 +275,7 @@ async fn drive_two_devices_repair_versions_and_stop_on_ambiguous_meta() {
         sync(&a, &ta, "full", false).await.unwrap_err().code(),
         "SYNC_INIT_CONFLICT"
     );
-    assert_eq!(state.lock().unwrap().publications, 2);
+    assert_eq!(state.lock().unwrap().publications, 3);
     let repaired = sync(&a, &ta, "full", false).await.unwrap();
     assert_eq!(repaired["blobsUploaded"], 1);
     assert!(repaired["pushedBundleSha256"].is_string());
@@ -303,7 +304,7 @@ async fn drive_two_devices_repair_versions_and_stop_on_ambiguous_meta() {
         "SYNC_INIT_CONFLICT"
     );
     assert_eq!(state.lock().unwrap().publications, before);
-    assert_eq!(state.lock().unwrap().deletes, 0);
+    assert!(state.lock().unwrap().files.contains_key(META));
 }
 
 #[tokio::test]

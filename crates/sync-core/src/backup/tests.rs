@@ -39,17 +39,74 @@ async fn memory(db: &StoryDbActor) {
         Ok(())
     }).await.unwrap();
 }
+async fn taken(db: &StoryDbActor, home: &Path) -> Snapshot {
+    let home = home.to_owned();
+    db.execute_read(move |tx| snapshot(tx, &home, &BTreeSet::new()))
+        .await
+        .unwrap()
+}
+fn lines(data: &mut Snapshot) -> Vec<u8> {
+    let mut all = vec![];
+    data.jsonl.reader().unwrap().read_to_end(&mut all).unwrap();
+    all
+}
 async fn plain(db: &StoryDbActor) -> Archive {
-    let mut data = db.execute_read(snapshot).await.unwrap();
-    data.manifest.payload_sha256 = sha(&data.jsonl);
-    validate(data.manifest, &data.jsonl).unwrap()
+    let home = tempdir().unwrap();
+    let mut data = taken(db, home.path()).await;
+    let all = lines(&mut data);
+    data.manifest.format_version = 1;
+    data.manifest.payload_sha256 = sha(&all);
+    validate(data.manifest, &all).unwrap()
+}
+/// A file as older versions wrote it.
+fn old_file(mut data: Snapshot, home: &Path, path: &Path, pass: Option<&str>) -> Export {
+    for (hash, _) in data.blobs.clone() {
+        let bytes = STANDARD.encode(blobs::read(home, &hash).unwrap());
+        data.jsonl
+            .push("blob", &[hash.into(), bytes.into()])
+            .unwrap();
+    }
+    let payload = lines(&mut data);
+    let mut manifest = data.manifest;
+    manifest.format_version = 1;
+    manifest.payload_sha256 = sha(&payload);
+    let keys = pass.map(|pass| {
+        let salt = crypto::salt_b64();
+        let keys = crypto::Keys::derive(pass, &salt, 65536, 3, 1).unwrap();
+        manifest.encrypted = true;
+        manifest.kdf = Some("argon2id".into());
+        manifest.kdf_memory_kib = Some(65536);
+        manifest.kdf_iterations = Some(3);
+        manifest.kdf_parallelism = Some(1);
+        manifest.kdf_salt_b64 = Some(salt);
+        manifest.key_fingerprint = Some(keys.fingerprint.clone());
+        keys
+    });
+    let header = serde_json::to_vec(&manifest).unwrap();
+    let mut bytes = b"SCBK\x01\x00".to_vec();
+    bytes.extend(u16::from(manifest.encrypted).to_le_bytes());
+    bytes.extend((header.len() as u32).to_le_bytes());
+    bytes.extend(header);
+    let payload = match keys {
+        Some(keys) => keys.seal(crypto::Kind::Backup, &bytes, &payload).unwrap(),
+        None => payload,
+    };
+    bytes.extend((payload.len() as u64).to_le_bytes());
+    bytes.extend(payload);
+    std::fs::write(path, &bytes).unwrap();
+    Export {
+        manifest,
+        byte_len: bytes.len() as u64,
+        archive_sha256: sha(&bytes),
+        used_percent: 0,
+    }
 }
 async fn apply(db: &StoryDbActor, a: Archive) -> Restored {
     db.execute_write(move |tx| merge(tx, a)).await.unwrap()
 }
 
 #[tokio::test]
-async fn local_winner_blocks_suppressed_invalidated_expired_and_older_histories() {
+async fn local_winner_blocks_invalidated_expired_and_older_histories() {
     let source = tempdir().unwrap();
     let dest = tempdir().unwrap();
     let (a, b) = (test_db(source.path()), test_db(dest.path()));
@@ -76,11 +133,12 @@ async fn local_winner_blocks_suppressed_invalidated_expired_and_older_histories(
             Ok(())
         }).await.unwrap();
     }
-    assert_eq!(apply(&b, plain(&a).await).await.memory_items_restored, 2);
+    // A later decision to forget is taken over, and so is a later version.
+    assert_eq!(apply(&b, plain(&a).await).await.memory_items_restored, 4);
     b.execute_read(|tx| {
-        assert_eq!(count(tx, "short_term_notes")?, 7);
+        assert_eq!(count(tx, "short_term_notes")?, 9);
         for w in memory_core::winners_including_deleted(tx, "s", None)? {
-            assert!(w.id.ends_with("-local") || w.id == "newer");
+            assert!(w.id.ends_with("-local") || ["newer", "suppressed"].contains(&w.id.as_str()));
         }
         assert_eq!(count(tx, "memory_invalidations")?, 0);
         Ok(())
@@ -162,13 +220,7 @@ async fn scbk_plain_scrubs_secrets_and_checks_length_counts_blob_and_paths() {
     .await
     .unwrap();
     let path = outside.path().join("book.scbackup");
-    let out = export(
-        db.execute_read(snapshot).await.unwrap(),
-        data.path(),
-        &path,
-        None,
-    )
-    .unwrap();
+    let out = old_file(taken(&db, data.path()).await, data.path(), &path, None);
     let mut bytes = std::fs::read(&path).unwrap();
     assert_eq!(out.archive_sha256, sha(&bytes));
     assert_eq!(out.byte_len, bytes.len() as u64);
@@ -187,7 +239,7 @@ async fn scbk_plain_scrubs_secrets_and_checks_length_counts_blob_and_paths() {
     assert_eq!(blobs::read(fresh.path(), &sha(blob)).unwrap(), blob);
     assert!(read(data.path(), &data.path().join("story.db"), None).is_err());
     assert!(export(
-        db.execute_read(snapshot).await.unwrap(),
+        taken(&db, data.path()).await,
         data.path(),
         &data.path().join("bad"),
         None
@@ -207,15 +259,13 @@ async fn scbk_plain_scrubs_secrets_and_checks_length_counts_blob_and_paths() {
     assert!(decode(&wrong, None).is_err());
     bytes.push(1);
     assert!(decode(&bytes, None).is_err());
-    let mut bad = db.execute_read(snapshot).await.unwrap();
-    bad.manifest.blobs_count = 1;
-    append_line(
-        &mut bad.jsonl,
-        "blob",
-        &[sha(b"bad").into(), STANDARD.encode(b"bad").into()],
-    )
-    .unwrap();
-    assert!(validate(bad.manifest, &bad.jsonl).is_err());
+    let mut bad = taken(&db, data.path()).await;
+    let blob = [sha(b"bad").into(), STANDARD.encode(b"bad").into()];
+    bad.jsonl.push("blob", &blob).unwrap();
+    let all = lines(&mut bad);
+    let mut manifest = bad.manifest.clone();
+    manifest.blobs_count = 1;
+    assert!(validate(manifest, &all).is_err());
 }
 
 #[tokio::test]
@@ -228,13 +278,7 @@ async fn encrypted_aad_kdf_and_replace_preserve_local_ledger_and_peer_pin() {
     let outside = tempdir().unwrap();
     let path = outside.path().join("book.scbackup");
     let pass = Some("test passphrase");
-    let out = export(
-        a.execute_read(snapshot).await.unwrap(),
-        source.path(),
-        &path,
-        pass,
-    )
-    .unwrap();
+    let out = old_file(taken(&a, source.path()).await, source.path(), &path, pass);
     assert!(out.manifest.encrypted);
     let mut trailing = std::fs::read(&path).unwrap();
     trailing.push(0);
@@ -418,13 +462,7 @@ async fn complete_archive_replays_domain_tables_and_restores_request_routes() {
     }).await.unwrap();
     for pass in [None, Some("archive-pass")] {
         let file = out.path().join("all.scbackup");
-        export(
-            a.execute_read(snapshot).await.unwrap(),
-            d1.path(),
-            &file,
-            pass,
-        )
-        .unwrap();
+        export(taken(&a, d1.path()).await, d1.path(), &file, pass).unwrap();
         for replacing in [false, false, true] {
             let archive = read(d2.path(), &file, pass).unwrap();
             archive.stage(d2.path()).unwrap();
@@ -534,8 +572,8 @@ async fn scbk_v2_streaming_round_trip_encryption_tamper_and_replace() {
 
     // 1) Plaintext SCBK v2 round-trip
     let plain_path = outside.path().join("stream-plain.scbackup");
-    let exp_plain = export_v2(
-        a.execute_read(snapshot).await.unwrap(),
+    let exp_plain = export(
+        taken(&a, source.path()).await,
         source.path(),
         &plain_path,
         None,
@@ -557,8 +595,8 @@ async fn scbk_v2_streaming_round_trip_encryption_tamper_and_replace() {
     // 2) Encrypted SCBK v2 round-trip + tamper checks + replace restore
     let enc_path = outside.path().join("stream-enc.scbackup");
     let pass = Some("streaming-v2-secret");
-    let exp_enc = export_v2(
-        a.execute_read(snapshot).await.unwrap(),
+    let exp_enc = export(
+        taken(&a, source.path()).await,
         source.path(),
         &enc_path,
         pass,
@@ -643,9 +681,9 @@ async fn scbk_v2_enforces_symmetric_36mib_line_cap_and_round_trips_large_library
     .unwrap();
 
     let v2_path = outside.path().join("large-valid.scbackup");
-    let snap_valid = a.execute_read(snapshot).await.unwrap();
-    assert!(snap_valid.jsonl.len() > 12 * 1024 * 1024);
-    let exp = export_v2(snap_valid, source.path(), &v2_path, None).unwrap();
+    let mut snap_valid = taken(&a, source.path()).await;
+    assert!(lines(&mut snap_valid).len() > 12 * 1024 * 1024);
+    let exp = export(snap_valid, source.path(), &v2_path, None).unwrap();
     assert_eq!(exp.manifest.format_version, 2);
     assert_eq!(exp.manifest.library_items_count, 1);
 
@@ -667,8 +705,12 @@ async fn scbk_v2_enforces_symmetric_36mib_line_cap_and_round_trips_large_library
     })
     .await
     .unwrap();
-    let err = a.execute_read(snapshot).await.err().unwrap();
-    assert_eq!(err.code(), "BACKUP_INVALID");
+    let home = source.path().to_owned();
+    let err = a.execute_read(move |tx| snapshot(tx, &home, &BTreeSet::new()));
+    assert_eq!(err.await.err().unwrap().code(), "BACKUP_TOO_LARGE");
+    // Nothing of it stays behind.
+    let mut left = std::fs::read_dir(source.path()).unwrap().flatten();
+    assert!(!left.any(|f| f.file_name().to_string_lossy().starts_with(".backup-")));
 }
 
 fn build_raw_v2_archive(manifest: &BackupArchiveManifestV1, records: &[(u8, &[u8])]) -> Vec<u8> {
@@ -696,17 +738,17 @@ async fn scbk_v2_decode_enforces_manifest_caps_empty_jsonl_and_incremental_blob_
     let a = test_db(source.path());
     seed(&a).await;
 
-    let base_snap = a.execute_read(snapshot).await.unwrap();
+    let mut base_snap = taken(&a, source.path()).await;
     let mut base_manifest = base_snap.manifest.clone();
-    base_manifest.format_version = 2;
-    base_manifest.payload_sha256 = v2_payload_digest(&sha(&base_snap.jsonl), &base_snap.blobs);
+    let base_lines = lines(&mut base_snap);
+    base_manifest.payload_sha256 = v2_payload_digest(&sha(&base_lines), &base_snap.blobs);
 
     // (a) Manifest blobs_count > 100_000 rejected immediately BEFORE reading any payload record
     let mut over_count_manifest = base_manifest.clone();
     over_count_manifest.blobs_count = 100_001;
     let over_count_bytes = build_raw_v2_archive(
         &over_count_manifest,
-        &[(V2_REC_JSONL, &base_snap.jsonl), (V2_REC_EOF, &[])],
+        &[(V2_REC_JSONL, &base_lines), (V2_REC_EOF, &[])],
     );
     let over_count_path = outside.path().join("over-blobs-count.scbackup");
     std::fs::write(&over_count_path, &over_count_bytes).unwrap();
@@ -723,7 +765,7 @@ async fn scbk_v2_decode_enforces_manifest_caps_empty_jsonl_and_incremental_blob_
         &base_manifest,
         &[
             (V2_REC_JSONL, &[]),
-            (V2_REC_JSONL, &base_snap.jsonl),
+            (V2_REC_JSONL, &base_lines),
             (V2_REC_EOF, &[]),
         ],
     );
@@ -746,7 +788,7 @@ async fn scbk_v2_decode_enforces_manifest_caps_empty_jsonl_and_incremental_blob_
     let extra_blob_bytes = build_raw_v2_archive(
         &base_manifest,
         &[
-            (V2_REC_JSONL, &base_snap.jsonl),
+            (V2_REC_JSONL, &base_lines),
             (V2_REC_BLOB, &blob_rec),
             (V2_REC_EOF, &[]),
         ],
@@ -771,7 +813,7 @@ async fn scbk_v2_decode_enforces_manifest_caps_empty_jsonl_and_incremental_blob_
     let two_blobs_bytes = build_raw_v2_archive(
         &one_blob_manifest,
         &[
-            (V2_REC_JSONL, &base_snap.jsonl),
+            (V2_REC_JSONL, &base_lines),
             (V2_REC_BLOB, &blob_rec),
             (V2_REC_BLOB, &second_blob_rec),
             (V2_REC_EOF, &[]),
@@ -811,124 +853,6 @@ async fn scbk_v2_decode_enforces_manifest_caps_empty_jsonl_and_incremental_blob_
 }
 
 #[tokio::test]
-async fn exact_v1_wire_len_matches_export_v1_byte_for_byte_and_switches_at_exact_128mib() {
-    let source = tempdir().unwrap();
-    let outside = tempdir().unwrap();
-    let a = test_db(source.path());
-    seed(&a).await;
-
-    // Cover all mod-3 Base64 padding remainders (0, 1, 2) across multiple blobs
-    for (idx, payload) in [
-        b"".as_slice(),
-        b"a".as_slice(),
-        b"ab".as_slice(),
-        b"abc".as_slice(),
-        &[0x5Au8; 1025],
-    ]
-    .into_iter()
-    .enumerate()
-    {
-        let h = sha(payload);
-        blobs::stage(source.path(), &h, payload).unwrap();
-        let len = payload.len() as i64;
-        let ts = idx as i64 + 1;
-        a.execute_write(move |tx| {
-            tx.execute(
-                "INSERT INTO sync_blobs VALUES(?,'application/octet-stream',?,?)",
-                params![h, len, ts],
-            )?;
-            Ok(())
-        })
-        .await
-        .unwrap();
-    }
-
-    // 1) Byte-for-byte accuracy for both plaintext and encrypted v1 archives with blobs
-    for (label, pass) in [("plain", None), ("enc", Some("exact-wire-pass"))] {
-        let snap = a.execute_read(snapshot).await.unwrap();
-        let predicted = exact_v1_wire_len(&snap, pass.is_some()).unwrap();
-        let p = outside.path().join(format!("exact-{label}.scbackup"));
-        let out = export_v1(snap, source.path(), &p, pass).unwrap();
-        let disk_len = std::fs::metadata(&p).unwrap().len();
-        assert_eq!(
-            predicted, out.byte_len,
-            "predicted != out.byte_len ({label})"
-        );
-        assert_eq!(predicted, disk_len, "predicted != disk_len ({label})");
-    }
-
-    // 2) Boundary selection tests:
-    //    - JSONL of (128 MiB - 4096) with 0 blobs -> fits <= 128 MiB -> selects SCBK v1
-    //    - JSONL of 128 MiB -> total > 128 MiB -> selects SCBK v2
-    //    - Exact wire total == 128 MiB -> selects SCBK v1; exact wire total == 128 MiB + 1 -> selects SCBK v2
-    let clean_dir = tempdir().unwrap();
-    let clean_db = test_db(clean_dir.path());
-    seed(&clean_db).await;
-    let base = clean_db.execute_read(snapshot).await.unwrap();
-    let base_overhead = exact_v1_wire_len(&base, false).unwrap() as usize - base.jsonl.len();
-
-    let make_padded_snapshot = |target_jsonl_len: usize| -> Snapshot {
-        assert!(target_jsonl_len > base.jsonl.len() + 64);
-        let mut jsonl = base.jsonl.clone();
-        // Append valid `read_progress` or comment-free JSONL padding? `export` passes `jsonl`
-        // verbatim without re-parsing; let's pad an existing valid event body row so the archive
-        // is even structurally valid if needed, or pad `jsonl` buffer to exact length for `export`!
-        let extra = target_jsonl_len - jsonl.len();
-        jsonl.extend(std::iter::repeat_n(b' ', extra - 1));
-        jsonl.push(b'\n');
-        Snapshot {
-            manifest: base.manifest.clone(),
-            jsonl,
-            blobs: BTreeMap::new(),
-        }
-    };
-
-    // (i) 128 MiB - 4096 JSONL -> selects v1
-    let near_path = outside.path().join("near-128m.scbackup");
-    let near_out = export(
-        make_padded_snapshot(MAX_BACKUP_FILE_BYTES - 4096),
-        clean_dir.path(),
-        &near_path,
-        None,
-    )
-    .unwrap();
-    assert_eq!(near_out.manifest.format_version, 1);
-
-    // (ii) 128 MiB JSONL -> selects v2
-    let at_128m_jsonl_path = outside.path().join("jsonl-128m.scbackup");
-    let at_128m_jsonl_out = export(
-        make_padded_snapshot(MAX_BACKUP_FILE_BYTES),
-        clean_dir.path(),
-        &at_128m_jsonl_path,
-        None,
-    )
-    .unwrap();
-    assert_eq!(at_128m_jsonl_out.manifest.format_version, 2);
-
-    // (iii) Exact wire total == MAX_BACKUP_FILE_BYTES (128 MiB) -> selects v1
-    let exact_128m_wire_jsonl = MAX_BACKUP_FILE_BYTES - base_overhead;
-    let exact_fit_snap = make_padded_snapshot(exact_128m_wire_jsonl);
-    assert_eq!(
-        exact_v1_wire_len(&exact_fit_snap, false).unwrap(),
-        MAX_BACKUP_FILE_BYTES as u64
-    );
-    let exact_fit_path = outside.path().join("exact-fit-128m.scbackup");
-    let exact_fit_out = export(exact_fit_snap, clean_dir.path(), &exact_fit_path, None).unwrap();
-    assert_eq!(exact_fit_out.manifest.format_version, 1);
-    assert_eq!(exact_fit_out.byte_len, MAX_BACKUP_FILE_BYTES as u64);
-
-    // (iv) Exact wire total == MAX_BACKUP_FILE_BYTES + 1 -> selects v2
-    let plus_one_snap = make_padded_snapshot(exact_128m_wire_jsonl + 1);
-    assert_eq!(
-        exact_v1_wire_len(&plus_one_snap, false).unwrap(),
-        MAX_BACKUP_FILE_BYTES as u64 + 1
-    );
-    let plus_one_path = outside.path().join("plus-one-128m.scbackup");
-    let plus_one_out = export(plus_one_snap, clean_dir.path(), &plus_one_path, None).unwrap();
-    assert_eq!(plus_one_out.manifest.format_version, 2);
-}
-
-#[tokio::test]
 async fn a_lost_picture_does_not_keep_the_rest_from_being_saved() {
     let (home, out) = (tempdir().unwrap(), tempdir().unwrap());
     let db = test_db(home.path());
@@ -947,7 +871,7 @@ async fn a_lost_picture_does_not_keep_the_rest_from_being_saved() {
     let (snapshot, missing) = db
         .execute_read(move |tx| {
             let missing = missing_blobs(tx, &dir)?;
-            Ok((snapshot_without(tx, &missing)?, missing))
+            Ok((snapshot(tx, &dir, &missing)?, missing))
         })
         .await
         .unwrap();

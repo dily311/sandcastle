@@ -1,13 +1,9 @@
 //! Portable SCBK archives. The only operations touching the live database take
 //! an actor transaction. File I/O, KDF, authentication and schema validation
 //! happen before the restore caller acquires the maintenance gate.
-use crate::{blobs, crypto, fs_confined, merge as sync, sha, Result};
+use crate::{blobs, crypto, fs_confined, memory, merge as sync, sha, Result};
 use base64::{engine::general_purpose::STANDARD, Engine};
-use rusqlite::{
-    params, params_from_iter,
-    types::{Value as SqlValue, ValueRef},
-    Connection, Transaction,
-};
+use rusqlite::{params, params_from_iter, types::Value as SqlValue, Connection, Transaction};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
@@ -15,20 +11,22 @@ use std::{
     collections::{BTreeMap, BTreeSet, HashMap},
     fs::File,
     io::{BufReader, BufWriter, Read, Seek, SeekFrom, Write},
-    path::Path,
+    path::{Path, PathBuf},
 };
 use story_core::StoryCoreError;
 
-mod memory;
 mod restore;
 pub use restore::{merge, replace, Restored};
 #[cfg(test)]
 mod tests;
 
 const BAD: StoryCoreError = StoryCoreError::Domain("BACKUP_INVALID");
+const TOO_LARGE: StoryCoreError = StoryCoreError::Domain("BACKUP_TOO_LARGE");
 const NEED_PASS: StoryCoreError = StoryCoreError::Domain("BACKUP_PASSPHRASE_REQUIRED");
+/// Files of format 1, which are read whole.
 pub const MAX_BACKUP_FILE_BYTES: usize = 128 * 1024 * 1024;
-const MAX_DB_JSONL_BYTES: usize = 512 * 1024 * 1024;
+/// All text there is. A restore holds it in memory.
+pub const MAX_DB_JSONL_BYTES: usize = 512 * 1024 * 1024;
 const V2_MAX_MANIFEST_BYTES: usize = 64 * 1024;
 const V2_JSONL_CHUNK_BYTES: usize = 4 * 1024 * 1024;
 const V2_MAX_LINE_BYTES: usize = 36 * 1024 * 1024;
@@ -128,7 +126,7 @@ impl BackupArchiveManifestV1 {
             ("sync_blobs", self.blobs_count),
             ("budget_policy", 1),
         ] {
-            if expected > 100_000 || count(db, table)? != expected {
+            if count(db, table)? != expected {
                 return Err(BAD);
             }
         }
@@ -143,16 +141,6 @@ impl BackupArchiveManifestV1 {
             || self.source_restore_generation > i64::MAX as u64
             || self.source_revision < 0
             || self.source_revision == i64::MAX
-            || [
-                self.people_count,
-                self.stories_count,
-                self.events_count,
-                self.library_items_count,
-                self.memory_items_count,
-                self.blobs_count,
-            ]
-            .into_iter()
-            .any(|n| n > 100_000)
         {
             return Err(BAD);
         }
@@ -206,15 +194,75 @@ impl BackupArchiveManifestV1 {
     }
 }
 
+/// The lines of a backup, kept in a file so that a long story does not have to fit in memory.
+struct Spool {
+    file: BufWriter<File>,
+    path: PathBuf,
+    len: usize,
+    hasher: Sha256,
+}
+impl Spool {
+    fn new(data_dir: &Path) -> Result<Self> {
+        const NAME: (&str, &str) = (".backup-", ".tmp");
+        // One may be left from when the app was closed in the middle.
+        for old in std::fs::read_dir(data_dir)?.flatten() {
+            let name = old.file_name();
+            let name = name.to_string_lossy();
+            if name.starts_with(NAME.0) && name.ends_with(NAME.1) {
+                std::fs::remove_file(old.path()).ok();
+            }
+        }
+        let path = data_dir.join(format!("{}{}{}", NAME.0, story_core::new_id(), NAME.1));
+        let file = File::options()
+            .read(true)
+            .write(true)
+            .create_new(true)
+            .open(&path)?;
+        Ok(Self {
+            file: BufWriter::with_capacity(1024 * 1024, file),
+            path,
+            len: 0,
+            hasher: Sha256::new(),
+        })
+    }
+    fn push(&mut self, table: &str, fields: &[Value]) -> Result<()> {
+        let mut row = serde_json::to_vec(&(table, fields)).map_err(|_| BAD)?;
+        row.push(b'\n');
+        if row.len() > V2_MAX_LINE_BYTES || self.len + row.len() > MAX_DB_JSONL_BYTES {
+            return Err(TOO_LARGE);
+        }
+        self.file.write_all(&row)?;
+        self.hasher.update(&row);
+        self.len += row.len();
+        Ok(())
+    }
+    fn sha256(&self) -> String {
+        format!("{:x}", self.hasher.clone().finalize())
+    }
+    fn reader(&mut self) -> Result<&mut File> {
+        self.file.flush()?;
+        let file = self.file.get_mut();
+        file.seek(SeekFrom::Start(0))?;
+        Ok(file)
+    }
+}
+impl Drop for Spool {
+    fn drop(&mut self) {
+        std::fs::remove_file(&self.path).ok();
+    }
+}
+
 pub struct Snapshot {
     manifest: BackupArchiveManifestV1,
-    jsonl: Vec<u8>,
+    jsonl: Spool,
     blobs: BTreeMap<String, usize>,
 }
 pub struct Export {
     pub manifest: BackupArchiveManifestV1,
     pub byte_len: u64,
     pub archive_sha256: String,
+    /// How much of what a backup can hold is used, in percent.
+    pub used_percent: u32,
 }
 
 struct V2BlobIndex {
@@ -373,18 +421,6 @@ fn blob_sizes(db: &Connection) -> Result<BTreeMap<String, usize>> {
     Ok(rows.collect::<rusqlite::Result<_>>()?)
 }
 
-fn append_line(out: &mut Vec<u8>, table: &str, fields: &[Value]) -> Result<()> {
-    let row = serde_json::to_vec(&(table, fields)).map_err(|_| BAD)?;
-    if row.len() > V2_MAX_LINE_BYTES
-        || out.len().checked_add(row.len()).ok_or(BAD)? >= MAX_DB_JSONL_BYTES
-    {
-        return Err(BAD);
-    }
-    out.extend_from_slice(&row);
-    out.push(b'\n');
-    Ok(())
-}
-
 /// Pictures the database knows of whose files are gone or cut short.
 pub fn missing_blobs(tx: &Transaction<'_>, data_dir: &Path) -> Result<BTreeSet<String>> {
     let mut sizes = blob_sizes(tx)?;
@@ -392,18 +428,20 @@ pub fn missing_blobs(tx: &Transaction<'_>, data_dir: &Path) -> Result<BTreeSet<S
     Ok(sizes.into_keys().collect())
 }
 
-pub fn snapshot(tx: &Transaction<'_>) -> Result<Snapshot> {
-    snapshot_without(tx, &BTreeSet::new())
-}
-/// Leaves out blobs that have no file, so that they do not keep everything else from being saved.
-pub fn snapshot_without(tx: &Transaction<'_>, missing: &BTreeSet<String>) -> Result<Snapshot> {
+/// Leaves out `missing` blobs, which have no file, so that they do not keep everything else from
+/// being saved.
+pub fn snapshot(
+    tx: &Transaction<'_>,
+    data_dir: &Path,
+    missing: &BTreeSet<String>,
+) -> Result<Snapshot> {
     let mut blobs = blob_sizes(tx)?;
     blobs.retain(|hash, _| !missing.contains(hash));
     let (schema_version,database_id,source_restore_generation,source_revision,device_id)=tx.query_row(
         "SELECT schema_version,database_id,restore_generation,revision,device_id FROM story_meta JOIN sync_device_config USING(id) WHERE id=1",
         [],|r|Ok((r.get(0)?,r.get(1)?,r.get::<_,i64>(2)? as u64,r.get(3)?,r.get(4)?)))?;
     let mut manifest = BackupArchiveManifestV1 {
-        format_version: 1,
+        format_version: 2,
         schema_version,
         database_id,
         source_restore_generation,
@@ -427,7 +465,7 @@ pub fn snapshot_without(tx: &Transaction<'_>, missing: &BTreeSet<String>) -> Res
     };
     manifest.check_counts(tx)?;
     manifest.blobs_count = u32::try_from(blobs.len()).map_err(|_| BAD)?;
-    let mut jsonl = Vec::new();
+    let mut jsonl = Spool::new(data_dir)?;
     for table in TABLES {
         let projection = if *table == "provider_profiles" {
             "id,name,provider_kind,base_url,default_model,NULL,max_context_tokens,max_output_tokens,enabled,created_at,updated_at,NULL"
@@ -435,22 +473,13 @@ pub fn snapshot_without(tx: &Transaction<'_>, missing: &BTreeSet<String>) -> Res
             "*"
         };
         let mut stmt = tx.prepare(&format!("SELECT {projection} FROM {table}"))?;
-        let n = stmt.column_count();
         let mut rows = stmt.query([])?;
         while let Some(row) = rows.next()? {
-            let mut fields = Vec::with_capacity(n);
-            for col in 0..n {
-                fields.push(match row.get_ref(col)? {
-                    ValueRef::Null => Value::Null,
-                    ValueRef::Integer(i) => Value::from(i),
-                    ValueRef::Text(s) => Value::from(std::str::from_utf8(s).map_err(|_| BAD)?),
-                    _ => return Err(BAD),
-                });
-            }
+            let fields = memory::fields(row)?;
             if *table == "sync_blobs" && fields[0].as_str().is_some_and(|h| missing.contains(h)) {
                 continue;
             }
-            append_line(&mut jsonl, table, &fields)?;
+            jsonl.push(table, &fields)?;
         }
     }
     Ok(Snapshot {
@@ -460,67 +489,7 @@ pub fn snapshot_without(tx: &Transaction<'_>, missing: &BTreeSet<String>) -> Res
     })
 }
 
-fn exact_v1_wire_len(snapshot: &Snapshot, encrypted: bool) -> Result<u64> {
-    let mut v1_jsonl_len = snapshot.jsonl.len() as u64;
-    for (hash, &size) in &snapshot.blobs {
-        if !blobs::valid_hash(hash) || size > blobs::MAX_BLOB_BYTES {
-            return Err(BAD);
-        }
-        let line_len = 81u64
-            .checked_add((size as u64).div_ceil(3).saturating_mul(4))
-            .ok_or(BAD)?;
-        v1_jsonl_len = v1_jsonl_len.checked_add(line_len).ok_or(BAD)?;
-    }
-    let mut proto = snapshot.manifest.clone();
-    proto.format_version = 1;
-    proto.payload_sha256 = "0".repeat(64);
-    if encrypted {
-        proto.encrypted = true;
-        proto.kdf = Some("argon2id".into());
-        proto.kdf_memory_kib = Some(65536);
-        proto.kdf_iterations = Some(3);
-        proto.kdf_parallelism = Some(1);
-        proto.kdf_salt_b64 = Some("A".repeat(24));
-        proto.key_fingerprint = Some("0".repeat(16));
-    } else {
-        proto.encrypted = false;
-        proto.kdf = None;
-        proto.kdf_memory_kib = None;
-        proto.kdf_iterations = None;
-        proto.kdf_parallelism = None;
-        proto.kdf_salt_b64 = None;
-        proto.key_fingerprint = None;
-    }
-    let v1_manifest_len = serde_json::to_vec(&proto).map_err(|_| BAD)?.len() as u64;
-    let overhead = if encrypted {
-        crypto::OVERHEAD as u64
-    } else {
-        0
-    };
-    12u64
-        .checked_add(v1_manifest_len)
-        .and_then(|n| n.checked_add(8))
-        .and_then(|n| n.checked_add(v1_jsonl_len))
-        .and_then(|n| n.checked_add(overhead))
-        .ok_or(BAD)
-}
-
 pub fn export(
-    snapshot: Snapshot,
-    data_dir: &Path,
-    path: &Path,
-    pass: Option<&str>,
-) -> Result<Export> {
-    if matches!(pass, Some("")) {
-        return Err(NEED_PASS);
-    }
-    if exact_v1_wire_len(&snapshot, pass.is_some())? > MAX_BACKUP_FILE_BYTES as u64 {
-        return export_v2(snapshot, data_dir, path, pass);
-    }
-    export_v1(snapshot, data_dir, path, pass)
-}
-
-fn export_v1(
     snapshot: Snapshot,
     data_dir: &Path,
     path: &Path,
@@ -531,77 +500,8 @@ fn export_v1(
         mut jsonl,
         blobs,
     } = snapshot;
-    for (hash, size) in blobs {
-        let bytes = blobs::read(data_dir, &hash)?;
-        if bytes.len() != size || sha(&bytes) != hash {
-            return Err(BAD);
-        }
-        append_line(
-            &mut jsonl,
-            "blob",
-            &[Value::from(hash), Value::from(STANDARD.encode(bytes))],
-        )?;
-    }
-    manifest.payload_sha256 = sha(&jsonl);
-    let keys = if let Some(pass) = pass {
-        if pass.is_empty() {
-            return Err(NEED_PASS);
-        }
-        let salt = crypto::salt_b64();
-        let keys = crypto::Keys::derive(pass, &salt, 65536, 3, 1)?;
-        manifest.encrypted = true;
-        manifest.kdf = Some("argon2id".into());
-        manifest.kdf_memory_kib = Some(65536);
-        manifest.kdf_iterations = Some(3);
-        manifest.kdf_parallelism = Some(1);
-        manifest.kdf_salt_b64 = Some(salt);
-        manifest.key_fingerprint = Some(keys.fingerprint.clone());
-        Some(keys)
-    } else {
-        None
-    };
-    let header = serde_json::to_vec(&manifest).map_err(|_| BAD)?;
-    let mut bytes = b"SCBK\x01\x00".to_vec();
-    bytes.extend_from_slice(&u16::from(manifest.encrypted).to_le_bytes());
-    bytes.extend_from_slice(&u32::try_from(header.len()).map_err(|_| BAD)?.to_le_bytes());
-    bytes.extend_from_slice(&header);
-    let payload = if let Some(keys) = keys {
-        keys.seal(crypto::Kind::Backup, &bytes, &jsonl)?
-    } else {
-        jsonl
-    };
-    if bytes
-        .len()
-        .checked_add(8)
-        .and_then(|n| n.checked_add(payload.len()))
-        .ok_or(BAD)?
-        > MAX_BACKUP_FILE_BYTES
-    {
-        return Err(BAD);
-    }
-    bytes.extend_from_slice(&(payload.len() as u64).to_le_bytes());
-    bytes.extend_from_slice(&payload);
-    fs_confined::write_external(data_dir, path, &bytes)?;
-    Ok(Export {
-        manifest,
-        byte_len: bytes.len() as u64,
-        archive_sha256: sha(&bytes),
-    })
-}
-
-pub fn export_v2(
-    snapshot: Snapshot,
-    data_dir: &Path,
-    path: &Path,
-    pass: Option<&str>,
-) -> Result<Export> {
-    let Snapshot {
-        mut manifest,
-        jsonl,
-        blobs,
-    } = snapshot;
-    manifest.format_version = 2;
-    manifest.payload_sha256 = v2_payload_digest(&sha(&jsonl), &blobs);
+    manifest.payload_sha256 = v2_payload_digest(&jsonl.sha256(), &blobs);
+    let used_percent = (jsonl.len as u64 * 100 / MAX_DB_JSONL_BYTES as u64) as u32;
     let keys = if let Some(pass) = pass {
         if pass.is_empty() {
             return Err(NEED_PASS);
@@ -623,7 +523,7 @@ pub fn export_v2(
     if manifest_json.len() > V2_MAX_MANIFEST_BYTES {
         return Err(BAD);
     }
-    let payload_len = v2_projected_payload_len(jsonl.len(), &blobs, manifest.encrypted)?;
+    let payload_len = v2_projected_payload_len(jsonl.len, &blobs, manifest.encrypted)?;
     let mut header = Vec::with_capacity(12 + manifest_json.len());
     header.extend_from_slice(b"SCBK\x02\x00");
     header.extend_from_slice(&u16::from(manifest.encrypted).to_le_bytes());
@@ -638,7 +538,7 @@ pub fn export_v2(
         .and_then(|n| n.checked_add(payload_len))
         .ok_or(BAD)?;
     if total_len > fs_confined::MAX_STREAMING_BACKUP_FILE_BYTES {
-        return Err(BAD);
+        return Err(TOO_LARGE);
     }
     let header_hash: [u8; 32] = Sha256::digest(&header).into();
 
@@ -666,8 +566,14 @@ pub fn export_v2(
             Ok(())
         };
 
-        for chunk in jsonl.chunks(V2_JSONL_CHUNK_BYTES) {
-            emit(V2_REC_JSONL, chunk)?;
+        let mut left = jsonl.len;
+        let lines = jsonl.reader()?;
+        let mut chunk = vec![];
+        while left > 0 {
+            chunk.resize(left.min(V2_JSONL_CHUNK_BYTES), 0);
+            lines.read_exact(&mut chunk)?;
+            emit(V2_REC_JSONL, &chunk)?;
+            left -= chunk.len();
         }
         let mut blob_plain = Vec::new();
         for (hash, size) in &blobs {
@@ -696,6 +602,7 @@ pub fn export_v2(
         manifest,
         byte_len: out_len,
         archive_sha256: out_sha,
+        used_percent,
     })
 }
 
@@ -835,7 +742,7 @@ fn decode_v2(file: File, total_len: u64, pass: Option<&str>) -> Result<Archive> 
                 decoded_jsonl_bytes = decoded_jsonl_bytes
                     .checked_add(plain.len())
                     .filter(|n| *n <= MAX_DB_JSONL_BYTES)
-                    .ok_or(BAD)?;
+                    .ok_or(TOO_LARGE)?;
                 jsonl_hasher.update(&plain);
                 for &b in &plain {
                     if b == b'\n' {
@@ -932,7 +839,7 @@ fn decode(bytes: &[u8], pass: Option<&str>) -> Result<Archive> {
 
 // Scratch database has no connection to or attachments from the live store.
 // Run only compiled migrations and bound scalar INSERTs, never archive SQL.
-fn scratch() -> Result<Connection> {
+pub(crate) fn scratch() -> Result<Connection> {
     let db = Connection::open_in_memory()?;
     db.execute_batch(
         "PRAGMA temp_store=MEMORY; PRAGMA foreign_keys=OFF; PRAGMA legacy_alter_table=ON;",
@@ -946,12 +853,12 @@ fn scratch() -> Result<Connection> {
     Ok(db)
 }
 
-fn insert_sql(table: &str, n: usize) -> String {
+pub(crate) fn insert_sql(table: &str, n: usize) -> String {
     let placeholders = vec!["?"; n].join(",");
     format!("INSERT INTO {table} VALUES({placeholders})")
 }
 
-type TableSchemas = HashMap<&'static str, (String, Vec<(String, String)>)>;
+pub(crate) type TableSchemas = HashMap<&'static str, (String, Vec<(String, String)>)>;
 
 fn init_scratch_meta(tx: &Transaction<'_>, manifest: &BackupArchiveManifestV1) -> Result<()> {
     tx.execute_batch("PRAGMA defer_foreign_keys=ON;")?;
@@ -971,7 +878,7 @@ fn init_scratch_meta(tx: &Transaction<'_>, manifest: &BackupArchiveManifestV1) -
     Ok(())
 }
 
-fn load_schemas(tx: &Transaction<'_>) -> Result<TableSchemas> {
+pub(crate) fn load_schemas(tx: &Connection) -> Result<TableSchemas> {
     let mut schemas = HashMap::new();
     for &table in TABLES {
         let mut stmt = tx.prepare("SELECT name,type FROM pragma_table_info(?) ORDER BY cid")?;
@@ -985,8 +892,16 @@ fn load_schemas(tx: &Transaction<'_>) -> Result<TableSchemas> {
     Ok(schemas)
 }
 
-fn insert_jsonl_row(tx: &Transaction<'_>, schemas: &TableSchemas, line: &[u8]) -> Result<()> {
+fn insert_jsonl_row(tx: &Connection, schemas: &TableSchemas, line: &[u8]) -> Result<()> {
     let (table, fields): (&str, Vec<Value>) = serde_json::from_slice(line).map_err(|_| BAD)?;
+    insert_row(tx, schemas, table, fields)
+}
+pub(crate) fn insert_row(
+    tx: &Connection,
+    schemas: &TableSchemas,
+    table: &str,
+    fields: Vec<Value>,
+) -> Result<()> {
     let (sql, schema) = schemas.get(table).ok_or(BAD)?;
     if schema.len() != fields.len() {
         return Err(BAD);

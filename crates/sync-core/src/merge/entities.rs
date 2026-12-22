@@ -49,7 +49,7 @@ impl Entity {
             .filter(|s| !s.is_empty() && !s.contains('\0'))
             .ok_or_else(invalid)
     }
-    fn key(&self, cols: &[&str]) -> Result<String> {
+    pub(super) fn key(&self, cols: &[&str]) -> Result<String> {
         Ok(cols
             .iter()
             .map(|c| self.text(&sc::wire_field(c)))

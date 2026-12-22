@@ -1,6 +1,6 @@
 use super::*;
 
-pub(super) fn watermark(tx: &Transaction, key: &str, bundle: &SyncBundleV1) -> Result<bool> {
+pub(super) fn watermark(tx: &Transaction, key: &str, bundle: &SyncBundleV2) -> Result<bool> {
     let generation = i64::try_from(bundle.device_generation).map_err(|_| invalid())?;
     let peer = (key, &bundle.key_generation_id, &bundle.device_id);
     let highest=tx.query_row("SELECT highest_seen_generation,highest_seen_logical_digest FROM sync_peer_watermarks WHERE target_key=? AND key_generation_id=? AND remote_device_id=?",peer,|r|Ok((r.get::<_,i64>(0)?,r.get::<_,String>(1)?))).optional()?;
@@ -20,39 +20,61 @@ pub(super) fn watermark(tx: &Transaction, key: &str, bundle: &SyncBundleV1) -> R
 }
 
 fn peers(mut entries: Vec<RemoteEntry>, own: &str) -> Result<Vec<RemoteEntry>> {
-    if entries.len() > target::MAX_REMOTE_LIST_ENTRIES {
-        return Err(invalid());
-    }
     entries.retain(|e| target::device(&e.name) != Some(own));
     entries.sort_by(|a, b| target::device(&a.name).cmp(&target::device(&b.name)));
-    if entries.len() > MAX_REMOTE_DEVICES_PER_RUN
-        || entries.windows(2).any(|w| w[0].name == w[1].name)
-    {
+    if entries.len() > MAX_REMOTE_DEVICES_PER_RUN {
+        return Err(TOO_LARGE);
+    }
+    if entries.windows(2).any(|w| w[0].name == w[1].name) {
         return Err(invalid());
     }
     Ok(entries)
 }
 impl Run<'_> {
-    async fn fetch(&mut self, blob: &Blob) -> Result<()> {
-        let name = format!("blobs/{}", blob.sha256);
-        let entries = self.target.list(&name).await?;
-        if entries.is_empty() {
-            return Err(MISSING);
-        }
-        if entries.len() != 1 || entries[0].size != (blob.byte_len + OVERHEAD) as u64 {
+    /// Reads something named by its content.
+    async fn fetch(&self, prefix: &str, hash: &str, len: usize) -> Result<(Vec<u8>, String)> {
+        let name = format!("{prefix}{hash}");
+        let listing = self.listing.get_or_try_init(|| async {
+            let mut all = HashMap::<String, Vec<RemoteEntry>>::new();
+            for prefix in ["pieces/", "blobs/"] {
+                for entry in self.target.list(prefix).await? {
+                    all.entry(entry.name.clone()).or_default().push(entry);
+                }
+            }
+            Result::Ok(all)
+        });
+        let entry = match listing.await?.get(&name).map(Vec::as_slice) {
+            None => return Err(MISSING),
+            Some([entry]) => entry,
+            Some(_) => return Err(INTEGRITY),
+        };
+        let bytes = self.open(entry, hash, len).await?;
+        Ok((bytes, entry.version_tag.clone()))
+    }
+    pub(super) async fn open(
+        &self,
+        entry: &RemoteEntry,
+        hash: &str,
+        len: usize,
+    ) -> Result<Vec<u8>> {
+        if entry.size != (len + OVERHEAD) as u64 {
             return Err(INTEGRITY);
         }
-        self.usage.blob(blob.byte_len)?;
-        let bytes = read_entry(self.target, &entries[0], blob.byte_len + OVERHEAD).await?;
+        let bytes = read_entry(self.target, entry, len + OVERHEAD).await?;
         let plain = self
             .pin
             .keys
-            .open(Kind::Blob, self.aad("blob", &name).as_bytes(), &bytes)
+            .open(Kind::Blob, self.aad("blob", &entry.name).as_bytes(), &bytes)
             .map_err(|_| INTEGRITY)?;
-        if plain.len() != blob.byte_len {
+        if plain.len() != len || sha(&plain) != hash {
             return Err(INTEGRITY);
         }
-        blobs::stage(&self.ctx.data_dir, &blob.sha256, &plain)
+        Ok(plain)
+    }
+    async fn fetch_blob(&mut self, blob: &Blob) -> Result<()> {
+        let (bytes, version) = self.fetch("blobs/", &blob.sha256, blob.byte_len).await?;
+        self.prepared.fetched.push((blob.sha256.clone(), version));
+        blobs::stage(&self.ctx.data_dir, &blob.sha256, &bytes)
     }
 
     /// Brings back files that went missing or broke on this device. Returns the blobs that are
@@ -65,7 +87,7 @@ impl Run<'_> {
             if blobs::has_verified(&self.ctx.data_dir, &blob.sha256, blob.byte_len) {
                 continue;
             }
-            match self.fetch(blob).await {
+            match self.fetch_blob(blob).await {
                 Ok(()) => self.prepared.restored += 1,
                 Err(Domain("SYNC_MISSING_BLOB" | "SYNC_BLOB_INTEGRITY_FAILED")) => {
                     lost.insert(blob.sha256.clone());
@@ -78,7 +100,7 @@ impl Run<'_> {
         Ok(whole)
     }
 
-    async fn download(&mut self, bundle: &mut SyncBundleV1) -> Result<()> {
+    async fn download(&mut self, bundle: &SyncBundleV2) -> Result<Received> {
         let mut hashes = HashSet::new();
         for blob in &bundle.required_blobs {
             blob.validate()?;
@@ -88,16 +110,62 @@ impl Run<'_> {
             if blobs::has_verified(&self.ctx.data_dir, &blob.sha256, blob.byte_len) {
                 continue;
             }
-            self.fetch(blob).await?;
+            self.fetch_blob(blob).await?;
             self.prepared.downloaded += 1;
         }
-        bundle.domain.expand_chunks(|hash| {
-            if !hashes.contains(hash) {
-                return Err(MISSING);
+        let dir = &self.ctx.data_dir;
+        for piece in &bundle.pieces {
+            if store::get(dir, piece).is_err() {
+                let hash = &piece.sha256;
+                let (bytes, version) = self.fetch("pieces/", hash, piece.byte_len).await?;
+                store::put(dir, &bytes)?;
+                self.record(PIECES, hash.clone(), version).await?;
+                self.prepared.received += 1;
             }
-            blobs::read(&self.ctx.data_dir, hash)
-        })?;
-        bundle.domain.validate()
+        }
+        let pieces = bundle.pieces.iter().map(|piece| store::get(dir, piece));
+        let (domain, memories) = merge::pieces::unpack(pieces)?;
+        Ok(Received {
+            domain,
+            memories: Mutex::new(memories),
+        })
+    }
+
+    /// Reads and checks what a device says it has.
+    pub(super) async fn manifest(&self, entry: &RemoteEntry) -> Result<(SyncBundleV2, String)> {
+        let device = target::device(&entry.name).ok_or_else(invalid)?;
+        let bytes = read_entry(self.target, entry, MAX_BUNDLE_JSON_BYTES + OVERHEAD).await?;
+        let aad = self.aad("bundle", &entry.name);
+        let plain = self.pin.keys.open(Kind::Bundle, aad.as_bytes(), &bytes)?;
+        #[derive(Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct Format {
+            format_version: u16,
+        }
+        let format: Format = serde_json::from_slice(&plain).map_err(|_| invalid())?;
+        if format.format_version != FORMAT {
+            return Err(Domain(if format.format_version < FORMAT {
+                "SYNC_OTHER_DEVICE_OUTDATED"
+            } else {
+                "SYNC_THIS_DEVICE_OUTDATED"
+            }));
+        }
+        let bundle: SyncBundleV2 = serde_json::from_slice(&plain).map_err(|_| invalid())?;
+        if bundle.device_id != device
+            || bundle.device_generation == 0
+            || bundle.key_generation_id != self.pin.generation
+            || bundle.key_fingerprint != self.pin.keys.fingerprint
+            || bundle.logical_digest != bundle.digest()?
+            || bundle.database_id.trim().is_empty()
+            || bundle.restore_generation < 1
+            || bundle
+                .pieces
+                .iter()
+                .any(|p| !blobs::valid_hash(&p.sha256) || p.byte_len > target::MAX_PIECE_BYTES)
+        {
+            return Err(invalid());
+        }
+        Ok((bundle, sha(&bytes)))
     }
 
     pub(super) async fn pull(&mut self) -> Result<()> {
@@ -110,32 +178,11 @@ impl Run<'_> {
             &self.prepared.cfg.device_id,
         )?;
         for entry in entries {
-            let peer = target::device(&entry.name).ok_or_else(invalid)?;
-            let len = usize::try_from(entry.size)
-                .ok()
-                .and_then(|n| n.checked_sub(OVERHEAD))
-                .ok_or_else(invalid)?;
-            self.usage.bundle(len)?;
-            let bytes = read_entry(self.target, &entry, MAX_BUNDLE_JSON_BYTES + OVERHEAD).await?;
-            let plain = self.pin.keys.open(
-                Kind::Bundle,
-                self.aad("bundle", &entry.name).as_bytes(),
-                &bytes,
-            )?;
-            let bundle: SyncBundleV1 = serde_json::from_slice(&plain).map_err(|_| invalid())?;
-            if bundle.format_version != 1
-                || bundle.device_id != peer
-                || bundle.device_generation == 0
-                || bundle.key_generation_id != self.pin.generation
-                || bundle.key_fingerprint != self.pin.keys.fingerprint
-                || bundle.logical_digest != bundle.digest()?
-            {
-                return Err(invalid());
-            }
+            let (bundle, hash) = self.manifest(&entry).await?;
             // No cancellation point between authentication and actor admission.
             // Once admitted, the control write survives a dropped worker future.
             let key = self.target.target_key();
-            let (mut bundle, skip) = self
+            let (bundle, skip) = self
                 .ctx
                 .db
                 .execute_control_write(move |tx| {
@@ -143,21 +190,42 @@ impl Run<'_> {
                     Ok((bundle, skip))
                 })
                 .await?;
-            if !skip {
-                self.download(&mut bundle).await?;
-            }
+            let received = match skip {
+                true => None,
+                false => Some(self.download(&bundle).await?),
+            };
             self.prepared.staged.push(Staged {
                 bundle,
-                hash: sha(&bytes),
-                skip,
+                hash,
+                received,
             });
+        }
+        self.tidy().await
+    }
+
+    /// Drops pieces that no device lists any more, here and on the remote.
+    async fn tidy(&mut self) -> Result<()> {
+        let listed = self.prepared.staged.iter().flat_map(|s| {
+            let retired = s.bundle.retired.iter();
+            retired.chain(s.bundle.pieces.iter().map(|p| &p.sha256))
+        });
+        let listed: HashSet<_> = listed.cloned().collect();
+        // Another device will list the same ones once it has what is here.
+        if self.prepared.mode == "full" {
+            let wanted = listed.union(&self.own).cloned().collect();
+            store::keep_only(&self.ctx.data_dir, &wanted)?;
+        }
+        for hash in std::mem::take(&mut self.garbage) {
+            if !listed.contains(&hash) {
+                self.target.delete(&format!("pieces/{hash}")).await?;
+            }
         }
         Ok(())
     }
 }
 #[cfg(test)]
 #[test]
-fn cumulative_limits_are_checked() {
+fn too_many_devices_are_refused() {
     let entries = (0..65)
         .map(|n| RemoteEntry {
             name: format!("devices/{n}.scsync"),
@@ -167,19 +235,8 @@ fn cumulative_limits_are_checked() {
             created_time: None,
         })
         .collect();
-    assert!(peers(entries, "local").is_err());
-    let mut usage = Usage::default();
-    for _ in 0..2 {
-        usage.bundle(MAX_BUNDLE_JSON_BYTES).unwrap()
-    }
-    assert!(usage.bundle(1).is_err());
-    for _ in 0..8 {
-        usage.blob(blobs::MAX_BLOB_BYTES).unwrap()
-    }
-    assert_eq!(usage.blob(1).unwrap_err().code(), "SYNC_QUOTA_CONTINUE");
-    let mut usage = Usage::default();
-    for _ in 0..1000 {
-        usage.blob(0).unwrap()
-    }
-    assert_eq!(usage.blob(0).unwrap_err().code(), "SYNC_QUOTA_CONTINUE");
+    assert_eq!(
+        peers(entries, "local").unwrap_err().code(),
+        "SYNC_TOO_LARGE"
+    );
 }

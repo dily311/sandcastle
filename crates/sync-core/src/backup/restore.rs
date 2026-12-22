@@ -1,5 +1,4 @@
 use super::*;
-use rusqlite::OptionalExtension;
 
 #[derive(Debug)]
 pub struct Restored {
@@ -34,15 +33,6 @@ fn copy(tx: &Transaction<'_>, source: &Connection, table: &str, conflict: &str) 
     }
     Ok(())
 }
-
-// These are story MVCC revisions, distinct from event.rev and event ancestry.
-const REVISIONS: &str = "SELECT created_rev AS rev FROM memory_versions
-    UNION SELECT fork_revision FROM story WHERE fork_revision IS NOT NULL
-    UNION SELECT created_rev FROM memory_version_edges
-    UNION SELECT created_rev FROM memory_invalidations
-    UNION SELECT created_rev FROM memory_extraction_spans
-    UNION SELECT created_rev FROM memory_extraction_span_invalidations
-    ORDER BY rev";
 
 pub fn replace(tx: &Transaction<'_>, archive: Archive) -> Result<Restored> {
     let Archive {
@@ -105,7 +95,10 @@ pub fn replace(tx: &Transaction<'_>, archive: Archive) -> Result<Restored> {
     tx.execute("DELETE FROM sync_entity_provenance", [])?;
     copy(tx, &source, "sync_entity_provenance", "")?;
     let max_rev = source.query_row(
-        &format!("SELECT max(?,coalesce(max(rev),0)) FROM ({REVISIONS})"),
+        &format!(
+            "SELECT max(?,coalesce(max(rev),0)) FROM ({})",
+            memory::REVISIONS
+        ),
         [m.source_revision],
         |r| r.get::<_, i64>(0),
     )?;
@@ -122,40 +115,6 @@ pub fn replace(tx: &Transaction<'_>, archive: Archive) -> Result<Restored> {
         memory_items_restored: m.memory_items_count,
         blobs_restored: m.blobs_count,
     })
-}
-
-fn revision_map(tx: &Transaction<'_>, a: &Archive) -> Result<HashMap<i64, i64>> {
-    let m = &a.manifest;
-    let generation = i64::try_from(m.source_restore_generation).map_err(|_| BAD)?;
-    let mut revisions = HashMap::new();
-    let mut stmt = a.source.prepare(REVISIONS)?;
-    let mut find=tx.prepare("SELECT local_rev FROM backup_restore_rev_maps WHERE source_database_id=? AND source_restore_generation=? AND source_rev=?")?;
-    for source in stmt.query_map([], |r| r.get::<_, i64>(0))? {
-        let source = source?;
-        let local = match find
-            .query_row(params![m.database_id, generation, source], |r| r.get(0))
-            .optional()?
-        {
-            Some(local) => local,
-            None => {
-                let local = story_core::bump_revision(tx)?;
-                tx.execute(
-                    "INSERT INTO backup_restore_rev_maps VALUES(?,?,?,?)",
-                    params![m.database_id, generation, source, local],
-                )?;
-                local
-            }
-        };
-        revisions.insert(source, local);
-    }
-    Ok(revisions)
-}
-
-fn forks(db: &Connection) -> Result<HashMap<String, i64>> {
-    let mut stmt =
-        db.prepare("SELECT id,fork_revision FROM story WHERE fork_revision IS NOT NULL")?;
-    let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?;
-    Ok(rows.collect::<rusqlite::Result<_>>()?)
 }
 
 // Restore device-local dependents only after the sync merge has chosen the
@@ -240,7 +199,7 @@ fn merge_dependents(tx: &Transaction, a: &Archive, stats: &sync::Stats) -> Resul
 }
 
 pub fn merge(tx: &Transaction<'_>, a: Archive) -> Result<Restored> {
-    let before = forks(tx)?;
+    let before = memory::forks(tx)?;
     let people = count(tx, "person")?;
     let stories = count(tx, "story")?;
     let library = count(tx, "library_items")?;
@@ -258,20 +217,23 @@ pub fn merge(tx: &Transaction<'_>, a: Archive) -> Result<Restored> {
         "sync_blobs",
         "ON CONFLICT(sha256) DO NOTHING",
     )?;
+    let run = story_core::new_id();
     let stats = sync::apply(
         tx,
         &a.domain,
         &a.manifest.device_id,
-        &story_core::new_id(),
+        &run,
         &mut sync::Quota::default(),
     )?;
-    let revisions = revision_map(tx, &a)?;
-    for (id, rev) in forks(&a.source)? {
-        let local = before.get(&id).or_else(|| revisions.get(&rev)).ok_or(BAD)?;
-        tx.execute("UPDATE story SET fork_revision=?1 WHERE id=?2 AND fork_revision IS NOT NULL AND fork_revision<>?1",params![local,id])?;
-    }
     merge_dependents(tx, &a, &stats)?;
-    memory::merge(tx, &a, &stats.routes, &revisions)?;
+    let peer = memory::Peer {
+        database_id: &a.manifest.database_id,
+        generation: i64::try_from(a.manifest.source_restore_generation).map_err(|_| BAD)?,
+        device_id: &a.manifest.device_id,
+        rows: &a.source,
+        domain: &a.domain,
+    };
+    memory::merge(tx, &peer, &stats.routes, &before, &run)?;
     integrity(tx)?;
     Ok(Restored {
         generation: generation(tx)?,

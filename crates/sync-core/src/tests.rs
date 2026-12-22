@@ -321,7 +321,12 @@ async fn purged_story_stays_synchronizable_restorable_and_leaves_nothing_behind(
     assert_eq!(leftovers(&a, "s").await, (0, 0));
 
     let archive = out.path().join("a.scbackup");
-    let snapshot = a.execute_read(crate::backup::snapshot).await.unwrap();
+    let snapshot = {
+        let home = a_dir.path().to_owned();
+        a.execute_read(move |tx| crate::backup::snapshot(tx, &home, &Default::default()))
+            .await
+            .unwrap()
+    };
     crate::backup::export(snapshot, a_dir.path(), &archive, None).unwrap();
     crate::backup::read(a_dir.path(), &archive, None).unwrap();
 

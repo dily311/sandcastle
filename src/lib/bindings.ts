@@ -492,6 +492,8 @@ export type BackupExportResultV1_Deserialize = {
 	blobsCount: number,
 	/**  Pictures whose files are gone. Everything else was saved. */
 	blobsLost?: number,
+	/**  How much of what a backup can hold is used, in percent. */
+	usedPercent: number,
 	/**  Decimal i64 Unix epoch milliseconds. */
 	exportedAtMs: string,
 };
@@ -511,6 +513,8 @@ export type BackupExportResultV1_Serialize = {
 	blobsCount: number,
 	/**  Pictures whose files are gone. Everything else was saved. */
 	blobsLost: number,
+	/**  How much of what a backup can hold is used, in percent. */
+	usedPercent: number,
 	/**  Decimal i64 Unix epoch milliseconds. */
 	exportedAtMs: string,
 };
@@ -3235,6 +3239,9 @@ export type SyncRunOutcomePayloadV1_Deserialize = {
 	targetKind: SyncTargetKindV1,
 	mode: SyncRunModeV1,
 	pushedBundleSha256?: string | null,
+	/**  Pieces of the state that differed from what the other side had. */
+	piecesSent?: number,
+	piecesReceived?: number,
 	blobsUploaded: number,
 	blobsDownloaded: number,
 	/**  Files that were gone or broken here and came back from the remote. */
@@ -3255,6 +3262,9 @@ export type SyncRunOutcomePayloadV1_Serialize = {
 	targetKind: SyncTargetKindV1,
 	mode: SyncRunModeV1,
 	pushedBundleSha256: string | null,
+	/**  Pieces of the state that differed from what the other side had. */
+	piecesSent: number,
+	piecesReceived: number,
 	blobsUploaded: number,
 	blobsDownloaded: number,
 	/**  Files that were gone or broken here and came back from the remote. */

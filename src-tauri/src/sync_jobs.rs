@@ -115,7 +115,7 @@ impl TaskExecutor for SyncRunExecutor {
                         })
                         .await;
                 }
-                ExecutorOutcome::Failed(TaskErrorInfo::new(code, code, matches!(code, "SYNC_REMOTE_ERROR" | "SYNC_QUOTA_CONTINUE")))
+                ExecutorOutcome::Failed(TaskErrorInfo::new(code, code, code == "SYNC_REMOTE_ERROR"))
             }
         }
     }
