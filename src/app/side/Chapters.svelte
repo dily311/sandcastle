@@ -6,6 +6,7 @@
 	import IconButton from "$/ui/IconButton.svelte";
 	import Menu, { type MenuItem } from "$/ui/Menu.svelte";
 	import NameDialog from "$/ui/NameDialog.svelte";
+	import Picture from "$/ui/Picture.svelte";
 	import TextField from "$/ui/TextField.svelte";
 	import type { Bookmark } from "../marks.svelte";
 	import { chapterNotesOf } from "../people";
@@ -78,6 +79,7 @@
 				{#if menu(section).length}<Menu label={t("chapters.menu", { name: name(section) })} items={menu(section)} />{/if}
 			</div>
 			{#if open}
+				{#if notes.banners[section.seq]}<div class="banner"><Picture sha256={notes.banners[section.seq]} /></div>{/if}
 				<ol>
 					{#each entries as entry (entry.seq)}
 						<li>
@@ -174,6 +176,15 @@
 		overflow: hidden;
 		text-overflow: ellipsis;
 		white-space: nowrap;
+	}
+	.banner {
+		padding: var(--space-1) var(--space-2) var(--space-2);
+	}
+	.banner :global(img) {
+		width: 100%;
+		height: 5rem;
+		border-radius: var(--radius-sm);
+		object-fit: cover;
 	}
 	ol {
 		margin: 0;

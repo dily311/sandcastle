@@ -1349,6 +1349,10 @@ describe("앱 뼈대", () => {
 			await press(/크게 보기/);
 			await press("챕터 배너로", screen as never);
 			await waitFor(async () => expect(Object.keys((await meta()).chapters.banners)).toEqual(["0"]));
+			await fireEvent.click(side.getByRole("tab", { name: "목차" }));
+			expect(await within(await side.findByRole("region", { name: "시작" })).findByRole("img")).toBeInTheDocument();
+			await fireEvent.click(side.getByRole("tab", { name: "그림" }));
+			await press(/크게 보기/);
 			await press("이 장면으로 가기", screen as never);
 			await waitFor(() => expect(main.getByText("그림이야").closest("[data-seq]")).toHaveClass("marked"));
 			expect(transport).toBeDefined();
