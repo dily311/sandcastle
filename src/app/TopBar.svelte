@@ -28,8 +28,8 @@
 	{:else}
 	<IconButton icon="left" label={t(leftOpen ? "side.leftClose" : "side.leftOpen")} aria-expanded={leftOpen} onclick={() => toggle("left")} />
 	{/if}
-	<!-- The sidebar already names the page when it is in view. -->
-	<h1><span class:sr-only={!story && !layout.narrow}>{title}</span></h1>
+	<!-- Hidden where the sidebar or the settings section already shows the name. -->
+	<h1><span class:sr-only={!story && (!layout.narrow || inSettings)}>{title}</span></h1>
 	{#if story}
 		<IconButton icon="right" label={t(rightOpen ? "side.rightClose" : "side.rightOpen")} aria-expanded={rightOpen} onclick={() => toggle("right")} />
 	{/if}

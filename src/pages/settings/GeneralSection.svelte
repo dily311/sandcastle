@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { useApp } from "$/app/state.svelte";
 	import { t } from "$/i18n/index.svelte";
-	import RadioGroup from "$/ui/RadioGroup.svelte";
+	import Select from "$/ui/Select.svelte";
 	import Group from "./Group.svelte";
 	import Row from "./Row.svelte";
 	import Section from "./Section.svelte";
@@ -13,7 +13,7 @@
 	{#if app.settings}
 		<Group>
 			<Row label={t("settings.language")} help={t("settings.languageHelp")}>
-				<RadioGroup
+				<Select
 					label={t("settings.language")}
 					value={app.settings.language}
 					options={[

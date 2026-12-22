@@ -1,13 +1,16 @@
 <script lang="ts" generics="T extends string">
-	let { label, value, options, onchange }: { label: string; value: T; options: { value: T; label: string }[]; onchange: (value: T) => void } = $props();
+	import Icon from "./Icon.svelte";
+	import type { IconName } from "./icons";
+
+	let { label, value, options, onchange }: { label: string; value: T; options: { value: T; label: string; icon?: IconName }[]; onchange: (value: T) => void } = $props();
 	const name = $props.id();
 </script>
 
 <div class="options" role="radiogroup" aria-label={label}>
 		{#each options as option (option.value)}
-			<label class:on={option.value === value}>
+			<label class:on={option.value === value} title={option.icon && option.label}>
 				<input class="sr-only" type="radio" {name} checked={option.value === value} onchange={() => onchange(option.value)} />
-				{option.label}
+				{#if option.icon}<Icon name={option.icon} /><span class="sr-only">{option.label}</span>{:else}{option.label}{/if}
 			</label>
 		{/each}
 </div>

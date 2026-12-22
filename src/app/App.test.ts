@@ -79,9 +79,21 @@ describe("앱 뼈대", () => {
 		await fireEvent.click(screen.getByRole("radio", { name: "어둡게" }));
 		await waitFor(() => expect(document.documentElement.dataset).toMatchObject({ theme: "blush", mode: "dark" }));
 		await fireEvent.click(within(screen.getByRole("navigation", { name: "설정 목록" })).getByRole("link", { name: "일반" }));
-		await fireEvent.click(await screen.findByRole("radio", { name: "English" }));
+		await fireEvent.change(await screen.findByRole("combobox", { name: "언어" }), { target: { value: "en" } });
 		expect(await screen.findByRole("heading", { level: 2, name: "General" })).toBeInTheDocument();
 		expect(await transport.commands.appSettingsGetV1()).toMatchObject({ theme: "blush", colorMode: "dark", language: "en" });
+	});
+
+	it("테마 갤러리는 밝기 아래에 있고, 카드마다 그 테마의 색을 지금 밝기로 보여 준다", async () => {
+		history.replaceState(null, "", "#/settings/theme");
+		render(App, { transport: createMockTransport() });
+		const gallery = await screen.findByRole("radiogroup", { name: "테마" });
+		const brightness = screen.getByRole("radiogroup", { name: "밝기" });
+		expect(brightness.compareDocumentPosition(gallery)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+		const looks = () => [...gallery.querySelectorAll<HTMLElement>("[data-theme]")].map(e => `${e.dataset.theme} ${e.dataset.mode}`);
+		expect(looks()).toEqual(["sketchbook light", "blush light"]);
+		await fireEvent.click(within(brightness).getByRole("radio", { name: "어둡게" }));
+		await waitFor(() => expect(looks()).toEqual(["sketchbook dark", "blush dark"]));
 	});
 
 	it("저장에 실패하면 원래대로 돌리고 알린다", async () => {

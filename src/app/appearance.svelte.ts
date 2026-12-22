@@ -9,13 +9,16 @@ export type Appearance = Pick<Settings, "theme" | "colorMode" | "language">;
 
 const KEY = "sandcastle.appearance";
 const dark = () => window.matchMedia("(prefers-color-scheme: dark)");
+let mode = $state<"light" | "dark">("light");
+/** What the brightness setting comes to right now. */
+export const shownMode = () => mode;
 let current: Appearance = { theme: "sketchbook", colorMode: "system", language: "ko" };
 
 function paint() {
 	const root = document.documentElement;
 	const isDark = current.colorMode === "dark" || (current.colorMode === "system" && dark().matches);
 	root.dataset.theme = themes.some(x => x.id === current.theme) ? current.theme : themes[0].id;
-	root.dataset.mode = isDark ? "dark" : "light";
+	root.dataset.mode = mode = isDark ? "dark" : "light";
 	// Android draws its status icons over the page.
 	(window as { SandcastleBars?: { setDark(dark: boolean): void } }).SandcastleBars?.setDark(isDark);
 }

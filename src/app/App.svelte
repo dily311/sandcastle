@@ -6,7 +6,7 @@
 	import EmptyState from "$/ui/EmptyState.svelte";
 	import Toasts from "$/ui/Toasts.svelte";
 	import { createApp, provideApp } from "./state.svelte";
-	import { restoreAppearance } from "./appearance";
+	import { restoreAppearance } from "./appearance.svelte";
 	import AppShell from "./AppShell.svelte";
 
 	let { transport, preview = false }: { transport: TaskTransport; preview?: boolean } = $props();

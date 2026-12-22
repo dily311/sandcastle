@@ -8,7 +8,7 @@ import type { TaskTransport } from "$/lib/ipc/transport";
 import { createTaskStore } from "$/lib/taskStore.svelte";
 import { t } from "$/i18n/index.svelte";
 import { showError } from "$/ui/notices.svelte";
-import { applyAppearance, type Appearance } from "./appearance";
+import { applyAppearance, type Appearance } from "./appearance.svelte";
 import { createLayout } from "./layout.svelte";
 import { createRouter } from "./router.svelte";
 

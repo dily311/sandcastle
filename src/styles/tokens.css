@@ -1,5 +1,5 @@
 /* Sandcastle v3 design tokens.
-   Usage: import once (e.g. in app.css). On <html> set:
+   Usage: import once (e.g. in app.css). On <html>, or on any part that previews a theme, set both:
      data-theme = "sketchbook" (default) | "blush"   -> which palette
      data-mode  = "light" (default) | "dark"          -> light or dark version of it
    Every theme defines the same color variables below, so components never change.
@@ -62,7 +62,7 @@
 
 /* Theme: Sketchbook (default) */
 :root,
-:root[data-theme="sketchbook"][data-mode="light"] {
+[data-theme="sketchbook"][data-mode="light"] {
   --bg-app: #E9E9E6;
   --bg-sidebar: #F6F6F3;
   --bg-main: #FCFCFA;
@@ -84,8 +84,7 @@
   --overlay: rgba(20, 20, 20, 0.35);
 }
 
-:root[data-mode="dark"],
-:root[data-theme="sketchbook"][data-mode="dark"] {
+[data-theme="sketchbook"][data-mode="dark"] {
   --bg-app: #101010;
   --bg-sidebar: #171717;
   --bg-main: #1C1C1C;
@@ -108,8 +107,7 @@
 }
 
 /* Theme: Blush */
-:root[data-theme="blush"],
-:root[data-theme="blush"][data-mode="light"] {
+[data-theme="blush"][data-mode="light"] {
   --bg-app: #F2E3DB;
   --bg-sidebar: #F7ECE6;
   --bg-main: #FCF6F2;
@@ -131,7 +129,7 @@
   --overlay: rgba(30, 15, 10, 0.35);
 }
 
-:root[data-theme="blush"][data-mode="dark"] {
+[data-theme="blush"][data-mode="dark"] {
   --bg-app: #211816;
   --bg-sidebar: #291E1B;
   --bg-main: #1B1412;
