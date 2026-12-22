@@ -1006,3 +1006,40 @@ async fn live_phase4_extract_and_compress_end_to_end() {
     let _ = mgr.shutdown(Duration::from_secs(5)).await;
     let _ = store.db.drain_and_close(Duration::from_secs(5)).await;
 }
+
+/// The app may be closed before a paid reply is finished.
+#[tokio::test(flavor = "multi_thread", worker_threads = 3)]
+async fn a_reply_is_saved_while_it_is_written() {
+    let env = Env::new(None).await;
+    let server = loopback(&env).await;
+    let task = env.start("half").await;
+    let (mut socket, _) = tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            if let Ok(pair) = server.accept() {
+                return pair;
+            }
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .unwrap();
+    socket.set_nonblocking(false).unwrap();
+    assert_ne!(socket.read(&mut [0; 4096]).unwrap(), 0);
+    let frame = json!({"choices":[{"delta":{"content":"<think>hidden</think>half a reply"}}]});
+    write!(socket, "HTTP/1.1 200 OK\r\nContent-Length: 9999\r\n\r\ndata: {frame}\n\n").unwrap();
+    let saved = tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            let now = env.mgr.snapshot().await.unwrap().tasks.into_iter().find(|t| t.id == task.id).unwrap();
+            if let Some(text) = now.attempts.last().and_then(|a| a.checkpoint_text.clone()) {
+                return (now.status, text);
+            }
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .unwrap();
+    assert_eq!(saved, (TaskStatus::Running, "half a reply".to_owned()));
+    drop(socket);
+    assert_eq!(env.wait("half").await.status, TaskStatus::Failed);
+    env.close().await;
+}

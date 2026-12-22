@@ -37,6 +37,7 @@ pub(crate) mod sync_jobs;
 pub(crate) mod task_envelope;
 use prompt::prepare;
 pub(crate) use prompt::{preview_prompt, preview_recall};
+const CHECKPOINT_INTERVAL: std::time::Duration = std::time::Duration::from_secs(1);
 const MAX_ASSISTANT_TEXT_BYTES: usize = 1024 * 1024;
 type GenerateTaskSpecV1 = StartGenerateInputV1;
 const GENERATE: &str = "generate_v1";
@@ -588,6 +589,17 @@ fn apply_rollover(tx: &Tx<'_>, story: &str, epoch: i64, rollover: Option<i64>) -
     Ok(())
 }
 
+/// Keeps a paid reply through the app being closed. Runs until the reply is finished.
+async fn save_while_writing(ctx: &TaskContext, mut unsaved: tokio::sync::watch::Receiver<String>) -> std::convert::Infallible {
+    while unsaved.changed().await.is_ok() {
+        let text = unsaved.borrow_and_update().clone();
+        // A lost checkpoint costs nothing while the app lives.
+        let _ = ctx.save_checkpoint(text).await;
+        tokio::time::sleep(CHECKPOINT_INTERVAL).await;
+    }
+    std::future::pending().await
+}
+
 async fn generate_once(
     adapter: &dyn ProviderAdapter,
     prepared: &Prepared,
@@ -601,35 +613,40 @@ async fn generate_once(
     let stream_cancel = ctx.cancel_token().child_token();
     let mut last = None;
     let mut chunks = 0u32;
-    let response = adapter
-        .stream_generate(&prepared.request, &stream_cancel, &mut |delta| {
-            if overflow {
-                return;
-            }
-            let visible = filter.push(delta);
-            total = total.saturating_add(visible.len());
-            if total > MAX_ASSISTANT_TEXT_BYTES {
-                overflow = true;
-                stream_cancel.cancel();
-                return;
-            }
-            if visible.is_empty() {
-                return;
-            }
-            let public = if let Some(f) = &mut surface {
-                f.push(&visible);
-                f.visible()
-            } else {
-                text.push_str(&visible);
-                &text
-            };
-            chunks = chunks.saturating_add(1);
-            if last.is_none_or(|t: std::time::Instant| t.elapsed().as_millis() >= 50) {
-                ctx.report_progress(chunks, None, tavern::strip_variables(public));
-                last = Some(std::time::Instant::now());
-            }
-        })
-        .await;
+    let (written, unsaved) = tokio::sync::watch::channel(String::new());
+    let mut on_delta = |delta: &str| {
+        if overflow {
+            return;
+        }
+        let visible = filter.push(delta);
+        total = total.saturating_add(visible.len());
+        if total > MAX_ASSISTANT_TEXT_BYTES {
+            overflow = true;
+            stream_cancel.cancel();
+            return;
+        }
+        if visible.is_empty() {
+            return;
+        }
+        let public = if let Some(f) = &mut surface {
+            f.push(&visible);
+            f.visible()
+        } else {
+            text.push_str(&visible);
+            &text
+        };
+        chunks = chunks.saturating_add(1);
+        if last.is_none_or(|t: std::time::Instant| t.elapsed().as_millis() >= 50) {
+            let shown = tavern::strip_variables(public);
+            written.send_replace(shown.clone());
+            ctx.report_progress(chunks, None, shown);
+            last = Some(std::time::Instant::now());
+        }
+    };
+    let response = tokio::select! {
+        response = adapter.stream_generate(&prepared.request, &stream_cancel, &mut on_delta) => response,
+        never = save_while_writing(ctx, unsaved) => match never {},
+    };
     let tail = filter.finish();
     let usage = if overflow || total.saturating_add(tail.len()) > MAX_ASSISTANT_TEXT_BYTES {
         Err(p::ProviderCallError {

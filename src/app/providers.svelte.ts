@@ -47,7 +47,7 @@ export function createProviders(commands: typeof Commands) {
 					throw error;
 				});
 				await load();
-				const found = models.find(m => m.id === model);
+				const found = models.find(m => m.id === model) ?? (service.id === "custom" ? models[0] : undefined);
 				return found ? await this.pick(this.get(profile.id)!, found) : this.get(profile.id)!;
 			} catch (error) {
 				await commands.providerDeleteProfileV1(profile.id).catch(() => {});

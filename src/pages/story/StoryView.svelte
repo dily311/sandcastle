@@ -9,6 +9,7 @@
 	import Markdown from "$/ui/Markdown.svelte";
 	import Composer from "./Composer.svelte";
 	import Entry from "./Entry.svelte";
+	import Speaker from "./Speaker.svelte";
 	import { createTimeline } from "./timeline.svelte";
 
 	let { story }: { story: Story } = $props();
@@ -63,13 +64,13 @@
 			{/each}
 			{#if timeline.live !== null}
 				<section aria-label={t("story.writing")} aria-busy="true">
-					{#if writer}<b>{writer.name}</b>{/if}
+					<Speaker person={writer} />
 					{#if timeline.live}<Markdown text={timeline.live} />{:else}<p class="waiting" role="status">{t("story.writing")}</p>{/if}
 				</section>
 			{:else if timeline.stopped}
 				{@const { status, error, text } = timeline.stopped}
 				<section class="stopped" role="group" aria-label={t("story.stopped")}>
-					{#if text}<Markdown {text} />{/if}
+					{#if text}<div><Speaker person={writer} /><Markdown {text} /></div>{/if}
 					<p role="status">{status === "failed" ? `${t("story.failed")} ${explain(error)}` : t(status === "interrupted" ? "story.interrupted" : "story.stopped")}</p>
 					<div>
 						{#if text}<Button onclick={() => timeline.keep(target)}>{t("story.keep")}</Button>{/if}

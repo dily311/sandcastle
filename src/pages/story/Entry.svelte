@@ -2,9 +2,9 @@
 	import type { EventRecordV1_Serialize as StoryEvent } from "$/lib/bindings";
 	import { useApp } from "$/app/state.svelte";
 	import { language, t } from "$/i18n/index.svelte";
-	import Face from "$/ui/Face.svelte";
 	import Icon from "$/ui/Icon.svelte";
 	import Markdown from "$/ui/Markdown.svelte";
+	import Speaker from "./Speaker.svelte";
 
 	let { event, mine, time }: { event: StoryEvent; mine: boolean; time: boolean } = $props();
 	const app = useApp();
@@ -25,7 +25,7 @@
 	</section>
 {:else}
 	<section class:mine>
-		{#if name}<header>{#if actor}<Face person={actor} size="1.625rem" />{/if}<b>{name}</b></header>{/if}
+		<Speaker person={actor} {name} />
 		<div class="body"><Markdown text={event.body} /></div>
 	</section>
 {/if}
@@ -42,13 +42,6 @@
 		color: var(--text-secondary);
 		font-size: var(--fs-caption);
 		font-weight: var(--fw-medium);
-	}
-	header {
-		display: flex;
-		align-items: center;
-		gap: var(--space-2);
-		margin-bottom: var(--space-1);
-		font-size: var(--fs-secondary);
 	}
 	.mine .body {
 		width: fit-content;

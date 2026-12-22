@@ -17,7 +17,7 @@ export function createTimeline(app: AppState, id: string) {
 	let loaded = $state(false);
 	let starting = $state(false);
 	let drafts = $state.raw<HeldDraft[]>([]);
-	/** Stays until the finished reply is in the list, so the text never blinks. */
+	/** Stays until the finished reply is in the list, so the text never blinks. After a stop it is the only full copy. */
 	let live = $state.raw<{ task: string; text: string } | null>(null);
 	let loadingOlder = false;
 	let refreshes = 0;
@@ -37,7 +37,9 @@ export function createTimeline(app: AppState, id: string) {
 	const stopped = $derived.by(() => {
 		if (!latest || busy(latest) || latest.status === "completed" || settled.has(latest.id)) return null;
 		if (latest.status !== "interrupted" && !watched.has(latest.id)) return null;
-		return { status: latest.status, error: latest.error, text: latest.attempts.at(-1)?.checkpointText ?? "" };
+		const saved = latest.attempts.at(-1)?.checkpointText ?? "";
+		const seen = live?.task === latest.id ? live.text : "";
+		return { status: latest.status, error: latest.error, text: seen.length > saved.length ? seen : saved };
 	});
 	const stamp = $derived(latest ? `${latest.id}:${latest.status}` : "");
 
@@ -55,7 +57,7 @@ export function createTimeline(app: AppState, id: string) {
 		untrack(() => {
 			const task = latest;
 			void refresh().then(() => {
-				if (task && !busy(task) && live?.task === task.id) live = null;
+				if (task?.status === "completed" && live?.task === task.id) live = null;
 			});
 		});
 	});
@@ -98,6 +100,7 @@ export function createTimeline(app: AppState, id: string) {
 		if (!latest || busy(latest)) return;
 		const { id: task, version, status } = latest;
 		settled.add(task);
+		live = null;
 		if (status === "interrupted") await tasks.dismiss(task, version);
 	}
 
@@ -116,7 +119,8 @@ export function createTimeline(app: AppState, id: string) {
 		},
 		/** The reply so far. Empty while the model has not said anything. */
 		get live() {
-			return stopped ? null : (live?.text ?? (starting ? "" : null));
+			if (stopped) return null;
+			return live?.text ?? (starting ? "" : null);
 		},
 		get stopped() {
 			return stopped;

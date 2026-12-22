@@ -450,6 +450,23 @@ describe("앱 뼈대", () => {
 			expect(main.getByRole("button", { name: "이어 가기" })).toBeInTheDocument();
 		});
 
+		it("작업에 저장된 글이 없어도 화면에 나온 만큼은 남긴다", async () => {
+			const transport = createMockTransport();
+			const { main, say } = await open(transport);
+			await say("잠깐");
+			await fireEvent.click(main.getByRole("button", { name: "보내기" }));
+			await main.findByText(/Responding in/);
+			const snapshot = transport.commands.taskSnapshotV1;
+			transport.commands.taskSnapshotV1 = async () => {
+				const all = await snapshot();
+				return { ...all, tasks: all.tasks.map(t => ({ ...t, attempts: t.attempts.map(a => ({ ...a, checkpointText: null })) })) };
+			};
+			await fireEvent.click(main.getByRole("button", { name: "멈추기" }));
+			const stopped = within(await main.findByRole("group", { name: "답을 멈췄습니다." }));
+			expect(stopped.getByText(/Responding in/)).toBeInTheDocument();
+			expect(stopped.getByRole("button", { name: "여기까지 남기기" })).toBeInTheDocument();
+		});
+
 		it("보내지 못하면 이유를 보여 주고 쓴 글을 돌려준다", async () => {
 			const { transport, input, say } = await open();
 			const start = vi.spyOn(transport.commands, "generateStartV1").mockRejectedValueOnce({ code: "BUDGET_EXCEEDED", message: "limit", retryable: false });
