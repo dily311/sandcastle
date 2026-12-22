@@ -516,7 +516,7 @@ export const en: Record<keyof typeof ko, string> = {
 	"memory.working": "Reading the scenes and gathering memories…",
 	"memory.done": "Every entry has been gathered.",
 	"memory.waiting": "{count} entries not gathered yet",
-	"memory.cost": "Calls this story's model once and reads up to 50 entries. It may cost money.",
+	"memory.cost": "Calls this story's model once and reads up to 50 entries, or until who is listening changes. It may cost money.",
 	"phone.noPersona": "This phone has no owner",
 	"phone.noPersonaHelp": "Pick a persona in Overview and it becomes theirs.",
 	"phone.contacts": "Contacts",

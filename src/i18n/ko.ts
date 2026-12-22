@@ -514,7 +514,7 @@ export const ko = {
 	"memory.working": "장면을 읽고 기억을 정리하는 중입니다…",
 	"memory.done": "모든 메시지를 정리했습니다.",
 	"memory.waiting": "아직 정리하지 않은 메시지 {count}개",
-	"memory.cost": "이 이야기의 모델을 한 번 불러 50개까지 읽습니다. 비용이 들 수 있습니다.",
+	"memory.cost": "이 이야기의 모델을 한 번 불러 50개까지, 듣는 사람이 바뀌면 거기까지 읽습니다. 비용이 들 수 있습니다.",
 	"phone.noPersona": "폰의 주인이 없습니다",
 	"phone.noPersonaHelp": "개요에서 페르소나를 고르면 그 사람의 폰이 됩니다.",
 	"phone.contacts": "연락처",

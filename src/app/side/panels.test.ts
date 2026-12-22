@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { ChapterMarkerV1 as Chapter, EventRecordV1_Serialize as StoryEvent, LibraryItemV1_Serialize as Item } from "$/lib/bindings";
+import { memoriesOf, type Known } from "./memories";
 import { loreOf, withLore } from "./lore";
 import { sectionsOf } from "./moments";
 
@@ -24,6 +25,16 @@ describe("장면과 챕터로 묶기", () => {
 			["9", "바다", false, ["3"]],
 		]);
 		expect(sectionsOf([event(1, 0)], [chapter(2, 0, "처음부터")]).map(s => s.title)).toEqual(["처음부터"]);
+	});
+});
+
+describe("기억을 아는 이", () => {
+	it("그 자리에 없었어도 나중에 들은 사람은 아는 이다", () => {
+		const fact = { id: "f", title: "바다에 가기로 했다", detail: "", originSeq: "3", storyDate: "", factKey: "sea", status: "ongoing", pinned: false, suppressed: false, witnessIds: ["me"] };
+		const snapshot = (worldFacts: unknown[]) => ({ shortTermNotes: [], worldFacts, beliefs: [], characterMemories: [] }) as unknown as Known["snapshot"];
+		const summaries = { episodes: [], arcs: [], arcBlocks: [] } as unknown as Known["summaries"];
+		const known = [["me", [fact]], ["yuna", [fact]], ["minji", []]].map(([person, facts]) => ({ person, snapshot: snapshot(facts as unknown[]), summaries }) as Known);
+		expect(memoriesOf(snapshot([fact]), known).map(m => m.who)).toEqual([["me", "yuna"]]);
 	});
 });
 

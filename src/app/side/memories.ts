@@ -21,8 +21,19 @@ export interface Memory {
 	topic: string;
 }
 
-/** `all` holds the summaries each person may see, so one can come more than once. */
-export function memoriesOf(snapshot: Snapshot, all: Summaries[]): Memory[] {
+/** What one person may know. Being there is not the only way: they may have been told later. */
+export interface Known {
+	person: string;
+	snapshot: Snapshot;
+	summaries: Summaries;
+}
+export function memoriesOf(snapshot: Snapshot, known: Known[]): Memory[] {
+	const all = known.map(k => k.summaries);
+	const knowers = new Map<string, string[]>();
+	for (const { person, snapshot: own, summaries } of known) {
+		for (const { id } of [...own.shortTermNotes, ...own.worldFacts, ...summaries.episodes, ...summaries.arcBlocks]) knowers.set(id, [...(knowers.get(id) ?? []), person]);
+	}
+	const withKnowers = (m: Memory): Memory => ({ ...m, who: [...new Set([...m.who, ...(knowers.get(m.id) ?? [])])] });
 	const flags = (m: { pinned: boolean; suppressed: boolean; status: string }) => ({ pinned: m.pinned, hidden: m.suppressed, over: ["stale", "expired", "cancelled"].includes(m.status) });
 	const found: Memory[] = [
 		...snapshot.shortTermNotes.map((m): Memory => ({ kind: "short_term_note", id: m.id, title: "", text: m.body, editable: m.body, detail: "", who: m.witnessIds, seq: m.originSeq, date: "", group: "recent", topic: m.noteKey, ...flags(m) })),
@@ -32,5 +43,5 @@ export function memoriesOf(snapshot: Snapshot, all: Summaries[]): Memory[] {
 		...snapshot.characterMemories.map((m): Memory => ({ kind: "character_memory", id: m.id, title: "", text: m.summary, editable: m.summary, detail: [m.emotion, m.tension].filter(Boolean).join(" · "), who: [m.ownerId], seq: m.originSeq, date: m.storyDate, group: "feelings", topic: m.topicKey, ...flags(m) })),
 	];
 	const seen = new Set<string>();
-	return found.filter(m => !seen.has(`${m.kind}:${m.id}`) && seen.add(`${m.kind}:${m.id}`)).sort((a, b) => Number(BigInt(b.seq) - BigInt(a.seq)));
+	return found.filter(m => !seen.has(`${m.kind}:${m.id}`) && seen.add(`${m.kind}:${m.id}`)).map(withKnowers).sort((a, b) => Number(BigInt(b.seq) - BigInt(a.seq)));
 }
