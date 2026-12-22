@@ -158,7 +158,7 @@ export const en: Record<keyof typeof ko, string> = {
 	"budget.autoHelp": "Allows paid calls the app makes by itself, such as sorting memories or writing first.",
 	"error.SECRET_MISSING": "No API key. Add it under Providers in Settings.",
 	"error.PROVIDER_AUTH_FAILED": "The provider did not accept the key.",
-	"error.PROVIDER_HTTP_ERROR": "The provider refused the request or could not be reached. Check the key and the model.",
+	"error.PROVIDER_HTTP_ERROR": "The provider refused the request or could not be reached. Check the key, the model, and the provider's usage limits.",
 	"error.PROVIDER_STREAM_ERROR": "The answer broke off.",
 	"error.PROVIDER_PROFILE_NOT_FOUND": "Provider not found.",
 	"error.PROVIDER_MANUAL_ONLY": "This provider only allows calls a person starts.",

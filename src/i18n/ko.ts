@@ -156,7 +156,7 @@ export const ko = {
 	"budget.autoHelp": "기억 정리나 먼저 연락처럼 앱이 스스로 부르는 유료 호출을 허락합니다.",
 	"error.SECRET_MISSING": "API 키가 없습니다. 설정의 공급자에서 넣어 주세요.",
 	"error.PROVIDER_AUTH_FAILED": "공급자가 키를 받아들이지 않았습니다.",
-	"error.PROVIDER_HTTP_ERROR": "공급자가 요청을 거절했거나 연결되지 않았습니다. 키와 모델을 확인해 주세요.",
+	"error.PROVIDER_HTTP_ERROR": "공급자가 요청을 거절했거나 연결되지 않았습니다. 키와 모델, 공급자의 사용 한도를 확인해 주세요.",
 	"error.PROVIDER_STREAM_ERROR": "답이 도중에 끊겼습니다.",
 	"error.PROVIDER_PROFILE_NOT_FOUND": "공급자를 찾을 수 없습니다.",
 	"error.PROVIDER_MANUAL_ONLY": "이 공급자는 사람이 직접 시작한 호출만 허락합니다.",

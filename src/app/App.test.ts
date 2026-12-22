@@ -229,7 +229,7 @@ describe("앱 뼈대", () => {
 			await fireEvent.click(await screen.findByRole("radio", { name: "Claude" }));
 			await fireEvent.input(screen.getByLabelText("API 키"), { target: { value: "wrong" } });
 			await fireEvent.click(screen.getByRole("button", { name: "연결" }));
-			expect(await screen.findByRole("alert")).toHaveTextContent("키와 모델을 확인해 주세요");
+			expect(await screen.findByRole("alert")).toHaveTextContent("공급자의 사용 한도를 확인해 주세요");
 			expect(await transport.commands.providerListProfilesV1()).toHaveLength(1);
 		});
 

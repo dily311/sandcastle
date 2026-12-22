@@ -53,7 +53,8 @@
 		height: 2px;
 		margin: var(--space-4) auto;
 		border: 0;
-		background: var(--bg-active);
+		background: currentColor;
+		opacity: 0.2;
 	}
 	code,
 	pre {
