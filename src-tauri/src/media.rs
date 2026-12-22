@@ -126,7 +126,7 @@ pub async fn translate(store: &StoryStore, input: TranslateInputV1) -> s::Result
     let system = settings.utility_prompts.translate.replace("{{language}}", &language);
     let mut out = vec![];
     for text in input.texts {
-        let text = tavern::strip_variables(&text);
+        let text = tavern::spoken_text(&text);
         if text.trim().is_empty() {
             out.push(text);
             continue;
@@ -196,7 +196,7 @@ fn person_voice(person: &s::PersonRecord) -> Option<String> {
 /// Sound is cached as files outside the synced blobs, because it can always be made again.
 pub async fn speak(store: &StoryStore, input: SpeechInputV1) -> s::Result<(Vec<u8>, &'static str)> {
     let settings = store.settings.get().media;
-    let text = tavern::strip_variables(&input.text).trim().to_owned();
+    let text = tavern::spoken_text(&input.text).trim().to_owned();
     if text.is_empty() || text.chars().count() > MAX_SPEECH_CHARS {
         return Err(s::INVALID);
     }
@@ -352,7 +352,7 @@ pub async fn describe_scene(store: &StoryStore, story: String, seq: i64) -> s::R
             let page = s::timeline_page(tx, &story, Some(&last.channel), &[], Some(seq.saturating_add(1)), None, 6)?;
             let lines = page.events.iter().map(|e| {
                 let name = e.actor_name.as_deref().unwrap_or(&e.kind);
-                format!("{name}: {}", tavern::strip_variables(&e.body))
+                format!("{name}: {}", tavern::event_text(&e.body))
             });
             Ok(lines.collect::<Vec<_>>().join("\n\n"))
         })

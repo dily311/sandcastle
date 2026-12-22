@@ -1,5 +1,7 @@
 pub mod archive_commands;
 pub mod archive_contract;
+pub mod cards_commands;
+pub mod cards_contract;
 pub mod contract;
 pub mod convert;
 pub mod extras_commands;
@@ -35,6 +37,8 @@ use tauri_specta::{collect_commands, collect_events, Builder};
 use crate::{diag::panic_log, AppState};
 pub use archive_commands::*;
 pub use archive_contract::*;
+pub use cards_commands::*;
+pub use cards_contract::*;
 pub use contract::*;
 pub use extras_commands::*;
 pub use extras_contract::*;
@@ -171,6 +175,9 @@ pub fn specta_builder() -> Builder<tauri::Wry> {
             story_variables_v1,
             story_variable_history_v1,
             story_variables_set_v1,
+            story_cards_render_v1,
+            story_cards_list_v1,
+            story_card_preview_v1,
             translate_v1,
             speech_v1,
             image_generate_v1,

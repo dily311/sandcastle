@@ -3,6 +3,8 @@ pub mod surface_tags;
 pub use surface_tags::*;
 pub mod archive;
 pub use archive::*;
+pub mod cards;
+pub use cards::*;
 pub mod packs;
 pub mod variables;
 pub use packs::*;

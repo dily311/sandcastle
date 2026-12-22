@@ -305,7 +305,7 @@ pub fn resolve_notification(cfg: &NotifySettingsV1, input: &NotifyInput) -> Reso
         let body = input
             .message_text
             .as_deref()
-            .map(preview_message)
+            .map(|text| preview_message(&tavern::spoken_text(text)))
             .filter(|s| !s.is_empty())
             .unwrap_or_else(|| input.fallback_body.clone());
         ResolvedNotification {

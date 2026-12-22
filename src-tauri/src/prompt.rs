@@ -21,6 +21,21 @@ struct Guidance {
     handoff: Option<String>,
     stickers: String,
     variables: String,
+    /// Absent while story cards are off.
+    cards: Option<String>,
+}
+impl Guidance {
+    fn new(settings: crate::app_settings::AppSettingsV1) -> Self {
+        let prompts = settings.utility_prompts;
+        let handoff = prompts.handoff_recap.trim();
+        let standard = crate::app_settings::UtilityPromptsV1::default().handoff_recap;
+        Self {
+            handoff: (!handoff.is_empty() && handoff != standard.trim()).then(|| handoff.to_owned()),
+            stickers: prompts.stickers,
+            variables: prompts.variables,
+            cards: settings.story_cards.then_some(prompts.cards),
+        }
+    }
 }
 impl Library {
     fn load(tx: &Tx<'_>, spec: &GenerateTaskSpecV1) -> s::Result<Self> {
@@ -71,7 +86,7 @@ pub(super) fn handoff(tx: &Tx<'_>, spec: &GenerateTaskSpecV1) -> s::Result<(Stri
     let mut hash = Sha256::new();
     if spec.channel == "scene" {
         for e in s::live_handoff(tx, &spec.story_id, &destination(tx, spec)?)? {
-            let row = json!([e.seq, e.rev, e.channel, e.actor_name, e.body]).to_string();
+            let row = json!([e.seq, e.rev, e.channel, e.actor_name, tavern::event_text(&e.body)]).to_string();
             hash.update(row.as_bytes());
             line(&mut recap, &row)?;
         }
@@ -96,6 +111,7 @@ struct Source {
     latest: i64,
     speakers: Vec<i64>,
     variables: tavern::VariableState,
+    story_cards: Vec<tavern::StoryCard>,
 }
 fn load(tx: &Tx<'_>, spec: GenerateTaskSpecV1) -> s::Result<Source> {
     let id = &spec.story_id;
@@ -136,6 +152,7 @@ fn load(tx: &Tx<'_>, spec: GenerateTaskSpecV1) -> s::Result<Source> {
         viewers,
         library: Library::load(tx, &spec)?,
         variables: crate::variables::replay(tx, id, &crate::variables::panels(tx, id)?, None)?.0,
+        story_cards: crate::cards::active_cards(tx, id)?,
         memory,
         memory_fingerprint,
         profile,
@@ -230,10 +247,18 @@ fn preset_blocks(preset: &tavern::Preset, templates: &mut Templates<'_>, system:
     }
     Ok(())
 }
-fn turn(e: &s::EventRecord, depth: usize, ctx: RegexContext<'_>, processor: &RegexProcessor<'_>) -> s::Result<p::Message> {
+/// Earlier cards stay as written while the model may write more of them, and become words when not.
+fn told(body: &str, cards_on: bool) -> String {
+    if cards_on {
+        tavern::strip_variables(body)
+    } else {
+        tavern::event_text(body)
+    }
+}
+fn turn(e: &s::EventRecord, depth: usize, ctx: RegexContext<'_>, processor: &RegexProcessor<'_>, cards_on: bool) -> s::Result<p::Message> {
     let model = e.kind == "assistant";
     let placement = if model { RegexPlacement::AiOutput } else { RegexPlacement::UserInput };
-    let body = processor.apply_prompt(&tavern::strip_variables(&e.body), placement, &RegexContext { depth: depth as u32, ..ctx });
+    let body = processor.apply_prompt(&told(&e.body, cards_on), placement, &RegexContext { depth: depth as u32, ..ctx });
     let date = chrono::DateTime::from_timestamp_millis(e.at_ms).ok_or(s::INVALID)?;
     Ok(p::Message {
         model,
@@ -289,8 +314,10 @@ fn assemble_generation(source: Source, guidance: Guidance) -> s::Result<Prepared
         latest,
         speakers,
         variables,
+        story_cards,
         ..
     } = source;
+    let cards_on = guidance.cards.is_some();
     let (old, recent) = events.split_at(split);
     let mut profile = profile.ok_or(s::INVALID)?;
     let library_fingerprint = library.fingerprint()?;
@@ -370,6 +397,10 @@ fn assemble_generation(source: Source, guidance: Guidance) -> s::Result<Prepared
     if !stickers.is_empty() {
         line(&mut system, &guidance.stickers.replace("{{stickers}}", &stickers.join(", ")))?;
     }
+    if let Some(guidance) = &guidance.cards {
+        let lines: Vec<_> = story_cards.iter().map(|c| format!("- {}", c.prompt_line())).collect();
+        line(&mut system, &guidance.replace("{{cards}}", &lines.join("\n")))?;
+    }
     injections.extend(post);
     let clock = chrono::DateTime::from_timestamp_millis(now).ok_or(s::INVALID)?;
     let delta = events.last().map_or(0, |e| now.saturating_sub(e.at_ms));
@@ -413,17 +444,25 @@ fn assemble_generation(source: Source, guidance: Guidance) -> s::Result<Prepared
     let history = old
         .iter()
         .enumerate()
-        .map(|(i, e)| turn(e, old.len() - 1 - i, ctx, &processor))
+        .map(|(i, e)| turn(e, old.len() - 1 - i, ctx, &processor, cards_on))
         .collect::<s::Result<_>>()?;
     let recent = recent
         .iter()
         .enumerate()
-        .map(|(i, e)| turn(e, recent.len() - 1 - i + usize::from(spec.user_message_body.is_some()), ctx, &processor))
+        .map(|(i, e)| {
+            turn(
+                e,
+                recent.len() - 1 - i + usize::from(spec.user_message_body.is_some()),
+                ctx,
+                &processor,
+                cards_on,
+            )
+        })
         .collect::<s::Result<_>>()?;
     let input = spec
         .user_message_body
         .as_deref()
-        .map(|s| processor.apply_prompt(&tavern::strip_variables(s), RegexPlacement::UserInput, &ctx))
+        .map(|s| processor.apply_prompt(&told(s, cards_on), RegexPlacement::UserInput, &ctx))
         .unwrap_or_else(|| "Continue the story.".into());
     let model = spec.model_override.as_deref().unwrap_or(&profile.default_model);
     let counter = p::TokenCounter::new(&profile.provider_kind, model);
@@ -488,18 +527,7 @@ fn assemble_generation(source: Source, guidance: Guidance) -> s::Result<Prepared
     })
 }
 pub(super) async fn prepare(store: &StoryStore, spec: GenerateTaskSpecV1) -> s::Result<Prepared> {
-    let prompts = store.settings.get().utility_prompts;
-    let util_handoff = prompts.handoff_recap;
-    let default_handoff = crate::app_settings::UtilityPromptsV1::default().handoff_recap;
-    let handoff = {
-        let trimmed = util_handoff.trim();
-        (!trimmed.is_empty() && trimmed != default_handoff.trim()).then(|| trimmed.to_owned())
-    };
-    let guidance = Guidance {
-        handoff,
-        stickers: prompts.stickers,
-        variables: prompts.variables,
-    };
+    let guidance = Guidance::new(store.settings.get());
     let source = store.db.execute_read(move |tx| load(tx, spec)).await?;
     tokio::task::spawn_blocking(move || assemble_generation(source, guidance))
         .await
@@ -621,7 +649,7 @@ pub(crate) async fn preview_recall(store: &StoryStore, x: ipc::MemoryRecallPrevi
         _ => return Err(s::INVALID),
     };
     let absent = x.request_id.is_none();
-    let prompts = store.settings.get().utility_prompts;
+    let settings = store.settings.get();
     let mut spec = validate(GenerateTaskSpecV1 {
         story_id: x.story_id,
         channel: x.channel,
@@ -657,8 +685,7 @@ pub(crate) async fn preview_recall(store: &StoryStore, x: ipc::MemoryRecallPrevi
         let Some((short, recalled)) = explicit else {
             let guidance = Guidance {
                 handoff: None,
-                stickers: prompts.stickers,
-                variables: prompts.variables,
+                ..Guidance::new(settings)
             };
             let snapshot = assemble_generation(source, guidance)?.snapshot;
             return Ok(snapshot.recall.into_preview(snapshot.spec.story_id));

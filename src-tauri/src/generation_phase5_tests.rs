@@ -1005,3 +1005,60 @@ async fn prompts_carry_current_values_instead_of_old_blocks() {
         .unwrap();
     env.close().await;
 }
+
+#[tokio::test]
+async fn story_cards_reach_the_model_only_when_on() {
+    let env = setup(None).await;
+    env.store
+        .db
+        .execute_write(|tx| {
+            let card = |id: &str, owner: Option<&str>, tag: &str, about: &str| s::LibraryInput {
+                id: Some(id.into()),
+                kind: "story_card".into(),
+                name: id.into(),
+                scope: if owner.is_some() { "character" } else { "global" }.into(),
+                scope_id: owner.map(Into::into),
+                enabled: true,
+                sort_order: 0,
+                data_json: serde_json::json!({"tag":tag,"description":about,"attributes":[{"name":"name"}],"template":"<Box>{{name}}</Box>"}).to_string(),
+                raw_json: None,
+            };
+            s::add_cast_member(tx, "s", "y")?;
+            tx.execute(
+                "INSERT INTO person(id,name,kind,created_at,updated_at) VALUES('stranger','Stranger','character',0,0)",
+                [],
+            )?;
+            s::library_upsert(tx, card("mine", Some("y"), "Item", "her own item"))?;
+            s::library_upsert(tx, card("ticket", None, "Ticket", "a train ticket"))?;
+            s::library_upsert(tx, card("other", Some("stranger"), "Spell", "not in this story"))?;
+            append(tx, "scene", "here <Item name=\"Old key\">cold</Item><Choice>take it</Choice>", &["y", "me"], 0)?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    let words = |zones: &p::PromptZones| {
+        zones
+            .zone1_history
+            .iter()
+            .chain(&zones.zone2_messages)
+            .map(|m| m.text.clone())
+            .collect::<Vec<_>>()
+    };
+    let spec = pair_spec("cards");
+    let off = prepare(&env.store, spec.clone()).await.unwrap().request.zones;
+    assert!(!off.fixed_system.contains("<Item"));
+    assert!(words(&off)[0].ends_with(": here Item (name: Old key): cold"), "{:?}", words(&off));
+
+    let patch = crate::app_settings::AppSettingsPatchV1 {
+        story_cards: Some(true),
+        ..Default::default()
+    };
+    env.store.settings.update(patch).unwrap();
+    let on = prepare(&env.store, spec).await.unwrap().request.zones;
+    for line in ["<Item name=\"…\" /> — her own item", "<Letter to=", "<Ticket name=\"…\" /> — a train ticket"] {
+        assert!(on.fixed_system.contains(line), "{line}: {}", on.fixed_system);
+    }
+    assert!(!on.fixed_system.contains("Spell") && !on.fixed_system.contains("{{cards}}"));
+    assert!(words(&on)[0].contains("<Item name=\"Old key\">cold</Item>"));
+    env.close().await;
+}

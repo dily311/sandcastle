@@ -1,6 +1,7 @@
 #![cfg_attr(not(test), deny(clippy::unwrap_used, clippy::expect_used))]
 
 pub mod app_settings;
+mod cards;
 mod data_reset;
 pub mod diag;
 mod generation;

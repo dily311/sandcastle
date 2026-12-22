@@ -24,6 +24,8 @@ pub struct UtilityPromptsV1 {
     pub stickers: String,
     /// `{{variables}}` becomes the readable variables with their rules and values.
     pub variables: String,
+    /// `{{cards}}` becomes the tags in effect. Used while story cards are on.
+    pub cards: String,
     /// `{{language}}` is the target.
     pub translate: String,
     pub image_prompt: String,
@@ -41,6 +43,7 @@ impl Default for UtilityPromptsV1 {
             regenerate_reply: "Write an alternative in-character response to the preceding conversation, offering a fresh phrasing or beat while respecting all established facts.".into(),
             stickers: "In this phone chat a sticker is a line of its own: <sticker>Pack/name</sticker>. When one fits the mood, the character may send one, using an exact name from this list without its meaning. Never invent names. Available stickers: {{stickers}}".into(),
             variables: "Current story state:\n{{variables}}\nWhen this reply changes a writable value, end it with one block: <updateVar>{\"set\":{\"name\":value},\"add\":{\"name\":amount}}</updateVar>. Use the exact names, stay inside the limits, and leave the block out when nothing changed. Never mention these values as a list in the story.".into(),
+            cards: "Some things in the story can appear as cards, written inside the reply with these tags:\n{{cards}}\nUse a tag only when that very object is read, handed over, or examined closely in this reply. Never bring in an object just to show a card: small talk, quiet moments, and passing props such as a cup of tea stay in prose, so most replies have no card. For an object with a layout of its own that no tag fits, such as a receipt, ticket, sign, or phone screen, build one <Box> from <Row>, <Text bold>, <Badge>, <Bar label=\"\" value=\"\" max=\"\" />, and <Divider />. Only at a real turning point, end the reply with two or three lines like <Choice>what the user could say or do</Choice>. Quote every attribute, close every tag, and put long text between tags. Keep telling the story around a card, and do not repeat its content in prose. Never write HTML, styles, or other tags.".into(),
             translate: "Translate the message into {{language}}. Keep names, tone, line breaks, and markup such as *asterisks* and HTML tags. Output only the translation.".into(),
             image_prompt: "Describe the last moment of this scene as one English image prompt of comma-separated phrases: who is visible, looks, clothes, pose, expression, place, light, and mood. Leave out names, dialogue, and anything unseen. Output only the prompt.".into(),
         }
@@ -100,6 +103,8 @@ pub struct AppSettingsV1 {
     pub proactive_poll_interval_secs: u32,
     /// Deleting skips the trash and cannot be undone.
     pub delete_permanently: bool,
+    /// Lets the model write story cards. Existing ones are always drawn.
+    pub story_cards: bool,
     /// Font item ids for the interface, the story text, and code.
     pub app_font_id: Option<String>,
     pub text_font_id: Option<String>,
@@ -116,6 +121,7 @@ impl Default for AppSettingsV1 {
             default_model: None,
             proactive_poll_interval_secs: 30,
             delete_permanently: false,
+            story_cards: false,
             app_font_id: None,
             text_font_id: None,
             mono_font_id: None,
@@ -137,6 +143,7 @@ pub struct UtilityPromptsPatchV1 {
     pub regenerate_reply: Option<String>,
     pub stickers: Option<String>,
     pub variables: Option<String>,
+    pub cards: Option<String>,
     pub translate: Option<String>,
     pub image_prompt: Option<String>,
 }
@@ -151,6 +158,7 @@ pub struct AppSettingsPatchV1 {
     pub clear_default_model: Option<bool>,
     pub proactive_poll_interval_secs: Option<u32>,
     pub delete_permanently: Option<bool>,
+    pub story_cards: Option<bool>,
     /// An empty id goes back to the built-in font.
     pub app_font_id: Option<String>,
     pub text_font_id: Option<String>,
@@ -208,6 +216,9 @@ impl AppSettingsService {
         if let Some(permanently) = patch.delete_permanently {
             next.delete_permanently = permanently;
         }
+        if let Some(on) = patch.story_cards {
+            next.story_cards = on;
+        }
         for (slot, id) in [
             (&mut next.app_font_id, patch.app_font_id),
             (&mut next.text_font_id, patch.text_font_id),
@@ -245,6 +256,9 @@ impl AppSettingsService {
             }
             if let Some(v) = p.stickers {
                 next.utility_prompts.stickers = if v.trim().is_empty() { defs.stickers } else { v };
+            }
+            if let Some(v) = p.cards {
+                next.utility_prompts.cards = if v.trim().is_empty() { defs.cards } else { v };
             }
             if let Some(v) = p.variables {
                 next.utility_prompts.variables = if v.trim().is_empty() { defs.variables } else { v };

@@ -20,6 +20,12 @@ pub const TRANSLATION_CACHE_MIGRATION: SchemaMigration = SchemaMigration {
     name: "0010_translation_cache_v1",
     sql: include_str!("../0010_translation_cache_v1.sql"),
 };
+pub const STORY_CARDS_MIGRATION: SchemaMigration = SchemaMigration {
+    needs_fk_rebuild: true,
+    id: 11,
+    name: "0011_story_cards_v1",
+    sql: include_str!("../0011_story_cards_v1.sql"),
+};
 const MISSING: StoryCoreError = StoryCoreError::Domain("LIBRARY_ITEM_NOT_FOUND");
 pub(crate) fn installed(tx: &Transaction<'_>) -> Result<bool> {
     Ok(tx
@@ -80,11 +86,34 @@ pub fn library_list(
     let rows = stmt.query_map(params![kind, deleted], row)?;
     Ok(rows.collect::<rusqlite::Result<_>>()?)
 }
+/// Enabled items a story uses, most specific last. A branch keeps the items of the stories it
+/// came from.
+pub fn library_in_scope(tx: &Transaction<'_>, story: &str, kind: &str) -> Result<Vec<LibraryItem>> {
+    let lineage: Vec<_> = lineage_of(tx, story)?
+        .into_iter()
+        .map(|(id, ..)| id)
+        .collect();
+    let cast: Vec<_> = list_cast(tx, story)?
+        .into_iter()
+        .map(|c| c.person_id)
+        .collect();
+    let mut items = library_list(tx, Some(kind), false)?;
+    items.retain(|item| {
+        let owned = |ids: &[String]| item.scope_id.as_ref().is_some_and(|id| ids.contains(id));
+        item.enabled
+            && match item.scope.as_str() {
+                "global" => true,
+                "character" => owned(&cast),
+                _ => owned(&lineage),
+            }
+    });
+    Ok(items)
+}
 fn invalidate(tx: &Transaction<'_>, item: &LibraryItem) -> Result<()> {
     bump_revision(tx)?;
     tx.execute("UPDATE story SET cache_epoch=cache_epoch+1 WHERE deleted_at IS NULL AND purged=0 AND
  (?1='character' OR (?1='story' AND id=?2) OR (?1='global' AND
- (?3 IN ('regex','sticker_pack','status_panel') OR (?3='preset' AND id IN (SELECT story_id FROM story_library_links WHERE preset_id=?4))
+ (?3 IN ('regex','sticker_pack','status_panel','story_card') OR (?3='preset' AND id IN (SELECT story_id FROM story_library_links WHERE preset_id=?4))
  OR (?3='lorebook' AND id IN (SELECT story_id FROM story_lorebooks WHERE lorebook_id=?4)))))",params![item.scope,item.scope_id,item.kind,item.id])?;
     Ok(())
 }

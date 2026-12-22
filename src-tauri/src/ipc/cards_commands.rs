@@ -1,0 +1,80 @@
+//! IPC handlers for story cards.
+
+use story_core as s;
+use tauri::State;
+use tavern as t;
+
+use super::phase1_commands::{content, invalid, ready, required, track};
+use super::*;
+use crate::cards;
+
+const MAX_TEXTS: usize = 200;
+
+pub(crate) fn node(x: t::CardNode) -> CardNodeV1 {
+    use t::CardNodeKind as K;
+    CardNodeV1 {
+        kind: match x.kind {
+            K::Markdown => CardNodeKindV1::Markdown,
+            K::Box => CardNodeKindV1::Box,
+            K::Row => CardNodeKindV1::Row,
+            K::Text => CardNodeKindV1::Text,
+            K::Image => CardNodeKindV1::Image,
+            K::Badge => CardNodeKindV1::Badge,
+            K::Bar => CardNodeKindV1::Bar,
+            K::Divider => CardNodeKindV1::Divider,
+            K::Choice => CardNodeKindV1::Choice,
+        },
+        text: x.text,
+        props: x.props,
+        children: x.children.into_iter().map(node).collect(),
+    }
+}
+
+/// What to draw for each text, in order. Variable blocks are left out.
+#[tauri::command]
+#[specta::specta]
+pub async fn story_cards_render_v1(state: State<'_, AppState>, input: RenderCardsInputV1) -> Result<Vec<Vec<CardNodeV1>>, IpcErrorV1> {
+    let story = required(input.story_id)?;
+    if input.texts.len() > MAX_TEXTS {
+        return Err(invalid());
+    }
+    let active = ready(&state)?
+        .db
+        .execute_read(move |tx| cards::active_cards(tx, &story))
+        .await
+        .map_err(|e| track(&state, e))?;
+    let draw = |text: &String| t::render_cards(&t::strip_variables(text), &active, input.streaming);
+    Ok(input.texts.iter().map(|text| draw(text).into_iter().map(node).collect()).collect())
+}
+
+/// Cards the model can use in this story.
+#[tauri::command]
+#[specta::specta]
+pub async fn story_cards_list_v1(state: State<'_, AppState>, story_id: String) -> Result<Vec<ActiveCardV1>, IpcErrorV1> {
+    let story = required(story_id)?;
+    ready(&state)?
+        .db
+        .execute_read(move |tx| {
+            cards::active(tx, &story)?
+                .into_iter()
+                .map(|a| {
+                    Ok(ActiveCardV1 {
+                        item_id: a.item_id,
+                        data_json: serde_json::to_string(&a.card).map_err(|_| s::INVALID)?,
+                        tag: a.card.tag,
+                    })
+                })
+                .collect()
+        })
+        .await
+        .map_err(|e| track(&state, e))
+}
+
+/// Draws `sample` with an unsaved card, for the editor. Fails when the card is not valid.
+#[tauri::command]
+#[specta::specta]
+pub async fn story_card_preview_v1(data_json: String, sample: String) -> Result<Vec<CardNodeV1>, IpcErrorV1> {
+    let card = t::parse_story_card(data_json.as_bytes()).map_err(|_| invalid())?;
+    let sample = content(sample)?;
+    Ok(t::render_cards(&sample, &[card], false).into_iter().map(node).collect())
+}

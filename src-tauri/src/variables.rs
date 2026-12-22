@@ -20,21 +20,10 @@ pub struct Step {
     pub change: Applied,
 }
 
-/// Panels in effect, most specific last. A branch keeps the panels of the stories it came from.
+/// Panels in effect, most specific last.
 pub fn panels(tx: &Tx<'_>, story: &str) -> s::Result<Vec<Panel>> {
-    let lineage: Vec<_> = s::lineage_of(tx, story)?.into_iter().map(|(id, ..)| id).collect();
-    let cast: Vec<_> = s::list_cast(tx, story)?.into_iter().map(|c| c.person_id).collect();
-    Ok(s::library_list(tx, Some("status_panel"), false)?
+    Ok(s::library_in_scope(tx, story, "status_panel")?
         .into_iter()
-        .filter(|item| {
-            let owned = |ids: &[String]| item.scope_id.as_ref().is_some_and(|id| ids.contains(id));
-            item.enabled
-                && match item.scope.as_str() {
-                    "global" => true,
-                    "character" => owned(&cast),
-                    _ => owned(&lineage),
-                }
-        })
         .filter_map(|item| {
             Some(Panel {
                 data: t::parse_status_panel(item.data_json.as_bytes()).ok()?,

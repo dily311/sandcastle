@@ -18,6 +18,7 @@ pub enum LibraryKindV1 {
     StickerPack,
     Font,
     StatusPanel,
+    StoryCard,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]

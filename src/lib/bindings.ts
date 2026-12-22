@@ -111,6 +111,12 @@ export const commands = {
 	storyVariableHistoryV1: (storyId: string, options?: InvokeOptions) => __TAURI_INVOKE<VariableStepV1_Serialize[]>("story_variable_history_v1", { storyId }, options),
 	/**  Changes values by hand. The change belongs to this branch, like a message. */
 	storyVariablesSetV1: (storyId: string, values: VariableValueV1[], options?: InvokeOptions) => __TAURI_INVOKE<StoryVariablesV1_Serialize>("story_variables_set_v1", { storyId, values }, options),
+	/**  What to draw for each text, in order. Variable blocks are left out. */
+	storyCardsRenderV1: (input: RenderCardsInputV1, options?: InvokeOptions) => __TAURI_INVOKE<CardNodeV1[][]>("story_cards_render_v1", { input }, options),
+	/**  Cards the model can use in this story. */
+	storyCardsListV1: (storyId: string, options?: InvokeOptions) => __TAURI_INVOKE<ActiveCardV1_Serialize[]>("story_cards_list_v1", { storyId }, options),
+	/**  Draws `sample` with an unsaved card, for the editor. Fails when the card is not valid. */
+	storyCardPreviewV1: (dataJson: string, sample: string, options?: InvokeOptions) => __TAURI_INVOKE<CardNodeV1[]>("story_card_preview_v1", { dataJson, sample }, options),
 	translateV1: (input: TranslateInputV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<string[]>("translate_v1", { input }, options),
 	speechV1: (input: SpeechInputV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<SpeechResultV1>("speech_v1", { input }, options),
 	imageGenerateV1: (input: ImageGenerateInputV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<ImageGenerateResultV1_Serialize>("image_generate_v1", { input }, options),
@@ -166,6 +172,24 @@ export const events = {
 };
 
 /* Types */
+export type ActiveCardV1 = ActiveCardV1_Serialize | ActiveCardV1_Deserialize;
+
+export type ActiveCardV1_Deserialize = {
+	/**  The library item. Absent for a built-in card. */
+	itemId?: string | null,
+	tag: string,
+	/**  The `dataJson` of a `story_card` library item. */
+	dataJson: string,
+};
+
+export type ActiveCardV1_Serialize = {
+	/**  The library item. Absent for a built-in card. */
+	itemId: string | null,
+	tag: string,
+	/**  The `dataJson` of a `story_card` library item. */
+	dataJson: string,
+};
+
 export type AppLifecycleState = { phase: "starting" } | { phase: "ready" } | { phase: "initializationFailed"; code: string; message: string } | { phase: "degraded"; reason: string } | { phase: "draining" } | { phase: "exitAuthorized" };
 
 export type AppSettingsPatchV1 = AppSettingsPatchV1_Serialize | AppSettingsPatchV1_Deserialize;
@@ -178,6 +202,7 @@ export type AppSettingsPatchV1_Deserialize = {
 	clearDefaultModel?: boolean | null,
 	proactivePollIntervalSecs?: number | null,
 	deletePermanently?: boolean | null,
+	storyCards?: boolean | null,
 	/**  An empty id goes back to the built-in font. */
 	appFontId?: string | null,
 	textFontId?: string | null,
@@ -194,6 +219,7 @@ export type AppSettingsPatchV1_Serialize = {
 	clearDefaultModel: boolean | null,
 	proactivePollIntervalSecs: number | null,
 	deletePermanently: boolean | null,
+	storyCards: boolean | null,
 	/**  An empty id goes back to the built-in font. */
 	appFontId: string | null,
 	textFontId: string | null,
@@ -211,6 +237,8 @@ export type AppSettingsV1_Deserialize = {
 	proactivePollIntervalSecs?: number,
 	/**  Deleting skips the trash and cannot be undone. */
 	deletePermanently?: boolean,
+	/**  Lets the model write story cards. Existing ones are always drawn. */
+	storyCards?: boolean,
 	/**  Font item ids for the interface, the story text, and code. */
 	appFontId?: string | null,
 	textFontId?: string | null,
@@ -226,6 +254,8 @@ export type AppSettingsV1_Serialize = {
 	proactivePollIntervalSecs: number,
 	/**  Deleting skips the trash and cannot be undone. */
 	deletePermanently: boolean,
+	/**  Lets the model write story cards. Existing ones are always drawn. */
+	storyCards: boolean,
 	/**  Font item ids for the interface, the story text, and code. */
 	appFontId: string | null,
 	textFontId: string | null,
@@ -538,6 +568,35 @@ export type CancelOutcomeV1 = CancelOutcomeV1_Serialize | CancelOutcomeV1_Deseri
 export type CancelOutcomeV1_Deserialize = { outcome: "cancelled"; task: TaskRecordV1_Deserialize } | { outcome: "alreadyTerminal"; status: TaskStatusV1; task: TaskRecordV1_Deserialize } | { outcome: "alreadyInterrupted"; task: TaskRecordV1_Deserialize } | { outcome: "versionConflict"; currentVersion: string; currentStatus: TaskStatusV1 } | { outcome: "notFound" };
 
 export type CancelOutcomeV1_Serialize = { outcome: "cancelled"; task: TaskRecordV1_Serialize } | { outcome: "alreadyTerminal"; status: TaskStatusV1; task: TaskRecordV1_Serialize } | { outcome: "alreadyInterrupted"; task: TaskRecordV1_Serialize } | { outcome: "versionConflict"; currentVersion: string; currentStatus: TaskStatusV1 } | { outcome: "notFound" };
+
+export type CardNodeKindV1 = 
+/**  `text` is Markdown. Everything outside a card is one of these too. */
+"markdown" | 
+/**  `tone`. */
+"box" | 
+/**  `align`. */
+"row" | 
+/**  `bold`, `italic`, `muted`, `size`, `align`. */
+"text" | 
+/**  `label` names an image of the character. `alt`. */
+"image" | 
+/**  `tone`. */
+"badge" | 
+/**  `value`, `max`, `label`, `tone`. The numbers are checked. */
+"bar" | "divider" | 
+/**  Pressing it sends `text`. */
+"choice";
+
+/**
+ *  `props` hold only the names listed for the kind. Their values come from the model, so map
+ *  known ones to styles and never use one as CSS, a class, or an address.
+ */
+export type CardNodeV1 = {
+	kind: CardNodeKindV1,
+	text: string,
+	props: { [key in string]: string },
+	children: CardNodeV1[],
+};
 
 export type CastMemberV1 = {
 	personId: string,
@@ -1206,7 +1265,7 @@ export type LibraryItemV1_Serialize = {
 	deletedAtMs: string | null,
 };
 
-export type LibraryKindV1 = "preset" | "lorebook" | "regex" | "quick_reply" | "sticker_pack" | "font" | "status_panel";
+export type LibraryKindV1 = "preset" | "lorebook" | "regex" | "quick_reply" | "sticker_pack" | "font" | "status_panel" | "story_card";
 
 export type LibraryScopeV1 = "global" | "character" | "story";
 
@@ -1875,6 +1934,14 @@ export type RegexPreviewResultV1 = {
 	outputText: string,
 	appliedRuleCount: number,
 	skippedRuleCount: number,
+};
+
+export type RenderCardsInputV1 = {
+	storyId: string,
+	/**  Up to 200 messages, after the display regexes. */
+	texts: string[],
+	/**  The texts are still being written. Open tags are drawn as far as they go. */
+	streaming: boolean,
 };
 
 export type RenderedPanelV1 = {
@@ -3410,6 +3477,7 @@ export type UtilityPromptsPatchV1_Deserialize = {
 	regenerateReply?: string | null,
 	stickers?: string | null,
 	variables?: string | null,
+	cards?: string | null,
 	translate?: string | null,
 	imagePrompt?: string | null,
 };
@@ -3424,6 +3492,7 @@ export type UtilityPromptsPatchV1_Serialize = {
 	regenerateReply: string | null,
 	stickers: string | null,
 	variables: string | null,
+	cards: string | null,
 	translate: string | null,
 	imagePrompt: string | null,
 };
@@ -3442,6 +3511,8 @@ export type UtilityPromptsV1_Deserialize = {
 	stickers?: string,
 	/**  `{{variables}}` becomes the readable variables with their rules and values. */
 	variables?: string,
+	/**  `{{cards}}` becomes the tags in effect. Used while story cards are on. */
+	cards?: string,
 	/**  `{{language}}` is the target. */
 	translate?: string,
 	imagePrompt?: string,
@@ -3459,6 +3530,8 @@ export type UtilityPromptsV1_Serialize = {
 	stickers: string,
 	/**  `{{variables}}` becomes the readable variables with their rules and values. */
 	variables: string,
+	/**  `{{cards}}` becomes the tags in effect. Used while story cards are on. */
+	cards: string,
 	/**  `{{language}}` is the target. */
 	translate: string,
 	imagePrompt: string,
