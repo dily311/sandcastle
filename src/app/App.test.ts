@@ -73,25 +73,105 @@ describe("앱 뼈대", () => {
 
 	it("테마와 밝기와 언어를 고르면 바로 바뀌고 저장된다", async () => {
 		const transport = createMockTransport();
-		history.replaceState(null, "", "#/settings");
+		history.replaceState(null, "", "#/settings/theme");
 		render(App, { transport });
 		await fireEvent.click(await screen.findByRole("radio", { name: "Blush" }));
 		await fireEvent.click(screen.getByRole("radio", { name: "어둡게" }));
 		await waitFor(() => expect(document.documentElement.dataset).toMatchObject({ theme: "blush", mode: "dark" }));
-		await fireEvent.click(screen.getByRole("radio", { name: "English" }));
-		expect(await screen.findByRole("heading", { level: 1, name: "Settings" })).toBeInTheDocument();
+		await fireEvent.click(within(screen.getByRole("navigation", { name: "설정 목록" })).getByRole("link", { name: "일반" }));
+		await fireEvent.click(await screen.findByRole("radio", { name: "English" }));
+		expect(await screen.findByRole("heading", { level: 2, name: "General" })).toBeInTheDocument();
 		expect(await transport.commands.appSettingsGetV1()).toMatchObject({ theme: "blush", colorMode: "dark", language: "en" });
 	});
 
 	it("저장에 실패하면 원래대로 돌리고 알린다", async () => {
 		const transport = createMockTransport();
 		vi.spyOn(transport.commands, "appSettingsSetV1").mockRejectedValue({ code: "SETTINGS_SAVE_FAILED", message: "disk full" });
-		history.replaceState(null, "", "#/settings");
+		history.replaceState(null, "", "#/settings/theme");
 		render(App, { transport });
 		await fireEvent.click(await screen.findByRole("radio", { name: "Blush" }));
 		expect(await screen.findByRole("alert")).toHaveTextContent("SETTINGS_SAVE_FAILED");
 		expect(document.documentElement.dataset.theme).toBe("sketchbook");
 		expect(screen.getByRole("radio", { name: "Sketchbook" })).toBeChecked();
+	});
+
+	it("설정은 목록과 내용이 나란히 보이고, 낱말로 찾을 수 있다", async () => {
+		history.replaceState(null, "", "#/settings");
+		render(App, { transport: createMockTransport() });
+		const list = within(await screen.findByRole("navigation", { name: "설정 목록" }));
+		expect(list.getByRole("link", { name: "일반" })).toHaveAttribute("aria-current", "page");
+		expect(screen.getByRole("heading", { level: 2, name: "일반" })).toBeInTheDocument();
+		await fireEvent.input(list.getByRole("searchbox"), { target: { value: "다크" } });
+		expect(list.queryByRole("link", { name: "일반" })).toBeNull();
+		await fireEvent.click(list.getByRole("link", { name: "테마" }));
+		expect(await screen.findByRole("heading", { level: 2, name: "테마" })).toBeInTheDocument();
+	});
+
+	it("폰의 설정은 목록부터 보이고, 고르면 그 화면만, 뒤로 가면 목록이다", async () => {
+		setNarrow(true);
+		history.replaceState(null, "", "#/settings");
+		render(App, { transport: createMockTransport() });
+		await fireEvent.click(await screen.findByRole("link", { name: "테마" }));
+		expect(await screen.findByRole("radio", { name: "Blush" })).toBeInTheDocument();
+		expect(screen.queryByRole("navigation", { name: "설정 목록" })).toBeNull();
+		await fireEvent.click(screen.getByRole("button", { name: "뒤로" }));
+		expect(await screen.findByRole("navigation", { name: "설정 목록" })).toBeInTheDocument();
+		expect(screen.queryByRole("radio", { name: "Blush" })).toBeNull();
+	});
+
+	describe("폰에서 밀기", () => {
+		const at = (x: number, y = 300) => ({ touches: [{ clientX: x, clientY: y }] });
+		async function swipe(points: [number, number?][]) {
+			const main = document.querySelector("main")!;
+			await fireEvent.touchStart(main, at(...points[0]));
+			for (const point of points.slice(1)) await fireEvent.touchMove(main, at(...point));
+			await fireEvent.touchEnd(main, { touches: [] });
+		}
+		const left = () => screen.queryByRole("navigation", { name: "화면" });
+		const right = () => screen.queryByRole("complementary", { name: "이야기 정보" });
+		async function open(hash: string) {
+			setNarrow(true);
+			history.replaceState(null, "", hash);
+			render(App, { transport: createMockTransport() });
+			await screen.findByRole("button", { name: "왼쪽 칸 펴기" });
+		}
+
+		it("오른쪽으로 밀면 왼쪽 서랍, 왼쪽으로 밀면 오른쪽 서랍이 열리고 반대로 밀면 닫힌다", async () => {
+			await open("#/story/story-root");
+			await screen.findByRole("heading", { level: 1, name: "Bookstore Saturday" });
+			await swipe([[150], [200], [330]]);
+			await waitFor(() => expect(left()).toBeInTheDocument());
+			expect(screen.getByRole("button", { name: "왼쪽 칸 접기", hidden: true })).toBeInTheDocument();
+			await swipe([[330], [280], [120]]);
+			await waitFor(() => expect(left()).toBeNull());
+			// Android's back button closes a swiped drawer, and leaves the app only from the first page.
+			await swipe([[150], [200], [330]]);
+			await waitFor(() => expect(left()).toBeInTheDocument());
+			expect(window.sandcastleBack!()).toBe(true);
+			await waitFor(() => expect(left()).toBeNull());
+			expect(window.sandcastleBack!()).toBe(false);
+			await swipe([[600], [500], [380]]);
+			await waitFor(() => expect(right()).toBeInTheDocument());
+		});
+
+		it("조금만 밀거나 위아래로 넘기면 열리지 않는다", async () => {
+			await open("#/story/story-root");
+			await swipe([[150], [165], [170]]);
+			await waitFor(() => expect(left()).toBeNull());
+			await swipe([
+				[150, 300],
+				[155, 340],
+				[400, 420],
+			]);
+			expect(left()).toBeNull();
+		});
+
+		it("오른쪽 칸이 없는 화면에서는 왼쪽으로 밀어도 아무 일이 없다", async () => {
+			await open("#/");
+			await swipe([[600], [500], [300]]);
+			expect(right()).toBeNull();
+			expect(document.querySelector(".overlay")).toBeNull();
+		});
 	});
 
 	it("이야기 메뉴에서 이름을 바꾸고, 지울 때는 한 번 묻는다", async () => {

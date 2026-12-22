@@ -10,6 +10,7 @@ import android.system.Os
 import android.util.Log
 import android.webkit.JavascriptInterface
 import android.webkit.WebView
+import androidx.activity.OnBackPressedCallback
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.view.WindowCompat
@@ -70,6 +71,23 @@ class MainActivity : TauriActivity() {
     }
   }
 
+  // The WebView skips history entries made by a swipe, so the page decides what back means.
+  override val handleBackNavigation = false
+  private val back = object : OnBackPressedCallback(true) {
+    override fun handleOnBackPressed() {
+      val view = webView ?: return leave()
+      view.evaluateJavascript("window.sandcastleBack ? window.sandcastleBack() : false") { handled ->
+        if (handled != "true") leave()
+      }
+    }
+
+    private fun leave() {
+      isEnabled = false
+      onBackPressedDispatcher.onBackPressed()
+      isEnabled = true
+    }
+  }
+
   override fun onWebViewCreate(webView: WebView) {
     super.onWebViewCreate(webView)
     this.webView = webView
@@ -85,6 +103,7 @@ class MainActivity : TauriActivity() {
     recordWebViewPackage()
     enableEdgeToEdge()
     super.onCreate(savedInstanceState)
+    onBackPressedDispatcher.addCallback(this, back)
     if (savedInstanceState == null) takeNotifyOpen(intent)
   }
 

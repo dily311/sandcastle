@@ -16,12 +16,18 @@
 	const title = $derived.by(() => {
 		const { page } = router.route;
 		if (page === "story") return story?.title ?? "";
+		if (router.route.page === "settings" && router.route.tab) return t(`settings.${router.route.tab}`);
 		return page === "diagnostics" ? "" : t(`nav.${page}` satisfies TextKey);
 	});
+	const inSettings = $derived(layout.narrow && router.route.page === "settings" && router.route.tab !== undefined);
 </script>
 
 <header>
+	{#if inSettings}
+		<IconButton icon="back" label={t("nav.back")} onclick={() => router.up({ page: "settings" })} />
+	{:else}
 	<IconButton icon="left" label={t(leftOpen ? "side.leftClose" : "side.leftOpen")} aria-expanded={leftOpen} onclick={() => toggle("left")} />
+	{/if}
 	<!-- The sidebar already names the page when it is in view. -->
 	<h1><span class:sr-only={!story && !layout.narrow}>{title}</span></h1>
 	{#if story}

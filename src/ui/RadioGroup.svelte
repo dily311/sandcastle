@@ -3,29 +3,16 @@
 	const name = $props.id();
 </script>
 
-<div class="row" role="radiogroup" aria-label={label}>
-	<span class="label" aria-hidden="true">{label}</span>
-	<div class="options">
+<div class="options" role="radiogroup" aria-label={label}>
 		{#each options as option (option.value)}
 			<label class:on={option.value === value}>
 				<input class="sr-only" type="radio" {name} checked={option.value === value} onchange={() => onchange(option.value)} />
 				{option.label}
 			</label>
 		{/each}
-	</div>
 </div>
 
 <style>
-	.row {
-		display: flex;
-		flex-wrap: wrap;
-		align-items: center;
-		justify-content: space-between;
-		gap: var(--space-2) var(--space-4);
-	}
-	.label {
-		font-size: var(--fs-secondary);
-	}
 	.options {
 		display: flex;
 		padding: 3px;

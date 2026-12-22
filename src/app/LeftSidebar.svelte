@@ -64,18 +64,23 @@
 	nav {
 		display: flex;
 		flex-direction: column;
-		gap: 2px;
-		padding: var(--space-3) 10px 10px;
+		gap: 1px;
+		padding: var(--space-3) 10px var(--space-1);
 	}
 	.item {
 		display: flex;
 		align-items: center;
 		gap: 10px;
-		min-height: 34px;
+		min-height: 30px;
 		padding: 0 10px;
 		border-radius: var(--radius-sm);
 		color: var(--text-secondary);
+		font-size: var(--fs-secondary);
 		font-weight: var(--fw-medium);
+	}
+	.item > :global(svg) {
+		width: 16px;
+		height: 16px;
 	}
 	.item:hover {
 		background: var(--bg-hover);
@@ -137,7 +142,10 @@
 		background: var(--bg-sunken);
 	}
 	@media (pointer: coarse) {
-		.item,
+		/* Smaller than --touch-target on purpose: full-width rows are easy to hit. */
+		.item {
+			min-height: 36px;
+		}
 		.search {
 			min-height: var(--touch-target);
 		}

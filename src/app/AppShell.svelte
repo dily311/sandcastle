@@ -2,11 +2,12 @@
 	import type { Snippet } from "svelte";
 	import { t } from "$/i18n/index.svelte";
 	import HomePage from "$/pages/HomePage.svelte";
-	import SettingsPage from "$/pages/SettingsPage.svelte";
+	import SettingsPage from "$/pages/settings/SettingsPage.svelte";
 	import SoonPage from "$/pages/SoonPage.svelte";
 	import StoriesPage from "$/pages/StoriesPage.svelte";
 	import StoryPage from "$/pages/StoryPage.svelte";
 	import { useApp } from "./state.svelte";
+	import { createDrawers } from "./drawer.svelte";
 	import LeftSidebar from "./LeftSidebar.svelte";
 	import { limits } from "./layout.svelte";
 	import RightSidebar from "./RightSidebar.svelte";
@@ -18,7 +19,14 @@
 	const { router, layout } = app;
 	const route = $derived(router.route);
 	const story = $derived(route.page === "story" ? app.story(route.id) : undefined);
-	const shown = (side: Side) => (layout.narrow ? router.drawer === side : layout.open[side]);
+	const drawers = createDrawers(
+		router,
+		() => layout.narrow,
+		side => side === "left" || story !== undefined,
+	);
+	const shown = (side: Side) => (layout.narrow ? drawers.side === side : layout.open[side]);
+	const expanded = (side: Side) => (layout.narrow ? router.drawer === side : layout.open[side]);
+	const slide = (side: Side) => `translateX(${(drawers.position - 1) * (side === "left" ? 100 : -100)}%)`;
 	const toggle = (side: Side) => {
 		if (!layout.narrow) layout.toggle(side);
 		else if (router.drawer === side) router.closeDrawer();
@@ -41,10 +49,11 @@
 		layout.resize(side, layout.width[side] + (side === "left" ? step : -step));
 	}
 	const focusInside = (drawer: HTMLElement) => {
-		if (!layout.narrow) return;
+		// Not while a finger is still pulling it out.
+		if (!layout.narrow || !router.drawer) return;
 		const before = document.activeElement as HTMLElement | null;
 		drawer.focus();
-		return () => before?.focus();
+		return () => before?.focus({ preventScroll: true });
 	};
 </script>
 
@@ -52,9 +61,9 @@
 
 {#snippet column(side: Side, content: Snippet)}
 	{#if layout.narrow}
-		<button class="overlay" type="button" tabindex="-1" aria-label={t("side.close")} onclick={() => router.closeDrawer()}></button>
+		<button class="overlay" type="button" tabindex="-1" aria-label={t("side.close")} style:opacity={drawers.position} onclick={() => router.closeDrawer()}></button>
 	{/if}
-	<div class="column {side}" class:drawer={layout.narrow} tabindex="-1" style:width={layout.narrow ? null : `${layout.width[side]}px`} {@attach focusInside}>
+	<div class="column {side}" class:drawer={layout.narrow} tabindex="-1" style:width={layout.narrow ? null : `${layout.width[side]}px`} style:transform={layout.narrow ? slide(side) : null} {@attach focusInside}>
 		{@render content()}
 		{#if !layout.narrow}
 			<!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
@@ -77,16 +86,17 @@
 {#snippet left()}<LeftSidebar />{/snippet}
 {#snippet right()}{#if story}<RightSidebar {story} />{/if}{/snippet}
 
-<div class="shell">
+<!-- svelte-ignore a11y_no_static_element_interactions -->
+<div class="shell" ontouchstart={drawers.ontouchstart} ontouchmove={drawers.ontouchmove} ontouchend={drawers.ontouchend} ontouchcancel={drawers.ontouchcancel}>
 	{#if shown("left")}{@render column("left", left)}{/if}
 	<main inert={layout.narrow && router.drawer !== null}>
-		<TopBar {story} leftOpen={shown("left")} rightOpen={shown("right")} {toggle} />
+		<TopBar {story} leftOpen={expanded("left")} rightOpen={expanded("right")} {toggle} />
 		{#if degraded}<p class="band" role="status">{t("start.degraded")}</p>{/if}
 		<div class="page">
 			{#if route.page === "story"}
 				<StoryPage {story} />
 			{:else if route.page === "settings"}
-				<SettingsPage />
+				<SettingsPage tab={route.tab} />
 			{:else if route.page === "stories"}
 				<StoriesPage />
 			{:else if route.page === "home"}
@@ -141,7 +151,7 @@
 		z-index: 10;
 		top: 0;
 		bottom: 0;
-		width: min(86%, 340px);
+		width: min(86%, 320px);
 	}
 	.drawer.left {
 		left: 0;

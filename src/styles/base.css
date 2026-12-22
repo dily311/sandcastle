@@ -15,6 +15,11 @@
 *::after {
 	box-sizing: border-box;
 }
+/* Sideways movement belongs to the drawers. It must be on every element, because the browser only
+   looks up to the nearest scroller. A part that scrolls sideways sets its own value. */
+:where(*) {
+	touch-action: pan-y pinch-zoom;
+}
 html,
 body,
 #app {

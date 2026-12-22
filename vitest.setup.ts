@@ -8,7 +8,8 @@ export function setNarrow(value: boolean) {
 }
 window.matchMedia = vi.fn((query: string) => ({
 	media: query,
-	matches: query.includes("max-width") && narrow,
+	// Without motion, drawers arrive at once.
+	matches: query.includes("reduced-motion") || (query.includes("max-width") && narrow),
 	addEventListener: () => {},
 	removeEventListener: () => {},
 })) as unknown as typeof window.matchMedia;

@@ -1,0 +1,26 @@
+<script lang="ts">
+	import type { Snippet } from "svelte";
+
+	let { title, children }: { title?: string; children: Snippet } = $props();
+</script>
+
+{#if title}<h3>{title}</h3>{/if}
+<div>{@render children()}</div>
+
+<style>
+	h3 {
+		margin: var(--space-6) 0 var(--space-3);
+		font-size: var(--fs-body);
+		font-weight: var(--fw-bold);
+	}
+	div {
+		padding: var(--space-2) var(--space-5);
+		border-radius: var(--radius-md);
+		background: var(--bg-sunken);
+	}
+	@media (max-width: 900px) {
+		div {
+			padding: var(--space-1) var(--space-4);
+		}
+	}
+</style>

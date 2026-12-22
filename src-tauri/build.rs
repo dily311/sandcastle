@@ -3,5 +3,9 @@ fn main() {
         // Match macOS/Linux 8 MiB main-thread stack on Windows (default is 1 MiB).
         println!("cargo:rustc-link-arg-bin=sandcastle=/STACK:8388608");
     }
+    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("android") {
+        // Devices with 16 KB memory pages refuse libraries aligned to 4 KB.
+        println!("cargo:rustc-link-arg-cdylib=-Wl,-z,max-page-size=16384");
+    }
     tauri_build::build();
 }
