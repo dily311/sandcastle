@@ -1230,6 +1230,61 @@ describe("앱 뼈대", () => {
 		});
 	});
 
+	describe("서재", () => {
+		async function open(hash: string) {
+			history.replaceState(null, "", hash);
+			const transport = createMockTransport();
+			render(App, { transport });
+			await nav();
+			const main = within(screen.getByRole("main"));
+			const press = async (name: string | RegExp) => fireEvent.click(await main.findByRole("button", { name }));
+			const items = (kind: "status_panel" | "story_card" | "lorebook" | "preset") => transport.commands.libraryListV1(kind, false);
+			return { transport, main, press, items };
+		}
+
+		it("상태창을 만들고 변수를 정하면 저절로 저장된다. 잘못된 이름은 저장하지 않는다", async () => {
+			const { main, press, items } = await open("#/library");
+			await fireEvent.click(await main.findByRole("radio", { name: "상태창" }));
+			await press("새로 만들기");
+			await main.findByRole("heading", { level: 2, name: "새 상태창" });
+			await press("변수 더하기");
+			await fireEvent.input(main.getByRole("textbox", { name: "이름" }), { target: { value: "호감::도" } });
+			expect(await main.findByRole("alert")).toHaveTextContent("이름을 적어 주세요");
+			await fireEvent.input(main.getByRole("textbox", { name: "이름" }), { target: { value: "호감도" } });
+			await waitFor(async () => expect(JSON.parse((await items("status_panel"))[0].dataJson).variables[0]).toMatchObject({ key: "호감도", kind: "text", aiWrite: true }), { timeout: 2000 });
+		});
+
+		it("프리셋을 복제하고, 이름을 바꾸고, 지운다", async () => {
+			const { main, press, items } = await open("#/library");
+			await press("새로 만들기");
+			await main.findByRole("heading", { level: 2, name: "새 프리셋" });
+			await press("새 프리셋 메뉴");
+			await fireEvent.click(await main.findByRole("menuitem", { name: "복제" }));
+			await waitFor(async () => expect((await items("preset")).map(i => i.name)).toContain("새 프리셋 사본"));
+			await press("새 프리셋 메뉴");
+			await fireEvent.click(await main.findByRole("menuitem", { name: "이름 바꾸기" }));
+			const ask = within(await screen.findByRole("dialog"));
+			await fireEvent.input(ask.getByRole("textbox"), { target: { value: "차분한 문체" } });
+			await fireEvent.click(ask.getByRole("button", { name: "저장" }));
+			expect(await main.findByRole("heading", { level: 2, name: "차분한 문체" })).toBeInTheDocument();
+			await press("차분한 문체 메뉴");
+			await fireEvent.click(await main.findByRole("menuitem", { name: /삭제/ }));
+			await fireEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "지우기" }));
+			await waitFor(async () => expect((await items("preset")).map(i => i.name)).not.toContain("차분한 문체"));
+		});
+
+		it("월드인포에서 로어북을 열어 항목을 쓴다", async () => {
+			const { main, press, items } = await open("#/world");
+			await press("새로 만들기");
+			await press("새 로어북에 항목 더하기");
+			const ask = within(await screen.findByRole("dialog", { name: "새 항목" }));
+			await fireEvent.input(ask.getByRole("textbox", { name: "내용" }), { target: { value: "비가 오면 종이 두 번 울린다." } });
+			await fireEvent.click(ask.getByRole("button", { name: "저장" }));
+			expect(await main.findByText("비가 오면 종이 두 번 울린다.")).toBeInTheDocument();
+			expect((await items("lorebook")).some(i => i.dataJson.includes("종이 두 번"))).toBe(true);
+		});
+	});
+
 	describe("캐릭터와 페르소나", () => {
 		const card = { spec: "chara_card_v2", data: { name: "하루", description: "등대지기", first_mes: "{{user}}, 왔구나. 나는 {{char}}야.", alternate_greetings: ["비가 오네."], extensions: { kept: 1 } } };
 		/** Answers the next file window with these files. */

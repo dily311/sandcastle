@@ -23,7 +23,7 @@
 	/** The list this page came from, for the pages a phone shows one at a time. */
 	const above = $derived.by((): Route | null => {
 		const { route } = router;
-		if ((route.page === "characters" || route.page === "personas") && route.id) return { page: route.page };
+		if ((route.page === "characters" || route.page === "personas" || route.page === "library" || route.page === "world") && route.id) return { page: route.page };
 		if (route.page !== "settings" || !route.tab) return null;
 		return route.item ? { page: "settings", tab: route.tab } : { page: "settings" };
 	});

@@ -6,9 +6,14 @@
 
 <h2>{title}</h2>
 <p>{lead}</p>
-{@render children()}
+<div>{@render children()}</div>
 
 <style>
+	div {
+		display: flex;
+		flex-direction: column;
+		gap: var(--space-4);
+	}
 	h2 {
 		font-size: var(--fs-subsection-heading);
 		font-weight: var(--fw-heavy);

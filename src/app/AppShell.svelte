@@ -4,8 +4,8 @@
 	import HomePage from "$/pages/HomePage.svelte";
 	import SettingsPage from "$/pages/settings/SettingsPage.svelte";
 	import PeoplePage from "$/pages/PeoplePage.svelte";
+	import LibraryPage from "$/pages/library/LibraryPage.svelte";
 	import PhonePage from "$/pages/PhonePage.svelte";
-	import SoonPage from "$/pages/SoonPage.svelte";
 	import StoriesPage from "$/pages/StoriesPage.svelte";
 	import StoryPage from "$/pages/story/StoryPage.svelte";
 	import { useApp } from "./state.svelte";
@@ -120,12 +120,12 @@
 				<StoriesPage />
 			{:else if route.page === "characters" || route.page === "personas"}
 				<PeoplePage page={route.page} id={route.id} />
+			{:else if route.page === "library" || route.page === "world"}
+				{#key route.page}<LibraryPage lore={route.page === "world"} id={route.id} />{/key}
 			{:else if route.page === "phone"}
 				<PhonePage />
-			{:else if route.page === "home"}
-				<HomePage />
 			{:else}
-				<SoonPage />
+				<HomePage />
 			{/if}
 		</div>
 	</main>
