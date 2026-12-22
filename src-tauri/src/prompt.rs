@@ -118,10 +118,16 @@ const ELSEWHERE_CHARS: usize = 300;
 /// The latest letters, messages, and calls. Only a narrator who knows everything may read them all.
 fn elsewhere(tx: &Tx<'_>, story: &str) -> s::Result<Vec<String>> {
     let events = s::timeline(tx, story, None, &[], u32::MAX)?.events;
+    // A story that began on the phone also inherits talks with people who are not in it.
+    let mut stmt = tx.prepare("SELECT person_id FROM story_cast WHERE story_id=?")?;
+    let cast = stmt
+        .query_map([story], |r| r.get::<_, String>(0))?
+        .map(|id| id.map_err(Into::into))
+        .collect::<s::Result<Vec<_>>>()?;
     let mut lines: Vec<_> = events
         .iter()
         .rev()
-        .filter(|e| e.channel != "scene" && !is_note(e))
+        .filter(|e| e.channel != "scene" && !is_note(e) && e.audience_ids.iter().all(|id| cast.contains(id)))
         .take(ELSEWHERE)
         .map(|e| {
             let place = e.channel.split(':').next().unwrap_or_default();

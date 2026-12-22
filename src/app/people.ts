@@ -127,5 +127,11 @@ export const isFavorite = (person: { metaJson: string }) => parse(person.metaJso
 export const isPinned = (story: { metaJson: string }) => parse(story.metaJson).pinned === true;
 /** A copy is a branch that stands beside its original instead of inside it. */
 export const isCopy = (story: { metaJson: string }) => parse(story.metaJson).copy === true;
-/** Letters between other people are not the reader's to see. */
-export const isSeen = (event: { channel: string; audienceIds: string[] }, personaId: string | null) => event.channel === "scene" || !personaId || event.audienceIds.includes(personaId);
+/** The story behind the persona's own phone. It is not listed among stories. */
+export const isDaily = (story: { metaJson: string }) => parse(story.metaJson).daily === true;
+export const dailyId = (personaId: string) => `daily-${personaId}`;
+/** A story that began with a talk on that phone. */
+export const isFromDaily = (story: { metaJson: string }) => parse(story.metaJson).fromDaily === true;
+/** Letters between other people are not the reader's to see. `cast` is given for stories that began on the phone: talks with others came along, and are not part of them. */
+export const isSeen = (event: { channel: string; audienceIds: string[] }, personaId: string | null, cast?: string[]) =>
+	event.channel === "scene" || ((!personaId || event.audienceIds.includes(personaId)) && (!cast || event.audienceIds.every(id => id === personaId || cast.includes(id))));

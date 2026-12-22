@@ -8,6 +8,7 @@
 	import { pick } from "./files";
 	import { assetsOf, isPinned } from "./people";
 	import RenameStoryDialog from "./RenameStoryDialog.svelte";
+	import TellDialog from "./TellDialog.svelte";
 	import ExportStory from "./side/ExportStory.svelte";
 	import { useApp } from "./state.svelte";
 
@@ -15,7 +16,7 @@
 	const app = useApp();
 	const { router } = app;
 	const pages = ["home", "stories", "characters", "phone", "library", "settings"] as const;
-	let asking = $state<"rename" | "export" | "folder" | "delete" | null>(null);
+	let asking = $state<"rename" | "export" | "folder" | "tell" | "delete" | null>(null);
 	const parent = $derived(app.parentOf(story));
 	const branches = $derived(app.branchesOf(story.id));
 	const reading = $derived(app.reading.has(story.id));
@@ -41,6 +42,7 @@
 		{ label: t("menu.branch"), icon: "branch", run: () => app.split(story.id, "branch") },
 		...(parent ? [{ label: t("menu.toParent"), icon: "back" as const, run: () => router.go({ page: "story", id: parent.id }) }] : []),
 		...(branches.length ? [{ label: t("menu.branches"), icon: "branch" as const, items: branches.map(b => ({ label: b.title, run: () => router.go({ page: "story", id: b.id }) })) }] : []),
+		...(story.personaId && app.castOf(story.id).length ? [{ label: t("tell.title"), icon: "phone" as const, separated: true, run: () => void (asking = "tell") }] : []),
 		{ label: t("menu.export"), icon: "download", separated: true, run: () => (asking = "export") },
 		{ label: t("stories.delete"), icon: "trash", danger: true, run: () => (asking = "delete") },
 	]);
@@ -49,5 +51,6 @@
 <Menu icon="dots" label={t("stories.menu", { title: story.title })} {items} />
 {#if asking === "rename"}<RenameStoryDialog {story} onclose={() => (asking = null)} />{/if}
 {#if asking === "folder"}<FolderDialog {story} onclose={() => (asking = null)} />{/if}
+{#if asking === "tell"}<TellDialog {story} onclose={() => (asking = null)} />{/if}
 {#if asking === "delete"}<DeleteStoryDialog {story} onclose={() => (asking = null)} />{/if}
 {#if asking === "export"}<Dialog title={t("export.title")} onclose={() => (asking = null)}><ExportStory {story} /></Dialog>{/if}

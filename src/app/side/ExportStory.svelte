@@ -16,7 +16,7 @@
 	async function run() {
 		busy = true;
 		try {
-			await exportStory(app.commands, story, format);
+			await exportStory(app.commands, story, format, e => app.sees(story.id, e));
 		} catch (error) {
 			showError(t("error.export"), error);
 		}

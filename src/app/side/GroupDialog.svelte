@@ -6,11 +6,13 @@
 	import Face from "$/ui/Face.svelte";
 	import { showError } from "$/ui/notices.svelte";
 	import TextField from "$/ui/TextField.svelte";
+	import { byName } from "../listing.svelte";
+	import { isDaily } from "../people";
 	import { useApp } from "../state.svelte";
 
 	let { story, onmade, onclose }: { story: Story; onmade: (thread: Thread) => void; onclose: () => void } = $props();
 	const app = useApp();
-	const people = $derived(app.castOf(story.id).flatMap(id => app.person(id) ?? []));
+	const people = $derived(isDaily(story) ? app.people.filter(p => p.kind === "character").toSorted((a, b) => byName(a.name, b.name)) : app.castOf(story.id).flatMap(id => app.person(id) ?? []));
 	let picked = $state<string[]>([]);
 	let name = $state("");
 	const suggested = $derived(people.filter(p => picked.includes(p.id)).map(p => p.name).join(", "));
@@ -19,6 +21,7 @@
 		e.preventDefault();
 		if (picked.length < 2 || !story.personaId) return;
 		try {
+			for (const id of picked) if (!app.castOf(story.id).includes(id)) await app.addCast(story.id, id);
 			onmade(await app.commands.surfaceUpsertThreadV1({ storyId: story.id, channel: `group:${crypto.randomUUID()}`, surfaceKind: "group", title: name.trim() || suggested, participantIds: [story.personaId, ...picked], muted: false }));
 			onclose();
 		} catch (error) {

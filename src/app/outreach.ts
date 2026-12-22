@@ -1,18 +1,23 @@
-import type { ProactivePolicyV1 as Policy } from "$/lib/bindings";
+import type { ProactivePolicyV1 as Policy, StoryRecordV1_Serialize as Story } from "$/lib/bindings";
 import type { AppState } from "./state.svelte";
 
 const EVERY = 10 * 60_000;
 
-/** Now and then asks the engine whether someone in the last story wants to write first. The engine decides, and pays, only while the person allows it. */
-export function createOutreach(app: () => Pick<AppState, "commands" | "lastStory" | "story" | "castOf" | "generation">) {
+/** Now and then asks the engine whether someone in the last story, or on the own phone, wants to write first. The engine decides, and pays, only while the person allows it. */
+export function createOutreach(app: () => Pick<AppState, "commands" | "lastStory" | "story" | "castOf" | "generation" | "phoneHolder" | "dailyOf">) {
 	let asking = false;
 	async function look() {
 		const here = app();
-		const { commands } = here;
-		const now = here.lastStory ? here.story(here.lastStory) : undefined;
-		const choice = now && here.generation(now.id);
-		if (asking || !now?.personaId || !choice) return;
+		if (asking) return;
 		asking = true;
+		for (const story of [here.lastStory ? here.story(here.lastStory) : undefined, here.dailyOf(here.phoneHolder?.id)]) if (story) await ask(story);
+		asking = false;
+	}
+	async function ask(now: Story) {
+		const here = app();
+		const { commands } = here;
+		const choice = here.generation(now.id);
+		if (!now.personaId || !choice) return;
 		try {
 			const policy: Policy = await commands.scheduleGetProactivePolicyV1(now.id);
 			if (!policy.enabled) return;
@@ -26,8 +31,6 @@ export function createOutreach(app: () => Pick<AppState, "commands" | "lastStory
 			}
 		} catch {
 			// It was not asked for, so its failure is nobody's concern. The task list keeps what went wrong.
-		} finally {
-			asking = false;
 		}
 	}
 	const timer = setInterval(() => void look(), EVERY);

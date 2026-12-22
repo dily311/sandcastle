@@ -19,7 +19,8 @@
 	import Panel from "./Panel.svelte";
 	import People from "./People.svelte";
 
-	let { story }: { story: Story } = $props();
+	/** `rooms` are the channels of the own phone, which has no scene. */
+	let { story, rooms }: { story: Story; rooms?: string[] } = $props();
 	const app = useApp();
 	const { commands, tasks } = app;
 	let viewer = $state("");
@@ -40,13 +41,17 @@
 
 	const people = $derived([story.personaId, ...app.castOf(story.id)].flatMap(id => app.person(id) ?? []));
 	const SCENE = "scene";
+	const channels = $derived(rooms ?? [SCENE]);
+	/** The first channel that has something new. */
+	let next = $state<string | null>(null);
+	const choice = $derived(app.generation(story.id));
 	const request = $derived(app.generationRequest(story.id));
 	const work = $derived(
-		tasks.snapshot?.tasks.filter(task => task.taskType === "memory_extract_v1" && task.scopeKey === `story:${story.id}:${SCENE}`).reduce<NonNullable<typeof tasks.snapshot>["tasks"][number] | undefined>((a, b) => (!a || BigInt(b.createdAtMs) > BigInt(a.createdAtMs) ? b : a), undefined),
+		tasks.snapshot?.tasks.filter(task => task.taskType === "memory_extract_v1" && channels.some(c => task.scopeKey === `story:${story.id}:${c}`)).reduce<NonNullable<typeof tasks.snapshot>["tasks"][number] | undefined>((a, b) => (!a || BigInt(b.createdAtMs) > BigInt(a.createdAtMs) ? b : a), undefined),
 	);
 	const working = $derived(work?.status === "pending" || work?.status === "running");
 	const joining = $derived(tasks.snapshot?.tasks.some(task => task.taskType === "memory_compress_v1" && task.scopeKey === `story:${story.id}:${SCENE}` && (task.status === "pending" || task.status === "running")) ?? false);
-	const stamp = $derived(JSON.stringify([app.changes, story.updatedAtMs, work?.id, work?.status, joining, viewer, hidden, people.map(p => p.id)]));
+	const stamp = $derived(JSON.stringify([app.changes, story.updatedAtMs, work?.id, work?.status, joining, viewer, hidden, channels, people.map(p => p.id)]));
 	$effect(() => {
 		void stamp;
 		untrack(() => void load());
@@ -55,16 +60,22 @@
 		const mine = ++asked;
 		const list = (viewerIds: string[] | null) => commands.memoryListV1({ storyId: story.id, viewerIds, groupSecretFilter: false, includeInactive: hidden });
 		try {
-			const [snapshot, known, watermark, recall] = await Promise.all([
+			const [snapshot, known, rest, recall] = await Promise.all([
 				list(viewer ? [viewer] : null),
 				Promise.all(people.map(async ({ id }) => ({ person: id, snapshot: await list([id]), summaries: await commands.memoryListSummariesV1(story.id, [id], hidden) }))),
-				commands.memoryGetWatermarkV1(story.id, SCENE),
-				request && !request.narrator ? commands.memoryRecallPreviewV1({ storyId: story.id, channel: SCENE, speakerIds: request.speakerIds, audienceIds: request.audienceIds, groupSecretFilter: request.groupSecretFilter, profileId: request.profileId }) : null,
+				Promise.all(
+					channels.map(async channel => {
+						const { lastExtractedSeq } = await commands.memoryGetWatermarkV1(story.id, channel);
+						const { events, hasMore } = await commands.storyTimelinePageV1({ storyId: story.id, channel, afterSeq: lastExtractedSeq, limit: 100 });
+						return { channel, count: events.filter(isEntry).length, more: hasMore };
+					}),
+				),
+				!rooms && request && !request.narrator ? commands.memoryRecallPreviewV1({ storyId: story.id, channel: SCENE, speakerIds: request.speakerIds, audienceIds: request.audienceIds, groupSecretFilter: request.groupSecretFilter, profileId: request.profileId }) : null,
 			]);
-			const rest = await commands.storyTimelinePageV1({ storyId: story.id, channel: SCENE, afterSeq: watermark.lastExtractedSeq, limit: 100 });
 			if (mine !== asked) return;
 			all = memoriesOf(snapshot, known).filter(m => !viewer || m.who.includes(viewer));
-			waiting = { count: rest.events.filter(isEntry).length, more: rest.hasMore };
+			waiting = { count: rest.reduce((sum, x) => sum + x.count, 0), more: rest.some(x => x.more) };
+			next = rest.find(x => x.count)?.channel ?? null;
 			used = recall?.usedMemories ?? [];
 			loaded = true;
 		} catch (error) {
@@ -117,10 +128,11 @@
 		}
 	}
 	async function remember() {
-		if (!request || starting || working) return;
+		const channel = next ?? channels[0];
+		if (!choice || !channel || starting || working) return;
 		starting = true;
 		try {
-			await commands.memoryExtractStartV1({ requestId: crypto.randomUUID(), storyId: story.id, channel: SCENE, profileId: request.profileId, modelOverride: request.modelOverride, includeEpisode: true });
+			await commands.memoryExtractStartV1({ requestId: crypto.randomUUID(), storyId: story.id, channel, profileId: choice.profile.id, modelOverride: choice.model, includeEpisode: true });
 			await tasks.resync();
 		} catch (error) {
 			showError(t("error.send"), error);
@@ -140,7 +152,7 @@
 		<Menu
 			label={t("memory.menu", { text: memory.title || memory.text })}
 			items={[
-				...(BigInt(memory.seq) > 0n ? [{ label: t("moment.open"), icon: "stories" as const, run: () => app.show(story.id, memory.seq) }] : []),
+				...(!rooms && BigInt(memory.seq) > 0n ? [{ label: t("moment.open"), icon: "stories" as const, run: () => app.show(story.id, memory.seq) }] : []),
 				{ label: t(memory.pinned ? "memory.unpin" : "memory.pin"), icon: "pin", run: () => change(memory, { action: memory.pinned ? "unpin" : "pin" }) },
 				{ label: t("memory.edit"), icon: "edit", run: () => ((draft = memory.editable), (editing = memory)) },
 				{ label: t(memory.hidden ? "memory.restore" : "memory.forget"), icon: memory.hidden ? "undo" : "trash", danger: !memory.hidden, separated: true, run: () => change(memory, { action: memory.hidden ? "unsuppress" : "suppress" }) },
@@ -167,14 +179,14 @@
 				<OptionsPanel icon="filter" label={t("memory.options")} {settings} onreset={viewer || hidden ? () => ((viewer = ""), (hidden = false)) : undefined} />
 			</div>
 			{#if work?.status === "failed"}<p class="problem" role="alert">{explain(work.error)}</p>{/if}
-			<div class="top"><Button disabled={!request || working || starting} onclick={remember}><Icon name="memory" small />{t("memory.start")}</Button><Hint label={t("memory.aboutCost")} text={t("memory.cost")} /></div>
+			<div class="top"><Button disabled={!choice || !channels.length || working || starting} onclick={remember}><Icon name="memory" small />{t("memory.start")}</Button><Hint label={t("memory.aboutCost")} text={t("memory.cost")} /></div>
 		</section>
-		<ChapterSummaries {story} />
+		{#if !rooms}<ChapterSummaries {story} />{/if}
 		{#if summaries.length}
 			<details open>
 				<summary>{t("memory.summaries")} <small>{summaries.length}</small></summary>
 				<ul aria-label={t("memory.summaries")}>{#each summaries as memory (`${memory.kind}:${memory.id}`)}{@render card(memory)}{/each}</ul>
-				{#if loose.length >= FEWEST}<Button disabled={!request || joining} onclick={join}><Icon name="list" small />{t(joining ? "memory.joining" : "memory.join", { count: String(loose.length) })}</Button>{/if}
+				{#if !rooms && loose.length >= FEWEST}<Button disabled={!request || joining} onclick={join}><Icon name="list" small />{t(joining ? "memory.joining" : "memory.join", { count: String(loose.length) })}</Button>{/if}
 			</details>
 		{/if}
 		<details open>

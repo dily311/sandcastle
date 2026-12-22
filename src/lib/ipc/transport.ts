@@ -324,6 +324,13 @@ export function createMockTransport(initial: MockFixtures = {}) {
 		...createStage12MockHandlers(requireStoryReady),
 		...createPricesMockHandlers(requireStoryReady, phase1State),
 	};
+	// The engine gives a branch the cast of its parent.
+	const { storyForkV1: fork } = mock;
+	mock.storyForkV1 = async input => {
+		const made = await fork(input);
+		for (const { personId } of await mock.storyListCastV1(input.parentStoryId)) await mock.storyAddCastMemberV1(made.id, personId);
+		return made;
+	};
 	return {
 		commands: mock,
 		events: { taskEvent: {

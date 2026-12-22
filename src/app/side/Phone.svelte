@@ -10,7 +10,8 @@
 	import { showError } from "$/ui/notices.svelte";
 	import { opened } from "$/ui/overlays";
 	import Picture from "$/ui/Picture.svelte";
-	import { assetsOf, isNote } from "../people";
+	import { assetsOf, isDaily, isFromDaily, isNote } from "../people";
+	import { byName } from "../listing.svelte";
 	import { useApp } from "../state.svelte";
 	import { createChronicle } from "./chronicle.svelte";
 	import { plain } from "./moments";
@@ -18,6 +19,7 @@
 	import PhoneFeed from "./PhoneFeed.svelte";
 	import PhoneLife from "./PhoneLife.svelte";
 	import PhoneRoom from "./PhoneRoom.svelte";
+	import Memories from "./Memories.svelte";
 	import Pictures from "./Pictures.svelte";
 
 	/** This story's phone, with the persona's messages. `bare` fills its place, like a phone in the hand. `chooser` stands on the home screen. */
@@ -25,9 +27,11 @@
 	const app = useApp();
 	const { commands } = app;
 	const chronicle = createChronicle(app, () => story);
-	const icons = { messages: "chat", contacts: "characters", feed: "heart", pictures: "image", life: "clock" } as const;
+	/** The phone outside of stories, where every character can be reached. */
+	const daily = $derived(isDaily(story));
+	const icons = { memory: "memory", messages: "chat", contacts: "characters", feed: "heart", pictures: "image", life: "clock" } as const;
 	type AppName = keyof typeof icons;
-	const grid: AppName[] = ["pictures", "life"];
+	const grid = $derived<AppName[]>(daily ? ["pictures", "life", "memory"] : ["pictures", "life"]);
 	const dock: AppName[] = ["messages", "contacts", "feed"];
 	const persona = $derived(app.person(story.personaId));
 	let threads = $state.raw<Thread[]>([]);
@@ -65,19 +69,23 @@
 	const last = (thread: Thread | undefined) => thread && chronicle.events.findLast(e => e.channel === thread.channel && !isNote(e.kind));
 	const contacts = $derived.by(() => {
 		const others = (thread: Thread) => thread.participantIds.filter(id => id !== story.personaId);
+		const cast = daily ? app.people.filter(p => p.kind === "character").toSorted((a, b) => byName(a.name, b.name)).map(p => p.id) : app.castOf(story.id);
 		// Messages stay when the other one is no longer in the cast.
-		const wrote = threads.filter(x => x.surfaceKind === "dm").flatMap(others);
-		const direct = [...new Set([...app.castOf(story.id), ...wrote])].flatMap(id => app.person(id) ?? []).map(person => ({ person: person as Person | undefined, name: person.name, thread: threads.find(x => x.surfaceKind === "dm" && others(x).includes(person.id)) }));
-		const groups = threads.filter(x => x.surfaceKind === "group").map(thread => ({ person: app.person(others(thread)[0]), name: thread.title, thread }));
+		// A story that began on the own phone brought the talks with everyone else along.
+		const here = isFromDaily(story) ? threads.filter(x => others(x).every(id => cast.includes(id))) : threads;
+		const wrote = here.filter(x => x.surfaceKind === "dm").flatMap(others);
+		const direct = [...new Set([...cast, ...wrote])].flatMap(id => app.person(id) ?? []).map(person => ({ person: person as Person | undefined, name: person.name, thread: threads.find(x => x.surfaceKind === "dm" && others(x).includes(person.id)) }));
+		const groups = here.filter(x => x.surfaceKind === "group").map(thread => ({ person: app.person(others(thread)[0]), name: thread.title, thread }));
 		const at = (c: { thread: Thread | undefined }) => BigInt(last(c.thread)?.seq ?? 0);
 		return [...direct, ...groups].sort((a, b) => Number(at(b) - at(a)));
 	});
 	const chats = $derived(contacts.filter(c => c.thread && (c.thread.surfaceKind === "group" || last(c.thread))));
-	const unread = $derived(threads.reduce((sum, thread) => sum + thread.unreadCount, 0));
+	const unread = $derived(contacts.flatMap(c => c.thread ?? []).reduce((sum, thread) => sum + thread.unreadCount, 0));
 	async function call(contact: (typeof contacts)[number]) {
 		if (contact.thread) return enter(contact.thread);
 		if (!contact.person || !story.personaId) return;
 		try {
+			if (daily && !app.castOf(story.id).includes(contact.person.id)) await app.addCast(story.id, contact.person.id);
 			const made = await commands.surfaceUpsertThreadV1({ storyId: story.id, channel: "dm:new", surfaceKind: "dm", title: contact.name, participantIds: [story.personaId, contact.person.id], muted: false });
 			threads = [made, ...threads.filter(x => x.id !== made.id)];
 			enter(made);
@@ -113,6 +121,8 @@
 					<PhoneFeed {story} />
 				{:else if page === "life"}
 					<PhoneLife {story} />
+				{:else if page === "memory"}
+					<div class="pictures"><Memories {story} rooms={threads.map(x => x.channel)} /></div>
 				{:else if page === "pictures"}
 					<div class="pictures"><Pictures {story} /></div>
 				{:else}
@@ -271,6 +281,9 @@
 	}
 	.app.pictures {
 		--tone: var(--purple);
+	}
+	.app.memory {
+		--tone: var(--sky);
 	}
 	.life {
 		--tone: var(--orange);

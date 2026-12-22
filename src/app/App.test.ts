@@ -1504,6 +1504,7 @@ describe("앱 뼈대", () => {
 		await fireEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "지우기" }));
 		await waitFor(async () => expect(await names()).toEqual(before));
 		await screen.findByRole("heading", { level: 2, name: "프롬프트" });
+		await waitFor(() => expect(location.hash).toBe("#/settings/presets"));
 	});
 
 	it("라이브러리에서 저장된 이미지를 쓰는 곳별로 본다", async () => {
@@ -1525,6 +1526,68 @@ describe("앱 뼈대", () => {
 		await waitFor(async () => expect(await images()).toHaveLength(1));
 		await fireEvent.input(screen.getByRole("searchbox", { name: "이름으로 이미지 검색" }), { target: { value: "없는 말" } });
 		expect(await screen.findByText("맞는 항목이 없습니다.")).toBeInTheDocument();
+	});
+
+	describe("일상 폰", () => {
+		async function open() {
+			history.replaceState(null, "", "#/phone");
+			const transport = createMockTransport();
+			render(App, { transport });
+			await nav();
+			const main = within(screen.getByRole("main"));
+			const press = async (name: string | RegExp, where = main) => fireEvent.click(await where.findByRole("button", { name }));
+			return { transport, main, press };
+		}
+		it("이야기 없이 아무에게나 문자하고, 거기서 이야기를 시작하면 그 사람과 나눈 것만 따라온다", async () => {
+			const { transport, main, press } = await open();
+			const write = async (who: RegExp, text: string) => {
+				await press("연락처");
+				await press(who);
+				await fireEvent.input(await main.findByRole("textbox", { name: "문자" }), { target: { value: text } });
+				await press("문자 보내기");
+				await main.findByText(text);
+				await waitFor(() => expect(main.getByRole("button", { name: "문자 보내기" })).toBeInTheDocument(), { timeout: 8000 });
+			};
+			await write(/^Yuna/, "유나에게만 하는 말");
+			await press("홈으로");
+			await write(/^Minji/, "주말에 뭐 해?");
+			const daily = (await transport.commands.storyListV1(false)).find(s => s.id === "daily-person-me")!;
+			expect(daily.clock.driver).toBe("realtime");
+			expect(within(await nav()).queryByRole("link", { name: "일상 폰" })).toBeNull();
+			await press("만나서 이야기 시작");
+			const ask = within(await screen.findByRole("dialog", { name: "만나서 이야기 시작" }));
+			await fireEvent.input(ask.getByRole("textbox", { name: "곳" }), { target: { value: "한강" } });
+			await press("이야기 시작", ask as never);
+			expect(await screen.findByRole("heading", { level: 1, name: "한강" })).toBeInTheDocument();
+			expect(await main.findByText("한강에서 만났다.")).toBeInTheDocument();
+			expect(main.getByText("주말에 뭐 해?")).toBeInTheDocument();
+			expect(main.queryByText("유나에게만 하는 말")).toBeNull();
+			const made = (await transport.commands.storyListV1(false)).find(s => s.title === "한강")!;
+			expect((await transport.commands.storyListCastV1(made.id)).map(c => c.personId)).not.toContain("person-yuna");
+			await fireEvent.click(within(await nav()).getByRole("link", { name: "이야기" }));
+			expect(await main.findByRole("link", { name: /한강/ })).toBeInTheDocument();
+			expect(main.queryByRole("link", { name: /일상 폰/ })).toBeNull();
+		}, 20_000);
+		it("이야기에서 있었던 일을 알려 주면 일상 폰의 기억이 된다", async () => {
+			history.replaceState(null, "", "#/story/story-root");
+			const transport = createMockTransport();
+			await transport.commands.storyAddCastMemberV1("story-root", "person-yuna");
+			render(App, { transport });
+			await nav();
+			const main = within(screen.getByRole("main"));
+			await fireEvent.click(await main.findByRole("button", { name: "Bookstore Saturday 메뉴" }));
+			await fireEvent.click(await main.findByRole("menuitem", { name: "일상에 알려 주기" }));
+			const ask = within(await screen.findByRole("dialog", { name: "일상에 알려 주기" }));
+			await fireEvent.click(await ask.findByRole("button", { name: /^AI에게 쓰게 하기/ }));
+			await waitFor(() => expect(ask.getByRole("textbox")).toHaveValue("둘은 서점에서 만나기로 했다."));
+			await fireEvent.click(ask.getByRole("button", { name: "알려 주기" }));
+			await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+			const { worldFacts } = await transport.commands.memoryListV1({ storyId: "daily-person-me", viewerIds: ["person-yuna"], groupSecretFilter: false, includeInactive: false });
+			expect(worldFacts).toMatchObject([{ factKey: "story:story-root", title: "Bookstore Saturday", detail: "둘은 서점에서 만나기로 했다.", pinned: true }]);
+			await fireEvent.click(within(await nav()).getByRole("link", { name: "폰" }));
+			await fireEvent.click(await main.findByRole("button", { name: "기억" }));
+			expect(await main.findByText(/Bookstore Saturday/)).toBeInTheDocument();
+		});
 	});
 
 	it("즐겨찾는 인물과 읽던 이야기가 홈에 나온다", async () => {

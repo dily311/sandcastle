@@ -6,22 +6,27 @@
 	import EmptyState from "$/ui/EmptyState.svelte";
 	import Picker from "$/ui/Picker.svelte";
 
-	/** The phone of any story, one at a time. */
+	/** The persona's own phone, outside every story: anyone can be written to. */
 	const app = useApp();
-	let picked = $state<string | null>(null);
-	const story = $derived(app.story(picked ?? app.lastStory ?? "") ?? app.stories[0]);
+	const persona = $derived(app.phoneHolder);
+	const personas = $derived(app.people.filter(p => p.kind === "persona"));
+	const daily = $derived(app.dailyOf(persona?.id));
 	$effect(() => {
-		if (story) void app.library.open(story.id);
+		if (app.loaded && persona && !daily) void app.ensureDaily(persona.id);
+	});
+	$effect(() => {
+		if (daily) void app.library.open(daily.id);
 	});
 </script>
 
-{#if story}
+{#snippet chooser()}{#if personas.length > 1}<Picker label={t("phone.whose")} value={persona!.id} options={personas.map(p => ({ value: p.id, label: p.name, person: p }))} onchange={app.holdPhone} />{/if}{/snippet}
+
+{#if daily}
 	<div class="page">
-		<div class="device">{#key story.id}<Phone {story} bare {chooser} />{/key}</div>
+		<div class="device">{#key daily.id}<Phone story={daily} bare {chooser} />{/key}</div>
 	</div>
-	{#snippet chooser()}<Picker label={t("phone.whose")} value={story.id} options={app.stories.map(s => ({ value: s.id, label: s.title, detail: app.person(s.personaId)?.name }))} onchange={id => (picked = id)} />{/snippet}
-{:else if app.loaded}
-	<EmptyState title={t("stories.none")}><Button look="primary" onclick={() => app.newStory()}>{t("stories.new")}</Button></EmptyState>
+{:else if app.loaded && !persona}
+	<EmptyState title={t("phone.noPersona")} body={t("phone.needsPersona")}><Button look="primary" onclick={() => app.router.go({ page: "personas" })}>{t("people.newPersona")}</Button></EmptyState>
 {/if}
 
 <style>

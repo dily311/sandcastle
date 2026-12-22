@@ -2,6 +2,7 @@ import { createContext } from "svelte";
 import { SvelteMap, SvelteSet } from "svelte/reactivity";
 import type {
 	CatalogModelV1_Serialize as CatalogModel,
+	EventRecordV1_Serialize as StoryEvent,
 	ClockDriverV1 as ClockDriver,
 	AppSettingsV1_Serialize as Settings,
 	NotifySettingsV1_Serialize as Notify,
@@ -17,7 +18,7 @@ import { asPng, base64, pick, saveFile, shrink, stage } from "./files";
 import { createFonts } from "./fonts";
 import { createLibrary } from "./library.svelte";
 import { createLayout } from "./layout.svelte";
-import { assetsOf, castOrderOf, CAUGHT_UP, fillNames, generationOf, greetingsOf, isCopy, parse, tellingOf, type View } from "./people";
+import { assetsOf, dailyId, castOrderOf, CAUGHT_UP, fillNames, generationOf, greetingsOf, isDaily, isFromDaily, isSeen, isCopy, parse, tellingOf, type View } from "./people";
 import { createOutreach } from "./outreach";
 import { createPictures } from "./pictures";
 import { createMarks } from "./marks.svelte";
@@ -67,13 +68,16 @@ export function createApp(transport: TaskTransport) {
 	let room = $state<{ story: string; channel: string } | null>(null);
 	/** The entry of a story to show next. */
 	let sought = $state.raw<{ story: string; seq: string; words: string } | null>(null);
+	/** Whose own phone is shown. The default persona's until another is picked. */
+	let holder = $state<string | null>(null);
 	let lastStory = $state(localStorage.getItem(LAST_STORY));
 
-	const recent = $derived(stories.filter(s => !parentOf(s)).sort((a, b) => Number(BigInt(b.updatedAtMs) - BigInt(a.updatedAtMs))));
+	const recent = $derived(stories.filter(s => !isDaily(s) && !parentOf(s)).sort((a, b) => Number(BigInt(b.updatedAtMs) - BigInt(a.updatedAtMs))));
 
 	/** A branch whose original was deleted stands on its own. */
 	function parentOf(story: Story) {
-		return isCopy(story) ? undefined : stories.find(s => s.id === story.parentId);
+		const parent = isCopy(story) ? undefined : stories.find(s => s.id === story.parentId);
+		return parent && !isDaily(parent) ? parent : undefined;
 	}
 	function keepPerson(saved: Person) {
 		people = people.map(p => (p.id === saved.id ? saved : p));
@@ -96,6 +100,17 @@ export function createApp(transport: TaskTransport) {
 		if (!order.length) return cast;
 		const place = (person: string) => (order.includes(person) ? order.indexOf(person) : order.length);
 		return cast.toSorted((a, b) => place(a) - place(b));
+	}
+	const dailies = new Map<string, Promise<Story | null>>();
+	async function makeDaily(persona: string): Promise<Story | null> {
+		try {
+			const made = await commands.storyCreateV1({ id: dailyId(persona), title: t("phone.daily"), personaId: persona, clockDriver: "realtime", initialClockAtMs: String(Date.now()), metaJson: JSON.stringify({ daily: true }) });
+			stories = [...stories, made];
+			return made;
+		} catch (error) {
+			showError(t("error.create"), error);
+			return null;
+		}
 	}
 	async function load() {
 		try {
@@ -203,6 +218,66 @@ export function createApp(transport: TaskTransport) {
 		},
 		newStory: () => void (creating = true),
 		endNewStory: () => void (creating = false),
+		/** Whether an event is for the reader of a story. */
+		sees(id: string, event: StoryEvent) {
+			const story = stories.find(s => s.id === id);
+			return isSeen(event, story?.personaId ?? null, story && isFromDaily(story) ? castOf(id) : undefined);
+		},
+		get phoneHolder() {
+			return people.find(p => p.id === holder && p.kind === "persona") ?? this.persona;
+		},
+		holdPhone: (persona: string) => void (holder = persona),
+		dailyOf: (persona: string | null | undefined) => stories.find(s => isDaily(s) && s.personaId === persona),
+		/** The phone of a persona outside every story. Made when it is first needed, and follows the real time. */
+		ensureDaily(persona: string): Promise<Story | null> {
+			const known = this.dailyOf(persona);
+			if (known) return Promise.resolve(known);
+			const making = dailies.get(persona) ?? makeDaily(persona).finally(() => dailies.delete(persona));
+			dailies.set(persona, making);
+			return making;
+		},
+
+		/** Opens a room on the phone it belongs to. */
+		openPhone(story: string, channel: string | null) {
+			const persona = stories.find(s => s.id === story)?.personaId;
+			if (persona) holder = persona;
+			room = channel && channel !== "scene" ? { story, channel } : null;
+			router.go({ page: "phone" });
+		},
+		/** Goes from a talk on the own phone into a new story, which remembers the talk. */
+		async meetFrom(daily: Story, channel: string, others: string[], place: string, note: string) {
+			try {
+				const { events } = await commands.storyTimelinePageV1({ storyId: daily.id, limit: 1 });
+				const names = others.map(id => people.find(p => p.id === id)?.name).filter(Boolean).join(", ");
+				const made = await commands.storyForkV1({ parentStoryId: daily.id, forkSeq: events[0].seq, title: place || names });
+				const profile = providers.get(settings?.defaultProfileId) ?? providers.list[0];
+				await commands.storyUpdateV1({ id: made.id, metaJson: JSON.stringify({ fromDaily: true, ...(profile && { generation: { profileId: profile.id, model: profile.defaultModel } }) }) });
+				for (const { personId } of await commands.storyListCastV1(made.id)) if (personId !== daily.personaId && !others.includes(personId)) await commands.storyRemoveCastMemberV1(made.id, personId);
+				await commands.storySetClockV1({ storyId: made.id, clockAtMs: String(Date.now()), driver: "narrative" });
+				const { updatedAtMs: _, ...policy } = await commands.scheduleGetProactivePolicyV1(made.id);
+				if (policy.enabled) await commands.scheduleSetProactivePolicyV1({ ...policy, enabled: false });
+				await commands.surfaceHandoffToSceneV1({ storyId: made.id, fromChannel: channel, speakerIds: others, audienceIds: [daily.personaId!, ...others], targetPlace: place || null, summaryNote: note, confirm: true });
+				await load();
+				router.go({ page: "story", id: made.id });
+			} catch (error) {
+				showError(t("error.create"), error);
+			}
+		},
+		/** Lets people remember a story outside of it. Telling it again replaces what they knew. */
+		async tellDaily(story: Story, who: string[], text: string) {
+			const daily = story.personaId && (await this.ensureDaily(story.personaId));
+			if (!daily) return false;
+			try {
+				for (const id of who) if (!castOf(daily.id).includes(id)) await this.addCast(daily.id, id);
+				const fact = await commands.memoryUpsertWorldFactV1({ storyId: daily.id, kind: "event", factKey: `story:${story.id}`, title: story.title, detail: text, originSeq: "0", storyDate: new Date().toLocaleDateString("sv"), witnessIds: [story.personaId!, ...who] });
+				await commands.memoryMutateItemV1({ storyId: daily.id, kind: "world_fact", itemId: fact.id, action: { action: "pin" } });
+				changes++;
+				return true;
+			} catch (error) {
+				showError(t("error.save"), error);
+				return false;
+			}
+		},
 		/** Starts a story with one character at once. Their other openings can be swiped to. */
 		startWith(person: Person) {
 			const persona = this.persona;
@@ -501,7 +576,9 @@ export function createApp(transport: TaskTransport) {
 			return this.patchStoryMeta(id, { castOrder: order });
 		},
 		/** Shows an entry of a story, on a phone in place of the drawer. */
-		show(story: string, seq: string, words = "") {
+		show(story: string, seq: string, words = "", channel: string | null = null) {
+			const known = stories.find(s => s.id === story);
+			if (known && isDaily(known)) return this.openPhone(story, channel);
 			sought = { story, seq, words };
 			if (router.route.page !== "story" || router.route.id !== story) return router.go({ page: "story", id: story });
 			if (router.drawer) router.closeDrawer();

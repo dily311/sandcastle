@@ -71,7 +71,7 @@
 		{#each shown as hit (`${hit.storyId}:${hit.event.seq}`)}
 			{@const [before, match, after] = around(hit.event.body)}
 			<li>
-				<button type="button" onclick={() => (app.show(hit.storyId, hit.event.seq, match), onclose())}>
+				<button type="button" onclick={() => (app.show(hit.storyId, hit.event.seq, match, hit.event.channel), onclose())}>
 					<small><b>{hit.event.actorName ?? t("entry.narration")}</b><span>{here ? "" : `${hit.storyTitle} · `}{when(Number(hit.event.atMs), language())}</span></small>
 					<span>{before}<mark>{match}</mark>{after}</span>
 				</button>

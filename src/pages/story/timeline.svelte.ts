@@ -1,6 +1,6 @@
 import { untrack } from "svelte";
 import { SvelteSet } from "svelte/reactivity";
-import { CAUGHT_UP, CHAPTER, ILLUSTRATION, isSeen, parse } from "$/app/people";
+import { CAUGHT_UP, CHAPTER, ILLUSTRATION, parse } from "$/app/people";
 import type { AppState } from "$/app/state.svelte";
 import { t } from "$/i18n/index.svelte";
 import type { CardNodeV1 as Node, ChapterMarkerV1 as Chapter, EventRecordV1_Serialize as StoryEvent, HeldDraftV1_Serialize as HeldDraft, TaskRecordV1_Serialize as Task } from "$/lib/bindings";
@@ -54,7 +54,7 @@ export function createTimeline(app: AppState, id: string, room?: Room) {
 	const story = $derived(app.story(id));
 	const persona = $derived(story?.personaId ?? null);
 	const cast = $derived(room?.others ?? app.castOf(id));
-	const events = $derived(all.filter(e => e.kind !== "variables" && e.kind !== CHAPTER && e.kind !== ILLUSTRATION && isSeen(e, persona)));
+	const events = $derived(all.filter(e => e.kind !== "variables" && e.kind !== CHAPTER && e.kind !== ILLUSTRATION && app.sees(id, e)));
 	/** Gathering memories happens in the same place, but is not a reply. */
 	const latest = $derived(
 		tasks.snapshot?.tasks.filter(task => task.scopeKey === `story:${id}:${channel}` && !task.taskType.startsWith("memory_")).reduce<Task | undefined>((a, b) => (!a || BigInt(b.createdAtMs) > BigInt(a.createdAtMs) ? b : a), undefined),

@@ -3,7 +3,6 @@ import type { ChapterMarkerV1 as Chapter, EventRecordV1_Serialize as StoryEvent,
 import { t } from "$/i18n/index.svelte";
 import { showError } from "$/ui/notices.svelte";
 import { everything } from "../exporting";
-import { isSeen } from "../people";
 import type { AppState } from "../state.svelte";
 import { sectionsOf } from "./moments";
 
@@ -22,11 +21,11 @@ export function createChronicle(app: AppState, story: () => Story) {
 	});
 	async function load() {
 		const mine = ++asked;
-		const { id, personaId } = story();
+		const { id } = story();
 		try {
 			const [all, marks] = await Promise.all([everything(app.commands, id), app.commands.chapterListV1(id, [])]);
 			if (mine !== asked) return;
-			events = all.filter(e => isSeen(e, personaId));
+			events = all.filter(e => app.sees(id, e));
 			chapters = marks;
 			loaded = true;
 		} catch (error) {

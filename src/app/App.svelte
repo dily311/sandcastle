@@ -14,7 +14,7 @@
 	import EmptyState from "$/ui/EmptyState.svelte";
 	import Toasts from "$/ui/Toasts.svelte";
 	import { showError } from "$/ui/notices.svelte";
-	import { parse } from "./people";
+	import { isDaily, parse } from "./people";
 	import { createApp, provideApp } from "./state.svelte";
 	import { restoreAppearance, restoreOwnThemes } from "./appearance.svelte";
 	import AppShell from "./AppShell.svelte";
@@ -27,6 +27,8 @@
 	const ready = $derived(phase?.phase === "ready" || phase?.phase === "degraded");
 
 	function openTarget(storyId: string, channel: string | null) {
+		const target = app.story(storyId);
+		if (target && isDaily(target)) return app.openPhone(storyId, channel);
 		app.router.go({ page: "story", id: storyId });
 		if (!channel || channel === "scene") return;
 		app.setRoom(storyId, channel);
@@ -60,7 +62,7 @@
 		if (!ready) return;
 		const report = () =>
 			void app.commands
-				.notifySetFocusV1({ visible: !document.hidden, storyId: route.page === "story" ? route.id : null, channel: null })
+				.notifySetFocusV1({ visible: !document.hidden, storyId: route.page === "story" ? route.id : route.page === "phone" ? (app.dailyOf(app.phoneHolder?.id)?.id ?? null) : null, channel: null })
 				.catch(() => {});
 		report();
 		document.addEventListener("visibilitychange", report);

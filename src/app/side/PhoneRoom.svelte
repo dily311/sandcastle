@@ -15,6 +15,7 @@
 	import Markdown from "$/ui/Markdown.svelte";
 	import { showError } from "$/ui/notices.svelte";
 	import { moment as when } from "$/ui/time";
+	import { isDaily } from "../people";
 	import { useApp } from "../state.svelte";
 
 	let { story, thread, onback }: { story: Story; thread: Thread; onback: () => void } = $props();
@@ -45,6 +46,7 @@
 			untrack(() => app.touch());
 		}
 	});
+	const daily = $derived(isDaily(story));
 	let meeting = $state(false);
 	let place = $state("");
 	let note = $state("");
@@ -54,6 +56,7 @@
 		meeting = false;
 		const audienceIds = [story.personaId, ...others].filter(id => id !== null);
 		const body = note.trim() || (place.trim() ? t("phone.metAt", { place: place.trim() }) : t("phone.met", { names: people.map(p => p.name).join(", ") }));
+		if (daily) return app.meetFrom(story, thread.channel, others, place.trim(), body);
 		try {
 			const { bridgeEvent } = await app.commands.surfaceHandoffToSceneV1({ storyId: story.id, fromChannel: thread.channel, speakerIds: others, audienceIds, targetPlace: place.trim() || null, summaryNote: body, confirm: true });
 			app.touch();
@@ -82,7 +85,7 @@
 	<IconButton icon="back" label={t("phone.back")} onclick={onback} />
 	{#if people[0]}<Face person={people[0]} size="1.75rem" />{/if}
 	<b>{thread.title}</b>
-	<span class="end"><IconButton icon="stories" label={t("phone.meet")} disabled={!room.events.length || room.writing} onclick={() => (meeting = true)} /></span>
+	<span class="end"><IconButton icon="stories" label={t(daily ? "phone.meetNew" : "phone.meet")} disabled={!room.events.length || room.writing} onclick={() => (meeting = true)} /></span>
 </header>
 <div class="messages" bind:this={list}>
 	{#each room.events as event, i (event.seq)}
@@ -134,12 +137,12 @@
 {#if !app.generation(story.id)}<p class="note">{t("story.noProvider")}</p>{/if}
 
 {#if meeting}
-	<Dialog title={t("phone.meet")} onclose={() => (meeting = false)}>
+	<Dialog title={t(daily ? "phone.meetNew" : "phone.meet")} onclose={() => (meeting = false)}>
 		<form class="meet" onsubmit={meet}>
 			<TextField label={t("life.place")} placeholder={t("phone.placeExample")} bind:value={place} />
 			<TextField label={t("phone.note")} placeholder={t("phone.noteExample")} bind:value={note} />
-			<p class="note">{t("phone.meetHelp")}</p>
-			<Button look="primary" type="submit">{t("phone.goMeet")}</Button>
+			<p class="note">{t(daily ? "phone.meetNewHelp" : "phone.meetHelp")}</p>
+			<Button look="primary" type="submit">{t(daily ? "people.start" : "phone.goMeet")}</Button>
 		</form>
 	</Dialog>
 {/if}
