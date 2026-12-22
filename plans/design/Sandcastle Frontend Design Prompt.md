@@ -450,7 +450,19 @@ A list of sections on the left with search and a few group labels, and the chose
 
   * Sync: folder or Google Drive. Conflicts appear only when there are some.
 
-  * Data: backup and restore, trash, delete at once without the trash, SillyTavern export, erase everything.
+  * Data: backup and restore, SillyTavern (below), trash, delete at once without the trash, erase everything.
+
+**SillyTavern** in Data moves everything in or out at once. Single characters, presets, lorebooks, and regexes are still imported and exported where they live.
+
+* Import: pick or drop a ZIP of a SillyTavern user folder, or a single character file with its images (.charx). It brings in characters with their images, personas, chats, lorebooks, presets, regexes, and quick replies. Chats become stories with that character. Nothing that is already here is changed or replaced, and importing the same file twice adds it twice, so say so before it starts.
+
+* While it runs, show a progress bar with how many files are done. The rest of the app stays usable, and leaving the page does not stop it.
+
+* When it is done, show a summary that stays until closed: how many characters, personas, chats, images, lorebooks, presets, regexes, and quick replies came in, each linking to where they are now. What could not be read is listed below, folded, one line per file with the reason, such as a chat whose character is missing. One bad file never stops the rest. Backgrounds have no place in the app and are counted there too.
+
+* Export: everything as one ZIP laid out like a SillyTavern user folder, with the same progress and summary. Say what does not go along because SillyTavern has no place for it: memories, phone messages, and branches as a tree. On Android, the system asks where to save the file.
+
+* Empty and error states: a ZIP that is not a SillyTavern folder says so and names what it looked for.
 
 **Disguise mode** hides that this is a story app: the interface wears the messenger-like theme, or another the user picked, and notifications show the user’s own title and text instead of names and messages.
 
@@ -498,6 +510,7 @@ Use these when the interface is shown in Korean.
 | Test notification | 알림 테스트 | 시험 알림 보내기 |
 | Host card | 진행자 카드 | 다인봇 |
 | Start again with the same setup | 같은 설정으로 새로 시작 | |
+| SillyTavern | 실리태번 | |
 | Reasoning | 추론 | |
 | External media | 외부 미디어 | |
 | Let the AI decorate | AI로 꾸미기 | |
