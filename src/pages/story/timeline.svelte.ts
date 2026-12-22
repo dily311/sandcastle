@@ -1,9 +1,9 @@
 import { untrack } from "svelte";
 import { SvelteSet } from "svelte/reactivity";
-import { CAUGHT_UP, parse } from "$/app/people";
+import { CAUGHT_UP, CHAPTER, isSeen, parse } from "$/app/people";
 import type { AppState } from "$/app/state.svelte";
 import { t } from "$/i18n/index.svelte";
-import type { EventRecordV1_Serialize as StoryEvent, HeldDraftV1_Serialize as HeldDraft, TaskRecordV1_Serialize as Task } from "$/lib/bindings";
+import type { ChapterMarkerV1 as Chapter, EventRecordV1_Serialize as StoryEvent, HeldDraftV1_Serialize as HeldDraft, TaskRecordV1_Serialize as Task } from "$/lib/bindings";
 import { showError } from "$/ui/notices.svelte";
 
 const PAGE = 50;
@@ -21,14 +21,23 @@ export const attachmentsOf = (event: StoryEvent): string[] => {
 	return Array.isArray(attachments) ? attachments.filter(sha => typeof sha === "string") : [];
 };
 
-/** One story on screen: what happened, the reply being written, and what became of the last one. */
-export function createTimeline(app: AppState, id: string) {
+/** A conversation outside the scene, and who the person talks to there. */
+export interface Room {
+	channel: string;
+	others: string[];
+}
+
+/** One story on screen, or one conversation on its phone: what happened, the reply being written, and what became of the last one. */
+export function createTimeline(app: AppState, id: string, room?: Room) {
+	const channel = room?.channel ?? SCENE;
 	const { commands, tasks } = app;
+	const only = room && { channel };
 	let all = $state.raw<StoryEvent[]>([]);
 	let hasMore = $state(false);
 	let loaded = $state(false);
 	let starting = $state(false);
 	let drafts = $state.raw<HeldDraft[]>([]);
+	let chapters = $state.raw<Chapter[]>([]);
 	/** Stays until the finished reply is in the list, so the text never blinks. After a stop it is the only full copy. */
 	let live = $state.raw<{ task: string; text: string } | null>(null);
 	let loadingOlder = false;
@@ -41,18 +50,18 @@ export function createTimeline(app: AppState, id: string) {
 
 	const story = $derived(app.story(id));
 	const persona = $derived(story?.personaId ?? null);
-	const cast = $derived(app.castOf(id));
-	// Letters between other people are not the reader's to see.
-	const events = $derived(all.filter(e => e.kind !== "variables" && (e.channel === SCENE || !persona || e.audienceIds.includes(persona))));
+	const cast = $derived(room?.others ?? app.castOf(id));
+	const events = $derived(all.filter(e => e.kind !== "variables" && e.kind !== CHAPTER && isSeen(e, persona)));
+	/** Gathering memories happens in the same place, but is not a reply. */
 	const latest = $derived(
-		tasks.snapshot?.tasks.filter(task => task.scopeKey === `story:${id}:${SCENE}`).reduce<Task | undefined>((a, b) => (!a || BigInt(b.createdAtMs) > BigInt(a.createdAtMs) ? b : a), undefined),
+		tasks.snapshot?.tasks.filter(task => task.scopeKey === `story:${id}:${channel}` && !task.taskType.startsWith("memory_")).reduce<Task | undefined>((a, b) => (!a || BigInt(b.createdAtMs) > BigInt(a.createdAtMs) ? b : a), undefined),
 	);
 	const act = $derived(actOf(latest));
 	const mine = (event: StoryEvent) => event.kind === "user" || (event.actorId !== null && event.actorId === persona);
 	/** The reply the story ends with, if it does. */
 	const lastReply = $derived.by(() => {
 		const last = events.at(-1);
-		return last && last.channel === SCENE && !mine(last) && last.kind !== "transition" && last.kind !== CAUGHT_UP ? last : null;
+		return last && last.channel === channel && !mine(last) && last.kind !== "transition" && last.kind !== CAUGHT_UP ? last : null;
 	});
 	const stopped = $derived.by(() => {
 		if (!latest || busy(latest) || latest.status === "completed" || settled.has(latest.id)) return null;
@@ -96,14 +105,15 @@ export function createTimeline(app: AppState, id: string) {
 	async function refresh() {
 		const mine = ++refreshes;
 		try {
-			const [page, held] = await Promise.all([commands.storyTimelinePageV1({ storyId: id, limit: PAGE }), commands.generateListHeldDraftsV1(id, false)]);
+			const [page, held, marks] = await Promise.all([commands.storyTimelinePageV1({ storyId: id, limit: PAGE, ...only }), commands.generateListHeldDraftsV1(id, false), room ? [] : commands.chapterListV1(id, [])]);
 			if (mine !== refreshes) return;
 			const from = page.events[0] && BigInt(page.events[0].seq);
 			const older = from === undefined ? [] : all.filter(e => BigInt(e.seq) < from);
 			const joined = page.hasMore && all.length > 0 && page.events.some(e => e.seq === all.at(-1)?.seq);
 			all = joined ? [...older, ...page.events] : page.events;
 			if (!joined) hasMore = page.hasMore;
-			drafts = held.filter(d => d.channel === SCENE);
+			drafts = held.filter(d => d.channel === channel);
+			chapters = marks;
 			app.keepStory(page.story);
 			loaded = true;
 		} catch (error) {
@@ -115,7 +125,7 @@ export function createTimeline(app: AppState, id: string) {
 		loadingOlder = true;
 		try {
 			const first = all[0].seq;
-			const page = await commands.storyTimelinePageV1({ storyId: id, beforeSeq: first, limit: PAGE });
+			const page = await commands.storyTimelinePageV1({ storyId: id, beforeSeq: first, limit: PAGE, ...only });
 			if (all[0]?.seq !== first) return;
 			all = [...page.events, ...all];
 			hasMore = page.hasMore;
@@ -125,6 +135,11 @@ export function createTimeline(app: AppState, id: string) {
 			loadingOlder = false;
 		}
 	}
+	/** Nobody narrates on the phone. */
+	const asked = () => {
+		const request = app.generationRequest(id);
+		return request && room ? { ...request, channel, speakerIds: cast, audienceIds: audience(), groupSecretFilter: cast.length > 1, narrator: null } : request;
+	};
 	const audience = () => [...new Set([persona, ...cast].filter(person => person !== null))];
 	/** Hides what is left of the last reply. An interrupted one also has to be closed in the engine. */
 	async function settle() {
@@ -139,6 +154,12 @@ export function createTimeline(app: AppState, id: string) {
 		/** While another try is written, the one it replaces is out of the way. */
 		get events() {
 			return busy(latest) && act?.mode === "regenerate" ? events.filter(e => e.seq !== act.seq) : events;
+		},
+		/** The chapters that start before entry `i`, or after the last one. */
+		chaptersAt(i: number): Chapter[] {
+			const from = i === 0 ? (hasMore ? null : -1n) : BigInt(events[i - 1].seq);
+			const to = i < events.length ? BigInt(events[i].seq) : null;
+			return chapters.filter(c => from !== null && BigInt(c.afterSeq) >= from && (to === null || BigInt(c.afterSeq) < to));
 		},
 		get hasMore() {
 			return hasMore;
@@ -175,7 +196,7 @@ export function createTimeline(app: AppState, id: string) {
 		older,
 		/** Sends `text`, or asks for more of the story when there is none. False when nothing was sent. */
 		async send(text: string, to: string | null, attachments: string[] = []): Promise<boolean> {
-			const request = app.generationRequest(id);
+			const request = asked();
 			if (starting || busy(latest) || !request) return false;
 			starting = true;
 			const key = JSON.stringify([text, to, attachments]);
@@ -202,7 +223,7 @@ export function createTimeline(app: AppState, id: string) {
 		},
 		/** Asks for another try at the last reply, more of it, or a draft of the person's next words. */
 		async act(mode: Act, hint = "") {
-			const request = app.generationRequest(id);
+			const request = asked();
 			const target = mode === "ghostwrite" ? null : lastReply;
 			if (starting || busy(latest) || !request || (mode !== "ghostwrite" && !target)) return;
 			starting = true;
@@ -250,7 +271,7 @@ export function createTimeline(app: AppState, id: string) {
 		async keep(to: string | null) {
 			if (!stopped?.text) return;
 			try {
-				await commands.storyAppendEventV1({ storyId: id, channel: SCENE, kind: "assistant", actorId: app.generationRequest(id)?.narrator ? null : (to ?? cast[0] ?? null), audienceIds: audience(), body: stopped.text });
+				await commands.storyAppendEventV1({ storyId: id, channel, kind: "assistant", actorId: asked()?.narrator ? null : (to ?? cast[0] ?? null), audienceIds: audience(), body: stopped.text });
 				await settle();
 				await refresh();
 			} catch (error) {

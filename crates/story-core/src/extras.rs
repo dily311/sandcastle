@@ -778,7 +778,7 @@ pub struct ChapterMarker {
     pub auto_generated: bool,
 }
 
-fn parse_chapter_marker(e: &EventRecord) -> ChapterMarker {
+pub fn parse_chapter_marker(e: &EventRecord) -> ChapterMarker {
     let meta: Value = serde_json::from_str(&e.meta_json).unwrap_or_else(|_| json!({}));
     let after_seq = meta["chapterAfterSeq"].as_i64().unwrap_or(e.seq);
     let auto_generated = meta["auto"].as_bool().unwrap_or(false);

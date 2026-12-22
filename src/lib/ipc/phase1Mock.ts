@@ -1150,7 +1150,7 @@ export function createPhase1MockState(requireReady: () => void): Phase1MockConte
 				if (!prior) throw { code: "MEMORY_NOT_FOUND", message: `World fact ${itemId} not found`, retryable: false } satisfies IpcErrorV1;
 				const next: WorldFact = { ...structuredClone(prior), id: nextId("wf"), storyId, createdRev: newRev };
 				applyFlags(next, "ongoing");
-				if (input.action.action === "edit") next.detail = input.action.text;
+				if (input.action.action === "edit") next.title = input.action.text;
 				worldFacts.push(next);
 				return {
 					storyId, kind: input.kind, newItemId: next.id, createdRev: newRev,
@@ -1164,7 +1164,7 @@ export function createPhase1MockState(requireReady: () => void): Phase1MockConte
 				if (!prior) throw { code: "MEMORY_NOT_FOUND", message: `Belief ${itemId} not found`, retryable: false } satisfies IpcErrorV1;
 				const next: CharacterBelief = { ...structuredClone(prior), id: nextId("cb"), storyId, createdRev: newRev };
 				applyFlags(next, "active");
-				if (input.action.action === "edit") next.detail = input.action.text;
+				if (input.action.action === "edit") next.value = input.action.text;
 				beliefs.push(next);
 				return {
 					storyId, kind: input.kind, newItemId: next.id, createdRev: newRev,

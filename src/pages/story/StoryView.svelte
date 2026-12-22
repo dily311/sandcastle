@@ -2,6 +2,8 @@
 	import { tick, untrack } from "svelte";
 	import { SvelteSet } from "svelte/reactivity";
 	import type { StoryRecordV1_Serialize as Story } from "$/lib/bindings";
+	import { lookOf } from "$/app/people";
+	import { lookStyle } from "$/app/side/look";
 	import { useApp } from "$/app/state.svelte";
 	import { explain } from "$/i18n/errors";
 	import { t } from "$/i18n/index.svelte";
@@ -24,6 +26,31 @@
 	let scroller = $state<HTMLElement>();
 	let atEnd = $state(true);
 	let target = $state<string | null>(null);
+	/** The entry someone asked to see, marked for a moment. */
+	let marked = $state<string | null>(null);
+	const look = $derived(lookStyle(lookOf(story)));
+
+	$effect(() => {
+		const sought = app.sought;
+		if (sought?.story === story.id && timeline.loaded) untrack(() => void find(sought.seq));
+	});
+	async function find(seq: string) {
+		app.found();
+		const wanted = BigInt(seq);
+		while (timeline.hasMore && timeline.events.length && BigInt(timeline.events[0].seq) > wanted) {
+			const count = timeline.events.length;
+			await timeline.older();
+			if (timeline.events.length === count) break;
+		}
+		// What is not shown itself is at the next thing that is.
+		const entry = timeline.events.find(e => BigInt(e.seq) >= wanted) ?? timeline.events.at(-1);
+		if (!entry) return;
+		atEnd = false;
+		marked = entry.seq;
+		await tick();
+		scroller?.querySelector(`[data-seq="${entry.seq}"]`)?.scrollIntoView?.({ block: "center" });
+		setTimeout(() => marked === entry.seq && (marked = null), 2000);
+	}
 
 	const toEnd = () => scroller?.scrollTo({ top: scroller.scrollHeight });
 	async function onscroll() {
@@ -65,10 +92,13 @@
 	const writer = $derived(app.telling(story.id).view === "characters" ? app.person(target ?? app.castOf(story.id)[0] ?? null) : undefined);
 </script>
 
-<div class="story">
+{#snippet chapters(i: number)}{#each timeline.chaptersAt(i) as chapter (chapter.seq)}<h2>{chapter.title}</h2>{/each}{/snippet}
+
+<div class="story" style={look}>
 	<div class="scroller" bind:this={scroller} {onscroll}>
 		<article {@attach follow}>
 			{#each timeline.events as event, i (event.seq)}
+				{@render chapters(i)}
 				{#if picked}
 					{@const marks = picked}
 					<label class="pick" class:on={marks.has(event.seq)}>
@@ -76,11 +106,12 @@
 						<div inert><Entry {event} mine={timeline.mine(event)} time={false} /></div>
 					</label>
 				{:else}
-					<Entry {event} mine={timeline.mine(event)} time={timeOf(i)} addition={timeline.addition?.seq === event.seq ? timeline.addition.text : null} />
+					<Entry {event} mine={timeline.mine(event)} time={timeOf(i)} marked={marked === event.seq} addition={timeline.addition?.seq === event.seq ? timeline.addition.text : null} />
 				{/if}
 			{:else}
 				{#if timeline.loaded && timeline.live === null}<p class="empty">{t("story.empty")}</p>{/if}
 			{/each}
+			{@render chapters(timeline.events.length)}
 			{#if replies}{#key replies.rev}<Swipes storyId={story.id} event={replies} onselect={i => timeline.swipe(replies, i)} />{/key}{/if}
 			{#if timeline.live !== null}
 				<section aria-label={t("story.writing")} aria-busy="true">
@@ -149,6 +180,12 @@
 		min-height: 100%;
 		margin: 0 auto;
 		padding: var(--space-4) var(--space-5) var(--space-6);
+	}
+	h2 {
+		padding: var(--space-5) 0 var(--space-2);
+		font-size: var(--fs-section-heading);
+		font-weight: var(--fw-heavy);
+		text-align: center;
 	}
 	.empty {
 		margin: auto;

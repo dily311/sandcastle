@@ -170,16 +170,86 @@ impl AuthorNote {
         (!note.text.trim().is_empty()).then_some(note)
     }
 }
+/// Chapter summaries the person wrote, kept in the story's `metaJson` by the chapter's own `seq`.
+/// What came before the first chapter is chapter 0.
+#[derive(Default, serde::Deserialize)]
+#[serde(default)]
+struct Chapters {
+    recent: Option<usize>,
+    summaries: HashMap<String, ChapterSummary>,
+}
+#[derive(Default, serde::Deserialize)]
+#[serde(default)]
+struct ChapterSummary {
+    text: String,
+    off: bool,
+}
+const CHAPTER: &str = "chapter";
+const CHAPTER_RECENT: usize = 8;
+impl Chapters {
+    fn of(meta_json: &str) -> Self {
+        let mut meta: Value = serde_json::from_str(meta_json).unwrap_or_default();
+        meta.get_mut("chapters").and_then(|v| serde_json::from_value(v.take()).ok()).unwrap_or_default()
+    }
+    /// Puts the summary of a finished chapter in place of all but its latest entries.
+    /// A summary tells everything in the chapter, so it is only for those who know all of it.
+    fn condense(&self, all: &[s::EventRecord], mut known: Vec<s::EventRecord>) -> Vec<s::EventRecord> {
+        let mut starts: Vec<_> = all
+            .iter()
+            .filter(|e| e.kind == CHAPTER)
+            .map(s::parse_chapter_marker)
+            .map(|m| (m.after_seq, m.seq, m.title))
+            .collect();
+        starts.sort();
+        starts.insert(0, (0, 0, String::new()));
+        let keep = self.recent.unwrap_or(CHAPTER_RECENT).clamp(5, 10);
+        for pair in starts.windows(2) {
+            let ((from, seq, title), until) = (&pair[0], pair[1].0);
+            let Some(summary) = self.summaries.get(&seq.to_string()).filter(|c| !c.off && !c.text.trim().is_empty()) else {
+                continue;
+            };
+            let within = |e: &&s::EventRecord| e.seq > *from && e.seq <= until;
+            let first = known.partition_point(|e| e.seq <= *from);
+            let end = known.partition_point(|e| e.seq <= until);
+            let count = end - first;
+            if count <= keep || all.iter().filter(within).filter(|e| !is_note(e)).count() != count {
+                continue;
+            }
+            let last = end - keep;
+            let mut told = known[last - 1].clone();
+            told.at_ms = known[first].at_ms;
+            told.kind = "Chapter summary".into();
+            told.actor_id = None;
+            told.actor_name = None;
+            told.meta_json = "{}".into();
+            told.body = [title.trim(), summary.text.trim()]
+                .into_iter()
+                .filter(|s| !s.is_empty())
+                .collect::<Vec<_>>()
+                .join("\n");
+            known.splice(first..last, [told]);
+        }
+        known
+    }
+}
+/// Bookkeeping that is not part of what happened.
+fn is_note(e: &s::EventRecord) -> bool {
+    e.kind == crate::variables::KIND || e.kind == s::CAUGHT_UP || e.kind == CHAPTER
+}
 fn load(tx: &Tx<'_>, spec: GenerateTaskSpecV1) -> s::Result<Source> {
     let id = &spec.story_id;
     authorize(tx, &spec)?;
     let viewers = effective_viewers(tx, &spec)?;
     let story = s::story(tx, id)?;
     let mut history = s::authorized_history(tx, id, &spec.channel, &viewers)?;
-    history.retain(|e| e.kind != crate::variables::KIND && e.kind != s::CAUGHT_UP);
+    history.retain(|e| !is_note(e));
     if viewers.is_empty() && !omniscient(&spec) {
         // Asking for no one in particular finds everything, so what others heard is taken out again.
         history.retain(|e| e.audience_ids.is_empty());
+    }
+    let chapters = Chapters::of(&story.meta_json);
+    if spec.channel == "scene" && !chapters.summaries.is_empty() {
+        history = chapters.condense(&s::timeline(tx, id, Some("scene"), &[], u32::MAX)?.events, history);
     }
     let (recap, handoff_digest) = handoff(tx, &spec)?;
     let current = format!("user:{}", spec.request_id);

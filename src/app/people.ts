@@ -77,6 +77,40 @@ export function tellingOf(story: { metaJson: string }): { view: View | null; foc
 /** The event that says its actor was told the story up to there. */
 export const CAUGHT_UP = "caught_up";
 
+/** How the text of a story looks. Null follows the app. */
+export interface Look {
+	size: number | null;
+	width: number | null;
+	line: number | null;
+	font: "sans" | "serif";
+}
+export function lookOf(story: { metaJson: string }): Look {
+	const saved = object(parse(story.metaJson).look);
+	const number = (value: unknown) => (typeof value === "number" && Number.isFinite(value) ? value : null);
+	return { size: number(saved.size), width: number(saved.width), line: number(saved.line), font: saved.font === "serif" ? "serif" : "sans" };
+}
+export interface ChapterNotes {
+	/** How many of the latest entries of a summarized chapter are still sent whole. */
+	recent: number;
+	/** By the `seq` of the chapter's event. What came before the first chapter is "0". */
+	summaries: Record<string, { text: string; off: boolean }>;
+	/** Pictures at the head of chapters, by the same key. */
+	banners: Record<string, string>;
+}
+export function chapterNotesOf(story: { metaJson: string }): ChapterNotes {
+	const saved = object(parse(story.metaJson).chapters);
+	const summaries = Object.entries(object(saved.summaries)).map(([seq, value]) => {
+		const { text, off } = object(value);
+		return [seq, { text: typeof text === "string" ? text : "", off: off === true }] as const;
+	});
+	const banners = Object.entries(object(saved.banners)).filter((entry): entry is [string, string] => typeof entry[1] === "string");
+	return { recent: typeof saved.recent === "number" ? Math.min(10, Math.max(5, saved.recent)) : 8, summaries: Object.fromEntries(summaries), banners: Object.fromEntries(banners) };
+}
+export const castOrderOf = (story: { metaJson: string }) => strings(parse(story.metaJson).castOrder);
+export const CHAPTER = "chapter";
+
 export const isPinned = (story: { metaJson: string }) => parse(story.metaJson).pinned === true;
 /** A copy is a branch that stands beside its original instead of inside it. */
 export const isCopy = (story: { metaJson: string }) => parse(story.metaJson).copy === true;
+/** Letters between other people are not the reader's to see. */
+export const isSeen = (event: { channel: string; audienceIds: string[] }, personaId: string | null) => event.channel === "scene" || !personaId || event.audienceIds.includes(personaId);

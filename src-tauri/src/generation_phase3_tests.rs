@@ -97,6 +97,67 @@ async fn author_note_goes_in_at_its_depth_and_is_not_counted_as_history() {
     }
     env.close().await;
 }
+/// A finished chapter of twelve lines, one of them heard by `heard` only, and two more lines after it.
+async fn chapters(env: &Env, heard: &'static [&'static str]) {
+    env.store
+        .db
+        .execute_write(move |tx| {
+            for i in 1..=12 {
+                let mut e = event(&input("old"), format!("line {i:02}"), None);
+                if i == 2 {
+                    e.audience_ids = heard.iter().map(|p| p.to_string()).collect();
+                }
+                s::append_event(tx, e)?;
+            }
+            for body in ["after one", "after two"] {
+                s::append_event(tx, event(&input("old"), body.into(), None))?;
+            }
+            // Made later than it starts, as when a chapter is cut out of what was already written.
+            s::split_chapter(tx, &memory_core::MemoryMutationHook, "s", 12, "Second", vec!["y".into(), "m".into()], false)?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+}
+async fn summarize(env: &Env, chapters: serde_json::Value) -> String {
+    let meta = json!({ "chapters": chapters }).to_string();
+    env.store
+        .db
+        .execute_write(move |tx| {
+            tx.execute("UPDATE story SET meta_json=?", [meta])?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    everything(&prepare(&env.store, input("r")).await.unwrap().request.zones)
+}
+#[tokio::test]
+async fn a_finished_chapter_is_told_by_its_summary_and_latest_lines() {
+    let env = Env::new(None).await;
+    chapters(&env, &["y", "m"]).await;
+    let first = |text: &str, off: bool| json!({"recent":5,"summaries":{"0":{"text":text,"off":off}}});
+    let told = summarize(&env, first("They met at sea.", false)).await;
+    assert!(told.contains("Chapter summary: They met at sea."), "{told}");
+    assert!(!told.contains("line 07") && told.contains("line 08") && told.contains("after two"), "{told}");
+    assert!(!told.contains("Second"), "a chapter's name is not something anyone said: {told}");
+    for whole in [
+        first("They met at sea.", true),
+        first("  ", false),
+        json!({"summaries":{"15":{"text":"not over yet"}}}),
+    ] {
+        let told = summarize(&env, whole).await;
+        assert!(told.contains("line 01") && !told.contains("Chapter summary"), "{told}");
+    }
+    env.close().await;
+}
+#[tokio::test]
+async fn a_chapter_summary_is_not_for_those_who_missed_part_of_it() {
+    let env = Env::new(None).await;
+    chapters(&env, &["m"]).await;
+    let told = summarize(&env, json!({"summaries":{"0":{"text":"Minji hid the key."}}})).await;
+    assert!(told.contains("line 01") && !told.contains("line 02") && !told.contains("hid the key"), "{told}");
+    env.close().await;
+}
 /// The persona and Yuna talk, Yuna confides in Minji, and Yuna writes to Minji.
 async fn secrets(env: &Env) {
     env.store

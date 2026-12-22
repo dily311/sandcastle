@@ -15,7 +15,7 @@ import { applyAppearance } from "./appearance.svelte";
 import { base64, pick, shrink, stage } from "./files";
 import { createLibrary } from "./library.svelte";
 import { createLayout } from "./layout.svelte";
-import { assetsOf, CAUGHT_UP, generationOf, isCopy, parse, tellingOf, type View } from "./people";
+import { assetsOf, castOrderOf, CAUGHT_UP, generationOf, isCopy, parse, tellingOf, type View } from "./people";
 import { createPictures } from "./pictures";
 import { createProviders } from "./providers.svelte";
 import { createRouter } from "./router.svelte";
@@ -47,6 +47,10 @@ export function createApp(transport: TaskTransport) {
 	/** Goes up when an event was written from outside the page that shows the story. */
 	let changes = $state(0);
 	let previews = $state.raw(new Map<string, { at: string; text: string }>());
+	/** Which half of the timeline panel is shown. Going to a branch keeps it. */
+	let branching = $state(false);
+	/** The entry of a story to show next. */
+	let sought = $state.raw<{ story: string; seq: string } | null>(null);
 	let lastStory = $state(localStorage.getItem(LAST_STORY));
 
 	const recent = $derived(stories.filter(s => !parentOf(s)).sort((a, b) => Number(BigInt(b.updatedAtMs) - BigInt(a.updatedAtMs))));
@@ -61,6 +65,15 @@ export function createApp(transport: TaskTransport) {
 	function show(next: Settings) {
 		settings = next;
 		applyAppearance(next);
+	}
+	/** In the order the person gave them, then as they were added. */
+	function castOf(id: string): string[] {
+		const cast = casts.get(id) ?? [];
+		const story = stories.find(s => s.id === id);
+		const order = story ? castOrderOf(story) : [];
+		if (!order.length) return cast;
+		const place = (person: string) => (order.includes(person) ? order.indexOf(person) : order.length);
+		return cast.toSorted((a, b) => place(a) - place(b));
 	}
 	async function load() {
 		try {
@@ -250,7 +263,7 @@ export function createApp(transport: TaskTransport) {
 		/** Who tells the story, and whose experience bounds what they know. A story without characters needs a narrator. */
 		telling(id: string): { view: View; focus: Person | undefined } {
 			const saved = tellingOf(this.story(id) ?? { metaJson: "{}" });
-			const cast = casts.get(id) ?? [];
+			const cast = castOf(id);
 			const view = cast.length ? (saved.view ?? "characters") : saved.view === null || saved.view === "characters" ? "omniscient" : saved.view;
 			const persona = this.story(id)?.personaId ?? null;
 			const focusId = saved.focusId !== null && [persona, ...cast].includes(saved.focusId) ? saved.focusId : (persona ?? cast[0] ?? null);
@@ -259,7 +272,7 @@ export function createApp(transport: TaskTransport) {
 		/** What a reply in the scene is asked with. Null while no provider is there. */
 		generationRequest(id: string) {
 			const choice = this.generation(id);
-			const speakerIds = casts.get(id) ?? [];
+			const speakerIds = castOf(id);
 			if (!choice) return null;
 			const persona = this.story(id)?.personaId ?? null;
 			const { view, focus } = this.telling(id);
@@ -338,15 +351,15 @@ export function createApp(transport: TaskTransport) {
 				return null;
 			}
 		},
-		/** Goes on from the last event in another story: a branch inside this one, or a copy beside it. */
-		async split(id: string, kind: "branch" | "copy") {
+		/** Goes on from an event, or from the last one, in another story: a branch inside this one, or a copy beside it. */
+		async split(id: string, kind: "branch" | "copy", from: { seq?: string; title?: string } = {}) {
 			const story = this.story(id);
 			if (!story) return;
 			try {
-				const { events } = await commands.storyTimelinePageV1({ storyId: id, limit: 1 });
-				if (!events.length) return showInfo(t("stories.nothingYet"));
-				const title = t(kind === "copy" ? "stories.copyOf" : "stories.branchOf", { title: story.title });
-				const made = await commands.storyForkV1({ parentStoryId: id, forkSeq: events[0].seq, title });
+				const seq = from.seq ?? (await commands.storyTimelinePageV1({ storyId: id, limit: 1 })).events[0]?.seq;
+				if (!seq) return showInfo(t("stories.nothingYet"));
+				const title = from.title?.trim() || t(kind === "copy" ? "stories.copyOf" : "stories.branchOf", { title: story.title });
+				const made = await commands.storyForkV1({ parentStoryId: id, forkSeq: seq, title });
 				const metaJson = JSON.stringify({ ...parse(story.metaJson), pinned: undefined, copy: kind === "copy" || undefined });
 				stories = [...stories, await commands.storyUpdateV1({ id: made.id, metaJson })];
 				casts = new Map(casts).set(made.id, casts.get(id) ?? []);
@@ -355,6 +368,8 @@ export function createApp(transport: TaskTransport) {
 				showError(t("error.create"), error);
 			}
 		},
+		/** Something was written into a story, and what shows it has to look again. */
+		touch: () => void changes++,
 		/** The story in the list that `id` belongs to. */
 		mainStory(id: string) {
 			let story = stories.find(s => s.id === id);
@@ -366,7 +381,38 @@ export function createApp(transport: TaskTransport) {
 			return story;
 		},
 		/** Ids of the characters who appear, without the persona. */
-		castOf: (id: string) => casts.get(id) ?? [],
+		castOf,
+		async removeCast(id: string, personId: string) {
+			try {
+				await commands.storyRemoveCastMemberV1(id, personId);
+				casts = new Map(casts).set(id, (casts.get(id) ?? []).filter(p => p !== personId));
+			} catch (error) {
+				showError(t("error.save"), error);
+			}
+		},
+		/** Puts a character one place earlier or later. */
+		moveCast(id: string, personId: string, by: 1 | -1) {
+			const order = [...castOf(id)];
+			const at = order.indexOf(personId);
+			if (at < 0 || !(at + by in order)) return;
+			[order[at], order[at + by]] = [order[at + by], order[at]];
+			return this.patchStoryMeta(id, { castOrder: order });
+		},
+		/** Shows an entry of a story, on a phone in place of the drawer. */
+		show(story: string, seq: string) {
+			sought = { story, seq };
+			if (router.drawer) router.closeDrawer();
+		},
+		get branching() {
+			return branching;
+		},
+		set branching(on: boolean) {
+			branching = on;
+		},
+		get sought() {
+			return sought;
+		},
+		found: () => void (sought = null),
 		person: (id: string | null) => people.find(p => p.id === id),
 		/** Shows the choice at once and takes it back if it cannot be saved. */
 		async change(patch: Partial<Pick<Settings, "theme" | "colorMode" | "language" | "defaultProfileId" | "defaultPersonaId" | "media">>) {

@@ -15,3 +15,5 @@ export function ago(at: number, language: string, now = Date.now()): string {
 	const sameYear = new Date(at).getFullYear() === new Date(now).getFullYear();
 	return new Date(at).toLocaleDateString(language, { year: sameYear ? undefined : "numeric", month: "short", day: "numeric" });
 }
+/** A point in story time, short enough for a panel. */
+export const moment = (at: number, language: string) => new Date(at).toLocaleString(language, { dateStyle: "medium", timeStyle: "short" });

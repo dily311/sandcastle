@@ -11,8 +11,10 @@
 		step: number;
 		/** Where the handle rests while nothing is chosen. */
 		rest: number;
+		/** Said in place of a number then. */
+		unset?: string;
 	}
-	let { label, help, value = $bindable(), min, max, step, rest }: Props = $props();
+	let { label, help, value = $bindable(), min, max, step, rest, unset = t("slider.unset") }: Props = $props();
 	const id = $props.id();
 	const digits = $derived(step < 1 ? 2 : 0);
 </script>
@@ -20,11 +22,11 @@
 <div>
 	<label for={id} title={help}>{label}</label>
 	{#if value === null}
-		<output for={id}>{t("slider.unset")}</output>
+		<output for={id}>{unset}</output>
 	{:else}
 		<button type="button" title={t("slider.reset")} onclick={() => (value = null)}>{value.toLocaleString(language(), { minimumFractionDigits: digits, maximumFractionDigits: digits })}</button>
 	{/if}
-	<input {id} type="range" style:--at="{((value ?? rest) - min) / (max - min) * 100}%" {min} {max} {step} value={value ?? rest} aria-valuetext={value === null ? t("slider.unset") : undefined} oninput={e => (value = e.currentTarget.valueAsNumber)} />
+	<input {id} type="range" style:--at="{((value ?? rest) - min) / (max - min) * 100}%" {min} {max} {step} value={value ?? rest} aria-valuetext={value === null ? unset : undefined} oninput={e => (value = e.currentTarget.valueAsNumber)} />
 </div>
 
 <style>
