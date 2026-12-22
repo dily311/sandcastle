@@ -160,7 +160,7 @@
 			showError(t("error.copy"), error);
 		}
 	}
-	const cardOf = (event: StoryEvent, text = event.body): CardText => ({ text, speaker: app.person(event.actorId)?.name ?? event.actorName ?? "", at: Number(event.atMs) });
+	const cardOf = (event: StoryEvent, text = event.body): CardText => ({ text, at: Number(event.atMs) });
 	const at = (p: Passage) => timeline.events.find(e => e.seq === p.seq);
 	function menuOf(event: StoryEvent): MenuItem[] {
 		if (reading) return [{ label: t("entry.copy"), icon: "copy", run: () => copy(event.body) }, { label: t("entry.card"), icon: "card", run: () => (card = cardOf(event)) }, ...toolsFor(event)];

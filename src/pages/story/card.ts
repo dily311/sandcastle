@@ -17,7 +17,7 @@ export interface Colors {
 }
 export interface Card {
 	text: string;
-	speaker: string;
+	title: string;
 	/** Small words under the text. */
 	caption: string;
 	ratio: Ratio;
@@ -204,7 +204,7 @@ export async function drawCard(card: Card): Promise<HTMLCanvasElement> {
 	for (;;) {
 		const measure = (run: Run) => (setFont(run, size), ctx.measureText(run.text).width);
 		lines = source.flatMap(line => wrap(line, width, measure));
-		body = lines.reduce((sum, line, i) => sum + size * spacing + (line.ends && i < lines.length - 1 ? size * 0.8 : 0), 0) + (card.speaker ? size * 1.4 : 0) + (card.caption ? size * 1.3 : 0);
+		body = lines.reduce((sum, line, i) => sum + size * spacing + (line.ends && i < lines.length - 1 ? size * 0.8 : 0), 0) + (card.title ? size * 1.4 : 0) + (card.caption ? size * 1.3 : 0);
 		if (body + 2 * (pad + inset) + tail <= height || size <= SMALLEST) break;
 		size -= 2;
 	}
@@ -268,8 +268,8 @@ export async function drawCard(card: Card): Promise<HTMLCanvasElement> {
 		ctx.fillText(words, start(ctx.measureText(words).width), y);
 	};
 	let y = top;
-	if (card.speaker) {
-		small(card.speaker, 0.7, name, y + size * 0.5);
+	if (card.title) {
+		small(card.title, 0.7, name, y + size * 0.5);
 		y += size * 1.4;
 	}
 	for (const [i, line] of lines.entries()) {

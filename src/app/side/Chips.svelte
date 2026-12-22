@@ -1,23 +1,27 @@
 <script lang="ts">
 	import { t } from "$/i18n/index.svelte";
 	import Icon from "$/ui/Icon.svelte";
-	import Menu from "$/ui/Menu.svelte";
+	import type { Snippet } from "svelte";
+	import type { PersonRecordV1_Serialize as Person } from "$/lib/bindings";
+	import Face from "$/ui/Face.svelte";
+	import Menu, { type MenuItem } from "$/ui/Menu.svelte";
 
 	interface Entry {
 		id: string;
 		label: string;
+		person?: Person;
 	}
 	/** What is attached, as chips. The rest is one menu away. */
-	let { label, picked, others, onadd, onremove, onimport, onopen, onnew }: { label: string; picked: Entry[]; others: Entry[]; onadd: (id: string) => void; onremove: (id: string) => void; onimport: () => void; onopen: (id: string) => void; onnew?: () => void } = $props();
+	let { label, picked, onremove, onopen, more, add }: { label: string; picked: Entry[]; onremove: (id: string) => void; onopen: (id: string) => void; more?: MenuItem[]; add?: Snippet } = $props();
 </script>
 
 <div role="group" aria-label={label}>
 	{#each picked as entry (entry.id)}
-		<span class="chip"><button type="button" class="name" title={t("side.edit", { name: entry.label })} onclick={() => onopen(entry.id)}>{entry.label}</button><button type="button" aria-label={t("side.detach", { name: entry.label })} onclick={() => onremove(entry.id)}><Icon name="close" small /></button></span>
+		<span class="chip"><button type="button" class="name" title={t("side.edit", { name: entry.label })} onclick={() => onopen(entry.id)}>{#if entry.person}<Face person={entry.person} size="1.25rem" />{/if}<span>{entry.label}</span></button><button type="button" aria-label={t("side.detach", { name: entry.label })} onclick={() => onremove(entry.id)}><Icon name="close" small /></button></span>
 	{:else}
 		<span class="none">{t("side.none")}</span>
 	{/each}
-	<Menu icon="plus" label={t("side.attach", { name: label })} items={[...others.map(o => ({ label: o.label, run: () => onadd(o.id) })), ...(onnew ? [{ label: t("library.new.lorebook"), run: onnew }] : []), { label: t("side.fromFile"), run: onimport }]} />
+	{#if add}{@render add()}{:else if more}<Menu icon="plus" label={t("side.attach", { name: label })} items={more} />{/if}
 </div>
 
 <style>
@@ -49,12 +53,16 @@
 		background: transparent;
 	}
 	.chip .name {
-		display: block;
+		display: flex;
+		align-items: center;
+		gap: 0.375rem;
 		width: auto;
 		min-width: 0;
-		overflow: hidden;
 		padding-left: var(--space-2);
 		font-weight: var(--fw-medium);
+	}
+	.name span {
+		overflow: hidden;
 		text-overflow: ellipsis;
 		white-space: nowrap;
 	}

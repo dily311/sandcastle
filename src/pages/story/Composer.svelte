@@ -28,10 +28,11 @@
 	const choice = $derived(app.generation(story.id));
 	const writing = $derived(timeline.writing);
 	/** What is typed. A draft shows here while it is written, and cannot be typed over. */
-	const text = $derived(timeline.draft ?? app.unsent.get(story.id) ?? "");
+	const text = $derived(timeline.draft ?? app.unsent.get(story.id));
 	const setText = (next: string) => app.unsent.set(story.id, next);
 	const MOST = 4;
-	let pictures = $state<string[]>([]);
+	const pictures = $derived(app.unsent.pictures(story.id));
+	const setPictures = (next: string[]) => app.unsent.attach(story.id, next);
 	let asking = $state(false);
 	const media = $derived(app.settings?.media);
 	let adding = $state(false);
@@ -41,16 +42,16 @@
 		if (writing) return;
 		const [sent, shown] = [text, pictures];
 		setText("");
-		pictures = [];
+		setPictures([]);
 		// A picture alone still needs words to stand beside in the story.
 		if (await send(sent.trim() || (shown.length ? t("story.showsPicture") : ""), shown)) return;
 		if (!app.unsent.get(story.id)) setText(sent);
-		pictures = shown;
+		if (!pictures.length) setPictures(shown);
 	}
 	async function attach(files: File[]) {
 		for (const file of files.filter(f => f.type.startsWith("image/")).slice(0, MOST - pictures.length)) {
 			const sha = await app.savePicture(file);
-			if (sha) pictures.push(sha);
+			if (sha) setPictures([...pictures, sha]);
 		}
 	}
 	async function translate() {
@@ -93,7 +94,7 @@
 			{#if pictures.length}
 				<ul>
 					{#each pictures as sha, i (sha)}
-						<li><Picture sha256={sha} /><button type="button" aria-label={t("compose.removePicture")} onclick={() => pictures.splice(i, 1)}><Icon name="close" small /></button></li>
+						<li><Picture sha256={sha} /><button type="button" aria-label={t("compose.removePicture")} onclick={() => setPictures(pictures.filter((_, at) => at !== i))}><Icon name="close" small /></button></li>
 					{/each}
 				</ul>
 			{/if}

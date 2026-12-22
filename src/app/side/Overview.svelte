@@ -1,18 +1,19 @@
 <script lang="ts">
-	import type { StoryRecordV1_Serialize as Story } from "$/lib/bindings";
+	import type { ProactivePolicyV1 as Policy, StoryRecordV1_Serialize as Story } from "$/lib/bindings";
 	import { language, t } from "$/i18n/index.svelte";
 	import AddModel from "$/pages/settings/AddModel.svelte";
 	import Button from "$/ui/Button.svelte";
 	import Dialog from "$/ui/Dialog.svelte";
-	import Face from "$/ui/Face.svelte";
 	import Icon from "$/ui/Icon.svelte";
+	import Hint from "$/ui/Hint.svelte";
 	import IconButton from "$/ui/IconButton.svelte";
+	import { showError } from "$/ui/notices.svelte";
+	import Switch from "$/ui/Switch.svelte";
 	import Picker from "$/ui/Picker.svelte";
 	import AddCast from "../AddCast.svelte";
 	import DeleteStoryDialog from "../DeleteStoryDialog.svelte";
 	import { byName } from "../listing.svelte";
 	import { views } from "../people";
-	import { href } from "../router.svelte";
 	import { useApp } from "../state.svelte";
 	import ClockDialog from "./ClockDialog.svelte";
 	import Chips from "./Chips.svelte";
@@ -51,6 +52,30 @@
 		if (!made) return;
 		await bind([...bound, made.id]);
 		openBook(made.id);
+	}
+
+	async function bringBook() {
+		const added = await library.importFile("lorebook");
+		if (added.length) await bind([...bound, ...added.map(b => b.id)]);
+	}
+
+	/** Whether the characters may write first. The rest of it is set on the phone, under routines. */
+	let policy = $state.raw<Policy | null>(null);
+	$effect(() => {
+		app.commands.scheduleGetProactivePolicyV1(story.id).then(
+			found => (policy = found),
+			error => showError(t("error.load"), error),
+		);
+	});
+	async function letWrite(enabled: boolean) {
+		if (!policy) return;
+		const { updatedAtMs: _, ...input } = policy;
+		try {
+			policy = await app.commands.scheduleSetProactivePolicyV1({ ...input, enabled });
+			app.outreach.look();
+		} catch (error) {
+			showError(t("error.save"), error);
+		}
 	}
 
 	const regexes = $derived(
@@ -120,22 +145,22 @@
 			</div>
 		{/if}
 		<div class="row">
-			<span>{t("story.cast")}</span>
-			<div class="control">
-				<div class="cast">
-					{#each cast as person (person.id)}
-						<a href={href({ page: "characters", id: person.id })}><Face {person} size="1.5rem" />{person.name}</a>
-					{:else}
-						<span class="note">{t("story.nobody")}</span>
-					{/each}
-				</div>
-				<AddCast {story} />
-			</div>
-		</div>
-		<div class="row">
 			<span>{t("side.time")}</span>
 			<div class="control"><span>{time}</span><IconButton icon="clock" label={t("clock.title")} onclick={() => (setting = true)} /></div>
 		</div>
+		{#if policy && persona && cast.length}
+			<div class="row">
+				<span aria-hidden="true">{t("life.first")}</span>
+				<div class="control"><Switch label={t("life.first")} checked={policy.enabled} onchange={letWrite} /><Hint label={t("life.aboutFirst")} text={t("life.firstHelp")} /></div>
+			</div>
+		{/if}
+	</section>
+	<hr />
+	<section>
+		<h2>{t("story.cast")}</h2>
+		<Chips label={t("story.cast")} picked={cast.map(person => ({ id: person.id, label: person.name, person }))} onopen={id => app.router.go({ page: "characters", id })} onremove={id => app.removeCast(story.id, id)}>
+			{#snippet add()}<AddCast {story} />{/snippet}
+		</Chips>
 	</section>
 	<hr />
 	<section>
@@ -147,10 +172,8 @@
 				<Chips
 					label={t("side.loreOf", { name: person.name })}
 					picked={own.filter(b => b.enabled).map(chip)}
-					others={own.filter(b => !b.enabled).map(chip)}
-					onadd={id => library.save(library.get(id)!, { enabled: true })}
+					more={[...own.filter(b => !b.enabled).map(b => ({ label: b.name, run: () => void library.save(b, { enabled: true }) })), { label: t("side.fromFile"), run: () => void library.importFile("lorebook", "character", person.id) }]}
 					onremove={id => library.save(library.get(id)!, { enabled: false })}
-					onimport={() => library.importFile("lorebook", "character", person.id)}
 					onopen={openBook}
 				/>
 			</div>
@@ -160,15 +183,9 @@
 			<Chips
 				label={t("side.loreStory")}
 				picked={bound.flatMap(id => library.get(id) ?? []).map(chip)}
-				others={books.filter(b => !bound.includes(b.id)).map(chip)}
-				onadd={id => bind([...bound, id])}
 				onremove={id => bind(bound.filter(b => b !== id))}
 				onopen={openBook}
-				onnew={newBook}
-				onimport={async () => {
-					const added = await library.importFile("lorebook");
-					if (added.length) await bind([...bound, ...added.map(b => b.id)]);
-				}}
+				more={[...books.filter(b => !bound.includes(b.id)).map(b => ({ label: b.name, run: () => void bind([...bound, b.id]) })), { label: t("library.new.lorebook"), run: () => void newBook() }, { label: t("side.fromFile"), run: () => void bringBook() }]}
 			/>
 		</div>
 	</section>
@@ -208,19 +225,6 @@
 {/if}
 
 <style>
-	.cast {
-		display: flex;
-		flex-direction: column;
-	}
-	a {
-		display: flex;
-		align-items: center;
-		gap: var(--space-2);
-		min-height: 2rem;
-	}
-	a:hover {
-		text-decoration: underline;
-	}
 	.books {
 		display: flex;
 		flex-direction: column;

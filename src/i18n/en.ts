@@ -567,7 +567,6 @@ export const en: Record<keyof typeof ko, string> = {
 	"card.font.mono": "Mono",
 	"card.size": "Text size",
 	"card.fit": "Fits the text",
-	"card.speaker": "Speaker",
 	"card.time": "Story time",
 	"card.hidden": "Words to hide",
 	"card.replaced": "Words to replace",
@@ -992,4 +991,10 @@ export const en: Record<keyof typeof ko, string> = {
 	"library.lorebook": "World info",
 	"library.searchImages": "Search pictures by name",
 	"life.firstNew": "Let them write first",
+	"card.title": "Story title",
+	"card.tabs": "Card settings",
+	"card.tab.look": "Look",
+	"card.tab.font": "Font",
+	"card.tab.words": "Words",
+	"life.aboutFirst": "About writing first",
 };

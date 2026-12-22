@@ -26,6 +26,7 @@ import { createRouter } from "./router.svelte";
 import { lookFrom, wearLook } from "./side/look";
 import { createSpeech } from "./speech.svelte";
 import type { Theme } from "./themes";
+import { createUnsent } from "./unsent.svelte";
 
 export interface NewStory {
 	title: string;
@@ -56,6 +57,7 @@ export function createApp(transport: TaskTransport) {
 	let loaded = $state(false);
 	let creating = $state(false);
 	let searching = $state<string | null>(null);
+	const unsent = createUnsent();
 	const replaced = new SvelteMap<string, string>();
 	/** Goes up when an event was written from outside the page that shows the story. */
 	let changes = $state(0);
@@ -112,6 +114,7 @@ export function createApp(transport: TaskTransport) {
 			void fonts.apply(saved);
 			void library.load().then(() => setOwnThemes(library.all("theme")), () => {});
 			loaded = true;
+			unsent.prune(stories.map(s => s.id));
 		} catch (error) {
 			showError(t("error.load"), error);
 		}
@@ -413,11 +416,10 @@ export function createApp(transport: TaskTransport) {
 				showError(t("error.save"), error);
 			}
 		},
-		/** What was typed and not sent yet, by story. */
-		unsent: new SvelteMap<string, string>(),
+		unsent,
 		/** Replaces what is typed, remembering it so that it can be taken back. */
 		write(id: string, text: string) {
-			replaced.set(id, this.unsent.get(id) ?? "");
+			replaced.set(id, this.unsent.get(id));
 			this.unsent.set(id, text);
 		},
 		canTakeBack: (id: string) => replaced.has(id),

@@ -22,7 +22,9 @@
 	const others = untrack(() => thread.participantIds.filter(id => id !== story.personaId));
 	const room = createTimeline(app, untrack(() => story.id), { channel: untrack(() => thread.channel), others });
 	const GAP = 10 * 60_000;
-	let draft = $state("");
+	const KEY = untrack(() => `${story.id}/${thread.channel}`);
+	const draft = $derived(app.unsent.get(KEY));
+	const setDraft = (next: string) => app.unsent.set(KEY, next);
 	let list = $state<HTMLElement>();
 	const latest = $derived(room.events.at(-1)?.seq);
 	const people = $derived(others.flatMap(id => app.person(id) ?? []));
@@ -64,15 +66,15 @@
 	let sticking = $state(false);
 	function stick(pack: string, label: string) {
 		sticking = false;
-		draft = `${draft.trim()}\n<sticker>${pack}/${label}</sticker>`.trim();
+		setDraft(`${draft.trim()}\n<sticker>${pack}/${label}</sticker>`.trim());
 		void send();
 	}
 	async function send(e?: Event) {
 		e?.preventDefault();
 		const text = draft.trim();
 		if (!text || room.writing) return;
-		draft = "";
-		if (!(await room.send(text, null)) && !draft) draft = text;
+		setDraft("");
+		if (!(await room.send(text, null)) && !draft) setDraft(text);
 	}
 </script>
 
@@ -125,7 +127,7 @@
 {/if}
 <form onsubmit={send}>
 	{#if packs.length}<IconButton icon="smile" label={t("phone.stickers")} aria-expanded={sticking} onclick={() => (sticking = !sticking)} />{/if}
-	<textarea rows="1" aria-label={t("phone.message")} placeholder={t("phone.message")} bind:value={draft} onkeydown={e => e.key === "Enter" && !e.shiftKey && !e.isComposing && void send(e)}></textarea>
+	<textarea rows="1" aria-label={t("phone.message")} placeholder={t("phone.message")} bind:value={() => draft, setDraft} onkeydown={e => e.key === "Enter" && !e.shiftKey && !e.isComposing && void send(e)}></textarea>
 	{#if room.writing}<IconButton icon="stop" label={t("story.stop")} onclick={() => room.stop()} />
 	{:else}<IconButton icon="send" label={t("phone.send")} type="submit" disabled={!draft.trim() || !app.generation(story.id)} />{/if}
 </form>

@@ -1248,6 +1248,37 @@ describe("앱 뼈대", () => {
 			await waitFor(() => expect(routine.mock.calls.map(c => [c[0].startMinute, c[0].endMinute])).toEqual([[1320, 1440], [0, 360]]));
 		});
 
+		it("개요에서 등장인물을 칩으로 빼고, 선톡을 켜고 끈다", async () => {
+			const { transport, side, press } = await open("개요");
+			const cast = () => within(side.getByRole("group", { name: "등장인물" }));
+			const enabled = async () => (await transport.commands.scheduleGetProactivePolicyV1("story-root")).enabled;
+			const before = await enabled();
+			await fireEvent.click(await side.findByRole("switch", { name: "선톡" }));
+			await waitFor(async () => expect(await enabled()).toBe(!before));
+			await fireEvent.click(cast().getByRole("button", { name: "Yuna 빼기" }));
+			await waitFor(() => expect(cast().queryByText("Yuna")).toBeNull());
+			await press("등장인물 추가");
+			expect(await screen.findByRole("dialog")).toBeInTheDocument();
+		});
+
+		it("쓰던 글은 다른 곳에 다녀오거나 앱을 다시 켜도 남고, 문자방마다 따로다", async () => {
+			const { transport, side, main, press } = await open("폰");
+			await fireEvent.input(main.getByRole("textbox", { name: "다음에 무슨 일이 일어날까요?" }), { target: { value: "비가 그치면" } });
+			await press("연락처");
+			await press(/^Minji/);
+			await fireEvent.input(await side.findByRole("textbox", { name: "문자" }), { target: { value: "내일 봐" } });
+			await press("문자 목록으로");
+			await press("홈으로");
+			await press("연락처");
+			await press(/^Minji/);
+			expect(await side.findByRole("textbox", { name: "문자" })).toHaveValue("내일 봐");
+			await fireEvent.click(within(await nav()).getByRole("link", { name: "홈" }));
+			cleanup();
+			history.replaceState(null, "", "#/story/story-root");
+			render(App, { transport });
+			expect(await screen.findByRole("textbox", { name: "다음에 무슨 일이 일어날까요?" })).toHaveValue("비가 그치면");
+		});
+
 		it("개요에서 이 이야기의 로어북을 만들면 붙고, 열려서 쓸 수 있다", async () => {
 			const { transport, side, main, pick } = await open("개요");
 			expect(side.queryByRole("tab", { name: "월드인포" })).toBeNull();

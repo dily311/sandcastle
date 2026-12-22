@@ -1,7 +1,6 @@
 <script lang="ts" module>
 	export interface CardText {
 		text: string;
-		speaker: string;
 		/** Story time. */
 		at: number;
 	}
@@ -30,7 +29,7 @@
 	let { story, card, pictures = [], onclose }: { story: Story; card: CardText; pictures?: string[]; onclose: () => void } = $props();
 	const app = useApp();
 	const KEY = "sandcastle.card";
-	const first = { ratio: "1:1" as Ratio, design: "none" as Design, look: "", ground: "", text: "", accent: "", font: "story" as CardFont, align: "left" as Align, size: null as number | null, line: null as number | null, shade: true, speaker: true, time: false, hidden: "", replaced: "" };
+	const first = { ratio: "1:1" as Ratio, design: "none" as Design, look: "", ground: "", text: "", accent: "", font: "story" as CardFont, align: "left" as Align, size: null as number | null, line: null as number | null, shade: true, title: true, time: false, hidden: "", replaced: "" };
 	function saved(): typeof first {
 		try {
 			return { ...first, ...JSON.parse(localStorage.getItem(KEY) ?? "{}") };
@@ -55,6 +54,11 @@
 	})])]);
 	let own = $state<string[]>([]);
 
+	/** A narrow screen shows one part at a time, so that the preview stays in sight. */
+	const tabs = ["look", "font", "words"] as const;
+	let tab = $state<(typeof tabs)[number]>("look");
+	const on = (part: (typeof tabs)[number]) => !app.layout.narrow || tab === part;
+
 	let canvas: HTMLCanvasElement | null = null;
 	let shown = $state("");
 	let turn = 0;
@@ -62,7 +66,7 @@
 		const time = new Date(card.at).toLocaleString(language(), { dateStyle: "long", timeStyle: "short" });
 		const input = {
 			text: mask(card.text, looks.hidden, looks.replaced),
-			speaker: looks.speaker ? card.speaker : "",
+			title: looks.title ? story.title : "",
 			caption: looks.time ? time : "",
 			ratio: looks.ratio,
 			design: looks.design,
@@ -126,6 +130,8 @@
 	<div class="card">
 		<div class="preview">{#if shown}<img src={shown} alt={t("card.preview")} />{/if}</div>
 		<div class="options">
+			{#if app.layout.narrow}<RadioGroup label={t("card.tabs")} value={tab} options={tabs.map(value => ({ value, label: t(`card.tab.${value}`) }))} onchange={next => (tab = next)} />{/if}
+			{#if on("look")}
 			<div class="field"><span>{t("card.picture")}</span>
 				<div class="pictures" role="radiogroup" aria-label={t("card.picture")}>
 					<button type="button" role="radio" aria-checked={background === null} aria-label={t("side.none")} title={t("side.none")} onclick={() => (background = null)}><Icon name="close" small /></button>
@@ -144,14 +150,19 @@
 					{#each parts as part (part)}<label title={t(`card.color.${part}`)}><input type="color" aria-label={t(`card.color.${part}`)} value={plain(looks[part] || base[part])} oninput={e => (looks[part] = e.currentTarget.value)} />{t(`card.color.${part}`)}</label>{/each}
 				</div>
 			</div>
+			{/if}
+			{#if on("font")}
 			<div class="row"><span>{t("card.align")}</span><RadioGroup label={t("card.align")} value={looks.align} options={aligns.map(a => ({ value: a, label: t(`card.align.${a}`) }))} onchange={a => (looks.align = a)} /></div>
 			<div class="row"><span>{t("look.font")}</span><RadioGroup label={t("look.font")} value={looks.font} options={fonts.map(f => ({ value: f, label: t(`card.font.${f}`) }))} onchange={f => (looks.font = f)} /></div>
 			<Slider label={t("card.size")} bind:value={looks.size} min={24} max={72} step={2} rest={44} unset={t("card.fit")} />
 			<Slider label={t("look.line")} bind:value={looks.line} min={1.1} max={2.6} step={0.1} rest={1.6} unset={t("look.normal")} />
-			{#if card.speaker}<div class="row"><span aria-hidden="true">{t("card.speaker")}</span><Switch label={t("card.speaker")} checked={looks.speaker} onchange={on => (looks.speaker = on)} /></div>{/if}
+			{/if}
+			{#if on("words")}
+			<div class="row"><span aria-hidden="true">{t("card.title")}</span><Switch label={t("card.title")} checked={looks.title} onchange={on => (looks.title = on)} /></div>
 			<div class="row"><span aria-hidden="true">{t("card.time")}</span><Switch label={t("card.time")} checked={looks.time} onchange={on => (looks.time = on)} /></div>
 			<TextField label={t("card.hidden")} placeholder={t("lore.keysPlaceholder")} bind:value={looks.hidden} />
 			<TextField label={t("card.replaced")} placeholder={t("card.replacedPlaceholder")} bind:value={looks.replaced} />
+			{/if}
 		</div>
 	</div>
 	<div class="actions"><Button onclick={copy}><Icon name="copy" small />{t("entry.copy")}</Button><Button look="primary" onclick={save}><Icon name="download" small />{t("common.save")}</Button></div>
@@ -255,10 +266,7 @@
 			height: auto;
 		}
 		.preview {
-			position: sticky;
-			z-index: 1;
-			top: 0;
-			height: 38vh;
+			height: 34vh;
 		}
 		.options {
 			overflow: visible;
