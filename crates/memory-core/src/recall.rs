@@ -1,6 +1,9 @@
 use super::*;
 use chrono::{DateTime, NaiveDate};
-use std::{cmp::Reverse, collections::HashSet};
+use std::{
+    cmp::Reverse,
+    collections::{HashMap, HashSet},
+};
 use story_core::{self as s, GenerationTarget};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -71,11 +74,112 @@ pub fn used_for_event(tx: &Transaction<'_>, story: &str, seq: i64) -> Result<Vec
     Ok(rows.collect::<rusqlite::Result<_>>()?)
 }
 
-fn tokens(text: &str) -> HashSet<String> {
-    text.split(|c: char| !c.is_alphanumeric())
-        .filter(|s| !s.is_empty())
-        .map(str::to_lowercase)
-        .collect()
+/// Longer ones first, so that the whole particle comes off.
+const PARTICLES: [&str; 32] = [
+    "에서는",
+    "에게서",
+    "이라는",
+    "으로",
+    "에서",
+    "에게",
+    "한테",
+    "까지",
+    "부터",
+    "처럼",
+    "보다",
+    "이랑",
+    "하고",
+    "라는",
+    "에는",
+    "이나",
+    "이야",
+    "은",
+    "는",
+    "이",
+    "가",
+    "을",
+    "를",
+    "에",
+    "의",
+    "와",
+    "과",
+    "도",
+    "로",
+    "만",
+    "랑",
+    "야",
+];
+/// Endings nearly every sentence has. They say nothing about what it is about.
+const ENDINGS: [&str; 24] = [
+    "했다", "었다", "았다", "였다", "있다", "없다", "이다", "한다", "된다", "는다", "겠다", "니다",
+    "습니", "어요", "아요", "해요", "에요", "예요", "하는", "하고", "했어", "었어", "았어", "있어",
+];
+const fn is_hangul(c: char) -> bool {
+    matches!(c, '가'..='힣')
+}
+/// What a text is about. Korean words carry particles and endings, so they are compared by pairs
+/// of syllables. Everything else is compared by word.
+fn terms(text: &str) -> HashSet<String> {
+    let mut out = HashSet::new();
+    for word in text.split(|c: char| !c.is_alphanumeric()) {
+        let chars: Vec<char> = word.chars().collect();
+        for run in chars.chunk_by(|a, b| is_hangul(*a) == is_hangul(*b)) {
+            let run: String = run.iter().collect();
+            if !run.starts_with(is_hangul) {
+                out.insert(run.to_lowercase());
+                continue;
+            }
+            let stem = PARTICLES
+                .iter()
+                .find_map(|p| run.strip_suffix(p))
+                .unwrap_or(&run);
+            let stem: Vec<char> = stem.chars().collect();
+            if stem.len() == 1 {
+                out.insert(stem.iter().collect());
+            }
+            // A word this short may end in what only looks like a particle.
+            let whole: Vec<char> = run.chars().collect();
+            let kept = if stem.len() < 2 { &whole } else { &stem };
+            for pair in kept.windows(2) {
+                let pair: String = pair.iter().collect();
+                if !ENDINGS.contains(&pair.as_str()) {
+                    out.insert(pair);
+                }
+            }
+        }
+    }
+    out
+}
+/// How much each thing now talked about says. What few memories mention says more, and so does
+/// what was said last.
+struct Query(HashMap<String, u64>);
+impl Query {
+    const LAST: u64 = 3;
+    fn new<'a>(corpus: &[String], memories: impl Iterator<Item = &'a HashSet<String>>) -> Self {
+        let mut said = HashMap::new();
+        if let Some((last, before)) = corpus.split_last() {
+            said.extend(before.iter().flat_map(|text| terms(text)).map(|t| (t, 1)));
+            said.extend(terms(last).into_iter().map(|t| (t, Self::LAST)));
+        }
+        let mut found: HashMap<&str, u64> = HashMap::new();
+        let mut count = 0u64;
+        for memory in memories {
+            count += 1;
+            for term in memory.iter().filter(|t| said.contains_key(*t)) {
+                *found.entry(term).or_default() += 1;
+            }
+        }
+        let weight = |times: u64| ((1.0 + count as f64 / times as f64).ln() * 1000.0) as u64;
+        Self(
+            found
+                .into_iter()
+                .map(|(term, times)| (term.to_owned(), weight(times) * said[term]))
+                .collect(),
+        )
+    }
+    fn score(&self, memory: &HashSet<String>) -> u64 {
+        memory.iter().filter_map(|t| self.0.get(t)).sum()
+    }
 }
 fn relative(date: &str, today: Option<NaiveDate>) -> String {
     let Some(today) = today else {
@@ -98,46 +202,16 @@ pub struct Record {
 }
 
 pub fn rank_and_format_memories(m: &MemorySnapshot, corpus: &[String], now: i64) -> Vec<Record> {
-    let query: HashSet<_> = corpus.iter().flat_map(|s| tokens(s)).collect();
     let today = DateTime::from_timestamp_millis(now).map(|dt| dt.date_naive());
-    let mut matched = HashSet::new();
-    let mut ranked = vec![];
+    let mut found = vec![];
     let mut add = |kind: &str,
                    id: &str,
-                   mut priority: u8,
+                   priority: u8,
                    pinned: bool,
                    seq: i64,
                    date: &str,
                    label: &str,
                    body: String| {
-        let score = if query.is_empty() {
-            0
-        } else {
-            matched.clear();
-            for text in [label, body.as_str()] {
-                for raw in text
-                    .split(|c: char| !c.is_alphanumeric())
-                    .filter(|s| !s.is_empty())
-                {
-                    let lower = raw.to_lowercase();
-                    if query.contains(&lower) {
-                        matched.insert(lower);
-                    }
-                }
-            }
-            matched.len()
-        };
-        if pinned {
-            priority = 0
-        } else if priority == 3 && score == 0 {
-            priority = 4
-        }
-        let relevance = if matches!(priority, 2 | 3) { score } else { 0 };
-        let order = if priority == 1 {
-            seq
-        } else {
-            seq.saturating_neg()
-        };
         let date = if date.is_empty() {
             m.origin_dates.get(&seq).map_or("", String::as_str)
         } else {
@@ -167,14 +241,13 @@ pub fn rank_and_format_memories(m: &MemorySnapshot, corpus: &[String], now: i64)
             _ => kind,
         };
         let line = format!("{layer}{time}: {label} — {body}\n");
-        ranked.push((
-            (priority, Reverse(relevance), order, id.to_owned()),
-            Record {
-                reference,
-                line,
-                pinned,
-            },
-        ));
+        let about = terms(&format!("{label} {body}"));
+        let record = Record {
+            reference,
+            line,
+            pinned,
+        };
+        found.push((priority, seq, about, record));
     };
     for n in &m.short_term_notes {
         if !n.suppressed && n.status == "active" {
@@ -259,6 +332,95 @@ pub fn rank_and_format_memories(m: &MemorySnapshot, corpus: &[String], now: i64)
             );
         }
     }
+    let query = Query::new(corpus, found.iter().map(|(_, _, about, _)| about));
+    let mut ranked: Vec<_> = found
+        .into_iter()
+        .map(|(priority, seq, about, record)| {
+            let score = query.score(&about);
+            let priority = match priority {
+                _ if record.pinned => 0,
+                3 if score == 0 => 4,
+                known => known,
+            };
+            let relevance = if matches!(priority, 2 | 3) { score } else { 0 };
+            let order = if priority == 1 {
+                seq
+            } else {
+                seq.saturating_neg()
+            };
+            let id = record.reference.memory_id.clone();
+            ((priority, Reverse(relevance), order, id), record)
+        })
+        .collect();
     ranked.sort_by(|a, b| a.0.cmp(&b.0));
     ranked.into_iter().map(|(_, r)| r).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn note(id: &str, summary: &str, seq: i64) -> CharacterMemory {
+        CharacterMemory {
+            id: id.into(),
+            owner_id: "유나".into(),
+            topic_key: "일".into(),
+            summary: summary.into(),
+            status: "active".into(),
+            origin_seq: seq,
+            ..Default::default()
+        }
+    }
+    fn first(memories: Vec<CharacterMemory>, corpus: &[&str]) -> String {
+        let m = MemorySnapshot {
+            character_memories: memories,
+            ..Default::default()
+        };
+        let corpus: Vec<_> = corpus.iter().map(|s| s.to_lowercase()).collect();
+        rank_and_format_memories(&m, &corpus, 0)
+            .remove(0)
+            .reference
+            .memory_id
+    }
+
+    #[test]
+    fn korean_words_meet_whatever_particle_they_carry() {
+        for (asked, kept) in [
+            ("등대 기억나?", "등대에서 처음 만난 일"),
+            ("우리 고양이는 잘 있어?", "길에서 고양이를 데려왔다"),
+            ("비가 오네", "비를 맞으며 걸었다"),
+            ("민지한테 물어봐", "민지가 문을 잠갔다"),
+            ("그 편지 어디 뒀어", "편지는 서랍 안에 숨겼다"),
+            ("Lighthouse 갔던 날", "the lighthouse was cold"),
+        ] {
+            let others = ["아침에 빵을 먹었다", "새 신발을 샀다", "버스를 놓쳤다"];
+            let mut all = vec![note("kept", kept, 1)];
+            all.extend(
+                others
+                    .iter()
+                    .zip(2..)
+                    .map(|(text, i)| note(&format!("o{i}"), text, i)),
+            );
+            assert_eq!(first(all, &[asked]), "kept", "{asked}");
+        }
+        assert!(terms("먹었다 갔습니다").is_disjoint(&terms("있었다 합니다")));
+    }
+
+    #[test]
+    fn an_old_promise_is_found_among_five_hundred_memories() {
+        let mut all = vec![note("promise", "첫눈이 오면 등대에서 만나기로 약속했다", 1)];
+        for i in 2..=500 {
+            all.push(note(
+                &format!("m{i}"),
+                &format!("{i}번째 날 서점에서 유나가 책을 정리하고 커피를 마셨다"),
+                i,
+            ));
+        }
+        let talk = [
+            "서점에서 책을 정리했다",
+            "커피를 마셨다",
+            "그런데 첫눈이 오면 뭐 하기로 했지?",
+        ];
+        assert_eq!(first(all, &talk), "promise");
+    }
 }

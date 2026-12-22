@@ -260,6 +260,52 @@ async fn someone_added_to_a_card_joins_its_stories_except_where_taken_out() {
 }
 
 #[tokio::test]
+async fn a_memory_is_found_by_another_name_of_the_person() {
+    let env = Env::new(None).await;
+    let people = card(&env).await;
+    let first = people[0].clone();
+    let story = env
+        .store
+        .db
+        .execute_write(move |tx| {
+            let known = s::person(tx, &first)?;
+            let tie = s::HostTie {
+                aliases: vec!["우체통".into()],
+                ..tie(true, &[])
+            };
+            s::upsert_member(
+                tx,
+                MemberInput {
+                    id: Some(first.clone()),
+                    name: known.name,
+                    card_json: None,
+                    tie,
+                },
+            )?;
+            let story = s::start_story(tx, from_card())?.id;
+            for (topic, summary) in [("a", "빵을 샀다"), ("b", "하나 몰래 편지를 읽었다"), ("c", "길을 걸었다")] {
+                memory_core::upsert_character_memory(
+                    tx,
+                    memory_core::CharacterMemoryInput {
+                        story_id: story.clone(),
+                        owner_id: first.clone(),
+                        topic_key: topic.into(),
+                        summary: summary.into(),
+                        origin_seq: Some(1),
+                        ..Default::default()
+                    },
+                )?;
+            }
+            Ok(story)
+        })
+        .await
+        .unwrap();
+    let ready = told(&env, &story, "scene", &people, "우체통한테 물어볼까").await;
+    assert_eq!(ready.snapshot.recall.used_memories[0].label, "b");
+    env.close().await;
+}
+
+#[tokio::test]
 async fn entries_of_a_lorebook_become_people_and_are_turned_off() {
     let env = Env::new(None).await;
     card(&env).await;

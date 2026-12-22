@@ -90,7 +90,7 @@ pub struct CharacterBelief {
     pub suppressed: bool,
 }
 
-#[derive(serde::Serialize, Debug, Clone, PartialEq, Eq)]
+#[derive(serde::Serialize, Debug, Default, Clone, PartialEq, Eq)]
 pub struct CharacterMemory {
     pub id: String,
     pub story_id: String,

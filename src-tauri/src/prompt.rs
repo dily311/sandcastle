@@ -217,6 +217,18 @@ fn cards(tx: &Tx<'_>, spec: &GenerateTaskSpecV1, persona: Option<&String>) -> s:
     }
     Ok((cards, told_by_host))
 }
+fn aliases(tx: &Tx<'_>, story: &str) -> s::Result<Vec<(String, String)>> {
+    if s::story_host(tx, story)?.is_none() {
+        return Ok(vec![]);
+    }
+    let mut all = vec![];
+    for member in s::list_cast(tx, story)? {
+        let tie = s::tie_of(&s::person(tx, &member.person_id)?).unwrap_or_default();
+        all.extend(tie.aliases.into_iter().map(|alias| (alias.trim().to_lowercase(), member.name.clone())));
+    }
+    all.retain(|(alias, _)| !alias.is_empty());
+    Ok(all)
+}
 struct Source {
     recap: String,
     handoff_digest: [u8; 32],
@@ -226,6 +238,8 @@ struct Source {
     key: Option<String>,
     cards: Vec<Card>,
     told_by_host: bool,
+    /// Other names people go by, and the names their memories have.
+    aliases: Vec<(String, String)>,
     events: Vec<s::EventRecord>,
     memory: memory_core::MemorySnapshot,
     memory_fingerprint: [u8; 32],
@@ -398,6 +412,7 @@ fn load(tx: &Tx<'_>, spec: GenerateTaskSpecV1, remembering: Option<usize>) -> s:
         key,
         cards,
         told_by_host,
+        aliases: aliases(tx, id)?,
         events,
         spec,
     })
@@ -552,7 +567,14 @@ impl Source {
         let (epoch, cutoff, rolled) = compute_effective_epoch_and_cutoff(&self.events, self.meta.cache_epoch, self.cutoff)?;
         let split = self.events.iter().rposition(|e| e.seq <= cutoff && e.kind == "assistant").map_or(0, |i| i + 1);
         let corpus = ranking_corpus(&self.events[split..], &self.spec);
-        let ranked = Ranked::new(&self.memory, &corpus, self.now);
+        let mut asked = corpus.clone();
+        for text in &mut asked {
+            let known = self.aliases.iter().filter(|(alias, _)| text.contains(alias));
+            let names: Vec<_> = known.map(|(_, name)| name.to_lowercase()).collect();
+            text.push('\n');
+            text.push_str(&names.join(" "));
+        }
+        let ranked = Ranked::new(&self.memory, &asked, self.now);
         Ok(Window {
             epoch,
             cutoff,
