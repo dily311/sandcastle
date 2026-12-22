@@ -6,6 +6,7 @@
 	import IconButton from "$/ui/IconButton.svelte";
 	import OptionsPanel, { type Setting } from "$/ui/OptionsPanel.svelte";
 	import { byName, createStoryView, groupings, groupSorts, sorted, sortedGroups, sorts, startsDescending } from "./listing.svelte";
+	import { folderOf } from "./people";
 	import { useApp } from "./state.svelte";
 	import StoryListItem from "./StoryListItem.svelte";
 
@@ -26,17 +27,17 @@
 		return sorted(matching, now.sort, now.descending);
 	});
 	/** Whom a story is filed under: everyone who appears in it, or its persona. */
-	const owners = (story: Story) => (now.group === "persona" ? [story.personaId ?? ""] : app.castOf(story.id));
+	const owners = (story: Story) => (now.group === "folder" ? [folderOf(story)] : now.group === "persona" ? [story.personaId ?? ""] : app.castOf(story.id));
 	const groups = $derived.by(() => {
 		if (now.group === "none") return [];
 		const filed = new Map<string, Story[]>();
 		for (const story of found) {
-			const ids = owners(story).filter(id => app.person(id) && (now.group === "persona" || !character || id === character.id));
+			const ids = owners(story).filter(id => (now.group === "folder" ? id : app.person(id)) && (now.group !== "character" || !character || id === character.id));
 			for (const id of ids.length ? ids : [""]) filed.set(id, [...(filed.get(id) ?? []), story]);
 		}
-		const named = [...filed].filter(([id]) => id).map(([id, stories]) => ({ id, name: app.person(id)!.name, stories }));
+		const named = [...filed].filter(([id]) => id).map(([id, stories]) => ({ id, name: app.person(id)?.name ?? id, stories }));
 		const rest = filed.get("");
-		const nobody = t(now.group === "persona" ? "stories.noPersona" : "stories.noCast");
+		const nobody = t(now.group === "folder" ? "stories.noFolder" : now.group === "persona" ? "stories.noPersona" : "stories.noCast");
 		return [...sortedGroups(named, now.groupSort, now.groupDescending), ...(rest ? [{ id: "", name: nobody, stories: rest }] : [])];
 	});
 	const directions = (descending: boolean, set: (descending: boolean) => void) => [

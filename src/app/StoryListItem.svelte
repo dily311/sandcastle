@@ -4,6 +4,7 @@
 	import Icon from "$/ui/Icon.svelte";
 	import Menu from "$/ui/Menu.svelte";
 	import StorySticker from "$/ui/StorySticker.svelte";
+	import FolderDialog from "./FolderDialog.svelte";
 	import { isPinned } from "./people";
 	import { useApp } from "./state.svelte";
 	import { href } from "./router.svelte";
@@ -16,6 +17,7 @@
 	}
 	let { story, onopen, onrename, ondelete }: Props = $props();
 	const app = useApp();
+	let filing = $state(false);
 	const active = $derived(app.router.route.page === "story" && app.mainStory(app.router.route.id)?.id === story.id);
 </script>
 
@@ -28,9 +30,11 @@
 		items={[
 			{ label: t("stories.rename"), icon: "edit", run: onrename },
 			{ label: t(isPinned(story) ? "menu.unpin" : "menu.pin"), icon: "pin", run: () => app.patchStoryMeta(story.id, { pinned: isPinned(story) ? undefined : true }) },
+			{ label: t("stories.folder"), icon: "stories", run: () => (filing = true) },
 			{ label: t("stories.delete"), icon: "trash", danger: true, separated: true, run: ondelete },
 		]}
 	/>
+	{#if filing}<FolderDialog {story} onclose={() => (filing = false)} />{/if}
 </li>
 
 <style>

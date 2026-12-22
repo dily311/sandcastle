@@ -966,4 +966,10 @@ export const en: Record<keyof typeof ko, string> = {
 	"chapters.asking": "Reading and writing…",
 	"chapters.askFailed": "Could not write the summary",
 	"prompts.chapterSummary": "Chapter summary ({{language}})",
+	"stories.group.folder": "Folder",
+	"stories.noFolder": "No folder",
+	"stories.folder": "Put in folder…",
+	"stories.newFolder": "New folder",
+	"stories.putIn": "Put in",
+	"stories.takeOut": "Take out",
 };

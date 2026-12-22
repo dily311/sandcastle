@@ -4,7 +4,7 @@ import { isPinned } from "./people";
 
 export const sorts = ["recent", "title", "created"] as const;
 export type Sort = (typeof sorts)[number];
-export const groupings = ["none", "character", "persona"] as const;
+export const groupings = ["none", "folder", "character", "persona"] as const;
 export const groupSorts = ["name", "recent", "count"] as const;
 
 export const byName = (a: string, b: string) => a.localeCompare(b, language());

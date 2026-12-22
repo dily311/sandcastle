@@ -964,4 +964,10 @@ export const ko = {
 	"chapters.asking": "읽고 쓰는 중…",
 	"chapters.askFailed": "요약을 쓰지 못했습니다",
 	"prompts.chapterSummary": "챕터 요약 ({{language}})",
+	"stories.group.folder": "폴더",
+	"stories.noFolder": "폴더 없음",
+	"stories.folder": "폴더에 넣기…",
+	"stories.newFolder": "새 폴더",
+	"stories.putIn": "넣기",
+	"stories.takeOut": "폴더에서 빼기",
 };

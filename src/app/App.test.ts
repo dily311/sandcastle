@@ -762,6 +762,24 @@ describe("앱 뼈대", () => {
 		expect(events.map(e => e.body)).toContain("문을 연다");
 	});
 
+	it("이야기를 폴더에 넣으면 폴더로 묶어 볼 수 있다", async () => {
+		const transport = createMockTransport();
+		render(App, { transport });
+		await story();
+		const list = within(screen.getByRole("region", { name: "최근 이야기" }));
+		await fireEvent.click(list.getByRole("button", { name: "Bookstore Saturday 메뉴" }));
+		await fireEvent.click(await list.findByRole("menuitem", { name: "폴더에 넣기…" }));
+		const ask = within(await screen.findByRole("dialog"));
+		await fireEvent.input(ask.getByRole("textbox"), { target: { value: "겨울" } });
+		await fireEvent.click(ask.getByRole("button", { name: "넣기" }));
+		await waitFor(async () => expect(JSON.parse((await transport.commands.storyListV1(false)).find(s => s.id === "story-root")!.metaJson).folder).toBe("겨울"));
+		localStorage.setItem("sandcastle.storyList", JSON.stringify({ group: "folder" }));
+		cleanup();
+		render(App, { transport });
+		const folder = within(await screen.findByRole("group", { name: /겨울/ }));
+		expect(folder.getByRole("link", { name: "Bookstore Saturday" })).toBeInTheDocument();
+	});
+
 	it("읽던 자리를 기억하고, 끝까지 읽었으면 끝에서 연다", async () => {
 		const open = async () => {
 			history.replaceState(null, "", "#/story/story-root");

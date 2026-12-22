@@ -111,6 +111,11 @@ export const ILLUSTRATION = "illustration";
 /** Kinds that keep the books of a story and are not something that happened in it. */
 export const isNote = (kind: string) => kind === "variables" || kind === CAUGHT_UP || kind === CHAPTER || kind === ILLUSTRATION;
 
+/** The folder a story was put in, by name. */
+export const folderOf = (story: { metaJson: string }): string => {
+	const { folder } = parse(story.metaJson);
+	return typeof folder === "string" ? folder.trim() : "";
+};
 export const isFavorite = (person: { metaJson: string }) => parse(person.metaJson).favorite === true;
 export const isPinned = (story: { metaJson: string }) => parse(story.metaJson).pinned === true;
 /** A copy is a branch that stands beside its original instead of inside it. */
