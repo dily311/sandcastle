@@ -73,6 +73,8 @@ export function parseSyncRunOutcome(
 				pushedBundleSha256: typeof rec.pushedBundleSha256 === "string" ? rec.pushedBundleSha256 : null,
 				blobsUploaded: rec.blobsUploaded,
 				blobsDownloaded: rec.blobsDownloaded,
+				blobsRestored: typeof rec.blobsRestored === "number" ? rec.blobsRestored : 0,
+				blobsLost: typeof rec.blobsLost === "number" ? rec.blobsLost : 0,
 				bundlesApplied: rec.bundlesApplied,
 				idempotentSkips: rec.idempotentSkips,
 				eventsMerged: rec.eventsMerged,

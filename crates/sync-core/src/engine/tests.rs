@@ -227,6 +227,8 @@ async fn run<'a>(ctx: &'a Context, target: &'a dyn SyncTarget, spent: usize) -> 
             pushed: None,
             uploaded: 0,
             downloaded: 0,
+            restored: 0,
+            lost: 0,
             staged: vec![],
         },
         usage: Usage {
@@ -413,7 +415,7 @@ async fn authenticated_ancestry_resumes_and_repairs_without_partial_domain_write
 }
 
 #[tokio::test]
-async fn same_length_corrupted_local_blob_fails_push_closed_and_repairs_on_pull() {
+async fn same_length_corrupted_local_blob_is_never_pushed_and_is_repaired() {
     let (_da, a) = device();
     let (_db, b) = device();
     let remote = tempdir().unwrap();
@@ -446,33 +448,17 @@ async fn same_length_corrupted_local_blob_fails_push_closed_and_repairs_on_pull(
     assert_eq!(count(&a, "SELECT count(*) FROM sync_remote_blobs").await, 1);
 
     // 1) Corrupt A's local blob in place with exact same byte length.
-    // Even though matching remote evidence exists (and even with or without new events),
-    // push MUST fail closed with BLOB_CORRUPTED!
+    // The broken bytes must not reach the remote. The good copy there replaces them.
     let local_a_blob = a.data_dir.join("blobs").join(&hash);
     std::fs::write(&local_a_blob, corrupt_same_len).unwrap();
-    assert_eq!(
-        sync(&a, &target_a, "push_only", false)
-            .await
-            .unwrap_err()
-            .code(),
-        "BLOB_CORRUPTED"
-    );
     a.db.execute_write(|tx| crate::tests::append(tx, "s", "after-corrupt"))
         .await
         .unwrap();
-    assert_eq!(
-        sync(&a, &target_a, "push_only", false)
-            .await
-            .unwrap_err()
-            .code(),
-        "BLOB_CORRUPTED"
-    );
-
-    // Restore A's valid local blob so A can publish generation 2 cleanly.
-    std::fs::write(&local_a_blob, valid_bytes).unwrap();
-    assert!(
-        sync(&a, &target_a, "push_only", false).await.unwrap()["pushedBundleSha256"].is_string()
-    );
+    let repaired = sync(&a, &target_a, "push_only", false).await.unwrap();
+    assert_eq!(repaired["blobsRestored"], 1);
+    assert_eq!(repaired["blobsUploaded"], 0);
+    assert!(repaired["pushedBundleSha256"].is_string());
+    assert_eq!(std::fs::read(&local_a_blob).unwrap(), valid_bytes);
 
     // 2) Pre-seed B's local blob directory with a same-length corrupted file for `hash`.
     // Pull MUST detect the SHA-256 mismatch, re-download from remote, and repair local bytes!
@@ -488,4 +474,91 @@ async fn same_length_corrupted_local_blob_fails_push_closed_and_repairs_on_pull(
         b.blob_get(hash).await.unwrap()["dataB64"],
         STANDARD.encode(valid_bytes)
     );
+}
+
+/// A device that has published one picture, and where the picture lies.
+async fn with_picture() -> (TempDir, Context, TempDir, FolderTarget, std::path::PathBuf) {
+    let (home, ctx) = device();
+    let remote = tempdir().unwrap();
+    let target = FolderTarget::new(&ctx.data_dir, remote.path()).unwrap();
+    ctx.configure(folder(remote.path(), "pass")).await.unwrap();
+    init(&ctx.db).await;
+    let put = ctx.blob_put("image/png".into(), STANDARD.encode(PICTURE));
+    let hash = put.await.unwrap()["sha256"].as_str().unwrap().to_owned();
+    let uploaded = sync(&ctx, &target, "full", true).await.unwrap();
+    assert_eq!(uploaded["blobsUploaded"], 1);
+    let file = ctx.data_dir.join("blobs").join(hash);
+    (home, ctx, remote, target, file)
+}
+const PICTURE: &[u8] = b"a picture";
+
+#[tokio::test]
+async fn a_picture_missing_or_broken_here_comes_back_from_the_remote() {
+    let (_home, ctx, _remote, target, file) = with_picture().await;
+    for mode in ["full", "push_only", "pull_only"] {
+        for broken in [None, Some(b"b picture".as_slice()), Some(b"short")] {
+            match broken {
+                None => std::fs::remove_file(&file).unwrap(),
+                Some(bytes) => std::fs::write(&file, bytes).unwrap(),
+            }
+            let result = sync(&ctx, &target, mode, false).await.unwrap();
+            assert_eq!(
+                (&result["blobsRestored"], &result["blobsLost"]),
+                (&json!(1), &json!(0)),
+                "{mode}"
+            );
+            assert_eq!(std::fs::read(&file).unwrap(), PICTURE);
+        }
+    }
+    let quiet = sync(&ctx, &target, "full", false).await.unwrap();
+    assert_eq!(
+        (&quiet["blobsRestored"], &quiet["blobsLost"]),
+        (&json!(0), &json!(0))
+    );
+}
+
+#[tokio::test]
+async fn a_picture_that_is_gone_everywhere_does_not_stop_the_rest() {
+    let (_home, a, remote, target, file) = with_picture().await;
+    let (_other, b) = device();
+    b.configure(folder(remote.path(), "pass")).await.unwrap();
+    let name = format!("blobs/{}", sha(PICTURE));
+    let copy = target.get_bytes(&name, 1024).await.unwrap();
+
+    // What was changed on the remote is not used either.
+    for forged in [None, Some(vec![0; copy.len()])] {
+        std::fs::remove_file(&file).ok();
+        match forged {
+            None => target.delete(&name).await.unwrap(),
+            Some(bytes) => drop(target.put_bytes(&name, &bytes).await.unwrap()),
+        }
+        a.db.execute_write(|tx| crate::tests::append(tx, "s", &new_id()))
+            .await
+            .unwrap();
+        let result = sync(&a, &target, "full", false).await.unwrap();
+        assert_eq!(
+            (&result["blobsRestored"], &result["blobsLost"]),
+            (&json!(0), &json!(1))
+        );
+        assert!(result["pushedBundleSha256"].is_string());
+        assert!(!file.exists());
+        assert!(
+            sync(&b, &target, "pull_only", false).await.unwrap()["eventsMerged"]
+                .as_u64()
+                .unwrap()
+                > 0
+        );
+    }
+
+    // Another device still had it.
+    b.blob_put("image/png".into(), STANDARD.encode(PICTURE))
+        .await
+        .unwrap();
+    sync(&b, &target, "push_only", false).await.unwrap();
+    let result = sync(&a, &target, "full", false).await.unwrap();
+    assert_eq!(
+        (&result["blobsRestored"], &result["blobsLost"]),
+        (&json!(1), &json!(0))
+    );
+    assert_eq!(std::fs::read(&file).unwrap(), PICTURE);
 }

@@ -33,6 +33,51 @@ fn peers(mut entries: Vec<RemoteEntry>, own: &str) -> Result<Vec<RemoteEntry>> {
     Ok(entries)
 }
 impl Run<'_> {
+    async fn fetch(&mut self, blob: &Blob) -> Result<()> {
+        let name = format!("blobs/{}", blob.sha256);
+        let entries = self.target.list(&name).await?;
+        if entries.is_empty() {
+            return Err(MISSING);
+        }
+        if entries.len() != 1 || entries[0].size != (blob.byte_len + OVERHEAD) as u64 {
+            return Err(INTEGRITY);
+        }
+        self.usage.blob(blob.byte_len)?;
+        let bytes = read_entry(self.target, &entries[0], blob.byte_len + OVERHEAD).await?;
+        let plain = self
+            .pin
+            .keys
+            .open(Kind::Blob, self.aad("blob", &name).as_bytes(), &bytes)
+            .map_err(|_| INTEGRITY)?;
+        if plain.len() != blob.byte_len {
+            return Err(INTEGRITY);
+        }
+        blobs::stage(&self.ctx.data_dir, &blob.sha256, &plain)
+    }
+
+    /// Brings back files that went missing or broke on this device. Returns the blobs that are
+    /// whole. One that is nowhere is left out, so that it does not hold up everything else.
+    pub(super) async fn repair(&mut self) -> Result<Vec<Blob>> {
+        let mut whole = self.ctx.db.execute_read(Blob::all).await?;
+        let mut lost = HashSet::new();
+        for blob in &whole {
+            blob.validate()?;
+            if blobs::has_verified(&self.ctx.data_dir, &blob.sha256, blob.byte_len) {
+                continue;
+            }
+            match self.fetch(blob).await {
+                Ok(()) => self.prepared.restored += 1,
+                Err(Domain("SYNC_MISSING_BLOB" | "SYNC_BLOB_INTEGRITY_FAILED")) => {
+                    lost.insert(blob.sha256.clone());
+                }
+                Err(err) => return Err(err),
+            }
+        }
+        self.prepared.lost = lost.len() as u32;
+        whole.retain(|blob| !lost.contains(&blob.sha256));
+        Ok(whole)
+    }
+
     async fn download(&mut self, bundle: &mut SyncBundleV1) -> Result<()> {
         let mut hashes = HashSet::new();
         for blob in &bundle.required_blobs {
@@ -43,25 +88,7 @@ impl Run<'_> {
             if blobs::has_verified(&self.ctx.data_dir, &blob.sha256, blob.byte_len) {
                 continue;
             }
-            self.usage.blob(blob.byte_len)?;
-            let name = format!("blobs/{}", blob.sha256);
-            let entries = self.target.list(&name).await?;
-            if entries.is_empty() {
-                return Err(MISSING);
-            }
-            if entries.len() != 1 || entries[0].size != (blob.byte_len + OVERHEAD) as u64 {
-                return Err(INTEGRITY);
-            }
-            let bytes = read_entry(self.target, &entries[0], blob.byte_len + OVERHEAD).await?;
-            let plain = self
-                .pin
-                .keys
-                .open(Kind::Blob, self.aad("blob", &name).as_bytes(), &bytes)
-                .map_err(|_| INTEGRITY)?;
-            if plain.len() != blob.byte_len {
-                return Err(INTEGRITY);
-            }
-            blobs::stage(&self.ctx.data_dir, &blob.sha256, &plain)?;
+            self.fetch(blob).await?;
             self.prepared.downloaded += 1;
         }
         bundle.domain.expand_chunks(|hash| {
@@ -74,6 +101,10 @@ impl Run<'_> {
     }
 
     pub(super) async fn pull(&mut self) -> Result<()> {
+        // A push has already done this.
+        if self.prepared.mode == "pull_only" {
+            self.repair().await?;
+        }
         let entries = peers(
             self.target.list("devices/").await?,
             &self.prepared.cfg.device_id,

@@ -98,6 +98,12 @@ pub struct SyncRunOutcomePayloadV1 {
     pub pushed_bundle_sha256: Option<String>,
     pub blobs_uploaded: u32,
     pub blobs_downloaded: u32,
+    /// Files that were gone or broken here and came back from the remote.
+    #[serde(default)]
+    pub blobs_restored: u32,
+    /// Files that are gone here and on the remote. The rest was synced without them.
+    #[serde(default)]
+    pub blobs_lost: u32,
     pub bundles_applied: u32,
     pub idempotent_skips: u32,
     pub events_merged: u32,
@@ -196,6 +202,9 @@ pub struct BackupExportResultV1 {
     pub library_items_count: u32,
     pub memory_items_count: u32,
     pub blobs_count: u32,
+    /// Pictures whose files are gone. Everything else was saved.
+    #[serde(default)]
+    pub blobs_lost: u32,
     /// Decimal i64 Unix epoch milliseconds.
     pub exported_at_ms: String,
 }

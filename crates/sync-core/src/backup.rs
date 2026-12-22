@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::{
-    collections::{BTreeMap, HashMap},
+    collections::{BTreeMap, BTreeSet, HashMap},
     fs::File,
     io::{BufReader, BufWriter, Read, Seek, SeekFrom, Write},
     path::Path,
@@ -385,11 +385,24 @@ fn append_line(out: &mut Vec<u8>, table: &str, fields: &[Value]) -> Result<()> {
     Ok(())
 }
 
+/// Pictures the database knows of whose files are gone or cut short.
+pub fn missing_blobs(tx: &Transaction<'_>, data_dir: &Path) -> Result<BTreeSet<String>> {
+    let mut sizes = blob_sizes(tx)?;
+    sizes.retain(|hash, len| blobs::stored_len(data_dir, hash) != Some(*len as u64));
+    Ok(sizes.into_keys().collect())
+}
+
 pub fn snapshot(tx: &Transaction<'_>) -> Result<Snapshot> {
+    snapshot_without(tx, &BTreeSet::new())
+}
+/// Leaves out blobs that have no file, so that they do not keep everything else from being saved.
+pub fn snapshot_without(tx: &Transaction<'_>, missing: &BTreeSet<String>) -> Result<Snapshot> {
+    let mut blobs = blob_sizes(tx)?;
+    blobs.retain(|hash, _| !missing.contains(hash));
     let (schema_version,database_id,source_restore_generation,source_revision,device_id)=tx.query_row(
         "SELECT schema_version,database_id,restore_generation,revision,device_id FROM story_meta JOIN sync_device_config USING(id) WHERE id=1",
         [],|r|Ok((r.get(0)?,r.get(1)?,r.get::<_,i64>(2)? as u64,r.get(3)?,r.get(4)?)))?;
-    let manifest = BackupArchiveManifestV1 {
+    let mut manifest = BackupArchiveManifestV1 {
         format_version: 1,
         schema_version,
         database_id,
@@ -413,6 +426,7 @@ pub fn snapshot(tx: &Transaction<'_>) -> Result<Snapshot> {
         exported_at_ms: story_core::now_ms(),
     };
     manifest.check_counts(tx)?;
+    manifest.blobs_count = u32::try_from(blobs.len()).map_err(|_| BAD)?;
     let mut jsonl = Vec::new();
     for table in TABLES {
         let projection = if *table == "provider_profiles" {
@@ -433,13 +447,16 @@ pub fn snapshot(tx: &Transaction<'_>) -> Result<Snapshot> {
                     _ => return Err(BAD),
                 });
             }
+            if *table == "sync_blobs" && fields[0].as_str().is_some_and(|h| missing.contains(h)) {
+                continue;
+            }
             append_line(&mut jsonl, table, &fields)?;
         }
     }
     Ok(Snapshot {
         manifest,
         jsonl,
-        blobs: blob_sizes(tx)?,
+        blobs,
     })
 }
 

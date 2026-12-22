@@ -1,5 +1,5 @@
 use super::*;
-use crate::test_db;
+use crate::{blobs::Blob, test_db};
 use story_core::{append_event, mutate_event, AppendEventInput, EventMutation, StoryDbActor};
 use tempfile::tempdir;
 
@@ -926,4 +926,43 @@ async fn exact_v1_wire_len_matches_export_v1_byte_for_byte_and_switches_at_exact
     let plus_one_path = outside.path().join("plus-one-128m.scbackup");
     let plus_one_out = export(plus_one_snap, clean_dir.path(), &plus_one_path, None).unwrap();
     assert_eq!(plus_one_out.manifest.format_version, 2);
+}
+
+#[tokio::test]
+async fn a_lost_picture_does_not_keep_the_rest_from_being_saved() {
+    let (home, out) = (tempdir().unwrap(), tempdir().unwrap());
+    let db = test_db(home.path());
+    seed(&db).await;
+    let mut hashes = vec![];
+    for bytes in [b"kept".as_slice(), b"gone", b"cut short"] {
+        let blob = Blob::stage(home.path(), "image/png", bytes).unwrap();
+        hashes.push(blob.sha256.clone());
+        db.execute_write(move |tx| blob.register(tx)).await.unwrap();
+    }
+    let blobs = home.path().join("blobs");
+    std::fs::remove_file(blobs.join(&hashes[1])).unwrap();
+    std::fs::write(blobs.join(&hashes[2]), b"cut").unwrap();
+
+    let dir = home.path().to_owned();
+    let (snapshot, missing) = db
+        .execute_read(move |tx| {
+            let missing = missing_blobs(tx, &dir)?;
+            Ok((snapshot_without(tx, &missing)?, missing))
+        })
+        .await
+        .unwrap();
+    assert_eq!(missing, hashes[1..].iter().cloned().collect());
+    let path = out.path().join("a.scbackup");
+    export(snapshot, home.path(), &path, Some("pass")).unwrap();
+
+    let there = tempdir().unwrap();
+    let other = test_db(there.path());
+    let archive = read(there.path(), &path, Some("pass")).unwrap();
+    assert_eq!(
+        (archive.manifest.blobs_count, archive.manifest.events_count),
+        (1, 1)
+    );
+    archive.stage(there.path()).unwrap();
+    apply(&other, archive).await;
+    assert!(blobs::has_verified(there.path(), &hashes[0], 4));
 }

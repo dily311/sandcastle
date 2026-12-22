@@ -55,6 +55,10 @@ pub fn verify_hash(data_dir: &Path, hash: &str, expected_len: usize) -> Result<(
     }
     Ok(())
 }
+/// How long the stored file is, without reading it.
+pub fn stored_len(data_dir: &Path, hash: &str) -> Option<u64> {
+    dir(data_dir, hash).ok()?.len(hash).ok()
+}
 pub fn has_verified(data_dir: &Path, hash: &str, expected_len: usize) -> bool {
     verify_hash(data_dir, hash, expected_len).is_ok()
 }

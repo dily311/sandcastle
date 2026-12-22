@@ -1,5 +1,5 @@
 import type {
-	BackupExportResultV1,
+	BackupExportResultV1_Serialize,
 	BackupManifestV1_Serialize,
 	BackupRestoreModeV1,
 	BackupRestoreResultV1,
@@ -45,7 +45,7 @@ export interface Phase6Fixtures {
 		destPath: string;
 		passphrase: string | null;
 	};
-	backupExportResult: BackupExportResultV1;
+	backupExportResult: BackupExportResultV1_Serialize;
 	backupInspectInput: {
 		sourcePath: string;
 		passphrase: string | null;
@@ -225,7 +225,7 @@ interface StoredBlob {
 interface MockBackupArchive {
 	encrypted: boolean;
 	passphraseHash: string | null;
-	exportResult: BackupExportResultV1;
+	exportResult: BackupExportResultV1_Serialize;
 	manifest: BackupManifestV1_Serialize;
 }
 
@@ -318,6 +318,8 @@ export function createPhase6MockHandlers(
 						mode === "pull_only" ? null : sha256Hex(`bundle:${syncRunId}:${completedAtMs}`),
 					blobsUploaded: mode === "pull_only" ? 0 : Math.min(blobs.size, 1),
 					blobsDownloaded: mode === "push_only" ? 0 : 1,
+					blobsRestored: 0,
+					blobsLost: 0,
 					bundlesApplied: mode === "push_only" ? 0 : 1,
 					idempotentSkips: 0,
 					eventsMerged: mode === "push_only" ? 0 : 2,
@@ -544,7 +546,7 @@ export function createPhase6MockHandlers(
 			const payloadSha256 = sha256Hex(`backup-payload:${destPath}:${exportedAtMs}:${blobs.size}`);
 			const archiveSha256 = sha256Hex(`backup-archive:${payloadSha256}:${encrypted ? "enc" : "plain"}`);
 
-			const exportResult: BackupExportResultV1 = {
+			const exportResult: BackupExportResultV1_Serialize = {
 				path: destPath,
 				archiveSha256,
 				byteLen: String(4096 + blobs.size * 128),
@@ -556,6 +558,7 @@ export function createPhase6MockHandlers(
 				libraryItemsCount: phase6Fixtures.backupExportResult.libraryItemsCount,
 				memoryItemsCount: phase6Fixtures.backupExportResult.memoryItemsCount,
 				blobsCount: blobs.size,
+				blobsLost: 0,
 				exportedAtMs,
 			};
 

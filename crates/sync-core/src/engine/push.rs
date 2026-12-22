@@ -1,12 +1,9 @@
 use super::*;
 
 impl Run<'_> {
-    async fn snapshot(&self) -> Result<SyncBundleV1> {
-        let (mut domain, mut required_blobs) = self
-            .ctx
-            .db
-            .execute_read(|tx| Ok((merge::snapshot(tx)?, Blob::all(tx)?)))
-            .await?;
+    async fn snapshot(&mut self) -> Result<SyncBundleV1> {
+        let mut required_blobs = self.repair().await?;
+        let mut domain = self.ctx.db.execute_read(merge::snapshot).await?;
         let mut chunks = Vec::new();
         for (hash, bytes) in domain.split_chunks()? {
             let chunk = Blob {
@@ -35,10 +32,6 @@ impl Run<'_> {
             required_blobs.extend(registered);
             required_blobs.sort_by(|a, b| a.sha256.cmp(&b.sha256));
             required_blobs.dedup_by(|a, b| a.sha256 == b.sha256);
-        }
-        for blob in &required_blobs {
-            blob.validate()?;
-            blobs::verify_hash(&self.ctx.data_dir, &blob.sha256, blob.byte_len)?;
         }
         let mut bundle = SyncBundleV1 {
             format_version: 1,

@@ -83,7 +83,7 @@ export const commands = {
 	blobPutV1: (input: BlobPutInputV1, options?: InvokeOptions) => __TAURI_INVOKE<BlobRecordV1>("blob_put_v1", { input }, options),
 	blobGetV1: (input: BlobGetInputV1, options?: InvokeOptions) => __TAURI_INVOKE<BlobDataV1>("blob_get_v1", { input }, options),
 	blobListImagesV1: (options?: InvokeOptions) => __TAURI_INVOKE<BlobRecordV1[]>("blob_list_images_v1", undefined, options),
-	backupExportV1: (input: BackupExportInputV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<BackupExportResultV1>("backup_export_v1", { input }, options),
+	backupExportV1: (input: BackupExportInputV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<BackupExportResultV1_Serialize>("backup_export_v1", { input }, options),
 	backupInspectV1: (input: BackupInspectInputV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<BackupManifestV1_Serialize>("backup_inspect_v1", { input }, options),
 	backupRestoreV1: (input: BackupRestoreInputV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<BackupRestoreResultV1>("backup_restore_v1", { input }, options),
 	notifyGetSettingsV1: (options?: InvokeOptions) => __TAURI_INVOKE<NotifySettingsV1_Serialize>("notify_get_settings_v1", undefined, options),
@@ -459,7 +459,9 @@ export type BackupExportInputV1_Serialize = {
 	passphrase: string | null,
 };
 
-export type BackupExportResultV1 = {
+export type BackupExportResultV1 = BackupExportResultV1_Serialize | BackupExportResultV1_Deserialize;
+
+export type BackupExportResultV1_Deserialize = {
 	path: string,
 	archiveSha256: string,
 	/**  Decimal u64 archive byte length. */
@@ -472,6 +474,27 @@ export type BackupExportResultV1 = {
 	libraryItemsCount: number,
 	memoryItemsCount: number,
 	blobsCount: number,
+	/**  Pictures whose files are gone. Everything else was saved. */
+	blobsLost?: number,
+	/**  Decimal i64 Unix epoch milliseconds. */
+	exportedAtMs: string,
+};
+
+export type BackupExportResultV1_Serialize = {
+	path: string,
+	archiveSha256: string,
+	/**  Decimal u64 archive byte length. */
+	byteLen: string,
+	encrypted: boolean,
+	schemaVersion: number,
+	peopleCount: number,
+	storiesCount: number,
+	eventsCount: number,
+	libraryItemsCount: number,
+	memoryItemsCount: number,
+	blobsCount: number,
+	/**  Pictures whose files are gone. Everything else was saved. */
+	blobsLost: number,
 	/**  Decimal i64 Unix epoch milliseconds. */
 	exportedAtMs: string,
 };
@@ -3064,6 +3087,10 @@ export type SyncRunOutcomePayloadV1_Deserialize = {
 	pushedBundleSha256?: string | null,
 	blobsUploaded: number,
 	blobsDownloaded: number,
+	/**  Files that were gone or broken here and came back from the remote. */
+	blobsRestored?: number,
+	/**  Files that are gone here and on the remote. The rest was synced without them. */
+	blobsLost?: number,
 	bundlesApplied: number,
 	idempotentSkips: number,
 	eventsMerged: number,
@@ -3080,6 +3107,10 @@ export type SyncRunOutcomePayloadV1_Serialize = {
 	pushedBundleSha256: string | null,
 	blobsUploaded: number,
 	blobsDownloaded: number,
+	/**  Files that were gone or broken here and came back from the remote. */
+	blobsRestored: number,
+	/**  Files that are gone here and on the remote. The rest was synced without them. */
+	blobsLost: number,
 	bundlesApplied: number,
 	idempotentSkips: number,
 	eventsMerged: number,

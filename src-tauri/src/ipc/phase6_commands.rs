@@ -168,7 +168,14 @@ async fn blocking<T: Send + 'static>(f: impl FnOnce() -> s::Result<T> + Send + '
 
 pub(crate) async fn export(store: &StoryStore, input: BackupExportInputV1) -> s::Result<BackupExportResultV1> {
     let store = store.operation().await;
-    let snapshot = store.db.execute_control_write(backup::snapshot).await?;
+    let dir = store.data_dir.clone();
+    let (snapshot, blobs_lost) = store
+        .db
+        .execute_control_write(move |tx| {
+            let missing = backup::missing_blobs(tx, &dir)?;
+            Ok((backup::snapshot_without(tx, &missing)?, missing.len() as u32))
+        })
+        .await?;
     blocking(move || {
         let out = backup::export(snapshot, &store.data_dir, Path::new(&input.dest_path), input.passphrase.as_deref())?;
         let m = out.manifest;
@@ -184,6 +191,7 @@ pub(crate) async fn export(store: &StoryStore, input: BackupExportInputV1) -> s:
             library_items_count: m.library_items_count,
             memory_items_count: m.memory_items_count,
             blobs_count: m.blobs_count,
+            blobs_lost,
             exported_at_ms: m.exported_at_ms.to_string(),
         })
     })

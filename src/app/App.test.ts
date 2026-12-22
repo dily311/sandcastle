@@ -1957,6 +1957,21 @@ describe("앱 뼈대", () => {
 		});
 	});
 
+	it("동기화가 되찾은 그림과 잃은 그림의 수를 알린다", async () => {
+		const transport = createMockTransport();
+		const { commands } = transport;
+		await commands.syncConfigureV1({ targetKind: "folder", folderPath: "D:/Sync", passphrase: "pass" });
+		const snapshot = commands.taskSnapshotV1;
+		vi.spyOn(commands, "taskSnapshotV1").mockImplementation(async () => {
+			const now = await snapshot();
+			return { ...now, tasks: [{ ...now.tasks[0], id: "sync-1", createdAtMs: String(Date.now()), taskType: "sync_run_v1", status: "completed", resultText: JSON.stringify({ blobsRestored: 2, blobsLost: 1 }) }, ...now.tasks] } as never;
+		});
+		history.replaceState(null, "", "#/settings/sync");
+		render(App, { transport });
+		expect(await screen.findByText("없어졌던 그림 2장을 되찾았습니다.")).toBeInTheDocument();
+		expect(screen.getByRole("alert")).toHaveTextContent(/^그림 1장은/);
+	});
+
 	describe("라이브러리", () => {
 		async function open(hash: string) {
 			history.replaceState(null, "", hash);

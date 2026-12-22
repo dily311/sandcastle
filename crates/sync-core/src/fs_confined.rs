@@ -90,6 +90,10 @@ impl Directory {
     pub(crate) fn list(&self, max: usize) -> Result<Vec<String>> {
         self.0.list(max)
     }
+    pub(crate) fn len(&self, name: &str) -> Result<u64> {
+        leaf(name)?;
+        Ok(self.0.file(name)?.metadata()?.len())
+    }
     pub(crate) fn stream_hash(&self, name: &str, max: usize) -> Result<(u64, String)> {
         leaf(name)?;
         let mut file = self.0.file(name)?;

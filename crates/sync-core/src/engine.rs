@@ -101,6 +101,8 @@ pub struct Prepared {
     pushed: Option<String>,
     uploaded: u32,
     downloaded: u32,
+    restored: u32,
+    lost: u32,
     staged: Vec<Staged>,
 }
 impl Prepared {
@@ -149,7 +151,7 @@ impl Prepared {
         tx.execute("UPDATE sync_device_config SET last_sync_at_ms=?1,last_sync_status=?2,last_sync_error=NULL,updated_at=?1 WHERE id=1",(now,status))?;
         Ok(
             json!({"syncRunId":run_id,"targetKind":self.cfg.target_kind,"mode":self.mode,
-            "pushedBundleSha256":self.pushed,"blobsUploaded":self.uploaded,"blobsDownloaded":self.downloaded,
+            "pushedBundleSha256":self.pushed,"blobsUploaded":self.uploaded,"blobsDownloaded":self.downloaded,"blobsRestored":self.restored,"blobsLost":self.lost,
             "bundlesApplied":applied,"idempotentSkips":skips,"eventsMerged":events,"autoForksCreated":forks,
             "editConflictsRecorded":edits,"completedAtMs":now.to_string()}),
         )
@@ -246,6 +248,8 @@ pub async fn prepare_with_target(
         pushed: None,
         uploaded: 0,
         downloaded: 0,
+        restored: 0,
+        lost: 0,
         staged: vec![],
     };
     let mut run = Run {

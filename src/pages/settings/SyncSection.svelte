@@ -8,6 +8,7 @@
 	import RadioGroup from "$/ui/RadioGroup.svelte";
 	import TextField from "$/ui/TextField.svelte";
 	import { ago } from "$/ui/time";
+	import { parse } from "$/app/people";
 	import Group from "./Group.svelte";
 	import Row from "./Row.svelte";
 	import Section from "./Section.svelte";
@@ -26,6 +27,11 @@
 
 	const run = $derived(tasks.snapshot?.tasks.filter(task => task.taskType.startsWith("sync")).reduce<NonNullable<typeof tasks.snapshot>["tasks"][number] | undefined>((a, b) => (!a || BigInt(b.createdAtMs) > BigInt(a.createdAtMs) ? b : a), undefined));
 	const running = $derived(run?.status === "pending" || run?.status === "running");
+	/** Pictures the last run brought back, and those it found nowhere. */
+	const pictures = $derived.by(() => {
+		const { blobsRestored, blobsLost } = parse((run?.status === "completed" && run.resultText) || "{}");
+		return { restored: Number(blobsRestored) || 0, lost: Number(blobsLost) || 0 };
+	});
 	const stamp = $derived(`${run?.id}:${run?.status}`);
 	let seen = "";
 	$effect(() => {
@@ -118,6 +124,8 @@
 		{#if status.targetKind !== "none"}
 			<Group>
 				<Row label={t("sync.now")} help={status.lastSyncAtMs ? t("sync.last", { time: ago(Number(status.lastSyncAtMs), language()) }) : t("sync.never")}><Button look="primary" disabled={!ready || running} onclick={() => (status!.lastSyncAtMs ? sync() : (asking = true))}>{t(running ? "sync.running" : "sync.start")}</Button></Row>
+				{#if pictures.restored}<p class="note">{t("sync.restored", { count: String(pictures.restored) })}</p>{/if}
+				{#if pictures.lost}<p role="alert" class="problem">{t("sync.lost", { count: String(pictures.lost) })}</p>{/if}
 				{#if status.lastSyncError}<p role="alert" class="problem">{status.lastSyncError}</p>{/if}
 			</Group>
 		{/if}
@@ -150,6 +158,9 @@
 	p {
 		color: var(--text-secondary);
 		font-size: var(--fs-caption);
+	}
+	.note {
+		padding-bottom: var(--space-3);
 	}
 	.problem {
 		padding-bottom: var(--space-3);
