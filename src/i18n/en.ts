@@ -962,4 +962,8 @@ export const en: Record<keyof typeof ko, string> = {
 	"people.unfavorite": "Remove from favorites",
 	"people.exportPng": "Export as picture card (PNG)",
 	"people.exportJson": "Export as JSON",
+	"chapters.ask": "Let the AI write it",
+	"chapters.asking": "Reading and writing…",
+	"chapters.askFailed": "Could not write the summary",
+	"prompts.chapterSummary": "Chapter summary ({{language}})",
 };

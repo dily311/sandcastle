@@ -36,7 +36,7 @@ pub(crate) mod sync_jobs;
 #[path = "task_envelope.rs"]
 pub(crate) mod task_envelope;
 use prompt::prepare;
-pub(crate) use prompt::{preview_prompt, preview_recall};
+pub(crate) use prompt::{chapter_text, preview_prompt, preview_recall};
 const CHECKPOINT_INTERVAL: std::time::Duration = std::time::Duration::from_secs(1);
 /// Pictures that go with one message, and also how many of the latest ones the model is shown.
 const MAX_ATTACHMENTS: usize = 4;

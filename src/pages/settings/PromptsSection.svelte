@@ -12,7 +12,7 @@
 	const groups: { title: "prompts.writing" | "prompts.narrators" | "prompts.memory" | "prompts.tools"; keys: (keyof Prompts)[] }[] = [
 		{ title: "prompts.writing", keys: ["ghostwrite", "continueReply", "regenerateReply", "handoffRecap", "variables", "cards"] },
 		{ title: "prompts.narrators", keys: ["narratorOmniscient", "narratorLimited", "narratorObserver", "narratorFirstPerson"] },
-		{ title: "prompts.memory", keys: ["memoryExtract", "memoryCompress"] },
+		{ title: "prompts.memory", keys: ["memoryExtract", "memoryCompress", "chapterSummary"] },
 		{ title: "prompts.tools", keys: ["proactiveDm", "stickers", "translate", "imagePrompt"] },
 	];
 	let resetting = $state(false);

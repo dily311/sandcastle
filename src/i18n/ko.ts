@@ -960,4 +960,8 @@ export const ko = {
 	"people.unfavorite": "즐겨찾기 풀기",
 	"people.exportPng": "그림 카드(PNG)로 내보내기",
 	"people.exportJson": "JSON으로 내보내기",
+	"chapters.ask": "AI에게 쓰게 하기",
+	"chapters.asking": "읽고 쓰는 중…",
+	"chapters.askFailed": "요약을 쓰지 못했습니다",
+	"prompts.chapterSummary": "챕터 요약 ({{language}})",
 };

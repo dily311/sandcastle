@@ -160,6 +160,7 @@
 		padding: var(--space-1) var(--space-3) var(--space-3);
 		/* Fields stand out from the block. */
 		--bg-main: var(--bg-sunken);
+		--field: var(--bg-sunken);
 	}
 	.body span {
 		color: var(--text-secondary);

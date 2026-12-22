@@ -34,6 +34,8 @@ pub struct UtilityPromptsV1 {
     /// `{{language}}` is the target.
     pub translate: String,
     pub image_prompt: String,
+    /// `{{language}}` is the language of the app.
+    pub chapter_summary: String,
 }
 
 impl Default for UtilityPromptsV1 {
@@ -54,6 +56,7 @@ impl Default for UtilityPromptsV1 {
             narrator_observer: "Tell the story in the third person like a camera beside {{focus}}. Report only what could be seen and heard there. Never state a thought or feeling, not even of {{focus}}: let faces, actions, and words show them. Never decide what {{user}} says or does, and leave room for {{user}} to act.".into(),
             narrator_first_person: "Tell the story in the first person, in the voice of {{focus}}. Tell only what {{focus}} sees, hears, remembers, thinks, and feels, and let that voice misjudge people when {{focus}} would. Never decide what {{user}} says or does, and leave room for {{user}} to act.".into(),
             translate: "Translate the message into {{language}}. Keep names, tone, line breaks, and markup such as *asterisks* and HTML tags. Output only the translation.".into(),
+            chapter_summary: "Summarize this chapter of a story in {{language}}, in at most eight sentences, in the past tense. Keep who did and said what, what changed between people, promises, places, and anything a later chapter may need. Only what happened: no judgement, no guesses, no heading. Output only the summary.".into(),
             image_prompt: "Describe the last moment of this scene as one English image prompt of comma-separated phrases: who is visible, looks, clothes, pose, expression, place, light, and mood. Leave out names, dialogue, and anything unseen. Output only the prompt.".into(),
         }
     }
@@ -183,6 +186,7 @@ pub struct UtilityPromptsPatchV1 {
     pub narrator_first_person: Option<String>,
     pub translate: Option<String>,
     pub image_prompt: Option<String>,
+    pub chapter_summary: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, Type)]
@@ -334,6 +338,9 @@ impl AppSettingsService {
             }
             if let Some(v) = p.translate {
                 next.utility_prompts.translate = if v.trim().is_empty() { defs.translate } else { v };
+            }
+            if let Some(v) = p.chapter_summary {
+                next.utility_prompts.chapter_summary = if v.trim().is_empty() { defs.chapter_summary } else { v };
             }
             if let Some(v) = p.image_prompt {
                 next.utility_prompts.image_prompt = if v.trim().is_empty() { defs.image_prompt } else { v };

@@ -50,6 +50,24 @@ pub async fn image_generate_v1(state: State<'_, AppState>, input: ImageGenerateI
     run(&state, |store| async move { media::draw(&store, input).await }).await
 }
 
+/// Writes a summary of one chapter. `chapter_seq` 0 is what came before the first chapter.
+#[tauri::command]
+#[specta::specta]
+pub async fn chapter_summarize_v1(
+    state: State<'_, AppState>,
+    story_id: String,
+    chapter_seq: String,
+    profile_id: String,
+    model_override: Option<String>,
+) -> Result<String, IpcErrorV1> {
+    let (story, seq, profile) = (required(story_id)?, decimal(chapter_seq)?, required(profile_id)?);
+    let model = normalize_optional_id(model_override);
+    run(&state, move |store| async move {
+        media::summarize_chapter(&store, story, seq, profile, model).await
+    })
+    .await
+}
+
 /// Writes an image prompt for the scene that ends at `seq`.
 #[tauri::command]
 #[specta::specta]

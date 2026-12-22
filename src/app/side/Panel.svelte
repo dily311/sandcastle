@@ -9,6 +9,7 @@
 
 <style>
 	.panel {
+		--field: var(--bg-main);
 		display: flex;
 		flex-direction: column;
 		gap: var(--space-5);

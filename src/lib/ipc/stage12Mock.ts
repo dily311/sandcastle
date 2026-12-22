@@ -83,6 +83,7 @@ const defaultUtilityPrompts = () => ({
 	variables: "Current story state: {{variables}}",
 	cards: "Available cards: {{cards}}",
 	translate: "Translate into {{language}}.",
+	chapterSummary: "Summarize this chapter in {{language}}.",
 	imagePrompt: "Describe the scene as an image prompt.",
 });
 
@@ -275,6 +276,7 @@ export function createStage12MockHandlers(requireStoryReady: () => void): Stage1
 					variables: patch.utilityPrompts?.variables ?? settings.utilityPrompts.variables,
 					cards: patch.utilityPrompts?.cards ?? settings.utilityPrompts.cards,
 					translate: patch.utilityPrompts?.translate ?? settings.utilityPrompts.translate,
+					chapterSummary: patch.utilityPrompts?.chapterSummary ?? settings.utilityPrompts.chapterSummary,
 					imagePrompt: patch.utilityPrompts?.imagePrompt ?? settings.utilityPrompts.imagePrompt,
 				},
 			};

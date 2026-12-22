@@ -100,7 +100,7 @@
 		min-height: 0;
 		overflow-y: auto;
 		font-size: var(--fs-secondary);
-		--bg-main: var(--bg-sunken);
+		--field: var(--bg-sunken);
 	}
 	form {
 		display: flex;
@@ -121,6 +121,7 @@
 		resize: vertical;
 	}
 	article {
+		--field: var(--bg-main);
 		display: flex;
 		flex-direction: column;
 		gap: var(--space-2);

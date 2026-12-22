@@ -26,7 +26,7 @@
 		padding: 0 2rem 0 var(--space-3);
 		border: 0;
 		border-radius: var(--radius-sm);
-		background: var(--bg-main);
+		background: var(--field, var(--bg-main));
 		font-size: var(--fs-secondary);
 		font-weight: var(--fw-medium);
 		text-overflow: ellipsis;

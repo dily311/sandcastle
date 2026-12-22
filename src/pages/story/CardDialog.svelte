@@ -197,7 +197,6 @@
 		align-items: center;
 		justify-content: space-between;
 		gap: var(--space-1) var(--space-3);
-		--bg-main: var(--bg-sunken);
 	}
 	.pictures {
 		display: flex;

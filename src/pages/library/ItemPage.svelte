@@ -41,6 +41,7 @@
 
 <style>
 	article {
+		--field: var(--bg-sunken);
 		display: flex;
 		flex-direction: column;
 		gap: var(--space-4);
@@ -66,6 +67,7 @@
 		font-size: var(--fs-secondary);
 	}
 	.sheet {
+		--field: var(--bg-main);
 		padding-top: var(--space-3);
 		border-radius: var(--radius-md);
 		background: var(--bg-sidebar);

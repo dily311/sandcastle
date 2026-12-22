@@ -140,6 +140,8 @@ export const commands = {
 	imageGenerateV1: (input: ImageGenerateInputV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<ImageGenerateResultV1_Serialize>("image_generate_v1", { input }, options),
 	/**  Writes an image prompt for the scene that ends at `seq`. */
 	imagePromptV1: (storyId: string, seq: string, options?: InvokeOptions) => __TAURI_INVOKE<string>("image_prompt_v1", { storyId, seq }, options),
+	/**  Writes a summary of one chapter. `chapter_seq` 0 is what came before the first chapter. */
+	chapterSummarizeV1: (storyId: string, chapterSeq: string, profileId: string, modelOverride: string | null, options?: InvokeOptions) => __TAURI_INVOKE<string>("chapter_summarize_v1", { storyId, chapterSeq, profileId, modelOverride }, options),
 	storyListCastV1: (storyId: string, options?: InvokeOptions) => __TAURI_INVOKE<CastMemberV1[]>("story_list_cast_v1", { storyId }, options),
 	storyAddCastMemberV1: (storyId: string, personId: string, options?: InvokeOptions) => __TAURI_INVOKE<CastMemberV1[]>("story_add_cast_member_v1", { storyId, personId }, options),
 	storyRemoveCastMemberV1: (storyId: string, personId: string, options?: InvokeOptions) => __TAURI_INVOKE<CastMemberV1[]>("story_remove_cast_member_v1", { storyId, personId }, options),
@@ -3691,6 +3693,7 @@ export type UtilityPromptsPatchV1_Deserialize = {
 	narratorFirstPerson?: string | null,
 	translate?: string | null,
 	imagePrompt?: string | null,
+	chapterSummary?: string | null,
 };
 
 export type UtilityPromptsPatchV1_Serialize = {
@@ -3710,6 +3713,7 @@ export type UtilityPromptsPatchV1_Serialize = {
 	narratorFirstPerson: string | null,
 	translate: string | null,
 	imagePrompt: string | null,
+	chapterSummary: string | null,
 };
 
 export type UtilityPromptsV1 = UtilityPromptsV1_Serialize | UtilityPromptsV1_Deserialize;
@@ -3736,6 +3740,8 @@ export type UtilityPromptsV1_Deserialize = {
 	/**  `{{language}}` is the target. */
 	translate?: string,
 	imagePrompt?: string,
+	/**  `{{language}}` is the language of the app. */
+	chapterSummary?: string,
 };
 
 export type UtilityPromptsV1_Serialize = {
@@ -3760,6 +3766,8 @@ export type UtilityPromptsV1_Serialize = {
 	/**  `{{language}}` is the target. */
 	translate: string,
 	imagePrompt: string,
+	/**  `{{language}}` is the language of the app. */
+	chapterSummary: string,
 };
 
 export type VariableStepV1 = VariableStepV1_Serialize | VariableStepV1_Deserialize;

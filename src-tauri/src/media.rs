@@ -364,6 +364,24 @@ pub async fn describe_scene(store: &StoryStore, story: String, seq: i64) -> s::R
     write_text(store, &chosen, settings.utility_prompts.image_prompt, scene).await
 }
 
+/// Writes what happened in the chapter that starts at `seq`. 0 is what came before the first one. Asked for by a press, so it needs no switch.
+pub async fn summarize_chapter(store: &StoryStore, story: String, seq: i64, profile_id: String, model: Option<String>) -> s::Result<String> {
+    let settings = store.settings.get();
+    let choice = MediaChoiceV1 {
+        enabled: true,
+        profile_id: Some(profile_id),
+        model: model.unwrap_or_default(),
+    };
+    let chosen = choose(store, &choice).await?;
+    let chapter = store.db.execute_read(move |tx| crate::generation::chapter_text(tx, &story, seq)).await?;
+    if chapter.is_empty() {
+        return Err(s::INVALID);
+    }
+    let language = if settings.language == "en" { "English" } else { "Korean" };
+    let system = settings.utility_prompts.chapter_summary.replace("{{language}}", language);
+    write_text(store, &chosen, system, chapter).await
+}
+
 #[cfg(test)]
 #[path = "media_tests.rs"]
 mod tests;

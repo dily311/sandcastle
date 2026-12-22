@@ -20,6 +20,7 @@
 
 	let { story }: { story: Story } = $props();
 	const app = useApp();
+	const { commands } = app;
 	const chronicle = createChronicle(app, () => story);
 	const notes = $derived(chapterNotesOf(story));
 	/** The latest chapter is open until another one is picked. */
@@ -35,6 +36,21 @@
 	const reader = $derived(app.readerOf(story.id));
 	const bookmarks = $derived(app.marks.of(story.id));
 	const wordsOf = (seq: string) => plain(chronicle.events.find(e => e.seq === seq)?.body ?? "");
+	/** The chapter whose summary is being written by the model. */
+	let asking = $state<string | null>(null);
+	async function writeFor(seq: string) {
+		const choice = app.generation(story.id);
+		if (!choice || asking) return;
+		asking = seq;
+		try {
+			const text = await commands.chapterSummarizeV1(story.id, seq, choice.profile.id, choice.model);
+			if (editing === seq) draft = text;
+			else void summarize(seq, { text });
+		} catch (error) {
+			showError(t("chapters.askFailed"), error);
+		}
+		asking = null;
+	}
 	const name = (section: Section) => section.title || t("chapters.opening");
 	const save = (change: Partial<typeof notes>) => app.patchStoryMeta(story.id, { chapters: { ...notes, ...change } });
 	const summarize = (seq: string, change: Partial<{ text: string; off: boolean }>) => save({ summaries: { ...notes.summaries, [seq]: { ...(notes.summaries[seq] ?? { text: "", off: false }), ...change } } });
@@ -48,7 +64,6 @@
 		}
 		app.touch();
 	}
-	const { commands } = app;
 	/** A chapter can start at any moment, or with what comes next. */
 	const places = $derived([{ value: "", label: t("chapters.next") }, ...chronicle.moments.toReversed().map(m => ({ value: m.after, label: m.title, detail: when(m.from, language()) }))]);
 	function ask(rename: Section | null) {
@@ -99,6 +114,7 @@
 							<div class="actions">
 								<Button look="primary" onclick={() => (void summarize(section.seq, { text: draft.trim() }), (editing = null))}>{t("common.save")}</Button>
 								<Button onclick={() => (editing = null)}>{t("common.cancel")}</Button>
+								{#if app.generation(story.id) && section.moments.length}<Button disabled={asking !== null} onclick={() => writeFor(section.seq)}>{t(asking === section.seq ? "chapters.asking" : "chapters.ask")}</Button>{/if}
 							</div>
 						{:else}
 							<div class="summary">
@@ -248,6 +264,9 @@
 	.summary {
 		font-size: var(--fs-secondary);
 		white-space: pre-line;
+	}
+	.actions {
+		flex-wrap: wrap;
 	}
 	.actions,
 	.use {

@@ -144,6 +144,15 @@ async fn a_finished_chapter_is_told_by_its_summary_and_latest_lines() {
     };
     assert_eq!((recent(99), recent(5)), (10, 5));
     let first = |text: &str, off: bool| json!({"summaries":{"0":{"text":text,"off":off}}});
+    let texts = env
+        .store
+        .db
+        .execute_read(|tx| Ok((chapter_text(tx, "s", 0)?, chapter_text(tx, "s", 15)?, chapter_text(tx, "s", 99).is_err())))
+        .await
+        .unwrap();
+    assert!(texts.0.contains("line 01"), "{}", texts.0);
+    assert!(texts.0.contains("line 12") && !texts.0.contains("after one"));
+    assert!(texts.1.contains("after one") && !texts.1.contains("line 12") && !texts.1.contains("Second") && texts.2);
     let told = summarize(&env, first("They met at sea.", false)).await;
     assert!(told.contains("Chapter summary: They met at sea."), "{told}");
     assert!(!told.contains("line 07") && told.contains("line 08") && told.contains("after two"), "{told}");

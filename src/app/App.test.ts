@@ -973,6 +973,8 @@ describe("앱 뼈대", () => {
 			expect(await main.findByRole("heading", { level: 2, name: "비 갠 뒤" })).toBeInTheDocument();
 			await press(/첫 부분/);
 			await press("요약 쓰기");
+			await press("AI에게 쓰게 하기");
+			await waitFor(() => expect(side.getByRole("textbox", { name: "요약" })).toHaveValue("둘은 서점에서 만나기로 했다."));
 			await type(side as never, "요약", "서점에서 만나기로 했다.");
 			await press("저장");
 			await waitFor(async () => expect((await meta()).chapters.summaries["0"]).toEqual({ text: "서점에서 만나기로 했다.", off: false }));

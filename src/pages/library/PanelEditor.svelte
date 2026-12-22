@@ -102,7 +102,7 @@
 		padding: var(--space-3) var(--space-4);
 		border-radius: var(--radius-md);
 		background: var(--bg-sunken);
-		--bg-sunken: var(--bg-main);
+		--field: var(--bg-main);
 	}
 	.top {
 		display: grid;

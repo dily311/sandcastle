@@ -121,6 +121,7 @@
 
 <style>
 	.page {
+		--field: var(--bg-sunken);
 		display: flex;
 		flex: 1;
 		flex-direction: column;

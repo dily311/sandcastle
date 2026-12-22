@@ -192,14 +192,7 @@ impl Chapters {
     /// Puts the summary of a finished chapter in place of all but its latest entries.
     /// A summary tells everything in the chapter, so it is only for those who know all of it.
     fn condense(&self, keep: usize, all: &[s::EventRecord], mut known: Vec<s::EventRecord>) -> Vec<s::EventRecord> {
-        let mut starts: Vec<_> = all
-            .iter()
-            .filter(|e| e.kind == CHAPTER)
-            .map(s::parse_chapter_marker)
-            .map(|m| (m.after_seq, m.seq, m.title))
-            .collect();
-        starts.sort();
-        starts.insert(0, (0, 0, String::new()));
+        let starts = chapter_starts(all);
         for pair in starts.windows(2) {
             let ((from, seq, title), until) = (&pair[0], pair[1].0);
             let Some(summary) = self.summaries.get(&seq.to_string()).filter(|c| !c.off && !c.text.trim().is_empty()) else {
@@ -228,6 +221,30 @@ impl Chapters {
         }
         known
     }
+}
+/// Where chapters begin, as the entry before, their own `seq`, and their title.
+fn chapter_starts(all: &[s::EventRecord]) -> Vec<(i64, i64, String)> {
+    let mut starts: Vec<_> = all
+        .iter()
+        .filter(|e| e.kind == CHAPTER)
+        .map(s::parse_chapter_marker)
+        .map(|m| (m.after_seq, m.seq, m.title))
+        .collect();
+    starts.sort();
+    starts.insert(0, (0, 0, String::new()));
+    starts
+}
+/// Everything said in one chapter, line by line.
+pub(crate) fn chapter_text(tx: &Tx<'_>, story: &str, seq: i64) -> s::Result<String> {
+    let all = s::timeline(tx, story, Some("scene"), &[], u32::MAX)?.events;
+    let starts = chapter_starts(&all);
+    let at = starts.iter().position(|c| c.1 == seq).ok_or(s::EVENT_NOT_FOUND)?;
+    let (from, until) = (starts[at].0, starts.get(at + 1).map_or(i64::MAX, |c| c.0));
+    let lines = all.iter().filter(|e| e.seq > from && e.seq <= until && !is_note(e)).map(|e| {
+        let name = e.actor_name.as_deref().unwrap_or("Narration");
+        format!("{name}: {}", tavern::event_text(&e.body))
+    });
+    Ok(lines.collect::<Vec<_>>().join("\n\n"))
 }
 /// Bookkeeping that is not part of what happened.
 fn is_note(e: &s::EventRecord) -> bool {

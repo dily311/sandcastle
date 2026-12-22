@@ -14,6 +14,7 @@
 		font-weight: var(--fw-bold);
 	}
 	div {
+		--field: var(--bg-main);
 		padding: var(--space-2) var(--space-5);
 		border-radius: var(--radius-md);
 		background: var(--bg-sunken);

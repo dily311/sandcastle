@@ -36,6 +36,8 @@
 		background: var(--overlay);
 	}
 	.body {
+		/* What people fill in stands out from the page. */
+		--field: var(--bg-sunken);
 		display: flex;
 		flex-direction: column;
 		gap: var(--space-4);

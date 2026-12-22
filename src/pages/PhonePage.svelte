@@ -37,7 +37,7 @@
 		padding: var(--space-2) var(--space-3) var(--space-3);
 	}
 	.which {
-		--bg-main: var(--bg-sunken);
+		--field: var(--bg-sunken);
 	}
 	.device {
 		flex: 1;

@@ -20,7 +20,7 @@
 		display: flex;
 		padding: 0.1875rem;
 		border-radius: var(--radius-sm);
-		background: var(--bg-main);
+		background: var(--field, var(--bg-main));
 	}
 	label {
 		position: relative;
