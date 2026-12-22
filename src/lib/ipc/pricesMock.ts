@@ -38,7 +38,8 @@ export function createPricesMockHandlers(
 			const found = profile(id);
 			if (found.providerKind === "fake") return [model("fake-v1", "built_in", price(0, 0))];
 			if (!found.hasSecret) throw { code: "SECRET_MISSING", message: "SECRET_MISSING", retryable: false } satisfies IpcErrorV1;
-			return listed.map(m => describe(id, m));
+			const added = [...saved.keys()].filter(key => key.startsWith(`${id} `)).map(key => key.slice(id.length + 1)).filter(name => !listed.some(m => m.id === name));
+			return [...added.map(name => ({ ...model(name, "unknown", null), contextTokens: null, maxOutputTokens: null })), ...listed].map(m => describe(id, m));
 		},
 		providerModelPriceV1: async (id, name) => {
 			const fake = profile(id).providerKind === "fake";

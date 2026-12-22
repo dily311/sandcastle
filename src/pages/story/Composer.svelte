@@ -55,7 +55,7 @@
 			<textarea bind:this={field} bind:value={text} rows="1" aria-label={t("story.input")} placeholder={t("story.input")} {onkeydown}></textarea>
 			<div class="tools">
 				<Menu icon="plus" label={t("story.add")} items={[{ label: t("story.addCastMore"), run: () => (adding = true) }]} />
-				{#if cast.length > 1}
+				{#if cast.length > 1 && app.telling(story.id).view === "characters"}
 					<Select label={t("story.target")} value={target ?? ""} options={[{ value: "", label: t("story.everyone") }, ...cast.map(p => ({ value: p.id, label: p.name }))]} onchange={id => (target = id || null)} />
 				{/if}
 				<span class="go" class:writing>

@@ -958,6 +958,7 @@ pub async fn slash_execute_v1(state: State<'_, AppState>, input: SlashExecuteInp
                     group_secret_filter: false,
                     temperature_milli: None,
                     thinking_level: None,
+                    narrator: None,
                     action,
                 },
             )

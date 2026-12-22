@@ -64,7 +64,17 @@ fn describe(profile: &p::ProviderProfile, model: p::ListedModel) -> CatalogModel
 pub async fn provider_model_catalog_v1(state: State<'_, AppState>, profile_id: String) -> Result<Vec<CatalogModelV1>, IpcErrorV1> {
     let store = ready(&state)?;
     let (profile, models) = crate::generation::catalog(store, required(profile_id)?).await.map_err(|e| track(&state, e))?;
-    Ok(models.into_iter().map(|m| describe(&profile, m)).collect())
+    // Models someone added by name, which the provider does not list.
+    let added = profile
+        .prices
+        .keys()
+        .filter(|id| !models.iter().any(|m| m.id == **id))
+        .map(|id| p::ListedModel {
+            id: id.clone(),
+            ..Default::default()
+        });
+    let added: Vec<_> = added.collect();
+    Ok(added.into_iter().chain(models).map(|m| describe(&profile, m)).collect())
 }
 
 /// What a call to one model would be budgeted with, without asking the provider.

@@ -27,26 +27,33 @@
 </script>
 
 <section>
-	<h2>{t("side.memo")} <small>{t("side.memoHelp")}</small></h2>
+	<h2>{t("side.memo")}</h2>
 	<textarea rows="4" bind:value={memo} aria-label={t("side.memo")} placeholder={t("side.memoPlaceholder")} onblur={save}></textarea>
 </section>
 <section>
 	<h2>{t("side.authorNote")}</h2>
-	<textarea class="sent" rows="4" bind:value={text} aria-label={t("side.authorNote")} placeholder={t("side.authorNotePlaceholder")} onblur={save}></textarea>
-	<div class="depth"><label for="{id}-depth">{t("side.depth")}</label><input id="{id}-depth" type="number" min="0" max={DEEPEST} bind:value={depth} onblur={() => ((depth = deep), save())} /><Hint label={t("side.aboutDepth")} text={t("side.depthHelp")} /></div>
+	<textarea rows="4" bind:value={text} aria-label={t("side.authorNote")} placeholder={t("side.authorNotePlaceholder")} onblur={save}></textarea>
+	<div class="depth"><span><label for="{id}-depth">{t("side.depth")}</label><Hint label={t("side.aboutDepth")} text={t("side.depthHelp")} /></span><input id="{id}-depth" type="number" min="0" max={DEEPEST} bind:value={depth} onblur={() => ((depth = deep), save())} /></div>
 </section>
 
 <style>
-	/* Goes to the AI, unlike the memo. */
-	section .sent {
-		background: var(--accent-soft);
-	}
 	.depth {
 		display: grid;
-		grid-template-columns: 4rem 5.5rem auto;
-		justify-content: start;
+		grid-template-columns: 4rem 5.5rem;
 		align-items: center;
 		gap: var(--space-2);
 		font-size: var(--fs-secondary);
+	}
+	.depth span {
+		display: flex;
+		align-items: center;
+	}
+	.depth :global(button[aria-haspopup]) {
+		width: 1.5rem;
+		height: 1.5rem;
+	}
+	.depth :global(button[aria-haspopup] svg) {
+		width: 0.875rem;
+		height: 0.875rem;
 	}
 </style>

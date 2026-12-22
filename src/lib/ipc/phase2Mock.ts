@@ -85,7 +85,7 @@ function normalizeStartInput(input: StartGenerateInput) {
 	const channel = requireText(input.channel, "channel");
 	const profileId = requireText(input.profileId, "profileId");
 	const speakerIds = [...new Set((input.speakerIds ?? []).map(s => s.trim()).filter(Boolean))];
-	if (speakerIds.length === 0 && channel !== "scene") {
+	if (speakerIds.length === 0 && !input.narrator) {
 		throw { code: "VALIDATION_ERROR", message: "speakerIds must contain at least one ID", retryable: false } satisfies IpcErrorV1;
 	}
 	const audienceIds = [...new Set((input.audienceIds ?? []).map(s => s.trim()).filter(Boolean))];
@@ -98,6 +98,7 @@ function normalizeStartInput(input: StartGenerateInput) {
 		throw { code: "VALIDATION_ERROR", message: "temperatureMilli must be an integer in 0..=2000", retryable: false } satisfies IpcErrorV1;
 	}
 	return {
+		narrator: input.narrator ?? null,
 		requestId,
 		storyId,
 		channel,
@@ -251,7 +252,7 @@ export function createPhase2MockHandlers(
 					attemptId,
 					storyId: input.storyId,
 					channel: input.channel,
-					actorId: input.speakerIds[0] ?? null,
+					actorId: input.narrator ? null : input.speakerIds[0],
 					audienceIds: input.audienceIds.length > 0 ? input.audienceIds : input.speakerIds,
 					content: fullText,
 					conflictReason: "channel_advanced",
@@ -277,7 +278,7 @@ export function createPhase2MockHandlers(
 					uid: eventUid,
 					channel: input.channel,
 					kind: "message",
-					actorId: input.speakerIds[0] ?? null,
+					actorId: input.narrator ? null : input.speakerIds[0],
 					body: fullText,
 					audienceIds: input.audienceIds.length > 0 ? input.audienceIds : input.speakerIds,
 				});

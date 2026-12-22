@@ -36,7 +36,7 @@
 		align-items: center;
 		max-width: 100%;
 		border-radius: 0.375rem;
-		background: var(--accent-soft);
+		background: var(--bg-active);
 		font-size: var(--fs-caption);
 	}
 	.chip span {

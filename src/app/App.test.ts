@@ -430,7 +430,7 @@ describe("앱 뼈대", () => {
 			await say("숲길을 걷는다");
 			await fireEvent.click(main.getByRole("button", { name: "보내기" }));
 			expect(await main.findByText(/ready to continue the scene/)).toBeInTheDocument();
-			expect(start.mock.calls[0][0]).toMatchObject({ speakerIds: [], groupSecretFilter: false });
+			expect(start.mock.calls[0][0]).toMatchObject({ speakerIds: [], groupSecretFilter: false, narrator: { view: "omniscient", focusId: null } });
 			expect(start.mock.calls[0][0].audienceIds).toEqual([start.mock.calls[0][0].userActorId]);
 		});
 
@@ -527,6 +527,17 @@ describe("앱 뼈대", () => {
 			await fireEvent.click(side.getByRole("button", { name: /^모델:/ }));
 			await fireEvent.click(await side.findByRole("option", { name: /mock\/offered/ }));
 			expect(await side.findByText("mock/offered")).toBeInTheDocument();
+			await fireEvent.click(side.getByRole("button", { name: /^모델:/ }));
+			await fireEvent.click(side.getByRole("button", { name: "모델 추가" }));
+			const form = within(side.getByRole("group", { name: "모델 추가" }));
+			await fireEvent.input(form.getByRole("textbox", { name: "모델 이름" }), { target: { value: "my/tune" } });
+			expect(form.getByRole("button", { name: "더하기" })).toBeDisabled();
+			for (const [i, price] of ["0.2", "0.8"].entries()) await fireEvent.input(form.getAllByRole("textbox")[i + 1], { target: { value: price } });
+			await fireEvent.click(form.getByRole("button", { name: "더하기" }));
+			await fireEvent.click(await side.findByRole("button", { name: "모델: my/tune" }));
+			expect(await side.findByRole("option", { name: /my\/tune/ })).toHaveAttribute("aria-selected", "true");
+			await fireEvent.click(side.getByRole("option", { name: /mock\/offered/ }));
+			await side.findByRole("button", { name: "모델: mock/offered" });
 			const stories = await transport.commands.storyListV1(false);
 			expect(stories.find(s => s.id === "story-root")!.metaJson).toContain("mock/offered");
 			expect((await transport.commands.providerListProfilesV1()).every(p => p.defaultModel !== "mock/offered")).toBe(true);
@@ -577,6 +588,42 @@ describe("앱 뼈대", () => {
 			await fireEvent.click(await side.findByRole("button", { name: "항구 마을 빼기" }));
 			await waitFor(async () => expect(await books()).toBe(before));
 			expect(side.queryByRole("button", { name: "항구 마을 빼기" })).toBeNull();
+		});
+
+		it("서술 방식을 고르면 답을 쓰는 이와 아는 범위가 바뀐다", async () => {
+			const { transport, side } = await open();
+			const start = vi.spyOn(transport.commands, "generateStartV1");
+			const main = within(screen.getByRole("main"));
+			const send = async () => {
+				const before = start.mock.calls.length;
+				await waitFor(() => expect(main.getByRole("button", { name: "이어 가기" })).toBeInTheDocument());
+				await fireEvent.click(main.getByRole("button", { name: "이어 가기" }));
+				await waitFor(() => expect(start).toHaveBeenCalledTimes(before + 1));
+				return start.mock.lastCall![0];
+			};
+			expect((await send()).narrator).toBeNull();
+			await fireEvent.click(side.getByRole("button", { name: "서술: 등장인물이 직접" }));
+			await fireEvent.click(side.getByRole("option", { name: /3인칭 제한 시점/ }));
+			await fireEvent.click(await side.findByRole("button", { name: "시점 인물: Me" }));
+			await fireEvent.click(side.getByRole("option", { name: /Yuna/ }));
+			await side.findByRole("button", { name: "시점 인물: Yuna" });
+			expect((await send()).narrator).toEqual({ view: "limited", focusId: "person-yuna" });
+			await fireEvent.click(side.getByRole("button", { name: /^서술:/ }));
+			await fireEvent.click(side.getByRole("option", { name: /전지적/ }));
+			await waitFor(() => expect(side.queryByRole("button", { name: /^시점 인물/ })).toBeNull());
+			expect((await send()).narrator).toEqual({ view: "omniscient", focusId: null });
+		});
+
+		it("등장인물을 더할 때 지금까지의 이야기를 알게 할 수 있다", async () => {
+			const { transport, side } = await open();
+			const append = vi.spyOn(transport.commands, "storyAppendEventV1");
+			await fireEvent.click(side.getByRole("button", { name: "등장인물 더하기" }));
+			const dialog = within(screen.getByRole("dialog"));
+			await fireEvent.click(dialog.getByRole("switch", { name: "지금까지의 이야기를 알고 있음" }));
+			await fireEvent.click(dialog.getByRole("button", { name: /Minji/ }));
+			expect(await within(screen.getByRole("main")).findByText("Minji · 지금까지의 이야기를 알게 됨")).toBeInTheDocument();
+			expect(append.mock.calls[0][0]).toMatchObject({ kind: "caught_up", actorId: "person-minji", channel: "scene" });
+			expect(JSON.parse(append.mock.calls[0][0].metaJson!)).toEqual({ from: "person-me" });
 		});
 
 		it("정규식을 더하고, 끄고, 순서를 바꾸고, 지운다", async () => {

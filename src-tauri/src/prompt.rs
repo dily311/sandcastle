@@ -21,11 +21,19 @@ struct Guidance {
     handoff: Option<String>,
     stickers: String,
     variables: String,
-    narrator: String,
+    narrators: [String; 4],
     /// Absent while story cards are off.
     cards: Option<String>,
 }
 impl Guidance {
+    fn narrator(&self, view: NarratorViewV1) -> &str {
+        &self.narrators[match view {
+            NarratorViewV1::Omniscient => 0,
+            NarratorViewV1::Limited => 1,
+            NarratorViewV1::Observer => 2,
+            NarratorViewV1::FirstPerson => 3,
+        }]
+    }
     fn new(settings: crate::app_settings::AppSettingsV1) -> Self {
         let prompts = settings.utility_prompts;
         let handoff = prompts.handoff_recap.trim();
@@ -34,7 +42,12 @@ impl Guidance {
             handoff: (!handoff.is_empty() && handoff != standard.trim()).then(|| handoff.to_owned()),
             stickers: prompts.stickers,
             variables: prompts.variables,
-            narrator: prompts.narrator,
+            narrators: [
+                prompts.narrator_omniscient,
+                prompts.narrator_limited,
+                prompts.narrator_observer,
+                prompts.narrator_first_person,
+            ],
             cards: settings.story_cards.then_some(prompts.cards),
         }
     }
@@ -86,8 +99,12 @@ pub(super) fn library_fingerprint(tx: &Tx<'_>, spec: &GenerateTaskSpecV1) -> s::
 pub(super) fn handoff(tx: &Tx<'_>, spec: &GenerateTaskSpecV1) -> s::Result<(String, [u8; 32])> {
     let mut recap = String::new();
     let mut hash = Sha256::new();
-    let listeners = destination(tx, spec)?;
-    if spec.channel == "scene" && !listeners.is_empty() {
+    let listeners = if spec.narrator.is_some() {
+        effective_viewers(tx, spec)?
+    } else {
+        destination(tx, spec)?
+    };
+    if spec.channel == "scene" && (omniscient(spec) || !listeners.is_empty()) {
         for e in s::live_handoff(tx, &spec.story_id, &listeners)? {
             let row = json!([e.seq, e.rev, e.channel, e.actor_name, tavern::event_text(&e.body)]).to_string();
             hash.update(row.as_bytes());
@@ -95,6 +112,25 @@ pub(super) fn handoff(tx: &Tx<'_>, spec: &GenerateTaskSpecV1) -> s::Result<(Stri
         }
     }
     Ok((recap, hash.finalize().into()))
+}
+const ELSEWHERE: usize = 20;
+const ELSEWHERE_CHARS: usize = 300;
+/// The latest letters, messages, and calls. Only a narrator who knows everything may read them all.
+fn elsewhere(tx: &Tx<'_>, story: &str) -> s::Result<Vec<String>> {
+    let events = s::timeline(tx, story, None, &[], u32::MAX)?.events;
+    let mut lines: Vec<_> = events
+        .iter()
+        .rev()
+        .filter(|e| e.channel != "scene" && e.kind != crate::variables::KIND)
+        .take(ELSEWHERE)
+        .map(|e| {
+            let place = e.channel.split(':').next().unwrap_or_default();
+            let text: String = tavern::event_text(&e.body).chars().take(ELSEWHERE_CHARS).collect();
+            format!("({place}) {}: {text}", e.actor_name.as_deref().unwrap_or("Someone"))
+        })
+        .collect();
+    lines.reverse();
+    Ok(lines)
 }
 struct Source {
     recap: String,
@@ -116,6 +152,8 @@ struct Source {
     variables: tavern::VariableState,
     story_cards: Vec<tavern::StoryCard>,
     author_note: Option<AuthorNote>,
+    elsewhere: Vec<String>,
+    focus: Option<String>,
 }
 /// The person's own instruction for this story, kept in its `metaJson`.
 #[derive(serde::Deserialize)]
@@ -138,7 +176,8 @@ fn load(tx: &Tx<'_>, spec: GenerateTaskSpecV1) -> s::Result<Source> {
     let viewers = effective_viewers(tx, &spec)?;
     let story = s::story(tx, id)?;
     let mut history = s::authorized_history(tx, id, &spec.channel, &viewers)?;
-    if viewers.is_empty() {
+    history.retain(|e| e.kind != crate::variables::KIND && e.kind != s::CAUGHT_UP);
+    if viewers.is_empty() && !omniscient(&spec) {
         // Asking for no one in particular finds everything, so what others heard is taken out again.
         history.retain(|e| e.audience_ids.is_empty());
     }
@@ -155,6 +194,7 @@ fn load(tx: &Tx<'_>, spec: GenerateTaskSpecV1) -> s::Result<Source> {
         s::person_name(tx, person)?;
     }
     let (memory, memory_fingerprint) = memories(tx, &spec, &viewers)?;
+    let focus = viewers.first().map(|id| s::person_name(tx, id)).transpose()?;
     let (profile, key) = if spec.profile_id.is_empty() {
         (None, None)
     } else {
@@ -177,6 +217,8 @@ fn load(tx: &Tx<'_>, spec: GenerateTaskSpecV1) -> s::Result<Source> {
         variables: crate::variables::replay(tx, id, &crate::variables::panels(tx, id)?, None)?.0,
         story_cards: crate::cards::active_cards(tx, id)?,
         author_note: AuthorNote::of(&story.meta_json),
+        elsewhere: if omniscient(&spec) { elsewhere(tx, id)? } else { vec![] },
+        focus,
         memory,
         memory_fingerprint,
         profile,
@@ -340,14 +382,19 @@ fn assemble_generation(source: Source, guidance: Guidance) -> s::Result<Prepared
         variables,
         story_cards,
         author_note,
+        elsewhere,
+        focus,
         ..
     } = source;
     let cards_on = guidance.cards.is_some();
     let (old, recent) = events.split_at(split);
     let mut profile = profile.ok_or(s::INVALID)?;
     let library_fingerprint = library.fingerprint()?;
-    let narrated = spec.speaker_ids.is_empty();
-    let character = cards.first().filter(|_| !narrated).map_or_else(|| "Narrator".into(), |x| x.0.clone());
+    let narrated = spec.narrator.is_some();
+    let character = cards
+        .first()
+        .filter(|_| !spec.speaker_ids.is_empty())
+        .map_or_else(|| "Narrator".into(), |x| x.0.clone());
     let user = cards.get(spec.speaker_ids.len()).map_or_else(|| "User".into(), |x| x.0.clone());
     let ctx = RegexContext {
         character: &character,
@@ -393,12 +440,18 @@ fn assemble_generation(source: Source, guidance: Guidance) -> s::Result<Prepared
     } else if !narrated {
         line(&mut system, "Continue the story in character as the listed speakers.")?;
     }
-    if narrated {
-        line(&mut system, &templates.expand(&guidance.narrator)?)?;
+    if let Some(narrator) = &spec.narrator {
+        let focus = focus.as_deref().unwrap_or("the people in the scene");
+        let words = guidance.narrator(narrator.view).replace("{{focus}}", focus);
+        line(&mut system, &templates.expand(&words)?)?;
     }
     let mut post = vec![];
     for (i, (name, raw)) in cards.iter().enumerate() {
-        let role = if i < spec.speaker_ids.len() { "Speaker" } else { "Persona" };
+        let role = match (i < spec.speaker_ids.len(), narrated) {
+            (true, false) => "Speaker",
+            (true, true) => "Character",
+            _ => "Persona",
+        };
         line(&mut system, &format!("{role} {}", templates.expand(name)?))?;
         let v: Value = serde_json::from_str(raw).map_err(|_| s::INVALID)?;
         let data = v.get("data").filter(|a| a.is_object()).unwrap_or(&v);
@@ -461,6 +514,12 @@ fn assemble_generation(source: Source, guidance: Guidance) -> s::Result<Prepared
                 line(&mut dynamic, &text)?;
                 keyword += 1;
             }
+        }
+    }
+    if !elsewhere.is_empty() {
+        line(&mut dynamic, "Outside the scene, known only to those who were part of it:")?;
+        for told in &elsewhere {
+            line(&mut dynamic, told)?;
         }
     }
     if !recap.is_empty() {
@@ -717,6 +776,7 @@ pub(crate) async fn preview_recall(store: &StoryStore, x: ipc::MemoryRecallPrevi
         user_actor_id: None,
         temperature_milli: None,
         thinking_level: None,
+        narrator: None,
     })
     .map_err(|_| s::INVALID)?;
     if absent {

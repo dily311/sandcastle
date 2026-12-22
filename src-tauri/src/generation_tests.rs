@@ -25,6 +25,7 @@ fn input(id: &str) -> GenerateTaskSpecV1 {
         user_actor_id: None,
         temperature_milli: None,
         thinking_level: None,
+        narrator: None,
     }
 }
 struct Env {
@@ -763,6 +764,7 @@ async fn live_vertex_gemini_3_8_flash_end_to_end() {
 
     // 2. Live streaming generate_v1 end-to-end call to gemini-3.8-flash
     let req = GenerateTaskSpecV1 {
+        narrator: None,
         request_id: "live-vertex-req-1".into(),
         story_id: "live-s".into(),
         channel: "scene".into(),

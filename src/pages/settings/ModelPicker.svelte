@@ -4,7 +4,10 @@
 	import { language, t } from "$/i18n/index.svelte";
 	import type { CatalogModelV1_Serialize as CatalogModel, ProviderProfileV1 as Profile } from "$/lib/bindings";
 	import { dollars } from "$/ui/money";
+	import Button from "$/ui/Button.svelte";
+	import Icon from "$/ui/Icon.svelte";
 	import TextField from "$/ui/TextField.svelte";
+	import AddModel from "./AddModel.svelte";
 
 	let { profile, current = profile.defaultModel, floating = false, onpick }: { profile: Profile; current?: string; /** In a panel that scrolls by itself. */ floating?: boolean; onpick: (model: CatalogModel) => void } = $props();
 	const app = useApp();
@@ -13,7 +16,7 @@
 	const load = $derived(app.providers.catalog(profile.id));
 	let query = $state("");
 	const words = $derived(query.trim().toLowerCase());
-	const typed = (id: string): CatalogModel => ({ id, contextTokens: null, maxOutputTokens: null, price: null, source: "unknown" });
+	let adding = $state(false);
 	const describe = (m: CatalogModel) =>
 		[
 			m.price ? t("providers.priceShort", { input: dollars(m.price.input, language()), output: dollars(m.price.output, language()) }) : t("providers.noPrice"),
@@ -35,13 +38,16 @@
 		{@const found = models.filter(m => m.id.toLowerCase().includes(words))}
 		<div class="list" role="listbox" aria-label={t("providers.model")}>
 			{#each found.slice(0, SHOWN) as model (model.id)}{@render option(model, model.id, describe(model))}{/each}
-			{#if words && !models.some(m => m.id === query.trim())}{@render option(typed(query.trim()), t("providers.useTyped", { model: query.trim() }), t("providers.noPrice"))}{/if}
 		</div>
 		{#if found.length > SHOWN}<p>{t("providers.moreModels", { count: String(found.length - SHOWN) })}</p>{/if}
 	{:catch error}
 		<p role="alert">{explain(error)}</p>
-		{#if words}<div class="list" role="listbox" aria-label={t("providers.model")}>{@render option(typed(query.trim()), t("providers.useTyped", { model: query.trim() }), t("providers.noPrice"))}</div>{/if}
 	{/await}
+	{#if adding}
+		<AddModel {profile} name={query.trim()} onadd={onpick} oncancel={() => (adding = false)} />
+	{:else}
+		<Button onclick={() => (adding = true)}><Icon name="plus" small />{t("providers.addModel")}</Button>
+	{/if}
 </div>
 
 <style>
@@ -70,7 +76,7 @@
 		border-radius: var(--radius-sm);
 		background: var(--bg-main);
 	}
-	button {
+	.list button {
 		display: flex;
 		flex-direction: column;
 		width: 100%;
@@ -79,8 +85,8 @@
 		background: transparent;
 		text-align: left;
 	}
-	button:hover,
-	button:focus-visible {
+	.list button:hover,
+	.list button:focus-visible {
 		background: var(--bg-hover);
 	}
 	[aria-selected="true"] {

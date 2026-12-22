@@ -10,6 +10,8 @@
 use serde::{Deserialize, Serialize};
 use specta::Type;
 
+use crate::ipc::NarratorV1;
+
 use super::{
     contract::TaskSubmitResultV1,
     phase1_contract::{EventRecordV1, StoryRecordV1},
@@ -175,6 +177,8 @@ pub struct GenerateActionInputV1 {
     pub group_secret_filter: bool,
     pub temperature_milli: Option<u32>,
     pub thinking_level: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub narrator: Option<NarratorV1>,
     pub action: GenerateActionModeV1,
 }
 

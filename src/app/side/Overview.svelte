@@ -9,6 +9,7 @@
 	import AddCast from "../AddCast.svelte";
 	import DeleteStoryDialog from "../DeleteStoryDialog.svelte";
 	import { byName } from "../listing.svelte";
+	import { views } from "../people";
 	import { href } from "../router.svelte";
 	import { useApp } from "../state.svelte";
 	import Chips from "./Chips.svelte";
@@ -29,6 +30,8 @@
 	const personas = $derived(app.people.filter(p => p.kind === "persona").toSorted((a, b) => byName(a.name, b.name)));
 	const cast = $derived(app.castOf(story.id).flatMap(id => app.person(id) ?? []));
 	const time = $derived(new Date(Number(story.clock.effectiveClockAtMs)).toLocaleString(language(), { dateStyle: "long", timeStyle: "short" }));
+	const telling = $derived(app.telling(story.id));
+	const tell = (change: { view?: string; focusId?: string }) => app.patchStoryMeta(story.id, { narrator: { view: telling.view, focusId: telling.focus?.id ?? null, ...change } });
 	let deleting = $state(false);
 	/** The character a new regex is for. */
 	let adding = $state<string | null>(null);
@@ -87,6 +90,20 @@
 				<IconButton icon="characters" label={t("side.managePersonas")} onclick={() => app.router.go({ page: "personas" })} />
 			</div>
 		</div>
+		<div class="row">
+			<span aria-hidden="true">{t("view.title")}</span>
+			<div class="control">
+				<Picker label={t("view.title")} value={telling.view} options={views.filter(v => v !== "characters" || cast.length).map(v => ({ value: v, label: t(`view.${v}`), detail: t(`view.${v}Help`) }))} onchange={view => tell({ view })} />
+			</div>
+		</div>
+		{#if telling.view !== "characters" && telling.view !== "omniscient"}
+			<div class="row">
+				<span aria-hidden="true">{t("view.focus")}</span>
+				<div class="control">
+					<Picker label={t("view.focus")} value={telling.focus?.id ?? ""} options={[persona, ...cast].filter(p => p !== undefined).map(p => ({ value: p.id, label: p.name, person: p }))} onchange={focusId => tell({ focusId })} />
+				</div>
+			</div>
+		{/if}
 		<div class="row top">
 			<span>{t("story.cast")}</span>
 			<div class="control">

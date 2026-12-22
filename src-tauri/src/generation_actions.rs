@@ -39,7 +39,10 @@ fn validate_action(mut spec: GenerateActionInputV1) -> Result<GenerateActionInpu
     spec.audience_ids = ids(spec.audience_ids)?;
     spec.model_override = normalize_optional_id(spec.model_override);
     spec.thinking_level = normalize_optional_id(spec.thinking_level);
-    if !may_speak(&spec.speaker_ids, &spec.channel) || spec.temperature_milli.is_some_and(|v| v > 2000) || s::validate_channel(&spec.channel).is_err() {
+    if !has_writer(&spec.speaker_ids, &spec.narrator, &spec.channel)
+        || spec.temperature_milli.is_some_and(|v| v > 2000)
+        || s::validate_channel(&spec.channel).is_err()
+    {
         return Err(invalid());
     }
     match &spec.action {
@@ -85,6 +88,7 @@ fn to_base_spec(spec: &GenerateActionInputV1) -> GenerateTaskSpecV1 {
         group_secret_filter: spec.group_secret_filter,
         temperature_milli: spec.temperature_milli,
         thinking_level: spec.thinking_level.clone(),
+        narrator: spec.narrator.clone(),
     }
 }
 

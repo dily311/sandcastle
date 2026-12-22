@@ -4,7 +4,7 @@ use crate::{
     ipc::{
         self,
         phase1_commands::{content, error, ids, invalid, normalize_optional_id, provider_error, required},
-        GenerateOutcomePayloadV1, IpcErrorV1, StartGenerateInputV1,
+        GenerateOutcomePayloadV1, IpcErrorV1, NarratorV1, NarratorViewV1, StartGenerateInputV1,
     },
     story_store::StoryStore,
 };
@@ -143,9 +143,13 @@ pub async fn initialize(mgr: &Arc<TaskManager>, store: &StoryStore) -> s::Result
     Ok(())
 }
 
-/// A scene can be told by a narrator. Everywhere else someone has to be the one who writes.
-fn may_speak(speakers: &[String], channel: &str) -> bool {
-    !speakers.is_empty() || channel == "scene"
+/// Someone has to be the one who writes: a speaker, or in the scene a narrator.
+fn has_writer(speakers: &[String], narrator: &Option<NarratorV1>, channel: &str) -> bool {
+    if narrator.is_some() {
+        channel == "scene"
+    } else {
+        !speakers.is_empty()
+    }
 }
 fn validate(mut spec: GenerateTaskSpecV1) -> Result<GenerateTaskSpecV1, IpcErrorV1> {
     spec.request_id = required(spec.request_id)?;
@@ -158,7 +162,10 @@ fn validate(mut spec: GenerateTaskSpecV1) -> Result<GenerateTaskSpecV1, IpcError
     spec.model_override = normalize_optional_id(spec.model_override);
     spec.thinking_level = normalize_optional_id(spec.thinking_level);
     spec.user_message_body = spec.user_message_body.map(content).transpose()?;
-    if !may_speak(&spec.speaker_ids, &spec.channel)
+    if let Some(narrator) = &mut spec.narrator {
+        narrator.focus_id = normalize_optional_id(narrator.focus_id.take());
+    }
+    if !has_writer(&spec.speaker_ids, &spec.narrator, &spec.channel)
         || (spec.user_message_body.is_some() && !spec.speaker_ids.iter().all(|id| spec.audience_ids.contains(id)))
         || spec.speaker_ids.iter().collect::<std::collections::HashSet<_>>().len() != spec.speaker_ids.len()
         || spec.temperature_milli.is_some_and(|v| v > 2000)
@@ -175,7 +182,7 @@ fn event(spec: &GenerateTaskSpecV1, body: String, attempt: Option<&str>) -> s::A
         channel: spec.channel.clone(),
         kind: if attempt.is_some() { "assistant" } else { "user" }.into(),
         actor_id: if attempt.is_some() {
-            spec.speaker_ids.first().cloned()
+            spec.speaker_ids.first().filter(|_| spec.narrator.is_none()).cloned()
         } else {
             spec.user_actor_id.clone()
         },
@@ -217,7 +224,13 @@ pub async fn admit(store: &StoryStore, mgr: &Arc<TaskManager>, spec: GenerateTas
             s::story(tx, &check.story_id)?;
             authorize(tx, &check)?;
             p::profile_metadata(tx, &check.profile_id).map_err(provider_error)?;
-            for person in check.speaker_ids.iter().chain(&check.audience_ids).chain(&check.user_actor_id) {
+            for person in check
+                .speaker_ids
+                .iter()
+                .chain(&check.audience_ids)
+                .chain(&check.user_actor_id)
+                .chain(check.narrator.iter().filter_map(|n| n.focus_id.as_ref()))
+            {
                 s::person_name(tx, person)?;
             }
             Ok(())
@@ -332,11 +345,13 @@ struct Prepared {
     estimate: i64,
 }
 fn memories(tx: &Tx<'_>, spec: &GenerateTaskSpecV1, viewers: &[String]) -> s::Result<(memory_core::MemorySnapshot, [u8; 32])> {
-    if viewers.is_empty() {
+    let narrated = spec.narrator.is_some();
+    if narrated && viewers.is_empty() && !omniscient(spec) {
         return Ok((Default::default(), [0; 32]));
     }
-    let group = spec.group_secret_filter || spec.channel.starts_with("group:") || viewers.len() >= 2;
-    let strict = spec.channel == "scene" || s::is_pair(&spec.channel);
+    let group = !narrated && (spec.group_secret_filter || spec.channel.starts_with("group:") || viewers.len() >= 2);
+    // A narrator speaks to the reader, so nobody in the scene overhears what is known.
+    let strict = !narrated && (spec.channel == "scene" || s::is_pair(&spec.channel));
     let destination = if strict { destination(tx, spec)? } else { viewers.to_vec() };
     let snapshot = memory_core::list_authorized_memories(tx, &spec.story_id, viewers, group, false, &destination, strict)?;
     let mut value = serde_json::to_value(&snapshot).map_err(|_| s::INVALID)?;
@@ -354,21 +369,27 @@ fn destination(tx: &Tx<'_>, spec: &GenerateTaskSpecV1) -> s::Result<Vec<String>>
     ids.dedup();
     Ok(ids)
 }
+fn omniscient(spec: &GenerateTaskSpecV1) -> bool {
+    spec.narrator.as_ref().is_some_and(|n| n.view == NarratorViewV1::Omniscient)
+}
+/// Whose experience bounds what is known. Empty for a narrator who knows everything, or who has no one to follow.
 fn effective_viewers(tx: &Tx<'_>, spec: &GenerateTaskSpecV1) -> s::Result<Vec<String>> {
     if s::is_pair(&spec.channel) {
         return destination(tx, spec);
     }
     let persona = s::story(tx, &spec.story_id)?.persona_id;
+    if let Some(narrator) = &spec.narrator {
+        return Ok(match narrator.view {
+            NarratorViewV1::Omniscient => vec![],
+            _ => narrator.focus_id.clone().or(persona).into_iter().collect(),
+        });
+    }
     let mut viewers = spec.speaker_ids.clone();
     viewers.extend(spec.audience_ids.iter().filter(|id| Some(id.as_str()) != persona.as_deref()).cloned());
     viewers.sort();
     viewers.dedup();
     if viewers.is_empty() {
-        if !may_speak(&viewers, &spec.channel) {
-            return Err(s::INVALID);
-        }
-        // A narrator knows what the persona lived through, and nothing else.
-        viewers.extend(persona);
+        return Err(s::INVALID);
     }
     Ok(viewers)
 }
@@ -410,7 +431,7 @@ impl GenerationSnapshot {
         } = completion;
         let mut authorized = vec![];
         // Nobody is there to hold the phone when a narrator writes.
-        let sender = self.spec.speaker_ids.first();
+        let sender = self.spec.speaker_ids.first().filter(|_| self.spec.narrator.is_none());
         for (d, sender) in dispatches.into_iter().zip(sender.into_iter().cycle()) {
             let d = s::Dispatch {
                 kind: d.kind.into(),

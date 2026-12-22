@@ -573,6 +573,47 @@ pub(crate) fn fork_surfaces(
     Ok(())
 }
 
+/// The kind of event that says its actor was told the story up to there.
+pub const CAUGHT_UP: &str = "caught_up";
+
+/// Who was told the scenes they were not in, and how far.
+#[derive(Default)]
+pub struct CaughtUp(std::collections::HashMap<String, (i64, Option<String>)>);
+impl CaughtUp {
+    pub fn load(tx: &Transaction<'_>, story: &str) -> Result<Self> {
+        let mut told = tx.prepare_cached("SELECT 1 FROM event WHERE story_id=? AND kind=?")?;
+        for (id, ..) in lineage_of(tx, story)? {
+            if told.exists([id.as_str(), CAUGHT_UP])? {
+                return Ok(Self::of(
+                    &timeline(tx, story, Some("scene"), &[], u32::MAX)?.events,
+                ));
+            }
+        }
+        Ok(Self::default())
+    }
+    fn of(events: &[EventRecord]) -> Self {
+        let mut out = std::collections::HashMap::new();
+        for e in events.iter().filter(|e| e.kind == CAUGHT_UP) {
+            if let Some(person) = &e.actor_id {
+                let meta: serde_json::Value =
+                    serde_json::from_str(&e.meta_json).unwrap_or_default();
+                let teller = meta["from"].as_str().map(str::to_owned);
+                out.insert(person.clone(), (e.seq, teller));
+            }
+        }
+        Self(out)
+    }
+    /// Whether everyone was there, or was told by someone who was.
+    pub fn all_know(&self, people: &[String], seq: i64, heard: &[String]) -> bool {
+        people.iter().all(|person| {
+            heard.contains(person)
+                || self.0.get(person).is_some_and(|(upto, teller)| {
+                    seq < *upto && teller.as_ref().is_none_or(|t| heard.contains(t))
+                })
+        })
+    }
+}
+
 pub fn authorized_history(
     tx: &Transaction<'_>,
     id: &str,
@@ -580,7 +621,14 @@ pub fn authorized_history(
     viewers: &[String],
 ) -> Result<Vec<EventRecord>> {
     let mut out = vec![];
-    for e in timeline(tx, id, Some(channel), viewers, u32::MAX)?.events {
+    let told = channel == "scene" && !viewers.is_empty();
+    let sought = if told { &[] } else { viewers };
+    let events = timeline(tx, id, Some(channel), sought, u32::MAX)?.events;
+    let caught = CaughtUp::of(&events);
+    for e in events {
+        if told && !caught.all_know(viewers, e.seq, &e.audience_ids) {
+            continue;
+        }
         match validate_canonical_channel_audience(
             tx,
             id,

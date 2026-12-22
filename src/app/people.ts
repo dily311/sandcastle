@@ -66,3 +66,13 @@ export function notesOf(story: { metaJson: string }): { memo: string; authorNote
 	const note = object(meta.authorNote);
 	return { memo: typeof meta.memo === "string" ? meta.memo : "", authorNote: { text: typeof note.text === "string" ? note.text : "", depth: typeof note.depth === "number" ? note.depth : 4 } };
 }
+
+export const views = ["characters", "omniscient", "limited", "observer", "first_person"] as const;
+/** Who tells the story. Everyone but `characters` is a narrator. */
+export type View = (typeof views)[number];
+export function tellingOf(story: { metaJson: string }): { view: View | null; focusId: string | null } {
+	const saved = object(parse(story.metaJson).narrator);
+	return { view: views.find(v => v === saved.view) ?? null, focusId: typeof saved.focusId === "string" ? saved.focusId : null };
+}
+/** The event that says its actor was told the story up to there. */
+export const CAUGHT_UP = "caught_up";

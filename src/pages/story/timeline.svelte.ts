@@ -41,7 +41,7 @@ export function createTimeline(app: AppState, id: string) {
 		const seen = live?.task === latest.id ? live.text : "";
 		return { status: latest.status, error: latest.error, text: seen.length > saved.length ? seen : saved };
 	});
-	const stamp = $derived(latest ? `${latest.id}:${latest.status}` : "");
+	const stamp = $derived(`${app.changes}:${latest?.id}:${latest?.status}`);
 
 	$effect(() => {
 		if (!latest || !busy(latest)) return;
@@ -141,7 +141,7 @@ export function createTimeline(app: AppState, id: string) {
 				await commands.generateStartV1({
 					...request,
 					requestId: unsent.requestId,
-					speakerIds: to ? [to] : cast,
+					speakerIds: to && !request.narrator ? [to] : cast,
 					userMessageBody: text || null,
 					userActorId: text ? persona : null,
 				});
@@ -163,7 +163,7 @@ export function createTimeline(app: AppState, id: string) {
 		async keep(to: string | null) {
 			if (!stopped?.text) return;
 			try {
-				await commands.storyAppendEventV1({ storyId: id, channel: SCENE, kind: "assistant", actorId: to ?? cast[0] ?? null, audienceIds: audience(), body: stopped.text });
+				await commands.storyAppendEventV1({ storyId: id, channel: SCENE, kind: "assistant", actorId: app.generationRequest(id)?.narrator ? null : (to ?? cast[0] ?? null), audienceIds: audience(), body: stopped.text });
 				await settle();
 				await refresh();
 			} catch (error) {

@@ -741,7 +741,7 @@ export function createPhase3MockHandlers(
 			const storyId = requireText(input.storyId, "storyId");
 			const profileId = requireText(input.profileId, "profileId");
 			const speakerIds = [...new Set((input.speakerIds ?? []).map(s => s.trim()).filter(Boolean))];
-			if (speakerIds.length === 0 && input.channel !== "scene") {
+			if (speakerIds.length === 0 && !input.narrator) {
 				throw { code: "VALIDATION_ERROR", message: "speakerIds must contain at least one ID", retryable: false } satisfies IpcErrorV1;
 			}
 			const story = phase1.getStory(storyId);

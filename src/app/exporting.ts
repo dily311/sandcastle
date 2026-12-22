@@ -1,5 +1,6 @@
 import type { EventRecordV1_Serialize as StoryEvent, StoryRecordV1_Serialize as Story, commands as Commands } from "$/lib/bindings";
 import { saveFile } from "./files";
+import { CAUGHT_UP } from "./people";
 
 export const formats = ["jsonl", "md", "txt"] as const;
 export type Format = (typeof formats)[number];
@@ -17,7 +18,7 @@ async function everything(commands: typeof Commands, storyId: string): Promise<S
 }
 /** The story as a person would read it: what the persona saw, without the bookkeeping. */
 export function asText(story: Story, events: StoryEvent[], format: "md" | "txt"): string {
-	const read = events.filter(e => e.kind !== "variables" && (e.channel === "scene" || !story.personaId || e.audienceIds.includes(story.personaId)));
+	const read = events.filter(e => e.kind !== "variables" && e.kind !== CAUGHT_UP && (e.channel === "scene" || !story.personaId || e.audienceIds.includes(story.personaId)));
 	const name = (e: StoryEvent) => (e.actorName ? (format === "md" ? `**${e.actorName}**\n\n` : `${e.actorName}: `) : "");
 	return [format === "md" ? `# ${story.title}` : story.title, ...read.map(e => name(e) + e.body)].join("\n\n") + "\n";
 }

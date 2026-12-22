@@ -492,6 +492,7 @@ fn generation_spec(e: &q::Event) -> s::Result<GenerateTaskSpecV1> {
         user_message_body: None,
         temperature_milli: None,
         thinking_level: None,
+        narrator: None,
         group_secret_filter: false,
     })
     .map_err(|_| s::INVALID)

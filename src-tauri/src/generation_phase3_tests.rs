@@ -97,9 +97,8 @@ async fn author_note_goes_in_at_its_depth_and_is_not_counted_as_history() {
     }
     env.close().await;
 }
-#[tokio::test]
-async fn a_narrator_tells_a_story_without_characters_and_knows_only_what_the_persona_saw() {
-    let env = Env::new(None).await;
+/// The persona and Yuna talk, Yuna confides in Minji, and Yuna writes to Minji.
+async fn secrets(env: &Env) {
     env.store
         .db
         .execute_write(|tx| {
@@ -107,8 +106,14 @@ async fn a_narrator_tells_a_story_without_characters_and_knows_only_what_the_per
                 "INSERT INTO person(id,name,kind,created_at,updated_at) VALUES('me','Traveler','persona',0,0)",
                 [],
             )?;
-            for (body, heard) in [("seen by me", vec!["me"]), ("their secret", vec!["y"]), ("told to no one", vec![])] {
+            tx.execute("UPDATE story SET persona_id='me'", [])?;
+            for (body, channel, heard) in [
+                ("open talk", "scene", vec!["me", "y"]),
+                ("whispered", "scene", vec!["y", "m"]),
+                ("letter", "feed", vec!["y", "m"]),
+            ] {
                 let mut e = event(&input("old"), body.into(), None);
+                e.channel = channel.into();
                 e.audience_ids = heard.into_iter().map(Into::into).collect();
                 s::append_event(tx, e)?;
             }
@@ -116,44 +121,117 @@ async fn a_narrator_tells_a_story_without_characters_and_knows_only_what_the_per
         })
         .await
         .unwrap();
-    for (persona, audience, known, hidden) in [
-        ("'me'", vec!["me".to_owned()], "seen by me", ["their secret", "told to no one"]),
-        ("NULL", vec![], "told to no one", ["their secret", "seen by me"]),
+}
+fn everything(z: &p::PromptZones) -> String {
+    let turns: Vec<_> = z.zone1_history.iter().chain(&z.zone2_messages).map(|m| m.text.as_str()).collect();
+    format!("{}\n{}\n{}", z.fixed_system, z.dynamic_context, turns.join("\n"))
+}
+#[tokio::test]
+async fn a_narrator_knows_what_the_chosen_view_allows() {
+    let env = Env::new(None).await;
+    secrets(&env).await;
+    use NarratorViewV1::*;
+    let mut told = vec![];
+    for (view, focus, known, hidden) in [
+        (Omniscient, None, vec!["open talk", "whispered", "letter", "all-knowing"], vec![]),
+        (Limited, None, vec!["open talk", "close to Traveler"], vec!["whispered", "letter"]),
+        (Observer, Some("m"), vec!["whispered", "camera beside Minji"], vec!["open talk", "letter"]),
+        (FirstPerson, Some("y"), vec!["open talk", "whispered", "voice of Yuna"], vec!["letter"]),
     ] {
-        let persona_sql = format!("UPDATE story SET persona_id={persona}");
-        env.store
-            .db
-            .execute_write(move |tx| Ok(tx.execute(&persona_sql, []).map(|_| ())?))
-            .await
-            .unwrap();
-        let mut spec = input(&format!("narrate {persona}"));
-        spec.speaker_ids.clear();
-        spec.audience_ids = audience.clone();
-        let zones = prepare(&env.store, spec.clone()).await.unwrap().request.zones;
-        assert!(zones.fixed_system.contains("tell the story as its narrator"));
-        assert!(!zones.fixed_system.contains("Speaker"));
-        let told: String = zones.zone1_history.iter().chain(&zones.zone2_messages).map(|m| m.text.as_str()).collect();
-        assert!(told.contains(known), "{told}");
-        assert!(hidden.iter().all(|h| !told.contains(h)), "{told}");
-        let request = spec.request_id.clone();
+        let mut spec = input(&format!("{view:?}"));
+        spec.speaker_ids = if view == Limited { vec![] } else { spec.speaker_ids };
+        spec.audience_ids = vec!["me".into()];
+        spec.user_message_body = None;
+        spec.narrator = Some(NarratorV1 {
+            view,
+            focus_id: focus.map(Into::into),
+        });
+        let prompt = everything(&prepare(&env.store, spec.clone()).await.unwrap().request.zones);
+        for word in known {
+            assert!(prompt.contains(word), "{view:?} misses {word}: {prompt}");
+        }
+        for word in hidden {
+            assert!(!prompt.contains(word), "{view:?} leaks {word}: {prompt}");
+        }
+        assert!(prompt.contains("what Traveler says or does"));
+        assert!(!prompt.contains("Speaker"));
+        let id = spec.request_id.clone();
         admit(&env.store, &env.mgr, spec).await.unwrap();
-        let done = env.wait(&request).await;
+        let done = env.wait(&id).await;
         assert_eq!(done.status, TaskStatus::Completed, "{:?}", done.error);
-        let (actor, heard) = env
-            .store
-            .db
-            .execute_read(|tx| {
-                let last = s::timeline(tx, "s", None, &[], u32::MAX)?.events.pop().unwrap();
-                Ok((last.actor_id, last.audience_ids))
-            })
-            .await
-            .unwrap();
-        assert_eq!((actor, heard), (None, audience));
+        told.push(id);
     }
+    assert_eq!(
+        env.count("SELECT count(*) FROM event WHERE kind='assistant' AND actor_id IS NULL").await,
+        told.len() as i64
+    );
+    let mut nobody = input("nobody");
+    nobody.speaker_ids.clear();
+    assert!(admit(&env.store, &env.mgr, nobody).await.is_err());
     let mut phone = input("phone");
-    phone.speaker_ids.clear();
-    phone.channel = "dm:x".into();
+    phone.channel = "feed".into();
+    phone.narrator = Some(NarratorV1 {
+        view: Omniscient,
+        focus_id: None,
+    });
     assert!(admit(&env.store, &env.mgr, phone).await.is_err());
+    env.close().await;
+}
+#[tokio::test]
+async fn someone_told_the_story_so_far_knows_what_the_teller_heard() {
+    let env = Env::new(None).await;
+    secrets(&env).await;
+    let ask = |id: &str| {
+        let mut spec = input(id);
+        spec.speaker_ids = vec!["m".into()];
+        spec.audience_ids = vec!["m".into(), "me".into()];
+        spec
+    };
+    env.store
+        .db
+        .execute_write(|tx| {
+            memory_core::append_episode(
+                tx,
+                memory_core::SummaryInput {
+                    story_id: "s".into(),
+                    lineage_id: "e".into(),
+                    start_seq: 1,
+                    end_seq: 1,
+                    summary: "a day summed up".into(),
+                    source_seqs: vec![1],
+                    witness_ids: None,
+                },
+                "episode",
+                "1970-01-01",
+            )
+        })
+        .await
+        .unwrap();
+    let before = everything(&prepare(&env.store, ask("a")).await.unwrap().request.zones);
+    assert!(!before.contains("open talk") && !before.contains("a day summed up"));
+    env.store
+        .db
+        .execute_write(|tx| {
+            let mut told = event(&input("old"), "told".into(), None);
+            told.kind = s::CAUGHT_UP.into();
+            told.actor_id = Some("m".into());
+            told.meta_json = Some(json!({"from":"me"}).to_string());
+            s::append_event(tx, told)?;
+            let mut later = event(&input("old"), "after she left".into(), None);
+            later.audience_ids = vec!["me".into()];
+            s::append_event(tx, later)
+        })
+        .await
+        .unwrap();
+    let after = everything(&prepare(&env.store, ask("b")).await.unwrap().request.zones);
+    assert!(after.contains("open talk") && after.contains("a day summed up"), "{after}");
+    assert!(!after.contains("after she left"));
+    assert!(!after.contains("told\n") && !after.contains(": told"));
+    // Yuna is still the only one of the two who was told nothing new.
+    let mut both = input("c");
+    both.audience_ids.push("me".into());
+    let both = everything(&prepare(&env.store, both).await.unwrap().request.zones);
+    assert!(both.contains("open talk") && both.contains("whispered"));
     env.close().await;
 }
 #[tokio::test]
@@ -587,6 +665,7 @@ async fn live_phase3_multi_provider_free_end_to_end() {
                 group_secret_filter: false,
                 temperature_milli: Some(200),
                 thinking_level: None,
+                narrator: None,
             };
             let prev = preview_prompt(&store, req.clone()).await.unwrap();
             assert_eq!(prev.resolved_model, *model_name);

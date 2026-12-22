@@ -584,17 +584,22 @@ impl<'a, 'db> BranchEventResolver<'a, 'db> {
         Ok(false)
     }
 
-    fn is_safe_for_group(&mut self, seqs: &[i64], viewers: &[String]) -> Result<bool> {
+    fn is_safe_for_group(
+        &mut self,
+        seqs: &[i64],
+        viewers: &[String],
+        caught: &story_core::CaughtUp,
+    ) -> Result<bool> {
         for &seq in seqs {
-            let deleted_or_purged = match self.events.get(&seq) {
-                Some(e) => e.deleted || e.purged,
+            let (deleted_or_purged, scene) = match self.events.get(&seq) {
+                Some(e) => (e.deleted || e.purged, e.channel == "scene"),
                 None => return Ok(false),
             };
             if deleted_or_purged {
                 return Ok(false);
             }
             let aud = self.audience_of(seq)?.unwrap_or(&[]);
-            if !all_present(viewers, aud) {
+            if !(all_present(viewers, aud) || scene && caught.all_know(viewers, seq, aud)) {
                 return Ok(false);
             }
         }
@@ -664,6 +669,8 @@ pub fn list_authorized_memories(
         ..Default::default()
     };
 
+    let caught = story_core::CaughtUp::load(tx, story)?;
+
     // 1. short_term_notes
     {
         let sql = format!(
@@ -700,7 +707,7 @@ pub fn list_authorized_memories(
                 continue;
             }
             let witness_ids = fetch_witnesses(&mut w_stmt, &id)?;
-            if all_present(destination, &witness_ids) {
+            if caught.all_know(destination, r.get(9)?, &witness_ids) {
                 out.short_term_notes.push(ShortTermNote {
                     id,
                     story_id: r.get(1)?,
@@ -757,7 +764,7 @@ pub fn list_authorized_memories(
                 continue;
             }
             let witness_ids = fetch_witnesses(&mut w_stmt, &id)?;
-            if all_present(destination, &witness_ids) {
+            if caught.all_know(destination, r.get(7)?, &witness_ids) {
                 out.world_facts.push(WorldFact {
                     id,
                     story_id: r.get(1)?,
@@ -974,7 +981,9 @@ pub fn list_authorized_memories(
             continue;
         }
         if group
-            && (m.is_private || m.origin_seq == 0 || !resolver.is_safe_for_group(&seqs, viewers)?)
+            && (m.is_private
+                || m.origin_seq == 0
+                || !resolver.is_safe_for_group(&seqs, viewers, &caught)?)
         {
             continue;
         }
@@ -1019,7 +1028,7 @@ pub fn list_authorized_memories(
                 continue;
             }
             let witness_ids = fetch_witnesses(&mut w_stmt, &id)?;
-            if !all_present(destination, &witness_ids) {
+            if !caught.all_know(destination, end_seq, &witness_ids) {
                 continue;
             }
             out.episodes.push(Summary {
@@ -1105,7 +1114,7 @@ pub fn list_authorized_memories(
                 continue;
             }
             let witness_ids = fetch_witnesses(&mut w_stmt, &id)?;
-            if !all_present(destination, &witness_ids) {
+            if !caught.all_know(destination, end_seq, &witness_ids) {
                 continue;
             }
             out.arc_blocks.push(Summary {

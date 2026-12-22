@@ -425,6 +425,7 @@ async fn live_vertex_context_full_prompt_cache_hit() {
 
             let req_id = format!("live-cache-turn-{turn}");
             let spec = GenerateTaskSpecV1 {
+ narrator: None,
                 request_id: req_id.clone(),
                 story_id: "live-cache".into(),
                 channel: "scene".into(),

@@ -51,7 +51,7 @@
 		const at = Number(timeline.events[i].atMs);
 		return i === 0 ? !timeline.hasMore : Math.abs(at - Number(timeline.events[i - 1].atMs)) >= GAP;
 	};
-	const writer = $derived(app.person(target ?? app.castOf(story.id)[0] ?? null));
+	const writer = $derived(app.telling(story.id).view === "characters" ? app.person(target ?? app.castOf(story.id)[0] ?? null) : undefined);
 </script>
 
 <div class="story">

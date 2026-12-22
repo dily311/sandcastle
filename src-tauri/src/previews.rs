@@ -10,7 +10,14 @@ pub fn last_words(tx: &Tx<'_>, story: &str) -> s::Result<String> {
     let viewers: Vec<String> = s::story(tx, story)?.persona_id.into_iter().collect();
     let page = s::timeline_page(tx, story, Some("scene"), &viewers, None, None, LOOK_BACK)?;
     let words = |e: &s::EventRecord| crate::notify::preview_message(&tavern::spoken_text(&e.body)).replace('*', "");
-    Ok(page.events.iter().rev().map(words).find(|text| !text.is_empty()).unwrap_or_default())
+    Ok(page
+        .events
+        .iter()
+        .rev()
+        .filter(|e| e.kind != s::CAUGHT_UP)
+        .map(words)
+        .find(|text| !text.is_empty())
+        .unwrap_or_default())
 }
 
 #[cfg(test)]

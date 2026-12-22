@@ -13,7 +13,7 @@ import { applyAppearance } from "./appearance.svelte";
 import { base64, pick, shrink, stage } from "./files";
 import { createLibrary } from "./library.svelte";
 import { createLayout } from "./layout.svelte";
-import { assetsOf, generationOf, parse } from "./people";
+import { assetsOf, CAUGHT_UP, generationOf, parse, tellingOf, type View } from "./people";
 import { createPictures } from "./pictures";
 import { createProviders } from "./providers.svelte";
 import { createRouter } from "./router.svelte";
@@ -41,6 +41,8 @@ export function createApp(transport: TaskTransport) {
 	let loaded = $state(false);
 	/** The characters picked beforehand, while the new story dialog is open. */
 	let creating = $state.raw<string[] | null>(null);
+	/** Goes up when an event was written from outside the page that shows the story. */
+	let changes = $state(0);
 	let previews = $state.raw(new Map<string, { at: string; text: string }>());
 	let lastStory = $state(localStorage.getItem(LAST_STORY));
 
@@ -155,6 +157,9 @@ export function createApp(transport: TaskTransport) {
 				return false;
 			}
 		},
+		get changes() {
+			return changes;
+		},
 		get persona() {
 			return people.find(p => p.id === settings?.defaultPersonaId) ?? people.find(p => p.kind === "persona");
 		},
@@ -237,12 +242,22 @@ export function createApp(transport: TaskTransport) {
 				showError(t("error.save"), error);
 			}
 		},
-		/** What a reply in the scene is asked with. A narrator writes when the story has no characters. Null while no provider is there. */
+		/** Who tells the story, and whose experience bounds what they know. A story without characters needs a narrator. */
+		telling(id: string): { view: View; focus: Person | undefined } {
+			const saved = tellingOf(this.story(id) ?? { metaJson: "{}" });
+			const cast = casts.get(id) ?? [];
+			const view = cast.length ? (saved.view ?? "characters") : saved.view === null || saved.view === "characters" ? "omniscient" : saved.view;
+			const persona = this.story(id)?.personaId ?? null;
+			const focusId = saved.focusId !== null && [persona, ...cast].includes(saved.focusId) ? saved.focusId : (persona ?? cast[0] ?? null);
+			return { view, focus: people.find(p => p.id === focusId) };
+		},
+		/** What a reply in the scene is asked with. Null while no provider is there. */
 		generationRequest(id: string) {
 			const choice = this.generation(id);
 			const speakerIds = casts.get(id) ?? [];
 			if (!choice) return null;
 			const persona = this.story(id)?.personaId ?? null;
+			const { view, focus } = this.telling(id);
 			return {
 				storyId: id,
 				channel: "scene",
@@ -251,6 +266,7 @@ export function createApp(transport: TaskTransport) {
 				speakerIds,
 				audienceIds: [...new Set([persona, ...speakerIds].filter(person => person !== null))],
 				groupSecretFilter: speakerIds.length > 1,
+				narrator: view === "characters" ? null : { view, focusId: view === "omniscient" ? null : (focus?.id ?? null) },
 			};
 		},
 		/** Values set to `undefined` are taken out. */
@@ -269,10 +285,15 @@ export function createApp(transport: TaskTransport) {
 				showError(t("error.save"), error);
 			}
 		},
-		async addCast(id: string, personId: string) {
+		/** `told` lets them know the scenes so far, as if the persona had told them. */
+		async addCast(id: string, personId: string, told = false) {
 			try {
 				await commands.storyAddCastMemberV1(id, personId);
 				casts = new Map(casts).set(id, [...(casts.get(id) ?? []), personId]);
+				if (!told) return;
+				const from = this.story(id)?.personaId ?? null;
+				await commands.storyAppendEventV1({ storyId: id, channel: "scene", kind: CAUGHT_UP, actorId: personId, audienceIds: [...new Set([from, ...(casts.get(id) ?? [])].filter(p => p !== null))], body: t("cast.caughtUp"), metaJson: JSON.stringify({ from }) });
+				changes++;
 			} catch (error) {
 				showError(t("error.save"), error);
 			}

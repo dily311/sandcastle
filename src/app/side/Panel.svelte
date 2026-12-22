@@ -14,14 +14,15 @@
 		gap: var(--space-5);
 		padding: var(--space-3) var(--space-4) var(--space-4);
 	}
+	/* Dialogs and popovers opened from here keep their own look. */
 	.panel :global {
-		section {
+		section:where(:not(dialog *, [popover] *)) {
 			display: flex;
 			flex-direction: column;
 			gap: var(--space-3);
 			min-width: 0;
 		}
-		h2 {
+		h2:where(:not(dialog *, [popover] *)) {
 			display: flex;
 			align-items: center;
 			justify-content: space-between;
@@ -64,8 +65,8 @@
 			width: 100%;
 			min-width: 0;
 		}
-		textarea,
-		input:not([type="range"], [type="checkbox"], [type="radio"], [type="search"]) {
+		textarea:where(:not(dialog *, [popover] *)),
+		input:not([type="range"], [type="checkbox"], [type="radio"]):where(:not(dialog *, [popover] *)) {
 			width: 100%;
 			min-height: 2.25rem;
 			padding: 0.375rem var(--space-3);
@@ -76,22 +77,22 @@
 			font-size: var(--fs-secondary);
 			line-height: 1.6;
 		}
-		textarea {
+		textarea:where(:not(dialog *, [popover] *)) {
 			min-height: 6.5rem;
 			max-height: 22rem;
 			resize: vertical;
 			field-sizing: content;
 		}
-		button[aria-label]:not(.wide) {
+		button[aria-label]:where(:not(.wide, dialog *, [popover] *)) {
 			width: 2rem;
 			height: 2rem;
 		}
-		button.plain,
-		button.danger {
+		button.plain:where(:not(dialog *, [popover] *)),
+		button.danger:where(:not(dialog *, [popover] *)) {
 			min-height: 2.25rem;
 			background: var(--bg-main);
 		}
-		button.danger {
+		button.danger:where(:not(dialog *, [popover] *)) {
 			background: var(--danger-soft);
 		}
 	}

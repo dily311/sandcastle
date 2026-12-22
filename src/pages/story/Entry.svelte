@@ -1,5 +1,6 @@
 <script lang="ts">
 	import type { EventRecordV1_Serialize as StoryEvent } from "$/lib/bindings";
+	import { CAUGHT_UP } from "$/app/people";
 	import { useApp } from "$/app/state.svelte";
 	import { language, t } from "$/i18n/index.svelte";
 	import Icon from "$/ui/Icon.svelte";
@@ -18,6 +19,8 @@
 {/if}
 {#if event.kind === "transition"}
 	<p class="transition">{event.body}</p>
+{:else if event.kind === CAUGHT_UP}
+	<p class="told">{t("cast.caughtUpLine", { name: name ?? "" })}</p>
 {:else if event.channel !== "scene"}
 	<section class="phone">
 		<Icon name="phone" />
@@ -57,6 +60,11 @@
 		border-radius: var(--radius-md);
 		background: var(--bg-sunken);
 		font-size: var(--fs-secondary);
+	}
+	.told {
+		color: var(--text-secondary);
+		font-size: var(--fs-caption);
+		text-align: center;
 	}
 	.transition {
 		padding: var(--space-3) 0;

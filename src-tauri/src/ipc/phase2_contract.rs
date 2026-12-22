@@ -25,6 +25,29 @@ pub struct StartGenerateInputV1 {
     /// Optional fixed-point temperature scaled by 1000 (e.g. 700 = 0.700; 0..=2000).
     pub temperature_milli: Option<u32>,
     pub thinking_level: Option<String>,
+    /// Someone outside the scene tells it, instead of the speakers. Only in the scene.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub narrator: Option<NarratorV1>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "snake_case")]
+pub enum NarratorViewV1 {
+    /// Knows every channel, secret, and memory.
+    Omniscient,
+    /// Third person, inside one mind.
+    Limited,
+    /// Third person, only what shows on the outside.
+    Observer,
+    FirstPerson,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct NarratorV1 {
+    pub view: NarratorViewV1,
+    /// Whose experience bounds what is known. The persona when absent. Unused by `omniscient`.
+    pub focus_id: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]

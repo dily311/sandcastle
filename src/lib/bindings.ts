@@ -1089,6 +1089,7 @@ export type GenerateActionInputV1_Deserialize = {
 	groupSecretFilter: boolean,
 	temperatureMilli?: number | null,
 	thinkingLevel?: string | null,
+	narrator?: NarratorV1_Deserialize | null,
 	action: GenerateActionModeV1_Deserialize,
 };
 
@@ -1103,6 +1104,7 @@ export type GenerateActionInputV1_Serialize = {
 	groupSecretFilter: boolean,
 	temperatureMilli: number | null,
 	thinkingLevel: string | null,
+	narrator?: NarratorV1_Serialize,
 	action: GenerateActionModeV1_Serialize,
 };
 
@@ -1615,6 +1617,28 @@ export type MutateMemoryItemInputV1 = {
 	itemId: string,
 	action: MemoryMutationActionV1,
 };
+
+export type NarratorV1 = NarratorV1_Serialize | NarratorV1_Deserialize;
+
+export type NarratorV1_Deserialize = {
+	view: NarratorViewV1,
+	/**  Whose experience bounds what is known. The persona when absent. Unused by `omniscient`. */
+	focusId?: string | null,
+};
+
+export type NarratorV1_Serialize = {
+	view: NarratorViewV1,
+	/**  Whose experience bounds what is known. The persona when absent. Unused by `omniscient`. */
+	focusId: string | null,
+};
+
+export type NarratorViewV1 = 
+/**  Knows every channel, secret, and memory. */
+"omniscient" | 
+/**  Third person, inside one mind. */
+"limited" | 
+/**  Third person, only what shows on the outside. */
+"observer" | "first_person";
 
 export type NotifyFocusInputV1 = NotifyFocusInputV1_Serialize | NotifyFocusInputV1_Deserialize;
 
@@ -2493,6 +2517,8 @@ export type StartGenerateInputV1_Deserialize = {
 	/**  Optional fixed-point temperature scaled by 1000 (e.g. 700 = 0.700; 0..=2000). */
 	temperatureMilli?: number | null,
 	thinkingLevel?: string | null,
+	/**  Someone outside the scene tells it, instead of the speakers. Only in the scene. */
+	narrator?: NarratorV1_Deserialize | null,
 };
 
 export type StartGenerateInputV1_Serialize = {
@@ -2509,6 +2535,8 @@ export type StartGenerateInputV1_Serialize = {
 	/**  Optional fixed-point temperature scaled by 1000 (e.g. 700 = 0.700; 0..=2000). */
 	temperatureMilli: number | null,
 	thinkingLevel: string | null,
+	/**  Someone outside the scene tells it, instead of the speakers. Only in the scene. */
+	narrator?: NarratorV1_Serialize,
 };
 
 export type StartMemoryCompressInputV1 = StartMemoryCompressInputV1_Serialize | StartMemoryCompressInputV1_Deserialize;
@@ -3599,7 +3627,10 @@ export type UtilityPromptsPatchV1_Deserialize = {
 	stickers?: string | null,
 	variables?: string | null,
 	cards?: string | null,
-	narrator?: string | null,
+	narratorOmniscient?: string | null,
+	narratorLimited?: string | null,
+	narratorObserver?: string | null,
+	narratorFirstPerson?: string | null,
 	translate?: string | null,
 	imagePrompt?: string | null,
 };
@@ -3615,7 +3646,10 @@ export type UtilityPromptsPatchV1_Serialize = {
 	stickers: string | null,
 	variables: string | null,
 	cards: string | null,
-	narrator: string | null,
+	narratorOmniscient: string | null,
+	narratorLimited: string | null,
+	narratorObserver: string | null,
+	narratorFirstPerson: string | null,
 	translate: string | null,
 	imagePrompt: string | null,
 };
@@ -3636,8 +3670,11 @@ export type UtilityPromptsV1_Deserialize = {
 	variables?: string,
 	/**  `{{cards}}` becomes the tags in effect. Used while story cards are on. */
 	cards?: string,
-	/**  Used in a story where no character is there to speak. */
-	narrator?: string,
+	/**  Told by a narrator who knows everything. In all four, `{{focus}}` is the one followed. */
+	narratorOmniscient?: string,
+	narratorLimited?: string,
+	narratorObserver?: string,
+	narratorFirstPerson?: string,
 	/**  `{{language}}` is the target. */
 	translate?: string,
 	imagePrompt?: string,
@@ -3657,8 +3694,11 @@ export type UtilityPromptsV1_Serialize = {
 	variables: string,
 	/**  `{{cards}}` becomes the tags in effect. Used while story cards are on. */
 	cards: string,
-	/**  Used in a story where no character is there to speak. */
-	narrator: string,
+	/**  Told by a narrator who knows everything. In all four, `{{focus}}` is the one followed. */
+	narratorOmniscient: string,
+	narratorLimited: string,
+	narratorObserver: string,
+	narratorFirstPerson: string,
 	/**  `{{language}}` is the target. */
 	translate: string,
 	imagePrompt: string,
