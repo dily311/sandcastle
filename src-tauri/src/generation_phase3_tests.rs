@@ -62,6 +62,42 @@ async fn preview_and_send_rollover() {
     }
 }
 #[tokio::test]
+async fn author_note_goes_in_at_its_depth_and_is_not_counted_as_history() {
+    let env = Env::new(None).await;
+    env.store
+        .db
+        .execute_write(|tx| {
+            for body in ["first", "second"] {
+                s::append_event(tx, event(&input("old"), body.into(), None))?;
+            }
+            Ok(())
+        })
+        .await
+        .unwrap();
+    let plain = preview_prompt(&env.store, input("r")).await.unwrap();
+    assert_eq!(plain.history_messages, 2);
+    for (depth, place) in [(0, 2), (1, 1), (50, 0)] {
+        let meta = json!({"memo":"only mine","authorNote":{"text":"{{char}} keeps a secret","depth":depth}}).to_string();
+        env.store
+            .db
+            .execute_write(move |tx| {
+                tx.execute("UPDATE story SET meta_json=?", [meta])?;
+                Ok(())
+            })
+            .await
+            .unwrap();
+        let zones = prepare(&env.store, input("r")).await.unwrap().request.zones;
+        let at = zones.zone2_messages.iter().position(|m| m.text == "Yuna keeps a secret");
+        assert_eq!(at, Some(place), "depth {depth}");
+        let everything = format!("{}{}", zones.fixed_system, zones.dynamic_context);
+        assert!(!everything.contains("only mine"));
+        let preview = preview_prompt(&env.store, input("r")).await.unwrap();
+        assert_eq!((preview.history_tokens, preview.history_messages), (plain.history_tokens, 2));
+        assert!(preview.input_tokens > plain.input_tokens);
+    }
+    env.close().await;
+}
+#[tokio::test]
 async fn single_and_group_privacy_and_frozen_depth() {
     let env = Env::new(None).await;
     env.store.db.execute_write(|tx|{

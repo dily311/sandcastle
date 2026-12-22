@@ -1,0 +1,185 @@
+<script lang="ts">
+	import { onDestroy, untrack } from "svelte";
+	import type { LibraryItemV1_Serialize as Item } from "$/lib/bindings";
+	import { t } from "$/i18n/index.svelte";
+	import Button from "$/ui/Button.svelte";
+	import Icon from "$/ui/Icon.svelte";
+	import Select from "$/ui/Select.svelte";
+	import Slider from "$/ui/Slider.svelte";
+	import { createSorting, moved } from "$/ui/sorting.svelte";
+	import Switch from "$/ui/Switch.svelte";
+	import { useApp } from "../state.svelte";
+	import { freshBlock, isHistory, readPreset, writePreset } from "./presets";
+
+	/** Changes save themselves once typing stops. */
+	let { preset }: { preset: Item } = $props();
+	const { library } = useApp();
+	const PAUSE = 700;
+	const start = untrack(() => readPreset(preset.dataJson));
+	let options = $state(start.options);
+	let blocks = $state(start.blocks.map((block, key) => ({ key, block })));
+	let next = start.blocks.length;
+	let open = $state<number | null>(null);
+	const written = $derived(writePreset(untrack(() => preset.dataJson), blocks.map(b => b.block), options));
+	let last = untrack(() => written);
+	const sorting = createSorting(
+		(from, to) => (blocks = moved(blocks, from, to)),
+		() => {},
+	);
+
+	async function save() {
+		if (written === last) return;
+		last = written;
+		if (!(await library.save(preset, { dataJson: written }))) last = "";
+	}
+	$effect(() => {
+		void written;
+		const timer = setTimeout(save, PAUSE);
+		return () => clearTimeout(timer);
+	});
+	onDestroy(() => void save());
+
+	function add() {
+		open = next;
+		blocks.push({ key: next++, block: freshBlock(t("preset.newBlock")) });
+	}
+</script>
+
+<section>
+	<h2>{t("preset.options")}</h2>
+	<Slider label={t("preset.maxTokens")} help={t("preset.maxTokensHelp")} bind:value={options.maxTokens} min={64} max={32768} step={64} rest={1024} />
+	<Slider label={t("preset.temperature")} help={t("preset.temperatureHelp")} bind:value={options.temperature} min={0} max={2} step={0.05} rest={1} />
+	<Slider label="Top P" help={t("preset.topPHelp")} bind:value={options.topP} min={0} max={1} step={0.01} rest={1} />
+	<Slider label="Top K" help={t("preset.topKHelp")} bind:value={options.topK} min={0} max={200} step={1} rest={0} />
+</section>
+<section>
+	<h2>{t("preset.blocks")}<Button onclick={add}><Icon name="plus" small />{t("preset.addBlock")}</Button></h2>
+	<p class="note">{t("preset.blocksHelp")}</p>
+	<ol {@attach sorting.list}>
+		{#each blocks as { key, block }, i (key)}
+			<li class:off={!block.enabled} class:held={sorting.held === i}>
+				<div class="head">
+					<button type="button" class="grip" data-grip aria-label={t("side.reorder", { name: block.name })} {...sorting.grip(i)}><Icon name="grip" small /></button>
+					<button type="button" class="toggle" aria-expanded={open === key} onclick={() => (open = open === key ? null : key)}>
+						<span class="caret"><Icon name="forward" small /></span><span class="name">{block.name}</span>
+					</button>
+					{#if block.marker || isHistory(block)}<span class="badge">{t(isHistory(block) ? "preset.history" : "preset.filled")}</span>
+					{:else if block.injectionPosition === 1}<span class="badge">{t("preset.atDepth", { depth: String(block.injectionDepth) })}</span>{/if}
+					<Switch label={t("side.use", { name: block.name })} checked={block.enabled} onchange={on => (block.enabled = on)} />
+				</div>
+				{#if open === key}
+					<div class="body">
+						<label><span>{t("providers.name")}</span><input bind:value={block.name} /></label>
+						{#if block.marker || isHistory(block)}
+							<p class="note">{t(isHistory(block) ? "preset.historyHelp" : "preset.filledHelp")}</p>
+						{:else}
+							<div class="two">
+								<div><span aria-hidden="true">{t("preset.role")}</span><Select label={t("preset.role")} value={block.role} options={["system", "user", "assistant"].map(value => ({ value, label: t(`preset.${value as "system" | "user" | "assistant"}`) }))} onchange={role => (block.role = role)} /></div>
+								<div><span aria-hidden="true">{t("preset.position")}</span><Select label={t("preset.position")} value={String(block.injectionPosition)} options={[{ value: "0", label: t("preset.inOrder") }, { value: "1", label: t("preset.inChat") }]} onchange={at => (block.injectionPosition = Number(at))} /></div>
+							</div>
+							{#if block.injectionPosition === 1}<label><span>{t("side.depth")}</span><input type="number" min="0" max="999" value={block.injectionDepth} onchange={e => (block.injectionDepth = Math.max(0, Math.round(e.currentTarget.valueAsNumber) || 0))} /></label>{/if}
+							<label><span>{t("preset.content")}</span><textarea rows="4" bind:value={block.content}></textarea></label>
+							<Button look="danger" onclick={() => (blocks = blocks.filter(b => b.key !== key))}><Icon name="trash" small />{t("preset.deleteBlock")}</Button>
+						{/if}
+					</div>
+				{/if}
+			</li>
+		{/each}
+	</ol>
+</section>
+
+<style>
+	ol {
+		display: flex;
+		flex-direction: column;
+		gap: var(--space-1);
+		margin: 0;
+		padding: 0;
+		list-style: none;
+	}
+	li {
+		border-radius: var(--radius-sm);
+		background: var(--bg-main);
+	}
+	.held {
+		background: var(--bg-hover);
+	}
+	.head {
+		display: flex;
+		align-items: center;
+		gap: 0.25rem;
+		padding: 0.125rem 0.375rem 0.125rem 0.125rem;
+	}
+	.head .grip {
+		display: grid;
+		place-items: center;
+		width: 1.5rem;
+		padding: 0;
+		border: 0;
+		background: transparent;
+		color: var(--text-secondary);
+		cursor: grab;
+		touch-action: none;
+	}
+	.toggle {
+		display: flex;
+		flex: 1;
+		align-items: center;
+		gap: 0.25rem;
+		min-width: 0;
+		min-height: 2rem;
+		padding: 0;
+		border: 0;
+		background: transparent;
+		font-size: var(--fs-secondary);
+		font-weight: var(--fw-medium);
+		text-align: left;
+	}
+	.caret {
+		display: inline-flex;
+	}
+	[aria-expanded="true"] .caret {
+		transform: rotate(90deg);
+	}
+	.name {
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+	.off .name {
+		color: var(--text-secondary);
+		text-decoration: line-through;
+	}
+	.badge {
+		flex-shrink: 0;
+		padding: 0.125rem 0.375rem;
+		border-radius: 0.25rem;
+		background: var(--bg-active);
+		color: var(--text-secondary);
+		font-size: var(--fs-caption);
+	}
+	.body {
+		display: flex;
+		flex-direction: column;
+		gap: var(--space-3);
+		padding: var(--space-1) var(--space-3) var(--space-3);
+		/* Fields stand out from the block. */
+		--bg-main: var(--bg-sunken);
+	}
+	.body span {
+		color: var(--text-secondary);
+		font-size: var(--fs-caption);
+	}
+	.two {
+		display: grid;
+		grid-template-columns: 1fr 1fr;
+		gap: var(--space-2);
+	}
+	.two > div,
+	.body label {
+		display: flex;
+		flex-direction: column;
+		gap: 0.25rem;
+		min-width: 0;
+	}
+</style>

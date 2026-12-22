@@ -305,11 +305,17 @@ struct GenerationSnapshot {
     handoff_digest: [u8; 32],
     diag: p::CacheDiagnostics,
 }
+/// The part of a prompt that is the story so far.
+struct HistoryShare {
+    tokens: u32,
+    messages: u32,
+}
 struct Prepared {
     snapshot: GenerationSnapshot,
     profile: p::ProviderProfile,
     key: Option<String>,
     plan: p::ContextPlanResult,
+    history: HistoryShare,
     rules: Vec<tavern::RegexScript>,
     character: String,
     user: String,

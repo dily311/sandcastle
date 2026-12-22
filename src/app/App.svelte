@@ -5,6 +5,7 @@
 	import Button from "$/ui/Button.svelte";
 	import EmptyState from "$/ui/EmptyState.svelte";
 	import Toasts from "$/ui/Toasts.svelte";
+	import { showError } from "$/ui/notices.svelte";
 	import { createApp, provideApp } from "./state.svelte";
 	import { restoreAppearance } from "./appearance.svelte";
 	import AppShell from "./AppShell.svelte";
@@ -17,7 +18,12 @@
 
 	onMount(() => {
 		void app.tasks.start();
-		return () => app.destroy();
+		const saveFailed = () => showError(t("error.export"), "SAVE_FAILED");
+		window.addEventListener("sc-save-failed", saveFailed);
+		return () => {
+			window.removeEventListener("sc-save-failed", saveFailed);
+			app.destroy();
+		};
 	});
 	$effect(() => {
 		if (ready) untrack(() => void app.load());

@@ -59,3 +59,10 @@ export function generationOf(story: { metaJson: string }): { profileId: string |
 	const text = (value: unknown) => (typeof value === "string" && value ? value : null);
 	return { profileId: text(saved.profileId), model: text(saved.model) };
 }
+
+/** The memo is the person's own. The author's note goes to the AI. */
+export function notesOf(story: { metaJson: string }): { memo: string; authorNote: { text: string; depth: number } } {
+	const meta = parse(story.metaJson);
+	const note = object(meta.authorNote);
+	return { memo: typeof meta.memo === "string" ? meta.memo : "", authorNote: { text: typeof note.text === "string" ? note.text : "", depth: typeof note.depth === "number" ? note.depth : 4 } };
+}

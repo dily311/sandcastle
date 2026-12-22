@@ -846,6 +846,11 @@ export function createPhase3MockHandlers(
 				minCacheTokens: minCacheTokensFor(profile.providerKind),
 				plan,
 				estimatedMicrousd: estimateMicrousd(profile.providerKind, resolvedModel, staticTokens + userTokens),
+				inputTokens: staticTokens + userTokens + timeline.events.length * 120,
+				historyTokens: timeline.events.length * 120,
+				historyMessages: timeline.events.length,
+				maxOutputTokens: profile.maxOutputTokens,
+				maxContextTokens: profile.maxContextTokens,
 			};
 		},
 	};

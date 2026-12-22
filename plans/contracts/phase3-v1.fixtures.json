@@ -143,7 +143,12 @@
       "bucket4Zone1HistoryBudget": 500000,
       "totalAllocatedTokens": 509700
     },
-    "estimatedMicrousd": "31500"
+    "estimatedMicrousd": "31500",
+    "inputTokens": 4200,
+    "historyTokens": 2600,
+    "historyMessages": 12,
+    "maxOutputTokens": 8192,
+    "maxContextTokens": 1048576
   },
   "errors": {
     "tavernParseError": {

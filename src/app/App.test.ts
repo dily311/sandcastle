@@ -509,16 +509,110 @@ describe("앱 뼈대", () => {
 			const profile = await transport.commands.providerUpsertProfileV1({ name: "내 AI", providerKind: "openai", baseUrl: "https://example.com", defaultModel: "mock/known", maxContextTokens: 32000, maxOutputTokens: 4000, enabled: true });
 			await transport.commands.providerSetSecretV1(profile.id, "mock");
 			const { main } = await open(transport);
-			expect(main.queryByRole("button", { name: "이 이야기의 모델" })).toBeNull();
-			const side = within(screen.getByRole("region", { name: "이 이야기의 모델" }));
+			const side = within(screen.getByRole("complementary", { name: "이야기 정보" }));
 			await fireEvent.change(side.getByRole("combobox", { name: "공급자" }), { target: { value: profile.id } });
 			expect(await side.findByText("mock/known")).toBeInTheDocument();
-			await fireEvent.click(side.getByRole("button", { name: "모델 선택" }));
+			await fireEvent.click(side.getByRole("button", { name: /모델 선택/ }));
 			await fireEvent.click(await side.findByRole("option", { name: /mock\/offered/ }));
 			expect(await side.findByText("mock/offered")).toBeInTheDocument();
 			const stories = await transport.commands.storyListV1(false);
 			expect(stories.find(s => s.id === "story-root")!.metaJson).toContain("mock/offered");
 			expect((await transport.commands.providerListProfilesV1()).every(p => p.defaultModel !== "mock/offered")).toBe(true);
+		});
+	});
+
+	describe("오른쪽 칸", () => {
+		async function open(prepare?: (commands: ReturnType<typeof createMockTransport>["commands"]) => Promise<unknown>) {
+			history.replaceState(null, "", "#/story/story-root");
+			const transport = createMockTransport();
+			await transport.commands.storyAddCastMemberV1("story-root", "person-yuna");
+			await prepare?.(transport.commands);
+			render(App, { transport });
+			await nav();
+			const side = within(await screen.findByRole("complementary", { name: "이야기 정보" }));
+			const meta = async () => JSON.parse((await transport.commands.storyListV1(false)).find(s => s.id === "story-root")!.metaJson);
+			return { transport, side, meta };
+		}
+
+		it("메모와 작가 노트를 적으면 이야기에 남고, 비우면 없어진다", async () => {
+			const { side, meta } = await open();
+			const write = async (name: string, value: string) => {
+				const field = side.getByRole("textbox", { name });
+				await fireEvent.input(field, { target: { value } });
+				await fireEvent.blur(field);
+			};
+			await write("메모", "생일은 3월");
+			await waitFor(async () => expect(await meta()).toMatchObject({ memo: "생일은 3월" }));
+			await write("작가 노트", "묘사는 짧게");
+			await waitFor(async () => expect(await meta()).toMatchObject({ memo: "생일은 3월", authorNote: { text: "묘사는 짧게", depth: 4 } }));
+			await write("작가 노트", "");
+			await waitFor(async () => expect(await meta()).not.toHaveProperty("authorNote"));
+		});
+
+		it("로어북을 이 이야기에 넣고 뺀다", async () => {
+			const { transport, side } = await open(c => c.libraryUpsertV1({ kind: "lorebook", name: "항구 마을", scope: "global", enabled: true, sortOrder: 0, dataJson: '{"entries":[]}' }));
+			const books = async () => (await transport.commands.storyGetLibraryBindingV1("story-root")).lorebookIds.length;
+			const before = await books();
+			await fireEvent.click(side.getByRole("button", { name: "이 이야기 전용에 넣기" }));
+			await fireEvent.click(await side.findByRole("menuitem", { name: "항구 마을" }));
+			await fireEvent.click(await side.findByRole("button", { name: "항구 마을 빼기" }));
+			await waitFor(async () => expect(await books()).toBe(before));
+			expect(side.queryByRole("button", { name: "항구 마을 빼기" })).toBeNull();
+		});
+
+		it("정규식을 더하고, 끄고, 순서를 바꾸고, 지운다", async () => {
+			const { transport, side } = await open();
+			const mine = async () => (await transport.commands.libraryListV1("regex", false)).filter(i => i.scopeId === "person-yuna").flatMap(i => JSON.parse(i.dataJson));
+			for (const name of ["생각 지우기", "별표 지우기"]) {
+				await fireEvent.click(side.getByRole("button", { name: "Yuna 정규식 추가" }));
+				const dialog = within(screen.getByRole("dialog"));
+				await fireEvent.input(dialog.getByRole("textbox", { name: "이름" }), { target: { value: name } });
+				await fireEvent.input(dialog.getByRole("textbox", { name: "찾을 패턴" }), { target: { value: "/x/g" } });
+				await fireEvent.click(dialog.getByRole("button", { name: "저장" }));
+				await side.findByRole("button", { name: `${name} 편집` });
+			}
+			await fireEvent.click(side.getByRole("switch", { name: "생각 지우기 사용" }));
+			await waitFor(async () => expect((await mine()).map(s => s.disabled)).toEqual([true, false]));
+			await fireEvent.keyDown(side.getByRole("button", { name: "별표 지우기 끌어서 순서 바꾸기" }), { key: "ArrowUp" });
+			await waitFor(async () => expect((await mine()).map(s => s.scriptName)).toEqual(["별표 지우기", "생각 지우기"]));
+			await fireEvent.click(side.getByRole("button", { name: "생각 지우기 삭제" }));
+			await waitFor(async () => expect((await mine()).map(s => s.scriptName)).toEqual(["별표 지우기"]));
+		});
+
+		it("컨텍스트에서 토큰과 비용을 보고, 새 프리셋의 블록을 고치면 저절로 저장된다", async () => {
+			const { transport, side } = await open();
+			const start = vi.spyOn(transport.commands, "generateStartV1");
+			await transport.commands.storyBindLibraryV1({ storyId: "story-root", presetId: null, lorebookIds: [] });
+			await fireEvent.click(side.getByRole("tab", { name: "컨텍스트" }));
+			expect(await side.findByText(/^설정·캐릭터 [\d,]+$/)).toBeInTheDocument();
+			expect(side.getByText("예상 비용")).toBeInTheDocument();
+			await fireEvent.change(await side.findByRole("combobox", { name: "프리셋" }), { target: { value: "" } });
+			await fireEvent.click(await side.findByRole("button", { name: "새 프리셋" }));
+			await fireEvent.click(await side.findByRole("button", { name: "기본 지시" }));
+			await fireEvent.input(side.getByRole("textbox", { name: "내용" }), { target: { value: "한국어로 쓴다." } });
+			await waitFor(
+				async () => {
+					const { presetId } = await transport.commands.storyGetLibraryBindingV1("story-root");
+					const saved = (await transport.commands.libraryListV1("preset", false)).find(i => i.id === presetId)!;
+					expect(JSON.parse(saved.dataJson)).toMatchObject({ prompts: [{ content: "한국어로 쓴다." }, { marker: true }], promptOrder: ["main", "chatHistory"] });
+				},
+				{ timeout: 2000 },
+			);
+			expect(start).not.toHaveBeenCalled();
+		});
+
+		it("이야기를 글로 내보낸다", async () => {
+			const saved: [string, string, string][] = [];
+			window.SandcastleFiles = { save: (...file) => void saved.push(file) };
+			const { side } = await open();
+			await fireEvent.click(side.getByRole("button", { name: "내보낼 형식" }));
+			await fireEvent.click(side.getByRole("menuitemradio", { name: "텍스트 (.txt)" }));
+			await fireEvent.click(side.getByRole("button", { name: "파일로 내보내기" }));
+			await waitFor(() => expect(saved).toHaveLength(1));
+			delete window.SandcastleFiles;
+			expect(saved[0][0]).toBe("Bookstore Saturday.txt");
+			const text = new TextDecoder().decode(Uint8Array.from(atob(saved[0][2]), c => c.charCodeAt(0)));
+			expect(text).toContain("Me: Let's meet at the bookstore at 3pm.");
 		});
 	});
 

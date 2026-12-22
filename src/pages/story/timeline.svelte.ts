@@ -131,24 +131,19 @@ export function createTimeline(app: AppState, id: string) {
 		older,
 		/** Sends `text`, or asks for more of the story when there is none. False when nothing was sent. */
 		async send(text: string, to: string | null): Promise<boolean> {
-			const choice = app.generation(id);
-			if (starting || busy(latest) || !choice || !cast.length) return false;
+			const request = app.generationRequest(id);
+			if (starting || busy(latest) || !request) return false;
 			starting = true;
 			const key = JSON.stringify([text, to]);
 			if (unsent?.key !== key) unsent = { key, requestId: crypto.randomUUID() };
 			try {
 				await settle();
 				await commands.generateStartV1({
+					...request,
 					requestId: unsent.requestId,
-					storyId: id,
-					channel: SCENE,
-					profileId: choice.profile.id,
-					modelOverride: choice.model,
 					speakerIds: to ? [to] : cast,
-					audienceIds: audience(),
 					userMessageBody: text || null,
 					userActorId: text ? persona : null,
-					groupSecretFilter: cast.length > 1,
 				});
 				unsent = null;
 				await Promise.all([tasks.resync(), refresh()]);

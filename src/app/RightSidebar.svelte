@@ -1,70 +1,83 @@
 <script lang="ts">
 	import type { StoryRecordV1_Serialize as Story } from "$/lib/bindings";
-	import { language, t } from "$/i18n/index.svelte";
-	import Face from "$/ui/Face.svelte";
-	import AddCast from "./AddCast.svelte";
-	import { href } from "./router.svelte";
-	import StoryModel from "./StoryModel.svelte";
+	import { t } from "$/i18n/index.svelte";
+	import Icon from "$/ui/Icon.svelte";
+	import Context from "./side/Context.svelte";
+	import Overview from "./side/Overview.svelte";
 	import { useApp } from "./state.svelte";
 
 	let { story }: { story: Story } = $props();
 	const app = useApp();
-	const cast = $derived(app.castOf(story.id).flatMap(id => app.person(id) ?? []));
-	const time = $derived(new Date(Number(story.clock.effectiveClockAtMs)).toLocaleString(language(), { dateStyle: "long", timeStyle: "short" }));
+	const tabs = [
+		{ id: "overview", icon: "general" },
+		{ id: "context", icon: "gauge" },
+	] as const;
+	type Tab = (typeof tabs)[number]["id"];
+	let tab = $state<Tab>("overview");
+	const id = $props.id();
+
+	$effect(() => void app.library.open(story.id));
+	function onkeydown(e: KeyboardEvent) {
+		const step = { ArrowLeft: -1, ArrowRight: 1 }[e.key];
+		if (!step) return;
+		e.preventDefault();
+		const at = tabs.findIndex(one => one.id === tab);
+		tab = tabs[(at + step + tabs.length) % tabs.length].id;
+		document.getElementById(`${id}-${tab}`)?.focus();
+	}
 </script>
 
 <aside aria-label={t("side.right")}>
-	<dl>
-		<div><dt>{t("story.persona")}</dt><dd>{app.person(story.personaId)?.name ?? t("story.nobody")}</dd></div>
-		<div>
-			<dt class="cast">{t("story.cast")}<AddCast {story} /></dt>
-			{#each cast as person (person.id)}
-				<dd><a href={href({ page: "characters", id: person.id })}><Face {person} size="1.5rem" />{person.name}</a></dd>
-			{:else}
-				<dd>{t("story.nobody")}</dd>
-			{/each}
-		</div>
-		<div><dt>{t("story.clock")}</dt><dd>{time}</dd></div>
-	</dl>
-	<StoryModel {story} />
+	<div class="tabs" role="tablist" aria-label={t("side.right")} tabindex="-1" {onkeydown}>
+		{#each tabs as one (one.id)}
+			<button type="button" role="tab" id="{id}-{one.id}" aria-selected={tab === one.id} aria-controls="{id}-panel" tabindex={tab === one.id ? 0 : -1} onclick={() => (tab = one.id)}><Icon name={one.icon} small />{t(`side.${one.id}`)}</button>
+		{/each}
+	</div>
+	<div class="content" role="tabpanel" id="{id}-panel" aria-labelledby="{id}-{tab}">
+		{#key story.id}
+			{#if tab === "overview"}<Overview {story} onpreset={() => (tab = "context")} />{:else}<Context {story} />{/if}
+		{/key}
+	</div>
 </aside>
 
 <style>
 	aside {
-		height: 100%;
-		padding: calc(var(--space-4) + var(--safe-top)) calc(var(--space-3) + var(--safe-right)) calc(var(--space-4) + var(--safe-bottom)) var(--space-3);
-		overflow-y: auto;
-	}
-	dl {
 		display: flex;
 		flex-direction: column;
-		gap: var(--space-3);
-		margin: 0;
-		padding: var(--space-3);
-		border-radius: var(--radius-md);
-		background: var(--bg-sunken);
+		height: 100%;
+		padding: var(--safe-top) var(--safe-right) var(--safe-bottom) 0;
 	}
-	dt {
+	.tabs {
+		display: flex;
+		flex-shrink: 0;
+		align-items: center;
+		gap: 0.25rem;
+		height: var(--topbar-height);
+		padding: 0 var(--space-3);
+	}
+	[role="tab"] {
+		display: inline-flex;
+		align-items: center;
+		gap: 0.375rem;
+		height: 2.125rem;
+		padding: 0 var(--space-3);
+		border: 0;
+		border-radius: var(--radius-sm);
+		background: transparent;
 		color: var(--text-secondary);
-		font-size: var(--fs-caption);
-		font-weight: var(--fw-bold);
-	}
-	dd {
-		margin: 0;
 		font-size: var(--fs-secondary);
 	}
-	.cast {
-		display: flex;
-		align-items: center;
-		justify-content: space-between;
+	[role="tab"]:hover {
+		background: var(--bg-hover);
 	}
-	a {
-		display: flex;
-		align-items: center;
-		gap: var(--space-2);
-		min-height: 2rem;
+	[aria-selected="true"] {
+		background: var(--bg-active);
+		color: var(--text-primary);
+		font-weight: var(--fw-bold);
 	}
-	a:hover {
-		text-decoration: underline;
+	.content {
+		flex: 1;
+		min-height: 0;
+		overflow-y: auto;
 	}
 </style>

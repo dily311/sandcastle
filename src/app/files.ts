@@ -41,3 +41,18 @@ export function pick(accept: string, multiple: boolean): Promise<File[]> {
 		input.click();
 	});
 }
+
+/** Android's WebView cannot download, so the activity asks where to put the file. */
+declare global {
+	interface Window {
+		SandcastleFiles?: { save(name: string, mimeType: string, dataBase64: string): void };
+	}
+}
+export async function saveFile(name: string, blob: Blob): Promise<void> {
+	if (window.SandcastleFiles) return window.SandcastleFiles.save(name, blob.type, await base64(blob));
+	const link = document.createElement("a");
+	link.href = URL.createObjectURL(blob);
+	link.download = name;
+	link.click();
+	setTimeout(() => URL.revokeObjectURL(link.href), 60_000);
+}

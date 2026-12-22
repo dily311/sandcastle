@@ -165,4 +165,11 @@ pub struct PromptPreviewV1 {
     pub min_cache_tokens: u32,
     pub plan: ContextPlanResultV1,
     pub estimated_microusd: String,
+    /// Everything that would be sent.
+    pub input_tokens: u32,
+    /// The part of `inputTokens` that is earlier messages.
+    pub history_tokens: u32,
+    pub history_messages: u32,
+    pub max_output_tokens: u32,
+    pub max_context_tokens: u32,
 }

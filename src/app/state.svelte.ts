@@ -11,6 +11,7 @@ import { t } from "$/i18n/index.svelte";
 import { showError, showInfo } from "$/ui/notices.svelte";
 import { applyAppearance } from "./appearance.svelte";
 import { base64, pick, shrink, stage } from "./files";
+import { createLibrary } from "./library.svelte";
 import { createLayout } from "./layout.svelte";
 import { assetsOf, generationOf, parse } from "./people";
 import { createPictures } from "./pictures";
@@ -82,6 +83,7 @@ export function createApp(transport: TaskTransport) {
 		layout,
 		providers,
 		pictures: createPictures(commands),
+		library: createLibrary(commands),
 		get settings() {
 			return settings;
 		},
@@ -218,7 +220,7 @@ export function createApp(transport: TaskTransport) {
 		/** Takes in what a story became while it was read or written. */
 		keepStory(saved: Story) {
 			const known = stories.find(s => s.id === saved.id);
-			if (known && known.updatedAtMs !== saved.updatedAtMs) stories = stories.map(s => (s.id === saved.id ? saved : s));
+			if (known && (known.updatedAtMs !== saved.updatedAtMs || known.metaJson !== saved.metaJson || known.personaId !== saved.personaId || known.cacheEpoch !== saved.cacheEpoch)) stories = stories.map(s => (s.id === saved.id ? saved : s));
 		},
 		/** What a story writes with: its own choice while that provider exists, then the app's. */
 		generation(id: string) {
@@ -230,8 +232,39 @@ export function createApp(transport: TaskTransport) {
 		async setGeneration(id: string, profileId: string, model: string, listed?: CatalogModel) {
 			try {
 				if (listed?.source === "offered" && listed.price) await providers.setPrice(profileId, model, listed.price);
-				const metaJson = JSON.stringify({ ...parse(this.story(id)?.metaJson ?? "{}"), generation: { profileId, model } });
+				await this.patchStoryMeta(id, { generation: { profileId, model } });
+			} catch (error) {
+				showError(t("error.save"), error);
+			}
+		},
+		/** What a reply in the scene is asked with. Null while there is nobody or nothing to write it. */
+		generationRequest(id: string) {
+			const choice = this.generation(id);
+			const speakerIds = casts.get(id) ?? [];
+			if (!choice || !speakerIds.length) return null;
+			const persona = this.story(id)?.personaId ?? null;
+			return {
+				storyId: id,
+				channel: "scene",
+				profileId: choice.profile.id,
+				modelOverride: choice.model,
+				speakerIds,
+				audienceIds: [...new Set([persona, ...speakerIds].filter(person => person !== null))],
+				groupSecretFilter: speakerIds.length > 1,
+			};
+		},
+		/** Values set to `undefined` are taken out. */
+		async patchStoryMeta(id: string, patch: Record<string, unknown>) {
+			try {
+				const metaJson = JSON.stringify({ ...parse(this.story(id)?.metaJson ?? "{}"), ...patch });
 				this.keepStory(await commands.storyUpdateV1({ id, metaJson }));
+			} catch (error) {
+				showError(t("error.save"), error);
+			}
+		},
+		async setPersona(id: string, personaId: string | null) {
+			try {
+				this.keepStory(await commands.storyUpdateV1({ id, personaId, clearPersona: personaId === null }));
 			} catch (error) {
 				showError(t("error.save"), error);
 			}

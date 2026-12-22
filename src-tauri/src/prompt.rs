@@ -112,6 +112,22 @@ struct Source {
     speakers: Vec<i64>,
     variables: tavern::VariableState,
     story_cards: Vec<tavern::StoryCard>,
+    author_note: Option<AuthorNote>,
+}
+/// The person's own instruction for this story, kept in its `metaJson`.
+#[derive(serde::Deserialize)]
+struct AuthorNote {
+    text: String,
+    /// How many of the latest messages come after it. The new input always does.
+    #[serde(default)]
+    depth: usize,
+}
+impl AuthorNote {
+    fn of(meta_json: &str) -> Option<Self> {
+        let mut meta: Value = serde_json::from_str(meta_json).ok()?;
+        let note: Self = serde_json::from_value(meta.get_mut("authorNote")?.take()).ok()?;
+        (!note.text.trim().is_empty()).then_some(note)
+    }
 }
 fn load(tx: &Tx<'_>, spec: GenerateTaskSpecV1) -> s::Result<Source> {
     let id = &spec.story_id;
@@ -153,6 +169,7 @@ fn load(tx: &Tx<'_>, spec: GenerateTaskSpecV1) -> s::Result<Source> {
         library: Library::load(tx, &spec)?,
         variables: crate::variables::replay(tx, id, &crate::variables::panels(tx, id)?, None)?.0,
         story_cards: crate::cards::active_cards(tx, id)?,
+        author_note: AuthorNote::of(&story.meta_json),
         memory,
         memory_fingerprint,
         profile,
@@ -315,6 +332,7 @@ fn assemble_generation(source: Source, guidance: Guidance) -> s::Result<Prepared
         speakers,
         variables,
         story_cards,
+        author_note,
         ..
     } = source;
     let cards_on = guidance.cards.is_some();
@@ -402,6 +420,10 @@ fn assemble_generation(source: Source, guidance: Guidance) -> s::Result<Prepared
         line(&mut system, &guidance.replace("{{cards}}", &lines.join("\n")))?;
     }
     injections.extend(post);
+    if let Some(note) = author_note {
+        let text = templates.expand(&note.text)?;
+        injections.push((note.depth.saturating_add(1), p::Message { model: false, text }));
+    }
     let clock = chrono::DateTime::from_timestamp_millis(now).ok_or(s::INVALID)?;
     let delta = events.last().map_or(0, |e| now.saturating_sub(e.at_ms));
     let mut dynamic = format!("Story time: {} (delta {delta} ms)\n", clock.format("%Y-%m-%dT%H:%M:%S%.3fZ"));
@@ -466,6 +488,15 @@ fn assemble_generation(source: Source, guidance: Guidance) -> s::Result<Prepared
         .unwrap_or_else(|| "Continue the story.".into());
     let model = spec.model_override.as_deref().unwrap_or(&profile.default_model);
     let counter = p::TokenCounter::new(&profile.provider_kind, model);
+    let others = injections.iter().fold(
+        p::Message {
+            model: false,
+            text: input.clone(),
+        }
+        .tokens(counter),
+        |n, (_, m)| n.saturating_add(m.tokens(counter)),
+    );
+    let other_count = injections.len() + 1;
     let (mut request, diag, plan, selected) = p::PromptZones::assemble_ranked(
         p::PromptInput {
             system,
@@ -497,6 +528,11 @@ fn assemble_generation(source: Source, guidance: Guidance) -> s::Result<Prepared
         .map_err(provider_error)?;
     let short = plan.bucket1_used_tokens.saturating_sub(ranked.pinned_tokens(counter));
     let recall = ranked.accept(counter, now, short, plan.bucket2_dynamic_budget, selected);
+    let told = || request.zones.zone1_history.iter().chain(&request.zones.zone2_messages);
+    let history = HistoryShare {
+        tokens: told().fold(0u32, |n, m| n.saturating_add(m.tokens(counter))).saturating_sub(others),
+        messages: told().count().saturating_sub(other_count) as u32,
+    };
     let snapshot = GenerationSnapshot {
         handoff_digest,
         recall,
@@ -515,6 +551,7 @@ fn assemble_generation(source: Source, guidance: Guidance) -> s::Result<Prepared
         pricing,
         estimate,
         plan,
+        history,
         profile,
         key,
         character,
@@ -536,6 +573,7 @@ pub(super) async fn prepare(store: &StoryStore, spec: GenerateTaskSpecV1) -> s::
 pub(crate) async fn preview_prompt(store: &StoryStore, spec: GenerateTaskSpecV1) -> s::Result<ipc::PromptPreviewV1> {
     let spec = validate(spec).map_err(|_| s::INVALID)?;
     let a = prepare(store, spec).await?;
+    let input_tokens = a.snapshot.diag.prefix_tokens.saturating_add(a.snapshot.diag.dynamic_tokens);
     let kind = a.profile.provider_kind;
     let model = a.request.model;
     Ok(ipc::PromptPreviewV1 {
@@ -553,6 +591,11 @@ pub(crate) async fn preview_prompt(store: &StoryStore, spec: GenerateTaskSpecV1)
         fallback_preset_used: a.fallback,
         plan: a.plan.try_into().map_err(|_| s::INVALID)?,
         estimated_microusd: a.estimate.to_string(),
+        input_tokens,
+        history_tokens: a.history.tokens,
+        history_messages: a.history.messages,
+        max_output_tokens: a.request.max_output_tokens,
+        max_context_tokens: a.profile.max_context_tokens,
     })
 }
 

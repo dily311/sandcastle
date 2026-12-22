@@ -1875,6 +1875,13 @@ export type PromptPreviewV1 = {
 	minCacheTokens: number,
 	plan: ContextPlanResultV1,
 	estimatedMicrousd: string,
+	/**  Everything that would be sent. */
+	inputTokens: number,
+	/**  The part of `inputTokens` that is earlier messages. */
+	historyTokens: number,
+	historyMessages: number,
+	maxOutputTokens: number,
+	maxContextTokens: number,
 };
 
 export type ProviderKindV1 = "openai" | "claude" | "gemini" | "vertex" | "novelai" | "fake";

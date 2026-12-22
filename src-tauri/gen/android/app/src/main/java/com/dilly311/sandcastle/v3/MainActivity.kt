@@ -1,12 +1,14 @@
 package com.dilly311.sandcastle.v3
 
 import android.Manifest
+import android.app.Activity
 import android.app.ActivityManager
 import android.content.Intent
 import android.os.Build
 import android.os.Bundle
 import android.os.Process
 import android.system.Os
+import android.util.Base64
 import android.util.Log
 import android.webkit.JavascriptInterface
 import android.webkit.WebView
@@ -46,10 +48,43 @@ class SystemBars(private val activity: MainActivity) {
   }
 }
 
+/** Asks where to put a file and writes it there. A WebView cannot download by itself. */
+class FileSaver(private val activity: MainActivity) {
+  private var pending: ByteArray? = null
+  private val launcher = activity.registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+    val bytes = pending
+    pending = null
+    val uri = result.data?.data
+    if (result.resultCode != Activity.RESULT_OK || uri == null || bytes == null) return@registerForActivityResult
+    Thread {
+      runCatching { activity.contentResolver.openOutputStream(uri, "wt")!!.use { it.write(bytes) } }
+        .onFailure {
+          Log.w(TAG, "Failed to save a file", it)
+          activity.tellPage("sc-save-failed")
+        }
+    }.start()
+  }
+
+  @JavascriptInterface
+  fun save(name: String, mimeType: String, dataBase64: String) {
+    val bytes = Base64.decode(dataBase64, Base64.DEFAULT)
+    activity.runOnUiThread {
+      pending = bytes
+      launcher.launch(
+        Intent(Intent.ACTION_CREATE_DOCUMENT)
+          .addCategory(Intent.CATEGORY_OPENABLE)
+          .setType(mimeType)
+          .putExtra(Intent.EXTRA_TITLE, name),
+      )
+    }
+  }
+}
+
 class MainActivity : TauriActivity() {
   private lateinit var activityInstanceId: String
   private var diagDir: File? = null
   private val notifyOpen = NotifyOpenBridge()
+  private val fileSaver = FileSaver(this)
   private var webView: WebView? = null
   private var pendingPermissionCallback: ((Boolean) -> Unit)? = null
   private val notifyPermissionLauncher =
@@ -58,6 +93,8 @@ class MainActivity : TauriActivity() {
       pendingPermissionCallback = null
       cb?.invoke(granted)
     }
+
+  fun tellPage(event: String) = runOnUiThread { webView?.evaluateJavascript("window.dispatchEvent(new Event('$event'))", null) }
 
   fun requestNotifyPermission(callback: (Boolean) -> Unit) {
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU || NotifyPoster.hasPermission(applicationContext)) {
@@ -100,6 +137,7 @@ class MainActivity : TauriActivity() {
     this.webView = webView
     webView.addJavascriptInterface(notifyOpen, "SandcastleNotify")
     webView.addJavascriptInterface(SystemBars(this), "SandcastleBars")
+    webView.addJavascriptInterface(fileSaver, "SandcastleFiles")
   }
 
   override fun onCreate(savedInstanceState: Bundle?) {
