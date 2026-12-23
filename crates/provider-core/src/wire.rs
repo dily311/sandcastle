@@ -121,8 +121,8 @@ async fn pinned(url: &Url) -> Result<Client> {
         tokio::net::lookup_host((host, port)),
     )
     .await
-    .map_err(|_| ProviderError::Http)?
-    .map_err(|_| ProviderError::Http)?
+    .map_err(|_| ProviderError::Unreachable)?
+    .map_err(|_| ProviderError::Unreachable)?
     .collect();
     if addrs.is_empty()
         || !addrs.iter().all(|a| {
@@ -485,7 +485,7 @@ pub(crate) async fn stream(
         let mut res = req
             .send()
             .await
-            .map_err(|_| ProviderCallError::uncertain(ProviderError::Http))?;
+            .map_err(|e| ProviderCallError::unsent(&e))?;
         if !res.status().is_success() {
             return Err(match res.status().as_u16() {
                 400 | 401 | 403 | 404 => ProviderCallError::unbilled(ProviderError::Http),

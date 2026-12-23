@@ -37,6 +37,7 @@ pub(crate) fn provider_error(e: p::ProviderError) -> s::StoryCoreError {
         SecretMissing => "SECRET_MISSING",
         Auth => "PROVIDER_AUTH_FAILED",
         Http => "PROVIDER_HTTP_ERROR",
+        Unreachable => "PROVIDER_UNREACHABLE",
         Stream => "PROVIDER_STREAM_ERROR",
         Cancelled => "TASK_CANCELLED",
         SecretStoreError => "SECRET_STORE_ERROR",

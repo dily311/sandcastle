@@ -587,6 +587,17 @@ impl ProactiveDeliverExecutor {
             Err(err) => {
                 let _guard = store.coordinator.lock(coord).await;
                 let released = err.billing_certainty == p::BillingCertainty::DefinitivelyUnbilled;
+                if matches!(err.error, p::ProviderError::Unreachable) {
+                    // Without a connection nothing was tried, so it is no failure either.
+                    let attempt = ctx.attempt_id.clone();
+                    let result = db
+                        .execute_control_write(move |tx| {
+                            BudgetLedger::reconcile_if_reserved(tx, &key, released, Utc::now()).map_err(provider_error)?;
+                            complete(tx, &e, &attempt, None, Some("offline"), 0)
+                        })
+                        .await?;
+                    return finish(ctx, result).await;
+                }
                 db.execute_control_write(move |tx| {
                     BudgetLedger::reconcile_if_reserved(tx, &key, released, Utc::now()).map_err(provider_error)?;
                     q::terminal(tx, &e.id, &e.request(), "failed", "provider_error", None)?;

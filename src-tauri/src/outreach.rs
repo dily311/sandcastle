@@ -126,7 +126,19 @@ async fn give_weeks(store: &StoryStore, story: &str, plan: &Plan) -> s::Result<(
                 s::bump_revision(tx).map(drop)
             })
             .await?;
-        media::write_routine(store, story.to_owned(), person.clone(), plan.profile.clone(), Some(plan.model.clone())).await?;
+        let written = media::write_routine(store, story.to_owned(), person.clone(), plan.profile.clone(), Some(plan.model.clone())).await;
+        if matches!(written, Err(s::StoryCoreError::Domain("PROVIDER_UNREACHABLE"))) {
+            let (id, who) = (story.to_owned(), person.clone());
+            store
+                .db
+                .execute_write(move |tx| {
+                    let sql = "UPDATE story SET meta_json=json_set(meta_json,'$.routinesAsked',(SELECT json_group_array(value) FROM json_each(meta_json,'$.routinesAsked') WHERE value!=?2)) WHERE id=?1";
+                    tx.execute(sql, [id, who])?;
+                    s::bump_revision(tx).map(drop)
+                })
+                .await?;
+        }
+        written?;
     }
     Ok(())
 }

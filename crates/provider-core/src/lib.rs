@@ -39,6 +39,9 @@ pub enum ProviderError {
     Auth,
     #[error("PROVIDER_HTTP_ERROR")]
     Http,
+    /// Not even connected, so nothing was sent.
+    #[error("PROVIDER_UNREACHABLE")]
+    Unreachable,
     #[error("PROVIDER_STREAM_ERROR")]
     Stream,
     #[error("TASK_CANCELLED")]

@@ -271,3 +271,12 @@ async fn premature_eof_is_not_a_completed_response() {
     assert_eq!(err.error.to_string(), "PROVIDER_STREAM_ERROR");
     join.join().unwrap();
 }
+
+#[test]
+fn a_sign_in_that_never_got_through_is_not_a_wrong_key() {
+    let offline = std::io::Error::other("no route");
+    let lost = gcp_auth::Error::Other("could not connect", Box::new(offline));
+    assert!(matches!(sign_in_error(&lost), ProviderError::Unreachable));
+    let refused = gcp_auth::Error::Str("invalid grant");
+    assert!(matches!(sign_in_error(&refused), ProviderError::Auth));
+}

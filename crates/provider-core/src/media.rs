@@ -188,7 +188,7 @@ async fn send(
             .timeout(TIMEOUT)
             .send()
             .await
-            .map_err(|_| ProviderCallError::uncertain(ProviderError::Http))?;
+            .map_err(|e| ProviderCallError::unsent(&e))?;
         if !res.status().is_success() {
             return Err(match res.status().as_u16() {
                 400..=404 => ProviderCallError::unbilled(ProviderError::Http),

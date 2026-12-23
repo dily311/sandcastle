@@ -149,6 +149,7 @@ export const ko = {
 	"budget.none": "없음",
 	"error.SECRET_MISSING": "API 키가 없습니다. 설정의 공급자에서 입력해 주세요.",
 	"error.PROVIDER_AUTH_FAILED": "API 키가 올바르지 않습니다.",
+	"error.PROVIDER_UNREACHABLE": "공급자에 연결하지 못했습니다. 인터넷 연결과 서버 주소를 확인해 주세요.",
 	"error.PROVIDER_HTTP_ERROR": "공급자가 요청을 거절했거나 연결할 수 없습니다. API 키와 모델, 공급자의 사용 한도를 확인해 주세요.",
 	"error.PROVIDER_STREAM_ERROR": "응답이 도중에 끊겼습니다.",
 	"error.PROVIDER_PROFILE_NOT_FOUND": "공급자를 찾을 수 없습니다.",

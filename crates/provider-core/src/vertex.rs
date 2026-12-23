@@ -35,8 +35,25 @@ impl ProviderCallError {
             billing_certainty: BillingCertainty::Uncertain,
         }
     }
+    pub(crate) fn unsent(err: &reqwest::Error) -> Self {
+        if err.is_connect() {
+            Self::unbilled(ProviderError::Unreachable)
+        } else {
+            Self::uncertain(ProviderError::Http)
+        }
+    }
 }
 pub type CallResult = std::result::Result<Option<Usage>, ProviderCallError>;
+
+/// The library that signs in does not say whether it got through, but what kept it from it does.
+fn sign_in_error(err: &(dyn std::error::Error + 'static)) -> ProviderError {
+    let mut causes = std::iter::successors(Some(err), |e| e.source());
+    if causes.any(|e| e.is::<std::io::Error>()) {
+        ProviderError::Unreachable
+    } else {
+        ProviderError::Auth
+    }
+}
 
 fn slug(s: &str, min: usize, max: usize) -> bool {
     (min..=max).contains(&s.len())
@@ -184,7 +201,7 @@ impl VertexGeminiAdapter {
                 biased;
                 _ = cancel.cancelled() => Err(ProviderError::Cancelled),
                 token = account.token(&["https://www.googleapis.com/auth/cloud-platform"]) =>
-                    token.map(|t|t.as_str().to_owned()).map_err(|_|ProviderError::Auth),
+                    token.map(|t| t.as_str().to_owned()).map_err(|e| sign_in_error(&e)),
             },
             #[cfg(test)]
             Auth::Static(s) => Ok(s.clone()),

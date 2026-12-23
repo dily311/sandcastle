@@ -34,20 +34,26 @@ async fn everyone_gets_a_week_once_and_a_failure_is_not_paid_for_again() {
         0,
         "nothing happens until it is allowed"
     );
+    drop(server);
 
     env.store.db.execute_write(|tx| allow(tx, "daily-m")).await.unwrap();
     // Nobody writes yet, so that only the weeks are asked for.
     env.sql("UPDATE proactive_policies SET max_daily_proactive=0").await;
+    let tried = "SELECT json_array_length(meta_json,'$.routinesAsked') FROM story WHERE id='daily-m'";
+    let offline = ask(&env.store, &env.mgr, "daily-m".into()).await.unwrap_err();
+    assert_eq!(offline.code(), "PROVIDER_UNREACHABLE");
+    assert_eq!(env.count(tried).await, 0, "without a connection nobody was asked");
+
+    let server = loopback(&env).await;
     let (store, mgr) = (env.store.clone(), env.mgr.clone());
     let asked = tokio::spawn(async move { ask(&store, &mgr, "daily-m".into()).await });
     reply(&server, 200, FREE).await;
     reply(&server, 200, "I cannot do that.").await;
     assert_eq!(asked.await.unwrap().unwrap_err().code(), "ROUTINE_UNREADABLE");
     assert_eq!(env.count("SELECT count(DISTINCT person_id) FROM character_routines").await, 1);
-    let tried = "SELECT json_array_length(meta_json,'$.routinesAsked') FROM story WHERE id='daily-m'";
     assert_eq!(env.count(tried).await, 2, "who was taken off the contacts is not asked for");
     quiet_look(&env).await;
-    assert_eq!(env.count("SELECT count(*) FROM budget_ledger").await, 2);
+    assert_eq!(env.count("SELECT count(*) FROM budget_ledger WHERE status!='released'").await, 2);
     env.close().await;
 }
 

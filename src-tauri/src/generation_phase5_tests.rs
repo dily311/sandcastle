@@ -1185,6 +1185,29 @@ async fn whatever_is_asked_for_is_counted_before_it_is_paid_for() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 3)]
+async fn first_messages_wait_out_a_lost_connection() {
+    let env = setup(None).await;
+    // The address is real, but nobody listens there any more.
+    drop(phase4::loopback(&env).await);
+    for _ in 0..4 {
+        let req = send(&env).await;
+        assert_eq!(env.wait(&req).await.status, TaskStatus::Completed);
+    }
+    assert_eq!(
+        env.count("SELECT count(*) FROM scheduled_events WHERE status='skipped' AND trigger_reason='offline'")
+            .await,
+        4
+    );
+    assert_eq!(env.count("SELECT count(*) FROM budget_ledger WHERE status!='released'").await, 0);
+    let server = phase4::loopback(&env).await;
+    let req = send(&env).await;
+    phase4::reply(&server, 200, "hi").await;
+    assert_eq!(env.wait(&req).await.status, TaskStatus::Completed);
+    assert_eq!(env.count("SELECT count(*) FROM scheduled_events WHERE status='delivered'").await, 1);
+    env.close().await
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 3)]
 async fn failed_first_messages_count_and_stop_after_three_in_a_row() {
     let env = setup(None).await;
     let server = phase4::loopback(&env).await;
