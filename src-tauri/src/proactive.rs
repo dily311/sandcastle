@@ -9,7 +9,7 @@ use ipc::{
 use s::schedule as q;
 use task_core::CancelOutcome;
 
-pub(super) const PROACTIVE_DELIVER: &str = "proactive_deliver_v1";
+pub(crate) const PROACTIVE_DELIVER: &str = "proactive_deliver_v1";
 #[derive(serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Spec {

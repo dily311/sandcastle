@@ -58,6 +58,11 @@ pub fn request(dir: &Path) -> io::Result<()> {
     fs::rename(tmp, path)
 }
 
+#[cfg_attr(not(any(test, target_os = "android")), allow(dead_code))]
+pub fn is_requested(dir: &Path) -> bool {
+    marker(dir).exists()
+}
+
 /// Must run before anything in `dir` is opened. An error leaves the request in place, and the
 /// app must not start on the half-erased data.
 pub fn run_pending(dir: &Path, secrets: &dyn SecretStore) -> io::Result<Outcome> {

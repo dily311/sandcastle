@@ -648,7 +648,7 @@ export const en: Record<keyof typeof ko, string> = {
 	"life.first": "Writes first",
 	"life.failing": "Stopped after three failures in a row. Check the provider and the model.",
 	"life.retry": "Turn on again",
-	"life.firstHelp": "While the app is open, characters now and then text first. Turning it on writes a routine once for everyone without one, so that they stay quiet while busy or asleep. Writing a routine and sending a text each use this story's model.",
+	"life.firstHelp": "Characters now and then text first. On Windows the app has to be open. On a phone they also write while it is closed, though it may take longer. If the phone is in power saving mode, set this app's battery use to ‘Unrestricted’ in the phone's settings. Turning it on writes a routine once for everyone without one, so that they stay quiet while busy or asleep. Writing a routine and sending a text each use this story's model.",
 	"life.often": "How often (%)",
 	"life.perDay": "At most per day",
 	"life.quiet": "Quiet hours",

@@ -1,5 +1,0 @@
-<?xml version="1.0" encoding="utf-8"?>
-<!-- Android 11 and older. Keys never leave the device. -->
-<full-backup-content>
-    <exclude domain="file" path="secrets/" />
-</full-backup-content>

@@ -30,6 +30,11 @@ class CancelArgs {
   var id: Int = 0
 }
 
+@InvokeArg
+class WatchArgs {
+  var on: Boolean = false
+}
+
 @TauriPlugin
 class NotifyPlugin(private val activity: Activity) : Plugin(activity) {
   @Command
@@ -55,6 +60,12 @@ class NotifyPlugin(private val activity: Activity) : Plugin(activity) {
   fun cancel(invoke: Invoke) {
     val args = invoke.parseArgs(CancelArgs::class.java)
     NotifyPoster.cancel(activity.applicationContext, args.id)
+    invoke.resolve()
+  }
+
+  @Command
+  fun watch(invoke: Invoke) {
+    Away.watch(activity.applicationContext, invoke.parseArgs(WatchArgs::class.java).on)
     invoke.resolve()
   }
 

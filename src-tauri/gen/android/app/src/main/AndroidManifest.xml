@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
 
@@ -9,7 +10,7 @@
 
     <application
         android:dataExtractionRules="@xml/backup_rules"
-        android:fullBackupContent="@xml/backup_rules_old"
+        android:allowBackup="false"
         android:icon="@mipmap/ic_launcher"
         android:label="@string/app_name"
         android:theme="@style/Theme.sandcastle"
@@ -39,6 +40,11 @@
         </provider>
         <receiver
             android:name=".notify.NotifyReceiver"
+            android:exported="false" />
+
+        <service
+            android:name=".notify.AwayJob"
+            android:permission="android.permission.BIND_JOB_SERVICE"
             android:exported="false" />
 
         <receiver

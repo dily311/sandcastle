@@ -19,3 +19,5 @@
 # If you keep the line number information, uncomment this to
 # hide the original source file name.
 #-renamesourcefileattribute SourceFile
+# Rust finds these by name.
+-keep class com.dilly311.sandcastle.v3.notify.Away { *; }

@@ -1,6 +1,9 @@
 //! Now and then someone may write first. It is asked here and not on the screen, whose clock stands still in the background.
 
-use std::sync::Arc;
+use std::sync::{
+    atomic::{AtomicI64, Ordering},
+    Arc,
+};
 
 use provider_core as p;
 use story_core::{self as s, schedule as q, StoryTransaction as Tx};
@@ -13,7 +16,27 @@ use crate::{
     story_store::StoryStore,
 };
 
-pub const EVERY_MS: i64 = 10 * 60_000;
+const EVERY_MS: i64 = 10 * 60_000;
+static LOOKED_AT: AtomicI64 = AtomicI64::new(0);
+
+pub fn wait_from_now() {
+    LOOKED_AT.store(s::now_ms(), Ordering::Release);
+}
+/// By the clock on the wall, because sleeping stops while the device does.
+pub async fn look_when_due(store: StoryStore, mgr: Arc<TaskManager>) {
+    let (last, now) = (LOOKED_AT.load(Ordering::Acquire), s::now_ms());
+    if now - last >= EVERY_MS && LOOKED_AT.compare_exchange(last, now, Ordering::AcqRel, Ordering::Acquire).is_ok() {
+        look(store, mgr).await;
+    }
+}
+/// Whether first messages, or answers that were put off, may still come anywhere.
+pub fn is_wanted(tx: &Tx<'_>) -> s::Result<bool> {
+    Ok(tx.query_row(
+        "SELECT EXISTS(SELECT 1 FROM proactive_policies p JOIN story ON story.id=p.story_id WHERE p.enabled AND deleted_at IS NULL AND purged=0)",
+        [],
+        |r| r.get(0),
+    )?)
+}
 
 /// The story that was worked on last, and every phone, where first messages are allowed.
 fn allowed(tx: &Tx<'_>) -> s::Result<Vec<String>> {

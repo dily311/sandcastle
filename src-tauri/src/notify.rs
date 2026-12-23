@@ -11,7 +11,7 @@ use std::{
 };
 
 use chrono::Timelike;
-use task_core::TaskStatus;
+use task_core::{TaskManager, TaskStatus};
 #[cfg(target_os = "windows")]
 use tauri::Emitter;
 use tauri::{AppHandle, Manager};
@@ -21,6 +21,7 @@ use crate::{
         GenerateOutcomePayloadV1, NotifyFocusInputV1, NotifyOpenPayloadV1, NotifyPermissionStatusV1, NotifyPreviewResultV1, NotifySettingsV1,
         NotifySoundModeV1, NotifyTestInputV1, ProactiveDeliverOutcomePayloadV1, QuietHoursV1,
     },
+    story_store::StoryStore,
     AppState,
 };
 
@@ -348,6 +349,11 @@ fn now_minutes() -> u32 {
 }
 
 /// Deterministic positive 32-bit FNV-1a notification ID for replacing/cancelling notifications.
+/// One for each story, so that a new message replaces the one before.
+fn notification_id(shown: &ResolvedNotification, open: &NotifyOpenPayloadV1) -> i32 {
+    stable_notification_id(open.story_id.as_deref().unwrap_or(&shown.title))
+}
+
 pub fn stable_notification_id(key: &str) -> i32 {
     let mut h: u32 = 0x811c_9dc5;
     for b in key.bytes() {
@@ -509,6 +515,13 @@ pub fn send_test(app: &AppHandle, service: &NotifyService, input: NotifyTestInpu
 }
 
 /// Non-blocking hook called by `TauriTaskEventSink` when a task reaches a terminal state.
+/// Something to show, and where it leads.
+pub struct Told {
+    pub id: i32,
+    pub shown: ResolvedNotification,
+    pub open: NotifyOpenPayloadV1,
+}
+
 pub fn on_task_lifecycle_changed(app: AppHandle, task_id: String, status: TaskStatus) {
     if !matches!(status, TaskStatus::Completed | TaskStatus::Failed) {
         return;
@@ -517,113 +530,119 @@ pub fn on_task_lifecycle_changed(app: AppHandle, task_id: String, status: TaskSt
         let Some(state) = app.try_state::<AppState>() else {
             return;
         };
-        let cfg = state.notify.settings();
-        if !cfg.enabled {
-            return;
-        }
         let Some(mgr) = state.engine() else {
             return;
         };
-        let Ok(snap) = mgr.snapshot().await else {
+        let Some(told) = tell(&state.notify, &mgr, state.store.get(), &task_id, status).await else {
             return;
         };
-        let Some(task) = snap.tasks.into_iter().find(|t| t.id == task_id) else {
-            return;
-        };
-        let en = is_english(&cfg.language);
-        let input = match (status, task.task_type.as_str()) {
-            (TaskStatus::Completed, "generate_v1") => {
-                let parsed = task
-                    .result_text
-                    .as_deref()
-                    .and_then(|s| serde_json::from_str::<GenerateOutcomePayloadV1>(s).ok());
-                let Some(GenerateOutcomePayloadV1::Committed { event_uid, .. }) = parsed else {
-                    return;
-                };
-                let (story_id, char_name, body, channel) = load_event_preview_by_uid(&state, &event_uid).await;
-                let target_name = char_name.unwrap_or_else(|| default_app_title(&cfg.language).to_owned());
-                let fallback_body = if en {
-                    format!("Reply from {target_name} arrived")
-                } else {
-                    format!("{target_name}의 답장이 도착했습니다")
-                };
-                NotifyInput {
-                    character_context: true,
-                    target_name,
-                    fallback_body,
-                    message_text: body,
-                    character_avatar_path: None,
-                    open: NotifyOpenPayloadV1 { story_id, channel },
-                }
-            }
-            (TaskStatus::Completed, "proactive_deliver_v1") => {
-                let parsed = task
-                    .result_text
-                    .as_deref()
-                    .and_then(|s| serde_json::from_str::<ProactiveDeliverOutcomePayloadV1>(s).ok());
-                let Some(outcome) = parsed else {
-                    return;
-                };
-                let Some(seq_str) = outcome.delivered_event_seq.as_deref() else {
-                    return;
-                };
-                let Ok(seq) = seq_str.parse::<i64>() else {
-                    return;
-                };
-                let (story_id, char_name, body, channel) = load_scheduled_event_preview(&state, &outcome.scheduled_event_id, seq).await;
-                let target_name = char_name.unwrap_or_else(|| default_app_title(&cfg.language).to_owned());
-                let fallback_body = if en {
-                    format!("New message from {target_name}")
-                } else {
-                    format!("{target_name}에게서 메시지가 왔습니다")
-                };
-                NotifyInput {
-                    character_context: true,
-                    target_name,
-                    fallback_body,
-                    message_text: body,
-                    character_avatar_path: None,
-                    open: NotifyOpenPayloadV1 { story_id, channel },
-                }
-            }
-            (TaskStatus::Completed, "sync_run_v1") => NotifyInput {
-                character_context: false,
-                target_name: if en { "Sync" } else { "동기화" }.to_owned(),
-                fallback_body: if en { "Sync completed" } else { "동기화가 완료되었습니다" }.to_owned(),
-                message_text: None,
-                character_avatar_path: None,
-                open: NotifyOpenPayloadV1::default(),
-            },
-            (TaskStatus::Failed, _) => NotifyInput {
-                character_context: false,
-                target_name: default_app_title(&cfg.language).to_owned(),
-                fallback_body: if en {
-                    "A background task failed"
-                } else {
-                    "백그라운드 작업이 실패했습니다"
-                }
-                .to_owned(),
-                message_text: None,
-                character_avatar_path: None,
-                open: NotifyOpenPayloadV1::default(),
-            },
-            _ => return,
-        };
-
-        if !allowed(&cfg, now_minutes(), false) || is_muted(&state, &input.open).await {
+        if app_in_front(&app) || state.notify.viewing_target(told.open.story_id.as_deref(), told.open.channel.as_deref()) {
             return;
         }
-        if app_in_front(&app) || state.notify.viewing_target(input.open.story_id.as_deref(), input.open.channel.as_deref()) {
-            return;
-        }
-        let resolved = resolve_notification(&cfg, &input);
-        let _ = show_os_notification(&app, &cfg, &resolved, &input.open);
+        let _ = show_os_notification(&app, &state.notify.settings(), &told.shown, &told.open);
     });
 }
 
+/// What a finished task has to say, unless the person asked for quiet.
+pub async fn tell(service: &NotifyService, mgr: &TaskManager, store: Option<&StoryStore>, task_id: &str, status: TaskStatus) -> Option<Told> {
+    let cfg = service.settings();
+    if !cfg.enabled {
+        return None;
+    }
+    let Ok(snap) = mgr.snapshot().await else {
+        return None;
+    };
+    let task = snap.tasks.into_iter().find(|t| t.id == task_id)?;
+    let en = is_english(&cfg.language);
+    let input = match (status, task.task_type.as_str()) {
+        (TaskStatus::Completed, "generate_v1") => {
+            let parsed = task
+                .result_text
+                .as_deref()
+                .and_then(|s| serde_json::from_str::<GenerateOutcomePayloadV1>(s).ok());
+            let Some(GenerateOutcomePayloadV1::Committed { event_uid, .. }) = parsed else {
+                return None;
+            };
+            let (story_id, char_name, body, channel) = load_event_preview_by_uid(store, &event_uid).await;
+            let target_name = char_name.unwrap_or_else(|| default_app_title(&cfg.language).to_owned());
+            let fallback_body = if en {
+                format!("Reply from {target_name} arrived")
+            } else {
+                format!("{target_name}의 답장이 도착했습니다")
+            };
+            NotifyInput {
+                character_context: true,
+                target_name,
+                fallback_body,
+                message_text: body,
+                character_avatar_path: None,
+                open: NotifyOpenPayloadV1 { story_id, channel },
+            }
+        }
+        (TaskStatus::Completed, "proactive_deliver_v1") => {
+            let parsed = task
+                .result_text
+                .as_deref()
+                .and_then(|s| serde_json::from_str::<ProactiveDeliverOutcomePayloadV1>(s).ok());
+            let outcome = parsed?;
+            let seq_str = outcome.delivered_event_seq.as_deref()?;
+            let Ok(seq) = seq_str.parse::<i64>() else {
+                return None;
+            };
+            let (story_id, char_name, body, channel) = load_scheduled_event_preview(store, &outcome.scheduled_event_id, seq).await;
+            let target_name = char_name.unwrap_or_else(|| default_app_title(&cfg.language).to_owned());
+            let fallback_body = if en {
+                format!("New message from {target_name}")
+            } else {
+                format!("{target_name}에게서 메시지가 왔습니다")
+            };
+            NotifyInput {
+                character_context: true,
+                target_name,
+                fallback_body,
+                message_text: body,
+                character_avatar_path: None,
+                open: NotifyOpenPayloadV1 { story_id, channel },
+            }
+        }
+        (TaskStatus::Completed, "sync_run_v1") => NotifyInput {
+            character_context: false,
+            target_name: if en { "Sync" } else { "동기화" }.to_owned(),
+            fallback_body: if en { "Sync completed" } else { "동기화가 완료되었습니다" }.to_owned(),
+            message_text: None,
+            character_avatar_path: None,
+            open: NotifyOpenPayloadV1::default(),
+        },
+        (TaskStatus::Failed, _) => NotifyInput {
+            character_context: false,
+            target_name: default_app_title(&cfg.language).to_owned(),
+            fallback_body: if en {
+                "A background task failed"
+            } else {
+                "백그라운드 작업이 실패했습니다"
+            }
+            .to_owned(),
+            message_text: None,
+            character_avatar_path: None,
+            open: NotifyOpenPayloadV1::default(),
+        },
+        _ => return None,
+    };
+
+    if !allowed(&cfg, now_minutes(), false) || is_muted(store, &input.open).await {
+        return None;
+    }
+    let shown = resolve_notification(&cfg, &input);
+    Some(Told {
+        id: notification_id(&shown, &input.open),
+        shown,
+        open: input.open,
+    })
+}
+
 /// Whether the person silenced the room this comes from.
-async fn is_muted(state: &AppState, open: &NotifyOpenPayloadV1) -> bool {
-    let (Some(store), Some(story), Some(channel)) = (state.store.get(), open.story_id.clone(), open.channel.clone()) else {
+async fn is_muted(store: Option<&StoryStore>, open: &NotifyOpenPayloadV1) -> bool {
+    let (Some(store), Some(story), Some(channel)) = (store, open.story_id.clone(), open.channel.clone()) else {
         return false;
     };
     store
@@ -636,8 +655,8 @@ async fn is_muted(state: &AppState, open: &NotifyOpenPayloadV1) -> bool {
         .await
         .unwrap_or(false)
 }
-async fn load_event_preview_by_uid(state: &AppState, event_uid: &str) -> (Option<String>, Option<String>, Option<String>, Option<String>) {
-    let Some(store) = state.store.get() else {
+async fn load_event_preview_by_uid(store: Option<&StoryStore>, event_uid: &str) -> (Option<String>, Option<String>, Option<String>, Option<String>) {
+    let Some(store) = store else {
         return (None, None, None, None);
     };
     let uid = event_uid.to_owned();
@@ -667,11 +686,11 @@ async fn load_event_preview_by_uid(state: &AppState, event_uid: &str) -> (Option
         .unwrap_or((None, None, None, None))
 }
 
-async fn load_event_preview(state: &AppState, story_id: &str, seq: Option<i64>) -> (Option<String>, Option<String>, Option<String>) {
+async fn load_event_preview(store: Option<&StoryStore>, story_id: &str, seq: Option<i64>) -> (Option<String>, Option<String>, Option<String>) {
     let Some(seq) = seq else {
         return (None, None, None);
     };
-    let Some(store) = state.store.get() else {
+    let Some(store) = store else {
         return (None, None, None);
     };
     let sid = story_id.to_owned();
@@ -695,11 +714,11 @@ async fn load_event_preview(state: &AppState, story_id: &str, seq: Option<i64>) 
 }
 
 async fn load_scheduled_event_preview(
-    state: &AppState,
+    store: Option<&StoryStore>,
     scheduled_event_id: &str,
     seq: i64,
 ) -> (Option<String>, Option<String>, Option<String>, Option<String>) {
-    let Some(store) = state.store.get() else {
+    let Some(store) = store else {
         return (None, None, None, None);
     };
     let id = scheduled_event_id.to_owned();
@@ -715,7 +734,7 @@ async fn load_scheduled_event_preview(
     let Some(sid) = story_id else {
         return (None, None, None, None);
     };
-    let (name, body, ch) = load_event_preview(state, &sid, Some(seq)).await;
+    let (name, body, ch) = load_event_preview(Some(store), &sid, Some(seq)).await;
     (Some(sid), name, body, ch)
 }
 
@@ -829,8 +848,7 @@ pub(crate) fn ensure_windows_aumid(aumid: &str, display_name: &str) -> bool {
 
 #[cfg(target_os = "android")]
 fn show_os_notification(app: &AppHandle, _cfg: &NotifySettingsV1, resolved: &ResolvedNotification, open: &NotifyOpenPayloadV1) -> Result<(), String> {
-    let key = open.story_id.as_deref().unwrap_or(&resolved.title);
-    android::run(app, "show", android::payload(stable_notification_id(key), resolved, open, None))
+    android::run(app, "show", android::payload(notification_id(resolved, open), resolved, open, None))
 }
 
 #[cfg(not(any(target_os = "windows", target_os = "android")))]

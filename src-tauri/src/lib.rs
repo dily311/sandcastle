@@ -1,6 +1,7 @@
 #![cfg_attr(not(test), deny(clippy::unwrap_used, clippy::expect_used))]
 
 pub mod app_settings;
+mod away;
 mod cards;
 mod data_reset;
 pub mod diag;
@@ -28,9 +29,8 @@ use std::{
     time::Duration,
 };
 
-use task_core::{TaskEvent, TaskEventSink, TaskManager, TaskManagerConfig};
+use task_core::{TaskManager, TaskManagerConfig};
 use tauri::Manager;
-use tauri_specta::Event as TauriSpectaEvent;
 
 use crate::{
     diag::{
@@ -60,26 +60,6 @@ impl AppState {
     pub fn set_engine(&self, mgr: Arc<TaskManager>) {
         let mut guard = self.engine.lock().unwrap_or_else(|e| e.into_inner());
         *guard = Some(mgr);
-    }
-}
-
-struct TauriTaskEventSink {
-    app: tauri::AppHandle,
-}
-
-impl TauriTaskEventSink {
-    fn new(app: tauri::AppHandle) -> Self {
-        Self { app }
-    }
-}
-
-impl TaskEventSink for TauriTaskEventSink {
-    fn emit(&self, event: TaskEvent) {
-        if let TaskEvent::LifecycleChanged { ref task_id, status, .. } = event {
-            notify::on_task_lifecycle_changed(self.app.clone(), task_id.clone(), status);
-        }
-        let wire = ipc::convert::from_event(event);
-        let _ = wire.emit(&self.app);
     }
 }
 
@@ -178,7 +158,7 @@ pub fn run() {
 
         let store = Arc::new(std::sync::OnceLock::new());
         let notify_service = Arc::new(notify::NotifyService::open(&data_dir));
-        let settings_service = Arc::new(app_settings::AppSettingsService::open(&data_dir));
+        let settings_service = away::settings(&data_dir);
         let oauth_manager = Arc::new(sync_core::oauth::OAuthSessionManager::default());
         notify::init_on_startup(app.handle(), &notify_service.settings());
         app.manage(AppState {
@@ -195,6 +175,8 @@ pub fn run() {
         let init_ctrl = lifecycle.clone();
         let init_dir = data_dir.clone();
         let app_handle = app.handle().clone();
+        #[cfg(target_os = "android")]
+        away::app_is_here(app_handle.clone());
         tauri::async_runtime::spawn(async move {
             // Optional deterministic init delay for testing close-during-Starting.
             if let Ok(delay_str) = std::env::var("SANDCASTLE_V3_INIT_DELAY_MS") {
@@ -205,94 +187,124 @@ pub fn run() {
                 }
             }
 
-            // 1) Acquire exclusive OS process lock BEFORE touching session sentinel or DB.
-            let lock = match InstanceLock::acquire(&init_dir) {
-                Ok(lock) => lock,
-                Err(InstanceLockError::AlreadyRunning { path }) => {
-                    init_ctrl
-                        .logger
-                        .error("instance", format!("Exclusive lock held by another process: {}", path.display()));
+            #[cfg(feature = "phase0-fault-inject")]
+            let scenario = std::env::var("SANDCASTLE_V3_SOAK_SCENARIO").ok();
+            // Whoever wrote while nobody looked may still be writing. That engine goes on as this one.
+            let engine = if let Some(engine) = away::away().hand_over().await {
+                init_ctrl.logger.info("app", "Took over the engine that ran in the background");
+                engine.sink.attach(app_handle.clone());
+                engine
+            } else {
+                // 1) Acquire exclusive OS process lock BEFORE touching session sentinel or DB.
+                let lock = match InstanceLock::acquire(&init_dir) {
+                    Ok(lock) => lock,
+                    Err(InstanceLockError::AlreadyRunning { path }) => {
+                        init_ctrl
+                            .logger
+                            .error("instance", format!("Exclusive lock held by another process: {}", path.display()));
+                        init_ctrl.complete_startup_failed(
+                            "INSTANCE_ALREADY_RUNNING",
+                            "Another Sandcastle v3 instance already owns this data directory",
+                            None,
+                            None,
+                        );
+                        return;
+                    }
+                    Err(err) => {
+                        init_ctrl.logger.error("instance", err.to_string());
+                        init_ctrl.complete_startup_failed("INSTANCE_LOCK_IO", err.to_string(), None, None);
+                        return;
+                    }
+                };
+
+                // 2) Inspect & write session sentinel.
+                let session = match SessionSentinel::start(&init_dir) {
+                    Ok(s) => s,
+                    Err(err) => {
+                        init_ctrl.logger.error("session", format!("Session sentinel init failed: {err}"));
+                        init_ctrl.complete_startup_failed("SESSION_SENTINEL_IO", err.to_string(), Some(lock), None);
+                        return;
+                    }
+                };
+
+                if session.previous().unclean {
+                    init_ctrl.logger.warn(
+                        "session",
+                        format!(
+                            "Previous session lacked clean exit (corrupt={}, prev_id={:?}, reason={:?})",
+                            session.previous().corrupt,
+                            session.previous().previous_session_id,
+                            session.previous().previous_exit_reason
+                        ),
+                    );
+                }
+
+                match reset {
+                    Ok(data_reset::Outcome::NotRequested) => {}
+                    Ok(data_reset::Outcome::Erased { all_secrets_erased }) => {
+                        init_ctrl.logger.info("reset", "All app data was erased on request");
+                        if !all_secrets_erased {
+                            init_ctrl.logger.warn("reset", "Some stored keys could not be found or erased");
+                        }
+                    }
+                    Err(err) => {
+                        init_ctrl.logger.error("reset", format!("Data reset incomplete: {err}"));
+                        init_ctrl.complete_startup_failed("DATA_RESET_INCOMPLETE", err.to_string(), Some(lock), Some(session));
+                        return;
+                    }
+                }
+
+                // Optional simulated init failure for Step 0C/Step 4 degraded shell tests.
+                if std::env::var("SANDCASTLE_V3_SIMULATE_INIT_FAIL").as_deref() == Ok("1") {
+                    init_ctrl.logger.error("app", "Simulated initialization failure triggered");
                     init_ctrl.complete_startup_failed(
-                        "INSTANCE_ALREADY_RUNNING",
-                        "Another Sandcastle v3 instance already owns this data directory",
-                        None,
-                        None,
+                        "SIMULATED_INIT_FAILURE",
+                        "Simulated initialization failure for Phase 0 testing",
+                        Some(lock),
+                        Some(session),
                     );
                     return;
                 }
-                Err(err) => {
-                    init_ctrl.logger.error("instance", err.to_string());
-                    init_ctrl.complete_startup_failed("INSTANCE_LOCK_IO", err.to_string(), None, None);
-                    return;
-                }
-            };
 
-            // 2) Inspect & write session sentinel.
-            let session = match SessionSentinel::start(&init_dir) {
-                Ok(s) => s,
-                Err(err) => {
-                    init_ctrl.logger.error("session", format!("Session sentinel init failed: {err}"));
-                    init_ctrl.complete_startup_failed("SESSION_SENTINEL_IO", err.to_string(), Some(lock), None);
-                    return;
-                }
-            };
-
-            if session.previous().unclean {
-                init_ctrl.logger.warn(
-                    "session",
-                    format!(
-                        "Previous session lacked clean exit (corrupt={}, prev_id={:?}, reason={:?})",
-                        session.previous().corrupt,
-                        session.previous().previous_session_id,
-                        session.previous().previous_exit_reason
-                    ),
-                );
-            }
-
-            match reset {
-                Ok(data_reset::Outcome::NotRequested) => {}
-                Ok(data_reset::Outcome::Erased { all_secrets_erased }) => {
-                    init_ctrl.logger.info("reset", "All app data was erased on request");
-                    if !all_secrets_erased {
-                        init_ctrl.logger.warn("reset", "Some stored keys could not be found or erased");
+                // 3) Open pure-Rust TaskManager + single-writer SQLite DbActor.
+                let db_path = init_dir.join("tasks.db");
+                let sink = Arc::new(away::Sink::default());
+                sink.attach(app_handle.clone());
+                let config = TaskManagerConfig::default();
+                #[cfg(feature = "phase0-fault-inject")]
+                let config = soak_driver::configure(config, scenario.as_deref(), &init_ctrl);
+                let mgr = match TaskManager::open_file(db_path, sink.clone(), config) {
+                    Ok(m) => m,
+                    Err(err) => {
+                        init_ctrl.logger.error("db", format!("TaskManager open_file failed: {err}"));
+                        init_ctrl.complete_startup_failed("DB_OPEN_FAILED", err.to_string(), Some(lock), Some(session));
+                        return;
                     }
-                }
-                Err(err) => {
-                    init_ctrl.logger.error("reset", format!("Data reset incomplete: {err}"));
-                    init_ctrl.complete_startup_failed("DATA_RESET_INCOMPLETE", err.to_string(), Some(lock), Some(session));
-                    return;
-                }
-            }
+                };
 
-            // Optional simulated init failure for Step 0C/Step 4 degraded shell tests.
-            if std::env::var("SANDCASTLE_V3_SIMULATE_INIT_FAIL").as_deref() == Ok("1") {
-                init_ctrl.logger.error("app", "Simulated initialization failure triggered");
-                init_ctrl.complete_startup_failed(
-                    "SIMULATED_INIT_FAILURE",
-                    "Simulated initialization failure for Phase 0 testing",
-                    Some(lock),
-                    Some(session),
-                );
-                return;
-            }
-
-            // 3) Open pure-Rust TaskManager + single-writer SQLite DbActor.
-            let db_path = init_dir.join("tasks.db");
-            let sink = Arc::new(TauriTaskEventSink::new(app_handle.clone()));
-            let config = TaskManagerConfig::default();
-            #[cfg(feature = "phase0-fault-inject")]
-            let scenario = std::env::var("SANDCASTLE_V3_SOAK_SCENARIO").ok();
-            #[cfg(feature = "phase0-fault-inject")]
-            let config = soak_driver::configure(config, scenario.as_deref(), &init_ctrl);
-            let mgr = match TaskManager::open_file(db_path, sink, config) {
-                Ok(m) => m,
-                Err(err) => {
-                    init_ctrl.logger.error("db", format!("TaskManager open_file failed: {err}"));
-                    init_ctrl.complete_startup_failed("DB_OPEN_FAILED", err.to_string(), Some(lock), Some(session));
-                    return;
+                let store = match story_store::open_after_tasks_with_settings(&init_dir, &mgr, &init_ctrl, settings_service.clone()).await {
+                    Ok(store) => store,
+                    Err(err) => {
+                        init_ctrl.logger.error("db", err.to_string());
+                        init_ctrl.complete_startup_failed(err.code(), err.to_string(), Some(lock), Some(session));
+                        return;
+                    }
+                };
+                away::Engine {
+                    lock,
+                    session,
+                    mgr,
+                    store,
+                    sink,
                 }
             };
-
+            let away::Engine {
+                lock,
+                session,
+                mgr,
+                store: domain,
+                ..
+            } = engine;
             let db_meta = mgr.meta().clone();
             init_ctrl.logger.info(
                 "db",
@@ -302,18 +314,11 @@ pub fn run() {
                 ),
             );
 
-            let domain = match story_store::open_after_tasks_with_settings(&init_dir, &mgr, &init_ctrl, settings_service.clone()).await {
-                Ok(domain) => domain,
-                Err(err) => {
-                    init_ctrl.logger.error("db", err.to_string());
-                    init_ctrl.complete_startup_failed(err.code(), err.to_string(), Some(lock), Some(session));
-                    return;
-                }
-            };
             let drain_hook = story_store::composite_drain(mgr.clone(), domain.db.clone());
             let trash_db = domain.db.clone();
             let trash_logger = init_ctrl.logger.clone();
             let sched_store = domain.clone();
+            let watched = domain.clone();
             let sched_mgr = mgr.clone();
             let sched_ctrl = init_ctrl.clone();
             let sched_settings = settings_service.clone();
@@ -321,8 +326,8 @@ pub fn run() {
             *engine_slot.lock().unwrap_or_else(|e| e.into_inner()) = Some(mgr.clone());
 
             // Background proactive due-event scheduler loop (automatically exits on Draining).
+            outreach::wait_from_now();
             tauri::async_runtime::spawn(async move {
-                let mut looked_at = story_core::now_ms();
                 loop {
                     let interval_secs = sched_settings.get().proactive_poll_interval_secs;
                     let sleep_secs = if interval_secs == 0 { 60 } else { u64::from(interval_secs.max(5)) };
@@ -331,12 +336,7 @@ pub fn run() {
                         lifecycle::AppLifecycleState::Ready => {
                             if interval_secs > 0 {
                                 let _ = generation::proactive::poll_all_due(&sched_store, &sched_mgr).await;
-                                // By the clock on the wall, because sleeping stops while the device does.
-                                let now = story_core::now_ms();
-                                if now - looked_at >= outreach::EVERY_MS {
-                                    looked_at = now;
-                                    tauri::async_runtime::spawn(outreach::look(sched_store.clone(), sched_mgr.clone()));
-                                }
+                                tauri::async_runtime::spawn(outreach::look_when_due(sched_store.clone(), sched_mgr.clone()));
                             }
                         }
                         lifecycle::AppLifecycleState::Starting => continue,
@@ -379,6 +379,7 @@ pub fn run() {
             match res {
                 Ok(()) => {
                     init_ctrl.logger.info("app", "Phase 0 shell Ready");
+                    away::keep_watch(&app_handle, &watched).await;
                     #[cfg(feature = "phase0-fault-inject")]
                     if let Some(scenario) = scenario {
                         if let Err(err) = soak_driver::run(scenario, mgr, init_dir.join("logs")).await {

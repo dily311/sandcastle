@@ -333,7 +333,11 @@ pub async fn schedule_get_proactive_policy_v1(state: State<'_, AppState>, story_
 
 #[tauri::command]
 #[specta::specta]
-pub async fn schedule_set_proactive_policy_v1(_state: State<'_, AppState>, _input: SetProactivePolicyInputV1) -> Result<ProactivePolicyV1, IpcErrorV1> {
+pub async fn schedule_set_proactive_policy_v1(
+    app: tauri::AppHandle,
+    _state: State<'_, AppState>,
+    _input: SetProactivePolicyInputV1,
+) -> Result<ProactivePolicyV1, IpcErrorV1> {
     let x = _input;
     let p = q::Policy {
         enabled: x.enabled,
@@ -352,6 +356,7 @@ pub async fn schedule_set_proactive_policy_v1(_state: State<'_, AppState>, _inpu
         .execute_write(move |tx| q::set_policy(tx, &story, &p))
         .await
         .map_err(|e| track(&_state, e))?;
+    crate::away::keep_watch(&app, ready(&_state)?).await;
     Ok(ProactivePolicyV1 {
         story_id: x.story_id,
         enabled: x.enabled,

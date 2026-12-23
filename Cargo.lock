@@ -3163,6 +3163,7 @@ dependencies = [
  "base64 0.22.1",
  "chrono",
  "image",
+ "jni",
  "memory-core",
  "provider-core",
  "serde",
