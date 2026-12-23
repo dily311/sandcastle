@@ -987,6 +987,16 @@ describe("앱 뼈대", () => {
 				},
 				{ timeout: 2000 },
 			);
+			await fireEvent.click(side.getByRole("switch", { name: "재생성 사용" }));
+			await fireEvent.input(side.getByRole("textbox", { name: "챕터 요약 ({{language}})", hidden: true }), { target: { value: "세 문장으로." } });
+			await waitFor(
+				async () => {
+					const { presetId } = await transport.commands.storyGetLibraryBindingV1("story-root");
+					const saved = (await transport.commands.libraryListV1("preset", false)).find(i => i.id === presetId)!;
+					expect(JSON.parse(saved.dataJson).utilityPrompts).toEqual({ regenerateReply: { on: false }, chapterSummary: { text: "세 문장으로." } });
+				},
+				{ timeout: 2000 },
+			);
 			expect(start).not.toHaveBeenCalled();
 		});
 

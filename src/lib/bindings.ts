@@ -198,7 +198,7 @@ export const commands = {
 	syncOauthCompleteV1: (input: SyncOAuthCompleteInputV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<SyncStatusV1_Serialize>("sync_oauth_complete_v1", { input }, options),
 	appSettingsGetV1: (options?: InvokeOptions) => __TAURI_INVOKE<AppSettingsV1_Serialize>("app_settings_get_v1", undefined, options),
 	appSettingsSetV1: (patch: AppSettingsPatchV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<AppSettingsV1_Serialize>("app_settings_set_v1", { patch }, options),
-	appSettingsResetPromptsV1: (options?: InvokeOptions) => __TAURI_INVOKE<AppSettingsV1_Serialize>("app_settings_reset_prompts_v1", undefined, options),
+	promptFormatsV1: (options?: InvokeOptions) => __TAURI_INVOKE<PromptFormatsV1>("prompt_formats_v1", undefined, options),
 	/**
 	 *  Erases every story, setting, key, and automatic backup on this device, then restarts.
 	 *  Exported backups and the copy on the sync target stay.
@@ -2125,6 +2125,12 @@ export type ProgressSnapshotV1_Serialize = {
 	cumulativeText: string,
 };
 
+/**  Sent after the prompt of the same name, because the app reads the answer by it. */
+export type PromptFormatsV1 = {
+	memoryExtract: string,
+	memoryCompress: string,
+};
+
 export type PromptPreviewV1 = {
 	storyId: string,
 	providerKind: ProviderKindV1,
@@ -3658,6 +3664,8 @@ export type TranslateInputV1_Deserialize = {
 	language?: string | null,
 	/**  Pays again even when a translation is cached. */
 	refresh: boolean,
+	/**  The story they are from, whose preset may have its own instructions. */
+	storyId?: string | null,
 };
 
 export type TranslateInputV1_Serialize = {
@@ -3666,6 +3674,8 @@ export type TranslateInputV1_Serialize = {
 	language: string | null,
 	/**  Pays again even when a translation is cached. */
 	refresh: boolean,
+	/**  The story they are from, whose preset may have its own instructions. */
+	storyId: string | null,
 };
 
 export type TrashEntityKindV1 = "story" | "person" | "library_item";

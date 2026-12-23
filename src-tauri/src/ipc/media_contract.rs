@@ -11,6 +11,8 @@ pub struct TranslateInputV1 {
     pub language: Option<String>,
     /// Pays again even when a translation is cached.
     pub refresh: bool,
+    /// The story they are from, whose preset may have its own instructions.
+    pub story_id: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]

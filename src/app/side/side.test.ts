@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { LibraryItemV1_Serialize as Item } from "$/lib/bindings";
-import { readPreset, writePreset } from "./presets";
+import { readOverrides, readPreset, writePreset } from "./presets";
 import { regroup, scriptsOf } from "./regexes";
 
 describe("프리셋", () => {
@@ -11,9 +11,14 @@ describe("프리셋", () => {
 	});
 	it("고쳐 써도 모르는 값은 남는다", () => {
 		const { blocks, options } = readPreset(data);
-		const written = JSON.parse(writePreset(data, blocks, { ...options, topP: 0.9 }));
+		const written = JSON.parse(writePreset(data, blocks, { ...options, topP: 0.9 }, {}));
 		expect(written).toMatchObject({ other: { kept: true }, temperature: 0.7, topP: 0.9, promptOrder: ["b", "chatHistory", "a"] });
 		expect(readPreset(JSON.stringify(written)).blocks).toEqual(blocks);
+	});
+	it("따로 정한 유틸 프롬프트만 적는다", () => {
+		const written = writePreset("{}", [], readPreset("{}").options, { variables: { on: false, text: " " }, cards: { on: true }, regenerateReply: { text: "짧게" } });
+		expect(readOverrides(written)).toEqual({ variables: { on: false }, regenerateReply: { text: "짧게" } });
+		expect(writePreset(written, [], readPreset(written).options, {})).not.toContain("utilityPrompts");
 	});
 	it("읽지 못하는 프리셋은 비어 보인다", () => expect(readPreset("{").blocks).toEqual([]));
 });

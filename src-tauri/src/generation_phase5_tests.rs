@@ -1171,15 +1171,16 @@ async fn whatever_is_asked_for_is_counted_before_it_is_paid_for() {
             ..Default::default()
         };
         let now = env.store.settings.update(patch).unwrap().utility_prompts.proactive_dm;
-        let prepared = prompt::prepare_directed(&env.store, pair_spec("first"), proactive::direction(&env.store, "proactive_dm"))
-            .await
-            .unwrap();
+        let direction = proactive::direction(&env.store, "s", "proactive_dm").await.unwrap();
+        let mut spec = pair_spec("first");
+        (spec.user_message_body, spec.user_actor_id) = (None, None);
+        let prepared = prompt::prepare_directed(&env.store, spec, direction).await.unwrap();
         assert_counted(&prepared);
-        assert!(prepared.request.zones.dynamic_context.contains(now.trim()));
+        assert_eq!(prepared.request.zones.zone2_messages.last().unwrap().text, now.trim());
         costs.push(prepared.snapshot.diag.dynamic_tokens);
     }
     assert!(costs[1] > costs[0] + 1000);
-    assert!(proactive::direction(&env.store, "delayed_reply").guidance.is_empty());
+    assert!(proactive::direction(&env.store, "s", "delayed_reply").await.unwrap().input.is_none());
     env.close().await
 }
 

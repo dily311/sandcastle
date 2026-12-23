@@ -43,7 +43,7 @@ type Stage12Commands = Pick<
 	| "syncOauthCompleteV1"
 	| "appSettingsGetV1"
 	| "appSettingsSetV1"
-	| "appSettingsResetPromptsV1"
+	| "promptFormatsV1"
 	| "dataResetAllV1"
 	| "tavernImportChatJsonlV1"
 	| "tavernExportChatJsonlV1"
@@ -284,10 +284,7 @@ export function createStage12MockHandlers(requireStoryReady: () => void): Stage1
 			};
 			return structuredClone(settings);
 		},
-		appSettingsResetPromptsV1: async (): Promise<AppSettingsV1_Serialize> => {
-			settings = { ...settings, utilityPrompts: defaultUtilityPrompts() };
-			return structuredClone(settings);
-		},
+		promptFormatsV1: async () => ({ memoryExtract: "Return only one JSON object.", memoryCompress: "Return only one JSON object {title:string,summary:string}." }),
 		dataResetAllV1: async () => ({ restarting: true }),
 		tavernImportChatJsonlV1: async (input: TavernImportChatJsonlInputV1_Deserialize): Promise<TavernImportChatJsonlResultV1> => {
 			requireStoryReady();

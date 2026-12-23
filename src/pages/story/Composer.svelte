@@ -85,7 +85,7 @@
 	async function translate() {
 		if (!media?.translation.enabled) return void (asking = true);
 		try {
-			const [translated] = await app.commands.translateV1({ texts: [text], language: media.inputLanguage, refresh: false });
+			const [translated] = await app.commands.translateV1({ texts: [text], language: media.inputLanguage, refresh: false, storyId: story.id });
 			app.write(story.id, translated);
 		} catch (error) {
 			showError(t("error.translate"), error);

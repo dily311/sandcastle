@@ -1,3 +1,5 @@
+import type { UtilityPromptsV1_Serialize } from "$/lib/bindings";
+
 export interface Block {
 	identifier: string;
 	name: string;
@@ -16,12 +18,30 @@ export interface Options {
 	topP: number | null;
 	topK: number | null;
 }
+export type PromptName = keyof UtilityPromptsV1_Serialize;
+/** What a preset says instead of the app. Absent parts follow the app. */
+export interface Override {
+	text?: string;
+	on?: boolean;
+}
+export type Overrides = Partial<Record<PromptName, Override>>;
+/** Instructions that go into a reply can be left out. */
+export const INTO_REPLY = ["variables", "cards", "stickers", "call", "transfer", "proactiveDm", "handoffRecap", "author", "speakers", "narratorOmniscient", "narratorLimited", "narratorObserver", "narratorFirstPerson", "continueReply", "regenerateReply"] as const satisfies PromptName[];
+/** These are the whole request, so they can only be worded differently. */
+export const REQUESTS = ["ghostwrite", "memoryExtract", "memoryCompress", "chapterSummary", "translate", "imagePrompt", "routine", "aside"] as const satisfies PromptName[];
 type Data = Record<string, unknown>;
 
 const object = (value: unknown): Data => (value && typeof value === "object" && !Array.isArray(value) ? (value as Data) : {});
 const number = (value: unknown) => (typeof value === "number" ? value : null);
 const text = (value: unknown, otherwise = "") => (typeof value === "string" ? value : otherwise);
 
+export function readOverrides(dataJson: string): Overrides {
+	try {
+		return object(object(JSON.parse(dataJson)).utilityPrompts) as Overrides;
+	} catch {
+		return {};
+	}
+}
 export function readPreset(dataJson: string): { blocks: Block[]; options: Options } {
 	let data: Data = {};
 	try {
@@ -49,14 +69,18 @@ export function readPreset(dataJson: string): { blocks: Block[]; options: Option
 	return { blocks: [...blocks, ...listed.filter(b => !order.includes(b.identifier)).map(b => ({ ...b, enabled: false }))], options };
 }
 /** Writes the edited parts back over what the preset had. */
-export function writePreset(dataJson: string, blocks: Block[], options: Options): string {
+export function writePreset(dataJson: string, blocks: Block[], options: Options, overrides: Overrides): string {
 	let data: Data = {};
 	try {
 		data = object(JSON.parse(dataJson));
 	} catch {
 		// Starts over.
 	}
-	return JSON.stringify({ ...data, ...options, prompts: blocks, promptOrder: blocks.map(b => b.identifier) });
+	const told = Object.entries(overrides).flatMap(([name, { text, on }]) => {
+		const kept: Override = { ...(text?.trim() ? { text } : {}), ...(on === false ? { on } : {}) };
+		return Object.keys(kept).length ? [[name, kept] as const] : [];
+	});
+	return JSON.stringify({ ...data, utilityPrompts: told.length ? Object.fromEntries(told) : undefined, ...options, prompts: blocks, promptOrder: blocks.map(b => b.identifier) });
 }
 export const freshBlock = (name: string): Block => ({ identifier: `custom-${crypto.randomUUID()}`, name, role: "system", content: "", enabled: true, marker: false, injectionPosition: 0, injectionDepth: 0 });
 /** Where the conversation goes. What comes after it is sent after it. */

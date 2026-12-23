@@ -117,12 +117,11 @@ impl TaskExecutor for GenerateActionExecutor {
 
 /// How each action turns the usual request.
 pub(super) async fn direct(store: &StoryStore, spec: &GenerateActionInputV1) -> s::Result<Direction> {
-    let prompts = store.settings.get().utility_prompts;
+    let prompts = prompt::utility_prompts(store, Some(spec.story_id.clone())).await?;
+    let told = |text: &str| Some(text.trim().to_owned()).filter(|t| !t.is_empty());
     Ok(match &spec.action {
         GenerateActionModeV1::Regenerate { target_event_seq } => Direction {
-            heading: "Regenerate",
-            guidance: prompts.regenerate_reply,
-            input: Some("Write an alternative in-character response.".into()),
+            input: told(&prompts.regenerate_reply),
             without: Some(target_event_seq.parse().map_err(|_| s::INVALID)?),
             ..Default::default()
         },
@@ -131,18 +130,14 @@ pub(super) async fn direct(store: &StoryStore, spec: &GenerateActionInputV1) -> 
             let story = spec.story_id.clone();
             let target = store.db.execute_read(move |tx| s::winner(tx, &story, seq)).await?;
             Direction {
-                heading: "Continue",
-                guidance: prompts.continue_reply,
-                input: Some(format!("Continue seamlessly from the end of this passage:\n{}", target.body)),
+                input: told(&prompts.continue_reply).map(|asked| format!("{asked}\n\n{}", target.body)),
                 ..Default::default()
             }
         }
         GenerateActionModeV1::Ghostwrite { hint } => Direction {
-            heading: "Ghostwrite",
-            guidance: prompts.ghostwrite,
-            input: Some(match hint.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
-                Some(h) => format!("Draft the next reply for the user persona. Guidance: {h}"),
-                None => "Draft the next reply for the user persona.".into(),
+            input: Some(match hint.as_deref().and_then(told) {
+                Some(hint) => format!("{}\n\n{hint}", prompts.ghostwrite.trim()),
+                None => prompts.ghostwrite.trim().to_owned(),
             }),
             ..Default::default()
         },

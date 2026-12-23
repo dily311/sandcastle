@@ -57,6 +57,31 @@ fn cards_and_security() {
     assert!(decode_import(&STANDARD.encode(vec![0; 16777217])).is_err());
 }
 #[test]
+fn a_preset_carries_what_it_says_instead_of_the_app() {
+    let raw = r#"{"prompts":[],"extensions":{"other":1,"sandcastle":{"utilityPrompts":{"variables":{"on":false},"regenerateReply":{"text":"Shorter."},"broken":3}}}}"#;
+    let preset = parse_preset(raw.as_bytes()).unwrap();
+    assert_eq!(preset.utility_prompts.len(), 2);
+    assert_eq!(preset.utility_prompts["variables"].on, Some(false));
+
+    // The app keeps it as its own, and a file gets it back where others leave it alone.
+    let kept = serde_json::to_string(&preset).unwrap();
+    let again = parse_preset(kept.as_bytes()).unwrap();
+    assert_eq!(again.utility_prompts, preset.utility_prompts);
+    let file = export_preset_value(&again, raw);
+    assert_eq!(file["extensions"]["other"], 1);
+    assert!(file["utilityPrompts"].is_null());
+    let back = parse_preset(file.to_string().as_bytes()).unwrap();
+    assert_eq!(back.utility_prompts, preset.utility_prompts);
+
+    let plain = parse_preset(br#"{"prompts":[]}"#).unwrap();
+    assert!(!serde_json::to_string(&plain)
+        .unwrap()
+        .contains("utilityPrompts"));
+    assert!(
+        export_preset_value(&plain, raw)["extensions"]["sandcastle"]["utilityPrompts"].is_null()
+    );
+}
+#[test]
 fn assets() {
     let p=parse_preset(br#"{"prompts":[{"identifier":"x","injection_position":"in_chat"}],"prompt_order":[{"order":[{"identifier":"x","enabled":true}]}],"temp_openai":0.4,"openai_max_tokens":65}"#).unwrap();
     assert_eq!(p.prompts[0].injection_position, 1);

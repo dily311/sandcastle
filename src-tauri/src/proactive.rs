@@ -480,15 +480,15 @@ fn complete(tx: &Tx<'_>, e: &q::Event, attempt: &str, seq: Option<i64>, skip: Op
     Ok(result)
 }
 /// Tells the character that they write first. A reply that was put off answers something instead.
-pub(super) fn direction(store: &StoryStore, kind: &str) -> prompt::Direction {
+pub(super) async fn direction(store: &StoryStore, story: &str, kind: &str) -> s::Result<prompt::Direction> {
     if kind == "delayed_reply" {
-        return Default::default();
+        return Ok(Default::default());
     }
-    prompt::Direction {
-        heading: "Proactive Guidance",
-        guidance: store.settings.get().utility_prompts.proactive_dm,
+    let asked = prompt::utility_prompts(store, Some(story.to_owned())).await?.proactive_dm;
+    Ok(prompt::Direction {
+        input: Some(asked.trim().to_owned()).filter(|t| !t.is_empty()),
         ..Default::default()
-    }
+    })
 }
 fn generation_spec(e: &q::Event) -> s::Result<GenerateTaskSpecV1> {
     validate(GenerateTaskSpecV1 {
@@ -529,7 +529,7 @@ impl ProactiveDeliverExecutor {
             })
             .await?
         };
-        let prepared = prompt::prepare_directed(store, generation_spec(&e)?, direction(store, &e.kind)).await?;
+        let prepared = prompt::prepare_directed(store, generation_spec(&e)?, direction(store, &e.story, &e.kind).await?).await?;
         let adapter = adapter(store, &prepared.profile, prepared.key.as_deref()).map_err(provider_error)?;
         let key = format!("attempt:{}", ctx.attempt_id);
         let reserve = key.clone();

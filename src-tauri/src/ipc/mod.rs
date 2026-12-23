@@ -247,7 +247,7 @@ pub fn specta_builder() -> Builder<tauri::Wry> {
             sync_oauth_complete_v1,
             app_settings_get_v1,
             app_settings_set_v1,
-            app_settings_reset_prompts_v1,
+            prompt_formats_v1,
             data_reset_all_v1,
             tavern_import_chat_jsonl_v1,
             tavern_export_chat_jsonl_v1,

@@ -148,7 +148,7 @@
 		const key = `${event.seq}:${event.rev}`;
 		if (translated.delete(key)) return;
 		try {
-			const [text] = await app.commands.translateV1({ texts: [event.body], language: null, refresh: false });
+			const [text] = await app.commands.translateV1({ texts: [event.body], language: null, refresh: false, storyId: story.id });
 			translated.set(key, text);
 		} catch (error) {
 			showError(t("error.translate"), error);

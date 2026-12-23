@@ -1,6 +1,7 @@
 //! One dispatch authorization per paid attempt. No transaction or coordinator
 //! guard crosses provider I/O. Even zero-call plans revalidate under the guard.
 use super::*;
+use crate::app_settings::UtilityPromptsV1;
 use ipc::{phase1_commands::decimal, StartMemoryCompressInputV1, StartMemoryExtractInputV1};
 use memory_core::{compress, extract};
 
@@ -163,14 +164,20 @@ struct Responses {
     blocks: Vec<compress::Output>,
 }
 impl Work {
-    fn prompts(&self) -> (&'static str, Vec<String>, usize) {
+    fn prompts<'a>(&self, told: &'a UtilityPromptsV1) -> (&'a str, &'static str, Vec<String>, usize) {
         match self {
             Self::Extract(span, episode) => (
-                extract::INSTRUCTIONS,
+                &told.memory_extract,
+                extract::FORMAT,
                 vec![span.prompt(*episode, tavern::event_text)],
                 extract::MAX_EXTRACT_RESPONSE_BYTES,
             ),
-            Self::Compress(plan, hint) => (compress::INSTRUCTIONS, plan.prompts(hint.as_deref()), compress::MAX_COMPRESS_RESPONSE_BYTES),
+            Self::Compress(plan, hint) => (
+                &told.memory_compress,
+                compress::FORMAT,
+                plan.prompts(hint.as_deref()),
+                compress::MAX_COMPRESS_RESPONSE_BYTES,
+            ),
         }
     }
     fn commit(self, tx: &Tx<'_>, spec: &Spec, responses: Responses, amount: i64) -> s::Result<CommitOutcome> {
@@ -304,27 +311,19 @@ struct Calls {
     estimate: i64,
     limit: usize,
 }
-fn prepare_calls(store: &StoryStore, work: &Work, spec: &Spec, profile: p::ProviderProfile, key: Option<String>) -> s::Result<Option<Calls>> {
-    let (base_system, prompts, limit) = work.prompts();
+fn prepare_calls(
+    store: &StoryStore,
+    told: &UtilityPromptsV1,
+    work: &Work,
+    spec: &Spec,
+    profile: p::ProviderProfile,
+    key: Option<String>,
+) -> s::Result<Option<Calls>> {
+    let (asked, format, prompts, limit) = work.prompts(told);
     if prompts.is_empty() {
         return Ok(None);
     }
-    let util_prompts = store.settings.get().utility_prompts;
-    let default_prompts = crate::app_settings::UtilityPromptsV1::default();
-    let custom_guidance = match work {
-        Work::Extract(..) => {
-            let v = util_prompts.memory_extract.trim();
-            (!v.is_empty() && v != default_prompts.memory_extract.trim()).then_some(v)
-        }
-        Work::Compress(..) => {
-            let v = util_prompts.memory_compress.trim();
-            (!v.is_empty() && v != default_prompts.memory_compress.trim()).then_some(v)
-        }
-    };
-    let system = match custom_guidance {
-        Some(extra) => format!("{base_system}\n\n[User Utility Prompt]\n{extra}"),
-        None => base_system.to_owned(),
-    };
+    let system = format!("{}\n\n{format}", asked.trim());
     let model = spec.model.as_ref().unwrap_or(&profile.default_model);
     let pricing = profile.pricing(model, s::now_ms()).map_err(provider_error)?;
     let counter = p::TokenCounter::new(&profile.provider_kind, model);
@@ -472,8 +471,9 @@ async fn run(store: &StoryStore, task: &TaskRecord, ctx: &TaskContext) -> s::Res
             Ok((work, spec, profile))
         })
         .await?;
+    let told = utility_prompts(store, Some(spec.story.clone())).await?;
     let mut responses = Responses::default();
-    let bill = if let Some(calls) = prepare_calls(store, &work, &spec, profile, key)? {
+    let bill = if let Some(calls) = prepare_calls(store, &told, &work, &spec, profile, key)? {
         Some(dispatch(store, task, ctx, &spec, calls, &mut responses).await?)
     } else {
         None

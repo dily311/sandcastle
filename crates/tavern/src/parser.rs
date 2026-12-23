@@ -1,6 +1,7 @@
 use super::*;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use std::collections::BTreeMap;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
     Character,
@@ -135,9 +136,37 @@ pub struct Preset {
     pub top_k: Option<i32>,
     #[serde(skip_deserializing)]
     pub regex_scripts: Vec<RegexScript>,
+    /// What this preset says instead of the app's own instructions, by their name in the settings.
+    #[serde(skip_deserializing, skip_serializing_if = "BTreeMap::is_empty")]
+    pub utility_prompts: BTreeMap<String, UtilityPrompt>,
+}
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UtilityPrompt {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub on: Option<bool>,
+}
+/// Files keep them among the extensions, where SillyTavern leaves them alone.
+fn utility_prompts(v: &mut Value) -> BTreeMap<String, UtilityPrompt> {
+    let own = v
+        .as_object_mut()
+        .and_then(|map| map.remove("utilityPrompts"));
+    let found = own.unwrap_or_else(|| v["extensions"]["sandcastle"]["utilityPrompts"].take());
+    let Value::Object(found) = found else {
+        return BTreeMap::new();
+    };
+    found
+        .into_iter()
+        .filter_map(|(name, said)| Some((name, serde_json::from_value(said).ok()?)))
+        .collect()
 }
 pub fn parse_preset(b: &[u8]) -> Result<Preset> {
     let mut v = json(b)?;
+    if !v.is_object() {
+        return Err(TavernError::Invalid);
+    }
+    let utility_prompts = utility_prompts(&mut v);
     let scripts = embedded(&mut v)?;
     let mut slots = vec![];
     let mut switches = std::collections::HashMap::new();
@@ -177,6 +206,7 @@ pub fn parse_preset(b: &[u8]) -> Result<Preset> {
     let mut p: Preset = serde_json::from_value(v)?;
     p.prompt_order = slots;
     p.regex_scripts = scripts;
+    p.utility_prompts = utility_prompts;
     Ok(p)
 }
 #[derive(Debug, Serialize, Deserialize)]

@@ -127,7 +127,10 @@ pub async fn translate(store: &StoryStore, input: TranslateInputV1) -> s::Result
         return Err(s::INVALID);
     }
     let chosen = choose(store, &settings.media.translation).await?;
-    let system = settings.utility_prompts.translate.replace("{{language}}", &language);
+    let system = crate::generation::utility_prompts(store, input.story_id)
+        .await?
+        .translate
+        .replace("{{language}}", &language);
     let mut out = vec![];
     for text in input.texts {
         let text = tavern::spoken_text(&text);
@@ -345,6 +348,7 @@ pub async fn draw(store: &StoryStore, input: ImageGenerateInputV1) -> s::Result<
 /// Turns the messages up to `seq` into a picture description, with the translation model.
 pub async fn describe_scene(store: &StoryStore, story: String, seq: i64) -> s::Result<String> {
     let settings = store.settings.get();
+    let prompts = crate::generation::utility_prompts(store, Some(story.clone())).await?;
     let mut choice = settings.media.translation;
     // Drawing needs words first, so either switch is consent.
     choice.enabled |= settings.media.image.enabled;
@@ -361,19 +365,20 @@ pub async fn describe_scene(store: &StoryStore, story: String, seq: i64) -> s::R
             Ok(lines.collect::<Vec<_>>().join("\n\n"))
         })
         .await?;
-    write_text(store, &chosen, settings.utility_prompts.image_prompt, scene).await
+    write_text(store, &chosen, prompts.image_prompt, scene).await
 }
 
 /// Writes what happened in the chapter that starts at `seq`. 0 is what came before the first one. Asked for by a press, so it needs no switch.
 pub async fn summarize_chapter(store: &StoryStore, story: String, seq: i64, profile_id: String, model: Option<String>) -> s::Result<String> {
     let settings = store.settings.get();
     let chosen = asked(store, profile_id, model).await?;
+    let prompts = crate::generation::utility_prompts(store, Some(story.clone())).await?;
     let chapter = store.db.execute_read(move |tx| crate::generation::chapter_text(tx, &story, seq)).await?;
     if chapter.is_empty() {
         return Err(s::INVALID);
     }
     let language = if settings.language == "en" { "English" } else { "Korean" };
-    let system = settings.utility_prompts.chapter_summary.replace("{{language}}", language);
+    let system = prompts.chapter_summary.replace("{{language}}", language);
     write_text(store, &chosen, system, chapter).await
 }
 
@@ -381,10 +386,10 @@ const ASIDE_ENTRIES: u32 = 30;
 /// Asked for by a command the person ran, so it needs no switch.
 pub async fn aside(store: &StoryStore, input: AsideInputV1) -> s::Result<String> {
     let chosen = asked(store, input.profile_id, input.model_override).await?;
-    let system = input
-        .system
-        .filter(|x| !x.trim().is_empty())
-        .unwrap_or_else(|| store.settings.get().utility_prompts.aside);
+    let system = match input.system.filter(|x| !x.trim().is_empty()) {
+        Some(own) => own,
+        None => crate::generation::utility_prompts(store, Some(input.story_id.clone())).await?.aside,
+    };
     let mut text = input.request;
     if input.with_story {
         let (story, channel) = (input.story_id, input.channel);
@@ -470,6 +475,7 @@ fn habits(raw: &str) -> Option<Vec<s::schedule::Routine>> {
 /// Turning on first messages asks for this, so it needs no switch of its own. Whoever has a routine keeps it.
 pub async fn write_routine(store: &StoryStore, story: String, person: String, profile_id: String, model: Option<String>) -> s::Result<u32> {
     let chosen = asked(store, profile_id, model).await?;
+    let prompts = crate::generation::utility_prompts(store, Some(story.clone())).await?;
     let (id, who) = (story.clone(), person.clone());
     let card = store
         .db
@@ -492,7 +498,7 @@ pub async fn write_routine(store: &StoryStore, story: String, person: String, pr
     let Some(card) = card else { return Ok(0) };
     let settings = store.settings.get();
     let language = if settings.language == "en" { "English" } else { "Korean" };
-    let system = settings.utility_prompts.routine.replace("{{language}}", language);
+    let system = prompts.routine.replace("{{language}}", language);
     let raw = write_text(store, &chosen, system, card).await?;
     let rows = habits(&raw).ok_or(Domain("ROUTINE_UNREADABLE"))?;
     let count = rows.len() as u32;

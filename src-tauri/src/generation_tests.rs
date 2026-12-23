@@ -1,6 +1,8 @@
 use super::*;
 #[path = "generation_caching_tests.rs"]
 mod caching;
+#[path = "generation_guidance_tests.rs"]
+mod guidance;
 #[path = "generation_host_tests.rs"]
 mod host;
 #[path = "generation_phase3_tests.rs"]

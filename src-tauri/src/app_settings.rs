@@ -3,11 +3,13 @@
 //! Stored atomically in `<app_data_dir>/app_settings.json` (zero SQLite schema changes).
 
 use std::{
+    collections::BTreeMap,
     path::{Path, PathBuf},
     sync::Mutex,
 };
 
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use specta::Type;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
@@ -53,8 +55,8 @@ pub struct UtilityPromptsV1 {
 impl Default for UtilityPromptsV1 {
     fn default() -> Self {
         Self {
-            memory_extract: "Extract only durable facts, promises, character beliefs, and witness boundaries grounded strictly in the recent events. Return valid JSON only.".into(),
-            memory_compress: "Summarize the provided event span chronologically while preserving all witness boundaries, open promises, and key plot details.".into(),
+            memory_extract: "Extract memories from the supplied events: only durable facts, promises, and what each person believes or remembers, grounded strictly in the events.".into(),
+            memory_compress: "Compress the supplied summaries into one, in order of time. Keep who knows what, open promises, and key plot details, and use only what is supplied.".into(),
             proactive_dm: "Send a natural, in-character proactive check-in message consistent with the character's current routine and recent shared memories.".into(),
             handoff_recap: "Summarize the recent phone conversation concisely so the scene transition feels seamless.".into(),
             ghostwrite: "Write the next reply strictly from the user persona's point of view, matching the user's established voice and current scene context. Output only the reply text.".into(),
@@ -76,6 +78,73 @@ impl Default for UtilityPromptsV1 {
             call: "This is a voice call. Write only what the speaker says aloud, one or two short spoken sentences, without narration, actions, quotation marks, tags, or pictures. Sounds heard over the phone may stand in parentheses.".into(),
             transfer: "Money can be sent in this chat by writing <transfer amount=\"10000\">memo</transfer>, with a whole amount in won. To answer money you were sent, write <transfer amount=\"10000\" status=\"accepted\"></transfer> or status=\"returned\". Send money only when it truly fits the moment, never as a habit.".into(),
             image_prompt: "Describe the last moment of this scene as one English image prompt of comma-separated phrases: who is visible, looks, clothes, pose, expression, place, light, and mood. Leave out names, dialogue, and anything unseen. Output only the prompt.".into(),
+        }
+    }
+}
+
+/// Instructions that go into a reply. The others are the whole request, so nothing would be left without them.
+pub const SWITCHED: [&str; 15] = [
+    "variables",
+    "cards",
+    "stickers",
+    "call",
+    "transfer",
+    "proactiveDm",
+    "handoffRecap",
+    "author",
+    "speakers",
+    "narratorOmniscient",
+    "narratorLimited",
+    "narratorObserver",
+    "narratorFirstPerson",
+    "continueReply",
+    "regenerateReply",
+];
+impl UtilityPromptsV1 {
+    fn map(&self, change: impl Fn(&str, &mut Value)) -> serde_json::Result<Self> {
+        let mut all = serde_json::to_value(self)?;
+        for (name, text) in all.as_object_mut().into_iter().flatten() {
+            change(name, text);
+        }
+        serde_json::from_value(all)
+    }
+    /// An empty text goes back to the one the app came with.
+    fn changed(&self, patch: UtilityPromptsPatchV1) -> Result<Self, String> {
+        let asked = serde_json::to_value(patch).map_err(|e| e.to_string())?;
+        let first = serde_json::to_value(Self::default()).map_err(|e| e.to_string())?;
+        self.map(|name, text| {
+            if let Some(new) = asked[name].as_str() {
+                *text = if new.trim().is_empty() { first[name].clone() } else { new.into() };
+            }
+        })
+        .map_err(|e| e.to_string())
+    }
+    /// What is told while this preset is in use. An instruction it turns off is empty, and nothing is sent for it.
+    pub fn under(self, preset: &BTreeMap<String, tavern::UtilityPrompt>) -> Self {
+        let told = self.map(|name, text| {
+            let Some(own) = preset.get(name) else { return };
+            if own.on == Some(false) && SWITCHED.contains(&name) {
+                *text = "".into();
+            } else if let Some(own) = own.text.as_deref().filter(|t| !t.trim().is_empty()) {
+                *text = own.into();
+            }
+        });
+        told.unwrap_or(self)
+    }
+}
+
+/// Sent after the prompt of the same name, because the app reads the answer by it.
+#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct PromptFormatsV1 {
+    pub memory_extract: String,
+    pub memory_compress: String,
+}
+impl Default for PromptFormatsV1 {
+    fn default() -> Self {
+        Self {
+            memory_extract: memory_core::extract::FORMAT.into(),
+            memory_compress: memory_core::compress::FORMAT.into(),
         }
     }
 }
@@ -409,86 +478,8 @@ impl AppSettingsService {
             next.media = media;
         }
         if let Some(p) = patch.utility_prompts {
-            let defs = UtilityPromptsV1::default();
-            if let Some(v) = p.memory_extract {
-                next.utility_prompts.memory_extract = if v.trim().is_empty() { defs.memory_extract } else { v };
-            }
-            if let Some(v) = p.memory_compress {
-                next.utility_prompts.memory_compress = if v.trim().is_empty() { defs.memory_compress } else { v };
-            }
-            if let Some(v) = p.proactive_dm {
-                next.utility_prompts.proactive_dm = if v.trim().is_empty() { defs.proactive_dm } else { v };
-            }
-            if let Some(v) = p.speakers {
-                next.utility_prompts.speakers = if v.trim().is_empty() { defs.speakers } else { v };
-            }
-            if let Some(v) = p.author {
-                next.utility_prompts.author = if v.trim().is_empty() { defs.author } else { v };
-            }
-            if let Some(v) = p.narrator_omniscient {
-                next.utility_prompts.narrator_omniscient = if v.trim().is_empty() { defs.narrator_omniscient } else { v };
-            }
-            if let Some(v) = p.narrator_limited {
-                next.utility_prompts.narrator_limited = if v.trim().is_empty() { defs.narrator_limited } else { v };
-            }
-            if let Some(v) = p.narrator_observer {
-                next.utility_prompts.narrator_observer = if v.trim().is_empty() { defs.narrator_observer } else { v };
-            }
-            if let Some(v) = p.narrator_first_person {
-                next.utility_prompts.narrator_first_person = if v.trim().is_empty() { defs.narrator_first_person } else { v };
-            }
-            if let Some(v) = p.handoff_recap {
-                next.utility_prompts.handoff_recap = if v.trim().is_empty() { defs.handoff_recap } else { v };
-            }
-            if let Some(v) = p.ghostwrite {
-                next.utility_prompts.ghostwrite = if v.trim().is_empty() { defs.ghostwrite } else { v };
-            }
-            if let Some(v) = p.continue_reply {
-                next.utility_prompts.continue_reply = if v.trim().is_empty() { defs.continue_reply } else { v };
-            }
-            if let Some(v) = p.regenerate_reply {
-                next.utility_prompts.regenerate_reply = if v.trim().is_empty() { defs.regenerate_reply } else { v };
-            }
-            if let Some(v) = p.stickers {
-                next.utility_prompts.stickers = if v.trim().is_empty() { defs.stickers } else { v };
-            }
-            if let Some(v) = p.cards {
-                next.utility_prompts.cards = if v.trim().is_empty() { defs.cards } else { v };
-            }
-            if let Some(v) = p.variables {
-                next.utility_prompts.variables = if v.trim().is_empty() { defs.variables } else { v };
-            }
-            if let Some(v) = p.translate {
-                next.utility_prompts.translate = if v.trim().is_empty() { defs.translate } else { v };
-            }
-            if let Some(v) = p.aside {
-                next.utility_prompts.aside = if v.trim().is_empty() { defs.aside } else { v };
-            }
-            if let Some(v) = p.routine {
-                next.utility_prompts.routine = if v.trim().is_empty() { defs.routine } else { v };
-            }
-            if let Some(v) = p.call {
-                next.utility_prompts.call = if v.trim().is_empty() { defs.call } else { v };
-            }
-            if let Some(v) = p.transfer {
-                next.utility_prompts.transfer = if v.trim().is_empty() { defs.transfer } else { v };
-            }
-            if let Some(v) = p.chapter_summary {
-                next.utility_prompts.chapter_summary = if v.trim().is_empty() { defs.chapter_summary } else { v };
-            }
-            if let Some(v) = p.image_prompt {
-                next.utility_prompts.image_prompt = if v.trim().is_empty() { defs.image_prompt } else { v };
-            }
+            next.utility_prompts = next.utility_prompts.changed(p)?;
         }
-        self.persist(&next)?;
-        *guard = next.clone();
-        Ok(next)
-    }
-
-    pub fn reset_utility_prompts(&self) -> Result<AppSettingsV1, String> {
-        let mut guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
-        let mut next = guard.clone();
-        next.utility_prompts = UtilityPromptsV1::default();
         self.persist(&next)?;
         *guard = next.clone();
         Ok(next)

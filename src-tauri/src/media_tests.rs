@@ -74,6 +74,7 @@ fn ask(text: &str, refresh: bool) -> TranslateInputV1 {
         texts: vec![text.into(), " ".into()],
         language: Some("English".into()),
         refresh,
+        story_id: None,
     }
 }
 

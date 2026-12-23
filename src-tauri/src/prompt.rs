@@ -1,5 +1,6 @@
 //! Snapshot reads are confined to the actor. All template processing runs on owned data.
 use super::*;
+use crate::app_settings::UtilityPromptsV1;
 use serde_json::{json, Value};
 use tavern::{RegexContext, RegexPlacement, RegexProcessor};
 const LIMIT: s::StoryCoreError = Domain("CONTEXT_LIMIT_EXCEEDED");
@@ -16,60 +17,34 @@ struct Library(Vec<Asset>);
 fn on_phone(channel: &str) -> bool {
     channel.starts_with("dm:") || channel.starts_with("group:")
 }
-/// Editable instructions from the app settings.
+/// What the app is set to tell. The preset of the story may say it differently.
 #[derive(Clone)]
 struct Guidance {
-    handoff: Option<String>,
-    stickers: String,
-    call: String,
-    transfer: String,
-    variables: String,
-    narrators: [String; 4],
-    /// For replies the characters give themselves.
-    author: String,
-    /// How a card with its own people writes who speaks.
-    speakers: String,
-    /// Absent while story cards are off.
-    cards: Option<String>,
+    prompts: UtilityPromptsV1,
+    cards_on: bool,
 }
 impl Guidance {
-    fn narrator(&self, view: NarratorViewV1) -> &str {
-        &self.narrators[match view {
-            NarratorViewV1::Omniscient => 0,
-            NarratorViewV1::Limited => 1,
-            NarratorViewV1::Observer => 2,
-            NarratorViewV1::FirstPerson => 3,
-        }]
-    }
     fn new(settings: crate::app_settings::AppSettingsV1) -> Self {
-        let prompts = settings.utility_prompts;
-        let handoff = prompts.handoff_recap.trim();
-        let standard = crate::app_settings::UtilityPromptsV1::default().handoff_recap;
         Self {
-            handoff: (!handoff.is_empty() && handoff != standard.trim()).then(|| handoff.to_owned()),
-            stickers: prompts.stickers,
-            call: prompts.call,
-            transfer: prompts.transfer,
-            variables: prompts.variables,
-            narrators: [
-                prompts.narrator_omniscient,
-                prompts.narrator_limited,
-                prompts.narrator_observer,
-                prompts.narrator_first_person,
-            ],
-            author: prompts.author,
-            speakers: prompts.speakers,
-            cards: settings.story_cards.then_some(prompts.cards),
+            prompts: settings.utility_prompts,
+            cards_on: settings.story_cards,
         }
     }
+}
+/// The instructions in effect for a story, or for the app when there is none.
+pub(crate) async fn utility_prompts(store: &StoryStore, story: Option<String>) -> s::Result<UtilityPromptsV1> {
+    let prompts = store.settings.get().utility_prompts;
+    let Some(story) = story else { return Ok(prompts) };
+    let preset = store.db.execute_read(move |tx| s::story_preset(tx, &story)).await?;
+    Ok(match preset.and_then(|data| tavern::parse_preset(data.as_bytes()).ok()) {
+        Some(preset) => prompts.under(&preset.utility_prompts),
+        None => prompts,
+    })
 }
 /// What a request asks for besides the next reply. It is part of the prompt before anything is
 /// counted, so that the budget covers what is really sent.
 #[derive(Default, Clone)]
 pub(super) struct Direction {
-    pub heading: &'static str,
-    /// An editable instruction. Empty adds nothing.
-    pub guidance: String,
     /// Stands where the words of the person would.
     pub input: Option<String>,
     /// An entry that is left out, because it is about to be replaced.
@@ -526,6 +501,13 @@ fn line(s: &mut String, block: &str) -> s::Result<()> {
     s.push('\n');
     Ok(())
 }
+/// An instruction that is turned off is empty.
+fn told_to(s: &mut String, instruction: &str) -> s::Result<()> {
+    if instruction.trim().is_empty() {
+        return Ok(());
+    }
+    line(s, instruction)
+}
 fn triggered(entry: &tavern::LoreEntry, recent: &[String]) -> bool {
     let matches = |k: &String| {
         !k.is_empty() && {
@@ -697,7 +679,7 @@ fn assemble_generation(source: Source, guidance: Guidance, direction: Direction)
         cut,
         ..
     } = source;
-    let cards_on = guidance.cards.is_some();
+    let cards_on = guidance.cards_on;
     let (old, recent) = events.split_at(split);
     let mut profile = profile.ok_or(s::INVALID)?;
     let library_fingerprint = library.fingerprint()?;
@@ -743,6 +725,10 @@ fn assemble_generation(source: Source, guidance: Guidance, direction: Direction)
             _ => {}
         }
     }
+    let prompts = match &preset {
+        Some(preset) => guidance.prompts.under(&preset.utility_prompts),
+        None => guidance.prompts,
+    };
     let processor = RegexProcessor(&rules);
     let mut injections = vec![];
     let mut system = String::new();
@@ -756,15 +742,21 @@ fn assemble_generation(source: Source, guidance: Guidance, direction: Direction)
     }
     if let Some(narrator) = &spec.narrator {
         let focus = focus.as_deref().unwrap_or("the people in the scene");
-        let words = guidance.narrator(narrator.view).replace("{{focus}}", focus);
-        line(&mut system, &templates.expand(&words)?)?;
+        let words = match narrator.view {
+            NarratorViewV1::Omniscient => &prompts.narrator_omniscient,
+            NarratorViewV1::Limited => &prompts.narrator_limited,
+            NarratorViewV1::Observer => &prompts.narrator_observer,
+            NarratorViewV1::FirstPerson => &prompts.narrator_first_person,
+        }
+        .replace("{{focus}}", focus);
+        told_to(&mut system, &templates.expand(&words)?)?;
     } else if reads_all(&spec) {
-        line(&mut system, &templates.expand(&guidance.author)?)?;
+        told_to(&mut system, &templates.expand(&prompts.author)?)?;
     }
     if told_by_host {
         let names: Vec<_> = cards.iter().filter(|c| c.role == "Character").map(|c| c.name.as_str()).collect();
-        let words = templates.expand(&guidance.speakers)?;
-        line(&mut system, &words.replace("{{names}}", &names.join(", ")))?;
+        let words = templates.expand(&prompts.speakers)?;
+        told_to(&mut system, &words.replace("{{names}}", &names.join(", ")))?;
     }
     let mut post = vec![];
     let mut came_up = String::new();
@@ -810,16 +802,16 @@ fn assemble_generation(source: Source, guidance: Guidance, direction: Direction)
     templates.ctx.character = &character;
     let stickers = crate::packs_io::sticker_lines(&packs);
     if !stickers.is_empty() {
-        line(&mut system, &guidance.stickers.replace("{{stickers}}", &stickers.join(", ")))?;
+        told_to(&mut system, &prompts.stickers.replace("{{stickers}}", &stickers.join(", ")))?;
     }
     match spec.channel.split_once(':') {
-        Some(("call", _)) => line(&mut system, &guidance.call)?,
-        Some(("dm" | "group", _)) => line(&mut system, &guidance.transfer)?,
+        Some(("call", _)) => told_to(&mut system, &prompts.call)?,
+        Some(("dm" | "group", _)) => told_to(&mut system, &prompts.transfer)?,
         _ => {}
     }
-    if let Some(guidance) = &guidance.cards {
+    if cards_on {
         let lines: Vec<_> = story_cards.iter().map(|c| format!("- {}", c.prompt_line())).collect();
-        line(&mut system, &guidance.replace("{{cards}}", &lines.join("\n")))?;
+        told_to(&mut system, &prompts.cards.replace("{{cards}}", &lines.join("\n")))?;
     }
     injections.extend(post);
     if let Some(note) = author_note {
@@ -870,22 +862,19 @@ fn assemble_generation(source: Source, guidance: Guidance, direction: Direction)
     }
     if !recap.is_empty() {
         line(&mut dynamic, "Recent handoff:")?;
-        if let Some(guidance) = guidance.handoff.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
-            line(&mut dynamic, &format!("Handoff guidance: {guidance}"))?;
+        let handoff = prompts.handoff_recap.trim();
+        if !handoff.is_empty() && handoff != UtilityPromptsV1::default().handoff_recap {
+            line(&mut dynamic, &format!("Handoff guidance: {handoff}"))?;
         }
         line(&mut dynamic, &recap)?;
     }
     if !state_lines.is_empty() {
-        line(&mut dynamic, &guidance.variables.replace("{{variables}}", &state_lines.join("\n")))?;
+        told_to(&mut dynamic, &prompts.variables.replace("{{variables}}", &state_lines.join("\n")))?;
     }
     if let (true, [only]) = (told_by_host && !narrated, spec.speaker_ids.as_slice()) {
         if let Some(card) = cards.iter().find(|c| c.id == *only) {
             line(&mut dynamic, &format!("In this reply only {} speaks.", card.name))?;
         }
-    }
-    let wish = direction.guidance.trim();
-    if !wish.is_empty() {
-        line(&mut dynamic, &format!("[{}]\n{wish}", direction.heading))?;
     }
     line(&mut dynamic, "Memory:")?;
     let history = old
@@ -1188,11 +1177,9 @@ pub(crate) async fn preview_recall(store: &StoryStore, x: ipc::MemoryRecallPrevi
         })
         .await?;
     let Some((short, recalled)) = explicit else {
-        let guidance = Guidance {
-            handoff: None,
-            ..Guidance::new(settings)
-        };
-        let snapshot = assemble(store, spec, remembering, guidance, Direction::default()).await?.snapshot;
+        let snapshot = assemble(store, spec, remembering, Guidance::new(settings), Direction::default())
+            .await?
+            .snapshot;
         return Ok(snapshot.recall.into_preview(snapshot.spec.story_id));
     };
     let source = store.db.execute_read(move |tx| load(tx, spec, remembering, 1)).await?;

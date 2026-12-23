@@ -12,7 +12,7 @@ use tauri::State;
 use tavern as t;
 
 use crate::{
-    app_settings::{AppSettingsPatchV1, AppSettingsV1},
+    app_settings::{AppSettingsPatchV1, AppSettingsV1, PromptFormatsV1},
     generation::{actions, proactive},
     ipc::{
         contract::{IpcErrorV1, TaskSubmitResultV1},
@@ -402,8 +402,8 @@ pub fn app_settings_set_v1(state: State<'_, AppState>, patch: AppSettingsPatchV1
 
 #[tauri::command]
 #[specta::specta]
-pub fn app_settings_reset_prompts_v1(state: State<'_, AppState>) -> Result<AppSettingsV1, IpcErrorV1> {
-    state.settings.reset_utility_prompts().map_err(|_| error("APP_SETTINGS_IO_ERROR"))
+pub fn prompt_formats_v1() -> PromptFormatsV1 {
+    PromptFormatsV1::default()
 }
 
 /// Erases every story, setting, key, and automatic backup on this device, then restarts.

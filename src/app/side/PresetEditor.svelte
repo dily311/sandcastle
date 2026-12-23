@@ -10,7 +10,8 @@
 	import { createSorting, moved } from "$/ui/sorting.svelte";
 	import Switch from "$/ui/Switch.svelte";
 	import { useApp } from "../state.svelte";
-	import { freshBlock, isHistory, readPreset, writePreset } from "./presets";
+	import PresetPrompts from "./PresetPrompts.svelte";
+	import { freshBlock, isHistory, readOverrides, readPreset, writePreset } from "./presets";
 
 	/** Changes save themselves once typing stops. */
 	let { preset }: { preset: Item } = $props();
@@ -18,9 +19,10 @@
 	const start = untrack(() => readPreset(preset.dataJson));
 	let options = $state(start.options);
 	let blocks = $state(start.blocks.map((block, key) => ({ key, block })));
+	let overrides = $state(untrack(() => readOverrides(preset.dataJson)));
 	let next = start.blocks.length;
 	let open = $state<number | null>(null);
-	const written = $derived(writePreset(untrack(() => preset.dataJson), blocks.map(b => b.block), options));
+	const written = $derived(writePreset(untrack(() => preset.dataJson), blocks.map(b => b.block), options, overrides));
 	let last = untrack(() => written);
 	const sorting = createSorting(
 		(from, to) => (blocks = moved(blocks, from, to)),
@@ -82,6 +84,7 @@
 		{/each}
 	</ol>
 </section>
+<PresetPrompts bind:overrides />
 
 <style>
 	ol {

@@ -209,7 +209,7 @@ async fn stage12_crud_pagination_swipes_assets_and_chat_jsonl_end_to_end() {
     let db = open_full_db(dir.path());
     let secrets = InMemorySecretStore::default();
 
-    // Verify AppSettingsService atomic persistence & reset
+    // Verify AppSettingsService atomic persistence, and that an emptied prompt goes back to its first words
     let settings = sandcastle_lib::app_settings::AppSettingsService::open(dir.path());
     assert_eq!(settings.get().language, "ko");
     let updated_settings = settings
@@ -230,8 +230,15 @@ async fn stage12_crud_pagination_swipes_assets_and_chat_jsonl_end_to_end() {
     let reopened = sandcastle_lib::app_settings::AppSettingsService::open(dir.path());
     assert_eq!(reopened.get().language, "en");
     assert_eq!(reopened.get().utility_prompts.ghostwrite, "Custom ghostwrite prompt");
-    let reset = reopened.reset_utility_prompts().unwrap();
-    assert_ne!(reset.utility_prompts.ghostwrite, "Custom ghostwrite prompt");
+    let emptied = sandcastle_lib::app_settings::AppSettingsPatchV1 {
+        utility_prompts: Some(sandcastle_lib::app_settings::UtilityPromptsPatchV1 {
+            ghostwrite: Some(" ".into()),
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    let first = sandcastle_lib::app_settings::UtilityPromptsV1::default();
+    assert_eq!(reopened.update(emptied).unwrap().utility_prompts, first);
 
     db.execute_write(move |tx| {
         let me = s::create_person(

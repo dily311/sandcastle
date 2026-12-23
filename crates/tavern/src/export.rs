@@ -184,7 +184,28 @@ pub fn export_preset_value(preset: &Preset, raw: &str) -> Value {
             out[key] = value;
         }
     }
-    for own_spelling in ["promptOrder", "maxTokens", "topP", "topK", "regexScripts"] {
+    let said = &preset.utility_prompts;
+    if !said.is_empty() {
+        for path in ["/extensions", "/extensions/sandcastle"] {
+            if !out.pointer(path).is_some_and(Value::is_object) {
+                match path {
+                    "/extensions" => out["extensions"] = json!({}),
+                    _ => out["extensions"]["sandcastle"] = json!({}),
+                }
+            }
+        }
+        out["extensions"]["sandcastle"]["utilityPrompts"] = json!(said);
+    } else if let Some(Value::Object(ours)) = out.pointer_mut("/extensions/sandcastle") {
+        ours.remove("utilityPrompts");
+    }
+    for own_spelling in [
+        "promptOrder",
+        "maxTokens",
+        "topP",
+        "topK",
+        "regexScripts",
+        "utilityPrompts",
+    ] {
         if let Some(map) = out.as_object_mut() {
             map.remove(own_spelling);
         }

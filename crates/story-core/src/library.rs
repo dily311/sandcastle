@@ -174,6 +174,18 @@ pub fn library_binding(tx: &Transaction<'_>, id: &str) -> Result<Binding> {
         epoch,
     })
 }
+/// What the preset of a story holds, when it has one that is in use.
+pub fn story_preset(tx: &Transaction<'_>, id: &str) -> Result<Option<String>> {
+    Ok(tx
+        .query_row(
+            "SELECT i.data_json FROM story_library_links l JOIN library_items i ON i.id=l.preset_id
+             WHERE l.story_id=? AND i.kind='preset' AND i.enabled AND i.deleted_at IS NULL
+             AND (i.scope!='story' OR i.scope_id=l.story_id)",
+            [id],
+            |r| r.get(0),
+        )
+        .optional()?)
+}
 pub fn story_bind_library(
     tx: &Transaction<'_>,
     id: &str,
