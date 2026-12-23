@@ -6,12 +6,12 @@
 	import Switch from "$/ui/Switch.svelte";
 	import { chapterNotesOf } from "../people";
 	import { useApp } from "../state.svelte";
-	import { createChronicle } from "./chronicle.svelte";
+	import { createOutline } from "./outline.svelte";
 
 	/** What each chapter came to. A finished chapter is sent as its summary. */
 	let { story }: { story: Story } = $props();
 	const app = useApp();
-	const chronicle = createChronicle(app, () => story);
+	const outline = createOutline(app, () => story);
 	const summaries = $derived(chapterNotesOf(story).summaries);
 	const choice = $derived(app.generation(story.id));
 	let editing = $state<string | null>(null);
@@ -46,11 +46,11 @@
 	}
 </script>
 
-{#if chronicle.sections.length}
+{#if outline.chapters.length}
 	<details open>
-		<summary>{t("chapters.summaries")} <small>{chronicle.sections.filter(s => summaries[s.seq]?.text).length}/{chronicle.sections.length}</small></summary>
+		<summary>{t("chapters.summaries")} <small>{outline.chapters.filter(c => summaries[c.seq]?.text).length}/{outline.chapters.length}</small></summary>
 		<div class="list" role="group" aria-label={t("chapters.summaries")}>
-		{#each chronicle.sections as section, i (section.seq)}
+		{#each outline.chapters as section, i (section.seq)}
 			{@const summary = summaries[section.seq]}
 			{@const full = open === section.seq || editing === section.seq}
 			{@const name = section.title || t("chapters.opening")}
@@ -63,7 +63,7 @@
 					<textarea bind:value={draft} rows="5" aria-label={t("chapters.summary")} placeholder={t("chapters.summaryPlaceholder")}></textarea>
 				{:else if summary?.text}
 					<p class:off={summary.off} class:brief={!full}>{summary.text}</p>
-					{#if full && !summary.off && !section.finished}<p class="note">{t("chapters.later")}</p>{/if}
+					{#if full && !summary.off && i === outline.chapters.length - 1}<p class="note">{t("chapters.later")}</p>{/if}
 				{/if}
 				{#if full}<div class="actions">
 					{#if editing === section.seq}
@@ -72,7 +72,7 @@
 					{:else}
 						<Button onclick={() => edit(section.seq)}>{t(summary?.text ? "chapters.edit" : "chapters.write")}</Button>
 					{/if}
-					{#if choice && section.entries.length}<Button disabled={asking !== null} onclick={() => ask(section.seq)}>{t(asking === section.seq ? "chapters.asking" : "chapters.ask")}</Button>{/if}
+					{#if choice && section.entries}<Button disabled={asking !== null} onclick={() => ask(section.seq)}>{t(asking === section.seq ? "chapters.asking" : "chapters.ask")}</Button>{/if}
 				</div>{/if}
 			</article>
 		{/each}

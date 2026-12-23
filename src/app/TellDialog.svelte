@@ -7,19 +7,19 @@
 	import Face from "$/ui/Face.svelte";
 	import { showError, showInfo } from "$/ui/notices.svelte";
 	import { chapterNotesOf } from "./people";
-	import { createChronicle } from "./side/chronicle.svelte";
+	import { createOutline } from "./side/outline.svelte";
 	import { useApp } from "./state.svelte";
 
 	/** Puts what happened in a story into what its people remember on the persona's own phone. */
 	let { story, onclose }: { story: Story; onclose: () => void } = $props();
 	const app = useApp();
-	const chronicle = createChronicle(app, () => story);
+	const outline = createOutline(app, () => story);
 	/** It is always sent, so it has to stay short. */
 	const LONGEST = 2000;
 	const people = $derived(app.castOf(story.id).flatMap(id => app.person(id) ?? []));
 	let picked = $state(untrack(() => app.castOf(story.id)));
 	let written = $state<Record<string, string>>(untrack(() => Object.fromEntries(Object.entries(chapterNotesOf(story).summaries).map(([seq, s]) => [seq, s.text.trim()]))));
-	const chapters = $derived(chronicle.sections.filter(s => s.entries.length));
+	const chapters = $derived(outline.chapters.filter(c => c.entries));
 	const missing = $derived(chapters.filter(s => !written[s.seq]));
 	let own = $state<string | null>(null);
 	const text = $derived(own ?? chapters.map(s => written[s.seq]).filter(Boolean).join("\n\n"));

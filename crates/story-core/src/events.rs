@@ -549,10 +549,11 @@ fn visible(
 }
 
 /// Hands over the readable events of `range` one by one, until `take` has enough and says false.
+/// Without a channel, those of all of them.
 pub fn walk(
     tx: &Transaction<'_>,
     id: &str,
-    channel: &str,
+    channel: Option<&str>,
     viewers: &[String],
     range: (i64, i64),
     newest_first: bool,
@@ -561,7 +562,7 @@ pub fn walk(
     const PAGE: u32 = 512;
     let order = if newest_first { "DESC" } else { "ASC" };
     let mut stmt = tx.prepare_cached(&format!(
-        "{LINE}{WINS} SELECT * FROM wins w WHERE deleted=0 AND purged=0 AND channel=?4
+        "{LINE}{WINS} SELECT * FROM wins w WHERE deleted=0 AND purged=0 AND (?4 IS NULL OR channel=?4)
          AND NOT EXISTS(SELECT value FROM json_each(?5) EXCEPT SELECT value FROM json_each(w.audience))
          ORDER BY seq {order}"
     ))?;
@@ -578,8 +579,66 @@ pub fn walk(
     Ok(())
 }
 
+/// An event without its words.
+pub struct Skimmed {
+    pub seq: i64,
+    pub channel: String,
+    pub kind: String,
+    /// Whether `fits` said so of the column that was looked at.
+    pub fits: bool,
+    owner: String,
+    living: bool,
+}
+impl Skimmed {
+    pub fn audience(&self, tx: &Transaction<'_>) -> Result<Vec<String>> {
+        let mut stmt =
+            tx.prepare_cached("SELECT person_id FROM event_audience WHERE story_id=? AND seq=?")?;
+        let rows = stmt.query_map(params![self.owner, self.seq], |r| r.get(0))?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+}
+/// What `skim` looks at in each event without copying it.
+pub enum Look<'a> {
+    Nothing,
+    Body(&'a dyn Fn(&str) -> bool),
+    Meta(&'a dyn Fn(&str) -> bool),
+}
+/// Every readable event of a story in order, without copying what they say.
+/// A long story is gone through many times faster than with `walk`.
+pub fn skim(tx: &Transaction<'_>, id: &str, look: Look<'_>) -> Result<Vec<Skimmed>> {
+    let (column, fits) = match look {
+        Look::Nothing => ("NULL", None),
+        Look::Body(fits) => ("e.body", Some(fits)),
+        Look::Meta(fits) => ("e.meta_json", Some(fits)),
+    };
+    let mut stmt = tx.prepare_cached(&format!(
+        "{LINE} SELECT e.seq,e.channel,e.kind,e.story_id,e.deleted=0 AND e.purged=0,{column}
+         FROM line l CROSS JOIN event e ON e.story_id=l.story_id AND e.seq<=l.upto_seq ORDER BY l.depth"
+    ))?;
+    let rows = stmt.query_map([id], |r| {
+        let fits = match fits {
+            Some(fits) => r.get_ref(5)?.as_str().is_ok_and(fits),
+            None => true,
+        };
+        Ok(Skimmed {
+            seq: r.get(0)?,
+            channel: r.get(1)?,
+            kind: r.get(2)?,
+            owner: r.get(3)?,
+            living: r.get(4)?,
+            fits,
+        })
+    })?;
+    let mut all = rows.collect::<rusqlite::Result<Vec<_>>>()?;
+    // The nearest story in the line has the last word on an entry.
+    all.sort_by_key(|e| e.seq);
+    all.dedup_by_key(|e| e.seq);
+    all.retain(|e| e.living);
+    Ok(all)
+}
+
 /// Readable events among the positions that `candidates` finds in the line, newest first.
-fn picked(
+pub(crate) fn picked(
     tx: &Transaction<'_>,
     id: &str,
     candidates: &[&str],

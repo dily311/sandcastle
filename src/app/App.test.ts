@@ -769,7 +769,7 @@ describe("앱 뼈대", () => {
 			await kept.findByText("북마크한 메시지");
 			const rows = kept.getAllByRole("listitem").length;
 			await fireEvent.click(side.getByRole("button", { name: "북마크만 보기" }));
-			expect(kept.getAllByRole("listitem").length).toBeLessThan(rows);
+			await waitFor(() => expect(kept.getAllByRole("listitem").length).toBeLessThan(rows));
 			await fireEvent.click(await kept.findByText("북마크한 메시지"));
 			await waitFor(() => expect(main.getByText(/meet at the bookstore/).closest("[data-seq]")).toHaveClass("marked"));
 			await fireEvent.click(kept.getByRole("button", { name: /삭제/ }));
@@ -1074,11 +1074,11 @@ describe("앱 뼈대", () => {
 			expect(main.getByText("2장").closest(".chapter")!.querySelector("svg.scene")).toBeInTheDocument();
 			expect(side.queryByRole("button", { name: /새 챕터/ })).toBeNull();
 			await press(/시작/);
-			expect(within(side.getByRole("region", { name: "시작" })).getByRole("listitem")).toHaveTextContent(/^#1Let's meet/);
+			expect(await within(side.getByRole("region", { name: "시작" })).findByRole("listitem")).toHaveTextContent(/^#1Let's meet/);
 			expect(side.queryByText(/요약/)).toBeNull();
 			await press("목차에서 검색");
 			await fireEvent.input(side.getByRole("searchbox"), { target: { value: "없는 말" } });
-			expect(side.getByText("검색 결과가 없습니다.")).toBeInTheDocument();
+			expect(await side.findByText("검색 결과가 없습니다.")).toBeInTheDocument();
 			await press("목차에서 검색");
 			await press("모두 접기");
 			expect(side.queryByRole("listitem")).toBeNull();

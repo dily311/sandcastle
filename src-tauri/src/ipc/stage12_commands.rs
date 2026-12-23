@@ -18,7 +18,7 @@ use crate::{
         contract::{IpcErrorV1, TaskSubmitResultV1},
         extras_contract::TavernExportResultV1,
         phase1_contract::{EventRecordV1, PersonRecordV1, StoryRecordV1},
-        phase5_contract::{CharacterRoutineV1, EraSkinV1, RoutineStatusV1, ScheduledEventV1, StoryEraSettingsV1, StoryThreadV1, SurfaceKindV1},
+        phase5_contract::{CharacterRoutineV1, EraSkinV1, RoutineStatusV1, ScheduledEventV1, StoryEraSettingsV1, StoryThreadV1},
         phase6_contract::SyncStatusV1,
         stage12_contract::*,
     },
@@ -33,23 +33,6 @@ use super::{
 
 fn decode<T: serde::de::DeserializeOwned>(value: String) -> Result<T, IpcErrorV1> {
     serde_json::from_value(serde_json::Value::String(value)).map_err(|_| invalid())
-}
-
-fn thread_v1(row: s::Thread) -> Result<StoryThreadV1, IpcErrorV1> {
-    let x = row.input;
-    Ok(StoryThreadV1 {
-        id: x.id.ok_or_else(invalid)?,
-        story_id: x.story_id,
-        channel: x.channel,
-        surface_kind: decode::<SurfaceKindV1>(x.kind)?,
-        title: x.title,
-        participant_ids: x.participants,
-        muted: x.muted,
-        unread_count: row.unread,
-        last_read_seq: row.last.to_string(),
-        created_at_ms: row.created.to_string(),
-        updated_at_ms: row.updated.to_string(),
-    })
 }
 
 fn routine_v1(r: q::RoutineRecord) -> Result<CharacterRoutineV1, IpcErrorV1> {
@@ -198,7 +181,7 @@ pub async fn surface_mark_thread_read_v1(state: State<'_, AppState>, input: Mark
         .execute_write(move |tx| s::mark_thread_read(tx, &sid, &tid, &viewer, seq))
         .await
         .map_err(|e| track(&state, e))?;
-    thread_v1(row)
+    super::phase5_commands::thread(row)
 }
 
 #[tauri::command]

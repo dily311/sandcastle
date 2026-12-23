@@ -20,24 +20,11 @@ pub fn last_words(tx: &Tx<'_>, story: &str) -> s::Result<String> {
         .unwrap_or_default())
 }
 
-/// Entries the persona saw, and how many of them came before the story left its parent.
+/// Entries the person reads, and how many of them came before the story left its parent.
 pub fn length(tx: &Tx<'_>, id: &str) -> s::Result<(u32, Option<u32>)> {
-    let story = s::story(tx, id)?;
-    let viewers: Vec<String> = story.persona_id.into_iter().collect();
-    let notes = [
-        s::CAUGHT_UP,
-        crate::generation::prompt::CHAPTER,
-        crate::media::ILLUSTRATION,
-        crate::variables::KIND,
-    ];
-    let seqs: Vec<i64> = s::timeline(tx, id, None, &viewers, u32::MAX)?
-        .events
-        .iter()
-        .filter(|e| !notes.contains(&e.kind.as_str()))
-        .map(|e| e.seq)
-        .collect();
-    let until = |last: i64| seqs.iter().filter(|seq| **seq <= last).count() as u32;
-    Ok((seqs.len() as u32, story.fork_seq.map(until)))
+    let fork = s::story(tx, id)?.fork_seq;
+    let (all, before) = crate::outline::numbers(tx, id, fork.unwrap_or(0))?;
+    Ok((all, fork.map(|_| before)))
 }
 
 #[cfg(test)]
@@ -81,7 +68,7 @@ mod tests {
                 say("<updateVar>{\"set\":{\"a\":1}}</updateVar>", &["me", "y"])?;
                 say("혼자만의 비밀", &["y"])?;
                 assert_eq!(last_words(tx, "s")?, "등대 불이 켜진다. 열쇠: 차갑다.");
-                assert_eq!(length(tx, "s")?, (2, None), "the secret is not the persona's to count");
+                assert_eq!(length(tx, "s")?, (3, None), "scenes are read by the person, whoever was there");
                 Ok(())
             })
             .await

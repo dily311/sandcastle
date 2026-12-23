@@ -63,15 +63,6 @@ pub struct UpsertLibraryItemInputV1 {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
-pub struct LibraryDeleteResultV1 {
-    pub id: String,
-    pub deleted_at_ms: String,
-    /// `false` means the item is in the trash.
-    pub permanent: bool,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
-#[serde(rename_all = "camelCase")]
 pub struct TavernImportInputV1 {
     pub file_name: String,
     /// Base64-encoded PNG or JSON bytes (max 22 MiB Base64 / 16 MiB decoded).

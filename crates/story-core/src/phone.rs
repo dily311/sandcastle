@@ -25,7 +25,7 @@ pub fn clear_rooms(
             return Err(INVALID);
         }
         let mut seqs = vec![];
-        walk(tx, story_id, channel, &[], (1, i64::MAX), true, |e| {
+        walk(tx, story_id, Some(channel), &[], (1, i64::MAX), true, |e| {
             seqs.push(e.seq);
             Ok(true)
         })?;

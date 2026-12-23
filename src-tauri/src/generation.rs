@@ -379,7 +379,7 @@ fn memories(tx: &Tx<'_>, spec: &GenerateTaskSpecV1, viewers: &[String]) -> s::Re
     Ok((snapshot, Sha256::digest(bytes).into()))
 }
 /// A story that began on the everyday phone brought the talks with everyone else along.
-fn came_from_phone(story: &s::StoryRecord) -> bool {
+pub(crate) fn came_from_phone(story: &s::StoryRecord) -> bool {
     serde_json::from_str::<serde_json::Value>(&story.meta_json).is_ok_and(|meta| meta["fromDaily"] == true)
 }
 fn destination(tx: &Tx<'_>, spec: &GenerateTaskSpecV1) -> s::Result<Vec<String>> {

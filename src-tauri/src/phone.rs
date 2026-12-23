@@ -85,7 +85,7 @@ pub fn export_room(tx: &Tx<'_>, story: &str, channel: &str, format: ThreadExport
         .ok_or(Domain("THREAD_NOT_FOUND"))??;
     let title = Some(title).filter(|t| !t.trim().is_empty()).unwrap_or_else(|| record.title.clone());
     let mut events = vec![];
-    s::walk(tx, story, channel, &[], (1, i64::MAX), false, |e| {
+    s::walk(tx, story, Some(channel), &[], (1, i64::MAX), false, |e| {
         events.push(e);
         Ok(true)
     })?;

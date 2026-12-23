@@ -14,7 +14,7 @@ use story_core::{self as s, read_view as rv, schedule as q};
 fn decode<T: serde::de::DeserializeOwned>(s: String) -> Result<T, IpcErrorV1> {
     serde_json::from_value(serde_json::Value::String(s)).map_err(|_| invalid())
 }
-fn thread(row: s::Thread) -> Result<StoryThreadV1, IpcErrorV1> {
+pub(super) fn thread(row: s::Thread) -> Result<StoryThreadV1, IpcErrorV1> {
     let x = row.input;
     Ok(StoryThreadV1 {
         id: x.id.ok_or_else(invalid)?,
@@ -26,6 +26,7 @@ fn thread(row: s::Thread) -> Result<StoryThreadV1, IpcErrorV1> {
         muted: x.muted,
         unread_count: row.unread,
         last_read_seq: row.last.to_string(),
+        last_message: row.said.map(|(seq, body)| ThreadMessageV1 { seq: seq.to_string(), body }),
         created_at_ms: row.created.to_string(),
         updated_at_ms: row.updated.to_string(),
     })

@@ -362,7 +362,7 @@ export function createPhase5MockHandlers(
 
 	// Seed initial DM thread on `dm:person-yuna` so Phase 1's event #2 gives viewer-scoped
 	// unreadCount=1 for person-me and 0 visibility for person-minji without mutating Phase 1 timeline.
-	const threads: Array<Omit<StoryThread, "unreadCount" | "lastReadSeq"> & { deletedAtMs: string | null }> = [
+	const threads: Array<Omit<StoryThread, "unreadCount" | "lastReadSeq" | "lastMessage"> & { deletedAtMs: string | null }> = [
 		{
 			id: phase5Fixtures.threads[0].id,
 			storyId: phase5Fixtures.threads[0].storyId,
@@ -498,6 +498,11 @@ export function createPhase5MockHandlers(
 					ev.audienceIds.includes(viewerId) &&
 					BigInt(ev.seq) > threshold,
 			).length;
+	}
+
+	function lastMessage(storyId: string, channel: string, viewerId: string) {
+		const last = phase1.getTimelineSnapshot(storyId).events.findLast(e => e.channel === channel && !e.deleted && !e.purged && e.audienceIds.includes(viewerId) && !["variables", "caught_up", "illustration"].includes(e.kind));
+		return last ? { seq: last.seq, body: last.body } : null;
 	}
 
 	function buildChapters(storyId: string, viewerId: string, eraSkin: EraSkin): ReadViewChapter[] {
@@ -763,6 +768,7 @@ export function createPhase5MockHandlers(
 				muted: target.muted,
 				unreadCount: computeUnreadCount(storyId, target.channel, viewerId, lastReadSeq),
 				lastReadSeq,
+				lastMessage: lastMessage(storyId, target.channel, viewerId),
 				createdAtMs: target.createdAtMs,
 				updatedAtMs: target.updatedAtMs,
 			};
@@ -799,6 +805,7 @@ export function createPhase5MockHandlers(
 						muted: t.muted,
 						unreadCount: computeUnreadCount(sid, t.channel, vid, lastReadSeq),
 						lastReadSeq,
+						lastMessage: lastMessage(sid, t.channel, vid),
 						createdAtMs: t.createdAtMs,
 						updatedAtMs: t.updatedAtMs,
 					};

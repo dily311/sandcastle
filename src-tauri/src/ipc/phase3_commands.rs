@@ -12,7 +12,7 @@ use crate::{
     tavern_io, AppState,
 };
 
-use super::phase1_commands::{content, decimal, encode, error, ids, invalid, normalize_optional_id, purge_if_permanent, ready, required, track};
+use super::phase1_commands::{content, decimal, encode, error, ids, invalid, normalize_optional_id, ready, required, track};
 use story_core as s;
 use tavern as t;
 fn decode<T: serde::de::DeserializeOwned>(s: String) -> Result<T, IpcErrorV1> {
@@ -164,27 +164,6 @@ pub async fn library_upsert_v1(state: State<'_, AppState>, input: UpsertLibraryI
     .await
     .map_err(|_| invalid())??;
     item(store.db.execute_write(move |tx| s::library_upsert(tx, x)).await.map_err(|e| track(&state, e))?)
-}
-
-#[tauri::command]
-#[specta::specta]
-pub async fn library_soft_delete_v1(state: State<'_, AppState>, id: String) -> Result<LibraryDeleteResultV1, IpcErrorV1> {
-    let id = required(id)?;
-    let key = id.clone();
-    let store = ready(&state)?.operation().await;
-    let at = store
-        .db
-        .execute_write(move |tx| s::library_soft_delete(tx, &key))
-        .await
-        .map_err(|e| track(&state, e))?;
-    let permanent = purge_if_permanent(&store, "library_item", std::slice::from_ref(&id))
-        .await
-        .map_err(|e| track(&state, e))?;
-    Ok(LibraryDeleteResultV1 {
-        id,
-        deleted_at_ms: at.to_string(),
-        permanent,
-    })
 }
 
 #[tauri::command]

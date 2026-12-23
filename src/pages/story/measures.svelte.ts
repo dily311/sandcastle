@@ -1,6 +1,5 @@
 import { untrack } from "svelte";
 import { SvelteMap } from "svelte/reactivity";
-import { everything } from "$/app/exporting";
 import { isNote } from "$/app/people";
 import type { AppState } from "$/app/state.svelte";
 import type { EventRecordV1_Serialize as StoryEvent } from "$/lib/bindings";
@@ -11,29 +10,27 @@ const AT_ONCE = 200;
 /** The number and the length of each message on screen, for those who want to see them. */
 export function createMeasures(app: AppState, id: string, timeline: Timeline) {
 	const look = $derived(app.settings?.messageLook);
-	/** Every entry of the story, to know how many came before those that are loaded. */
-	let all = $state.raw<bigint[] | null>(null);
-	let counting = false;
+	// `caught_up` is on screen, but is not an entry.
+	const shown = $derived(look?.showNumber ? timeline.events.filter(e => !isNote(e.kind)) : []);
+	/** The number of one entry on screen. The others are counted from it. */
+	let known = $state.raw<{ seq: string; number: number } | null>(null);
+	const first = $derived(timeline.loaded && timeline.hasMore ? shown[0]?.seq : undefined);
 	$effect(() => {
-		if (!look?.showNumber || !timeline.loaded || !timeline.hasMore || all || counting) return;
-		counting = true;
-		untrack(() => void count());
+		if (first && first !== untrack(() => known?.seq)) void count(first);
 	});
-	async function count() {
+	async function count(seq: string) {
 		try {
-			all = (await everything(app.commands, id)).filter(e => !isNote(e.kind) && app.sees(id, e)).map(e => BigInt(e.seq));
+			const number = await app.commands.storyPositionV1(id, seq);
+			if (seq === first) known = { seq, number };
 		} catch {
 			// A story can be read without its numbers.
 		}
 	}
-	// `caught_up` is on screen, but is not an entry.
 	const numbers = $derived.by(() => {
-		if (!look?.showNumber) return null;
-		const shown = timeline.events.filter(e => !isNote(e.kind));
-		if (timeline.hasMore && !all) return null;
-		const first = shown[0] && BigInt(shown[0].seq);
-		const before = timeline.hasMore && first !== undefined ? all!.filter(seq => seq < first).length : 0;
-		return new Map(shown.map((e, i) => [e.seq, before + i + 1]));
+		const at = timeline.hasMore ? shown.findIndex(e => e.seq === known?.seq) : 0;
+		if (at < 0) return null;
+		const before = timeline.hasMore ? known!.number - at : 1;
+		return new Map(shown.map((e, i) => [e.seq, before + i]));
 	});
 
 	const tokens = new SvelteMap<string, number>();

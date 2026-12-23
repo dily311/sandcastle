@@ -2,7 +2,6 @@ import type {
 	BindStoryLibraryInputV1_Deserialize as BindStoryLibraryInput,
 	CreateStoryWithGreetingInputV1_Deserialize as CreateStoryWithGreetingInput,
 	EventRecordV1_Serialize as EventRecord,
-	LibraryDeleteResultV1 as LibraryDeleteResult,
 	LibraryItemV1_Serialize as LibraryItem,
 	LibraryKindV1 as LibraryKind,
 	LibraryScopeV1 as LibraryScope,
@@ -46,7 +45,6 @@ export function createPhase3Store({ commands }: TaskTransport) {
 	let libraryBusy = $state(false);
 	let libraryNotice = $state("");
 	let libraryError = $state("");
-	let lastDeleteResult = $state.raw<LibraryDeleteResult | null>(null);
 
 	// Tavern import state
 	let lastImportResult = $state.raw<TavernImportResult | null>(null);
@@ -134,20 +132,19 @@ export function createPhase3Store({ commands }: TaskTransport) {
 		}
 	}
 
-	async function softDeleteLibraryItem(id: string): Promise<LibraryDeleteResult | null> {
+	async function softDeleteLibraryItem(id: string): Promise<boolean> {
 		libraryBusy = true;
 		libraryError = "";
 		libraryNotice = "";
 		try {
-			const result = await commands.librarySoftDeleteV1(id.trim());
+			await commands.libraryDeleteV1([id.trim()]);
 			storyUnavailable = false;
-			lastDeleteResult = result;
-			libraryNotice = `Soft-deleted library item ${result.id}`;
+			libraryNotice = `Soft-deleted library item ${id.trim()}`;
 			await refreshLibrary(kindFilter, includeDeleted);
-			return result;
+			return true;
 		} catch (error) {
 			libraryError = recordError(error);
-			return null;
+			return false;
 		} finally {
 			libraryBusy = false;
 		}
@@ -354,7 +351,6 @@ export function createPhase3Store({ commands }: TaskTransport) {
 		get libraryBusy() { return libraryBusy; },
 		get libraryNotice() { return libraryNotice; },
 		get libraryError() { return libraryError; },
-		get lastDeleteResult() { return lastDeleteResult; },
 
 		get lastImportResult() { return lastImportResult; },
 		get importBusy() { return importBusy; },

@@ -394,7 +394,7 @@ pub(crate) fn chapter_text(tx: &Tx<'_>, story: &str, seq: i64) -> s::Result<Stri
 }
 /// Bookkeeping that is not part of what happened.
 pub(crate) fn is_note(e: &s::EventRecord) -> bool {
-    [crate::variables::KIND, s::CAUGHT_UP, CHAPTER, crate::media::ILLUSTRATION].contains(&e.kind.as_str())
+    s::BOOKKEEPING.contains(&e.kind.as_str())
 }
 /// How many entries of a summarized chapter stay whole. None while memories and summaries are off.
 fn remembering(settings: &crate::app_settings::AppSettingsV1) -> Option<usize> {

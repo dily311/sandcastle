@@ -21,6 +21,7 @@ import { createNotifyMockHandlers } from "./notifyMock";
 import { createActionMockHandlers } from "./actionMock";
 import { createArchiveMockHandlers } from "./archiveMock";
 import { createMediaMockHandlers } from "./mediaMock";
+import { createPagesMockHandlers } from "./pagesMock";
 import { createPhoneMockHandlers } from "./phoneMock";
 import { createExtrasMockHandlers } from "./extrasMock";
 import { createHostMockHandlers } from "./hostMock";
@@ -323,6 +324,7 @@ export function createMockTransport(initial: MockFixtures = {}) {
 		...notifyHandlers,
 		...createExtrasMockHandlers(requireStoryReady),
 		...createHostMockHandlers(() => mock),
+		...createPagesMockHandlers(() => mock),
 		...createPhoneMockHandlers(() => mock, emptied),
 		...createArchiveMockHandlers(requireStoryReady),
 		...createMediaMockHandlers(requireStoryReady),

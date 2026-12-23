@@ -802,10 +802,10 @@ pub fn list_chapters(
     story_id: &str,
     viewers: &[String],
 ) -> Result<Vec<ChapterMarker>> {
-    let events = timeline(tx, story_id, Some("scene"), viewers, u32::MAX)?.events;
-    Ok(events
+    story(tx, story_id)?;
+    Ok(scenes_of_kind(tx, story_id, "chapter")?
         .iter()
-        .filter(|e| e.kind == "chapter")
+        .filter(|e| viewers.iter().all(|id| e.audience_ids.contains(id)))
         .map(parse_chapter_marker)
         .collect())
 }

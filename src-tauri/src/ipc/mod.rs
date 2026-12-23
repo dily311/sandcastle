@@ -12,6 +12,8 @@ pub mod media_commands;
 pub mod media_contract;
 pub mod notify_commands;
 pub mod notify_contract;
+pub mod pages_commands;
+pub mod pages_contract;
 pub mod phase1_commands;
 pub mod phase1_contract;
 mod phase1_convert;
@@ -54,6 +56,8 @@ pub use media_commands::*;
 pub use media_contract::*;
 pub use notify_commands::*;
 pub use notify_contract::*;
+pub use pages_commands::*;
+pub use pages_contract::*;
 pub use phase1_commands::*;
 pub use phase1_contract::*;
 pub use phase2_commands::*;
@@ -124,7 +128,7 @@ pub fn specta_builder() -> Builder<tauri::Wry> {
             tavern_import_v1,
             library_list_v1,
             library_upsert_v1,
-            library_soft_delete_v1,
+            library_delete_v1,
             story_bind_library_v1,
             story_get_library_binding_v1,
             story_create_with_greeting_v1,
@@ -219,6 +223,13 @@ pub fn specta_builder() -> Builder<tauri::Wry> {
             chapter_summarize_v1,
             aside_generate_v1,
             routine_generate_v1,
+            people_page_v1,
+            library_page_v1,
+            story_page_v1,
+            story_outline_v1,
+            story_position_v1,
+            story_pictures_v1,
+            story_delete_events_v1,
             phone_owners_v1,
             phone_profile_generate_v1,
             thread_clear_v1,
@@ -572,7 +583,6 @@ mod tests {
 
         let _items: Vec<LibraryItemV1> = serde_json::from_value(root["libraryItems"].clone()).unwrap();
         let _upsert: UpsertLibraryItemInputV1 = serde_json::from_value(root["upsertInput"].clone()).unwrap();
-        let _del: LibraryDeleteResultV1 = serde_json::from_value(root["deleteResult"].clone()).unwrap();
         let _import_in: TavernImportInputV1 = serde_json::from_value(root["tavernImportInput"].clone()).unwrap();
         let _import_res: TavernImportResultV1 = serde_json::from_value(root["tavernImportResult"].clone()).unwrap();
         let _bind_in: BindStoryLibraryInputV1 = serde_json::from_value(root["bindInput"].clone()).unwrap();

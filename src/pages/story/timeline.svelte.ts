@@ -352,7 +352,7 @@ export function createTimeline(app: AppState, id: string, room?: Room) {
 		},
 		async remove(seqs: Iterable<string>) {
 			try {
-				for (const seq of seqs) await commands.storyMutateEventV1({ storyId: id, seq, mutation: { op: "softDelete" } });
+				await commands.storyDeleteEventsV1(id, [...seqs]);
 			} catch (error) {
 				showError(t("error.delete"), error);
 			}

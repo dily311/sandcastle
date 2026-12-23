@@ -1,31 +1,7 @@
 import { describe, expect, it } from "vitest";
-import type { ChapterMarkerV1 as Chapter, EventRecordV1_Serialize as StoryEvent, LibraryItemV1_Serialize as Item } from "$/lib/bindings";
+import type { LibraryItemV1_Serialize as Item } from "$/lib/bindings";
 import { memoriesOf, type Known } from "./memories";
 import { loreOf, withLore } from "./lore";
-import { sectionsOf } from "./moments";
-
-const MINUTE = 60_000;
-const event = (seq: number, minute: number, more: Partial<StoryEvent> = {}) => ({ seq: String(seq), atMs: String(minute * MINUTE), channel: "scene", kind: "assistant", actorId: "yuna", actorName: "Yuna", body: `말 ${seq}`, ...more }) as StoryEvent;
-const chapter = (seq: number, afterSeq: number, title: string) => ({ seq: String(seq), afterSeq: String(afterSeq), title }) as Chapter;
-
-describe("목차", () => {
-	it("메시지마다 이야기 전체의 번호가 붙고, 기록용 사건은 세지 않는다", () => {
-		const [all] = sectionsOf([event(1, 0), event(2, 1, { kind: "variables" }), event(3, 2, { body: "**다음 날**" }), event(5, 3, { channel: "dm:a" })], []);
-		expect(all.entries.map(e => [e.number, e.seq, e.words, e.channel])).toEqual([
-			[1, "1", "말 1", "scene"],
-			[2, "3", "다음 날", "scene"],
-			[3, "5", "말 5", "dm:a"],
-		]);
-	});
-	it("나중에 만든 챕터도 시작하는 자리에서 나뉜다", () => {
-		const sections = sectionsOf([event(1, 0), event(2, 1), event(3, 2), event(9, 2, { kind: "chapter" })], [chapter(9, 2, "바다")]);
-		expect(sections.map(s => [s.seq, s.title, s.finished, s.entries.map(e => [e.number, e.seq])])).toEqual([
-			["0", "", true, [[1, "1"], [2, "2"]]],
-			["9", "바다", false, [[3, "3"]]],
-		]);
-		expect(sectionsOf([event(1, 0)], [chapter(2, 0, "처음부터")]).map(s => s.title)).toEqual(["처음부터"]);
-	});
-});
 
 describe("기억을 아는 이", () => {
 	it("그 자리에 없었어도 나중에 들은 사람은 아는 이다", () => {

@@ -14,7 +14,7 @@ import type {
 	SlashExecuteResultV1_Serialize,
 	StoryEraSettingsV1,
 	StoryRecordV1_Serialize,
-	StoryThreadV1,
+	StoryThreadV1_Serialize,
 	SyncOAuthCompleteInputV1_Deserialize,
 	SyncOAuthStartInputV1_Deserialize,
 	SyncOAuthStartResultV1,
@@ -170,7 +170,7 @@ export function createStage12MockHandlers(requireStoryReady: () => void): Stage1
 				updatedAtMs: Date.now().toString(),
 			};
 		},
-		surfaceMarkThreadReadV1: async (input: MarkThreadReadInputV1_Deserialize): Promise<StoryThreadV1> => {
+		surfaceMarkThreadReadV1: async (input: MarkThreadReadInputV1_Deserialize): Promise<StoryThreadV1_Serialize> => {
 			requireStoryReady();
 			const now = Date.now().toString();
 			return {
@@ -183,6 +183,7 @@ export function createStage12MockHandlers(requireStoryReady: () => void): Stage1
 				muted: false,
 				unreadCount: 0,
 				lastReadSeq: input.lastReadSeq ?? "0",
+				lastMessage: null,
 				createdAtMs: now,
 				updatedAtMs: now,
 			};

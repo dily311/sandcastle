@@ -13,7 +13,6 @@
 	import { assetsOf, isDaily, isFromDaily, isNote, othersIn, phoneProfileOf, roomLook, softOf } from "../people";
 	import { byName } from "../listing.svelte";
 	import { useApp } from "../state.svelte";
-	import { createChronicle } from "./chronicle.svelte";
 	import { plain } from "./moments";
 	import GroupDialog from "./GroupDialog.svelte";
 	import PhoneCall from "./PhoneCall.svelte";
@@ -30,7 +29,6 @@
 	let { story, bare = false, chooser }: { story: Story; bare?: boolean; chooser?: Snippet } = $props();
 	const app = useApp();
 	const { commands } = app;
-	const chronicle = createChronicle(app, () => story);
 	/** The phone outside of stories, where every character can be reached. */
 	const daily = $derived(isDaily(story));
 	const icons = { memory: "memory", messages: "chat", contacts: "characters", feed: "heart", pictures: "image", life: "clock", settings: "settings" } as const;
@@ -102,7 +100,6 @@
 			showError(t("error.load"), error);
 		}
 	}
-	const last = (thread: Thread | undefined) => thread && chronicle.events.findLast(e => e.channel === thread.channel && !isNote(e.kind));
 	const contacts = $derived.by(() => {
 		const others = (thread: Thread) => thread.participantIds.filter(id => id !== story.personaId);
 		const cast = app.contactsOf(story.id);
@@ -112,11 +109,11 @@
 		const wrote = here.filter(x => x.surfaceKind === "dm").flatMap(others);
 		const direct = [...new Set([...cast, ...wrote])].flatMap(id => app.person(id) ?? []).map(person => ({ person: person as Person | undefined, name: person.name, thread: threads.find(x => x.surfaceKind === "dm" && others(x).includes(person.id)) }));
 		const groups = here.filter(x => x.surfaceKind === "group").map(thread => ({ person: app.person(others(thread)[0]), name: thread.title, thread }));
-		const at = (c: { thread: Thread | undefined }) => BigInt(last(c.thread)?.seq ?? 0);
+		const at = (c: { thread: Thread | undefined }) => BigInt(c.thread?.lastMessage?.seq ?? 0);
 		const pinned = (c: { thread: Thread | undefined }) => Number(!!c.thread && roomLook(story, c.thread.channel).pinned === true);
 		return [...direct, ...groups].sort((a, b) => pinned(b) - pinned(a) || Number(at(b) - at(a)));
 	});
-	const chats = $derived(contacts.filter(c => c.thread && (c.thread.surfaceKind === "group" || last(c.thread))));
+	const chats = $derived(contacts.filter(c => c.thread && (c.thread.surfaceKind === "group" || c.thread.lastMessage)));
 	const book = $derived.by(() => {
 		const known = app.contactsOf(story.id).flatMap(id => app.person(id) ?? []);
 		return daily ? known.toSorted((a, b) => byName(a.name, b.name)) : known;
@@ -182,7 +179,7 @@
 				{:else}
 					<ul aria-label={t("phone.messages")}>
 						{#each chats as contact (contact.thread?.id)}
-							{@const words = last(contact.thread)}
+							{@const words = contact.thread?.lastMessage}
 							{@const count = contact.thread?.unreadCount ?? 0}
 							<li>
 								<button type="button" onclick={() => contact.thread && enter(contact.thread)}>

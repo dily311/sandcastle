@@ -2,6 +2,7 @@
 	import { SvelteSet } from "svelte/reactivity";
 	import type { StoryRecordV1_Serialize as Story } from "$/lib/bindings";
 	import { t } from "$/i18n/index.svelte";
+	import Button from "$/ui/Button.svelte";
 	import Icon from "$/ui/Icon.svelte";
 	import IconButton from "$/ui/IconButton.svelte";
 	import Menu, { type MenuItem } from "$/ui/Menu.svelte";
@@ -12,13 +13,12 @@
 	import { chapterNotesOf } from "../people";
 	import { useApp } from "../state.svelte";
 	import { removeBanner, removeChapter, renameChapter } from "./chapters";
-	import { createChronicle } from "./chronicle.svelte";
-	import type { Section } from "./moments";
+	import { plain } from "./moments";
+	import { createOutline, type Chapter, type Entry } from "./outline.svelte";
 
 	/** The contents of a story: chapters, their entries by number, and the bookmarks under each. */
 	let { story }: { story: Story } = $props();
 	const app = useApp();
-	const chronicle = createChronicle(app, () => story);
 	const notes = $derived(chapterNotesOf(story));
 	const reader = $derived(app.readerOf(story.id));
 	const marks = $derived.by(() => {
@@ -28,35 +28,35 @@
 	});
 	/** Chapters that differ from how they start out: only the latest one is open. */
 	const turned = new SvelteSet<string>();
-	const latest = $derived(chronicle.sections.at(-1)?.seq);
+	const outline = createOutline(app, () => story, () => outline.chapters.map(c => c.seq).filter(isOpen), () => (narrowed ? sought : null));
+	const latest = $derived(outline.chapters.at(-1)?.seq);
 	const isOpen = (seq: string) => (seq === latest) !== turned.has(seq);
-	const anyOpen = $derived(chronicle.sections.some(s => isOpen(s.seq)));
+	const anyOpen = $derived(outline.chapters.some(c => isOpen(c.seq)));
 	function turn(seq: string) {
 		if (!turned.delete(seq)) turned.add(seq);
 	}
 	function turnAll() {
 		const open = !anyOpen;
-		for (const { seq } of chronicle.sections) if (isOpen(seq) !== open) turn(seq);
+		for (const { seq } of outline.chapters) if (isOpen(seq) !== open) turn(seq);
 	}
 	let searching = $state(false);
 	let query = $state("");
 	let onlyMarked = $state(false);
 	const words = $derived(searching ? query.trim().toLocaleLowerCase() : "");
 	const narrowed = $derived(onlyMarked || words !== "");
+	const sought = $derived({ query: words, only: onlyMarked ? [...marks.keys()] : null, hits: words ? [...marks].filter(([, all]) => all.some(b => b.text.toLocaleLowerCase().includes(words))).map(([seq]) => seq) : [] });
 	/** While something is looked for, every chapter that has it is open. */
-	const shown = $derived(
-		chronicle.sections
-			.map((section, i) => ({
-				section,
-				number: i + 1,
-				entries: narrowed ? section.entries.filter(e => (!onlyMarked || marks.has(e.seq)) && (e.words.toLocaleLowerCase().includes(words) || marks.get(e.seq)?.some(b => b.text.toLocaleLowerCase().includes(words)))) : section.entries,
-			}))
-			.filter(x => !narrowed || x.entries.length),
-	);
-	let renaming = $state.raw<Section | null>(null);
-	const name = (section: Section) => section.title || t("chapters.opening");
+	const shown = $derived.by(() => {
+		const { found } = outline;
+		const numbered = (found?.chapters ?? outline.chapters).map((section, i) => ({ section, number: i + 1 }));
+		if (!found) return numbered.map(x => ({ ...x, entries: outline.entriesOf(x.section.seq).entries, more: outline.entriesOf(x.section.seq).next !== null }));
+		const within = ({ first, entries }: Chapter) => (e: Entry) => e.number >= first && e.number < first + entries;
+		return numbered.map(x => ({ ...x, entries: found.entries.filter(within(x.section)), more: false })).filter(x => x.entries.length);
+	});
+	let renaming = $state.raw<Chapter | null>(null);
+	const name = (section: Chapter) => section.title || t("chapters.opening");
 	const said = (b: Bookmark) => (b.text ? `"${b.text}"` : t("entry.bookmarked"));
-	const menu = (section: Section): MenuItem[] => [
+	const menu = (section: Chapter): MenuItem[] => [
 		...(section.seq === "0" ? [] : [{ label: t("stories.rename"), icon: "edit" as const, run: () => void (renaming = section) }]),
 		...(notes.banners[section.seq] ? [{ label: t("chapters.noBanner"), icon: "image" as const, run: () => void removeBanner(app, story, section.seq) }] : []),
 		...(section.seq === "0" ? [] : [{ label: t("chapters.remove"), icon: "trash" as const, danger: true, run: () => void removeChapter(app, story, section.seq) }]),
@@ -71,8 +71,8 @@
 </header>
 {#if searching}<div class="search"><TextField label={t("chapters.search")} bare type="search" placeholder={t("chapters.search")} bind:value={query} /></div>{/if}
 <div class="contents">
-	{#each shown as { section, number, entries } (section.seq)}
-		{@const open = narrowed || isOpen(section.seq)}
+	{#each shown as { section, number, entries, more } (section.seq)}
+		{@const open = outline.found !== null || isOpen(section.seq)}
 		<section aria-label={name(section)}>
 			<div class="chapter">
 				<button type="button" aria-expanded={open} disabled={narrowed} onclick={() => turn(section.seq)}><span class="caret" class:open><Icon name="forward" small /></span><b>{t("chapters.number", { count: String(number) })} · {name(section)}</b></button>
@@ -83,7 +83,7 @@
 				<ol>
 					{#each entries as entry (entry.seq)}
 						<li>
-							<button type="button" class="entry" title={t("moment.open")} onclick={() => app.show(story.id, entry.seq)}><span class="number">#{entry.number}</span><span class="words">{entry.words}</span>{#if entry.channel !== "scene"}<Icon name="phone" small />{/if}</button>
+							<button type="button" class="entry" title={t("moment.open")} onclick={() => app.show(story.id, entry.seq)}><span class="number">#{entry.number}</span><span class="words">{plain(entry.words)}</span>{#if entry.channel !== "scene"}<Icon name="phone" small />{/if}</button>
 							{#each marks.get(entry.seq) ?? [] as mark (mark.id)}
 								<div class="mark">
 									<button type="button" title={t("moment.open")} onclick={() => app.show(story.id, mark.seq, mark.text)}><Icon name="bookmark" small /><span class="words">{said(mark)}</span></button>
@@ -91,15 +91,16 @@
 								</div>
 							{/each}
 						</li>
-					{:else}
-						<li class="none">{t("chapters.empty")}</li>
 					{/each}
+					{#if !section.entries}<li class="none">{t("chapters.empty")}</li>{/if}
 				</ol>
+				{#if more}<div class="more"><Button onclick={() => outline.more(section.seq)}>{t("library.moreImages")}</Button></div>{/if}
 			{/if}
 		</section>
 	{:else}
-		{#if chronicle.loaded}<p class="none">{t(narrowed ? "common.noMatch" : "story.empty")}</p>{/if}
+		{#if outline.loaded}<p class="none">{t(outline.found ? "common.noMatch" : "story.empty")}</p>{/if}
 	{/each}
+	{#if outline.found?.next}<div class="more"><Button onclick={outline.moreFound}>{t("library.moreImages")}</Button></div>{/if}
 </div>
 
 {#if renaming}
@@ -131,6 +132,11 @@
 	}
 	header :global(button:disabled) {
 		opacity: 0.4;
+	}
+	.more {
+		display: flex;
+		justify-content: center;
+		padding: var(--space-2);
 	}
 	.search {
 		--field: var(--bg-main);

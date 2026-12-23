@@ -852,7 +852,7 @@ export function createPhase1MockState(requireReady: () => void): Phase1MockConte
 			requireReady();
 			return storyIds.map(storyId => {
 				const { personaId, forkSeq } = getStory(storyId);
-				const seen = resolveEvents(storyId).filter(e => !e.deleted && !e.purged && !["variables", "caught_up", "chapter", "illustration"].includes(e.kind) && (!personaId || e.audienceIds.includes(personaId)));
+				const seen = resolveEvents(storyId).filter(e => !e.deleted && !e.purged && !["variables", "caught_up", "chapter", "illustration"].includes(e.kind) && (e.channel === "scene" || !personaId || e.audienceIds.includes(personaId)));
 				return { storyId, entries: seen.length, forkedAt: forkSeq === null ? null : seen.filter(e => BigInt(e.seq) <= BigInt(forkSeq)).length };
 			});
 		},

@@ -133,7 +133,7 @@ describe("Phase 3 store & fixture-backed mock", () => {
 
 		// Soft-delete the bound preset -> binding detects fallbackPresetUsed: true
 		const deleted = await phase3.softDeleteLibraryItem("lib-preset-default");
-		expect(deleted?.id).toBe("lib-preset-default");
+		expect(deleted).toBe(true);
 
 		const afterDeleteBinding = await phase3.getStoryBinding("story-root");
 		expect(afterDeleteBinding?.fallbackPresetUsed).toBe(true);
@@ -141,7 +141,7 @@ describe("Phase 3 store & fixture-backed mock", () => {
 
 		// Deleting again -> LIBRARY_ITEM_NOT_FOUND
 		const deleteAgain = await phase3.softDeleteLibraryItem("lib-preset-default");
-		expect(deleteAgain).toBeNull();
+		expect(deleteAgain).toBe(false);
 		expect(phase3.libraryError).toContain(phase3Fixtures.errors.libraryItemNotFound.code);
 
 		// includeDeleted=true surfaces the deleted preset

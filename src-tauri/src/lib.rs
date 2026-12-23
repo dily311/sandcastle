@@ -10,7 +10,9 @@ pub mod ipc;
 pub mod lifecycle;
 mod media;
 pub mod notify;
+mod outline;
 mod packs_io;
+mod pages;
 mod phone;
 mod previews;
 #[cfg(feature = "phase0-fault-inject")]

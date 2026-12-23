@@ -5,6 +5,8 @@ mod caching;
 mod guidance;
 #[path = "generation_host_tests.rs"]
 mod host;
+#[path = "generation_lists_tests.rs"]
+mod lists;
 #[path = "generation_phase3_tests.rs"]
 mod phase3;
 #[path = "generation_phase4_tests.rs"]

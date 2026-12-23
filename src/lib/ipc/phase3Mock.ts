@@ -62,7 +62,7 @@ type Phase3Commands = Pick<
 	| "tavernImportV1"
 	| "libraryListV1"
 	| "libraryUpsertV1"
-	| "librarySoftDeleteV1"
+	| "libraryDeleteV1"
 	| "storyBindLibraryV1"
 	| "storyGetLibraryBindingV1"
 	| "storyCreateWithGreetingV1"
@@ -570,17 +570,13 @@ export function createPhase3MockHandlers(
 			return structuredClone(created);
 		},
 
-		librarySoftDeleteV1: async id => {
+		libraryDeleteV1: async ids => {
 			requireStoryReady();
-			const targetId = requireText(id, "id");
-			const item = findActiveItem(targetId);
-			if (!item) {
-				throw structuredClone(phase3Fixtures.errors.libraryItemNotFound);
-			}
+			const gone = [...new Set(ids)].map(id => findActiveItem(requireText(id, "id")));
+			if (gone.some(item => !item)) throw structuredClone(phase3Fixtures.errors.libraryItemNotFound);
 			const ts = nowMs();
-			item.deletedAtMs = ts;
-			item.updatedAtMs = ts;
-			return { id: item.id, deletedAtMs: ts, permanent: false };
+			for (const item of gone) Object.assign(item!, { deletedAtMs: ts, updatedAtMs: ts });
+			return false;
 		},
 
 		storyBindLibraryV1: async input => {

@@ -74,7 +74,7 @@ export function createLibrary(commands: typeof Commands) {
 			}),
 		remove: (id: string) =>
 			attempt(async () => {
-				await commands.librarySoftDeleteV1(id);
+				await commands.libraryDeleteV1([id]);
 				items = items.filter(i => i.id !== id);
 			}),
 		/** Asks for a file. Returns what it held of `kind`. */

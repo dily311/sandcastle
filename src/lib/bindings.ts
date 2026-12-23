@@ -46,7 +46,8 @@ export const commands = {
 	tavernImportV1: (input: TavernImportInputV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<TavernImportResultV1_Serialize>("tavern_import_v1", { input }, options),
 	libraryListV1: (kind: LibraryKindV1 | null, includeDeleted: boolean, options?: InvokeOptions) => __TAURI_INVOKE<LibraryItemV1_Serialize[]>("library_list_v1", { kind, includeDeleted }, options),
 	libraryUpsertV1: (input: UpsertLibraryItemInputV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<LibraryItemV1_Serialize>("library_upsert_v1", { input }, options),
-	librarySoftDeleteV1: (id: string, options?: InvokeOptions) => __TAURI_INVOKE<LibraryDeleteResultV1>("library_soft_delete_v1", { id }, options),
+	/**  Deletes presets, books, and the like, all of them or none. `false` means they are in the trash. */
+	libraryDeleteV1: (itemIds: string[], options?: InvokeOptions) => __TAURI_INVOKE<boolean>("library_delete_v1", { itemIds }, options),
 	storyBindLibraryV1: (input: BindStoryLibraryInputV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<StoryLibraryBindingV1_Serialize>("story_bind_library_v1", { input }, options),
 	storyGetLibraryBindingV1: (storyId: string, options?: InvokeOptions) => __TAURI_INVOKE<StoryLibraryBindingV1_Serialize>("story_get_library_binding_v1", { storyId }, options),
 	storyCreateWithGreetingV1: (input: CreateStoryWithGreetingInputV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<StoryTimelineV1_Serialize>("story_create_with_greeting_v1", { input }, options),
@@ -62,8 +63,8 @@ export const commands = {
 	memoryGetWatermarkV1: (storyId: string, channel: string, options?: InvokeOptions) => __TAURI_INVOKE<MemoryWatermarkV1>("memory_get_watermark_v1", { storyId, channel }, options),
 	memoryRecallPreviewV1: (input: MemoryRecallPreviewInputV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<MemoryRecallPreviewV1>("memory_recall_preview_v1", { input }, options),
 	surfaceSetEraV1: (input: SetStoryEraInputV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<StoryEraSettingsV1>("surface_set_era_v1", { input }, options),
-	surfaceUpsertThreadV1: (input: UpsertThreadInputV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<StoryThreadV1>("surface_upsert_thread_v1", { input }, options),
-	surfaceListThreadsV1: (storyId: string, viewerId: string, options?: InvokeOptions) => __TAURI_INVOKE<StoryThreadV1[]>("surface_list_threads_v1", { storyId, viewerId }, options),
+	surfaceUpsertThreadV1: (input: UpsertThreadInputV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<StoryThreadV1_Serialize>("surface_upsert_thread_v1", { input }, options),
+	surfaceListThreadsV1: (storyId: string, viewerId: string, options?: InvokeOptions) => __TAURI_INVOKE<StoryThreadV1_Serialize[]>("surface_list_threads_v1", { storyId, viewerId }, options),
 	surfaceHandoffToSceneV1: (input: SceneHandoffInputV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<SceneHandoffResultV1_Serialize>("surface_handoff_to_scene_v1", { input }, options),
 	readViewGetV1: (input: ReadViewQueryV1, options?: InvokeOptions) => __TAURI_INVOKE<ReadViewSnapshotV1_Serialize>("read_view_get_v1", { input }, options),
 	readAnnotationUpsertV1: (input: UpsertReadAnnotationInputV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<ReadAnnotationV1_Serialize>("read_annotation_upsert_v1", { input }, options),
@@ -169,6 +170,15 @@ export const commands = {
 	asideGenerateV1: (input: AsideInputV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<string>("aside_generate_v1", { input }, options),
 	/**  Writes a week for someone who has none yet, and returns how many routines were added. */
 	routineGenerateV1: (storyId: string, personId: string, profileId: string, modelOverride: string | null, options?: InvokeOptions) => __TAURI_INVOKE<number>("routine_generate_v1", { storyId, personId, profileId, modelOverride }, options),
+	peoplePageV1: (ask: PageAskV1_Deserialize, filter: PeopleFilterV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<PeoplePageV1_Serialize>("people_page_v1", { ask, filter }, options),
+	libraryPageV1: (ask: PageAskV1_Deserialize, filter: LibraryFilterV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<LibraryPageV1_Serialize>("library_page_v1", { ask, filter }, options),
+	storyPageV1: (ask: PageAskV1_Deserialize, filter: StoryFilterV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<StoryPageV1_Serialize>("story_page_v1", { ask, filter }, options),
+	storyOutlineV1: (input: OutlineInputV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<OutlineV1_Serialize>("story_outline_v1", { input }, options),
+	/**  The number an entry has in its story. */
+	storyPositionV1: (storyId: string, seq: string, options?: InvokeOptions) => __TAURI_INVOKE<number>("story_position_v1", { storyId, seq }, options),
+	storyPicturesV1: (storyId: string, beforeSeq: string | null, limit: number, options?: InvokeOptions) => __TAURI_INVOKE<StoryPicturesV1_Serialize>("story_pictures_v1", { storyId, beforeSeq, limit }, options),
+	/**  Takes entries out of a story, all of them or none. */
+	storyDeleteEventsV1: (storyId: string, seqs: string[], options?: InvokeOptions) => __TAURI_INVOKE<null>("story_delete_events_v1", { storyId, seqs }, options),
 	phoneOwnersV1: (options?: InvokeOptions) => __TAURI_INVOKE<PhoneOwnerV1_Serialize[]>("phone_owners_v1", undefined, options),
 	/**  One call for each press. The words are returned and not saved. */
 	phoneProfileGenerateV1: (storyId: string, personId: string, profileId: string, modelOverride: string | null, options?: InvokeOptions) => __TAURI_INVOKE<PhoneProfileWordsV1_Serialize>("phone_profile_generate_v1", { storyId, personId, profileId, modelOverride }, options),
@@ -193,7 +203,7 @@ export const commands = {
 	storySetAssetsV1: (input: EntityAssetsInputV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<StoryRecordV1_Serialize>("story_set_assets_v1", { input }, options),
 	providerDeleteProfileV1: (profileId: string, options?: InvokeOptions) => __TAURI_INVOKE<DeleteProfileResultV1>("provider_delete_profile_v1", { profileId }, options),
 	surfaceGetEraV1: (storyId: string, options?: InvokeOptions) => __TAURI_INVOKE<StoryEraSettingsV1>("surface_get_era_v1", { storyId }, options),
-	surfaceMarkThreadReadV1: (input: MarkThreadReadInputV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<StoryThreadV1>("surface_mark_thread_read_v1", { input }, options),
+	surfaceMarkThreadReadV1: (input: MarkThreadReadInputV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<StoryThreadV1_Serialize>("surface_mark_thread_read_v1", { input }, options),
 	readAnnotationDeleteV1: (input: DeleteAnnotationInputV1, options?: InvokeOptions) => __TAURI_INVOKE<null>("read_annotation_delete_v1", { input }, options),
 	scheduleListRoutinesV1: (storyId: string, personId: string | null, options?: InvokeOptions) => __TAURI_INVOKE<CharacterRoutineV1[]>("schedule_list_routines_v1", { storyId, personId }, options),
 	scheduleDeleteRoutineV1: (input: DeleteRoutineInputV1, options?: InvokeOptions) => __TAURI_INVOKE<null>("schedule_delete_routine_v1", { input }, options),
@@ -1498,11 +1508,20 @@ export type IpcErrorV1 = {
 	retryable: boolean,
 };
 
-export type LibraryDeleteResultV1 = {
-	id: string,
-	deletedAtMs: string,
-	/**  `false` means the item is in the trash. */
-	permanent: boolean,
+export type LibraryFilterV1 = LibraryFilterV1_Serialize | LibraryFilterV1_Deserialize;
+
+export type LibraryFilterV1_Deserialize = {
+	kind?: LibraryKindV1 | null,
+	scope?: LibraryScopeV1 | null,
+	scopeId?: string | null,
+	enabled?: boolean | null,
+};
+
+export type LibraryFilterV1_Serialize = {
+	kind: LibraryKindV1 | null,
+	scope: LibraryScopeV1 | null,
+	scopeId: string | null,
+	enabled: boolean | null,
 };
 
 export type LibraryItemV1 = LibraryItemV1_Serialize | LibraryItemV1_Deserialize;
@@ -1539,7 +1558,55 @@ export type LibraryItemV1_Serialize = {
 
 export type LibraryKindV1 = "preset" | "lorebook" | "regex" | "quick_reply" | "sticker_pack" | "font" | "status_panel" | "story_card" | "theme";
 
+export type LibraryPageV1 = LibraryPageV1_Serialize | LibraryPageV1_Deserialize;
+
+export type LibraryPageV1_Deserialize = {
+	items: LibraryRowV1_Deserialize[],
+	next?: string | null,
+	total: number,
+	matched: number,
+};
+
+export type LibraryPageV1_Serialize = {
+	items: LibraryRowV1_Serialize[],
+	next: string | null,
+	total: number,
+	matched: number,
+};
+
+export type LibraryRowV1 = LibraryRowV1_Serialize | LibraryRowV1_Deserialize;
+
+export type LibraryRowV1_Deserialize = {
+	id: string,
+	kind: LibraryKindV1,
+	name: string,
+	scope: LibraryScopeV1,
+	scopeId?: string | null,
+	enabled: boolean,
+	sortOrder: number,
+	/**  How many prompts, entries, rules, or pictures it holds. */
+	entries: number,
+	updatedAtMs: string,
+};
+
+export type LibraryRowV1_Serialize = {
+	id: string,
+	kind: LibraryKindV1,
+	name: string,
+	scope: LibraryScopeV1,
+	scopeId: string | null,
+	enabled: boolean,
+	sortOrder: number,
+	/**  How many prompts, entries, rules, or pictures it holds. */
+	entries: number,
+	updatedAtMs: string,
+};
+
 export type LibraryScopeV1 = "global" | "character" | "story";
+
+export type ListSortV1 = "name" | 
+/**  By when it was last changed. */
+"recent" | "created";
 
 /**  Replaces the whole price for a prompt above `above_tokens`. */
 export type LongModelPriceV1 = LongModelPriceV1_Serialize | LongModelPriceV1_Deserialize;
@@ -2008,6 +2075,129 @@ export type NotifyTestInputV1_Serialize = {
 	disguiseModeOverride: boolean | null,
 };
 
+export type OutlineChapterV1 = {
+	/**  The chapter's own event, or "0" for what came before the first chapter. */
+	seq: string,
+	title: string,
+	/**  The number of its first entry. */
+	first: number,
+	entries: number,
+	matched: number,
+};
+
+export type OutlineEntryV1 = {
+	number: number,
+	seq: string,
+	channel: string,
+	words: string,
+};
+
+export type OutlineInputV1 = OutlineInputV1_Serialize | OutlineInputV1_Deserialize;
+
+export type OutlineInputV1_Deserialize = {
+	storyId: string,
+	/**  Entries of this chapter alone. None is all of them. */
+	chapterSeq?: string | null,
+	/**  `next` of the page before. */
+	afterSeq?: string | null,
+	/**  0 gives the chapters and their counts alone. 500 at most. */
+	limit: number,
+	query: string,
+	/**  Nothing but these entries. */
+	onlySeqs?: string[] | null,
+	/**  These fit whatever their words are, such as entries whose bookmark has the words. */
+	hitSeqs: string[],
+};
+
+export type OutlineInputV1_Serialize = {
+	storyId: string,
+	/**  Entries of this chapter alone. None is all of them. */
+	chapterSeq: string | null,
+	/**  `next` of the page before. */
+	afterSeq: string | null,
+	/**  0 gives the chapters and their counts alone. 500 at most. */
+	limit: number,
+	query: string,
+	/**  Nothing but these entries. */
+	onlySeqs: string[] | null,
+	/**  These fit whatever their words are, such as entries whose bookmark has the words. */
+	hitSeqs: string[],
+};
+
+export type OutlineV1 = OutlineV1_Serialize | OutlineV1_Deserialize;
+
+export type OutlineV1_Deserialize = {
+	chapters: OutlineChapterV1[],
+	entries: OutlineEntryV1[],
+	next?: string | null,
+	total: number,
+	matched: number,
+};
+
+export type OutlineV1_Serialize = {
+	chapters: OutlineChapterV1[],
+	entries: OutlineEntryV1[],
+	next: string | null,
+	total: number,
+	matched: number,
+};
+
+export type PageAskV1 = PageAskV1_Serialize | PageAskV1_Deserialize;
+
+export type PageAskV1_Deserialize = {
+	query: string,
+	sort: ListSortV1,
+	descending: boolean,
+	/**  `next` of the page before. None starts at the top. */
+	cursor?: string | null,
+	/**  200 at most. */
+	limit: number,
+};
+
+export type PageAskV1_Serialize = {
+	query: string,
+	sort: ListSortV1,
+	descending: boolean,
+	/**  `next` of the page before. None starts at the top. */
+	cursor: string | null,
+	/**  200 at most. */
+	limit: number,
+};
+
+export type PeopleFilterV1 = PeopleFilterV1_Serialize | PeopleFilterV1_Deserialize;
+
+export type PeopleFilterV1_Deserialize = {
+	kind?: PersonKindV1 | null,
+	favorite: boolean,
+	tag?: string | null,
+};
+
+export type PeopleFilterV1_Serialize = {
+	kind: PersonKindV1 | null,
+	favorite: boolean,
+	tag: string | null,
+};
+
+export type PeoplePageV1 = PeoplePageV1_Serialize | PeoplePageV1_Deserialize;
+
+export type PeoplePageV1_Deserialize = {
+	items: PersonRowV1_Deserialize[],
+	next?: string | null,
+	/**  All of the kind that was asked for. */
+	total: number,
+	/**  Those that fit what was looked for. */
+	matched: number,
+};
+
+export type PeoplePageV1_Serialize = {
+	items: PersonRowV1_Serialize[],
+	next: string | null,
+	/**  All of the kind that was asked for. */
+	total: number,
+	/**  Those that fit what was looked for. */
+	matched: number,
+};
+
 export type PersonKindV1 = "character" | "cast" | "persona";
 
 export type PersonRecordV1 = PersonRecordV1_Serialize | PersonRecordV1_Deserialize;
@@ -2031,6 +2221,32 @@ export type PersonRecordV1_Serialize = {
 	metaJson: string,
 	deletedAtMs: string | null,
 	createdAtMs: string,
+	updatedAtMs: string,
+};
+
+export type PersonRowV1 = PersonRowV1_Serialize | PersonRowV1_Deserialize;
+
+export type PersonRowV1_Deserialize = {
+	id: string,
+	kind: PersonKindV1,
+	name: string,
+	/**  The first words of the description. */
+	intro: string,
+	tags: string[],
+	avatarBlobSha256?: string | null,
+	favorite: boolean,
+	updatedAtMs: string,
+};
+
+export type PersonRowV1_Serialize = {
+	id: string,
+	kind: PersonKindV1,
+	name: string,
+	/**  The first words of the description. */
+	intro: string,
+	tags: string[],
+	avatarBlobSha256: string | null,
+	favorite: boolean,
 	updatedAtMs: string,
 };
 
@@ -3015,6 +3231,26 @@ export type StoryEraSettingsV1 = {
 	updatedAtMs: string,
 };
 
+export type StoryFilterV1 = StoryFilterV1_Serialize | StoryFilterV1_Deserialize;
+
+export type StoryFilterV1_Deserialize = {
+	personaId?: string | null,
+	/**  Stories someone is in. */
+	personId?: string | null,
+	folder?: string | null,
+	/**  Only stories that have branches. */
+	branched: boolean,
+};
+
+export type StoryFilterV1_Serialize = {
+	personaId: string | null,
+	/**  Stories someone is in. */
+	personId: string | null,
+	folder: string | null,
+	/**  Only stories that have branches. */
+	branched: boolean,
+};
+
 /**  Entries are numbered as the reader meets them, without the notes a story keeps about itself. */
 export type StoryLengthV1 = StoryLengthV1_Serialize | StoryLengthV1_Deserialize;
 
@@ -3050,6 +3286,45 @@ export type StoryLibraryBindingV1_Serialize = {
 	lorebookIds: string[],
 	fallbackPresetUsed: boolean,
 	cacheEpoch: string,
+};
+
+export type StoryPageV1 = StoryPageV1_Serialize | StoryPageV1_Deserialize;
+
+export type StoryPageV1_Deserialize = {
+	items: StoryRowV1_Deserialize[],
+	next?: string | null,
+	total: number,
+	matched: number,
+};
+
+export type StoryPageV1_Serialize = {
+	items: StoryRowV1_Serialize[],
+	next: string | null,
+	total: number,
+	matched: number,
+};
+
+export type StoryPictureV1 = {
+	seq: string,
+	atMs: string,
+	sha256: string,
+	chapterSeq: string,
+};
+
+export type StoryPicturesV1 = StoryPicturesV1_Serialize | StoryPicturesV1_Deserialize;
+
+export type StoryPicturesV1_Deserialize = {
+	/**  Newest first. */
+	items: StoryPictureV1[],
+	next?: string | null,
+	total: number,
+};
+
+export type StoryPicturesV1_Serialize = {
+	/**  Newest first. */
+	items: StoryPictureV1[],
+	next: string | null,
+	total: number,
 };
 
 export type StoryPreviewV1 = {
@@ -3089,6 +3364,34 @@ export type StoryRecordV1_Serialize = {
 	deletedAtMs: string | null,
 	purged: boolean,
 	createdAtMs: string,
+	updatedAtMs: string,
+};
+
+export type StoryRowV1 = StoryRowV1_Serialize | StoryRowV1_Deserialize;
+
+export type StoryRowV1_Deserialize = {
+	id: string,
+	title: string,
+	personaId?: string | null,
+	castIds: string[],
+	coverBlobSha256?: string | null,
+	folder?: string | null,
+	pinned: boolean,
+	branches: number,
+	lastWords: string,
+	updatedAtMs: string,
+};
+
+export type StoryRowV1_Serialize = {
+	id: string,
+	title: string,
+	personaId: string | null,
+	castIds: string[],
+	coverBlobSha256: string | null,
+	folder: string | null,
+	pinned: boolean,
+	branches: number,
+	lastWords: string,
 	updatedAtMs: string,
 };
 
@@ -3132,7 +3435,9 @@ export type StoryStartInputV1_Serialize = {
 	writesFirst: boolean,
 };
 
-export type StoryThreadV1 = {
+export type StoryThreadV1 = StoryThreadV1_Serialize | StoryThreadV1_Deserialize;
+
+export type StoryThreadV1_Deserialize = {
 	id: string,
 	storyId: string,
 	channel: string,
@@ -3143,6 +3448,25 @@ export type StoryThreadV1 = {
 	/**  Computed strictly for the requesting viewer from surviving viewer-visible winning events. */
 	unreadCount: number,
 	lastReadSeq: string,
+	/**  The newest message the viewer has. */
+	lastMessage?: ThreadMessageV1 | null,
+	createdAtMs: string,
+	updatedAtMs: string,
+};
+
+export type StoryThreadV1_Serialize = {
+	id: string,
+	storyId: string,
+	channel: string,
+	surfaceKind: SurfaceKindV1,
+	title: string,
+	participantIds: string[],
+	muted: boolean,
+	/**  Computed strictly for the requesting viewer from surviving viewer-visible winning events. */
+	unreadCount: number,
+	lastReadSeq: string,
+	/**  The newest message the viewer has. */
+	lastMessage: ThreadMessageV1 | null,
 	createdAtMs: string,
 	updatedAtMs: string,
 };
@@ -3707,6 +4031,11 @@ export type TextLookV1_Serialize = {
 };
 
 export type ThreadExportFormatV1 = "txt" | "md" | "jsonl";
+
+export type ThreadMessageV1 = {
+	seq: string,
+	body: string,
+};
 
 export type TimelinePageInputV1 = TimelinePageInputV1_Serialize | TimelinePageInputV1_Deserialize;
 

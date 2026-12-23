@@ -59,6 +59,13 @@ pub struct UpsertThreadInputV1 {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
+pub struct ThreadMessageV1 {
+    pub seq: String,
+    pub body: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
 pub struct StoryThreadV1 {
     pub id: String,
     pub story_id: String,
@@ -70,6 +77,8 @@ pub struct StoryThreadV1 {
     /// Computed strictly for the requesting viewer from surviving viewer-visible winning events.
     pub unread_count: u32,
     pub last_read_seq: String,
+    /// The newest message the viewer has.
+    pub last_message: Option<ThreadMessageV1>,
     pub created_at_ms: String,
     pub updated_at_ms: String,
 }

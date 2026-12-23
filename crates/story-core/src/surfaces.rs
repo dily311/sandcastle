@@ -251,6 +251,8 @@ pub struct Thread {
     pub input: ThreadInput,
     pub last: i64,
     pub unread: u32,
+    /// The newest message in it, and what it says.
+    pub said: Option<(i64, String)>,
     pub created: i64,
     pub updated: i64,
 }
@@ -260,37 +262,58 @@ fn threads(
     viewer: Option<&str>,
     channel: Option<&str>,
 ) -> Result<Vec<Thread>> {
-    let mut stmt = tx.prepare(&format!("{LINE}{} SELECT t.*,coalesce(r.last_read_seq,0) last, (SELECT count(*) FROM wins w WHERE
-             w.deleted=0 AND w.purged=0 AND w.channel=t.channel AND w.seq>coalesce(r.last_read_seq,0)
-             AND ?4 IN (SELECT value FROM json_each(w.audience))) unread FROM story_threads t LEFT JOIN
-             thread_read_states r ON r.story_id=t.story_id AND r.thread_id=t.id AND r.viewer_id=?4
-             WHERE t.story_id=?1 AND t.deleted_at IS NULL AND (?4 IS NULL OR ?4 IN (SELECT value FROM
-             json_each(t.participant_ids_json))) AND (?5 IS NULL OR t.channel=?5) ORDER BY t.updated_at
-             DESC,t.id",events::WINS))?;
-    let rows = stmt.query_map(
-        params![id, events::FIRST_SEQ, events::LAST_SEQ, viewer, channel],
-        |r| {
-            Ok(Thread {
-                input: ThreadInput {
-                    id: r.get("id")?,
-                    story_id: r.get("story_id")?,
-                    channel: r.get("channel")?,
-                    kind: r.get("surface_kind")?,
-                    title: r.get("title")?,
-                    participants: serde_json::from_str(
-                        &r.get::<_, String>("participant_ids_json")?,
-                    )
-                    .map_err(|_| rusqlite::Error::InvalidQuery)?,
-                    muted: r.get("muted")?,
-                },
-                last: r.get("last")?,
-                unread: r.get("unread")?,
-                created: r.get("created_at")?,
-                updated: r.get("updated_at")?,
-            })
-        },
+    let mut stmt = tx.prepare(
+        "SELECT t.*,coalesce(r.last_read_seq,0) last FROM story_threads t LEFT JOIN
+         thread_read_states r ON r.story_id=t.story_id AND r.thread_id=t.id AND r.viewer_id=?2
+         WHERE t.story_id=?1 AND t.deleted_at IS NULL AND (?2 IS NULL OR ?2 IN (SELECT value FROM
+         json_each(t.participant_ids_json))) AND (?3 IS NULL OR t.channel=?3) ORDER BY t.updated_at
+         DESC,t.id",
     )?;
-    Ok(rows.collect::<rusqlite::Result<_>>()?)
+    let rows = stmt.query_map(params![id, viewer, channel], |r| {
+        Ok(Thread {
+            input: ThreadInput {
+                id: r.get("id")?,
+                story_id: r.get("story_id")?,
+                channel: r.get("channel")?,
+                kind: r.get("surface_kind")?,
+                title: r.get("title")?,
+                participants: serde_json::from_str(&r.get::<_, String>("participant_ids_json")?)
+                    .map_err(|_| rusqlite::Error::InvalidQuery)?,
+                muted: r.get("muted")?,
+            },
+            last: r.get("last")?,
+            unread: 0,
+            said: None,
+            created: r.get("created_at")?,
+            updated: r.get("updated_at")?,
+        })
+    })?;
+    let mut all = rows.collect::<rusqlite::Result<Vec<Thread>>>()?;
+    for thread in &mut all {
+        look_into(tx, id, viewer, thread)?;
+    }
+    Ok(all)
+}
+/// Reads a room from its newest message back to where the viewer left off.
+fn look_into(
+    tx: &Transaction<'_>,
+    id: &str,
+    viewer: Option<&str>,
+    room: &mut Thread,
+) -> Result<()> {
+    let channel = room.input.channel.clone();
+    events::picked(tx, id, &["e.channel=?2"], &channel, |e| {
+        let heard = viewer.is_none_or(|who| e.audience_ids.iter().any(|id| id == who));
+        if e.channel != channel || !heard {
+            return Ok(true);
+        }
+        let new = e.seq > room.last;
+        room.unread += u32::from(viewer.is_some() && new);
+        if room.said.is_none() && !BOOKKEEPING.contains(&e.kind.as_str()) {
+            room.said = Some((e.seq, e.body));
+        }
+        Ok(new || room.said.is_none())
+    })
 }
 pub fn list_threads(tx: &Transaction<'_>, id: &str, viewer: &str) -> Result<Vec<Thread>> {
     story(tx, id)?;
@@ -561,6 +584,8 @@ pub(crate) fn fork_surfaces(
 
 /// The kind of event that says its actor was told the story up to there.
 pub const CAUGHT_UP: &str = "caught_up";
+/// Kinds that keep the books of a story and are not something that happened in it.
+pub const BOOKKEEPING: [&str; 4] = ["variables", CAUGHT_UP, "chapter", "illustration"];
 
 /// Who was told the scenes they were not in, and how far.
 #[derive(Default)]
@@ -608,7 +633,7 @@ pub fn walk_known(
     let sought = if told { &[] } else { viewers };
     // Few groups of people talk in one room, so each is checked once.
     let mut allowed = std::collections::HashMap::new();
-    walk(tx, id, channel, sought, range, newest_first, |e| {
+    walk(tx, id, Some(channel), sought, range, newest_first, |e| {
         if told && !caught.all_know(viewers, e.seq, &e.audience_ids) {
             return Ok(true);
         }
