@@ -279,16 +279,16 @@ describe("Phase 5 store & fixture-backed mock", () => {
 				{ ...freeSaved!, precedenceKey: "0001-free" },
 				{ ...sleepSaved!, precedenceKey: "0002-sleep" },
 			],
-			BigInt(Date.UTC(2026, 11, 20, 12, 0)),
+			BigInt(new Date(2026, 11, 20, 12, 0).getTime()),
 			"dm:person-yuna",
 		);
 		expect(evaluated).toBe("sleep");
 
 		// Quiet hours overnight wrap (23:00 -> 07:00)
-		expect(inQuietHours(BigInt(Date.UTC(2026, 11, 20, 23, 30)), 1380, 420)).toBe(true);
-		expect(inQuietHours(BigInt(Date.UTC(2026, 11, 20, 3, 15)), 1380, 420)).toBe(true);
-		expect(inQuietHours(BigInt(Date.UTC(2026, 11, 20, 12, 0)), 1380, 420)).toBe(false);
-		expect(inQuietHours(BigInt(Date.UTC(2026, 11, 20, 12, 0)), 600, 600)).toBe(false);
+		expect(inQuietHours(BigInt(new Date(2026, 11, 20, 23, 30).getTime()), 1380, 420)).toBe(true);
+		expect(inQuietHours(BigInt(new Date(2026, 11, 20, 3, 15).getTime()), 1380, 420)).toBe(true);
+		expect(inQuietHours(BigInt(new Date(2026, 11, 20, 12, 0).getTime()), 1380, 420)).toBe(false);
+		expect(inQuietHours(BigInt(new Date(2026, 11, 20, 12, 0).getTime()), 600, 600)).toBe(false);
 	});
 
 	it("handles S12 policy, production override rejection, busy-wake coalescing, poll_due delivery, and cancel", async () => {

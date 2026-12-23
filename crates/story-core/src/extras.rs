@@ -932,7 +932,7 @@ pub fn auto_split_chapters(
             continue;
         }
         let need_split = if let Some(prev) = prev_at_ms {
-            let day_changed = e.at_ms.div_euclid(DAY_MS) != prev.div_euclid(DAY_MS);
+            let day_changed = story_date(e.at_ms) != story_date(prev);
             let gap_hit = e.at_ms.saturating_sub(prev) >= gap_ms;
             let count_hit = segment_count >= max_ev;
             segment_count > 0 && (day_changed || gap_hit || count_hit)
@@ -942,13 +942,7 @@ pub fn auto_split_chapters(
 
         if need_split {
             chapter_count += 1;
-            let date_str: String = tx
-                .query_row(
-                    "SELECT strftime('%Y-%m-%d', ?1 / 1000, 'unixepoch')",
-                    [e.at_ms],
-                    |r| r.get(0),
-                )
-                .unwrap_or_else(|_| "1970-01-01".into());
+            let date_str = story_date(e.at_ms);
             let title = match e.place.as_deref().or(last_place.as_deref()) {
                 Some(place) if !place.trim().is_empty() => {
                     format!("Chapter {chapter_count} — {date_str} ({})", place.trim())

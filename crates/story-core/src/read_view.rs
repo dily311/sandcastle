@@ -149,7 +149,7 @@ pub fn snapshot(tx: &Transaction<'_>, id: &str, viewer: &str) -> Result<Snapshot
         if e.kind == "transition"
             || e.kind == "chapter"
             || prev.is_none_or(|last: i64| {
-                e.at_ms.div_euclid(86_400_000) != last.div_euclid(86_400_000)
+                story_date(e.at_ms) != story_date(last)
                     || e.at_ms.saturating_sub(last) >= 14_400_000
             })
         {

@@ -48,6 +48,10 @@ jobs:
         run: cargo fmt --all --check
       - name: Clippy
         run: cargo clippy --workspace --all-targets -- -D warnings
+      # 러너의 시간대인 UTC에서는 현지 시각을 UTC로 잘못 읽어도 시험이 통과한다
+      - name: 시간대를 서울로
+        shell: pwsh
+        run: Set-TimeZone -Id "Korea Standard Time"
       # 저장된 바인딩이 Rust 계약과 다르면 여기서 실패한다
       - name: 테스트
         run: cargo test --workspace

@@ -605,16 +605,15 @@ async fn show_pictures(store: &StoryStore, zones: &mut p::PromptZones) {
         message.images = shown;
     }
 }
-fn turn(e: &s::EventRecord, depth: usize, ctx: RegexContext<'_>, processor: &RegexProcessor<'_>, cards_on: bool) -> s::Result<p::Message> {
+fn turn(e: &s::EventRecord, depth: usize, ctx: RegexContext<'_>, processor: &RegexProcessor<'_>, cards_on: bool) -> p::Message {
     let model = e.kind == "assistant";
     let placement = if model { RegexPlacement::AiOutput } else { RegexPlacement::UserInput };
     let body = processor.apply_prompt(&told(&e.body, cards_on), placement, &RegexContext { depth: depth as u32, ..ctx });
-    let date = chrono::DateTime::from_timestamp_millis(e.at_ms).ok_or(s::INVALID)?;
-    Ok(p::Message {
+    p::Message {
         images: pictures(&e.meta_json),
         model,
-        text: format!("[{}] {}: {}", date.format("%Y-%m-%d"), e.actor_name.as_deref().unwrap_or(&e.kind), body),
-    })
+        text: format!("[{}] {}: {}", s::story_date(e.at_ms), e.actor_name.as_deref().unwrap_or(&e.kind), body),
+    }
 }
 struct Window {
     epoch: i64,
@@ -827,9 +826,9 @@ fn assemble_generation(source: Source, guidance: Guidance, direction: Direction)
             },
         ));
     }
-    let clock = chrono::DateTime::from_timestamp_millis(now).ok_or(s::INVALID)?;
+    let clock = s::local_time(now).ok_or(s::INVALID)?;
     let delta = events.last().map_or(0, |e| now.saturating_sub(e.at_ms));
-    let mut dynamic = format!("Story time: {} (delta {delta} ms)\n", clock.format("%Y-%m-%dT%H:%M:%S%.3fZ"));
+    let mut dynamic = format!("Story time: {} (delta {delta} ms)\n", clock.format("%Y-%m-%dT%H:%M:%S%.3f"));
     dynamic.push_str(&came_up);
     let (mut constant, mut keyword) = (0, 0);
     for mut book in books {
@@ -883,13 +882,13 @@ fn assemble_generation(source: Source, guidance: Guidance, direction: Direction)
         .iter()
         .enumerate()
         .map(|(i, e)| {
-            let mut told = turn(e, old.len() - 1 - i, ctx, &processor, cards_on)?;
+            let mut told = turn(e, old.len() - 1 - i, ctx, &processor, cards_on);
             for _ in std::mem::take(&mut told.images) {
                 told.text.push_str("\n(A picture that is no longer shown.)");
             }
-            Ok(told)
+            told
         })
-        .collect::<s::Result<Vec<_>>>()?;
+        .collect::<Vec<_>>();
     let model = spec.model_override.as_deref().unwrap_or(&profile.default_model);
     let counter = p::TokenCounter::new(&profile.provider_kind, model);
     if cut && !direction.bare && history.iter().fold(0u32, |n, m| n.saturating_add(m.tokens(counter))) <= history_share(&profile) {
@@ -907,7 +906,7 @@ fn assemble_generation(source: Source, guidance: Guidance, direction: Direction)
                 cards_on,
             )
         })
-        .collect::<s::Result<_>>()?;
+        .collect();
     let input = spec
         .user_message_body
         .as_deref()

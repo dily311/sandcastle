@@ -336,11 +336,6 @@ impl Writer<'_, '_> {
     }
 }
 
-pub(crate) fn event_date(ms: i64) -> String {
-    chrono::DateTime::from_timestamp_millis(ms)
-        .map(|d| d.format("%Y-%m-%d").to_string())
-        .unwrap_or_default()
-}
 pub fn apply(
     tx: &Transaction<'_>,
     span: &Span,
@@ -349,7 +344,7 @@ pub fn apply(
 ) -> Result<Counts> {
     let story = &span.story;
     let origin_seq = Some(span.end);
-    let date = event_date(span.events.last().ok_or(INVALID)?.at_ms);
+    let date = s::story_date(span.events.last().ok_or(INVALID)?.at_ms);
     let mut w = Writer {
         tx,
         span,

@@ -100,7 +100,7 @@ pub fn export_room(tx: &Tx<'_>, story: &str, channel: &str, format: ThreadExport
         ThreadExportFormatV1::Txt => title.clone(),
     };
     let said = events.iter().map(|e| {
-        let at = chrono::DateTime::from_timestamp_millis(e.at_ms).map(|t| t.with_timezone(&chrono::Local).format("%Y-%m-%d %H:%M").to_string());
+        let at = s::local_time(e.at_ms).map(|t| t.format("%Y-%m-%d %H:%M").to_string());
         let (at, name) = (at.unwrap_or_default(), e.actor_name.as_deref().unwrap_or_default());
         match format {
             ThreadExportFormatV1::Md => format!("**{name}** {at}\n\n{}", e.body),

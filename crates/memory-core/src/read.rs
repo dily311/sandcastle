@@ -1,7 +1,7 @@
 use super::*;
 use rusqlite::{OptionalExtension, Statement};
 use std::collections::{BTreeMap, HashMap, HashSet};
-use story_core::{lineage_of, tip_seq, LineageEntry, INVALID};
+use story_core::{lineage_of, story_date, tip_seq, LineageEntry, INVALID};
 
 #[derive(serde::Serialize, Debug, Clone, PartialEq, Eq)]
 pub struct Version {
@@ -1232,7 +1232,7 @@ pub fn list_authorized_memories(
                 .events
                 .get(&seq)
                 .ok_or(story_core::EVENT_NOT_FOUND)?;
-            out.origin_dates.insert(seq, extract::event_date(e.at_ms));
+            out.origin_dates.insert(seq, story_date(e.at_ms));
         }
     }
     Ok(out)

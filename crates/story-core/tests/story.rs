@@ -1,3 +1,4 @@
+use chrono::{Local, TimeZone};
 use rusqlite::{Connection, Transaction};
 use std::time::Duration;
 use story_core::*;
@@ -190,20 +191,86 @@ fn clock_drivers_caps_and_fork_independence() -> Result<()> {
     );
     clock.anchor_real_at_ms = Some(100);
     let hour = 3600000;
-    let now = 100 + 3 * hour;
-    assert_eq!(effective_clock(&clock, 99, 2), (123, false));
-    assert_eq!(effective_clock(&clock, now, 2), (123 + hour, true));
-    clock.story_cap_hours = None;
-    assert_eq!(effective_clock(&clock, now, 2), (123 + 2 * hour, true));
-    clock.story_cap_hours = Some(0);
-    assert_eq!(effective_clock(&clock, now, 2), (123 + 3 * hour, false));
+    let now = 100 + 96 * hour;
+    assert_eq!(effective_clock(&clock, 99), (123, false));
+    assert_eq!(effective_clock(&clock, now), (123 + hour, true));
+    for unlimited in [None, Some(0)] {
+        clock.story_cap_hours = unlimited;
+        assert_eq!(effective_clock(&clock, now), (123 + 96 * hour, false));
+    }
     clock.paused = true;
-    assert_eq!(effective_clock(&clock, now, 2), (123, false));
+    assert_eq!(effective_clock(&clock, now), (123, false));
     clock.paused = false;
     for driver in ["narrative", "manual"] {
         clock.driver = driver.into();
-        assert_eq!(effective_clock(&clock, now, 2), (123, false));
+        assert_eq!(effective_clock(&clock, now), (123, false));
     }
+    Ok(())
+}
+
+/// The phone was opened days ago. What is said there now is said today.
+#[test]
+fn a_story_in_real_time_never_falls_behind() -> Result<()> {
+    let mut db = Connection::open_in_memory()?;
+    db.execute_batch(SCHEMA_V1_SQL)?;
+    db.execute("INSERT INTO story_meta VALUES(1,'db',1,0)", [])?;
+    let tx = db.transaction()?;
+    seed(&tx)?;
+    let opened = now_ms() - 4 * schedule::DAY;
+    tx.execute(
+        "UPDATE story SET clock_driver='realtime',clock_at=?1,clock_anchor_real_at=?1 WHERE id='A'",
+        [opened],
+    )?;
+    let said = append(&tx, "A", "나흘 만이야")?;
+    assert!(
+        (said.at_ms - now_ms()).abs() < 60_000,
+        "{} ms behind",
+        now_ms() - said.at_ms
+    );
+    Ok(())
+}
+
+/// The instant at which a clock on this device shows that hour, as a date field on the screen gives it.
+fn shown(day: u32, hour: u32, minute: u32) -> i64 {
+    let at = Local.with_ymd_and_hms(2026, 12, day, hour, minute, 0);
+    at.unwrap().timestamp_millis()
+}
+
+/// Sleeps from 23 to 7 and works from 9 to 18 on weekdays.
+#[test]
+fn routines_and_days_are_read_on_the_clock_of_the_device() -> Result<()> {
+    let part = |status: &str, mask, start: u32, end: u32| schedule::Routine {
+        id: format!("{status}{start}"),
+        precedence: status.into(),
+        scope: "*".into(),
+        mask,
+        start: start * 60,
+        end: end * 60,
+        status: status.into(),
+        place: String::new(),
+        label: String::new(),
+    };
+    let week = [
+        part("sleep", 127, 23, 24),
+        part("sleep", 127, 0, 7),
+        part("busy", 0b001_1111, 9, 18),
+    ];
+    // The 23rd of December 2026 is a Wednesday, and the 26th a Saturday.
+    for (day, hour, expected) in [
+        (23, 6, "sleep"),
+        (23, 8, "free"),
+        (23, 9, "busy"),
+        (23, 17, "busy"),
+        (23, 22, "free"),
+        (23, 23, "sleep"),
+        (26, 9, "free"),
+    ] {
+        let now = schedule::evaluate_routine_at(&week, shown(day, hour, 0), "dm:x");
+        let found = now.map_or("free", |r| r.status.as_str());
+        assert_eq!(found, expected, "on the {day}th at {hour}:00");
+    }
+    assert_eq!(story_date(shown(23, 0, 5)), "2026-12-23");
+    assert_eq!(story_date(shown(23, 23, 55)), "2026-12-23");
     Ok(())
 }
 #[tokio::test]

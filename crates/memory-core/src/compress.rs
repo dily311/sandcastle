@@ -220,8 +220,8 @@ pub fn plan(tx: &Transaction<'_>, scope: Scope) -> Result<Plan> {
     if parts.iter().filter(|p| p.reused.is_none()).count() > MAX_PARTITIONS_PER_TASK {
         return Err(INVALID);
     }
-    let start_date = extract::event_date(s::winner(tx, story, *start)?.at_ms);
-    let end_date = extract::event_date(s::winner(tx, story, *end)?.at_ms);
+    let start_date = s::story_date(s::winner(tx, story, *start)?.at_ms);
+    let end_date = s::story_date(s::winner(tx, story, *end)?.at_ms);
     Ok(Plan {
         scope,
         lineage,

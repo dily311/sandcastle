@@ -824,8 +824,8 @@ export function createPhase3MockHandlers(
 				recentKTokens: Math.max(200, timeline.events.length * 120),
 			});
 
-			const storyIso = new Date(Number(story.clock.effectiveClockAtMs) || 1766188800000).toISOString();
-			const zone2DynamicSummary = `Story time: ${storyIso}\nTriggered keyword lore: ${triggeredKeywordLoreCount}`;
+			const storyTime = new Date(Number(story.clock.effectiveClockAtMs) || 1766188800000).toLocaleString("sv").replace(" ", "T");
+			const zone2DynamicSummary = `Story time: ${storyTime}\nTriggered keyword lore: ${triggeredKeywordLoreCount}`;
 
 			return {
 				storyId,

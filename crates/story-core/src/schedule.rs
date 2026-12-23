@@ -1,6 +1,7 @@
 //! Story time drives routines. Rate limits and deadlines use wall time.
 //! Quiet hours and the daily cap follow the device's local day.
 use crate::*;
+use chrono::{Datelike, Timelike};
 use rusqlite::{params, OptionalExtension, Row};
 pub const DAY: i64 = 86_400_000;
 pub const MISSING: StoryCoreError = StoryCoreError::Domain("SCHEDULED_EVENT_NOT_FOUND");
@@ -39,8 +40,9 @@ pub fn evaluate_routine_at<'a>(
     clock: i64,
     channel: &str,
 ) -> Option<&'a Routine> {
-    let day = (clock.div_euclid(DAY) + 3).rem_euclid(7);
-    let m = minute(clock);
+    let at = local_time(clock)?;
+    let day = at.weekday().num_days_from_monday();
+    let m = at.hour() * 60 + at.minute();
     routines
         .iter()
         .filter(|r| {

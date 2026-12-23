@@ -1,5 +1,5 @@
 use super::*;
-use chrono::{DateTime, NaiveDate};
+use chrono::NaiveDate;
 use std::{
     cmp::Reverse,
     collections::{HashMap, HashSet},
@@ -202,7 +202,7 @@ pub struct Record {
 }
 
 pub fn rank_and_format_memories(m: &MemorySnapshot, corpus: &[String], now: i64) -> Vec<Record> {
-    let today = DateTime::from_timestamp_millis(now).map(|dt| dt.date_naive());
+    let today = s::local_time(now).map(|t| t.date_naive());
     let mut found = vec![];
     let mut add = |kind: &str,
                    id: &str,

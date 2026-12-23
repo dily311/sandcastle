@@ -208,13 +208,7 @@ export function canonicalPairChannel(prefix: "dm" | "letter", p1: string, p2: st
 	return `${prefix}:p_${sha256Hex(JSON.stringify(pair)).slice(0, 24)}`;
 }
 
-function utcDateOf(atMs: string): string {
-	const d = new Date(Number(atMs));
-	const y = d.getUTCFullYear();
-	const m = String(d.getUTCMonth() + 1).padStart(2, "0");
-	const day = String(d.getUTCDate()).padStart(2, "0");
-	return `${y}-${m}-${day}`;
-}
+const storyDateOf = (atMs: string) => new Date(Number(atMs)).toLocaleDateString("sv");
 
 function renderStyleFor(channel: string, kind: string, eraSkin: EraSkin): string {
 	if (kind === "transition") return "divider";
@@ -267,9 +261,9 @@ export function evaluateRoutineAt(
 	channel: string,
 ): RoutineStatus {
 	const d = new Date(Number(storyClockAtMs));
-	const weekday0Mon = (d.getUTCDay() + 6) % 7;
+	const weekday0Mon = (d.getDay() + 6) % 7;
 	const bit = 1 << weekday0Mon;
-	const minute = d.getUTCHours() * 60 + d.getUTCMinutes();
+	const minute = d.getHours() * 60 + d.getMinutes();
 
 	const matches = routines.filter(
 		r =>
@@ -296,7 +290,7 @@ export function evaluateRoutineAt(
 export function inQuietHours(realMs: bigint, quietStartMinute: number, quietEndMinute: number): boolean {
 	if (quietStartMinute === quietEndMinute) return false;
 	const d = new Date(Number(realMs));
-	const minute = d.getUTCHours() * 60 + d.getUTCMinutes();
+	const minute = d.getHours() * 60 + d.getMinutes();
 	if (quietStartMinute < quietEndMinute) {
 		return minute >= quietStartMinute && minute < quietEndMinute;
 	}
@@ -522,10 +516,10 @@ export function createPhase5MockHandlers(
 		let prev: EventRecord | null = null;
 
 		for (const ev of visible) {
-			const storyDate = utcDateOf(ev.atMs);
+			const storyDate = storyDateOf(ev.atMs);
 			const shouldSplit =
 				!prev ||
-				utcDateOf(prev.atMs) !== storyDate ||
+				storyDateOf(prev.atMs) !== storyDate ||
 				BigInt(ev.atMs) - BigInt(prev.atMs) >= FOUR_HOURS_MS ||
 				ev.kind === "transition";
 

@@ -389,6 +389,28 @@ async fn read_view_chapters_swipes_owner_and_branch_progress() {
     env.close().await
 }
 
+/// In Korea a chapter ended at nine in the morning instead of at midnight.
+#[tokio::test]
+async fn chapters_end_with_the_days_on_the_screens() {
+    let env = setup(None).await;
+    env.store
+        .db
+        .execute_write(|tx| {
+            for at in ["23T08:50", "23T09:10", "23T23:50", "24T00:10"] {
+                append(tx, "scene", at, &["y", "me"], shown(&format!("2026-12-{at}:00")))?;
+            }
+            let read = rv::snapshot(tx, "s", "me")?.chapters;
+            assert_eq!(read.iter().map(Vec::len).collect::<Vec<_>>(), [2, 1, 1]);
+            let (made, _) = s::auto_split_chapters(tx, &m::MemoryMutationHook, "s", &["me".into()], 6, 40)?;
+            let titles: Vec<_> = made.into_iter().map(|c| c.title).collect();
+            assert_eq!(titles, ["Chapter 1 — 2026-12-23", "Chapter 2 — 2026-12-24"]);
+            Ok(())
+        })
+        .await
+        .unwrap();
+    env.close().await
+}
+
 fn eval(mode: Mode) -> Eval {
     Eval {
         story_id: "s".into(),
@@ -442,8 +464,10 @@ async fn conservative_routines_fork_policy_and_overrides() {
                 q::upsert_routine(tx, "s", "y", &r)?;
                 routines.push(r);
             }
-            assert_eq!(q::evaluate_routine_at(&routines, 0, &channel("dm", "y")).unwrap().id, "b");
-            assert!(q::evaluate_routine_at(&routines, q::DAY, &channel("dm", "y")).is_none());
+            let thursday = shown("2026-12-24T00:00:00");
+            assert_eq!(q::evaluate_routine_at(&routines, thursday, &channel("dm", "y")).unwrap().id, "b");
+            assert!(q::evaluate_routine_at(&routines, thursday + q::DAY, &channel("dm", "y")).is_none());
+            tx.execute("UPDATE story SET clock_at=? WHERE id='s'", [thursday])?;
             append(tx, "scene", "hello", &["y"], 0)?;
             let child = s::fork_story(tx, "s", 1, "fork")?;
             assert!(q::list(tx, &child.id, true)?.is_empty());

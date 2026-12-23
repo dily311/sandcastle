@@ -181,10 +181,7 @@ pub async fn read_view_get_v1(_state: State<'_, AppState>, _input: ReadViewQuery
     for (i, events) in snap.chapters.into_iter().enumerate() {
         let chapter_index = i as u32;
         let first = events.first().ok_or_else(invalid)?;
-        let story_date = chrono::DateTime::from_timestamp_millis(first.at_ms)
-            .ok_or_else(invalid)?
-            .format("%Y-%m-%d")
-            .to_string();
+        let story_date = s::story_date(first.at_ms);
         let start_seq = first.seq.to_string();
         let end_seq = events.last().ok_or_else(invalid)?.seq.to_string();
         let title = if first.kind == "chapter" && !first.body.trim().is_empty() {

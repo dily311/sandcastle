@@ -401,6 +401,35 @@ async fn a_group_chat_holds_only_what_all_of_it_knows() {
     env.close().await;
 }
 
+/// The instant at which the screens of this device show that day and hour.
+fn shown(at: &str) -> i64 {
+    let at: chrono::NaiveDateTime = at.parse().unwrap();
+    at.and_local_timezone(chrono::Local).unwrap().timestamp_millis()
+}
+
+/// In Korea the model was told it is one in the afternoon when the screens say ten at night.
+#[tokio::test]
+async fn the_model_is_told_the_day_and_hour_on_the_screens() {
+    let env = Env::new(None).await;
+    env.store
+        .db
+        .execute_write(|tx| {
+            let mut late = event(&input("old"), "막차가 끊겼어".into(), None);
+            late.at_ms = Some(shown("2026-12-23T00:10:00"));
+            s::append_event(tx, late)?;
+            tx.execute("UPDATE story SET clock_at=?", [shown("2026-12-23T22:00:00")])?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    let zones = prepare(&env.store, input("time")).await.unwrap().request.zones;
+    let told = zones.dynamic_context.lines().next().unwrap();
+    assert!(told.starts_with("Story time: 2026-12-23T22:00:00.000 ("), "{told}");
+    let mut messages = zones.zone1_history.iter().chain(&zones.zone2_messages);
+    assert!(messages.any(|m| m.text.starts_with("[2026-12-23] ") && m.text.contains("막차가 끊겼어")));
+    env.close().await;
+}
+
 #[tokio::test]
 async fn prefix_hash_stable_on_day_change() {
     let env = Env::new(None).await;

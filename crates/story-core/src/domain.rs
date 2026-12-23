@@ -2,6 +2,7 @@ use crate::{
     add_cast, fork_surfaces, model::*, new_id, now_ms, surfaces_installed, Result,
     StoryCoreError as Error, INVALID,
 };
+use chrono::{DateTime, Local};
 use rusqlite::{params, OptionalExtension, Row, Transaction};
 
 // Both cutoffs are cumulative, including when an intermediate shadow is bypassed.
@@ -334,12 +335,18 @@ pub fn set_story_assets(
     )
 }
 
-pub const GLOBAL_CAP_HOURS: u32 = 24;
-pub fn effective_clock(
-    clock: &StoryClockSnapshot,
-    now_real_ms: i64,
-    global_cap_hours: u32,
-) -> (i64, bool) {
+/// A story keeps its time as an instant. Its days and hours are those of the device, as on the screens.
+pub fn local_time(ms: i64) -> Option<DateTime<Local>> {
+    DateTime::from_timestamp_millis(ms).map(|t| t.with_timezone(&Local))
+}
+pub fn story_date(ms: i64) -> String {
+    local_time(ms)
+        .map(|t| t.format("%Y-%m-%d").to_string())
+        .unwrap_or_default()
+}
+
+/// Follows the real time without end, unless the story was given a cap.
+pub fn effective_clock(clock: &StoryClockSnapshot, now_real_ms: i64) -> (i64, bool) {
     let stored = clock.stored_clock_at_ms;
     if clock.driver != "realtime" || clock.paused {
         return (stored, false);
@@ -347,7 +354,7 @@ pub fn effective_clock(
     let delta = now_real_ms
         .saturating_sub(clock.anchor_real_at_ms.unwrap_or(now_real_ms))
         .max(0);
-    let cap = i64::from(clock.story_cap_hours.unwrap_or(global_cap_hours)) * 3_600_000;
+    let cap = i64::from(clock.story_cap_hours.unwrap_or(0)) * 3_600_000;
     let exceeded = cap > 0 && delta > cap;
     (
         stored.saturating_add(if exceeded { cap } else { delta }),
@@ -366,8 +373,7 @@ fn story_row(r: &Row<'_>) -> rusqlite::Result<StoryRecord> {
         effective_clock_at_ms: 0,
         cap_exceeded: false,
     };
-    (clock.effective_clock_at_ms, clock.cap_exceeded) =
-        effective_clock(&clock, now_ms(), GLOBAL_CAP_HOURS);
+    (clock.effective_clock_at_ms, clock.cap_exceeded) = effective_clock(&clock, now_ms());
     Ok(StoryRecord {
         id: r.get("id")?,
         title: r.get("title")?,
