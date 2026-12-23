@@ -328,6 +328,8 @@ pub struct AppSettingsV1 {
     pub delete_permanently: bool,
     /// Lets the model write story cards. Existing ones are always drawn.
     pub story_cards: bool,
+    /// Pictures, sound, and video of other sites load by themselves.
+    pub external_media: bool,
     /// Gathers and joins memories, and tells the model what they and the chapter summaries say.
     pub memory_summaries: bool,
     /// How many of the latest entries of a summarized chapter are still sent whole.
@@ -356,6 +358,7 @@ impl Default for AppSettingsV1 {
             proactive_poll_interval_secs: 30,
             delete_permanently: false,
             story_cards: false,
+            external_media: false,
             memory_summaries: true,
             chapter_recent: 8,
             app_font_id: None,
@@ -414,6 +417,7 @@ pub struct AppSettingsPatchV1 {
     pub proactive_poll_interval_secs: Option<u32>,
     pub delete_permanently: Option<bool>,
     pub story_cards: Option<bool>,
+    pub external_media: Option<bool>,
     pub memory_summaries: Option<bool>,
     /// From 5 to 10.
     pub chapter_recent: Option<u32>,
@@ -506,6 +510,9 @@ impl AppSettingsService {
         }
         if let Some(on) = patch.story_cards {
             next.story_cards = on;
+        }
+        if let Some(on) = patch.external_media {
+            next.external_media = on;
         }
         if let Some(on) = patch.memory_summaries {
             next.memory_summaries = on;

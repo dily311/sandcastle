@@ -207,6 +207,7 @@ pub fn specta_builder() -> Builder<tauri::Wry> {
             tokens_count_v1,
             story_cards_list_v1,
             story_card_preview_v1,
+            html_view_v1,
             translate_v1,
             speech_v1,
             image_generate_v1,

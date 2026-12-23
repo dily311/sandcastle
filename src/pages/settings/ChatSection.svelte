@@ -22,6 +22,9 @@
 		<Group title={t("reasoning.title")}>
 			<Row label={t("reasoning.view")} help={t(`reasoning.${app.settings.reasoning.view}Help`)}><Select label={t("reasoning.view")} value={app.settings.reasoning.view} options={views.map(value => ({ value, label: t(`reasoning.${value}`) }))} onchange={view => app.settings && app.change({ reasoning: { ...app.settings.reasoning, view } })} /></Row>
 		</Group>
+		<Group title={t("external.title")}>
+			<Row label={t("external.show")} help={t("external.help")}><Switch label={t("external.show")} checked={app.settings.externalMedia} onchange={externalMedia => app.change({ externalMedia })} /></Row>
+		</Group>
 		<MediaGroup kind="translation" title={t("media.translation")} />
 		<Group title={t("settings.storyCards")}>
 			<Row label={t("settings.storyCards")} help={t("settings.storyCardsHelp")}><Switch label={t("settings.storyCards")} checked={app.settings.storyCards} onchange={storyCards => app.change({ storyCards })} /></Row>

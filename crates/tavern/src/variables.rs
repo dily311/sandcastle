@@ -402,6 +402,67 @@ impl VariableState {
     }
 }
 
+const ADDRESSES: [&str; 6] = [
+    "src",
+    "srcset",
+    "poster",
+    "href",
+    "xlink:href",
+    "background",
+];
+/// Whether what comes next in this HTML would be part of an address.
+/// What a story knows must not travel to another site inside one.
+fn in_address(html: &str) -> bool {
+    let (mut tag, mut quote, mut value) = (false, None, None::<String>);
+    let (mut name, mut plain) = (String::new(), String::new());
+    let mut chars = html.chars().peekable();
+    while let Some(c) = chars.next() {
+        if !tag {
+            tag = c == '<' && chars.peek().is_some_and(char::is_ascii_alphabetic);
+            if tag {
+                (quote, value) = (None, None);
+                name.clear();
+                plain.clear();
+            } else {
+                plain.push(c);
+            }
+            continue;
+        }
+        match (&mut value, quote) {
+            (Some(said), Some(end)) if c != end => said.push(c),
+            (Some(_), Some(_)) => {
+                (quote, value) = (None, None);
+                name.clear();
+            }
+            (_, None) if c == '>' => tag = false,
+            (Some(said), None) if said.is_empty() && matches!(c, '"' | '\'') => quote = Some(c),
+            (Some(said), None) if c.is_whitespace() => {
+                if !said.is_empty() {
+                    value = None;
+                    name.clear();
+                }
+            }
+            (Some(said), None) => said.push(c),
+            (None, _) if c == '=' => value = Some(String::new()),
+            (None, _) if c.is_whitespace() => name.clear(),
+            (None, _) => name.push(c.to_ascii_lowercase()),
+        }
+    }
+    if tag && ADDRESSES.contains(&name.as_str()) {
+        return true;
+    }
+    let text = if tag {
+        value.unwrap_or_default()
+    } else {
+        plain
+    }
+    .to_ascii_lowercase();
+    let open = |from: &str| text.rfind(from).is_some_and(|at| !text[at..].contains(')'));
+    let ends = |c: char| c.is_whitespace() || matches!(c, '"' | '\'' | '(' | ')');
+    let word = text.rsplit(ends).next().unwrap_or_default();
+    open("url(") || open("](") || word.contains("//")
+}
+
 /// Fills a panel. Values are escaped because the model can write them.
 pub fn render_panel(template: &str, state: &VariableState, character: &str, user: &str) -> String {
     let escape = |text: &str| {
@@ -422,6 +483,7 @@ pub fn render_panel(template: &str, state: &VariableState, character: &str, user
         };
         let name = inner.trim();
         match name.split_once("::") {
+            Some((get, _)) if get.trim().eq_ignore_ascii_case("getvar") && in_address(&out) => {}
             Some((get, key)) if get.trim().eq_ignore_ascii_case("getvar") => {
                 out.push_str(&escape(
                     &state.get(key.trim()).map(|v| text(&v)).unwrap_or_default(),
@@ -523,6 +585,33 @@ mod tests {
         }
         for plain in ["1 < 2", "a <b>c</b> ", "{{char}} {{getvar::x}}"] {
             assert_eq!(strip_variables(plain), plain);
+        }
+    }
+
+    #[test]
+    fn values_never_become_part_of_an_address() {
+        let mut s = state();
+        s.read("{{setvar::secret::told}}", true);
+        let show = |template: &str| render_panel(template, &s, "A", "B");
+        for template in [
+            "<img src='https://a.test/{{getvar::secret}}.png'>",
+            "<img alt='>' src=https://a.test/{{getvar::secret}}>",
+            "<img src=\"{{getvar::secret}}\">",
+            "<p style='background: url(https://a.test/{{getvar::secret}})'>",
+            "<style>p{background:url( 'https://a.test/a b{{getvar::secret}}')}</style>",
+            "![x](https://a.test/{{getvar::secret}})",
+            "https://a.test/{{getvar::secret}}",
+        ] {
+            assert!(!show(template).contains("told"), "{template}");
+        }
+        for template in [
+            "<b>{{getvar::secret}}</b>",
+            "<img src='https://a.test/x.png' alt='{{getvar::secret}}'>",
+            "<i style='width:{{getvar::secret}}'>",
+            "https://a.test {{getvar::secret}}",
+            "1 < 2 (a) {{getvar::secret}}",
+        ] {
+            assert!(show(template).contains("told"), "{template}");
         }
     }
 

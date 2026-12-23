@@ -102,6 +102,13 @@ pub async fn story_cards_list_v1(state: State<'_, AppState>, story_id: String) -
         .map_err(|e| track(&state, e))
 }
 
+/// Where a page with media of other sites can be seen for a moment. Only that address lets them in.
+#[tauri::command]
+#[specta::specta]
+pub fn html_view_v1(html: String) -> Result<String, IpcErrorV1> {
+    crate::html_view::register(html).map_err(|_| invalid())
+}
+
 /// Draws `sample` with an unsaved card, for the editor. Fails when the card is not valid.
 #[tauri::command]
 #[specta::specta]

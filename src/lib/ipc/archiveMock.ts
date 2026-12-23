@@ -3,7 +3,7 @@ import type { CardNodeV1, LibraryItemV1_Serialize, LibraryKindV1, StoryVariableV
 // Tags are drawn by the backend. The mock shows every text as Markdown.
 const markdown = (text: string): CardNodeV1[] => [{ kind: "markdown", text, props: {}, children: [] }];
 
-type ArchiveCommands = Pick<typeof commands, "tavernImportArchiveV1" | "tavernExportArchiveV1" | "assetsImportZipV1" | "fileStageV1" | "fileOutV1" | "fileReadV1" | "stickerPackImportV1" | "fontImportV1" | "storyVariablesV1" | "storyVariableHistoryV1" | "storyVariablesSetV1" | "storyCardsRenderV1" | "storyRenderEntriesV1" | "storyCardsListV1" | "storyCardPreviewV1" | "tokensCountV1">;
+type ArchiveCommands = Pick<typeof commands, "tavernImportArchiveV1" | "tavernExportArchiveV1" | "assetsImportZipV1" | "fileStageV1" | "fileOutV1" | "fileReadV1" | "stickerPackImportV1" | "fontImportV1" | "storyVariablesV1" | "storyVariableHistoryV1" | "storyVariablesSetV1" | "storyCardsRenderV1" | "storyRenderEntriesV1" | "storyCardsListV1" | "storyCardPreviewV1" | "htmlViewV1" | "tokensCountV1">;
 
 const counts = (characters: number): TavernArchiveCountsV1 => ({
 	characters,
@@ -93,6 +93,7 @@ export function createArchiveMockHandlers(requireStoryReady: () => void): Archiv
 			requireStoryReady();
 			return [];
 		},
+		htmlViewV1: async html => URL.createObjectURL(new Blob([`<!doctype html><meta charset="utf-8"><script>addEventListener("DOMContentLoaded",()=>new ResizeObserver(()=>parent.postMessage({height:Math.ceil(document.body.getBoundingClientRect().height)},"*")).observe(document.body))</script>${html}`], { type: "text/html" })),
 		storyCardPreviewV1: async (_dataJson, sample) => markdown(sample),
 		fileOutV1: async name => `/mock-staging/${name}`,
 		fileReadV1: async (_path, offset) => ({ dataBase64: "aGk=", nextOffset: offset === "0" ? "2" : null }),

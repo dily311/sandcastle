@@ -156,6 +156,8 @@ export const commands = {
 	storyCardsListV1: (storyId: string, options?: InvokeOptions) => __TAURI_INVOKE<ActiveCardV1_Serialize[]>("story_cards_list_v1", { storyId }, options),
 	/**  Draws `sample` with an unsaved card, for the editor. Fails when the card is not valid. */
 	storyCardPreviewV1: (dataJson: string, sample: string, options?: InvokeOptions) => __TAURI_INVOKE<CardNodeV1[]>("story_card_preview_v1", { dataJson, sample }, options),
+	/**  Where a page with media of other sites can be seen for a moment. Only that address lets them in. */
+	htmlViewV1: (html: string, options?: InvokeOptions) => __TAURI_INVOKE<string>("html_view_v1", { html }, options),
 	translateV1: (input: TranslateInputV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<string[]>("translate_v1", { input }, options),
 	speechV1: (input: SpeechInputV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<SpeechResultV1>("speech_v1", { input }, options),
 	imageGenerateV1: (input: ImageGenerateInputV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<ImageGenerateResultV1_Serialize>("image_generate_v1", { input }, options),
@@ -256,6 +258,7 @@ export type AppSettingsPatchV1_Deserialize = {
 	proactivePollIntervalSecs?: number | null,
 	deletePermanently?: boolean | null,
 	storyCards?: boolean | null,
+	externalMedia?: boolean | null,
 	memorySummaries?: boolean | null,
 	/**  From 5 to 10. */
 	chapterRecent?: number | null,
@@ -284,6 +287,7 @@ export type AppSettingsPatchV1_Serialize = {
 	proactivePollIntervalSecs: number | null,
 	deletePermanently: boolean | null,
 	storyCards: boolean | null,
+	externalMedia: boolean | null,
 	memorySummaries: boolean | null,
 	/**  From 5 to 10. */
 	chapterRecent: number | null,
@@ -316,6 +320,8 @@ export type AppSettingsV1_Deserialize = {
 	deletePermanently?: boolean,
 	/**  Lets the model write story cards. Existing ones are always drawn. */
 	storyCards?: boolean,
+	/**  Pictures, sound, and video of other sites load by themselves. */
+	externalMedia?: boolean,
 	/**  Gathers and joins memories, and tells the model what they and the chapter summaries say. */
 	memorySummaries?: boolean,
 	/**  How many of the latest entries of a summarized chapter are still sent whole. */
@@ -347,6 +353,8 @@ export type AppSettingsV1_Serialize = {
 	deletePermanently: boolean,
 	/**  Lets the model write story cards. Existing ones are always drawn. */
 	storyCards: boolean,
+	/**  Pictures, sound, and video of other sites load by themselves. */
+	externalMedia: boolean,
 	/**  Gathers and joins memories, and tells the model what they and the chapter summaries say. */
 	memorySummaries: boolean,
 	/**  How many of the latest entries of a summarized chapter are still sent whole. */

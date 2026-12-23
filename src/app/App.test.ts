@@ -476,6 +476,22 @@ describe("앱 뼈대", () => {
 			expect(main.getByText(/Responding in/).textContent).not.toContain("They asked");
 		});
 
+		it.each([false, true])("바깥 그림은 켜기 전까지 주소를 어디에도 내놓지 않고, 켜면 따로 둔 주소에서 연다 (%s)", async externalMedia => {
+			const transport = createMockTransport();
+			const asked = vi.spyOn(transport.commands, "htmlViewV1").mockResolvedValue("http://htmlview.localhost/1");
+			await transport.commands.storyAppendEventV1({ storyId: "story-root", channel: "scene", kind: "assistant", actorId: "person-yuna", audienceIds: ["person-me", "person-yuna"], body: "봐. ![등대](https://a.test/1.png)" });
+			await transport.commands.appSettingsSetV1({ externalMedia });
+			const { main } = await open(transport);
+			const frame = () => main.getByTitle("등대") as HTMLIFrameElement;
+			await main.findByTitle("등대");
+			expect(document.body.innerHTML).not.toContain("https://a.test");
+			expect(frame().srcdoc).toContain("a.test · 한 번만 보기");
+			if (!externalMedia) return expect(asked).not.toHaveBeenCalled();
+			await waitFor(() => expect(frame()).toHaveAttribute("src", "http://htmlview.localhost/1"));
+			expect(frame()).toHaveAttribute("sandbox", "allow-scripts");
+			expect(asked.mock.calls[0][0]).toContain("https://a.test/1.png");
+		});
+
 		it("작업에 저장된 글이 없어도 화면에 나온 만큼은 남긴다", async () => {
 			const transport = createMockTransport();
 			const { main, say } = await open(transport);

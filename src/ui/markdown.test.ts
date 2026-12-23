@@ -24,6 +24,12 @@ describe("이야기 글", () => {
 		expect(JSON.stringify(markdown('<img src=x onerror="alert(1)">'))).toContain("onerror");
 		expect(markdown("<script>x</script>").every(m => m.kind === "text")).toBe(true);
 	});
+	it("바깥 그림은 주소를 글로만 갖고 있고, HTTPS가 아니면 설명만 남는다", () => {
+		const lamp = { kind: "media", tag: "img", url: "https://a.test/1.png", alt: "등대" };
+		expect(line("![등대](https://a.test/1.png)")).toEqual([lamp]);
+		expect(line("보라 <img alt='등대' src=\"https://a.test/1.png\"> 여기")).toContainEqual(lamp);
+		expect(line("![등대](http://a.test/1.png)")).toEqual([text("등대")]);
+	});
 	it("쓰는 중인 글도 읽는다", () => {
 		for (const part of ["*웃", "**", "```js\nlet", "| a |", "- "]) expect(() => markdown(part)).not.toThrow();
 	});

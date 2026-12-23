@@ -1,3 +1,4 @@
+import { addressOf, tagOf, type MediaTag } from "./external";
 import { marked, type Token, type Tokens } from "marked";
 
 /** What a story text may turn into. Nothing the model writes becomes markup of its own. */
@@ -9,7 +10,9 @@ export type Mark =
 	| { kind: "pre"; text: string }
 	| { kind: "strong" | "em" | "del" | "paragraph" | "heading" | "quote" | "item" | "cell"; children: Mark[] }
 	| { kind: "list"; ordered: boolean; children: Mark[] }
-	| { kind: "table"; rows: Mark[][] };
+	| { kind: "table"; rows: Mark[][] }
+	/** Something on another site. Only its address is known here. */
+	| { kind: "media"; tag: MediaTag; url: string; alt: string };
 
 const words = (text: string): Mark[] => (text ? [{ kind: "text", text }] : []);
 
@@ -24,6 +27,11 @@ function leftovers(text: string): Mark[] {
 		...leftovers(text.slice(found.index + all.length)),
 	];
 }
+const media = (href: string, alt: string): Mark[] | null => {
+	const address = addressOf(href);
+	return address && [{ kind: "media", tag: tagOf(address.url), url: address.url, alt }];
+};
+const attribute = (tag: string, name: string) => new RegExp(`\\s${name}\\s*=\\s*(?:"([^"]*)"|'([^']*)'|([^\\s>]+))`, "i").exec(tag)?.slice(1).find(Boolean)?.replace(/&amp;/g, "&") ?? "";
 const inside = (tokens: Token[] | undefined) => (tokens ?? []).flatMap(convert);
 
 function convert(token: Token): Mark[] {
@@ -65,8 +73,11 @@ function convert(token: Token): Mark[] {
 		case "text":
 			return token.tokens ? inside(token.tokens) : leftovers(token.text);
 		case "escape":
-		case "image":
 			return words(token.text);
+		case "image":
+			return media(token.href, token.text) ?? words(token.text);
+		case "html":
+			return (/^<img\b[^>]*>\s*$/i.test(token.raw) && media(attribute(token.raw, "src"), attribute(token.raw, "alt"))) || words(token.raw);
 		default:
 			return words(token.raw);
 	}

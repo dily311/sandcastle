@@ -5,6 +5,7 @@ mod cards;
 mod data_reset;
 pub mod diag;
 mod generation;
+mod html_view;
 pub mod ipc;
 pub mod lifecycle;
 mod media;
@@ -132,6 +133,7 @@ pub fn run() {
     let builder = tauri::Builder::default();
     #[cfg(target_os = "android")]
     let builder = builder.plugin(notify::android::plugin());
+    let builder = builder.register_uri_scheme_protocol(html_view::SCHEME, |_, request| html_view::answer(&request));
     let builder = builder.invoke_handler(specta.invoke_handler()).setup(move |app| {
         specta.mount_events(app);
         // Never return Err for recoverable initialization failures: Tauri 2.13 panics on setup Err.

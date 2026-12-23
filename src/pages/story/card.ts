@@ -98,7 +98,8 @@ export function linesOf(text: string): Line[] {
 					say(part, { ...style, mono: true });
 				});
 				if (mark.kind === "pre") close(true);
-			} else if (mark.kind === "table") {
+			} else if (mark.kind === "media") say(mark.alt, style);
+			else if (mark.kind === "table") {
 				for (const row of mark.rows) {
 					row.forEach((cell, i) => {
 						if (i) say("  |  ", style);

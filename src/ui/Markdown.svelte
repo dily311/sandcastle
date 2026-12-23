@@ -1,5 +1,8 @@
 <script lang="ts">
+	import { mediaHtml } from "./external";
+	import Frame from "./Frame.svelte";
 	import { markdown, type Mark } from "./markdown";
+	import { t } from "$/i18n/index.svelte";
 
 	let { text }: { text: string } = $props();
 	const marks = $derived(markdown(text));
@@ -11,6 +14,7 @@
 		{:else if mark.kind === "break"}<br />
 		{:else if mark.kind === "rule"}<hr />
 		{:else if mark.kind === "code"}<code>{mark.text}</code>
+		{:else if mark.kind === "media"}<Frame html={mediaHtml(mark.tag, mark.url, mark.alt)} title={mark.alt || t("story.picture")} />
 		{:else if mark.kind === "pre"}<pre>{mark.text}</pre>
 		{:else if mark.kind === "table"}
 			<div class="table"><table><tbody>{#each mark.rows as row, r (r)}<tr>{@render draw(row)}</tr>{/each}</tbody></table></div>
