@@ -3587,6 +3587,8 @@ export type SyncMergeRecordV1_Deserialize = {
 	forkSeq?: string | null,
 	remoteDeviceId: string,
 	eventUid?: string | null,
+	/**  The story kept its place with what the other device wrote. What this one wrote is in the branch. */
+	originalIsTheirs: boolean,
 	detailsJson: string,
 	resolved: boolean,
 	/**  Decimal i64 Unix epoch milliseconds. */
@@ -3605,6 +3607,8 @@ export type SyncMergeRecordV1_Serialize = {
 	forkSeq: string | null,
 	remoteDeviceId: string,
 	eventUid: string | null,
+	/**  The story kept its place with what the other device wrote. What this one wrote is in the branch. */
+	originalIsTheirs: boolean,
 	detailsJson: string,
 	resolved: boolean,
 	/**  Decimal i64 Unix epoch milliseconds. */

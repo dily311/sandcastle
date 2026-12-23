@@ -137,8 +137,8 @@
 						<p>{t(`sync.${conflict.kind}`, { title: app.story(conflict.storyId)?.title ?? "" })}</p>
 						<div class="actions">
 							{#if conflict.kind === "auto_fork"}
-								<Button onclick={() => resolve(conflict, "keep_original_soft_delete_fork")}>{t("sync.keepMine")}</Button>
-								<Button onclick={() => resolve(conflict, "keep_fork_soft_delete_original")}>{t("sync.keepOther")}</Button>
+								<Button onclick={() => resolve(conflict, conflict.originalIsTheirs ? "keep_fork_soft_delete_original" : "keep_original_soft_delete_fork")}>{t("sync.keepMine")}</Button>
+								<Button onclick={() => resolve(conflict, conflict.originalIsTheirs ? "keep_original_soft_delete_fork" : "keep_fork_soft_delete_original")}>{t("sync.keepOther")}</Button>
 							{/if}
 							<Button onclick={() => resolve(conflict, "mark_resolved")}>{t(conflict.kind === "auto_fork" ? "sync.keepBoth" : "sync.fine")}</Button>
 						</div>

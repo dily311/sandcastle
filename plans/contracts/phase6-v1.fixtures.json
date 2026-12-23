@@ -57,6 +57,7 @@
       "forkSeq": "2",
       "remoteDeviceId": "dev-00000000-0000-4000-8000-000000000002",
       "eventUid": "evt-remote-002",
+      "originalIsTheirs": false,
       "detailsJson": "{\"reason\":\"divergent_seq\",\"seq\":2}",
       "resolved": false,
       "resolvedAt": null,

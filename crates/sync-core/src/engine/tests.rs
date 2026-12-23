@@ -5,6 +5,7 @@ use tempfile::{tempdir, TempDir};
 
 mod drive;
 mod memories;
+mod people;
 mod scale;
 
 #[tokio::test]

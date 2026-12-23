@@ -106,6 +106,8 @@ pub fn validate_canonical_channel_audience(
     Ok(())
 }
 
+/// People leave stories and are deleted for good. The rooms and the past they were in stay, so
+/// what comes from another device may name anyone.
 pub fn validate_historical_thread_import(
     tx: &Transaction<'_>,
     story: &str,
@@ -119,7 +121,7 @@ pub fn validate_historical_thread_import(
     {
         return Err(INVALID);
     }
-    validate_historical_event_import(tx, story, channel, None, participants)
+    validate_history(tx, story, channel, None, participants)
 }
 pub fn validate_historical_event_import(
     tx: &Transaction<'_>,
@@ -128,14 +130,23 @@ pub fn validate_historical_event_import(
     actor: Option<&str>,
     audience: &[String],
 ) -> Result<()> {
-    validate_channel(channel)?;
-    tip_seq_including_deleted(tx, story)?;
-    let mut st=tx.prepare("SELECT 1 FROM story_cast c JOIN person p ON p.id=c.person_id WHERE c.story_id=? AND p.id=?")?;
+    let mut known = tx.prepare_cached("SELECT 1 FROM person WHERE id=?")?;
     for person in actor.into_iter().chain(audience.iter().map(String::as_str)) {
-        if !st.exists([story, person])? {
+        if !known.exists([person])? {
             return Err(INVALID);
         }
     }
+    validate_history(tx, story, channel, actor, audience)
+}
+fn validate_history(
+    tx: &Transaction<'_>,
+    story: &str,
+    channel: &str,
+    actor: Option<&str>,
+    audience: &[String],
+) -> Result<()> {
+    validate_channel(channel)?;
+    tip_seq_including_deleted(tx, story)?;
     if is_pair(channel)
         && (audience.len() != 2
             || canonical_pair_channel(

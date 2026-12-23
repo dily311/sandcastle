@@ -2083,6 +2083,22 @@ describe("앱 뼈대", () => {
 			await waitFor(() => expect(purge).toHaveBeenCalledWith({ scope: "items", items: [{ entityKind: "person", id: "person" }] }));
 		});
 
+		it("갈라진 이야기에서 이 기기 것은 원래 자리가 아니라 가지에 있을 수 있다", async () => {
+			for (const originalIsTheirs of [false, true]) {
+				const { transport, press } = await open("#/settings/sync", ({ commands }) => {
+					vi.spyOn(commands, "syncGetStatusV1").mockResolvedValue({ deviceId: "d", targetKind: "folder", folderPath: "D:/Sync", driveClientId: null, driveAccountHint: null, hasPassphrase: true, hasDriveToken: false, keyFingerprint: null, lastSyncAtMs: "1", lastSyncStatus: "completed", lastSyncError: null, localBlobCount: 0, unresolvedConflictCount: 1 });
+					vi.spyOn(commands, "syncListConflictsV1").mockResolvedValue([{ id: "c", syncRunId: "r", kind: "auto_fork", storyId: "story-root", forkStoryId: "syncfork-1", forkSeq: "2", remoteDeviceId: "pc", eventUid: "e", originalIsTheirs, detailsJson: "{}", resolved: false, resolvedAt: null, createdAt: "1" }]);
+				});
+				const settled = vi.spyOn(transport.commands, "syncResolveConflictV1").mockResolvedValue({} as never);
+				await press("이 기기 것만 유지");
+				await press("다른 기기 것만 유지");
+				const kept = settled.mock.calls.map(([{ action }]) => action);
+				const [original, branch] = ["keep_original_soft_delete_fork", "keep_fork_soft_delete_original"];
+				expect(kept).toEqual(originalIsTheirs ? [branch, original] : [original, branch]);
+				cleanup();
+			}
+		});
+
 		it("모두 지우기는 낱말을 적어야 눌린다", async () => {
 			const { transport, press } = await open("#/settings/data");
 			const reset = vi.spyOn(transport.commands, "dataResetAllV1").mockResolvedValue({ restarting: true });

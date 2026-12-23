@@ -90,6 +90,14 @@ impl Merge<'_, '_> {
                 tx.execute(&format!("INSERT INTO {table}(id,story_id,{fields}) SELECT ?,?,{fields} FROM {table} WHERE id=?"),(uid,f,old))?;
             }
         }
+        sc::leave_phone(tx, f)?;
+        // Every device makes the same branch by itself. What a person does with it anywhere has to
+        // win, however much later this one is made.
+        tx.execute(
+            "UPDATE sync_entity_provenance SET updated_at=0,provenance_device_id='merge' WHERE (entity_id>=?1 AND entity_id<?1||char(1))
+             OR entity_id IN (SELECT id FROM character_routines WHERE story_id=?1)",
+            [f],
+        )?;
         self.stats.forks += 1;
         self.touched.insert(f.into());
         Ok(())

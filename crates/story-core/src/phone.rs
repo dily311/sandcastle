@@ -1,4 +1,4 @@
-//! What a phone as a whole needs: emptying rooms, whose phone holds how much, and what one person lived through.
+//! What a phone as a whole needs: emptying rooms, which story is the phone, whose phone holds how much, and what one person lived through.
 
 use crate::*;
 use rusqlite::{params, OptionalExtension, Transaction};
@@ -53,6 +53,86 @@ pub fn clear_rooms(
     )?;
     bump_revision(tx)?;
     Ok(cleared)
+}
+
+/// Two devices that wrote on one phone leave a branch of it. That is a story like any other: it is
+/// listed, and nobody writes first in it. Only when the phone was given up for it is it the phone.
+/// Every device comes to the same answer, whatever it hears of last.
+pub fn settle_phones(tx: &Transaction<'_>) -> Result<()> {
+    let branches = tx
+        .prepare(
+            "SELECT b.id FROM story b JOIN story p ON p.id=coalesce(b.parent_id,b.conflict_source_story_id)
+             WHERE json_extract(b.meta_json,'$.daily')=1 AND json_extract(p.meta_json,'$.daily')=1
+             AND p.deleted_at IS NULL AND p.purged=0",
+        )?
+        .query_map([], |r| r.get(0))?
+        .collect::<rusqlite::Result<Vec<String>>>()?;
+    for id in branches {
+        leave_phone(tx, &id)?;
+    }
+    let given_up = tx
+        .prepare(
+            "SELECT id FROM story p WHERE id='daily-'||persona_id AND (deleted_at IS NOT NULL OR purged=1)
+             AND NOT EXISTS(SELECT 1 FROM story WHERE persona_id=p.persona_id AND deleted_at IS NULL
+             AND purged=0 AND json_extract(meta_json,'$.daily')=1)",
+        )?
+        .query_map([], |r| r.get(0))?
+        .collect::<rusqlite::Result<Vec<String>>>()?;
+    for id in given_up {
+        let family = serde_json::json!(conflict_family_stories(tx, &id)?);
+        let latest = tx
+            .query_row(
+                "SELECT coalesce(parent_id,conflict_source_story_id),id FROM story
+                 WHERE id IN (SELECT value FROM json_each(?)) AND deleted_at IS NULL AND purged=0
+                 ORDER BY fork_seq DESC,id LIMIT 1",
+                [family],
+                |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)),
+            )
+            .optional()?;
+        if let Some((left, branch)) = latest {
+            take_over(tx, &left, &branch)?;
+        }
+    }
+    Ok(())
+}
+/// Makes a branch of the phone a story like any other.
+pub fn leave_phone(tx: &Transaction<'_>, branch: &str) -> Result<()> {
+    let left = tx.execute(
+        "UPDATE story SET meta_json=json_remove(meta_json,'$.daily')
+         WHERE id=? AND json_extract(meta_json,'$.daily')=1",
+        [branch],
+    )?;
+    if left == 1 {
+        tx.execute(
+            "UPDATE proactive_policies SET enabled=0 WHERE story_id=?",
+            [branch],
+        )?;
+    }
+    Ok(())
+}
+/// The person keeps a branch and not the story it left. If that was the phone, now the branch is.
+pub fn move_phone(tx: &Transaction<'_>, from: &str, to: &str) -> Result<()> {
+    if tx
+        .prepare("SELECT 1 FROM story WHERE id=? AND json_extract(meta_json,'$.daily')=1")?
+        .exists([from])?
+    {
+        take_over(tx, from, to)?;
+    }
+    Ok(())
+}
+/// Whoever may write first on the phone still may.
+fn take_over(tx: &Transaction<'_>, phone: &str, branch: &str) -> Result<()> {
+    tx.execute(
+        "UPDATE story SET meta_json=json_set(meta_json,'$.daily',json('true')) WHERE id=?",
+        [branch],
+    )?;
+    tx.execute(
+        "INSERT OR REPLACE INTO proactive_policies
+         SELECT ?2,enabled,quiet_start_minute,quiet_end_minute,min_cooldown_ms,busy_debounce_ms,
+         max_daily_proactive,chattiness_milli,updated_at FROM proactive_policies WHERE story_id=?1",
+        [phone, branch],
+    )?;
+    Ok(())
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]

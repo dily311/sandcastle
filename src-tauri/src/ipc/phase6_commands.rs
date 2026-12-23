@@ -63,11 +63,12 @@ pub async fn sync_start_v1(state: State<'_, AppState>, input: SyncStartInputV1) 
     Ok(super::convert::from_task(task))
 }
 
-fn conflicts(tx: &Tx<'_>, story: Option<String>, unresolved: bool, id: Option<&str>) -> s::Result<Vec<SyncMergeRecordV1>> {
+pub(crate) fn conflicts(tx: &Tx<'_>, story: Option<String>, unresolved: bool, id: Option<&str>) -> s::Result<Vec<SyncMergeRecordV1>> {
     let mut stmt = tx.prepare(
         "SELECT id,sync_run_id,kind,story_id,fork_story_id,CAST(fork_seq AS TEXT),remote_device_id,event_uid,
-                details_json,resolved,CAST(resolved_at AS TEXT),CAST(created_at AS TEXT)
-         FROM sync_merge_records WHERE (?1 IS NULL OR story_id=?1 OR fork_story_id=?1)
+                details_json,resolved,CAST(resolved_at AS TEXT),CAST(created_at AS TEXT),
+                EXISTS(SELECT 1 FROM event e WHERE e.story_id=m.story_id AND e.seq=m.fork_seq AND m.event_uid IN (e.uid,e.origin_uid))
+         FROM sync_merge_records m WHERE (?1 IS NULL OR story_id=?1 OR fork_story_id=?1)
          AND (NOT ?2 OR resolved=0) AND (?3 IS NULL OR id=?3) ORDER BY created_at DESC,id",
     )?;
     let mut rows = stmt.query((story, unresolved, id))?;
@@ -86,6 +87,7 @@ fn conflicts(tx: &Tx<'_>, story: Option<String>, unresolved: bool, id: Option<&s
             resolved: r.get(9)?,
             resolved_at: r.get(10)?,
             created_at: r.get(11)?,
+            original_is_theirs: r.get(12)?,
         })
     }
     Ok(records)
@@ -102,19 +104,24 @@ pub async fn sync_list_conflicts_v1(state: State<'_, AppState>, input: SyncListC
         .map_err(|e| track(&state, e))
 }
 
-fn resolve(tx: &Tx<'_>, id: String, action: SyncConflictActionV1) -> s::Result<SyncMergeRecordV1> {
+pub(crate) fn resolve(tx: &Tx<'_>, id: String, action: SyncConflictActionV1) -> s::Result<SyncMergeRecordV1> {
     let mut record = conflicts(tx, None, false, Some(&id))?.pop().ok_or(Domain("SYNC_CONFLICT_NOT_FOUND"))?;
     if record.resolved {
         return Ok(record);
     }
     if action != SyncConflictActionV1::MarkResolved {
         let fork = record.fork_story_id.as_deref().filter(|fork| *fork != record.story_id).ok_or(s::INVALID)?;
-        let remove = if action == SyncConflictActionV1::KeepOriginalSoftDeleteFork {
-            fork
+        let keeps_original = action == SyncConflictActionV1::KeepOriginalSoftDeleteFork;
+        let (kept, gone) = if keeps_original {
+            (record.story_id.as_str(), fork)
         } else {
-            &record.story_id
+            (fork, record.story_id.as_str())
         };
-        s::soft_delete(tx, "story", remove)?;
+        s::story(tx, kept)?;
+        if !keeps_original {
+            s::move_phone(tx, gone, kept)?;
+        }
+        s::soft_delete(tx, "story", gone)?;
     }
     let now = s::now_ms();
     tx.execute("UPDATE sync_merge_records SET resolved=1,resolved_at=? WHERE id=?", (now, id))?;

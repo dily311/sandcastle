@@ -214,9 +214,13 @@ pub(crate) fn install_provenance(db: &Connection) -> Result<()> {
             .map(|k| format!("NEW.{k}"))
             .collect::<Vec<_>>()
             .join("||char(0)||");
+        // What a JSON function made is still marked as JSON here, but the table keeps plain text.
         let mut fields = cols
             .iter()
-            .map(|c| format!("'{}',NEW.{c}", wire_field(c)))
+            .map(|c| {
+                let value = format!("iif(typeof(NEW.{c})='text',NEW.{c}||'',NEW.{c})");
+                format!("'{}',{value}", wire_field(c))
+            })
             .collect::<Vec<_>>()
             .join(",");
         if table == "story_lorebooks" {

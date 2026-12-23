@@ -180,14 +180,6 @@ pub fn snapshot(tx: &Transaction<'_>, target: &str, e: &EventRecord) -> Result<(
             tx.execute("INSERT INTO event_swipes SELECT ?,?,seq,swipe_index,body,is_active,created_at FROM event_swipes WHERE id=?",params![det_swipe_id(target,e.seq,index),target,id])?;
         }
     }
-    if surfaces_installed(tx)? {
-        for person in e.actor_id.iter().chain(&e.audience_ids) {
-            tx.execute(
-                "INSERT OR IGNORE INTO story_cast VALUES(?,?,?)",
-                (target, person, now_ms()),
-            )?;
-        }
-    }
     if sync_v8_installed(tx)? {
         current_event_hash(tx, &e.owner_story_id, e.seq)?;
         tx.execute("INSERT INTO event_version_ancestry SELECT ?,seq,version_hash,parent_hash,rev,device_id,created_at FROM event_version_ancestry WHERE story_id=? AND seq=?",(target,&e.owner_story_id,e.seq))?;

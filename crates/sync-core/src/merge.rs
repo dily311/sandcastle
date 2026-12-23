@@ -259,6 +259,13 @@ pub fn apply(
         return Err(invalid());
     }
     sc::settle_hosts(tx)?;
+    sc::settle_phones(tx)?;
+    // Chosen on another device, or one of the two was deleted: there is nothing left to choose.
+    tx.execute(
+        "UPDATE sync_merge_records SET resolved=1,resolved_at=? WHERE resolved=0 AND EXISTS(
+         SELECT 1 FROM story WHERE id IN (story_id,fork_story_id) AND (deleted_at IS NOT NULL OR purged))",
+        [now_ms()],
+    )?;
     for id in &m.touched {
         sc::recompute_all_watermarks(tx, id)?;
     }

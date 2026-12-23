@@ -1,8 +1,8 @@
 use super::*;
 use ipc::{
-    phase6_commands::{configure, export, restore},
-    BackupExportInputV1, BackupRestoreInputV1, BackupRestoreModeV1 as Mode, SyncConfigureInputV1, SyncRunModeV1, SyncRunOutcomePayloadV1, SyncStartInputV1,
-    SyncTargetKindV1,
+    phase6_commands::{configure, conflicts, export, resolve, restore},
+    BackupExportInputV1, BackupRestoreInputV1, BackupRestoreModeV1 as Mode, SyncConfigureInputV1, SyncConflictActionV1 as Keep, SyncRunModeV1,
+    SyncRunOutcomePayloadV1, SyncStartInputV1, SyncTargetKindV1,
 };
 
 #[tokio::test]
@@ -184,6 +184,105 @@ async fn relocated_request_uses_effective_story_for_generation_and_receipt() {
     assert_eq!(env.count("SELECT count(*) FROM generation_receipts").await, 1);
     assert!(admit(&env.store, &env.mgr, input("relocated")).await.unwrap().deduplicated);
     env.close().await;
+}
+
+/// A sync left two of the same phone. Whichever is kept has to open when the phone is opened.
+#[tokio::test]
+async fn the_phone_that_is_kept_is_the_phone() {
+    for (keep, stays) in [
+        (Keep::KeepOriginalSoftDeleteFork, "daily-m"),
+        (Keep::KeepForkSoftDeleteOriginal, "syncfork-x"),
+        (Keep::MarkResolved, "daily-m"),
+    ] {
+        let env = super::phone::daily().await;
+        env.sql(
+            "INSERT INTO proactive_policies VALUES('daily-m',1,0,0,60000,100,5,1000,0);
+             INSERT INTO story(id,title,persona_id,parent_id,fork_seq,fork_revision,meta_json,clock_at,created_at,updated_at)
+             SELECT 'syncfork-x',title,persona_id,id,2,99,meta_json,0,0,0 FROM story WHERE id='daily-m';
+             INSERT INTO proactive_policies SELECT 'syncfork-x',1,0,0,60000,100,5,1000,0;
+             INSERT INTO sync_merge_records(id,sync_run_id,kind,story_id,fork_story_id,fork_seq,remote_device_id,event_uid,created_at)
+             VALUES('c','run','auto_fork','daily-m','syncfork-x',3,'pc','e',0);",
+        )
+        .await;
+        let phones = env.store.db.execute_write(move |tx| {
+            s::settle_phones(tx)?;
+            assert!(resolve(tx, "c".into(), keep)?.resolved);
+            let mut stmt = tx.prepare(
+                "SELECT s.id,p.enabled FROM story s JOIN proactive_policies p ON p.story_id=s.id
+                 WHERE deleted_at IS NULL AND json_extract(meta_json,'$.daily')=1",
+            )?;
+            let rows = stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, bool>(1)?)))?;
+            Ok(rows.collect::<s::rusqlite::Result<Vec<_>>>()?)
+        });
+        assert_eq!(phones.await.unwrap(), [(stays.to_owned(), true)]);
+        env.close().await;
+    }
+}
+
+/// Whoever wrote first keeps the place, on both devices. So on one of them the story holds what the other wrote.
+#[tokio::test]
+async fn each_device_knows_which_words_are_its_own() {
+    let (first, remote) = sync_env(Arc::new(|_| {})).await;
+    let (second, _own) = sync_env(Arc::new(|_| {})).await;
+    configure(&second.store, folder(remote.path())).await.unwrap();
+    let devices = [(&first, "먼저 쓴 말"), (&second, "나중에 쓴 말")];
+    for (env, words) in devices {
+        let said = event(&input("said"), words.into(), None);
+        env.store.db.execute_write(|tx| s::append_event(tx, said).map(drop)).await.unwrap();
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    for round in 0..2 {
+        for (env, _) in devices {
+            start_sync(env, &format!("round-{round}")).await;
+            let done = wait_sync(env, &format!("round-{round}")).await;
+            assert_eq!(done.status, TaskStatus::Completed, "{:?}", done.error);
+        }
+    }
+    let mut sides = vec![];
+    for (env, words) in devices {
+        let (theirs, original, branch) = env
+            .store
+            .db
+            .execute_read(|tx| {
+                let conflict = conflicts(tx, None, true, None)?.pop().unwrap();
+                let said = |id: &str| s::winner(tx, id, conflict.fork_seq.as_ref().unwrap().parse().unwrap()).map(|e| e.body);
+                Ok((
+                    conflict.original_is_theirs,
+                    said(&conflict.story_id)?,
+                    said(conflict.fork_story_id.as_ref().unwrap())?,
+                ))
+            })
+            .await
+            .unwrap();
+        assert_eq!(if theirs { branch } else { original }, words);
+        sides.push(theirs);
+    }
+    assert_eq!(sides, [false, true]);
+
+    // The second device keeps its own words. The first has nothing left to choose, even on a screen from before.
+    let settle = |env: &Env, keep| {
+        let db = env.store.db.clone();
+        async move {
+            db.execute_write(move |tx| {
+                let id = tx.query_row("SELECT id FROM sync_merge_records", [], |r| r.get(0))?;
+                resolve(tx, id, keep).map(drop)
+            })
+            .await
+            .unwrap()
+        }
+    };
+    settle(&second, Keep::KeepForkSoftDeleteOriginal).await;
+    for (env, _) in [devices[1], devices[0]] {
+        start_sync(env, "settled").await;
+        assert_eq!(wait_sync(env, "settled").await.status, TaskStatus::Completed);
+    }
+    assert_eq!(first.count("SELECT count(*) FROM sync_merge_records WHERE resolved=0").await, 0);
+    settle(&first, Keep::KeepOriginalSoftDeleteFork).await;
+    for (env, _) in devices {
+        let left = "SELECT count(*) FROM story WHERE deleted_at IS NULL AND id GLOB 'syncfork-*'";
+        assert_eq!(env.count(left).await, 1);
+        env.close().await;
+    }
 }
 
 fn folder(path: &std::path::Path) -> SyncConfigureInputV1 {

@@ -137,6 +137,8 @@ pub struct SyncMergeRecordV1 {
     pub fork_seq: Option<String>,
     pub remote_device_id: String,
     pub event_uid: Option<String>,
+    /// The story kept its place with what the other device wrote. What this one wrote is in the branch.
+    pub original_is_theirs: bool,
     pub details_json: String,
     pub resolved: bool,
     /// Decimal i64 Unix epoch milliseconds.
