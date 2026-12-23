@@ -141,6 +141,56 @@ export const isCopy = (story: { metaJson: string }) => parse(story.metaJson).cop
 /** The story behind the persona's own phone. It is not listed among stories. */
 export const isDaily = (story: { metaJson: string }) => parse(story.metaJson).daily === true;
 export const dailyId = (personaId: string) => `daily-${personaId}`;
+/** Who was taken off the contacts of that phone. What was said with them stays. */
+export const hiddenContactsOf = (story: { metaJson: string }) => strings(object(parse(story.metaJson).contacts).hidden);
+
+export const phoneHues = ["red", "pink", "orange", "yellow", "green", "sky", "blue", "purple"] as const;
+export const phoneIcons = ["color", "plain"] as const;
+export const phoneBubbles = ["plain", "round"] as const;
+const HEX = /^#[0-9a-f]{6}$/i;
+const SHA = /^[0-9a-f]{64}$/i;
+const sha = (value: unknown) => (typeof value === "string" && SHA.test(value) ? value : null);
+/** How a phone looks. Only known names and plain colors are taken, because they end up in styles. */
+export interface PhoneLook {
+	wall: string | null;
+	room: string | null;
+	mode: "light" | "dark" | null;
+	color: string | null;
+	icons: (typeof phoneIcons)[number];
+	bubbles: (typeof phoneBubbles)[number];
+}
+export function phoneLookOf(story: { metaJson: string } | undefined): PhoneLook {
+	const { wall, room, mode, color, icons, bubbles } = object(parse(story?.metaJson ?? "{}").phoneLook);
+	return {
+		wall: sha(wall),
+		room: sha(room),
+		mode: mode === "light" || mode === "dark" ? mode : null,
+		color: typeof color === "string" && (HEX.test(color) || (phoneHues as readonly string[]).includes(color)) ? color : null,
+		icons: icons === "plain" ? "plain" : "color",
+		bubbles: bubbles === "round" ? "round" : "plain",
+	};
+}
+/** What the color of a phone becomes behind words. */
+export const softOf = (color: string) => (color.startsWith("#") ? `color-mix(in srgb, ${color} 35%, var(--bg-main))` : `var(--${color}-soft)`);
+
+export interface PhoneProfile {
+	status: string;
+	note: string;
+	song: { title: string; artist: string };
+	cover: string | null;
+	liked: boolean;
+}
+function profileFrom(raw: unknown): PhoneProfile {
+	const { status, note, song, cover, liked } = object(raw);
+	const { title, artist } = object(song);
+	const text = (value: unknown) => (typeof value === "string" ? value : "");
+	return { status: text(status), note: text(note), song: { title: text(title), artist: text(artist) }, cover: sha(cover), liked: liked === true };
+}
+/** A story keeps its own, so that what is said in one does not show in another. Without one it is that of the person. */
+export function phoneProfileOf(story: { metaJson: string }, person: { id: string; metaJson: string }): PhoneProfile {
+	const own = isDaily(story) ? undefined : object(parse(story.metaJson).phoneProfiles)[person.id];
+	return profileFrom(own ?? parse(person.metaJson).phoneProfile);
+}
 /** A story that began with a talk on that phone. */
 export const isFromDaily = (story: { metaJson: string }) => parse(story.metaJson).fromDaily === true;
 /** Letters between other people are not the reader's to see. `cast` is given for stories that began on the phone: talks with others came along, and are not part of them. */

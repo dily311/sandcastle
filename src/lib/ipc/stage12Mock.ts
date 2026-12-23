@@ -4,7 +4,6 @@ import type {
 	CharacterRoutineV1,
 	DeleteAnnotationInputV1,
 	DeleteRoutineInputV1,
-	DeleteThreadInputV1,
 	EntityAssetsInputV1_Deserialize,
 	MarkThreadReadInputV1_Deserialize,
 	PersonRecordV1_Serialize,
@@ -34,7 +33,6 @@ type Stage12Commands = Pick<
 	typeof commands,
 	| "surfaceGetEraV1"
 	| "surfaceMarkThreadReadV1"
-	| "surfaceDeleteThreadV1"
 	| "readAnnotationDeleteV1"
 	| "scheduleListRoutinesV1"
 	| "scheduleDeleteRoutineV1"
@@ -88,6 +86,7 @@ const defaultUtilityPrompts = () => ({
 	chapterSummary: "Summarize this chapter in {{language}}.",
 	aside: "Do what the message asks.",
 	routine: "Write a week as JSON in {{language}}.",
+	phoneProfile: "Write a profile as JSON in {{language}}.",
 	call: "Write only what is said aloud.",
 	transfer: "Money can be sent.",
 	imagePrompt: "Describe the scene as an image prompt.",
@@ -187,10 +186,6 @@ export function createStage12MockHandlers(requireStoryReady: () => void): Stage1
 				createdAtMs: now,
 				updatedAtMs: now,
 			};
-		},
-		surfaceDeleteThreadV1: async (_input: DeleteThreadInputV1): Promise<null> => {
-			requireStoryReady();
-			return null;
 		},
 		readAnnotationDeleteV1: async (_input: DeleteAnnotationInputV1): Promise<null> => {
 			requireStoryReady();

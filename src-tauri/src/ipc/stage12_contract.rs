@@ -74,13 +74,6 @@ pub struct MarkThreadReadInputV1 {
 
 #[derive(Debug, Clone, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
-pub struct DeleteThreadInputV1 {
-    pub story_id: String,
-    pub thread_id: String,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, Type)]
-#[serde(rename_all = "camelCase")]
 pub struct DeleteAnnotationInputV1 {
     pub story_id: String,
     pub viewer_id: String,

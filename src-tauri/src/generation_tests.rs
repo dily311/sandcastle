@@ -13,6 +13,8 @@ mod phase4;
 mod phase5;
 #[path = "generation_phase6_tests.rs"]
 mod phase6;
+#[path = "generation_phone_tests.rs"]
+mod phone;
 #[path = "generation_reasoning_tests.rs"]
 mod reasoning;
 #[path = "generation_scale_tests.rs"]

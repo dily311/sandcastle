@@ -11,7 +11,7 @@ use super::*;
 use crate::{media, story_store::StoryStore};
 
 /// Keeps a paid call going when the page that asked for it goes away.
-async fn run<T, F>(state: &AppState, work: impl FnOnce(StoryStore) -> F) -> Result<T, IpcErrorV1>
+pub(super) async fn run<T, F>(state: &AppState, work: impl FnOnce(StoryStore) -> F) -> Result<T, IpcErrorV1>
 where
     T: Send + 'static,
     F: Future<Output = s::Result<T>> + Send + 'static,

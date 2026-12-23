@@ -169,6 +169,12 @@ export const commands = {
 	asideGenerateV1: (input: AsideInputV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<string>("aside_generate_v1", { input }, options),
 	/**  Writes a week for someone who has none yet, and returns how many routines were added. */
 	routineGenerateV1: (storyId: string, personId: string, profileId: string, modelOverride: string | null, options?: InvokeOptions) => __TAURI_INVOKE<number>("routine_generate_v1", { storyId, personId, profileId, modelOverride }, options),
+	phoneOwnersV1: (options?: InvokeOptions) => __TAURI_INVOKE<PhoneOwnerV1_Serialize[]>("phone_owners_v1", undefined, options),
+	/**  One call for each press. The words are returned and not saved. */
+	phoneProfileGenerateV1: (storyId: string, personId: string, profileId: string, modelOverride: string | null, options?: InvokeOptions) => __TAURI_INVOKE<PhoneProfileWordsV1_Serialize>("phone_profile_generate_v1", { storyId, personId, profileId, modelOverride }, options),
+	/**  Empties rooms all at once or not at all. Returns how many entries went. */
+	threadClearV1: (storyId: string, channels: string[], options?: InvokeOptions) => __TAURI_INVOKE<number>("thread_clear_v1", { storyId, channels }, options),
+	threadExportV1: (storyId: string, channel: string, format: ThreadExportFormatV1, options?: InvokeOptions) => __TAURI_INVOKE<TavernExportResultV1>("thread_export_v1", { storyId, channel, format }, options),
 	storyListCastV1: (storyId: string, options?: InvokeOptions) => __TAURI_INVOKE<CastMemberV1[]>("story_list_cast_v1", { storyId }, options),
 	storyAddCastMemberV1: (storyId: string, personId: string, options?: InvokeOptions) => __TAURI_INVOKE<CastMemberV1[]>("story_add_cast_member_v1", { storyId, personId }, options),
 	storyRemoveCastMemberV1: (storyId: string, personId: string, options?: InvokeOptions) => __TAURI_INVOKE<CastMemberV1[]>("story_remove_cast_member_v1", { storyId, personId }, options),
@@ -188,7 +194,6 @@ export const commands = {
 	providerDeleteProfileV1: (profileId: string, options?: InvokeOptions) => __TAURI_INVOKE<DeleteProfileResultV1>("provider_delete_profile_v1", { profileId }, options),
 	surfaceGetEraV1: (storyId: string, options?: InvokeOptions) => __TAURI_INVOKE<StoryEraSettingsV1>("surface_get_era_v1", { storyId }, options),
 	surfaceMarkThreadReadV1: (input: MarkThreadReadInputV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<StoryThreadV1>("surface_mark_thread_read_v1", { input }, options),
-	surfaceDeleteThreadV1: (input: DeleteThreadInputV1, options?: InvokeOptions) => __TAURI_INVOKE<null>("surface_delete_thread_v1", { input }, options),
 	readAnnotationDeleteV1: (input: DeleteAnnotationInputV1, options?: InvokeOptions) => __TAURI_INVOKE<null>("read_annotation_delete_v1", { input }, options),
 	scheduleListRoutinesV1: (storyId: string, personId: string | null, options?: InvokeOptions) => __TAURI_INVOKE<CharacterRoutineV1[]>("schedule_list_routines_v1", { storyId, personId }, options),
 	scheduleDeleteRoutineV1: (input: DeleteRoutineInputV1, options?: InvokeOptions) => __TAURI_INVOKE<null>("schedule_delete_routine_v1", { input }, options),
@@ -1014,11 +1019,6 @@ export type DeleteRoutineInputV1 = {
 };
 
 export type DeleteTargetKindV1 = "person" | "story";
-
-export type DeleteThreadInputV1 = {
-	storyId: string,
-	threadId: string,
-};
 
 export type DiagLogEntry = {
 	/**  Unix epoch milliseconds as decimal string (64-bit safe over IPC). */
@@ -2032,6 +2032,47 @@ export type PersonRecordV1_Serialize = {
 	deletedAtMs: string | null,
 	createdAtMs: string,
 	updatedAtMs: string,
+};
+
+export type PhoneOwnerV1 = PhoneOwnerV1_Serialize | PhoneOwnerV1_Deserialize;
+
+export type PhoneOwnerV1_Deserialize = {
+	personaId: string,
+	/**  The hidden story behind the phone. None until it was opened once. */
+	storyId?: string | null,
+	contacts: number,
+	rooms: number,
+	messages: number,
+	pictureBytes: string,
+};
+
+export type PhoneOwnerV1_Serialize = {
+	personaId: string,
+	/**  The hidden story behind the phone. None until it was opened once. */
+	storyId: string | null,
+	contacts: number,
+	rooms: number,
+	messages: number,
+	pictureBytes: string,
+};
+
+/**  What could be read of what the model wrote. None is what it left out. */
+export type PhoneProfileWordsV1 = PhoneProfileWordsV1_Serialize | PhoneProfileWordsV1_Deserialize;
+
+/**  What could be read of what the model wrote. None is what it left out. */
+export type PhoneProfileWordsV1_Deserialize = {
+	status?: string | null,
+	note?: string | null,
+	songTitle?: string | null,
+	songArtist?: string | null,
+};
+
+/**  What could be read of what the model wrote. None is what it left out. */
+export type PhoneProfileWordsV1_Serialize = {
+	status: string | null,
+	note: string | null,
+	songTitle: string | null,
+	songArtist: string | null,
 };
 
 export type PriceSourceV1 = 
@@ -3665,6 +3706,8 @@ export type TextLookV1_Serialize = {
 	serif: boolean,
 };
 
+export type ThreadExportFormatV1 = "txt" | "md" | "jsonl";
+
 export type TimelinePageInputV1 = TimelinePageInputV1_Serialize | TimelinePageInputV1_Deserialize;
 
 export type TimelinePageInputV1_Deserialize = {
@@ -4056,6 +4099,7 @@ export type UtilityPromptsPatchV1_Deserialize = {
 	chapterSummary?: string | null,
 	aside?: string | null,
 	routine?: string | null,
+	phoneProfile?: string | null,
 	call?: string | null,
 	transfer?: string | null,
 };
@@ -4082,6 +4126,7 @@ export type UtilityPromptsPatchV1_Serialize = {
 	chapterSummary: string | null,
 	aside: string | null,
 	routine: string | null,
+	phoneProfile: string | null,
 	call: string | null,
 	transfer: string | null,
 };
@@ -4120,6 +4165,8 @@ export type UtilityPromptsV1_Deserialize = {
 	aside?: string,
 	/**  Asks for a week as JSON. The card of the person follows. */
 	routine?: string,
+	/**  Asks for words as JSON. The card of the person and what they lived through follow. */
+	phoneProfile?: string,
 	/**  Used on the phone while people talk by voice. */
 	call?: string,
 	/**  Used in phone chats. */
@@ -4158,6 +4205,8 @@ export type UtilityPromptsV1_Serialize = {
 	aside: string,
 	/**  Asks for a week as JSON. The card of the person follows. */
 	routine: string,
+	/**  Asks for words as JSON. The card of the person and what they lived through follow. */
+	phoneProfile: string,
 	/**  Used on the phone while people talk by voice. */
 	call: string,
 	/**  Used in phone chats. */

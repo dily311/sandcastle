@@ -343,7 +343,7 @@ async fn stage12_crud_pagination_swipes_assets_and_chat_jsonl_end_to_end() {
         assert!(del_res.deleted);
         assert!(list_profiles(tx, &secrets).unwrap().is_empty());
 
-        // 3) Era get, Thread mark_read & delete, Routine list & delete, Annotation delete
+        // 3) Era get, Thread mark_read, Routine list & delete, Annotation delete
         assert_eq!(s::get_era(tx, &st.id)?.era_skin, "modern");
         s::set_era(tx, &st.id, "historical_letter", r#"{"dm":"Letter"}"#)?;
         assert_eq!(s::get_era(tx, &st.id)?.era_skin, "historical_letter");
@@ -382,8 +382,6 @@ async fn stage12_crud_pagination_swipes_assets_and_chat_jsonl_end_to_end() {
         let read_thread = s::mark_thread_read(tx, &st.id, thread.input.id.as_deref().unwrap(), &me.id, None)?;
         assert_eq!(read_thread.unread, 0);
         assert_eq!(read_thread.last, dm_ev.seq);
-        s::delete_thread(tx, &st.id, thread.input.id.as_deref().unwrap())?;
-        assert!(s::list_threads(tx, &st.id, &me.id)?.is_empty());
 
         q::upsert_routine(
             tx,

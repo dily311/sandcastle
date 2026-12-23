@@ -25,6 +25,8 @@ pub mod phase5_commands;
 pub mod phase5_contract;
 pub mod phase6_commands;
 pub mod phase6_contract;
+pub mod phone_commands;
+pub mod phone_contract;
 pub mod prices_commands;
 pub mod prices_contract;
 pub mod stage12_commands;
@@ -64,6 +66,8 @@ pub use phase5_commands::*;
 pub use phase5_contract::*;
 pub use phase6_commands::*;
 pub use phase6_contract::*;
+pub use phone_commands::*;
+pub use phone_contract::*;
 pub use prices_commands::*;
 pub use prices_contract::*;
 pub use stage12_commands::*;
@@ -215,6 +219,10 @@ pub fn specta_builder() -> Builder<tauri::Wry> {
             chapter_summarize_v1,
             aside_generate_v1,
             routine_generate_v1,
+            phone_owners_v1,
+            phone_profile_generate_v1,
+            thread_clear_v1,
+            thread_export_v1,
             story_list_cast_v1,
             story_add_cast_member_v1,
             story_remove_cast_member_v1,
@@ -236,7 +244,6 @@ pub fn specta_builder() -> Builder<tauri::Wry> {
             provider_delete_profile_v1,
             surface_get_era_v1,
             surface_mark_thread_read_v1,
-            surface_delete_thread_v1,
             read_annotation_delete_v1,
             schedule_list_routines_v1,
             schedule_delete_routine_v1,

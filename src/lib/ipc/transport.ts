@@ -21,6 +21,7 @@ import { createNotifyMockHandlers } from "./notifyMock";
 import { createActionMockHandlers } from "./actionMock";
 import { createArchiveMockHandlers } from "./archiveMock";
 import { createMediaMockHandlers } from "./mediaMock";
+import { createPhoneMockHandlers } from "./phoneMock";
 import { createExtrasMockHandlers } from "./extrasMock";
 import { createHostMockHandlers } from "./hostMock";
 import { createPricesMockHandlers } from "./pricesMock";
@@ -240,6 +241,7 @@ export function createMockTransport(initial: MockFixtures = {}) {
 	const phase6Handlers = createPhase6MockHandlers(requireStoryReady, taskBridge);
 	const notifyHandlers = createNotifyMockHandlers();
 
+	const emptied = new Set<string>();
 	const mock: typeof commands = {
 		...createActionMockHandlers(requireStoryReady, phase1State, taskBridge),
 		healthV1: async () => structuredClone(health),
@@ -321,10 +323,18 @@ export function createMockTransport(initial: MockFixtures = {}) {
 		...notifyHandlers,
 		...createExtrasMockHandlers(requireStoryReady),
 		...createHostMockHandlers(() => mock),
+		...createPhoneMockHandlers(() => mock, emptied),
 		...createArchiveMockHandlers(requireStoryReady),
 		...createMediaMockHandlers(requireStoryReady),
 		...createStage12MockHandlers(requireStoryReady),
 		...createPricesMockHandlers(requireStoryReady, phase1State),
+	};
+	const { surfaceListThreadsV1: list, surfaceUpsertThreadV1: upsert } = mock;
+	mock.surfaceListThreadsV1 = async (...asked) => (await list(...asked)).filter(room => !emptied.has(room.id));
+	mock.surfaceUpsertThreadV1 = async input => {
+		const room = await upsert(input);
+		emptied.delete(room.id);
+		return room;
 	};
 	// The engine gives a branch the cast of its parent.
 	const { storyForkV1: fork } = mock;

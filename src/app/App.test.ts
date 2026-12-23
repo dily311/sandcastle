@@ -1228,6 +1228,7 @@ describe("앱 뼈대", () => {
 			const start = vi.spyOn(transport.commands, "generateStartV1");
 			await press("연락처");
 			await press(/^Minji/);
+			await press("대화하기");
 			await fireEvent.input(await side.findByRole("textbox", { name: "문자" }), { target: { value: "지금 어디야?" } });
 			await press("문자 보내기");
 			expect(await side.findByText("지금 어디야?")).toBeInTheDocument();
@@ -1250,6 +1251,7 @@ describe("앱 뼈대", () => {
 			const start = vi.spyOn(transport.commands, "generateStartV1");
 			await press("연락처");
 			await press(/^Minji/);
+			await press("대화하기");
 			const field = await side.findByRole("textbox", { name: "문자" });
 			const menu = async (name: string) => {
 				await press("추가");
@@ -1286,6 +1288,7 @@ describe("앱 뼈대", () => {
 			const start = vi.spyOn(transport.commands, "generateStartV1");
 			await press("연락처");
 			await press(/^Minji/);
+			await press("대화하기");
 			await fireEvent.input(await side.findByRole("textbox", { name: "문자" }), { target: { value: "생일 축하해" } });
 			const plan = async () => {
 				await press("추가");
@@ -1325,6 +1328,7 @@ describe("앱 뼈대", () => {
 			const { transport, side, press, dialog, meta } = await open("폰");
 			await press("연락처");
 			await press(/^Minji/);
+			await press("대화하기");
 			const field = await side.findByRole("textbox", { name: "문자" });
 			const pick = async (name: string) => {
 				await press("대화방 메뉴");
@@ -1352,6 +1356,7 @@ describe("앱 뼈대", () => {
 			const start = vi.spyOn(transport.commands, "generateStartV1");
 			await press("연락처");
 			await press(/^Minji/);
+			await press("대화하기");
 			await press("전화 걸기");
 			const call = within(await side.findByRole("region", { name: "Minji와 통화" }));
 			await waitFor(() => expect(start).toHaveBeenCalledTimes(1));
@@ -1397,6 +1402,7 @@ describe("앱 뼈대", () => {
 			const { main, side, press, dialog, type } = await open("폰");
 			await press("연락처");
 			await press(/^Yuna/);
+			await press("대화하기");
 			await press("추가");
 			await press("만나러 가기");
 			const ask = await dialog("만나러 가기");
@@ -1477,11 +1483,13 @@ describe("앱 뼈대", () => {
 			await fireEvent.input(main.getByRole("textbox", { name: "다음에 무슨 일이 일어날까요?" }), { target: { value: "비가 그치면" } });
 			await press("연락처");
 			await press(/^Minji/);
+			await press("대화하기");
 			await fireEvent.input(await side.findByRole("textbox", { name: "문자" }), { target: { value: "내일 봐" } });
 			await press("문자 목록으로");
 			await press("홈으로");
 			await press("연락처");
 			await press(/^Minji/);
+			await press("대화하기");
 			expect(await side.findByRole("textbox", { name: "문자" })).toHaveValue("내일 봐");
 			await fireEvent.click(within(await nav()).getByRole("link", { name: "홈" }));
 			cleanup();
@@ -1875,9 +1883,8 @@ describe("앱 뼈대", () => {
 	});
 
 	describe("일상 폰", () => {
-		async function open() {
+		async function open(transport = createMockTransport()) {
 			history.replaceState(null, "", "#/phone");
-			const transport = createMockTransport();
 			render(App, { transport });
 			await nav();
 			const main = within(screen.getByRole("main"));
@@ -1886,9 +1893,16 @@ describe("앱 뼈대", () => {
 		}
 		it("이야기 없이 아무에게나 문자하고, 거기서 이야기를 시작하면 그 사람과 나눈 것만 따라온다", async () => {
 			const { transport, main, press } = await open();
+			await press("연락처");
+			await fireEvent.click((await main.findAllByRole("button", { name: "연락처 추가" }))[0]);
+			const contacts = within(await screen.findByRole("dialog", { name: "연락처 추가" }));
+			for (const name of [/Yuna/, /Minji/]) await fireEvent.click(contacts.getByRole("checkbox", { name }));
+			await press("2명 추가", contacts as never);
+			await press("홈으로");
 			const write = async (who: RegExp, text: string) => {
 				await press("연락처");
 				await press(who);
+				await press("대화하기");
 				await fireEvent.input(await main.findByRole("textbox", { name: "문자" }), { target: { value: text } });
 				await press("문자 보내기");
 				await main.findByText(text);
@@ -1915,6 +1929,70 @@ describe("앱 뼈대", () => {
 			expect(await main.findByRole("link", { name: /한강/ })).toBeInTheDocument();
 			expect(main.queryByRole("link", { name: /일상 폰/ })).toBeNull();
 		}, 20_000);
+		it("연락처에는 더한 사람만 있고, 빼도 나눈 대화는 남는다", async () => {
+			const { main, press } = await open();
+			await press("연락처");
+			expect(await main.findByText("연락처가 비어 있습니다.")).toBeInTheDocument();
+			await press("연락처 추가", within(main.getByText("연락처가 비어 있습니다.").parentElement!) as never);
+			const ask = within(await screen.findByRole("dialog", { name: "연락처 추가" }));
+			await fireEvent.input(ask.getByRole("searchbox"), { target: { value: "min" } });
+			expect(ask.queryByRole("checkbox", { name: /Yuna/ })).toBeNull();
+			await fireEvent.click(ask.getByRole("checkbox", { name: /Minji/ }));
+			await press("1명 추가", ask as never);
+			await press(/^Minji/);
+			await press("대화하기");
+			await fireEvent.input(await main.findByRole("textbox", { name: "문자" }), { target: { value: "안녕" } });
+			await press("문자 보내기");
+			await main.findByText("안녕");
+			await waitFor(() => expect(main.getByRole("button", { name: "문자 보내기" })).toBeInTheDocument(), { timeout: 8000 });
+			await press("홈으로");
+			await press("폰 설정");
+			await press("Minji, 연락처에서 빼기");
+			expect(await main.findByText("연락처가 비어 있습니다.")).toBeInTheDocument();
+			await press("홈으로");
+			await press(/^문자/);
+			expect(await main.findByRole("button", { name: /^Minji/ })).toBeInTheDocument();
+		}, 20_000);
+		it("프로필을 고치고, 누르면 한 번 AI가 글만 꾸민다", async () => {
+			const { transport, main, press } = await open();
+			const decorate = vi.spyOn(transport.commands, "phoneProfileGenerateV1");
+			await press("연락처");
+			await press(/^나|Me/);
+			expect(main.queryByRole("button", { name: "대화하기" })).toBeNull();
+			await press("프로필 편집");
+			const form = within(await screen.findByRole("dialog", { name: "프로필 편집" }));
+			await fireEvent.input(form.getByRole("textbox", { name: "프로필 음악" }), { target: { value: "봄날" } });
+			await press("저장", form as never);
+			expect(await main.findByText("봄날")).toBeInTheDocument();
+			await press("AI로 꾸미기");
+			expect(await main.findByText("비 오는 날이 좋아")).toBeInTheDocument();
+			expect(main.getByText("Rain")).toBeInTheDocument();
+			expect(decorate).toHaveBeenCalledTimes(1);
+			const me = (await transport.commands.storyListPeopleV1(false)).find(p => p.id === "person-me")!;
+			expect(JSON.parse(me.metaJson).phoneProfile).toMatchObject({ status: "비 오는 날이 좋아", song: { title: "Rain", artist: "" }, cover: null });
+		});
+		it("폰 설정에서 모양을 바꾸고, 페르소나의 대화방을 한꺼번에 지운다", async () => {
+			const transport = createMockTransport();
+			const c = transport.commands;
+			await c.storyCreateV1({ id: "daily-person-me", title: "폰", personaId: "person-me", clockDriver: "realtime", initialClockAtMs: "0", metaJson: JSON.stringify({ daily: true }) });
+			for (const id of ["person-minji", "person-yuna"]) {
+				await c.storyAddCastMemberV1("daily-person-me", id);
+				const { channel } = await c.surfaceUpsertThreadV1({ storyId: "daily-person-me", channel: "dm:new", surfaceKind: "dm", title: id === "person-yuna" ? "Yuna" : "Minji", participantIds: ["person-me", id], muted: false });
+				await c.storyAppendEventV1({ storyId: "daily-person-me", channel, kind: "user", actorId: "person-me", audienceIds: ["person-me", id], body: "안녕" });
+			}
+			const clear = vi.spyOn(c, "threadClearV1");
+			const { main, press } = await open(transport);
+			await press("폰 설정");
+			await fireEvent.click(await main.findByRole("radio", { name: "다크" }));
+			await waitFor(() => expect(main.getByRole("region", { name: "디자인" }).closest("[data-mode]")).toHaveAttribute("data-mode", "dark"));
+			await press(/연락처 2 · 대화방 2 · 문자 2/);
+			for (const name of ["Minji", "Yuna"]) await fireEvent.click(await main.findByRole("checkbox", { name: `${name} 선택` }));
+			await press("대화방 삭제");
+			await press("삭제", within(await screen.findByRole("dialog", { name: "대화방 2개를 삭제할까요?" })) as never);
+			expect(await main.findByText("대화방이 없습니다.")).toBeInTheDocument();
+			expect(clear).toHaveBeenCalledTimes(1);
+			expect((await c.storyTimelinePageV1({ storyId: "daily-person-me", limit: 9 })).events).toHaveLength(0);
+		});
 		it("이야기에서 있었던 일을 알려 주면 일상 폰의 기억이 된다", async () => {
 			history.replaceState(null, "", "#/story/story-root");
 			const transport = createMockTransport();

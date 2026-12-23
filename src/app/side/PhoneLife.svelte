@@ -19,7 +19,7 @@
 	let { story }: { story: Story } = $props();
 	const app = useApp();
 	const { commands } = app;
-	const people = $derived(app.castOf(story.id).flatMap(id => app.person(id) ?? []));
+	const people = $derived(app.contactsOf(story.id).flatMap(id => app.person(id) ?? []));
 	let routines = $state.raw<Routine[]>([]);
 	let policy = $state.raw<Policy | null>(null);
 	let plans = $state.raw<Plan[]>([]);

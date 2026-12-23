@@ -68,7 +68,7 @@ fn routine_v1(r: q::RoutineRecord) -> Result<CharacterRoutineV1, IpcErrorV1> {
     })
 }
 
-fn sanitize_stem(raw: &str, fallback: &str) -> String {
+pub(super) fn sanitize_stem(raw: &str, fallback: &str) -> String {
     let cleaned: String = raw
         .chars()
         .map(|c| if c.is_alphanumeric() || matches!(c, '-' | '_' | ' ') { c } else { '_' })
@@ -199,19 +199,6 @@ pub async fn surface_mark_thread_read_v1(state: State<'_, AppState>, input: Mark
         .await
         .map_err(|e| track(&state, e))?;
     thread_v1(row)
-}
-
-#[tauri::command]
-#[specta::specta]
-pub async fn surface_delete_thread_v1(state: State<'_, AppState>, input: DeleteThreadInputV1) -> Result<(), IpcErrorV1> {
-    let store = ready(&state)?.operation().await;
-    let sid = required(input.story_id)?;
-    let tid = required(input.thread_id)?;
-    store
-        .db
-        .execute_write(move |tx| s::delete_thread(tx, &sid, &tid))
-        .await
-        .map_err(|e| track(&state, e))
 }
 
 #[tauri::command]

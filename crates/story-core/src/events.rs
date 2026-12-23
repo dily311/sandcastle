@@ -224,6 +224,33 @@ pub fn mutate_event(
     Ok(e)
 }
 
+/// Deletes many entries at once. What is worked out from the whole story is worked out once, at the end.
+pub fn delete_events(
+    tx: &Transaction<'_>,
+    hook: &dyn EventMutationHook,
+    id: &str,
+    seqs: &[i64],
+) -> Result<()> {
+    tip_seq(tx, id)?;
+    let mut last = None;
+    for &seq in seqs {
+        last = Some((
+            seq,
+            change_one(tx, hook, id, seq, EventMutation::SoftDelete)?,
+        ));
+    }
+    if let Some((seq, new_rev)) = last {
+        let ctx = MutationContext {
+            branch_id: id,
+            seq,
+            new_rev,
+            is_delete: true,
+        };
+        hook.after_event_mutated(tx, &ctx)?;
+    }
+    Ok(())
+}
+
 pub fn purge_family(
     tx: &Transaction<'_>,
     hook: &dyn EventMutationHook,
@@ -257,6 +284,25 @@ fn mutate_one(
     seq: i64,
     op: EventMutation,
 ) -> Result<EventRecord> {
+    let is_delete = matches!(op, EventMutation::SoftDelete | EventMutation::Purge);
+    let new_rev = change_one(tx, hook, id, seq, op)?;
+    let ctx = MutationContext {
+        branch_id: id,
+        seq,
+        new_rev,
+        is_delete,
+    };
+    hook.after_event_mutated(tx, &ctx)?;
+    winner(tx, id, seq)
+}
+/// Leaves `after_event_mutated` to the caller. Returns the new revision.
+fn change_one(
+    tx: &Transaction<'_>,
+    hook: &dyn EventMutationHook,
+    id: &str,
+    seq: i64,
+    op: EventMutation,
+) -> Result<i64> {
     let e = winner(tx, id, seq)?;
     if e.purged || (e.deleted && !matches!(op, EventMutation::Purge)) {
         return Err(EVENT_NOT_FOUND);
@@ -348,12 +394,11 @@ fn mutate_one(
             Ok(())
         })?;
     }
-    hook.after_event_mutated(tx, &ctx)?;
     tx.execute(
         "UPDATE story SET updated_at=?,cache_epoch=cache_epoch+1 WHERE id=?",
         params![now_ms(), id],
     )?;
-    winner(tx, id, seq)
+    Ok(new_rev)
 }
 
 /// `reasoning` belongs to the try on screen. That of the others waits under their numbers.

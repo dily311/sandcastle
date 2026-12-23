@@ -55,7 +55,7 @@ async fn paid<T>(store: &StoryStore, profile: &str, pricing: p::Pricing, estimat
     reply.map(|(value, _)| value).map_err(|err| provider_error(err.error))
 }
 
-struct Chosen {
+pub(crate) struct Chosen {
     profile: p::ProviderProfile,
     key: Option<String>,
     model: String,
@@ -72,7 +72,7 @@ async fn choose(store: &StoryStore, choice: &MediaChoiceV1) -> s::Result<Chosen>
     Ok(Chosen { profile, key, model, pricing })
 }
 
-async fn write_text(store: &StoryStore, chosen: &Chosen, system: String, text: String) -> s::Result<String> {
+pub(crate) async fn write_text(store: &StoryStore, chosen: &Chosen, system: String, text: String) -> s::Result<String> {
     let counter = p::TokenCounter::new(&chosen.profile.provider_kind, &chosen.model);
     let (fixed, input) = (counter.count(&system).saturating_add(16), counter.count(&text).saturating_add(16));
     let output = chosen.profile.max_output_tokens;
@@ -375,15 +375,13 @@ pub async fn describe_scene(store: &StoryStore, story: String, seq: i64) -> s::R
 
 /// Writes what happened in the chapter that starts at `seq`. 0 is what came before the first one. Asked for by a press, so it needs no switch.
 pub async fn summarize_chapter(store: &StoryStore, story: String, seq: i64, profile_id: String, model: Option<String>) -> s::Result<String> {
-    let settings = store.settings.get();
     let chosen = asked(store, profile_id, model).await?;
     let prompts = crate::generation::utility_prompts(store, Some(story.clone())).await?;
     let chapter = store.db.execute_read(move |tx| crate::generation::chapter_text(tx, &story, seq)).await?;
     if chapter.is_empty() {
         return Err(s::INVALID);
     }
-    let language = if settings.language == "en" { "English" } else { "Korean" };
-    let system = prompts.chapter_summary.replace("{{language}}", language);
+    let system = prompts.chapter_summary.replace("{{language}}", app_language(store));
     write_text(store, &chosen, system, chapter).await
 }
 
@@ -414,13 +412,29 @@ pub async fn aside(store: &StoryStore, input: AsideInputV1) -> s::Result<String>
     }
     write_text(store, &chosen, system, text).await
 }
-async fn asked(store: &StoryStore, profile_id: String, model: Option<String>) -> s::Result<Chosen> {
+pub(crate) async fn asked(store: &StoryStore, profile_id: String, model: Option<String>) -> s::Result<Chosen> {
     let choice = MediaChoiceV1 {
         enabled: true,
         profile_id: Some(profile_id),
         model: model.unwrap_or_default(),
     };
     choose(store, &choice).await
+}
+
+/// The language of the app, as prompts name it.
+pub(crate) fn app_language(store: &StoryStore) -> &'static str {
+    if store.settings.get().language == "en" {
+        "English"
+    } else {
+        "Korean"
+    }
+}
+/// Who someone is, for requests that are about them.
+pub(crate) fn card_words(person: &s::PersonRecord) -> String {
+    let card: serde_json::Value = serde_json::from_str(&person.card_json).unwrap_or_default();
+    let data = card.get("data").filter(|d| d.is_object()).unwrap_or(&card);
+    let told = ["description", "personality", "scenario"].iter().filter_map(|k| data[k].as_str());
+    format!("{}\n{}", person.name, told.collect::<Vec<_>>().join("\n"))
 }
 
 #[derive(serde::Deserialize)]
@@ -488,22 +502,11 @@ pub async fn write_routine(store: &StoryStore, story: String, person: String, pr
             if !s::schedule::list_routines(tx, &id, Some(&who))?.is_empty() {
                 return Ok(None);
             }
-            let (name, raw): (String, String) = tx.query_row("SELECT name,card_json FROM person WHERE id=? AND deleted_at IS NULL", [&who], |r| {
-                Ok((r.get(0)?, r.get(1)?))
-            })?;
-            let card: serde_json::Value = serde_json::from_str(&raw).unwrap_or_default();
-            let data = card.get("data").filter(|d| d.is_object()).unwrap_or(&card);
-            let told = ["description", "personality", "scenario"]
-                .iter()
-                .filter_map(|k| data[k].as_str())
-                .collect::<Vec<_>>();
-            Ok(Some(format!("{name}\n{}", told.join("\n"))))
+            Ok(Some(card_words(&s::person(tx, &who)?)))
         })
         .await?;
     let Some(card) = card else { return Ok(0) };
-    let settings = store.settings.get();
-    let language = if settings.language == "en" { "English" } else { "Korean" };
-    let system = prompts.routine.replace("{{language}}", language);
+    let system = prompts.routine.replace("{{language}}", app_language(store));
     let raw = write_text(store, &chosen, system, card).await?;
     let rows = habits(&raw).ok_or(Domain("ROUTINE_UNREADABLE"))?;
     let count = rows.len() as u32;

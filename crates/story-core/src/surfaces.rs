@@ -238,20 +238,6 @@ pub fn mark_thread_read(
         .ok_or(StoryCoreError::Domain("THREAD_NOT_FOUND"))
 }
 
-pub fn delete_thread(tx: &Transaction<'_>, story_id: &str, thread_id: &str) -> Result<()> {
-    story(tx, story_id)?;
-    let n = tx.execute(
-        "UPDATE story_threads SET deleted_at = ?3, updated_at = ?3
-         WHERE id = ?1 AND story_id = ?2 AND deleted_at IS NULL",
-        params![thread_id, story_id, now_ms()],
-    )?;
-    if n == 0 {
-        return Err(StoryCoreError::Domain("THREAD_NOT_FOUND"));
-    }
-    bump_revision(tx)?;
-    Ok(())
-}
-
 pub struct ThreadInput {
     pub id: Option<String>,
     pub story_id: String,

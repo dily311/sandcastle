@@ -46,6 +46,8 @@ pub struct UtilityPromptsV1 {
     pub aside: String,
     /// Asks for a week as JSON. The card of the person follows.
     pub routine: String,
+    /// Asks for words as JSON. The card of the person and what they lived through follow.
+    pub phone_profile: String,
     /// Used on the phone while people talk by voice.
     pub call: String,
     /// Used in phone chats.
@@ -75,6 +77,7 @@ impl Default for UtilityPromptsV1 {
             chapter_summary: "Summarize this chapter of a story in {{language}}, in at most eight sentences, in the past tense. Keep who did and said what, what changed between people, promises, places, and anything a later chapter may need. Only what happened: no judgement, no guesses, no heading. Output only the summary.".into(),
             aside: "You help with a story. Do what the message asks, using the story so far when it is given. Output only what was asked for, in the language of the request.".into(),
             routine: "Write the ordinary week of this person as a JSON array of 3 to 8 objects: {\"days\":[1,2,3,4,5],\"from\":\"09:00\",\"to\":\"18:00\",\"status\":\"busy\",\"place\":\"\",\"label\":\"\"}. days: 1 is Monday, 7 is Sunday. status: busy (cannot answer the phone), sleep, or free. Include sleep. Times do not overlap on one day; a night may end after midnight. label and place are a few words in {{language}}. Follow the person's job, age, and habits; guess modestly what is not said. Output only the JSON.".into(),
+            phone_profile: "Write the messenger profile this person would set for themselves right now, as one JSON object: {\"status\":\"\",\"note\":\"\",\"songTitle\":\"\",\"songArtist\":\"\"}. status: the line under their name, at most 20 characters. note: a small note on the wall of the profile, one or two short lines. songTitle and songArtist: a song they would show there. Write in {{language}} and in their own voice. Let their mood after what happened lately show, but tell nothing they would keep from the people who can see it. Output only the JSON.".into(),
             call: "This is a voice call. Write only what the speaker says aloud, one or two short spoken sentences, without narration, actions, quotation marks, tags, or pictures. Sounds heard over the phone may stand in parentheses.".into(),
             transfer: "Money can be sent in this chat by writing <transfer amount=\"10000\">memo</transfer>, with a whole amount in won. To answer money you were sent, write <transfer amount=\"10000\" status=\"accepted\"></transfer> or status=\"returned\". Send money only when it truly fits the moment, never as a habit.".into(),
             image_prompt: "Describe the last moment of this scene as one English image prompt of comma-separated phrases: who is visible, looks, clothes, pose, expression, place, light, and mood. Leave out names, dialogue, and anything unseen. Output only the prompt.".into(),
@@ -394,6 +397,7 @@ pub struct UtilityPromptsPatchV1 {
     pub chapter_summary: Option<String>,
     pub aside: Option<String>,
     pub routine: Option<String>,
+    pub phone_profile: Option<String>,
     pub call: Option<String>,
     pub transfer: Option<String>,
 }

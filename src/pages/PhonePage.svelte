@@ -36,25 +36,9 @@
 		align-items: center;
 		justify-content: center;
 		min-height: 0;
-		padding: var(--space-2) var(--space-3) var(--space-5);
 	}
 	.device {
-		width: 24rem;
-		height: min(48rem, 100%);
-		overflow: hidden;
-		border: 0.5rem solid var(--text-primary);
-		border-radius: 2.5rem;
-	}
-	/* On a phone, the phone is the screen. */
-	@media (max-width: 900px) {
-		.page {
-			padding: 0;
-		}
-		.device {
-			width: 100%;
-			height: 100%;
-			border: 0;
-			border-radius: 0;
-		}
+		width: 100%;
+		height: 100%;
 	}
 </style>

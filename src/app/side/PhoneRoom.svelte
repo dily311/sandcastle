@@ -44,8 +44,9 @@
 		/** Shows when people are free. */
 		onlife: () => void;
 		onopen: (thread: Thread) => void;
+		onprofile: (person: string) => void;
 	}
-	let { story, thread, onback, oncall = null, onchanged, onlife, onopen }: Props = $props();
+	let { story, thread, onback, oncall = null, onchanged, onlife, onopen, onprofile }: Props = $props();
 	const app = useApp();
 	const others = untrack(() => othersIn(story, thread));
 	const room = createTimeline(app, untrack(() => story.id), { channel: untrack(() => thread.channel), others });
@@ -196,7 +197,8 @@
 	]);
 
 	const look = $derived(roomLook(story, thread.channel));
-	const wall = $derived(look.image ? app.pictures.url(look.image) : null);
+	const picture = $derived(look.image ?? (look.ground ? null : app.phoneLook(story.personaId).room));
+	const wall = $derived(picture ? app.pictures.url(picture) : null);
 	let inviting = $state(false);
 	let walling = $state(false);
 	/** Messages marked for a picture, while they are being marked. */
@@ -222,17 +224,7 @@
 	async function clear() {
 		if ((await ask({ kind: "confirm", title: t("room.clearTitle"), body: t("room.clearBody"), yes: t("stories.deleteConfirm"), no: t("common.cancel") })) === null) return;
 		if (room.writing) await room.stop();
-		try {
-			await room.clear();
-			for (const one of waiting) await app.later.remove(one);
-			await app.commands.surfaceDeleteThreadV1({ storyId: story.id, threadId: thread.id });
-			await app.patchStoryMeta(story.id, withRoom(story, thread.channel, null));
-			app.unsent.set(KEY, "");
-			app.touch();
-			onback();
-		} catch (error) {
-			showError(t("error.delete"), error);
-		}
+		if (await app.clearRooms(story.id, [thread.channel])) onback();
 	}
 	const roomItems = $derived<MenuItem[]>([
 		{ label: t("room.members"), icon: "userPlus", run: () => (inviting = true) },
@@ -287,8 +279,8 @@
 
 <header>
 	<IconButton icon="back" label={t("phone.back")} onclick={onback} />
-	{#if people[0]}<Face person={people[0]} size="1.75rem" />{/if}
-	<b>{thread.title}</b>
+	{#if people.length === 1}<button type="button" class="who" title={t("profile.open")} onclick={() => onprofile(people[0].id)}><Face person={people[0]} size="1.75rem" /><b>{thread.title}</b></button>
+	{:else}{#if people[0]}<Face person={people[0]} size="1.75rem" />{/if}<b>{thread.title}</b>{/if}
 	<span class="end">
 		<IconButton icon="search" label={t("search.title")} onclick={() => app.search(story.id)} />
 		<IconButton icon={thread.muted ? "bellOff" : "bell"} label={t(thread.muted ? "room.unmute" : "room.mute")} onclick={mute} />
@@ -305,7 +297,7 @@
 		{:else}<Markdown text={event.body} />{/if}
 	</div>
 {/snippet}
-<div class="messages" class:shooting class:walled={!!look.image} bind:this={list} style:background-color={look.ground && !look.image ? `var(--${look.ground}-soft)` : null} {@attach paper}>
+<div class="messages" class:shooting class:walled={!!picture} bind:this={list} style:background-color={look.ground && !look.image ? `var(--${look.ground}-soft)` : null} {@attach paper}>
 	{#each room.events as event, i (event.seq)}
 		{@const mine = room.mine(event)}
 		{@const at = Number(event.atMs)}
@@ -430,6 +422,15 @@
 		white-space: pre-wrap;
 		overflow-wrap: anywhere;
 		user-select: text;
+	}
+	.who {
+		display: flex;
+		align-items: center;
+		gap: var(--space-2);
+		min-width: 0;
+		padding: 0;
+		border: 0;
+		background: transparent;
 	}
 	.end {
 		display: flex;
@@ -661,7 +662,7 @@
 	}
 	.bubble {
 		padding: 0.375rem var(--space-3);
-		border-radius: var(--radius-sm);
+		border-radius: var(--bubble);
 		background: var(--bg-sunken);
 		overflow-wrap: anywhere;
 	}

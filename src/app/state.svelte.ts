@@ -18,7 +18,7 @@ import { asPng, base64, pick, saveFile, shrink, stage } from "./files";
 import { createFonts } from "./fonts";
 import { createLibrary } from "./library.svelte";
 import { createLayout } from "./layout.svelte";
-import { assetsOf, dailyId, castOrderOf, CAUGHT_UP, fillNames, generationOf, greetingsOf, hostIdOf, hostTieOf, isDaily, isFromDaily, isSeen, isCopy, parse, tellingOf, type View } from "./people";
+import { assetsOf, dailyId, hiddenContactsOf, phoneProfileOf, type PhoneLook, type PhoneProfile, phoneLookOf, castOrderOf, CAUGHT_UP, fillNames, generationOf, greetingsOf, hostIdOf, hostTieOf, isDaily, isFromDaily, isSeen, isCopy, parse, tellingOf, type View } from "./people";
 import { createOutreach } from "./outreach.svelte";
 import { createPictures } from "./pictures";
 import { createMarks } from "./marks.svelte";
@@ -257,6 +257,74 @@ export function createApp(transport: TaskTransport) {
 			return making;
 		},
 
+		/** Who can be written to on the phone of a story. */
+		contactsOf(id: string): string[] {
+			const story = stories.find(s => s.id === id);
+			const hidden = story && isDaily(story) ? hiddenContactsOf(story) : [];
+			return castOf(id).filter(person => !hidden.includes(person));
+		},
+		async addContacts(id: string, who: string[]) {
+			for (const person of who) if (!castOf(id).includes(person)) await this.addCast(id, person);
+			const hidden = hiddenContactsOf(this.story(id) ?? { metaJson: "{}" });
+			if (hidden.some(person => who.includes(person))) await this.patchStoryMeta(id, { contacts: { hidden: hidden.filter(person => !who.includes(person)) } });
+		},
+		/** Off the list. They stay in the story behind it, where the earlier talks are. */
+		async removeContact(id: string, person: string) {
+			const hidden = hiddenContactsOf(this.story(id) ?? { metaJson: "{}" });
+			await this.patchStoryMeta(id, { contacts: { hidden: [...new Set([...hidden, person])] } });
+		},
+		/** The look belongs to the persona, so all of their phones wear it. */
+		phoneLook: (persona: string | null) => phoneLookOf(stories.find(s => isDaily(s) && s.personaId === persona)),
+		async changePhoneLook(persona: string, change: Partial<PhoneLook>) {
+			const daily = await this.ensureDaily(persona);
+			if (daily) await this.patchStoryMeta(daily.id, { phoneLook: { ...this.phoneLook(persona), ...change } });
+		},
+		async savePhoneProfile(id: string, personId: string, change: Partial<PhoneProfile>) {
+			const [story, person] = [this.story(id), people.find(p => p.id === personId)];
+			if (!story || !person) return;
+			const next = { ...phoneProfileOf(story, person), ...change };
+			if (isDaily(story)) return this.savePerson(personId, { metaJson: JSON.stringify({ ...parse(person.metaJson), phoneProfile: next }) });
+			const { phoneProfiles } = parse(story.metaJson);
+			await this.patchStoryMeta(id, { phoneProfiles: { ...(typeof phoneProfiles === "object" ? phoneProfiles : null), [personId]: next } });
+		},
+		/** One call. Fills in the words and leaves the picture alone. */
+		async decorateProfile(id: string, personId: string) {
+			const choice = this.generation(id);
+			if (!choice) return showInfo(t("story.noProvider"));
+			try {
+				const words = await commands.phoneProfileGenerateV1(id, personId, choice.profile.id, choice.model);
+				const [story, person] = [this.story(id), people.find(p => p.id === personId)];
+				if (!story || !person) return;
+				const { status, note, song } = phoneProfileOf(story, person);
+				const newSong = words.songTitle ? { title: words.songTitle, artist: words.songArtist ?? "" } : song;
+				await this.savePhoneProfile(id, personId, { status: words.status ?? status, note: words.note ?? note, song: newSong });
+			} catch (error) {
+				showError(t("error.profile"), error);
+			}
+		},
+		/** Takes whole rooms away, with what was about to be said in them. */
+		async clearRooms(id: string, channels: string[]) {
+			const scopes = channels.map(channel => `story:${id}:${channel}`);
+			for (const task of tasks.snapshot?.tasks ?? []) if (scopes.includes(task.scopeKey ?? "") && (task.status === "pending" || task.status === "running")) await tasks.cancel(task.id, task.version);
+			try {
+				await commands.threadClearV1(id, channels);
+				for (const channel of channels) this.unsent.set(`${id}/${channel}`, "");
+				await rereadStory(id);
+				changes++;
+				return true;
+			} catch (error) {
+				showError(t("error.delete"), error);
+				return false;
+			}
+		},
+		async exportRoom(id: string, channel: string, format: "txt" | "md" | "jsonl") {
+			try {
+				const file = await commands.threadExportV1(id, channel, format);
+				await saveFile(file.fileName, new Blob([Uint8Array.from(atob(file.payloadBase64), c => c.charCodeAt(0))], { type: file.mimeType }));
+			} catch (error) {
+				showError(t("error.export"), error);
+			}
+		},
 		/** Opens a room on the phone it belongs to. */
 		openPhone(story: string, channel: string | null) {
 			const persona = stories.find(s => s.id === story)?.personaId;
@@ -271,7 +339,7 @@ export function createApp(transport: TaskTransport) {
 			if (!daily) return showInfo(t("phone.needsPersona"));
 			try {
 				const known = (await commands.surfaceListThreadsV1(daily.id, persona.id)).find(x => x.surfaceKind === "dm" && x.participantIds.includes(person));
-				if (!known && !castOf(daily.id).includes(person)) await this.addCast(daily.id, person);
+				await this.addContacts(daily.id, [person]);
 				const thread = known ?? (await commands.surfaceUpsertThreadV1({ storyId: daily.id, channel: "dm:new", surfaceKind: "dm", title: people.find(p => p.id === person)?.name ?? "", participantIds: [persona.id, person], muted: false }));
 				this.openPhone(daily.id, thread.channel);
 			} catch (error) {
@@ -302,7 +370,7 @@ export function createApp(transport: TaskTransport) {
 			const daily = story.personaId && (await this.ensureDaily(story.personaId));
 			if (!daily) return false;
 			try {
-				for (const id of who) if (!castOf(daily.id).includes(id)) await this.addCast(daily.id, id);
+				await this.addContacts(daily.id, who);
 				const fact = await commands.memoryUpsertWorldFactV1({ storyId: daily.id, kind: "event", factKey: `story:${story.id}`, title: story.title, detail: text, originSeq: "0", storyDate: new Date().toLocaleDateString("sv"), witnessIds: [story.personaId!, ...who] });
 				await commands.memoryMutateItemV1({ storyId: daily.id, kind: "world_fact", itemId: fact.id, action: { action: "pin" } });
 				changes++;

@@ -16,7 +16,7 @@
 	const { commands } = app;
 	const CHANNEL = "feed";
 	const LIKE = "like";
-	const people = $derived([story.personaId, ...app.castOf(story.id)].flatMap(id => app.person(id) ?? []));
+	const people = $derived([story.personaId, ...app.contactsOf(story.id)].flatMap(id => app.person(id) ?? []));
 	const everyone = $derived(people.map(p => p.id));
 	let posts = $state.raw<Post[]>([]);
 	let loaded = $state(false);

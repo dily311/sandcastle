@@ -14,7 +14,10 @@
 	/** A new group, or who is in the one given. From a room of two the other one comes along. */
 	let { story, from, onmade, onclose }: { story: Story; from?: Thread; onmade: (thread: Thread) => void; onclose: () => void } = $props();
 	const app = useApp();
-	const people = $derived(isDaily(story) ? app.people.filter(p => p.kind === "character").toSorted((a, b) => byName(a.name, b.name)) : app.castOf(story.id).flatMap(id => app.person(id) ?? []));
+	const people = $derived.by(() => {
+		const known = [...new Set([...app.contactsOf(story.id), ...(from ? othersIn(story, from) : [])])].flatMap(id => app.person(id) ?? []);
+		return isDaily(story) ? known.toSorted((a, b) => byName(a.name, b.name)) : known;
+	});
 	const group = $derived(from?.surfaceKind === "group" ? from : undefined);
 	let picked = $state<string[]>(untrack(() => (from ? othersIn(story, from) : [])));
 	let name = $state(untrack(() => (from?.surfaceKind === "group" ? from.title : "")));
@@ -25,7 +28,6 @@
 		e.preventDefault();
 		if (picked.length < FEWEST || !story.personaId) return;
 		try {
-			for (const id of picked) if (!app.castOf(story.id).includes(id)) await app.addCast(story.id, id);
 			if (group) {
 				const members = [...new Set([...group.participantIds, ...picked])];
 				const left = members.filter(id => id !== story.personaId && !picked.includes(id));

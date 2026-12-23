@@ -4,7 +4,7 @@
 	import PromptField from "./PromptField.svelte";
 	import Section from "./Section.svelte";
 
-	const keys = ["proactiveDm", "routine", "call", "transfer", "stickers", "handoffRecap"] as const;
+	const keys = ["proactiveDm", "routine", "phoneProfile", "call", "transfer", "stickers", "handoffRecap"] as const;
 </script>
 
 <Section title={t("settings.phone")} lead={t("settings.phoneLead")}>
