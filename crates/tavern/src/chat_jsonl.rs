@@ -24,6 +24,7 @@ pub struct TavernChatMessage {
     pub swipes: Vec<String>,
     pub swipe_id: usize,
     pub at_ms: Option<i64>,
+    pub reasoning: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -197,6 +198,12 @@ pub fn parse_chat_jsonl(bytes: &[u8]) -> Result<TavernChatLog> {
             swipes,
             swipe_id,
             at_ms,
+            reasoning: obj
+                .get("extra")
+                .and_then(|extra| extra.get("reasoning"))
+                .and_then(Value::as_str)
+                .filter(|text| !text.trim().is_empty())
+                .map(str::to_owned),
         });
     }
 
@@ -233,6 +240,9 @@ pub fn export_chat_jsonl(log: &TavernChatLog) -> Result<String> {
             "mes": msg.mes,
             "extra": {},
         });
+        if let Some(reasoning) = &msg.reasoning {
+            obj["extra"]["reasoning"] = json!(reasoning);
+        }
         if msg.swipes.len() > 1 {
             obj["swipes"] = json!(msg.swipes);
             obj["swipe_id"] = json!(msg.swipe_id);

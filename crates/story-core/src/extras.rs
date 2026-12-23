@@ -305,7 +305,7 @@ pub fn scrub_purged_lineage(
                 [&story_id],
             )?;
             tx.execute(
-                "UPDATE held_drafts SET content = '', status = 'discarded', resolved_at = ?2
+                "UPDATE held_drafts SET content = '', meta_json = '{}', status = 'discarded', resolved_at = ?2
                  WHERE story_id = ?1 AND content <> ''",
                 params![story_id, now_ms()],
             )?;

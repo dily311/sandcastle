@@ -21,6 +21,12 @@ export const attachmentsOf = (event: StoryEvent): string[] => {
 	return Array.isArray(attachments) ? attachments.filter(sha => typeof sha === "string") : [];
 };
 
+/** What the model thought for an entry, in the try that is on screen. */
+export function thoughtOf(event: StoryEvent): { text: string; ms: number } | null {
+	const kept = parse(event.metaJson).reasoning as { text?: unknown; ms?: unknown } | undefined;
+	return typeof kept?.text === "string" && kept.text ? { text: kept.text, ms: Number(kept.ms) || 0 } : null;
+}
+
 /** A conversation outside the scene, and who the person talks to there. */
 export interface Room {
 	channel: string;
@@ -41,7 +47,7 @@ export function createTimeline(app: AppState, id: string, room?: Room) {
 	let drafts = $state.raw<HeldDraft[]>([]);
 	let chapters = $state.raw<Chapter[]>([]);
 	/** Stays until the finished reply is in the list, so the text never blinks. After a stop it is the only full copy. */
-	let live = $state.raw<{ task: string; text: string } | null>(null);
+	let live = $state.raw<{ task: string; text: string; thought: string } | null>(null);
 	/** Entries as they look, with display regexes and story cards. */
 	let looks = $state.raw(new Map<string, Node[]>());
 	let liveLook = $state.raw<{ text: string; nodes: Node[] } | null>(null);
@@ -73,9 +79,9 @@ export function createTimeline(app: AppState, id: string, room?: Room) {
 		if (latest.status !== "interrupted" && !watched.has(latest.id)) return null;
 		const saved = latest.attempts.at(-1)?.checkpointText ?? "";
 		const seen = live?.task === latest.id ? live.text : "";
-		// What another try or an addition had written cannot stand on its own. A draft is already in the field.
+		// A draft is already in the field.
 		if (act?.mode === "ghostwrite" && latest.status === "cancelled") return null;
-		return { status: latest.status, error: latest.error, text: act ? "" : seen.length > saved.length ? seen : saved };
+		return { status: latest.status, error: latest.error, text: seen.length > saved.length ? seen : saved, thought: live?.task === latest.id ? live.thought : "", act: act?.mode ?? null };
 	});
 	/** Also between the end of a reply and its arrival in the list, so that nothing old shows in between. */
 	const active = $derived(busy(latest) || (latest?.status === "completed" && live?.task === latest.id));
@@ -84,10 +90,10 @@ export function createTimeline(app: AppState, id: string, room?: Room) {
 	$effect(() => {
 		if (!latest || !busy(latest)) return;
 		const task = latest.id;
-		const text = tasks.progress.get(task)?.cumulativeText;
+		const progress = tasks.progress.get(task);
 		untrack(() => {
 			watched.add(task);
-			if (text || live?.task !== task) live = { task, text: text ?? "" };
+			if (progress || live?.task !== task) live = { task, text: progress?.cumulativeText ?? "", thought: progress?.reasoning ?? "" };
 		});
 	});
 	$effect(() => {
@@ -234,6 +240,10 @@ export function createTimeline(app: AppState, id: string, room?: Room) {
 			if (stopped || act?.mode === "continue" || act?.mode === "ghostwrite") return null;
 			return live?.text ?? (starting ? "" : null);
 		},
+		/** What the model has thought so far. */
+		get liveThought() {
+			return live?.thought ?? "";
+		},
 		/** What is being added to an entry. */
 		get addition() {
 			return active && act?.mode === "continue" ? { seq: act.seq, text: live?.text ?? "" } : null;
@@ -361,13 +371,24 @@ export function createTimeline(app: AppState, id: string, room?: Room) {
 			if (latest && busy(latest)) await tasks.cancel(latest.id, latest.version);
 		},
 		dismiss: settle,
+		/** Asks for what was stopped once more. */
+		async again() {
+			const mode = stopped?.act;
+			if (mode) await this.act(mode);
+			else await this.send("", null);
+		},
 		/** Out of sight until the story is opened again. Nothing is decided about it. */
 		hide: (draft: HeldDraft) => void hidden.add(draft.id),
 		/** Puts what a stopped reply had written into the story. */
 		async keep(to: string | null) {
 			if (!stopped?.text) return;
+			const { text, thought } = stopped;
+			const metaJson = thought && JSON.stringify({ reasoning: { text: thought, ms: 0 } });
 			try {
-				await commands.storyAppendEventV1({ storyId: id, channel, kind: "assistant", actorId: asked()?.narrator ? null : (to ?? cast[0] ?? null), audienceIds: audience(), body: stopped.text });
+				if (act?.mode === "continue") {
+					const event = events.find(e => e.seq === act.seq);
+					if (event) await commands.storyMutateEventV1({ storyId: id, seq: event.seq, mutation: { op: "editBody", body: `${event.body} ${text}` } });
+				} else await commands.storyAppendEventV1({ storyId: id, channel, kind: "assistant", actorId: asked()?.narrator ? null : (to ?? cast[0] ?? null), audienceIds: audience(), body: text, metaJson: metaJson || null });
 				await refresh();
 				await settle();
 			} catch (error) {

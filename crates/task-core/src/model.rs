@@ -304,6 +304,8 @@ pub struct ProgressSnapshot {
     pub current: u32,
     pub total: Option<u32>,
     pub cumulative_text: String,
+    /// What was thought before the text. Empty when there is nothing to show.
+    pub reasoning: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

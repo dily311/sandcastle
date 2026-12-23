@@ -161,7 +161,7 @@ async fn hard_stop_before_stream_and_disjoint_history() -> Result<()> {
     let mut output = String::new();
     for budget in [999, 1299] {
         x.max_context_tokens = budget + 2000;
-        let result = stream_planned(&fake, &zones, &x, &mut |s| output.push_str(s)).await;
+        let result = stream_planned(&fake, &zones, &x, &mut |s| output.push_str(s.text())).await;
         assert!(matches!(
             result,
             Err(ProviderError::ContextLimitExceeded { .. })
@@ -169,7 +169,7 @@ async fn hard_stop_before_stream_and_disjoint_history() -> Result<()> {
         assert!(output.is_empty());
     }
     x.max_context_tokens = 3300;
-    stream_planned(&fake, &zones, &x, &mut |s| output.push_str(s)).await?;
+    stream_planned(&fake, &zones, &x, &mut |s| output.push_str(s.text())).await?;
     assert_eq!(output, "ab");
     x.static_system_tokens = u32::MAX;
     assert!(matches!(

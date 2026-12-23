@@ -320,6 +320,14 @@ fn mutate_one(
                     e.body
                 }
                 EventMutation::SelectSwipe(index) => {
+                    let now: Option<u32> = tx
+                        .query_row(
+                            "SELECT swipe_index FROM event_swipes WHERE story_id=? AND seq=? AND is_active=1",
+                            params![id, seq],
+                            |r| r.get(0),
+                        )
+                        .optional()?;
+                    next_meta = now.and_then(|now| reasoning_of_try(&e.meta_json, now, index));
                     tx.execute(
                         "UPDATE event_swipes SET is_active=0 WHERE story_id=? AND seq=?",
                         params![id, seq],
@@ -346,6 +354,27 @@ fn mutate_one(
         params![now_ms(), id],
     )?;
     winner(tx, id, seq)
+}
+
+/// `reasoning` belongs to the try on screen. That of the others waits under their numbers.
+fn reasoning_of_try(meta: &str, from: u32, to: u32) -> Option<String> {
+    let mut meta: serde_json::Map<String, serde_json::Value> = serde_json::from_str(meta).ok()?;
+    let shown = meta.remove("reasoning");
+    let mut waiting = match meta.remove("otherReasoning") {
+        Some(serde_json::Value::Object(waiting)) => waiting,
+        None if shown.is_none() => return None,
+        _ => Default::default(),
+    };
+    if let Some(shown) = shown {
+        waiting.insert(from.to_string(), shown);
+    }
+    if let Some(next) = waiting.remove(&to.to_string()) {
+        meta.insert("reasoning".into(), next);
+    }
+    if !waiting.is_empty() {
+        meta.insert("otherReasoning".into(), waiting.into());
+    }
+    Some(serde_json::Value::Object(meta).to_string())
 }
 
 /// Records the change made by `write` as the next link of the event's version chain.

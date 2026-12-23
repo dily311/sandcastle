@@ -146,7 +146,7 @@ pub trait ProviderAdapter: Send + Sync {
         &self,
         request: &GenerateRequest,
         cancel: &CancellationToken,
-        sink: &mut (dyn for<'a> FnMut(&'a str) + Send),
+        sink: &mut Sink<'_>,
     ) -> CallResult {
         tokio::select! {
             biased;
@@ -155,11 +155,7 @@ pub trait ProviderAdapter: Send + Sync {
                 result.map(|_| None).map_err(ProviderCallError::uncertain),
         }
     }
-    async fn stream(
-        &self,
-        zones: &PromptZones,
-        sink: &mut (dyn for<'a> FnMut(&'a str) + Send),
-    ) -> Result<()>;
+    async fn stream(&self, zones: &PromptZones, sink: &mut Sink<'_>) -> Result<()>;
 }
 
 #[derive(Default)]
@@ -169,14 +165,10 @@ pub struct FakeProviderAdapter {
 
 #[async_trait::async_trait]
 impl ProviderAdapter for FakeProviderAdapter {
-    async fn stream(
-        &self,
-        _zones: &PromptZones,
-        sink: &mut (dyn for<'a> FnMut(&'a str) + Send),
-    ) -> Result<()> {
+    async fn stream(&self, _zones: &PromptZones, sink: &mut Sink<'_>) -> Result<()> {
         for chunk in &self.chunks {
             tokio::time::sleep(std::time::Duration::from_millis(20)).await;
-            sink(chunk)
+            sink(Piece::Text(chunk))
         }
         Ok(())
     }
@@ -186,7 +178,7 @@ pub async fn stream_planned(
     adapter: &dyn ProviderAdapter,
     zones: &PromptZones,
     input: &ContextPlanInput,
-    sink: &mut (dyn for<'a> FnMut(&'a str) + Send),
+    sink: &mut Sink<'_>,
 ) -> Result<()> {
     plan_four_buckets(input)?;
     adapter.stream(zones, sink).await
@@ -241,6 +233,8 @@ pub struct GenerateRequest {
     pub top_p: Option<f32>,
     pub top_k: Option<u32>,
     pub thinking_level: Option<String>,
+    /// Asks for what the model thinks anyway. It does not make a model think.
+    pub show_thoughts: bool,
     /// What the budget was reserved with. Without it the built-in list must know the model.
     pub pricing: Option<Pricing>,
 }

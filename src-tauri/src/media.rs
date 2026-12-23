@@ -98,11 +98,16 @@ async fn write_text(store: &StoryStore, chosen: &Chosen, system: String, text: S
     };
     let call = async {
         let mut raw = String::new();
-        let usage = adapter.stream_generate(&request, &Default::default(), &mut |delta| raw.push_str(delta)).await?;
+        let usage = adapter
+            .stream_generate(&request, &Default::default(), &mut |piece| raw.push_str(piece.text()))
+            .await?;
         Ok((raw, usage))
     };
     let raw = paid(store, &chosen.profile.id, chosen.pricing, estimate, call).await?;
-    let text = tavern::normalize_response(&raw);
+    let mut reader = store.settings.get().reasoning.reader(&chosen.model);
+    reader.push(&raw);
+    reader.finish();
+    let text = tavern::tidy(reader.answer());
     if text.is_empty() {
         return Err(Domain("PROVIDER_STREAM_ERROR"));
     }

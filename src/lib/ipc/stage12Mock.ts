@@ -142,6 +142,7 @@ export function createStage12MockHandlers(requireStoryReady: () => void): Stage1
 		disguiseTheme: "kakao",
 		textLook: { size: null, width: null, line: null, serif: false },
 		messageLook: { style: "theme", characterFace: "circle", personaFace: "circle", showTime: true, showNumber: true, showTokens: false },
+		reasoning: { view: "fold", formats: {} },
 		colorMode: "system",
 		defaultProfileId: null,
 		defaultModel: null,
@@ -253,6 +254,7 @@ export function createStage12MockHandlers(requireStoryReady: () => void): Stage1
 				disguiseTheme: patch.disguiseTheme || settings.disguiseTheme,
 				textLook: patch.textLook ? { size: null, width: null, line: null, serif: false, ...patch.textLook } : settings.textLook,
 				messageLook: { ...settings.messageLook, ...patch.messageLook },
+				reasoning: patch.reasoning ? { view: "fold", ...patch.reasoning, formats: Object.fromEntries(Object.entries(patch.reasoning.formats ?? {}).map(([model, f]) => [model, { open: "", close: "", ...f }])) } : settings.reasoning,
 				colorMode: patch.colorMode ?? settings.colorMode,
 				defaultProfileId: patch.clearDefaultProfile
 					? null

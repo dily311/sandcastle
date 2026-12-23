@@ -9,7 +9,7 @@
 	import TextField from "$/ui/TextField.svelte";
 	import { stickersOf, transfersIn, transferText, type Transfer } from "$/pages/story/rendered";
 	import Rendered from "$/pages/story/Rendered.svelte";
-	import { attachmentsOf, createTimeline } from "$/pages/story/timeline.svelte";
+	import { attachmentsOf, createTimeline, thoughtOf } from "$/pages/story/timeline.svelte";
 	import Button from "$/ui/Button.svelte";
 	import Face from "$/ui/Face.svelte";
 	import Icon from "$/ui/Icon.svelte";
@@ -246,6 +246,8 @@
 	]);
 
 	let editing = $state.raw<StoryEvent | null>(null);
+	/** What was thought for one message, being read. */
+	let thinking = $state<string | null>(null);
 	let edited = $state("");
 	const translated = new SvelteMap<string, string>();
 	const media = $derived(app.settings?.media);
@@ -270,10 +272,12 @@
 	function menuOf(event: StoryEvent): MenuItem[] {
 		const key = `${event.seq}:${event.rev}`;
 		const speaking = app.speech.speaking === key;
+		const thought = thoughtOf(event);
 		return [
 			{ label: t("entry.copy"), icon: "copy", run: () => copy(event.body) },
 			{ label: t("entry.edit"), icon: "edit", disabled: room.writing, run: () => ((edited = event.body), (editing = event)) },
 			...(room.lastReply?.seq === event.seq ? [{ label: t("phone.again"), icon: "refresh" as const, disabled: !ready, run: () => void room.act("regenerate") }] : []),
+			...(thought && app.settings?.reasoning.view !== "hidden" ? [{ label: t("thoughts.title"), icon: "book" as const, run: () => (thinking = thought.text) }] : []),
 			...(media?.translation.enabled ? [{ label: t(translated.has(key) ? "entry.original" : "entry.translate"), icon: "translate" as const, run: () => translate(event) }] : []),
 			...(media?.speech.enabled ? [{ label: t(speaking ? "entry.quiet" : "entry.speak"), icon: "speaker" as const, run: () => (speaking ? app.speech.stop() : void app.speech.say(key, event.body, event.actorId)) }] : []),
 			{ label: t("entry.delete"), icon: "trash", danger: true, separated: true, disabled: room.writing, run: async () => (await room.remove([event.seq]), app.touch()) },
@@ -329,8 +333,8 @@
 		<div class="problem" role="alert">
 			<p>{room.stopped.status === "failed" ? `${t("story.failed")} ${explain(room.stopped.error)}` : t("story.stopped")}</p>
 			<div>
-				{#if room.stopped.text}<Button onclick={() => room.keep(null)}>{t("story.keep")}</Button>{/if}
-				<Button onclick={() => room.send("", null)}>{t("story.again")}</Button>
+				{#if room.stopped.text && room.stopped.act !== "regenerate"}<Button onclick={() => room.keep(null)}>{t("story.keep")}</Button>{/if}
+				<Button onclick={() => room.again()}>{t("story.again")}</Button>
 				<Button onclick={() => room.dismiss()}>{t("common.close")}</Button>
 			</div>
 		</div>
@@ -388,6 +392,9 @@
 {#if planning}<LaterDialog {story} channel={thread.channel} to={others} text={draft} attachments={pictures} onsaved={() => (setDraft(""), app.unsent.attach(KEY, []))} onclose={() => (planning = false)} />{/if}
 {#if inviting}<GroupDialog {story} from={thread} onmade={made => (onchanged(), made.id !== thread.id && onopen(made))} onclose={() => (inviting = false)} />{/if}
 {#if walling}<RoomLookDialog {story} channel={thread.channel} people={others} onclose={() => (walling = false)} />{/if}
+{#if thinking !== null}
+	<Dialog title={t("thoughts.title")} onclose={() => (thinking = null)}><p class="thought">{thinking}</p></Dialog>
+{/if}
 {#if editing}
 	{@const event = editing}
 	<Dialog title={t("room.edit")} onclose={() => (editing = null)}>
@@ -419,6 +426,11 @@
 {/if}
 
 <style>
+	.thought {
+		white-space: pre-wrap;
+		overflow-wrap: anywhere;
+		user-select: text;
+	}
 	.end {
 		display: flex;
 		margin-left: auto;

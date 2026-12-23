@@ -500,6 +500,7 @@ async fn stage12_crud_pagination_swipes_assets_and_chat_jsonl_end_to_end() {
                         swipes: sw.into_iter().map(|x| x.body).collect(),
                         swipe_id: active,
                         at_ms: Some(ev.at_ms),
+                        reasoning: None,
                     }
                 })
                 .collect(),

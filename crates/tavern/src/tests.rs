@@ -142,12 +142,12 @@ fn split_reasoning() {
     assert_eq!(f.push("ink>secret</thi"), "");
     assert_eq!(f.push("nk>Hello<THINK>hidden"), "Hello");
     assert_eq!(f.finish(), "");
-    assert_eq!(f.unanswered(), None);
+    assert_eq!((f.thought(), f.answers()), ("secret\n\nhidden", true));
     let mut prompt = rule("x", "bad");
     prompt.prompt_only = true;
     assert_eq!(
         lint_assistant_response(
-            " <think>hi</think>x\r\n\n\nz ",
+            &normalize_response(" <think>hi</think>x\r\n\n\nz "),
             &[prompt, rule("x", "ok")],
             &Default::default(),
             false
@@ -157,41 +157,81 @@ fn split_reasoning() {
     );
 }
 
+/// The reply and the reasoning, however the text is cut.
+fn told_apart(own: Option<(&str, &str)>, text: &str) -> (String, String) {
+    let new = || StreamingThinkFilter::with(own.map(|(a, b)| (a.into(), b.into())));
+    let read = |pieces: Vec<String>| {
+        let (mut f, mut seen) = (new(), String::new());
+        for piece in pieces {
+            let more = f.push(&piece);
+            if f.took_back() {
+                seen.clear();
+            }
+            seen += &more;
+        }
+        seen += &f.finish();
+        assert_eq!(seen, f.answer());
+        (seen, f.thought().to_owned())
+    };
+    let whole = read(vec![text.into()]);
+    assert_eq!(read(text.chars().map(String::from).collect()), whole);
+    whole
+}
 #[test]
 fn reasoning_is_told_from_the_reply() {
-    let read = |text: &str| {
-        let mut f = StreamingThinkFilter::default();
-        // However it is cut, it reads the same.
-        let mut seen: String = text
-            .chars()
-            .map(|c| f.push(c.encode_utf8(&mut [0; 4])))
-            .collect();
-        seen += &f.finish();
-        let mut whole = StreamingThinkFilter::default();
-        assert_eq!(whole.push(text) + &whole.finish(), seen);
-        (seen, f.unanswered().map(str::to_owned))
-    };
+    let read = |text: &str| told_apart(None, text);
+    let both = |a: &str, b: &str| (a.to_owned(), b.to_owned());
     for tag in ["think", "Thinking", "REASONING", "thought"] {
+        let (reply, thought) = read(&format!("\n<{tag}>a < b</{tag}>안녕"));
+        assert_eq!((reply.trim(), thought.as_str()), ("안녕", "a < b"));
         assert_eq!(
-            read(&format!("\n<{tag}>a < b</{tag}>안녕")).0.trim(),
-            "안녕"
+            read(&format!("<{tag}>생각하다가 끝")),
+            both("", "생각하다가 끝")
         );
-        let cut = read(&format!("<{tag}>생각하다가 끝"));
-        assert_eq!(cut, (String::new(), Some("생각하다가 끝".into())));
-        assert_eq!(
-            normalize_response(&format!("생각만 하다가</{tag}>\n안녕")),
-            "안녕"
-        );
+        // Without the opening tag.
+        let unopened = format!("생각만 하다가</{tag}>안녕");
+        assert_eq!(read(&unopened), both("안녕", "생각만 하다가"));
+        assert_eq!(normalize_response(&unopened), "안녕");
     }
     // What someone in the story thinks stays in the story.
     let told = "그가 웃었다. <thought>거짓말이야.</thought>";
-    assert_eq!(read(told), (told.into(), None));
+    assert_eq!(read(told), both(told, ""));
     assert_eq!(normalize_response(told), told);
-    assert_eq!(
-        read("<thin air> and <b>bold</b>").0,
-        "<thin air> and <b>bold</b>"
-    );
+    // So do tags in code, and anything that only looks like one.
+    let code = "이렇게 쓴다.\n```\n<think>a</think>\n```\n끝";
+    assert_eq!(read(code), both(code, ""));
+    let plain = "<thin air> and <b>bold</b> <<think";
+    assert_eq!(read(plain), both(plain, ""));
     assert_eq!(normalize_response("only this</think>"), "only this</think>");
+}
+#[test]
+fn no_part_of_a_tag_is_ever_on_the_screen() {
+    let own = Some(("◁생각▷".into(), "◁끝▷".into()));
+    let mut f = StreamingThinkFilter::with(own);
+    for c in "◁생각▷흠◁끝▷안녕 <think>음</think>하세요".chars() {
+        f.push(c.encode_utf8(&mut [0; 4]));
+        assert!(!f.answer().contains(['<', '◁', '흠', '음']));
+    }
+    assert_eq!((f.answer(), f.thought()), ("안녕 하세요", "흠\n\n음"));
+}
+#[test]
+fn a_model_can_have_marks_of_its_own() {
+    let own = Some(("◁think▷", "◁/think▷"));
+    let both = |a: &str, b: &str| (a.to_owned(), b.to_owned());
+    assert_eq!(
+        told_apart(own, "◁think▷흠 ◁◁/think▷안녕 ◁"),
+        both("안녕 ◁", "흠 ◁")
+    );
+    assert_eq!(told_apart(own, "흠◁/think▷안녕"), both("안녕", "흠"));
+    assert_eq!(told_apart(own, "안녕 ◁think▷"), both("안녕 ◁think▷", ""));
+    assert_eq!(told_apart(own, "<think>흠</think>안녕"), both("안녕", "흠"));
+
+    // Reasoning that came apart leaves the tags of the story alone.
+    let mut f = StreamingThinkFilter::default();
+    f.think("흠");
+    f.push("<thought>거짓말이야.</thought> 그가 웃었다.");
+    assert_eq!(f.answer(), "<thought>거짓말이야.</thought> 그가 웃었다.");
+    assert_eq!(f.thought(), "흠");
 }
 
 #[test]

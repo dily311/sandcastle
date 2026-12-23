@@ -27,6 +27,7 @@
 	import { keepPlace, placeOf } from "./places";
 	import SelectionBar from "./SelectionBar.svelte";
 	import Speaker from "./Speaker.svelte";
+	import Thoughts from "./Thoughts.svelte";
 	import Swipes from "./Swipes.svelte";
 	import TalkLine from "./TalkLine.svelte";
 	import TimeMark from "./TimeMark.svelte";
@@ -249,18 +250,19 @@
 			{#if timeline.live !== null}
 				<section aria-label={t("story.writing")} aria-busy="true">
 					<Speaker person={writer}>
-						{#if timeline.liveNodes}<Rendered nodes={timeline.liveNodes} />{:else if timeline.live}<Markdown text={timeline.live} />{:else}<p class="waiting" role="status">{t("story.writing")}</p>{/if}
+						{#if timeline.liveThought}<Thoughts text={timeline.liveThought} ms={null} open={app.settings?.reasoning.view === "fold"} />{/if}
+						{#if timeline.liveNodes}<Rendered nodes={timeline.liveNodes} />{:else if timeline.live}<Markdown text={timeline.live} />{:else if !timeline.liveThought}<p class="waiting" role="status">{t("story.writing")}</p>{/if}
 					</Speaker>
 				</section>
 			{:else if timeline.stopped && !reading}
-				{@const { status, error, text } = timeline.stopped}
+				{@const { status, error, text, thought, act } = timeline.stopped}
 				<section class="stopped" role="group" aria-label={t("story.stopped")}>
 					<span class="close"><IconButton icon="close" label={t("common.close")} onclick={() => timeline.dismiss()} /></span>
-					{#if text}<Speaker person={writer}><Markdown {text} /></Speaker>{/if}
+					{#if text || thought}<Speaker person={writer}>{#if thought}<Thoughts text={thought} ms={0} open={!text} />{/if}{#if text}<Markdown {text} />{/if}</Speaker>{/if}
 					<p role="status">{status === "failed" ? `${t("story.failed")} ${explain(error)}` : t(status === "interrupted" ? "story.interrupted" : "story.stopped")}</p>
 					<div>
-						{#if text}<Button onclick={() => timeline.keep(target)}>{t("story.keep")}</Button>{/if}
-						<Button onclick={() => send("")}>{t("story.again")}</Button>
+						{#if text && act !== "regenerate"}<Button onclick={() => timeline.keep(target)}>{t("story.keep")}</Button>{/if}
+						<Button onclick={() => (act ? timeline.again() : send(""))}>{t("story.again")}</Button>
 						{#if text}<Button onclick={() => timeline.dismiss()}>{t("story.discard")}</Button>{/if}
 					</div>
 				</section>

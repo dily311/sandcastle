@@ -2,100 +2,169 @@ use crate::*;
 /// Tags models put their reasoning in. Past the beginning of a reply only the first one counts,
 /// because stories use the others for what people think.
 const REASONING: [&str; 4] = ["think", "thinking", "reasoning", "thought"];
+const FENCE: usize = 3;
 
 /// Takes the reasoning out of a reply while it arrives.
 #[derive(Default)]
 pub struct StreamingThinkFilter {
+    /// What this model writes around its reasoning, when it is none of the known tags.
+    own: Option<(String, String)>,
     pending: String,
-    inside: Option<&'static str>,
+    /// What ends the reasoning being read.
+    until: Option<String>,
     thought: String,
+    answer: String,
     /// Whether the reply itself has begun.
     begun: bool,
+    /// The provider keeps the reasoning apart, so a tag at the beginning belongs to the story.
+    apart: bool,
+    ticks: usize,
+    fenced: bool,
+    taken_back: bool,
 }
 impl StreamingThinkFilter {
-    /// The tags that could come next, and which of them `pending` is.
-    fn tags(&self) -> impl Iterator<Item = (String, &'static str)> + '_ {
-        let known = if self.begun { 1 } else { REASONING.len() };
-        let opening = REASONING[..known]
-            .iter()
-            .map(|tag| (format!("<{tag}>"), *tag));
-        let closing = self.inside.map(|tag| (format!("</{tag}>"), tag));
-        let inside = self.inside.is_some();
-        closing.into_iter().chain(opening.filter(move |_| !inside))
-    }
-    fn say(&mut self, text: &str, visible: &mut String) {
-        if self.inside.is_some() {
-            self.thought.push_str(text);
-        } else {
-            self.begun |= !text.trim().is_empty();
-            visible.push_str(text);
+    pub fn with(own: Option<(String, String)>) -> Self {
+        let own = own.map(|(open, close)| (open.to_ascii_lowercase(), close.to_ascii_lowercase()));
+        Self {
+            own,
+            ..Default::default()
         }
     }
+    fn pairs(&self) -> impl Iterator<Item = (String, String)> + '_ {
+        let known = REASONING
+            .iter()
+            .map(|tag| (format!("<{tag}>"), format!("</{tag}>")));
+        self.own.clone().into_iter().chain(known)
+    }
+    /// What `pending` could become: a tag, and what ends the reasoning after it.
+    fn tags(&self) -> Vec<(String, Option<String>)> {
+        if let Some(close) = &self.until {
+            return vec![(close.clone(), None)];
+        }
+        if self.fenced {
+            return vec![];
+        }
+        let first = format!("<{}>", REASONING[0]);
+        let late = self.begun || self.apart;
+        let opening = self
+            .pairs()
+            .filter(|(open, _)| !late || *open == first)
+            .map(|(open, close)| (open, Some(close)));
+        // Some models leave the opening tag out.
+        let unopened = self.begun && self.thought.is_empty();
+        let closing = self
+            .pairs()
+            .filter(|_| unopened)
+            .map(|(_, close)| (close, None));
+        opening.chain(closing).collect()
+    }
+    fn say(&mut self, c: char, visible: &mut String) {
+        if self.until.is_some() {
+            self.thought.push(c);
+            return;
+        }
+        self.ticks = if c == '`' { self.ticks + 1 } else { 0 };
+        self.fenced ^= self.ticks == FENCE;
+        self.begun |= !c.is_whitespace();
+        self.answer.push(c);
+        visible.push(c);
+    }
+    /// The tag is not part of either. False when it was only words after all.
+    fn cross(&mut self, tag: &str, close: Option<String>, visible: &mut String) -> bool {
+        if let Some(close) = close {
+            if !self.thought.is_empty() {
+                self.thought.push_str("\n\n");
+            }
+            self.until = Some(close);
+        } else if self.until.take().is_none() {
+            let open = self.pairs().find(|(_, close)| close == tag);
+            let said = self.answer.to_ascii_lowercase();
+            if open.is_some_and(|(open, _)| said.contains(open.trim_end_matches('>'))) {
+                return false;
+            }
+            self.thought = std::mem::take(&mut self.answer);
+            visible.clear();
+            self.begun = false;
+            self.taken_back = true;
+        }
+        true
+    }
+    /// What the reply gained.
     pub fn push(&mut self, delta: &str) -> String {
         let mut visible = String::new();
+        let mut starts = self.starts();
         for c in delta.chars() {
-            if self.pending.is_empty() && c != '<' {
-                self.say(c.encode_utf8(&mut [0; 4]), &mut visible);
+            if self.pending.is_empty() && !starts.contains(&c.to_ascii_lowercase()) {
+                self.say(c, &mut visible);
                 continue;
             }
             self.pending.push(c);
-            let so_far = self.pending.to_ascii_lowercase();
-            let found = self.tags().find(|(tag, _)| *tag == so_far);
-            if let Some((_, tag)) = found {
-                self.inside = if self.inside.is_some() {
-                    None
-                } else {
-                    self.thought.clear();
-                    Some(tag)
-                };
-                self.pending.clear();
-            } else if !self.tags().any(|(tag, _)| tag.starts_with(&so_far)) {
-                let mut text = std::mem::take(&mut self.pending);
-                if c == '<' {
-                    text.pop();
-                    self.pending.push(c);
+            while !self.pending.is_empty() {
+                let so_far = self.pending.to_ascii_lowercase();
+                let tags = self.tags();
+                if let Some((tag, close)) = tags.iter().find(|(tag, _)| *tag == so_far) {
+                    if self.cross(tag, close.clone(), &mut visible) {
+                        self.pending.clear();
+                        starts = self.starts();
+                        break;
+                    }
+                } else if tags.iter().any(|(tag, _)| tag.starts_with(&so_far)) {
+                    break;
                 }
-                self.say(&text, &mut visible);
+                let first = self.pending.remove(0);
+                self.say(first, &mut visible);
             }
         }
         visible
     }
-    /// What is left at the end. Reasoning that was never closed is not part of the reply. When
-    /// there is no reply at all, `unanswered` has it.
+    fn starts(&self) -> Vec<char> {
+        let own = self.own.iter().flat_map(|(open, close)| [open, close]);
+        own.filter_map(|tag| tag.chars().next())
+            .chain(['<'])
+            .collect()
+    }
+    /// Reasoning the provider sent apart from the answer.
+    pub fn think(&mut self, text: &str) {
+        self.apart = true;
+        self.thought.push_str(text);
+    }
+    /// What is left at the end. Reasoning that was never closed is not part of the reply.
     pub fn finish(&mut self) -> String {
-        let rest = std::mem::take(&mut self.pending);
-        if self.inside.is_none() {
-            return rest;
+        let mut visible = String::new();
+        for c in std::mem::take(&mut self.pending).chars() {
+            self.say(c, &mut visible);
         }
-        self.thought.push_str(&rest);
-        String::new()
+        visible
     }
-    /// After `finish`: the reasoning of a reply that ended before it answered.
-    pub fn unanswered(&self) -> Option<&str> {
-        (!self.begun && self.inside.is_some())
-            .then(|| self.thought.trim())
-            .filter(|thought| !thought.is_empty())
+    /// True once after what looked like the reply turned out to be reasoning.
+    pub fn took_back(&mut self) -> bool {
+        std::mem::take(&mut self.taken_back)
+    }
+    pub fn thought(&self) -> &str {
+        self.thought.trim()
+    }
+    pub fn answer(&self) -> &str {
+        &self.answer
+    }
+    pub fn answers(&self) -> bool {
+        self.begun
     }
 }
-/// Some models leave the opening tag out.
-fn without_unopened(text: &str) -> &str {
-    let lower = text.to_ascii_lowercase();
-    REASONING
-        .iter()
-        .filter_map(|tag| {
-            let close = format!("</{tag}>");
-            let at = lower.find(&close)?;
-            let answer = &text[at + close.len()..];
-            (!lower[..at].contains(&format!("<{tag}")) && !answer.trim().is_empty())
-                .then_some(answer)
-        })
-        .next()
-        .unwrap_or(text)
-}
+/// The words of a finished reply.
 pub fn normalize_response(s: &str) -> String {
     let mut f = StreamingThinkFilter::default();
-    let text = f.push(s) + &f.finish();
-    let text = without_unopened(&text).replace("\r\n", "\n");
+    f.push(s);
+    f.finish();
+    // A stray tag at the very end does not make everything before it reasoning.
+    tidy(if f.took_back() && !f.answers() {
+        s
+    } else {
+        f.answer()
+    })
+}
+/// Without space around it or more than one empty line inside.
+pub fn tidy(text: &str) -> String {
+    let text = text.replace("\r\n", "\n");
     let mut n = 0;
     text.trim()
         .chars()
@@ -109,6 +178,7 @@ pub fn normalize_response(s: &str) -> String {
         })
         .collect()
 }
+/// `s` has no reasoning left in it.
 pub fn lint_assistant_response(
     s: &str,
     rules: &[RegexScript],
@@ -116,7 +186,7 @@ pub fn lint_assistant_response(
     is_edit: bool,
 ) -> RegexOutput {
     RegexProcessor(rules).apply(
-        &normalize_response(s),
+        &tidy(s),
         RegexPlacement::AiOutput,
         RegexTarget::Stored,
         ctx,

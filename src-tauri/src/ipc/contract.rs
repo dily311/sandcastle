@@ -168,6 +168,8 @@ pub struct ProgressSnapshotV1 {
     pub current: u32,
     pub total: Option<u32>,
     pub cumulative_text: String,
+    #[serde(default)]
+    pub reasoning: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]

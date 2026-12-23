@@ -1156,7 +1156,7 @@ async fn a_reply_that_never_left_its_reasoning_is_paid_once_and_kept_to_read() {
     let task = env.wait("cut").await;
     assert_eq!(task.status, TaskStatus::Failed);
     assert_eq!(task.error.unwrap().code, "REPLY_UNANSWERED");
-    assert_eq!(task.attempts[0].checkpoint_text.as_deref(), Some("She would say"));
+    assert_eq!(task.attempts[0].checkpoint_text.as_deref(), Some("hidden\n\nShe would say"));
     assert_eq!(env.count("SELECT count(*) FROM event WHERE kind='assistant'").await, 0);
     assert_eq!(env.count("SELECT count(*) FROM budget_ledger WHERE status='settled'").await, 1);
 

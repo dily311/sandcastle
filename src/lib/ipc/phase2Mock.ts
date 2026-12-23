@@ -199,6 +199,8 @@ export function createPhase2MockHandlers(
 			`Responding in #${input.channel}${promptTag} `,
 			`— ready to continue the scene.`,
 		];
+		/** Models that reason do so before the first word. */
+		const thought = input.userMessageBody?.includes("생각") ? "They asked to think. So a pause comes first." : "";
 
 		let idx = 0;
 		const tick = () => {
@@ -213,6 +215,7 @@ export function createPhase2MockHandlers(
 					current: idx,
 					total: chunks.length,
 					cumulativeText: attempt.checkpointText,
+					reasoning: thought,
 				};
 				bridge.snapshot.activeProgress = bridge.snapshot.activeProgress.filter(p => p.taskId !== task.id);
 				bridge.snapshot.activeProgress.push(progress);
@@ -282,6 +285,7 @@ export function createPhase2MockHandlers(
 					kind: "message",
 					actorId: input.narrator ? null : input.speakerIds[0],
 					body: fullText,
+					metaJson: thought ? JSON.stringify({ reasoning: { text: thought, ms: 4000 } }) : undefined,
 					audienceIds: input.audienceIds.length > 0 ? input.audienceIds : input.speakerIds,
 				});
 				const outcome: GenerateOutcomePayload = {

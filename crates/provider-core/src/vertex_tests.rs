@@ -155,7 +155,7 @@ async fn split_korean_thoughts_and_usage() {
     let mut text = String::new();
     let usage = client
         .stream_generate(&request(), &CancellationToken::new(), &mut |s| {
-            text.push_str(s)
+            text.push_str(s.text())
         })
         .await
         .unwrap()

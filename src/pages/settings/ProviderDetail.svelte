@@ -11,6 +11,7 @@
 	import TextField from "$/ui/TextField.svelte";
 	import Group from "./Group.svelte";
 	import ModelPicker from "./ModelPicker.svelte";
+	import ReasoningGroup from "./ReasoningGroup.svelte";
 	import Row from "./Row.svelte";
 	import Section from "./Section.svelte";
 
@@ -103,6 +104,7 @@
 		<Row label={t("providers.output")} help={t("providers.outputHelp")}>
 			<TextField bare label={t("providers.output")} inputmode="numeric" bind:value={output} onchange={saveLimits} />
 		</Row>
+		<ReasoningGroup model={profile.defaultModel} />
 		{#if !profile.baseUrl.startsWith("http://") && profile.providerKind !== "fake"}
 			<Row label={t("providers.key")} help={t(profile.hasSecret ? "providers.keySaved" : "providers.keyMissing")}>
 				<form

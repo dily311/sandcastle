@@ -172,6 +172,7 @@ pub fn from_progress(p: ProgressSnapshot) -> ProgressSnapshotV1 {
         current: p.current,
         total: p.total,
         cumulative_text: p.cumulative_text,
+        reasoning: p.reasoning,
     }
 }
 

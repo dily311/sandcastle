@@ -88,6 +88,7 @@ async fn seeded(dir: &Path) -> StoryStore {
                 swipes: swipes.iter().map(|x| x.to_string()).collect(),
                 swipe_id,
                 at_ms: Some(at_ms),
+                reasoning: (!is_user).then(|| "늦은 까닭".into()),
             };
             let log = t::TavernChatLog {
                 header: t::TavernChatHeader {
@@ -181,6 +182,23 @@ impl PopBody for Vec<s::EventRecord> {
     fn pop_body(mut self) -> String {
         self.pop().unwrap().body
     }
+}
+
+#[tokio::test]
+async fn reasoning_leaves_the_app_only_when_asked_for() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = seeded(dir.path()).await;
+    let logs = read(&store, |tx| {
+        let story = s::list_stories(tx, false)?.remove(0);
+        let log = |with| chat_log(tx, &story, s::timeline(tx, &story.id, Some("scene"), &[], 10)?.events, with);
+        Ok([log(true)?, log(false)?])
+    })
+    .await;
+    let [with, without] = logs.map(|log| t::export_chat_jsonl(&log).unwrap());
+    assert!(!without.contains("늦은 까닭"));
+    let back = t::parse_chat_jsonl(with.as_bytes()).unwrap();
+    let thoughts: Vec<_> = back.messages.iter().map(|m| m.reasoning.as_deref()).collect();
+    assert_eq!(thoughts, [None, Some("늦은 까닭")]);
 }
 
 #[tokio::test]

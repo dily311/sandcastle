@@ -47,6 +47,7 @@ pub struct HeldDraft {
     pub actor_id: Option<String>,
     pub audience_ids: Vec<String>,
     pub content: String,
+    pub meta_json: String,
     pub conflict_reason: String,
     pub snapshot_seq: i64,
     pub current_seq: i64,
@@ -65,6 +66,7 @@ fn draft(r: &Row<'_>) -> rusqlite::Result<HeldDraft> {
         audience_ids: serde_json::from_value(audience)
             .map_err(|_| rusqlite::Error::InvalidQuery)?,
         content: r.get("content")?,
+        meta_json: r.get("meta_json")?,
         conflict_reason: r.get("conflict_reason")?,
         snapshot_seq: r.get("snapshot_seq")?,
         current_seq: r.get("current_seq")?,
@@ -84,8 +86,8 @@ pub fn insert_held_draft(
     let id = new_id();
     tx.execute(
         "INSERT INTO held_drafts(id,attempt_id,story_id,channel,actor_id,
-                    audience_ids_json,content,conflict_reason,snapshot_seq,current_seq,created_at)
-                 VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+                    audience_ids_json,content,conflict_reason,snapshot_seq,current_seq,created_at,meta_json)
+                 VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
         params![
             id,
             attempt,
@@ -97,7 +99,8 @@ pub fn insert_held_draft(
             reason,
             snapshot,
             current,
-            now_ms()
+            now_ms(),
+            event.meta_json.as_deref().unwrap_or("{}")
         ],
     )?;
     Ok(id)
@@ -140,7 +143,7 @@ pub fn resolve_held_draft(
                 body: d.content.clone(),
                 place: None,
                 at_ms: None,
-                meta_json: None,
+                meta_json: Some(d.meta_json.clone()),
             },
         )?)
     } else {

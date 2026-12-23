@@ -344,6 +344,7 @@ struct Prepared {
     plan: p::ContextPlanResult,
     history: HistoryShare,
     rules: Vec<tavern::RegexScript>,
+    reasoning: crate::app_settings::ReasoningSettingsV1,
     character: String,
     user: String,
     constant: u32,
@@ -446,6 +447,7 @@ impl GenerationSnapshot {
             task,
             attempt,
             text,
+            reasoning,
             amount,
             usage,
             dispatches,
@@ -472,6 +474,7 @@ impl GenerationSnapshot {
             .record(tx, &self.spec.story_id, &format!("attempt:{attempt}"))
             .map_err(provider_error)?;
         let mut event = event(&self.spec, text, Some(&attempt));
+        event.meta_json = reasoning.map(|r| r.keep("{}", false)).transpose()?;
         if self.spec.channel == "scene" && self.spec.speaker_ids.len() > 1 && s::story_host(tx, &self.spec.story_id)?.is_some() {
             event.actor_id = None;
         }
@@ -520,6 +523,7 @@ struct Completion {
     task: String,
     attempt: String,
     text: String,
+    reasoning: Option<Reasoning>,
     amount: i64,
     usage: Option<p::Usage>,
 }
@@ -599,6 +603,7 @@ impl GenerateTaskExecutor {
             text,
             dispatches,
             usage,
+            reasoning,
             unanswered,
         } = match generate_once(&*adapter, &prepared, ctx).await {
             Ok(out) => out,
@@ -638,6 +643,7 @@ impl GenerateTaskExecutor {
             task: task.id.clone(),
             attempt: ctx.attempt_id.clone(),
             text,
+            reasoning,
             amount,
             usage,
         };
@@ -682,33 +688,91 @@ struct Reply {
     text: String,
     dispatches: Vec<tavern::SurfaceDispatch>,
     usage: Option<p::Usage>,
+    reasoning: Option<Reasoning>,
     /// The model ended while it was still reasoning. That text was kept as the checkpoint.
     unanswered: bool,
+}
+/// What the model thought before it answered. It is kept to be read, and never sent again.
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
+struct Reasoning {
+    text: String,
+    ms: u64,
+}
+impl Reasoning {
+    /// Puts it with the event. More of the same reply adds to what was thought for the first part.
+    fn keep(self, meta_json: &str, more: bool) -> s::Result<String> {
+        let mut meta: serde_json::Map<String, serde_json::Value> = serde_json::from_str(meta_json).map_err(|_| s::INVALID)?;
+        let before = meta.get("reasoning").filter(|_| more);
+        let whole = match before.and_then(|r| serde_json::from_value::<Self>(r.clone()).ok()) {
+            Some(before) => Self {
+                text: ending(&format!("{}\n\n{}", before.text, self.text)).to_owned(),
+                ms: before.ms.saturating_add(self.ms),
+            },
+            None => self,
+        };
+        meta.insert("reasoning".into(), serde_json::to_value(whole).map_err(|_| s::INVALID)?);
+        Ok(serde_json::Value::Object(meta).to_string())
+    }
+}
+pub fn reasoning_of(meta_json: &str) -> Option<String> {
+    let meta: serde_json::Value = serde_json::from_str(meta_json).ok()?;
+    Some(meta["reasoning"]["text"].as_str()?.to_owned())
+}
+pub fn reasoning_meta(text: String) -> s::Result<String> {
+    let text = ending(&text).to_owned();
+    Reasoning { text, ms: 0 }.keep("{}", false)
+}
+const MAX_REASONING_BYTES: usize = 64 * 1024;
+/// Where it led matters more than where it began.
+fn ending(text: &str) -> &str {
+    let mut from = text.len().saturating_sub(MAX_REASONING_BYTES);
+    while !text.is_char_boundary(from) {
+        from += 1;
+    }
+    &text[from..]
 }
 const UNANSWERED: &str = "REPLY_UNANSWERED";
 
 async fn generate_once(adapter: &dyn ProviderAdapter, prepared: &Prepared, ctx: &TaskContext) -> Result<Reply, p::ProviderCallError> {
     let mut text = String::new();
-    let mut filter = tavern::StreamingThinkFilter::default();
+    let mut filter = prepared.reasoning.reader(&prepared.request.model);
+    let shown_thoughts = prepared.request.show_thoughts;
     let mut surface = (prepared.snapshot.spec.channel == "scene").then(tavern::StreamingSurfaceFilter::default);
     let mut total = 0usize;
     let mut overflow = false;
     let stream_cancel = ctx.cancel_token().child_token();
     let mut last = None;
+    let began = std::time::Instant::now();
+    let mut thought_for = None;
     let mut chunks = 0u32;
     let (written, unsaved) = tokio::sync::watch::channel(String::new());
-    let mut on_delta = |delta: &str| {
+    let mut on_delta = |piece: p::Piece<'_>| {
         if overflow {
             return;
         }
-        let visible = filter.push(delta);
+        let visible = match piece {
+            p::Piece::Text(delta) => filter.push(delta),
+            p::Piece::Thought(thought) => {
+                filter.think(thought);
+                String::new()
+            }
+        };
+        if filter.took_back() {
+            text.clear();
+            surface = surface.take().map(|_| Default::default());
+            (total, thought_for) = (0, None);
+        }
         total = total.saturating_add(visible.len());
         if total > MAX_ASSISTANT_TEXT_BYTES {
             overflow = true;
             stream_cancel.cancel();
             return;
         }
-        if visible.is_empty() {
+        if filter.answers() && thought_for.is_none() {
+            thought_for = Some(began.elapsed());
+        }
+        let thought = if shown_thoughts { ending(filter.thought()) } else { "" };
+        if visible.is_empty() && thought.is_empty() {
             return;
         }
         let public = if let Some(f) = &mut surface {
@@ -721,8 +785,10 @@ async fn generate_once(adapter: &dyn ProviderAdapter, prepared: &Prepared, ctx: 
         chunks = chunks.saturating_add(1);
         if last.is_none_or(|t: std::time::Instant| t.elapsed().as_millis() >= 50) {
             let shown = tavern::strip_variables(public);
-            written.send_replace(shown.clone());
-            ctx.report_progress(chunks, None, shown);
+            if !shown.is_empty() {
+                written.send_replace(shown.clone());
+            }
+            ctx.report_reply(chunks, None, shown, thought.to_owned());
             last = Some(std::time::Instant::now());
         }
     };
@@ -739,14 +805,16 @@ async fn generate_once(adapter: &dyn ProviderAdapter, prepared: &Prepared, ctx: 
     } else {
         response
     }?;
-    if let Some(thought) = filter.unanswered() {
-        ctx.report_progress(chunks, Some(chunks), thought.to_owned());
+    let thought = ending(filter.thought()).to_owned();
+    if !filter.answers() && !thought.is_empty() {
+        ctx.report_progress(chunks, Some(chunks), thought.clone());
         // It was paid for, so it is there to read after a restart too.
-        let _ = ctx.save_checkpoint(thought.to_owned()).await;
+        let _ = ctx.save_checkpoint(thought).await;
         return Ok(Reply {
             text: String::new(),
             dispatches: vec![],
             usage,
+            reasoning: None,
             unanswered: true,
         });
     }
@@ -768,11 +836,17 @@ async fn generate_once(adapter: &dyn ProviderAdapter, prepared: &Prepared, ctx: 
         false,
     )
     .text;
-    ctx.report_progress(chunks, Some(chunks), tavern::strip_variables(&text));
+    let reasoning = (shown_thoughts && !thought.is_empty()).then(|| Reasoning {
+        text: thought.clone(),
+        ms: thought_for.unwrap_or_else(|| began.elapsed()).as_millis() as u64,
+    });
+    let shown = reasoning.as_ref().map_or_else(String::new, |r| r.text.clone());
+    ctx.report_reply(chunks, Some(chunks), tavern::strip_variables(&text), shown);
     Ok(Reply {
         text,
         dispatches,
         usage,
+        reasoning,
         unanswered: false,
     })
 }

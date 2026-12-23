@@ -464,6 +464,18 @@ describe("앱 뼈대", () => {
 			expect(main.getByRole("button", { name: "이어 가기" })).toBeInTheDocument();
 		});
 
+		it("AI의 생각은 쓰는 동안 펼쳐지고, 다 쓰면 접힌 채 남는다", async () => {
+			const { main, say } = await open();
+			await say("생각해 봐");
+			await fireEvent.click(main.getByRole("button", { name: "보내기" }));
+			expect((await main.findByText("생각하는 중")).closest("details")).toHaveAttribute("open");
+			const done = await main.findByText("4초 동안 생각함");
+			expect(done.closest("details")).not.toHaveAttribute("open");
+			expect(main.queryByText("생각하는 중")).toBeNull();
+			// It is not part of the words.
+			expect(main.getByText(/Responding in/).textContent).not.toContain("They asked");
+		});
+
 		it("작업에 저장된 글이 없어도 화면에 나온 만큼은 남긴다", async () => {
 			const transport = createMockTransport();
 			const { main, say } = await open(transport);

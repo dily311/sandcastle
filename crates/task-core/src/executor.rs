@@ -144,6 +144,16 @@ impl TaskContext {
 
     /// Publishes an ephemeral cumulative progress snapshot (attempt-fenced on consumers).
     pub fn report_progress(&self, current: u32, total: Option<u32>, cumulative_text: String) {
+        self.report_reply(current, total, cumulative_text, String::new());
+    }
+
+    pub fn report_reply(
+        &self,
+        current: u32,
+        total: Option<u32>,
+        cumulative_text: String,
+        reasoning: String,
+    ) {
         if self.cancel.is_cancelled() {
             return;
         }
@@ -155,6 +165,7 @@ impl TaskContext {
             current,
             total,
             cumulative_text,
+            reasoning,
         });
     }
 

@@ -15,7 +15,22 @@ pub(crate) const ANTHROPIC: &str = "https://api.anthropic.com";
 pub(crate) const NOVELAI: &str = "https://text.novelai.net/oa/v1";
 // The listing endpoint is empty for some subscription tiers.
 const NOVELAI_MODELS: [&str; 2] = ["glm-4-6", "xialong-v1"];
-pub(crate) type Sink<'a> = dyn for<'b> FnMut(&'b str) + Send + 'a;
+/// What arrives while a model writes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Piece<'a> {
+    Text(&'a str),
+    /// Reasoning the provider keeps apart from the answer.
+    Thought(&'a str),
+}
+impl<'a> Piece<'a> {
+    pub fn text(self) -> &'a str {
+        match self {
+            Self::Text(text) => text,
+            Self::Thought(_) => "",
+        }
+    }
+}
+pub type Sink<'a> = dyn for<'b> FnMut(Piece<'b>) + Send + 'a;
 pub(crate) fn builder() -> reqwest::ClientBuilder {
     Client::builder()
         .no_proxy()
@@ -267,6 +282,10 @@ fn claude_body(req: &GenerateRequest) -> Value {
     if let Some(level) = req.thinking_level.as_ref().filter(|_| adaptive) {
         body["output_config"] = json!({"effort":level});
     }
+    // These think anyway, and only leave out what they thought. The others are not made to think.
+    if req.show_thoughts && claude_version(&req.model).is_some_and(|v| v >= (5, 0)) {
+        body["thinking"] = json!({"type":"adaptive","display":"summarized"});
+    }
     if !req.zones.fixed_system.is_empty() {
         body["system"] = json!([block(&req.zones.fixed_system, true)])
     }
@@ -398,11 +417,7 @@ macro_rules! adapter {
     ($name:ident) => {
         #[async_trait::async_trait]
         impl ProviderAdapter for $name {
-            async fn stream(
-                &self,
-                _: &PromptZones,
-                _: &mut (dyn for<'a> FnMut(&'a str) + Send),
-            ) -> Result<()> {
+            async fn stream(&self, _: &PromptZones, _: &mut Sink<'_>) -> Result<()> {
                 // A real request requires a priced model and an output cap.
                 Err(ProviderError::Validation)
             }
@@ -410,7 +425,7 @@ macro_rules! adapter {
                 &self,
                 r: &GenerateRequest,
                 cancel: &CancellationToken,
-                sink: &mut (dyn for<'a> FnMut(&'a str) + Send),
+                sink: &mut Sink<'_>,
             ) -> CallResult {
                 tokio::time::timeout(Duration::from_secs(600), self.0.generate(r, cancel, sink))
                     .await
@@ -535,7 +550,14 @@ impl Sse {
     pub fn emit(&mut self, v: &Value, sink: &mut Sink<'_>) {
         if let Some(text) = v.as_str().filter(|t| !t.is_empty()) {
             self.visible = true;
-            sink(text)
+            sink(Piece::Text(text))
+        }
+    }
+    /// A reply can end while the model still thinks. That much was said and paid for.
+    pub fn think(&mut self, v: &Value, sink: &mut Sink<'_>) {
+        if let Some(text) = v.as_str().filter(|t| !t.is_empty()) {
+            self.visible = true;
+            sink(Piece::Thought(text))
         }
     }
     fn frame(&mut self, wire: Wire, v: &Value, sink: &mut Sink<'_>) -> Result<()> {
@@ -551,9 +573,11 @@ impl Sse {
                     self.cached = count(u, "cache_read_input_tokens")?;
                     self.write = count(u, "cache_creation_input_tokens")?;
                 }
-                Some("content_block_delta") if v["delta"]["type"] == "text_delta" => {
-                    self.emit(&v["delta"]["text"], sink)
-                }
+                Some("content_block_delta") => match v["delta"]["type"].as_str() {
+                    Some("text_delta") => self.emit(&v["delta"]["text"], sink),
+                    Some("thinking_delta") => self.think(&v["delta"]["thinking"], sink),
+                    _ => {}
+                },
                 Some("message_delta") => {
                     self.output = count(&v["usage"], "output_tokens")?.or(self.output)
                 }
@@ -562,7 +586,11 @@ impl Sse {
                 _ => {}
             },
             Wire::OpenAi | Wire::NovelAi => {
-                self.emit(&v["choices"][0]["delta"]["content"], sink);
+                let delta = &v["choices"][0]["delta"];
+                // Some services send the same words under both names.
+                let thought = Some(&delta["reasoning_content"]).filter(|t| t.is_string());
+                self.think(thought.unwrap_or(&delta["reasoning"]), sink);
+                self.emit(&delta["content"], sink);
                 if let Some(u) = v.get("usage").filter(|v| !v.is_null()) {
                     self.input = count(u, "prompt_tokens")?.or(self.input);
                     self.output = count(u, "completion_tokens")?.or(self.output);

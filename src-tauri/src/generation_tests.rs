@@ -13,6 +13,8 @@ mod phase4;
 mod phase5;
 #[path = "generation_phase6_tests.rs"]
 mod phase6;
+#[path = "generation_reasoning_tests.rs"]
+mod reasoning;
 #[path = "generation_scale_tests.rs"]
 mod scale;
 use std::time::Duration;
@@ -460,6 +462,7 @@ impl TaskExecutor for CrashWindow {
                             task: id,
                             attempt,
                             text: "durable".into(),
+                            reasoning: None,
                             amount: 1,
                             usage: None,
                         },

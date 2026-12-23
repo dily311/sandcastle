@@ -164,7 +164,7 @@ export function createMockTransport(initial: MockFixtures = {}) {
 				attempt.checkpointSeq = next(attempt.checkpointSeq);
 				const progress = {
 					taskId: task.id, attemptId, progressSeq: attempt.checkpointSeq,
-					current: index, total: behavior.chunks.length, cumulativeText: attempt.checkpointText,
+					current: index, total: behavior.chunks.length, cumulativeText: attempt.checkpointText, reasoning: "",
 				};
 				snapshot.activeProgress = snapshot.activeProgress.filter(p => p.taskId !== task.id);
 				snapshot.activeProgress.push(progress);

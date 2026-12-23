@@ -93,8 +93,8 @@ async fn wire_streams() {
     let cases=[
  (Wire::OpenAi,"gpt-5","data: {\"choices\":[{\"delta\":{\"reasoning_content\":\"secret\",\"content\":\"한국\"}}],\"usage\":{\"prompt_tokens\":4,\"completion_tokens\":2}}\n\ndata: [DONE]\n\n"),
  (Wire::NovelAi,"glm-4-6","data: {\"choices\":[{\"delta\":{\"reasoning_content\":\"secret\",\"content\":\"한국\"}}],\"usage\":{\"prompt_tokens\":4,\"completion_tokens\":2}}\n\ndata: [DONE]\n\n"),
- (Wire::Claude,"claude-opus-4-5","data: {\"type\":\"message_start\",\"message\":{\"usage\":{\"input_tokens\":4,\"cache_read_input_tokens\":1,\"cache_creation_input_tokens\":1}}}\n\ndata: {\"type\":\"content_block_delta\",\"delta\":{\"type\":\"text_delta\",\"text\":\"한국\"}}\n\ndata: {\"type\":\"message_delta\",\"usage\":{\"output_tokens\":2}}\n\ndata: {\"type\":\"message_stop\"}\n\n"),
- (Wire::Gemini,"gemini-2.5-pro","data: {\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"한국\"}]},\"finishReason\":\"STOP\"}],\"usageMetadata\":{\"promptTokenCount\":4,\"candidatesTokenCount\":2}}\n\n")];
+ (Wire::Claude,"claude-opus-4-5","data: {\"type\":\"message_start\",\"message\":{\"usage\":{\"input_tokens\":4,\"cache_read_input_tokens\":1,\"cache_creation_input_tokens\":1}}}\n\ndata: {\"type\":\"content_block_delta\",\"delta\":{\"type\":\"thinking_delta\",\"thinking\":\"secret\"}}\n\ndata: {\"type\":\"content_block_delta\",\"delta\":{\"type\":\"text_delta\",\"text\":\"한국\"}}\n\ndata: {\"type\":\"message_delta\",\"usage\":{\"output_tokens\":2}}\n\ndata: {\"type\":\"message_stop\"}\n\n"),
+ (Wire::Gemini,"gemini-2.5-pro","data: {\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"secret\",\"thought\":true},{\"text\":\"한국\"}]},\"finishReason\":\"STOP\"}],\"usageMetadata\":{\"promptTokenCount\":4,\"candidatesTokenCount\":2}}\n\n")];
     for (wire, model, data) in cases {
         for code in [200, 429] {
             let (base, join) = server(code, data.into());
@@ -108,9 +108,12 @@ async fn wire_streams() {
             };
             let mut r = req();
             r.model = model.into();
-            let mut out = String::new();
+            let (mut out, mut thought) = (String::new(), String::new());
             let result = client
-                .stream_generate(&r, &CancellationToken::new(), &mut |s| out.push_str(s))
+                .stream_generate(&r, &CancellationToken::new(), &mut |s| match s {
+                    Piece::Text(s) => out.push_str(s),
+                    Piece::Thought(s) => thought.push_str(s),
+                })
                 .await;
             let sent = join.join().unwrap().to_lowercase();
             assert!(!sent.lines().next().unwrap().contains("token"));
@@ -129,6 +132,7 @@ async fn wire_streams() {
                 continue;
             }
             let u = result.unwrap().unwrap();
+            assert_eq!(thought, "secret");
             assert_eq!(
                 (u.input_tokens, u.output_tokens, u.input_excludes_cache),
                 (4, 2, wire == Wire::Claude)
@@ -307,6 +311,28 @@ fn wire_prefix_bytes_stay_identical_when_zone2_trims_under_full_context() {
         trimmed_turns >= 4,
         "expected Zone 2 trimming under full context on >=4 turns, saw {trimmed_turns}"
     );
+}
+#[test]
+fn thoughts_are_asked_for_only_where_there_are_some() {
+    let asked = |model: &str, show_thoughts| {
+        let r = GenerateRequest {
+            model: model.into(),
+            show_thoughts,
+            ..req()
+        };
+        let gemini = gemini_wire::body(&r)["generationConfig"]["thinkingConfig"].clone();
+        (claude_body(&r)["thinking"].clone(), gemini)
+    };
+    let shown = json!({"type":"adaptive","display":"summarized"});
+    assert_eq!(asked("claude-opus-5-6", true).0, shown);
+    assert!(asked("claude-opus-5-6", false).0.is_null());
+    // It would start to think, and that costs money.
+    assert!(asked("claude-opus-4-8", true).0.is_null());
+    let included = json!({"includeThoughts":true});
+    assert_eq!(asked("gemini-2.5-flash", true).1, included);
+    assert_eq!(asked("gemini-3-pro-preview", true).1, included);
+    assert!(asked("gemini-2.0-flash", true).1.is_null());
+    assert!(asked("gemini-3-pro-preview", false).1.is_null());
 }
 #[tokio::test]
 async fn novelai_request_shape_and_model_fallback() {
@@ -716,7 +742,7 @@ async fn live_gemini4_implicit_caching_probe() {
             let mut reply = String::new();
             let mut parsed_err = None;
             if let Err(e) = sse.push(Wire::Gemini, raw_body.as_bytes(), &mut |chunk| {
-                reply.push_str(chunk);
+                reply.push_str(chunk.text());
             }) {
                 parsed_err = Some(e);
             }

@@ -25,7 +25,7 @@ export function createActionMockHandlers(requireStoryReady: () => void, phase1: 
 			if (word !== undefined) {
 				said += word;
 				attempt.checkpointSeq = next(attempt.checkpointSeq);
-				bridge.emit({ kind: "progressUpdated", databaseId: bridge.snapshot.databaseId, progress: { taskId: task.id, attemptId: id, progressSeq: attempt.checkpointSeq, current: 1, total: null, cumulativeText: said } });
+				bridge.emit({ kind: "progressUpdated", databaseId: bridge.snapshot.databaseId, progress: { taskId: task.id, attemptId: id, progressSeq: attempt.checkpointSeq, current: 1, total: null, cumulativeText: said, reasoning: "" } });
 				bridge.timers.set(task.id, setTimeout(tick, 20));
 				return;
 			}

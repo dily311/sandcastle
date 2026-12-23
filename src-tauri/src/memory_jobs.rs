@@ -276,22 +276,27 @@ async fn stream(
     request: &p::GenerateRequest,
     ctx: &TaskContext,
     limit: usize,
+    mut filter: tavern::StreamingThinkFilter,
 ) -> Result<(String, Option<p::Usage>), p::ProviderCallError> {
     let mut text = String::new();
-    let mut filter = tavern::StreamingThinkFilter::default();
     let cancel = ctx.cancel_token().child_token();
     let mut bytes = 0usize;
     let result = adapter
-        .stream_generate(request, &cancel, &mut |chunk| {
+        .stream_generate(request, &cancel, &mut |piece| {
             if ctx.is_cancelled() {
                 return;
             }
+            let chunk = piece.text();
             bytes = bytes.saturating_add(chunk.len());
             if bytes > limit {
                 cancel.cancel();
                 return;
             }
-            text.push_str(&filter.push(chunk));
+            let more = filter.push(chunk);
+            if filter.took_back() {
+                text.clear();
+            }
+            text.push_str(&more);
         })
         .await;
     if bytes > limit {
@@ -416,7 +421,8 @@ async fn dispatch(store: &StoryStore, task: &TaskRecord, ctx: &TaskContext, spec
             bill.close(store, status).await?;
             return Err(Domain("TASK_CANCELLED"));
         }
-        let (text, usage) = match stream(calls.adapter.as_ref(), &request, ctx, calls.limit).await {
+        let reader = store.settings.get().reasoning.reader(&request.model);
+        let (text, usage) = match stream(calls.adapter.as_ref(), &request, ctx, calls.limit, reader).await {
             Ok(pair) => pair,
             Err(e) => {
                 let _guard = store.coordinator.lock(&task.id).await;

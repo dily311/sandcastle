@@ -281,6 +281,10 @@ pub fn import_chat(tx: &Tx<'_>, hook: &dyn s::EventMutationHook, log: t::TavernC
         if msg.swipes.len() > 1 {
             s::mutate_event(tx, hook, &out.story_id, event.seq, s::EventMutation::SelectSwipe(chosen.unwrap_or(0)))?;
         }
+        if let Some(text) = msg.reasoning {
+            let meta = crate::generation::reasoning_meta(text)?;
+            s::mutate_event(tx, hook, &out.story_id, event.seq, s::EventMutation::EditMeta(meta))?;
+        }
     }
     // A new story continues where the chat ended.
     let last = s::timeline(tx, &out.story_id, None, &[], 1)?.events.pop();
@@ -300,7 +304,7 @@ pub fn import_chat(tx: &Tx<'_>, hook: &dyn s::EventMutationHook, log: t::TavernC
     Ok(out)
 }
 
-pub fn chat_log(tx: &Tx<'_>, story: &s::StoryRecord, events: Vec<s::EventRecord>) -> s::Result<t::TavernChatLog> {
+pub fn chat_log(tx: &Tx<'_>, story: &s::StoryRecord, events: Vec<s::EventRecord>, with_reasoning: bool) -> s::Result<t::TavernChatLog> {
     let persona = story.persona_id.as_deref();
     let user_name = persona.and_then(|id| s::person_name(tx, id).ok()).unwrap_or_else(|| "User".into());
     let mut character_name = None;
@@ -318,7 +322,9 @@ pub fn chat_log(tx: &Tx<'_>, story: &s::StoryRecord, events: Vec<s::EventRecord>
             character_name = Some(name.clone());
         }
         let swipes = s::list_swipes(tx, &story.id, event.seq)?;
+        let reasoning = with_reasoning.then(|| crate::generation::reasoning_of(&event.meta_json)).flatten();
         messages.push(t::TavernChatMessage {
+            reasoning,
             name,
             is_user,
             is_system,
@@ -907,7 +913,7 @@ fn export_folder(store: &StoryStore, writer: &mut Writer, progress: Progress<'_>
             }
             channels
                 .into_iter()
-                .map(|(name, events)| Ok((name, chat_log(tx, &story, events)?)))
+                .map(|(name, events)| Ok((name, chat_log(tx, &story, events, false)?)))
                 .collect::<s::Result<Vec<_>>>()
         }))?;
         for (channel, log) in logs {

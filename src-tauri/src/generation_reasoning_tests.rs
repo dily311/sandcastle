@@ -1,0 +1,123 @@
+use super::phase3::everything;
+use super::phase4::{loopback, reply};
+use super::*;
+use crate::app_settings::{AppSettingsPatchV1, ReasoningFormatV1, ReasoningSettingsV1, ReasoningViewV1};
+use ipc::{stage12_contract::GenerateActionInputV1, GenerateActionModeV1 as Mode};
+use std::net::TcpListener;
+
+async fn act(env: &Env, server: &TcpListener, id: &str, action: Mode, content: &str) -> String {
+    let base = input(id);
+    let spec = GenerateActionInputV1 {
+        request_id: base.request_id,
+        story_id: base.story_id,
+        channel: base.channel,
+        profile_id: base.profile_id,
+        model_override: None,
+        speaker_ids: base.speaker_ids,
+        audience_ids: base.audience_ids,
+        group_secret_filter: false,
+        temperature_milli: None,
+        thinking_level: None,
+        narrator: None,
+        action,
+    };
+    actions::admit_action(&env.store, &env.mgr, spec).await.unwrap();
+    let sent = reply(server, 200, content).await;
+    assert_eq!(env.wait(id).await.status, TaskStatus::Completed);
+    sent
+}
+async fn last(env: &Env) -> s::EventRecord {
+    let read = env.store.db.execute_read(|tx| Ok(s::timeline(tx, "s", None, &[], 1)?.events.pop().unwrap()));
+    read.await.unwrap()
+}
+async fn shown(env: &Env) -> (String, Option<String>) {
+    let event = last(env).await;
+    (event.body, reasoning_of(&event.meta_json))
+}
+fn set(env: &Env, reasoning: ReasoningSettingsV1) {
+    let patch = AppSettingsPatchV1 {
+        reasoning: Some(reasoning),
+        ..Default::default()
+    };
+    env.store.settings.update(patch).unwrap();
+}
+fn both(body: &str, thought: &str) -> (String, Option<String>) {
+    (body.into(), Some(thought.into()))
+}
+
+/// Every answer of the server starts with `<think>hidden</think>`.
+#[tokio::test(flavor = "multi_thread", worker_threads = 3)]
+async fn each_try_keeps_what_was_thought_for_it() {
+    let env = Env::new(None).await;
+    let server = loopback(&env).await;
+    env.start("once").await;
+    reply(&server, 200, "<think>first</think>One.").await;
+    assert_eq!(env.wait("once").await.status, TaskStatus::Completed);
+    assert_eq!(shown(&env).await, both("One.", "hidden\n\nfirst"));
+    let seq = last(&env).await.seq;
+    let target = || seq.to_string();
+
+    let again = Mode::Regenerate { target_event_seq: target() };
+    let sent = act(&env, &server, "again", again, "<think>second</think>Two.").await;
+    assert!(!sent.contains("first"));
+    assert_eq!(shown(&env).await, both("Two.", "hidden\n\nsecond"));
+    let more = Mode::Continue { target_event_seq: target() };
+    let sent = act(&env, &server, "more", more, "<think>third</think>Three.").await;
+    assert!(sent.contains("Two.") && !sent.contains("second"));
+    let (body, thought) = shown(&env).await;
+    assert!(body.starts_with("Two.") && body.ends_with("Three."));
+    assert_eq!(thought.unwrap(), "hidden\n\nsecond\n\nhidden\n\nthird");
+
+    for (index, words, thought) in [(0, "One.", "first"), (1, "Three.", "third")] {
+        let hook = env.store.hook.clone();
+        let select = move |tx: &Tx<'_>| s::mutate_event(tx, hook.as_ref(), "s", seq, s::EventMutation::SelectSwipe(index));
+        env.store.db.execute_write(select).await.unwrap();
+        let (body, now) = shown(&env).await;
+        assert!(body.ends_with(words) && now.unwrap().ends_with(thought));
+    }
+
+    // It is there to be read by the person and by nobody else.
+    let next = everything(&prepare(&env.store, input("next")).await.unwrap().request.zones);
+    assert!(next.contains("Three.") && !next.contains("hidden") && !next.contains("third"));
+    env.close().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 3)]
+async fn a_model_with_its_own_marks_and_a_person_who_wants_none() {
+    let env = Env::new(None).await;
+    let server = loopback(&env).await;
+    let marks = |open: &str, close: &str| ReasoningFormatV1 {
+        open: open.into(),
+        close: close.into(),
+    };
+    let model = prepare(&env.store, input("look")).await.unwrap().request.model;
+    let own = ReasoningSettingsV1 {
+        view: ReasoningViewV1::Closed,
+        formats: [(model, marks(" ◁think▷ ", "◁/think▷")), ("half".into(), marks("◁think▷", " "))].into(),
+    };
+    set(&env, own.clone());
+    assert_eq!(env.store.settings.get().reasoning.formats.len(), 1);
+    env.start("own").await;
+    reply(&server, 200, "◁think▷흠◁/think▷안녕").await;
+    assert_eq!(env.wait("own").await.status, TaskStatus::Completed);
+    assert_eq!(shown(&env).await, both("안녕", "hidden\n\n흠"));
+
+    let hidden = ReasoningSettingsV1 {
+        view: ReasoningViewV1::Hidden,
+        ..own
+    };
+    set(&env, hidden);
+    env.start("none").await;
+    reply(&server, 200, "◁think▷흠◁/think▷잘 가").await;
+    assert_eq!(env.wait("none").await.status, TaskStatus::Completed);
+    assert_eq!(shown(&env).await, ("잘 가".into(), None));
+    env.close().await;
+}
+
+#[test]
+fn long_reasoning_keeps_its_end() {
+    let long = format!("{}끝", "가".repeat(MAX_REASONING_BYTES));
+    let meta = reasoning_meta(long).unwrap();
+    let kept = reasoning_of(&meta).unwrap();
+    assert!(kept.len() <= MAX_REASONING_BYTES && kept.ends_with("가끝"));
+}

@@ -1,0 +1,47 @@
+<script lang="ts">
+	import { t } from "$/i18n/index.svelte";
+	import Icon from "$/ui/Icon.svelte";
+
+	/** What the model thought before it answered. `ms` is null while it is still written. */
+	let { text, ms, open = false }: { text: string; ms: number | null; open?: boolean } = $props();
+	const seconds = $derived(ms === null ? 0 : Math.round(ms / 1000));
+	const title = $derived(ms === null ? t("thoughts.now") : seconds ? t("thoughts.took", { seconds: String(seconds) }) : t("thoughts.title"));
+	/** The newest words stay in sight until someone scrolls away from them. */
+	const follow = (element: HTMLElement) => {
+		void text;
+		if (ms === null && element.scrollHeight - element.scrollTop - element.clientHeight < 80) element.scrollTop = element.scrollHeight;
+	};
+</script>
+
+<details {open}>
+	<summary><Icon name="down" small />{title}</summary>
+	<p {@attach follow}>{text}</p>
+</details>
+
+<style>
+	details {
+		margin-bottom: var(--space-2);
+		color: var(--text-secondary);
+	}
+	summary {
+		display: inline-flex;
+		align-items: center;
+		gap: var(--space-1);
+		min-height: 1.75rem;
+		font-size: var(--fs-secondary);
+		cursor: pointer;
+	}
+	details:not([open]) > summary :global(svg) {
+		transform: rotate(-90deg);
+	}
+	p {
+		max-height: 16rem;
+		padding-left: var(--space-3);
+		overflow-y: auto;
+		border-left: 2px solid var(--bg-active);
+		font-size: var(--fs-secondary);
+		white-space: pre-wrap;
+		overflow-wrap: anywhere;
+		user-select: text;
+	}
+</style>

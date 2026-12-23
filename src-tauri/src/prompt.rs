@@ -1,6 +1,6 @@
 //! Snapshot reads are confined to the actor. All template processing runs on owned data.
 use super::*;
-use crate::app_settings::UtilityPromptsV1;
+use crate::app_settings::{ReasoningSettingsV1, ReasoningViewV1, UtilityPromptsV1};
 use serde_json::{json, Value};
 use tavern::{RegexContext, RegexPlacement, RegexProcessor};
 const LIMIT: s::StoryCoreError = Domain("CONTEXT_LIMIT_EXCEEDED");
@@ -22,12 +22,14 @@ fn on_phone(channel: &str) -> bool {
 struct Guidance {
     prompts: UtilityPromptsV1,
     cards_on: bool,
+    reasoning: ReasoningSettingsV1,
 }
 impl Guidance {
     fn new(settings: crate::app_settings::AppSettingsV1) -> Self {
         Self {
             prompts: settings.utility_prompts,
             cards_on: settings.story_cards,
+            reasoning: settings.reasoning,
         }
     }
 }
@@ -952,6 +954,7 @@ fn assemble_generation(source: Source, guidance: Guidance, direction: Direction)
     request.top_p = preset.as_ref().and_then(|v| v.top_p).map(|v| v as f32);
     request.top_k = preset.as_ref().and_then(|v| v.top_k).and_then(|n| n.try_into().ok());
     request.thinking_level = spec.thinking_level.clone();
+    request.show_thoughts = guidance.reasoning.view != ReasoningViewV1::Hidden;
     let pricing = profile.pricing(&request.model, s::now_ms()).map_err(provider_error)?;
     request.pricing = Some(pricing);
     let estimate = pricing
@@ -988,6 +991,7 @@ fn assemble_generation(source: Source, guidance: Guidance, direction: Direction)
         character,
         user,
         rules,
+        reasoning: guidance.reasoning,
         constant,
         keyword,
         fallback: preset.is_none(),

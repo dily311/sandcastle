@@ -10,10 +10,11 @@
 	import Menu, { type MenuItem } from "$/ui/Menu.svelte";
 	import Markdown from "$/ui/Markdown.svelte";
 	import Picture from "$/ui/Picture.svelte";
-	import { attachmentsOf } from "./timeline.svelte";
+	import { attachmentsOf, thoughtOf } from "./timeline.svelte";
 	import { paint, rangeOf } from "./passages";
 	import Rendered from "./Rendered.svelte";
 	import Speaker from "./Speaker.svelte";
+	import Thoughts from "./Thoughts.svelte";
 	import TimeMark from "./TimeMark.svelte";
 	import { moment, since } from "$/ui/time";
 
@@ -23,6 +24,7 @@
 	const actor = $derived(app.person(event.actorId));
 	const name = $derived(actor?.name ?? event.actorName);
 	const pictures = $derived(attachmentsOf(event));
+	const thought = $derived(app.settings?.reasoning.view === "hidden" ? null : thoughtOf(event));
 	let draft = $state("");
 	$effect(() => {
 		if (editing) draft = untrack(() => event.body);
@@ -70,6 +72,7 @@
 			{/snippet}
 			{#if editing}{@render editor()}
 			{:else}
+				{#if thought}<Thoughts {...thought} />{/if}
 				<div class="body" {@attach highlight}>{#if translation !== null}<Markdown text={translation} />{:else if nodes && !addition}<Rendered {nodes} actorId={event.actorId} {answer} {onchoose} />{:else}<Markdown text={addition ? `${event.body} ${addition}` : event.body} />{/if}</div>
 			{/if}
 			{#if translation !== null}<p class="translated">{t("entry.translated")}</p>{/if}

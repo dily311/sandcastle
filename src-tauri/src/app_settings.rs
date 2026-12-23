@@ -149,6 +149,48 @@ impl Default for PromptFormatsV1 {
     }
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "snake_case")]
+pub enum ReasoningViewV1 {
+    /// Open while it is written, folded once the reply is there.
+    #[default]
+    Fold,
+    Closed,
+    /// Neither shown nor kept.
+    Hidden,
+}
+/// What a model writes around its reasoning, when it is none of the tags the app knows.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ReasoningFormatV1 {
+    pub open: String,
+    pub close: String,
+}
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ReasoningSettingsV1 {
+    pub view: ReasoningViewV1,
+    /// By the name of the model. Others are recognized by themselves.
+    pub formats: BTreeMap<String, ReasoningFormatV1>,
+}
+const MOST_FORMAT_CHARS: usize = 100;
+impl ReasoningSettingsV1 {
+    fn cleaned(mut self) -> Self {
+        for format in self.formats.values_mut() {
+            for mark in [&mut format.open, &mut format.close] {
+                *mark = mark.trim().chars().take(MOST_FORMAT_CHARS).collect();
+            }
+        }
+        self.formats.retain(|_, format| !format.open.is_empty() && !format.close.is_empty());
+        self
+    }
+    /// Tells the reasoning of this model from its answers.
+    pub fn reader(&self, model: &str) -> tavern::StreamingThinkFilter {
+        let own = self.formats.get(model).map(|f| (f.open.clone(), f.close.clone()));
+        tavern::StreamingThinkFilter::with(own)
+    }
+}
+
 pub const FILE_NAME: &str = "app_settings.json";
 
 /// Off by default, because turning it on is the consent to pay.
@@ -276,6 +318,7 @@ pub struct AppSettingsV1 {
     pub color_mode: ColorModeV1,
     pub text_look: TextLookV1,
     pub message_look: MessageLookV1,
+    pub reasoning: ReasoningSettingsV1,
     pub default_profile_id: Option<String>,
     pub default_model: Option<String>,
     /// Who the person is in a new story.
@@ -305,6 +348,7 @@ impl Default for AppSettingsV1 {
             disguise_theme: "kakao".into(),
             text_look: Default::default(),
             message_look: Default::default(),
+            reasoning: Default::default(),
             color_mode: Default::default(),
             default_profile_id: None,
             default_model: None,
@@ -359,6 +403,7 @@ pub struct AppSettingsPatchV1 {
     pub disguise_theme: Option<String>,
     pub text_look: Option<TextLookV1>,
     pub message_look: Option<MessageLookV1>,
+    pub reasoning: Option<ReasoningSettingsV1>,
     pub color_mode: Option<ColorModeV1>,
     pub default_profile_id: Option<String>,
     pub clear_default_profile: Option<bool>,
@@ -431,6 +476,9 @@ impl AppSettingsService {
         }
         if let Some(look) = patch.message_look {
             next.message_look = look;
+        }
+        if let Some(reasoning) = patch.reasoning {
+            next.reasoning = reasoning.cleaned();
         }
         if let Some(mode) = patch.color_mode {
             next.color_mode = mode;

@@ -576,7 +576,13 @@ impl ProactiveDeliverExecutor {
             end(store, e.id, if ctx.is_cancelled() { "cancelled" } else { "failed" }, err.code()).await?;
             return Err(Domain(err.code()));
         }
-        let Reply { text, usage, unanswered, .. } = match generate_once(&*adapter, &prepared, ctx).await {
+        let Reply {
+            text,
+            usage,
+            reasoning,
+            unanswered,
+            ..
+        } = match generate_once(&*adapter, &prepared, ctx).await {
             Ok(out) => out,
             Err(err) => {
                 let _guard = store.coordinator.lock(coord).await;
@@ -629,7 +635,9 @@ impl ProactiveDeliverExecutor {
                 };
                 let seq = if reason.is_none() {
                     s::ensure_thread(tx, &e.story, &e.channel, &e.audience)?;
-                    let delivered = s::append_event(tx, event(&snapshot.spec, text, Some(&attempt)))?;
+                    let mut told = event(&snapshot.spec, text, Some(&attempt));
+                    told.meta_json = reasoning.map(|r| r.keep("{}", false)).transpose()?;
+                    let delivered = s::append_event(tx, told)?;
                     memory_core::recall::record(tx, &s::GenerationTarget::Event(&delivered), &snapshot.recall.used_memories)?;
                     Some(delivered.seq)
                 } else {

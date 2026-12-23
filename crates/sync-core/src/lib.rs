@@ -35,6 +35,7 @@ pub fn migrations() -> Vec<story_core::SchemaMigration> {
         THEMES_MIGRATION,
         SYNC_PIECES_MIGRATION,
         EVENT_LOOKUP_MIGRATION,
+        HELD_DRAFT_META_MIGRATION,
     ]
 }
 pub fn open_db(dir: &std::path::Path) -> Result<story_core::StoryDbActor> {

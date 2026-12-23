@@ -245,6 +245,7 @@ export type AppSettingsPatchV1_Deserialize = {
 	disguiseTheme?: string | null,
 	textLook?: TextLookV1_Deserialize | null,
 	messageLook?: MessageLookV1_Deserialize | null,
+	reasoning?: ReasoningSettingsV1_Deserialize | null,
 	colorMode?: ColorModeV1 | null,
 	defaultProfileId?: string | null,
 	clearDefaultProfile?: boolean | null,
@@ -272,6 +273,7 @@ export type AppSettingsPatchV1_Serialize = {
 	disguiseTheme: string | null,
 	textLook: TextLookV1_Serialize | null,
 	messageLook: MessageLookV1_Serialize | null,
+	reasoning: ReasoningSettingsV1_Serialize | null,
 	colorMode: ColorModeV1 | null,
 	defaultProfileId: string | null,
 	clearDefaultProfile: boolean | null,
@@ -304,6 +306,7 @@ export type AppSettingsV1_Deserialize = {
 	colorMode?: ColorModeV1,
 	textLook?: TextLookV1_Deserialize,
 	messageLook?: MessageLookV1_Deserialize,
+	reasoning?: ReasoningSettingsV1_Deserialize,
 	defaultProfileId?: string | null,
 	defaultModel?: string | null,
 	/**  Who the person is in a new story. */
@@ -334,6 +337,7 @@ export type AppSettingsV1_Serialize = {
 	colorMode: ColorModeV1,
 	textLook: TextLookV1_Serialize,
 	messageLook: MessageLookV1_Serialize,
+	reasoning: ReasoningSettingsV1_Serialize,
 	defaultProfileId: string | null,
 	defaultModel: string | null,
 	/**  Who the person is in a new story. */
@@ -2114,6 +2118,7 @@ export type ProgressSnapshotV1_Deserialize = {
 	current: number,
 	total?: number | null,
 	cumulativeText: string,
+	reasoning?: string,
 };
 
 export type ProgressSnapshotV1_Serialize = {
@@ -2123,6 +2128,7 @@ export type ProgressSnapshotV1_Serialize = {
 	current: number,
 	total: number | null,
 	cumulativeText: string,
+	reasoning: string,
 };
 
 /**  Sent after the prompt of the same name, because the app reads the answer by it. */
@@ -2283,6 +2289,41 @@ export type ReadViewSnapshotV1_Serialize = {
 	annotations: ReadAnnotationV1_Serialize[],
 	progress: ReadProgressV1 | null,
 };
+
+/**  What a model writes around its reasoning, when it is none of the tags the app knows. */
+export type ReasoningFormatV1 = ReasoningFormatV1_Serialize | ReasoningFormatV1_Deserialize;
+
+/**  What a model writes around its reasoning, when it is none of the tags the app knows. */
+export type ReasoningFormatV1_Deserialize = {
+	open?: string,
+	close?: string,
+};
+
+/**  What a model writes around its reasoning, when it is none of the tags the app knows. */
+export type ReasoningFormatV1_Serialize = {
+	open: string,
+	close: string,
+};
+
+export type ReasoningSettingsV1 = ReasoningSettingsV1_Serialize | ReasoningSettingsV1_Deserialize;
+
+export type ReasoningSettingsV1_Deserialize = {
+	view?: ReasoningViewV1,
+	/**  By the name of the model. Others are recognized by themselves. */
+	formats?: { [key in string]: ReasoningFormatV1_Deserialize },
+};
+
+export type ReasoningSettingsV1_Serialize = {
+	view: ReasoningViewV1,
+	/**  By the name of the model. Others are recognized by themselves. */
+	formats: { [key in string]: ReasoningFormatV1_Serialize },
+};
+
+export type ReasoningViewV1 = 
+/**  Open while it is written, folded once the reply is there. */
+"fold" | "closed" | 
+/**  Neither shown nor kept. */
+"hidden";
 
 export type RegexPreviewInputV1 = RegexPreviewInputV1_Serialize | RegexPreviewInputV1_Deserialize;
 
@@ -3512,12 +3553,14 @@ export type TavernExportChatJsonlInputV1_Deserialize = {
 	storyId: string,
 	channel?: string | null,
 	viewerIds?: string[] | null,
+	includeReasoning?: boolean,
 };
 
 export type TavernExportChatJsonlInputV1_Serialize = {
 	storyId: string,
 	channel: string | null,
 	viewerIds: string[] | null,
+	includeReasoning: boolean,
 };
 
 export type TavernExportFormatV1 = "json_v2" | "json_v3" | "png_v2" | "png_v3";

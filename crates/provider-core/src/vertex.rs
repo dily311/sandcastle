@@ -216,7 +216,7 @@ impl VertexGeminiAdapter {
         req: &GenerateRequest,
         token: String,
         cancel: &CancellationToken,
-        sink: &mut (dyn for<'a> FnMut(&'a str) + Send),
+        sink: &mut Sink<'_>,
     ) -> CallResult {
         let url = self.model_url(&req.model, "streamGenerateContent?alt=sse");
         let request = self.client.post(url).bearer_auth(token).json(&body(req));
@@ -225,11 +225,7 @@ impl VertexGeminiAdapter {
 }
 #[async_trait::async_trait]
 impl ProviderAdapter for VertexGeminiAdapter {
-    async fn stream(
-        &self,
-        _: &PromptZones,
-        _: &mut (dyn for<'a> FnMut(&'a str) + Send),
-    ) -> Result<()> {
+    async fn stream(&self, _: &PromptZones, _: &mut Sink<'_>) -> Result<()> {
         // Real generation requires an explicitly priced model and output cap.
         Err(ProviderError::Validation)
     }
@@ -265,7 +261,7 @@ impl ProviderAdapter for VertexGeminiAdapter {
         &self,
         req: &GenerateRequest,
         cancel: &CancellationToken,
-        sink: &mut (dyn for<'a> FnMut(&'a str) + Send),
+        sink: &mut Sink<'_>,
     ) -> CallResult {
         req.require_price("vertex", &self.location)
             .map_err(ProviderCallError::unbilled)?;

@@ -1,5 +1,15 @@
 use super::*;
 use serde_json::{json, Value};
+/// Models before 2.5 refuse to be asked about thoughts.
+fn thinks(model: &str) -> bool {
+    let name = model.rsplit('/').next().unwrap_or_default();
+    let version = name
+        .strip_prefix("gemini-")
+        .and_then(|v| v.split('-').next());
+    version
+        .and_then(|v| v.parse::<f32>().ok())
+        .is_some_and(|v| v >= 2.5)
+}
 pub(crate) fn body(req: &GenerateRequest) -> Value {
     let turns = wire_zone1_history(&req.zones)
         .into_iter()
@@ -27,6 +37,9 @@ pub(crate) fn body(req: &GenerateRequest) -> Value {
     if let Some(level) = &req.thinking_level {
         config["thinkingConfig"] = json!({"thinkingLevel":level})
     }
+    if req.show_thoughts && thinks(&req.model) {
+        config["thinkingConfig"]["includeThoughts"] = json!(true);
+    }
     let mut body = json!({"contents":contents,"generationConfig":config});
     if !req.zones.fixed_system.is_empty() {
         body["systemInstruction"] = json!({"parts":[{"text":req.zones.fixed_system}]})
@@ -41,7 +54,9 @@ pub(crate) fn delta(s: &mut wire::Sse, v: &Value, sink: &mut wire::Sink<'_>) -> 
     let candidate = &v["candidates"][0];
     if let Some(parts) = candidate["content"]["parts"].as_array() {
         for part in parts {
-            if part["thought"] != true {
+            if part["thought"] == true {
+                s.think(&part["text"], sink);
+            } else {
                 s.emit(&part["text"], sink);
             }
         }

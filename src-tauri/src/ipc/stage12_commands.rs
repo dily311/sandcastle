@@ -467,7 +467,7 @@ pub async fn tavern_export_chat_jsonl_v1(state: State<'_, AppState>, input: Tave
         .db
         .execute_read(move |tx| {
             let tl = s::timeline(tx, &sid, channel.as_deref(), &viewers, u32::MAX)?;
-            let log = tavern_io::chat_log(tx, &tl.story, tl.events)?;
+            let log = tavern_io::chat_log(tx, &tl.story, tl.events, input.include_reasoning)?;
             Ok((tl.story.title, log))
         })
         .await

@@ -149,6 +149,12 @@ pub(super) async fn direct(store: &StoryStore, spec: &GenerateActionInputV1) -> 
     })
 }
 
+/// Keeps what was thought with the reply on screen.
+fn think(tx: &Tx<'_>, hook: &dyn s::EventMutationHook, ev: s::EventRecord, reasoning: Option<Reasoning>, more: bool) -> s::Result<s::EventRecord> {
+    let Some(reasoning) = reasoning else { return Ok(ev) };
+    let meta = reasoning.keep(&ev.meta_json, more)?;
+    s::mutate_event(tx, hook, &ev.story_id, ev.seq, s::EventMutation::EditMeta(meta))
+}
 impl GenerateActionExecutor {
     async fn run(&self, task: &TaskRecord, ctx: &TaskContext) -> s::Result<ExecutorOutcome> {
         let store = &self.0;
@@ -203,7 +209,13 @@ impl GenerateActionExecutor {
             return Err(Domain(err.code()));
         }
 
-        let Reply { text, usage, unanswered, .. } = match generate_once(&*adapter, &prepared, ctx).await {
+        let Reply {
+            text,
+            usage,
+            reasoning,
+            unanswered,
+            ..
+        } = match generate_once(&*adapter, &prepared, ctx).await {
             Ok(out) => out,
             Err(err) => {
                 let status = if err.billing_certainty == p::BillingCertainty::DefinitivelyUnbilled {
@@ -250,6 +262,7 @@ impl GenerateActionExecutor {
                     GenerateActionModeV1::Regenerate { .. } => {
                         let seq = target_seq_val.ok_or(s::INVALID)?;
                         let (ev, swipe_index) = s::append_swipe(tx, hook.as_ref(), &story_id, seq, text)?;
+                        let ev = think(tx, hook.as_ref(), ev, reasoning, false)?;
                         (
                             GenerateActionOutcomePayloadV1::SwipeAppended {
                                 event_uid: ev.uid.clone(),
@@ -271,6 +284,7 @@ impl GenerateActionExecutor {
                         let combined = format!("{}{glue}{text}", cur.body);
                         let appended_chars = text.chars().count() as u32;
                         let ev = s::mutate_event(tx, hook.as_ref(), &story_id, seq, s::EventMutation::EditBody(combined))?;
+                        let ev = think(tx, hook.as_ref(), ev, reasoning, true)?;
                         (
                             GenerateActionOutcomePayloadV1::Continued {
                                 event_uid: ev.uid.clone(),
