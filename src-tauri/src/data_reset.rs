@@ -93,7 +93,8 @@ fn owned_files(dir: &Path) -> io::Result<Vec<PathBuf>> {
     for entry in fs::read_dir(dir)? {
         let entry = entry?;
         let owned = entry.file_name().to_str().is_some_and(|name| {
-            matches!(name, "blobs" | "backups" | "logs" | "secrets" | "speech")
+            matches!(name, "blobs" | "backups" | "logs" | "secrets" | "speech" | "sync-pieces")
+                || sync_core::backup::is_spool(name)
                 || ["story.db", "tasks.db"]
                     .iter()
                     .any(|db| name == *db || name.strip_prefix(db).is_some_and(|rest| rest.starts_with('-')))
@@ -137,31 +138,53 @@ mod tests {
     use provider_core::InMemorySecretStore;
 
     async fn used_folder(dir: &Path) {
-        let store = StoryStore::open_file(dir).unwrap();
-        store
-            .db
-            .execute_write(|tx| {
-                tx.execute_batch(
-                    "INSERT INTO person(id,kind,name,created_at,updated_at) VALUES('p','persona','Me',1,1);
-                     INSERT INTO provider_profiles VALUES('a','A','fake','','m','key-a',10,2,1,1,1,NULL);
-                     UPDATE sync_device_config SET passphrase_secret_ref='key-pass',drive_token_secret_ref='key-drive'",
-                )?;
-                Ok(())
-            })
+        let mut store = StoryStore::open_file(dir).unwrap();
+        store.secrets = std::sync::Arc::new(InMemorySecretStore::default());
+        let fill = |sql: &'static str| store.db.execute_write(move |tx| Ok(tx.execute_batch(sql)?));
+        fill("INSERT INTO person(id,kind,name,created_at,updated_at) VALUES('p','persona','Me',1,1)")
             .await
             .unwrap();
+        sync_once(&store).await;
+        fill(
+            "INSERT INTO provider_profiles VALUES('a','A','fake','','m','key-a',10,2,1,1,1,NULL);
+             UPDATE sync_device_config SET passphrase_secret_ref='key-pass',drive_token_secret_ref='key-drive'",
+        )
+        .await
+        .unwrap();
         store.sync_context().blob_put("image/png".into(), "aGk=".into()).await.unwrap();
         store.settings.update(Default::default()).unwrap();
         for name in ["logs", "backups", "speech"] {
             fs::create_dir_all(dir.join(name)).unwrap();
             fs::write(dir.join(name).join("old"), "x").unwrap();
         }
-        for name in ["tasks.db", "tasks.db-wal", notify::SETTINGS_FILE_NAME, "my-notes.txt", "story.db.txt"] {
+        for name in [
+            "tasks.db",
+            "tasks.db-wal",
+            notify::SETTINGS_FILE_NAME,
+            ".backup-old.tmp",
+            "my-notes.txt",
+            "story.db.txt",
+        ] {
             fs::write(dir.join(name), "x").unwrap();
         }
         request(dir).unwrap();
         assert!(dir.join("story.db").exists(), "nothing is erased while the app is running");
         assert!(store.db.drain_and_close(Duration::from_secs(5)).await);
+    }
+    /// Leaves the readable pieces of the stories that a sync keeps.
+    async fn sync_once(store: &StoryStore) {
+        let remote = tempfile::tempdir().unwrap();
+        let ctx = store.sync_context();
+        let config = sync_core::config::Input {
+            target_kind: "folder".into(),
+            folder_path: Some(remote.path().to_str().unwrap().into()),
+            passphrase: Some("fixture".into()),
+            ..Default::default()
+        };
+        ctx.configure(config).await.unwrap();
+        let config = ctx.current().await.unwrap();
+        let sync = sync_core::engine::prepare(&ctx, &config, "full", true, async { Ok(()) }).await.unwrap();
+        ctx.db.execute_control_write(move |tx| sync.apply(tx, "run")).await.unwrap();
     }
     fn names(dir: &Path) -> Vec<String> {
         let mut names: Vec<_> = fs::read_dir(dir).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect();

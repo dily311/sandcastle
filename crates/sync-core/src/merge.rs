@@ -33,11 +33,11 @@ pub struct Stats {
 }
 /// Far beyond what a person writes. Keeps a broken device from filling this one.
 const MAX_EVENTS: usize = 2_000_000;
-const MAX_BYTES: usize = 4 * 1024 * 1024 * 1024 - 1;
+const MAX_BYTES: u64 = 4 * 1024 * 1024 * 1024 - 1;
 #[derive(Default)]
 pub struct Quota {
     events: usize,
-    bytes: usize,
+    bytes: u64,
 }
 impl Quota {
     fn charge(&mut self, ev: &Event) -> Result<()> {
@@ -52,7 +52,7 @@ impl Quota {
         {
             self.bytes = self
                 .bytes
-                .checked_add(text.len())
+                .checked_add(text.len() as u64)
                 .filter(|v| *v <= MAX_BYTES)
                 .ok_or(TOO_LARGE)?;
         }

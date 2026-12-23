@@ -10,14 +10,14 @@ async fn exact_materialization_boundaries_include_metadata_swipes_and_prior_bund
     e.swipes.push((0, "other".into(), true));
     let mut quota = Quota {
         events: MAX_EVENTS - 1,
-        bytes: MAX_BYTES - e.row.body.len() - e.row.meta_json.len() - 5,
+        bytes: MAX_BYTES - (e.row.body.len() + e.row.meta_json.len() + 5) as u64,
     };
     quota.charge(e).unwrap();
     assert_eq!((quota.events, quota.bytes), (MAX_EVENTS, MAX_BYTES));
     quota.bytes = 0;
     assert_eq!(quota.charge(e).unwrap_err().code(), "SYNC_TOO_LARGE");
     quota.events = 0;
-    quota.bytes = MAX_BYTES - e.row.body.len() - e.row.meta_json.len();
+    quota.bytes = MAX_BYTES - (e.row.body.len() + e.row.meta_json.len()) as u64;
     assert_eq!(quota.charge(e).unwrap_err().code(), "SYNC_TOO_LARGE");
 }
 

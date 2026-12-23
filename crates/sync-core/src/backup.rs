@@ -194,6 +194,11 @@ impl BackupArchiveManifestV1 {
     }
 }
 
+const SPOOL_NAME: (&str, &str) = (".backup-", ".tmp");
+/// Whether it is what a backup was being put together in. One may be left from when the app was closed in the middle.
+pub fn is_spool(name: &str) -> bool {
+    name.starts_with(SPOOL_NAME.0) && name.ends_with(SPOOL_NAME.1)
+}
 /// The lines of a backup, kept in a file so that a long story does not have to fit in memory.
 struct Spool {
     file: BufWriter<File>,
@@ -203,16 +208,17 @@ struct Spool {
 }
 impl Spool {
     fn new(data_dir: &Path) -> Result<Self> {
-        const NAME: (&str, &str) = (".backup-", ".tmp");
-        // One may be left from when the app was closed in the middle.
         for old in std::fs::read_dir(data_dir)?.flatten() {
-            let name = old.file_name();
-            let name = name.to_string_lossy();
-            if name.starts_with(NAME.0) && name.ends_with(NAME.1) {
+            if is_spool(&old.file_name().to_string_lossy()) {
                 std::fs::remove_file(old.path()).ok();
             }
         }
-        let path = data_dir.join(format!("{}{}{}", NAME.0, story_core::new_id(), NAME.1));
+        let path = data_dir.join(format!(
+            "{}{}{}",
+            SPOOL_NAME.0,
+            story_core::new_id(),
+            SPOOL_NAME.1
+        ));
         let file = File::options()
             .read(true)
             .write(true)
