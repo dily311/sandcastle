@@ -116,7 +116,7 @@
 <div class="shell" ontouchstart={drawers.ontouchstart} ontouchmove={drawers.ontouchmove} ontouchend={drawers.ontouchend} ontouchcancel={drawers.ontouchcancel}>
 	{#if shown("left")}{@render column("left", left)}{/if}
 	<main inert={layout.narrow && router.drawer !== null}>
-		<TopBar {story} leftOpen={expanded("left")} rightOpen={expanded("right")} {toggle} />
+		<TopBar {story} leftOpen={expanded("left")} rightOpen={expanded("right")} last={layout.narrow || !story || !layout.open.right} {toggle} />
 		{#if degraded}<p class="band" role="status">{t("start.degraded")}</p>{/if}
 		<div class="page">
 			{#if route.page === "story"}

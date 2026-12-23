@@ -73,6 +73,16 @@ fn resolve_runtime_data_dir(app: &tauri::App) -> Result<PathBuf, String> {
     app.path().app_data_dir().map_err(|err| format!("failed to resolve app_data_dir: {err}"))
 }
 
+/// The window opens without a frame, so that nobody sees one disappear.
+pub(crate) fn frame_window(app: &tauri::AppHandle, framed: bool) {
+    #[cfg(desktop)]
+    if let Some(window) = app.get_webview_window("main") {
+        let _ = window.set_decorations(framed);
+    }
+    #[cfg(not(desktop))]
+    let _ = (app, framed);
+}
+
 pub(crate) fn trigger_nonblocking_shutdown(app: &tauri::AppHandle, reason: &'static str, restart: bool) {
     let Some(state) = app.try_state::<AppState>() else {
         app.exit(0);
@@ -159,6 +169,9 @@ pub fn run() {
         let store = Arc::new(std::sync::OnceLock::new());
         let notify_service = Arc::new(notify::NotifyService::open(&data_dir));
         let settings_service = away::settings(&data_dir);
+        if settings_service.get().window_frame {
+            frame_window(app.handle(), true);
+        }
         let oauth_manager = Arc::new(sync_core::oauth::OAuthSessionManager::default());
         notify::init_on_startup(app.handle(), &notify_service.settings());
         app.manage(AppState {

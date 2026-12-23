@@ -72,6 +72,7 @@
 </script>
 
 <aside aria-label={t("side.right")}>
+	<div class="window" data-tauri-drag-region></div>
 	<div class="bar">
 	<div class="tabs" data-drag {@attach sorting.list} role="tablist" aria-label={t("side.right")} tabindex="-1" {onkeydown}>
 		{#each tabs as one, i (one.id)}
@@ -93,6 +94,10 @@
 		flex-direction: column;
 		height: 100%;
 		padding: var(--safe-top) var(--safe-right) var(--safe-bottom) 0;
+	}
+	.window {
+		flex-shrink: 0;
+		height: var(--window-bar);
 	}
 	.bar {
 		display: flex;

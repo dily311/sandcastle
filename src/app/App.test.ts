@@ -76,6 +76,39 @@ describe("앱 뼈대", () => {
 		expect(await screen.findByRole("heading", { level: 1, name: "설정" })).toBeInTheDocument();
 	});
 
+	it("데스크톱에서는 창 테두리 대신 창 버튼을 그리고, 설정에서 제목 표시줄로 바꾼다", async () => {
+		const transport = createMockTransport();
+		let full = false;
+		let resized = () => {};
+		const window = {
+			framed: vi.fn(async () => false),
+			maximized: vi.fn(async () => full),
+			minimize: vi.fn(async () => {}),
+			toggleMaximize: vi.fn(async () => ((full = !full), resized())),
+			close: vi.fn(async () => {}),
+			onResized: vi.fn(async (cb: () => void) => ((resized = cb), () => {})),
+		};
+		history.replaceState(null, "", "#/settings/theme");
+		const shown = render(App, { transport: { ...transport, window } });
+		const buttons = within(await screen.findByRole("group", { name: "창 버튼" }));
+		const root = document.documentElement;
+		expect(root).toHaveAttribute("data-frameless");
+		await fireEvent.click(buttons.getByRole("button", { name: "최소화" }));
+		await fireEvent.click(buttons.getByRole("button", { name: "최대화" }));
+		await fireEvent.click(await buttons.findByRole("button", { name: "이전 크기로" }));
+		await fireEvent.click(buttons.getByRole("button", { name: "창 닫기" }));
+		expect([window.minimize, window.toggleMaximize, window.close].map(f => f.mock.calls.length)).toEqual([1, 2, 1]);
+		await fireEvent.click(await screen.findByRole("switch", { name: "Windows 제목 표시줄" }));
+		await waitFor(() => expect(screen.queryByRole("group", { name: "창 버튼" })).toBeNull());
+		expect(root).not.toHaveAttribute("data-frameless");
+		await waitFor(async () => expect((await transport.commands.appSettingsGetV1()).windowFrame).toBe(true));
+		shown.unmount();
+
+		render(App, { transport: createMockTransport() });
+		await screen.findByRole("radio", { name: "Blush" });
+		expect(screen.queryByRole("switch", { name: "Windows 제목 표시줄" })).toBeNull();
+	});
+
 	it("테마와 밝기와 언어를 고르면 바로 바뀌고 저장된다", async () => {
 		const transport = createMockTransport();
 		history.replaceState(null, "", "#/settings/theme");

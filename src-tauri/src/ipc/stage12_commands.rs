@@ -367,8 +367,13 @@ pub fn app_settings_get_v1(state: State<'_, AppState>) -> AppSettingsV1 {
 
 #[tauri::command]
 #[specta::specta]
-pub fn app_settings_set_v1(state: State<'_, AppState>, patch: AppSettingsPatchV1) -> Result<AppSettingsV1, IpcErrorV1> {
-    state.settings.update(patch).map_err(|_| error("APP_SETTINGS_IO_ERROR"))
+pub fn app_settings_set_v1(app: tauri::AppHandle, state: State<'_, AppState>, patch: AppSettingsPatchV1) -> Result<AppSettingsV1, IpcErrorV1> {
+    let framed = patch.window_frame;
+    let saved = state.settings.update(patch).map_err(|_| error("APP_SETTINGS_IO_ERROR"))?;
+    if framed.is_some() {
+        crate::frame_window(&app, saved.window_frame);
+    }
+    Ok(saved)
 }
 
 #[tauri::command]

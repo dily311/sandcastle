@@ -6,6 +6,9 @@
 	--safe-bottom: env(safe-area-inset-bottom, 0px);
 	--safe-left: env(safe-area-inset-left, 0px);
 	--safe-right: env(safe-area-inset-right, 0px);
+	/* Room for the window buttons, when the page draws them. */
+	--window-bar: 0px;
+	--window-buttons: 0px;
 	/* Sidebar and list rows. */
 	--row-height: 1.875rem;
 	color-scheme: light;
@@ -15,6 +18,10 @@
 		/* Below --touch-target on purpose: rows span the full width. */
 		--row-height: 2.25rem;
 	}
+}
+:root[data-frameless] {
+	--window-bar: 2rem;
+	--window-buttons: 8.25rem;
 }
 :root[data-mode="dark"] {
 	color-scheme: dark;

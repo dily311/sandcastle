@@ -333,6 +333,8 @@ pub struct AppSettingsV1 {
     pub story_cards: bool,
     /// Pictures, sound, and video of other sites load by themselves.
     pub external_media: bool,
+    /// The title bar of the system around the window, instead of buttons drawn by the page.
+    pub window_frame: bool,
     /// Gathers and joins memories, and tells the model what they and the chapter summaries say.
     pub memory_summaries: bool,
     /// How many of the latest entries of a summarized chapter are still sent whole.
@@ -362,6 +364,7 @@ impl Default for AppSettingsV1 {
             delete_permanently: false,
             story_cards: false,
             external_media: false,
+            window_frame: false,
             memory_summaries: true,
             chapter_recent: 8,
             app_font_id: None,
@@ -422,6 +425,7 @@ pub struct AppSettingsPatchV1 {
     pub delete_permanently: Option<bool>,
     pub story_cards: Option<bool>,
     pub external_media: Option<bool>,
+    pub window_frame: Option<bool>,
     pub memory_summaries: Option<bool>,
     /// From 5 to 10.
     pub chapter_recent: Option<u32>,
@@ -517,6 +521,9 @@ impl AppSettingsService {
         }
         if let Some(on) = patch.external_media {
             next.external_media = on;
+        }
+        if let Some(on) = patch.window_frame {
+            next.window_frame = on;
         }
         if let Some(on) = patch.memory_summaries {
             next.memory_summaries = on;

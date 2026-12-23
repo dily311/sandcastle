@@ -20,7 +20,7 @@
         "resizable": true,
         "visible": true,
         "transparent": false,
-        "decorations": true,
+        "decorations": false,
         "dragDropEnabled": false
       }
     ],

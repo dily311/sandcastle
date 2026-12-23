@@ -1,4 +1,6 @@
 import { listen } from "@tauri-apps/api/event";
+import { getCurrentWindow } from "@tauri-apps/api/window";
+import type { AppWindow } from "$/app/frame.svelte";
 import { commands, events } from "$/lib/bindings";
 import type { NotifyOpenPayloadV1_Serialize as NotifyOpen } from "$/lib/bindings";
 import type {
@@ -44,10 +46,23 @@ export interface TaskTransport {
 	events: { taskEvent: Pick<typeof events.taskEvent, "listen"> };
 	/** A notification was pressed. */
 	onOpen?: (cb: (target: NotifyOpen) => void) => Promise<() => void>;
+	/** Only where the app has a window of its own. */
+	window?: AppWindow;
 }
 
 export function createTauriTransport(): TaskTransport {
-	return { commands, events, onOpen: cb => listen<NotifyOpen>("notify:open", e => cb(e.payload)) };
+	return { commands, events, onOpen: cb => listen<NotifyOpen>("notify:open", e => cb(e.payload)), window: /Android/.test(navigator.userAgent) ? undefined : desktopWindow() };
+}
+function desktopWindow(): AppWindow {
+	const own = getCurrentWindow();
+	return {
+		framed: () => own.isDecorated(),
+		maximized: () => own.isMaximized(),
+		minimize: () => own.minimize(),
+		toggleMaximize: () => own.toggleMaximize(),
+		close: () => own.close(),
+		onResized: cb => own.onResized(cb),
+	};
 }
 
 export const fixtures: {

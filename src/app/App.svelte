@@ -19,6 +19,7 @@
 	import { createApp, provideApp } from "./state.svelte";
 	import { restoreAppearance, restoreOwnThemes } from "./appearance.svelte";
 	import AppShell from "./AppShell.svelte";
+	import WindowButtons from "./WindowButtons.svelte";
 
 	let { transport, preview = false }: { transport: TaskTransport; preview?: boolean } = $props();
 	restoreOwnThemes();
@@ -75,13 +76,13 @@
 
 {#if app.router.route.page === "diagnostics"}
 	<div class="diagnostics">
-		<div class="back"><Button onclick={() => app.router.go({ page: "settings" })}>{t("nav.back")}</Button></div>
+		<div class="back" data-tauri-drag-region><Button onclick={() => app.router.go({ page: "settings" })}>{t("nav.back")}</Button></div>
 		{#await import("$/dev/Diagnostics.svelte") then { default: Diagnostics }}
 			<Diagnostics {transport} {preview} />
 		{/await}
 	</div>
 {:else if phase?.phase === "initializationFailed"}
-	<main>
+	<main data-tauri-drag-region>
 		<EmptyState title={t("start.failed")} body={t("start.failedBody")}>
 			<code>{phase.code} · {phase.message}</code>
 			<Button onclick={() => app.router.go({ page: "diagnostics" })}>{t("settings.diagnostics")}</Button>
@@ -90,8 +91,9 @@
 {:else if ready}
 	<AppShell degraded={phase?.phase === "degraded"} />
 {:else}
-	<main><p role="status">{t("start.waiting")}</p></main>
+	<main data-tauri-drag-region><p role="status">{t("start.waiting")}</p></main>
 {/if}
+<WindowButtons />
 <Questions />
 <Toasts />
 

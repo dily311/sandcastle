@@ -11,6 +11,7 @@
 	import type { MenuItem } from "$/ui/Menu.svelte";
 	import { showError } from "$/ui/notices.svelte";
 	import RadioGroup from "$/ui/RadioGroup.svelte";
+	import Switch from "$/ui/Switch.svelte";
 	import FontsGroup from "./FontsGroup.svelte";
 	import Group from "./Group.svelte";
 	import LookGroup from "./LookGroup.svelte";
@@ -78,6 +79,7 @@
 						onchange={colorMode => app.change({ colorMode })}
 					/>
 				</Row>
+				{#if app.frame.window}<Row label={t("settings.frame")} help={t("settings.frameHelp")}><Switch label={t("settings.frame")} checked={app.settings.windowFrame} onchange={windowFrame => app.change({ windowFrame })} /></Row>{/if}
 			</Group>
 			<LookGroup settings={app.settings} />
 			<FontsGroup />

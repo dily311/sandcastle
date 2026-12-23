@@ -276,6 +276,7 @@ export type AppSettingsPatchV1_Deserialize = {
 	deletePermanently?: boolean | null,
 	storyCards?: boolean | null,
 	externalMedia?: boolean | null,
+	windowFrame?: boolean | null,
 	memorySummaries?: boolean | null,
 	/**  From 5 to 10. */
 	chapterRecent?: number | null,
@@ -305,6 +306,7 @@ export type AppSettingsPatchV1_Serialize = {
 	deletePermanently: boolean | null,
 	storyCards: boolean | null,
 	externalMedia: boolean | null,
+	windowFrame: boolean | null,
 	memorySummaries: boolean | null,
 	/**  From 5 to 10. */
 	chapterRecent: number | null,
@@ -339,6 +341,8 @@ export type AppSettingsV1_Deserialize = {
 	storyCards?: boolean,
 	/**  Pictures, sound, and video of other sites load by themselves. */
 	externalMedia?: boolean,
+	/**  The title bar of the system around the window, instead of buttons drawn by the page. */
+	windowFrame?: boolean,
 	/**  Gathers and joins memories, and tells the model what they and the chapter summaries say. */
 	memorySummaries?: boolean,
 	/**  How many of the latest entries of a summarized chapter are still sent whole. */
@@ -372,6 +376,8 @@ export type AppSettingsV1_Serialize = {
 	storyCards: boolean,
 	/**  Pictures, sound, and video of other sites load by themselves. */
 	externalMedia: boolean,
+	/**  The title bar of the system around the window, instead of buttons drawn by the page. */
+	windowFrame: boolean,
 	/**  Gathers and joins memories, and tells the model what they and the chapter summaries say. */
 	memorySummaries: boolean,
 	/**  How many of the latest entries of a summarized chapter are still sent whole. */

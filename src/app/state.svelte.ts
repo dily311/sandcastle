@@ -17,6 +17,7 @@ import { applyAppearance, MESSENGER, setOwnThemes } from "./appearance.svelte";
 import { asPng, base64, pick, saveFile, shrink, stage } from "./files";
 import { createFonts } from "./fonts";
 import { createLibrary } from "./library.svelte";
+import { createFrame } from "./frame.svelte";
 import { createLayout } from "./layout.svelte";
 import { assetsOf, dailyId, hiddenContactsOf, phoneProfileOf, type PhoneLook, type PhoneProfile, phoneLookOf, castOrderOf, CAUGHT_UP, fillNames, generationOf, greetingsOf, hostIdOf, hostTieOf, isDaily, isFromDaily, isSeen, isCopy, parse, tellingOf, type View } from "./people";
 import { createOutreach } from "./outreach.svelte";
@@ -48,6 +49,7 @@ export function createApp(transport: TaskTransport) {
 	const tasks = createTaskStore(transport);
 	const router = createRouter();
 	const layout = createLayout();
+	const frame = createFrame(transport.window);
 	const providers = createProviders(commands);
 	const pictures = createPictures(commands);
 	const library = createLibrary(commands);
@@ -88,6 +90,7 @@ export function createApp(transport: TaskTransport) {
 		people = people.map(p => (p.id === saved.id ? saved : p));
 	}
 	function show(next: Settings) {
+		if (frame.window) frame.show(next.windowFrame);
 		settings = next;
 		dress();
 	}
@@ -161,6 +164,7 @@ export function createApp(transport: TaskTransport) {
 		tasks,
 		router,
 		layout,
+		frame,
 		providers,
 		pictures,
 		library,
@@ -761,7 +765,7 @@ export function createApp(transport: TaskTransport) {
 		found: () => void (sought = null),
 		person: (id: string | null) => people.find(p => p.id === id),
 		/** Shows the choice at once and takes it back if it cannot be saved. */
-		async change(patch: Partial<Pick<Settings, "theme" | "disguiseTheme" | "textLook" | "messageLook" | "colorMode" | "language" | "defaultProfileId" | "defaultPersonaId" | "media" | "memorySummaries" | "chapterRecent" | "storyCards" | "externalMedia" | "reasoning" | "appFontId" | "textFontId" | "monoFontId" | "deletePermanently">>) {
+		async change(patch: Partial<Pick<Settings, "theme" | "disguiseTheme" | "textLook" | "messageLook" | "colorMode" | "language" | "defaultProfileId" | "defaultPersonaId" | "media" | "memorySummaries" | "chapterRecent" | "storyCards" | "externalMedia" | "windowFrame" | "reasoning" | "appFontId" | "textFontId" | "monoFontId" | "deletePermanently">>) {
 			if (!settings) return;
 			const before = settings;
 			show({ ...settings, ...patch });
@@ -820,6 +824,7 @@ export function createApp(transport: TaskTransport) {
 			tasks.destroy();
 			router.destroy();
 			layout.destroy();
+			frame.destroy();
 		},
 		/** Lets characters write first, where that is allowed. */
 		get later() {
