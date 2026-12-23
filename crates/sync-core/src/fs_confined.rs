@@ -243,6 +243,28 @@ mod tests {
         write_external_stream(data_dir, path, |file| Ok(file.write_all(bytes)?))
     }
     #[test]
+    fn a_file_is_read_again_only_after_it_changed() {
+        let base = tempfile::tempdir().unwrap();
+        let dir = Directory::open(base.path()).unwrap();
+        let scope = base.path().to_string_lossy().into_owned();
+        let long_ago = SystemTime::now() - Duration::from_secs(60);
+        let put = |bytes: &[u8], at: SystemTime| {
+            let mut file = File::create(base.path().join("picture")).unwrap();
+            file.write_all(bytes).unwrap();
+            file.set_modified(at).unwrap();
+        };
+        let hash = || dir.known_hash(&scope, "picture", 10).unwrap().1;
+        put(b"one", long_ago);
+        let first = hash();
+        // Nothing on the outside tells these apart, so the file was not read.
+        put(b"two", long_ago);
+        assert_eq!(hash(), first);
+        put(b"two", long_ago + Duration::from_secs(1));
+        assert_ne!(hash(), first);
+        std::fs::remove_file(base.path().join("picture")).unwrap();
+        assert!(dir.known_hash(&scope, "picture", 10).is_err());
+    }
+    #[test]
     fn replacement_create_only_and_exclusion() {
         let base = tempfile::tempdir().unwrap();
         let data = base.path().join("private");

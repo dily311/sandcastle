@@ -234,6 +234,7 @@ pub fn specta_builder() -> Builder<tauri::Wry> {
             phone_profile_generate_v1,
             thread_clear_v1,
             thread_export_v1,
+            outreach_look_v1,
             story_list_cast_v1,
             story_add_cast_member_v1,
             story_remove_cast_member_v1,

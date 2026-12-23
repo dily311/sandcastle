@@ -577,7 +577,9 @@ export function createApp(transport: TaskTransport) {
 			try {
 				const metaJson = JSON.stringify({ ...parse(this.story(id)?.metaJson ?? "{}"), ...patch });
 				stories = stories.map(s => (s.id === id ? { ...s, metaJson } : s));
-				this.keepStory(await writes.run(id, () => commands.storyUpdateV1({ id, metaJson })));
+				// The engine writes there too, so only what changes is sent.
+				const metaPatchJson = JSON.stringify(Object.fromEntries(Object.entries(patch).map(([name, value]) => [name, value ?? null])));
+				this.keepStory(await writes.run(id, () => commands.storyUpdateV1({ id, metaPatchJson })));
 			} catch (error) {
 				showError(t("error.save"), error);
 			}
@@ -667,6 +669,7 @@ export function createApp(transport: TaskTransport) {
 		},
 		/** Something was written into a story, and what shows it has to look again. */
 		touch: () => void changes++,
+		reread: rereadStory,
 		/** The story in the list that `id` belongs to. */
 		mainStory(id: string) {
 			let story = stories.find(s => s.id === id);
@@ -812,7 +815,6 @@ export function createApp(transport: TaskTransport) {
 			}
 		},
 		destroy() {
-			outreach.destroy();
 			later.destroy();
 			this.speech.stop();
 			tasks.destroy();

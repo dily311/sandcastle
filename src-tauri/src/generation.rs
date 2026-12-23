@@ -47,7 +47,7 @@ const GENERATE: &str = "generate_v1";
 #[derive(Default)]
 pub struct AttemptFinalizeCoordinator(Mutex<HashMap<String, Weak<AsyncMutex<()>>>>);
 impl AttemptFinalizeCoordinator {
-    async fn lock(&self, id: &str) -> OwnedMutexGuard<()> {
+    pub(crate) async fn lock(&self, id: &str) -> OwnedMutexGuard<()> {
         let lock = {
             let mut map = self.0.lock().unwrap_or_else(|e| e.into_inner());
             map.retain(|_, v| v.strong_count() > 0);

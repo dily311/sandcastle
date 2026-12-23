@@ -13,6 +13,7 @@
 	import Switch from "$/ui/Switch.svelte";
 	import TextField from "$/ui/TextField.svelte";
 	import { moment as when } from "$/ui/time";
+	import { parse } from "../people";
 	import { useApp } from "../state.svelte";
 
 	/** When people are free, and whether they may write first. */
@@ -49,12 +50,15 @@
 		untrack(() => void load());
 	});
 	const without = $derived(people.filter(p => !routines.some(r => r.personId === p.id)));
+	const tried = $derived(parse(story.metaJson).routinesAsked);
+	/** Whose weeks are being written now. */
+	const making = $derived(app.outreach.looking === story.id ? without.filter(p => !(Array.isArray(tried) && tried.includes(p.id))) : people.filter(p => p.id === app.outreach.writing));
 	async function change(patch: Partial<Policy>) {
 		if (!policy) return;
 		const { updatedAtMs: _, failing: __, ...input } = { ...policy, ...patch };
 		try {
 			policy = await commands.scheduleSetProactivePolicyV1(input);
-			app.outreach.look();
+			if (patch.enabled) void app.outreach.look(story.id);
 		} catch (error) {
 			showError(t("error.save"), error);
 		}
@@ -133,8 +137,8 @@
 		{:else}
 			<p>{t("life.none")}</p>
 		{/each}
-		{#if app.outreach.writing && people.some(p => p.id === app.outreach.writing)}
-			<p role="status">{t("life.making", { name: app.person(app.outreach.writing)?.name ?? "" })}</p>
+		{#if making.length}
+			<p role="status">{t("life.making", { name: making.map(p => p.name).join(", ") })}</p>
 		{:else if app.generation(story.id)}
 			{#each without as person (person.id)}<div><Button onclick={() => app.outreach.writeWeek(story.id, person.id)}><Icon name="refresh" small />{t("life.make", { name: person.name })}</Button></div>{/each}
 		{/if}

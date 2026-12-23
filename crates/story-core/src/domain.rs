@@ -159,6 +159,21 @@ pub struct UpdateStoryInput {
     pub persona_id: Option<String>,
     pub clear_persona: bool,
     pub meta_json: Option<String>,
+    /// Fields that change, and leave the others as they are now. Null takes one out.
+    pub meta_patch: Option<String>,
+}
+
+fn patched(meta: &str, patch: &str) -> Result<String> {
+    type Fields = serde_json::Map<String, serde_json::Value>;
+    let mut fields: Fields = serde_json::from_str(meta).unwrap_or_default();
+    for (name, value) in serde_json::from_str::<Fields>(patch).map_err(|_| INVALID)? {
+        if value.is_null() {
+            fields.remove(&name);
+        } else {
+            fields.insert(name, value);
+        }
+    }
+    serde_json::to_string(&fields).map_err(|_| INVALID)
 }
 
 pub fn update_story(tx: &Transaction<'_>, x: UpdateStoryInput) -> Result<StoryRecord> {
@@ -179,6 +194,13 @@ pub fn update_story(tx: &Transaction<'_>, x: UpdateStoryInput) -> Result<StoryRe
         }
     }
     let existing = story(tx, &x.id)?;
+    let meta = match x.meta_patch {
+        Some(patch) => Some(patched(
+            x.meta_json.as_deref().unwrap_or(&existing.meta_json),
+            &patch,
+        )?),
+        None => x.meta_json,
+    };
     let next_persona = if x.clear_persona {
         None
     } else if x.persona_id.is_some() {
@@ -195,7 +217,7 @@ pub fn update_story(tx: &Transaction<'_>, x: UpdateStoryInput) -> Result<StoryRe
                  updated_at = ?5
              WHERE id = ?1 AND deleted_at IS NULL AND purged = 0
              RETURNING *",
-            params![x.id, x.title, next_persona, x.meta_json, now_ms()],
+            params![x.id, x.title, next_persona, meta, now_ms()],
             story_row,
         )
         .optional()?
@@ -307,6 +329,7 @@ pub fn set_story_assets(
             persona_id: None,
             clear_persona: false,
             meta_json: Some(next_meta),
+            meta_patch: None,
         },
     )
 }

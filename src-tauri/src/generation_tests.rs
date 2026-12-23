@@ -7,6 +7,8 @@ mod guidance;
 mod host;
 #[path = "generation_lists_tests.rs"]
 mod lists;
+#[path = "generation_outreach_tests.rs"]
+mod outreach;
 #[path = "generation_phase3_tests.rs"]
 mod phase3;
 #[path = "generation_phase4_tests.rs"]

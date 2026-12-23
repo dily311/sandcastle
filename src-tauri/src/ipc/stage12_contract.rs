@@ -38,6 +38,8 @@ pub struct UpdateStoryInputV1 {
     pub persona_id: Option<String>,
     pub clear_persona: Option<bool>,
     pub meta_json: Option<String>,
+    /// An object with the fields that change. The others stay as they are now, and null takes one out.
+    pub meta_patch_json: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Type)]

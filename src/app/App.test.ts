@@ -1377,25 +1377,26 @@ describe("앱 뼈대", () => {
 			expect(events.at(-1)!.body).toMatch(/^<call>0:0\d<\/call>$/);
 		});
 
-		it("선톡을 켜면 스케줄이 없는 인물마다 한 번만 스케줄을 만든다", async () => {
-			const { transport, press, side, meta } = await open("폰");
+		it("선톡은 켤 때만 바로 살펴보고, 스케줄은 눌러서도 만든다", async () => {
+			const { transport, press, side } = await open("폰", async c => {
+				const { updatedAtMs: _, failing: __, ...policy } = await c.scheduleGetProactivePolicyV1("story-root");
+				await c.scheduleSetProactivePolicyV1({ ...policy, enabled: false });
+			});
+			let finish = () => {};
+			const look = vi.spyOn(transport.commands, "outreachLookV1").mockImplementation(() => new Promise(done => (finish = () => done(null))));
 			const write = vi.spyOn(transport.commands, "routineGenerateV1");
 			await press("스케줄");
-			const policy = await transport.commands.scheduleGetProactivePolicyV1("story-root");
 			const first = await side.findByRole("switch", { name: "선톡" });
-			if (policy.enabled) await fireEvent.click(first);
-			await waitFor(() => expect(first).not.toBeChecked());
-			expect(write).not.toHaveBeenCalled();
-			await fireEvent.click(first);
-			await waitFor(() => expect(write.mock.calls.map(c => c[1]).toSorted()).toEqual(["person-minji", "person-yuna"]));
-			await waitFor(async () => expect((await meta()).routinesAsked).toHaveLength(2));
-			await fireEvent.click(first);
 			await waitFor(() => expect(first).not.toBeChecked());
 			await fireEvent.click(first);
-			await waitFor(() => expect(first).toBeChecked());
-			expect(write).toHaveBeenCalledTimes(2);
+			await waitFor(() => expect(look.mock.calls).toEqual([["story-root"]]));
+			expect(await side.findByText(/^(Yuna, Minji|Minji, Yuna)의 스케줄을 만드는 중/)).toBeInTheDocument();
+			finish();
 			await press("Yuna의 스케줄 만들기");
-			await waitFor(() => expect(write).toHaveBeenCalledTimes(3));
+			await waitFor(() => expect(write.mock.calls.map(c => c[1])).toEqual(["person-yuna"]));
+			await fireEvent.click(first);
+			await waitFor(() => expect(first).not.toBeChecked());
+			expect(look).toHaveBeenCalledTimes(1);
 		});
 
 		it("폰에서 만나기로 하면 장면이 이어진다", async () => {
@@ -1435,15 +1436,12 @@ describe("앱 뼈대", () => {
 			expect((await transport.commands.surfaceSnsListFeedV1({ storyId: "story-root", channel: "feed", viewerIds: ["person-me"] }))[0].comments).toHaveLength(1);
 		});
 
-		it("선톡은 켜야 물어보고, 밤을 넘기는 스케줄은 이틀로 나뉜다", async () => {
+		it("밤을 넘기는 스케줄은 이틀로 나뉜다", async () => {
 			const { transport, side, press, dialog, type } = await open("폰", async c => {
 				await c.scheduleSetProactivePolicyV1({ storyId: "story-root", enabled: false, quietStartMinute: 1380, quietEndMinute: 420, minCooldownMs: "1800000", busyDebounceMs: "300000", maxDailyProactive: 5, chattinessMilli: 500 });
 			});
-			const evaluate = vi.spyOn(transport.commands, "scheduleEvaluateAndEnqueueV1").mockResolvedValue({ decision: "quiet_hours", routineStatus: "free", scheduledEvent: null, submittedTasks: [] });
 			const routine = vi.spyOn(transport.commands, "scheduleUpsertRoutineV1");
 			await press("스케줄");
-			await fireEvent.click(await side.findByRole("switch", { name: "선톡" }));
-			await waitFor(() => expect(evaluate).toHaveBeenCalled());
 			await press("스케줄 추가");
 			const ask = await dialog("스케줄");
 			await type(ask, "일정", "야간 근무");

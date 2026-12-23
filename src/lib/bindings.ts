@@ -185,6 +185,8 @@ export const commands = {
 	/**  Empties rooms all at once or not at all. Returns how many entries went. */
 	threadClearV1: (storyId: string, channels: string[], options?: InvokeOptions) => __TAURI_INVOKE<number>("thread_clear_v1", { storyId, channels }, options),
 	threadExportV1: (storyId: string, channel: string, format: ThreadExportFormatV1, options?: InvokeOptions) => __TAURI_INVOKE<TavernExportResultV1>("thread_export_v1", { storyId, channel, format }, options),
+	/**  Lets the people of a story write first now, if it allows that. Weeks they do not have yet are written before. */
+	outreachLookV1: (storyId: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("outreach_look_v1", { storyId }, options),
 	storyListCastV1: (storyId: string, options?: InvokeOptions) => __TAURI_INVOKE<CastMemberV1[]>("story_list_cast_v1", { storyId }, options),
 	storyAddCastMemberV1: (storyId: string, personId: string, options?: InvokeOptions) => __TAURI_INVOKE<CastMemberV1[]>("story_add_cast_member_v1", { storyId, personId }, options),
 	storyRemoveCastMemberV1: (storyId: string, personId: string, options?: InvokeOptions) => __TAURI_INVOKE<CastMemberV1[]>("story_remove_cast_member_v1", { storyId, personId }, options),
@@ -4158,6 +4160,8 @@ export type UpdateStoryInputV1_Deserialize = {
 	personaId?: string | null,
 	clearPersona?: boolean | null,
 	metaJson?: string | null,
+	/**  An object with the fields that change. The others stay as they are now, and null takes one out. */
+	metaPatchJson?: string | null,
 };
 
 export type UpdateStoryInputV1_Serialize = {
@@ -4166,6 +4170,8 @@ export type UpdateStoryInputV1_Serialize = {
 	personaId: string | null,
 	clearPersona: boolean | null,
 	metaJson: string | null,
+	/**  An object with the fields that change. The others stay as they are now, and null takes one out. */
+	metaPatchJson: string | null,
 };
 
 export type UpsertBeliefInputV1 = UpsertBeliefInputV1_Serialize | UpsertBeliefInputV1_Deserialize;

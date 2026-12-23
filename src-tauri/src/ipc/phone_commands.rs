@@ -83,3 +83,15 @@ pub async fn thread_export_v1(
         payload_base64: tavern::encode_base64(text.as_bytes()),
     })
 }
+
+/// Lets the people of a story write first now, if it allows that. Weeks they do not have yet are written before.
+#[tauri::command]
+#[specta::specta]
+pub async fn outreach_look_v1(state: State<'_, AppState>, story_id: String) -> Result<(), IpcErrorV1> {
+    let (story, mgr) = (required(story_id)?, super::require_engine(&state)?);
+    let store = ready(&state)?.clone();
+    tokio::spawn(async move { crate::outreach::ask(&store, &mgr, story).await })
+        .await
+        .map_err(|_| error("STORY_STORE_UNAVAILABLE"))?
+        .map_err(|e| track(&state, e))
+}

@@ -614,6 +614,7 @@ export function createPhase1MockState(requireReady: () => void): Phase1MockConte
 			if (input.clearPersona) story.personaId = null;
 			else if (input.personaId) story.personaId = input.personaId;
 			if (input.metaJson) story.metaJson = input.metaJson;
+			if (input.metaPatchJson) story.metaJson = JSON.stringify(Object.fromEntries(Object.entries({ ...JSON.parse(story.metaJson), ...JSON.parse(input.metaPatchJson) }).filter(([, value]) => value !== null)));
 			touched(story);
 			return structuredClone({ ...story, clock: computeClock(story) });
 		},

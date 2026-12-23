@@ -1,6 +1,6 @@
 import type { IpcErrorV1, commands } from "$/lib/bindings";
 
-type PhoneCommands = Pick<typeof commands, "phoneOwnersV1" | "phoneProfileGenerateV1" | "threadClearV1" | "threadExportV1">;
+type PhoneCommands = Pick<typeof commands, "phoneOwnersV1" | "phoneProfileGenerateV1" | "threadClearV1" | "threadExportV1" | "outreachLookV1">;
 type Others = Omit<typeof commands, keyof PhoneCommands>;
 
 const parse = (json: string): Record<string, unknown> => JSON.parse(json || "{}");
@@ -42,6 +42,7 @@ export function createPhoneMockHandlers(engine: () => Others, emptied: Set<strin
 			}
 			return cleared;
 		},
+		outreachLookV1: async () => null,
 		threadExportV1: async (storyId, channel, format) => {
 			const events = await said(storyId, channel);
 			if (!events.length) throw missing;

@@ -4,7 +4,7 @@ use crate::{ipc::phone_contract::ThreadExportFormatV1, phone};
 use serde_json::{json, Value};
 
 /// The phone of Me with two people. Yuna and Minji each have a room of their own.
-async fn daily() -> Env {
+pub(super) async fn daily() -> Env {
     let env = Env::new(None).await;
     env.store
         .db

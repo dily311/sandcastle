@@ -72,7 +72,7 @@
 		const { updatedAtMs: _, failing: __, ...input } = policy;
 		try {
 			policy = await app.commands.scheduleSetProactivePolicyV1({ ...input, enabled });
-			app.outreach.look();
+			if (enabled) void app.outreach.look(story.id);
 		} catch (error) {
 			showError(t("error.save"), error);
 		}

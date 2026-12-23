@@ -11,6 +11,7 @@ pub mod lifecycle;
 mod media;
 pub mod notify;
 mod outline;
+mod outreach;
 mod packs_io;
 mod pages;
 mod phone;
@@ -321,6 +322,7 @@ pub fn run() {
 
             // Background proactive due-event scheduler loop (automatically exits on Draining).
             tauri::async_runtime::spawn(async move {
+                let mut looked_at = story_core::now_ms();
                 loop {
                     let interval_secs = sched_settings.get().proactive_poll_interval_secs;
                     let sleep_secs = if interval_secs == 0 { 60 } else { u64::from(interval_secs.max(5)) };
@@ -329,6 +331,12 @@ pub fn run() {
                         lifecycle::AppLifecycleState::Ready => {
                             if interval_secs > 0 {
                                 let _ = generation::proactive::poll_all_due(&sched_store, &sched_mgr).await;
+                                // By the clock on the wall, because sleeping stops while the device does.
+                                let now = story_core::now_ms();
+                                if now - looked_at >= outreach::EVERY_MS {
+                                    looked_at = now;
+                                    tauri::async_runtime::spawn(outreach::look(sched_store.clone(), sched_mgr.clone()));
+                                }
                             }
                         }
                         lifecycle::AppLifecycleState::Starting => continue,

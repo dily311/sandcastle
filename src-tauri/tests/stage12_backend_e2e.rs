@@ -309,6 +309,7 @@ async fn stage12_crud_pagination_swipes_assets_and_chat_jsonl_end_to_end() {
                 persona_id: None,
                 clear_persona: false,
                 meta_json: None,
+                meta_patch: None,
             },
         )?;
         assert_eq!(st_u.title, "Updated Title");

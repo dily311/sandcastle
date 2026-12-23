@@ -96,6 +96,7 @@ pub async fn story_update_v1(state: State<'_, AppState>, input: UpdateStoryInput
         persona_id: normalize_optional_id(input.persona_id),
         clear_persona: input.clear_persona.unwrap_or(false),
         meta_json: input.meta_json,
+        meta_patch: input.meta_patch_json,
     };
     let row = store.db.execute_write(move |tx| s::update_story(tx, req)).await.map_err(|e| track(&state, e))?;
     row.try_into()
