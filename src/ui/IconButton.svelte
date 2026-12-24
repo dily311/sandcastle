@@ -6,8 +6,8 @@
 	interface Props extends Omit<HTMLButtonAttributes, "aria-label" | "title"> {
 		icon: IconName;
 		label: string;
-		/** `send` is the one filled button of a place where words are written. `photo` lies on a picture. `heart` is a favorite, and shows it by its shape alone. */
-		look?: "plain" | "small" | "send" | "photo" | "heart";
+		/** `send` is the one filled button of a place where words are written. `add` is the filled one of a list or a part. `photo` lies on a picture. `heart` is a favorite, and shows it by its shape alone. */
+		look?: "plain" | "small" | "send" | "add" | "photo" | "heart";
 		/** On the second line of the page, at the start or the end of its row. */
 		edge?: "start" | "end";
 		element?: HTMLButtonElement;
@@ -62,6 +62,13 @@
 		background: var(--accent);
 		color: var(--accent-contrast);
 		--icon-size: var(--icon-size-lg);
+	}
+	button.add,
+	button.add:hover:enabled,
+	button.add:active:enabled,
+	button.add[aria-expanded="true"] {
+		background: var(--accent);
+		color: var(--accent-contrast);
 	}
 	button.photo {
 		background: var(--on-photo-button);

@@ -18,7 +18,8 @@
 		display: flow-root;
 		min-height: 100%;
 		margin: 0 auto;
-		padding: 0 var(--page-gutter) 4.5rem;
+		padding: 0 var(--page-gutter) var(--page-end);
+		--page-end: 4.5rem;
 	}
 	.profile {
 		max-width: calc(var(--profile-max-width) + 2 * var(--page-gutter));

@@ -18,7 +18,7 @@
 		above?: boolean;
 		/** Lines up with the left side of the button. */
 		start?: boolean;
-		look?: "plain" | "small" | "photo";
+		look?: "plain" | "small" | "add" | "photo";
 		/** Something set inside is in force. */
 		pressed?: boolean;
 		/** Opened only from elsewhere, with `openAt`. */

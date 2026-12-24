@@ -123,6 +123,10 @@
 		top: var(--space-1);
 		right: var(--space-1);
 	}
+	.corner :global([aria-pressed="true"] svg) {
+		overflow: visible;
+		stroke: var(--on-photo);
+	}
 	.mark {
 		position: absolute;
 		right: var(--space-2);

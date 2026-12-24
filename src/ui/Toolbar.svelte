@@ -9,8 +9,8 @@
 
 <div role="toolbar" aria-label={label}>
 	{@render start?.()}
+	<div class="search" class:first={chips}><SearchField {label} bind:value={query} /></div>
 	{#if chips}<div class="chips">{@render chips()}</div>{/if}
-	<div class="search"><SearchField {label} bind:value={query} /></div>
 	{@render children?.()}
 </div>
 
@@ -36,6 +36,12 @@
 		display: flex;
 		flex: 0 1 21.25rem;
 		margin: 0 var(--space-1) 0 auto;
+	}
+	.search.first {
+		margin-left: 0;
+	}
+	.chips {
+		margin-right: auto;
 	}
 	@media (max-width: 900px) {
 		.search {

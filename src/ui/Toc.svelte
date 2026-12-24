@@ -1,6 +1,6 @@
 <script lang="ts">
 	/** Goes to a part of a long page and shows which one is in sight. Nothing is hidden by it. */
-	let { label, items, scroller }: { label: string; items: { id: string; label: string; count?: number }[]; /** What scrolls. */ scroller: HTMLElement | undefined } = $props();
+	let { label, items, scroller }: { label: string; items: { id: string; label: string; count?: number; /** A line above. */ separated?: boolean }[]; /** What scrolls. */ scroller: HTMLElement | undefined } = $props();
 	let current = $state("");
 	let bar = $state<HTMLElement>();
 	const partOf = (id: string) => scroller?.querySelector<HTMLElement>(`[id="${id}"]`);
@@ -27,6 +27,7 @@
 
 <nav aria-label={label} bind:this={bar}>
 	{#each items as item (item.id)}
+		{#if item.separated}<hr />{/if}
 		<button type="button" data-part={item.id} aria-current={item.id === current ? "true" : undefined} onclick={() => go(item.id)}><span>{item.label}</span>{#if item.count !== undefined}<small>{item.count}</small>{/if}</button>
 	{/each}
 </nav>
@@ -64,6 +65,12 @@
 		color: var(--text-primary);
 		font-weight: var(--fw-medium);
 	}
+	hr {
+		height: 1px;
+		margin: var(--space-2) var(--content-inset);
+		border: 0;
+		background: var(--line);
+	}
 	span {
 		flex: 1;
 	}
@@ -72,6 +79,9 @@
 		font-weight: var(--fw-regular);
 	}
 	@media (max-width: 900px) {
+		hr {
+			display: none;
+		}
 		nav {
 			position: sticky;
 			z-index: 2;

@@ -1827,7 +1827,7 @@ describe("앱 뼈대", () => {
 			await press("만나서 대화 시작");
 			const ask = within(await screen.findByRole("dialog", { name: "만나서 대화 시작" }));
 			await fireEvent.input(ask.getByRole("textbox", { name: "장소" }), { target: { value: "한강" } });
-			await press("대화 시작", ask as never);
+			await press("대화하기", ask as never);
 			expect(await screen.findByRole("heading", { level: 1, name: "한강" })).toBeInTheDocument();
 			expect(await main.findByText("한강에서 만났다.")).toBeInTheDocument();
 			await fireEvent.click(main.getByRole("button", { name: /^문자와 통화/ }));
@@ -2006,45 +2006,85 @@ describe("앱 뼈대", () => {
 			return { transport, page: within(screen.getByRole("main")) };
 		}
 
-		it("카드를 가져와 첫 인사로 대화를 시작한다", async () => {
+		async function bring(page: { getByRole: typeof screen.getByRole }) {
+			await fireEvent.click(page.getByRole("button", { name: "캐릭터 추가" }));
+			await fireEvent.click(page.getByRole("menuitem", { name: "카드 가져오기" }));
+		}
+
+		it("카드를 가져와 화면에 보이는 첫 인사로 대화를 시작한다", async () => {
 			const { transport, page } = await open("#/characters");
 			const start = vi.spyOn(transport.commands, "storyCreateWithGreetingV1");
 			choose(new File([JSON.stringify(card)], "haru.json", { type: "application/json" }));
-			await fireEvent.click(page.getByRole("button", { name: "카드 가져오기" }));
+			await bring(page);
 			expect(await page.findByRole("heading", { level: 2, name: "하루" })).toBeInTheDocument();
 			await fireEvent.click(page.getByRole("button", { name: "다음 인사" }));
 			expect(page.getByText("비가 오네.")).toBeInTheDocument();
-			await fireEvent.click(page.getByRole("button", { name: "대화 시작" }));
+			await fireEvent.click(page.getByRole("button", { name: "대화하기" }));
 			expect(await screen.findByRole("heading", { level: 1, name: "하루" })).toBeInTheDocument();
 			const sent = start.mock.calls[0][0];
-			expect(sent).toMatchObject({ greetingBody: "Me, 왔구나. 나는 하루야.", alternateGreetings: ["비가 오네."] });
+			expect(sent).toMatchObject({ greetingBody: "비가 오네.", alternateGreetings: ["Me, 왔구나. 나는 하루야."] });
 			expect(sent.audienceIds).toEqual([sent.story.personaId, sent.characterId]);
 		});
 
-		it("목록에서 즐겨찾고, 메뉴로 바로 시작한다", async () => {
+		it("목록의 메뉴로 즐겨찾고, 즐겨찾은 것만 보고, 바로 대화한다", async () => {
 			const { transport, page } = await open("#/characters");
-			await fireEvent.click(await page.findByRole("button", { name: "Yuna 즐겨찾기" }));
-			expect(await page.findByRole("button", { name: "Yuna 즐겨찾기 해제" })).toHaveAttribute("aria-pressed", "true");
-			await fireEvent.contextMenu(page.getByRole("heading", { level: 3, name: "Yuna" }));
-			expect(page.getAllByRole("menuitem").map(i => i.textContent)).toEqual(["대화 시작", "편집", "즐겨찾기 해제", "PNG 카드로 내보내기", "JSON으로 내보내기", "삭제…"]);
-			await fireEvent.click(page.getByRole("menuitem", { name: "대화 시작" }));
+			const card = async () => (await page.findByRole("link", { name: "Yuna" })).closest("li")!;
+			await fireEvent.contextMenu(await card());
+			expect(page.getAllByRole("menuitem").map(i => i.textContent)).toEqual(["대화하기", "편집", "즐겨찾기", "문자 보내기", "PNG 카드로 내보내기", "JSON으로 내보내기", "삭제…"]);
+			await fireEvent.click(page.getByRole("menuitem", { name: "즐겨찾기" }));
+			expect(await page.findByRole("button", { name: "Yuna 즐겨찾기 해제" })).toBeInTheDocument();
+			await fireEvent.click(page.getByRole("radio", { name: "즐겨찾기" }));
+			expect(page.getAllByRole("link").map(a => a.textContent?.trim())).toEqual(["Yuna"]);
+			await fireEvent.contextMenu(await card());
+			await fireEvent.click(page.getByRole("menuitem", { name: "대화하기" }));
 			expect(await screen.findByRole("heading", { level: 1, name: "Yuna" })).toBeInTheDocument();
 			expect(screen.queryByRole("dialog")).toBeNull();
 			const made = (await transport.commands.storyListV1(false)).find(s => s.title === "Yuna")!;
 			expect((await transport.commands.storyListCastV1(made.id)).map(c => c.personId)).toContain("person-yuna");
 		});
 
+		it("보는 화면은 제작자의 말을 먼저 보이고, 제목마다 목차를 만든다", async () => {
+			history.replaceState(null, "", "#/characters/person-yuna");
+			const transport = createMockTransport();
+			await transport.commands.storyUpdatePersonV1({ id: "person-yuna", metaJson: JSON.stringify({ creator_notes: "등대 우체국 직원\n\n# 말투\n문장이 짧다.", tags: ["섬"] }) });
+			render(App, { transport });
+			await nav();
+			const page = within(screen.getByRole("main"));
+			const toc = within(await page.findByRole("navigation", { name: "목차" }));
+			expect(toc.getAllByRole("button").map(b => b.querySelector("span")?.textContent)).toEqual(expect.arrayContaining(["소개", "말투", "대화", "통계"]));
+			expect(page.getAllByText("등대 우체국 직원").length).toBeGreaterThan(1);
+			expect(within(page.getByRole("list", { name: "태그" })).getByText("섬")).toBeInTheDocument();
+			expect(page.queryByRole("button", { name: "문자 보내기" })).toBeNull();
+		});
+
+		it("편집 화면에서 태그를 고치고 첫 인사를 더하고 지운다", async () => {
+			const { transport, page } = await open("#/characters/person-yuna/edit");
+			const saved = async () => (await transport.commands.storyListPeopleV1(false)).find(p => p.id === "person-yuna")!;
+			const tags = await page.findByRole("textbox", { name: "태그" });
+			await fireEvent.input(tags, { target: { value: "섬, 우체국 ," } });
+			await fireEvent.change(tags);
+			await waitFor(async () => expect(JSON.parse((await saved()).metaJson).tags).toEqual(["섬", "우체국"]));
+			const before = page.queryAllByRole("textbox", { name: /^첫 인사/ }).length;
+			await fireEvent.click(page.getByRole("button", { name: "인사 추가" }));
+			const field = page.getByRole("textbox", { name: `첫 인사 ${before + 1}` });
+			await fireEvent.input(field, { target: { value: "비가 오네." } });
+			await fireEvent.change(field);
+			await waitFor(async () => expect((await saved()).cardJson).toContain("비가 오네."));
+			await fireEvent.click(page.getByRole("button", { name: `인사 ${before + 1} 삭제` }));
+			await waitFor(async () => expect((await saved()).cardJson).not.toContain("비가 오네."));
+		});
+
 		it("읽지 못하는 파일은 이름과 함께 알린다", async () => {
 			const { page } = await open("#/characters");
 			choose(new File(["not a card"], "memo.json"));
-			await fireEvent.click(page.getByRole("button", { name: "카드 가져오기" }));
+			await bring(page);
 			expect(await screen.findByRole("alert")).toHaveTextContent("memo.json");
 		});
 
 		it("카드를 고쳐도 화면에 없는 내용은 남는다", async () => {
 			const { transport, page } = await open("#/characters");
 			choose(new File([JSON.stringify(card)], "haru.json"));
-			await fireEvent.click(page.getByRole("button", { name: "카드 가져오기" }));
+			await bring(page);
 			await fireEvent.click(await page.findByRole("button", { name: "편집" }));
 			expect(location.hash).toMatch(/\/edit$/);
 			const field = await page.findByRole("textbox", { name: "설명" });
@@ -2060,7 +2100,7 @@ describe("앱 뼈대", () => {
 		it("저장이 오가는 동안 이어서 친 글은 옛 글로 돌아가지 않는다", async () => {
 			const { transport, page } = await open("#/characters");
 			choose(new File([JSON.stringify(card)], "haru.json"));
-			await fireEvent.click(page.getByRole("button", { name: "카드 가져오기" }));
+			await bring(page);
 			await fireEvent.click(await page.findByRole("button", { name: "편집" }));
 			const [about, nature] = [await page.findByRole("textbox", { name: "설명" }), page.getByRole("textbox", { name: "성격" })];
 			const real = transport.commands.storyUpdatePersonV1;

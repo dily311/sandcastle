@@ -8,16 +8,17 @@
 		rows?: number;
 		/** The label is already beside the field. */
 		bare?: boolean;
+		centered?: boolean;
 	}
-	let { label, value = $bindable(), rows, bare = false, ...rest }: Props = $props();
+	let { label, value = $bindable(), rows, bare = false, centered = false, ...rest }: Props = $props();
 </script>
 
 <label>
-	<span class:sr-only={bare}>{label}</span>
+	<span class="name" class:sr-only={bare}>{label}</span>
 	{#if rows}
 		<textarea {rows} bind:value placeholder={rest.placeholder} spellcheck="false" autocomplete="off"></textarea>
 	{:else}
-		<input type="text" autocomplete="off" spellcheck="false" bind:value {...rest} />
+		<input type="text" class:centered autocomplete="off" spellcheck="false" bind:value {...rest} />
 	{/if}
 </label>
 
@@ -29,6 +30,12 @@
 		min-width: 0;
 		color: var(--text-secondary);
 		font-size: var(--fs-caption);
+	}
+	.name:not(.sr-only) {
+		padding: 0 var(--content-inset);
+	}
+	.centered {
+		text-align: center;
 	}
 	input,
 	textarea {
