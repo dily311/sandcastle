@@ -936,9 +936,7 @@ fn assemble_generation(source: Source, guidance: Guidance, direction: Direction)
         p::PromptInput {
             system,
             dynamic,
-            pinned: ranked.lines(0),
-            short_term: ranked.lines(1),
-            recalled_memory: ranked.lines(2),
+            memories: ranked.told.clone(),
             history,
             recent,
             input,
@@ -946,7 +944,7 @@ fn assemble_generation(source: Source, guidance: Guidance, direction: Direction)
             injections,
         }
     };
-    let (mut request, diag, plan, selected) = p::PromptZones::assemble_ranked(parts, &profile, model, epoch, &ranked.short_ranks).map_err(provider_error)?;
+    let (mut request, diag, plan, selected) = p::PromptZones::assemble_for(parts, &profile, model, epoch).map_err(provider_error)?;
     request.temperature_milli = spec
         .temperature_milli
         .or_else(|| preset.as_ref()?.temperature.map(|v| (v * 1000.0).round() as u32));
@@ -959,8 +957,10 @@ fn assemble_generation(source: Source, guidance: Guidance, direction: Direction)
     let estimate = pricing
         .estimate_reservation(diag.prefix_tokens, diag.dynamic_tokens, request.max_output_tokens)
         .map_err(provider_error)?;
-    let short = plan.bucket1_used_tokens.saturating_sub(ranked.pinned_tokens(counter));
-    let recall = ranked.accept(counter, now, short, plan.bucket2_dynamic_budget, selected);
+    let short = plan
+        .bucket1_used_tokens
+        .saturating_sub(p::memory_tokens(counter, &ranked.told, p::Share::Pinned));
+    let recall = ranked.accept(counter, now, short, plan.bucket2_dynamic_budget, &selected);
     let told = || request.zones.zone1_history.iter().chain(&request.zones.zone2_messages);
     let history = HistoryShare {
         tokens: told().fold(0u32, |n, m| n.saturating_add(m.tokens(counter))).saturating_sub(others),
@@ -1081,51 +1081,48 @@ impl Recall {
         }
     }
 }
+/// The memories in the order they are told, and what each of them is.
 #[derive(Default)]
 struct Ranked {
-    buckets: [Vec<(usize, memory_core::recall::Record)>; 3],
-    short_ranks: Vec<usize>,
+    told: Vec<p::Remembered>,
+    references: Vec<memory_core::recall::UsedMemoryRef>,
 }
 impl Ranked {
     fn new(snapshot: &memory_core::MemorySnapshot, corpus: &[String], now: i64) -> Self {
-        let mut out = Self::default();
-        for (rank, r) in memory_core::recall::rank_and_format_memories(snapshot, corpus, now).into_iter().enumerate() {
-            let bucket = if r.pinned {
-                0
-            } else if r.reference.memory_kind == "short_term_note" {
-                out.short_ranks.push(out.buckets[2].len());
-                1
-            } else {
-                2
-            };
-            out.buckets[bucket].push((rank, r));
-        }
-        out
+        let (told, references) = memory_core::recall::rank_and_format_memories(snapshot, corpus, now)
+            .into_iter()
+            .map(|r| {
+                let share = if r.pinned {
+                    p::Share::Pinned
+                } else if r.reference.memory_kind == "short_term_note" {
+                    p::Share::ShortTerm
+                } else if r.promise {
+                    p::Share::Promise
+                } else {
+                    p::Share::Recalled
+                };
+                let told = p::Remembered {
+                    share,
+                    order: r.order,
+                    head: r.head,
+                    day: r.day,
+                    text: r.text,
+                };
+                (told, r.reference)
+            })
+            .unzip();
+        Self { told, references }
     }
-    fn lines(&self, b: usize) -> Vec<String> {
-        self.buckets[b].iter().map(|(_, r)| r.line.clone()).collect()
-    }
-    fn pinned_tokens(&self, counter: p::TokenCounter) -> u32 {
-        self.buckets[0].iter().fold(0u32, |n, (_, r)| n.saturating_add(counter.count(&r.line)))
-    }
-    fn accept(&self, counter: p::TokenCounter, now: i64, short: u32, recalled: u32, indices: p::SelectedMemoryIndices) -> Recall {
-        let mut selected = vec![];
-        for (bucket, ids) in self
-            .buckets
+    fn accept(&self, counter: p::TokenCounter, now: i64, short: u32, recalled: u32, taken: &[usize]) -> Recall {
+        let formatted_block = p::tell_memories(&self.told, taken);
+        let used_memories = taken
             .iter()
-            .zip([indices.pinned_indices, indices.short_term_indices, indices.recalled_indices])
-        {
-            selected.extend(ids.into_iter().map(|i| &bucket[i]));
-        }
-        selected.sort_by_key(|(rank, _)| *rank);
-        let mut formatted_block = String::new();
-        let mut used_memories = vec![];
-        for (_, r) in selected {
-            formatted_block.push_str(&r.line);
-            let mut item = r.reference.clone();
-            item.position = used_memories.len() as u32;
-            used_memories.push(item);
-        }
+            .enumerate()
+            .map(|(position, &i)| memory_core::recall::UsedMemoryRef {
+                position: position as u32,
+                ..self.references[i].clone()
+            })
+            .collect();
         Recall {
             now,
             short,
@@ -1190,8 +1187,10 @@ pub(crate) async fn preview_recall(store: &StoryStore, x: ipc::MemoryRecallPrevi
         // Explicit budgets name no model, so these are plain Gemma tokens.
         let counter = p::TokenCounter::new("gemini", "");
         let ranked = source.window()?.ranked;
-        let (selected, _) = p::select_memory_for_buckets(counter, &ranked.lines(0), &ranked.lines(1), &ranked.lines(2), short, recalled);
-        Ok(ranked.accept(counter, source.now, short, recalled, selected).into_preview(source.spec.story_id))
+        let (selected, _) = p::select_memories(counter, &ranked.told, short, recalled);
+        Ok(ranked
+            .accept(counter, source.now, short, recalled, &selected)
+            .into_preview(source.spec.story_id))
     })
     .await
     .map_err(|_| s::INVALID)?

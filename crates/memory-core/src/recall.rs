@@ -195,10 +195,26 @@ fn relative(date: &str, today: Option<NaiveDate>) -> String {
         _ => date.into(),
     }
 }
+const PROMISE: u8 = 1;
+/// One memory in words, under a head and a day it shares with others.
 pub struct Record {
     pub reference: UsedMemoryRef,
-    pub line: String,
+    pub head: String,
+    pub day: String,
+    pub text: String,
     pub pinned: bool,
+    /// An open promise. It comes before the others.
+    pub promise: bool,
+    /// The place it would have if promises did not come first.
+    pub order: usize,
+}
+fn joined(parts: &[&str], by: &str) -> String {
+    let said: Vec<_> = parts
+        .iter()
+        .map(|p| p.trim())
+        .filter(|p| !p.is_empty())
+        .collect();
+    said.join(by)
 }
 
 pub fn rank_and_format_memories(m: &MemorySnapshot, corpus: &[String], now: i64) -> Vec<Record> {
@@ -211,7 +227,8 @@ pub fn rank_and_format_memories(m: &MemorySnapshot, corpus: &[String], now: i64)
                    seq: i64,
                    date: &str,
                    label: &str,
-                   body: String| {
+                   (who, head): (&str, &str),
+                   text: String| {
         let date = if date.is_empty() {
             m.origin_dates.get(&seq).map_or("", String::as_str)
         } else {
@@ -224,28 +241,26 @@ pub fn rank_and_format_memories(m: &MemorySnapshot, corpus: &[String], now: i64)
             label: label.into(),
             story_date: date.into(),
         };
-        let time = relative(date, today);
-        let time = match (date.is_empty(), time.is_empty() || date == time.as_str()) {
+        let ago = relative(date, today);
+        let day = match (date.is_empty(), ago.is_empty() || date == ago) {
             (true, _) => String::new(),
-            (_, true) => format!(" [{date}]"),
-            _ => format!(" [{date}, {time}]"),
+            (_, true) => format!("{date}\n"),
+            _ => format!("{date} ({ago})\n"),
         };
-        let layer = match kind {
-            "character_memory" => "character_memories",
-            "shared_belief" => "shared_beliefs",
-            "character_belief" => "character_beliefs",
-            "world_fact" => "world_facts",
-            "short_term_note" => "short_term_notes",
-            "episode" => "episodes",
-            "arc_block" => "arc_blocks",
-            _ => kind,
-        };
-        let line = format!("{layer}{time}: {label} — {body}\n");
-        let about = terms(&format!("{label} {body}"));
+        let about = terms(&format!("{label} {who} {text}"));
+        let line: Vec<_> = text.split_whitespace().collect();
         let record = Record {
             reference,
-            line,
+            head: if who.is_empty() {
+                format!("{head}:\n")
+            } else {
+                format!("What {who} {head}:\n")
+            },
+            day,
+            text: format!("- {}\n", line.join(" ")),
             pinned,
+            promise: priority == PROMISE && !pinned,
+            order: 0,
         };
         found.push((priority, seq, about, record));
     };
@@ -259,7 +274,8 @@ pub fn rank_and_format_memories(m: &MemorySnapshot, corpus: &[String], now: i64)
                 n.origin_seq,
                 "",
                 &n.note_key,
-                n.body.clone(),
+                ("", "Notes"),
+                joined(&[&n.note_key, &n.body], ": "),
             );
         }
     }
@@ -268,12 +284,20 @@ pub fn rank_and_format_memories(m: &MemorySnapshot, corpus: &[String], now: i64)
             add(
                 "world_fact",
                 &f.id,
-                if f.kind == "promise" { 1 } else { 2 },
+                if f.kind == "promise" { PROMISE } else { 2 },
                 f.pinned,
                 f.origin_seq,
                 &f.story_date,
                 &f.title,
-                format!("{} {}", f.kind, f.detail),
+                (
+                    "",
+                    if f.kind == "promise" {
+                        "Open promises"
+                    } else {
+                        "Facts"
+                    },
+                ),
+                joined(&[&f.title, &f.detail], ": "),
             );
         }
     }
@@ -287,7 +311,8 @@ pub fn rank_and_format_memories(m: &MemorySnapshot, corpus: &[String], now: i64)
                 b.origin_seq,
                 "",
                 &b.topic_key,
-                format!("{}: {} {}", b.owner_id, b.value, b.detail),
+                (&b.owner_id, "believes"),
+                format!("{}: {}", b.topic_key, joined(&[&b.value, &b.detail], ". ")),
             );
         }
     }
@@ -300,7 +325,8 @@ pub fn rank_and_format_memories(m: &MemorySnapshot, corpus: &[String], now: i64)
             0,
             "",
             &b.topic_key,
-            b.value.clone(),
+            ("", "What everyone here believes"),
+            joined(&[&b.topic_key, &b.value], ": "),
         );
     }
     for c in &m.character_memories {
@@ -313,7 +339,11 @@ pub fn rank_and_format_memories(m: &MemorySnapshot, corpus: &[String], now: i64)
                 c.origin_seq,
                 &c.story_date,
                 &c.topic_key,
-                format!("{}: {} {} {}", c.owner_id, c.summary, c.emotion, c.tension),
+                (&c.owner_id, "remembers"),
+                match joined(&[&c.emotion, &c.tension], "; ") {
+                    felt if felt.is_empty() => c.summary.clone(),
+                    felt => format!("{} ({felt})", c.summary),
+                },
             );
         }
     }
@@ -328,7 +358,8 @@ pub fn rank_and_format_memories(m: &MemorySnapshot, corpus: &[String], now: i64)
                 item.end_seq,
                 &item.story_date,
                 &item.title,
-                item.summary.clone(),
+                ("", "What happened"),
+                joined(&[&item.title, &item.summary], ": "),
             );
         }
     }
@@ -339,21 +370,22 @@ pub fn rank_and_format_memories(m: &MemorySnapshot, corpus: &[String], now: i64)
             let score = query.score(&about);
             let priority = match priority {
                 _ if record.pinned => 0,
+                PROMISE => 2,
                 3 if score == 0 => 4,
                 known => known,
             };
             let relevance = if matches!(priority, 2 | 3) { score } else { 0 };
-            let order = if priority == 1 {
-                seq
-            } else {
-                seq.saturating_neg()
-            };
             let id = record.reference.memory_id.clone();
-            ((priority, Reverse(relevance), order, id), record)
+            ((priority, Reverse(relevance), Reverse(seq), id), record)
         })
         .collect();
     ranked.sort_by(|a, b| a.0.cmp(&b.0));
-    ranked.into_iter().map(|(_, r)| r).collect()
+    let mut ranked: Vec<_> = ranked.into_iter().map(|(_, r)| r).collect();
+    for (order, record) in ranked.iter_mut().enumerate() {
+        record.order = order;
+    }
+    ranked.sort_by_key(|r| (!r.pinned, !r.promise));
+    ranked
 }
 
 #[cfg(test)]
@@ -422,5 +454,64 @@ mod tests {
             "그런데 첫눈이 오면 뭐 하기로 했지?",
         ];
         assert_eq!(first(all, &talk), "promise");
+    }
+
+    #[test]
+    fn a_memory_is_told_under_who_and_when_without_empty_places() {
+        let mut felt = note("a", "Lent an umbrella.", 1);
+        felt.story_date = "1970-01-01".into();
+        felt.emotion = "fluttered".into();
+        let m = MemorySnapshot {
+            character_memories: vec![felt, note("b", "Met\nat  noon.", 2)],
+            beliefs: vec![CharacterBelief {
+                owner_id: "유나".into(),
+                topic_key: "coffee".into(),
+                value: "dislikes it".into(),
+                status: "active".into(),
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        let day = 86_400_000;
+        let mut told: Vec<_> = rank_and_format_memories(&m, &[], day)
+            .into_iter()
+            .map(|r| format!("{}{}{}", r.head, r.day, r.text))
+            .collect();
+        told.sort();
+        assert_eq!(
+            told,
+            [
+                "What 유나 believes:\n- coffee: dislikes it\n",
+                "What 유나 remembers:\n- Met at noon.\n",
+                "What 유나 remembers:\n1970-01-01 (1 day ago)\n- Lent an umbrella. (fluttered)\n",
+            ]
+        );
+    }
+
+    #[test]
+    fn promises_come_first_and_the_one_talked_about_before_the_rest() {
+        let fact = |id: &str, kind: &str, title: &str, seq| WorldFact {
+            id: id.into(),
+            kind: kind.into(),
+            title: title.into(),
+            status: "ongoing".into(),
+            origin_seq: seq,
+            ..Default::default()
+        };
+        let m = MemorySnapshot {
+            world_facts: vec![
+                fact("old", "promise", "등대에서 만나기", 1),
+                fact("new", "promise", "책 돌려주기", 9),
+                fact("place", "place", "등대", 5),
+            ],
+            ..Default::default()
+        };
+        let ranked = rank_and_format_memories(&m, &["등대 기억나?".into()], 0);
+        let ids: Vec<_> = ranked
+            .iter()
+            .map(|r| r.reference.memory_id.as_str())
+            .collect();
+        assert_eq!(ids, ["old", "new", "place"]);
+        assert!(ranked[2].order < ranked[1].order, "it fits the talk better");
     }
 }

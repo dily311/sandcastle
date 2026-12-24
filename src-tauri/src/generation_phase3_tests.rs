@@ -918,8 +918,12 @@ async fn the_author_reads_each_memory_once_with_names_and_only_of_this_story() {
     let read = |id: &'static str| async { everything(&prepare(&env.store, input(id)).await.unwrap().request.zones) };
     let prompt = read("a").await;
     assert_eq!(prompt.matches("the shop closes early").count(), 1, "{prompt}");
-    assert!(prompt.contains("Yuna: the shop") || prompt.contains("Minji: the shop"), "{prompt}");
-    assert!(prompt.contains("Stranger: someone else's business"));
+    let told = |who: &str, what: &str| {
+        let own = prompt.split_once(&format!("What {who} believes:\n")).map_or("", |(_, after)| after);
+        own.split("What ").next().is_some_and(|own| own.contains(what))
+    };
+    assert!(["Yuna", "Minji"].iter().any(|who| told(who, "the shop closes early")), "{prompt}");
+    assert!(told("Stranger", "someone else's business"), "{prompt}");
 
     env.sql("DELETE FROM story_cast WHERE person_id='z'; UPDATE story SET meta_json='{\"fromDaily\":true}'")
         .await;

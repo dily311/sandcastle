@@ -39,7 +39,7 @@ pub struct UpsertWorldFactInput {
     pub witness_ids: Option<Vec<String>>,
 }
 
-#[derive(serde::Serialize, Debug, Clone, PartialEq, Eq)]
+#[derive(Default, serde::Serialize, Debug, Clone, PartialEq, Eq)]
 pub struct WorldFact {
     pub id: String,
     pub story_id: String,
@@ -71,7 +71,7 @@ pub struct UpsertBeliefInput {
     pub is_private: bool,
 }
 
-#[derive(serde::Serialize, Debug, Clone, PartialEq, Eq)]
+#[derive(Default, serde::Serialize, Debug, Clone, PartialEq, Eq)]
 pub struct CharacterBelief {
     pub id: String,
     pub story_id: String,

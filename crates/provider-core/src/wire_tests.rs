@@ -223,9 +223,25 @@ fn wire_prefix_bytes_stay_identical_when_zone2_trims_under_full_context() {
                 dynamic: format!(
                     "Story time: 2025-01-02T00:{turn:02}:00Z\nKeyword lore #{turn}\nMemory:\n"
                 ),
-                pinned: vec!["[pinned] Harbor oath\n".into()],
-                short_term: vec![format!("[goal] Turn {turn} active objective\n")],
-                recalled_memory: vec![format!("[recall] Turn {turn} recalled fact\n")],
+                memories: [
+                    (Share::Pinned, "[pinned] Harbor oath\n".to_owned()),
+                    (
+                        Share::ShortTerm,
+                        format!("[goal] Turn {turn} active objective\n"),
+                    ),
+                    (
+                        Share::Recalled,
+                        format!("[recall] Turn {turn} recalled fact\n"),
+                    ),
+                ]
+                .map(|(share, text)| Remembered {
+                    share,
+                    order: 0,
+                    head: String::new(),
+                    day: String::new(),
+                    text,
+                })
+                .into(),
                 history: history.clone(),
                 recent: recent.clone(),
                 input_images: vec![],
@@ -508,9 +524,7 @@ fn leading_assistant_zone1_wire_starts_with_user_for_all_providers() {
                 PromptInput {
                     system: "Fixed system prompt.".into(),
                     dynamic: format!("Story time: 2026-01-02T00:{turn:02}:00Z\nMemory:\n"),
-                    pinned: vec![],
-                    short_term: vec![],
-                    recalled_memory: vec![],
+                    memories: vec![],
                     history: history.clone(),
                     recent: vec![Message {
                         images: vec![],
@@ -687,9 +701,7 @@ async fn live_gemini4_implicit_caching_probe() {
                 PromptInput {
                     system: system.clone(),
                     dynamic: format!("Story time: 2026-01-02T01:{turn:02}:00Z\nMemory:\n"),
-                    pinned: vec![],
-                    short_term: vec![],
-                    recalled_memory: vec![],
+                    memories: vec![],
                     history: history.clone(),
                     recent: recent.clone(),
                     input_images: vec![],

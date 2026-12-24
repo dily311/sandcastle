@@ -390,7 +390,7 @@ async fn a_group_chat_holds_only_what_all_of_it_knows() {
     assert!(!zones.fixed_system.contains("HIDDEN"));
     assert!(!zones.zone1_history.iter().chain(&zones.zone2_messages).any(|m| m.text.contains("HIDDEN")));
     assert!(!zones.dynamic_context.contains("HIDDEN"));
-    assert!(zones.dynamic_context.contains("shared_beliefs"));
+    assert!(zones.dynamic_context.contains("What everyone here believes:\n"));
     assert_eq!(zones.zone2_messages.iter().filter(|m| m.text.contains("public")).count(), 10);
     spec.speaker_ids.pop();
     let mut untrusted = spec.clone();

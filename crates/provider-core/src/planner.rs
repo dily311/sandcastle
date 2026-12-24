@@ -1,6 +1,9 @@
 use super::*;
 use sha2::{Digest, Sha256};
-use std::ops::Range;
+use std::{
+    collections::{BTreeMap, HashSet},
+    ops::Range,
+};
 
 use tokio_util::sync::CancellationToken;
 #[derive(Default)]
@@ -356,54 +359,132 @@ pub(crate) fn merged(msgs: impl IntoIterator<Item = Message>) -> Vec<Message> {
 pub struct PromptInput {
     pub system: String,
     pub dynamic: String,
-    pub pinned: Vec<String>,
-    pub short_term: Vec<String>,
-    pub recalled_memory: Vec<String>,
+    /// In the order they are told.
+    pub memories: Vec<Remembered>,
     pub history: Vec<Message>,
     pub recent: Vec<Message>,
     pub input: String,
     pub input_images: Vec<Picture>,
     pub injections: Vec<(usize, Message)>,
 }
-#[derive(Debug, Default, PartialEq, Eq)]
-pub struct SelectedMemoryIndices {
-    pub pinned_indices: Vec<usize>,
-    pub short_term_indices: Vec<usize>,
-    pub recalled_indices: Vec<usize>,
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Share {
+    /// Always told.
+    Pinned,
+    ShortTerm,
+    /// Goes before other recalled ones, in up to half of their room.
+    Promise,
+    Recalled,
 }
-
-pub fn select_fitting_records(
+/// One memory, told under a head and a day it may share with others.
+#[derive(Clone, Debug)]
+pub struct Remembered {
+    pub share: Share,
+    /// Which recalled one is taken first, counted without what promises have before the others.
+    pub order: usize,
+    pub head: String,
+    pub day: String,
+    pub text: String,
+}
+/// Takes what fits. A head and a day cost only the first one told under them.
+struct Room<'a> {
     counter: TokenCounter,
-    items: &[String],
-    mut budget: u32,
-) -> (Vec<usize>, u32) {
-    let mut accepted = Vec::new();
-    for (index, item) in items.iter().enumerate() {
-        if let Some(left) = budget.checked_sub(counter.count(item)) {
-            accepted.push(index);
-            budget = left;
+    items: &'a [Remembered],
+    told: HashSet<(&'a str, Option<&'a str>)>,
+}
+impl<'a> Room<'a> {
+    fn new(counter: TokenCounter, items: &'a [Remembered]) -> Self {
+        Self {
+            counter,
+            items,
+            told: HashSet::new(),
         }
     }
-    (accepted, budget)
+    fn take(&mut self, index: usize, budget: &mut u32) -> bool {
+        let item = &self.items[index];
+        let lines = [
+            ((item.head.as_str(), None), &item.head),
+            ((item.head.as_str(), Some(item.day.as_str())), &item.day),
+        ];
+        let mut cost = self.counter.count(&item.text);
+        for (key, line) in lines {
+            if !line.is_empty() && !self.told.contains(&key) {
+                cost = cost.saturating_add(self.counter.count(line));
+            }
+        }
+        let Some(left) = budget.checked_sub(cost) else {
+            return false;
+        };
+        *budget = left;
+        self.told.extend(lines.map(|(key, _)| key));
+        true
+    }
 }
-pub fn select_memory_for_buckets(
+fn of(items: &[Remembered], wanted: Share) -> impl Iterator<Item = usize> + '_ {
+    (0..items.len()).filter(move |&i| items[i].share == wanted)
+}
+pub fn memory_tokens(counter: TokenCounter, items: &[Remembered], share: Share) -> u32 {
+    let mut room = Room::new(counter, items);
+    let mut left = u32::MAX;
+    for i in of(items, share) {
+        room.take(i, &mut left);
+    }
+    u32::MAX - left
+}
+/// Which memories are told, and what is left of the first budget.
+pub fn select_memories(
     counter: TokenCounter,
-    pinned: &[String],
-    short_term: &[String],
-    recalled: &[String],
-    short_budget: u32,
+    items: &[Remembered],
+    mut short_budget: u32,
     recall_budget: u32,
-) -> (SelectedMemoryIndices, u32) {
-    let (short_term_indices, left) = select_fitting_records(counter, short_term, short_budget);
-    let (recalled_indices, _) = select_fitting_records(counter, recalled, recall_budget);
-    (
-        SelectedMemoryIndices {
-            pinned_indices: (0..pinned.len()).collect(),
-            short_term_indices,
-            recalled_indices,
-        },
-        left,
-    )
+) -> (Vec<usize>, u32) {
+    let mut taken: Vec<_> = of(items, Share::Pinned).collect();
+    let mut room = Room::new(counter, items);
+    taken.extend(of(items, Share::ShortTerm).filter(|&i| room.take(i, &mut short_budget)));
+
+    let mut room = Room::new(counter, items);
+    let mut half = recall_budget / 2;
+    let mut left = recall_budget - half;
+    let promised: Vec<_> = of(items, Share::Promise)
+        .filter(|&i| room.take(i, &mut half))
+        .collect();
+    left += half;
+    let mut others: Vec<_> = of(items, Share::Promise)
+        .chain(of(items, Share::Recalled))
+        .filter(|i| !promised.contains(i))
+        .collect();
+    others.sort_by_key(|&i| items[i].order);
+    taken.extend(others.into_iter().filter(|&i| room.take(i, &mut left)));
+    taken.extend(promised);
+    taken.sort_unstable();
+    (taken, short_budget)
+}
+/// Heads in the order they first come up, and days from the oldest.
+pub fn tell_memories(items: &[Remembered], taken: &[usize]) -> String {
+    let mut heads: Vec<(&str, BTreeMap<&str, String>)> = vec![];
+    for item in taken.iter().map(|&i| &items[i]) {
+        let at = heads
+            .iter()
+            .position(|(head, _)| *head == item.head)
+            .unwrap_or_else(|| {
+                heads.push((&item.head, BTreeMap::new()));
+                heads.len() - 1
+            });
+        heads[at]
+            .1
+            .entry(&item.day)
+            .or_default()
+            .push_str(&item.text);
+    }
+    let mut out = String::new();
+    for (head, days) in heads {
+        out.push_str(head);
+        for (day, lines) in days {
+            out.push_str(day);
+            out.push_str(&lines);
+        }
+    }
+    out
 }
 impl PromptZones {
     pub(crate) fn suffix(&self) -> Vec<Message> {
@@ -424,21 +505,20 @@ impl PromptZones {
         GenerateRequest,
         CacheDiagnostics,
         ContextPlanResult,
-        SelectedMemoryIndices,
+        Vec<usize>,
     )> {
-        Self::assemble_ranked(x, p, &p.default_model, epoch, &[])
+        Self::assemble_for(x, p, &p.default_model, epoch)
     }
-    pub fn assemble_ranked(
+    pub fn assemble_for(
         x: PromptInput,
         p: &ProviderProfile,
         model: &str,
         epoch: i64,
-        short_term_ranks: &[usize],
     ) -> Result<(
         GenerateRequest,
         CacheDiagnostics,
         ContextPlanResult,
-        SelectedMemoryIndices,
+        Vec<usize>,
     )> {
         let counter = TokenCounter::new(&p.provider_kind, model);
         let fixed = counter.count(&x.system).saturating_add(16);
@@ -454,10 +534,6 @@ impl PromptZones {
             model: false,
             text: x.input,
         };
-        let sum = |v: &[String]| {
-            v.iter()
-                .fold(0u32, |a, m| a.saturating_add(counter.count(m)))
-        };
         let mandatory = x
             .injections
             .iter()
@@ -471,35 +547,18 @@ impl PromptZones {
                 .saturating_add(counter.count(&dynamic))
                 .saturating_add(16),
             current_user_input_tokens: mandatory,
-            pinned_memory_tokens: sum(&x.pinned),
-            active_short_term_tokens: sum(&x.short_term),
+            pinned_memory_tokens: memory_tokens(counter, &x.memories, Share::Pinned),
+            active_short_term_tokens: memory_tokens(counter, &x.memories, Share::ShortTerm),
             recent_k_tokens: charge(counter, &x.recent),
         };
         let plan = plan_four_buckets(&config)?;
-        let (selected, left) = select_memory_for_buckets(
+        let (selected, left) = select_memories(
             counter,
-            &x.pinned,
-            &x.short_term,
-            &x.recalled_memory,
+            &x.memories,
             plan.bucket1_used_tokens - config.pinned_memory_tokens,
             plan.bucket2_dynamic_budget,
         );
-        for line in &x.pinned {
-            dynamic.push_str(line)
-        }
-        // Each short-term rank counts recalled records preceding it before budget selection.
-        let mut recalled = selected.recalled_indices.iter().copied().peekable();
-        for &i in &selected.short_term_indices {
-            while let Some(j) =
-                recalled.next_if(|&j| j < short_term_ranks.get(i).copied().unwrap_or_default())
-            {
-                dynamic.push_str(&x.recalled_memory[j]);
-            }
-            dynamic.push_str(&x.short_term[i]);
-        }
-        for j in recalled {
-            dynamic.push_str(&x.recalled_memory[j]);
-        }
+        dynamic.push_str(&tell_memories(&x.memories, &selected));
         let mut messages = tail(counter, x.recent, left);
         messages.push(input);
         let len = messages.len();
@@ -536,20 +595,71 @@ impl PromptZones {
 #[cfg(test)]
 mod memory_tests {
     use super::*;
+    fn all(share: Share, texts: &[&str]) -> Vec<Remembered> {
+        let one = |(order, text): (usize, &&str)| Remembered {
+            share,
+            order,
+            head: String::new(),
+            day: String::new(),
+            text: text.to_string(),
+        };
+        texts.iter().enumerate().map(one).collect()
+    }
+    fn under(mut item: Remembered, head: &str, day: &str) -> Remembered {
+        (item.head, item.day) = (head.into(), day.into());
+        item
+    }
+    fn counter() -> TokenCounter {
+        TokenCounter::new("fake", "")
+    }
     #[test]
     fn whole_records_and_independent_budgets() {
         // 4, 1, 3 and 1 tokens.
-        let records = ["one two three four", "one", "one two three", "two"].map(String::from);
-        let counter = TokenCounter::new("fake", "");
+        let texts = ["one two three four", "one", "one two three", "two"];
+        let mut items = all(Share::Pinned, &["pin"]);
+        items.extend(all(Share::ShortTerm, &texts));
+        items.extend(all(Share::Recalled, &texts));
         assert_eq!(
-            select_fitting_records(counter, &records, 3),
-            (vec![1, 3], 1)
+            select_memories(counter(), &items, 3, 4),
+            (vec![0, 2, 4, 5], 1)
         );
-        let (accepted, left) =
-            select_memory_for_buckets(counter, &["pin".into()], &records, &records, 1, 4);
-        assert_eq!(accepted.pinned_indices, [0]);
-        assert_eq!(accepted.short_term_indices, [1]);
-        assert_eq!(accepted.recalled_indices, [0]);
-        assert_eq!(left, 0);
+        assert_eq!(select_memories(counter(), &items, 1, 0), (vec![0, 2], 0));
+    }
+    #[test]
+    fn many_promises_leave_room_for_what_is_talked_about() {
+        let mut items = all(Share::Promise, &["promise"; 60]);
+        items.extend(all(Share::Recalled, &["umbrella"]));
+        items[60].order = 0;
+        for (i, promise) in items[..60].iter_mut().enumerate() {
+            promise.order = i + 1;
+        }
+        let (taken, _) = select_memories(counter(), &items, 0, 10);
+        assert_eq!(taken, [0, 1, 2, 3, 4, 5, 6, 7, 8, 60]);
+        // A few of them all fit, whatever else there is.
+        let (taken, _) = select_memories(counter(), &items[57..], 0, 10);
+        assert_eq!(taken, [0, 1, 2, 3]);
+    }
+    #[test]
+    fn a_head_and_a_day_are_told_and_paid_once() {
+        let mut items = all(Share::Recalled, &["- b\n", "- x\n", "- a\n", "- c\n"]);
+        let days = [
+            ("Yuna:\n", "02\n"),
+            ("Facts:\n", ""),
+            ("Yuna:\n", "01\n"),
+            ("Yuna:\n", "02\n"),
+        ];
+        for (item, (head, day)) in items.iter_mut().zip(days) {
+            *item = under(item.clone(), head, day);
+        }
+        let told = tell_memories(&items, &[0, 1, 2, 3]);
+        assert_eq!(told, "Yuna:\n01\n- a\n02\n- b\n- c\nFacts:\n- x\n");
+        let whole = memory_tokens(counter(), &items, Share::Recalled);
+        assert!(whole >= counter().count(&told));
+        assert_eq!(select_memories(counter(), &items, 0, whole * 2).0.len(), 4);
+        let apart: u32 = items
+            .iter()
+            .map(|i| memory_tokens(counter(), std::slice::from_ref(i), i.share))
+            .sum();
+        assert!(whole < apart);
     }
 }

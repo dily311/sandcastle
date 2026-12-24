@@ -556,7 +556,7 @@ async fn scarf_recall_after_300_events_open_promises_and_stable_prefix() {
     let mut spec = private("scarf");
     spec.user_message_body = Some("RED scarf?".into());
     let first = preview_prompt(&env.store, spec.clone()).await.unwrap();
-    assert!(first.zone2_dynamic_summary.contains("[1970-01-01, today]"));
+    assert!(first.zone2_dynamic_summary.contains("What Yuna remembers:\n1970-01-01 (today)\n- "));
     env.sql("UPDATE story SET clock_at=86400000").await;
     assert!(preview_prompt(&env.store, spec.clone())
         .await
