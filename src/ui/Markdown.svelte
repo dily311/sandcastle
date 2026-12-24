@@ -8,6 +8,7 @@
 {#snippet draw(marks: Mark[])}
 	{#each marks as mark, i (i)}
 		{#if mark.kind === "text"}{mark.text}
+		{:else if mark.kind === "said"}<span class="said">{mark.text}</span>
 		{:else if mark.kind === "break"}<br />
 		{:else if mark.kind === "rule"}<hr />
 		{:else if mark.kind === "code"}<code>{mark.text}</code>
@@ -29,10 +30,13 @@
 		user-select: text;
 	}
 	.text :global(:is(p, ul, ol, blockquote, pre, h4, .table):not(:last-child)) {
-		margin: 0 0 0.75em;
+		margin: 0 0 var(--space-25);
 	}
 	.text :global(:is(p, ul, ol, blockquote, pre, h4)) {
 		margin: 0;
+	}
+	.said {
+		color: var(--voice, inherit);
 	}
 	.text :global(em) {
 		color: var(--text-secondary);

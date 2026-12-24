@@ -1,6 +1,8 @@
 <script lang="ts">
 	import type { PersonRecordV1_Serialize as Person } from "$/lib/bindings";
-	import { pick, stage } from "$/app/files";
+	import { choosePictures } from "$/app/choosing.svelte";
+	import { stage } from "$/app/files";
+	import { freeName } from "$/app/names";
 	import { assetsOf } from "$/app/people";
 	import { useApp } from "$/app/state.svelte";
 	import { t } from "$/i18n/index.svelte";
@@ -14,11 +16,14 @@
 	let { person }: { person: Person } = $props();
 	const app = useApp();
 	const expressions = $derived(assetsOf(person).expressions);
+	const shown = $derived(expressions.map(e => ({ sha256: e.blobSha256, name: `${person.name} · ${e.label}` })));
 	let busy = $state(false);
 
 	async function add() {
-		const files = await pick("image/*,.zip", true);
-		if (!files.length) return;
+		const [picture] = await choosePictures({ files: { accept: "image/*,.zip", take: files => void bring(files) } });
+		if (picture) await app.setExpressions(person.id, [...expressions, { label: freeName(picture.name, expressions.map(e => e.label)), blobSha256: picture.sha256 }]);
+	}
+	async function bring(files: File[]) {
 		busy = true;
 		try {
 			const next = [...expressions];
@@ -55,7 +60,7 @@
 		<ul>
 			{#each expressions as one, i (one.label)}
 				<li>
-					<Picture sha256={one.blobSha256} />
+					<Picture sha256={one.blobSha256} small among={shown} />
 					<div><input aria-label={t("people.expressionName", { name: one.label })} value={one.label} onchange={e => rename(i, e.currentTarget)} /><IconButton icon="close" label={t("side.delete", { name: one.label })} onclick={() => app.setExpressions(person.id, expressions.filter((_, at) => at !== i))} /></div>
 				</li>
 			{/each}
@@ -90,6 +95,9 @@
 		overflow: hidden;
 		border-radius: var(--radius-sm);
 		background: var(--bg-sunken);
+	}
+	li > :global(button) {
+		width: 100%;
 	}
 	li :global(img) {
 		width: 100%;

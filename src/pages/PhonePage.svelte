@@ -4,7 +4,7 @@
 	import { t } from "$/i18n/index.svelte";
 	import Button from "$/ui/Button.svelte";
 	import EmptyState from "$/ui/EmptyState.svelte";
-	import Picker from "$/ui/Picker.svelte";
+	import Select from "$/ui/Select.svelte";
 
 	/** The persona's own phone, outside every story: anyone can be written to. */
 	const app = useApp();
@@ -19,7 +19,7 @@
 	});
 </script>
 
-{#snippet chooser()}{#if personas.length > 1}<Picker label={t("phone.whose")} value={persona!.id} options={personas.map(p => ({ value: p.id, label: p.name, person: p }))} onchange={app.holdPhone} />{/if}{/snippet}
+{#snippet chooser()}{#if personas.length > 1}<Select fill label={t("phone.whose")} value={persona!.id} options={personas.map(p => ({ value: p.id, label: p.name, person: p }))} onchange={app.holdPhone} />{/if}{/snippet}
 
 {#if daily}
 	<div class="page">

@@ -13,7 +13,9 @@
 		toggle: (side: Side) => void;
 	}
 	let { story, leftOpen, rightOpen, toggle }: Props = $props();
-	const { router, layout } = useApp();
+	const app = useApp();
+	const { router, layout } = app;
+	const reading = $derived(!!story && app.reading.has(story.id));
 	const title = $derived.by(() => {
 		const { page } = router.route;
 		if (page === "story") return story?.title ?? "";
@@ -37,8 +39,9 @@
 	<IconButton icon="left" label={t(leftOpen ? "side.leftClose" : "side.leftOpen")} aria-expanded={leftOpen} onclick={() => toggle("left")} />
 	{/if}
 	<!-- Hidden where the sidebar or the settings section already shows the name. -->
-	<h1><span class:sr-only={!story && (!layout.narrow || inside)}>{title}</span></h1>
+	<h1><span class:sr-only={story || !layout.narrow || inside}>{title}</span></h1>
 	{#if story}
+		<IconButton icon="book" label={t("menu.read")} aria-pressed={reading} onclick={() => (reading ? app.reading.delete(story.id) : app.reading.add(story.id))} />
 		<StoryMenu {story} listOpen={leftOpen} toggleList={() => toggle("left")} />
 		<IconButton icon="right" label={t(rightOpen ? "side.rightClose" : "side.rightOpen")} aria-expanded={rightOpen} onclick={() => toggle("right")} />
 	{/if}
@@ -58,7 +61,7 @@
 		min-width: 0;
 		overflow: hidden;
 		font-size: var(--fs-body);
-		font-weight: var(--fw-heavy);
+		font-weight: var(--fw-medium);
 		text-overflow: ellipsis;
 		white-space: nowrap;
 	}

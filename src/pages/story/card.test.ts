@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { linesOf, mask, wrap } from "./card";
-import { rangeOf } from "./passages";
+import { rangeOf, replaced } from "./passages";
 
 const read = (lines: ReturnType<typeof linesOf>) => lines.map(l => l.runs.map(r => (r.bold ? `**${r.text}**` : r.italic ? `*${r.text}*` : r.text)).join("") + (l.ends ? "¶" : ""));
 /** Every letter is one wide. */
@@ -24,5 +24,14 @@ describe("고른 글 다시 찾기", () => {
 		root.innerHTML = "<p>바람이 <em>멎었다.</em></p><p>항구의 불빛</p>";
 		expect(rangeOf(root, "멎었다.\n항구의")?.toString()).toBe("멎었다.항구의");
 		expect(rangeOf(root, "없는 말")).toBeNull();
+	});
+});
+describe("고른 글만 고치기", () => {
+	it("모양 표시를 지나쳐 찾고, 고른 자리만 바꾼다", () => {
+		expect(replaced("비가 **왔다**. 또 비가 왔다.", "비가 왔다", 0, "눈이 왔다")).toBe("눈이 왔다. 또 비가 왔다.");
+		expect(replaced("비가 **많이 왔다**.", "비가 많이", 0, "눈이")).toBe("눈이 **왔다**.");
+		expect(replaced("**비가 왔다** 그쳤다.", "왔다 그쳤다", 0, "온다")).toBe("**비가** 온다.");
+		expect(replaced("비가 온다. 또 비가 온다.", "비가", 1, "눈이")).toBe("비가 온다. 또 눈이 온다.");
+		expect(replaced("비가 온다.", "눈이", 0, "해가")).toBeNull();
 	});
 });

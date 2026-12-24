@@ -6,7 +6,9 @@
 	import { lookStyle } from "$/app/side/look";
 	import { useApp } from "$/app/state.svelte";
 	import { explain } from "$/i18n/errors";
-	import { t } from "$/i18n/index.svelte";
+	import type { Bookmark, MarkColor } from "$/app/marks.svelte";
+	import { language, t } from "$/i18n/index.svelte";
+	import { moment } from "$/ui/time";
 	import NameDialog from "$/ui/NameDialog.svelte";
 	import Button from "$/ui/Button.svelte";
 	import type { MenuItem } from "$/ui/Menu.svelte";
@@ -20,7 +22,7 @@
 	import Composer from "./Composer.svelte";
 	import DrawDialog from "./DrawDialog.svelte";
 	import Entry from "./Entry.svelte";
-	import { rangeOf, type Passage } from "./passages";
+	import { rangeOf, replaced, type Passage } from "./passages";
 	import Rendered from "./Rendered.svelte";
 	import { keepPlace, placeOf } from "./places";
 	import SelectionBar from "./SelectionBar.svelte";
@@ -144,7 +146,7 @@
 	function toolsFor(event: StoryEvent): MenuItem[] {
 		const key = `${event.seq}:${event.rev}`;
 		return [
-			...(media?.translation.enabled ? [{ label: t(translated.has(key) ? "entry.original" : "entry.translate"), icon: "translate" as const, run: () => translate(event) }] : []),
+			...(media?.translation.enabled ? [{ label: t(translated.has(key) ? "entry.original" : "entry.translate"), icon: "translate" as const, always: true, run: () => translate(event) }] : []),
 			...(media?.speech.enabled ? [{ label: t(app.speech.speaking === key ? "entry.quiet" : "entry.speak"), icon: "speaker" as const, run: () => (app.speech.speaking === key ? app.speech.stop() : void app.speech.say(key, translated.get(key) ?? event.body, event.actorId)) }] : []),
 			...(media?.image.enabled && !reading ? [{ label: t("entry.draw"), icon: "image" as const, run: () => (drawing = event) }] : []),
 		].map((item, i) => ({ ...item, separated: i === 0 }));
@@ -161,13 +163,30 @@
 		}
 	}
 	const cardOf = (event: StoryEvent, text = event.body): CardText => ({ text, at: Number(event.atMs) });
+	const gallery = $derived(timeline.events.flatMap(e => [...attachmentsOf(e), ...timeline.drawnFor(e).map(d => d.sha256)].map(sha256 => ({ sha256, name: moment(Number(e.atMs), language()) }))));
+	const marking = $derived(
+		reader && !reading
+			? {
+					find: (p: Passage) => bookmarks.find(b => b.seq === p.seq && b.text === p.text),
+					add: (p: Passage) => app.marks.add(story.id, reader, p, p.text),
+					color: (mark: Bookmark, color: MarkColor) => void app.marks.recolor(story.id, reader, mark, color),
+					remove: (mark: Bookmark) => void app.marks.remove(story.id, reader, mark.id),
+				}
+			: null,
+	);
+	function fix(p: Passage, words: string) {
+		const event = at(p);
+		const body = event && replaced(event.body, p.text, p.nth, words);
+		if (body) void timeline.edit(event, body);
+		else showError(t("pick.lost"));
+	}
 	const at = (p: Passage) => timeline.events.find(e => e.seq === p.seq);
 	function menuOf(event: StoryEvent): MenuItem[] {
-		if (reading) return [{ label: t("entry.copy"), icon: "copy", run: () => copy(event.body) }, { label: t("entry.card"), icon: "card", run: () => (card = cardOf(event)) }, ...toolsFor(event)];
+		if (reading) return [{ label: t("entry.copy"), icon: "copy", always: true, run: () => copy(event.body) }, { label: t("entry.card"), icon: "card", run: () => (card = cardOf(event)) }, ...toolsFor(event)];
 		const kept = bookmarks.find(b => b.seq === event.seq && !b.text);
 		return [
-			{ label: t("entry.copy"), icon: "copy", run: () => copy(event.body) },
-			{ label: t("entry.edit"), icon: "edit", disabled: timeline.writing, run: () => (editing = event.seq) },
+			{ label: t("entry.copy"), icon: "copy", always: true, run: () => copy(event.body) },
+			{ label: t("entry.edit"), icon: "edit", always: true, disabled: timeline.writing, run: () => (editing = event.seq) },
 			...(reader && event.audienceIds.includes(reader) ? [{ label: t(kept ? "entry.unbookmark" : "entry.bookmark"), icon: "bookmark" as const, separated: true, run: () => (kept ? app.marks.remove(story.id, reader, kept.id) : app.marks.add(story.id, reader, event)) }] : []),
 			{ label: t("entry.card"), icon: "card", run: () => (card = cardOf(event)) },
 			...(timeline.mine(event) || event.kind === "transition" ? [] : [{ label: t("entry.memories"), icon: "memory" as const, run: () => (recalling = event) }]),
@@ -203,7 +222,8 @@
 	const writer = $derived(app.telling(story.id).view === "characters" ? app.person(target ?? app.castOf(story.id)[0] ?? null) : undefined);
 </script>
 
-{#snippet chapters(i: number)}{#each timeline.chaptersAt(i) as chapter (chapter.seq)}<ChapterHead {story} {...chapter} fixed={reading || picked !== null} />{/each}{/snippet}
+{#snippet chapters(i: number)}{#each timeline.chaptersAt(i) as chapter (chapter.seq)}<ChapterHead {story} {...chapter} at={timeline.events[i]} fixed={reading || picked !== null} />{/each}{/snippet}
+{#snippet tries()}{#if replies}{#key replies.rev}<Swipes storyId={story.id} event={replies} onselect={i => timeline.swipe(replies, i)} />{/key}{/if}{/snippet}
 
 <div class="story" style={look}>
 	<div class="scroller" bind:this={scroller} {onscroll}>
@@ -217,13 +237,12 @@
 						<div inert><Entry {event} mine={timeline.mine(event)} time={false} /></div>
 					</label>
 				{:else}
-					<Entry {event} mine={timeline.mine(event)} time={timeOf(i)} marked={marked === event.seq} addition={timeline.addition?.seq === event.seq ? timeline.addition.text : null} items={menuOf(event)} nodes={timeline.nodesOf(event)} drawn={timeline.drawnFor(event)} translation={translated.get(`${event.seq}:${event.rev}`) ?? null} answer={answerTo(i)} onchoose={i === timeline.events.length - 1 && !timeline.writing && !reading ? text => void send(text) : null} bookmarks={bookmarks.filter(b => b.seq === event.seq)} editing={editing === event.seq} onedit={body => ((editing = null), void timeline.edit(event, body))} oncancel={() => (editing = null)} />
+					<Entry {event} mine={timeline.mine(event)} time={timeOf(i) && !timeline.chaptersAt(i).length} number={timeline.numberOf(event)} took={timeline.tookFor(event)} {gallery} tries={replies?.seq === event.seq ? tries : undefined} marked={marked === event.seq} addition={timeline.addition?.seq === event.seq ? timeline.addition.text : null} items={menuOf(event)} nodes={timeline.nodesOf(event)} drawn={timeline.drawnFor(event)} translation={translated.get(`${event.seq}:${event.rev}`) ?? null} answer={answerTo(i)} onchoose={i === timeline.events.length - 1 && !timeline.writing && !reading ? text => void send(text) : null} bookmarks={bookmarks.filter(b => b.seq === event.seq)} editing={editing === event.seq} onedit={body => ((editing = null), void timeline.edit(event, body))} oncancel={() => (editing = null)} />
 				{/if}
 			{:else}
 				{#if timeline.loaded && timeline.live === null}<p class="empty">{t("story.empty")}</p>{/if}
 			{/each}
 			{@render chapters(timeline.events.length)}
-			{#if replies}{#key replies.rev}<Swipes storyId={story.id} event={replies} onselect={i => timeline.swipe(replies, i)} />{/key}{/if}
 			{#if timeline.live !== null}
 				<section aria-label={t("story.writing")} aria-busy="true">
 					<Speaker person={writer}>
@@ -259,7 +278,8 @@
 	{#if scroller && !picked}
 		<SelectionBar
 			within={scroller}
-			onbookmark={reader && !reading ? p => void app.marks.add(story.id, reader, p, p.text) : null}
+			marks={marking}
+			onfix={reading || timeline.writing ? null : fix}
 			oncard={p => {
 				const event = at(p);
 				if (event) card = cardOf(event, p.text);
@@ -323,11 +343,11 @@
 	article {
 		display: flex;
 		flex-direction: column;
-		gap: var(--space-5);
-		max-width: calc(var(--narrative-max-width) + 2 * var(--space-5));
+		gap: var(--message-gap);
+		max-width: calc(var(--narrative-max-width) + 2 * var(--page-side));
 		min-height: 100%;
 		margin: 0 auto;
-		padding: var(--space-4) var(--space-5) var(--space-6);
+		padding: var(--space-8) var(--page-side) var(--space-8);
 	}
 	.empty {
 		margin: auto;
@@ -397,9 +417,9 @@
 		align-items: center;
 		gap: var(--space-2);
 		width: 100%;
-		max-width: calc(var(--narrative-max-width) + 2 * var(--space-5));
+		max-width: calc(var(--narrative-max-width) + 2 * var(--page-side));
 		margin: 0 auto;
-		padding: var(--space-3) var(--space-5) var(--space-4);
+		padding: var(--space-3) var(--page-side) var(--space-4);
 		font-size: var(--fs-secondary);
 	}
 	.picking span {
@@ -414,7 +434,7 @@
 		position: absolute;
 		bottom: var(--space-2);
 		transform: translateX(-50%);
-		background: var(--bg-main);
+		background: var(--bg-raised);
 		box-shadow: var(--shadow-popover);
 	}
 	@media (max-width: 900px) {
@@ -426,7 +446,7 @@
 			transform: none;
 		}
 		article {
-			padding: var(--space-2) var(--space-4) var(--space-4);
+			padding-block: var(--space-4);
 		}
 	}
 </style>

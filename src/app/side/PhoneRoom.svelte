@@ -20,7 +20,7 @@
 	import Menu, { type MenuItem } from "$/ui/Menu.svelte";
 	import { showError, showInfo } from "$/ui/notices.svelte";
 	import { moment as when } from "$/ui/time";
-	import { pick } from "../files";
+	import { choosePictures } from "../choosing.svelte";
 	import { laterOf } from "../later.svelte";
 	import { isDaily, othersIn, roomLook, withRoom } from "../people";
 	import { isSlash, quickButtons, suggest, type QuickButton } from "../slash/commands";
@@ -127,6 +127,7 @@
 	let as = $state<string | null>(null);
 	const pictures = $derived(app.unsent.pictures(KEY));
 	const MOST = 4;
+	const photos = $derived(room.events.flatMap(e => attachmentsOf(e).map(sha256 => ({ sha256, name: when(Number(e.atMs), language()) }))));
 	async function attach(files: File[]) {
 		for (const file of files.filter(f => f.type.startsWith("image/")).slice(0, MOST - pictures.length)) {
 			const sha = await app.savePicture(file);
@@ -183,7 +184,7 @@
 	let planning = $state(false);
 	const waiting = $derived(laterOf(story).filter(l => l.channel === thread.channel).toSorted((a, b) => a.at - b.at));
 	const tiles = $derived<Tile[]>([
-		{ label: t("phone.photoTile"), icon: "image", tone: "green", disabled: pictures.length >= MOST, run: then(async () => attach(await pick("image/*", true))) },
+		{ label: t("phone.photoTile"), icon: "image", tone: "green", disabled: pictures.length >= MOST, run: then(async () => app.unsent.attach(KEY, [...pictures, ...(await choosePictures({ many: true })).map(p => p.sha256)].slice(0, MOST))) },
 		{ label: t("phone.stickers"), icon: "smile", tone: "pink", run: () => (tray = "stickers") },
 		{ label: t("money.title"), icon: "won", tone: "yellow", run: then(() => (paying = true)) },
 		{ label: t("later.tile"), icon: "clock", tone: "sky", run: then(() => (planning = true)) },
@@ -294,7 +295,7 @@
 </header>
 {#snippet message(event: StoryEvent, mine: boolean)}
 	{#if people.length > 1 && !mine}<small class="name">{anonymous && picked ? "" : event.actorName}</small>{/if}
-	{#each attachmentsOf(event) as sha, a (a)}<div class="photo"><Picture sha256={sha} /></div>{/each}
+	{#each attachmentsOf(event) as sha, a (a)}<div class="photo"><Picture sha256={sha} among={photos} /></div>{/each}
 	<div class="bubble">
 		{#if translated.has(`${event.seq}:${event.rev}`)}<Markdown text={translated.get(`${event.seq}:${event.rev}`)!} />
 		{:else if room.nodesOf(event)}<Rendered nodes={room.nodesOf(event)!} actorId={event.actorId} money={{ outcome: outcome(event), reply: mine || picked ? undefined : answer }} />

@@ -12,7 +12,7 @@ describe("이야기 글", () => {
 		expect(line("*웃는다.* 안녕")).toEqual([{ kind: "em", children: [text("웃는다.")] }, text(" 안녕")]);
 	});
 	it("닫는 표시 뒤에 한글이 바로 와도 굵게 한다", () => {
-		expect(line('**"안녕"**하고 말했다')).toEqual([{ kind: "strong", children: [text('"안녕"')] }, text("하고 말했다")]);
+		expect(line('**"안녕"**하고 말했다')).toEqual([{ kind: "strong", children: [{ kind: "said", text: '"안녕"' }] }, text("하고 말했다")]);
 	});
 	it("물결표 하나는 늘인 말이다", () => {
 		expect(line("안녕~ 뭐해~").map(m => (m.kind === "text" ? m.text : m.kind)).join("")).toBe("안녕~ 뭐해~");

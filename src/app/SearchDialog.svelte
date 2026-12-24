@@ -4,7 +4,7 @@
 	import Dialog from "$/ui/Dialog.svelte";
 	import { showError } from "$/ui/notices.svelte";
 	import RadioGroup from "$/ui/RadioGroup.svelte";
-	import TextField from "$/ui/TextField.svelte";
+	import SearchField from "$/ui/SearchField.svelte";
 	import { moment as when } from "$/ui/time";
 	import { isNote } from "./people";
 	import { plain } from "./side/moments";
@@ -60,7 +60,7 @@
 
 <Dialog title={t("search.title")} {onclose}>
 	<!-- svelte-ignore a11y_autofocus -->
-	<TextField label={t("search.words")} bare type="search" autofocus placeholder={t("search.words")} bind:value={query} />
+	<SearchField label={t("search.words")} autofocus bind:value={query} />
 	{#if storyId}<RadioGroup label={t("search.where")} value={here ? "here" : "all"} options={[{ value: "here", label: t("side.thisStory") }, { value: "all", label: t("search.all") }]} onchange={value => (here = value === "here")} />{/if}
 	{#if titled.length}
 		<ul aria-label={t("search.stories")}>

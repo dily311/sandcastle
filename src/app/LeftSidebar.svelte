@@ -41,7 +41,7 @@
 	<footer>
 		{#if app.persona}
 			<a class="item persona" href={href({ page: "personas" })} aria-current={router.route.page === "personas" ? "page" : undefined} onclick={e => follow(e, { page: "personas" })}>
-				<Face person={app.persona} size="1.5rem" /><span>{app.persona.name}</span>
+				<Face person={app.persona} size="1.75rem" /><span>{app.persona.name}</span>
 			</a>
 		{:else}
 			<a class="item persona" href={href({ page: "personas" })} onclick={e => follow(e, { page: "personas" })}><Icon name="characters" />{t("story.persona")}</a>
@@ -60,23 +60,14 @@
 		height: 100%;
 		padding-top: var(--safe-top);
 		padding-left: var(--safe-left);
-		--side-font: var(--fs-secondary);
-		--side-pad: 0.625rem;
-		--side-gap: 0.625rem;
-	}
-	@media (pointer: coarse) {
-		aside {
-			--row-height: 2rem;
-			--side-font: 0.8125rem;
-			--side-pad: var(--space-2);
-			--side-gap: var(--space-2);
-		}
+		--side-pad: var(--space-2);
+		--side-gap: var(--space-25);
 	}
 	nav {
 		display: flex;
 		flex-direction: column;
-		gap: 1px;
-		padding: var(--space-2) var(--side-gap) 0;
+		gap: 2px;
+		padding: var(--space-35) var(--side-gap) 0;
 	}
 	button.item {
 		border: 0;
@@ -89,13 +80,13 @@
 	.item {
 		display: flex;
 		align-items: center;
-		gap: 0.625rem;
+		gap: var(--space-25);
 		min-height: var(--row-height);
 		padding: 0 var(--side-pad);
-		border-radius: var(--radius-sm);
-		color: var(--text-secondary);
-		font-size: var(--side-font);
-		font-weight: var(--fw-medium);
+		border-radius: var(--radius-item);
+		color: var(--text-primary);
+		font-size: var(--fs-secondary);
+		transition: background var(--motion-fast);
 	}
 	.item > :global(svg) {
 		width: 1rem;
@@ -104,7 +95,7 @@
 	.persona {
 		flex: 1;
 		min-width: 0;
-		min-height: 2.25rem;
+		min-height: var(--control-height-lg);
 	}
 	.persona span {
 		overflow: hidden;
@@ -113,7 +104,7 @@
 	}
 	.settings {
 		justify-content: center;
-		width: 2.25rem;
+		width: var(--control-height-lg);
 		padding: 0;
 	}
 	.item:hover {
@@ -123,11 +114,11 @@
 	.item[aria-current] {
 		background: var(--bg-active);
 		color: var(--text-primary);
+		font-weight: var(--fw-control);
 	}
 	footer {
 		display: flex;
 		gap: var(--space-1);
 		padding: var(--space-2) var(--side-gap) calc(var(--space-2) + var(--safe-bottom));
-		background: var(--bg-sunken);
 	}
 </style>

@@ -2,7 +2,6 @@
 	import type { MediaSettingsV1_Serialize as Media } from "$/lib/bindings";
 	import { useApp } from "$/app/state.svelte";
 	import { t } from "$/i18n/index.svelte";
-	import Picker from "$/ui/Picker.svelte";
 	import Select from "$/ui/Select.svelte";
 	import Switch from "$/ui/Switch.svelte";
 	import TextField from "$/ui/TextField.svelte";
@@ -34,7 +33,7 @@
 			<Group>
 				<Row label={t(`media.${kind}`)} help={t(usable.length ? `media.${kind}Help` : "media.noProvider")}><Switch label={t(`media.${kind}`)} checked={media[kind].enabled} onchange={on => usable.length && turn(kind, on)} /></Row>
 				{#if media[kind].enabled}
-					<Row label={t("settings.providers")}><div class="wide"><Picker label={t("settings.providers")} value={media[kind].profileId ?? ""} options={usable.map(p => ({ value: p.id, label: p.name, detail: p.defaultModel }))} onchange={profileId => change({ [kind]: { ...media[kind], profileId } })} /></div></Row>
+					<Row label={t("settings.providers")}><div class="wide"><Select fill label={t("settings.providers")} value={media[kind].profileId ?? ""} options={usable.map(p => ({ value: p.id, label: p.name, detail: p.defaultModel }))} onchange={profileId => change({ [kind]: { ...media[kind], profileId } })} /></div></Row>
 					<Row label={t("providers.model")} help={t("media.modelHelp")}><TextField bare label={t("providers.model")} value={media[kind].model} onchange={e => change({ [kind]: { ...media[kind], model: e.currentTarget.value.trim() } })} /></Row>
 					{#if kind === "translation"}
 						<Row label={t("media.replies")}><Select label={t("media.replies")} value={media.translationLanguage} options={languages.map(value => ({ value, label: t(`translate.${value}`) }))} onchange={translationLanguage => change({ translationLanguage })} /></Row>

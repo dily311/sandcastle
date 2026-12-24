@@ -2,9 +2,11 @@
 	import { icons, type IconName } from "./icons";
 
 	let { name, small = false }: { name: IconName; small?: boolean } = $props();
+	/** Drawn as a whole shape, not as lines. */
+	const filled = new Set<IconName>(["sendFull", "stop"]);
 </script>
 
-<svg viewBox="0 0 24 24" aria-hidden="true" class:small><path d={icons[name]} /></svg>
+<svg viewBox="0 0 24 24" aria-hidden="true" class:small class:full={filled.has(name)}><path d={icons[name]} /></svg>
 
 <style>
 	svg {
@@ -16,6 +18,9 @@
 		stroke-width: var(--icon-stroke);
 		stroke-linecap: round;
 		stroke-linejoin: round;
+	}
+	.full {
+		fill: currentColor;
 	}
 	.small {
 		width: var(--icon-size-sm);

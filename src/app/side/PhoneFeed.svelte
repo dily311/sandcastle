@@ -6,7 +6,7 @@
 	import Face from "$/ui/Face.svelte";
 	import Icon from "$/ui/Icon.svelte";
 	import { showError } from "$/ui/notices.svelte";
-	import Picker from "$/ui/Picker.svelte";
+	import Select from "$/ui/Select.svelte";
 	import { moment as when } from "$/ui/time";
 	import { useApp } from "../state.svelte";
 
@@ -68,7 +68,7 @@
 
 <div class="feed">
 	<form onsubmit={post}>
-		<Picker label={t("feed.as")} value={author} options={people.map(p => ({ value: p.id, label: p.name, person: p }))} onchange={id => (author = id)} />
+		<Select fill label={t("feed.as")} value={author} options={people.map(p => ({ value: p.id, label: p.name, person: p }))} onchange={id => (author = id)} />
 		<textarea rows="2" aria-label={t("feed.write")} placeholder={t("feed.write")} bind:value={text}></textarea>
 		<Button type="submit" disabled={!text.trim()}>{t("feed.post")}</Button>
 	</form>

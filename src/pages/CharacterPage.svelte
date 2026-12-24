@@ -4,7 +4,6 @@
 	import { useApp } from "$/app/state.svelte";
 	import { language, t } from "$/i18n/index.svelte";
 	import Button from "$/ui/Button.svelte";
-	import Dialog from "$/ui/Dialog.svelte";
 	import Icon from "$/ui/Icon.svelte";
 	import IconButton from "$/ui/IconButton.svelte";
 	import Markdown from "$/ui/Markdown.svelte";
@@ -30,7 +29,7 @@
 	const LONG = 400;
 	let whole = $state(false);
 	let greeting = $state(0);
-	let shown = $state<{ sha256: string; label: string } | null>(null);
+	const shown = $derived([...(assets.background ? [{ sha256: assets.background, name: t("pictures.background", { name: person.name }) }] : []), ...assets.expressions.map(e => ({ sha256: e.blobSha256, name: `${person.name} · ${e.label}` }))]);
 	let deleting = $state(false);
 	let busy = $state(false);
 	async function start(from: number) {
@@ -42,7 +41,7 @@
 </script>
 
 <article>
-	{#if assets.background}<div class="banner"><Picture sha256={assets.background} /></div>{/if}
+	{#if assets.background}<div class="banner"><Picture sha256={assets.background} among={shown} /></div>{/if}
 	<header>
 		<div class="portrait"><Portrait {person} /></div>
 		<div class="head">
@@ -94,14 +93,13 @@
 			<h3>{t("people.expressions")}</h3>
 			<ul>
 				{#each assets.expressions as one (one.label)}
-					<li><button type="button" aria-label={t("pictures.open", { name: one.label })} onclick={() => (shown = { sha256: one.blobSha256, label: one.label })}><Picture sha256={one.blobSha256} /></button><small>{one.label}</small></li>
+					<li><Picture sha256={one.blobSha256} small among={shown} /><small>{one.label}</small></li>
 				{/each}
 			</ul>
 		</section>
 	{/if}
 </article>
 
-{#if shown}<Dialog title={shown.label} onclose={() => (shown = null)}><div class="big"><Picture sha256={shown.sha256} /></div></Dialog>{/if}
 {#if deleting}<DeletePersonDialog {person} ondeleted={() => app.router.up({ page: "characters" })} onclose={() => (deleting = false)} />{/if}
 
 <style>
@@ -113,6 +111,9 @@
 		max-width: 48rem;
 		margin: 0 auto;
 		padding: var(--space-3) var(--space-5) var(--space-8);
+	}
+	.banner > :global(button) {
+		width: 100%;
 	}
 	.banner :global(img) {
 		width: 100%;
@@ -192,7 +193,8 @@
 	.actions {
 		display: flex;
 		flex-wrap: wrap;
-		align-items: flex-end;
+		align-items: stretch;
+		align-content: flex-end;
 		gap: var(--space-2);
 		margin-top: auto;
 	}
@@ -233,7 +235,8 @@
 		min-width: 0;
 		text-align: center;
 	}
-	li button {
+	li > :global(button) {
+		width: 100%;
 		padding: 0;
 		overflow: hidden;
 		border: 0;
@@ -253,12 +256,6 @@
 		font-size: var(--fs-caption);
 		text-overflow: ellipsis;
 		white-space: nowrap;
-	}
-	.big :global(img) {
-		max-width: 100%;
-		max-height: 65vh;
-		margin: 0 auto;
-		border-radius: var(--radius-sm);
 	}
 	@media (max-width: 900px) {
 		article {

@@ -360,10 +360,8 @@ export function createApp(transport: TaskTransport) {
 				showError(t("error.save"), error);
 			}
 		},
-		async setAvatar(id: string, file: File) {
+		async setAvatar(id: string, sha256: string) {
 			try {
-				const picture = await shrink(file);
-				const { sha256 } = await commands.blobPutV1({ mimeType: picture.type, dataB64: await base64(picture) });
 				const { background, expressions } = assetsOf(people.find(p => p.id === id)!);
 				const saved = await writes.run(id, () => commands.personSetAssetsV1({ targetId: id, avatarBlobSha256: sha256, backgroundBlobSha256: background, expressions }));
 				if (writes.idle(id)) keepPerson(saved);

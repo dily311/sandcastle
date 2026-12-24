@@ -17,29 +17,30 @@
 		cursor: pointer;
 	}
 	.track {
-		width: 2.5rem;
-		height: 1.5rem;
-		border-radius: var(--radius-sm);
+		width: 2.25rem;
+		height: 1.375rem;
+		border-radius: var(--radius-pill);
 		background: var(--bg-active);
+		transition: background var(--motion-fast);
 	}
 	.track::after {
 		display: block;
-		width: 1.125rem;
-		height: 1.125rem;
+		width: 1rem;
+		height: 1rem;
 		margin: 0.1875rem;
-		border-radius: 0.3125rem;
+		border-radius: var(--radius-round);
 		background: var(--bg-main);
 		content: "";
-		transition: transform 0.12s;
+		transition: transform var(--motion-fast);
 	}
 	input:checked + .track {
-		background: var(--accent);
+		background: var(--text-secondary);
 	}
 	input:checked + .track::after {
-		transform: translateX(1rem);
+		transform: translateX(0.875rem);
 	}
 	input:focus-visible + .track {
 		outline: 2px solid var(--focus-ring);
-		outline-offset: 2px;
+		outline-offset: var(--space-05);
 	}
 </style>

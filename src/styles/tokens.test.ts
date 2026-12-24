@@ -1,6 +1,7 @@
 /// <reference types="node" />
 import { globSync, readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
+import { NARROW } from "$/ui/screen";
 
 const hues = ["red", "pink", "orange", "yellow", "green", "sky", "blue", "purple"];
 // Read from the disk: the test runner replaces style sheets with nothing.
@@ -15,10 +16,21 @@ describe("색 토큰", () => {
 		const themes = [...tokens.matchAll(/\[data-theme="(\w+)"\]\[data-mode="(\w+)"\] \{([^}]*)\}/g)];
 		expect(themes.length).toBeGreaterThanOrEqual(4);
 		const names = (block: string) => [...block.matchAll(/--([\w-]+):/g)].map(m => m[1]).sort();
+		const made = names(/\n:root,\n\[data-theme\] \{([^}]*)\}/.exec(tokens)![1]);
+		const own = (block: string) => names(block).filter(name => !made.includes(name));
 		for (const [, theme, mode, block] of themes) {
-			expect(names(block), `${theme} ${mode}`).toEqual(names(themes[0][3]));
+			// What a theme leaves out has to be made from the rest.
+			expect(own(block), `${theme} ${mode}`).toEqual(own(themes[0][3]));
 			for (const hue of hues) expect(names(block)).toEqual(expect.arrayContaining([hue, `${hue}-soft`]));
 		}
+	});
+	it("좁은 화면의 기준은 어디서나 같다", () => {
+		const widths = new Set(files.flatMap(([, text]) => [...text.matchAll(/@media \(max-width: ([^)]+)\)/g)].map(m => m[1])));
+		expect([...widths]).toEqual([/max-width: ([^)]+)/.exec(NARROW)![1]]);
+	});
+	it("공용 부품은 대화 페이지를 모른다", () => {
+		const knowing = files.filter(([file, text]) => file.startsWith("src/ui/") && /from "\$\/pages\/story/.test(text));
+		expect(knowing.map(([file]) => file)).toEqual([]);
 	});
 	it("부품은 색을 직접 적지 않고 토큰을 쓴다", () => {
 		const own = files.flatMap(([file, text]) => {

@@ -19,11 +19,12 @@
 	import Icon from "./Icon.svelte";
 	import type { IconName } from "./icons";
 	import Popover from "./Popover.svelte";
+	import SearchField from "./SearchField.svelte";
 
 	/** Settings one per line. Each opens its choices in the same panel, however many there are. */
 	let { label, icon, settings, onreset }: { label: string; icon: IconName; settings: Setting[]; onreset?: () => void } = $props();
 	/** Longer lists get a search field. */
-	const MANY = 8;
+	const MANY = 7;
 	let page = $state<string | null>(null);
 	let query = $state("");
 	let body = $state<HTMLElement>();
@@ -68,10 +69,7 @@
 			<div class="top">
 				<button type="button" class="title" onclick={() => go(null)}><Icon name="back" small /><b>{current.label}</b></button>
 				{#if current.choices.length > MANY}
-					<label>
-						<Icon name="search" small /><span class="sr-only">{t("common.search")}</span>
-						<input type="search" placeholder={t("common.search")} bind:value={query} />
-					</label>
+					<SearchField bind:value={query} />
 				{/if}
 			</div>
 			{@render radios(current.label, shown, current.extra ? undefined : () => go(null))}
@@ -90,19 +88,19 @@
 
 <style>
 	.body {
-		width: min(16rem, calc(100vw - 2rem));
+		min-width: min(16rem, 100%);
 	}
 	button {
 		display: flex;
 		align-items: center;
 		gap: var(--space-2);
 		width: 100%;
-		min-height: 2.25rem;
+		min-height: var(--row);
 		padding: 0 var(--space-3);
 		border: 0;
 		border-radius: var(--radius-sm);
 		background: transparent;
-		font-size: var(--fs-secondary);
+		font-size: var(--row-font);
 		text-align: left;
 	}
 	button:hover,
@@ -135,35 +133,12 @@
 	.top {
 		position: sticky;
 		z-index: 1;
-		top: calc(-1 * var(--space-1));
+		top: 0;
 		padding-bottom: var(--space-1);
-		background: var(--bg-main);
+		background: var(--bg-raised);
 	}
 	.title {
 		padding: 0 var(--space-2);
-	}
-	label {
-		display: flex;
-		align-items: center;
-		gap: var(--space-2);
-		height: 2.25rem;
-		padding: 0 var(--space-3);
-		border-radius: var(--radius-sm);
-		background: var(--bg-sunken);
-		color: var(--text-secondary);
-		font-size: var(--fs-secondary);
-	}
-	label:focus-within {
-		outline: 2px solid var(--focus-ring);
-		outline-offset: -2px;
-	}
-	input {
-		flex: 1;
-		min-width: 0;
-		border: 0;
-		outline: 0;
-		background: transparent;
-		color: var(--text-primary);
 	}
 	.extra {
 		margin-top: var(--space-1);

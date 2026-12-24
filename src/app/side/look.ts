@@ -3,7 +3,7 @@ import type { Look } from "../people";
 
 /** The tokens the text of a story is drawn with. Null leaves one as it is. */
 const tokens = ({ size, width, line, font }: Look) => ({
-	"--fs-story": size === null ? null : `${(1.03 * size) / 100}rem`,
+	"--fs-story": size === null ? null : `calc(var(--fs-story-normal) * ${size / 100})`,
 	"--narrative-max-width": width === null ? null : `${width}rem`,
 	"--lh-story": line === null ? null : String(line),
 	"--font-story": font === "serif" ? "var(--font-serif)" : null,

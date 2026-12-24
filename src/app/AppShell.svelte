@@ -10,9 +10,12 @@
 	import StoryPage from "$/pages/story/StoryPage.svelte";
 	import { useApp } from "./state.svelte";
 	import { wearForStory } from "./appearance.svelte";
+	import { choosing } from "./choosing.svelte";
+	import PictureChooser from "./PictureChooser.svelte";
 	import { createDrawers } from "./drawer.svelte";
 	import LeftSidebar from "./LeftSidebar.svelte";
-	import { limits, textScale } from "./layout.svelte";
+	import { limits, type Column } from "./layout.svelte";
+	import ResizeHandle from "$/ui/ResizeHandle.svelte";
 	import NewStoryDialog from "./NewStoryDialog.svelte";
 	import { themeIdOf } from "./people";
 	import RightSidebar from "./RightSidebar.svelte";
@@ -47,22 +50,8 @@
 		else router.openDrawer(side);
 	};
 
-	function drag(side: Side, start: PointerEvent) {
-		const handle = start.currentTarget as HTMLElement;
-		const from = layout.width[side];
-		const scale = textScale();
-		handle.setPointerCapture(start.pointerId);
-		const move = (e: PointerEvent) => layout.resize(side, from + ((e.clientX - start.clientX) / scale) * (side === "left" ? 1 : -1));
-		const stop = () => handle.removeEventListener("pointermove", move);
-		handle.addEventListener("pointermove", move);
-		handle.addEventListener("lostpointercapture", stop, { once: true });
-	}
-	function nudge(side: Side, e: KeyboardEvent) {
-		const step = { ArrowLeft: -16, ArrowRight: 16 }[e.key];
-		if (!step) return;
-		e.preventDefault();
-		layout.resize(side, layout.width[side] + (side === "left" ? step : -step));
-	}
+	const rightColumn = $derived<Exclude<Column, "left">>(app.panel === "phone" ? "phone" : "right");
+	const widths = $derived(layout.fit(story && layout.open.right ? rightColumn : null));
 	const focusInside = (drawer: HTMLElement) => {
 		// Not while a finger is still pulling it out.
 		if (!layout.narrow || !router.drawer) return;
@@ -86,27 +75,25 @@
 	{#if layout.narrow}
 		<button class="overlay" type="button" tabindex="-1" aria-label={t("side.close")} style:opacity={drawers.position} onclick={() => router.closeDrawer()}></button>
 	{/if}
-	<div class="column {side}" class:drawer={layout.narrow} tabindex="-1" style:width={layout.narrow ? null : `${layout.width[side] / 16}rem`} style:transform={layout.narrow ? slide(side) : null} {@attach focusInside}>
+	<div class="column {side}" class:drawer={layout.narrow} tabindex="-1" style:width={layout.narrow ? null : `${widths[side]}rem`} style:transform={layout.narrow ? slide(side) : null} {@attach focusInside}>
 		{@render content()}
 		{#if !layout.narrow}
-			<!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
-			<div
-				class="grip"
-				role="separator"
-				tabindex="0"
-				aria-orientation="vertical"
-				aria-label={t(side === "left" ? "side.leftWidth" : "side.rightWidth")}
-				aria-valuenow={layout.width[side]}
-				aria-valuemin={limits[side].min}
-				aria-valuemax={limits[side].max}
-				onpointerdown={e => drag(side, e)}
-				onkeydown={e => nudge(side, e)}
-				ondblclick={() => layout.resize(side, limits[side].normal)}
-			></div>
+			{@const column = side === "left" ? "left" : rightColumn}
+			<ResizeHandle
+				label={t(side === "left" ? "side.leftWidth" : "side.rightWidth")}
+				edge={side === "left" ? "right" : "left"}
+				value={widths[side]}
+				min={limits[column].min}
+				max={layout.most(column, side === "left" ? widths.right : widths.left)}
+				normal={limits[column].normal}
+				onresize={value => layout.resize(column, value)}
+				onend={layout.save}
+			/>
 		{/if}
 	</div>
 {/snippet}
 {#if app.searching !== null}<SearchDialog storyId={app.searching || null} onclose={app.endSearch} />{/if}
+{#if choosing()}<PictureChooser {story} />{/if}
 {#if app.creating}<NewStoryDialog onclose={app.endNewStory} />{/if}
 
 {#snippet left()}<LeftSidebar />{/snippet}
@@ -172,16 +159,17 @@
 		position: relative;
 		flex-shrink: 0;
 		background: var(--bg-sidebar);
+		--field: var(--bg-control);
 	}
 	.column:focus {
 		outline: 0;
 	}
 	.drawer {
 		position: absolute;
-		z-index: 10;
+		z-index: var(--z-drawer);
 		top: 0;
 		bottom: 0;
-		width: min(86%, 20rem);
+		width: min(86%, var(--drawer-width));
 	}
 	.drawer.left {
 		left: 0;
@@ -192,28 +180,9 @@
 	}
 	.overlay {
 		position: absolute;
-		z-index: 9;
+		z-index: calc(var(--z-drawer) - 1);
 		inset: 0;
 		border: 0;
 		background: var(--overlay);
-	}
-	.grip {
-		position: absolute;
-		z-index: 1;
-		top: 0;
-		bottom: 0;
-		width: 0.375rem;
-		cursor: col-resize;
-		touch-action: none;
-	}
-	.left .grip {
-		right: 0;
-	}
-	.right .grip {
-		left: 0;
-	}
-	.grip:hover,
-	.grip:focus-visible {
-		background: var(--bg-hover);
 	}
 </style>

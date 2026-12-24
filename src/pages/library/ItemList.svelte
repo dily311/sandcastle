@@ -14,7 +14,7 @@
 	import NameDialog from "$/ui/NameDialog.svelte";
 	import { showError } from "$/ui/notices.svelte";
 	import Switch from "$/ui/Switch.svelte";
-	import TextField from "$/ui/TextField.svelte";
+	import SearchField from "$/ui/SearchField.svelte";
 	import ItemPage from "./ItemPage.svelte";
 
 	/** The items of one kind, and the one that is open. `children` stand between the tools and the list. */
@@ -84,7 +84,7 @@
 {:else}
 	<div class="list">
 		<div class="tools">
-			<div class="search"><TextField label={t("common.search")} bare type="search" placeholder={t("common.search")} bind:value={query} /></div>
+			<div class="search"><SearchField label={t("common.search")} bind:value={query} /></div>
 			{#if kind !== "sticker_pack"}<Button onclick={bring}>{t("side.fromFile")}</Button>{/if}
 			<Button look="primary" onclick={create}><Icon name="plus" small />{t("library.create")}</Button>
 		</div>
@@ -125,10 +125,12 @@
 	}
 	.tools {
 		display: flex;
+		align-items: center;
 		flex-wrap: wrap;
 		gap: var(--space-2);
 	}
 	.search {
+		display: flex;
 		flex: 1 1 12rem;
 	}
 	.about {
@@ -177,7 +179,7 @@
 		justify-content: flex-end;
 		gap: var(--space-2);
 	}
-	@media (max-width: 560px) {
+	@media (max-width: 900px) {
 		.search {
 			flex-basis: 100%;
 		}

@@ -6,6 +6,7 @@
 	import EmptyState from "$/ui/EmptyState.svelte";
 	import Icon from "$/ui/Icon.svelte";
 	import Menu from "$/ui/Menu.svelte";
+	import SearchField from "$/ui/SearchField.svelte";
 	import StoryGrid from "$/ui/StoryGrid.svelte";
 
 	const app = useApp();
@@ -33,17 +34,14 @@
 
 <div class="page">
 	<div class="tools">
-		<label>
-			<Icon name="search" /><span class="sr-only">{t("stories.search")}</span>
-			<input type="search" placeholder={t("stories.search")} bind:value={query} />
-		</label>
+		<SearchField label={t("stories.search")} bind:value={query} />
 		<div class="menu" class:on={filter !== "all"}>
 			<Menu icon="filter" label={t("stories.filter")} items={filters.map(f => ({ label: f.label, checked: f.id === filter, run: () => (filter = f.id) }))} />
 		</div>
 		<div class="menu">
 			<Menu icon="sort" label={t("stories.sort")} items={sorts.map(s => ({ label: t(`stories.sort.${s}`), checked: s === sort, run: () => (sort = s) }))} />
 		</div>
-		<Button look="primary" onclick={() => app.newStory()}><span class="plus"><Icon name="plus" /></span>{t("stories.new")}</Button>
+		<Button look="primary" onclick={() => app.newStory()}><Icon name="plus" />{t("stories.new")}</Button>
 	</div>
 	{#if shown.length}
 		<StoryGrid stories={shown} />
@@ -64,31 +62,7 @@
 		display: flex;
 		align-items: center;
 		gap: var(--space-2);
-		--tool-height: 2.25rem;
-	}
-	label {
-		display: flex;
-		flex: 1;
-		align-items: center;
-		gap: var(--space-2);
-		min-width: 0;
-		height: var(--tool-height);
-		padding: 0 var(--space-3);
-		border-radius: var(--radius-sm);
-		background: var(--bg-sunken);
-		color: var(--text-secondary);
-		font-size: var(--fs-secondary);
-	}
-	label:focus-within {
-		outline: 2px solid var(--focus-ring);
-	}
-	input {
-		flex: 1;
-		min-width: 0;
-		border: 0;
-		outline: 0;
-		background: transparent;
-		color: var(--text-primary);
+		--tool-height: var(--control-height);
 	}
 	.menu > :global(button) {
 		width: var(--tool-height);
@@ -102,10 +76,6 @@
 	.tools > :global(button) {
 		min-height: var(--tool-height);
 		white-space: nowrap;
-	}
-	.plus {
-		display: inline-flex;
-		color: var(--accent-icon);
 	}
 	@media (max-width: 900px) {
 		.page {

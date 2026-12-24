@@ -2,18 +2,24 @@
 	import { SvelteSet } from "svelte/reactivity";
 	import type { StoryRecordV1_Serialize as Story } from "$/lib/bindings";
 	import { t } from "$/i18n/index.svelte";
-	import Icon from "$/ui/Icon.svelte";
+	import Fold from "$/ui/Fold.svelte";
 	import IconButton from "$/ui/IconButton.svelte";
 	import OptionsPanel, { type Setting } from "$/ui/OptionsPanel.svelte";
 	import { byName, createStoryView, groupings, groupSorts, sorted, sortedGroups, sorts, startsDescending } from "./listing.svelte";
 	import { folderOf } from "./people";
 	import { useApp } from "./state.svelte";
+	import SearchField from "$/ui/SearchField.svelte";
 	import StoryListItem from "./StoryListItem.svelte";
 
 	let { onopen, onrename, ondelete }: { onopen: (e: MouseEvent, story: Story) => void; onrename: (story: Story) => void; ondelete: (story: Story) => void } = $props();
 	const app = useApp();
 	const view = createStoryView();
-	const id = $props.id();
+	/** Hundreds of stories come in as they are scrolled to. */
+	const PAGE = 60;
+	let most = $state(PAGE);
+	let searching = $state(false);
+	let query = $state("");
+	const words = $derived(searching ? query.trim().toLocaleLowerCase() : "");
 	const folded = new SvelteSet<string>();
 
 	const now = $derived(view.now);
@@ -21,7 +27,7 @@
 	/** Nobody, when the remembered character was deleted. */
 	const character = $derived(characters.find(c => c.id === now.character));
 	const found = $derived.by(() => {
-		const matching = app.stories.filter(s => !character || app.castOf(s.id).includes(character.id));
+		const matching = app.stories.filter(s => (!character || app.castOf(s.id).includes(character.id)) && s.title.toLocaleLowerCase().includes(words));
 		return sorted(matching, now.sort, now.descending);
 	});
 	/** Whom a story is filed under: everyone who appears in it, or its persona. */
@@ -86,26 +92,24 @@
 <section aria-label={t("stories.recent")}>
 	<div class="head">
 		<h2>{character?.name ?? t("stories.recent")}</h2>
+		<IconButton icon="search" label={t("stories.search")} aria-pressed={searching} onclick={() => (searching = !searching)} />
 		<div class="view" class:on={view.changed}><OptionsPanel icon="filter" label={t("stories.filter")} {settings} onreset={view.changed ? () => view.reset() : undefined} /></div>
 		<IconButton icon="plus" label={t("stories.new")} onclick={() => app.newStory()} />
 	</div>
-	<div class="scroll">
+	<!-- svelte-ignore a11y_autofocus -->
+	{#if searching}<div class="search"><SearchField autofocus label={t("stories.search")} bind:value={query} /></div>{/if}
+	<div
+		class="scroll"
+		onscroll={e => {
+			const { scrollHeight, scrollTop, clientHeight } = e.currentTarget;
+			if (most < found.length && scrollHeight - scrollTop - clientHeight < clientHeight) most += PAGE;
+		}}
+	>
 		{#each groups as group (group.id)}
-			<div role="group" aria-labelledby="{id}-{group.id}">
-				<button
-					class="fold"
-					type="button"
-					id="{id}-{group.id}"
-					aria-expanded={!folded.has(group.id)}
-					onclick={() => (folded.has(group.id) ? folded.delete(group.id) : folded.add(group.id))}
-				>
-					<span>{group.name}</span>{" "}<small>{group.stories.length}</small><Icon name="down" small />
-				</button>
-				{#if !folded.has(group.id)}<ul>{#each group.stories as story (story.id)}{@render row(story)}{/each}</ul>{/if}
-			</div>
+			<Fold title={group.name} count={group.stories.length} open={!folded.has(group.id)} sticky onturn={() => (folded.has(group.id) ? folded.delete(group.id) : folded.add(group.id))}><ul>{#each group.stories.slice(0, most) as story (story.id)}{@render row(story)}{/each}</ul></Fold>
 		{:else}
 			<ul>
-				{#each found as story (story.id)}
+				{#each found.slice(0, most) as story (story.id)}
 					{@render row(story)}
 				{:else}
 					{#if app.loaded}<li class="none">{t(app.stories.length ? "stories.noMatch" : "stories.none")}</li>{/if}
@@ -122,15 +126,19 @@
 		flex-direction: column;
 		gap: var(--space-1);
 		min-height: 0;
-		padding: var(--space-2) var(--side-gap) 0;
+		padding: var(--space-4) var(--side-gap) 0;
 	}
 	.head {
 		display: flex;
 		align-items: center;
 	}
-	.head :global(button[aria-label]) {
-		width: var(--row-height);
-		height: var(--row-height);
+	.head {
+		--control-height: var(--control-height-sm);
+		--icon-size: var(--icon-size-sm);
+	}
+	.search {
+		display: flex;
+		padding: var(--space-1) 0;
 	}
 	.view.on > :global(button) {
 		background: var(--bg-active);
@@ -141,8 +149,9 @@
 		min-width: 0;
 		padding: 0 var(--side-pad);
 		overflow: hidden;
-		font-size: var(--side-font);
-		font-weight: var(--fw-heavy);
+		color: var(--text-secondary);
+		font-size: var(--fs-caption);
+		font-weight: var(--fw-medium);
 		text-overflow: ellipsis;
 		white-space: nowrap;
 	}
@@ -156,38 +165,9 @@
 		padding: 0;
 		list-style: none;
 	}
-	.fold {
-		position: sticky;
-		z-index: 1;
-		top: 0;
-		display: flex;
-		align-items: center;
-		gap: var(--space-1);
-		width: 100%;
-		min-height: var(--row-height);
-		padding: 0 var(--side-pad);
-		border: 0;
-		background: var(--bg-sidebar);
-		color: var(--text-secondary);
-		font-size: var(--fs-caption);
-		font-weight: var(--fw-bold);
-		text-align: left;
-	}
-	.fold small {
-		color: var(--text-secondary);
-		font-weight: var(--fw-regular);
-	}
-	.fold span {
-		overflow: hidden;
-		text-overflow: ellipsis;
-		white-space: nowrap;
-	}
-	.fold[aria-expanded="false"] > :global(svg) {
-		transform: rotate(-90deg);
-	}
 	.none {
 		padding: var(--space-2) var(--side-pad);
 		color: var(--text-secondary);
-		font-size: var(--side-font);
+		font-size: var(--fs-secondary);
 	}
 </style>

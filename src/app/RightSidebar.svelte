@@ -99,7 +99,7 @@
 		flex-shrink: 0;
 		align-items: center;
 		height: var(--topbar-height);
-		padding: 0 var(--space-2);
+		padding: 0 var(--space-4);
 	}
 	.tabs {
 		display: flex;
@@ -114,10 +114,10 @@
 		min-width: 0;
 		place-items: center;
 		max-width: 2.5rem;
-		height: 2.125rem;
+		height: var(--control-height);
 		padding: 0;
 		border: 0;
-		border-radius: var(--radius-sm);
+		border-radius: var(--radius-item);
 		background: transparent;
 		color: var(--text-secondary);
 	}
@@ -129,7 +129,7 @@
 		color: var(--text-primary);
 	}
 	.held {
-		background: var(--accent-soft);
+		background: var(--bg-active);
 	}
 	.content {
 		flex: 1;

@@ -6,15 +6,7 @@
 	--safe-bottom: env(safe-area-inset-bottom, 0px);
 	--safe-left: env(safe-area-inset-left, 0px);
 	--safe-right: env(safe-area-inset-right, 0px);
-	/* Sidebar and list rows. */
-	--row-height: 1.875rem;
 	color-scheme: light;
-}
-@media (pointer: coarse) {
-	:root {
-		/* Below --touch-target on purpose: rows span the full width. */
-		--row-height: 2.25rem;
-	}
 }
 :root[data-mode="dark"] {
 	color-scheme: dark;
@@ -93,8 +85,23 @@ a {
 	}
 }
 
-/* Bookmarked words. */
-::highlight(bookmark) {
-	background-color: var(--accent-soft);
-	color: var(--text-primary);
+/* Bookmarked words, in the color the person picked. */
+::highlight(mark-yellow) {
+	background-color: var(--mark-yellow);
+}
+::highlight(mark-pink) {
+	background-color: var(--mark-pink);
+}
+::highlight(mark-green) {
+	background-color: var(--mark-green);
+}
+::highlight(mark-sky) {
+	background-color: var(--mark-sky);
+}
+::highlight(mark-purple) {
+	background-color: var(--mark-purple);
+}
+/* The words an open pill menu is about, while the focus is elsewhere. */
+::highlight(picked) {
+	background-color: var(--bg-active);
 }

@@ -18,6 +18,7 @@
 		padding: var(--space-2) var(--space-5);
 		border-radius: var(--radius-md);
 		background: var(--bg-sunken);
+		--surface: var(--bg-sunken);
 	}
 	@media (max-width: 900px) {
 		div {

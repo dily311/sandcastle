@@ -7,43 +7,46 @@
 </script>
 
 <div class="options" role="radiogroup" aria-label={label}>
-		{#each options as option (option.value)}
-			<label class:on={option.value === value} title={option.icon && option.label}>
-				<input class="sr-only" type="radio" {name} checked={option.value === value} onchange={() => onchange(option.value)} />
-				{#if option.icon}<Icon name={option.icon} /><span class="sr-only">{option.label}</span>{:else}{option.label}{/if}
-			</label>
-		{/each}
+	{#each options as option (option.value)}
+		<label class:on={option.value === value} title={option.icon && option.label}>
+			<input class="sr-only" type="radio" {name} checked={option.value === value} onchange={() => onchange(option.value)} />
+			{#if option.icon}<Icon name={option.icon} /><span class="sr-only">{option.label}</span>{:else}{option.label}{/if}
+		</label>
+	{/each}
 </div>
 
 <style>
 	.options {
-		display: flex;
-		padding: 0.1875rem;
-		border-radius: var(--radius-sm);
-		background: var(--field, var(--bg-main));
+		display: grid;
+		grid-auto-columns: 1fr;
+		grid-auto-flow: column;
+		gap: var(--space-1);
 	}
 	label {
 		position: relative;
 		display: flex;
 		align-items: center;
-		min-height: 1.75rem;
-		padding: 0 var(--space-3);
-		border-radius: 0.375rem;
+		justify-content: center;
+		height: var(--control-height);
+		padding: 0 var(--space-2);
+		border-radius: var(--radius-sm);
 		color: var(--text-secondary);
 		font-size: var(--fs-secondary);
-		font-weight: var(--fw-medium);
+		white-space: nowrap;
 		cursor: pointer;
+		transition: background var(--motion-fast);
 	}
-	.on {
+	label:hover {
+		background: var(--bg-hover);
+	}
+	.on,
+	.on:hover {
 		background: var(--bg-active);
 		color: var(--text-primary);
+		font-weight: var(--fw-control);
 	}
 	label:focus-within:has(:focus-visible) {
 		outline: 2px solid var(--focus-ring);
-	}
-	@media (pointer: coarse) {
-		label {
-			min-height: var(--touch-target);
-		}
+		outline-offset: var(--space-05);
 	}
 </style>

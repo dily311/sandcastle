@@ -43,13 +43,17 @@
 - `variables` 사건은 이야기 글이 아니므로 목록에서 뺀다.
 - 64비트 수(`seq`, 시각, 금액)는 문자열로 온다. `Number`로 바꾸기 전에 범위를 본다.
 - 돈이 드는 버튼은 누를 때만 호출한다. 자동 재시도는 없다.
-- 글꼴은 영문 Plus Jakarta Sans, 한글 Pretendard다(둘 다 OFL, 앱에 들어 있음). 색·간격은 `src/styles/tokens.css`만 쓴다.
+- 모양과 수치의 원본은 [화면 규격](https://claude.ai/artifact/YN3Ms9xDuPTKPKUBDM4ZRX)이다. `plans/design/HANDOFF.md`와 다르면 규격이 이긴다.
+- 글꼴은 화면이 IBM Plex Sans KR, 본문이 고운바탕이다(둘 다 OFL, 앱에 들어 있음). 색·간격은 `src/styles/tokens.css`만 쓴다. 테마가 정하지 않은 색은 그 파일 맨 아래에서 있는 색으로 만든다.
+- 좁은 화면의 기준은 900px 하나다(`src/ui/screen.ts`의 `NARROW`). 메뉴와 창은 좁은 화면에서 아래에서 올라온다. `Menu`, `Select`, `Dialog`가 스스로 한다.
+- 이미지를 고르는 곳은 모두 `choosePictures`(`src/app/choosing.svelte.ts`)를 부른다. 늘 저장된 이미지부터 보인다. 크게 보기는 `viewer.show`(`src/ui/viewing.svelte.ts`)다.
+- `src/ui`는 대화 페이지를 모른다(시험이 막는다).
 - 화면의 글은 `src/i18n`의 ko와 en에 함께 넣는다. 한쪽이 빠지면 `pnpm check`가 실패한다.
 - 서랍과 화면 이동은 브라우저 기록을 함께 쓴다(`src/app/router.svelte.ts`). 새로 여는 겹침 화면도 뒤로 가기로 닫혀야 한다. Android의 뒤로 가기는 `window.sandcastleBack`이 정한다. 떠 있는 창은 `src/ui/overlays.ts`에 등록하면 뒤로 가기가 가장 나중에 연 것부터 닫는다(`Dialog`와 `Popover`는 이미 한다).
 - 옆으로 밀기는 서랍의 것이다. 옆으로 스크롤하는 부품은 `touch-action: pan-x pan-y`를 스스로 정한다.
 - 떠 있는 메뉴와 대화 상자는 최상위 층(`popover`, `<dialog>`)에 연다. 움직이는 서랍 안에서는 `position: fixed`의 기준이 서랍이 된다.
 - 크기는 rem으로 적는다(16px = 1rem). px는 2px 이하의 선, 그림자, 화면 폭 기준에만 쓴다. 코드로 너비를 계산할 때는 `textScale()`을 곱한다. Android의 글자 크기 설정은 글자만 바꾸고 rem 길이는 바꾸지 않는다.
-- 목록 줄 높이는 `--row-height`(PC 30px, 폰 36px)를 쓴다. 왼쪽 칸은 폰에서 32px다.
+- 목록 줄은 `ListRow`와 `--row-height`를 쓴다.
 - 파일 이름이 대소문자만 다르면 Windows에서 겹친다(`App.svelte`와 `app.svelte.ts`).
 - 오른쪽 칸은 `src/app/side`다. 개요와 컨텍스트의 배치는 1.0을 따른다. 나머지 탭의 배치는 `참고용/sandcastle-v2`(git 제외, 이 컴퓨터에만 있다)를 따랐다. 탭 순서는 이 창의 것이라 `layout.tabs`에 둔다. 900px 이하에서는 화면 전체를 차지한다. 새 탭은 `RightSidebar.svelte`의 `all`에 더한다. 1.0의 자물쇠는 두지 않는다: 이야기의 값은 언제나 그 이야기의 것이다.
 - 메모와 작가 노트는 이야기 `metaJson`의 `memo`와 `authorNote: { text, depth }`다. 작가 노트만 프롬프트에 들어간다.
@@ -62,7 +66,7 @@
 - 보내지 않은 글과 붙인 그림은 `unsent.svelte.ts`가 이야기와 문자방마다 `localStorage`에 둔다. 입력칸은 자기 상태를 따로 갖지 않는다.
 - 기억 탭은 정리 버튼, 챕터 요약, 요약, 기억의 네 덩이다. 카드는 두 줄만 보이고, 누르면 펼쳐진다. 거르기는 보기 설정에 있다.
 - 챕터는 메시지 메뉴에서만 만든다. 본문에는 `ChapterHead`가 번호, 제목, 배너를 보인다.
-- 메시지 메뉴는 … 버튼과 오른쪽 클릭 둘 다로 연다(`Menu`의 `onContext`). 손가락으로 길게 누르는 것은 글 고르기라서 뺀다.
+- 메시지의 도구는 이름 줄 오른쪽에 있다. 복사, 편집, 번역은 늘 보이고 나머지는 …에서 펼친다. 오른쪽 클릭으로도 연다(`Menu`의 `onContext`). 손가락으로 길게 누르는 것은 글 고르기라서 뺀다.
 - 분기 탭은 1.0의 그래프다. 줄 번호는 `storyLengthsV1`이 센다.
 - 왼쪽 메뉴의 폰은 이야기 밖의 **일상 폰**이다. 페르소나마다 숨은 이야기 `daily-<페르소나 id>`(`metaJson.daily`, 실제 시각을 따르는 시계)가 하나 있고, 처음 열 때 만든다. 이야기 목록에는 나오지 않는다. 모든 캐릭터에게 문자할 수 있고, 말을 걸면 등장인물이 된다.
 - 일상 폰에서 "만나서 이야기 시작"은 분기다. 새 이야기(`metaJson.fromDaily`)는 문자와 기억을 물려받고, 그 사람들과 나눈 것만 보인다(`app.sees`). 이야기 → 일상은 저절로 넘어가지 않고, 이야기 메뉴의 "일상에 알려 주기"가 요약을 고정된 기억(`factKey` = `story:<id>`)으로 넣는다. 다시 알려 주면 바뀐다.

@@ -5,7 +5,7 @@
 	import Menu, { type MenuItem } from "$/ui/Menu.svelte";
 	import DeleteStoryDialog from "./DeleteStoryDialog.svelte";
 	import FolderDialog from "./FolderDialog.svelte";
-	import { pick } from "./files";
+	import { choosePicture } from "./choosing.svelte";
 	import { assetsOf, isPinned } from "./people";
 	import RenameStoryDialog from "./RenameStoryDialog.svelte";
 	import TellDialog from "./TellDialog.svelte";
@@ -19,13 +19,11 @@
 	let asking = $state<"rename" | "export" | "folder" | "tell" | "delete" | null>(null);
 	const parent = $derived(app.parentOf(story));
 	const branches = $derived(app.branchesOf(story.id));
-	const reading = $derived(app.reading.has(story.id));
 	const pinned = $derived(isPinned(story));
 
 	async function cover() {
 		if (assetsOf(story).background) return app.setCover(story.id, null);
-		const [file] = await pick("image/*", false);
-		const sha = file && (await app.savePicture(file));
+		const sha = await choosePicture();
 		if (sha) await app.setCover(story.id, sha);
 	}
 	const items = $derived<MenuItem[]>([
@@ -33,7 +31,6 @@
 		{ label: t("menu.goTo"), icon: "undo", separated: true, items: pages.map(page => ({ label: t(`nav.${page}`), icon: page, run: () => router.go({ page }) })) },
 		{ label: t("stories.new"), icon: "plus", separated: true, run: () => app.newStory() },
 		{ label: t("menu.search"), icon: "search", separated: true, run: () => app.search(story.id) },
-		{ label: t("menu.read"), icon: "book", checked: reading, run: () => void (reading ? app.reading.delete(story.id) : app.reading.add(story.id)) },
 		{ label: t("stories.rename"), icon: "edit", separated: true, run: () => (asking = "rename") },
 		{ label: t(pinned ? "menu.unpin" : "menu.pin"), icon: "pin", run: () => app.patchStoryMeta(story.id, { pinned: pinned ? undefined : true }) },
 		{ label: t(assetsOf(story).background ? "menu.noCover" : "menu.cover"), icon: "image", run: cover },

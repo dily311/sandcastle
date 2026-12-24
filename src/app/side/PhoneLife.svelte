@@ -7,7 +7,7 @@
 	import Icon from "$/ui/Icon.svelte";
 	import IconButton from "$/ui/IconButton.svelte";
 	import { showError } from "$/ui/notices.svelte";
-	import Picker from "$/ui/Picker.svelte";
+	import Select from "$/ui/Select.svelte";
 	import RadioGroup from "$/ui/RadioGroup.svelte";
 	import Slider from "$/ui/Slider.svelte";
 	import Switch from "$/ui/Switch.svelte";
@@ -144,7 +144,7 @@
 	{@const draft = editing}
 	<Dialog title={t("life.routine")} onclose={() => (editing = null)}>
 		<form onsubmit={submit}>
-			<Picker label={t("nav.characters")} value={draft.personId} options={people.map(p => ({ value: p.id, label: p.name, person: p }))} onchange={id => (draft.personId = id)} />
+			<Select fill label={t("nav.characters")} value={draft.personId} options={people.map(p => ({ value: p.id, label: p.name, person: p }))} onchange={id => (draft.personId = id)} />
 			<TextField label={t("life.label")} placeholder={t("life.labelPlaceholder")} bind:value={draft.label} />
 			<TextField label={t("life.place")} bind:value={draft.place} />
 			<div class="days" role="group" aria-label={t("life.days")}>

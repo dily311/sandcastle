@@ -17,6 +17,17 @@ afterEach(() => {
 });
 
 const nav = () => screen.findByRole("navigation", { name: "화면" });
+/** Picks from a select by the name of its row. */
+const select = async (label: string, option: string | RegExp) => {
+	await fireEvent.click(await screen.findByRole("button", { name: new RegExp(`^${label}:`) }));
+	await fireEvent.click(await screen.findByRole("option", { name: option }));
+};
+/** What is in sight at an entry, or behind its last button. */
+const useTool = async (main: ReturnType<typeof within>, item: string) => {
+	const tools = within(await main.findByRole("toolbar", { name: "Me 메시지 메뉴" }));
+	if (!tools.queryByRole("button", { name: item })) await fireEvent.click(tools.getByRole("button", { name: "더 보기" }));
+	await fireEvent.click(tools.getByRole("button", { name: item }));
+};
 const story = async () => within(await screen.findByRole("region", { name: "최근 이야기" })).findByRole("link", { name: "Bookstore Saturday" });
 
 describe("앱 뼈대", () => {
@@ -84,7 +95,7 @@ describe("앱 뼈대", () => {
 		await fireEvent.click(screen.getByRole("radio", { name: "어둡게" }));
 		await waitFor(() => expect(document.documentElement.dataset).toMatchObject({ theme: "blush", mode: "dark" }));
 		await fireEvent.click(within(screen.getByRole("navigation", { name: "설정 목록" })).getByRole("link", { name: "일반" }));
-		await fireEvent.change(await screen.findByRole("combobox", { name: "언어" }), { target: { value: "en" } });
+		await select("언어", "English");
 		expect(await screen.findByRole("heading", { level: 2, name: "General" })).toBeInTheDocument();
 		expect(await transport.commands.appSettingsGetV1()).toMatchObject({ theme: "blush", colorMode: "dark", language: "en" });
 	});
@@ -96,9 +107,9 @@ describe("앱 뼈대", () => {
 		const brightness = screen.getByRole("radiogroup", { name: "화면 밝기" });
 		for (const above of [brightness, screen.getByRole("slider", { name: "글자 크기 (%)" }), screen.getByRole("heading", { name: "글꼴" })]) expect(above.compareDocumentPosition(gallery)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
 		const looks = () => [...gallery.querySelectorAll<HTMLElement>("[data-theme]")].map(e => `${e.dataset.theme} ${e.dataset.mode}`);
-		expect(looks()).toEqual(["sketchbook light", "blush light", "kakao light"]);
+		expect(looks()).toEqual(["sketchbook light", "sky light", "blush light", "kakao light"]);
 		await fireEvent.click(within(brightness).getByRole("radio", { name: "어둡게" }));
-		await waitFor(() => expect(looks()).toEqual(["sketchbook dark", "blush dark", "kakao dark"]));
+		await waitFor(() => expect(looks()).toEqual(["sketchbook dark", "sky dark", "blush dark", "kakao dark"]));
 	});
 
 	it("저장에 실패하면 원래대로 돌리고 알린다", async () => {
@@ -278,7 +289,7 @@ describe("앱 뼈대", () => {
 			const titles = (group?: string) =>
 				(group ? within(side.getByRole("group", { name: group })) : side)
 					.queryAllByRole("link")
-					.map(a => a.textContent?.trim() ?? "")
+					.map(a => a.querySelector(".title")?.textContent ?? "")
 					.filter(x => mine.includes(x));
 			const groups = () => side.queryAllByRole("group").map(g => within(g).getAllByRole("button")[0].textContent?.replace(/\d+/, "").trim());
 			return { commands, side, panel, toggle, choose, titles, groups };
@@ -511,8 +522,11 @@ describe("앱 뼈대", () => {
 			await fireEvent.click(main.getByRole("button", { name: "추가" }));
 			await fireEvent.click(main.getByRole("menuitem", { name: "등장인물 추가…" }));
 			await fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: /^Minji/ }));
-			const target = await main.findByRole("combobox", { name: "응답할 인물" });
-			await fireEvent.change(target, { target: { value: "person-minji" } });
+			await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+			await fireEvent.click(main.getByRole("button", { name: "추가" }));
+			await fireEvent.click(await main.findByRole("menuitem", { name: "응답할 인물" }));
+			await fireEvent.click(await main.findByRole("menuitemradio", { name: "Minji" }));
+			expect(within(main.getByRole("list", { name: "응답할 인물" })).getByText("Minji")).toBeInTheDocument();
 			await fireEvent.click(main.getByRole("button", { name: "이어 가기" }));
 			await waitFor(() => expect(start).toHaveBeenCalledOnce());
 			expect(start.mock.calls[0][0].speakerIds).toEqual(["person-minji"]);
@@ -537,9 +551,7 @@ describe("앱 뼈대", () => {
 			const { main } = await open(transport);
 			const side = within(screen.getByRole("complementary", { name: "이야기 정보" }));
 			await fireEvent.click(side.getByRole("button", { name: /^공급자:/ }));
-			await fireEvent.input(side.getByRole("searchbox", { name: "검색" }), { target: { value: "내 ai" } });
-			expect(side.getAllByRole("option")).toHaveLength(1);
-			await fireEvent.keyDown(side.getByRole("searchbox", { name: "검색" }), { key: "Enter" });
+			await fireEvent.click(side.getByRole("option", { name: /내 AI/ }));
 			expect(await side.findByText("mock/known")).toBeInTheDocument();
 			await fireEvent.click(side.getByRole("button", { name: /^모델:/ }));
 			await fireEvent.click(await side.findByRole("option", { name: /mock\/offered/ }));
@@ -591,10 +603,10 @@ describe("앱 뼈대", () => {
 			expect(main.queryByText(/ready to continue the scene/)).toBeNull();
 			await quiet();
 			const tries = within(await main.findByRole("group", { name: "다른 응답" }));
-			expect(tries.getByText("2 / 2")).toBeInTheDocument();
+			expect(tries.getByText("2/2")).toBeInTheDocument();
 			await fireEvent.click(tries.getByRole("button", { name: "이전 응답" }));
 			expect(await main.findByText(/ready to continue the scene/)).toBeInTheDocument();
-			expect(await main.findByText("1 / 2")).toBeInTheDocument();
+			expect(await main.findByText("1/2")).toBeInTheDocument();
 		});
 
 		it("이어서 받으면 같은 응답이 길어진다", async () => {
@@ -658,6 +670,7 @@ describe("앱 뼈대", () => {
 				this.dispatchEvent(new Event("change"));
 			});
 			await choose("추가", "이미지 첨부");
+			await fireEvent.click(await screen.findByRole("button", { name: "올리기" }));
 			await main.findByRole("button", { name: "이미지 제거" });
 			await fireEvent.click(main.getByRole("button", { name: "보내기" }));
 			expect(await main.findByText("그림을 보여 준다.")).toBeInTheDocument();
@@ -672,8 +685,7 @@ describe("앱 뼈대", () => {
 			const saved = () => transport.commands.storyListV1(false);
 			await choose(menu, "고정");
 			await waitFor(async () => expect(JSON.parse((await saved()).find(s => s.id === "story-root")!.metaJson)).toMatchObject({ pinned: true }));
-			await fireEvent.click(main.getByRole("button", { name: menu }));
-			await fireEvent.click(main.getByRole("menuitemradio", { name: "읽기 모드" }));
+			await fireEvent.click(main.getByRole("button", { name: "읽기 모드" }));
 			expect(main.queryByRole("textbox")).toBeNull();
 			await choose(menu, "마지막 메시지에서 분기");
 			expect(await screen.findByRole("heading", { level: 1, name: "Bookstore Saturday 분기" })).toBeInTheDocument();
@@ -698,10 +710,7 @@ describe("앱 뼈대", () => {
 			await nav();
 			const main = within(screen.getByRole("main"));
 			await main.findByText(/meet at the bookstore/);
-			const choose = async (item: string) => {
-				await fireEvent.click(await main.findByRole("button", { name: "Me 메시지 메뉴" }));
-				await fireEvent.click(await main.findByRole("menuitem", { name: item }));
-			};
+			const choose = (item: string) => useTool(main, item);
 			return { transport, main, choose };
 		}
 
@@ -1518,17 +1527,13 @@ describe("앱 뼈대", () => {
 		render(App, { transport });
 		await nav();
 		const main = within(screen.getByRole("main"));
-		const choose = async (item: string) => {
-			await fireEvent.click(await main.findByRole("button", { name: "Me 메시지 메뉴" }));
-			await fireEvent.click(await main.findByRole("menuitem", { name: item }));
-		};
+		const choose = (item: string) => useTool(main, item);
 		await choose("번역");
 		expect(await main.findByText(/^\[Korean\] Let's meet/)).toBeInTheDocument();
 		await choose("원문 보기");
 		expect(await main.findByText(/^Let's meet at the bookstore/)).toBeInTheDocument();
-		await fireEvent.click(main.getByRole("button", { name: "Me 메시지 메뉴" }));
-		expect(main.queryByRole("menuitem", { name: "음성으로 듣기" })).toBeNull();
-		await fireEvent.click(main.getByRole("menuitem", { name: "장면 그리기" }));
+		await choose("장면 그리기");
+		expect(main.queryByRole("button", { name: "음성으로 듣기" })).toBeNull();
 		const ask = within(await screen.findByRole("dialog", { name: "장면 그리기" }));
 		await fireEvent.click(ask.getByRole("button", { name: "장면 설명 받기" }));
 		await waitFor(() => expect(ask.getByRole("textbox")).toHaveValue("a lighthouse in fog, soft light"));
@@ -1620,7 +1625,7 @@ describe("앱 뼈대", () => {
 		await fireEvent.input(screen.getByRole("textbox", { name: "알림 제목" }), { target: { value: "메모" } });
 		await fireEvent.change(screen.getByRole("textbox", { name: "알림 제목" }));
 		await waitFor(async () => expect((await transport.commands.notifyGetSettingsV1()).disguiseTitle).toBe("메모"));
-		await fireEvent.change(screen.getByRole("combobox", { name: "일코 모드 테마" }), { target: { value: "t-work" } });
+		await select("일코 모드 테마", "업무");
 		await waitFor(() => expect(root.dataset.theme).toBe("t-work"));
 		expect(root).not.toHaveAttribute("data-bubbles");
 		await fireEvent.click(mode);
@@ -1634,7 +1639,7 @@ describe("앱 뼈대", () => {
 		render(App, { transport });
 		await fireEvent.input(await screen.findByRole("slider", { name: "글자 크기 (%)" }), { target: { value: "120" } });
 		await waitFor(async () => expect((await transport.commands.appSettingsGetV1()).textLook.size).toBe(120), { timeout: 2000 });
-		expect(document.documentElement.style.getPropertyValue("--fs-story")).toBe("1.236rem");
+		expect(document.documentElement.style.getPropertyValue("--fs-story")).toBe("calc(var(--fs-story-normal) * 1.2)");
 	});
 
 	it("프롬프트 설정에서 프리셋을 만들고 고치고 지운다", async () => {

@@ -33,13 +33,16 @@
 	input,
 	textarea {
 		width: 100%;
-		min-height: 2.5rem;
+		min-height: var(--control-height);
 		padding: 0 var(--space-3);
 		border: 0;
 		border-radius: var(--radius-sm);
 		background: var(--field, var(--bg-main));
 		color: var(--text-primary);
-		font-size: var(--fs-body);
+		font-size: var(--fs-field);
+	}
+	:is(input, textarea)::placeholder {
+		color: var(--text-tertiary);
 	}
 	textarea {
 		padding-block: var(--space-2);

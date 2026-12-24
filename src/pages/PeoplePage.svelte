@@ -10,6 +10,7 @@
 	import Icon from "$/ui/Icon.svelte";
 	import IconButton from "$/ui/IconButton.svelte";
 	import Menu, { type MenuItem } from "$/ui/Menu.svelte";
+	import SearchField from "$/ui/SearchField.svelte";
 	import Portrait from "$/ui/Portrait.svelte";
 	import DeletePersonDialog from "./DeletePersonDialog.svelte";
 	import { personMenu } from "./personMenu.svelte";
@@ -53,12 +54,9 @@
 {:else}
 	<div class="page">
 		<div class="tools">
-			<label>
-				<Icon name="search" /><span class="sr-only">{t("people.search")}</span>
-				<input type="search" placeholder={t("people.search")} bind:value={query} />
-			</label>
+			<div class="search"><SearchField label={t("people.search")} bind:value={query} /></div>
 			{#if page === "characters"}<Button disabled={busy} onclick={importCards}>{t(busy ? "people.importing" : "people.import")}</Button>{/if}
-			<Button look="primary" onclick={create}><span class="plus"><Icon name="plus" /></span>{t(page === "characters" ? "people.newCharacter" : "people.newPersona")}</Button>
+			<Button look="primary" onclick={create}><Icon name="plus" />{t(page === "characters" ? "people.newCharacter" : "people.newPersona")}</Button>
 		</div>
 		{#if shown.length}
 			<ul>
@@ -104,39 +102,17 @@
 	}
 	.tools {
 		display: flex;
+		align-items: center;
 		flex-wrap: wrap;
 		gap: var(--space-2);
 	}
-	label {
+	.search {
 		display: flex;
 		flex: 1 1 10rem;
-		align-items: center;
-		gap: var(--space-2);
-		height: 2.25rem;
-		padding: 0 var(--space-3);
-		border-radius: var(--radius-sm);
-		background: var(--bg-sunken);
-		color: var(--text-secondary);
-		font-size: var(--fs-secondary);
-	}
-	label:focus-within {
-		outline: 2px solid var(--focus-ring);
-	}
-	input {
-		flex: 1;
-		min-width: 0;
-		border: 0;
-		outline: 0;
-		background: transparent;
-		color: var(--text-primary);
+		--field: var(--bg-field);
 	}
 	.tools > :global(button) {
-		min-height: 2.25rem;
 		white-space: nowrap;
-	}
-	.plus {
-		display: inline-flex;
-		color: var(--accent-icon);
 	}
 	ul {
 		display: grid;
@@ -226,8 +202,8 @@
 			gap: var(--space-3);
 		}
 	}
-	@media (max-width: 560px) {
-		label {
+	@media (max-width: 900px) {
+		.search {
 			flex-basis: 100%;
 		}
 		.tools > :global(button) {

@@ -1,87 +1,168 @@
-/* Sandcastle v3 design tokens.
-   Usage: import once (e.g. in app.css). On <html>, or on any part that previews a theme, set both:
-     data-theme = "sketchbook" (default) | "blush" | "kakao"   -> which palette
-     data-mode  = "light" (default) | "dark"          -> light or dark version of it
-   Every theme defines the same color variables below, so components never change: grounds and text,
-   the accent, and eight hues, each strong (--red) and soft (--red-soft).
-   To add a theme: copy one theme's two blocks, rename the data-theme value, change the colors. */
+/* Sandcastle v3 design tokens. 1rem is 16px. Parts take every color and size from here.
+   On <html>, or on any part that previews a theme, set both:
+     data-theme = "sketchbook" (default) | "sky" | "blush" | "kakao"
+     data-mode  = "light" (default) | "dark"
+   To add a theme: copy one theme's two blocks, rename the data-theme value, change the colors.
+   What a theme leaves out is made from its other colors at the end of this file. */
 
 :root {
   /* Typography */
-  --font-ui: 'Plus Jakarta Sans Variable', 'Pretendard Variable', system-ui, sans-serif;
-  --font-heading: 'Plus Jakarta Sans Variable', 'Pretendard Variable', system-ui, sans-serif;
-  --font-story: 'Plus Jakarta Sans Variable', 'Pretendard Variable', system-ui, sans-serif;
+  --font-ui: 'IBM Plex Sans KR', 'Pretendard Variable', system-ui, sans-serif;
+  --font-heading: 'Gowun Batang', 'Pretendard Variable', serif;
+  --font-story: 'Gowun Batang', 'Pretendard Variable', serif;
   --font-mono: Consolas, ui-monospace, monospace;
   --font-serif: 'Noto Serif KR', 'Nanum Myeongjo', Batang, 'Noto Serif CJK KR', Georgia, serif; /* offered per story */
-  --fs-display: 2.5rem;
-  --fs-page-heading: 2.25rem;
+  --fs-display: 2.75rem;
+  --fs-page-heading: 2rem;
   --fs-section-heading: 1.5rem;
-  --fs-subsection-heading: 1.125rem;
+  --fs-subsection-heading: 1rem;
+  --fs-story-normal: 1.125rem;
+  --fs-story: var(--fs-story-normal);
   --fs-body: 1rem;
-  --fs-story: 1.03rem;
+  --fs-row: 0.9375rem;
   --fs-secondary: 0.875rem;
-  --fs-caption: 0.75rem;
+  --fs-caption: 0.8125rem;
+  --fs-field: var(--fs-secondary);
   --fw-regular: 400;
+  --fw-control: 500;
   --fw-medium: 600;
   --fw-bold: 700;
   --fw-heavy: 800;
   --lh-ui: 1.5;
-  --lh-story: 1.8;
+  --lh-story: 2.05;
 
   /* Spacing */
+  --space-05: 0.125rem;
   --space-1: 0.25rem;
+  --space-15: 0.375rem;
   --space-2: 0.5rem;
+  --space-25: 0.625rem;
   --space-3: 0.75rem;
+  --space-35: 0.875rem;
   --space-4: 1rem;
   --space-5: 1.25rem;
   --space-6: 1.5rem;
   --space-8: 2rem;
   --space-10: 2.75rem;
+  --icon-gap: 0.4375rem;
+  --page-side: 1.5rem;
+  --message-gap: 2.875rem;
 
   /* Radii */
+  --radius-xs: 0.375rem;
   --radius-sm: 0.5rem;
+  --radius-item: 0.625rem;
+  --radius-send: 0.75rem;
   --radius-md: 0.875rem;
-  --radius-round: 50%; /* avatars and choice numbers only, never buttons */
+  --radius-lg: 1rem;
+  --radius-sheet: 1.25rem;
+  --radius-pill: 999px;
+  --radius-round: 50%;
 
   /* Icons */
   --icon-size: 1.125rem;
   --icon-size-sm: 0.9375rem;
+  --icon-size-lg: 1.25rem;
   --icon-stroke: 1.75;
   --sticker-size: 1.625rem;
 
   /* Component dimensions */
-  --control-height: 2rem;
+  --control-height: 2.25rem;
+  --control-height-sm: 2rem;
+  --control-height-lg: 2.5rem;
+  --row-height: 2.25rem;
+  --sheet-row-height: 2.875rem;
+  --chip-height: 1.75rem;
   --touch-target: 2.75rem;
-  --topbar-height: 3.5rem;
-  --sidebar-left-width: 17rem;
-  --sidebar-right-width: 21.25rem;
-  --narrative-max-width: 41.25rem;
+  --topbar-height: 3.625rem;
+  --composer-height: 3rem;
+  --composer-button: 2.5rem;
+  --menu-width: 13.5rem;
+  --list-max-height: 22rem;
+  --main-min: 22.5rem;
+  --narrative-max-width: 42.5rem;
+  --modal-sm: 26.25rem;
+  --modal-md: 38.75rem;
+  --modal-lg: 47.5rem;
+  --modal-xl: 62.5rem;
+  --drawer-width: 19rem;
   --choice-min-height: 6rem;
-  --mobile-breakpoint: 900px; /* reference only: media queries can't read variables */
 
-  /* Shadows (use sparingly) */
-  --shadow-popover: 0 2px 6px rgba(60, 30, 20, 0.12);
+  /* Order of what lies over the page */
+  --z-sidebar: 10;
+  --z-drawer: 20;
+  --z-modal: 30;
+  --z-picker: 35;
+  --z-popover: 40;
+  --z-sheet: 40;
+  --z-viewer: 50;
+  --z-toast: 60;
+
+  /* Movement */
+  --motion-fast: 0.15s ease;
+  --motion-sheet: 0.22s cubic-bezier(0.2, 0.8, 0.2, 1);
+
+  /* Shadows */
+  --shadow-popover: 0 6px 22px rgba(0, 0, 0, 0.16);
+  --shadow-modal: 0 16px 48px rgba(20, 20, 20, 0.22);
+
+  /* The large view of a picture looks the same in every theme. */
+  --viewer-bg: #121212;
+  --viewer-control: #2A2A2A;
+  --viewer-text: #F2F2EE;
 }
 
-/* Theme: Sketchbook (default) */
+/* The same width as `narrow` in layout.svelte.ts. */
+@media (max-width: 900px) {
+  :root {
+    --fs-display: 1.9375rem;
+    --fs-story-normal: 1rem;
+    /* Smaller letters make a phone zoom in on the field. */
+    --fs-field: 1rem;
+    --lh-story: 1.98;
+    --page-side: 1.625rem;
+    --message-gap: 2.25rem;
+    --control-height: 2.5rem;
+    --control-height-lg: 2.875rem;
+    --row-height: 2.625rem;
+    --topbar-height: 3.375rem;
+  }
+}
+
+/* Theme: Sketchbook, yellow (default) */
 :root,
 [data-theme="sketchbook"][data-mode="light"] {
   --bg-chat: var(--bg-main);
   --bg-app: #E9E9E6;
   --bg-sidebar: #F6F6F3;
   --bg-main: #FCFCFA;
+  --bg-raised: #FCFCFA;
   --bg-sunken: #F0F0EC;
   --bg-hover: #E6E6E1;
-  --bg-active: #E8E8E2;
+  --bg-active: #DEDED8;
+  --bg-field: #F0F0EC;
+  --bg-control: #FFFFFF;
+  --bg-composer: #F6F6F3;
+  --line: #E6E6E1;
   --text-primary: #141414;
   --text-secondary: #575753;
-  --accent: var(--yellow);
+  --text-tertiary: #6B6B66;
+  --accent: #F3CF6B;
   --accent-contrast: #141414;
-  --accent-soft: var(--yellow-soft);
+  --accent-soft: #FCEDC2;
+  --accent-text: #7A5A00;
+  --mark-pink: #FAD9E4;
+  --mark-yellow: #FBE59B;
+  --mark-green: #C5ECDB;
+  --mark-sky: #CDE8F5;
+  --mark-purple: #E6DAF8;
+  --voice-1: #944C64;
+  --voice-2: #336A82;
+  --voice-3: #2C7855;
   --mood-ink: #141414;
   --focus-ring: #141414;
   --disabled-opacity: 0.5;
-  --overlay: rgba(20, 20, 20, 0.35);
+  --overlay: rgba(20, 20, 20, .32);
   --red: #A3372A;
   --red-soft: #F4DAD6;
   --pink: #D9678F;
@@ -105,18 +186,134 @@
   --bg-app: #101010;
   --bg-sidebar: #171717;
   --bg-main: #1C1C1C;
+  --bg-raised: #262626;
   --bg-sunken: #262626;
-  --bg-hover: #2F2F2F;
-  --bg-active: #333333;
+  --bg-hover: #383838;
+  --bg-active: #424242;
+  --bg-field: #323232;
+  --bg-control: #262626;
+  --bg-composer: #232323;
+  --line: #333333;
   --text-primary: #F2F2EE;
   --text-secondary: #A9A9A3;
-  --accent: var(--yellow);
+  --text-tertiary: #9E9E97;
+  --accent: #E9C764;
   --accent-contrast: #141414;
-  --accent-soft: var(--yellow-soft);
+  --accent-soft: #2F2F2F;
+  --accent-text: #E9C764;
+  --mark-pink: #6A3A4E;
+  --mark-yellow: #665319;
+  --mark-green: #2A5443;
+  --mark-sky: #2B4E5E;
+  --mark-purple: #4D3A6C;
+  --voice-1: #F0A3BE;
+  --voice-2: #8CC9E6;
+  --voice-3: #8ED3B4;
   --mood-ink: #141414;
   --focus-ring: #E9C764;
   --disabled-opacity: 0.5;
-  --overlay: rgba(0, 0, 0, 0.5);
+  --overlay: rgba(20, 20, 20, .5);
+  --red: #F09A86;
+  --red-soft: #4A2A24;
+  --pink: #F0A3BE;
+  --pink-soft: #4A2A37;
+  --orange: #EDA88A;
+  --orange-soft: #4A3022;
+  --yellow: #E9C764;
+  --yellow-soft: #3E3520;
+  --green: #8ED3B4;
+  --green-soft: #1F3D31;
+  --sky: #8CC9E6;
+  --sky-soft: #1F3843;
+  --blue: #9AA6EE;
+  --blue-soft: #2A3054;
+  --purple: #C0A3EC;
+  --purple-soft: #382B4E;
+}
+
+/* Theme: Sky, blue */
+[data-theme="sky"][data-mode="light"] {
+  --bg-chat: var(--bg-main);
+  --bg-app: #E9EEF6;
+  --bg-sidebar: #F5F8FD;
+  --bg-main: #FFFFFF;
+  --bg-raised: #FFFFFF;
+  --bg-sunken: #E7F0FF;
+  --bg-hover: #D5E4FD;
+  --bg-active: #C4D6F2;
+  --bg-field: #E7F0FF;
+  --bg-control: #FFFFFF;
+  --bg-composer: #F5F8FD;
+  --line: #D2D9EB;
+  --text-primary: #2A3040;
+  --text-secondary: #646B81;
+  --text-tertiary: #646B81;
+  --accent: #ADCDF8;
+  --accent-contrast: #2A3040;
+  --accent-soft: #E7F0FF;
+  --accent-text: #30558C;
+  --mark-pink: #FDC7CD;
+  --mark-yellow: #F2E3AD;
+  --mark-green: #BCE9CF;
+  --mark-sky: #B7DCF3;
+  --mark-purple: #DECEF2;
+  --voice-1: #8B3E4D;
+  --voice-2: #295B8B;
+  --voice-3: #24624B;
+  --mood-ink: #141414;
+  --focus-ring: #30558C;
+  --disabled-opacity: 0.5;
+  --overlay: rgba(20, 20, 20, .32);
+  --red: #A3372A;
+  --red-soft: #F4DAD6;
+  --pink: #D9678F;
+  --pink-soft: #FAD9E4;
+  --orange: #E08A4F;
+  --orange-soft: #F9D0BC;
+  --yellow: #F3CF6B;
+  --yellow-soft: #FCEDC2;
+  --green: #2F9468;
+  --green-soft: #C5ECDB;
+  --sky: #3E9CC4;
+  --sky-soft: #CDE8F5;
+  --blue: #5B6BD6;
+  --blue-soft: #D9DEFB;
+  --purple: #8B5FC7;
+  --purple-soft: #E6DAF8;
+}
+
+[data-theme="sky"][data-mode="dark"] {
+  --bg-chat: var(--bg-main);
+  --bg-app: #121419;
+  --bg-sidebar: #20232A;
+  --bg-main: #191C22;
+  --bg-raised: #21242C;
+  --bg-sunken: #293040;
+  --bg-hover: #334058;
+  --bg-active: #3D4C68;
+  --bg-field: #2E3546;
+  --bg-control: #293040;
+  --bg-composer: #20232A;
+  --line: #3D4250;
+  --text-primary: #DBDEE5;
+  --text-secondary: #9EA4B4;
+  --text-tertiary: #969DAD;
+  --accent: #426593;
+  --accent-contrast: #FFFFFF;
+  --accent-soft: #293040;
+  --accent-text: #ADCAF0;
+  --mark-pink: #8B4D57;
+  --mark-yellow: #705D2D;
+  --mark-green: #3B6955;
+  --mark-sky: #396684;
+  --mark-purple: #6A5681;
+  --voice-1: #F7C1C4;
+  --voice-2: #ACD4F0;
+  --voice-3: #B3E1C7;
+  --mood-ink: #141414;
+  --focus-ring: #ADCAF0;
+  --disabled-opacity: 0.5;
+  --overlay: rgba(20, 20, 20, .5);
   --red: #F09A86;
   --red-soft: #4A2A24;
   --pink: #F0A3BE;
@@ -277,15 +474,28 @@
   --purple-soft: #382B4E;
 }
 
-/* What the colors mean. A theme only names its hues above; everything else takes them from here.
-   On every themed part, not just :root, so that a preview shows its own theme. */
+/* What a theme did not name, made from what it did. On every themed part, not just :root, so that a
+   preview shows its own theme. */
 :root,
 [data-theme] {
+  --bg-raised: var(--bg-main);
+  --bg-field: var(--bg-sunken);
+  --bg-control: var(--bg-main);
+  --bg-composer: var(--bg-sidebar);
+  --line: var(--bg-hover);
+  --text-tertiary: color-mix(in oklab, var(--text-secondary) 86%, var(--bg-main));
+  --accent-text: color-mix(in oklab, var(--accent) 50%, var(--text-primary));
+  --mark-pink: var(--pink-soft);
+  --mark-yellow: var(--yellow-soft);
+  --mark-green: var(--green-soft);
+  --mark-sky: var(--sky-soft);
+  --mark-purple: var(--purple-soft);
+  --voice-1: color-mix(in oklab, var(--pink) 68%, var(--text-primary));
+  --voice-2: color-mix(in oklab, var(--sky) 66%, var(--text-primary));
+  --voice-3: color-mix(in oklab, var(--green) 82%, var(--text-primary));
   --danger: var(--red);
   --danger-soft: var(--red-soft);
   --good: var(--green);
-  /* A decorative icon beside the label of an accent button. */
-  --accent-icon: #FFFFFF;
 }
 :root,
 [data-mode="light"] {

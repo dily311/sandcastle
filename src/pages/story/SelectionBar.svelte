@@ -1,107 +1,159 @@
 <script lang="ts">
+	import { markColors, type Bookmark, type MarkColor } from "$/app/marks.svelte";
 	import { t } from "$/i18n/index.svelte";
 	import Icon from "$/ui/Icon.svelte";
-	import { selected, type Passage } from "./passages";
+	import IconButton from "$/ui/IconButton.svelte";
+	import PillMenu from "$/ui/PillMenu.svelte";
+	import { paint, selected, type Passage } from "./passages";
 
+	interface Props {
+		within: HTMLElement;
+		/** Null where nothing may be marked. */
+		marks: { find: (p: Passage) => Bookmark | undefined; add: (p: Passage) => Promise<Bookmark | null>; color: (mark: Bookmark, color: MarkColor) => void; remove: (mark: Bookmark) => void } | null;
+		/** Puts other words in place of the picked ones. Null where nothing may be changed. */
+		onfix: ((p: Passage, words: string) => void) | null;
+		oncard: (p: Passage) => void;
+		oncopy: (text: string) => void;
+	}
 	/** Shows up at words that were picked, with what can be done with them. */
-	let { within, onbookmark, oncard, oncopy }: { within: HTMLElement; onbookmark: ((p: Passage) => void) | null; oncard: (p: Passage) => void; oncopy: (text: string) => void } = $props();
+	let { within, marks, onfix, oncard, oncopy }: Props = $props();
 	const coarse = window.matchMedia("(pointer: coarse)").matches;
 	/** Long enough for the handles of a phone to settle. */
 	const PAUSE = coarse ? 450 : 60;
 	let passage = $state.raw<Passage | null>(null);
+	/** What the pill has turned into. */
+	let fixing = $state<string | null>(null);
+	let marked = $state<string | null>(null);
+	const mark = $derived(marked !== null && passage ? marks?.find(passage) : undefined);
+	const busy = $derived(fixing !== null || marked !== null);
 
+	function close() {
+		passage = fixing = marked = null;
+	}
+	$effect(() => {
+		if (passage && busy) paint("picked", { picked: marked === null ? [passage.range] : [] });
+		return () => paint("picked", {});
+	});
 	$effect(() => {
 		let timer: ReturnType<typeof setTimeout>;
 		let down = false;
 		const look = () => {
 			clearTimeout(timer);
-			timer = setTimeout(() => !down && (passage = selected(within)), PAUSE);
+			timer = setTimeout(() => !down && !busy && (passage = selected(within)), PAUSE);
 		};
 		const press = (e: PointerEvent) => {
-			if (e.target instanceof Element && e.target.closest("[data-selection]")) return;
+			if (e.target instanceof Element && e.target.closest("[data-pill]")) return;
 			down = true;
-			passage = null;
+			close();
 		};
 		const lift = () => {
 			down = false;
 			look();
 		};
 		const change = () => {
+			if (busy) return;
 			if (window.getSelection()?.isCollapsed) passage = null;
 			else if (!down) look();
 		};
-		const hide = () => (passage = null);
 		document.addEventListener("pointerdown", press);
 		document.addEventListener("pointerup", lift);
 		document.addEventListener("pointercancel", lift);
 		document.addEventListener("selectionchange", change);
-		within.addEventListener("scroll", hide, { passive: true });
+		within.addEventListener("scroll", close, { passive: true });
 		return () => {
 			clearTimeout(timer);
 			document.removeEventListener("pointerdown", press);
 			document.removeEventListener("pointerup", lift);
 			document.removeEventListener("pointercancel", lift);
 			document.removeEventListener("selectionchange", change);
-			within.removeEventListener("scroll", hide);
+			within.removeEventListener("scroll", close);
 		};
 	});
-	function place(bar: HTMLElement) {
-		bar.showPopover?.();
-		const { box } = passage!;
-		const EDGE = 8;
-		const left = box.left + box.width / 2 - bar.offsetWidth / 2;
-		bar.style.left = `${Math.max(EDGE, Math.min(left, window.innerWidth - bar.offsetWidth - EDGE))}px`;
-		// A phone puts its own menu above the words.
-		const above = !coarse && box.top - bar.offsetHeight - EDGE > 0;
-		bar.style.top = `${Math.max(EDGE, Math.min(above ? box.top - bar.offsetHeight - EDGE : box.bottom + (coarse ? 4 : 1) * EDGE, window.innerHeight - bar.offsetHeight - EDGE))}px`;
-	}
+	const unselect = () => window.getSelection()?.removeAllRanges();
 	function use(action: (p: Passage) => void) {
 		const now = passage;
-		passage = null;
-		window.getSelection()?.removeAllRanges();
+		close();
+		unselect();
 		if (now) action(now);
 	}
+	function fix() {
+		fixing = passage!.text;
+		unselect();
+	}
+	async function paintMark() {
+		const now = passage!;
+		const kept = marks!.find(now) ?? (await marks!.add(now));
+		if (passage !== now || !kept) return;
+		marked = kept.id;
+		unselect();
+	}
+	const keep = (e: Event) => e.preventDefault();
 </script>
 
 {#if passage}
-	<div data-selection role="toolbar" aria-label={t("pick.label")} popover="manual" {@attach place}>
-		{#if onbookmark}<button type="button" onpointerdown={e => e.preventDefault()} onclick={() => use(onbookmark)}><Icon name="bookmark" small />{t("entry.bookmark")}</button>{/if}
-		<button type="button" onpointerdown={e => e.preventDefault()} onclick={() => use(oncard)}><Icon name="card" small />{t("entry.card")}</button>
-		<button type="button" onpointerdown={e => e.preventDefault()} onclick={() => use(p => oncopy(p.text))}><Icon name="copy" small />{t("entry.copy")}</button>
-	</div>
+	{@const now = passage}
+	<PillMenu label={t("pick.label")} box={now.box} below={coarse && !busy} onclose={close}>
+		{#if fixing !== null}
+			<form
+				onsubmit={e => {
+					e.preventDefault();
+					const words = fixing!;
+					use(p => words !== p.text && onfix!(p, words));
+				}}
+			>
+				<!-- svelte-ignore a11y_autofocus -->
+				<input autofocus aria-label={t("pick.fix")} bind:value={fixing} />
+				<IconButton icon="close" label={t("common.cancel")} onclick={close} />
+				<span class="done"><IconButton icon="check" label={t("common.save")} type="submit" disabled={!fixing.trim()} /></span>
+			</form>
+		{:else if marked !== null}
+			{#each markColors as color (color)}
+				<button type="button" class="color" aria-label={t(`theme.${color}`)} title={t(`theme.${color}`)} aria-pressed={mark?.color === color} onpointerdown={keep} onclick={() => mark && marks!.color(mark, color)}><span style:background="var(--mark-{color})"></span></button>
+			{/each}
+			<button type="button" aria-label={t("entry.unbookmark")} title={t("entry.unbookmark")} onpointerdown={keep} onclick={() => (mark && marks!.remove(mark), close())}><Icon name="bookmarkOff" small /></button>
+		{:else}
+			<button type="button" onpointerdown={keep} onclick={() => use(p => oncopy(p.text))}><Icon name="copy" small />{t("entry.copy")}</button>
+			{#if onfix}<button type="button" onpointerdown={keep} onclick={fix}><Icon name="edit" small />{t("pick.fix")}</button>{/if}
+			<button type="button" onpointerdown={keep} onclick={() => use(oncard)}><Icon name="card" small />{t("entry.card")}</button>
+			{#if marks}<button type="button" onpointerdown={keep} onclick={paintMark}><Icon name="bookmark" small />{t("entry.bookmark")}</button>{/if}
+		{/if}
+	</PillMenu>
 {/if}
 
 <style>
-	div {
-		position: fixed;
-		inset: auto;
+	form {
 		display: flex;
-		margin: 0;
-		padding: 0.1875rem;
-		border: 0;
-		border-radius: var(--radius-sm);
-		background: var(--bg-main);
-		box-shadow: var(--shadow-popover);
-	}
-	button {
-		display: inline-flex;
 		align-items: center;
-		gap: 0.375rem;
-		min-height: 2rem;
-		padding: 0 var(--space-2);
+		gap: var(--space-1);
+		padding-left: var(--space-3);
+	}
+	input {
+		width: min(16rem, 55vw);
 		border: 0;
-		border-radius: 0.375rem;
+		outline: 0;
 		background: transparent;
-		font-size: var(--fs-caption);
-		white-space: nowrap;
+		font-family: var(--font-story);
+		font-size: var(--fs-field);
 	}
-	button:hover {
-		background: var(--bg-hover);
+	form :global(button) {
+		border-radius: var(--radius-round);
 	}
-	@media (pointer: coarse) {
-		button {
-			min-height: 2.5rem;
-			padding: 0 var(--space-3);
-		}
+	.done :global(button),
+	.done :global(button:hover:enabled) {
+		background: var(--accent);
+		color: var(--accent-contrast);
+	}
+	.color {
+		justify-content: center;
+		width: 2.25rem;
+	}
+	.color span {
+		flex-shrink: 0;
+		width: 1.25rem;
+		height: 1.25rem;
+		border-radius: var(--radius-round);
+	}
+	.color[aria-pressed="true"] {
+		background: var(--bg-active);
 	}
 </style>

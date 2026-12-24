@@ -7,6 +7,7 @@
 	import Face from "$/ui/Face.svelte";
 	import Select from "$/ui/Select.svelte";
 	import Switch from "$/ui/Switch.svelte";
+	import SearchField from "$/ui/SearchField.svelte";
 	import TextField from "$/ui/TextField.svelte";
 	import { byName } from "./listing.svelte";
 	import { fillNames, greetingsOf } from "./people";
@@ -69,7 +70,7 @@
 		</div>
 		<fieldset>
 			<legend>{t("story.cast")}</legend>
-			{#if characters.length > MANY}<TextField bare label={t("people.search")} type="search" placeholder={t("people.search")} bind:value={query} />{/if}
+			{#if characters.length > MANY}<SearchField label={t("people.search")} bind:value={query} />{/if}
 			<div class="cast">
 				{#each listed as p (p.id)}
 					<label class:on={cast.has(p.id)}>

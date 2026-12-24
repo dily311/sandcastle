@@ -29,21 +29,27 @@ export function rangeOf(root: Element, words: string): Range | null {
 	return range;
 }
 
-const NAME = "bookmark";
-const painted = new Map<string, Range[]>();
-/** Colors passages without touching the page. `owner` replaces what it painted before. */
-export function paint(owner: string, ranges: Range[]) {
+const painted = new Map<string, Map<string, Range[]>>();
+/** Colors passages without touching the page, by the name of a highlight in `base.css`. `owner` replaces what it painted before. */
+export function paint(owner: string, ranges: Record<string, Range[]>) {
 	if (typeof CSS === "undefined" || !("highlights" in CSS)) return;
-	if (ranges.length) painted.set(owner, ranges);
+	const before = painted.get(owner);
+	const now = new Map(Object.entries(ranges));
+	if (now.size) painted.set(owner, now);
 	else painted.delete(owner);
-	const all = [...painted.values()].flat();
-	if (all.length) CSS.highlights.set(NAME, new Highlight(...all));
-	else CSS.highlights.delete(NAME);
+	for (const name of new Set([...(before?.keys() ?? []), ...now.keys()])) {
+		const all = [...painted.values()].flatMap(own => own.get(name) ?? []);
+		if (all.length) CSS.highlights.set(name, new Highlight(...all));
+		else CSS.highlights.delete(name);
+	}
 }
 
 export interface Passage {
 	seq: string;
 	text: string;
+	/** How many times the same words come before it in the entry. */
+	nth: number;
+	range: Range;
 	box: DOMRect;
 }
 /** What is selected, cut to the words of the entry where the selection began. */
@@ -59,7 +65,37 @@ export function selected(within: HTMLElement): Passage | null {
 	if (!root.contains(range.endContainer)) range.setEnd(root, root.childNodes.length);
 	const box = range.getBoundingClientRect();
 	const text = blocks(range).trim();
-	return text ? { seq: entry.dataset.seq!, text, box } : null;
+	if (!text) return null;
+	const before = document.createRange();
+	before.setStart(entry.querySelector(".body") ?? root, 0);
+	before.setEnd(range.startContainer, range.startOffset);
+	return { seq: entry.dataset.seq!, text, nth: count(bare(before.toString()), bare(text)), range, box };
+}
+const MARKS = /[\s*_`~#>]/;
+const bare = (text: string) => text.replace(/[\s*_`~#>]/g, "");
+const count = (text: string, words: string) => (words ? text.split(words).length - 1 : 0);
+/** `body` with other words in one place. The page shows it without its Markdown marks, so those are passed over. Null when the words are not there. */
+export function replaced(body: string, words: string, nth: number, next: string): string | null {
+	const wanted = bare(words);
+	const at = [...body.matchAll(/[^]/g)].flatMap(({ 0: c, index }) => (MARKS.test(c) ? [] : [index]));
+	const flat = at.map(i => body[i]).join("");
+	let from = -1;
+	for (let i = 0; i <= nth; i++) {
+		const found = flat.indexOf(wanted, from + 1);
+		if (found < 0) break;
+		from = found;
+	}
+	if (!wanted || from < 0) return null;
+	let [before, inside, after] = [body.slice(0, at[from]), body.slice(at[from], at[from + wanted.length - 1] + 1), body.slice(at[from + wanted.length - 1] + 1)];
+	// A mark whose pair is outside goes with it when nothing stands between, and stays otherwise.
+	for (const mark of new Set(inside.match(/([*_~`])\1*/g))) {
+		const pairs = (text: string) => text.split(mark).length - 1;
+		if (pairs(inside) % 2 === 0) continue;
+		if (pairs(before) % 2) [before, next] = before.endsWith(mark) ? [before.slice(0, -mark.length), next] : [before.replace(/\s*$/, space => mark + space), next];
+		else if (after.startsWith(mark)) after = after.slice(mark.length);
+		else after = after.replace(/^\s*/, space => space + mark);
+	}
+	return before + next + after;
 }
 /** The text of a range, with a line break between its paragraphs. */
 function blocks(range: Range): string {

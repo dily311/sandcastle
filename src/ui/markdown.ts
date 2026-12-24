@@ -3,6 +3,8 @@ import { marked, type Token, type Tokens } from "marked";
 /** What a story text may turn into. Nothing the model writes becomes markup of its own. */
 export type Mark =
 	| { kind: "text"; text: string }
+	/** Words between quotation marks. */
+	| { kind: "said"; text: string }
 	| { kind: "break" }
 	| { kind: "rule" }
 	| { kind: "code"; text: string }
@@ -11,7 +13,7 @@ export type Mark =
 	| { kind: "list"; ordered: boolean; children: Mark[] }
 	| { kind: "table"; rows: Mark[][] };
 
-const words = (text: string): Mark[] => (text ? [{ kind: "text", text }] : []);
+const words = (text: string): Mark[] => text.split(/(“[^“”]+”|"[^"\n]+"|「[^「」]+」)/).flatMap((part, i): Mark[] => (part ? [{ kind: i % 2 ? "said" : "text", text: part }] : []));
 
 /** `**"안녕"**하고` is not bold by the standard, because Korean puts letters right after the closing mark. */
 function leftovers(text: string): Mark[] {

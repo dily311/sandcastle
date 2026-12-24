@@ -9,7 +9,7 @@
 	import IconButton from "$/ui/IconButton.svelte";
 	import { showError } from "$/ui/notices.svelte";
 	import Switch from "$/ui/Switch.svelte";
-	import Picker from "$/ui/Picker.svelte";
+	import Select from "$/ui/Select.svelte";
 	import AddCast from "../AddCast.svelte";
 	import DeleteStoryDialog from "../DeleteStoryDialog.svelte";
 	import { byName } from "../listing.svelte";
@@ -100,7 +100,7 @@
 			<span aria-hidden="true">API</span>
 			<div class="control">
 				{#if choice}
-					<Picker label={t("settings.providers")} value={choice.profile.id} options={providers.list.map(p => ({ value: p.id, label: p.name, detail: p.defaultModel }))} onchange={useProfile} />
+					<Select fill label={t("settings.providers")} value={choice.profile.id} options={providers.list.map(p => ({ value: p.id, label: p.name, detail: p.defaultModel }))} onchange={useProfile} />
 				{:else}
 					<span class="note">{t("story.nobody")}</span>
 				{/if}
@@ -126,21 +126,21 @@
 		<div class="row">
 			<span aria-hidden="true">{t("story.persona")}</span>
 			<div class="control">
-				<Picker label={t("story.persona")} value={persona?.id ?? ""} options={[...personas.map(p => ({ value: p.id, label: p.name, person: p })), { value: "", label: t("story.nobody") }]} onchange={id => app.setPersona(story.id, id || null)} />
+				<Select fill label={t("story.persona")} value={persona?.id ?? ""} options={[...personas.map(p => ({ value: p.id, label: p.name, person: p })), { value: "", label: t("story.nobody") }]} onchange={id => app.setPersona(story.id, id || null)} />
 				<IconButton icon="characters" label={t("side.managePersonas")} onclick={() => app.router.go({ page: "personas" })} />
 			</div>
 		</div>
 		<div class="row">
 			<span aria-hidden="true">{t("view.title")}</span>
 			<div class="control">
-				<Picker label={t("view.title")} value={telling.view} options={views.filter(v => v !== "characters" || cast.length).map(v => ({ value: v, label: t(`view.${v}`), detail: t(`view.${v}Help`) }))} onchange={view => tell({ view })} />
+				<Select fill label={t("view.title")} value={telling.view} options={views.filter(v => v !== "characters" || cast.length).map(v => ({ value: v, label: t(`view.${v}`), detail: t(`view.${v}Help`) }))} onchange={view => tell({ view })} />
 			</div>
 		</div>
 		{#if telling.view !== "characters" && telling.view !== "omniscient"}
 			<div class="row">
 				<span aria-hidden="true">{t("view.focus")}</span>
 				<div class="control">
-					<Picker label={t("view.focus")} value={telling.focus?.id ?? ""} options={[persona, ...cast].filter(p => p !== undefined).map(p => ({ value: p.id, label: p.name, person: p }))} onchange={focusId => tell({ focusId })} />
+					<Select fill label={t("view.focus")} value={telling.focus?.id ?? ""} options={[persona, ...cast].filter(p => p !== undefined).map(p => ({ value: p.id, label: p.name, person: p }))} onchange={focusId => tell({ focusId })} />
 				</div>
 			</div>
 		{/if}

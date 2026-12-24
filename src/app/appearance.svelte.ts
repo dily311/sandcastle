@@ -12,6 +12,7 @@ export interface Dress {
 export const MESSENGER = "kakao";
 const builtIn: Dress[] = [
 	{ id: "sketchbook", name: "Sketchbook" },
+	{ id: "sky", name: "Sky" },
 	{ id: "blush", name: "Blush" },
 	{ id: MESSENGER, name: "", bubbles: true },
 ];

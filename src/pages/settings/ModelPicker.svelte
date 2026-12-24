@@ -6,7 +6,7 @@
 	import { dollars } from "$/ui/money";
 	import Button from "$/ui/Button.svelte";
 	import Icon from "$/ui/Icon.svelte";
-	import TextField from "$/ui/TextField.svelte";
+	import SearchField from "$/ui/SearchField.svelte";
 	import AddModel from "./AddModel.svelte";
 
 	let { profile, current = profile.defaultModel, floating = false, onpick }: { profile: Profile; current?: string; /** In a panel that scrolls by itself. */ floating?: boolean; onpick: (model: CatalogModel) => void } = $props();
@@ -31,7 +31,7 @@
 {/snippet}
 
 <div class="picker" class:floating>
-	<div class="search"><TextField label={t("providers.searchModel")} type="search" bare={floating} data-first placeholder={floating ? t("providers.searchModel") : undefined} bind:value={query} /></div>
+	<div class="search"><SearchField label={t("providers.searchModel")} data-first bind:value={query} /></div>
 	{#await load}
 		<p role="status">{t("start.waiting")}</p>
 	{:then models}
@@ -60,6 +60,9 @@
 	.floating {
 		padding: 0;
 		--field: var(--bg-sunken);
+	}
+	.search {
+		display: flex;
 	}
 	.floating .search {
 		position: sticky;

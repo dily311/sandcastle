@@ -1,6 +1,7 @@
 import { untrack } from "svelte";
 import { SvelteSet } from "svelte/reactivity";
-import { CAUGHT_UP, CHAPTER, ILLUSTRATION, parse } from "$/app/people";
+import { everything } from "$/app/exporting";
+import { CAUGHT_UP, CHAPTER, ILLUSTRATION, isNote, parse } from "$/app/people";
 import type { AppState } from "$/app/state.svelte";
 import { t } from "$/i18n/index.svelte";
 import type { CardNodeV1 as Node, ChapterMarkerV1 as Chapter, EventRecordV1_Serialize as StoryEvent, HeldDraftV1_Serialize as HeldDraft, TaskRecordV1_Serialize as Task } from "$/lib/bindings";
@@ -57,6 +58,32 @@ export function createTimeline(app: AppState, id: string, room?: Room) {
 	const persona = $derived(story?.personaId ?? null);
 	const cast = $derived(room?.others ?? app.castOf(id));
 	const events = $derived(all.filter(e => e.kind !== "variables" && e.kind !== CHAPTER && e.kind !== ILLUSTRATION && app.sees(id, e)));
+	/** Entries before the ones on screen. They are only counted, and only when there are any. */
+	let earlier = $state.raw<bigint[]>([]);
+	$effect(() => {
+		if (!hasMore || room || untrack(() => earlier.length)) return;
+		everything(commands, id).then(
+			found => (earlier = found.filter(e => !isNote(e.kind) && app.sees(id, e)).map(e => BigInt(e.seq))),
+			() => {}, // The entries can be read without their numbers.
+		);
+	});
+	const numbers = $derived.by(() => {
+		if (hasMore && !earlier.length) return new Map<string, number>();
+		const first = events[0] ? BigInt(events[0].seq) : 0n;
+		const before = hasMore ? earlier.filter(seq => seq < first).length : 0;
+		return new Map(events.filter(e => !isNote(e.kind)).map((e, i) => [e.seq, before + i + 1]));
+	});
+	/** How long replies took, as far as this session knows. */
+	const took = $derived.by(() => {
+		const found = new Map<string, number>();
+		for (const { resultText, attempts, scopeKey } of tasks.snapshot?.tasks ?? []) {
+			if (!resultText || scopeKey !== `story:${id}:${channel}`) continue;
+			const { eventSeq } = parse(resultText);
+			const last = attempts.at(-1);
+			if (typeof eventSeq === "string" && last?.finishedAtMs) found.set(eventSeq, Number(last.finishedAtMs) - Number(last.startedAtMs));
+		}
+		return found;
+	});
 	/** Gathering memories happens in the same place, but is not a reply. */
 	const latest = $derived(
 		tasks.snapshot?.tasks.filter(task => task.scopeKey === `story:${id}:${channel}` && !task.taskType.startsWith("memory_")).reduce<Task | undefined>((a, b) => (!a || BigInt(b.createdAtMs) > BigInt(a.createdAtMs) ? b : a), undefined),
@@ -244,6 +271,9 @@ export function createTimeline(app: AppState, id: string, room?: Room) {
 		},
 		/** Pictures drawn for an entry, with the event that holds each. */
 		drawnFor: (event: StoryEvent) => all.filter(e => e.kind === ILLUSTRATION && parse(e.metaJson).afterSeq === event.seq).flatMap(e => { const sha = parse(e.metaJson).blobSha256; return typeof sha === "string" ? [{ seq: e.seq, sha256: sha }] : []; }),
+		numberOf: (event: StoryEvent) => numbers.get(event.seq) ?? null,
+		/** In milliseconds. */
+		tookFor: (event: StoryEvent) => took.get(event.seq) ?? null,
 		nodesOf: (event: StoryEvent) => looks.get(lookKey(event)),
 		/** The reply so far with its cards. Null while it is only words. */
 		get liveNodes() {

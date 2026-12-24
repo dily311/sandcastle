@@ -28,6 +28,9 @@ export interface Card {
 	/** Null fits the text. */
 	size: number | null;
 	line: number | null;
+	/** Room under a paragraph, in heights of a letter. */
+	gap: number | null;
+	shadow: boolean;
 	picture: ImageBitmap | HTMLImageElement | null;
 	/** Darkens the picture under the text. */
 	shade: boolean;
@@ -82,7 +85,7 @@ export function linesOf(text: string): Line[] {
 	const say = (text: string, style: Style) => void (text && line.runs.push({ text, ...style }));
 	const draw = (marks: Mark[], style: Style) => {
 		for (const mark of marks) {
-			if (mark.kind === "text") {
+			if (mark.kind === "text" || mark.kind === "said") {
 				mark.text.split("\n").forEach((part, i) => {
 					if (i) close(false);
 					say(part, style);
@@ -198,13 +201,14 @@ export async function drawCard(card: Card): Promise<HTMLCanvasElement> {
 	const setFont = (run: Style, size: number) => (ctx.font = `${run.italic ? "italic " : ""}${run.bold ? 700 : 500} ${size}px ${run.mono ? familyOf("mono") : family}`);
 
 	const spacing = card.line ?? (design === "letter" ? 1.9 : 1.6);
+	const gap = card.gap ?? 0.8;
 	let size = card.size ?? (text.length > 600 ? 34 : text.length > 250 ? 40 : design === "minimal" ? 54 : 48);
 	let lines: Line[];
 	let body: number;
 	for (;;) {
 		const measure = (run: Run) => (setFont(run, size), ctx.measureText(run.text).width);
 		lines = source.flatMap(line => wrap(line, width, measure));
-		body = lines.reduce((sum, line, i) => sum + size * spacing + (line.ends && i < lines.length - 1 ? size * 0.8 : 0), 0) + (card.title ? size * 1.4 : 0) + (card.caption ? size * 1.3 : 0);
+		body = lines.reduce((sum, line, i) => sum + size * spacing + (line.ends && i < lines.length - 1 ? size * gap : 0), 0) + (card.title ? size * 1.4 : 0) + (card.caption ? size * 1.3 : 0);
 		if (body + 2 * (pad + inset) + tail <= height || size <= SMALLEST) break;
 		size -= 2;
 	}
@@ -261,6 +265,10 @@ export async function drawCard(card: Card): Promise<HTMLCanvasElement> {
 	if (design === "subtitle" || (picture && design === "none")) {
 		ctx.shadowColor = "black";
 		ctx.shadowBlur = 12;
+	} else if (card.shadow) {
+		ctx.shadowColor = "rgba(0, 0, 0, 0.35)";
+		ctx.shadowBlur = 10;
+		ctx.shadowOffsetY = 3;
 	}
 	const small = (words: string, scale: number, color: string, y: number) => {
 		setFont({ bold: scale > 0.6 }, size * scale);
@@ -290,7 +298,7 @@ export async function drawCard(card: Card): Promise<HTMLCanvasElement> {
 			ctx.fillRect(left, y + tall * 0.92, width, 2);
 			ctx.globalAlpha = 1;
 		}
-		y += tall + (line.ends && i < lines.length - 1 ? size * 0.8 : 0);
+		y += tall + (line.ends && i < lines.length - 1 ? size * gap : 0);
 	}
 	if (card.caption) small(card.caption, 0.55, quiet, y + size * 0.75);
 	return canvas;

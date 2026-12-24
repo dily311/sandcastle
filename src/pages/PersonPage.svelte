@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { untrack } from "svelte";
-	import { pick } from "$/app/files";
-	import { cardText, greetingsOf, isFavorite, tagsOf, withCard, type CardField } from "$/app/people";
+	import { choosePicture } from "$/app/choosing.svelte";
+	import { assetsOf, cardText, greetingsOf, isFavorite, tagsOf, withCard, type CardField } from "$/app/people";
 	import { useApp } from "$/app/state.svelte";
 	import { t } from "$/i18n/index.svelte";
 	import type { PersonRecordV1_Serialize as Person } from "$/lib/bindings";
@@ -34,8 +34,8 @@
 		return app.savePerson(person.id, { cardJson: withCard(person, { first_mes: first, alternate_greetings: rest }) });
 	}
 	async function changePicture() {
-		const [file] = await pick("image/*", false);
-		if (file) await app.setAvatar(person.id, file);
+		const sha = await choosePicture(assetsOf(person).avatar);
+		if (sha) await app.setAvatar(person.id, sha);
 	}
 </script>
 

@@ -7,7 +7,7 @@
 	import Menu, { type MenuItem } from "$/ui/Menu.svelte";
 	import NameDialog from "$/ui/NameDialog.svelte";
 	import Picture from "$/ui/Picture.svelte";
-	import TextField from "$/ui/TextField.svelte";
+	import SearchField from "$/ui/SearchField.svelte";
 	import type { Bookmark } from "../marks.svelte";
 	import { chapterNotesOf } from "../people";
 	import { useApp } from "../state.svelte";
@@ -69,7 +69,7 @@
 	<IconButton icon="fold" label={t(anyOpen ? "chapters.foldAll" : "chapters.openAll")} disabled={narrowed} onclick={turnAll} />
 	<IconButton icon="bookmark" label={t("chapters.onlyMarked")} aria-pressed={onlyMarked} onclick={() => (onlyMarked = !onlyMarked)} />
 </header>
-{#if searching}<div class="search"><TextField label={t("chapters.search")} bare type="search" placeholder={t("chapters.search")} bind:value={query} /></div>{/if}
+{#if searching}<div class="search"><SearchField label={t("chapters.search")} bind:value={query} /></div>{/if}
 <div class="contents">
 	{#each shown as { section, number, entries } (section.seq)}
 		{@const open = narrowed || isOpen(section.seq)}

@@ -22,9 +22,9 @@
 
 {#if count > 1}
 	<div role="group" aria-label={t("swipe.label")}>
-		<IconButton icon="back" label={t("swipe.before")} disabled={at === 0} onclick={() => onselect(at - 1)} />
-		<span>{at + 1} / {count}</span>
-		<IconButton icon="forward" label={t("swipe.after")} disabled={at === count - 1} onclick={() => onselect(at + 1)} />
+		<IconButton look="small" icon="back" label={t("swipe.before")} disabled={at === 0} onclick={() => onselect(at - 1)} />
+		<span>{at + 1}/{count}</span>
+		<IconButton look="small" icon="forward" label={t("swipe.after")} disabled={at === count - 1} onclick={() => onselect(at + 1)} />
 	</div>
 {/if}
 
@@ -32,15 +32,9 @@
 	div {
 		display: flex;
 		align-items: center;
-		align-self: flex-end;
-		gap: 0.25rem;
-		margin-top: calc(-1 * var(--space-3));
+		margin-left: auto;
 		color: var(--text-secondary);
 		font-size: var(--fs-caption);
 		font-variant-numeric: tabular-nums;
-	}
-	div > :global(button) {
-		width: 2rem;
-		height: 2rem;
 	}
 </style>
