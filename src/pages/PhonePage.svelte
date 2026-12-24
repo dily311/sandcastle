@@ -1,4 +1,5 @@
 <script lang="ts">
+	import PersonaEditor from "$/app/PersonaEditor.svelte";
 	import Phone from "$/app/side/Phone.svelte";
 	import { useApp } from "$/app/state.svelte";
 	import { t } from "$/i18n/index.svelte";
@@ -10,6 +11,7 @@
 	const app = useApp();
 	const persona = $derived(app.phoneHolder);
 	const personas = $derived(app.people.filter(p => p.kind === "persona"));
+	let making = $state(false);
 	const daily = $derived(app.dailyOf(persona?.id));
 	$effect(() => {
 		if (app.loaded && persona && !daily) void app.ensureDaily(persona.id);
@@ -26,8 +28,9 @@
 		<div class="device">{#key daily.id}<Phone story={daily} bare {chooser} />{/key}</div>
 	</div>
 {:else if app.loaded && !persona}
-	<EmptyState title={t("phone.noPersona")} body={t("phone.needsPersona")}><Button look="primary" onclick={() => app.router.go({ page: "personas" })}>{t("people.newPersona")}</Button></EmptyState>
+	<EmptyState title={t("phone.noPersona")} body={t("phone.needsPersona")}><Button look="primary" onclick={() => (making = true)}>{t("people.newPersona")}</Button></EmptyState>
 {/if}
+{#if making}<PersonaEditor onclose={() => (making = false)} />{/if}
 
 <style>
 	.page {

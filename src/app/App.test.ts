@@ -2033,14 +2033,58 @@ describe("앱 뼈대", () => {
 			expect(about).toHaveValue("바다를 떠난 등대지기");
 		});
 
-		it("새 페르소나를 기본으로 정하면 왼쪽 아래에 보인다", async () => {
-			const { page } = await open("#/personas");
+		const write = (name: string, value: string) => fireEvent.input(within(screen.getByRole("dialog")).getByRole("textbox", { name }), { target: { value } });
+		const save = () => within(screen.getByRole("dialog")).getByRole("button", { name: "저장" });
+
+		it("왼쪽 칸에는 설정이 페이지들과 함께 있고 페르소나는 없다", async () => {
+			await open("#/");
+			const pages = within(screen.getByRole("navigation", { name: "화면" })).getAllByRole("link");
+			expect(pages.map(p => p.textContent?.trim())).toEqual(["홈", "이야기", "캐릭터", "폰", "라이브러리", "설정"]);
+			expect(screen.queryByRole("contentinfo")).toBeNull();
+		});
+
+		it("개요에서 새 페르소나를 저장하면 이 이야기의 페르소나가 된다", async () => {
+			const { transport } = await open("#/story/story-root");
+			await fireEvent.click(await screen.findByRole("button", { name: "새 페르소나" }));
+			expect(save()).toBeDisabled();
+			await write("이름", "여행자");
+			await write("한 줄 소개", "소금길을 건너온 손님");
+			await fireEvent.click(save());
+			expect(await screen.findByRole("button", { name: "페르소나: 여행자" })).toBeInTheDocument();
+			expect(screen.queryByRole("dialog")).toBeNull();
+			const made = (await transport.commands.storyListPeopleV1(false)).find(p => p.name === "여행자")!;
+			expect(made.kind).toBe("persona");
+			expect(JSON.parse(made.metaJson)).toMatchObject({ creator_notes: "소금길을 건너온 손님" });
+		});
+
+		it("고치던 페르소나는 배경을 눌러도 닫히지 않고, 닫기 버튼은 고친 것을 버린다", async () => {
+			const { transport } = await open("#/story/story-root");
+			const update = vi.spyOn(transport.commands, "storyUpdatePersonV1");
+			await fireEvent.click(await screen.findByRole("button", { name: "페르소나 고치기" }));
+			await fireEvent.click(screen.getByRole("dialog"));
+			expect(screen.queryByRole("dialog")).toBeNull();
+
+			await fireEvent.click(screen.getByRole("button", { name: "페르소나 고치기" }));
+			await write("이름", "여행자");
+			await fireEvent.click(screen.getByRole("dialog"));
+			expect(screen.getByRole("dialog")).toBeInTheDocument();
+			await fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "창 닫기" }));
+			expect(screen.queryByRole("dialog")).toBeNull();
+			expect(update).not.toHaveBeenCalled();
+		});
+
+		it("라이브러리에서 기본 페르소나를 바꾸고 지운다", async () => {
+			const { page } = await open("#/library");
+			await fireEvent.click(page.getByRole("radio", { name: "페르소나" }));
 			await fireEvent.click(page.getByRole("button", { name: "새 페르소나" }));
-			const name = await page.findByRole("textbox", { name: "이름" });
-			await fireEvent.input(name, { target: { value: "여행자" } });
-			await fireEvent.change(name);
-			await fireEvent.click(page.getByRole("button", { name: "기본으로 설정" }));
-			expect(await within(screen.getByRole("contentinfo")).findByRole("link", { name: "여행자" })).toBeInTheDocument();
+			await write("이름", "여행자");
+			await fireEvent.click(within(screen.getByRole("dialog")).getByRole("switch", { name: "기본 프로필" }));
+			await fireEvent.click(save());
+			expect(await page.findByRole("button", { name: /여행자\s*기본/ })).toBeInTheDocument();
+			await fireEvent.click(page.getByRole("button", { name: "여행자 메뉴" }));
+			await fireEvent.click(screen.getByRole("menuitem", { name: "삭제…" }));
+			await fireEvent.click(screen.getByRole("button", { name: "삭제" }));
+			await waitFor(() => expect(page.queryByRole("button", { name: "여행자 메뉴" })).toBeNull());
 		});
 	});
 

@@ -47,6 +47,8 @@
 - 글꼴은 화면이 IBM Plex Sans KR, 본문이 고운바탕이다(둘 다 OFL, 앱에 들어 있음). 색·간격은 `src/styles/tokens.css`만 쓴다. 테마가 정하지 않은 색은 그 파일 맨 아래에서 있는 색으로 만든다.
 - 좁은 화면의 기준은 900px 하나다(`src/ui/screen.ts`의 `NARROW`). 메뉴와 창은 좁은 화면에서 아래에서 올라온다. `Menu`, `Select`, `Dialog`가 스스로 한다.
 - 이미지를 고르는 곳은 모두 `choosePictures`(`src/app/choosing.svelte.ts`)를 부른다. 늘 저장된 이미지부터 보인다. 크게 보기는 `viewer.show`(`src/ui/viewing.svelte.ts`)다.
+- 페르소나는 `PersonaEditor`(`src/app`) 하나로 만들고 고친다. 개요, 라이브러리, 폰 페이지가 함께 쓰고, 지우기는 라이브러리에만 있다. 한 줄 소개는 카드의 `creator_notes`와 같은 칸이라 AI에게 보내지 않는다.
+- 쓰던 글이 있는 창은 `Dialog`의 `keep`을 켠다. 배경, 끌어내리기, 뒤로 가기로는 닫히지 않고 닫기 버튼으로만 닫힌다.
 - 이야기마다의 대화 모양은 `metaJson.look`이다: 메시지(`style`: 소설, 말풍선, 메신저), 스킨(`skin`), 대사 옆 얼굴, 꽃잎, 북마크 색, 이미지. 스킨은 `main`에만 붙고 옆 칸에는 붙지 않는다. 앱 전체의 기본값은 아직 없다(Rust의 `TextLook`에 칸이 필요하다).
 - 장면 사이의 문자와 통화는 본문에서 한 줄로 접힌다. 이야기의 맨 끝에 있는 것만 펼쳐져 있다.
 - `src/ui`는 대화 페이지를 모른다(시험이 막는다).
@@ -81,7 +83,7 @@
 - 선톡을 켜면 스케줄이 없는 등장인물마다 `routineGenerateV1`을 한 번 부른다. 해 본 사람은 이야기 `metaJson`의 `routinesAsked`에 남아 실패해도 다시 부르지 않는다. 다시 하려면 스케줄 화면의 버튼을 누른다.
 - `/`로 시작하는 글은 명령어다. `src/app/slash/script.ts`가 SillyTavern의 STscript를 읽고, `commands.ts`가 앱에 잇는다. 한 번에 AI는 다섯 번까지. 묻는 창은 `ask()`(`src/ui/asking.svelte.ts`)로 연다.
 - 빠른 답장은 라이브러리의 `quick_reply`다. 이야기에서는 입력칸 위 버튼, 폰에서는 + 서랍에 나온다.
-- 캐릭터는 보는 화면(`#/characters/<id>`, `CharacterPage`)과 편집 화면(`…/edit`, `PersonPage`)이 따로다. 페르소나는 편집 화면뿐이다.
+- 캐릭터는 보는 화면(`#/characters/<id>`, `CharacterPage`)과 편집 화면(`…/edit`, `PersonPage`)이 따로다.
 - 한국어 글의 `을(를)`, `이(가)`, `은(는)`, `와(과)`, `(으)로`는 `t()`가 앞말에 맞춰 하나로 고른다. 화면 말은 답 대신 "응답", 지우기 대신 "삭제", 고치기 대신 "편집", 되살리기 대신 "복원", 칸 대신 "사이드바"다.
 - 챕터의 요약과 배너는 이야기 `metaJson`의 `chapters: { summaries, banners }`다. 그대로 보낼 메시지 수는 앱 설정의 `chapterRecent`다(설정 > 유틸 프롬프트). 열쇠는 챕터 사건의 `seq`이고, 첫 챕터 앞은 `"0"`이다. 요약은 다음 챕터가 시작된 뒤부터 쓰이고, 그 챕터를 모두 겪지 않은 사람에게는 쓰지 않는다(`prompt.rs`의 `Chapters`).
 - 고정과 폴더는 이야기 `metaJson`의 `pinned`와 `folder`(이름)다. 폴더는 든 이야기가 없으면 사라진다.

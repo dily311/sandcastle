@@ -157,7 +157,7 @@
 	}
 	.scroll {
 		flex: 1;
-		padding-bottom: var(--space-2);
+		padding-bottom: calc(var(--space-2) + var(--safe-bottom));
 		overflow-y: auto;
 	}
 	ul {

@@ -10,23 +10,29 @@
 		size?: "sm" | "md" | "lg" | "xl";
 		/** Takes the whole height it may have. The content then scrolls by itself. */
 		tall?: boolean;
+		/** Something was written here, so only the close button gives it up. */
+		keep?: boolean;
 		onclose: () => void;
 		/** Beside the title. */
 		actions?: Snippet;
 		children: Snippet;
 	}
-	let { title, size = "sm", tall = false, onclose, actions, children }: Props = $props();
+	let { title, size = "sm", tall = false, keep = false, onclose, actions, children }: Props = $props();
 	const id = $props.id();
 	let dialog = $state<HTMLDialogElement>();
 
+	function turnAway() {
+		if (keep) dialog?.style.removeProperty("translate");
+		else dialog?.close();
+	}
 	function open(element: HTMLDialogElement) {
 		element.showModal();
-		return opened(() => element.close());
+		return opened(turnAway);
 	}
-	const head = pull(() => (dialog && getComputedStyle(dialog).getPropertyValue("--sheet") ? dialog : undefined), () => dialog?.close());
+	const head = pull(() => (dialog && getComputedStyle(dialog).getPropertyValue("--sheet") ? dialog : undefined), turnAway);
 </script>
 
-<dialog bind:this={dialog} class={size} class:tall {@attach open} aria-labelledby="{id}-title" {onclose} onclick={e => e.target === e.currentTarget && e.currentTarget.close()}>
+<dialog bind:this={dialog} class={size} class:tall {@attach open} aria-labelledby="{id}-title" {onclose} oncancel={e => keep && e.target === e.currentTarget && e.preventDefault()} onclick={e => e.target === e.currentTarget && turnAway()}>
 	<header {...head}>
 		<h2 id="{id}-title">{title}</h2>
 		{@render actions?.()}

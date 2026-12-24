@@ -17,12 +17,12 @@
 	import CharacterPage from "./CharacterPage.svelte";
 	import PersonPage from "./PersonPage.svelte";
 
-	/** Characters, or the person's own personas. One of them opens with `id`. */
-	let { page, id, edit = false }: { page: "characters" | "personas"; id: string | undefined; edit?: boolean } = $props();
+	/** One of the characters opens with `id`. */
+	let { id, edit = false }: { id: string | undefined; edit?: boolean } = $props();
 	const app = useApp();
-	const kind = $derived(page === "characters" ? "character" : "persona");
+	const page = "characters";
 	const person = $derived(app.person(id ?? null));
-	const all = $derived(app.people.filter(p => p.kind === kind).toSorted((a, b) => byName(a.name, b.name)));
+	const all = $derived(app.people.filter(p => p.kind === "character").toSorted((a, b) => byName(a.name, b.name)));
 	let query = $state("");
 	const shown = $derived.by(() => {
 		const words = query.trim().toLocaleLowerCase();
@@ -31,8 +31,8 @@
 	const menus: Record<string, ReturnType<typeof Menu> | undefined> = $state({});
 	let deleting = $state.raw<Person | null>(null);
 	const itemsOf = (p: Person): MenuItem[] => [
-		...(p.kind === "character" ? [{ label: t("people.start"), icon: "stories" as const, run: () => void app.startWith(p) }] : []),
-		{ label: t("people.edit"), icon: "edit", run: () => app.router.go({ page, id: p.id, edit: p.kind === "character" }) },
+		{ label: t("people.start"), icon: "stories", run: () => void app.startWith(p) },
+		{ label: t("people.edit"), icon: "edit", run: () => app.router.go({ page, id: p.id, edit: true }) },
 		...personMenu(app, p, () => (deleting = p)),
 	];
 	let busy = $state(false);
@@ -44,19 +44,19 @@
 		if (created.length === 1) app.router.go({ page: "characters", id: created[0] });
 	}
 	async function create() {
-		const created = await app.createPerson(kind, t(kind === "character" ? "people.newCharacter" : "people.newPersona"));
-		if (created) app.router.go({ page, id: created.id, edit: kind === "character" });
+		const created = await app.createPerson("character", t("people.newCharacter"));
+		if (created) app.router.go({ page, id: created.id, edit: true });
 	}
 </script>
 
 {#if person}
-	{#key person.id}{#if edit || person.kind === "persona"}<PersonPage {person} />{:else}<CharacterPage {person} />{/if}{/key}
+	{#key person.id}{#if edit}<PersonPage {person} />{:else}<CharacterPage {person} />{/if}{/key}
 {:else}
 	<div class="page">
 		<div class="tools">
 			<div class="search"><SearchField label={t("people.search")} bind:value={query} /></div>
-			{#if page === "characters"}<Button disabled={busy} onclick={importCards}>{t(busy ? "people.importing" : "people.import")}</Button>{/if}
-			<Button look="primary" onclick={create}><Icon name="plus" />{t(page === "characters" ? "people.newCharacter" : "people.newPersona")}</Button>
+			<Button disabled={busy} onclick={importCards}>{t(busy ? "people.importing" : "people.import")}</Button>
+			<Button look="primary" onclick={create}><Icon name="plus" />{t("people.newCharacter")}</Button>
 		</div>
 		{#if shown.length}
 			<ul>
@@ -79,13 +79,12 @@
 								<Menu bind:this={menus[p.id]} icon="dots" label={t("stories.menu", { title: p.name })} items={itemsOf(p)} />
 							</span>
 						</div>
-						{#if p.id === app.persona?.id && page === "personas"}<small class="badge">{t("providers.default")}</small>{/if}
 						<p>{cardText(p, "description")}</p>
 					</li>
 				{/each}
 			</ul>
 		{:else if app.loaded}
-			<EmptyState title={t(all.length ? "common.noMatch" : page === "characters" ? "people.noCharacters" : "people.noPersonas")} body={all.length ? undefined : t(page === "characters" ? "people.noCharactersBody" : "people.noPersonasBody")} />
+			<EmptyState title={t(all.length ? "common.noMatch" : "people.noCharacters")} body={all.length ? undefined : t("people.noCharactersBody")} />
 		{/if}
 	</div>
 {/if}
@@ -184,13 +183,6 @@
 		-webkit-box-orient: vertical;
 		-webkit-line-clamp: 2;
 		line-clamp: 2;
-	}
-	.badge {
-		padding: 0.125rem 0.375rem;
-		border-radius: 0.25rem;
-		background: var(--accent-soft);
-		font-size: var(--fs-caption);
-		font-weight: var(--fw-medium);
 	}
 	@media (max-width: 900px) {
 		.page {

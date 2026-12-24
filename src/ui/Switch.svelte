@@ -1,10 +1,10 @@
 <script lang="ts">
-	let { label, checked, onchange }: { label: string; checked: boolean; onchange: (checked: boolean) => void } = $props();
+	let { label, checked, disabled = false, onchange }: { label: string; checked: boolean; disabled?: boolean; onchange: (checked: boolean) => void } = $props();
 </script>
 
 <label title={label}>
 	<span class="sr-only">{label}</span>
-	<input class="sr-only" type="checkbox" role="switch" {checked} onchange={e => onchange(e.currentTarget.checked)} />
+	<input class="sr-only" type="checkbox" role="switch" {checked} {disabled} onchange={e => onchange(e.currentTarget.checked)} />
 	<span class="track" aria-hidden="true"></span>
 </label>
 
@@ -38,6 +38,9 @@
 	}
 	input:checked + .track::after {
 		transform: translateX(0.875rem);
+	}
+	label:has(:disabled) {
+		cursor: default;
 	}
 	input:focus-visible + .track {
 		outline: 2px solid var(--focus-ring);

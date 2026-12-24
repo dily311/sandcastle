@@ -1,16 +1,16 @@
 import { closeNewest } from "$/ui/overlays";
 
-export const pages = ["home", "stories", "characters", "phone", "library", "personas", "settings", "diagnostics"] as const;
+export const pages = ["home", "stories", "characters", "phone", "library", "settings", "diagnostics"] as const;
 export type Page = (typeof pages)[number];
 export const settingsTabs = ["general", "theme", "notifications", "providers", "presets", "prompts", "media", "budget", "sync", "data"] as const;
 export type SettingsTab = (typeof settingsTabs)[number];
-type PeoplePage = "characters" | "personas" | "library";
+type PeoplePage = "characters" | "library";
 export type Route = { page: Exclude<Page, "settings" | PeoplePage> } | { page: PeoplePage; id?: string; edit?: boolean } | { page: "settings"; tab?: SettingsTab; item?: string } | { page: "story"; id: string };
 export type Side = "left" | "right";
 
 export function href(route: Route): string {
 	if (route.page === "story") return `#/story/${encodeURIComponent(route.id)}`;
-	if ((route.page === "characters" || route.page === "personas" || route.page === "library") && route.id) return `#/${route.page}/${encodeURIComponent(route.id)}${route.edit ? "/edit" : ""}`;
+	if ((route.page === "characters" || route.page === "library") && route.id) return `#/${route.page}/${encodeURIComponent(route.id)}${route.edit ? "/edit" : ""}`;
 	if (route.page === "settings" && route.tab) return `#/settings/${route.tab}${route.item ? `/${encodeURIComponent(route.item)}` : ""}`;
 	return route.page === "home" ? "#/" : `#/${route.page}`;
 }
@@ -26,9 +26,9 @@ export function parse(hash: string): Route {
 			}
 		});
 	if (name === "story" && id) return { page: "story", id };
-	if (name === "characters" || name === "personas" || name === "library") return { page: name, id: id || undefined, ...(item === "edit" && { edit: true }) };
+	if (name === "characters" || name === "library") return { page: name, id: id || undefined, ...(item === "edit" && { edit: true }) };
 	if (name === "settings") return { page: "settings", tab: settingsTabs.find(x => x === id), item: item || undefined };
-	const plain = pages.filter((p): p is Exclude<Page, "settings" | PeoplePage> => p !== "settings" && p !== "characters" && p !== "personas" && p !== "library");
+	const plain = pages.filter((p): p is Exclude<Page, "settings" | PeoplePage> => p !== "settings" && p !== "characters" && p !== "library");
 	return { page: plain.find(p => p === name) ?? "home" };
 }
 

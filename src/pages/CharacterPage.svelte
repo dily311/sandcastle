@@ -1,6 +1,6 @@
 <script lang="ts">
 	import type { PersonRecordV1_Serialize as Person } from "$/lib/bindings";
-	import { assetsOf, cardText, fillNames, greetingsOf, isFavorite, parse, tagsOf } from "$/app/people";
+	import { assetsOf, cardText, fillNames, greetingsOf, introOf, isFavorite, tagsOf } from "$/app/people";
 	import { useApp } from "$/app/state.svelte";
 	import { language, t } from "$/i18n/index.svelte";
 	import Button from "$/ui/Button.svelte";
@@ -21,7 +21,7 @@
 	const assets = $derived(assetsOf(person));
 	const fill = (text: string) => fillNames(text, person.name, app.persona?.name ?? "User");
 	/** What the maker of the card says to people comes before what the card says to the model. */
-	const about = $derived(fill(String(parse(person.metaJson).creator_notes ?? "").trim() || cardText(person, "description").trim()));
+	const about = $derived(fill(introOf(person) || cardText(person, "description").trim()));
 	const greetings = $derived(greetingsOf(person).map(fill));
 	const stories = $derived(app.stories.filter(s => app.castOf(s.id).includes(person.id)));
 	const last = $derived(stories[0]);

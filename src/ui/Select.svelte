@@ -10,6 +10,7 @@
 </script>
 
 <script lang="ts" generics="T extends string">
+	import type { Snippet } from "svelte";
 	import { t } from "$/i18n/index.svelte";
 	import Face from "./Face.svelte";
 	import Icon from "./Icon.svelte";
@@ -17,7 +18,7 @@
 	import SearchField from "./SearchField.svelte";
 
 	/** One of several. A long list can be searched. */
-	let { label, value, options, fill = false, onchange }: { label: string; value: T; options: Choice<T>[]; /** As wide as its place. */ fill?: boolean; onchange: (value: T) => void } = $props();
+	let { label, value, options, fill = false, tool, onchange }: { label: string; value: T; options: Choice<T>[]; /** As wide as its place. */ fill?: boolean; /** A small button for what is chosen, before the arrow. */ tool?: Snippet; onchange: (value: T) => void } = $props();
 	const MANY = 7;
 	const PAGE = 60;
 	const current = $derived(options.find(o => o.value === value));
@@ -49,7 +50,7 @@
 	};
 </script>
 
-<div class="select" class:fill>
+<div class="select" class:fill class:tooled={tool}>
 	<Popover label="{label}: {current?.label ?? t('side.none')}" icon="down" role="dialog" changes={options.length > MANY} {onkeydown} onopen={restart}>
 		{#snippet button()}
 			{#if current?.person}<Face person={current.person} size="1.375rem" />{/if}
@@ -78,10 +79,12 @@
 			</div>
 		{/snippet}
 	</Popover>
+	{#if tool}<span class="tool">{@render tool()}</span>{/if}
 </div>
 
 <style>
 	.select {
+		position: relative;
 		display: flex;
 		width: 10rem;
 		max-width: 100%;
@@ -97,6 +100,20 @@
 		text-align: left;
 		text-overflow: ellipsis;
 		white-space: nowrap;
+	}
+	.tooled .now {
+		padding-right: 1.75rem;
+	}
+	.tool {
+		position: absolute;
+		top: 50%;
+		right: 2.125rem;
+		display: flex;
+		translate: 0 -50%;
+	}
+	.tool > :global(button[aria-label]) {
+		width: 1.75rem;
+		height: 1.75rem;
 	}
 	.search {
 		display: flex;

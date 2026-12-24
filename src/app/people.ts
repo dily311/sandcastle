@@ -28,6 +28,9 @@ export const greetingsOf = (person: Person): string[] => {
 };
 export const tagsOf = (person: Person) => strings(parse(person.metaJson).tags ?? body(parse(person.cardJson)).tags);
 
+/** What is said about someone to people. The AI does not read it. */
+export const introOf = (person: Person) => String(parse(person.metaJson).creator_notes ?? "").trim();
+
 /** Changes some text and keeps everything else the card carries. */
 export function withCard(person: Person, patch: Partial<Record<CardField, string>> & { alternate_greetings?: string[] }): string {
 	const card = parse(person.cardJson);

@@ -11,7 +11,6 @@
 	import IconButton from "$/ui/IconButton.svelte";
 	import Menu from "$/ui/Menu.svelte";
 	import Portrait from "$/ui/Portrait.svelte";
-	import StoryGrid from "$/ui/StoryGrid.svelte";
 
 	import DeletePersonDialog from "./DeletePersonDialog.svelte";
 	import Expressions from "./Expressions.svelte";
@@ -19,11 +18,9 @@
 
 	let { person }: { person: Person } = $props();
 	const app = useApp();
-	const isCharacter = $derived(person.kind === "character");
-	const page = $derived(isCharacter ? ("characters" as const) : ("personas" as const));
-	const basics: CardField[] = untrack(() => (person.kind === "character" ? ["description", "personality", "scenario"] : ["description"]));
+	const page = "characters";
+	const basics: CardField[] = ["description", "personality", "scenario"];
 	const advanced: CardField[] = ["mes_example", "system_prompt", "post_history_instructions"];
-	const stories = $derived(app.stories.filter(s => s.personaId === person.id));
 	let name = $state(untrack(() => person.name));
 	let greetings = $state(untrack(() => greetingsOf(person)));
 	let deleting = $state(false);
@@ -60,38 +57,26 @@
 			</div>
 			{#if tagsOf(person).length}<p class="tags">{#each tagsOf(person) as tag, i (i)}<span>{tag}</span>{/each}</p>{/if}
 			<div class="actions">
-				{#if isCharacter}
-					<Button look="primary" onclick={() => app.router.up({ page, id: person.id })}><Icon name="check" small />{t("people.doneEditing")}</Button>
-				{:else}
-					<Button disabled={app.persona?.id === person.id} onclick={() => app.change({ defaultPersonaId: person.id })}>{t(app.persona?.id === person.id ? "people.isDefault" : "providers.makeDefault")}</Button>
-				{/if}
+				<Button look="primary" onclick={() => app.router.up({ page, id: person.id })}><Icon name="check" small />{t("people.doneEditing")}</Button>
 			</div>
 		</div>
 	</header>
 	{#each basics as key (key)}{@render field(key)}{/each}
-	{#if isCharacter}
-		<section>
-			<h2>{t("card.greetings")}</h2>
-			{#each greetings as _, i (i)}
-				<div class="greeting">
-					<GrowingText label={t("card.greeting", { n: String(i + 1) })} value={greetings[i]} onchange={text => ((greetings[i] = text), saveGreetings())} />
-					<IconButton icon="close" label={t("card.removeGreeting", { n: String(i + 1) })} onclick={() => (greetings.splice(i, 1), saveGreetings())} />
-				</div>
-			{/each}
-			<Button onclick={() => greetings.push("")}>{t("card.addGreeting")}</Button>
-		</section>
-		<Expressions {person} />
-		<details>
-			<summary>{t("providers.details")}</summary>
-			<div class="more">{#each advanced as key (key)}{@render field(key)}{/each}</div>
-		</details>
-	{/if}
-	{#if !isCharacter && stories.length}
-		<section>
-			<h2>{t("nav.stories")}</h2>
-			<StoryGrid {stories} />
-		</section>
-	{/if}
+	<section>
+		<h2>{t("card.greetings")}</h2>
+		{#each greetings as _, i (i)}
+			<div class="greeting">
+				<GrowingText label={t("card.greeting", { n: String(i + 1) })} value={greetings[i]} onchange={text => ((greetings[i] = text), saveGreetings())} />
+				<IconButton icon="close" label={t("card.removeGreeting", { n: String(i + 1) })} onclick={() => (greetings.splice(i, 1), saveGreetings())} />
+			</div>
+		{/each}
+		<Button onclick={() => greetings.push("")}>{t("card.addGreeting")}</Button>
+	</section>
+	<Expressions {person} />
+	<details>
+		<summary>{t("providers.details")}</summary>
+		<div class="more">{#each advanced as key (key)}{@render field(key)}{/each}</div>
+	</details>
 </article>
 
 {#if deleting}<DeletePersonDialog {person} ondeleted={() => app.router.replace({ page })} onclose={() => (deleting = false)} />{/if}
