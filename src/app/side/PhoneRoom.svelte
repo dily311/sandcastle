@@ -11,16 +11,17 @@
 	import Rendered from "$/pages/story/Rendered.svelte";
 	import { attachmentsOf, createTimeline } from "$/pages/story/timeline.svelte";
 	import Button from "$/ui/Button.svelte";
-	import Face from "$/ui/Face.svelte";
+	import Thumb from "$/ui/Thumb.svelte";
 	import Icon from "$/ui/Icon.svelte";
 	import IconButton from "$/ui/IconButton.svelte";
 	import Markdown from "$/ui/Markdown.svelte";
 	import { opened } from "$/ui/overlays";
+	import { held } from "$/ui/press";
 	import { ask } from "$/ui/asking.svelte";
 	import Menu, { type MenuItem } from "$/ui/Menu.svelte";
 	import { showError, showInfo } from "$/ui/notices.svelte";
 	import { moment as when } from "$/ui/time";
-	import { pick } from "../files";
+	import { choosePictures } from "../choosing.svelte";
 	import { laterOf } from "../later.svelte";
 	import { isDaily, othersIn, roomLook, withRoom } from "../people";
 	import { isSlash, quickButtons, suggest, type QuickButton } from "../slash/commands";
@@ -49,7 +50,6 @@
 	const app = useApp();
 	const others = untrack(() => othersIn(story, thread));
 	const room = createTimeline(app, untrack(() => story.id), { channel: untrack(() => thread.channel), others });
-	const GAP = 10 * 60_000;
 	const KEY = untrack(() => `${story.id}/${thread.channel}`);
 	const draft = $derived(app.unsent.get(KEY));
 	const setDraft = (next: string) => app.unsent.set(KEY, next);
@@ -62,7 +62,7 @@
 		if (list) list.scrollTop = list.scrollHeight;
 	});
 	$effect(() => {
-		if (latest && story.personaId) app.commands.surfaceMarkThreadReadV1({ storyId: story.id, threadId: thread.id, viewerId: story.personaId, lastReadSeq: latest }).catch(error => showError(t("error.save"), error));
+		if (latest && story.personaId) app.commands.surfaceMarkThreadReadV1({ storyId: story.id, threadId: thread.id, viewerId: story.personaId, lastReadSeq: latest }).then(() => app.inbox.look()).catch(error => showError(t("error.save"), error));
 	});
 	/** The story on the page shows these messages too. */
 	let wrote = false;
@@ -127,6 +127,7 @@
 	let as = $state<string | null>(null);
 	const pictures = $derived(app.unsent.pictures(KEY));
 	const MOST = 4;
+	const photos = $derived(room.events.flatMap(e => attachmentsOf(e).map(sha256 => ({ sha256, name: when(Number(e.atMs), language()) }))));
 	async function attach(files: File[]) {
 		for (const file of files.filter(f => f.type.startsWith("image/")).slice(0, MOST - pictures.length)) {
 			const sha = await app.savePicture(file);
@@ -183,7 +184,7 @@
 	let planning = $state(false);
 	const waiting = $derived(laterOf(story).filter(l => l.channel === thread.channel).toSorted((a, b) => a.at - b.at));
 	const tiles = $derived<Tile[]>([
-		{ label: t("phone.photoTile"), icon: "image", tone: "green", disabled: pictures.length >= MOST, run: then(async () => attach(await pick("image/*", true))) },
+		{ label: t("phone.photoTile"), icon: "image", tone: "green", disabled: pictures.length >= MOST, run: then(async () => app.unsent.attach(KEY, [...pictures, ...(await choosePictures({ many: true })).map(p => p.sha256)].slice(0, MOST))) },
 		{ label: t("phone.stickers"), icon: "smile", tone: "pink", run: () => (tray = "stickers") },
 		{ label: t("money.title"), icon: "won", tone: "yellow", run: then(() => (paying = true)) },
 		{ label: t("later.tile"), icon: "clock", tone: "sky", run: then(() => (planning = true)) },
@@ -201,7 +202,10 @@
 	let walling = $state(false);
 	/** Messages marked for a picture, while they are being marked. */
 	let picked = $state.raw<SvelteSet<string> | null>(null);
-	const newTime = (i: number) => i === 0 || Number(room.events[i].atMs) - Number(room.events[i - 1].atMs) >= GAP;
+	const dayOf = (i: number) => new Date(Number(room.events[i].atMs)).toDateString();
+	const newTime = (i: number) => i === 0 || dayOf(i) !== dayOf(i - 1);
+	const dayName = (at: number) => new Date(at).toLocaleDateString(language(), { month: "long", day: "numeric" });
+	const clock = (at: number) => new Date(at).toLocaleTimeString(language(), { hour: "numeric", minute: "2-digit" });
 	/** Whether a time stands over something marked. */
 	const marksUnder = (i: number) => {
 		const next = room.events.findIndex((_, at) => at > i && newTime(at));
@@ -283,8 +287,8 @@
 
 <header>
 	<IconButton icon="back" label={t("phone.back")} onclick={onback} />
-	{#if people[0]}<Face person={people[0]} size="1.75rem" />{/if}
-	<b>{thread.title}</b>
+	{#if people[0]}<Thumb person={people[0]} size="2.125rem" />{/if}
+	<div class="who"><b>{thread.title}</b><small><Icon name="person" small />{people.length + 1}</small></div>
 	<span class="end">
 		<IconButton icon="search" label={t("search.title")} onclick={() => app.search(story.id)} />
 		<IconButton icon={thread.muted ? "bellOff" : "bell"} label={t(thread.muted ? "room.unmute" : "room.mute")} onclick={mute} />
@@ -293,19 +297,22 @@
 	</span>
 </header>
 {#snippet message(event: StoryEvent, mine: boolean)}
+	<div class="stack">
 	{#if people.length > 1 && !mine}<small class="name">{anonymous && picked ? "" : event.actorName}</small>{/if}
-	{#each attachmentsOf(event) as sha, a (a)}<div class="photo"><Picture sha256={sha} /></div>{/each}
+	{#each attachmentsOf(event) as sha, a (a)}<div class="photo"><Picture sha256={sha} among={photos} /></div>{/each}
 	<div class="bubble">
 		{#if translated.has(`${event.seq}:${event.rev}`)}<Markdown text={translated.get(`${event.seq}:${event.rev}`)!} />
 		{:else if room.nodesOf(event)}<Rendered nodes={room.nodesOf(event)!} actorId={event.actorId} money={{ outcome: outcome(event), reply: mine || picked ? undefined : answer }} />
 		{:else}<Markdown text={event.body} />{/if}
 	</div>
+	</div>
+	<small class="at">{clock(Number(event.atMs))}</small>
 {/snippet}
 <div class="messages" class:shooting class:walled={!!look.image} bind:this={list} style:background-color={look.ground && !look.image ? `var(--${look.ground}-soft)` : null} {@attach paper}>
 	{#each room.events as event, i (event.seq)}
 		{@const mine = room.mine(event)}
 		{@const at = Number(event.atMs)}
-		{#if newTime(i)}<time class:away={picked && !marksUnder(i)}>{when(at, language())}</time>{/if}
+		{#if newTime(i)}<time class:away={picked && !marksUnder(i)}>{dayName(at)}</time>{/if}
 		{#if picked}
 			{@const marks = picked}
 			<label class="pick" class:mine class:away={!marks.has(event.seq)}>
@@ -315,7 +322,7 @@
 		{:else}
 			{@const menu = menus.get(event.seq)}
 			<!-- svelte-ignore a11y_no_static_element_interactions -->
-			<div class="message" class:mine oncontextmenu={e => menu?.onContext(e)}>
+			<div class="message" class:mine oncontextmenu={e => menu?.onContext(e)} {@attach held((x, y) => menus.get(event.seq)?.openAt(x, y))}>
 				{@render message(event, mine)}
 				<span class="more"><Menu bind:this={() => menus.get(event.seq), one => void (one ? menus.set(event.seq, one) : menus.delete(event.seq))} icon="more" label={t("entry.menu", { name: event.actorName ?? "" })} items={menuOf(event)} /></span>
 			</div>
@@ -535,7 +542,8 @@
 		padding: var(--space-2);
 		overflow-y: auto;
 		border-radius: var(--radius-sm);
-		--fs-story: var(--fs-secondary);
+		--fs-story: var(--fs-row);
+		--font-story: var(--font-ui);
 		--lh-story: 1.5;
 	}
 	time,
@@ -552,24 +560,41 @@
 	}
 	.message {
 		position: relative;
+		display: flex;
 		align-self: flex-start;
-		max-width: 80%;
+		align-items: flex-end;
+		gap: var(--space-15);
+		max-width: 88%;
+		-webkit-touch-callout: none;
+	}
+	.stack {
+		min-width: 0;
+	}
+	.message.mine {
+		flex-direction: row-reverse;
+	}
+	.message.later {
+		flex-direction: column;
+	}
+	.at {
+		flex-shrink: 0;
 	}
 	.more {
 		position: absolute;
-		right: -2rem;
-		bottom: 0;
-		opacity: 0.45;
+		right: 0;
+		bottom: 1.125rem;
+		opacity: 0;
 	}
 	.mine > .more {
 		right: auto;
-		left: -2rem;
+		left: 0;
 	}
-	.more:hover,
+	.message:hover > .more,
+	.more:has(:global([aria-expanded="true"])),
 	.more:focus-within {
 		opacity: 1;
 	}
-	.more :global(button) {
+	.more :global(button:not([role])) {
 		width: 1.75rem;
 		min-width: 0;
 		height: 1.75rem;
@@ -648,13 +673,28 @@
 		align-self: flex-end;
 	}
 	.bubble {
-		padding: 0.375rem var(--space-3);
-		border-radius: var(--radius-sm);
+		padding: var(--space-2) 0.8125rem;
+		border-radius: 1rem 1rem 1rem 0.25rem;
 		background: var(--bg-sunken);
 		overflow-wrap: anywhere;
 	}
 	.mine .bubble {
-		background: var(--accent-soft);
+		border-radius: 1rem 1rem 0.25rem 1rem;
+		background: var(--accent);
+		color: var(--accent-contrast);
+		--text-primary: var(--accent-contrast);
+		--text-secondary: color-mix(in oklab, var(--accent-contrast) 80%, var(--accent));
+	}
+	.who {
+		display: flex;
+		flex-direction: column;
+		min-width: 0;
+		line-height: 1.3;
+	}
+	.who small {
+		display: flex;
+		align-items: center;
+		gap: 0.125rem;
 	}
 	.typing {
 		display: inline-flex;
@@ -695,7 +735,7 @@
 	}
 	form {
 		padding: 0.25rem 0.25rem 0.25rem var(--space-3);
-		border-radius: var(--radius-sm);
+		border-radius: var(--radius-lg);
 		background: var(--bg-sunken);
 	}
 	textarea {

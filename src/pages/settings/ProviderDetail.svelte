@@ -5,7 +5,7 @@
 	import { language, t } from "$/i18n/index.svelte";
 	import type { CatalogModelV1_Serialize as CatalogModel, ProviderProfileV1 as Profile } from "$/lib/bindings";
 	import Button from "$/ui/Button.svelte";
-	import Dialog from "$/ui/Dialog.svelte";
+	import ConfirmDialog from "$/ui/ConfirmDialog.svelte";
 	import { dollars, microOf } from "$/ui/money";
 	import { showError } from "$/ui/notices.svelte";
 	import TextField from "$/ui/TextField.svelte";
@@ -124,13 +124,7 @@
 </Section>
 
 {#if removing}
-	<Dialog title={t("providers.removeTitle", { name: profile.name })} onclose={() => (removing = false)}>
-		<p>{t("providers.removeBody")}</p>
-		<div class="actions end">
-			<Button onclick={() => (removing = false)}>{t("common.cancel")}</Button>
-			<Button look="danger" onclick={remove}>{t("stories.deleteConfirm")}</Button>
-		</div>
-	</Dialog>
+	<ConfirmDialog title={t("providers.removeTitle", { name: profile.name })} body={t("providers.removeBody")} action={t("stories.deleteConfirm")} onconfirm={remove} onclose={() => (removing = false)} />
 {/if}
 
 <style>

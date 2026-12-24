@@ -52,7 +52,7 @@
 			<TextField label={t("regex.maxDepth")} inputmode="numeric" bind:value={most} />
 		</div>
 		<div class="actions">
-			<Button onclick={onclose}>{t("common.cancel")}</Button>
+			<Button look="text" onclick={onclose}>{t("common.cancel")}</Button>
 			<Button look="primary" type="submit" disabled={!draft.scriptName.trim() || !draft.findRegex.trim() || !draft.placement.length}>{t("common.save")}</Button>
 		</div>
 	</form>

@@ -28,6 +28,9 @@ export const greetingsOf = (person: Person): string[] => {
 };
 export const tagsOf = (person: Person) => strings(parse(person.metaJson).tags ?? body(parse(person.cardJson)).tags);
 
+/** What is said about someone to people. The AI does not read it. */
+export const introOf = (person: Person) => String(parse(person.metaJson).creator_notes ?? "").trim();
+
 /** Changes some text and keeps everything else the card carries. */
 export function withCard(person: Person, patch: Partial<Record<CardField, string>> & { alternate_greetings?: string[] }): string {
 	const card = parse(person.cardJson);
@@ -83,13 +86,36 @@ export interface Look {
 	width: number | null;
 	line: number | null;
 	font: "sans" | "serif";
+	/** How entries are laid out. */
+	style: (typeof entryStyles)[number];
+	/** An age that the page is dressed as. */
+	skin: "none" | (typeof skins)[number];
+	/** A face beside every line that is said. */
+	faces: boolean;
+	petals: boolean;
+	/** Bookmarked words are painted. */
+	marks: boolean;
+	pictures: boolean;
 }
-export const PLAIN: Look = { size: null, width: null, line: null, font: "sans" };
-export const isPlain = (look: Look) => look.size === null && look.width === null && look.line === null && look.font === "sans";
+export const entryStyles = ["novel", "bubble", "messenger"] as const;
+export const skins = ["gaehwa", "joseon", "medieval", "future"] as const;
+export const PLAIN: Look = { size: null, width: null, line: null, font: "sans", style: "novel", skin: "none", faces: true, petals: true, marks: true, pictures: true };
+export const isPlain = (look: Look) => (Object.keys(PLAIN) as (keyof Look)[]).every(key => look[key] === PLAIN[key]);
 export function lookOf(story: { metaJson: string }): Look {
 	const saved = object(parse(story.metaJson).look);
 	const number = (value: unknown) => (typeof value === "number" && Number.isFinite(value) ? value : null);
-	return { size: number(saved.size), width: number(saved.width), line: number(saved.line), font: saved.font === "serif" ? "serif" : "sans" };
+	return {
+		size: number(saved.size),
+		width: number(saved.width),
+		line: number(saved.line),
+		font: saved.font === "serif" ? "serif" : "sans",
+		style: entryStyles.find(one => one === saved.style) ?? PLAIN.style,
+		skin: skins.find(one => one === saved.skin) ?? PLAIN.skin,
+		faces: saved.faces !== false,
+		petals: saved.petals !== false,
+		marks: saved.marks !== false,
+		pictures: saved.pictures !== false,
+	};
 }
 export interface ChapterNotes {
 	/** By the `seq` of the chapter's event. What came before the first chapter is "0". */
@@ -106,6 +132,9 @@ export function chapterNotesOf(story: { metaJson: string }): ChapterNotes {
 	const banners = Object.entries(object(saved.banners)).filter((entry): entry is [string, string] => typeof entry[1] === "string");
 	return { summaries: Object.fromEntries(summaries), banners: Object.fromEntries(banners) };
 }
+/** The picture at the head of the latest chapter that has one. */
+export const latestBanner = (story: { metaJson: string }): string | null =>
+	Object.entries(chapterNotesOf(story).banners).reduce<[bigint, string] | null>((last, [seq, sha]) => (/^\d+$/.test(seq) && (!last || BigInt(seq) > last[0]) ? [BigInt(seq), sha] : last), null)?.[1] ?? null;
 export const castOrderOf = (story: { metaJson: string }) => strings(parse(story.metaJson).castOrder);
 export const CHAPTER = "chapter";
 /** A picture that was drawn for the entry in its `metaJson.afterSeq`. */

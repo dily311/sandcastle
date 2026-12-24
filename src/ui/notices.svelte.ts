@@ -12,8 +12,8 @@ let serial = 0;
 export const toasts = $state<Toast[]>([]);
 
 /** Errors stay until dismissed. The detail carries the backend's code. */
-export function showError(text: string, error: unknown) {
-	const detail = explain(error);
+export function showError(text: string, error?: unknown) {
+	const detail = error === undefined ? "" : explain(error);
 	if (!toasts.some(x => x.text === text && x.detail === detail)) toasts.push({ id: ++serial, text, detail });
 }
 export function showInfo(text: string) {

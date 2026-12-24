@@ -10,7 +10,8 @@
 	import Icon from "$/ui/Icon.svelte";
 	import Menu from "$/ui/Menu.svelte";
 	import { showError } from "$/ui/notices.svelte";
-	import OptionsPanel, { type Setting } from "$/ui/OptionsPanel.svelte";
+	import FilterMenu, { type Setting } from "$/ui/FilterMenu.svelte";
+	import SearchField from "$/ui/SearchField.svelte";
 	import TextField from "$/ui/TextField.svelte";
 	import { useApp } from "../state.svelte";
 	import ChapterSummaries from "./ChapterSummaries.svelte";
@@ -84,8 +85,12 @@
 	}
 	/** What matters most comes first. */
 	const inOrder = $derived(all.toSorted((a, b) => Number(b.pinned) - Number(a.pinned)));
-	const summaries = $derived(inOrder.filter(m => m.group === "summaries"));
-	const facts = $derived(inOrder.filter(m => m.group !== "summaries"));
+	let query = $state("");
+	const MANY = 7;
+	const words = $derived(query.trim().toLocaleLowerCase());
+	const found = $derived(words ? inOrder.filter(m => [m.title, m.text, m.detail].some(text => text?.toLocaleLowerCase().includes(words))) : inOrder);
+	const summaries = $derived(found.filter(m => m.group === "summaries"));
+	const facts = $derived(found.filter(m => m.group !== "summaries"));
 	const recalled = $derived(new Set(used.map(u => u.memoryId)));
 	/** People may know a thing differently, or not at all. */
 	const unaware = (m: Memory) => (viewer || m.group !== "knowledge" ? [] : people.filter(p => !all.some(one => one.topic === m.topic && one.who.includes(p.id))));
@@ -176,12 +181,13 @@
 		<section aria-label={t("memory.remember")}>
 			<div class="top">
 				<p class="note" role="status">{working ? t("memory.working") : waiting?.count ? t("memory.waiting", { count: `${waiting.count}${waiting.more ? "+" : ""}` }) : loaded ? t("memory.done") : ""}</p>
-				<OptionsPanel icon="filter" label={t("memory.options")} {settings} onreset={viewer || hidden ? () => ((viewer = ""), (hidden = false)) : undefined} />
+				<FilterMenu label={t("memory.options")} {settings} onreset={viewer || hidden ? () => ((viewer = ""), (hidden = false)) : undefined} />
 			</div>
 			{#if work?.status === "failed"}<p class="problem" role="alert">{explain(work.error)}</p>{/if}
 			<div class="top"><Button disabled={!choice || !channels.length || working || starting} onclick={remember}><Icon name="memory" small />{t("memory.start")}</Button><Hint label={t("memory.aboutCost")} text={t("memory.cost")} /></div>
 		</section>
 		{#if !rooms}<ChapterSummaries {story} />{/if}
+		{#if all.length > MANY}<SearchField bind:value={query} />{/if}
 		{#if summaries.length}
 			<details open>
 				<summary>{t("memory.summaries")} <small>{summaries.length}</small></summary>
@@ -195,7 +201,7 @@
 				<ul aria-label={t("side.memory")}>{#each facts.slice(0, most) as memory (`${memory.kind}:${memory.id}`)}{@render card(memory)}{/each}</ul>
 				{#if facts.length > most}<Button onclick={() => (most += PAGE)}>{t("library.moreImages")}</Button>{/if}
 			{:else if loaded}
-				<p class="note">{t("memory.nothing")}</p>
+				<p class="note">{t(words ? "common.noMatch" : "memory.nothing")}</p>
 			{/if}
 		</details>
 	{/if}
@@ -227,8 +233,7 @@
 	}
 	summary {
 		margin-bottom: var(--space-2);
-		color: var(--text-secondary);
-		font-size: var(--fs-caption);
+		font-size: var(--fs-secondary);
 		font-weight: var(--fw-bold);
 		cursor: pointer;
 	}
@@ -238,7 +243,7 @@
 	ul {
 		display: flex;
 		flex-direction: column;
-		gap: 0.125rem;
+		gap: var(--space-2);
 		margin: 0 0 var(--space-2);
 		padding: 0;
 		list-style: none;
@@ -264,7 +269,7 @@
 	li > button > :global(svg) {
 		flex-shrink: 0;
 		margin-top: 0.1875rem;
-		color: var(--accent);
+		color: var(--text-secondary);
 	}
 	.text {
 		display: -webkit-box;

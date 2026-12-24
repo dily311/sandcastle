@@ -25,7 +25,7 @@
 	<form onsubmit={save}>
 		<TextField label={t("stories.title")} maxlength={200} bind:value={title} />
 		<div>
-			<Button onclick={onclose}>{t("common.cancel")}</Button>
+			<Button look="text" onclick={onclose}>{t("common.cancel")}</Button>
 			<Button look="primary" type="submit" disabled={busy || !title.trim()}>{t("common.save")}</Button>
 		</div>
 	</form>

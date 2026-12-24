@@ -4,6 +4,7 @@
 	import { useApp } from "$/app/state.svelte";
 	import { language, t } from "$/i18n/index.svelte";
 	import Button from "$/ui/Button.svelte";
+	import ConfirmDialog from "$/ui/ConfirmDialog.svelte";
 	import Dialog from "$/ui/Dialog.svelte";
 	import { showError, showInfo } from "$/ui/notices.svelte";
 	import RadioGroup from "$/ui/RadioGroup.svelte";
@@ -97,7 +98,7 @@
 			<p>{t("data.holds", { date: new Date(Number(m.exportedAtMs)).toLocaleString(language(), { dateStyle: "long", timeStyle: "short" }), stories: String(m.storiesCount), people: String(m.peopleCount), events: String(m.eventsCount) })}</p>
 			<RadioGroup label={t("data.how")} value={mode} options={[{ value: "merge", label: t("data.merge") }, { value: "replace", label: t("data.replace") }]} onchange={value => (mode = value)} />
 			<p>{t(mode === "merge" ? "data.mergeHelp" : "data.replaceHelp")}</p>
-			<div class="actions"><Button onclick={() => (found = null)}>{t("common.cancel")}</Button><Button look={mode === "replace" ? "danger" : "primary"} disabled={busy !== null} onclick={restore}>{t(busy === "restore" ? "data.working" : "data.restoreNow")}</Button></div>
+			<div class="actions"><Button look="text" onclick={() => (found = null)}>{t("common.cancel")}</Button><Button look={mode === "replace" ? "danger" : "primary"} disabled={busy !== null} onclick={restore}>{t(busy === "restore" ? "data.working" : "data.restoreNow")}</Button></div>
 		{:else}
 			<form onsubmit={e => (e.preventDefault(), void work("read", "data.readFailed", look))}>
 				<TextField label={t("data.lock")} type="password" autocomplete="off" bind:value={found.passphrase} />
@@ -107,11 +108,9 @@
 	</Dialog>
 {/if}
 {#if resetting}
-	<Dialog title={t("data.reset")} onclose={() => (resetting = false)}>
-		<p>{t("data.resetBody")}</p>
+	<ConfirmDialog title={t("data.reset")} body={t("data.resetBody")} action={t("data.reset")} busy={typed.trim() !== t("data.resetWord") || busy !== null} onconfirm={reset} onclose={() => (resetting = false)}>
 		<TextField label={t("data.resetType", { word: t("data.resetWord") })} bind:value={typed} />
-		<div class="actions"><Button onclick={() => (resetting = false)}>{t("common.cancel")}</Button><Button look="danger" disabled={typed.trim() !== t("data.resetWord") || busy !== null} onclick={reset}>{t("data.reset")}</Button></div>
-	</Dialog>
+	</ConfirmDialog>
 {/if}
 
 <style>

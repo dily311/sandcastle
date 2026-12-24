@@ -3,10 +3,10 @@
 	import type { SnsFeedPostV1_Serialize as Post, StoryRecordV1_Serialize as Story } from "$/lib/bindings";
 	import { language, t } from "$/i18n/index.svelte";
 	import Button from "$/ui/Button.svelte";
-	import Face from "$/ui/Face.svelte";
+	import Thumb from "$/ui/Thumb.svelte";
 	import Icon from "$/ui/Icon.svelte";
 	import { showError } from "$/ui/notices.svelte";
-	import Picker from "$/ui/Picker.svelte";
+	import Select from "$/ui/Select.svelte";
 	import { moment as when } from "$/ui/time";
 	import { useApp } from "../state.svelte";
 
@@ -68,14 +68,14 @@
 
 <div class="feed">
 	<form onsubmit={post}>
-		<Picker label={t("feed.as")} value={author} options={people.map(p => ({ value: p.id, label: p.name, person: p }))} onchange={id => (author = id)} />
+		<Select fill label={t("feed.as")} value={author} options={people.map(p => ({ value: p.id, label: p.name, person: p }))} onchange={id => (author = id)} />
 		<textarea rows="2" aria-label={t("feed.write")} placeholder={t("feed.write")} bind:value={text}></textarea>
 		<Button type="submit" disabled={!text.trim()}>{t("feed.post")}</Button>
 	</form>
 	{#each posts as one (one.event.seq)}
 		{@const person = app.person(one.event.actorId)}
 		<article>
-			<header>{#if person}<Face {person} size="1.75rem" />{/if}<b>{person?.name ?? one.event.actorName}</b><time>{when(Number(one.event.atMs), language())}</time></header>
+			<header>{#if person}<Thumb {person} size="1.75rem" />{/if}<b>{person?.name ?? one.event.actorName}</b><time>{when(Number(one.event.atMs), language())}</time></header>
 			<p>{one.event.body}</p>
 			<div class="tools">
 				<button type="button" aria-pressed={likes(one).includes(author)} onclick={() => write(() => commands.surfaceSnsReactV1({ storyId: story.id, postSeq: one.event.seq, actorId: author, reaction: LIKE }))}><Icon name="heart" small />{t("feed.like")}{likes(one).length ? ` ${likes(one).length}` : ""}</button>

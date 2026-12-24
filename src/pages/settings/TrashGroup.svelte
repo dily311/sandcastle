@@ -3,7 +3,7 @@
 	import { useApp } from "$/app/state.svelte";
 	import { language, t } from "$/i18n/index.svelte";
 	import Button from "$/ui/Button.svelte";
-	import Dialog from "$/ui/Dialog.svelte";
+	import ConfirmDialog from "$/ui/ConfirmDialog.svelte";
 	import IconButton from "$/ui/IconButton.svelte";
 	import { showError } from "$/ui/notices.svelte";
 	import { ago } from "$/ui/time";
@@ -57,10 +57,7 @@
 {#if things.length}<div class="all"><Button look="danger" onclick={() => (purging = { only: null })}>{t("trash.purgeAll")}</Button></div>{/if}
 
 {#if purging}
-	<Dialog title={t("trash.purgeTitle")} onclose={() => (purging = null)}>
-		<p>{purging.only ? t("trash.purgeOne", { name: purging.only.label }) : t("trash.purgeBody", { count: String(things.length) })}</p>
-		<div class="confirm"><Button onclick={() => (purging = null)}>{t("common.cancel")}</Button><Button look="danger" onclick={purge}>{t("stories.deleteConfirm")}</Button></div>
-	</Dialog>
+	<ConfirmDialog title={t("trash.purgeTitle")} body={purging.only ? t("trash.purgeOne", { name: purging.only.label }) : t("trash.purgeBody", { count: String(things.length) })} action={t("stories.deleteConfirm")} onconfirm={purge} onclose={() => (purging = null)} />
 {/if}
 
 <style>
@@ -93,10 +90,5 @@
 	.all {
 		padding: var(--space-2) 0 var(--space-3);
 		--bg-sunken: var(--bg-main);
-	}
-	.confirm {
-		display: flex;
-		justify-content: flex-end;
-		gap: var(--space-2);
 	}
 </style>

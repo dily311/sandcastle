@@ -6,7 +6,7 @@
 	import { paletteOf, themeFrom, themeOf } from "$/app/themes";
 	import { t } from "$/i18n/index.svelte";
 	import Button from "$/ui/Button.svelte";
-	import Dialog from "$/ui/Dialog.svelte";
+	import ConfirmDialog from "$/ui/ConfirmDialog.svelte";
 	import Icon from "$/ui/Icon.svelte";
 	import type { MenuItem } from "$/ui/Menu.svelte";
 	import { showError } from "$/ui/notices.svelte";
@@ -90,10 +90,7 @@
 	</Section>
 {/if}
 {#if removing}
-	<Dialog title={t("people.deleteTitle", { name: removing.name })} onclose={() => (removing = null)}>
-		<p>{t(app.settings?.deletePermanently ? "theme.deletePermanentBody" : "theme.deleteBody")}</p>
-		<div class="confirm"><Button onclick={() => (removing = null)}>{t("common.cancel")}</Button><Button look="danger" onclick={remove}>{t("stories.deleteConfirm")}</Button></div>
-	</Dialog>
+	<ConfirmDialog title={t("people.deleteTitle", { name: removing.name })} body={t(app.settings?.deletePermanently ? "theme.deletePermanentBody" : "theme.deleteBody")} action={t("stories.deleteConfirm")} onconfirm={remove} onclose={() => (removing = null)} />
 {/if}
 
 <style>
@@ -107,10 +104,5 @@
 		gap: var(--space-2);
 		padding-top: var(--space-3);
 		--bg-sunken: var(--bg-main);
-	}
-	.confirm {
-		display: flex;
-		justify-content: flex-end;
-		gap: var(--space-2);
 	}
 </style>

@@ -24,7 +24,7 @@
 	}
 	h2 {
 		font-size: var(--fs-subsection-heading);
-		font-weight: var(--fw-heavy);
+		font-weight: var(--fw-medium);
 	}
 	p {
 		margin: var(--space-1) 0 var(--space-5);

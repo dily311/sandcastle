@@ -20,6 +20,11 @@
 		return person && assetsOf(person).expressions.find(e => e.label.toLowerCase() === label?.toLowerCase())?.blobSha256;
 	};
 	const stickerOf = ({ pack, label }: { pack: string; label: string }) => app.library.all("sticker_pack").filter(p => p.name === pack).flatMap(stickersOf).find(s => s.label === label)?.blobSha256;
+	/** Choices that follow each other stand in one frame. */
+	const choicesFrom = (nodes: Node[], from: number) => {
+		const end = nodes.findIndex((n, i) => i > from && n.kind !== "choice");
+		return nodes.slice(from, end < 0 ? undefined : end);
+	};
 	const share = (props: Node["props"]) => {
 		const [value, max] = [Number(props.value), Number(props.max || 100)];
 		return max > 0 ? Math.min(100, Math.max(0, (value / max) * 100)) : 0;
@@ -61,15 +66,23 @@
 			<span class="words" class:bold={"bold" in props && props.bold !== "false"} class:italic={"italic" in props && props.italic !== "false"} class:muted={"muted" in props && props.muted !== "false"} class:small={props.size === "small"} class:large={props.size === "large"} class:center={props.align === "center"} class:end={props.align === "end"}>{text}{@render draw(children)}</span>
 		{:else if kind === "image"}
 			{@const sha = pictureOf(props.label)}
-			{#if sha}<div class="picture"><Picture sha256={sha} /></div>{:else if props.alt}<span class="words muted">{props.alt}</span>{/if}
+			{#if sha}<div class="picture"><Picture sha256={sha} among={[{ sha256: sha, name: props.label }]} /></div>{:else if props.alt}<span class="words muted">{props.alt}</span>{/if}
 		{:else if kind === "badge"}
 			{#if text}<span class="badge {toneOf(props.tone)}">{text}</span>{/if}
 		{:else if kind === "bar"}
 			<div class="bar {toneOf(props.tone)}"><span>{props.label}</span><span>{props.value} / {props.max || 100}</span><progress max="100" value={share(props)} aria-label={props.label}></progress></div>
 		{:else if kind === "divider"}
 			<hr />
-		{:else if kind === "choice" && (onchoose || chosen === null || chosen === text)}
-			<button type="button" class="choice" class:chosen={chosen === text} disabled={!onchoose} onclick={() => onchoose?.(text)}>{#if children.length}{@render draw(children)}{:else}{text}{/if}</button>
+		{:else if kind === "choice" && nodes[i - 1]?.kind !== "choice"}
+			{@const all = choicesFrom(nodes, i)}
+			{@const open = all.filter(one => onchoose || chosen === null || chosen === one.text)}
+			{#if open.length}
+				<ol class="choices">
+					{#each open as one (one)}
+						<li><button type="button" class:chosen={chosen === one.text} disabled={!onchoose} onclick={() => onchoose?.(one.text)}><span class="no" aria-hidden="true">{all.indexOf(one) + 1}</span><span>{#if one.children.length}{@render draw(one.children)}{:else}{one.text}{/if}</span></button></li>
+					{/each}
+				</ol>
+			{/if}
 		{/if}
 	{/each}
 {/snippet}
@@ -80,7 +93,7 @@
 	.rendered {
 		display: flex;
 		flex-direction: column;
-		gap: var(--space-2);
+		gap: var(--space-25);
 	}
 	.box {
 		--tone: var(--bg-active);
@@ -184,7 +197,8 @@
 		--tone: var(--accent);
 	}
 	.picture :global(img) {
-		max-width: min(100%, 16rem);
+		max-width: 100%;
+		max-height: 32.5rem;
 		border-radius: var(--radius-sm);
 	}
 	.phone-card {
@@ -220,23 +234,40 @@
 		border: 0;
 		background: var(--bg-active);
 	}
-	.choice {
-		padding: var(--space-3) var(--space-4);
+	.choices {
+		margin: var(--space-2) 0 0;
+		padding: var(--space-1);
+		border: 1px solid var(--line);
+		border-radius: var(--radius-md);
+		list-style: none;
+	}
+	.choices button {
+		display: flex;
+		align-items: baseline;
+		gap: var(--space-4);
+		width: 100%;
+		padding: 0.4375rem 0.6875rem;
 		border: 0;
-		border-radius: var(--radius-sm);
-		background: var(--bg-sunken);
+		border-radius: var(--radius-item);
+		background: transparent;
 		font-family: var(--font-story);
-		font-size: var(--fs-secondary);
+		font-size: var(--fs-body);
 		text-align: left;
 	}
-	.choice:hover:enabled {
-		background: var(--accent-soft);
+	.choices button:hover:enabled {
+		background: var(--bg-hover);
 	}
-	.choice:disabled {
+	.choices button:disabled {
 		color: var(--text-secondary);
+		opacity: 1;
 	}
-	.chosen:disabled {
-		background: var(--accent-soft);
+	.choices button.chosen {
 		color: var(--text-primary);
+	}
+	.no {
+		color: var(--text-secondary);
+		font-family: var(--font-ui);
+		font-size: var(--fs-caption);
+		font-weight: var(--fw-medium);
 	}
 </style>

@@ -1,20 +1,19 @@
 <script lang="ts">
 	import type { Snippet } from "svelte";
 
-	let { title, body, children }: { title: string; body?: string; children?: Snippet } = $props();
+	/** `large` is a page that has nothing yet. `actions` stand beside each other, and the rest under them. */
+	let { title, body, large = false, actions, children }: { title: string; body?: string; large?: boolean; actions?: Snippet; children?: Snippet } = $props();
 </script>
 
-<div>
-	<svg viewBox="0 0 120 12" preserveAspectRatio="none" aria-hidden="true">
-		<path d="M2 6c8-6 12 6 20 0s12-6 20 0 12 6 20 0 12-6 20 0 12 6 20 0 12-6 16 0" />
-	</svg>
+<div class="empty" class:large>
 	<h2>{title}</h2>
 	{#if body}<p>{body}</p>{/if}
+	{#if actions}<div class="actions">{@render actions()}</div>{/if}
 	{@render children?.()}
 </div>
 
 <style>
-	div {
+	.empty {
 		display: flex;
 		flex: 1;
 		flex-direction: column;
@@ -24,16 +23,24 @@
 		padding: var(--space-8) var(--space-5);
 		text-align: center;
 	}
-	svg {
-		width: 7.5rem;
-		height: 0.75rem;
-		fill: none;
-		stroke: var(--text-secondary);
-		stroke-width: 1.5;
-	}
 	h2 {
 		font-size: var(--fs-subsection-heading);
-		font-weight: var(--fw-heavy);
+		font-weight: var(--fw-medium);
+	}
+	.large {
+		gap: var(--space-5);
+	}
+	.large h2 {
+		font-family: var(--font-story);
+		font-size: var(--fs-name);
+		font-weight: var(--fw-bold);
+		letter-spacing: -0.02em;
+	}
+	.actions {
+		display: flex;
+		flex-wrap: wrap;
+		justify-content: center;
+		gap: var(--space-2);
 	}
 	p {
 		max-width: 36ch;

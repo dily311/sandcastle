@@ -3,7 +3,7 @@
 	import { t } from "$/i18n/index.svelte";
 	import Button from "$/ui/Button.svelte";
 	import Dialog from "$/ui/Dialog.svelte";
-	import Face from "$/ui/Face.svelte";
+	import Thumb from "$/ui/Thumb.svelte";
 	import Switch from "$/ui/Switch.svelte";
 	import { byName } from "./listing.svelte";
 	import { useApp } from "./state.svelte";
@@ -25,7 +25,7 @@
 					onclick={() => {
 						void app.addCast(story.id, person.id, told);
 						onclose();
-					}}><Face {person} size="1.5rem" />{person.name}</Button
+					}}><Thumb {person} size="1.5rem" />{person.name}</Button
 				>
 			{/each}
 		</div>

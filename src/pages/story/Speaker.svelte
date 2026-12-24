@@ -1,37 +1,69 @@
 <script lang="ts">
 	import type { Snippet } from "svelte";
 	import type { PersonRecordV1_Serialize as Person } from "$/lib/bindings";
-	import Face from "$/ui/Face.svelte";
+	import Thumb from "$/ui/Thumb.svelte";
 
-	/** A face in its own column, and beside it the name with what they say. */
-	let { person, name = person?.name, tools, children }: { person: Person | undefined; name?: string | null; tools?: Snippet; children: Snippet } = $props();
+	/** Who speaks, on a line of its own, and under it what they say. */
+	let { person, name = person?.name, number = null, tools, children }: { person: Person | undefined; name?: string | null; /** Counted over the whole story. */ number?: number | null; tools?: Snippet; children: Snippet } = $props();
 </script>
 
-<div class="line">
-	{#if person}<Face {person} size="1.625rem" />{/if}
-	<div class="words">
-		{#if name || tools}<div class="head">{#if name}<b>{name}</b>{/if}{@render tools?.()}</div>{/if}
-		{@render children()}
+{#if name || number !== null || tools}
+	<div class="head">
+		{#if person}<span class="face"><Thumb {person} size="var(--speaker-face, 2rem)" /></span>{/if}
+		{#if name}<b>{name}</b>{/if}
+		{#if number !== null}<small>#{number}</small>{/if}
+		{#if tools}<span class="tools">{@render tools()}</span>{/if}
 	</div>
-</div>
+{/if}
+<div class="content">{@render children()}</div>
 
 <style>
-	.line {
-		display: flex;
-		gap: var(--space-2);
-	}
-	.words {
-		flex: 1;
-		min-width: 0;
-	}
 	.head {
 		display: flex;
 		align-items: center;
-		gap: var(--space-1);
-		min-height: 1.625rem;
-		margin-bottom: var(--space-1);
+		gap: 0.5625rem;
+		min-height: 2rem;
+		margin-bottom: var(--space-25);
 	}
 	b {
-		font-size: var(--fs-secondary);
+		overflow: hidden;
+		font-size: var(--fs-body);
+		font-weight: var(--fw-medium);
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+	small {
+		color: var(--text-tertiary);
+		font-size: var(--fs-caption);
+	}
+	/* In bubbles, what is said stands beside the face. */
+	:global(:is([data-style="bubble"], [data-style="messenger"])) .head {
+		position: relative;
+		min-height: 2.375rem;
+		margin-bottom: 0;
+		padding-left: 3.125rem;
+	}
+	:global(:is([data-style="bubble"], [data-style="messenger"])) .face {
+		position: absolute;
+		left: 0;
+	}
+	:global(:is([data-style="bubble"], [data-style="messenger"])) small {
+		position: absolute;
+		top: 100%;
+		left: 0;
+		width: 2.375rem;
+		text-align: center;
+	}
+	:global(:is([data-style="bubble"], [data-style="messenger"])) .content {
+		padding-left: 3.125rem;
+	}
+	.face {
+		display: inline-flex;
+	}
+	.tools {
+		display: inline-flex;
+		align-items: center;
+		min-width: 0;
+		margin-left: auto;
 	}
 </style>

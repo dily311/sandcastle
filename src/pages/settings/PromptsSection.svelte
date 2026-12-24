@@ -3,7 +3,7 @@
 	import { useApp } from "$/app/state.svelte";
 	import { t } from "$/i18n/index.svelte";
 	import Button from "$/ui/Button.svelte";
-	import Dialog from "$/ui/Dialog.svelte";
+	import ConfirmDialog from "$/ui/ConfirmDialog.svelte";
 	import Icon from "$/ui/Icon.svelte";
 	import IconButton from "$/ui/IconButton.svelte";
 	import Switch from "$/ui/Switch.svelte";
@@ -57,10 +57,7 @@
 	{/if}
 </Section>
 {#if resetting}
-	<Dialog title={t("prompts.reset")} onclose={() => (resetting = false)}>
-		<p>{t("prompts.resetBody")}</p>
-		<div class="confirm"><Button onclick={() => (resetting = false)}>{t("common.cancel")}</Button><Button look="danger" onclick={reset}>{t("common.reset")}</Button></div>
-	</Dialog>
+	<ConfirmDialog title={t("prompts.reset")} body={t("prompts.resetBody")} action={t("common.reset")} onconfirm={reset} onclose={() => (resetting = false)} />
 {/if}
 
 <style>
@@ -110,11 +107,6 @@
 		font-size: var(--fs-secondary);
 		line-height: 1.6;
 		resize: vertical;
-	}
-	.confirm {
-		display: flex;
-		justify-content: flex-end;
-		gap: var(--space-2);
 	}
 	p {
 		color: var(--text-secondary);

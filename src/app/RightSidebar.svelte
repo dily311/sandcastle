@@ -22,15 +22,15 @@
 	const { layout, router } = app;
 	const all = [
 		{ id: "overview", icon: "general", view: null },
+		{ id: "context", icon: "gauge", view: Context },
 		{ id: "chapters", icon: "list", view: Chapters },
 		{ id: "timeline", icon: "branch", view: Branches },
-		{ id: "cast", icon: "characters", view: Cast },
 		{ id: "memory", icon: "memory", view: Memories },
-		{ id: "phone", icon: "phone", view: Phone },
-		{ id: "status", icon: "status", view: Status },
-		{ id: "context", icon: "gauge", view: Context },
 		{ id: "pictures", icon: "image", view: Pictures },
+		{ id: "cast", icon: "characters", view: Cast },
+		{ id: "status", icon: "status", view: Status },
 		{ id: "appearance", icon: "theme", view: Appearance },
+		{ id: "phone", icon: "phone", view: Phone },
 	] as const;
 	type Tab = (typeof all)[number]["id"];
 	const tab = $derived<Tab>(all.find(one => one.id === app.panel)?.id ?? "overview");
@@ -57,6 +57,8 @@
 	);
 	const Current = $derived(tabs.find(one => one.id === tab)?.view);
 	const id = $props.id();
+	/** Panels with something of their own beside the title, or none. */
+	const titled: Tab[] = ["context", "chapters", "phone"];
 
 	$effect(() => void app.library.open(story.id));
 	function onkeydown(e: KeyboardEvent) {
@@ -81,6 +83,7 @@
 	{#if layout.narrow}<IconButton icon="close" label={t("side.close")} onclick={() => router.closeDrawer()} />{/if}
 	</div>
 	<div class="content" role="tabpanel" id="{id}-panel" aria-labelledby="{id}-{tab}">
+		{#if !titled.includes(tab)}<h2>{t(`side.${tab}`)}</h2>{/if}
 		{#key story.id}
 			{#if tab === "phone"}<Phone {story} bare={layout.narrow} />{:else if Current}<Current {story} />{:else}<Overview {story} onpreset={() => (app.panel = "context")} />{/if}
 		{/key}
@@ -99,7 +102,7 @@
 		flex-shrink: 0;
 		align-items: center;
 		height: var(--topbar-height);
-		padding: 0 var(--space-2);
+		padding: 0 var(--space-4);
 	}
 	.tabs {
 		display: flex;
@@ -114,10 +117,10 @@
 		min-width: 0;
 		place-items: center;
 		max-width: 2.5rem;
-		height: 2.125rem;
+		height: var(--control-height);
 		padding: 0;
 		border: 0;
-		border-radius: var(--radius-sm);
+		border-radius: var(--radius-item);
 		background: transparent;
 		color: var(--text-secondary);
 	}
@@ -129,7 +132,12 @@
 		color: var(--text-primary);
 	}
 	.held {
-		background: var(--accent-soft);
+		background: var(--bg-active);
+	}
+	h2 {
+		padding: var(--space-2) var(--space-4) 0;
+		font-size: var(--fs-subsection-heading);
+		font-weight: var(--fw-bold);
 	}
 	.content {
 		flex: 1;

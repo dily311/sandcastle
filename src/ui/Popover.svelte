@@ -1,10 +1,11 @@
 <script lang="ts">
 	import type { Snippet } from "svelte";
-	import { textScale } from "$/app/layout.svelte";
+	import BottomSheet from "./BottomSheet.svelte";
 	import Icon from "./Icon.svelte";
 	import IconButton from "./IconButton.svelte";
 	import type { IconName } from "./icons";
 	import { opened } from "./overlays";
+	import { isNarrow, textScale } from "./screen";
 
 	interface Props {
 		label: string;
@@ -15,29 +16,39 @@
 		onkeydown?: (e: KeyboardEvent, panel: HTMLElement) => void;
 		/** Opens over the button when there is room, so that what is below stays readable. */
 		above?: boolean;
+		/** Lines up with the left side of the button. */
+		start?: boolean;
+		look?: "plain" | "small" | "add" | "photo";
+		/** Something set inside is in force. */
+		pressed?: boolean;
+		/** Opened only from elsewhere, with `openAt`. */
+		hidden?: boolean;
 		/** What the button shows. Then it is as wide as its place, and so is the panel. */
 		button?: Snippet;
 		onopen?: () => void;
 		children: Snippet<[close: () => void]>;
 	}
-	let { label, icon, role, changes = false, above: over = false, button: face, onopen, onkeydown, children }: Props = $props();
+	let { label, icon, role, changes = false, above: over = false, start = false, look = "plain", pressed, hidden = false, button: face, onopen, onkeydown, children }: Props = $props();
 	const GAP = 4;
 	const EDGE = 8;
 	/** Narrower lists cut off most names. */
-	const NARROWEST = 256;
+	const NARROWEST = 160;
 	let open = $state(false);
+	let sheet = $state(false);
 	let button = $state<HTMLButtonElement>();
 	/** Where it was asked for with the right button, in place of the button. */
 	let spot = $state.raw<{ x: number; y: number } | null>(null);
 
 	export function openAt(x: number, y: number) {
 		spot = { x, y };
+		sheet = isNarrow();
 		open = true;
 		onopen?.();
 	}
 
 	function toggle() {
 		spot = null;
+		sheet = isNarrow();
 		open = !open;
 		if (open) onopen?.();
 	}
@@ -56,7 +67,8 @@
 			const up = over ? panel.scrollHeight < above : above > below && (changes || panel.scrollHeight > below);
 			const room = face ? Math.min(Math.max(box.width, NARROWEST * textScale()), window.innerWidth - 2 * EDGE) : wide;
 			if (face) panel.style.width = `${room}px`;
-			panel.style.right = `${Math.max(EDGE, Math.min(window.innerWidth - box.right, window.innerWidth - EDGE - room))}px`;
+			const right = start && !spot ? window.innerWidth - box.left - room : window.innerWidth - box.right;
+			panel.style.right = `${Math.max(EDGE, Math.min(right, window.innerWidth - EDGE - room))}px`;
 			panel.style.top = up ? "auto" : `${box.bottom + GAP}px`;
 			panel.style.bottom = up ? `${window.innerHeight - box.top + GAP}px` : "auto";
 			// Not under the system bars.
@@ -85,14 +97,18 @@
 	let panel = $state<HTMLElement | null>(null);
 </script>
 
-<svelte:window onpointerdown={e => open && !inside(e, panel) && hide()} onscrollcapture={e => open && movesButton(e) && hide()} />
+<svelte:window onpointerdown={e => open && !sheet && !inside(e, panel) && hide()} onscrollcapture={e => open && !sheet && movesButton(e) && hide()} />
 
-{#if face}
+{#if hidden}
+	<span hidden></span>
+{:else if face}
 	<button type="button" class="wide" aria-label={label} title={label} aria-haspopup={role} aria-expanded={open} bind:this={button} onclick={toggle}>{@render face()}<Icon name={icon} small /></button>
 {:else}
-	<IconButton {icon} {label} aria-haspopup={role} aria-expanded={open} bind:element={button} onclick={toggle} />
+	<IconButton {icon} {label} {look} aria-pressed={pressed} aria-haspopup={role} aria-expanded={open} bind:element={button} onclick={toggle} />
 {/if}
-{#if open}
+{#if open && sheet}
+	<BottomSheet {label} {role} {onkeydown} onclose={() => hide(true)}>{@render children(() => hide(true))}</BottomSheet>
+{:else if open}
 	<div
 		class="panel"
 		{role}
@@ -120,13 +136,12 @@
 		gap: var(--space-2);
 		width: 100%;
 		min-width: 0;
-		height: 2.25rem;
-		padding: 0 0.625rem 0 var(--space-3);
-		border: 0;
+		height: var(--field-height);
+		padding: 0 var(--space-25) 0 var(--content-inset);
+		border: 1px solid var(--edge);
 		border-radius: var(--radius-sm);
-		background: var(--field, var(--bg-main));
+		background: var(--field, var(--bg-sunken));
 		font-size: var(--fs-secondary);
-		font-weight: var(--fw-medium);
 	}
 	.wide:hover {
 		background: var(--bg-hover);
@@ -139,14 +154,20 @@
 		inset: auto;
 		min-width: 10rem;
 		margin: 0;
-		padding: var(--space-1);
+		padding: var(--space-15);
 		overflow-y: auto;
 		overscroll-behavior: contain;
 		border: 0;
-		border-radius: var(--radius-sm);
-		background: var(--bg-main);
+		border-radius: var(--radius-md);
+		background: var(--bg-raised);
 		box-shadow: var(--shadow-popover);
-		color: inherit;
+		color: var(--text-primary);
+		--field: var(--bg-field);
+		--row: var(--row-height);
+		--row-font: var(--fs-secondary);
+	}
+	.panel[role="menu"] {
+		width: var(--menu-width);
 	}
 	.panel:focus {
 		outline: 0;

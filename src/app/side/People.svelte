@@ -1,5 +1,5 @@
 <script lang="ts">
-	import Face from "$/ui/Face.svelte";
+	import Thumb from "$/ui/Thumb.svelte";
 	import { useApp } from "../state.svelte";
 
 	/** Small overlapping faces. */
@@ -9,7 +9,7 @@
 </script>
 
 {#if people.length}
-	<span>{#each people.slice(0, 5) as person (person.id)}<Face {person} size="1.25rem" />{/each}<i>{people.map(p => p.name).join(", ")}</i></span>
+	<span>{#each people.slice(0, 5) as person (person.id)}<Thumb {person} size="1.25rem" />{/each}<i>{people.map(p => p.name).join(", ")}</i></span>
 {/if}
 
 <style>

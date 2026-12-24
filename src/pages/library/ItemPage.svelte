@@ -11,7 +11,7 @@
 	import Button from "$/ui/Button.svelte";
 	import Icon from "$/ui/Icon.svelte";
 	import Menu, { type MenuItem } from "$/ui/Menu.svelte";
-	import TextField from "$/ui/TextField.svelte";
+	import SearchField from "$/ui/SearchField.svelte";
 	import CardEditor from "./CardEditor.svelte";
 	import PanelEditor from "./PanelEditor.svelte";
 	import QuickReplyEditor from "./QuickReplyEditor.svelte";
@@ -29,7 +29,7 @@
 		<p>{t("side.presetShared")}</p>
 		<div class="sheet"><Panel><PresetEditor preset={item} /></Panel></div>
 	{:else if item.kind === "lorebook"}
-		<TextField label={t("lore.search")} bare type="search" placeholder={t("lore.search")} bind:value={query} />
+		<SearchField label={t("lore.search")} bind:value={query} />
 		<div class="lore"><LoreBook book={item} words={query.trim().toLocaleLowerCase()} /></div>
 	{:else if item.kind === "regex"}
 		<p>{t("library.regexHelp")}</p>
@@ -57,7 +57,7 @@
 	h2 {
 		overflow: hidden;
 		font-size: var(--fs-section-heading);
-		font-weight: var(--fw-heavy);
+		font-weight: var(--fw-medium);
 		text-overflow: ellipsis;
 	}
 	p {

@@ -1,5 +1,5 @@
 import { Tween } from "svelte/motion";
-import { textScale } from "./layout.svelte";
+import { textScale } from "$/ui/screen";
 import type { Router, Side } from "./router.svelte";
 
 /** Movement before a touch counts as a direction. */
@@ -8,7 +8,7 @@ const SLOP = 10;
 const FLICK = { speed: 0.4, distance: 30, pause: 100 };
 
 /** The right one is full of details, so it takes the whole screen. */
-const drawerWidth = (side: Side) => (side === "right" ? window.innerWidth : Math.min(window.innerWidth * 0.86, 320 * textScale()));
+const drawerWidth = (side: Side) => (side === "right" ? window.innerWidth : Math.min(window.innerWidth * 0.86, 304 * textScale()));
 
 /** Leaves the touch to whatever already uses it. */
 function taken(target: EventTarget | null): boolean {

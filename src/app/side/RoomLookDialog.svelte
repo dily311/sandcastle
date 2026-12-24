@@ -5,7 +5,7 @@
 	import Dialog from "$/ui/Dialog.svelte";
 	import Icon from "$/ui/Icon.svelte";
 	import Picture from "$/ui/Picture.svelte";
-	import { pick } from "../files";
+	import { choosePicture } from "../choosing.svelte";
 	import { assetsOf, roomLook, withRoom, type RoomLook } from "../people";
 	import { useApp } from "../state.svelte";
 
@@ -26,8 +26,7 @@
 		),
 	]);
 	async function upload() {
-		const [file] = await pick("image/*", false);
-		const sha = file && (await app.savePicture(file));
+		const sha = await choosePicture(look.image ?? null);
 		if (sha) await change({ image: sha });
 	}
 </script>

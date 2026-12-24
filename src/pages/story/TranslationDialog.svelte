@@ -25,7 +25,7 @@
 	<div><span aria-hidden="true">{t("translate.into")}</span><Select label={t("translate.into")} value={language} options={languages.map(value => ({ value, label: t(`translate.${value}`) }))} onchange={next => (language = next)} /></div>
 	<div><span aria-hidden="true">{t("settings.providers")}</span><Select label={t("settings.providers")} value={profileId} options={app.providers.list.map(p => ({ value: p.id, label: `${p.name} · ${p.defaultModel}` }))} onchange={next => (profileId = next)} /></div>
 	<div class="actions">
-		<Button onclick={onclose}>{t("common.cancel")}</Button>
+		<Button look="text" onclick={onclose}>{t("common.cancel")}</Button>
 		<Button look="primary" disabled={!profileId} onclick={turnOn}>{t("translate.turnOn")}</Button>
 	</div>
 </Dialog>

@@ -1,87 +1,264 @@
-/* Sandcastle v3 design tokens.
-   Usage: import once (e.g. in app.css). On <html>, or on any part that previews a theme, set both:
-     data-theme = "sketchbook" (default) | "blush" | "kakao"   -> which palette
-     data-mode  = "light" (default) | "dark"          -> light or dark version of it
-   Every theme defines the same color variables below, so components never change: grounds and text,
-   the accent, and eight hues, each strong (--red) and soft (--red-soft).
-   To add a theme: copy one theme's two blocks, rename the data-theme value, change the colors. */
+/* Sandcastle v3 design tokens. 1rem is 16px. Parts take every color and size from here.
+   On <html>, or on any part that previews a theme, set both:
+     data-theme = "sketchbook" (default) | "sky" | "blush" | "kakao"
+     data-mode  = "light" (default) | "dark"
+   To add a theme: copy one theme's two blocks, rename the data-theme value, change the colors.
+   What a theme leaves out is made from its other colors at the end of this file. */
 
 :root {
   /* Typography */
-  --font-ui: 'Plus Jakarta Sans Variable', 'Pretendard Variable', system-ui, sans-serif;
-  --font-heading: 'Plus Jakarta Sans Variable', 'Pretendard Variable', system-ui, sans-serif;
-  --font-story: 'Plus Jakarta Sans Variable', 'Pretendard Variable', system-ui, sans-serif;
+  --font-ui: 'IBM Plex Sans KR', 'Pretendard Variable', system-ui, sans-serif;
+  --font-heading: 'Gowun Batang', 'Pretendard Variable', serif;
+  --font-story: 'Gowun Batang', 'Pretendard Variable', serif;
   --font-mono: Consolas, ui-monospace, monospace;
   --font-serif: 'Noto Serif KR', 'Nanum Myeongjo', Batang, 'Noto Serif CJK KR', Georgia, serif; /* offered per story */
-  --fs-display: 2.5rem;
-  --fs-page-heading: 2.25rem;
+  --fs-display: 2.75rem;
+  --fs-page-heading: 2rem;
   --fs-section-heading: 1.5rem;
-  --fs-subsection-heading: 1.125rem;
+  --fs-subsection-heading: 1rem;
+  --fs-story-normal: 1.125rem;
+  --fs-story: var(--fs-story-normal);
   --fs-body: 1rem;
-  --fs-story: 1.03rem;
+  --fs-row: 0.9375rem;
+  --fs-hero: 2.25rem;
+  --fs-name: 1.875rem;
+  --fs-card-title: 1.25rem;
   --fs-secondary: 0.875rem;
-  --fs-caption: 0.75rem;
+  --fs-caption: 0.8125rem;
+  --fs-control: var(--fs-caption);
+  --fs-badge: 0.75rem;
+  --fs-clock: 5.75rem;
+  --fs-field: var(--fs-secondary);
   --fw-regular: 400;
+  --fw-control: 500;
   --fw-medium: 600;
   --fw-bold: 700;
-  --fw-heavy: 800;
   --lh-ui: 1.5;
-  --lh-story: 1.8;
+  --lh-story: 2.05;
+  --lh-prose: 1.8;
 
   /* Spacing */
+  --space-05: 0.125rem;
   --space-1: 0.25rem;
+  --space-15: 0.375rem;
   --space-2: 0.5rem;
+  --space-25: 0.625rem;
   --space-3: 0.75rem;
+  --space-35: 0.875rem;
   --space-4: 1rem;
   --space-5: 1.25rem;
   --space-6: 1.5rem;
   --space-8: 2rem;
   --space-10: 2.75rem;
+  --icon-gap: 0.4375rem;
+  /* Two lines every page keeps. Pictures, cards and fields stand on the first. Words and bare icons stand on the second. */
+  --page-gutter: 1.5rem;
+  --content-inset: 0.6875rem;
+  --section-gap: 2.25rem;
+  /* Put on the first or last bare icon button of a row, so that its icon and not its box stands on the second line. */
+  --bare-shift: calc(var(--content-inset) - (var(--control-height) - var(--icon-size)) / 2);
+  --page-side: 1.5rem;
+  --message-gap: 2.875rem;
 
   /* Radii */
+  --radius-2xs: 0.25rem;
+  --radius-xs: 0.375rem;
   --radius-sm: 0.5rem;
+  --radius-item: 0.625rem;
+  --radius-card: 0.75rem;
   --radius-md: 0.875rem;
-  --radius-round: 50%; /* avatars and choice numbers only, never buttons */
+  --radius-lg: 1rem;
+  --radius-sheet: 1.25rem;
+  --radius-app: 1.0625rem;
+  --radius-widget: 1.375rem;
+  --radius-dock: 1.875rem;
+  --radius-phone: 2.5rem;
+  --radius-pill: 999px;
+  --radius-round: 50%;
 
   /* Icons */
-  --icon-size: 1.125rem;
+  --icon-size: 1.0625rem;
   --icon-size-sm: 0.9375rem;
+  --icon-size-row: 1rem;
+  --icon-size-lg: 1.3125rem;
   --icon-stroke: 1.75;
   --sticker-size: 1.625rem;
 
-  /* Component dimensions */
-  --control-height: 2rem;
+  /* Controls */
+  --control-height: 1.875rem;
+  --control-height-sm: 1.625rem;
+  --control-height-lg: 2.625rem;
+  --field-height: 2rem;
+  --row-height: 1.875rem;
+  --option-height: 2.25rem;
+  --sheet-row-height: 2.875rem;
+  --chip-height: 1.75rem;
+  --badge-height: 1.25rem;
+  --switch-width: 2rem;
+  --switch-height: 1.125rem;
+  /* What a finger can hit, however small the button looks. */
   --touch-target: 2.75rem;
-  --topbar-height: 3.5rem;
-  --sidebar-left-width: 17rem;
-  --sidebar-right-width: 21.25rem;
-  --narrative-max-width: 41.25rem;
-  --choice-min-height: 6rem;
-  --mobile-breakpoint: 900px; /* reference only: media queries can't read variables */
 
-  /* Shadows (use sparingly) */
-  --shadow-popover: 0 2px 6px rgba(60, 30, 20, 0.12);
+  /* Rows */
+  --list-row-height: 3.25rem;
+  --media-row-height: 4.25rem;
+  --setting-row-height: 3.5rem;
+
+  /* Bars */
+  --topbar-height: 4rem;
+  --phone-bar-height: 2.875rem;
+  --composer-height: 3rem;
+  --composer-button: 2.5rem;
+
+  /* Columns */
+  --main-min: 22.5rem;
+  --narrative-max-width: 42.5rem;
+  --nav-pane-width: 15rem;
+  --list-pane-width: 22rem;
+  --home-side-width: 21.25rem;
+  --toc-width: 12.5rem;
+  --edit-side-width: 16.5rem;
+  --edit-max-width: 43.25rem;
+  --profile-max-width: 59.5rem;
+  --drawer-width: min(20rem, calc(100vw - 4.5rem));
+
+  /* Cards: the least width of a column, and the shape of the picture */
+  --story-card-min: 12.25rem;
+  --person-card-min: 11rem;
+  --game-card-min: 20rem;
+  --face-card-min: 9.375rem;
+  --sticker-card-min: 8rem;
+  --theme-card-min: 7rem;
+  --cover-card-min: 8.5rem;
+  --card-gap: 1rem;
+  --card-row-gap: 1.375rem;
+  --cover-ratio: 1.55;
+  --portrait-ratio: 0.8;
+  --game-ratio: 1.78;
+
+  /* Faces and small pictures */
+  --face-xs: 1.375rem;
+  --face-sm: 2rem;
+  --face-md: 2.375rem;
+  --face-lg: 7.25rem;
+  --face-xl: 8.25rem;
+  --app-icon: 3.75rem;
+  --round-button: 3.25rem;
+
+  /* Windows */
+  --menu-width: 13.5rem;
+  --list-max-height: 22rem;
+  --modal-xs: 23.75rem;
+  --modal-sm: 26.25rem;
+  --modal-md: 38.75rem;
+  --modal-lg: 47.5rem;
+  --modal-xl: 62.5rem;
+  --choice-min-height: 6rem;
+
+  /* Order of what lies over the page */
+  --z-sidebar: 10;
+  --z-drawer: 20;
+  --z-modal: 30;
+  --z-picker: 35;
+  --z-popover: 40;
+  --z-sheet: 40;
+  --z-viewer: 50;
+  --z-toast: 60;
+
+  /* Movement */
+  --motion-fast: 0.15s ease;
+  --motion-sheet: 0.22s cubic-bezier(0.2, 0.8, 0.2, 1);
+
+  /* Shadows */
+  --shadow-popover: 0 6px 22px rgba(0, 0, 0, 0.16);
+  --shadow-modal: 0 16px 48px rgba(20, 20, 20, 0.22);
+
+  /* The large view of a picture looks the same in every theme. */
+  --viewer-bg: #121212;
+  --viewer-control: #2A2A2A;
+  --viewer-text: #F2F2EE;
+  /* So does what lies on a picture. */
+  --on-photo: #FCFCFA;
+  --on-photo-shade: linear-gradient(75deg, rgba(18, 20, 26, 0.74), rgba(18, 20, 26, 0.3) 48%, transparent 72%);
+  --on-photo-button: rgba(18, 20, 26, 0.4);
+  --on-photo-button-hover: rgba(18, 20, 26, 0.65);
+  --on-photo-panel: rgba(252, 252, 250, 0.92);
+  --on-photo-panel-hover: #FFFFFF;
+  --on-photo-ink: #141414;
+  --on-photo-ink-soft: #55554F;
+  --on-photo-dock: rgba(252, 252, 250, 0.24);
+  --call-end: #C93E33;
+  --call-end-ink: #FFFFFF;
 }
 
-/* Theme: Sketchbook (default) */
+/* The same width as `narrow` in layout.svelte.ts. */
+@media (max-width: 900px) {
+  :root {
+    --fs-display: 1.9375rem;
+    --fs-hero: 1.8125rem;
+    --fs-name: 2.375rem;
+    --fs-section-heading: 1.375rem;
+    --fs-card-title: 1rem;
+    --fs-secondary: 0.9375rem;
+    --fs-control: 0.875rem;
+    --fs-clock: 4.75rem;
+    --fs-story-normal: 1rem;
+    /* Smaller letters make a phone zoom in on the field. */
+    --fs-field: 1rem;
+    --lh-story: 1.98;
+    --icon-size-row: 1.125rem;
+    --page-side: 1.625rem;
+    --page-gutter: 0.5rem;
+    --section-gap: 1.625rem;
+    --message-gap: 2.25rem;
+    --control-height: 2.25rem;
+    --control-height-sm: 2rem;
+    --control-height-lg: 2.875rem;
+    --field-height: 2.375rem;
+    --row-height: 2.5rem;
+    --option-height: var(--sheet-row-height);
+    --list-row-height: 3.625rem;
+    --topbar-height: 3.375rem;
+    --card-gap: 0.75rem;
+    --card-row-gap: 1.125rem;
+    --on-photo-shade: linear-gradient(transparent 18%, rgba(18, 20, 26, 0.58) 58%, rgba(18, 20, 26, 0.8));
+  }
+}
+
+/* Theme: Sketchbook, yellow (default) */
 :root,
 [data-theme="sketchbook"][data-mode="light"] {
   --bg-chat: var(--bg-main);
   --bg-app: #E9E9E6;
   --bg-sidebar: #F6F6F3;
   --bg-main: #FCFCFA;
+  --bg-raised: #FCFCFA;
   --bg-sunken: #F0F0EC;
   --bg-hover: #E6E6E1;
-  --bg-active: #E8E8E2;
+  --bg-active: #DEDED8;
+  --bg-field: #F0F0EC;
+  --bg-control: #FFFFFF;
+  --bg-composer: #F6F6F3;
+  --line: #E6E6E1;
   --text-primary: #141414;
   --text-secondary: #575753;
-  --accent: var(--yellow);
+  --text-tertiary: #6B6B66;
+  --accent: #F3CF6B;
   --accent-contrast: #141414;
-  --accent-soft: var(--yellow-soft);
-  --mood-ink: #141414;
+  --accent-soft: #FCEDC2;
+  --accent-text: #7A5A00;
+  --mark-pink: #FAD9E4;
+  --mark-yellow: #FBE59B;
+  --mark-green: #C5ECDB;
+  --mark-sky: #CDE8F5;
+  --mark-purple: #E6DAF8;
+  --voice-1: #944C64;
+  --voice-2: #336A82;
+  --voice-3: #2C7855;
+  --favorite: #A65A73;
   --focus-ring: #141414;
   --disabled-opacity: 0.5;
-  --overlay: rgba(20, 20, 20, 0.35);
+  --overlay: rgba(20, 20, 20, .32);
   --red: #A3372A;
   --red-soft: #F4DAD6;
   --pink: #D9678F;
@@ -105,18 +282,132 @@
   --bg-app: #101010;
   --bg-sidebar: #171717;
   --bg-main: #1C1C1C;
+  --bg-raised: #262626;
   --bg-sunken: #262626;
-  --bg-hover: #2F2F2F;
-  --bg-active: #333333;
+  --bg-hover: #383838;
+  --bg-active: #424242;
+  --bg-field: #323232;
+  --bg-control: #262626;
+  --bg-composer: #232323;
+  --line: #333333;
   --text-primary: #F2F2EE;
   --text-secondary: #A9A9A3;
-  --accent: var(--yellow);
+  --text-tertiary: #9E9E97;
+  --accent: #E9C764;
   --accent-contrast: #141414;
-  --accent-soft: var(--yellow-soft);
-  --mood-ink: #141414;
+  --accent-soft: #2F2F2F;
+  --accent-text: #E9C764;
+  --mark-pink: #6A3A4E;
+  --mark-yellow: #665319;
+  --mark-green: #2A5443;
+  --mark-sky: #2B4E5E;
+  --mark-purple: #4D3A6C;
+  --voice-1: #F0A3BE;
+  --voice-2: #8CC9E6;
+  --voice-3: #8ED3B4;
+  --favorite: #D98BA4;
   --focus-ring: #E9C764;
   --disabled-opacity: 0.5;
-  --overlay: rgba(0, 0, 0, 0.5);
+  --overlay: rgba(20, 20, 20, .5);
+  --red: #F09A86;
+  --red-soft: #4A2A24;
+  --pink: #F0A3BE;
+  --pink-soft: #4A2A37;
+  --orange: #EDA88A;
+  --orange-soft: #4A3022;
+  --yellow: #E9C764;
+  --yellow-soft: #3E3520;
+  --green: #8ED3B4;
+  --green-soft: #1F3D31;
+  --sky: #8CC9E6;
+  --sky-soft: #1F3843;
+  --blue: #9AA6EE;
+  --blue-soft: #2A3054;
+  --purple: #C0A3EC;
+  --purple-soft: #382B4E;
+}
+
+/* Theme: Sky, blue */
+[data-theme="sky"][data-mode="light"] {
+  --bg-chat: var(--bg-main);
+  --bg-app: #E9EEF6;
+  --bg-sidebar: #F5F8FD;
+  --bg-main: #FFFFFF;
+  --bg-raised: #FFFFFF;
+  --bg-sunken: #E7F0FF;
+  --bg-hover: #D5E4FD;
+  --bg-active: #C4D6F2;
+  --bg-field: #E7F0FF;
+  --bg-control: #FFFFFF;
+  --bg-composer: #F5F8FD;
+  --line: #D2D9EB;
+  --text-primary: #2A3040;
+  --text-secondary: #646B81;
+  --text-tertiary: #646B81;
+  --accent: #ADCDF8;
+  --accent-contrast: #2A3040;
+  --accent-soft: #E7F0FF;
+  --accent-text: #30558C;
+  --mark-pink: #FDC7CD;
+  --mark-yellow: #F2E3AD;
+  --mark-green: #BCE9CF;
+  --mark-sky: #B7DCF3;
+  --mark-purple: #DECEF2;
+  --voice-1: #8B3E4D;
+  --voice-2: #295B8B;
+  --voice-3: #24624B;
+  --focus-ring: #30558C;
+  --disabled-opacity: 0.5;
+  --overlay: rgba(20, 20, 20, .32);
+  --red: #A3372A;
+  --red-soft: #F4DAD6;
+  --pink: #D9678F;
+  --pink-soft: #FAD9E4;
+  --orange: #E08A4F;
+  --orange-soft: #F9D0BC;
+  --yellow: #F3CF6B;
+  --yellow-soft: #FCEDC2;
+  --green: #2F9468;
+  --green-soft: #C5ECDB;
+  --sky: #3E9CC4;
+  --sky-soft: #CDE8F5;
+  --blue: #5B6BD6;
+  --blue-soft: #D9DEFB;
+  --purple: #8B5FC7;
+  --purple-soft: #E6DAF8;
+}
+
+[data-theme="sky"][data-mode="dark"] {
+  --bg-chat: var(--bg-main);
+  --bg-app: #121419;
+  --bg-sidebar: #20232A;
+  --bg-main: #191C22;
+  --bg-raised: #21242C;
+  --bg-sunken: #293040;
+  --bg-hover: #334058;
+  --bg-active: #3D4C68;
+  --bg-field: #2E3546;
+  --bg-control: #293040;
+  --bg-composer: #20232A;
+  --line: #3D4250;
+  --text-primary: #DBDEE5;
+  --text-secondary: #9EA4B4;
+  --text-tertiary: #969DAD;
+  --accent: #426593;
+  --accent-contrast: #FFFFFF;
+  --accent-soft: #293040;
+  --accent-text: #ADCAF0;
+  --mark-pink: #8B4D57;
+  --mark-yellow: #705D2D;
+  --mark-green: #3B6955;
+  --mark-sky: #396684;
+  --mark-purple: #6A5681;
+  --voice-1: #F7C1C4;
+  --voice-2: #ACD4F0;
+  --voice-3: #B3E1C7;
+  --focus-ring: #ADCAF0;
+  --disabled-opacity: 0.5;
+  --overlay: rgba(20, 20, 20, .5);
   --red: #F09A86;
   --red-soft: #4A2A24;
   --pink: #F0A3BE;
@@ -149,7 +440,6 @@
   --accent: #7E5235;
   --accent-contrast: #FFF8F3;
   --accent-soft: var(--pink-soft);
-  --mood-ink: #3B2A24;
   --focus-ring: #7E5235;
   --disabled-opacity: 0.5;
   --overlay: rgba(30, 15, 10, 0.35);
@@ -184,7 +474,6 @@
   --accent: #E6B48C;
   --accent-contrast: #2A1A10;
   --accent-soft: var(--pink-soft);
-  --mood-ink: #241713;
   --focus-ring: #E6B48C;
   --disabled-opacity: 0.5;
   --overlay: rgba(0, 0, 0, 0.5);
@@ -220,7 +509,6 @@
   --accent: #FEE500;
   --accent-contrast: #191919;
   --accent-soft: #FFF5A6;
-  --mood-ink: #191919;
   --focus-ring: #191919;
   --disabled-opacity: 0.5;
   --overlay: rgba(20, 20, 20, 0.35);
@@ -255,7 +543,6 @@
   --accent: #FEE500;
   --accent-contrast: #191919;
   --accent-soft: #4A4310;
-  --mood-ink: #191919;
   --focus-ring: #FEE500;
   --disabled-opacity: 0.5;
   --overlay: rgba(0, 0, 0, 0.5);
@@ -277,24 +564,176 @@
   --purple-soft: #382B4E;
 }
 
-/* What the colors mean. A theme only names its hues above; everything else takes them from here.
-   On every themed part, not just :root, so that a preview shows its own theme. */
+/* What a theme did not name, made from what it did. On every themed part, not just :root, so that a
+   preview shows its own theme. */
 :root,
 [data-theme] {
+  --bg-raised: var(--bg-main);
+  --bg-field: var(--bg-sunken);
+  --bg-control: var(--bg-main);
+  --bg-composer: var(--bg-sidebar);
+  --line: var(--bg-hover);
+  --text-tertiary: color-mix(in oklab, var(--text-secondary) 93%, var(--bg-main));
+  --accent-text: color-mix(in oklab, var(--accent) 50%, var(--text-primary));
+  --mark-pink: var(--pink-soft);
+  --mark-yellow: var(--yellow-soft);
+  --mark-green: var(--green-soft);
+  --mark-sky: var(--sky-soft);
+  --mark-purple: var(--purple-soft);
+  --voice-1: color-mix(in oklab, var(--pink) 68%, var(--text-primary));
+  --voice-2: color-mix(in oklab, var(--sky) 66%, var(--text-primary));
+  --voice-3: color-mix(in oklab, var(--green) 82%, var(--text-primary));
+  --favorite: color-mix(in oklab, var(--pink) 72%, var(--text-primary));
+  --edge: transparent;
+  --bg-group: var(--bg-sidebar);
   --danger: var(--red);
   --danger-soft: var(--red-soft);
   --good: var(--green);
-  /* A decorative icon beside the label of an accent button. */
-  --accent-icon: #FFFFFF;
 }
 :root,
 [data-mode="light"] {
-  --mood-calm: var(--blue-soft);
-  --mood-happy: var(--green-soft);
-  --mood-tense: var(--orange-soft);
+  --letter-bg-tone: 0.935 0.017;
+  --letter-ink-tone: 0.42 0.035;
 }
 [data-mode="dark"] {
-  --mood-calm: var(--blue);
-  --mood-happy: var(--green);
-  --mood-tense: var(--orange);
+  /* A window has to stand out from a dark page. */
+  --bg-raised: var(--bg-sunken);
+  --bg-field: var(--bg-hover);
+  --letter-bg-tone: 0.33 0.017;
+  --letter-ink-tone: 0.84 0.04;
+}
+
+/* Where a picture is missing. The part gives --hue, 0 to 359, made from the name. */
+[data-letter] {
+  --letter-bg: oklch(var(--letter-bg-tone) var(--hue));
+  --letter-ink: oklch(var(--letter-ink-tone) var(--hue));
+}
+
+/* An age that a story is dressed as. It is worn by the page of the story only, never by the columns beside it. */
+[data-skin] {
+  --bg-chat: var(--bg-main);
+  --bg-active: color-mix(in oklab, var(--bg-hover) 88%, var(--text-secondary));
+  --bg-composer: var(--bg-raised);
+  --bg-field: var(--bg-sunken);
+  --bg-control: var(--bg-raised);
+  --accent-soft: var(--bg-hover);
+  --accent-contrast: var(--text-primary);
+  --fs-story: var(--fs-story-normal);
+  color: var(--text-primary);
+}
+[data-skin="gaehwa"] {
+  --font-story: "Hahmlet", serif;
+  --font-heading: "Hahmlet", serif;
+  --fs-story-normal: 1.0625rem;
+}
+[data-mode="light"] [data-skin="gaehwa"] {
+  --bg-main: #FAEAEA;
+  --bg-raised: #FEF6F5;
+  --bg-sunken: #F5D5D4;
+  --bg-hover: #F8CDCC;
+  --line: #E4C5C4;
+  --text-primary: #4B3333;
+  --text-secondary: #765857;
+  --text-tertiary: #876B6A;
+  --accent: #F3B0AF;
+  --accent-text: #843B3E;
+}
+[data-mode="dark"] [data-skin="gaehwa"] {
+  --bg-main: #332322;
+  --bg-raised: #402D2D;
+  --bg-sunken: #462E2E;
+  --bg-hover: #5D3A3A;
+  --line: #654B4A;
+  --text-primary: #E5D7D6;
+  --text-secondary: #BFA5A5;
+  --text-tertiary: #A18D8C;
+  --accent: #8D4E4F;
+  --accent-text: #EDB8B7;
+}
+[data-skin="joseon"] {
+  --font-story: var(--font-serif);
+  --font-heading: "Song Myung", serif;
+  --fs-story-normal: 1.125rem;
+}
+[data-mode="light"] [data-skin="joseon"] {
+  --bg-main: #E6F2EA;
+  --bg-raised: #F3FAF5;
+  --bg-sunken: #CCE6D4;
+  --bg-hover: #C1E3CC;
+  --line: #BDD5C4;
+  --text-primary: #2C4033;
+  --text-secondary: #4F6757;
+  --text-tertiary: #627A6A;
+  --accent: #9CD4AE;
+  --accent-text: #17653C;
+}
+[data-mode="dark"] [data-skin="joseon"] {
+  --bg-main: #1D2C22;
+  --bg-raised: #27372D;
+  --bg-sunken: #273B2D;
+  --bg-hover: #2E4D39;
+  --line: #43584A;
+  --text-primary: #D3DED6;
+  --text-secondary: #9EB2A4;
+  --text-tertiary: #87978C;
+  --accent: #36714E;
+  --accent-text: #A8D4B6;
+}
+[data-skin="medieval"] {
+  --font-story: "Noto Serif KR", serif;
+  --font-heading: "Diphylleia", serif;
+  --fs-story-normal: 1.0625rem;
+}
+[data-mode="light"] [data-skin="medieval"] {
+  --bg-main: #F5EBF5;
+  --bg-raised: #FBF6FB;
+  --bg-sunken: #EBD6EB;
+  --bg-hover: #EACFEB;
+  --line: #DAC6DB;
+  --text-primary: #443445;
+  --text-secondary: #6C596D;
+  --text-tertiary: #7E6C7F;
+  --accent: #DFB3E0;
+  --accent-text: #714074;
+}
+[data-mode="dark"] [data-skin="medieval"] {
+  --bg-main: #2E232F;
+  --bg-raised: #3A2E3B;
+  --bg-sunken: #3F2F3F;
+  --bg-hover: #533C54;
+  --line: #5D4C5D;
+  --text-primary: #E0D7E1;
+  --text-secondary: #B7A6B7;
+  --text-tertiary: #9A8D9A;
+  --accent: #7C527E;
+  --accent-text: #DDBADE;
+}
+[data-skin="future"] {
+  --font-story: "IBM Plex Sans KR", sans-serif;
+  --font-heading: "Orbit", sans-serif;
+  --fs-story-normal: 1.03125rem;
+}
+[data-mode="light"] [data-skin="future"] {
+  --bg-main: #E7EFFA;
+  --bg-raised: #F4F8FE;
+  --bg-sunken: #CEE0F6;
+  --bg-hover: #C4DBF9;
+  --line: #BFCFE5;
+  --text-primary: #2E3C4D;
+  --text-secondary: #516277;
+  --text-tertiary: #657489;
+  --accent: #A2C7F7;
+  --accent-text: #2B568B;
+}
+[data-mode="dark"] [data-skin="future"] {
+  --bg-main: #1F2834;
+  --bg-raised: #293441;
+  --bg-sunken: #293647;
+  --bg-hover: #334660;
+  --line: #465466;
+  --text-primary: #D4DBE5;
+  --text-secondary: #A0AEC0;
+  --text-tertiary: #8993A1;
+  --accent: #416593;
+  --accent-text: #ADCAF0;
 }

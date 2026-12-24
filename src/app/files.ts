@@ -20,7 +20,7 @@ export async function stage(commands: typeof Commands, file: File): Promise<stri
 	return path;
 }
 /** Phone photos are far larger than any place they are shown in. */
-export async function shrink(file: File, longest = 1024): Promise<Blob> {
+export async function shrink(file: Blob, longest = 1024): Promise<Blob> {
 	const image = await createImageBitmap(file);
 	const scale = Math.min(1, longest / Math.max(image.width, image.height));
 	const canvas = document.createElement("canvas");

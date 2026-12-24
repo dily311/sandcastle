@@ -10,8 +10,8 @@
 </script>
 
 <Slider label={t("look.size")} bind:value={look.size} min={80} max={150} step={5} rest={100} unset={t("look.normal")} />
-<Slider label={t("look.width")} bind:value={look.width} min={28} max={64} step={1} rest={41} unset={t("look.normal")} />
-<Slider label={t("look.line")} bind:value={look.line} min={1.3} max={2.3} step={0.05} rest={1.8} unset={t("look.normal")} />
+<Slider label={t("look.width")} bind:value={look.width} min={28} max={64} step={1} rest={42.5} unset={t("look.normal")} />
+<Slider label={t("look.line")} bind:value={look.line} min={1.3} max={2.6} step={0.05} rest={2.05} unset={t("look.normal")} />
 <div class="font"><span aria-hidden="true">{t("look.font")}</span><RadioGroup label={t("look.font")} value={look.font} options={[{ value: "sans", label: t("look.sans") }, { value: "serif", label: t("look.serif") }]} onchange={font => (look.font = font)} /></div>
 <div class="sample" style={lookStyle(look)}><Markdown text={t("look.sample")} /></div>
 

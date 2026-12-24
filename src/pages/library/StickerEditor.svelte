@@ -1,6 +1,8 @@
 <script lang="ts">
 	import type { LibraryItemV1_Serialize as Item } from "$/lib/bindings";
-	import { pick, stage } from "$/app/files";
+	import { choosePictures } from "$/app/choosing.svelte";
+	import { stage } from "$/app/files";
+	import { freeName } from "$/app/names";
 	import { useApp } from "$/app/state.svelte";
 	import { stickersOf, type Sticker } from "$/pages/story/rendered";
 	import { t } from "$/i18n/index.svelte";
@@ -25,8 +27,10 @@
 		void change(at, { label });
 	}
 	async function add() {
-		const files = await pick("image/*,.zip", true);
-		if (!files.length) return;
+		const [picture] = await choosePictures({ files: { accept: "image/*,.zip", take: files => void bring(files) } });
+		if (picture) await save([...stickers, { label: freeName(clean(picture.name).slice(0, 60), stickers.map(s => s.label)), description: "", blobSha256: picture.sha256 }]);
+	}
+	async function bring(files: File[]) {
 		busy = true;
 		try {
 			const sourcePaths: string[] = [];

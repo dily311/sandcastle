@@ -7,14 +7,14 @@
 	import { freshBlock, FIRST_WORDS } from "$/app/side/presets";
 	import { t } from "$/i18n/index.svelte";
 	import Button from "$/ui/Button.svelte";
-	import Dialog from "$/ui/Dialog.svelte";
+	import ConfirmDialog from "$/ui/ConfirmDialog.svelte";
 	import EmptyState from "$/ui/EmptyState.svelte";
 	import Icon from "$/ui/Icon.svelte";
 	import Menu, { type MenuItem } from "$/ui/Menu.svelte";
 	import NameDialog from "$/ui/NameDialog.svelte";
 	import { showError } from "$/ui/notices.svelte";
 	import Switch from "$/ui/Switch.svelte";
-	import TextField from "$/ui/TextField.svelte";
+	import SearchField from "$/ui/SearchField.svelte";
 	import ItemPage from "./ItemPage.svelte";
 
 	/** The items of one kind, and the one that is open. `children` stand between the tools and the list. */
@@ -84,7 +84,7 @@
 {:else}
 	<div class="list">
 		<div class="tools">
-			<div class="search"><TextField label={t("common.search")} bare type="search" placeholder={t("common.search")} bind:value={query} /></div>
+			<div class="search"><SearchField label={t("common.search")} bind:value={query} /></div>
 			{#if kind !== "sticker_pack"}<Button onclick={bring}>{t("side.fromFile")}</Button>{/if}
 			<Button look="primary" onclick={create}><Icon name="plus" small />{t("library.create")}</Button>
 		</div>
@@ -110,10 +110,7 @@
 	<NameDialog title={t("stories.rename")} label={t("providers.name")} value={target.name} onsave={name => (void library.save(target, { name }), (renaming = null))} onclose={() => (renaming = null)} />
 {/if}
 {#if removing}
-	<Dialog title={t("people.deleteTitle", { name: removing.name })} onclose={() => (removing = null)}>
-		<p class="about">{t(app.settings?.deletePermanently ? "library.deletePermanentBody" : "library.deleteBody")}</p>
-		<div class="confirm"><Button onclick={() => (removing = null)}>{t("common.cancel")}</Button><Button look="danger" onclick={remove}>{t("stories.deleteConfirm")}</Button></div>
-	</Dialog>
+	<ConfirmDialog title={t("people.deleteTitle", { name: removing.name })} body={t(app.settings?.deletePermanently ? "library.deletePermanentBody" : "library.deleteBody")} action={t("stories.deleteConfirm")} onconfirm={remove} onclose={() => (removing = null)} />
 {/if}
 
 <style>
@@ -125,15 +122,13 @@
 	}
 	.tools {
 		display: flex;
+		align-items: center;
 		flex-wrap: wrap;
 		gap: var(--space-2);
 	}
 	.search {
+		display: flex;
 		flex: 1 1 12rem;
-	}
-	.about {
-		color: var(--text-secondary);
-		font-size: var(--fs-secondary);
 	}
 	ul {
 		display: flex;
@@ -172,12 +167,7 @@
 		color: var(--text-secondary);
 		font-size: var(--fs-caption);
 	}
-	.confirm {
-		display: flex;
-		justify-content: flex-end;
-		gap: var(--space-2);
-	}
-	@media (max-width: 560px) {
+	@media (max-width: 900px) {
 		.search {
 			flex-basis: 100%;
 		}

@@ -40,3 +40,10 @@ export function sectionsOf(events: StoryEvent[], chapters: Chapter[]): Section[]
 	});
 	return sections[0].entries.length ? sections : sections.slice(1);
 }
+
+const LONG = 160;
+/** What was said or happened last, short enough to stand under a title. */
+export function lastWords(body: string): string {
+	const line = body.split("\n").map(plain).filter(Boolean).at(-1) ?? "";
+	return line.length <= LONG ? line : (line.match(/[^.!?…。]+[.!?…。]*["'”’」』)]*/gu)?.at(-1)?.trim() ?? line);
+}

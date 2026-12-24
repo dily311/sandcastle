@@ -1,41 +1,172 @@
-<script lang="ts" generics="T extends string">
-	import Icon from "./Icon.svelte";
+<script lang="ts" module>
+	import type { PersonRecordV1_Serialize as Person } from "$/lib/bindings";
 
-	let { label, value, options, onchange }: { label: string; value: T; options: { value: T; label: string }[]; onchange: (value: T) => void } = $props();
+	export interface Choice<T extends string = string> {
+		value: T;
+		label: string;
+		detail?: string;
+		person?: Person;
+	}
 </script>
 
-<div>
-	<select aria-label={label} {value} onchange={e => onchange(e.currentTarget.value as T)}>
-		{#each options as option (option.value)}<option value={option.value}>{option.label}</option>{/each}
-	</select>
-	<Icon name="down" small />
+<script lang="ts" generics="T extends string">
+	import type { Snippet } from "svelte";
+	import { t } from "$/i18n/index.svelte";
+	import Thumb from "./Thumb.svelte";
+	import Icon from "./Icon.svelte";
+	import Popover from "./Popover.svelte";
+	import SearchField from "./SearchField.svelte";
+
+	/** One of several. A long list can be searched. */
+	let { label, value, options, fill = false, tool, onchange }: { label: string; value: T; options: Choice<T>[]; /** As wide as its place. */ fill?: boolean; /** A small button for what is chosen, before the arrow. */ tool?: Snippet; onchange: (value: T) => void } = $props();
+	const MANY = 7;
+	const PAGE = 60;
+	const current = $derived(options.find(o => o.value === value));
+	let query = $state("");
+	let most = $state(PAGE);
+	const words = $derived(query.trim().toLocaleLowerCase());
+	const found = $derived(options.filter(o => `${o.label} ${o.detail ?? ""}`.toLocaleLowerCase().includes(words)));
+
+	function onkeydown(e: KeyboardEvent, panel: HTMLElement) {
+		const rows = [...panel.querySelectorAll<HTMLElement>("[role=option]")];
+		if (e.key === "Enter" && e.target instanceof HTMLInputElement && !e.isComposing) {
+			e.preventDefault();
+			rows[0]?.click();
+		}
+		const at = rows.indexOf(document.activeElement as HTMLElement);
+		const next = { ArrowDown: at + 1, ArrowUp: at - 1 }[e.key];
+		if (next === undefined || !rows.length) return;
+		e.preventDefault();
+		rows.at(next % rows.length)?.focus();
+	}
+	/** The one that is chosen may be far down. */
+	function restart() {
+		query = "";
+		most = Math.max(PAGE, options.findIndex(o => o.value === value) + 20);
+	}
+	const more = (e: Event) => {
+		const list = e.currentTarget as HTMLElement;
+		if (most < found.length && list.scrollHeight - list.scrollTop - list.clientHeight < 300) most += PAGE;
+	};
+</script>
+
+<div class="select" class:fill class:tooled={tool}>
+	<Popover label="{label}: {current?.label ?? t('side.none')}" icon="down" role="dialog" changes={options.length > MANY} {onkeydown} onopen={restart}>
+		{#snippet button()}
+			{#if current?.person}<Thumb person={current.person} size="1.375rem" />{/if}
+			<span class="now">{current?.label ?? t("side.none")}</span>
+		{/snippet}
+		{#snippet children(close)}
+			{#if options.length > MANY}<div class="search"><SearchField data-first bind:value={query} /></div>{/if}
+			<div class="list" role="listbox" aria-label={label} onscroll={more}>
+				{#each found.slice(0, most) as option (option.value)}
+					<button
+						type="button"
+						role="option"
+						aria-selected={option.value === value}
+						onclick={() => {
+							close();
+							if (option.value !== value) onchange(option.value);
+						}}
+					>
+						{#if option.person}<Thumb person={option.person} size="1.75rem" />{/if}
+						<span class="text"><span>{option.label}</span>{#if option.detail}<small>{option.detail}</small>{/if}</span>
+						{#if option.value === value}<Icon name="check" small />{/if}
+					</button>
+				{:else}
+					<p>{t("common.noMatch")}</p>
+				{/each}
+			</div>
+		{/snippet}
+	</Popover>
+	{#if tool}<span class="tool">{@render tool()}</span>{/if}
 </div>
 
 <style>
-	div {
+	.select {
 		position: relative;
-		display: inline-flex;
-		align-items: center;
+		display: flex;
+		width: var(--select-width, 100%);
 		max-width: 100%;
+		min-width: 0;
 	}
-	select {
-		appearance: none;
-		min-width: 10rem;
-		max-width: 100%;
-		height: max(var(--control-height), var(--row-height));
-		padding: 0 2rem 0 var(--space-3);
+	.fill {
+		width: 100%;
+	}
+	.now {
+		flex: 1;
+		min-width: 0;
+		overflow: hidden;
+		text-align: left;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+	.tooled .now {
+		padding-right: 1.75rem;
+	}
+	.tool {
+		position: absolute;
+		top: 50%;
+		right: 2.125rem;
+		display: flex;
+		translate: 0 -50%;
+	}
+	.tool {
+		--control-height: 1.75rem;
+	}
+	.search {
+		display: flex;
+		padding-bottom: var(--space-15);
+	}
+	.list {
+		display: flex;
+		flex-direction: column;
+		gap: var(--space-1);
+		max-height: var(--list-max-height);
+		overflow-y: auto;
+		overscroll-behavior: contain;
+	}
+	@media (max-width: 900px) {
+		.list {
+			max-height: 70dvh;
+		}
+	}
+	[role="option"] {
+		display: flex;
+		flex-shrink: 0;
+		align-items: center;
+		gap: var(--space-2);
+		width: 100%;
+		min-height: var(--option-height);
+		padding: var(--space-1) var(--space-25);
 		border: 0;
 		border-radius: var(--radius-sm);
-		background: var(--field, var(--bg-main));
-		font-size: var(--fs-secondary);
-		font-weight: var(--fw-medium);
-		text-overflow: ellipsis;
-		cursor: pointer;
+		background: transparent;
+		font-size: var(--row-font);
+		text-align: left;
 	}
-	div > :global(svg) {
-		position: absolute;
-		right: 0.625rem;
+	[role="option"]:hover,
+	[role="option"]:focus-visible {
+		background: var(--bg-hover);
+	}
+	[role="option"][aria-selected="true"] {
+		background: var(--bg-active);
+		font-weight: var(--fw-control);
+	}
+	.text {
+		display: flex;
+		flex: 1;
+		flex-direction: column;
+		min-width: 0;
+		overflow-wrap: anywhere;
+	}
+	small,
+	p {
 		color: var(--text-secondary);
-		pointer-events: none;
+		font-size: var(--fs-caption);
+		font-weight: var(--fw-regular);
+	}
+	p {
+		padding: var(--space-2);
 	}
 </style>

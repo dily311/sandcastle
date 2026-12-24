@@ -4,6 +4,7 @@
 	import { useApp } from "$/app/state.svelte";
 	import { t, type TextKey } from "$/i18n/index.svelte";
 	import Icon from "$/ui/Icon.svelte";
+	import SearchField from "$/ui/SearchField.svelte";
 	import type { IconName } from "$/ui/icons";
 	import BudgetSection from "./BudgetSection.svelte";
 	import DataSection from "./DataSection.svelte";
@@ -47,10 +48,7 @@
 <div class="settings">
 	{#if list}
 		<nav aria-label={t("settings.list")} class:alone={layout.narrow}>
-			<label class="search">
-				<Icon name="search" /><span class="sr-only">{t("settings.search")}</span>
-				<input type="search" placeholder={t("settings.search")} bind:value={query} />
-			</label>
+			<div class="search"><SearchField label={t("settings.search")} bind:value={query} /></div>
 			{#each shown as group (group.title)}
 				<p>{t(group.title)}</p>
 				{#each group.tabs as id (id)}
@@ -96,25 +94,7 @@
 	.search {
 		display: flex;
 		flex-shrink: 0;
-		align-items: center;
-		gap: var(--space-2);
-		height: var(--row-height);
-		padding: 0 0.625rem;
-		border-radius: var(--radius-sm);
-		background: var(--bg-sunken);
-		color: var(--text-secondary);
-		font-size: var(--fs-secondary);
-	}
-	.search:focus-within {
-		outline: 2px solid var(--focus-ring);
-	}
-	input {
-		flex: 1;
-		min-width: 0;
-		border: 0;
-		outline: 0;
-		background: transparent;
-		color: var(--text-primary);
+		--field: var(--bg-field);
 	}
 	p {
 		margin: var(--space-4) 0.625rem var(--space-1);

@@ -12,6 +12,8 @@
 		checked?: boolean;
 		/** Opens these in place of the list. */
 		items?: MenuItem[];
+		/** Shown as a button of its own where there is room. */
+		always?: boolean;
 		run?: () => void;
 	}
 </script>
@@ -22,16 +24,17 @@
 	import Icon from "./Icon.svelte";
 	import Popover from "./Popover.svelte";
 
-	let { label, items, icon = "more" }: { label: string; items: MenuItem[]; icon?: IconName } = $props();
+	let { label, items, icon = "more", start = false, look = "plain", hidden = false }: { label: string; items: MenuItem[]; icon?: IconName; start?: boolean; look?: "plain" | "small" | "add" | "photo"; hidden?: boolean } = $props();
 	/** Position of the item whose own items are shown. */
 	let inside = $state<number | null>(null);
 	const shown = $derived(inside === null ? items : (items[inside]?.items ?? items));
 	let list = $state<HTMLElement>();
 	let popover = $state<ReturnType<typeof Popover>>();
+	export const openAt = (x: number, y: number) => popover?.openAt(x, y);
 	/** For a press of the right button on what the menu belongs to. `link` when that is a link itself. */
 	export function onContext(e: MouseEvent, link = false) {
 		// A finger held down selects words, and links and fields have menus of their own.
-		if (!items.length || (e as PointerEvent).pointerType === "touch" || (e.target as Element).closest(`${link ? "" : "a, "}input, textarea, [popover]`)) return;
+		if (e.defaultPrevented || !items.length || (e as PointerEvent).pointerType === "touch" || (e.target as Element).closest(`${link ? "" : "a, "}input, textarea, [popover]`)) return;
 		e.preventDefault();
 		popover?.openAt(e.clientX, e.clientY);
 	}
@@ -52,14 +55,14 @@
 	}
 </script>
 
-<Popover bind:this={popover} {label} {icon} role="menu" {onkeydown} onopen={() => (inside = null)}>
+<Popover bind:this={popover} {label} {icon} {start} {look} {hidden} role="menu" {onkeydown} onopen={() => (inside = null)}>
 	{#snippet children(close)}
 		<div bind:this={list}>
 			{#if inside !== null}
 				<button type="button" role="menuitem" class="up" onclick={() => enter(null)}><Icon name="back" small />{items[inside].label}</button>
 			{/if}
 			{#each shown as item, i (i)}
-				{#if item.separated}<hr />{/if}
+				{#if item.separated && i > 0}<hr />{/if}
 				<button
 					type="button"
 					role={item.checked === undefined ? "menuitem" : "menuitemradio"}
@@ -83,14 +86,14 @@
 	button {
 		display: flex;
 		align-items: center;
-		gap: 0.625rem;
+		gap: var(--space-25);
 		width: 100%;
-		min-height: 2.25rem;
-		padding: 0 var(--space-3);
+		min-height: var(--row);
+		padding: 0 var(--space-25);
 		border: 0;
 		border-radius: var(--radius-sm);
 		background: transparent;
-		font-size: var(--fs-secondary);
+		font-size: var(--row-font);
 		text-align: left;
 	}
 	button > :global(svg) {
@@ -106,9 +109,12 @@
 	button:focus-visible {
 		background: var(--bg-hover);
 	}
+	button:is(:hover:enabled, :focus-visible):not(.danger) > :global(svg) {
+		color: var(--text-primary);
+	}
 	[aria-checked="true"] {
 		background: var(--bg-active);
-		font-weight: var(--fw-bold);
+		font-weight: var(--fw-control);
 	}
 	.danger,
 	.danger > :global(svg) {
@@ -116,13 +122,13 @@
 	}
 	.up {
 		color: var(--text-secondary);
-		font-weight: var(--fw-bold);
+		font-weight: var(--fw-control);
 	}
 	hr {
 		height: 1px;
-		margin: 0.25rem var(--space-1);
+		margin: var(--space-1) var(--space-2);
 		border: 0;
-		background: var(--bg-active);
+		background: var(--line);
 	}
 	p {
 		padding: var(--space-2) var(--space-3);

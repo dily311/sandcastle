@@ -4,9 +4,10 @@
 	import { t } from "$/i18n/index.svelte";
 	import Button from "$/ui/Button.svelte";
 	import Dialog from "$/ui/Dialog.svelte";
-	import Face from "$/ui/Face.svelte";
+	import Thumb from "$/ui/Thumb.svelte";
 	import Select from "$/ui/Select.svelte";
 	import Switch from "$/ui/Switch.svelte";
+	import SearchField from "$/ui/SearchField.svelte";
 	import TextField from "$/ui/TextField.svelte";
 	import { byName } from "./listing.svelte";
 	import { fillNames, greetingsOf } from "./people";
@@ -69,12 +70,12 @@
 		</div>
 		<fieldset>
 			<legend>{t("story.cast")}</legend>
-			{#if characters.length > MANY}<TextField bare label={t("people.search")} type="search" placeholder={t("people.search")} bind:value={query} />{/if}
+			{#if characters.length > MANY}<SearchField label={t("people.search")} bind:value={query} />{/if}
 			<div class="cast">
 				{#each listed as p (p.id)}
 					<label class:on={cast.has(p.id)}>
 						<input class="sr-only" type="checkbox" checked={cast.has(p.id)} onchange={e => (e.currentTarget.checked ? cast.add(p.id) : cast.delete(p.id))} />
-						<Face person={p} size="1.5rem" />{p.name}
+						<Thumb person={p} size="1.5rem" />{p.name}
 					</label>
 				{:else}
 					<p>{t(characters.length ? "common.noMatch" : "people.noCharactersBody")}</p>
@@ -97,7 +98,7 @@
 			<div class="switch"><div><b>{t("life.firstNew")}</b><p>{t("life.firstHelp")}</p></div><Switch label={t("life.firstNew")} checked={writesFirst} onchange={on => (writesFirst = on)} /></div>
 		{/if}
 		<div class="actions">
-			<Button onclick={onclose}>{t("common.cancel")}</Button>
+			<Button look="text" onclick={onclose}>{t("common.cancel")}</Button>
 			<Button look="primary" type="submit" disabled={busy}>{t("stories.create")}</Button>
 		</div>
 	</form>

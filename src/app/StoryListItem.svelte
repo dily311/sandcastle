@@ -1,80 +1,23 @@
 <script lang="ts">
 	import type { StoryRecordV1_Serialize as Story } from "$/lib/bindings";
 	import { t } from "$/i18n/index.svelte";
-	import Icon from "$/ui/Icon.svelte";
+	import ListRow from "$/ui/ListRow.svelte";
 	import Menu from "$/ui/Menu.svelte";
-	import StorySticker from "$/ui/StorySticker.svelte";
-	import FolderDialog from "./FolderDialog.svelte";
-	import { isPinned } from "./people";
-	import { useApp } from "./state.svelte";
+	import { held } from "$/ui/press";
+	import Thumb from "$/ui/Thumb.svelte";
 	import { href } from "./router.svelte";
+	import { useApp } from "./state.svelte";
+	import { type Asking, storyItems } from "./storyActions";
 
-	interface Props {
-		story: Story;
-		onopen: (e: MouseEvent) => void;
-		onrename: () => void;
-		ondelete: () => void;
-	}
-	let { story, onopen, onrename, ondelete }: Props = $props();
+	let { story, onopen, onask }: { story: Story; onopen: (e: MouseEvent) => void; onask: (asking: Asking) => void } = $props();
 	const app = useApp();
-	let filing = $state(false);
+	let menu = $state<ReturnType<typeof Menu>>();
 	const active = $derived(app.router.route.page === "story" && app.mainStory(app.router.route.id)?.id === story.id);
 </script>
 
-<li class:active>
-	<a href={href({ page: "story", id: story.id })} aria-current={active ? "page" : undefined} onclick={onopen}>
-		<StorySticker id={story.id} /><span>{story.title}</span>{#if isPinned(story)}<Icon name="pin" small />{/if}
-	</a>
-	<Menu
-		label={t("stories.menu", { title: story.title })}
-		items={[
-			{ label: t("stories.rename"), icon: "edit", run: onrename },
-			{ label: t(isPinned(story) ? "menu.unpin" : "menu.pin"), icon: "pin", run: () => app.patchStoryMeta(story.id, { pinned: isPinned(story) ? undefined : true }) },
-			{ label: t("stories.folder"), icon: "stories", run: () => (filing = true) },
-			{ label: t("stories.delete"), icon: "trash", danger: true, separated: true, run: ondelete },
-		]}
-	/>
-	{#if filing}<FolderDialog {story} onclose={() => (filing = false)} />{/if}
+<li oncontextmenu={e => menu?.onContext(e, true)} {@attach held((x, y) => menu?.openAt(x, y))}>
+	<ListRow title={story.title} href={href({ page: "story", id: story.id })} current={active} onclick={onopen}>
+		{#snippet picture()}<Thumb name={story.title} sha256={app.coverOf(story)} size="var(--face-xs)" />{/snippet}
+		{#snippet tools()}<Menu bind:this={menu} look="small" icon="dots" label={t("stories.menu", { title: story.title })} items={storyItems(app, story, onask)} />{/snippet}
+	</ListRow>
 </li>
-
-<style>
-	li {
-		display: flex;
-		align-items: center;
-		border-radius: var(--radius-sm);
-	}
-	li:hover {
-		background: var(--bg-hover);
-	}
-	li.active {
-		background: var(--bg-main);
-		font-weight: var(--fw-bold);
-	}
-	a {
-		display: flex;
-		flex: 1;
-		align-items: center;
-		gap: 0.625rem;
-		min-width: 0;
-		min-height: var(--row-height);
-		padding: 0 0 0 var(--side-pad);
-		font-size: var(--side-font);
-	}
-	a > :global(svg:last-child:not(:first-child)) {
-		margin-left: auto;
-		color: var(--text-secondary);
-	}
-	span {
-		overflow: hidden;
-		text-overflow: ellipsis;
-		white-space: nowrap;
-	}
-	@media (hover: hover) {
-		li:not(:hover, :focus-within, .active) :global([aria-haspopup]) {
-			opacity: 0;
-		}
-	}
-	li > :global([aria-haspopup]) {
-		height: var(--row-height);
-	}
-</style>

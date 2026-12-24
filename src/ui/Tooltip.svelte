@@ -65,7 +65,7 @@
 		padding: var(--space-2) var(--space-3);
 		border: 0;
 		border-radius: var(--radius-sm);
-		background: var(--bg-main);
+		background: var(--bg-raised);
 		box-shadow: var(--shadow-popover);
 		color: var(--text-primary);
 		font-size: var(--fs-caption);

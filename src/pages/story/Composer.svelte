@@ -5,7 +5,7 @@
 	import { createRunner } from "$/app/slash/runner.svelte";
 	import SlashMenu from "$/app/slash/SlashMenu.svelte";
 	import AddCastDialog from "$/app/AddCastDialog.svelte";
-	import { pick } from "$/app/files";
+	import { choosePictures } from "$/app/choosing.svelte";
 	import { useApp } from "$/app/state.svelte";
 	import { t } from "$/i18n/index.svelte";
 	import Button from "$/ui/Button.svelte";
@@ -14,7 +14,7 @@
 	import Menu, { type MenuItem } from "$/ui/Menu.svelte";
 	import { showError } from "$/ui/notices.svelte";
 	import Picture from "$/ui/Picture.svelte";
-	import Select from "$/ui/Select.svelte";
+	import Chips from "$/ui/Chips.svelte";
 	import type { Timeline } from "./timeline.svelte";
 	import TranslationDialog from "./TranslationDialog.svelte";
 
@@ -36,6 +36,8 @@
 	const setText = (next: string) => app.unsent.set(story.id, next);
 	const MOST = 4;
 	const pictures = $derived(app.unsent.pictures(story.id));
+	const shown = $derived(pictures.map(sha256 => ({ sha256, name: t("story.picture") })));
+	const person = $derived(cast.find(p => p.id === target));
 	const setPictures = (next: string[]) => app.unsent.attach(story.id, next);
 	let asking = $state(false);
 	const media = $derived(app.settings?.media);
@@ -68,13 +70,13 @@
 			setText("");
 			return runner.run(script);
 		}
-		const [sent, shown] = [text, pictures];
+		const [sent, held] = [text, pictures];
 		setText("");
 		setPictures([]);
 		// A picture alone still needs words to stand beside in the story.
-		if (await send(sent.trim() || (shown.length ? t("story.showsPicture") : ""), shown)) return;
+		if (await send(sent.trim() || (held.length ? t("story.showsPicture") : ""), held)) return;
 		if (!app.unsent.get(story.id)) setText(sent);
-		if (!pictures.length) setPictures(shown);
+		if (!pictures.length) setPictures(held);
 	}
 	async function attach(files: File[]) {
 		for (const file of files.filter(f => f.type.startsWith("image/")).slice(0, MOST - pictures.length)) {
@@ -92,13 +94,13 @@
 		}
 	}
 	const items = $derived<MenuItem[]>([
-		{ label: t("compose.picture"), icon: "image", disabled: pictures.length >= MOST, run: async () => attach(await pick("image/*", true)) },
+		{ label: t("compose.picture"), icon: "image", disabled: pictures.length >= MOST, run: async () => setPictures([...pictures, ...(await choosePictures({ many: true })).map(p => p.sha256)].slice(0, MOST)) },
 		{ label: t("compose.ghostwrite"), icon: "edit", disabled: writing, run: () => timeline.act("ghostwrite", text.trim()) },
 		{ label: t("compose.translate"), icon: "translate", disabled: writing || !text.trim(), run: translate },
 		...(app.canTakeBack(story.id) && !writing ? [{ label: t("compose.takeBack"), icon: "undo" as const, run: () => app.takeBack(story.id) }] : []),
 		{ label: t("compose.continue"), icon: "next", separated: true, disabled: writing, run: () => (timeline.lastReply ? timeline.act("continue") : void send("")) },
 		{ label: t("compose.regenerate"), icon: "refresh", disabled: writing || !timeline.lastReply, run: () => timeline.act("regenerate") },
-		...(buttons.length ? [{ label: t(quickHidden ? "quick.show" : "quick.hide"), icon: "bolt" as const, separated: true, run: () => localStorage.setItem(HIDDEN, (quickHidden = !quickHidden) ? "1" : "0") }] : []),
+		...(cast.length > 1 && app.telling(story.id).view === "characters" ? [{ label: t("story.target"), icon: "chat" as const, separated: true, items: [{ label: t("story.everyone"), checked: target === null, run: () => (target = null) }, ...cast.map(p => ({ label: p.name, checked: target === p.id, run: () => (target = p.id) }))] }] : []),
 		{ label: t("story.pickMany"), icon: "checks", separated: true, disabled: writing || !timeline.events.length, run: pickMany },
 		{ label: t("story.addCastMore"), icon: "characters", separated: true, run: () => (adding = true) },
 	]);
@@ -136,13 +138,16 @@
 				void submit();
 			}}
 		>
+			{#if target && person}<div class="to"><Chips label={t("story.target")} items={[{ value: target, label: person.name }]} onremove={() => (target = null)} /></div>{/if}
 			{#if pictures.length}
 				<ul>
 					{#each pictures as sha, i (sha)}
-						<li><Picture sha256={sha} /><button type="button" aria-label={t("compose.removePicture")} onclick={() => setPictures(pictures.filter((_, at) => at !== i))}><Icon name="close" small /></button></li>
+						<li><Picture sha256={sha} small among={shown} /><button type="button" aria-label={t("compose.removePicture")} onclick={() => setPictures(pictures.filter((_, at) => at !== i))}><Icon name="close" small /></button></li>
 					{/each}
 				</ul>
 			{/if}
+			<div class="line">
+			<Menu icon="plus" start label={t("story.add")} {items} />
 			<textarea
 				bind:this={field}
 				value={text}
@@ -159,21 +164,13 @@
 					void attach(files);
 				}}
 			></textarea>
-			<div class="tools">
-				<Menu icon="plus" label={t("story.add")} {items} />
-				{#if cast.length > 1 && app.telling(story.id).view === "characters"}
-					<Select label={t("story.target")} value={target ?? ""} options={[{ value: "", label: t("story.everyone") }, ...cast.map(p => ({ value: p.id, label: p.name }))]} onchange={id => (target = id || null)} />
-				{/if}
-				<span class="go" class:writing={writing || runner.running}>
-					{#if runner.running}
-						<IconButton icon="stop" label={t("slash.stop")} onclick={runner.stop} />
-					{:else if writing}
-						<IconButton icon="stop" label={t("story.stop")} onclick={timeline.stop} />
-					{:else}
-						<!-- The keyboard stays open for the next line. -->
-						<IconButton icon="send" label={t(text.trim() || pictures.length ? "story.send" : "story.continue")} type="submit" onpointerdown={e => document.activeElement === field && e.preventDefault()} />
-					{/if}
-				</span>
+			{#if buttons.length}<IconButton icon="bolt" label={t(quickHidden ? "quick.show" : "quick.hide")} aria-pressed={!quickHidden} onclick={() => localStorage.setItem(HIDDEN, (quickHidden = !quickHidden) ? "1" : "0")} />{/if}
+			{#if runner.running || writing}
+				<IconButton icon="stop" look="send" label={t(runner.running ? "slash.stop" : "story.stop")} onclick={runner.running ? runner.stop : timeline.stop} />
+			{:else}
+				<!-- The keyboard stays open for the next line. -->
+				<IconButton icon="sendFull" look="send" label={t(text.trim() || pictures.length ? "story.send" : "story.continue")} type="submit" onpointerdown={e => document.activeElement === field && e.preventDefault()} />
+			{/if}
 			</div>
 		</form>
 	{/if}
@@ -185,20 +182,28 @@
 	.composer {
 		flex-shrink: 0;
 		width: 100%;
-		max-width: calc(var(--narrative-max-width) + 2 * var(--space-5));
+		max-width: calc(var(--narrative-max-width) + 2 * var(--page-side));
 		margin: 0 auto;
-		padding: 0 var(--space-5) var(--space-4);
+		padding: 0 var(--page-side) var(--space-4);
 	}
 	form,
 	.missing {
-		border-radius: var(--radius-md);
-		background: var(--bg-sunken);
+		border-radius: var(--radius-lg);
+		background: var(--bg-composer);
 	}
 	form {
-		padding: var(--space-2);
+		min-height: var(--composer-height);
+		padding: var(--space-1);
 	}
-	form:focus-within {
-		outline: 2px solid var(--bg-active);
+	.line {
+		display: flex;
+		align-items: flex-end;
+		gap: var(--space-1);
+		--control-height: var(--composer-button);
+		--icon-size: var(--icon-size-lg);
+	}
+	.to {
+		padding: var(--space-1) var(--space-1) var(--space-2);
 	}
 	.missing {
 		display: flex;
@@ -212,8 +217,8 @@
 	ul {
 		display: flex;
 		gap: var(--space-2);
-		margin: 0 0 var(--space-2);
-		padding: 0;
+		margin: 0;
+		padding: var(--space-1) var(--space-1) var(--space-2);
 		list-style: none;
 	}
 	li {
@@ -244,42 +249,21 @@
 	}
 	textarea {
 		display: block;
-		width: 100%;
-		max-height: 11rem;
-		padding: var(--space-1) var(--space-2);
+		flex: 1;
+		min-width: 0;
+		max-height: 40dvh;
+		padding: var(--space-2) var(--space-15);
 		border: 0;
 		outline: 0;
 		background: transparent;
 		font-family: var(--font-story);
-		line-height: 1.6;
+		font-size: var(--fs-body);
+		line-height: 1.5;
 		resize: none;
 		field-sizing: content;
 	}
-	.tools {
-		display: flex;
-		align-items: center;
-		gap: var(--space-1);
-		margin-top: var(--space-1);
-	}
-	.go {
-		display: inline-flex;
-		margin-left: auto;
-	}
-	.go :global(button),
-	.go :global(button:hover:enabled) {
-		width: 2.5rem;
-		height: 2.25rem;
-		background: var(--accent);
-		color: var(--accent-contrast);
-	}
-	.writing :global(button),
-	.writing :global(button:hover:enabled) {
-		background: var(--bg-active);
-		color: var(--text-primary);
-	}
-	.tools :global(select) {
-		min-width: 0;
-		background: transparent;
+	textarea::placeholder {
+		color: var(--text-tertiary);
 	}
 	@media (max-width: 900px) {
 		.composer {

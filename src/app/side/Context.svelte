@@ -73,7 +73,7 @@
 
 <Panel>
 	<section>
-		<h2>{t("side.context")}<IconButton icon="read" label={t("side.readPrompt")} disabled={!preview} onclick={() => (reading = true)} /></h2>
+		<h2 class="title">{t("side.context")}<IconButton icon="read" label={t("side.readPrompt")} disabled={!preview} onclick={() => (reading = true)} /></h2>
 		{#if problem}<p class="note" role="alert">{problem}</p>
 		{:else if !request}<p class="note">{t("story.noProvider")}</p>
 		{:else if preview}<Meter {preview} {price} {caches} {today} preset={preset?.name ?? t("side.noPreset")} />
@@ -110,6 +110,10 @@
 		display: flex;
 		flex-wrap: wrap;
 		gap: var(--space-2);
+	}
+	.title.title {
+		color: var(--text-primary);
+		font-size: var(--fs-subsection-heading);
 	}
 	h3 {
 		font-size: var(--fs-secondary);

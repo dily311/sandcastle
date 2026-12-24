@@ -18,7 +18,7 @@ import { asPng, base64, pick, saveFile, shrink, stage } from "./files";
 import { createFonts } from "./fonts";
 import { createLibrary } from "./library.svelte";
 import { createLayout } from "./layout.svelte";
-import { assetsOf, dailyId, castOrderOf, CAUGHT_UP, fillNames, generationOf, greetingsOf, isDaily, isFromDaily, isSeen, isCopy, parse, tellingOf, type View } from "./people";
+import { assetsOf, dailyId, castOrderOf, CAUGHT_UP, fillNames, generationOf, greetingsOf, isDaily, isFromDaily, isSeen, isCopy, latestBanner, parse, tellingOf, type View } from "./people";
 import { createOutreach } from "./outreach.svelte";
 import { createPictures } from "./pictures";
 import { createMarks } from "./marks.svelte";
@@ -28,6 +28,7 @@ import { lookFrom, wearLook } from "./side/look";
 import { createSpeech } from "./speech.svelte";
 import type { Theme } from "./themes";
 import { createWrites } from "./writes";
+import { createInbox } from "./inbox.svelte";
 import { createLater } from "./later.svelte";
 import { createUnsent } from "./unsent.svelte";
 
@@ -194,6 +195,11 @@ export function createApp(transport: TaskTransport) {
 		branchesOf: (id: string) => stories.filter(s => parentOf(s)?.id === id),
 		parentOf,
 		hasBranches: (id: string) => stories.some(s => parentOf(s)?.id === id),
+		/** What stands for a story in every list: the cover that was picked, the head of its latest chapter, then its first character. */
+		coverOf(story: Story): string | null {
+			const first = people.find(p => p.id === castOf(story.id)[0]);
+			return assetsOf(story).background ?? latestBanner(story) ?? (first ? assetsOf(first).avatar : null);
+		},
 		preview: (id: string) => previews.get(id)?.text ?? "",
 		/** Fetches the last words of stories that changed since they were last shown. */
 		loadPreviews(shown: Story[]) {
@@ -360,10 +366,8 @@ export function createApp(transport: TaskTransport) {
 				showError(t("error.save"), error);
 			}
 		},
-		async setAvatar(id: string, file: File) {
+		async setAvatar(id: string, sha256: string) {
 			try {
-				const picture = await shrink(file);
-				const { sha256 } = await commands.blobPutV1({ mimeType: picture.type, dataB64: await base64(picture) });
 				const { background, expressions } = assetsOf(people.find(p => p.id === id)!);
 				const saved = await writes.run(id, () => commands.personSetAssetsV1({ targetId: id, avatarBlobSha256: sha256, backgroundBlobSha256: background, expressions }));
 				if (writes.idle(id)) keepPerson(saved);
@@ -704,12 +708,16 @@ export function createApp(transport: TaskTransport) {
 		get later() {
 			return later;
 		},
+		get inbox() {
+			return inbox;
+		},
 		get outreach() {
 			return outreach;
 		},
 	};
 	const outreach = createOutreach(() => app);
 	const later = createLater(() => app);
+	const inbox = createInbox(() => app);
 	return app;
 }
 export type AppState = ReturnType<typeof createApp>;

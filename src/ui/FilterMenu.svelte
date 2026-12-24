@@ -10,6 +10,8 @@
 		choices: Choice[];
 		/** A second choice on the same page, such as the direction of a sort. */
 		extra?: Choice[];
+		/** A line above, where another kind of setting starts. */
+		separated?: boolean;
 	}
 </script>
 
@@ -17,13 +19,13 @@
 	import { tick } from "svelte";
 	import { t } from "$/i18n/index.svelte";
 	import Icon from "./Icon.svelte";
-	import type { IconName } from "./icons";
 	import Popover from "./Popover.svelte";
+	import SearchField from "./SearchField.svelte";
 
-	/** Settings one per line. Each opens its choices in the same panel, however many there are. */
-	let { label, icon, settings, onreset }: { label: string; icon: IconName; settings: Setting[]; onreset?: () => void } = $props();
+	/** What of a list is shown, and in which order. One line each, which opens its choices in the same panel. With `onreset` something differs from the usual, and the button shows it. */
+	let { label, settings, look, onreset }: { label: string; settings: Setting[]; look?: "plain" | "small"; onreset?: () => void } = $props();
 	/** Longer lists get a search field. */
-	const MANY = 8;
+	const MANY = 7;
 	let page = $state<string | null>(null);
 	let query = $state("");
 	let body = $state<HTMLElement>();
@@ -62,16 +64,13 @@
 	</div>
 {/snippet}
 
-<Popover {label} {icon} role="dialog" changes>
+<Popover {label} icon="filter" {look} pressed={onreset !== undefined} role="dialog" changes>
 	<div class="body" bind:this={body} {@attach restart}>
 		{#if current}
 			<div class="top">
 				<button type="button" class="title" onclick={() => go(null)}><Icon name="back" small /><b>{current.label}</b></button>
 				{#if current.choices.length > MANY}
-					<label>
-						<Icon name="search" small /><span class="sr-only">{t("common.search")}</span>
-						<input type="search" placeholder={t("common.search")} bind:value={query} />
-					</label>
+					<SearchField bind:value={query} />
 				{/if}
 			</div>
 			{@render radios(current.label, shown, current.extra ? undefined : () => go(null))}
@@ -79,6 +78,7 @@
 			{#if current.extra}<div class="extra">{@render radios(t("common.direction"), current.extra)}</div>{/if}
 		{:else}
 			{#each settings as setting (setting.id)}
+				{#if setting.separated}<hr />{/if}
 				<button type="button" data-setting={setting.id} onclick={() => go(setting.id)}>
 					<span>{setting.label}</span><small>{chosen(setting)}</small><span class="next"><Icon name="back" small /></span>
 				</button>
@@ -90,19 +90,19 @@
 
 <style>
 	.body {
-		width: min(16rem, calc(100vw - 2rem));
+		min-width: min(16.25rem, 100%);
 	}
 	button {
 		display: flex;
 		align-items: center;
 		gap: var(--space-2);
 		width: 100%;
-		min-height: 2.25rem;
-		padding: 0 var(--space-3);
+		min-height: var(--row);
+		padding: 0 var(--space-25);
 		border: 0;
 		border-radius: var(--radius-sm);
 		background: transparent;
-		font-size: var(--fs-secondary);
+		font-size: var(--row-font);
 		text-align: left;
 	}
 	button:hover,
@@ -127,6 +127,15 @@
 		text-overflow: ellipsis;
 		white-space: nowrap;
 	}
+	button:is(:hover, :focus-visible) :is(small, .next) {
+		color: var(--text-primary);
+	}
+	hr {
+		height: 1px;
+		margin: var(--space-1) var(--space-25);
+		border: 0;
+		background: var(--line);
+	}
 	.next {
 		display: inline-flex;
 		color: var(--text-secondary);
@@ -135,35 +144,12 @@
 	.top {
 		position: sticky;
 		z-index: 1;
-		top: calc(-1 * var(--space-1));
+		top: 0;
 		padding-bottom: var(--space-1);
-		background: var(--bg-main);
+		background: var(--bg-raised);
 	}
 	.title {
 		padding: 0 var(--space-2);
-	}
-	label {
-		display: flex;
-		align-items: center;
-		gap: var(--space-2);
-		height: 2.25rem;
-		padding: 0 var(--space-3);
-		border-radius: var(--radius-sm);
-		background: var(--bg-sunken);
-		color: var(--text-secondary);
-		font-size: var(--fs-secondary);
-	}
-	label:focus-within {
-		outline: 2px solid var(--focus-ring);
-		outline-offset: -2px;
-	}
-	input {
-		flex: 1;
-		min-width: 0;
-		border: 0;
-		outline: 0;
-		background: transparent;
-		color: var(--text-primary);
 	}
 	.extra {
 		margin-top: var(--space-1);

@@ -3,7 +3,7 @@
 	import Icon from "$/ui/Icon.svelte";
 	import type { Snippet } from "svelte";
 	import type { PersonRecordV1_Serialize as Person } from "$/lib/bindings";
-	import Face from "$/ui/Face.svelte";
+	import Thumb from "$/ui/Thumb.svelte";
 	import Menu, { type MenuItem } from "$/ui/Menu.svelte";
 
 	interface Entry {
@@ -17,7 +17,7 @@
 
 <div role="group" aria-label={label}>
 	{#each picked as entry (entry.id)}
-		<span class="chip"><button type="button" class="name" title={t("side.edit", { name: entry.label })} onclick={() => onopen(entry.id)}>{#if entry.person}<Face person={entry.person} size="1.25rem" />{/if}<span>{entry.label}</span></button><button type="button" aria-label={t("side.detach", { name: entry.label })} onclick={() => onremove(entry.id)}><Icon name="close" small /></button></span>
+		<span class="chip"><button type="button" class="name" title={t("side.edit", { name: entry.label })} onclick={() => onopen(entry.id)}>{#if entry.person}<Thumb person={entry.person} size="1.25rem" />{/if}<span>{entry.label}</span></button><button type="button" aria-label={t("side.detach", { name: entry.label })} onclick={() => onremove(entry.id)}><Icon name="close" small /></button></span>
 	{:else}
 		<span class="none">{t("side.none")}</span>
 	{/each}

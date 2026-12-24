@@ -9,11 +9,12 @@
 	import IconButton from "$/ui/IconButton.svelte";
 	import { showError } from "$/ui/notices.svelte";
 	import Switch from "$/ui/Switch.svelte";
-	import Picker from "$/ui/Picker.svelte";
+	import Select from "$/ui/Select.svelte";
 	import AddCast from "../AddCast.svelte";
 	import DeleteStoryDialog from "../DeleteStoryDialog.svelte";
 	import { byName } from "../listing.svelte";
 	import { views } from "../people";
+	import PersonaEditor from "../PersonaEditor.svelte";
 	import { useApp } from "../state.svelte";
 	import ClockDialog from "./ClockDialog.svelte";
 	import Chips from "./Chips.svelte";
@@ -38,6 +39,8 @@
 	const tell = (change: { view?: string; focusId?: string }) => app.patchStoryMeta(story.id, { narrator: { view: telling.view, focusId: telling.focus?.id ?? null, ...change } });
 	let deleting = $state(false);
 	let naming = $state(false);
+	/** The persona that is being written. */
+	let being = $state<"now" | "new" | null>(null);
 	let setting = $state(false);
 	/** The character a new regex is for. */
 	let adding = $state<string | null>(null);
@@ -93,6 +96,8 @@
 	}
 </script>
 
+{#snippet editPersona()}<IconButton icon="edit" look="small" label={t("persona.edit")} onclick={() => (being = "now")} />{/snippet}
+
 <Panel>
 	<section>
 		<h2>{t("side.thisStory")}</h2>
@@ -100,7 +105,7 @@
 			<span aria-hidden="true">API</span>
 			<div class="control">
 				{#if choice}
-					<Picker label={t("settings.providers")} value={choice.profile.id} options={providers.list.map(p => ({ value: p.id, label: p.name, detail: p.defaultModel }))} onchange={useProfile} />
+					<Select fill label={t("settings.providers")} value={choice.profile.id} options={providers.list.map(p => ({ value: p.id, label: p.name, detail: p.defaultModel }))} onchange={useProfile} />
 				{:else}
 					<span class="note">{t("story.nobody")}</span>
 				{/if}
@@ -126,21 +131,21 @@
 		<div class="row">
 			<span aria-hidden="true">{t("story.persona")}</span>
 			<div class="control">
-				<Picker label={t("story.persona")} value={persona?.id ?? ""} options={[...personas.map(p => ({ value: p.id, label: p.name, person: p })), { value: "", label: t("story.nobody") }]} onchange={id => app.setPersona(story.id, id || null)} />
-				<IconButton icon="characters" label={t("side.managePersonas")} onclick={() => app.router.go({ page: "personas" })} />
+				<Select fill label={t("story.persona")} value={persona?.id ?? ""} options={[...personas.map(p => ({ value: p.id, label: p.name, person: p })), { value: "", label: t("story.nobody") }]} onchange={id => app.setPersona(story.id, id || null)} tool={persona && editPersona} />
+				<IconButton icon="plus" label={t("people.newPersona")} onclick={() => (being = "new")} />
 			</div>
 		</div>
 		<div class="row">
 			<span aria-hidden="true">{t("view.title")}</span>
 			<div class="control">
-				<Picker label={t("view.title")} value={telling.view} options={views.filter(v => v !== "characters" || cast.length).map(v => ({ value: v, label: t(`view.${v}`), detail: t(`view.${v}Help`) }))} onchange={view => tell({ view })} />
+				<Select fill label={t("view.title")} value={telling.view} options={views.filter(v => v !== "characters" || cast.length).map(v => ({ value: v, label: t(`view.${v}`), detail: t(`view.${v}Help`) }))} onchange={view => tell({ view })} />
 			</div>
 		</div>
 		{#if telling.view !== "characters" && telling.view !== "omniscient"}
 			<div class="row">
 				<span aria-hidden="true">{t("view.focus")}</span>
 				<div class="control">
-					<Picker label={t("view.focus")} value={telling.focus?.id ?? ""} options={[persona, ...cast].filter(p => p !== undefined).map(p => ({ value: p.id, label: p.name, person: p }))} onchange={focusId => tell({ focusId })} />
+					<Select fill label={t("view.focus")} value={telling.focus?.id ?? ""} options={[persona, ...cast].filter(p => p !== undefined).map(p => ({ value: p.id, label: p.name, person: p }))} onchange={focusId => tell({ focusId })} />
 				</div>
 			</div>
 		{/if}
@@ -212,6 +217,7 @@
 	<Button look="danger" onclick={() => (deleting = true)}><Icon name="trash" small />{t("side.deleteStory")}</Button>
 </Panel>
 
+{#if being}<PersonaEditor person={being === "now" ? persona : undefined} onsaved={id => id !== persona?.id && app.setPersona(story.id, id)} onclose={() => (being = null)} />{/if}
 {#if setting}<ClockDialog {story} onclose={() => (setting = false)} />{/if}
 {#if naming && choice}
 	<Dialog title={t("providers.addModel")} onclose={() => (naming = false)}>

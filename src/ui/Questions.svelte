@@ -30,7 +30,7 @@
 			<form onsubmit={e => (e.preventDefault(), question.answer(question.kind === "text" ? text : "1"))}>
 				{#if question.kind === "text"}<TextField label={question.title} bare placeholder={question.placeholder} bind:value={text} />{/if}
 				<div>
-					{#if question.no || question.kind === "text"}<Button onclick={() => question.answer(null)}>{question.no ?? t("common.cancel")}</Button>{/if}
+					{#if question.no || question.kind === "text"}<Button look="text" onclick={() => question.answer(null)}>{question.no ?? t("common.cancel")}</Button>{/if}
 					<Button look="primary" type="submit">{question.yes ?? t("slash.done")}</Button>
 				</div>
 			</form>

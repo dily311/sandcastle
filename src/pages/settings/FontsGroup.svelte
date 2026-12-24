@@ -7,7 +7,7 @@
 	import Icon from "$/ui/Icon.svelte";
 	import IconButton from "$/ui/IconButton.svelte";
 	import { showError } from "$/ui/notices.svelte";
-	import Picker from "$/ui/Picker.svelte";
+	import Select from "$/ui/Select.svelte";
 	import Group from "./Group.svelte";
 	import Row from "./Row.svelte";
 
@@ -44,7 +44,7 @@
 
 <Group title={t("fonts.title")}>
 	{#each places as place (place)}
-		<Row label={t(`fonts.${place}`)}><div class="wide"><Picker label={t(`fonts.${place}`)} value={app.settings?.[place] ?? ""} options={[{ value: "", label: t("fonts.builtIn") }, ...fonts.map(f => ({ value: f.id, label: f.name }))]} onchange={id => pickFont(place, id)} /></div></Row>
+		<Row label={t(`fonts.${place}`)}><div class="wide"><Select fill label={t(`fonts.${place}`)} value={app.settings?.[place] ?? ""} options={[{ value: "", label: t("fonts.builtIn") }, ...fonts.map(f => ({ value: f.id, label: f.name }))]} onchange={id => pickFont(place, id)} /></div></Row>
 	{/each}
 	{#each fonts as font (font.id)}
 		<div class="font"><span>{font.name}</span><IconButton icon="close" label={t("side.delete", { name: font.name })} onclick={() => remove(font)} /></div>
