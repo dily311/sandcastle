@@ -181,6 +181,9 @@ async fn single_call_extraction_settlement_and_errors() {
         )
         .await;
         assert!(sent.contains("hello"));
+        for told in ["people", "known", "Write in English"] {
+            assert!(sent.contains(told), "{told}");
+        }
         let task = env.wait(case).await;
         assert_eq!(task.attempts.len(), 1);
         assert_ne!(task.attempts[0].dispatch_state, DispatchState::NotDispatched);

@@ -57,7 +57,7 @@ pub struct UtilityPromptsV1 {
 impl Default for UtilityPromptsV1 {
     fn default() -> Self {
         Self {
-            memory_extract: "Extract memories from the supplied events: only durable facts, promises, and what each person believes or remembers, grounded strictly in the events.".into(),
+            memory_extract: "Extract memories from the supplied events: only durable facts, promises, and what each person believes or remembers, grounded strictly in the events. Name the place, the objects, and the weather when they would help to recall it later.".into(),
             memory_compress: "Compress the supplied summaries into one, in order of time. Keep who knows what, open promises, and key plot details, and use only what is supplied.".into(),
             proactive_dm: "Send a natural, in-character proactive check-in message consistent with the character's current routine and recent shared memories.".into(),
             handoff_recap: "Summarize the recent phone conversation concisely so the scene transition feels seamless.".into(),

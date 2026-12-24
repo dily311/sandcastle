@@ -190,6 +190,159 @@ fn an_answer_with_nothing_to_keep_fails_and_an_empty_one_does_not() -> Result<()
     }
     Ok(())
 }
+fn asked(tx: &Transaction<'_>, seq: i64) -> Result<serde_json::Value> {
+    let span = extract::select_span(tx, "s", "scene", Some(seq), Some(seq))?;
+    let known = span.known(tx)?;
+    Ok(serde_json::from_str(&span.prompt(false, &known, str::to_owned)).unwrap())
+}
+fn promise(key: &str, title: &str, status: &str) -> String {
+    json!({"world_facts":[{"kind":"promise","fact_key":key,"title":title,"status":status}]})
+        .to_string()
+}
+fn open_facts(tx: &Transaction<'_>, who: &str) -> Result<Vec<String>> {
+    let m = list_memories(tx, "s", &[who.into()], false, false)?;
+    Ok(m.world_facts.into_iter().map(|f| f.title).collect())
+}
+#[test]
+fn a_kept_or_cancelled_promise_is_closed_under_the_key_it_was_given() -> Result<()> {
+    for status in ["done", "cancelled"] {
+        let mut c = db(true);
+        let tx = c.transaction()?;
+        append(&tx, &["a", "b"])?;
+        append(&tx, &["a", "b"])?;
+        apply(&tx, 1, 1, &promise("cafe", "Meet at the cafe", "ongoing"))?;
+        assert_eq!(open_facts(&tx, "a")?, ["Meet at the cafe"]);
+        let known = &asked(&tx, 2)?["known"];
+        assert_eq!(known[0]["layer"], "world_facts");
+        assert_eq!(
+            (&known[0]["kind"], &known[0]["key"]),
+            (&json!("promise"), &json!("cafe"))
+        );
+        assert_eq!(known[0]["text"], "Meet at the cafe");
+        apply(&tx, 2, 2, &promise("cafe", "Meet at the cafe", status))?;
+        assert!(open_facts(&tx, "a")?.is_empty());
+        assert!(asked(&tx, 2)?["known"].as_array().unwrap().is_empty());
+    }
+    Ok(())
+}
+#[test]
+fn a_talk_is_gathered_with_names_and_without_what_someone_in_it_does_not_know() -> Result<()> {
+    let mut c = db(true);
+    let tx = c.transaction()?;
+    tx.execute("UPDATE person SET name='유나' WHERE id='a'", [])?;
+    append(&tx, &["a"])?;
+    append(&tx, &["b"])?;
+    append(&tx, &["a", "b"])?;
+    append(&tx, &["a"])?;
+    apply(
+        &tx,
+        1,
+        1,
+        &json!({
+            "short_term_notes":[{"kind":"goal","note_key":"SECRET","body":"SECRET"}],
+            "world_facts":[{"kind":"promise","fact_key":"SECRET","title":"SECRET"}],
+            "character_beliefs":[{"owner_id":"a","topic_key":"SECRET","value":"SECRET"}],
+            "character_memories":[{"owner_id":"a","topic_key":"SECRET","summary":"SECRET"}],
+            "episode":{"title":"SECRET","summary":"SECRET"},
+        })
+        .to_string(),
+    )?;
+    for others in [2, 3] {
+        assert!(!asked(&tx, others)?.to_string().contains("SECRET"));
+    }
+    let alone = asked(&tx, 4)?;
+    assert_eq!(alone["people"], json!([{"id":"a","name":"유나"}]));
+    let layers: Vec<_> = alone["known"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|k| &k["layer"])
+        .collect();
+    assert_eq!(layers.len(), 4);
+    // The one who plays the story is there in every talk.
+    tx.execute("UPDATE story SET persona_id='b' WHERE id='s'", [])?;
+    let known = asked(&tx, 3)?["known"].clone();
+    let mut layers: Vec<_> = known
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|k| k["layer"].as_str().unwrap())
+        .collect();
+    layers.sort_unstable();
+    assert_eq!(layers, ["character_beliefs", "character_memories"]);
+    Ok(())
+}
+#[test]
+fn a_key_made_up_twice_does_not_replace_what_others_know() -> Result<()> {
+    let mut c = db(true);
+    let tx = c.transaction()?;
+    append(&tx, &["a"])?;
+    append(&tx, &["b"])?;
+    append(&tx, &["b"])?;
+    apply(&tx, 1, 1, &promise("cafe", "Yuna's", "ongoing"))?;
+    apply(&tx, 2, 2, &promise("cafe", "Minji's", "ongoing"))?;
+    assert_eq!(open_facts(&tx, "a")?, ["Yuna's"]);
+    assert_eq!(open_facts(&tx, "b")?, ["Minji's"]);
+    let key = asked(&tx, 3)?["known"][0]["key"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert_ne!(key, "cafe");
+    let nobody = r#"{"world_facts":[{"kind":"promise","fact_key":"cafe","title":"Minji's, too","witness_ids":["ghost"]}]}"#;
+    apply(&tx, 3, 3, nobody)?;
+    assert_eq!(open_facts(&tx, "b")?, ["Minji's, too"]);
+    assert_eq!(open_facts(&tx, "a")?, ["Yuna's"]);
+    // By the key it was told, or by the one it made up again.
+    apply(&tx, 3, 3, &promise("cafe", "Minji's, later", "ongoing"))?;
+    assert_eq!(open_facts(&tx, "b")?, ["Minji's, later"]);
+    apply(&tx, 3, 3, &promise(&key, "Minji's", "done"))?;
+    assert!(open_facts(&tx, "b")?.is_empty());
+    assert_eq!(open_facts(&tx, "a")?, ["Yuna's"]);
+    Ok(())
+}
+#[test]
+fn what_three_know_is_not_taken_from_the_one_who_was_away() -> Result<()> {
+    let mut c = db(true);
+    let tx = c.transaction()?;
+    append(&tx, &["a", "b", "c"])?;
+    append(&tx, &["a", "b"])?;
+    append(&tx, &["a", "b"])?;
+    apply(&tx, 1, 1, &promise("trip", "Go on a trip", "ongoing"))?;
+    apply(
+        &tx,
+        2,
+        2,
+        &promise("trip", "Go on a trip by train", "ongoing"),
+    )?;
+    assert_eq!(open_facts(&tx, "c")?, ["Go on a trip"]);
+    // Over is over for everyone.
+    apply(&tx, 3, 3, &promise("trip", "Go on a trip", "done"))?;
+    assert!(open_facts(&tx, "c")?.is_empty());
+    Ok(())
+}
+#[test]
+fn only_so_much_of_what_is_known_is_sent() -> Result<()> {
+    let mut c = db(true);
+    let tx = c.transaction()?;
+    append(&tx, &["a"])?;
+    append(&tx, &["a"])?;
+    let facts = |from: usize| -> Vec<_> {
+        (from..from + 30)
+            .map(|i| json!({"kind":"item","fact_key":format!("f{i}"),"title":"가".repeat(300)}))
+            .collect()
+    };
+    apply(&tx, 1, 1, &json!({"world_facts":facts(0)}).to_string())?;
+    apply(&tx, 1, 1, &json!({"world_facts":facts(30)}).to_string())?;
+    apply(&tx, 1, 1, &promise("p", "Keep it", "ongoing"))?;
+    let known = asked(&tx, 2)?["known"].clone();
+    let known = known.as_array().unwrap();
+    assert_eq!(known.len(), extract::MAX_KNOWN);
+    assert_eq!(known[0]["key"], "p");
+    assert!(known
+        .iter()
+        .all(|k| k["text"].as_str().unwrap().chars().count() <= 100));
+    Ok(())
+}
 #[test]
 fn full_span_dependencies_anchor_and_branch_local_coverage() -> Result<()> {
     let mut c = db(true);

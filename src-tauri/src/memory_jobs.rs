@@ -34,10 +34,11 @@ impl Spec {
     }
     fn prepare(&self, tx: &Tx<'_>) -> s::Result<Work> {
         match &self.operation {
-            Operation::Extract(include) => Ok(Work::Extract(
-                extract::select_span(tx, &self.story, self.channel.as_deref().ok_or(s::INVALID)?, self.start, self.end)?,
-                *include,
-            )),
+            Operation::Extract(include) => {
+                let span = extract::select_span(tx, &self.story, self.channel.as_deref().ok_or(s::INVALID)?, self.start, self.end)?;
+                let known = span.known(tx)?;
+                Ok(Work::Extract(span, known, *include))
+            }
             Operation::Compress(tier, hint) => Ok(Work::Compress(
                 Box::new(compress::plan(
                     tx,
@@ -151,7 +152,7 @@ async fn execute(store: &StoryStore, task: &TaskRecord, ctx: &TaskContext) -> Ex
 }
 
 enum Work {
-    Extract(extract::Span, bool),
+    Extract(extract::Span, extract::Known, bool),
     Compress(Box<compress::Plan>, Option<String>),
 }
 enum CommitOutcome {
@@ -166,10 +167,10 @@ struct Responses {
 impl Work {
     fn prompts<'a>(&self, told: &'a UtilityPromptsV1) -> (&'a str, &'static str, Vec<String>, usize) {
         match self {
-            Self::Extract(span, episode) => (
+            Self::Extract(span, known, episode) => (
                 &told.memory_extract,
                 extract::FORMAT,
-                vec![span.prompt(*episode, tavern::event_text)],
+                vec![span.prompt(*episode, known, tavern::event_text)],
                 extract::MAX_EXTRACT_RESPONSE_BYTES,
             ),
             Self::Compress(plan, hint) => (
@@ -184,7 +185,7 @@ impl Work {
         let settled_microusd = amount.to_string();
         let story_id = spec.story.clone();
         let json = match self {
-            Self::Extract(span, include) => {
+            Self::Extract(span, _, include) => {
                 if !span.unchanged(tx)? {
                     return Ok(CommitOutcome::SourceChanged);
                 }
