@@ -1749,6 +1749,8 @@ export type MemoryExtractOutcomePayloadV1 = {
 	skippedUserOverrides: number,
 	skippedOlderWrites: number,
 	droppedInvalidOwner: number,
+	/**  Parts of the answer that could not be used. */
+	droppedItems: number,
 	settledMicrousd: string,
 };
 

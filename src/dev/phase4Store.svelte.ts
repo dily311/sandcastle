@@ -48,6 +48,7 @@ export function parseMemoryExtractOutcome(resultText: string | null | undefined)
 			typeof rec.skippedUserOverrides === "number" &&
 			typeof rec.skippedOlderWrites === "number" &&
 			typeof rec.droppedInvalidOwner === "number" &&
+			typeof rec.droppedItems === "number" &&
 			typeof rec.settledMicrousd === "string"
 		) {
 			return {
@@ -63,6 +64,7 @@ export function parseMemoryExtractOutcome(resultText: string | null | undefined)
 				skippedUserOverrides: rec.skippedUserOverrides,
 				skippedOlderWrites: rec.skippedOlderWrites,
 				droppedInvalidOwner: rec.droppedInvalidOwner,
+				droppedItems: rec.droppedItems,
 				settledMicrousd: rec.settledMicrousd,
 			};
 		}

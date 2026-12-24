@@ -202,6 +202,7 @@ impl Work {
                     skipped_user_overrides: c.overrides,
                     skipped_older_writes: c.older,
                     dropped_invalid_owner: c.invalid_owners,
+                    dropped_items: c.dropped,
                     settled_microusd,
                 })
             }
@@ -442,12 +443,8 @@ async fn dispatch(store: &StoryStore, task: &TaskRecord, ctx: &TaskContext, spec
         };
         if let Err(e) = parse {
             let _guard = store.coordinator.lock(&task.id).await;
-            let status = if matches!(spec.operation, Operation::Extract(_)) {
-                "settled"
-            } else {
-                "unresolved"
-            };
-            bill.close(store, status).await?;
+            // The answer came, so it was paid for whether or not it can be read.
+            bill.close(store, "settled").await?;
             return Err(e);
         }
     }

@@ -121,18 +121,27 @@ character_beliefs [{owner_id,topic_key,value,detail,is_private:boolean}]
 character_memories [{owner_id,topic_key,summary,emotion,tension,is_private:boolean}]
 Include episode {title,summary,quotes:[string]} only if include_episode.";
 
-#[derive(Deserialize, Default)]
-#[serde(default, deny_unknown_fields)]
+#[derive(Default)]
 pub struct Extraction {
-    #[serde(alias = "shortTermNotes", alias = "short_term")]
     short_term_notes: Vec<Note>,
-    #[serde(alias = "worldFacts")]
     world_facts: Vec<Fact>,
-    #[serde(alias = "characterBeliefs", alias = "beliefs")]
     character_beliefs: Vec<Belief>,
-    #[serde(alias = "characterMemories")]
     character_memories: Vec<Memory>,
     episode: Option<Episode>,
+    dropped: u32,
+}
+impl Extraction {
+    /// Items that could not be used.
+    pub fn dropped(&self) -> u32 {
+        self.dropped
+    }
+    fn is_empty(&self) -> bool {
+        self.short_term_notes.is_empty()
+            && self.world_facts.is_empty()
+            && self.character_beliefs.is_empty()
+            && self.character_memories.is_empty()
+            && self.episode.is_none()
+    }
 }
 #[derive(Deserialize)]
 struct Note {
@@ -189,33 +198,29 @@ struct Episode {
     title: String,
     summary: String,
     #[serde(default)]
-    quotes: Vec<String>,
+    quotes: Vec<serde_json::Value>,
 }
 
+/// Fails when nothing can be kept, so that the talk it came from is gathered another time.
 pub fn parse_extraction_json(text: &str) -> Result<Extraction> {
-    if text.len() > MAX_EXTRACT_RESPONSE_BYTES || !text.trim_start().starts_with('{') {
-        return Err(PARSE_ERROR);
-    }
-    let x: Extraction = serde_json::from_str(text).map_err(|_| PARSE_ERROR)?;
-    let valid =
-        |s: &str| !s.trim().is_empty() && !s.contains('\0') && s.len() <= MAX_MEMORY_TEXT_BYTES;
-    let valid_id = |s: &str| !s.trim().is_empty() && s.len() <= MAX_MEMORY_TEXT_BYTES;
+    let mut parts = answer::Parts::new(answer::object(text, MAX_EXTRACT_RESPONSE_BYTES)?);
+    let fits = |s: &str| s.len() <= MAX_MEMORY_TEXT_BYTES;
+    let valid = |s: &str| !s.trim().is_empty() && !s.contains('\0') && fits(s);
+    let valid_id = |s: &str| !s.trim().is_empty() && fits(s);
     let ids = |v: &Option<Vec<String>>| v.iter().flatten().all(|s| valid_id(s));
-    if [
-        x.short_term_notes.len(),
-        x.world_facts.len(),
-        x.character_beliefs.len(),
-        x.character_memories.len(),
-    ]
-    .into_iter()
-    .any(|n| n > MAX_EXTRACTED_ITEMS_PER_LAYER)
-        || !x.short_term_notes.iter().all(|n| {
-            matches!(n.kind.as_str(), "intent" | "goal" | "rule" | "turn")
-                && valid(&n.note_key)
-                && valid(&n.body)
-                && ids(&n.witness_ids)
-        })
-        || !x.world_facts.iter().all(|f| {
+    const MOST: usize = MAX_EXTRACTED_ITEMS_PER_LAYER;
+    let mut x = Extraction {
+        short_term_notes: parts.list(
+            &["short_term_notes", "shortTermNotes", "short_term"],
+            MOST,
+            |n: &Note| {
+                matches!(n.kind.as_str(), "intent" | "goal" | "rule" | "turn")
+                    && valid(&n.note_key)
+                    && valid(&n.body)
+                    && ids(&n.witness_ids)
+            },
+        ),
+        world_facts: parts.list(&["world_facts", "worldFacts"], MOST, |f: &Fact| {
             matches!(f.kind.as_str(), "event" | "place" | "item" | "promise")
                 && matches!(
                     f.status.as_deref(),
@@ -223,33 +228,45 @@ pub fn parse_extraction_json(text: &str) -> Result<Extraction> {
                 )
                 && valid(&f.fact_key)
                 && valid(&f.title)
-                && f.detail.len() <= MAX_MEMORY_TEXT_BYTES
+                && fits(&f.detail)
                 && ids(&f.witness_ids)
-        })
-        || !x.character_beliefs.iter().all(|b| {
-            valid_id(&b.owner_id)
-                && valid(&b.topic_key)
-                && valid(&b.value)
-                && b.detail.len() <= MAX_MEMORY_TEXT_BYTES
-                && matches!(
-                    b.source_kind.as_deref(),
-                    None | Some("heard" | "inferred" | "witnessed")
-                )
-        })
-        || !x.character_memories.iter().all(|m| {
-            valid_id(&m.owner_id)
-                && valid(&m.topic_key)
-                && valid(&m.summary)
-                && m.emotion.len() <= MAX_MEMORY_TEXT_BYTES
-                && m.tension.len() <= MAX_MEMORY_TEXT_BYTES
-        })
-        || x.episode.as_ref().is_some_and(|e| {
-            !valid(&e.title)
-                || !valid(&e.summary)
-                || e.quotes.len() > MAX_EXTRACTED_ITEMS_PER_LAYER
-                || !e.quotes.iter().all(|q| valid(q))
-        })
-    {
+        }),
+        character_beliefs: parts.list(
+            &["character_beliefs", "characterBeliefs", "beliefs"],
+            MOST,
+            |b: &Belief| {
+                valid_id(&b.owner_id)
+                    && valid(&b.topic_key)
+                    && valid(&b.value)
+                    && fits(&b.detail)
+                    && matches!(
+                        b.source_kind.as_deref(),
+                        None | Some("heard" | "inferred" | "witnessed")
+                    )
+            },
+        ),
+        character_memories: parts.list(
+            &["character_memories", "characterMemories"],
+            MOST,
+            |m: &Memory| {
+                valid_id(&m.owner_id)
+                    && valid(&m.topic_key)
+                    && valid(&m.summary)
+                    && fits(&m.emotion)
+                    && fits(&m.tension)
+            },
+        ),
+        episode: parts.one("episode", |e: &Episode| {
+            valid(&e.title) && valid(&e.summary)
+        }),
+        dropped: 0,
+    };
+    if let Some(e) = &mut x.episode {
+        e.quotes.retain(|q| q.as_str().is_some_and(valid));
+        e.quotes.truncate(MOST);
+    }
+    x.dropped = parts.dropped;
+    if !parts.known || (x.is_empty() && x.dropped > 0) {
         return Err(PARSE_ERROR);
     }
     Ok(x)
@@ -265,6 +282,7 @@ pub struct Counts {
     pub overrides: u32,
     pub older: u32,
     pub invalid_owners: u32,
+    pub dropped: u32,
 }
 
 struct Writer<'a, 'db> {
@@ -349,7 +367,10 @@ pub fn apply(
         tx,
         span,
         prior: winners(tx, story, None)?,
-        counts: Counts::default(),
+        counts: Counts {
+            dropped: x.dropped,
+            ..Default::default()
+        },
         seqs: span.events.iter().map(|e| e.seq).collect(),
     };
     for n in x.short_term_notes {

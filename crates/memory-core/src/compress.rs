@@ -15,15 +15,13 @@ pub struct Output {
     summary: String,
 }
 pub fn parse(text: &str) -> Result<Output> {
-    if text.len() > MAX_COMPRESS_RESPONSE_BYTES || !text.trim_start().starts_with('{') {
+    let fields = answer::object(text, MAX_COMPRESS_RESPONSE_BYTES)?;
+    let mut out: Output = answer::read(fields.into()).ok_or(PARSE_ERROR)?;
+    if out.summary.trim().is_empty() || out.summary.len() > MAX_MEMORY_TEXT_BYTES {
         return Err(PARSE_ERROR);
     }
-    let out: Output = serde_json::from_str(text).map_err(|_| PARSE_ERROR)?;
-    if out.summary.trim().is_empty()
-        || out.summary.len() > MAX_MEMORY_TEXT_BYTES
-        || out.title.len() > MAX_MEMORY_TEXT_BYTES
-    {
-        return Err(PARSE_ERROR);
+    if out.title.len() > MAX_MEMORY_TEXT_BYTES {
+        out.title.clear();
     }
     Ok(out)
 }

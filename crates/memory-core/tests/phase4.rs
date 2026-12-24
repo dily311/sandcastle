@@ -81,8 +81,10 @@ fn bounds_and_audience_homogeneity() -> Result<()> {
         );
     }
     let note = json!({"kind":"rule","note_key":"k","body":"ok"});
+    let kept =
+        extract::parse_extraction_json(&json!({"short_term_notes":vec![note;33]}).to_string())?;
+    assert_eq!(kept.dropped(), 1, "the ones over the limit");
     for bad in [
-        json!({"short_term_notes":vec![note;33]}),
         json!({"world_facts":[{"kind":"wrong","fact_key":"f","title":"a"}]}),
         json!({"episode":{"title":"ok","summary":"é".repeat(2049)}}),
         json!({"character_memories":[{"owner_id":"a","topic_key":" ","summary":"a"}]}),
@@ -96,6 +98,96 @@ fn bounds_and_audience_homogeneity() -> Result<()> {
         );
     }
     assert!(extract::parse_extraction_json(&" ".repeat(262145)).is_err());
+    Ok(())
+}
+fn failed(text: &str) -> bool {
+    match extract::parse_extraction_json(text) {
+        Ok(_) => false,
+        Err(e) => e.code() == "MEMORY_EXTRACT_PARSE_ERROR",
+    }
+}
+#[test]
+fn an_answer_is_read_through_what_a_model_puts_around_it() -> Result<()> {
+    let mut c = db(true);
+    let tx = c.transaction()?;
+    append(&tx, &["a", "b"])?;
+    for (i, text) in [
+        format!("```json\n{ALL}\n```"),
+        format!("Here are the {{memories}} you asked for:\n{ALL}\nAnything else? {{}}"),
+        ALL.replacen('{', r#"{"comment":"three of them","confidence":0.9,"#, 1),
+        ALL.replace(
+            r#""kind":"item","#,
+            r#""kind":"item","mood":"calm","detail":null,"#,
+        ),
+    ]
+    .iter()
+    .enumerate()
+    {
+        let counts = apply(&tx, 1, 1, text)?;
+        assert_eq!(
+            (
+                counts.notes,
+                counts.facts,
+                counts.beliefs,
+                counts.memories,
+                counts.episode,
+                counts.dropped
+            ),
+            (1, 1, 1, 1, true, 0),
+            "{i}"
+        );
+    }
+    Ok(())
+}
+#[test]
+fn one_wrong_item_does_not_take_the_others_with_it() -> Result<()> {
+    let mut c = db(true);
+    let tx = c.transaction()?;
+    append(&tx, &["a", "b"])?;
+    let mut facts: Vec<_> = (0..9)
+        .map(|i| json!({"kind":"item","fact_key":format!("f{i}"),"title":"scarf"}))
+        .collect();
+    facts.insert(4, json!({"kind":"feeling","fact_key":"x","title":"sad"}));
+    let text = json!({
+        "world_facts": facts,
+        "character_beliefs": "none",
+        "character_memories": [7, {"owner_id":"a","topic_key":"m","summary":"x".repeat(4097)}],
+        "episode": {"title":"day","summary":"shop","quotes":["kept",null,3]},
+    });
+    let counts = apply(&tx, 1, 1, &text.to_string())?;
+    assert_eq!((counts.facts, counts.episode, counts.dropped), (9, true, 4));
+    Ok(())
+}
+#[test]
+fn an_answer_with_nothing_to_keep_fails_and_an_empty_one_does_not() -> Result<()> {
+    for bad in [
+        "",
+        "I cannot help with that.",
+        &ALL[..ALL.len() - 40],
+        r#"```json
+{"short_term_notes":[{"kind":"goal","note_key":"n","body":"buy"#,
+        r#"{"error":"too long"}"#,
+        r#"{"world_facts":[{"kind":"feeling","fact_key":"x","title":"sad"}]}"#,
+    ] {
+        assert!(failed(bad), "{bad}");
+    }
+    for nothing in [
+        "{}",
+        "```\n{ }\n```",
+        r#"{"world_facts":[],"episode":null}"#,
+    ] {
+        assert!(!failed(nothing), "{nothing}");
+    }
+    let joined =
+        compress::parse("Sure!\n```json\n{\"title\":null,\"summary\":\"ok\",\"n\":1}\n```");
+    assert!(joined.is_ok());
+    for bad in [
+        r#"{"title":"only"}"#,
+        r#"{"summary":" "}"#,
+        r#"{"summary":"cut"#,
+    ] {
+        assert!(compress::parse(bad).is_err(), "{bad}");
+    }
     Ok(())
 }
 #[test]

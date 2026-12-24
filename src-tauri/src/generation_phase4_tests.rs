@@ -140,7 +140,7 @@ pub(super) async fn reply(server: &TcpListener, code: u16, content: &str) -> Str
 }
 const RESPONSE: &str = r#"{
 "short_term_notes":[{"kind":"turn","note_key":"k","body":"current"}],
-"world_facts":[{"kind":"promise","fact_key":"p","title":"remember"}],
+"world_facts":[{"kind":"promise","fact_key":"p","title":"remember"},{"kind":"feeling","fact_key":"q","title":"sad"}],
 "character_beliefs":[{"topic_key":"k","owner_id":"y","value":"yes"}],
 "character_memories":[{"owner_id":"y","topic_key":"m","summary":"private"},{"owner_id":"m","topic_key":"no","summary":"bad"}],
 "episode":{"title":"trip","summary":"only Yuna","witness_ids":["m"],"end_seq":9}}"#;
@@ -203,9 +203,10 @@ async fn single_call_extraction_settlement_and_errors() {
                     result.written_beliefs,
                     result.written_character_memories,
                     result.written_episode,
-                    result.dropped_invalid_owner
+                    result.dropped_invalid_owner,
+                    result.dropped_items
                 ),
-                (1, 1, 1, 1, true, 1)
+                (1, 1, 1, 1, true, 1, 1)
             );
             assert_eq!(result.end_seq, "1");
             assert_eq!(env.count("SELECT count(*) FROM episode_witnesses WHERE person_id='y'").await, 1);
@@ -227,6 +228,25 @@ async fn single_call_extraction_settlement_and_errors() {
         }
         env.close().await;
     }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 3)]
+async fn an_unreadable_joined_summary_is_paid_once_and_leaves_nothing() {
+    let env = Env::new(None).await;
+    seed(&env, "paid").await;
+    let server = loopback(&env).await;
+    submit(&env, compress("bad", 2)).await;
+    reply(&server, 200, "no summary today").await;
+    let task = env.wait("bad").await;
+    assert_eq!(task.error.unwrap().code, "MEMORY_EXTRACT_PARSE_ERROR");
+    assert_eq!(task.attempts.len(), 1);
+    assert!(server.accept().is_err());
+    assert_eq!(
+        env.count("SELECT count(*) FROM budget_ledger WHERE status='settled' AND input_tokens=12").await,
+        1
+    );
+    assert_eq!(env.count("SELECT count(*) FROM arc_blocks").await, 0);
+    env.close().await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 3)]
@@ -803,7 +823,12 @@ async fn independent_partition_calls_and_partial_failure_are_atomic() {
     assert!(second.contains("private source") && !second.contains("public source"));
     assert_eq!(env.wait("partition").await.status, TaskStatus::Failed);
     assert!(server.accept().is_err());
-    assert_eq!(env.count("SELECT count(*) FROM budget_ledger WHERE status='unresolved'").await, 1);
+    assert_eq!(
+        env.count("SELECT count(*) FROM budget_ledger WHERE status='settled' AND input_tokens=24 AND output_tokens=6")
+            .await,
+        1,
+        "both answers came"
+    );
     assert_eq!(env.count("SELECT count(*) FROM arc_blocks").await, 0);
     assert_eq!(env.count("SELECT count(*) FROM memory_job_receipts").await, 0);
     env.close().await;

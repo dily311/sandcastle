@@ -288,6 +288,7 @@ export function createPhase4MockHandlers(
 					skippedUserOverrides: 0,
 					skippedOlderWrites: 0,
 					droppedInvalidOwner: 0,
+					droppedItems: 0,
 					settledMicrousd: "120",
 				};
 				task.resultText = JSON.stringify(outcome);

@@ -163,6 +163,8 @@ pub struct MemoryExtractOutcomePayloadV1 {
     pub skipped_user_overrides: u32,
     pub skipped_older_writes: u32,
     pub dropped_invalid_owner: u32,
+    /// Parts of the answer that could not be used.
+    pub dropped_items: u32,
     pub settled_microusd: String,
 }
 
