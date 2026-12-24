@@ -6,6 +6,7 @@
 	import Face from "$/ui/Face.svelte";
 	import Icon from "$/ui/Icon.svelte";
 	import IconButton from "$/ui/IconButton.svelte";
+	import SearchField from "$/ui/SearchField.svelte";
 	import AddCastDialog from "../AddCastDialog.svelte";
 	import { cardText, tagsOf } from "../people";
 	import { href } from "../router.svelte";
@@ -17,16 +18,21 @@
 	const app = useApp();
 	const cast = $derived(app.castOf(story.id).flatMap(id => app.person(id) ?? []));
 	let adding = $state(false);
+	let query = $state("");
+	const MANY = 7;
+	const shown = $derived(cast.filter(p => p.name.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase())));
 </script>
 
 <Panel>
 	<Button onclick={() => (adding = true)}><Icon name="plus" small />{t("story.addCast")}</Button>
+	{#if cast.length > MANY}<SearchField bind:value={query} />{/if}
 	{#if cast.length}
 		<ul aria-label={t("side.cast")}>
-			{#each cast as person, i (person.id)}
+			{#each shown as person (person.id)}
+				{@const i = cast.indexOf(person)}
 				{@const about = tagsOf(person).slice(0, 3).join(" · ") || plain(cardText(person, "description")).slice(0, 80)}
 				<li>
-					<Face {person} size="2.5rem" />
+					<Face {person} size="2rem" />
 					<div class="who"><a href={href({ page: "characters", id: person.id })}>{person.name}</a>{#if about}<small>{about}</small>{/if}</div>
 					<IconButton icon="up" label={t("cast.earlier", { name: person.name })} disabled={i === 0} onclick={() => app.moveCast(story.id, person.id, -1)} />
 					<IconButton icon="down" label={t("cast.later", { name: person.name })} disabled={i === cast.length - 1} onclick={() => app.moveCast(story.id, person.id, 1)} />
@@ -45,17 +51,16 @@
 	ul {
 		display: flex;
 		flex-direction: column;
-		gap: 0.25rem;
 		margin: 0;
-		padding: 0;
+		padding: var(--space-15) 0;
+		border-radius: var(--radius-item);
+		background: var(--bg-control);
 		list-style: none;
 	}
 	li {
 		display: flex;
 		align-items: center;
-		padding: var(--space-2);
-		border-radius: var(--radius-sm);
-		background: var(--bg-main);
+		padding: var(--space-15) var(--space-2) var(--space-15) var(--space-3);
 	}
 	.who {
 		display: flex;
@@ -80,6 +85,9 @@
 	small {
 		color: var(--text-secondary);
 		font-size: var(--fs-caption);
+	}
+	li :global(button:not(:hover)) {
+		background: transparent;
 	}
 	li :global(button:disabled) {
 		opacity: 0.3;

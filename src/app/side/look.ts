@@ -1,5 +1,5 @@
 import type { TextLookV1_Serialize as TextLook } from "$/lib/bindings";
-import type { Look } from "../people";
+import { PLAIN, type Look } from "../people";
 
 /** The tokens the text of a story is drawn with. Null leaves one as it is. */
 const tokens = ({ size, width, line, font }: Look) => ({
@@ -13,7 +13,7 @@ export const lookStyle = (look: Look): string =>
 		.flatMap(([name, value]) => (value === null ? [] : [`${name}: ${value}`]))
 		.join("; ");
 /** The settings keep whole numbers. */
-export const lookFrom = ({ size, width, line, serif }: TextLook): Look => ({ size, width, line: line === null ? null : line / 100, font: serif ? "serif" : "sans" });
+export const lookFrom = ({ size, width, line, serif }: TextLook): Look => ({ ...PLAIN, size, width, line: line === null ? null : line / 100, font: serif ? "serif" : "sans" });
 export const lookTo = ({ size, width, line, font }: Look): TextLook => ({ size, width, line: line === null ? null : Math.round(line * 100), serif: font === "serif" });
 /** Every story without a look of its own. The font belongs to `fonts.ts`, which also knows the person's own. */
 export function wearLook(look: Look) {

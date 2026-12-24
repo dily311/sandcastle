@@ -104,8 +104,7 @@
 		<EmptyState title={t("branches.none")} />
 	{:else}
 		<section aria-label={t("side.timeline")}>
-			<h2>{t("side.timeline")}<small>{t("branches.count", { count: String(family.length) })}</small></h2>
-			<p class="note">{t("branches.hint")}</p>
+			<p class="note">{t("branches.count", { count: String(family.length) })}</p>
 			<div class="scroll">
 				<div class="graph">
 					<!-- The names beside it do the same for the keyboard. -->
@@ -155,11 +154,6 @@
 </Panel>
 
 <style>
-	h2 small {
-		margin-left: var(--space-2);
-		color: var(--text-secondary);
-		font-weight: var(--fw-regular);
-	}
 	.scroll {
 		/* The card below the last row needs a place to be. */
 		padding-bottom: 8rem;
@@ -187,11 +181,11 @@
 		stroke: color-mix(in srgb, var(--text-secondary) 45%, var(--bg-sidebar));
 	}
 	path.path {
-		stroke: color-mix(in srgb, var(--accent) 60%, var(--text-secondary));
+		stroke: var(--text-secondary);
 	}
 	path.current,
 	path.lit {
-		stroke: var(--accent);
+		stroke: var(--text-primary);
 		stroke-width: 2.5;
 	}
 	circle {
@@ -201,14 +195,14 @@
 	}
 	circle.path,
 	circle.current {
-		stroke: var(--accent);
+		stroke: var(--text-primary);
 	}
 	circle.current:not(.past) {
-		fill: var(--accent);
+		fill: var(--text-primary);
 	}
 	circle:hover,
 	circle.lit {
-		stroke: var(--accent);
+		stroke: var(--text-primary);
 		stroke-width: 3;
 	}
 	ol {
@@ -265,7 +259,7 @@
 		color: var(--text-primary);
 	}
 	button.current {
-		background: var(--accent-soft);
+		background: var(--bg-active);
 		color: var(--text-primary);
 	}
 	b {

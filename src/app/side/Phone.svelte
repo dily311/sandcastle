@@ -170,16 +170,18 @@
 		position: relative;
 		display: flex;
 		flex-direction: column;
-		height: calc(100% - var(--space-3));
-		margin: 0 var(--space-3) var(--space-3);
+		height: calc(100% - 1.75rem);
+		margin: var(--space-2) var(--space-5) var(--space-5);
 		overflow: hidden;
-		border-radius: var(--radius-md);
+		border-radius: 2.5rem;
 		background: var(--bg-main);
+		box-shadow: var(--shadow-popover);
 	}
 	.bare {
 		height: 100%;
 		margin: 0;
 		border-radius: 0;
+		box-shadow: none;
 	}
 	.wall {
 		background: linear-gradient(160deg, var(--sky-soft), var(--purple-soft) 55%, var(--pink-soft));
@@ -205,7 +207,7 @@
 		flex-shrink: 0;
 		align-items: center;
 		justify-content: space-between;
-		padding: var(--space-2) var(--space-5) var(--space-1);
+		padding: var(--space-4) 1.75rem var(--space-1);
 		font-size: var(--fs-caption);
 		font-weight: var(--fw-bold);
 	}

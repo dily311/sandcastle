@@ -30,6 +30,7 @@
 	const shown = $derived(inside === null ? items : (items[inside]?.items ?? items));
 	let list = $state<HTMLElement>();
 	let popover = $state<ReturnType<typeof Popover>>();
+	export const openAt = (x: number, y: number) => popover?.openAt(x, y);
 	/** For a press of the right button on what the menu belongs to. `link` when that is a link itself. */
 	export function onContext(e: MouseEvent, link = false) {
 		// A finger held down selects words, and links and fields have menus of their own.

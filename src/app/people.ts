@@ -83,13 +83,36 @@ export interface Look {
 	width: number | null;
 	line: number | null;
 	font: "sans" | "serif";
+	/** How entries are laid out. */
+	style: (typeof entryStyles)[number];
+	/** An age that the page is dressed as. */
+	skin: "none" | (typeof skins)[number];
+	/** A face beside every line that is said. */
+	faces: boolean;
+	petals: boolean;
+	/** Bookmarked words are painted. */
+	marks: boolean;
+	pictures: boolean;
 }
-export const PLAIN: Look = { size: null, width: null, line: null, font: "sans" };
-export const isPlain = (look: Look) => look.size === null && look.width === null && look.line === null && look.font === "sans";
+export const entryStyles = ["novel", "bubble", "messenger"] as const;
+export const skins = ["gaehwa", "joseon", "medieval", "future"] as const;
+export const PLAIN: Look = { size: null, width: null, line: null, font: "sans", style: "novel", skin: "none", faces: true, petals: true, marks: true, pictures: true };
+export const isPlain = (look: Look) => (Object.keys(PLAIN) as (keyof Look)[]).every(key => look[key] === PLAIN[key]);
 export function lookOf(story: { metaJson: string }): Look {
 	const saved = object(parse(story.metaJson).look);
 	const number = (value: unknown) => (typeof value === "number" && Number.isFinite(value) ? value : null);
-	return { size: number(saved.size), width: number(saved.width), line: number(saved.line), font: saved.font === "serif" ? "serif" : "sans" };
+	return {
+		size: number(saved.size),
+		width: number(saved.width),
+		line: number(saved.line),
+		font: saved.font === "serif" ? "serif" : "sans",
+		style: entryStyles.find(one => one === saved.style) ?? PLAIN.style,
+		skin: skins.find(one => one === saved.skin) ?? PLAIN.skin,
+		faces: saved.faces !== false,
+		petals: saved.petals !== false,
+		marks: saved.marks !== false,
+		pictures: saved.pictures !== false,
+	};
 }
 export interface ChapterNotes {
 	/** By the `seq` of the chapter's event. What came before the first chapter is "0". */

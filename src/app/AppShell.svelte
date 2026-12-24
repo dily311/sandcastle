@@ -17,7 +17,7 @@
 	import { limits, type Column } from "./layout.svelte";
 	import ResizeHandle from "$/ui/ResizeHandle.svelte";
 	import NewStoryDialog from "./NewStoryDialog.svelte";
-	import { themeIdOf } from "./people";
+	import { lookOf, themeIdOf } from "./people";
 	import RightSidebar from "./RightSidebar.svelte";
 	import type { Side } from "./router.svelte";
 	import SearchDialog from "./SearchDialog.svelte";
@@ -59,6 +59,7 @@
 		drawer.focus();
 		return () => before?.focus({ preventScroll: true });
 	};
+	const skin = $derived(story && lookOf(story).skin !== "none" ? lookOf(story).skin : undefined);
 </script>
 
 <svelte:window
@@ -102,7 +103,7 @@
 <!-- svelte-ignore a11y_no_static_element_interactions -->
 <div class="shell" ontouchstart={drawers.ontouchstart} ontouchmove={drawers.ontouchmove} ontouchend={drawers.ontouchend} ontouchcancel={drawers.ontouchcancel}>
 	{#if shown("left")}{@render column("left", left)}{/if}
-	<main inert={layout.narrow && router.drawer !== null}>
+	<main data-skin={skin} inert={layout.narrow && router.drawer !== null}>
 		<TopBar {story} leftOpen={expanded("left")} rightOpen={expanded("right")} {toggle} />
 		{#if degraded}<p class="band" role="status">{t("start.degraded")}</p>{/if}
 		<div class="page">

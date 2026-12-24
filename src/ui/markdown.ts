@@ -74,3 +74,5 @@ function convert(token: Token): Mark[] {
 	}
 }
 export const markdown = (text: string): Mark[] => marked.lexer(text, { breaks: true, gfm: true }).flatMap(convert);
+/** A paragraph in which every word is said aloud. */
+export const isLine = (marks: Mark[]): boolean => marks.some(m => m.kind === "said") && marks.every(m => m.kind === "said" || (m.kind === "text" && !m.text.trim()));

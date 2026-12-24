@@ -47,6 +47,8 @@
 - 글꼴은 화면이 IBM Plex Sans KR, 본문이 고운바탕이다(둘 다 OFL, 앱에 들어 있음). 색·간격은 `src/styles/tokens.css`만 쓴다. 테마가 정하지 않은 색은 그 파일 맨 아래에서 있는 색으로 만든다.
 - 좁은 화면의 기준은 900px 하나다(`src/ui/screen.ts`의 `NARROW`). 메뉴와 창은 좁은 화면에서 아래에서 올라온다. `Menu`, `Select`, `Dialog`가 스스로 한다.
 - 이미지를 고르는 곳은 모두 `choosePictures`(`src/app/choosing.svelte.ts`)를 부른다. 늘 저장된 이미지부터 보인다. 크게 보기는 `viewer.show`(`src/ui/viewing.svelte.ts`)다.
+- 이야기마다의 대화 모양은 `metaJson.look`이다: 메시지(`style`: 소설, 말풍선, 메신저), 스킨(`skin`), 대사 옆 얼굴, 꽃잎, 북마크 색, 이미지. 스킨은 `main`에만 붙고 옆 칸에는 붙지 않는다. 앱 전체의 기본값은 아직 없다(Rust의 `TextLook`에 칸이 필요하다).
+- 장면 사이의 문자와 통화는 본문에서 한 줄로 접힌다. 이야기의 맨 끝에 있는 것만 펼쳐져 있다.
 - `src/ui`는 대화 페이지를 모른다(시험이 막는다).
 - 화면의 글은 `src/i18n`의 ko와 en에 함께 넣는다. 한쪽이 빠지면 `pnpm check`가 실패한다.
 - 서랍과 화면 이동은 브라우저 기록을 함께 쓴다(`src/app/router.svelte.ts`). 새로 여는 겹침 화면도 뒤로 가기로 닫혀야 한다. Android의 뒤로 가기는 `window.sandcastleBack`이 정한다. 떠 있는 창은 `src/ui/overlays.ts`에 등록하면 뒤로 가기가 가장 나중에 연 것부터 닫는다(`Dialog`와 `Popover`는 이미 한다).

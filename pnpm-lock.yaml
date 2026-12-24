@@ -8,12 +8,24 @@ importers:
 
   .:
     dependencies:
+      '@fontsource/diphylleia':
+        specifier: ^5.3.1
+        version: 5.3.1
       '@fontsource/gowun-batang':
+        specifier: ^5.3.1
+        version: 5.3.1
+      '@fontsource/hahmlet':
         specifier: ^5.3.1
         version: 5.3.1
       '@fontsource/ibm-plex-sans-kr':
         specifier: ^5.3.1
         version: 5.3.1
+      '@fontsource/orbit':
+        specifier: ^5.3.1
+        version: 5.3.1
+      '@fontsource/song-myung':
+        specifier: ^5.3.2
+        version: 5.3.2
       '@tauri-apps/api':
         specifier: ^2.13.0
         version: 2.13.0
@@ -294,11 +306,23 @@ packages:
       '@noble/hashes':
         optional: true
 
+  '@fontsource/diphylleia@5.3.1':
+    resolution: {integrity: sha512-jMGg3K1WDx3FLQZZmemSxhiWS7Xpm3Wdi5PXLLJWfDx1ou0edvWg2geIVoBgYA1ba19heH7LZUO5OL3lI0lVVQ==}
+
   '@fontsource/gowun-batang@5.3.1':
     resolution: {integrity: sha512-wJoZRD8fW2rexgqnwYx2dGHxc578LCtczcjjCkPrMD2+SjiyAbUIIDr3CGhINHf8PQc03H9+8o3wf8+pcskAbQ==}
 
+  '@fontsource/hahmlet@5.3.1':
+    resolution: {integrity: sha512-YdjlN+qOkJ0ln7ce2zhx+sGQpsVeCc70NEFTjCFfJBGodnXdae2ez1HMv7br6do7eSaxK/haYp69Sp9jIq+hvw==}
+
   '@fontsource/ibm-plex-sans-kr@5.3.1':
     resolution: {integrity: sha512-IxgGv2ZDqHmhuKcg7Zn8dev3iJFq+rapTM7OW5eenharc9RPuV3cqWoKpTOtRXFugMiffrdu+PgrpCYBm7TvkQ==}
+
+  '@fontsource/orbit@5.3.1':
+    resolution: {integrity: sha512-v1qcM8VTi73BlGsFpQfTAdQ8cNKNYivxODWChpiWFkM1NfpOcrJLn37EJQ3BYVt6vI4ao9Feqr7ffPcSlJOoXA==}
+
+  '@fontsource/song-myung@5.3.2':
+    resolution: {integrity: sha512-b1rNkVtBy8dKPT4p/+IlE+Lcci79sOqW+ff92XKLn2ifkDNqRV7Qhkq8glNGLx/b116zcIiHKYHmbPuyQJzLfQ==}
 
   '@jridgewell/gen-mapping@0.3.13':
     resolution: {integrity: sha512-2kkt/7niJ6MgEPxF0bYdQ6etZaA+fQvDcLKckhy1yIQOzaoKjBBjSj63/aLVjYE3qhRt5dvM+uUyfCg6UKCBbA==}
@@ -1218,9 +1242,17 @@ snapshots:
 
   '@exodus/bytes@1.16.0': {}
 
+  '@fontsource/diphylleia@5.3.1': {}
+
   '@fontsource/gowun-batang@5.3.1': {}
 
+  '@fontsource/hahmlet@5.3.1': {}
+
   '@fontsource/ibm-plex-sans-kr@5.3.1': {}
+
+  '@fontsource/orbit@5.3.1': {}
+
+  '@fontsource/song-myung@5.3.2': {}
 
   '@jridgewell/gen-mapping@0.3.13':
     dependencies:

@@ -1045,10 +1045,9 @@ describe("앱 뼈대", () => {
 			await press(/시작/);
 			expect(within(side.getByRole("region", { name: "시작" })).getByRole("listitem")).toHaveTextContent(/^#1Let's meet/);
 			expect(side.queryByText(/요약/)).toBeNull();
-			await press("목차에서 검색");
 			await fireEvent.input(side.getByRole("searchbox"), { target: { value: "없는 말" } });
 			expect(side.getByText("검색 결과가 없습니다.")).toBeInTheDocument();
-			await press("목차에서 검색");
+			await fireEvent.input(side.getByRole("searchbox"), { target: { value: "" } });
 			await press("모두 접기");
 			expect(side.queryByRole("listitem")).toBeNull();
 			await fireEvent.click(side.getByRole("tab", { name: "기억" }));
@@ -1078,13 +1077,13 @@ describe("앱 뼈대", () => {
 			await fireEvent.pointerUp(window);
 			await fireEvent.click(phone);
 			vi.restoreAllMocks();
-			expect(names().slice(0, 3)).toEqual(["폰", "개요", "목차"]);
+			expect(names().slice(0, 3)).toEqual(["폰", "개요", "컨텍스트"]);
 			expect(side.getByRole("tab", { name: "목차" })).toHaveAttribute("aria-selected", "true");
 			await fireEvent.keyDown(side.getByRole("tab", { name: "목차" }), { key: "ArrowLeft", shiftKey: true });
 			cleanup();
 			render(App, { transport });
 			const again = within(await screen.findByRole("complementary", { name: "이야기 정보" }));
-			expect(names(again).slice(0, 3)).toEqual(["폰", "목차", "개요"]);
+			expect(names(again).slice(0, 4)).toEqual(["폰", "개요", "목차", "컨텍스트"]);
 		});
 
 		it("폰에서는 닫기 버튼으로 본문에 돌아온다", async () => {
@@ -1773,6 +1772,7 @@ describe("앱 뼈대", () => {
 			await press("이야기 시작", ask as never);
 			expect(await screen.findByRole("heading", { level: 1, name: "한강" })).toBeInTheDocument();
 			expect(await main.findByText("한강에서 만났다.")).toBeInTheDocument();
+			await fireEvent.click(main.getByRole("button", { name: /^문자와 통화/ }));
 			expect(main.getByText("주말에 뭐 해?")).toBeInTheDocument();
 			expect(main.queryByText("유나에게만 하는 말")).toBeNull();
 			const made = (await transport.commands.storyListV1(false)).find(s => s.title === "한강")!;

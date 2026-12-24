@@ -2,7 +2,7 @@
 	import { tick, untrack, type Snippet } from "svelte";
 	import type { CardNodeV1 as Node, EventRecordV1_Serialize as StoryEvent } from "$/lib/bindings";
 	import type { Bookmark } from "$/app/marks.svelte";
-	import { CAUGHT_UP } from "$/app/people";
+	import { CAUGHT_UP, lookOf } from "$/app/people";
 	import { useApp } from "$/app/state.svelte";
 	import { language, t } from "$/i18n/index.svelte";
 	import Icon from "$/ui/Icon.svelte";
@@ -16,6 +16,8 @@
 	import { paint, rangeOf } from "./passages";
 	import Rendered from "./Rendered.svelte";
 	import Speaker from "./Speaker.svelte";
+	import Face from "$/ui/Face.svelte";
+	import { besideLines } from "$/ui/lines";
 
 	interface Props {
 		event: StoryEvent;
@@ -49,6 +51,8 @@
 	const actor = $derived(app.person(event.actorId));
 	const name = $derived(actor?.name ?? event.actorName);
 	const pictures = $derived(attachmentsOf(event));
+	const look = $derived(lookOf(app.story(event.storyId) ?? { metaJson: "{}" }));
+	besideLines(() => (look.faces && actor && !mine && event.channel === "scene" ? face : null));
 	let draft = $state("");
 	$effect(() => {
 		if (editing) draft = untrack(() => event.body);
@@ -62,7 +66,7 @@
 	/** Paints the bookmarked words in the text. */
 	const highlight = (element: HTMLElement) => {
 		void event.rev;
-		const words = bookmarks.filter(b => b.text);
+		const words = look.marks ? bookmarks.filter(b => b.text) : [];
 		const owner = event.seq;
 		// The words are drawn first.
 		void tick().then(() => {
@@ -81,6 +85,7 @@
 	const oncontextmenu = (e: MouseEvent) => menu?.onContext(e);
 </script>
 
+{#snippet face()}<Face person={actor!} size="var(--line-face, 2.5rem)" />{/snippet}
 {#snippet more()}
 	{#if items.length && !editing}
 		<span class="tools" role="toolbar" aria-label={t("entry.menu", { name: name ?? t("entry.narration") })}>
@@ -129,13 +134,13 @@
 				{#if kept}<span class="mark" title={t("entry.bookmarked")}><Icon name="bookmark" small /><span class="sr-only">{t("entry.bookmarked")}</span></span>{/if}
 				{@render more()}
 			{/snippet}
-			{#if pictures.length}<div class="attached">{#each pictures as sha, i (i)}<Picture sha256={sha} among={gallery} />{/each}</div>{/if}
+			{#if look.pictures && pictures.length}<div class="attached">{#each pictures as sha, i (i)}<Picture sha256={sha} among={gallery} />{/each}</div>{/if}
 			{#if editing}{@render editor()}
 			{:else}
 				<div class="body" {@attach highlight}>{#if translation !== null}<Markdown text={translation} />{:else if nodes && !addition}<Rendered {nodes} actorId={event.actorId} {answer} {onchoose} />{:else}<Markdown text={addition ? `${event.body} ${addition}` : event.body} />{/if}</div>
 			{/if}
 			{#if translation !== null}<p class="translated">{t("entry.translated")}</p>{/if}
-			{#if drawn.length}<div class="pictures">{#each drawn as one (one.seq)}<Picture sha256={one.sha256} among={gallery} />{/each}</div>{/if}
+			{#if look.pictures && drawn.length}<div class="pictures">{#each drawn as one (one.seq)}<Picture sha256={one.sha256} among={gallery} />{/each}</div>{/if}
 			{#if !editing}
 				<footer><time datetime={at.toISOString()}>{at.toLocaleString(language(), { month: "long", day: "numeric", hour: "numeric", minute: "2-digit" })}</time>{#if took !== null}<span>{t("entry.took", { seconds: (took / 1000).toLocaleString(language(), { maximumFractionDigits: 1 }) })}</span>{/if}{@render tries?.()}</footer>
 			{/if}
@@ -228,6 +233,47 @@
 		background: var(--accent);
 		color: var(--accent-contrast);
 		--voice: inherit;
+	}
+	:global([data-style="bubble"]) .body {
+		width: fit-content;
+		max-width: 100%;
+		padding: var(--space-3) var(--space-4);
+		border-radius: 1.125rem;
+		background: var(--bg-sunken);
+	}
+	:global([data-style="bubble"]) .mine .body {
+		background: var(--bg-hover);
+	}
+	:global([data-style="messenger"]) .body :global(.line) {
+		position: relative;
+	}
+	/* The face stands where the speaker's does. */
+	:global([data-style="messenger"]) .body :global(.line > :not(:last-child)) {
+		position: absolute;
+		top: 0;
+		left: -3.125rem;
+	}
+	:global([data-style="messenger"]) .body :global(.line > :last-child) {
+		padding: 0.5625rem 1rem;
+		border-radius: 1.125rem;
+		background: var(--bg-sunken);
+	}
+	:global([data-style="messenger"]) .mine .body :global(.line > :last-child) {
+		background: var(--bg-hover);
+	}
+	:global([data-skin="gaehwa"]) :is(.pictures, .attached) :global(img) {
+		border-radius: 0;
+		filter: sepia(0.35) saturate(0.8);
+	}
+	:global([data-skin="joseon"]) .pictures :global(img) {
+		border-radius: 0;
+		mask-image: linear-gradient(90deg, transparent, black 14%, black 86%, transparent);
+	}
+	:global([data-skin="medieval"]) .pictures :global(img) {
+		border-radius: 11.25rem 11.25rem 0 0;
+	}
+	:global([data-skin="future"]) .pictures :global(img) {
+		border-radius: 1.125rem;
 	}
 	.translated {
 		margin-top: var(--space-1);

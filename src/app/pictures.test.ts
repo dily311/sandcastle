@@ -129,6 +129,49 @@ describe("이미지 카드", () => {
 	});
 });
 
+describe("대화 모양", () => {
+	const page = () => document.querySelector<HTMLElement>("[data-style]")!;
+	it("메시지 모양과 스킨을 고르면 이 이야기의 본문만 바뀌고, 처음대로 돌릴 수 있다", async () => {
+		const { transport, main } = await open();
+		const side = within(screen.getByRole("complementary", { name: "이야기 정보" }));
+		await fireEvent.click(side.getByRole("tab", { name: "테마" }));
+		expect(page().dataset.style).toBe("novel");
+		await fireEvent.click(side.getByRole("button", { name: /^메시지:/ }));
+		await fireEvent.click(await screen.findByRole("option", { name: "메신저" }));
+		await fireEvent.click(side.getByRole("button", { name: /^스킨:/ }));
+		await fireEvent.click(await screen.findByRole("option", { name: "조선" }));
+		await waitFor(() => expect(page().dataset.style).toBe("messenger"), { timeout: 3000 });
+		expect(screen.getByRole("main")).toHaveAttribute("data-skin", "joseon");
+		expect(side.getByRole("tab", { name: "테마" }).closest("[data-skin]")).toBeNull();
+		const saved = (await transport.commands.storyListV1(false)).find(s => s.id === "story-root")!;
+		expect(JSON.parse(saved.metaJson).look).toMatchObject({ style: "messenger", skin: "joseon" });
+		await fireEvent.click(side.getByRole("button", { name: "초기화" }));
+		await waitFor(() => expect(page().dataset.style).toBe("novel"), { timeout: 3000 });
+		expect(screen.getByRole("main")).not.toHaveAttribute("data-skin");
+		expect(main.getByText(/meet at the bookstore/)).toBeInTheDocument();
+	});
+	it("대사만 있는 문단 옆에 얼굴이 서고, 얼굴은 글에 섞이지 않는다", async () => {
+		const { transport } = await open();
+		await transport.commands.storyAppendEventV1({ storyId: "story-root", channel: "scene", kind: "message", actorId: "person-yuna", audienceIds: ["person-me", "person-yuna"], body: "비가 왔다.\n\n“어서 와.”" });
+		cleanup();
+		render(App, { transport });
+		const line = (await screen.findByText("“어서 와.”")).closest("p")!;
+		expect(line.querySelector("[data-letter]")).not.toBeNull();
+		expect(line.textContent?.trim()).toBe("“어서 와.”");
+		expect(screen.getByText("비가 왔다.").querySelector("[data-letter]")).toBeNull();
+	});
+	it("장면 사이의 문자는 한 줄로 접혀 있고, 누르면 그 자리에서 펼쳐진다", async () => {
+		const { transport } = await open();
+		await transport.commands.storyAppendEventV1({ storyId: "story-root", channel: "scene", kind: "message", actorId: "person-yuna", audienceIds: ["person-me", "person-yuna"], body: "왔네." });
+		cleanup();
+		render(App, { transport });
+		await screen.findByText("왔네.");
+		expect(screen.queryByText(/Let's move to 5pm/)).toBeNull();
+		await fireEvent.click(screen.getByRole("button", { name: "문자와 통화 1개" }));
+		expect(screen.getByText(/Let's move to 5pm/)).toBeInTheDocument();
+	});
+});
+
 describe("좁은 화면", () => {
 	it("메뉴는 아래에서 올라오는 판으로 열리고, 뒤로 가기는 판만 닫는다", async () => {
 		setNarrow(true);

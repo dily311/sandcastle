@@ -508,3 +508,132 @@
   --mood-happy: var(--green);
   --mood-tense: var(--orange);
 }
+
+/* An age that a story is dressed as. It is worn by the page of the story only, never by the columns beside it. */
+[data-skin] {
+  --bg-chat: var(--bg-main);
+  --bg-active: color-mix(in oklab, var(--bg-hover) 88%, var(--text-secondary));
+  --bg-composer: var(--bg-raised);
+  --bg-field: var(--bg-sunken);
+  --bg-control: var(--bg-raised);
+  --accent-soft: var(--bg-hover);
+  --accent-contrast: var(--text-primary);
+  --fs-story: var(--fs-story-normal);
+  color: var(--text-primary);
+}
+[data-skin="gaehwa"] {
+  --font-story: "Hahmlet", serif;
+  --font-heading: "Hahmlet", serif;
+  --fs-story-normal: 1.0625rem;
+}
+[data-mode="light"] [data-skin="gaehwa"] {
+  --bg-main: #FAEAEA;
+  --bg-raised: #FEF6F5;
+  --bg-sunken: #F5D5D4;
+  --bg-hover: #F8CDCC;
+  --line: #E4C5C4;
+  --text-primary: #4B3333;
+  --text-secondary: #765857;
+  --text-tertiary: #876B6A;
+  --accent: #F3B0AF;
+  --accent-text: #843B3E;
+}
+[data-mode="dark"] [data-skin="gaehwa"] {
+  --bg-main: #332322;
+  --bg-raised: #402D2D;
+  --bg-sunken: #462E2E;
+  --bg-hover: #5D3A3A;
+  --line: #654B4A;
+  --text-primary: #E5D7D6;
+  --text-secondary: #BFA5A5;
+  --text-tertiary: #A18D8C;
+  --accent: #8D4E4F;
+  --accent-text: #EDB8B7;
+}
+[data-skin="joseon"] {
+  --font-story: var(--font-serif);
+  --font-heading: "Song Myung", serif;
+  --fs-story-normal: 1.125rem;
+}
+[data-mode="light"] [data-skin="joseon"] {
+  --bg-main: #E6F2EA;
+  --bg-raised: #F3FAF5;
+  --bg-sunken: #CCE6D4;
+  --bg-hover: #C1E3CC;
+  --line: #BDD5C4;
+  --text-primary: #2C4033;
+  --text-secondary: #4F6757;
+  --text-tertiary: #627A6A;
+  --accent: #9CD4AE;
+  --accent-text: #17653C;
+}
+[data-mode="dark"] [data-skin="joseon"] {
+  --bg-main: #1D2C22;
+  --bg-raised: #27372D;
+  --bg-sunken: #273B2D;
+  --bg-hover: #2E4D39;
+  --line: #43584A;
+  --text-primary: #D3DED6;
+  --text-secondary: #9EB2A4;
+  --text-tertiary: #87978C;
+  --accent: #36714E;
+  --accent-text: #A8D4B6;
+}
+[data-skin="medieval"] {
+  --font-story: "Noto Serif KR", serif;
+  --font-heading: "Diphylleia", serif;
+  --fs-story-normal: 1.0625rem;
+}
+[data-mode="light"] [data-skin="medieval"] {
+  --bg-main: #F5EBF5;
+  --bg-raised: #FBF6FB;
+  --bg-sunken: #EBD6EB;
+  --bg-hover: #EACFEB;
+  --line: #DAC6DB;
+  --text-primary: #443445;
+  --text-secondary: #6C596D;
+  --text-tertiary: #7E6C7F;
+  --accent: #DFB3E0;
+  --accent-text: #714074;
+}
+[data-mode="dark"] [data-skin="medieval"] {
+  --bg-main: #2E232F;
+  --bg-raised: #3A2E3B;
+  --bg-sunken: #3F2F3F;
+  --bg-hover: #533C54;
+  --line: #5D4C5D;
+  --text-primary: #E0D7E1;
+  --text-secondary: #B7A6B7;
+  --text-tertiary: #9A8D9A;
+  --accent: #7C527E;
+  --accent-text: #DDBADE;
+}
+[data-skin="future"] {
+  --font-story: "IBM Plex Sans KR", sans-serif;
+  --font-heading: "Orbit", sans-serif;
+  --fs-story-normal: 1.03125rem;
+}
+[data-mode="light"] [data-skin="future"] {
+  --bg-main: #E7EFFA;
+  --bg-raised: #F4F8FE;
+  --bg-sunken: #CEE0F6;
+  --bg-hover: #C4DBF9;
+  --line: #BFCFE5;
+  --text-primary: #2E3C4D;
+  --text-secondary: #516277;
+  --text-tertiary: #657489;
+  --accent: #A2C7F7;
+  --accent-text: #2B568B;
+}
+[data-mode="dark"] [data-skin="future"] {
+  --bg-main: #1F2834;
+  --bg-raised: #293441;
+  --bg-sunken: #293647;
+  --bg-hover: #334660;
+  --line: #465466;
+  --text-primary: #D4DBE5;
+  --text-secondary: #A0AEC0;
+  --text-tertiary: #8993A1;
+  --accent: #416593;
+  --accent-text: #ADCAF0;
+}

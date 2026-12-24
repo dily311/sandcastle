@@ -9,13 +9,13 @@
 
 {#if name || number !== null || tools}
 	<div class="head">
-		{#if person}<Face {person} size="2rem" />{/if}
+		{#if person}<span class="face"><Face {person} size="var(--speaker-face, 2rem)" /></span>{/if}
 		{#if name}<b>{name}</b>{/if}
 		{#if number !== null}<small>#{number}</small>{/if}
 		{#if tools}<span class="tools">{@render tools()}</span>{/if}
 	</div>
 {/if}
-{@render children()}
+<div class="content">{@render children()}</div>
 
 <style>
 	.head {
@@ -35,6 +35,30 @@
 	small {
 		color: var(--text-tertiary);
 		font-size: var(--fs-caption);
+	}
+	/* In bubbles, what is said stands beside the face. */
+	:global(:is([data-style="bubble"], [data-style="messenger"])) .head {
+		position: relative;
+		min-height: 2.375rem;
+		margin-bottom: 0;
+		padding-left: 3.125rem;
+	}
+	:global(:is([data-style="bubble"], [data-style="messenger"])) .face {
+		position: absolute;
+		left: 0;
+	}
+	:global(:is([data-style="bubble"], [data-style="messenger"])) small {
+		position: absolute;
+		top: 100%;
+		left: 0;
+		width: 2.375rem;
+		text-align: center;
+	}
+	:global(:is([data-style="bubble"], [data-style="messenger"])) .content {
+		padding-left: 3.125rem;
+	}
+	.face {
+		display: inline-flex;
 	}
 	.tools {
 		display: inline-flex;

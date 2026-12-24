@@ -13,5 +13,6 @@
 		flex-shrink: 0;
 		overflow: hidden;
 		border-radius: var(--radius-round);
+		font-family: var(--font-ui);
 	}
 </style>

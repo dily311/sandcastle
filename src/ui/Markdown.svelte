@@ -1,8 +1,10 @@
 <script lang="ts">
-	import { markdown, type Mark } from "./markdown";
+	import { faceOfLines } from "./lines";
+	import { isLine, markdown, type Mark } from "./markdown";
 
 	let { text }: { text: string } = $props();
 	const marks = $derived(markdown(text));
+	const face = faceOfLines();
 </script>
 
 {#snippet draw(marks: Mark[])}
@@ -16,6 +18,7 @@
 		{:else if mark.kind === "table"}
 			<div class="table"><table><tbody>{#each mark.rows as row, r (r)}<tr>{@render draw(row)}</tr>{/each}</tbody></table></div>
 		{:else if mark.kind === "list"}<svelte:element this={mark.ordered ? "ol" : "ul"}>{@render draw(mark.children)}</svelte:element>
+		{:else if mark.kind === "paragraph" && face && isLine(mark.children)}<p class="line">{@render face()?.()}<span>{@render draw(mark.children)}</span></p>
 		{:else}<svelte:element this={{ strong: "strong", em: "em", del: "del", paragraph: "p", heading: "h4", quote: "blockquote", item: "li", cell: "td" }[mark.kind]}>{@render draw(mark.children)}</svelte:element>{/if}
 	{/each}
 {/snippet}
@@ -34,6 +37,11 @@
 	}
 	.text :global(:is(p, ul, ol, blockquote, pre, h4)) {
 		margin: 0;
+	}
+	.line {
+		display: flex;
+		align-items: center;
+		gap: var(--space-3);
 	}
 	.said {
 		color: var(--voice, inherit);

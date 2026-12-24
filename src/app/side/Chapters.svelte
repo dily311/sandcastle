@@ -38,10 +38,9 @@
 		const open = !anyOpen;
 		for (const { seq } of chronicle.sections) if (isOpen(seq) !== open) turn(seq);
 	}
-	let searching = $state(false);
 	let query = $state("");
 	let onlyMarked = $state(false);
-	const words = $derived(searching ? query.trim().toLocaleLowerCase() : "");
+	const words = $derived(query.trim().toLocaleLowerCase());
 	const narrowed = $derived(onlyMarked || words !== "");
 	/** While something is looked for, every chapter that has it is open. */
 	const shown = $derived(
@@ -65,17 +64,16 @@
 
 <header>
 	<h2>{t("side.chapters")}</h2>
-	<IconButton icon="search" label={t("chapters.search")} aria-pressed={searching} onclick={() => (searching = !searching)} />
+	<SearchField label={t("chapters.search")} bind:value={query} />
 	<IconButton icon="fold" label={t(anyOpen ? "chapters.foldAll" : "chapters.openAll")} disabled={narrowed} onclick={turnAll} />
 	<IconButton icon="bookmark" label={t("chapters.onlyMarked")} aria-pressed={onlyMarked} onclick={() => (onlyMarked = !onlyMarked)} />
 </header>
-{#if searching}<div class="search"><SearchField label={t("chapters.search")} bind:value={query} /></div>{/if}
 <div class="contents">
 	{#each shown as { section, number, entries } (section.seq)}
 		{@const open = narrowed || isOpen(section.seq)}
 		<section aria-label={name(section)}>
 			<div class="chapter">
-				<button type="button" aria-expanded={open} disabled={narrowed} onclick={() => turn(section.seq)}><span class="caret" class:open><Icon name="forward" small /></span><b>{t("chapters.number", { count: String(number) })} · {name(section)}</b></button>
+				<button type="button" aria-expanded={open} disabled={narrowed} onclick={() => turn(section.seq)}><span class="caret" class:open><Icon name="forward" small /></span><b><small>{t("chapters.number", { count: String(number) })}</small> {name(section)}</b></button>
 				{#if menu(section).length}<Menu label={t("chapters.menu", { name: name(section) })} items={menu(section)} />{/if}
 			</div>
 			{#if open}
@@ -113,16 +111,19 @@
 		z-index: 1;
 		top: 0;
 		display: flex;
+		flex-wrap: wrap;
 		align-items: center;
 		gap: var(--space-1);
-		padding: var(--space-1) var(--space-3) var(--space-1) var(--space-4);
-		border-bottom: 1px solid var(--bg-active);
+		padding: var(--space-2) var(--space-4);
+		--field: var(--bg-control);
 		background: var(--bg-sidebar);
 		color: var(--text-secondary);
 	}
 	h2 {
-		flex: 1;
-		font-size: var(--fs-secondary);
+		flex: 0 0 100%;
+		margin-bottom: var(--space-2);
+		color: var(--text-primary);
+		font-size: var(--fs-subsection-heading);
 		font-weight: var(--fw-bold);
 	}
 	header :global([aria-pressed="true"]) {
@@ -131,10 +132,6 @@
 	}
 	header :global(button:disabled) {
 		opacity: 0.4;
-	}
-	.search {
-		--field: var(--bg-main);
-		padding: var(--space-2) var(--space-4) 0;
 	}
 	.contents {
 		padding: var(--space-2) var(--space-2) var(--space-4);
@@ -177,12 +174,23 @@
 		text-overflow: ellipsis;
 		white-space: nowrap;
 	}
+	.chapter b {
+		font-family: var(--font-story);
+		font-size: var(--fs-body);
+		font-weight: var(--fw-regular);
+	}
+	.chapter small {
+		margin-right: var(--space-1);
+		color: var(--text-secondary);
+		font-family: var(--font-ui);
+		font-size: var(--fs-caption);
+	}
 	.banner {
 		padding: var(--space-1) var(--space-2) var(--space-2);
 	}
 	.banner :global(img) {
 		width: 100%;
-		height: 5rem;
+		height: 8.625rem;
 		border-radius: var(--radius-sm);
 		object-fit: cover;
 	}
@@ -217,7 +225,7 @@
 	}
 	.mark {
 		margin: 0.125rem 0 0.25rem 2.5rem;
-		border-left: 2px solid var(--accent);
+		border-left: 2px solid var(--bg-active);
 		color: var(--text-secondary);
 		font-size: var(--fs-caption);
 	}
@@ -228,7 +236,7 @@
 	}
 	.mark > button:first-child > :global(svg) {
 		flex-shrink: 0;
-		color: var(--accent);
+		color: var(--text-secondary);
 	}
 	.none {
 		padding: var(--space-2);

@@ -24,7 +24,7 @@
 {#if url}
 	<img src={url} alt="" draggable="false" />
 {:else}
-	<span aria-hidden="true" style:background="var({tone})" style:color={tone === "--accent-soft" ? "var(--text-primary)" : "var(--mood-ink)"}>{[...person.name][0] ?? "?"}</span>
+	<span aria-hidden="true" style:background="var({tone})" style:color={tone === "--accent-soft" ? "var(--text-primary)" : "var(--mood-ink)"} data-letter={[...person.name][0] ?? "?"}></span>
 {/if}
 
 <style>
@@ -41,5 +41,9 @@
 		justify-content: center;
 		font-weight: var(--fw-heavy);
 		user-select: none;
+	}
+	/* Not part of the text it stands beside. */
+	span::before {
+		content: attr(data-letter);
 	}
 </style>

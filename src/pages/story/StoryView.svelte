@@ -15,6 +15,7 @@
 	import { showError, showInfo } from "$/ui/notices.svelte";
 	import { plain } from "$/app/side/moments";
 	import Dialog from "$/ui/Dialog.svelte";
+	import Icon from "$/ui/Icon.svelte";
 	import IconButton from "$/ui/IconButton.svelte";
 	import Markdown from "$/ui/Markdown.svelte";
 	import CardDialog, { type CardText } from "./CardDialog.svelte";
@@ -23,6 +24,7 @@
 	import DrawDialog from "./DrawDialog.svelte";
 	import Entry from "./Entry.svelte";
 	import { rangeOf, replaced, type Passage } from "./passages";
+	import Petals from "./Petals.svelte";
 	import Rendered from "./Rendered.svelte";
 	import { keepPlace, placeOf } from "./places";
 	import SelectionBar from "./SelectionBar.svelte";
@@ -43,7 +45,7 @@
 	let target = $state<string | null>(null);
 	/** The entry someone asked to see, marked for a moment. */
 	let marked = $state<string | null>(null);
-	const look = $derived(lookStyle(lookOf(story)));
+	const look = $derived(lookOf(story));
 
 	$effect(() => {
 		const sought = app.sought;
@@ -80,6 +82,8 @@
 		if (!entry) return;
 		atEnd = false;
 		if (!quietly) marked = entry.seq;
+		const talk = talks.get(entry.seq);
+		if (talk && !unfolded(talk.first)) turn(talk.first);
 		await tick();
 		const element = scroller?.querySelector(`[data-seq="${entry.seq}"]`);
 		element?.scrollIntoView?.({ block: quietly ? "start" : "center" });
@@ -89,6 +93,23 @@
 		setTimeout(() => marked === entry.seq && (marked = null), 2000);
 	}
 
+	/** What was said on the phone without a break is one row until it is unfolded. By every entry of it, the first one. */
+	const talks = $derived.by(() => {
+		const found = new Map<string, { first: string; count: number }>();
+		let now: { first: string; count: number } | null = null;
+		for (const e of timeline.events) {
+			now = e.channel === "scene" || e.kind === "transition" ? null : (now ?? { first: e.seq, count: 0 });
+			if (!now) continue;
+			now.count++;
+			found.set(e.seq, now);
+		}
+		return found;
+	});
+	/** Those that differ from how they start out: only what the story ends with is open. */
+	const turned = new SvelteSet<string>();
+	const latest = $derived(talks.get(timeline.events.at(-1)?.seq ?? "")?.first);
+	const unfolded = (first: string) => (first === latest) !== turned.has(first);
+	const turn = (first: string) => void (turned.delete(first) || turned.add(first));
 	const toEnd = () => scroller?.scrollTo({ top: scroller.scrollHeight });
 	async function onscroll() {
 		if (!scroller) return;
@@ -225,18 +246,23 @@
 {#snippet chapters(i: number)}{#each timeline.chaptersAt(i) as chapter (chapter.seq)}<ChapterHead {story} {...chapter} at={timeline.events[i]} fixed={reading || picked !== null} />{/each}{/snippet}
 {#snippet tries()}{#if replies}{#key replies.rev}<Swipes storyId={story.id} event={replies} onselect={i => timeline.swipe(replies, i)} />{/key}{/if}{/snippet}
 
-<div class="story" style={look}>
+<div class="story" style={lookStyle(look)} data-style={look.style}>
+	{#if look.petals}<Petals />{/if}
 	<div class="scroller" bind:this={scroller} {onscroll}>
 		<article {@attach follow}>
 			{#each timeline.events as event, i (event.seq)}
+				{@const talk = talks.get(event.seq)}
 				{@render chapters(i)}
+				{#if talk?.first === event.seq && !picked}
+					<button type="button" class="talks" data-seq={unfolded(event.seq) ? undefined : event.seq} aria-expanded={unfolded(event.seq)} onclick={() => turn(event.seq)}><Icon name="phone" small />{t("story.phoneTalks", { count: String(talk.count) })}<Icon name="down" small /></button>
+				{/if}
 				{#if picked}
 					{@const marks = picked}
 					<label class="pick" class:on={marks.has(event.seq)}>
 						<input type="checkbox" aria-label={t("story.pick")} checked={marks.has(event.seq)} onchange={e => (e.currentTarget.checked ? marks.add(event.seq) : marks.delete(event.seq))} />
 						<div inert><Entry {event} mine={timeline.mine(event)} time={false} /></div>
 					</label>
-				{:else}
+				{:else if !talk || unfolded(talk.first)}
 					<Entry {event} mine={timeline.mine(event)} time={timeOf(i) && !timeline.chaptersAt(i).length} number={timeline.numberOf(event)} took={timeline.tookFor(event)} {gallery} tries={replies?.seq === event.seq ? tries : undefined} marked={marked === event.seq} addition={timeline.addition?.seq === event.seq ? timeline.addition.text : null} items={menuOf(event)} nodes={timeline.nodesOf(event)} drawn={timeline.drawnFor(event)} translation={translated.get(`${event.seq}:${event.rev}`) ?? null} answer={answerTo(i)} onchoose={i === timeline.events.length - 1 && !timeline.writing && !reading ? text => void send(text) : null} bookmarks={bookmarks.filter(b => b.seq === event.seq)} editing={editing === event.seq} onedit={body => ((editing = null), void timeline.edit(event, body))} oncancel={() => (editing = null)} />
 				{/if}
 			{:else}
@@ -333,7 +359,15 @@
 		min-height: 0;
 		background: var(--bg-chat);
 	}
+	.story[data-style="messenger"],
+	.story[data-style="bubble"] {
+		--speaker-face: 2.375rem;
+	}
+	.story[data-style="messenger"] {
+		--line-face: 2.375rem;
+	}
 	.scroller {
+		position: relative;
 		flex: 1;
 		min-height: 0;
 		overflow-y: auto;
@@ -348,6 +382,28 @@
 		min-height: 100%;
 		margin: 0 auto;
 		padding: var(--space-8) var(--page-side) var(--space-8);
+	}
+	.talks {
+		display: flex;
+		align-items: center;
+		align-self: flex-start;
+		gap: var(--icon-gap);
+		height: var(--control-height-sm);
+		padding: 0 var(--space-3);
+		border: 0;
+		border-radius: var(--radius-pill);
+		background: var(--bg-sunken);
+		font-size: var(--fs-caption);
+		font-weight: var(--fw-medium);
+	}
+	.talks:hover {
+		background: var(--bg-hover);
+	}
+	.talks > :global(svg:last-child) {
+		transition: transform var(--motion-fast);
+	}
+	.talks[aria-expanded="false"] > :global(svg:last-child) {
+		transform: rotate(-90deg);
 	}
 	.empty {
 		margin: auto;

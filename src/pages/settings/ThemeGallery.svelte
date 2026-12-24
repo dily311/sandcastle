@@ -55,11 +55,11 @@
 		box-shadow: 0 0 0 1px var(--text-secondary);
 	}
 	.card.on {
-		box-shadow: 0 0 0 2px var(--accent);
+		box-shadow: 0 0 0 2px var(--text-secondary);
 	}
 	.card:has(input:focus-visible) {
 		outline: 2px solid var(--focus-ring);
-		outline-offset: 3px;
+		outline-offset: 0.1875rem;
 	}
 	.stripes {
 		display: flex;
@@ -92,7 +92,7 @@
 		border-radius: var(--radius-round);
 	}
 	.on .dot {
-		background: var(--accent);
+		background: var(--text-primary);
 	}
 	b {
 		flex: 1;

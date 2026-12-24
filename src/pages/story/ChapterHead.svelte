@@ -72,6 +72,59 @@
 		line-height: 1.3;
 		overflow-wrap: anywhere;
 	}
+	:global([data-skin="gaehwa"]) .chapter,
+	:global([data-skin="medieval"]) .chapter {
+		text-align: center;
+	}
+	:global([data-skin="gaehwa"]) .title,
+	:global([data-skin="medieval"]) .title {
+		position: relative;
+		justify-content: center;
+	}
+	:global([data-skin="gaehwa"]) .title span,
+	:global([data-skin="medieval"]) .title span {
+		position: absolute;
+		right: 0;
+	}
+	:global([data-skin="gaehwa"]) .title {
+		margin: var(--space-4) 0;
+		padding: var(--space-4) 0;
+		border-block: 0.25rem double var(--text-secondary);
+	}
+	:global([data-skin="medieval"]) .chapter::after {
+		width: 0.5625rem;
+		height: 0.5625rem;
+		margin: var(--space-6) auto 0;
+		background: var(--accent);
+		box-shadow:
+			1rem -1rem 0 -2px var(--bg-hover),
+			-1rem 1rem 0 -2px var(--bg-hover);
+		content: "";
+		transform: rotate(45deg);
+	}
+	:global(:is([data-skin="joseon"], [data-skin="medieval"], [data-skin="future"])) h2 {
+		font-weight: var(--fw-regular);
+	}
+	/* Titles were written from top to bottom. */
+	:global([data-skin="joseon"]) .chapter {
+		flex-flow: row-reverse wrap;
+		justify-content: flex-start;
+		gap: var(--space-5);
+		padding: var(--space-10) 0;
+	}
+	:global([data-skin="joseon"]) .banner {
+		width: 100%;
+	}
+	:global([data-skin="joseon"]) :is(small, h2, p) {
+		max-height: 24rem;
+		writing-mode: vertical-rl;
+	}
+	:global([data-skin="joseon"]) .title {
+		align-items: flex-start;
+	}
+	:global([data-skin="joseon"]) p {
+		align-self: flex-end;
+	}
 	@media (hover: hover) {
 		span {
 			opacity: 0;

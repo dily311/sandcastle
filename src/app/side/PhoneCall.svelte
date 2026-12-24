@@ -102,7 +102,7 @@
 
 <section aria-label={t("call.with", { name: title })}>
 	<div class="who">
-		{#if person}<Face {person} size="6rem" />{/if}
+		{#if person}<Face {person} size="7.25rem" />{/if}
 		<b>{title}</b>
 		<span role="timer">{lasted || t(line.stopped ? "call.noAnswer" : "call.calling")}</span>
 	</div>
@@ -120,8 +120,8 @@
 		<IconButton icon="send" label={t("call.speak")} type="submit" disabled={!text.trim() || line.writing} />
 	</form>
 	<div class="buttons">
-		{#if canSpeak}<button type="button" class="round" aria-pressed={aloud} aria-label={t("call.aloud")} title={t("call.aloud")} onclick={turnAloud}><Icon name="speaker" /></button>{/if}
-		<button type="button" class="round end" aria-label={t("call.end")} title={t("call.end")} onclick={onend}><Icon name="call" /></button>
+		{#if canSpeak}<button type="button" class="round" aria-pressed={aloud} aria-label={t("call.aloud")} title={t("call.aloud")} onclick={turnAloud}><i><Icon name="speaker" /></i><span aria-hidden="true">{t("call.aloud")}</span></button>{/if}
+		<button type="button" class="round end" aria-label={t("call.end")} title={t("call.end")} onclick={onend}><i><Icon name="call" /></i><span aria-hidden="true">{t("call.end")}</span></button>
 	</div>
 </section>
 
@@ -141,7 +141,7 @@
 		gap: var(--space-2);
 	}
 	.who b {
-		font-size: var(--fs-subsection-heading);
+		font-size: 1.25rem;
 	}
 	.who span {
 		color: var(--text-secondary);
@@ -155,15 +155,19 @@
 		gap: var(--space-2);
 		min-height: 0;
 		overflow-y: auto;
-		--fs-story: var(--fs-secondary);
+		--fs-story: var(--fs-row);
+		--font-story: var(--font-ui);
 		--lh-story: 1.5;
 	}
 	.lines > div {
-		align-self: flex-start;
-		max-width: 85%;
+		align-self: center;
+		max-width: 90%;
+		text-align: center;
+	}
+	.lines > :first-child {
+		margin-top: auto;
 	}
 	.lines > .mine {
-		align-self: flex-end;
 		color: var(--text-secondary);
 	}
 	.lines p {
@@ -174,7 +178,7 @@
 		display: flex;
 		align-items: center;
 		padding: 0.25rem 0.25rem 0.25rem var(--space-3);
-		border-radius: var(--radius-sm);
+		border-radius: var(--radius-lg);
 		background: var(--bg-sunken);
 	}
 	textarea {
@@ -196,18 +200,29 @@
 	}
 	.round {
 		display: grid;
-		place-items: center;
-		width: 3.5rem;
-		height: 3.5rem;
+		gap: var(--space-2);
+		justify-items: center;
+		min-width: 4.5rem;
+		padding: 0;
 		border: 0;
-		border-radius: 50%;
+		background: none;
+		font-size: var(--fs-caption);
+	}
+	i {
+		display: grid;
+		place-items: center;
+		width: 3.375rem;
+		height: 3.375rem;
+		border-radius: var(--radius-round);
 		background: var(--bg-sunken);
 	}
-	.round[aria-pressed="true"] {
-		background: var(--text-primary);
-		color: var(--bg-main);
+	.round:hover i {
+		background: var(--bg-hover);
 	}
-	.end {
+	.round[aria-pressed="true"] i {
+		background: var(--bg-active);
+	}
+	.round.end i {
 		background: var(--red);
 		color: var(--bg-main);
 	}
