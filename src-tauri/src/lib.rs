@@ -10,6 +10,7 @@ mod html_view;
 pub mod ipc;
 pub mod lifecycle;
 mod media;
+mod memory_search;
 pub mod notify;
 mod outline;
 mod outreach;

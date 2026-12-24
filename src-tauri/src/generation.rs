@@ -351,6 +351,8 @@ struct Prepared {
     keyword: u32,
     fallback: bool,
     rollover: Option<i64>,
+    /// What was asked, when there are memories this prompt has no room for.
+    question: Option<String>,
     request: p::GenerateRequest,
     pricing: p::Pricing,
     estimate: i64,

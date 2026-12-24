@@ -23,6 +23,8 @@ mod phone;
 mod reasoning;
 #[path = "generation_scale_tests.rs"]
 mod scale;
+#[path = "generation_search_tests.rs"]
+mod search;
 use std::time::Duration;
 use task_core::{FailpointHook, NoopEventSink, TaskManagerConfig, TaskStatus};
 fn input(id: &str) -> GenerateTaskSpecV1 {

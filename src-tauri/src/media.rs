@@ -11,7 +11,7 @@ use sync_core::blobs::Blob;
 use tokio::sync::Semaphore;
 
 use crate::{
-    app_settings::MediaChoiceV1,
+    app_settings::{MediaChoiceV1, MemoryModelV1},
     ipc::{phase1_commands::provider_error, *},
     story_store::StoryStore,
 };
@@ -23,6 +23,8 @@ const MAX_SPEECH_CHARS: usize = 5_000;
 const MAX_SPEECH_CACHE_BYTES: u64 = 200 * 1024 * 1024;
 const MAX_TRANSLATIONS: i64 = 20_000;
 const MAX_TEXTS: usize = 50;
+/// Some models think before they write even a few words.
+const MAX_SHORT_TOKENS: u32 = 2_048;
 const DISABLED: s::StoryCoreError = Domain("FEATURE_DISABLED");
 /// Providers limit parallel requests harder than the task engine does.
 static CALLS: LazyLock<Semaphore> = LazyLock::new(|| Semaphore::new(2));
@@ -72,6 +74,18 @@ async fn choose(store: &StoryStore, choice: &MediaChoiceV1) -> s::Result<Chosen>
     Ok(Chosen { profile, key, model, pricing })
 }
 
+/// For a call the app makes by itself, which only needs a few words back.
+pub(crate) async fn choose_unasked(store: &StoryStore, choice: MemoryModelV1) -> s::Result<Chosen> {
+    let id = choice.profile_id.clone();
+    store
+        .db
+        .execute_read(move |tx| p::BudgetLedger::allow_unasked(tx, &id).map_err(provider_error))
+        .await?;
+    let mut chosen = asked(store, choice.profile_id, Some(choice.model)).await?;
+    chosen.profile.max_output_tokens = chosen.profile.max_output_tokens.min(MAX_SHORT_TOKENS);
+    Ok(chosen)
+}
+
 pub(crate) async fn write_text(store: &StoryStore, chosen: &Chosen, system: String, text: String) -> s::Result<String> {
     let counter = p::TokenCounter::new(&chosen.profile.provider_kind, &chosen.model);
     let (fixed, input) = (counter.count(&system).saturating_add(16), counter.count(&text).saturating_add(16));
@@ -114,13 +128,40 @@ pub(crate) async fn write_text(store: &StoryStore, chosen: &Chosen, system: Stri
     Ok(text)
 }
 
-fn sha(parts: &[&str]) -> String {
+pub(crate) fn sha(parts: &[&str]) -> String {
     let mut hash = Sha256::new();
     for part in parts {
         hash.update((part.len() as u64).to_le_bytes());
         hash.update(part);
     }
     format!("{:x}", hash.finalize())
+}
+
+pub(crate) async fn cached(store: &StoryStore, source: &str, language: &str) -> s::Result<Option<String>> {
+    let key = (source.to_owned(), language.to_owned());
+    store
+        .db
+        .execute_read(move |tx| {
+            let mut stmt = tx.prepare("SELECT body FROM translations WHERE source_sha256=? AND language=?")?;
+            let mut rows = stmt.query(key)?;
+            Ok(rows.next()?.map(|r| r.get::<_, String>(0)).transpose()?)
+        })
+        .await
+}
+pub(crate) async fn keep(store: &StoryStore, source: String, language: &str, body: String) -> s::Result<()> {
+    let language = language.to_owned();
+    store
+        .db
+        .execute_write(move |tx| {
+            tx.execute("INSERT OR REPLACE INTO translations VALUES(?,?,?,?)", (source, language, body, s::now_ms()))?;
+            tx.execute(
+                "DELETE FROM translations WHERE (source_sha256,language) IN
+                 (SELECT source_sha256,language FROM translations ORDER BY created_at DESC LIMIT -1 OFFSET ?)",
+                [MAX_TRANSLATIONS],
+            )?;
+            Ok(())
+        })
+        .await
 }
 
 /// Translations in input order. Finished ones are kept even when a later one fails.
@@ -143,36 +184,15 @@ pub async fn translate(store: &StoryStore, input: TranslateInputV1) -> s::Result
             out.push(text);
             continue;
         }
-        let key = (sha(&[&text]), language.clone());
+        let key = sha(&[&text]);
         if !input.refresh {
-            let key = key.clone();
-            let known = store
-                .db
-                .execute_read(move |tx| {
-                    let mut stmt = tx.prepare("SELECT body FROM translations WHERE source_sha256=? AND language=?")?;
-                    let mut rows = stmt.query(key)?;
-                    Ok(rows.next()?.map(|r| r.get::<_, String>(0)).transpose()?)
-                })
-                .await?;
-            if let Some(body) = known {
+            if let Some(body) = cached(store, &key, &language).await? {
                 out.push(body);
                 continue;
             }
         }
         let body = write_text(store, &chosen, system.clone(), text).await?;
-        let saved = body.clone();
-        store
-            .db
-            .execute_write(move |tx| {
-                tx.execute("INSERT OR REPLACE INTO translations VALUES(?,?,?,?)", (key.0, key.1, saved, s::now_ms()))?;
-                tx.execute(
-                    "DELETE FROM translations WHERE (source_sha256,language) IN
-                     (SELECT source_sha256,language FROM translations ORDER BY created_at DESC LIMIT -1 OFFSET ?)",
-                    [MAX_TRANSLATIONS],
-                )?;
-                Ok(())
-            })
-            .await?;
+        keep(store, key, &language, body.clone()).await?;
         out.push(body);
     }
     Ok(out)

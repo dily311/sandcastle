@@ -2,6 +2,7 @@
 	import { useApp } from "$/app/state.svelte";
 	import { t } from "$/i18n/index.svelte";
 	import Group from "./Group.svelte";
+	import MemoryModelGroup from "./MemoryModelGroup.svelte";
 	import PromptField from "./PromptField.svelte";
 	import Section from "./Section.svelte";
 	import Row from "./Row.svelte";
@@ -12,7 +13,7 @@
 	const FEWEST = 5;
 	const MOST = 10;
 	const recent = $derived(app.settings?.chapterRecent ?? 8);
-	const keys = ["memoryExtract", "memoryCompress", "chapterSummary"] as const;
+	const keys = ["memoryQuery", "memoryExtract", "memoryCompress", "chapterSummary"] as const;
 </script>
 
 <Section title={t("settings.memory")} lead={t("settings.memoryLead")}>
@@ -30,6 +31,7 @@
 			{/if}
 		</Group>
 	{/if}
+	{#if app.settings?.memorySummaries}<MemoryModelGroup />{/if}
 	<Group title={t("prompts.title")}>
 		{#each keys as name (name)}<PromptField {name} />{/each}
 	</Group>

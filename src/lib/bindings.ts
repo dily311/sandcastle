@@ -278,6 +278,8 @@ export type AppSettingsPatchV1_Deserialize = {
 	externalMedia?: boolean | null,
 	windowFrame?: boolean | null,
 	memorySummaries?: boolean | null,
+	/**  An empty profile id clears it. */
+	memoryModel?: MemoryModelV1_Deserialize | null,
 	/**  From 5 to 10. */
 	chapterRecent?: number | null,
 	/**  An empty id goes back to the built-in font. */
@@ -308,6 +310,8 @@ export type AppSettingsPatchV1_Serialize = {
 	externalMedia: boolean | null,
 	windowFrame: boolean | null,
 	memorySummaries: boolean | null,
+	/**  An empty profile id clears it. */
+	memoryModel: MemoryModelV1_Serialize | null,
 	/**  From 5 to 10. */
 	chapterRecent: number | null,
 	/**  An empty id goes back to the built-in font. */
@@ -345,6 +349,7 @@ export type AppSettingsV1_Deserialize = {
 	windowFrame?: boolean,
 	/**  Gathers and joins memories, and tells the model what they and the chapter summaries say. */
 	memorySummaries?: boolean,
+	memoryModel?: MemoryModelV1_Deserialize | null,
 	/**  How many of the latest entries of a summarized chapter are still sent whole. */
 	chapterRecent?: number,
 	/**  Font item ids for the interface, the story text, and code. */
@@ -380,6 +385,7 @@ export type AppSettingsV1_Serialize = {
 	windowFrame: boolean,
 	/**  Gathers and joins memories, and tells the model what they and the chapter summaries say. */
 	memorySummaries: boolean,
+	memoryModel: MemoryModelV1_Serialize | null,
 	/**  How many of the latest entries of a summarized chapter are still sent whole. */
 	chapterRecent: number,
 	/**  Font item ids for the interface, the story text, and code. */
@@ -1755,6 +1761,23 @@ export type MemoryExtractOutcomePayloadV1 = {
 };
 
 export type MemoryItemKindV1 = "short_term_note" | "episode" | "world_fact" | "character_belief" | "character_memory" | "arc" | "arc_block";
+
+/**  The small model that helps with memories. Choosing one is the consent to pay for it. */
+export type MemoryModelV1 = MemoryModelV1_Serialize | MemoryModelV1_Deserialize;
+
+/**  The small model that helps with memories. Choosing one is the consent to pay for it. */
+export type MemoryModelV1_Deserialize = {
+	profileId?: string,
+	/**  Empty uses the profile's default model. */
+	model?: string,
+};
+
+/**  The small model that helps with memories. Choosing one is the consent to pay for it. */
+export type MemoryModelV1_Serialize = {
+	profileId: string,
+	/**  Empty uses the profile's default model. */
+	model: string,
+};
 
 export type MemoryMutationActionV1 = { action: "pin" } | { action: "unpin" } | { action: "suppress" } | { action: "unsuppress" } | { action: "edit"; text: string };
 
@@ -4427,6 +4450,7 @@ export type UtilityPromptsPatchV1 = UtilityPromptsPatchV1_Serialize | UtilityPro
 export type UtilityPromptsPatchV1_Deserialize = {
 	memoryExtract?: string | null,
 	memoryCompress?: string | null,
+	memoryQuery?: string | null,
 	proactiveDm?: string | null,
 	handoffRecap?: string | null,
 	ghostwrite?: string | null,
@@ -4454,6 +4478,7 @@ export type UtilityPromptsPatchV1_Deserialize = {
 export type UtilityPromptsPatchV1_Serialize = {
 	memoryExtract: string | null,
 	memoryCompress: string | null,
+	memoryQuery: string | null,
 	proactiveDm: string | null,
 	handoffRecap: string | null,
 	ghostwrite: string | null,
@@ -4483,6 +4508,8 @@ export type UtilityPromptsV1 = UtilityPromptsV1_Serialize | UtilityPromptsV1_Des
 export type UtilityPromptsV1_Deserialize = {
 	memoryExtract?: string,
 	memoryCompress?: string,
+	/**  Asks for words that find memories. The latest entries follow. */
+	memoryQuery?: string,
 	proactiveDm?: string,
 	handoffRecap?: string,
 	ghostwrite?: string,
@@ -4523,6 +4550,8 @@ export type UtilityPromptsV1_Deserialize = {
 export type UtilityPromptsV1_Serialize = {
 	memoryExtract: string,
 	memoryCompress: string,
+	/**  Asks for words that find memories. The latest entries follow. */
+	memoryQuery: string,
 	proactiveDm: string,
 	handoffRecap: string,
 	ghostwrite: string,

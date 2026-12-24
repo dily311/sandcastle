@@ -114,6 +114,34 @@ const ENDINGS: [&str; 24] = [
     "했다", "었다", "았다", "였다", "있다", "없다", "이다", "한다", "된다", "는다", "겠다", "니다",
     "습니", "어요", "아요", "해요", "에요", "예요", "하는", "하고", "했어", "었어", "았어", "있어",
 ];
+/// Words that say nothing about what a text is about.
+const COMMON: [&str; 42] = [
+    "a", "an", "the", "and", "or", "but", "of", "to", "in", "on", "at", "for", "with", "from",
+    "by", "as", "not", "is", "are", "was", "were", "be", "been", "it", "its", "this", "that", "he",
+    "she", "they", "him", "her", "his", "them", "their", "i", "you", "we", "my", "your", "our",
+    "me",
+];
+/// One form for a word and its usual endings: `promise`, `promises` and `promised`.
+fn stem(word: &str) -> String {
+    if !word.bytes().all(|b| b.is_ascii_lowercase()) {
+        return word.into();
+    }
+    let short = ["ing", "ed", "es", "s", "e"]
+        .iter()
+        .find_map(|end| word.strip_suffix(end).filter(|rest| rest.len() >= 3))
+        .unwrap_or(word);
+    let mut out = short.to_owned();
+    if let [.., a, b] = short.as_bytes() {
+        if a == b && short.len() > 3 {
+            out.pop();
+        }
+    }
+    if out.ends_with('y') {
+        out.pop();
+        out.push('i');
+    }
+    out
+}
 const fn is_hangul(c: char) -> bool {
     matches!(c, '가'..='힣')
 }
@@ -126,7 +154,10 @@ fn terms(text: &str) -> HashSet<String> {
         for run in chars.chunk_by(|a, b| is_hangul(*a) == is_hangul(*b)) {
             let run: String = run.iter().collect();
             if !run.starts_with(is_hangul) {
-                out.insert(run.to_lowercase());
+                let word = run.to_lowercase();
+                if !COMMON.contains(&word.as_str()) {
+                    out.insert(stem(&word));
+                }
                 continue;
             }
             let stem = PARTICLES
@@ -155,10 +186,17 @@ fn terms(text: &str) -> HashSet<String> {
 struct Query(HashMap<String, u64>);
 impl Query {
     const LAST: u64 = 3;
-    fn new<'a>(corpus: &[String], memories: impl Iterator<Item = &'a HashSet<String>>) -> Self {
+    /// Below what was said itself, because these are only a guess at it.
+    const LOOKED_FOR: u64 = 2;
+    fn new<'a>(
+        corpus: &[String],
+        words: &str,
+        memories: impl Iterator<Item = &'a HashSet<String>>,
+    ) -> Self {
         let mut said = HashMap::new();
         if let Some((last, before)) = corpus.split_last() {
             said.extend(before.iter().flat_map(|text| terms(text)).map(|t| (t, 1)));
+            said.extend(terms(words).into_iter().map(|t| (t, Self::LOOKED_FOR)));
             said.extend(terms(last).into_iter().map(|t| (t, Self::LAST)));
         }
         let mut found: HashMap<&str, u64> = HashMap::new();
@@ -217,7 +255,13 @@ fn joined(parts: &[&str], by: &str) -> String {
     said.join(by)
 }
 
-pub fn rank_and_format_memories(m: &MemorySnapshot, corpus: &[String], now: i64) -> Vec<Record> {
+/// `words` are looked for besides what the corpus says.
+pub fn rank_and_format_memories(
+    m: &MemorySnapshot,
+    corpus: &[String],
+    words: &str,
+    now: i64,
+) -> Vec<Record> {
     let today = s::local_time(now).map(|t| t.date_naive());
     let mut found = vec![];
     let mut add = |kind: &str,
@@ -363,7 +407,7 @@ pub fn rank_and_format_memories(m: &MemorySnapshot, corpus: &[String], now: i64)
             );
         }
     }
-    let query = Query::new(corpus, found.iter().map(|(_, _, about, _)| about));
+    let query = Query::new(corpus, words, found.iter().map(|(_, _, about, _)| about));
     let mut ranked: Vec<_> = found
         .into_iter()
         .map(|(priority, seq, about, record)| {
@@ -409,7 +453,7 @@ mod tests {
             ..Default::default()
         };
         let corpus: Vec<_> = corpus.iter().map(|s| s.to_lowercase()).collect();
-        rank_and_format_memories(&m, &corpus, 0)
+        rank_and_format_memories(&m, &corpus, "", 0)
             .remove(0)
             .reference
             .memory_id
@@ -473,7 +517,7 @@ mod tests {
             ..Default::default()
         };
         let day = 86_400_000;
-        let mut told: Vec<_> = rank_and_format_memories(&m, &[], day)
+        let mut told: Vec<_> = rank_and_format_memories(&m, &[], "", day)
             .into_iter()
             .map(|r| format!("{}{}{}", r.head, r.day, r.text))
             .collect();
@@ -506,12 +550,31 @@ mod tests {
             ],
             ..Default::default()
         };
-        let ranked = rank_and_format_memories(&m, &["등대 기억나?".into()], 0);
+        let ranked = rank_and_format_memories(&m, &["등대 기억나?".into()], "", 0);
         let ids: Vec<_> = ranked
             .iter()
             .map(|r| r.reference.memory_id.as_str())
             .collect();
         assert_eq!(ids, ["old", "new", "place"]);
         assert!(ranked[2].order < ranked[1].order, "it fits the talk better");
+    }
+
+    #[test]
+    fn english_words_meet_in_their_usual_forms() {
+        for forms in [
+            &["umbrella", "umbrellas"][..],
+            &["promise", "promises", "promised", "promising"],
+            &["lend", "lending"],
+            &["stop", "stopped", "stopping"],
+            &["call", "calls", "called"],
+            &["story", "stories"],
+            &["house", "houses"],
+            &["kiss", "kisses", "kissed"],
+        ] {
+            let stems: HashSet<_> = forms.iter().map(|w| stem(w)).collect();
+            assert_eq!(stems.len(), 1, "{stems:?}");
+        }
+        assert_ne!(stem("station"), stem("state"));
+        assert!(terms("It was the").is_empty());
     }
 }

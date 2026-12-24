@@ -1169,6 +1169,37 @@ describe("앱 뼈대", () => {
 			await waitFor(async () => expect((await transport.commands.appSettingsGetV1()).chapterRecent).toBe(9));
 		});
 
+		it("기억 보조 모델을 고르면 기억 정리도 그 모델이 하고, 다시 끌 수 있다", async () => {
+			const transport = createMockTransport();
+			const small = await transport.commands.providerUpsertProfileV1({ name: "작은 공급자", providerKind: "fake", baseUrl: null, defaultModel: "small-1", maxContextTokens: 32000, maxOutputTokens: 1000, enabled: true });
+			history.replaceState(null, "", "#/settings/memory");
+			render(App, { transport });
+			const saved = async () => (await transport.commands.appSettingsGetV1()).memoryModel;
+			expect(await saved()).toBeNull();
+			const choose = async (name: RegExp) => {
+				await fireEvent.click(await screen.findByRole("button", { name: /^기억 보조 모델:/ }));
+				await fireEvent.click(await screen.findByRole("option", { name }));
+			};
+			expect(await screen.findByText(/최근 대화가 이 공급자에게도 전송됩니다/)).toBeInTheDocument();
+			await choose(/작은 공급자/);
+			await waitFor(async () => expect(await saved()).toEqual({ profileId: small.id, model: "" }));
+			cleanup();
+
+			const start = vi.spyOn(transport.commands, "memoryExtractStartV1");
+			history.replaceState(null, "", "#/story/story-root");
+			render(App, { transport });
+			const side = within(await screen.findByRole("complementary", { name: "이야기 정보" }));
+			await fireEvent.click(await side.findByRole("tab", { name: "기억" }));
+			await fireEvent.click(await side.findByRole("button", { name: "기억 정리" }));
+			await waitFor(() => expect(start).toHaveBeenCalledWith(expect.objectContaining({ profileId: small.id, modelOverride: "small-1" })));
+			cleanup();
+
+			history.replaceState(null, "", "#/settings/memory");
+			render(App, { transport });
+			await choose(/사용 안 함/);
+			await waitFor(async () => expect(await saved()).toBeNull());
+		});
+
 		it("분기는 그래프로 보이고, 이름을 누르면 그 이야기로, 갈래를 누르면 갈라진 메시지로 간다", async () => {
 			const { main, side } = await open("분기", c => c.storyForkV1({ parentStoryId: "story-root", forkSeq: "1", title: "만약 비가 왔다면" }));
 			const graph = within(await side.findByRole("region", { name: "분기" }));

@@ -17,6 +17,8 @@ use specta::Type;
 pub struct UtilityPromptsV1 {
     pub memory_extract: String,
     pub memory_compress: String,
+    /// Asks for words that find memories. The latest entries follow.
+    pub memory_query: String,
     pub proactive_dm: String,
     pub handoff_recap: String,
     pub ghostwrite: String,
@@ -59,6 +61,7 @@ impl Default for UtilityPromptsV1 {
         Self {
             memory_extract: "Extract memories from the supplied events: only durable facts, promises, and what each person believes or remembers, grounded strictly in the events. Name the place, the objects, and the weather when they would help to recall it later.".into(),
             memory_compress: "Compress the supplied summaries into one, in order of time. Keep who knows what, open promises, and key plot details, and use only what is supplied.".into(),
+            memory_query: "You help find old memories, which are written in English. Read the latest entries and list up to 20 English search words for the past events, places, objects, and people that the last one may be about. Use the earlier entries only to understand what it refers to. Include synonyms and other forms of a word (lend, lent, borrow), and spell names and place names exactly as they are written. Answer only with the words, separated by commas.".into(),
             proactive_dm: "Send a natural, in-character proactive check-in message consistent with the character's current routine and recent shared memories.".into(),
             handoff_recap: "Summarize the recent phone conversation concisely so the scene transition feels seamless.".into(),
             ghostwrite: "Write the next reply strictly from the user persona's point of view, matching the user's established voice and current scene context. Output only the reply text.".into(),
@@ -206,6 +209,15 @@ pub struct MediaChoiceV1 {
     pub model: String,
 }
 
+/// The small model that helps with memories. Choosing one is the consent to pay for it.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase", default)]
+pub struct MemoryModelV1 {
+    pub profile_id: String,
+    /// Empty uses the profile's default model.
+    pub model: String,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase", default)]
 pub struct MediaSettingsV1 {
@@ -337,6 +349,7 @@ pub struct AppSettingsV1 {
     pub window_frame: bool,
     /// Gathers and joins memories, and tells the model what they and the chapter summaries say.
     pub memory_summaries: bool,
+    pub memory_model: Option<MemoryModelV1>,
     /// How many of the latest entries of a summarized chapter are still sent whole.
     pub chapter_recent: u32,
     /// Font item ids for the interface, the story text, and code.
@@ -366,6 +379,7 @@ impl Default for AppSettingsV1 {
             external_media: false,
             window_frame: false,
             memory_summaries: true,
+            memory_model: None,
             chapter_recent: 8,
             app_font_id: None,
             text_font_id: None,
@@ -381,6 +395,7 @@ impl Default for AppSettingsV1 {
 pub struct UtilityPromptsPatchV1 {
     pub memory_extract: Option<String>,
     pub memory_compress: Option<String>,
+    pub memory_query: Option<String>,
     pub proactive_dm: Option<String>,
     pub handoff_recap: Option<String>,
     pub ghostwrite: Option<String>,
@@ -427,6 +442,8 @@ pub struct AppSettingsPatchV1 {
     pub external_media: Option<bool>,
     pub window_frame: Option<bool>,
     pub memory_summaries: Option<bool>,
+    /// An empty profile id clears it.
+    pub memory_model: Option<MemoryModelV1>,
     /// From 5 to 10.
     pub chapter_recent: Option<u32>,
     /// An empty id goes back to the built-in font.
@@ -527,6 +544,10 @@ impl AppSettingsService {
         }
         if let Some(on) = patch.memory_summaries {
             next.memory_summaries = on;
+        }
+        if let Some(choice) = patch.memory_model {
+            let (profile_id, model) = (choice.profile_id.trim().to_owned(), choice.model.trim().to_owned());
+            next.memory_model = (!profile_id.is_empty()).then_some(MemoryModelV1 { profile_id, model });
         }
         if let Some(n) = patch.chapter_recent {
             next.chapter_recent = n.clamp(5, 10);

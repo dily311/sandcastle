@@ -53,6 +53,10 @@ pub(super) struct Direction {
     pub without: Option<i64>,
     /// Sends the input alone.
     pub bare: bool,
+    /// Only looks at what would be sent, so nothing may be paid for it.
+    pub peek: bool,
+    /// What to look for in the memories besides the talk.
+    pub words: String,
 }
 impl Library {
     fn load(tx: &Tx<'_>, spec: &GenerateTaskSpecV1) -> s::Result<Self> {
@@ -624,7 +628,26 @@ struct Window {
     ranked: Ranked,
 }
 impl Source {
-    fn window(&self) -> s::Result<Window> {
+    /// The last thing the person said, after what it may refer to. The same talk always reads the same.
+    fn question(&self) -> Option<String> {
+        const BEFORE: usize = 4;
+        let message = self.spec.user_message_body.as_deref();
+        let mut lines: Vec<_> = message.map(|body| format!("User: {}", tavern::event_text(body))).into_iter().collect();
+        if message.is_none() && self.events.last()?.kind != "user" {
+            return None;
+        }
+        for e in self.events.iter().rev().take(BEFORE + 1 - lines.len()) {
+            let who = if e.kind == "user" {
+                "User"
+            } else {
+                e.actor_name.as_deref().unwrap_or("Story")
+            };
+            lines.push(format!("{who}: {}", tavern::event_text(&e.body)));
+        }
+        lines.reverse();
+        Some(lines.join("\n"))
+    }
+    fn window(&self, words: &str) -> s::Result<Window> {
         let (epoch, cutoff, rolled) = compute_effective_epoch_and_cutoff(&self.events, self.meta.cache_epoch, self.cutoff)?;
         let split = self.events.iter().rposition(|e| e.seq <= cutoff && e.kind == "assistant").map_or(0, |i| i + 1);
         let corpus = ranking_corpus(&self.events[split..], &self.spec);
@@ -635,7 +658,7 @@ impl Source {
             text.push('\n');
             text.push_str(&names.join(" "));
         }
-        let ranked = Ranked::new(&self.memory, &asked, self.now);
+        let ranked = Ranked::new(&self.memory, &asked, words, self.now);
         Ok(Window {
             epoch,
             cutoff,
@@ -655,7 +678,8 @@ fn assemble_generation(source: Source, guidance: Guidance, direction: Direction)
         split,
         corpus,
         ranked,
-    } = source.window()?;
+    } = source.window(&direction.words)?;
+    let question = source.question().filter(|_| !direction.bare);
     let Source {
         recap,
         handoff_digest,
@@ -960,6 +984,7 @@ fn assemble_generation(source: Source, guidance: Guidance, direction: Direction)
     let short = plan
         .bucket1_used_tokens
         .saturating_sub(p::memory_tokens(counter, &ranked.told, p::Share::Pinned));
+    let question = question.filter(|_| selected.len() < ranked.told.len());
     let recall = ranked.accept(counter, now, short, plan.bucket2_dynamic_budget, &selected);
     let told = || request.zones.zone1_history.iter().chain(&request.zones.zone2_messages);
     let history = HistoryShare {
@@ -995,6 +1020,7 @@ fn assemble_generation(source: Source, guidance: Guidance, direction: Direction)
         keyword,
         fallback: preset.is_none(),
         rollover: rolled.then_some(cutoff),
+        question,
     }))
 }
 pub(super) async fn prepare(store: &StoryStore, spec: GenerateTaskSpecV1) -> s::Result<Prepared> {
@@ -1013,17 +1039,35 @@ async fn assemble(store: &StoryStore, spec: GenerateTaskSpecV1, remembering: Opt
         more = more.saturating_mul(4);
     }
 }
-pub(super) async fn prepare_directed(store: &StoryStore, spec: GenerateTaskSpecV1, direction: Direction) -> s::Result<Prepared> {
+/// Puts a prompt together. When some memories were left out of it, looks once more for the ones that fit.
+async fn search(store: &StoryStore, spec: GenerateTaskSpecV1, mut direction: Direction) -> s::Result<Prepared> {
     let settings = store.settings.get();
     let remembering = remembering(&settings);
     let guidance = Guidance::new(settings);
-    let mut prepared = assemble(store, spec, remembering, guidance, direction).await?;
+    let prepared = assemble(store, spec.clone(), remembering, guidance.clone(), direction.clone()).await?;
+    let Some(question) = prepared.question.clone() else {
+        return Ok(prepared);
+    };
+    match crate::memory_search::words(store, &spec.story_id, question, !direction.peek).await {
+        Some(words) => {
+            direction.words = words;
+            assemble(store, spec, remembering, guidance, direction).await
+        }
+        None => Ok(prepared),
+    }
+}
+pub(super) async fn prepare_directed(store: &StoryStore, spec: GenerateTaskSpecV1, direction: Direction) -> s::Result<Prepared> {
+    let mut prepared = search(store, spec, direction).await?;
     show_pictures(store, &mut prepared.request.zones).await;
     Ok(prepared)
 }
 pub(crate) async fn preview_prompt(store: &StoryStore, spec: GenerateTaskSpecV1) -> s::Result<ipc::PromptPreviewV1> {
     let spec = validate(spec).map_err(|_| s::INVALID)?;
-    let a = prepare(store, spec).await?;
+    let peek = Direction {
+        peek: true,
+        ..Default::default()
+    };
+    let a = prepare_directed(store, spec, peek).await?;
     let input_tokens = a.snapshot.diag.prefix_tokens.saturating_add(a.snapshot.diag.dynamic_tokens);
     let kind = a.profile.provider_kind;
     let model = a.request.model;
@@ -1088,8 +1132,8 @@ struct Ranked {
     references: Vec<memory_core::recall::UsedMemoryRef>,
 }
 impl Ranked {
-    fn new(snapshot: &memory_core::MemorySnapshot, corpus: &[String], now: i64) -> Self {
-        let (told, references) = memory_core::recall::rank_and_format_memories(snapshot, corpus, now)
+    fn new(snapshot: &memory_core::MemorySnapshot, corpus: &[String], words: &str, now: i64) -> Self {
+        let (told, references) = memory_core::recall::rank_and_format_memories(snapshot, corpus, words, now)
             .into_iter()
             .map(|r| {
                 let share = if r.pinned {
@@ -1177,16 +1221,18 @@ pub(crate) async fn preview_recall(store: &StoryStore, x: ipc::MemoryRecallPrevi
         })
         .await?;
     let Some((short, recalled)) = explicit else {
-        let snapshot = assemble(store, spec, remembering, Guidance::new(settings), Direction::default())
-            .await?
-            .snapshot;
+        let peek = Direction {
+            peek: true,
+            ..Default::default()
+        };
+        let snapshot = search(store, spec, peek).await?.snapshot;
         return Ok(snapshot.recall.into_preview(snapshot.spec.story_id));
     };
     let source = store.db.execute_read(move |tx| load(tx, spec, remembering, 1)).await?;
     tokio::task::spawn_blocking(move || {
         // Explicit budgets name no model, so these are plain Gemma tokens.
         let counter = p::TokenCounter::new("gemini", "");
-        let ranked = source.window()?.ranked;
+        let ranked = source.window("")?.ranked;
         let (selected, _) = p::select_memories(counter, &ranked.told, short, recalled);
         Ok(ranked
             .accept(counter, source.now, short, recalled, &selected)

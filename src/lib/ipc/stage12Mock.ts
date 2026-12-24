@@ -67,6 +67,7 @@ const defaultMedia = (): AppSettingsV1_Serialize["media"] => {
 
 const defaultUtilityPrompts = () => ({
 	memoryExtract: "Extract durable facts and witness boundaries as valid JSON.",
+	memoryQuery: "List English words that find the memories the last entry is about.",
 	memoryCompress: "Summarize the event span chronologically while preserving witness boundaries.",
 	proactiveDm: "Send a natural in-character proactive check-in message.",
 	author: "You are the author.",
@@ -152,6 +153,7 @@ export function createStage12MockHandlers(requireStoryReady: () => void): Stage1
 		deletePermanently: false,
 		storyCards: false,
 		memorySummaries: true,
+		memoryModel: null,
 		chapterRecent: 8,
 		appFontId: null,
 		textFontId: null,
@@ -271,6 +273,7 @@ export function createStage12MockHandlers(requireStoryReady: () => void): Stage1
 				externalMedia: patch.externalMedia ?? settings.externalMedia,
 				windowFrame: patch.windowFrame ?? settings.windowFrame,
 				memorySummaries: patch.memorySummaries ?? settings.memorySummaries,
+				memoryModel: patch.memoryModel ? (patch.memoryModel.profileId ? { profileId: patch.memoryModel.profileId, model: patch.memoryModel.model ?? "" } : null) : settings.memoryModel,
 				chapterRecent: Math.min(10, Math.max(5, patch.chapterRecent ?? settings.chapterRecent)),
 				appFontId: patch.appFontId === undefined ? settings.appFontId : patch.appFontId || null,
 				textFontId: patch.textFontId === undefined ? settings.textFontId : patch.textFontId || null,

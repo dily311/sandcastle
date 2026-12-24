@@ -44,7 +44,7 @@
 	const channels = $derived(rooms ?? [SCENE]);
 	/** The first channel that has something new. */
 	let next = $state<string | null>(null);
-	const choice = $derived(app.generation(story.id));
+	const choice = $derived(app.memoryChoice(story.id));
 	const request = $derived(app.generationRequest(story.id));
 	const work = $derived(
 		tasks.snapshot?.tasks.filter(task => task.taskType === "memory_extract_v1" && channels.some(c => task.scopeKey === `story:${story.id}:${c}`)).reduce<NonNullable<typeof tasks.snapshot>["tasks"][number] | undefined>((a, b) => (!a || BigInt(b.createdAtMs) > BigInt(a.createdAtMs) ? b : a), undefined),
@@ -115,13 +115,13 @@
 	const FEWEST = 4;
 	const loose = $derived(all.filter(m => m.kind === "episode" && !m.hidden && !m.over));
 	async function join() {
-		if (!request || joining) return;
+		if (!choice || joining) return;
 		try {
 			const { episodes } = await commands.memoryListSummariesV1(story.id, [app.readerOf(story.id) ?? ""], false);
 			const seqs = episodes.flatMap(e => [BigInt(e.startSeq), BigInt(e.endSeq)]);
 			if (!seqs.length) return;
 			const [startSeq, endSeq] = [seqs.reduce((a, b) => (a < b ? a : b)), seqs.reduce((a, b) => (a > b ? a : b))].map(String);
-			await commands.memoryCompressStartV1({ requestId: crypto.randomUUID(), storyId: story.id, channel: SCENE, tier: 2, startSeq, endSeq, profileId: request.profileId, modelOverride: request.modelOverride });
+			await commands.memoryCompressStartV1({ requestId: crypto.randomUUID(), storyId: story.id, channel: SCENE, tier: 2, startSeq, endSeq, profileId: choice.profile.id, modelOverride: choice.model });
 			await tasks.resync();
 		} catch (error) {
 			showError(t("error.send"), error);

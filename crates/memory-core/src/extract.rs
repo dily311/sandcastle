@@ -157,7 +157,7 @@ impl Span {
         m.arc_blocks.clear();
         let talk: Vec<_> = self.events.iter().map(|e| e.body.to_lowercase()).collect();
         let now = self.events.last().map_or(0, |e| e.at_ms);
-        let memories = recall::rank_and_format_memories(&m, &talk, now)
+        let memories = recall::rank_and_format_memories(&m, &talk, "", now)
             .into_iter()
             .take(MAX_KNOWN)
             .filter_map(|r| m.told(&r.reference.memory_kind, &r.reference.memory_id))
