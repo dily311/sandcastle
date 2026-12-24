@@ -132,7 +132,7 @@
 	</div>
 	{#if view.onpick || current.actions?.length}
 		<footer>
-			{#each current.actions ?? [] as action (action.label)}<Button small disabled={action.disabled} onclick={action.run}><Icon name={action.icon} small />{action.label}</Button>{/each}
+			{#each current.actions ?? [] as action (action.label)}<Button disabled={action.disabled} onclick={action.run}><Icon name={action.icon} small />{action.label}</Button>{/each}
 			{#if view.onpick}<Button look="primary" onclick={() => view.onpick!(current)}>{t("viewer.pick")}</Button>{/if}
 		</footer>
 	{/if}

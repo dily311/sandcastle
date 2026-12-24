@@ -22,14 +22,15 @@
 		display: flex;
 		flex: 1;
 		align-items: center;
-		gap: var(--icon-gap);
+		gap: var(--space-2);
 		min-width: 0;
-		height: var(--control-height);
-		padding: 0 var(--space-1) 0 var(--space-25);
+		height: var(--field-height);
+		padding: 0 var(--space-05) 0 var(--space-2);
+		border: 1px solid var(--edge);
 		border-radius: var(--radius-sm);
-		background: var(--field, var(--bg-main));
+		background: var(--field, var(--bg-sunken));
 		color: var(--text-secondary);
-		--icon-size: 1rem;
+		--icon-size: var(--icon-size-row);
 	}
 	div:has(input:focus-visible) {
 		outline: 2px solid var(--focus-ring);

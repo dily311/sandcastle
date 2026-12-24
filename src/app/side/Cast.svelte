@@ -3,7 +3,7 @@
 	import { t } from "$/i18n/index.svelte";
 	import Button from "$/ui/Button.svelte";
 	import EmptyState from "$/ui/EmptyState.svelte";
-	import Face from "$/ui/Face.svelte";
+	import Thumb from "$/ui/Thumb.svelte";
 	import Icon from "$/ui/Icon.svelte";
 	import IconButton from "$/ui/IconButton.svelte";
 	import SearchField from "$/ui/SearchField.svelte";
@@ -32,7 +32,7 @@
 				{@const i = cast.indexOf(person)}
 				{@const about = tagsOf(person).slice(0, 3).join(" · ") || plain(cardText(person, "description")).slice(0, 80)}
 				<li>
-					<Face {person} size="2rem" />
+					<Thumb {person} size="2rem" />
 					<div class="who"><a href={href({ page: "characters", id: person.id })}>{person.name}</a>{#if about}<small>{about}</small>{/if}</div>
 					<IconButton icon="up" label={t("cast.earlier", { name: person.name })} disabled={i === 0} onclick={() => app.moveCast(story.id, person.id, -1)} />
 					<IconButton icon="down" label={t("cast.later", { name: person.name })} disabled={i === cast.length - 1} onclick={() => app.moveCast(story.id, person.id, 1)} />

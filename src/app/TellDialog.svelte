@@ -4,7 +4,7 @@
 	import { t } from "$/i18n/index.svelte";
 	import Button from "$/ui/Button.svelte";
 	import Dialog from "$/ui/Dialog.svelte";
-	import Face from "$/ui/Face.svelte";
+	import Thumb from "$/ui/Thumb.svelte";
 	import { showError, showInfo } from "$/ui/notices.svelte";
 	import { chapterNotesOf } from "./people";
 	import { createChronicle } from "./side/chronicle.svelte";
@@ -58,7 +58,7 @@
 		</div>
 		<fieldset>
 			<legend>{t("tell.who")}</legend>
-			{#each people as person (person.id)}<label><input type="checkbox" value={person.id} bind:group={picked} /><Face {person} size="1.75rem" />{person.name}</label>{/each}
+			{#each people as person (person.id)}<label><input type="checkbox" value={person.id} bind:group={picked} /><Thumb {person} size="1.75rem" />{person.name}</label>{/each}
 		</fieldset>
 		<Button look="primary" type="submit" disabled={busy || !text.trim() || text.length > LONGEST || !picked.length}>{t("tell.go")}</Button>
 	</form>

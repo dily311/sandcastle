@@ -1,7 +1,7 @@
 <script lang="ts">
 	import type { Snippet } from "svelte";
 	import type { BlobRecordV1 as Kept } from "$/lib/bindings";
-	import Filters from "$/app/side/Filters.svelte";
+	import FilterChips from "$/ui/FilterChips.svelte";
 	import { useApp } from "$/app/state.svelte";
 	import { t } from "$/i18n/index.svelte";
 	import Button from "$/ui/Button.svelte";
@@ -37,7 +37,7 @@
 
 <SearchField label={t("library.searchImages")} bind:value={query} />
 {@render children()}
-<Filters label={t("pictures.show")} value={where} options={wheres.map(value => ({ value, label: t(`library.imageOf.${value}`) }))} onchange={value => ((where = value), (most = PAGE))} />
+<FilterChips label={t("pictures.show")} value={where} options={wheres.map(value => ({ value, label: t(`library.imageOf.${value}`) }))} onchange={value => ((where = value), (most = PAGE))} />
 {#if matching.length}
 	<ul aria-label={t("library.image")}>
 		{#each shown.slice(0, most) as one (one.sha256)}

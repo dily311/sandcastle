@@ -6,7 +6,6 @@ import type {
 	DeleteRoutineInputV1,
 	DeleteThreadInputV1,
 	EntityAssetsInputV1_Deserialize,
-	MarkThreadReadInputV1_Deserialize,
 	PersonRecordV1_Serialize,
 	ScheduleDelayedReplyInputV1_Deserialize,
 	ScheduledEventV1_Serialize,
@@ -15,7 +14,6 @@ import type {
 	SlashExecuteResultV1_Serialize,
 	StoryEraSettingsV1,
 	StoryRecordV1_Serialize,
-	StoryThreadV1,
 	SyncOAuthCompleteInputV1_Deserialize,
 	SyncOAuthStartInputV1_Deserialize,
 	SyncOAuthStartResultV1,
@@ -33,7 +31,6 @@ import { phase6Fixtures } from "./phase6Mock";
 type Stage12Commands = Pick<
 	typeof commands,
 	| "surfaceGetEraV1"
-	| "surfaceMarkThreadReadV1"
 	| "surfaceDeleteThreadV1"
 	| "readAnnotationDeleteV1"
 	| "scheduleListRoutinesV1"
@@ -164,23 +161,6 @@ export function createStage12MockHandlers(requireStoryReady: () => void): Stage1
 				eraSkin: "modern",
 				customLabelsJson: "{}",
 				updatedAtMs: Date.now().toString(),
-			};
-		},
-		surfaceMarkThreadReadV1: async (input: MarkThreadReadInputV1_Deserialize): Promise<StoryThreadV1> => {
-			requireStoryReady();
-			const now = Date.now().toString();
-			return {
-				id: input.threadId,
-				storyId: input.storyId,
-				channel: "dm:mock",
-				surfaceKind: "dm",
-				title: "Mock Thread",
-				participantIds: [input.viewerId],
-				muted: false,
-				unreadCount: 0,
-				lastReadSeq: input.lastReadSeq ?? "0",
-				createdAtMs: now,
-				updatedAtMs: now,
 			};
 		},
 		surfaceDeleteThreadV1: async (_input: DeleteThreadInputV1): Promise<null> => {

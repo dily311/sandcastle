@@ -16,7 +16,7 @@
 	import { paint, rangeOf } from "./passages";
 	import Rendered from "./Rendered.svelte";
 	import Speaker from "./Speaker.svelte";
-	import Face from "$/ui/Face.svelte";
+	import Thumb from "$/ui/Thumb.svelte";
 	import { besideLines } from "$/ui/lines";
 
 	interface Props {
@@ -85,7 +85,7 @@
 	const oncontextmenu = (e: MouseEvent) => menu?.onContext(e);
 </script>
 
-{#snippet face()}<Face person={actor!} size="var(--line-face, 2.5rem)" />{/snippet}
+{#snippet face()}<Thumb person={actor!} size="var(--line-face, 2.5rem)" />{/snippet}
 {#snippet more()}
 	{#if items.length && !editing}
 		<span class="tools" role="toolbar" aria-label={t("entry.menu", { name: name ?? t("entry.narration") })}>
@@ -109,7 +109,7 @@
 	<form onsubmit={e => (e.preventDefault(), onedit?.(draft))}>
 		<!-- svelte-ignore a11y_autofocus -->
 		<textarea autofocus bind:value={draft} aria-label={t("entry.edit")} onkeydown={e => e.key === "Escape" && (e.stopPropagation(), oncancel?.())}></textarea>
-		<div><Button look="primary" type="submit" disabled={!draft.trim()}>{t("common.save")}</Button><Button onclick={() => oncancel?.()}>{t("common.cancel")}</Button></div>
+		<div><Button look="primary" type="submit" disabled={!draft.trim()}>{t("common.save")}</Button><Button look="text" onclick={() => oncancel?.()}>{t("common.cancel")}</Button></div>
 	</form>
 {/snippet}
 {#if time}

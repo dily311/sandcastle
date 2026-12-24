@@ -5,7 +5,7 @@
 	import Button from "$/ui/Button.svelte";
 	import Dialog from "$/ui/Dialog.svelte";
 	import Icon from "$/ui/Icon.svelte";
-	import Portrait from "$/ui/Portrait.svelte";
+	import Thumb from "$/ui/Thumb.svelte";
 	import Switch from "$/ui/Switch.svelte";
 	import TextField from "$/ui/TextField.svelte";
 	import { choosePicture } from "./choosing.svelte";
@@ -52,7 +52,7 @@
 	<form onsubmit={save}>
 		<div class="top">
 			<button type="button" class="picture" aria-label={t("people.picture")} title={t("people.picture")} onclick={pickPicture}>
-				{#if face}<Portrait person={face} />{:else}<Icon name="image" />{/if}
+				{#if face}<Thumb person={face} shape="fill" />{:else}<Icon name="image" />{/if}
 			</button>
 			<div class="names">
 				<TextField bare label={t("providers.name")} placeholder={t("providers.name")} maxlength={80} bind:value={draft.name} />
@@ -89,7 +89,6 @@
 		border-radius: var(--radius-md);
 		background: var(--field);
 		color: var(--text-secondary);
-		font-size: 2.25rem;
 	}
 	.picture:hover {
 		opacity: 0.88;
@@ -100,7 +99,7 @@
 		flex-direction: column;
 		justify-content: space-between;
 		min-width: 0;
-		--control-height: 2.625rem;
+		--field-height: var(--control-height-lg);
 	}
 	.main {
 		display: flex;
@@ -110,12 +109,5 @@
 	}
 	form > :global(button) {
 		align-self: flex-end;
-		min-width: 6.5rem;
-	}
-	@media (max-width: 900px) {
-		form > :global(button) {
-			align-self: stretch;
-			min-height: 2.875rem;
-		}
 	}
 </style>

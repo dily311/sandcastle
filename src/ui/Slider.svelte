@@ -46,11 +46,11 @@
 	.number {
 		grid-column: 3;
 		width: 100%;
-		height: 1.875rem;
+		height: var(--control-height);
 		padding: 0 var(--space-2);
-		border: 0;
+		border: 1px solid var(--edge);
 		border-radius: var(--radius-sm);
-		background: var(--field, var(--bg-main));
+		background: var(--field, var(--bg-sunken));
 		font-size: var(--fs-caption);
 		font-variant-numeric: tabular-nums;
 		text-align: center;
@@ -76,11 +76,11 @@
 	}
 	[type="range"]::-webkit-slider-thumb {
 		appearance: none;
-		width: 1.25rem;
-		height: 1.25rem;
-		margin-top: -0.4375rem;
+		width: 1rem;
+		height: 1rem;
+		margin-top: -0.3125rem;
 		border: 0.125rem solid var(--surface, var(--bg-sidebar));
-		border-radius: 0.375rem;
+		border-radius: var(--radius-2xs);
 		background: var(--accent);
 	}
 	@media (max-width: 900px) {

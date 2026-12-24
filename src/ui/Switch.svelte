@@ -17,16 +17,16 @@
 		cursor: pointer;
 	}
 	.track {
-		width: 2.25rem;
-		height: 1.375rem;
+		width: var(--switch-width);
+		height: var(--switch-height);
 		border-radius: var(--radius-pill);
 		background: var(--bg-active);
 		transition: background var(--motion-fast);
 	}
 	.track::after {
 		display: block;
-		width: 1rem;
-		height: 1rem;
+		width: 0.75rem;
+		height: 0.75rem;
 		margin: 0.1875rem;
 		border-radius: var(--radius-round);
 		background: var(--bg-main);

@@ -70,6 +70,7 @@ type Phase5Commands = Pick<
 	| "surfaceSetEraV1"
 	| "surfaceUpsertThreadV1"
 	| "surfaceListThreadsV1"
+	| "surfaceMarkThreadReadV1"
 	| "surfaceHandoffToSceneV1"
 	| "readViewGetV1"
 	| "readAnnotationUpsertV1"
@@ -802,6 +803,14 @@ export function createPhase5MockHandlers(
 						updatedAtMs: t.updatedAtMs,
 					};
 				});
+		},
+
+		surfaceMarkThreadReadV1: async input => {
+			requireStoryReady();
+			const { id, ...thread } = threads.find(t => t.id === input.threadId && t.storyId === input.storyId && t.deletedAtMs === null) ?? validationError(`Thread "${input.threadId}" does not exist`);
+			const lastReadSeq = input.lastReadSeq ?? "0";
+			threadReadStates.set(readStateKey(input.storyId, id, input.viewerId), lastReadSeq);
+			return { ...thread, id, participantIds: [...thread.participantIds], unreadCount: computeUnreadCount(input.storyId, thread.channel, input.viewerId, lastReadSeq), lastReadSeq };
 		},
 
 		surfaceHandoffToSceneV1: async input => {

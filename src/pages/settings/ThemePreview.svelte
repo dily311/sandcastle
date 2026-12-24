@@ -8,7 +8,7 @@
 <div class="app" class:bubbles data-theme={theme} data-mode={mode} aria-hidden="true">
 	<div class="side">
 		<b>Sandcastle</b>
-		<span class="on">{t("nav.stories")}</span>
+		<span class="on">{t("nav.home")}</span>
 		<span>{t("nav.characters")}</span>
 		<span>{t("nav.settings")}</span>
 	</div>

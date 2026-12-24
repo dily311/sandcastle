@@ -54,7 +54,7 @@ export const cssOf = (items: Pick<Item, "id" | "dataJson">[]): string =>
 			const theme = themeOf(item);
 			return (["light", "dark"] as const).map(mode => {
 				const own = Object.entries({ "bg-chat": "var(--bg-main)", ...theme[mode] }).map(([name, value]) => `--${name}:${value}`);
-				return `[data-theme="${item.id}"][data-mode="${mode}"]{${[...own, "--mood-ink:#141414", "--focus-ring:var(--accent)", "--disabled-opacity:0.5", "--overlay:rgba(0,0,0,0.5)"].join(";")}}`;
+				return `[data-theme="${item.id}"][data-mode="${mode}"]{${[...own, "--focus-ring:var(--accent)", "--disabled-opacity:0.5", "--overlay:rgba(0,0,0,0.5)"].join(";")}}`;
 			});
 		})
 		.join("\n");

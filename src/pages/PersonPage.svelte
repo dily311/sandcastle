@@ -10,7 +10,7 @@
 	import Icon from "$/ui/Icon.svelte";
 	import IconButton from "$/ui/IconButton.svelte";
 	import Menu from "$/ui/Menu.svelte";
-	import Portrait from "$/ui/Portrait.svelte";
+	import Thumb from "$/ui/Thumb.svelte";
 
 	import DeletePersonDialog from "./DeletePersonDialog.svelte";
 	import Expressions from "./Expressions.svelte";
@@ -42,7 +42,7 @@
 
 <article>
 	<header>
-		<button type="button" class="picture" aria-label={t("people.picture")} title={t("people.picture")} onclick={changePicture}><Portrait {person} /></button>
+		<button type="button" class="picture" aria-label={t("people.picture")} title={t("people.picture")} onclick={changePicture}><Thumb {person} shape="fill" large /></button>
 		<div class="head">
 			<div class="title">
 			<input
@@ -128,7 +128,7 @@
 		border-radius: var(--radius-sm);
 		background: transparent;
 		font-size: var(--fs-section-heading);
-		font-weight: var(--fw-heavy);
+		font-weight: var(--fw-medium);
 		line-height: 1.3;
 	}
 	.name:hover,
@@ -164,7 +164,7 @@
 	}
 	h2 {
 		font-size: var(--fs-subsection-heading);
-		font-weight: var(--fw-heavy);
+		font-weight: var(--fw-medium);
 	}
 	.greeting {
 		display: flex;

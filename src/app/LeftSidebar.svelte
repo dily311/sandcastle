@@ -1,18 +1,17 @@
 <script lang="ts">
-	import type { StoryRecordV1_Serialize as Story } from "$/lib/bindings";
 	import { t } from "$/i18n/index.svelte";
+	import Badge from "$/ui/Badge.svelte";
 	import Icon from "$/ui/Icon.svelte";
 	import { useApp } from "./state.svelte";
-	import DeleteStoryDialog from "./DeleteStoryDialog.svelte";
 	import { href, type Route } from "./router.svelte";
-	import RenameStoryDialog from "./RenameStoryDialog.svelte";
+	import type { Asking } from "./storyActions";
+	import StoryDialogs from "./StoryDialogs.svelte";
 	import StoryList from "./StoryList.svelte";
 
 	const app = useApp();
 	const { router } = app;
-	const items = ["home", "stories", "characters", "phone", "library", "settings"] as const;
-	let renaming = $state.raw<Story | null>(null);
-	let deleting = $state.raw<Story | null>(null);
+	const items = ["home", "characters", "phone", "library", "settings"] as const;
+	let asking = $state.raw<Asking | null>(null);
 
 	function follow(e: MouseEvent, route: Route) {
 		if (e.ctrlKey || e.metaKey || e.shiftKey) return;
@@ -23,7 +22,7 @@
 
 {#snippet link(page: (typeof items)[number])}
 	<a class="item" href={href({ page })} aria-current={router.route.page === page ? "page" : undefined} onclick={e => follow(e, { page })}>
-		<Icon name={page} />{t(`nav.${page}`)}
+		<Icon name={page} /><span>{t(`nav.${page}`)}</span>{#if page === "phone"}<Badge value={app.inbox.unread} label={t("phone.unreadAny", { count: String(app.inbox.unread) })} />{/if}
 	</a>
 {/snippet}
 
@@ -32,15 +31,10 @@
 		<button type="button" class="item" title="Ctrl+K" onclick={() => app.search()}><Icon name="search" />{t("search.title")}</button>
 		{#each items as page (page)}{@render link(page)}{/each}
 	</nav>
-	<StoryList
-		onopen={(e, story) => follow(e, { page: "story", id: story.id })}
-		onrename={story => (renaming = story)}
-		ondelete={story => (deleting = story)}
-	/>
+	<StoryList onopen={(e, story) => follow(e, { page: "story", id: story.id })} onask={next => (asking = next)} />
 </aside>
 
-{#if renaming}<RenameStoryDialog story={renaming} onclose={() => (renaming = null)} />{/if}
-{#if deleting}<DeleteStoryDialog story={deleting} onclose={() => (deleting = null)} />{/if}
+<StoryDialogs bind:asking />
 
 <style>
 	aside {
@@ -49,45 +43,36 @@
 		height: 100%;
 		padding-top: var(--safe-top);
 		padding-left: var(--safe-left);
-		--side-pad: var(--space-2);
-		--side-gap: var(--space-25);
 	}
 	nav {
 		display: flex;
 		flex-direction: column;
 		gap: var(--space-05);
-		padding: var(--space-35) var(--side-gap) 0;
-	}
-	button.item {
-		border: 0;
-		background: transparent;
-		text-align: left;
-	}
-	button.item:hover {
-		background: var(--bg-hover);
+		padding: var(--space-3) var(--space-2) 0;
+		--icon-size: var(--icon-size-row);
 	}
 	.item {
 		display: flex;
+		flex-shrink: 0;
 		align-items: center;
-		gap: 0.6875rem;
+		gap: var(--space-3);
 		min-height: var(--row-height);
-		padding: 0 var(--side-pad);
-		border-radius: var(--radius-item);
-		color: var(--text-primary);
+		padding: 0 var(--space-2);
+		border: 0;
+		border-radius: var(--radius-sm);
+		background: transparent;
 		font-size: var(--fs-secondary);
+		text-align: left;
 		transition: background var(--motion-fast);
-	}
-	.item > :global(svg) {
-		width: 1.125rem;
-		height: 1.125rem;
 	}
 	.item:hover {
 		background: var(--bg-hover);
-		color: var(--text-primary);
 	}
 	.item[aria-current] {
 		background: var(--bg-active);
-		color: var(--text-primary);
-		font-weight: var(--fw-control);
+		font-weight: var(--fw-medium);
+	}
+	span {
+		flex: 1;
 	}
 </style>

@@ -77,7 +77,7 @@
 	}
 	h2 {
 		font-size: var(--fs-subsection-heading);
-		font-weight: var(--fw-heavy);
+		font-weight: var(--fw-medium);
 	}
 	p {
 		color: var(--text-secondary);

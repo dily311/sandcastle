@@ -9,7 +9,7 @@
 	import { assetsOf, chapterNotesOf, ILLUSTRATION, parse } from "../people";
 	import { useApp } from "../state.svelte";
 	import { createChronicle } from "./chronicle.svelte";
-	import Filters from "./Filters.svelte";
+	import FilterChips from "$/ui/FilterChips.svelte";
 	import Panel from "./Panel.svelte";
 
 	let { story }: { story: Story } = $props();
@@ -58,7 +58,7 @@
 </script>
 
 <Panel>
-	<Filters label={t("pictures.show")} value={filter} options={[{ value: "all", label: t("times.all") }, { value: "story", label: t("pictures.story") }, { value: "people", label: t("pictures.people") }]} onchange={value => (filter = value)} />
+	<FilterChips label={t("pictures.show")} value={filter} options={[{ value: "all", label: t("times.all") }, { value: "story", label: t("pictures.story") }, { value: "people", label: t("pictures.people") }]} onchange={value => (filter = value)} />
 	{#if shots.length}
 		<ul>
 			{#each shots as shot, i (shot.key)}

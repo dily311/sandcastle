@@ -36,10 +36,10 @@
 	{#if inside}
 		<IconButton icon="back" label={t("nav.back")} onclick={() => router.up(above!)} />
 	{:else}
-	<IconButton icon="left" label={t(leftOpen ? "side.leftClose" : "side.leftOpen")} aria-expanded={leftOpen} onclick={() => toggle("left")} />
+		<IconButton icon="left" label={t(leftOpen ? "side.leftClose" : "side.leftOpen")} aria-expanded={leftOpen} onclick={() => toggle("left")} />
 	{/if}
-	<!-- Hidden where the sidebar or the settings section already shows the name. -->
-	<h1><span class:sr-only={story || !layout.narrow || inside}>{title}</span></h1>
+	<!-- What is in sight says where one is. The name is for those who hear the page. -->
+	<h1 class="sr-only">{title}</h1>
 	{#if story}
 		<IconButton icon="book" label={t("menu.read")} aria-pressed={reading} onclick={() => (reading ? app.reading.delete(story.id) : app.reading.add(story.id))} />
 		<StoryMenu {story} listOpen={leftOpen} toggleList={() => toggle("left")} />
@@ -52,17 +52,12 @@
 		display: flex;
 		flex-shrink: 0;
 		align-items: center;
-		gap: var(--space-2);
+		gap: var(--space-1);
 		height: calc(var(--topbar-height) + var(--safe-top));
-		padding: var(--safe-top) calc(var(--space-3) + var(--safe-right)) 0 calc(var(--space-3) + var(--safe-left));
+		padding: var(--safe-top) calc(var(--page-gutter) + var(--bare-shift) + var(--safe-right)) 0 calc(var(--page-gutter) + var(--bare-shift) + var(--safe-left));
 	}
-	h1 {
-		flex: 1;
-		min-width: 0;
-		overflow: hidden;
-		font-size: var(--fs-body);
-		font-weight: var(--fw-medium);
-		text-overflow: ellipsis;
-		white-space: nowrap;
+	/* All others stand at the right. */
+	header > :global(:nth-child(3)) {
+		margin-left: auto;
 	}
 </style>

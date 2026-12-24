@@ -50,7 +50,7 @@
 		color: var(--text-secondary);
 	}
 	.text :global(h4) {
-		font-weight: var(--fw-heavy);
+		font-weight: var(--fw-medium);
 	}
 	.text :global(:is(ul, ol)) {
 		padding-left: 1.5em;

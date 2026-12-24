@@ -6,17 +6,20 @@
 	interface Props extends Omit<HTMLButtonAttributes, "aria-label" | "title"> {
 		icon: IconName;
 		label: string;
-		/** `send` is the one filled button of a place where words are written. */
-		look?: "plain" | "small" | "send";
+		/** `send` is the one filled button of a place where words are written. `photo` lies on a picture. `heart` is a favorite, and shows it by its shape alone. */
+		look?: "plain" | "small" | "send" | "photo" | "heart";
+		/** On the second line of the page, at the start or the end of its row. */
+		edge?: "start" | "end";
 		element?: HTMLButtonElement;
 	}
-	let { icon, label, look = "plain", element = $bindable(), ...rest }: Props = $props();
+	let { icon, label, look = "plain", edge, element = $bindable(), ...rest }: Props = $props();
 </script>
 
-<button type="button" class={look} aria-label={label} title={label} bind:this={element} {...rest}><Icon name={icon} /></button>
+<button type="button" class="{look} {edge ?? ''}" aria-label={label} title={label} bind:this={element} {...rest}><Icon name={icon} full={look === "heart" && rest["aria-pressed"] === true} /></button>
 
 <style>
 	button {
+		position: relative;
 		display: inline-flex;
 		flex-shrink: 0;
 		align-items: center;
@@ -25,7 +28,7 @@
 		height: var(--control-height);
 		padding: 0;
 		border: 0;
-		border-radius: var(--radius-item);
+		border-radius: var(--radius-sm);
 		background: transparent;
 		color: var(--text-secondary);
 		transition: background var(--motion-fast);
@@ -40,20 +43,47 @@
 		background: var(--bg-active);
 		color: var(--text-primary);
 	}
+	.start {
+		margin-left: var(--bare-shift);
+	}
+	.end {
+		margin-right: var(--bare-shift);
+	}
 	.small {
 		width: var(--control-height-sm);
 		height: var(--control-height-sm);
-		border-radius: 0.5625rem;
-		--icon-size: 1rem;
 	}
 	button.send,
 	button.send:hover:enabled,
 	button.send:active:enabled {
 		width: var(--composer-button);
 		height: var(--composer-button);
-		border-radius: var(--radius-send);
+		border-radius: var(--radius-card);
 		background: var(--accent);
 		color: var(--accent-contrast);
-		--icon-size: 1.3125rem;
+		--icon-size: var(--icon-size-lg);
+	}
+	button.photo {
+		background: var(--on-photo-button);
+		color: var(--on-photo);
+	}
+	button.photo:is(:hover:enabled, [aria-expanded="true"]) {
+		background: var(--on-photo-button-hover);
+		color: var(--on-photo);
+	}
+	button.heart,
+	button.heart:hover:enabled,
+	button.heart[aria-pressed="true"] {
+		background: transparent;
+	}
+	button.heart[aria-pressed="true"] {
+		color: var(--favorite);
+	}
+	@media (max-width: 900px) {
+		button::after {
+			position: absolute;
+			inset: calc((var(--control-height) - var(--touch-target)) / 2) 0;
+			content: "";
+		}
 	}
 </style>

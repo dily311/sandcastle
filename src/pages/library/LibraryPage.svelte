@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { useApp } from "$/app/state.svelte";
-	import Filters from "$/app/side/Filters.svelte";
+	import FilterChips from "$/ui/FilterChips.svelte";
 	import { t } from "$/i18n/index.svelte";
 	import Images from "./Images.svelte";
 	import ItemList from "./ItemList.svelte";
@@ -21,7 +21,7 @@
 </script>
 
 {#snippet choose()}
-	<Filters label={t("library.kinds")} value={picked} options={kinds.map(k => ({ value: k, label: t(`library.${k}`) }))} onchange={k => (picked = k)} />
+	<FilterChips label={t("library.kinds")} value={picked} options={kinds.map(k => ({ value: k, label: t(`library.${k}`) }))} onchange={k => (picked = k)} />
 	<p>{t(`library.${picked}Help`)}</p>
 {/snippet}
 

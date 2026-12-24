@@ -12,7 +12,7 @@
 <script lang="ts" generics="T extends string">
 	import type { Snippet } from "svelte";
 	import { t } from "$/i18n/index.svelte";
-	import Face from "./Face.svelte";
+	import Thumb from "./Thumb.svelte";
 	import Icon from "./Icon.svelte";
 	import Popover from "./Popover.svelte";
 	import SearchField from "./SearchField.svelte";
@@ -53,7 +53,7 @@
 <div class="select" class:fill class:tooled={tool}>
 	<Popover label="{label}: {current?.label ?? t('side.none')}" icon="down" role="dialog" changes={options.length > MANY} {onkeydown} onopen={restart}>
 		{#snippet button()}
-			{#if current?.person}<Face person={current.person} size="1.375rem" />{/if}
+			{#if current?.person}<Thumb person={current.person} size="1.375rem" />{/if}
 			<span class="now">{current?.label ?? t("side.none")}</span>
 		{/snippet}
 		{#snippet children(close)}
@@ -69,7 +69,7 @@
 							if (option.value !== value) onchange(option.value);
 						}}
 					>
-						{#if option.person}<Face person={option.person} size="1.75rem" />{/if}
+						{#if option.person}<Thumb person={option.person} size="1.75rem" />{/if}
 						<span class="text"><span>{option.label}</span>{#if option.detail}<small>{option.detail}</small>{/if}</span>
 						{#if option.value === value}<Icon name="check" small />{/if}
 					</button>
@@ -86,7 +86,7 @@
 	.select {
 		position: relative;
 		display: flex;
-		width: 10rem;
+		width: var(--select-width, 100%);
 		max-width: 100%;
 		min-width: 0;
 	}
@@ -111,9 +111,8 @@
 		display: flex;
 		translate: 0 -50%;
 	}
-	.tool > :global(button[aria-label]) {
-		width: 1.75rem;
-		height: 1.75rem;
+	.tool {
+		--control-height: 1.75rem;
 	}
 	.search {
 		display: flex;
@@ -138,7 +137,7 @@
 		align-items: center;
 		gap: var(--space-2);
 		width: 100%;
-		min-height: var(--row);
+		min-height: var(--option-height);
 		padding: var(--space-1) var(--space-25);
 		border: 0;
 		border-radius: var(--radius-sm);

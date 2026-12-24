@@ -7,7 +7,7 @@
 
 	interface Props {
 		title: string;
-		size?: "sm" | "md" | "lg" | "xl";
+		size?: "xs" | "sm" | "md" | "lg" | "xl";
 		/** Takes the whole height it may have. The content then scrolls by itself. */
 		tall?: boolean;
 		/** Something was written here, so only the close button gives it up. */
@@ -48,7 +48,7 @@
 		padding: 0;
 		overflow: hidden;
 		border: 0;
-		border-radius: var(--radius-lg);
+		border-radius: var(--radius-md);
 		background: var(--bg-raised);
 		box-shadow: var(--shadow-modal);
 		color: var(--text-primary);
@@ -59,6 +59,9 @@
 	dialog[open] {
 		display: flex;
 		flex-direction: column;
+	}
+	.xs {
+		width: min(var(--modal-xs), calc(100vw - 2 * var(--space-4)));
 	}
 	.md {
 		width: min(var(--modal-md), calc(100vw - 2 * var(--space-4)));

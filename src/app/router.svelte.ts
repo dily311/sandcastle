@@ -1,6 +1,6 @@
 import { closeNewest } from "$/ui/overlays";
 
-export const pages = ["home", "stories", "characters", "phone", "library", "settings", "diagnostics"] as const;
+export const pages = ["home", "characters", "phone", "library", "settings", "diagnostics"] as const;
 export type Page = (typeof pages)[number];
 export const settingsTabs = ["general", "theme", "notifications", "providers", "presets", "prompts", "media", "budget", "sync", "data"] as const;
 export type SettingsTab = (typeof settingsTabs)[number];

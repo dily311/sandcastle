@@ -1,5 +1,5 @@
 <script lang="ts" generics="T extends string">
-	/** One choice out of a few, wrapping where the panel is narrow. */
+	/** What of a list is shown. One out of a few, wrapping where it is narrow. */
 	let { label, value, options, onchange }: { label: string; value: T; options: { value: T; label: string }[]; onchange: (value: T) => void } = $props();
 	const name = $props.id();
 </script>
@@ -14,33 +14,32 @@
 	div {
 		display: flex;
 		flex-wrap: wrap;
-		gap: 0.125rem;
+		gap: var(--space-05);
 	}
 	label {
 		position: relative;
 		display: flex;
 		align-items: center;
-		min-height: 1.75rem;
-		padding: 0 0.625rem;
+		min-height: var(--control-height);
+		padding: 0 var(--content-inset);
 		border-radius: var(--radius-sm);
 		color: var(--text-secondary);
-		font-size: var(--fs-caption);
+		font-size: var(--fs-control);
+		white-space: nowrap;
 		cursor: pointer;
+		transition: background var(--motion-fast);
 	}
 	label:hover {
 		background: var(--bg-hover);
+		color: var(--text-primary);
 	}
-	.on {
+	.on,
+	.on:hover {
 		background: var(--bg-active);
 		color: var(--text-primary);
-		font-weight: var(--fw-bold);
+		font-weight: var(--fw-medium);
 	}
 	label:focus-within:has(:focus-visible) {
 		outline: 2px solid var(--focus-ring);
-	}
-	@media (pointer: coarse) {
-		label {
-			min-height: 2.25rem;
-		}
 	}
 </style>

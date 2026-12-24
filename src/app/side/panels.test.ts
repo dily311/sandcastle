@@ -9,7 +9,7 @@ const event = (seq: number, minute: number, more: Partial<StoryEvent> = {}) => (
 const chapter = (seq: number, afterSeq: number, title: string) => ({ seq: String(seq), afterSeq: String(afterSeq), title }) as Chapter;
 
 describe("목차", () => {
-	it("메시지마다 이야기 전체의 번호가 붙고, 기록용 사건은 세지 않는다", () => {
+	it("메시지마다 대화 전체의 번호가 붙고, 기록용 사건은 세지 않는다", () => {
 		const [all] = sectionsOf([event(1, 0), event(2, 1, { kind: "variables" }), event(3, 2, { body: "**다음 날**" }), event(5, 3, { channel: "dm:a" })], []);
 		expect(all.entries.map(e => [e.number, e.seq, e.words, e.channel])).toEqual([
 			[1, "1", "말 1", "scene"],

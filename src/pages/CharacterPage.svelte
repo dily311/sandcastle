@@ -9,8 +9,8 @@
 	import Markdown from "$/ui/Markdown.svelte";
 	import Menu from "$/ui/Menu.svelte";
 	import Picture from "$/ui/Picture.svelte";
-	import Portrait from "$/ui/Portrait.svelte";
-	import StoryGrid from "$/ui/StoryGrid.svelte";
+	import Thumb from "$/ui/Thumb.svelte";
+	import StoryTiles from "$/app/StoryTiles.svelte";
 	import { ago } from "$/ui/time";
 	import DeletePersonDialog from "./DeletePersonDialog.svelte";
 	import { personMenu } from "./personMenu.svelte";
@@ -43,7 +43,7 @@
 <article>
 	{#if assets.background}<div class="banner"><Picture sha256={assets.background} among={shown} /></div>{/if}
 	<header>
-		<div class="portrait"><Portrait {person} /></div>
+		<div class="portrait"><Thumb {person} shape="fill" large /></div>
 		<div class="head">
 			<div class="title">
 				<h2>{person.name}</h2>
@@ -85,7 +85,7 @@
 	{#if stories.length}
 		<section>
 			<h3>{t("people.stories")}</h3>
-			<StoryGrid {stories} />
+			<StoryTiles {stories} />
 		</section>
 	{/if}
 	{#if assets.expressions.length}
@@ -166,13 +166,13 @@
 		flex: 1;
 		min-width: 0;
 		font-size: var(--fs-section-heading);
-		font-weight: var(--fw-heavy);
+		font-weight: var(--fw-medium);
 		line-height: 1.3;
 		overflow-wrap: anywhere;
 	}
 	h3 {
 		font-size: var(--fs-subsection-heading);
-		font-weight: var(--fw-heavy);
+		font-weight: var(--fw-medium);
 	}
 	.tags {
 		display: flex;

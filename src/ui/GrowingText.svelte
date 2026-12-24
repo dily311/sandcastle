@@ -28,20 +28,21 @@
 		display: flex;
 		flex: 1;
 		flex-direction: column;
-		gap: var(--space-1);
+		gap: 0.3125rem;
 		min-width: 0;
 		color: var(--text-secondary);
-		font-size: var(--fs-secondary);
+		font-size: var(--fs-caption);
 	}
 	textarea {
 		width: 100%;
+		min-height: 6rem;
 		max-height: 60vh;
-		padding: var(--space-3);
-		border: 0;
+		padding: 0.5625rem var(--content-inset);
+		border: 1px solid var(--edge);
 		border-radius: var(--radius-sm);
-		background: var(--bg-sunken);
+		background: var(--field, var(--bg-sunken));
 		color: var(--text-primary);
-		font-size: var(--fs-body);
+		font-size: var(--fs-field);
 		line-height: 1.6;
 		resize: vertical;
 		field-sizing: content;

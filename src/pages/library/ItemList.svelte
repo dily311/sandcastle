@@ -7,7 +7,7 @@
 	import { freshBlock, FIRST_WORDS } from "$/app/side/presets";
 	import { t } from "$/i18n/index.svelte";
 	import Button from "$/ui/Button.svelte";
-	import Dialog from "$/ui/Dialog.svelte";
+	import ConfirmDialog from "$/ui/ConfirmDialog.svelte";
 	import EmptyState from "$/ui/EmptyState.svelte";
 	import Icon from "$/ui/Icon.svelte";
 	import Menu, { type MenuItem } from "$/ui/Menu.svelte";
@@ -110,10 +110,7 @@
 	<NameDialog title={t("stories.rename")} label={t("providers.name")} value={target.name} onsave={name => (void library.save(target, { name }), (renaming = null))} onclose={() => (renaming = null)} />
 {/if}
 {#if removing}
-	<Dialog title={t("people.deleteTitle", { name: removing.name })} onclose={() => (removing = null)}>
-		<p class="about">{t(app.settings?.deletePermanently ? "library.deletePermanentBody" : "library.deleteBody")}</p>
-		<div class="confirm"><Button onclick={() => (removing = null)}>{t("common.cancel")}</Button><Button look="danger" onclick={remove}>{t("stories.deleteConfirm")}</Button></div>
-	</Dialog>
+	<ConfirmDialog title={t("people.deleteTitle", { name: removing.name })} body={t(app.settings?.deletePermanently ? "library.deletePermanentBody" : "library.deleteBody")} action={t("stories.deleteConfirm")} onconfirm={remove} onclose={() => (removing = null)} />
 {/if}
 
 <style>
@@ -132,10 +129,6 @@
 	.search {
 		display: flex;
 		flex: 1 1 12rem;
-	}
-	.about {
-		color: var(--text-secondary);
-		font-size: var(--fs-secondary);
 	}
 	ul {
 		display: flex;
@@ -173,11 +166,6 @@
 	small {
 		color: var(--text-secondary);
 		font-size: var(--fs-caption);
-	}
-	.confirm {
-		display: flex;
-		justify-content: flex-end;
-		gap: var(--space-2);
 	}
 	@media (max-width: 900px) {
 		.search {

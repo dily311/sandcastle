@@ -4,7 +4,7 @@
 	import { language, t } from "$/i18n/index.svelte";
 	import Button from "$/ui/Button.svelte";
 	import EmptyState from "$/ui/EmptyState.svelte";
-	import Face from "$/ui/Face.svelte";
+	import Thumb from "$/ui/Thumb.svelte";
 	import Icon from "$/ui/Icon.svelte";
 	import IconButton from "$/ui/IconButton.svelte";
 	import { showError } from "$/ui/notices.svelte";
@@ -143,7 +143,7 @@
 							{@const count = contact.thread?.unreadCount ?? 0}
 							<li>
 								<button type="button" onclick={() => call(contact)}>
-									{#if contact.person}<Face person={contact.person} size="2.5rem" />{/if}
+									{#if contact.person}<Thumb person={contact.person} size="2.5rem" />{/if}
 									<span class="text"><b>{contact.name}{#if contact.thread && roomLook(story, contact.thread.channel).pinned}<Icon name="pin" small />{/if}{#if contact.thread?.muted}<Icon name="bellOff" small />{/if}</b>{#if page === "messages"}<small>{words ? plain(words.body) : t("phone.nothing")}</small>{/if}</span>
 									{#if page === "messages" && count}<span class="unread" aria-label={t("phone.unread", { count: String(count) })}>{count}</span>{/if}
 								</button>
@@ -322,7 +322,7 @@
 	h2 {
 		flex: 1;
 		font-size: var(--fs-subsection-heading);
-		font-weight: var(--fw-heavy);
+		font-weight: var(--fw-medium);
 	}
 	.room,
 	.screen {

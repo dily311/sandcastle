@@ -25,19 +25,19 @@
 	label {
 		display: flex;
 		flex-direction: column;
-		gap: var(--space-1);
+		gap: 0.3125rem;
 		min-width: 0;
 		color: var(--text-secondary);
-		font-size: var(--fs-secondary);
+		font-size: var(--fs-caption);
 	}
 	input,
 	textarea {
 		width: 100%;
-		min-height: var(--control-height);
-		padding: 0 var(--space-3);
-		border: 0;
+		min-height: var(--field-height);
+		padding: 0 var(--content-inset);
+		border: 1px solid var(--edge);
 		border-radius: var(--radius-sm);
-		background: var(--field, var(--bg-main));
+		background: var(--field, var(--bg-sunken));
 		color: var(--text-primary);
 		font-size: var(--fs-field);
 	}
@@ -45,7 +45,9 @@
 		color: var(--text-tertiary);
 	}
 	textarea {
-		padding-block: var(--space-2);
+		min-height: 6rem;
+		padding-block: 0.5625rem;
+		line-height: 1.6;
 		resize: vertical;
 	}
 </style>

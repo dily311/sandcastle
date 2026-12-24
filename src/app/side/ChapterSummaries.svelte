@@ -68,7 +68,7 @@
 				{#if full}<div class="actions">
 					{#if editing === section.seq}
 						<Button look="primary" onclick={() => (void save(section.seq, { text: draft.trim() }), (editing = null))}>{t("common.save")}</Button>
-						<Button onclick={() => (editing = null)}>{t("common.cancel")}</Button>
+						<Button look="text" onclick={() => (editing = null)}>{t("common.cancel")}</Button>
 					{:else}
 						<Button onclick={() => edit(section.seq)}>{t(summary?.text ? "chapters.edit" : "chapters.write")}</Button>
 					{/if}

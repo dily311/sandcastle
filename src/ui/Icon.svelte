@@ -1,12 +1,12 @@
 <script lang="ts">
 	import { icons, type IconName } from "./icons";
 
-	let { name, small = false }: { name: IconName; small?: boolean } = $props();
+	let { name, small = false, full = false }: { name: IconName; small?: boolean; full?: boolean } = $props();
 	/** Drawn as a whole shape, not as lines. */
 	const filled = new Set<IconName>(["sendFull", "stop"]);
 </script>
 
-<svg viewBox="0 0 24 24" aria-hidden="true" class:small class:full={filled.has(name)}><path d={icons[name]} /></svg>
+<svg viewBox="0 0 24 24" aria-hidden="true" class:small class:full={full || filled.has(name)}><path d={icons[name]} /></svg>
 
 <style>
 	svg {

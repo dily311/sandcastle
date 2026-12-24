@@ -133,7 +133,7 @@ describe("대화 모양", () => {
 	const page = () => document.querySelector<HTMLElement>("[data-style]")!;
 	it("메시지 모양과 스킨을 고르면 이 이야기의 본문만 바뀌고, 처음대로 돌릴 수 있다", async () => {
 		const { transport, main } = await open();
-		const side = within(screen.getByRole("complementary", { name: "이야기 정보" }));
+		const side = within(screen.getByRole("complementary", { name: "대화 정보" }));
 		await fireEvent.click(side.getByRole("tab", { name: "테마" }));
 		expect(page().dataset.style).toBe("novel");
 		await fireEvent.click(side.getByRole("button", { name: /^메시지:/ }));

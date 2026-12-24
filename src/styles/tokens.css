@@ -20,16 +20,22 @@
   --fs-story: var(--fs-story-normal);
   --fs-body: 1rem;
   --fs-row: 0.9375rem;
+  --fs-hero: 2.25rem;
+  --fs-name: 1.875rem;
+  --fs-card-title: 1.25rem;
   --fs-secondary: 0.875rem;
   --fs-caption: 0.8125rem;
+  --fs-control: var(--fs-caption);
+  --fs-badge: 0.75rem;
+  --fs-clock: 5.75rem;
   --fs-field: var(--fs-secondary);
   --fw-regular: 400;
   --fw-control: 500;
   --fw-medium: 600;
   --fw-bold: 700;
-  --fw-heavy: 800;
   --lh-ui: 1.5;
   --lh-story: 2.05;
+  --lh-prose: 1.8;
 
   /* Spacing */
   --space-05: 0.125rem;
@@ -45,47 +51,108 @@
   --space-8: 2rem;
   --space-10: 2.75rem;
   --icon-gap: 0.4375rem;
+  /* Two lines every page keeps. Pictures, cards and fields stand on the first. Words and bare icons stand on the second. */
+  --page-gutter: 1.5rem;
+  --content-inset: 0.6875rem;
+  --section-gap: 2.25rem;
+  /* Put on the first or last bare icon button of a row, so that its icon and not its box stands on the second line. */
+  --bare-shift: calc(var(--content-inset) - (var(--control-height) - var(--icon-size)) / 2);
   --page-side: 1.5rem;
   --message-gap: 2.875rem;
 
   /* Radii */
+  --radius-2xs: 0.25rem;
   --radius-xs: 0.375rem;
   --radius-sm: 0.5rem;
   --radius-item: 0.625rem;
-  --radius-send: 0.75rem;
+  --radius-card: 0.75rem;
   --radius-md: 0.875rem;
   --radius-lg: 1rem;
   --radius-sheet: 1.25rem;
+  --radius-app: 1.0625rem;
+  --radius-widget: 1.375rem;
+  --radius-dock: 1.875rem;
+  --radius-phone: 2.5rem;
   --radius-pill: 999px;
   --radius-round: 50%;
 
   /* Icons */
-  --icon-size: 1.125rem;
+  --icon-size: 1.0625rem;
   --icon-size-sm: 0.9375rem;
-  --icon-size-lg: 1.25rem;
+  --icon-size-row: 1rem;
+  --icon-size-lg: 1.3125rem;
   --icon-stroke: 1.75;
   --sticker-size: 1.625rem;
 
-  /* Component dimensions */
-  --control-height: 2.25rem;
-  --control-height-sm: 2rem;
-  --control-height-lg: 2.5rem;
-  --row-height: 2.25rem;
+  /* Controls */
+  --control-height: 1.875rem;
+  --control-height-sm: 1.625rem;
+  --control-height-lg: 2.625rem;
+  --field-height: 2rem;
+  --row-height: 1.875rem;
+  --option-height: 2.25rem;
   --sheet-row-height: 2.875rem;
   --chip-height: 1.75rem;
+  --badge-height: 1.25rem;
+  --switch-width: 2rem;
+  --switch-height: 1.125rem;
+  /* What a finger can hit, however small the button looks. */
   --touch-target: 2.75rem;
-  --topbar-height: 3.625rem;
+
+  /* Rows */
+  --list-row-height: 3.25rem;
+  --media-row-height: 4.25rem;
+  --setting-row-height: 3.5rem;
+
+  /* Bars */
+  --topbar-height: 4rem;
+  --phone-bar-height: 2.875rem;
   --composer-height: 3rem;
   --composer-button: 2.5rem;
-  --menu-width: 13.5rem;
-  --list-max-height: 22rem;
+
+  /* Columns */
   --main-min: 22.5rem;
   --narrative-max-width: 42.5rem;
+  --nav-pane-width: 15rem;
+  --list-pane-width: 22rem;
+  --home-side-width: 21.25rem;
+  --toc-width: 12.5rem;
+  --edit-side-width: 16.5rem;
+  --edit-max-width: 43.25rem;
+  --profile-max-width: 59.5rem;
+  --drawer-width: min(20rem, calc(100vw - 4.5rem));
+
+  /* Cards: the least width of a column, and the shape of the picture */
+  --story-card-min: 12.25rem;
+  --person-card-min: 11rem;
+  --game-card-min: 20rem;
+  --face-card-min: 9.375rem;
+  --sticker-card-min: 8rem;
+  --theme-card-min: 7rem;
+  --cover-card-min: 8.5rem;
+  --card-gap: 1rem;
+  --card-row-gap: 1.375rem;
+  --cover-ratio: 1.55;
+  --portrait-ratio: 0.8;
+  --game-ratio: 1.78;
+
+  /* Faces and small pictures */
+  --face-xs: 1.375rem;
+  --face-sm: 2rem;
+  --face-md: 2.375rem;
+  --face-lg: 7.25rem;
+  --face-xl: 8.25rem;
+  --app-icon: 3.75rem;
+  --round-button: 3.25rem;
+
+  /* Windows */
+  --menu-width: 13.5rem;
+  --list-max-height: 22rem;
+  --modal-xs: 23.75rem;
   --modal-sm: 26.25rem;
   --modal-md: 38.75rem;
   --modal-lg: 47.5rem;
   --modal-xl: 62.5rem;
-  --drawer-width: 19rem;
   --choice-min-height: 6rem;
 
   /* Order of what lies over the page */
@@ -110,22 +177,51 @@
   --viewer-bg: #121212;
   --viewer-control: #2A2A2A;
   --viewer-text: #F2F2EE;
+  /* So does what lies on a picture. */
+  --on-photo: #FCFCFA;
+  --on-photo-shade: linear-gradient(75deg, rgba(18, 20, 26, 0.74), rgba(18, 20, 26, 0.3) 48%, transparent 72%);
+  --on-photo-button: rgba(18, 20, 26, 0.4);
+  --on-photo-button-hover: rgba(18, 20, 26, 0.65);
+  --on-photo-panel: rgba(252, 252, 250, 0.92);
+  --on-photo-panel-hover: #FFFFFF;
+  --on-photo-ink: #141414;
+  --on-photo-ink-soft: #55554F;
+  --on-photo-dock: rgba(252, 252, 250, 0.24);
+  --call-end: #C93E33;
+  --call-end-ink: #FFFFFF;
 }
 
 /* The same width as `narrow` in layout.svelte.ts. */
 @media (max-width: 900px) {
   :root {
     --fs-display: 1.9375rem;
+    --fs-hero: 1.8125rem;
+    --fs-name: 2.375rem;
+    --fs-section-heading: 1.375rem;
+    --fs-card-title: 1rem;
+    --fs-secondary: 0.9375rem;
+    --fs-control: 0.875rem;
+    --fs-clock: 4.75rem;
     --fs-story-normal: 1rem;
     /* Smaller letters make a phone zoom in on the field. */
     --fs-field: 1rem;
     --lh-story: 1.98;
+    --icon-size-row: 1.125rem;
     --page-side: 1.625rem;
+    --page-gutter: 0.5rem;
+    --section-gap: 1.625rem;
     --message-gap: 2.25rem;
-    --control-height: 2.5rem;
+    --control-height: 2.25rem;
+    --control-height-sm: 2rem;
     --control-height-lg: 2.875rem;
-    --row-height: 2.625rem;
+    --field-height: 2.375rem;
+    --row-height: 2.5rem;
+    --option-height: var(--sheet-row-height);
+    --list-row-height: 3.625rem;
     --topbar-height: 3.375rem;
+    --card-gap: 0.75rem;
+    --card-row-gap: 1.125rem;
+    --on-photo-shade: linear-gradient(transparent 18%, rgba(18, 20, 26, 0.58) 58%, rgba(18, 20, 26, 0.8));
   }
 }
 
@@ -159,7 +255,7 @@
   --voice-1: #944C64;
   --voice-2: #336A82;
   --voice-3: #2C7855;
-  --mood-ink: #141414;
+  --favorite: #A65A73;
   --focus-ring: #141414;
   --disabled-opacity: 0.5;
   --overlay: rgba(20, 20, 20, .32);
@@ -209,7 +305,7 @@
   --voice-1: #F0A3BE;
   --voice-2: #8CC9E6;
   --voice-3: #8ED3B4;
-  --mood-ink: #141414;
+  --favorite: #D98BA4;
   --focus-ring: #E9C764;
   --disabled-opacity: 0.5;
   --overlay: rgba(20, 20, 20, .5);
@@ -260,7 +356,6 @@
   --voice-1: #8B3E4D;
   --voice-2: #295B8B;
   --voice-3: #24624B;
-  --mood-ink: #141414;
   --focus-ring: #30558C;
   --disabled-opacity: 0.5;
   --overlay: rgba(20, 20, 20, .32);
@@ -310,7 +405,6 @@
   --voice-1: #F7C1C4;
   --voice-2: #ACD4F0;
   --voice-3: #B3E1C7;
-  --mood-ink: #141414;
   --focus-ring: #ADCAF0;
   --disabled-opacity: 0.5;
   --overlay: rgba(20, 20, 20, .5);
@@ -346,7 +440,6 @@
   --accent: #7E5235;
   --accent-contrast: #FFF8F3;
   --accent-soft: var(--pink-soft);
-  --mood-ink: #3B2A24;
   --focus-ring: #7E5235;
   --disabled-opacity: 0.5;
   --overlay: rgba(30, 15, 10, 0.35);
@@ -381,7 +474,6 @@
   --accent: #E6B48C;
   --accent-contrast: #2A1A10;
   --accent-soft: var(--pink-soft);
-  --mood-ink: #241713;
   --focus-ring: #E6B48C;
   --disabled-opacity: 0.5;
   --overlay: rgba(0, 0, 0, 0.5);
@@ -417,7 +509,6 @@
   --accent: #FEE500;
   --accent-contrast: #191919;
   --accent-soft: #FFF5A6;
-  --mood-ink: #191919;
   --focus-ring: #191919;
   --disabled-opacity: 0.5;
   --overlay: rgba(20, 20, 20, 0.35);
@@ -452,7 +543,6 @@
   --accent: #FEE500;
   --accent-contrast: #191919;
   --accent-soft: #4A4310;
-  --mood-ink: #191919;
   --focus-ring: #FEE500;
   --disabled-opacity: 0.5;
   --overlay: rgba(0, 0, 0, 0.5);
@@ -483,7 +573,7 @@
   --bg-control: var(--bg-main);
   --bg-composer: var(--bg-sidebar);
   --line: var(--bg-hover);
-  --text-tertiary: color-mix(in oklab, var(--text-secondary) 86%, var(--bg-main));
+  --text-tertiary: color-mix(in oklab, var(--text-secondary) 93%, var(--bg-main));
   --accent-text: color-mix(in oklab, var(--accent) 50%, var(--text-primary));
   --mark-pink: var(--pink-soft);
   --mark-yellow: var(--yellow-soft);
@@ -493,20 +583,30 @@
   --voice-1: color-mix(in oklab, var(--pink) 68%, var(--text-primary));
   --voice-2: color-mix(in oklab, var(--sky) 66%, var(--text-primary));
   --voice-3: color-mix(in oklab, var(--green) 82%, var(--text-primary));
+  --favorite: color-mix(in oklab, var(--pink) 72%, var(--text-primary));
+  --edge: transparent;
+  --bg-group: var(--bg-sidebar);
   --danger: var(--red);
   --danger-soft: var(--red-soft);
   --good: var(--green);
 }
 :root,
 [data-mode="light"] {
-  --mood-calm: var(--blue-soft);
-  --mood-happy: var(--green-soft);
-  --mood-tense: var(--orange-soft);
+  --letter-bg-tone: 0.935 0.017;
+  --letter-ink-tone: 0.42 0.035;
 }
 [data-mode="dark"] {
-  --mood-calm: var(--blue);
-  --mood-happy: var(--green);
-  --mood-tense: var(--orange);
+  /* A window has to stand out from a dark page. */
+  --bg-raised: var(--bg-sunken);
+  --bg-field: var(--bg-hover);
+  --letter-bg-tone: 0.33 0.017;
+  --letter-ink-tone: 0.84 0.04;
+}
+
+/* Where a picture is missing. The part gives --hue, 0 to 359, made from the name. */
+[data-letter] {
+  --letter-bg: oklch(var(--letter-bg-tone) var(--hue));
+  --letter-ink: oklch(var(--letter-ink-tone) var(--hue));
 }
 
 /* An age that a story is dressed as. It is worn by the page of the story only, never by the columns beside it. */

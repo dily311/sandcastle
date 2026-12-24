@@ -24,7 +24,7 @@
 	import Icon from "./Icon.svelte";
 	import Popover from "./Popover.svelte";
 
-	let { label, items, icon = "more", start = false, look = "plain", hidden = false }: { label: string; items: MenuItem[]; icon?: IconName; start?: boolean; look?: "plain" | "small"; hidden?: boolean } = $props();
+	let { label, items, icon = "more", start = false, look = "plain", hidden = false }: { label: string; items: MenuItem[]; icon?: IconName; start?: boolean; look?: "plain" | "small" | "photo"; hidden?: boolean } = $props();
 	/** Position of the item whose own items are shown. */
 	let inside = $state<number | null>(null);
 	const shown = $derived(inside === null ? items : (items[inside]?.items ?? items));
@@ -108,6 +108,9 @@
 	button:hover:enabled,
 	button:focus-visible {
 		background: var(--bg-hover);
+	}
+	button:is(:hover:enabled, :focus-visible):not(.danger) > :global(svg) {
+		color: var(--text-primary);
 	}
 	[aria-checked="true"] {
 		background: var(--bg-active);

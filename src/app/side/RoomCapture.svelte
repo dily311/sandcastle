@@ -42,7 +42,7 @@
 	<span role="status">{shooting ? t("capture.making") : count ? t("story.picked", { count: String(count) }) : t("capture.pick")}</span>
 	<label><input type="checkbox" bind:checked={anonymous} />{t("capture.anonymous")}</label>
 	<p>
-		<Button onclick={onclose}>{t("common.cancel")}</Button>
+		<Button look="text" onclick={onclose}>{t("common.cancel")}</Button>
 		<Button disabled={!count || shooting} onclick={copy}>{t("entry.copy")}</Button>
 		<Button look="primary" disabled={!count || shooting} onclick={save}>{t("common.save")}</Button>
 	</p>

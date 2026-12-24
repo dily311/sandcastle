@@ -11,7 +11,7 @@
 	import IconButton from "$/ui/IconButton.svelte";
 	import Menu, { type MenuItem } from "$/ui/Menu.svelte";
 	import SearchField from "$/ui/SearchField.svelte";
-	import Portrait from "$/ui/Portrait.svelte";
+	import Thumb from "$/ui/Thumb.svelte";
 	import DeletePersonDialog from "./DeletePersonDialog.svelte";
 	import { personMenu } from "./personMenu.svelte";
 	import CharacterPage from "./CharacterPage.svelte";
@@ -62,7 +62,7 @@
 			<ul>
 				{#each shown as p (p.id)}
 					<li oncontextmenu={e => menus[p.id]?.onContext(e, true)}>
-						<div class="picture"><Portrait person={p} /></div>
+						<div class="picture"><Thumb person={p} shape="fill" /></div>
 						<div class="title">
 							<h3>
 								<!-- Covers the card, under the buttons. -->
@@ -171,7 +171,7 @@
 		min-width: 0;
 		overflow: hidden;
 		font-size: var(--fs-body);
-		font-weight: var(--fw-heavy);
+		font-weight: var(--fw-medium);
 		text-overflow: ellipsis;
 		white-space: nowrap;
 	}

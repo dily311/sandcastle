@@ -5,7 +5,7 @@ const KEY = "sandcastle.layout";
 /** What stands at the right may be the panels or the phone. Each keeps a width of its own. */
 export type Column = Side | "phone";
 /** In rem. */
-export const limits: Record<Column, { min: number; max: number; normal: number }> = { left: { min: 12.5, max: 28.75, normal: 16 }, right: { min: 18.75, max: 42.5, normal: 21.5 }, phone: { min: 21.25, max: 38.75, normal: 25.25 } };
+export const limits: Record<Column, { min: number; max: number; normal: number }> = { left: { min: 12.5, max: 28.75, normal: 14.75 }, right: { min: 18.75, max: 42.5, normal: 21.5 }, phone: { min: 21.25, max: 38.75, normal: 25.25 } };
 /** The story between them never gets narrower. */
 export const MAIN = 22.5;
 

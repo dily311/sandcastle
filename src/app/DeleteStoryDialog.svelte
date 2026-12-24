@@ -1,8 +1,7 @@
 <script lang="ts">
 	import type { StoryRecordV1_Serialize as Story } from "$/lib/bindings";
 	import { t } from "$/i18n/index.svelte";
-	import Button from "$/ui/Button.svelte";
-	import Dialog from "$/ui/Dialog.svelte";
+	import ConfirmDialog from "$/ui/ConfirmDialog.svelte";
 	import { useApp } from "./state.svelte";
 
 	let { story, onclose }: { story: Story; onclose: () => void } = $props();
@@ -16,22 +15,4 @@
 	}
 </script>
 
-<Dialog title={t("stories.deleteTitle")} {onclose}>
-	<p>{t(app.settings?.deletePermanently ? "stories.deletePermanentBody" : "stories.deleteBody", { title: story.title })}</p>
-	<div>
-		<Button onclick={onclose}>{t("common.cancel")}</Button>
-		<Button look="danger" disabled={busy} onclick={remove}>{t("stories.deleteConfirm")}</Button>
-	</div>
-</Dialog>
-
-<style>
-	p {
-		color: var(--text-secondary);
-		font-size: var(--fs-secondary);
-	}
-	div {
-		display: flex;
-		justify-content: flex-end;
-		gap: var(--space-2);
-	}
-</style>
+<ConfirmDialog title={t("stories.deleteTitle")} body={t(app.settings?.deletePermanently ? "stories.deletePermanentBody" : "stories.deleteBody", { title: story.title })} action={t("stories.deleteConfirm")} {busy} onconfirm={remove} {onclose} />

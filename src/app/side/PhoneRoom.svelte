@@ -11,7 +11,7 @@
 	import Rendered from "$/pages/story/Rendered.svelte";
 	import { attachmentsOf, createTimeline } from "$/pages/story/timeline.svelte";
 	import Button from "$/ui/Button.svelte";
-	import Face from "$/ui/Face.svelte";
+	import Thumb from "$/ui/Thumb.svelte";
 	import Icon from "$/ui/Icon.svelte";
 	import IconButton from "$/ui/IconButton.svelte";
 	import Markdown from "$/ui/Markdown.svelte";
@@ -62,7 +62,7 @@
 		if (list) list.scrollTop = list.scrollHeight;
 	});
 	$effect(() => {
-		if (latest && story.personaId) app.commands.surfaceMarkThreadReadV1({ storyId: story.id, threadId: thread.id, viewerId: story.personaId, lastReadSeq: latest }).catch(error => showError(t("error.save"), error));
+		if (latest && story.personaId) app.commands.surfaceMarkThreadReadV1({ storyId: story.id, threadId: thread.id, viewerId: story.personaId, lastReadSeq: latest }).then(() => app.inbox.look()).catch(error => showError(t("error.save"), error));
 	});
 	/** The story on the page shows these messages too. */
 	let wrote = false;
@@ -287,7 +287,7 @@
 
 <header>
 	<IconButton icon="back" label={t("phone.back")} onclick={onback} />
-	{#if people[0]}<Face person={people[0]} size="2.125rem" />{/if}
+	{#if people[0]}<Thumb person={people[0]} size="2.125rem" />{/if}
 	<div class="who"><b>{thread.title}</b><small><Icon name="person" small />{people.length + 1}</small></div>
 	<span class="end">
 		<IconButton icon="search" label={t("search.title")} onclick={() => app.search(story.id)} />

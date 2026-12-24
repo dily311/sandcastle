@@ -3,13 +3,13 @@
 	import Icon from "./Icon.svelte";
 
 	/** A titled part that folds away. `sticky` keeps the title in sight while its rows go by. */
-	let { title, count, open, sticky = false, onturn, tools, children }: { title: string; count?: number; open: boolean; sticky?: boolean; onturn: () => void; tools?: Snippet; children: Snippet } = $props();
+	let { title, count, open, sticky = false, large = false, onturn, tools, children }: { title: string; count?: number; open: boolean; sticky?: boolean; /** Among the cards of a page. */ large?: boolean; onturn: () => void; tools?: Snippet; children: Snippet } = $props();
 	const id = $props.id();
 </script>
 
-<div role="group" aria-labelledby={id}>
+<div class="fold" class:large role="group" aria-labelledby={id}>
 	<div class="head" class:sticky>
-		<button type="button" {id} aria-expanded={open} onclick={onturn}><Icon name="down" small /><span>{title}</span>{#if count !== undefined}{" "}<small>{count}</small>{/if}</button>
+		<button type="button" {id} aria-expanded={open} onclick={onturn}><span>{title}</span>{#if count !== undefined}{" "}<small>{count}</small>{/if}<Icon name="down" small /></button>
 		{@render tools?.()}
 	</div>
 	{#if open}{@render children()}{/if}
@@ -19,6 +19,16 @@
 	.head {
 		display: flex;
 		align-items: center;
+	}
+	.large + :global(.large) {
+		margin-top: 1.875rem;
+	}
+	.large button {
+		flex: 0 1 auto;
+		min-height: 2rem;
+		padding: 0 var(--content-inset);
+		color: var(--text-primary);
+		font-size: var(--fs-row);
 	}
 	.sticky {
 		position: sticky;
@@ -35,7 +45,7 @@
 		min-height: var(--row-height);
 		padding: 0 var(--space-2);
 		border: 0;
-		border-radius: var(--radius-item);
+		border-radius: var(--radius-sm);
 		background: transparent;
 		color: var(--text-secondary);
 		font-size: var(--fs-caption);

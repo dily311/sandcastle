@@ -10,7 +10,7 @@
 	import Icon from "$/ui/Icon.svelte";
 	import Menu from "$/ui/Menu.svelte";
 	import { showError } from "$/ui/notices.svelte";
-	import OptionsPanel, { type Setting } from "$/ui/OptionsPanel.svelte";
+	import FilterMenu, { type Setting } from "$/ui/FilterMenu.svelte";
 	import SearchField from "$/ui/SearchField.svelte";
 	import TextField from "$/ui/TextField.svelte";
 	import { useApp } from "../state.svelte";
@@ -181,7 +181,7 @@
 		<section aria-label={t("memory.remember")}>
 			<div class="top">
 				<p class="note" role="status">{working ? t("memory.working") : waiting?.count ? t("memory.waiting", { count: `${waiting.count}${waiting.more ? "+" : ""}` }) : loaded ? t("memory.done") : ""}</p>
-				<OptionsPanel icon="filter" label={t("memory.options")} {settings} onreset={viewer || hidden ? () => ((viewer = ""), (hidden = false)) : undefined} />
+				<FilterMenu label={t("memory.options")} {settings} onreset={viewer || hidden ? () => ((viewer = ""), (hidden = false)) : undefined} />
 			</div>
 			{#if work?.status === "failed"}<p class="problem" role="alert">{explain(work.error)}</p>{/if}
 			<div class="top"><Button disabled={!choice || !channels.length || working || starting} onclick={remember}><Icon name="memory" small />{t("memory.start")}</Button><Hint label={t("memory.aboutCost")} text={t("memory.cost")} /></div>

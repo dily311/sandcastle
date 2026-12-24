@@ -18,7 +18,9 @@
 		above?: boolean;
 		/** Lines up with the left side of the button. */
 		start?: boolean;
-		look?: "plain" | "small";
+		look?: "plain" | "small" | "photo";
+		/** Something set inside is in force. */
+		pressed?: boolean;
 		/** Opened only from elsewhere, with `openAt`. */
 		hidden?: boolean;
 		/** What the button shows. Then it is as wide as its place, and so is the panel. */
@@ -26,7 +28,7 @@
 		onopen?: () => void;
 		children: Snippet<[close: () => void]>;
 	}
-	let { label, icon, role, changes = false, above: over = false, start = false, look = "plain", hidden = false, button: face, onopen, onkeydown, children }: Props = $props();
+	let { label, icon, role, changes = false, above: over = false, start = false, look = "plain", pressed, hidden = false, button: face, onopen, onkeydown, children }: Props = $props();
 	const GAP = 4;
 	const EDGE = 8;
 	/** Narrower lists cut off most names. */
@@ -102,7 +104,7 @@
 {:else if face}
 	<button type="button" class="wide" aria-label={label} title={label} aria-haspopup={role} aria-expanded={open} bind:this={button} onclick={toggle}>{@render face()}<Icon name={icon} small /></button>
 {:else}
-	<IconButton {icon} {label} {look} aria-haspopup={role} aria-expanded={open} bind:element={button} onclick={toggle} />
+	<IconButton {icon} {label} {look} aria-pressed={pressed} aria-haspopup={role} aria-expanded={open} bind:element={button} onclick={toggle} />
 {/if}
 {#if open && sheet}
 	<BottomSheet {label} {role} {onkeydown} onclose={() => hide(true)}>{@render children(() => hide(true))}</BottomSheet>
@@ -134,13 +136,12 @@
 		gap: var(--space-2);
 		width: 100%;
 		min-width: 0;
-		height: var(--control-height);
-		padding: 0 var(--space-25) 0 var(--space-3);
-		border: 0;
+		height: var(--field-height);
+		padding: 0 var(--space-25) 0 var(--content-inset);
+		border: 1px solid var(--edge);
 		border-radius: var(--radius-sm);
-		background: var(--field, var(--bg-main));
+		background: var(--field, var(--bg-sunken));
 		font-size: var(--fs-secondary);
-		font-weight: var(--fw-control);
 	}
 	.wide:hover {
 		background: var(--bg-hover);

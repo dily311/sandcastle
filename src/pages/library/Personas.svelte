@@ -8,7 +8,7 @@
 	import { t } from "$/i18n/index.svelte";
 	import Button from "$/ui/Button.svelte";
 	import EmptyState from "$/ui/EmptyState.svelte";
-	import Face from "$/ui/Face.svelte";
+	import Thumb from "$/ui/Thumb.svelte";
 	import Icon from "$/ui/Icon.svelte";
 	import Menu, { type MenuItem } from "$/ui/Menu.svelte";
 	import SearchField from "$/ui/SearchField.svelte";
@@ -41,7 +41,7 @@
 			{@const words = introOf(p) || cardText(p, "description")}
 			<li>
 				<button type="button" onclick={() => (editing = p)}>
-					<Face person={p} size="2.25rem" />
+					<Thumb person={p} size="2.25rem" />
 					<span><b>{p.name}</b>{#if words}<small>{words}</small>{/if}</span>
 					{#if app.persona?.id === p.id}<em>{t("providers.default")}</em>{/if}
 				</button>

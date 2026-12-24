@@ -132,6 +132,9 @@ export function chapterNotesOf(story: { metaJson: string }): ChapterNotes {
 	const banners = Object.entries(object(saved.banners)).filter((entry): entry is [string, string] => typeof entry[1] === "string");
 	return { summaries: Object.fromEntries(summaries), banners: Object.fromEntries(banners) };
 }
+/** The picture at the head of the latest chapter that has one. */
+export const latestBanner = (story: { metaJson: string }): string | null =>
+	Object.entries(chapterNotesOf(story).banners).reduce<[bigint, string] | null>((last, [seq, sha]) => (/^\d+$/.test(seq) && (!last || BigInt(seq) > last[0]) ? [BigInt(seq), sha] : last), null)?.[1] ?? null;
 export const castOrderOf = (story: { metaJson: string }) => strings(parse(story.metaJson).castOrder);
 export const CHAPTER = "chapter";
 /** A picture that was drawn for the entry in its `metaJson.afterSeq`. */

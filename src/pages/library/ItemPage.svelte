@@ -57,7 +57,7 @@
 	h2 {
 		overflow: hidden;
 		font-size: var(--fs-section-heading);
-		font-weight: var(--fw-heavy);
+		font-weight: var(--fw-medium);
 		text-overflow: ellipsis;
 	}
 	p {

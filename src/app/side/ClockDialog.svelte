@@ -37,7 +37,7 @@
 			<Select label={t("clock.driver")} value={driver} options={[{ value: "narrative", label: t("clock.narrative") }, { value: "realtime", label: t("clock.realtime") }]} onchange={next => (driver = next)} />
 		</div>
 		<div class="actions">
-			<Button onclick={onclose}>{t("common.cancel")}</Button>
+			<Button look="text" onclick={onclose}>{t("common.cancel")}</Button>
 			<Button look="primary" type="submit" disabled={Number.isNaN(ms)}>{t("common.save")}</Button>
 		</div>
 	</form>

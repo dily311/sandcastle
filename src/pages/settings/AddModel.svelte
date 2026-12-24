@@ -47,7 +47,7 @@
 	<p>{t("providers.addModelHelp")}</p>
 	{#if problem}<p role="alert">{problem}</p>{/if}
 	<div class="actions">
-		<Button onclick={oncancel}>{t("common.cancel")}</Button>
+		<Button look="text" onclick={oncancel}>{t("common.cancel")}</Button>
 		<Button look="primary" disabled={!name.trim() || !price} onclick={add}>{t("story.add")}</Button>
 	</div>
 </div>

@@ -34,12 +34,12 @@
 		justify-content: center;
 		min-width: 0;
 		height: var(--control-height);
-		padding: 0 var(--space-3);
+		padding: 0 var(--content-inset);
 		border: 0;
 		border-radius: var(--radius-sm);
 		background: transparent;
 		color: var(--text-secondary);
-		font-size: var(--fs-secondary);
+		font-size: var(--fs-control);
 		white-space: nowrap;
 		transition: background var(--motion-fast);
 	}
@@ -47,9 +47,9 @@
 		background: var(--bg-hover);
 	}
 	[aria-selected="true"] {
-		background: var(--bg-hover);
+		background: var(--bg-active);
 		color: var(--text-primary);
-		font-weight: var(--fw-control);
+		font-weight: var(--fw-medium);
 	}
 	div:focus {
 		outline: 0;

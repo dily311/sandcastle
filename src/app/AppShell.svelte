@@ -6,7 +6,6 @@
 	import PeoplePage from "$/pages/PeoplePage.svelte";
 	import LibraryPage from "$/pages/library/LibraryPage.svelte";
 	import PhonePage from "$/pages/PhonePage.svelte";
-	import StoriesPage from "$/pages/StoriesPage.svelte";
 	import StoryPage from "$/pages/story/StoryPage.svelte";
 	import { useApp } from "./state.svelte";
 	import { wearForStory } from "./appearance.svelte";
@@ -33,6 +32,7 @@
 		() => layout.narrow,
 		side => side === "left" || story !== undefined,
 	);
+	$effect(() => app.inbox.follow());
 	$effect(() => {
 		if (story) app.visit(story.id);
 	});
@@ -111,8 +111,6 @@
 				<StoryPage {story} />
 			{:else if route.page === "settings"}
 				<SettingsPage tab={route.tab} item={route.item} />
-			{:else if route.page === "stories"}
-				<StoriesPage />
 			{:else if route.page === "characters"}
 				<PeoplePage id={route.id} edit={route.edit} />
 			{:else if route.page === "library"}
@@ -170,7 +168,7 @@
 		z-index: var(--z-drawer);
 		top: 0;
 		bottom: 0;
-		width: min(86%, var(--drawer-width));
+		width: var(--drawer-width);
 	}
 	.drawer.left {
 		left: 0;

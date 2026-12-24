@@ -20,30 +20,34 @@
 		display: grid;
 		grid-auto-columns: 1fr;
 		grid-auto-flow: column;
-		gap: var(--space-1);
+		height: var(--control-height);
+		padding: 0.1875rem;
+		border-radius: var(--radius-item);
+		background: var(--bg-hover);
+		--icon-size: var(--icon-size-sm);
 	}
 	label {
 		position: relative;
 		display: flex;
 		align-items: center;
 		justify-content: center;
-		height: var(--control-height);
-		padding: 0 var(--space-2);
-		border-radius: var(--radius-sm);
+		min-width: 0;
+		padding: 0 var(--space-25);
+		border-radius: var(--radius-xs);
 		color: var(--text-secondary);
-		font-size: var(--fs-secondary);
+		font-size: var(--fs-control);
 		white-space: nowrap;
 		cursor: pointer;
 		transition: background var(--motion-fast);
 	}
 	label:hover {
-		background: var(--bg-hover);
+		color: var(--text-primary);
 	}
 	.on,
 	.on:hover {
-		background: var(--bg-active);
+		background: var(--bg-main);
 		color: var(--text-primary);
-		font-weight: var(--fw-control);
+		font-weight: var(--fw-medium);
 	}
 	label:focus-within:has(:focus-visible) {
 		outline: 2px solid var(--focus-ring);

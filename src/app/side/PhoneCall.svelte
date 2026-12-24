@@ -5,7 +5,7 @@
 	import { t } from "$/i18n/index.svelte";
 	import { createTimeline } from "$/pages/story/timeline.svelte";
 	import Button from "$/ui/Button.svelte";
-	import Face from "$/ui/Face.svelte";
+	import Thumb from "$/ui/Thumb.svelte";
 	import Icon from "$/ui/Icon.svelte";
 	import IconButton from "$/ui/IconButton.svelte";
 	import Markdown from "$/ui/Markdown.svelte";
@@ -102,7 +102,7 @@
 
 <section aria-label={t("call.with", { name: title })}>
 	<div class="who">
-		{#if person}<Face {person} size="7.25rem" />{/if}
+		{#if person}<Thumb {person} size="7.25rem" />{/if}
 		<b>{title}</b>
 		<span role="timer">{lasted || t(line.stopped ? "call.noAnswer" : "call.calling")}</span>
 	</div>

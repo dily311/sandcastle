@@ -14,7 +14,7 @@
 	import type { MenuItem } from "$/ui/Menu.svelte";
 	import { showError, showInfo } from "$/ui/notices.svelte";
 	import { plain } from "$/app/side/moments";
-	import Dialog from "$/ui/Dialog.svelte";
+	import ConfirmDialog from "$/ui/ConfirmDialog.svelte";
 	import Icon from "$/ui/Icon.svelte";
 	import IconButton from "$/ui/IconButton.svelte";
 	import Markdown from "$/ui/Markdown.svelte";
@@ -317,7 +317,7 @@
 	{#if picked}
 		<div class="picking" role="toolbar" aria-label={t("story.pickMany")}>
 			<span>{t("story.picked", { count: String(picked.size) })}</span>
-			<Button onclick={() => (picked = null)}>{t("common.cancel")}</Button>
+			<Button look="text" onclick={() => (picked = null)}>{t("common.cancel")}</Button>
 			<Button look="danger" disabled={!picked.size} onclick={removePicked}>{t("stories.deleteConfirm")}</Button>
 		</div>
 	{:else if !reading}
@@ -339,18 +339,10 @@
 {#if recalling}<UsedMemories {story} event={recalling} onclose={() => (recalling = null)} />{/if}
 {#if removing}
 	{@const event = removing}
-	<Dialog title={t("entry.deleteTitle")} onclose={() => (removing = null)}>
-		<p class="empty">{t("entry.deleteBody")}</p>
-		<div class="confirm"><Button onclick={() => (removing = null)}>{t("common.cancel")}</Button><Button look="danger" onclick={() => (void timeline.remove([event.seq]), (removing = null))}>{t("stories.deleteConfirm")}</Button></div>
-	</Dialog>
+	<ConfirmDialog title={t("entry.deleteTitle")} body={t("entry.deleteBody")} action={t("stories.deleteConfirm")} onconfirm={() => (void timeline.remove([event.seq]), (removing = null))} onclose={() => (removing = null)} />
 {/if}
 
 <style>
-	.confirm {
-		display: flex;
-		justify-content: flex-end;
-		gap: var(--space-2);
-	}
 	.story {
 		position: relative;
 		display: flex;
