@@ -12,7 +12,7 @@
 
 | 영역 | 명령 | 알아 둘 것 |
 |---|---|---|
-| NovelAI | 공급자 종류 `novelai` | 약관이 사람이 시작한 생성만 허용한다. 선톡·기억 작업은 `PROVIDER_MANUAL_ONLY`로 거절된다 |
+| NovelAI | 공급자 종류 `novelai` | 약관이 사람이 시작한 생성만 허용한다. 선톡, 선톡이 부르는 스케줄, 기억 작업은 `PROVIDER_MANUAL_ONLY`로 거절된다 |
 | 파일 | `file_stage_v1`, `tavern_import_archive_v1`, `tavern_export_archive_v1`, `assets_import_zip_v1` | 큰 파일은 경로로 주고받는다. 경로가 없는 곳(Android 고르기 창, 끌어다 놓기)은 `file_stage_v1`로 1MB씩 올린다. 진행률은 `ArchiveProgressV1` 이벤트 |
 | 꾸미기 | `sticker_pack_import_v1`, `font_import_v1` | 라이브러리 항목이라 삭제·복원·동기화가 같다. 스티커 글은 `<sticker>팩/이름</sticker>` |
 | 변수 | `story_variables_v1`, `story_variable_history_v1`, `story_variables_set_v1` | 본문의 `<updateVar>…</updateVar>`는 화면에서 감춘다. 상태창 HTML은 격리된 프레임에서 그린다 |

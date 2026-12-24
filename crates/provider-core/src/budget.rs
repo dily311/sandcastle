@@ -61,6 +61,16 @@ impl BudgetLedger {
             unresolved_count,
         })
     }
+    /// NovelAI's terms require a person to start every generation.
+    pub fn allow_unasked(tx: &Transaction<'_>, profile: &str) -> Result<()> {
+        if tx
+            .prepare("SELECT 1 FROM provider_profiles WHERE id=? AND provider_kind='novelai'")?
+            .exists([profile])?
+        {
+            return Err(ProviderError::ManualOnly);
+        }
+        Ok(())
+    }
     pub fn reserve(
         tx: &Transaction<'_>,
         profile: &str,
@@ -78,13 +88,7 @@ impl BudgetLedger {
             kind,
             "memory_extract" | "memory_compress" | "proactive_contact"
         ) {
-            // NovelAI's terms require a person to start every generation.
-            if tx
-                .prepare("SELECT 1 FROM provider_profiles WHERE id=? AND provider_kind='novelai'")?
-                .exists([profile])?
-            {
-                return Err(ProviderError::ManualOnly);
-            }
+            Self::allow_unasked(tx, profile)?;
         }
         for (spent, limit) in [
             (snap.daily_spent_microusd, p.daily_limit_microusd),

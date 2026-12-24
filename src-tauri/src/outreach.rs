@@ -140,10 +140,11 @@ pub async fn ask(store: &StoryStore, mgr: &Arc<TaskManager>, story: String) -> s
 
 async fn give_weeks(store: &StoryStore, story: &str, plan: &Plan) -> s::Result<()> {
     for person in &plan.untried {
-        let (id, who) = (story.to_owned(), person.clone());
+        let (id, who, profile) = (story.to_owned(), person.clone(), plan.profile.clone());
         store
             .db
             .execute_write(move |tx| {
+                p::BudgetLedger::allow_unasked(tx, &profile).map_err(crate::ipc::phase1_commands::provider_error)?;
                 let sql = "UPDATE story SET meta_json=json_set(meta_json,'$.routinesAsked',json_insert(coalesce(meta_json->'$.routinesAsked','[]'),'$[#]',?2)) WHERE id=?1";
                 tx.execute(sql, [id, who])?;
                 s::bump_revision(tx).map(drop)

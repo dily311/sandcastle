@@ -57,6 +57,22 @@ async fn everyone_gets_a_week_once_and_a_failure_is_not_paid_for_again() {
     env.close().await;
 }
 
+/// NovelAI allows only what a person starts. Whoever got no week for it is asked for again with another provider.
+#[tokio::test]
+async fn no_week_is_written_by_itself_with_novelai() {
+    let env = daily().await;
+    env.sql("UPDATE provider_profiles SET provider_kind='novelai',default_model='glm-4-6',base_url='' WHERE id='p'")
+        .await;
+    env.store.db.execute_write(|tx| allow(tx, "daily-m")).await.unwrap();
+    env.sql("UPDATE proactive_policies SET max_daily_proactive=0").await;
+    let refused = ask(&env.store, &env.mgr, "daily-m".into()).await.unwrap_err();
+    assert_eq!(refused.code(), "PROVIDER_MANUAL_ONLY");
+    let tried = "SELECT count(*) FROM story WHERE id='daily-m' AND json_type(meta_json,'$.routinesAsked') IS NOT NULL";
+    assert_eq!(env.count(tried).await, 0);
+    assert_eq!(env.count("SELECT count(*) FROM budget_ledger").await, 0);
+    env.close().await;
+}
+
 #[tokio::test]
 async fn someone_writes_first_in_the_newest_story_and_on_the_phone() {
     let env = daily().await;
