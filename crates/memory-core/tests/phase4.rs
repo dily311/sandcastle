@@ -1,7 +1,7 @@
 use memory_core::*;
 use rusqlite::{params, Connection, Transaction};
 use serde_json::json;
-use story_core::{self as s, EventMutation, Result};
+use story_core::{self as s, EventMutation, EventMutationHook, Result};
 
 fn db(ops: bool) -> Connection {
     let c = Connection::open_in_memory().unwrap();
@@ -114,6 +114,8 @@ fn an_answer_is_read_through_what_a_model_puts_around_it() -> Result<()> {
     for (i, text) in [
         format!("```json\n{ALL}\n```"),
         format!("Here are the {{memories}} you asked for:\n{ALL}\nAnything else? {{}}"),
+        format!("If nothing changed I would return {{}}, otherwise:\n```json\n{ALL}\n```"),
+        format!("For {{\"a\", \"b\"}}:\n```json\n{ALL}\n```"),
         ALL.replacen('{', r#"{"comment":"three of them","confidence":0.9,"#, 1),
         ALL.replace(
             r#""kind":"item","#,
@@ -164,6 +166,7 @@ fn an_answer_with_nothing_to_keep_fails_and_an_empty_one_does_not() -> Result<()
         "",
         "I cannot help with that.",
         &ALL[..ALL.len() - 40],
+        &format!("Instead of {{}}, here:\n{}", &ALL[..ALL.len() - 40]),
         r#"```json
 {"short_term_notes":[{"kind":"goal","note_key":"n","body":"buy"#,
         r#"{"error":"too long"}"#,
@@ -270,6 +273,53 @@ fn a_talk_is_gathered_with_names_and_without_what_someone_in_it_does_not_know() 
         .collect();
     layers.sort_unstable();
     assert_eq!(layers, ["character_beliefs", "character_memories"]);
+    // What the persona learned with someone else does not enter this talk.
+    let secret_with_c = append(&tx, &["b", "c"])?;
+    apply(
+        &tx,
+        secret_with_c,
+        secret_with_c,
+        &json!({
+            "character_beliefs":[{"owner_id":"b","topic_key":"C_SECRET","value":"C_SECRET"}],
+            "character_memories":[{"owner_id":"b","topic_key":"C_SECRET","summary":"C_SECRET"}],
+        })
+        .to_string(),
+    )?;
+    assert!(!asked(&tx, 3)?.to_string().contains("C_SECRET"));
+    Ok(())
+}
+#[test]
+fn episode_flag_and_expired_notes_keep_their_boundaries() -> Result<()> {
+    assert!(extract::parse_extraction(
+        r#"{"world_facts":[{"kind":"wrong","fact_key":"f","title":"a"}],"episode":{"title":"ok","summary":"ok"}}"#,
+        false,
+    )
+    .is_err());
+    let empty = extract::parse_extraction(r#"{"world_facts":[],"episode":{}}"#, false)?;
+    assert_eq!(empty.dropped(), 0);
+
+    let mut c = db(true);
+    let tx = c.transaction()?;
+    append(&tx, &["a"])?;
+    append(&tx, &["c"])?;
+    apply(
+        &tx,
+        1,
+        1,
+        r#"{"short_term_notes":[{"kind":"intent","note_key":"plan","body":"Yuna's"}]}"#,
+    )?;
+    let yuna_note = snapshot(&tx, "s").short_term_notes[0].id.clone();
+    change(&tx, "short_term_note", &yuna_note, Mutation::Suppress);
+    MemoryMutationHook.chapter_split(&tx, "s", 1, 2)?;
+    apply(
+        &tx,
+        2,
+        2,
+        r#"{"short_term_notes":[{"kind":"intent","note_key":"plan","body":"Minji's"}]}"#,
+    )?;
+    let minji_notes = list_memories(&tx, "s", &["c".into()], false, false)?.short_term_notes;
+    assert_eq!(minji_notes.len(), 1);
+    assert_eq!(minji_notes[0].body, "Minji's");
     Ok(())
 }
 #[test]
@@ -871,5 +921,282 @@ fn a_chapter_ends_notes_only_in_its_own_branch() -> Result<()> {
         let before = s::fork_story(&tx, split, 4, "before")?.id;
         assert!(expired(&before).is_empty());
     }
+    Ok(())
+}
+
+#[test]
+fn auto_notes_replace_close_protect_swipe_restore_and_isolate_scene_from_phone() -> Result<()> {
+    let mut c = db(true);
+    c.execute_batch("CREATE TABLE provider_profiles(id TEXT PRIMARY KEY);")
+        .unwrap();
+    c.execute_batch(s::LIBRARY_MIGRATION.sql).unwrap();
+    let tx = c.transaction()?;
+    tx.execute(
+        "INSERT OR IGNORE INTO person(id,name,kind,created_at,updated_at) VALUES('me','Me','persona',0,0)",
+        [],
+    )?;
+    tx.execute("UPDATE story SET persona_id='me' WHERE id='s'", [])?;
+
+    let say_scene = |tx: &rusqlite::Transaction<'_>, body: &str| -> Result<s::EventRecord> {
+        let ev = s::append_event(
+            tx,
+            s::AppendEventInput {
+                story_id: "s".into(),
+                uid: None,
+                channel: "scene".into(),
+                kind: "assistant".into(),
+                actor_id: Some("a".into()),
+                place: None,
+                body: body.into(),
+                audience_ids: vec!["me".into(), "a".into()],
+                at_ms: Some(1_000),
+                meta_json: None,
+            },
+        )?;
+        memory_core::apply_event_notes(tx, &ev)?;
+        Ok(ev)
+    };
+
+    // 1. Cap at 2 notes and <= 200 chars; unknown/missing kind becomes "turn".
+    let too_long = "x".repeat(201);
+    let e1 = say_scene(
+        &tx,
+        &format!(
+            "\"달빛서점에서 보자.\"\n\
+             <note key=\"long\">{too_long}</note>\
+             <note kind=\"goal\" key=\"meeting\">Meet at 달빛서점 at 3pm.</note>\
+             <note kind=\"mystery\" key=\"spoiler\">Minji will betray them tonight.</note>\
+             <note kind=\"turn\" key=\"third_dropped\">Must be ignored.</note>"
+        ),
+    )?;
+    let active_notes = |tx: &rusqlite::Transaction<'_>| -> Vec<(String, String, String)> {
+        let mut v: Vec<_> = list_authorized_memories(tx, "s", &[], false, false, &[], false)
+            .unwrap()
+            .short_term_notes
+            .into_iter()
+            .filter(|n| n.status == "active" && !n.suppressed)
+            .map(|n| (n.kind, n.note_key, n.body))
+            .collect();
+        v.sort();
+        v
+    };
+    assert_eq!(
+        active_notes(&tx),
+        vec![
+            (
+                "goal".into(),
+                "meeting".into(),
+                "Meet at 달빛서점 at 3pm.".into()
+            ),
+            (
+                "turn".into(),
+                "spoiler".into(),
+                "Minji will betray them tonight.".into()
+            ),
+        ]
+    );
+
+    // 2. Scenario 6: Scene note has empty witnesses; NEVER visible on phone, NOT EVEN to a caught_up newcomer
+    // (whether caught_up has `from: "me"` or no `from` teller at all!).
+    s::append_event(
+        &tx,
+        s::AppendEventInput {
+            story_id: "s".into(),
+            uid: None,
+            channel: "scene".into(),
+            kind: s::CAUGHT_UP.into(),
+            actor_id: Some("c".into()),
+            place: None,
+            body: String::new(),
+            audience_ids: vec!["me".into(), "a".into(), "c".into()],
+            at_ms: Some(1_500),
+            meta_json: Some("{}".into()),
+        },
+    )?;
+    for phone_viewer in [
+        &["a".to_owned()][..],
+        &["c".to_owned()][..],
+        &["me".to_owned(), "c".to_owned()][..],
+    ] {
+        let phone_mem =
+            list_authorized_memories(&tx, "s", phone_viewer, false, false, phone_viewer, true)?;
+        assert!(
+            phone_mem.short_term_notes.is_empty(),
+            "scene spoiler leaked to phone viewer {phone_viewer:?}: {:?}",
+            phone_mem.short_term_notes
+        );
+    }
+
+    // 3. Scenario 3: Same key replaces body (even across kind), and `<note key="..." done />` closes it without naming kind!
+    let e2 = say_scene(
+        &tx,
+        "시간이 바뀌었어. <note kind=\"goal\" key=\"meeting\">Meet at 달빛서점 at 5pm.</note>",
+    )?;
+    assert!(active_notes(&tx).contains(&(
+        "goal".into(),
+        "meeting".into(),
+        "Meet at 달빛서점 at 5pm.".into()
+    )));
+
+    // Deleting e2 restores e1's earlier "3pm" note on the same key!
+    s::mutate_event(
+        &tx,
+        &MemoryMutationHook,
+        "s",
+        e2.seq,
+        EventMutation::SoftDelete,
+    )?;
+    assert!(active_notes(&tx).contains(&(
+        "goal".into(),
+        "meeting".into(),
+        "Meet at 달빛서점 at 3pm.".into()
+    )));
+
+    // Close `meeting` without specifying `kind="goal"`.
+    let e3 = say_scene(&tx, "만났다! <note key=\"meeting\" done />")?;
+    assert!(
+        active_notes(&tx).iter().all(|(_, k, _)| k != "meeting"),
+        "done note must leave active notes: {:?}",
+        active_notes(&tx)
+    );
+    s::mutate_event(
+        &tx,
+        &MemoryMutationHook,
+        "s",
+        e3.seq,
+        EventMutation::SoftDelete,
+    )?;
+    assert!(active_notes(&tx).contains(&(
+        "goal".into(),
+        "meeting".into(),
+        "Meet at 달빛서점 at 3pm.".into()
+    )));
+
+    // 4. Scenario 5: Swiping leaves only the chosen swipe's notes; swiping back restores original notes.
+    s::append_swipe(
+        &tx,
+        &MemoryMutationHook,
+        "s",
+        e1.seq,
+        "\"항구에서 보자.\"\n<note kind=\"turn\" key=\"harbor\">Waiting at the harbor.</note>"
+            .into(),
+    )?;
+    assert_eq!(
+        active_notes(&tx),
+        vec![(
+            "turn".into(),
+            "harbor".into(),
+            "Waiting at the harbor.".into()
+        )]
+    );
+    s::mutate_event(
+        &tx,
+        &MemoryMutationHook,
+        "s",
+        e1.seq,
+        EventMutation::SelectSwipe(0),
+    )?;
+    assert_eq!(
+        active_notes(&tx),
+        vec![
+            (
+                "goal".into(),
+                "meeting".into(),
+                "Meet at 달빛서점 at 3pm.".into()
+            ),
+            (
+                "turn".into(),
+                "spoiler".into(),
+                "Minji will betray them tonight.".into()
+            ),
+        ]
+    );
+
+    // 5. Scenario 4: User-edited note is never overwritten by AI; suppressed (forgotten) note never revives.
+    let snap = list_authorized_memories(&tx, "s", &[], false, false, &[], false)?;
+    let meeting_id = snap
+        .short_term_notes
+        .iter()
+        .find(|n| n.note_key == "meeting")
+        .unwrap()
+        .id
+        .clone();
+    let spoiler_id = snap
+        .short_term_notes
+        .iter()
+        .find(|n| n.note_key == "spoiler")
+        .unwrap()
+        .id
+        .clone();
+    mutate_item(
+        &tx,
+        "s",
+        "short_term_note",
+        &meeting_id,
+        Mutation::Edit("User edited: 4pm at station.".into()),
+    )?;
+    mutate_item(&tx, "s", "short_term_note", &spoiler_id, Mutation::Suppress)?;
+
+    say_scene(
+        &tx,
+        "다시 적기 시도\
+         <note kind=\"goal\" key=\"meeting\">AI tries to overwrite.</note>\
+         <note kind=\"turn\" key=\"spoiler\">AI tries to revive forgotten note.</note>",
+    )?;
+    assert_eq!(
+        active_notes(&tx),
+        vec![(
+            "goal".into(),
+            "meeting".into(),
+            "User edited: 4pm at station.".into()
+        )]
+    );
+
+    // 6. Scenario 7: Phone note records all room participants as witnesses, visible in that room only.
+    let dm_ab = "dm:me:a".to_owned();
+    let dm_ev = s::append_event(
+        &tx,
+        s::AppendEventInput {
+            story_id: "s".into(),
+            uid: None,
+            channel: dm_ab,
+            kind: "assistant".into(),
+            actor_id: Some("a".into()),
+            place: None,
+            body: "비밀 약속! <note kind=\"turn\" key=\"dm_secret\">Bring strawberry cake.</note>"
+                .into(),
+            audience_ids: vec!["me".into(), "a".into()],
+            at_ms: Some(2_000),
+            meta_json: None,
+        },
+    )?;
+    memory_core::apply_event_notes(&tx, &dm_ev)?;
+    let ab_mem = list_authorized_memories(
+        &tx,
+        "s",
+        &["me".into(), "a".into()],
+        false,
+        false,
+        &["me".into(), "a".into()],
+        true,
+    )?;
+    assert_eq!(ab_mem.short_term_notes.len(), 1);
+    assert_eq!(ab_mem.short_term_notes[0].body, "Bring strawberry cake.");
+    assert_eq!(
+        ab_mem.short_term_notes[0].witness_ids,
+        vec!["a".to_owned(), "me".to_owned()]
+    );
+
+    let bc_mem = list_authorized_memories(
+        &tx,
+        "s",
+        &["me".into(), "b".into()],
+        false,
+        false,
+        &["me".into(), "b".into()],
+        true,
+    )?;
+    assert!(bc_mem.short_term_notes.is_empty());
+
     Ok(())
 }

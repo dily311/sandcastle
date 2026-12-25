@@ -33,8 +33,15 @@ type Reply<T> = Result<(T, Option<p::Usage>), p::ProviderCallError>;
 
 /// Reserves, calls, and settles. A crash in between is settled on the next start through the
 /// same `attempt:` prefix that tasks use.
-async fn paid<T>(store: &StoryStore, profile: &str, pricing: p::Pricing, estimate: i64, call: impl Future<Output = Reply<T>>) -> s::Result<T> {
-    let _permit = CALLS.acquire().await.map_err(|_| s::StoryCoreError::Unavailable)?;
+async fn paid<T>(
+    store: &StoryStore,
+    calls: &Semaphore,
+    profile: &str,
+    pricing: p::Pricing,
+    estimate: i64,
+    call: impl Future<Output = Reply<T>>,
+) -> s::Result<T> {
+    let _permit = calls.acquire().await.map_err(|_| s::StoryCoreError::Unavailable)?;
     let key = format!("attempt:{}", s::new_id());
     let (id, reserve) = (profile.to_owned(), key.clone());
     store
@@ -87,6 +94,17 @@ pub(crate) async fn choose_unasked(store: &StoryStore, choice: MemoryModelV1) ->
 }
 
 pub(crate) async fn write_text(store: &StoryStore, chosen: &Chosen, system: String, text: String) -> s::Result<String> {
+    write_text_with(store, chosen, system, text, &CALLS, None).await
+}
+
+pub(crate) async fn write_text_with(
+    store: &StoryStore,
+    chosen: &Chosen,
+    system: String,
+    text: String,
+    calls: &Semaphore,
+    limit: Option<std::time::Duration>,
+) -> s::Result<String> {
     let counter = p::TokenCounter::new(&chosen.profile.provider_kind, &chosen.model);
     let (fixed, input) = (counter.count(&system).saturating_add(16), counter.count(&text).saturating_add(16));
     let output = chosen.profile.max_output_tokens;
@@ -112,12 +130,19 @@ pub(crate) async fn write_text(store: &StoryStore, chosen: &Chosen, system: Stri
     };
     let call = async {
         let mut raw = String::new();
-        let usage = adapter
-            .stream_generate(&request, &Default::default(), &mut |piece| raw.push_str(piece.text()))
-            .await?;
+        let cancel = Default::default();
+        let mut sink = |piece: p::Piece<'_>| raw.push_str(piece.text());
+        let run = adapter.stream_generate(&request, &cancel, &mut sink);
+        let usage = match limit {
+            Some(d) => tokio::time::timeout(d, run).await.map_err(|_| p::ProviderCallError {
+                error: p::ProviderError::Cancelled,
+                billing_certainty: p::BillingCertainty::Uncertain,
+            })??,
+            None => run.await?,
+        };
         Ok((raw, usage))
     };
-    let raw = paid(store, &chosen.profile.id, chosen.pricing, estimate, call).await?;
+    let raw = paid(store, calls, &chosen.profile.id, chosen.pricing, estimate, call).await?;
     let mut reader = store.settings.get().reasoning.reader(&chosen.model);
     reader.push(&raw);
     reader.finish();
@@ -251,7 +276,7 @@ pub async fn speak(store: &StoryStore, input: SpeechInputV1) -> s::Result<(Vec<u
     let client = client(store, &chosen)?;
     let estimate = p::estimate_speech(&chosen.pricing, &request).map_err(provider_error)?;
     let call = async { client.speech(&request, &Default::default()).await.map(|m| (m.bytes, m.usage)) };
-    let bytes = paid(store, &chosen.profile.id, chosen.pricing, estimate, call).await?;
+    let bytes = paid(store, &CALLS, &chosen.profile.id, chosen.pricing, estimate, call).await?;
     if bytes.is_empty() {
         return Err(Domain("PROVIDER_STREAM_ERROR"));
     }
@@ -331,7 +356,7 @@ pub async fn draw(store: &StoryStore, input: ImageGenerateInputV1) -> s::Result<
     let client = client(store, &chosen)?;
     let estimate = p::estimate_image(&chosen.pricing, &request).map_err(provider_error)?;
     let call = async { client.image(&request, &Default::default()).await.map(|m| (m.bytes, m.usage)) };
-    let bytes = unwrap_picture(paid(store, &chosen.profile.id, chosen.pricing, estimate, call).await?)?;
+    let bytes = unwrap_picture(paid(store, &CALLS, &chosen.profile.id, chosen.pricing, estimate, call).await?)?;
     let (mime, _) = tavern::image_type(&bytes).ok_or(s::INVALID)?;
     let blob = Blob::stage(&store.data_dir, mime, &bytes)?;
     let mut result = ImageGenerateResultV1 {

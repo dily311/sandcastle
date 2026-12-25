@@ -1,10 +1,11 @@
 use crate::lifecycle::{LifecycleController, ResourceDrainFn, ResourceDrainOutcome, SHUTDOWN_DEADLINE};
 use provider_core::{PlatformSecretStore, SecretStore};
 use std::{
+    collections::HashMap,
     path::{Path, PathBuf},
     sync::{
         atomic::{AtomicU64, Ordering},
-        Arc,
+        Arc, Mutex as StdMutex, OnceLock, Weak,
     },
     time::Instant,
 };
@@ -25,6 +26,32 @@ impl MaintenanceGate {
     }
 }
 
+pub struct StoreMutationHook(pub Arc<crate::app_settings::AppSettingsService>);
+
+impl StoreMutationHook {
+    pub fn note_committed(&self, tx: &story_core::StoryTransaction<'_>, event: &story_core::EventRecord) -> Result<()> {
+        if self.0.get().memory_summaries {
+            memory_core::apply_event_notes(tx, event)?;
+        }
+        Ok(())
+    }
+}
+
+impl story_core::EventMutationHook for StoreMutationHook {
+    fn story_purged(&self, tx: &story_core::StoryTransaction<'_>, story_id: &str) -> Result<()> {
+        memory_core::MemoryMutationHook.story_purged(tx, story_id)
+    }
+    fn chapter_split(&self, tx: &story_core::StoryTransaction<'_>, story_id: &str, after_seq: i64, chapter_seq: i64) -> Result<u32> {
+        memory_core::MemoryMutationHook.chapter_split(tx, story_id, after_seq, chapter_seq)
+    }
+    fn before_event_mutated(&self, tx: &story_core::StoryTransaction<'_>, ctx: &story_core::MutationContext<'_>) -> Result<()> {
+        memory_core::MemoryMutationHook.before_event_mutated(tx, ctx)
+    }
+    fn after_event_mutated(&self, tx: &story_core::StoryTransaction<'_>, ctx: &story_core::MutationContext<'_>) -> Result<()> {
+        memory_core::MemoryMutationHook.after_event_mutated_with_notes(tx, ctx, self.0.get().memory_summaries)
+    }
+}
+
 #[derive(Clone)]
 pub struct StoryStore {
     pub(crate) task_path: PathBuf,
@@ -37,11 +64,39 @@ pub struct StoryStore {
     pub coordinator: Arc<crate::generation::AttemptFinalizeCoordinator>,
     pub auth: Arc<provider_core::VertexAuthCache>,
     pub db: StoryDbActor,
-    pub hook: Arc<memory_core::MemoryMutationHook>,
+    pub hook: Arc<StoreMutationHook>,
     pub secrets: Arc<dyn SecretStore>,
     pub settings: Arc<crate::app_settings::AppSettingsService>,
+    pub(crate) tasks: Arc<OnceLock<Weak<TaskManager>>>,
+    pub(crate) auto_extract_failures: Arc<StdMutex<HashMap<(String, String), i64>>>,
 }
 impl StoryStore {
+    pub(crate) fn task_manager(&self) -> Option<Arc<TaskManager>> {
+        self.tasks.get().and_then(Weak::upgrade)
+    }
+
+    pub(crate) fn record_auto_extract_failure(&self, story_id: &str, channel: &str, tip_seq: i64) {
+        self.auto_extract_failures
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert((story_id.to_owned(), channel.to_owned()), tip_seq);
+    }
+
+    pub(crate) fn clear_auto_extract_failure(&self, story_id: &str, channel: &str) {
+        self.auto_extract_failures
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(&(story_id.to_owned(), channel.to_owned()));
+    }
+
+    pub(crate) fn auto_extract_failed_after(&self, story_id: &str, channel: &str) -> Option<i64> {
+        self.auto_extract_failures
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(&(story_id.to_owned(), channel.to_owned()))
+            .copied()
+    }
+
     pub(crate) async fn operation(&self) -> Self {
         let mut store = self.clone();
         if store._op_guard.is_none() {
@@ -62,6 +117,7 @@ impl StoryStore {
 
     pub(crate) fn open_file(dir: &Path) -> Result<Self> {
         let db = sync_core::open_db(dir)?;
+        let settings = Arc::new(crate::app_settings::AppSettingsService::open(dir));
         Ok(Self {
             task_path: dir.join("tasks.db"),
             data_dir: dir.to_owned(),
@@ -71,9 +127,11 @@ impl StoryStore {
             auth: Arc::default(),
             coordinator: Arc::default(),
             db,
-            hook: Arc::new(memory_core::MemoryMutationHook),
+            hook: Arc::new(StoreMutationHook(settings.clone())),
             secrets: Arc::new(PlatformSecretStore::new(dir)),
-            settings: Arc::new(crate::app_settings::AppSettingsService::open(dir)),
+            settings,
+            tasks: Arc::default(),
+            auto_extract_failures: Arc::default(),
         })
     }
 }
@@ -95,6 +153,7 @@ pub async fn open_after_tasks_with_settings(
 ) -> Result<StoryStore> {
     let result = match StoryStore::open_file(dir) {
         Ok(mut store) => {
+            store.hook = Arc::new(StoreMutationHook(settings.clone()));
             store.settings = settings;
             match crate::generation::initialize(mgr, &store).await {
                 Ok(()) => Ok(store),

@@ -4,11 +4,13 @@ mod answer;
 pub mod compress;
 pub mod extract;
 mod model;
+pub mod notes;
 mod ops;
 mod read;
 pub mod recall;
 mod write;
 pub use model::*;
+pub use notes::apply_event_notes;
 use ops::*;
 pub use read::*;
 use rusqlite::{params, Transaction};
@@ -26,6 +28,21 @@ fn hash(value: impl serde::Serialize) -> Result<String> {
 pub const SCHEMA_V1_SQL: &str = include_str!("../0002_memory_v1.sql");
 pub struct MemoryMutationHook;
 
+impl MemoryMutationHook {
+    pub fn after_event_mutated_with_notes(
+        &self,
+        tx: &Transaction<'_>,
+        ctx: &MutationContext<'_>,
+        write_notes: bool,
+    ) -> Result<()> {
+        if story_core::memory_ops_installed(tx)? {
+            // Cross-channel compression may lose coverage on several channels.
+            story_core::recompute_all_watermarks(tx, ctx.branch_id)?;
+        }
+        notes::sync_mutated_event_notes(tx, ctx, write_notes)
+    }
+}
+
 impl EventMutationHook for MemoryMutationHook {
     fn story_purged(&self, tx: &Transaction<'_>, story_id: &str) -> Result<()> {
         erase_story(tx, story_id)
@@ -40,11 +57,7 @@ impl EventMutationHook for MemoryMutationHook {
         expire_chapter_notes(tx, story_id, after_seq, chapter_seq)
     }
     fn after_event_mutated(&self, tx: &Transaction<'_>, ctx: &MutationContext<'_>) -> Result<()> {
-        if story_core::memory_ops_installed(tx)? {
-            // Cross-channel compression may lose coverage on several channels.
-            story_core::recompute_all_watermarks(tx, ctx.branch_id)?;
-        }
-        Ok(())
+        self.after_event_mutated_with_notes(tx, ctx, true)
     }
     fn before_event_mutated(&self, tx: &Transaction<'_>, ctx: &MutationContext<'_>) -> Result<()> {
         if story_core::memory_ops_installed(tx)? {

@@ -15,6 +15,9 @@ pub(super) const GENERATE_ACTION: &str = "generate_action_v1";
 
 pub(crate) async fn admit_action(store: &StoryStore, mgr: &Arc<TaskManager>, input: GenerateActionInputV1) -> Result<task_core::SubmitResult, IpcErrorV1> {
     let spec = validate_action(input)?;
+    if matches!(spec.action, GenerateActionModeV1::Regenerate { .. } | GenerateActionModeV1::Continue { .. }) {
+        memory_jobs::cancel_pending_auto_extract(store, mgr).await;
+    }
     let store = store.operation().await;
     let check = spec.clone();
     store
@@ -130,7 +133,8 @@ pub(super) async fn direct(store: &StoryStore, spec: &GenerateActionInputV1) -> 
             let story = spec.story_id.clone();
             let target = store.db.execute_read(move |tx| s::winner(tx, &story, seq)).await?;
             Direction {
-                input: told(&prompts.continue_reply).map(|asked| format!("{asked}\n\n{}", target.body)),
+                input: told(&prompts.continue_reply).map(|asked| format!("{asked}\n\n{}", tavern::strip_variables(&target.body))),
+                no_search: true,
                 ..Default::default()
             }
         }
@@ -139,11 +143,15 @@ pub(super) async fn direct(store: &StoryStore, spec: &GenerateActionInputV1) -> 
                 Some(hint) => format!("{}\n\n{hint}", prompts.ghostwrite.trim()),
                 None => prompts.ghostwrite.trim().to_owned(),
             }),
+            no_search: true,
+            out_of_story: true,
             ..Default::default()
         },
         GenerateActionModeV1::UtilityGen { prompt, raw } => Direction {
             input: Some(prompt.clone()),
             bare: *raw,
+            no_search: true,
+            out_of_story: true,
             ..Default::default()
         },
     })
@@ -248,13 +256,18 @@ impl GenerateActionExecutor {
             return Err(Domain(UNANSWERED));
         }
 
+        let auto_story = spec.story_id.clone();
+        let auto_channel = spec.channel.clone();
+        let auto_profile = spec.profile_id.clone();
+        let auto_model = spec.model_override.clone();
         let hook = store.hook.clone();
         let story_id = spec.story_id.clone();
         let req_id = spec.request_id.clone();
         let task_id = task.id.clone();
         let attempt_id = ctx.attempt_id.clone();
         let action_mode = spec.action.clone();
-        let result_json = db
+        let used_memories = prepared.snapshot.recall.used_memories;
+        let (result_json, committed) = db
             .execute_control_write(move |tx| {
                 BudgetLedger::finish_with_usage(tx, &key, "settled", Some(amount), usage.as_ref(), Utc::now()).map_err(provider_error)?;
                 let settled_microusd = amount.to_string();
@@ -263,6 +276,13 @@ impl GenerateActionExecutor {
                         let seq = target_seq_val.ok_or(s::INVALID)?;
                         let (ev, swipe_index) = s::append_swipe(tx, hook.as_ref(), &story_id, seq, text)?;
                         let ev = think(tx, hook.as_ref(), ev, reasoning, false)?;
+                        let meta = memory_core::recall::keep_recalled_meta(&ev.meta_json, &used_memories)?;
+                        let ev = if meta != ev.meta_json {
+                            s::mutate_event(tx, hook.as_ref(), &story_id, seq, s::EventMutation::EditMeta(meta))?
+                        } else {
+                            ev
+                        };
+                        memory_core::recall::replace_for_event(tx, &ev, &used_memories)?;
                         (
                             GenerateActionOutcomePayloadV1::SwipeAppended {
                                 event_uid: ev.uid.clone(),
@@ -300,14 +320,18 @@ impl GenerateActionExecutor {
                     }
                 };
                 let json = serde_json::to_string(&payload).map_err(|_| s::INVALID)?;
+                let committed = receipt_event.is_some();
                 if let Some(ref ev) = receipt_event {
                     s::insert_receipt(tx, &task_id, &req_id, &attempt_id, s::GenerationTarget::Event(ev), &json)?;
                 }
-                Ok(json)
+                Ok((json, committed))
             })
             .await?;
 
         ctx.finalize_completed_now(result_json).await.map_err(|e| Domain(e.code()))?;
+        if committed {
+            memory_jobs::maybe_auto_extract(store, &auto_story, &auto_channel, Some(&auto_profile), auto_model.as_deref()).await;
+        }
         Ok(ExecutorOutcome::AlreadyFinalized)
     }
 }

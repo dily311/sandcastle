@@ -2,15 +2,43 @@
 //! turns what was just said into English words to look for. Without it, or when it is late or
 //! fails, the talk itself is looked for as it is.
 
-use std::time::Duration;
+use std::{
+    collections::HashMap,
+    path::PathBuf,
+    sync::{LazyLock, Mutex},
+    time::Duration,
+};
+use tokio::sync::{watch, Semaphore};
 
 use crate::{generation::utility_prompts, media, story_store::StoryStore};
 
 const WAIT: Duration = Duration::from_secs(3);
+const HARD_LIMIT: Duration = Duration::from_secs(15);
 const MOST_WORDS: usize = 20;
 const LONGEST_WORD: usize = 40;
 /// What these are kept as among the translations.
 const LANGUAGE: &str = "words to find memories";
+type FlightMap = HashMap<(PathBuf, String), watch::Receiver<Option<Option<String>>>>;
+static CALLS: LazyLock<Semaphore> = LazyLock::new(|| Semaphore::new(4));
+static IN_FLIGHT: LazyLock<Mutex<FlightMap>> = LazyLock::new(Default::default);
+
+struct FlightGuard {
+    flight: (PathBuf, String),
+    tx: watch::Sender<Option<Option<String>>>,
+}
+impl Drop for FlightGuard {
+    fn drop(&mut self) {
+        let _ = IN_FLIGHT.lock().unwrap_or_else(|e| e.into_inner()).remove(&self.flight);
+        self.tx.send_if_modified(|slot| {
+            if slot.is_none() {
+                *slot = Some(None);
+                true
+            } else {
+                false
+            }
+        });
+    }
+}
 
 /// Pays at most once for the same talk. A late answer is kept for the next time.
 pub(crate) async fn words(store: &StoryStore, story: &str, talk: String, may_call: bool) -> Option<String> {
@@ -23,14 +51,42 @@ pub(crate) async fn words(store: &StoryStore, story: &str, talk: String, may_cal
     if !may_call {
         return None;
     }
-    let store = store.clone();
-    let asked = tokio::spawn(async move {
-        let chosen = media::choose_unasked(&store, choice).await?;
-        let words = listed(&media::write_text(&store, &chosen, system, talk).await?);
-        media::keep(&store, key, LANGUAGE, words.clone()).await?;
-        story_core::Result::Ok(words)
-    });
-    tokio::time::timeout(WAIT, asked).await.ok()?.ok()?.ok()
+    let flight = (store.data_dir.clone(), key.clone());
+    let mut rx = {
+        let mut map = IN_FLIGHT.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(existing) = map.get(&flight) {
+            existing.clone()
+        } else {
+            let (tx, rx) = watch::channel(None);
+            map.insert(flight.clone(), rx.clone());
+            let store = store.clone();
+            tokio::spawn(async move {
+                let guard = FlightGuard { flight, tx };
+                let result = async {
+                    let chosen = media::choose_unasked(&store, choice).await?;
+                    let words = listed(&media::write_text_with(&store, &chosen, system, talk, &CALLS, Some(HARD_LIMIT)).await?);
+                    media::keep(&store, key, LANGUAGE, words.clone()).await?;
+                    story_core::Result::Ok(words)
+                }
+                .await
+                .ok();
+                let _ = guard.tx.send(Some(result));
+            });
+            rx
+        }
+    };
+    tokio::time::timeout(WAIT, async move {
+        loop {
+            if let Some(done) = rx.borrow_and_update().clone() {
+                return done;
+            }
+            if rx.changed().await.is_err() {
+                return None;
+            }
+        }
+    })
+    .await
+    .ok()?
 }
 
 fn listed(answer: &str) -> String {

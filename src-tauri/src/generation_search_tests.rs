@@ -172,6 +172,39 @@ async fn it_is_asked_only_when_it_can_change_something() {
     silent.user_message_body = None;
     env.sql("UPDATE event SET kind='assistant' WHERE seq=2").await;
     told(&env, silent).await;
+
+    // Out-of-story actions and proactive contacts never ask even when a user entry stands last.
+    env.sql("UPDATE event SET kind='user', body='저번에 비 맞을 뻔했을 때 고마웠어' WHERE seq=2")
+        .await;
+    let base = input("act");
+    for action in [
+        ipc::GenerateActionModeV1::Ghostwrite { hint: None },
+        ipc::GenerateActionModeV1::UtilityGen {
+            prompt: "무슨 장면이야?".into(),
+            raw: false,
+        },
+        ipc::GenerateActionModeV1::Continue { target_event_seq: "1".into() },
+    ] {
+        let act = ipc::GenerateActionInputV1 {
+            request_id: base.request_id.clone(),
+            story_id: base.story_id.clone(),
+            channel: base.channel.clone(),
+            profile_id: base.profile_id.clone(),
+            speaker_ids: base.speaker_ids.clone(),
+            audience_ids: base.audience_ids.clone(),
+            group_secret_filter: false,
+            model_override: None,
+            temperature_milli: None,
+            thinking_level: None,
+            narrator: None,
+            action,
+        };
+        let dir = actions::direct(&env.store, &act).await.unwrap();
+        prompt::prepare_directed(&env.store, actions::to_base_spec(&act), dir).await.unwrap();
+    }
+    let proactive_dir = proactive::direction(&env.store, "s", "proactive_dm").await.unwrap();
+    prompt::prepare_directed(&env.store, input("proactive"), proactive_dir).await.unwrap();
+
     let off = AppSettingsPatchV1 {
         memory_summaries: Some(false),
         ..Default::default()
@@ -228,5 +261,19 @@ async fn words_do_not_open_what_someone_did_not_live_through() {
         tokio::time::timeout(Duration::from_secs(4), phase4::reply(&server, 200, answer)).await
     });
     assert!(prompt.contains(LENT), "the author reads it");
+    env.close().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 3)]
+async fn simultaneous_asks_for_the_same_talk_share_one_paid_call() {
+    let (env, server) = full(60).await;
+    let (first, second, _) = tokio::join!(
+        told(&env, said(SAID)),
+        told(&env, said(SAID)),
+        phase4::reply(&server, 200, "rain, umbrella, station"),
+    );
+    assert!(first.contains(LENT) && second.contains(LENT));
+    assert!(server.accept().is_err());
+    assert_eq!(env.count(PAID).await, 1);
     env.close().await;
 }

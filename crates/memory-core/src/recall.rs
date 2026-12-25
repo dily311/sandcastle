@@ -14,6 +14,35 @@ pub struct UsedMemoryRef {
     pub label: String,
     pub story_date: String,
 }
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RawEvent {
+    pub seq: i64,
+    pub actor_name: Option<String>,
+    pub at_ms: i64,
+    pub body: String,
+}
+
+const MAX_RECALLED_EVENTS: usize = 5;
+const MAX_EVENT_CANDIDATES: usize = 64;
+const EVENT_SNIPPET_CHARS: usize = 240;
+const EVENT_LABEL_CHARS: usize = 140;
+
+pub fn keep_recalled_meta(meta_json: &str, used: &[UsedMemoryRef]) -> Result<String> {
+    let mut meta: serde_json::Map<String, serde_json::Value> =
+        serde_json::from_str(meta_json).map_err(|_| s::INVALID)?;
+    let recalled: Vec<i64> = used
+        .iter()
+        .filter(|u| u.memory_kind == "event")
+        .filter_map(|u| u.memory_id.parse::<i64>().ok())
+        .collect();
+    if recalled.is_empty() {
+        meta.remove("recalled");
+    } else {
+        meta.insert("recalled".into(), serde_json::json!(recalled));
+    }
+    Ok(serde_json::Value::Object(meta).to_string())
+}
+
 pub fn record(
     tx: &Transaction<'_>,
     target: &GenerationTarget<'_>,
@@ -23,7 +52,7 @@ pub fn record(
         GenerationTarget::Event(e) => {
             let mut stmt =
                 tx.prepare_cached("INSERT INTO memory_generation_usages VALUES(?,?,?,?,?,?,?)")?;
-            for u in used {
+            for u in used.iter().filter(|u| u.memory_kind != "event") {
                 stmt.execute(params![
                     e.story_id,
                     e.seq,
@@ -38,7 +67,7 @@ pub fn record(
         GenerationTarget::Draft(id) => {
             let mut stmt =
                 tx.prepare_cached("INSERT INTO held_draft_memory_usages VALUES(?,?,?,?,?,?)")?;
-            for u in used {
+            for u in used.iter().filter(|u| u.memory_kind != "event") {
                 stmt.execute(params![
                     id,
                     u.position,
@@ -52,6 +81,35 @@ pub fn record(
     }
     Ok(())
 }
+
+pub fn replace_for_event(
+    tx: &Transaction<'_>,
+    event: &s::EventRecord,
+    used: &[UsedMemoryRef],
+) -> Result<()> {
+    tx.execute(
+        "DELETE FROM memory_generation_usages WHERE story_id=? AND event_seq=?",
+        params![event.owner_story_id, event.seq],
+    )?;
+    record(tx, &GenerationTarget::Event(event), used)
+}
+
+fn format_event_label(actor_name: Option<&str>, body: &str, max_chars: usize) -> String {
+    let clean = s::strip_hidden_tags(body);
+    let collapsed = clean.split_whitespace().collect::<Vec<_>>().join(" ");
+    let whole = match actor_name.filter(|n| !n.trim().is_empty()) {
+        Some(name) => format!("{name}: {collapsed}"),
+        None => collapsed,
+    };
+    let mut chars = whole.chars();
+    let head: String = chars.by_ref().take(max_chars).collect();
+    if chars.next().is_some() {
+        format!("{head}…")
+    } else {
+        head
+    }
+}
+
 pub fn used_for_event(tx: &Transaction<'_>, story: &str, seq: i64) -> Result<Vec<UsedMemoryRef>> {
     s::story(tx, story)?;
     let e = s::winner(tx, story, seq)?;
@@ -71,7 +129,33 @@ pub fn used_for_event(tx: &Transaction<'_>, story: &str, seq: i64) -> Result<Vec
             story_date: r.get(4)?,
         })
     })?;
-    Ok(rows.collect::<rusqlite::Result<_>>()?)
+    let mut out: Vec<UsedMemoryRef> = rows.collect::<rusqlite::Result<_>>()?;
+    if let Ok(meta) = serde_json::from_str::<serde_json::Value>(&e.meta_json) {
+        if let Some(seqs) = meta["recalled"].as_array() {
+            let mut next_pos = out.last().map_or(0, |u| u.position + 1);
+            for rseq in seqs.iter().filter_map(serde_json::Value::as_i64) {
+                let Ok(ev) = s::winner(tx, story, rseq) else {
+                    continue;
+                };
+                if ev.deleted || ev.purged {
+                    continue;
+                }
+                out.push(UsedMemoryRef {
+                    position: next_pos,
+                    memory_kind: "event".into(),
+                    memory_id: rseq.to_string(),
+                    label: format_event_label(
+                        ev.actor_name.as_deref(),
+                        &ev.body,
+                        EVENT_LABEL_CHARS,
+                    ),
+                    story_date: s::story_date(ev.at_ms),
+                });
+                next_pos += 1;
+            }
+        }
+    }
+    Ok(out)
 }
 
 /// Longer ones first, so that the whole particle comes off.
@@ -255,6 +339,200 @@ fn joined(parts: &[&str], by: &str) -> String {
     said.join(by)
 }
 
+fn contains_ascii_ci(haystack: &[u8], needle: &[u8]) -> bool {
+    !needle.is_empty()
+        && haystack.len() >= needle.len()
+        && haystack
+            .windows(needle.len())
+            .any(|w| w.eq_ignore_ascii_case(needle))
+}
+
+struct Needles {
+    hangul: Vec<String>,
+    ascii: Vec<(Vec<u8>, Option<Vec<u8>>)>,
+    other: Vec<String>,
+}
+
+impl Needles {
+    fn from_terms(wanted: &HashSet<String>) -> Self {
+        let mut hangul = Vec::new();
+        let mut ascii = Vec::new();
+        let mut other = Vec::new();
+        for term in wanted {
+            if term.is_empty() {
+                continue;
+            }
+            if term.starts_with(is_hangul) {
+                hangul.push(term.clone());
+            } else if term.is_ascii() {
+                let alt = term.strip_suffix('i').filter(|p| !p.is_empty()).map(|p| {
+                    let mut y = p.as_bytes().to_vec();
+                    y.push(b'y');
+                    y
+                });
+                ascii.push((term.as_bytes().to_vec(), alt));
+            } else {
+                other.push(term.clone());
+            }
+        }
+        Self {
+            hangul,
+            ascii,
+            other,
+        }
+    }
+
+    fn is_empty(&self) -> bool {
+        self.hangul.is_empty() && self.ascii.is_empty() && self.other.is_empty()
+    }
+
+    fn matches(&self, text: &str) -> bool {
+        if self.hangul.iter().any(|h| text.contains(h.as_str())) {
+            return true;
+        }
+        let bytes = text.as_bytes();
+        if self.ascii.iter().any(|(n, alt)| {
+            contains_ascii_ci(bytes, n) || alt.as_ref().is_some_and(|y| contains_ascii_ci(bytes, y))
+        }) {
+            return true;
+        }
+        if !self.other.is_empty() {
+            let lower = text.to_lowercase();
+            if self.other.iter().any(|o| lower.contains(o.as_str())) {
+                return true;
+            }
+        }
+        false
+    }
+
+    fn first_char_match(&self, text: &str) -> Option<usize> {
+        let mut best: Option<usize> = None;
+        let mut consider = |byte_idx: usize| {
+            let char_idx = text[..byte_idx].chars().count();
+            best = Some(best.map_or(char_idx, |b| b.min(char_idx)));
+        };
+        for h in &self.hangul {
+            if let Some(idx) = text.find(h.as_str()) {
+                consider(idx);
+            }
+        }
+        let bytes = text.as_bytes();
+        for (n, alt) in &self.ascii {
+            if !n.is_empty() && bytes.len() >= n.len() {
+                if let Some(idx) = bytes
+                    .windows(n.len())
+                    .position(|w| w.eq_ignore_ascii_case(n))
+                {
+                    if text.is_char_boundary(idx) {
+                        consider(idx);
+                    }
+                }
+            }
+            if let Some(y) = alt {
+                if bytes.len() >= y.len() {
+                    if let Some(idx) = bytes
+                        .windows(y.len())
+                        .position(|w| w.eq_ignore_ascii_case(y))
+                    {
+                        if text.is_char_boundary(idx) {
+                            consider(idx);
+                        }
+                    }
+                }
+            }
+        }
+        best
+    }
+}
+
+fn snippet_around(body: &str, needles: &Needles, max_chars: usize) -> String {
+    let collapsed = body.split_whitespace().collect::<Vec<_>>().join(" ");
+    let chars: Vec<char> = collapsed.chars().collect();
+    if chars.len() <= max_chars {
+        return collapsed;
+    }
+    let at = needles.first_char_match(&collapsed).unwrap_or(0);
+    let from = at
+        .saturating_sub(max_chars / 3)
+        .min(chars.len() - max_chars);
+    let end = (from + max_chars).min(chars.len());
+    let slice: String = chars[from..end].iter().collect();
+    match (from > 0, end < chars.len()) {
+        (true, true) => format!("…{slice}…"),
+        (true, false) => format!("…{slice}"),
+        (false, true) => format!("{slice}…"),
+        (false, false) => slice,
+    }
+}
+
+pub struct RawEventScope<'a> {
+    pub excluded: &'a HashSet<i64>,
+    pub viewers: &'a [String],
+    pub destination: &'a [String],
+    pub only_cast: Option<&'a HashSet<String>>,
+}
+
+pub fn find_raw_events(
+    tx: &Transaction<'_>,
+    story: &str,
+    query_texts: &[String],
+    words: &str,
+    scope: RawEventScope<'_>,
+) -> Result<Vec<RawEvent>> {
+    let mut wanted: HashSet<String> = query_texts.iter().flat_map(|t| terms(t)).collect();
+    wanted.extend(terms(words));
+    let needles = Needles::from_terms(&wanted);
+    if needles.is_empty() {
+        return Ok(Vec::new());
+    }
+    let candidates = s::scan_events_for_recall(
+        tx,
+        story,
+        scope.excluded,
+        scope.viewers,
+        scope.destination,
+        scope.only_cast,
+        |body| needles.matches(body),
+    )?;
+    if candidates.len() <= MAX_EVENT_CANDIDATES {
+        return Ok(candidates
+            .into_iter()
+            .map(|c| RawEvent {
+                seq: c.seq,
+                actor_name: c.actor_name,
+                at_ms: c.at_ms,
+                body: c.body,
+            })
+            .collect());
+    }
+    let abouts: Vec<HashSet<String>> = candidates.iter().map(|c| terms(&c.body)).collect();
+    let query = Query::new(query_texts, words, abouts.iter());
+    let mut scored: Vec<_> = candidates
+        .into_iter()
+        .zip(abouts)
+        .filter_map(|(c, about)| {
+            let score = query.score(&about);
+            (score > 0).then_some(((Reverse(score), Reverse(c.seq)), c))
+        })
+        .collect();
+    scored.sort_by_key(|a| a.0);
+    scored.truncate(MAX_EVENT_CANDIDATES);
+    Ok(scored
+        .into_iter()
+        .map(|(_, c)| RawEvent {
+            seq: c.seq,
+            actor_name: c.actor_name,
+            at_ms: c.at_ms,
+            body: c.body,
+        })
+        .collect())
+}
+
+pub fn has_matching_terms(text: &str, words: &str) -> bool {
+    let wanted = terms(words);
+    !wanted.is_empty() && !terms(text).is_disjoint(&wanted)
+}
+
 /// `words` are looked for besides what the corpus says.
 pub fn rank_and_format_memories(
     m: &MemorySnapshot,
@@ -262,17 +540,27 @@ pub fn rank_and_format_memories(
     words: &str,
     now: i64,
 ) -> Vec<Record> {
+    rank_and_format_with_events(m, &[], corpus, words, now)
+}
+
+pub fn rank_and_format_with_events(
+    m: &MemorySnapshot,
+    raw_events: &[RawEvent],
+    corpus: &[String],
+    words: &str,
+    now: i64,
+) -> Vec<Record> {
     let today = s::local_time(now).map(|t| t.date_naive());
     let mut found = vec![];
-    let mut add = |kind: &str,
-                   id: &str,
-                   priority: u8,
-                   pinned: bool,
-                   seq: i64,
-                   date: &str,
-                   label: &str,
-                   (who, head): (&str, &str),
-                   text: String| {
+    let make = |kind: &str,
+                id: &str,
+                priority: u8,
+                pinned: bool,
+                seq: i64,
+                date: &str,
+                label: &str,
+                (who, head): (&str, &str),
+                text: String| {
         let date = if date.is_empty() {
             m.origin_dates.get(&seq).map_or("", String::as_str)
         } else {
@@ -306,106 +594,181 @@ pub fn rank_and_format_memories(
             promise: priority == PROMISE && !pinned,
             order: 0,
         };
-        found.push((priority, seq, about, record));
+        (priority, seq, about, record)
     };
-    for n in &m.short_term_notes {
-        if !n.suppressed && n.status == "active" {
-            add(
-                "short_term_note",
-                &n.id,
-                2,
-                n.pinned,
-                n.origin_seq,
-                "",
-                &n.note_key,
-                ("", "Notes"),
-                joined(&[&n.note_key, &n.body], ": "),
-            );
-        }
-    }
-    for f in &m.world_facts {
-        if !f.suppressed && f.status == "ongoing" {
-            add(
-                "world_fact",
-                &f.id,
-                if f.kind == "promise" { PROMISE } else { 2 },
-                f.pinned,
-                f.origin_seq,
-                &f.story_date,
-                &f.title,
-                (
+    {
+        let mut add = |kind: &str,
+                       id: &str,
+                       priority: u8,
+                       pinned: bool,
+                       seq: i64,
+                       date: &str,
+                       label: &str,
+                       head: (&str, &str),
+                       text: String| {
+            found.push(make(
+                kind, id, priority, pinned, seq, date, label, head, text,
+            ));
+        };
+        for n in &m.short_term_notes {
+            if !n.suppressed && n.status == "active" {
+                add(
+                    "short_term_note",
+                    &n.id,
+                    2,
+                    n.pinned,
+                    n.origin_seq,
                     "",
-                    if f.kind == "promise" {
-                        "Open promises"
-                    } else {
-                        "Facts"
-                    },
-                ),
-                joined(&[&f.title, &f.detail], ": "),
-            );
+                    &n.note_key,
+                    ("", "Notes"),
+                    joined(&[&n.note_key, &n.body], ": "),
+                );
+            }
         }
-    }
-    for b in &m.beliefs {
-        if !b.suppressed && b.status == "active" {
+        for f in &m.world_facts {
+            if !f.suppressed && f.status == "ongoing" {
+                add(
+                    "world_fact",
+                    &f.id,
+                    if f.kind == "promise" { PROMISE } else { 2 },
+                    f.pinned,
+                    f.origin_seq,
+                    &f.story_date,
+                    &f.title,
+                    (
+                        "",
+                        if f.kind == "promise" {
+                            "Open promises"
+                        } else {
+                            "Facts"
+                        },
+                    ),
+                    joined(&[&f.title, &f.detail], ": "),
+                );
+            }
+        }
+        for b in &m.beliefs {
+            if !b.suppressed && b.status == "active" {
+                add(
+                    "character_belief",
+                    &b.id,
+                    3,
+                    b.pinned,
+                    b.origin_seq,
+                    "",
+                    &b.topic_key,
+                    (&b.owner_id, "believes"),
+                    format!("{}: {}", b.topic_key, joined(&[&b.value, &b.detail], ". ")),
+                );
+            }
+        }
+        for b in &m.shared_beliefs {
             add(
-                "character_belief",
-                &b.id,
+                "shared_belief",
+                &b.topic_key,
                 3,
-                b.pinned,
-                b.origin_seq,
+                false,
+                0,
                 "",
                 &b.topic_key,
-                (&b.owner_id, "believes"),
-                format!("{}: {}", b.topic_key, joined(&[&b.value, &b.detail], ". ")),
+                ("", "What everyone here believes"),
+                joined(&[&b.topic_key, &b.value], ": "),
             );
         }
+        for c in &m.character_memories {
+            if !c.suppressed && c.status == "active" {
+                add(
+                    "character_memory",
+                    &c.id,
+                    3,
+                    c.pinned,
+                    c.origin_seq,
+                    &c.story_date,
+                    &c.topic_key,
+                    (&c.owner_id, "remembers"),
+                    match joined(&[&c.emotion, &c.tension], "; ") {
+                        felt if felt.is_empty() => c.summary.clone(),
+                        felt => format!("{} ({felt})", c.summary),
+                    },
+                );
+            }
+        }
+        for item in m.episodes.iter().chain(&m.arc_blocks) {
+            let v = &item.version;
+            if !v.suppressed && v.status == "active" {
+                add(
+                    &v.kind,
+                    &v.id,
+                    3,
+                    v.pinned,
+                    item.end_seq,
+                    &item.story_date,
+                    &item.title,
+                    ("", "What happened"),
+                    joined(&[&item.title, &item.summary], ": "),
+                );
+            }
+        }
     }
-    for b in &m.shared_beliefs {
-        add(
-            "shared_belief",
-            &b.topic_key,
+    let raw_to_add = if !raw_events.is_empty() {
+        let mut focus_terms: HashSet<String> =
+            corpus.last().map_or_else(HashSet::new, |s| terms(s));
+        focus_terms.extend(terms(words));
+        let needles = Needles::from_terms(&focus_terms);
+        let event_abouts: Vec<HashSet<String>> = raw_events
+            .iter()
+            .map(|ev| match &ev.actor_name {
+                Some(who) => terms(&format!("{who} {}", ev.body)),
+                None => terms(&ev.body),
+            })
+            .collect();
+        let focus_corpus: Vec<String> = corpus.last().cloned().into_iter().collect();
+        let existing_abouts: Vec<&HashSet<String>> =
+            found.iter().map(|(_, _, about, _)| about).collect();
+        let event_query = Query::new(
+            &focus_corpus,
+            words,
+            existing_abouts.into_iter().chain(event_abouts.iter()),
+        );
+        let mut matched_events: Vec<_> = raw_events
+            .iter()
+            .zip(event_abouts)
+            .filter_map(|(ev, about)| {
+                let score = event_query.score(&about);
+                (score > 0).then_some(((Reverse(score), Reverse(ev.seq)), ev))
+            })
+            .collect();
+        matched_events.sort_by_key(|a| a.0);
+        matched_events.truncate(MAX_RECALLED_EVENTS);
+        matched_events
+            .into_iter()
+            .map(|(_, ev)| {
+                let date = s::story_date(ev.at_ms);
+                let snippet = snippet_around(&ev.body, &needles, EVENT_SNIPPET_CHARS);
+                let line_text = match ev.actor_name.as_deref().filter(|n| !n.trim().is_empty()) {
+                    Some(name) => format!("{name}: {snippet}"),
+                    None => snippet,
+                };
+                let label =
+                    format_event_label(ev.actor_name.as_deref(), &ev.body, EVENT_LABEL_CHARS);
+                (ev.seq, date, label, line_text)
+            })
+            .collect::<Vec<_>>()
+    } else {
+        Vec::new()
+    };
+    for (seq, date, label, line_text) in raw_to_add {
+        found.push(make(
+            "event",
+            &seq.to_string(),
             3,
             false,
-            0,
-            "",
-            &b.topic_key,
-            ("", "What everyone here believes"),
-            joined(&[&b.topic_key, &b.value], ": "),
-        );
-    }
-    for c in &m.character_memories {
-        if !c.suppressed && c.status == "active" {
-            add(
-                "character_memory",
-                &c.id,
-                3,
-                c.pinned,
-                c.origin_seq,
-                &c.story_date,
-                &c.topic_key,
-                (&c.owner_id, "remembers"),
-                match joined(&[&c.emotion, &c.tension], "; ") {
-                    felt if felt.is_empty() => c.summary.clone(),
-                    felt => format!("{} ({felt})", c.summary),
-                },
-            );
-        }
-    }
-    for item in m.episodes.iter().chain(&m.arc_blocks) {
-        let v = &item.version;
-        if !v.suppressed && v.status == "active" {
-            add(
-                &v.kind,
-                &v.id,
-                3,
-                v.pinned,
-                item.end_seq,
-                &item.story_date,
-                &item.title,
-                ("", "What happened"),
-                joined(&[&item.title, &item.summary], ": "),
-            );
-        }
+            seq,
+            &date,
+            &label,
+            ("", "Earlier conversation"),
+            line_text,
+        ));
     }
     let query = Query::new(corpus, words, found.iter().map(|(_, _, about, _)| about));
     let mut ranked: Vec<_> = found

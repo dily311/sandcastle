@@ -224,8 +224,9 @@ fn pictures_of(e: &s::EventRecord) -> Vec<String> {
 
 /// The words of an entry without marks and cards. Phone tags stay, because the screen has words for them in its own language.
 pub fn plain(body: &str, most: usize) -> String {
+    let stripped = tavern::strip_variables(body);
     let mut out = String::new();
-    let (mut length, mut rest) = (0, body);
+    let (mut length, mut rest) = (0, stripped.as_str());
     let mut gap = false;
     while let Some(c) = rest.chars().next() {
         if length >= most {

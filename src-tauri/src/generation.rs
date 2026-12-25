@@ -118,6 +118,7 @@ impl TaskCompletionObserver for BudgetReconciliationObserver {
 }
 
 pub async fn initialize(mgr: &Arc<TaskManager>, store: &StoryStore) -> s::Result<()> {
+    let _ = store.tasks.set(Arc::downgrade(mgr));
     let db = &store.db;
     let generation = db
         .execute_control_read(|tx| Ok(tx.query_row("SELECT restore_generation FROM story_meta WHERE id=1", [], |r| r.get::<_, i64>(0))?))
@@ -215,6 +216,7 @@ fn ensure(tx: &Tx<'_>, spec: &GenerateTaskSpecV1) -> s::Result<(String, Option<i
 }
 pub async fn admit(store: &StoryStore, mgr: &Arc<TaskManager>, spec: GenerateTaskSpecV1) -> Result<task_core::SubmitResult, IpcErrorV1> {
     let spec = validate(spec)?;
+    memory_jobs::cancel_pending_auto_extract(store, mgr).await;
     let store = &store.operation().await;
     let mut check = spec.clone();
     store
@@ -322,6 +324,7 @@ pub async fn catalog(store: &StoryStore, id: String) -> s::Result<(p::ProviderPr
 }
 struct GenerationSnapshot {
     recall: prompt::Recall,
+    notes_enabled: bool,
     viewers: Vec<String>,
     spec: GenerateTaskSpecV1,
     clock: s::ClockConfig,
@@ -444,7 +447,7 @@ impl GenerationSnapshot {
         };
         Ok((reason, seq))
     }
-    fn commit(mut self, tx: &Tx<'_>, completion: Completion) -> s::Result<String> {
+    fn commit(mut self, tx: &Tx<'_>, completion: Completion) -> s::Result<(String, bool)> {
         let Completion {
             task,
             attempt,
@@ -476,7 +479,9 @@ impl GenerationSnapshot {
             .record(tx, &self.spec.story_id, &format!("attempt:{attempt}"))
             .map_err(provider_error)?;
         let mut event = event(&self.spec, text, Some(&attempt));
-        event.meta_json = reasoning.map(|r| r.keep("{}", false)).transpose()?;
+        let base_meta = reasoning.map(|r| r.keep("{}", false)).transpose()?.unwrap_or_else(|| "{}".into());
+        let with_recalled = memory_core::recall::keep_recalled_meta(&base_meta, &self.recall.used_memories)?;
+        event.meta_json = (with_recalled != "{}").then_some(with_recalled);
         if self.spec.channel == "scene" && self.spec.speaker_ids.len() > 1 && s::story_host(tx, &self.spec.story_id)?.is_some() {
             event.actor_id = None;
         }
@@ -497,6 +502,9 @@ impl GenerationSnapshot {
             )
         } else {
             committed = s::append_event(tx, event)?;
+            if self.notes_enabled {
+                memory_core::apply_event_notes(tx, &committed)?;
+            }
             (
                 GenerateOutcomePayloadV1::Committed {
                     event_uid: committed.uid.clone(),
@@ -515,9 +523,10 @@ impl GenerationSnapshot {
             };
             d.save(tx, &self.spec.story_id, draft, i)?;
         }
+        let is_committed = matches!(target, s::GenerationTarget::Event(_));
         memory_core::recall::record(tx, &target, &self.recall.used_memories)?;
         s::insert_receipt(tx, &task, &self.spec.request_id, &attempt, target, &result)?;
-        Ok(result)
+        Ok((result, is_committed))
     }
 }
 struct Completion {
@@ -649,9 +658,16 @@ impl GenerateTaskExecutor {
             amount,
             usage,
         };
-        let result = db.execute_control_write(move |tx| snapshot.commit(tx, completion)).await?;
+        let auto_story = snapshot.spec.story_id.clone();
+        let auto_channel = snapshot.spec.channel.clone();
+        let auto_profile = snapshot.spec.profile_id.clone();
+        let auto_model = snapshot.spec.model_override.clone();
+        let (result, committed) = db.execute_control_write(move |tx| snapshot.commit(tx, completion)).await?;
         ctx.hit_failpoint("after_generation_receipt");
         ctx.finalize_completed_now(result).await.map_err(|e| Domain(e.code()))?;
+        if committed {
+            memory_jobs::maybe_auto_extract(store, &auto_story, &auto_channel, Some(&auto_profile), auto_model.as_deref()).await;
+        }
         Ok(ExecutorOutcome::AlreadyFinalized)
     }
 }
@@ -838,12 +854,30 @@ async fn generate_once(adapter: &dyn ProviderAdapter, prepared: &Prepared, ctx: 
         false,
     )
     .text;
+    let visible_text = tavern::strip_variables(&text);
+    if !text.trim().is_empty() && visible_text.trim().is_empty() && dispatches.is_empty() {
+        if !thought.is_empty() {
+            ctx.report_progress(chunks, Some(chunks), thought.clone());
+            let _ = ctx.save_checkpoint(thought).await;
+            return Ok(Reply {
+                text: String::new(),
+                dispatches: vec![],
+                usage,
+                reasoning: None,
+                unanswered: true,
+            });
+        }
+        return Err(p::ProviderCallError {
+            error: p::ProviderError::Stream,
+            billing_certainty: p::BillingCertainty::Uncertain,
+        });
+    }
     let reasoning = (shown_thoughts && !thought.is_empty()).then(|| Reasoning {
         text: thought.clone(),
         ms: thought_for.unwrap_or_else(|| began.elapsed()).as_millis() as u64,
     });
     let shown = reasoning.as_ref().map_or_else(String::new, |r| r.text.clone());
-    ctx.report_reply(chunks, Some(chunks), tavern::strip_variables(&text), shown);
+    ctx.report_reply(chunks, Some(chunks), visible_text, shown);
     Ok(Reply {
         text,
         dispatches,

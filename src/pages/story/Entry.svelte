@@ -3,6 +3,7 @@
 	import type { CardNodeV1 as Node, EventRecordV1_Serialize as StoryEvent } from "$/lib/bindings";
 	import type { Bookmark } from "$/app/marks.svelte";
 	import { CAUGHT_UP, PRESENCE } from "$/app/people";
+	import { stripTags } from "$/app/side/moments";
 	import { useApp } from "$/app/state.svelte";
 	import { language, t } from "$/i18n/index.svelte";
 	import Icon from "$/ui/Icon.svelte";
@@ -73,7 +74,7 @@
 			{#if editing}{@render editor()}
 			{:else}
 				{#if thought}<Thoughts {...thought} />{/if}
-				<div class="body" {@attach highlight}>{#if translation !== null}<Markdown text={translation} />{:else if nodes && !addition}<Rendered {nodes} actorId={event.actorId} {answer} {onchoose} />{:else}<Markdown text={addition ? `${event.body} ${addition}` : event.body} />{/if}</div>
+				<div class="body" {@attach highlight}>{#if translation !== null}<Markdown text={translation} />{:else if nodes && !addition}<Rendered {nodes} actorId={event.actorId} {answer} {onchoose} />{:else}<Markdown text={stripTags(addition ? `${event.body} ${addition}` : event.body)} />{/if}</div>
 			{/if}
 			{#if translation !== null}<p class="translated">{t("entry.translated")}</p>{/if}
 			{#if pictures.length || drawn.length}<div class="pictures">{#each pictures as sha, i (i)}<Picture sha256={sha} />{/each}{#each drawn as one (one.seq)}<Picture sha256={one.sha256} />{/each}</div>{/if}

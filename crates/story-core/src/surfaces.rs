@@ -618,9 +618,10 @@ impl CaughtUp {
     pub fn all_know(&self, people: &[String], seq: i64, heard: &[String]) -> bool {
         people.iter().all(|person| {
             heard.contains(person)
-                || self.0.get(person).is_some_and(|(upto, teller)| {
-                    seq < *upto && teller.as_ref().is_none_or(|t| heard.contains(t))
-                })
+                || (!heard.is_empty()
+                    && self.0.get(person).is_some_and(|(upto, teller)| {
+                        seq < *upto && teller.as_ref().is_none_or(|t| heard.contains(t))
+                    }))
         })
     }
 }

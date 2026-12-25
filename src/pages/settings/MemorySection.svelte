@@ -12,8 +12,18 @@
 	const app = useApp();
 	const FEWEST = 5;
 	const MOST = 10;
+	const MIN_EVERY = 5;
+	const MAX_EVERY = 200;
 	const recent = $derived(app.settings?.chapterRecent ?? 8);
-	const keys = ["memoryQuery", "memoryExtract", "memoryCompress", "chapterSummary"] as const;
+	const extractEvery = $derived(app.settings?.memoryExtractEvery ?? 30);
+	const keys = ["memoryQuery", "recall", "notes", "memoryExtract", "memoryCompress", "chapterSummary"] as const;
+
+	function changeEvery(e: Event & { currentTarget: HTMLInputElement }) {
+		const parsed = Math.round(Number(e.currentTarget.value));
+		const next = Number.isFinite(parsed) ? Math.min(MAX_EVERY, Math.max(MIN_EVERY, parsed)) : extractEvery;
+		e.currentTarget.value = String(next);
+		void app.change({ memoryExtractEvery: next });
+	}
 </script>
 
 <Section title={t("settings.memory")} lead={t("settings.memoryLead")}>
@@ -28,6 +38,12 @@
 						<IconButton icon="up" label={t("chapters.more")} disabled={recent >= MOST} onclick={() => app.change({ chapterRecent: recent + 1 })} />
 					</div>
 				</Row>
+				<Row label={t("settings.memoryAutoExtract")} help={t("settings.memoryAutoExtractHelp")}><Switch label={t("settings.memoryAutoExtract")} checked={app.settings.memoryAutoExtract} onchange={memoryAutoExtract => app.change({ memoryAutoExtract })} /></Row>
+				{#if app.settings.memoryAutoExtract}
+					<Row label={t("settings.memoryExtractEvery")} help={t("settings.memoryExtractEveryHelp", { count: String(extractEvery) })}>
+						<input class="count" type="number" min={MIN_EVERY} max={MAX_EVERY} step="1" aria-label={t("settings.memoryExtractEvery")} value={extractEvery} onchange={changeEvery} />
+					</Row>
+				{/if}
 			{/if}
 		</Group>
 	{/if}
@@ -51,5 +67,17 @@
 	}
 	.steps :global(button:disabled) {
 		opacity: 0.3;
+	}
+	.count {
+		width: 5rem;
+		height: var(--control-height);
+		padding: 0 var(--space-3);
+		border: 0;
+		border-radius: var(--radius-sm);
+		background: var(--field, var(--bg-main));
+		color: var(--text-primary);
+		font-size: var(--fs-body);
+		font-variant-numeric: tabular-nums;
+		text-align: right;
 	}
 </style>

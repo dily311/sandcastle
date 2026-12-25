@@ -278,6 +278,9 @@ export type AppSettingsPatchV1_Deserialize = {
 	externalMedia?: boolean | null,
 	windowFrame?: boolean | null,
 	memorySummaries?: boolean | null,
+	memoryAutoExtract?: boolean | null,
+	/**  From 5 to 200. */
+	memoryExtractEvery?: number | null,
 	/**  An empty profile id clears it. */
 	memoryModel?: MemoryModelV1_Deserialize | null,
 	/**  From 5 to 10. */
@@ -310,6 +313,9 @@ export type AppSettingsPatchV1_Serialize = {
 	externalMedia: boolean | null,
 	windowFrame: boolean | null,
 	memorySummaries: boolean | null,
+	memoryAutoExtract: boolean | null,
+	/**  From 5 to 200. */
+	memoryExtractEvery: number | null,
 	/**  An empty profile id clears it. */
 	memoryModel: MemoryModelV1_Serialize | null,
 	/**  From 5 to 10. */
@@ -349,6 +355,10 @@ export type AppSettingsV1_Deserialize = {
 	windowFrame?: boolean,
 	/**  Gathers and joins memories, and tells the model what they and the chapter summaries say. */
 	memorySummaries?: boolean,
+	/**  Automatically runs `memory_extract` in the background once enough unextracted messages accumulate. */
+	memoryAutoExtract?: boolean,
+	/**  Unextracted message count in a channel before automatic extraction triggers after a reply. */
+	memoryExtractEvery?: number,
 	memoryModel?: MemoryModelV1_Deserialize | null,
 	/**  How many of the latest entries of a summarized chapter are still sent whole. */
 	chapterRecent?: number,
@@ -385,6 +395,10 @@ export type AppSettingsV1_Serialize = {
 	windowFrame: boolean,
 	/**  Gathers and joins memories, and tells the model what they and the chapter summaries say. */
 	memorySummaries: boolean,
+	/**  Automatically runs `memory_extract` in the background once enough unextracted messages accumulate. */
+	memoryAutoExtract: boolean,
+	/**  Unextracted message count in a channel before automatic extraction triggers after a reply. */
+	memoryExtractEvery: number,
 	memoryModel: MemoryModelV1_Serialize | null,
 	/**  How many of the latest entries of a summarized chapter are still sent whole. */
 	chapterRecent: number,
@@ -4451,6 +4465,8 @@ export type UtilityPromptsPatchV1_Deserialize = {
 	memoryExtract?: string | null,
 	memoryCompress?: string | null,
 	memoryQuery?: string | null,
+	recall?: string | null,
+	notes?: string | null,
 	proactiveDm?: string | null,
 	handoffRecap?: string | null,
 	ghostwrite?: string | null,
@@ -4479,6 +4495,8 @@ export type UtilityPromptsPatchV1_Serialize = {
 	memoryExtract: string | null,
 	memoryCompress: string | null,
 	memoryQuery: string | null,
+	recall: string | null,
+	notes: string | null,
 	proactiveDm: string | null,
 	handoffRecap: string | null,
 	ghostwrite: string | null,
@@ -4510,6 +4528,10 @@ export type UtilityPromptsV1_Deserialize = {
 	memoryCompress?: string,
 	/**  Asks for words that find memories. The latest entries follow. */
 	memoryQuery?: string,
+	/**  Lets the reply hesitate and ask for a lookup in the next turn via `<recall>...</recall>`. */
+	recall?: string,
+	/**  Lets the reply record or close short-term notes via `<note ...>...</note>`. */
+	notes?: string,
 	proactiveDm?: string,
 	handoffRecap?: string,
 	ghostwrite?: string,
@@ -4552,6 +4574,10 @@ export type UtilityPromptsV1_Serialize = {
 	memoryCompress: string,
 	/**  Asks for words that find memories. The latest entries follow. */
 	memoryQuery: string,
+	/**  Lets the reply hesitate and ask for a lookup in the next turn via `<recall>...</recall>`. */
+	recall: string,
+	/**  Lets the reply record or close short-term notes via `<note ...>...</note>`. */
+	notes: string,
 	proactiveDm: string,
 	handoffRecap: string,
 	ghostwrite: string,

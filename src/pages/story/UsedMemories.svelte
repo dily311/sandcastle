@@ -16,14 +16,23 @@
 			error => showError(t("error.load"), error),
 		);
 	});
-	const kinds: Record<string, string> = { short_term_note: t("memory.recent"), world_fact: t("memory.knowledge"), character_belief: t("memory.knowledge"), shared_belief: t("memory.knowledge"), character_memory: t("memory.feelings"), episode: t("memory.summaries"), arc: t("memory.summaries"), arc_block: t("memory.summaries") };
+	const kinds: Record<string, string> = { short_term_note: t("memory.recent"), world_fact: t("memory.knowledge"), character_belief: t("memory.knowledge"), shared_belief: t("memory.knowledge"), character_memory: t("memory.feelings"), episode: t("memory.summaries"), arc: t("memory.summaries"), arc_block: t("memory.summaries"), event: t("memory.talk") };
 </script>
 
 <Dialog title={t("entry.memories")} {onclose}>
 	{#if used?.length}
 		<ul>
 			{#each used as memory (memory.position)}
-				<li><span>{memory.label}</span><small>{[kinds[memory.memoryKind], memory.storyDate].filter(Boolean).join(" · ")}</small></li>
+				{@const detail = [kinds[memory.memoryKind], memory.storyDate].filter(Boolean).join(" · ")}
+				<li>
+					{#if memory.memoryKind === "event"}
+						<button type="button" onclick={() => (onclose(), app.show(story.id, memory.memoryId))}>
+							<span>{memory.label}</span><small>{detail}</small>
+						</button>
+					{:else}
+						<span>{memory.label}</span><small>{detail}</small>
+					{/if}
+				</li>
 			{/each}
 		</ul>
 		<p>{t("entry.memoriesHelp")}</p>
@@ -44,13 +53,25 @@
 		overflow-y: auto;
 		list-style: none;
 	}
-	li {
+	li:not(:has(button)),
+	li > button {
 		display: flex;
 		flex-direction: column;
+		width: 100%;
 		padding: var(--space-2) var(--space-3);
+		border: 0;
 		border-radius: var(--radius-sm);
 		background: var(--bg-sunken);
+		color: inherit;
+		font: inherit;
 		font-size: var(--fs-secondary);
+		text-align: left;
+	}
+	li > button {
+		cursor: pointer;
+	}
+	li > button:hover {
+		background: var(--bg-hover);
 	}
 	small,
 	p {

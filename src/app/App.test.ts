@@ -751,10 +751,11 @@ describe("앱 뼈대", () => {
 	});
 
 	describe("메시지 메뉴", () => {
-		async function open() {
+		async function open(prepare?: (commands: ReturnType<typeof createMockTransport>["commands"]) => Promise<unknown>) {
 			history.replaceState(null, "", "#/story/story-root");
 			const transport = createMockTransport();
 			await transport.commands.storyAddCastMemberV1("story-root", "person-yuna");
+			await prepare?.(transport.commands);
 			render(App, { transport });
 			await nav();
 			const main = within(screen.getByRole("main"));
@@ -825,6 +826,52 @@ describe("앱 뼈대", () => {
 			await choose("삭제");
 			await fireEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "삭제" }));
 			await waitFor(() => expect(main.queryByText(/meet at the bookstore/)).toBeNull());
+		});
+
+		it("이 응답에 쓴 기억에 찾은 옛 대화가 나오고, 누르면 그 자리로 간다", async () => {
+			const { transport, main } = await open(c =>
+				c.storyAppendEventV1({ storyId: "story-root", channel: "scene", kind: "assistant", actorId: "person-yuna", audienceIds: ["person-me", "person-yuna"], body: "달빛서점이었지." }),
+			);
+			vi.spyOn(transport.commands, "memoryGetUsedForEventV1").mockResolvedValueOnce([
+				{ position: 0, memoryKind: "event", memoryId: "1", label: "Me: Let's meet at the bookstore at 3pm.", storyDate: "2026-03-01" },
+			]);
+			await fireEvent.click(await main.findByRole("button", { name: "Yuna 메시지 메뉴" }));
+			await fireEvent.click(await main.findByRole("menuitem", { name: "이 응답에 쓴 기억" }));
+			const dialog = within(await screen.findByRole("dialog", { name: "이 응답에 쓴 기억" }));
+			expect(await dialog.findByText(/옛 대화/)).toBeInTheDocument();
+			await fireEvent.click(dialog.getByRole("button", { name: /Let's meet at the bookstore/ }));
+			expect(screen.queryByRole("dialog", { name: "이 응답에 쓴 기억" })).toBeNull();
+			await waitFor(() => expect(main.getByText(/meet at the bookstore/).closest("[data-seq]")).toHaveClass("marked"));
+		});
+
+		it("답에 적힌 <note>와 <recall>은 본문과 목차에 보이지 않고, 설정에서 지시문을 고칠 수 있다", async () => {
+			const { main } = await open(async c => {
+				await c.storyAppendEventV1({
+					storyId: "story-root",
+					channel: "scene",
+					kind: "assistant",
+					actorId: "person-yuna",
+					audienceIds: ["person-me", "person-yuna"],
+					body: "달빛서점에서 보자.\n<recall>first meeting, 서점</recall>\n<note kind=\"turn\" key=\"spoiler\">민지가 곧 배신한다.</note>",
+				});
+			});
+			expect(await main.findByText("달빛서점에서 보자.")).toBeInTheDocument();
+			expect(main.queryByText(/민지가 곧 배신한다/)).toBeNull();
+			expect(main.queryByText(/first meeting/)).toBeNull();
+
+			const side = within(screen.getByRole("complementary", { name: "이야기 정보" }));
+			await fireEvent.click(side.getByRole("tab", { name: "목차" }));
+			const chapterList = within(await side.findByRole("region", { name: "시작" }));
+			expect(await chapterList.findByText(/달빛서점에서 보자/)).toBeInTheDocument();
+			expect(chapterList.queryByText(/민지가 곧 배신한다/)).toBeNull();
+			expect(chapterList.queryByText(/first meeting/)).toBeNull();
+
+			cleanup();
+			const transport = createMockTransport();
+			history.replaceState(null, "", "#/settings/memory");
+			render(App, { transport });
+			expect(await screen.findByText("기억 떠올리기 (<recall>)")).toBeInTheDocument();
+			expect(await screen.findByText("자동 메모 (<note>)")).toBeInTheDocument();
 		});
 	});
 
@@ -1169,6 +1216,32 @@ describe("앱 뼈대", () => {
 			await waitFor(async () => expect((await transport.commands.appSettingsGetV1()).chapterRecent).toBe(9));
 		});
 
+		it("자동 기억 정리를 켜고 미정리 메시지 기준을 바꿀 수 있다", async () => {
+			const transport = createMockTransport();
+			history.replaceState(null, "", "#/settings/memory");
+			render(App, { transport });
+			const initial = await transport.commands.appSettingsGetV1();
+			expect(initial.memoryAutoExtract).toBe(false);
+			expect(initial.memoryExtractEvery).toBe(30);
+
+			const toggle = await screen.findByRole("switch", { name: "자동 기억 정리" });
+			expect(toggle).not.toBeChecked();
+			expect(screen.queryByRole("spinbutton", { name: "자동 정리 기준 메시지 수" })).toBeNull();
+
+			await fireEvent.click(toggle);
+			await waitFor(async () => expect((await transport.commands.appSettingsGetV1()).memoryAutoExtract).toBe(true));
+
+			const count = await screen.findByRole("spinbutton", { name: "자동 정리 기준 메시지 수" });
+			expect(count).toHaveValue(30);
+			await fireEvent.input(count, { target: { value: "20" } });
+			await fireEvent.change(count);
+			await waitFor(async () => expect((await transport.commands.appSettingsGetV1()).memoryExtractEvery).toBe(20));
+
+			await fireEvent.click(screen.getByRole("switch", { name: "자동 기억 정리" }));
+			await waitFor(async () => expect((await transport.commands.appSettingsGetV1()).memoryAutoExtract).toBe(false));
+			expect(screen.queryByRole("spinbutton", { name: "자동 정리 기준 메시지 수" })).toBeNull();
+		});
+
 		it("기억 보조 모델을 고르면 기억 정리도 그 모델이 하고, 다시 끌 수 있다", async () => {
 			const transport = createMockTransport();
 			const small = await transport.commands.providerUpsertProfileV1({ name: "작은 공급자", providerKind: "fake", baseUrl: null, defaultModel: "small-1", maxContextTokens: 32000, maxOutputTokens: 1000, enabled: true });
@@ -1195,8 +1268,16 @@ describe("앱 뼈대", () => {
 			cleanup();
 
 			history.replaceState(null, "", "#/settings/memory");
+			let release!: () => void;
+			const originalSet = transport.commands.appSettingsSetV1;
+			vi.spyOn(transport.commands, "appSettingsSetV1").mockImplementationOnce(
+				patch => new Promise(resolve => (release = () => resolve(originalSet(patch)))),
+			);
 			render(App, { transport });
+			expect(await screen.findByRole("textbox", { name: "모델" })).toBeInTheDocument();
 			await choose(/사용 안 함/);
+			expect(screen.queryByRole("textbox", { name: "모델" })).toBeNull();
+			release();
 			await waitFor(async () => expect(await saved()).toBeNull());
 		});
 

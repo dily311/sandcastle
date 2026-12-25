@@ -1,3 +1,4 @@
+import { stripTags } from "$/app/side/moments";
 import type { commands, EventRecordV1_Serialize as StoryEvent, PageAskV1, StoryRecordV1_Serialize as Story } from "$/lib/bindings";
 
 type PagesCommands = Pick<typeof commands, "peoplePageV1" | "libraryPageV1" | "storyPageV1" | "storyOutlineV1" | "storyPositionV1" | "storyPicturesV1" | "storyDeleteEventsV1">;
@@ -37,7 +38,7 @@ export function createPagesMockHandlers(engine: () => Others): PagesCommands {
 		const marks = await engine().chapterListV1(id, []);
 		return [{ seq: "0", title: "", afterSeq: "0" }, ...marks.toSorted((a, b) => Number(BigInt(a.afterSeq) - BigInt(b.afterSeq)) || Number(BigInt(a.seq) - BigInt(b.seq)))].map(c => ({ seq: c.seq, title: c.title, after: BigInt(c.afterSeq), first: 0, entries: 0, matched: 0 }));
 	}
-	const words = (text: string) => text.replace(/<(?!\/?(sticker|transfer|call)\b)[^>]*>/gi, " ").replace(/[*_`#]+/g, "").replace(/\s+/g, " ").trim();
+	const words = (text: string) => stripTags(text).replace(/<(?!\/?(sticker|transfer|call)\b)[^>]*>/gi, " ").replace(/[*_`#]+/g, "").replace(/\s+/g, " ").trim();
 
 	return {
 		peoplePageV1: async (ask, filter) => {

@@ -329,9 +329,9 @@ pub fn chat_log(tx: &Tx<'_>, story: &s::StoryRecord, events: Vec<s::EventRecord>
             is_user,
             is_system,
             send_date: Some(event.at_ms.to_string()),
-            mes: event.body,
+            mes: t::strip_variables(&event.body),
             swipe_id: swipes.iter().position(|x| x.is_active).unwrap_or(0),
-            swipes: swipes.into_iter().map(|x| x.body).collect(),
+            swipes: swipes.into_iter().map(|x| t::strip_variables(&x.body)).collect(),
             at_ms: Some(event.at_ms),
         });
     }

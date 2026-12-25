@@ -186,7 +186,7 @@
 			<details open>
 				<summary>{t("memory.summaries")} <small>{summaries.length}</small></summary>
 				<ul aria-label={t("memory.summaries")}>{#each summaries as memory (`${memory.kind}:${memory.id}`)}{@render card(memory)}{/each}</ul>
-				{#if !rooms && loose.length >= FEWEST}<Button disabled={!request || joining} onclick={join}><Icon name="list" small />{t(joining ? "memory.joining" : "memory.join", { count: String(loose.length) })}</Button>{/if}
+				{#if !rooms && loose.length >= FEWEST}<Button disabled={!choice || joining} onclick={join}><Icon name="list" small />{t(joining ? "memory.joining" : "memory.join", { count: String(loose.length) })}</Button>{/if}
 			</details>
 		{/if}
 		<details open>

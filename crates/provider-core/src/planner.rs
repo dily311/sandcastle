@@ -314,29 +314,34 @@ pub(crate) fn wire_zone1_history(zones: &PromptZones) -> Vec<Message> {
     }
     history
 }
-fn zone1_tail(counter: TokenCounter, mut history: Vec<Message>, cap: u32) -> (Vec<Message>, u32) {
-    let (mut split, left) = tail_split(counter, &history, cap);
+fn zone1_split(counter: TokenCounter, history: &[Message], cap: u32) -> (usize, u32) {
+    let (mut split, left) = tail_split(counter, history, cap);
     let first_is_model = |s: &[Message]| {
         s.iter()
             .find(|m| !m.text.is_empty())
             .is_some_and(|m| m.model)
     };
     if !first_is_model(&history[split..]) {
-        return (merged(history.split_off(split)), 0);
+        return (split, 0);
     }
     let anchor_tokens = counter.count(LEADING_USER_ANCHOR).saturating_add(8);
     if left < anchor_tokens {
         let Some(reduced) = cap.checked_sub(anchor_tokens) else {
-            return (vec![], 0);
+            return (history.len(), 0);
         };
-        split = tail_split(counter, &history, reduced).0;
+        split = tail_split(counter, history, reduced).0;
     }
-    let kept = merged(history.split_off(split));
-    let extra = if kept.first().is_some_and(|m| m.model) {
+    let extra = if first_is_model(&history[split..]) {
         anchor_tokens
     } else {
         0
     };
+    (split, extra)
+}
+
+fn zone1_tail(counter: TokenCounter, mut history: Vec<Message>, cap: u32) -> (Vec<Message>, u32) {
+    let (split, extra) = zone1_split(counter, &history, cap);
+    let kept = merged(history.split_off(split));
     (kept, extra)
 }
 pub(crate) fn merged(msgs: impl IntoIterator<Item = Message>) -> Vec<Message> {
@@ -487,6 +492,49 @@ pub fn tell_memories(items: &[Remembered], taken: &[usize]) -> String {
     out
 }
 impl PromptZones {
+    /// Returns `(kept_history_count, kept_recent_count)` of unmerged `history` and `recent` slices
+    /// that fit in the prompt window. Independent of `Share::Recalled`.
+    pub fn window_counts(
+        (system, dynamic): (&str, &str),
+        memories: &[Remembered],
+        history: &[Message],
+        recent: &[Message],
+        mandatory_input_tokens: u32,
+        p: &ProviderProfile,
+        model: &str,
+    ) -> Result<(usize, usize)> {
+        let counter = TokenCounter::new(&p.provider_kind, model);
+        let fixed = counter.count(system).saturating_add(16);
+        let available = p.max_context_tokens.saturating_sub(p.max_output_tokens);
+        let cap = (u64::from(available.saturating_sub(fixed)) * 3 / 5) as u32;
+        let (h_split, anchor_tokens) = zone1_split(counter, history, cap);
+        let kept_history = merged(history[h_split..].iter().cloned());
+        let prefix = fixed
+            .saturating_add(charge(counter, &kept_history))
+            .saturating_add(anchor_tokens);
+        let pinned_tokens = memory_tokens(counter, memories, Share::Pinned);
+        let config = ContextPlanInput {
+            max_context_tokens: p.max_context_tokens,
+            max_output_tokens: p.max_output_tokens,
+            static_system_tokens: prefix
+                .saturating_add(counter.count(dynamic))
+                .saturating_add(16),
+            current_user_input_tokens: mandatory_input_tokens,
+            pinned_memory_tokens: pinned_tokens,
+            active_short_term_tokens: memory_tokens(counter, memories, Share::ShortTerm),
+            recent_k_tokens: charge(counter, recent),
+        };
+        let plan = plan_four_buckets(&config)?;
+        let (_, left) = select_memories(
+            counter,
+            memories,
+            plan.bucket1_used_tokens - pinned_tokens,
+            plan.bucket2_dynamic_budget,
+        );
+        let (r_split, _) = tail_split(counter, recent, left);
+        Ok((history.len() - h_split, recent.len() - r_split))
+    }
+
     pub(crate) fn suffix(&self) -> Vec<Message> {
         merged(
             std::iter::once(Message {

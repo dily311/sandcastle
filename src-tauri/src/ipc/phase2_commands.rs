@@ -70,13 +70,22 @@ pub async fn generate_resolve_held_draft_v1(
     action: HeldDraftActionV1,
 ) -> Result<ResolveHeldDraftResultV1, IpcErrorV1> {
     let id = required(draft_id)?;
-    let (draft, event) = ready(&state)?
-        .operation()
-        .await
+    let store = ready(&state)?.operation().await;
+    let hook = store.hook.clone();
+    let (draft, event) = store
         .db
-        .execute_write(move |tx| s::resolve_held_draft(tx, &id, action == HeldDraftActionV1::CommitAnyway))
+        .execute_write(move |tx| {
+            let (draft, event) = s::resolve_held_draft(tx, &id, action == HeldDraftActionV1::CommitAnyway)?;
+            if let Some(ev) = &event {
+                hook.note_committed(tx, ev)?;
+            }
+            Ok((draft, event))
+        })
         .await
         .map_err(|e| track(&state, e))?;
+    if let Some(ev) = &event {
+        generation::memory_jobs::maybe_auto_extract(&store, &ev.story_id, &ev.channel, None, None).await;
+    }
     Ok(ResolveHeldDraftResultV1 {
         draft: draft.into(),
         committed_event: event.map(TryInto::try_into).transpose()?,

@@ -103,7 +103,7 @@ pub fn export_room(tx: &Tx<'_>, story: &str, channel: &str, format: ThreadExport
         let at = s::local_time(e.at_ms).map(|t| t.format("%Y-%m-%d %H:%M").to_string());
         let (at, name) = (at.unwrap_or_default(), e.actor_name.as_deref().unwrap_or_default());
         match format {
-            ThreadExportFormatV1::Md => format!("**{name}** {at}\n\n{}", e.body),
+            ThreadExportFormatV1::Md => format!("**{name}** {at}\n\n{}", tavern::strip_variables(&e.body)),
             _ => format!("[{at}] {name}: {}", tavern::event_text(&e.body)),
         }
     });

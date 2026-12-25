@@ -21,6 +21,8 @@ mod phase6;
 mod phone;
 #[path = "generation_reasoning_tests.rs"]
 mod reasoning;
+#[path = "generation_recall_tests.rs"]
+mod recall_stage;
 #[path = "generation_scale_tests.rs"]
 mod scale;
 #[path = "generation_search_tests.rs"]

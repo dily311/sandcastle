@@ -32,6 +32,7 @@
 	import PhoneTray, { type Tile } from "./PhoneTray.svelte";
 	import RoomCapture from "./RoomCapture.svelte";
 	import RoomLookDialog from "./RoomLookDialog.svelte";
+	import { stripTags } from "./moments";
 	import { useApp } from "../state.svelte";
 
 	interface Props {
@@ -247,7 +248,7 @@
 		const key = `${event.seq}:${event.rev}`;
 		if (translated.delete(key)) return;
 		try {
-			const [text] = await app.commands.translateV1({ texts: [event.body], language: null, refresh: false, storyId: story.id });
+			const [text] = await app.commands.translateV1({ texts: [stripTags(event.body)], language: null, refresh: false, storyId: story.id });
 			translated.set(key, text);
 		} catch (error) {
 			showError(t("error.translate"), error);
@@ -266,12 +267,12 @@
 		const speaking = app.speech.speaking === key;
 		const thought = thoughtOf(event);
 		return [
-			{ label: t("entry.copy"), icon: "copy", run: () => copy(event.body) },
+			{ label: t("entry.copy"), icon: "copy", run: () => copy(stripTags(event.body)) },
 			{ label: t("entry.edit"), icon: "edit", disabled: room.writing, run: () => ((edited = event.body), (editing = event)) },
 			...(room.lastReply?.seq === event.seq ? [{ label: t("phone.again"), icon: "refresh" as const, disabled: !ready, run: () => void room.act("regenerate") }] : []),
 			...(thought && app.settings?.reasoning.view !== "hidden" ? [{ label: t("thoughts.title"), icon: "book" as const, run: () => (thinking = thought.text) }] : []),
 			...(media?.translation.enabled ? [{ label: t(translated.has(key) ? "entry.original" : "entry.translate"), icon: "translate" as const, run: () => translate(event) }] : []),
-			...(media?.speech.enabled ? [{ label: t(speaking ? "entry.quiet" : "entry.speak"), icon: "speaker" as const, run: () => (speaking ? app.speech.stop() : void app.speech.say(key, event.body, event.actorId)) }] : []),
+			...(media?.speech.enabled ? [{ label: t(speaking ? "entry.quiet" : "entry.speak"), icon: "speaker" as const, run: () => (speaking ? app.speech.stop() : void app.speech.say(key, stripTags(event.body), event.actorId)) }] : []),
 			{ label: t("entry.delete"), icon: "trash", danger: true, separated: true, disabled: room.writing, run: async () => (await room.remove([event.seq]), app.touch()) },
 		];
 	}
@@ -294,7 +295,7 @@
 	<div class="bubble">
 		{#if translated.has(`${event.seq}:${event.rev}`)}<Markdown text={translated.get(`${event.seq}:${event.rev}`)!} />
 		{:else if room.nodesOf(event)}<Rendered nodes={room.nodesOf(event)!} actorId={event.actorId} money={{ outcome: outcome(event), reply: mine || picked ? undefined : answer }} />
-		{:else}<Markdown text={event.body} />{/if}
+		{:else}<Markdown text={stripTags(event.body)} />{/if}
 	</div>
 {/snippet}
 <div class="messages" class:shooting class:walled={!!picture} bind:this={list} style:background-color={look.ground && !look.image ? `var(--${look.ground}-soft)` : null} {@attach paper}>
@@ -333,7 +334,7 @@
 	{/if}
 	{#each room.drafts as held (held.id)}
 		<div class="problem">
-			<Markdown text={held.content} />
+			<Markdown text={stripTags(held.content)} />
 			<p>{t("story.heldBody")}</p>
 			<div><Button onclick={() => room.resolve(held, true)}>{t("story.useHeld")}</Button><Button onclick={() => room.resolve(held, false)}>{t("story.discard")}</Button></div>
 		</div>

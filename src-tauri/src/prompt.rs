@@ -55,6 +55,10 @@ pub(super) struct Direction {
     pub bare: bool,
     /// Only looks at what would be sent, so nothing may be paid for it.
     pub peek: bool,
+    /// Not a reply to the person's last words, so nothing is asked to translate them.
+    pub no_search: bool,
+    /// Writes outside the story itself (ghostwriting or utility prompts), so reply tag instructions stay out.
+    pub out_of_story: bool,
     /// What to look for in the memories besides the talk.
     pub words: String,
 }
@@ -109,21 +113,27 @@ pub(super) fn library_fingerprint(tx: &Tx<'_>, spec: &GenerateTaskSpecV1) -> s::
     Library::load(tx, spec)?.fingerprint()
 }
 pub(super) fn handoff(tx: &Tx<'_>, spec: &GenerateTaskSpecV1) -> s::Result<(String, [u8; 32])> {
+    let (recap, hash, _) = handoff_with_seqs(tx, spec)?;
+    Ok((recap, hash))
+}
+fn handoff_with_seqs(tx: &Tx<'_>, spec: &GenerateTaskSpecV1) -> s::Result<(String, [u8; 32], Vec<i64>)> {
     let mut recap = String::new();
     let mut hash = Sha256::new();
+    let mut seqs = Vec::new();
     if reads_all(spec) {
         for e in s::live_handoff(tx, &spec.story_id, &[])? {
+            seqs.push(e.seq);
             let row = json!([e.seq, e.rev, e.channel, e.actor_name, tavern::event_text(&e.body)]).to_string();
             hash.update(row.as_bytes());
             line(&mut recap, &row)?;
         }
     }
-    Ok((recap, hash.finalize().into()))
+    Ok((recap, hash.finalize().into(), seqs))
 }
 const ELSEWHERE: usize = 20;
 const ELSEWHERE_CHARS: usize = 300;
 /// The latest letters, messages, and calls, for the author.
-fn elsewhere(tx: &Tx<'_>, story: &str) -> s::Result<Vec<String>> {
+fn elsewhere(tx: &Tx<'_>, story: &str) -> s::Result<(Vec<String>, Vec<i64>)> {
     // A story that began on the phone also inherits talks with people who are not in it.
     let mut stmt = tx.prepare("SELECT person_id FROM story_cast WHERE story_id=?")?;
     let cast = stmt
@@ -137,9 +147,10 @@ fn elsewhere(tx: &Tx<'_>, story: &str) -> s::Result<Vec<String>> {
         }
         Ok(latest.len() < ELSEWHERE)
     })?;
-    Ok(lines(latest))
+    let seqs = latest.iter().map(|e| e.seq).collect();
+    Ok((lines(latest), seqs))
 }
-fn latest_in(tx: &Tx<'_>, story: &str, channel: &str, viewers: &[String]) -> s::Result<Vec<String>> {
+fn latest_in(tx: &Tx<'_>, story: &str, channel: &str, viewers: &[String]) -> s::Result<(Vec<String>, Vec<i64>)> {
     let mut latest = vec![];
     s::walk_known(tx, story, channel, viewers, (1, i64::MAX), true, |e| {
         if !is_note(&e) {
@@ -147,7 +158,8 @@ fn latest_in(tx: &Tx<'_>, story: &str, channel: &str, viewers: &[String]) -> s::
         }
         Ok(latest.len() < ELSEWHERE)
     })?;
-    Ok(lines(latest))
+    let seqs = latest.iter().map(|e| e.seq).collect();
+    Ok((lines(latest), seqs))
 }
 /// Two people who text also call each other. Each room hears what was said in the other.
 fn other_room(channel: &str) -> Option<String> {
@@ -230,6 +242,9 @@ struct Source {
     /// Other names people go by, and the names their memories have.
     aliases: Vec<(String, String)>,
     events: Vec<s::EventRecord>,
+    raw_events: Vec<memory_core::recall::RawEvent>,
+    recall_request: Option<String>,
+    remembering: bool,
     /// There is more before these. They must overflow what fits, or the prompt would miss some.
     cut: bool,
     memory: memory_core::MemorySnapshot,
@@ -405,7 +420,15 @@ fn remembering(settings: &crate::app_settings::AppSettingsV1) -> Option<usize> {
     settings.memory_summaries.then_some(settings.chapter_recent as usize)
 }
 /// `more` asks for that many times what usually fills a prompt.
-fn load(tx: &Tx<'_>, spec: GenerateTaskSpecV1, remembering: Option<usize>, more: usize) -> s::Result<Source> {
+fn load(
+    tx: &Tx<'_>,
+    spec: GenerateTaskSpecV1,
+    remembering: Option<usize>,
+    more: usize,
+    words: &str,
+    without: Option<i64>,
+    out_of_story: bool,
+) -> s::Result<Source> {
     let id = &spec.story_id;
     authorize(tx, &spec)?;
     let viewers = effective_viewers(tx, &spec)?;
@@ -424,9 +447,57 @@ fn load(tx: &Tx<'_>, spec: GenerateTaskSpecV1, remembering: Option<usize>, more:
     let told = remembering.filter(|_| reads_all(&spec) && !chapters.summaries.is_empty());
     let want = profile.as_ref().map_or(0, |p| history_share(p) as usize * BYTES_PER_TOKEN).saturating_mul(more);
     let (history, cut) = Past::gather(tx, &spec, &viewers, told.map(|keep| (&chapters, keep)), cutoff, want)?;
-    let (recap, handoff_digest) = handoff(tx, &spec)?;
+    let (recap, handoff_digest, handoff_seqs) = handoff_with_seqs(tx, &spec)?;
     let current = format!("user:{}", spec.request_id);
-    let events = history.into_iter().filter(|e| spec.request_id.is_empty() || e.uid != current).collect();
+    let mut excluded_seqs: std::collections::HashSet<i64> = handoff_seqs.into_iter().collect();
+    if let Some(w) = without {
+        excluded_seqs.insert(w);
+    }
+    let mut events = Vec::with_capacity(history.len());
+    for e in history {
+        if !spec.request_id.is_empty() && e.uid == current {
+            excluded_seqs.insert(e.seq);
+            continue;
+        }
+        if Some(e.seq) == without {
+            continue;
+        }
+        events.push(e);
+    }
+    let recall_request = if remembering.is_some() && !out_of_story {
+        if let Some(target_seq) = without {
+            s::winner(tx, id, target_seq)
+                .ok()
+                .filter(|e| !e.deleted && !e.purged && e.channel == spec.channel && e.kind == "assistant")
+                .and_then(|e| tavern::recall_request(&e.body))
+        } else {
+            let mut last_reply = None;
+            s::walk_known(tx, id, &spec.channel, &viewers, (1, i64::MAX), true, |e| {
+                if !spec.request_id.is_empty() && e.uid == current {
+                    return Ok(true);
+                }
+                if e.kind == "assistant" {
+                    last_reply = tavern::recall_request(&e.body);
+                    return Ok(false);
+                }
+                Ok(true)
+            })?;
+            last_reply
+        }
+    } else {
+        None
+    };
+    let effective_words = match (words.is_empty(), recall_request.as_deref()) {
+        (true, Some(req)) => req.to_owned(),
+        (false, Some(req)) => format!("{words}, {req}"),
+        (_, None) => words.to_owned(),
+    };
+    let (elsewhere, elsewhere_seqs) = match other_room(&spec.channel) {
+        _ if reads_all(&spec) => elsewhere(tx, id)?,
+        Some(other) => latest_in(tx, id, &other, &viewers)?,
+        None => (vec![], vec![]),
+    };
+    excluded_seqs.extend(elsewhere_seqs);
     let (cards, told_by_host) = cards(tx, &spec, story.persona_id.as_ref())?;
     for person in spec.audience_ids.iter().chain(&spec.user_actor_id) {
         s::person_name(tx, person)?;
@@ -435,6 +506,45 @@ fn load(tx: &Tx<'_>, spec: GenerateTaskSpecV1, remembering: Option<usize>, more:
     if remembering.is_none() {
         memory = Default::default();
     }
+    let aliases = aliases(tx, id)?;
+    let raw_events = if remembering.is_some() {
+        let latest_talk = spec
+            .user_message_body
+            .as_deref()
+            .or_else(|| events.last().map(|e| e.body.as_str()))
+            .map(|text| {
+                let mut lower = tavern::event_text(text).to_lowercase();
+                let extra: Vec<_> = aliases
+                    .iter()
+                    .filter(|(alias, _)| lower.contains(alias))
+                    .map(|(_, name)| name.to_lowercase())
+                    .collect();
+                if !extra.is_empty() {
+                    lower.push(' ');
+                    lower.push_str(&extra.join(" "));
+                }
+                lower
+            });
+        let query_texts: Vec<String> = latest_talk.into_iter().collect();
+        let dest = if reads_all(&spec) { vec![] } else { destination(tx, &spec)? };
+        let cast_set = (reads_all(&spec) && came_from_phone(&story))
+            .then(|| s::list_cast(tx, id).map(|c| c.into_iter().map(|m| m.person_id).collect::<std::collections::HashSet<_>>()))
+            .transpose()?;
+        memory_core::recall::find_raw_events(
+            tx,
+            id,
+            &query_texts,
+            &effective_words,
+            memory_core::recall::RawEventScope {
+                excluded: &excluded_seqs,
+                viewers: &viewers,
+                destination: &dest,
+                only_cast: cast_set.as_ref(),
+            },
+        )?
+    } else {
+        vec![]
+    };
     let followed = spec.narrator.as_ref().and_then(|n| n.focus_id.as_ref().or(story.persona_id.as_ref()));
     let focus = followed.map(|id| s::person_name(tx, id)).transpose()?;
     Ok(Source {
@@ -450,11 +560,7 @@ fn load(tx: &Tx<'_>, spec: GenerateTaskSpecV1, remembering: Option<usize>, more:
         variables: crate::variables::replay(tx, id, &crate::variables::panels(tx, id)?, None)?.0,
         story_cards: crate::cards::active_cards(tx, id)?,
         author_note: AuthorNote::of(&story.meta_json),
-        elsewhere: match other_room(&spec.channel) {
-            _ if reads_all(&spec) => elsewhere(tx, id)?,
-            Some(other) => latest_in(tx, id, &other, &viewers)?,
-            None => vec![],
-        },
+        elsewhere,
         viewers,
         focus,
         memory,
@@ -463,8 +569,11 @@ fn load(tx: &Tx<'_>, spec: GenerateTaskSpecV1, remembering: Option<usize>, more:
         key,
         cards,
         told_by_host,
-        aliases: aliases(tx, id)?,
+        aliases,
         events,
+        raw_events,
+        recall_request,
+        remembering: remembering.is_some(),
         spec,
     })
 }
@@ -625,6 +734,7 @@ struct Window {
     rolled: bool,
     split: usize,
     corpus: Vec<String>,
+    asked: Vec<String>,
     ranked: Ranked,
 }
 impl Source {
@@ -647,7 +757,7 @@ impl Source {
         lines.reverse();
         Some(lines.join("\n"))
     }
-    fn window(&self, words: &str) -> s::Result<Window> {
+    fn window(&self, words: &str, raw_events: &[memory_core::recall::RawEvent]) -> s::Result<Window> {
         let (epoch, cutoff, rolled) = compute_effective_epoch_and_cutoff(&self.events, self.meta.cache_epoch, self.cutoff)?;
         let split = self.events.iter().rposition(|e| e.seq <= cutoff && e.kind == "assistant").map_or(0, |i| i + 1);
         let corpus = ranking_corpus(&self.events[split..], &self.spec);
@@ -658,28 +768,35 @@ impl Source {
             text.push('\n');
             text.push_str(&names.join(" "));
         }
-        let ranked = Ranked::new(&self.memory, &asked, words, self.now);
+        let ranked = Ranked::new(&self.memory, raw_events, &asked, words, self.now);
         Ok(Window {
             epoch,
             cutoff,
             rolled,
             split,
             corpus,
+            asked,
             ranked,
         })
     }
 }
 /// Nothing when more of the past is needed to fill the prompt.
 fn assemble_generation(source: Source, guidance: Guidance, direction: Direction) -> s::Result<Option<Prepared>> {
+    let effective_words = match (direction.words.is_empty(), source.recall_request.as_deref()) {
+        (true, Some(req)) => req.to_owned(),
+        (false, Some(req)) => format!("{}, {req}", direction.words),
+        (_, None) => direction.words.clone(),
+    };
     let Window {
         epoch,
         cutoff,
         rolled,
         split,
         corpus,
-        ranked,
-    } = source.window(&direction.words)?;
-    let question = source.question().filter(|_| !direction.bare);
+        asked,
+        mut ranked,
+    } = source.window(&effective_words, &[])?;
+    let question = source.question().filter(|_| !direction.bare && !direction.no_search);
     let Source {
         recap,
         handoff_digest,
@@ -690,6 +807,10 @@ fn assemble_generation(source: Source, guidance: Guidance, direction: Direction)
         cards,
         told_by_host,
         events,
+        raw_events,
+        recall_request,
+        remembering: is_remembering,
+        memory,
         memory_fingerprint,
         library,
         meta,
@@ -838,6 +959,10 @@ fn assemble_generation(source: Source, guidance: Guidance, direction: Direction)
         let lines: Vec<_> = story_cards.iter().map(|c| format!("- {}", c.prompt_line())).collect();
         told_to(&mut system, &prompts.cards.replace("{{cards}}", &lines.join("\n")))?;
     }
+    if is_remembering && !direction.bare && !direction.out_of_story {
+        told_to(&mut system, &prompts.recall)?;
+        told_to(&mut system, &prompts.notes)?;
+    }
     injections.extend(post);
     if let Some(note) = author_note {
         let text = templates.expand(&note.text)?;
@@ -918,7 +1043,7 @@ fn assemble_generation(source: Source, guidance: Guidance, direction: Direction)
     if cut && !direction.bare && history.iter().fold(0u32, |n, m| n.saturating_add(m.tokens(counter))) <= history_share(&profile) {
         return Ok(None);
     }
-    let recent = recent
+    let recent_msgs: Vec<p::Message> = recent
         .iter()
         .enumerate()
         .map(|(i, e)| {
@@ -940,6 +1065,7 @@ fn assemble_generation(source: Source, guidance: Guidance, direction: Direction)
     if direction.bare {
         injections.clear();
     }
+    let input_images: Vec<p::Picture> = spec.attachments.iter().map(|sha| picture(sha)).collect();
     let others = injections.iter().fold(
         p::Message {
             images: vec![],
@@ -949,6 +1075,42 @@ fn assemble_generation(source: Source, guidance: Guidance, direction: Direction)
         .tokens(counter),
         |n, (_, m)| n.saturating_add(m.tokens(counter)),
     );
+    let mandatory_with_images = injections.iter().fold(
+        p::Message {
+            images: input_images.clone(),
+            model: false,
+            text: input.clone(),
+        }
+        .tokens(counter),
+        |n, (_, m)| n.saturating_add(m.tokens(counter)),
+    );
+    if !direction.bare && !raw_events.is_empty() {
+        let (kept_old, kept_recent) = p::PromptZones::window_counts(
+            (&system, &dynamic),
+            &ranked.told,
+            &history,
+            &recent_msgs,
+            mandatory_with_images,
+            &profile,
+            model,
+        )
+        .map_err(provider_error)?;
+        let mut in_window = std::collections::HashSet::with_capacity(kept_old + kept_recent);
+        for e in &old[old.len().saturating_sub(kept_old)..] {
+            if e.kind != "Chapter summary" {
+                in_window.insert(e.seq);
+            }
+        }
+        for e in &recent[recent.len().saturating_sub(kept_recent)..] {
+            if e.kind != "Chapter summary" {
+                in_window.insert(e.seq);
+            }
+        }
+        let unseen: Vec<_> = raw_events.into_iter().filter(|ev| !in_window.contains(&ev.seq)).collect();
+        if !unseen.is_empty() {
+            ranked = Ranked::new(&memory, &unseen, &asked, &effective_words, now);
+        }
+    }
     let other_count = injections.len() + 1;
     let parts = if direction.bare {
         p::PromptInput {
@@ -962,13 +1124,23 @@ fn assemble_generation(source: Source, guidance: Guidance, direction: Direction)
             dynamic,
             memories: ranked.told.clone(),
             history,
-            recent,
+            recent: recent_msgs,
             input,
-            input_images: spec.attachments.iter().map(|sha| picture(sha)).collect(),
+            input_images,
             injections,
         }
     };
-    let (mut request, diag, plan, selected) = p::PromptZones::assemble_for(parts, &profile, model, epoch).map_err(provider_error)?;
+    let (mut request, mut diag, plan, selected) = p::PromptZones::assemble_for(parts, &profile, model, epoch).map_err(provider_error)?;
+    if let Some(req_words) = recall_request.as_deref().filter(|_| !direction.bare && !direction.out_of_story) {
+        let found_any = selected
+            .iter()
+            .any(|&i| memory_core::recall::has_matching_terms(&ranked.told[i].text, req_words));
+        if !found_any {
+            const NOT_FOUND: &str = "Recall check: Nothing matching the previous recall request was found in the record.\n";
+            request.zones.dynamic_context.push_str(NOT_FOUND);
+            diag.dynamic_tokens = diag.dynamic_tokens.saturating_add(counter.count(NOT_FOUND));
+        }
+    }
     request.temperature_milli = spec
         .temperature_milli
         .or_else(|| preset.as_ref()?.temperature.map(|v| (v * 1000.0).round() as u32));
@@ -994,6 +1166,7 @@ fn assemble_generation(source: Source, guidance: Guidance, direction: Direction)
     let snapshot = GenerationSnapshot {
         handoff_digest,
         recall,
+        notes_enabled: is_remembering,
         viewers,
         spec,
         clock: meta.clock,
@@ -1030,7 +1203,13 @@ async fn assemble(store: &StoryStore, spec: GenerateTaskSpecV1, remembering: Opt
     let mut more = 1;
     loop {
         let (spec, guidance, direction) = (spec.clone(), guidance.clone(), direction.clone());
-        let mut source = store.db.execute_read(move |tx| load(tx, spec, remembering, more)).await?;
+        let words = direction.words.clone();
+        let without = direction.without;
+        let out_of_story = direction.out_of_story || direction.bare;
+        let mut source = store
+            .db
+            .execute_read(move |tx| load(tx, spec, remembering, more, &words, without, out_of_story))
+            .await?;
         source.events.retain(|e| Some(e.seq) != direction.without);
         let made = tokio::task::spawn_blocking(move || assemble_generation(source, guidance, direction));
         if let Some(prepared) = made.await.map_err(|_| s::INVALID)?? {
@@ -1049,11 +1228,11 @@ async fn search(store: &StoryStore, spec: GenerateTaskSpecV1, mut direction: Dir
         return Ok(prepared);
     };
     match crate::memory_search::words(store, &spec.story_id, question, !direction.peek).await {
-        Some(words) => {
+        Some(words) if !words.is_empty() => {
             direction.words = words;
             assemble(store, spec, remembering, guidance, direction).await
         }
-        None => Ok(prepared),
+        _ => Ok(prepared),
     }
 }
 pub(super) async fn prepare_directed(store: &StoryStore, spec: GenerateTaskSpecV1, direction: Direction) -> s::Result<Prepared> {
@@ -1097,8 +1276,8 @@ pub(crate) async fn preview_prompt(store: &StoryStore, spec: GenerateTaskSpecV1)
 fn ranking_corpus(events: &[s::EventRecord], spec: &GenerateTaskSpecV1) -> Vec<String> {
     events
         .iter()
-        .map(|e| e.body.to_lowercase())
-        .chain(spec.user_message_body.iter().map(|s| s.to_lowercase()))
+        .map(|e| tavern::event_text(&e.body).to_lowercase())
+        .chain(spec.user_message_body.iter().map(|s| tavern::event_text(s).to_lowercase()))
         .collect()
 }
 
@@ -1132,8 +1311,8 @@ struct Ranked {
     references: Vec<memory_core::recall::UsedMemoryRef>,
 }
 impl Ranked {
-    fn new(snapshot: &memory_core::MemorySnapshot, corpus: &[String], words: &str, now: i64) -> Self {
-        let (told, references) = memory_core::recall::rank_and_format_memories(snapshot, corpus, words, now)
+    fn new(snapshot: &memory_core::MemorySnapshot, raw_events: &[memory_core::recall::RawEvent], corpus: &[String], words: &str, now: i64) -> Self {
+        let (told, references) = memory_core::recall::rank_and_format_with_events(snapshot, raw_events, corpus, words, now)
             .into_iter()
             .map(|r| {
                 let share = if r.pinned {
@@ -1228,11 +1407,12 @@ pub(crate) async fn preview_recall(store: &StoryStore, x: ipc::MemoryRecallPrevi
         let snapshot = search(store, spec, peek).await?.snapshot;
         return Ok(snapshot.recall.into_preview(snapshot.spec.story_id));
     };
-    let source = store.db.execute_read(move |tx| load(tx, spec, remembering, 1)).await?;
+    let source = store.db.execute_read(move |tx| load(tx, spec, remembering, 1, "", None, false)).await?;
     tokio::task::spawn_blocking(move || {
         // Explicit budgets name no model, so these are plain Gemma tokens.
         let counter = p::TokenCounter::new("gemini", "");
-        let ranked = source.window("")?.ranked;
+        let words = source.recall_request.as_deref().unwrap_or("");
+        let ranked = source.window(words, &source.raw_events)?.ranked;
         let (selected, _) = p::select_memories(counter, &ranked.told, short, recalled);
         Ok(ranked
             .accept(counter, source.now, short, recalled, &selected)
@@ -1284,7 +1464,7 @@ pub(super) mod tests {
                 Ok(Source {
                     events,
                     cut: false,
-                    ..load(tx, whole, keep, 1)?
+                    ..load(tx, whole, keep, 1, "", None, false)?
                 })
             })
             .await

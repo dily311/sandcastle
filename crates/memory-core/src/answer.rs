@@ -10,16 +10,28 @@ pub(crate) fn object(text: &str, limit: usize) -> Result<Map<String, Value>> {
     if text.len() > limit {
         return Err(PARSE_ERROR);
     }
-    let start = text
-        .match_indices('{')
-        .map(|(at, _)| at)
-        .find(|at| text[at + 1..].trim_start().starts_with(['"', '}']))
-        .ok_or(PARSE_ERROR)?;
-    serde_json::Deserializer::from_str(&text[start..])
-        .into_iter()
-        .next()
-        .and_then(|first| first.ok())
-        .ok_or(PARSE_ERROR)
+    let mut empty = None;
+    let mut cursor = 0;
+    while let Some(rel) = text[cursor..].find('{') {
+        let at = cursor + rel;
+        if !text[at + 1..].trim_start().starts_with(['"', '}']) {
+            cursor = at + 1;
+            continue;
+        }
+        let mut stream =
+            serde_json::Deserializer::from_str(&text[at..]).into_iter::<Map<String, Value>>();
+        match stream.next() {
+            Some(Ok(map)) if !map.is_empty() => return Ok(map),
+            Some(Ok(map)) => {
+                let consumed = stream.byte_offset().max(1);
+                empty.get_or_insert(map);
+                cursor = at + consumed;
+            }
+            Some(Err(err)) if err.is_eof() => return Err(PARSE_ERROR),
+            _ => cursor = at + 1,
+        }
+    }
+    empty.ok_or(PARSE_ERROR)
 }
 
 /// Unknown fields are skipped, and `null` is the same as a field left out.
@@ -80,5 +92,10 @@ impl Parts {
         valid: impl Fn(&T) -> bool,
     ) -> Option<T> {
         self.list(&[name], 1, valid).pop()
+    }
+    pub fn ignore(&mut self, name: &str) {
+        if self.fields.remove(name).is_some() {
+            self.known = true;
+        }
     }
 }

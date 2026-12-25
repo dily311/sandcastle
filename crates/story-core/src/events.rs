@@ -365,7 +365,7 @@ fn change_one(
                             |r| r.get(0),
                         )
                         .optional()?;
-                    next_meta = now.and_then(|now| reasoning_of_try(&e.meta_json, now, index));
+                    next_meta = now.and_then(|now| meta_of_try(&e.meta_json, now, index));
                     tx.execute(
                         "UPDATE event_swipes SET is_active=0 WHERE story_id=? AND seq=?",
                         params![id, seq],
@@ -393,25 +393,136 @@ fn change_one(
     Ok(new_rev)
 }
 
-/// `reasoning` belongs to the try on screen. That of the others waits under their numbers.
-fn reasoning_of_try(meta: &str, from: u32, to: u32) -> Option<String> {
+/// Per-try metadata (`reasoning`, `recalled`) belongs to the try on screen. Others wait under their numbers.
+fn meta_of_try(meta: &str, from: u32, to: u32) -> Option<String> {
     let mut meta: serde_json::Map<String, serde_json::Value> = serde_json::from_str(meta).ok()?;
-    let shown = meta.remove("reasoning");
-    let mut waiting = match meta.remove("otherReasoning") {
-        Some(serde_json::Value::Object(waiting)) => waiting,
-        None if shown.is_none() => return None,
-        _ => Default::default(),
+    let mut changed = false;
+    for (current, other) in [
+        ("reasoning", "otherReasoning"),
+        ("recalled", "otherRecalled"),
+    ] {
+        let shown = meta.remove(current);
+        let mut waiting = match meta.remove(other) {
+            Some(serde_json::Value::Object(waiting)) => waiting,
+            None if shown.is_none() => continue,
+            _ => Default::default(),
+        };
+        changed = true;
+        if let Some(shown) = shown {
+            waiting.insert(from.to_string(), shown);
+        }
+        if let Some(next) = waiting.remove(&to.to_string()) {
+            meta.insert(current.into(), next);
+        }
+        if !waiting.is_empty() {
+            meta.insert(other.into(), waiting.into());
+        }
+    }
+    changed.then(|| serde_json::Value::Object(meta).to_string())
+}
+
+const HIDDEN_TAGS: [&str; 3] = ["updatevar", "recall", "note"];
+
+fn hidden_tag_head(rest: &str) -> Option<(&'static str, usize)> {
+    let after_lt = rest.strip_prefix('<')?;
+    for tag in HIDDEN_TAGS {
+        if after_lt.len() >= tag.len()
+            && after_lt.is_char_boundary(tag.len())
+            && after_lt[..tag.len()].eq_ignore_ascii_case(tag)
+        {
+            let next = after_lt[tag.len()..].chars().next();
+            if matches!(
+                next,
+                None | Some('>') | Some('/') | Some(' ') | Some('\t') | Some('\r') | Some('\n')
+            ) {
+                return Some((tag, 1 + tag.len()));
+            }
+        }
+    }
+    None
+}
+
+fn partial_hidden_tag_tail(rest: &str) -> bool {
+    let Some(after_lt) = rest.strip_prefix('<') else {
+        return false;
     };
-    if let Some(shown) = shown {
-        waiting.insert(from.to_string(), shown);
+    let after_lt = after_lt.strip_prefix('/').unwrap_or(after_lt);
+    if after_lt.is_empty() {
+        return true;
     }
-    if let Some(next) = waiting.remove(&to.to_string()) {
-        meta.insert("reasoning".into(), next);
+    HIDDEN_TAGS.iter().any(|tag| {
+        if after_lt.len() < tag.len() {
+            tag[..after_lt.len()].eq_ignore_ascii_case(after_lt)
+        } else {
+            after_lt.is_char_boundary(tag.len())
+                && after_lt[..tag.len()].eq_ignore_ascii_case(tag)
+                && !after_lt[tag.len()..].contains('>')
+                && (after_lt.len() == tag.len()
+                    || after_lt[tag.len()..]
+                        .starts_with(|c: char| c == '/' || c.is_ascii_whitespace()))
+        }
+    })
+}
+
+/// Removes hidden state/recall/note tags (including partial trailing tags) from event text.
+pub fn strip_hidden_tags(text: &str) -> String {
+    if !text.contains('<') {
+        return text.to_owned();
     }
-    if !waiting.is_empty() {
-        meta.insert("otherReasoning".into(), waiting.into());
+    let mut out = String::with_capacity(text.len());
+    let mut i = 0;
+    while i < text.len() {
+        let rest = &text[i..];
+        let Some(lt) = rest.find('<') else {
+            out.push_str(rest);
+            break;
+        };
+        out.push_str(&rest[..lt]);
+        i += lt;
+        let from_lt = &text[i..];
+        if let Some((tag, head_len)) = hidden_tag_head(from_lt) {
+            let after_head = &from_lt[head_len..];
+            let Some(gt) = after_head.find('>') else {
+                break;
+            };
+            let self_closing = after_head[..gt].trim_end().ends_with('/');
+            i += head_len + gt + 1;
+            if self_closing {
+                continue;
+            }
+            let close_pat = format!("</{tag}");
+            let mut cursor = i;
+            let mut closed = None;
+            while let Some(pos) = text[cursor..].find('<') {
+                let cand = cursor + pos;
+                let tail = &text[cand..];
+                if tail.len() >= close_pat.len()
+                    && tail.is_char_boundary(close_pat.len())
+                    && tail[..close_pat.len()].eq_ignore_ascii_case(&close_pat)
+                {
+                    let after_close = &tail[close_pat.len()..];
+                    if after_close.starts_with(|c: char| c == '>' || c.is_ascii_whitespace()) {
+                        if let Some(end_gt) = after_close.find('>') {
+                            closed = Some(cand + close_pat.len() + end_gt + 1);
+                            break;
+                        } else {
+                            closed = Some(text.len());
+                            break;
+                        }
+                    }
+                }
+                cursor = cand + 1;
+            }
+            i = closed.unwrap_or(text.len());
+            continue;
+        }
+        if partial_hidden_tag_tail(from_lt) && !from_lt.contains('>') {
+            break;
+        }
+        out.push('<');
+        i += 1;
     }
-    Some(serde_json::Value::Object(meta).to_string())
+    out
 }
 
 /// Records the change made by `write` as the next link of the event's version chain.
@@ -892,20 +1003,160 @@ pub fn search(
     let mut stmt = tx.prepare(&format!(
         "{LINE}{WINS} SELECT * FROM wins w WHERE deleted=0 AND purged=0
          AND NOT EXISTS(SELECT value FROM json_each(?5) EXCEPT SELECT value FROM json_each(w.audience))
-         AND {predicate} ORDER BY seq DESC LIMIT ?6"
+         AND {predicate} ORDER BY seq DESC"
     ))?;
-    let rows = stmt.query_map(
-        params![
-            id,
-            FIRST_SEQ,
-            LAST_SEQ,
-            needle,
-            serde_json::json!(viewers),
-            limit
-        ],
-        |r| event_row(id, r),
-    )?;
-    Ok(rows.collect::<rusqlite::Result<_>>()?)
+    let wanted = query.to_lowercase();
+    let mut rows = stmt.query(params![
+        id,
+        FIRST_SEQ,
+        LAST_SEQ,
+        needle,
+        serde_json::json!(viewers)
+    ])?;
+    let mut out = Vec::new();
+    while let Some(row) = rows.next()? {
+        if out.len() >= limit as usize {
+            break;
+        }
+        let ev = event_row(id, row)?;
+        if strip_hidden_tags(&ev.body).to_lowercase().contains(&wanted) {
+            out.push(ev);
+        }
+    }
+    Ok(out)
+}
+
+pub struct RecallCandidate {
+    pub seq: i64,
+    pub actor_name: Option<String>,
+    pub at_ms: i64,
+    pub body: String,
+}
+
+const MAX_RECALL_SCAN: usize = 50_000;
+
+/// Scans readable non-bookkeeping events in the lineage without copying non-matching bodies,
+/// then filters matches by the same witness and private-channel rules as structured memories.
+pub fn scan_events_for_recall(
+    tx: &Transaction<'_>,
+    id: &str,
+    excluded: &std::collections::HashSet<i64>,
+    viewers: &[String],
+    destination: &[String],
+    only_cast: Option<&std::collections::HashSet<String>>,
+    matches_body: impl Fn(&str) -> bool,
+) -> Result<Vec<RecallCandidate>> {
+    let tip = tip_seq_including_deleted(tx, id)?.max(0) as usize;
+    let mut bitset = if tip <= 200_000 {
+        vec![0u64; (tip / 64) + 1]
+    } else {
+        Vec::new()
+    };
+    let mut overflow = std::collections::HashSet::new();
+    let mut mark_seen = |seq: i64| -> bool {
+        if seq >= 0 && (seq as usize) < bitset.len() * 64 {
+            let idx = (seq as usize) >> 6;
+            let mask = 1u64 << ((seq as usize) & 63);
+            let already = (bitset[idx] & mask) != 0;
+            bitset[idx] |= mask;
+            already
+        } else {
+            !overflow.insert(seq)
+        }
+    };
+
+    let mut stmt = tx.prepare_cached(&format!(
+        "{LINE} SELECT e.seq, e.deleted=0 AND e.purged=0, e.kind, e.body, e.story_id, e.channel, e.actor_name, e.at_ms
+         FROM line l CROSS JOIN event e ON e.story_id=l.story_id AND e.seq<=l.upto_seq
+         ORDER BY l.depth ASC, e.seq DESC"
+    ))?;
+    let mut rows = stmt.query([id])?;
+    let mut scanned = 0usize;
+    let mut raw_hits: Vec<(i64, String, String, Option<String>, i64, String)> = Vec::new();
+    while let Some(r) = rows.next()? {
+        let seq: i64 = r.get(0)?;
+        if mark_seen(seq) {
+            continue;
+        }
+        let living: bool = r.get(1)?;
+        if !living {
+            continue;
+        }
+        scanned += 1;
+        if scanned > MAX_RECALL_SCAN {
+            break;
+        }
+        if excluded.contains(&seq) {
+            continue;
+        }
+        let kind = r.get_ref(2)?.as_str().unwrap_or("");
+        if BOOKKEEPING.contains(&kind) || kind == "transition" {
+            continue;
+        }
+        let body = r.get_ref(3)?.as_str().unwrap_or("");
+        if !matches_body(body) {
+            continue;
+        }
+        let clean = strip_hidden_tags(body);
+        if clean.trim().is_empty() || !matches_body(&clean) {
+            continue;
+        }
+        raw_hits.push((seq, r.get(4)?, r.get(5)?, r.get(6)?, r.get(7)?, clean));
+    }
+    drop(rows);
+
+    if raw_hits.is_empty() {
+        return Ok(Vec::new());
+    }
+    let caught = if !viewers.is_empty() && raw_hits.iter().any(|(_, _, ch, _, _, _)| ch == "scene")
+    {
+        CaughtUp::load(tx, id)?
+    } else {
+        CaughtUp::default()
+    };
+    let mut aud_stmt =
+        tx.prepare_cached("SELECT person_id FROM event_audience WHERE story_id=? AND seq=?")?;
+    let mut out = Vec::with_capacity(raw_hits.len());
+    for (seq, owner, channel, actor_name, at_ms, body) in raw_hits {
+        if viewers.is_empty() && only_cast.is_none() {
+            out.push(RecallCandidate {
+                seq,
+                actor_name,
+                at_ms,
+                body,
+            });
+            continue;
+        }
+        let aud: Vec<String> = aud_stmt
+            .query_map(params![owner, seq], |r| r.get(0))?
+            .collect::<rusqlite::Result<_>>()?;
+        if viewers.is_empty() {
+            if let Some(cast) = only_cast {
+                if !aud.iter().all(|p| cast.contains(p)) {
+                    continue;
+                }
+            }
+        } else {
+            let is_private = channel.starts_with("dm:")
+                || channel.starts_with("call:")
+                || channel.starts_with("letter:");
+            if is_private && !destination.iter().all(|p| aud.contains(p)) {
+                continue;
+            }
+            let knows = viewers.iter().all(|p| aud.contains(p))
+                || (channel == "scene" && caught.all_know(viewers, seq, &aud));
+            if !knows {
+                continue;
+            }
+        }
+        out.push(RecallCandidate {
+            seq,
+            actor_name,
+            at_ms,
+            body,
+        });
+    }
+    Ok(out)
 }
 
 pub struct Mention {

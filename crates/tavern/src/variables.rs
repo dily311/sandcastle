@@ -17,6 +17,97 @@ const MAX_VALUE_BYTES: usize = 32_000;
 const MAX_CHANGES: usize = 100;
 const OPEN: &str = "<updatevar";
 const CLOSE: &str = "</updatevar>";
+pub const MAX_RECALL_CHARS: usize = 200;
+const HIDDEN_TAGS: [&str; 3] = ["updatevar", "recall", "note"];
+
+fn hidden_tag_head(rest: &str) -> Option<(&'static str, usize)> {
+    let after_lt = rest.strip_prefix('<')?;
+    for tag in HIDDEN_TAGS {
+        if after_lt.len() >= tag.len()
+            && after_lt.is_char_boundary(tag.len())
+            && after_lt[..tag.len()].eq_ignore_ascii_case(tag)
+        {
+            let next = after_lt[tag.len()..].chars().next();
+            if matches!(
+                next,
+                None | Some('>') | Some('/') | Some(' ') | Some('\t') | Some('\r') | Some('\n')
+            ) {
+                return Some((tag, 1 + tag.len()));
+            }
+        }
+    }
+    None
+}
+
+fn partial_hidden_tag_tail(rest: &str) -> bool {
+    let Some(after_lt) = rest.strip_prefix('<') else {
+        return false;
+    };
+    let after_lt = after_lt.strip_prefix('/').unwrap_or(after_lt);
+    if after_lt.is_empty() {
+        return true;
+    }
+    HIDDEN_TAGS.iter().any(|tag| {
+        if after_lt.len() < tag.len() {
+            tag[..after_lt.len()].eq_ignore_ascii_case(after_lt)
+        } else {
+            after_lt.is_char_boundary(tag.len())
+                && after_lt[..tag.len()].eq_ignore_ascii_case(tag)
+                && !after_lt[tag.len()..].contains('>')
+                && (after_lt.len() == tag.len()
+                    || after_lt[tag.len()..]
+                        .starts_with(|c: char| c == '/' || c.is_ascii_whitespace()))
+        }
+    })
+}
+
+/// Extracts the first complete `<recall>...</recall>` request from `body`, up to 200 characters.
+pub fn recall_request(body: &str) -> Option<String> {
+    let mut i = 0;
+    while let Some(pos) = body[i..].find('<') {
+        let at = i + pos;
+        let from_lt = &body[at..];
+        let Some((tag, head_len)) = hidden_tag_head(from_lt) else {
+            i = at + 1;
+            continue;
+        };
+        if tag != "recall" {
+            i = at + head_len;
+            continue;
+        }
+        let after_head = &from_lt[head_len..];
+        let gt = after_head.find('>')?;
+        if after_head[..gt].trim_end().ends_with('/') {
+            return None;
+        }
+        let inner_start = at + head_len + gt + 1;
+        let close_pat = "</recall";
+        let mut cursor = inner_start;
+        while let Some(cpos) = body[cursor..].find('<') {
+            let cand = cursor + cpos;
+            let tail = &body[cand..];
+            if tail.len() >= close_pat.len()
+                && tail.is_char_boundary(close_pat.len())
+                && tail[..close_pat.len()].eq_ignore_ascii_case(close_pat)
+            {
+                let after_close = &tail[close_pat.len()..];
+                if after_close.starts_with(|c: char| c == '>' || c.is_ascii_whitespace()) {
+                    after_close.find('>')?;
+                    let inner = body[inner_start..cand]
+                        .split_whitespace()
+                        .collect::<Vec<_>>()
+                        .join(" ");
+                    let trimmed: String = inner.chars().take(MAX_RECALL_CHARS).collect();
+                    let trimmed = trimmed.trim().to_owned();
+                    return (!trimmed.is_empty()).then_some(trimmed);
+                }
+            }
+            cursor = cand + 1;
+        }
+        return None;
+    }
+    None
+}
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -231,18 +322,60 @@ pub fn variable_changes(body: &str) -> Vec<Change> {
 /// also fits text that is still streaming.
 pub fn strip_variables(body: &str) -> String {
     let mut out = String::with_capacity(body.len());
-    let mut rest = body;
-    while let Some((before, _, after)) = next_tag(rest) {
-        out.push_str(before.trim_end_matches([' ', '\t']));
-        rest = after;
+    let mut i = 0;
+    let mut changed = false;
+    while i < body.len() {
+        let rest = &body[i..];
+        let Some(lt) = rest.find('<') else {
+            out.push_str(rest);
+            break;
+        };
+        let from_lt = &rest[lt..];
+        if let Some((tag, head_len)) = hidden_tag_head(from_lt) {
+            changed = true;
+            out.push_str(rest[..lt].trim_end_matches([' ', '\t']));
+            let after_head = &from_lt[head_len..];
+            let Some(gt) = after_head.find('>') else {
+                break;
+            };
+            let self_closing = after_head[..gt].trim_end().ends_with('/');
+            i += lt + head_len + gt + 1;
+            if self_closing {
+                continue;
+            }
+            let close_pat = format!("</{tag}");
+            let mut cursor = i;
+            let mut closed = None;
+            while let Some(pos) = body[cursor..].find('<') {
+                let cand = cursor + pos;
+                let tail = &body[cand..];
+                if tail.len() >= close_pat.len()
+                    && tail.is_char_boundary(close_pat.len())
+                    && tail[..close_pat.len()].eq_ignore_ascii_case(&close_pat)
+                {
+                    let after_close = &tail[close_pat.len()..];
+                    if after_close.starts_with(|c: char| c == '>' || c.is_ascii_whitespace()) {
+                        if let Some(end_gt) = after_close.find('>') {
+                            closed = Some(cand + close_pat.len() + end_gt + 1);
+                        } else {
+                            closed = Some(body.len());
+                        }
+                        break;
+                    }
+                }
+                cursor = cand + 1;
+            }
+            i = closed.unwrap_or(body.len());
+            continue;
+        }
+        if partial_hidden_tag_tail(from_lt) && !from_lt.contains('>') {
+            changed = true;
+            out.push_str(rest[..lt].trim_end_matches([' ', '\t']));
+            break;
+        }
+        out.push_str(&rest[..=lt]);
+        i += lt + 1;
     }
-    let lower = rest.to_ascii_lowercase();
-    let cut = lower.find(OPEN).or_else(|| {
-        let at = lower.rfind('<')?;
-        OPEN.starts_with(&lower[at..]).then_some(at)
-    });
-    out.push_str(&rest[..cut.unwrap_or(rest.len())]);
-    let changed = cut.is_some() || out.len() != body.len();
     let clean = take_macros(&out, |_, _| {});
     if changed {
         clean.trim_end().to_owned()
@@ -575,17 +708,53 @@ mod tests {
             strip_variables("a<UPDATEVAR x=1>{}</updatevar>b{{setvar::a::b}}c"),
             "abc"
         );
+        assert_eq!(
+            strip_variables(
+                "\"잠깐…\" <recall>first meeting, 서점</recall>\n<note kind=\"turn\" key=\"k\">secret</note><note key=\"old\" done />"
+            ),
+            "\"잠깐…\""
+        );
         for partial in [
             "말 <",
             "말 <upd",
             "말 <updateVar>{\"set\"",
             "말 <updateVar>{}</update",
+            "말 <re",
+            "말 <recall",
+            "말 <recall>first meeting",
+            "말 <recall>first</re",
+            "말 <no",
+            "말 <note kind=\"turn\"",
+            "말 <note kind=\"turn\">secret",
+            "말 <note key=\"x\" done /",
         ] {
             assert_eq!(strip_variables(partial), "말", "{partial}");
         }
-        for plain in ["1 < 2", "a <b>c</b> ", "{{char}} {{getvar::x}}"] {
-            assert_eq!(strip_variables(plain), plain);
+        for plain in [
+            "1 < 2",
+            "a <b>c</b> ",
+            "{{char}} {{getvar::x}}",
+            "말 <notebook>x</notebook>",
+            "말 <record>x</record>",
+        ] {
+            assert_eq!(strip_variables(plain), plain, "{plain}");
         }
+        assert_eq!(
+            recall_request(
+                "음… <RECALL> first meeting, 달빛서점 </recall><recall>ignored second</recall>"
+            ),
+            Some("first meeting, 달빛서점".into())
+        );
+        assert_eq!(
+            recall_request(&format!("<recall>{}</recall>", "가".repeat(250)))
+                .unwrap()
+                .chars()
+                .count(),
+            200
+        );
+        assert_eq!(recall_request("아무 태그 없음"), None);
+        assert_eq!(recall_request("<recall>   </recall>"), None);
+        assert_eq!(recall_request("끊긴 <recall>달빛서점"), None);
     }
 
     #[test]

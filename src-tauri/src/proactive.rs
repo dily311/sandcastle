@@ -487,6 +487,7 @@ pub(super) async fn direction(store: &StoryStore, story: &str, kind: &str) -> s:
     let asked = prompt::utility_prompts(store, Some(story.to_owned())).await?.proactive_dm;
     Ok(prompt::Direction {
         input: Some(asked.trim().to_owned()).filter(|t| !t.is_empty()),
+        no_search: true,
         ..Default::default()
     })
 }
@@ -613,6 +614,11 @@ impl ProactiveDeliverExecutor {
         let _guard = store.coordinator.lock(coord).await;
         let cancel = ctx.is_cancelled();
         let settled = if cancel { amount } else { Some(amount.unwrap_or(estimate)) };
+        let auto_story = e.story.clone();
+        let auto_channel = e.channel.clone();
+        let auto_profile = e.profile.clone();
+        let auto_model = e.model.clone();
+        let hook = store.hook.clone();
         let result = db
             .execute_control_write(move |tx| {
                 BudgetLedger::finish_with_usage(
@@ -647,18 +653,28 @@ impl ProactiveDeliverExecutor {
                 let seq = if reason.is_none() {
                     s::ensure_thread(tx, &e.story, &e.channel, &e.audience)?;
                     let mut told = event(&snapshot.spec, text, Some(&attempt));
-                    told.meta_json = reasoning.map(|r| r.keep("{}", false)).transpose()?;
+                    let base_meta = reasoning.map(|r| r.keep("{}", false)).transpose()?.unwrap_or_else(|| "{}".into());
+                    let with_recalled = memory_core::recall::keep_recalled_meta(&base_meta, &snapshot.recall.used_memories)?;
+                    told.meta_json = (with_recalled != "{}").then_some(with_recalled);
                     let delivered = s::append_event(tx, told)?;
+                    hook.note_committed(tx, &delivered)?;
                     memory_core::recall::record(tx, &s::GenerationTarget::Event(&delivered), &snapshot.recall.used_memories)?;
                     Some(delivered.seq)
                 } else {
                     None
                 };
-                complete(tx, &e, &attempt, seq, reason, settled.unwrap_or(0)).map(Some)
+                let delivered = seq.is_some();
+                complete(tx, &e, &attempt, seq, reason, settled.unwrap_or(0)).map(|res| Some((res, delivered)))
             })
             .await?;
         match result {
-            Some(result) => finish(ctx, result).await,
+            Some((result, delivered)) => {
+                let out = finish(ctx, result).await?;
+                if delivered {
+                    memory_jobs::maybe_auto_extract(store, &auto_story, &auto_channel, Some(&auto_profile), auto_model.as_deref()).await;
+                }
+                Ok(out)
+            }
             None if unanswered && !cancel => Err(Domain(UNANSWERED)),
             None => Ok(ExecutorOutcome::Cancelled),
         }

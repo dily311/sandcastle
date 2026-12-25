@@ -607,7 +607,9 @@ impl<'a, 'db> BranchEventResolver<'a, 'db> {
             let (is_private_channel, deleted_or_purged) = {
                 let e = self.events.get(&seq).ok_or(story_core::EVENT_NOT_FOUND)?;
                 (
-                    e.channel.starts_with("dm:") || e.channel.starts_with("letter:"),
+                    e.channel.starts_with("dm:")
+                        || e.channel.starts_with("call:")
+                        || e.channel.starts_with("letter:"),
                     e.deleted || e.purged,
                 )
             };

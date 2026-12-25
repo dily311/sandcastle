@@ -134,11 +134,16 @@ impl Span {
             .map(|p| serde_json::json!({"id":p.id,"name":p.name}))
             .collect();
         let persona = s::story(tx, &self.story)?.persona_id;
-        let characters = self
+        let non_persona: Vec<_> = self
             .audience
             .iter()
             .filter(|id| Some(*id) != persona.as_ref())
-            .count();
+            .collect();
+        let only_owner = match non_persona.as_slice() {
+            [one] => Some(*one),
+            [] => persona.as_ref(),
+            _ => None,
+        };
         let mut m = list_authorized_memories(
             tx,
             &self.story,
@@ -148,14 +153,17 @@ impl Span {
             &self.audience,
             true,
         )?;
-        if characters > 1 {
-            m.beliefs.clear();
-            m.character_memories.clear();
-        }
+        m.beliefs.retain(|b| Some(&b.owner_id) == only_owner);
+        m.character_memories
+            .retain(|c| Some(&c.owner_id) == only_owner);
         m.shared_beliefs.clear();
         m.episodes.clear();
         m.arc_blocks.clear();
-        let talk: Vec<_> = self.events.iter().map(|e| e.body.to_lowercase()).collect();
+        let talk: Vec<_> = self
+            .events
+            .iter()
+            .map(|e| s::strip_hidden_tags(&e.body).to_lowercase())
+            .collect();
         let now = self.events.last().map_or(0, |e| e.at_ms);
         let memories = recall::rank_and_format_memories(&m, &talk, "", now)
             .into_iter()
@@ -288,12 +296,24 @@ struct Episode {
 
 /// Fails when nothing can be kept, so that the talk it came from is gathered another time.
 pub fn parse_extraction_json(text: &str) -> Result<Extraction> {
+    parse_extraction(text, true)
+}
+
+pub fn parse_extraction(text: &str, include_episode: bool) -> Result<Extraction> {
     let mut parts = answer::Parts::new(answer::object(text, MAX_EXTRACT_RESPONSE_BYTES)?);
     let fits = |s: &str| s.len() <= MAX_MEMORY_TEXT_BYTES;
     let valid = |s: &str| !s.trim().is_empty() && !s.contains('\0') && fits(s);
     let valid_id = |s: &str| !s.trim().is_empty() && fits(s);
     let ids = |v: &Option<Vec<String>>| v.iter().flatten().all(|s| valid_id(s));
     const MOST: usize = MAX_EXTRACTED_ITEMS_PER_LAYER;
+    let episode = if include_episode {
+        parts.one("episode", |e: &Episode| {
+            valid(&e.title) && valid(&e.summary)
+        })
+    } else {
+        parts.ignore("episode");
+        None
+    };
     let mut x = Extraction {
         short_term_notes: parts.list(
             &["short_term_notes", "shortTermNotes", "short_term"],
@@ -341,9 +361,7 @@ pub fn parse_extraction_json(text: &str) -> Result<Extraction> {
                     && fits(&m.tension)
             },
         ),
-        episode: parts.one("episode", |e: &Episode| {
-            valid(&e.title) && valid(&e.summary)
-        }),
+        episode,
         dropped: 0,
     };
     if let Some(e) = &mut x.episode {
@@ -398,8 +416,11 @@ impl Writer<'_, '_> {
         let before = witnesses(self.tx, kind, &old.id)?;
         let knew = self.caught.all_know(&now, old.anchor, &before);
         let shared = before.iter().all(|id| now.contains(id));
-        if matches!(old.status.as_str(), "stale" | "expired")
-            || (knew && (shared || over || old.anchor > self.span.end))
+        if knew
+            && (shared
+                || over
+                || old.anchor > self.span.end
+                || matches!(old.status.as_str(), "stale" | "expired"))
         {
             return Ok(key.into());
         }

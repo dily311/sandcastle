@@ -11,7 +11,7 @@
 	import Button from "$/ui/Button.svelte";
 	import type { MenuItem } from "$/ui/Menu.svelte";
 	import { showError, showInfo } from "$/ui/notices.svelte";
-	import { plain } from "$/app/side/moments";
+	import { plain, stripTags } from "$/app/side/moments";
 	import Dialog from "$/ui/Dialog.svelte";
 	import IconButton from "$/ui/IconButton.svelte";
 	import Markdown from "$/ui/Markdown.svelte";
@@ -149,7 +149,7 @@
 		const key = `${event.seq}:${event.rev}`;
 		if (translated.delete(key)) return;
 		try {
-			const [text] = await app.commands.translateV1({ texts: [event.body], language: null, refresh: false, storyId: story.id });
+			const [text] = await app.commands.translateV1({ texts: [stripTags(event.body)], language: null, refresh: false, storyId: story.id });
 			translated.set(key, text);
 		} catch (error) {
 			showError(t("error.translate"), error);
@@ -159,7 +159,7 @@
 		const key = `${event.seq}:${event.rev}`;
 		return [
 			...(media?.translation.enabled ? [{ label: t(translated.has(key) ? "entry.original" : "entry.translate"), icon: "translate" as const, run: () => translate(event) }] : []),
-			...(media?.speech.enabled ? [{ label: t(app.speech.speaking === key ? "entry.quiet" : "entry.speak"), icon: "speaker" as const, run: () => (app.speech.speaking === key ? app.speech.stop() : void app.speech.say(key, translated.get(key) ?? event.body, event.actorId)) }] : []),
+			...(media?.speech.enabled ? [{ label: t(app.speech.speaking === key ? "entry.quiet" : "entry.speak"), icon: "speaker" as const, run: () => (app.speech.speaking === key ? app.speech.stop() : void app.speech.say(key, translated.get(key) ?? stripTags(event.body), event.actorId)) }] : []),
 			...(media?.image.enabled && !reading ? [{ label: t("entry.draw"), icon: "image" as const, run: () => (drawing = event) }] : []),
 		].map((item, i) => ({ ...item, separated: i === 0 }));
 	}
@@ -174,13 +174,13 @@
 			showError(t("error.copy"), error);
 		}
 	}
-	const cardOf = (event: StoryEvent, text = event.body): CardText => ({ text, at: Number(event.atMs) });
+	const cardOf = (event: StoryEvent, text = stripTags(event.body)): CardText => ({ text, at: Number(event.atMs) });
 	const at = (p: Passage) => timeline.events.find(e => e.seq === p.seq);
 	function menuOf(event: StoryEvent): MenuItem[] {
-		if (reading) return [{ label: t("entry.copy"), icon: "copy", run: () => copy(event.body) }, { label: t("entry.card"), icon: "card", run: () => (card = cardOf(event)) }, ...toolsFor(event)];
+		if (reading) return [{ label: t("entry.copy"), icon: "copy", run: () => copy(stripTags(event.body)) }, { label: t("entry.card"), icon: "card", run: () => (card = cardOf(event)) }, ...toolsFor(event)];
 		const kept = bookmarks.find(b => b.seq === event.seq && !b.text);
 		return [
-			{ label: t("entry.copy"), icon: "copy", run: () => copy(event.body) },
+			{ label: t("entry.copy"), icon: "copy", run: () => copy(stripTags(event.body)) },
 			{ label: t("entry.edit"), icon: "edit", disabled: timeline.writing, run: () => (editing = event.seq) },
 			...(reader && event.audienceIds.includes(reader) ? [{ label: t(kept ? "entry.unbookmark" : "entry.bookmark"), icon: "bookmark" as const, separated: true, run: () => (kept ? app.marks.remove(story.id, reader, kept.id) : app.marks.add(story.id, reader, event)) }] : []),
 			{ label: t("entry.card"), icon: "card", run: () => (card = cardOf(event)) },
@@ -270,7 +270,7 @@
 			{#each reading ? [] : timeline.drafts as draft (draft.id)}
 				<section class="stopped" role="group" aria-label={t("story.held")}>
 					<span class="close"><IconButton icon="close" label={t("common.close")} onclick={() => timeline.hide(draft)} /></span>
-					<Markdown text={draft.content} />
+					<Markdown text={stripTags(draft.content)} />
 					<p>{t("story.heldBody")}</p>
 					<div>
 						<Button onclick={() => timeline.resolve(draft, true)}>{t("story.useHeld")}</Button>

@@ -19,6 +19,10 @@ pub struct UtilityPromptsV1 {
     pub memory_compress: String,
     /// Asks for words that find memories. The latest entries follow.
     pub memory_query: String,
+    /// Lets the reply hesitate and ask for a lookup in the next turn via `<recall>...</recall>`.
+    pub recall: String,
+    /// Lets the reply record or close short-term notes via `<note ...>...</note>`.
+    pub notes: String,
     pub proactive_dm: String,
     pub handoff_recap: String,
     pub ghostwrite: String,
@@ -62,6 +66,8 @@ impl Default for UtilityPromptsV1 {
             memory_extract: "Extract memories from the supplied events: only durable facts, promises, and what each person believes or remembers, grounded strictly in the events. Name the place, the objects, and the weather when they would help to recall it later.".into(),
             memory_compress: "Compress the supplied summaries into one, in order of time. Keep who knows what, open promises, and key plot details, and use only what is supplied.".into(),
             memory_query: "You help find old memories, which are written in English. Read the latest entries and list up to 20 English search words for the past events, places, objects, and people that the last one may be about. Use the earlier entries only to understand what it refers to. Include synonyms and other forms of a word (lend, lent, borrow), and spell names and place names exactly as they are written. Answer only with the words, separated by commas.".into(),
+            recall: "When asked about something from the past that is not in the conversation or Memory above, never invent an answer. Hesitate naturally in character and end the reply with one block: <recall>search words in English and in the story's language</recall> (at most 200 characters; English words search memories and story-language words search earlier dialogue). Leave <recall> out when the answer is already above or no lookup is needed.".into(),
+            notes: "When this reply introduces, updates, or finishes an important short-term fact, goal, unspoken intent, or rule that must not be forgotten once it scrolls away, you may end the reply with at most 2 tags (up to 200 characters each): <note kind=\"turn\" key=\"short_key\">concise English note keeping proper nouns in their original script</note> (kind: turn, goal, intent, or rule), or <note key=\"short_key\" done /> when an existing note under Notes above is finished. Ground notes strictly in the conversation and Memory, never repeat unchanged notes already listed under Notes, and trust the raw dialogue over older notes whenever they conflict. Leave <note> out when nothing new needs to be noted.".into(),
             proactive_dm: "Send a natural, in-character proactive check-in message consistent with the character's current routine and recent shared memories.".into(),
             handoff_recap: "Summarize the recent phone conversation concisely so the scene transition feels seamless.".into(),
             ghostwrite: "Write the next reply strictly from the user persona's point of view, matching the user's established voice and current scene context. Output only the reply text.".into(),
@@ -89,7 +95,7 @@ impl Default for UtilityPromptsV1 {
 }
 
 /// Instructions that go into a reply. The others are the whole request, so nothing would be left without them.
-pub const SWITCHED: [&str; 15] = [
+pub const SWITCHED: [&str; 17] = [
     "variables",
     "cards",
     "stickers",
@@ -105,6 +111,8 @@ pub const SWITCHED: [&str; 15] = [
     "narratorFirstPerson",
     "continueReply",
     "regenerateReply",
+    "recall",
+    "notes",
 ];
 impl UtilityPromptsV1 {
     fn map(&self, change: impl Fn(&str, &mut Value)) -> serde_json::Result<Self> {
@@ -198,6 +206,9 @@ impl ReasoningSettingsV1 {
 }
 
 pub const FILE_NAME: &str = "app_settings.json";
+pub const MIN_MEMORY_EXTRACT_EVERY: u32 = 5;
+pub const MAX_MEMORY_EXTRACT_EVERY: u32 = 200;
+pub const DEFAULT_MEMORY_EXTRACT_EVERY: u32 = 30;
 
 /// Off by default, because turning it on is the consent to pay.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
@@ -349,6 +360,10 @@ pub struct AppSettingsV1 {
     pub window_frame: bool,
     /// Gathers and joins memories, and tells the model what they and the chapter summaries say.
     pub memory_summaries: bool,
+    /// Automatically runs `memory_extract` in the background once enough unextracted messages accumulate.
+    pub memory_auto_extract: bool,
+    /// Unextracted message count in a channel before automatic extraction triggers after a reply.
+    pub memory_extract_every: u32,
     pub memory_model: Option<MemoryModelV1>,
     /// How many of the latest entries of a summarized chapter are still sent whole.
     pub chapter_recent: u32,
@@ -379,6 +394,8 @@ impl Default for AppSettingsV1 {
             external_media: false,
             window_frame: false,
             memory_summaries: true,
+            memory_auto_extract: false,
+            memory_extract_every: DEFAULT_MEMORY_EXTRACT_EVERY,
             memory_model: None,
             chapter_recent: 8,
             app_font_id: None,
@@ -396,6 +413,8 @@ pub struct UtilityPromptsPatchV1 {
     pub memory_extract: Option<String>,
     pub memory_compress: Option<String>,
     pub memory_query: Option<String>,
+    pub recall: Option<String>,
+    pub notes: Option<String>,
     pub proactive_dm: Option<String>,
     pub handoff_recap: Option<String>,
     pub ghostwrite: Option<String>,
@@ -442,6 +461,9 @@ pub struct AppSettingsPatchV1 {
     pub external_media: Option<bool>,
     pub window_frame: Option<bool>,
     pub memory_summaries: Option<bool>,
+    pub memory_auto_extract: Option<bool>,
+    /// From 5 to 200.
+    pub memory_extract_every: Option<u32>,
     /// An empty profile id clears it.
     pub memory_model: Option<MemoryModelV1>,
     /// From 5 to 10.
@@ -462,10 +484,11 @@ pub struct AppSettingsService {
 impl AppSettingsService {
     pub fn open(data_dir: &Path) -> Self {
         let path = data_dir.join(FILE_NAME);
-        let loaded = std::fs::read_to_string(&path)
+        let mut loaded = std::fs::read_to_string(&path)
             .ok()
             .and_then(|raw| serde_json::from_str::<AppSettingsV1>(&raw).ok())
             .unwrap_or_default();
+        loaded.memory_extract_every = loaded.memory_extract_every.clamp(MIN_MEMORY_EXTRACT_EVERY, MAX_MEMORY_EXTRACT_EVERY);
         Self {
             path,
             state: Mutex::new(loaded),
@@ -544,6 +567,12 @@ impl AppSettingsService {
         }
         if let Some(on) = patch.memory_summaries {
             next.memory_summaries = on;
+        }
+        if let Some(on) = patch.memory_auto_extract {
+            next.memory_auto_extract = on;
+        }
+        if let Some(n) = patch.memory_extract_every {
+            next.memory_extract_every = n.clamp(MIN_MEMORY_EXTRACT_EVERY, MAX_MEMORY_EXTRACT_EVERY);
         }
         if let Some(choice) = patch.memory_model {
             let (profile_id, model) = (choice.profile_id.trim().to_owned(), choice.model.trim().to_owned());

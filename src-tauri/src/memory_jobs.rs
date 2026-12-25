@@ -1,12 +1,25 @@
 //! One dispatch authorization per paid attempt. No transaction or coordinator
 //! guard crosses provider I/O. Even zero-call plans revalidate under the guard.
 use super::*;
-use crate::app_settings::UtilityPromptsV1;
+use crate::app_settings::{AppSettingsV1, UtilityPromptsV1, MAX_MEMORY_EXTRACT_EVERY, MIN_MEMORY_EXTRACT_EVERY};
 use ipc::{phase1_commands::decimal, StartMemoryCompressInputV1, StartMemoryExtractInputV1};
 use memory_core::{compress, extract};
+use story_core::rusqlite::OptionalExtension;
+use task_core::CancelOutcome;
 
 const EXTRACT: &str = "memory_extract_v1";
 const COMPRESS: &str = "memory_compress_v1";
+pub(crate) const AUTO_EXTRACT_PREFIX: &str = "auto-extract:";
+
+fn parse_auto_extract_tip(request_id: &str) -> Option<i64> {
+    let rest = request_id.strip_prefix(AUTO_EXTRACT_PREFIX)?;
+    let (tip, id) = rest.split_once(':')?;
+    (!id.is_empty()).then(|| tip.parse::<i64>().ok()).flatten()
+}
+
+pub(crate) fn is_auto_extract(request_id: &str) -> bool {
+    parse_auto_extract_tip(request_id).is_some()
+}
 pub(crate) enum Job {
     Extract(StartMemoryExtractInputV1),
     Compress(StartMemoryCompressInputV1),
@@ -100,6 +113,10 @@ pub(crate) async fn admit(store: &StoryStore, mgr: &Arc<TaskManager>, job: Job) 
         Job::Compress(x) => (COMPRESS, serde_json::to_string(x)),
     };
     let spec = job.validate()?;
+    if spec.request.starts_with(AUTO_EXTRACT_PREFIX) {
+        return Err(invalid());
+    }
+    let clear_channel = matches!(spec.operation, Operation::Extract(_)).then(|| (spec.story.clone(), spec.channel.clone()));
     let request = spec.request.clone();
     let scope = format!("story:{}:{}", spec.story, spec.channel.as_deref().unwrap_or("*"));
     store
@@ -113,10 +130,197 @@ pub(crate) async fn admit(store: &StoryStore, mgr: &Arc<TaskManager>, job: Job) 
         })
         .await
         .map_err(|e| error(e.code()))?;
+    if let Some((story, Some(ch))) = clear_channel {
+        store.clear_auto_extract_failure(&story, &ch);
+    }
     let (version, json) = task_envelope::encode(store, json.map_err(|_| invalid())?)?;
     mgr.submit_custom(request, kind.into(), scope, version, json)
         .await
         .map_err(ipc::convert::map_error)
+}
+
+pub(crate) async fn cancel_pending_auto_extract(store: &StoryStore, mgr: &Arc<TaskManager>) {
+    let Ok(snap) = mgr.snapshot().await else { return };
+    for t in snap.tasks {
+        if t.status == TaskStatus::Pending && is_auto_extract(&t.request_id) {
+            if let Ok(CancelOutcome::Cancelled {
+                cancelled_attempt_id: Some(attempt_id),
+                ..
+            }) = mgr.cancel(&t.id, t.version).await
+            {
+                let state = mgr.lookup_attempt_dispatch_state(&attempt_id).await.ok().flatten();
+                if state == Some(DispatchState::NotDispatched) {
+                    let _ = reconcile(&store.db, &attempt_id, state).await;
+                }
+            }
+        }
+    }
+}
+
+fn usable_auto_profile(tx: &Tx<'_>, profile_id: &str, model_override: Option<String>) -> Option<(p::ProviderProfile, Option<String>, Option<String>)> {
+    let pid = profile_id.trim();
+    if pid.is_empty() || BudgetLedger::allow_unasked(tx, pid).is_err() {
+        return None;
+    }
+    let (profile, key) = p::profile_metadata(tx, pid).ok()?;
+    if !profile.enabled {
+        return None;
+    }
+    Some((profile, key, normalize_optional_id(model_override)))
+}
+
+fn resolve_auto_extract_model(
+    tx: &Tx<'_>,
+    settings: &AppSettingsV1,
+    story_meta_json: &str,
+    fallback_profile_id: Option<&str>,
+    fallback_model: Option<&str>,
+) -> Option<(p::ProviderProfile, Option<String>, Option<String>)> {
+    if let Some(mm) = &settings.memory_model {
+        if let Some(chosen) = usable_auto_profile(tx, &mm.profile_id, Some(mm.model.clone())) {
+            return Some(chosen);
+        }
+    }
+    if let Some(pid) = fallback_profile_id {
+        return usable_auto_profile(tx, pid, fallback_model.map(str::to_owned));
+    }
+    if let Ok(meta) = serde_json::from_str::<serde_json::Value>(story_meta_json) {
+        if let Some(pid) = meta["generation"]["profileId"].as_str() {
+            let model = meta["generation"]["model"].as_str().map(str::to_owned);
+            if let Some(chosen) = usable_auto_profile(tx, pid, model) {
+                return Some(chosen);
+            }
+        }
+    }
+    if let Some(pid) = settings.default_profile_id.as_deref() {
+        if let Some(chosen) = usable_auto_profile(tx, pid, settings.default_model.clone()) {
+            return Some(chosen);
+        }
+    }
+    let first_id: Option<String> = tx
+        .query_row(
+            "SELECT id FROM provider_profiles WHERE enabled=1 AND provider_kind!='novelai' ORDER BY created_at,id LIMIT 1",
+            [],
+            |r| r.get(0),
+        )
+        .optional()
+        .ok()
+        .flatten();
+    first_id.and_then(|pid| usable_auto_profile(tx, &pid, None))
+}
+
+pub(crate) async fn maybe_auto_extract(store: &StoryStore, story_id: &str, channel: &str, fallback_profile_id: Option<&str>, fallback_model: Option<&str>) {
+    let settings = store.settings.get();
+    if !settings.memory_summaries || !settings.memory_auto_extract {
+        return;
+    }
+    let Some(mgr) = store.task_manager() else { return };
+    let scope = format!("story:{story_id}:{channel}");
+    let Ok(snap) = mgr.snapshot().await else { return };
+    if snap.tasks.iter().any(|t| {
+        matches!(t.status, TaskStatus::Pending | TaskStatus::Running) && ((t.task_type == EXTRACT && t.scope_key == scope) || is_auto_extract(&t.request_id))
+    }) {
+        return;
+    }
+
+    let threshold = settings.memory_extract_every.clamp(MIN_MEMORY_EXTRACT_EVERY, MAX_MEMORY_EXTRACT_EVERY) as usize;
+    let failed_after = store.auto_extract_failed_after(story_id, channel);
+    let op_store = store.operation().await;
+    let story_owned = story_id.to_owned();
+    let channel_owned = channel.to_owned();
+    let fb_profile = fallback_profile_id.map(str::to_owned);
+    let fb_model = fallback_model.map(str::to_owned);
+    let settings_copy = settings.clone();
+
+    let Ok(Some((input, spec, work, profile, key, budget_snap))) = op_store
+        .db
+        .execute_read(move |tx| {
+            let story_rec = s::story(tx, &story_owned)?;
+            if story_rec.deleted_at_ms.is_some() {
+                return Ok(None);
+            }
+            let (last_extracted, _, _) = memory_core::watermarks(tx, &story_owned, &channel_owned)?;
+            let since = failed_after.map_or(last_extracted, |f| f.max(last_extracted));
+            let mut count = 0usize;
+            s::walk(tx, &story_owned, Some(&channel_owned), &[], (since.saturating_add(1), i64::MAX), false, |e| {
+                if !super::is_note(&e) {
+                    count += 1;
+                }
+                Ok(count < threshold)
+            })?;
+            if count < threshold {
+                return Ok(None);
+            }
+            let tip_seq = s::latest_channel_seq(tx, &story_owned, &channel_owned)?;
+            if tip_seq <= last_extracted {
+                return Ok(None);
+            }
+            let Some((profile, key, model_override)) =
+                resolve_auto_extract_model(tx, &settings_copy, &story_rec.meta_json, fb_profile.as_deref(), fb_model.as_deref())
+            else {
+                return Ok(None);
+            };
+            let request_id = format!("{AUTO_EXTRACT_PREFIX}{tip_seq}:{}", s::new_id());
+            let input = StartMemoryExtractInputV1 {
+                request_id,
+                story_id: story_owned,
+                channel: channel_owned,
+                profile_id: profile.id.clone(),
+                model_override,
+                start_seq: None,
+                end_seq: None,
+                include_episode: true,
+            };
+            let Ok(spec) = Job::Extract(input.clone()).validate() else {
+                return Ok(None);
+            };
+            let Ok(work) = spec.prepare(tx) else {
+                return Ok(None);
+            };
+            let budget_snap = BudgetLedger::snapshot(tx, Utc::now()).map_err(provider_error)?;
+            Ok(Some((input, spec, work, profile, key, budget_snap)))
+        })
+        .await
+    else {
+        return;
+    };
+
+    let Ok(told) = utility_prompts(&op_store, Some(story_id.to_owned())).await else {
+        return;
+    };
+    let Ok(Some(calls)) = prepare_calls(&op_store, &told, &work, &spec, profile, key) else {
+        return;
+    };
+    for (spent, limit) in [
+        (budget_snap.daily_spent_microusd, budget_snap.policy.daily_limit_microusd),
+        (budget_snap.monthly_spent_microusd, budget_snap.policy.monthly_limit_microusd),
+    ] {
+        if spent.checked_add(calls.estimate).is_none_or(|total| total > limit.unwrap_or(i64::MAX)) {
+            return;
+        }
+    }
+
+    let Ok(raw_json) = serde_json::to_string(&input) else { return };
+    let Ok((version, encoded)) = task_envelope::encode(&op_store, raw_json) else {
+        return;
+    };
+    let _ = mgr.submit_custom(input.request_id, EXTRACT.into(), scope, version, encoded).await;
+}
+
+async fn wait_for_active_story_replies(store: &StoryStore, ctx: &TaskContext, story_id: &str) {
+    let Some(mgr) = store.task_manager() else { return };
+    let prefix = format!("story:{story_id}:");
+    while !ctx.is_cancelled() {
+        let Ok(snap) = mgr.snapshot().await else { break };
+        let reply_running = snap
+            .tasks
+            .iter()
+            .any(|t| t.status == TaskStatus::Running && !t.task_type.starts_with("memory_") && t.scope_key.starts_with(&prefix));
+        if !reply_running {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
 }
 
 struct MemoryExtractExecutor(StoryStore);
@@ -147,7 +351,14 @@ async fn execute(store: &StoryStore, task: &TaskRecord, ctx: &TaskContext) -> Ex
     match run(store, task, ctx).await {
         Ok(o) => o,
         Err(_) if ctx.is_cancelled() => ExecutorOutcome::Cancelled,
-        Err(e) => ExecutorOutcome::Failed(TaskErrorInfo::new(e.code(), e.code(), false)),
+        Err(e) => {
+            if let Some(tip_seq) = parse_auto_extract_tip(&task.request_id) {
+                if let Ok(input) = serde_json::from_str::<StartMemoryExtractInputV1>(&task.spec_json) {
+                    store.record_auto_extract_failure(input.story_id.trim(), input.channel.trim(), tip_seq);
+                }
+            }
+            ExecutorOutcome::Failed(TaskErrorInfo::new(e.code(), e.code(), false))
+        }
     }
 }
 
@@ -439,7 +650,7 @@ async fn dispatch(store: &StoryStore, task: &TaskRecord, ctx: &TaskContext, spec
         };
         bill.add(calls.pricing, usage, estimate)?;
         let parse = match spec.operation {
-            Operation::Extract(_) => extract::parse_extraction_json(&text).map(|x| responses.extraction = Some(x)),
+            Operation::Extract(include) => extract::parse_extraction(&text, include).map(|x| responses.extraction = Some(x)),
             Operation::Compress(..) => compress::parse(&text).map(|x| responses.blocks.push(x)),
         };
         if let Err(e) = parse {
@@ -482,6 +693,9 @@ async fn run(store: &StoryStore, task: &TaskRecord, ctx: &TaskContext) -> s::Res
     } else {
         None
     };
+    if is_auto_extract(&task.request_id) {
+        wait_for_active_story_replies(store, ctx, &spec.story).await;
+    }
     ctx.hit_failpoint("before_memory_job_finalize");
     let _guard = store.coordinator.lock(&task.id).await;
     if ctx.is_cancelled() {
@@ -491,6 +705,11 @@ async fn run(store: &StoryStore, task: &TaskRecord, ctx: &TaskContext) -> s::Res
         }
         return Ok(ExecutorOutcome::Cancelled);
     }
+    let story_for_clear = spec.story.clone();
+    let channel_for_clear = match &spec.operation {
+        Operation::Extract(_) => spec.channel.clone(),
+        Operation::Compress(..) => None,
+    };
     let id = task.id.clone();
     let attempt = ctx.attempt_id.clone();
     let result = db
@@ -515,6 +734,9 @@ async fn run(store: &StoryStore, task: &TaskRecord, ctx: &TaskContext) -> s::Res
     let CommitOutcome::Committed(result) = result else {
         return Err(Domain("MEMORY_SOURCE_CHANGED"));
     };
+    if let Some(ch) = channel_for_clear {
+        store.clear_auto_extract_failure(&story_for_clear, &ch);
+    }
     ctx.hit_failpoint("after_memory_job_receipt");
     ctx.finalize_completed_now(result).await.map_err(|e| Domain(e.code()))?;
     Ok(ExecutorOutcome::AlreadyFinalized)

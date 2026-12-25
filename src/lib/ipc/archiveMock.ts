@@ -1,3 +1,4 @@
+import { stripTags } from "$/app/side/moments";
 import type { CardNodeV1, LibraryItemV1_Serialize, LibraryKindV1, StoryVariableV1_Serialize, TavernArchiveCountsV1, commands } from "$/lib/bindings";
 
 // Tags are drawn by the backend. The mock shows every text as Markdown.
@@ -86,7 +87,7 @@ export function createArchiveMockHandlers(requireStoryReady: () => void): Archiv
 		},
 		storyRenderEntriesV1: async input => {
 			requireStoryReady();
-			return input.entries.map(e => choices(e.text));
+			return input.entries.map(e => choices(stripTags(e.text)));
 		},
 		tokensCountV1: async (_kind, _model, texts) => texts.map(text => Math.ceil(text.length / 2)),
 		storyCardsListV1: async () => {
