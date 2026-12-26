@@ -930,6 +930,116 @@ async fn stage3_auto_notes_single_call_persist_across_turns_held_drafts_and_memo
     env.close().await;
 }
 
+async fn enable_extraction(env: &Env) {
+    env.store
+        .settings
+        .update(AppSettingsPatchV1 {
+            memory_auto_extract: Some(true),
+            memory_extract_every: Some(5),
+            ..Default::default()
+        })
+        .unwrap();
+    env.store
+        .db
+        .execute_write(|tx| {
+            for i in 1..=5 {
+                append_at(tx, "s", "scene", "user", Some("m"), &["m", "y"], "hello", i)?;
+            }
+            Ok(())
+        })
+        .await
+        .unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 3)]
+async fn regression_queued_auto_extract_obeys_opt_out() {
+    let (hook, signal, release) = pause("after_generation_receipt");
+    let env = Env::new(Some(hook)).await;
+    enable_extraction(&env).await;
+    env.start("busy").await;
+    entered(&signal).await;
+    memory_jobs::maybe_auto_extract(&env.store, "s", "scene", Some("p"), None).await;
+    let queued = env
+        .mgr
+        .snapshot()
+        .await
+        .unwrap()
+        .tasks
+        .into_iter()
+        .find(|t| memory_jobs::is_auto_extract(&t.request_id))
+        .unwrap();
+    assert_eq!(queued.status, TaskStatus::Pending);
+    env.store
+        .settings
+        .update(AppSettingsPatchV1 {
+            memory_auto_extract: Some(false),
+            ..Default::default()
+        })
+        .unwrap();
+    release.send(()).unwrap();
+    let done = env.wait(&queued.request_id).await;
+    assert_eq!(done.status, TaskStatus::Cancelled);
+    assert_eq!(done.attempts[0].dispatch_state, DispatchState::NotDispatched);
+    assert_eq!(env.count("SELECT count(*) FROM budget_ledger WHERE call_kind='memory_extract'").await, 0);
+    env.close().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 3)]
+async fn regression_auto_extract_opt_out_after_authorization_releases_reservation() {
+    let (hook, signal, release) = pause("after_dispatch_auth_before_send");
+    let env = Env::new(Some(hook)).await;
+    enable_extraction(&env).await;
+    memory_jobs::maybe_auto_extract(&env.store, "s", "scene", Some("p"), None).await;
+    entered(&signal).await;
+    let task = env.mgr.snapshot().await.unwrap().tasks.into_iter().next().unwrap();
+    env.store
+        .settings
+        .update(AppSettingsPatchV1 {
+            memory_auto_extract: Some(false),
+            ..Default::default()
+        })
+        .unwrap();
+    release.send(()).unwrap();
+    assert_eq!(env.wait(&task.request_id).await.status, TaskStatus::Cancelled);
+    assert_eq!(env.count("SELECT count(*) FROM budget_ledger WHERE status='released'").await, 1);
+    assert_eq!(env.count("SELECT count(*) FROM auto_extract_failures").await, 0);
+    env.close().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 3)]
+async fn regression_failed_auto_extract_waits_for_new_messages_after_restart() {
+    let env = Env::new(None).await;
+    enable_extraction(&env).await;
+    let server = phase4::loopback(&env).await;
+    memory_jobs::maybe_auto_extract(&env.store, "s", "scene", Some("p"), None).await;
+    phase4::reply(&server, 200, "invalid").await;
+    let task = env.mgr.snapshot().await.unwrap().tasks.into_iter().next().unwrap();
+    assert_eq!(env.wait(&task.request_id).await.status, TaskStatus::Failed);
+    env.close().await;
+
+    let store = StoryStore::open_file(env.dir.path()).unwrap();
+    let mgr = TaskManager::open_file_default(env.dir.path().join("tasks.db")).unwrap();
+    initialize(&mgr, &store).await.unwrap();
+    assert!(store.settings.get().memory_auto_extract);
+    for i in 6..=10 {
+        store
+            .db
+            .execute_write(move |tx| {
+                append_at(tx, "s", "scene", "user", Some("m"), &["m", "y"], "another", i)?;
+                Ok(())
+            })
+            .await
+            .unwrap();
+        memory_jobs::maybe_auto_extract(&store, "s", "scene", Some("p"), None).await;
+        assert_eq!(mgr.snapshot().await.unwrap().tasks.len(), if i < 10 { 1 } else { 2 });
+    }
+    phase4::reply(&server, 200, r#"{"episode":{"title":"day","summary":"test"}}"#).await;
+    let env = Env { store, mgr, dir: env.dir };
+    let next = env.mgr.snapshot().await.unwrap().tasks.into_iter().find(|t| t.id != task.id).unwrap();
+    assert_eq!(env.wait(&next.request_id).await.status, TaskStatus::Completed);
+    env.close().await;
+}
+
 async fn stage4_env() -> Env {
     let dir = tempfile::tempdir().unwrap();
     let mgr = TaskManager::open_file_default(dir.path().join("tasks.db")).unwrap();

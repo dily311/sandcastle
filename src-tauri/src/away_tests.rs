@@ -24,7 +24,12 @@ fn model(wait: Duration) -> String {
                 }
             }
             std::thread::sleep(wait);
-            let part = serde_json::json!({"choices":[{"index":0,"delta":{"content":"자?"},"finish_reason":"stop"}]});
+            let content = if String::from_utf8_lossy(&data).contains("include_episode") {
+                r#"{"episode":{"title":"day","summary":"hello"}}"#
+            } else {
+                "자?"
+            };
+            let part = serde_json::json!({"choices":[{"index":0,"delta":{"content":content},"finish_reason":"stop"}]});
             let _ = write!(
                 socket,
                 "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\ndata: {part}\n\ndata: [DONE]\n\n"
@@ -107,6 +112,56 @@ async fn someone_writes_while_the_app_is_closed_and_leaves_it_ready_to_open() {
     assert!(away.hand_over().await.is_none());
     assert!(InstanceLock::acquire(dir.path()).is_ok(), "the app can open it now");
     assert!(!SessionSentinel::start(dir.path()).unwrap().previous().unclean);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 3)]
+async fn regression_away_waits_for_extraction_after_delivery() {
+    let dir = left_alone(&model(Duration::from_millis(350))).await;
+    let store = StoryStore::open_file(dir.path()).unwrap();
+    store
+        .db
+        .execute_write(|tx| {
+            let channel = story_core::list_threads(tx, "s", "me")?[0].input.channel.clone();
+            for _ in 0..4 {
+                story_core::append_event(
+                    tx,
+                    story_core::AppendEventInput {
+                        story_id: "s".into(),
+                        uid: None,
+                        actor_id: Some("me".into()),
+                        channel: channel.clone(),
+                        kind: "user".into(),
+                        body: "Hi".into(),
+                        audience_ids: vec!["me".into(), "y".into()],
+                        at_ms: None,
+                        place: None,
+                        meta_json: None,
+                    },
+                )?;
+            }
+            Ok(())
+        })
+        .await
+        .unwrap();
+    assert!(store.db.drain_and_close(SHUTDOWN_DEADLINE).await);
+    let settings = own(dir.path());
+    settings
+        .update(crate::app_settings::AppSettingsPatchV1 {
+            memory_auto_extract: Some(true),
+            memory_extract_every: Some(5),
+            ..Default::default()
+        })
+        .unwrap();
+    let told = Away::default().look(dir.path(), settings).await;
+    assert_eq!(told.len(), 1);
+    let store = StoryStore::open_file(dir.path()).unwrap();
+    let spans = store
+        .db
+        .execute_read(|tx| Ok(tx.query_row("SELECT count(*) FROM memory_extraction_spans", [], |r| r.get::<_, i64>(0))?))
+        .await
+        .unwrap();
+    assert_eq!(spans, 1);
+    assert!(store.db.drain_and_close(SHUTDOWN_DEADLINE).await);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 3)]

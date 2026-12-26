@@ -221,6 +221,15 @@ fn same_audience(
     Ok(knew && (shared || is_done || matches!(old.status.as_str(), "stale" | "expired")))
 }
 
+fn chapter_floor(tx: &Transaction<'_>, story: &str) -> Result<i64> {
+    Ok(s::scenes_of_kind(tx, story, "chapter")?
+        .iter()
+        .map(s::parse_chapter_marker)
+        .map(|m| m.after_seq)
+        .max()
+        .unwrap_or(0))
+}
+
 /// Parses `<note>` tags from a committed assistant event and writes them to `short_term_notes`.
 pub fn apply_event_notes(tx: &Transaction<'_>, event: &s::EventRecord) -> Result<u32> {
     if event.deleted || event.purged || event.kind != "assistant" {
@@ -330,6 +339,13 @@ pub fn apply_event_notes(tx: &Transaction<'_>, event: &s::EventRecord) -> Result
             .or_else(|| primary_old.map(|o| o.key1.clone()))
             .unwrap_or_else(|| "turn".into());
         let pinned = primary_old.is_some_and(|o| o.pinned);
+        // Editing or switching an old reply must not re-open a finished chapter.
+        if !pinned
+            && matches!(chosen_kind.as_str(), "intent" | "rule")
+            && event.seq <= chapter_floor(tx, story_id)?
+        {
+            continue;
+        }
 
         for old in &active_olds {
             if old.key1 != chosen_kind {
@@ -398,12 +414,7 @@ pub(crate) fn sync_mutated_event_notes(
         .iter()
         .any(|(kind, _)| matches!(kind.as_str(), "intent" | "rule"))
     {
-        s::scenes_of_kind(tx, ctx.branch_id, "chapter")?
-            .iter()
-            .map(s::parse_chapter_marker)
-            .map(|m| m.after_seq)
-            .max()
-            .unwrap_or(0)
+        chapter_floor(tx, ctx.branch_id)?
     } else {
         0
     };

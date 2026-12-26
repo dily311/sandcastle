@@ -164,10 +164,15 @@ impl Away {
     pub async fn wait(&self, mgr: &TaskManager) {
         let until = tokio::time::Instant::now() + LONGEST;
         while tokio::time::Instant::now() < until && !self.stop.load(Ordering::Acquire) {
+            // Delivery is marked complete before its worker queues extraction. While
+            // we own the engine, let that worker finish before checking for queued work.
+            let finishing = !self.taken.load(Ordering::Acquire) && mgr.health_stats_sync().active_workers != 0;
             let Ok(now) = mgr.snapshot().await else { return };
-            let writing =
-                |t: &task_core::TaskRecord| t.task_type == proactive::PROACTIVE_DELIVER && matches!(t.status, TaskStatus::Pending | TaskStatus::Running);
-            if !now.tasks.iter().any(writing) {
+            let writing = |t: &task_core::TaskRecord| {
+                (t.task_type == proactive::PROACTIVE_DELIVER || crate::generation::memory_jobs::is_auto_extract(&t.request_id))
+                    && matches!(t.status, TaskStatus::Pending | TaskStatus::Running)
+            };
+            if !finishing && !now.tasks.iter().any(writing) {
                 return;
             }
             tokio::time::sleep(Duration::from_millis(250)).await;

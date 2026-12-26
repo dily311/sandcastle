@@ -824,17 +824,21 @@ async fn generate_once(adapter: &dyn ProviderAdapter, prepared: &Prepared, ctx: 
         response
     }?;
     let thought = ending(filter.thought()).to_owned();
-    if !filter.answers() && !thought.is_empty() {
-        ctx.report_progress(chunks, Some(chunks), thought.clone());
-        // It was paid for, so it is there to read after a restart too.
-        let _ = ctx.save_checkpoint(thought).await;
-        return Ok(Reply {
+    let unanswered = async |thought: String| {
+        if shown_thoughts {
+            ctx.report_progress(chunks, Some(chunks), thought.clone());
+            let _ = ctx.save_checkpoint(thought).await;
+        }
+        Reply {
             text: String::new(),
             dispatches: vec![],
             usage,
             reasoning: None,
             unanswered: true,
-        });
+        }
+    };
+    if !filter.answers() && !thought.is_empty() {
+        return Ok(unanswered(thought).await);
     }
     let (text, dispatches) = if let Some(mut f) = surface {
         f.push(&tail);
@@ -857,15 +861,7 @@ async fn generate_once(adapter: &dyn ProviderAdapter, prepared: &Prepared, ctx: 
     let visible_text = tavern::strip_variables(&text);
     if !text.trim().is_empty() && visible_text.trim().is_empty() && dispatches.is_empty() {
         if !thought.is_empty() {
-            ctx.report_progress(chunks, Some(chunks), thought.clone());
-            let _ = ctx.save_checkpoint(thought).await;
-            return Ok(Reply {
-                text: String::new(),
-                dispatches: vec![],
-                usage,
-                reasoning: None,
-                unanswered: true,
-            });
+            return Ok(unanswered(thought).await);
         }
         return Err(p::ProviderCallError {
             error: p::ProviderError::Stream,

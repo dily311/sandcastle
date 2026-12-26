@@ -65,6 +65,61 @@ async fn exchange(a: &Context, b: &Context, target: &FolderTarget, rounds: usize
 const CONFLICTS: &str = "SELECT count(*) FROM sync_merge_records WHERE event_uid LIKE 'memory:%'";
 
 #[tokio::test]
+async fn regression_chapter_expires_an_already_synced_note() {
+    let ([(_h1, a), (_h2, b)], _remote, t) = pair().await;
+    write(&a, |tx| {
+        let ev = story_core::append_event(
+            tx,
+            story_core::AppendEventInput {
+                story_id: "s".into(),
+                uid: None,
+                actor_id: None,
+                channel: "scene".into(),
+                kind: "assistant".into(),
+                body: "Wait. <note kind='intent' key='plan'>Old plan</note>".into(),
+                audience_ids: vec!["a".into()],
+                at_ms: None,
+                place: None,
+                meta_json: None,
+            },
+        )?;
+        memory_core::apply_event_notes(tx, &ev)?;
+        Ok(())
+    })
+    .await;
+    exchange(&a, &b, &t, 2).await;
+    let notes = |tx: &Transaction| -> Result<usize> {
+        Ok(memory_core::list_memories(tx, "s", &[], false, false)?
+            .short_term_notes
+            .len())
+    };
+    assert_eq!(b.db.execute_read(notes).await.unwrap(), 1);
+    write(&a, |tx| {
+        let (_, expired) = story_core::split_chapter(
+            tx,
+            &memory_core::MemoryMutationHook,
+            "s",
+            2,
+            "Next",
+            vec!["a".into()],
+            false,
+        )?;
+        assert_eq!(expired, 1);
+        Ok(())
+    })
+    .await;
+    let last = exchange(&a, &b, &t, 3).await;
+    for ctx in [&a, &b] {
+        assert_eq!(
+            count(ctx, "SELECT count(*) FROM event WHERE kind='chapter'").await,
+            1
+        );
+        assert_eq!(ctx.db.execute_read(notes).await.unwrap(), 0);
+    }
+    assert!(last.iter().all(|r| r["piecesSent"] == 0));
+}
+
+#[tokio::test]
 async fn memories_and_what_was_decided_about_them_reach_the_other_device() {
     let ([(_h1, a), (_h2, b)], _remote, t) = pair().await;
     say(&a, 1, 5).await;

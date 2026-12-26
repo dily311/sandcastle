@@ -365,7 +365,9 @@ fn change_one(
                             |r| r.get(0),
                         )
                         .optional()?;
-                    next_meta = now.and_then(|now| meta_of_try(&e.meta_json, now, index));
+                    if let Some(from) = now.filter(|&from| from != index) {
+                        next_meta = meta_of_try(tx, id, seq, &e.meta_json, from, index)?;
+                    }
                     tx.execute(
                         "UPDATE event_swipes SET is_active=0 WHERE story_id=? AND seq=?",
                         params![id, seq],
@@ -393,32 +395,67 @@ fn change_one(
     Ok(new_rev)
 }
 
-/// Per-try metadata (`reasoning`, `recalled`) belongs to the try on screen. Others wait under their numbers.
-fn meta_of_try(meta: &str, from: u32, to: u32) -> Option<String> {
-    let mut meta: serde_json::Map<String, serde_json::Value> = serde_json::from_str(meta).ok()?;
+/// Only the active try owns rows in memory_generation_usages. Keep the other
+/// tries' ordered references with their event so branches and backups retain them.
+fn meta_of_try(
+    tx: &Transaction<'_>,
+    story: &str,
+    seq: i64,
+    meta: &str,
+    from: u32,
+    to: u32,
+) -> Result<Option<String>> {
+    use serde_json::{Map, Value};
+    let mut meta: Map<String, Value> = serde_json::from_str(meta).map_err(|_| INVALID)?;
     let mut changed = false;
-    for (current, other) in [
-        ("reasoning", "otherReasoning"),
-        ("recalled", "otherRecalled"),
-    ] {
-        let shown = meta.remove(current);
+    let mut swap = |meta: &mut Map<String, Value>, other: &str, shown: Option<Value>| {
         let mut waiting = match meta.remove(other) {
-            Some(serde_json::Value::Object(waiting)) => waiting,
-            None if shown.is_none() => continue,
-            _ => Default::default(),
+            Some(Value::Object(waiting)) => waiting,
+            None if shown.is_none() => return None,
+            _ => Map::new(),
         };
         changed = true;
         if let Some(shown) = shown {
             waiting.insert(from.to_string(), shown);
         }
-        if let Some(next) = waiting.remove(&to.to_string()) {
-            meta.insert(current.into(), next);
-        }
+        let next = waiting.remove(&to.to_string());
         if !waiting.is_empty() {
             meta.insert(other.into(), waiting.into());
         }
+        next
+    };
+    for (current, other) in [
+        ("reasoning", "otherReasoning"),
+        ("recalled", "otherRecalled"),
+    ] {
+        let shown = meta.remove(current);
+        if let Some(next) = swap(&mut meta, other, shown) {
+            meta.insert(current.into(), next);
+        }
     }
-    changed.then(|| serde_json::Value::Object(meta).to_string())
+    if memory_ops_installed(tx)? {
+        let shown: Value = tx.query_row(
+            "SELECT json_group_array(json_array(position,memory_kind,memory_id,label,story_date) ORDER BY position)
+             FROM memory_generation_usages WHERE story_id=? AND event_seq=?",
+            params![story, seq], |r| r.get(0),
+        )?;
+        let has_rows = shown.as_array().is_some_and(|rows| !rows.is_empty());
+        if has_rows {
+            tx.execute(
+                "DELETE FROM memory_generation_usages WHERE story_id=? AND event_seq=?",
+                params![story, seq],
+            )?;
+        }
+        if let Some(rows) = swap(&mut meta, "otherMemoryUsages", has_rows.then_some(shown)) {
+            tx.execute(
+                "INSERT INTO memory_generation_usages
+                 SELECT ?1,?2,value->>0,value->>1,value->>2,value->>3,value->>4
+                 FROM json_each(?3) WHERE type='array' AND json_array_length(value)=5",
+                params![story, seq, rows],
+            )?;
+        }
+    }
+    Ok(changed.then(|| serde_json::Value::Object(meta).to_string()))
 }
 
 const HIDDEN_TAGS: [&str; 3] = ["updatevar", "recall", "note"];
@@ -1065,45 +1102,48 @@ pub fn scan_events_for_recall(
         }
     };
 
-    let mut stmt = tx.prepare_cached(&format!(
-        "{LINE} SELECT e.seq, e.deleted=0 AND e.purged=0, e.kind, e.body, e.story_id, e.channel, e.actor_name, e.at_ms
-         FROM line l CROSS JOIN event e ON e.story_id=l.story_id AND e.seq<=l.upto_seq
-         ORDER BY l.depth ASC, e.seq DESC"
-    ))?;
-    let mut rows = stmt.query([id])?;
+    // Seek each branch's primary key in descending order. Joining the whole lineage
+    // with ORDER BY makes SQLite sort even the bodies beyond our scan budget.
+    let mut stmt = tx.prepare_cached(
+        "SELECT seq, deleted=0 AND purged=0, kind, body, story_id, channel, actor_name, at_ms
+         FROM event WHERE story_id=? AND seq<=? ORDER BY seq DESC",
+    )?;
     let mut scanned = 0usize;
     let mut raw_hits: Vec<(i64, String, String, Option<String>, i64, String)> = Vec::new();
-    while let Some(r) = rows.next()? {
-        let seq: i64 = r.get(0)?;
-        if mark_seen(seq) {
-            continue;
-        }
-        let living: bool = r.get(1)?;
-        if !living {
-            continue;
-        }
-        scanned += 1;
-        if scanned > MAX_RECALL_SCAN {
+    for (owner, _, upper, _) in lineage_of(tx, id)? {
+        if scanned == MAX_RECALL_SCAN {
             break;
         }
-        if excluded.contains(&seq) {
-            continue;
+        let mut rows = stmt.query(params![owner, upper])?;
+        while scanned < MAX_RECALL_SCAN {
+            let Some(r) = rows.next()? else { break };
+            let seq: i64 = r.get(0)?;
+            if mark_seen(seq) {
+                continue;
+            }
+            let living: bool = r.get(1)?;
+            if !living {
+                continue;
+            }
+            scanned += 1;
+            if excluded.contains(&seq) {
+                continue;
+            }
+            let kind = r.get_ref(2)?.as_str().unwrap_or("");
+            if BOOKKEEPING.contains(&kind) || kind == "transition" {
+                continue;
+            }
+            let body = r.get_ref(3)?.as_str().unwrap_or("");
+            if !matches_body(body) {
+                continue;
+            }
+            let clean = strip_hidden_tags(body);
+            if clean.trim().is_empty() || !matches_body(&clean) {
+                continue;
+            }
+            raw_hits.push((seq, r.get(4)?, r.get(5)?, r.get(6)?, r.get(7)?, clean));
         }
-        let kind = r.get_ref(2)?.as_str().unwrap_or("");
-        if BOOKKEEPING.contains(&kind) || kind == "transition" {
-            continue;
-        }
-        let body = r.get_ref(3)?.as_str().unwrap_or("");
-        if !matches_body(body) {
-            continue;
-        }
-        let clean = strip_hidden_tags(body);
-        if clean.trim().is_empty() || !matches_body(&clean) {
-            continue;
-        }
-        raw_hits.push((seq, r.get(4)?, r.get(5)?, r.get(6)?, r.get(7)?, clean));
     }
-    drop(rows);
 
     if raw_hits.is_empty() {
         return Ok(Vec::new());

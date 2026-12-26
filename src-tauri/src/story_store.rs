@@ -1,11 +1,10 @@
 use crate::lifecycle::{LifecycleController, ResourceDrainFn, ResourceDrainOutcome, SHUTDOWN_DEADLINE};
 use provider_core::{PlatformSecretStore, SecretStore};
 use std::{
-    collections::HashMap,
     path::{Path, PathBuf},
     sync::{
         atomic::{AtomicU64, Ordering},
-        Arc, Mutex as StdMutex, OnceLock, Weak,
+        Arc, OnceLock, Weak,
     },
     time::Instant,
 };
@@ -68,33 +67,10 @@ pub struct StoryStore {
     pub secrets: Arc<dyn SecretStore>,
     pub settings: Arc<crate::app_settings::AppSettingsService>,
     pub(crate) tasks: Arc<OnceLock<Weak<TaskManager>>>,
-    pub(crate) auto_extract_failures: Arc<StdMutex<HashMap<(String, String), i64>>>,
 }
 impl StoryStore {
     pub(crate) fn task_manager(&self) -> Option<Arc<TaskManager>> {
         self.tasks.get().and_then(Weak::upgrade)
-    }
-
-    pub(crate) fn record_auto_extract_failure(&self, story_id: &str, channel: &str, tip_seq: i64) {
-        self.auto_extract_failures
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .insert((story_id.to_owned(), channel.to_owned()), tip_seq);
-    }
-
-    pub(crate) fn clear_auto_extract_failure(&self, story_id: &str, channel: &str) {
-        self.auto_extract_failures
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .remove(&(story_id.to_owned(), channel.to_owned()));
-    }
-
-    pub(crate) fn auto_extract_failed_after(&self, story_id: &str, channel: &str) -> Option<i64> {
-        self.auto_extract_failures
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .get(&(story_id.to_owned(), channel.to_owned()))
-            .copied()
     }
 
     pub(crate) async fn operation(&self) -> Self {
@@ -131,7 +107,6 @@ impl StoryStore {
             secrets: Arc::new(PlatformSecretStore::new(dir)),
             settings,
             tasks: Arc::default(),
-            auto_extract_failures: Arc::default(),
         })
     }
 }
@@ -253,7 +228,7 @@ mod tests {
             db.execute_read(|tx| Ok(tx.query_row("SELECT schema_version FROM story_meta", [], |r| r.get::<_, i64>(0))?))
                 .await
                 .unwrap(),
-            16
+            17
         );
         let (entered, waiting) = tokio::sync::oneshot::channel();
         let (release, blocked) = std::sync::mpsc::channel();
@@ -310,6 +285,7 @@ async fn standalone_and_combined_migration_backups() {
         (6, 8),
         (7, 8),
         (8, 9),
+        (16, 17),
     ] {
         let dir = tempfile::tempdir().unwrap();
         let open = |n| StoryDbActor::open_file(dir.path().join("story.db"), sync_core::migrations().into_iter().take(n).collect()).unwrap();
@@ -323,10 +299,12 @@ async fn standalone_and_combined_migration_backups() {
             INSERT INTO threads(id,story_id,channel,created_at) VALUES('t','s','scene',0);
             INSERT INTO thread_events(story_id,seq,thread_id,op) VALUES('s',1,'t','create');",
             )?;
+            if from >= 8 {
+                tx.execute("INSERT INTO story_cast VALUES('s','a',0)", [])?;
+            }
             if to == 9 {
                 tx.execute_batch(
-                    "INSERT INTO story_cast VALUES('s','a',0);
-                     INSERT INTO library_items VALUES('book','lorebook','Harbor','global',NULL,1,0,'book','{}','{}',1,2,NULL);
+                    "INSERT INTO library_items VALUES('book','lorebook','Harbor','global',NULL,1,0,'book','{}','{}',1,2,NULL);
                      INSERT INTO story_lorebooks VALUES('s','book',0);",
                 )?;
             }

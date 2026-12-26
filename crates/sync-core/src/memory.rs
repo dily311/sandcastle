@@ -612,16 +612,34 @@ impl Context<'_, '_> {
                         }
                     }
                 }
-                if table == "memory_invalidations" && owner.is_some_and(|o| !o.fresh) {
-                    continue;
-                }
                 if let Ok(person) = row.get::<_, String>("person_id") {
                     if !self.exists("person", &person)? {
                         continue;
                     }
                 }
                 if let Ok(mut story) = row.get::<_, String>("story_id") {
-                    if table == "memory_generation_usages" {
+                    if table == "memory_invalidations" && owner.is_some_and(|o| !o.fresh) {
+                        // A later chapter may expire a note both devices already have.
+                        // Follow the cause to its branch and deduplicate by cause, since
+                        // revision numbers change on every trip between devices.
+                        let item = owner.ok_or(BAD)?;
+                        let seq: i64 = row.get("source_event_seq")?;
+                        let Some(target) = self.resolve_effective_event_route(&story, seq)? else {
+                            continue;
+                        };
+                        if !story_core::lineage_of(self.tx, &target)?
+                            .iter()
+                            .any(|(id, _, _, _)| id == &item.story)
+                        {
+                            continue;
+                        }
+                        if self.tx.prepare_cached(
+                            "SELECT 1 FROM memory_invalidations WHERE memory_kind=? AND memory_id=? AND story_id=? AND source_event_seq=?"
+                        )?.exists(params![get(row, "memory_kind")?, item.id, target, seq])? {
+                            continue;
+                        }
+                        story = target;
+                    } else if table == "memory_generation_usages" {
                         let seq = row.get("event_seq")?;
                         let Some(target) = self.resolve_effective_event_route(&story, seq)? else {
                             continue;

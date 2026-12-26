@@ -114,6 +114,27 @@ async fn a_model_with_its_own_marks_and_a_person_who_wants_none() {
     env.close().await;
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 3)]
+async fn regression_hidden_thoughts_are_never_saved_as_a_failed_reply() {
+    let env = Env::new(None).await;
+    let server = loopback(&env).await;
+    set(
+        &env,
+        ReasoningSettingsV1 {
+            view: ReasoningViewV1::Hidden,
+            ..Default::default()
+        },
+    );
+    for (id, body) in [("cut", "<think>unfinished"), ("tags", "<think>thinking</think><recall>rain</recall>")] {
+        env.start(id).await;
+        reply(&server, 200, body).await;
+        let task = env.wait(id).await;
+        assert_eq!(task.error.unwrap().code, "REPLY_UNANSWERED");
+        assert!(task.attempts[0].checkpoint_text.as_deref().unwrap_or_default().is_empty());
+    }
+    env.close().await;
+}
+
 #[test]
 fn long_reasoning_keeps_its_end() {
     let long = format!("{}끝", "가".repeat(MAX_REASONING_BYTES));

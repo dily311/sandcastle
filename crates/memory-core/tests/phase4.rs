@@ -925,6 +925,106 @@ fn a_chapter_ends_notes_only_in_its_own_branch() -> Result<()> {
 }
 
 #[test]
+fn regression_editing_an_old_reply_does_not_revive_its_chapter_notes() -> Result<()> {
+    let mut c = db(true);
+    let tx = c.transaction()?;
+    let body = "Wait. <note kind='intent' key='plan'>Old plan</note><note kind='rule' key='time'>Noon</note>";
+    let ev = s::append_event(
+        &tx,
+        s::AppendEventInput {
+            story_id: "s".into(),
+            uid: None,
+            actor_id: Some("a".into()),
+            channel: "scene".into(),
+            kind: "assistant".into(),
+            body: body.into(),
+            audience_ids: vec!["a".into()],
+            at_ms: None,
+            place: None,
+            meta_json: None,
+        },
+    )?;
+    assert_eq!(apply_event_notes(&tx, &ev)?, 2);
+    let (_, ended) = s::split_chapter(
+        &tx,
+        &MemoryMutationHook,
+        "s",
+        ev.seq,
+        "Next",
+        vec!["a".into()],
+        false,
+    )?;
+    assert_eq!(ended, 2);
+    s::mutate_event(
+        &tx,
+        &MemoryMutationHook,
+        "s",
+        ev.seq,
+        EventMutation::EditBody(body.replace("Wait.", "Wait!")),
+    )?;
+    assert!(list_memories(&tx, "s", &[], false, false)?
+        .short_term_notes
+        .is_empty());
+    Ok(())
+}
+
+#[test]
+fn regression_swipes_restore_structured_memory_usage() -> Result<()> {
+    let mut c = db(true);
+    c.execute_batch("CREATE TABLE provider_profiles(id TEXT PRIMARY KEY);")?;
+    c.execute_batch(s::LIBRARY_MIGRATION.sql)?;
+    let tx = c.transaction()?;
+    let seq = append(&tx, &["a"])?;
+    let used = |key: &str| {
+        vec![recall::UsedMemoryRef {
+            position: 0,
+            memory_kind: "short_term_note".into(),
+            memory_id: key.into(),
+            label: key.into(),
+            story_date: "today".into(),
+        }]
+    };
+    let ev = s::winner(&tx, "s", seq)?;
+    recall::record(&tx, &s::GenerationTarget::Event(&ev), &used("original"))?;
+    let (new, _) = s::append_swipe(&tx, &MemoryMutationHook, "s", seq, "Other".into())?;
+    recall::replace_for_event(&tx, &new, &used("new"))?;
+    s::append_swipe(&tx, &MemoryMutationHook, "s", seq, "Empty".into())?;
+    for (index, expected) in [
+        (0, used("original")),
+        (1, used("new")),
+        (2, vec![]),
+        (0, used("original")),
+    ] {
+        s::mutate_event(
+            &tx,
+            &MemoryMutationHook,
+            "s",
+            seq,
+            EventMutation::SelectSwipe(index),
+        )?;
+        assert_eq!(recall::used_for_event(&tx, "s", seq)?, expected);
+    }
+    Ok(())
+}
+
+#[test]
+fn regression_recall_skips_bodies_beyond_the_scan_limit() -> Result<()> {
+    let mut c = db(true);
+    // Reading the oldest body raises an SQLite error. Even sorting it would exceed the scan budget.
+    c.execute_batch("CREATE TEMP TABLE log(seq INTEGER PRIMARY KEY);
+        WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<50001) INSERT INTO log SELECT i FROM n;
+        CREATE TEMP VIEW event AS SELECT seq, 's' story_id, 'scene' channel, 'user' kind, 0 deleted, 0 purged,
+            NULL actor_name, 0 at_ms, CASE WHEN seq=1 THEN abs(-9223372036854775808) WHEN seq=50001 THEN 'latest' ELSE '' END body FROM log;")?;
+    let tx = c.transaction()?;
+    let found = s::scan_events_for_recall(&tx, "s", &Default::default(), &[], &[], None, |body| {
+        body == "latest"
+    })?;
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].seq, 50001);
+    Ok(())
+}
+
+#[test]
 fn auto_notes_replace_close_protect_swipe_restore_and_isolate_scene_from_phone() -> Result<()> {
     let mut c = db(true);
     c.execute_batch("CREATE TABLE provider_profiles(id TEXT PRIMARY KEY);")

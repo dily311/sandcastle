@@ -2,6 +2,13 @@ use crate::*;
 use rusqlite::params;
 use std::collections::{HashMap, HashSet};
 
+pub const AUTO_EXTRACT_FAILURES_MIGRATION: SchemaMigration = SchemaMigration {
+    needs_fk_rebuild: false,
+    id: 17,
+    name: "0017_auto_extract_failures_v1",
+    sql: include_str!("../0017_auto_extract_failures_v1.sql"),
+};
+
 pub const MEMORY_OPS_MIGRATION: SchemaMigration = SchemaMigration {
     needs_fk_rebuild: false,
     id: 6,

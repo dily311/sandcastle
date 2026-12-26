@@ -116,7 +116,6 @@ pub(crate) async fn admit(store: &StoryStore, mgr: &Arc<TaskManager>, job: Job) 
     if spec.request.starts_with(AUTO_EXTRACT_PREFIX) {
         return Err(invalid());
     }
-    let clear_channel = matches!(spec.operation, Operation::Extract(_)).then(|| (spec.story.clone(), spec.channel.clone()));
     let request = spec.request.clone();
     let scope = format!("story:{}:{}", spec.story, spec.channel.as_deref().unwrap_or("*"));
     store
@@ -130,9 +129,6 @@ pub(crate) async fn admit(store: &StoryStore, mgr: &Arc<TaskManager>, job: Job) 
         })
         .await
         .map_err(|e| error(e.code()))?;
-    if let Some((story, Some(ch))) = clear_channel {
-        store.clear_auto_extract_failure(&story, &ch);
-    }
     let (version, json) = task_envelope::encode(store, json.map_err(|_| invalid())?)?;
     mgr.submit_custom(request, kind.into(), scope, version, json)
         .await
@@ -224,7 +220,6 @@ pub(crate) async fn maybe_auto_extract(store: &StoryStore, story_id: &str, chann
     }
 
     let threshold = settings.memory_extract_every.clamp(MIN_MEMORY_EXTRACT_EVERY, MAX_MEMORY_EXTRACT_EVERY) as usize;
-    let failed_after = store.auto_extract_failed_after(story_id, channel);
     let op_store = store.operation().await;
     let story_owned = story_id.to_owned();
     let channel_owned = channel.to_owned();
@@ -240,6 +235,13 @@ pub(crate) async fn maybe_auto_extract(store: &StoryStore, story_id: &str, chann
                 return Ok(None);
             }
             let (last_extracted, _, _) = memory_core::watermarks(tx, &story_owned, &channel_owned)?;
+            let failed_after: Option<i64> = tx
+                .query_row(
+                    "SELECT tip_seq FROM auto_extract_failures WHERE story_id=? AND channel=?",
+                    [&story_owned, &channel_owned],
+                    |r| r.get(0),
+                )
+                .optional()?;
             let since = failed_after.map_or(last_extracted, |f| f.max(last_extracted));
             let mut count = 0usize;
             s::walk(tx, &story_owned, Some(&channel_owned), &[], (since.saturating_add(1), i64::MAX), false, |e| {
@@ -351,10 +353,32 @@ async fn execute(store: &StoryStore, task: &TaskRecord, ctx: &TaskContext) -> Ex
     match run(store, task, ctx).await {
         Ok(o) => o,
         Err(_) if ctx.is_cancelled() => ExecutorOutcome::Cancelled,
+        Err(Domain("MEMORY_OFF")) if is_auto_extract(&task.request_id) => {
+            // The supervisor requires a persisted cancellation for this running attempt.
+            if let Some(mgr) = store.task_manager() {
+                if mgr.cancel(&task.id, task.version).await.is_ok() {
+                    return ExecutorOutcome::Cancelled;
+                }
+            }
+            ExecutorOutcome::Failed(TaskErrorInfo::new("MEMORY_OFF", "MEMORY_OFF", false))
+        }
         Err(e) => {
             if let Some(tip_seq) = parse_auto_extract_tip(&task.request_id) {
                 if let Ok(input) = serde_json::from_str::<StartMemoryExtractInputV1>(&task.spec_json) {
-                    store.record_auto_extract_failure(input.story_id.trim(), input.channel.trim(), tip_seq);
+                    if let Err(failure) = store
+                        .db
+                        .execute_control_write(move |tx| {
+                            tx.execute(
+                                "INSERT INTO auto_extract_failures(story_id,channel,tip_seq) VALUES(?,?,?)
+                                 ON CONFLICT(story_id,channel) DO UPDATE SET tip_seq=max(tip_seq,excluded.tip_seq)",
+                                (input.story_id.trim(), input.channel.trim(), tip_seq),
+                            )?;
+                            Ok(())
+                        })
+                        .await
+                    {
+                        return ExecutorOutcome::Failed(TaskErrorInfo::new(failure.code(), failure.code(), false));
+                    }
                 }
             }
             ExecutorOutcome::Failed(TaskErrorInfo::new(e.code(), e.code(), false))
@@ -598,15 +622,17 @@ async fn dispatch(store: &StoryStore, task: &TaskRecord, ctx: &TaskContext, spec
     let profile = spec.profile.clone();
     let kind = spec.kind();
     let token = ctx.cancel_token().clone();
-    // It may have been turned off while this waited.
-    if !store.settings.get().memory_summaries {
-        return Err(Domain("MEMORY_OFF"));
-    }
+    let automatic = is_auto_extract(&task.request_id);
+    let allowed = move |settings: &AppSettingsV1| settings.memory_summaries && (!automatic || settings.memory_auto_extract);
+    let settings = store.settings.clone();
     store
         .db
         .execute_control_write(move |tx| {
             if token.is_cancelled() {
                 return Err(Domain("TASK_CANCELLED"));
+            }
+            if !allowed(&settings.get()) {
+                return Err(Domain("MEMORY_OFF"));
             }
             BudgetLedger::reserve(tx, &profile, &reserve, kind, calls.estimate, Utc::now()).map_err(provider_error)
         })
@@ -634,7 +660,14 @@ async fn dispatch(store: &StoryStore, task: &TaskRecord, ctx: &TaskContext, spec
             bill.close(store, status).await?;
             return Err(Domain("TASK_CANCELLED"));
         }
-        let reader = store.settings.get().reasoning.reader(&request.model);
+        let settings = store.settings.get();
+        if automatic && !allowed(&settings) {
+            // An automatic extraction is one request. Authorization may have
+            // waited while the user revoked consent. Nothing has been sent yet.
+            bill.close(store, "released").await?;
+            return Err(Domain("MEMORY_OFF"));
+        }
+        let reader = settings.reasoning.reader(&request.model);
         let (text, usage) = match stream(calls.adapter.as_ref(), &request, ctx, calls.limit, reader).await {
             Ok(pair) => pair,
             Err(e) => {
@@ -705,11 +738,6 @@ async fn run(store: &StoryStore, task: &TaskRecord, ctx: &TaskContext) -> s::Res
         }
         return Ok(ExecutorOutcome::Cancelled);
     }
-    let story_for_clear = spec.story.clone();
-    let channel_for_clear = match &spec.operation {
-        Operation::Extract(_) => spec.channel.clone(),
-        Operation::Compress(..) => None,
-    };
     let id = task.id.clone();
     let attempt = ctx.attempt_id.clone();
     let result = db
@@ -723,6 +751,10 @@ async fn run(store: &StoryStore, task: &TaskRecord, ctx: &TaskContext) -> s::Res
             // A changed source is a successful settlement-only transaction.
             let outcome = work.commit(tx, &spec, responses, amount)?;
             if let CommitOutcome::Committed(json) = &outcome {
+                // Manual extraction bypasses backoff. Only a successful commit clears it.
+                if let Operation::Extract(_) = spec.operation {
+                    tx.execute("DELETE FROM auto_extract_failures WHERE story_id=? AND channel=?", (&spec.story, &spec.channel))?;
+                }
                 tx.execute(
                     "INSERT INTO memory_job_receipts VALUES(?,?,?,?,?,?,?)",
                     (&id, &spec.request, &attempt, spec.kind(), &spec.story, json, s::now_ms()),
@@ -734,9 +766,6 @@ async fn run(store: &StoryStore, task: &TaskRecord, ctx: &TaskContext) -> s::Res
     let CommitOutcome::Committed(result) = result else {
         return Err(Domain("MEMORY_SOURCE_CHANGED"));
     };
-    if let Some(ch) = channel_for_clear {
-        store.clear_auto_extract_failure(&story_for_clear, &ch);
-    }
     ctx.hit_failpoint("after_memory_job_receipt");
     ctx.finalize_completed_now(result).await.map_err(|e| Domain(e.code()))?;
     Ok(ExecutorOutcome::AlreadyFinalized)
