@@ -123,7 +123,9 @@ fn handoff_with_seqs(tx: &Tx<'_>, spec: &GenerateTaskSpecV1) -> s::Result<(Strin
     if reads_all(spec) {
         for e in s::live_handoff(tx, &spec.story_id, &[])? {
             seqs.push(e.seq);
-            let row = json!([e.seq, e.rev, e.channel, e.actor_name, tavern::event_text(&e.body)]).to_string();
+            // A presentation-only sync revision does not change the conversation.
+            let row = json!([e.seq, e.at_ms, e.channel, e.actor_name, tavern::event_text(&e.body)]).to_string();
+            hash.update(serde_json::to_vec(&memory_core::extract::source_scope(&e)).map_err(|_| s::INVALID)?);
             hash.update(row.as_bytes());
             line(&mut recap, &row)?;
         }

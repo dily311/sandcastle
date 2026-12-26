@@ -226,18 +226,9 @@ pub fn delete_events(
     tip_seq(tx, id)?;
     let mut last = None;
     for &seq in seqs {
-        last = Some((
-            seq,
-            change_one(tx, hook, id, seq, EventMutation::SoftDelete)?,
-        ));
+        last = change_one(tx, hook, id, seq, EventMutation::SoftDelete)?;
     }
-    if let Some((seq, new_rev)) = last {
-        let ctx = MutationContext {
-            branch_id: id,
-            seq,
-            new_rev,
-            is_delete: true,
-        };
+    if let Some(ctx) = last {
         hook.after_event_mutated(tx, &ctx)?;
     }
     Ok(())
@@ -276,25 +267,45 @@ fn mutate_one(
     seq: i64,
     op: EventMutation,
 ) -> Result<EventRecord> {
-    let is_delete = matches!(op, EventMutation::SoftDelete | EventMutation::Purge);
-    let new_rev = change_one(tx, hook, id, seq, op)?;
-    let ctx = MutationContext {
-        branch_id: id,
-        seq,
-        new_rev,
-        is_delete,
-    };
-    hook.after_event_mutated(tx, &ctx)?;
+    if let Some(ctx) = change_one(tx, hook, id, seq, op)? {
+        hook.after_event_mutated(tx, &ctx)?;
+    }
     winner(tx, id, seq)
 }
-/// Leaves `after_event_mutated` to the caller. Returns the new revision.
-fn change_one(
+
+/// Only presentation changes may leave a pending generation's prompt valid.
+/// Unknown keys (including new prompt inputs) still advance the cache epoch.
+pub fn prompt_meta_changed(old: &str, new: &str) -> bool {
+    if old == new {
+        return false;
+    }
+    let inputs = |raw: &str| {
+        let mut map =
+            serde_json::from_str::<serde_json::Map<String, serde_json::Value>>(raw).ok()?;
+        for key in [
+            "stage",
+            "reactions",
+            "reasoning",
+            "recalled",
+            "otherReasoning",
+            "otherRecalled",
+            "otherMemoryUsages",
+        ] {
+            map.remove(key);
+        }
+        Some(map)
+    };
+    !matches!((inputs(old), inputs(new)), (Some(a), Some(b)) if a == b)
+}
+
+/// Return the context only when the caller needs to run the after-hook.
+fn change_one<'a>(
     tx: &Transaction<'_>,
     hook: &dyn EventMutationHook,
-    id: &str,
+    id: &'a str,
     seq: i64,
     op: EventMutation,
-) -> Result<i64> {
+) -> Result<Option<MutationContext<'a>>> {
     let e = winner(tx, id, seq)?;
     if e.purged || (e.deleted && !matches!(op, EventMutation::Purge)) {
         return Err(EVENT_NOT_FOUND);
@@ -334,7 +345,18 @@ fn change_one(
         new_rev,
         is_delete,
     };
-    hook.before_event_mutated(tx, &ctx)?;
+    let (refresh_memory, refresh_prompt) = match &op {
+        EventMutation::EditMeta(meta) => (false, prompt_meta_changed(&e.meta_json, meta)),
+        EventMutation::EditBody(body) => (hook.before_body_edit(tx, &ctx, &e, body)?, true),
+        EventMutation::SelectSwipe(_) => {
+            let body = selected.as_deref().ok_or(NO_SWIPE)?;
+            (hook.before_body_edit(tx, &ctx, &e, body)?, true)
+        }
+        EventMutation::SoftDelete | EventMutation::Purge => {
+            hook.before_event_mutated(tx, &ctx)?;
+            (true, true)
+        }
+    };
     if e.owner_story_id != id {
         snapshot(tx, id, &e)?;
     }
@@ -389,10 +411,10 @@ fn change_one(
         })?;
     }
     tx.execute(
-        "UPDATE story SET updated_at=?,cache_epoch=cache_epoch+1 WHERE id=?",
-        params![now_ms(), id],
+        "UPDATE story SET updated_at=?,cache_epoch=cache_epoch+? WHERE id=?",
+        params![now_ms(), refresh_prompt, id],
     )?;
-    Ok(new_rev)
+    Ok(refresh_memory.then_some(ctx))
 }
 
 /// Only the active try owns rows in memory_generation_usages. Keep the other

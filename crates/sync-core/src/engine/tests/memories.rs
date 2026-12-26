@@ -245,6 +245,33 @@ async fn memories_stay_with_the_branch_they_were_made_in() {
 }
 
 #[tokio::test]
+async fn synced_metadata_preserves_memories_and_extraction_progress() {
+    let ([(_h1, a), (_h2, b)], _remote, t) = pair().await;
+    assert!(organize(&a, &[("one", "raw")]).await);
+    exchange(&a, &b, &t, 2).await;
+    let before = write(&a, |tx| Ok(story_core::story(tx, "s")?.cache_epoch)).await;
+    write(&b, |tx| {
+        let edit =
+            story_core::EventMutation::EditMeta(r#"{"stage":{"expression":"happy"}}"#.into());
+        story_core::mutate_event(tx, &memory_core::MemoryMutationHook, "s", 1, edit)?;
+        Ok(())
+    })
+    .await;
+    exchange(&a, &b, &t, 2).await;
+    write(&a, move |tx| {
+        let event = story_core::winner(tx, "s", 1)?;
+        assert!(event.meta_json.contains("happy"));
+        assert_eq!(story_core::story(tx, "s")?.cache_epoch, before);
+        Ok(())
+    })
+    .await;
+    for ctx in [&a, &b] {
+        assert_eq!(facts(ctx, "s").await, told(&[("one", "raw", false)]));
+        assert!(!organize(ctx, &[]).await);
+    }
+}
+
+#[tokio::test]
 async fn an_entry_changed_later_takes_its_memories_along() {
     let ([(_h1, a), (_h2, b)], _remote, t) = pair().await;
     assert!(organize(&a, &[("one", "raw")]).await);

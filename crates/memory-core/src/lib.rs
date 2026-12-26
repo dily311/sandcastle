@@ -44,6 +44,32 @@ impl MemoryMutationHook {
 }
 
 impl EventMutationHook for MemoryMutationHook {
+    fn before_body_edit(
+        &self,
+        tx: &Transaction<'_>,
+        ctx: &MutationContext<'_>,
+        old: &story_core::EventRecord,
+        body: &str,
+    ) -> Result<bool> {
+        if old.body == body {
+            return Ok(false);
+        }
+        if tavern::event_text(&old.body) != tavern::event_text(body) {
+            self.before_event_mutated(tx, ctx)?;
+            return Ok(true);
+        }
+        // A swipe can change an inline note without changing the story text.
+        if old.kind != "assistant" || !story_core::memory_ops_installed(tx)? {
+            return Ok(false);
+        }
+        let previous = notes::parse_notes(&old.body);
+        if previous == notes::parse_notes(body) {
+            return Ok(false);
+        }
+        notes::invalidate_reply_notes(tx, ctx, old, &previous)?;
+        Ok(true)
+    }
+
     fn story_purged(&self, tx: &Transaction<'_>, story_id: &str) -> Result<()> {
         erase_story(tx, story_id)
     }

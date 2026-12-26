@@ -92,6 +92,21 @@ pub struct MutationContext<'a> {
 mod memory_ops;
 pub use memory_ops::*;
 pub trait EventMutationHook: Send + Sync {
+    /// An edit within the same event and audience. Return whether the matching
+    /// after-hook is needed. Deletions and changes of audience always run both.
+    fn before_body_edit(
+        &self,
+        tx: &Transaction<'_>,
+        ctx: &MutationContext<'_>,
+        old: &EventRecord,
+        body: &str,
+    ) -> Result<bool> {
+        if old.body == body {
+            return Ok(false);
+        }
+        self.before_event_mutated(tx, ctx)?;
+        Ok(true)
+    }
     fn after_event_mutated(&self, _tx: &Transaction<'_>, _ctx: &MutationContext<'_>) -> Result<()> {
         Ok(())
     }

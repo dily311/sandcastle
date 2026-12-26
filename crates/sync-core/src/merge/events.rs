@@ -169,7 +169,23 @@ impl Merge<'_, '_> {
             new_rev: bump_revision(tx)?,
             is_delete: e.row.deleted,
         };
-        Hook.before_event_mutated(tx, &ctx)?;
+        // Receiving a newer version of the same message has the same memory
+        // semantics as editing it locally, even when a branch takes a copy.
+        let same_scope = memory_core::extract::source_scope(&old.row)
+            == memory_core::extract::source_scope(&e.row);
+        let refresh_memory = if same_scope {
+            Hook.before_body_edit(tx, &ctx, &old.row, &e.row.body)?
+        } else {
+            Hook.before_event_mutated(tx, &ctx)?;
+            true
+        };
+        let refresh_prompt = !same_scope
+            || old.row.body != e.row.body
+            || old.row.actor_name != e.row.actor_name
+            || old.row.place != e.row.place
+            || old.swipes != e.swipes
+            || old.thread_event != e.thread_event
+            || sc::prompt_meta_changed(&old.row.meta_json, &e.row.meta_json);
         if old.row.owner_story_id == id {
             e.row.uid.clone_from(&old.row.uid);
             e.row.origin_uid.clone_from(&old.row.origin_uid);
@@ -182,11 +198,15 @@ impl Merge<'_, '_> {
             )?;
         }
         self.put(id, &e)?;
-        Hook.after_event_mutated(tx, &ctx)?;
-        tx.execute(
-            "UPDATE story SET cache_epoch=cache_epoch+1 WHERE id=?",
-            [id],
-        )?;
+        if refresh_memory {
+            Hook.after_event_mutated(tx, &ctx)?;
+        }
+        if refresh_prompt {
+            tx.execute(
+                "UPDATE story SET cache_epoch=cache_epoch+1 WHERE id=?",
+                [id],
+            )?;
+        }
         Ok(())
     }
     /// Whether this very version is already here. It is, for nearly everything in a later sync.

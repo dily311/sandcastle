@@ -405,7 +405,7 @@ impl Work {
             Self::Extract(span, known, episode) => (
                 &told.memory_extract,
                 extract::FORMAT,
-                vec![span.prompt(*episode, known, tavern::event_text)],
+                vec![span.prompt(*episode, known)],
                 extract::MAX_EXTRACT_RESPONSE_BYTES,
             ),
             Self::Compress(plan, hint) => (

@@ -196,7 +196,7 @@ fn an_answer_with_nothing_to_keep_fails_and_an_empty_one_does_not() -> Result<()
 fn asked(tx: &Transaction<'_>, seq: i64) -> Result<serde_json::Value> {
     let span = extract::select_span(tx, "s", "scene", Some(seq), Some(seq))?;
     let known = span.known(tx)?;
-    Ok(serde_json::from_str(&span.prompt(false, &known, str::to_owned)).unwrap())
+    Ok(serde_json::from_str(&span.prompt(false, &known)).unwrap())
 }
 fn promise(key: &str, title: &str, status: &str) -> String {
     json!({"world_facts":[{"kind":"promise","fact_key":key,"title":title,"status":status}]})
@@ -393,6 +393,156 @@ fn only_so_much_of_what_is_known_is_sent() -> Result<()> {
         .all(|k| k["text"].as_str().unwrap().chars().count() <= 100));
     Ok(())
 }
+#[test]
+fn metadata_keeps_extracted_memories_and_pending_reads_across_forks() -> Result<()> {
+    let mut c = db(true);
+    let tx = c.transaction()?;
+    let seq = append(&tx, &["a", "c"])?;
+    apply(&tx, seq, seq, ALL)?;
+    let child = s::fork_story(&tx, "s", seq, "copy")?.id;
+    let pending = |id| extract::select_span(&tx, id, "scene", Some(seq), Some(seq));
+    let parent_read = pending("s")?;
+    let child_read = pending(&child)?;
+    let active = |id| -> Result<_> {
+        let m = list_memories(&tx, id, &[], false, false)?;
+        Ok((
+            m.episodes[0].version.id.clone(),
+            m.world_facts[0].id.clone(),
+            m.character_memories[0].id.clone(),
+            m.short_term_notes[0].id.clone(),
+            m.beliefs[0].id.clone(),
+        ))
+    };
+    let before = active("s")?;
+    let edit = |meta: &str| {
+        s::mutate_event(
+            &tx,
+            &MemoryMutationHook,
+            "s",
+            seq,
+            EventMutation::EditMeta(meta.into()),
+        )
+    };
+    let epoch = s::story(&tx, "s")?.cache_epoch;
+    let original = s::winner(&tx, "s", seq)?;
+    let updated = edit(r#"{"stage":{"expression":"happy"}}"#)?;
+    assert_eq!(updated.rev, original.rev + 1);
+    assert_eq!(updated.body, original.body);
+    assert_ne!(updated.meta_json, original.meta_json);
+    assert!(parent_read.unchanged(&tx)? && child_read.unchanged(&tx)?);
+    edit("{}")?;
+    assert_eq!(s::story(&tx, "s")?.cache_epoch, epoch);
+    // Attachments affect the generation prompt, but are not extraction text.
+    edit(r#"{"attachments":["photo"]}"#)?;
+    assert!(s::story(&tx, "s")?.cache_epoch > epoch);
+    for id in ["s", &child] {
+        assert_eq!(mark(&tx, id), (seq, 0));
+        assert_eq!(active(id)?, before);
+    }
+    assert!(parent_read.unchanged(&tx)?);
+    s::mutate_event(
+        &tx,
+        &MemoryMutationHook,
+        "s",
+        seq,
+        EventMutation::EditBody("changed".into()),
+    )?;
+    assert!(!parent_read.unchanged(&tx)?);
+    assert_eq!(mark(&tx, "s"), (0, 0));
+    assert!(list_memories(&tx, "s", &[], false, false)?
+        .episodes
+        .is_empty());
+    assert!(child_read.unchanged(&tx)?);
+    assert_eq!(active(&child)?, before);
+    Ok(())
+}
+
+#[test]
+fn extraction_checks_attribution_even_without_a_revision_change() -> Result<()> {
+    let mut c = db(true);
+    let tx = c.transaction()?;
+    append(&tx, &["a", "c"])?;
+    let span = extract::select_span(&tx, "s", "scene", Some(1), Some(1))?;
+    for sql in [
+        "UPDATE event SET actor_id='c'",
+        "UPDATE event SET at_ms=at_ms+1",
+        "UPDATE event SET kind='user'",
+        "DELETE FROM event_audience WHERE person_id='a'",
+    ] {
+        tx.execute_batch("SAVEPOINT attribution")?;
+        tx.execute(sql, [])?;
+        assert!(!span.unchanged(&tx)?, "{sql}");
+        tx.execute_batch("ROLLBACK TO attribution; RELEASE attribution")?;
+    }
+    Ok(())
+}
+
+#[test]
+fn hidden_controls_update_reply_notes_without_reextracting_the_story() -> Result<()> {
+    let mut c = db(true);
+    c.execute_batch("CREATE TABLE provider_profiles(id TEXT PRIMARY KEY);")?;
+    c.execute_batch(s::LIBRARY_MIGRATION.sql)?;
+    let tx = c.transaction()?;
+    let seq = append(&tx, &["a", "c"])?;
+    tx.execute("UPDATE event SET kind='assistant'", [])?;
+    apply(&tx, seq, seq, ALL)?;
+    let span = extract::select_span(&tx, "s", "scene", Some(seq), Some(seq))?;
+    let edit = |text: &str| {
+        s::mutate_event(
+            &tx,
+            &MemoryMutationHook,
+            "s",
+            seq,
+            EventMutation::EditBody(text.into()),
+        )
+    };
+    let note_id = snapshot(&tx, "s").short_term_notes[0].id.clone();
+    edit("story <updateVar>{}</updateVar><recall>yesterday</recall>")?;
+    assert!(span.unchanged(&tx)?);
+    let (_, index) = s::append_swipe(
+        &tx,
+        &MemoryMutationHook,
+        "s",
+        seq,
+        "story <note kind='goal' key='plan'>go</note>".into(),
+    )?;
+    let active = || list_memories(&tx, "s", &[], false, false);
+    let m = active()?;
+    let plan = m.short_term_notes.iter().find(|n| n.body == "go").unwrap();
+    assert!(m.short_term_notes.iter().any(|n| n.id == note_id));
+    s::mutate_event(
+        &tx,
+        &MemoryMutationHook,
+        "s",
+        seq,
+        EventMutation::EditMeta(r#"{"recalled":[1]}"#.into()),
+    )?;
+    assert!(active()?.short_term_notes.iter().any(|n| n.id == plan.id));
+    for (swipe, has_plan) in [(0, false), (index, true)] {
+        s::mutate_event(
+            &tx,
+            &MemoryMutationHook,
+            "s",
+            seq,
+            EventMutation::SelectSwipe(swipe),
+        )?;
+        assert_eq!(
+            active()?.short_term_notes.iter().any(|n| n.body == "go"),
+            has_plan
+        );
+        assert!(span.unchanged(&tx)?);
+        assert_eq!(mark(&tx, "s"), (seq, 0));
+    }
+    edit("story")?;
+    let m = active()?;
+    assert_eq!(m.short_term_notes.len(), 1);
+    assert_eq!(m.short_term_notes[0].id, note_id);
+    assert_eq!(m.episodes.len(), 1);
+    assert_eq!(mark(&tx, "s"), (seq, 0));
+    assert!(span.unchanged(&tx)?);
+    Ok(())
+}
+
 #[test]
 fn full_span_dependencies_anchor_and_branch_local_coverage() -> Result<()> {
     let mut c = db(true);

@@ -170,6 +170,49 @@ pub fn parse_notes(body: &str) -> Vec<ParsedNote> {
     out
 }
 
+fn scoped_key(key: &str, scene: bool, audience: &[String]) -> Result<String> {
+    let suffix = if scene {
+        "scene".to_owned()
+    } else {
+        compress::witness_key(audience)?[..8].to_owned()
+    };
+    Ok(format!("{key}~{suffix}"))
+}
+
+/// A change confined to <note> must not retire an entire extraction span.
+/// Only retire automatic versions written by the old reply's note keys.
+pub(crate) fn invalidate_reply_notes(
+    tx: &Transaction<'_>,
+    ctx: &MutationContext<'_>,
+    old: &s::EventRecord,
+    previous: &[ParsedNote],
+) -> Result<()> {
+    if previous.is_empty() {
+        return Ok(());
+    }
+    let mut keys = Vec::new();
+    for note in previous {
+        keys.push(note.key.clone());
+        keys.push(scoped_key(
+            &note.key,
+            old.channel == "scene",
+            &old.audience_ids,
+        )?);
+    }
+    tx.execute(
+        &format!(
+            "{LINE} INSERT OR IGNORE INTO memory_invalidations
+         SELECT 'short_term_note',n.id,?1,?3,?2 FROM short_term_notes n
+         JOIN line l USING(story_id)
+         JOIN memory_auto_origins a ON a.memory_kind='short_term_note' AND a.memory_id=n.id
+         WHERE n.origin_seq=?2 AND n.origin_seq<=l.upto_seq AND n.created_rev<=l.upto_rev
+           AND NOT n.user_override AND n.note_key IN (SELECT value FROM json_each(?4))"
+        ),
+        params![ctx.branch_id, ctx.seq, ctx.new_rev, serde_json::json!(keys)],
+    )?;
+    Ok(())
+}
+
 fn insert_done_note(
     tx: &Transaction<'_>,
     story_id: &str,
@@ -271,13 +314,7 @@ pub fn apply_event_notes(tx: &Transaction<'_>, event: &s::EventRecord) -> Result
                 if note.done {
                     continue;
                 }
-                let suffix = if is_scene {
-                    "scene".to_owned()
-                } else {
-                    let own = compress::witness_key(&now_witnesses)?;
-                    own[..8].to_owned()
-                };
-                target_key = format!("{}~{suffix}", note.key);
+                target_key = scoped_key(&note.key, is_scene, &now_witnesses)?;
             }
         }
 

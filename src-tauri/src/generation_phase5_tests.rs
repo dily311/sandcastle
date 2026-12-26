@@ -305,6 +305,9 @@ async fn handoff_and_pinned_compressed_recall_enforce_destination_and_live_diges
     env.store
         .db
         .execute_write(move |tx| {
+            let stage = s::EventMutation::EditMeta(r#"{"stage":{"expression":"joy"}}"#.into());
+            s::mutate_event(tx, &m::MemoryMutationHook, "s", 2, stage)?;
+            assert_eq!(snap.conflict(tx)?.0, None);
             tx.execute("UPDATE event SET body='updated' WHERE seq=2", [])?;
             assert_eq!(snap.conflict(tx)?.0, Some("handoff_changed"));
             s::mutate_event(tx, &m::MemoryMutationHook, "s", 2, s::EventMutation::Purge)?;

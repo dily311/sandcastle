@@ -21,6 +21,23 @@ pub struct Span {
     fingerprint: String,
 }
 
+/// A branch can materialize an inherited event under a new physical UID.
+/// Its origin and the people who heard it stay the same. The branch is
+/// bound separately by the span (or by the sync merge destination).
+pub fn source_scope(e: &s::EventRecord) -> impl serde::Serialize + PartialEq + '_ {
+    (
+        e.seq,
+        e.origin_uid.as_deref().unwrap_or(&e.uid),
+        &e.channel,
+        &e.kind,
+        &e.actor_id,
+        e.at_ms,
+        &e.audience_ids,
+        e.deleted,
+        e.purged,
+    )
+}
+
 pub fn select_span(
     tx: &Transaction<'_>,
     story: &str,
@@ -67,22 +84,18 @@ pub fn select_span(
         events.truncate(at);
     }
     let end = events.last().ok_or(INVALID)?.seq;
-    let fingerprint = hash(
+    // Use the same text for ranking known memories, extraction and validation.
+    // A new sync revision alone says nothing about what the model read.
+    for e in &mut events {
+        e.body = tavern::event_text(&e.body);
+    }
+    let fingerprint = hash((
+        story,
         events
             .iter()
-            .map(|e| {
-                (
-                    e.seq,
-                    &e.uid,
-                    e.rev,
-                    &e.body,
-                    e.deleted,
-                    e.purged,
-                    &e.audience_ids,
-                )
-            })
+            .map(|e| (source_scope(e), &e.body))
             .collect::<Vec<_>>(),
-    )?;
+    ))?;
     Ok(Span {
         story: story.into(),
         channel: channel.into(),
@@ -107,11 +120,10 @@ impl Span {
             Err(e) => Err(e),
         }
     }
-    /// `clean` removes what only the app reads from a body.
-    pub fn prompt(&self, episode: bool, known: &Known, clean: impl Fn(&str) -> String) -> String {
+    pub fn prompt(&self, episode: bool, known: &Known) -> String {
         serde_json::json!({"audience_ids":self.audience,"include_episode":episode,
         "people":known.people,"known":known.memories,
-        "events":self.events.iter().map(|e|(e.seq,e.at_ms,&e.actor_id,clean(&e.body))).collect::<Vec<_>>()}).to_string()
+        "events":self.events.iter().map(|e|(e.seq,e.at_ms,&e.actor_id,&e.body)).collect::<Vec<_>>()}).to_string()
     }
 }
 /// What the one who gathers is told besides the talk itself.
@@ -159,11 +171,7 @@ impl Span {
         m.shared_beliefs.clear();
         m.episodes.clear();
         m.arc_blocks.clear();
-        let talk: Vec<_> = self
-            .events
-            .iter()
-            .map(|e| s::strip_hidden_tags(&e.body).to_lowercase())
-            .collect();
+        let talk: Vec<_> = self.events.iter().map(|e| e.body.to_lowercase()).collect();
         let now = self.events.last().map_or(0, |e| e.at_ms);
         let memories = recall::rank_and_format_memories(&m, &talk, "", now)
             .into_iter()

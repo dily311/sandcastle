@@ -11,6 +11,7 @@ chrono = {version="0.4",default-features=false,features=["std"]}
 serde = { version="1", features=["derive"] }
 rusqlite = { version = "0.39", features = ["bundled", "serde_json"] }
 story-core = { path = "../story-core" }
+tavern = { path = "../tavern" }
 
 [dev-dependencies]
 tempfile = "3"

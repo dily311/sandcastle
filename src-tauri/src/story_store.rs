@@ -37,6 +37,15 @@ impl StoreMutationHook {
 }
 
 impl story_core::EventMutationHook for StoreMutationHook {
+    fn before_body_edit(
+        &self,
+        tx: &story_core::StoryTransaction<'_>,
+        ctx: &story_core::MutationContext<'_>,
+        old: &story_core::EventRecord,
+        body: &str,
+    ) -> Result<bool> {
+        memory_core::MemoryMutationHook.before_body_edit(tx, ctx, old, body)
+    }
     fn story_purged(&self, tx: &story_core::StoryTransaction<'_>, story_id: &str) -> Result<()> {
         memory_core::MemoryMutationHook.story_purged(tx, story_id)
     }
