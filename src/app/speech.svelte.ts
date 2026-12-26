@@ -2,17 +2,46 @@ import type { commands as Commands } from "$/lib/bindings";
 import { t } from "$/i18n/index.svelte";
 import { showError } from "$/ui/notices.svelte";
 
-/** Reads one thing out loud at a time. */
-export function createSpeech(commands: typeof Commands) {
+/** Playback belongs to an entry. Sound belongs to its text and voice. */
+export function createSpeech(commands: typeof Commands, voiceKey: (personId: string | null) => unknown = () => null) {
 	let speaking = $state<string | null>(null);
 	let audio: HTMLAudioElement | null = null;
-	/** What was made once is not paid for again while the app is open. */
-	const made = new Map<string, string>();
+	let url: string | null = null;
+	let turn = 0;
+	const pending = new Map<string, Promise<Blob>>();
+	const recent = new Map<string, Blob>();
+
 	function stop() {
-		audio?.pause();
-		audio = null;
+		turn++;
+		if (audio) {
+			audio.onended = audio.onerror = null;
+			audio.pause();
+			audio = null;
+		}
+		if (url) URL.revokeObjectURL(url);
+		url = null;
 		speaking = null;
 	}
+
+	async function sound(text: string, personId: string | null) {
+		const id = JSON.stringify([text, personId, voiceKey(personId)]);
+		const known = recent.get(id) ?? pending.get(id);
+		if (known) return known;
+		const request = commands.speechV1({ text, personId }).then(({ mimeType, dataBase64 }) =>
+			new Blob([Uint8Array.from(atob(dataBase64), c => c.charCodeAt(0))], { type: mimeType }),
+		);
+		pending.set(id, request);
+		try {
+			const blob = await request;
+			// Older sounds are cached on disk by the engine.
+			if (recent.size >= 16) recent.delete(recent.keys().next().value!);
+			recent.set(id, blob);
+			return blob;
+		} finally {
+			pending.delete(id);
+		}
+	}
+
 	return {
 		get speaking() {
 			return speaking;
@@ -20,20 +49,18 @@ export function createSpeech(commands: typeof Commands) {
 		stop,
 		async say(key: string, text: string, personId: string | null) {
 			stop();
+			const current = turn;
 			speaking = key;
 			try {
-				let url = made.get(key);
-				if (!url) {
-					const { mimeType, dataBase64 } = await commands.speechV1({ text, personId });
-					url = URL.createObjectURL(new Blob([Uint8Array.from(atob(dataBase64), c => c.charCodeAt(0))], { type: mimeType }));
-					made.set(key, url);
-				}
-				if (speaking !== key) return;
+				const blob = await sound(text, personId);
+				if (turn !== current) return;
+				url = URL.createObjectURL(blob);
 				audio = new Audio(url);
-				audio.onended = stop;
+				audio.onended = audio.onerror = stop;
 				await audio.play();
 			} catch (error) {
-				if (speaking === key) stop();
+				if (turn !== current) return;
+				stop();
 				showError(t("error.speech"), error);
 			}
 		},

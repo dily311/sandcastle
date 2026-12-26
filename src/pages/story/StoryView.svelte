@@ -81,10 +81,8 @@
 	async function find(seq: string, words: string, quietly = false) {
 		app.found();
 		const wanted = BigInt(seq);
-		while (timeline.hasMore && timeline.events.length && BigInt(timeline.events[0].seq) > wanted) {
-			const count = timeline.events.length;
-			await timeline.older();
-			if (timeline.events.length === count) break;
+		while (timeline.hasMore && timeline.firstSeq && BigInt(timeline.firstSeq) > wanted) {
+			if (!(await timeline.older())) break;
 		}
 		// What is not shown itself is at the next thing that is.
 		const entry = timeline.events.find(e => BigInt(e.seq) >= wanted) ?? timeline.events.at(-1);
@@ -157,9 +155,10 @@
 	}
 	function toolsFor(event: StoryEvent): MenuItem[] {
 		const key = `${event.seq}:${event.rev}`;
+		const playback = `${story.id}:${key}`;
 		return [
 			...(media?.translation.enabled ? [{ label: t(translated.has(key) ? "entry.original" : "entry.translate"), icon: "translate" as const, run: () => translate(event) }] : []),
-			...(media?.speech.enabled ? [{ label: t(app.speech.speaking === key ? "entry.quiet" : "entry.speak"), icon: "speaker" as const, run: () => (app.speech.speaking === key ? app.speech.stop() : void app.speech.say(key, translated.get(key) ?? stripTags(event.body), event.actorId)) }] : []),
+			...(media?.speech.enabled ? [{ label: t(app.speech.speaking === playback ? "entry.quiet" : "entry.speak"), icon: "speaker" as const, run: () => (app.speech.speaking === playback ? app.speech.stop() : void app.speech.say(playback, translated.get(key) ?? stripTags(event.body), event.actorId)) }] : []),
 			...(media?.image.enabled && !reading ? [{ label: t("entry.draw"), icon: "image" as const, run: () => (drawing = event) }] : []),
 		].map((item, i) => ({ ...item, separated: i === 0 }));
 	}

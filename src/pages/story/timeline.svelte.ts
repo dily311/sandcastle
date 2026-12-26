@@ -51,7 +51,7 @@ export function createTimeline(app: AppState, id: string, room?: Room) {
 	/** Entries as they look, with display regexes and story cards. */
 	let looks = $state.raw(new Map<string, Node[]>());
 	let liveLook = $state.raw<{ text: string; nodes: Node[] } | null>(null);
-	let loadingOlder = false;
+	let loadingOlder: Promise<boolean> | null = null;
 	let refreshes = 0;
 	/** The same words sent again after an error are the same request, not a second one. */
 	let unsent: { key: string; requestId: string } | null = null;
@@ -62,7 +62,8 @@ export function createTimeline(app: AppState, id: string, room?: Room) {
 	const story = $derived(app.story(id));
 	const persona = $derived(story?.personaId ?? null);
 	const cast = $derived(room?.others ?? app.hereOf(id));
-	const events = $derived(all.filter(e => e.kind !== "variables" && e.kind !== CHAPTER && e.kind !== ILLUSTRATION && app.sees(id, e)));
+	const visible = (e: StoryEvent) => e.kind !== "variables" && e.kind !== CHAPTER && e.kind !== ILLUSTRATION && app.sees(id, e);
+	const events = $derived(all.filter(visible));
 	/** Gathering memories happens in the same place, but is not a reply. */
 	const latest = $derived(
 		tasks.snapshot?.tasks.filter(task => task.scopeKey === `story:${id}:${channel}` && !task.taskType.startsWith("memory_")).reduce<Task | undefined>((a, b) => (!a || BigInt(b.createdAtMs) > BigInt(a.createdAtMs) ? b : a), undefined),
@@ -175,22 +176,40 @@ export function createTimeline(app: AppState, id: string, room?: Room) {
 			if (turn === refreshes) showError(t("error.load"), error);
 		}
 	}
-	async function older() {
-		if (loadingOlder || !hasMore || !all.length) return;
-		loadingOlder = true;
+	function older() {
+		return (loadingOlder ??= loadOlder().finally(() => (loadingOlder = null)));
+	}
+	async function loadOlder(): Promise<boolean> {
+		const first = all[0]?.seq;
+		if (!hasMore || !first) return false;
 		try {
-			const first = all[0].seq;
-			const page = await commands.storyTimelinePageV1({ storyId: id, beforeSeq: first, limit: PAGE, ...only });
-			const next = [...page.events, ...all];
+			// Advance by the raw cursor even across pages of hidden events.
+			let before = first;
+			const pages: StoryEvent[][] = [];
+			let more: boolean;
+			do {
+				const page = await commands.storyTimelinePageV1({ storyId: id, beforeSeq: before, limit: PAGE, ...only });
+				const cursor = page.events[0]?.seq;
+				if (!cursor || BigInt(cursor) >= BigInt(before)) {
+					more = false;
+					break;
+				}
+				pages.push(page.events);
+				before = cursor;
+				more = page.hasMore;
+			} while (more && !pages.at(-1)!.some(visible));
+			if (all[0]?.seq !== first) return false;
+			const base = all;
+			const next = [...pages.reverse().flat(), ...base];
 			const dressed = await dress(next);
-			if (all[0]?.seq !== first) return;
+			if (all !== base) return false;
 			looks = dressed;
 			all = next;
-			hasMore = page.hasMore;
+			hasMore = more;
+			return pages.length > 0;
 		} catch (error) {
 			showError(t("error.load"), error);
-		} finally {
-			loadingOlder = false;
+			return false;
 		}
 	}
 	/** Nobody narrates on the phone. */
@@ -225,6 +244,9 @@ export function createTimeline(app: AppState, id: string, room?: Room) {
 			const opening = chapters.length > 0 && (hasMore || (events.length > 0 && BigInt(events[0].seq) <= BigInt(chapters[0].afterSeq)));
 			const here = chapters.flatMap((c, at) => (from !== null && BigInt(c.afterSeq) >= from && (to === null || BigInt(c.afterSeq) < to) ? [{ seq: c.seq, title: c.title, number: at + (opening ? 2 : 1) }] : []));
 			return opening && i === 0 && !hasMore ? [{ seq: "0", title: t("chapters.opening"), number: 1 }, ...here] : here;
+		},
+		get firstSeq() {
+			return all[0]?.seq;
 		},
 		get hasMore() {
 			return hasMore;

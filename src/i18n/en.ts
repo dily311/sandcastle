@@ -520,6 +520,7 @@ export const en: Record<keyof typeof ko, string> = {
 	"phone.noPersonaHelp": "Pick a persona in Overview and it becomes theirs.",
 	"phone.contacts": "Contacts",
 	"phone.nothing": "No messages yet",
+	"phone.earlier": "Show earlier messages",
 	"phone.unread": "{count} unread",
 	"phone.back": "Back to messages",
 	"phone.message": "Message",

@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { untrack } from "svelte";
+	import { tick, untrack } from "svelte";
 	import { SvelteMap, SvelteSet } from "svelte/reactivity";
 	import type { EventRecordV1_Serialize as StoryEvent, StoryRecordV1_Serialize as Story, StoryThreadV1 as Thread } from "$/lib/bindings";
 	import { explain } from "$/i18n/errors";
@@ -59,9 +59,29 @@
 	const latest = $derived(room.events.at(-1)?.seq);
 	const people = $derived(others.flatMap(id => app.person(id) ?? []));
 
+	let atEnd = true;
+	let paging = $state(false);
+	async function earlier() {
+		if (!list || paging || !room.hasMore) return;
+		const el = list;
+		const height = el.scrollHeight;
+		paging = true;
+		try {
+			if (!(await room.older())) return;
+			await tick();
+			if (el === list) el.scrollTop += el.scrollHeight - height;
+		} finally {
+			paging = false;
+		}
+	}
+	function onscroll() {
+		if (!list) return;
+		atEnd = list.scrollHeight - list.scrollTop - list.clientHeight < 80;
+		if (list.scrollTop < 150 && !atEnd) void earlier();
+	}
 	$effect(() => {
 		void [latest, room.live, room.stopped, tray, waiting.length];
-		if (list) list.scrollTop = list.scrollHeight;
+		if (list && atEnd) list.scrollTop = list.scrollHeight;
 	});
 	$effect(() => {
 		if (latest && story.personaId) app.commands.surfaceMarkThreadReadV1({ storyId: story.id, threadId: thread.id, viewerId: story.personaId, lastReadSeq: latest }).catch(error => showError(t("error.save"), error));
@@ -264,7 +284,8 @@
 	}
 	function menuOf(event: StoryEvent): MenuItem[] {
 		const key = `${event.seq}:${event.rev}`;
-		const speaking = app.speech.speaking === key;
+		const playback = `${story.id}:${key}`;
+		const speaking = app.speech.speaking === playback;
 		const thought = thoughtOf(event);
 		return [
 			{ label: t("entry.copy"), icon: "copy", run: () => copy(stripTags(event.body)) },
@@ -272,7 +293,7 @@
 			...(room.lastReply?.seq === event.seq ? [{ label: t("phone.again"), icon: "refresh" as const, disabled: !ready, run: () => void room.act("regenerate") }] : []),
 			...(thought && app.settings?.reasoning.view !== "hidden" ? [{ label: t("thoughts.title"), icon: "book" as const, run: () => (thinking = thought.text) }] : []),
 			...(media?.translation.enabled ? [{ label: t(translated.has(key) ? "entry.original" : "entry.translate"), icon: "translate" as const, run: () => translate(event) }] : []),
-			...(media?.speech.enabled ? [{ label: t(speaking ? "entry.quiet" : "entry.speak"), icon: "speaker" as const, run: () => (speaking ? app.speech.stop() : void app.speech.say(key, stripTags(event.body), event.actorId)) }] : []),
+			...(media?.speech.enabled ? [{ label: t(speaking ? "entry.quiet" : "entry.speak"), icon: "speaker" as const, run: () => (speaking ? app.speech.stop() : void app.speech.say(playback, translated.get(key) ?? stripTags(event.body), event.actorId)) }] : []),
 			{ label: t("entry.delete"), icon: "trash", danger: true, separated: true, disabled: room.writing, run: async () => (await room.remove([event.seq]), app.touch()) },
 		];
 	}
@@ -298,7 +319,8 @@
 		{:else}<Markdown text={stripTags(event.body)} />{/if}
 	</div>
 {/snippet}
-<div class="messages" class:shooting class:walled={!!picture} bind:this={list} style:background-color={look.ground && !look.image ? `var(--${look.ground}-soft)` : null} {@attach paper}>
+<div class="messages" class:shooting class:walled={!!picture} bind:this={list} {onscroll} style:background-color={look.ground && !look.image ? `var(--${look.ground}-soft)` : null} {@attach paper}>
+	{#if room.hasMore && !picked}<Button disabled={paging} onclick={earlier}>{t("phone.earlier")}</Button>{/if}
 	{#each room.events as event, i (event.seq)}
 		{@const mine = room.mine(event)}
 		{@const at = Number(event.atMs)}
@@ -548,6 +570,7 @@
 		min-height: 0;
 		padding: var(--space-2);
 		overflow-y: auto;
+		overflow-anchor: none;
 		border-radius: var(--radius-sm);
 		--fs-story: var(--fs-secondary);
 		--lh-story: 1.5;

@@ -518,6 +518,7 @@ export const ko = {
 	"phone.noPersonaHelp": "개요에서 페르소나를 선택하면 그 사람의 폰이 됩니다.",
 	"phone.contacts": "연락처",
 	"phone.nothing": "아직 나눈 문자가 없습니다",
+	"phone.earlier": "이전 문자 보기",
 	"phone.unread": "읽지 않은 문자 {count}개",
 	"phone.back": "문자 목록으로",
 	"phone.message": "문자",

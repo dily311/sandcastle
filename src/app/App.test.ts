@@ -931,6 +931,21 @@ describe("앱 뼈대", () => {
 		Reflect.deleteProperty(HTMLElement.prototype, "scrollIntoView");
 	});
 
+	it.each([0, 50])("숨겨진 한 페이지를 넘어 읽던 원문을 찾는다 (최신 대화 %i개)", async visible => {
+		history.replaceState(null, "", "#/story/story-root");
+		const transport = createMockTransport();
+		const storyId = "story-root";
+		keepPlace(storyId, "1");
+		for (let i = 0; i < 50 + visible; i++) {
+			await transport.commands.storyAppendEventV1({ storyId, channel: "scene", kind: i < 50 ? "variables" : "user", body: i < 50 ? "hidden-page" : "visible", audienceIds: [] });
+		}
+		render(App, { transport });
+		await nav();
+		const main = within(screen.getByRole("main"));
+		expect(await main.findByText(/meet at the bookstore/)).toBeInTheDocument();
+		expect(main.queryByText("hidden-page")).toBeNull();
+	});
+
 	it("대화를 찾아 그 메시지로 간다", async () => {
 		history.replaceState(null, "", "#/");
 		const transport = createMockTransport();
@@ -1366,6 +1381,35 @@ describe("앱 뼈대", () => {
 			expect(start.mock.calls[0][0]).toMatchObject({ storyId: "story-root", channel: "scene", includeEpisode: true });
 			expect(main.queryByRole("button", { name: "멈추기" })).toBeNull();
 			expect(main.queryByText("쓰는 중…")).toBeNull();
+		});
+
+		it("폰 대화방에서 이전 문자를 두 번 불러와도 읽던 자리를 유지한다", async () => {
+			const { side, press } = await open("폰", async c => {
+				const storyId = "story-root";
+				const participantIds = ["person-me", "person-minji"];
+				const { channel } = await c.surfaceUpsertThreadV1({ storyId, channel: "dm:new", surfaceKind: "dm", title: "Minji", participantIds, muted: false });
+				for (let i = 1; i <= 121; i++) {
+					await c.storyAppendEventV1({ storyId, channel, kind: "assistant", actorId: "person-minji", body: "past-" + i, audienceIds: participantIds });
+				}
+			});
+			await press("연락처");
+			await press(/^Minji/);
+			await press("대화하기");
+			const list = (await side.findByText("past-121")).closest<HTMLElement>(".messages")!;
+			const count = () => list.querySelectorAll(".message").length;
+			expect(count()).toBe(50);
+			Object.defineProperty(list, "scrollHeight", { get: () => count() * 30 });
+			Object.defineProperty(list, "clientHeight", { value: 400 });
+			list.scrollTop = 10;
+			await fireEvent.scroll(list);
+			await waitFor(() => expect(count()).toBe(100));
+			await waitFor(() => expect(list.scrollTop).toBe(1510));
+			list.scrollTop = 0;
+			await fireEvent.scroll(list);
+			await waitFor(() => expect(count()).toBe(121));
+			await waitFor(() => expect(list.scrollTop).toBe(630));
+			expect(within(list).getByText("past-1")).toBeInTheDocument();
+			expect(within(list).getByText("past-121")).toBeInTheDocument();
 		});
 
 		it("폰에서 문자를 보내면 그 사람이 답한다", async () => {

@@ -81,7 +81,7 @@
 		spoken.add(event.seq);
 		untrack(() => {
 			const words = event.body.replace(/\([^)]*\)/g, " ").trim();
-			if (canSpeak && aloud && words) void app.speech.say(`${event.seq}:${event.rev}`, words, event.actorId);
+			if (canSpeak && aloud && words) void app.speech.say(`${id}:${event.seq}:${event.rev}`, words, event.actorId);
 		});
 	});
 	let text = $state("");

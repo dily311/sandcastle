@@ -169,7 +169,11 @@ export function createApp(transport: TaskTransport) {
 		pictures,
 		library,
 		marks: createMarks(commands),
-		speech: createSpeech(commands),
+		speech: createSpeech(commands, personId => {
+			const media = settings?.media;
+			const voice = personId && parse(people.find(p => p.id === personId)?.metaJson ?? "{}").voice;
+			return [media?.speech, providers.get(media?.speech.profileId)?.defaultModel, voice || media?.voice];
+		}),
 		get settings() {
 			return settings;
 		},
