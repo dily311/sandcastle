@@ -346,6 +346,8 @@ fn change_one<'a>(
         is_delete,
     };
     let (refresh_memory, refresh_prompt) = match &op {
+        // Extraction fingerprints cover source scope and story text, not
+        // metadata. Keep this in sync with the merge path and select_span.
         EventMutation::EditMeta(meta) => (false, prompt_meta_changed(&e.meta_json, meta)),
         EventMutation::EditBody(body) => (hook.before_body_edit(tx, &ctx, &e, body)?, true),
         EventMutation::SelectSwipe(_) => {

@@ -931,19 +931,38 @@ describe("앱 뼈대", () => {
 		Reflect.deleteProperty(HTMLElement.prototype, "scrollIntoView");
 	});
 
-	it.each([0, 50])("숨겨진 한 페이지를 넘어 읽던 원문을 찾는다 (최신 대화 %i개)", async visible => {
+	it.each([[0, 50], [50, 50], [50, 300]])("최신 대화 %i개와 숨겨진 항목 %i개를 넘어 읽던 원문을 찾는다", async (visible, hidden) => {
 		history.replaceState(null, "", "#/story/story-root");
 		const transport = createMockTransport();
 		const storyId = "story-root";
 		keepPlace(storyId, "1");
-		for (let i = 0; i < 50 + visible; i++) {
-			await transport.commands.storyAppendEventV1({ storyId, channel: "scene", kind: i < 50 ? "variables" : "user", body: i < 50 ? "hidden-page" : "visible", audienceIds: [] });
+		for (let i = 0; i < hidden + visible; i++) {
+			await transport.commands.storyAppendEventV1({ storyId, channel: "scene", kind: i < hidden ? "variables" : "user", body: i < hidden ? "hidden-page" : "visible", audienceIds: [] });
 		}
 		render(App, { transport });
 		await nav();
 		const main = within(screen.getByRole("main"));
 		expect(await main.findByText(/meet at the bookstore/)).toBeInTheDocument();
 		expect(main.queryByText("hidden-page")).toBeNull();
+	});
+
+	it("bounds a scroll through hidden pages and resumes at the raw cursor", async () => {
+		history.replaceState(null, "", "#/story/story-root");
+		const transport = createMockTransport();
+		const { commands } = transport;
+		for (let i = 0; i < 350; i++) {
+			await commands.storyAppendEventV1({ storyId: "story-root", channel: "scene", kind: i < 300 ? "variables" : "user", body: "recent", audienceIds: [] });
+		}
+		const page = vi.spyOn(commands, "storyTimelinePageV1");
+		render(App, { transport });
+		await nav();
+		const main = within(screen.getByRole("main"));
+		const list = (await main.findAllByText("recent"))[0].closest(".scroller")!;
+		await fireEvent.scroll(list);
+		await waitFor(() => expect(page.mock.calls.filter(([p]) => p.beforeSeq)).toHaveLength(5));
+		expect(main.queryByText(/meet at the bookstore/)).toBeNull();
+		await fireEvent.scroll(list);
+		expect(await main.findByText(/meet at the bookstore/)).toBeInTheDocument();
 	});
 
 	it("대화를 찾아 그 메시지로 간다", async () => {

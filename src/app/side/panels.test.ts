@@ -15,6 +15,10 @@ describe("기억을 아는 이", () => {
 });
 
 describe("로어북 항목", () => {
+	it("keeps commas and slashes in classes starting with a literal ]", () => {
+		const words = ["/[]a,]/", "/[^],]/", "/[]/,]/", "/[^]/,]/i", "plain"];
+		expect(splitLoreKeys(words.join(", "))).toEqual(words);
+	});
 	it("정규식 안의 쉼표와 이스케이프 문자를 보존하고 일반 키워드도 함께 읽는다", () => {
 		const words = ["A+B", "/항구|등대/", "/^pier\\d{1,3}$/i", "/a[,/]b/", "/시계\\/탑,종/g", "종소리"];
 		expect(splitLoreKeys(" , " + words.join(", ") + ", ")).toEqual(words);

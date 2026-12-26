@@ -1,11 +1,11 @@
 use crate::{
     regex_engine::{compile_pattern, pattern_source},
-    LoreEntry, MAX_INPUT_BYTES, MAX_PATTERN_BYTES,
+    LoreEntry, TavernError, MAX_INPUT_BYTES, MAX_PATTERN_BYTES,
 };
 use regex_automata::{
     meta::Regex,
     util::{prefilter::Prefilter, syntax},
-    MatchKind, PatternSet, Span,
+    MatchKind, PatternID, PatternSet, Span,
 };
 use std::{
     collections::{HashMap, HashSet, VecDeque},
@@ -19,7 +19,8 @@ const WORK_TIME: Duration = Duration::from_millis(500);
 const BATCH_BYTES: usize = 8 * 1024;
 const CACHE_SLOTS: usize = 32;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+// Lower values take precedence when several keys are unresolved.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum LoreIssue {
     Invalid,
     Limit,
@@ -29,22 +30,31 @@ pub enum LoreIssue {
 type Hit = Result<bool, LoreIssue>;
 
 enum Program {
-    Set(Regex, Option<Prefilter>),
+    // Pattern IDs are dense in the standard set. None routes just that key
+    // to a separately cached program, without reparsing the batch on a hit.
+    Set(Regex, Option<Prefilter>, Vec<Option<PatternID>>),
     Extended(fancy_regex::Regex),
     Split,
-    Invalid,
+    Problem(LoreIssue),
 }
 
 impl Program {
     fn build(keys: &[&str]) -> Self {
-        let sources = keys
-            .iter()
-            .map(|key| {
-                let (body, flags) = pattern(key)?;
-                pattern_source(body, &flags.replacen('u', "", 1)).map(|(s, _)| s)
-            })
-            .collect::<Option<Vec<_>>>();
-        if let Some(hirs) = sources.and_then(|s| syntax::parse_many(&s).ok()) {
+        let source = |key: &str| {
+            let (body, flags) = pattern(key).ok_or(TavernError::Regex)?;
+            pattern_source(body, &flags.replacen('u', "", 1)).map(|(s, _)| s)
+        };
+        let mut hirs = Vec::with_capacity(keys.len());
+        let mut ids = Vec::with_capacity(keys.len());
+        for key in keys {
+            let hir = source(key).ok().and_then(|s| syntax::parse(&s).ok());
+            ids.push(hir.map(|hir| {
+                let id = PatternID::must(hirs.len());
+                hirs.push(hir);
+                id
+            }));
+        }
+        if keys.len() > 1 || !hirs.is_empty() {
             let config = Regex::config()
                 .match_kind(MatchKind::All)
                 .nfa_size_limit(Some(1024 * 1024))
@@ -57,17 +67,18 @@ impl Program {
                 // A missing mandatory prefix can rule out the whole batch. Every
                 // candidate is still checked against the complete original text.
                 let prefixes = Prefilter::from_hirs_prefix(MatchKind::LeftmostFirst, &hirs);
-                return Self::Set(set, prefixes);
+                return Self::Set(set, prefixes, ids);
             }
         }
-        // Isolate unsupported features (lookarounds, backreferences), syntax
-        // errors and oversized sets without losing their valid neighbours.
+        // Only a set that exceeds the engine's build limits needs splitting.
         if keys.len() > 1 {
             return Self::Split;
         }
-        pattern(keys[0])
-            .and_then(|(body, flags)| compile_pattern(body, &flags.replacen('u', "", 1)))
-            .map_or(Self::Invalid, |(re, _)| Self::Extended(re))
+        match source(keys[0]).and_then(|s| compile_pattern(&s)) {
+            Ok(re) => Self::Extended(re),
+            Err(TavernError::Limit) => Self::Problem(LoreIssue::Limit),
+            Err(_) => Self::Problem(LoreIssue::Invalid),
+        }
     }
 }
 
@@ -86,20 +97,29 @@ struct Cached {
 pub struct LoreCache(Mutex<VecDeque<Cached>>);
 
 impl LoreCache {
+    fn lookup(cache: &mut VecDeque<Cached>, keys: &[&str]) -> Option<Arc<Program>> {
+        let i = cache.iter().position(|p| p.keys == keys)?;
+        let entry = cache.remove(i)?;
+        let program = entry.program.clone();
+        cache.push_front(entry);
+        Some(program)
+    }
+
     fn get(&self, keys: &[&str]) -> Arc<Program> {
         let mut cache = self.0.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some(entry) = cache
-            .iter()
-            .position(|p| p.keys == keys)
-            .and_then(|i| cache.remove(i))
-        {
-            let program = entry.program.clone();
-            cache.push_front(entry);
+        if let Some(program) = Self::lookup(&mut cache, keys) {
             return program;
         }
         drop(cache);
         let program = Arc::new(Program::build(keys));
+        if matches!(*program, Program::Split) {
+            return program;
+        }
         let mut cache = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        // Another prompt can finish compiling the same batch while unlocked.
+        if let Some(existing) = Self::lookup(&mut cache, keys) {
+            return existing;
+        }
         cache.push_front(Cached {
             keys: keys.iter().map(|k| k.to_string()).collect(),
             program: program.clone(),
@@ -135,22 +155,28 @@ impl LoreMatcher {
             return;
         }
         let program = cache.get(keys);
-        if matches!(&*program, Program::Invalid) {
-            self.results
-                .insert(keys[0].to_owned(), Err(LoreIssue::Invalid));
-            return;
-        }
-        if matches!(&*program, Program::Split) {
-            let (a, b) = keys.split_at(keys.len() / 2);
-            self.scan(cache, a, deadline);
-            self.scan(cache, b, deadline);
-            return;
-        }
-        let mut hits = PatternSet::new(keys.len());
+        let (ids, count) = match &*program {
+            Program::Problem(issue) => {
+                self.results.insert(keys[0].to_owned(), Err(*issue));
+                return;
+            }
+            Program::Split => {
+                let (a, b) = keys.split_at(keys.len() / 2);
+                self.scan(cache, a, deadline);
+                self.scan(cache, b, deadline);
+                return;
+            }
+            Program::Set(set, _, ids) => (ids.as_slice(), set.pattern_len()),
+            Program::Extended(_) => ([Some(PatternID::ZERO)].as_slice(), 1),
+        };
+        let mut hits = PatternSet::new(count);
         let mut incomplete = None;
         for text in &self.messages {
+            if hits.is_full() {
+                break;
+            }
             if Instant::now() >= deadline {
-                incomplete = Some(LoreIssue::Budget);
+                incomplete.get_or_insert(LoreIssue::Budget);
                 break;
             }
             if text.len() > MAX_INPUT_BYTES {
@@ -158,30 +184,31 @@ impl LoreMatcher {
                 continue;
             }
             match &*program {
-                Program::Set(set, prefixes) => {
+                Program::Set(set, prefixes, _) => {
                     if prefixes.as_ref().is_some_and(|p| {
                         p.find(text.as_bytes(), Span::from(0..text.len())).is_none()
                     }) {
                         continue;
                     }
                     set.which_overlapping_matches(&regex_automata::Input::new(text), &mut hits);
-                    if hits.is_full() {
-                        break;
-                    }
                 }
                 Program::Extended(re) => match re.is_match(text) {
                     Ok(true) => {
-                        hits.insert(regex_automata::PatternID::ZERO);
+                        hits.insert(PatternID::ZERO);
                         break;
                     }
                     Ok(false) => {}
                     Err(_) => incomplete = Some(LoreIssue::Limit),
                 },
-                Program::Invalid | Program::Split => unreachable!(),
+                Program::Problem(_) | Program::Split => unreachable!(),
             }
         }
-        for (i, key) in keys.iter().enumerate() {
-            let result = if hits.contains(regex_automata::PatternID::must(i)) {
+        for (key, id) in keys.iter().zip(ids) {
+            let Some(id) = id else {
+                self.scan(cache, &[*key], deadline);
+                continue;
+            };
+            let result = if hits.contains(*id) {
                 Ok(true)
             } else {
                 incomplete.map_or(Ok(false), Err)
@@ -249,7 +276,7 @@ impl LoreMatcher {
             match hit {
                 Ok(value) if (value == positive) != all => return Ok(!all),
                 Ok(_) => {}
-                Err(reason) => problem = Some(reason),
+                Err(reason) => problem = Some(reason.min(problem.unwrap_or(LoreIssue::Budget))),
             }
         }
         problem.map_or(Ok(all), Err)
@@ -429,6 +456,115 @@ mod tests {
             matcher.evaluate(&cache, &refs),
             [Ok(false), Ok(true), Ok(true), Ok(false)]
         );
+    }
+
+    #[test]
+    fn mixed_batches_reuse_programs_and_preserve_neighbours() {
+        let cache = LoreCache::default();
+        let mut keys = Vec::new();
+        for batch in 0..4 {
+            for i in 0..66 {
+                keys.push(match i {
+                    20 => format!("/port(?=-{batch})/"),
+                    40 => format!("/({batch}/"),
+                    _ => format!("/^{batch}-{i:02}{}$/", "x".repeat(118)),
+                });
+            }
+        }
+        let run = || {
+            let mut messages = vec!["port-2".to_string()];
+            for i in [19, 21, 39, 41] {
+                messages.push(format!("2-{i}{}", "x".repeat(118)));
+            }
+            let mut matcher = LoreMatcher::new(messages);
+            matcher.prepare(
+                &cache,
+                keys.iter(),
+                Instant::now() + Duration::from_secs(30),
+            );
+            for (i, key) in keys.iter().enumerate() {
+                let expected = match i % 66 {
+                    40 => Err(LoreIssue::Invalid),
+                    19 | 20 | 21 | 39 | 41 => Ok(i / 66 == 2),
+                    _ => Ok(false),
+                };
+                assert_eq!(matcher.results[key], expected, "{key}");
+            }
+            cache
+                .0
+                .lock()
+                .unwrap()
+                .iter()
+                .map(|e| e.program.clone())
+                .collect::<Vec<_>>()
+        };
+        let cold = run();
+        assert!(cold.len() <= 4 + 8);
+        let warm = run();
+        assert_eq!(cold.len(), warm.len());
+        assert!(cold.iter().zip(warm).all(|(a, b)| Arc::ptr_eq(a, &b)));
+    }
+
+    #[test]
+    fn concurrent_misses_share_one_cache_entry() {
+        let cache = LoreCache::default();
+        let start = std::sync::Barrier::new(4);
+        std::thread::scope(|scope| {
+            let workers = (0..4)
+                .map(|_| {
+                    scope.spawn(|| {
+                        start.wait();
+                        cache.get(&[r"/\w{10}/"])
+                    })
+                })
+                .collect::<Vec<_>>();
+            for worker in workers {
+                let program = worker.join().unwrap();
+                assert!(Arc::ptr_eq(&program, &cache.get(&[r"/\w{10}/"])));
+            }
+        });
+        assert_eq!(cache.0.lock().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn source_and_compiler_limits_are_not_syntax_errors() {
+        let mut keys: Vec<_> = (2042..=2048)
+            .map(|n| format!("/{}/ims", "a".repeat(n)))
+            .collect();
+        keys.push("/a{1000000}/".into());
+        let mut matcher = LoreMatcher::new(vec![]);
+        matcher.prepare(
+            &LoreCache::default(),
+            keys.iter(),
+            Instant::now() + Duration::from_secs(30),
+        );
+        assert_eq!(matcher.results[&keys[0]], Ok(false));
+        for key in &keys[1..] {
+            assert_eq!(
+                matcher.results[key],
+                Err(LoreIssue::Limit),
+                "length {}",
+                key.len()
+            );
+        }
+    }
+
+    #[test]
+    fn condition_prefers_invalid_then_limit_to_budget_in_either_order() {
+        let mut matcher = LoreMatcher::new(vec![]);
+        matcher
+            .results
+            .insert("/(/".into(), Err(LoreIssue::Invalid));
+        matcher
+            .results
+            .insert("/large/".into(), Err(LoreIssue::Limit));
+        let mut keys = vec!["/large/".into(), "/pending/".into()];
+        for issue in [LoreIssue::Limit, LoreIssue::Invalid] {
+            assert_eq!(matcher.condition(&keys, 0), Err(issue));
+            keys.reverse();
+            assert_eq!(matcher.condition(&keys, 0), Err(issue));
+            keys.push("/(/".into());
+        }
     }
 
     #[test]

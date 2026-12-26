@@ -430,11 +430,16 @@ fn metadata_keeps_extracted_memories_and_pending_reads_across_forks() -> Result<
     assert_eq!(updated.body, original.body);
     assert_ne!(updated.meta_json, original.meta_json);
     assert!(parent_read.unchanged(&tx)? && child_read.unchanged(&tx)?);
+    edit(
+        r#"{"reactions":[],"reasoning":{},"recalled":[],"otherReasoning":{},"otherRecalled":{},"otherMemoryUsages":{}}"#,
+    )?;
     edit("{}")?;
     assert_eq!(s::story(&tx, "s")?.cache_epoch, epoch);
-    // Attachments affect the generation prompt, but are not extraction text.
+    // Attachments and future prompt keys are not extraction text.
     edit(r#"{"attachments":["photo"]}"#)?;
-    assert!(s::story(&tx, "s")?.cache_epoch > epoch);
+    assert_eq!(s::story(&tx, "s")?.cache_epoch, epoch + 1);
+    edit(r#"{"attachments":["photo"],"gameState":{"turn":2}}"#)?;
+    assert_eq!(s::story(&tx, "s")?.cache_epoch, epoch + 2);
     for id in ["s", &child] {
         assert_eq!(mark(&tx, id), (seq, 0));
         assert_eq!(active(id)?, before);

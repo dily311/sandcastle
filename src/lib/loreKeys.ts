@@ -13,8 +13,12 @@ export function splitLoreKeys(input: string): string[] {
 			for (let i = start + 1; i < input.length; i++) {
 				const ch = input[i];
 				if (ch === "\\") i++;
-				else if (ch === "[") inClass = true;
-				else if (ch === "]") inClass = false;
+				else if (ch === "[" && !inClass) {
+					inClass = true;
+					// A leading ] is literal, also after the negation marker.
+					if (input[i + 1] === "^") i++;
+					if (input[i + 1] === "]") i++;
+				} else if (ch === "]") inClass = false;
 				else if (ch === "/" && !inClass) {
 					if (/^[a-z]*\s*(?:,|$)/i.test(input.slice(i + 1))) end = i + 1;
 					break;

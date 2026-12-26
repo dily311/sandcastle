@@ -7,6 +7,7 @@ import type { CardNodeV1 as Node, ChapterMarkerV1 as Chapter, EventRecordV1_Seri
 import { showError } from "$/ui/notices.svelte";
 
 const PAGE = 50;
+const MAX_OLDER_PAGES = 5;
 const SCENE = "scene";
 const busy = (task: Task | undefined) => task?.status === "pending" || task?.status === "running";
 
@@ -183,7 +184,8 @@ export function createTimeline(app: AppState, id: string, room?: Room) {
 		const first = all[0]?.seq;
 		if (!hasMore || !first) return false;
 		try {
-			// Advance by the raw cursor even across pages of hidden events.
+			// Bound each scroll. A search can resume from the raw cursor even
+			// when the entire group of pages was hidden.
 			let before = first;
 			const pages: StoryEvent[][] = [];
 			let more: boolean;
@@ -197,7 +199,7 @@ export function createTimeline(app: AppState, id: string, room?: Room) {
 				pages.push(page.events);
 				before = cursor;
 				more = page.hasMore;
-			} while (more && !pages.at(-1)!.some(visible));
+			} while (more && pages.length < MAX_OLDER_PAGES && !pages.at(-1)!.some(visible));
 			if (all[0]?.seq !== first) return false;
 			const base = all;
 			const next = [...pages.reverse().flat(), ...base];

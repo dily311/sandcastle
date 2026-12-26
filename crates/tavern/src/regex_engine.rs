@@ -148,18 +148,19 @@ fn compile(r: &RegexScript, c: &RegexContext) -> Option<(fancy_regex::Regex, boo
             r.substitute_regex == MacroMode::Escaped,
         )?
     };
-    compile_pattern(&pat, flags)
+    let (source, global) = pattern_source(&pat, flags).ok()?;
+    Some((compile_pattern(&source).ok()?, global))
 }
 
 /// Both scripts and World Info use the same size and backtracking limits.
-pub(crate) fn pattern_source(pat: &str, flags: &str) -> Option<(String, bool)> {
+pub(crate) fn pattern_source(pat: &str, flags: &str) -> Result<(String, bool)> {
     let mut mods = String::new();
     let mut global = false;
     for ch in flags.chars() {
         match ch {
             'g' if !global => global = true,
             'i' | 's' | 'm' if !mods.contains(ch) => mods.push(ch),
-            _ => return None,
+            _ => return Err(TavernError::Regex),
         }
     }
     let mut source = if mods.is_empty() {
@@ -167,12 +168,12 @@ pub(crate) fn pattern_source(pat: &str, flags: &str) -> Option<(String, bool)> {
     } else {
         format!("(?{mods})")
     };
-    push(&mut source, pat, MAX_PATTERN_BYTES)?;
-    Some((source, global))
+    push(&mut source, pat, MAX_PATTERN_BYTES).ok_or(TavernError::Limit)?;
+    Ok((source, global))
 }
-pub(crate) fn compile_pattern(pat: &str, flags: &str) -> Option<(fancy_regex::Regex, bool)> {
-    let (source, global) = pattern_source(pat, flags)?;
-    let re = fancy_regex::RegexBuilder::new(&source)
+pub(crate) fn compile_pattern(source: &str) -> Result<fancy_regex::Regex> {
+    use fancy_regex::{CompileError, Error, ParseError};
+    fancy_regex::RegexBuilder::new(source)
         .delegate_size_limit(MAX_COMPILED_REGEX_BYTES)
         .delegate_dfa_size_limit(MAX_COMPILED_REGEX_BYTES)
         // Do not rewrite nested repeats before the VM applies its backtracking budget.
@@ -180,8 +181,15 @@ pub(crate) fn compile_pattern(pat: &str, flags: &str) -> Option<(fancy_regex::Re
         .max_prog_size(MAX_COMPILED_REGEX_BYTES)
         .backtrack_limit(10_000)
         .build()
-        .ok()?;
-    Some((re, global))
+        .map_err(|err| match err {
+            Error::ParseError(_, ParseError::RecursionExceeded) => TavernError::Limit,
+            Error::CompileError(cause) => match *cause {
+                CompileError::PatternTooComplex => TavernError::Limit,
+                CompileError::InnerError(e) if e.size_limit().is_some() => TavernError::Limit,
+                _ => TavernError::Regex,
+            },
+            _ => TavernError::Regex,
+        })
 }
 pub fn validate_regex_script(r: &RegexScript) -> Result<()> {
     compile(
