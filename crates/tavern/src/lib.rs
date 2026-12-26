@@ -18,6 +18,8 @@ pub use chat_jsonl::*;
 pub mod slash;
 pub use slash::*;
 mod lint;
+mod lore;
+pub use lore::LoreMatcher;
 mod parser;
 mod png;
 pub mod regex_engine;

@@ -137,6 +137,22 @@ fn compile(r: &RegexScript, c: &RegexContext) -> Option<(fancy_regex::Regex, boo
     } else {
         (r.find_regex.as_str(), "")
     };
+    let pat = if r.substitute_regex == MacroMode::None {
+        pat.to_owned()
+    } else {
+        expand(
+            pat,
+            c.character,
+            c.user,
+            MAX_PATTERN_BYTES,
+            r.substitute_regex == MacroMode::Escaped,
+        )?
+    };
+    compile_pattern(&pat, flags)
+}
+
+/// Both scripts and World Info use the same size and backtracking limits.
+pub(crate) fn compile_pattern(pat: &str, flags: &str) -> Option<(fancy_regex::Regex, bool)> {
     let mut mods = String::new();
     let mut global = false;
     for ch in flags.chars() {
@@ -151,18 +167,7 @@ fn compile(r: &RegexScript, c: &RegexContext) -> Option<(fancy_regex::Regex, boo
     } else {
         format!("(?{mods})")
     };
-    let pat = if r.substitute_regex == MacroMode::None {
-        pat.to_owned()
-    } else {
-        expand(
-            pat,
-            c.character,
-            c.user,
-            MAX_PATTERN_BYTES,
-            r.substitute_regex == MacroMode::Escaped,
-        )?
-    };
-    push(&mut source, &pat, MAX_PATTERN_BYTES)?;
+    push(&mut source, pat, MAX_PATTERN_BYTES)?;
     let re = fancy_regex::RegexBuilder::new(&source)
         .delegate_size_limit(MAX_COMPILED_REGEX_BYTES)
         .delegate_dfa_size_limit(MAX_COMPILED_REGEX_BYTES)

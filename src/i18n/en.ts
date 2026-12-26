@@ -547,6 +547,8 @@ export const en: Record<keyof typeof ko, string> = {
 	"lore.name": "Name",
 	"lore.keys": "Keywords",
 	"lore.keysPlaceholder": "Separated by commas",
+	"lore.keysHelp": "Mix words and regular expressions, e.g. harbor, /tower|beacon/, /port/i. Add i to ignore case.",
+	"lore.checkPattern": "Check the pattern and flags for {key}",
 	"lore.content": "Text",
 	"lore.constant": "Always send, even without a keyword",
 	"look.normal": "Default",

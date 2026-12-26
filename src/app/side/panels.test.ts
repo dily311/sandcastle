@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { LibraryItemV1_Serialize as Item } from "$/lib/bindings";
 import { memoriesOf, type Known } from "./memories";
 import { loreOf, withLore } from "./lore";
+import { lorePattern, splitLoreKeys } from "$/lib/loreKeys";
 
 describe("기억을 아는 이", () => {
 	it("그 자리에 없었어도 나중에 들은 사람은 아는 이다", () => {
@@ -14,6 +15,13 @@ describe("기억을 아는 이", () => {
 });
 
 describe("로어북 항목", () => {
+	it("정규식 안의 쉼표와 이스케이프 문자를 보존하고 일반 키워드도 함께 읽는다", () => {
+		const words = ["A+B", "/항구|등대/", "/^pier\\d{1,3}$/i", "/a[,/]b/", "/시계\\/탑,종/g", "종소리"];
+		expect(splitLoreKeys(" , " + words.join(", ") + ", ")).toEqual(words);
+		expect(lorePattern("A+B")).toBeUndefined();
+		expect(lorePattern(words[2])?.test("PIER12")).toBe(true);
+		for (const key of ["//", "/a/ii", "/(/", "/a/x"]) expect(lorePattern(key)).toBeNull();
+	});
 	const book = (entries: unknown) => ({ dataJson: JSON.stringify({ name: "항구", entries }) }) as Item;
 	it("파일마다 다른 이름을 읽고, 고쳐도 나머지는 그대로다", () => {
 		const item = book({ 7: { uid: 7, key: ["등대"], comment: "등대", content: "하얗다", disable: true, order: 3 }, 8: { uid: 8, key: ["배"], content: "낡았다" } });

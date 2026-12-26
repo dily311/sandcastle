@@ -625,27 +625,6 @@ fn told_to(s: &mut String, instruction: &str) -> s::Result<()> {
     }
     line(s, instruction)
 }
-fn triggered(entry: &tavern::LoreEntry, recent: &[String]) -> bool {
-    let matches = |k: &String| {
-        !k.is_empty() && {
-            let key = k.to_lowercase();
-            recent.iter().any(|s| s.contains(&key))
-        }
-    };
-    if !entry.keys.iter().any(matches) {
-        return false;
-    }
-    let secondary = &entry.secondary_keys;
-    if !entry.selective || secondary.is_empty() {
-        return true;
-    }
-    match entry.selective_logic {
-        1 => !secondary.iter().all(matches),
-        2 => !secondary.iter().any(matches),
-        3 => secondary.iter().all(matches),
-        _ => secondary.iter().any(matches),
-    }
-}
 fn preset_blocks(preset: &tavern::Preset, templates: &mut Templates<'_>, system: &mut String, injections: &mut Vec<(usize, p::Message)>) -> s::Result<()> {
     let blocks = &preset.prompts;
     let index: HashMap<_, _> = blocks.iter().map(|p| (p.identifier.as_str(), p)).collect();
@@ -735,7 +714,7 @@ struct Window {
     cutoff: i64,
     rolled: bool,
     split: usize,
-    corpus: Vec<String>,
+    corpus: tavern::LoreMatcher,
     asked: Vec<String>,
     ranked: Ranked,
 }
@@ -763,7 +742,7 @@ impl Source {
         let (epoch, cutoff, rolled) = compute_effective_epoch_and_cutoff(&self.events, self.meta.cache_epoch, self.cutoff)?;
         let split = self.events.iter().rposition(|e| e.seq <= cutoff && e.kind == "assistant").map_or(0, |i| i + 1);
         let corpus = ranking_corpus(&self.events[split..], &self.spec);
-        let mut asked = corpus.clone();
+        let mut asked = corpus.folded().to_vec();
         for text in &mut asked {
             let known = self.aliases.iter().filter(|(alias, _)| text.contains(alias));
             let names: Vec<_> = known.map(|(_, name)| name.to_lowercase()).collect();
@@ -794,7 +773,7 @@ fn assemble_generation(source: Source, guidance: Guidance, direction: Direction)
         cutoff,
         rolled,
         split,
-        corpus,
+        mut corpus,
         asked,
         mut ranked,
     } = source.window(&effective_words, &[])?;
@@ -910,7 +889,7 @@ fn assemble_generation(source: Source, guidance: Guidance, direction: Direction)
     let mut came_up = String::new();
     for card in &cards {
         let system = match &card.tie {
-            Some(tie) if !s::comes_up(&card.name, tie, &corpus) => continue,
+            Some(tie) if !s::comes_up(&card.name, tie, corpus.folded()) => continue,
             Some(_) => &mut came_up,
             None => &mut system,
         };
@@ -995,7 +974,7 @@ fn assemble_generation(source: Source, guidance: Guidance, direction: Direction)
                 .then_with(|| a.uid.cmp(&b.uid))
                 .then_with(|| a.content.cmp(&b.content))
         });
-        for e in book.entries.into_iter().filter(|e| e.enabled && (e.constant || triggered(e, &corpus))) {
+        for e in book.entries.into_iter().filter(|e| e.enabled && (e.constant || corpus.triggered(e))) {
             let text = processor.apply_world_info(&templates.expand(&e.content)?, &ctx);
             if e.constant {
                 line(&mut system, &text)?;
@@ -1275,12 +1254,9 @@ pub(crate) async fn preview_prompt(store: &StoryStore, spec: GenerateTaskSpecV1)
     })
 }
 
-fn ranking_corpus(events: &[s::EventRecord], spec: &GenerateTaskSpecV1) -> Vec<String> {
-    events
-        .iter()
-        .map(|e| tavern::event_text(&e.body).to_lowercase())
-        .chain(spec.user_message_body.iter().map(|s| tavern::event_text(s).to_lowercase()))
-        .collect()
+fn ranking_corpus(events: &[s::EventRecord], spec: &GenerateTaskSpecV1) -> tavern::LoreMatcher {
+    let messages = events.iter().map(|e| &e.body).chain(&spec.user_message_body);
+    tavern::LoreMatcher::new(messages.map(|s| tavern::event_text(s)).collect())
 }
 
 // Keep the global rank alongside each bucket so that independently budgeted

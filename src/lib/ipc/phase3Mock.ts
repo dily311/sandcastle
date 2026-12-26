@@ -17,6 +17,7 @@ import type {
 } from "$/lib/bindings";
 import phase3Golden from "../../../plans/contracts/phase3-v1.fixtures.json?raw";
 import { planFourBuckets, type Phase1MockContext } from "./phase1Mock";
+import { lorePattern } from "../loreKeys";
 
 export interface Phase3Fixtures {
 	libraryItems: LibraryItem[];
@@ -87,11 +88,45 @@ interface ParsedPresetPrompt {
 interface ParsedLoreEntry {
 	uid?: string | number;
 	keys?: string[];
+	key?: string[];
+	secondaryKeys?: string[];
+	keysecondary?: string[];
+	secondary_keys?: string[];
+	selective?: boolean;
+	selectiveLogic?: number;
+	selective_logic?: number;
 	content?: string;
 	constant?: boolean;
 	enabled?: boolean;
 	disable?: boolean;
 	order?: number;
+}
+
+function lorePreview(messages: string[]) {
+	const folded = messages.map(s => s.toLowerCase());
+	const cache = new Map<string, boolean | null>();
+	const matches = (key: string) => {
+		if (typeof key !== "string" || !key) return false;
+		if (cache.has(key)) return cache.get(key);
+		const re = lorePattern(key);
+		if (re === undefined) return folded.some(s => s.includes(key.toLowerCase()));
+		if (cache.size >= 128) return null;
+		const hit = re && messages.some(s => re.test(s));
+		cache.set(key, hit);
+		return hit;
+	};
+	return (entry: ParsedLoreEntry) => {
+		const keys = entry.keys ?? entry.key;
+		if (!Array.isArray(keys) || !keys.some(matches)) return false;
+		const secondary = entry.secondaryKeys ?? entry.keysecondary ?? entry.secondary_keys;
+		if (!entry.selective || !Array.isArray(secondary) || !secondary.length) return true;
+		switch (entry.selectiveLogic ?? entry.selective_logic) {
+			case 1: return secondary.some(k => matches(k) === false);
+			case 2: return secondary.every(k => matches(k) === false);
+			case 3: return secondary.every(matches);
+			default: return secondary.some(matches);
+		}
+	};
 }
 
 interface ParsedRegexRule {
@@ -777,10 +812,9 @@ export function createPhase3MockHandlers(
 			}
 
 			const timeline = phase1.getTimelineSnapshot(storyId);
-			const haystack = [
-				...timeline.events.map(e => e.body),
-				input.userMessageBody ?? "",
-			].join("\n").toLowerCase();
+			const messages = timeline.events.map(e => e.body);
+			if (input.userMessageBody != null) messages.push(input.userMessageBody);
+			const triggered = lorePreview(messages);
 
 			let triggeredConstantLoreCount = 0;
 			let triggeredKeywordLoreCount = 0;
@@ -789,17 +823,16 @@ export function createPhase3MockHandlers(
 				if (!book || !book.enabled) continue;
 				try {
 					const bookData: unknown = JSON.parse(book.dataJson);
-					if (!isRecord(bookData) || !Array.isArray(bookData.entries)) continue;
-					for (const rawEntry of bookData.entries as ParsedLoreEntry[]) {
+					if (!isRecord(bookData) || !(Array.isArray(bookData.entries) || isRecord(bookData.entries))) continue;
+					for (const rawEntry of Object.values(bookData.entries) as ParsedLoreEntry[]) {
 						if (rawEntry.enabled === false || rawEntry.disable === true) continue;
 						const content = typeof rawEntry.content === "string" ? rawEntry.content.trim() : "";
 						if (!content) continue;
 						if (rawEntry.constant) {
 							triggeredConstantLoreCount++;
 							systemParts.push(applyMacros(content, charName, userName));
-						} else if (Array.isArray(rawEntry.keys)) {
-							const matched = rawEntry.keys.some(k => typeof k === "string" && k.trim() && haystack.includes(k.trim().toLowerCase()));
-							if (matched) triggeredKeywordLoreCount++;
+						} else if (triggered(rawEntry)) {
+							triggeredKeywordLoreCount++;
 						}
 					}
 				} catch {

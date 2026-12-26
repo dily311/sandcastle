@@ -573,7 +573,7 @@ async fn world_info_sorting_and_keyword_order_preserves_cache() {
                     },
                     {
                         "uid": 10,
-                        "keys": ["lighthouse", "beacon"],
+                        "keys": ["lighthouse", "/beac[oO]{1,2}n!/"],
                         "content": "KW_LIGHTHOUSE: Salt-glass lens rotates north.",
                         "constant": false,
                         "enabled": true,
@@ -581,7 +581,9 @@ async fn world_info_sorting_and_keyword_order_preserves_cache() {
                     },
                     {
                         "uid": 11,
-                        "keys": ["dragon", "wyrm"],
+                        "keys": ["dragon", "/WYRM/i"],
+                        "selective": true,
+                        "keysecondary": ["/harbor|pier/i"],
                         "content": "KW_DRAGON: Ash-winged sentinel sleeps under pier 7.",
                         "constant": false,
                         "enabled": true,
@@ -637,6 +639,9 @@ async fn world_info_sorting_and_keyword_order_preserves_cache() {
     assert_eq!(p1.keyword, 3);
     assert_eq!(p2.keyword, 3);
     assert_eq!(p3.keyword, 0);
+    let mut exact = input("wi-case");
+    exact.user_message_body = Some("BEACON! WYRM".into());
+    assert_eq!(prepare(&env.store, exact).await.unwrap().keyword, 0);
 
     // Zone 2 dynamic_context keyword lore order MUST be identical between s1 (L->D->H) and s2 (H->D->L via synonyms)
     fn extract_kw_lines(dyn_ctx: &str) -> Vec<&str> {

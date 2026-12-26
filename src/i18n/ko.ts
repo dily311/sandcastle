@@ -545,6 +545,8 @@ export const ko = {
 	"lore.name": "이름",
 	"lore.keys": "키워드",
 	"lore.keysPlaceholder": "쉼표로 구분합니다",
+	"lore.keysHelp": "항구, /등대|등불/, /harbor/i 처럼 일반 키워드와 정규식을 함께 쓸 수 있어요. i를 붙이면 대소문자를 구분하지 않아요.",
+	"lore.checkPattern": "정규식이나 플래그를 확인해 주세요. {key}",
 	"lore.content": "내용",
 	"lore.constant": "키워드가 없어도 항상 전송",
 	"look.normal": "기본",

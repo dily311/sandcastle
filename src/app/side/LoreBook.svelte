@@ -1,6 +1,7 @@
 <script lang="ts">
 	import type { LibraryItemV1_Serialize as Item } from "$/lib/bindings";
 	import { t } from "$/i18n/index.svelte";
+	import { lorePattern, splitLoreKeys } from "$/lib/loreKeys";
 	import Button from "$/ui/Button.svelte";
 	import Dialog from "$/ui/Dialog.svelte";
 	import IconButton from "$/ui/IconButton.svelte";
@@ -19,6 +20,8 @@
 	let editing = $state<number | null>(null);
 	let name = $state("");
 	let keys = $state("");
+	const keywords = $derived(splitLoreKeys(keys));
+	const invalid = $derived(keywords.find(key => lorePattern(key) === null));
 	let content = $state("");
 	let constant = $state(false);
 
@@ -36,8 +39,7 @@
 		if (editing === null || !content.trim()) return;
 		const index = editing;
 		editing = null;
-		const split = keys.split(",").map(k => k.trim()).filter(Boolean);
-		void put(index, { name: name.trim(), keys: split, content, constant, enabled: lore[index]?.enabled ?? true });
+		void put(index, { name: name.trim(), keys: keywords, content, constant, enabled: lore[index]?.enabled ?? true });
 	}
 </script>
 
@@ -59,7 +61,11 @@
 	<Dialog title={t(index < lore.length ? "lore.edit" : "lore.new")} onclose={() => (editing = null)}>
 		<form onsubmit={submit}>
 			<TextField label={t("lore.name")} bind:value={name} />
-			<TextField label={t("lore.keys")} placeholder={t("lore.keysPlaceholder")} bind:value={keys} />
+			<div>
+				<TextField label={t("lore.keys")} placeholder={t("lore.keysPlaceholder")} aria-describedby="lore-key-help" bind:value={keys} />
+				<small id="lore-key-help" class="note">{t("lore.keysHelp")}</small>
+				{#if invalid}<small role="status">{t("lore.checkPattern", { key: invalid })}</small>{/if}
+			</div>
 			<TextField label={t("lore.content")} rows={6} bind:value={content} />
 			<div class="always"><span aria-hidden="true">{t("lore.constant")}</span><Switch label={t("lore.constant")} checked={constant} onchange={value => (constant = value)} /></div>
 			<div class="actions">
