@@ -7,6 +7,7 @@ import type {
 	LibraryScopeV1 as LibraryScope,
 	PersonRecordV1_Serialize as PersonRecord,
 	PromptPreviewV1 as PromptPreview,
+	LoreReportV1,
 	ProviderKindV1 as ProviderKind,
 	RegexPreviewInputV1_Deserialize as RegexPreviewInput,
 	RegexPreviewResultV1 as RegexPreviewResult,
@@ -87,6 +88,7 @@ interface ParsedPresetPrompt {
 
 interface ParsedLoreEntry {
 	uid?: string | number;
+	comment?: string;
 	keys?: string[];
 	key?: string[];
 	secondaryKeys?: string[];
@@ -104,28 +106,44 @@ interface ParsedLoreEntry {
 
 function lorePreview(messages: string[]) {
 	const folded = messages.map(s => s.toLowerCase());
-	const cache = new Map<string, boolean | null>();
+	const encoder = new TextEncoder();
+	const texts = messages.filter(s => encoder.encode(s).length <= 256 * 1024);
+	type Hit = boolean | "budget" | "invalid" | "limit";
+	const cache = new Map<string, Hit>();
+	const end = performance.now() + 500;
 	const matches = (key: string) => {
 		if (typeof key !== "string" || !key) return false;
-		if (cache.has(key)) return cache.get(key);
+		const known = cache.get(key);
+		if (known !== undefined) return known;
+		if (key.startsWith("/") && key.lastIndexOf("/") > 0) {
+			if (performance.now() >= end) return "budget" as const;
+			if (encoder.encode(key).length > 2048) return "limit" as const;
+		}
 		const re = lorePattern(key);
 		if (re === undefined) return folded.some(s => s.includes(key.toLowerCase()));
-		if (cache.size >= 128) return null;
-		const hit = re && messages.some(s => re.test(s));
+		let hit: Hit = re ? texts.some(s => re.test(s)) : "invalid";
+		if (hit === false && texts.length < messages.length) hit = "limit";
 		cache.set(key, hit);
 		return hit;
 	};
+	function condition(keys: string[], logic = 0): Hit {
+		const all = logic === 2 || logic === 3;
+		const positive = logic !== 1 && logic !== 2;
+		let result: Hit = all;
+		for (const key of keys) {
+			const hit = matches(key);
+			if (typeof hit === "string") result = hit;
+			else if ((hit === positive) !== all) return !all;
+		}
+		return result;
+	}
 	return (entry: ParsedLoreEntry) => {
 		const keys = entry.keys ?? entry.key;
-		if (!Array.isArray(keys) || !keys.some(matches)) return false;
+		const primary = Array.isArray(keys) && condition(keys);
+		if (primary !== true) return primary;
 		const secondary = entry.secondaryKeys ?? entry.keysecondary ?? entry.secondary_keys;
 		if (!entry.selective || !Array.isArray(secondary) || !secondary.length) return true;
-		switch (entry.selectiveLogic ?? entry.selective_logic) {
-			case 1: return secondary.some(k => matches(k) === false);
-			case 2: return secondary.every(k => matches(k) === false);
-			case 3: return secondary.every(matches);
-			default: return secondary.some(matches);
-		}
+		return condition(secondary, entry.selectiveLogic ?? entry.selective_logic);
 	};
 }
 
@@ -815,6 +833,7 @@ export function createPhase3MockHandlers(
 			const messages = timeline.events.map(e => e.body);
 			if (input.userMessageBody != null) messages.push(input.userMessageBody);
 			const triggered = lorePreview(messages);
+			const loreReport: LoreReportV1 = { skipped: 0, examples: [] };
 
 			let triggeredConstantLoreCount = 0;
 			let triggeredKeywordLoreCount = 0;
@@ -824,15 +843,20 @@ export function createPhase3MockHandlers(
 				try {
 					const bookData: unknown = JSON.parse(book.dataJson);
 					if (!isRecord(bookData) || !(Array.isArray(bookData.entries) || isRecord(bookData.entries))) continue;
-					for (const rawEntry of Object.values(bookData.entries) as ParsedLoreEntry[]) {
+					for (const [id, rawEntry] of Object.entries(bookData.entries) as [string, ParsedLoreEntry][]) {
 						if (rawEntry.enabled === false || rawEntry.disable === true) continue;
 						const content = typeof rawEntry.content === "string" ? rawEntry.content.trim() : "";
 						if (!content) continue;
 						if (rawEntry.constant) {
 							triggeredConstantLoreCount++;
 							systemParts.push(applyMacros(content, charName, userName));
-						} else if (triggered(rawEntry)) {
-							triggeredKeywordLoreCount++;
+						} else {
+							const hit = triggered(rawEntry);
+							if (hit === true) triggeredKeywordLoreCount++;
+							else if (typeof hit === "string") {
+								loreReport.skipped++;
+								if (loreReport.examples.length < 12) loreReport.examples.push({ book: book.name, entry: rawEntry.comment || String(rawEntry.uid ?? id), reason: hit });
+							}
 						}
 					}
 				} catch {
@@ -871,6 +895,8 @@ export function createPhase3MockHandlers(
 				zone2DynamicSummary,
 				triggeredConstantLoreCount,
 				triggeredKeywordLoreCount,
+				loreReport,
+				lastLoreReport: { skipped: 0, examples: [] },
 				fallbackPresetUsed,
 				minCacheTokens: minCacheTokensFor(profile.providerKind),
 				plan,

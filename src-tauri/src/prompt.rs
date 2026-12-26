@@ -20,13 +20,15 @@ fn on_phone(channel: &str) -> bool {
 /// What the app is set to tell. The preset of the story may say it differently.
 #[derive(Clone)]
 struct Guidance {
+    lore_cache: Arc<tavern::LoreCache>,
     prompts: UtilityPromptsV1,
     cards_on: bool,
     reasoning: ReasoningSettingsV1,
 }
 impl Guidance {
-    fn new(settings: crate::app_settings::AppSettingsV1) -> Self {
+    fn new(settings: crate::app_settings::AppSettingsV1, store: &StoryStore) -> Self {
         Self {
+            lore_cache: store.lore_cache.clone(),
             prompts: settings.utility_prompts,
             cards_on: settings.story_cards,
             reasoning: settings.reasoning,
@@ -848,7 +850,10 @@ fn assemble_generation(source: Source, guidance: Guidance, direction: Direction)
                 let name = a.identity[5].as_str().unwrap_or_default().to_owned();
                 packs.push((name, tavern::parse_sticker_pack(bytes).map_err(|_| s::INVALID)?));
             }
-            "lorebook" => books.push(tavern::parse_lorebook(bytes).map_err(|_| s::INVALID)?),
+            "lorebook" => {
+                let name = a.identity[5].as_str().unwrap_or_default().to_owned();
+                books.push((name, tavern::parse_lorebook(bytes).map_err(|_| s::INVALID)?));
+            }
             _ => {}
         }
     }
@@ -961,7 +966,7 @@ fn assemble_generation(source: Source, guidance: Guidance, direction: Direction)
     let mut dynamic = format!("Story time: {} (delta {delta} ms)\n", clock.format("%Y-%m-%dT%H:%M:%S%.3f"));
     dynamic.push_str(&came_up);
     let (mut constant, mut keyword) = (0, 0);
-    for mut book in books {
+    for (_, book) in &mut books {
         book.entries.sort_by(|a, b| {
             b.order
                 .cmp(&a.order)
@@ -974,7 +979,32 @@ fn assemble_generation(source: Source, guidance: Guidance, direction: Direction)
                 .then_with(|| a.uid.cmp(&b.uid))
                 .then_with(|| a.content.cmp(&b.content))
         });
-        for e in book.entries.into_iter().filter(|e| e.enabled && (e.constant || corpus.triggered(e))) {
+    }
+    let entries = books.iter().flat_map(|(_, book)| &book.entries).collect::<Vec<_>>();
+    let mut decisions = corpus.evaluate(&guidance.lore_cache, &entries).into_iter();
+    let mut lore_report = ipc::LoreReportV1::default();
+    for (name, book) in books {
+        for e in book.entries {
+            match decisions.next().ok_or(s::INVALID)? {
+                Ok(true) => {}
+                Ok(false) => continue,
+                Err(issue) => {
+                    lore_report.skipped += 1;
+                    if lore_report.examples.len() < 12 {
+                        let label = if e.comment.trim().is_empty() { &e.uid } else { &e.comment };
+                        lore_report.examples.push(ipc::SkippedLoreV1 {
+                            book: name.chars().take(80).collect(),
+                            entry: label.chars().take(80).collect(),
+                            reason: match issue {
+                                tavern::LoreIssue::Invalid => ipc::LoreIssueV1::Invalid,
+                                tavern::LoreIssue::Limit => ipc::LoreIssueV1::Limit,
+                                tavern::LoreIssue::Budget => ipc::LoreIssueV1::Budget,
+                            },
+                        });
+                    }
+                    continue;
+                }
+            }
             let text = processor.apply_world_info(&templates.expand(&e.content)?, &ctx);
             if e.constant {
                 line(&mut system, &text)?;
@@ -1172,6 +1202,7 @@ fn assemble_generation(source: Source, guidance: Guidance, direction: Direction)
         reasoning: guidance.reasoning,
         constant,
         keyword,
+        lore_report,
         fallback: preset.is_none(),
         rollover: rolled.then_some(cutoff),
         question,
@@ -1203,7 +1234,7 @@ async fn assemble(store: &StoryStore, spec: GenerateTaskSpecV1, remembering: Opt
 async fn search(store: &StoryStore, spec: GenerateTaskSpecV1, mut direction: Direction) -> s::Result<Prepared> {
     let settings = store.settings.get();
     let remembering = remembering(&settings);
-    let guidance = Guidance::new(settings);
+    let guidance = Guidance::new(settings, store);
     let prepared = assemble(store, spec.clone(), remembering, guidance.clone(), direction.clone()).await?;
     let Some(question) = prepared.question.clone() else {
         return Ok(prepared);
@@ -1217,8 +1248,18 @@ async fn search(store: &StoryStore, spec: GenerateTaskSpecV1, mut direction: Dir
     }
 }
 pub(super) async fn prepare_directed(store: &StoryStore, spec: GenerateTaskSpecV1, direction: Direction) -> s::Result<Prepared> {
+    let remember = !direction.peek && !direction.out_of_story;
     let mut prepared = search(store, spec, direction).await?;
     show_pictures(store, &mut prepared.request.zones).await;
+    if remember {
+        let spec = &prepared.snapshot.spec;
+        let mut reports = store.last_lore.lock().await;
+        reports.retain(|(id, channel, _)| id != &spec.story_id || channel != &spec.channel);
+        if prepared.lore_report.skipped > 0 {
+            reports.push_front((spec.story_id.clone(), spec.channel.clone(), prepared.lore_report.clone()));
+            reports.truncate(32);
+        }
+    }
     Ok(prepared)
 }
 pub(crate) async fn preview_prompt(store: &StoryStore, spec: GenerateTaskSpecV1) -> s::Result<ipc::PromptPreviewV1> {
@@ -1228,6 +1269,14 @@ pub(crate) async fn preview_prompt(store: &StoryStore, spec: GenerateTaskSpecV1)
         ..Default::default()
     };
     let a = prepare_directed(store, spec, peek).await?;
+    let last_lore_report = store
+        .last_lore
+        .lock()
+        .await
+        .iter()
+        .find(|(id, channel, _)| id == &a.snapshot.spec.story_id && channel == &a.snapshot.spec.channel)
+        .map(|(_, _, report)| report.clone())
+        .unwrap_or_default();
     let input_tokens = a.snapshot.diag.prefix_tokens.saturating_add(a.snapshot.diag.dynamic_tokens);
     let kind = a.profile.provider_kind;
     let model = a.request.model;
@@ -1243,6 +1292,8 @@ pub(crate) async fn preview_prompt(store: &StoryStore, spec: GenerateTaskSpecV1)
         zone2_dynamic_summary: a.request.zones.dynamic_context,
         triggered_constant_lore_count: a.constant,
         triggered_keyword_lore_count: a.keyword,
+        lore_report: a.lore_report,
+        last_lore_report,
         fallback_preset_used: a.fallback,
         plan: a.plan.try_into().map_err(|_| s::INVALID)?,
         estimated_microusd: a.estimate.to_string(),
@@ -1433,7 +1484,7 @@ pub(super) mod tests {
     /// What is sent, and what would be sent had the whole story been read. Then how much was read.
     pub async fn both_ways(store: &StoryStore, spec: GenerateTaskSpecV1) -> [String; 2] {
         let settings = store.settings.get();
-        let (keep, guidance) = (remembering(&settings), Guidance::new(settings));
+        let (keep, guidance) = (remembering(&settings), Guidance::new(settings, store));
         let whole = spec.clone();
         let mut source = store
             .db

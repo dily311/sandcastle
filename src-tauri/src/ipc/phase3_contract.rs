@@ -141,6 +141,29 @@ pub struct RegexPreviewResultV1 {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "snake_case")]
+pub enum LoreIssueV1 {
+    Invalid,
+    Limit,
+    Budget,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct SkippedLoreV1 {
+    pub book: String,
+    pub entry: String,
+    pub reason: LoreIssueV1,
+}
+
+#[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct LoreReportV1 {
+    pub skipped: u32,
+    pub examples: Vec<SkippedLoreV1>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct PromptPreviewV1 {
     pub story_id: String,
@@ -153,6 +176,10 @@ pub struct PromptPreviewV1 {
     pub zone2_dynamic_summary: String,
     pub triggered_constant_lore_count: u32,
     pub triggered_keyword_lore_count: u32,
+    #[serde(default)]
+    pub lore_report: LoreReportV1,
+    #[serde(default)]
+    pub last_lore_report: LoreReportV1,
     pub fallback_preset_used: bool,
     pub min_cache_tokens: u32,
     pub plan: ContextPlanResultV1,

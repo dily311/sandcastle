@@ -547,6 +547,54 @@ async fn live_vertex_context_full_prompt_cache_hit() {
 }
 
 #[tokio::test]
+async fn world_info_reports_skips_separately_from_the_model_input() {
+    let env = Env::new(None).await;
+    env.store
+        .db
+        .execute_write(|tx| {
+            let patterns: Vec<_> = (0..200).map(|i| format!("/^pier-{i}$/")).collect();
+            let book = s::library_upsert(
+                tx,
+                s::LibraryInput {
+                    id: None,
+                    kind: "lorebook".into(),
+                    name: "Harbor".into(),
+                    scope: "global".into(),
+                    scope_id: None,
+                    enabled: true,
+                    sort_order: 0,
+                    raw_json: None,
+                    data_json: serde_json::json!({"entries":[
+                        {"keys":patterns,"content":"LATE_HIT"},
+                        {"keys":["/(/"],"comment":"BROKEN_LABEL","content":"NEVER_SEND"},
+                        {"keys":["/(/"],"constant":true,"content":"ALWAYS_SEND"}
+                    ]})
+                    .to_string(),
+                },
+            )?;
+            s::story_bind_library(tx, "s", None, &[book.id])?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    let mut spec = input("lore-preview");
+    spec.user_message_body = Some("pier-199".into());
+    let preview = preview_prompt(&env.store, spec.clone()).await.unwrap();
+    assert_eq!(preview.triggered_keyword_lore_count, 1);
+    assert_eq!(preview.lore_report.skipped, 1);
+    assert_eq!(preview.lore_report.examples[0].entry, "BROKEN_LABEL");
+    assert_eq!(preview.lore_report.examples[0].reason, ipc::LoreIssueV1::Invalid);
+    assert_eq!(preview.last_lore_report.skipped, 0);
+    let prepared = prepare(&env.store, spec).await.unwrap();
+    let sent = &prepared.request.zones.dynamic_context;
+    assert!(sent.contains("LATE_HIT") && !sent.contains("BROKEN_LABEL") && !sent.contains("NEVER_SEND"));
+    assert!(prepared.request.zones.fixed_system.contains("ALWAYS_SEND"));
+    let next = preview_prompt(&env.store, input("no-pier")).await.unwrap();
+    assert_eq!(next.triggered_keyword_lore_count, 0);
+    assert_eq!(next.last_lore_report, preview.lore_report);
+}
+
+#[tokio::test]
 async fn world_info_sorting_and_keyword_order_preserves_cache() {
     // Part 1: Same keyword lorebook triggered in different keyword orders / synonym keywords
     let env = Env::new(None).await;

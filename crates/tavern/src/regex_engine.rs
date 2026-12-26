@@ -152,7 +152,7 @@ fn compile(r: &RegexScript, c: &RegexContext) -> Option<(fancy_regex::Regex, boo
 }
 
 /// Both scripts and World Info use the same size and backtracking limits.
-pub(crate) fn compile_pattern(pat: &str, flags: &str) -> Option<(fancy_regex::Regex, bool)> {
+pub(crate) fn pattern_source(pat: &str, flags: &str) -> Option<(String, bool)> {
     let mut mods = String::new();
     let mut global = false;
     for ch in flags.chars() {
@@ -168,6 +168,10 @@ pub(crate) fn compile_pattern(pat: &str, flags: &str) -> Option<(fancy_regex::Re
         format!("(?{mods})")
     };
     push(&mut source, pat, MAX_PATTERN_BYTES)?;
+    Some((source, global))
+}
+pub(crate) fn compile_pattern(pat: &str, flags: &str) -> Option<(fancy_regex::Regex, bool)> {
+    let (source, global) = pattern_source(pat, flags)?;
     let re = fancy_regex::RegexBuilder::new(&source)
         .delegate_size_limit(MAX_COMPILED_REGEX_BYTES)
         .delegate_dfa_size_limit(MAX_COMPILED_REGEX_BYTES)

@@ -66,6 +66,8 @@ pub struct StoryStore {
     pub(crate) data_dir: PathBuf,
     pub(crate) gate: MaintenanceGate,
     pub(crate) sync_run_lock: Arc<Mutex<()>>,
+    pub(crate) lore_cache: Arc<tavern::LoreCache>,
+    pub(crate) last_lore: Arc<Mutex<std::collections::VecDeque<(String, String, crate::ipc::LoreReportV1)>>>,
     // This reader spans awaits between jobs. Each queued job retains
     // a second reader independently, even on caller cancellation.
     _op_guard: Option<Arc<tokio::sync::OwnedRwLockReadGuard<()>>>,
@@ -108,6 +110,8 @@ impl StoryStore {
             data_dir: dir.to_owned(),
             gate: MaintenanceGate::default(),
             sync_run_lock: Arc::default(),
+            lore_cache: Arc::default(),
+            last_lore: Arc::default(),
             _op_guard: None,
             auth: Arc::default(),
             coordinator: Arc::default(),

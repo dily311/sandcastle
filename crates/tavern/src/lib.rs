@@ -19,7 +19,7 @@ pub mod slash;
 pub use slash::*;
 mod lint;
 mod lore;
-pub use lore::LoreMatcher;
+pub use lore::{LoreCache, LoreIssue, LoreMatcher};
 mod parser;
 mod png;
 pub mod regex_engine;

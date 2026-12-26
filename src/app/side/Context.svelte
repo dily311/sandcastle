@@ -7,6 +7,7 @@
 	import Dialog from "$/ui/Dialog.svelte";
 	import Icon from "$/ui/Icon.svelte";
 	import IconButton from "$/ui/IconButton.svelte";
+	import LoreWarnings from "$/ui/LoreWarnings.svelte";
 	import { dollars } from "$/ui/money";
 	import { useApp } from "../state.svelte";
 	import Meter from "./Meter.svelte";
@@ -77,6 +78,7 @@
 		{#if problem}<p class="note" role="alert">{problem}</p>
 		{:else if !request}<p class="note">{t("story.noProvider")}</p>
 		{:else if preview}<Meter {preview} {price} {caches} {today} preset={preset?.name ?? t("side.noPreset")} />
+			<LoreWarnings {preview} />
 		{:else}<p class="note" role="status">{t("start.waiting")}</p>{/if}
 	</section>
 	<section>

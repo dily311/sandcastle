@@ -352,6 +352,7 @@ struct Prepared {
     user: String,
     constant: u32,
     keyword: u32,
+    lore_report: ipc::LoreReportV1,
     fallback: bool,
     rollover: Option<i64>,
     /// What was asked, when there are memories this prompt has no room for.

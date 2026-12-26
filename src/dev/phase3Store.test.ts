@@ -239,13 +239,17 @@ describe("Phase 3 store & fixture-backed mock", () => {
 		const book = await transport.commands.libraryUpsertV1({
 			kind: "lorebook", name: "Weather", scope: "global", enabled: true, sortOrder: 0,
 			dataJson: JSON.stringify({ entries: {
-				0: { key: ["/RAIN/i"], selective: true, keysecondary: ["/book(store)?/"], content: "wet" },
+				0: { key: [...Array.from({ length: 200 }, (_, i) => "/^pier-" + i + "$/"), "/RAIN/i"], selective: true, keysecondary: ["/book(store)?/"], content: "wet" },
 				1: { keys: ["/RAIN/"], content: "uppercase" },
 				2: { keys: ["/(/"], content: "bad pattern" },
 			} }),
 		});
 		await transport.commands.storyBindLibraryV1({ ...phase3Fixtures.bindInput, lorebookIds: [book.id] });
-		expect((await phase3.previewPrompt(previewInput))?.triggeredKeywordLoreCount).toBe(1);
+		const lore = await phase3.previewPrompt(previewInput);
+		expect(lore?.triggeredKeywordLoreCount).toBe(1);
+		expect(lore?.loreReport).toEqual({ skipped: 1, examples: [{ book: "Weather", entry: "2", reason: "invalid" }] });
+		const oversized = await phase3.previewPrompt({ ...previewInput, userMessageBody: "비".repeat(90_000) + "RAIN" });
+		expect(oversized?.loreReport?.examples).toContainEqual({ book: "Weather", entry: "1", reason: "limit" });
 		expect((await phase3.previewPrompt({ ...previewInput, userMessageBody: "A quiet evening." }))?.triggeredKeywordLoreCount).toBe(0);
 
 		// Soft-delete preset -> prompt preview reports fallbackPresetUsed: true and changes prefixHash

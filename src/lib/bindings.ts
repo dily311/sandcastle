@@ -53,7 +53,7 @@ export const commands = {
 	storyCreateWithGreetingV1: (input: CreateStoryWithGreetingInputV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<StoryTimelineV1_Serialize>("story_create_with_greeting_v1", { input }, options),
 	storySelectSwipeV1: (storyId: string, seq: string, swipeIndex: number, options?: InvokeOptions) => __TAURI_INVOKE<EventRecordV1_Serialize>("story_select_swipe_v1", { storyId, seq, swipeIndex }, options),
 	libraryPreviewRegexV1: (input: RegexPreviewInputV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<RegexPreviewResultV1>("library_preview_regex_v1", { input }, options),
-	generatePreviewPromptV1: (input: StartGenerateInputV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<PromptPreviewV1>("generate_preview_prompt_v1", { input }, options),
+	generatePreviewPromptV1: (input: StartGenerateInputV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<PromptPreviewV1_Serialize>("generate_preview_prompt_v1", { input }, options),
 	memoryExtractStartV1: (input: StartMemoryExtractInputV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<TaskSubmitResultV1_Serialize>("memory_extract_start_v1", { input }, options),
 	memoryCompressStartV1: (input: StartMemoryCompressInputV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<TaskSubmitResultV1_Serialize>("memory_compress_start_v1", { input }, options),
 	memoryUpsertCharacterMemoryV1: (input: UpsertCharacterMemoryInputV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<CharacterMemoryV1>("memory_upsert_character_memory_v1", { input }, options),
@@ -1657,7 +1657,14 @@ export type LongModelPriceV1_Serialize = {
 	cacheWrite: number | null,
 };
 
+export type LoreIssueV1 = "invalid" | "limit" | "budget";
+
 export type LoreOriginalV1 = "disable" | "delete" | "keep";
+
+export type LoreReportV1 = {
+	skipped: number,
+	examples: SkippedLoreV1[],
+};
 
 export type MarkThreadReadInputV1 = MarkThreadReadInputV1_Serialize | MarkThreadReadInputV1_Deserialize;
 
@@ -2449,7 +2456,9 @@ export type PromptFormatsV1 = {
 	memoryCompress: string,
 };
 
-export type PromptPreviewV1 = {
+export type PromptPreviewV1 = PromptPreviewV1_Serialize | PromptPreviewV1_Deserialize;
+
+export type PromptPreviewV1_Deserialize = {
 	storyId: string,
 	providerKind: ProviderKindV1,
 	resolvedModel: string,
@@ -2460,6 +2469,34 @@ export type PromptPreviewV1 = {
 	zone2DynamicSummary: string,
 	triggeredConstantLoreCount: number,
 	triggeredKeywordLoreCount: number,
+	loreReport?: LoreReportV1,
+	lastLoreReport?: LoreReportV1,
+	fallbackPresetUsed: boolean,
+	minCacheTokens: number,
+	plan: ContextPlanResultV1,
+	estimatedMicrousd: string,
+	/**  Everything that would be sent. */
+	inputTokens: number,
+	/**  The part of `inputTokens` that is earlier messages. */
+	historyTokens: number,
+	historyMessages: number,
+	maxOutputTokens: number,
+	maxContextTokens: number,
+};
+
+export type PromptPreviewV1_Serialize = {
+	storyId: string,
+	providerKind: ProviderKindV1,
+	resolvedModel: string,
+	cacheEpoch: string,
+	prefixHash: string,
+	zone1System: string,
+	zone1HistoryCount: number,
+	zone2DynamicSummary: string,
+	triggeredConstantLoreCount: number,
+	triggeredKeywordLoreCount: number,
+	loreReport: LoreReportV1,
+	lastLoreReport: LoreReportV1,
 	fallbackPresetUsed: boolean,
 	minCacheTokens: number,
 	plan: ContextPlanResultV1,
@@ -2930,6 +2967,12 @@ export type ShortTermNoteV1 = {
 };
 
 export type ShortTermStatusV1 = "active" | "done" | "expired";
+
+export type SkippedLoreV1 = {
+	book: string,
+	entry: string,
+	reason: LoreIssueV1,
+};
 
 export type SlashCommandSpecV1 = {
 	name: string,

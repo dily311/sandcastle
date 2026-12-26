@@ -11,6 +11,7 @@ thiserror = "2"
 base64 = "0.22"
 crc32fast = "1"
 regex = "1"
+regex-automata = { version = "0.4.19", default-features = false, features = ["syntax", "meta", "perf"] }
 fancy-regex = "0.20.2"
 encoding_rs = "0.8"
 ttf-parser = { version = "0.25", default-features = false, features = ["std"] }

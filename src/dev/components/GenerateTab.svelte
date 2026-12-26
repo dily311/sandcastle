@@ -4,6 +4,7 @@
 	import type { Phase2Store } from "$/dev/phase2Store.svelte";
 	import type { Phase3Store } from "$/dev/phase3Store.svelte";
 	import type { Phase4Store } from "$/dev/phase4Store.svelte";
+	import LoreWarnings from "$/ui/LoreWarnings.svelte";
 
 	let {
 		phase1,
@@ -302,6 +303,7 @@
 			</header>
 			{#if phase3.promptPreviewError}<p role="alert" class="error">{phase3.promptPreviewError}</p>{/if}
 			{#if phase3.promptPreview}
+				<LoreWarnings preview={phase3.promptPreview} />
 				<dl class="metrics">
 					<dt>prefixHash</dt><dd>{phase3.promptPreview.prefixHash}</dd>
 					<dt>cacheEpoch</dt><dd>{phase3.promptPreview.cacheEpoch}</dd>
