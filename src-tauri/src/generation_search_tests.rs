@@ -76,6 +76,53 @@ async fn told(env: &Env, spec: GenerateTaskSpecV1) -> String {
 }
 const PAID: &str = "SELECT count(*) FROM budget_ledger";
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn queued_search_checks_consent_before_reserving() {
+    let env = Env::new(None).await;
+    for revoke in 0..3 {
+        choose(&env, "p");
+        let choice = env.store.settings.get().memory_model.unwrap();
+        let chosen = crate::media::choose_unasked(&env.store, choice).await.unwrap();
+        let calls = tokio::sync::Semaphore::new(0);
+        let pending = crate::media::write_text_with(&env.store, &chosen, "query".into(), "rain".into(), &calls, None);
+        tokio::pin!(pending);
+        tokio::select! {
+            biased;
+            _ = &mut pending => panic!("search skipped the queue"),
+            _ = tokio::task::yield_now() => {}
+        }
+        match revoke {
+            0 => choose(&env, ""),
+            1 => {
+                env.store
+                    .settings
+                    .update(AppSettingsPatchV1 {
+                        memory_model: Some(MemoryModelV1 {
+                            profile_id: "p".into(),
+                            model: "changed".into(),
+                        }),
+                        ..Default::default()
+                    })
+                    .unwrap();
+            }
+            _ => {
+                env.store
+                    .settings
+                    .update(AppSettingsPatchV1 {
+                        memory_summaries: Some(false),
+                        ..Default::default()
+                    })
+                    .unwrap();
+            }
+        }
+        calls.add_permits(1);
+        let result = pending.await;
+        assert_eq!(env.count(PAID).await, 0);
+        assert!(matches!(result, Err(Domain("FEATURE_DISABLED"))));
+    }
+    env.close().await;
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 3)]
 async fn what_is_said_another_way_is_found_and_paid_once() {
     let (env, server) = full(60).await;

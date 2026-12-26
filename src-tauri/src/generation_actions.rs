@@ -163,6 +163,38 @@ fn think(tx: &Tx<'_>, hook: &dyn s::EventMutationHook, ev: s::EventRecord, reaso
     let meta = reasoning.keep(&ev.meta_json, more)?;
     s::mutate_event(tx, hook, &ev.story_id, ev.seq, s::EventMutation::EditMeta(meta))
 }
+/// A continuation extends the current try. Regeneration starts a fresh one.
+/// Structured references live in rows and raw conversation references in event metadata.
+fn save_recall(
+    tx: &Tx<'_>,
+    hook: &dyn s::EventMutationHook,
+    mut event: s::EventRecord,
+    mut used: Vec<memory_core::recall::UsedMemoryRef>,
+    continuing: bool,
+) -> s::Result<s::EventRecord> {
+    if continuing {
+        if used.is_empty() {
+            return Ok(event);
+        }
+        let mut previous = memory_core::recall::used_for_event(tx, &event.story_id, event.seq)?;
+        previous.append(&mut used);
+        let mut seen = std::collections::HashSet::new();
+        previous.retain(|r| seen.insert((r.memory_kind.clone(), r.memory_id.clone())));
+        // The reader lists raw events after all structured references.
+        previous.sort_by_key(|r| r.memory_kind == "event");
+        for (index, r) in previous.iter_mut().enumerate() {
+            r.position = index.try_into().map_err(|_| s::INVALID)?;
+        }
+        used = previous;
+    }
+    let meta = memory_core::recall::keep_recalled_meta(&event.meta_json, &used)?;
+    if meta != event.meta_json {
+        event = s::mutate_event(tx, hook, &event.story_id, event.seq, s::EventMutation::EditMeta(meta))?;
+    }
+    memory_core::recall::replace_for_event(tx, &event, &used)?;
+    Ok(event)
+}
+
 impl GenerateActionExecutor {
     async fn run(&self, task: &TaskRecord, ctx: &TaskContext) -> s::Result<ExecutorOutcome> {
         let store = &self.0;
@@ -276,13 +308,7 @@ impl GenerateActionExecutor {
                         let seq = target_seq_val.ok_or(s::INVALID)?;
                         let (ev, swipe_index) = s::append_swipe(tx, hook.as_ref(), &story_id, seq, text)?;
                         let ev = think(tx, hook.as_ref(), ev, reasoning, false)?;
-                        let meta = memory_core::recall::keep_recalled_meta(&ev.meta_json, &used_memories)?;
-                        let ev = if meta != ev.meta_json {
-                            s::mutate_event(tx, hook.as_ref(), &story_id, seq, s::EventMutation::EditMeta(meta))?
-                        } else {
-                            ev
-                        };
-                        memory_core::recall::replace_for_event(tx, &ev, &used_memories)?;
+                        let ev = save_recall(tx, hook.as_ref(), ev, used_memories, false)?;
                         (
                             GenerateActionOutcomePayloadV1::SwipeAppended {
                                 event_uid: ev.uid.clone(),
@@ -305,6 +331,7 @@ impl GenerateActionExecutor {
                         let appended_chars = text.chars().count() as u32;
                         let ev = s::mutate_event(tx, hook.as_ref(), &story_id, seq, s::EventMutation::EditBody(combined))?;
                         let ev = think(tx, hook.as_ref(), ev, reasoning, true)?;
+                        let ev = save_recall(tx, hook.as_ref(), ev, used_memories, true)?;
                         (
                             GenerateActionOutcomePayloadV1::Continued {
                                 event_uid: ev.uid.clone(),

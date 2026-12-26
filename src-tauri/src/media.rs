@@ -33,21 +33,30 @@ type Reply<T> = Result<(T, Option<p::Usage>), p::ProviderCallError>;
 
 /// Reserves, calls, and settles. A crash in between is settled on the next start through the
 /// same `attempt:` prefix that tasks use.
-async fn paid<T>(
-    store: &StoryStore,
-    calls: &Semaphore,
-    profile: &str,
-    pricing: p::Pricing,
-    estimate: i64,
-    call: impl Future<Output = Reply<T>>,
-) -> s::Result<T> {
+async fn paid<T>(store: &StoryStore, calls: &Semaphore, chosen: &Chosen, estimate: i64, call: impl Future<Output = Reply<T>>) -> s::Result<T> {
     let _permit = calls.acquire().await.map_err(|_| s::StoryCoreError::Unavailable)?;
     let key = format!("attempt:{}", s::new_id());
-    let (id, reserve) = (profile.to_owned(), key.clone());
+    let (id, reserve) = (chosen.profile.id.clone(), key.clone());
+    let pricing = chosen.pricing;
+    // A helper search can still be queued after the main reply stopped waiting.
+    let settings = store.settings.clone();
+    let search = chosen.search_consent.clone();
     store
         .db
-        .execute_control_write(move |tx| p::BudgetLedger::reserve(tx, &id, &reserve, "utility", estimate, Utc::now()).map_err(provider_error))
+        .execute_control_write(move |tx| {
+            if !still_allowed(&settings, search.as_ref()) {
+                return Err(DISABLED);
+            }
+            p::BudgetLedger::reserve(tx, &id, &reserve, "utility", estimate, Utc::now()).map_err(provider_error)
+        })
         .await?;
+    if !still_allowed(&store.settings, chosen.search_consent.as_ref()) {
+        store
+            .db
+            .execute_control_write(move |tx| p::BudgetLedger::finish(tx, &key, "released", None, Utc::now()).map_err(provider_error))
+            .await?;
+        return Err(DISABLED);
+    }
     let reply = call.await;
     let (status, amount, usage) = match &reply {
         Ok((_, usage)) => {
@@ -64,7 +73,14 @@ async fn paid<T>(
     reply.map(|(value, _)| value).map_err(|err| provider_error(err.error))
 }
 
+fn still_allowed(settings: &crate::app_settings::AppSettingsService, search: Option<&MemoryModelV1>) -> bool {
+    let Some(expected) = search else { return true };
+    let current = settings.get();
+    current.memory_summaries && current.memory_model.as_ref() == Some(expected)
+}
+
 pub(crate) struct Chosen {
+    search_consent: Option<MemoryModelV1>,
     profile: p::ProviderProfile,
     key: Option<String>,
     model: String,
@@ -78,7 +94,13 @@ async fn choose(store: &StoryStore, choice: &MediaChoiceV1) -> s::Result<Chosen>
     let (profile, key) = store.db.execute_read(move |tx| p::profile_metadata(tx, &id).map_err(provider_error)).await?;
     let model = Some(choice.model.trim()).filter(|m| !m.is_empty()).unwrap_or(&profile.default_model).to_owned();
     let pricing = profile.pricing(&model, s::now_ms()).map_err(provider_error)?;
-    Ok(Chosen { profile, key, model, pricing })
+    Ok(Chosen {
+        profile,
+        key,
+        model,
+        pricing,
+        search_consent: None,
+    })
 }
 
 /// For a call the app makes by itself, which only needs a few words back.
@@ -88,7 +110,8 @@ pub(crate) async fn choose_unasked(store: &StoryStore, choice: MemoryModelV1) ->
         .db
         .execute_read(move |tx| p::BudgetLedger::allow_unasked(tx, &id).map_err(provider_error))
         .await?;
-    let mut chosen = asked(store, choice.profile_id, Some(choice.model)).await?;
+    let mut chosen = asked(store, choice.profile_id.clone(), Some(choice.model.clone())).await?;
+    chosen.search_consent = Some(choice);
     chosen.profile.max_output_tokens = chosen.profile.max_output_tokens.min(MAX_SHORT_TOKENS);
     Ok(chosen)
 }
@@ -142,7 +165,7 @@ pub(crate) async fn write_text_with(
         };
         Ok((raw, usage))
     };
-    let raw = paid(store, calls, &chosen.profile.id, chosen.pricing, estimate, call).await?;
+    let raw = paid(store, calls, chosen, estimate, call).await?;
     let mut reader = store.settings.get().reasoning.reader(&chosen.model);
     reader.push(&raw);
     reader.finish();
@@ -276,7 +299,7 @@ pub async fn speak(store: &StoryStore, input: SpeechInputV1) -> s::Result<(Vec<u
     let client = client(store, &chosen)?;
     let estimate = p::estimate_speech(&chosen.pricing, &request).map_err(provider_error)?;
     let call = async { client.speech(&request, &Default::default()).await.map(|m| (m.bytes, m.usage)) };
-    let bytes = paid(store, &CALLS, &chosen.profile.id, chosen.pricing, estimate, call).await?;
+    let bytes = paid(store, &CALLS, &chosen, estimate, call).await?;
     if bytes.is_empty() {
         return Err(Domain("PROVIDER_STREAM_ERROR"));
     }
@@ -356,7 +379,7 @@ pub async fn draw(store: &StoryStore, input: ImageGenerateInputV1) -> s::Result<
     let client = client(store, &chosen)?;
     let estimate = p::estimate_image(&chosen.pricing, &request).map_err(provider_error)?;
     let call = async { client.image(&request, &Default::default()).await.map(|m| (m.bytes, m.usage)) };
-    let bytes = unwrap_picture(paid(store, &CALLS, &chosen.profile.id, chosen.pricing, estimate, call).await?)?;
+    let bytes = unwrap_picture(paid(store, &CALLS, &chosen, estimate, call).await?)?;
     let (mime, _) = tavern::image_type(&bytes).ok_or(s::INVALID)?;
     let blob = Blob::stage(&store.data_dir, mime, &bytes)?;
     let mut result = ImageGenerateResultV1 {

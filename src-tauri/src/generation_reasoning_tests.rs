@@ -45,6 +45,66 @@ fn both(body: &str, thought: &str) -> (String, Option<String>) {
     (body.into(), Some(thought.into()))
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 3)]
+async fn continued_reply_keeps_original_and_new_memories_once() {
+    let env = Env::new(None).await;
+    let server = loopback(&env).await;
+    env.start("first").await;
+    reply(&server, 200, "Part one").await;
+    assert_eq!(env.wait("first").await.status, TaskStatus::Completed);
+    let seq = last(&env).await.seq;
+    let new_id = env
+        .store
+        .db
+        .execute_write(move |tx| {
+            tx.execute(
+                "INSERT INTO memory_generation_usages VALUES('s',?,0,'short_term_note','original','first','')",
+                [seq],
+            )?;
+            tx.execute(
+                "UPDATE event SET meta_json=json_set(meta_json,'$.recalled',json_array(1)) WHERE story_id='s' AND seq=?",
+                [seq],
+            )?;
+            let note = memory_core::upsert_short_term(
+                tx,
+                memory_core::UpsertShortTermNoteInput {
+                    story_id: "s".into(),
+                    kind: "intent".into(),
+                    note_key: "plan".into(),
+                    body: "Meet at the lighthouse".into(),
+                    origin_seq: Some(1),
+                    witness_ids: Some(vec!["m".into(), "y".into()]),
+                    pinned: Some(true),
+                },
+            )?;
+            Ok(note.id)
+        })
+        .await
+        .unwrap();
+    for id in ["more", "again"] {
+        let sent = act(
+            &env,
+            &server,
+            id,
+            Mode::Continue {
+                target_event_seq: seq.to_string(),
+            },
+            "More",
+        )
+        .await;
+        assert!(sent.contains("lighthouse"));
+    }
+    let used = env
+        .store
+        .db
+        .execute_read(move |tx| memory_core::recall::used_for_event(tx, "s", seq))
+        .await
+        .unwrap();
+    let ids: Vec<_> = used.iter().map(|r| (r.position, r.memory_id.as_str())).collect();
+    assert_eq!(ids, [(0, "original"), (1, new_id.as_str()), (2, "1")]);
+    env.close().await;
+}
+
 /// Every answer of the server starts with `<think>hidden</think>`.
 #[tokio::test(flavor = "multi_thread", worker_threads = 3)]
 async fn each_try_keeps_what_was_thought_for_it() {
