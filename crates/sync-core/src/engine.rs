@@ -34,7 +34,8 @@ mod store;
 mod tests;
 
 pub const MAX_REMOTE_DEVICES_PER_RUN: usize = 64;
-const FORMAT: u16 = 2;
+/// Schema 18 carries private variables. An older device must not read them.
+pub(crate) const FORMAT: u16 = 3;
 const BLOBS: &str = "sync_remote_blobs";
 const PIECES: &str = "sync_remote_pieces";
 const MISSING: StoryCoreError = Domain("SYNC_MISSING_BLOB");
@@ -67,6 +68,7 @@ pub struct SyncBundleV2 {
 impl SyncBundleV2 {
     fn digest(&self) -> Result<String> {
         let content = (
+            self.format_version,
             &self.database_id,
             self.restore_generation,
             &self.required_blobs,

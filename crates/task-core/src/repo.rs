@@ -20,6 +20,7 @@ pub(crate) type InterruptedItem = (String, Option<String>, u64);
 pub(crate) type InterruptedBatch = (Vec<InterruptedItem>, u64);
 
 const MIGRATION_0001: &str = include_str!("../migrations/0001_tasks.sql");
+const MIGRATION_0002: &str = include_str!("../migrations/0002_task_resume_ops.sql");
 
 fn now_ms() -> i64 {
     chrono::Utc::now().timestamp_millis()
@@ -93,6 +94,7 @@ impl TaskRepo {
                 .map_err(db_err)?;
 
             tx.execute_batch(MIGRATION_0001).map_err(db_err)?;
+            tx.execute_batch(MIGRATION_0002).map_err(db_err)?;
 
             let existing_meta: Option<(String, i64, i64)> = tx
                 .query_row(
@@ -109,6 +111,11 @@ impl TaskRepo {
                     if ver_u32 > SCHEMA_VERSION {
                         return Err(TaskCoreError::UnsupportedSchemaVersion(ver_u32));
                     }
+                    tx.execute(
+                        "UPDATE meta SET schema_version = ?1 WHERE id = 1 AND schema_version < ?1",
+                        params![i64::from(SCHEMA_VERSION)],
+                    )
+                    .map_err(db_err)?;
                     (db_id, u64::try_from(rev).unwrap_or(0))
                 }
                 None => {
@@ -819,17 +826,40 @@ impl TaskRepo {
         })
     }
 
+    /// With `resume_op_id`, asking again with the same id answers with the task as it is now.
     pub(crate) fn resume_task(
         &mut self,
         task_id: &str,
         expected_version: u64,
         acknowledge_risk: bool,
         max_pending: usize,
+        resume_op_id: Option<&str>,
     ) -> Result<(TaskRecord, u64), TaskCoreError> {
         let tx = self
             .conn
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(db_err)?;
+        if let Some(op) = resume_op_id {
+            if op.trim().is_empty() {
+                return Err(TaskCoreError::InvalidInput("resume_op_id".into()));
+            }
+            let done: Option<String> = tx
+                .query_row(
+                    "SELECT task_id FROM task_resume_ops WHERE resume_op_id = ?1",
+                    [op],
+                    |r| r.get(0),
+                )
+                .optional()
+                .map_err(db_err)?;
+            if let Some(done) = done {
+                if done != task_id {
+                    return Err(TaskCoreError::IdempotencyConflict);
+                }
+                let task = read_task_with_attempts(&tx, task_id)?;
+                let rev = read_revision(&tx)?;
+                return Ok((task, rev));
+            }
+        }
 
         let Some(existing) = read_task_with_attempts_opt(&tx, task_id)? else {
             return Err(TaskCoreError::NotFound(task_id.to_owned()));
@@ -881,6 +911,13 @@ impl TaskRepo {
             });
         }
 
+        if let Some(op) = resume_op_id {
+            tx.execute(
+                "INSERT INTO task_resume_ops(resume_op_id, task_id, created_at) VALUES(?1, ?2, ?3)",
+                params![op, task_id, ts],
+            )
+            .map_err(db_err)?;
+        }
         let rev = bump_revision(&tx)?;
         record_diag_event(
             &tx,

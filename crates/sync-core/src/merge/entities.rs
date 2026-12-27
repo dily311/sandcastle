@@ -314,6 +314,29 @@ impl Merge<'_, '_> {
             .ok_or_else(invalid)?;
         let key = e.key(keys)?;
         let stamp = &e.provenance;
+        // A purge is final in both directions, however old it is.
+        let mut forced = false;
+        let mut was_deleted = None;
+        if matches!(table, "story" | "library_items") {
+            let local: Option<(bool, Option<i64>)> = tx
+                .query_row(
+                    &format!("SELECT purged,deleted_at FROM {table} WHERE id=?"),
+                    [&key],
+                    |r| Ok((r.get(0)?, r.get(1)?)),
+                )
+                .optional()?;
+            let incoming = e.data["purged"].as_i64() == Some(1);
+            match local {
+                Some((true, _)) if !incoming => return Ok(()),
+                Some((false, _)) if incoming => forced = true,
+                _ => {}
+            }
+            was_deleted = Some(local.map(|l| l.1));
+        }
+        if matches!(table, "story_threads" | "threads") && e.text("channel")?.starts_with("notice:")
+        {
+            return Ok(());
+        }
         if let Some(old) = Stamp::get(tx, kind, &key)? {
             if old.payload_sha256 != stamp.payload_sha256
                 && old.provenance_device_id != stamp.provenance_device_id
@@ -337,7 +360,7 @@ impl Merge<'_, '_> {
                     }
                 }
             }
-            if old.rank() <= stamp.rank() {
+            if !forced && old.rank() <= stamp.rank() {
                 return Ok(());
             }
         }
@@ -428,6 +451,17 @@ impl Merge<'_, '_> {
             tx.execute(&format!("INSERT INTO {table}({}) VALUES({params}) ON CONFLICT({}) DO UPDATE SET {updates}",cols.join(","),keys.join(",")),[data])?;
         }
         stamp.save(tx, kind, &key)?;
+        match (table, was_deleted) {
+            ("story", Some(before)) if before.is_none() || before != Some(stamp.deleted_at) => {
+                sc::forget_story_approvals(tx, &key)?;
+            }
+            ("library_items", _) if e.data["kind"] == sc::USER_SCRIPT => {
+                if let Some(owner) = e.data["scopeId"].as_str() {
+                    sc::forget_script_approval(tx, owner, &key)?;
+                }
+            }
+            _ => {}
+        }
         Ok(())
     }
     pub(super) fn story(&mut self, s: &Story) -> Result<()> {

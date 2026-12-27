@@ -8,6 +8,8 @@ pub const SURFACES_MIGRATION: SchemaMigration = SchemaMigration {
 };
 mod sync;
 pub use sync::*;
+mod scripts;
+pub use scripts::*;
 mod surfaces;
 pub use surfaces::*;
 mod actor;

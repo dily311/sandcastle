@@ -267,7 +267,7 @@ async fn extras_all_six_features_end_to_end_on_schema_v8() {
             },
         )?;
         s::sns_toggle_reaction(tx, &NoopHook, &s1.id, post.seq, &me.id, "heart")?;
-        let fork = s::fork_story(tx, &s1.id, post.seq + 1, "Harbor Fork")?;
+        let fork = s::fork_story(tx, &s1.id, Some(post.seq + 1), "Harbor Fork")?;
         // Toggle reaction OFF only on the fork; parent must keep its "heart"!
         s::sns_toggle_reaction(tx, &NoopHook, &fork.id, post.seq, &me.id, "heart")?;
         let parent_feed = s::sns_list_feed(tx, &s1.id, "feed", std::slice::from_ref(&me.id), 20)?;

@@ -136,7 +136,7 @@ async fn scene_dispatches_are_atomic_and_viewer_scoped() {
             };
             assert_eq!(thread("me").unread, 0);
             assert_eq!(thread("y").unread, 1);
-            let child = s::fork_story(tx, "s", 2, "fork")?;
+            let child = s::fork_story(tx, "s", Some(2), "fork")?;
             let fork = s::list_threads(tx, &child.id, "me")?;
             let cloned = fork.iter().find(|t| t.input.channel == channel("dm", "y")).unwrap();
             assert_ne!(cloned.input.id, thread("me").input.id);
@@ -368,7 +368,7 @@ async fn read_view_chapters_swipes_owner_and_branch_progress() {
             assert_eq!(view.progress.unwrap().chapter, 3);
             assert_eq!(rv::style(&view.era, "notice:g"), "fantasy_scroll_notice");
             assert!(rv::snapshot(tx, "s", "y")?.annotations.is_empty());
-            let fork = s::fork_story(tx, "s", 3, "branch")?;
+            let fork = s::fork_story(tx, "s", Some(3), "branch")?;
             let branch = rv::snapshot(tx, &fork.id, "me")?;
             assert_eq!(branch.progress.unwrap().seq, 2);
             assert_ne!(branch.annotations[0].id, "a");
@@ -472,7 +472,7 @@ async fn conservative_routines_fork_policy_and_overrides() {
             assert!(q::evaluate_routine_at(&routines, thursday + q::DAY, &channel("dm", "y")).is_none());
             tx.execute("UPDATE story SET clock_at=? WHERE id='s'", [thursday])?;
             append(tx, "scene", "hello", &["y"], 0)?;
-            let child = s::fork_story(tx, "s", 1, "fork")?;
+            let child = s::fork_story(tx, "s", Some(1), "fork")?;
             assert!(q::list(tx, &child.id, true)?.is_empty());
             assert_eq!(
                 tx.query_row(

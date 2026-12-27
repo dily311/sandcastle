@@ -379,14 +379,27 @@ impl TaskManager {
         expected_version: u64,
         acknowledge_risk: bool,
     ) -> Result<TaskRecord, TaskCoreError> {
+        self.resume_once(task_id, expected_version, acknowledge_risk, None)
+            .await
+    }
+
+    /// Resumes at most once per `resume_op_id`, even across a crash right before or after the commit.
+    pub async fn resume_once(
+        self: &Arc<Self>,
+        task_id: &str,
+        expected_version: u64,
+        acknowledge_risk: bool,
+        resume_op_id: Option<&str>,
+    ) -> Result<TaskRecord, TaskCoreError> {
         self.ensure_healthy_and_open()?;
         let (task, rev) = self
             .db
-            .resume_task(
+            .resume_task_once(
                 task_id.to_owned(),
                 expected_version,
                 acknowledge_risk,
                 self.max_pending,
+                resume_op_id.map(str::to_owned),
             )
             .await
             .inspect_err(|err| {
@@ -394,6 +407,9 @@ impl TaskManager {
                     self.mark_degraded("DB_ACTOR_LOST");
                 }
             })?;
+        if task.status != TaskStatus::Pending {
+            return Ok(task);
+        }
 
         self.emit_lifecycle(
             rev,
@@ -1204,6 +1220,75 @@ mod tests {
         assert_eq!(stats.degraded_reason.as_deref(), Some("DB_ACTOR_LOST"));
         let outcome = mgr.shutdown(Duration::from_secs(1)).await;
         assert_eq!(outcome, ShutdownDrainOutcome::TimedOutOrDegraded);
+    }
+
+    #[tokio::test]
+    async fn resume_op_is_recorded_with_the_resume_and_answers_a_repeat() {
+        let mgr =
+            TaskManager::open_in_memory(Arc::new(NoopEventSink), TaskManagerConfig::default())
+                .unwrap();
+        let db = mgr.db_handle_for_test();
+        let spec = FakeTaskSpec {
+            spec_version: 1,
+            scope_key: "resume-op".into(),
+            behavior: FakeBehavior::Succeed {
+                delay_ms: 10,
+                result_text: "done".into(),
+                dispatch_first: false,
+            },
+        };
+        let (spec_json, fp) = spec.canonical_json_and_fingerprint(FAKE_TASK_TYPE).unwrap();
+        let sub = db
+            .submit_task(
+                "req-resume-op".into(),
+                FAKE_TASK_TYPE.into(),
+                "resume-op".into(),
+                1,
+                spec_json,
+                fp,
+                64,
+            )
+            .await
+            .unwrap();
+        db.start_attempt(sub.task.id.clone(), sub.task.version)
+            .await
+            .unwrap();
+        db.interrupt_all_nonterminal().await.unwrap();
+        let interrupted = db.snapshot().await.unwrap().tasks.remove(0);
+        let id = interrupted.id.clone();
+        let (first, _) = db
+            .resume_task_once(
+                id.clone(),
+                interrupted.version,
+                false,
+                64,
+                Some("op-1".into()),
+            )
+            .await
+            .unwrap();
+        assert_eq!(first.status, TaskStatus::Pending);
+        // The answer was lost: the same op with the old version neither fails nor resumes twice.
+        let (again, _) = db
+            .resume_task_once(
+                id.clone(),
+                interrupted.version,
+                false,
+                64,
+                Some("op-1".into()),
+            )
+            .await
+            .unwrap();
+        assert_eq!(again.version, first.version);
+        assert!(matches!(
+            db.resume_task_once("other".into(), 1, false, 64, Some("op-1".into()))
+                .await,
+            Err(TaskCoreError::IdempotencyConflict)
+        ));
+        assert!(matches!(
+            db.resume_task_once(id, interrupted.version, false, 64, Some("op-2".into()))
+                .await,
+            Err(TaskCoreError::VersionConflict { .. })
+        ));
     }
 
     #[tokio::test]

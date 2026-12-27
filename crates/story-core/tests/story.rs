@@ -68,12 +68,12 @@ async fn nested_cow_and_purge_fts_hygiene() -> Result<()> {
         append(tx, "A", "second")?;
         for seq in [-1, 0, 3] {
             assert_eq!(
-                fork_story(tx, "A", seq, "oops").unwrap_err().code(),
+                fork_story(tx, "A", Some(seq), "oops").unwrap_err().code(),
                 "FORK_SEQ_OUT_OF_RANGE"
             );
         }
-        let b = fork_story(tx, "A", 2, "B")?.id;
-        let c = fork_story(tx, &b, 2, "C")?.id;
+        let b = fork_story(tx, "A", Some(2), "B")?.id;
+        let c = fork_story(tx, &b, Some(2), "C")?.id;
         let a = first(tx, "A");
         let before = timeline(tx, &b, None, &[], 5)?;
         assert_eq!(before.story.fork_revision, Some(before.revision - 1));
@@ -143,7 +143,7 @@ async fn hook_error_rolls_back_snapshots_and_revision() -> Result<()> {
     let b = db
         .execute_write(|tx| {
             seed(tx)?;
-            Ok(fork_story(tx, "A", 1, "B")?.id)
+            Ok(fork_story(tx, "A", Some(1), "B")?.id)
         })
         .await?;
     let before = db
@@ -170,7 +170,7 @@ fn clock_drivers_caps_and_fork_independence() -> Result<()> {
     db.execute("INSERT INTO story_meta VALUES(1,'db',1,0)", [])?;
     let tx = db.transaction()?;
     seed(&tx)?;
-    let b = fork_story(&tx, "A", 1, "B")?.id;
+    let b = fork_story(&tx, "A", Some(1), "B")?.id;
     let mut clock = set_clock(
         &tx,
         SetClockInput {

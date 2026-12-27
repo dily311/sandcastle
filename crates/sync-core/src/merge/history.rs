@@ -85,6 +85,8 @@ impl Event {
         {
             return Err(invalid());
         }
+        sc::validate_reserved_event_meta(&e.channel, &e.kind, &e.meta_json)
+            .map_err(|_| invalid())?;
         let mut hashes = HashSet::new();
         let mut prev: Option<&Version> = None;
         for v in &self.version_history {

@@ -467,7 +467,7 @@ async fn stage12_crud_pagination_swipes_assets_and_chat_jsonl_end_to_end() {
 
         // Append swipe on last scene event & verify fork isolation
         let target_seq = *scene_seqs.last().unwrap();
-        let fork = s::fork_story(tx, &st.id, target_seq, "Swipe Fork")?;
+        let fork = s::fork_story(tx, &st.id, Some(target_seq), "Swipe Fork")?;
         let (swiped_fork, idx) = s::append_swipe(tx, &NoopHook, &fork.id, target_seq, "Alternative Scene line #12".into())?;
         assert_eq!(idx, 1);
         assert_eq!(swiped_fork.body, "Alternative Scene line #12");

@@ -149,7 +149,7 @@ async fn local_winner_blocks_invalidated_expired_and_older_histories() {
 
 async fn dependencies(a: &StoryDbActor) -> String {
     a.execute_write(|tx|{
-        let child=story_core::fork_story(tx,"s",1,"Fork")?.id;
+        let child=story_core::fork_story(tx,"s",Some(1),"Fork")?.id;
         tx.execute("INSERT INTO short_term_notes(id,story_id,kind,note_key,body,origin_seq,created_rev,created_at,updated_at)
             VALUES('note',?,'goal','goal','text',1,3,1,8)",[&child])?;
         tx.execute("INSERT INTO short_term_note_sources VALUES('note',?,1)",[&child])?;
@@ -455,7 +455,9 @@ async fn complete_archive_replays_domain_tables_and_restores_request_routes() {
           INSERT INTO sync_merge_records(id,sync_run_id,kind,story_id,remote_device_id,created_at)
           VALUES('merge','run','entity_lww_resolved','s','peer',1);")?;
         tx.execute("INSERT INTO sync_request_routes VALUES(?,'user:original','s',1,1)",[child])?;
-        tx.execute("INSERT INTO sync_blobs VALUES(?,'text/plain',4,1)",[hash])?;
+        tx.execute("INSERT INTO sync_blobs VALUES(?,'text/plain',4,1)",[&hash])?;
+        tx.execute("INSERT INTO blob_visibility VALUES(?,'story:s','story_public','s',NULL,'[]')",[&hash])?;
+        tx.execute_batch(r#"INSERT INTO branch_clock_baselines VALUES('s','{"driver":"manual","clockAtMs":5}','user:original',0);"#)?;
         story_core::finalize_initial_event_hash(tx,"s",1)?;
         for table in TABLES{assert!(count(tx,table)?>0,"fixture missing {table}");}
         Ok(())
@@ -889,4 +891,141 @@ async fn a_lost_picture_does_not_keep_the_rest_from_being_saved() {
     archive.stage(there.path()).unwrap();
     apply(&other, archive).await;
     assert!(blobs::has_verified(there.path(), &hashes[0], 4));
+}
+
+/// What a device on schema 17 would have written: no purge column, no rooms on notes, no grants.
+fn as_schema_17(snapshot: Snapshot, home: &Path) -> Snapshot {
+    let Snapshot {
+        mut manifest,
+        mut jsonl,
+        blobs,
+    } = snapshot;
+    let mut text = String::new();
+    jsonl.reader().unwrap().read_to_string(&mut text).unwrap();
+    drop(jsonl);
+    let mut out = Spool::new(home).unwrap();
+    for line in text.lines() {
+        let (table, mut fields): (String, Vec<Value>) = serde_json::from_str(line).unwrap();
+        match table.as_str() {
+            "library_items" => {
+                fields.pop();
+            }
+            "short_term_notes" => fields.truncate(fields.len() - 2),
+            "blob_visibility" | "branch_clock_baselines" => continue,
+            _ => {}
+        }
+        out.push(&table, &fields).unwrap();
+    }
+    manifest.schema_version = 17;
+    Snapshot {
+        manifest,
+        jsonl: out,
+        blobs,
+    }
+}
+
+#[tokio::test]
+async fn an_archive_from_before_18_is_upgraded_for_replace_and_merge() {
+    let (d1, d2, d3, out) = (
+        tempdir().unwrap(),
+        tempdir().unwrap(),
+        tempdir().unwrap(),
+        tempdir().unwrap(),
+    );
+    let a = test_db(d1.path());
+    seed(&a).await;
+    let (seen, lost) = (sha(b"seen"), sha(b"lost"));
+    blobs::stage(d1.path(), &seen, b"seen").unwrap();
+    blobs::stage(d1.path(), &lost, b"lost").unwrap();
+    let refs = (seen.clone(), lost.clone());
+    a.execute_write(move |tx| {
+        let (seen, lost) = refs;
+        let meta = serde_json::json!({"later":[{"id":"l","story":"s","channel":"dm:y","to":["y"],"body":"hi","attachments":[],"at":1,"reply":true,"ownerDeviceId":"forged"}]});
+        tx.execute("UPDATE story SET meta_json=? WHERE id='s'", [meta.to_string()])?;
+        tx.execute_batch(
+            "INSERT INTO person(id,kind,name,created_at,updated_at) VALUES('y','character','Y',1,1);
+             INSERT INTO threads(id,story_id,channel,created_at) VALUES('n','s','notice:guild',1);
+             INSERT INTO library_items(id,kind,name,scope,scope_id,order_key,data_json,raw_json,created_at,updated_at)
+             VALUES('lib','lorebook','Lib','story','s','lib','{}','{}',1,1);
+             INSERT INTO short_term_notes(id,story_id,kind,note_key,body,origin_seq,created_rev,created_at,updated_at)
+             VALUES('dm-note','s','turn','k','b',2,1,1,1);
+             INSERT INTO short_term_note_witnesses VALUES('dm-note','p'),('dm-note','y');",
+        )?;
+        tx.execute(
+            "INSERT INTO event(story_id,seq,uid,at_ms,real_at_ms,channel,kind,body,meta_json) VALUES('s',2,'dm',0,0,'dm:y','assistant',?,?)",
+            [format!("sent {seen}"), r#"{"scriptRun":{"forged":true},"keep":true}"#.to_owned()],
+        )?;
+        tx.execute_batch("INSERT INTO event_audience VALUES('s',2,'p'),('s',2,'y');")?;
+        for hash in [&seen, &lost] {
+            tx.execute("INSERT INTO sync_blobs VALUES(?,'text/plain',4,1)", [hash])?;
+        }
+        story_core::current_event_hash(tx, "s", 2)?;
+        Ok(())
+    })
+    .await
+    .unwrap();
+    let file = out.path().join("old.scbackup");
+    let snap = as_schema_17(taken(&a, d1.path()).await, d1.path());
+    export(snap, d1.path(), &file, None).unwrap();
+    let check = move |tx: &Transaction<'_>, seen: &str, lost: &str| -> Result<()> {
+        let meta: String = tx.query_row("SELECT meta_json FROM event WHERE uid='dm'", [], |r| {
+            r.get(0)
+        })?;
+        assert_eq!(
+            serde_json::from_str::<Value>(&meta).unwrap(),
+            serde_json::json!({"keep":true})
+        );
+        let story: Value = serde_json::from_str(&story_core::story(tx, "s")?.meta_json).unwrap();
+        assert_eq!(story["later"][0]["legacyQuarantined"], true);
+        assert!(story["later"][0].get("ownerDeviceId").is_none());
+        let room: (String, String) = tx.query_row(
+            "SELECT channel,audience_key FROM short_term_notes WHERE note_key='k'",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )?;
+        assert_eq!(room, ("dm:y".into(), r#"["p","y"]"#.into()));
+        let scope = |hash: &str| -> Result<String> {
+            Ok(tx.query_row(
+                "SELECT visibility_scope FROM blob_visibility WHERE sha256=?",
+                [hash],
+                |r| r.get(0),
+            )?)
+        };
+        assert_eq!(scope(seen)?, "audience");
+        assert_eq!(scope(lost)?, "legacy_restricted");
+        assert!(!tx
+            .prepare("SELECT 1 FROM threads WHERE channel GLOB 'notice:*'")?
+            .exists([])?);
+        assert!(tx
+            .prepare("SELECT 1 FROM library_items WHERE id LIKE '%lib' AND purged=0")?
+            .exists([])?);
+        sync::snapshot(tx)?;
+        Ok(())
+    };
+    let b = test_db(d2.path());
+    let archive = read(d2.path(), &file, None).unwrap();
+    assert_eq!(archive.manifest.schema_version, 17);
+    archive.stage(d2.path()).unwrap();
+    let (s1, l1) = (seen.clone(), lost.clone());
+    b.execute_control_write(move |tx| {
+        tx.execute("INSERT INTO user_script_approvals VALUES('s','x','0000000000000000000000000000000000000000000000000000000000000000',1)", [])?;
+        let before = story_core::current_visibility_epoch(tx)?;
+        replace(tx, archive)?;
+        assert!(story_core::current_visibility_epoch(tx)? > before);
+        assert!(!tx.prepare("SELECT 1 FROM user_script_approvals")?.exists([])?);
+        let chain: i64 = tx.query_row("SELECT count(*) FROM event_version_ancestry WHERE story_id='s' AND seq=2", [], |r| r.get(0))?;
+        assert_eq!(chain, 2);
+        check(tx, &s1, &l1)
+    })
+    .await
+    .unwrap();
+    let c = test_db(d3.path());
+    let archive = read(d3.path(), &file, None).unwrap();
+    archive.stage(d3.path()).unwrap();
+    c.execute_control_write(move |tx| {
+        merge(tx, archive)?;
+        check(tx, &seen, &lost)
+    })
+    .await
+    .unwrap();
 }

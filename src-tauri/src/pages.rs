@@ -177,7 +177,7 @@ pub fn library(tx: &Tx<'_>, ask: &Ask, filter: &LibraryFilter) -> s::Result<Page
              WHEN 'font' THEN '$.faces' ELSE '$' END) listed,
            CASE WHEN kind='lorebook' AND json_type(data_json,'$.entries')='object' THEN (SELECT count(*) FROM json_each(data_json,'$.entries')) END keyed,
            CASE WHEN kind='lorebook' AND ?5<>'' THEN data_json ELSE '' END words
-         FROM library_items WHERE deleted_at IS NULL AND (?1 IS NULL OR kind=?1) AND (?2 IS NULL OR scope=?2) AND (?3 IS NULL OR scope_id=?3)
+         FROM library_items WHERE deleted_at IS NULL AND purged=0 AND kind<>'user_script' AND (?1 IS NULL OR kind=?1) AND (?2 IS NULL OR scope=?2) AND (?3 IS NULL OR scope_id=?3)
            AND (?4 IS NULL OR enabled=?4)",
     )?;
     let mut rows = stmt.query((&filter.kind, &filter.scope, &filter.scope_id, filter.enabled, ask.query.trim()))?;

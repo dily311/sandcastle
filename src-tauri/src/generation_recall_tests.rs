@@ -245,7 +245,7 @@ async fn stage1_phone_and_branch_boundaries_never_leak_unwitnessed_events() {
                 2_000,
             )?;
             // Fork another branch and write an event only in that other branch.
-            let fork = s::fork_story(tx, "s", 2, "Other branch")?;
+            let fork = s::fork_story(tx, "s", Some(2), "Other branch")?;
             append_at(
                 tx,
                 &fork.id,

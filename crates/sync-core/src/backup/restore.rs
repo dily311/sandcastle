@@ -58,6 +58,10 @@ pub fn replace(tx: &Transaction<'_>, archive: Archive) -> Result<Restored> {
         DELETE FROM provider_profiles WHERE id NOT IN(SELECT profile_id FROM budget_ledger);
         UPDATE provider_profiles SET enabled=0,secret_ref=NULL,secret_bound_target=NULL;
     ")?;
+    for table in story_core::LOCAL_SCRIPT_TABLES {
+        tx.execute(&format!("DELETE FROM {table}"), [])?;
+    }
+    story_core::bump_visibility_epoch(tx)?;
     for &table in TABLES.iter().rev() {
         if !matches!(
             table,

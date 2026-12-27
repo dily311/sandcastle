@@ -21,6 +21,7 @@ mod limits;
 mod memories;
 pub mod pieces;
 mod relocate;
+mod scripts;
 use entities::{Entity, Story};
 use history::Event;
 
@@ -72,6 +73,10 @@ pub struct Domain {
     stories: Vec<Story>,
     events: Vec<Event>,
     read_annotations: Vec<Entity>,
+    #[serde(default)]
+    blob_visibility: Vec<scripts::BlobGrant>,
+    #[serde(default)]
+    branch_clock_baselines: Vec<scripts::Baseline>,
     #[serde(skip)]
     index: OnceLock<Index>,
 }
@@ -144,7 +149,7 @@ impl Domain {
         {
             e.validate()?;
         }
-        Ok(())
+        scripts::validate(self)
     }
     pub fn validate(&self) -> Result<()> {
         self.validate_head()?;
@@ -179,6 +184,7 @@ impl Domain {
 
 pub fn snapshot(tx: &Transaction<'_>) -> Result<Domain> {
     let mut d = entities::snapshot(tx)?;
+    scripts::snapshot(tx, &mut d)?;
     let mut st = tx.prepare("SELECT seq FROM event WHERE story_id=? ORDER BY seq")?;
     for s in &d.stories {
         let id = s.id()?;
@@ -207,6 +213,8 @@ struct Merge<'a, 'db> {
     quota: &'a mut Quota,
     stats: Stats,
     touched: HashSet<String>,
+    /// Branches this merge made, with the story they split from and where.
+    splits: Vec<(String, String, i64)>,
 }
 pub fn apply(
     tx: &Transaction<'_>,
@@ -224,6 +232,7 @@ pub fn apply(
         quota,
         stats: Stats::default(),
         touched: HashSet::new(),
+        splits: Vec::new(),
     };
     for e in &domain.people {
         m.entity("person", e)?;
@@ -242,6 +251,12 @@ pub fn apply(
     for a in &domain.read_annotations {
         m.annotation(a)?;
     }
+    m.grants()?;
+    for (target, f, _) in m.splits.clone() {
+        sc::copy_blob_grants(tx, &target, &f)?;
+    }
+    m.settle_purged()?;
+    m.settle_clocks()?;
     // Two individually valid graphs can exceed the limit when relocation
     // reparents a deep subtree or adds a sibling conflict at the bottom.
     if tx
@@ -270,6 +285,7 @@ pub fn apply(
         sc::recompute_all_watermarks(tx, id)?;
     }
     bump_revision(tx)?;
+    sc::bump_visibility_epoch(tx)?;
     if tx.prepare("PRAGMA foreign_key_check")?.exists([])? {
         return Err(invalid());
     }

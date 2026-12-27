@@ -192,7 +192,7 @@ async fn deep_cow_20k_events_5k_memories_latency_and_rss() {
         let t0 = Instant::now();
         let child_id = db
             .execute_write(move |tx| {
-                let child = fork_story(tx, &p, f_seq, &format!("Branch Depth {depth}"))?;
+                let child = fork_story(tx, &p, Some(f_seq), &format!("Branch Depth {depth}"))?;
                 // Append 5 new events on each branch level (64 * 5 = 320 branch events)
                 for step in 1..=5 {
                     append_event(

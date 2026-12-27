@@ -52,8 +52,8 @@ fn nested_swipes() -> Result<()> {
     use EventMutation::*;
     let mut db = setup()?;
     let tx = db.transaction()?;
-    let b = fork_story(&tx, "a", 1, "B")?.id;
-    let c = fork_story(&tx, &b, 1, "C")?.id;
+    let b = fork_story(&tx, "a", Some(1), "B")?.id;
+    let c = fork_story(&tx, &b, Some(1), "C")?.id;
     tx.commit()?;
     {
         let tx = db.transaction()?;
@@ -111,7 +111,7 @@ fn remap_and_scope() -> Result<()> {
     }
     story_bind_library(&tx, "a", Some("preset"), &["lorebook".into()])?;
     tx.execute("UPDATE story_library_links SET zone1_cutoff_seq=9", [])?;
-    let b = fork_story(&tx, "a", 1, "B")?.id;
+    let b = fork_story(&tx, "a", Some(1), "B")?.id;
     assert!(story_bind_library(&tx, &b, Some("preset"), &[]).is_err());
     let mut moved = item("regex");
     moved.scope_id = Some(b.clone());

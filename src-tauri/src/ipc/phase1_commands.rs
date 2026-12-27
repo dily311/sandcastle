@@ -211,7 +211,7 @@ pub async fn story_fork_v1(state: State<'_, AppState>, input: ForkStoryInputV1) 
     let title = required(input.title)?;
     let result = store
         .db
-        .execute_write(move |tx| s::fork_story(tx, &parent, seq, &title))
+        .execute_write(move |tx| s::fork_story(tx, &parent, Some(seq), &title))
         .await
         .map_err(|err| track(&state, err))?;
     result.try_into()

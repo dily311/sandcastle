@@ -61,6 +61,14 @@ fn single_source(seq: i64) -> Vec<i64> {
     }
 }
 
+/// The room of the event a note came from. A note of no event belongs to the scene.
+pub(crate) fn note_channel(tx: &Transaction<'_>, story: &str, seq: i64) -> Result<String> {
+    if seq <= 0 {
+        return Ok("scene".into());
+    }
+    Ok(story_core::winner(tx, story, seq)?.channel)
+}
+
 pub fn upsert_short_term(
     tx: &Transaction<'_>,
     x: UpsertShortTermNoteInput,
@@ -85,6 +93,14 @@ pub fn upsert_short_term(
             now_ms(),
         ],
     )?;
+    if crate::read::scoped_notes(tx)? {
+        let channel = note_channel(tx, &x.story_id, seq)?;
+        let people: Vec<String> = ids.iter().cloned().collect();
+        tx.execute(
+            "UPDATE short_term_notes SET channel=?2,audience_key=?3 WHERE id=?1",
+            params![id, channel, story_core::audience_key(&channel, &people)],
+        )?;
+    }
     track(tx, &x.story_id, "short_term_note", &id, &[], ids)?;
     short_term_note(tx, &id)
 }

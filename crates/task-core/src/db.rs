@@ -69,6 +69,7 @@ pub(crate) enum NormalCmd {
         expected_version: u64,
         acknowledge_risk: bool,
         max_pending: usize,
+        resume_op_id: Option<String>,
         reply: oneshot::Sender<Result<(TaskRecord, u64), TaskCoreError>>,
     },
     Dismiss {
@@ -458,12 +459,31 @@ impl DbActorHandle {
         .await
     }
 
+    #[cfg(test)]
     pub(crate) async fn resume_task(
         &self,
         task_id: String,
         expected_version: u64,
         acknowledge_risk: bool,
         max_pending: usize,
+    ) -> Result<(TaskRecord, u64), TaskCoreError> {
+        self.resume_task_once(
+            task_id,
+            expected_version,
+            acknowledge_risk,
+            max_pending,
+            None,
+        )
+        .await
+    }
+
+    pub(crate) async fn resume_task_once(
+        &self,
+        task_id: String,
+        expected_version: u64,
+        acknowledge_risk: bool,
+        max_pending: usize,
+        resume_op_id: Option<String>,
     ) -> Result<(TaskRecord, u64), TaskCoreError> {
         if self.is_draining() {
             return Err(TaskCoreError::ShuttingDown);
@@ -475,6 +495,7 @@ impl DbActorHandle {
                 expected_version,
                 acknowledge_risk,
                 max_pending,
+                resume_op_id,
                 reply,
             },
             rx,
@@ -871,6 +892,7 @@ fn handle_normal(repo: &mut TaskRepo, cmd: NormalCmd, is_draining: bool) {
             expected_version,
             acknowledge_risk,
             max_pending,
+            resume_op_id,
             reply,
         } => {
             if is_draining {
@@ -882,6 +904,7 @@ fn handle_normal(repo: &mut TaskRepo, cmd: NormalCmd, is_draining: bool) {
                 expected_version,
                 acknowledge_risk,
                 max_pending,
+                resume_op_id.as_deref(),
             ));
         }
         NormalCmd::Dismiss {

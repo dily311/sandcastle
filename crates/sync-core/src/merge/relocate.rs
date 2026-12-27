@@ -11,6 +11,55 @@ fn route(tx: &Transaction<'_>, from: &str, dest: &str, seq: i64, logical: &str) 
     }
     Ok(())
 }
+/// Copies of the story's own library items. Every device names a copy the same way, so a copy
+/// another device already made, changed or deleted is taken as it is.
+fn copy_library(tx: &Transaction<'_>, from: &str, f: &str) -> Result<HashMap<String, String>> {
+    let mut copies = HashMap::new();
+    let items = tx
+        .prepare("SELECT id,kind FROM library_items WHERE scope='story' AND scope_id=? AND deleted_at IS NULL AND purged=0")?
+        .query_map([from], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    for (old, kind) in items {
+        let copy = deterministic("synccopy", &format!("library_items\0{f}\0{old}"), 32);
+        let here: Option<(String, Option<String>, String, bool)> = tx
+            .query_row(
+                "SELECT scope,scope_id,kind,deleted_at IS NULL AND purged=0 FROM library_items WHERE id=?",
+                [&copy],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+            )
+            .optional()?;
+        match here {
+            Some((scope, owner, k, live)) => {
+                if scope != "story" || owner.as_deref() != Some(f) || k != kind {
+                    return Err(invalid());
+                }
+                if live {
+                    copies.insert(old, copy);
+                }
+            }
+            None => {
+                tx.execute(
+                    "INSERT INTO library_items(id,kind,name,scope,scope_id,enabled,sort_order,order_key,data_json,raw_json,created_at,updated_at)
+                     SELECT ?1,kind,name,'story',?2,enabled,sort_order,order_key,data_json,raw_json,created_at,updated_at FROM library_items WHERE id=?3",
+                    params![copy, f, old],
+                )?;
+                tx.execute(
+                    "UPDATE sync_entity_provenance SET updated_at=0,provenance_device_id='merge' WHERE entity_kind='library_item' AND entity_id=?",
+                    [&copy],
+                )?;
+                copies.insert(old, copy);
+            }
+        }
+    }
+    Ok(copies)
+}
+fn remap(copies: &HashMap<String, String>, id: String, scope: &str) -> Option<String> {
+    if scope == "story" {
+        copies.get(&id).cloned()
+    } else {
+        Some(id)
+    }
+}
 impl Merge<'_, '_> {
     pub(super) fn evacuate(
         &self,
@@ -62,9 +111,42 @@ impl Merge<'_, '_> {
         for sql in [
  "INSERT INTO story_cast SELECT ?,person_id,added_at FROM story_cast WHERE story_id=?",
  "INSERT INTO story_era_settings SELECT ?,era_skin,custom_labels_json,updated_at FROM story_era_settings WHERE story_id=?",
- "INSERT INTO proactive_policies SELECT ?,enabled,quiet_start_minute,quiet_end_minute,min_cooldown_ms,busy_debounce_ms,max_daily_proactive,chattiness_milli,updated_at FROM proactive_policies WHERE story_id=?",
- "INSERT INTO story_lorebooks SELECT ?,lorebook_id,sort_order FROM story_lorebooks WHERE story_id=?"]{tx.execute(sql,[f,from])?;}
-        tx.execute("INSERT INTO story_library_links SELECT ?,preset_id,min(zone1_cutoff_seq,?),updated_at FROM story_library_links WHERE story_id=?",(f,k-1,from))?;
+ "INSERT INTO proactive_policies SELECT ?,enabled,quiet_start_minute,quiet_end_minute,min_cooldown_ms,busy_debounce_ms,max_daily_proactive,chattiness_milli,updated_at FROM proactive_policies WHERE story_id=?"]{tx.execute(sql,[f,from])?;}
+        let copies = copy_library(tx, from, f)?;
+        let mut books = tx.prepare("SELECT b.lorebook_id,b.sort_order,i.scope FROM story_lorebooks b JOIN library_items i ON i.id=b.lorebook_id WHERE b.story_id=?")?;
+        let books = books
+            .query_map([from], |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, i64>(1)?,
+                    r.get::<_, String>(2)?,
+                ))
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        for (book, order, scope) in books {
+            if let Some(book) = remap(&copies, book, &scope) {
+                tx.execute(
+                    "INSERT INTO story_lorebooks VALUES(?,?,?)",
+                    params![f, book, order],
+                )?;
+            }
+        }
+        let link: Option<(Option<String>, Option<String>, i64, i64)> = tx
+            .query_row(
+                "SELECT l.preset_id,i.scope,min(l.zone1_cutoff_seq,?2),l.updated_at FROM story_library_links l
+                 LEFT JOIN library_items i ON i.id=l.preset_id WHERE l.story_id=?1",
+                params![from, k - 1],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+            )
+            .optional()?;
+        if let Some((preset, scope, cutoff, at)) = link {
+            let preset =
+                preset.and_then(|p| remap(&copies, p, scope.as_deref().unwrap_or("global")));
+            tx.execute(
+                "INSERT INTO story_library_links VALUES(?,?,?,?)",
+                params![f, preset, cutoff, at],
+            )?;
+        }
         for table in [
             "threads",
             "story_threads",
@@ -100,6 +182,7 @@ impl Merge<'_, '_> {
         )?;
         self.stats.forks += 1;
         self.touched.insert(f.into());
+        self.splits.push((from.into(), f.into(), k));
         Ok(())
     }
     pub(super) fn relocate(

@@ -14,6 +14,33 @@ pub struct Version {
     pub pinned: bool,
     pub suppressed: bool,
     pub user_override: bool,
+    /// The room a note was written in and who was there. Notes of other rooms never meet it.
+    pub scope: Option<(String, String)>,
+}
+impl Version {
+    /// The second key as `memory_versions` spells it, room included.
+    pub fn logical_key2(&self) -> Option<String> {
+        match (&self.key2, &self.scope) {
+            (Some(key), Some((channel, audience)))
+                if channel != "scene" || !audience.is_empty() =>
+            {
+                Some(format!("{key}\u{1f}{channel}\u{1f}{audience}"))
+            }
+            (key, _) => key.clone(),
+        }
+    }
+    pub fn in_scope(&self, scope: &Option<(String, String)>) -> bool {
+        self.scope.as_ref().unwrap_or(&SCENE) == scope.as_ref().unwrap_or(&SCENE)
+    }
+}
+static SCENE: (String, String) = (String::new(), String::new());
+/// What a note's room is, for comparing: the scene counts as no room.
+pub(crate) fn note_scope(channel: &str, audience_key: String) -> Option<(String, String)> {
+    (channel != "scene" || !audience_key.is_empty()).then(|| (channel.to_owned(), audience_key))
+}
+/// Notes are kept apart by room once the schema knows rooms.
+pub(crate) fn scoped_notes(tx: &Transaction<'_>) -> Result<bool> {
+    story_core::user_scripts_installed(tx)
 }
 
 const ALL_MEMORY_KINDS: [&str; 7] = [
@@ -128,7 +155,7 @@ fn kind_version_spec(
             "origin_seq",
             "t.kind",
             "t.note_key",
-            "t.kind, t.note_key",
+            "t.kind, t.note_key, t.channel, t.audience_key",
         )),
         "world_fact" => Some((
             "world_facts",
@@ -177,13 +204,24 @@ fn collect_kind_versions(
     inv: &InvalidatedByKind,
     out: &mut Vec<(i64, Version)>,
 ) -> Result<()> {
-    let Some((table, anchor_col, k1, k2, part_cols)) = kind_version_spec(kind) else {
+    let Some((table, anchor_col, k1, k2, mut part_cols)) = kind_version_spec(kind) else {
         return Ok(());
+    };
+    let note = kind == "short_term_note";
+    let scoped = note && scoped_notes(tx)?;
+    if note && !scoped {
+        part_cols = "t.kind, t.note_key";
+    }
+    let room = if scoped {
+        "t.channel AS room_channel, t.audience_key AS room_audience"
+    } else {
+        "'scene' AS room_channel, '' AS room_audience"
     };
     let sql = format!(
         "{LINE}, ranked AS (
             SELECT t.id, t.pinned, t.suppressed, t.user_override, t.status,
                    {k1} AS key1, {k2} AS key2, t.{anchor_col} AS anchor, t.created_rev,
+                   {room},
                    row_number() OVER (
                        PARTITION BY {part_cols}
                        ORDER BY l.depth ASC, t.created_rev DESC
@@ -192,7 +230,8 @@ fn collect_kind_versions(
             JOIN {table} t ON t.story_id = l.story_id
             WHERE t.{anchor_col} <= l.upto_seq AND t.created_rev <= l.upto_rev
         )
-        SELECT id, pinned, suppressed, user_override, status, key1, key2, anchor, created_rev
+        SELECT id, pinned, suppressed, user_override, status, key1, key2, anchor, created_rev,
+               room_channel, room_audience
         FROM ranked
         WHERE rn = 1
         ORDER BY created_rev, id"
@@ -209,6 +248,8 @@ fn collect_kind_versions(
         let key2: Option<String> = r.get(6)?;
         let anchor: i64 = r.get(7)?;
         let created_rev: i64 = r.get(8)?;
+        let channel: String = r.get(9)?;
+        let scope = note_scope(&channel, r.get(10)?);
         let status = inv.effective_status(kind, &id, user_override, raw_status);
         out.push((
             created_rev,
@@ -222,6 +263,7 @@ fn collect_kind_versions(
                 pinned,
                 suppressed,
                 user_override,
+                scope,
             },
         ));
     }
@@ -715,12 +757,18 @@ pub fn list_authorized_memories(
 
     // 1. short_term_notes
     {
+        let (room, partition) = if scoped_notes(tx)? {
+            ("t.channel", ", t.channel, t.audience_key")
+        } else {
+            ("'scene'", "")
+        };
         let sql = format!(
             "{LINE}, ranked AS (
                 SELECT t.id, t.story_id, t.kind, t.note_key, t.body, t.status,
                        t.pinned, t.user_override, t.suppressed, t.origin_seq, t.created_rev,
+                       {room} AS room,
                        row_number() OVER (
-                           PARTITION BY t.kind, t.note_key
+                           PARTITION BY t.kind, t.note_key{partition}
                            ORDER BY l.depth ASC, t.created_rev DESC
                        ) AS rn
                 FROM line l
@@ -728,7 +776,7 @@ pub fn list_authorized_memories(
                 WHERE t.origin_seq <= l.upto_seq AND t.created_rev <= l.upto_rev
             )
             SELECT id, story_id, kind, note_key, body, status,
-                   pinned, user_override, suppressed, origin_seq, created_rev
+                   pinned, user_override, suppressed, origin_seq, created_rev, room
             FROM ranked
             WHERE rn = 1 AND (?2 OR (NOT suppressed AND status = 'active'))
             ORDER BY created_rev, id"
@@ -749,7 +797,13 @@ pub fn list_authorized_memories(
                 continue;
             }
             let witness_ids = fetch_witnesses(&mut w_stmt, &id)?;
-            if caught.all_know(destination, r.get(9)?, &witness_ids) {
+            // Being told about a room later does not open what was said in it.
+            let known = if r.get::<_, String>(11)? == "scene" {
+                caught.all_know(destination, r.get(9)?, &witness_ids)
+            } else {
+                !witness_ids.is_empty() && all_present(destination, &witness_ids)
+            };
+            if known {
                 out.short_term_notes.push(ShortTermNote {
                     id,
                     story_id: r.get(1)?,
@@ -1086,6 +1140,7 @@ pub fn list_authorized_memories(
                     pinned,
                     suppressed,
                     user_override,
+                    scope: None,
                 },
                 lineage_id,
                 start_seq: r.get(2)?,
@@ -1172,6 +1227,7 @@ pub fn list_authorized_memories(
                     pinned,
                     suppressed,
                     user_override,
+                    scope: None,
                 },
                 lineage_id,
                 start_seq: r.get(2)?,

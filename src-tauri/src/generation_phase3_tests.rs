@@ -365,7 +365,7 @@ async fn card_fields_and_depth_stay_as_they_were_frozen() {
         }
         spec.speaker_ids.pop();
     }
-    let child = env.store.db.execute_write(|tx| Ok(s::fork_story(tx, "s", 1, "fork")?.id)).await.unwrap();
+    let child = env.store.db.execute_write(|tx| Ok(s::fork_story(tx, "s", Some(1), "fork")?.id)).await.unwrap();
     let mut fork = input("child");
     fork.story_id = child;
     assert!(prepare(&env.store, fork).await.unwrap().request.zones.zone1_history[0].text.contains("after"));

@@ -6,7 +6,7 @@
 //! - Persisted chapter splitting, renaming, deleting, and idempotent auto-splitting
 
 use crate::*;
-use rusqlite::params;
+use rusqlite::{params, OptionalExtension};
 use serde_json::{json, Value};
 use std::{collections::BTreeMap, sync::Arc};
 
@@ -157,10 +157,15 @@ pub fn list_trash(tx: &Transaction<'_>, retention_days: u32, now: i64) -> Result
     }
 
     {
-        let mut st = tx.prepare(
+        let tombstone = if user_scripts_installed(tx)? {
+            " AND purged = 0"
+        } else {
+            ""
+        };
+        let mut st = tx.prepare(&format!(
             "SELECT id, name, deleted_at FROM library_items
-             WHERE deleted_at IS NOT NULL",
-        )?;
+             WHERE deleted_at IS NOT NULL{tombstone}"
+        ))?;
         for row in st.query_map([], |r| {
             Ok((
                 r.get::<_, String>(0)?,
@@ -192,12 +197,20 @@ pub fn list_trash(tx: &Transaction<'_>, retention_days: u32, now: i64) -> Result
 
 pub fn restore_trash(tx: &Transaction<'_>, entity_kind: &str, id: &str) -> Result<()> {
     let now = now_ms();
+    let v18 = user_scripts_installed(tx)?;
     let changed = match entity_kind {
-        "story" => tx.execute(
-            "UPDATE story SET deleted_at = NULL, updated_at = ?1
-             WHERE id = ?2 AND deleted_at IS NOT NULL AND purged = 0",
-            params![now, id],
-        )?,
+        "story" => {
+            let n = tx.execute(
+                "UPDATE story SET deleted_at = NULL, updated_at = ?1
+                 WHERE id = ?2 AND deleted_at IS NOT NULL AND purged = 0",
+                params![now, id],
+            )?;
+            if n > 0 {
+                forget_story_approvals(tx, id)?;
+                bump_visibility_epoch(tx)?;
+            }
+            n
+        }
         "person" => {
             crate::host::restore_host(tx, id, now)?;
             tx.execute(
@@ -207,11 +220,25 @@ pub fn restore_trash(tx: &Transaction<'_>, entity_kind: &str, id: &str) -> Resul
             )?
         }
         "library_item" => {
-            let n = tx.execute(
+            let owner: Option<String> = tx
+                .query_row(
+                    "SELECT scope_id FROM library_items WHERE id = ?1 AND scope = 'story'",
+                    [id],
+                    |r| r.get(0),
+                )
+                .optional()?;
+            let sql = if v18 {
                 "UPDATE library_items SET deleted_at = NULL, updated_at = ?1
-                 WHERE id = ?2 AND deleted_at IS NOT NULL",
-                params![now, id],
-            )?;
+                 WHERE id = ?2 AND deleted_at IS NOT NULL AND purged = 0 AND (scope <> 'story' OR EXISTS(
+                     SELECT 1 FROM story s WHERE s.id = scope_id AND s.deleted_at IS NULL AND s.purged = 0))"
+            } else {
+                "UPDATE library_items SET deleted_at = NULL, updated_at = ?1
+                 WHERE id = ?2 AND deleted_at IS NOT NULL"
+            };
+            let n = tx.execute(sql, params![now, id])?;
+            if let Some(owner) = owner.filter(|_| n > 0) {
+                forget_script_approval(tx, &owner, id)?;
+            }
             if n > 0 {
                 tx.execute(
                     "UPDATE story SET cache_epoch = cache_epoch + 1
@@ -234,19 +261,38 @@ pub fn restore_trash(tx: &Transaction<'_>, entity_kind: &str, id: &str) -> Resul
     Ok(())
 }
 
+/// The item stays as a tombstone, so that no other device brings it back.
 fn purge_single_library_item(tx: &Transaction<'_>, id: &str) -> Result<bool> {
-    let exists = tx
-        .prepare("SELECT 1 FROM library_items WHERE id = ?1 AND deleted_at IS NOT NULL")?
-        .exists([id])?;
-    if !exists {
-        return Ok(false);
+    if !user_scripts_installed(tx)? {
+        let exists = tx
+            .prepare("SELECT 1 FROM library_items WHERE id = ?1 AND deleted_at IS NOT NULL")?
+            .exists([id])?;
+        if exists {
+            tx.execute("DELETE FROM story_lorebooks WHERE lorebook_id = ?1", [id])?;
+            tx.execute(
+                "UPDATE story_library_links SET preset_id = NULL, updated_at = ?2 WHERE preset_id = ?1",
+                params![id, now_ms()],
+            )?;
+            tx.execute("DELETE FROM library_items WHERE id = ?1", [id])?;
+        }
+        return Ok(exists);
     }
-    tx.execute("DELETE FROM story_lorebooks WHERE lorebook_id = ?1", [id])?;
-    tx.execute(
-        "UPDATE story_library_links SET preset_id = NULL, updated_at = ?2 WHERE preset_id = ?1",
-        params![id, now_ms()],
-    )?;
-    tx.execute("DELETE FROM library_items WHERE id = ?1", [id])?;
+    let owner: Option<Option<String>> = tx
+        .query_row(
+            "SELECT CASE WHEN scope = 'story' THEN scope_id END FROM library_items
+             WHERE id = ?1 AND deleted_at IS NOT NULL AND purged = 0",
+            [id],
+            |r| r.get(0),
+        )
+        .optional()?;
+    let Some(owner) = owner else {
+        return Ok(false);
+    };
+    let now = now_ms();
+    scrub_library_item(tx, id, now, now)?;
+    if let Some(owner) = owner {
+        forget_script_approval(tx, &owner, id)?;
+    }
     Ok(true)
 }
 
@@ -255,12 +301,30 @@ fn purge_single_story(
     hook: &dyn EventMutationHook,
     id: &str,
 ) -> Result<bool> {
+    let now = now_ms();
     let purged = tx.execute(
         "UPDATE story SET purged = 1, title = '[Purged]', meta_json = '{}', updated_at = ?2
          WHERE id = ?1 AND deleted_at IS NOT NULL AND purged = 0",
-        params![id, now_ms()],
+        params![id, now],
     )? > 0;
     if purged {
+        if user_scripts_installed(tx)? {
+            let items = tx
+                .prepare("SELECT id FROM library_items WHERE scope = 'story' AND scope_id = ?1 AND purged = 0")?
+                .query_map([id], |r| r.get::<_, String>(0))?
+                .collect::<rusqlite::Result<Vec<_>>>()?;
+            for item in items {
+                scrub_library_item(tx, &item, now, now)?;
+            }
+            tx.execute("DELETE FROM story_lorebooks WHERE story_id = ?1", [id])?;
+            tx.execute(
+                "UPDATE story_library_links SET preset_id = NULL, updated_at = ?2
+                 WHERE story_id = ?1 AND preset_id IS NOT NULL",
+                params![id, now],
+            )?;
+            forget_purged_story(tx, id)?;
+            bump_visibility_epoch(tx)?;
+        }
         scrub_purged_lineage(tx, hook, id)?;
     }
     Ok(purged)

@@ -38,7 +38,7 @@ fn everyone() -> Vec<String> {
     vec!["me".into(), "y".into(), "m".into()]
 }
 fn fork(tx: &Transaction<'_>, parent: &str, seq: i64) -> String {
-    s::fork_story(tx, parent, seq, "child").unwrap().id
+    s::fork_story(tx, parent, Some(seq), "child").unwrap().id
 }
 fn all(tx: &Transaction<'_>, story: &str) -> MemorySnapshot {
     list_memories(tx, story, &[], false, true).unwrap()

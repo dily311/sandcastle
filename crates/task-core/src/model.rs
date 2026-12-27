@@ -3,7 +3,7 @@
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-pub const SCHEMA_VERSION: u32 = 1;
+pub const SCHEMA_VERSION: u32 = 2;
 pub const FAKE_TASK_TYPE: &str = "fake";
 pub const MAX_PENDING_TASKS: usize = 64;
 /// Snapshot target size. Pending, running and interrupted tasks are always included.

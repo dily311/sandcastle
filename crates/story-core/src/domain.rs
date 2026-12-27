@@ -462,13 +462,17 @@ pub fn set_clock(tx: &Transaction<'_>, x: SetClockInput) -> Result<StoryClockSna
         .clock)
 }
 
+/// Branches at `fork_seq`, or after everything the story holds, hidden bookkeeping included.
+/// Only a branch from an earlier point looks for the clock of that point.
 pub fn fork_story(
     tx: &Transaction<'_>,
     parent: &str,
-    seq: i64,
+    fork_seq: Option<i64>,
     title: &str,
 ) -> Result<StoryRecord> {
-    if !(1..=tip_seq(tx, parent)?).contains(&seq) {
+    let tip = tip_seq(tx, parent)?;
+    let seq = fork_seq.unwrap_or(tip);
+    if !(1..=tip).contains(&seq) {
         return Err(Error::Domain("FORK_SEQ_OUT_OF_RANGE"));
     }
     let rev = bump_revision(tx)?;
@@ -485,6 +489,16 @@ pub fn fork_story(
     crate::recompute_all_watermarks(tx, &child.id)?;
     if surfaces_installed(tx)? {
         fork_surfaces(tx, parent, &child.id, seq)?;
+    }
+    crate::copy_blob_grants(tx, parent, &child.id)?;
+    if seq < tip && crate::has_clock_checkpoints(tx, parent, None)? {
+        if let Some((clock, _)) =
+            crate::reconstruct_branch_clock(tx, &child.id, seq, Some((parent, seq)))?
+        {
+            crate::set_initial_clock(tx, &child.id, &clock)?;
+            crate::apply_clock(tx, &child.id, &clock)?;
+            return story(tx, &child.id);
+        }
     }
     Ok(child)
 }
@@ -516,6 +530,11 @@ pub fn soft_delete_all<S: AsRef<str>>(tx: &Transaction<'_>, kind: &str, ids: &[S
         for id in ids {
             crate::host::trash_host(tx, id.as_ref(), at)?;
         }
+    } else {
+        for id in ids {
+            crate::forget_story_approvals(tx, id.as_ref())?;
+        }
+        crate::bump_visibility_epoch(tx)?;
     }
     bump_revision(tx)?;
     Ok(at)

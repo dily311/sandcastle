@@ -730,13 +730,7 @@ pub async fn slash_execute_v1(state: State<'_, AppState>, input: SlashExecuteInp
             let seq_opt = parsed.flags.get("seq").cloned().map(decimal).transpose()?;
             let forked = store
                 .db
-                .execute_write(move |tx| {
-                    let seq = match seq_opt {
-                        Some(s) => s,
-                        None => s::tip_seq(tx, &sid)?,
-                    };
-                    s::fork_story(tx, &sid, seq, &title)
-                })
+                .execute_write(move |tx| s::fork_story(tx, &sid, seq_opt, &title))
                 .await
                 .map_err(|e| track(&state, e))?;
             Ok(SlashExecuteResultV1 {

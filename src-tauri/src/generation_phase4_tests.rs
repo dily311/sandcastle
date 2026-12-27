@@ -264,7 +264,7 @@ async fn paid_compression_and_zero_call_tier_reuse() {
         assert!(request.contains(if tier == 2 { "private source" } else { "private summary" }));
         let t = env.wait(&name).await;
         assert_eq!(t.status, TaskStatus::Completed, "{:?}", t.error);
-        let fork = env.store.db.execute_write(|tx| Ok(s::fork_story(tx, "s", 1, "child")?.id)).await.unwrap();
+        let fork = env.store.db.execute_write(|tx| Ok(s::fork_story(tx, "s", Some(1), "child")?.id)).await.unwrap();
         for story in ["s".to_owned(), fork] {
             let name = format!("reuse{tier}{story}");
             let Job::Compress(mut x) = compress(&name, tier) else { unreachable!() };
@@ -670,8 +670,8 @@ async fn preview_exact_indices_and_nested_purge_provenance() {
                 Ok(m::recall::used_for_event(tx, story, 3)?.into_iter().map(Into::into).collect())
             };
             assert_eq!(used(tx, "s")?, expected);
-            let child = s::fork_story(tx, "s", 3, "child")?.id;
-            let grand = s::fork_story(tx, &child, 3, "grand")?.id;
+            let child = s::fork_story(tx, "s", Some(3), "child")?.id;
+            let grand = s::fork_story(tx, &child, Some(3), "grand")?.id;
             assert_eq!(used(tx, &grand)?, expected);
             for branch in ["s", &child] {
                 s::mutate_event(tx, &m::MemoryMutationHook, branch, 3, s::EventMutation::Purge)?;

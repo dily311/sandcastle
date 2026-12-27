@@ -241,7 +241,7 @@ mod tests {
             db.execute_read(|tx| Ok(tx.query_row("SELECT schema_version FROM story_meta", [], |r| r.get::<_, i64>(0))?))
                 .await
                 .unwrap(),
-            17
+            18
         );
         let (entered, waiting) = tokio::sync::oneshot::channel();
         let (release, blocked) = std::sync::mpsc::channel();
@@ -299,6 +299,7 @@ async fn standalone_and_combined_migration_backups() {
         (7, 8),
         (8, 9),
         (16, 17),
+        (17, 18),
     ] {
         let dir = tempfile::tempdir().unwrap();
         let open = |n| StoryDbActor::open_file(dir.path().join("story.db"), sync_core::migrations().into_iter().take(n).collect()).unwrap();

@@ -209,6 +209,18 @@ impl Merge<'_, '_> {
         }
         Ok(())
     }
+    fn purged(&self, id: &str) -> Result<bool> {
+        Ok(self
+            .tx
+            .prepare_cached("SELECT 1 FROM story WHERE id=? AND purged=1")?
+            .exists([id])?)
+    }
+    /// A tombstone of the very event that is here may still erase it.
+    fn same_logical(&self, id: &str, r: &Event) -> Result<bool> {
+        Ok(r.row.purged
+            && local(self.tx, id, r.row.seq)?
+                .is_some_and(|e| e.row.owner_story_id == id && e.logical() == r.logical()))
+    }
     /// Whether this very version is already here. It is, for nearly everything in a later sync.
     fn same(&self, id: &str, r: &Event) -> Result<bool> {
         let mut here = self.tx.prepare_cached(
@@ -226,6 +238,11 @@ impl Merge<'_, '_> {
             for (&k, &i) in positions {
                 let r = &self.domain.events[i];
                 if target == id && self.same(id, r)? {
+                    self.stats.routes.insert((id.into(), k), target.clone());
+                    continue;
+                }
+                // Nothing grows out of a purged story again, neither events nor a branch.
+                if self.purged(&target)? && !self.same_logical(&target, r)? {
                     self.stats.routes.insert((id.into(), k), target.clone());
                     continue;
                 }

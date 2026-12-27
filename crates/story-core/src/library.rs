@@ -51,6 +51,16 @@ pub const HELD_DRAFT_META_MIGRATION: SchemaMigration = SchemaMigration {
     sql: include_str!("../0016_held_draft_meta_v1.sql"),
 };
 const MISSING: StoryCoreError = StoryCoreError::Domain("LIBRARY_ITEM_NOT_FOUND");
+/// Kept apart from the general library: approving one is a decision of its own.
+pub const USER_SCRIPT: &str = "user_script";
+/// Purged tombstones are not in the library, once the schema knows them.
+fn live(tx: &Transaction<'_>) -> Result<&'static str> {
+    Ok(if user_scripts_installed(tx)? {
+        " AND purged=0"
+    } else {
+        ""
+    })
+}
 pub(crate) fn installed(tx: &Transaction<'_>) -> Result<bool> {
     Ok(tx
         .prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='event_swipes'")?
@@ -106,7 +116,7 @@ pub fn library_list(
     kind: Option<&str>,
     deleted: bool,
 ) -> Result<Vec<LibraryItem>> {
-    let mut stmt=tx.prepare("SELECT * FROM library_items WHERE (?1 IS NULL OR kind=?1) AND (?2 OR deleted_at IS NULL) ORDER BY CASE scope WHEN 'global' THEN 0 WHEN 'character' THEN 1 ELSE 2 END,sort_order,order_key,id")?;
+    let mut stmt=tx.prepare(&format!("SELECT * FROM library_items WHERE (?1 IS NULL OR kind=?1) AND kind<>'user_script'{} AND (?2 OR deleted_at IS NULL) ORDER BY CASE scope WHEN 'global' THEN 0 WHEN 'character' THEN 1 ELSE 2 END,sort_order,order_key,id",live(tx)?))?;
     let rows = stmt.query_map(params![kind, deleted], row)?;
     Ok(rows.collect::<rusqlite::Result<_>>()?)
 }
@@ -134,6 +144,9 @@ fn invalidate(tx: &Transaction<'_>, item: &LibraryItem) -> Result<()> {
     Ok(())
 }
 pub fn library_upsert(tx: &Transaction<'_>, x: LibraryInput) -> Result<LibraryItem> {
+    if x.kind == USER_SCRIPT {
+        return Err(INVALID);
+    }
     match (x.scope.as_str(), x.scope_id.as_deref()) {
         ("global", None) => {}
         ("character", Some(id))
@@ -146,14 +159,20 @@ pub fn library_upsert(tx: &Transaction<'_>, x: LibraryInput) -> Result<LibraryIt
                 .exists([id])? => {}
         _ => return Err(INVALID),
     }
-    let item=tx.query_row("INSERT INTO library_items(id,kind,name,scope,scope_id,enabled,sort_order,order_key,data_json,raw_json,created_at,updated_at)
+    let item=tx.query_row(&format!("INSERT INTO library_items(id,kind,name,scope,scope_id,enabled,sort_order,order_key,data_json,raw_json,created_at,updated_at)
  VALUES(?1,?2,?3,?4,?5,?6,?7,?1,?8,coalesce(?9,?8),?10,?10)
  ON CONFLICT(id) DO UPDATE SET name=?3,enabled=?6,sort_order=?7,data_json=?8,raw_json=coalesce(?9,raw_json),updated_at=?10
- WHERE kind=?2 AND scope=?4 AND scope_id IS ?5 AND deleted_at IS NULL RETURNING *",params![x.id.unwrap_or_else(new_id),x.kind,x.name,x.scope,x.scope_id,x.enabled,x.sort_order,x.data_json,x.raw_json,now_ms()],row).optional()?.ok_or(INVALID)?;
+ WHERE kind=?2 AND scope=?4 AND scope_id IS ?5 AND deleted_at IS NULL{} RETURNING *",live(tx)?),params![x.id.unwrap_or_else(new_id),x.kind,x.name,x.scope,x.scope_id,x.enabled,x.sort_order,x.data_json,x.raw_json,now_ms()],row).optional()?.ok_or(INVALID)?;
     invalidate(tx, &item)?;
     Ok(item)
 }
 pub fn library_soft_delete(tx: &Transaction<'_>, id: &str) -> Result<i64> {
+    if tx
+        .prepare("SELECT 1 FROM library_items WHERE id=? AND kind=?")?
+        .exists([id, USER_SCRIPT])?
+    {
+        return Err(INVALID);
+    }
     let now = now_ms();
     let item=tx.query_row("UPDATE library_items SET deleted_at=?1,updated_at=?1 WHERE id=?2 AND deleted_at IS NULL RETURNING *",params![now,id],row).optional()?.ok_or(MISSING)?;
     invalidate(tx, &item)?;
@@ -234,10 +253,15 @@ pub(crate) fn fork_library(
         return Ok(());
     }
     let mut remap = HashMap::new();
-    let ids=tx.prepare("SELECT id FROM library_items WHERE scope='story' AND scope_id=? AND deleted_at IS NULL")?.query_map([parent],|r|r.get::<_,String>(0))?.collect::<rusqlite::Result<Vec<_>>>()?;
+    let ids=tx.prepare(&format!("SELECT id FROM library_items WHERE scope='story' AND scope_id=? AND deleted_at IS NULL{}",live(tx)?))?.query_map([parent],|r|r.get::<_,String>(0))?.collect::<rusqlite::Result<Vec<_>>>()?;
     for id in ids {
         let copy = new_id();
-        tx.execute("INSERT INTO library_items SELECT ?,kind,name,scope,?,enabled,sort_order,order_key,data_json,raw_json,created_at,updated_at,NULL FROM library_items WHERE id=?",params![copy,child,id])?;
+        tx.execute("INSERT INTO library_items(id,kind,name,scope,scope_id,enabled,sort_order,order_key,data_json,raw_json,created_at,updated_at)
+ SELECT ?,kind,name,scope,?,enabled,sort_order,order_key,data_json,raw_json,created_at,updated_at FROM library_items WHERE id=?",params![copy,child,id])?;
+        if user_scripts_installed(tx)? {
+            tx.execute("INSERT INTO user_script_approvals SELECT ?3,?4,approved_sha256,approved_at FROM user_script_approvals
+ WHERE story_id=?1 AND script_id=?2",params![parent,id,child,copy])?;
+        }
         remap.insert(id, copy);
     }
     // Deleted or foreign story items cannot be referenced by the child.

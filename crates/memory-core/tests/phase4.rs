@@ -399,7 +399,7 @@ fn metadata_keeps_extracted_memories_and_pending_reads_across_forks() -> Result<
     let tx = c.transaction()?;
     let seq = append(&tx, &["a", "c"])?;
     apply(&tx, seq, seq, ALL)?;
-    let child = s::fork_story(&tx, "s", seq, "copy")?.id;
+    let child = s::fork_story(&tx, "s", Some(seq), "copy")?.id;
     let pending = |id| extract::select_span(&tx, id, "scene", Some(seq), Some(seq));
     let parent_read = pending("s")?;
     let child_read = pending(&child)?;
@@ -585,7 +585,7 @@ fn full_span_dependencies_anchor_and_branch_local_coverage() -> Result<()> {
         )?,
         5
     );
-    let early = s::fork_story(&tx, "s", 10, "early")?.id;
+    let early = s::fork_story(&tx, "s", Some(10), "early")?.id;
     let e = snapshot(&tx, &early);
     assert!(
         e.episodes.is_empty()
@@ -609,7 +609,7 @@ fn full_span_dependencies_anchor_and_branch_local_coverage() -> Result<()> {
         )?,
         15
     );
-    let full = s::fork_story(&tx, "s", 15, "full")?.id;
+    let full = s::fork_story(&tx, "s", Some(15), "full")?.id;
     s::mutate_event(
         &tx,
         &MemoryMutationHook,
@@ -628,7 +628,7 @@ fn full_span_dependencies_anchor_and_branch_local_coverage() -> Result<()> {
         EventMutation::Purge,
         EventMutation::EditBody("x".into()),
     ] {
-        let child = s::fork_story(&tx, "s", 15, "child")?.id;
+        let child = s::fork_story(&tx, "s", Some(15), "child")?.id;
         s::mutate_event(&tx, &MemoryMutationHook, &child, 5, action)?;
         assert_eq!(mark(&tx, &child), (4, 0));
     }
@@ -869,7 +869,7 @@ fn partial_reuse_membership_and_fork_isolated_cascade() -> Result<()> {
     let tx = c.transaction()?;
     let (_, two) = pair(&tx)?;
     let b1 = block(&tx, "a");
-    let child = s::fork_story(&tx, "s", 2, "child")?.id;
+    let child = s::fork_story(&tx, "s", Some(2), "child")?.id;
     run(&tx, &child, 2, (0, 2))?;
     change(&tx, "episode", &two, Mutation::Edit("changed".into()));
     run(&tx, "s", 2, (1, 1))?;
@@ -930,7 +930,7 @@ fn no_tier_three_recursion_and_mutation_edges() -> Result<()> {
     run(&tx, "s", 2, (1, 0))?;
     run(&tx, "s", 3, (1, 0))?;
     run(&tx, "s", 3, (0, 1))?;
-    let child = s::fork_story(&tx, "s", 1, "child")?.id;
+    let child = s::fork_story(&tx, "s", Some(1), "child")?.id;
     let mut id = block(&tx, "a");
     for action in [
         Mutation::Pin,
@@ -1004,7 +1004,7 @@ fn replacing_episode_and_mutating_tier_two_invalidate_descendants() -> Result<()
     run(&tx, "s", 3, (1, 0))?;
     let b = block(&tx, "a");
     for action in [Mutation::Edit("edited".into()), Mutation::Suppress] {
-        let child = s::fork_story(&tx, "s", 1, "child")?.id;
+        let child = s::fork_story(&tx, "s", Some(1), "child")?.id;
         let (changed, _) = mutate_item(&tx, &child, "arc_block", &b, action)?;
         let snap = snapshot(&tx, &child);
         assert!(snap
@@ -1051,7 +1051,7 @@ fn a_chapter_ends_notes_only_in_its_own_branch() -> Result<()> {
                 },
             )?;
         }
-        let child = s::fork_story(&tx, "s", 4, "child")?.id;
+        let child = s::fork_story(&tx, "s", Some(4), "child")?.id;
         let (split, other) = if split_parent {
             ("s", child.as_str())
         } else {
@@ -1071,9 +1071,9 @@ fn a_chapter_ends_notes_only_in_its_own_branch() -> Result<()> {
         };
         assert_eq!(expired(split), ["plan"]);
         assert!(expired(other).is_empty());
-        let after = s::fork_story(&tx, split, chapter.seq, "after")?.id;
+        let after = s::fork_story(&tx, split, Some(chapter.seq), "after")?.id;
         assert_eq!(expired(&after), ["plan"]);
-        let before = s::fork_story(&tx, split, 4, "before")?.id;
+        let before = s::fork_story(&tx, split, Some(4), "before")?.id;
         assert!(expired(&before).is_empty());
     }
     Ok(())

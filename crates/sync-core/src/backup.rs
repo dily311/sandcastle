@@ -41,6 +41,7 @@ const TABLES: &[&str] = &[
     "person",
     "library_items",
     "story",
+    "branch_clock_baselines",
     "story_cast",
     "story_library_links",
     "story_lorebooks",
@@ -87,7 +88,10 @@ const TABLES: &[&str] = &[
     "sync_branch_routes",
     "sync_merge_records",
     "sync_blobs",
+    "blob_visibility",
 ];
+/// Tables an archive from before schema 18 cannot have.
+const V18_TABLES: [&str; 2] = ["blob_visibility", "branch_clock_baselines"];
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -752,7 +756,7 @@ fn decode_v2(file: File, total_len: u64, pass: Option<&str>) -> Result<Archive> 
                 jsonl_hasher.update(&plain);
                 for &b in &plain {
                     if b == b'\n' {
-                        insert_jsonl_row(&tx, &schemas, &pending_line)?;
+                        insert_jsonl_row(&tx, &schemas, &pending_line, manifest.schema_version)?;
                         pending_line.clear();
                     } else {
                         if pending_line.len() >= V2_MAX_LINE_BYTES {
@@ -898,9 +902,34 @@ pub(crate) fn load_schemas(tx: &Connection) -> Result<TableSchemas> {
     Ok(schemas)
 }
 
-fn insert_jsonl_row(tx: &Connection, schemas: &TableSchemas, line: &[u8]) -> Result<()> {
-    let (table, fields): (&str, Vec<Value>) = serde_json::from_slice(line).map_err(|_| BAD)?;
+fn insert_jsonl_row(
+    tx: &Connection,
+    schemas: &TableSchemas,
+    line: &[u8],
+    schema_version: u32,
+) -> Result<()> {
+    let (table, mut fields): (&str, Vec<Value>) = serde_json::from_slice(line).map_err(|_| BAD)?;
+    upgrade_legacy_backup_row(schema_version, table, &mut fields)?;
     insert_row(tx, schemas, table, fields)
+}
+
+/// Gives a row of an older archive the columns schema 18 added, before its width is checked.
+/// What the new columns really hold is filled in once every row is in.
+pub(crate) fn upgrade_legacy_backup_row(
+    schema_version: u32,
+    table: &str,
+    fields: &mut Vec<Value>,
+) -> Result<()> {
+    if schema_version >= story_core::USER_SCRIPTS_MIGRATION.id {
+        return Ok(());
+    }
+    match table {
+        "library_items" => fields.push(Value::from(0)),
+        "short_term_notes" => fields.extend([Value::from("scene"), Value::from("")]),
+        t if V18_TABLES.contains(&t) => return Err(BAD),
+        _ => {}
+    }
+    Ok(())
 }
 pub(crate) fn insert_row(
     tx: &Connection,
@@ -957,6 +986,10 @@ fn finalize_scratch(
     {
         return Err(BAD);
     }
+    if manifest.schema_version < story_core::USER_SCRIPTS_MIGRATION.id {
+        story_core::upgrade_pre_v18(tx)?;
+        integrity(tx)?;
+    }
     // The generic sync event contains usage labels. Defer them to the memory
     // merge so incompatible or remapped versions never retain their old IDs.
     if tx
@@ -1004,7 +1037,7 @@ fn validate(manifest: BackupArchiveManifestV1, payload: &[u8]) -> Result<Archive
             }
             continue;
         }
-        insert_jsonl_row(&tx, &schemas, line)?;
+        insert_jsonl_row(&tx, &schemas, line, manifest.schema_version)?;
     }
     let blob_lens: BTreeMap<String, usize> =
         blobs.iter().map(|(k, v)| (k.clone(), v.len())).collect();

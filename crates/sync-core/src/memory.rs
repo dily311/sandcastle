@@ -430,7 +430,8 @@ impl Context<'_, '_> {
                 let mut find = self.tx.prepare_cached(&sql)?;
                 let mut rows = find.query([kind, &w.id])?;
                 let rank = Rank::of(rows.next()?.ok_or(BAD)?, &w.id)?;
-                local.insert((target.clone(), w.key1, w.key2), rank);
+                let key2 = w.logical_key2();
+                local.insert((target.clone(), w.key1, key2), rank);
             }
         }
         let mut select = self
@@ -830,7 +831,10 @@ pub(crate) fn merge(
     }
     let mut conflicts = 0;
     for (story, key1, key2) in ctx.conflicts {
-        let about = format!("memory:{key1}:{}", key2.unwrap_or_default());
+        let about = format!(
+            "memory:{key1}:{}",
+            key2.unwrap_or_default().replace('\u{1f}', ":")
+        );
         let id = format!(
             "merge-{}",
             &sha(format!("{story}\0{about}").as_bytes())[..32]

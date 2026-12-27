@@ -13,7 +13,7 @@ async fn edit(db: &StoryDbActor, id: &str, k: i64, op: EventMutation) -> String 
 }
 async fn child(db: &StoryDbActor, parent: &str, k: i64) -> String {
     let p = parent.to_owned();
-    db.execute_write(move |tx| Ok(fork_story(tx, &p, k, "child")?.id))
+    db.execute_write(move |tx| Ok(fork_story(tx, &p, Some(k), "child")?.id))
         .await
         .unwrap()
 }

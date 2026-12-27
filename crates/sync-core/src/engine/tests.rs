@@ -405,8 +405,8 @@ async fn a_long_history_and_rollbacks_are_told_apart() {
     wrong.pieces.pop();
     for (value, code) in [
         (json!(wrong), "SYNC_BUNDLE_INVALID"),
-        (json!({"formatVersion": 1}), "SYNC_OTHER_DEVICE_OUTDATED"),
-        (json!({"formatVersion": 3}), "SYNC_THIS_DEVICE_OUTDATED"),
+        (json!({"formatVersion": 2}), "SYNC_OTHER_DEVICE_OUTDATED"),
+        (json!({"formatVersion": 4}), "SYNC_THIS_DEVICE_OUTDATED"),
     ] {
         t.put_bytes(&name, &seal(value)).await.unwrap();
         assert_eq!(
@@ -590,4 +590,25 @@ async fn a_picture_that_is_gone_everywhere_does_not_stop_the_rest() {
         (&json!(1), &json!(0))
     );
     assert_eq!(std::fs::read(&file).unwrap(), PICTURE);
+}
+
+#[test]
+fn a_bundle_says_which_format_it_is() {
+    let mut bundle = SyncBundleV2 {
+        format_version: FORMAT,
+        device_id: "d".into(),
+        device_generation: 1,
+        database_id: "db".into(),
+        restore_generation: 1,
+        key_generation_id: "k".into(),
+        key_fingerprint: "f".into(),
+        exported_at_ms: 0,
+        logical_digest: String::new(),
+        required_blobs: vec![],
+        pieces: vec![],
+        retired: vec![],
+    };
+    let current = bundle.digest().unwrap();
+    bundle.format_version = 2;
+    assert_ne!(bundle.digest().unwrap(), current);
 }

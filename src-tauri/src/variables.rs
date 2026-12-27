@@ -167,7 +167,7 @@ mod tests {
                 s::mutate_event(tx, &hook, "s", hit, SelectSwipe(0))?;
                 assert_eq!(hp(tx, "s", None)?, "45");
 
-                let branch = s::fork_story(tx, "s", hit, "branch")?.id;
+                let branch = s::fork_story(tx, "s", Some(hit), "branch")?.id;
                 assert_eq!(hp(tx, &branch, None)?, "40");
                 s::mutate_event(tx, &hook, &branch, hit, EditBody("아무 일도 없었다".into()))?;
                 assert_eq!((hp(tx, &branch, None)?.as_str(), hp(tx, "s", None)?.as_str()), ("50", "45"));
@@ -204,7 +204,7 @@ mod tests {
                 panel(tx, "이야기", "story", Some("s"), number(7))?;
                 assert_eq!(hp(tx, "s", None)?, "7");
                 say(tx, "s", "user", "hi")?;
-                let branch = s::fork_story(tx, "s", 1, "b")?.id;
+                let branch = s::fork_story(tx, "s", Some(1), "b")?.id;
                 assert_eq!(hp(tx, &branch, None)?, "7");
                 Ok(())
             })

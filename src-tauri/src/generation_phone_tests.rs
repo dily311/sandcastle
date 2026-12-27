@@ -86,7 +86,7 @@ async fn rooms_are_emptied_together_and_leave_the_others_alone() {
             assert_eq!((words.as_str(), room.unread), ("우산 가져갈게", 2), "a list of rooms shows what was said last");
             let id = room.input.id.clone().unwrap();
             assert_eq!(s::mark_thread_read(tx, "daily-m", &id, "m", Some(seq - 1))?.unread, 1);
-            let branch = s::fork_story(tx, "daily-m", s::timeline(tx, "daily-m", None, &[], 1)?.events[0].seq, "만남")?.id;
+            let branch = s::fork_story(tx, "daily-m", Some(s::timeline(tx, "daily-m", None, &[], 1)?.events[0].seq), "만남")?.id;
             assert_eq!(s::clear_rooms(tx, hook.as_ref(), "daily-m", std::slice::from_ref(&yuna))?, 2);
             let said = |story: &str, room: &str| s::timeline(tx, story, Some(room), &[], 9).unwrap().events.len();
             assert_eq!([said("daily-m", &yuna), said("daily-m", &minji), said(&branch, &yuna)], [0, 2, 2]);

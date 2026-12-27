@@ -67,7 +67,7 @@ fn room(tx: &Transaction, who: &str) -> Result<String> {
 /// What "만나서 이야기 시작" does: a branch of the phone, without those who do not come along.
 fn meet_yuna(tx: &Transaction) -> Result<String> {
     let tip = story_core::tip_seq(tx, "daily-a")?;
-    let met = story_core::fork_story(tx, "daily-a", tip, "유나와 만남")?.id;
+    let met = story_core::fork_story(tx, "daily-a", Some(tip), "유나와 만남")?.id;
     story_core::remove_cast_member(tx, &met, "n")?;
     story_core::append_event(tx, words(&met, "y", "scene", &["a", "y"], "왔구나"))?;
     Ok(met)

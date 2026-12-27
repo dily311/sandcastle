@@ -82,6 +82,17 @@ pub fn winner(tx: &Transaction<'_>, id: &str, seq: i64) -> Result<EventRecord> {
         .ok_or(EVENT_NOT_FOUND)
 }
 
+/// The row stored at this position of the story itself, without looking up its line.
+pub(crate) fn physical_event(tx: &Transaction<'_>, id: &str, seq: i64) -> Result<EventRecord> {
+    tx.prepare_cached(
+        "SELECT e.*,(SELECT json_group_array(person_id ORDER BY person_id) FROM event_audience a
+         WHERE a.story_id=e.story_id AND a.seq=e.seq) audience FROM event e WHERE e.story_id=?1 AND e.seq=?2",
+    )?
+    .query_row(params![id, seq], |r| event_row(id, r))
+    .optional()?
+    .ok_or(EVENT_NOT_FOUND)
+}
+
 pub fn event_audience(tx: &Transaction<'_>, id: &str, seq: i64) -> Result<Vec<String>> {
     let e = winner(tx, id, seq)?;
     if e.deleted || e.purged {

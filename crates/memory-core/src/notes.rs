@@ -170,6 +170,10 @@ pub fn parse_notes(body: &str) -> Vec<ParsedNote> {
     out
 }
 
+fn sql_text(text: &str) -> String {
+    format!("'{}'", text.replace('\'', "''"))
+}
+
 fn scoped_key(key: &str, scene: bool, audience: &[String]) -> Result<String> {
     let suffix = if scene {
         "scene".to_owned()
@@ -190,6 +194,15 @@ pub(crate) fn invalidate_reply_notes(
     if previous.is_empty() {
         return Ok(());
     }
+    let room = if crate::read::scoped_notes(tx)? {
+        format!(
+            " AND n.channel={} AND n.audience_key={}",
+            sql_text(&old.channel),
+            sql_text(&s::audience_key(&old.channel, &old.audience_ids))
+        )
+    } else {
+        String::new()
+    };
     let mut keys = Vec::new();
     for note in previous {
         keys.push(note.key.clone());
@@ -206,7 +219,7 @@ pub(crate) fn invalidate_reply_notes(
          JOIN line l USING(story_id)
          JOIN memory_auto_origins a ON a.memory_kind='short_term_note' AND a.memory_id=n.id
          WHERE n.origin_seq=?2 AND n.origin_seq<=l.upto_seq AND n.created_rev<=l.upto_rev
-           AND NOT n.user_override AND n.note_key IN (SELECT value FROM json_each(?4))"
+           AND NOT n.user_override AND n.note_key IN (SELECT value FROM json_each(?4)){room}"
         ),
         params![ctx.branch_id, ctx.seq, ctx.new_rev, serde_json::json!(keys)],
     )?;
@@ -231,6 +244,7 @@ fn insert_done_note(
          VALUES(?1,?2,?3,?4,?5,'done',?6,?7,?8,?9,?9)",
         params![id, story_id, kind, note_key, body, origin_seq, pinned, rev, now],
     )?;
+    set_room(tx, &id, story_id, origin_seq, witnesses)?;
     write::track(
         tx,
         story_id,
@@ -247,6 +261,23 @@ fn insert_done_note(
     Ok(id)
 }
 
+fn set_room(
+    tx: &Transaction<'_>,
+    id: &str,
+    story: &str,
+    seq: i64,
+    people: &[String],
+) -> Result<()> {
+    if crate::read::scoped_notes(tx)? {
+        let channel = crate::write::note_channel(tx, story, seq)?;
+        tx.execute(
+            "UPDATE short_term_notes SET channel=?2,audience_key=?3 WHERE id=?1",
+            params![id, channel, s::audience_key(&channel, people)],
+        )?;
+    }
+    Ok(())
+}
+
 fn same_audience(
     tx: &Transaction<'_>,
     caught: &s::CaughtUp,
@@ -258,6 +289,13 @@ fn same_audience(
     let before = witnesses(tx, "short_term_note", &old.id)?;
     if is_scene {
         return Ok(before.is_empty() || is_done);
+    }
+    if crate::read::scoped_notes(tx)? {
+        // Only the same people in the same room may change or close a note of a room.
+        let mut before = before;
+        before.sort();
+        before.dedup();
+        return Ok(before == now_witnesses);
     }
     let knew = caught.all_know(now_witnesses, old.anchor, &before);
     let shared = !before.is_empty() && before.iter().all(|id| now_witnesses.contains(id));
@@ -295,8 +333,16 @@ pub fn apply_event_notes(tx: &Transaction<'_>, event: &s::EventRecord) -> Result
     let caught = s::CaughtUp::load(tx, story_id)?;
     let mut written = 0u32;
 
+    let scoped = crate::read::scoped_notes(tx)?;
+    let room = crate::read::note_scope(
+        &event.channel,
+        s::audience_key(&event.channel, &now_witnesses),
+    );
     for note in parsed {
-        let prior = winners(tx, story_id, Some("short_term_note"))?;
+        let mut prior = winners(tx, story_id, Some("short_term_note"))?;
+        if scoped {
+            prior.retain(|v| v.in_scope(&room));
+        }
         let mut target_key = note.key.clone();
         let any_collision = prior
             .iter()
@@ -437,11 +483,14 @@ pub(crate) fn sync_mutated_event_notes(
         }
     }
 
-    let expired_keys: Vec<(String, String)> =
+    let expired_keys: Vec<(String, String, (String, String))> =
         winners_including_deleted(tx, ctx.branch_id, Some("short_term_note"))?
             .into_iter()
             .filter(|v| v.status == "expired")
-            .filter_map(|v| Some((v.key1, v.key2?)))
+            .filter_map(|v| {
+                let room = v.scope.unwrap_or(("scene".into(), String::new()));
+                Some((v.key1, v.key2?, room))
+            })
             .collect();
     if expired_keys.is_empty() {
         return Ok(());
@@ -449,7 +498,7 @@ pub(crate) fn sync_mutated_event_notes(
 
     let chapter_floor = if expired_keys
         .iter()
-        .any(|(kind, _)| matches!(kind.as_str(), "intent" | "rule"))
+        .any(|(kind, ..)| matches!(kind.as_str(), "intent" | "rule"))
     {
         chapter_floor(tx, ctx.branch_id)?
     } else {
@@ -471,32 +520,40 @@ pub(crate) fn sync_mutated_event_notes(
         rows.collect::<rusqlite::Result<_>>()?
     };
 
+    let room = if crate::read::scoped_notes(tx)? {
+        "t.channel = ?4 AND t.audience_key = ?5"
+    } else {
+        "?4 IS NOT NULL AND ?5 IS NOT NULL"
+    };
     let candidate_sql = format!(
         "{LINE}
          SELECT t.id, t.body, t.status, t.pinned, t.user_override, t.suppressed, t.origin_seq
          FROM line l
          JOIN short_term_notes t ON t.story_id = l.story_id
-         WHERE t.kind = ?2 AND t.note_key = ?3
+         WHERE t.kind = ?2 AND t.note_key = ?3 AND {room}
            AND t.origin_seq <= l.upto_seq
            AND t.created_rev <= l.upto_rev
          ORDER BY l.depth ASC, t.created_rev DESC"
     );
     let mut cand_stmt = tx.prepare_cached(&candidate_sql)?;
 
-    for (kind, note_key) in expired_keys {
+    for (kind, note_key, (channel, audience)) in expired_keys {
         let chapter_scoped = matches!(kind.as_str(), "intent" | "rule");
         let rows: Vec<(String, String, String, bool, bool, bool, i64)> = cand_stmt
-            .query_map(params![ctx.branch_id, kind, note_key], |r| {
-                Ok((
-                    r.get(0)?,
-                    r.get(1)?,
-                    r.get(2)?,
-                    r.get(3)?,
-                    r.get(4)?,
-                    r.get(5)?,
-                    r.get(6)?,
-                ))
-            })?
+            .query_map(
+                params![ctx.branch_id, kind, note_key, channel, audience],
+                |r| {
+                    Ok((
+                        r.get(0)?,
+                        r.get(1)?,
+                        r.get(2)?,
+                        r.get(3)?,
+                        r.get(4)?,
+                        r.get(5)?,
+                        r.get(6)?,
+                    ))
+                },
+            )?
             .collect::<rusqlite::Result<_>>()?;
         let mut restore = None;
         for row in rows {
@@ -549,6 +606,12 @@ pub(crate) fn sync_mutated_event_notes(
                     now
                 ],
             )?;
+            if crate::read::scoped_notes(tx)? {
+                tx.execute(
+                    "UPDATE short_term_notes SET channel=?2,audience_key=?3 WHERE id=?1",
+                    params![new_id, channel, audience],
+                )?;
+            }
             write::track(
                 tx,
                 ctx.branch_id,

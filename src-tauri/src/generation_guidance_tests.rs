@@ -14,7 +14,7 @@ async fn two_stories(said: [serde_json::Value; 2]) -> (Env, String) {
             ensure(tx, &input("first"))?;
             let panel = json!({"variables":[{"key":"hp","kind":"number","default":50,"aiWrite":true}]});
             library(tx, "status_panel", panel)?;
-            let other = s::fork_story(tx, "s", 1, "other")?.id;
+            let other = s::fork_story(tx, "s", Some(1), "other")?.id;
             for (story, said) in ["s", &other].into_iter().zip(said) {
                 let preset = library(tx, "preset", json!({ "prompts": [], "utilityPrompts": said }))?;
                 s::story_bind_library(tx, story, Some(&preset), &[])?;

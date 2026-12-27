@@ -1,6 +1,7 @@
 use super::*;
 use story_core::*;
 mod convergence;
+mod v18;
 #[tokio::test]
 async fn migration_tracks_offline_mutations_and_cancelled_post_commit() {
     let dir = tempfile::tempdir().unwrap();
@@ -105,8 +106,8 @@ async fn bidirectional_divergence_reparents_children_retires_override_and_routes
  INSERT INTO memory_extraction_span_events VALUES('span',2);
  INSERT INTO short_term_notes(id,story_id,kind,note_key,body,origin_seq,created_rev,created_at,updated_at)
  VALUES('normal','s','goal','n','old',3,1,1,1);")?;
- let child=fork_story(tx,"s",3,"child")?.id;
- let grand=fork_story(tx,&child,3,"grandchild")?.id;
+ let child=fork_story(tx,"s",Some(3),"child")?.id;
+ let grand=fork_story(tx,&child,Some(3),"grandchild")?.id;
  for id in [&child,&grand]{
  tx.execute("INSERT INTO memory_invalidations VALUES('short_term_note','normal',?,4,3)",[id])?;
  tx.execute("INSERT INTO memory_extraction_span_invalidations VALUES('span',?,4,2)",[id])?;
@@ -348,8 +349,8 @@ async fn purged_parent_is_erased_once_its_last_branch_is_gone() {
     remember(&db).await;
     let (mid, leaf) = db
         .execute_write(|tx| {
-            let mid = fork_story(tx, "s", 2, "mid")?.id;
-            let leaf = fork_story(tx, &mid, 2, "leaf")?.id;
+            let mid = fork_story(tx, "s", Some(2), "mid")?.id;
+            let leaf = fork_story(tx, &mid, Some(2), "leaf")?.id;
             Ok((mid, leaf))
         })
         .await
@@ -379,7 +380,7 @@ async fn several_stories_are_trashed_together_then_picked_or_emptied() {
         .execute_write(|tx| {
             let mut ids = vec!["s".to_owned()];
             for title in ["b", "c", "d"] {
-                ids.push(fork_story(tx, "s", 1, title)?.id);
+                ids.push(fork_story(tx, "s", Some(1), title)?.id);
             }
             Ok(ids)
         })
