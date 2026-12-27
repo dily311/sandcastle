@@ -293,17 +293,16 @@ pub fn import_chat(tx: &Tx<'_>, hook: &dyn s::EventMutationHook, log: t::TavernC
     // A new story continues where the chat ended.
     let last = s::timeline(tx, &out.story_id, None, &[], 1)?.events.pop();
     if let Some(event) = last.filter(|_| created) {
-        s::set_clock(
-            tx,
-            s::SetClockInput {
-                story_id: out.story_id.clone(),
-                driver: None,
-                clock_at_ms: Some(event.at_ms),
-                paused: None,
-                story_cap_hours: None,
-                clear_story_cap: Some(false),
-            },
-        )?;
+        // Import establishes the baseline. It is not an interactive clock transition.
+        let clock = s::ClockState {
+            driver: "manual".into(),
+            clock_at_ms: event.at_ms,
+            anchor_real_at_ms: None,
+            paused: false,
+            cap_hours: None,
+        };
+        s::apply_clock(tx, &out.story_id, &clock)?;
+        s::set_initial_clock(tx, &out.story_id, &clock)?;
     }
     Ok(out)
 }
@@ -313,7 +312,10 @@ pub fn chat_log(tx: &Tx<'_>, story: &s::StoryRecord, events: Vec<s::EventRecord>
     let user_name = persona.and_then(|id| s::person_name(tx, id).ok()).unwrap_or_else(|| "User".into());
     let mut character_name = None;
     let mut messages = Vec::with_capacity(events.len());
-    for event in events.into_iter().filter(|e| e.kind != "chapter") {
+    for event in events
+        .into_iter()
+        .filter(|e| e.kind != "chapter" && !s::BOOKKEEPING_KINDS.contains(&e.kind.as_str()))
+    {
         let is_user = event.kind == "user" || (event.actor_id.is_some() && event.actor_id.as_deref() == persona);
         let is_system = matches!(event.kind.as_str(), "system" | "narrator");
         let name = match event.actor_name {
@@ -907,7 +909,7 @@ fn export_folder(store: &StoryStore, writer: &mut Writer, progress: Progress<'_>
         let logs = db.block_on(store.db.execute_read(move |tx| {
             let mut channels: Vec<(String, Vec<s::EventRecord>)> = vec![];
             for event in s::timeline(tx, &story.id, None, &[], u32::MAX)?.events {
-                if event.kind == crate::variables::KIND {
+                if s::BOOKKEEPING_KINDS.contains(&event.kind.as_str()) {
                     continue;
                 }
                 match channels.iter_mut().find(|(name, _)| *name == event.channel) {

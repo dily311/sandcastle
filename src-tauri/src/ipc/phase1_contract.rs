@@ -67,6 +67,8 @@ pub struct StoryClockSnapshotV1 {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct CreateStoryInputV1 {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub initial_scripts: Option<Vec<super::InitialStoryScriptInputV1>>,
     pub id: Option<String>,
     pub title: String,
     pub persona_id: Option<String>,
@@ -184,6 +186,8 @@ pub struct StoryTimelineV1 {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct SetClockInputV1 {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub clock_op_id: Option<String>,
     pub story_id: String,
     pub driver: Option<ClockDriverV1>,
     pub clock_at_ms: Option<String>,

@@ -135,14 +135,7 @@ pub async fn story_variables_set_v1(
         .map(|x| Ok((x.key, serde_json::from_str(&x.value_json).map_err(|_| super::phase1_commands::invalid())?)))
         .collect::<Result<serde_json::Map<_, _>, IpcErrorV1>>()?;
     let store = ready(&state)?.operation().await;
-    store
-        .db
-        .execute_write(move |tx| {
-            fence.check(tx)?;
-            variables::set(tx, &story, values, &channel, &tainted)?;
-            let viewers = readers(tx, &story, &channel)?;
-            view(tx, &story, None, scope_of(&channel, &viewers))
-        })
+    crate::script_runtime::set_variables(&store, story, channel, values, tainted, fence)
         .await
         .map_err(|e| track(&state, e))
 }

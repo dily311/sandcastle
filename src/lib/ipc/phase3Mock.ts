@@ -906,6 +906,8 @@ export function createPhase3MockHandlers(
 				historyMessages: timeline.events.length,
 				maxOutputTokens: profile.maxOutputTokens,
 				maxContextTokens: profile.maxContextTokens,
+				scriptOmissions: [],
+				scriptNotices: [],
 			};
 		},
 	};

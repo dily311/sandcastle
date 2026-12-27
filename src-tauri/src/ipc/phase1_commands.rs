@@ -137,9 +137,7 @@ pub async fn story_create_v1(state: State<'_, AppState>, input: CreateStoryInput
         clock_cap_hours: input.clock_cap_hours,
         meta_json: input.meta_json,
     };
-    let result = store
-        .db
-        .execute_write(move |tx| s::create_story(tx, x))
+    let result = crate::script_runtime::create(&store, x, input.initial_scripts.unwrap_or_default())
         .await
         .map_err(|err| track(&state, err))?;
     result.try_into()
@@ -179,16 +177,13 @@ pub async fn story_append_event_v1(state: State<'_, AppState>, input: AppendEven
         at_ms: input.at_ms.map(decimal).transpose()?,
         meta_json: input.meta_json,
     };
-    let result = store
-        .db
-        .execute_write(move |tx| {
-            fence.check(tx)?;
-            s::guard_generic_event_write(&x.channel, &x.kind, x.meta_json.as_deref())?;
-            s::authorize_write_audience(tx, &x.story_id, &x.channel, x.actor_id.as_deref(), &x.audience_ids)?;
-            s::append_event(tx, x)
-        })
-        .await
-        .map_err(|err| track(&state, err))?;
+    let result = crate::script_runtime::place_event(&store, x.story_id.clone(), x.channel.clone(), x.place.clone(), fence, move |tx| {
+        s::guard_generic_event_write(&x.channel, &x.kind, x.meta_json.as_deref())?;
+        s::authorize_write_audience(tx, &x.story_id, &x.channel, x.actor_id.as_deref(), &x.audience_ids)?;
+        s::append_event(tx, x.clone())
+    })
+    .await
+    .map_err(|err| track(&state, err))?;
     result.try_into()
 }
 
@@ -293,12 +288,7 @@ pub async fn story_set_clock_v1(state: State<'_, AppState>, input: SetClockInput
         story_cap_hours: input.story_cap_hours,
         clear_story_cap: input.clear_story_cap,
     };
-    let result = store
-        .db
-        .execute_write(move |tx| {
-            fence.check(tx)?;
-            s::set_clock(tx, x)
-        })
+    let result = crate::script_runtime::change_clock(&store, x, None, input.clock_op_id, fence)
         .await
         .map_err(|err| track(&state, err))?;
     result.try_into()

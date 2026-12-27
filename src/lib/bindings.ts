@@ -127,6 +127,7 @@ export const commands = {
 	userScriptListRunsV1: (input: UserScriptListRunsInputV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<UserScriptRunV1_Serialize[]>("user_script_list_runs_v1", { input }, options),
 	userScriptTestRunV1: (input: UserScriptTestRunInputV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<UserScriptExecutionV1_Serialize>("user_script_test_run_v1", { input }, options),
 	userScriptRunManualV1: (input: UserScriptRunManualInputV1, options?: InvokeOptions) => __TAURI_INVOKE<UserScriptExecutionV1_Serialize>("user_script_run_manual_v1", { input }, options),
+	userScriptBeforeSendV1: (input: UserScriptBeforeSendInputV1, options?: InvokeOptions) => __TAURI_INVOKE<UserScriptBeforeSendResultV1_Serialize>("user_script_before_send_v1", { input }, options),
 	sendUserMessageV1: (input: SendUserMessageInputV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<EventRecordV1_Serialize>("send_user_message_v1", { input }, options),
 	/**  Asks the provider for its models. Not a paid call. */
 	providerModelCatalogV1: (profileId: string, options?: InvokeOptions) => __TAURI_INVOKE<CatalogModelV1_Serialize[]>("provider_model_catalog_v1", { profileId }, options),
@@ -705,6 +706,8 @@ export type BackupRestoreResultV1_Serialize = {
 	restoreGeneration?: string,
 };
 
+export type BeforeSendDecisionV1 = "allow" | "draft" | "cancel_send";
+
 export type BeliefSourceKindV1 = "witnessed" | "heard" | "inferred" | "user";
 
 export type BeliefStatusV1 = "active" | "stale";
@@ -1070,6 +1073,7 @@ export type CreatePersonInputV1_Serialize = {
 export type CreateStoryInputV1 = CreateStoryInputV1_Serialize | CreateStoryInputV1_Deserialize;
 
 export type CreateStoryInputV1_Deserialize = {
+	initialScripts?: InitialStoryScriptInputV1_Deserialize[] | null,
 	id?: string | null,
 	title: string,
 	personaId?: string | null,
@@ -1080,6 +1084,7 @@ export type CreateStoryInputV1_Deserialize = {
 };
 
 export type CreateStoryInputV1_Serialize = {
+	initialScripts?: InitialStoryScriptInputV1_Serialize[],
 	id: string | null,
 	title: string,
 	personaId: string | null,
@@ -1626,6 +1631,24 @@ export type ImageGenerateResultV1_Serialize = {
 	seed: number,
 	/**  The `illustration` event, in channel `notice:illustrations`. */
 	eventSeq: string | null,
+};
+
+export type InitialStoryScriptInputV1 = InitialStoryScriptInputV1_Serialize | InitialStoryScriptInputV1_Deserialize;
+
+export type InitialStoryScriptInputV1_Deserialize = {
+	name: string,
+	enabled: boolean,
+	sortOrder: number,
+	data: StoryScriptData,
+	approvedSha256?: string | null,
+};
+
+export type InitialStoryScriptInputV1_Serialize = {
+	name: string,
+	enabled: boolean,
+	sortOrder: number,
+	data: StoryScriptData,
+	approvedSha256: string | null,
 };
 
 export type IpcErrorV1 = {
@@ -2593,6 +2616,8 @@ export type PromptFormatsV1 = {
 export type PromptPreviewV1 = PromptPreviewV1_Serialize | PromptPreviewV1_Deserialize;
 
 export type PromptPreviewV1_Deserialize = {
+	scriptOmissions?: ScriptPromptOmissionV1[],
+	scriptNotices?: string[],
 	storyId: string,
 	providerKind: ProviderKindV1,
 	resolvedModel: string,
@@ -2619,6 +2644,8 @@ export type PromptPreviewV1_Deserialize = {
 };
 
 export type PromptPreviewV1_Serialize = {
+	scriptOmissions: ScriptPromptOmissionV1[],
+	scriptNotices: string[],
 	storyId: string,
 	providerKind: ProviderKindV1,
 	resolvedModel: string,
@@ -3026,6 +3053,12 @@ export type ScriptPermissions = {
 	blockSend: boolean,
 };
 
+export type ScriptPromptOmissionV1 = {
+	scriptId: string,
+	reason: string,
+	promptBytes: number,
+};
+
 export type ScriptResultV1 = ScriptResultV1_Serialize | ScriptResultV1_Deserialize;
 
 export type ScriptResultV1_Deserialize = {
@@ -3116,6 +3149,7 @@ export type SetBudgetPolicyInputV1_Serialize = {
 export type SetClockInputV1 = SetClockInputV1_Serialize | SetClockInputV1_Deserialize;
 
 export type SetClockInputV1_Deserialize = {
+	clockOpId?: string | null,
 	storyId: string,
 	driver?: ClockDriverV1 | null,
 	clockAtMs?: string | null,
@@ -3128,6 +3162,7 @@ export type SetClockInputV1_Deserialize = {
 };
 
 export type SetClockInputV1_Serialize = {
+	clockOpId?: string,
 	storyId: string,
 	driver: ClockDriverV1 | null,
 	clockAtMs: string | null,
@@ -3231,6 +3266,7 @@ export type SlashCommandSpecV1 = {
 export type SlashExecuteInputV1 = SlashExecuteInputV1_Serialize | SlashExecuteInputV1_Deserialize;
 
 export type SlashExecuteInputV1_Deserialize = {
+	clockOpId?: string | null,
 	storyId: string,
 	channel: string,
 	input: string,
@@ -3245,6 +3281,7 @@ export type SlashExecuteInputV1_Deserialize = {
 };
 
 export type SlashExecuteInputV1_Serialize = {
+	clockOpId?: string,
 	storyId: string,
 	channel: string,
 	input: string,
@@ -4843,6 +4880,34 @@ export type UsedMemoryRefV1 = {
 	memoryId: string,
 	label: string,
 	storyDate: string,
+};
+
+export type UserScriptBeforeSendInputV1 = {
+	storyId: string,
+	channel: string,
+	body: string,
+	expectedVisibilityEpoch: string,
+	expectedRestoreGeneration: string,
+};
+
+export type UserScriptBeforeSendResultV1 = UserScriptBeforeSendResultV1_Serialize | UserScriptBeforeSendResultV1_Deserialize;
+
+export type UserScriptBeforeSendResultV1_Deserialize = {
+	decision: BeforeSendDecisionV1,
+	draftText?: string | null,
+	literalDraft: boolean,
+	cancelReason?: string | null,
+	notices: string[],
+	results: ScriptResultV1_Deserialize[],
+};
+
+export type UserScriptBeforeSendResultV1_Serialize = {
+	decision: BeforeSendDecisionV1,
+	draftText: string | null,
+	literalDraft: boolean,
+	cancelReason: string | null,
+	notices: string[],
+	results: ScriptResultV1_Serialize[],
 };
 
 export type UserScriptDeleteInputV1 = UserScriptDeleteInputV1_Serialize | UserScriptDeleteInputV1_Deserialize;

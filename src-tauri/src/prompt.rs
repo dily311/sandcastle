@@ -60,6 +60,7 @@ pub(super) struct Direction {
     pub input: Option<String>,
     /// An entry that is left out, because it is about to be replaced.
     pub without: Option<i64>,
+    pub script_upto: Option<i64>,
     /// Sends the input alone.
     pub bare: bool,
     /// Only looks at what would be sent, so nothing may be paid for it.
@@ -1219,6 +1220,7 @@ fn assemble_generation(source: Source, guidance: Guidance, direction: Direction)
         diag,
     };
     Ok(Some(Prepared {
+        scripts: Default::default(),
         snapshot,
         request,
         pricing,
@@ -1239,6 +1241,53 @@ fn assemble_generation(source: Source, guidance: Guidance, direction: Direction)
         question,
     }))
 }
+impl Prepared {
+    fn apply_scripts(&mut self, mut scripts: crate::script_runtime::PromptScripts) -> s::Result<()> {
+        let diag = &mut self.snapshot.diag;
+        let zones = &mut self.request.zones;
+        if self.scripts.script_state_hash.is_some() {
+            zones.dynamic_context.truncate(self.scripts.base_bytes);
+            diag.dynamic_tokens = self.scripts.base_tokens;
+        }
+        scripts.base_bytes = zones.dynamic_context.len();
+        scripts.base_tokens = diag.dynamic_tokens;
+        if !scripts.results.is_empty() {
+            let counter = p::TokenCounter::new(&self.profile.provider_kind, &self.request.model);
+            for result in &mut scripts.results {
+                let text: String = result
+                    .effects
+                    .iter()
+                    .filter_map(|e| match e {
+                        script_core::ScriptEffect::Prompt { text } => Some(text.as_str()),
+                        _ => None,
+                    })
+                    .collect();
+                if !zones.append_script_prompt(&text, counter, diag, self.plan.available_tokens) {
+                    result.reason = Some("prompt_token_limit".into());
+                }
+            }
+        }
+        if scripts.script_state_hash.is_some() || self.scripts.script_state_hash.is_some() {
+            self.estimate = self
+                .pricing
+                .estimate_reservation(diag.prefix_tokens, diag.dynamic_tokens, self.request.max_output_tokens)
+                .map_err(provider_error)?;
+        }
+        self.scripts = scripts;
+        Ok(())
+    }
+
+    pub(super) async fn refresh_scripts(&mut self, store: &StoryStore) -> s::Result<bool> {
+        let Some(scripts) =
+            crate::script_runtime::before_generate(store, &self.snapshot.spec, &self.snapshot.viewers, self.scripts.upto, Some(&self.scripts)).await?
+        else {
+            return Ok(false);
+        };
+        self.apply_scripts(scripts)?;
+        Ok(true)
+    }
+}
+
 pub(super) async fn prepare(store: &StoryStore, spec: GenerateTaskSpecV1) -> s::Result<Prepared> {
     prepare_directed(store, spec, Direction::default()).await
 }
@@ -1281,7 +1330,12 @@ async fn search(store: &StoryStore, spec: GenerateTaskSpecV1, mut direction: Dir
 }
 pub(super) async fn prepare_directed(store: &StoryStore, spec: GenerateTaskSpecV1, direction: Direction) -> s::Result<Prepared> {
     let remember = !direction.peek && !direction.out_of_story;
+    let upto = direction.without.map(|n| n.saturating_sub(1)).or(direction.script_upto);
     let mut prepared = search(store, spec, direction).await?;
+    // Only the final selection gets a script suffix, including after a second memory search.
+    if let Some(scripts) = crate::script_runtime::before_generate(store, &prepared.snapshot.spec, &prepared.snapshot.viewers, upto, None).await? {
+        prepared.apply_scripts(scripts)?;
+    }
     let (story, channel) = (prepared.snapshot.spec.story_id.clone(), prepared.snapshot.spec.channel.clone());
     show_pictures(store, &story, &channel, &mut prepared.request.zones).await;
     if remember {
@@ -1314,6 +1368,29 @@ pub(crate) async fn preview_prompt(store: &StoryStore, spec: GenerateTaskSpecV1)
     let kind = a.profile.provider_kind;
     let model = a.request.model;
     Ok(ipc::PromptPreviewV1 {
+        script_omissions: a
+            .scripts
+            .results
+            .iter()
+            .filter_map(|r| {
+                let reason = r.reason.clone()?;
+                Some(ipc::ScriptPromptOmissionV1 {
+                    script_id: r.script_id.clone(),
+                    reason,
+                    prompt_bytes: r.prompt_bytes,
+                })
+            })
+            .collect(),
+        script_notices: a
+            .scripts
+            .results
+            .iter()
+            .flat_map(|r| &r.effects)
+            .filter_map(|e| match e {
+                script_core::ScriptEffect::Notice { text } => Some(text.clone()),
+                _ => None,
+            })
+            .collect(),
         story_id: a.snapshot.spec.story_id,
         provider_kind: serde_json::from_value(Value::String(kind.clone())).map_err(|_| s::INVALID)?,
         min_cache_tokens: p::provider_min_cache_tokens(&kind, &model),

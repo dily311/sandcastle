@@ -63,13 +63,22 @@ pub fn select_span(
     if start < 1 || end.is_some_and(|n| n < start) {
         return Err(INVALID);
     }
-    let mut events = s::channel_range(
+    // Excluded rows must neither fill the page nor select a different audience.
+    let mut events = Vec::new();
+    let limit = MAX_EXTRACT_EVENTS + u32::from(end.is_some());
+    s::walk(
         tx,
         story,
-        channel,
-        start,
-        end.unwrap_or(i64::MAX),
-        MAX_EXTRACT_EVENTS + u32::from(end.is_some()),
+        Some(channel),
+        &[],
+        (start, end.unwrap_or(i64::MAX)),
+        false,
+        |e| {
+            if s::recallable(&e) {
+                events.push(e);
+            }
+            Ok(events.len() < limit as usize)
+        },
     )?;
     let first = events.first().ok_or(INVALID)?;
     let start = first.seq;
@@ -84,10 +93,6 @@ pub fn select_span(
         events.truncate(at);
     }
     let end = events.last().ok_or(INVALID)?.seq;
-    // The app's own bookkeeping and what a script narrated are not something anyone lived through.
-    events.retain(|e| {
-        !s::BOOKKEEPING_KINDS.contains(&e.kind.as_str()) && !s::is_script_narration(&e.meta_json)
-    });
     // Use the same text for ranking known memories, extraction and validation.
     // A new sync revision alone says nothing about what the model read.
     for e in &mut events {

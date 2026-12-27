@@ -116,6 +116,31 @@ impl BudgetLedger {
         )?;
         Ok(())
     }
+    /// Reprice a still-undispatched reservation in place. Budget checks see
+    /// the replacement exactly once, including when the new estimate is lower.
+    pub fn reprice(
+        tx: &Transaction<'_>,
+        request: &str,
+        estimate: i64,
+        now: DateTime<Utc>,
+    ) -> Result<()> {
+        if estimate<0 || tx.execute("UPDATE budget_ledger SET estimated_microusd=? WHERE request_id=? AND status='reserved'",params![estimate,request])?!=1 {
+            return Err(ProviderError::Validation);
+        }
+        let snap = Self::snapshot(tx, now)?;
+        if snap
+            .policy
+            .daily_limit_microusd
+            .is_some_and(|n| snap.daily_spent_microusd > n)
+            || snap
+                .policy
+                .monthly_limit_microusd
+                .is_some_and(|n| snap.monthly_spent_microusd > n)
+        {
+            return Err(ProviderError::BudgetExceeded);
+        }
+        Ok(())
+    }
     pub fn finish(
         tx: &Transaction<'_>,
         request: &str,

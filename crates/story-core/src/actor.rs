@@ -130,6 +130,29 @@ fn initialize(path: &Path, migrations: Vec<SchemaMigration>) -> Result<Connectio
     for migration in migrations.into_iter().filter(|m| i64::from(m.id) > found) {
         migrate(&db, migration)?;
     }
+    // v19 stores clock-only checkpoints as events. Older v19 installations
+    // have the same tables but indexed all events, including empty checkpoints.
+    if supported >= 19 && !db.prepare("SELECT 1 FROM sqlite_master WHERE name='event_fts_insert' AND instr(sql, 'new.kind') > 0")?.exists([])? {
+        let tx = db.unchecked_transaction()?;
+        tx.execute_batch("
+            DROP TRIGGER event_fts_insert;
+            DROP TRIGGER event_fts_update;
+            CREATE TRIGGER event_fts_insert AFTER INSERT ON event
+            WHEN new.deleted=0 AND new.purged=0 AND new.kind <> 'clock' BEGIN
+                INSERT INTO event_fts_map(story_id,seq) VALUES(new.story_id,new.seq);
+                INSERT INTO event_body_fts(rowid,body) VALUES(last_insert_rowid(),new.body);
+            END;
+            CREATE TRIGGER event_fts_update AFTER UPDATE OF body,deleted,purged,kind ON event BEGIN
+                DELETE FROM event_body_fts WHERE rowid=(SELECT id FROM event_fts_map WHERE story_id=old.story_id AND seq=old.seq);
+                DELETE FROM event_fts_map WHERE story_id=old.story_id AND seq=old.seq;
+                INSERT INTO event_fts_map(story_id,seq) SELECT new.story_id,new.seq WHERE new.deleted=0 AND new.purged=0 AND new.kind <> 'clock';
+                INSERT INTO event_body_fts(rowid,body) SELECT id,new.body FROM event_fts_map WHERE story_id=new.story_id AND seq=new.seq;
+            END;
+            DELETE FROM event_body_fts WHERE rowid IN (SELECT m.id FROM event_fts_map m JOIN event e USING(story_id,seq) WHERE e.kind='clock');
+            DELETE FROM event_fts_map WHERE (story_id,seq) IN (SELECT story_id,seq FROM event WHERE kind='clock');
+        ")?;
+        tx.commit()?;
+    }
     if supported >= 8 {
         crate::sync::install_provenance(&db)?;
     }

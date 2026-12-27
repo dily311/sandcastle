@@ -372,6 +372,7 @@ struct HistoryShare {
     messages: u32,
 }
 struct Prepared {
+    scripts: crate::script_runtime::PromptScripts,
     snapshot: GenerationSnapshot,
     profile: p::ProviderProfile,
     key: Option<String>,
@@ -608,7 +609,7 @@ impl GenerateTaskExecutor {
             effective.story_id = story;
             route = Some((spec, seq));
         }
-        let prepared = prepare(store, effective).await?;
+        let mut prepared = prepare(store, effective).await?;
         let adapter = adapter(store, &prepared.profile, prepared.key.as_deref()).map_err(provider_error)?;
         let epoch = prepared.snapshot.diag.epoch;
         let story = prepared.snapshot.spec.story_id.clone();
@@ -619,30 +620,33 @@ impl GenerateTaskExecutor {
         let rollover = prepared.rollover;
         let token = ctx.cancel_token().clone();
         let fence = spec_fence(&prepared.snapshot.spec)?;
-        db.execute_control_write(move |tx| {
-            if token.is_cancelled() {
-                return Err(Domain("TASK_CANCELLED"));
-            }
-            fence.check(tx)?;
-            if let Some((source, seq)) = &route {
-                let (resolved, event) = s::find_user_event_for_request(tx, &source.story_id, &source.request_id)?.ok_or(s::INVALID)?;
-                if s::literal_draft(&event.meta_json) != source.user_message_literal
-                    || resolved != story
-                    || Some(event.seq) != *seq
-                    || event.deleted
-                    || event.purged
-                    || Some(&event.body) != source.user_message_body.as_ref()
-                {
-                    return Err(s::INVALID);
+        let reservation = db
+            .execute_control_write(move |tx| {
+                let start = tx.total_changes();
+                if token.is_cancelled() {
+                    return Err(Domain("TASK_CANCELLED"));
                 }
-                let mut effective = source.clone();
-                effective.story_id = resolved;
-                authorize(tx, &effective)?;
-            }
-            apply_rollover(tx, &story, epoch, rollover)?;
-            BudgetLedger::reserve(tx, &profile, &reserve_key, "main_generate", estimate, Utc::now()).map_err(provider_error)
-        })
-        .await?;
+                fence.check(tx)?;
+                if let Some((source, seq)) = &route {
+                    let (resolved, event) = s::find_user_event_for_request(tx, &source.story_id, &source.request_id)?.ok_or(s::INVALID)?;
+                    if s::literal_draft(&event.meta_json) != source.user_message_literal
+                        || resolved != story
+                        || Some(event.seq) != *seq
+                        || event.deleted
+                        || event.purged
+                        || Some(&event.body) != source.user_message_body.as_ref()
+                    {
+                        return Err(s::INVALID);
+                    }
+                    let mut effective = source.clone();
+                    effective.story_id = resolved;
+                    authorize(tx, &effective)?;
+                }
+                apply_rollover(tx, &story, epoch, rollover)?;
+                BudgetLedger::reserve(tx, &profile, &reserve_key, "main_generate", estimate, Utc::now()).map_err(provider_error)?;
+                Ok((start, tx.total_changes()))
+            })
+            .await?;
         if let Err(err) = ctx.authorize_dispatch().await {
             reconcile(db, &ctx.attempt_id, Some(DispatchState::NotDispatched)).await?;
             if ctx.is_cancelled() || matches!(err, task_core::TaskCoreError::StaleAttemptWrite { .. }) {
@@ -650,6 +654,7 @@ impl GenerateTaskExecutor {
             }
             return Err(Domain(err.code()));
         }
+        dispatch_scripts(store, &mut prepared, &ctx.attempt_id, reservation, fence).await?;
         let Reply {
             text,
             dispatches,
@@ -792,6 +797,39 @@ fn ending(text: &str) -> &str {
     &text[from..]
 }
 const UNANSWERED: &str = "REPLY_UNANSWERED";
+
+/// Exclude only this attempt's own ledger / rollover writes from the
+/// single-connection change counter. With no competing writes, dispatch needs
+/// no further script query. Otherwise compare the local consent/definition hash.
+async fn dispatch_scripts(store: &StoryStore, prepared: &mut Prepared, attempt: &str, reservation: (u64, u64), fence: s::VisibilityFence) -> s::Result<()> {
+    if prepared.scripts.changes == reservation.0 {
+        prepared.scripts.changes = reservation.1;
+    }
+    let result = async {
+        if prepared.refresh_scripts(store).await? {
+            let estimate = prepared.estimate;
+            let key = format!("attempt:{attempt}");
+            let spec = prepared.snapshot.spec.clone();
+            let hash = prepared.scripts.script_state_hash.clone();
+            store
+                .db
+                .execute_control_write(move |tx| {
+                    fence.check(tx)?;
+                    if crate::script_runtime::script_state_hash(tx, &spec.story_id, &spec.channel)? != hash {
+                        return Err(Domain("STALE_SCRIPT_EXECUTION"));
+                    }
+                    BudgetLedger::reprice(tx, &key, estimate, Utc::now()).map_err(provider_error)
+                })
+                .await?;
+        }
+        Ok(())
+    }
+    .await;
+    if result.is_err() {
+        reconcile(&store.db, attempt, Some(DispatchState::NotDispatched)).await?;
+    }
+    result
+}
 
 async fn generate_once(adapter: &dyn ProviderAdapter, prepared: &Prepared, ctx: &TaskContext, previous: Option<&str>) -> Result<Reply, p::ProviderCallError> {
     let seed = (prepared.snapshot.spec.channel == "scene").then_some(previous.unwrap_or_default());

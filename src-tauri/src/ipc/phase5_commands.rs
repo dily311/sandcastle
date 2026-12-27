@@ -164,7 +164,7 @@ pub async fn surface_handoff_to_scene_v1(_state: State<'_, AppState>, _input: Sc
         limit: x.max_bridge_events.unwrap_or(6),
         confirm: x.confirm,
     };
-    let db = &ready(&_state)?.operation().await.db;
+    let store = ready(&_state)?.operation().await;
     let checked = move |tx: &s::StoryTransaction<'_>, input: s::Handoff| {
         fence.check(tx)?;
         s::authorize_visibility_scope(tx, &input.story_id, Some(&input.from), None)?;
@@ -172,9 +172,12 @@ pub async fn surface_handoff_to_scene_v1(_state: State<'_, AppState>, _input: Sc
         s::handoff(tx, input)
     };
     let (events, handoff_summary, bridge) = if x.confirm {
-        db.execute_write(move |tx| checked(tx, input)).await
+        crate::script_runtime::place_event(&store, input.story_id.clone(), "scene".into(), input.place.clone(), fence, move |tx| {
+            checked(tx, input.clone())
+        })
+        .await
     } else {
-        db.execute_read(move |tx| checked(tx, input)).await
+        store.db.execute_read(move |tx| checked(tx, input)).await
     }
     .map_err(|e| track(&_state, e))?;
     Ok(SceneHandoffResultV1 {

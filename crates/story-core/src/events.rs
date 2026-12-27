@@ -795,7 +795,7 @@ fn visible_to(
 ) -> Result<Vec<EventRecord>> {
     let order = if newest_first { "DESC" } else { "ASC" };
     let mut stmt = tx.prepare(&format!(
-        "{LINE}{WINS} SELECT * FROM wins w WHERE deleted=0 AND purged=0
+        "{LINE}{WINS} SELECT * FROM wins w WHERE deleted=0 AND purged=0 AND kind <> 'clock'
          AND (?4 IS NULL OR channel=?4)
          AND NOT EXISTS(SELECT value FROM json_each(?5) EXCEPT SELECT value FROM json_each(w.audience))
          ORDER BY seq {order} LIMIT ?6"

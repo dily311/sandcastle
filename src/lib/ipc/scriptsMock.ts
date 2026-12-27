@@ -1,6 +1,8 @@
 import type {
 	EventRecordV1_Serialize,
 	SendUserMessageInputV1_Deserialize,
+	UserScriptBeforeSendInputV1,
+	UserScriptBeforeSendResultV1_Serialize,
 	UserScriptDeleteInputV1_Deserialize,
 	UserScriptExecutionV1_Serialize,
 	UserScriptItemV1_Serialize,
@@ -147,6 +149,17 @@ export function createScriptsMockHandlers(
 				promptBytes: 0,
 				estimatedTokens: 0,
 				durationMs: 0,
+			};
+		},
+		userScriptBeforeSendV1: async (_input: UserScriptBeforeSendInputV1): Promise<UserScriptBeforeSendResultV1_Serialize> => {
+			requireStoryReady();
+			return {
+				decision: "allow",
+				draftText: null,
+				literalDraft: false,
+				cancelReason: null,
+				notices: [],
+				results: [],
 			};
 		},
 		sendUserMessageV1: async (input: SendUserMessageInputV1_Deserialize): Promise<EventRecordV1_Serialize> => {

@@ -144,6 +144,7 @@ pub(super) async fn direct(store: &StoryStore, spec: &GenerateActionInputV1) -> 
             let story = spec.story_id.clone();
             let target = store.db.execute_read(move |tx| s::winner(tx, &story, seq)).await?;
             Direction {
+                script_upto: Some(seq),
                 input: told(&prompts.continue_reply).map(|asked| format!("{asked}\n\n{}", tavern::strip_variables(&target.body))),
                 no_search: true,
                 ..Default::default()
@@ -245,7 +246,7 @@ impl GenerateActionExecutor {
             }
             _ => None,
         };
-        let prepared = prompt::prepare_directed(store, to_base_spec(&spec), direction).await?;
+        let mut prepared = prompt::prepare_directed(store, to_base_spec(&spec), direction).await?;
 
         let call_kind = match &spec.action {
             GenerateActionModeV1::Regenerate { .. } | GenerateActionModeV1::Continue { .. } => "main_generate",
@@ -260,15 +261,18 @@ impl GenerateActionExecutor {
         let token = ctx.cancel_token().clone();
         let fence = super::spec_fence(&to_base_spec(&spec))?;
         let action_check = spec.clone();
-        db.execute_control_write(move |tx| {
-            if token.is_cancelled() {
-                return Err(Domain("TASK_CANCELLED"));
-            }
-            fence.check(tx)?;
-            authorize_action(tx, &action_check)?;
-            BudgetLedger::reserve(tx, &profile, &reserve_key, call_kind, estimate, Utc::now()).map_err(provider_error)
-        })
-        .await?;
+        let reservation = db
+            .execute_control_write(move |tx| {
+                let start = tx.total_changes();
+                if token.is_cancelled() {
+                    return Err(Domain("TASK_CANCELLED"));
+                }
+                fence.check(tx)?;
+                authorize_action(tx, &action_check)?;
+                BudgetLedger::reserve(tx, &profile, &reserve_key, call_kind, estimate, Utc::now()).map_err(provider_error)?;
+                Ok((start, tx.total_changes()))
+            })
+            .await?;
 
         if let Err(err) = ctx.authorize_dispatch().await {
             reconcile(db, &ctx.attempt_id, Some(DispatchState::NotDispatched)).await?;
@@ -277,6 +281,7 @@ impl GenerateActionExecutor {
             }
             return Err(Domain(err.code()));
         }
+        dispatch_scripts(store, &mut prepared, &ctx.attempt_id, reservation, fence).await?;
 
         let Reply {
             text,

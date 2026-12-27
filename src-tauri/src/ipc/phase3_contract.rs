@@ -172,6 +172,10 @@ pub struct LoreReportV1 {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct PromptPreviewV1 {
+    #[serde(default)]
+    pub script_omissions: Vec<ScriptPromptOmissionV1>,
+    #[serde(default)]
+    pub script_notices: Vec<String>,
     pub story_id: String,
     pub provider_kind: ProviderKindV1,
     pub resolved_model: String,
@@ -197,4 +201,12 @@ pub struct PromptPreviewV1 {
     pub history_messages: u32,
     pub max_output_tokens: u32,
     pub max_context_tokens: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct ScriptPromptOmissionV1 {
+    pub script_id: String,
+    pub reason: String,
+    pub prompt_bytes: u32,
 }

@@ -300,6 +300,8 @@ pub struct SlashCommandSpecV1 {
 #[derive(Debug, Clone, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct SlashExecuteInputV1 {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub clock_op_id: Option<String>,
     pub story_id: String,
     pub channel: String,
     pub input: String,

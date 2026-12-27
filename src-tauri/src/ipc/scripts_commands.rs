@@ -250,3 +250,11 @@ pub async fn user_script_run_manual_v1(state: State<'_, AppState>, input: UserSc
         .await
         .map_err(|e| track(&state, e))
 }
+
+#[tauri::command]
+#[specta::specta]
+pub async fn user_script_before_send_v1(state: State<'_, AppState>, input: UserScriptBeforeSendInputV1) -> Result<UserScriptBeforeSendResultV1, IpcErrorV1> {
+    crate::script_runtime::before_send(&ready(&state)?.operation().await, input)
+        .await
+        .map_err(|e| track(&state, e))
+}

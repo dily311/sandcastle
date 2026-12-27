@@ -19,7 +19,8 @@ pub struct PersonRecord {
     pub updated_at_ms: i64,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct StoryClockSnapshot {
     pub story_id: String,
     pub driver: String,
@@ -104,7 +105,8 @@ pub struct StoryTimeline {
     pub events: Vec<EventRecord>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct SetClockInput {
     pub story_id: String,
     pub driver: Option<String>,

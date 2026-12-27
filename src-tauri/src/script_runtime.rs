@@ -6,7 +6,16 @@ use crate::{
 };
 use script_core::{HookExecution, Participant, ScriptContext, ScriptEffect, ScriptHook, ScriptRunStatus};
 use serde_json::{json, Value};
-use std::time::Instant;
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    time::Instant,
+};
+mod actions;
+mod clock;
+mod generation;
+pub(crate) use actions::*;
+pub(crate) use clock::*;
+pub(crate) use generation::*;
 use story_core::{self as s, StoryTransaction as Tx};
 
 #[derive(PartialEq, Eq)]
@@ -23,6 +32,10 @@ struct Request {
     target_seq: Option<i64>,
 }
 struct Snapshot {
+    watchers: Vec<s::StoryScript>,
+    daily: Vec<s::StoryScript>,
+    credited: BTreeSet<(String, String)>,
+    next_seq: i64,
     ctx: ScriptContext,
     scripts: Vec<s::StoryScript>,
     paused: bool,
@@ -49,6 +62,15 @@ fn version(tx: &Tx<'_>, e: &s::EventRecord) -> s::Result<String> {
     Ok(s::payload_hash(&json!([hash, actual])))
 }
 fn snapshot(tx: &Tx<'_>, req: &Request, sample_real_at_ms: i64) -> s::Result<Snapshot> {
+    scoped_snapshot(tx, req, sample_real_at_ms, req.target_seq, None)
+}
+fn scoped_snapshot(
+    tx: &Tx<'_>,
+    req: &Request,
+    sample_real_at_ms: i64,
+    upto: Option<i64>,
+    generation: Option<(&StartGenerateInputV1, &[String])>,
+) -> s::Result<Snapshot> {
     req.fence.check(tx)?;
     let id = &req.story;
     let channel = &req.channel;
@@ -57,7 +79,22 @@ fn snapshot(tx: &Tx<'_>, req: &Request, sample_real_at_ms: i64) -> s::Result<Sna
     }
     let story = s::story(tx, id)?;
     let (paused, mut scripts) = s::list_story_scripts(tx, id)?;
-    scripts.retain(|item| item.data.matches_channel(channel) && item.data.matches_hook(req.hook));
+    let writes = !matches!(req.hook, ScriptHook::BeforeSend | ScriptHook::BeforeGenerate);
+    scripts.retain(|item| {
+        item.data.matches_channel(channel)
+            && (item.data.matches_hook(req.hook)
+                || (writes && item.data.matches_hook(ScriptHook::VariablesChanged))
+                || (req.hook == ScriptHook::ClockChanged && item.data.matches_hook(ScriptHook::DayChanged)))
+    });
+    let enabled = |hook| {
+        scripts
+            .iter()
+            .filter(|i| !paused && i.enabled && i.approved && i.data.matches_hook(hook))
+            .cloned()
+            .collect::<Vec<_>>()
+    };
+    let watchers = enabled(ScriptHook::VariablesChanged);
+    let daily = enabled(ScriptHook::DayChanged);
     let order: Vec<_> = scripts
         .iter()
         .map(|i| {
@@ -73,6 +110,7 @@ fn snapshot(tx: &Tx<'_>, req: &Request, sample_real_at_ms: i64) -> s::Result<Sna
             ])
         })
         .collect();
+    scripts.retain(|item| item.data.matches_hook(req.hook));
     if let Some(key) = &req.script {
         scripts.retain(|s| s.id == *key);
         if scripts.is_empty() {
@@ -80,7 +118,18 @@ fn snapshot(tx: &Tx<'_>, req: &Request, sample_real_at_ms: i64) -> s::Result<Sna
         }
     }
     let private = s::is_private_channel(channel);
-    let audience = if private {
+    let audience = if let Some((spec, viewers)) = generation {
+        if private {
+            viewers.to_vec()
+        } else {
+            let mut ids = spec.audience_ids.clone();
+            ids.extend(spec.speaker_ids.clone());
+            ids.extend(story.persona_id.clone());
+            ids.sort();
+            ids.dedup();
+            ids
+        }
+    } else if private {
         s::room_audience(tx, id, channel)?
     } else {
         let mut ids = s::non_persona_cast(tx, id)?;
@@ -97,7 +146,11 @@ fn snapshot(tx: &Tx<'_>, req: &Request, sample_real_at_ms: i64) -> s::Result<Sna
             })
         })
         .collect::<s::Result<Vec<_>>>()?;
-    let speakers = people.iter().filter(|p| Some(&p.id) != story.persona_id.as_ref()).cloned().collect();
+    let speakers = if let Some((spec, _)) = generation {
+        spec.speaker_ids.iter().filter_map(|id| people.iter().find(|p| &p.id == id).cloned()).collect()
+    } else {
+        people.iter().filter(|p| Some(&p.id) != story.persona_id.as_ref()).cloned().collect()
+    };
     let user = people
         .iter()
         .find(|p| Some(&p.id) == story.persona_id.as_ref())
@@ -127,7 +180,7 @@ fn snapshot(tx: &Tx<'_>, req: &Request, sample_real_at_ms: i64) -> s::Result<Sna
     } else {
         VisibilityScope::SceneAll
     };
-    let replay = variables::replay_for_viewers(tx, id, &panels, scope, req.target_seq)?;
+    let replay = variables::replay_for_viewers(tx, id, &panels, scope, upto)?;
     let credited_days_digest = s::payload_hash(&json!(replay.credited_days));
     let vars_hash = s::payload_hash(&json!([replay.state.defs, replay.state.values]));
     let meta: Value = serde_json::from_str(&story.meta_json).map_err(|_| s::INVALID)?;
@@ -159,7 +212,7 @@ fn snapshot(tx: &Tx<'_>, req: &Request, sample_real_at_ms: i64) -> s::Result<Sna
     };
     let mut recent = vec![];
     let mut places = vec![];
-    s::walk(tx, id, Some(channel), &sight.viewers, (1, req.target_seq.unwrap_or(i64::MAX)), true, |e| {
+    s::walk(tx, id, Some(channel), &sight.viewers, (1, upto.unwrap_or(i64::MAX)), true, |e| {
         if sight.sees(&e) {
             if let Some(p) = &e.place {
                 if places.len() < 2 {
@@ -176,6 +229,7 @@ fn snapshot(tx: &Tx<'_>, req: &Request, sample_real_at_ms: i64) -> s::Result<Sna
     ctx.recent_messages.reverse();
     ctx.place = places.first().cloned().unwrap_or_default();
     ctx.prev_place = places.get(1).cloned().unwrap_or_default();
+    let next_seq = s::next_seq(tx, id)?;
     let fingerprint = ScriptExecutionFingerprint(s::payload_hash(&json!([
         id,
         paused,
@@ -200,9 +254,14 @@ fn snapshot(tx: &Tx<'_>, req: &Request, sample_real_at_ms: i64) -> s::Result<Sna
         ctx.place,
         ctx.prev_place,
         recent,
+        matches!(req.hook, ScriptHook::PlaceChanged | ScriptHook::VariablesChanged).then_some(next_seq),
         target
     ])));
     Ok(Snapshot {
+        watchers,
+        daily,
+        credited: replay.credited_days,
+        next_seq,
         ctx,
         scripts,
         paused,
@@ -213,11 +272,15 @@ fn snapshot(tx: &Tx<'_>, req: &Request, sample_real_at_ms: i64) -> s::Result<Sna
 }
 
 fn evaluate(snap: &Snapshot, preview: bool) -> UserScriptExecutionV1 {
+    evaluate_group(&snap.ctx, &snap.scripts, snap.paused, preview, &BTreeMap::new())
+}
+
+fn evaluate_group(ctx: &ScriptContext, scripts: &[s::StoryScript], paused: bool, preview: bool, jumps: &BTreeMap<String, i32>) -> UserScriptExecutionV1 {
     let start = Instant::now();
-    let mut hook = HookExecution::new(&snap.ctx);
+    let mut hook = HookExecution::new(ctx);
     let mut results = vec![];
     let mut prompt_preview = String::new();
-    for item in &snap.scripts {
+    for item in scripts {
         let mut result = ScriptResultV1 {
             script_id: item.id.clone(),
             status: ScriptRunStatus::Skipped,
@@ -226,13 +289,16 @@ fn evaluate(snap: &Snapshot, preview: bool) -> UserScriptExecutionV1 {
             duration_ms: 0,
             prompt_bytes: 0,
         };
-        if !preview && (snap.paused || !item.enabled) {
-            result.reason = Some(if snap.paused { "paused" } else { "disabled" }.into());
+        if !preview && (paused || !item.enabled) {
+            result.reason = Some(if paused { "paused" } else { "disabled" }.into());
         } else if !preview && !item.approved {
             result.status = ScriptRunStatus::Unapproved;
             result.reason = Some("unapproved".into());
         } else {
-            let run = hook.run(&item.data);
+            let run = match jumps.get(&item.data.logical_id) {
+                Some(n) => hook.run_for_jump(&item.data, *n),
+                None => hook.run(&item.data),
+            };
             result.status = run.status;
             result.reason = run.reason.map(Into::into);
             result.effects = run.effects;
@@ -251,7 +317,7 @@ fn evaluate(snap: &Snapshot, preview: bool) -> UserScriptExecutionV1 {
         .values
         .keys()
         .filter_map(|key| {
-            let before = snap.ctx.vars.get(key);
+            let before = ctx.vars.get(key);
             let after = hook.vars.get(key);
             (before != after).then(|| ScriptVariableDiffV1 {
                 key: key.clone(),
@@ -274,12 +340,16 @@ fn evaluate(snap: &Snapshot, preview: bool) -> UserScriptExecutionV1 {
     }
 }
 
-fn commit(tx: &Tx<'_>, snap: &Snapshot, report: &UserScriptExecutionV1) -> s::Result<()> {
-    let ctx = &snap.ctx;
-    let private = s::is_private_channel(&ctx.channel);
-    let mut entries = vec![];
-    let mut narrations = vec![];
-    for (item, result) in snap.scripts.iter().zip(&report.results) {
+/// The same ordered journal can be attached to a standalone event or an S4 swipe.
+#[derive(Default)]
+pub(crate) struct EffectBundle {
+    pub(crate) entries: Vec<Value>,
+    runs: Vec<s::ScriptRun>,
+    narrations: Vec<String>,
+}
+
+impl EffectBundle {
+    fn record(&mut self, ctx: &ScriptContext, item: &s::StoryScript, result: &ScriptResultV1) {
         let mut ops = vec![];
         let mut changed_keys = vec![];
         for effect in &result.effects {
@@ -288,14 +358,16 @@ fn commit(tx: &Tx<'_>, snap: &Snapshot, report: &UserScriptExecutionV1) -> s::Re
                     ops.push(effect);
                     changed_keys.push(key.clone())
                 }
-                ScriptEffect::Narrate { text } => narrations.push(text),
+                ScriptEffect::Narrate { text } => self.narrations.push(text.clone()),
                 _ => {}
             }
         }
         if !ops.is_empty() || (ctx.hook == ScriptHook::DayChanged && result.status == ScriptRunStatus::Ok) {
-            entries.push(json!({"logicalScriptId":item.data.logical_id,"triggerKey":ctx.trigger_key,"hook":ctx.hook,"scriptVersion":&item.current_sha256[..16],"seed":ctx.seed_for(&item.data.logical_id),"ops":ops}));
+            self.entries
+                .push(json!({"logicalScriptId":item.data.logical_id,"triggerKey":ctx.trigger_key,"hook":ctx.hook,
+                "scriptVersion":&item.current_sha256[..16],"seed":ctx.seed_for(&item.data.logical_id),"ops":ops}));
         }
-        let run = s::ScriptRun {
+        self.runs.push(s::ScriptRun {
             id: s::new_id(),
             script_id: item.id.clone(),
             logical_script_id: item.data.logical_id.clone(),
@@ -313,83 +385,168 @@ fn commit(tx: &Tx<'_>, snap: &Snapshot, report: &UserScriptExecutionV1) -> s::Re
                 error_code: result.reason.clone().filter(|_| result.status != ScriptRunStatus::Skipped),
                 skip_code: result.reason.clone().filter(|_| result.status == ScriptRunStatus::Skipped),
             },
-        };
-        s::insert_script_run(tx, &ctx.story_id, &run, if private { &snap.audience } else { &[] })?;
+        });
     }
-    let write = |channel: &str, kind: &str, body: String, meta: Value| {
-        let meta = meta.to_string();
-        s::validate_reserved_event_meta(channel, kind, &meta)?;
-        s::append_event(
-            tx,
-            s::AppendEventInput {
-                story_id: ctx.story_id.clone(),
-                uid: None,
-                channel: channel.into(),
-                kind: kind.into(),
-                actor_id: if kind == "system" { None } else { snap.persona.clone() },
-                place: None,
-                body,
-                at_ms: Some(ctx.clock_at_ms),
-                audience_ids: snap.audience.clone(),
-                meta_json: Some(meta),
-            },
-        )
-    };
-    if !entries.is_empty() {
-        let mut meta = json!({"varScope":"story_public","scriptEffects":entries});
-        if private {
-            meta["varScope"] = "audience".into();
-            meta["varChannel"] = json!(ctx.channel);
+
+    fn group(&mut self, ctx: &mut ScriptContext, scripts: &[s::StoryScript], jumps: &BTreeMap<String, i32>) -> UserScriptExecutionV1 {
+        let report = evaluate_group(ctx, scripts, false, false, jumps);
+        for (item, result) in scripts.iter().zip(&report.results) {
+            self.record(ctx, item, result);
+            for op in result.effects.iter().filter_map(ScriptEffect::variable_change) {
+                ctx.vars.apply_checked(&op, true);
+            }
         }
-        write("notice:variables", variables::KIND, String::new(), meta)?;
+        report
     }
-    for text in narrations {
-        write(&ctx.channel, "system", text.clone(), json!({"scriptNarrate":true}))?;
+
+    /// Select once from the original change set, before any watcher writes. A
+    /// script cannot subscribe to the changes it produced itself.
+    pub(crate) fn variables_changed(
+        &mut self,
+        ctx: &mut ScriptContext,
+        watchers: &[s::StoryScript],
+        changed: &BTreeSet<String>,
+        sources: &BTreeSet<String>,
+    ) -> UserScriptExecutionV1 {
+        let selected: Vec<_> = watchers
+            .iter()
+            .filter(|i| {
+                i.enabled
+                    && i.approved
+                    && !sources.contains(&i.data.logical_id)
+                    && i.data.matches_channel(&ctx.channel)
+                    && i.data.matches_hook(ScriptHook::VariablesChanged)
+                    && i.data.watch_vars.iter().any(|key| changed.contains(key))
+            })
+            .cloned()
+            .collect();
+        let old = ctx.hook;
+        ctx.hook = ScriptHook::VariablesChanged;
+        let trigger = std::mem::take(&mut ctx.trigger_key);
+        ctx.trigger_key = format!("variables:{trigger}");
+        let report = self.group(ctx, &selected, &BTreeMap::new());
+        ctx.trigger_key = trigger;
+        ctx.hook = old;
+        report
     }
-    Ok(())
+
+    fn primary(
+        &mut self,
+        ctx: &mut ScriptContext,
+        scripts: &[s::StoryScript],
+        watchers: &[s::StoryScript],
+        jumps: &BTreeMap<String, i32>,
+    ) -> UserScriptExecutionV1 {
+        let mut report = self.group(ctx, scripts, jumps);
+        if !report.variables.is_empty() && !watchers.is_empty() {
+            let changed = report.variables.iter().map(|v| v.key.clone()).collect();
+            let sources = scripts
+                .iter()
+                .zip(&report.results)
+                .filter(|(_, r)| r.effects.iter().any(|e| e.variable_change().is_some()))
+                .map(|(i, _)| i.data.logical_id.clone())
+                .collect();
+            let chain = self.variables_changed(ctx, watchers, &changed, &sources);
+            report.results.extend(chain.results);
+            report.duration_ms += chain.duration_ms;
+            for diff in chain.variables {
+                if let Some(prev) = report.variables.iter_mut().find(|v| v.key == diff.key) {
+                    prev.after = diff.after
+                } else {
+                    report.variables.push(diff)
+                }
+            }
+            report.variables.retain(|v| v.before != v.after);
+        }
+        report
+    }
+
+    fn run(&mut self, snap: &mut Snapshot) -> UserScriptExecutionV1 {
+        snap.scripts.retain(|i| !snap.paused && i.enabled && i.approved);
+        self.primary(&mut snap.ctx, &snap.scripts, &snap.watchers, &BTreeMap::new())
+    }
+
+    fn commit(self, tx: &Tx<'_>, snap: &Snapshot, standalone: bool) -> s::Result<()> {
+        let ctx = &snap.ctx;
+        let private = s::is_private_channel(&ctx.channel);
+        for run in self.runs {
+            s::insert_script_run(tx, &ctx.story_id, &run, if private { &snap.audience } else { &[] })?;
+        }
+        let write = |channel: &str, kind: &str, body: String, meta: Value| {
+            let meta = meta.to_string();
+            s::validate_reserved_event_meta(channel, kind, &meta)?;
+            s::append_event(
+                tx,
+                s::AppendEventInput {
+                    story_id: ctx.story_id.clone(),
+                    uid: None,
+                    channel: channel.into(),
+                    kind: kind.into(),
+                    actor_id: if kind == "system" { None } else { snap.persona.clone() },
+                    place: None,
+                    body,
+                    at_ms: Some(ctx.clock_at_ms),
+                    audience_ids: snap.audience.clone(),
+                    meta_json: Some(meta),
+                },
+            )
+        };
+        if standalone && !self.entries.is_empty() {
+            let mut meta = json!({"varScope":"story_public","scriptEffects":self.entries});
+            if private {
+                meta["varScope"] = "audience".into();
+                meta["varChannel"] = json!(ctx.channel);
+            }
+            write("notice:variables", variables::KIND, String::new(), meta)?;
+        }
+        for text in self.narrations {
+            write(&ctx.channel, "system", text, json!({"scriptNarrate":true}))?;
+        }
+        Ok(())
+    }
 }
 
-async fn run_scripts_optimistic(store: &StoryStore, req: Request) -> s::Result<UserScriptExecutionV1> {
-    for attempt in 0..2 {
+const STALE: s::StoryCoreError = s::StoryCoreError::Domain("STALE_SCRIPT_EXECUTION");
+
+async fn optimistic<T: Send + 'static, P: Send + 'static>(
+    store: &StoryStore,
+    req: Request,
+    evaluate: impl Fn(&mut Snapshot, &mut EffectBundle) -> s::Result<P>,
+    write: impl Fn(&Tx<'_>, &Snapshot, EffectBundle, P) -> s::Result<T> + Send + Sync + 'static,
+) -> s::Result<T> {
+    let write = std::sync::Arc::new(write);
+    for _ in 0..2 {
         let read = req.clone();
-        let (snap, sample_real_at_ms) = store
+        let (mut snap, sample) = store
             .db
             .execute_read(move |tx| {
                 let sample = s::now_ms();
                 Ok((snapshot(tx, &read, sample)?, sample))
             })
             .await?;
-        if req.hook == ScriptHook::Manual && (snap.paused || snap.scripts.iter().any(|i| !i.approved || !i.enabled)) {
-            return Err(s::StoryCoreError::Domain("SCRIPT_NOT_APPROVED"));
-        }
-        let report = evaluate(&snap, false);
+        let mut effects = EffectBundle::default();
+        let prepared = evaluate(&mut snap, &mut effects)?;
         let check = req.clone();
-        let committed = store
+        let write = write.clone();
+        if let Some(value) = store
             .db
             .execute_write(move |tx| {
-                if snapshot(tx, &check, sample_real_at_ms)?.fingerprint != snap.fingerprint {
+                if snapshot(tx, &check, sample)?.fingerprint != snap.fingerprint {
                     return Ok(None);
                 }
-                // A failed manual call reports its diagnostics directly and leaves no rows.
-                if check.hook != ScriptHook::Manual || report.results.iter().all(|r| r.status == ScriptRunStatus::Ok) {
-                    commit(tx, &snap, &report)?;
-                }
-                Ok(Some(report))
+                write(tx, &snap, effects, prepared).map(Some)
             })
-            .await?;
-        if let Some(report) = committed {
-            return Ok(report);
-        }
-        if attempt == 1 || req.hook == ScriptHook::AfterReply {
-            break;
+            .await?
+        {
+            return Ok(value);
         }
     }
-    Err(s::StoryCoreError::Domain("STALE_SCRIPT_EXECUTION"))
+    Err(STALE)
 }
 
 pub(crate) async fn manual(store: &StoryStore, input: UserScriptRunManualInputV1) -> s::Result<UserScriptExecutionV1> {
     let fence = fence(Some(input.expected_visibility_epoch), Some(input.expected_restore_generation)).map_err(|_| s::INVALID)?;
-    run_scripts_optimistic(
+    optimistic(
         store,
         Request {
             story: input.story_id,
@@ -399,6 +556,18 @@ pub(crate) async fn manual(store: &StoryStore, input: UserScriptRunManualInputV1
             trigger: format!("manual:{}", s::new_id()),
             fence,
             target_seq: None,
+        },
+        |snap, effects| {
+            if snap.paused || snap.scripts.iter().any(|i| !i.approved || !i.enabled) {
+                return Err(s::StoryCoreError::Domain("SCRIPT_NOT_APPROVED"));
+            }
+            Ok(effects.run(snap))
+        },
+        |tx, snap, effects, report| {
+            if report.results.first().is_some_and(|r| r.status == ScriptRunStatus::Ok) {
+                effects.commit(tx, snap, true)?;
+            }
+            Ok(report)
         },
     )
     .await

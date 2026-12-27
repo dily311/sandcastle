@@ -175,7 +175,19 @@ pub fn replay_for_viewers(tx: &Tx<'_>, story: &str, panels: &[Panel], scope: Vis
 
 /// Changes values by hand in a room. In the scene everyone in the story may know them, elsewhere
 /// only the people of that room, the person as played now among them.
+#[cfg(test)]
 pub fn set(tx: &Tx<'_>, story: &str, values: serde_json::Map<String, serde_json::Value>, channel: &str, tainted: &[String]) -> s::Result<()> {
+    set_with_effects(tx, story, values, channel, tainted, &[])
+}
+
+pub fn set_with_effects(
+    tx: &Tx<'_>,
+    story: &str,
+    values: serde_json::Map<String, serde_json::Value>,
+    channel: &str,
+    tainted: &[String],
+    entries: &[serde_json::Value],
+) -> s::Result<()> {
     let record = s::story(tx, story)?;
     if tainted.iter().any(|k| !values.contains_key(k)) {
         return Err(s::INVALID);
@@ -198,6 +210,10 @@ pub fn set(tx: &Tx<'_>, story: &str, values: serde_json::Map<String, serde_json:
     } else {
         return Err(s::INVALID);
     };
+    if !entries.is_empty() {
+        meta["scriptEffects"] = serde_json::json!(entries);
+        s::validate_reserved_event_meta(CHANNEL, KIND, &meta.to_string())?;
+    }
     if !tainted.is_empty() {
         meta["varTaintedKeys"] = serde_json::json!(tainted);
     }

@@ -94,7 +94,14 @@ impl<'a> HookExecution<'a> {
         self.run_with_budget(script, Duration::from_millis(50))
     }
 
+    /// A single date shares one budget and overlay, even when scripts have different credit histories.
+    pub fn run_for_jump(&mut self, script: &StoryScriptData, days: i32) -> Execution {
+        self.execute(script, Duration::from_millis(50), days)
+    }
     fn run_with_budget(&mut self, script: &StoryScriptData, budget: Duration) -> Execution {
+        self.execute(script, budget, self.ctx.jump_days)
+    }
+    fn execute(&mut self, script: &StoryScriptData, budget: Duration, jump_days: i32) -> Execution {
         use ScriptRunStatus::{Cancelled, Denied, Error, Skipped, Timeout};
         let start = Instant::now();
         self.count += 1;
@@ -118,6 +125,7 @@ impl<'a> HookExecution<'a> {
         }
         let mut vm = Vm {
             ctx: self.ctx,
+            jump_days,
             permissions: &script.permissions,
             vars: self.vars.clone(),
             scopes: vec![Locals::new()],
@@ -181,6 +189,7 @@ impl<'a> HookExecution<'a> {
 }
 
 struct Vm<'a> {
+    jump_days: i32,
     ctx: &'a ScriptContext,
     permissions: &'a ScriptPermissions,
     vars: VariableState,
@@ -350,8 +359,11 @@ impl Vm<'_> {
                     .rem_euclid(1440);
                     format!("{:02}:{:02}", m / 60, m % 60)
                 }
+                "input" if ctx.hook == ScriptHook::BeforeSend => ctx.reply_text.clone(),
+                "prevplace" => ctx.prev_place.clone(),
+                "deltams" => ctx.delta_ms.to_string(),
                 "dayspassed" => ctx.days_passed.to_string(),
-                "jumpdays" => ctx.jump_days.to_string(),
+                "jumpdays" => self.jump_days.to_string(),
                 _ => src[before.len()..src.len() - after.len()].to_owned(),
             };
             if out.len() + value.len() > 16384 {

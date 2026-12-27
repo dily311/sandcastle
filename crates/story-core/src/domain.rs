@@ -428,6 +428,15 @@ pub fn story(tx: &Transaction<'_>, id: &str) -> Result<StoryRecord> {
 }
 
 pub fn create_story(tx: &Transaction<'_>, x: CreateStoryInput) -> Result<StoryRecord> {
+    create_story_at(tx, x, now_ms())
+}
+
+/// A fixed anchor allows optimistic projection of an explicitly scripted new story.
+pub fn create_story_at(
+    tx: &Transaction<'_>,
+    x: CreateStoryInput,
+    sample: i64,
+) -> Result<StoryRecord> {
     if let Some(id) = &x.persona_id {
         person_name(tx, id)?;
     }
@@ -445,7 +454,7 @@ pub fn create_story(tx: &Transaction<'_>, x: CreateStoryInput) -> Result<StoryRe
             x.initial_clock_at_ms,
             x.clock_cap_hours,
             x.meta_json,
-            now_ms(),
+            sample,
         ],
         story_row,
     )?;
@@ -464,9 +473,15 @@ pub fn create_story(tx: &Transaction<'_>, x: CreateStoryInput) -> Result<StoryRe
             "UPDATE story SET meta_json=? WHERE id=?",
             params![meta, record.id],
         )?;
-        return story(tx, &record.id);
     }
-    Ok(record)
+    if crate::user_scripts_installed(tx)? {
+        crate::set_initial_clock(
+            tx,
+            &record.id,
+            &crate::ClockState::of_story(tx, &record.id)?,
+        )?;
+    }
+    story(tx, &record.id)
 }
 
 pub fn list_stories(tx: &Transaction<'_>, deleted: bool) -> Result<Vec<StoryRecord>> {
@@ -478,28 +493,85 @@ pub fn list_stories(tx: &Transaction<'_>, deleted: bool) -> Result<Vec<StoryReco
 }
 
 pub fn set_clock(tx: &Transaction<'_>, x: SetClockInput) -> Result<StoryClockSnapshot> {
-    let c = story(tx, &x.story_id)?.clock;
+    set_clock_with_effects(tx, x, now_ms(), &[], &[])
+}
+
+/// Apply the clock and its script journal to one immutable checkpoint. The caller
+/// supplies the same real-time sample used to evaluate the transition.
+pub fn set_clock_with_effects(
+    tx: &Transaction<'_>,
+    x: SetClockInput,
+    sample: i64,
+    entries: &[serde_json::Value],
+    audience: &[String],
+) -> Result<StoryClockSnapshot> {
+    let old = story(tx, &x.story_id)?;
+    let c = &old.clock;
     let cap = if x.clear_story_cap == Some(true) {
         None
     } else {
         x.story_cap_hours.or(c.story_cap_hours)
     };
+    let at = x
+        .clock_at_ms
+        .unwrap_or_else(|| effective_clock(c, sample).0);
     bump_revision(tx)?;
-    Ok(tx
-        .query_row(
-            "UPDATE story SET clock_driver=?2,clock_at=?3,clock_paused=?4,clock_cap_hours=?5,
- clock_anchor_real_at=CASE WHEN ?2='realtime' THEN ?6 END,updated_at=?6 WHERE id=?1 RETURNING *",
-            params![
-                x.story_id,
-                x.driver.unwrap_or(c.driver),
-                x.clock_at_ms.unwrap_or(c.effective_clock_at_ms),
-                x.paused.unwrap_or(c.paused),
-                cap,
-                now_ms()
-            ],
-            story_row,
-        )?
-        .clock)
+    let updated = tx.query_row(
+        "UPDATE story SET clock_driver=?2,clock_at=?3,clock_paused=?4,clock_cap_hours=?5,
+ clock_anchor_real_at=CASE WHEN ?2='realtime' THEN ?6 END,updated_at=?7 WHERE id=?1 RETURNING *",
+        params![
+            x.story_id,
+            x.driver.as_ref().unwrap_or(&c.driver),
+            at,
+            x.paused.unwrap_or(c.paused),
+            cap,
+            sample,
+            now_ms()
+        ],
+        story_row,
+    )?;
+    if crate::user_scripts_installed(tx)? {
+        let offset = crate::calendar_offset(tx, &x.story_id)?;
+        let mut checkpoint = crate::ClockState::of_story(tx, &x.story_id)?.checkpoint(offset);
+        let meta: serde_json::Value = serde_json::from_str(&old.meta_json).map_err(|_| INVALID)?;
+        if !meta["initialClockSnapshot"].is_object()
+            && !crate::has_clock_checkpoints(tx, &x.story_id, None)?
+        {
+            checkpoint["prevClockSnapshot"] = crate::ClockState {
+                driver: c.driver.clone(),
+                clock_at_ms: c.stored_clock_at_ms,
+                anchor_real_at_ms: c.anchor_real_at_ms,
+                paused: c.paused,
+                cap_hours: c.story_cap_hours.map(i64::from),
+            }
+            .checkpoint(offset);
+        }
+        let mut meta = serde_json::json!({"varScope":"story_public","clockSnapshot":checkpoint});
+        let kind = if entries.is_empty() {
+            "clock"
+        } else {
+            meta["scriptEffects"] = serde_json::json!(entries);
+            "variables"
+        };
+        let meta = meta.to_string();
+        crate::validate_reserved_event_meta("notice:variables", kind, &meta)?;
+        crate::append_event(
+            tx,
+            crate::AppendEventInput {
+                story_id: x.story_id,
+                uid: None,
+                channel: "notice:variables".into(),
+                kind: kind.into(),
+                actor_id: None,
+                place: None,
+                body: String::new(),
+                at_ms: Some(at),
+                audience_ids: audience.to_vec(),
+                meta_json: Some(meta),
+            },
+        )?;
+    }
+    Ok(updated.clock)
 }
 
 /// Branches at `fork_seq`, or after everything the story holds, hidden bookkeeping included.

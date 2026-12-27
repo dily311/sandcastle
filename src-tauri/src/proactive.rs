@@ -535,7 +535,7 @@ impl ProactiveDeliverExecutor {
         };
         let (e, fence) = e;
         store.note_task_epoch(&task.id, fence.visibility_epoch);
-        let prepared = prompt::prepare_directed(store, generation_spec(&e)?, direction(store, &e.story, &e.kind).await?).await?;
+        let mut prepared = prompt::prepare_directed(store, generation_spec(&e)?, direction(store, &e.story, &e.kind).await?).await?;
         let adapter = adapter(store, &prepared.profile, prepared.key.as_deref()).map_err(provider_error)?;
         let key = format!("attempt:{}", ctx.attempt_id);
         let reserve = key.clone();
@@ -544,6 +544,7 @@ impl ProactiveDeliverExecutor {
         let estimate = prepared.estimate;
         let claim = e.clone();
         let attempt = ctx.attempt_id.clone();
+        let reservation;
         {
             let _guard = store.coordinator.lock(coord).await;
             if ctx.is_cancelled() {
@@ -554,36 +555,44 @@ impl ProactiveDeliverExecutor {
             let result = db
                 .execute_control_write(move |tx| {
                     let now = Utc::now();
+                    let start = tx.total_changes();
                     let e = claim;
                     if fence.check(tx).is_err() {
-                        return Ok(Some("authorization_changed"));
+                        return Ok(Err("authorization_changed"));
                     }
                     if let Some(reason) = q::live_gate(tx, &e, wall_clock(now.timestamp_millis()))? {
-                        return Ok(Some(reason));
+                        return Ok(Err(reason));
                     }
                     apply_rollover(tx, &e.story, epoch, rollover)?;
                     BudgetLedger::reserve(tx, &e.profile, &reserve, "proactive_contact", estimate, now).map_err(provider_error)?;
-                    Ok(None)
+                    Ok(Ok((start, tx.total_changes())))
                 })
                 .await;
-            let skip = match result {
-                Err(Domain(code @ ("BUDGET_EXCEEDED" | "PROVIDER_MANUAL_ONLY" | "CACHE_EPOCH_CHANGED"))) => Some(code),
+            let gate = match result {
+                Err(Domain(code @ ("BUDGET_EXCEEDED" | "PROVIDER_MANUAL_ONLY" | "CACHE_EPOCH_CHANGED"))) => Err(code),
                 other => other?,
             };
-            if let Some(reason) = skip {
-                if ctx.is_cancelled() {
-                    end(store, e.id, "cancelled", "").await?;
-                    return Ok(ExecutorOutcome::Cancelled);
+            reservation = match gate {
+                Ok(changes) => changes,
+                Err(reason) => {
+                    if ctx.is_cancelled() {
+                        end(store, e.id, "cancelled", "").await?;
+                        return Ok(ExecutorOutcome::Cancelled);
+                    }
+                    let result = db.execute_control_write(move |tx| complete(tx, &e, &attempt, None, Some(reason), 0)).await?;
+                    return finish(ctx, result).await;
                 }
-                let result = db.execute_control_write(move |tx| complete(tx, &e, &attempt, None, Some(reason), 0)).await?;
-                return finish(ctx, result).await;
-            }
+            };
         }
         if let Err(err) = ctx.authorize_dispatch().await {
             let _guard = store.coordinator.lock(coord).await;
             reconcile(db, &ctx.attempt_id, Some(DispatchState::NotDispatched)).await?;
             end(store, e.id, if ctx.is_cancelled() { "cancelled" } else { "failed" }, err.code()).await?;
             return Err(Domain(err.code()));
+        }
+        if let Err(err) = dispatch_scripts(store, &mut prepared, &ctx.attempt_id, reservation, fence).await {
+            end(store, e.id, "failed", err.code()).await?;
+            return Err(err);
         }
         let Reply {
             text,

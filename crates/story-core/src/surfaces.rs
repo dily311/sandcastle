@@ -590,7 +590,7 @@ pub(crate) fn fork_surfaces(
 /// The kind of event that says its actor was told the story up to there.
 pub const CAUGHT_UP: &str = "caught_up";
 /// Kinds that keep the books of a story and are not something that happened in it.
-pub const BOOKKEEPING: [&str; 4] = ["variables", CAUGHT_UP, "chapter", "illustration"];
+pub const BOOKKEEPING: [&str; 5] = ["variables", "clock", CAUGHT_UP, "chapter", "illustration"];
 
 /// Who was told the scenes they were not in, and how far.
 #[derive(Default)]
@@ -680,6 +680,7 @@ pub fn authorized_history(
     Ok(out)
 }
 
+#[derive(Clone)]
 pub struct Handoff {
     pub story_id: String,
     pub from: String,

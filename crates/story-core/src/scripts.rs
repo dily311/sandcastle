@@ -92,13 +92,36 @@ pub fn upsert_story_script(
     owner: &str,
     input: StoryScriptInput,
 ) -> Result<StoryScript> {
+    save_story_script(tx, owner, input, new_id(), now_ms())
+}
+
+/// The projected and committed story must use the same physical ids for sort ties.
+pub fn insert_initial_script(
+    tx: &Transaction<'_>,
+    owner: &str,
+    input: StoryScriptInput,
+    id: String,
+    now: i64,
+) -> Result<StoryScript> {
+    if input.id.is_some() {
+        return Err(INVALID);
+    }
+    save_story_script(tx, owner, input, id, now)
+}
+
+fn save_story_script(
+    tx: &Transaction<'_>,
+    owner: &str,
+    input: StoryScriptInput,
+    fresh_id: String,
+    now: i64,
+) -> Result<StoryScript> {
     story(tx, owner)?;
     input.data.validate().map_err(|_| INVALID)?;
     if input.name.trim().is_empty() {
         return Err(INVALID);
     }
     let data = serde_json::to_string(&input.data).map_err(|_| INVALID)?;
-    let now = now_ms();
     let id = if let Some(id) = input.id {
         let previous = definition(tx, owner, &id)?;
         if previous.data.logical_id != input.data.logical_id {
@@ -114,7 +137,7 @@ pub fn upsert_story_script(
         )?;
         id
     } else {
-        let id = new_id();
+        let id = fresh_id;
         tx.execute(
             "INSERT INTO library_items(id,kind,scope,scope_id,name,enabled,sort_order,order_key,data_json,raw_json,created_at,updated_at)
              VALUES(?1,?2,'story',?3,?4,?5,?6,?1,?7,'{}',?8,?8)",
@@ -464,7 +487,12 @@ impl ClockState {
         json!({"driver":self.driver,"clockAtMs":self.clock_at_ms,"anchorRealAtMs":self.anchor_real_at_ms,
             "paused":self.paused,"capHours":self.cap_hours})
     }
-    fn of_story(tx: &Transaction<'_>, id: &str) -> Result<Self> {
+    pub fn checkpoint(&self, offset: i32) -> Value {
+        let mut value = self.to_json();
+        value["calendarOffsetMinutes"] = json!(offset);
+        value
+    }
+    pub(crate) fn of_story(tx: &Transaction<'_>, id: &str) -> Result<Self> {
         Ok(tx.query_row(
             "SELECT clock_driver,clock_at,clock_anchor_real_at,clock_paused,clock_cap_hours FROM story WHERE id=?",
             [id],
@@ -638,10 +666,20 @@ pub fn apply_clock(tx: &Transaction<'_>, story: &str, clock: &ClockState) -> Res
     Ok(true)
 }
 
+pub fn calendar_offset(tx: &Transaction<'_>, story: &str) -> Result<i32> {
+    i32::try_from(
+        story_meta(tx, story)?
+            .get("calendarOffsetMinutes")
+            .and_then(Value::as_i64)
+            .unwrap_or_default(),
+    )
+    .map_err(|_| INVALID)
+}
+
 pub fn set_initial_clock(tx: &Transaction<'_>, story: &str, clock: &ClockState) -> Result<()> {
     tx.execute(
         "UPDATE story SET meta_json=json_set(meta_json,'$.initialClockSnapshot',json(?2)) WHERE id=?1",
-        params![story, clock.to_json().to_string()],
+        params![story, clock.checkpoint(calendar_offset(tx,story)?).to_string()],
     )?;
     Ok(())
 }

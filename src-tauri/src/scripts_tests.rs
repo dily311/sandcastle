@@ -506,3 +506,6 @@ async fn scripts_preview_approval_realtime_commit_and_visibility() {
         .await
         .unwrap();
 }
+
+#[path = "scripts_hooks_tests.rs"]
+mod hooks;

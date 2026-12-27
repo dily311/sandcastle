@@ -129,6 +129,7 @@ pub fn run() {
     panic_log::install_earliest(early_dir.as_deref());
     let early_dir_for_setup = early_dir.clone();
 
+    // The shared registry includes user_script_before_send_v1 for both IPC and binding export.
     let specta = ipc::specta_builder();
     let builder = tauri::Builder::default();
     #[cfg(target_os = "android")]

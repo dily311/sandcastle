@@ -24,6 +24,34 @@ pub struct CacheDiagnostics {
     pub break_reason: Option<String>,
 }
 
+impl PromptZones {
+    /// Optional scripts use only the room left after history, recall and output
+    /// have been reserved. Never evict or re-plan the cacheable prefix.
+    pub fn append_script_prompt(
+        &mut self,
+        text: &str,
+        counter: TokenCounter,
+        diag: &mut CacheDiagnostics,
+        available: u32,
+    ) -> bool {
+        if text.is_empty() {
+            return true;
+        }
+        let suffix = format!("\n{text}");
+        let tokens = counter.count(&suffix);
+        if tokens
+            > available
+                .saturating_sub(diag.prefix_tokens)
+                .saturating_sub(diag.dynamic_tokens)
+        {
+            return false;
+        }
+        self.dynamic_context.push_str(&suffix);
+        diag.dynamic_tokens += tokens;
+        true
+    }
+}
+
 impl CacheDiagnostics {
     pub fn new(
         kind: &str,

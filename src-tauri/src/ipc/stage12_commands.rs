@@ -519,7 +519,7 @@ fn parse_clock_delta_ms(arg: &str) -> Option<i64> {
     if rest.len() < 2 {
         return None;
     }
-    let (num_str, unit) = rest.split_at(rest.len() - 1);
+    let (num_str, unit) = rest.split_at_checked(rest.len() - 1)?;
     let value: i64 = num_str.parse().ok()?;
     let unit_ms = match unit {
         "m" | "M" => 60_000i64,
@@ -528,6 +528,34 @@ fn parse_clock_delta_ms(arg: &str) -> Option<i64> {
         _ => return None,
     };
     value.checked_mul(unit_ms)?.checked_mul(sign)
+}
+
+pub(crate) async fn slash_clock(
+    store: &crate::story_store::StoryStore,
+    sid: String,
+    raw: &str,
+    op: Option<String>,
+    fence: s::VisibilityFence,
+) -> s::Result<s::StoryClockSnapshot> {
+    let mut input = s::SetClockInput {
+        story_id: sid,
+        driver: None,
+        clock_at_ms: None,
+        paused: None,
+        story_cap_hours: None,
+        clear_story_cap: Some(false),
+    };
+    let delta = parse_clock_delta_ms(raw);
+    match raw.to_ascii_lowercase().as_str() {
+        "pause" => input.paused = Some(true),
+        "resume" => input.paused = Some(false),
+        _ if delta.is_some() => {}
+        _ => {
+            let ndt = NaiveDateTime::parse_from_str(raw, "%Y-%m-%d %H:%M").map_err(|_| s::INVALID)?;
+            input.clock_at_ms = Some(Utc.from_utc_datetime(&ndt).timestamp_millis());
+        }
+    }
+    crate::script_runtime::change_clock(store, input, delta, op, fence).await
 }
 
 #[tauri::command]
@@ -665,55 +693,7 @@ pub async fn slash_execute_v1(state: State<'_, AppState>, input: SlashExecuteInp
         }
         "clock" => {
             let raw = required(parsed.raw_rest)?;
-            let lower = raw.to_ascii_lowercase();
-            let snap = store
-                .db
-                .execute_write(move |tx| {
-                    let current = s::story(tx, &sid)?.clock;
-                    let req = if lower == "pause" {
-                        s::SetClockInput {
-                            story_id: sid,
-                            driver: None,
-                            clock_at_ms: None,
-                            paused: Some(true),
-                            story_cap_hours: None,
-                            clear_story_cap: Some(false),
-                        }
-                    } else if lower == "resume" {
-                        s::SetClockInput {
-                            story_id: sid,
-                            driver: None,
-                            clock_at_ms: None,
-                            paused: Some(false),
-                            story_cap_hours: None,
-                            clear_story_cap: Some(false),
-                        }
-                    } else if let Some(delta) = parse_clock_delta_ms(&raw) {
-                        s::SetClockInput {
-                            story_id: sid,
-                            driver: None,
-                            clock_at_ms: Some(current.effective_clock_at_ms.saturating_add(delta)),
-                            paused: None,
-                            story_cap_hours: None,
-                            clear_story_cap: Some(false),
-                        }
-                    } else if let Ok(ndt) = NaiveDateTime::parse_from_str(&raw, "%Y-%m-%d %H:%M") {
-                        let ts = Utc.from_utc_datetime(&ndt).timestamp_millis();
-                        s::SetClockInput {
-                            story_id: sid,
-                            driver: None,
-                            clock_at_ms: Some(ts),
-                            paused: None,
-                            story_cap_hours: None,
-                            clear_story_cap: Some(false),
-                        }
-                    } else {
-                        return Err(s::INVALID);
-                    };
-                    s::set_clock(tx, req)
-                })
-                .await
-                .map_err(|e| track(&state, e))?;
+            let snap = slash_clock(&store, sid, &raw, input.clock_op_id, fence).await.map_err(|e| track(&state, e))?;
             Ok(SlashExecuteResultV1 {
                 command: cmd,
                 handled: true,
