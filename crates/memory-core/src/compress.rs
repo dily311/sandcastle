@@ -95,7 +95,7 @@ pub fn plan(tx: &Transaction<'_>, scope: Scope) -> Result<Plan> {
         start,
         end,
     } = &scope;
-    s::story(tx, story)?;
+    let persona = s::active_persona(tx, story)?;
     if !matches!(tier, 2 | 3) || *start < 1 || start > end || *end > s::tip_seq(tx, story)? {
         return Err(INVALID);
     }
@@ -159,6 +159,14 @@ pub fn plan(tx: &Transaction<'_>, scope: Scope) -> Result<Plan> {
         let ids = witnesses(tx, source_kind, &v.id)?;
         if ids.is_empty() || seqs.is_empty() {
             return Err(INVALID);
+        }
+        // Each group of witnesses is summarized only for the person as played now, when they were among them.
+        let mut private = false;
+        for seq in &seqs {
+            private |= s::is_private_channel(&s::winner(tx, story, *seq)?.channel);
+        }
+        if private && !persona.as_ref().is_some_and(|p| ids.contains(p)) {
+            continue;
         }
         let (inputs, events) = groups.entry(ids).or_default();
         inputs.push(Source(

@@ -24,7 +24,7 @@
 	});
 	async function load() {
 		try {
-			now = await app.commands.storyVariablesV1(story.id, null);
+			now = await app.commands.storyVariablesV1(story.id, null, null);
 		} catch (error) {
 			showError(t("error.load"), error);
 		}
@@ -42,7 +42,7 @@
 	};
 	async function set(key: string, next: unknown) {
 		try {
-			now = await app.commands.storyVariablesSetV1(story.id, [{ key, valueJson: JSON.stringify(next) }]);
+			now = await app.commands.storyVariablesSetV1(story.id, [{ key, valueJson: JSON.stringify(next) }], null, null, null, null);
 			app.touch();
 		} catch (error) {
 			showError(t("error.save"), error);

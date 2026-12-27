@@ -18,6 +18,11 @@ pub struct StartMemoryExtractInputV1 {
     pub start_seq: Option<String>,
     pub end_seq: Option<String>,
     pub include_episode: bool,
+    /// What the caller last saw of who may see what. Admission pins what holds then.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expected_visibility_epoch: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expected_restore_generation: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
@@ -33,6 +38,11 @@ pub struct StartMemoryCompressInputV1 {
     pub profile_id: String,
     pub model_override: Option<String>,
     pub title_hint: Option<String>,
+    /// What the caller last saw of who may see what. Admission pins what holds then.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expected_visibility_epoch: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expected_restore_generation: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]

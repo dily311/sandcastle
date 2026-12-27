@@ -150,18 +150,23 @@ pub async fn story_create_v1(state: State<'_, AppState>, input: CreateStoryInput
 pub async fn story_list_v1(state: State<'_, AppState>, include_deleted: bool) -> Result<Vec<StoryRecordV1>, IpcErrorV1> {
     let store = ready(&state)?;
 
-    let result = store
+    let (result, epoch) = store
         .db
-        .execute_read(move |tx| s::list_stories(tx, include_deleted))
+        .execute_read(move |tx| Ok((s::list_stories(tx, include_deleted)?, s::current_visibility_epoch(tx)?)))
         .await
         .map_err(|err| track(&state, err))?;
-    convert_all(result)
+    let mut stories: Vec<StoryRecordV1> = convert_all(result)?;
+    for story in &mut stories {
+        story.visibility_epoch = Some(epoch.to_string());
+    }
+    Ok(stories)
 }
 
 #[tauri::command]
 #[specta::specta]
 pub async fn story_append_event_v1(state: State<'_, AppState>, input: AppendEventInputV1) -> Result<EventRecordV1, IpcErrorV1> {
     let store = ready(&state)?.operation().await;
+    let fence = super::fence(input.expected_visibility_epoch, input.expected_restore_generation)?;
     let x = s::AppendEventInput {
         story_id: required(input.story_id)?,
         uid: normalize_optional_id(input.uid),
@@ -176,7 +181,12 @@ pub async fn story_append_event_v1(state: State<'_, AppState>, input: AppendEven
     };
     let result = store
         .db
-        .execute_write(move |tx| s::append_event(tx, x))
+        .execute_write(move |tx| {
+            fence.check(tx)?;
+            s::guard_generic_event_write(&x.channel, &x.kind, x.meta_json.as_deref())?;
+            s::authorize_write_audience(tx, &x.story_id, &x.channel, x.actor_id.as_deref(), &x.audience_ids)?;
+            s::append_event(tx, x)
+        })
         .await
         .map_err(|err| track(&state, err))?;
     result.try_into()
@@ -186,6 +196,7 @@ pub async fn story_append_event_v1(state: State<'_, AppState>, input: AppendEven
 #[specta::specta]
 pub async fn story_mutate_event_v1(state: State<'_, AppState>, input: MutateEventInputV1) -> Result<EventRecordV1, IpcErrorV1> {
     let store = ready(&state)?.operation().await;
+    let fence = super::fence(input.expected_visibility_epoch, input.expected_restore_generation)?;
     let id = required(input.story_id)?;
     let seq = decimal(input.seq)?;
     let hook = store.hook.clone();
@@ -196,7 +207,11 @@ pub async fn story_mutate_event_v1(state: State<'_, AppState>, input: MutateEven
     };
     let result = store
         .db
-        .execute_write(move |tx| s::mutate_event(tx, hook.as_ref(), &id, seq, op))
+        .execute_write(move |tx| {
+            fence.check(tx)?;
+            s::guard_bookkeeping_mutation(&s::authorize_event_access(tx, &id, seq)?)?;
+            s::mutate_event(tx, hook.as_ref(), &id, seq, op)
+        })
         .await
         .map_err(|err| track(&state, err))?;
     result.try_into()
@@ -228,11 +243,14 @@ pub async fn story_timeline_v1(
 ) -> Result<StoryTimelineV1, IpcErrorV1> {
     let store = ready(&state)?;
     let id = required(story_id)?;
-    let viewers = ids(viewer_ids.unwrap_or_default())?;
+    let viewers = viewer_ids.map(ids).transpose()?;
     let channel = normalize_optional_id(channel);
     let result = store
         .db
-        .execute_read(move |tx| s::timeline(tx, &id, channel.as_deref(), &viewers, limit))
+        .execute_read(move |tx| {
+            let sight = s::authorize_visibility_scope(tx, &id, channel.as_deref(), viewers.as_deref())?;
+            s::timeline_for(tx, &id, &sight, limit)
+        })
         .await
         .map_err(|err| track(&state, err))?;
     result.try_into()
@@ -249,11 +267,14 @@ pub async fn story_search_v1(
 ) -> Result<Vec<EventRecordV1>, IpcErrorV1> {
     let store = ready(&state)?;
     let id = required(story_id)?;
-    let viewers = ids(viewer_ids.unwrap_or_default())?;
+    let viewers = viewer_ids.map(ids).transpose()?;
     let query = required(query)?;
     let result = store
         .db
-        .execute_read(move |tx| s::search(tx, &id, &query, &viewers, limit))
+        .execute_read(move |tx| {
+            let sight = s::authorize_visibility_scope(tx, &id, None, viewers.as_deref())?;
+            s::search_for(tx, &id, &query, &sight, limit)
+        })
         .await
         .map_err(|err| track(&state, err))?;
     convert_all(result)
@@ -263,6 +284,7 @@ pub async fn story_search_v1(
 #[specta::specta]
 pub async fn story_set_clock_v1(state: State<'_, AppState>, input: SetClockInputV1) -> Result<StoryClockSnapshotV1, IpcErrorV1> {
     let store = ready(&state)?.operation().await;
+    let fence = super::fence(input.expected_visibility_epoch, input.expected_restore_generation)?;
     let x = s::SetClockInput {
         story_id: required(input.story_id)?,
         driver: input.driver.map(encode).transpose()?,
@@ -271,7 +293,14 @@ pub async fn story_set_clock_v1(state: State<'_, AppState>, input: SetClockInput
         story_cap_hours: input.story_cap_hours,
         clear_story_cap: input.clear_story_cap,
     };
-    let result = store.db.execute_write(move |tx| s::set_clock(tx, x)).await.map_err(|err| track(&state, err))?;
+    let result = store
+        .db
+        .execute_write(move |tx| {
+            fence.check(tx)?;
+            s::set_clock(tx, x)
+        })
+        .await
+        .map_err(|err| track(&state, err))?;
     result.try_into()
 }
 
@@ -308,6 +337,7 @@ pub async fn story_soft_delete_v1(
     let store = ready(&state)?.operation().await;
     let target_ids = ids(target_ids)?;
     let (deleted_at, permanent) = delete(&store, &encode(target_kind)?, &target_ids).await.map_err(|err| track(&state, err))?;
+    store.refresh_visibility_epoch().await;
     Ok(SoftDeleteResultV1 {
         target_ids,
         target_kind,

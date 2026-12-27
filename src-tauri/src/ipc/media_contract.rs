@@ -13,6 +13,11 @@ pub struct TranslateInputV1 {
     pub refresh: bool,
     /// The story they are from, whose preset may have its own instructions.
     pub story_id: Option<String>,
+    /// What the caller last saw of who may see what. A change since stops the call.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expected_visibility_epoch: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expected_restore_generation: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
@@ -22,6 +27,16 @@ pub struct SpeechInputV1 {
     /// Uses `voice` in this person's `metaJson`.
     pub person_id: Option<String>,
     pub voice: Option<String>,
+    /// The story and room the words were said in. Speech of a room is only made for those who were there.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub story_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub channel: Option<String>,
+    /// What the caller last saw of who may see what. A change since stops the call.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expected_visibility_epoch: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expected_restore_generation: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
@@ -42,6 +57,11 @@ pub struct ImageGenerateInputV1 {
     /// With `after_seq`, also places the picture under that message.
     pub story_id: Option<String>,
     pub after_seq: Option<String>,
+    /// What the caller last saw of who may see what. A change since stops the call.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expected_visibility_epoch: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expected_restore_generation: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
@@ -67,4 +87,9 @@ pub struct AsideInputV1 {
     pub with_story: bool,
     pub profile_id: String,
     pub model_override: Option<String>,
+    /// What the caller last saw of who may see what. A change since stops the call.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expected_visibility_epoch: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expected_restore_generation: Option<String>,
 }

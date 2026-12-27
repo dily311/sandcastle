@@ -40,6 +40,11 @@ pub struct UpdateStoryInputV1 {
     pub meta_json: Option<String>,
     /// An object with the fields that change. The others stay as they are now, and null takes one out.
     pub meta_patch_json: Option<String>,
+    /// What the caller last saw of who may see what. A change since stops the call.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expected_visibility_epoch: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expected_restore_generation: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Type)]
@@ -72,6 +77,11 @@ pub struct MarkThreadReadInputV1 {
     pub thread_id: String,
     pub viewer_id: String,
     pub last_read_seq: Option<String>,
+    /// What the caller last saw of who may see what. A change since stops the call.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expected_visibility_epoch: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expected_restore_generation: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Type)]
@@ -80,6 +90,11 @@ pub struct DeleteAnnotationInputV1 {
     pub story_id: String,
     pub viewer_id: String,
     pub annotation_id: String,
+    /// What the caller last saw of who may see what. A change since stops the call.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expected_visibility_epoch: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expected_restore_generation: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Type)]
@@ -175,6 +190,11 @@ pub struct GenerateActionInputV1 {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub narrator: Option<NarratorV1>,
     pub action: GenerateActionModeV1,
+    /// What the caller last saw of who may see what. A change since stops the call.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expected_visibility_epoch: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expected_restore_generation: Option<String>,
 }
 
 /// JSON payload serialized into `TaskRecordV1.resultText` upon `generate_action_v1` completion.
@@ -288,6 +308,11 @@ pub struct SlashExecuteInputV1 {
     pub audience_ids: Vec<String>,
     pub profile_id: Option<String>,
     pub model_override: Option<String>,
+    /// What the caller last saw of who may see what. A change since stops the call.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expected_visibility_epoch: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expected_restore_generation: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Type)]

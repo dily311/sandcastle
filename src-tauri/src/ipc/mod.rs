@@ -291,6 +291,14 @@ pub fn export_bindings(path: &str) -> Result<(), String> {
         .map_err(|err| format!("failed to export TypeScript bindings to {path}: {err}"))
 }
 
+/// What the caller last saw of who may see what, as decimal strings.
+pub(crate) fn fence(epoch: Option<String>, generation: Option<String>) -> Result<story_core::VisibilityFence, IpcErrorV1> {
+    Ok(story_core::VisibilityFence {
+        visibility_epoch: epoch.map(phase1_commands::decimal).transpose()?,
+        restore_generation: generation.map(phase1_commands::decimal).transpose()?,
+    })
+}
+
 fn require_engine(state: &AppState) -> Result<Arc<TaskManager>, IpcErrorV1> {
     state.engine().ok_or_else(|| {
         let phase = state.lifecycle.current_state();
@@ -375,6 +383,16 @@ pub async fn task_submit_v1(state: State<'_, AppState>, request_id: String, spec
     })
 }
 
+/// One task as the person as played now may see it.
+async fn seen_task(store: &crate::story_store::StoryStore, task: task_core::TaskRecord) -> TaskRecordV1 {
+    let access = store.task_access(vec![task.clone()]).await;
+    let seen = access.get(&task.id).cloned().unwrap_or(convert::TaskAccess {
+        effective_story_id: None,
+        open: !task.scope_key.starts_with("story:"),
+    });
+    convert::from_task_seen(task, &seen)
+}
+
 async fn task_operation(state: &AppState) -> Option<crate::story_store::StoryStore> {
     Some(state.store.get()?.operation().await)
 }
@@ -401,7 +419,25 @@ pub async fn task_cancel_v1(state: State<'_, AppState>, task_id: String, expecte
     if let (Some(store), task_core::CancelOutcome::Cancelled { task, .. }) = (operation.as_ref(), &outcome) {
         crate::generation::proactive::cancelled(store, task).await?;
     }
-    Ok(convert::from_cancel_outcome(outcome))
+    let mut out = convert::from_cancel_outcome(outcome.clone());
+    if let Some(store) = &operation {
+        let task = match &outcome {
+            task_core::CancelOutcome::Cancelled { task, .. }
+            | task_core::CancelOutcome::AlreadyTerminal { task, .. }
+            | task_core::CancelOutcome::AlreadyInterrupted { task } => Some(task.clone()),
+            _ => None,
+        };
+        if let Some(task) = task {
+            let seen = seen_task(store, task).await;
+            match &mut out {
+                CancelOutcomeV1::Cancelled { task } | CancelOutcomeV1::AlreadyTerminal { task, .. } | CancelOutcomeV1::AlreadyInterrupted { task } => {
+                    *task = seen
+                }
+                _ => {}
+            }
+        }
+    }
+    Ok(out)
 }
 
 #[tauri::command]
@@ -418,7 +454,10 @@ pub async fn task_resume_v1(state: State<'_, AppState>, task_id: String, expecte
         .resume(&task_id, ver, acknowledge_risk)
         .await
         .map_err(|err| map_and_track_degraded(&state, err))?;
-    Ok(convert::from_task(task))
+    match &operation {
+        Some(store) => Ok(seen_task(store, task).await),
+        None => Ok(convert::from_task(task)),
+    }
 }
 
 #[tauri::command]
@@ -431,6 +470,7 @@ pub async fn task_dismiss_v1(state: State<'_, AppState>, task_id: String, expect
     let task = engine.dismiss(&task_id, ver).await.map_err(|err| map_and_track_degraded(&state, err))?;
     if let Some(store) = &operation {
         crate::generation::proactive::cancelled(store, &task).await?;
+        return Ok(seen_task(store, task).await);
     }
     Ok(convert::from_task(task))
 }
@@ -441,7 +481,12 @@ pub async fn task_snapshot_v1(state: State<'_, AppState>) -> Result<TaskSnapshot
     let engine = require_engine(&state)?;
     let snap = engine.snapshot().await.map_err(|err| map_and_track_degraded(&state, err))?;
     let session_id = state.lifecycle.snapshot_meta().session_id.unwrap_or_default();
-    Ok(convert::from_snapshot(snap, session_id))
+    let Some(store) = state.store.get() else {
+        return Ok(convert::from_snapshot(snap, session_id));
+    };
+    let epoch = store.refresh_visibility_epoch().await;
+    let access = store.task_access(snap.tasks.clone()).await;
+    Ok(convert::from_snapshot_seen(snap, session_id, &access, epoch))
 }
 
 #[tauri::command]

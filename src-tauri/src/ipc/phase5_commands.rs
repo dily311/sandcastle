@@ -104,6 +104,7 @@ pub async fn surface_set_era_v1(_state: State<'_, AppState>, _input: SetStoryEra
 #[specta::specta]
 pub async fn surface_upsert_thread_v1(_state: State<'_, AppState>, _input: UpsertThreadInputV1) -> Result<StoryThreadV1, IpcErrorV1> {
     let x = _input;
+    let fence = super::fence(x.expected_visibility_epoch, x.expected_restore_generation)?;
     let input = s::ThreadInput {
         id: x.id,
         story_id: x.story_id,
@@ -118,7 +119,14 @@ pub async fn surface_upsert_thread_v1(_state: State<'_, AppState>, _input: Upser
             .operation()
             .await
             .db
-            .execute_write(move |tx| s::upsert_thread(tx, input))
+            .execute_write(move |tx| {
+                fence.check(tx)?;
+                if input.channel.starts_with("notice:") {
+                    return Err(s::INVALID);
+                }
+                s::authorize_room_audience(tx, &input.story_id, &input.participants)?;
+                s::upsert_thread(tx, input)
+            })
             .await
             .map_err(|e| track(&_state, e))?,
     )
@@ -129,7 +137,10 @@ pub async fn surface_upsert_thread_v1(_state: State<'_, AppState>, _input: Upser
 pub async fn surface_list_threads_v1(_state: State<'_, AppState>, _story_id: String, _viewer_id: String) -> Result<Vec<StoryThreadV1>, IpcErrorV1> {
     ready(&_state)?
         .db
-        .execute_read(move |tx| s::list_threads(tx, &_story_id, &_viewer_id))
+        .execute_read(move |tx| {
+            s::authorize_viewer(tx, &_story_id, &_viewer_id)?;
+            s::list_threads(tx, &_story_id, &_viewer_id)
+        })
         .await
         .map_err(|e| track(&_state, e))?
         .into_iter()
@@ -141,6 +152,7 @@ pub async fn surface_list_threads_v1(_state: State<'_, AppState>, _story_id: Str
 #[specta::specta]
 pub async fn surface_handoff_to_scene_v1(_state: State<'_, AppState>, _input: SceneHandoffInputV1) -> Result<SceneHandoffResultV1, IpcErrorV1> {
     let x = _input;
+    let fence = super::fence(x.expected_visibility_epoch.clone(), x.expected_restore_generation.clone())?;
     let from_channel = x.from_channel.clone();
     let input = s::Handoff {
         story_id: x.story_id,
@@ -153,10 +165,16 @@ pub async fn surface_handoff_to_scene_v1(_state: State<'_, AppState>, _input: Sc
         confirm: x.confirm,
     };
     let db = &ready(&_state)?.operation().await.db;
+    let checked = move |tx: &s::StoryTransaction<'_>, input: s::Handoff| {
+        fence.check(tx)?;
+        s::authorize_visibility_scope(tx, &input.story_id, Some(&input.from), None)?;
+        s::authorize_room_audience(tx, &input.story_id, &input.audience)?;
+        s::handoff(tx, input)
+    };
     let (events, handoff_summary, bridge) = if x.confirm {
-        db.execute_write(move |tx| s::handoff(tx, input)).await
+        db.execute_write(move |tx| checked(tx, input)).await
     } else {
-        db.execute_read(move |tx| s::handoff(tx, input)).await
+        db.execute_read(move |tx| checked(tx, input)).await
     }
     .map_err(|e| track(&_state, e))?;
     Ok(SceneHandoffResultV1 {
@@ -174,7 +192,10 @@ pub async fn read_view_get_v1(_state: State<'_, AppState>, _input: ReadViewQuery
     let x = _input.clone();
     let snap = ready(&_state)?
         .db
-        .execute_read(move |tx| rv::snapshot(tx, &x.story_id, &x.viewer_id))
+        .execute_read(move |tx| {
+            s::authorize_viewer(tx, &x.story_id, &x.viewer_id)?;
+            rv::snapshot(tx, &x.story_id, &x.viewer_id)
+        })
         .await
         .map_err(|e| track(&_state, e))?;
     let mut chapters = vec![];
@@ -220,6 +241,7 @@ pub async fn read_view_get_v1(_state: State<'_, AppState>, _input: ReadViewQuery
 #[specta::specta]
 pub async fn read_annotation_upsert_v1(_state: State<'_, AppState>, _input: UpsertReadAnnotationInputV1) -> Result<ReadAnnotationV1, IpcErrorV1> {
     let x = _input;
+    let fence = super::fence(x.expected_visibility_epoch, x.expected_restore_generation)?;
     let a = rv::Annotation {
         id: x.id.unwrap_or_else(s::new_id),
         story: x.story_id,
@@ -238,7 +260,12 @@ pub async fn read_annotation_upsert_v1(_state: State<'_, AppState>, _input: Upse
             .operation()
             .await
             .db
-            .execute_write(move |tx| rv::annotate(tx, a))
+            .execute_write(move |tx| {
+                fence.check(tx)?;
+                s::authorize_viewer(tx, &a.story, &a.viewer)?;
+                s::authorize_event_access(tx, &a.story, a.seq)?;
+                rv::annotate(tx, a)
+            })
             .await
             .map_err(|e| track(&_state, e))?,
     )
@@ -249,11 +276,16 @@ pub async fn read_annotation_upsert_v1(_state: State<'_, AppState>, _input: Upse
 pub async fn read_progress_set_v1(_state: State<'_, AppState>, _input: SetReadProgressInputV1) -> Result<ReadProgressV1, IpcErrorV1> {
     let x = _input.clone();
     let seq = decimal(x.last_read_seq)?;
+    let fence = super::fence(x.expected_visibility_epoch.clone(), x.expected_restore_generation.clone())?;
     let p = ready(&_state)?
         .operation()
         .await
         .db
-        .execute_write(move |tx| rv::set_progress(tx, &x.story_id, &x.viewer_id, seq, x.chapter_index))
+        .execute_write(move |tx| {
+            fence.check(tx)?;
+            s::authorize_viewer(tx, &x.story_id, &x.viewer_id)?;
+            rv::set_progress(tx, &x.story_id, &x.viewer_id, seq, x.chapter_index)
+        })
         .await
         .map_err(|e| track(&_state, e))?;
     Ok(progress(p, &_input.story_id, &_input.viewer_id))

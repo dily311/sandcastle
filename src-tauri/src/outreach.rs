@@ -55,7 +55,7 @@ pub async fn look(store: StoryStore, mgr: Arc<TaskManager>) {
     };
     for story in stories {
         // Nobody asked for it, so its failure is nobody's concern. The task list keeps what went wrong.
-        let _ = ask(&store, &mgr, story).await;
+        let _ = ask(&store, &mgr, story, s::VisibilityFence::default()).await;
     }
 }
 
@@ -100,18 +100,30 @@ fn plan(tx: &Tx<'_>, store: &StoryStore, id: &str) -> s::Result<Option<Plan>> {
 }
 
 /// Gives everyone a week once, then lets one person write if the rules allow it. Tells why a week could not be written.
-pub async fn ask(store: &StoryStore, mgr: &Arc<TaskManager>, story: String) -> s::Result<()> {
+/// Nothing is paid for once who may see what changed since `fence` was taken.
+pub async fn ask(store: &StoryStore, mgr: &Arc<TaskManager>, story: String, fence: s::VisibilityFence) -> s::Result<()> {
     let _one_at_a_time = store.coordinator.lock(&format!("outreach:{story}")).await;
     let (id, own) = (story.clone(), store.clone());
-    let Some(plan) = store.db.execute_read(move |tx| plan(tx, &own, &id)).await? else {
+    let Some((plan, fence)) = store
+        .db
+        .execute_read(move |tx| {
+            let fence = fence.pinned(tx)?;
+            Ok(plan(tx, &own, &id)?.map(|plan| (plan, fence)))
+        })
+        .await?
+    else {
         return Ok(());
     };
-    let weeks = give_weeks(store, &story, &plan).await;
+    let weeks = give_weeks(store, &story, &plan, fence).await;
     for actor in &plan.people {
         let (id, persona, who) = (story.clone(), plan.persona.clone(), actor.clone());
         let room = store
             .db
             .execute_read(move |tx| {
+                fence.check(tx)?;
+                if s::active_persona(tx, &id)?.as_deref() != Some(persona.as_str()) {
+                    return Err(s::STALE_VISIBILITY_EPOCH);
+                }
                 let rooms = s::list_threads(tx, &id, &persona)?;
                 Ok(rooms.into_iter().map(|x| x.input).find(|x| x.kind == "dm" && x.participants.contains(&who)))
             })
@@ -138,12 +150,13 @@ pub async fn ask(store: &StoryStore, mgr: &Arc<TaskManager>, story: String) -> s
     weeks
 }
 
-async fn give_weeks(store: &StoryStore, story: &str, plan: &Plan) -> s::Result<()> {
+async fn give_weeks(store: &StoryStore, story: &str, plan: &Plan, fence: s::VisibilityFence) -> s::Result<()> {
     for person in &plan.untried {
         let (id, who, profile) = (story.to_owned(), person.clone(), plan.profile.clone());
         store
             .db
             .execute_write(move |tx| {
+                fence.check(tx)?;
                 p::BudgetLedger::allow_unasked(tx, &profile).map_err(crate::ipc::phase1_commands::provider_error)?;
                 let sql = "UPDATE story SET meta_json=json_set(meta_json,'$.routinesAsked',json_insert(coalesce(meta_json->'$.routinesAsked','[]'),'$[#]',?2)) WHERE id=?1";
                 tx.execute(sql, [id, who])?;

@@ -179,6 +179,7 @@ impl SyncRunExecutor {
                     return Err(RESTORED);
                 }
                 let outcome: SyncRunOutcomePayloadV1 = serde_json::from_value(prepared.apply(tx, &id)?).map_err(|_| s::INVALID)?;
+                s::bump_visibility_epoch(tx)?;
                 let result = serde_json::to_string(&outcome).map_err(|_| s::INVALID)?;
                 if cancel.is_cancelled() {
                     return Err(Domain("TASK_CANCELLED"));
@@ -190,6 +191,7 @@ impl SyncRunExecutor {
                 Ok(result)
             })
             .await?;
+        store.refresh_visibility_epoch().await;
         ctx.hit_failpoint("after_sync_receipt");
         ctx.finalize_completed_now(result).await.map_err(|e| Domain(e.code()))?;
         Ok(ExecutorOutcome::AlreadyFinalized)

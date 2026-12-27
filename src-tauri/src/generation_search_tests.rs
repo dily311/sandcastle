@@ -152,6 +152,8 @@ async fn what_is_said_another_way_is_found_and_paid_once() {
         .unwrap();
     let base = input("again");
     let again = ipc::GenerateActionInputV1 {
+        expected_visibility_epoch: None,
+        expected_restore_generation: None,
         request_id: base.request_id,
         story_id: base.story_id,
         channel: base.channel,
@@ -233,6 +235,8 @@ async fn it_is_asked_only_when_it_can_change_something() {
         ipc::GenerateActionModeV1::Continue { target_event_seq: "1".into() },
     ] {
         let act = ipc::GenerateActionInputV1 {
+            expected_visibility_epoch: None,
+            expected_restore_generation: None,
             request_id: base.request_id.clone(),
             story_id: base.story_id.clone(),
             channel: base.channel.clone(),

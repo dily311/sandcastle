@@ -123,7 +123,8 @@ fn handoff_with_seqs(tx: &Tx<'_>, spec: &GenerateTaskSpecV1) -> s::Result<(Strin
     let mut hash = Sha256::new();
     let mut seqs = Vec::new();
     if reads_all(spec) {
-        for e in s::live_handoff(tx, &spec.story_id, &[])? {
+        let persona: Vec<String> = s::active_persona(tx, &spec.story_id)?.into_iter().collect();
+        for e in s::live_handoff(tx, &spec.story_id, &persona)? {
             seqs.push(e.seq);
             // A presentation-only sync revision does not change the conversation.
             let row = json!([e.seq, e.at_ms, e.channel, e.actor_name, tavern::event_text(&e.body)]).to_string();
@@ -144,9 +145,12 @@ fn elsewhere(tx: &Tx<'_>, story: &str) -> s::Result<(Vec<String>, Vec<i64>)> {
         .query_map([story], |r| r.get::<_, String>(0))?
         .map(|id| id.map_err(Into::into))
         .collect::<s::Result<Vec<_>>>()?;
+    // Only rooms the person as played now was in. Those of an earlier persona stay theirs.
+    let persona = s::active_persona(tx, story)?;
     let mut latest = vec![];
     s::walk_outside(tx, story, "scene", |e| {
-        if !is_note(&e) && e.audience_ids.iter().all(|id| cast.contains(id)) {
+        let lived = s::persona_may_see(persona.as_deref(), &e.channel, &e.audience_ids) && !e.channel.starts_with("notice:");
+        if lived && !is_note(&e) && s::recallable(&e) && e.audience_ids.iter().all(|id| cast.contains(id)) {
             latest.push(e);
         }
         Ok(latest.len() < ELSEWHERE)
@@ -561,7 +565,17 @@ fn load(
         latest: s::latest_channel_seq(tx, id, &spec.channel)?,
         speakers: s::speaker_latest_seqs(tx, id, &viewers)?,
         library: Library::load(tx, &spec)?,
-        variables: crate::variables::replay(tx, id, &crate::variables::panels(tx, id)?, None)?.0,
+        variables: {
+            let scope = if reads_all(&spec) {
+                crate::variables::VisibilityScope::SceneAll
+            } else {
+                crate::variables::VisibilityScope::ChannelViewers {
+                    channel: &spec.channel,
+                    viewers: &viewers,
+                }
+            };
+            crate::variables::replay_for_viewers(tx, id, &crate::variables::panels(tx, id)?, scope, None)?.state
+        },
         story_cards: crate::cards::active_cards(tx, id)?,
         author_note: AuthorNote::of(&story.meta_json),
         elsewhere,
@@ -682,12 +696,22 @@ fn picture(sha256: &str) -> p::Picture {
     }
 }
 /// Reads the latest pictures. Older ones are only mentioned, because each is paid for every time.
-async fn show_pictures(store: &StoryStore, zones: &mut p::PromptZones) {
+/// Pictures go to the model only where the room they were shared in may see them.
+async fn show_pictures(store: &StoryStore, story: &str, channel: &str, zones: &mut p::PromptZones) {
     let mut left = MAX_ATTACHMENTS;
     for message in zones.zone2_messages.iter_mut().rev() {
         let mut shown = vec![];
         for mut picture in std::mem::take(&mut message.images).into_iter().rev() {
-            let blob = store.sync_context().blob_get(picture.sha256.clone()).await;
+            let (sha, id, room) = (picture.sha256.clone(), story.to_owned(), channel.to_owned());
+            let allowed = store
+                .db
+                .execute_read(move |tx| s::authorize_blob_read(tx, &sha, Some(&id), Some(&room), None))
+                .await
+                .is_ok();
+            let blob = match allowed {
+                true => store.sync_context().blob_get(picture.sha256.clone()).await,
+                false => Err(s::StoryCoreError::Domain("BLOB_NOT_FOUND")),
+            };
             let read = blob.ok().filter(|_| left > 0);
             if let Some((Some(mime), Some(data))) = read.as_ref().map(|b| (b["mimeType"].as_str(), b["dataB64"].as_str())) {
                 (picture.mime_type, picture.data) = (mime.into(), data.into());
@@ -1239,7 +1263,8 @@ async fn search(store: &StoryStore, spec: GenerateTaskSpecV1, mut direction: Dir
     let Some(question) = prepared.question.clone() else {
         return Ok(prepared);
     };
-    match crate::memory_search::words(store, &spec.story_id, question, !direction.peek).await {
+    let fence = super::spec_fence(&spec)?;
+    match crate::memory_search::words(store, &spec.story_id, question, !direction.peek, fence).await {
         Some(words) if !words.is_empty() => {
             direction.words = words;
             assemble(store, spec, remembering, guidance, direction).await
@@ -1250,7 +1275,8 @@ async fn search(store: &StoryStore, spec: GenerateTaskSpecV1, mut direction: Dir
 pub(super) async fn prepare_directed(store: &StoryStore, spec: GenerateTaskSpecV1, direction: Direction) -> s::Result<Prepared> {
     let remember = !direction.peek && !direction.out_of_story;
     let mut prepared = search(store, spec, direction).await?;
-    show_pictures(store, &mut prepared.request.zones).await;
+    let (story, channel) = (prepared.snapshot.spec.story_id.clone(), prepared.snapshot.spec.channel.clone());
+    show_pictures(store, &story, &channel, &mut prepared.request.zones).await;
     if remember {
         let spec = &prepared.snapshot.spec;
         let mut reports = store.last_lore.lock().await;
@@ -1394,6 +1420,8 @@ pub(crate) async fn preview_recall(store: &StoryStore, x: ipc::MemoryRecallPrevi
     let absent = x.request_id.is_none();
     let settings = store.settings.get();
     let mut spec = validate(GenerateTaskSpecV1 {
+        expected_visibility_epoch: None,
+        expected_restore_generation: None,
         story_id: x.story_id,
         channel: x.channel,
         speaker_ids: x.speaker_ids,

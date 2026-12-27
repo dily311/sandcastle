@@ -35,7 +35,10 @@ impl Reader {
         }
         let heard = e.audience(tx)?;
         let known = |id: &String| self.persona.as_ref() == Some(id) || self.cast.as_ref().is_none_or(|cast| cast.contains(id));
-        Ok(self.persona.as_ref().is_none_or(|id| heard.contains(id)) && heard.iter().all(known))
+        if e.channel.starts_with("notice:") && heard.is_empty() {
+            return Ok(true);
+        }
+        Ok(self.persona.as_ref().is_some_and(|id| heard.contains(id)) && heard.iter().all(known))
     }
     /// The entries of a story, which are what is numbered.
     fn entries(&self, tx: &Tx<'_>, id: &str, look: s::Look<'_>) -> s::Result<Vec<s::Skimmed>> {

@@ -33,6 +33,8 @@ struct Spec {
     start: Option<i64>,
     end: Option<i64>,
     operation: Operation,
+    /// Pinned at admission. Every paid step and the commit hold the job to it.
+    fence: s::VisibilityFence,
 }
 enum Operation {
     Extract(bool),
@@ -46,6 +48,9 @@ impl Spec {
         }
     }
     fn prepare(&self, tx: &Tx<'_>) -> s::Result<Work> {
+        if let Some(channel) = self.channel.as_deref().filter(|c| s::is_private_channel(c)) {
+            s::authorize_visibility_scope(tx, &self.story, Some(channel), None)?;
+        }
         match &self.operation {
             Operation::Extract(include) => {
                 let span = extract::select_span(tx, &self.story, self.channel.as_deref().ok_or(s::INVALID)?, self.start, self.end)?;
@@ -80,6 +85,7 @@ impl Job {
                 start: x.start_seq.map(decimal).transpose()?,
                 end: x.end_seq.map(decimal).transpose()?,
                 operation: Operation::Extract(x.include_episode),
+                fence: ipc::fence(x.expected_visibility_epoch, x.expected_restore_generation)?,
             },
             Self::Compress(x) => {
                 if !matches!(x.tier, 2 | 3) || x.title_hint.as_ref().is_some_and(|t| t.len() > extract::MAX_MEMORY_TEXT_BYTES) {
@@ -94,6 +100,7 @@ impl Job {
                     start: Some(decimal(x.start_seq)?),
                     end: Some(decimal(x.end_seq)?),
                     operation: Operation::Compress(x.tier, x.title_hint),
+                    fence: ipc::fence(x.expected_visibility_epoch, x.expected_restore_generation)?,
                 }
             }
         };
@@ -118,21 +125,36 @@ pub(crate) async fn admit(store: &StoryStore, mgr: &Arc<TaskManager>, job: Job) 
     }
     let request = spec.request.clone();
     let scope = format!("story:{}:{}", spec.story, spec.channel.as_deref().unwrap_or("*"));
-    store
+    let pinned = store
         .db
         .execute_read(move |tx| {
+            let pinned = spec.fence.pinned(tx)?;
             if s::lookup_receipt(tx, "", Some(&spec.request))?.is_none() {
                 spec.prepare(tx)?;
                 p::profile_metadata(tx, &spec.profile).map_err(provider_error)?;
             }
-            Ok(())
+            Ok(pinned)
         })
         .await
         .map_err(|e| error(e.code()))?;
-    let (version, json) = task_envelope::encode(store, json.map_err(|_| invalid())?)?;
+    let json = pin(&json.map_err(|_| invalid())?, pinned)?;
+    let (version, json) = task_envelope::encode(store, json)?;
     mgr.submit_custom(request, kind.into(), scope, version, json)
         .await
         .map_err(ipc::convert::map_error)
+}
+
+/// Writes the fence the job was admitted under into what is kept of it.
+fn pin(json: &str, fence: s::VisibilityFence) -> Result<String, IpcErrorV1> {
+    let mut v: serde_json::Value = serde_json::from_str(json).map_err(|_| invalid())?;
+    let o = v.as_object_mut().ok_or_else(invalid)?;
+    if let Some(n) = fence.visibility_epoch {
+        o.insert("expectedVisibilityEpoch".into(), n.to_string().into());
+    }
+    if let Some(n) = fence.restore_generation {
+        o.insert("expectedRestoreGeneration".into(), n.to_string().into());
+    }
+    serde_json::to_string(&v).map_err(|_| invalid())
 }
 
 pub(crate) async fn cancel_pending_auto_extract(store: &StoryStore, mgr: &Arc<TaskManager>) {
@@ -263,7 +285,10 @@ pub(crate) async fn maybe_auto_extract(store: &StoryStore, story_id: &str, chann
                 return Ok(None);
             };
             let request_id = format!("{AUTO_EXTRACT_PREFIX}{tip_seq}:{}", s::new_id());
+            let pinned = s::VisibilityFence::default().pinned(tx)?;
             let input = StartMemoryExtractInputV1 {
+                expected_visibility_epoch: pinned.visibility_epoch.map(|n| n.to_string()),
+                expected_restore_generation: pinned.restore_generation.map(|n| n.to_string()),
                 request_id,
                 story_id: story_owned,
                 channel: channel_owned,
@@ -625,6 +650,7 @@ async fn dispatch(store: &StoryStore, task: &TaskRecord, ctx: &TaskContext, spec
     let automatic = is_auto_extract(&task.request_id);
     let allowed = move |settings: &AppSettingsV1| settings.memory_summaries && (!automatic || settings.memory_auto_extract);
     let settings = store.settings.clone();
+    let fence = spec.fence;
     store
         .db
         .execute_control_write(move |tx| {
@@ -634,6 +660,7 @@ async fn dispatch(store: &StoryStore, task: &TaskRecord, ctx: &TaskContext, spec
             if !allowed(&settings.get()) {
                 return Err(Domain("MEMORY_OFF"));
             }
+            fence.check(tx)?;
             BudgetLedger::reserve(tx, &profile, &reserve, kind, calls.estimate, Utc::now()).map_err(provider_error)
         })
         .await?;
@@ -659,6 +686,19 @@ async fn dispatch(store: &StoryStore, task: &TaskRecord, ctx: &TaskContext, spec
             };
             bill.close(store, status).await?;
             return Err(Domain("TASK_CANCELLED"));
+        }
+        // Who may see what changed since admission: nothing more is sent. What was sent is paid for.
+        if store.db.execute_control_read(move |tx| fence.check(tx)).await.is_err() {
+            let _guard = store.coordinator.lock(&task.id).await;
+            let status = if index == 0 {
+                "released"
+            } else if bill.valid {
+                "settled"
+            } else {
+                "unresolved"
+            };
+            bill.close(store, status).await?;
+            return Err(s::STALE_VISIBILITY_EPOCH);
         }
         let settings = store.settings.get();
         if automatic && !allowed(&settings) {
@@ -740,8 +780,15 @@ async fn run(store: &StoryStore, task: &TaskRecord, ctx: &TaskContext) -> s::Res
     }
     let id = task.id.clone();
     let attempt = ctx.attempt_id.clone();
+    let fence = spec.fence;
     let result = db
         .execute_control_write(move |tx| {
+            if fence.check(tx).is_err() {
+                if let Some(b) = bill {
+                    b.finish(tx, if b.valid { "settled" } else { "unresolved" })?;
+                }
+                return Ok(None);
+            }
             let amount = if let Some(b) = bill {
                 b.finish(tx, "settled")?;
                 b.amount
@@ -760,9 +807,12 @@ async fn run(store: &StoryStore, task: &TaskRecord, ctx: &TaskContext) -> s::Res
                     (&id, &spec.request, &attempt, spec.kind(), &spec.story, json, s::now_ms()),
                 )?;
             }
-            Ok(outcome)
+            Ok(Some(outcome))
         })
         .await?;
+    let Some(result) = result else {
+        return Err(s::STALE_VISIBILITY_EPOCH);
+    };
     let CommitOutcome::Committed(result) = result else {
         return Err(Domain("MEMORY_SOURCE_CHANGED"));
     };

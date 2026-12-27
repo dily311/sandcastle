@@ -41,7 +41,8 @@ impl Drop for FlightGuard {
 }
 
 /// Pays at most once for the same talk. A late answer is kept for the next time.
-pub(crate) async fn words(store: &StoryStore, story: &str, talk: String, may_call: bool) -> Option<String> {
+/// Nothing is paid once who may see what changed since `fence`.
+pub(crate) async fn words(store: &StoryStore, story: &str, talk: String, may_call: bool, fence: story_core::VisibilityFence) -> Option<String> {
     let choice = store.settings.get().memory_model?;
     let system = utility_prompts(store, Some(story.to_owned())).await.ok()?.memory_query;
     let key = media::sha(&[&choice.profile_id, &choice.model, &system, &talk]);
@@ -60,10 +61,12 @@ pub(crate) async fn words(store: &StoryStore, story: &str, talk: String, may_cal
             let (tx, rx) = watch::channel(None);
             map.insert(flight.clone(), rx.clone());
             let store = store.clone();
+            let story = story.to_owned();
             tokio::spawn(async move {
                 let guard = FlightGuard { flight, tx };
                 let result = async {
-                    let chosen = media::choose_unasked(&store, choice).await?;
+                    let mut chosen = media::choose_unasked(&store, choice).await?;
+                    chosen.guard = store.db.execute_read(move |tx| media::Guard::pinned(tx, fence, Some(&story))).await?;
                     let words = listed(&media::write_text_with(&store, &chosen, system, talk, &CALLS, Some(HARD_LIMIT)).await?);
                     media::keep(&store, key, LANGUAGE, words.clone()).await?;
                     story_core::Result::Ok(words)

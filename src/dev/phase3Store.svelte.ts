@@ -274,7 +274,7 @@ export function createPhase3Store({ commands }: TaskTransport) {
 		swipeError = "";
 		swipeNotice = "";
 		try {
-			const updated = await commands.storySelectSwipeV1(storyId.trim(), seq.trim(), swipeIndex);
+			const updated = await commands.storySelectSwipeV1(storyId.trim(), seq.trim(), swipeIndex, null, null);
 			storyUnavailable = false;
 			lastSwipedEvent = updated;
 			swipeNotice = `Selected swipe #${swipeIndex} on ${updated.storyId} seq ${updated.seq}`;

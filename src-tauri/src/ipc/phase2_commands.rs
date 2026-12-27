@@ -56,7 +56,12 @@ pub async fn generate_list_held_drafts_v1(state: State<'_, AppState>, story_id: 
     let id = required(story_id)?;
     let drafts = ready(&state)?
         .db
-        .execute_read(move |tx| s::list_held_drafts(tx, &id, include_resolved))
+        .execute_read(move |tx| {
+            let persona = s::active_persona(tx, &id)?;
+            let mut drafts = s::list_held_drafts(tx, &id, include_resolved)?;
+            drafts.retain(|d| s::persona_may_see(persona.as_deref(), &d.channel, &d.audience_ids));
+            Ok(drafts)
+        })
         .await
         .map_err(|e| track(&state, e))?;
     Ok(drafts.into_iter().map(Into::into).collect())
@@ -68,13 +73,26 @@ pub async fn generate_resolve_held_draft_v1(
     state: State<'_, AppState>,
     draft_id: String,
     action: HeldDraftActionV1,
+    expected_visibility_epoch: Option<String>,
+    expected_restore_generation: Option<String>,
 ) -> Result<ResolveHeldDraftResultV1, IpcErrorV1> {
     let id = required(draft_id)?;
+    let fence = super::fence(expected_visibility_epoch, expected_restore_generation)?;
     let store = ready(&state)?.operation().await;
     let hook = store.hook.clone();
     let (draft, event) = store
         .db
         .execute_write(move |tx| {
+            fence.check(tx)?;
+            let (story, channel, audience): (String, String, String) = tx
+                .query_row("SELECT story_id,channel,audience_ids_json FROM held_drafts WHERE id=?", [&id], |r| {
+                    Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+                })
+                .map_err(|_| s::StoryCoreError::Domain("HELD_DRAFT_NOT_FOUND"))?;
+            let audience: Vec<String> = serde_json::from_str(&audience).unwrap_or_default();
+            if !s::persona_may_see(s::active_persona(tx, &story)?.as_deref(), &channel, &audience) {
+                return Err(s::StoryCoreError::Domain("HELD_DRAFT_NOT_FOUND"));
+            }
             let (draft, event) = s::resolve_held_draft(tx, &id, action == HeldDraftActionV1::CommitAnyway)?;
             if let Some(ev) = &event {
                 hook.note_committed(tx, ev)?;

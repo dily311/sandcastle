@@ -313,7 +313,7 @@ export function createPhase2Store({ commands, events }: TaskTransport) {
 		draftsBusy = true;
 		draftsError = "";
 		try {
-			const result = await commands.generateResolveHeldDraftV1(draftId.trim(), action);
+			const result = await commands.generateResolveHeldDraftV1(draftId.trim(), action, null, null);
 			storyUnavailable = false;
 			lastResolveResult = result;
 			generateNotice = action === "commit_anyway"

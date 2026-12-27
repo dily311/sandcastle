@@ -30,14 +30,20 @@ pub fn search_global(
     viewers: &[String],
     limit: u32,
 ) -> Result<Vec<GlobalSearchHit>> {
-    if query.trim().is_empty() || viewers.is_empty() {
+    if query.trim().is_empty() {
         return Err(INVALID);
     }
     let limit = limit.clamp(1, 500);
     let stories = list_stories(tx, false)?;
     let mut hits = Vec::new();
     for s in stories {
-        let matches = search(tx, &s.id, query, viewers, limit)?;
+        // Each story is read as the person played in it now.
+        let sight = Sight {
+            persona: s.persona_id.clone(),
+            channel: None,
+            viewers: viewers.to_vec(),
+        };
+        let matches = search_for(tx, &s.id, query, &sight, limit)?;
         for event in matches {
             hits.push(GlobalSearchHit {
                 story_id: s.id.clone(),

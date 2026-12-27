@@ -45,13 +45,26 @@ pub async fn phone_profile_generate_v1(
 /// Empties rooms all at once or not at all. Returns how many entries went.
 #[tauri::command]
 #[specta::specta]
-pub async fn thread_clear_v1(state: State<'_, AppState>, story_id: String, channels: Vec<String>) -> Result<u32, IpcErrorV1> {
+pub async fn thread_clear_v1(
+    state: State<'_, AppState>,
+    story_id: String,
+    channels: Vec<String>,
+    expected_visibility_epoch: Option<String>,
+    expected_restore_generation: Option<String>,
+) -> Result<u32, IpcErrorV1> {
     let store = ready(&state)?.operation().await;
+    let fence = super::fence(expected_visibility_epoch, expected_restore_generation)?;
     let (story, channels) = (required(story_id)?, ids(channels)?);
     let hook = store.hook.clone();
     store
         .db
-        .execute_write(move |tx| s::clear_rooms(tx, hook.as_ref(), &story, &channels))
+        .execute_write(move |tx| {
+            fence.check(tx)?;
+            for channel in &channels {
+                s::room_audience(tx, &story, channel)?;
+            }
+            s::clear_rooms(tx, hook.as_ref(), &story, &channels)
+        })
         .await
         .map_err(|e| track(&state, e))
 }
@@ -87,10 +100,16 @@ pub async fn thread_export_v1(
 /// Lets the people of a story write first now, if it allows that. Weeks they do not have yet are written before.
 #[tauri::command]
 #[specta::specta]
-pub async fn outreach_look_v1(state: State<'_, AppState>, story_id: String) -> Result<(), IpcErrorV1> {
+pub async fn outreach_look_v1(
+    state: State<'_, AppState>,
+    story_id: String,
+    expected_visibility_epoch: Option<String>,
+    expected_restore_generation: Option<String>,
+) -> Result<(), IpcErrorV1> {
     let (story, mgr) = (required(story_id)?, super::require_engine(&state)?);
+    let fence = super::fence(expected_visibility_epoch, expected_restore_generation)?;
     let store = ready(&state)?.clone();
-    tokio::spawn(async move { crate::outreach::ask(&store, &mgr, story).await })
+    tokio::spawn(async move { crate::outreach::ask(&store, &mgr, story, fence).await })
         .await
         .map_err(|_| error("STORY_STORE_UNAVAILABLE"))?
         .map_err(|e| track(&state, e))

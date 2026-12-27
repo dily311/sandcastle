@@ -31,6 +31,33 @@ static CALLS: LazyLock<Semaphore> = LazyLock::new(|| Semaphore::new(2));
 
 type Reply<T> = Result<(T, Option<p::Usage>), p::ProviderCallError>;
 
+/// Who a paid call is made for, held to the moment it was asked.
+#[derive(Clone, Default)]
+pub(crate) struct Guard {
+    fence: s::VisibilityFence,
+    /// The story and the persona it was played with when asked.
+    story: Option<(String, Option<String>)>,
+}
+impl Guard {
+    /// Takes the fence the caller sent and fills it in with what holds now.
+    pub(crate) fn pinned(tx: &s::StoryTransaction<'_>, fence: s::VisibilityFence, story: Option<&str>) -> s::Result<Self> {
+        let fence = fence.pinned(tx)?;
+        let story = story
+            .map(|id| Ok::<_, s::StoryCoreError>((id.to_owned(), s::active_persona(tx, id)?)))
+            .transpose()?;
+        Ok(Self { fence, story })
+    }
+    pub(crate) fn check(&self, tx: &s::StoryTransaction<'_>) -> s::Result<()> {
+        self.fence.check(tx)?;
+        if let Some((story, persona)) = &self.story {
+            if s::active_persona(tx, story)? != *persona {
+                return Err(s::STALE_VISIBILITY_EPOCH);
+            }
+        }
+        Ok(())
+    }
+}
+
 /// Reserves, calls, and settles. A crash in between is settled on the next start through the
 /// same `attempt:` prefix that tasks use.
 async fn paid<T>(store: &StoryStore, calls: &Semaphore, chosen: &Chosen, estimate: i64, call: impl Future<Output = Reply<T>>) -> s::Result<T> {
@@ -41,20 +68,25 @@ async fn paid<T>(store: &StoryStore, calls: &Semaphore, chosen: &Chosen, estimat
     // A helper search can still be queued after the main reply stopped waiting.
     let settings = store.settings.clone();
     let search = chosen.search_consent.clone();
+    let guard = chosen.guard.clone();
     store
         .db
         .execute_control_write(move |tx| {
             if !still_allowed(&settings, search.as_ref()) {
                 return Err(DISABLED);
             }
+            guard.check(tx)?;
             p::BudgetLedger::reserve(tx, &id, &reserve, "utility", estimate, Utc::now()).map_err(provider_error)
         })
         .await?;
-    if !still_allowed(&store.settings, chosen.search_consent.as_ref()) {
+    let guard = chosen.guard.clone();
+    let still = store.db.execute_control_read(move |tx| guard.check(tx)).await;
+    if !still_allowed(&store.settings, chosen.search_consent.as_ref()) || still.is_err() {
         store
             .db
             .execute_control_write(move |tx| p::BudgetLedger::finish(tx, &key, "released", None, Utc::now()).map_err(provider_error))
             .await?;
+        still?;
         return Err(DISABLED);
     }
     let reply = call.await;
@@ -81,6 +113,7 @@ fn still_allowed(settings: &crate::app_settings::AppSettingsService, search: Opt
 
 pub(crate) struct Chosen {
     search_consent: Option<MemoryModelV1>,
+    pub(crate) guard: Guard,
     profile: p::ProviderProfile,
     key: Option<String>,
     model: String,
@@ -100,6 +133,7 @@ async fn choose(store: &StoryStore, choice: &MediaChoiceV1) -> s::Result<Chosen>
         model,
         pricing,
         search_consent: None,
+        guard: Guard::default(),
     })
 }
 
@@ -220,7 +254,10 @@ pub async fn translate(store: &StoryStore, input: TranslateInputV1) -> s::Result
     if language.is_empty() || input.texts.len() > MAX_TEXTS {
         return Err(s::INVALID);
     }
-    let chosen = choose(store, &settings.media.translation).await?;
+    let mut chosen = choose(store, &settings.media.translation).await?;
+    let fence = crate::ipc::fence(input.expected_visibility_epoch.clone(), input.expected_restore_generation.clone()).map_err(|e| Domain(code_of(&e.code)))?;
+    let story = input.story_id.clone();
+    chosen.guard = store.db.execute_read(move |tx| Guard::pinned(tx, fence, story.as_deref())).await?;
     let system = crate::generation::utility_prompts(store, input.story_id)
         .await?
         .translate
@@ -280,7 +317,20 @@ pub async fn speak(store: &StoryStore, input: SpeechInputV1) -> s::Result<(Vec<u
     if text.is_empty() || text.chars().count() > MAX_SPEECH_CHARS {
         return Err(s::INVALID);
     }
-    let chosen = choose(store, &settings.speech).await?;
+    let mut chosen = choose(store, &settings.speech).await?;
+    let fence = crate::ipc::fence(input.expected_visibility_epoch.clone(), input.expected_restore_generation.clone()).map_err(|e| Domain(code_of(&e.code)))?;
+    let (story, channel) = (input.story_id.clone(), input.channel.clone());
+    chosen.guard = store
+        .db
+        .execute_read(move |tx| {
+            if let (Some(story), Some(channel)) = (&story, &channel) {
+                s::authorize_visibility_scope(tx, story, Some(channel), None)?;
+            } else if channel.is_some() {
+                return Err(s::INVALID);
+            }
+            Guard::pinned(tx, fence, story.as_deref())
+        })
+        .await?;
     let voice = match (input.voice, input.person_id) {
         (Some(voice), _) if !voice.trim().is_empty() => voice,
         (_, Some(id)) => person_voice(&store.db.execute_read(move |tx| s::person(tx, &id)).await?).unwrap_or(settings.voice),
@@ -350,21 +400,29 @@ pub async fn draw(store: &StoryStore, input: ImageGenerateInputV1) -> s::Result<
     if prompt.is_empty() || !(64..=4096).contains(&width) || !(64..=4096).contains(&height) {
         return Err(s::INVALID);
     }
-    let anchor = match (input.story_id, input.after_seq) {
+    let fence = crate::ipc::fence(input.expected_visibility_epoch.clone(), input.expected_restore_generation.clone()).map_err(|e| Domain(code_of(&e.code)))?;
+    let (anchor, guard) = match (input.story_id, input.after_seq) {
         (Some(story), Some(seq)) => {
             let seq = seq.parse::<i64>().map_err(|_| s::INVALID)?;
-            // Checked before paying.
+            // Checked before paying, and again before the picture is kept.
             let id = story.clone();
-            let event = store.db.execute_read(move |tx| s::winner(tx, &id, seq)).await?;
-            if event.deleted || event.purged {
-                return Err(s::EVENT_NOT_FOUND);
-            }
-            Some((story, event))
+            let (event, guard) = store
+                .db
+                .execute_read(move |tx| {
+                    let event = s::authorize_event_access(tx, &id, seq)?;
+                    if event.deleted || event.purged {
+                        return Err(s::EVENT_NOT_FOUND);
+                    }
+                    Ok((event, Guard::pinned(tx, fence, Some(&id))?))
+                })
+                .await?;
+            (Some((story, event)), guard)
         }
-        (None, None) => None,
+        (None, None) => (None, store.db.execute_read(move |tx| Guard::pinned(tx, fence, None)).await?),
         _ => return Err(s::INVALID),
     };
-    let chosen = choose(store, &settings.image).await?;
+    let mut chosen = choose(store, &settings.image).await?;
+    chosen.guard = guard.clone();
     let request = p::ImageRequest {
         model: chosen.model.clone(),
         prompt: match settings.image_style.trim() {
@@ -392,9 +450,21 @@ pub async fn draw(store: &StoryStore, input: ImageGenerateInputV1) -> s::Result<
     let seq = store
         .db
         .execute_write(move |tx| {
+            guard.check(tx)?;
             blob.register(tx)?;
-            let Some((story, event)) = anchor else { return Ok(None) };
-            let persona = s::story(tx, &story)?.persona_id;
+            let Some((story, event)) = anchor else {
+                s::record_blob_scope(tx, &blob.sha256, "global", None, None, &[])?;
+                return Ok(None);
+            };
+            let persona = guard.story.as_ref().and_then(|(_, p)| p.clone());
+            if !s::persona_may_see(persona.as_deref(), &event.channel, &event.audience_ids) {
+                return Err(s::STALE_VISIBILITY_EPOCH);
+            }
+            if s::is_private_channel(&event.channel) {
+                s::grant_blob(tx, &blob.sha256, "audience", Some(&story), Some(&event.channel), &event.audience_ids)?;
+            } else {
+                s::record_blob_scope(tx, &blob.sha256, "story_public", Some(&story), None, &[])?;
+            }
             let meta = serde_json::json!({"blobSha256":blob.sha256,"afterSeq":event.seq.to_string()});
             let event = s::append_event(
                 tx,
@@ -419,25 +489,28 @@ pub async fn draw(store: &StoryStore, input: ImageGenerateInputV1) -> s::Result<
 }
 
 /// Turns the messages up to `seq` into a picture description, with the translation model.
-pub async fn describe_scene(store: &StoryStore, story: String, seq: i64) -> s::Result<String> {
+pub async fn describe_scene(store: &StoryStore, story: String, seq: i64, fence: s::VisibilityFence) -> s::Result<String> {
     let settings = store.settings.get();
     let prompts = crate::generation::utility_prompts(store, Some(story.clone())).await?;
     let mut choice = settings.media.translation;
     // Drawing needs words first, so either switch is consent.
     choice.enabled |= settings.media.image.enabled;
-    let chosen = choose(store, &choice).await?;
-    let scene = store
+    let mut chosen = choose(store, &choice).await?;
+    let (scene, guard) = store
         .db
         .execute_read(move |tx| {
-            let last = s::winner(tx, &story, seq)?;
-            let page = s::timeline_page(tx, &story, Some(&last.channel), &[], Some(seq.saturating_add(1)), None, 6)?;
+            let guard = Guard::pinned(tx, fence, Some(&story))?;
+            let last = s::authorize_event_access(tx, &story, seq)?;
+            let sight = s::authorize_visibility_scope(tx, &story, Some(&last.channel), None)?;
+            let page = s::timeline_page_for(tx, &story, &sight, Some(seq.saturating_add(1)), None, 6)?;
             let lines = page.events.iter().map(|e| {
                 let name = e.actor_name.as_deref().unwrap_or(&e.kind);
                 format!("{name}: {}", tavern::event_text(&e.body))
             });
-            Ok(lines.collect::<Vec<_>>().join("\n\n"))
+            Ok((lines.collect::<Vec<_>>().join("\n\n"), guard))
         })
         .await?;
+    chosen.guard = guard;
     write_text(store, &chosen, prompts.image_prompt, scene).await
 }
 
@@ -456,7 +529,16 @@ pub async fn summarize_chapter(store: &StoryStore, story: String, seq: i64, prof
 const ASIDE_ENTRIES: u32 = 30;
 /// Asked for by a command the person ran, so it needs no switch.
 pub async fn aside(store: &StoryStore, input: AsideInputV1) -> s::Result<String> {
-    let chosen = asked(store, input.profile_id, input.model_override).await?;
+    let mut chosen = asked(store, input.profile_id, input.model_override).await?;
+    let fence = crate::ipc::fence(input.expected_visibility_epoch.clone(), input.expected_restore_generation.clone()).map_err(|e| Domain(code_of(&e.code)))?;
+    let (id, room) = (input.story_id.clone(), input.channel.clone());
+    chosen.guard = store
+        .db
+        .execute_read(move |tx| {
+            s::authorize_visibility_scope(tx, &id, Some(&room), None)?;
+            Guard::pinned(tx, fence, Some(&id))
+        })
+        .await?;
     let system = match input.system.filter(|x| !x.trim().is_empty()) {
         Some(own) => own,
         None => crate::generation::utility_prompts(store, Some(input.story_id.clone())).await?.aside,
@@ -467,8 +549,8 @@ pub async fn aside(store: &StoryStore, input: AsideInputV1) -> s::Result<String>
         let lines = store
             .db
             .execute_read(move |tx| {
-                let viewers: Vec<String> = s::story(tx, &story)?.persona_id.into_iter().collect();
-                let page = s::timeline_page(tx, &story, Some(&channel), &viewers, None, None, ASIDE_ENTRIES)?;
+                let sight = s::authorize_visibility_scope(tx, &story, Some(&channel), None)?;
+                let page = s::timeline_page_for(tx, &story, &sight, None, None, ASIDE_ENTRIES)?;
                 let lines = page.events.iter().map(|e| {
                     let name = e.actor_name.as_deref().unwrap_or("Narration");
                     format!("{name}: {}", tavern::event_text(&e.body))
@@ -487,6 +569,14 @@ pub(crate) async fn asked(store: &StoryStore, profile_id: String, model: Option<
         model: model.unwrap_or_default(),
     };
     choose(store, &choice).await
+}
+
+/// Error codes that come back from parsing a request, as the story store names them.
+fn code_of(code: &str) -> &'static str {
+    match code {
+        "STALE_VISIBILITY_EPOCH" => "STALE_VISIBILITY_EPOCH",
+        _ => "VALIDATION_ERROR",
+    }
 }
 
 /// The language of the app, as prompts name it.

@@ -10,6 +10,8 @@ mod sync;
 pub use sync::*;
 mod scripts;
 pub use scripts::*;
+mod visibility;
+pub use visibility::*;
 mod surfaces;
 pub use surfaces::*;
 mod actor;

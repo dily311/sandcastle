@@ -20,11 +20,19 @@ pub(crate) async fn admit_action(store: &StoryStore, mgr: &Arc<TaskManager>, inp
     }
     let store = store.operation().await;
     let check = spec.clone();
-    store
+    let fence = super::spec_fence(&to_base_spec(&spec)).map_err(|e| error(e.code()))?;
+    let pinned = store
         .db
-        .execute_read(move |tx| authorize_action(tx, &check))
+        .execute_read(move |tx| {
+            let pinned = fence.pinned(tx)?;
+            authorize_action(tx, &check)?;
+            Ok(pinned)
+        })
         .await
         .map_err(|e| error(e.code()))?;
+    let mut spec = spec;
+    spec.expected_visibility_epoch = pinned.visibility_epoch.map(|n| n.to_string());
+    spec.expected_restore_generation = pinned.restore_generation.map(|n| n.to_string());
     let key = spec.request_id.clone();
     let scope = format!("story:{}:{}", spec.story_id, spec.channel);
     let json = serde_json::to_string(&spec).map_err(|_| invalid())?;
@@ -70,7 +78,7 @@ fn authorize_action(tx: &Tx<'_>, spec: &GenerateActionInputV1) -> s::Result<()> 
     authorize(tx, &base)?;
     if let GenerateActionModeV1::Regenerate { target_event_seq } | GenerateActionModeV1::Continue { target_event_seq } = &spec.action {
         let seq: i64 = target_event_seq.parse().map_err(|_| s::INVALID)?;
-        let target = s::winner(tx, &spec.story_id, seq)?;
+        let target = s::authorize_event_access(tx, &spec.story_id, seq)?;
         if target.deleted || target.purged || target.channel != spec.channel {
             return Err(s::EVENT_NOT_FOUND);
         }
@@ -80,6 +88,8 @@ fn authorize_action(tx: &Tx<'_>, spec: &GenerateActionInputV1) -> s::Result<()> 
 
 pub(super) fn to_base_spec(spec: &GenerateActionInputV1) -> GenerateTaskSpecV1 {
     GenerateTaskSpecV1 {
+        expected_visibility_epoch: spec.expected_visibility_epoch.clone(),
+        expected_restore_generation: spec.expected_restore_generation.clone(),
         request_id: spec.request_id.clone(),
         story_id: spec.story_id.clone(),
         channel: spec.channel.clone(),
@@ -212,6 +222,7 @@ impl GenerateActionExecutor {
         if spec.request_id != task.request_id {
             return Err(s::INVALID);
         }
+        store.note_task_epoch(&task.id, super::spec_fence(&to_base_spec(&spec))?.visibility_epoch);
 
         let direction = direct(store, &spec).await?;
         let target_seq_val = match &spec.action {
@@ -233,10 +244,12 @@ impl GenerateActionExecutor {
         let profile = spec.profile_id.clone();
         let estimate = prepared.estimate;
         let token = ctx.cancel_token().clone();
+        let fence = super::spec_fence(&to_base_spec(&spec))?;
         db.execute_control_write(move |tx| {
             if token.is_cancelled() {
                 return Err(Domain("TASK_CANCELLED"));
             }
+            fence.check(tx)?;
             BudgetLedger::reserve(tx, &profile, &reserve_key, call_kind, estimate, Utc::now()).map_err(provider_error)
         })
         .await?;

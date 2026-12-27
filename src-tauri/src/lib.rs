@@ -23,6 +23,8 @@ mod soak_driver;
 mod story_store;
 mod tavern_io;
 mod variables;
+#[cfg(test)]
+mod visibility_tests;
 
 use std::{
     path::PathBuf,
@@ -297,7 +299,10 @@ pub fn run() {
                 };
 
                 let store = match story_store::open_after_tasks_with_settings(&init_dir, &mgr, &init_ctrl, settings_service.clone()).await {
-                    Ok(store) => store,
+                    Ok(store) => {
+                        sink.watch(&store);
+                        store
+                    }
                     Err(err) => {
                         init_ctrl.logger.error("db", err.to_string());
                         init_ctrl.complete_startup_failed(err.code(), err.to_string(), Some(lock), Some(session));

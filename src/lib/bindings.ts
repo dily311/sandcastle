@@ -21,7 +21,7 @@ export const commands = {
 	storyCreateV1: (input: CreateStoryInputV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<StoryRecordV1_Serialize>("story_create_v1", { input }, options),
 	storyListV1: (includeDeleted: boolean, options?: InvokeOptions) => __TAURI_INVOKE<StoryRecordV1_Serialize[]>("story_list_v1", { includeDeleted }, options),
 	storyAppendEventV1: (input: AppendEventInputV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<EventRecordV1_Serialize>("story_append_event_v1", { input }, options),
-	storyMutateEventV1: (input: MutateEventInputV1, options?: InvokeOptions) => __TAURI_INVOKE<EventRecordV1_Serialize>("story_mutate_event_v1", { input }, options),
+	storyMutateEventV1: (input: MutateEventInputV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<EventRecordV1_Serialize>("story_mutate_event_v1", { input }, options),
 	storyForkV1: (input: ForkStoryInputV1, options?: InvokeOptions) => __TAURI_INVOKE<StoryRecordV1_Serialize>("story_fork_v1", { input }, options),
 	storyTimelineV1: (storyId: string, channel: string | null, viewerIds: string[] | null, limit: number, options?: InvokeOptions) => __TAURI_INVOKE<StoryTimelineV1_Serialize>("story_timeline_v1", { storyId, channel, viewerIds, limit }, options),
 	storySearchV1: (storyId: string, query: string, viewerIds: string[] | null, limit: number, options?: InvokeOptions) => __TAURI_INVOKE<EventRecordV1_Serialize[]>("story_search_v1", { storyId, query, viewerIds, limit }, options),
@@ -40,7 +40,7 @@ export const commands = {
 	providerPlanContextV1: (input: ContextPlanInputV1, options?: InvokeOptions) => __TAURI_INVOKE<ContextPlanResultV1>("provider_plan_context_v1", { input }, options),
 	generateStartV1: (input: StartGenerateInputV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<TaskSubmitResultV1_Serialize>("generate_start_v1", { input }, options),
 	generateListHeldDraftsV1: (storyId: string, includeResolved: boolean, options?: InvokeOptions) => __TAURI_INVOKE<HeldDraftV1_Serialize[]>("generate_list_held_drafts_v1", { storyId, includeResolved }, options),
-	generateResolveHeldDraftV1: (draftId: string, action: HeldDraftActionV1, options?: InvokeOptions) => __TAURI_INVOKE<ResolveHeldDraftResultV1_Serialize>("generate_resolve_held_draft_v1", { draftId, action }, options),
+	generateResolveHeldDraftV1: (draftId: string, action: HeldDraftActionV1, expectedVisibilityEpoch: string | null, expectedRestoreGeneration: string | null, options?: InvokeOptions) => __TAURI_INVOKE<ResolveHeldDraftResultV1_Serialize>("generate_resolve_held_draft_v1", { draftId, action, expectedVisibilityEpoch, expectedRestoreGeneration }, options),
 	generateListCacheDiagnosticsV1: (storyId: string, limit: number, options?: InvokeOptions) => __TAURI_INVOKE<CacheDiagnosticV1_Serialize[]>("generate_list_cache_diagnostics_v1", { storyId, limit }, options),
 	providerListModelsV1: (profileId: string, options?: InvokeOptions) => __TAURI_INVOKE<string[]>("provider_list_models_v1", { profileId }, options),
 	tavernImportV1: (input: TavernImportInputV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<TavernImportResultV1_Serialize>("tavern_import_v1", { input }, options),
@@ -51,7 +51,7 @@ export const commands = {
 	storyBindLibraryV1: (input: BindStoryLibraryInputV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<StoryLibraryBindingV1_Serialize>("story_bind_library_v1", { input }, options),
 	storyGetLibraryBindingV1: (storyId: string, options?: InvokeOptions) => __TAURI_INVOKE<StoryLibraryBindingV1_Serialize>("story_get_library_binding_v1", { storyId }, options),
 	storyCreateWithGreetingV1: (input: CreateStoryWithGreetingInputV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<StoryTimelineV1_Serialize>("story_create_with_greeting_v1", { input }, options),
-	storySelectSwipeV1: (storyId: string, seq: string, swipeIndex: number, options?: InvokeOptions) => __TAURI_INVOKE<EventRecordV1_Serialize>("story_select_swipe_v1", { storyId, seq, swipeIndex }, options),
+	storySelectSwipeV1: (storyId: string, seq: string, swipeIndex: number, expectedVisibilityEpoch: string | null, expectedRestoreGeneration: string | null, options?: InvokeOptions) => __TAURI_INVOKE<EventRecordV1_Serialize>("story_select_swipe_v1", { storyId, seq, swipeIndex, expectedVisibilityEpoch, expectedRestoreGeneration }, options),
 	libraryPreviewRegexV1: (input: RegexPreviewInputV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<RegexPreviewResultV1>("library_preview_regex_v1", { input }, options),
 	generatePreviewPromptV1: (input: StartGenerateInputV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<PromptPreviewV1_Serialize>("generate_preview_prompt_v1", { input }, options),
 	memoryExtractStartV1: (input: StartMemoryExtractInputV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<TaskSubmitResultV1_Serialize>("memory_extract_start_v1", { input }, options),
@@ -68,7 +68,7 @@ export const commands = {
 	surfaceHandoffToSceneV1: (input: SceneHandoffInputV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<SceneHandoffResultV1_Serialize>("surface_handoff_to_scene_v1", { input }, options),
 	readViewGetV1: (input: ReadViewQueryV1, options?: InvokeOptions) => __TAURI_INVOKE<ReadViewSnapshotV1_Serialize>("read_view_get_v1", { input }, options),
 	readAnnotationUpsertV1: (input: UpsertReadAnnotationInputV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<ReadAnnotationV1_Serialize>("read_annotation_upsert_v1", { input }, options),
-	readProgressSetV1: (input: SetReadProgressInputV1, options?: InvokeOptions) => __TAURI_INVOKE<ReadProgressV1>("read_progress_set_v1", { input }, options),
+	readProgressSetV1: (input: SetReadProgressInputV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<ReadProgressV1>("read_progress_set_v1", { input }, options),
 	scheduleUpsertRoutineV1: (input: UpsertRoutineInputV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<CharacterRoutineV1>("schedule_upsert_routine_v1", { input }, options),
 	/**  How a story's characters may write first. Off until the person turns it on. */
 	scheduleGetProactivePolicyV1: (storyId: string, options?: InvokeOptions) => __TAURI_INVOKE<ProactivePolicyV1_Serialize>("schedule_get_proactive_policy_v1", { storyId }, options),
@@ -81,12 +81,12 @@ export const commands = {
 	syncStartV1: (input: SyncStartInputV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<TaskRecordV1_Serialize>("sync_start_v1", { input }, options),
 	syncListConflictsV1: (input: SyncListConflictsInputV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<SyncMergeRecordV1_Serialize[]>("sync_list_conflicts_v1", { input }, options),
 	syncResolveConflictV1: (input: SyncResolveConflictInputV1, options?: InvokeOptions) => __TAURI_INVOKE<SyncMergeRecordV1_Serialize>("sync_resolve_conflict_v1", { input }, options),
-	blobPutV1: (input: BlobPutInputV1, options?: InvokeOptions) => __TAURI_INVOKE<BlobRecordV1>("blob_put_v1", { input }, options),
-	blobGetV1: (input: BlobGetInputV1, options?: InvokeOptions) => __TAURI_INVOKE<BlobDataV1>("blob_get_v1", { input }, options),
+	blobPutV1: (input: BlobPutInputV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<BlobRecordV1>("blob_put_v1", { input }, options),
+	blobGetV1: (input: BlobGetInputV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<BlobDataV1>("blob_get_v1", { input }, options),
 	blobListImagesV1: (options?: InvokeOptions) => __TAURI_INVOKE<BlobRecordV1[]>("blob_list_images_v1", undefined, options),
 	backupExportV1: (input: BackupExportInputV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<BackupExportResultV1_Serialize>("backup_export_v1", { input }, options),
 	backupInspectV1: (input: BackupInspectInputV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<BackupManifestV1_Serialize>("backup_inspect_v1", { input }, options),
-	backupRestoreV1: (input: BackupRestoreInputV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<BackupRestoreResultV1>("backup_restore_v1", { input }, options),
+	backupRestoreV1: (input: BackupRestoreInputV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<BackupRestoreResultV1_Serialize>("backup_restore_v1", { input }, options),
 	notifyGetSettingsV1: (options?: InvokeOptions) => __TAURI_INVOKE<NotifySettingsV1_Serialize>("notify_get_settings_v1", undefined, options),
 	notifySetSettingsV1: (input: NotifySettingsV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<NotifySettingsV1_Serialize>("notify_set_settings_v1", { input }, options),
 	notifySetFocusV1: (input: NotifyFocusInputV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<null>("notify_set_focus_v1", { input }, options),
@@ -113,12 +113,12 @@ export const commands = {
 	stickerPackImportV1: (input: StickerPackImportInputV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<StickerPackImportResultV1_Serialize>("sticker_pack_import_v1", { input }, options),
 	/**  Accepts ttf, otf, woff, and woff2. Returns one item per family. */
 	fontImportV1: (sourcePaths: string[], options?: InvokeOptions) => __TAURI_INVOKE<LibraryItemV1_Serialize[]>("font_import_v1", { sourcePaths }, options),
-	/**  Values and filled panels after `at_seq`, or now without it. */
-	storyVariablesV1: (storyId: string, atSeq: string | null, options?: InvokeOptions) => __TAURI_INVOKE<StoryVariablesV1_Serialize>("story_variables_v1", { storyId, atSeq }, options),
-	/**  Every change in story order, for graphs and "back to this message". */
-	storyVariableHistoryV1: (storyId: string, options?: InvokeOptions) => __TAURI_INVOKE<VariableStepV1_Serialize[]>("story_variable_history_v1", { storyId }, options),
-	/**  Changes values by hand. The change belongs to this branch, like a message. */
-	storyVariablesSetV1: (storyId: string, values: VariableValueV1[], options?: InvokeOptions) => __TAURI_INVOKE<StoryVariablesV1_Serialize>("story_variables_set_v1", { storyId, values }, options),
+	/**  Values and filled panels after `at_seq`, or now without it, as one room knows them. */
+	storyVariablesV1: (storyId: string, atSeq: string | null, channel: string | null, options?: InvokeOptions) => __TAURI_INVOKE<StoryVariablesV1_Serialize>("story_variables_v1", { storyId, atSeq, channel }, options),
+	/**  Every change in story order that one room may know, for graphs and "back to this message". */
+	storyVariableHistoryV1: (storyId: string, channel: string | null, options?: InvokeOptions) => __TAURI_INVOKE<VariableStepV1_Serialize[]>("story_variable_history_v1", { storyId, channel }, options),
+	/**  Changes values by hand. The change belongs to this branch and this room, like a message. */
+	storyVariablesSetV1: (storyId: string, values: VariableValueV1[], channel: string | null, taintedKeys: string[] | null, expectedVisibilityEpoch: string | null, expectedRestoreGeneration: string | null, options?: InvokeOptions) => __TAURI_INVOKE<StoryVariablesV1_Serialize>("story_variables_set_v1", { storyId, values, channel, taintedKeys, expectedVisibilityEpoch, expectedRestoreGeneration }, options),
 	/**  Asks the provider for its models. Not a paid call. */
 	providerModelCatalogV1: (profileId: string, options?: InvokeOptions) => __TAURI_INVOKE<CatalogModelV1_Serialize[]>("provider_model_catalog_v1", { profileId }, options),
 	/**  What a call to one model would be budgeted with, without asking the provider. */
@@ -163,7 +163,7 @@ export const commands = {
 	speechV1: (input: SpeechInputV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<SpeechResultV1>("speech_v1", { input }, options),
 	imageGenerateV1: (input: ImageGenerateInputV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<ImageGenerateResultV1_Serialize>("image_generate_v1", { input }, options),
 	/**  Writes an image prompt for the scene that ends at `seq`. */
-	imagePromptV1: (storyId: string, seq: string, options?: InvokeOptions) => __TAURI_INVOKE<string>("image_prompt_v1", { storyId, seq }, options),
+	imagePromptV1: (storyId: string, seq: string, expectedVisibilityEpoch: string | null, expectedRestoreGeneration: string | null, options?: InvokeOptions) => __TAURI_INVOKE<string>("image_prompt_v1", { storyId, seq, expectedVisibilityEpoch, expectedRestoreGeneration }, options),
 	/**  Writes a summary of one chapter. `chapter_seq` 0 is what came before the first chapter. */
 	chapterSummarizeV1: (storyId: string, chapterSeq: string, profileId: string, modelOverride: string | null, options?: InvokeOptions) => __TAURI_INVOKE<string>("chapter_summarize_v1", { storyId, chapterSeq, profileId, modelOverride }, options),
 	/**  Words written for a slash command. They do not go into the story by themselves. */
@@ -178,15 +178,15 @@ export const commands = {
 	storyPositionV1: (storyId: string, seq: string, options?: InvokeOptions) => __TAURI_INVOKE<number>("story_position_v1", { storyId, seq }, options),
 	storyPicturesV1: (storyId: string, beforeSeq: string | null, limit: number, options?: InvokeOptions) => __TAURI_INVOKE<StoryPicturesV1_Serialize>("story_pictures_v1", { storyId, beforeSeq, limit }, options),
 	/**  Takes entries out of a story, all of them or none. */
-	storyDeleteEventsV1: (storyId: string, seqs: string[], options?: InvokeOptions) => __TAURI_INVOKE<null>("story_delete_events_v1", { storyId, seqs }, options),
+	storyDeleteEventsV1: (storyId: string, seqs: string[], expectedVisibilityEpoch: string | null, expectedRestoreGeneration: string | null, options?: InvokeOptions) => __TAURI_INVOKE<null>("story_delete_events_v1", { storyId, seqs, expectedVisibilityEpoch, expectedRestoreGeneration }, options),
 	phoneOwnersV1: (options?: InvokeOptions) => __TAURI_INVOKE<PhoneOwnerV1_Serialize[]>("phone_owners_v1", undefined, options),
 	/**  One call for each press. The words are returned and not saved. */
 	phoneProfileGenerateV1: (storyId: string, personId: string, profileId: string, modelOverride: string | null, options?: InvokeOptions) => __TAURI_INVOKE<PhoneProfileWordsV1_Serialize>("phone_profile_generate_v1", { storyId, personId, profileId, modelOverride }, options),
 	/**  Empties rooms all at once or not at all. Returns how many entries went. */
-	threadClearV1: (storyId: string, channels: string[], options?: InvokeOptions) => __TAURI_INVOKE<number>("thread_clear_v1", { storyId, channels }, options),
+	threadClearV1: (storyId: string, channels: string[], expectedVisibilityEpoch: string | null, expectedRestoreGeneration: string | null, options?: InvokeOptions) => __TAURI_INVOKE<number>("thread_clear_v1", { storyId, channels, expectedVisibilityEpoch, expectedRestoreGeneration }, options),
 	threadExportV1: (storyId: string, channel: string, format: ThreadExportFormatV1, options?: InvokeOptions) => __TAURI_INVOKE<TavernExportResultV1>("thread_export_v1", { storyId, channel, format }, options),
 	/**  Lets the people of a story write first now, if it allows that. Weeks they do not have yet are written before. */
-	outreachLookV1: (storyId: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("outreach_look_v1", { storyId }, options),
+	outreachLookV1: (storyId: string, expectedVisibilityEpoch: string | null, expectedRestoreGeneration: string | null, options?: InvokeOptions) => __TAURI_INVOKE<null>("outreach_look_v1", { storyId, expectedVisibilityEpoch, expectedRestoreGeneration }, options),
 	storyListCastV1: (storyId: string, options?: InvokeOptions) => __TAURI_INVOKE<CastMemberV1[]>("story_list_cast_v1", { storyId }, options),
 	storyAddCastMemberV1: (storyId: string, personId: string, options?: InvokeOptions) => __TAURI_INVOKE<CastMemberV1[]>("story_add_cast_member_v1", { storyId, personId }, options),
 	storyRemoveCastMemberV1: (storyId: string, personId: string, options?: InvokeOptions) => __TAURI_INVOKE<CastMemberV1[]>("story_remove_cast_member_v1", { storyId, personId }, options),
@@ -206,7 +206,7 @@ export const commands = {
 	providerDeleteProfileV1: (profileId: string, options?: InvokeOptions) => __TAURI_INVOKE<DeleteProfileResultV1>("provider_delete_profile_v1", { profileId }, options),
 	surfaceGetEraV1: (storyId: string, options?: InvokeOptions) => __TAURI_INVOKE<StoryEraSettingsV1>("surface_get_era_v1", { storyId }, options),
 	surfaceMarkThreadReadV1: (input: MarkThreadReadInputV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<StoryThreadV1_Serialize>("surface_mark_thread_read_v1", { input }, options),
-	readAnnotationDeleteV1: (input: DeleteAnnotationInputV1, options?: InvokeOptions) => __TAURI_INVOKE<null>("read_annotation_delete_v1", { input }, options),
+	readAnnotationDeleteV1: (input: DeleteAnnotationInputV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<null>("read_annotation_delete_v1", { input }, options),
 	scheduleListRoutinesV1: (storyId: string, personId: string | null, options?: InvokeOptions) => __TAURI_INVOKE<CharacterRoutineV1[]>("schedule_list_routines_v1", { storyId, personId }, options),
 	scheduleDeleteRoutineV1: (input: DeleteRoutineInputV1, options?: InvokeOptions) => __TAURI_INVOKE<null>("schedule_delete_routine_v1", { input }, options),
 	storyTimelinePageV1: (input: TimelinePageInputV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<TimelinePageV1_Serialize>("story_timeline_page_v1", { input }, options),
@@ -423,6 +423,9 @@ export type AppendEventInputV1_Deserialize = {
 	audienceIds: string[],
 	atMs?: string | null,
 	metaJson?: string | null,
+	/**  What the caller last saw of who may see what. A change since stops the call. */
+	expectedVisibilityEpoch?: string | null,
+	expectedRestoreGeneration?: string | null,
 };
 
 export type AppendEventInputV1_Serialize = {
@@ -436,6 +439,9 @@ export type AppendEventInputV1_Serialize = {
 	audienceIds: string[],
 	atMs: string | null,
 	metaJson: string | null,
+	/**  What the caller last saw of who may see what. A change since stops the call. */
+	expectedVisibilityEpoch?: string,
+	expectedRestoreGeneration?: string,
 };
 
 export type ArchiveProgressV1 = {
@@ -456,6 +462,9 @@ export type AsideInputV1_Deserialize = {
 	withStory: boolean,
 	profileId: string,
 	modelOverride?: string | null,
+	/**  What the caller last saw of who may see what. A change since stops the call. */
+	expectedVisibilityEpoch?: string | null,
+	expectedRestoreGeneration?: string | null,
 };
 
 export type AsideInputV1_Serialize = {
@@ -468,6 +477,9 @@ export type AsideInputV1_Serialize = {
 	withStory: boolean,
 	profileId: string,
 	modelOverride: string | null,
+	/**  What the caller last saw of who may see what. A change since stops the call. */
+	expectedVisibilityEpoch?: string,
+	expectedRestoreGeneration?: string,
 };
 
 export type AssetImportZipInputV1 = {
@@ -644,7 +656,9 @@ export type BackupRestoreInputV1_Serialize = {
 
 export type BackupRestoreModeV1 = "merge" | "replace";
 
-export type BackupRestoreResultV1 = {
+export type BackupRestoreResultV1 = BackupRestoreResultV1_Serialize | BackupRestoreResultV1_Deserialize;
+
+export type BackupRestoreResultV1_Deserialize = {
 	mode: BackupRestoreModeV1,
 	preRestoreBackupPath: string,
 	peopleRestored: number,
@@ -656,6 +670,24 @@ export type BackupRestoreResultV1 = {
 	autoForksCreated: number,
 	/**  Decimal i64 Unix epoch milliseconds. */
 	restoredAtMs: string,
+	visibilityEpoch?: string | null,
+	restoreGeneration?: string | null,
+};
+
+export type BackupRestoreResultV1_Serialize = {
+	mode: BackupRestoreModeV1,
+	preRestoreBackupPath: string,
+	peopleRestored: number,
+	storiesRestored: number,
+	eventsRestored: number,
+	libraryItemsRestored: number,
+	memoryItemsRestored: number,
+	blobsRestored: number,
+	autoForksCreated: number,
+	/**  Decimal i64 Unix epoch milliseconds. */
+	restoredAtMs: string,
+	visibilityEpoch?: string,
+	restoreGeneration?: string,
 };
 
 export type BeliefSourceKindV1 = "witnessed" | "heard" | "inferred" | "user";
@@ -683,13 +715,36 @@ export type BlobDataV1 = {
 	dataB64: string,
 };
 
-export type BlobGetInputV1 = {
+export type BlobGetInputV1 = BlobGetInputV1_Serialize | BlobGetInputV1_Deserialize;
+
+export type BlobGetInputV1_Deserialize = {
 	sha256: string,
+	/**  The story and room the picture is shown in. A picture of a room is only given there. */
+	storyId?: string | null,
+	channel?: string | null,
 };
 
-export type BlobPutInputV1 = {
+export type BlobGetInputV1_Serialize = {
+	sha256: string,
+	/**  The story and room the picture is shown in. A picture of a room is only given there. */
+	storyId?: string,
+	channel?: string,
+};
+
+export type BlobPutInputV1 = BlobPutInputV1_Serialize | BlobPutInputV1_Deserialize;
+
+export type BlobPutInputV1_Deserialize = {
 	mimeType: string,
 	dataB64: string,
+	/**  Who may see the picture. Without it, anyone: the shared gallery. */
+	scope?: BlobScopeInputV1 | null,
+};
+
+export type BlobPutInputV1_Serialize = {
+	mimeType: string,
+	dataB64: string,
+	/**  Who may see the picture. Without it, anyone: the shared gallery. */
+	scope?: BlobScopeInputV1,
 };
 
 export type BlobRecordV1 = {
@@ -699,6 +754,8 @@ export type BlobRecordV1 = {
 	/**  Decimal i64 Unix epoch milliseconds. */
 	createdAt: string,
 };
+
+export type BlobScopeInputV1 = { kind: "global" } | { kind: "storyPublic"; storyId: string } | { kind: "audience"; storyId: string; channel: string; audienceIds: string[] };
 
 export type BudgetPolicyV1 = BudgetPolicyV1_Serialize | BudgetPolicyV1_Deserialize;
 
@@ -1040,10 +1097,24 @@ export type DataResetResultV1 = {
 	restarting: boolean,
 };
 
-export type DeleteAnnotationInputV1 = {
+export type DeleteAnnotationInputV1 = DeleteAnnotationInputV1_Serialize | DeleteAnnotationInputV1_Deserialize;
+
+export type DeleteAnnotationInputV1_Deserialize = {
 	storyId: string,
 	viewerId: string,
 	annotationId: string,
+	/**  What the caller last saw of who may see what. A change since stops the call. */
+	expectedVisibilityEpoch?: string | null,
+	expectedRestoreGeneration?: string | null,
+};
+
+export type DeleteAnnotationInputV1_Serialize = {
+	storyId: string,
+	viewerId: string,
+	annotationId: string,
+	/**  What the caller last saw of who may see what. A change since stops the call. */
+	expectedVisibilityEpoch?: string,
+	expectedRestoreGeneration?: string,
 };
 
 export type DeleteProfileResultV1 = {
@@ -1277,6 +1348,9 @@ export type GenerateActionInputV1_Deserialize = {
 	thinkingLevel?: string | null,
 	narrator?: NarratorV1_Deserialize | null,
 	action: GenerateActionModeV1_Deserialize,
+	/**  What the caller last saw of who may see what. A change since stops the call. */
+	expectedVisibilityEpoch?: string | null,
+	expectedRestoreGeneration?: string | null,
 };
 
 export type GenerateActionInputV1_Serialize = {
@@ -1292,6 +1366,9 @@ export type GenerateActionInputV1_Serialize = {
 	thinkingLevel: string | null,
 	narrator?: NarratorV1_Serialize,
 	action: GenerateActionModeV1_Serialize,
+	/**  What the caller last saw of who may see what. A change since stops the call. */
+	expectedVisibilityEpoch?: string,
+	expectedRestoreGeneration?: string,
 };
 
 export type GenerateActionModeV1 = GenerateActionModeV1_Serialize | GenerateActionModeV1_Deserialize;
@@ -1497,6 +1574,9 @@ export type ImageGenerateInputV1_Deserialize = {
 	/**  With `after_seq`, also places the picture under that message. */
 	storyId?: string | null,
 	afterSeq?: string | null,
+	/**  What the caller last saw of who may see what. A change since stops the call. */
+	expectedVisibilityEpoch?: string | null,
+	expectedRestoreGeneration?: string | null,
 };
 
 export type ImageGenerateInputV1_Serialize = {
@@ -1508,6 +1588,9 @@ export type ImageGenerateInputV1_Serialize = {
 	/**  With `after_seq`, also places the picture under that message. */
 	storyId: string | null,
 	afterSeq: string | null,
+	/**  What the caller last saw of who may see what. A change since stops the call. */
+	expectedVisibilityEpoch?: string,
+	expectedRestoreGeneration?: string,
 };
 
 export type ImageGenerateResultV1 = ImageGenerateResultV1_Serialize | ImageGenerateResultV1_Deserialize;
@@ -1673,6 +1756,9 @@ export type MarkThreadReadInputV1_Deserialize = {
 	threadId: string,
 	viewerId: string,
 	lastReadSeq?: string | null,
+	/**  What the caller last saw of who may see what. A change since stops the call. */
+	expectedVisibilityEpoch?: string | null,
+	expectedRestoreGeneration?: string | null,
 };
 
 export type MarkThreadReadInputV1_Serialize = {
@@ -1680,6 +1766,9 @@ export type MarkThreadReadInputV1_Serialize = {
 	threadId: string,
 	viewerId: string,
 	lastReadSeq: string | null,
+	/**  What the caller last saw of who may see what. A change since stops the call. */
+	expectedVisibilityEpoch?: string,
+	expectedRestoreGeneration?: string,
 };
 
 /**  Off by default, because turning it on is the consent to pay. */
@@ -1981,10 +2070,24 @@ export type ModelPriceV1_Serialize = {
 	long: LongModelPriceV1_Serialize | null,
 };
 
-export type MutateEventInputV1 = {
+export type MutateEventInputV1 = MutateEventInputV1_Serialize | MutateEventInputV1_Deserialize;
+
+export type MutateEventInputV1_Deserialize = {
 	storyId: string,
 	seq: string,
 	mutation: EventMutationOpV1,
+	/**  What the caller last saw of who may see what. A change since stops the call. */
+	expectedVisibilityEpoch?: string | null,
+	expectedRestoreGeneration?: string | null,
+};
+
+export type MutateEventInputV1_Serialize = {
+	storyId: string,
+	seq: string,
+	mutation: EventMutationOpV1,
+	/**  What the caller last saw of who may see what. A change since stops the call. */
+	expectedVisibilityEpoch?: string,
+	expectedRestoreGeneration?: string,
 };
 
 export type MutateMemoryItemInputV1 = {
@@ -2768,6 +2871,9 @@ export type SceneHandoffInputV1_Deserialize = {
 	maxBridgeEvents?: number | null,
 	/**  `false` = 0-write, 0-call preview; `true` = writes neutral bridge transition event (still 0 LLM calls!). */
 	confirm: boolean,
+	/**  What the caller last saw of who may see what. A change since stops the call. */
+	expectedVisibilityEpoch?: string | null,
+	expectedRestoreGeneration?: string | null,
 };
 
 export type SceneHandoffInputV1_Serialize = {
@@ -2780,6 +2886,9 @@ export type SceneHandoffInputV1_Serialize = {
 	maxBridgeEvents: number | null,
 	/**  `false` = 0-write, 0-call preview; `true` = writes neutral bridge transition event (still 0 LLM calls!). */
 	confirm: boolean,
+	/**  What the caller last saw of who may see what. A change since stops the call. */
+	expectedVisibilityEpoch?: string,
+	expectedRestoreGeneration?: string,
 };
 
 export type SceneHandoffResultV1 = SceneHandoffResultV1_Serialize | SceneHandoffResultV1_Deserialize;
@@ -2896,6 +3005,9 @@ export type SetClockInputV1_Deserialize = {
 	paused?: boolean | null,
 	storyCapHours?: number | null,
 	clearStoryCap?: boolean | null,
+	/**  What the caller last saw of who may see what. A change since stops the call. */
+	expectedVisibilityEpoch?: string | null,
+	expectedRestoreGeneration?: string | null,
 };
 
 export type SetClockInputV1_Serialize = {
@@ -2905,6 +3017,9 @@ export type SetClockInputV1_Serialize = {
 	paused: boolean | null,
 	storyCapHours: number | null,
 	clearStoryCap: boolean | null,
+	/**  What the caller last saw of who may see what. A change since stops the call. */
+	expectedVisibilityEpoch?: string,
+	expectedRestoreGeneration?: string,
 };
 
 export type SetProactivePolicyInputV1 = {
@@ -2918,11 +3033,26 @@ export type SetProactivePolicyInputV1 = {
 	chattinessMilli: number,
 };
 
-export type SetReadProgressInputV1 = {
+export type SetReadProgressInputV1 = SetReadProgressInputV1_Serialize | SetReadProgressInputV1_Deserialize;
+
+export type SetReadProgressInputV1_Deserialize = {
 	storyId: string,
 	viewerId: string,
 	lastReadSeq: string,
 	chapterIndex: number,
+	/**  What the caller last saw of who may see what. A change since stops the call. */
+	expectedVisibilityEpoch?: string | null,
+	expectedRestoreGeneration?: string | null,
+};
+
+export type SetReadProgressInputV1_Serialize = {
+	storyId: string,
+	viewerId: string,
+	lastReadSeq: string,
+	chapterIndex: number,
+	/**  What the caller last saw of who may see what. A change since stops the call. */
+	expectedVisibilityEpoch?: string,
+	expectedRestoreGeneration?: string,
 };
 
 export type SetStoryEraInputV1 = SetStoryEraInputV1_Serialize | SetStoryEraInputV1_Deserialize;
@@ -2992,6 +3122,9 @@ export type SlashExecuteInputV1_Deserialize = {
 	audienceIds: string[],
 	profileId?: string | null,
 	modelOverride?: string | null,
+	/**  What the caller last saw of who may see what. A change since stops the call. */
+	expectedVisibilityEpoch?: string | null,
+	expectedRestoreGeneration?: string | null,
 };
 
 export type SlashExecuteInputV1_Serialize = {
@@ -3003,6 +3136,9 @@ export type SlashExecuteInputV1_Serialize = {
 	audienceIds: string[],
 	profileId: string | null,
 	modelOverride: string | null,
+	/**  What the caller last saw of who may see what. A change since stops the call. */
+	expectedVisibilityEpoch?: string,
+	expectedRestoreGeneration?: string,
 };
 
 export type SlashExecuteResultV1 = SlashExecuteResultV1_Serialize | SlashExecuteResultV1_Deserialize;
@@ -3144,6 +3280,12 @@ export type SpeechInputV1_Deserialize = {
 	/**  Uses `voice` in this person's `metaJson`. */
 	personId?: string | null,
 	voice?: string | null,
+	/**  The story and room the words were said in. Speech of a room is only made for those who were there. */
+	storyId?: string | null,
+	channel?: string | null,
+	/**  What the caller last saw of who may see what. A change since stops the call. */
+	expectedVisibilityEpoch?: string | null,
+	expectedRestoreGeneration?: string | null,
 };
 
 export type SpeechInputV1_Serialize = {
@@ -3151,6 +3293,12 @@ export type SpeechInputV1_Serialize = {
 	/**  Uses `voice` in this person's `metaJson`. */
 	personId: string | null,
 	voice: string | null,
+	/**  The story and room the words were said in. Speech of a room is only made for those who were there. */
+	storyId?: string,
+	channel?: string,
+	/**  What the caller last saw of who may see what. A change since stops the call. */
+	expectedVisibilityEpoch?: string,
+	expectedRestoreGeneration?: string,
 };
 
 export type SpeechResultV1 = {
@@ -3178,6 +3326,9 @@ export type StartGenerateInputV1_Deserialize = {
 	narrator?: NarratorV1_Deserialize | null,
 	/**  Hashes of pictures shown with the message. At most four. */
 	attachments?: string[],
+	/**  What the caller last saw of who may see what. Admission pins what holds then. */
+	expectedVisibilityEpoch?: string | null,
+	expectedRestoreGeneration?: string | null,
 };
 
 export type StartGenerateInputV1_Serialize = {
@@ -3198,6 +3349,9 @@ export type StartGenerateInputV1_Serialize = {
 	narrator?: NarratorV1_Serialize,
 	/**  Hashes of pictures shown with the message. At most four. */
 	attachments?: string[],
+	/**  What the caller last saw of who may see what. Admission pins what holds then. */
+	expectedVisibilityEpoch?: string,
+	expectedRestoreGeneration?: string,
 };
 
 export type StartMemoryCompressInputV1 = StartMemoryCompressInputV1_Serialize | StartMemoryCompressInputV1_Deserialize;
@@ -3213,6 +3367,9 @@ export type StartMemoryCompressInputV1_Deserialize = {
 	profileId: string,
 	modelOverride?: string | null,
 	titleHint?: string | null,
+	/**  What the caller last saw of who may see what. Admission pins what holds then. */
+	expectedVisibilityEpoch?: string | null,
+	expectedRestoreGeneration?: string | null,
 };
 
 export type StartMemoryCompressInputV1_Serialize = {
@@ -3226,6 +3383,9 @@ export type StartMemoryCompressInputV1_Serialize = {
 	profileId: string,
 	modelOverride: string | null,
 	titleHint: string | null,
+	/**  What the caller last saw of who may see what. Admission pins what holds then. */
+	expectedVisibilityEpoch?: string,
+	expectedRestoreGeneration?: string,
 };
 
 export type StartMemoryExtractInputV1 = StartMemoryExtractInputV1_Serialize | StartMemoryExtractInputV1_Deserialize;
@@ -3239,6 +3399,9 @@ export type StartMemoryExtractInputV1_Deserialize = {
 	startSeq?: string | null,
 	endSeq?: string | null,
 	includeEpisode: boolean,
+	/**  What the caller last saw of who may see what. Admission pins what holds then. */
+	expectedVisibilityEpoch?: string | null,
+	expectedRestoreGeneration?: string | null,
 };
 
 export type StartMemoryExtractInputV1_Serialize = {
@@ -3250,6 +3413,9 @@ export type StartMemoryExtractInputV1_Serialize = {
 	startSeq: string | null,
 	endSeq: string | null,
 	includeEpisode: boolean,
+	/**  What the caller last saw of who may see what. Admission pins what holds then. */
+	expectedVisibilityEpoch?: string,
+	expectedRestoreGeneration?: string,
 };
 
 export type StickerPackImportInputV1 = StickerPackImportInputV1_Serialize | StickerPackImportInputV1_Deserialize;
@@ -3439,6 +3605,8 @@ export type StoryRecordV1_Deserialize = {
 	purged: boolean,
 	createdAtMs: string,
 	updatedAtMs: string,
+	/**  Who may see what on this device when this was read. Only lists of stories carry it. */
+	visibilityEpoch?: string | null,
 };
 
 export type StoryRecordV1_Serialize = {
@@ -3455,6 +3623,8 @@ export type StoryRecordV1_Serialize = {
 	purged: boolean,
 	createdAtMs: string,
 	updatedAtMs: string,
+	/**  Who may see what on this device when this was read. Only lists of stories carry it. */
+	visibilityEpoch?: string,
 };
 
 export type StoryRowV1 = StoryRowV1_Serialize | StoryRowV1_Deserialize;
@@ -3587,6 +3757,10 @@ export type StoryVariableV1_Deserialize = {
 	defined: boolean,
 	/**  The message that last changed it. Absent while the default applies. */
 	changedSeq?: string | null,
+	/**  The value came from the model, or from something that did. */
+	tainted: boolean,
+	/**  `story_public`, or `audience` when only the people of one room may know it. */
+	varScope: string,
 };
 
 export type StoryVariableV1_Serialize = {
@@ -3597,6 +3771,10 @@ export type StoryVariableV1_Serialize = {
 	defined: boolean,
 	/**  The message that last changed it. Absent while the default applies. */
 	changedSeq: string | null,
+	/**  The value came from the model, or from something that did. */
+	tainted: boolean,
+	/**  `story_public`, or `audience` when only the people of one room may know it. */
+	varScope: string,
 };
 
 export type StoryVariablesV1 = StoryVariablesV1_Serialize | StoryVariablesV1_Deserialize;
@@ -3864,13 +4042,13 @@ export type TaskEventV1 = TaskEventV1_Serialize | TaskEventV1_Deserialize;
  *  Advisory real-time event pushed on `task://event`.
  *  Authoritative state always lives in `task_snapshot_v1()`.
  */
-export type TaskEventV1_Deserialize = { kind: "lifecycleChanged"; databaseId: string; revision: string; taskId: string; attemptId?: string | null; status: TaskStatusV1; version: string } | { kind: "progressUpdated"; databaseId: string; progress: ProgressSnapshotV1_Deserialize };
+export type TaskEventV1_Deserialize = { kind: "lifecycleChanged"; databaseId: string; revision: string; taskId: string; attemptId?: string | null; status: TaskStatusV1; version: string; visibilityEpoch?: string | null } | { kind: "progressUpdated"; databaseId: string; progress: ProgressSnapshotV1_Deserialize; visibilityEpoch?: string | null };
 
 /**
  *  Advisory real-time event pushed on `task://event`.
  *  Authoritative state always lives in `task_snapshot_v1()`.
  */
-export type TaskEventV1_Serialize = { kind: "lifecycleChanged"; databaseId: string; revision: string; taskId: string; attemptId: string | null; status: TaskStatusV1; version: string } | { kind: "progressUpdated"; databaseId: string; progress: ProgressSnapshotV1_Serialize };
+export type TaskEventV1_Serialize = { kind: "lifecycleChanged"; databaseId: string; revision: string; taskId: string; attemptId: string | null; status: TaskStatusV1; version: string; visibilityEpoch?: string } | { kind: "progressUpdated"; databaseId: string; progress: ProgressSnapshotV1_Serialize; visibilityEpoch?: string };
 
 export type TaskRecordV1 = TaskRecordV1_Serialize | TaskRecordV1_Deserialize;
 
@@ -3889,6 +4067,8 @@ export type TaskRecordV1_Deserialize = {
 	attempts: AttemptRecordV1_Deserialize[],
 	createdAtMs: string,
 	updatedAtMs: string,
+	/**  The story the task belongs to now, after a sync moved it. Absent for tasks of no story. */
+	effectiveStoryId?: string | null,
 };
 
 export type TaskRecordV1_Serialize = {
@@ -3906,6 +4086,8 @@ export type TaskRecordV1_Serialize = {
 	attempts: AttemptRecordV1_Serialize[],
 	createdAtMs: string,
 	updatedAtMs: string,
+	/**  The story the task belongs to now, after a sync moved it. Absent for tasks of no story. */
+	effectiveStoryId?: string,
 };
 
 export type TaskSnapshotV1 = TaskSnapshotV1_Serialize | TaskSnapshotV1_Deserialize;
@@ -3917,6 +4099,8 @@ export type TaskSnapshotV1_Deserialize = {
 	revision: string,
 	tasks: TaskRecordV1_Deserialize[],
 	activeProgress: ProgressSnapshotV1_Deserialize[],
+	/**  Who may see what on this device when the snapshot was taken. */
+	visibilityEpoch?: string | null,
 };
 
 export type TaskSnapshotV1_Serialize = {
@@ -3926,6 +4110,8 @@ export type TaskSnapshotV1_Serialize = {
 	revision: string,
 	tasks: TaskRecordV1_Serialize[],
 	activeProgress: ProgressSnapshotV1_Serialize[],
+	/**  Who may see what on this device when the snapshot was taken. */
+	visibilityEpoch?: string,
 };
 
 export type TaskStatusV1 = "pending" | "running" | "completed" | "failed" | "cancelled" | "interrupted";
@@ -4183,6 +4369,9 @@ export type TranslateInputV1_Deserialize = {
 	refresh: boolean,
 	/**  The story they are from, whose preset may have its own instructions. */
 	storyId?: string | null,
+	/**  What the caller last saw of who may see what. A change since stops the call. */
+	expectedVisibilityEpoch?: string | null,
+	expectedRestoreGeneration?: string | null,
 };
 
 export type TranslateInputV1_Serialize = {
@@ -4193,6 +4382,9 @@ export type TranslateInputV1_Serialize = {
 	refresh: boolean,
 	/**  The story they are from, whose preset may have its own instructions. */
 	storyId: string | null,
+	/**  What the caller last saw of who may see what. A change since stops the call. */
+	expectedVisibilityEpoch?: string,
+	expectedRestoreGeneration?: string,
 };
 
 export type TrashEntityKindV1 = "story" | "person" | "library_item";
@@ -4254,6 +4446,9 @@ export type UpdateStoryInputV1_Deserialize = {
 	metaJson?: string | null,
 	/**  An object with the fields that change. The others stay as they are now, and null takes one out. */
 	metaPatchJson?: string | null,
+	/**  What the caller last saw of who may see what. A change since stops the call. */
+	expectedVisibilityEpoch?: string | null,
+	expectedRestoreGeneration?: string | null,
 };
 
 export type UpdateStoryInputV1_Serialize = {
@@ -4264,6 +4459,9 @@ export type UpdateStoryInputV1_Serialize = {
 	metaJson: string | null,
 	/**  An object with the fields that change. The others stay as they are now, and null takes one out. */
 	metaPatchJson: string | null,
+	/**  What the caller last saw of who may see what. A change since stops the call. */
+	expectedVisibilityEpoch?: string,
+	expectedRestoreGeneration?: string,
 };
 
 export type UpsertBeliefInputV1 = UpsertBeliefInputV1_Serialize | UpsertBeliefInputV1_Deserialize;
@@ -4380,6 +4578,9 @@ export type UpsertReadAnnotationInputV1_Deserialize = {
 	endOffset?: number | null,
 	color?: string | null,
 	note?: string | null,
+	/**  What the caller last saw of who may see what. A change since stops the call. */
+	expectedVisibilityEpoch?: string | null,
+	expectedRestoreGeneration?: string | null,
 };
 
 export type UpsertReadAnnotationInputV1_Serialize = {
@@ -4392,6 +4593,9 @@ export type UpsertReadAnnotationInputV1_Serialize = {
 	endOffset: number | null,
 	color: string | null,
 	note: string | null,
+	/**  What the caller last saw of who may see what. A change since stops the call. */
+	expectedVisibilityEpoch?: string,
+	expectedRestoreGeneration?: string,
 };
 
 export type UpsertRoutineInputV1 = UpsertRoutineInputV1_Serialize | UpsertRoutineInputV1_Deserialize;
@@ -4454,6 +4658,9 @@ export type UpsertThreadInputV1_Deserialize = {
 	title: string,
 	participantIds: string[],
 	muted: boolean,
+	/**  What the caller last saw of who may see what. A change since stops the call. */
+	expectedVisibilityEpoch?: string | null,
+	expectedRestoreGeneration?: string | null,
 };
 
 export type UpsertThreadInputV1_Serialize = {
@@ -4464,6 +4671,9 @@ export type UpsertThreadInputV1_Serialize = {
 	title: string,
 	participantIds: string[],
 	muted: boolean,
+	/**  What the caller last saw of who may see what. A change since stops the call. */
+	expectedVisibilityEpoch?: string,
+	expectedRestoreGeneration?: string,
 };
 
 export type UpsertWorldFactInputV1 = UpsertWorldFactInputV1_Serialize | UpsertWorldFactInputV1_Deserialize;

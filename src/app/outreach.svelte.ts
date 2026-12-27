@@ -34,7 +34,7 @@ export function createOutreach(app: () => Pick<AppState, "commands" | "touch" | 
 			if (looking === story) return;
 			looking = story;
 			try {
-				await app().commands.outreachLookV1(story);
+				await app().commands.outreachLookV1(story, null, null);
 				await app().reread(story);
 			} catch (error) {
 				showError(t("error.routine"), error);

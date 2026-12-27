@@ -493,6 +493,8 @@ pub(super) async fn direction(store: &StoryStore, story: &str, kind: &str) -> s:
 }
 fn generation_spec(e: &q::Event) -> s::Result<GenerateTaskSpecV1> {
     validate(GenerateTaskSpecV1 {
+        expected_visibility_epoch: None,
+        expected_restore_generation: None,
         story_id: e.story.clone(),
         channel: e.channel.clone(),
         request_id: e.request(),
@@ -526,10 +528,12 @@ impl ProactiveDeliverExecutor {
             db.execute_control_write(move |tx| {
                 let e = q::bind(tx, &id, &request, &t)?;
                 e.authorize(tx)?;
-                Ok(e)
+                Ok((e, s::VisibilityFence::default().pinned(tx)?))
             })
             .await?
         };
+        let (e, fence) = e;
+        store.note_task_epoch(&task.id, fence.visibility_epoch);
         let prepared = prompt::prepare_directed(store, generation_spec(&e)?, direction(store, &e.story, &e.kind).await?).await?;
         let adapter = adapter(store, &prepared.profile, prepared.key.as_deref()).map_err(provider_error)?;
         let key = format!("attempt:{}", ctx.attempt_id);
@@ -550,6 +554,9 @@ impl ProactiveDeliverExecutor {
                 .execute_control_write(move |tx| {
                     let now = Utc::now();
                     let e = claim;
+                    if fence.check(tx).is_err() {
+                        return Ok(Some("authorization_changed"));
+                    }
                     if let Some(reason) = q::live_gate(tx, &e, wall_clock(now.timestamp_millis()))? {
                         return Ok(Some(reason));
                     }
@@ -642,7 +649,7 @@ impl ProactiveDeliverExecutor {
                 if current.status != "dispatched" || !q::matches_request(tx, &e.id, &e.request())? {
                     return Ok(None);
                 }
-                let reason = match current.authorize(tx) {
+                let reason = match current.authorize(tx).and_then(|()| fence.check(tx)) {
                     Err(Domain(_)) => Some("authorization_changed"),
                     Err(err) => return Err(err),
                     Ok(()) if current.actor != e.actor || current.audience != e.audience || current.story != e.story || current.channel != e.channel => {

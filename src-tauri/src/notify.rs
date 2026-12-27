@@ -46,6 +46,7 @@ pub struct NotifyInput {
     pub message_text: Option<String>,
     pub character_avatar_path: Option<String>,
     pub open: NotifyOpenPayloadV1,
+    pub bound: Option<Bound>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -490,6 +491,7 @@ pub fn send_test(app: &AppHandle, service: &NotifyService, input: NotifyTestInpu
         format!("{char_name}의 답장이 도착했습니다")
     };
     let notify_input = NotifyInput {
+        bound: None,
         character_context: true,
         target_name: char_name,
         fallback_body,
@@ -520,6 +522,48 @@ pub struct Told {
     pub id: i32,
     pub shown: ResolvedNotification,
     pub open: NotifyOpenPayloadV1,
+    /// Who could see what when the words were read. Shown only while that still holds.
+    pub bound: Option<Bound>,
+}
+
+/// The persona and the epoch a preview was read under.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Bound {
+    pub story_id: String,
+    pub persona: Option<String>,
+    pub epoch: i64,
+    pub generation: i64,
+}
+
+/// Reads who may see a room's words now. None when the person as played now may not.
+pub(crate) fn bind(tx: &story_core::StoryTransaction<'_>, story_id: &str, channel: &str, audience: &[String]) -> story_core::Result<Option<Bound>> {
+    let persona = story_core::active_persona(tx, story_id)?;
+    if !story_core::persona_may_see(persona.as_deref(), channel, audience) {
+        return Ok(None);
+    }
+    Ok(Some(Bound {
+        story_id: story_id.to_owned(),
+        persona,
+        epoch: story_core::current_visibility_epoch(tx)?,
+        generation: story_core::current_restore_generation(tx)?,
+    }))
+}
+
+/// Whether a notification may still be shown: nothing changed who may see what since it was read.
+pub async fn still_bound(store: Option<&StoryStore>, told: &Told) -> bool {
+    let Some(bound) = told.bound.clone() else {
+        return told.open.story_id.is_none();
+    };
+    let Some(store) = store else { return false };
+    store
+        .db
+        .execute_read(move |tx| {
+            Ok(story_core::current_visibility_epoch(tx)? == bound.epoch
+                && story_core::current_restore_generation(tx)? == bound.generation
+                && story_core::active_persona(tx, &bound.story_id)? == bound.persona)
+        })
+        .await
+        .unwrap_or(false)
 }
 
 pub fn on_task_lifecycle_changed(app: AppHandle, task_id: String, status: TaskStatus) {
@@ -536,6 +580,9 @@ pub fn on_task_lifecycle_changed(app: AppHandle, task_id: String, status: TaskSt
         let Some(told) = tell(&state.notify, &mgr, state.store.get(), &task_id, status).await else {
             return;
         };
+        if !still_bound(state.store.get(), &told).await {
+            return;
+        }
         if app_in_front(&app) || state.notify.viewing_target(told.open.story_id.as_deref(), told.open.channel.as_deref()) {
             return;
         }
@@ -563,7 +610,7 @@ pub async fn tell(service: &NotifyService, mgr: &TaskManager, store: Option<&Sto
             let Some(GenerateOutcomePayloadV1::Committed { event_uid, .. }) = parsed else {
                 return None;
             };
-            let (story_id, char_name, body, channel) = load_event_preview_by_uid(store, &event_uid).await;
+            let (story_id, char_name, body, channel, bound) = load_event_preview_by_uid(store, &event_uid).await?;
             let target_name = char_name.unwrap_or_else(|| default_app_title(&cfg.language).to_owned());
             let fallback_body = if en {
                 format!("Reply from {target_name} arrived")
@@ -577,6 +624,7 @@ pub async fn tell(service: &NotifyService, mgr: &TaskManager, store: Option<&Sto
                 message_text: body,
                 character_avatar_path: None,
                 open: NotifyOpenPayloadV1 { story_id, channel },
+                bound,
             }
         }
         (TaskStatus::Completed, "proactive_deliver_v1") => {
@@ -589,7 +637,7 @@ pub async fn tell(service: &NotifyService, mgr: &TaskManager, store: Option<&Sto
             let Ok(seq) = seq_str.parse::<i64>() else {
                 return None;
             };
-            let (story_id, char_name, body, channel) = load_scheduled_event_preview(store, &outcome.scheduled_event_id, seq).await;
+            let (story_id, char_name, body, channel, bound) = load_scheduled_event_preview(store, &outcome.scheduled_event_id, seq).await?;
             let target_name = char_name.unwrap_or_else(|| default_app_title(&cfg.language).to_owned());
             let fallback_body = if en {
                 format!("New message from {target_name}")
@@ -603,6 +651,7 @@ pub async fn tell(service: &NotifyService, mgr: &TaskManager, store: Option<&Sto
                 message_text: body,
                 character_avatar_path: None,
                 open: NotifyOpenPayloadV1 { story_id, channel },
+                bound,
             }
         }
         (TaskStatus::Completed, "sync_run_v1") => NotifyInput {
@@ -612,6 +661,7 @@ pub async fn tell(service: &NotifyService, mgr: &TaskManager, store: Option<&Sto
             message_text: None,
             character_avatar_path: None,
             open: NotifyOpenPayloadV1::default(),
+            bound: None,
         },
         (TaskStatus::Failed, _) => NotifyInput {
             character_context: false,
@@ -625,6 +675,7 @@ pub async fn tell(service: &NotifyService, mgr: &TaskManager, store: Option<&Sto
             message_text: None,
             character_avatar_path: None,
             open: NotifyOpenPayloadV1::default(),
+            bound: None,
         },
         _ => return None,
     };
@@ -637,6 +688,7 @@ pub async fn tell(service: &NotifyService, mgr: &TaskManager, store: Option<&Sto
         id: notification_id(&shown, &input.open),
         shown,
         open: input.open,
+        bound: input.bound,
     })
 }
 
@@ -655,16 +707,20 @@ async fn is_muted(store: Option<&StoryStore>, open: &NotifyOpenPayloadV1) -> boo
         .await
         .unwrap_or(false)
 }
-async fn load_event_preview_by_uid(store: Option<&StoryStore>, event_uid: &str) -> (Option<String>, Option<String>, Option<String>, Option<String>) {
+type Preview = (Option<String>, Option<String>, Option<String>, Option<String>, Option<Bound>);
+
+/// The words of a reply, if the person as played now may read them. None leaves the notification out.
+async fn load_event_preview_by_uid(store: Option<&StoryStore>, event_uid: &str) -> Option<Preview> {
     let Some(store) = store else {
-        return (None, None, None, None);
+        return Some((None, None, None, None, None));
     };
     let uid = event_uid.to_owned();
     store
         .db
         .execute_read(move |tx| {
             let row = tx.query_row(
-                "SELECT e.story_id, p.name, e.body, e.channel
+                "SELECT e.story_id, p.name, e.body, e.channel,
+                        (SELECT json_group_array(person_id) FROM event_audience a WHERE a.story_id=e.story_id AND a.seq=e.seq)
                  FROM event e
                  LEFT JOIN person p ON p.id = e.actor_id
                  WHERE e.uid = ?1 AND e.deleted = 0 AND e.purged = 0
@@ -673,69 +729,63 @@ async fn load_event_preview_by_uid(store: Option<&StoryStore>, event_uid: &str) 
                 [uid],
                 |r| {
                     Ok((
-                        r.get::<_, Option<String>>(0)?,
+                        r.get::<_, String>(0)?,
                         r.get::<_, Option<String>>(1)?,
                         r.get::<_, Option<String>>(2)?,
-                        r.get::<_, Option<String>>(3)?,
+                        r.get::<_, String>(3)?,
+                        r.get::<_, String>(4)?,
                     ))
                 },
             );
-            Ok(row.unwrap_or((None, None, None, None)))
+            let Ok((story, name, body, channel, audience)) = row else {
+                return Ok(Some((None, None, None, None, None)));
+            };
+            let audience: Vec<String> = serde_json::from_str(&audience).unwrap_or_default();
+            Ok(bind(tx, &story, &channel, &audience)?.map(|bound| (Some(story), name, body, Some(channel), Some(bound))))
         })
         .await
-        .unwrap_or((None, None, None, None))
+        .ok()
+        .flatten()
 }
 
-async fn load_event_preview(store: Option<&StoryStore>, story_id: &str, seq: Option<i64>) -> (Option<String>, Option<String>, Option<String>) {
-    let Some(seq) = seq else {
-        return (None, None, None);
-    };
+async fn load_scheduled_event_preview(store: Option<&StoryStore>, scheduled_event_id: &str, seq: i64) -> Option<Preview> {
     let Some(store) = store else {
-        return (None, None, None);
+        return Some((None, None, None, None, None));
     };
-    let sid = story_id.to_owned();
+    let id = scheduled_event_id.to_owned();
     store
         .db
         .execute_read(move |tx| {
+            let Ok(sid) = tx.query_row("SELECT story_id FROM scheduled_events WHERE id = ?1", [id], |r| r.get::<_, String>(0)) else {
+                return Ok(Some((None, None, None, None, None)));
+            };
             let row = tx.query_row(
-                "SELECT p.name, e.body, e.channel
+                "SELECT p.name, e.body, e.channel,
+                        (SELECT json_group_array(person_id) FROM event_audience a WHERE a.story_id=e.story_id AND a.seq=e.seq)
                  FROM event e
                  LEFT JOIN person p ON p.id = e.actor_id
                  WHERE e.story_id = ?1 AND e.seq = ?2 AND e.deleted = 0 AND e.purged = 0
                  ORDER BY e.rev DESC
                  LIMIT 1",
-                (sid, seq),
-                |r| Ok((r.get::<_, Option<String>>(0)?, r.get::<_, Option<String>>(1)?, r.get::<_, Option<String>>(2)?)),
+                (&sid, seq),
+                |r| {
+                    Ok((
+                        r.get::<_, Option<String>>(0)?,
+                        r.get::<_, Option<String>>(1)?,
+                        r.get::<_, String>(2)?,
+                        r.get::<_, String>(3)?,
+                    ))
+                },
             );
-            Ok(row.unwrap_or((None, None, None)))
+            let Ok((name, body, channel, audience)) = row else {
+                return Ok(Some((Some(sid), None, None, None, None)));
+            };
+            let audience: Vec<String> = serde_json::from_str(&audience).unwrap_or_default();
+            Ok(bind(tx, &sid, &channel, &audience)?.map(|bound| (Some(sid.clone()), name, body, Some(channel), Some(bound))))
         })
         .await
-        .unwrap_or((None, None, None))
-}
-
-async fn load_scheduled_event_preview(
-    store: Option<&StoryStore>,
-    scheduled_event_id: &str,
-    seq: i64,
-) -> (Option<String>, Option<String>, Option<String>, Option<String>) {
-    let Some(store) = store else {
-        return (None, None, None, None);
-    };
-    let id = scheduled_event_id.to_owned();
-    let story_id = store
-        .db
-        .execute_read(move |tx| {
-            Ok(tx
-                .query_row("SELECT story_id FROM scheduled_events WHERE id = ?1", [id], |r| r.get::<_, String>(0))
-                .ok())
-        })
-        .await
-        .unwrap_or(None);
-    let Some(sid) = story_id else {
-        return (None, None, None, None);
-    };
-    let (name, body, ch) = load_event_preview(Some(store), &sid, Some(seq)).await;
-    (Some(sid), name, body, ch)
+        .ok()
+        .flatten()
 }
 
 #[cfg(target_os = "windows")]
@@ -956,6 +1006,7 @@ mod tests {
         std::fs::write(&custom_img, b"png").unwrap();
 
         let input = NotifyInput {
+            bound: None,
             character_context: true,
             target_name: "유나".into(),
             fallback_body: "유나의 답장이 도착했습니다".into(),
@@ -1091,6 +1142,7 @@ mod tests {
         let resolved = resolve_notification(
             &cfg,
             &NotifyInput {
+                bound: None,
                 character_context: true,
                 target_name: "유나".into(),
                 fallback_body: "유나의 답장이 도착했습니다".into(),

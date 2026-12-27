@@ -9,6 +9,8 @@ use std::{
 
 fn extract(id: &str) -> Job {
     Job::Extract(ipc::StartMemoryExtractInputV1 {
+        expected_visibility_epoch: None,
+        expected_restore_generation: None,
         story_id: "s".into(),
         request_id: id.into(),
         channel: "scene".into(),
@@ -21,6 +23,8 @@ fn extract(id: &str) -> Job {
 }
 fn compress(id: &str, tier: u8) -> Job {
     Job::Compress(ipc::StartMemoryCompressInputV1 {
+        expected_visibility_epoch: None,
+        expected_restore_generation: None,
         story_id: "s".into(),
         request_id: id.into(),
         channel: Some("scene".into()),
@@ -393,7 +397,7 @@ async fn authenticated_listeners_singleton_groups_and_conflicts() {
         .execute_write(|tx| {
             tx.execute_batch(
                 "INSERT INTO person(id,name,kind,created_at,updated_at) VALUES('me','Me','persona',0,0),('gone','Deleted','character',0,0);
-            UPDATE story SET persona_id='me'; UPDATE person SET deleted_at=1 WHERE id='gone'",
+            UPDATE story SET persona_id='me'; INSERT OR IGNORE INTO story_cast VALUES('s','me',0); UPDATE person SET deleted_at=1 WHERE id='gone'",
             )?;
             let mut dm = event(&private("x"), "HIDDEN".into(), None);
             dm.channel = "dm:y".into();
@@ -456,14 +460,8 @@ async fn authenticated_listeners_singleton_groups_and_conflicts() {
     let scene = prepare(&env.store, spec.clone()).await.unwrap();
     assert!(scene.request.zones.dynamic_context.contains("HIDDEN"), "the author knows");
     spec.channel = "group:g".into();
-    // Omitting the authenticated persona must not bypass source visibility.
-    assert!(!prepare(&env.store, spec.clone())
-        .await
-        .unwrap()
-        .request
-        .zones
-        .dynamic_context
-        .contains("HIDDEN"));
+    // A private room without the persona as played now is refused before anything is read.
+    assert_eq!(prepare(&env.store, spec.clone()).await.err().map(|e| e.code()), Some("VALIDATION_ERROR"));
     spec.audience_ids.push("me".into());
     assert!(!prepare(&env.store, spec.clone())
         .await
@@ -956,6 +954,8 @@ async fn live_phase4_extract_and_compress_end_to_end() {
 
     // 1. Live single-call 3-layer extraction + Tier 1 episode
     let ext_in = ipc::StartMemoryExtractInputV1 {
+        expected_visibility_epoch: None,
+        expected_restore_generation: None,
         request_id: "live-p4-ext-1".into(),
         story_id: "live-p4".into(),
         channel: "dm:yuna".into(),
@@ -974,6 +974,8 @@ async fn live_phase4_extract_and_compress_end_to_end() {
 
     // 2. Live Tier 2 witness-isolated compression
     let cmp_in = ipc::StartMemoryCompressInputV1 {
+        expected_visibility_epoch: None,
+        expected_restore_generation: None,
         request_id: "live-p4-cmp-1".into(),
         story_id: "live-p4".into(),
         channel: Some("dm:yuna".into()),
@@ -994,6 +996,8 @@ async fn live_phase4_extract_and_compress_end_to_end() {
 
     // 3. Zero-call reuse on identical range
     let cmp_reuse = ipc::StartMemoryCompressInputV1 {
+        expected_visibility_epoch: None,
+        expected_restore_generation: None,
         request_id: "live-p4-cmp-reuse".into(),
         story_id: "live-p4".into(),
         channel: Some("dm:yuna".into()),
@@ -1151,6 +1155,8 @@ async fn another_reply_is_asked_for_without_showing_the_first() {
     assert_eq!(env.wait("once").await.status, TaskStatus::Completed);
     let seq = env.count("SELECT max(seq) FROM event").await;
     let spec = ipc::GenerateActionInputV1 {
+        expected_visibility_epoch: None,
+        expected_restore_generation: None,
         request_id: "again".into(),
         story_id: "s".into(),
         channel: "scene".into(),

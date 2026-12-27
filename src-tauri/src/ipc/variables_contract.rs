@@ -13,6 +13,10 @@ pub struct StoryVariableV1 {
     pub defined: bool,
     /// The message that last changed it. Absent while the default applies.
     pub changed_seq: Option<String>,
+    /// The value came from the model, or from something that did.
+    pub tainted: bool,
+    /// `story_public`, or `audience` when only the people of one room may know it.
+    pub var_scope: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]

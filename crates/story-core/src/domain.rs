@@ -207,7 +207,24 @@ pub fn update_story(tx: &Transaction<'_>, x: UpdateStoryInput) -> Result<StoryRe
     } else if x.persona_id.is_some() {
         x.persona_id
     } else {
-        existing.persona_id
+        existing.persona_id.clone()
+    };
+    let persona_changed = next_persona != existing.persona_id;
+    let meta = match meta {
+        Some(meta) => {
+            let kept = crate::reconcile_story_meta(
+                tx,
+                &x.id,
+                existing.persona_id.as_deref(),
+                &existing.meta_json,
+                &meta,
+            )?;
+            if persona_changed && later_of(&kept) != later_of(&existing.meta_json) {
+                return Err(INVALID);
+            }
+            Some(kept)
+        }
+        None => None,
     };
     let updated = tx
         .query_row(
@@ -226,8 +243,17 @@ pub fn update_story(tx: &Transaction<'_>, x: UpdateStoryInput) -> Result<StoryRe
     if surfaces_installed(tx)? {
         add_cast(tx, &updated.id, updated.persona_id.iter())?;
     }
+    if persona_changed {
+        crate::bump_visibility_epoch(tx)?;
+    }
     bump_revision(tx)?;
     Ok(updated)
+}
+
+fn later_of(meta: &str) -> Option<serde_json::Value> {
+    serde_json::from_str::<serde_json::Value>(meta)
+        .ok()
+        .and_then(|m| m.get("later").cloned())
 }
 
 fn validate_sha256_hex(s: &str) -> Result<()> {
@@ -425,6 +451,20 @@ pub fn create_story(tx: &Transaction<'_>, x: CreateStoryInput) -> Result<StoryRe
     )?;
     if surfaces_installed(tx)? {
         add_cast(tx, &record.id, record.persona_id.iter())?;
+    }
+    if record.meta_json.contains("initialClockSnapshot") || record.meta_json.contains("\"later\"") {
+        let meta = crate::reconcile_story_meta(
+            tx,
+            &record.id,
+            record.persona_id.as_deref(),
+            "{}",
+            &record.meta_json,
+        )?;
+        tx.execute(
+            "UPDATE story SET meta_json=? WHERE id=?",
+            params![meta, record.id],
+        )?;
+        return story(tx, &record.id);
     }
     Ok(record)
 }

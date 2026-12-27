@@ -270,8 +270,9 @@ async fn handoff_and_pinned_compressed_recall_enforce_destination_and_live_diges
                     end: 1,
                     channel: Some(hidden),
                 },
-            )?;
-            plan.apply(tx, vec![m::compress::parse(r#"{"title":"secret","summary":"HIDDEN"}"#)?])?;
+            );
+            // A room the persona as played now was never in is not summarized at all.
+            assert_eq!(plan.err().map(|e| e.code()), Some("MEMORY_NOTHING_TO_COMPRESS"));
             Ok(())
         })
         .await
@@ -1055,7 +1056,10 @@ async fn prompts_carry_current_values_instead_of_old_blocks() {
     env.store
         .db
         .execute_read(|tx| {
-            assert!(ipc::view(tx, "s", None)?.variables.iter().all(|v| v.key != "tone"));
+            assert!(ipc::view(tx, "s", None, crate::variables::VisibilityScope::SceneAll)?
+                .variables
+                .iter()
+                .all(|v| v.key != "tone"));
             Ok(())
         })
         .await
@@ -1147,6 +1151,8 @@ async fn whatever_is_asked_for_is_counted_before_it_is_paid_for() {
     let ask = |action| {
         let base = pair_spec("ask");
         GenerateActionInputV1 {
+            expected_visibility_epoch: None,
+            expected_restore_generation: None,
             request_id: base.request_id,
             story_id: base.story_id,
             channel: base.channel,

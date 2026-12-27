@@ -16,7 +16,7 @@
 	async function describe() {
 		busy = "writing";
 		try {
-			prompt = await commands.imagePromptV1(story.id, event.seq);
+			prompt = await commands.imagePromptV1(story.id, event.seq, null, null);
 		} catch (error) {
 			showError(t("error.draw"), error);
 		}

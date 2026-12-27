@@ -768,7 +768,7 @@ pub fn live_handoff(
             let range = (keys.iter().copied().min().unwrap_or(1), max.min(e.seq - 1));
             let mut out = vec![];
             walk_known(tx, story, channel, audience, range, false, |x| {
-                if keys.contains(&x.seq) {
+                if keys.contains(&x.seq) && recallable(&x) {
                     out.push(x);
                 }
                 Ok(true)

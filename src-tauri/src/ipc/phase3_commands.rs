@@ -223,14 +223,26 @@ pub async fn story_create_with_greeting_v1(state: State<'_, AppState>, input: Cr
 
 #[tauri::command]
 #[specta::specta]
-pub async fn story_select_swipe_v1(state: State<'_, AppState>, story_id: String, seq: String, swipe_index: u32) -> Result<EventRecordV1, IpcErrorV1> {
+pub async fn story_select_swipe_v1(
+    state: State<'_, AppState>,
+    story_id: String,
+    seq: String,
+    swipe_index: u32,
+    expected_visibility_epoch: Option<String>,
+    expected_restore_generation: Option<String>,
+) -> Result<EventRecordV1, IpcErrorV1> {
     let store = ready(&state)?.operation().await;
+    let fence = super::fence(expected_visibility_epoch, expected_restore_generation)?;
     let id = required(story_id)?;
     let seq = decimal(seq)?;
     let hook = store.hook.clone();
     store
         .db
-        .execute_write(move |tx| s::mutate_event(tx, hook.as_ref(), &id, seq, s::EventMutation::SelectSwipe(swipe_index)))
+        .execute_write(move |tx| {
+            fence.check(tx)?;
+            s::guard_bookkeeping_mutation(&s::authorize_event_access(tx, &id, seq)?)?;
+            s::mutate_event(tx, hook.as_ref(), &id, seq, s::EventMutation::SelectSwipe(swipe_index))
+        })
         .await
         .map_err(|e| track(&state, e))?
         .try_into()

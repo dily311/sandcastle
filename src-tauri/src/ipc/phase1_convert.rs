@@ -39,6 +39,7 @@ impl TryFrom<story_core::StoryClockSnapshot> for StoryClockSnapshotV1 {
 impl TryFrom<story_core::StoryRecord> for StoryRecordV1 {
     type Error = IpcErrorV1;
     fn try_from(x: story_core::StoryRecord) -> Result<Self, Self::Error> {
+        let meta_json = story_core::shown_story_meta(&x.meta_json, x.persona_id.as_deref());
         Ok(Self {
             id: x.id,
             title: x.title,
@@ -48,11 +49,12 @@ impl TryFrom<story_core::StoryRecord> for StoryRecordV1 {
             persona_id: x.persona_id,
             clock: x.clock.try_into()?,
             cache_epoch: x.cache_epoch.to_string(),
-            meta_json: x.meta_json,
+            meta_json,
             deleted_at_ms: x.deleted_at_ms.map(|n| n.to_string()),
             purged: x.purged,
             created_at_ms: x.created_at_ms.to_string(),
             updated_at_ms: x.updated_at_ms.to_string(),
+            visibility_epoch: None,
         })
     }
 }
@@ -74,7 +76,7 @@ impl TryFrom<story_core::EventRecord> for EventRecordV1 {
             place: x.place,
             body: x.body,
             audience_ids: x.audience_ids,
-            meta_json: x.meta_json,
+            meta_json: story_core::shown_event_meta(&x.meta_json),
             deleted: x.deleted,
             purged: x.purged,
             rev: x.rev.to_string(),

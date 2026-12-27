@@ -71,6 +71,8 @@ async fn count(store: &StoryStore, sql: &'static str) -> i64 {
 }
 fn ask(text: &str, refresh: bool) -> TranslateInputV1 {
     TranslateInputV1 {
+        expected_visibility_epoch: None,
+        expected_restore_generation: None,
         texts: vec![text.into(), " ".into()],
         language: Some("English".into()),
         refresh,
@@ -84,6 +86,10 @@ async fn nothing_is_called_until_it_is_turned_on() {
     let store = store_with(dir.path(), "fake", "", "demo", None).await;
     assert_eq!(translate(&store, ask("안녕", false)).await.unwrap_err().code(), "FEATURE_DISABLED");
     let speech = SpeechInputV1 {
+        expected_visibility_epoch: None,
+        story_id: None,
+        channel: None,
+        expected_restore_generation: None,
         text: "안녕".into(),
         person_id: None,
         voice: None,
@@ -143,6 +149,10 @@ fn env_key(name: &str) -> String {
 #[ignore = "live speech and translation with NAI_API_KEY and GEMINI_API_KEY"]
 async fn live_speech_and_translation() {
     let say = |person: Option<&str>| SpeechInputV1 {
+        expected_visibility_epoch: None,
+        story_id: None,
+        channel: None,
+        expected_restore_generation: None,
         text: "안녕, 다시 만나서 반가워.".into(),
         person_id: person.map(Into::into),
         voice: None,
@@ -166,7 +176,7 @@ async fn live_speech_and_translation() {
     });
     let speech = speak(&store, say(None)).await;
     let text = translate(&store, ask("*유나가 웃는다.* 오랜만이야, 민지야.\n잘 지냈어?", false)).await;
-    let prompt = describe_scene(&store, "s".into(), 1).await;
+    let prompt = describe_scene(&store, "s".into(), 1, Default::default()).await;
     forget_secret(&store).await;
     println!("[LIVE STUDIO SPEECH] {} bytes", speech.as_ref().unwrap().0.len());
     assert_eq!(speech.unwrap().1, "audio/wav");
@@ -195,6 +205,8 @@ async fn live_picture_lands_under_its_message() {
     let store = store_with(dir.path(), "vertex", "global", "gemini-3.1-flash-image", Some(secret)).await;
     turn_on(&store, |m| m.image_style = "watercolor".into());
     let input = ImageGenerateInputV1 {
+        expected_visibility_epoch: None,
+        expected_restore_generation: None,
         prompt: "a girl in a red scarf under a foggy lighthouse".into(),
         negative: None,
         width: None,

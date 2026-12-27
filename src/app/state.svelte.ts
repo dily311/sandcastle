@@ -315,7 +315,7 @@ export function createApp(transport: TaskTransport) {
 			const scopes = channels.map(channel => `story:${id}:${channel}`);
 			for (const task of tasks.snapshot?.tasks ?? []) if (scopes.includes(task.scopeKey ?? "") && (task.status === "pending" || task.status === "running")) await tasks.cancel(task.id, task.version);
 			try {
-				await commands.threadClearV1(id, channels);
+				await commands.threadClearV1(id, channels, null, null);
 				for (const channel of channels) this.unsent.set(`${id}/${channel}`, "");
 				await rereadStory(id);
 				changes++;

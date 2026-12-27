@@ -83,6 +83,8 @@ async fn card(env: &Env) -> Vec<String> {
 }
 async fn told(env: &Env, story: &str, channel: &str, speakers: &[String], words: &str) -> Prepared {
     let spec = GenerateTaskSpecV1 {
+        expected_visibility_epoch: None,
+        expected_restore_generation: None,
         story_id: story.into(),
         channel: channel.into(),
         speaker_ids: speakers.to_vec(),

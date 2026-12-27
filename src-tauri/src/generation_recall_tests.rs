@@ -265,6 +265,8 @@ async fn stage1_phone_and_branch_boundaries_never_leak_unwitnessed_events() {
 
     // Scenario 3: In Minji's DM, asking about Yuna's secret hot spring or another branch's event recalls nothing.
     let ask_dm = |id: &str, text: &str| GenerateTaskSpecV1 {
+        expected_visibility_epoch: None,
+        expected_restore_generation: None,
         request_id: id.into(),
         story_id: "s".into(),
         channel: dm_minji.clone(),
@@ -453,6 +455,8 @@ async fn stage2_deferred_recall_finds_next_turn_once_regenerates_swipes_and_resp
         },
     ] {
         let act = ipc::GenerateActionInputV1 {
+            expected_visibility_epoch: None,
+            expected_restore_generation: None,
             request_id: base.request_id.clone(),
             story_id: base.story_id.clone(),
             channel: base.channel.clone(),
@@ -531,6 +535,8 @@ async fn stage2_deferred_recall_finds_next_turn_once_regenerates_swipes_and_resp
 
     // Scenario 3: Regenerating the hesitating reply itself reads its `<recall>` and injects the found memories right away!
     let regen = ipc::GenerateActionInputV1 {
+        expected_visibility_epoch: None,
+        expected_restore_generation: None,
         request_id: "regen-hesitate".into(),
         story_id: "s".into(),
         channel: "scene".into(),
@@ -638,6 +644,8 @@ async fn stage2_deferred_recall_finds_next_turn_once_regenerates_swipes_and_resp
         .await
         .unwrap();
     let dm_spec = |id: &str, text: &str| GenerateTaskSpecV1 {
+        expected_visibility_epoch: None,
+        expected_restore_generation: None,
         request_id: id.into(),
         story_id: "s".into(),
         channel: dm_minji.clone(),
@@ -1553,6 +1561,8 @@ async fn stage4_auto_extract_yields_to_active_reply_discards_changed_source_back
         &env.store,
         &env.mgr,
         memory_jobs::Job::Extract(ipc::StartMemoryExtractInputV1 {
+            expected_visibility_epoch: None,
+            expected_restore_generation: None,
             request_id: "manual-after-fail".into(),
             story_id: "s".into(),
             channel: "scene".into(),
@@ -1647,6 +1657,8 @@ async fn stage4_auto_extract_yields_to_active_reply_discards_changed_source_back
         &env.store,
         &env.mgr,
         memory_jobs::Job::Extract(ipc::StartMemoryExtractInputV1 {
+            expected_visibility_epoch: None,
+            expected_restore_generation: None,
             request_id: "manual-when-over-budget".into(),
             story_id: "s".into(),
             channel: "scene".into(),

@@ -347,7 +347,7 @@ export function createTimeline(app: AppState, id: string, room?: Room) {
 		},
 		async swipe(event: StoryEvent, index: number) {
 			try {
-				await commands.storySelectSwipeV1(id, event.seq, index);
+				await commands.storySelectSwipeV1(id, event.seq, index, null, null);
 				await refresh();
 			} catch (error) {
 				showError(t("error.save"), error);
@@ -376,7 +376,7 @@ export function createTimeline(app: AppState, id: string, room?: Room) {
 		},
 		async remove(seqs: Iterable<string>) {
 			try {
-				await commands.storyDeleteEventsV1(id, [...seqs]);
+				await commands.storyDeleteEventsV1(id, [...seqs], null, null);
 			} catch (error) {
 				showError(t("error.delete"), error);
 			}
@@ -412,7 +412,7 @@ export function createTimeline(app: AppState, id: string, room?: Room) {
 		},
 		async resolve(draft: HeldDraft, use: boolean) {
 			try {
-				await commands.generateResolveHeldDraftV1(draft.id, use ? "commit_anyway" : "discard");
+				await commands.generateResolveHeldDraftV1(draft.id, use ? "commit_anyway" : "discard", null, null);
 			} catch (error) {
 				showError(t("error.save"), error);
 			}

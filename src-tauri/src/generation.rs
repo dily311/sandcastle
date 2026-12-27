@@ -124,6 +124,7 @@ pub async fn initialize(mgr: &Arc<TaskManager>, store: &StoryStore) -> s::Result
         .execute_control_read(|tx| Ok(tx.query_row("SELECT restore_generation FROM story_meta WHERE id=1", [], |r| r.get::<_, i64>(0))?))
         .await?;
     store.gate.generation.store(generation as u64, std::sync::atomic::Ordering::SeqCst);
+    store.refresh_visibility_epoch().await;
     sync_jobs::promote_receipts(store, mgr, None).await?;
     for receipt in db.execute_control_read(s::list_receipts).await? {
         promote(mgr, receipt).await.map_err(|e| Domain(e.code()))?;
@@ -201,9 +202,22 @@ fn event(spec: &GenerateTaskSpecV1, body: String, attempt: Option<&str>) -> s::A
 fn authorize(tx: &Tx<'_>, spec: &GenerateTaskSpecV1) -> s::Result<()> {
     let mut actors = spec.speaker_ids.clone();
     actors.extend(spec.user_actor_id.clone());
-    s::validate_canonical_channel_audience(tx, &spec.story_id, &spec.channel, &actors, &spec.audience_ids)
+    s::validate_canonical_channel_audience(tx, &spec.story_id, &spec.channel, &actors, &spec.audience_ids)?;
+    if s::is_private_channel(&spec.channel) {
+        s::authorize_room_audience(tx, &spec.story_id, &spec.audience_ids)?;
+    }
+    Ok(())
+}
+/// The fence a request carries. Admission fills it in, so every later step holds it to that moment.
+pub(super) fn spec_fence(spec: &GenerateTaskSpecV1) -> s::Result<s::VisibilityFence> {
+    let number = |v: &Option<String>| v.as_deref().map(|n| n.parse::<i64>().map_err(|_| s::INVALID)).transpose();
+    Ok(s::VisibilityFence {
+        visibility_epoch: number(&spec.expected_visibility_epoch)?,
+        restore_generation: number(&spec.expected_restore_generation)?,
+    })
 }
 fn ensure(tx: &Tx<'_>, spec: &GenerateTaskSpecV1) -> s::Result<(String, Option<i64>)> {
+    spec_fence(spec)?.check(tx)?;
     let mut effective = spec.clone();
     let mut seq = None;
     if let Some(body) = &spec.user_message_body {
@@ -215,13 +229,15 @@ fn ensure(tx: &Tx<'_>, spec: &GenerateTaskSpecV1) -> s::Result<(String, Option<i
     Ok((effective.story_id, seq))
 }
 pub async fn admit(store: &StoryStore, mgr: &Arc<TaskManager>, spec: GenerateTaskSpecV1) -> Result<task_core::SubmitResult, IpcErrorV1> {
-    let spec = validate(spec)?;
+    let mut spec = validate(spec)?;
     memory_jobs::cancel_pending_auto_extract(store, mgr).await;
     let store = &store.operation().await;
     let mut check = spec.clone();
-    store
+    let fence = spec_fence(&spec).map_err(|e| error(e.code()))?;
+    let pinned = store
         .db
         .execute_read(move |tx| {
+            let pinned = fence.pinned(tx)?;
             if check.user_message_body.is_some() {
                 if let Some((story, _)) = s::find_user_event_for_request(tx, &check.story_id, &check.request_id)? {
                     check.story_id = story;
@@ -235,6 +251,7 @@ pub async fn admit(store: &StoryStore, mgr: &Arc<TaskManager>, spec: GenerateTas
                 if !picture.exists([sha])? {
                     return Err(Domain("BLOB_NOT_FOUND"));
                 }
+                s::authorize_blob_read(tx, sha, Some(&check.story_id), Some(&check.channel), None)?;
             }
             for person in check
                 .speaker_ids
@@ -245,10 +262,12 @@ pub async fn admit(store: &StoryStore, mgr: &Arc<TaskManager>, spec: GenerateTas
             {
                 s::person_name(tx, person)?;
             }
-            Ok(())
+            Ok(pinned)
         })
         .await
         .map_err(|e| error(e.code()))?;
+    spec.expected_visibility_epoch = pinned.visibility_epoch.map(|n| n.to_string());
+    spec.expected_restore_generation = pinned.restore_generation.map(|n| n.to_string());
     #[cfg(test)]
     if let Some(check) = &store.gate.checkpoint {
         check("before_generation_submit");
@@ -411,9 +430,8 @@ fn effective_viewers(tx: &Tx<'_>, spec: &GenerateTaskSpecV1) -> s::Result<Vec<St
     if s::is_pair(&spec.channel) {
         return destination(tx, spec);
     }
-    let persona = s::story(tx, &spec.story_id)?.persona_id;
     let mut viewers = spec.speaker_ids.clone();
-    viewers.extend(spec.audience_ids.iter().filter(|id| Some(id.as_str()) != persona.as_deref()).cloned());
+    viewers.extend(spec.audience_ids.iter().cloned());
     viewers.sort();
     viewers.dedup();
     if viewers.is_empty() {
@@ -569,6 +587,7 @@ impl GenerateTaskExecutor {
         if spec.request_id != task.request_id {
             return Err(s::INVALID);
         }
+        store.note_task_epoch(&task.id, spec_fence(&spec)?.visibility_epoch);
         let mut effective = spec.clone();
         let mut route = None;
         if spec.user_message_body.is_some() {
@@ -587,10 +606,12 @@ impl GenerateTaskExecutor {
         let estimate = prepared.estimate;
         let rollover = prepared.rollover;
         let token = ctx.cancel_token().clone();
+        let fence = spec_fence(&prepared.snapshot.spec)?;
         db.execute_control_write(move |tx| {
             if token.is_cancelled() {
                 return Err(Domain("TASK_CANCELLED"));
             }
+            fence.check(tx)?;
             if let Some((source, seq)) = &route {
                 let (resolved, event) = s::find_user_event_for_request(tx, &source.story_id, &source.request_id)?.ok_or(s::INVALID)?;
                 if resolved != story || Some(event.seq) != *seq || event.deleted || event.purged || Some(&event.body) != source.user_message_body.as_ref() {

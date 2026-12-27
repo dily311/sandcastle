@@ -176,15 +176,28 @@ pub async fn story_pictures_v1(state: State<'_, AppState>, story_id: String, bef
 /// Takes entries out of a story, all of them or none.
 #[tauri::command]
 #[specta::specta]
-pub async fn story_delete_events_v1(state: State<'_, AppState>, story_id: String, seqs: Vec<String>) -> Result<(), IpcErrorV1> {
+pub async fn story_delete_events_v1(
+    state: State<'_, AppState>,
+    story_id: String,
+    seqs: Vec<String>,
+    expected_visibility_epoch: Option<String>,
+    expected_restore_generation: Option<String>,
+) -> Result<(), IpcErrorV1> {
     let store = ready(&state)?.operation().await;
+    let fence = super::fence(expected_visibility_epoch, expected_restore_generation)?;
     let story = required(story_id)?;
     let seqs = seqs.into_iter().map(decimal).collect::<Result<BTreeSet<_>, _>>()?;
     let hook = store.hook.clone();
     let seqs: Vec<i64> = seqs.into_iter().collect();
     store
         .db
-        .execute_write(move |tx| s::delete_events(tx, hook.as_ref(), &story, &seqs))
+        .execute_write(move |tx| {
+            fence.check(tx)?;
+            for &seq in &seqs {
+                s::guard_bookkeeping_mutation(&s::authorize_event_access(tx, &story, seq)?)?;
+            }
+            s::delete_events(tx, hook.as_ref(), &story, &seqs)
+        })
         .await
         .map_err(|e| track(&state, e))
 }

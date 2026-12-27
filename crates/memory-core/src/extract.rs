@@ -84,6 +84,10 @@ pub fn select_span(
         events.truncate(at);
     }
     let end = events.last().ok_or(INVALID)?.seq;
+    // The app's own bookkeeping and what a script narrated are not something anyone lived through.
+    events.retain(|e| {
+        !s::BOOKKEEPING_KINDS.contains(&e.kind.as_str()) && !s::is_script_narration(&e.meta_json)
+    });
     // Use the same text for ranking known memories, extraction and validation.
     // A new sync revision alone says nothing about what the model read.
     for e in &mut events {

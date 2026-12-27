@@ -180,7 +180,10 @@ pub async fn memory_get_used_for_event_v1(state: State<'_, AppState>, story_id: 
     let seq = decimal(event_seq)?;
     let rows = ready(&state)?
         .db
-        .execute_read(move |tx| m::recall::used_for_event(tx, &story, seq))
+        .execute_read(move |tx| {
+            s::authorize_event_access(tx, &story, seq)?;
+            m::recall::used_for_event(tx, &story, seq)
+        })
         .await
         .map_err(|e| track(&state, e))?;
     Ok(rows.into_iter().map(Into::into).collect())

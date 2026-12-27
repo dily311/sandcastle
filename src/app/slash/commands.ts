@@ -308,7 +308,7 @@ export async function runSlash(source: string, place: Place, stopped: () => bool
 	const { app, storyId } = place;
 	let last = "";
 	try {
-		const saved = await app.commands.storyVariablesV1(storyId, null);
+		const saved = await app.commands.storyVariablesV1(storyId, null, null);
 		const vars: Store = Object.fromEntries(saved.variables.map(v => [v.key, plainValue(v.valueJson)]));
 		const env = environment(place, vars, stopped);
 		env.trace = name => (last = name);
@@ -320,7 +320,7 @@ export async function runSlash(source: string, place: Place, stopped: () => bool
 		} finally {
 			// What was changed before a failure stays changed.
 			if (env.changed.size) {
-				await app.commands.storyVariablesSetV1(storyId, [...env.changed].map(key => ({ key, valueJson: jsonOf(vars[key]) })));
+				await app.commands.storyVariablesSetV1(storyId, [...env.changed].map(key => ({ key, valueJson: jsonOf(vars[key]) })), null, null, null, null);
 				app.touch();
 			}
 		}

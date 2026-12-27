@@ -1597,7 +1597,7 @@ describe("앱 뼈대", () => {
 			const first = await side.findByRole("switch", { name: "선톡" });
 			await waitFor(() => expect(first).not.toBeChecked());
 			await fireEvent.click(first);
-			await waitFor(() => expect(look.mock.calls).toEqual([["story-root"]]));
+			await waitFor(() => expect(look.mock.calls).toEqual([["story-root", null, null]]));
 			expect(await side.findByText(/^(Yuna, Minji|Minji, Yuna)의 스케줄을 만드는 중/)).toBeInTheDocument();
 			finish();
 			await press("Yuna의 스케줄 만들기");
@@ -2065,7 +2065,7 @@ describe("앱 뼈대", () => {
 			await run("/setvar key=비 갰다 | /sendas name=yuna 비가 {{getvar::비}}.");
 			expect(await main.findByText("비가 갰다.")).toBeInTheDocument();
 			expect(field).toHaveValue("");
-			await waitFor(async () => expect((await transport.commands.storyVariablesV1("story-root", null)).variables).toMatchObject([{ key: "비", valueJson: '"갰다"' }]));
+			await waitFor(async () => expect((await transport.commands.storyVariablesV1("story-root", null, null)).variables).toMatchObject([{ key: "비", valueJson: '"갰다"' }]));
 			await run("/gen 날씨 한 줄");
 			await waitFor(() => expect(field).toHaveValue("부탁한 글: 날씨 한 줄"));
 			await run("/input 어디로 갈까? | /sys {{pipe}}에 도착했다.");

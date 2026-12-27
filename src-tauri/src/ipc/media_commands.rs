@@ -101,7 +101,14 @@ pub async fn routine_generate_v1(
 /// Writes an image prompt for the scene that ends at `seq`.
 #[tauri::command]
 #[specta::specta]
-pub async fn image_prompt_v1(state: State<'_, AppState>, story_id: String, seq: String) -> Result<String, IpcErrorV1> {
+pub async fn image_prompt_v1(
+    state: State<'_, AppState>,
+    story_id: String,
+    seq: String,
+    expected_visibility_epoch: Option<String>,
+    expected_restore_generation: Option<String>,
+) -> Result<String, IpcErrorV1> {
     let (story, seq) = (required(story_id)?, decimal(seq)?);
-    run(&state, |store| async move { media::describe_scene(&store, story, seq).await }).await
+    let fence = super::fence(expected_visibility_epoch, expected_restore_generation)?;
+    run(&state, |store| async move { media::describe_scene(&store, story, seq, fence).await }).await
 }

@@ -55,6 +55,11 @@ pub struct UpsertThreadInputV1 {
     pub title: String,
     pub participant_ids: Vec<String>,
     pub muted: bool,
+    /// What the caller last saw of who may see what. A change since stops the call.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expected_visibility_epoch: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expected_restore_generation: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
@@ -95,6 +100,11 @@ pub struct SceneHandoffInputV1 {
     pub max_bridge_events: Option<u32>,
     /// `false` = 0-write, 0-call preview; `true` = writes neutral bridge transition event (still 0 LLM calls!).
     pub confirm: bool,
+    /// What the caller last saw of who may see what. A change since stops the call.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expected_visibility_epoch: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expected_restore_generation: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
@@ -153,6 +163,11 @@ pub struct UpsertReadAnnotationInputV1 {
     pub end_offset: Option<u32>,
     pub color: Option<String>,
     pub note: Option<String>,
+    /// What the caller last saw of who may see what. A change since stops the call.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expected_visibility_epoch: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expected_restore_generation: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
@@ -178,6 +193,11 @@ pub struct SetReadProgressInputV1 {
     pub viewer_id: String,
     pub last_read_seq: String,
     pub chapter_index: u32,
+    /// What the caller last saw of who may see what. A change since stops the call.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expected_visibility_epoch: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expected_restore_generation: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]

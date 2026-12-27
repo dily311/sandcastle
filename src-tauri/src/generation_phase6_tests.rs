@@ -67,7 +67,14 @@ async fn merge_and_generation_hold_the_gate_between_actor_jobs() {
     .unwrap();
     assert!(env.store.gate.lock.try_write().is_ok());
     let task = env.start("fenced").await;
-    assert_eq!(task.spec_json, serde_json::to_string(&validate(input("fenced")).unwrap()).unwrap());
+    let mut kept: serde_json::Value = serde_json::from_str(&task.spec_json).unwrap();
+    let pinned = kept.as_object_mut().unwrap();
+    // Admission pins who could see what then, which the merge raised.
+    let epoch = env.store.refresh_visibility_epoch().await;
+    assert!(epoch > 1);
+    assert_eq!(pinned.remove("expectedVisibilityEpoch"), Some(serde_json::json!(epoch.to_string())));
+    assert_eq!(pinned.remove("expectedRestoreGeneration"), Some(serde_json::json!("1")));
+    assert_eq!(kept, serde_json::to_value(validate(input("fenced")).unwrap()).unwrap());
     assert_eq!(env.wait("fenced").await.status, TaskStatus::Completed);
     assert_eq!(*seen.lock().unwrap(), ["before_vacuum", "after_staging", "before_generation_submit"]);
     env.close().await;

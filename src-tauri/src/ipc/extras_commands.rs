@@ -129,7 +129,9 @@ pub async fn trash_restore_v1(state: State<'_, AppState>, entity_kind: TrashEnti
         .db
         .execute_write(move |tx| s::restore_trash(tx, &kind, &target))
         .await
-        .map_err(|e| track(&state, e))
+        .map_err(|e| track(&state, e))?;
+    store.refresh_visibility_epoch().await;
+    Ok(())
 }
 
 #[tauri::command]
@@ -155,6 +157,7 @@ pub async fn trash_purge_v1(state: State<'_, AppState>, input: TrashPurgeInputV1
         TrashPurgeInputV1::All => s::PurgeScope::All,
     };
     let res = s::purge_trash(&store.db, store.hook.clone(), scope).await.map_err(|e| track(&state, e))?;
+    store.refresh_visibility_epoch().await;
     Ok(TrashPurgeResultV1 {
         purged_stories: res.purged_stories,
         purged_people: res.purged_people,
@@ -405,7 +408,10 @@ pub async fn surface_sns_post_v1(state: State<'_, AppState>, input: SnsCreatePos
     };
     let ev = store
         .db
-        .execute_write(move |tx| s::sns_create_post(tx, req))
+        .execute_write(move |tx| {
+            s::authorize_write_audience(tx, &req.story_id, &req.channel, Some(&req.actor_id), &req.audience_ids)?;
+            s::sns_create_post(tx, req)
+        })
         .await
         .map_err(|e| track(&state, e))?;
     ev.try_into()
@@ -426,7 +432,11 @@ pub async fn surface_sns_comment_v1(state: State<'_, AppState>, input: SnsCreate
     };
     let ev = store
         .db
-        .execute_write(move |tx| s::sns_create_comment(tx, req))
+        .execute_write(move |tx| {
+            s::authorize_write_audience(tx, &req.story_id, &req.channel, Some(&req.actor_id), &req.audience_ids)?;
+            s::authorize_event_access(tx, &req.story_id, req.parent_event_seq)?;
+            s::sns_create_comment(tx, req)
+        })
         .await
         .map_err(|e| track(&state, e))?;
     ev.try_into()
@@ -443,7 +453,17 @@ pub async fn surface_sns_react_v1(state: State<'_, AppState>, input: SnsReactInp
     let hook = store.hook.clone();
     let ev = store
         .db
-        .execute_write(move |tx| s::sns_toggle_reaction(tx, hook.as_ref(), &sid, seq, &actor, &reaction))
+        .execute_write(move |tx| {
+            let post = s::authorize_event_access(tx, &sid, seq)?;
+            let persona = s::active_persona(tx, &sid)?;
+            if persona.as_deref() != Some(actor.as_str()) && !s::non_persona_cast(tx, &sid)?.contains(&actor) {
+                return Err(s::INVALID);
+            }
+            if post.channel == "feed" && !post.audience_ids.contains(&actor) {
+                return Err(s::INVALID);
+            }
+            s::sns_toggle_reaction(tx, hook.as_ref(), &sid, seq, &actor, &reaction)
+        })
         .await
         .map_err(|e| track(&state, e))?;
     ev.try_into()
@@ -459,7 +479,10 @@ pub async fn surface_sns_list_feed_v1(state: State<'_, AppState>, input: SnsList
     let limit = input.limit.unwrap_or(50);
     let posts = store
         .db
-        .execute_read(move |tx| s::sns_list_feed(tx, &sid, &channel, &viewers, limit))
+        .execute_read(move |tx| {
+            let sight = s::authorize_visibility_scope(tx, &sid, Some(&channel), Some(&viewers))?;
+            s::sns_list_feed(tx, &sid, &channel, &sight.viewers, limit)
+        })
         .await
         .map_err(|e| track(&state, e))?;
     posts

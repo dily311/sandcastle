@@ -159,6 +159,25 @@ pub struct SyncResolveConflictInputV1 {
 pub struct BlobPutInputV1 {
     pub mime_type: String,
     pub data_b64: String,
+    /// Who may see the picture. Without it, anyone: the shared gallery.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scope: Option<BlobScopeInputV1>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Type, PartialEq, Eq)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum BlobScopeInputV1 {
+    Global,
+    #[serde(rename_all = "camelCase")]
+    StoryPublic {
+        story_id: String,
+    },
+    #[serde(rename_all = "camelCase")]
+    Audience {
+        story_id: String,
+        channel: String,
+        audience_ids: Vec<String>,
+    },
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Type, PartialEq, Eq)]
@@ -175,6 +194,11 @@ pub struct BlobRecordV1 {
 #[serde(rename_all = "camelCase")]
 pub struct BlobGetInputV1 {
     pub sha256: String,
+    /// The story and room the picture is shown in. A picture of a room is only given there.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub story_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub channel: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Type, PartialEq, Eq)]
@@ -269,4 +293,8 @@ pub struct BackupRestoreResultV1 {
     pub auto_forks_created: u32,
     /// Decimal i64 Unix epoch milliseconds.
     pub restored_at_ms: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub visibility_epoch: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub restore_generation: Option<String>,
 }

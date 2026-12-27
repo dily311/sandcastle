@@ -78,8 +78,51 @@ pub struct StoryStore {
     pub secrets: Arc<dyn SecretStore>,
     pub settings: Arc<crate::app_settings::AppSettingsService>,
     pub(crate) tasks: Arc<OnceLock<Weak<TaskManager>>>,
+    /// The last `local_visibility_state.visibility_epoch` this process saw committed. Never goes back.
+    pub(crate) visibility_epoch: Arc<std::sync::atomic::AtomicI64>,
+    /// The epoch each running task was admitted under, for what its progress may show.
+    pub(crate) task_epochs: Arc<std::sync::Mutex<std::collections::HashMap<String, i64>>>,
 }
 impl StoryStore {
+    pub(crate) fn note_visibility_epoch(&self, epoch: i64) {
+        self.visibility_epoch.fetch_max(epoch, std::sync::atomic::Ordering::SeqCst);
+    }
+    pub(crate) fn note_task_epoch(&self, task: &str, epoch: Option<i64>) {
+        if let Some(epoch) = epoch {
+            if let Ok(mut all) = self.task_epochs.lock() {
+                all.insert(task.to_owned(), epoch);
+            }
+        }
+    }
+    /// Whether a task was admitted under an epoch that no longer holds.
+    pub(crate) fn task_is_stale(&self, task: &str) -> bool {
+        let now = self.current_visibility_epoch();
+        self.task_epochs.lock().ok().and_then(|all| all.get(task).copied()).is_some_and(|e| e != now)
+    }
+    /// Words of the tasks, as the person as played now may see them.
+    pub(crate) async fn task_access(&self, tasks: Vec<task_core::TaskRecord>) -> std::collections::HashMap<String, crate::ipc::convert::TaskAccess> {
+        let read = self
+            .db
+            .execute_read(move |tx| {
+                let mut all = std::collections::HashMap::new();
+                for t in &tasks {
+                    all.insert(t.id.clone(), crate::ipc::convert::task_access(tx, t)?);
+                }
+                Ok(all)
+            })
+            .await;
+        read.unwrap_or_default()
+    }
+    pub(crate) fn current_visibility_epoch(&self) -> i64 {
+        self.visibility_epoch.load(std::sync::atomic::Ordering::SeqCst)
+    }
+    /// Reads the epoch back after a change that may have raised it.
+    pub(crate) async fn refresh_visibility_epoch(&self) -> i64 {
+        if let Ok(epoch) = self.db.execute_control_read(s_epoch).await {
+            self.note_visibility_epoch(epoch);
+        }
+        self.current_visibility_epoch()
+    }
     pub(crate) fn task_manager(&self) -> Option<Arc<TaskManager>> {
         self.tasks.get().and_then(Weak::upgrade)
     }
@@ -120,7 +163,16 @@ impl StoryStore {
             secrets: Arc::new(PlatformSecretStore::new(dir)),
             settings,
             tasks: Arc::default(),
+            visibility_epoch: Arc::new(std::sync::atomic::AtomicI64::new(1)),
+            task_epochs: Arc::default(),
         })
+    }
+}
+fn s_epoch(tx: &story_core::StoryTransaction<'_>) -> story_core::Result<i64> {
+    if story_core::user_scripts_installed(tx)? {
+        story_core::current_visibility_epoch(tx)
+    } else {
+        Ok(1)
     }
 }
 fn record_cleanup(ctrl: &LifecycleController, outcome: ShutdownDrainOutcome) {

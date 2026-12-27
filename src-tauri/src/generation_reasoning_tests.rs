@@ -8,6 +8,8 @@ use std::net::TcpListener;
 async fn act(env: &Env, server: &TcpListener, id: &str, action: Mode, content: &str) -> String {
     let base = input(id);
     let spec = GenerateActionInputV1 {
+        expected_visibility_epoch: None,
+        expected_restore_generation: None,
         request_id: base.request_id,
         story_id: base.story_id,
         channel: base.channel,

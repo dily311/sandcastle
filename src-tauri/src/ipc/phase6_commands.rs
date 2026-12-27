@@ -146,19 +146,73 @@ pub async fn sync_resolve_conflict_v1(state: State<'_, AppState>, input: SyncRes
 #[specta::specta]
 pub async fn blob_put_v1(state: State<'_, AppState>, input: BlobPutInputV1) -> Result<BlobRecordV1, IpcErrorV1> {
     let store = ready(&state)?.operation().await;
-    wire(
+    let scope = input.scope.clone().unwrap_or(BlobScopeInputV1::Global);
+    {
+        let scope = scope.clone();
         store
-            .sync_context()
-            .blob_put(input.mime_type, input.data_b64)
+            .db
+            .execute_read(move |tx| check_blob_scope(tx, &scope))
             .await
-            .map_err(|e| track(&state, e))?,
-    )
+            .map_err(|e| track(&state, e))?;
+    }
+    let record = store
+        .sync_context()
+        .blob_put(input.mime_type, input.data_b64)
+        .await
+        .map_err(|e| track(&state, e))?;
+    let sha = record["sha256"].as_str().ok_or_else(super::phase1_commands::invalid)?.to_owned();
+    store
+        .db
+        .execute_write(move |tx| {
+            check_blob_scope(tx, &scope)?;
+            let (kind, story, channel, audience) = blob_scope_parts(&scope);
+            s::record_blob_scope(tx, &sha, kind, story, channel, audience)
+        })
+        .await
+        .map_err(|e| track(&state, e))?;
+    wire(record)
+}
+
+fn blob_scope_parts(scope: &BlobScopeInputV1) -> (&'static str, Option<&str>, Option<&str>, &[String]) {
+    match scope {
+        BlobScopeInputV1::Global => ("global", None, None, &[]),
+        BlobScopeInputV1::StoryPublic { story_id } => ("story_public", Some(story_id), None, &[]),
+        BlobScopeInputV1::Audience {
+            story_id,
+            channel,
+            audience_ids,
+        } => ("audience", Some(story_id), Some(channel), audience_ids),
+    }
+}
+
+/// A story picture is for a story that is there, and a room picture for a room the person as played now is in.
+fn check_blob_scope(tx: &Tx<'_>, scope: &BlobScopeInputV1) -> s::Result<()> {
+    match scope {
+        BlobScopeInputV1::Global => Ok(()),
+        BlobScopeInputV1::StoryPublic { story_id } => s::story(tx, story_id).map(drop),
+        BlobScopeInputV1::Audience {
+            story_id,
+            channel,
+            audience_ids,
+        } => {
+            if !s::is_private_channel(channel) {
+                return Err(s::INVALID);
+            }
+            s::authorize_write_audience(tx, story_id, channel, None, audience_ids)
+        }
+    }
 }
 
 #[tauri::command]
 #[specta::specta]
 pub async fn blob_get_v1(state: State<'_, AppState>, input: BlobGetInputV1) -> Result<BlobDataV1, IpcErrorV1> {
     let store = ready(&state)?.operation().await;
+    let (sha, story, channel) = (input.sha256.clone(), input.story_id.clone(), input.channel.clone());
+    store
+        .db
+        .execute_read(move |tx| s::authorize_blob_read(tx, &sha, story.as_deref(), channel.as_deref(), None))
+        .await
+        .map_err(|e| track(&state, e))?;
     wire(store.sync_context().blob_get(input.sha256).await.map_err(|e| track(&state, e))?)
 }
 
@@ -166,7 +220,21 @@ pub async fn blob_get_v1(state: State<'_, AppState>, input: BlobGetInputV1) -> R
 #[specta::specta]
 pub async fn blob_list_images_v1(state: State<'_, AppState>) -> Result<Vec<BlobRecordV1>, IpcErrorV1> {
     let store = ready(&state)?.operation().await;
-    wire(store.sync_context().blob_images().await.map_err(|e| track(&state, e))?)
+    let all = store.sync_context().blob_images().await.map_err(|e| track(&state, e))?;
+    let shared = store
+        .db
+        .execute_read(move |tx| {
+            let mut out = vec![];
+            for blob in all.as_array().into_iter().flatten() {
+                if s::is_global_blob(tx, blob["sha256"].as_str().unwrap_or_default())? {
+                    out.push(blob.clone());
+                }
+            }
+            Ok(serde_json::Value::Array(out))
+        })
+        .await
+        .map_err(|e| track(&state, e))?;
+    wire(shared)
 }
 
 async fn blocking<T: Send + 'static>(f: impl FnOnce() -> s::Result<T> + Send + 'static) -> s::Result<T> {
@@ -297,20 +365,34 @@ pub(crate) async fn restore(store: &StoryStore, mgr: &TaskManager, input: Backup
             if let Some(check) = &store.gate.checkpoint {
                 check("after_staging");
             }
-            store.db.execute_write(move |tx| backup::merge(tx, archive)).await?
+            store
+                .db
+                .execute_write(move |tx| {
+                    let out = backup::merge(tx, archive)?;
+                    s::bump_visibility_epoch(tx)?;
+                    Ok(out)
+                })
+                .await?
         }
         BackupRestoreModeV1::Replace => {
             let generation = store.gate.generation.clone();
             store
                 .db
                 .execute_control_write_with_post_commit(
-                    move |tx| backup::replace(tx, archive),
+                    move |tx| {
+                        let out = backup::replace(tx, archive)?;
+                        s::bump_visibility_epoch(tx)?;
+                        Ok(out)
+                    },
                     move |out| generation.store(out.generation, Ordering::SeqCst),
                 )
                 .await?
         }
     };
+    let epoch = store.refresh_visibility_epoch().await;
     Ok(BackupRestoreResultV1 {
+        visibility_epoch: Some(epoch.to_string()),
+        restore_generation: Some(out.generation.to_string()),
         mode,
         pre_restore_backup_path: path.to_string_lossy().into_owned(),
         people_restored: out.people_restored,

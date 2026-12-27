@@ -34,10 +34,15 @@ const LONGEST: Duration = Duration::from_secs(8 * 60);
 pub struct Sink {
     app: OnceLock<tauri::AppHandle>,
     finished: Mutex<Vec<String>>,
+    store: OnceLock<StoryStore>,
 }
 impl Sink {
     pub fn attach(&self, app: tauri::AppHandle) {
         let _ = self.app.set(app);
+    }
+    /// Lets the pushed events carry the epoch, and leave out the words of tasks from an earlier one.
+    pub fn watch(&self, store: &StoryStore) {
+        let _ = self.store.set(store.clone());
     }
     fn take_finished(&self) -> Vec<String> {
         std::mem::take(&mut self.finished.lock().unwrap_or_else(PoisonError::into_inner))
@@ -58,7 +63,11 @@ impl TaskEventSink for Sink {
         if let Some((id, status)) = changed {
             notify::on_task_lifecycle_changed(app.clone(), id, status);
         }
-        let _ = ipc::convert::from_event(event).emit(app);
+        let seen = match self.store.get() {
+            Some(store) => ipc::convert::from_event_seen(event, Some(store.current_visibility_epoch()), |task| store.task_is_stale(task)),
+            None => ipc::convert::from_event(event),
+        };
+        let _ = seen.emit(app);
     }
 }
 
@@ -78,11 +87,14 @@ impl Engine {
         let ctrl = LifecycleController::new(DiagLogger::with_data_dir(dir));
         match story_store::open_after_tasks_with_settings(dir, &mgr, &ctrl, settings).await {
             Ok(store) => Some(Self {
+                sink: {
+                    sink.watch(&store);
+                    sink
+                },
                 lock,
                 session,
                 mgr,
                 store,
-                sink,
             }),
             Err(_) => {
                 let _ = session.mark_exit(false, "AwayStartFailed");
@@ -151,7 +163,12 @@ impl Away {
         let service = NotifyService::open(dir);
         let mut told = vec![];
         for task in sink.take_finished() {
-            told.extend(notify::tell(&service, &mgr, Some(&store), &task, TaskStatus::Completed).await);
+            if let Some(one) = notify::tell(&service, &mgr, Some(&store), &task, TaskStatus::Completed).await {
+                // Checked again right before it leaves, for a persona switched meanwhile.
+                if notify::still_bound(Some(&store), &one).await {
+                    told.push(one);
+                }
+            }
         }
         drop((store, mgr));
         let mut parked = self.parked.lock().await;

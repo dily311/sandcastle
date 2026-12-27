@@ -209,6 +209,7 @@ pub fn import_chat(tx: &Tx<'_>, hook: &dyn s::EventMutationHook, log: t::TavernC
         character_id,
         channel,
     } = target;
+    s::guard_generic_event_write(&channel, "user", None)?;
     s::person_name(tx, &persona_id)?;
     s::person_name(tx, &character_id)?;
     let created = story_id.is_none();
@@ -237,6 +238,9 @@ pub fn import_chat(tx: &Tx<'_>, hook: &dyn s::EventMutationHook, log: t::TavernC
     };
     s::add_cast_member(tx, &story_id, &character_id)?;
     let audience = vec![persona_id.clone(), character_id.clone()];
+    if s::is_private_channel(&channel) && s::active_persona(tx, &story_id)?.as_deref() != Some(persona_id.as_str()) {
+        return Err(s::INVALID);
+    }
     let mut out = ImportedChat {
         story_id,
         events: 0,

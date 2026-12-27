@@ -90,6 +90,7 @@ pub async fn story_update_person_v1(state: State<'_, AppState>, input: UpdatePer
 #[specta::specta]
 pub async fn story_update_v1(state: State<'_, AppState>, input: UpdateStoryInputV1) -> Result<StoryRecordV1, IpcErrorV1> {
     let store = ready(&state)?.operation().await;
+    let fence = super::fence(input.expected_visibility_epoch, input.expected_restore_generation)?;
     let req = s::UpdateStoryInput {
         id: required(input.id)?,
         title: input.title.map(required).transpose()?,
@@ -98,8 +99,19 @@ pub async fn story_update_v1(state: State<'_, AppState>, input: UpdateStoryInput
         meta_json: input.meta_json,
         meta_patch: input.meta_patch_json,
     };
-    let row = store.db.execute_write(move |tx| s::update_story(tx, req)).await.map_err(|e| track(&state, e))?;
-    row.try_into()
+    let (row, epoch) = store
+        .db
+        .execute_write(move |tx| {
+            fence.check(tx)?;
+            let row = s::update_story(tx, req)?;
+            Ok((row, s::current_visibility_epoch(tx)?))
+        })
+        .await
+        .map_err(|e| track(&state, e))?;
+    store.note_visibility_epoch(epoch);
+    let mut row: StoryRecordV1 = row.try_into()?;
+    row.visibility_epoch = Some(epoch.to_string());
+    Ok(row)
 }
 
 #[tauri::command]
@@ -177,9 +189,14 @@ pub async fn surface_mark_thread_read_v1(state: State<'_, AppState>, input: Mark
     let tid = required(input.thread_id)?;
     let viewer = required(input.viewer_id)?;
     let seq = input.last_read_seq.map(decimal).transpose()?;
+    let fence = super::fence(input.expected_visibility_epoch, input.expected_restore_generation)?;
     let row = store
         .db
-        .execute_write(move |tx| s::mark_thread_read(tx, &sid, &tid, &viewer, seq))
+        .execute_write(move |tx| {
+            fence.check(tx)?;
+            s::authorize_viewer(tx, &sid, &viewer)?;
+            s::mark_thread_read(tx, &sid, &tid, &viewer, seq)
+        })
         .await
         .map_err(|e| track(&state, e))?;
     super::phase5_commands::thread(row)
@@ -192,9 +209,14 @@ pub async fn read_annotation_delete_v1(state: State<'_, AppState>, input: Delete
     let sid = required(input.story_id)?;
     let viewer = required(input.viewer_id)?;
     let aid = required(input.annotation_id)?;
+    let fence = super::fence(input.expected_visibility_epoch, input.expected_restore_generation)?;
     store
         .db
-        .execute_write(move |tx| rv::delete_annotation(tx, &sid, &viewer, &aid))
+        .execute_write(move |tx| {
+            fence.check(tx)?;
+            s::authorize_viewer(tx, &sid, &viewer)?;
+            rv::delete_annotation(tx, &sid, &viewer, &aid)
+        })
         .await
         .map_err(|e| track(&state, e))
 }
@@ -236,13 +258,16 @@ pub async fn story_timeline_page_v1(state: State<'_, AppState>, input: TimelineP
     let store = ready(&state)?;
     let sid = required(input.story_id)?;
     let channel = normalize_optional_id(input.channel);
-    let viewers = ids(input.viewer_ids.unwrap_or_default())?;
+    let viewers = input.viewer_ids.map(ids).transpose()?;
     let before = input.before_seq.map(decimal).transpose()?;
     let after = input.after_seq.map(decimal).transpose()?;
     let limit = input.limit.unwrap_or(50);
     let page = store
         .db
-        .execute_read(move |tx| s::timeline_page(tx, &sid, channel.as_deref(), &viewers, before, after, limit))
+        .execute_read(move |tx| {
+            let sight = s::authorize_visibility_scope(tx, &sid, channel.as_deref(), viewers.as_deref())?;
+            s::timeline_page_for(tx, &sid, &sight, before, after, limit)
+        })
         .await
         .map_err(|e| track(&state, e))?;
     let events: Vec<EventRecordV1> = page.events.into_iter().map(TryInto::try_into).collect::<Result<_, _>>()?;
@@ -265,7 +290,10 @@ pub async fn story_list_swipes_v1(state: State<'_, AppState>, story_id: String, 
     let seq = decimal(event_seq)?;
     let rows = store
         .db
-        .execute_read(move |tx| s::list_swipes(tx, &sid, seq))
+        .execute_read(move |tx| {
+            s::authorize_event_access(tx, &sid, seq)?;
+            s::list_swipes(tx, &sid, seq)
+        })
         .await
         .map_err(|e| track(&state, e))?;
     Ok(rows
@@ -437,12 +465,13 @@ pub async fn tavern_export_chat_jsonl_v1(state: State<'_, AppState>, input: Tave
     let store = ready(&state)?;
     let sid = required(input.story_id)?;
     let channel = normalize_optional_id(input.channel);
-    let viewers = ids(input.viewer_ids.unwrap_or_default())?;
+    let viewers = input.viewer_ids.map(ids).transpose()?;
 
     let (title, log) = store
         .db
         .execute_read(move |tx| {
-            let tl = s::timeline(tx, &sid, channel.as_deref(), &viewers, u32::MAX)?;
+            let sight = s::authorize_visibility_scope(tx, &sid, channel.as_deref(), viewers.as_deref())?;
+            let tl = s::timeline_for(tx, &sid, &sight, u32::MAX)?;
             let log = tavern_io::chat_log(tx, &tl.story, tl.events, input.include_reasoning)?;
             Ok((tl.story.title, log))
         })
@@ -548,6 +577,22 @@ pub async fn slash_execute_v1(state: State<'_, AppState>, input: SlashExecuteInp
     let audience_ids = ids(input.audience_ids)?;
     let profile_id = normalize_optional_id(input.profile_id).or_else(|| state.settings.get().default_profile_id);
     let model_override = normalize_optional_id(input.model_override).or_else(|| state.settings.get().default_model);
+    let fence = super::fence(input.expected_visibility_epoch, input.expected_restore_generation)?;
+    {
+        let (sid, channel, audience) = (sid.clone(), channel.clone(), audience_ids.clone());
+        store
+            .db
+            .execute_read(move |tx| {
+                fence.check(tx)?;
+                s::authorize_visibility_scope(tx, &sid, Some(&channel), None)?;
+                if s::is_private_channel(&channel) && !audience.is_empty() {
+                    s::authorize_room_audience(tx, &sid, &audience)?;
+                }
+                Ok(())
+            })
+            .await
+            .map_err(|e| track(&state, e))?;
+    }
 
     match cmd.as_str() {
         "send" | "sys" => {
@@ -557,6 +602,8 @@ pub async fn slash_execute_v1(state: State<'_, AppState>, input: SlashExecuteInp
             let ev = store
                 .db
                 .execute_write(move |tx| {
+                    fence.check(tx)?;
+                    s::authorize_write_audience(tx, &sid, &channel, ev_actor.as_deref(), &audience_ids)?;
                     s::append_event(
                         tx,
                         s::AppendEventInput {
@@ -842,7 +889,7 @@ pub async fn slash_execute_v1(state: State<'_, AppState>, input: SlashExecuteInp
             if global {
                 let hits = store
                     .db
-                    .execute_read(move |tx| s::search_global(tx, &query, &audience_ids, 20))
+                    .execute_read(move |tx| s::search_global(tx, &query, &[], 20))
                     .await
                     .map_err(|e| track(&state, e))?;
                 Ok(SlashExecuteResultV1 {
@@ -862,7 +909,10 @@ pub async fn slash_execute_v1(state: State<'_, AppState>, input: SlashExecuteInp
             } else {
                 let hits = store
                     .db
-                    .execute_read(move |tx| s::search(tx, &sid, &query, &audience_ids, 20))
+                    .execute_read(move |tx| {
+                        let sight = s::authorize_visibility_scope(tx, &sid, None, None)?;
+                        s::search_for(tx, &sid, &query, &sight, 20)
+                    })
                     .await
                     .map_err(|e| track(&state, e))?;
                 Ok(SlashExecuteResultV1 {
@@ -918,6 +968,8 @@ pub async fn slash_execute_v1(state: State<'_, AppState>, input: SlashExecuteInp
                 &store,
                 &mgr,
                 GenerateActionInputV1 {
+                    expected_visibility_epoch: fence.visibility_epoch.map(|n| n.to_string()),
+                    expected_restore_generation: fence.restore_generation.map(|n| n.to_string()),
                     request_id: format!("slash:{}:{}", cmd, s::new_id()),
                     story_id: sid,
                     channel,

@@ -129,6 +129,9 @@ pub struct TaskRecordV1 {
     pub attempts: Vec<AttemptRecordV1>,
     pub created_at_ms: String,
     pub updated_at_ms: String,
+    /// The story the task belongs to now, after a sync moved it. Absent for tasks of no story.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub effective_story_id: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
@@ -181,6 +184,9 @@ pub struct TaskSnapshotV1 {
     pub revision: String,
     pub tasks: Vec<TaskRecordV1>,
     pub active_progress: Vec<ProgressSnapshotV1>,
+    /// Who may see what on this device when the snapshot was taken.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub visibility_epoch: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
@@ -242,7 +248,14 @@ pub enum TaskEventV1 {
         attempt_id: Option<String>,
         status: TaskStatusV1,
         version: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        visibility_epoch: Option<String>,
     },
     #[serde(rename_all = "camelCase")]
-    ProgressUpdated { database_id: String, progress: ProgressSnapshotV1 },
+    ProgressUpdated {
+        database_id: String,
+        progress: ProgressSnapshotV1,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        visibility_epoch: Option<String>,
+    },
 }

@@ -31,6 +31,8 @@ use std::time::Duration;
 use task_core::{FailpointHook, NoopEventSink, TaskManagerConfig, TaskStatus};
 fn input(id: &str) -> GenerateTaskSpecV1 {
     GenerateTaskSpecV1 {
+        expected_visibility_epoch: None,
+        expected_restore_generation: None,
         request_id: id.into(),
         story_id: "s".into(),
         channel: "scene".into(),
@@ -808,6 +810,8 @@ async fn live_vertex_gemini_3_8_flash_end_to_end() {
 
     // 2. Live streaming generate_v1 end-to-end call to gemini-3.8-flash
     let req = GenerateTaskSpecV1 {
+        expected_visibility_epoch: None,
+        expected_restore_generation: None,
         narrator: None,
         attachments: vec![],
         request_id: "live-vertex-req-1".into(),

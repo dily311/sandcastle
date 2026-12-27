@@ -1169,7 +1169,7 @@ fn regression_recall_skips_bodies_beyond_the_scan_limit() -> Result<()> {
     c.execute_batch("CREATE TEMP TABLE log(seq INTEGER PRIMARY KEY);
         WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<50001) INSERT INTO log SELECT i FROM n;
         CREATE TEMP VIEW event AS SELECT seq, 's' story_id, 'scene' channel, 'user' kind, 0 deleted, 0 purged,
-            NULL actor_name, 0 at_ms, CASE WHEN seq=1 THEN abs(-9223372036854775808) WHEN seq=50001 THEN 'latest' ELSE '' END body FROM log;")?;
+            NULL actor_name, 0 at_ms, '{}' meta_json, CASE WHEN seq=1 THEN abs(-9223372036854775808) WHEN seq=50001 THEN 'latest' ELSE '' END body FROM log;")?;
     let tx = c.transaction()?;
     let found = s::scan_events_for_recall(&tx, "s", &Default::default(), &[], &[], None, |body| {
         body == "latest"

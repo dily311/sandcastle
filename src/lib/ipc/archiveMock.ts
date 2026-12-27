@@ -77,7 +77,7 @@ export function createArchiveMockHandlers(requireStoryReady: () => void): Archiv
 			requireStoryReady();
 			for (const { key, valueJson } of values) {
 				variables = variables.filter(v => v.key !== key);
-				variables.push({ key, valueJson, defined: false, changedSeq: "1" });
+				variables.push({ key, valueJson, defined: false, changedSeq: "1", tainted: false, varScope: "story_public" });
 			}
 			return { variables: structuredClone(variables), panels: [] };
 		},

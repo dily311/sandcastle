@@ -691,6 +691,18 @@ impl<'a, 'db> BranchEventResolver<'a, 'db> {
     }
 }
 
+/// Whether what a memory came from was said in the scene. Nothing to go by counts as the scene.
+fn origin_in_scene(tx: &Transaction<'_>, story: &str, seq: i64) -> Result<bool> {
+    if seq <= 0 {
+        return Ok(true);
+    }
+    match story_core::winner(tx, story, seq) {
+        Ok(e) => Ok(e.channel == "scene"),
+        Err(story_core::StoryCoreError::Domain("EVENT_NOT_FOUND")) => Ok(true),
+        Err(e) => Err(e),
+    }
+}
+
 fn fetch_witnesses(stmt: &mut Statement<'_>, id: &str) -> Result<Vec<String>> {
     let mut rows = stmt.query([id])?;
     let mut ids = Vec::new();
@@ -860,7 +872,14 @@ pub fn list_authorized_memories(
                 continue;
             }
             let witness_ids = fetch_witnesses(&mut w_stmt, &id)?;
-            if caught.all_know(destination, r.get(7)?, &witness_ids) {
+            let origin: i64 = r.get(7)?;
+            // Being told about a room later does not open what was learned in it.
+            let known = if origin_in_scene(tx, story, origin)? {
+                caught.all_know(destination, origin, &witness_ids)
+            } else {
+                !witness_ids.is_empty() && all_present(destination, &witness_ids)
+            };
+            if known {
                 out.world_facts.push(WorldFact {
                     id,
                     story_id: r.get(1)?,

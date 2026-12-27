@@ -696,6 +696,20 @@ fn visible(
     limit: u32,
     newest_first: bool,
 ) -> Result<Vec<EventRecord>> {
+    visible_to(tx, id, channel, viewers, None, range, limit, newest_first)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn visible_to(
+    tx: &Transaction<'_>,
+    id: &str,
+    channel: Option<&str>,
+    viewers: &[String],
+    sight: Option<&Sight>,
+    range: (i64, i64),
+    limit: u32,
+    newest_first: bool,
+) -> Result<Vec<EventRecord>> {
     let order = if newest_first { "DESC" } else { "ASC" };
     let mut stmt = tx.prepare(&format!(
         "{LINE}{WINS} SELECT * FROM wins w WHERE deleted=0 AND purged=0
@@ -706,12 +720,20 @@ fn visible(
     let viewers = serde_json::json!(viewers);
     let mut events = vec![];
     for (lo, hi) in seq_windows(range.0, range.1, limit, newest_first) {
-        let left = i64::from(limit) - events.len() as i64;
-        let rows = stmt.query_map(params![id, lo, hi, channel, viewers, left], |r| {
-            event_row(id, r)
-        })?;
-        for row in rows {
-            events.push(row?);
+        let left = if sight.is_some() {
+            -1
+        } else {
+            i64::from(limit) - events.len() as i64
+        };
+        let mut rows = stmt.query(params![id, lo, hi, channel, viewers, left])?;
+        while let Some(row) = rows.next()? {
+            let e = event_row(id, row)?;
+            if sight.is_none_or(|s| s.sees(&e)) {
+                events.push(e);
+                if events.len() as i64 >= i64::from(limit) {
+                    break;
+                }
+            }
         }
         if events.len() as i64 >= i64::from(limit) {
             break;
@@ -887,6 +909,45 @@ pub fn timeline(
     })
 }
 
+/// The timeline as `sight` may read it.
+pub fn timeline_for(
+    tx: &Transaction<'_>,
+    id: &str,
+    sight: &Sight,
+    limit: u32,
+) -> Result<StoryTimeline> {
+    let story = story(tx, id)?;
+    let (database_id, revision) =
+        tx.query_row("SELECT database_id,revision FROM story_meta", [], |r| {
+            Ok((r.get(0)?, r.get(1)?))
+        })?;
+    let range = (FIRST_SEQ, tip_seq(tx, id)?);
+    let events = visible_to(
+        tx,
+        id,
+        sight.channel.as_deref(),
+        sql_viewers(sight),
+        Some(sight),
+        range,
+        limit,
+        true,
+    )?;
+    Ok(StoryTimeline {
+        story,
+        database_id,
+        revision,
+        events,
+    })
+}
+
+fn sql_viewers(sight: &Sight) -> &[String] {
+    if sight.channel.is_some() {
+        &sight.viewers
+    } else {
+        &[]
+    }
+}
+
 pub struct TimelinePage {
     pub story: StoryRecord,
     pub database_id: String,
@@ -902,6 +963,41 @@ pub fn timeline_page(
     id: &str,
     channel: Option<&str>,
     viewers: &[String],
+    before_seq: Option<i64>,
+    after_seq: Option<i64>,
+    limit: u32,
+) -> Result<TimelinePage> {
+    page_of(tx, id, channel, viewers, None, before_seq, after_seq, limit)
+}
+
+/// A page of the timeline as `sight` may read it.
+pub fn timeline_page_for(
+    tx: &Transaction<'_>,
+    id: &str,
+    sight: &Sight,
+    before_seq: Option<i64>,
+    after_seq: Option<i64>,
+    limit: u32,
+) -> Result<TimelinePage> {
+    page_of(
+        tx,
+        id,
+        sight.channel.as_deref(),
+        sql_viewers(sight),
+        Some(sight),
+        before_seq,
+        after_seq,
+        limit,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn page_of(
+    tx: &Transaction<'_>,
+    id: &str,
+    channel: Option<&str>,
+    viewers: &[String],
+    sight: Option<&Sight>,
     before_seq: Option<i64>,
     after_seq: Option<i64>,
     limit: u32,
@@ -922,7 +1018,16 @@ pub fn timeline_page(
         after_seq.map_or(FIRST_SEQ, |n| n.saturating_add(1).max(FIRST_SEQ)),
         before_seq.map_or(tip, |n| n.saturating_sub(1).min(tip)),
     );
-    let mut events = visible(tx, id, channel, viewers, range, fetch_limit, newest_first)?;
+    let mut events = visible_to(
+        tx,
+        id,
+        channel,
+        viewers,
+        sight,
+        range,
+        fetch_limit,
+        newest_first,
+    )?;
     let has_more = events.len() > capped as usize;
     if has_more && newest_first {
         events.remove(0);
@@ -1057,6 +1162,28 @@ pub fn search(
     viewers: &[String],
     limit: u32,
 ) -> Result<Vec<EventRecord>> {
+    search_in(tx, id, query, viewers, None, limit)
+}
+
+/// Matches that `sight` may read.
+pub fn search_for(
+    tx: &Transaction<'_>,
+    id: &str,
+    query: &str,
+    sight: &Sight,
+    limit: u32,
+) -> Result<Vec<EventRecord>> {
+    search_in(tx, id, query, sql_viewers(sight), Some(sight), limit)
+}
+
+fn search_in(
+    tx: &Transaction<'_>,
+    id: &str,
+    query: &str,
+    viewers: &[String],
+    sight: Option<&Sight>,
+    limit: u32,
+) -> Result<Vec<EventRecord>> {
     tip_seq(tx, id)?;
     if query.trim().is_empty() {
         return Err(INVALID);
@@ -1091,7 +1218,9 @@ pub fn search(
             break;
         }
         let ev = event_row(id, row)?;
-        if strip_hidden_tags(&ev.body).to_lowercase().contains(&wanted) {
+        if sight.is_none_or(|s| s.sees(&ev))
+            && strip_hidden_tags(&ev.body).to_lowercase().contains(&wanted)
+        {
             out.push(ev);
         }
     }
@@ -1140,7 +1269,7 @@ pub fn scan_events_for_recall(
     // Seek each branch's primary key in descending order. Joining the whole lineage
     // with ORDER BY makes SQLite sort even the bodies beyond our scan budget.
     let mut stmt = tx.prepare_cached(
-        "SELECT seq, deleted=0 AND purged=0, kind, body, story_id, channel, actor_name, at_ms
+        "SELECT seq, deleted=0 AND purged=0, kind, body, story_id, channel, actor_name, at_ms, meta_json
          FROM event WHERE story_id=? AND seq<=? ORDER BY seq DESC",
     )?;
     let mut scanned = 0usize;
@@ -1165,7 +1294,13 @@ pub fn scan_events_for_recall(
                 continue;
             }
             let kind = r.get_ref(2)?.as_str().unwrap_or("");
-            if BOOKKEEPING.contains(&kind) || kind == "transition" {
+            if BOOKKEEPING.contains(&kind)
+                || BOOKKEEPING_KINDS.contains(&kind)
+                || kind == "transition"
+            {
+                continue;
+            }
+            if is_script_narration(r.get_ref(8)?.as_str().unwrap_or("")) {
                 continue;
             }
             let body = r.get_ref(3)?.as_str().unwrap_or("");
@@ -1191,8 +1326,20 @@ pub fn scan_events_for_recall(
     };
     let mut aud_stmt =
         tx.prepare_cached("SELECT person_id FROM event_audience WHERE story_id=? AND seq=?")?;
+    let persona = active_persona(tx, id)?;
     let mut out = Vec::with_capacity(raw_hits.len());
     for (seq, owner, channel, actor_name, at_ms, body) in raw_hits {
+        if is_private_channel(&channel) || channel.starts_with("notice:") {
+            // A room is recalled only for the person as played now, and only if they were in it.
+            let aud: Vec<String> = aud_stmt
+                .query_map(params![owner, seq], |r| r.get(0))?
+                .collect::<rusqlite::Result<_>>()?;
+            if !persona_may_see(persona.as_deref(), &channel, &aud)
+                || channel.starts_with("notice:")
+            {
+                continue;
+            }
+        }
         if viewers.is_empty() && only_cast.is_none() {
             out.push(RecallCandidate {
                 seq,
@@ -1234,39 +1381,50 @@ pub fn scan_events_for_recall(
     Ok(out)
 }
 
-pub struct Mention {
-    pub seq: i64,
-    pub at_ms: i64,
-    pub kind: String,
-    pub body: String,
-}
-/// Visible events whose body matches a full-text query, oldest first. Starts from the index, so
-/// a long story costs only its matches.
+/// Events that may change variables, as their line has them now and as `sight` may see them,
+/// oldest first. Candidates are those whose words name a setter and those carrying effects in
+/// their metadata; each position is then read once from the line.
 pub fn events_mentioning(
     tx: &Transaction<'_>,
     id: &str,
     query: &str,
     upto: i64,
-) -> Result<Vec<Mention>> {
-    let mut stmt = tx.prepare_cached(&format!(
-        "{LINE} SELECT e.seq,e.at_ms,e.kind,e.body FROM event_body_fts f
-         CROSS JOIN event_fts_map m ON m.id=f.rowid
-         CROSS JOIN line l ON l.story_id=m.story_id AND m.seq<=min(l.upto_seq,?3)
-         CROSS JOIN event e ON e.story_id=m.story_id AND e.seq=m.seq
-         WHERE event_body_fts MATCH ?2 AND e.deleted=0 AND e.purged=0
-         AND NOT EXISTS(SELECT 1 FROM line n JOIN event x ON x.story_id=n.story_id AND x.seq=e.seq
-             WHERE n.depth<l.depth AND x.seq<=n.upto_seq)
-         ORDER BY e.seq"
-    ))?;
-    let rows = stmt.query_map(params![id, query, upto], |r| {
-        Ok(Mention {
-            seq: r.get(0)?,
-            at_ms: r.get(1)?,
-            kind: r.get(2)?,
-            body: r.get(3)?,
-        })
-    })?;
-    Ok(rows.collect::<rusqlite::Result<_>>()?)
+    sight: &Sight,
+) -> Result<Vec<EventRecord>> {
+    let mut seqs = std::collections::BTreeSet::new();
+    {
+        let mut stmt = tx.prepare_cached(&format!(
+            "{LINE} SELECT m.seq FROM event_body_fts f
+             CROSS JOIN event_fts_map m ON m.id=f.rowid
+             CROSS JOIN line l ON l.story_id=m.story_id AND m.seq<=min(l.upto_seq,?3)
+             WHERE event_body_fts MATCH ?2"
+        ))?;
+        let rows = stmt.query_map(params![id, query, upto], |r| r.get::<_, i64>(0))?;
+        for seq in rows {
+            seqs.insert(seq?);
+        }
+    }
+    if user_scripts_installed(tx)? {
+        let mut stmt = tx.prepare_cached(&format!(
+            "{LINE} SELECT e.seq FROM line l CROSS JOIN event e
+             ON e.story_id=l.story_id AND e.seq<=min(l.upto_seq,?2)
+             WHERE e.kind='variables'
+                OR json_extract(e.meta_json,'$.scriptEffects') IS NOT NULL
+                OR json_extract(e.meta_json,'$.continuationJournal') IS NOT NULL"
+        ))?;
+        let rows = stmt.query_map(params![id, upto], |r| r.get::<_, i64>(0))?;
+        for seq in rows {
+            seqs.insert(seq?);
+        }
+    }
+    let mut out = vec![];
+    for seq in seqs {
+        let e = winner(tx, id, seq)?;
+        if !e.deleted && !e.purged && sight.sees(&e) {
+            out.push(e);
+        }
+    }
+    Ok(out)
 }
 
 pub fn find_user_event_for_request(

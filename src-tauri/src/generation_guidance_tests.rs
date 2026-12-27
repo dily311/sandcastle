@@ -54,6 +54,8 @@ async fn sent(env: &Env, story: &str) -> String {
 async fn asked(env: &Env, story: &str, action: Mode) -> String {
     let base = input("ask");
     let spec = GenerateActionInputV1 {
+        expected_visibility_epoch: None,
+        expected_restore_generation: None,
         request_id: base.request_id,
         story_id: story.into(),
         channel: base.channel,
@@ -115,6 +117,8 @@ async fn memories_are_asked_for_in_the_words_of_the_person() {
     let server = phase4::loopback(&env).await;
     let ask = |id: &str| {
         crate::generation::memory_jobs::Job::Extract(ipc::StartMemoryExtractInputV1 {
+            expected_visibility_epoch: None,
+            expected_restore_generation: None,
             story_id: "s".into(),
             request_id: id.into(),
             channel: "scene".into(),

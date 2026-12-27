@@ -92,6 +92,9 @@ pub struct StoryRecordV1 {
     pub purged: bool,
     pub created_at_ms: String,
     pub updated_at_ms: String,
+    /// Who may see what on this device when this was read. Only lists of stories carry it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub visibility_epoch: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
@@ -107,6 +110,11 @@ pub struct AppendEventInputV1 {
     pub audience_ids: Vec<String>,
     pub at_ms: Option<String>,
     pub meta_json: Option<String>,
+    /// What the caller last saw of who may see what. A change since stops the call.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expected_visibility_epoch: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expected_restore_generation: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
@@ -126,6 +134,11 @@ pub struct MutateEventInputV1 {
     pub story_id: String,
     pub seq: String,
     pub mutation: EventMutationOpV1,
+    /// What the caller last saw of who may see what. A change since stops the call.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expected_visibility_epoch: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expected_restore_generation: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
@@ -177,6 +190,11 @@ pub struct SetClockInputV1 {
     pub paused: Option<bool>,
     pub story_cap_hours: Option<u32>,
     pub clear_story_cap: Option<bool>,
+    /// What the caller last saw of who may see what. A change since stops the call.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expected_visibility_epoch: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expected_restore_generation: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]

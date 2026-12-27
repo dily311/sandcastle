@@ -260,7 +260,8 @@ impl Event {
         for id in &self.audience {
             require_cast(tx, &self.story, id)?
         }
-        Ok(())
+        // Someone writes first only to the person as played now.
+        authorize_room_audience(tx, &self.story, &self.audience)
     }
 }
 fn event(r: &Row<'_>) -> rusqlite::Result<Event> {

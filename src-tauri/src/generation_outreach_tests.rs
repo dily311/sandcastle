@@ -40,13 +40,13 @@ async fn everyone_gets_a_week_once_and_a_failure_is_not_paid_for_again() {
     // Nobody writes yet, so that only the weeks are asked for.
     env.sql("UPDATE proactive_policies SET max_daily_proactive=0").await;
     let tried = "SELECT json_array_length(meta_json,'$.routinesAsked') FROM story WHERE id='daily-m'";
-    let offline = ask(&env.store, &env.mgr, "daily-m".into()).await.unwrap_err();
+    let offline = ask(&env.store, &env.mgr, "daily-m".into(), Default::default()).await.unwrap_err();
     assert_eq!(offline.code(), "PROVIDER_UNREACHABLE");
     assert_eq!(env.count(tried).await, 0, "without a connection nobody was asked");
 
     let server = loopback(&env).await;
     let (store, mgr) = (env.store.clone(), env.mgr.clone());
-    let asked = tokio::spawn(async move { ask(&store, &mgr, "daily-m".into()).await });
+    let asked = tokio::spawn(async move { ask(&store, &mgr, "daily-m".into(), Default::default()).await });
     reply(&server, 200, FREE).await;
     reply(&server, 200, "I cannot do that.").await;
     assert_eq!(asked.await.unwrap().unwrap_err().code(), "ROUTINE_UNREADABLE");
@@ -65,7 +65,7 @@ async fn no_week_is_written_by_itself_with_novelai() {
         .await;
     env.store.db.execute_write(|tx| allow(tx, "daily-m")).await.unwrap();
     env.sql("UPDATE proactive_policies SET max_daily_proactive=0").await;
-    let refused = ask(&env.store, &env.mgr, "daily-m".into()).await.unwrap_err();
+    let refused = ask(&env.store, &env.mgr, "daily-m".into(), Default::default()).await.unwrap_err();
     assert_eq!(refused.code(), "PROVIDER_MANUAL_ONLY");
     let tried = "SELECT count(*) FROM story WHERE id='daily-m' AND json_type(meta_json,'$.routinesAsked') IS NOT NULL";
     assert_eq!(env.count(tried).await, 0);

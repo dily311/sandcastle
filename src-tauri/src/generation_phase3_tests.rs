@@ -196,7 +196,7 @@ async fn secrets(env: &Env) {
             for (body, channel, heard) in [
                 ("open talk", "scene", vec!["me", "y"]),
                 ("whispered", "scene", vec!["y", "m"]),
-                ("letter", "feed", vec!["y", "m"]),
+                ("letter", "feed", vec!["me", "y", "m"]),
                 ("a drawing of it", "notice:illustrations", vec!["me"]),
             ] {
                 let mut e = event(&input("old"), body.into(), None);
@@ -746,6 +746,8 @@ async fn live_phase3_multi_provider_free_end_to_end() {
         let mut last_err = String::new();
         for (idx, model_name) in try_models.iter().enumerate() {
             let req = GenerateTaskSpecV1 {
+                expected_visibility_epoch: None,
+                expected_restore_generation: None,
                 request_id: format!("live-{profile_id}-{idx}"),
                 story_id: "live-s".into(),
                 channel: "scene".into(),
