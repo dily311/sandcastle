@@ -12,6 +12,8 @@
 	import Icon from "$/ui/Icon.svelte";
 	import Menu, { type MenuItem } from "$/ui/Menu.svelte";
 	import TextField from "$/ui/TextField.svelte";
+	import DocumentEditor from "./DocumentEditor.svelte";
+	import ScriptEditor from "./ScriptEditor.svelte";
 	import CardEditor from "./CardEditor.svelte";
 	import PanelEditor from "./PanelEditor.svelte";
 	import QuickReplyEditor from "./QuickReplyEditor.svelte";
@@ -37,6 +39,8 @@
 	{:else if item.kind === "quick_reply"}<QuickReplyEditor {item} />
 	{:else if item.kind === "sticker_pack"}<StickerEditor {item} />
 	{:else if item.kind === "status_panel"}<PanelEditor {item} />
+	{:else if item.kind === "document"}<DocumentEditor {item} />
+	{:else if item.kind === "user_script"}<ScriptEditor {item} />
 	{:else if item.kind === "story_card"}<CardEditor {item} />{/if}
 </article>
 {#if adding}<RegexDialog script={blank()} onsave={script => void library.save(item, { dataJson: JSON.stringify([...scriptsOf(item), script]) })} onclose={() => (adding = false)} />{/if}

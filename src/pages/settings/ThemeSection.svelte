@@ -4,6 +4,7 @@
 	import { pick, saveFile } from "$/app/files";
 	import { useApp } from "$/app/state.svelte";
 	import { paletteOf, themeFrom, themeOf } from "$/app/themes";
+	import { PICTURED } from "$/lib/design/themes";
 	import { t } from "$/i18n/index.svelte";
 	import Button from "$/ui/Button.svelte";
 	import Dialog from "$/ui/Dialog.svelte";
@@ -79,6 +80,7 @@
 						onchange={colorMode => app.change({ colorMode })}
 					/>
 				</Row>
+				{#if PICTURED.has(wornId(app.settings.theme))}<Row label={t("theme.picture")} help={t("theme.pictureHelp")}><Switch label={t("theme.picture")} checked={app.settings.themePicture} onchange={themePicture => app.change({ themePicture })} /></Row>{/if}
 				{#if app.frame.window}<Row label={t("settings.frame")} help={t("settings.frameHelp")}><Switch label={t("settings.frame")} checked={app.settings.windowFrame} onchange={windowFrame => app.change({ windowFrame })} /></Row>{/if}
 			</Group>
 			<LookGroup settings={app.settings} />

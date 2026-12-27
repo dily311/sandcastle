@@ -12,6 +12,7 @@
 	import { attachmentsOf, createTimeline, thoughtOf } from "$/pages/story/timeline.svelte";
 	import Button from "$/ui/Button.svelte";
 	import Face from "$/ui/Face.svelte";
+	import { hueOf } from "$/ui/seed";
 	import Icon from "$/ui/Icon.svelte";
 	import IconButton from "$/ui/IconButton.svelte";
 	import Markdown from "$/ui/Markdown.svelte";
@@ -313,13 +314,13 @@
 {#snippet message(event: StoryEvent, mine: boolean)}
 	{#if people.length > 1 && !mine}<small class="name">{anonymous && picked ? "" : event.actorName}</small>{/if}
 	{#each attachmentsOf(event) as sha, a (a)}<div class="photo"><Picture sha256={sha} /></div>{/each}
-	<div class="bubble">
+	<div class="bubble" data-part="bubble" data-own={mine || undefined} style:--character="var(--color-{hueOf(event.actorId ?? "")}-text)">
 		{#if translated.has(`${event.seq}:${event.rev}`)}<Markdown text={translated.get(`${event.seq}:${event.rev}`)!} />
 		{:else if room.nodesOf(event)}<Rendered nodes={room.nodesOf(event)!} actorId={event.actorId} money={{ outcome: outcome(event), reply: mine || picked ? undefined : answer }} />
 		{:else}<Markdown text={stripTags(event.body)} />{/if}
 	</div>
 {/snippet}
-<div class="messages" class:shooting class:walled={!!picture} bind:this={list} {onscroll} style:background-color={look.ground && !look.image ? `var(--${look.ground}-soft)` : null} {@attach paper}>
+<div class="messages" data-part="room" data-walled={picture ? "" : undefined} class:shooting class:walled={!!picture} bind:this={list} {onscroll} style:background-color={look.ground && !look.image ? `var(--color-${look.ground}-soft)` : null} {@attach paper}>
 	{#if room.hasMore && !picked}<Button disabled={paging} onclick={earlier}>{t("phone.earlier")}</Button>{/if}
 	{#each room.events as event, i (event.seq)}
 		{@const mine = room.mine(event)}
@@ -343,7 +344,7 @@
 		{#if room.loaded && room.live === null}<p class="note">{t("phone.nothing")}</p>{/if}
 	{/each}
 	{#if room.live !== null}
-		<div class="message" role="group" aria-label={t("story.writing")} aria-busy="true"><div class="bubble">{#if room.live}<Markdown text={room.live} />{:else}<span class="typing" role="status" aria-label={t("story.writing")}><i></i><i></i><i></i></span>{/if}</div></div>
+		<div class="message" role="group" aria-label={t("story.writing")} aria-busy="true"><div class="bubble" data-part="bubble">{#if room.live}<Markdown text={room.live} />{:else}<span class="typing" role="status" aria-label={t("story.writing")}><i></i><i></i><i></i></span>{/if}</div></div>
 	{:else if room.stopped}
 		<div class="problem" role="alert">
 			<p>{room.stopped.status === "failed" ? `${t("story.failed")} ${explain(room.stopped.error)}` : t("story.stopped")}</p>
@@ -364,7 +365,7 @@
 	{#if !picked}
 		{#each waiting as one (one.id)}
 			<div class="message mine later" role="group" aria-label={t("later.waiting")}>
-				<div class="bubble"><Markdown text={one.body} /></div>
+				<div class="bubble" data-part="bubble" data-own><Markdown text={one.body} /></div>
 				<span><Icon name="clock" small /><small>{one.failed ? t("later.failed") : when(one.at, language())}</small><Button disabled={room.writing || app.later.sending(one)} onclick={() => app.later.send(one)}>{t("later.now")}</Button><IconButton icon="close" label={t("later.cancel")} onclick={() => app.later.remove(one)} /></span>
 			</div>
 		{/each}

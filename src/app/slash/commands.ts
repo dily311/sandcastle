@@ -1,5 +1,6 @@
 import type { AppState } from "$/app/state.svelte";
 import type { Timeline } from "$/pages/story/timeline.svelte";
+import { scriptOf } from "$/pages/library/writings";
 import { t, type TextKey } from "$/i18n/index.svelte";
 import { showError, showInfo } from "$/ui/notices.svelte";
 import { ask } from "$/ui/asking.svelte";
@@ -64,11 +65,16 @@ export function quickSetOf(dataJson: string): { entries: { label: string; messag
 	}
 }
 /** The sets that are on here: everywhere, for someone in the cast, or for this story. */
-export const quickSets = (app: AppState, storyId: string) =>
+const inPlay = (app: AppState, storyId: string, kind: "quick_reply" | "user_script") =>
 	app.library
-		.all("quick_reply")
+		.all(kind)
 		.filter(set => set.enabled && (set.scope === "global" || (set.scope === "story" ? set.scopeId === storyId : app.castOf(storyId).includes(set.scopeId ?? ""))))
 		.toSorted((a, b) => a.sortOrder - b.sortOrder);
+export const quickSets = (app: AppState, storyId: string) => inPlay(app, storyId, "quick_reply");
+export const userScripts = (app: AppState, storyId: string) => inPlay(app, storyId, "user_script").flatMap(item => {
+	const { code } = scriptOf(item);
+	return code.trim() ? [{ name: item.name, code }] : [];
+});
 export const quickButtons = (app: AppState, storyId: string): QuickButton[] =>
 	quickSets(app, storyId).flatMap(set => {
 		const { entries, autoSend } = quickSetOf(set.dataJson);

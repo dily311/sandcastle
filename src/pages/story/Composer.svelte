@@ -1,6 +1,6 @@
 <script lang="ts">
 	import type { StoryRecordV1_Serialize as Story } from "$/lib/bindings";
-	import { isSlash, quickButtons, suggest, type Place, type QuickButton } from "$/app/slash/commands";
+	import { isSlash, quickButtons, suggest, userScripts, type Place, type QuickButton } from "$/app/slash/commands";
 	import QuickReplyBar from "$/app/slash/QuickReplyBar.svelte";
 	import { createRunner } from "$/app/slash/runner.svelte";
 	import SlashMenu from "$/app/slash/SlashMenu.svelte";
@@ -54,6 +54,7 @@
 	const HIDDEN = "sandcastle.quickHidden";
 	let quickHidden = $state(localStorage.getItem(HIDDEN) === "1");
 	const buttons = $derived(quickButtons(app, story.id));
+	const scripts = $derived(userScripts(app, story.id));
 	function press({ message, send: now }: QuickButton) {
 		if (isSlash(message)) return void runner.run(message);
 		if (now) return void send(message);
@@ -99,6 +100,7 @@
 		{ label: t("compose.continue"), icon: "next", separated: true, disabled: writing, run: () => (timeline.lastReply ? timeline.act("continue") : void send("")) },
 		{ label: t("compose.regenerate"), icon: "refresh", disabled: writing || !timeline.lastReply, run: () => timeline.act("regenerate") },
 		...(buttons.length ? [{ label: t(quickHidden ? "quick.show" : "quick.hide"), icon: "bolt" as const, separated: true, run: () => localStorage.setItem(HIDDEN, (quickHidden = !quickHidden) ? "1" : "0") }] : []),
+		...(scripts.length ? [{ label: t("library.user_script"), icon: "bolt" as const, separated: !buttons.length, disabled: writing || runner.running, items: scripts.map(s => ({ label: s.name, run: () => void runner.run(s.code) })) }] : []),
 		{ label: t("story.pickMany"), icon: "checks", separated: true, disabled: writing || !timeline.events.length, run: pickMany },
 		{ label: t("story.addCastMore"), icon: "characters", separated: true, run: () => (adding = true) },
 	]);

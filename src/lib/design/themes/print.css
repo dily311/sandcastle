@@ -55,11 +55,11 @@
     max-width: none;
     padding: 0;
   }
-  &:not([data-messages='bubble'], [data-messages='card']) article[data-part='message'] > [data-part='message-body'],
-  &:not([data-messages='bubble'], [data-messages='card']) article[data-part='message'] > [data-part='message-foot'] {
+  &:not([data-messages='bubble'], [data-messages='card'], [data-messages='script']) article[data-part='message'] > [data-part='message-body'],
+  &:not([data-messages='bubble'], [data-messages='card'], [data-messages='script']) article[data-part='message'] > [data-part='message-foot'] {
     padding-left: 0;
   }
-  &:not([data-messages='bubble'], [data-messages='card']) [data-part='message-head'] > [data-part='message-face'] {
+  &:not([data-messages='bubble'], [data-messages='card'], [data-messages='script']) [data-part='message-head'] > [data-part='message-face'] {
     display: none;
   }
   /* 고르는 줄과 표는 상자 대신 가로줄로 나눠요 */

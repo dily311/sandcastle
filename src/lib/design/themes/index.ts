@@ -15,4 +15,6 @@ export const THEMES = [
 	{ id: "kakao", modes: ["light", "dark"] },
 ] as const satisfies readonly { id: string; modes: readonly Mode[] }[];
 export type ThemeId = (typeof THEMES)[number]["id"];
+/** Themes whose large picture can be left out. */
+export const PICTURED: ReadonlySet<string> = new Set<ThemeId>(["wave", "bloom", "garden"]);
 export const DEFAULT_THEME: ThemeId = "butter";

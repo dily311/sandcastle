@@ -2,7 +2,7 @@
 	import type { Snippet } from "svelte";
 	import { opened } from "./overlays";
 
-	let { title, wide = false, onclose, children }: { title: string; wide?: boolean; onclose: () => void; children: Snippet } = $props();
+	let { title, wide = false, full = false, onclose, children }: { title: string; wide?: boolean; full?: boolean; onclose: () => void; children: Snippet } = $props();
 	const id = $props.id();
 
 	function open(element: HTMLDialogElement) {
@@ -11,7 +11,7 @@
 	}
 </script>
 
-<dialog class="sc-over" class:wide data-region="popover" {@attach open} aria-labelledby="{id}-title" {onclose} onclick={e => e.target === e.currentTarget && e.currentTarget.close()}>
+<dialog class="sc-over" class:wide class:full data-region="popover" {@attach open} aria-labelledby="{id}-title" {onclose} onclick={e => e.target === e.currentTarget && e.currentTarget.close()}>
 	<div class="body">
 		<h2 id="{id}-title">{title}</h2>
 		{@render children()}
@@ -31,6 +31,9 @@
 	}
 	.wide {
 		width: min(var(--width-form), calc(100vw - var(--space-32)));
+	}
+	.full {
+		width: min(var(--width-wide), calc(100vw - var(--space-32)));
 	}
 	/* A small phone gets a sheet from below. */
 	:global(:root[data-size="small"]) dialog {

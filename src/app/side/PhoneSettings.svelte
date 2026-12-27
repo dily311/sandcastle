@@ -9,8 +9,10 @@
 	import { showError } from "$/ui/notices.svelte";
 	import Picture from "$/ui/Picture.svelte";
 	import RadioGroup from "$/ui/RadioGroup.svelte";
+	import Select from "$/ui/Select.svelte";
+	import Switch from "$/ui/Switch.svelte";
 	import { pick } from "../files";
-	import { assetsOf, isDaily, phoneBubbles, phoneHues, phoneIcons } from "../people";
+	import { assetsOf, isDaily, phoneBubbles, phoneFills, phoneHues, phoneIcons } from "../people";
 	import { byName } from "../listing.svelte";
 	import { useApp } from "../state.svelte";
 	import ContactsDialog from "./ContactsDialog.svelte";
@@ -79,6 +81,8 @@
 			<RadioGroup label={t("phoneSettings.mode")} value={look.mode ?? "app"} options={(["app", "light", "dark"] as const).map(value => ({ value, label: t(`phoneSettings.mode.${value}`) }))} onchange={mode => app.changePhoneLook(persona.id, { mode: mode === "app" ? null : mode })} />
 			<RadioGroup label={t("phoneSettings.icons")} value={look.icons} options={phoneIcons.map(value => ({ value, label: t(`phoneSettings.icons.${value}`) }))} onchange={icons => app.changePhoneLook(persona.id, { icons })} />
 			<RadioGroup label={t("phoneSettings.bubbles")} value={look.bubbles} options={phoneBubbles.map(value => ({ value, label: t(`phoneSettings.bubbles.${value}`) }))} onchange={bubbles => app.changePhoneLook(persona.id, { bubbles })} />
+			<div class="line"><span>{t("phoneSettings.fill")}</span><Select label={t("phoneSettings.fill")} value={look.fill} options={phoneFills.map(value => ({ value, label: t(`phoneSettings.fill.${value}`) }))} onchange={fill => app.changePhoneLook(persona.id, { fill })} /></div>
+			<div class="line"><span>{t("phoneSettings.tail")}</span><Switch label={t("phoneSettings.tail")} checked={look.tail} onchange={tail => app.changePhoneLook(persona.id, { tail })} /></div>
 			<div class="colors" role="group" aria-label={t("phoneSettings.color")}>
 				<button type="button" aria-pressed={!look.color} aria-label={t("look.normal")} onclick={() => app.changePhoneLook(persona.id, { color: null })}><Icon name="close" small /></button>
 				{#each phoneHues as hue (hue)}<button type="button" style:background="var(--color-{hue}-soft)" aria-pressed={look.color === hue} aria-label={t(`theme.${hue}` as TextKey)} onclick={() => app.changePhoneLook(persona.id, { color: hue })}></button>{/each}

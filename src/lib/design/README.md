@@ -23,6 +23,12 @@
 - `node src/lib/design/check/check-tokens.mjs`: 직접 적은 값, 없는 토큰, 안 쓰는 토큰
 - `node src/lib/design/check/check-contrast.mjs`: 테마마다 글자와 바탕의 대비 4.5:1
 
+## 앱에서 다르게 만든 것
+
+- 기억 지도(`MemorySpace`): 앱에는 임베딩이 없어서, 기억에 같이 나오는 낱말로 자리를 계산해요(`src/app/side/space.ts`). 뜻이 아니라 낱말이 비슷한 것끼리 모여요.
+- 유저 스크립트: STscript를 저장해 두고 + 메뉴에서 직접 실행해요. 자동 실행과 JavaScript는 `plans/user-scripts.md`의 계획대로 나중이에요.
+- 에이전트: `asideGenerateV1`로 물어요. 대화는 라이브러리 항목(`agent_chat`)으로 이야기마다 저장되고, 이야기의 사건이 아니에요. 그림은 붙일 수 없어요.
+
 ## 아직 옮기지 않은 것
 
-게임 모드(`game/`, VN 테마), 메모리 3D 보기와 관계도, 에이전트 탭, 유저 스크립트 화면, 문서, 목록의 카드·목록 전환(`DataBar`), 대화 화면 모양 직접 꾸미기(`themes/style.ts`), 월드인포 페이지, 폰에서 읽을 때 버튼 숨기기. 옮길 때 필요한 토큰은 원본 zip에서 다시 가져와요.
+게임 모드(`game/`, VN 테마). 필요한 토큰은 원본 zip에서 다시 가져와요.

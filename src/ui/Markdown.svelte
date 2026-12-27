@@ -2,15 +2,20 @@
 	import { mediaHtml } from "./external";
 	import Frame from "./Frame.svelte";
 	import { markdown, type Mark } from "./markdown";
+	import { useApp } from "$/app/state.svelte";
 	import { t } from "$/i18n/index.svelte";
 
 	let { text }: { text: string } = $props();
+	const app = useApp();
 	const marks = $derived(markdown(text));
+	/** Words in quotation marks stand apart only where the person asked for it. */
+	const apart = $derived((app.settings?.messageLook.speech ?? "plain") !== "plain");
+	const SAID = /(“[^”]+”|"[^"]+"|「[^」]+」|『[^』]+』)/;
 </script>
 
 {#snippet draw(marks: Mark[])}
 	{#each marks as mark, i (i)}
-		{#if mark.kind === "text"}{mark.text}
+		{#if mark.kind === "text"}{#if apart}{#each mark.text.split(SAID) as part, p (p)}{#if p % 2}<span data-part="said">{part}</span>{:else}{part}{/if}{/each}{:else}{mark.text}{/if}
 		{:else if mark.kind === "break"}<br />
 		{:else if mark.kind === "rule"}<hr />
 		{:else if mark.kind === "code"}<code>{mark.text}</code>

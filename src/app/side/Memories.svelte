@@ -7,6 +7,7 @@
 	import Dialog from "$/ui/Dialog.svelte";
 	import EmptyState from "$/ui/EmptyState.svelte";
 	import Hint from "$/ui/Hint.svelte";
+	import IconButton from "$/ui/IconButton.svelte";
 	import Icon from "$/ui/Icon.svelte";
 	import Menu from "$/ui/Menu.svelte";
 	import { showError } from "$/ui/notices.svelte";
@@ -91,6 +92,7 @@
 	const unaware = (m: Memory) => (viewer || m.group !== "knowledge" ? [] : people.filter(p => !all.some(one => one.topic === m.topic && one.who.includes(p.id))));
 	/** Beliefs and feelings are one person's. */
 	const ownerOf = (m: Memory) => (m.kind === "character_belief" || m.kind === "character_memory" ? app.person(m.who[0])?.name : undefined);
+	let mapped = $state(false);
 	const settings = $derived<Setting[]>([
 		{ id: "viewer", label: t("memory.viewer"), choices: [{ label: t("memory.everyone"), checked: !viewer, pick: () => (viewer = "") }, ...people.map(p => ({ label: p.name, checked: viewer === p.id, pick: () => (viewer = p.id) }))] },
 		{ id: "hidden", label: t("memory.showForgotten"), choices: [false, true].map(on => ({ label: t(on ? "memory.show" : "memory.hide"), checked: hidden === on, pick: () => (hidden = on) })) },
@@ -176,6 +178,7 @@
 		<section aria-label={t("memory.remember")}>
 			<div class="top">
 				<p class="note" role="status">{working ? t("memory.working") : waiting?.count ? t("memory.waiting", { count: `${waiting.count}${waiting.more ? "+" : ""}` }) : loaded ? t("memory.done") : ""}</p>
+				{#if !rooms && facts.length + summaries.length}<IconButton icon="relation" label={t("space.open")} onclick={() => (mapped = true)} />{/if}
 				<OptionsPanel icon="filter" label={t("memory.options")} {settings} onreset={viewer || hidden ? () => ((viewer = ""), (hidden = false)) : undefined} />
 			</div>
 			{#if work?.status === "failed"}<p class="problem" role="alert">{explain(work.error)}</p>{/if}
@@ -201,6 +204,9 @@
 	{/if}
 </Panel>
 
+{#if mapped}
+	{#await import("./MemoryMapDialog.svelte") then { default: MemoryMapDialog }}<MemoryMapDialog memories={inOrder} used={recalled} {people} onshow={memory => ((mapped = false), app.show(story.id, memory.seq))} onclose={() => (mapped = false)} />{/await}
+{/if}
 {#if editing}
 	<Dialog title={t("memory.edit")} onclose={() => (editing = null)}>
 		<form onsubmit={submit}>

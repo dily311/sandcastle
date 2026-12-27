@@ -1,4 +1,4 @@
-import type { AppSettingsV1_Serialize as Settings, MessageStyleV1 as MessageStyle, LibraryItemV1_Serialize as Item } from "$/lib/bindings";
+import type { AppSettingsV1_Serialize as Settings, MessageLookV1_Serialize as MessageLook, MessageStyleV1 as MessageStyle, LibraryItemV1_Serialize as Item } from "$/lib/bindings";
 import { DEFAULT_THEME, THEMES, type Mode } from "$/lib/design/themes";
 import { cssOf, themeOf } from "./themes";
 import { setLanguage, t, type TextKey } from "$/i18n/index.svelte";
@@ -23,7 +23,7 @@ export function dressed(id: string, mode: Mode): string {
 	const light = THEMES.some(x => x.id === id && !(x.modes as readonly Mode[]).includes("dark"));
 	return mode === "dark" && !light ? `${id}-dark` : id;
 }
-export type Appearance = Pick<Settings, "theme" | "colorMode" | "language"> & { messages: MessageStyle };
+export type Appearance = Pick<Settings, "theme" | "themePicture" | "colorMode" | "language"> & Pick<MessageLook, "speech" | "names"> & { messages: MessageStyle };
 
 const KEY = "sandcastle.appearance";
 const dark = () => window.matchMedia("(prefers-color-scheme: dark)");
@@ -32,7 +32,7 @@ let mode = $state<Mode>("light");
 export const shownMode = () => mode;
 /** What the open story wears. Not kept: the next start is not in a story yet. */
 let story: string | null = null;
-let current: Appearance = { theme: DEFAULT_THEME, colorMode: "system", language: "ko", messages: "theme" };
+let current: Appearance = { theme: DEFAULT_THEME, colorMode: "system", language: "ko", messages: "theme", themePicture: true, speech: "plain", names: "plain" };
 
 function paint() {
 	const root = document.documentElement;
@@ -43,6 +43,9 @@ function paint() {
 	root.dataset.theme = dressed(worn.id, mode);
 	root.toggleAttribute("data-bubbles", worn.bubbles === true);
 	root.dataset.messages = current.messages !== "theme" ? current.messages : worn.bubbles ? "bubble" : "plain";
+	root.dataset.picture = current.themePicture ? "on" : "off";
+	root.dataset.speech = current.speech;
+	root.dataset.names = current.names;
 	// Android draws its status icons over the page.
 	(window as { SandcastleBars?: { setDark(dark: boolean): void } }).SandcastleBars?.setDark(root.dataset.theme.endsWith("-dark"));
 }
@@ -51,7 +54,7 @@ export function wearForStory(theme: string | null) {
 	paint();
 }
 export function applyAppearance(next: Appearance) {
-	current = { theme: next.theme, colorMode: next.colorMode, language: next.language, messages: next.messages };
+	current = { theme: next.theme, colorMode: next.colorMode, language: next.language, messages: next.messages, themePicture: next.themePicture, speech: next.speech, names: next.names };
 	localStorage.setItem(KEY, JSON.stringify(current));
 	setLanguage(current.language);
 	paint();

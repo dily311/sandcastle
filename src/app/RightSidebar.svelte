@@ -5,6 +5,7 @@
 	import Icon from "$/ui/Icon.svelte";
 	import IconButton from "$/ui/IconButton.svelte";
 	import { createSorting, moved } from "$/ui/sorting.svelte";
+	import Agent from "./side/Agent.svelte";
 	import Appearance from "./side/Appearance.svelte";
 	import Cast from "./side/Cast.svelte";
 	import Chapters from "./side/Chapters.svelte";
@@ -29,6 +30,7 @@
 		{ id: "phone", icon: "phone", view: Phone },
 		{ id: "status", icon: "status", view: Status },
 		{ id: "context", icon: "gauge", view: Context },
+		{ id: "agent", icon: "ask", view: Agent },
 		{ id: "pictures", icon: "image", view: Pictures },
 		{ id: "appearance", icon: "theme", view: Appearance },
 	] as const;

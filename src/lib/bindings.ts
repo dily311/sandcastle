@@ -261,6 +261,7 @@ export type AppSettingsPatchV1 = AppSettingsPatchV1_Serialize | AppSettingsPatch
 export type AppSettingsPatchV1_Deserialize = {
 	language?: string | null,
 	theme?: string | null,
+	themePicture?: boolean | null,
 	disguiseTheme?: string | null,
 	textLook?: TextLookV1_Deserialize | null,
 	messageLook?: MessageLookV1_Deserialize | null,
@@ -296,6 +297,7 @@ export type AppSettingsPatchV1_Deserialize = {
 export type AppSettingsPatchV1_Serialize = {
 	language: string | null,
 	theme: string | null,
+	themePicture: boolean | null,
 	disguiseTheme: string | null,
 	textLook: TextLookV1_Serialize | null,
 	messageLook: MessageLookV1_Serialize | null,
@@ -334,6 +336,8 @@ export type AppSettingsV1_Deserialize = {
 	language?: string,
 	/**  A theme name from the interface. */
 	theme?: string,
+	/**  Off leaves out the large picture of a theme that has one. */
+	themePicture?: boolean,
 	/**  Worn in place of `theme` in disguise mode. */
 	disguiseTheme?: string,
 	colorMode?: ColorModeV1,
@@ -374,6 +378,8 @@ export type AppSettingsV1_Serialize = {
 	language: string,
 	/**  A theme name from the interface. */
 	theme: string,
+	/**  Off leaves out the large picture of a theme that has one. */
+	themePicture: boolean,
 	/**  Worn in place of `theme` in disguise mode. */
 	disguiseTheme: string,
 	colorMode: ColorModeV1,
@@ -1584,7 +1590,13 @@ export type LibraryItemV1_Serialize = {
 	deletedAtMs: string | null,
 };
 
-export type LibraryKindV1 = "preset" | "lorebook" | "regex" | "quick_reply" | "sticker_pack" | "font" | "status_panel" | "story_card" | "theme";
+export type LibraryKindV1 = "preset" | "lorebook" | "regex" | "quick_reply" | "sticker_pack" | "font" | "status_panel" | "story_card" | "theme" | 
+/**  A text the person keeps. `{ "text": "" }` */
+"document" | 
+/**  Commands the person runs by hand. `{ "code": "", "about": "" }` */
+"user_script" | 
+/**  Questions about one story, apart from it. `{ "talks": [{ "own": true, "text": "" }] }` */
+"agent_chat";
 
 export type LibraryPageV1 = LibraryPageV1_Serialize | LibraryPageV1_Deserialize;
 
@@ -1942,6 +1954,8 @@ export type MessageLookV1_Deserialize = {
 	showTime?: boolean,
 	showNumber?: boolean,
 	showTokens?: boolean,
+	speech?: SpeechMarkV1,
+	names?: NameMarkV1,
 };
 
 /**  How messages stand in a story. */
@@ -1952,13 +1966,19 @@ export type MessageLookV1_Serialize = {
 	showTime: boolean,
 	showNumber: boolean,
 	showTokens: boolean,
+	speech: SpeechMarkV1,
+	names: NameMarkV1,
 };
 
 export type MessageStyleV1 = 
 /**  Bubbles when the theme has them, plain text otherwise. */
 "theme" | "plain" | 
 /**  Every message in a card as wide as the page. */
-"card" | "bubble";
+"card" | "bubble" | 
+/**  The picture of the story behind a sheet of text. */
+"stage" | 
+/**  Names in a column of their own. */
+"script";
 
 /**  Micro-USD per million tokens. Unknown cache prices count as plain input. */
 export type ModelPriceV1 = ModelPriceV1_Serialize | ModelPriceV1_Deserialize;
@@ -1993,6 +2013,8 @@ export type MutateMemoryItemInputV1 = {
 	itemId: string,
 	action: MemoryMutationActionV1,
 };
+
+export type NameMarkV1 = "plain" | "line" | "marker";
 
 export type NarratorV1 = NarratorV1_Serialize | NarratorV1_Deserialize;
 
@@ -3152,6 +3174,9 @@ export type SpeechInputV1_Serialize = {
 	personId: string | null,
 	voice: string | null,
 };
+
+/**  How spoken words stand out from the rest. */
+export type SpeechMarkV1 = "plain" | "bar" | "underline" | "bold";
 
 export type SpeechResultV1 = {
 	mimeType: string,
@@ -4528,6 +4553,7 @@ export type UtilityPromptsPatchV1_Deserialize = {
 	imagePrompt?: string | null,
 	chapterSummary?: string | null,
 	aside?: string | null,
+	agent?: string | null,
 	routine?: string | null,
 	phoneProfile?: string | null,
 	call?: string | null,
@@ -4558,6 +4584,7 @@ export type UtilityPromptsPatchV1_Serialize = {
 	imagePrompt: string | null,
 	chapterSummary: string | null,
 	aside: string | null,
+	agent: string | null,
 	routine: string | null,
 	phoneProfile: string | null,
 	call: string | null,
@@ -4602,6 +4629,8 @@ export type UtilityPromptsV1_Deserialize = {
 	chapterSummary?: string,
 	/**  Used by `/gen`, for words that do not go into the story by themselves. */
 	aside?: string,
+	/**  Answers questions about a story, apart from it. */
+	agent?: string,
 	/**  Asks for a week as JSON. The card of the person follows. */
 	routine?: string,
 	/**  Asks for words as JSON. The card of the person and what they lived through follow. */
@@ -4648,6 +4677,8 @@ export type UtilityPromptsV1_Serialize = {
 	chapterSummary: string,
 	/**  Used by `/gen`, for words that do not go into the story by themselves. */
 	aside: string,
+	/**  Answers questions about a story, apart from it. */
+	agent: string,
 	/**  Asks for a week as JSON. The card of the person follows. */
 	routine: string,
 	/**  Asks for words as JSON. The card of the person and what they lived through follow. */

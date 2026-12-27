@@ -138,7 +138,7 @@
 {#if !persona}
 	<EmptyState title={t("phone.noPersona")} body={t("phone.noPersonaHelp")} />
 {:else}
-	<div class="device" class:bare class:wall={!open && !viewed && page === "home"} class:plain={look.icons === "plain"} data-theme={worn} data-region="main" style:--own={look.color && softOf(look.color)} style:--own-ink={look.color && "var(--color-text)"} style:--bubble="var(--radius-{look.bubbles === "round" ? "bubble" : "control"})">
+	<div class="device" class:bare class:wall={!open && !viewed && page === "home"} class:plain={look.icons === "plain"} data-theme={worn} data-region="main" data-bubble={look.fill} data-tail={look.tail ? "on" : undefined} style:--own={look.color && softOf(look.color)} style:--own-ink={look.color && "var(--color-text)"} style:--bubble="var(--radius-{look.bubbles === "round" ? "bubble" : "control"})">
 		{#if !open && !viewed && page === "home" && wallpaper}<div class="picture"><Picture sha256={wallpaper} /></div>{/if}
 		<div class="status"><time>{hour}</time><span><Icon name="signal" small /><Icon name="battery" small /></span></div>
 		{#if viewed}

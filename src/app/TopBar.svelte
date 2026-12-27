@@ -25,7 +25,7 @@
 	/** The list this page came from, for the pages a phone shows one at a time. */
 	const above = $derived.by((): Route | null => {
 		const { route } = router;
-		if ((route.page === "characters" || route.page === "personas" || route.page === "library") && route.id) return route.edit ? { page: route.page, id: route.id } : { page: route.page };
+		if ((route.page === "characters" || route.page === "personas" || route.page === "library" || route.page === "world") && route.id) return route.edit ? { page: route.page, id: route.id } : { page: route.page };
 		if (route.page !== "settings" || !route.tab) return null;
 		return route.item ? { page: "settings", tab: route.tab } : { page: "settings" };
 	});
@@ -60,6 +60,20 @@
 		z-index: var(--layer-bar);
 		inset: 0 0 auto;
 		pointer-events: none;
+	}
+	.over {
+		transition:
+			translate var(--motion-panel) var(--ease-out),
+			visibility 0s;
+	}
+	:global(:root[data-quiet]) .over {
+		visibility: hidden;
+		translate: 0 -100%;
+		transition-delay: 0s, var(--motion-panel);
+	}
+	/* Over a picture the buttons have a ground of their own. */
+	:global(main:has([data-staged])) .over > :global(button) {
+		background-color: var(--color-main);
 	}
 	.over > :global(button) {
 		pointer-events: auto;

@@ -2,12 +2,15 @@
 	import { SvelteSet } from "svelte/reactivity";
 	import type { StoryRecordV1_Serialize as Story } from "$/lib/bindings";
 	import { byName, createStoryView, groupings, groupSorts, sorted, sortedGroups, sorts, startsDescending } from "$/app/listing.svelte";
+	import { createShape } from "$/app/shape.svelte";
 	import { folderOf } from "$/app/people";
 	import { useApp } from "$/app/state.svelte";
 	import { t } from "$/i18n/index.svelte";
 	import Button from "$/ui/Button.svelte";
 	import EmptyState from "$/ui/EmptyState.svelte";
 	import Icon from "$/ui/Icon.svelte";
+	import Menu from "$/ui/Menu.svelte";
+	import PickBar from "$/ui/PickBar.svelte";
 	import OptionsPanel, { type Setting } from "$/ui/OptionsPanel.svelte";
 	import SearchField from "$/ui/SearchField.svelte";
 	import StoryGrid from "$/ui/StoryGrid.svelte";
@@ -17,6 +20,14 @@
 	let query = $state("");
 	const id = $props.id();
 	const folded = new SvelteSet<string>();
+	const shape = createShape("stories", "cards");
+	/** Stories marked to be deleted together, while they are being picked. */
+	let picked = $state.raw<SvelteSet<string> | null>(null);
+	async function removePicked() {
+		const gone = [...(picked ?? [])];
+		picked = null;
+		for (const story of gone) if (!(await app.remove(story))) break;
+	}
 
 	const now = $derived(view.now);
 	const characters = $derived(app.people.filter(p => p.kind === "character").toSorted((a, b) => byName(a.name, b.name)));
@@ -100,11 +111,17 @@
 </script>
 
 <div class="page">
+	{#if picked}
+		{@const marks = picked}
+		<PickBar count={marks.size} all={marks.size === found.length} body={t(app.settings?.deletePermanently ? "shape.storiesPermanentBody" : "shape.storiesBody")} onall={() => (marks.size === found.length ? marks.clear() : found.forEach(s => marks.add(s.id)))} ondelete={removePicked} onclose={() => (picked = null)} />
+	{:else}
 	<div class="tools">
 		<SearchField label={t("stories.search")} bind:value={query} />
 		<div class="view" class:on={view.changed}><OptionsPanel icon="filter" label={t("stories.filter")} {settings} onreset={view.changed ? () => view.reset() : undefined} /></div>
+		<Menu icon={shape.now.layout === "cards" ? "grid" : "list"} label={t("shape.label")} items={shape.items(found.length ? () => (picked = new SvelteSet()) : undefined)} />
 		<Button look="primary" onclick={() => app.newStory()}><Icon name="plus" />{t("stories.new")}</Button>
 	</div>
+	{/if}
 	<section aria-label={t("nav.stories")}>
 		{#if character}<h2>{character.name}</h2>{/if}
 		{#each groups as group (group.id)}
@@ -112,10 +129,10 @@
 				<button class="fold sc-press" type="button" id="{id}-{group.id}" aria-expanded={!folded.has(group.id)} onclick={() => (folded.has(group.id) ? folded.delete(group.id) : folded.add(group.id))}>
 					<Icon name="forward" small /><span>{group.name}</span>{" "}<small>{group.stories.length}</small>
 				</button>
-				{#if !folded.has(group.id)}<StoryGrid stories={group.stories} menus />{/if}
+				{#if !folded.has(group.id)}<StoryGrid stories={group.stories} menus shape={shape.now} tile={shape.tile} {picked} />{/if}
 			</div>
 		{:else}
-			{#if found.length}<StoryGrid stories={found} menus />
+			{#if found.length}<StoryGrid stories={found} menus shape={shape.now} tile={shape.tile} {picked} />
 			{:else if app.loaded}<EmptyState title={t(app.stories.length ? "stories.noMatch" : "stories.none")} />{/if}
 		{/each}
 	</section>

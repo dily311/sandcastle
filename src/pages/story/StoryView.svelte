@@ -2,7 +2,7 @@
 	import { tick, untrack } from "svelte";
 	import { SvelteMap, SvelteSet } from "svelte/reactivity";
 	import type { EventRecordV1_Serialize as StoryEvent, StoryRecordV1_Serialize as Story } from "$/lib/bindings";
-	import { lookOf } from "$/app/people";
+	import { assetsOf, lookOf } from "$/app/people";
 	import ArtSlot from "$/app/ArtSlot.svelte";
 	import { lookStyle } from "$/app/side/look";
 	import { useApp } from "$/app/state.svelte";
@@ -26,6 +26,7 @@
 	import { rangeOf, type Passage } from "./passages";
 	import Rendered from "./Rendered.svelte";
 	import { keepPlace, placeOf } from "./places";
+	import Picture from "$/ui/Picture.svelte";
 	import SelectionBar from "./SelectionBar.svelte";
 	import Speaker from "./Speaker.svelte";
 	import Thoughts from "./Thoughts.svelte";
@@ -102,6 +103,34 @@
 
 	/** The words went under the buttons of the page, past the head of the first chapter. */
 	let past = $state(false);
+	/** On a phone the buttons and the field leave while someone reads on, and come back with a pull up, a press, or the end. */
+	const FAR = 24;
+	const BACK = 12;
+	let quiet = $state(false);
+	let below = $state(0);
+	let touched = false;
+	let last = 0;
+	let run = 0;
+	const busy = () => editing !== null || picked !== null || !window.getSelection()?.isCollapsed || !!document.querySelector("textarea:focus, input:focus, [popover][data-region], dialog[open]");
+	function readOn() {
+		if (!scroller) return;
+		const step = scroller.scrollTop - last;
+		last = scroller.scrollTop;
+		run = step > 0 === run > 0 ? run + step : step;
+		if (!app.layout.narrow || atEnd || last <= 0 || run < -BACK) quiet = false;
+		else if (touched && run > FAR && !busy()) quiet = true;
+	}
+	$effect(() => {
+		document.documentElement.toggleAttribute("data-quiet", quiet);
+		return () => document.documentElement.removeAttribute("data-quiet");
+	});
+	const tallAs = (element: HTMLElement) => {
+		if (typeof ResizeObserver === "undefined") return;
+		const watch = new ResizeObserver(() => (below = element.offsetHeight));
+		watch.observe(element);
+		return () => watch.disconnect();
+	};
+	const backdrop = $derived(app.settings?.messageLook.style === "stage" && !app.notify?.disguiseMode ? assetsOf(story).background : null);
 	const toEnd = () => scroller?.scrollTo({ top: scroller.scrollHeight });
 	async function onscroll() {
 		if (!scroller) return;
@@ -109,6 +138,7 @@
 		const head = scroller.querySelector<HTMLElement>("[data-region=chapter]:first-child");
 		past = scroller.scrollTop > Math.max(0, (head?.offsetHeight ?? 0) - 2 * parseFloat(getComputedStyle(scroller).scrollPaddingTop || "0"));
 		remember();
+		readOn();
 		if (scroller.scrollTop > 600 || !timeline.hasMore) return;
 		const fromEnd = scroller.scrollHeight - scroller.scrollTop;
 		const count = timeline.events.length;
@@ -228,9 +258,10 @@
 
 {#snippet chapters(i: number)}{#each timeline.chaptersAt(i) as chapter (chapter.seq)}<ChapterHead {story} {...chapter} at={beganAt(i)} fixed={reading || picked !== null} />{/each}{/snippet}
 
-<div class="story" style={look}>
-	<ArtSlot slot="margin" />
-	<div class="scroller" class:past bind:this={scroller} {onscroll}>
+<div class="story" class:narrow={app.layout.narrow} data-staged={backdrop ? "" : undefined} style={look} style:--below={app.layout.narrow ? `${below}px` : null}>
+	{#if backdrop}<div class="backdrop" aria-hidden="true"><Picture sha256={backdrop} /></div>{:else}<ArtSlot slot="margin" />{/if}
+	<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
+	<div class="scroller" class:past={past && !quiet && !backdrop} bind:this={scroller} {onscroll} ontouchstart={() => (touched = true)} onscrollend={() => (touched = false)} onclick={e => quiet && !(e.target as Element).closest("button, a") && (quiet = false)}>
 		<div class="sheet" data-part="sheet" {@attach follow}>
 			{#if blocks.length}{@render chapters(blocks[0].at)}{/if}
 			<div class="messages" data-part="messages">
@@ -305,7 +336,7 @@
 			<Button look="danger" disabled={!picked.size} onclick={removePicked}>{t("stories.deleteConfirm")}</Button>
 		</div>
 	{:else if !reading}
-		<Composer {story} {timeline} {send} pickMany={() => (picked = new SvelteSet())} bind:target />
+		<div class="below" inert={quiet} {@attach tallAs}><Composer {story} {timeline} {send} pickMany={() => (picked = new SvelteSet())} bind:target /></div>
 	{/if}
 </div>
 
@@ -355,6 +386,39 @@
 		scroll-padding-top: var(--height-bar);
 		scrollbar-width: thin;
 		scrollbar-color: var(--color-line-strong) transparent;
+	}
+	.backdrop {
+		position: absolute;
+		inset: 0;
+		background-color: var(--color-sunken);
+	}
+	.backdrop :global(img) {
+		width: 100%;
+		height: 100%;
+		filter: var(--art-image-filter);
+		object-fit: cover;
+	}
+	/* On a phone the field lies over the text, so that nothing moves when it leaves. */
+	.narrow .below {
+		position: absolute;
+		z-index: var(--layer-bar);
+		inset: auto 0 0;
+		background-color: var(--color-chat);
+		transition:
+			translate var(--motion-panel) var(--ease-out),
+			visibility 0s;
+	}
+	.narrow .scroller {
+		padding-bottom: var(--below);
+		scroll-padding-bottom: var(--below);
+	}
+	.narrow .end {
+		bottom: var(--below);
+	}
+	.below[inert] {
+		visibility: hidden;
+		translate: 0 100%;
+		transition-delay: 0s, var(--motion-panel);
 	}
 	.past {
 		clip-path: inset(var(--height-bar) 0 0);

@@ -14,6 +14,7 @@
 		{ page: "home", icon: "home" },
 		{ page: "characters", icon: "characters" },
 		{ page: "personas", icon: "person" },
+		{ page: "world", icon: "world" },
 		{ page: "stories", icon: "stories" },
 		{ page: "phone", icon: "phone" },
 		{ page: "library", icon: "library" },

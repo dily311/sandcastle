@@ -92,6 +92,14 @@
 		color: var(--color-text-faint);
 		font: var(--text-caption);
 	}
+	:global(:root[data-quiet]) :is(.actions, footer) {
+		opacity: 0;
+		pointer-events: none;
+	}
+	.actions,
+	footer {
+		transition: opacity var(--motion-panel) var(--ease-out);
+	}
 	.faceless > :is(.body, footer) {
 		padding-left: 0;
 	}

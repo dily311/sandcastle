@@ -99,7 +99,7 @@ export function createApp(transport: TaskTransport) {
 	function dress() {
 		if (!settings) return;
 		const disguised = notify?.disguiseMode;
-		applyAppearance({ ...settings, theme: disguised ? settings.disguiseTheme : settings.theme, messages: disguised ? "theme" : settings.messageLook.style });
+		applyAppearance({ ...settings, theme: disguised ? settings.disguiseTheme : settings.theme, messages: disguised ? "theme" : settings.messageLook.style, speech: disguised ? "plain" : settings.messageLook.speech, names: disguised ? "plain" : settings.messageLook.names });
 		wearLook(lookFrom(settings.textLook));
 	}
 	/** In the order the person gave them, then as they were added. */
@@ -776,7 +776,7 @@ export function createApp(transport: TaskTransport) {
 		found: () => void (sought = null),
 		person: (id: string | null) => people.find(p => p.id === id),
 		/** Shows the choice at once and takes it back if it cannot be saved. */
-		async change(patch: Partial<Pick<Settings, "theme" | "disguiseTheme" | "textLook" | "messageLook" | "colorMode" | "language" | "defaultProfileId" | "defaultPersonaId" | "media" | "memorySummaries" | "memoryAutoExtract" | "memoryExtractEvery" | "memoryModel" | "chapterRecent" | "storyCards" | "externalMedia" | "windowFrame" | "reasoning" | "appFontId" | "textFontId" | "monoFontId" | "deletePermanently">>) {
+		async change(patch: Partial<Pick<Settings, "theme" | "themePicture" | "disguiseTheme" | "textLook" | "messageLook" | "colorMode" | "language" | "defaultProfileId" | "defaultPersonaId" | "media" | "memorySummaries" | "memoryAutoExtract" | "memoryExtractEvery" | "memoryModel" | "chapterRecent" | "storyCards" | "externalMedia" | "windowFrame" | "reasoning" | "appFontId" | "textFontId" | "monoFontId" | "deletePermanently">>) {
 			if (!settings) return;
 			const before = settings;
 			show({ ...settings, ...patch });

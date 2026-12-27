@@ -50,6 +50,14 @@ pub const HELD_DRAFT_META_MIGRATION: SchemaMigration = SchemaMigration {
     name: "0016_held_draft_meta_v1",
     sql: include_str!("../0016_held_draft_meta_v1.sql"),
 };
+pub const WRITINGS_MIGRATION: SchemaMigration = SchemaMigration {
+    needs_fk_rebuild: true,
+    id: 18,
+    name: "0018_library_writings_v1",
+    sql: include_str!("../0018_library_writings_v1.sql"),
+};
+/// Kinds the model is never shown by itself, so a change to them leaves the cached prompt as it is.
+const APART: [&str; 3] = ["document", "user_script", "agent_chat"];
 const MISSING: StoryCoreError = StoryCoreError::Domain("LIBRARY_ITEM_NOT_FOUND");
 pub(crate) fn installed(tx: &Transaction<'_>) -> Result<bool> {
     Ok(tx
@@ -127,6 +135,9 @@ pub fn library_in_scope(tx: &Transaction<'_>, story: &str, kind: &str) -> Result
 }
 fn invalidate(tx: &Transaction<'_>, item: &LibraryItem) -> Result<()> {
     bump_revision(tx)?;
+    if APART.contains(&item.kind.as_str()) {
+        return Ok(());
+    }
     tx.execute("UPDATE story SET cache_epoch=cache_epoch+1 WHERE deleted_at IS NULL AND purged=0 AND
  (?1='character' OR (?1='story' AND id=?2) OR (?1='global' AND
  (?3 IN ('regex','sticker_pack','status_panel','story_card') OR (?3='preset' AND id IN (SELECT story_id FROM story_library_links WHERE preset_id=?4))
@@ -234,12 +245,13 @@ pub(crate) fn fork_library(
         return Ok(());
     }
     let mut remap = HashMap::new();
-    let ids=tx.prepare("SELECT id FROM library_items WHERE scope='story' AND scope_id=? AND deleted_at IS NULL")?.query_map([parent],|r|r.get::<_,String>(0))?.collect::<rusqlite::Result<Vec<_>>>()?;
+    let ids=tx.prepare("SELECT id FROM library_items WHERE scope='story' AND scope_id=? AND kind<>'agent_chat' AND deleted_at IS NULL")?.query_map([parent],|r|r.get::<_,String>(0))?.collect::<rusqlite::Result<Vec<_>>>()?;
     for id in ids {
         let copy = new_id();
         tx.execute("INSERT INTO library_items SELECT ?,kind,name,scope,?,enabled,sort_order,order_key,data_json,raw_json,created_at,updated_at,NULL FROM library_items WHERE id=?",params![copy,child,id])?;
         remap.insert(id, copy);
     }
+    // Questions about a story may be about what the branch leaves out, so they stay behind.
     // Deleted or foreign story items cannot be referenced by the child.
     let resolve = |id: String, scope: String| {
         if scope == "story" {

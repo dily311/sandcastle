@@ -277,13 +277,13 @@
     border-top: var(--dash);
     font: 400 calc(var(--headline) * 0.3 + 6px) / 1 var(--font-type);
   }
-  &:not([data-messages='bubble'], [data-messages='card']) article[data-part='message'] {
+  &:not([data-messages='bubble'], [data-messages='card'], [data-messages='script']) article[data-part='message'] {
     position: relative;
   }
-  &:not([data-messages='bubble'], [data-messages='card']) article[data-part='message'] > * {
+  &:not([data-messages='bubble'], [data-messages='card'], [data-messages='script']) article[data-part='message'] > * {
     position: relative;
   }
-  &:not([data-messages='bubble'], [data-messages='card']) article[data-part='message']:nth-of-type(odd)::before {
+  &:not([data-messages='bubble'], [data-messages='card'], [data-messages='script']) article[data-part='message']:nth-of-type(odd)::before {
     content: '';
     position: absolute;
     right: -74px;
@@ -295,7 +295,7 @@
     filter: var(--watermark-filter, none);
     pointer-events: none;
   }
-  &:not([data-messages='bubble'], [data-messages='card']) article[data-part='message'] > [data-part='message-head'] {
+  &:not([data-messages='bubble'], [data-messages='card'], [data-messages='script']) article[data-part='message'] > [data-part='message-head'] {
     display: grid;
     grid-template-columns: auto auto minmax(14px, 1fr) auto;
     gap: 0 10px;
@@ -305,20 +305,20 @@
       border-top: var(--dash);
     }
   }
-  &:not([data-messages='bubble'], [data-messages='card']) [data-part='message-head'] > [data-part='message-name'] {
+  &:not([data-messages='bubble'], [data-messages='card'], [data-messages='script']) [data-part='message-head'] > [data-part='message-name'] {
     grid-area: 2 / 1;
     font: 900 22px / 30px var(--font-title);
     letter-spacing: -0.02em;
   }
-  &:not([data-messages='bubble'], [data-messages='card']) [data-part='message-head'] > [data-part='message-id'] {
+  &:not([data-messages='bubble'], [data-messages='card'], [data-messages='script']) [data-part='message-head'] > [data-part='message-id'] {
     grid-area: 1 / 1;
   }
-  &:not([data-messages='bubble'], [data-messages='card']) [data-part='message-head'] > [data-part='message-marks'] {
+  &:not([data-messages='bubble'], [data-messages='card'], [data-messages='script']) [data-part='message-head'] > [data-part='message-marks'] {
     grid-area: 2 / 2;
     display: flex;
     gap: 4px;
   }
-  &:not([data-messages='bubble'], [data-messages='card']) [data-part='message-head'] > [data-part='message-actions'] {
+  &:not([data-messages='bubble'], [data-messages='card'], [data-messages='script']) [data-part='message-head'] > [data-part='message-actions'] {
     grid-area: 2 / 4;
   }
   & div[data-part='dialogue'] {

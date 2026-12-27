@@ -15,7 +15,7 @@
 	let { story, listOpen, toggleList }: { story: Story; listOpen: boolean; toggleList: () => void } = $props();
 	const app = useApp();
 	const { router } = app;
-	const pages = ["home", "stories", "characters", "phone", "library", "settings"] as const;
+	const pages = ["home", "stories", "characters", "world", "phone", "library", "settings"] as const;
 	let asking = $state<"rename" | "export" | "folder" | "tell" | "delete" | null>(null);
 	const parent = $derived(app.parentOf(story));
 	const branches = $derived(app.branchesOf(story.id));

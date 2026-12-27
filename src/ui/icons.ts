@@ -2,6 +2,9 @@
 export const icons = {
 	folder: "folder",
 	overview: "overview",
+	ask: "ask",
+	grid: "grid",
+	relation: "relation",
 	home: "home",
 	stories: "message",
 	characters: "character",

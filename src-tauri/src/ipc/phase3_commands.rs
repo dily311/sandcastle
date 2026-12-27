@@ -43,8 +43,14 @@ fn binding(x: s::Binding) -> StoryLibraryBindingV1 {
         fallback_preset_used: x.fallback,
     }
 }
+/// Enough for a long book, and still one row to sync.
+const MAX_WRITING: usize = 2 * 1024 * 1024;
 fn validate_data(kind: LibraryKindV1, data: &str) -> Result<(), IpcErrorV1> {
     let b = data.as_bytes();
+    let holds = |key: &str, fits: fn(&serde_json::Value) -> bool| {
+        let data: serde_json::Value = serde_json::from_slice(b).unwrap_or_default();
+        (b.len() <= MAX_WRITING && fits(&data[key])).then_some(()).ok_or_else(invalid)
+    };
     match kind {
         LibraryKindV1::Regex => t::parse_regex_scripts(b).map(drop),
         LibraryKindV1::Preset => t::parse_preset(b).map(drop),
@@ -55,6 +61,9 @@ fn validate_data(kind: LibraryKindV1, data: &str) -> Result<(), IpcErrorV1> {
         LibraryKindV1::StatusPanel => t::parse_status_panel(b).map(drop),
         LibraryKindV1::StoryCard => t::parse_story_card(b).map(drop),
         LibraryKindV1::Theme => t::parse_theme(b).map(drop),
+        LibraryKindV1::Document => return holds("text", |x| x.is_string()),
+        LibraryKindV1::UserScript => return holds("code", |x| x.is_string()),
+        LibraryKindV1::AgentChat => return holds("talks", |x| x.is_array()),
     }
     .map_err(|_| invalid())
 }

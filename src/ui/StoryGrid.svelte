@@ -1,5 +1,7 @@
 <script lang="ts">
+	import type { SvelteSet } from "svelte/reactivity";
 	import type { StoryRecordV1_Serialize as Story } from "$/lib/bindings";
+	import type { Shape } from "$/app/shape.svelte";
 	import { isPinned } from "$/app/people";
 	import { href } from "$/app/router.svelte";
 	import { useApp } from "$/app/state.svelte";
@@ -9,23 +11,30 @@
 	import StoryCover from "./StoryCover.svelte";
 	import { ago } from "./time";
 
-	let { stories, menus = false }: { stories: Story[]; menus?: boolean } = $props();
+	/** While `picked` is given, a press marks a story instead of opening it. */
+	let { stories, menus = false, shape = { layout: "cards", size: "medium", words: true }, tile = null, picked = null }: { stories: Story[]; menus?: boolean; shape?: Shape; tile?: string | null; picked?: SvelteSet<string> | null } = $props();
 	const app = useApp();
 	const cards: Record<string, StoryCardMenu> = $state({});
 
 	$effect(() => app.loadPreviews(stories));
 </script>
 
-<ul>
+<ul class={shape.layout} style:--width-tile={tile}>
 	{#each stories as story (story.id)}
-		<li oncontextmenu={e => cards[story.id]?.onContext(e)}>
+		<li class:picked={picked?.has(story.id)} oncontextmenu={e => cards[story.id]?.onContext(e)}>
 			<StoryCover {story} />
 			<div class="head">
 				<h3>
 					<!-- Covers the card, under the menu. -->
 					<a
 						href={href({ page: "story", id: story.id })}
+						aria-pressed={picked ? picked.has(story.id) : undefined}
+						role={picked ? "button" : undefined}
 						onclick={e => {
+							if (picked) {
+								e.preventDefault();
+								return void (picked.has(story.id) ? picked.delete(story.id) : picked.add(story.id));
+							}
 							if (e.ctrlKey || e.metaKey || e.shiftKey) return;
 							e.preventDefault();
 							app.router.go({ page: "story", id: story.id });
@@ -33,9 +42,9 @@
 					>
 				</h3>
 				{#if isPinned(story)}<Icon name="pin" small />{/if}
-				{#if menus}<span class="menu"><StoryCardMenu bind:this={cards[story.id]} {story} /></span>{/if}
+				{#if menus && !picked}<span class="menu"><StoryCardMenu bind:this={cards[story.id]} {story} /></span>{/if}
 			</div>
-			<p>{app.preview(story.id) || t("stories.empty")}</p>
+			{#if shape.words}<p>{app.preview(story.id) || t("stories.empty")}</p>{/if}
 			<small>{#if story.id === app.lastStory}<span class="last">{t("stories.last")}</span>{/if}{ago(Number(story.updatedAtMs), language())}</small>
 		</li>
 	{/each}
@@ -54,6 +63,42 @@
 	li {
 		position: relative;
 		min-width: 0;
+	}
+	/* One line each: the picture, the name, the words, and when. */
+	.list {
+		grid-template-columns: minmax(0, 1fr);
+		gap: var(--space-4);
+	}
+	.list li {
+		display: grid;
+		grid-template-columns: var(--size-app) minmax(0, 1fr) auto;
+		align-items: center;
+		gap: 0 var(--space-12);
+		padding: var(--space-6) var(--space-8);
+		border-radius: var(--radius-control);
+	}
+	.list li:hover {
+		background-image: linear-gradient(var(--color-hover) 0 0);
+	}
+	.list li > :global(.cover) {
+		grid-row: 1 / 3;
+		border-radius: var(--radius-control);
+	}
+	.list .head {
+		margin-top: 0;
+	}
+	.list p {
+		grid-column: 2;
+		-webkit-line-clamp: 1;
+		line-clamp: 1;
+	}
+	.list small {
+		grid-row: 1;
+		grid-column: 3;
+	}
+	.picked a::after {
+		outline: var(--stroke-thick) solid var(--color-text);
+		outline-offset: var(--stroke-thick);
 	}
 	li:hover > :global(.cover) {
 		opacity: var(--opacity-hover);

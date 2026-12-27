@@ -11,7 +11,7 @@
 	import Section from "./Section.svelte";
 
 	const app = useApp();
-	const writing = ["ghostwrite", "continueReply", "regenerateReply", "aside"] as const;
+	const writing = ["ghostwrite", "continueReply", "regenerateReply", "aside", "agent"] as const;
 	const views = ["fold", "closed", "hidden"] as const;
 	const narrators = ["author", "speakers", "narratorOmniscient", "narratorLimited", "narratorObserver", "narratorFirstPerson"] as const;
 </script>

@@ -88,6 +88,7 @@ const defaultUtilityPrompts = () => ({
 	translate: "Translate into {{language}}.",
 	chapterSummary: "Summarize this chapter in {{language}}.",
 	aside: "Do what the message asks.",
+	agent: "Answer about the story, apart from it.",
 	routine: "Write a week as JSON in {{language}}.",
 	phoneProfile: "Write a profile as JSON in {{language}}.",
 	call: "Write only what is said aloud.",
@@ -141,9 +142,10 @@ export function createStage12MockHandlers(requireStoryReady: () => void): Stage1
 	let settings: AppSettingsV1_Serialize = {
 		language: "ko",
 		theme: "butter",
+		themePicture: true,
 		disguiseTheme: "kakao",
 		textLook: { size: null, width: null, line: null, serif: false },
-		messageLook: { style: "theme", characterFace: "circle", personaFace: "circle", showTime: true, showNumber: true, showTokens: false },
+		messageLook: { style: "theme", characterFace: "circle", personaFace: "circle", showTime: true, showNumber: true, showTokens: false, speech: "plain", names: "plain" },
 		reasoning: { view: "fold", formats: {} },
 		externalMedia: false,
 		windowFrame: false,
@@ -255,6 +257,7 @@ export function createStage12MockHandlers(requireStoryReady: () => void): Stage1
 			settings = {
 				language: patch.language ?? settings.language,
 				theme: patch.theme ?? settings.theme,
+				themePicture: patch.themePicture ?? settings.themePicture,
 				disguiseTheme: patch.disguiseTheme || settings.disguiseTheme,
 				textLook: patch.textLook ? { size: null, width: null, line: null, serif: false, ...patch.textLook } : settings.textLook,
 				messageLook: { ...settings.messageLook, ...patch.messageLook },

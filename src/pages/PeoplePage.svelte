@@ -3,6 +3,7 @@
 	import { cardText, isFavorite, tagsOf } from "$/app/people";
 	import { byName } from "$/app/listing.svelte";
 	import { href } from "$/app/router.svelte";
+	import { createShape } from "$/app/shape.svelte";
 	import { useApp } from "$/app/state.svelte";
 	import { t } from "$/i18n/index.svelte";
 	import Button from "$/ui/Button.svelte";
@@ -24,6 +25,7 @@
 	const person = $derived(app.person(id ?? null));
 	const all = $derived(app.people.filter(p => p.kind === kind).toSorted((a, b) => byName(a.name, b.name)));
 	let query = $state("");
+	const shape = createShape("people", "cards");
 	const shown = $derived.by(() => {
 		const words = query.trim().toLocaleLowerCase();
 		return all.filter(p => `${p.name} ${tagsOf(p).join(" ")}`.toLocaleLowerCase().includes(words));
@@ -55,11 +57,12 @@
 	<div class="page">
 		<div class="tools">
 			<SearchField label={t("people.search")} bind:value={query} />
+			<Menu icon={shape.now.layout === "cards" ? "grid" : "list"} label={t("shape.label")} items={shape.items()} />
 			{#if page === "characters"}<Button disabled={busy} onclick={importCards}>{t(busy ? "people.importing" : "people.import")}</Button>{/if}
 			<Button look="primary" onclick={create}><Icon name="plus" />{t(page === "characters" ? "people.newCharacter" : "people.newPersona")}</Button>
 		</div>
 		{#if shown.length}
-			<ul>
+			<ul class={shape.now.layout} style:--width-tile={shape.tile}>
 				{#each shown as p (p.id)}
 					<li oncontextmenu={e => menus[p.id]?.onContext(e, true)}>
 						<div class="picture"><Portrait person={p} /></div>
@@ -80,7 +83,7 @@
 							</span>
 						</div>
 						{#if p.id === app.persona?.id && page === "personas"}<small class="badge">{t("providers.default")}</small>{/if}
-						<p>{cardText(p, "description")}</p>
+						{#if shape.now.words}<p>{cardText(p, "description")}</p>{/if}
 					</li>
 				{/each}
 			</ul>
@@ -123,6 +126,42 @@
 	li {
 		position: relative;
 		min-width: 0;
+	}
+	.list {
+		grid-template-columns: minmax(0, 1fr);
+		gap: var(--space-4);
+	}
+	.list li {
+		display: grid;
+		grid-template-columns: var(--size-avatar-header) minmax(0, 1fr) auto;
+		align-items: center;
+		gap: 0 var(--space-12);
+		min-height: var(--height-item);
+		padding: var(--space-6) var(--space-8);
+		border-radius: var(--radius-control);
+	}
+	.list li:hover {
+		background-image: linear-gradient(var(--color-hover) 0 0);
+	}
+	.list .picture {
+		grid-row: 1 / 3;
+		aspect-ratio: 1;
+		border-radius: var(--radius-round);
+		font: var(--text-body-strong);
+	}
+	.list .title {
+		grid-column: 2 / 4;
+		margin-top: 0;
+	}
+	.list p {
+		grid-column: 2 / 4;
+		-webkit-line-clamp: 1;
+		line-clamp: 1;
+	}
+	.list .badge {
+		grid-row: 1;
+		grid-column: 3;
+		margin-right: 4.5rem;
 	}
 	a::after {
 		position: absolute;

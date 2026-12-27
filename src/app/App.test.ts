@@ -1722,7 +1722,7 @@ describe("앱 뼈대", () => {
 			await pick("이 이야기 전용에 추가", "새 로어북");
 			await main.findAllByRole("heading", { level: 2, name: "Bookstore Saturday의 세계" });
 			const { lorebookIds } = await transport.commands.storyGetLibraryBindingV1("story-root");
-			expect(location.hash).toBe(`#/library/${lorebookIds.at(-1)}`);
+			expect(location.hash).toBe(`#/world/${lorebookIds.at(-1)}`);
 		});
 
 		it("상태창에서 변수를 더하고 고친다", async () => {
@@ -2377,9 +2377,8 @@ describe("앱 뼈대", () => {
 			await waitFor(async () => expect((await items("preset")).map(i => i.name)).not.toContain("차분한 문체"));
 		});
 
-		it("라이브러리의 월드인포에서 로어북을 만들어 항목을 쓰고, 뒤로 가면 월드인포다", async () => {
-			const { main, press, items } = await open("#/library");
-			await fireEvent.click(await main.findByRole("radio", { name: "월드인포" }));
+		it("월드인포 화면에서 로어북을 만들어 항목을 쓰고, 뒤로 가면 목록이다", async () => {
+			const { main, press, items } = await open("#/world");
 			await press("새로 만들기");
 			await press("새 로어북에 항목 추가");
 			const ask = within(await screen.findByRole("dialog", { name: "새 항목" }));
@@ -2397,8 +2396,8 @@ describe("앱 뼈대", () => {
 			await press("종 편집");
 			expect(within(await screen.findByRole("dialog", { name: "항목 편집" })).getByRole("textbox", { name: "키워드" })).toHaveValue("종, " + pattern);
 			await fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
-			location.hash = "#/library";
-			expect(await main.findByRole("radio", { name: "월드인포" })).toBeChecked();
+			location.hash = "#/world";
+			expect(await main.findByRole("list", { name: "월드인포" })).toBeInTheDocument();
 		});
 	});
 

@@ -133,3 +133,42 @@ fn remap_and_scope() -> Result<()> {
     assert_eq!(story(&tx, &b)?.cache_epoch, 1);
     Ok(())
 }
+#[test]
+fn writings_leave_the_prompt_alone_and_questions_stay_behind() -> Result<()> {
+    let mut db = setup()?;
+    db.execute_batch(WRITINGS_MIGRATION.sql)?;
+    let tx = db.transaction()?;
+    let epoch = |tx: &Transaction<'_>| story(tx, "a").map(|s| s.cache_epoch);
+    let before = epoch(&tx)?;
+    let add = |kind: &str| {
+        library_upsert(
+            &tx,
+            LibraryInput {
+                id: None,
+                kind: kind.into(),
+                name: kind.into(),
+                scope: "story".into(),
+                scope_id: Some("a".into()),
+                enabled: true,
+                sort_order: 0,
+                data_json: "{}".into(),
+                raw_json: None,
+            },
+        )
+    };
+    for kind in ["document", "user_script", "agent_chat"] {
+        add(kind)?;
+    }
+    assert_eq!(epoch(&tx)?, before);
+    add("status_panel")?;
+    assert_eq!(epoch(&tx)?, before + 1);
+    let branch = fork_story(&tx, "a", 1, "B")?.id;
+    let mut kinds: Vec<_> = library_list(&tx, None, false)?
+        .into_iter()
+        .filter(|x| x.scope_id.as_deref() == Some(branch.as_str()))
+        .map(|x| x.kind)
+        .collect();
+    kinds.sort();
+    assert_eq!(kinds, ["document", "status_panel", "user_script"]);
+    Ok(())
+}

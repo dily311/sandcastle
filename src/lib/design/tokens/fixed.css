@@ -1,6 +1,16 @@
 /* 2층. 고정 토큰 — 테마를 바꿔도 그대로인 값: 넓이, 높이, 아이콘 크기, 레이어, 움직임 */
 :root {
   /* 넓이 */
+  --width-wide: 1080px; /* 넓게 보는 창 */
+  --width-script: 96px; /* 대본 모양의 이름 칸. 폰은 64px */
+  --height-stage: 30vh; /* 무대 모양에서 글 위로 보이는 그림의 높이 */
+  --height-space: min(60vh, 560px); /* 메모리를 넓게 볼 때 */
+  --size-avatar-header: 36px;
+  --size-point: 3px; /* 메모리 공간의 점. 반지름이에요 */
+  --size-point-used: 5px;
+  --motion-turn: 600ms; /* 메모리 공간이 도는 시간 */
+  --motion-panel: 200ms;
+  --mix-person: 18%; /* 말풍선에 사람 색을 섞는 양 */
   --width-nav: 244px;
   --width-side: 232px; /* 설정의 갈래, 캐릭터의 목차 */
   --width-story: 680px;
@@ -113,6 +123,7 @@
 /* 좁은 화면: 바깥 여백을 줄이고 본문을 프사 아래로 내려 글 폭을 넓혀요 */
 :root[data-size='small'],
 :root[data-size='medium'] {
+  --width-script: 64px;
   --space-page: var(--space-16);
   --space-frame: 0px;
   --space-indent: 0px;
@@ -123,6 +134,8 @@
 /* 움직임 줄이기를 켠 사람에게는 멈춰서 보여 줘요 */
 @media (prefers-reduced-motion: reduce) {
   :root {
+    --motion-turn: 0ms;
+    --motion-panel: 0ms;
     --motion-hover: 0ms;
     --motion-enter: 0ms;
     --motion-writing: 0ms;
