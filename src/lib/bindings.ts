@@ -125,6 +125,9 @@ export const commands = {
 	userScriptSetApprovalV1: (input: UserScriptSetApprovalInputV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<null>("user_script_set_approval_v1", { input }, options),
 	userScriptSetStoryPauseV1: (input: UserScriptSetStoryPauseInputV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<null>("user_script_set_story_pause_v1", { input }, options),
 	userScriptListRunsV1: (input: UserScriptListRunsInputV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<UserScriptRunV1_Serialize[]>("user_script_list_runs_v1", { input }, options),
+	userScriptTestRunV1: (input: UserScriptTestRunInputV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<UserScriptExecutionV1_Serialize>("user_script_test_run_v1", { input }, options),
+	userScriptRunManualV1: (input: UserScriptRunManualInputV1, options?: InvokeOptions) => __TAURI_INVOKE<UserScriptExecutionV1_Serialize>("user_script_run_manual_v1", { input }, options),
+	sendUserMessageV1: (input: SendUserMessageInputV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<EventRecordV1_Serialize>("send_user_message_v1", { input }, options),
 	/**  Asks the provider for its models. Not a paid call. */
 	providerModelCatalogV1: (profileId: string, options?: InvokeOptions) => __TAURI_INVOKE<CatalogModelV1_Serialize[]>("provider_model_catalog_v1", { profileId }, options),
 	/**  What a call to one model would be budgeted with, without asking the provider. */
@@ -3007,6 +3010,8 @@ export type ScheduledEventV1_Serialize = {
 	updatedAtMs: string,
 };
 
+export type ScriptEffect = { type: "set"; key: string; value: ScriptValue } | { type: "add"; key: string; delta: number | null } | { type: "prompt"; text: string } | { type: "notice"; text: string } | { type: "narrate"; text: string } | { type: "draft"; text: string; literal: boolean } | { type: "cancel_send"; reason: string };
+
 export type ScriptHook = "manual" | "story_created" | "before_send" | "before_generate" | "after_reply" | "clock_changed" | "day_changed" | "place_changed" | "variables_changed";
 
 export type ScriptLanguage = "stscript" | "javascript";
@@ -3021,11 +3026,79 @@ export type ScriptPermissions = {
 	blockSend: boolean,
 };
 
+export type ScriptResultV1 = ScriptResultV1_Serialize | ScriptResultV1_Deserialize;
+
+export type ScriptResultV1_Deserialize = {
+	scriptId: string,
+	status: ScriptRunStatus,
+	reason?: string | null,
+	effects: ScriptEffect[],
+	durationMs: number,
+	promptBytes: number,
+};
+
+export type ScriptResultV1_Serialize = {
+	scriptId: string,
+	status: ScriptRunStatus,
+	reason: string | null,
+	effects: ScriptEffect[],
+	durationMs: number,
+	promptBytes: number,
+};
+
 export type ScriptRunStatus = "ok" | "skipped" | "cancelled" | "error" | "timeout" | "denied" | "unapproved" | "stale";
+
+/**
+ *  The JSON scalars accepted by Tavern variables. Specta's general JSON number
+ *  includes native 64-bit integers that cannot cross this IPC boundary.
+ */
+export type ScriptValue = string | number | null | boolean;
+
+export type ScriptVariableDiffV1 = ScriptVariableDiffV1_Serialize | ScriptVariableDiffV1_Deserialize;
+
+export type ScriptVariableDiffV1_Deserialize = {
+	key: string,
+	before?: ScriptValue | null,
+	after?: ScriptValue | null,
+};
+
+export type ScriptVariableDiffV1_Serialize = {
+	key: string,
+	before: ScriptValue | null,
+	after: ScriptValue | null,
+};
 
 export type SecretStatusV1 = {
 	profileId: string,
 	hasSecret: boolean,
+};
+
+export type SendUserMessageInputV1 = SendUserMessageInputV1_Serialize | SendUserMessageInputV1_Deserialize;
+
+export type SendUserMessageInputV1_Deserialize = {
+	storyId: string,
+	channel: string,
+	kind: string,
+	actorId?: string | null,
+	audienceIds: string[],
+	body: string,
+	literalDraft: boolean,
+	attachments?: string[],
+	expectedVisibilityEpoch: string,
+	expectedRestoreGeneration: string,
+};
+
+export type SendUserMessageInputV1_Serialize = {
+	storyId: string,
+	channel: string,
+	kind: string,
+	actorId: string | null,
+	audienceIds: string[],
+	body: string,
+	literalDraft: boolean,
+	attachments: string[],
+	expectedVisibilityEpoch: string,
+	expectedRestoreGeneration: string,
 };
 
 export type SetBudgetPolicyInputV1 = SetBudgetPolicyInputV1_Serialize | SetBudgetPolicyInputV1_Deserialize;
@@ -3363,6 +3436,7 @@ export type StartGenerateInputV1_Deserialize = {
 	modelOverride?: string | null,
 	speakerIds: string[],
 	audienceIds: string[],
+	userMessageLiteral?: boolean,
 	userMessageBody?: string | null,
 	userActorId?: string | null,
 	groupSecretFilter: boolean,
@@ -3386,6 +3460,7 @@ export type StartGenerateInputV1_Serialize = {
 	modelOverride: string | null,
 	speakerIds: string[],
 	audienceIds: string[],
+	userMessageLiteral?: boolean,
 	userMessageBody: string | null,
 	userActorId: string | null,
 	groupSecretFilter: boolean,
@@ -4786,6 +4861,26 @@ export type UserScriptDeleteInputV1_Serialize = {
 	expectedRestoreGeneration: string | null,
 };
 
+export type UserScriptExecutionV1 = UserScriptExecutionV1_Serialize | UserScriptExecutionV1_Deserialize;
+
+export type UserScriptExecutionV1_Deserialize = {
+	results: ScriptResultV1_Deserialize[],
+	variables: ScriptVariableDiffV1_Deserialize[],
+	promptPreview: string,
+	promptBytes: number,
+	estimatedTokens: number,
+	durationMs: number,
+};
+
+export type UserScriptExecutionV1_Serialize = {
+	results: ScriptResultV1_Serialize[],
+	variables: ScriptVariableDiffV1_Serialize[],
+	promptPreview: string,
+	promptBytes: number,
+	estimatedTokens: number,
+	durationMs: number,
+};
+
 export type UserScriptItemV1 = UserScriptItemV1_Serialize | UserScriptItemV1_Deserialize;
 
 export type UserScriptItemV1_Deserialize = {
@@ -4850,6 +4945,14 @@ export type UserScriptListV1_Deserialize = {
 export type UserScriptListV1_Serialize = {
 	scriptsPaused: boolean,
 	scripts: UserScriptItemV1_Serialize[],
+};
+
+export type UserScriptRunManualInputV1 = {
+	storyId: string,
+	scriptId: string,
+	channel: string,
+	expectedVisibilityEpoch: string,
+	expectedRestoreGeneration: string,
 };
 
 export type UserScriptRunV1 = UserScriptRunV1_Serialize | UserScriptRunV1_Deserialize;
@@ -4918,6 +5021,40 @@ export type UserScriptSetStoryPauseInputV1_Deserialize = {
 export type UserScriptSetStoryPauseInputV1_Serialize = {
 	storyId: string,
 	paused: boolean,
+	expectedVisibilityEpoch: string | null,
+	expectedRestoreGeneration: string | null,
+};
+
+export type UserScriptTestRunInputV1 = UserScriptTestRunInputV1_Serialize | UserScriptTestRunInputV1_Deserialize;
+
+export type UserScriptTestRunInputV1_Deserialize = {
+	storyId: string,
+	hook: ScriptHook,
+	channel?: string | null,
+	/**  An editor buffer may replace the saved definition for this preview only. */
+	scriptId?: string | null,
+	data?: StoryScriptData | null,
+	clockAtMs?: string | null,
+	place?: string | null,
+	vars?: { [key in string]: ScriptValue } | null,
+	replyText?: string | null,
+	seed?: string | null,
+	expectedVisibilityEpoch?: string | null,
+	expectedRestoreGeneration?: string | null,
+};
+
+export type UserScriptTestRunInputV1_Serialize = {
+	storyId: string,
+	hook: ScriptHook,
+	channel: string | null,
+	/**  An editor buffer may replace the saved definition for this preview only. */
+	scriptId: string | null,
+	data: StoryScriptData | null,
+	clockAtMs: string | null,
+	place: string | null,
+	vars: { [key in string]: ScriptValue } | null,
+	replyText: string | null,
+	seed: string | null,
 	expectedVisibilityEpoch: string | null,
 	expectedRestoreGeneration: string | null,
 };

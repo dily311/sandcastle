@@ -21,8 +21,12 @@ pub struct StreamingThinkFilter {
     ticks: usize,
     fenced: bool,
     taken_back: bool,
+    initial_close: bool,
 }
 impl StreamingThinkFilter {
+    pub(crate) fn allow_initial_close(&mut self) {
+        self.initial_close = true;
+    }
     pub fn with(own: Option<(String, String)>) -> Self {
         let own = own.map(|(open, close)| (open.to_ascii_lowercase(), close.to_ascii_lowercase()));
         Self {
@@ -51,7 +55,7 @@ impl StreamingThinkFilter {
             .filter(|(open, _)| !late || *open == first)
             .map(|(open, close)| (open, Some(close)));
         // Some models leave the opening tag out.
-        let unopened = self.begun && self.thought.is_empty();
+        let unopened = (self.begun || self.initial_close) && self.thought.is_empty();
         let closing = self
             .pairs()
             .filter(|_| unopened)
@@ -178,6 +182,76 @@ pub fn tidy(text: &str) -> String {
         })
         .collect()
 }
+fn open_boundary(text: &str) -> bool {
+    let lower = text.to_ascii_lowercase();
+    if lower.rfind('<') > lower.rfind('>')
+        || lower.rfind("{{") > lower.rfind("}}")
+        || lower.rfind("<updatevar") > lower.rfind("</updatevar>")
+    {
+        return true;
+    }
+    let mut quoted = false;
+    let mut escaped = false;
+    for c in text.chars() {
+        if escaped {
+            escaped = false;
+        } else if c == '\\' {
+            escaped = true;
+        } else if c == '"' {
+            quoted = !quoted;
+        }
+    }
+    quoted
+}
+
+pub fn concat_continuation(prev: &str, next: &str) -> String {
+    let direct = prev.is_empty()
+        || next.is_empty()
+        || open_boundary(prev)
+        || prev.ends_with(char::is_whitespace)
+        || next.starts_with(char::is_whitespace)
+        || next.starts_with(['>', '}', ']', '"', ':', '/', ',', '.', '!', '?'])
+        || (prev.ends_with('{') && next.starts_with('{'));
+    let glue = if direct { "" } else { " " };
+    format!("{prev}{glue}{next}")
+}
+
+pub fn lint_reply_preserving_open_boundary(
+    s: &str,
+    rules: &[RegexScript],
+    ctx: &RegexContext,
+) -> RegexOutput {
+    lint_segment(s, rules, ctx, false)
+}
+pub fn lint_continuation_segment(
+    s: &str,
+    rules: &[RegexScript],
+    ctx: &RegexContext,
+) -> RegexOutput {
+    lint_segment(s, rules, ctx, true)
+}
+fn lint_segment(
+    s: &str,
+    rules: &[RegexScript],
+    ctx: &RegexContext,
+    continuation: bool,
+) -> RegexOutput {
+    let mut normalized = tidy(s);
+    if continuation {
+        normalized.insert_str(0, &s[..s.len() - s.trim_start().len()]);
+    }
+    if open_boundary(s) {
+        normalized.push_str(&s[s.trim_end().len()..]);
+    }
+    RegexProcessor(rules).apply(
+        &normalized,
+        RegexPlacement::AiOutput,
+        RegexTarget::Stored,
+        ctx,
+        false,
+    )
+}
+
 /// `s` has no reasoning left in it.
 pub fn lint_assistant_response(
     s: &str,

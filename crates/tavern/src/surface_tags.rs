@@ -1,5 +1,7 @@
 //! Streaming, fail-closed recognizer. No private bytes are ever released on a
 //! parse error, even if the stream ends in the middle of a tag.
+mod scene;
+pub use scene::*;
 pub const MAX_EMBEDDED_DISPATCHES: usize = 8;
 pub const MAX_DISPATCH_BODY_BYTES: usize = 8 * 1024;
 pub const MAX_TAG_ATTR_BYTES: usize = 256;
@@ -18,6 +20,8 @@ pub struct StreamingSurfaceFilter {
     clean: String,
     dispatches: Vec<SurfaceDispatch>,
     prefix: String,
+    seeded_prefix_len: usize,
+    consumed_prev_prefix_bytes: usize,
     tag: Option<&'static str>,
     attrs: Option<String>,
     body: String,
@@ -41,6 +45,36 @@ fn recipient(attrs: &str) -> Option<String> {
 }
 
 impl StreamingSurfaceFilter {
+    pub fn seed_from_previous(seed: &str) -> Self {
+        let mut filter = Self::default();
+        if let Some(i) = seed.rfind('<') {
+            let suffix = &seed[i..];
+            if suffix.len() < 9
+                && ["<sms", "<letter", "</sms>", "</letter>"]
+                    .iter()
+                    .any(|s| s.starts_with(&suffix.to_ascii_lowercase()) && suffix.len() < s.len())
+            {
+                filter.prefix = suffix.into();
+                filter.seeded_prefix_len = suffix.len();
+            }
+        }
+        filter
+    }
+    pub fn consumed_prev_prefix_bytes(&self) -> usize {
+        self.consumed_prev_prefix_bytes
+    }
+    pub fn in_dispatch(&self) -> bool {
+        self.tag.is_some()
+    }
+    fn flush_prefix(&mut self) {
+        let skip = std::mem::take(&mut self.seeded_prefix_len);
+        for c in std::mem::take(&mut self.prefix)[skip..].chars() {
+            self.literal(c);
+        }
+    }
+    fn consume_seed(&mut self) {
+        self.consumed_prev_prefix_bytes += std::mem::take(&mut self.seeded_prefix_len);
+    }
     pub fn visible(&self) -> &str {
         &self.clean
     }
@@ -85,9 +119,7 @@ impl StreamingSurfaceFilter {
             }
             if c == '<' || self.prefix.is_empty() {
                 if !self.prefix.is_empty() {
-                    for b in std::mem::take(&mut self.prefix).chars() {
-                        self.literal(b);
-                    }
+                    self.flush_prefix();
                 }
                 if c == '<' {
                     self.prefix.push(c);
@@ -99,6 +131,7 @@ impl StreamingSurfaceFilter {
             self.prefix.push(c);
             let token = self.prefix.to_ascii_lowercase();
             if matches!(token.as_str(), "<sms" | "<letter") {
+                self.consume_seed();
                 if self.tag.is_some() {
                     self.invalid = true;
                     self.nested = self.nested.saturating_add(1);
@@ -109,8 +142,12 @@ impl StreamingSurfaceFilter {
                     self.invalid = self.count > MAX_EMBEDDED_DISPATCHES;
                 }
                 self.prefix.clear();
-            } else if self.tag.is_some() && matches!(token.as_str(), "</sms>" | "</letter>") {
+            } else if matches!(token.as_str(), "</sms>" | "</letter>") {
+                self.consume_seed();
                 self.prefix.clear();
+                if self.tag.is_none() {
+                    continue;
+                }
                 if self.nested > 0 {
                     self.nested -= 1;
                     continue;
@@ -131,14 +168,15 @@ impl StreamingSurfaceFilter {
                 .iter()
                 .any(|s| s.starts_with(&token))
             {
-                for b in std::mem::take(&mut self.prefix).chars() {
-                    self.literal(b);
-                }
+                self.flush_prefix();
             }
         }
     }
 
     pub fn finish(mut self) -> (String, Vec<SurfaceDispatch>) {
+        if !self.in_dispatch() {
+            self.flush_prefix();
+        }
         self.dispatches.retain(|d| !d.body.is_empty());
         if self.clean.trim().is_empty() {
             if let Some(first) = self.dispatches.first() {

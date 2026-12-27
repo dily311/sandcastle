@@ -172,3 +172,81 @@ pub async fn user_script_set_story_pause_v1(state: State<'_, AppState>, input: U
 pub async fn user_script_list_runs_v1(state: State<'_, AppState>, input: UserScriptListRunsInputV1) -> Result<Vec<UserScriptRunV1>, IpcErrorV1> {
     ready(&state)?.db.execute_read(move |tx| input.execute(tx)).await.map_err(|e| track(&state, e))
 }
+
+impl SendUserMessageInputV1 {
+    pub(crate) fn execute(self, tx: &Tx<'_>) -> s::Result<s::EventRecord> {
+        fence(Some(self.expected_visibility_epoch), Some(self.expected_restore_generation))
+            .map_err(|_| s::INVALID)?
+            .check(tx)?;
+        if !matches!(self.kind.as_str(), "user" | "assistant" | "system")
+            || !script_core::is_script_channel(&self.channel)
+            || self.body.trim().is_empty()
+            || self.attachments.len() > 4
+        {
+            return Err(s::INVALID);
+        }
+        let sight = s::authorize_visibility_scope(tx, &self.story_id, Some(&self.channel), Some(&self.audience_ids))?;
+        s::authorize_write_audience(tx, &self.story_id, &self.channel, self.actor_id.as_deref(), &sight.viewers)?;
+        if self.actor_id.as_ref().is_some_and(|a| !sight.viewers.contains(a)) || (self.kind == "user" && self.actor_id != sight.persona) {
+            return Err(s::INVALID);
+        }
+        let mut meta = serde_json::json!({});
+        if self.literal_draft {
+            meta["literalDraft"] = true.into();
+        }
+        if !self.attachments.is_empty() {
+            for sha in &self.attachments {
+                if !tx
+                    .prepare_cached("SELECT 1 FROM sync_blobs WHERE sha256=? AND mime_type LIKE 'image/%'")?
+                    .exists([sha])?
+                {
+                    return Err(s::INVALID);
+                }
+                s::authorize_blob_read(tx, sha, Some(&self.story_id), Some(&self.channel), None)?;
+            }
+            meta["attachments"] = serde_json::json!(self.attachments);
+        }
+        s::append_event(
+            tx,
+            s::AppendEventInput {
+                story_id: self.story_id,
+                uid: None,
+                channel: self.channel,
+                kind: self.kind,
+                actor_id: self.actor_id,
+                audience_ids: sight.viewers,
+                place: None,
+                body: self.body,
+                at_ms: None,
+                meta_json: Some(meta.to_string()),
+            },
+        )
+    }
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn send_user_message_v1(state: State<'_, AppState>, input: SendUserMessageInputV1) -> Result<super::EventRecordV1, IpcErrorV1> {
+    ready(&state)?
+        .operation()
+        .await
+        .db
+        .execute_write(move |tx| input.execute(tx))
+        .await
+        .map_err(|e| track(&state, e))?
+        .try_into()
+}
+#[tauri::command]
+#[specta::specta]
+pub async fn user_script_test_run_v1(state: State<'_, AppState>, input: UserScriptTestRunInputV1) -> Result<UserScriptExecutionV1, IpcErrorV1> {
+    crate::script_runtime::test_run(&ready(&state)?.operation().await, input)
+        .await
+        .map_err(|e| track(&state, e))
+}
+#[tauri::command]
+#[specta::specta]
+pub async fn user_script_run_manual_v1(state: State<'_, AppState>, input: UserScriptRunManualInputV1) -> Result<UserScriptExecutionV1, IpcErrorV1> {
+    crate::script_runtime::manual(&ready(&state)?.operation().await, input)
+        .await
+        .map_err(|e| track(&state, e))
+}

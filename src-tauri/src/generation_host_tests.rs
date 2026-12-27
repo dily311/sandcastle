@@ -90,6 +90,7 @@ async fn told(env: &Env, story: &str, channel: &str, speakers: &[String], words:
         speaker_ids: speakers.to_vec(),
         audience_ids: speakers.iter().cloned().chain(["me".into()]).collect(),
         user_actor_id: Some("me".into()),
+        user_message_literal: false,
         user_message_body: Some(words.into()),
         ..input("told")
     };

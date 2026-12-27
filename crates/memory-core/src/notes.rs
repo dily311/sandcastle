@@ -313,7 +313,11 @@ fn chapter_floor(tx: &Transaction<'_>, story: &str) -> Result<i64> {
 
 /// Parses `<note>` tags from a committed assistant event and writes them to `short_term_notes`.
 pub fn apply_event_notes(tx: &Transaction<'_>, event: &s::EventRecord) -> Result<u32> {
-    if event.deleted || event.purged || event.kind != "assistant" {
+    if event.deleted
+        || event.purged
+        || event.kind != "assistant"
+        || s::literal_draft(&event.meta_json)
+    {
         return Ok(0);
     }
     let parsed = parse_notes(&event.body);

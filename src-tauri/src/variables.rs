@@ -52,6 +52,7 @@ pub struct Origin {
 
 pub struct Replay {
     pub state: VariableState,
+    pub credited_days: std::collections::BTreeSet<(String, String)>,
     pub steps: Vec<Step>,
     pub origins: std::collections::BTreeMap<String, Origin>,
 }
@@ -90,12 +91,18 @@ pub fn replay_for_viewers(tx: &Tx<'_>, story: &str, panels: &[Panel], scope: Vis
     let sight = sight(tx, story, scope)?;
     let mut state = VariableState::new(panels.iter().map(|p| &p.data));
     let mut steps = vec![];
-    let mut origins = std::collections::BTreeMap::new();
+    let mut origins = std::collections::BTreeMap::<String, Origin>::new();
+    let mut seen = std::collections::BTreeMap::new();
+    let mut credited_days = std::collections::BTreeSet::new();
     for e in s::events_mentioning(tx, story, MENTIONS, upto.unwrap_or(i64::MAX), &sight)? {
         let meta: serde_json::Value = serde_json::from_str(&e.meta_json).unwrap_or_default();
-        if flag(&meta, "literalDraft") || flag(&meta, "scriptNarrate") {
-            continue;
+        let mut setters = if flag(&meta, "literalDraft") || flag(&meta, "scriptNarrate") {
+            vec![]
+        } else {
+            t::variable_change_spans(&e.body)
         }
+        .into_iter()
+        .peekable();
         let tainted_keys: Vec<String> = meta
             .get("varTaintedKeys")
             .and_then(|v| serde_json::from_value(v.clone()).ok())
@@ -106,22 +113,64 @@ pub fn replay_for_viewers(tx: &Tx<'_>, story: &str, panels: &[Panel], scope: Vis
             "story_public"
         };
         let by_person = matches!(e.kind.as_str(), "user" | KIND);
-        for change in state.read(&e.body, by_person) {
-            origins.insert(
-                change.key.clone(),
-                Origin {
-                    tainted: !by_person || tainted_keys.contains(&change.key),
-                    var_scope,
-                },
-            );
-            steps.push(Step {
-                seq: e.seq,
-                at_ms: e.at_ms,
-                change,
-            });
+        let mut apply = |op: &t::Change, script: bool| {
+            if let Some(change) = state.apply_checked(op, script || by_person) {
+                let tainted =
+                    script || !by_person || tainted_keys.contains(&change.key) || (!op.is_set() && origins.get(&change.key).is_some_and(|o| o.tainted));
+                origins.insert(change.key.clone(), Origin { tainted, var_scope });
+                if change.from.as_ref() != Some(&change.to) {
+                    steps.push(Step {
+                        seq: e.seq,
+                        at_ms: e.at_ms,
+                        change,
+                    });
+                }
+            }
+        };
+        // Parse the complete body once. A setter split across segments belongs to the
+        // segment containing its closing delimiter, even when the opening is much older.
+        let mut segment = |end: usize, effects: &serde_json::Value| {
+            while let Some(span) = setters.next_if(|span| span.end_byte <= end) {
+                apply(&span.change, false);
+            }
+            for entry in effects.as_array().into_iter().flatten() {
+                let (Some(id), Some(trigger)) = (entry["logicalScriptId"].as_str(), entry["triggerKey"].as_str()) else {
+                    continue;
+                };
+                let identity = (id.to_owned(), trigger.to_owned());
+                if trigger.starts_with("day:") {
+                    credited_days.insert(identity.clone());
+                }
+                if *seen.entry(identity).or_insert(e.seq) != e.seq {
+                    continue;
+                }
+                for op in entry["ops"].as_array().into_iter().flatten() {
+                    if let Ok(effect) = serde_json::from_value::<script_core::ScriptEffect>(op.clone()) {
+                        if let Some(change) = effect.variable_change() {
+                            apply(&change, true);
+                        }
+                    }
+                }
+            }
+        };
+        if let Some(journal) = meta["continuationJournal"].as_array() {
+            for seg in journal {
+                let end = seg["bodyEndByte"].as_u64().and_then(|n| usize::try_from(n).ok()).ok_or(s::INVALID)?;
+                if !e.body.is_char_boundary(end) {
+                    return Err(s::INVALID);
+                }
+                segment(end, &seg["scriptEffects"]);
+            }
+        } else {
+            segment(e.body.len(), &meta["scriptEffects"]);
         }
     }
-    Ok(Replay { state, steps, origins })
+    Ok(Replay {
+        state,
+        steps,
+        origins,
+        credited_days,
+    })
 }
 
 /// Changes values by hand in a room. In the scene everyone in the story may know them, elsewhere
@@ -323,6 +372,78 @@ mod tests {
                 let read = s::read_view::snapshot(tx, "s", "me")?;
                 assert_eq!(read.chapters.iter().flatten().count(), 1);
                 assert_eq!(s::latest_channel_seq(tx, "s", "scene")?, 1);
+                Ok(())
+            })
+            .await
+            .unwrap();
+    }
+    #[tokio::test]
+    async fn variables_journal_replays_by_closing_byte_and_deduplicates_across_lineage() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = seeded(dir.path()).await;
+        store
+            .db
+            .execute_write(|tx| {
+                let hook = memory_core::MemoryMutationHook;
+                let effect = |key: &str, n: i32| json!({"logicalScriptId":"logical","triggerKey":key,"ops":[{"type":"add","key":"hp","delta":n}]});
+                let a = effect("day:2026-12-28", 5);
+                let b = effect("second", 2);
+                let first = "안녕 {{setvar::hp::10}}<updateVar>{\"set\":{\"hp\":2";
+                let body = format!("{first}0}}}}</updateVar><sm");
+                let seq = say(tx, "s", "assistant", &body)?;
+                let journal = json!([{"bodyEndByte":first.len(),"scriptEffects":[a]},{"bodyEndByte":body.len(),"scriptEffects":[b]}]);
+                s::mutate_event(
+                    tx,
+                    &hook,
+                    "s",
+                    seq,
+                    s::EventMutation::EditMeta(json!({"continuationJournal":journal}).to_string()),
+                )?;
+                let replay = replay_for_viewers(tx, "s", &panels(tx, "s")?, VisibilityScope::SceneAll, None)?;
+                assert_eq!(
+                    replay.steps.iter().map(|s| s.change.to.clone()).collect::<Vec<_>>(),
+                    [json!(10), json!(15), json!(20), json!(22)]
+                );
+                assert!(replay.origins["hp"].tainted);
+                assert_eq!(replay.credited_days.len(), 1);
+                let cont = |n| s::EventMutation::AppendContinuation {
+                    combined_body: format!("{}.", &body[..body.len() - 3]),
+                    trim_prev_bytes: n,
+                };
+                assert!(s::mutate_event(tx, &hook, "s", seq, cont(body.len() - 1)).is_err());
+                let e = s::mutate_event(tx, &hook, "s", seq, cont(3))?;
+                let meta: serde_json::Value = serde_json::from_str(&e.meta_json).unwrap();
+                let j = &meta["continuationJournal"];
+                assert_eq!(j[1]["bodyEndByte"], body.len() - 3);
+                assert_eq!(j[2]["bodyEndByte"], e.body.len());
+                let fork = s::fork_story(tx, "s", Some(seq), "child")?.id;
+                let (alt, _) = s::append_swipe(tx, &hook, &fork, seq, "other".into())?;
+                s::validate_reserved_event_meta("scene", "assistant", &alt.meta_json)?;
+                let wait: serde_json::Value = serde_json::from_str(&alt.meta_json).unwrap();
+                assert_eq!(&wait["otherContinuationJournal"]["0"], j);
+                assert_eq!(hp(tx, &fork, None)?, "50");
+                s::mutate_event(tx, &hook, &fork, seq, SelectSwipe(0))?;
+                assert_eq!(hp(tx, &fork, None)?, "22");
+                let e = s::mutate_event(tx, &hook, &fork, seq, EditBody("edited {{setvar::hp::30}}".into()))?;
+                let meta: serde_json::Value = serde_json::from_str(&e.meta_json).unwrap();
+                assert!(meta.get("continuationJournal").is_none());
+                assert_eq!(meta["scriptEffects"], json!([a, b]));
+                let dup = say(tx, &fork, "assistant", "duplicate")?;
+                s::mutate_event(tx, &hook, &fork, dup, s::EventMutation::EditMeta(json!({"scriptEffects":[a]}).to_string()))?;
+                assert_eq!(hp(tx, &fork, None)?, "37");
+                assert_eq!(hp(tx, "s", None)?, "22");
+                for (kind, marker) in [
+                    ("user", "literalDraft"),
+                    ("assistant", "literalDraft"),
+                    ("system", "literalDraft"),
+                    ("system", "scriptNarrate"),
+                ] {
+                    let n = say(tx, &fork, kind, "{{setvar::hp::99}}")?;
+                    s::mutate_event(tx, &hook, &fork, n, s::EventMutation::EditMeta(json!({(marker):true}).to_string()))?;
+                }
+                assert_eq!(hp(tx, &fork, None)?, "37");
+                say(tx, &fork, "user", "{{setvar::hp::37}}")?;
+                assert!(!replay_for_viewers(tx, &fork, &panels(tx, &fork)?, VisibilityScope::SceneAll, None)?.origins["hp"].tainted);
                 Ok(())
             })
             .await

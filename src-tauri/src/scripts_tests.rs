@@ -362,3 +362,147 @@ async fn invalid_or_stale_writes_leave_the_story_unchanged() {
     })
     .await;
 }
+
+#[tokio::test]
+async fn scripts_preview_approval_realtime_commit_and_visibility() {
+    use crate::script_runtime::{manual, test_run};
+    let dir = tempfile::tempdir().unwrap();
+    let store = StoryStore::open_file(dir.path()).unwrap();
+    let (item, call) = store
+        .db
+        .execute_write(|tx| {
+            tx.execute_batch(
+                "INSERT INTO person(id,name,kind,created_at,updated_at) VALUES('a','A','persona',0,0),('y','Y','character',0,0);
+        INSERT INTO story(id,title,persona_id,clock_driver,clock_at,clock_anchor_real_at,clock_paused,created_at,updated_at,meta_json)
+        VALUES('s','Test','a','realtime',0,0,0,0,0,'{\"calendarOffsetMinutes\":540}');",
+            )?;
+            s::add_cast_member(tx, "s", "y")?;
+            let mut edit = input();
+            edit.data.code = "/setvar key=hp 4 | /incvar hp | /draft /echo {{pipe}} | /echo hello | /narrate {{setvar::hp::90}}".into();
+            edit.data.permissions = ScriptPermissions {
+                read_vars: vec!["hp".into()],
+                write_vars: vec!["hp".into()],
+                emit_notice: true,
+                suggest_draft: true,
+                emit_narrate: true,
+                ..Default::default()
+            };
+            let item = edit.execute(tx)?;
+            let fence = s::VisibilityFence::capture(tx)?;
+            let call = UserScriptRunManualInputV1 {
+                story_id: "s".into(),
+                script_id: item.id.clone(),
+                channel: "scene".into(),
+                expected_visibility_epoch: fence.visibility_epoch.unwrap().to_string(),
+                expected_restore_generation: fence.restore_generation.unwrap().to_string(),
+            };
+            Ok((item, call))
+        })
+        .await
+        .unwrap();
+    let changes = || {
+        store
+            .db
+            .execute_read(|tx| Ok(tx.query_row("SELECT total_changes()", [], |r| r.get::<_, i64>(0))?))
+    };
+    let before = changes().await.unwrap();
+    let preview: UserScriptTestRunInputV1 =
+        serde_json::from_value(json!({"storyId":"s","scriptId":item.id,"hook":"manual","vars":{"hp":2},"clockAtMs":"0","place":"pier","seed":"fixed"}))
+            .unwrap();
+    let r = test_run(&store, preview.clone()).await.unwrap();
+    assert_eq!(r.variables[0].before, Some(json!(2)));
+    assert_eq!(r.variables[0].after, Some(json!(5)));
+    let mut prompt = item.data.clone();
+    prompt.hooks = vec![ScriptHook::BeforeGenerate];
+    prompt.permissions.inject_prompt = true;
+    prompt.code = "/prompt {{date}} {{time}} {{place}} {{getvar::hp}}".into();
+    let r = test_run(
+        &store,
+        UserScriptTestRunInputV1 {
+            data: Some(prompt),
+            hook: ScriptHook::BeforeGenerate,
+            ..preview
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(r.prompt_preview, "1970-01-01 09:00 pier 2");
+    assert!(r.estimated_tokens > 0);
+    assert_eq!(changes().await.unwrap(), before);
+    assert_eq!(manual(&store, call.clone()).await.unwrap_err().code(), "SCRIPT_NOT_APPROVED");
+    store
+        .db
+        .execute_write(move |tx| {
+            approval(&item).execute(tx)?;
+            tx.execute_batch("CREATE TEMP TRIGGER fail_narrate BEFORE INSERT ON event WHEN new.kind='system' BEGIN SELECT RAISE(ABORT,'no'); END;")?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    assert!(manual(&store, call.clone()).await.is_err());
+    store
+        .db
+        .execute_write(|tx| {
+            assert!(history(tx, None, 10)?.is_empty());
+            assert_eq!(s::tip_seq(tx, "s")?, 0);
+            tx.execute_batch("DROP TRIGGER fail_narrate")?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    let r = manual(&store, call.clone()).await.unwrap();
+    assert!(matches!(&r.results[0].effects[2],script_core::ScriptEffect::Draft{text,literal:true} if text=="/echo 5"));
+    store
+        .db
+        .execute_write(|tx| {
+            let vars = s::winner(tx, "s", 1)?;
+            assert_eq!(vars.channel, "notice:variables");
+            assert!(vars.body.is_empty());
+            assert!(s::is_script_narration(&s::winner(tx, "s", 2)?.meta_json));
+            let replay = crate::variables::replay_for_viewers(tx, "s", &[], crate::variables::VisibilityScope::SceneAll, None)?;
+            assert_eq!(replay.state.get("hp"), Some(json!(5)));
+            assert!(replay.origins["hp"].tainted);
+            assert_eq!(history(tx, None, 10)?.len(), 1);
+            s::bump_visibility_epoch(tx)?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    assert_eq!(manual(&store, call.clone()).await.unwrap_err().code(), "STALE_VISIBILITY_EPOCH");
+    let dm = store
+        .db
+        .execute_write(move |tx| {
+            let channel = s::canonical_pair_channel("dm", "a", "y")?;
+            s::ensure_thread(tx, "s", &channel, &["a".into(), "y".into()])?;
+            Ok(UserScriptRunManualInputV1 {
+                channel,
+                expected_visibility_epoch: s::current_visibility_epoch(tx)?.to_string(),
+                ..call
+            })
+        })
+        .await
+        .unwrap();
+    manual(&store, dm.clone()).await.unwrap();
+    store
+        .db
+        .execute_read(move |tx| {
+            let e = s::winner(tx, "s", 3)?;
+            assert_eq!(s::origin_channel(&e), dm.channel);
+            assert_eq!(e.audience_ids, ["a", "y"]);
+            let m: Value = serde_json::from_str(&e.meta_json).unwrap();
+            assert_eq!(m["varScope"], "audience");
+            assert_eq!(s::winner(tx, "s", 4)?.audience_ids, e.audience_ids);
+            let (scope, ids): (String, String) = tx.query_row(
+                "SELECT visibility_scope,audience_ids_json FROM user_script_runs WHERE channel=?",
+                [dm.channel],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )?;
+            assert_eq!(scope, "audience");
+            assert_eq!(serde_json::from_str::<Value>(&ids).unwrap(), json!(["a", "y"]));
+            let replay = crate::variables::replay_for_viewers(tx, "s", &[], crate::variables::VisibilityScope::SceneAll, None)?;
+            assert_eq!(replay.origins["hp"].var_scope, "story_public");
+            Ok(())
+        })
+        .await
+        .unwrap();
+}

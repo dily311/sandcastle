@@ -103,3 +103,77 @@ pub struct UserScriptRunV1 {
     pub summary_json: String,
     pub created_at_ms: String,
 }
+
+#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct SendUserMessageInputV1 {
+    pub story_id: String,
+    pub channel: String,
+    pub kind: String,
+    pub actor_id: Option<String>,
+    pub audience_ids: Vec<String>,
+    pub body: String,
+    pub literal_draft: bool,
+    #[serde(default)]
+    pub attachments: Vec<String>,
+    pub expected_visibility_epoch: String,
+    pub expected_restore_generation: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct UserScriptRunManualInputV1 {
+    pub story_id: String,
+    pub script_id: String,
+    pub channel: String,
+    pub expected_visibility_epoch: String,
+    pub expected_restore_generation: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct UserScriptTestRunInputV1 {
+    pub story_id: String,
+    pub hook: ScriptHook,
+    pub channel: Option<String>,
+    /// An editor buffer may replace the saved definition for this preview only.
+    pub script_id: Option<String>,
+    pub data: Option<StoryScriptData>,
+    pub clock_at_ms: Option<String>,
+    pub place: Option<String>,
+    #[specta(type=Option<std::collections::BTreeMap<String,script_core::ScriptValue>>)]
+    pub vars: Option<std::collections::BTreeMap<String, serde_json::Value>>,
+    pub reply_text: Option<String>,
+    pub seed: Option<String>,
+    pub expected_visibility_epoch: Option<String>,
+    pub expected_restore_generation: Option<String>,
+}
+#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct ScriptVariableDiffV1 {
+    pub key: String,
+    #[specta(type=Option<script_core::ScriptValue>)]
+    pub before: Option<serde_json::Value>,
+    #[specta(type=Option<script_core::ScriptValue>)]
+    pub after: Option<serde_json::Value>,
+}
+#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct ScriptResultV1 {
+    pub script_id: String,
+    pub status: ScriptRunStatus,
+    pub reason: Option<String>,
+    pub effects: Vec<script_core::ScriptEffect>,
+    pub duration_ms: u32,
+    pub prompt_bytes: u32,
+}
+#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct UserScriptExecutionV1 {
+    pub results: Vec<ScriptResultV1>,
+    pub variables: Vec<ScriptVariableDiffV1>,
+    pub prompt_preview: String,
+    pub prompt_bytes: u32,
+    pub estimated_tokens: u32,
+    pub duration_ms: u32,
+}

@@ -1,12 +1,17 @@
 import type {
+	EventRecordV1_Serialize,
+	SendUserMessageInputV1_Deserialize,
 	UserScriptDeleteInputV1_Deserialize,
+	UserScriptExecutionV1_Serialize,
 	UserScriptItemV1_Serialize,
 	UserScriptListInputV1,
 	UserScriptListRunsInputV1_Deserialize,
 	UserScriptListV1_Serialize,
+	UserScriptRunManualInputV1,
 	UserScriptRunV1_Serialize,
 	UserScriptSetApprovalInputV1_Deserialize,
 	UserScriptSetStoryPauseInputV1_Deserialize,
+	UserScriptTestRunInputV1_Deserialize,
 	UserScriptUpsertInputV1_Deserialize,
 } from "../bindings";
 
@@ -37,7 +42,18 @@ function digestScript(data: UserScriptUpsertInputV1_Deserialize["data"]): string
 	return hex.slice(0, 64);
 }
 
-export function createScriptsMockHandlers(requireStoryReady: () => void) {
+export function createScriptsMockHandlers(
+	requireStoryReady: () => void,
+	appendEvent?: (input: {
+		storyId: string;
+		channel: string;
+		kind: string;
+		actorId: string | null;
+		audienceIds: string[];
+		body: string;
+		metaJson: string | null;
+	}) => Promise<EventRecordV1_Serialize>,
+) {
 	const stories = new Map<string, StoryState>();
 	let serial = 0;
 
@@ -110,6 +126,67 @@ export function createScriptsMockHandlers(requireStoryReady: () => void) {
 			requireStoryReady();
 			const runs = stateOf(input.storyId).runs.filter(r => !input.channel || r.channel === input.channel);
 			return structuredClone(runs.slice(0, input.limit));
+		},
+		userScriptTestRunV1: async (_input: UserScriptTestRunInputV1_Deserialize): Promise<UserScriptExecutionV1_Serialize> => {
+			requireStoryReady();
+			return {
+				results: [],
+				variables: [],
+				promptPreview: "",
+				promptBytes: 0,
+				estimatedTokens: 0,
+				durationMs: 0,
+			};
+		},
+		userScriptRunManualV1: async (_input: UserScriptRunManualInputV1): Promise<UserScriptExecutionV1_Serialize> => {
+			requireStoryReady();
+			return {
+				results: [],
+				variables: [],
+				promptPreview: "",
+				promptBytes: 0,
+				estimatedTokens: 0,
+				durationMs: 0,
+			};
+		},
+		sendUserMessageV1: async (input: SendUserMessageInputV1_Deserialize): Promise<EventRecordV1_Serialize> => {
+			requireStoryReady();
+			const meta: Record<string, unknown> = {};
+			if (input.literalDraft) meta.literalDraft = true;
+			if (input.attachments && input.attachments.length > 0) meta.attachments = input.attachments;
+			const metaJson = Object.keys(meta).length > 0 ? JSON.stringify(meta) : null;
+			if (appendEvent) {
+				return appendEvent({
+					storyId: input.storyId,
+					channel: input.channel,
+					kind: input.kind,
+					actorId: input.actorId ?? null,
+					audienceIds: input.audienceIds,
+					body: input.body,
+					metaJson,
+				});
+			}
+			const now = String(Date.now());
+			return {
+				storyId: input.storyId,
+				ownerStoryId: input.storyId,
+				seq: String(++serial),
+				uid: `mock-msg-${serial}`,
+				originUid: null,
+				atMs: now,
+				realAtMs: now,
+				channel: input.channel,
+				kind: input.kind,
+				actorId: input.actorId ?? null,
+				actorName: null,
+				place: null,
+				body: input.body,
+				audienceIds: [...input.audienceIds],
+				metaJson: metaJson ?? "{}",
+				deleted: false,
+				purged: false,
+				rev: "1",
+			};
 		},
 	};
 }

@@ -18,6 +18,7 @@ mod packs_io;
 mod pages;
 mod phone;
 mod previews;
+mod script_runtime;
 #[cfg(test)]
 mod scripts_tests;
 #[cfg(feature = "phase0-fault-inject")]

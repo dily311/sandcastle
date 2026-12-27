@@ -435,6 +435,7 @@ async fn live_vertex_context_full_prompt_cache_hit() {
                 profile_id: "live-vertex-cache".into(),
                 speaker_ids: vec!["yuna".into()],
                 audience_ids: vec!["me".into(), "yuna".into()],
+                user_message_literal:false,
                 user_message_body: Some(format!(
                     "Turn {turn}: Reply in one short sentence confirming the status of pier {turn}. {}",
                     "Additional live context padding. ".repeat(40)

@@ -7,6 +7,13 @@ const LIMIT: s::StoryCoreError = Domain("CONTEXT_LIMIT_EXCEEDED");
 const MAX_TEMPLATE_BLOCK_BYTES: usize = 256 * 1024;
 const MAX_TOTAL_EXPANDED_TEMPLATE_BYTES: usize = 2 * 1024 * 1024;
 
+pub(super) fn recall_request(e: &s::EventRecord) -> Option<String> {
+    if e.kind != "assistant" || s::literal_draft(&e.meta_json) {
+        return None;
+    }
+    tavern::recall_request(&e.body)
+}
+
 struct Asset {
     kind: String,
     data: String,
@@ -477,7 +484,7 @@ fn load(
             s::winner(tx, id, target_seq)
                 .ok()
                 .filter(|e| !e.deleted && !e.purged && e.channel == spec.channel && e.kind == "assistant")
-                .and_then(|e| tavern::recall_request(&e.body))
+                .and_then(|e| recall_request(&e))
         } else {
             let mut last_reply = None;
             s::walk_known(tx, id, &spec.channel, &viewers, (1, i64::MAX), true, |e| {
@@ -485,7 +492,7 @@ fn load(
                     return Ok(true);
                 }
                 if e.kind == "assistant" {
-                    last_reply = tavern::recall_request(&e.body);
+                    last_reply = recall_request(&e);
                     return Ok(false);
                 }
                 Ok(true)
@@ -1428,6 +1435,7 @@ pub(crate) async fn preview_recall(store: &StoryStore, x: ipc::MemoryRecallPrevi
         audience_ids: x.audience_ids,
         group_secret_filter: x.group_secret_filter,
         request_id: x.request_id.unwrap_or_else(|| "preview".into()),
+        user_message_literal: false,
         user_message_body: x.user_message_body,
         profile_id: x.profile_id.unwrap_or_else(|| "preview".into()),
         model_override: None,

@@ -79,7 +79,7 @@ fn authorize_action(tx: &Tx<'_>, spec: &GenerateActionInputV1) -> s::Result<()> 
     if let GenerateActionModeV1::Regenerate { target_event_seq } | GenerateActionModeV1::Continue { target_event_seq } = &spec.action {
         let seq: i64 = target_event_seq.parse().map_err(|_| s::INVALID)?;
         let target = s::authorize_event_access(tx, &spec.story_id, seq)?;
-        if target.deleted || target.purged || target.channel != spec.channel {
+        if target.deleted || target.purged || target.kind != "assistant" || s::literal_draft(&target.meta_json) || target.channel != spec.channel {
             return Err(s::EVENT_NOT_FOUND);
         }
     }
@@ -97,6 +97,7 @@ pub(super) fn to_base_spec(spec: &GenerateActionInputV1) -> GenerateTaskSpecV1 {
         model_override: spec.model_override.clone(),
         speaker_ids: spec.speaker_ids.clone(),
         audience_ids: spec.audience_ids.clone(),
+        user_message_literal: false,
         user_message_body: None,
         user_actor_id: None,
         group_secret_filter: spec.group_secret_filter,
@@ -224,6 +225,19 @@ impl GenerateActionExecutor {
         }
         store.note_task_epoch(&task.id, super::spec_fence(&to_base_spec(&spec))?.visibility_epoch);
 
+        let previous = if let GenerateActionModeV1::Continue { target_event_seq } = &spec.action {
+            let seq = target_event_seq.parse().map_err(|_| s::INVALID)?;
+            let check = spec.clone();
+            Some(
+                db.execute_read(move |tx| {
+                    authorize_action(tx, &check)?;
+                    Ok(s::winner(tx, &check.story_id, seq)?.body)
+                })
+                .await?,
+            )
+        } else {
+            None
+        };
         let direction = direct(store, &spec).await?;
         let target_seq_val = match &spec.action {
             GenerateActionModeV1::Regenerate { target_event_seq } | GenerateActionModeV1::Continue { target_event_seq } => {
@@ -245,11 +259,13 @@ impl GenerateActionExecutor {
         let estimate = prepared.estimate;
         let token = ctx.cancel_token().clone();
         let fence = super::spec_fence(&to_base_spec(&spec))?;
+        let action_check = spec.clone();
         db.execute_control_write(move |tx| {
             if token.is_cancelled() {
                 return Err(Domain("TASK_CANCELLED"));
             }
             fence.check(tx)?;
+            authorize_action(tx, &action_check)?;
             BudgetLedger::reserve(tx, &profile, &reserve_key, call_kind, estimate, Utc::now()).map_err(provider_error)
         })
         .await?;
@@ -267,8 +283,9 @@ impl GenerateActionExecutor {
             usage,
             reasoning,
             unanswered,
-            ..
-        } = match generate_once(&*adapter, &prepared, ctx).await {
+            trim_prev_bytes,
+            dispatches,
+        } = match generate_once(&*adapter, &prepared, ctx, previous.as_deref()).await {
             Ok(out) => out,
             Err(err) => {
                 let status = if err.billing_certainty == p::BillingCertainty::DefinitivelyUnbilled {
@@ -315,6 +332,8 @@ impl GenerateActionExecutor {
         let (result_json, committed) = db
             .execute_control_write(move |tx| {
                 BudgetLedger::finish_with_usage(tx, &key, "settled", Some(amount), usage.as_ref(), Utc::now()).map_err(provider_error)?;
+                fence.check(tx)?;
+                authorize_action(tx, &spec)?;
                 let settled_microusd = amount.to_string();
                 let (payload, receipt_event) = match action_mode {
                     GenerateActionModeV1::Regenerate { .. } => {
@@ -335,14 +354,22 @@ impl GenerateActionExecutor {
                     GenerateActionModeV1::Continue { .. } => {
                         let seq = target_seq_val.ok_or(s::INVALID)?;
                         let cur = s::winner(tx, &story_id, seq)?;
-                        let glue = if cur.body.ends_with(char::is_whitespace) || text.starts_with(char::is_whitespace) {
-                            ""
-                        } else {
-                            " "
-                        };
-                        let combined = format!("{}{glue}{text}", cur.body);
+                        if previous.as_deref() != Some(cur.body.as_str()) {
+                            return Err(s::INVALID);
+                        }
+                        let end = cur.body.len().checked_sub(trim_prev_bytes).ok_or(s::INVALID)?;
+                        let combined = tavern::concat_continuation(cur.body.get(..end).ok_or(s::INVALID)?, &text);
                         let appended_chars = text.chars().count() as u32;
-                        let ev = s::mutate_event(tx, hook.as_ref(), &story_id, seq, s::EventMutation::EditBody(combined))?;
+                        let ev = s::mutate_event(
+                            tx,
+                            hook.as_ref(),
+                            &story_id,
+                            seq,
+                            s::EventMutation::AppendContinuation {
+                                combined_body: combined,
+                                trim_prev_bytes,
+                            },
+                        )?;
                         let ev = think(tx, hook.as_ref(), ev, reasoning, true)?;
                         let ev = save_recall(tx, hook.as_ref(), ev, used_memories, true)?;
                         (
@@ -362,6 +389,17 @@ impl GenerateActionExecutor {
                 let json = serde_json::to_string(&payload).map_err(|_| s::INVALID)?;
                 let committed = receipt_event.is_some();
                 if let Some(ref ev) = receipt_event {
+                    if let Some(sender) = spec.speaker_ids.first().filter(|_| spec.narrator.is_none()) {
+                        for (i, d) in dispatches.into_iter().enumerate() {
+                            s::Dispatch {
+                                kind: d.kind.into(),
+                                sender: sender.clone(),
+                                recipient: d.recipient,
+                                body: d.body,
+                            }
+                            .save(tx, &story_id, None, i)?;
+                        }
+                    }
                     s::insert_receipt(tx, &task_id, &req_id, &attempt_id, s::GenerationTarget::Event(ev), &json)?;
                 }
                 Ok((json, committed))

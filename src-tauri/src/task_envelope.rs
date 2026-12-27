@@ -160,3 +160,23 @@ pub(crate) async fn submit_fake(
     mgr.submit_custom(request, task_core::FAKE_TASK_TYPE.into(), spec.scope_key, version, json)
         .await
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn script_literal_survives_restored_task_envelope() {
+        let saved = serde_json::json!({"restore_generation":2,"spec":{
+            "storyId":"s","requestId":"r","profileId":"p","channel":"scene",
+            "speakerIds":["y"],"audienceIds":["y"],"groupSecretFilter":false,
+            "userMessageBody":"/echo hi","userMessageLiteral":true
+        }})
+        .to_string();
+        let (generation, raw) = decode(2, &saved).unwrap();
+        assert_eq!(generation, 2);
+        let spec: GenerateTaskSpecV1 = serde_json::from_str(&raw).unwrap();
+        assert!(spec.user_message_literal);
+        assert_eq!(spec.user_message_body.as_deref(), Some("/echo hi"));
+    }
+}

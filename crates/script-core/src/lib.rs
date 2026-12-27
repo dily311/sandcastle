@@ -1,6 +1,9 @@
 #![cfg_attr(not(test), deny(clippy::unwrap_used, clippy::expect_used))]
 
 //! Story automation definitions shared by storage, the IPC contract and the executor.
+mod interpreter;
+mod syntax;
+pub use interpreter::*;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -43,15 +46,45 @@ pub enum ScriptRunStatus {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
 pub enum ScriptEffect {
-    Set { key: String, value: Value },
-    Add { key: String, delta: f64 },
-    Prompt { text: String },
-    Notice { text: String },
-    Narrate { text: String },
-    Draft { text: String, literal: bool },
-    CancelSend { reason: String },
+    Set {
+        key: String,
+        #[cfg_attr(feature="specta",specta(type=ScriptValue))]
+        value: Value,
+    },
+    Add {
+        key: String,
+        delta: f64,
+    },
+    Prompt {
+        text: String,
+    },
+    Notice {
+        text: String,
+    },
+    Narrate {
+        text: String,
+    },
+    Draft {
+        text: String,
+        literal: bool,
+    },
+    CancelSend {
+        reason: String,
+    },
+}
+
+/// The JSON scalars accepted by Tavern variables. Specta's general JSON number
+/// includes native 64-bit integers that cannot cross this IPC boundary.
+#[cfg(feature = "specta")]
+#[derive(specta::Type, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum ScriptValue {
+    Text(String),
+    Number(f64),
+    Boolean(bool),
 }
 
 #[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize)]

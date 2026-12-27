@@ -19,6 +19,8 @@ pub struct StartGenerateInputV1 {
     pub model_override: Option<String>,
     pub speaker_ids: Vec<String>,
     pub audience_ids: Vec<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub user_message_literal: bool,
     pub user_message_body: Option<String>,
     pub user_actor_id: Option<String>,
     pub group_secret_filter: bool,

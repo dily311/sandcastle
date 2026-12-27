@@ -503,6 +503,7 @@ fn generation_spec(e: &q::Event) -> s::Result<GenerateTaskSpecV1> {
         speaker_ids: vec![e.actor.clone()],
         audience_ids: e.audience.clone(),
         user_actor_id: None,
+        user_message_literal: false,
         user_message_body: None,
         temperature_milli: None,
         thinking_level: None,
@@ -590,7 +591,7 @@ impl ProactiveDeliverExecutor {
             reasoning,
             unanswered,
             ..
-        } = match generate_once(&*adapter, &prepared, ctx).await {
+        } = match generate_once(&*adapter, &prepared, ctx, None).await {
             Ok(out) => out,
             Err(err) => {
                 let _guard = store.coordinator.lock(coord).await;

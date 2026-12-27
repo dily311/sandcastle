@@ -196,7 +196,16 @@ fn event(spec: &GenerateTaskSpecV1, body: String, attempt: Option<&str>) -> s::A
         body,
         audience_ids: spec.audience_ids.clone(),
         at_ms: None,
-        meta_json: (attempt.is_none() && !spec.attachments.is_empty()).then(|| serde_json::json!({"attachments": spec.attachments}).to_string()),
+        meta_json: (attempt.is_none() && (spec.user_message_literal || !spec.attachments.is_empty())).then(|| {
+            let mut meta = serde_json::json!({});
+            if spec.user_message_literal {
+                meta["literalDraft"] = true.into();
+            }
+            if !spec.attachments.is_empty() {
+                meta["attachments"] = serde_json::json!(spec.attachments);
+            }
+            meta.to_string()
+        }),
     }
 }
 fn authorize(tx: &Tx<'_>, spec: &GenerateTaskSpecV1) -> s::Result<()> {
@@ -239,7 +248,10 @@ pub async fn admit(store: &StoryStore, mgr: &Arc<TaskManager>, spec: GenerateTas
         .execute_read(move |tx| {
             let pinned = fence.pinned(tx)?;
             if check.user_message_body.is_some() {
-                if let Some((story, _)) = s::find_user_event_for_request(tx, &check.story_id, &check.request_id)? {
+                if let Some((story, existing)) = s::find_user_event_for_request(tx, &check.story_id, &check.request_id)? {
+                    if s::literal_draft(&existing.meta_json) != check.user_message_literal {
+                        return Err(s::INVALID);
+                    }
                     check.story_id = story;
                 }
             }
@@ -614,7 +626,13 @@ impl GenerateTaskExecutor {
             fence.check(tx)?;
             if let Some((source, seq)) = &route {
                 let (resolved, event) = s::find_user_event_for_request(tx, &source.story_id, &source.request_id)?.ok_or(s::INVALID)?;
-                if resolved != story || Some(event.seq) != *seq || event.deleted || event.purged || Some(&event.body) != source.user_message_body.as_ref() {
+                if s::literal_draft(&event.meta_json) != source.user_message_literal
+                    || resolved != story
+                    || Some(event.seq) != *seq
+                    || event.deleted
+                    || event.purged
+                    || Some(&event.body) != source.user_message_body.as_ref()
+                {
                     return Err(s::INVALID);
                 }
                 let mut effective = source.clone();
@@ -638,7 +656,8 @@ impl GenerateTaskExecutor {
             usage,
             reasoning,
             unanswered,
-        } = match generate_once(&*adapter, &prepared, ctx).await {
+            ..
+        } = match generate_once(&*adapter, &prepared, ctx, None).await {
             Ok(out) => out,
             Err(err) => {
                 let status = if err.billing_certainty == p::BillingCertainty::DefinitivelyUnbilled {
@@ -725,6 +744,7 @@ async fn save_while_writing(ctx: &TaskContext, mut unsaved: tokio::sync::watch::
 }
 
 struct Reply {
+    trim_prev_bytes: usize,
     text: String,
     dispatches: Vec<tavern::SurfaceDispatch>,
     usage: Option<p::Usage>,
@@ -773,11 +793,10 @@ fn ending(text: &str) -> &str {
 }
 const UNANSWERED: &str = "REPLY_UNANSWERED";
 
-async fn generate_once(adapter: &dyn ProviderAdapter, prepared: &Prepared, ctx: &TaskContext) -> Result<Reply, p::ProviderCallError> {
-    let mut text = String::new();
-    let mut filter = prepared.reasoning.reader(&prepared.request.model);
+async fn generate_once(adapter: &dyn ProviderAdapter, prepared: &Prepared, ctx: &TaskContext, previous: Option<&str>) -> Result<Reply, p::ProviderCallError> {
+    let seed = (prepared.snapshot.spec.channel == "scene").then_some(previous.unwrap_or_default());
+    let mut filter = tavern::SceneStreamFilter::new(prepared.reasoning.reader(&prepared.request.model), seed);
     let shown_thoughts = prepared.request.show_thoughts;
-    let mut surface = (prepared.snapshot.spec.channel == "scene").then(tavern::StreamingSurfaceFilter::default);
     let mut total = 0usize;
     let mut overflow = false;
     let stream_cancel = ctx.cancel_token().child_token();
@@ -790,19 +809,22 @@ async fn generate_once(adapter: &dyn ProviderAdapter, prepared: &Prepared, ctx: 
         if overflow {
             return;
         }
-        let visible = match piece {
-            p::Piece::Text(delta) => filter.push(delta),
+        let bytes = match piece {
+            p::Piece::Text(delta) => {
+                filter.push(delta);
+                delta.len()
+            }
             p::Piece::Thought(thought) => {
                 filter.think(thought);
-                String::new()
+                0
             }
         };
         if filter.took_back() {
-            text.clear();
-            surface = surface.take().map(|_| Default::default());
-            (total, thought_for) = (0, None);
+            written.send_replace(String::new());
+            thought_for = None;
+            last = None;
         }
-        total = total.saturating_add(visible.len());
+        total = total.saturating_add(bytes);
         if total > MAX_ASSISTANT_TEXT_BYTES {
             overflow = true;
             stream_cancel.cancel();
@@ -811,24 +833,18 @@ async fn generate_once(adapter: &dyn ProviderAdapter, prepared: &Prepared, ctx: 
         if filter.answers() && thought_for.is_none() {
             thought_for = Some(began.elapsed());
         }
-        let thought = if shown_thoughts { ending(filter.thought()) } else { "" };
-        if visible.is_empty() && thought.is_empty() {
-            return;
-        }
-        let public = if let Some(f) = &mut surface {
-            f.push(&visible);
-            f.visible()
-        } else {
-            text.push_str(&visible);
-            &text
-        };
         chunks = chunks.saturating_add(1);
         if last.is_none_or(|t: std::time::Instant| t.elapsed().as_millis() >= 50) {
-            let shown = tavern::strip_variables(public);
+            let thought = if shown_thoughts {
+                ending(&filter.thought()).to_owned()
+            } else {
+                String::new()
+            };
+            let shown = tavern::strip_variables(filter.visible());
             if !shown.is_empty() {
                 written.send_replace(shown.clone());
             }
-            ctx.report_reply(chunks, None, shown, thought.to_owned());
+            ctx.report_reply(chunks, None, shown, thought);
             last = Some(std::time::Instant::now());
         }
     };
@@ -836,8 +852,7 @@ async fn generate_once(adapter: &dyn ProviderAdapter, prepared: &Prepared, ctx: 
         response = adapter.stream_generate(&prepared.request, &stream_cancel, &mut on_delta) => response,
         never = save_while_writing(ctx, unsaved) => match never {},
     };
-    let tail = filter.finish();
-    let usage = if overflow || total.saturating_add(tail.len()) > MAX_ASSISTANT_TEXT_BYTES {
+    let usage = if overflow {
         Err(p::ProviderCallError {
             error: p::ProviderError::Stream,
             billing_certainty: p::BillingCertainty::Uncertain,
@@ -845,13 +860,14 @@ async fn generate_once(adapter: &dyn ProviderAdapter, prepared: &Prepared, ctx: 
     } else {
         response
     }?;
-    let thought = ending(filter.thought()).to_owned();
+    let thought = ending(&filter.thought()).to_owned();
     let unanswered = async |thought: String| {
         if shown_thoughts {
             ctx.report_progress(chunks, Some(chunks), thought.clone());
             let _ = ctx.save_checkpoint(thought).await;
         }
         Reply {
+            trim_prev_bytes: 0,
             text: String::new(),
             dispatches: vec![],
             usage,
@@ -859,17 +875,17 @@ async fn generate_once(adapter: &dyn ProviderAdapter, prepared: &Prepared, ctx: 
             unanswered: true,
         }
     };
-    if !filter.answers() && !thought.is_empty() {
+    let trim_prev_bytes = filter.consumed_prev_prefix_bytes();
+    let (text, dispatches) = filter.finish();
+    if text.trim().is_empty() && !thought.is_empty() {
         return Ok(unanswered(thought).await);
     }
-    let (text, dispatches) = if let Some(mut f) = surface {
-        f.push(&tail);
-        f.finish()
+    let lint = if previous.is_some() {
+        tavern::lint_continuation_segment
     } else {
-        text.push_str(&tail);
-        (text, vec![])
+        tavern::lint_reply_preserving_open_boundary
     };
-    let text = tavern::lint_assistant_response(
+    let text = lint(
         &text,
         &prepared.rules,
         &tavern::RegexContext {
@@ -877,11 +893,10 @@ async fn generate_once(adapter: &dyn ProviderAdapter, prepared: &Prepared, ctx: 
             user: &prepared.user,
             depth: 0,
         },
-        false,
     )
     .text;
     let visible_text = tavern::strip_variables(&text);
-    if !text.trim().is_empty() && visible_text.trim().is_empty() && dispatches.is_empty() {
+    if previous.is_none() && !text.trim().is_empty() && visible_text.trim().is_empty() && dispatches.is_empty() {
         if !thought.is_empty() {
             return Ok(unanswered(thought).await);
         }
@@ -897,6 +912,7 @@ async fn generate_once(adapter: &dyn ProviderAdapter, prepared: &Prepared, ctx: 
     let shown = reasoning.as_ref().map_or_else(String::new, |r| r.text.clone());
     ctx.report_reply(chunks, Some(chunks), visible_text, shown);
     Ok(Reply {
+        trim_prev_bytes,
         text,
         dispatches,
         usage,

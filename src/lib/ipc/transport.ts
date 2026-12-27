@@ -346,7 +346,7 @@ export function createMockTransport(initial: MockFixtures = {}) {
 		...createMediaMockHandlers(requireStoryReady),
 		...createStage12MockHandlers(requireStoryReady),
 		...createPricesMockHandlers(requireStoryReady, phase1State),
-		...createScriptsMockHandlers(requireStoryReady),
+		...createScriptsMockHandlers(requireStoryReady, input => mock.storyAppendEventV1({ ...input, uid: null, place: null, atMs: null })),
 	};
 	const { surfaceListThreadsV1: list, surfaceUpsertThreadV1: upsert } = mock;
 	mock.surfaceListThreadsV1 = async (...asked) => (await list(...asked)).filter(room => !emptied.has(room.id));

@@ -322,14 +322,30 @@ pub fn validate_reserved_event_meta(channel: &str, kind: &str, meta_json: &str) 
     let list = |v: &Value| v.as_array().is_some_and(|a| a.len() <= MAX_RESERVED_ITEMS);
     for (key, value) in &meta {
         let ok = match key.as_str() {
-            "scriptEffects" | "otherScriptEffects" => {
+            "otherScriptEffects" | "otherContinuationJournal" => {
+                kind == "assistant"
+                    && value.as_object().is_some_and(|m| {
+                        m.len() <= MAX_RESERVED_ITEMS
+                            && m.iter().all(|(k, v)| {
+                                k.parse::<u32>().is_ok()
+                                    && if key == "otherScriptEffects" {
+                                        list(v)
+                                            && v.as_array()
+                                                .is_some_and(|a| a.iter().all(Value::is_object))
+                                    } else {
+                                        v.is_array() && journal_is_monotonic(v)
+                                    }
+                            })
+                    })
+            }
+            "scriptEffects" => {
                 matches!(kind, "assistant" | "variables")
                     && list(value)
                     && value
                         .as_array()
                         .is_some_and(|a| a.iter().all(Value::is_object))
             }
-            "continuationJournal" | "otherContinuationJournal" => {
+            "continuationJournal" => {
                 matches!(kind, "assistant" | "variables") && journal_is_monotonic(value)
             }
             "scriptRun" => value.is_object(),

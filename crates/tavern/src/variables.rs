@@ -228,6 +228,26 @@ pub struct Change {
     macro_form: bool,
 }
 
+impl Change {
+    pub fn set(key: &str, value: Value) -> Self {
+        Self {
+            key: key.into(),
+            op: Op::Set(value),
+            macro_form: false,
+        }
+    }
+    pub fn add(key: &str, delta: f64) -> Self {
+        Self {
+            key: key.into(),
+            op: Op::Add(delta),
+            macro_form: false,
+        }
+    }
+    pub fn is_set(&self) -> bool {
+        matches!(self.op, Op::Set(_))
+    }
+}
+
 /// Splits off the first complete tag: text before, inside, after.
 fn next_tag(text: &str) -> Option<(&str, &str, &str)> {
     let lower = text.to_ascii_lowercase();
@@ -242,7 +262,7 @@ fn next_tag(text: &str) -> Option<(&str, &str, &str)> {
 }
 
 /// Calls `found` for each setter macro and returns the text without them.
-fn take_macros(text: &str, mut found: impl FnMut(&str, Op)) -> String {
+fn take_macros(text: &str, mut found: impl FnMut(&str, Op, usize, usize)) -> String {
     let mut out = String::with_capacity(text.len());
     let mut rest = text;
     while let Some((before, after)) = rest.split_once("{{") {
@@ -265,7 +285,12 @@ fn take_macros(text: &str, mut found: impl FnMut(&str, Op)) -> String {
         });
         match parsed {
             Some((key, op, tail)) => {
-                found(key, op);
+                found(
+                    key,
+                    op,
+                    text.len() - after.len() - 2,
+                    text.len() - tail.len(),
+                );
                 rest = tail;
             }
             None => {
@@ -280,26 +305,50 @@ fn take_macros(text: &str, mut found: impl FnMut(&str, Op)) -> String {
 
 /// What a message does to variables, in reading order.
 pub fn variable_changes(body: &str) -> Vec<Change> {
+    variable_change_spans(body)
+        .into_iter()
+        .map(|s| s.change)
+        .collect()
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct SpannedChange {
+    pub start_byte: usize,
+    pub end_byte: usize,
+    pub change: Change,
+}
+
+/// All operations in one JSON block become effective at its closing tag.
+pub fn variable_change_spans(body: &str) -> Vec<SpannedChange> {
     let mut out = vec![];
     let mut rest = body;
     loop {
         let tag = next_tag(rest);
         let before = tag.map_or(rest, |(before, _, _)| before);
-        take_macros(before, |key, op| {
-            out.push(Change {
-                key: key.to_owned(),
-                op,
-                macro_form: true,
+        let offset = body.len() - rest.len();
+        take_macros(before, |key, op, start, end| {
+            out.push(SpannedChange {
+                start_byte: offset + start,
+                end_byte: offset + end,
+                change: Change {
+                    key: key.to_owned(),
+                    op,
+                    macro_form: true,
+                },
             });
         });
         let Some((_, inner, after)) = tag else { break };
         if let Ok(effect) = serde_json::from_str::<Value>(inner.trim()) {
             let mut push = |key: &String, op| {
                 if valid_key(key) {
-                    out.push(Change {
-                        key: key.clone(),
-                        op,
-                        macro_form: false,
+                    out.push(SpannedChange {
+                        start_byte: offset + before.len(),
+                        end_byte: body.len() - after.len(),
+                        change: Change {
+                            key: key.clone(),
+                            op,
+                            macro_form: false,
+                        },
                     });
                 }
             };
@@ -376,7 +425,7 @@ pub fn strip_variables(body: &str) -> String {
         out.push_str(&rest[..=lt]);
         i += lt + 1;
     }
-    let clean = take_macros(&out, |_, _| {});
+    let clean = take_macros(&out, |_, _, _, _| {});
     if changed {
         clean.trim_end().to_owned()
     } else {
@@ -418,6 +467,16 @@ impl VariableState {
     }
     /// `trusted` is the person: no step limit, and every variable is writable.
     pub fn apply(&mut self, change: &Change, trusted: bool) -> Option<Applied> {
+        self.apply_checked(change, trusted)
+            .filter(|a| a.from.as_ref() != Some(&a.to))
+    }
+
+    /// Unlike apply(), distinguish a valid same-value write (which can change provenance)
+    /// from a rejected operation.
+    pub fn apply_checked(&mut self, change: &Change, trusted: bool) -> Option<Applied> {
+        if !valid_key(&change.key) {
+            return None;
+        }
         let def = self.defs.get(&change.key);
         let allowed = trusted || def.map_or(change.macro_form, |d| d.ai_write);
         if !allowed
@@ -449,10 +508,9 @@ impl VariableState {
                 .min(def.max.unwrap_or(f64::MAX));
             to = number(n)?;
         }
-        if from.as_ref() == Some(&to) {
-            return None;
+        if from.as_ref() != Some(&to) {
+            self.values.insert(change.key.clone(), to.clone());
         }
-        self.values.insert(change.key.clone(), to.clone());
         Some(Applied {
             key: change.key.clone(),
             from,
@@ -516,7 +574,7 @@ impl VariableState {
                 out.push_str(&self.get(key.trim()).map(|v| text(&v)).unwrap_or_default());
             } else {
                 let mut changes = vec![];
-                let left = take_macros(&whole, |key, op| {
+                let left = take_macros(&whole, |key, op, _, _| {
                     changes.push(Change {
                         key: key.to_owned(),
                         op,

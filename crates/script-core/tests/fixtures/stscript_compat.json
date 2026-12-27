@@ -1,0 +1,42 @@
+[
+  {
+    "code": "/add 2 3 | /mul {{pipe}} 6 | /div {{pipe}} 2 | /sub {{pipe}} 5",
+    "pipe": "10"
+  },
+  {
+    "code": "/min [2,8,3] | /max {{pipe}} 4",
+    "pipe": "4"
+  },
+  {
+    "code": "/let i 0 | /while left=i rule=lt right=3 {: /add i 1 | /var key=i {{pipe}} :} | /var i",
+    "pipe": "3"
+  },
+  {
+    "code": "/if left=3 rule=lt right=1 {: /add 1 :} else={: /mul 3 3 :}",
+    "pipe": "9"
+  },
+  {
+    "code": "/add 4 || /if left={{pipe}} right=\"\" {: /add 7 :}",
+    "pipe": "7"
+  },
+  {
+    "code": "/setvar key=hp 1 | /incvar hp | /addvar key=hp 4 | /decvar hp | /getvar hp",
+    "pipe": "5"
+  },
+  {
+    "code": "/let key=step {: /add 1 4 :}() | /var step",
+    "pipe": "5"
+  },
+  {
+    "code": "/roll 2d1+3",
+    "pipe": "5"
+  },
+  {
+    "code": "/setvar key=hp 1 | /if left=hp right=1 {: /getvar hp | /add {{pipe}} 2 :}",
+    "pipe": "3"
+  },
+  {
+    "code": "/var title hello | /var title | /setvar key=greeting | /addvar key=greeting \" world\"",
+    "pipe": "hello world"
+  }
+]

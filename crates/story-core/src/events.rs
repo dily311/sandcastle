@@ -198,7 +198,68 @@ pub fn snapshot(tx: &Transaction<'_>, target: &str, e: &EventRecord) -> Result<(
     Ok(())
 }
 const NO_SWIPE: StoryCoreError = StoryCoreError::Domain("SWIPE_NOT_FOUND");
+pub fn literal_draft(meta: &str) -> bool {
+    serde_json::from_str::<serde_json::Value>(meta).is_ok_and(|v| v["literalDraft"] == true)
+}
+
+fn body_metadata(e: &EventRecord, op: &EventMutation) -> Result<Option<String>> {
+    use serde_json::{json, Value};
+    let mut meta: Value = serde_json::from_str(&e.meta_json).map_err(|_| INVALID)?;
+    match op {
+        EventMutation::AppendContinuation {
+            combined_body,
+            trim_prev_bytes,
+        } => {
+            let prev = e.body.len().checked_sub(*trim_prev_bytes).ok_or(INVALID)?;
+            let prefix = e.body.get(..prev).ok_or(INVALID)?;
+            if e.kind != "assistant"
+                || meta["literalDraft"] == true
+                || !combined_body.starts_with(prefix)
+            {
+                return Err(INVALID);
+            }
+            let map = meta.as_object_mut().ok_or(INVALID)?;
+            let effects = map.remove("scriptEffects").unwrap_or(json!([]));
+            let segments = map
+                .entry("continuationJournal")
+                .or_insert_with(|| json!([{"bodyEndByte":prev,"scriptEffects":effects}]))
+                .as_array_mut()
+                .ok_or(INVALID)?;
+            for seg in segments.iter_mut() {
+                let end = seg["bodyEndByte"].as_u64().ok_or(INVALID)?.min(prev as u64);
+                if !prefix.is_char_boundary(end as usize) {
+                    return Err(INVALID);
+                }
+                seg["bodyEndByte"] = end.into();
+            }
+            segments.push(json!({"bodyEndByte":combined_body.len(),"scriptEffects":[]}));
+        }
+        EventMutation::EditBody(_) if meta["continuationJournal"].is_array() => {
+            let segments = meta
+                .as_object_mut()
+                .and_then(|m| m.remove("continuationJournal"))
+                .ok_or(INVALID)?;
+            let effects = segments
+                .as_array()
+                .into_iter()
+                .flatten()
+                .flat_map(|seg| seg["scriptEffects"].as_array().into_iter().flatten())
+                .cloned()
+                .collect();
+            meta["scriptEffects"] = Value::Array(effects);
+        }
+        _ => return Ok(None),
+    }
+    let encoded = meta.to_string();
+    validate_reserved_event_meta(&e.channel, &e.kind, &encoded)?;
+    Ok(Some(encoded))
+}
+
 pub enum EventMutation {
+    AppendContinuation {
+        combined_body: String,
+        trim_prev_bytes: usize,
+    },
     EditBody(String),
     EditMeta(String),
     SelectSwipe(u32),
@@ -309,6 +370,20 @@ pub fn prompt_meta_changed(old: &str, new: &str) -> bool {
     !matches!((inputs(old), inputs(new)), (Some(a), Some(b)) if a == b)
 }
 
+fn preserve_children(tx: &Transaction<'_>, id: &str, e: &EventRecord) -> Result<()> {
+    let mut children = tx.prepare(
+        "SELECT id FROM story s WHERE parent_id=?1 AND fork_seq>=?2 AND purged=0
+ AND NOT EXISTS(SELECT 1 FROM event WHERE story_id=s.id AND seq=?2)",
+    )?;
+    let ids = children
+        .query_map(params![id, e.seq], |r| r.get::<_, String>(0))?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    for child in ids {
+        snapshot(tx, &child, e)?;
+    }
+    Ok(())
+}
+
 /// Return the context only when the caller needs to run the after-hook.
 fn change_one<'a>(
     tx: &Transaction<'_>,
@@ -321,6 +396,14 @@ fn change_one<'a>(
     if e.purged || (e.deleted && !matches!(op, EventMutation::Purge)) {
         return Err(EVENT_NOT_FOUND);
     }
+    let body_meta = if matches!(
+        op,
+        EventMutation::EditBody(_) | EventMutation::AppendContinuation { .. }
+    ) {
+        body_metadata(&e, &op)?
+    } else {
+        None
+    };
     let swipes = library::installed(tx)?;
     let selected = if let EventMutation::SelectSwipe(index) = op {
         if !swipes {
@@ -339,16 +422,7 @@ fn change_one<'a>(
         None
     };
     let new_rev = bump_revision(tx)?;
-    let mut children = tx.prepare(
-        "SELECT id FROM story s WHERE parent_id=?1 AND fork_seq>=?2 AND purged=0
- AND NOT EXISTS(SELECT 1 FROM event WHERE story_id=s.id AND seq=?2)",
-    )?;
-    let ids = children
-        .query_map(params![id, seq], |r| r.get::<_, String>(0))?
-        .collect::<rusqlite::Result<Vec<_>>>()?;
-    for child in ids {
-        snapshot(tx, &child, &e)?;
-    }
+    preserve_children(tx, id, &e)?;
     let is_delete = matches!(op, EventMutation::SoftDelete | EventMutation::Purge);
     let ctx = MutationContext {
         branch_id: id,
@@ -360,7 +434,11 @@ fn change_one<'a>(
         // Extraction fingerprints cover source scope and story text, not
         // metadata. Keep this in sync with the merge path and select_span.
         EventMutation::EditMeta(meta) => (false, prompt_meta_changed(&e.meta_json, meta)),
-        EventMutation::EditBody(body) => (hook.before_body_edit(tx, &ctx, &e, body)?, true),
+        EventMutation::EditBody(body)
+        | EventMutation::AppendContinuation {
+            combined_body: body,
+            ..
+        } => (hook.before_body_edit(tx, &ctx, &e, body)?, true),
         EventMutation::SelectSwipe(_) => {
             let body = selected.as_deref().ok_or(NO_SWIPE)?;
             (hook.before_body_edit(tx, &ctx, &e, body)?, true)
@@ -377,9 +455,12 @@ fn change_one<'a>(
         erase_events(tx, id, (seq, seq))?;
     } else {
         with_new_version(tx, id, seq, || {
-            let mut next_meta: Option<String> = None;
+            let mut next_meta = body_meta;
             let body = match op {
-                EventMutation::EditBody(b) => {
+                EventMutation::EditBody(b)
+                | EventMutation::AppendContinuation {
+                    combined_body: b, ..
+                } => {
                     if swipes {
                         tx.execute(
                             "UPDATE event_swipes SET body=? WHERE story_id=? AND seq=? AND is_active=1",
@@ -462,6 +543,8 @@ fn meta_of_try(
     for (current, other) in [
         ("reasoning", "otherReasoning"),
         ("recalled", "otherRecalled"),
+        ("scriptEffects", "otherScriptEffects"),
+        ("continuationJournal", "otherContinuationJournal"),
     ] {
         let shown = meta.remove(current);
         if let Some(next) = swap(&mut meta, other, shown) {
@@ -1110,18 +1193,19 @@ pub fn append_swipe(
     if existing.deleted || existing.purged {
         return Err(EVENT_NOT_FOUND);
     }
+    if literal_draft(&existing.meta_json) {
+        return Err(INVALID);
+    }
     if !library::installed(tx)? {
         let updated = mutate_event(tx, hook, story_id, seq, EventMutation::EditBody(new_body))?;
         return Ok((updated, 0));
     }
-    // Materialize CoW snapshot on `story_id` first if inherited, preserving parent's swipes untouched.
-    let updated = mutate_event(
-        tx,
-        hook,
-        story_id,
-        seq,
-        EventMutation::EditBody(existing.body.clone()),
-    )?;
+    // Freeze inherited versions before inserting any swipe. Only selection edits the event.
+    preserve_children(tx, story_id, &existing)?;
+    if existing.owner_story_id != story_id {
+        snapshot(tx, story_id, &existing)?;
+    }
+    let updated = existing;
     let count: i64 = tx.query_row(
         "SELECT count(*) FROM event_swipes WHERE story_id = ?1 AND seq = ?2",
         params![story_id, seq],
@@ -1480,7 +1564,8 @@ pub fn ensure_user_event(
         }
         input.audience_ids.sort();
         input.audience_ids.dedup();
-        if e.channel != input.channel
+        if literal_draft(&e.meta_json) != input.meta_json.as_deref().is_some_and(literal_draft)
+            || e.channel != input.channel
             || e.actor_id != input.actor_id
             || e.body != input.body
             || e.kind != input.kind

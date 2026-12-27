@@ -39,6 +39,7 @@ fn input(id: &str) -> GenerateTaskSpecV1 {
         profile_id: "p".into(),
         speaker_ids: vec!["y".into(), "m".into()],
         audience_ids: vec!["m".into(), "y".into()],
+        user_message_literal: false,
         user_message_body: Some("hello".into()),
         group_secret_filter: false,
         model_override: None,
@@ -821,6 +822,7 @@ async fn live_vertex_gemini_3_8_flash_end_to_end() {
         model_override: None,
         speaker_ids: vec!["yuna".into()],
         audience_ids: vec!["me".into(), "yuna".into()],
+        user_message_literal: false,
         user_message_body: Some("안녕! 다른 말 없이 '샌드캐슬 v3 버텍스 연결 성공'이라고 한 줄만 답해줘.".into()),
         user_actor_id: Some("me".into()),
         group_secret_filter: false,
@@ -904,4 +906,85 @@ async fn live_vertex_gemini_3_8_flash_end_to_end() {
     assert!(progress_count.load(Ordering::SeqCst) > 0, "expected SSE streaming progress events");
     assert!(assistant_body.as_deref().is_some_and(|s| !s.trim().is_empty()));
     assert!(ledger_summary.starts_with("settled "));
+}
+
+#[tokio::test]
+async fn script_literal_is_pinned_in_envelopes_and_request_reuse() {
+    let env = Env::new(None).await;
+    let mut spec = input("literal-reuse");
+    spec.user_message_literal = true;
+    let json = serde_json::to_string(&spec).unwrap();
+    let (version, body) = task_envelope::encode(&env.store, json).unwrap();
+    let decoded = task_envelope::decode(version, &body).unwrap().1;
+    let mut spec: GenerateTaskSpecV1 = serde_json::from_str(&decoded).unwrap();
+    assert!(spec.user_message_literal);
+    env.store
+        .db
+        .execute_write(move |tx| {
+            ensure(tx, &spec)?;
+            ensure(tx, &spec)?;
+            assert!(s::literal_draft(&s::winner(tx, "s", 1)?.meta_json));
+            spec.user_message_literal = false;
+            assert!(ensure(tx, &spec).is_err());
+            assert!(
+                !serde_json::from_str::<GenerateTaskSpecV1>(&serde_json::to_string(&spec).unwrap())
+                    .unwrap()
+                    .user_message_literal
+            );
+            Ok(())
+        })
+        .await
+        .unwrap();
+    env.close().await;
+}
+
+#[tokio::test]
+async fn script_literal_writer_never_extracts_notes_or_recall() {
+    let env = Env::new(None).await;
+    env.store
+        .db
+        .execute_write(|tx| {
+            let f = s::VisibilityFence::capture(tx)?;
+            for kind in ["user", "assistant", "system", "variables"] {
+                let msg = ipc::SendUserMessageInputV1 {
+                    story_id: "s".into(),
+                    channel: "scene".into(),
+                    kind: kind.into(),
+                    actor_id: (kind == "assistant").then(|| "y".into()),
+                    audience_ids: vec!["y".into(), "m".into()],
+                    attachments: vec![],
+                    literal_draft: true,
+                    body: "Hi <note kind='goal' key='p'>no</note><recall>no</recall>{{setvar::secret::1}}".into(),
+                    expected_visibility_epoch: f.visibility_epoch.unwrap().to_string(),
+                    expected_restore_generation: f.restore_generation.unwrap().to_string(),
+                };
+                if kind == "variables" {
+                    assert!(msg.execute(tx).is_err());
+                    continue;
+                }
+                let e = msg.execute(tx)?;
+                assert!(s::literal_draft(&e.meta_json));
+                assert_eq!(memory_core::apply_event_notes(tx, &e)?, 0);
+                assert!(prompt::recall_request(&e).is_none());
+                let e = s::mutate_event(
+                    tx,
+                    &memory_core::MemoryMutationHook,
+                    "s",
+                    e.seq,
+                    s::EventMutation::EditBody(format!("more {}", e.body)),
+                )?;
+                assert!(prompt::recall_request(&e).is_none());
+            }
+            assert_eq!(tx.query_row("SELECT count(*) FROM short_term_notes", [], |r| r.get::<_, i64>(0))?, 0);
+            assert!(
+                crate::variables::replay_for_viewers(tx, "s", &[], crate::variables::VisibilityScope::SceneAll, None)?
+                    .state
+                    .values
+                    .is_empty()
+            );
+            Ok(())
+        })
+        .await
+        .unwrap();
+    env.close().await;
 }
