@@ -58,13 +58,13 @@
 
 <style>
 	p {
-		color: var(--text-secondary);
-		font-size: var(--fs-secondary);
+		color: var(--color-text-soft);
+		font: var(--text-body);
 	}
 	ul {
 		display: grid;
 		grid-template-columns: repeat(auto-fill, minmax(17rem, 1fr));
-		gap: var(--space-2);
+		gap: var(--space-8);
 		margin: 0;
 		padding: 0;
 		list-style: none;
@@ -72,10 +72,11 @@
 	li {
 		display: flex;
 		align-items: center;
-		gap: var(--space-2);
-		padding: var(--space-2);
-		border-radius: var(--radius-sm);
-		background: var(--bg-sunken);
+		gap: var(--space-8);
+		padding: var(--space-8);
+		border-radius: var(--radius-control);
+		background-color: var(--color-card);
+		--color-input: var(--color-input-card);
 	}
 	.picture :global(img) {
 		width: 4rem;
@@ -86,15 +87,15 @@
 		display: flex;
 		flex: 1;
 		flex-direction: column;
-		gap: 0.25rem;
+		gap: var(--space-4);
 		min-width: 0;
 	}
 	input {
 		width: 100%;
-		padding: 0.25rem var(--space-2);
+		padding: var(--space-4) var(--space-8);
 		border: 0;
-		border-radius: 0.375rem;
-		background: var(--bg-main);
-		font-size: var(--fs-secondary);
+		border-radius: var(--radius-small);
+		background: var(--color-input-card);
+		font: var(--text-body);
 	}
 </style>

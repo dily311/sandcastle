@@ -33,14 +33,14 @@
 		display: flex;
 		align-items: center;
 		align-self: flex-end;
-		gap: 0.25rem;
-		margin-top: calc(-1 * var(--space-3));
-		color: var(--text-secondary);
-		font-size: var(--fs-caption);
+		gap: var(--space-4);
+		margin-top: calc(-1 * var(--space-12));
+		color: var(--color-text-soft);
+		font: var(--text-caption);
 		font-variant-numeric: tabular-nums;
 	}
 	div > :global(button) {
 		width: 2rem;
-		height: 2rem;
+		height: var(--height-control);
 	}
 </style>

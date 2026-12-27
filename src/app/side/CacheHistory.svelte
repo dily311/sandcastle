@@ -28,17 +28,17 @@
 
 <style>
 	details {
-		margin-top: var(--space-2);
-		padding-top: var(--space-2);
-		border-top: 1px solid var(--bg-active);
-		color: var(--text-secondary);
-		font-size: var(--fs-caption);
+		margin-top: var(--space-8);
+		padding-top: var(--space-8);
+		border-top: var(--stroke-thin) solid var(--color-line);
+		color: var(--color-text-soft);
+		font: var(--text-caption);
 	}
 	summary {
 		display: flex;
 		align-items: center;
-		gap: 0.25rem;
-		min-height: 1.5rem;
+		gap: var(--space-4);
+		min-height: var(--height-control-small);
 		list-style: none;
 		cursor: pointer;
 	}
@@ -55,37 +55,37 @@
 		margin-left: auto;
 	}
 	b {
-		color: var(--text-primary);
-		font-size: var(--fs-secondary);
+		color: var(--color-text);
+		font: var(--text-body-strong);
 	}
 	.bars {
 		display: flex;
 		align-items: flex-end;
-		gap: 0.25rem;
+		gap: var(--space-4);
 		height: 2.75rem;
-		margin: var(--space-2) 0;
+		margin: var(--space-8) 0;
 	}
 	.bar {
 		display: flex;
 		flex: 0 1 1.5rem;
 		align-items: flex-end;
 		overflow: hidden;
-		border-radius: 0.1875rem;
-		background: var(--bg-active);
+		border-radius: var(--radius-small);
+		background: var(--color-line);
 	}
 	.bar .cached {
 		width: 100%;
 	}
 	.cached {
-		background: var(--good);
+		background: var(--color-green-fill);
 	}
 	.fresh {
-		background: var(--bg-active);
+		background: var(--color-line);
 	}
 	ul {
 		display: flex;
-		gap: var(--space-3);
-		margin: 0 0 0.25rem;
+		gap: var(--space-12);
+		margin: 0 0 var(--space-4);
 		padding: 0;
 		list-style: none;
 	}

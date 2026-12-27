@@ -140,7 +140,7 @@ function mockStory(id: string, title = "Mock Story", metaJson = "{}"): StoryReco
 export function createStage12MockHandlers(requireStoryReady: () => void): Stage12Commands {
 	let settings: AppSettingsV1_Serialize = {
 		language: "ko",
-		theme: "sketchbook",
+		theme: "butter",
 		disguiseTheme: "kakao",
 		textLook: { size: null, width: null, line: null, serif: false },
 		messageLook: { style: "theme", characterFace: "circle", personaFace: "circle", showTime: true, showNumber: true, showTokens: false },

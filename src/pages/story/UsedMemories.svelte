@@ -46,7 +46,7 @@
 	ul {
 		display: flex;
 		flex-direction: column;
-		gap: var(--space-2);
+		gap: var(--space-8);
 		max-height: 50vh;
 		margin: 0;
 		padding: 0;
@@ -58,24 +58,24 @@
 		display: flex;
 		flex-direction: column;
 		width: 100%;
-		padding: var(--space-2) var(--space-3);
+		padding: var(--space-8) var(--space-12);
 		border: 0;
-		border-radius: var(--radius-sm);
-		background: var(--bg-sunken);
+		border-radius: var(--radius-control);
+		background: var(--color-card);
 		color: inherit;
 		font: inherit;
-		font-size: var(--fs-secondary);
+		font: var(--text-body);
 		text-align: left;
 	}
 	li > button {
 		cursor: pointer;
 	}
 	li > button:hover {
-		background: var(--bg-hover);
+		background-image: linear-gradient(var(--color-hover) 0 0);
 	}
 	small,
 	p {
-		color: var(--text-secondary);
-		font-size: var(--fs-caption);
+		color: var(--color-text-soft);
+		font: var(--text-caption);
 	}
 </style>

@@ -15,7 +15,7 @@ const facesOf = (item: Item): Face[] => {
 		return [];
 	}
 };
-const places = { appFontId: ["--font-ui", "--font-heading"], textFontId: ["--font-story"], monoFontId: ["--font-mono"] } as const;
+const places = { appFontId: ["--font-ui"], textFontId: ["--font-story"], monoFontId: ["--font-code"] } as const;
 
 /** Puts the person's own fonts in place of the built-in ones. */
 export function createFonts(library: Library, files: ReturnType<typeof createPictures>) {
@@ -42,7 +42,7 @@ export function createFonts(library: Library, files: ReturnType<typeof createPic
 				const item = library.get(settings[id]);
 				if (item) await load(item);
 				for (const name of places[id]) {
-					if (item) document.documentElement.style.setProperty(name, `${JSON.stringify(item.name)}, "Pretendard Variable", system-ui, sans-serif`);
+					if (item) document.documentElement.style.setProperty(name, `${JSON.stringify(item.name)}, "IBM Plex Sans KR", system-ui, sans-serif`);
 					else if (id === "textFontId" && settings.textLook.serif) document.documentElement.style.setProperty(name, "var(--font-serif)");
 					else document.documentElement.style.removeProperty(name);
 				}

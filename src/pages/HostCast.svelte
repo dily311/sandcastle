@@ -121,21 +121,20 @@
 	.fields {
 		display: flex;
 		flex-direction: column;
-		gap: var(--space-3);
+		gap: var(--space-12);
 	}
 	h2 {
-		font-size: var(--fs-subsection-heading);
-		font-weight: var(--fw-heavy);
+		font: var(--text-section);
 	}
 	p,
 	small {
-		color: var(--text-secondary);
-		font-size: var(--fs-caption);
+		color: var(--color-text-soft);
+		font: var(--text-caption);
 	}
 	ul {
 		display: flex;
 		flex-direction: column;
-		gap: var(--space-1);
+		gap: var(--space-4);
 		margin: 0;
 		padding: 0;
 		list-style: none;
@@ -143,9 +142,10 @@
 	li {
 		display: flex;
 		align-items: flex-start;
-		padding: var(--space-2);
-		border-radius: var(--radius-sm);
-		background: var(--bg-sunken);
+		padding: var(--space-8);
+		border-radius: var(--radius-control);
+		background-color: var(--color-card);
+		--color-input: var(--color-input-card);
 	}
 	details {
 		flex: 1;
@@ -154,7 +154,7 @@
 	summary {
 		display: flex;
 		align-items: center;
-		gap: var(--space-3);
+		gap: var(--space-12);
 		cursor: pointer;
 	}
 	summary small {
@@ -163,20 +163,19 @@
 		white-space: nowrap;
 	}
 	.fields {
-		padding: var(--space-3) 0 var(--space-1);
-		--field: var(--bg-main);
+		padding: var(--space-12) 0 var(--space-4);
 	}
 	.row {
 		display: flex;
 		align-items: center;
 		justify-content: space-between;
-		font-size: var(--fs-secondary);
+		font: var(--text-body);
 	}
 	.actions,
 	.end {
 		display: flex;
 		flex-wrap: wrap;
-		gap: var(--space-2);
+		gap: var(--space-8);
 	}
 	.end {
 		justify-content: flex-end;
@@ -184,17 +183,17 @@
 	.picks {
 		display: flex;
 		flex-direction: column;
-		gap: var(--space-2);
+		gap: var(--space-8);
 		max-height: 20rem;
 		overflow-y: auto;
 	}
 	.picks label {
 		display: flex;
 		align-items: center;
-		gap: var(--space-2);
-		font-size: var(--fs-secondary);
+		gap: var(--space-8);
+		font: var(--text-body);
 	}
 	.off {
-		opacity: 0.6;
+		opacity: var(--opacity-off);
 	}
 </style>

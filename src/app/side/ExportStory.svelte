@@ -43,25 +43,25 @@
 	}
 	.split > :global(button.primary) {
 		flex: 1;
-		min-height: 2.25rem;
-		border-radius: var(--radius-sm) 0 0 var(--radius-sm);
+		min-height: var(--height-property);
+		border-radius: var(--radius-control) 0 0 var(--radius-control);
 	}
 	.split > :global(button[aria-haspopup]) {
 		width: 2.5rem;
-		height: 2.25rem;
-		border-radius: 0 var(--radius-sm) var(--radius-sm) 0;
-		background: var(--accent);
-		color: var(--accent-contrast);
+		height: var(--height-property);
+		border-radius: 0 var(--radius-control) var(--radius-control) 0;
+		background: var(--color-accent);
+		color: var(--color-on-accent);
 	}
 	label {
 		display: flex;
 		align-items: center;
-		gap: var(--space-2);
-		margin-top: var(--space-2);
-		font-size: var(--fs-secondary);
+		gap: var(--space-8);
+		margin-top: var(--space-8);
+		font: var(--text-body);
 	}
 	p {
-		color: var(--text-secondary);
-		font-size: var(--fs-caption);
+		color: var(--color-text-soft);
+		font: var(--text-caption);
 	}
 </style>

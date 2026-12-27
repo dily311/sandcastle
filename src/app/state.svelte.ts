@@ -9,6 +9,7 @@ import type {
 	PersonRecordV1_Serialize as Person,
 	StoryRecordV1_Serialize as Story,
 } from "$/lib/bindings";
+import { DEFAULT_THEME } from "$/lib/design/themes";
 import type { TaskTransport } from "$/lib/ipc/transport";
 import { createTaskStore } from "$/lib/taskStore.svelte";
 import { t } from "$/i18n/index.svelte";
@@ -800,7 +801,7 @@ export function createApp(transport: TaskTransport) {
 			return made;
 		},
 		async removeTheme(id: string) {
-			if (settings?.theme === id) await this.change({ theme: "sketchbook" });
+			if (settings?.theme === id) await this.change({ theme: DEFAULT_THEME });
 			if (settings?.disguiseTheme === id) await this.change({ disguiseTheme: MESSENGER });
 			await library.remove(id);
 			setOwnThemes(library.all("theme"));

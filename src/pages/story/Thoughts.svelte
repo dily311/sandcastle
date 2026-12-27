@@ -20,26 +20,26 @@
 
 <style>
 	details {
-		margin-bottom: var(--space-2);
-		color: var(--text-secondary);
+		margin-bottom: var(--space-8);
+		color: var(--color-text-soft);
 	}
 	summary {
 		display: inline-flex;
 		align-items: center;
-		gap: var(--space-1);
-		min-height: 1.75rem;
-		font-size: var(--fs-secondary);
+		gap: var(--space-4);
+		min-height: var(--height-pill);
+		font: var(--text-body);
 		cursor: pointer;
 	}
-	details:not([open]) > summary :global(svg) {
+	details:not([open]) > summary :global(.icon) {
 		transform: rotate(-90deg);
 	}
 	p {
 		max-height: 16rem;
-		padding-left: var(--space-3);
+		padding-left: var(--space-12);
 		overflow-y: auto;
-		border-left: 2px solid var(--bg-active);
-		font-size: var(--fs-secondary);
+		border-left: var(--stroke-thick) solid var(--color-line);
+		font: var(--text-body);
 		white-space: pre-wrap;
 		overflow-wrap: anywhere;
 		user-select: text;

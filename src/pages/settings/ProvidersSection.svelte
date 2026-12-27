@@ -40,15 +40,14 @@
 
 <style>
 	.badge {
-		margin-right: var(--space-2);
-		padding: 0.125rem 0.375rem;
-		border-radius: 0.25rem;
-		background: var(--accent-soft);
-		font-size: var(--fs-caption);
-		font-weight: var(--fw-medium);
+		margin-right: var(--space-8);
+		padding: var(--space-2) var(--space-6);
+		border-radius: var(--radius-small);
+		background: var(--color-accent-soft);
+		font: var(--text-caption-medium);
 	}
 	p {
-		color: var(--text-secondary);
-		font-size: var(--fs-secondary);
+		color: var(--color-text-soft);
+		font: var(--text-body);
 	}
 </style>

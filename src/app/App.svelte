@@ -106,21 +106,18 @@
 		padding: var(--safe-top) var(--safe-right) var(--safe-bottom) var(--safe-left);
 	}
 	code {
-		font-size: var(--fs-caption);
+		font: var(--text-caption);
 		user-select: text;
 	}
 	.diagnostics {
 		height: 100%;
 		padding: var(--safe-top) var(--safe-right) var(--safe-bottom) var(--safe-left);
 		overflow-y: auto;
-		background: #121318;
-		color: #e6e8ef;
-		color-scheme: dark;
 	}
 	.back {
-		padding: var(--space-2);
+		padding: var(--space-8);
 	}
 	.back :global(button) {
-		color: var(--text-primary);
+		color: var(--color-text);
 	}
 </style>

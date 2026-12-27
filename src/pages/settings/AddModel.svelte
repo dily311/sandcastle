@@ -56,20 +56,19 @@
 	.add {
 		display: flex;
 		flex-direction: column;
-		gap: var(--space-3);
-		--field: var(--bg-sunken);
+		gap: var(--space-12);
 	}
 	div > div {
 		display: grid;
 		grid-template-columns: 1fr 1fr;
-		gap: var(--space-2);
+		gap: var(--space-8);
 	}
 	.add .actions {
 		display: flex;
 		justify-content: flex-end;
 	}
 	p {
-		color: var(--text-secondary);
-		font-size: var(--fs-caption);
+		color: var(--color-text-soft);
+		font: var(--text-caption);
 	}
 </style>

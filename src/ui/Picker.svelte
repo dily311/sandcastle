@@ -42,11 +42,12 @@
 		<span class="now">{current?.label ?? t("side.none")}</span>
 	{/snippet}
 	{#snippet children(close)}
-		<label class="search"><Icon name="search" small /><input type="search" data-first aria-label={t("common.search")} placeholder={t("common.search")} autocomplete="off" bind:value={query} /></label>
+		<label class="search sc-field"><Icon name="search" small /><input type="search" data-first aria-label={t("common.search")} placeholder={t("common.search")} autocomplete="off" bind:value={query} /></label>
 		<div role="listbox" aria-label={label}>
 			{#each found as option (option.value)}
 				<button
 					type="button"
+					class="sc-press sc-press-inset"
 					role="option"
 					aria-selected={option.value === value}
 					onclick={() => {
@@ -76,50 +77,38 @@
 	}
 	.search {
 		position: sticky;
-		z-index: 1;
+		z-index: var(--layer-content);
 		top: 0;
 		display: flex;
 		align-items: center;
-		gap: var(--space-2);
-		height: 2.25rem;
-		padding: 0 var(--space-2);
-		border-radius: var(--radius-sm);
-		background: var(--bg-sunken);
-		color: var(--text-secondary);
+		gap: var(--space-8);
+		min-height: var(--height-control);
+		padding: 0 var(--space-10);
+		border-radius: var(--radius-control);
+		background-color: var(--color-input);
+		color: var(--color-text-faint);
 	}
 	.search input {
 		flex: 1;
 		min-width: 0;
-		padding: 0;
-		border: 0;
 		outline: 0;
-		background: transparent;
-		color: var(--text-primary);
-		font-size: var(--fs-secondary);
+		color: var(--color-text);
 	}
 	[role="listbox"] {
-		padding-top: 0.25rem;
+		padding-top: var(--space-4);
 	}
 	[role="option"] {
 		display: flex;
 		align-items: center;
-		gap: var(--space-2);
+		gap: var(--space-8);
 		width: 100%;
-		min-height: 2.25rem;
-		padding: 0.25rem var(--space-2);
-		border: 0;
-		border-radius: var(--radius-sm);
-		background: transparent;
-		font-size: var(--fs-secondary);
-		text-align: left;
-	}
-	[role="option"]:hover,
-	[role="option"]:focus-visible {
-		background: var(--bg-hover);
+		min-height: var(--height-row);
+		padding: 0 var(--space-8);
+		border-radius: var(--radius-control);
+		padding-block: var(--space-4);
 	}
 	[aria-selected="true"] {
-		background: var(--bg-active);
-		font-weight: var(--fw-bold);
+		font: var(--text-body-medium);
 	}
 	.text {
 		display: flex;
@@ -130,11 +119,10 @@
 	}
 	small,
 	p {
-		color: var(--text-secondary);
-		font-size: var(--fs-caption);
-		font-weight: var(--fw-regular);
+		color: var(--color-text-soft);
+		font: var(--text-caption);
 	}
 	p {
-		padding: var(--space-2);
+		padding: var(--space-8);
 	}
 </style>

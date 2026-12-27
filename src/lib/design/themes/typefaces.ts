@@ -1,0 +1,23 @@
+/** Every font a theme names, except the two of Noto: they are 21 MB, and most systems have them. */
+import "@fontsource/ibm-plex-sans-kr/400.css";
+import "@fontsource/ibm-plex-sans-kr/500.css";
+import "@fontsource/ibm-plex-sans-kr/700.css";
+import "@fontsource/gowun-batang/400.css";
+import "@fontsource/gowun-batang/700.css";
+import "@fontsource/ibm-plex-mono/400.css";
+import "@fontsource/inter/400.css";
+import "@fontsource/inter/500.css";
+import "@fontsource/inter/700.css";
+import "@fontsource/inter/900.css";
+import "@fontsource/gowun-dodum/400.css";
+import "@fontsource/nanum-myeongjo/700.css";
+import "@fontsource/nanum-myeongjo/800.css";
+import "@fontsource/orbit/400.css";
+import "@fontsource/pt-sans/400.css";
+import "@fontsource/pt-sans/700.css";
+import "@fontsource/nanum-brush-script/400.css";
+import "@fontsource/mrs-saint-delafield/400.css";
+import "@fontsource/bodoni-moda/400.css";
+import "@fontsource/diphylleia/400.css";
+import "@fontsource/hahmlet/900.css";
+import "@fontsource/special-elite/400.css";

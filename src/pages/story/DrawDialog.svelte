@@ -49,15 +49,15 @@
 	form {
 		display: flex;
 		flex-direction: column;
-		gap: var(--space-3);
+		gap: var(--space-12);
 	}
 	p {
-		color: var(--text-secondary);
-		font-size: var(--fs-caption);
+		color: var(--color-text-soft);
+		font: var(--text-caption);
 	}
 	div {
 		display: flex;
 		justify-content: flex-end;
-		gap: var(--space-2);
+		gap: var(--space-8);
 	}
 </style>

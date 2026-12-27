@@ -1,0 +1,28 @@
+# 디자인
+
+샌드캐슬 디자인 시스템(`desgin/sandcastle-design-system.zip`)에서 앱에 옮긴 것이에요.
+
+| 곳 | 들어 있는 것 |
+|---|---|
+| `tokens/` | `global.css`는 재료, `fixed.css`는 테마가 바꾸지 않는 값, `theme.css`는 테마가 바꾸는 값, `icons.css`는 아이콘, `base.css`는 누름·초점 같은 공통 모양 |
+| `themes/` | 고르는 테마. 기본은 `index.ts`의 `DEFAULT_THEME`(버터). `kakao`는 일코 모드의 테마 |
+| `check/` | 검사 두 개. `pnpm test:run`에서도 돌아요 |
+
+부품은 `src/ui`, 화면 틀은 `src/app`, 화면은 `src/pages`에 있어요. 앱의 글자(ko, en)와 동작을 그대로 쓰려고 부품은 폴더째 넣지 않고 구조와 스타일을 옮겼어요.
+
+## 규칙
+
+- 부품에 색, 시간, 굵기, 레이어를 직접 적지 않아요. `src/ui`에는 크기도 적지 않아요.
+- 화면의 구역은 `data-region`(`nav`, `main`, `panel`, `popover`, `composer`)으로 자기 바탕과 입력칸의 색을 받아요. 카드 안에는 `--color-input: var(--color-input-card)`를 같이 줘요.
+- 누를 수 있는 것은 `sc-press`를 붙이고 `--press-*`만 바꿔요. 올림 색은 반투명이라 바탕색 대신 그 위에 덮어요.
+- 강조색은 주요 버튼, 막대, 읽지 않은 수에만 써요. 고른 카드의 테두리는 글자색이에요.
+- 메시지와 장 머리의 `data-part`는 테마가 자리를 다시 놓을 때 잡는 이름이에요. 지우거나 바꾸면 인쇄물 테마가 깨져요.
+
+## 검사
+
+- `node src/lib/design/check/check-tokens.mjs`: 직접 적은 값, 없는 토큰, 안 쓰는 토큰
+- `node src/lib/design/check/check-contrast.mjs`: 테마마다 글자와 바탕의 대비 4.5:1
+
+## 아직 옮기지 않은 것
+
+게임 모드(`game/`, VN 테마), 메모리 3D 보기와 관계도, 에이전트 탭, 유저 스크립트 화면, 문서, 목록의 카드·목록 전환(`DataBar`), 대화 화면 모양 직접 꾸미기(`themes/style.ts`), 월드인포 페이지, 폰에서 읽을 때 버튼 숨기기. 옮길 때 필요한 토큰은 원본 zip에서 다시 가져와요.

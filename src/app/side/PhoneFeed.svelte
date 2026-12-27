@@ -96,16 +96,15 @@
 		display: flex;
 		flex: 1;
 		flex-direction: column;
-		gap: var(--space-3);
+		gap: var(--space-12);
 		min-height: 0;
 		overflow-y: auto;
-		font-size: var(--fs-secondary);
-		--field: var(--bg-sunken);
+		font: var(--text-body);
 	}
 	form {
 		display: flex;
 		flex-direction: column;
-		gap: var(--space-2);
+		gap: var(--space-8);
 	}
 	.reply {
 		flex-direction: row;
@@ -114,32 +113,32 @@
 	input {
 		width: 100%;
 		min-width: 0;
-		padding: 0.375rem var(--space-3);
+		padding: var(--space-6) var(--space-12);
 		border: 0;
-		border-radius: var(--radius-sm);
-		background: var(--bg-sunken);
+		border-radius: var(--radius-control);
+		background: var(--color-input);
 		resize: vertical;
 	}
 	article {
-		--field: var(--bg-main);
 		display: flex;
 		flex-direction: column;
-		gap: var(--space-2);
-		padding: var(--space-3);
-		border-radius: var(--radius-sm);
-		background: var(--bg-sunken);
+		gap: var(--space-8);
+		padding: var(--space-12);
+		border-radius: var(--radius-control);
+		background-color: var(--color-card);
+		--color-input: var(--color-input-card);
 		overflow-wrap: anywhere;
 	}
 	header,
 	.tools {
 		display: flex;
 		align-items: center;
-		gap: var(--space-2);
+		gap: var(--space-8);
 	}
 	time {
 		margin-left: auto;
-		color: var(--text-secondary);
-		font-size: var(--fs-caption);
+		color: var(--color-text-soft);
+		font: var(--text-caption);
 	}
 	article p {
 		white-space: pre-line;
@@ -147,24 +146,24 @@
 	.tools button {
 		display: inline-flex;
 		align-items: center;
-		gap: 0.25rem;
-		min-height: 1.75rem;
-		padding: 0 var(--space-2);
+		gap: var(--space-4);
+		min-height: var(--height-pill);
+		padding: 0 var(--space-8);
 		border: 0;
-		border-radius: 0.375rem;
+		border-radius: var(--radius-small);
 		background: transparent;
-		color: var(--text-secondary);
-		font-size: var(--fs-caption);
+		color: var(--color-text-soft);
+		font: var(--text-caption);
 	}
 	.tools button:hover {
-		background: var(--bg-hover);
+		background-image: linear-gradient(var(--color-hover) 0 0);
 	}
 	.tools [aria-pressed="true"] {
-		color: var(--red);
+		color: var(--color-red-text);
 	}
 	.none {
 		margin: auto;
-		color: var(--text-secondary);
-		font-size: var(--fs-caption);
+		color: var(--color-text-soft);
+		font: var(--text-caption);
 	}
 </style>

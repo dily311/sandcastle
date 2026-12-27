@@ -60,10 +60,9 @@
 		display: flex;
 		align-items: center;
 		justify-content: space-between;
-		font-size: var(--fs-secondary);
+		font: var(--text-body);
 	}
 	.add {
-		padding: var(--space-2) 0 var(--space-3);
-		--bg-sunken: var(--bg-main);
+		padding: var(--space-8) 0 var(--space-12);
 	}
 </style>

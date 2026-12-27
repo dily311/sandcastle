@@ -38,19 +38,18 @@
 	.people {
 		display: flex;
 		flex-wrap: wrap;
-		gap: var(--space-2);
+		gap: var(--space-8);
 	}
 	.told {
 		display: flex;
 		align-items: center;
 		justify-content: space-between;
-		gap: var(--space-3);
-		font-size: var(--fs-secondary);
-		font-weight: var(--fw-medium);
+		gap: var(--space-12);
+		font: var(--text-body-medium);
 	}
 	p {
-		margin-top: calc(-1 * var(--space-3));
-		color: var(--text-secondary);
-		font-size: var(--fs-caption);
+		margin-top: calc(-1 * var(--space-12));
+		color: var(--color-text-soft);
+		font: var(--text-caption);
 	}
 </style>

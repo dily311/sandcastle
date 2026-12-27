@@ -171,7 +171,7 @@ export function phoneLookOf(story: { metaJson: string } | undefined): PhoneLook 
 	};
 }
 /** What the color of a phone becomes behind words. */
-export const softOf = (color: string) => (color.startsWith("#") ? `color-mix(in srgb, ${color} 35%, var(--bg-main))` : `var(--${color}-soft)`);
+export const softOf = (color: string) => (color.startsWith("#") ? `color-mix(in srgb, ${color} 35%, var(--color-main))` : `var(--color-${color}-soft)`);
 
 export interface PhoneProfile {
 	status: string;

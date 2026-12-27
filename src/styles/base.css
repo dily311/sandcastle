@@ -1,37 +1,18 @@
 :root {
 	/* The system bars overlap the page on phones. */
-	/* How much of the page the keyboard covers. `layout.svelte.ts` measures it. */
-	--keyboard: 0px;
 	--safe-top: env(safe-area-inset-top, 0px);
 	--safe-bottom: env(safe-area-inset-bottom, 0px);
 	--safe-left: env(safe-area-inset-left, 0px);
 	--safe-right: env(safe-area-inset-right, 0px);
 	/* Room for the window buttons, when the page draws them. */
-	--window-bar: 0px;
 	--window-buttons: 0px;
-	/* Sidebar and list rows. */
-	--row-height: 1.875rem;
-	color-scheme: light;
-}
-@media (pointer: coarse) {
-	:root {
-		/* Below --touch-target on purpose: rows span the full width. */
-		--row-height: 2.25rem;
-	}
+	/* Offered in place of the story font of a theme. */
+	--font-serif: 'Gowun Batang', 'Noto Serif KR', Batang, serif;
 }
 :root[data-frameless] {
-	--window-bar: 2rem;
-	--window-buttons: 8.25rem;
-}
-:root[data-mode="dark"] {
-	color-scheme: dark;
+	--window-buttons: var(--width-window);
 }
 
-*,
-*::before,
-*::after {
-	box-sizing: border-box;
-}
 /* Sideways movement belongs to the drawers. It must be on every element, because the browser only
    looks up to the nearest scroller. A part that scrolls sideways sets its own value. */
 :where(*) {
@@ -45,42 +26,20 @@ body,
 }
 body {
 	overflow: hidden;
-	background: var(--bg-app);
-	color: var(--text-primary);
-	font: var(--fs-body) / var(--lh-ui) var(--font-ui);
+	background: var(--color-canvas);
+	color: var(--color-text);
 	/* Korean wraps between words. */
 	word-break: keep-all;
 	overflow-wrap: anywhere;
 	-webkit-text-size-adjust: 100%;
 	-webkit-tap-highlight-color: transparent;
 }
-h1,
-h2,
-h3,
-p {
-	margin: 0;
-}
-button,
-input,
-select,
-textarea {
-	font: inherit;
-	color: inherit;
-}
-button {
+:where(button, select, [type="checkbox"], [type="radio"]) {
 	cursor: pointer;
-}
-a {
-	color: inherit;
-	text-decoration: none;
-}
-:focus-visible {
-	outline: 2px solid var(--focus-ring);
-	outline-offset: 2px;
 }
 :disabled {
 	cursor: default;
-	opacity: var(--disabled-opacity);
+	opacity: var(--opacity-disabled);
 }
 .sr-only {
 	position: absolute;
@@ -90,18 +49,9 @@ a {
 	clip-path: inset(50%);
 	white-space: nowrap;
 }
-@media (prefers-reduced-motion: reduce) {
-	*,
-	*::before,
-	*::after {
-		animation-duration: 0.01ms !important;
-		animation-iteration-count: 1 !important;
-		transition-duration: 0s !important;
-	}
-}
 
 /* Bookmarked words. */
 ::highlight(bookmark) {
-	background-color: var(--accent-soft);
-	color: var(--text-primary);
+	background-color: var(--color-yellow-mark);
+	color: var(--color-text);
 }

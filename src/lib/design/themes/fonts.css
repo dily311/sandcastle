@@ -1,0 +1,27 @@
+/* 갈무리 글꼴(OFL)은 정해진 크기에서만 픽셀이 또렷해요.
+   글자 크기 토큰은 고정이라, 크기 토큰에 맞춰 size-adjust로 늘이거나 줄인 이름을 따로 둬요.
+   갈무리14는 15px, 갈무리11은 12px의 배수에서 또렷해요. */
+@font-face {
+  font-family: 'Galmuri UI'; /* 14px → 15px */
+  src: url('./fonts/Galmuri14.woff2') format('woff2');
+  size-adjust: 107.143%;
+}
+@font-face {
+  font-family: 'Galmuri Story'; /* 16px → 15px */
+  src: url('./fonts/Galmuri14.woff2') format('woff2');
+  size-adjust: 93.75%;
+}
+@font-face {
+  font-family: 'Galmuri Small'; /* 12px 그대로 */
+  src: url('./fonts/Galmuri11.woff2') format('woff2');
+}
+@font-face {
+  font-family: 'Galmuri Small';
+  src: url('./fonts/Galmuri11-Bold.woff2') format('woff2');
+  font-weight: 700;
+}
+@font-face {
+  font-family: 'Galmuri Title'; /* 12, 24, 48, 60px 그대로 */
+  src: url('./fonts/Galmuri11-Bold.woff2') format('woff2');
+  font-weight: 700;
+}

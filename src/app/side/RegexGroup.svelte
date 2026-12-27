@@ -55,16 +55,18 @@
 <style>
 	details {
 		overflow: hidden;
-		border-radius: var(--radius-sm);
-		background: var(--bg-main);
+		border-radius: var(--radius-control);
+		background-color: var(--color-card);
+		--color-input: var(--color-input-card);
 	}
 	summary {
 		display: flex;
 		align-items: center;
-		gap: 0.375rem;
-		padding: var(--space-2);
-		background: var(--bg-active);
-		font-size: var(--fs-caption);
+		gap: var(--space-6);
+		padding: var(--space-8);
+		background: var(--color-selected);
+		color: var(--color-on-selected);
+		font: var(--text-caption);
 		list-style: none;
 		cursor: pointer;
 	}
@@ -75,7 +77,7 @@
 		flex: 1;
 	}
 	small {
-		color: var(--text-secondary);
+		color: var(--color-text-soft);
 		font-variant-numeric: tabular-nums;
 	}
 	.caret {
@@ -86,30 +88,30 @@
 	}
 	ul {
 		margin: 0;
-		padding: 0.25rem;
+		padding: var(--space-4);
 		list-style: none;
 	}
 	li {
 		display: flex;
 		align-items: center;
-		gap: 0.125rem;
-		padding-right: 0.25rem;
-		border-radius: 0.375rem;
+		gap: var(--space-2);
+		padding-right: var(--space-4);
+		border-radius: var(--radius-small);
 	}
 	li:hover,
 	.held {
-		background: var(--bg-hover);
+		background-image: linear-gradient(var(--color-hover) 0 0);
 	}
 	.name {
 		flex: 1;
 		min-width: 0;
 		overflow: hidden;
-		font-size: var(--fs-secondary);
+		font: var(--text-body);
 		text-overflow: ellipsis;
 		white-space: nowrap;
 	}
 	.off {
-		color: var(--text-secondary);
+		color: var(--color-text-soft);
 	}
 	ul li .grip {
 		display: grid;
@@ -118,7 +120,7 @@
 		padding: 0;
 		border: 0;
 		background: transparent;
-		color: var(--text-secondary);
+		color: var(--color-text-soft);
 		cursor: grab;
 		touch-action: none;
 	}

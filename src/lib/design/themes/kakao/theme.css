@@ -1,0 +1,45 @@
+/* 메신저 — 일코 모드가 입는 테마 */
+[data-theme^='kakao'] {
+  --color-canvas: #ececed;
+  --color-main: #ffffff;
+  --color-chat: #bacee0;
+  --color-nav: #f7f7f8;
+  --color-panel: #f7f7f8;
+  --color-composer: #ffffff;
+  --color-popover: #ffffff;
+  --color-quote: #f3f3f4;
+
+  --color-field: #ffffff;
+  --color-sunken: #f3f3f4;
+  --color-selected: #e2e2e4;
+
+  --color-text: #191919;
+  --color-text-soft: #55585c;
+  --color-text-faint: #55585c;
+  --color-label: #55585c;
+  --color-on-selected: #191919;
+
+  --color-line: #e2e2e4;
+  --color-line-strong: #cfcfd2;
+  --color-focus: #55585c;
+  --color-button: #eaeaeb;
+
+  --color-accent: #fee500;
+  --color-on-accent: #191919;
+  --color-accent-text: #191919;
+  --color-accent-soft: #fff5a6;
+  --color-tone-shift: #191919;
+  --color-badge: var(--color-red-fill);
+  --color-on-badge: var(--color-on-red);
+  --color-switch-on: #55585c;
+
+  --art-margin: none;
+
+  --font-ui: 'IBM Plex Sans KR', sans-serif;
+  --font-story: var(--font-ui);
+  --font-title: var(--font-ui);
+}
+[data-theme='kakao'] :is([data-region='main'], [data-region='popover']) {
+  --color-card: #f3f3f4;
+  --color-input-card: #ffffff;
+}

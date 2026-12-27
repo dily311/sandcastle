@@ -109,16 +109,16 @@
 {#if app.searching !== null}<SearchDialog storyId={app.searching || null} onclose={app.endSearch} />{/if}
 {#if app.creating}<NewStoryDialog onclose={app.endNewStory} />{/if}
 
-{#snippet left()}<LeftSidebar />{/snippet}
+{#snippet left()}<LeftSidebar onclose={() => toggle("left")} />{/snippet}
 {#snippet right()}{#if story}<RightSidebar {story} />{/if}{/snippet}
 
 <!-- svelte-ignore a11y_no_static_element_interactions -->
-<div class="shell" ontouchstart={drawers.ontouchstart} ontouchmove={drawers.ontouchmove} ontouchend={drawers.ontouchend} ontouchcancel={drawers.ontouchcancel}>
+<div class="shell" data-region="app" ontouchstart={drawers.ontouchstart} ontouchmove={drawers.ontouchmove} ontouchend={drawers.ontouchend} ontouchcancel={drawers.ontouchcancel}>
 	{#if shown("left")}{@render column("left", left)}{/if}
 	<main inert={layout.narrow && router.drawer !== null}>
 		<TopBar {story} leftOpen={expanded("left")} rightOpen={expanded("right")} last={layout.narrow || !story || !layout.open.right} {toggle} />
 		{#if degraded}<p class="band" role="status">{t("start.degraded")}</p>{/if}
-		<div class="page">
+		<div class="page" class:beside={!layout.narrow && layout.open.left} data-region="main" data-face={route.page === "settings" ? "grouped" : undefined}>
 			{#if route.page === "story"}
 				<StoryPage {story} />
 			{:else if route.page === "settings"}
@@ -146,14 +146,17 @@
 		height: calc(100% - var(--keyboard));
 		overflow: hidden;
 	}
+	/* The ground of the sidebar goes on behind the round corner of the page. */
 	main {
+		position: relative;
 		display: flex;
 		flex: 1;
 		flex-direction: column;
 		min-width: 0;
-		background: var(--bg-main);
+		background-color: var(--color-nav);
 	}
 	.page {
+		position: relative;
 		display: flex;
 		flex: 1;
 		flex-direction: column;
@@ -162,26 +165,30 @@
 		padding-bottom: var(--safe-bottom);
 		padding-left: var(--safe-left);
 		overflow-y: auto;
+		box-shadow: 0 0 0 var(--stroke-main) var(--color-line);
+		scrollbar-width: thin;
+		scrollbar-color: var(--color-line-strong) transparent;
+	}
+	.beside {
+		border-radius: var(--radius-main) 0 0 0;
 	}
 	.band {
-		padding: var(--space-2) var(--space-4);
-		background: var(--accent-soft);
-		font-size: var(--fs-secondary);
+		padding: var(--space-8) var(--space-16);
+		background-color: var(--color-accent-soft);
 	}
 	.column {
 		position: relative;
 		flex-shrink: 0;
-		background: var(--bg-sidebar);
 	}
 	.column:focus {
 		outline: 0;
 	}
 	.drawer {
 		position: absolute;
-		z-index: 10;
+		z-index: var(--layer-drawer);
 		top: 0;
 		bottom: 0;
-		width: min(86%, 20rem);
+		width: min(100% - var(--space-48), var(--width-nav));
 	}
 	.drawer.left {
 		left: 0;
@@ -192,17 +199,16 @@
 	}
 	.overlay {
 		position: absolute;
-		z-index: 9;
+		z-index: var(--layer-bar);
 		inset: 0;
-		border: 0;
-		background: var(--overlay);
+		background-color: var(--color-scrim);
 	}
 	.grip {
 		position: absolute;
-		z-index: 1;
+		z-index: var(--layer-bar);
 		top: 0;
 		bottom: 0;
-		width: 0.375rem;
+		width: var(--space-6);
 		cursor: col-resize;
 		touch-action: none;
 	}
@@ -214,6 +220,6 @@
 	}
 	.grip:hover,
 	.grip:focus-visible {
-		background: var(--bg-hover);
+		background-color: var(--color-hover);
 	}
 </style>

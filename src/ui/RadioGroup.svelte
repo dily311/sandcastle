@@ -8,7 +8,7 @@
 
 <div class="options" role="radiogroup" aria-label={label}>
 		{#each options as option (option.value)}
-			<label class:on={option.value === value} title={option.icon && option.label}>
+			<label class="sc-hit" class:on={option.value === value} title={option.icon && option.label}>
 				<input class="sr-only" type="radio" {name} checked={option.value === value} onchange={() => onchange(option.value)} />
 				{#if option.icon}<Icon name={option.icon} /><span class="sr-only">{option.label}</span>{:else}{option.label}{/if}
 			</label>
@@ -18,32 +18,27 @@
 <style>
 	.options {
 		display: flex;
-		padding: 0.1875rem;
-		border-radius: var(--radius-sm);
-		background: var(--field, var(--bg-main));
+		padding: var(--space-2);
+		border-radius: var(--radius-control);
+		background-color: var(--color-input);
 	}
 	label {
 		position: relative;
 		display: flex;
 		align-items: center;
-		min-height: 1.75rem;
-		padding: 0 var(--space-3);
-		border-radius: 0.375rem;
-		color: var(--text-secondary);
-		font-size: var(--fs-secondary);
-		font-weight: var(--fw-medium);
+		justify-content: center;
+		min-height: var(--height-pill);
+		padding: 0 var(--space-12);
+		border-radius: calc(var(--radius-control) - var(--space-2));
+		color: var(--color-text-soft);
 		cursor: pointer;
 	}
 	.on {
-		background: var(--bg-active);
-		color: var(--text-primary);
+		background-color: var(--color-selected);
+		color: var(--color-on-selected);
+		font: var(--text-body-medium);
 	}
 	label:focus-within:has(:focus-visible) {
-		outline: 2px solid var(--focus-ring);
-	}
-	@media (pointer: coarse) {
-		label {
-			min-height: var(--touch-target);
-		}
+		outline: var(--stroke-focus) solid var(--color-focus);
 	}
 </style>

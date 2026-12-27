@@ -126,11 +126,13 @@
 
 <div class="composer">
 	{#if !choice}
-		<div class="missing"><p>{t("story.noProvider")}</p><Button look="primary" onclick={() => app.router.go({ page: "settings", tab: "providers", item: "new" })}>{t("providers.add")}</Button></div>
+		<div class="missing sc-edge" data-region="composer"><p>{t("story.noProvider")}</p><Button look="primary" onclick={() => app.router.go({ page: "settings", tab: "providers", item: "new" })}>{t("providers.add")}</Button></div>
 	{:else}
 		{#if suggestions.length}<SlashMenu options={suggestions} {at} onpick={complete} />{/if}
 		{#if buttons.length && !quickHidden}<QuickReplyBar {buttons} disabled={writing || runner.running} onpress={press} />{/if}
 		<form
+			class="sc-edge"
+			data-region="composer"
 			onsubmit={e => {
 				e.preventDefault();
 				void submit();
@@ -139,7 +141,7 @@
 			{#if pictures.length}
 				<ul>
 					{#each pictures as sha, i (sha)}
-						<li><Picture sha256={sha} /><button type="button" aria-label={t("compose.removePicture")} onclick={() => setPictures(pictures.filter((_, at) => at !== i))}><Icon name="close" small /></button></li>
+						<li><Picture sha256={sha} /><button type="button" class="sc-press" aria-label={t("compose.removePicture")} onclick={() => setPictures(pictures.filter((_, at) => at !== i))}><Icon name="close" small /></button></li>
 					{/each}
 				</ul>
 			{/if}
@@ -162,7 +164,7 @@
 			<div class="tools">
 				<Menu icon="plus" label={t("story.add")} {items} />
 				{#if cast.length > 1 && app.telling(story.id).view === "characters"}
-					<Select label={t("story.target")} value={target ?? ""} options={[{ value: "", label: t("story.everyone") }, ...cast.map(p => ({ value: p.id, label: p.name }))]} onchange={id => (target = id || null)} />
+					<span class="whom"><Select label={t("story.target")} value={target ?? ""} options={[{ value: "", label: t("story.everyone") }, ...cast.map(p => ({ value: p.id, label: p.name }))]} onchange={id => (target = id || null)} /></span>
 				{/if}
 				<span class="go" class:writing={writing || runner.running}>
 					{#if runner.running}
@@ -183,46 +185,53 @@
 
 <style>
 	.composer {
+		position: relative;
+		z-index: var(--layer-content);
 		flex-shrink: 0;
 		width: 100%;
-		max-width: calc(var(--narrative-max-width) + 2 * var(--space-5));
+		max-width: calc(var(--width-story) + var(--space-page) * 2);
 		margin: 0 auto;
-		padding: 0 var(--space-5) var(--space-4);
+		padding: var(--space-10) var(--space-page) var(--space-16);
 	}
 	form,
 	.missing {
-		border-radius: var(--radius-md);
-		background: var(--bg-sunken);
+		--edge-shadow: var(--shadow-composer);
+		border-radius: var(--radius-card);
 	}
 	form {
-		padding: var(--space-2);
+		display: grid;
+		grid-template-columns: auto minmax(0, 1fr) auto;
+		align-items: end;
+		gap: var(--space-4);
+		padding: var(--space-8);
 	}
-	form:focus-within {
-		outline: 2px solid var(--bg-active);
+	form:focus-within:has(textarea:focus-visible) {
+		--edge: var(--color-focus);
 	}
 	.missing {
 		display: flex;
 		align-items: center;
 		justify-content: space-between;
-		gap: var(--space-3);
-		padding: var(--space-3) var(--space-4);
-		color: var(--text-secondary);
-		font-size: var(--fs-secondary);
+		gap: var(--space-12);
+		padding: var(--space-12) var(--space-16);
+		color: var(--color-text-soft);
 	}
 	ul {
 		display: flex;
-		gap: var(--space-2);
-		margin: 0 0 var(--space-2);
-		padding: 0;
+		flex-wrap: wrap;
+		grid-column: 1 / -1;
+		gap: var(--space-8);
+		margin: 0;
+		padding: 0 0 var(--space-4);
 		list-style: none;
 	}
 	li {
 		position: relative;
-		width: 4rem;
-		height: 4rem;
+		width: var(--size-app);
+		height: var(--size-app);
 		overflow: hidden;
-		border-radius: var(--radius-sm);
-		background: var(--bg-active);
+		border-radius: var(--radius-control);
+		background-color: var(--color-sunken);
 	}
 	li :global(img) {
 		width: 100%;
@@ -230,60 +239,57 @@
 		object-fit: cover;
 	}
 	li button {
+		--press-rest: var(--color-popover);
 		position: absolute;
-		top: 0.125rem;
-		right: 0.125rem;
+		top: 0;
+		right: 0;
 		display: grid;
 		place-items: center;
-		width: 1.5rem;
-		height: 1.5rem;
-		padding: 0;
-		border: 0;
-		border-radius: 0.375rem;
-		background: var(--bg-main);
+		width: var(--height-control-small);
+		height: var(--height-control-small);
+		border-radius: var(--radius-small);
 	}
 	textarea {
 		display: block;
+		grid-row: 2;
+		grid-column: 2;
 		width: 100%;
-		max-height: 11rem;
-		padding: var(--space-1) var(--space-2);
-		border: 0;
+		max-height: var(--height-composer-max);
+		padding: calc((var(--height-control) - var(--line-20)) / 2) var(--space-4);
 		outline: 0;
-		background: transparent;
-		font-family: var(--font-story);
-		line-height: 1.6;
+		color: var(--color-text);
 		resize: none;
 		field-sizing: content;
 	}
 	.tools {
-		display: flex;
-		align-items: center;
-		gap: var(--space-1);
-		margin-top: var(--space-1);
+		display: contents;
+	}
+	.tools > :global(:first-child) {
+		grid-row: 2;
+		grid-column: 1;
 	}
 	.go {
 		display: inline-flex;
-		margin-left: auto;
+		grid-row: 2;
+		grid-column: 3;
 	}
-	.go :global(button),
-	.go :global(button:hover:enabled) {
-		width: 2.5rem;
-		height: 2.25rem;
-		background: var(--accent);
-		color: var(--accent-contrast);
+	.go :global(button) {
+		--press-rest: var(--color-accent);
+		--press-ink: var(--color-on-accent);
 	}
-	.writing :global(button),
-	.writing :global(button:hover:enabled) {
-		background: var(--bg-active);
-		color: var(--text-primary);
+	.writing :global(button) {
+		--press-rest: var(--color-selected);
+		--press-ink: var(--color-on-selected);
 	}
-	.tools :global(select) {
+	.whom {
+		grid-row: 3;
+		grid-column: 1 / -1;
+	}
+	.whom :global(select) {
 		min-width: 0;
-		background: transparent;
-	}
-	@media (max-width: 900px) {
-		.composer {
-			padding: 0 var(--space-3) var(--space-2);
-		}
+		min-height: var(--height-control-small);
+		background-color: transparent;
+		color: var(--color-text-soft);
+		font: var(--text-caption);
 	}
 </style>

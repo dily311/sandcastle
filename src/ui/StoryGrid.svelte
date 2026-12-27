@@ -1,40 +1,42 @@
 <script lang="ts">
 	import type { StoryRecordV1_Serialize as Story } from "$/lib/bindings";
+	import { isPinned } from "$/app/people";
 	import { href } from "$/app/router.svelte";
 	import { useApp } from "$/app/state.svelte";
+	import StoryCardMenu from "$/app/StoryCardMenu.svelte";
 	import { language, t } from "$/i18n/index.svelte";
 	import Icon from "./Icon.svelte";
 	import StoryCover from "./StoryCover.svelte";
 	import { ago } from "./time";
 
-	let { stories }: { stories: Story[] } = $props();
+	let { stories, menus = false }: { stories: Story[]; menus?: boolean } = $props();
 	const app = useApp();
-	const id = $props.id();
+	const cards: Record<string, StoryCardMenu> = $state({});
 
 	$effect(() => app.loadPreviews(stories));
 </script>
 
 <ul>
 	{#each stories as story (story.id)}
-		<li>
-			<a
-				href={href({ page: "story", id: story.id })}
-				aria-labelledby="{id}-{story.id}"
-				onclick={e => {
-					e.preventDefault();
-					app.router.go({ page: "story", id: story.id });
-				}}
-			>
-				<StoryCover {story} />
-				<div class="body">
-					<h3 id="{id}-{story.id}">{story.title}</h3>
-					<p>{app.preview(story.id) || t("stories.empty")}</p>
-					<div class="foot">
-						{#if story.id === app.lastStory}<span class="badge">{t("stories.last")}</span>{/if}
-						<span class="time"><Icon name="clock" small />{ago(Number(story.updatedAtMs), language())}</span>
-					</div>
-				</div>
-			</a>
+		<li oncontextmenu={e => cards[story.id]?.onContext(e)}>
+			<StoryCover {story} />
+			<div class="head">
+				<h3>
+					<!-- Covers the card, under the menu. -->
+					<a
+						href={href({ page: "story", id: story.id })}
+						onclick={e => {
+							if (e.ctrlKey || e.metaKey || e.shiftKey) return;
+							e.preventDefault();
+							app.router.go({ page: "story", id: story.id });
+						}}>{story.title}</a
+					>
+				</h3>
+				{#if isPinned(story)}<Icon name="pin" small />{/if}
+				{#if menus}<span class="menu"><StoryCardMenu bind:this={cards[story.id]} {story} /></span>{/if}
+			</div>
+			<p>{app.preview(story.id) || t("stories.empty")}</p>
+			<small>{#if story.id === app.lastStory}<span class="last">{t("stories.last")}</span>{/if}{ago(Number(story.updatedAtMs), language())}</small>
 		</li>
 	{/each}
 </ul>
@@ -42,77 +44,73 @@
 <style>
 	ul {
 		display: grid;
-		grid-template-columns: repeat(auto-fill, minmax(min(100%, 13.75rem), 1fr));
-		gap: var(--space-6);
+		grid-template-columns: repeat(auto-fill, minmax(min(100%, var(--width-tile)), 1fr));
+		align-items: start;
+		gap: var(--space-24) var(--space-16);
 		margin: 0;
 		padding: 0;
 		list-style: none;
 	}
-	a {
-		display: flex;
-		flex-direction: column;
-		height: 100%;
-		overflow: hidden;
-		border-radius: var(--radius-md);
-		background: var(--bg-sunken);
+	li {
+		position: relative;
+		min-width: 0;
 	}
-	a:hover {
-		background: var(--bg-hover);
+	li:hover > :global(.cover) {
+		opacity: var(--opacity-hover);
 	}
-	.body {
+	a::after {
+		position: absolute;
+		inset: 0;
+		border-radius: var(--radius-card);
+		content: "";
+	}
+	a:focus-visible {
+		outline: 0;
+	}
+	a:focus-visible::after {
+		outline: var(--stroke-focus) solid var(--color-focus);
+		outline-offset: var(--stroke-focus);
+	}
+	.head {
 		display: flex;
+		align-items: center;
+		gap: var(--space-6);
+		min-height: var(--space-24);
+		margin-top: var(--space-8);
+	}
+	h3 {
 		flex: 1;
-		flex-direction: column;
-		gap: var(--space-1);
-		padding: var(--space-3) var(--space-3) var(--space-4);
+		min-width: 0;
+		overflow: hidden;
+		font: var(--text-body-medium);
+		text-overflow: ellipsis;
+		white-space: nowrap;
 	}
-	h3,
+	/* The dots end where the picture ends. */
+	.menu {
+		--height-control: var(--height-control-small);
+		position: relative;
+		z-index: var(--layer-content);
+		flex: none;
+		margin-right: calc(-1 * var(--bleed-icon-small));
+	}
 	p {
 		display: -webkit-box;
 		overflow: hidden;
+		color: var(--color-text-soft);
 		-webkit-box-orient: vertical;
 		-webkit-line-clamp: 2;
 		line-clamp: 2;
 	}
-	h3 {
-		margin: 0;
-		font-size: var(--fs-subsection-heading);
-		font-weight: var(--fw-heavy);
-		line-height: 1.3;
-	}
-	p {
-		color: var(--text-secondary);
-		font-size: var(--fs-secondary);
-	}
-	.foot {
+	small {
 		display: flex;
 		flex-wrap: wrap;
-		align-items: center;
-		gap: var(--space-1) var(--space-2);
-		margin-top: auto;
-		padding-top: var(--space-1);
-		color: var(--text-secondary);
-		font-size: var(--fs-caption);
+		gap: 0 var(--space-8);
+		color: var(--color-text-faint);
+		font: var(--text-caption);
 	}
-	.badge {
-		padding: 0.125rem 0.375rem;
-		border-radius: 0.25rem;
-		background: var(--accent-soft);
-		color: var(--text-primary);
-		font-weight: var(--fw-medium);
-	}
-	.time {
-		display: inline-flex;
-		align-items: center;
-		gap: var(--space-1);
-	}
-	@media (max-width: 900px) {
-		ul {
-			grid-template-columns: repeat(auto-fill, minmax(min(100%, 9.5rem), 1fr));
-			gap: var(--space-3);
-		}
-		h3 {
-			font-size: var(--fs-body);
-		}
+	.last {
+		color: var(--color-accent-text);
+		font: var(--text-caption-medium);
 	}
 </style>

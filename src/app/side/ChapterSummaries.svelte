@@ -84,23 +84,22 @@
 	.list {
 		display: flex;
 		flex-direction: column;
-		gap: 0.125rem;
+		gap: var(--space-2);
 	}
 	summary {
-		margin-bottom: var(--space-2);
-		color: var(--text-secondary);
-		font-size: var(--fs-caption);
-		font-weight: var(--fw-bold);
+		margin-bottom: var(--space-8);
+		color: var(--color-text-soft);
+		font: var(--text-caption-strong);
 		cursor: pointer;
 	}
 	summary small {
-		font-weight: var(--fw-regular);
+		font-weight: var(--weight-regular);
 	}
 	.head button:first-child {
 		display: flex;
 		flex: 1;
 		align-items: center;
-		gap: var(--space-2);
+		gap: var(--space-8);
 		min-width: 0;
 		padding: 0;
 		border: 0;
@@ -117,16 +116,17 @@
 	article {
 		display: flex;
 		flex-direction: column;
-		gap: var(--space-2);
-		padding: var(--space-2) var(--space-3);
-		border-radius: var(--radius-sm);
-		background: var(--bg-main);
-		font-size: var(--fs-secondary);
+		gap: var(--space-8);
+		padding: var(--space-8) var(--space-12);
+		border-radius: var(--radius-control);
+		background-color: var(--color-card);
+		--color-input: var(--color-input-card);
+		font: var(--text-body);
 	}
 	.head {
 		display: flex;
 		align-items: center;
-		gap: var(--space-2);
+		gap: var(--space-8);
 	}
 	b {
 		flex: 1;
@@ -141,9 +141,10 @@
 		place-items: center;
 		width: 1.25rem;
 		height: 1.25rem;
-		border-radius: 0.375rem;
-		background: var(--bg-active);
-		font-size: var(--fs-caption);
+		border-radius: var(--radius-small);
+		background: var(--color-scope-global);
+		color: var(--color-on-scope-global);
+		font: var(--text-caption);
 	}
 	p {
 		overflow-wrap: anywhere;
@@ -151,14 +152,14 @@
 		user-select: text;
 	}
 	.off {
-		opacity: 0.55;
+		opacity: var(--opacity-off);
 	}
 	textarea {
-		background: var(--bg-sunken);
+		background: var(--color-input-card);
 	}
 	.actions {
 		display: flex;
 		flex-wrap: wrap;
-		gap: var(--space-2);
+		gap: var(--space-8);
 	}
 </style>

@@ -6,6 +6,7 @@
 	import Button from "$/ui/Button.svelte";
 	import Face from "$/ui/Face.svelte";
 	import Frame from "$/ui/Frame.svelte";
+	import { hueOf } from "$/ui/seed";
 	import Icon from "$/ui/Icon.svelte";
 	import Markdown from "$/ui/Markdown.svelte";
 	import Picture from "$/ui/Picture.svelte";
@@ -74,12 +75,12 @@
 		{:else if kind === "speech"}
 			{@const speaker = app.person(props.personId)}
 			{@const mood = moodOf(speaker, props.mood)}
-			<div class="speech">
+			<div class="speech" data-part="dialogue" style:--character="var(--color-{hueOf(props.personId)}-text)">
 				{#if speaker}<Face person={mood ? { ...speaker, metaJson: JSON.stringify({ assets: { avatarBlobSha256: mood } }) } : speaker} size="2.25rem" />{/if}
 				<div><b>{props.name}{#if props.mood}<small>{props.mood}</small>{/if}</b>{@render draw(children)}</div>
 			</div>
 		{:else if kind === "choice" && (onchoose || chosen === null || chosen === text)}
-			<button type="button" class="choice" class:chosen={chosen === text} disabled={!onchoose} onclick={() => onchoose?.(text)}>{#if children.length}{@render draw(children)}{:else}{text}{/if}</button>
+			<button type="button" class="choice sc-press sc-edge" class:chosen={chosen === text} disabled={!onchoose} onclick={() => onchoose?.(text)}>{#if children.length}{@render draw(children)}{:else}{text}{/if}</button>
 		{/if}
 	{/each}
 {/snippet}
@@ -90,56 +91,57 @@
 	.rendered {
 		display: flex;
 		flex-direction: column;
-		gap: var(--space-2);
+		gap: var(--space-8);
 	}
 	.box {
-		--tone: var(--bg-active);
+		--tone: var(--color-selected);
 		display: flex;
 		flex-direction: column;
-		gap: var(--space-2);
-		padding: var(--space-3) var(--space-4);
-		border-radius: var(--radius-md);
-		background: var(--bg-sunken);
+		gap: var(--space-8);
+		padding: var(--space-12) var(--space-16);
+		border-radius: var(--radius-card);
+		background: var(--color-sunken);
 		box-shadow: inset 0.1875rem 0 0 var(--tone);
 	}
 	.speech {
 		display: flex;
-		gap: var(--space-3);
+		gap: var(--space-12);
 	}
 	.speech > div {
 		flex: 1;
 		min-width: 0;
 	}
 	.speech b {
+		color: var(--character);
 		display: flex;
 		align-items: baseline;
-		gap: var(--space-2);
-		font-size: var(--fs-secondary);
+		gap: var(--space-8);
+		font: var(--text-body-strong);
 	}
 	.speech small {
-		color: var(--text-secondary);
-		font-weight: var(--fw-regular);
+		color: var(--color-text-soft);
+		font-weight: var(--weight-regular);
 	}
 	.gray {
-		--tone: var(--bg-active);
+		--tone: var(--color-selected);
 	}
 	.green {
-		--tone: var(--green);
+		--tone: var(--color-green-fill);
 	}
 	.blue {
-		--tone: var(--blue);
+		--tone: var(--color-blue-fill);
 	}
 	.purple {
-		--tone: var(--purple);
+		--tone: var(--color-purple-fill);
 	}
 	.yellow {
-		--tone: var(--yellow);
+		--tone: var(--color-yellow-fill);
 	}
 	.red {
-		--tone: var(--red);
+		--tone: var(--color-red-fill);
 	}
 	.box.paper {
-		background: var(--accent-soft);
+		background: var(--color-accent-soft);
 		box-shadow: none;
 	}
 	.row {
@@ -147,7 +149,7 @@
 		flex-wrap: wrap;
 		align-items: center;
 		justify-content: space-between;
-		gap: var(--space-2);
+		gap: var(--space-8);
 	}
 	.row.center {
 		justify-content: center;
@@ -157,7 +159,7 @@
 	}
 	.words {
 		display: block;
-		font-family: var(--font-story);
+		font: var(--text-story);
 	}
 	.words.center {
 		text-align: center;
@@ -166,31 +168,31 @@
 		text-align: right;
 	}
 	.bold {
-		font-weight: var(--fw-bold);
+		font-weight: var(--weight-strong);
 	}
 	.italic {
 		font-style: italic;
 	}
 	.muted {
-		color: var(--text-secondary);
+		color: var(--color-text-soft);
 	}
 	.small {
-		font-size: var(--fs-caption);
+		font: var(--text-caption);
 	}
 	.large {
-		font-size: var(--fs-subsection-heading);
+		font: var(--text-section);
 	}
 	.badge {
-		padding: 0.0625rem 0.5rem;
-		border-radius: 0.375rem;
-		background: color-mix(in srgb, var(--tone, var(--bg-active)) 35%, var(--bg-main));
-		font-size: var(--fs-caption);
+		padding: 0.0625rem var(--space-8);
+		border-radius: var(--radius-small);
+		background: color-mix(in srgb, var(--tone, var(--color-scope-global)) 35%, var(--color-main));
+		font: var(--text-caption);
 	}
 	.bar {
 		display: grid;
 		grid-template-columns: 1fr auto;
-		gap: 0.25rem var(--space-2);
-		font-size: var(--fs-secondary);
+		gap: var(--space-4) var(--space-8);
+		font: var(--text-body);
 	}
 	progress {
 		grid-column: 1 / -1;
@@ -198,29 +200,29 @@
 		height: 0.5rem;
 		overflow: hidden;
 		border: 0;
-		border-radius: 0.25rem;
+		border-radius: var(--radius-small);
 		appearance: none;
-		background: var(--bg-active);
+		background: var(--color-line);
 	}
 	progress::-webkit-progress-bar {
-		background: var(--bg-active);
+		background: var(--color-line);
 	}
 	progress::-webkit-progress-value {
-		background: var(--tone, var(--accent));
+		background: var(--tone, var(--color-accent));
 	}
 	.bar.gray {
-		--tone: var(--accent);
+		--tone: var(--color-accent);
 	}
 	.picture :global(img) {
 		max-width: min(100%, 16rem);
-		border-radius: var(--radius-sm);
+		border-radius: var(--radius-control);
 	}
 	.phone-card {
 		display: flex;
 		align-items: flex-start;
-		gap: var(--space-3);
+		gap: var(--space-12);
 		min-width: 9rem;
-		padding: var(--space-1) 0;
+		padding: var(--space-4) 0;
 	}
 	.phone-card > div,
 	.phone-card span {
@@ -228,13 +230,13 @@
 		flex-direction: column;
 	}
 	.phone-card small {
-		color: var(--text-secondary);
-		font-size: var(--fs-caption);
+		color: var(--color-text-soft);
+		font: var(--text-caption);
 	}
 	.phone-card .answers {
 		flex-flow: row wrap;
-		gap: var(--space-1);
-		margin-top: var(--space-2);
+		gap: var(--space-4);
+		margin-top: var(--space-8);
 	}
 	.sticker :global(img) {
 		width: 6rem;
@@ -246,25 +248,16 @@
 		height: 1px;
 		margin: 0;
 		border: 0;
-		background: var(--bg-active);
+		background: var(--color-line);
 	}
 	.choice {
-		padding: var(--space-3) var(--space-4);
-		border: 0;
-		border-radius: var(--radius-sm);
-		background: var(--bg-sunken);
-		font-family: var(--font-story);
-		font-size: var(--fs-secondary);
-		text-align: left;
-	}
-	.choice:hover:enabled {
-		background: var(--accent-soft);
-	}
-	.choice:disabled {
-		color: var(--text-secondary);
+		--press-rest: var(--color-card);
+		min-height: var(--height-button);
+		padding: var(--space-8) var(--space-12);
+		border-radius: var(--radius-control);
 	}
 	.chosen:disabled {
-		background: var(--accent-soft);
-		color: var(--text-primary);
+		--press-rest: var(--color-accent-soft);
+		opacity: 1;
 	}
 </style>

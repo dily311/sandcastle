@@ -111,40 +111,38 @@
 <style>
 	header {
 		position: sticky;
-		z-index: 1;
+		z-index: var(--layer-content);
 		top: 0;
 		display: flex;
 		align-items: center;
-		gap: var(--space-1);
-		padding: var(--space-1) var(--space-3) var(--space-1) var(--space-4);
-		border-bottom: 1px solid var(--bg-active);
-		background: var(--bg-sidebar);
-		color: var(--text-secondary);
+		gap: var(--space-4);
+		padding: var(--space-4) var(--space-12) var(--space-4) var(--space-16);
+		border-bottom: var(--stroke-thin) solid var(--color-line);
+		background: var(--color-panel);
+		color: var(--color-text-soft);
 	}
 	h2 {
 		flex: 1;
-		font-size: var(--fs-secondary);
-		font-weight: var(--fw-bold);
+		font: var(--text-body-strong);
 	}
 	header :global([aria-pressed="true"]) {
-		background: var(--bg-active);
-		color: var(--text-primary);
+		background: var(--color-selected);
+		color: var(--color-on-selected);
 	}
 	header :global(button:disabled) {
-		opacity: 0.4;
+		opacity: var(--opacity-off);
 	}
 	.more {
 		display: flex;
 		justify-content: center;
-		padding: var(--space-2);
+		padding: var(--space-8);
 	}
 	.search {
-		--field: var(--bg-main);
-		padding: var(--space-2) var(--space-4) 0;
+		padding: var(--space-8) var(--space-16) 0;
 	}
 	.contents {
-		padding: var(--space-2) var(--space-2) var(--space-4);
-		font-size: var(--fs-secondary);
+		padding: var(--space-8) var(--space-8) var(--space-16);
+		font: var(--text-body);
 	}
 	.chapter,
 	.mark {
@@ -157,24 +155,24 @@
 		align-items: center;
 		min-width: 0;
 		border: 0;
-		border-radius: var(--radius-sm);
+		border-radius: var(--radius-control);
 		background: transparent;
 		color: inherit;
 		text-align: left;
 	}
 	button:hover:enabled {
-		background: var(--bg-hover);
+		background-image: linear-gradient(var(--color-hover) 0 0);
 	}
 	.chapter > button {
-		gap: var(--space-2);
-		min-height: 2.25rem;
-		padding: 0 var(--space-2);
+		gap: var(--space-8);
+		min-height: var(--height-property);
+		padding: 0 var(--space-8);
 	}
 	.caret {
 		display: inline-flex;
 		flex: 0 0 1.5rem;
 	}
-	.caret.open > :global(svg) {
+	.caret.open > :global(.icon) {
 		transform: rotate(90deg);
 	}
 	b,
@@ -184,12 +182,12 @@
 		white-space: nowrap;
 	}
 	.banner {
-		padding: var(--space-1) var(--space-2) var(--space-2);
+		padding: var(--space-4) var(--space-8) var(--space-8);
 	}
 	.banner :global(img) {
 		width: 100%;
 		height: 5rem;
-		border-radius: var(--radius-sm);
+		border-radius: var(--radius-control);
 		object-fit: cover;
 	}
 	ol {
@@ -203,41 +201,41 @@
 		contain-intrinsic-height: auto 2rem;
 	}
 	.entry {
-		gap: var(--space-2);
+		gap: var(--space-8);
 		width: 100%;
-		min-height: 2rem;
-		padding: 0 var(--space-2);
+		min-height: var(--height-control);
+		padding: 0 var(--space-8);
 	}
 	.number {
 		flex: 0 0 auto;
 		min-width: 1.5rem;
-		color: var(--text-secondary);
+		color: var(--color-text-soft);
 		font-variant-numeric: tabular-nums;
 	}
 	.entry .words {
 		flex: 1;
 	}
-	.entry > :global(svg) {
+	.entry > :global(.icon) {
 		flex-shrink: 0;
-		color: var(--text-secondary);
+		color: var(--color-text-soft);
 	}
 	.mark {
-		margin: 0.125rem 0 0.25rem 2.5rem;
-		border-left: 2px solid var(--accent);
-		color: var(--text-secondary);
-		font-size: var(--fs-caption);
+		margin: var(--space-2) 0 var(--space-4) 2.5rem;
+		border-left: var(--stroke-thick) solid var(--color-accent);
+		color: var(--color-text-soft);
+		font: var(--text-caption);
 	}
 	.mark > button:first-child {
-		gap: 0.375rem;
-		min-height: 1.75rem;
-		padding: 0 var(--space-2);
+		gap: var(--space-6);
+		min-height: var(--height-pill);
+		padding: 0 var(--space-8);
 	}
-	.mark > button:first-child > :global(svg) {
+	.mark > button:first-child > :global(.icon) {
 		flex-shrink: 0;
-		color: var(--accent);
+		color: var(--color-accent-text);
 	}
 	.none {
-		padding: var(--space-2);
-		color: var(--text-secondary);
+		padding: var(--space-8);
+		color: var(--color-text-soft);
 	}
 </style>

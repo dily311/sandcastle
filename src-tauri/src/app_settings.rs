@@ -379,7 +379,7 @@ impl Default for AppSettingsV1 {
     fn default() -> Self {
         Self {
             language: "ko".into(),
-            theme: "sketchbook".into(),
+            theme: "butter".into(),
             disguise_theme: "kakao".into(),
             text_look: Default::default(),
             message_look: Default::default(),
@@ -629,7 +629,7 @@ mod tests {
         assert!(settings.utility_prompts.stickers.contains("{{stickers}}"));
         assert_eq!((settings.language.as_str(), settings.proactive_poll_interval_secs), ("en", 90));
         assert!(!settings.delete_permanently);
-        assert_eq!((settings.theme.as_str(), settings.color_mode), ("sketchbook", ColorModeV1::System));
+        assert_eq!((settings.theme.as_str(), settings.color_mode), ("butter", ColorModeV1::System));
         assert_eq!((settings.disguise_theme.as_str(), settings.text_look), ("kakao", TextLookV1::default()));
         assert_eq!(settings.message_look, MessageLookV1::default());
     }

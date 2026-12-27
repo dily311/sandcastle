@@ -1,19 +1,25 @@
 <script lang="ts">
-	import type { StoryRecordV1_Serialize as Story } from "$/lib/bindings";
 	import { t } from "$/i18n/index.svelte";
-	import Face from "$/ui/Face.svelte";
 	import Icon from "$/ui/Icon.svelte";
-	import { useApp } from "./state.svelte";
-	import DeleteStoryDialog from "./DeleteStoryDialog.svelte";
+	import IconButton from "$/ui/IconButton.svelte";
+	import ArtSlot from "./ArtSlot.svelte";
 	import { href, type Route } from "./router.svelte";
-	import RenameStoryDialog from "./RenameStoryDialog.svelte";
-	import StoryList from "./StoryList.svelte";
+	import { useApp } from "./state.svelte";
 
+	/** Only the menu. The room below it belongs to the drawing of the theme. */
+	let { onclose }: { onclose: () => void } = $props();
 	const app = useApp();
 	const { router } = app;
-	const items = ["home", "stories", "characters", "phone", "library"] as const;
-	let renaming = $state.raw<Story | null>(null);
-	let deleting = $state.raw<Story | null>(null);
+	const items = [
+		{ page: "home", icon: "home" },
+		{ page: "characters", icon: "characters" },
+		{ page: "personas", icon: "person" },
+		{ page: "stories", icon: "stories" },
+		{ page: "phone", icon: "phone" },
+		{ page: "library", icon: "library" },
+		{ page: "settings", icon: "settings" },
+	] as const;
+	const current = $derived(router.route.page === "story" ? "stories" : router.route.page);
 
 	function follow(e: MouseEvent, route: Route) {
 		if (e.ctrlKey || e.metaKey || e.shiftKey) return;
@@ -22,112 +28,74 @@
 	}
 </script>
 
-{#snippet link(page: (typeof items)[number])}
-	<a class="item" href={href({ page })} aria-current={router.route.page === page ? "page" : undefined} onclick={e => follow(e, { page })}>
-		<Icon name={page} />{t(`nav.${page}`)}
-	</a>
-{/snippet}
-
-<aside aria-label={t("side.left")}>
+<aside aria-label={t("side.left")} data-region="nav">
+	<ArtSlot slot="nav" />
+	<div class="crown" data-tauri-drag-region>
+		<button type="button" class="search sc-press" title="Ctrl+K" onclick={() => app.search()}><Icon name="search" /><span>{t("search.title")}</span></button>
+		<IconButton icon="left" label={t("side.leftClose")} aria-expanded="true" onclick={onclose} />
+	</div>
 	<nav aria-label={t("nav.label")}>
-		<button type="button" class="item" title="Ctrl+K" onclick={() => app.search()}><Icon name="search" />{t("search.title")}</button>
-		{#each items as page (page)}{@render link(page)}{/each}
+		{#each items as { page, icon } (page)}
+			<a class="sc-press sc-press-inset" href={href({ page })} aria-current={current === page ? "page" : undefined} onclick={e => follow(e, { page })}><Icon name={icon} />{t(`nav.${page}`)}</a>
+		{/each}
 	</nav>
-	<StoryList
-		onopen={(e, story) => follow(e, { page: "story", id: story.id })}
-		onrename={story => (renaming = story)}
-		ondelete={story => (deleting = story)}
-	/>
-	<footer>
-		{#if app.persona}
-			<a class="item persona" href={href({ page: "personas" })} aria-current={router.route.page === "personas" ? "page" : undefined} onclick={e => follow(e, { page: "personas" })}>
-				<Face person={app.persona} size="1.5rem" /><span>{app.persona.name}</span>
-			</a>
-		{:else}
-			<a class="item persona" href={href({ page: "personas" })} onclick={e => follow(e, { page: "personas" })}><Icon name="characters" />{t("story.persona")}</a>
-		{/if}
-		<a class="item settings" href={href({ page: "settings" })} aria-label={t("nav.settings")} title={t("nav.settings")} aria-current={router.route.page === "settings" ? "page" : undefined} onclick={e => follow(e, { page: "settings" })}><Icon name="settings" /></a>
-	</footer>
 </aside>
-
-{#if renaming}<RenameStoryDialog story={renaming} onclose={() => (renaming = null)} />{/if}
-{#if deleting}<DeleteStoryDialog story={deleting} onclose={() => (deleting = null)} />{/if}
 
 <style>
 	aside {
+		position: relative;
 		display: flex;
 		flex-direction: column;
 		height: 100%;
 		padding-top: var(--safe-top);
+		padding-bottom: var(--safe-bottom);
 		padding-left: var(--safe-left);
-		--side-font: var(--fs-secondary);
-		--side-pad: 0.625rem;
-		--side-gap: 0.625rem;
 	}
-	@media (pointer: coarse) {
-		aside {
-			--row-height: 2rem;
-			--side-font: 0.8125rem;
-			--side-pad: var(--space-2);
-			--side-gap: var(--space-2);
-		}
-	}
-	nav {
+	.crown {
+		position: relative;
+		z-index: var(--layer-content);
 		display: flex;
-		flex-direction: column;
-		gap: 1px;
-		padding: var(--space-2) var(--side-gap) 0;
-	}
-	button.item {
-		border: 0;
-		background: transparent;
-		text-align: left;
-	}
-	button.item:hover {
-		background: var(--bg-hover);
-	}
-	.item {
-		display: flex;
+		flex: none;
 		align-items: center;
-		gap: 0.625rem;
-		min-height: var(--row-height);
-		padding: 0 var(--side-pad);
-		border-radius: var(--radius-sm);
-		color: var(--text-secondary);
-		font-size: var(--side-font);
-		font-weight: var(--fw-medium);
+		gap: var(--space-4);
+		height: var(--height-bar);
+		padding: 0 var(--space-10);
 	}
-	.item > :global(svg) {
-		width: 1rem;
-		height: 1rem;
+	/* The button is not a chosen thing while the sidebar is open. */
+	.crown > :global(button[aria-expanded]) {
+		background-color: transparent;
+		color: var(--color-text-soft);
 	}
-	.persona {
+	.search {
+		--press-rest: var(--color-input);
+		--press-ink: var(--color-text-soft);
+		display: flex;
 		flex: 1;
+		align-items: center;
+		gap: var(--space-10);
 		min-width: 0;
-		min-height: 2.25rem;
-	}
-	.persona span {
-		overflow: hidden;
-		text-overflow: ellipsis;
+		height: var(--height-control);
+		padding: 0 var(--space-10);
+		border-radius: var(--radius-control);
 		white-space: nowrap;
 	}
-	.settings {
-		justify-content: center;
-		width: 2.25rem;
-		padding: 0;
+	nav {
+		position: relative;
+		z-index: var(--layer-content);
+		flex: 1;
+		min-height: 0;
+		padding: 0 var(--space-10) var(--space-12);
+		overflow-y: auto;
 	}
-	.item:hover {
-		background: var(--bg-hover);
-		color: var(--text-primary);
-	}
-	.item[aria-current] {
-		background: var(--bg-active);
-		color: var(--text-primary);
-	}
-	footer {
+	a {
 		display: flex;
-		gap: var(--space-1);
-		padding: var(--space-2) var(--side-gap) calc(var(--space-2) + var(--safe-bottom));
-		background: var(--bg-sunken);
+		align-items: center;
+		gap: var(--space-10);
+		min-height: var(--height-row);
+		padding: 0 var(--space-10);
+		border-radius: var(--radius-control);
+	}
+	a[aria-current] {
+		font: var(--text-body-medium);
 	}
 </style>

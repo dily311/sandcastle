@@ -1,0 +1,313 @@
+/* 공통 바탕 — 브라우저 기본 모양을 지우고, 누를 수 있는 것의 상태를 한 곳에서 정해요. */
+.sc-app,
+.sc-app *,
+.sc-app *::before,
+.sc-app *::after {
+  box-sizing: border-box;
+}
+.sc-app {
+  font: var(--text-body);
+  -webkit-font-smoothing: antialiased;
+}
+.sc-app :where(p, figure, h1, h2, h3, ul, ol) {
+  margin: 0;
+  padding: 0;
+}
+.sc-app :where(button, input, textarea) {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  font: inherit;
+  color: inherit;
+  background: none;
+  text-align: inherit;
+}
+.sc-app :where(a) {
+  color: inherit;
+  text-decoration: none;
+}
+.sc-app :where(summary) {
+  list-style: none;
+}
+.sc-app :where(summary)::-webkit-details-marker {
+  display: none;
+}
+.sc-app ::placeholder {
+  color: var(--color-text-faint);
+  opacity: 1;
+}
+
+/* 올림과 누름은 바탕색을 바꾸지 않고 그 위에 얇은 막(--state)을 덮어요. 그래서 어느 색 위에서도 한 단계 진해져요 */
+@property --state {
+  syntax: '<color>';
+  inherits: false;
+  initial-value: #ffffff00;
+}
+/* 누를 수 있는 것: 기본 → 올림 → 누름, 고름, 초점, 꺼짐.
+   컴포넌트는 --press-*만 바꾸고 이 규칙을 다시 쓰지 않아요.
+   data-state는 견본 화면에서 상태를 붙잡아 보여 줄 때만 써요. */
+.sc-press {
+  /* 바깥 컴포넌트가 정한 값이 안쪽 버튼으로 새지 않게 비워 둬요 */
+  --press-ink: initial;
+  --press-rest: initial;
+  --press-hover: initial;
+  --press-pressed: initial;
+  --press-selected: initial;
+  --press-selected-ink: initial;
+  cursor: pointer;
+  color: var(--press-ink, inherit);
+  background-color: var(--press-rest, #ffffff00);
+  background-image: linear-gradient(var(--state) 0 0);
+  transition:
+    background-color var(--motion-hover) var(--ease-in-out),
+    --state var(--motion-hover) var(--ease-in-out);
+}
+.sc-press[data-state='hover'] {
+  --state: var(--press-hover, var(--color-hover));
+}
+/* 터치 기기에서는 누른 자리에 올림 색이 남지 않게 */
+@media (hover: hover) {
+  .sc-press:hover {
+    --state: var(--press-hover, var(--color-hover));
+  }
+}
+.sc-press:is([aria-pressed='true'], [aria-expanded='true'], [aria-current='page'], [aria-selected='true']) {
+  --color-hover: color-mix(in srgb, var(--press-selected-ink, var(--color-on-selected)) var(--mix-over), transparent); /* 고른 색 위에서는 그 위의 글자색으로 덮어요 */
+  --color-pressed: color-mix(in srgb, var(--press-selected-ink, var(--color-on-selected)) var(--mix-press), transparent);
+  color: var(--press-selected-ink, var(--color-on-selected));
+  background-color: var(--press-selected, var(--color-selected));
+}
+.sc-press:active,
+.sc-press[data-state='pressed'] {
+  --state: var(--press-pressed, var(--color-pressed));
+}
+.sc-press:disabled,
+.sc-press[aria-disabled='true'] {
+  cursor: default;
+  opacity: var(--opacity-disabled);
+  --state: #ffffff00;
+}
+/* 안쪽 칸이 스스로 테두리를 끌 수 있게 약하게 둬요 */
+:where(.sc-app) :focus-visible,
+.sc-press[data-state='focus'] {
+  outline: var(--stroke-focus) solid var(--color-focus);
+  outline-offset: var(--stroke-focus);
+}
+/* 색이 있는 버튼 */
+.sc-press[data-tone='accent'] {
+  --tone: var(--color-accent);
+  --press-ink: var(--color-on-accent);
+}
+.sc-press[data-tone='danger'] {
+  --tone: var(--color-danger);
+  --press-ink: var(--color-on-danger);
+}
+.sc-press[data-tone='danger-soft'] {
+  --tone: var(--color-danger-soft);
+  --press-ink: var(--color-danger-text);
+}
+.sc-press:is([data-tone='accent'], [data-tone='danger'], [data-tone='danger-soft']) {
+  --press-rest: var(--tone);
+  --press-hover: color-mix(in srgb, var(--tone), var(--color-tone-shift) var(--mix-hover));
+  --press-pressed: color-mix(in srgb, var(--tone), var(--color-tone-shift) var(--mix-pressed));
+}
+
+/* 터치 기기: 보이는 크기는 그대로 두고 누르는 자리만 위아래로 넓혀요. 옆은 이웃 버튼과 겹치니 넓히지 않아요.
+   button으로 만들지 않은 것은 .sc-hit을 붙여요 */
+:where(:root[data-input='touch'] :is(.sc-press, .sc-pick, .sc-hit)) {
+  position: relative;
+}
+:where(:root[data-input='touch'] :is(.sc-press, .sc-pick, .sc-hit))::before {
+  content: '';
+  position: absolute;
+  inset: min(0%, (100% - var(--size-touch)) / 2) 0;
+}
+/* 가장자리가 잘리는 곳(줄, 메뉴)은 안쪽에 초점 선을 그려요 */
+.sc-press-inset:focus-visible,
+.sc-press-inset[data-state='focus'] {
+  outline-offset: calc(var(--stroke-focus) * -1);
+}
+/* 카드, 입력칸, 버튼이 같이 쓰는 테두리 한 줄 */
+.sc-edge {
+  --edge: var(--color-line);
+  --edge-shadow: 0 0 #ffffff00;
+  box-shadow:
+    0 0 0 var(--stroke-card) var(--edge),
+    var(--edge-shadow);
+}
+/* 글을 쓰는 칸: 둘레와 다른 면으로 구분하고, 올리면 조금 진해지고, 쓰는 동안 초점 색의 선이 생겨요. 선이 특징인 테마는 --color-control-line으로 선을 남겨요 */
+.sc-field {
+  --edge: var(--color-control-line, #ffffff00);
+}
+.sc-field:not(:focus-within):is(:hover, [data-state='hover']) {
+  background-image: linear-gradient(var(--color-hover) 0 0);
+}
+.sc-field:is(:focus-visible, :focus-within, [data-state='focus']) {
+  outline: none;
+  box-shadow: 0 0 0 var(--stroke-focus) var(--color-focus);
+}
+.sc-field :focus-visible {
+  outline: none;
+}
+/* 누르면 목록이나 창이 열리는 칸: 테두리 없이 글 쓰는 칸과 같은 면이에요 */
+.sc-pick {
+  background-color: var(--color-input);
+  background-image: linear-gradient(var(--state) 0 0);
+  transition: --state var(--motion-hover) var(--ease-in-out);
+}
+.sc-pick:not(:disabled):is([aria-expanded='true'], [data-state='hover']) {
+  --state: var(--color-hover);
+}
+@media (hover: hover) {
+  .sc-pick:not(:disabled):hover {
+    --state: var(--color-hover);
+  }
+}
+/* 꺼 둔 것: 이름, 보조 글, 아이콘, 그림이 같이 흐려져요. 스위치와 메뉴 버튼에는 붙이지 않아요 */
+.sc-off {
+  --color-text-soft: var(--color-text-off);
+  --color-text-faint: var(--color-text-off);
+  color: var(--color-text-off);
+}
+.sc-off :is(.cover, .avatar) {
+  opacity: var(--opacity-off);
+}
+/* 값이나 이름을 누르면 어딘가 열릴 때 */
+.sc-link:hover,
+:hover > .sc-link {
+  text-decoration: underline;
+  text-underline-offset: var(--space-4);
+  text-decoration-color: var(--color-line-strong);
+}
+.sc-truncate {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+/* 한 줄에 줄(.sc-row)과 손잡이나 스위치가 나란히 있을 때. 바탕과 초점을 줄이 아니라 바깥에 칠해서 하나로 보여요 */
+.sc-line:has(.sc-row) {
+  display: flex;
+  align-items: center;
+  border-radius: var(--radius-control);
+  background-image: linear-gradient(var(--state) 0 0);
+  transition:
+    background-color var(--motion-hover) var(--ease-in-out),
+    --state var(--motion-hover) var(--ease-in-out);
+}
+.sc-line:has(.sc-row):hover {
+  --state: var(--color-hover);
+}
+.sc-line:has(.sc-row[aria-current='page']) {
+  --color-text-soft: var(--color-on-selected);
+  --color-text-faint: var(--color-on-selected);
+  --edge-switch: var(--color-selected-edge);
+  --color-hover: color-mix(in srgb, var(--color-on-selected) var(--mix-over), transparent); /* 고른 색 위에서는 그 위의 글자색으로 덮어요 */
+  --color-pressed: color-mix(in srgb, var(--color-on-selected) var(--mix-press), transparent);
+  color: var(--color-on-selected);
+  background-color: var(--color-selected);
+}
+.sc-line:has(.sc-row:active) {
+  --state: var(--color-pressed);
+}
+.sc-line:has(.sc-row:focus-visible) {
+  outline: var(--stroke-focus) solid var(--color-focus);
+  outline-offset: calc(var(--stroke-focus) * -1);
+}
+.sc-line .sc-row.sc-press {
+  flex: 1;
+  min-width: 0;
+  outline: 0;
+  --state: #ffffff00;
+  background-color: #ffffff00;
+}
+
+/* 화면 낭독기에게만 들리는 글 */
+.sc-only {
+  position: absolute;
+  width: 0;
+  height: 0;
+  overflow: hidden;
+  white-space: nowrap;
+}
+/* 맨 위 레이어에 뜨는 창의 가림막 */
+.sc-over::backdrop {
+  background-color: var(--color-scrim);
+  animation: sc-fade var(--motion-enter) var(--ease-out);
+}
+/* 그 자리에서 열리는 것: 메뉴, 창 */
+@keyframes sc-pop {
+  from {
+    opacity: 0;
+    scale: var(--scale-enter);
+  }
+}
+/* 아래에서 도착하는 것: 새 메시지, 알림 */
+@keyframes sc-rise {
+  from {
+    opacity: 0;
+    translate: 0 var(--shift-enter);
+  }
+}
+/* 폰에서 아래에서 올라오는 시트 */
+@keyframes sc-sheet {
+  from {
+    translate: 0 100%;
+  }
+}
+@keyframes sc-fade {
+  from {
+    opacity: 0;
+  }
+}
+/* 기둥에 바로 놓는 줄 목록. 줄의 안쪽 여백만큼 밖으로 내밀어서 그림과 글자가 기둥의 왼쪽 끝에 맞아요 */
+.sc-rows {
+  margin: 0 calc(var(--space-10) * -1);
+}
+/* 묶음 화면에서는 목록이 카드 한 장이 되고, 줄 사이에 글이 시작하는 자리부터 옅은 선이 있어요 */
+[data-face='grouped'] .sc-rows:not([data-region='popover'] *) {
+  --radius-control: 0%;
+  overflow: hidden;
+  margin: 0;
+  border-radius: var(--radius-group);
+  background-color: var(--color-card);
+}
+[data-face='grouped'] .sc-rows:not([data-region='popover'] *) > * {
+  position: relative;
+  min-height: var(--height-setting);
+  padding-inline: var(--inset-card);
+}
+[data-face='grouped'] .sc-rows:not([data-region='popover'] *) > * + *::after {
+  content: '';
+  position: absolute;
+  inset: 0 var(--inset-card) auto var(--rule, var(--inset-card));
+  border-top: var(--stroke-thin) solid var(--color-line);
+}
+/* 이름 앞의 작은 그림(테마 색, 화면 모양). 선은 그림자 말고 border라, 화면 배율이 소수여도 네 변의 굵기가 같아요 */
+.sc-thumb {
+  flex: none;
+  box-sizing: border-box;
+  display: flex;
+  width: var(--space-32);
+  height: var(--size-avatar-small);
+  overflow: hidden;
+  border: var(--stroke-thin) solid var(--color-line-strong);
+  border-radius: var(--space-4);
+}
+/* 탭 하나. 고른 것은 바탕 대신 아래의 선으로 보여요. 글자 탭과 아이콘 탭이 같이 써요 */
+.sc-tab {
+  position: relative;
+}
+.sc-tab[aria-selected='true'] {
+  --press-hover: #ffffff00;
+  --press-selected: #ffffff00;
+  --press-selected-ink: var(--color-text);
+}
+.sc-tab[aria-selected='true']::after {
+  content: '';
+  position: absolute;
+  inset: auto var(--tab-inset, var(--space-12)) calc(var(--stroke-thick) * -1); /* 누르는 자리 바로 아래라, 올렸을 때의 바탕과 겹치지 않아요 */
+  height: var(--stroke-thick);
+  background-color: var(--color-tab-line);
+}

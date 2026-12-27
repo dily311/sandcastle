@@ -34,21 +34,20 @@
 
 <style>
 	.page {
-		--field: var(--bg-sunken);
 		display: flex;
 		flex: 1;
 		flex-direction: column;
-		gap: var(--space-3);
+		gap: var(--space-12);
 		width: 100%;
-		max-width: 50rem;
+		max-width: calc(var(--width-form) + var(--space-page) * 2);
 		margin: 0 auto;
-		padding: var(--space-2) var(--space-5) var(--space-8);
+		padding: var(--space-8) var(--space-page) var(--space-32);
 	}
 	.open {
-		max-width: 46.5rem;
+		max-width: calc(var(--width-form) + var(--space-page) * 2);
 	}
 	p {
-		color: var(--text-secondary);
-		font-size: var(--fs-secondary);
+		color: var(--color-text-soft);
+		font: var(--text-body);
 	}
 </style>

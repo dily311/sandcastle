@@ -62,34 +62,33 @@
 	form {
 		display: flex;
 		flex-direction: column;
-		gap: var(--space-4);
-		--field: var(--bg-sunken);
+		gap: var(--space-16);
 	}
 	fieldset {
 		display: flex;
 		flex-wrap: wrap;
-		gap: var(--space-1) var(--space-4);
+		gap: var(--space-4) var(--space-16);
 		min-width: 0;
 		margin: 0;
 		padding: 0;
 		border: 0;
-		font-size: var(--fs-secondary);
+		font: var(--text-body);
 	}
 	legend,
 	.field span,
 	p {
-		padding: 0 0 var(--space-1);
-		color: var(--text-secondary);
-		font-size: var(--fs-secondary);
+		padding: 0 0 var(--space-4);
+		color: var(--color-text-soft);
+		font: var(--text-body);
 	}
 	fieldset label {
 		display: inline-flex;
 		align-items: center;
-		gap: var(--space-1);
-		min-height: 2rem;
+		gap: var(--space-4);
+		min-height: var(--height-control);
 	}
 	fieldset input {
-		accent-color: var(--accent);
+		accent-color: var(--color-accent);
 	}
 	.field {
 		display: flex;
@@ -97,16 +96,16 @@
 	}
 	.field :global(select) {
 		width: 100%;
-		background: var(--bg-sunken);
+		background: var(--color-input-card);
 	}
 	.two {
 		display: grid;
 		grid-template-columns: 1fr 1fr;
-		gap: var(--space-3);
+		gap: var(--space-12);
 	}
 	.actions {
 		display: flex;
 		justify-content: flex-end;
-		gap: var(--space-2);
+		gap: var(--space-8);
 	}
 </style>

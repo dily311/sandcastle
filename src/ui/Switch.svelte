@@ -2,7 +2,7 @@
 	let { label, checked, disabled = false, onchange }: { label: string; checked: boolean; disabled?: boolean; onchange: (checked: boolean) => void } = $props();
 </script>
 
-<label title={label}>
+<label class="sc-hit" title={label}>
 	<span class="sr-only">{label}</span>
 	<input class="sr-only" type="checkbox" role="switch" {checked} {disabled} onchange={e => onchange(e.currentTarget.checked)} />
 	<span class="track" aria-hidden="true"></span>
@@ -10,36 +10,47 @@
 
 <style>
 	label {
+		--knob: calc(var(--height-switch) - var(--space-4));
 		position: relative;
 		display: inline-flex;
+		flex: none;
 		align-items: center;
-		min-height: var(--control-height);
+		min-height: var(--height-control-small);
 		cursor: pointer;
 	}
 	.track {
-		width: 2.5rem;
-		height: 1.5rem;
-		border-radius: var(--radius-sm);
-		background: var(--bg-active);
+		width: var(--width-switch);
+		height: var(--height-switch);
+		padding: var(--space-2);
+		border-radius: var(--radius-round);
+		outline: var(--stroke-thin) solid var(--edge-switch, #ffffff00);
+		background-color: var(--color-switch-off);
+		transition: background-color var(--motion-hover) var(--ease-in-out);
 	}
 	.track::after {
 		display: block;
-		width: 1.125rem;
-		height: 1.125rem;
-		margin: 0.1875rem;
-		border-radius: 0.3125rem;
-		background: var(--bg-main);
+		width: var(--knob);
+		height: var(--knob);
+		border-radius: var(--radius-round);
+		background-color: var(--color-knob);
 		content: "";
-		transition: transform 0.12s;
+		transition: translate var(--motion-hover) var(--ease-in-out);
+	}
+	label:hover .track {
+		background-color: color-mix(in srgb, var(--color-switch-off), var(--color-text) var(--mix-hover));
 	}
 	input:checked + .track {
-		background: var(--accent);
+		background-color: var(--color-switch-on, var(--color-accent));
 	}
 	input:checked + .track::after {
-		transform: translateX(1rem);
+		background-color: var(--color-knob-on);
+		translate: calc(var(--width-switch) - var(--height-switch)) 0;
+	}
+	input:disabled + .track {
+		opacity: var(--opacity-disabled);
 	}
 	input:focus-visible + .track {
-		outline: 2px solid var(--focus-ring);
-		outline-offset: 2px;
+		outline: var(--stroke-focus) solid var(--color-focus);
+		outline-offset: var(--stroke-focus);
 	}
 </style>

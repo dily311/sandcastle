@@ -11,30 +11,17 @@
 	let { icon, label, element = $bindable(), ...rest }: Props = $props();
 </script>
 
-<button type="button" aria-label={label} title={label} bind:this={element} {...rest}><Icon name={icon} /></button>
+<button type="button" class="sc-press" aria-label={label} title={label} bind:this={element} {...rest}><Icon name={icon} /></button>
 
 <style>
 	button {
+		--press-ink: var(--color-text-soft);
 		display: inline-flex;
 		flex-shrink: 0;
 		align-items: center;
 		justify-content: center;
-		width: var(--control-height);
-		height: var(--control-height);
-		padding: 0;
-		border: 0;
-		border-radius: var(--radius-sm);
-		background: transparent;
-		color: var(--text-secondary);
-	}
-	button:hover:enabled {
-		background: var(--bg-hover);
-		color: var(--text-primary);
-	}
-	@media (pointer: coarse) {
-		button {
-			width: var(--touch-target);
-			height: var(--touch-target);
-		}
+		width: var(--height-control);
+		height: var(--height-control);
+		border-radius: var(--radius-control);
 	}
 </style>

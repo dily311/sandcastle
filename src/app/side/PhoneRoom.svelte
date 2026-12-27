@@ -449,7 +449,7 @@
 	.who {
 		display: flex;
 		align-items: center;
-		gap: var(--space-2);
+		gap: var(--space-8);
 		min-width: 0;
 		padding: 0;
 		border: 0;
@@ -464,23 +464,23 @@
 		flex-shrink: 0;
 		align-items: center;
 		justify-content: space-between;
-		padding-left: var(--space-3);
-		border-radius: var(--radius-sm);
-		background: var(--accent-soft);
-		font-size: var(--fs-caption);
+		padding-left: var(--space-12);
+		border-radius: var(--radius-control);
+		background: var(--color-accent-soft);
+		font: var(--text-caption);
 	}
 	.photo {
-		margin-bottom: var(--space-1);
+		margin-bottom: var(--space-4);
 	}
 	.photo :global(img) {
 		max-width: 100%;
 		max-height: 14rem;
-		border-radius: var(--radius-sm);
+		border-radius: var(--radius-control);
 	}
 	ul {
 		display: flex;
 		flex-shrink: 0;
-		gap: var(--space-2);
+		gap: var(--space-8);
 		margin: 0;
 		padding: 0;
 		overflow-x: auto;
@@ -493,47 +493,47 @@
 		padding: 0;
 		overflow: hidden;
 		border: 0;
-		border-radius: var(--radius-sm);
+		border-radius: var(--radius-control);
 	}
 	li :global(img) {
 		width: 100%;
 		height: 100%;
 		object-fit: cover;
 	}
-	li :global(svg) {
+	li :global(.icon) {
 		position: absolute;
-		top: 0.125rem;
-		right: 0.125rem;
+		top: var(--space-2);
+		right: var(--space-2);
 		border-radius: 50%;
-		background: var(--bg-main);
+		background: var(--color-main);
 	}
 	label {
 		display: flex;
 		flex-direction: column;
-		gap: var(--space-1);
+		gap: var(--space-4);
 	}
 	label input {
-		padding: var(--space-2) var(--space-3);
+		padding: var(--space-8) var(--space-12);
 		border: 0;
-		border-radius: var(--radius-sm);
-		background: var(--field);
+		border-radius: var(--radius-control);
+		background: var(--color-input);
 	}
 	.stickers {
 		display: grid;
 		flex-shrink: 0;
 		grid-template-columns: repeat(auto-fill, minmax(3.5rem, 1fr));
-		gap: var(--space-1);
+		gap: var(--space-4);
 		max-height: 10rem;
 		overflow-y: auto;
 	}
 	.stickers button {
-		padding: 0.25rem;
+		padding: var(--space-4);
 		border: 0;
-		border-radius: 0.375rem;
+		border-radius: var(--radius-small);
 		background: transparent;
 	}
 	.stickers button:hover {
-		background: var(--bg-hover);
+		background-image: linear-gradient(var(--color-hover) 0 0);
 	}
 	.stickers :global(img) {
 		width: 100%;
@@ -554,8 +554,8 @@
 		display: flex;
 		flex-shrink: 0;
 		align-items: center;
-		gap: var(--space-2);
-		font-size: var(--fs-secondary);
+		gap: var(--space-8);
+		font: var(--text-body);
 	}
 	b {
 		overflow: hidden;
@@ -566,20 +566,19 @@
 		display: flex;
 		flex: 1;
 		flex-direction: column;
-		gap: var(--space-2);
+		gap: var(--space-8);
 		min-height: 0;
-		padding: var(--space-2);
+		padding: var(--space-8);
 		overflow-y: auto;
 		overflow-anchor: none;
-		border-radius: var(--radius-sm);
-		--fs-story: var(--fs-secondary);
-		--lh-story: 1.5;
+		border-radius: var(--radius-control);
+		--text-story: var(--text-body);
 	}
 	time,
 	small,
 	.note {
-		color: var(--text-secondary);
-		font-size: var(--fs-caption);
+		color: var(--color-text-soft);
+		font: var(--text-caption);
 	}
 	time {
 		align-self: center;
@@ -596,7 +595,7 @@
 		position: absolute;
 		right: -2rem;
 		bottom: 0;
-		opacity: 0.45;
+		opacity: var(--opacity-off);
 	}
 	.mine > .more {
 		right: auto;
@@ -609,13 +608,13 @@
 	.more :global(button) {
 		width: 1.75rem;
 		min-width: 0;
-		height: 1.75rem;
+		height: var(--height-pill);
 		min-height: 0;
 	}
 	.pick {
 		flex-direction: row;
 		align-items: center;
-		gap: var(--space-3);
+		gap: var(--space-12);
 	}
 	.pick.mine {
 		align-self: stretch;
@@ -626,13 +625,13 @@
 		padding: 0;
 	}
 	.later .bubble {
-		opacity: 0.6;
+		opacity: var(--opacity-off);
 	}
 	.later > span {
 		display: flex;
 		align-items: center;
 		justify-content: flex-end;
-		gap: 0.25rem;
+		gap: var(--space-4);
 	}
 	.walled {
 		background-position: center;
@@ -641,9 +640,9 @@
 	.walled time,
 	.walled .name {
 		align-self: center;
-		padding: 0 0.375rem;
-		border-radius: 0.25rem;
-		background: var(--bg-main);
+		padding: 0 var(--space-6);
+		border-radius: var(--radius-small);
+		background: var(--color-main);
 	}
 	.shooting {
 		flex: none;
@@ -664,86 +663,89 @@
 		display: none;
 	}
 	.plus {
-		transition: rotate 0.15s;
+		transition: rotate var(--motion-hover) var(--ease-in-out);
 	}
 	.turned {
 		rotate: 45deg;
 	}
 	.empty {
 		grid-column: 1 / -1;
-		padding: var(--space-3);
+		padding: var(--space-12);
 		text-align: center;
 	}
 	.meet .edit {
 		max-height: 50vh;
-		padding: var(--space-2) var(--space-3);
-		border-radius: var(--radius-sm);
-		background: var(--field);
+		padding: var(--space-8) var(--space-12);
+		border-radius: var(--radius-control);
+		background: var(--color-input);
 		resize: vertical;
 	}
 	.mine {
 		align-self: flex-end;
 	}
 	.bubble {
-		padding: 0.375rem var(--space-3);
-		border-radius: var(--bubble);
-		background: var(--bg-sunken);
+		padding: var(--space-8) var(--space-12);
+		border-radius: var(--bubble) var(--bubble) var(--bubble) var(--radius-small);
+		background-color: var(--color-bubble, var(--color-sunken));
 		overflow-wrap: anywhere;
 	}
 	.mine .bubble {
-		background: var(--accent-soft);
+		--color-text-soft: currentColor;
+		border-radius: var(--bubble) var(--bubble) var(--radius-small) var(--bubble);
+		background-color: var(--own, var(--color-accent));
+		color: var(--own-ink, var(--color-on-accent));
 	}
 	.typing {
 		display: inline-flex;
-		gap: 0.25rem;
-		padding: 0.375rem 0;
+		gap: var(--space-4);
+		padding: var(--space-6) 0;
 	}
 	.typing i {
 		width: 0.3125rem;
 		height: 0.3125rem;
 		border-radius: 50%;
-		background: var(--text-secondary);
-		animation: blink 1s ease-in-out infinite;
+		background: var(--color-text-soft);
+		animation: blink var(--motion-writing) var(--ease-in-out) infinite;
 	}
 	.typing i:nth-child(2) {
-		animation-delay: 0.15s;
+		animation-delay: calc(var(--motion-writing) / 6);
 	}
 	.typing i:nth-child(3) {
-		animation-delay: 0.3s;
+		animation-delay: calc(var(--motion-writing) / 3);
 	}
 	@keyframes blink {
 		50% {
-			opacity: 0.25;
+			opacity: var(--opacity-away);
 		}
 	}
 	.problem {
 		display: flex;
 		flex-direction: column;
-		gap: var(--space-2);
-		padding: var(--space-3);
-		border-radius: var(--radius-sm);
-		background: var(--bg-hover);
-		font-size: var(--fs-caption);
+		gap: var(--space-8);
+		padding: var(--space-12);
+		border-radius: var(--radius-control);
+		background-image: linear-gradient(var(--color-hover) 0 0);
+		font: var(--text-caption);
 	}
 	.problem > div:last-child {
 		display: flex;
 		flex-wrap: wrap;
-		gap: var(--space-1);
+		gap: var(--space-4);
 	}
 	form {
-		padding: 0.25rem 0.25rem 0.25rem var(--space-3);
-		border-radius: var(--radius-sm);
-		background: var(--bg-sunken);
+		padding: var(--space-4) var(--space-4) var(--space-4) var(--space-12);
+		border-radius: var(--radius-card);
+		background-color: var(--color-input);
 	}
 	textarea {
 		flex: 1;
 		min-width: 0;
 		max-height: 7rem;
-		padding: 0.375rem 0;
+		padding: var(--space-6) 0;
 		border: 0;
 		outline: 0;
 		background: transparent;
-		font-size: var(--fs-secondary);
+		font: var(--text-body);
 		resize: none;
 		field-sizing: content;
 	}

@@ -12,7 +12,7 @@ export function textScale() {
 	return width ? width / 1600 : 1;
 }
 /** Widths are pixels at the normal text size. */
-export const limits = { left: { min: 220, max: 420, normal: 272 }, right: { min: 280, max: 560, normal: 340 } };
+export const limits = { left: { min: 200, max: 420, normal: 244 }, right: { min: 280, max: 560, normal: 340 } };
 
 interface Saved {
 	open: Record<Side, boolean>;

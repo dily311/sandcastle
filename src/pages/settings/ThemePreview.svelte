@@ -1,11 +1,12 @@
 <script lang="ts">
+	import { dressed } from "$/app/appearance.svelte";
 	import { t } from "$/i18n/index.svelte";
 
 	/** A small app wearing the theme: the sidebar, a talk, and the field to write in. */
 	let { theme, mode, bubbles }: { theme: string; mode: "light" | "dark"; bubbles: boolean } = $props();
 </script>
 
-<div class="app" class:bubbles data-theme={theme} data-mode={mode} aria-hidden="true">
+<div class="app" class:bubbles data-theme={dressed(theme, mode)} aria-hidden="true">
 	<div class="side">
 		<b>Sandcastle</b>
 		<span class="on">{t("nav.stories")}</span>
@@ -28,108 +29,108 @@
 		display: flex;
 		height: 14rem;
 		overflow: hidden;
-		border-radius: var(--radius-md);
-		box-shadow: 0 0 0 1px var(--bg-active);
-		background: var(--bg-app);
-		color: var(--text-primary);
-		font-size: var(--fs-caption);
+		border-radius: var(--radius-card);
+		box-shadow: 0 0 0 var(--stroke-thin) var(--color-selected);
+		background: var(--color-canvas);
+		color: var(--color-text);
+		font: var(--text-caption);
 	}
 	.side {
 		display: flex;
 		flex: 0 0 24%;
 		flex-direction: column;
-		gap: 0.125rem;
-		padding: var(--space-3) var(--space-2);
-		background: var(--bg-sidebar);
+		gap: var(--space-2);
+		padding: var(--space-12) var(--space-8);
+		background: var(--color-panel);
 	}
 	.side b {
-		padding: 0 var(--space-2) var(--space-2);
+		padding: 0 var(--space-8) var(--space-8);
 	}
 	.side span {
-		padding: 0.25rem var(--space-2);
-		border-radius: 0.375rem;
-		color: var(--text-secondary);
+		padding: var(--space-4) var(--space-8);
+		border-radius: var(--radius-small);
+		color: var(--color-text-soft);
 	}
 	.side .on {
-		background: var(--bg-active);
-		color: var(--text-primary);
+		background: var(--color-selected);
+		color: var(--color-on-selected);
 	}
 	.main {
 		display: flex;
 		flex: 1;
 		flex-direction: column;
 		min-width: 0;
-		background: var(--bg-chat);
+		background: var(--color-chat);
 	}
 	.bar {
-		padding: var(--space-2) var(--space-3);
-		background: var(--bg-main);
+		padding: var(--space-8) var(--space-12);
+		background: var(--color-main);
 	}
 	.talk {
 		display: flex;
 		flex: 1;
 		flex-direction: column;
-		gap: var(--space-2);
+		gap: var(--space-8);
 		min-height: 0;
-		padding: var(--space-2) var(--space-3);
+		padding: var(--space-8) var(--space-12);
 		overflow: hidden;
 	}
 	small {
 		align-self: center;
-		padding: 0.125rem var(--space-2);
-		border-radius: 0.375rem;
-		background: var(--bg-sunken);
-		color: var(--text-secondary);
+		padding: var(--space-2) var(--space-8);
+		border-radius: var(--radius-small);
+		background: var(--color-sunken);
+		color: var(--color-text-soft);
 	}
 	.line {
 		display: flex;
-		gap: var(--space-2);
+		gap: var(--space-8);
 	}
 	i {
 		flex-shrink: 0;
 		width: 1.5rem;
-		height: 1.5rem;
+		height: var(--height-control-small);
 		border-radius: var(--radius-round);
-		background: var(--pink-soft);
+		background: var(--color-pink-soft);
 	}
 	p {
-		font-size: var(--fs-secondary);
+		font: var(--text-body);
 	}
 	.mine p {
 		width: fit-content;
-		padding: 0.25rem var(--space-2);
-		border-radius: var(--radius-sm);
-		background: var(--accent-soft);
+		padding: var(--space-4) var(--space-8);
+		border-radius: var(--radius-control);
+		background: var(--color-accent-soft);
 	}
 	.bubbles p {
 		width: fit-content;
-		padding: 0.25rem var(--space-2);
-		border-radius: var(--radius-sm);
-		background: var(--bg-main);
+		padding: var(--space-4) var(--space-8);
+		border-radius: var(--radius-control);
+		background: var(--color-main);
 	}
 	.bubbles .mine {
 		justify-content: flex-end;
 	}
 	.bubbles .mine p {
-		background: var(--accent);
-		color: var(--accent-contrast);
+		background: var(--color-accent);
+		color: var(--color-on-accent);
 	}
 	.write {
 		display: flex;
 		align-items: center;
 		justify-content: space-between;
-		margin: 0 var(--space-3) var(--space-3);
-		padding: 0.25rem 0.25rem 0.25rem var(--space-3);
-		border-radius: var(--radius-sm);
-		background: var(--bg-sunken);
-		color: var(--text-secondary);
+		margin: 0 var(--space-12) var(--space-12);
+		padding: var(--space-4) var(--space-4) var(--space-4) var(--space-12);
+		border-radius: var(--radius-control);
+		background: var(--color-sunken);
+		color: var(--color-text-soft);
 	}
 	em {
-		padding: 0.25rem var(--space-3);
-		border-radius: 0.375rem;
-		background: var(--accent);
-		color: var(--accent-contrast);
+		padding: var(--space-4) var(--space-12);
+		border-radius: var(--radius-small);
+		background: var(--color-accent);
+		color: var(--color-on-accent);
 		font-style: normal;
-		font-weight: var(--fw-bold);
+		font-weight: var(--weight-strong);
 	}
 </style>

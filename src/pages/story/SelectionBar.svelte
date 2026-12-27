@@ -65,43 +65,34 @@
 
 {#if passage}
 	<div data-selection role="toolbar" aria-label={t("pick.label")} popover="manual" {@attach place}>
-		{#if onbookmark}<button type="button" onpointerdown={e => e.preventDefault()} onclick={() => use(onbookmark)}><Icon name="bookmark" small />{t("entry.bookmark")}</button>{/if}
-		<button type="button" onpointerdown={e => e.preventDefault()} onclick={() => use(oncard)}><Icon name="card" small />{t("entry.card")}</button>
-		<button type="button" onpointerdown={e => e.preventDefault()} onclick={() => use(p => oncopy(p.text))}><Icon name="copy" small />{t("entry.copy")}</button>
+		{#if onbookmark}<button type="button" class="sc-press" onpointerdown={e => e.preventDefault()} onclick={() => use(onbookmark)}><Icon name="bookmark" small />{t("entry.bookmark")}</button>{/if}
+		<button type="button" class="sc-press" onpointerdown={e => e.preventDefault()} onclick={() => use(oncard)}><Icon name="card" small />{t("entry.card")}</button>
+		<button type="button" class="sc-press" onpointerdown={e => e.preventDefault()} onclick={() => use(p => oncopy(p.text))}><Icon name="copy" small />{t("entry.copy")}</button>
 	</div>
 {/if}
 
 <style>
 	div {
+		--color-hover: color-mix(in srgb, var(--color-on-inverse) var(--mix-press), transparent);
+		--color-pressed: color-mix(in srgb, var(--color-on-inverse) var(--mix-pressed), transparent);
 		position: fixed;
 		inset: auto;
 		display: flex;
 		margin: 0;
-		padding: 0.1875rem;
+		padding: var(--space-4) var(--space-8);
 		border: 0;
-		border-radius: var(--radius-sm);
-		background: var(--bg-main);
+		border-radius: var(--radius-round);
+		background-color: var(--color-inverse);
 		box-shadow: var(--shadow-popover);
+		color: var(--color-on-inverse);
 	}
 	button {
 		display: inline-flex;
 		align-items: center;
-		gap: 0.375rem;
-		min-height: 2rem;
-		padding: 0 var(--space-2);
-		border: 0;
-		border-radius: 0.375rem;
-		background: transparent;
-		font-size: var(--fs-caption);
+		gap: var(--space-6);
+		min-height: var(--height-control);
+		padding: 0 var(--space-8);
+		border-radius: var(--radius-control);
 		white-space: nowrap;
-	}
-	button:hover {
-		background: var(--bg-hover);
-	}
-	@media (pointer: coarse) {
-		button {
-			min-height: 2.5rem;
-			padding: 0 var(--space-3);
-		}
 	}
 </style>

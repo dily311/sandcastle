@@ -37,7 +37,7 @@
 		{ label: t("stories.rename"), icon: "edit", separated: true, run: () => (asking = "rename") },
 		{ label: t(pinned ? "menu.unpin" : "menu.pin"), icon: "pin", run: () => app.patchStoryMeta(story.id, { pinned: pinned ? undefined : true }) },
 		{ label: t(assetsOf(story).background ? "menu.noCover" : "menu.cover"), icon: "image", run: cover },
-		...(parent ? [] : [{ label: t("stories.folder"), icon: "stories" as const, run: () => void (asking = "folder") }]),
+		...(parent ? [] : [{ label: t("stories.folder"), icon: "folder" as const, run: () => void (asking = "folder") }]),
 		{ label: t("menu.startAgain"), icon: "plus", separated: true, run: () => void app.startAgain(story.id) },
 		{ label: t("menu.copy"), icon: "copy", run: () => app.split(story.id, "copy") },
 		{ label: t("menu.branch"), icon: "branch", run: () => app.split(story.id, "branch") },

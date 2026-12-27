@@ -229,7 +229,7 @@
 	.books {
 		display: flex;
 		flex-direction: column;
-		gap: 0.25rem;
-		font-size: var(--fs-secondary);
+		gap: var(--space-4);
+		font: var(--text-body);
 	}
 </style>

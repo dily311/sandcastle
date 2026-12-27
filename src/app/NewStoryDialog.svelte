@@ -114,34 +114,32 @@
 	form {
 		display: flex;
 		flex-direction: column;
-		gap: var(--space-4);
-		--field: var(--bg-sunken);
+		gap: var(--space-16);
 	}
 	.field {
 		display: flex;
 		flex-direction: column;
-		gap: var(--space-1);
+		gap: var(--space-4);
 	}
 	.field > span,
 	legend {
 		padding: 0;
-		color: var(--text-secondary);
-		font-size: var(--fs-secondary);
+		color: var(--color-text-soft);
+		font: var(--text-body);
 	}
 	.field :global(select) {
 		width: 100%;
-		height: 2.5rem;
-		background: var(--bg-sunken);
+		height: var(--height-button);
+		background: var(--color-input);
 	}
 	.switch {
 		display: flex;
 		align-items: center;
 		justify-content: space-between;
-		gap: var(--space-4);
+		gap: var(--space-16);
 	}
 	.switch b {
-		font-size: var(--fs-secondary);
-		font-weight: var(--fw-medium);
+		font: var(--text-body-medium);
 	}
 	fieldset {
 		min-width: 0;
@@ -150,54 +148,54 @@
 		border: 0;
 	}
 	legend {
-		margin-bottom: var(--space-1);
+		margin-bottom: var(--space-4);
 	}
 	.cast {
 		display: flex;
 		flex-wrap: wrap;
-		gap: var(--space-1);
+		gap: var(--space-4);
 		max-height: 11rem;
-		margin-top: var(--space-1);
+		margin-top: var(--space-4);
 		overflow-y: auto;
 	}
 	label {
 		position: relative;
 		display: inline-flex;
 		align-items: center;
-		gap: var(--space-2);
-		min-height: 2.25rem;
-		padding: 0 var(--space-3) 0 0.375rem;
-		border-radius: var(--radius-sm);
-		background: var(--bg-sunken);
-		font-size: var(--fs-secondary);
+		gap: var(--space-8);
+		min-height: var(--height-property);
+		padding: 0 var(--space-12) 0 var(--space-6);
+		border-radius: var(--radius-control);
+		background: var(--color-input);
+		font: var(--text-body);
 		cursor: pointer;
 	}
 	label:hover {
-		background: var(--bg-hover);
+		background-image: linear-gradient(var(--color-hover) 0 0);
 	}
 	.on {
-		background: var(--accent-soft);
-		font-weight: var(--fw-bold);
+		background: var(--color-accent-soft);
+		font-weight: var(--weight-strong);
 	}
 	label:has(:focus-visible) {
-		outline: 2px solid var(--focus-ring);
+		outline: var(--stroke-thick) solid var(--color-focus);
 		outline-offset: -2px;
 	}
 	p {
-		color: var(--text-secondary);
-		font-size: var(--fs-secondary);
+		color: var(--color-text-soft);
+		font: var(--text-body);
 	}
 	.opening {
 		max-height: 7.5rem;
-		padding: var(--space-2) var(--space-3);
+		padding: var(--space-8) var(--space-12);
 		overflow-y: auto;
-		border-radius: var(--radius-sm);
-		background: var(--bg-sunken);
+		border-radius: var(--radius-control);
+		background: var(--color-input);
 		white-space: pre-wrap;
 	}
 	.actions {
 		display: flex;
 		justify-content: flex-end;
-		gap: var(--space-2);
+		gap: var(--space-8);
 	}
 </style>

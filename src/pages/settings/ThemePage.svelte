@@ -67,60 +67,57 @@
 
 <style>
 	.page {
-		--field: var(--bg-sunken);
 		display: flex;
 		flex-direction: column;
-		gap: var(--space-4);
+		gap: var(--space-16);
 	}
 	header,
 	.head {
 		display: flex;
 		align-items: center;
 		justify-content: space-between;
-		gap: var(--space-3);
+		gap: var(--space-12);
 	}
 	h2 {
-		font-size: var(--fs-subsection-heading);
-		font-weight: var(--fw-heavy);
+		font: var(--text-section);
 	}
 	h3 {
-		font-size: var(--fs-body);
-		font-weight: var(--fw-bold);
+		font: var(--text-body-strong);
 	}
 	/* Colors are picked further down, so the picture of them stays in sight. */
 	.preview {
 		position: sticky;
-		z-index: 1;
+		z-index: var(--layer-content);
 		top: 0;
 		display: flex;
 		flex-direction: column;
-		gap: var(--space-2);
-		padding: var(--space-2) 0;
-		background: var(--bg-main);
+		gap: var(--space-8);
+		padding: var(--space-8) 0;
+		background: var(--color-main);
 	}
 	p {
-		color: var(--danger);
-		font-size: var(--fs-caption);
+		color: var(--color-danger-text);
+		font: var(--text-caption);
 	}
 	.colors {
 		display: grid;
 		grid-template-columns: repeat(auto-fill, minmax(9rem, 1fr));
-		gap: var(--space-2);
-		padding: var(--space-2) 0;
-		font-size: var(--fs-secondary);
+		gap: var(--space-8);
+		padding: var(--space-8) 0;
+		font: var(--text-body);
 	}
 	label {
 		display: flex;
 		align-items: center;
-		gap: var(--space-2);
+		gap: var(--space-8);
 		cursor: pointer;
 	}
 	input {
 		width: 2.25rem;
-		height: 2.25rem;
+		height: var(--height-property);
 		padding: 0;
 		border: 0;
-		border-radius: 0.375rem;
+		border-radius: var(--radius-small);
 		background: none;
 		cursor: pointer;
 	}

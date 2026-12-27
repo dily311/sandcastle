@@ -164,40 +164,40 @@
 
 <style>
 	.life {
-		--field: var(--bg-sunken);
 		display: flex;
 		flex: 1;
 		flex-direction: column;
-		gap: var(--space-5);
+		gap: var(--space-20);
 		min-height: 0;
 		overflow-y: auto;
-		font-size: var(--fs-secondary);
+		font: var(--text-body);
 	}
 	section,
 	form {
 		display: flex;
 		flex-direction: column;
-		gap: var(--space-3);
+		gap: var(--space-12);
 	}
 	form {
-		gap: var(--space-3);
+		gap: var(--space-12);
 	}
 	.line {
 		display: flex;
 		align-items: center;
 		justify-content: space-between;
-		gap: var(--space-2);
+		gap: var(--space-8);
 	}
 	p,
 	small {
-		color: var(--text-secondary);
-		font-size: var(--fs-caption);
+		color: var(--color-text-soft);
+		font: var(--text-caption);
 	}
 	.routine {
 		display: flex;
 		align-items: center;
-		border-radius: var(--radius-sm);
-		background: var(--bg-sunken);
+		border-radius: var(--radius-control);
+		background-color: var(--color-card);
+		--color-input: var(--color-input-card);
 	}
 	.plan,
 	.routine button:first-child {
@@ -205,37 +205,37 @@
 		flex: 1;
 		flex-direction: column;
 		min-width: 0;
-		padding: var(--space-2) var(--space-3);
+		padding: var(--space-8) var(--space-12);
 		border: 0;
 		background: transparent;
 		text-align: left;
 	}
 	input[type="time"] {
-		padding: 0.25rem var(--space-2);
+		padding: var(--space-4) var(--space-8);
 		border: 0;
-		border-radius: 0.375rem;
-		background: var(--bg-sunken);
+		border-radius: var(--radius-small);
+		background: var(--color-input);
 	}
 	.days {
 		display: flex;
-		gap: 0.25rem;
+		gap: var(--space-4);
 	}
 	.days label {
 		position: relative;
 		display: grid;
 		flex: 1;
 		place-items: center;
-		height: 2.25rem;
-		border-radius: 0.375rem;
-		background: var(--bg-sunken);
+		height: var(--height-property);
+		border-radius: var(--radius-small);
+		background: var(--color-input);
 		cursor: pointer;
 	}
 	.days .on {
-		background: var(--accent);
-		color: var(--accent-contrast);
-		font-weight: var(--fw-bold);
+		background: var(--color-accent);
+		color: var(--color-on-accent);
+		font-weight: var(--weight-strong);
 	}
 	.days label:focus-within:has(:focus-visible) {
-		outline: 2px solid var(--focus-ring);
+		outline: var(--stroke-thick) solid var(--color-focus);
 	}
 </style>

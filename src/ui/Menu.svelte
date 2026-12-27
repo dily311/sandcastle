@@ -56,7 +56,7 @@
 	{#snippet children(close)}
 		<div bind:this={list}>
 			{#if inside !== null}
-				<button type="button" role="menuitem" class="up" onclick={() => enter(null)}><Icon name="back" small />{items[inside].label}</button>
+				<button type="button" role="menuitem" class="up sc-press sc-press-inset" onclick={() => enter(null)}><Icon name="back" small />{items[inside].label}</button>
 			{/if}
 			{#each shown as item, i (i)}
 				{#if item.separated}<hr />{/if}
@@ -65,13 +65,14 @@
 					role={item.checked === undefined ? "menuitem" : "menuitemradio"}
 					aria-checked={item.checked}
 					aria-haspopup={item.items ? "menu" : undefined}
+					class="sc-press sc-press-inset"
 					class:danger={item.danger}
 					disabled={item.disabled}
 					onclick={() => {
 						if (item.items) return void enter(i);
 						close();
 						item.run?.();
-					}}>{#if item.icon}<Icon name={item.icon} small />{/if}<span>{item.label}</span>{#if item.items}<Icon name="forward" small />{:else if item.checked && item.icon}<Icon name="check" small />{/if}</button
+					}}>{#if item.icon}<Icon name={item.icon} small />{/if}<span>{item.label}</span>{#if item.items}<Icon name="forward" small />{:else if item.checked}<Icon name="check" small />{/if}</button
 				>
 			{/each}
 			{#if !shown.length}<p>{t("side.none")}</p>{/if}
@@ -83,18 +84,14 @@
 	button {
 		display: flex;
 		align-items: center;
-		gap: 0.625rem;
+		gap: var(--space-8);
 		width: 100%;
-		min-height: 2.25rem;
-		padding: 0 var(--space-3);
-		border: 0;
-		border-radius: var(--radius-sm);
-		background: transparent;
-		font-size: var(--fs-secondary);
-		text-align: left;
+		min-height: var(--height-row);
+		padding: 0 var(--space-8);
+		border-radius: var(--radius-control);
 	}
-	button > :global(svg) {
-		color: var(--text-secondary);
+	button > :global(.icon) {
+		color: var(--color-text-soft);
 	}
 	span {
 		flex: 1;
@@ -102,31 +99,25 @@
 		text-overflow: ellipsis;
 		white-space: nowrap;
 	}
-	button:hover:enabled,
-	button:focus-visible {
-		background: var(--bg-hover);
-	}
 	[aria-checked="true"] {
-		background: var(--bg-active);
-		font-weight: var(--fw-bold);
+		font: var(--text-body-medium);
 	}
 	.danger,
-	.danger > :global(svg) {
-		color: var(--danger);
+	.danger > :global(.icon) {
+		color: var(--color-danger-text);
 	}
 	.up {
-		color: var(--text-secondary);
-		font-weight: var(--fw-bold);
+		color: var(--color-text-soft);
+		font: var(--text-body-medium);
 	}
 	hr {
-		height: 1px;
-		margin: 0.25rem var(--space-1);
+		height: var(--stroke-thin);
+		margin: var(--space-4);
 		border: 0;
-		background: var(--bg-active);
+		background-color: var(--color-line);
 	}
 	p {
-		padding: var(--space-2) var(--space-3);
-		color: var(--text-secondary);
-		font-size: var(--fs-secondary);
+		padding: var(--space-8);
+		color: var(--color-text-soft);
 	}
 </style>

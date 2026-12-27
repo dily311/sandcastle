@@ -43,34 +43,28 @@
 
 <style>
 	article {
-		--field: var(--bg-sunken);
 		display: flex;
 		flex-direction: column;
-		gap: var(--space-4);
+		gap: var(--space-16);
 	}
 	header {
 		display: flex;
 		align-items: center;
 		justify-content: space-between;
-		gap: var(--space-3);
+		gap: var(--space-12);
 	}
 	h2 {
 		overflow: hidden;
-		font-size: var(--fs-section-heading);
-		font-weight: var(--fw-heavy);
+		font: var(--text-page);
 		text-overflow: ellipsis;
 	}
 	p {
-		color: var(--text-secondary);
-		font-size: var(--fs-secondary);
+		color: var(--color-text-soft);
+		font: var(--text-body);
 	}
 	.sheet {
-		--field: var(--bg-main);
-		padding-top: var(--space-3);
-		border-radius: var(--radius-md);
-		background: var(--bg-sidebar);
-	}
-	.lore {
-		--bg-main: var(--bg-sunken);
+		padding-top: var(--space-12);
+		border-radius: var(--radius-card);
+		background: var(--color-panel);
 	}
 </style>

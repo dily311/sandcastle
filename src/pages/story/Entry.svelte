@@ -51,7 +51,7 @@
 {#snippet editor()}
 	<form onsubmit={e => (e.preventDefault(), onedit?.(draft))}>
 		<!-- svelte-ignore a11y_autofocus -->
-		<textarea autofocus bind:value={draft} aria-label={t("entry.edit")} onkeydown={e => e.key === "Escape" && (e.stopPropagation(), oncancel?.())}></textarea>
+		<textarea class="sc-edge sc-field" autofocus bind:value={draft} aria-label={t("entry.edit")} onkeydown={e => e.key === "Escape" && (e.stopPropagation(), oncancel?.())}></textarea>
 		<div><Button look="primary" type="submit" disabled={!draft.trim()}>{t("common.save")}</Button><Button onclick={() => oncancel?.()}>{t("common.cancel")}</Button></div>
 	</form>
 {/snippet}
@@ -62,75 +62,65 @@
 {:else if event.kind === CAUGHT_UP}
 	<p class="told" class:marked data-seq={event.seq}>{t("cast.caughtUpLine", { name: name ?? "" })}</p>
 {:else}
-	<!-- svelte-ignore a11y_no_static_element_interactions -->
-	<section class:mine class:marked data-seq={event.seq} {oncontextmenu}>
-		<Speaker person={actor} {name} {number}>
-			{#snippet tools()}
-				{#if app.settings?.messageLook.showTime}<time datetime={new Date(written).toISOString()} title={moment(written, language())}>{since(written, language(), now)}</time>{/if}
-				{#if tokens !== null}<small title={t("entry.tokensHelp")}>{t("entry.tokens", { count: tokens.toLocaleString(language()) })}</small>{/if}
-				{#if kept}<span class="mark" title={t("entry.bookmarked")}><Icon name="bookmark" small /><span class="sr-only">{t("entry.bookmarked")}</span></span>{/if}
-				{@render more()}
-			{/snippet}
-			{#if editing}{@render editor()}
-			{:else}
-				{#if thought}<Thoughts {...thought} />{/if}
-				<div class="body" {@attach highlight}>{#if translation !== null}<Markdown text={translation} />{:else if nodes && !addition}<Rendered {nodes} actorId={event.actorId} {answer} {onchoose} />{:else}<Markdown text={stripTags(addition ? `${event.body} ${addition}` : event.body)} />{/if}</div>
-			{/if}
-			{#if translation !== null}<p class="translated">{t("entry.translated")}</p>{/if}
-			{#if pictures.length || drawn.length}<div class="pictures">{#each pictures as sha, i (i)}<Picture sha256={sha} />{/each}{#each drawn as one (one.seq)}<Picture sha256={one.sha256} />{/each}</div>{/if}
-		</Speaker>
-	</section>
+	{#snippet marks()}{#if kept}<span class="mark" title={t("entry.bookmarked")}><Icon name="bookmark" small /><span class="sr-only">{t("entry.bookmarked")}</span></span>{/if}{/snippet}
+	{#snippet foot()}
+		{#if app.settings?.messageLook.showTime}<time data-part="message-time" datetime={new Date(written).toISOString()} title={moment(written, language())}>{since(written, language(), now)}</time>{/if}
+		{#if tokens !== null}<small data-part="message-facts" title={t("entry.tokensHelp")}>{t("entry.tokens", { count: tokens.toLocaleString(language()) })}</small>{/if}
+		{#if translation !== null}<span>{t("entry.translated")}</span>{/if}
+	{/snippet}
+	<Speaker person={actor} {name} {number} {mine} {marks} tools={more} foot={app.settings?.messageLook.showTime || tokens !== null || translation !== null ? foot : undefined} class={marked ? "marked" : undefined} data-seq={event.seq} {oncontextmenu}>
+		{#if editing}{@render editor()}
+		{:else}
+			{#if thought}<Thoughts {...thought} />{/if}
+			<div {@attach highlight}>{#if translation !== null}<Markdown text={translation} />{:else if nodes && !addition}<Rendered {nodes} actorId={event.actorId} {answer} {onchoose} />{:else}<Markdown text={stripTags(addition ? `${event.body} ${addition}` : event.body)} />{/if}</div>
+		{/if}
+		{#if pictures.length || drawn.length}<div class="pictures" data-part="images">{#each pictures as sha, i (i)}<Picture sha256={sha} />{/each}{#each drawn as one (one.seq)}<Picture sha256={one.sha256} />{/each}</div>{/if}
+	</Speaker>
 {/if}
 
 <style>
-	.marked {
-		border-radius: var(--radius-sm);
-		animation: found 2s ease-out;
+	.marked,
+	:global(article.marked) {
+		border-radius: var(--radius-control);
+		animation: found calc(var(--motion-auto) * 1.25) var(--ease-out);
 	}
-	@keyframes found {
+	@keyframes -global-found {
 		0%,
 		50% {
-			outline: 2px solid var(--focus-ring);
-			outline-offset: 0.5rem;
+			outline: var(--stroke-focus) solid var(--color-focus);
+			outline-offset: var(--space-8);
 		}
 		100% {
-			outline: 2px solid transparent;
-			outline-offset: 0.5rem;
+			outline: var(--stroke-focus) solid transparent;
+			outline-offset: var(--space-8);
 		}
 	}
 	.menu,
 	.mark {
 		display: inline-flex;
 		align-items: center;
-		color: var(--text-secondary);
 	}
 	.mark {
-		color: var(--accent);
-	}
-	.menu :global(button[aria-haspopup]) {
-		width: 1.625rem;
-		height: 1.625rem;
+		color: var(--color-yellow-text);
 	}
 	form {
 		display: flex;
 		flex-direction: column;
-		gap: var(--space-2);
+		gap: var(--space-8);
 	}
 	form div {
 		display: flex;
-		gap: var(--space-2);
+		gap: var(--space-8);
 	}
 	textarea {
 		width: 100%;
 		min-height: 6rem;
 		max-height: 60vh;
-		padding: var(--space-3);
-		border: 0;
-		border-radius: var(--radius-sm);
-		background: var(--bg-sunken);
-		font-family: var(--font-story);
-		font-size: var(--fs-story);
-		line-height: var(--lh-story);
+		padding: var(--space-12);
+		border-radius: var(--radius-card);
+		background-color: var(--color-input);
+		color: var(--color-text);
+		font: var(--text-story);
 		resize: vertical;
 		field-sizing: content;
 	}
@@ -138,86 +128,43 @@
 		.menu {
 			opacity: 0;
 		}
-		section:hover .menu,
+		:global(article:hover) .menu,
 		.transition:hover .menu,
 		.menu:focus-within,
 		.menu:has(:global([aria-expanded="true"])) {
 			opacity: 1;
 		}
 	}
-	time,
 	small {
-		color: var(--text-secondary);
-		font-size: var(--fs-caption);
-	}
-	.mine .body {
-		width: fit-content;
-		padding: var(--space-2) var(--space-3);
-		border-radius: var(--radius-sm);
-		background: var(--accent-soft);
-	}
-	:global([data-messages="card"]) .body {
-		width: auto;
-		padding: var(--space-3) var(--space-4);
-		border-radius: var(--radius-md);
-		background: var(--bg-sunken);
-	}
-	:global([data-messages="card"]) .mine .body {
-		background: var(--accent-soft);
-	}
-	:global([data-messages="bubble"]) .body {
-		width: fit-content;
-		padding: var(--space-2) var(--space-3);
-		border-radius: var(--radius-sm);
-		background: var(--bg-sunken);
-	}
-	/* These themes have a ground of their own behind the bubbles. */
-	:global([data-bubbles][data-messages="bubble"]) .body {
-		background: var(--bg-main);
-	}
-	:global([data-messages="bubble"]) .mine {
-		max-width: 85%;
-		margin-left: auto;
-	}
-	:global([data-messages="bubble"]) .mine .body {
-		margin-left: auto;
-		background: var(--accent);
-		color: var(--accent-contrast);
-	}
-	:global([data-messages="bubble"]) .mine :global(:is(.line, .head)) {
-		flex-direction: row-reverse;
-	}
-	.translated {
-		margin-top: var(--space-1);
-		color: var(--text-secondary);
-		font-size: var(--fs-caption);
+		font: inherit;
 	}
 	.pictures {
 		display: flex;
 		flex-wrap: wrap;
-		gap: var(--space-2);
-		margin-top: var(--space-2);
+		gap: var(--space-8);
+		margin-top: var(--space-10);
 	}
 	.pictures :global(img) {
 		max-width: min(100%, 16rem);
 		max-height: 16rem;
-		border-radius: var(--radius-sm);
+		border-radius: var(--radius-control);
+		filter: var(--art-image-filter);
 	}
 	.told {
-		color: var(--text-secondary);
-		font-size: var(--fs-caption);
+		color: var(--color-text-faint);
+		font: var(--text-caption);
 		text-align: center;
 	}
 	.transition {
 		position: relative;
-		padding: var(--space-3) var(--space-8);
-		font-weight: var(--fw-bold);
+		padding: var(--space-12) var(--space-32);
+		font: var(--text-story);
 		text-align: center;
 	}
 	.transition .menu {
 		position: absolute;
 		top: 50%;
 		right: 0;
-		transform: translateY(-50%);
+		translate: 0 -50%;
 	}
 </style>

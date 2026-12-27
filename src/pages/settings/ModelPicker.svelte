@@ -54,16 +54,15 @@
 	.picker {
 		display: flex;
 		flex-direction: column;
-		gap: var(--space-2);
-		padding: var(--space-2) 0 var(--space-3);
+		gap: var(--space-8);
+		padding: var(--space-8) 0 var(--space-12);
 	}
 	.floating {
 		padding: 0;
-		--field: var(--bg-sunken);
 	}
 	.floating .search {
 		position: sticky;
-		z-index: 1;
+		z-index: var(--layer-content);
 		top: 0;
 	}
 	.floating .list {
@@ -73,32 +72,32 @@
 	.list {
 		max-height: 22rem;
 		overflow-y: auto;
-		border-radius: var(--radius-sm);
-		background: var(--bg-main);
+		border-radius: var(--radius-control);
+		background: var(--color-popover);
 	}
 	.list button {
 		display: flex;
 		flex-direction: column;
 		width: 100%;
-		padding: var(--space-2) var(--space-3);
+		padding: var(--space-8) var(--space-12);
 		border: 0;
 		background: transparent;
 		text-align: left;
 	}
 	.list button:hover,
 	.list button:focus-visible {
-		background: var(--bg-hover);
+		background-image: linear-gradient(var(--color-hover) 0 0);
 	}
 	[aria-selected="true"] {
-		background: var(--bg-active);
+		background: var(--color-selected);
+		color: var(--color-on-selected);
 	}
 	b {
-		font-size: var(--fs-secondary);
-		font-weight: var(--fw-medium);
+		font: var(--text-body-medium);
 	}
 	span,
 	p {
-		color: var(--text-secondary);
-		font-size: var(--fs-caption);
+		color: var(--color-text-soft);
+		font: var(--text-caption);
 	}
 </style>

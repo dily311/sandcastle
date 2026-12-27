@@ -16,37 +16,40 @@
 <style>
 	.stack {
 		position: fixed;
-		z-index: 30;
-		right: calc(var(--space-4) + var(--safe-right));
-		bottom: calc(var(--space-4) + var(--safe-bottom));
-		left: calc(var(--space-4) + var(--safe-left));
+		z-index: var(--layer-tooltip);
+		right: calc(var(--space-16) + var(--safe-right));
+		bottom: calc(var(--space-16) + var(--safe-bottom));
+		left: calc(var(--space-16) + var(--safe-left));
 		display: flex;
 		flex-direction: column;
-		align-items: flex-end;
-		gap: var(--space-2);
+		align-items: center;
+		gap: var(--space-8);
 		pointer-events: none;
 	}
 	.toast {
+		--color-text-soft: var(--color-on-inverse);
+		--color-hover: color-mix(in srgb, var(--color-on-inverse) var(--mix-press), transparent);
+		--color-pressed: color-mix(in srgb, var(--color-on-inverse) var(--mix-pressed), transparent);
 		display: flex;
-		align-items: flex-start;
-		gap: var(--space-2);
-		max-width: 26.25rem;
-		padding: var(--space-3);
-		border-radius: var(--radius-sm);
-		background: var(--text-primary);
-		color: var(--bg-main);
-		font-size: var(--fs-secondary);
+		align-items: center;
+		gap: var(--space-8);
+		max-width: var(--width-dialog);
+		padding: var(--space-6) var(--space-8) var(--space-6) var(--space-16);
+		border-radius: var(--radius-card);
+		background-color: var(--color-inverse);
+		box-shadow: var(--shadow-popover);
+		color: var(--color-on-inverse);
 		pointer-events: auto;
+		animation: sc-rise var(--motion-enter) var(--ease-out);
 	}
 	.toast div {
 		display: flex;
 		flex-direction: column;
 	}
-	span {
-		font-size: var(--fs-caption);
-		opacity: 0.8;
+	b {
+		font: var(--text-body-medium);
 	}
-	.toast :global(button) {
-		color: inherit;
+	span {
+		font: var(--text-caption);
 	}
 </style>

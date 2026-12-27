@@ -118,27 +118,26 @@
 
 <style>
 	.list {
-		--field: var(--bg-sunken);
 		display: flex;
 		flex-direction: column;
-		gap: var(--space-3);
+		gap: var(--space-12);
 	}
 	.tools {
 		display: flex;
 		flex-wrap: wrap;
-		gap: var(--space-2);
+		gap: var(--space-8);
 	}
 	.search {
 		flex: 1 1 12rem;
 	}
 	.about {
-		color: var(--text-secondary);
-		font-size: var(--fs-secondary);
+		color: var(--color-text-soft);
+		font: var(--text-body);
 	}
 	ul {
 		display: flex;
 		flex-direction: column;
-		gap: var(--space-1);
+		gap: var(--space-4);
 		margin: 0;
 		padding: 0;
 		list-style: none;
@@ -146,36 +145,37 @@
 	li {
 		display: flex;
 		align-items: center;
-		gap: var(--space-2);
-		padding-right: var(--space-2);
-		border-radius: var(--radius-sm);
-		background: var(--bg-sunken);
+		gap: var(--space-8);
+		padding-right: var(--space-8);
+		border-radius: var(--radius-control);
+		background-color: var(--color-card);
+		--color-input: var(--color-input-card);
 	}
 	.off b {
-		opacity: 0.55;
+		opacity: var(--opacity-off);
 	}
 	li > button {
 		display: flex;
 		flex: 1;
 		flex-direction: column;
 		min-width: 0;
-		padding: var(--space-3) var(--space-4);
+		padding: var(--space-12) var(--space-16);
 		border: 0;
-		border-radius: var(--radius-sm);
+		border-radius: var(--radius-control);
 		background: transparent;
 		text-align: left;
 	}
 	li > button:hover {
-		background: var(--bg-hover);
+		background-image: linear-gradient(var(--color-hover) 0 0);
 	}
 	small {
-		color: var(--text-secondary);
-		font-size: var(--fs-caption);
+		color: var(--color-text-soft);
+		font: var(--text-caption);
 	}
 	.confirm {
 		display: flex;
 		justify-content: flex-end;
-		gap: var(--space-2);
+		gap: var(--space-8);
 	}
 	@media (max-width: 560px) {
 		.search {

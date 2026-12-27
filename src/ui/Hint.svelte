@@ -11,9 +11,8 @@
 
 <style>
 	p {
-		max-width: 16rem;
-		padding: var(--space-2);
-		font-size: var(--fs-secondary);
-		font-weight: var(--fw-regular);
+		max-width: var(--width-tooltip);
+		padding: var(--space-8);
+		font: var(--text-body);
 	}
 </style>

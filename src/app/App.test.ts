@@ -17,24 +17,28 @@ afterEach(() => {
 });
 
 const nav = () => screen.findByRole("navigation", { name: "화면" });
-const story = async () => within(await screen.findByRole("region", { name: "최근 이야기" })).findByRole("link", { name: "Bookstore Saturday" });
+const list = async () => {
+	await fireEvent.click(within(await nav()).getByRole("link", { name: "이야기" }));
+	return within(await screen.findByRole("region", { name: "이야기" }));
+};
+const story = async () => (await list()).findByRole("link", { name: "Bookstore Saturday" });
 
 describe("앱 뼈대", () => {
 	it("열면 이야기 목록이 보이고, 고르면 가운데와 오른쪽 칸이 그 이야기로 바뀐다", async () => {
 		render(App, { transport: createMockTransport() });
 		await fireEvent.click(await story());
 		expect(await screen.findByRole("heading", { level: 1, name: "Bookstore Saturday" })).toBeInTheDocument();
-		expect(await story()).toHaveAttribute("aria-current", "page");
+		expect(within(await nav()).getByRole("link", { name: "이야기" })).toHaveAttribute("aria-current", "page");
 		expect(screen.getByRole("complementary", { name: "이야기 정보" })).toBeInTheDocument();
 		await fireEvent.click(within(await nav()).getByRole("link", { name: "홈" }));
 		await waitFor(() => expect(screen.queryByRole("complementary", { name: "이야기 정보" })).toBeNull());
 	});
 
-	it("갈라진 이야기는 목록에 없고, 열면 원래 이야기가 골라져 있다", async () => {
+	it("갈라진 이야기는 목록에 없고, 열면 메뉴의 이야기가 골라져 있다", async () => {
 		history.replaceState(null, "", "#/story/story-fork-b");
 		render(App, { transport: createMockTransport() });
 		expect(await screen.findByRole("heading", { level: 1, name: "Bookstore Saturday (Alt)" })).toBeInTheDocument();
-		expect(await story()).toHaveAttribute("aria-current", "page");
+		expect(within(await nav()).getByRole("link", { name: "이야기" })).toHaveAttribute("aria-current", "page");
 		expect(screen.queryByRole("link", { name: /Alt/ })).toBeNull();
 		await fireEvent.click(within(await nav()).getByRole("link", { name: "이야기" }));
 		expect(await within(screen.getByRole("main")).findByRole("link", { name: "Bookstore Saturday" })).toBeInTheDocument();
@@ -73,6 +77,8 @@ describe("앱 뼈대", () => {
 		expect(await screen.findByRole("heading", { level: 1, name: "Bookstore Saturday" })).toBeInTheDocument();
 		expect(screen.queryByRole("navigation", { name: "화면" })).toBeNull();
 		history.back();
+		await screen.findByRole("region", { name: "이야기" });
+		history.back();
 		expect(await screen.findByRole("heading", { level: 1, name: "설정" })).toBeInTheDocument();
 	});
 
@@ -105,7 +111,7 @@ describe("앱 뼈대", () => {
 		shown.unmount();
 
 		render(App, { transport: createMockTransport() });
-		await screen.findByRole("radio", { name: "Blush" });
+		await screen.findByRole("radio", { name: "흰 배경" });
 		expect(screen.queryByRole("switch", { name: "Windows 제목 표시줄" })).toBeNull();
 	});
 
@@ -113,13 +119,13 @@ describe("앱 뼈대", () => {
 		const transport = createMockTransport();
 		history.replaceState(null, "", "#/settings/theme");
 		render(App, { transport });
-		await fireEvent.click(await screen.findByRole("radio", { name: "Blush" }));
+		await fireEvent.click(await screen.findByRole("radio", { name: "흰 배경" }));
 		await fireEvent.click(screen.getByRole("radio", { name: "어둡게" }));
-		await waitFor(() => expect(document.documentElement.dataset).toMatchObject({ theme: "blush", mode: "dark" }));
+		await waitFor(() => expect(document.documentElement.dataset).toMatchObject({ theme: "white-dark" }));
 		await fireEvent.click(within(screen.getByRole("navigation", { name: "설정 목록" })).getByRole("link", { name: "일반" }));
 		await fireEvent.change(await screen.findByRole("combobox", { name: "언어" }), { target: { value: "en" } });
 		expect(await screen.findByRole("heading", { level: 2, name: "General" })).toBeInTheDocument();
-		expect(await transport.commands.appSettingsGetV1()).toMatchObject({ theme: "blush", colorMode: "dark", language: "en" });
+		expect(await transport.commands.appSettingsGetV1()).toMatchObject({ theme: "white", colorMode: "dark", language: "en" });
 	});
 
 	it("테마 갤러리는 맨 아래에 있고, 카드마다 그 테마의 색을 지금 밝기로 보여 준다", async () => {
@@ -128,10 +134,10 @@ describe("앱 뼈대", () => {
 		const gallery = await screen.findByRole("radiogroup", { name: "테마" });
 		const brightness = screen.getByRole("radiogroup", { name: "화면 밝기" });
 		for (const above of [brightness, screen.getByRole("slider", { name: "글자 크기 (%)" }), screen.getByRole("heading", { name: "글꼴" })]) expect(above.compareDocumentPosition(gallery)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
-		const looks = () => [...gallery.querySelectorAll<HTMLElement>("[data-theme]")].map(e => `${e.dataset.theme} ${e.dataset.mode}`);
-		expect(looks()).toEqual(["sketchbook light", "blush light", "kakao light"]);
+		const looks = () => [...gallery.querySelectorAll<HTMLElement>("[data-theme]")].map(e => e.dataset.theme);
+		expect(looks()).toEqual(["butter", "white", "swiss", "watercolor", "wave", "bloom", "garden", "ticket", "dither-cloud", "pixel-dusk", "pixel-dungeon", "kakao"]);
 		await fireEvent.click(within(brightness).getByRole("radio", { name: "어둡게" }));
-		await waitFor(() => expect(looks()).toEqual(["sketchbook dark", "blush dark", "kakao dark"]));
+		await waitFor(() => expect(looks()).toEqual(["butter-dark", "white-dark", "swiss", "watercolor", "wave-dark", "bloom-dark", "garden-dark", "ticket-dark", "dither-cloud", "pixel-dusk", "pixel-dungeon", "kakao-dark"]));
 	});
 
 	it("저장에 실패하면 원래대로 돌리고 알린다", async () => {
@@ -139,10 +145,10 @@ describe("앱 뼈대", () => {
 		vi.spyOn(transport.commands, "appSettingsSetV1").mockRejectedValue({ code: "SETTINGS_SAVE_FAILED", message: "disk full" });
 		history.replaceState(null, "", "#/settings/theme");
 		render(App, { transport });
-		await fireEvent.click(await screen.findByRole("radio", { name: "Blush" }));
+		await fireEvent.click(await screen.findByRole("radio", { name: "흰 배경" }));
 		expect(await screen.findByRole("alert")).toHaveTextContent("SETTINGS_SAVE_FAILED");
-		expect(document.documentElement.dataset.theme).toBe("sketchbook");
-		expect(screen.getByRole("radio", { name: "Sketchbook" })).toBeChecked();
+		expect(document.documentElement.dataset.theme).toBe("butter");
+		expect(screen.getByRole("radio", { name: "버터" })).toBeChecked();
 	});
 
 	it("설정은 목록과 내용이 나란히 보이고, 낱말로 찾을 수 있다", async () => {
@@ -162,11 +168,11 @@ describe("앱 뼈대", () => {
 		history.replaceState(null, "", "#/settings");
 		render(App, { transport: createMockTransport() });
 		await fireEvent.click(await screen.findByRole("link", { name: "테마" }));
-		expect(await screen.findByRole("radio", { name: "Blush" })).toBeInTheDocument();
+		expect(await screen.findByRole("radio", { name: "흰 배경" })).toBeInTheDocument();
 		expect(screen.queryByRole("navigation", { name: "설정 목록" })).toBeNull();
 		await fireEvent.click(screen.getByRole("button", { name: "뒤로" }));
 		expect(await screen.findByRole("navigation", { name: "설정 목록" })).toBeInTheDocument();
-		expect(screen.queryByRole("radio", { name: "Blush" })).toBeNull();
+		expect(screen.queryByRole("radio", { name: "흰 배경" })).toBeNull();
 	});
 
 	describe("폰에서 밀기", () => {
@@ -283,7 +289,7 @@ describe("앱 뼈대", () => {
 		});
 	});
 
-	describe("왼쪽 목록의 필터", () => {
+	describe("이야기 목록의 필터", () => {
 		async function open(extras = 0) {
 			const transport = createMockTransport();
 			const { commands } = transport;
@@ -296,7 +302,8 @@ describe("앱 뼈대", () => {
 			await add("셋이서", "person-yuna", "person-minji");
 			await add("혼잣말");
 			render(App, { transport });
-			const side = within(await screen.findByRole("complementary", { name: "메뉴와 이야기 목록" }));
+			await list();
+			const side = within(screen.getByRole("main"));
 			await side.findAllByRole("button", { name: /메뉴$/ });
 			const panel = () => within(side.getByRole("dialog", { name: "필터" }));
 			const toggle = () => fireEvent.click(side.getByRole("button", { name: "필터" }));
@@ -387,29 +394,33 @@ describe("앱 뼈대", () => {
 			await nav();
 			const page = within(screen.getByRole("main"));
 			await page.findByRole("link", { name: "가을 편지" });
-			return { transport, page, titles: () => page.queryAllByRole("link").map(a => within(a).getByRole("heading").textContent) };
+			return { transport, page, titles: () => page.queryAllByRole("listitem").map(li => within(li).getByRole("link").textContent) };
 		}
 
 		it("카드에 제목과 마지막 장면과 때가 보이고, 보던 이야기에 표시가 있다", async () => {
 			localStorage.setItem("sandcastle.lastStory", "story-root");
 			const { page } = await open();
-			const card = page.getByRole("link", { name: "Bookstore Saturday" });
+			const cardOf = (name: string) => page.getByRole("link", { name }).closest("li")!;
+			const card = cardOf("Bookstore Saturday");
 			await waitFor(() => expect(card).toHaveTextContent(/bookstore/i));
 			expect(card).toHaveTextContent("마지막으로 본 이야기");
-			expect(page.getByRole("link", { name: "가을 편지" })).toHaveTextContent("아직 메시지가 없습니다.");
-			expect(page.getByRole("link", { name: "가을 편지" })).not.toHaveTextContent("마지막으로 본 이야기");
+			expect(cardOf("가을 편지")).toHaveTextContent("아직 메시지가 없습니다.");
+			expect(cardOf("가을 편지")).not.toHaveTextContent("마지막으로 본 이야기");
 		});
 
 		it("찾기, 필터, 정렬이 된다", async () => {
 			const { page, titles } = await open();
-			await fireEvent.click(page.getByRole("button", { name: "정렬 기준" }));
-			await fireEvent.click(page.getByRole("menuitemradio", { name: "제목" }));
+			const choose = async (setting: RegExp, name: string) => {
+				await fireEvent.click(page.getByRole("button", { name: "필터" }));
+				await fireEvent.click(page.getByRole("button", { name: setting }));
+				await fireEvent.click(page.getByRole("radio", { name }));
+				await fireEvent.click(page.getByRole("button", { name: "필터" }));
+			};
+			await choose(/^정렬 기준/, "제목");
 			expect(titles()).toEqual(["가을 편지", "하늘 등대", "Bookstore Saturday"]);
-			await fireEvent.click(page.getByRole("button", { name: "필터" }));
-			await fireEvent.click(page.getByRole("menuitemradio", { name: "분기가 있는 이야기" }));
+			await choose(/^이야기 종류/, "분기가 있는 이야기");
 			expect(titles()).toEqual(["Bookstore Saturday"]);
-			await fireEvent.click(page.getByRole("button", { name: "필터" }));
-			await fireEvent.click(page.getByRole("menuitemradio", { name: "전체" }));
+			await choose(/^이야기 종류/, "전체");
 			await fireEvent.input(page.getByRole("searchbox"), { target: { value: "등대" } });
 			expect(titles()).toEqual(["하늘 등대"]);
 			await fireEvent.input(page.getByRole("searchbox"), { target: { value: "없는 말" } });
@@ -452,9 +463,9 @@ describe("앱 뼈대", () => {
 			await fireEvent.keyDown(input, { key: "Enter" });
 			expect(await main.findByText("같이 가자")).toBeInTheDocument();
 			expect(input).toHaveValue("");
-			expect(await main.findByRole("region", { name: "쓰는 중…" })).toBeInTheDocument();
+			expect(await main.findByRole("article", { name: "쓰는 중…" })).toBeInTheDocument();
 			expect(main.getByRole("button", { name: "멈추기" })).toBeInTheDocument();
-			await waitFor(() => expect(main.queryByRole("region", { name: "쓰는 중…" })).toBeNull());
+			await waitFor(() => expect(main.queryByRole("article", { name: "쓰는 중…" })).toBeNull());
 			expect(main.getAllByText(/ready to continue the scene/)).toHaveLength(1);
 			const sent = start.mock.calls[0][0];
 			expect(sent.userMessageBody).toBe("같이 가자");
@@ -738,12 +749,13 @@ describe("앱 뼈대", () => {
 			expect(main.queryByRole("textbox")).toBeNull();
 			await choose(menu, "마지막 메시지에서 분기");
 			expect(await screen.findByRole("heading", { level: 1, name: "Bookstore Saturday 분기" })).toBeInTheDocument();
-			const list = within(screen.getByRole("region", { name: "최근 이야기" }));
-			expect(list.queryByRole("link", { name: "Bookstore Saturday 분기" })).toBeNull();
 			await choose("Bookstore Saturday 분기 메뉴", "원래 이야기로");
 			await screen.findByRole("heading", { level: 1, name: "Bookstore Saturday" });
 			await choose(menu, "이야기 복제");
-			expect(await list.findByRole("link", { name: "Bookstore Saturday 사본" })).toBeInTheDocument();
+			await screen.findByRole("heading", { level: 1, name: "Bookstore Saturday 사본" });
+			const copied = await list();
+			expect(copied.queryByRole("link", { name: "Bookstore Saturday 분기" })).toBeNull();
+			await fireEvent.click(await copied.findByRole("link", { name: "Bookstore Saturday 사본" }));
 			await choose("Bookstore Saturday 사본 메뉴", "페이지 이동");
 			await fireEvent.click(await main.findByRole("menuitem", { name: "캐릭터" }));
 			expect(location.hash).toBe("#/characters");
@@ -895,9 +907,9 @@ describe("앱 뼈대", () => {
 		const transport = createMockTransport();
 		render(App, { transport });
 		await story();
-		const list = within(screen.getByRole("region", { name: "최근 이야기" }));
-		await fireEvent.click(list.getByRole("button", { name: "Bookstore Saturday 메뉴" }));
-		await fireEvent.click(await list.findByRole("menuitem", { name: "폴더로 이동…" }));
+		const stories = within(screen.getByRole("region", { name: "이야기" }));
+		await fireEvent.click(stories.getByRole("button", { name: "Bookstore Saturday 메뉴" }));
+		await fireEvent.click(await stories.findByRole("menuitem", { name: "폴더로 이동…" }));
 		const ask = within(await screen.findByRole("dialog"));
 		await fireEvent.input(ask.getByRole("textbox"), { target: { value: "겨울" } });
 		await fireEvent.click(ask.getByRole("button", { name: "이동" }));
@@ -1185,7 +1197,7 @@ describe("앱 뼈대", () => {
 			expect(main.getByText("1장")).toBeInTheDocument();
 			expect(main.getByText("2장")).toBeInTheDocument();
 			expect(main.getByText("2장").parentElement).toHaveTextContent(/\d+월 \d+일/);
-			expect(main.getByText("2장").closest(".chapter")!.querySelector("svg.scene")).toBeInTheDocument();
+			expect(main.getByText("2장").closest(".chapter")!.querySelector("img")).toBeNull();
 			expect(side.queryByRole("button", { name: /새 챕터/ })).toBeNull();
 			await press(/시작/);
 			expect(await within(side.getByRole("region", { name: "시작" })).findByRole("listitem")).toHaveTextContent(/^#1Let's meet/);
@@ -1739,12 +1751,12 @@ describe("앱 뼈대", () => {
 			const { transport, side, meta } = await open("테마");
 			const worn = () => document.documentElement.dataset.theme;
 			expect(side.getByRole("radio", { name: "앱 테마 따르기" })).toBeChecked();
-			await fireEvent.click(side.getByRole("radio", { name: "Blush" }));
-			await waitFor(() => expect(worn()).toBe("blush"));
-			expect((await meta()).theme).toBe("blush");
-			expect((await transport.commands.appSettingsGetV1()).theme).toBe("sketchbook");
+			await fireEvent.click(side.getByRole("radio", { name: "흰 배경" }));
+			await waitFor(() => expect(worn()).toBe("white"));
+			expect((await meta()).theme).toBe("white");
+			expect((await transport.commands.appSettingsGetV1()).theme).toBe("butter");
 			await fireEvent.click(within(await nav()).getByRole("link", { name: "홈" }));
-			await waitFor(() => expect(worn()).toBe("sketchbook"));
+			await waitFor(() => expect(worn()).toBe("butter"));
 			cleanup();
 			await transport.commands.notifySetSettingsV1({ ...(await transport.commands.notifyGetSettingsV1()), disguiseMode: true });
 			history.replaceState(null, "", "#/story/story-root");
@@ -1835,15 +1847,15 @@ describe("앱 뼈대", () => {
 
 		it("이름 옆에 쓴 시간이, 프로필 아래에 번호가 보이고, 끄면 사라진다", async () => {
 			const first = await open();
-			const entry = first.main.getByText(/meet at the bookstore/).closest("section")!;
+			const entry = first.main.getByText(/meet at the bookstore/).closest("article")!;
 			expect(entry.querySelector("time")).toHaveAttribute("title");
-			expect(within(entry).getByText("#1")).toBeInTheDocument();
+			expect(entry.querySelector("[data-part=message-id]")).toHaveTextContent("#1");
 			expect(within(entry).queryByText(/토큰/)).toBeNull();
 			cleanup();
 			const { main } = await open(t => look(t, { showTime: false, showNumber: false, showTokens: true }));
-			const again = main.getByText(/meet at the bookstore/).closest("section")!;
+			const again = main.getByText(/meet at the bookstore/).closest("article")!;
 			expect(again.querySelector("time")).toBeNull();
-			expect(within(again).queryByText("#1")).toBeNull();
+			expect(again.querySelector("[data-part=message-id]")).toBeNull();
 			expect(await within(again).findByText(/^\d+ 토큰$/)).toBeInTheDocument();
 		});
 
@@ -1853,12 +1865,12 @@ describe("앱 뼈대", () => {
 				const { events } = await t.commands.storyTimelinePageV1({ storyId: "story-root", limit: 1 });
 				await t.commands.storyMutateEventV1({ storyId: "story-root", seq: events[0].seq, mutation: { op: "editBody", body: "meet at the bookstore, the last" } });
 			});
-			const last = main.getByText(/the last$/).closest("section")!;
+			const last = main.getByText(/the last$/).closest("article")!;
 			const side = within(screen.getByRole("complementary", { name: "이야기 정보" }));
 			await fireEvent.click(side.getByRole("tab", { name: "목차" }));
 			const total = (await side.findAllByRole("listitem")).length;
 			expect(total).toBeGreaterThan(60);
-			expect(await within(last).findByText(`#${total}`)).toBeInTheDocument();
+			await waitFor(() => expect(last.querySelector("[data-part=message-id]")).toHaveTextContent(`#${total}`));
 		});
 
 		it("문자는 몇 건을 나눴다고만 보이고, 누르면 그 대화방이 열린다", async () => {
@@ -1884,7 +1896,7 @@ describe("앱 뼈대", () => {
 			await fireEvent.change(screen.getByRole("combobox", { name: "메시지 스타일" }), { target: { value: "card" } });
 			await fireEvent.change(screen.getByRole("combobox", { name: "캐릭터 프로필 모양" }), { target: { value: "none" } });
 			await waitFor(() => expect(document.documentElement).toHaveAttribute("data-messages", "card"));
-			await waitFor(() => expect(sample.querySelectorAll(".side")).toHaveLength(1));
+			await waitFor(() => expect(sample.querySelectorAll("[data-part=message-face]")).toHaveLength(1));
 			expect((await transport.commands.appSettingsGetV1()).messageLook).toMatchObject({ style: "card", characterFace: "none", personaFace: "circle" });
 			await fireEvent.click(within(screen.getByRole("navigation", { name: "설정 목록" })).getByRole("link", { name: "일반" }));
 			await fireEvent.click(await screen.findByRole("switch", { name: "일코 모드" }));
@@ -1920,26 +1932,26 @@ describe("앱 뼈대", () => {
 		}
 		it("앱의 테마는 복제만 되고, 복제한 것은 새 페이지에서 미리 보며 고치고 지운다", async () => {
 			const { choose, mine } = await gallery();
-			await fireEvent.click(screen.getByRole("button", { name: "Blush 메뉴" }));
+			await fireEvent.click(screen.getByRole("button", { name: "흰 배경 메뉴" }));
 			expect(screen.queryByRole("menuitem", { name: "테마 편집" })).toBeNull();
 			await fireEvent.click(screen.getByRole("menuitem", { name: "복제" }));
-			await screen.findByRole("radio", { name: "Blush 사본" });
-			await choose("Blush 사본", "테마 편집");
+			await screen.findByRole("radio", { name: "흰 배경 사본" });
+			await choose("흰 배경 사본", "테마 편집");
 			const [{ id }] = await mine();
 			expect(location.hash).toBe(`#/settings/theme/${id}`);
 			const preview = await screen.findByRole("region", { name: "미리보기" });
 			expect(preview.querySelector("[data-theme]")).toHaveAttribute("data-theme", id);
 			await fireEvent.input(screen.getByRole("textbox", { name: "이름" }), { target: { value: "바다" } });
 			await fireEvent.input(screen.getByLabelText("본문 배경"), { target: { value: "#123456" } });
-			expect(document.getElementById("own-themes")!.textContent).toContain("--bg-main:#123456");
-			expect(document.documentElement.dataset.theme).toBe("sketchbook");
+			expect(document.getElementById("own-themes")!.textContent).toContain("--color-main:#123456");
+			expect(document.documentElement.dataset.theme).toBe("butter");
 			await waitFor(async () => expect((await mine())[0]).toMatchObject({ name: "바다" }), { timeout: 2000 });
 			await fireEvent.click(screen.getByRole("button", { name: "이 테마 적용" }));
 			await waitFor(() => expect(document.documentElement.dataset.theme).toBe(id));
 			await fireEvent.click(screen.getByRole("button", { name: "테마 갤러리로" }));
 			await choose("바다", "삭제…");
 			await fireEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "삭제" }));
-			await waitFor(() => expect(document.documentElement.dataset.theme).toBe("sketchbook"));
+			await waitFor(() => expect(document.documentElement.dataset.theme).toBe("butter"));
 			await waitFor(() => expect(document.getElementById("own-themes")!.textContent).toBe(""));
 		});
 		it("테마 파일을 가져오고, 다른 파일이면 알린다", async () => {
@@ -1977,8 +1989,8 @@ describe("앱 뼈대", () => {
 		await waitFor(() => expect(root.dataset.theme).toBe("t-work"));
 		expect(root).not.toHaveAttribute("data-bubbles");
 		await fireEvent.click(mode);
-		await waitFor(() => expect(root.dataset.theme).toBe("sketchbook"));
-		expect((await transport.commands.appSettingsGetV1()).theme).toBe("sketchbook");
+		await waitFor(() => expect(root.dataset.theme).toBe("butter"));
+		expect((await transport.commands.appSettingsGetV1()).theme).toBe("butter");
 	});
 
 	it("설정에서 정한 글자 크기는 모든 이야기의 기본이 된다", async () => {
@@ -1987,7 +1999,7 @@ describe("앱 뼈대", () => {
 		render(App, { transport });
 		await fireEvent.input(await screen.findByRole("slider", { name: "글자 크기 (%)" }), { target: { value: "120" } });
 		await waitFor(async () => expect((await transport.commands.appSettingsGetV1()).textLook.size).toBe(120), { timeout: 2000 });
-		expect(document.documentElement.style.getPropertyValue("--fs-story")).toBe("1.236rem");
+		expect(document.documentElement.style.getPropertyValue("--text-story")).toContain("var(--font-16) * 1.2");
 	});
 
 	it("프롬프트 설정에서 프리셋을 만들고 고치고 지운다", async () => {
@@ -2190,7 +2202,7 @@ describe("앱 뼈대", () => {
 			const { main, press } = await open(transport);
 			await press("폰 설정");
 			await fireEvent.click(await main.findByRole("radio", { name: "다크" }));
-			await waitFor(() => expect(main.getByRole("region", { name: "디자인" }).closest("[data-mode]")).toHaveAttribute("data-mode", "dark"));
+			await waitFor(() => expect(main.getByRole("region", { name: "디자인" }).closest("[data-theme]")).toHaveAttribute("data-theme", "butter-dark"));
 			await press(/연락처 2 · 대화방 2 · 문자 2/);
 			for (const name of ["Minji", "Yuna"]) await fireEvent.click(await main.findByRole("checkbox", { name: `${name} 선택` }));
 			await press("대화방 삭제");
@@ -2528,14 +2540,15 @@ describe("앱 뼈대", () => {
 			expect(about).toHaveValue("바다를 떠난 등대지기");
 		});
 
-		it("새 페르소나를 기본으로 정하면 왼쪽 아래에 보인다", async () => {
+		it("새 페르소나를 기본으로 정하면 목록에 표시된다", async () => {
 			const { page } = await open("#/personas");
 			await fireEvent.click(page.getByRole("button", { name: "새 페르소나" }));
 			const name = await page.findByRole("textbox", { name: "이름" });
 			await fireEvent.input(name, { target: { value: "여행자" } });
 			await fireEvent.change(name);
 			await fireEvent.click(page.getByRole("button", { name: "기본으로 설정" }));
-			expect(await within(screen.getByRole("contentinfo")).findByRole("link", { name: "여행자" })).toBeInTheDocument();
+			await fireEvent.click(within(await nav()).getByRole("link", { name: "페르소나" }));
+			expect((await page.findByRole("link", { name: "여행자" })).closest("li")).toHaveTextContent("기본");
 		});
 	});
 

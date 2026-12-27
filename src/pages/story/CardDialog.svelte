@@ -9,7 +9,7 @@
 <script lang="ts">
 	import type { StoryRecordV1_Serialize as Story } from "$/lib/bindings";
 	import { pick, saveFile } from "$/app/files";
-	import { themes } from "$/app/appearance.svelte";
+	import { dressed, themes } from "$/app/appearance.svelte";
 	import { assetsOf } from "$/app/people";
 	import { useApp } from "$/app/state.svelte";
 	import { language, t } from "$/i18n/index.svelte";
@@ -41,10 +41,13 @@
 	const looks = $state(saved());
 	$effect(() => localStorage.setItem(KEY, JSON.stringify(looks)));
 
-	const schemes = themes().flatMap(theme => (["light", "dark"] as const).map(mode => ({ value: `${theme.id} ${mode}`, label: `${theme.name} · ${t(`settings.mode.${mode}`)}`, theme: theme.id, mode })));
+	const schemes = themes().flatMap(theme => {
+		const worn = [...new Set((["light", "dark"] as const).map(mode => dressed(theme.id, mode)))];
+		return worn.map((value, i) => ({ value, label: worn.length > 1 ? `${theme.name} · ${t(i ? "settings.mode.dark" : "settings.mode.light")}` : theme.name }));
+	});
 	const { dataset } = document.documentElement;
-	const scheme = $derived(schemes.find(s => s.value === looks.look) ?? schemes.find(s => s.theme === dataset.theme && s.mode === dataset.mode) ?? schemes[0]);
-	const base = $derived(colorsOf(scheme.theme, scheme.mode));
+	const scheme = $derived(schemes.find(s => s.value === looks.look) ?? schemes.find(s => s.value === dataset.theme) ?? schemes[0]);
+	const base = $derived(colorsOf(scheme.value));
 	const parts = ["ground", "text", "accent"] as const;
 
 	let background = $state<string | null>(null);
@@ -172,7 +175,7 @@
 	.card {
 		display: grid;
 		grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr);
-		gap: var(--space-5);
+		gap: var(--space-20);
 		height: min(65vh, 40rem);
 	}
 	.preview {
@@ -180,39 +183,40 @@
 		grid-template-rows: minmax(0, 1fr);
 		place-items: center;
 		min-height: 0;
-		padding: var(--space-3);
-		border-radius: var(--radius-md);
-		background: var(--bg-sunken);
+		padding: var(--space-12);
+		border-radius: var(--radius-card);
+		background-color: var(--color-card);
+		--color-input: var(--color-input-card);
 	}
 	.preview img {
 		max-width: 100%;
 		max-height: 100%;
-		border-radius: 0.25rem;
+		border-radius: var(--radius-small);
 		object-fit: contain;
 	}
 	.options {
 		display: flex;
 		flex-direction: column;
-		gap: var(--space-3);
+		gap: var(--space-12);
 		min-width: 0;
-		padding-right: var(--space-1);
+		padding-right: var(--space-4);
 		overflow-y: auto;
 	}
 	.field,
 	.row {
-		font-size: var(--fs-secondary);
+		font: var(--text-body);
 	}
 	.row {
 		display: flex;
 		flex-wrap: wrap;
 		align-items: center;
 		justify-content: space-between;
-		gap: var(--space-1) var(--space-3);
+		gap: var(--space-4) var(--space-12);
 	}
 	.pictures {
 		display: flex;
-		gap: var(--space-2);
-		margin-top: var(--space-1);
+		gap: var(--space-8);
+		margin-top: var(--space-4);
 		padding: 2px;
 		overflow-x: auto;
 	}
@@ -225,11 +229,11 @@
 		padding: 0;
 		overflow: hidden;
 		border: 0;
-		border-radius: var(--radius-sm);
-		background: var(--bg-sunken);
+		border-radius: var(--radius-control);
+		background: var(--color-card);
 	}
 	.pictures button[aria-checked="true"] {
-		outline: 2px solid var(--accent);
+		outline: var(--stroke-thick) solid var(--color-text);
 	}
 	.pictures :global(img) {
 		width: 100%;
@@ -238,27 +242,27 @@
 	}
 	.swatches {
 		display: flex;
-		gap: var(--space-3);
+		gap: var(--space-12);
 	}
 	.swatches label {
 		display: inline-flex;
 		align-items: center;
-		gap: 0.25rem;
-		font-size: var(--fs-caption);
+		gap: var(--space-4);
+		font: var(--text-caption);
 	}
 	input[type="color"] {
 		width: 1.75rem;
-		height: 1.75rem;
+		height: var(--height-pill);
 		padding: 0;
 		border: 0;
-		border-radius: 0.375rem;
+		border-radius: var(--radius-small);
 		background: none;
 		cursor: pointer;
 	}
 	.actions {
 		display: flex;
 		justify-content: flex-end;
-		gap: var(--space-2);
+		gap: var(--space-8);
 	}
 	@media (max-width: 900px) {
 		.card {

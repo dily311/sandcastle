@@ -48,10 +48,10 @@
 	.sample {
 		display: flex;
 		flex-direction: column;
-		gap: var(--space-4);
-		margin: var(--space-3) 0;
-		padding: var(--space-4);
-		border-radius: var(--radius-sm);
-		background: var(--bg-chat);
+		gap: var(--space-16);
+		margin: var(--space-12) 0;
+		padding: var(--space-16);
+		border-radius: var(--radius-control);
+		background: var(--color-chat);
 	}
 </style>

@@ -1,6 +1,6 @@
 <script lang="ts">
 	import type { ColorModeV1 } from "$/lib/bindings";
-	import { type Dress, isBuiltIn, themes } from "$/app/appearance.svelte";
+	import { type Dress, isBuiltIn, themes, wornId } from "$/app/appearance.svelte";
 	import { pick, saveFile } from "$/app/files";
 	import { useApp } from "$/app/state.svelte";
 	import { paletteOf, themeFrom, themeOf } from "$/app/themes";
@@ -86,7 +86,7 @@
 			<Group title={t("settings.gallery")}>
 				<div class="tools"><Button onclick={bring}>{t("side.fromFile")}</Button><Button look="primary" onclick={create}><Icon name="plus" small />{t("theme.new")}</Button></div>
 				{#if app.notify?.disguiseMode}<p>{t("theme.disguised")}</p>{/if}
-				<ThemeGallery value={app.settings.theme} {menu} onchange={theme => app.change({ theme })} />
+				<ThemeGallery value={wornId(app.settings.theme)} {menu} onchange={theme => app.change({ theme })} />
 			</Group>
 		{/if}
 	</Section>
@@ -100,19 +100,18 @@
 
 <style>
 	p {
-		color: var(--text-secondary);
-		font-size: var(--fs-secondary);
+		color: var(--color-text-soft);
+		font: var(--text-body);
 	}
 	.tools {
 		display: flex;
 		justify-content: flex-end;
-		gap: var(--space-2);
-		padding-top: var(--space-3);
-		--bg-sunken: var(--bg-main);
+		gap: var(--space-8);
+		padding-top: var(--space-12);
 	}
 	.confirm {
 		display: flex;
 		justify-content: flex-end;
-		gap: var(--space-2);
+		gap: var(--space-8);
 	}
 </style>

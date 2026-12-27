@@ -2,12 +2,12 @@
 	import type { StoryRecordV1_Serialize as Story } from "$/lib/bindings";
 	import { chapterNotesOf } from "$/app/people";
 	import { removeBanner, removeChapter, renameChapter } from "$/app/side/chapters";
+	import ArtSlot from "$/app/ArtSlot.svelte";
 	import { useApp } from "$/app/state.svelte";
 	import { language, t } from "$/i18n/index.svelte";
 	import Menu, { type MenuItem } from "$/ui/Menu.svelte";
 	import NameDialog from "$/ui/NameDialog.svelte";
 	import Picture from "$/ui/Picture.svelte";
-	import ChapterScene from "./ChapterScene.svelte";
 
 	/** Where a chapter begins. What comes before the first one is chapter "0". */
 	let { story, seq, title, number, at, fixed }: { story: Story; seq: string; title: string; number: number; at: number | null; fixed: boolean } = $props();
@@ -28,74 +28,64 @@
 </script>
 
 <!-- svelte-ignore a11y_no_static_element_interactions -->
-<div class="chapter" oncontextmenu={e => menu?.onContext(e)}>
-	<small><span>{t("chapters.number", { count: String(number), padded: String(number).padStart(2, "0") })}</span>{#if day}<span>{day}</span>{/if}</small>
-	<div class="title"><h2>{title}</h2>{#if items.length}<span class="menu"><Menu bind:this={menu} label={t("chapters.menu", { name: title })} {items} /></span>{/if}</div>
-	<div class="picture"><div class="frame">{#if banner}<Picture sha256={banner} />{:else}<ChapterScene />{/if}</div></div>
-</div>
+<header class="chapter" data-region="chapter" oncontextmenu={e => menu?.onContext(e)}>
+	<ArtSlot slot="chapter" />
+	<div class="column" data-part="chapter">
+		<div class="number" data-part="chapter-number" data-number={String(number).padStart(2, "0")}>{t("chapters.number", { count: String(number), padded: String(number).padStart(2, "0") })}</div>
+		<h2 data-part="chapter-title">{title}</h2>
+		{#if day}<div class="place" data-part="chapter-place"><span data-part="chapter-when">{day}</span></div>{/if}
+		{#if items.length}<span class="menu"><Menu bind:this={menu} label={t("chapters.menu", { name: title })} {items} /></span>{/if}
+	</div>
+	{#if banner}<div class="picture"><Picture sha256={banner} /></div>{/if}
+</header>
 {#if renaming}<NameDialog title={t("stories.rename")} label={t("chapters.title")} value={title} onsave={name => ((renaming = false), void renameChapter(app, story, seq, name))} onclose={() => (renaming = false)} />{/if}
 
 <style>
 	.chapter {
-		display: flex;
-		flex-direction: column;
-		align-items: center;
-		gap: var(--space-2);
-		padding: var(--space-8) 0 var(--space-3);
-		text-align: center;
-	}
-	small {
-		color: var(--text-secondary);
-		font-size: var(--fs-caption);
-		letter-spacing: 0.14em;
-		text-transform: uppercase;
-	}
-	small span + span::before {
-		content: " · ";
-	}
-	/* The menu does not push the title off the middle. */
-	.title {
 		position: relative;
-		max-width: 100%;
-		padding: 0 var(--space-8);
+		min-height: var(--art-chapter-height);
+		padding-top: calc(var(--height-bar) + var(--art-chapter-top));
 	}
-	h2 {
-		font-family: var(--font-chapter);
-		font-size: var(--fs-page-heading);
-		font-weight: var(--fw-regular);
-		line-height: 1.3;
-		overflow-wrap: anywhere;
+	/* Only the first one lies under the buttons of the page. The others stand between the messages. */
+	:global([data-part="messages"]) > .chapter {
+		--height-bar: 0px;
+		--art-chapter-height: 0px;
 	}
+	.column,
 	.picture {
 		position: relative;
+		z-index: var(--layer-content);
+		max-width: calc(var(--width-story) + var(--space-page) * 2);
+		margin: 0 auto;
+		padding: 0 var(--space-page) var(--space-24);
+	}
+	:global([data-part="messages"]) > .chapter > * {
+		padding-inline: 0;
+		padding-bottom: 0;
+	}
+	.number {
+		color: var(--color-accent-text);
+		font: var(--text-chapter);
+	}
+	h2 {
+		padding: var(--space-4) 0;
+		font: var(--text-title);
+		overflow-wrap: anywhere;
+	}
+	.place {
+		color: var(--color-text-faint);
+	}
+	.picture :global(img) {
 		width: 100%;
-		margin-top: var(--space-4);
-	}
-	.picture::before {
-		position: absolute;
-		z-index: 1;
-		top: -0.5rem;
-		left: 50%;
-		width: 4.375rem;
-		height: 1.0625rem;
-		background: var(--scene-tape);
-		content: "";
-		transform: translateX(-50%) rotate(-4deg);
-	}
-	.frame {
-		height: 7rem;
-		overflow: hidden;
-	}
-	.frame :global(img) {
-		width: 100%;
-		height: 100%;
+		max-height: var(--height-banner);
+		border-radius: var(--radius-card);
+		filter: var(--art-image-filter);
 		object-fit: cover;
 	}
 	.menu {
 		position: absolute;
-		top: 50%;
-		right: 0;
-		transform: translateY(-50%);
+		top: 0;
+		right: calc(var(--space-page) - var(--bleed-icon));
 	}
 	@media (hover: hover) {
 		.menu {
@@ -105,15 +95,6 @@
 		.menu:focus-within,
 		.menu:has(:global([aria-expanded="true"])) {
 			opacity: 1;
-		}
-	}
-	@media (max-width: 900px) {
-		h2 {
-			font-size: 1.75rem;
-		}
-		/* Low enough that the whole scene fits. */
-		.frame {
-			height: 5.25rem;
 		}
 	}
 </style>

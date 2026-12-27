@@ -12,7 +12,7 @@
 		display: inline-flex;
 		flex-shrink: 0;
 		overflow: hidden;
-		border-radius: var(--radius-sm);
+		border-radius: var(--radius-control);
 	}
 	.circle {
 		border-radius: var(--radius-round);

@@ -81,7 +81,7 @@
 			<RadioGroup label={t("phoneSettings.bubbles")} value={look.bubbles} options={phoneBubbles.map(value => ({ value, label: t(`phoneSettings.bubbles.${value}`) }))} onchange={bubbles => app.changePhoneLook(persona.id, { bubbles })} />
 			<div class="colors" role="group" aria-label={t("phoneSettings.color")}>
 				<button type="button" aria-pressed={!look.color} aria-label={t("look.normal")} onclick={() => app.changePhoneLook(persona.id, { color: null })}><Icon name="close" small /></button>
-				{#each phoneHues as hue (hue)}<button type="button" style:background="var(--{hue}-soft)" aria-pressed={look.color === hue} aria-label={t(`theme.${hue}` as TextKey)} onclick={() => app.changePhoneLook(persona.id, { color: hue })}></button>{/each}
+				{#each phoneHues as hue (hue)}<button type="button" style:background="var(--color-{hue}-soft)" aria-pressed={look.color === hue} aria-label={t(`theme.${hue}` as TextKey)} onclick={() => app.changePhoneLook(persona.id, { color: hue })}></button>{/each}
 				<label title={t("phoneSettings.own")}><input type="color" aria-label={t("phoneSettings.own")} value={look.color?.startsWith("#") ? look.color : "#888888"} onchange={e => app.changePhoneLook(persona.id, { color: e.currentTarget.value })} /></label>
 			</div>
 		</section>
@@ -114,22 +114,22 @@
 		display: flex;
 		flex: 1;
 		flex-direction: column;
-		gap: var(--space-5);
+		gap: var(--space-20);
 		min-height: 0;
-		padding-bottom: var(--space-4);
+		padding-bottom: var(--space-16);
 		overflow-y: auto;
 	}
 	section {
 		display: flex;
 		flex-direction: column;
-		gap: var(--space-2);
-		font-size: var(--fs-secondary);
+		gap: var(--space-8);
+		font: var(--text-body);
 	}
 	.line,
 	li {
 		display: flex;
 		align-items: center;
-		gap: var(--space-2);
+		gap: var(--space-8);
 	}
 	.line b,
 	li > span,
@@ -151,23 +151,23 @@
 		min-height: 2.75rem;
 	}
 	small {
-		color: var(--text-secondary);
-		font-size: var(--fs-caption);
+		color: var(--color-text-soft);
+		font: var(--text-caption);
 	}
 	.owner {
 		display: flex;
 		flex: 1;
 		align-items: center;
-		gap: var(--space-2);
+		gap: var(--space-8);
 		min-width: 0;
-		padding: var(--space-2);
+		padding: var(--space-8);
 		border: 0;
-		border-radius: var(--radius-sm);
+		border-radius: var(--radius-control);
 		background: transparent;
 		text-align: left;
 	}
 	.owner:hover:enabled {
-		background: var(--bg-hover);
+		background-image: linear-gradient(var(--color-hover) 0 0);
 	}
 	.owner span {
 		display: flex;
@@ -175,15 +175,15 @@
 	}
 	.walls {
 		display: flex;
-		gap: var(--space-4);
+		gap: var(--space-16);
 	}
 	.walls > div {
 		display: flex;
 		flex-direction: column;
 		align-items: center;
-		gap: var(--space-1);
+		gap: var(--space-4);
 		width: 6rem;
-		font-size: var(--fs-caption);
+		font: var(--text-caption);
 	}
 	.paper {
 		display: grid;
@@ -193,8 +193,9 @@
 		padding: 0;
 		overflow: hidden;
 		border: 0;
-		border-radius: var(--radius-sm);
-		background: var(--bg-sunken);
+		border-radius: var(--radius-control);
+		background-color: var(--color-card);
+		--color-input: var(--color-input-card);
 	}
 	.paper :global(img) {
 		width: 100%;
@@ -204,7 +205,7 @@
 	.colors {
 		display: grid;
 		grid-template-columns: repeat(auto-fill, minmax(2.5rem, 1fr));
-		gap: var(--space-2);
+		gap: var(--space-8);
 	}
 	.colors button,
 	.colors label,
@@ -215,14 +216,15 @@
 		aspect-ratio: 1;
 		padding: 0;
 		border: 0;
-		background: var(--bg-sunken);
-		border-radius: var(--radius-sm);
+		background-color: var(--color-card);
+		--color-input: var(--color-input-card);
+		border-radius: var(--radius-control);
 	}
 	.colors input {
 		cursor: pointer;
 	}
 	.colors [aria-pressed="true"] {
-		outline: 2px solid var(--text-primary);
+		outline: var(--stroke-thick) solid var(--color-text);
 		outline-offset: -2px;
 	}
 </style>

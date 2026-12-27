@@ -1,0 +1,110 @@
+/* 수채 — 번진 저녁 바다 그림과 부드러운 모서리. 무지개 색도 물감처럼 낮은 채도예요. */
+[data-theme='watercolor'] {
+  /* 무지개 색: 글자, 채움, 채움 위 글자, 연한 배경, 형광펜 */
+  --color-red-text: #a23d43;
+  --color-red-fill: #b24c51;
+  --color-on-red: #ffffff;
+  --color-red-soft: #fbe7e7;
+  --color-red-mark: #ffd1d0;
+  --color-orange-text: #a8502b;
+  --color-orange-fill: #dd805a;
+  --color-on-orange: #27272a;
+  --color-orange-soft: #fbe8e1;
+  --color-orange-mark: #fdd4c3;
+  --color-yellow-text: #84651c;
+  --color-yellow-fill: #d5b36f;
+  --color-on-yellow: #27272a;
+  --color-yellow-soft: #f4ecdd;
+  --color-yellow-mark: #eedcb8;
+  --color-green-text: #417536;
+  --color-green-fill: #659c5b;
+  --color-on-green: #27272a;
+  --color-green-soft: #e5f1e3;
+  --color-green-mark: #cce7c7;
+  --color-teal-text: #387276;
+  --color-teal-fill: #5e989c;
+  --color-on-teal: #27272a;
+  --color-teal-soft: #ddf2f3;
+  --color-teal-mark: #b6e9ec;
+  --color-sky-text: #2b7195;
+  --color-sky-fill: #5ea2c9;
+  --color-on-sky: #27272a;
+  --color-sky-soft: #dff0fa;
+  --color-sky-mark: #bee4fc;
+  --color-blue-text: #3762b5;
+  --color-blue-fill: #4571c5;
+  --color-on-blue: #ffffff;
+  --color-blue-soft: #e5edfc;
+  --color-blue-mark: #cddfff;
+  --color-purple-text: #704bb1;
+  --color-purple-fill: #7e5ac1;
+  --color-on-purple: #ffffff;
+  --color-purple-soft: #eeeafa;
+  --color-purple-mark: #e1d7fd;
+  --color-pink-text: #945282;
+  --color-pink-fill: #d38bbd;
+  --color-on-pink: #27272a;
+  --color-pink-soft: #f7e7f2;
+  --color-pink-mark: #f6d1ea;
+  /* 무지개 색 끝 */
+
+  --font-ui: 'Gowun Dodum', sans-serif;
+  --font-story: 'Gowun Batang', serif;
+  --font-title: 'Nanum Myeongjo', serif;
+
+  --radius-small: 6px;
+  --radius-badge: 6px;
+  --radius-control: 10px;
+  --radius-card: 14px;
+  --radius-main: 22px;
+  --radius-dialog: 18px;
+  --radius-app: 18px;
+  --stroke-main: 0px;
+
+  --art-margin: none;
+  --art-chapter-top: 4px;
+
+  --text-chapter: 400 14px / 20px var(--font-ui);
+  --text-title: 800 40px / 48px var(--font-title);
+}
+[data-theme='watercolor'] [data-region='chapter'] {
+  --color-text: #33302b;
+}
+
+[data-theme='watercolor'] [data-region='chapter'] [data-number] {
+  padding-top: calc(var(--picture) + 16px);
+}
+
+/* 그림은 제목 위에 놓이고 가장자리가 바탕으로 번져요 */
+[data-theme='watercolor'] {
+  --picture: 236px;
+}
+[data-size='small'] [data-theme='watercolor'],
+[data-size='medium'] [data-theme='watercolor'],
+[data-theme='watercolor']:is([data-size='small'], [data-size='medium']) {
+  --picture: 132px;
+}
+[data-theme='watercolor'] [data-region='chapter'] > [data-art='chapter'] {
+  --column: min(100%, calc(var(--width-story) + var(--space-page) * 2));
+  inset: calc(var(--height-bar) + 4px) calc((100% - var(--column)) / 2 + var(--space-page)) auto
+    calc((100% - var(--column)) / 2 + var(--space-page));
+  height: var(--picture);
+}
+[data-theme='watercolor'] [data-art='chapter'] > :nth-child(1),
+[data-theme='watercolor'] [data-art='chapter'] > :nth-child(2) {
+  inset: 0;
+  background: url('./chapter.webp') center / contain no-repeat;
+}
+/* 등대 불빛 */
+[data-theme='watercolor'] [data-art='chapter'] > :nth-child(2) {
+  background-image: url('./light.webp');
+  animation: watercolor-light 6s ease-in-out infinite alternate;
+}
+@keyframes watercolor-light {
+  from {
+    opacity: 0.25;
+  }
+  to {
+    opacity: 1;
+  }
+}

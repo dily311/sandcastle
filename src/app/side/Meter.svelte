@@ -78,22 +78,22 @@
 	.meter {
 		display: flex;
 		flex-direction: column;
-		gap: var(--space-2);
-		font-size: var(--fs-secondary);
+		gap: var(--space-8);
+		font: var(--text-body);
 	}
 	.nums {
 		display: flex;
 		align-items: baseline;
-		gap: var(--space-1);
-		color: var(--text-secondary);
+		gap: var(--space-4);
+		color: var(--color-text-soft);
 		font-variant-numeric: tabular-nums;
 	}
 	.nums b {
-		color: var(--text-primary);
-		font-size: var(--fs-subsection-heading);
+		color: var(--color-text);
+		font: var(--text-section);
 	}
 	.nums .warn {
-		color: var(--danger);
+		color: var(--color-danger-text);
 	}
 	em {
 		margin-left: auto;
@@ -103,26 +103,26 @@
 		display: flex;
 		height: 0.5rem;
 		overflow: hidden;
-		border-radius: 0.25rem;
-		background: var(--bg-active);
+		border-radius: var(--radius-small);
+		background: var(--color-line);
 	}
 	i.system {
-		background: var(--text-secondary);
+		background: var(--color-text-soft);
 	}
 	i.history {
-		background: var(--accent);
+		background: var(--color-accent);
 	}
 	i.reserved {
-		background: repeating-linear-gradient(135deg, var(--text-secondary) 0 2px, transparent 2px 6px);
+		background: repeating-linear-gradient(135deg, var(--color-text-soft) 0 2px, transparent 2px 6px);
 	}
 	ul {
 		display: flex;
 		flex-wrap: wrap;
-		gap: 0.125rem var(--space-3);
+		gap: var(--space-2) var(--space-12);
 		margin: 0;
 		padding: 0;
-		color: var(--text-secondary);
-		font-size: var(--fs-caption);
+		color: var(--color-text-soft);
+		font: var(--text-caption);
 		list-style: none;
 	}
 	li {
@@ -138,36 +138,37 @@
 	.cost {
 		display: flex;
 		flex-direction: column;
-		gap: 0.125rem;
-		padding: var(--space-2) var(--space-3);
-		border-radius: var(--radius-sm);
-		background: var(--bg-main);
+		gap: var(--space-2);
+		padding: var(--space-8) var(--space-12);
+		border-radius: var(--radius-control);
+		background-color: var(--color-card);
+		--color-input: var(--color-input-card);
 	}
 	.line {
 		display: flex;
 		align-items: center;
-		gap: 0.25rem;
-		color: var(--text-secondary);
-		font-size: var(--fs-caption);
+		gap: var(--space-4);
+		color: var(--color-text-soft);
+		font: var(--text-caption);
 	}
 	.line > :last-child {
 		margin-left: auto;
 	}
 	.line > b {
-		color: var(--text-primary);
-		font-size: var(--fs-secondary);
+		color: var(--color-text);
+		font: var(--text-body-strong);
 		font-variant-numeric: tabular-nums;
 	}
 	.line i {
 		width: 0.625rem;
 		height: 0.625rem;
 		border-radius: 50%;
-		background: var(--text-secondary);
+		background: var(--color-text-soft);
 	}
 	.line .active {
-		background: var(--good);
+		background: var(--color-green-fill);
 	}
 	.line .broken {
-		background: var(--danger);
+		background: var(--color-danger-text);
 	}
 </style>

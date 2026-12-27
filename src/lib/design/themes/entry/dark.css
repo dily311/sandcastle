@@ -1,0 +1,101 @@
+/* 입장권 다크 — 바뀌는 색만 */
+:is([data-theme='bloom-dark'], [data-theme='garden-dark']) {
+  color-scheme: dark;
+  --mix-off: 41%;
+  --color-canvas: #111111;
+  --color-main: #111111;
+  --color-nav: #111111;
+  --color-panel: #111111;
+  --color-composer: #111111;
+  --color-popover: #111111;
+  --color-quote: #262624;
+
+  --color-field: #111111;
+  --color-sunken: #262624;
+  --color-selected: #ecece6;
+
+  --color-text: #ecece6;
+  --color-text-soft: #aaaaa3;
+  --color-text-faint: #aaaaa3;
+  --color-label: #ecece6;
+  --color-on-selected: #111111;
+  --color-selected-edge: var(--color-on-selected);
+
+  --color-line: #53534f;
+  --color-line-strong: #92928a;
+  --color-control-line: #92928a;
+
+  --color-accent: #ecece6;
+  --color-on-accent: #111111;
+  --color-accent-text: #ecece6;
+  --color-accent-soft: #30302e;
+  --color-tone-shift: #92928a;
+  --color-badge: #ecece6;
+  --color-on-badge: #111111;
+  --color-switch-off: #6c6c66;
+  --color-knob: #111111;
+  --color-knob-on: #111111;
+
+  --color-scope-global: #30302e;
+  --color-on-scope-global: #ecece6;
+  --color-scope-character: #30302e;
+  --color-on-scope-character: #ecece6;
+  --color-scope-story: #30302e;
+  --color-on-scope-story: #ecece6;
+
+  --color-inverse: #ecece6;
+  --color-on-inverse: #111111;
+  --color-scrim: #00000099;
+  --color-on-avatar: #111111;
+  --shadow-popover: 0 0 0 1.5px #ecece6;
+  --art-photo-filter: brightness(0.8);
+  --art-image-filter: brightness(0.8);
+  /* 무지개 색: 글자, 채움, 채움 위 글자, 연한 배경, 형광펜 */
+  --color-red-text: #dd8686;
+  --color-red-fill: #f59b9b;
+  --color-on-red: #111111;
+  --color-red-soft: #462e2e;
+  --color-red-mark: #684141;
+  --color-orange-text: #f2ae93;
+  --color-orange-fill: #efa283;
+  --color-on-orange: #111111;
+  --color-orange-soft: #453027;
+  --color-orange-mark: #6b4334;
+  --color-yellow-text: #b69c67;
+  --color-yellow-fill: #cfb47e;
+  --color-on-yellow: #111111;
+  --color-yellow-soft: #3e3420;
+  --color-yellow-mark: #5e5026;
+  --color-green-text: #a9cf94;
+  --color-green-fill: #99c690;
+  --color-on-green: #111111;
+  --color-green-soft: #2c3a29;
+  --color-green-mark: #3d5538;
+  --color-teal-text: #7ca9ac;
+  --color-teal-fill: #93c1c4;
+  --color-on-teal: #111111;
+  --color-teal-soft: #1e3b3d;
+  --color-teal-mark: #225659;
+  --color-sky-text: #71a6c5;
+  --color-sky-fill: #8abfe0;
+  --color-on-sky: #111111;
+  --color-sky-soft: #233845;
+  --color-sky-mark: #2d5267;
+  --color-blue-text: #7aa0e7;
+  --color-blue-fill: #91b7ff;
+  --color-on-blue: #111111;
+  --color-blue-soft: #2c3648;
+  --color-blue-mark: #3d4d6b;
+  --color-purple-text: #c3b6ec;
+  --color-purple-fill: #c0a6fe;
+  --color-on-purple: #111111;
+  --color-purple-soft: #373245;
+  --color-purple-mark: #504768;
+  --color-pink-text: #c58cb3;
+  --color-pink-fill: #dda2ca;
+  --color-on-pink: #111111;
+  --color-pink-soft: #422e3c;
+  --color-pink-mark: #614157;
+  /* 무지개 색 끝 */
+  /* 색 끝 */
+}

@@ -1,0 +1,7 @@
+/* 앱에서는 이 파일 하나만 불러와요. */
+@import './global.css';
+@import './fixed.css';
+@import './theme.css';
+@import './icons.css';
+@import './base.css';
+@import '../themes/index.css';

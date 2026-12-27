@@ -32,14 +32,14 @@
 	const inside = $derived(layout.narrow && above !== null);
 </script>
 
-<header class:last data-tauri-drag-region>
+<header class:last class:over={story} data-region={story ? "header" : "nav"} data-tauri-drag-region>
 	{#if inside}
 		<IconButton icon="back" label={t("nav.back")} onclick={() => router.up(above!)} />
-	{:else}
-	<IconButton icon="left" label={t(leftOpen ? "side.leftClose" : "side.leftOpen")} aria-expanded={leftOpen} onclick={() => toggle("left")} />
+	{:else if !leftOpen}
+		<IconButton icon="left" label={t("side.leftOpen")} aria-expanded="false" onclick={() => toggle("left")} />
 	{/if}
-	<!-- Hidden where the sidebar or the settings section already shows the name. -->
-	<h1 data-tauri-drag-region><span data-tauri-drag-region class:sr-only={!story && (!layout.narrow || inside)}>{title}</span></h1>
+	<!-- Hidden where the chapter, the sidebar, or the settings section already shows the name. -->
+	<h1 data-tauri-drag-region><span data-tauri-drag-region class:sr-only={story || !layout.narrow || inside}>{title}</span></h1>
 	{#if story}
 		<StoryMenu {story} listOpen={leftOpen} toggleList={() => toggle("left")} />
 		<IconButton icon="right" label={t(rightOpen ? "side.rightClose" : "side.rightOpen")} aria-expanded={rightOpen} onclick={() => toggle("right")} />
@@ -51,20 +51,33 @@
 		display: flex;
 		flex-shrink: 0;
 		align-items: center;
-		gap: var(--space-2);
-		height: calc(var(--topbar-height) + var(--safe-top));
-		padding: var(--safe-top) calc(var(--space-3) + var(--safe-right)) 0 calc(var(--space-3) + var(--safe-left));
+		height: calc(var(--height-bar) + var(--safe-top));
+		padding: var(--safe-top) calc(var(--space-10) + var(--safe-right)) 0 calc(var(--space-10) + var(--safe-left));
+	}
+	/* Over the text of a story only the buttons show, and the text between them can be picked. */
+	.over {
+		position: absolute;
+		z-index: var(--layer-bar);
+		inset: 0 0 auto;
+		pointer-events: none;
+	}
+	.over > :global(button) {
+		pointer-events: auto;
 	}
 	.last {
-		padding-right: calc(var(--space-3) + var(--safe-right) + var(--window-buttons));
+		padding-right: calc(var(--space-10) + var(--safe-right) + var(--window-buttons));
 	}
 	h1 {
 		flex: 1;
 		min-width: 0;
+		padding: 0 var(--space-4);
 		overflow: hidden;
-		font-size: var(--fs-body);
-		font-weight: var(--fw-heavy);
+		font: var(--text-section);
 		text-overflow: ellipsis;
 		white-space: nowrap;
+	}
+	header > :global(button[aria-expanded="true"]) {
+		background-color: transparent;
+		color: var(--color-text-soft);
 	}
 </style>

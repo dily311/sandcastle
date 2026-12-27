@@ -46,20 +46,20 @@
 	.choices {
 		display: flex;
 		flex-direction: column;
-		gap: var(--space-3);
+		gap: var(--space-12);
 	}
 	.choices {
-		gap: var(--space-2);
+		gap: var(--space-8);
 	}
 	label {
 		display: flex;
 		align-items: center;
-		gap: var(--space-2);
-		min-height: 2.25rem;
+		gap: var(--space-8);
+		min-height: var(--height-property);
 	}
 	form div {
 		display: flex;
 		justify-content: flex-end;
-		gap: var(--space-2);
+		gap: var(--space-8);
 	}
 </style>

@@ -10,6 +10,7 @@
 	import { showError } from "$/ui/notices.svelte";
 	import { opened } from "$/ui/overlays";
 	import Picture from "$/ui/Picture.svelte";
+	import { dressed } from "../appearance.svelte";
 	import { assetsOf, isDaily, isFromDaily, isNote, othersIn, phoneProfileOf, roomLook, softOf } from "../people";
 	import { byName } from "../listing.svelte";
 	import { useApp } from "../state.svelte";
@@ -82,7 +83,7 @@
 	const hour = $derived(clock.toLocaleTimeString(language(), { hour: "numeric", minute: "2-digit", hour12: false }));
 	const look = $derived(app.phoneLook(story.personaId));
 	const wallpaper = $derived(look.wall ?? (persona && assetsOf(persona).background));
-	const worn = $derived((void app.settings, look.mode ? document.documentElement.dataset.theme : undefined));
+	const worn = $derived((void app.settings, look.mode ? dressed(document.documentElement.dataset.theme!.replace(/-dark$/, ""), look.mode) : undefined));
 	let gathering = $state(false);
 
 	const stamp = $derived(`${app.changes}:${story.updatedAtMs}:${story.personaId}`);
@@ -137,7 +138,7 @@
 {#if !persona}
 	<EmptyState title={t("phone.noPersona")} body={t("phone.noPersonaHelp")} />
 {:else}
-	<div class="device" class:bare class:wall={!open && !viewed && page === "home"} class:plain={look.icons === "plain"} data-theme={worn} data-mode={look.mode} style:--accent-soft={look.color && softOf(look.color)} style:--bubble="var(--radius-{look.bubbles === "round" ? "md" : "sm"})">
+	<div class="device" class:bare class:wall={!open && !viewed && page === "home"} class:plain={look.icons === "plain"} data-theme={worn} data-region="main" style:--own={look.color && softOf(look.color)} style:--own-ink={look.color && "var(--color-text)"} style:--bubble="var(--radius-{look.bubbles === "round" ? "bubble" : "control"})">
 		{#if !open && !viewed && page === "home" && wallpaper}<div class="picture"><Picture sha256={wallpaper} /></div>{/if}
 		<div class="status"><time>{hour}</time><span><Icon name="signal" small /><Icon name="battery" small /></span></div>
 		{#if viewed}
@@ -211,12 +212,12 @@
 		position: relative;
 		display: flex;
 		flex-direction: column;
-		height: calc(100% - var(--space-3));
-		margin: 0 var(--space-3) var(--space-3);
+		height: calc(100% - var(--space-12));
+		margin: 0 var(--space-12) var(--space-12);
 		overflow: hidden;
-		border-radius: var(--radius-md);
-		background: var(--bg-main);
-		color: var(--text-primary);
+		border-radius: var(--radius-dialog);
+		background-color: var(--color-main);
+		color: var(--color-text);
 	}
 	.bare {
 		height: 100%;
@@ -224,7 +225,7 @@
 		border-radius: 0;
 	}
 	.wall {
-		background: linear-gradient(160deg, var(--sky-soft), var(--purple-soft) 55%, var(--pink-soft));
+		background: linear-gradient(160deg, var(--color-sky-soft), var(--color-purple-soft) 55%, var(--color-pink-soft));
 	}
 	.picture,
 	.picture::after {
@@ -233,7 +234,7 @@
 	}
 	/* Words stay readable on any picture. */
 	.picture::after {
-		background: color-mix(in srgb, var(--bg-main) 50%, transparent);
+		background: color-mix(in srgb, var(--color-main) 50%, transparent);
 		content: "";
 	}
 	.picture :global(img) {
@@ -247,98 +248,94 @@
 		flex-shrink: 0;
 		align-items: center;
 		justify-content: space-between;
-		padding: var(--space-2) var(--space-5) var(--space-1);
-		font-size: var(--fs-caption);
-		font-weight: var(--fw-bold);
+		padding: var(--space-8) var(--space-20) var(--space-4);
+		font: var(--text-caption-strong);
 	}
 	.status span {
 		display: flex;
-		gap: 0.25rem;
+		gap: var(--space-4);
 	}
 	.home {
 		position: relative;
 		display: flex;
 		flex: 1;
 		flex-direction: column;
-		gap: var(--space-5);
+		gap: var(--space-20);
 		min-height: 0;
-		padding: var(--space-6) var(--space-5) var(--space-5);
+		padding: var(--space-24) var(--space-20) var(--space-20);
 		overflow-y: auto;
-		--field: color-mix(in srgb, var(--bg-main) 70%, transparent);
 	}
 	.clock {
 		display: flex;
 		flex-direction: column;
 		align-items: center;
-		font-size: var(--fs-secondary);
+		font: var(--text-body);
 	}
 	.clock b {
-		font-size: 3.5rem;
-		font-weight: var(--fw-regular);
+		font: var(--text-clock);
+		font-size: var(--size-app);
 		font-variant-numeric: tabular-nums;
-		line-height: 1.1;
 	}
 	.clock small {
-		margin-top: var(--space-1);
-		font-size: var(--fs-caption);
+		margin-top: var(--space-4);
+		font: var(--text-caption);
 	}
 	.grid {
 		display: grid;
 		grid-template-columns: repeat(4, 1fr);
-		gap: var(--space-4) var(--space-2);
+		gap: var(--space-16) var(--space-8);
 	}
 	.app {
 		display: flex;
 		flex-direction: column;
 		align-items: center;
-		gap: 0.375rem;
+		gap: var(--space-6);
 		padding: 0;
 		border: 0;
 		background: none;
-		font-size: var(--fs-caption);
-		font-weight: var(--fw-medium);
+		font: var(--text-caption-medium);
 	}
 	.icon {
 		position: relative;
 		display: grid;
 		place-items: center;
-		width: 3.25rem;
-		height: 3.25rem;
-		border-radius: var(--radius-md);
-		background: var(--tone);
-		color: var(--bg-main);
+		width: var(--height-item);
+		height: var(--height-item);
+		border-radius: var(--radius-app);
+		background-color: var(--color-popover);
+		color: var(--ink);
 	}
-	.icon > :global(svg) {
-		width: 1.625rem;
-		height: 1.625rem;
+	.icon > :global(.icon) {
+		--box: var(--size-icon-large);
+		--glyph: calc(var(--size-icon-glyph) * 1.5);
 	}
 	.app:hover .icon {
-		filter: brightness(1.08);
+		translate: 0 calc(-1 * var(--space-2));
 	}
 	.messages {
-		--tone: var(--green);
+		--ink: var(--color-green-text);
 	}
 	.contacts {
-		--tone: var(--blue);
+		--ink: var(--color-blue-text);
 	}
 	.feed {
-		--tone: var(--pink);
+		--ink: var(--color-pink-text);
 	}
 	.app.pictures {
-		--tone: var(--purple);
+		--ink: var(--color-purple-text);
 	}
 	.app.memory {
-		--tone: var(--sky);
+		--ink: var(--color-sky-text);
 	}
 	.life {
-		--tone: var(--orange);
+		--ink: var(--color-orange-text);
 	}
 	.app.settings {
-		--tone: var(--text-secondary);
+		--ink: var(--color-text-soft);
 	}
 	.plain .icon {
-		background: color-mix(in srgb, var(--bg-main) 70%, transparent);
-		color: var(--text-primary);
+		background: color-mix(in srgb, var(--color-main) 70%, transparent);
+		color: var(--color-text);
 	}
 	.icon i,
 	.unread {
@@ -346,13 +343,12 @@
 		place-items: center;
 		min-width: 1.25rem;
 		height: 1.25rem;
-		padding: 0 0.375rem;
-		border-radius: 0.375rem;
-		background: var(--red);
-		color: var(--bg-main);
-		font-size: var(--fs-caption);
+		padding: 0 var(--space-6);
+		border-radius: var(--radius-round);
+		background-color: var(--color-accent);
+		color: var(--color-on-accent);
+		font: var(--text-caption-strong);
 		font-style: normal;
-		font-weight: var(--fw-bold);
 	}
 	.icon i {
 		position: absolute;
@@ -363,43 +359,42 @@
 		display: flex;
 		flex-shrink: 0;
 		align-items: center;
-		gap: var(--space-1);
-		padding: var(--space-1) var(--space-3) var(--space-2);
+		gap: var(--space-4);
+		padding: var(--space-4) var(--space-12) var(--space-8);
 	}
 	h2 {
 		flex: 1;
-		font-size: var(--fs-subsection-heading);
-		font-weight: var(--fw-heavy);
+		font: var(--text-section);
 	}
 	.room,
 	.screen {
 		display: flex;
 		flex: 1;
 		flex-direction: column;
-		gap: var(--space-2);
+		gap: var(--space-8);
 		min-height: 0;
-		padding: 0 var(--space-3);
+		padding: 0 var(--space-12);
 	}
 	.screen .pictures {
 		flex: 1;
 		min-height: 0;
-		margin: 0 calc(-1 * var(--space-4));
+		margin: 0 calc(-1 * var(--space-16));
 		overflow-y: auto;
 	}
 	.pill {
 		display: grid;
 		flex-shrink: 0;
 		place-items: center;
-		height: 1.75rem;
+		height: var(--height-pill);
 		padding: 0;
 		border: 0;
 		background: none;
 	}
 	.pill i {
 		width: 7rem;
-		height: 0.25rem;
-		border-radius: 0.125rem;
-		background: var(--text-primary);
+		height: var(--space-4);
+		border-radius: var(--radius-round);
+		background: var(--color-text);
 	}
 	ul {
 		flex: 1;
@@ -412,24 +407,24 @@
 	li button {
 		display: flex;
 		align-items: center;
-		gap: var(--space-3);
+		gap: var(--space-12);
 		width: 100%;
 		min-height: 3.5rem;
-		padding: var(--space-2);
+		padding: var(--space-8);
 		border: 0;
-		border-radius: var(--radius-sm);
+		border-radius: var(--radius-control);
 		background: transparent;
 		text-align: left;
 	}
 	li button:hover {
-		background: var(--bg-hover);
+		background-image: linear-gradient(var(--color-hover) 0 0);
 	}
 	.text {
 		display: flex;
 		flex: 1;
 		flex-direction: column;
 		min-width: 0;
-		font-size: var(--fs-secondary);
+		font: var(--text-body);
 	}
 	.text b,
 	.text small {
@@ -440,15 +435,15 @@
 	.text small,
 	.me,
 	.none {
-		color: var(--text-secondary);
-		font-size: var(--fs-caption);
+		color: var(--color-text-soft);
+		font: var(--text-caption);
 	}
 	.none {
 		display: flex;
 		flex-direction: column;
 		align-items: center;
-		gap: var(--space-2);
-		padding: var(--space-8) 0;
+		gap: var(--space-8);
+		padding: var(--space-32) 0;
 		text-align: center;
 	}
 	.none :global(button) {

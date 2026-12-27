@@ -10,13 +10,18 @@
 </div>
 
 <style>
+	/* Lines part the settings of one card. */
+	.row + :global(.row) {
+		border-top: var(--stroke-thin) solid var(--color-line);
+	}
 	.row {
 		display: flex;
 		flex-wrap: wrap;
 		align-items: center;
 		justify-content: space-between;
-		gap: var(--space-2) var(--space-6);
-		padding: var(--space-3) 0;
+		gap: var(--space-8) var(--space-24);
+		min-height: var(--height-setting);
+		padding: var(--space-6) 0;
 	}
 	.text {
 		display: flex;
@@ -24,16 +29,13 @@
 		flex-direction: column;
 	}
 	b {
-		font-weight: var(--fw-medium);
+		font: var(--text-body);
 	}
 	span {
-		color: var(--text-secondary);
-		font-size: var(--fs-secondary);
+		color: var(--color-text-soft);
+		font: var(--text-caption);
 	}
 	.control {
-		font-size: var(--fs-secondary);
-	}
-	.control > :global(button) {
-		background: var(--bg-main);
+		font: var(--text-body);
 	}
 </style>

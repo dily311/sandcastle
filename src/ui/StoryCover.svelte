@@ -18,48 +18,45 @@
 		// house at night
 		"M52 80V48l28-22 28 22v32zM72 80V62h16v18M62 54h8v8h-8zM92 54h6M120 20a9 9 0 1 0 8 13a8 8 0 0 1-8-13z",
 	];
-	const tones = ["--mood-calm", "--mood-happy", "--mood-tense", "--accent-soft"];
 </script>
 
 <script lang="ts">
 	import { assetsOf } from "$/app/people";
 	import Picture from "./Picture.svelte";
-	import { seed } from "./seed";
+	import { hueOf, seed } from "./seed";
 
 	let { story }: { story: { id: string; metaJson: string } } = $props();
 	const number = $derived(seed(story.id));
 	const own = $derived(assetsOf(story).background);
 </script>
 
-<div style:--tone="var({tones[number % tones.length]})" aria-hidden="true">
+<div class="cover" style:--tone="var(--color-{hueOf(story.id)}-soft)" style:--ink="var(--color-{hueOf(story.id)}-text)" aria-hidden="true">
 	{#if own}<Picture sha256={own} />{:else}<svg viewBox="0 0 160 100"><path d={drawings[(number >>> 5) % drawings.length]} /></svg>{/if}
 </div>
 
 <style>
 	div {
-		display: flex;
-		align-items: center;
-		justify-content: center;
-		height: 8.75rem;
-		background: color-mix(in srgb, var(--tone) 45%, var(--bg-sunken));
+		display: grid;
+		place-items: center;
+		width: 100%;
+		aspect-ratio: var(--ratio-photo);
+		overflow: hidden;
+		border-radius: var(--radius-card);
+		background-color: color-mix(in srgb, var(--tone) var(--mix-tile), var(--color-background));
 	}
 	div > :global(img) {
 		width: 100%;
 		height: 100%;
+		filter: var(--art-image-filter);
 		object-fit: cover;
 	}
 	svg {
+		width: 100%;
 		height: 100%;
-		max-width: 100%;
 		fill: none;
-		stroke: color-mix(in srgb, var(--tone) 45%, var(--text-primary));
+		stroke: color-mix(in srgb, var(--ink) var(--mix-tile), var(--color-text));
 		stroke-width: 2;
 		stroke-linecap: round;
 		stroke-linejoin: round;
-	}
-	@media (max-width: 900px) {
-		div {
-			height: 6.5rem;
-		}
 	}
 </style>

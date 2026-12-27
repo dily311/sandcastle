@@ -30,71 +30,79 @@
 		display: grid;
 		flex-shrink: 0;
 		grid-template-columns: repeat(4, minmax(0, 1fr));
-		gap: var(--space-4) var(--space-1);
+		gap: var(--space-16) var(--space-4);
 		max-height: 45%;
-		padding: var(--space-3) 0;
+		padding: var(--space-12) 0;
 		overflow-y: auto;
 	}
 	button {
 		display: flex;
 		flex-direction: column;
 		align-items: center;
-		gap: 0.375rem;
+		gap: var(--space-6);
 		min-width: 0;
 		padding: 0;
 		border: 0;
 		background: none;
-		font-size: var(--fs-caption);
-		line-height: 1.3;
+		font: var(--text-caption);
 		text-align: center;
 	}
 	i {
 		display: grid;
 		place-items: center;
-		width: 3.25rem;
-		height: 3.25rem;
-		border-radius: var(--radius-md);
-		background: var(--tone);
-		color: var(--bg-main);
+		width: var(--height-item);
+		height: var(--height-item);
+		border-radius: var(--radius-app);
+		background-color: var(--tone);
+		color: var(--ink);
 	}
 	button:hover:enabled i {
-		filter: brightness(1.05);
+		translate: 0 calc(-1 * var(--space-2));
 	}
 	button:disabled {
-		opacity: var(--disabled-opacity);
+		opacity: var(--opacity-disabled);
 	}
 	[aria-pressed="true"] {
-		font-weight: var(--fw-bold);
+		font-weight: var(--weight-strong);
 	}
 	[aria-pressed="true"] i {
-		outline: 2px solid var(--text-primary);
-		outline-offset: 2px;
+		outline: var(--stroke-thick) solid var(--color-text);
+		outline-offset: var(--stroke-thick);
 	}
 	.red {
-		--tone: var(--red);
+		--tone: var(--color-red-soft);
+		--ink: var(--color-red-text);
 	}
 	.pink {
-		--tone: var(--pink);
+		--tone: var(--color-pink-soft);
+		--ink: var(--color-pink-text);
 	}
 	.orange {
-		--tone: var(--orange);
+		--tone: var(--color-orange-soft);
+		--ink: var(--color-orange-text);
 	}
 	.yellow {
-		--tone: var(--yellow);
+		--tone: var(--color-yellow-soft);
+		--ink: var(--color-yellow-text);
 	}
 	.green {
-		--tone: var(--green);
+		--tone: var(--color-green-soft);
+		--ink: var(--color-green-text);
 	}
 	.sky {
-		--tone: var(--sky);
+		--tone: var(--color-sky-soft);
+		--ink: var(--color-sky-text);
 	}
 	.blue {
-		--tone: var(--blue);
+		--tone: var(--color-blue-soft);
+		--ink: var(--color-blue-text);
 	}
 	.purple {
-		--tone: var(--purple);
+		--tone: var(--color-purple-soft);
+		--ink: var(--color-purple-text);
 	}
 	.gray {
-		--tone: var(--text-secondary);
+		--tone: var(--color-sunken);
+		--ink: var(--color-text-soft);
 	}
 </style>

@@ -5,8 +5,8 @@ const item = (id: string, light: unknown) => ({ id, dataJson: JSON.stringify({ l
 
 describe("내 테마", () => {
 	it("아는 이름의 색만 스타일이 된다", () => {
-		const css = cssOf([item("t1", { "bg-main": "#FFFFFF", "bg-hover": "red;} body{display:none", evil: "#000000" }), item('x"]{}', { "bg-main": "#FFFFFF" })]);
-		expect(css).toContain('[data-theme="t1"][data-mode="light"]{--bg-chat:var(--bg-main);--bg-main:#FFFFFF;');
+		const css = cssOf([item("t1", { "bg-main": "#FFFFFF", "bg-active": "red;} body{display:none", evil: "#000000" }), item('x"]{}', { "bg-main": "#FFFFFF" })]);
+		expect(css).toMatch(/^\[data-theme="t1"\]\{color-scheme:light;.*--color-main:#FFFFFF;/);
 		expect(css).not.toMatch(/display|evil|x"\]/);
 		expect(themeOf({ dataJson: "깨짐" })).toEqual({ light: {}, dark: {}, bubbles: false });
 	});

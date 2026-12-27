@@ -53,7 +53,7 @@
 	.words {
 		display: flex;
 		flex-direction: column;
-		gap: var(--space-3);
-		padding-bottom: var(--space-3);
+		gap: var(--space-12);
+		padding-bottom: var(--space-12);
 	}
 </style>

@@ -41,8 +41,8 @@
 		display: grid;
 		grid-template-columns: 4rem 5.5rem;
 		align-items: center;
-		gap: var(--space-2);
-		font-size: var(--fs-secondary);
+		gap: var(--space-8);
+		font: var(--text-body);
 	}
 	.depth span {
 		display: flex;
@@ -50,9 +50,9 @@
 	}
 	.depth :global(button[aria-haspopup]) {
 		width: 1.5rem;
-		height: 1.5rem;
+		height: var(--height-control-small);
 	}
-	.depth :global(button[aria-haspopup] svg) {
+	.depth :global(button[aria-haspopup] .icon) {
 		width: 0.875rem;
 		height: 0.875rem;
 	}

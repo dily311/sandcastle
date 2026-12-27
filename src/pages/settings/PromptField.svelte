@@ -29,29 +29,29 @@
 	summary {
 		display: flex;
 		align-items: center;
-		gap: var(--space-2);
-		min-height: var(--touch-target);
-		font-weight: var(--fw-medium);
+		gap: var(--space-8);
+		min-height: var(--size-touch);
+		font-weight: var(--weight-medium);
 		cursor: pointer;
 		list-style: none;
 	}
 	summary::-webkit-details-marker {
 		display: none;
 	}
-	summary > :global(svg) {
-		color: var(--text-secondary);
-		transition: transform 0.15s;
+	summary > :global(.icon) {
+		color: var(--color-text-soft);
+		transition: transform var(--motion-hover) var(--ease-in-out);
 	}
-	details[open] > summary > :global(svg) {
+	details[open] > summary > :global(.icon) {
 		transform: rotate(90deg);
 	}
 	p,
 	pre {
-		color: var(--text-secondary);
-		font-size: var(--fs-caption);
+		color: var(--color-text-soft);
+		font: var(--text-caption);
 	}
 	pre {
-		margin: var(--space-2) 0 var(--space-3);
+		margin: var(--space-8) 0 var(--space-12);
 		white-space: pre-wrap;
 		overflow-wrap: anywhere;
 	}
@@ -59,14 +59,13 @@
 		display: block;
 		width: 100%;
 		max-height: 60vh;
-		margin-bottom: var(--space-3);
-		padding: var(--space-3);
+		margin-bottom: var(--space-12);
+		padding: var(--space-12);
 		border: 0;
-		border-radius: var(--radius-sm);
-		background: var(--field);
-		color: var(--text-primary);
-		font-size: var(--fs-secondary);
-		line-height: 1.6;
+		border-radius: var(--radius-control);
+		background: var(--color-input);
+		color: var(--color-text);
+		font: var(--text-body);
 		resize: vertical;
 	}
 </style>

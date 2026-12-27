@@ -156,9 +156,9 @@
 
 <style>
 	h2 small {
-		margin-left: var(--space-2);
-		color: var(--text-secondary);
-		font-weight: var(--fw-regular);
+		margin-left: var(--space-8);
+		color: var(--color-text-soft);
+		font-weight: var(--weight-regular);
 	}
 	.scroll {
 		/* The card below the last row needs a place to be. */
@@ -172,7 +172,7 @@
 	}
 	svg {
 		position: absolute;
-		z-index: 2;
+		z-index: var(--layer-bar);
 		top: 0;
 		overflow: visible;
 		pointer-events: none;
@@ -180,35 +180,35 @@
 	path,
 	circle {
 		fill: none;
-		stroke: var(--text-secondary);
+		stroke: var(--color-text-soft);
 		stroke-width: 2;
 	}
 	path.other {
-		stroke: color-mix(in srgb, var(--text-secondary) 45%, var(--bg-sidebar));
+		stroke: color-mix(in srgb, var(--color-text-soft) 45%, var(--color-panel));
 	}
 	path.path {
-		stroke: color-mix(in srgb, var(--accent) 60%, var(--text-secondary));
+		stroke: color-mix(in srgb, var(--color-accent) 60%, var(--color-text-soft));
 	}
 	path.current,
 	path.lit {
-		stroke: var(--accent);
+		stroke: var(--color-accent);
 		stroke-width: 2.5;
 	}
 	circle {
-		fill: var(--bg-sidebar);
+		fill: var(--color-panel);
 		cursor: pointer;
 		pointer-events: all;
 	}
 	circle.path,
 	circle.current {
-		stroke: var(--accent);
+		stroke: var(--color-accent);
 	}
 	circle.current:not(.past) {
-		fill: var(--accent);
+		fill: var(--color-accent);
 	}
 	circle:hover,
 	circle.lit {
-		stroke: var(--accent);
+		stroke: var(--color-accent);
 		stroke-width: 3;
 	}
 	ol {
@@ -223,15 +223,15 @@
 	}
 	.number {
 		flex: none;
-		padding-right: 0.375rem;
-		color: var(--text-secondary);
-		font-size: var(--fs-caption);
+		padding-right: var(--space-6);
+		color: var(--color-text-soft);
+		font: var(--text-caption);
 		font-variant-numeric: tabular-nums;
 		text-align: right;
 	}
 	.fork {
-		color: var(--text-primary);
-		font-weight: var(--fw-medium);
+		color: var(--color-text);
+		font-weight: var(--weight-medium);
 	}
 	.gap {
 		flex: none;
@@ -239,69 +239,68 @@
 	.names {
 		display: flex;
 		flex: 1;
-		gap: 0.125rem;
+		gap: var(--space-2);
 		min-width: 9.25rem;
 	}
 	button {
 		display: flex;
 		align-items: center;
-		gap: 0.375rem;
+		gap: var(--space-6);
 		min-width: 0;
 		max-width: 15rem;
-		padding: 0.125rem 0.375rem;
+		padding: var(--space-2) var(--space-6);
 		border: 0;
-		border-radius: 0.375rem;
+		border-radius: var(--radius-small);
 		background: transparent;
-		color: var(--text-secondary);
-		font-size: var(--fs-secondary);
+		color: var(--color-text-soft);
+		font: var(--text-body);
 		text-align: left;
 	}
 	button:hover,
 	button.lit {
-		background: var(--bg-hover);
-		color: var(--text-primary);
+		background-image: linear-gradient(var(--color-hover) 0 0);
+		color: var(--color-text);
 	}
 	button.path {
-		color: var(--text-primary);
+		color: var(--color-text);
 	}
 	button.current {
-		background: var(--accent-soft);
-		color: var(--text-primary);
+		background: var(--color-accent-soft);
+		color: var(--color-text);
 	}
 	b {
 		overflow: hidden;
-		font-weight: var(--fw-medium);
+		font-weight: var(--weight-medium);
 		text-overflow: ellipsis;
 		white-space: nowrap;
 	}
 	em {
 		flex: none;
-		font-size: var(--fs-caption);
+		font: var(--text-caption-strong);
 		font-style: normal;
-		font-weight: var(--fw-bold);
 	}
 	.forks {
-		font-size: var(--fs-caption);
+		font: var(--text-caption);
 		white-space: nowrap;
 	}
 	.card {
 		position: absolute;
-		z-index: 3;
+		z-index: var(--layer-drawer);
 		display: flex;
 		flex-direction: column;
-		gap: 0.125rem;
+		gap: var(--space-2);
 		min-width: 11rem;
 		max-width: 15rem;
-		padding: 0.375rem;
-		border-radius: var(--radius-sm);
-		background: var(--bg-main);
+		padding: var(--space-6);
+		border-radius: var(--radius-control);
+		background-color: var(--color-card);
+		--color-input: var(--color-input-card);
 		box-shadow: var(--shadow-popover);
 	}
 	.card p {
-		padding: 0 0.375rem;
-		color: var(--text-secondary);
-		font-size: var(--fs-caption);
-		font-weight: var(--fw-bold);
+		padding: 0 var(--space-6);
+		color: var(--color-text-soft);
+		font: var(--text-caption-strong);
 	}
 	.card span {
 		display: flex;
@@ -310,7 +309,7 @@
 		min-width: 0;
 	}
 	.card small {
-		color: var(--text-secondary);
-		font-size: var(--fs-caption);
+		color: var(--color-text-soft);
+		font: var(--text-caption);
 	}
 </style>

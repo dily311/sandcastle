@@ -14,21 +14,20 @@
 		display: flex;
 		align-items: center;
 		justify-content: space-between;
-		gap: var(--space-3);
-		min-height: var(--control-height);
+		gap: var(--space-12);
+		min-height: var(--height-control);
 	}
 	div {
 		display: flex;
 		flex-direction: column;
-		gap: var(--space-4);
+		gap: var(--space-16);
 	}
 	h2 {
-		font-size: var(--fs-subsection-heading);
-		font-weight: var(--fw-heavy);
+		font: var(--text-page);
 	}
 	p {
-		margin: var(--space-1) 0 var(--space-5);
-		color: var(--text-secondary);
-		font-size: var(--fs-secondary);
+		margin: var(--space-4) 0 var(--space-20);
+		color: var(--color-text-soft);
+		font: var(--text-body);
 	}
 </style>

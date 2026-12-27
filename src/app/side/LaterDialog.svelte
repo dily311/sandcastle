@@ -55,16 +55,16 @@
 	form {
 		display: flex;
 		flex-direction: column;
-		gap: var(--space-3);
+		gap: var(--space-12);
 	}
 	textarea,
 	input {
 		width: 100%;
-		min-height: 2.5rem;
-		padding: var(--space-2) var(--space-3);
+		min-height: var(--height-button);
+		padding: var(--space-8) var(--space-12);
 		border: 0;
-		border-radius: var(--radius-sm);
-		background: var(--field);
+		border-radius: var(--radius-control);
+		background: var(--color-input);
 	}
 	textarea {
 		resize: vertical;
@@ -72,7 +72,7 @@
 	.quick {
 		display: flex;
 		flex-wrap: wrap;
-		gap: var(--space-2);
+		gap: var(--space-8);
 	}
 	.reply {
 		display: flex;
@@ -80,7 +80,7 @@
 		justify-content: space-between;
 	}
 	p {
-		color: var(--text-secondary);
-		font-size: var(--fs-secondary);
+		color: var(--color-text-soft);
+		font: var(--text-body);
 	}
 </style>

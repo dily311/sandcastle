@@ -111,26 +111,25 @@
 	.actions {
 		display: flex;
 		flex-wrap: wrap;
-		gap: var(--space-2);
+		gap: var(--space-8);
 	}
 	h3 {
-		font-size: var(--fs-secondary);
-		font-weight: var(--fw-bold);
+		font: var(--text-body-strong);
 	}
 	pre {
 		max-height: 40vh;
 		margin: 0;
-		padding: var(--space-3);
+		padding: var(--space-12);
 		overflow-y: auto;
-		border-radius: var(--radius-sm);
-		background: var(--bg-sunken);
+		border-radius: var(--radius-control);
+		background: var(--color-sunken);
 		font-family: inherit;
-		font-size: var(--fs-secondary);
+		font: var(--text-body);
 		white-space: pre-wrap;
 		user-select: text;
 	}
 	p {
-		color: var(--text-secondary);
-		font-size: var(--fs-secondary);
+		color: var(--color-text-soft);
+		font: var(--text-body);
 	}
 </style>

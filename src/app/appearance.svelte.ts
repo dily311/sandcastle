@@ -1,6 +1,7 @@
 import type { AppSettingsV1_Serialize as Settings, MessageStyleV1 as MessageStyle, LibraryItemV1_Serialize as Item } from "$/lib/bindings";
+import { DEFAULT_THEME, THEMES, type Mode } from "$/lib/design/themes";
 import { cssOf, themeOf } from "./themes";
-import { setLanguage, t } from "$/i18n/index.svelte";
+import { setLanguage, t, type TextKey } from "$/i18n/index.svelte";
 
 export interface Dress {
 	id: string;
@@ -10,37 +11,40 @@ export interface Dress {
 }
 /** Worn in disguise mode until another is picked. */
 export const MESSENGER = "kakao";
-const builtIn: Dress[] = [
-	{ id: "sketchbook", name: "Sketchbook" },
-	{ id: "blush", name: "Blush" },
-	{ id: MESSENGER, name: "", bubbles: true },
-];
+const builtIn: Dress[] = THEMES.map(({ id }) => ({ id, name: "", bubbles: id === MESSENGER }));
 /** The app's own themes and those the person made. */
 let own = $state.raw<Dress[]>([]);
-export const themes = (): Dress[] => [...builtIn.map(x => (x.id === MESSENGER ? { ...x, name: t("theme.kakao") } : x)), ...own];
+export const themes = (): Dress[] => [...builtIn.map(x => ({ ...x, name: t(`theme.${x.id}` as TextKey) })), ...own];
 export const isBuiltIn = (id: string) => builtIn.some(x => x.id === id);
+/** The theme that is really worn for a saved one, which may be gone. */
+export const wornId = (id: string) => ([...builtIn, ...own].some(x => x.id === id) ? id : DEFAULT_THEME);
+/** What `data-theme` says for a theme. One that has no dark version stays light. */
+export function dressed(id: string, mode: Mode): string {
+	const light = THEMES.some(x => x.id === id && !(x.modes as readonly Mode[]).includes("dark"));
+	return mode === "dark" && !light ? `${id}-dark` : id;
+}
 export type Appearance = Pick<Settings, "theme" | "colorMode" | "language"> & { messages: MessageStyle };
 
 const KEY = "sandcastle.appearance";
 const dark = () => window.matchMedia("(prefers-color-scheme: dark)");
-let mode = $state<"light" | "dark">("light");
+let mode = $state<Mode>("light");
 /** What the brightness setting comes to right now. */
 export const shownMode = () => mode;
 /** What the open story wears. Not kept: the next start is not in a story yet. */
 let story: string | null = null;
-let current: Appearance = { theme: "sketchbook", colorMode: "system", language: "ko", messages: "theme" };
+let current: Appearance = { theme: DEFAULT_THEME, colorMode: "system", language: "ko", messages: "theme" };
 
 function paint() {
 	const root = document.documentElement;
 	const isDark = current.colorMode === "dark" || (current.colorMode === "system" && dark().matches);
 	const all = [...builtIn, ...own];
-	const worn = all.find(x => x.id === story) ?? all.find(x => x.id === current.theme) ?? builtIn[0];
-	root.dataset.theme = worn.id;
+	const worn = all.find(x => x.id === story) ?? all.find(x => x.id === wornId(current.theme))!;
+	mode = isDark ? "dark" : "light";
+	root.dataset.theme = dressed(worn.id, mode);
 	root.toggleAttribute("data-bubbles", worn.bubbles === true);
 	root.dataset.messages = current.messages !== "theme" ? current.messages : worn.bubbles ? "bubble" : "plain";
-	root.dataset.mode = mode = isDark ? "dark" : "light";
 	// Android draws its status icons over the page.
-	(window as { SandcastleBars?: { setDark(dark: boolean): void } }).SandcastleBars?.setDark(isDark);
+	(window as { SandcastleBars?: { setDark(dark: boolean): void } }).SandcastleBars?.setDark(root.dataset.theme.endsWith("-dark"));
 }
 export function wearForStory(theme: string | null) {
 	story = theme;

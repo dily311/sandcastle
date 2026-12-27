@@ -38,17 +38,17 @@
 	.look {
 		display: flex;
 		flex-direction: column;
-		gap: var(--space-3);
-		padding: var(--space-3) 0;
+		gap: var(--space-12);
+		padding: var(--space-12) 0;
 	}
 	.foot {
 		display: flex;
 		align-items: center;
 		justify-content: space-between;
-		gap: var(--space-3);
+		gap: var(--space-12);
 	}
 	p {
-		color: var(--text-secondary);
-		font-size: var(--fs-secondary);
+		color: var(--color-text-soft);
+		font: var(--text-body);
 	}
 </style>

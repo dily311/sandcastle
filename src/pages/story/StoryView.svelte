@@ -3,6 +3,7 @@
 	import { SvelteMap, SvelteSet } from "svelte/reactivity";
 	import type { EventRecordV1_Serialize as StoryEvent, StoryRecordV1_Serialize as Story } from "$/lib/bindings";
 	import { lookOf } from "$/app/people";
+	import ArtSlot from "$/app/ArtSlot.svelte";
 	import { lookStyle } from "$/app/side/look";
 	import { useApp } from "$/app/state.svelte";
 	import { explain } from "$/i18n/errors";
@@ -99,10 +100,14 @@
 		setTimeout(() => marked === shown && (marked = null), 2000);
 	}
 
+	/** The words went under the buttons of the page, past the head of the first chapter. */
+	let past = $state(false);
 	const toEnd = () => scroller?.scrollTo({ top: scroller.scrollHeight });
 	async function onscroll() {
 		if (!scroller) return;
 		atEnd = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < NEAR;
+		const head = scroller.querySelector<HTMLElement>("[data-region=chapter]:first-child");
+		past = scroller.scrollTop > Math.max(0, (head?.offsetHeight ?? 0) - 2 * parseFloat(getComputedStyle(scroller).scrollPaddingTop || "0"));
 		remember();
 		if (scroller.scrollTop > 600 || !timeline.hasMore) return;
 		const fromEnd = scroller.scrollHeight - scroller.scrollTop;
@@ -224,11 +229,14 @@
 {#snippet chapters(i: number)}{#each timeline.chaptersAt(i) as chapter (chapter.seq)}<ChapterHead {story} {...chapter} at={beganAt(i)} fixed={reading || picked !== null} />{/each}{/snippet}
 
 <div class="story" style={look}>
-	<div class="scroller" bind:this={scroller} {onscroll}>
-		<article {@attach follow}>
+	<ArtSlot slot="margin" />
+	<div class="scroller" class:past bind:this={scroller} {onscroll}>
+		<div class="sheet" data-part="sheet" {@attach follow}>
+			{#if blocks.length}{@render chapters(blocks[0].at)}{/if}
+			<div class="messages" data-part="messages">
 			{#each blocks as { seq, at: i, talk }, b (seq)}
 				{@const event = timeline.events[i]}
-				{@render chapters(i)}
+				{#if b}{@render chapters(i)}{/if}
 				{#if talk}
 					{#if timeOf(b)}<TimeMark atMs={event.atMs} />{/if}
 					<TalkLine {story} {talk} {seq} marked={marked === seq} />
@@ -247,12 +255,10 @@
 			{@render chapters(timeline.events.length)}
 			{#if replies}{#key replies.rev}<Swipes storyId={story.id} event={replies} onselect={i => timeline.swipe(replies, i)} />{/key}{/if}
 			{#if timeline.live !== null}
-				<section aria-label={t("story.writing")} aria-busy="true">
-					<Speaker person={writer}>
+				<Speaker person={writer} aria-label={t("story.writing")} aria-busy="true">
 						{#if timeline.liveThought}<Thoughts text={timeline.liveThought} ms={null} open={app.settings?.reasoning.view === "fold"} />{/if}
-						{#if timeline.liveNodes}<Rendered nodes={timeline.liveNodes} />{:else if timeline.live}<Markdown text={timeline.live} />{:else if !timeline.liveThought}<p class="waiting" role="status">{t("story.writing")}</p>{/if}
-					</Speaker>
-				</section>
+						{#if timeline.liveNodes}<Rendered nodes={timeline.liveNodes} />{:else if timeline.live}<Markdown text={timeline.live} />{:else if !timeline.liveThought}<p class="waiting" role="status"><span class="sr-only">{t("story.writing")}</span><i></i><i></i><i></i></p>{/if}
+				</Speaker>
 			{:else if timeline.stopped && !reading}
 				{@const { status, error, text, thought, act } = timeline.stopped}
 				<section class="stopped" role="group" aria-label={t("story.stopped")}>
@@ -277,7 +283,8 @@
 					</div>
 				</section>
 			{/each}
-		</article>
+			</div>
+		</div>
 	</div>
 	{#if scroller && !picked}
 		<SelectionBar
@@ -326,90 +333,124 @@
 	.confirm {
 		display: flex;
 		justify-content: flex-end;
-		gap: var(--space-2);
+		gap: var(--space-8);
 	}
 	.story {
+		--height-bar: calc(var(--space-48) + var(--space-4) + var(--safe-top));
 		position: relative;
 		display: flex;
 		flex: 1;
 		flex-direction: column;
 		min-height: 0;
-		background: var(--bg-chat);
+		background-color: var(--color-chat);
 	}
 	.scroller {
+		position: relative;
+		z-index: var(--layer-content);
 		flex: 1;
 		min-height: 0;
-		overflow-y: auto;
+		overflow: hidden auto;
 		/* The page keeps the place itself. */
 		overflow-anchor: none;
+		scroll-padding-top: var(--height-bar);
+		scrollbar-width: thin;
+		scrollbar-color: var(--color-line-strong) transparent;
 	}
-	article {
+	.past {
+		clip-path: inset(var(--height-bar) 0 0);
+	}
+	/* The head of the first chapter is as wide as the page. All else keeps to the column. */
+	.sheet {
 		display: flex;
 		flex-direction: column;
-		gap: var(--space-5);
-		max-width: calc(var(--narrative-max-width) + 2 * var(--space-5));
 		min-height: 100%;
+	}
+	.messages {
+		display: flex;
+		flex: 1;
+		flex-direction: column;
+		gap: var(--space-message);
+		width: 100%;
+		max-width: calc(var(--width-story) + var(--space-page) * 2);
 		margin: 0 auto;
-		padding: var(--space-4) var(--space-5) var(--space-6);
+		padding: 0 var(--space-page) var(--space-24);
+	}
+	.messages:first-child {
+		padding-top: calc(var(--height-bar) + var(--space-8));
 	}
 	.empty {
 		margin: auto;
-		color: var(--text-secondary);
+		color: var(--color-text-soft);
 		text-align: center;
 	}
 	.waiting {
-		color: var(--text-secondary);
-		animation: breathe 1.6s ease-in-out infinite;
+		display: inline-flex;
+		align-items: center;
+		gap: var(--space-4);
+		min-height: var(--line-20);
 	}
-	@keyframes breathe {
-		50% {
-			opacity: 0.4;
+	.waiting i {
+		width: var(--space-6);
+		height: var(--space-6);
+		border-radius: var(--radius-round);
+		background-color: var(--color-text-faint);
+		animation: write var(--motion-writing) var(--ease-in-out) infinite;
+	}
+	.waiting i:nth-of-type(2) {
+		animation-delay: calc(var(--motion-writing) / 6);
+	}
+	.waiting i:nth-of-type(3) {
+		animation-delay: calc(var(--motion-writing) / 3);
+	}
+	@keyframes write {
+		40%,
+		to {
+			opacity: var(--opacity-disabled);
 		}
 	}
 	.close {
 		position: absolute;
-		top: 0.25rem;
-		right: 0.25rem;
+		top: var(--space-4);
+		right: var(--space-4);
 	}
 	.stopped {
 		position: relative;
 		display: flex;
 		flex-direction: column;
-		gap: var(--space-3);
-		padding: var(--space-4) var(--space-10) var(--space-4) var(--space-4);
-		border-radius: var(--radius-md);
-		background: var(--bg-hover);
-		/* Buttons and quotes stand out from the card. */
-		--bg-sunken: var(--bg-main);
+		gap: var(--space-12);
+		padding: var(--space-16) var(--space-48) var(--space-16) var(--space-16);
+		border-radius: var(--radius-card);
+		background-color: var(--color-card);
 	}
 	.stopped > p {
-		color: var(--text-secondary);
-		font-size: var(--fs-secondary);
+		color: var(--color-text-soft);
+		font: var(--text-body);
 	}
 	.stopped > div:last-child {
 		display: flex;
 		flex-wrap: wrap;
-		gap: var(--space-2);
+		gap: var(--space-8);
 	}
 	.pick {
 		display: flex;
 		align-items: flex-start;
-		gap: var(--space-3);
-		padding: var(--space-2);
-		border-radius: var(--radius-md);
+		gap: var(--space-12);
+		padding: var(--space-8);
+		border-radius: var(--radius-card);
 		cursor: pointer;
 	}
 	.pick:hover {
-		background: var(--bg-sunken);
+		background-color: var(--color-card);
+		--color-input: var(--color-input-card);
 	}
 	.pick.on {
-		background: var(--danger-soft);
+		background: var(--color-danger-soft);
 	}
 	.pick input {
 		width: 1.125rem;
 		height: 1.125rem;
-		margin: 0.25rem 0 0;
-		accent-color: var(--danger);
+		margin: var(--space-4) 0 0;
+		accent-color: var(--color-danger-text);
 	}
 	.pick div {
 		flex: 1;
@@ -418,12 +459,12 @@
 	.picking {
 		display: flex;
 		align-items: center;
-		gap: var(--space-2);
+		gap: var(--space-8);
 		width: 100%;
-		max-width: calc(var(--narrative-max-width) + 2 * var(--space-5));
+		max-width: calc(var(--width-story) + 2 * var(--space-page));
 		margin: 0 auto;
-		padding: var(--space-3) var(--space-5) var(--space-4);
-		font-size: var(--fs-secondary);
+		padding: var(--space-10) var(--space-page) var(--space-16);
+		font: var(--text-body);
 	}
 	.picking span {
 		flex: 1;
@@ -431,13 +472,14 @@
 	.end {
 		position: relative;
 		height: 0;
+		z-index: var(--layer-content);
 		align-self: center;
 	}
 	.end :global(button) {
 		position: absolute;
-		bottom: var(--space-2);
+		bottom: var(--space-8);
 		transform: translateX(-50%);
-		background: var(--bg-main);
+		background-color: var(--color-popover);
 		box-shadow: var(--shadow-popover);
 	}
 	@media (max-width: 900px) {
@@ -445,11 +487,8 @@
 			align-self: flex-end;
 		}
 		.end :global(button) {
-			right: var(--space-3);
+			right: var(--space-12);
 			transform: none;
-		}
-		article {
-			padding: var(--space-2) var(--space-4) var(--space-4);
 		}
 	}
 </style>

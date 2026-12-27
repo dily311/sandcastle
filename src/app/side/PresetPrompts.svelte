@@ -40,23 +40,23 @@
 
 <style>
 	h3 {
-		margin-top: var(--space-2);
-		color: var(--text-secondary);
-		font-size: var(--fs-caption);
-		font-weight: var(--fw-medium);
+		margin-top: var(--space-8);
+		color: var(--color-text-soft);
+		font: var(--text-caption-medium);
 	}
 	.list {
 		display: flex;
 		flex-direction: column;
-		gap: var(--space-1);
+		gap: var(--space-4);
 	}
 	.prompt {
 		display: flex;
 		align-items: flex-start;
-		gap: var(--space-2);
-		padding: 0.125rem 0.375rem 0.125rem var(--space-2);
-		border-radius: var(--radius-sm);
-		background: var(--bg-main);
+		gap: var(--space-8);
+		padding: var(--space-2) var(--space-6) var(--space-2) var(--space-8);
+		border-radius: var(--radius-control);
+		background-color: var(--color-card);
+		--color-input: var(--color-input-card);
 	}
 	.prompt > :global(:last-child:not(details)) {
 		flex-shrink: 0;
@@ -69,10 +69,9 @@
 	summary {
 		display: flex;
 		align-items: center;
-		gap: 0.25rem;
-		min-height: var(--control-height);
-		font-size: var(--fs-secondary);
-		font-weight: var(--fw-medium);
+		gap: var(--space-4);
+		min-height: var(--height-control);
+		font: var(--text-body-medium);
 		cursor: pointer;
 		list-style: none;
 	}
@@ -84,29 +83,28 @@
 		text-overflow: ellipsis;
 		white-space: nowrap;
 	}
-	details[open] > summary > :global(svg) {
+	details[open] > summary > :global(.icon) {
 		transform: rotate(90deg);
 	}
 	small {
 		flex-shrink: 0;
-		padding: 0.125rem 0.375rem;
-		border-radius: 0.25rem;
-		background: var(--bg-active);
-		color: var(--text-secondary);
-		font-size: var(--fs-caption);
+		padding: var(--space-2) var(--space-6);
+		border-radius: var(--radius-small);
+		background: var(--color-scope-global);
+		color: var(--color-on-scope-global);
+		font: var(--text-caption);
 	}
 	textarea {
 		display: block;
 		width: 100%;
 		max-height: 50vh;
-		margin: var(--space-1) 0 var(--space-2);
-		padding: var(--space-2);
+		margin: var(--space-4) 0 var(--space-8);
+		padding: var(--space-8);
 		border: 0;
-		border-radius: var(--radius-sm);
-		background: var(--bg-sunken);
-		color: var(--text-primary);
-		font-size: var(--fs-secondary);
-		line-height: 1.6;
+		border-radius: var(--radius-control);
+		background: var(--color-input-card);
+		color: var(--color-text);
+		font: var(--text-body);
 		resize: vertical;
 	}
 </style>

@@ -1,0 +1,326 @@
+/* 2층. 테마 토큰 — 테마가 바꾸는 값 전부예요. 아래 값이 바탕(흰 배경 + Sky)이고, 다른 테마는 여기서 달라지는 것만 적어요. 처음 켰을 때의 테마는 themes/index.ts의 DEFAULT_LOOK이에요.
+   새 테마는 themes/<이름>/theme.css에서 바꿀 줄만 다시 적으면 돼요.
+   다크가 있는 테마는 [data-theme^='이름']에 같이 쓰는 값을, [data-theme='이름-dark']에 바뀌는 색만 적어요. */
+:root,
+[data-theme] {
+  --color-text-off: color-mix(in srgb, var(--color-text) var(--mix-off), var(--color-background)); /* 꺼 둔 것. 흐리지만 읽을 수 있게 3:1은 넘어요 */
+  --color-over: var(--color-text); /* 덮는 색 */
+  --color-hover: color-mix(in srgb, var(--color-over) var(--mix-over), transparent); /* 올린 것과 누른 것. 글자색(--color-over)을 얇게 덮어서 어느 면 위에서도, 겹쳐도 한 단계 진해져요 */
+  --color-pressed: color-mix(in srgb, var(--color-over) var(--mix-press), transparent);
+  /* 바탕 */
+  color-scheme: light;
+  --color-canvas: var(--gray-10);
+  --color-main: var(--gray-0);
+  --color-chat: var(--color-main); /* 이야기 글의 바탕. 메신저 테마만 본문과 달라요 */
+  --color-nav: var(--gray-10);
+  --color-panel: var(--gray-10);
+  --color-composer: var(--gray-0);
+  --color-popover: var(--gray-0);
+  --color-quote: var(--gray-10);
+
+  /* 바탕 위의 면 */
+  --color-card: var(--gray-0);
+  --color-field: var(--gray-0);
+  --color-sunken: var(--gray-10);
+  --color-ground: var(--color-sunken); /* 묶음 화면(설정)의 바탕과 그 위의 카드 */
+  --color-ground-card: var(--color-main);
+  --color-selected: var(--gray-30);
+
+  /* 글자 */
+  --color-text: var(--gray-90);
+  --color-text-soft: var(--gray-70);
+  --color-text-faint: var(--gray-60);
+  --color-label: var(--gray-60);
+  --color-on-selected: var(--gray-90);
+  --color-selected-edge: #ffffff00; /* 고른 줄 위의 스위치 테두리. 고른 줄이 짙은 테마에서만 보여요 */
+
+  /* 선 */
+  --color-line: var(--gray-30);
+  --color-line-strong: var(--gray-40);
+  --color-card-line: #ffffff00; /* 카드는 선이 아니라 면으로 구분해요. 선이 특징인 테마만 색을 줘요 */
+  --color-focus: var(--color-accent-text);
+  --color-control-line: initial; /* 입력칸과 버튼의 선. 비워 두면 --color-line */
+  --color-button: initial; /* 버튼의 면. 비워 두면 --color-field */
+
+  /* 강조 */
+  --color-accent: var(--color-sky-fill);
+  --color-on-accent: var(--color-on-sky);
+  --color-accent-text: var(--color-sky-text);
+  --color-accent-soft: var(--color-sky-soft);
+  --color-tone-shift: var(--gray-90);
+  --color-badge: #ffffff00;
+  --color-on-badge: var(--color-accent-text);
+  --color-switch-on: initial; /* 비워 두면 --color-accent */
+  --color-switch-off: var(--gray-40);
+  --color-check: initial; /* 여러 개 고를 때의 체크 상자. 비워 두면 --color-accent */
+  --color-on-check: initial;
+  --color-knob: var(--gray-0);
+  --color-knob-on: var(--gray-0);
+
+  /* 무지개 색: 글자, 채움, 채움 위 글자, 연한 배경, 형광펜 */
+  --color-red-text: var(--red-70);
+  --color-red-fill: var(--red-50);
+  --color-on-red: var(--gray-0);
+  --color-red-soft: var(--red-10);
+  --color-red-mark: var(--red-30);
+  --color-orange-text: var(--orange-70);
+  --color-orange-fill: var(--orange-50);
+  --color-on-orange: var(--gray-90);
+  --color-orange-soft: var(--orange-10);
+  --color-orange-mark: var(--orange-30);
+  --color-yellow-text: var(--yellow-70);
+  --color-yellow-fill: var(--yellow-50);
+  --color-on-yellow: var(--gray-90);
+  --color-yellow-soft: var(--yellow-10);
+  --color-yellow-mark: var(--yellow-30);
+  --color-green-text: var(--green-70);
+  --color-green-fill: var(--green-50);
+  --color-on-green: var(--gray-90);
+  --color-green-soft: var(--green-10);
+  --color-green-mark: var(--green-30);
+  --color-teal-text: var(--teal-70);
+  --color-teal-fill: var(--teal-50);
+  --color-on-teal: var(--gray-90);
+  --color-teal-soft: var(--teal-10);
+  --color-teal-mark: var(--teal-30);
+  --color-sky-text: var(--sky-70);
+  --color-sky-fill: var(--sky-50);
+  --color-on-sky: var(--gray-90);
+  --color-sky-soft: var(--sky-10);
+  --color-sky-mark: var(--sky-30);
+  --color-blue-text: var(--blue-70);
+  --color-blue-fill: var(--blue-50);
+  --color-on-blue: var(--gray-0);
+  --color-blue-soft: var(--blue-10);
+  --color-blue-mark: var(--blue-30);
+  --color-purple-text: var(--purple-70);
+  --color-purple-fill: var(--purple-50);
+  --color-on-purple: var(--gray-0);
+  --color-purple-soft: var(--purple-10);
+  --color-purple-mark: var(--purple-30);
+  --color-pink-text: var(--pink-70);
+  --color-pink-fill: var(--pink-50);
+  --color-on-pink: var(--gray-90);
+  --color-pink-soft: var(--pink-10);
+  --color-pink-mark: var(--pink-30);
+  /* 무지개 색 끝 */
+
+  /* 위험 */
+  --color-danger: var(--color-red-fill);
+  --color-on-danger: var(--color-on-red);
+  --color-danger-text: var(--color-red-text);
+  --color-danger-soft: var(--color-red-soft);
+
+  /* 탭 */
+  --color-tab-line: var(--color-text);
+
+  /* 적용 범위 알약: 전역 / 캐릭터 전용 / 이야기 전용 */
+  --color-scope-global: var(--gray-30);
+  --color-on-scope-global: var(--gray-90);
+  --color-scope-character: var(--gray-30);
+  --color-on-scope-character: var(--gray-90);
+  --color-scope-story: var(--gray-30);
+  --color-on-scope-story: var(--gray-90);
+
+  /* 뒤집힌 면(툴팁, 북마크 막대)과 가림막 */
+  --color-inverse: var(--gray-90);
+  --color-on-inverse: var(--gray-0);
+  --color-scrim: #27272a52;
+
+  /* 폰 문자: 상대방 말풍선. 비워 두면 --color-sunken */
+  --color-bubble: initial;
+
+  /* 사진 위에 놓이는 글자, 면, 가림막 */
+  --color-on-picture: var(--gray-0);
+  --color-picture-shade: #12141ab8;
+  --color-picture-tint: #12141a66;
+
+  --color-on-avatar: var(--gray-0);
+  --mix-over: 8%; /* 올렸을 때 덮는 글자색의 양 */
+  --mix-press: 16%; /* 누를 때 */
+  --mix-off: 53%; /* 꺼 둔 항목의 글자에 남기는 글자색. 어두운 테마는 더 낮아요 */
+  --mix-character: 100%;
+
+  /* 글꼴 */
+  --font-ui: 'Noto Sans KR', system-ui, sans-serif;
+  --font-story: 'Noto Serif KR', serif;
+  --font-title: 'Noto Serif KR', serif;
+  --font-code: 'IBM Plex Mono', ui-monospace, monospace;
+  --font-section: var(--font-label); /* 묶음 제목 */
+  --weight-section: var(--weight-strong);
+  --weight-body: var(--weight-regular);
+  --font-panel: var(--font-13); /* 오른쪽 옆 패널의 글자 크기 */
+  --font-panel-section: var(--font-13); /* 옆 패널의 묶음 제목 */
+  --font-panel-note: var(--font-11); /* 옆 패널의 보조 글. 소제목(12px)보다 작아요 */
+  --line-panel: var(--line-18);
+
+  /* 모서리와 테두리 */
+  --radius-small: var(--corner-4);
+  --radius-control: var(--corner-8);
+  --radius-card: var(--corner-12);
+  --radius-main: var(--corner-12);
+  --radius-dialog: var(--corner-16);
+  --radius-app: var(--corner-16);
+  --radius-bubble: var(--corner-16);
+  --radius-round: var(--corner-round);
+  --radius-badge: var(--corner-4);
+  --height-badge: var(--line-16);
+  --stroke-card: var(--stroke-thin);
+  --stroke-row: 0px; /* 카드 안의 줄 사이 선. 카드에 면이 없는 테마에서만 */
+  --stroke-main: var(--stroke-thin);
+  --stroke-rule: 0px;
+  --style-rule: solid;
+  --stroke-tray: var(--space-4);
+  --inset-card: var(--space-12);
+  --inset-main: var(--space-frame);
+
+  /* 그림자 */
+  --shadow-composer: 0 4px 14px #0000000a;
+  --shadow-popover: 0 12px 32px #0000001f;
+
+  /* 그림 자리: 기본은 모두 비워 둬요 */
+  --art-margin: block;
+  --art-chapter-height: 0px;
+  --art-chapter-top: var(--space-28);
+  --art-chapter-face: #ffffff00;
+  --art-faces: none;
+  --art-face-letter: visible;
+  --art-image-rendering: auto;
+  --art-image-filter: none; /* 이야기 속 사진 */
+  --art-avatar-filter: none; /* 얼굴 사진 */
+  --size-avatar-dialogue: var(--size-avatar-medium);
+  --size-icon-glyph: var(--size-icon);
+  --size-icon-glyph-small: var(--size-icon-small);
+  --size-icon-glyph-panel: var(--size-icon-panel);
+  --size-icon-glyph-dialog: var(--size-icon-glyph);
+}
+
+/* 글자 묶음 — 굵기, 크기/줄 높이, 글꼴을 한 번에. 컴포넌트는 font: var(--text-...)로만 써요.
+   크기는 역할마다 하나예요. 테마는 이야기 제목(--text-title), 장 번호(--text-chapter), 대사(--text-dialogue)의 크기만 바꿀 수 있어요. */
+/* 작은 글자와 소제목 글꼴은 따로 정하지 않으면 그 테마의 본문 글꼴을 따라가요. */
+:root,
+[data-theme] {
+  --color-text-off: color-mix(in srgb, var(--color-text) var(--mix-off), var(--color-background)); /* 꺼 둔 것. 흐리지만 읽을 수 있게 3:1은 넘어요 */
+  --font-small: var(--font-ui);
+  --font-label: var(--font-ui);
+  --text-caption: var(--weight-regular) var(--font-12) / var(--line-16) var(--font-small);
+  --text-caption-medium: var(--weight-medium) var(--font-12) / var(--line-16) var(--font-small);
+  --text-caption-strong: var(--weight-strong) var(--font-12) / var(--line-16) var(--font-small);
+  --text-body: var(--weight-body) var(--font-14) / var(--line-20) var(--font-ui);
+  --text-body-medium: var(--weight-medium) var(--font-14) / var(--line-20) var(--font-ui);
+  --text-body-strong: var(--weight-strong) var(--font-14) / var(--line-20) var(--font-ui);
+  --text-story: var(--weight-regular) var(--font-16) / var(--line-30) var(--font-story);
+  --text-dialogue: var(--text-story);
+  --text-code: var(--weight-regular) var(--font-14) / var(--line-20) var(--font-code);
+  --text-section: var(--weight-section) var(--font-14) / var(--line-20) var(--font-section);
+  --text-chapter: var(--weight-strong) var(--font-16) / var(--line-22) var(--font-title);
+  --text-title: var(--weight-strong) var(--font-40) / var(--line-48) var(--font-title);
+  --text-page: var(--weight-strong) var(--font-28) / var(--line-38) var(--font-title);
+  --text-clock: var(--weight-strong) var(--font-80) / 1 var(--font-ui);
+}
+
+/* 구역 — 화면의 각 구역은 자기 바탕색을 --color-background로 받아요.
+   테마는 [data-theme='이름'] [data-region='nav']처럼 구역 안에서만 색을 다시 정할 수도 있어요. */
+[data-region] {
+  --color-text-off: color-mix(in srgb, var(--color-text) var(--mix-off), var(--color-background)); /* 꺼 둔 것. 흐리지만 읽을 수 있게 3:1은 넘어요 */
+  --color-over: var(--color-text); /* 덮는 색 */
+  --color-hover: color-mix(in srgb, var(--color-over) var(--mix-over), transparent); /* 올린 것과 누른 것. 글자색(--color-over)을 얇게 덮어서 어느 면 위에서도, 겹쳐도 한 단계 진해져요 */
+  --color-pressed: color-mix(in srgb, var(--color-over) var(--mix-press), transparent);
+  background-color: var(--color-background);
+  color: var(--color-text);
+}
+[data-region='app'] {
+  --color-background: var(--color-canvas);
+}
+[data-region='nav'] {
+  --color-background: var(--color-nav);
+}
+[data-region='main'] {
+  --color-background: var(--color-main);
+}
+[data-region='panel'] {
+  --mix-over: 11%; /* 옅은 회색 위의 흰 칸은 조금 더 진해야 바탕과 구분돼요 */
+  --color-background: var(--color-panel);
+}
+[data-region='composer'] {
+  --color-background: var(--color-composer);
+}
+[data-region='popover'] {
+  --color-background: var(--color-popover);
+}
+[data-region='quote'] {
+  --color-background: var(--color-quote);
+}
+[data-region='chapter'] {
+  --color-background: var(--art-chapter-face);
+}
+[data-region='header'] {
+  --color-background: #ffffff00;
+}
+
+/* 글을 쓰거나 고르는 칸의 면. 놓인 자리와 늘 구분돼요: 흰 본문과 창에서는 옅은 회색, 회색 옆 패널에서는 흰색, 그 안의 흰 카드에서는 다시 회색 */
+[data-region] {
+  --color-text-off: color-mix(in srgb, var(--color-text) var(--mix-off), var(--color-background)); /* 꺼 둔 것. 흐리지만 읽을 수 있게 3:1은 넘어요 */
+  --color-input: var(--color-field);
+  --color-input-card: var(--color-input);
+}
+[data-region='main'],
+[data-region='popover'] {
+  --color-input: var(--color-sunken);
+}
+[data-region='panel'] {
+  --color-input-card: var(--color-sunken);
+}
+
+/* 좁은 곳의 소제목은 같은 비율로 줄어요. 목록 칸은 SplitView가 정해요 */
+:is([data-region='panel'], dialog) {
+  --space-section: var(--space-20);
+  --space-heading: var(--space-8);
+}
+/* 옆 패널의 소제목은 내용보다 뒤로 물러나요. 탭 이름은 그대로예요 */
+[data-region='panel'] {
+  --space-heading: var(--space-4);
+  --text-group: var(--text-caption-medium);
+  --color-group: var(--color-text-faint);
+}
+:is([data-region='popover'], [data-region='panel'] dialog) {
+  --text-group: initial;
+  --color-group: initial;
+}
+[data-region='popover'] {
+  --space-section: var(--space-12);
+  --space-heading: var(--space-4);
+}
+
+/* 오른쪽 옆 패널은 한 단계 작아요. 폰과 터치 기기에서는 화면을 덮고 손으로 누르니 줄이지 않고, 패널에서 여는 창도 원래 크기예요 */
+:root:not([data-input='touch'], [data-size='small']) [data-region='panel'],
+:root:not([data-input='touch'], [data-size='small']) [data-region='panel'] dialog {
+  --text-body: var(--weight-body) var(--font-panel) / var(--line-panel) var(--font-ui);
+  --text-body-medium: var(--weight-medium) var(--font-panel) / var(--line-panel) var(--font-ui);
+  --text-body-strong: var(--weight-strong) var(--font-panel) / var(--line-panel) var(--font-ui);
+  --text-code: var(--weight-regular) var(--font-panel) / var(--line-panel) var(--font-code);
+  --text-section: var(--weight-section) var(--font-panel-section) / var(--line-panel) var(--font-section);
+}
+:root:not([data-input='touch'], [data-size='small']) [data-region='panel'] {
+  --text-caption: var(--weight-regular) var(--font-panel-note) / var(--line-16) var(--font-small);
+  font: var(--text-body);
+  --height-button: 36px;
+  --height-property: 32px;
+}
+/* 글자가 작아진 만큼 아이콘도 줄어요. 맨 위의 탭과 창 버튼은 그대로예요 */
+:root:not([data-input='touch'], [data-size='small']) [data-region='panel'] [role='tabpanel'] {
+  --size-icon: var(--size-icon-panel);
+  --size-icon-glyph: var(--size-icon-glyph-panel);
+}
+:root:not([data-input='touch'], [data-size='small']) [data-region='panel'] dialog {
+  --font-panel: var(--font-14);
+  --font-panel-section: var(--font-14);
+  --text-caption: var(--weight-regular) var(--font-12) / var(--line-16) var(--font-small);
+  --line-panel: var(--line-20);
+  --height-button: 40px;
+  --height-property: 36px;
+}
+:root:not([data-input='touch'], [data-size='small']) [data-region='panel'] [role='tabpanel'] dialog {
+  --size-icon: var(--size-icon-dialog);
+  --size-icon-glyph: var(--size-icon-glyph-dialog);
+}

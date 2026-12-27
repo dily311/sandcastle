@@ -32,25 +32,25 @@
 
 <style>
 	p {
-		color: var(--text-secondary);
-		font-size: var(--fs-secondary);
+		color: var(--color-text-soft);
+		font: var(--text-body);
 	}
 	div {
 		display: flex;
 		flex-direction: column;
-		gap: var(--space-1);
-		color: var(--text-secondary);
-		font-size: var(--fs-secondary);
+		gap: var(--space-4);
+		color: var(--color-text-soft);
+		font: var(--text-body);
 	}
 	div :global(select) {
 		width: 100%;
-		height: 2.5rem;
-		background: var(--bg-sunken);
-		color: var(--text-primary);
+		height: var(--height-button);
+		background: var(--color-input);
+		color: var(--color-text);
 	}
 	.actions {
 		flex-direction: row;
 		justify-content: flex-end;
-		gap: var(--space-2);
+		gap: var(--space-8);
 	}
 </style>

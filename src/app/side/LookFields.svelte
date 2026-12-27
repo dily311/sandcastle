@@ -20,11 +20,12 @@
 		display: flex;
 		align-items: center;
 		justify-content: space-between;
-		font-size: var(--fs-secondary);
+		font: var(--text-body);
 	}
 	.sample {
-		padding: var(--space-3) var(--space-4);
-		border-radius: var(--radius-sm);
-		background: var(--bg-main);
+		padding: var(--space-12) var(--space-16);
+		border-radius: var(--radius-control);
+		background-color: var(--color-card);
+		--color-input: var(--color-input-card);
 	}
 </style>

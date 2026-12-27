@@ -84,50 +84,51 @@
 
 <style>
 	p {
-		color: var(--text-secondary);
-		font-size: var(--fs-secondary);
+		color: var(--color-text-soft);
+		font: var(--text-body);
 	}
 	section {
 		display: flex;
 		flex-direction: column;
-		gap: var(--space-3);
+		gap: var(--space-12);
 	}
 	h3 {
-		font-weight: var(--fw-bold);
+		font-weight: var(--weight-strong);
 	}
 	.variable {
 		display: flex;
 		flex-direction: column;
-		gap: var(--space-2);
-		padding: var(--space-3) var(--space-4);
-		border-radius: var(--radius-md);
-		background: var(--bg-sunken);
-		--field: var(--bg-main);
+		gap: var(--space-8);
+		padding: var(--space-12) var(--space-16);
+		border-radius: var(--radius-card);
+		background-color: var(--color-card);
+		--color-input: var(--color-input-card);
 	}
 	.top {
 		display: grid;
 		grid-template-columns: repeat(3, minmax(0, 1fr)) auto;
 		align-items: end;
-		gap: var(--space-2);
+		gap: var(--space-8);
 	}
 	.kind span {
 		display: block;
-		margin-bottom: var(--space-1);
-		color: var(--text-secondary);
-		font-size: var(--fs-secondary);
+		margin-bottom: var(--space-4);
+		color: var(--color-text-soft);
+		font: var(--text-body);
 	}
 	.line {
 		display: flex;
 		align-items: center;
 		justify-content: space-between;
-		font-size: var(--fs-secondary);
+		font: var(--text-body);
 	}
 	.problem {
-		color: var(--danger);
+		color: var(--color-danger-text);
 	}
 	.preview {
-		padding: var(--space-4);
-		border-radius: var(--radius-md);
-		background: var(--bg-sunken);
+		padding: var(--space-16);
+		border-radius: var(--radius-card);
+		background-color: var(--color-card);
+		--color-input: var(--color-input-card);
 	}
 </style>
