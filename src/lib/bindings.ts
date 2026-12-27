@@ -119,6 +119,12 @@ export const commands = {
 	storyVariableHistoryV1: (storyId: string, channel: string | null, options?: InvokeOptions) => __TAURI_INVOKE<VariableStepV1_Serialize[]>("story_variable_history_v1", { storyId, channel }, options),
 	/**  Changes values by hand. The change belongs to this branch and this room, like a message. */
 	storyVariablesSetV1: (storyId: string, values: VariableValueV1[], channel: string | null, taintedKeys: string[] | null, expectedVisibilityEpoch: string | null, expectedRestoreGeneration: string | null, options?: InvokeOptions) => __TAURI_INVOKE<StoryVariablesV1_Serialize>("story_variables_set_v1", { storyId, values, channel, taintedKeys, expectedVisibilityEpoch, expectedRestoreGeneration }, options),
+	userScriptListV1: (input: UserScriptListInputV1, options?: InvokeOptions) => __TAURI_INVOKE<UserScriptListV1_Serialize>("user_script_list_v1", { input }, options),
+	userScriptUpsertV1: (input: UserScriptUpsertInputV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<UserScriptItemV1_Serialize>("user_script_upsert_v1", { input }, options),
+	userScriptDeleteV1: (input: UserScriptDeleteInputV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<null>("user_script_delete_v1", { input }, options),
+	userScriptSetApprovalV1: (input: UserScriptSetApprovalInputV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<null>("user_script_set_approval_v1", { input }, options),
+	userScriptSetStoryPauseV1: (input: UserScriptSetStoryPauseInputV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<null>("user_script_set_story_pause_v1", { input }, options),
+	userScriptListRunsV1: (input: UserScriptListRunsInputV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<UserScriptRunV1_Serialize[]>("user_script_list_runs_v1", { input }, options),
 	/**  Asks the provider for its models. Not a paid call. */
 	providerModelCatalogV1: (profileId: string, options?: InvokeOptions) => __TAURI_INVOKE<CatalogModelV1_Serialize[]>("provider_model_catalog_v1", { profileId }, options),
 	/**  What a call to one model would be budgeted with, without asking the provider. */
@@ -3001,6 +3007,22 @@ export type ScheduledEventV1_Serialize = {
 	updatedAtMs: string,
 };
 
+export type ScriptHook = "manual" | "story_created" | "before_send" | "before_generate" | "after_reply" | "clock_changed" | "day_changed" | "place_changed" | "variables_changed";
+
+export type ScriptLanguage = "stscript" | "javascript";
+
+export type ScriptPermissions = {
+	readVars: string[],
+	writeVars: string[],
+	injectPrompt: boolean,
+	emitNotice: boolean,
+	emitNarrate: boolean,
+	suggestDraft: boolean,
+	blockSend: boolean,
+};
+
+export type ScriptRunStatus = "ok" | "skipped" | "cancelled" | "error" | "timeout" | "denied" | "unapproved" | "stale";
+
 export type SecretStatusV1 = {
 	profileId: string,
 	hasSecret: boolean,
@@ -3678,6 +3700,17 @@ export type StoryRowV1_Serialize = {
 	branches: number,
 	lastWords: string,
 	updatedAtMs: string,
+};
+
+export type StoryScriptData = {
+	schemaVersion: number,
+	logicalId: string,
+	language: ScriptLanguage,
+	hooks: ScriptHook[],
+	channels: string[],
+	watchVars: string[],
+	permissions: ScriptPermissions,
+	code: string,
 };
 
 export type StoryStartFromV1 = 
@@ -4735,6 +4768,184 @@ export type UsedMemoryRefV1 = {
 	memoryId: string,
 	label: string,
 	storyDate: string,
+};
+
+export type UserScriptDeleteInputV1 = UserScriptDeleteInputV1_Serialize | UserScriptDeleteInputV1_Deserialize;
+
+export type UserScriptDeleteInputV1_Deserialize = {
+	storyId: string,
+	scriptId: string,
+	expectedVisibilityEpoch?: string | null,
+	expectedRestoreGeneration?: string | null,
+};
+
+export type UserScriptDeleteInputV1_Serialize = {
+	storyId: string,
+	scriptId: string,
+	expectedVisibilityEpoch: string | null,
+	expectedRestoreGeneration: string | null,
+};
+
+export type UserScriptItemV1 = UserScriptItemV1_Serialize | UserScriptItemV1_Deserialize;
+
+export type UserScriptItemV1_Deserialize = {
+	id: string,
+	storyId: string,
+	name: string,
+	enabled: boolean,
+	sortOrder: number,
+	orderKey: string,
+	data: StoryScriptData,
+	approved: boolean,
+	/**  Approval must be granted locally for the current definition. */
+	needsReapproval: boolean,
+	currentSha256: string,
+	createdAtMs: string,
+	updatedAtMs: string,
+	lastRun?: UserScriptRunV1_Deserialize | null,
+};
+
+export type UserScriptItemV1_Serialize = {
+	id: string,
+	storyId: string,
+	name: string,
+	enabled: boolean,
+	sortOrder: number,
+	orderKey: string,
+	data: StoryScriptData,
+	approved: boolean,
+	/**  Approval must be granted locally for the current definition. */
+	needsReapproval: boolean,
+	currentSha256: string,
+	createdAtMs: string,
+	updatedAtMs: string,
+	lastRun: UserScriptRunV1_Serialize | null,
+};
+
+export type UserScriptListInputV1 = {
+	storyId: string,
+};
+
+export type UserScriptListRunsInputV1 = UserScriptListRunsInputV1_Serialize | UserScriptListRunsInputV1_Deserialize;
+
+export type UserScriptListRunsInputV1_Deserialize = {
+	storyId: string,
+	channel?: string | null,
+	limit: number,
+};
+
+export type UserScriptListRunsInputV1_Serialize = {
+	storyId: string,
+	channel: string | null,
+	limit: number,
+};
+
+export type UserScriptListV1 = UserScriptListV1_Serialize | UserScriptListV1_Deserialize;
+
+export type UserScriptListV1_Deserialize = {
+	scriptsPaused: boolean,
+	scripts: UserScriptItemV1_Deserialize[],
+};
+
+export type UserScriptListV1_Serialize = {
+	scriptsPaused: boolean,
+	scripts: UserScriptItemV1_Serialize[],
+};
+
+export type UserScriptRunV1 = UserScriptRunV1_Serialize | UserScriptRunV1_Deserialize;
+
+export type UserScriptRunV1_Deserialize = {
+	id: string,
+	storyId: string,
+	scriptId: string,
+	logicalScriptId: string,
+	scriptVersion: string,
+	hook: ScriptHook,
+	channel: string,
+	triggerKey?: string | null,
+	causeSeq?: string | null,
+	status: ScriptRunStatus,
+	durationMs: string,
+	summaryJson: string,
+	createdAtMs: string,
+};
+
+export type UserScriptRunV1_Serialize = {
+	id: string,
+	storyId: string,
+	scriptId: string,
+	logicalScriptId: string,
+	scriptVersion: string,
+	hook: ScriptHook,
+	channel: string,
+	triggerKey: string | null,
+	causeSeq: string | null,
+	status: ScriptRunStatus,
+	durationMs: string,
+	summaryJson: string,
+	createdAtMs: string,
+};
+
+export type UserScriptSetApprovalInputV1 = UserScriptSetApprovalInputV1_Serialize | UserScriptSetApprovalInputV1_Deserialize;
+
+export type UserScriptSetApprovalInputV1_Deserialize = {
+	storyId: string,
+	scriptId: string,
+	approve: boolean,
+	expectedSha256: string,
+	expectedVisibilityEpoch?: string | null,
+	expectedRestoreGeneration?: string | null,
+};
+
+export type UserScriptSetApprovalInputV1_Serialize = {
+	storyId: string,
+	scriptId: string,
+	approve: boolean,
+	expectedSha256: string,
+	expectedVisibilityEpoch: string | null,
+	expectedRestoreGeneration: string | null,
+};
+
+export type UserScriptSetStoryPauseInputV1 = UserScriptSetStoryPauseInputV1_Serialize | UserScriptSetStoryPauseInputV1_Deserialize;
+
+export type UserScriptSetStoryPauseInputV1_Deserialize = {
+	storyId: string,
+	paused: boolean,
+	expectedVisibilityEpoch?: string | null,
+	expectedRestoreGeneration?: string | null,
+};
+
+export type UserScriptSetStoryPauseInputV1_Serialize = {
+	storyId: string,
+	paused: boolean,
+	expectedVisibilityEpoch: string | null,
+	expectedRestoreGeneration: string | null,
+};
+
+export type UserScriptUpsertInputV1 = UserScriptUpsertInputV1_Serialize | UserScriptUpsertInputV1_Deserialize;
+
+export type UserScriptUpsertInputV1_Deserialize = {
+	storyId: string,
+	/**  Null creates a new physical item. Updates preserve data.logicalId. */
+	scriptId?: string | null,
+	name: string,
+	enabled: boolean,
+	sortOrder: number,
+	data: StoryScriptData,
+	expectedVisibilityEpoch?: string | null,
+	expectedRestoreGeneration?: string | null,
+};
+
+export type UserScriptUpsertInputV1_Serialize = {
+	storyId: string,
+	/**  Null creates a new physical item. Updates preserve data.logicalId. */
+	scriptId: string | null,
+	name: string,
+	enabled: boolean,
+	sortOrder: number,
+	data: StoryScriptData,
+	expectedVisibilityEpoch: string | null,
+	expectedRestoreGeneration: string | null,
 };
 
 export type UtilityPromptsPatchV1 = UtilityPromptsPatchV1_Serialize | UtilityPromptsPatchV1_Deserialize;

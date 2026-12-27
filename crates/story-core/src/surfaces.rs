@@ -24,13 +24,7 @@ pub fn canonical_pair_channel(prefix: &str, p1: &str, p2: &str) -> Result<String
 }
 
 pub fn validate_channel(channel: &str) -> Result<()> {
-    if matches!(channel, "scene" | "feed")
-        || channel.split_once(':').is_some_and(|(p, v)| {
-            matches!(p, "dm" | "group" | "call" | "board" | "letter" | "notice")
-                && !v.trim().is_empty()
-                && !v.starts_with('\0')
-        })
-    {
+    if script_core::is_story_channel(channel) {
         Ok(())
     } else {
         Err(INVALID)

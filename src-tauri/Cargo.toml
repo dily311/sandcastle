@@ -28,6 +28,7 @@ tavern = { path = "../crates/tavern" }
 async-trait="0.1"
 sha2="0.10"
 story-core = { path = "../crates/story-core" }
+script-core = { path = "../crates/script-core", features = ["specta"] }
 memory-core = { path = "../crates/memory-core" }
 provider-core = { path = "../crates/provider-core" }
 sync-core = { path = "../crates/sync-core" }

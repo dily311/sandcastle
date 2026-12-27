@@ -1,8 +1,182 @@
-//! Schema v18: who may see what on this device, what stories carry for scripts, and the clock a branch starts from.
+//! Schema v19: story automations, device-local visibility and the clock a branch starts from.
 use crate::*;
 use rusqlite::{params, OptionalExtension};
+use script_core::StoryScriptData;
 use serde_json::{json, Map, Value};
 use std::collections::{BTreeMap, BTreeSet};
+
+mod runs;
+pub use runs::*;
+
+#[derive(Debug, Clone)]
+pub struct StoryScriptInput {
+    pub id: Option<String>,
+    pub name: String,
+    pub enabled: bool,
+    pub sort_order: i32,
+    pub data: StoryScriptData,
+}
+
+#[derive(Debug, Clone)]
+pub struct StoryScript {
+    pub id: String,
+    pub name: String,
+    pub enabled: bool,
+    pub sort_order: i32,
+    pub order_key: String,
+    pub data: StoryScriptData,
+    pub current_sha256: String,
+    pub approved: bool,
+    pub created_at: i64,
+    pub updated_at: i64,
+}
+
+const SCRIPT_MISSING: StoryCoreError = StoryCoreError::Domain("SCRIPT_NOT_FOUND");
+
+/// Callers check story liveness in the same transaction. An id always selects a live
+/// definition in this story, never a tombstone or a manual library script.
+fn definitions(tx: &Transaction<'_>, owner: &str, id: Option<&str>) -> Result<Vec<StoryScript>> {
+    let mut statement = tx.prepare_cached(
+        "SELECT i.*, a.approved_sha256 FROM library_items i
+         LEFT JOIN user_script_approvals a ON a.story_id=i.scope_id AND a.script_id=i.id
+         WHERE i.kind=?1 AND i.scope='story' AND i.scope_id=?2 AND i.deleted_at IS NULL
+           AND i.purged=0 AND (?3 IS NULL OR i.id=?3)",
+    )?;
+    let mut rows = statement.query(params![STORY_SCRIPT, owner, id])?;
+    let mut items = Vec::new();
+    while let Some(row) = rows.next()? {
+        let data: StoryScriptData =
+            serde_json::from_str(&row.get::<_, String>("data_json")?).map_err(|_| INVALID)?;
+        data.validate().map_err(|_| INVALID)?;
+        let current_sha256 = data.approval_sha256();
+        let approved =
+            row.get::<_, Option<String>>("approved_sha256")?.as_ref() == Some(&current_sha256);
+        items.push(StoryScript {
+            id: row.get("id")?,
+            name: row.get("name")?,
+            enabled: row.get("enabled")?,
+            sort_order: row.get("sort_order")?,
+            order_key: row.get("order_key")?,
+            created_at: row.get("created_at")?,
+            updated_at: row.get("updated_at")?,
+            data,
+            current_sha256,
+            approved,
+        });
+    }
+    items.sort_by(|a, b| {
+        script_core::script_order(a.sort_order, &a.order_key, &a.id).cmp(
+            &script_core::script_order(b.sort_order, &b.order_key, &b.id),
+        )
+    });
+    Ok(items)
+}
+
+fn definition(tx: &Transaction<'_>, owner: &str, id: &str) -> Result<StoryScript> {
+    definitions(tx, owner, Some(id))?
+        .pop()
+        .ok_or(SCRIPT_MISSING)
+}
+
+pub fn list_story_scripts(tx: &Transaction<'_>, owner: &str) -> Result<(bool, Vec<StoryScript>)> {
+    let record = story(tx, owner)?;
+    let meta: Value = serde_json::from_str(&record.meta_json).map_err(|_| INVALID)?;
+    Ok((
+        meta["scriptsPaused"].as_bool().unwrap_or(false),
+        definitions(tx, owner, None)?,
+    ))
+}
+
+pub fn upsert_story_script(
+    tx: &Transaction<'_>,
+    owner: &str,
+    input: StoryScriptInput,
+) -> Result<StoryScript> {
+    story(tx, owner)?;
+    input.data.validate().map_err(|_| INVALID)?;
+    if input.name.trim().is_empty() {
+        return Err(INVALID);
+    }
+    let data = serde_json::to_string(&input.data).map_err(|_| INVALID)?;
+    let now = now_ms();
+    let id = if let Some(id) = input.id {
+        let previous = definition(tx, owner, &id)?;
+        if previous.data.logical_id != input.data.logical_id {
+            return Err(INVALID);
+        }
+        if previous.current_sha256 != input.data.approval_sha256() {
+            forget_script_approval(tx, owner, &id)?;
+        }
+        tx.execute(
+            "UPDATE library_items SET name=?2,enabled=?3,sort_order=?4,data_json=?5,updated_at=?6
+             WHERE id=?1",
+            params![id, input.name, input.enabled, input.sort_order, data, now],
+        )?;
+        id
+    } else {
+        let id = new_id();
+        tx.execute(
+            "INSERT INTO library_items(id,kind,scope,scope_id,name,enabled,sort_order,order_key,data_json,raw_json,created_at,updated_at)
+             VALUES(?1,?2,'story',?3,?4,?5,?6,?1,?7,'{}',?8,?8)",
+            params![id, STORY_SCRIPT, owner, input.name, input.enabled, input.sort_order, data, now],
+        )?;
+        id
+    };
+    bump_revision(tx)?;
+    definition(tx, owner, &id)
+}
+
+pub fn delete_story_script(tx: &Transaction<'_>, owner: &str, id: &str) -> Result<()> {
+    story(tx, owner)?;
+    if tx.execute(
+        "UPDATE library_items SET deleted_at=?1,updated_at=?1
+         WHERE id=?2 AND kind=?3 AND scope='story' AND scope_id=?4 AND deleted_at IS NULL AND purged=0",
+        params![now_ms(), id, STORY_SCRIPT, owner],
+    )? == 0 {
+        return Err(SCRIPT_MISSING);
+    }
+    forget_script_approval(tx, owner, id)?;
+    bump_revision(tx)?;
+    Ok(())
+}
+
+pub fn set_script_approval(
+    tx: &Transaction<'_>,
+    owner: &str,
+    id: &str,
+    approve: bool,
+    expected_sha256: &str,
+) -> Result<()> {
+    story(tx, owner)?;
+    let current = definition(tx, owner, id)?;
+    if !approve {
+        return forget_script_approval(tx, owner, id);
+    }
+    if current.current_sha256 != expected_sha256 {
+        return Err(StoryCoreError::Domain("SCRIPT_HASH_MISMATCH"));
+    }
+    tx.execute(
+        "INSERT INTO user_script_approvals(story_id,script_id,approved_sha256,approved_at) VALUES(?,?,?,?)
+         ON CONFLICT(story_id,script_id) DO UPDATE SET approved_sha256=excluded.approved_sha256,
+            approved_at=excluded.approved_at",
+        params![owner, id, current.current_sha256, now_ms()],
+    )?;
+    Ok(())
+}
+
+pub fn set_story_scripts_paused(tx: &Transaction<'_>, owner: &str, paused: bool) -> Result<()> {
+    story(tx, owner)?;
+    if tx.execute(
+        "UPDATE story SET meta_json=json_set(meta_json,'$.scriptsPaused',json(?))
+         WHERE id=? AND json_type(meta_json)='object'",
+        params![paused.to_string(), owner],
+    )? == 0
+    {
+        return Err(INVALID);
+    }
+    bump_revision(tx)?;
+    Ok(())
+}
 
 pub const USER_SCRIPTS_MIGRATION: SchemaMigration = SchemaMigration {
     needs_fk_rebuild: true,

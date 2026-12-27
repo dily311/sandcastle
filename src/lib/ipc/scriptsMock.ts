@@ -1,0 +1,115 @@
+import type {
+	UserScriptDeleteInputV1_Deserialize,
+	UserScriptItemV1_Serialize,
+	UserScriptListInputV1,
+	UserScriptListRunsInputV1_Deserialize,
+	UserScriptListV1_Serialize,
+	UserScriptRunV1_Serialize,
+	UserScriptSetApprovalInputV1_Deserialize,
+	UserScriptSetStoryPauseInputV1_Deserialize,
+	UserScriptUpsertInputV1_Deserialize,
+} from "../bindings";
+
+type StoryState = {
+	paused: boolean;
+	scripts: Map<string, UserScriptItemV1_Serialize>;
+	runs: UserScriptRunV1_Serialize[];
+};
+
+function digestScript(data: UserScriptUpsertInputV1_Deserialize["data"]): string {
+	const raw = JSON.stringify([
+		data.logicalId,
+		data.language,
+		data.code,
+		data.hooks,
+		data.channels,
+		data.watchVars,
+		data.permissions,
+	]);
+	let h1 = 0xdeadbeef;
+	let h2 = 0x41c6ce57;
+	for (let i = 0; i < raw.length; i++) {
+		const ch = raw.charCodeAt(i);
+		h1 = Math.imul(h1 ^ ch, 2654435761);
+		h2 = Math.imul(h2 ^ ch, 1597334677);
+	}
+	const hex = ((h1 >>> 0).toString(16).padStart(8, "0") + (h2 >>> 0).toString(16).padStart(8, "0")).repeat(4);
+	return hex.slice(0, 64);
+}
+
+export function createScriptsMockHandlers(requireStoryReady: () => void) {
+	const stories = new Map<string, StoryState>();
+	let serial = 0;
+
+	function stateOf(storyId: string): StoryState {
+		let state = stories.get(storyId);
+		if (!state) {
+			state = { paused: false, scripts: new Map(), runs: [] };
+			stories.set(storyId, state);
+		}
+		return state;
+	}
+
+	return {
+		userScriptListV1: async (input: UserScriptListInputV1): Promise<UserScriptListV1_Serialize> => {
+			requireStoryReady();
+			const state = stateOf(input.storyId);
+			const scripts = [...state.scripts.values()]
+				.sort((a, b) => a.sortOrder - b.sortOrder || a.orderKey.localeCompare(b.orderKey) || a.id.localeCompare(b.id))
+				.map(item => structuredClone(item));
+			return { scriptsPaused: state.paused, scripts };
+		},
+		userScriptUpsertV1: async (input: UserScriptUpsertInputV1_Deserialize): Promise<UserScriptItemV1_Serialize> => {
+			requireStoryReady();
+			const state = stateOf(input.storyId);
+			const now = String(Date.now());
+			const id = input.scriptId ?? `mock-script-${++serial}`;
+			const prev = state.scripts.get(id);
+			const currentSha256 = digestScript(input.data);
+			const approved = prev ? prev.approved && prev.currentSha256 === currentSha256 : false;
+			const item: UserScriptItemV1_Serialize = {
+				id,
+				storyId: input.storyId,
+				name: input.name,
+				enabled: input.enabled,
+				sortOrder: input.sortOrder,
+				orderKey: prev?.orderKey ?? id,
+				data: structuredClone(input.data),
+				approved,
+				needsReapproval: !approved,
+				currentSha256,
+				createdAtMs: prev?.createdAtMs ?? now,
+				updatedAtMs: now,
+				lastRun: prev?.lastRun ?? null,
+			};
+			state.scripts.set(id, item);
+			return structuredClone(item);
+		},
+		userScriptDeleteV1: async (input: UserScriptDeleteInputV1_Deserialize): Promise<null> => {
+			requireStoryReady();
+			stateOf(input.storyId).scripts.delete(input.scriptId);
+			return null;
+		},
+		userScriptSetApprovalV1: async (input: UserScriptSetApprovalInputV1_Deserialize): Promise<null> => {
+			requireStoryReady();
+			const item = stateOf(input.storyId).scripts.get(input.scriptId);
+			if (!item) throw { code: "LIBRARY_ITEM_NOT_FOUND", message: "Script not found" };
+			if (input.approve && item.currentSha256 !== input.expectedSha256) {
+				throw { code: "SCRIPT_HASH_MISMATCH", message: "Script hash changed" };
+			}
+			item.approved = input.approve;
+			item.needsReapproval = !input.approve;
+			return null;
+		},
+		userScriptSetStoryPauseV1: async (input: UserScriptSetStoryPauseInputV1_Deserialize): Promise<null> => {
+			requireStoryReady();
+			stateOf(input.storyId).paused = input.paused;
+			return null;
+		},
+		userScriptListRunsV1: async (input: UserScriptListRunsInputV1_Deserialize): Promise<UserScriptRunV1_Serialize[]> => {
+			requireStoryReady();
+			const runs = stateOf(input.storyId).runs.filter(r => !input.channel || r.channel === input.channel);
+			return structuredClone(runs.slice(0, input.limit));
+		},
+	};
+}

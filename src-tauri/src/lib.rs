@@ -18,6 +18,8 @@ mod packs_io;
 mod pages;
 mod phone;
 mod previews;
+#[cfg(test)]
+mod scripts_tests;
 #[cfg(feature = "phase0-fault-inject")]
 mod soak_driver;
 mod story_store;

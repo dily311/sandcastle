@@ -28,6 +28,7 @@ import { createPhoneMockHandlers } from "./phoneMock";
 import { createExtrasMockHandlers } from "./extrasMock";
 import { createHostMockHandlers } from "./hostMock";
 import { createPricesMockHandlers } from "./pricesMock";
+import { createScriptsMockHandlers } from "./scriptsMock";
 import { createStage12MockHandlers } from "./stage12Mock";
 import { createPhase6MockHandlers, phase6Fixtures } from "./phase6Mock";
 
@@ -345,6 +346,7 @@ export function createMockTransport(initial: MockFixtures = {}) {
 		...createMediaMockHandlers(requireStoryReady),
 		...createStage12MockHandlers(requireStoryReady),
 		...createPricesMockHandlers(requireStoryReady, phase1State),
+		...createScriptsMockHandlers(requireStoryReady),
 	};
 	const { surfaceListThreadsV1: list, surfaceUpsertThreadV1: upsert } = mock;
 	mock.surfaceListThreadsV1 = async (...asked) => (await list(...asked)).filter(room => !emptied.has(room.id));

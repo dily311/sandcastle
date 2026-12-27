@@ -31,6 +31,8 @@ pub mod phone_commands;
 pub mod phone_contract;
 pub mod prices_commands;
 pub mod prices_contract;
+pub mod scripts_commands;
+pub mod scripts_contract;
 pub mod stage12_commands;
 pub mod stage12_contract;
 pub mod variables_commands;
@@ -74,6 +76,8 @@ pub use phone_commands::*;
 pub use phone_contract::*;
 pub use prices_commands::*;
 pub use prices_contract::*;
+pub use scripts_commands::*;
+pub use scripts_contract::*;
 pub use stage12_commands::*;
 pub use stage12_contract::*;
 pub use variables_commands::*;
@@ -195,6 +199,12 @@ pub fn specta_builder() -> Builder<tauri::Wry> {
             story_variables_v1,
             story_variable_history_v1,
             story_variables_set_v1,
+            user_script_list_v1,
+            user_script_upsert_v1,
+            user_script_delete_v1,
+            user_script_set_approval_v1,
+            user_script_set_story_pause_v1,
+            user_script_list_runs_v1,
             provider_model_catalog_v1,
             provider_model_price_v1,
             provider_set_model_price_v1,
