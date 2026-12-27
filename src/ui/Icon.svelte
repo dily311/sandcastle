@@ -4,21 +4,27 @@
 	let { name, small = false }: { name: IconName; small?: boolean } = $props();
 </script>
 
-<svg viewBox="0 0 24 24" aria-hidden="true" class:small><path d={icons[name]} /></svg>
+<span class="icon" class:small style:--shape="var(--icon-{icons[name]})" aria-hidden="true"></span>
 
 <style>
-	svg {
-		width: var(--icon-size);
-		height: var(--icon-size);
-		flex-shrink: 0;
-		fill: none;
-		stroke: currentColor;
-		stroke-width: var(--icon-stroke);
-		stroke-linecap: round;
-		stroke-linejoin: round;
+	.icon {
+		--box: var(--size-icon);
+		--glyph: var(--size-icon-glyph);
+		position: relative;
+		display: block;
+		flex: none;
+		width: var(--box);
+		height: var(--box);
 	}
 	.small {
-		width: var(--icon-size-sm);
-		height: var(--icon-size-sm);
+		--box: var(--size-icon-panel);
+		--glyph: var(--size-icon-glyph-panel);
+	}
+	.icon::before {
+		position: absolute;
+		inset: calc((var(--box) - var(--glyph)) / 2);
+		background-color: currentColor;
+		mask: var(--shape) center / 100% 100% no-repeat;
+		content: "";
 	}
 </style>

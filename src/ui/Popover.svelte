@@ -33,13 +33,21 @@
 	export function openAt(x: number, y: number) {
 		spot = { x, y };
 		open = true;
+		measure();
 		onopen?.();
 	}
+
+	/** A small phone gets a sheet from below, except for a short word beside its button. */
+	let sheet = $state(false);
+	const measure = () => (sheet = !over && document.documentElement.dataset.size === "small");
 
 	function toggle() {
 		spot = null;
 		open = !open;
-		if (open) onopen?.();
+		if (open) {
+			measure();
+			onopen?.();
+		}
 	}
 	function hide(refocus = false) {
 		open = false;
@@ -48,6 +56,7 @@
 	/** Lives in the top layer: neither a scrolling list nor a moving drawer shifts or clips it. */
 	function place(panel: HTMLElement) {
 		const fit = () => {
+			if (sheet) return;
 			const wide = face ? 0 : panel.offsetWidth;
 			const box = spot ? new DOMRect(spot.x + wide, spot.y, 0, 0) : button!.getBoundingClientRect();
 			const height = window.visualViewport?.height ?? window.innerHeight;
@@ -88,13 +97,14 @@
 <svelte:window onpointerdown={e => open && !inside(e, panel) && hide()} onscrollcapture={e => open && movesButton(e) && hide()} />
 
 {#if face}
-	<button type="button" class="wide" aria-label={label} title={label} aria-haspopup={role} aria-expanded={open} bind:this={button} onclick={toggle}>{@render face()}<Icon name={icon} small /></button>
+	<button type="button" class="wide sc-pick" aria-label={label} title={label} aria-haspopup={role} aria-expanded={open} bind:this={button} onclick={toggle}>{@render face()}<Icon name={icon} small /></button>
 {:else}
 	<IconButton {icon} {label} aria-haspopup={role} aria-expanded={open} bind:element={button} onclick={toggle} />
 {/if}
 {#if open}
 	<div
-		class="panel"
+		class={["panel sc-edge", sheet && "sheet sc-over"]}
+		data-region="popover"
 		{role}
 		popover="manual"
 		tabindex="-1"
@@ -117,38 +127,41 @@
 	.wide {
 		display: flex;
 		align-items: center;
-		gap: var(--space-2);
+		gap: var(--space-8);
 		width: 100%;
 		min-width: 0;
-		height: 2.25rem;
-		padding: 0 0.625rem 0 var(--space-3);
-		border: 0;
-		border-radius: var(--radius-sm);
-		background: var(--field, var(--bg-main));
-		font-size: var(--fs-secondary);
-		font-weight: var(--fw-medium);
+		min-height: var(--height-pick, var(--height-property));
+		padding: 0 var(--space-10);
+		border-radius: var(--radius-control);
 	}
-	.wide:hover {
-		background: var(--bg-hover);
-	}
-	.wide > :global(svg) {
-		color: var(--text-secondary);
+	.wide > :global(.icon:last-child) {
+		color: var(--color-text-faint);
 	}
 	.panel {
+		--edge-shadow: var(--shadow-popover);
 		position: fixed;
 		inset: auto;
-		min-width: 10rem;
+		min-width: var(--width-tile);
 		margin: 0;
-		padding: var(--space-1);
+		padding: var(--space-4);
 		overflow-y: auto;
 		overscroll-behavior: contain;
+		scrollbar-width: thin;
 		border: 0;
-		border-radius: var(--radius-sm);
-		background: var(--bg-main);
-		box-shadow: var(--shadow-popover);
-		color: inherit;
+		border-radius: var(--radius-card);
+		font: var(--text-body);
+		animation: sc-pop var(--motion-enter) var(--ease-out);
 	}
 	.panel:focus {
 		outline: 0;
+	}
+	.sheet {
+		inset: auto 0 var(--keyboard);
+		width: 100%;
+		max-width: none;
+		max-height: calc(100% - var(--keyboard) - var(--space-24));
+		padding: var(--space-12) var(--space-12) calc(var(--space-20) + var(--safe-bottom));
+		border-radius: var(--radius-dialog) var(--radius-dialog) 0 0;
+		animation-name: sc-sheet;
 	}
 </style>

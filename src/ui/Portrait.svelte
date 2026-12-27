@@ -2,14 +2,13 @@
 	import type { PersonRecordV1_Serialize as Person } from "$/lib/bindings";
 	import { assetsOf } from "$/app/people";
 	import { useApp } from "$/app/state.svelte";
-	import { seed } from "./seed";
+	import { hueOf, seed } from "./seed";
 
 	/** Fills its box with the person's picture, or their initial. */
 	let { person }: { person: Person } = $props();
 	const app = useApp();
-	const tones = ["--mood-calm", "--mood-happy", "--mood-tense", "--accent-soft"];
 	const avatar = $derived(assetsOf(person).avatar);
-	const tone = $derived(tones[seed(person.id) % tones.length]);
+	const face = $derived(seed(person.id) % 8);
 	let url = $state<string | null>(null);
 
 	$effect(() => {
@@ -24,7 +23,7 @@
 {#if url}
 	<img src={url} alt="" draggable="false" />
 {:else}
-	<span aria-hidden="true" style:background="var({tone})" style:color={tone === "--accent-soft" ? "var(--text-primary)" : "var(--mood-ink)"}>{[...person.name][0] ?? "?"}</span>
+	<span aria-hidden="true" style:--face={face} style:background-color="var(--color-{hueOf(person.id)}-soft)" style:color="var(--color-{hueOf(person.id)}-text)"><b>{[...person.name][0] ?? "?"}</b></span>
 {/if}
 
 <style>
@@ -34,12 +33,22 @@
 		width: 100%;
 		height: 100%;
 		object-fit: cover;
-		object-position: 50% 20%;
+		object-position: 50% 30%;
+	}
+	img {
+		filter: var(--art-avatar-filter);
 	}
 	span {
 		align-items: center;
 		justify-content: center;
-		font-weight: var(--fw-heavy);
+		background-image: var(--art-faces);
+		background-position: calc(var(--face) * 100% / 7) 0;
+		background-size: 800% 100%;
+		font-weight: var(--weight-strong);
+		image-rendering: var(--art-image-rendering);
 		user-select: none;
+	}
+	b {
+		visibility: var(--art-face-letter);
 	}
 </style>

@@ -35,12 +35,11 @@
 	form {
 		display: flex;
 		flex-direction: column;
-		gap: var(--space-4);
-		--field: var(--bg-sunken);
+		gap: var(--space-16);
 	}
 	div {
 		display: flex;
 		justify-content: flex-end;
-		gap: var(--space-2);
+		gap: var(--space-8);
 	}
 </style>

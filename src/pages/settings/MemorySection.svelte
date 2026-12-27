@@ -57,8 +57,8 @@
 	.steps {
 		display: inline-flex;
 		align-items: center;
-		border-radius: var(--radius-sm);
-		background: var(--field);
+		border-radius: var(--radius-control);
+		background: var(--color-input);
 	}
 	output {
 		min-width: 1.5rem;
@@ -66,17 +66,17 @@
 		text-align: center;
 	}
 	.steps :global(button:disabled) {
-		opacity: 0.3;
+		opacity: var(--opacity-off);
 	}
 	.count {
 		width: 5rem;
-		height: var(--control-height);
-		padding: 0 var(--space-3);
+		height: var(--height-control);
+		padding: 0 var(--space-12);
 		border: 0;
-		border-radius: var(--radius-sm);
-		background: var(--field, var(--bg-main));
-		color: var(--text-primary);
-		font-size: var(--fs-body);
+		border-radius: var(--radius-control);
+		background: var(--color-input);
+		color: var(--color-text);
+		font: var(--text-body);
 		font-variant-numeric: tabular-nums;
 		text-align: right;
 	}

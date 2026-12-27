@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { type Dress, shownMode, themes } from "$/app/appearance.svelte";
+	import { type Dress, dressed, shownMode, themes } from "$/app/appearance.svelte";
 	import { t } from "$/i18n/index.svelte";
 	import Menu, { type MenuItem } from "$/ui/Menu.svelte";
 
@@ -12,7 +12,7 @@
 <div class="gallery" role="radiogroup" aria-label={t("settings.theme")}>
 	{#each all as theme (theme.id)}
 		<!-- The card wears the theme, so its colors are the real tokens. -->
-		<div class="card" data-theme={theme.wears} data-mode={shownMode()} class:on={theme.id === value}>
+		<div class="card" data-theme={dressed(theme.wears, shownMode())} data-region="main" class:on={theme.id === value}>
 		<label>
 			<input class="sr-only" type="radio" {name} checked={theme.id === value} onchange={() => onchange(theme.id)} />
 			<span class="stripes" aria-hidden="true"><i></i><i></i><i></i></span>
@@ -27,14 +27,14 @@
 	.gallery {
 		display: grid;
 		grid-template-columns: repeat(auto-fill, minmax(min(11.875rem, 45%), 1fr));
-		gap: var(--space-3);
-		padding: var(--space-3) 0;
+		gap: var(--space-12);
+		padding: var(--space-12) 0;
 	}
 	.card {
 		position: relative;
-		border-radius: var(--radius-sm);
-		box-shadow: 0 0 0 1px var(--bg-active);
-		color: var(--text-primary);
+		border-radius: var(--radius-control);
+		box-shadow: 0 0 0 var(--stroke-thin) var(--color-selected);
+		color: var(--color-text);
 	}
 	label {
 		display: flex;
@@ -45,20 +45,20 @@
 	}
 	.menu {
 		position: absolute;
-		top: 0.25rem;
-		right: 0.25rem;
+		top: var(--space-4);
+		right: var(--space-4);
 	}
 	.menu :global(button[aria-haspopup]) {
-		background: var(--bg-main);
+		background: var(--color-main);
 	}
 	.card:hover {
-		box-shadow: 0 0 0 1px var(--text-secondary);
+		box-shadow: 0 0 0 var(--stroke-thin) var(--color-text-soft);
 	}
 	.card.on {
-		box-shadow: 0 0 0 2px var(--accent);
+		box-shadow: 0 0 0 var(--stroke-thick) var(--color-text);
 	}
 	.card:has(input:focus-visible) {
-		outline: 2px solid var(--focus-ring);
+		outline: var(--stroke-thick) solid var(--color-focus);
 		outline-offset: 3px;
 	}
 	.stripes {
@@ -68,37 +68,37 @@
 	}
 	i {
 		flex: 1;
-		background: var(--bg-app);
+		background: var(--color-canvas);
 	}
 	i:nth-child(2) {
-		background: var(--bg-sidebar);
+		background: var(--color-panel);
 	}
 	i:nth-child(3) {
-		background: var(--accent-soft);
+		background: var(--color-accent-soft);
 	}
 	.foot {
 		display: flex;
 		align-items: center;
-		gap: var(--space-2);
+		gap: var(--space-8);
 		height: 2.875rem;
-		padding: 0 var(--space-3);
-		background: var(--bg-main);
+		padding: 0 var(--space-12);
+		background: var(--color-main);
 	}
 	.dot {
 		width: 0.8125rem;
 		height: 0.8125rem;
 		flex-shrink: 0;
-		border: 2px solid var(--text-primary);
+		border: var(--stroke-thick) solid var(--color-text);
 		border-radius: var(--radius-round);
 	}
 	.on .dot {
-		background: var(--accent);
+		background: var(--color-accent);
 	}
 	b {
 		flex: 1;
 		min-width: 0;
 		overflow: hidden;
-		font-size: var(--fs-secondary);
+		font: var(--text-body-strong);
 		text-overflow: ellipsis;
 		white-space: nowrap;
 	}
@@ -106,7 +106,7 @@
 		width: 0.875rem;
 		height: 0.875rem;
 		flex-shrink: 0;
-		border-radius: 0.25rem;
-		background: var(--accent);
+		border-radius: var(--radius-small);
+		background: var(--color-accent);
 	}
 </style>

@@ -68,24 +68,24 @@
 
 <style>
 	p {
-		color: var(--text-secondary);
-		font-size: var(--fs-secondary);
+		color: var(--color-text-soft);
+		font: var(--text-body);
 	}
 	section {
 		display: flex;
 		flex-direction: column;
-		gap: var(--space-3);
+		gap: var(--space-12);
 	}
 	h3 {
-		font-weight: var(--fw-bold);
+		font-weight: var(--weight-strong);
 	}
 	.attribute {
 		display: grid;
 		grid-template-columns: repeat(3, minmax(0, 1fr)) auto;
 		align-items: end;
-		gap: var(--space-2);
+		gap: var(--space-8);
 	}
 	.problem {
-		color: var(--danger);
+		color: var(--color-danger-text);
 	}
 </style>

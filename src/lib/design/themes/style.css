@@ -1,0 +1,151 @@
+/* 테마 위에 덮는 한 층: 설정에서 고른 화면 모양, 대사 표시, 이름 줄, 폰 말풍선.
+   값은 app/appearance.svelte.ts와 app/side/Phone.svelte가 data-*로 적고, 색과 글꼴은 지금 테마의 토큰을 그대로 써요.
+   말풍선과 카드 모양은 pages/story/Speaker.svelte에 있어요. */
+
+/* 무대: 이야기의 그림이 뒤에 깔리고 글은 그 위의 종이에 놓여요. 그림이 없는 이야기는 그대로예요 */
+[data-messages='stage'] [data-staged] {
+  & div[data-part='sheet'] {
+    width: auto;
+    max-width: calc(var(--width-story) + var(--space-page) * 2);
+    margin: var(--height-stage) auto 0;
+    background-color: var(--color-main);
+  }
+  /* 버튼은 그림 위에 있어서 종이 위쪽을 비워 두지 않아요 */
+  & [data-region='chapter'],
+  & [data-part='messages'] {
+    --height-bar: 0px;
+  }
+}
+
+/* 대본: 이름이 왼쪽 칸에, 글이 오른쪽 칸에 놓여요 */
+[data-messages='script'] article[data-part='message'] {
+  display: grid;
+  grid-template-columns: var(--width-script) minmax(0, 1fr) auto;
+  gap: var(--space-4) var(--space-12);
+  & > [data-part='message-head'] {
+    display: contents;
+  }
+  & [data-part='message-face'] {
+    display: none;
+  }
+  & [data-part='message-name'] {
+    grid-area: 1 / 1;
+    align-self: start;
+    line-height: var(--line-30);
+    white-space: normal;
+  }
+  & [data-part='message-id'] {
+    grid-area: 2 / 1;
+    align-self: center;
+  }
+  & [data-part='message-marks'] {
+    display: flex;
+    grid-area: 2 / 1;
+    align-self: center;
+    justify-self: end;
+  }
+  & > [data-part='message-body'] {
+    grid-area: 1 / 2 / 2 / 4;
+    padding: 0;
+  }
+  & > [data-part='message-foot'] {
+    grid-area: 2 / 2;
+    padding: 0;
+  }
+  & [data-part='message-actions'] {
+    grid-area: 2 / 3;
+  }
+}
+
+/* 대사 표시 */
+[data-speech='bar'] [data-part='said'] {
+  border-radius: var(--radius-small);
+  background-color: var(--color-sunken);
+  box-decoration-break: clone;
+  -webkit-box-decoration-break: clone;
+}
+[data-speech='underline'] [data-part='said'] {
+  text-decoration: underline var(--stroke-thin) var(--color-text-faint);
+  text-underline-offset: var(--space-4);
+}
+[data-speech='bold'] [data-part='said'] {
+  font-weight: var(--weight-strong);
+}
+
+/* 이름 줄 */
+[data-names='line'] article[data-part='message'] > [data-part='message-head'] > [data-part='message-marks'] {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: var(--space-8);
+  &::after {
+    content: '';
+    flex: 1;
+    height: var(--stroke-thin);
+    background-color: var(--color-line);
+  }
+}
+[data-names='marker'] [data-part='message-name'] {
+  justify-self: start;
+  padding-inline: var(--space-4);
+  color: var(--color-text);
+  background-color: var(--color-yellow-mark);
+}
+
+/* 폰 말풍선 */
+[data-bubble]:is([data-bubble='outline'], [data-bubble='text'], [data-bubble='person']) [data-part='bubble'][data-own] {
+  color: var(--color-text);
+  background-color: var(--own, var(--color-accent-soft));
+}
+[data-bubble='outline'] [data-part='bubble'][data-part] {
+  color: var(--color-text);
+  background-color: var(--color-background);
+  box-shadow: inset 0 0 0 var(--stroke-thin) var(--color-line-strong);
+  &[data-own] {
+    box-shadow: inset 0 0 0 var(--stroke-thin) var(--color-accent-text);
+  }
+}
+[data-bubble='tint'] {
+  & [data-part='room']:not([data-walled]) {
+    --color-text-soft: var(--color-text);
+    background-color: var(--color-accent-soft);
+  }
+  & [data-part='bubble'][data-part]:not([data-own]) {
+    background-color: var(--color-main);
+  }
+}
+[data-bubble='text'] [data-part='bubble'][data-part]:not([data-own]) {
+  padding-inline: 0;
+  background-color: #ffffff00;
+}
+[data-bubble='person'] [data-part='bubble'][data-part]:not([data-own]) {
+  background-color: color-mix(in srgb, var(--color-background), var(--character) var(--mix-person));
+}
+[data-tail='on'] [data-part='bubble'][data-part] {
+  position: relative;
+  border-end-start-radius: 0;
+  &::after {
+    content: '';
+    position: absolute;
+    bottom: 0;
+    left: calc(var(--space-8) * -1);
+    width: var(--space-8);
+    height: var(--space-10);
+    background-color: inherit;
+    clip-path: polygon(100% 0, 100% 100%, 0 100%);
+  }
+  &[data-own] {
+    border-end-start-radius: var(--bubble);
+    border-end-end-radius: 0;
+    &::after {
+      left: 100%;
+      clip-path: polygon(0 0, 100% 100%, 0 100%);
+    }
+  }
+}
+[data-tail='on'][data-bubble='outline'] [data-part='bubble']::after {
+  background-color: var(--color-line-strong);
+}
+[data-tail='on'][data-bubble='text'] [data-part='bubble']:not([data-own])::after {
+  content: none;
+}

@@ -6,3 +6,6 @@ export function seed(id: string): number {
 	n = Math.imul(n ^ (n >>> 15), 0x85ebca6b);
 	return (n ^ (n >>> 13)) >>> 0;
 }
+const hues = ["orange", "green", "sky", "purple", "yellow", "teal", "pink", "blue"] as const;
+/** The color someone or something without a picture is known by. */
+export const hueOf = (id: string) => hues[seed(id) % hues.length];

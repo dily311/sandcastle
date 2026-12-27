@@ -80,7 +80,7 @@
 	section {
 		display: flex;
 		flex-direction: column;
-		gap: var(--space-2);
+		gap: var(--space-8);
 	}
 	h2 {
 		display: flex;
@@ -88,23 +88,24 @@
 		justify-content: space-between;
 	}
 	.note {
-		color: var(--text-secondary);
-		font-size: var(--fs-caption);
+		color: var(--color-text-soft);
+		font: var(--text-caption);
 	}
 	article {
-		padding: var(--space-1) var(--space-2) var(--space-2) var(--space-3);
-		border-radius: var(--radius-sm);
-		background: var(--bg-main);
-		font-size: var(--fs-secondary);
+		padding: var(--space-4) var(--space-8) var(--space-8) var(--space-12);
+		border-radius: var(--radius-control);
+		background-color: var(--color-card);
+		--color-input: var(--color-input-card);
+		font: var(--text-body);
 	}
 	.off > :not(.head),
 	.off b {
-		opacity: 0.55;
+		opacity: var(--opacity-off);
 	}
 	.head {
 		display: flex;
 		align-items: center;
-		gap: 0.25rem;
+		gap: var(--space-4);
 	}
 	b {
 		flex: 1;
@@ -121,21 +122,21 @@
 	}
 	small {
 		display: block;
-		margin-top: 0.25rem;
-		color: var(--text-secondary);
-		font-size: var(--fs-caption);
+		margin-top: var(--space-4);
+		color: var(--color-text-soft);
+		font: var(--text-caption);
 	}
 	form {
 		display: flex;
 		flex-direction: column;
-		gap: var(--space-3);
+		gap: var(--space-12);
 	}
 	.always,
 	.actions {
 		display: flex;
 		align-items: center;
 		justify-content: space-between;
-		gap: var(--space-2);
-		font-size: var(--fs-secondary);
+		gap: var(--space-8);
+		font: var(--text-body);
 	}
 </style>

@@ -68,36 +68,35 @@
 	form {
 		display: flex;
 		flex-direction: column;
-		gap: var(--space-3);
+		gap: var(--space-12);
 	}
 	p,
 	legend,
 	small {
-		color: var(--text-secondary);
-		font-size: var(--fs-secondary);
+		color: var(--color-text-soft);
+		font: var(--text-body);
 	}
 	textarea {
 		width: 100%;
-		padding: var(--space-3);
+		padding: var(--space-12);
 		border: 0;
-		border-radius: var(--radius-sm);
-		background: var(--field);
-		font-size: var(--fs-secondary);
-		line-height: 1.6;
+		border-radius: var(--radius-control);
+		background: var(--color-input);
+		font: var(--text-body);
 		resize: vertical;
 	}
 	.line {
 		display: flex;
 		align-items: center;
 		justify-content: space-between;
-		gap: var(--space-3);
+		gap: var(--space-12);
 	}
 	small {
 		margin-left: auto;
 		font-variant-numeric: tabular-nums;
 	}
 	.over {
-		color: var(--danger);
+		color: var(--color-danger-text);
 	}
 	fieldset {
 		display: flex;
@@ -109,7 +108,7 @@
 	label {
 		display: flex;
 		align-items: center;
-		gap: var(--space-2);
-		min-height: 2.5rem;
+		gap: var(--space-8);
+		min-height: var(--height-button);
 	}
 </style>

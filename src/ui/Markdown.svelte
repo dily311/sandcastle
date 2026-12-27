@@ -2,15 +2,20 @@
 	import { mediaHtml } from "./external";
 	import Frame from "./Frame.svelte";
 	import { markdown, type Mark } from "./markdown";
+	import { useApp } from "$/app/state.svelte";
 	import { t } from "$/i18n/index.svelte";
 
 	let { text }: { text: string } = $props();
+	const app = useApp();
 	const marks = $derived(markdown(text));
+	/** Words in quotation marks stand apart only where the person asked for it. */
+	const apart = $derived((app.settings?.messageLook.speech ?? "plain") !== "plain");
+	const SAID = /(“[^”]+”|"[^"]+"|「[^」]+」|『[^』]+』)/;
 </script>
 
 {#snippet draw(marks: Mark[])}
 	{#each marks as mark, i (i)}
-		{#if mark.kind === "text"}{mark.text}
+		{#if mark.kind === "text"}{#if apart}{#each mark.text.split(SAID) as part, p (p)}{#if p % 2}<span data-part="said">{part}</span>{:else}{part}{/if}{/each}{:else}{mark.text}{/if}
 		{:else if mark.kind === "break"}<br />
 		{:else if mark.kind === "rule"}<hr />
 		{:else if mark.kind === "code"}<code>{mark.text}</code>
@@ -27,9 +32,7 @@
 
 <style>
 	.text {
-		font-family: var(--font-story);
-		font-size: var(--fs-story);
-		line-height: var(--lh-story);
+		font: var(--text-story);
 		user-select: text;
 	}
 	.text :global(:is(p, ul, ol, blockquote, pre, h4, .table):not(:last-child)) {
@@ -39,39 +42,38 @@
 		margin: 0;
 	}
 	.text :global(em) {
-		color: var(--text-secondary);
+		color: var(--color-text-soft);
 	}
 	.text :global(h4) {
-		font-weight: var(--fw-heavy);
+		font-weight: var(--weight-strong);
 	}
 	.text :global(:is(ul, ol)) {
 		padding-left: 1.5em;
 	}
 	.text :global(blockquote) {
-		padding: var(--space-2) var(--space-3);
-		border-radius: var(--radius-sm);
-		background: var(--bg-sunken);
+		padding: var(--space-8) var(--space-12);
+		border-radius: var(--radius-control);
+		background: var(--color-sunken);
 	}
 	hr {
-		width: 4rem;
-		height: 2px;
-		margin: var(--space-4) auto;
+		width: var(--space-64);
+		height: var(--stroke-thick);
+		margin: var(--space-16) auto;
 		border: 0;
 		background: currentColor;
-		opacity: 0.2;
+		opacity: var(--opacity-away);
 	}
 	code,
 	pre {
-		border-radius: 0.25rem;
-		background: var(--bg-sunken);
-		font-family: var(--font-mono);
-		font-size: 0.875em;
+		border-radius: var(--radius-small);
+		background: var(--color-sunken);
+		font: var(--text-code);
 	}
 	code {
 		padding: 0.125em 0.375em;
 	}
 	pre {
-		padding: var(--space-3);
+		padding: var(--space-12);
 		overflow-x: auto;
 		white-space: pre-wrap;
 	}
@@ -80,10 +82,10 @@
 		touch-action: pan-x pan-y;
 	}
 	.table :global(td) {
-		padding: var(--space-1) var(--space-3) var(--space-1) 0;
+		padding: var(--space-4) var(--space-12) var(--space-4) 0;
 		vertical-align: top;
 	}
 	.table :global(tr:first-child) {
-		font-weight: var(--fw-bold);
+		font-weight: var(--weight-strong);
 	}
 </style>

@@ -3,6 +3,7 @@
 	import { cardText, isFavorite, tagsOf } from "$/app/people";
 	import { byName } from "$/app/listing.svelte";
 	import { href } from "$/app/router.svelte";
+	import { createShape } from "$/app/shape.svelte";
 	import { useApp } from "$/app/state.svelte";
 	import { t } from "$/i18n/index.svelte";
 	import Button from "$/ui/Button.svelte";
@@ -10,6 +11,7 @@
 	import Icon from "$/ui/Icon.svelte";
 	import IconButton from "$/ui/IconButton.svelte";
 	import Menu, { type MenuItem } from "$/ui/Menu.svelte";
+	import SearchField from "$/ui/SearchField.svelte";
 	import Portrait from "$/ui/Portrait.svelte";
 	import DeletePersonDialog from "./DeletePersonDialog.svelte";
 	import { personMenu } from "./personMenu.svelte";
@@ -23,6 +25,7 @@
 	const person = $derived(app.person(id ?? null));
 	const all = $derived(app.people.filter(p => p.kind === kind).toSorted((a, b) => byName(a.name, b.name)));
 	let query = $state("");
+	const shape = createShape("people", "cards");
 	const shown = $derived.by(() => {
 		const words = query.trim().toLocaleLowerCase();
 		return all.filter(p => `${p.name} ${tagsOf(p).join(" ")}`.toLocaleLowerCase().includes(words));
@@ -53,15 +56,13 @@
 {:else}
 	<div class="page">
 		<div class="tools">
-			<label>
-				<Icon name="search" /><span class="sr-only">{t("people.search")}</span>
-				<input type="search" placeholder={t("people.search")} bind:value={query} />
-			</label>
+			<SearchField label={t("people.search")} bind:value={query} />
+			<Menu icon={shape.now.layout === "cards" ? "grid" : "list"} label={t("shape.label")} items={shape.items()} />
 			{#if page === "characters"}<Button disabled={busy} onclick={importCards}>{t(busy ? "people.importing" : "people.import")}</Button>{/if}
-			<Button look="primary" onclick={create}><span class="plus"><Icon name="plus" /></span>{t(page === "characters" ? "people.newCharacter" : "people.newPersona")}</Button>
+			<Button look="primary" onclick={create}><Icon name="plus" />{t(page === "characters" ? "people.newCharacter" : "people.newPersona")}</Button>
 		</div>
 		{#if shown.length}
-			<ul>
+			<ul class={shape.now.layout} style:--width-tile={shape.tile}>
 				{#each shown as p (p.id)}
 					<li oncontextmenu={e => menus[p.id]?.onContext(e, true)}>
 						<div class="picture"><Portrait person={p} /></div>
@@ -82,7 +83,7 @@
 							</span>
 						</div>
 						{#if p.id === app.persona?.id && page === "personas"}<small class="badge">{t("providers.default")}</small>{/if}
-						<p>{cardText(p, "description")}</p>
+						{#if shape.now.words}<p>{cardText(p, "description")}</p>{/if}
 					</li>
 				{/each}
 			</ul>
@@ -99,49 +100,25 @@
 		display: flex;
 		flex: 1;
 		flex-direction: column;
-		gap: var(--space-5);
-		padding: var(--space-1) var(--space-5) var(--space-6);
+		gap: var(--space-20);
+		width: 100%;
+		max-width: calc(var(--width-page) + var(--space-page) * 2);
+		margin: 0 auto;
+		padding: var(--space-12) var(--space-page) var(--space-64);
 	}
 	.tools {
 		display: flex;
 		flex-wrap: wrap;
-		gap: var(--space-2);
-	}
-	label {
-		display: flex;
-		flex: 1 1 10rem;
-		align-items: center;
-		gap: var(--space-2);
-		height: 2.25rem;
-		padding: 0 var(--space-3);
-		border-radius: var(--radius-sm);
-		background: var(--bg-sunken);
-		color: var(--text-secondary);
-		font-size: var(--fs-secondary);
-	}
-	label:focus-within {
-		outline: 2px solid var(--focus-ring);
-	}
-	input {
-		flex: 1;
-		min-width: 0;
-		border: 0;
-		outline: 0;
-		background: transparent;
-		color: var(--text-primary);
+		gap: var(--space-8);
 	}
 	.tools > :global(button) {
-		min-height: 2.25rem;
+		min-height: var(--height-control);
 		white-space: nowrap;
-	}
-	.plus {
-		display: inline-flex;
-		color: var(--accent-icon);
 	}
 	ul {
 		display: grid;
-		grid-template-columns: repeat(auto-fill, minmax(min(100%, 10rem), 1fr));
-		gap: var(--space-4);
+		grid-template-columns: repeat(auto-fill, minmax(min(100%, var(--width-tile)), 1fr));
+		gap: var(--space-24) var(--space-16);
 		margin: 0;
 		padding: 0;
 		list-style: none;
@@ -150,88 +127,112 @@
 		position: relative;
 		min-width: 0;
 	}
+	.list {
+		grid-template-columns: minmax(0, 1fr);
+		gap: var(--space-4);
+	}
+	.list li {
+		display: grid;
+		grid-template-columns: var(--size-avatar-header) minmax(0, 1fr) auto;
+		align-items: center;
+		gap: 0 var(--space-12);
+		min-height: var(--height-item);
+		padding: var(--space-6) var(--space-8);
+		border-radius: var(--radius-control);
+	}
+	.list li:hover {
+		background-image: linear-gradient(var(--color-hover) 0 0);
+	}
+	.list .picture {
+		grid-row: 1 / 3;
+		aspect-ratio: 1;
+		border-radius: var(--radius-round);
+		font: var(--text-body-strong);
+	}
+	.list .title {
+		grid-column: 2 / 4;
+		margin-top: 0;
+	}
+	.list p {
+		grid-column: 2 / 4;
+		-webkit-line-clamp: 1;
+		line-clamp: 1;
+	}
+	.list .badge {
+		grid-row: 1;
+		grid-column: 3;
+		margin-right: 4.5rem;
+	}
 	a::after {
 		position: absolute;
 		inset: 0;
-		border-radius: var(--radius-md);
+		border-radius: var(--radius-card);
 		content: "";
 	}
 	a:focus-visible {
 		outline: 0;
 	}
 	a:focus-visible::after {
-		outline: 2px solid var(--focus-ring);
+		outline: var(--stroke-thick) solid var(--color-focus);
 	}
 	.title {
 		display: flex;
 		align-items: center;
-		gap: var(--space-1);
-		margin-top: var(--space-1);
+		gap: var(--space-4);
+		margin-top: var(--space-4);
 	}
 	.title span {
+		--height-control: var(--height-control-small);
+		margin-right: calc(-1 * var(--bleed-icon-small));
 		position: relative;
-		z-index: 1;
+		z-index: var(--layer-content);
 		display: flex;
 		flex-shrink: 0;
 	}
-	.title span > :global(button:not([role])) {
-		width: 2rem;
-		height: 2rem;
-	}
 	.title :global([aria-pressed="true"]) {
-		color: var(--red);
+		color: var(--color-red-text);
 	}
 	.picture {
-		aspect-ratio: 3 / 4;
+		aspect-ratio: var(--ratio-portrait);
 		overflow: hidden;
-		border-radius: var(--radius-md);
-		background: var(--bg-sunken);
-		font-size: 3rem;
+		border-radius: var(--radius-card);
+		background: var(--color-card);
+		font: var(--text-title);
 	}
 	li:hover .picture {
-		opacity: 0.88;
+		opacity: var(--opacity-hover);
 	}
 	h3 {
 		flex: 1;
 		min-width: 0;
 		overflow: hidden;
-		font-size: var(--fs-body);
-		font-weight: var(--fw-heavy);
+		font: var(--text-body-medium);
 		text-overflow: ellipsis;
 		white-space: nowrap;
 	}
 	p {
 		display: -webkit-box;
 		overflow: hidden;
-		color: var(--text-secondary);
-		font-size: var(--fs-secondary);
+		color: var(--color-text-soft);
+		font: var(--text-body);
 		-webkit-box-orient: vertical;
 		-webkit-line-clamp: 2;
 		line-clamp: 2;
 	}
 	.badge {
-		padding: 0.125rem 0.375rem;
-		border-radius: 0.25rem;
-		background: var(--accent-soft);
-		font-size: var(--fs-caption);
-		font-weight: var(--fw-medium);
+		padding: var(--space-2) var(--space-6);
+		border-radius: var(--radius-small);
+		background: var(--color-accent-soft);
+		font: var(--text-caption-medium);
 	}
 	@media (max-width: 900px) {
 		.page {
-			gap: var(--space-4);
-			padding: var(--space-1) var(--space-4) var(--space-4);
+			gap: var(--space-16);
+			padding: var(--space-4) var(--space-16) var(--space-16);
 		}
 		ul {
 			grid-template-columns: repeat(auto-fill, minmax(min(100%, 8.5rem), 1fr));
-			gap: var(--space-3);
-		}
-	}
-	@media (max-width: 560px) {
-		label {
-			flex-basis: 100%;
-		}
-		.tools > :global(button) {
-			flex: 1;
+			gap: var(--space-12);
 		}
 	}
 </style>

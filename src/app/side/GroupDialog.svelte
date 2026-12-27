@@ -61,32 +61,32 @@
 	form {
 		display: flex;
 		flex-direction: column;
-		gap: var(--space-4);
+		gap: var(--space-16);
 	}
 	fieldset {
 		display: flex;
 		flex-direction: column;
-		gap: var(--space-1);
+		gap: var(--space-4);
 		max-height: 40vh;
 		margin: 0;
 		padding: 0;
 		overflow-y: auto;
 		border: 0;
-		font-size: var(--fs-secondary);
+		font: var(--text-body);
 	}
 	legend {
-		color: var(--text-secondary);
+		color: var(--color-text-soft);
 	}
 	label {
 		display: flex;
 		align-items: center;
-		gap: var(--space-2);
-		min-height: 2.5rem;
+		gap: var(--space-8);
+		min-height: var(--height-button);
 		cursor: pointer;
 	}
 	input {
 		width: 1.125rem;
 		height: 1.125rem;
-		accent-color: var(--accent);
+		accent-color: var(--color-accent);
 	}
 </style>

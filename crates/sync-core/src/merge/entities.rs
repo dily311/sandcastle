@@ -455,7 +455,7 @@ impl Merge<'_, '_> {
             ("story", Some(before)) if before.is_none() || before != Some(stamp.deleted_at) => {
                 sc::forget_story_approvals(tx, &key)?;
             }
-            ("library_items", _) if e.data["kind"] == sc::USER_SCRIPT => {
+            ("library_items", _) if e.data["kind"] == sc::STORY_SCRIPT => {
                 if let Some(owner) = e.data["scopeId"].as_str() {
                     sc::forget_script_approval(tx, owner, &key)?;
                 }

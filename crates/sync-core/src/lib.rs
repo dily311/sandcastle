@@ -37,6 +37,7 @@ pub fn migrations() -> Vec<story_core::SchemaMigration> {
         EVENT_LOOKUP_MIGRATION,
         HELD_DRAFT_META_MIGRATION,
         AUTO_EXTRACT_FAILURES_MIGRATION,
+        WRITINGS_MIGRATION,
         USER_SCRIPTS_MIGRATION,
     ]
 }

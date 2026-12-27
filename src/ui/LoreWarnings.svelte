@@ -23,15 +23,15 @@
 
 <style>
 	details {
-		font-size: var(--fs-secondary);
+		font: var(--text-body);
 		overflow-wrap: anywhere;
 	}
 	summary {
 		cursor: pointer;
-		font-weight: var(--fw-bold);
+		font-weight: var(--weight-strong);
 	}
 	ul {
-		padding-inline-start: var(--space-4);
-		color: var(--text-secondary);
+		padding-inline-start: var(--space-16);
+		color: var(--color-text-soft);
 	}
 </style>

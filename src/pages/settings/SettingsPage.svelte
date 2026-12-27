@@ -52,7 +52,7 @@
 <div class="settings">
 	{#if list}
 		<nav aria-label={t("settings.list")} class:alone={layout.narrow}>
-			<label class="search">
+			<label class="search sc-field">
 				<Icon name="search" /><span class="sr-only">{t("settings.search")}</span>
 				<input type="search" placeholder={t("settings.search")} bind:value={query} />
 			</label>
@@ -60,6 +60,7 @@
 				<p>{t(group.title)}</p>
 				{#each group.tabs as id (id)}
 					<a
+						class="sc-press sc-press-inset"
 						href={href({ page: "settings", tab: id })}
 						aria-current={!layout.narrow && id === current ? "page" : undefined}
 						onclick={e => {
@@ -90,9 +91,9 @@
 		display: flex;
 		flex-direction: column;
 		flex-shrink: 0;
-		gap: 1px;
-		width: 15rem;
-		padding: var(--space-1) var(--space-3) var(--space-4);
+		gap: var(--stroke-thin);
+		width: calc(var(--width-side) + var(--space-page));
+		padding: var(--space-12) var(--space-12) var(--space-16) var(--space-page);
 		overflow-y: auto;
 	}
 	nav.alone {
@@ -102,16 +103,13 @@
 		display: flex;
 		flex-shrink: 0;
 		align-items: center;
-		gap: var(--space-2);
-		height: var(--row-height);
-		padding: 0 0.625rem;
-		border-radius: var(--radius-sm);
-		background: var(--bg-sunken);
-		color: var(--text-secondary);
-		font-size: var(--fs-secondary);
-	}
-	.search:focus-within {
-		outline: 2px solid var(--focus-ring);
+		gap: var(--space-8);
+		height: var(--height-row);
+		padding: 0 var(--space-10);
+		border-radius: var(--radius-control);
+		background: var(--color-input);
+		color: var(--color-text-soft);
+		font: var(--text-body);
 	}
 	input {
 		flex: 1;
@@ -119,36 +117,24 @@
 		border: 0;
 		outline: 0;
 		background: transparent;
-		color: var(--text-primary);
+		color: var(--color-text);
 	}
 	p {
-		margin: var(--space-4) 0.625rem var(--space-1);
-		color: var(--text-secondary);
-		font-size: var(--fs-caption);
-		font-weight: var(--fw-bold);
+		margin: var(--space-16) var(--space-10) var(--space-4);
+		color: var(--color-text-soft);
+		font: var(--text-caption-strong);
 	}
 	a {
 		display: flex;
 		align-items: center;
-		gap: 0.625rem;
-		min-height: var(--row-height);
-		padding: 0 0.625rem;
-		border-radius: var(--radius-sm);
-		color: var(--text-secondary);
-		font-size: var(--fs-secondary);
-		font-weight: var(--fw-medium);
-	}
-	a > :global(svg) {
-		width: 1rem;
-		height: 1rem;
-	}
-	a:hover {
-		background: var(--bg-hover);
-		color: var(--text-primary);
+		gap: var(--space-10);
+		min-height: var(--height-row);
+		padding: 0 var(--space-10);
+		border-radius: var(--radius-control);
+		
 	}
 	a[aria-current] {
-		background: var(--bg-active);
-		color: var(--text-primary);
+		font: var(--text-body-medium);
 	}
 	.body {
 		flex: 1;
@@ -156,13 +142,13 @@
 		overflow-y: auto;
 	}
 	.inner {
-		max-width: 45rem;
+		max-width: calc(var(--width-form) + var(--space-page) * 2);
 		margin: 0 auto;
-		padding: var(--space-6) var(--space-6) var(--space-8);
+		padding: var(--space-24) var(--space-24) var(--space-32);
 	}
 	@media (max-width: 900px) {
 		.inner {
-			padding: var(--space-3) var(--space-4) var(--space-6);
+			padding: var(--space-12) var(--space-16) var(--space-24);
 		}
 	}
 </style>

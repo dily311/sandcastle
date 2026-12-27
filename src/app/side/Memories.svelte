@@ -7,6 +7,7 @@
 	import Dialog from "$/ui/Dialog.svelte";
 	import EmptyState from "$/ui/EmptyState.svelte";
 	import Hint from "$/ui/Hint.svelte";
+	import IconButton from "$/ui/IconButton.svelte";
 	import Icon from "$/ui/Icon.svelte";
 	import Menu from "$/ui/Menu.svelte";
 	import { showError } from "$/ui/notices.svelte";
@@ -91,6 +92,7 @@
 	const unaware = (m: Memory) => (viewer || m.group !== "knowledge" ? [] : people.filter(p => !all.some(one => one.topic === m.topic && one.who.includes(p.id))));
 	/** Beliefs and feelings are one person's. */
 	const ownerOf = (m: Memory) => (m.kind === "character_belief" || m.kind === "character_memory" ? app.person(m.who[0])?.name : undefined);
+	let mapped = $state(false);
 	const settings = $derived<Setting[]>([
 		{ id: "viewer", label: t("memory.viewer"), choices: [{ label: t("memory.everyone"), checked: !viewer, pick: () => (viewer = "") }, ...people.map(p => ({ label: p.name, checked: viewer === p.id, pick: () => (viewer = p.id) }))] },
 		{ id: "hidden", label: t("memory.showForgotten"), choices: [false, true].map(on => ({ label: t(on ? "memory.show" : "memory.hide"), checked: hidden === on, pick: () => (hidden = on) })) },
@@ -176,6 +178,7 @@
 		<section aria-label={t("memory.remember")}>
 			<div class="top">
 				<p class="note" role="status">{working ? t("memory.working") : waiting?.count ? t("memory.waiting", { count: `${waiting.count}${waiting.more ? "+" : ""}` }) : loaded ? t("memory.done") : ""}</p>
+				{#if !rooms && facts.length + summaries.length}<IconButton icon="relation" label={t("space.open")} onclick={() => (mapped = true)} />{/if}
 				<OptionsPanel icon="filter" label={t("memory.options")} {settings} onreset={viewer || hidden ? () => ((viewer = ""), (hidden = false)) : undefined} />
 			</div>
 			{#if work?.status === "failed"}<p class="problem" role="alert">{explain(work.error)}</p>{/if}
@@ -201,6 +204,9 @@
 	{/if}
 </Panel>
 
+{#if mapped}
+	{#await import("./MemoryMapDialog.svelte") then { default: MemoryMapDialog }}<MemoryMapDialog memories={inOrder} used={recalled} {people} onshow={memory => ((mapped = false), app.show(story.id, memory.seq))} onclose={() => (mapped = false)} />{/await}
+{/if}
 {#if editing}
 	<Dialog title={t("memory.edit")} onclose={() => (editing = null)}>
 		<form onsubmit={submit}>
@@ -215,31 +221,30 @@
 	form {
 		display: flex;
 		flex-direction: column;
-		gap: var(--space-4);
+		gap: var(--space-16);
 	}
 	.top {
 		display: flex;
 		align-items: center;
-		gap: var(--space-1);
+		gap: var(--space-4);
 	}
 	.top p {
 		flex: 1;
 	}
 	summary {
-		margin-bottom: var(--space-2);
-		color: var(--text-secondary);
-		font-size: var(--fs-caption);
-		font-weight: var(--fw-bold);
+		margin-bottom: var(--space-8);
+		color: var(--color-text-soft);
+		font: var(--text-caption-strong);
 		cursor: pointer;
 	}
 	summary small {
-		font-weight: var(--fw-regular);
+		font-weight: var(--weight-regular);
 	}
 	ul {
 		display: flex;
 		flex-direction: column;
-		gap: 0.125rem;
-		margin: 0 0 var(--space-2);
+		gap: var(--space-2);
+		margin: 0 0 var(--space-8);
 		padding: 0;
 		list-style: none;
 	}
@@ -247,24 +252,25 @@
 		display: grid;
 		grid-template-columns: minmax(0, 1fr) auto;
 		align-items: start;
-		border-radius: var(--radius-sm);
-		background: var(--bg-main);
-		font-size: var(--fs-secondary);
+		border-radius: var(--radius-control);
+		background-color: var(--color-card);
+		--color-input: var(--color-input-card);
+		font: var(--text-body);
 	}
 	li > button {
 		display: flex;
-		gap: 0.375rem;
+		gap: var(--space-6);
 		min-width: 0;
-		padding: var(--space-2) var(--space-3);
+		padding: var(--space-8) var(--space-12);
 		border: 0;
-		border-radius: var(--radius-sm);
+		border-radius: var(--radius-control);
 		background: transparent;
 		text-align: left;
 	}
-	li > button > :global(svg) {
+	li > button > :global(.icon) {
 		flex-shrink: 0;
 		margin-top: 0.1875rem;
-		color: var(--accent);
+		color: var(--color-accent-text);
 	}
 	.text {
 		display: -webkit-box;
@@ -275,31 +281,31 @@
 		overflow-wrap: anywhere;
 	}
 	.text small {
-		color: var(--text-secondary);
-		font-size: var(--fs-caption);
+		color: var(--color-text-soft);
+		font: var(--text-caption);
 	}
 	.full {
 		display: block;
 		white-space: pre-line;
 	}
 	.faded .text {
-		opacity: 0.55;
+		opacity: var(--opacity-off);
 	}
 	.more {
 		display: flex;
 		grid-column: 1 / -1;
 		flex-direction: column;
-		gap: var(--space-1);
-		padding: 0 var(--space-3) var(--space-2);
-		color: var(--text-secondary);
-		font-size: var(--fs-caption);
+		gap: var(--space-4);
+		padding: 0 var(--space-12) var(--space-8);
+		color: var(--color-text-soft);
+		font: var(--text-caption);
 	}
 	form .note {
-		color: var(--text-secondary);
-		font-size: var(--fs-caption);
+		color: var(--color-text-soft);
+		font: var(--text-caption);
 	}
 	.problem {
-		color: var(--danger);
-		font-size: var(--fs-caption);
+		color: var(--color-danger-text);
+		font: var(--text-caption);
 	}
 </style>

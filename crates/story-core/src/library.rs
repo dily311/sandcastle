@@ -50,9 +50,17 @@ pub const HELD_DRAFT_META_MIGRATION: SchemaMigration = SchemaMigration {
     name: "0016_held_draft_meta_v1",
     sql: include_str!("../0016_held_draft_meta_v1.sql"),
 };
+pub const WRITINGS_MIGRATION: SchemaMigration = SchemaMigration {
+    needs_fk_rebuild: true,
+    id: 18,
+    name: "0018_library_writings_v1",
+    sql: include_str!("../0018_library_writings_v1.sql"),
+};
+/// Kinds the model is never shown by itself, so a change to them leaves the cached prompt as it is.
+const APART: [&str; 4] = ["document", "user_script", "agent_chat", "story_script"];
 const MISSING: StoryCoreError = StoryCoreError::Domain("LIBRARY_ITEM_NOT_FOUND");
-/// Kept apart from the general library: approving one is a decision of its own.
-pub const USER_SCRIPT: &str = "user_script";
+/// Story-scoped automated scripts kept apart from the general library: approving one is a decision of its own.
+pub const STORY_SCRIPT: &str = "story_script";
 /// Purged tombstones are not in the library, once the schema knows them.
 fn live(tx: &Transaction<'_>) -> Result<&'static str> {
     Ok(if user_scripts_installed(tx)? {
@@ -116,7 +124,7 @@ pub fn library_list(
     kind: Option<&str>,
     deleted: bool,
 ) -> Result<Vec<LibraryItem>> {
-    let mut stmt=tx.prepare(&format!("SELECT * FROM library_items WHERE (?1 IS NULL OR kind=?1) AND kind<>'user_script'{} AND (?2 OR deleted_at IS NULL) ORDER BY CASE scope WHEN 'global' THEN 0 WHEN 'character' THEN 1 ELSE 2 END,sort_order,order_key,id",live(tx)?))?;
+    let mut stmt=tx.prepare(&format!("SELECT * FROM library_items WHERE (?1 IS NULL OR kind=?1) AND kind<>'story_script'{} AND (?2 OR deleted_at IS NULL) ORDER BY CASE scope WHEN 'global' THEN 0 WHEN 'character' THEN 1 ELSE 2 END,sort_order,order_key,id",live(tx)?))?;
     let rows = stmt.query_map(params![kind, deleted], row)?;
     Ok(rows.collect::<rusqlite::Result<_>>()?)
 }
@@ -137,6 +145,9 @@ pub fn library_in_scope(tx: &Transaction<'_>, story: &str, kind: &str) -> Result
 }
 fn invalidate(tx: &Transaction<'_>, item: &LibraryItem) -> Result<()> {
     bump_revision(tx)?;
+    if APART.contains(&item.kind.as_str()) {
+        return Ok(());
+    }
     tx.execute("UPDATE story SET cache_epoch=cache_epoch+1 WHERE deleted_at IS NULL AND purged=0 AND
  (?1='character' OR (?1='story' AND id=?2) OR (?1='global' AND
  (?3 IN ('regex','sticker_pack','status_panel','story_card') OR (?3='preset' AND id IN (SELECT story_id FROM story_library_links WHERE preset_id=?4))
@@ -144,7 +155,7 @@ fn invalidate(tx: &Transaction<'_>, item: &LibraryItem) -> Result<()> {
     Ok(())
 }
 pub fn library_upsert(tx: &Transaction<'_>, x: LibraryInput) -> Result<LibraryItem> {
-    if x.kind == USER_SCRIPT {
+    if x.kind == STORY_SCRIPT {
         return Err(INVALID);
     }
     match (x.scope.as_str(), x.scope_id.as_deref()) {
@@ -169,7 +180,7 @@ pub fn library_upsert(tx: &Transaction<'_>, x: LibraryInput) -> Result<LibraryIt
 pub fn library_soft_delete(tx: &Transaction<'_>, id: &str) -> Result<i64> {
     if tx
         .prepare("SELECT 1 FROM library_items WHERE id=? AND kind=?")?
-        .exists([id, USER_SCRIPT])?
+        .exists([id, STORY_SCRIPT])?
     {
         return Err(INVALID);
     }
@@ -253,7 +264,7 @@ pub(crate) fn fork_library(
         return Ok(());
     }
     let mut remap = HashMap::new();
-    let ids=tx.prepare(&format!("SELECT id FROM library_items WHERE scope='story' AND scope_id=? AND deleted_at IS NULL{}",live(tx)?))?.query_map([parent],|r|r.get::<_,String>(0))?.collect::<rusqlite::Result<Vec<_>>>()?;
+    let ids=tx.prepare(&format!("SELECT id FROM library_items WHERE scope='story' AND scope_id=? AND kind<>'agent_chat' AND deleted_at IS NULL{}",live(tx)?))?.query_map([parent],|r|r.get::<_,String>(0))?.collect::<rusqlite::Result<Vec<_>>>()?;
     for id in ids {
         let copy = new_id();
         tx.execute("INSERT INTO library_items(id,kind,name,scope,scope_id,enabled,sort_order,order_key,data_json,raw_json,created_at,updated_at)
@@ -264,6 +275,7 @@ pub(crate) fn fork_library(
         }
         remap.insert(id, copy);
     }
+    // Questions about a story may be about what the branch leaves out, so they stay behind.
     // Deleted or foreign story items cannot be referenced by the child.
     let resolve = |id: String, scope: String| {
         if scope == "story" {

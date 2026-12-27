@@ -6,9 +6,9 @@ use std::collections::{BTreeMap, BTreeSet};
 
 pub const USER_SCRIPTS_MIGRATION: SchemaMigration = SchemaMigration {
     needs_fk_rebuild: true,
-    id: 18,
-    name: "0018_user_scripts_v1",
-    sql: include_str!("../0018_user_scripts_v1.sql"),
+    id: 19,
+    name: "0019_user_scripts_v1",
+    sql: include_str!("../0019_user_scripts_v1.sql"),
 };
 
 /// Written only by the app's own bookkeeping, never by a person or an import.
@@ -821,7 +821,7 @@ fn backfill_notes(tx: &Transaction<'_>) -> Result<()> {
 
 /// Brings data written before schema 18 in line with it. Runs inside the migration to 18 and on
 /// every backup from before it, after the rows are in and before anything reads them.
-pub fn upgrade_pre_v18(tx: &Transaction<'_>) -> Result<()> {
+pub fn upgrade_pre_v19(tx: &Transaction<'_>) -> Result<()> {
     sanitize_events(tx)?;
     sanitize_threads(tx)?;
     sanitize_stories(tx)?;

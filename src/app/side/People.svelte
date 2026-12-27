@@ -22,7 +22,7 @@
 		margin-right: -0.25rem;
 	}
 	i {
-		margin-left: 0.625rem;
+		margin-left: var(--space-10);
 		overflow: hidden;
 		font-style: normal;
 		text-overflow: ellipsis;

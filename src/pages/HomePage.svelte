@@ -42,7 +42,7 @@
 				<div class="people">
 					{#each favorites as person (person.id)}
 						{@const to = { page: "characters" as const, id: person.id }}
-						<a href={href(to)} onclick={e => follow(e, to)}><Face {person} size="4rem" /><span>{person.name}</span></a>
+						<a href={href(to)} onclick={e => follow(e, to)}><Face {person} size="var(--size-face)" shape="circle" /><span>{person.name}</span></a>
 					{/each}
 				</div>
 			</section>
@@ -64,65 +64,87 @@
 	.home {
 		display: flex;
 		flex-direction: column;
-		gap: var(--space-8);
+		gap: var(--space-section);
 		width: 100%;
-		max-width: 60rem;
+		max-width: calc(var(--width-page) + var(--space-page) * 2);
 		margin: 0 auto;
-		padding: var(--space-4) var(--space-5) var(--space-8);
+		padding: var(--space-12) var(--space-page) var(--space-64);
 	}
 	h2 {
-		margin-bottom: var(--space-4);
-		font-size: var(--fs-subsection-heading);
-		font-weight: var(--fw-heavy);
+		margin-bottom: var(--space-heading);
+		color: var(--color-label);
+		font: var(--text-section);
 	}
+	/* The words stand on the picture, over the dark side of it. */
 	.last {
-		display: grid;
-		grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr);
+		position: relative;
+		display: flex;
+		align-items: flex-end;
+		min-height: var(--height-banner);
 		overflow: hidden;
-		border-radius: var(--radius-md);
-		background: var(--bg-sunken);
+		border-radius: var(--radius-card);
 	}
-	.last:hover {
-		background: var(--bg-hover);
+	.last > :global(.cover) {
+		position: absolute;
+		inset: 0;
+		height: 100%;
+		border-radius: 0;
 	}
-	.last > :global(div) {
-		height: 13rem;
+	.last > :global(.cover svg) {
+		width: 50%;
+		margin-left: 50%;
 	}
 	.words {
+		position: relative;
+		z-index: var(--layer-content);
 		display: flex;
 		flex-direction: column;
-		justify-content: center;
-		gap: var(--space-2);
+		gap: var(--space-4);
+		width: 100%;
 		min-width: 0;
-		padding: var(--space-5) var(--space-6);
+		padding: var(--space-20);
+	}
+	.last:has(:global(.cover img)) {
+		color: var(--color-on-picture);
+	}
+	.last:has(:global(.cover img))::before {
+		position: absolute;
+		z-index: var(--layer-content);
+		inset: 0;
+		background-image: linear-gradient(75deg, var(--color-picture-shade), var(--color-picture-tint) 48%, transparent 72%);
+		content: "";
 	}
 	.words b {
-		font-size: var(--fs-section-heading);
-		font-weight: var(--fw-heavy);
+		font: var(--text-page);
+	}
+	.words small {
+		color: inherit;
 	}
 	.preview {
 		display: -webkit-box;
+		max-width: 36rem;
 		overflow: hidden;
+		font: var(--text-story);
 		-webkit-box-orient: vertical;
-		-webkit-line-clamp: 4;
-		line-clamp: 4;
+		-webkit-line-clamp: 3;
+		line-clamp: 3;
 	}
 	small {
-		color: var(--text-secondary);
-		font-size: var(--fs-caption);
+		color: var(--color-text-soft);
+		font: var(--text-caption);
 	}
 	.people {
 		display: flex;
 		flex-wrap: wrap;
-		gap: var(--space-4);
+		gap: var(--space-16);
 	}
 	.people a {
 		display: flex;
 		flex-direction: column;
 		align-items: center;
-		gap: var(--space-1);
+		gap: var(--space-4);
 		width: 5rem;
-		font-size: var(--fs-secondary);
+		font: var(--text-body);
 	}
 	.people span {
 		max-width: 100%;
@@ -132,17 +154,6 @@
 	}
 	.start {
 		display: flex;
-		gap: var(--space-2);
-	}
-	@media (max-width: 900px) {
-		.last {
-			grid-template-columns: minmax(0, 1fr);
-		}
-		.last > :global(div) {
-			height: 9rem;
-		}
-		.words {
-			padding: var(--space-4);
-		}
+		gap: var(--space-8);
 	}
 </style>

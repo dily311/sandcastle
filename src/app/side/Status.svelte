@@ -97,17 +97,18 @@
 
 <style>
 	.panel {
-		padding: var(--space-3);
-		border-radius: var(--radius-sm);
-		background: var(--bg-main);
-		--fs-story: var(--fs-secondary);
+		padding: var(--space-12);
+		border-radius: var(--radius-control);
+		background-color: var(--color-card);
+		--color-input: var(--color-input-card);
+		--text-story: var(--text-body);
 	}
 	.line {
 		display: grid;
 		grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr) 2rem;
 		align-items: center;
-		gap: var(--space-1);
-		font-size: var(--fs-secondary);
+		gap: var(--space-4);
+		font: var(--text-body);
 	}
 	.line > span {
 		overflow: hidden;
@@ -118,6 +119,6 @@
 		display: grid;
 		grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto;
 		align-items: center;
-		gap: var(--space-1);
+		gap: var(--space-4);
 	}
 </style>

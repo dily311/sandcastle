@@ -147,6 +147,7 @@ export const hiddenContactsOf = (story: { metaJson: string }) => strings(object(
 export const phoneHues = ["red", "pink", "orange", "yellow", "green", "sky", "blue", "purple"] as const;
 export const phoneIcons = ["color", "plain"] as const;
 export const phoneBubbles = ["plain", "round"] as const;
+export const phoneFills = ["fill", "outline", "tint", "text", "person"] as const;
 const HEX = /^#[0-9a-f]{6}$/i;
 const SHA = /^[0-9a-f]{64}$/i;
 const sha = (value: unknown) => (typeof value === "string" && SHA.test(value) ? value : null);
@@ -158,9 +159,11 @@ export interface PhoneLook {
 	color: string | null;
 	icons: (typeof phoneIcons)[number];
 	bubbles: (typeof phoneBubbles)[number];
+	fill: (typeof phoneFills)[number];
+	tail: boolean;
 }
 export function phoneLookOf(story: { metaJson: string } | undefined): PhoneLook {
-	const { wall, room, mode, color, icons, bubbles } = object(parse(story?.metaJson ?? "{}").phoneLook);
+	const { wall, room, mode, color, icons, bubbles, fill, tail } = object(parse(story?.metaJson ?? "{}").phoneLook);
 	return {
 		wall: sha(wall),
 		room: sha(room),
@@ -168,10 +171,12 @@ export function phoneLookOf(story: { metaJson: string } | undefined): PhoneLook 
 		color: typeof color === "string" && (HEX.test(color) || (phoneHues as readonly string[]).includes(color)) ? color : null,
 		icons: icons === "plain" ? "plain" : "color",
 		bubbles: bubbles === "round" ? "round" : "plain",
+		fill: phoneFills.find(x => x === fill) ?? "fill",
+		tail: tail === true,
 	};
 }
 /** What the color of a phone becomes behind words. */
-export const softOf = (color: string) => (color.startsWith("#") ? `color-mix(in srgb, ${color} 35%, var(--bg-main))` : `var(--${color}-soft)`);
+export const softOf = (color: string) => (color.startsWith("#") ? `color-mix(in srgb, ${color} 35%, var(--color-main))` : `var(--color-${color}-soft)`);
 
 export interface PhoneProfile {
 	status: string;

@@ -5,7 +5,7 @@
 </script>
 
 <div>
-	<select aria-label={label} {value} onchange={e => onchange(e.currentTarget.value as T)}>
+	<select class="sc-pick" aria-label={label} {value} onchange={e => onchange(e.currentTarget.value as T)}>
 		{#each options as option (option.value)}<option value={option.value}>{option.label}</option>{/each}
 	</select>
 	<Icon name="down" small />
@@ -20,22 +20,24 @@
 	}
 	select {
 		appearance: none;
-		min-width: 10rem;
+		min-width: var(--width-tile);
 		max-width: 100%;
-		height: max(var(--control-height), var(--row-height));
-		padding: 0 2rem 0 var(--space-3);
+		min-height: var(--height-pick, var(--height-property));
+		padding: 0 var(--space-28) 0 var(--space-10);
 		border: 0;
-		border-radius: var(--radius-sm);
-		background: var(--field, var(--bg-main));
-		font-size: var(--fs-secondary);
-		font-weight: var(--fw-medium);
+		border-radius: var(--radius-control);
+		color: inherit;
+		font: inherit;
 		text-overflow: ellipsis;
-		cursor: pointer;
 	}
-	div > :global(svg) {
+	option {
+		background-color: var(--color-popover);
+		color: var(--color-text);
+	}
+	div > :global(.icon) {
 		position: absolute;
-		right: 0.625rem;
-		color: var(--text-secondary);
+		right: var(--space-10);
+		color: var(--color-text-faint);
 		pointer-events: none;
 	}
 </style>

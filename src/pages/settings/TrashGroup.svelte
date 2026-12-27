@@ -77,26 +77,24 @@
 	}
 	b {
 		overflow: hidden;
-		font-size: var(--fs-secondary);
-		font-weight: var(--fw-medium);
+		font: var(--text-body-medium);
 		text-overflow: ellipsis;
 		white-space: nowrap;
 	}
 	small,
 	p {
-		color: var(--text-secondary);
-		font-size: var(--fs-caption);
+		color: var(--color-text-soft);
+		font: var(--text-caption);
 	}
 	p {
-		padding: var(--space-3) 0;
+		padding: var(--space-12) 0;
 	}
 	.all {
-		padding: var(--space-2) 0 var(--space-3);
-		--bg-sunken: var(--bg-main);
+		padding: var(--space-8) 0 var(--space-12);
 	}
 	.confirm {
 		display: flex;
 		justify-content: flex-end;
-		gap: var(--space-2);
+		gap: var(--space-8);
 	}
 </style>

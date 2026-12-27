@@ -5,6 +5,7 @@
 	import Icon from "$/ui/Icon.svelte";
 	import IconButton from "$/ui/IconButton.svelte";
 	import { createSorting, moved } from "$/ui/sorting.svelte";
+	import Agent from "./side/Agent.svelte";
 	import Appearance from "./side/Appearance.svelte";
 	import Cast from "./side/Cast.svelte";
 	import Chapters from "./side/Chapters.svelte";
@@ -21,7 +22,7 @@
 	const app = useApp();
 	const { layout, router } = app;
 	const all = [
-		{ id: "overview", icon: "general", view: null },
+		{ id: "overview", icon: "overview", view: null },
 		{ id: "chapters", icon: "list", view: Chapters },
 		{ id: "timeline", icon: "branch", view: Branches },
 		{ id: "cast", icon: "characters", view: Cast },
@@ -29,6 +30,7 @@
 		{ id: "phone", icon: "phone", view: Phone },
 		{ id: "status", icon: "status", view: Status },
 		{ id: "context", icon: "gauge", view: Context },
+		{ id: "agent", icon: "ask", view: Agent },
 		{ id: "pictures", icon: "image", view: Pictures },
 		{ id: "appearance", icon: "theme", view: Appearance },
 	] as const;
@@ -59,6 +61,11 @@
 	const id = $props.id();
 
 	$effect(() => void app.library.open(story.id));
+	// The row may be longer than its place.
+	$effect(() => {
+		const one = document.getElementById(`${id}-${tab}`);
+		if (one?.parentElement) one.parentElement.scrollLeft = one.offsetLeft - (one.parentElement.clientWidth - one.offsetWidth) / 2;
+	});
 	function onkeydown(e: KeyboardEvent) {
 		const step = { ArrowLeft: -1, ArrowRight: 1 }[e.key];
 		if (!step) return;
@@ -71,12 +78,11 @@
 	}
 </script>
 
-<aside aria-label={t("side.right")}>
-	<div class="window" data-tauri-drag-region></div>
-	<div class="bar">
-	<div class="tabs" data-drag {@attach sorting.list} role="tablist" aria-label={t("side.right")} tabindex="-1" {onkeydown}>
+<aside aria-label={t("side.right")} data-region="panel">
+	<div class="bar" class:touch={layout.narrow} data-tauri-drag-region>
+	<div class="tabs" data-drag {@attach sorting.list} role="tablist" aria-label={t("side.right")} tabindex="-1" data-tauri-drag-region {onkeydown} onwheel={e => (e.currentTarget.scrollLeft += e.deltaY || e.deltaX)}>
 		{#each tabs as one, i (one.id)}
-			<button type="button" role="tab" class:held={sorting.held === i && moving} id="{id}-{one.id}" aria-selected={tab === one.id} aria-controls="{id}-panel" tabindex={tab === one.id ? 0 : -1} aria-label={t(`side.${one.id}`)} title={t(`side.${one.id}`)} onpointerdown={e => ((dragged = false), sorting.grip(i).onpointerdown(e))} onclick={() => dragged || (app.panel = one.id)}><Icon name={one.icon} /></button>
+			<button type="button" class="sc-press sc-press-inset sc-tab" role="tab" class:held={sorting.held === i && moving} id="{id}-{one.id}" aria-selected={tab === one.id} aria-controls="{id}-panel" tabindex={tab === one.id ? 0 : -1} aria-label={t(`side.${one.id}`)} title={t(`side.${one.id}`)} onpointerdown={e => ((dragged = false), sorting.grip(i).onpointerdown(e))} onclick={() => dragged || (app.panel = one.id)}><Icon name={one.icon} /></button>
 		{/each}
 	</div>
 	{#if layout.narrow}<IconButton icon="close" label={t("side.close")} onclick={() => router.closeDrawer()} />{/if}
@@ -95,50 +101,49 @@
 		height: 100%;
 		padding: var(--safe-top) var(--safe-right) var(--safe-bottom) 0;
 	}
-	.window {
-		flex-shrink: 0;
-		height: var(--window-bar);
-	}
 	.bar {
 		display: flex;
 		flex-shrink: 0;
 		align-items: center;
-		height: var(--topbar-height);
-		padding: 0 var(--space-2);
+		height: var(--height-bar);
+		padding: 0 calc(var(--space-10) + var(--window-buttons)) 0 var(--space-10);
 	}
 	.tabs {
+		position: relative;
 		display: flex;
 		flex: 1;
+		align-items: center;
 		min-width: 0;
+		height: 100%;
+		overflow-x: auto;
+		overflow-y: hidden;
+		scrollbar-width: none;
 		/* A finger moves the icons here. */
 		touch-action: none;
 	}
 	[role="tab"] {
+		--press-ink: var(--color-text-soft);
+		--tab-inset: var(--space-8);
 		display: grid;
-		flex: 1 1 1.875rem;
-		min-width: 0;
+		flex: 1 0 var(--height-control);
 		place-items: center;
-		max-width: 2.5rem;
-		height: 2.125rem;
-		padding: 0;
-		border: 0;
-		border-radius: var(--radius-sm);
-		background: transparent;
-		color: var(--text-secondary);
+		max-width: var(--height-bar);
+		height: var(--height-control);
+		border-radius: var(--radius-control);
 	}
-	[role="tab"]:hover {
-		background: var(--bg-hover);
-	}
-	[aria-selected="true"] {
-		background: var(--bg-active);
-		color: var(--text-primary);
+	/* On a phone every tab is in sight. */
+	.touch [role="tab"] {
+		flex: 1 1 0;
+		min-width: 0;
 	}
 	.held {
-		background: var(--accent-soft);
+		background-color: var(--color-accent-soft);
 	}
 	.content {
 		flex: 1;
 		min-height: 0;
 		overflow-y: auto;
+		scrollbar-width: thin;
+		scrollbar-color: var(--color-line-strong) transparent;
 	}
 </style>

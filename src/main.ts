@@ -1,11 +1,10 @@
-import "@fontsource-variable/plus-jakarta-sans/wght.css";
-import "@fontsource-variable/plus-jakarta-sans/wght-italic.css";
-import "pretendard/dist/web/variable/pretendardvariable.css";
-import "./styles/tokens.css";
+import "./lib/design/themes/typefaces";
+import "./lib/design/tokens/index.css";
 import "./styles/base.css";
 import { isTauri } from "@tauri-apps/api/core";
 import { mount } from "svelte";
 import App from "./app/App.svelte";
+import { watchEnvironment } from "./lib/design/tokens/environment";
 import { createMockTransport, createTauriTransport } from "./lib/ipc/transport";
 
 const preview = !isTauri();
@@ -26,6 +25,7 @@ window.addEventListener("unhandledrejection", ev => {
 	reportFrontendError("unhandledrejection", msg, stack);
 });
 
+watchEnvironment();
 const target = document.getElementById("app");
 if (target) {
 	mount(App, { target, props: { transport, preview } });

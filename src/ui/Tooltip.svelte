@@ -27,6 +27,7 @@
 
 <button
 	type="button"
+	class="sc-press"
 	aria-label={label}
 	aria-describedby={open ? id : undefined}
 	bind:this={button}
@@ -47,29 +48,21 @@
 	button {
 		display: grid;
 		place-items: center;
-		padding: 0;
-		border: 0;
-		border-radius: 0.375rem;
-		background: transparent;
+		border-radius: var(--radius-small);
 		cursor: help;
-	}
-	button:hover {
-		background: var(--bg-hover);
 	}
 	div {
 		position: fixed;
 		inset: auto;
 		width: max-content;
-		max-width: 17.5rem;
+		max-width: var(--width-tooltip);
 		margin: 0;
-		padding: var(--space-2) var(--space-3);
+		padding: var(--space-8) var(--space-10);
 		border: 0;
-		border-radius: var(--radius-sm);
-		background: var(--bg-main);
-		box-shadow: var(--shadow-popover);
-		color: var(--text-primary);
-		font-size: var(--fs-caption);
-		line-height: 1.5;
+		border-radius: var(--radius-control);
+		background-color: var(--color-inverse);
+		color: var(--color-on-inverse);
+		font: var(--text-caption);
 		pointer-events: none;
 	}
 </style>

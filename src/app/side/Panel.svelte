@@ -9,53 +9,50 @@
 
 <style>
 	.panel {
-		--field: var(--bg-main);
 		display: flex;
 		flex-direction: column;
-		gap: var(--space-5);
-		padding: var(--space-3) var(--space-4) var(--space-4);
+		gap: var(--space-16);
+		padding: var(--space-8) var(--space-12) var(--space-20);
 	}
 	/* Dialogs and popovers opened from here keep their own look. */
 	.panel :global {
 		section:where(:not(dialog *, [popover] *)) {
 			display: flex;
 			flex-direction: column;
-			gap: var(--space-3);
+			gap: var(--space-8);
 			min-width: 0;
 		}
 		h2:where(:not(dialog *, [popover] *)) {
 			display: flex;
 			align-items: center;
 			justify-content: space-between;
-			gap: var(--space-2);
-			color: var(--text-secondary);
-			font-size: var(--fs-caption);
-			font-weight: var(--fw-bold);
+			gap: var(--space-8);
+			color: var(--color-group, var(--color-text-soft));
+			font: var(--text-group, var(--text-caption-medium));
 		}
 		h2 small,
 		.note {
-			color: var(--text-secondary);
-			font-size: var(--fs-caption);
-			font-weight: var(--fw-regular);
+			color: var(--color-text-soft);
+			font: var(--text-caption);
 		}
 		hr {
 			width: 100%;
 			height: 1px;
 			margin: 0;
 			border: 0;
-			background: var(--bg-active);
+			background: var(--color-line);
 		}
 		.row {
 			display: grid;
-			grid-template-columns: 4rem minmax(0, 1fr);
+			grid-template-columns: var(--width-label) minmax(0, 1fr);
 			align-items: center;
-			gap: var(--space-2);
-			font-size: var(--fs-secondary);
+			gap: var(--space-8);
+			font: var(--text-body);
 		}
 		.control {
 			display: flex;
 			align-items: center;
-			gap: 0.125rem;
+			gap: var(--space-2);
 			min-width: 0;
 		}
 		.control > :first-child {
@@ -69,14 +66,13 @@
 		textarea:where(:not(dialog *, [popover] *)),
 		input:not([type="range"], [type="checkbox"], [type="radio"]):where(:not(dialog *, [popover] *)) {
 			width: 100%;
-			min-height: 2.25rem;
-			padding: 0.375rem var(--space-3);
+			min-height: var(--height-property);
+			padding: var(--space-6) var(--space-12);
 			border: 0;
-			border-radius: var(--radius-sm);
-			background: var(--bg-main);
-			color: var(--text-primary);
-			font-size: var(--fs-secondary);
-			line-height: 1.6;
+			border-radius: var(--radius-control);
+			background: var(--color-input);
+			color: var(--color-text);
+			font: var(--text-body);
 		}
 		textarea:where(:not(dialog *, [popover] *)) {
 			min-height: 6.5rem;
@@ -86,15 +82,14 @@
 		}
 		button[aria-label]:where(:not(.wide, dialog *, [popover] *)) {
 			width: 2rem;
-			height: 2rem;
+			height: var(--height-control);
 		}
 		button.plain:where(:not(dialog *, [popover] *)),
 		button.danger:where(:not(dialog *, [popover] *)) {
-			min-height: 2.25rem;
-			background: var(--bg-main);
+			min-height: var(--height-property);
 		}
 		button.danger:where(:not(dialog *, [popover] *)) {
-			background: var(--danger-soft);
+			background-color: var(--color-danger-soft);
 		}
 	}
 </style>

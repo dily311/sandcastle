@@ -53,14 +53,14 @@
 
 <style>
 	p {
-		padding-bottom: var(--space-3);
-		color: var(--danger);
-		font-size: var(--fs-caption);
+		padding-bottom: var(--space-12);
+		color: var(--color-danger-text);
+		font: var(--text-caption);
 	}
 	input {
-		padding: 0.25rem var(--space-2);
+		padding: var(--space-4) var(--space-8);
 		border: 0;
-		border-radius: 0.375rem;
-		background: var(--bg-main);
+		border-radius: var(--radius-small);
+		background: var(--color-input-card);
 	}
 </style>

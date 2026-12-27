@@ -75,36 +75,36 @@
 	.services {
 		display: grid;
 		grid-template-columns: repeat(auto-fill, minmax(min(100%, 9rem), 1fr));
-		gap: var(--space-2);
+		gap: var(--space-8);
 	}
 	button {
 		min-height: 3.5rem;
-		padding: var(--space-2) var(--space-3);
+		padding: var(--space-8) var(--space-12);
 		border: 0;
-		border-radius: var(--radius-sm);
-		background: var(--bg-sunken);
-		font-size: var(--fs-secondary);
-		font-weight: var(--fw-medium);
+		border-radius: var(--radius-control);
+		background: var(--color-card);
+		font: var(--text-body-medium);
 		text-align: left;
 	}
 	button:hover {
-		background: var(--bg-hover);
+		background-image: linear-gradient(var(--color-hover) 0 0);
 	}
 	button[aria-checked="true"] {
-		background: var(--bg-active);
-		box-shadow: 0 0 0 2px var(--accent);
+		background: var(--color-selected);
+		color: var(--color-on-selected);
+		box-shadow: 0 0 0 var(--stroke-thick) var(--color-text);
 	}
 	form {
 		display: flex;
 		flex-direction: column;
-		gap: var(--space-3);
-		padding: var(--space-3) 0;
+		gap: var(--space-12);
+		padding: var(--space-12) 0;
 	}
 	p {
-		color: var(--text-secondary);
-		font-size: var(--fs-secondary);
+		color: var(--color-text-soft);
+		font: var(--text-body);
 	}
 	.failure {
-		color: var(--danger);
+		color: var(--color-danger-text);
 	}
 </style>

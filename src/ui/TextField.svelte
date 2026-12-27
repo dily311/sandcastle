@@ -15,9 +15,9 @@
 <label>
 	<span class:sr-only={bare}>{label}</span>
 	{#if rows}
-		<textarea {rows} bind:value placeholder={rest.placeholder} spellcheck="false" autocomplete="off"></textarea>
+		<textarea class="sc-edge sc-field" {rows} bind:value placeholder={rest.placeholder} spellcheck="false" autocomplete="off"></textarea>
 	{:else}
-		<input type="text" autocomplete="off" spellcheck="false" bind:value {...rest} />
+		<input class="sc-edge sc-field" type="text" autocomplete="off" spellcheck="false" bind:value {...rest} />
 	{/if}
 </label>
 
@@ -25,24 +25,21 @@
 	label {
 		display: flex;
 		flex-direction: column;
-		gap: var(--space-1);
+		gap: var(--space-4);
 		min-width: 0;
-		color: var(--text-secondary);
-		font-size: var(--fs-secondary);
+		color: var(--color-text-soft);
 	}
 	input,
 	textarea {
 		width: 100%;
-		min-height: 2.5rem;
-		padding: 0 var(--space-3);
-		border: 0;
-		border-radius: var(--radius-sm);
-		background: var(--field, var(--bg-main));
-		color: var(--text-primary);
-		font-size: var(--fs-body);
+		min-height: var(--height-button);
+		padding: 0 var(--space-10);
+		border-radius: var(--radius-control);
+		background-color: var(--color-input);
+		color: var(--color-text);
 	}
 	textarea {
-		padding-block: var(--space-2);
+		padding-block: var(--space-10);
 		resize: vertical;
 	}
 </style>

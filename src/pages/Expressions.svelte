@@ -68,28 +68,28 @@
 	section {
 		display: flex;
 		flex-direction: column;
-		gap: var(--space-3);
+		gap: var(--space-12);
 	}
 	h2 {
-		font-size: var(--fs-subsection-heading);
-		font-weight: var(--fw-heavy);
+		font: var(--text-section);
 	}
 	p {
-		color: var(--text-secondary);
-		font-size: var(--fs-secondary);
+		color: var(--color-text-soft);
+		font: var(--text-body);
 	}
 	ul {
 		display: grid;
 		grid-template-columns: repeat(auto-fill, minmax(8.5rem, 1fr));
-		gap: var(--space-3);
+		gap: var(--space-12);
 		margin: 0;
 		padding: 0;
 		list-style: none;
 	}
 	li {
 		overflow: hidden;
-		border-radius: var(--radius-sm);
-		background: var(--bg-sunken);
+		border-radius: var(--radius-control);
+		background-color: var(--color-card);
+		--color-input: var(--color-input-card);
 	}
 	li :global(img) {
 		width: 100%;
@@ -104,9 +104,9 @@
 	input {
 		flex: 1;
 		min-width: 0;
-		padding: var(--space-2) var(--space-3);
+		padding: var(--space-8) var(--space-12);
 		border: 0;
 		background: transparent;
-		font-size: var(--fs-secondary);
+		font: var(--text-body);
 	}
 </style>

@@ -14,33 +14,33 @@
 	div {
 		display: flex;
 		flex-wrap: wrap;
-		gap: 0.125rem;
+		gap: var(--space-2);
 	}
 	label {
 		position: relative;
 		display: flex;
 		align-items: center;
-		min-height: 1.75rem;
-		padding: 0 0.625rem;
-		border-radius: var(--radius-sm);
-		color: var(--text-secondary);
-		font-size: var(--fs-caption);
+		min-height: var(--height-pill);
+		padding: 0 var(--space-10);
+		border-radius: var(--radius-control);
+		color: var(--color-text-soft);
+		font: var(--text-caption);
 		cursor: pointer;
 	}
 	label:hover {
-		background: var(--bg-hover);
+		background-image: linear-gradient(var(--color-hover) 0 0);
 	}
 	.on {
-		background: var(--bg-active);
-		color: var(--text-primary);
-		font-weight: var(--fw-bold);
+		background: var(--color-selected);
+		color: var(--color-on-selected);
+		font-weight: var(--weight-strong);
 	}
 	label:focus-within:has(:focus-visible) {
-		outline: 2px solid var(--focus-ring);
+		outline: var(--stroke-thick) solid var(--color-focus);
 	}
 	@media (pointer: coarse) {
 		label {
-			min-height: 2.25rem;
+			min-height: var(--height-property);
 		}
 	}
 </style>

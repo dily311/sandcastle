@@ -42,6 +42,8 @@ const normal = {
 	groupSort: "name" as (typeof groupSorts)[number],
 	groupDescending: false,
 	character: null as string | null,
+	/** "all", "branched", or the id of a persona. */
+	only: "all",
 	sort: "recent" as Sort,
 	descending: true,
 };
@@ -56,6 +58,7 @@ function read(): StoryView {
 			group: groupings.find(g => g === saved.group) ?? normal.group,
 			groupSort,
 			groupDescending: typeof saved.groupDescending === "boolean" ? saved.groupDescending : startsDescending(groupSort),
+			only: typeof saved.only === "string" ? saved.only : normal.only,
 			character: typeof saved.character === "string" ? saved.character : null,
 			sort,
 			descending: typeof saved.descending === "boolean" ? saved.descending : startsDescending(sort),
@@ -65,7 +68,7 @@ function read(): StoryView {
 	}
 }
 
-/** How the sidebar shows its list. Remembered on this device. */
+/** How the list of stories is shown. Remembered on this device. */
 export function createStoryView() {
 	let view = $state.raw(read());
 	return {

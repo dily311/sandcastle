@@ -16,7 +16,7 @@ fn route(tx: &Transaction<'_>, from: &str, dest: &str, seq: i64, logical: &str) 
 fn copy_library(tx: &Transaction<'_>, from: &str, f: &str) -> Result<HashMap<String, String>> {
     let mut copies = HashMap::new();
     let items = tx
-        .prepare("SELECT id,kind FROM library_items WHERE scope='story' AND scope_id=? AND deleted_at IS NULL AND purged=0")?
+        .prepare("SELECT id,kind FROM library_items WHERE scope='story' AND scope_id=? AND kind<>'agent_chat' AND deleted_at IS NULL AND purged=0")?
         .query_map([from], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?
         .collect::<rusqlite::Result<Vec<_>>>()?;
     for (old, kind) in items {

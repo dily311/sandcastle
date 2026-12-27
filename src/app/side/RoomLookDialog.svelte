@@ -35,7 +35,7 @@
 <Dialog title={t("room.wall")} {onclose}>
 	<div class="colors" role="group" aria-label={t("room.color")}>
 		<button type="button" class="none" aria-pressed={!look.ground && !look.image} aria-label={t("look.normal")} onclick={() => change({})}><Icon name="close" small /></button>
-		{#each colors as color (color)}<button type="button" style:background="var(--{color}-soft)" aria-pressed={look.ground === color} aria-label={t(`theme.${color}` as TextKey)} onclick={() => change({ ground: color })}></button>{/each}
+		{#each colors as color (color)}<button type="button" style:background="var(--color-{color}-soft)" aria-pressed={look.ground === color} aria-label={t(`theme.${color}` as TextKey)} onclick={() => change({ ground: color })}></button>{/each}
 	</div>
 	{#if pictures.length}
 		<div class="pictures">{#each pictures as sha (sha)}<button type="button" aria-label={t("room.picture")} aria-pressed={look.image === sha} onclick={() => change({ image: sha })}><Picture sha256={sha} /></button>{/each}</div>
@@ -48,7 +48,7 @@
 	.pictures {
 		display: grid;
 		grid-template-columns: repeat(auto-fill, minmax(2.75rem, 1fr));
-		gap: var(--space-2);
+		gap: var(--space-8);
 	}
 	.pictures {
 		grid-template-columns: repeat(auto-fill, minmax(5rem, 1fr));
@@ -59,13 +59,13 @@
 		padding: 0;
 		overflow: hidden;
 		border: 0;
-		border-radius: var(--radius-sm);
+		border-radius: var(--radius-control);
 	}
 	.colors button {
 		aspect-ratio: 1;
 	}
 	.none {
-		background: var(--bg-sunken);
+		background: var(--color-sunken);
 	}
 	.pictures button {
 		aspect-ratio: 3 / 4;
@@ -76,7 +76,7 @@
 		object-fit: cover;
 	}
 	[aria-pressed="true"] {
-		outline: 2px solid var(--text-primary);
-		outline-offset: 2px;
+		outline: var(--stroke-thick) solid var(--color-text);
+		outline-offset: var(--stroke-thick);
 	}
 </style>

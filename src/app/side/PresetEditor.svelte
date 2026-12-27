@@ -90,23 +90,24 @@
 	ol {
 		display: flex;
 		flex-direction: column;
-		gap: var(--space-1);
+		gap: var(--space-4);
 		margin: 0;
 		padding: 0;
 		list-style: none;
 	}
 	li {
-		border-radius: var(--radius-sm);
-		background: var(--bg-main);
+		border-radius: var(--radius-control);
+		background-color: var(--color-card);
+		--color-input: var(--color-input-card);
 	}
 	.held {
-		background: var(--bg-hover);
+		background-image: linear-gradient(var(--color-hover) 0 0);
 	}
 	.head {
 		display: flex;
 		align-items: center;
-		gap: 0.25rem;
-		padding: 0.125rem 0.375rem 0.125rem 0.125rem;
+		gap: var(--space-4);
+		padding: var(--space-2) var(--space-6) var(--space-2) var(--space-2);
 	}
 	.head .grip {
 		display: grid;
@@ -115,7 +116,7 @@
 		padding: 0;
 		border: 0;
 		background: transparent;
-		color: var(--text-secondary);
+		color: var(--color-text-soft);
 		cursor: grab;
 		touch-action: none;
 	}
@@ -123,14 +124,13 @@
 		display: flex;
 		flex: 1;
 		align-items: center;
-		gap: 0.25rem;
+		gap: var(--space-4);
 		min-width: 0;
-		min-height: 2rem;
+		min-height: var(--height-control);
 		padding: 0;
 		border: 0;
 		background: transparent;
-		font-size: var(--fs-secondary);
-		font-weight: var(--fw-medium);
+		font: var(--text-body-medium);
 		text-align: left;
 	}
 	.caret {
@@ -145,40 +145,38 @@
 		white-space: nowrap;
 	}
 	.off .name {
-		color: var(--text-secondary);
+		color: var(--color-text-soft);
 		text-decoration: line-through;
 	}
 	.badge {
 		flex-shrink: 0;
-		padding: 0.125rem 0.375rem;
-		border-radius: 0.25rem;
-		background: var(--bg-active);
-		color: var(--text-secondary);
-		font-size: var(--fs-caption);
+		padding: var(--space-2) var(--space-6);
+		border-radius: var(--radius-small);
+		background: var(--color-scope-global);
+		color: var(--color-on-scope-global);
+		font: var(--text-caption);
 	}
 	.body {
 		display: flex;
 		flex-direction: column;
-		gap: var(--space-3);
-		padding: var(--space-1) var(--space-3) var(--space-3);
+		gap: var(--space-12);
+		padding: var(--space-4) var(--space-12) var(--space-12);
 		/* Fields stand out from the block. */
-		--bg-main: var(--bg-sunken);
-		--field: var(--bg-sunken);
 	}
 	.body span {
-		color: var(--text-secondary);
-		font-size: var(--fs-caption);
+		color: var(--color-text-soft);
+		font: var(--text-caption);
 	}
 	.two {
 		display: grid;
 		grid-template-columns: 1fr 1fr;
-		gap: var(--space-2);
+		gap: var(--space-8);
 	}
 	.two > div,
 	.body label {
 		display: flex;
 		flex-direction: column;
-		gap: 0.25rem;
+		gap: var(--space-4);
 		min-width: 0;
 	}
 </style>

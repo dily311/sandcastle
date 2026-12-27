@@ -47,19 +47,19 @@
 
 <style>
 	p {
-		color: var(--text-secondary);
-		font-size: var(--fs-secondary);
+		color: var(--color-text-soft);
+		font: var(--text-body);
 	}
 	.send {
 		display: flex;
 		align-items: center;
 		justify-content: space-between;
-		gap: var(--space-4);
+		gap: var(--space-16);
 	}
 	ul {
 		display: flex;
 		flex-direction: column;
-		gap: var(--space-2);
+		gap: var(--space-8);
 		margin: 0;
 		padding: 0;
 		list-style: none;
@@ -67,19 +67,20 @@
 	li {
 		display: flex;
 		align-items: flex-start;
-		gap: var(--space-1);
-		padding: var(--space-2);
-		border-radius: var(--radius-sm);
-		background: var(--bg-sunken);
+		gap: var(--space-4);
+		padding: var(--space-8);
+		border-radius: var(--radius-control);
+		background-color: var(--color-card);
+		--color-input: var(--color-input-card);
 	}
 	.held {
-		opacity: 0.6;
+		opacity: var(--opacity-off);
 	}
 	.grip {
-		padding: var(--space-2) var(--space-1);
+		padding: var(--space-8) var(--space-4);
 		border: 0;
 		background: none;
-		color: var(--text-secondary);
+		color: var(--color-text-soft);
 		cursor: grab;
 		touch-action: none;
 	}
@@ -87,17 +88,17 @@
 		display: flex;
 		flex: 1;
 		flex-direction: column;
-		gap: var(--space-1);
+		gap: var(--space-4);
 		min-width: 0;
 	}
 	input,
 	textarea {
 		width: 100%;
-		padding: 0.375rem var(--space-3);
+		padding: var(--space-6) var(--space-12);
 		border: 0;
-		border-radius: 0.375rem;
-		background: var(--bg-main);
-		font-size: var(--fs-secondary);
+		border-radius: var(--radius-small);
+		background: var(--color-input-card);
+		font: var(--text-body);
 	}
 	textarea {
 		max-height: 50vh;

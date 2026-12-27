@@ -20,7 +20,7 @@
 
 <label>
 	<span>{label}</span>
-	<textarea rows="2" bind:value={text} onchange={save}></textarea>
+	<textarea class="sc-edge sc-field" rows="2" bind:value={text} onchange={save}></textarea>
 </label>
 
 <style>
@@ -28,22 +28,18 @@
 		display: flex;
 		flex: 1;
 		flex-direction: column;
-		gap: var(--space-1);
+		gap: var(--space-4);
 		min-width: 0;
-		color: var(--text-secondary);
-		font-size: var(--fs-secondary);
+		color: var(--color-text-soft);
 	}
 	textarea {
 		width: 100%;
 		max-height: 60vh;
-		padding: var(--space-3);
-		border: 0;
-		border-radius: var(--radius-sm);
-		background: var(--bg-sunken);
-		color: var(--text-primary);
-		font-size: var(--fs-body);
-		line-height: 1.6;
-		resize: vertical;
+		padding: var(--space-12);
+		border-radius: var(--radius-card);
+		background-color: var(--color-input);
+		color: var(--color-text);
+		resize: none;
 		field-sizing: content;
 	}
 </style>

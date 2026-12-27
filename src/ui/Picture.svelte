@@ -16,7 +16,7 @@
 		display: block;
 	}
 	span {
-		color: var(--text-secondary);
-		font-size: var(--fs-caption);
+		color: var(--color-text-soft);
+		font: var(--text-caption);
 	}
 </style>

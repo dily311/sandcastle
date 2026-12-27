@@ -16,30 +16,23 @@
 	}
 </script>
 
-<button type="button" class:marked data-seq={seq} onclick={open}><Icon name={icons[talk.kind]} small /><span>{t(`talk.${talk.kind}`, { names, count: String(talk.events.length) })}</span><Icon name="forward" small /></button>
+<button type="button" class="sc-press" class:marked data-seq={seq} onclick={open}><Icon name={icons[talk.kind]} small /><span>{t(`talk.${talk.kind}`, { names, count: String(talk.events.length) })}</span><Icon name="forward" small /></button>
 
 <style>
 	button {
+		--press-rest: var(--color-card);
+		--press-ink: var(--color-text-soft);
 		display: flex;
 		align-self: center;
 		align-items: center;
-		gap: var(--space-2);
+		gap: var(--space-8);
 		max-width: 100%;
-		min-height: var(--row-height);
-		padding: 0.25rem var(--space-3);
-		border: 0;
-		border-radius: var(--radius-sm);
-		background: var(--bg-sunken);
-		color: var(--text-secondary);
-		font-size: var(--fs-secondary);
-		text-align: left;
-	}
-	button:hover {
-		background: var(--bg-hover);
-		color: var(--text-primary);
+		min-height: var(--height-row);
+		padding: var(--space-4) var(--space-12);
+		border-radius: var(--radius-control);
 	}
 	.marked {
-		outline: 2px solid var(--focus-ring);
-		outline-offset: 0.25rem;
+		outline: var(--stroke-focus) solid var(--color-focus);
+		outline-offset: var(--space-4);
 	}
 </style>

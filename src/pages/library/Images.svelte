@@ -88,7 +88,7 @@
 	ul {
 		display: grid;
 		grid-template-columns: repeat(auto-fill, minmax(7.5rem, 1fr));
-		gap: var(--space-3);
+		gap: var(--space-12);
 		margin: 0;
 		padding: 0;
 		list-style: none;
@@ -96,10 +96,10 @@
 	li {
 		display: flex;
 		flex-direction: column;
-		gap: 0.25rem;
+		gap: var(--space-4);
 		min-width: 0;
-		color: var(--text-secondary);
-		font-size: var(--fs-caption);
+		color: var(--color-text-soft);
+		font: var(--text-caption);
 	}
 	li > span {
 		overflow: hidden;
@@ -111,8 +111,8 @@
 		padding: 0;
 		overflow: hidden;
 		border: 0;
-		border-radius: var(--radius-sm);
-		background: var(--bg-sunken);
+		border-radius: var(--radius-control);
+		background: var(--color-card);
 		aspect-ratio: 1;
 	}
 	li button :global(img) {
@@ -127,6 +127,6 @@
 	.big :global(img) {
 		max-width: 100%;
 		max-height: 60vh;
-		border-radius: var(--radius-sm);
+		border-radius: var(--radius-control);
 	}
 </style>

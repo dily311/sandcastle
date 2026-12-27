@@ -16,33 +16,33 @@
 <style>
 	ul {
 		max-height: 15rem;
-		margin: 0 0 var(--space-2);
-		padding: var(--space-1);
+		margin: 0 0 var(--space-8);
+		padding: var(--space-4);
 		overflow-y: auto;
-		border-radius: var(--radius-sm);
-		background: var(--bg-main);
+		border-radius: var(--radius-control);
+		background: var(--color-popover);
 		box-shadow: var(--shadow-popover);
 		list-style: none;
 	}
 	li {
 		display: flex;
 		align-items: baseline;
-		gap: var(--space-3);
-		padding: 0.375rem var(--space-3);
-		border-radius: 0.375rem;
-		font-size: var(--fs-secondary);
+		gap: var(--space-12);
+		padding: var(--space-6) var(--space-12);
+		border-radius: var(--radius-small);
+		font: var(--text-body);
 		cursor: pointer;
 	}
 	li:hover,
 	[aria-selected="true"] {
-		background: var(--bg-hover);
+		background-image: linear-gradient(var(--color-hover) 0 0);
 	}
 	b {
 		flex: 0 0 6.5rem;
-		font-weight: var(--fw-medium);
+		font-weight: var(--weight-medium);
 	}
 	span {
 		min-width: 0;
-		color: var(--text-secondary);
+		color: var(--color-text-soft);
 	}
 </style>

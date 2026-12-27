@@ -9,15 +9,15 @@
 </script>
 
 <div class:all role="toolbar" aria-label={t("quick.bar")}>
-	{#each buttons as button, i (i)}<button type="button" {disabled} title={button.message} onclick={() => onpress(button)}>{button.label}</button>{/each}
-	{#if buttons.length > MANY}<button type="button" class="more" aria-expanded={all} onclick={() => (all = !all)}>{t(all ? "chapters.fewer" : "quick.all")}</button>{/if}
+	{#each buttons as button, i (i)}<button type="button" class="sc-press" {disabled} title={button.message} onclick={() => onpress(button)}>{button.label}</button>{/each}
+	{#if buttons.length > MANY}<button type="button" class="more sc-press" aria-expanded={all} onclick={() => (all = !all)}>{t(all ? "chapters.fewer" : "quick.all")}</button>{/if}
 </div>
 
 <style>
 	div {
 		display: flex;
-		gap: 0.375rem;
-		padding-bottom: var(--space-2);
+		gap: var(--space-6);
+		padding-bottom: var(--space-8);
 		overflow-x: auto;
 		scrollbar-width: none;
 	}
@@ -25,24 +25,20 @@
 		flex-wrap: wrap;
 	}
 	button {
+		--press-rest: var(--color-scope-global);
+		--press-ink: var(--color-on-scope-global);
 		flex-shrink: 0;
 		max-width: 14rem;
-		padding: 0.25rem var(--space-3);
+		height: var(--height-pill);
+		padding: 0 var(--space-8);
 		overflow: hidden;
-		border: 0;
-		border-radius: var(--radius-sm);
-		background: var(--bg-sunken);
-		font-size: var(--fs-secondary);
+		border-radius: var(--radius-small);
+		font: var(--text-caption-medium);
 		text-overflow: ellipsis;
 		white-space: nowrap;
 	}
-	button:hover:enabled {
-		background: var(--bg-hover);
-	}
-	button:disabled {
-		opacity: var(--disabled-opacity);
-	}
 	.more {
-		color: var(--text-secondary);
+		--press-rest: transparent;
+		--press-ink: var(--color-text-soft);
 	}
 </style>

@@ -1,32 +1,21 @@
 /// <reference types="node" />
+import { spawnSync } from "node:child_process";
 import { globSync, readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 
-const hues = ["red", "pink", "orange", "yellow", "green", "sky", "blue", "purple"];
-// Read from the disk: the test runner replaces style sheets with nothing.
-const tokens = readFileSync("src/styles/tokens.css", "utf8");
-const files = globSync("src/{app,pages,ui,styles}/**/*.{svelte,css}")
-	.map(file => file.replaceAll("\\", "/"))
-	.filter(file => file !== "src/styles/tokens.css")
-	.map(file => [file, readFileSync(file, "utf8")] as const);
-
-describe("색 토큰", () => {
-	it("모든 테마가 같은 이름의 색을 정한다", () => {
-		const themes = [...tokens.matchAll(/\[data-theme="(\w+)"\]\[data-mode="(\w+)"\] \{([^}]*)\}/g)];
-		expect(themes.length).toBeGreaterThanOrEqual(4);
-		const names = (block: string) => [...block.matchAll(/--([\w-]+):/g)].map(m => m[1]).sort();
-		for (const [, theme, mode, block] of themes) {
-			expect(names(block), `${theme} ${mode}`).toEqual(names(themes[0][3]));
-			for (const hue of hues) expect(names(block)).toEqual(expect.arrayContaining([hue, `${hue}-soft`]));
-		}
+const run = (name: string) => {
+	const { stdout, status } = spawnSync(process.execPath, [`src/lib/design/check/${name}.mjs`], { encoding: "utf8" });
+	return { said: stdout, status };
+};
+describe("디자인 검사", () => {
+	it("테마마다 글자와 바탕이 4.5:1을 넘는다", () => expect(run("check-contrast")).toMatchObject({ status: 0 }));
+	it("부품은 값을 직접 적지 않고 있는 토큰만 쓴다", () => {
+		const { said, status } = run("check-tokens");
+		expect(said).toMatch(/^이상 없음/);
+		expect(status).toBe(0);
 	});
-	it("부품은 색을 직접 적지 않고 토큰을 쓴다", () => {
-		const own = files.flatMap(([file, text]) => {
-			const styles = file.endsWith(".svelte") ? (/<style>([\s\S]*)<\/style>/.exec(text)?.[1] ?? "") : text;
-			return (styles.match(/#[0-9a-f]{3,8}\b|\b(?:rgb|hsl)a?\(/gi) ?? []).map(color => `${file}: ${color}`);
-		});
-		// The old test harness keeps its own dark frame.
-		expect(files.length).toBeGreaterThan(40);
-		expect(own.filter(line => !line.startsWith("src/app/App.svelte"))).toEqual([]);
+	it("검사가 앱의 부품을 모두 본다", () => {
+		expect(globSync("src/{app,pages,ui}/**/*.svelte").length).toBeGreaterThan(100);
+		expect(readFileSync("src/lib/design/check/check-tokens.mjs", "utf8")).toContain("app,pages,ui");
 	});
 });

@@ -987,7 +987,7 @@ fn finalize_scratch(
         return Err(BAD);
     }
     if manifest.schema_version < story_core::USER_SCRIPTS_MIGRATION.id {
-        story_core::upgrade_pre_v18(tx)?;
+        story_core::upgrade_pre_v19(tx)?;
         integrity(tx)?;
     }
     // The generic sync event contains usage labels. Defer them to the memory

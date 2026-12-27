@@ -177,7 +177,7 @@ async fn purged_items_stay_tombstones_that_trash_and_expiry_never_bring_back() {
     init(&a).await;
     a.execute_write(|tx| {
         add_item(tx, "book", "lorebook", "s")?;
-        add_item(tx, "script", "user_script", "s")?;
+        add_item(tx, "script", "story_script", "s")?;
         tx.execute_batch(
             "INSERT INTO library_items(id,kind,name,order_key,data_json,raw_json,created_at,updated_at)
              VALUES('global','preset','P','p','{}','{\"raw\":1}',1,1);
@@ -333,7 +333,7 @@ async fn a_third_device_reuses_the_branch_copy_it_already_has() {
     let picture = blob("cover");
     let shared = picture.clone();
     a.execute_write(move |tx| {
-        add_item(tx, "book", "user_script", "s")?;
+        add_item(tx, "book", "story_script", "s")?;
         tx.execute_batch("INSERT INTO story_lorebooks VALUES('s','book',0);")?;
         let meta = json!({"assets":{"backgroundBlobSha256":shared}}).to_string();
         tx.execute("UPDATE story SET meta_json=? WHERE id='s'", [meta])?;
@@ -365,7 +365,7 @@ async fn a_third_device_reuses_the_branch_copy_it_already_has() {
                     r.get(0)
                 })?;
             let copy: String = tx.query_row(
-                "SELECT id FROM library_items WHERE scope_id=? AND kind='user_script'",
+                "SELECT id FROM library_items WHERE scope_id=? AND kind='story_script'",
                 [&f],
                 |r| r.get(0),
             )?;
@@ -770,6 +770,70 @@ async fn winner_checkpoint_split_restores_losing_fork_baseline_and_body_end_byte
         )?;
         let baseline_v: Value = serde_json::from_str(&baseline).unwrap();
         assert_eq!(baseline_v["clockAtMs"], 1000);
+        Ok(())
+    })
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
+async fn v3_design_schema_18_upgrades_to_19_keeping_global_user_script_separate_from_story_script()
+{
+    let dir = tempdir().unwrap();
+    let old = open_at(dir.path(), 18);
+    old.execute_write(|tx| {
+        tx.execute_batch(
+            "INSERT INTO person(id,kind,name,created_at,updated_at) VALUES('a','persona','A',1,1);
+             INSERT INTO story(id,title,persona_id,clock_at,created_at,updated_at) VALUES('s','S','a',0,1,1);",
+        )?;
+        library_upsert(
+            tx,
+            LibraryInput {
+                id: Some("manual-1".into()),
+                kind: "user_script".into(),
+                name: "Manual".into(),
+                scope: "global".into(),
+                scope_id: None,
+                enabled: true,
+                sort_order: 0,
+                data_json: r#"{"code":"/echo hi","about":"manual"}"#.into(),
+                raw_json: None,
+            },
+        )?;
+        Ok(())
+    })
+    .await
+    .unwrap();
+    assert!(old.drain_and_close(std::time::Duration::from_secs(5)).await);
+
+    let db = test_db(dir.path());
+    db.execute_write(|tx| {
+        let ver: i64 = tx.query_row(
+            "SELECT schema_version FROM story_meta WHERE id=1",
+            [],
+            |r| r.get(0),
+        )?;
+        assert_eq!(ver, 19);
+        // Existing global v3-design manual user_script remains visible in library_list.
+        let listed = library_list(tx, Some("user_script"), false)?;
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0].id, "manual-1");
+        // Story-scoped automated story_script is rejected by generic library_upsert and hidden from library_list.
+        assert!(library_upsert(
+            tx,
+            LibraryInput {
+                id: None,
+                kind: STORY_SCRIPT.into(),
+                name: "Auto".into(),
+                scope: "story".into(),
+                scope_id: Some("s".into()),
+                enabled: true,
+                sort_order: 0,
+                data_json: "{}".into(),
+                raw_json: None,
+            },
+        )
+        .is_err());
         Ok(())
     })
     .await

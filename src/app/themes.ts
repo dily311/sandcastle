@@ -1,13 +1,31 @@
 import type { LibraryItemV1_Serialize as Item } from "$/lib/bindings";
+import { DEFAULT_THEME } from "$/lib/design/themes";
+import { dressed } from "./appearance.svelte";
 
 /** Every color a theme decides, grouped as people look for them. */
 export const colorGroups = {
-	grounds: ["bg-app", "bg-sidebar", "bg-main", "bg-chat", "bg-sunken", "bg-hover", "bg-active"],
+	grounds: ["bg-app", "bg-sidebar", "bg-main", "bg-chat", "bg-sunken", "bg-active"],
 	text: ["text-primary", "text-secondary"],
 	accent: ["accent", "accent-soft", "accent-contrast"],
 	hues: ["red", "pink", "orange", "yellow", "green", "sky", "blue", "purple"].flatMap(hue => [hue, `${hue}-soft`]),
 } as const;
 export const colorNames: string[] = Object.values(colorGroups).flat();
+const hueNames = ["red", "pink", "orange", "yellow", "green", "sky", "blue", "purple"];
+/** The tokens each saved color is worn as. The first one is where it is read from. */
+const tokens: Record<string, string[]> = {
+	"bg-app": ["canvas"],
+	"bg-sidebar": ["nav", "panel"],
+	"bg-main": ["main", "popover", "field", "card", "on-inverse", "knob", "knob-on"],
+	"bg-chat": ["chat"],
+	"bg-sunken": ["sunken", "quote", "composer"],
+	"bg-active": ["selected", "button", "line", ...["global", "character", "story"].map(scope => `scope-${scope}`)],
+	"text-primary": ["text", "on-selected", "accent-text", "tone-shift", "inverse", ...["global", "character", "story"].map(scope => `on-scope-${scope}`)],
+	"text-secondary": ["text-soft", "text-faint", "label", "focus", "switch-on"],
+	accent: ["accent", "badge"],
+	"accent-soft": ["accent-soft"],
+	"accent-contrast": ["on-accent", "on-badge"],
+	...Object.fromEntries(hueNames.flatMap(hue => [[hue, [`${hue}-text`, `${hue}-fill`]], [`${hue}-soft`, [`${hue}-soft`, `${hue}-mark`]]])),
+};
 export type Palette = Record<string, string>;
 export interface Theme {
 	light: Palette;
@@ -28,10 +46,10 @@ export function themeOf(item: Pick<Item, "dataJson">): Theme {
 /** What a theme looks like right now, to start a new one from. */
 export function paletteOf(theme: string, mode: "light" | "dark"): Palette {
 	const probe = document.createElement("div");
-	Object.assign(probe.dataset, { theme, mode });
+	probe.dataset.theme = dressed(theme, mode);
 	document.body.append(probe);
 	const style = getComputedStyle(probe);
-	const colors = Object.fromEntries(colorNames.map(name => [name, style.getPropertyValue(`--${name}`).trim()]));
+	const colors = Object.fromEntries(colorNames.map(name => [name, style.getPropertyValue(`--color-${tokens[name][0]}`).trim()]));
 	probe.remove();
 	return clean(colors);
 }
@@ -42,9 +60,11 @@ export function themeFrom(text: string): { name: string; theme: Theme } | null {
 	const { name } = JSON.parse(text);
 	return {
 		name: typeof name === "string" ? name.trim().slice(0, 80) : "",
-		theme: { light: { ...paletteOf("sketchbook", "light"), ...read.light }, dark: { ...paletteOf("sketchbook", "dark"), ...read.dark }, bubbles: read.bubbles },
+		theme: { light: { ...paletteOf(DEFAULT_THEME, "light"), ...read.light }, dark: { ...paletteOf(DEFAULT_THEME, "dark"), ...read.dark }, bubbles: read.bubbles },
 	};
 }
+const INK = "#141414";
+const PAPER = "#ffffff";
 /** Ids come from the engine, but they end up inside a selector. */
 const safe = (id: string) => /^[\w-]+$/.test(id);
 export const cssOf = (items: Pick<Item, "id" | "dataJson">[]): string =>
@@ -52,9 +72,13 @@ export const cssOf = (items: Pick<Item, "id" | "dataJson">[]): string =>
 		.filter(item => safe(item.id))
 		.flatMap(item => {
 			const theme = themeOf(item);
-			return (["light", "dark"] as const).map(mode => {
-				const own = Object.entries({ "bg-chat": "var(--bg-main)", ...theme[mode] }).map(([name, value]) => `--${name}:${value}`);
-				return `[data-theme="${item.id}"][data-mode="${mode}"]{${[...own, "--mood-ink:#141414", "--focus-ring:var(--accent)", "--disabled-opacity:0.5", "--overlay:rgba(0,0,0,0.5)"].join(";")}}`;
+			return (["light", "dark"] as const).flatMap(mode => {
+				const palette: Palette = theme[mode];
+				const all = `[data-theme="${dressed(item.id, mode)}"]`;
+				const own = Object.entries(palette).flatMap(([name, value]) => tokens[name].map(token => `--color-${token}:${value}`));
+				const over = hueNames.filter(hue => palette[hue]).map(hue => `--color-on-${hue}:${contrast(palette[hue], INK) > contrast(palette[hue], PAPER) ? INK : PAPER}`);
+				const main = ["--color-card:var(--color-sunken)", "--color-input-card:var(--color-field)"];
+				return [`${all}{${[`color-scheme:${mode}`, "--color-line-strong:color-mix(in srgb,var(--color-text) 25%,var(--color-main))", "--color-switch-off:var(--color-line-strong)", ...own, ...over].join(";")}}`, `${all} [data-region="main"]{${main.join(";")}}`];
 			});
 		})
 		.join("\n");

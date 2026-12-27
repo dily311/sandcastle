@@ -50,6 +50,8 @@ pub struct UtilityPromptsV1 {
     pub chapter_summary: String,
     /// Used by `/gen`, for words that do not go into the story by themselves.
     pub aside: String,
+    /// Answers questions about a story, apart from it.
+    pub agent: String,
     /// Asks for a week as JSON. The card of the person follows.
     pub routine: String,
     /// Asks for words as JSON. The card of the person and what they lived through follow.
@@ -85,6 +87,7 @@ impl Default for UtilityPromptsV1 {
             translate: "Translate the message into {{language}}. Keep names, tone, line breaks, and markup such as *asterisks* and HTML tags. Output only the translation.".into(),
             chapter_summary: "Summarize this chapter of a story in {{language}}, in at most eight sentences, in the past tense. Keep who did and said what, what changed between people, promises, places, and anything a later chapter may need. Only what happened: no judgement, no guesses, no heading. Output only the summary.".into(),
             aside: "You help with a story. Do what the message asks, using the story so far when it is given. Output only what was asked for, in the language of the request.".into(),
+            agent: "You talk with the person who is writing this story, about the story. Answer from the story so far, the memories, and the talk before this question, and say so when they do not tell. You are not a character and nothing you say becomes part of the story. Answer briefly, in the language of the question.".into(),
             routine: "Write the ordinary week of this person as a JSON array of 3 to 8 objects: {\"days\":[1,2,3,4,5],\"from\":\"09:00\",\"to\":\"18:00\",\"status\":\"busy\",\"place\":\"\",\"label\":\"\"}. days: 1 is Monday, 7 is Sunday. status: busy (cannot answer the phone), sleep, or free. Include sleep. Times do not overlap on one day; a night may end after midnight. label and place are a few words in {{language}}. Follow the person's job, age, and habits; guess modestly what is not said. Output only the JSON.".into(),
             phone_profile: "Write the messenger profile this person would set for themselves right now, as one JSON object: {\"status\":\"\",\"note\":\"\",\"songTitle\":\"\",\"songArtist\":\"\"}. status: the line under their name, at most 20 characters. note: a small note on the wall of the profile, one or two short lines. songTitle and songArtist: a song they would show there. Write in {{language}} and in their own voice. Let their mood after what happened lately show, but tell nothing they would keep from the people who can see it. Output only the JSON.".into(),
             call: "This is a voice call. Write only what the speaker says aloud, one or two short spoken sentences, without narration, actions, quotation marks, tags, or pictures. Sounds heard over the phone may stand in parentheses.".into(),
@@ -296,6 +299,30 @@ pub enum MessageStyleV1 {
     /// Every message in a card as wide as the page.
     Card,
     Bubble,
+    /// The picture of the story behind a sheet of text.
+    Stage,
+    /// Names in a column of their own.
+    Script,
+}
+
+/// How spoken words stand out from the rest.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "snake_case")]
+pub enum SpeechMarkV1 {
+    #[default]
+    Plain,
+    Bar,
+    Underline,
+    Bold,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "snake_case")]
+pub enum NameMarkV1 {
+    #[default]
+    Plain,
+    Line,
+    Marker,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
@@ -318,6 +345,8 @@ pub struct MessageLookV1 {
     pub show_time: bool,
     pub show_number: bool,
     pub show_tokens: bool,
+    pub speech: SpeechMarkV1,
+    pub names: NameMarkV1,
 }
 impl Default for MessageLookV1 {
     fn default() -> Self {
@@ -328,6 +357,8 @@ impl Default for MessageLookV1 {
             show_time: true,
             show_number: true,
             show_tokens: false,
+            speech: Default::default(),
+            names: Default::default(),
         }
     }
 }
@@ -339,6 +370,8 @@ pub struct AppSettingsV1 {
     pub language: String,
     /// A theme name from the interface.
     pub theme: String,
+    /// Off leaves out the large picture of a theme that has one.
+    pub theme_picture: bool,
     /// Worn in place of `theme` in disguise mode.
     pub disguise_theme: String,
     pub color_mode: ColorModeV1,
@@ -379,7 +412,8 @@ impl Default for AppSettingsV1 {
     fn default() -> Self {
         Self {
             language: "ko".into(),
-            theme: "sketchbook".into(),
+            theme: "butter".into(),
+            theme_picture: true,
             disguise_theme: "kakao".into(),
             text_look: Default::default(),
             message_look: Default::default(),
@@ -433,6 +467,7 @@ pub struct UtilityPromptsPatchV1 {
     pub image_prompt: Option<String>,
     pub chapter_summary: Option<String>,
     pub aside: Option<String>,
+    pub agent: Option<String>,
     pub routine: Option<String>,
     pub phone_profile: Option<String>,
     pub call: Option<String>,
@@ -444,6 +479,7 @@ pub struct UtilityPromptsPatchV1 {
 pub struct AppSettingsPatchV1 {
     pub language: Option<String>,
     pub theme: Option<String>,
+    pub theme_picture: Option<bool>,
     pub disguise_theme: Option<String>,
     pub text_look: Option<TextLookV1>,
     pub message_look: Option<MessageLookV1>,
@@ -512,6 +548,9 @@ impl AppSettingsService {
             next.theme = Some(theme.trim().to_owned())
                 .filter(|t| !t.is_empty())
                 .unwrap_or_else(|| AppSettingsV1::default().theme);
+        }
+        if let Some(on) = patch.theme_picture {
+            next.theme_picture = on;
         }
         if let Some(theme) = patch.disguise_theme {
             next.disguise_theme = Some(theme.trim().to_owned())
@@ -629,7 +668,7 @@ mod tests {
         assert!(settings.utility_prompts.stickers.contains("{{stickers}}"));
         assert_eq!((settings.language.as_str(), settings.proactive_poll_interval_secs), ("en", 90));
         assert!(!settings.delete_permanently);
-        assert_eq!((settings.theme.as_str(), settings.color_mode), ("sketchbook", ColorModeV1::System));
+        assert_eq!((settings.theme.as_str(), settings.color_mode), ("butter", ColorModeV1::System));
         assert_eq!((settings.disguise_theme.as_str(), settings.text_look), ("kakao", TextLookV1::default()));
         assert_eq!(settings.message_look, MessageLookV1::default());
     }

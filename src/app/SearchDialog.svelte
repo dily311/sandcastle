@@ -86,7 +86,7 @@
 	ul {
 		display: flex;
 		flex-direction: column;
-		gap: 0.125rem;
+		gap: var(--space-2);
 		height: 50vh;
 		margin: 0;
 		padding: 0;
@@ -96,35 +96,35 @@
 	button {
 		display: flex;
 		flex-direction: column;
-		gap: 0.125rem;
+		gap: var(--space-2);
 		width: 100%;
-		padding: var(--space-2) var(--space-3);
+		padding: var(--space-8) var(--space-12);
 		border: 0;
-		border-radius: var(--radius-sm);
+		border-radius: var(--radius-control);
 		background: transparent;
-		font-size: var(--fs-secondary);
+		font: var(--text-body);
 		overflow-wrap: anywhere;
 		text-align: left;
 	}
 	button:hover {
-		background: var(--bg-hover);
+		background-image: linear-gradient(var(--color-hover) 0 0);
 	}
 	small {
 		display: flex;
 		justify-content: space-between;
-		gap: var(--space-2);
-		color: var(--text-secondary);
-		font-size: var(--fs-caption);
+		gap: var(--space-8);
+		color: var(--color-text-soft);
+		font: var(--text-caption);
 	}
 	mark {
-		border-radius: 0.1875rem;
-		background: var(--accent-soft);
+		border-radius: var(--radius-small);
+		background: var(--color-accent-soft);
 		color: inherit;
 	}
 	.none {
-		padding: var(--space-6);
-		color: var(--text-secondary);
-		font-size: var(--fs-secondary);
+		padding: var(--space-24);
+		color: var(--color-text-soft);
+		font: var(--text-body);
 		text-align: center;
 	}
 </style>

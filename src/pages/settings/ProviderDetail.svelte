@@ -139,32 +139,29 @@
 	.prices {
 		display: grid;
 		grid-template-columns: 1fr 1fr;
-		gap: var(--space-2) var(--space-3);
-		padding: var(--space-2) 0 var(--space-3);
+		gap: var(--space-8) var(--space-12);
+		padding: var(--space-8) 0 var(--space-12);
 	}
 	.prices p {
 		grid-column: 1 / -1;
 	}
 	.needed p {
-		color: var(--danger);
+		color: var(--color-danger-text);
 	}
 	p {
-		color: var(--text-secondary);
-		font-size: var(--fs-secondary);
+		color: var(--color-text-soft);
+		font: var(--text-body);
 	}
 	form {
 		display: flex;
 		align-items: center;
-		gap: var(--space-2);
-	}
-	form :global(button) {
-		background: var(--bg-main);
+		gap: var(--space-8);
 	}
 	.actions {
 		display: flex;
 		justify-content: space-between;
-		gap: var(--space-2);
-		margin-top: var(--space-5);
+		gap: var(--space-8);
+		margin-top: var(--space-20);
 	}
 	.end {
 		justify-content: flex-end;

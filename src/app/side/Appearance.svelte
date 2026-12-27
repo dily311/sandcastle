@@ -6,7 +6,7 @@
 	import Button from "$/ui/Button.svelte";
 	import Icon from "$/ui/Icon.svelte";
 	import ThemeGallery from "$/pages/settings/ThemeGallery.svelte";
-	import { themes } from "../appearance.svelte";
+	import { themes, wornId } from "../appearance.svelte";
 	import { isPlain, lookOf, PLAIN, themeIdOf } from "../people";
 	import { useApp } from "../state.svelte";
 	import LookFields from "./LookFields.svelte";
@@ -29,7 +29,7 @@
 	<section>
 		<h2>{t("settings.theme")}</h2>
 		{#if app.notify?.disguiseMode}<p class="note">{t("theme.disguised")}</p>{/if}
-		<ThemeGallery value={own} app={app.settings?.theme ?? "sketchbook"} onchange={id => app.patchStoryMeta(story.id, { theme: id || undefined })} />
+		<ThemeGallery value={own} app={wornId(app.settings?.theme ?? "")} onchange={id => app.patchStoryMeta(story.id, { theme: id || undefined })} />
 	</section>
 	<hr />
 	<section><h2>{t("look.text")}</h2><LookFields bind:look /></section>

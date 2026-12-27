@@ -22,7 +22,7 @@
 		void shownMode();
 		const style = getComputedStyle(document.documentElement);
 		const read = (name: string) => style.getPropertyValue(name);
-		return `<style>html{color:${read("--text-primary")};font:${read("--fs-story")}/${read("--lh-story")} ${read("--font-story")};overflow:hidden;overflow-wrap:anywhere}body{margin:0;display:flow-root}img,video{max-width:100%}audio{width:100%}button[data-external]{padding:.5rem .75rem;border:0;border-radius:.5rem;background:${read("--bg-active")};color:inherit;font:inherit;font-size:${read("--fs-secondary")};text-align:left;cursor:pointer}</style>`;
+		return `<style>html{color:${read("--color-text")};font:${read("--text-story")};overflow:hidden;overflow-wrap:anywhere}body{margin:0;display:flow-root}img,video{max-width:100%}audio{width:100%}button[data-external]{padding:${read("--space-8")} ${read("--space-12")};border:0;border-radius:${read("--radius-control")};background:${read("--color-selected")};color:inherit;font:${read("--text-body")};text-align:left;cursor:pointer}</style>`;
 	});
 	const page = $derived(`<!doctype html><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:">${look}${pageWith(html, false, button).html}`);
 

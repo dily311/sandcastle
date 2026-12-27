@@ -48,7 +48,7 @@
 	ul {
 		display: flex;
 		flex-direction: column;
-		gap: 0.25rem;
+		gap: var(--space-4);
 		margin: 0;
 		padding: 0;
 		list-style: none;
@@ -56,16 +56,17 @@
 	li {
 		display: flex;
 		align-items: center;
-		padding: var(--space-2);
-		border-radius: var(--radius-sm);
-		background: var(--bg-main);
+		padding: var(--space-8);
+		border-radius: var(--radius-control);
+		background-color: var(--color-card);
+		--color-input: var(--color-input-card);
 	}
 	.who {
 		display: flex;
 		flex: 1;
 		flex-direction: column;
 		min-width: 0;
-		margin-left: var(--space-3);
+		margin-left: var(--space-12);
 	}
 	a,
 	small {
@@ -74,17 +75,16 @@
 		white-space: nowrap;
 	}
 	a {
-		font-size: var(--fs-secondary);
-		font-weight: var(--fw-bold);
+		font: var(--text-body-strong);
 	}
 	a:hover {
 		text-decoration: underline;
 	}
 	small {
-		color: var(--text-secondary);
-		font-size: var(--fs-caption);
+		color: var(--color-text-soft);
+		font: var(--text-caption);
 	}
 	li :global(button:disabled) {
-		opacity: 0.3;
+		opacity: var(--opacity-off);
 	}
 </style>

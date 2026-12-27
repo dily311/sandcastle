@@ -157,22 +157,21 @@
 
 <style>
 	p {
-		color: var(--text-secondary);
-		font-size: var(--fs-caption);
+		color: var(--color-text-soft);
+		font: var(--text-caption);
 	}
 	.note {
-		padding-bottom: var(--space-3);
+		padding-bottom: var(--space-12);
 	}
 	.problem {
-		padding-bottom: var(--space-3);
-		color: var(--danger);
+		padding-bottom: var(--space-12);
+		color: var(--color-danger-text);
 	}
 	.field {
 		display: flex;
 		flex-direction: column;
-		gap: var(--space-2);
-		padding: var(--space-3) 0;
-		--bg-sunken: var(--bg-main);
+		gap: var(--space-8);
+		padding: var(--space-12) 0;
 	}
 	a {
 		text-decoration: underline;
@@ -180,7 +179,7 @@
 	.actions {
 		display: flex;
 		flex-wrap: wrap;
-		gap: var(--space-2);
+		gap: var(--space-8);
 	}
 	.end {
 		justify-content: flex-end;

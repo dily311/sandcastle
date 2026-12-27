@@ -2,7 +2,7 @@
 	import type { Snippet } from "svelte";
 	import { opened } from "./overlays";
 
-	let { title, wide = false, onclose, children }: { title: string; wide?: boolean; onclose: () => void; children: Snippet } = $props();
+	let { title, wide = false, full = false, onclose, children }: { title: string; wide?: boolean; full?: boolean; onclose: () => void; children: Snippet } = $props();
 	const id = $props.id();
 
 	function open(element: HTMLDialogElement) {
@@ -11,7 +11,7 @@
 	}
 </script>
 
-<dialog class:wide {@attach open} aria-labelledby="{id}-title" {onclose} onclick={e => e.target === e.currentTarget && e.currentTarget.close()}>
+<dialog class="sc-over" class:wide class:full data-region="popover" {@attach open} aria-labelledby="{id}-title" {onclose} onclick={e => e.target === e.currentTarget && e.currentTarget.close()}>
 	<div class="body">
 		<h2 id="{id}-title">{title}</h2>
 		{@render children()}
@@ -20,31 +20,38 @@
 
 <style>
 	dialog {
-		width: min(26.25rem, calc(100vw - 2 * var(--space-4)));
-		max-height: calc(100dvh - var(--safe-top) - var(--safe-bottom) - 2 * var(--space-4));
+		width: min(var(--width-dialog), calc(100vw - var(--space-32)));
+		max-height: calc(100dvh - var(--safe-top) - var(--safe-bottom) - var(--space-32));
+		margin: auto;
 		padding: 0;
-		overflow-y: auto;
 		border: 0;
-		border-radius: var(--radius-md);
-		background: var(--bg-main);
-		color: var(--text-primary);
+		border-radius: var(--radius-dialog);
+		box-shadow: var(--shadow-popover);
+		animation: sc-pop var(--motion-enter) var(--ease-out);
 	}
-	dialog.wide {
-		width: min(60rem, calc(100vw - 2 * var(--space-4)));
+	.wide {
+		width: min(var(--width-form), calc(100vw - var(--space-32)));
 	}
-	dialog::backdrop {
-		background: var(--overlay);
+	.full {
+		width: min(var(--width-wide), calc(100vw - var(--space-32)));
+	}
+	/* A small phone gets a sheet from below. */
+	:global(:root[data-size="small"]) dialog {
+		width: 100%;
+		max-width: none;
+		max-height: calc(100% - var(--keyboard) - var(--space-24));
+		margin: auto 0 var(--keyboard);
+		padding-bottom: var(--safe-bottom);
+		border-radius: var(--radius-dialog) var(--radius-dialog) 0 0;
+		animation-name: sc-sheet;
 	}
 	.body {
-		/* What people fill in stands out from the page. */
-		--field: var(--bg-sunken);
 		display: flex;
 		flex-direction: column;
-		gap: var(--space-4);
-		padding: var(--space-5);
+		gap: var(--space-12);
+		padding: var(--space-20);
 	}
 	h2 {
-		font-size: var(--fs-subsection-heading);
-		font-weight: var(--fw-heavy);
+		font: var(--text-section);
 	}
 </style>

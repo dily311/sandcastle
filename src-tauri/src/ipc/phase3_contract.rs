@@ -20,6 +20,12 @@ pub enum LibraryKindV1 {
     StatusPanel,
     StoryCard,
     Theme,
+    /// A text the person keeps. `{ "text": "" }`
+    Document,
+    /// Commands the person runs by hand. `{ "code": "", "about": "" }`
+    UserScript,
+    /// Questions about one story, apart from it. `{ "talks": [{ "own": true, "text": "" }] }`
+    AgentChat,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]

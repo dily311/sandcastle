@@ -29,25 +29,27 @@
 		display: flex;
 		flex-wrap: wrap;
 		align-items: center;
-		gap: 0.25rem;
-		min-height: 2.25rem;
-		padding: 0.125rem;
-		border-radius: var(--radius-sm);
-		background: var(--bg-main);
+		gap: var(--space-4);
+		min-height: var(--height-property);
+		padding: var(--space-2);
+		border-radius: var(--radius-control);
+		background-color: var(--color-card);
+		--color-input: var(--color-input-card);
 	}
 	.chip {
 		display: inline-flex;
 		align-items: center;
 		max-width: 100%;
-		border-radius: 0.375rem;
-		background: var(--bg-active);
-		font-size: var(--fs-caption);
+		border-radius: var(--radius-small);
+		background: var(--color-scope-global);
+		color: var(--color-on-scope-global);
+		font: var(--text-caption);
 	}
 	.chip button {
 		display: grid;
 		place-items: center;
 		width: 1.75rem;
-		height: 1.75rem;
+		height: var(--height-pill);
 		padding: 0;
 		border: 0;
 		background: transparent;
@@ -55,11 +57,11 @@
 	.chip .name {
 		display: flex;
 		align-items: center;
-		gap: 0.375rem;
+		gap: var(--space-6);
 		width: auto;
 		min-width: 0;
-		padding-left: var(--space-2);
-		font-weight: var(--fw-medium);
+		padding-left: var(--space-8);
+		font-weight: var(--weight-medium);
 	}
 	.name span {
 		overflow: hidden;
@@ -67,9 +69,9 @@
 		white-space: nowrap;
 	}
 	.none {
-		padding-left: var(--space-2);
-		color: var(--text-secondary);
-		font-size: var(--fs-secondary);
+		padding-left: var(--space-8);
+		color: var(--color-text-soft);
+		font: var(--text-body);
 	}
 	div > :global(button:last-of-type) {
 		margin-left: auto;

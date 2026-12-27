@@ -130,33 +130,32 @@
 		display: flex;
 		flex: 1;
 		flex-direction: column;
-		gap: var(--space-4);
+		gap: var(--space-16);
 		min-height: 0;
-		padding: var(--space-5) var(--space-1) var(--space-2);
+		padding: var(--space-20) var(--space-4) var(--space-8);
 	}
 	.who {
 		display: flex;
 		flex-direction: column;
 		align-items: center;
-		gap: var(--space-2);
+		gap: var(--space-8);
 	}
 	.who b {
-		font-size: var(--fs-subsection-heading);
+		font: var(--text-section);
 	}
 	.who span {
-		color: var(--text-secondary);
-		font-size: var(--fs-secondary);
+		color: var(--color-text-soft);
+		font: var(--text-body);
 		font-variant-numeric: tabular-nums;
 	}
 	.lines {
 		display: flex;
 		flex: 1;
 		flex-direction: column;
-		gap: var(--space-2);
+		gap: var(--space-8);
 		min-height: 0;
 		overflow-y: auto;
-		--fs-story: var(--fs-secondary);
-		--lh-story: 1.5;
+		--text-story: var(--text-body);
 	}
 	.lines > div {
 		align-self: flex-start;
@@ -164,35 +163,35 @@
 	}
 	.lines > .mine {
 		align-self: flex-end;
-		color: var(--text-secondary);
+		color: var(--color-text-soft);
 	}
 	.lines p {
-		color: var(--text-secondary);
-		font-size: var(--fs-caption);
+		color: var(--color-text-soft);
+		font: var(--text-caption);
 	}
 	form {
 		display: flex;
 		align-items: center;
-		padding: 0.25rem 0.25rem 0.25rem var(--space-3);
-		border-radius: var(--radius-sm);
-		background: var(--bg-sunken);
+		padding: var(--space-4) var(--space-4) var(--space-4) var(--space-12);
+		border-radius: var(--radius-control);
+		background: var(--color-input);
 	}
 	textarea {
 		flex: 1;
 		min-width: 0;
 		max-height: 7rem;
-		padding: 0.375rem 0;
+		padding: var(--space-6) 0;
 		border: 0;
 		outline: 0;
 		background: transparent;
-		font-size: var(--fs-secondary);
+		font: var(--text-body);
 		resize: none;
 		field-sizing: content;
 	}
 	.buttons {
 		display: flex;
 		justify-content: center;
-		gap: var(--space-6);
+		gap: var(--space-24);
 	}
 	.round {
 		display: grid;
@@ -201,17 +200,18 @@
 		height: 3.5rem;
 		border: 0;
 		border-radius: 50%;
-		background: var(--bg-sunken);
+		background-color: var(--color-card);
+		--color-input: var(--color-input-card);
 	}
 	.round[aria-pressed="true"] {
-		background: var(--text-primary);
-		color: var(--bg-main);
+		background: var(--color-text);
+		color: var(--color-on-red);
 	}
 	.end {
-		background: var(--red);
-		color: var(--bg-main);
+		background: var(--color-red-fill);
+		color: var(--color-on-red);
 	}
-	.end :global(svg) {
+	.end :global(.icon) {
 		rotate: 135deg;
 	}
 </style>

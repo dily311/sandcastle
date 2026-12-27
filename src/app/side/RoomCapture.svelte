@@ -55,15 +55,15 @@
 		flex-wrap: wrap;
 		align-items: center;
 		justify-content: space-between;
-		gap: var(--space-2);
-		padding: var(--space-3) 0;
-		font-size: var(--fs-secondary);
+		gap: var(--space-8);
+		padding: var(--space-12) 0;
+		font: var(--text-body);
 	}
 	label,
 	p {
 		display: flex;
 		align-items: center;
-		gap: var(--space-2);
+		gap: var(--space-8);
 	}
 	p {
 		justify-content: flex-end;

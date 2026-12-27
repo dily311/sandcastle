@@ -1,0 +1,39 @@
+/* 흰 본문 위의 카드가 옅은 회색 면인 테마(흰 배경, 수채). 바탕은 흰색, 카드는 회색, 카드 안의 칸은 다시 흰색이라 셋이 구분돼요.
+   회색 옆 패널에서는 거꾸로 카드가 흰색, 칸이 회색이에요 */
+:is([data-theme='white'], [data-theme='watercolor']) :is([data-region='main'], [data-region='popover']) {
+  --color-card: var(--color-sunken);
+  --color-input-card: var(--color-field);
+}
+
+/* 묶음 화면(설정): 옅은 바탕 위에 카드가 떠 있어요. 밝은 테마는 바탕이 옅은 면이고 카드가 본문색, 어두운 테마는 거꾸로 카드가 더 밝아요 */
+:is([data-theme='white-dark'], [data-theme='butter-dark'], [data-theme='kakao-dark'], [data-theme='wave-dark'], [data-theme='bloom-dark'], [data-theme='garden-dark'], [data-theme='ticket-dark'], [data-theme='pixel-dusk'], [data-theme='pixel-dungeon']) {
+  --color-ground: var(--color-main);
+  --color-ground-card: var(--color-sunken);
+}
+:root [data-region='main'][data-face='grouped'] {
+  --mix-over: 11%;
+  --color-background: var(--color-ground);
+  --color-card: var(--color-ground-card);
+  --color-tile: var(--color-ground-card);
+  --color-input: var(--color-ground-card);
+  --color-input-card: var(--color-ground);
+  --color-group: var(--color-text-soft);
+  --text-group: var(--text-caption-medium);
+  --radius-group: var(--radius-dialog);
+  --inset-card: var(--space-16);
+  --stroke-row: var(--stroke-thin);
+  --stroke-rule: 0px;
+  --space-section: var(--space-32);
+  --space-heading: var(--space-8);
+}
+/* 그 위에 뜬 창과 메뉴는 원래대로 */
+:root [data-face='grouped'] [data-region='popover'] {
+  --mix-over: 8%;
+  --color-card: var(--color-sunken);
+  --color-tile: initial;
+  --color-input: var(--color-sunken);
+  --color-input-card: var(--color-field);
+  --radius-group: initial;
+  --inset-card: var(--space-12);
+  --stroke-row: 0px;
+}

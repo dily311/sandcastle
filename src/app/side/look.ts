@@ -1,13 +1,15 @@
 import type { TextLookV1_Serialize as TextLook } from "$/lib/bindings";
 import type { Look } from "../people";
 
+const LINE = 1.875;
 /** The tokens the text of a story is drawn with. Null leaves one as it is. */
-const tokens = ({ size, width, line, font }: Look) => ({
-	"--fs-story": size === null ? null : `${(1.03 * size) / 100}rem`,
-	"--narrative-max-width": width === null ? null : `${width}rem`,
-	"--lh-story": line === null ? null : String(line),
-	"--font-story": font === "serif" ? "var(--font-serif)" : null,
-});
+function tokens({ size, width, line, font }: Look) {
+	const own = size !== null || line !== null || font === "serif";
+	return {
+		"--text-story": own ? `var(--weight-regular) calc(var(--font-16) * ${(size ?? 100) / 100}) / ${line ?? LINE} var(--font-${font === "serif" ? "serif" : "story"})` : null,
+		"--width-story": width === null ? null : `${width}rem`,
+	};
+}
 export const lookStyle = (look: Look): string =>
 	Object.entries(tokens(look))
 		.flatMap(([name, value]) => (value === null ? [] : [`${name}: ${value}`]))
@@ -19,7 +21,7 @@ export const lookTo = ({ size, width, line, font }: Look): TextLook => ({ size, 
 export function wearLook(look: Look) {
 	const { style } = document.documentElement;
 	for (const [name, value] of Object.entries(tokens({ ...look, font: "sans" }))) {
-		if (value !== null) style.setProperty(name, value);
-		else if (name !== "--font-story") style.removeProperty(name);
+		if (value === null) style.removeProperty(name);
+		else style.setProperty(name, value);
 	}
 }

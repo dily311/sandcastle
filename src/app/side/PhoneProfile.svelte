@@ -89,7 +89,7 @@
 		flex: 1;
 		flex-direction: column;
 		min-height: 0;
-		padding: 0 var(--space-3) var(--space-3);
+		padding: 0 var(--space-12) var(--space-12);
 		overflow-y: auto;
 	}
 	section > :not(.cover) {
@@ -101,7 +101,7 @@
 		inset: 0;
 	}
 	.cover::after {
-		background: color-mix(in srgb, var(--bg-main) 55%, transparent);
+		background: color-mix(in srgb, var(--color-main) 55%, transparent);
 		content: "";
 	}
 	.cover :global(img) {
@@ -121,8 +121,8 @@
 		flex-direction: column;
 		align-items: center;
 		justify-content: center;
-		gap: var(--space-4);
-		padding: var(--space-4) 0;
+		gap: var(--space-16);
+		padding: var(--space-16) 0;
 	}
 	.note {
 		max-width: 20rem;
@@ -131,12 +131,12 @@
 		overflow-wrap: anywhere;
 	}
 	.song {
-		gap: var(--space-3);
+		gap: var(--space-12);
 		width: min(20rem, 100%);
-		padding: var(--space-2) var(--space-2) var(--space-2) var(--space-3);
-		border-radius: var(--radius-sm);
-		background: color-mix(in srgb, var(--bg-main) 75%, transparent);
-		font-size: var(--fs-secondary);
+		padding: var(--space-8) var(--space-8) var(--space-8) var(--space-12);
+		border-radius: var(--radius-control);
+		background: color-mix(in srgb, var(--color-main) 75%, transparent);
+		font: var(--text-body);
 	}
 	.song span {
 		display: flex;
@@ -150,52 +150,50 @@
 		white-space: nowrap;
 	}
 	.song :global([aria-pressed="true"]) {
-		color: var(--red);
+		color: var(--color-red-text);
 	}
 	.who {
 		display: flex;
 		flex-direction: column;
 		align-items: center;
-		gap: var(--space-2);
+		gap: var(--space-8);
 		text-align: center;
 	}
 	h2 {
-		font-size: var(--fs-subsection-heading);
-		font-weight: var(--fw-heavy);
+		font: var(--text-section);
 	}
 	.who p {
-		font-size: var(--fs-secondary);
+		font: var(--text-body);
 		overflow-wrap: anywhere;
 	}
 	nav {
 		display: flex;
 		justify-content: center;
-		gap: var(--space-2);
-		padding-top: var(--space-5);
+		gap: var(--space-8);
+		padding-top: var(--space-20);
 	}
 	nav button {
 		display: flex;
 		flex: 1;
 		flex-direction: column;
 		align-items: center;
-		gap: 0.375rem;
+		gap: var(--space-6);
 		max-width: 8rem;
-		padding: var(--space-2);
+		padding: var(--space-8);
 		border: 0;
-		border-radius: var(--radius-sm);
+		border-radius: var(--radius-control);
 		background: transparent;
-		font-size: var(--fs-caption);
-		font-weight: var(--fw-medium);
+		font: var(--text-caption-medium);
 	}
 	nav button:hover:enabled {
-		background: var(--bg-hover);
+		background-image: linear-gradient(var(--color-hover) 0 0);
 	}
 	nav button:disabled {
-		opacity: var(--disabled-opacity);
+		opacity: var(--opacity-disabled);
 	}
 	form {
 		display: flex;
 		flex-direction: column;
-		gap: var(--space-3);
+		gap: var(--space-12);
 	}
 </style>

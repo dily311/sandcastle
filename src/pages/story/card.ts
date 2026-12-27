@@ -34,13 +34,13 @@ export interface Card {
 }
 
 /** The colors of a theme, read from where a theme sets them. */
-export function colorsOf(theme: string, mode: string): Colors {
+export function colorsOf(theme: string): Colors {
 	const probe = document.createElement("div");
-	Object.assign(probe.dataset, { theme, mode });
+	probe.dataset.theme = theme;
 	document.body.append(probe);
 	const style = getComputedStyle(probe);
 	const read = (name: string) => style.getPropertyValue(name).trim();
-	const colors = { ground: read("--bg-main"), text: read("--text-primary"), muted: read("--text-secondary"), accent: read("--yellow") };
+	const colors = { ground: read("--color-main"), text: read("--color-text"), muted: read("--color-text-soft"), accent: read("--color-yellow-fill") };
 	probe.remove();
 	return colors;
 }

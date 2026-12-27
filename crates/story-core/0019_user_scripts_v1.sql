@@ -1,9 +1,9 @@
 -- Rebuild with foreign_keys disabled by the actor. A purged item stays as a tombstone that sync can carry.
-CREATE TABLE library_items_v18 (
+CREATE TABLE library_items_v19 (
     id TEXT PRIMARY KEY NOT NULL CHECK (length(trim(id)) > 0),
     kind TEXT NOT NULL CHECK (kind IN (
         'preset', 'lorebook', 'regex', 'quick_reply', 'sticker_pack', 'font', 'status_panel', 'story_card', 'theme',
-        'user_script'
+        'document', 'user_script', 'agent_chat', 'story_script'
     )),
     name TEXT NOT NULL CHECK (length(trim(name)) > 0),
     scope TEXT NOT NULL DEFAULT 'global' CHECK (scope IN ('global', 'character', 'story')),
@@ -21,11 +21,11 @@ CREATE TABLE library_items_v18 (
         (scope = 'global' AND scope_id IS NULL)
         OR (scope IN ('character', 'story') AND scope_id IS NOT NULL AND length(trim(scope_id)) > 0)
     ),
-    CHECK (kind <> 'user_script' OR (scope = 'story' AND scope_id IS NOT NULL))
+    CHECK (kind <> 'story_script' OR (scope = 'story' AND scope_id IS NOT NULL))
 );
-INSERT INTO library_items_v18 SELECT *, 0 FROM library_items;
+INSERT INTO library_items_v19 SELECT *, 0 FROM library_items;
 DROP TABLE library_items;
-ALTER TABLE library_items_v18 RENAME TO library_items;
+ALTER TABLE library_items_v19 RENAME TO library_items;
 CREATE INDEX idx_library_items_kind_scope ON library_items(kind, scope, scope_id, sort_order, order_key, id);
 
 -- A paid draft is kept until the composer that asked for it has it.

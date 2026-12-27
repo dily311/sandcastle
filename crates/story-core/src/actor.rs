@@ -153,7 +153,7 @@ fn migrate(db: &Connection, migration: SchemaMigration) -> Result<()> {
         crate::sync::initialize(&tx)?;
     }
     if migration.id == crate::USER_SCRIPTS_MIGRATION.id {
-        crate::upgrade_pre_v18(&tx)?;
+        crate::upgrade_pre_v19(&tx)?;
     }
     tx.execute(
         "UPDATE story_meta SET schema_version=?1 WHERE id=1",
