@@ -17,7 +17,7 @@
 
 {#if app.settings}
 	<details>
-		<summary><Icon name="forward" small />{t(`prompts.${name}`)}</summary>
+		<summary><span>{t(`prompts.${name}`)}</span><Icon name="forward" small /></summary>
 		<textarea rows="8" aria-label={t(`prompts.${name}`)} value={app.settings.utilityPrompts[name]} onchange={e => save(e.currentTarget)}></textarea>
 		{#if name === "memoryExtract" || name === "memoryCompress"}
 			{#await formats then fixed}<p>{t("prompts.fixed")}</p><pre>{fixed[name]}</pre>{/await}
@@ -26,24 +26,30 @@
 {/if}
 
 <style>
+	/* Lines part them, like the other rows of a card. */
+	details:not(:first-child) {
+		border-top: var(--stroke-thin) solid var(--color-line);
+	}
 	summary {
 		display: flex;
 		align-items: center;
 		gap: var(--space-8);
-		min-height: var(--size-touch);
-		font-weight: var(--weight-medium);
+		min-height: var(--height-setting);
 		cursor: pointer;
 		list-style: none;
 	}
 	summary::-webkit-details-marker {
 		display: none;
 	}
+	span {
+		flex: 1;
+	}
 	summary > :global(.icon) {
-		color: var(--color-text-soft);
-		transition: transform var(--motion-hover) var(--ease-in-out);
+		color: var(--color-text-faint);
+		transition: rotate var(--motion-hover) var(--ease-in-out);
 	}
 	details[open] > summary > :global(.icon) {
-		transform: rotate(90deg);
+		rotate: 90deg;
 	}
 	p,
 	pre {

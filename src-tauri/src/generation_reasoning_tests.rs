@@ -1,7 +1,7 @@
 use super::phase3::everything;
 use super::phase4::{loopback, reply};
 use super::*;
-use crate::app_settings::{AppSettingsPatchV1, ReasoningFormatV1, ReasoningSettingsV1, ReasoningViewV1};
+use crate::app_settings::{AppSettingsPatchV1, ReasoningFormatV1, ReasoningSettingsV1};
 use ipc::{stage12_contract::GenerateActionInputV1, GenerateActionModeV1 as Mode};
 use std::net::TcpListener;
 
@@ -200,7 +200,7 @@ async fn each_try_keeps_its_model_and_its_time() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 3)]
-async fn a_model_with_its_own_marks_and_a_person_who_wants_none() {
+async fn a_model_with_its_own_marks() {
     let env = Env::new(None).await;
     let server = loopback(&env).await;
     let marks = |open: &str, close: &str| ReasoningFormatV1 {
@@ -209,46 +209,14 @@ async fn a_model_with_its_own_marks_and_a_person_who_wants_none() {
     };
     let model = prepare(&env.store, input("look")).await.unwrap().request.model;
     let own = ReasoningSettingsV1 {
-        view: ReasoningViewV1::Closed,
         formats: [(model, marks(" ◁think▷ ", "◁/think▷")), ("half".into(), marks("◁think▷", " "))].into(),
     };
-    set(&env, own.clone());
+    set(&env, own);
     assert_eq!(env.store.settings.get().reasoning.formats.len(), 1);
     env.start("own").await;
     reply(&server, 200, "◁think▷흠◁/think▷안녕").await;
     assert_eq!(env.wait("own").await.status, TaskStatus::Completed);
     assert_eq!(shown(&env).await, both("안녕", "hidden\n\n흠"));
-
-    let hidden = ReasoningSettingsV1 {
-        view: ReasoningViewV1::Hidden,
-        ..own
-    };
-    set(&env, hidden);
-    env.start("none").await;
-    reply(&server, 200, "◁think▷흠◁/think▷잘 가").await;
-    assert_eq!(env.wait("none").await.status, TaskStatus::Completed);
-    assert_eq!(shown(&env).await, ("잘 가".into(), None));
-    env.close().await;
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 3)]
-async fn regression_hidden_thoughts_are_never_saved_as_a_failed_reply() {
-    let env = Env::new(None).await;
-    let server = loopback(&env).await;
-    set(
-        &env,
-        ReasoningSettingsV1 {
-            view: ReasoningViewV1::Hidden,
-            ..Default::default()
-        },
-    );
-    for (id, body) in [("cut", "<think>unfinished"), ("tags", "<think>thinking</think><recall>rain</recall>")] {
-        env.start(id).await;
-        reply(&server, 200, body).await;
-        let task = env.wait(id).await;
-        assert_eq!(task.error.unwrap().code, "REPLY_UNANSWERED");
-        assert!(task.attempts[0].checkpoint_text.as_deref().unwrap_or_default().is_empty());
-    }
     env.close().await;
 }
 

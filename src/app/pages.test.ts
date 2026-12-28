@@ -162,7 +162,7 @@ describe("옆 패널", () => {
 
 describe("모양", () => {
 	it("화면 모양, 대사 표시, 이름 줄을 고르면 화면에 적힌다", async () => {
-		const { transport, main } = await open("#/settings/chat");
+		const { transport, main } = await open("#/settings/theme");
 		const pick = async (name: string, value: string) => fireEvent.change(await main.findByRole("combobox", { name }), { target: { value } });
 		await pick("메시지 스타일", "script");
 		await pick("대사 표시", "underline");
@@ -172,9 +172,10 @@ describe("모양", () => {
 	});
 	it("표지 그림 스위치는 큰 그림이 있는 테마에만 있다", async () => {
 		const { main } = await open("#/settings/theme");
-		await main.findByRole("radio", { name: "버터" });
+		await main.findByRole("button", { name: "테마: 버터" });
 		expect(main.queryByRole("switch", { name: "표지 그림" })).toBeNull();
-		await fireEvent.click(main.getByRole("radio", { name: "꽃 입장권" }));
+		await fireEvent.click(main.getByRole("button", { name: "테마: 버터" }));
+		await fireEvent.click(main.getByRole("option", { name: "꽃 입장권" }));
 		await fireEvent.click(await main.findByRole("switch", { name: "표지 그림" }));
 		await waitFor(() => expect(document.documentElement.dataset.picture).toBe("off"));
 	});

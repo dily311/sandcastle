@@ -26,7 +26,7 @@
 	const actor = $derived(app.person(event.actorId));
 	const name = $derived(actor?.name ?? event.actorName);
 	const pictures = $derived(attachmentsOf(event));
-	const thought = $derived(app.settings?.reasoning.view === "hidden" ? null : thoughtOf(event));
+	const thought = $derived(thoughtOf(event));
 	/** A disguised story does not say that a model wrote it. */
 	const written = $derived(mine || app.notify?.disguiseMode ? null : writtenOf(event));
 	const took = $derived.by(() => {

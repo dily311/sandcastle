@@ -3,6 +3,7 @@
 	import type { LibraryItemV1_Serialize as Item } from "$/lib/bindings";
 	import { setOwnThemes, shownMode } from "$/app/appearance.svelte";
 	import { colorGroups, hardToRead, themeOf } from "$/app/themes";
+	import { GALLERY } from "$/app/router.svelte";
 	import { useApp } from "$/app/state.svelte";
 	import { t, type TextKey } from "$/i18n/index.svelte";
 	import { autosave } from "$/ui/autosave.svelte";
@@ -43,7 +44,7 @@
 <div class="page">
 	<header>
 		<!-- A phone has the arrow above. -->
-		{#if !app.layout.narrow}<Button onclick={() => app.router.up({ page: "settings", tab: "theme" })}><Icon name="back" small />{t("theme.back")}</Button>{:else}<span></span>{/if}
+		{#if !app.layout.narrow}<Button onclick={() => app.router.up({ page: "settings", tab: "theme", item: GALLERY })}><Icon name="back" small />{t("theme.back")}</Button>{:else}<span></span>{/if}
 		<Button look="primary" disabled={worn} onclick={() => app.change({ theme: item.id })}>{t(worn ? "theme.worn" : "theme.wear")}</Button>
 	</header>
 	<h2>{t("theme.edit")}</h2>

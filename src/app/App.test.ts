@@ -125,7 +125,7 @@ describe("앱 뼈대", () => {
 		shown.unmount();
 
 		render(App, { transport: createMockTransport() });
-		await screen.findByRole("radio", { name: "흰 배경" });
+		await screen.findByRole("radiogroup", { name: "시스템 테마" });
 		expect(screen.queryByRole("switch", { name: "Windows 제목 표시줄" })).toBeNull();
 	});
 
@@ -133,7 +133,8 @@ describe("앱 뼈대", () => {
 		const transport = createMockTransport();
 		history.replaceState(null, "", "#/settings/theme");
 		render(App, { transport });
-		await fireEvent.click(await screen.findByRole("radio", { name: "흰 배경" }));
+		await fireEvent.click(await screen.findByRole("button", { name: "테마: 버터" }));
+		await fireEvent.click(screen.getByRole("option", { name: "흰 배경" }));
 		await fireEvent.click(screen.getByRole("radio", { name: "어둡게" }));
 		await waitFor(() => expect(document.documentElement.dataset).toMatchObject({ theme: "white-dark" }));
 		await setting("일반");
@@ -142,16 +143,22 @@ describe("앱 뼈대", () => {
 		expect(await transport.commands.appSettingsGetV1()).toMatchObject({ theme: "white", colorMode: "dark", language: "en" });
 	});
 
-	it("테마 갤러리는 맨 아래에 있고, 카드마다 그 테마의 색을 지금 밝기로 보여 준다", async () => {
+	it("테마 옆의 관리를 누르면 갤러리로 가고, 카드마다 그 테마의 색을 지금 밝기로 보여 준다", async () => {
 		history.replaceState(null, "", "#/settings/theme");
-		render(App, { transport: createMockTransport() });
+		const transport = createMockTransport();
+		render(App, { transport });
+		await fireEvent.click(await screen.findByRole("radio", { name: "어둡게" }));
+		expect(screen.queryByRole("radiogroup", { name: "테마" })).toBeNull();
+		await fireEvent.click(screen.getByRole("button", { name: "관리" }));
+		expect(location.hash).toBe("#/settings/theme/gallery");
 		const gallery = await screen.findByRole("radiogroup", { name: "테마" });
-		const brightness = screen.getByRole("radiogroup", { name: "화면 밝기" });
-		for (const above of [brightness, screen.getByRole("slider", { name: "글자 크기 (%)" }), screen.getByRole("heading", { name: "글꼴" })]) expect(above.compareDocumentPosition(gallery)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
 		const looks = () => [...gallery.querySelectorAll<HTMLElement>("[data-theme]")].map(e => e.dataset.theme);
-		expect(looks()).toEqual(["butter", "white", "swiss", "watercolor", "wave", "bloom", "garden", "ticket", "dither-cloud", "pixel-dusk", "pixel-dungeon", "kakao"]);
-		await fireEvent.click(within(brightness).getByRole("radio", { name: "어둡게" }));
 		await waitFor(() => expect(looks()).toEqual(["butter-dark", "white-dark", "swiss", "watercolor", "wave-dark", "bloom-dark", "garden-dark", "ticket-dark", "dither-cloud", "pixel-dusk", "pixel-dungeon", "kakao-dark"]));
+		await fireEvent.click(within(gallery).getByRole("radio", { name: "흰 배경" }));
+		await fireEvent.click(screen.getByRole("button", { name: "뒤로" }));
+		expect(await screen.findByRole("button", { name: "테마: 흰 배경" })).toBeInTheDocument();
+		await fireEvent.click(screen.getByRole("radio", { name: "시스템" }));
+		await waitFor(async () => expect(await transport.commands.appSettingsGetV1()).toMatchObject({ theme: "white", colorMode: "system" }));
 	});
 
 	it("저장에 실패하면 원래대로 돌리고 알린다", async () => {
@@ -159,10 +166,11 @@ describe("앱 뼈대", () => {
 		vi.spyOn(transport.commands, "appSettingsSetV1").mockRejectedValue({ code: "SETTINGS_SAVE_FAILED", message: "disk full" });
 		history.replaceState(null, "", "#/settings/theme");
 		render(App, { transport });
-		await fireEvent.click(await screen.findByRole("radio", { name: "흰 배경" }));
+		await fireEvent.click(await screen.findByRole("button", { name: "테마: 버터" }));
+		await fireEvent.click(screen.getByRole("option", { name: "흰 배경" }));
 		expect(await screen.findByRole("alert")).toHaveTextContent("SETTINGS_SAVE_FAILED");
 		expect(document.documentElement.dataset.theme).toBe("butter");
-		expect(screen.getByRole("radio", { name: "버터" })).toBeChecked();
+		expect(screen.getByRole("button", { name: "테마: 버터" })).toBeInTheDocument();
 	});
 
 	it("설정은 목록부터 보이고, 낱말로 찾아 들어갔다가 뒤로 나온다", async () => {
@@ -184,11 +192,11 @@ describe("앱 뼈대", () => {
 		history.replaceState(null, "", "#/settings");
 		render(App, { transport: createMockTransport() });
 		await fireEvent.click(await screen.findByRole("link", { name: "테마" }));
-		expect(await screen.findByRole("radio", { name: "흰 배경" })).toBeInTheDocument();
+		expect(await screen.findByRole("radiogroup", { name: "시스템 테마" })).toBeInTheDocument();
 		expect(screen.queryByRole("navigation", { name: "설정 목록" })).toBeNull();
 		await fireEvent.click(screen.getByRole("button", { name: "뒤로" }));
 		expect(await screen.findByRole("navigation", { name: "설정 목록" })).toBeInTheDocument();
-		expect(screen.queryByRole("radio", { name: "흰 배경" })).toBeNull();
+		expect(screen.queryByRole("radiogroup", { name: "시스템 테마" })).toBeNull();
 	});
 
 	describe("폰에서 밀기", () => {
@@ -525,11 +533,11 @@ describe("앱 뼈대", () => {
 			expect(main.getByRole("button", { name: "이어 가기" })).toBeInTheDocument();
 		});
 
-		it("AI의 생각은 쓰는 동안 펼쳐지고, 다 쓰면 접힌 채 남는다", async () => {
+		it("AI의 생각은 쓰는 동안에도 다 쓴 뒤에도 접혀 있고, 누르면 펼쳐진다", async () => {
 			const { main, say } = await open();
 			await say("생각해 봐");
 			await fireEvent.click(main.getByRole("button", { name: "보내기" }));
-			expect((await main.findByText("생각하는 중")).closest("details")).toHaveAttribute("open");
+			expect((await main.findByText("생각하는 중")).closest("details")).not.toHaveAttribute("open");
 			const done = await main.findByText("4초 동안 생각함");
 			expect(done.closest("details")).not.toHaveAttribute("open");
 			expect(main.queryByText("생각하는 중")).toBeNull();
@@ -1931,9 +1939,9 @@ describe("앱 뼈대", () => {
 			expect(await side.findByText("입구 앞")).toBeInTheDocument();
 		});
 
-		it("메시지 스타일과 프로필 모양은 대화 설정에서 고르고, 일코 모드에서는 테마를 따른다", async () => {
+		it("메시지 스타일과 프로필 모양은 테마 설정에서 고르고, 일코 모드에서는 테마를 따른다", async () => {
 			const transport = createMockTransport();
-			history.replaceState(null, "", "#/settings/chat");
+			history.replaceState(null, "", "#/settings/theme");
 			render(App, { transport });
 			const sample = await screen.findByRole("group", { name: "미리보기" });
 			await fireEvent.change(screen.getByRole("combobox", { name: "메시지 스타일" }), { target: { value: "card" } });
@@ -1941,7 +1949,6 @@ describe("앱 뼈대", () => {
 			await waitFor(() => expect(document.documentElement).toHaveAttribute("data-messages", "card"));
 			await waitFor(() => expect(sample.querySelectorAll("[data-part=message-face]")).toHaveLength(1));
 			expect((await transport.commands.appSettingsGetV1()).messageLook).toMatchObject({ style: "card", characterFace: "none", personaFace: "circle" });
-			await setting("일반");
 			await fireEvent.click(await screen.findByRole("switch", { name: "일코 모드" }));
 			await waitFor(() => expect(document.documentElement).toHaveAttribute("data-messages", "bubble"));
 		});
@@ -1967,7 +1974,7 @@ describe("앱 뼈대", () => {
 
 	describe("내 테마", () => {
 		async function gallery() {
-			history.replaceState(null, "", "#/settings/theme");
+			history.replaceState(null, "", "#/settings/theme/gallery");
 			const transport = createMockTransport();
 			render(App, { transport });
 			const choose = async (theme: string, item: string) => {
@@ -2020,7 +2027,7 @@ describe("앱 뼈대", () => {
 	});
 
 	it("일코 모드를 켜면 고른 테마로 바뀌고, 끄면 쓰던 테마로 돌아온다", async () => {
-		history.replaceState(null, "", "#/settings/general");
+		history.replaceState(null, "", "#/settings/theme");
 		const transport = createMockTransport();
 		await transport.commands.libraryUpsertV1({ id: "t-work", kind: "theme", name: "업무", scope: "global", enabled: true, sortOrder: 0, dataJson: JSON.stringify({ light: {}, dark: {} }) });
 		render(App, { transport });
@@ -2048,6 +2055,15 @@ describe("앱 뼈대", () => {
 		await fireEvent.input(await screen.findByRole("slider", { name: "글자 크기 (%)" }), { target: { value: "120" } });
 		await waitFor(async () => expect((await transport.commands.appSettingsGetV1()).textLook.size).toBe(120), { timeout: 2000 });
 		expect(document.documentElement.style.getPropertyValue("--text-story")).toContain("var(--font-16) * 1.2");
+		// The font of the text is one of the fonts, not a second choice beside them.
+		expect(screen.queryByRole("radiogroup", { name: "글꼴" })).toBeNull();
+		await fireEvent.click(screen.getByRole("button", { name: /^이야기 본문:/ }));
+		await fireEvent.click(screen.getByRole("option", { name: "명조" }));
+		await waitFor(() => expect(document.documentElement.style.getPropertyValue("--font-story")).toBe("var(--font-serif)"));
+		expect((await transport.commands.appSettingsGetV1()).textLook).toMatchObject({ size: 120, serif: true });
+		await fireEvent.click(screen.getByRole("button", { name: "이야기 본문: 명조" }));
+		await fireEvent.click(screen.getByRole("option", { name: "테마 글꼴" }));
+		await waitFor(() => expect(document.documentElement.style.getPropertyValue("--font-story")).toBe(""));
 	});
 
 	it("프롬프트 설정에서 프리셋을 만들고 고치고 지운다", async () => {

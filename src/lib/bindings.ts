@@ -2937,22 +2937,14 @@ export type ReasoningFormatV1_Serialize = {
 export type ReasoningSettingsV1 = ReasoningSettingsV1_Serialize | ReasoningSettingsV1_Deserialize;
 
 export type ReasoningSettingsV1_Deserialize = {
-	view?: ReasoningViewV1,
 	/**  By the name of the model. Others are recognized by themselves. */
 	formats?: { [key in string]: ReasoningFormatV1_Deserialize },
 };
 
 export type ReasoningSettingsV1_Serialize = {
-	view: ReasoningViewV1,
 	/**  By the name of the model. Others are recognized by themselves. */
 	formats: { [key in string]: ReasoningFormatV1_Serialize },
 };
-
-export type ReasoningViewV1 = 
-/**  Open while it is written, folded once the reply is there. */
-"fold" | "closed" | 
-/**  Neither shown nor kept. */
-"hidden";
 
 export type RegexPreviewInputV1 = RegexPreviewInputV1_Serialize | RegexPreviewInputV1_Deserialize;
 

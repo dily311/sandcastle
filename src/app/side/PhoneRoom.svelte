@@ -307,7 +307,7 @@
 			{ label: t("entry.copy"), icon: "copy", run: () => copy(stripTags(event.body)) },
 			{ label: t("entry.edit"), icon: "edit", disabled: room.writing, run: () => ((edited = event.body), (editing = event)) },
 			...(room.lastReply?.seq === event.seq ? [{ label: t("phone.again"), icon: "refresh" as const, disabled: !ready, run: () => void room.act("regenerate") }] : []),
-			...(thought && app.settings?.reasoning.view !== "hidden" ? [{ label: t("thoughts.title"), icon: "book" as const, run: () => (thinking = thought.text) }] : []),
+			...(thought ? [{ label: t("thoughts.title"), icon: "book" as const, run: () => (thinking = thought.text) }] : []),
 			...(media?.translation.enabled ? [{ label: t(translated.has(key) ? "entry.original" : "entry.translate"), icon: "translate" as const, run: () => translate(event) }] : []),
 			...(media?.speech.enabled ? [{ label: t(speaking ? "entry.quiet" : "entry.speak"), icon: "speaker" as const, run: () => (speaking ? app.speech.stop() : void app.speech.say(playback, translated.get(key) ?? stripTags(event.body), event.actorId, { storyId: story.id, channel: thread.channel })) }] : []),
 			{ label: t("entry.delete"), icon: "trash", danger: true, separated: true, disabled: room.writing, run: async () => (await room.remove([event.seq]), app.touch()) },

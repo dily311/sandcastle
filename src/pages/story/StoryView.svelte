@@ -290,14 +290,14 @@
 			{#if replies}{#key replies.rev}<Swipes storyId={story.id} event={replies} onselect={i => timeline.swipe(replies, i)} />{/key}{/if}
 			{#if timeline.live !== null}
 				<Speaker person={writer} aria-label={t("story.writing")} aria-busy="true">
-						{#if timeline.liveThought}<Thoughts text={timeline.liveThought} ms={null} open={app.settings?.reasoning.view === "fold"} />{/if}
+						{#if timeline.liveThought}<Thoughts text={timeline.liveThought} ms={null} />{/if}
 						{#if timeline.liveNodes}<Rendered nodes={timeline.liveNodes} />{:else if timeline.live}<Markdown text={timeline.live} />{:else if !timeline.liveThought}<p class="waiting" role="status"><span class="sr-only">{t("story.writing")}</span><i></i><i></i><i></i></p>{/if}
 				</Speaker>
 			{:else if timeline.stopped && !reading}
 				{@const { status, error, text, thought, act } = timeline.stopped}
 				<section class="stopped" role="group" aria-label={t("story.stopped")}>
 					<span class="close"><IconButton icon="close" label={t("common.close")} onclick={() => timeline.dismiss()} /></span>
-					{#if text || thought}<Speaker person={writer}>{#if thought}<Thoughts text={thought} ms={0} open={!text} />{/if}{#if text}<Markdown {text} />{/if}</Speaker>{/if}
+					{#if text || thought}<Speaker person={writer}>{#if thought}<Thoughts text={thought} ms={0} />{/if}{#if text}<Markdown {text} />{/if}</Speaker>{/if}
 					<p role="status">{status === "failed" ? `${t("story.failed")} ${explain(error)}` : t(status === "interrupted" ? "story.interrupted" : "story.stopped")}</p>
 					<div>
 						{#if text && timeline.stopped.keep}<Button onclick={() => timeline.keep()}>{t("story.keep")}</Button>{/if}

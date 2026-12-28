@@ -166,16 +166,6 @@ impl Default for PromptFormatsV1 {
     }
 }
 
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
-#[serde(rename_all = "snake_case")]
-pub enum ReasoningViewV1 {
-    /// Open while it is written, folded once the reply is there.
-    #[default]
-    Fold,
-    Closed,
-    /// Neither shown nor kept.
-    Hidden,
-}
 /// What a model writes around its reasoning, when it is none of the tags the app knows.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase", default)]
@@ -186,7 +176,6 @@ pub struct ReasoningFormatV1 {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase", default)]
 pub struct ReasoningSettingsV1 {
-    pub view: ReasoningViewV1,
     /// By the name of the model. Others are recognized by themselves.
     pub formats: BTreeMap<String, ReasoningFormatV1>,
 }

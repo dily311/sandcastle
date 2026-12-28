@@ -987,7 +987,6 @@ async fn generate_once(
 ) -> Result<Reply, p::ProviderCallError> {
     let seed = (prepared.snapshot.spec.channel == "scene").then_some(previous.unwrap_or_default());
     let mut filter = tavern::SceneStreamFilter::new(prepared.reasoning.reader(&prepared.request.model), seed);
-    let shown_thoughts = prepared.request.show_thoughts;
     let mut total = 0usize;
     let mut overflow = false;
     let stream_cancel = ctx.cancel_token().child_token();
@@ -1027,11 +1026,7 @@ async fn generate_once(
         }
         chunks = chunks.saturating_add(1);
         if last.is_none_or(|t: std::time::Instant| t.elapsed().as_millis() >= 50) {
-            let thought = if shown_thoughts {
-                ending(&filter.thought()).to_owned()
-            } else {
-                String::new()
-            };
+            let thought = ending(&filter.thought()).to_owned();
             let shown = tavern::strip_variables(filter.visible());
             if !shown.is_empty() {
                 written.send_replace(shown.clone());
@@ -1062,10 +1057,8 @@ async fn generate_once(
     }?;
     let thought = ending(&filter.thought()).to_owned();
     let unanswered = async |thought: String| {
-        if shown_thoughts {
-            ctx.report_progress(chunks, Some(chunks), thought.clone());
-            let _ = ctx.save_checkpoint(thought).await;
-        }
+        ctx.report_progress(chunks, Some(chunks), thought.clone());
+        let _ = ctx.save_checkpoint(thought).await;
         Reply {
             trim_prev_bytes: 0,
             text: String::new(),
@@ -1105,7 +1098,7 @@ async fn generate_once(
             billing_certainty: p::BillingCertainty::Uncertain,
         });
     }
-    let reasoning = (shown_thoughts && !thought.is_empty()).then(|| Reasoning {
+    let reasoning = (!thought.is_empty()).then(|| Reasoning {
         text: thought.clone(),
         ms: thought_for.unwrap_or_else(|| began.elapsed()).as_millis() as u64,
     });

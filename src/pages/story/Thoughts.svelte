@@ -2,8 +2,8 @@
 	import { t } from "$/i18n/index.svelte";
 	import Icon from "$/ui/Icon.svelte";
 
-	/** What the model thought before it answered. `ms` is null while it is still written. */
-	let { text, ms, open = false }: { text: string; ms: number | null; open?: boolean } = $props();
+	/** What the model thought before it answered. `ms` is null while it is still written. Folded until someone opens it. */
+	let { text, ms }: { text: string; ms: number | null } = $props();
 	const seconds = $derived(ms === null ? 0 : Math.round(ms / 1000));
 	const title = $derived(ms === null ? t("thoughts.now") : seconds ? t("thoughts.took", { seconds: String(seconds) }) : t("thoughts.title"));
 	/** The newest words stay in sight until someone scrolls away from them. */
@@ -13,7 +13,7 @@
 	};
 </script>
 
-<details {open}>
+<details>
 	<summary><Icon name="down" small />{title}</summary>
 	<p {@attach follow}>{text}</p>
 </details>
