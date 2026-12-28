@@ -509,6 +509,7 @@ fn generation_spec(e: &q::Event) -> s::Result<GenerateTaskSpecV1> {
         thinking_level: None,
         narrator: None,
         attachments: vec![],
+        user_message_request_id: None,
         group_secret_filter: false,
     })
     .map_err(|_| s::INVALID)
@@ -627,6 +628,19 @@ impl ProactiveDeliverExecutor {
         };
         let amount = usage.and_then(|u| prepared.pricing.settle(&u).ok());
         let snapshot = prepared.snapshot;
+        let scripts = if unanswered || ctx.is_cancelled() {
+            None
+        } else {
+            let input = crate::script_runtime::ReplyInput {
+                spec: snapshot.spec.clone(),
+                viewers: snapshot.viewers.clone(),
+                kind: crate::script_runtime::ReplyKind::New(format!("gen:{}", ctx.attempt_id)),
+                reply_text: text.clone(),
+                added_text: text.clone(),
+                projection: None,
+            };
+            crate::script_runtime::after_reply(store, input).await
+        };
         ctx.hit_failpoint("before_proactive_finalize");
         let _guard = store.coordinator.lock(coord).await;
         let cancel = ctx.is_cancelled();
@@ -667,6 +681,7 @@ impl ProactiveDeliverExecutor {
                     }
                     Ok(()) => snapshot.conflict(tx)?.0,
                 };
+                let current = reason.is_none() && scripts.as_ref().is_some_and(|s| s.current(tx));
                 let seq = if reason.is_none() {
                     s::ensure_thread(tx, &e.story, &e.channel, &e.audience)?;
                     let mut told = event(&snapshot.spec, text, Some(&attempt));
@@ -681,7 +696,11 @@ impl ProactiveDeliverExecutor {
                     None
                 };
                 let delivered = seq.is_some();
-                complete(tx, &e, &attempt, seq, reason, settled.unwrap_or(0)).map(|res| Some((res, delivered)))
+                let result = complete(tx, &e, &attempt, seq, reason, settled.unwrap_or(0))?;
+                if let (Some(scripts), Some(seq)) = (scripts, seq) {
+                    scripts.apply(tx, current, hook.as_ref(), &e.story, seq)?;
+                }
+                Ok(Some((result, delivered)))
             })
             .await?;
         match result {

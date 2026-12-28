@@ -88,13 +88,34 @@ fn flag(meta: &serde_json::Value, key: &str) -> bool {
 
 /// Replays the changes the reader may see, in story order.
 pub fn replay_for_viewers(tx: &Tx<'_>, story: &str, panels: &[Panel], scope: VisibilityScope<'_>, upto: Option<i64>) -> s::Result<Replay> {
+    replay_for_viewers_with_swipe_override(tx, story, panels, scope, upto, None)
+}
+
+/// As if `swipe` were the event at its place. Nothing is written.
+pub fn replay_for_viewers_with_swipe_override(
+    tx: &Tx<'_>,
+    story: &str,
+    panels: &[Panel],
+    scope: VisibilityScope<'_>,
+    upto: Option<i64>,
+    swipe: Option<&s::EventRecord>,
+) -> s::Result<Replay> {
     let sight = sight(tx, story, scope)?;
     let mut state = VariableState::new(panels.iter().map(|p| &p.data));
     let mut steps = vec![];
     let mut origins = std::collections::BTreeMap::<String, Origin>::new();
     let mut seen = std::collections::BTreeMap::new();
     let mut credited_days = std::collections::BTreeSet::new();
-    for e in s::events_mentioning(tx, story, MENTIONS, upto.unwrap_or(i64::MAX), &sight)? {
+    let upto = upto.unwrap_or(i64::MAX);
+    let mut events = s::events_mentioning(tx, story, MENTIONS, upto, &sight)?;
+    if let Some(swipe) = swipe.filter(|e| e.seq <= upto) {
+        events.retain(|e| e.seq != swipe.seq);
+        if sight.sees(swipe) {
+            let at = events.partition_point(|e| e.seq < swipe.seq);
+            events.insert(at, swipe.clone());
+        }
+    }
+    for e in events {
         let meta: serde_json::Value = serde_json::from_str(&e.meta_json).unwrap_or_default();
         let mut setters = if flag(&meta, "literalDraft") || flag(&meta, "scriptNarrate") {
             vec![]

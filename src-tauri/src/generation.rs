@@ -25,6 +25,8 @@ mod tests;
 
 #[path = "generation_actions.rs"]
 pub(crate) mod actions;
+#[path = "generation_held.rs"]
+pub(crate) mod held;
 #[path = "memory_jobs.rs"]
 pub(crate) mod memory_jobs;
 #[path = "proactive.rs"]
@@ -163,6 +165,7 @@ fn validate(mut spec: GenerateTaskSpecV1) -> Result<GenerateTaskSpecV1, IpcError
     spec.speaker_ids = ids(spec.speaker_ids)?;
     spec.audience_ids = ids(spec.audience_ids)?;
     spec.user_actor_id = normalize_optional_id(spec.user_actor_id);
+    spec.user_message_request_id = normalize_optional_id(spec.user_message_request_id);
     spec.model_override = normalize_optional_id(spec.model_override);
     spec.thinking_level = normalize_optional_id(spec.thinking_level);
     spec.user_message_body = spec.user_message_body.map(content).transpose()?;
@@ -230,7 +233,7 @@ fn ensure(tx: &Tx<'_>, spec: &GenerateTaskSpecV1) -> s::Result<(String, Option<i
     let mut effective = spec.clone();
     let mut seq = None;
     if let Some(body) = &spec.user_message_body {
-        let (story_id, user) = s::ensure_user_event(tx, &spec.request_id, event(spec, body.clone(), None))?;
+        let (story_id, user) = s::ensure_user_event(tx, spec.effective_user_message_request_id(), event(spec, body.clone(), None))?;
         effective.story_id = story_id;
         seq = Some(user.seq);
     }
@@ -248,7 +251,7 @@ pub async fn admit(store: &StoryStore, mgr: &Arc<TaskManager>, spec: GenerateTas
         .execute_read(move |tx| {
             let pinned = fence.pinned(tx)?;
             if check.user_message_body.is_some() {
-                if let Some((story, existing)) = s::find_user_event_for_request(tx, &check.story_id, &check.request_id)? {
+                if let Some((story, existing)) = s::find_user_event_for_request(tx, &check.story_id, check.effective_user_message_request_id())? {
                     if s::literal_draft(&existing.meta_json) != check.user_message_literal {
                         return Err(s::INVALID);
                     }
@@ -479,7 +482,13 @@ impl GenerationSnapshot {
         };
         Ok((reason, seq))
     }
-    fn commit(mut self, tx: &Tx<'_>, completion: Completion) -> s::Result<(String, bool)> {
+    fn commit(
+        mut self,
+        tx: &Tx<'_>,
+        completion: Completion,
+        scripts: Option<crate::script_runtime::ReplyScripts>,
+        hook: &dyn s::EventMutationHook,
+    ) -> s::Result<(String, bool)> {
         let Completion {
             task,
             attempt,
@@ -521,8 +530,9 @@ impl GenerationSnapshot {
         let settled_microusd = amount.to_string();
         let committed;
         let held;
+        let current = conflict.is_none() && scripts.as_ref().is_some_and(|s| s.current(tx));
         let (payload, target) = if let Some(reason) = conflict {
-            held = s::insert_held_draft(tx, &attempt, &event, reason, self.latest_channel_seq, seq)?;
+            held = s::insert_held_draft(tx, &attempt, &event, reason, self.latest_channel_seq, seq, s::HeldMode::REPLY)?;
             (
                 GenerateOutcomePayloadV1::HeldDraft {
                     draft_id: held.clone(),
@@ -530,7 +540,7 @@ impl GenerationSnapshot {
                     settled_microusd,
                     prefix_hash,
                 },
-                s::GenerationTarget::Draft(&held),
+                s::GenerationTarget::Held(&held),
             )
         } else {
             committed = s::append_event(tx, event)?;
@@ -550,14 +560,23 @@ impl GenerationSnapshot {
         let result = serde_json::to_string(&payload).map_err(|_| s::INVALID)?;
         for (i, d) in authorized.into_iter().enumerate() {
             let draft = match &target {
-                s::GenerationTarget::Draft(id) => Some(*id),
+                s::GenerationTarget::Held(id) => Some(*id),
                 _ => None,
             };
             d.save(tx, &self.spec.story_id, draft, i)?;
         }
         let is_committed = matches!(target, s::GenerationTarget::Event(_));
         memory_core::recall::record(tx, &target, &self.recall.used_memories)?;
+        let claim = if is_committed { "committed" } else { "held" };
+        s::claim_generation_group(tx, &task, &self.spec.story_id, &task, &attempt, claim)?;
+        let kept = match &target {
+            s::GenerationTarget::Event(e) => Some((e.story_id.clone(), e.seq)),
+            _ => None,
+        };
         s::insert_receipt(tx, &task, &self.spec.request_id, &attempt, target, &result)?;
+        if let (Some(scripts), Some((story, seq))) = (scripts, kept) {
+            scripts.apply(tx, current, hook, &story, seq)?;
+        }
         Ok((result, is_committed))
     }
 }
@@ -628,7 +647,8 @@ impl GenerateTaskExecutor {
                 }
                 fence.check(tx)?;
                 if let Some((source, seq)) = &route {
-                    let (resolved, event) = s::find_user_event_for_request(tx, &source.story_id, &source.request_id)?.ok_or(s::INVALID)?;
+                    let (resolved, event) =
+                        s::find_user_event_for_request(tx, &source.story_id, source.effective_user_message_request_id())?.ok_or(s::INVALID)?;
                     if s::literal_draft(&event.meta_json) != source.user_message_literal
                         || resolved != story
                         || Some(event.seq) != *seq
@@ -678,6 +698,19 @@ impl GenerateTaskExecutor {
         let Prepared { snapshot, pricing, .. } = prepared;
         let settled = usage.and_then(|u| pricing.settle(&u).ok().map(|amount| (u, amount)));
         let (usage, amount) = settled.map_or((None, estimate), |(u, n)| (Some(u), n));
+        let scripts = if unanswered || ctx.is_cancelled() {
+            None
+        } else {
+            let input = crate::script_runtime::ReplyInput {
+                spec: snapshot.spec.clone(),
+                viewers: snapshot.viewers.clone(),
+                kind: crate::script_runtime::ReplyKind::New(format!("gen:{}", ctx.attempt_id)),
+                reply_text: text.clone(),
+                added_text: text.clone(),
+                projection: None,
+            };
+            crate::script_runtime::after_reply(store, input).await
+        };
         ctx.hit_failpoint("before_generation_finalize");
         let _guard = store.coordinator.lock(&task.id).await;
         if ctx.is_cancelled() {
@@ -708,7 +741,10 @@ impl GenerateTaskExecutor {
         let auto_channel = snapshot.spec.channel.clone();
         let auto_profile = snapshot.spec.profile_id.clone();
         let auto_model = snapshot.spec.model_override.clone();
-        let (result, committed) = db.execute_control_write(move |tx| snapshot.commit(tx, completion)).await?;
+        let hook = store.hook.clone();
+        let (result, committed) = db
+            .execute_control_write(move |tx| snapshot.commit(tx, completion, scripts, hook.as_ref()))
+            .await?;
         ctx.hit_failpoint("after_generation_receipt");
         ctx.finalize_completed_now(result).await.map_err(|e| Domain(e.code()))?;
         if committed {

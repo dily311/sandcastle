@@ -64,7 +64,8 @@ pub fn record(
                 ])?;
             }
         }
-        GenerationTarget::Draft(id) => {
+        GenerationTarget::Draft(_) => {}
+        GenerationTarget::Held(id) => {
             let mut stmt =
                 tx.prepare_cached("INSERT INTO held_draft_memory_usages VALUES(?,?,?,?,?,?)")?;
             for u in used.iter().filter(|u| u.memory_kind != "event") {
@@ -108,6 +109,40 @@ fn format_event_label(actor_name: Option<&str>, body: &str, max_chars: usize) ->
     } else {
         head
     }
+}
+
+/// What a held reply recalled, raw conversation included.
+pub fn used_for_held(tx: &Transaction<'_>, draft: &s::HeldDraft) -> Result<Vec<UsedMemoryRef>> {
+    let mut stmt = tx.prepare_cached(
+        "SELECT position,memory_kind,memory_id,label,story_date FROM held_draft_memory_usages
+         WHERE draft_id=? ORDER BY position",
+    )?;
+    let rows = stmt.query_map([&draft.id], |r| {
+        Ok(UsedMemoryRef {
+            position: r.get(0)?,
+            memory_kind: r.get(1)?,
+            memory_id: r.get(2)?,
+            label: r.get(3)?,
+            story_date: r.get(4)?,
+        })
+    })?;
+    let mut out: Vec<UsedMemoryRef> = rows.collect::<rusqlite::Result<_>>()?;
+    let meta: serde_json::Value = serde_json::from_str(&draft.meta_json).unwrap_or_default();
+    for seq in meta["recalled"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(serde_json::Value::as_i64)
+    {
+        out.push(UsedMemoryRef {
+            position: out.last().map_or(0, |u| u.position + 1),
+            memory_kind: "event".into(),
+            memory_id: seq.to_string(),
+            label: String::new(),
+            story_date: String::new(),
+        });
+    }
+    Ok(out)
 }
 
 pub fn used_for_event(tx: &Transaction<'_>, story: &str, seq: i64) -> Result<Vec<UsedMemoryRef>> {

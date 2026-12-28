@@ -41,6 +41,10 @@ export const commands = {
 	generateStartV1: (input: StartGenerateInputV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<TaskSubmitResultV1_Serialize>("generate_start_v1", { input }, options),
 	generateListHeldDraftsV1: (storyId: string, includeResolved: boolean, options?: InvokeOptions) => __TAURI_INVOKE<HeldDraftV1_Serialize[]>("generate_list_held_drafts_v1", { storyId, includeResolved }, options),
 	generateResolveHeldDraftV1: (draftId: string, action: HeldDraftActionV1, expectedVisibilityEpoch: string | null, expectedRestoreGeneration: string | null, options?: InvokeOptions) => __TAURI_INVOKE<ResolveHeldDraftResultV1_Serialize>("generate_resolve_held_draft_v1", { draftId, action, expectedVisibilityEpoch, expectedRestoreGeneration }, options),
+	/**  Paid drafts of this room the writing box has not taken yet, whatever happened to the task list. */
+	storyPendingDraftsV1: (storyId: string, channel: string, options?: InvokeOptions) => __TAURI_INVOKE<PendingDraftV1[]>("story_pending_drafts_v1", { storyId, channel }, options),
+	/**  The writing box has the draft, or the person let it go. */
+	storyAckDraftV1: (requestId: string, expectedVisibilityEpoch: string, expectedRestoreGeneration: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("story_ack_draft_v1", { requestId, expectedVisibilityEpoch, expectedRestoreGeneration }, options),
 	generateListCacheDiagnosticsV1: (storyId: string, limit: number, options?: InvokeOptions) => __TAURI_INVOKE<CacheDiagnosticV1_Serialize[]>("generate_list_cache_diagnostics_v1", { storyId, limit }, options),
 	providerListModelsV1: (profileId: string, options?: InvokeOptions) => __TAURI_INVOKE<string[]>("provider_list_models_v1", { profileId }, options),
 	tavernImportV1: (input: TavernImportInputV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<TavernImportResultV1_Serialize>("tavern_import_v1", { input }, options),
@@ -481,6 +485,8 @@ export type AsideInputV1_Deserialize = {
 	/**  What the caller last saw of who may see what. A change since stops the call. */
 	expectedVisibilityEpoch?: string | null,
 	expectedRestoreGeneration?: string | null,
+	/**  The same request sent again gets the same words back, and is paid for once. */
+	requestId?: string | null,
 };
 
 export type AsideInputV1_Serialize = {
@@ -496,6 +502,8 @@ export type AsideInputV1_Serialize = {
 	/**  What the caller last saw of who may see what. A change since stops the call. */
 	expectedVisibilityEpoch?: string,
 	expectedRestoreGeneration?: string,
+	/**  The same request sent again gets the same words back, and is paid for once. */
+	requestId?: string,
 };
 
 export type AssetImportZipInputV1 = {
@@ -1398,7 +1406,17 @@ export type GenerateActionModeV1_Deserialize = { mode: "regenerate"; targetEvent
 export type GenerateActionModeV1_Serialize = { mode: "regenerate"; targetEventSeq: string } | { mode: "continue"; targetEventSeq: string } | { mode: "ghostwrite"; hint: string | null } | { mode: "utility_gen"; prompt: string; raw: boolean };
 
 /**  JSON payload serialized into `TaskRecordV1.resultText` upon `generate_action_v1` completion. */
-export type GenerateActionOutcomePayloadV1 = { outcome: "swipeAppended"; eventUid: string; eventSeq: string; swipeIndex: number; settledMicrousd: string } | { outcome: "continued"; eventUid: string; eventSeq: string; appendedChars: number; settledMicrousd: string } | { outcome: "draft"; text: string; settledMicrousd: string };
+export type GenerateActionOutcomePayloadV1 = GenerateActionOutcomePayloadV1_Serialize | GenerateActionOutcomePayloadV1_Deserialize;
+
+/**  JSON payload serialized into `TaskRecordV1.resultText` upon `generate_action_v1` completion. */
+export type GenerateActionOutcomePayloadV1_Deserialize = { outcome: "swipeAppended"; eventUid: string; eventSeq: string; swipeIndex: number; settledMicrousd: string } | { outcome: "continued"; eventUid: string; eventSeq: string; appendedChars: number; settledMicrousd: string } | { outcome: "draft"; text: string; settledMicrousd: string; storyId?: string | null } | 
+/**  Paid for, but the story changed meanwhile. It waits for the person. */
+{ outcome: "held"; draftId: string; conflictReason: string; settledMicrousd: string };
+
+/**  JSON payload serialized into `TaskRecordV1.resultText` upon `generate_action_v1` completion. */
+export type GenerateActionOutcomePayloadV1_Serialize = { outcome: "swipeAppended"; eventUid: string; eventSeq: string; swipeIndex: number; settledMicrousd: string } | { outcome: "continued"; eventUid: string; eventSeq: string; appendedChars: number; settledMicrousd: string } | { outcome: "draft"; text: string; settledMicrousd: string; storyId?: string } | 
+/**  Paid for, but the story changed meanwhile. It waits for the person. */
+{ outcome: "held"; draftId: string; conflictReason: string; settledMicrousd: string };
 
 /**  JSON payload serialized into `TaskRecordV1.resultText` upon `generate_v1` completion. */
 export type GenerateOutcomePayloadV1 = { outcome: "committed"; eventUid: string; eventSeq: string; settledMicrousd: string; prefixHash: string } | { outcome: "heldDraft"; draftId: string; conflictReason: string; settledMicrousd: string; prefixHash: string };
@@ -1473,7 +1491,13 @@ export type HealthSnapshotV1_Serialize = {
 	lastHeartbeatMs: string,
 };
 
-export type HeldDraftActionV1 = "commit_anyway" | "discard";
+export type HeldDraftActionV1 = "commit_anyway" | 
+/**  Shows again the try the continuation was written for, then continues it. */
+"switch_to_original_swipe_and_continue" | 
+/**  Keeps a held regeneration or continuation as a reply of its own. */
+"commit_as_new_reply" | "discard";
+
+export type HeldDraftModeV1 = "reply" | "regenerate" | "continue";
 
 export type HeldDraftStatusV1 = "pending" | "committed" | "discarded";
 
@@ -1493,6 +1517,11 @@ export type HeldDraftV1_Deserialize = {
 	status: HeldDraftStatusV1,
 	createdAtMs: string,
 	resolvedAtMs?: string | null,
+	actionMode?: HeldDraftModeV1,
+	/**  The reply a held regeneration or continuation was for. */
+	targetEventSeq?: string | null,
+	/**  The try that was showing when a held continuation began. */
+	originalSwipeIndex?: number | null,
 };
 
 export type HeldDraftV1_Serialize = {
@@ -1509,6 +1538,11 @@ export type HeldDraftV1_Serialize = {
 	status: HeldDraftStatusV1,
 	createdAtMs: string,
 	resolvedAtMs: string | null,
+	actionMode: HeldDraftModeV1,
+	/**  The reply a held regeneration or continuation was for. */
+	targetEventSeq: string | null,
+	/**  The try that was showing when a held continuation began. */
+	originalSwipeIndex: number | null,
 };
 
 export type HostCastFromLorebookInputV1 = {
@@ -2373,6 +2407,17 @@ export type PageAskV1_Serialize = {
 	cursor: string | null,
 	/**  200 at most. */
 	limit: number,
+};
+
+/**  A paid ghostwrite or `/gen` text that has not reached the writing box yet. */
+export type PendingDraftV1 = {
+	requestId: string,
+	taskId: string,
+	storyId: string,
+	channel: string,
+	text: string,
+	settledMicrousd: string,
+	createdAtMs: string,
 };
 
 export type PeopleFilterV1 = PeopleFilterV1_Serialize | PeopleFilterV1_Deserialize;
@@ -3487,6 +3532,8 @@ export type StartGenerateInputV1_Deserialize = {
 	/**  What the caller last saw of who may see what. Admission pins what holds then. */
 	expectedVisibilityEpoch?: string | null,
 	expectedRestoreGeneration?: string | null,
+	/**  The request that first sent the person's message. A retry keeps it, so the message is written once. */
+	userMessageRequestId?: string | null,
 };
 
 export type StartGenerateInputV1_Serialize = {
@@ -3511,6 +3558,8 @@ export type StartGenerateInputV1_Serialize = {
 	/**  What the caller last saw of who may see what. Admission pins what holds then. */
 	expectedVisibilityEpoch?: string,
 	expectedRestoreGeneration?: string,
+	/**  The request that first sent the person's message. A retry keeps it, so the message is written once. */
+	userMessageRequestId?: string,
 };
 
 export type StartMemoryCompressInputV1 = StartMemoryCompressInputV1_Serialize | StartMemoryCompressInputV1_Deserialize;

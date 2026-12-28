@@ -5,6 +5,7 @@
 //! - `UtilityGen`: `/gen` (story-aware) or `/genraw` (raw prompt) utility generation (0 events committed)
 
 use super::*;
+use crate::script_runtime::{self as scripts, ReplyInput, ReplyKind, ReplyScripts, TargetEventBinding};
 use ipc::{
     phase1_commands::{decimal, invalid, normalize_optional_id, provider_error, required},
     stage12_contract::{GenerateActionInputV1, GenerateActionModeV1, GenerateActionOutcomePayloadV1},
@@ -73,17 +74,44 @@ fn validate_action(mut spec: GenerateActionInputV1) -> Result<GenerateActionInpu
     Ok(spec)
 }
 
-fn authorize_action(tx: &Tx<'_>, spec: &GenerateActionInputV1) -> s::Result<()> {
-    let base = to_base_spec(spec);
-    authorize(tx, &base)?;
-    if let GenerateActionModeV1::Regenerate { target_event_seq } | GenerateActionModeV1::Continue { target_event_seq } = &spec.action {
-        let seq: i64 = target_event_seq.parse().map_err(|_| s::INVALID)?;
-        let target = s::authorize_event_access(tx, &spec.story_id, seq)?;
-        if target.deleted || target.purged || target.kind != "assistant" || s::literal_draft(&target.meta_json) || target.channel != spec.channel {
-            return Err(s::EVENT_NOT_FOUND);
+fn target_seq(spec: &GenerateActionInputV1) -> s::Result<Option<i64>> {
+    match &spec.action {
+        GenerateActionModeV1::Regenerate { target_event_seq } | GenerateActionModeV1::Continue { target_event_seq } => {
+            Ok(Some(target_event_seq.parse().map_err(|_| s::INVALID)?))
         }
+        _ => Ok(None),
     }
-    Ok(())
+}
+
+fn sorted(ids: &[String]) -> Vec<String> {
+    let mut ids = ids.to_vec();
+    ids.sort();
+    ids.dedup();
+    ids
+}
+
+/// A reply may be redone only by the same room and the same people, so nobody new reads
+/// what it set.
+pub(super) fn check_target(tx: &Tx<'_>, story: &str, channel: &str, audience: &[String], seq: i64) -> s::Result<(TargetEventBinding, s::EventRecord)> {
+    let target = s::authorize_event_access(tx, story, seq)?;
+    if target.deleted || target.purged || target.kind != "assistant" || s::literal_draft(&target.meta_json) || target.channel != channel {
+        return Err(s::EVENT_NOT_FOUND);
+    }
+    let mut effective = audience.to_vec();
+    if s::is_private_channel(channel) {
+        effective.extend(s::active_persona(tx, story)?);
+    }
+    if sorted(&effective) != sorted(&target.audience_ids) {
+        return Err(s::EVENT_NOT_FOUND);
+    }
+    TargetEventBinding::capture(tx, story, seq)
+}
+
+fn authorize_action(tx: &Tx<'_>, spec: &GenerateActionInputV1) -> s::Result<Option<(TargetEventBinding, s::EventRecord)>> {
+    authorize(tx, &to_base_spec(spec))?;
+    target_seq(spec)?
+        .map(|seq| check_target(tx, &spec.story_id, &spec.channel, &spec.audience_ids, seq))
+        .transpose()
 }
 
 pub(super) fn to_base_spec(spec: &GenerateActionInputV1) -> GenerateTaskSpecV1 {
@@ -105,6 +133,7 @@ pub(super) fn to_base_spec(spec: &GenerateActionInputV1) -> GenerateTaskSpecV1 {
         thinking_level: spec.thinking_level.clone(),
         narrator: spec.narrator.clone(),
         attachments: vec![],
+        user_message_request_id: None,
     }
 }
 
@@ -170,14 +199,14 @@ pub(super) async fn direct(store: &StoryStore, spec: &GenerateActionInputV1) -> 
 }
 
 /// Keeps what was thought with the reply on screen.
-fn think(tx: &Tx<'_>, hook: &dyn s::EventMutationHook, ev: s::EventRecord, reasoning: Option<Reasoning>, more: bool) -> s::Result<s::EventRecord> {
+pub(super) fn think(tx: &Tx<'_>, hook: &dyn s::EventMutationHook, ev: s::EventRecord, reasoning: Option<Reasoning>, more: bool) -> s::Result<s::EventRecord> {
     let Some(reasoning) = reasoning else { return Ok(ev) };
     let meta = reasoning.keep(&ev.meta_json, more)?;
     s::mutate_event(tx, hook, &ev.story_id, ev.seq, s::EventMutation::EditMeta(meta))
 }
 /// A continuation extends the current try. Regeneration starts a fresh one.
 /// Structured references live in rows and raw conversation references in event metadata.
-fn save_recall(
+pub(super) fn save_recall(
     tx: &Tx<'_>,
     hook: &dyn s::EventMutationHook,
     mut event: s::EventRecord,
@@ -207,6 +236,18 @@ fn save_recall(
     Ok(event)
 }
 
+/// What a finished regeneration or continuation keeps, and where.
+struct Outcome {
+    task: String,
+    attempt: String,
+    text: String,
+    reasoning: Option<Reasoning>,
+    amount: i64,
+    usage: Option<p::Usage>,
+    trim_prev_bytes: usize,
+    dispatches: Vec<tavern::SurfaceDispatch>,
+}
+
 impl GenerateActionExecutor {
     async fn run(&self, task: &TaskRecord, ctx: &TaskContext) -> s::Result<ExecutorOutcome> {
         let store = &self.0;
@@ -226,33 +267,20 @@ impl GenerateActionExecutor {
         }
         store.note_task_epoch(&task.id, super::spec_fence(&to_base_spec(&spec))?.visibility_epoch);
 
-        let previous = if let GenerateActionModeV1::Continue { target_event_seq } = &spec.action {
-            let seq = target_event_seq.parse().map_err(|_| s::INVALID)?;
-            let check = spec.clone();
-            Some(
-                db.execute_read(move |tx| {
-                    authorize_action(tx, &check)?;
-                    Ok(s::winner(tx, &check.story_id, seq)?.body)
-                })
-                .await?,
-            )
-        } else {
-            None
-        };
-        let direction = direct(store, &spec).await?;
-        let target_seq_val = match &spec.action {
-            GenerateActionModeV1::Regenerate { target_event_seq } | GenerateActionModeV1::Continue { target_event_seq } => {
-                Some(target_event_seq.parse::<i64>().map_err(|_| s::INVALID)?)
+        let bound = match target_seq(&spec)? {
+            Some(_) => {
+                let check = spec.clone();
+                Some(db.execute_read(move |tx| authorize_action(tx, &check)?.ok_or(s::INVALID)).await?)
             }
-            _ => None,
+            None => None,
         };
+        let continuing = matches!(spec.action, GenerateActionModeV1::Continue { .. });
+        let previous = bound.as_ref().filter(|_| continuing).map(|(_, e)| e.body.clone());
+        let binding = bound.map(|(b, _)| b);
+        let direction = direct(store, &spec).await?;
         let mut prepared = prompt::prepare_directed(store, to_base_spec(&spec), direction).await?;
 
-        let call_kind = match &spec.action {
-            GenerateActionModeV1::Regenerate { .. } | GenerateActionModeV1::Continue { .. } => "main_generate",
-            GenerateActionModeV1::Ghostwrite { .. } | GenerateActionModeV1::UtilityGen { .. } => "utility",
-        };
-
+        let call_kind = if binding.is_some() { "main_generate" } else { "utility" };
         let adapter = adapter(store, &prepared.profile, prepared.key.as_deref()).map_err(provider_error)?;
         let key = format!("attempt:{}", ctx.attempt_id);
         let reserve_key = key.clone();
@@ -261,6 +289,8 @@ impl GenerateActionExecutor {
         let token = ctx.cancel_token().clone();
         let fence = super::spec_fence(&to_base_spec(&spec))?;
         let action_check = spec.clone();
+        let expected = binding.clone();
+        let (epoch, rollover) = (prepared.snapshot.diag.epoch, prepared.rollover);
         let reservation = db
             .execute_control_write(move |tx| {
                 let start = tx.total_changes();
@@ -268,7 +298,13 @@ impl GenerateActionExecutor {
                     return Err(Domain("TASK_CANCELLED"));
                 }
                 fence.check(tx)?;
-                authorize_action(tx, &action_check)?;
+                let now = authorize_action(tx, &action_check)?.map(|(b, _)| b);
+                if now != expected {
+                    return Err(Domain("TARGET_CHANGED"));
+                }
+                if expected.is_some() {
+                    apply_rollover(tx, &action_check.story_id, epoch, rollover)?;
+                }
                 BudgetLedger::reserve(tx, &profile, &reserve_key, call_kind, estimate, Utc::now()).map_err(provider_error)?;
                 Ok((start, tx.total_changes()))
             })
@@ -306,6 +342,29 @@ impl GenerateActionExecutor {
 
         let settled = usage.and_then(|u| prepared.pricing.settle(&u).ok().map(|amt| (u, amt)));
         let (usage, amount) = settled.map_or((None, estimate), |(u, n)| (Some(u), n));
+        let reply_scripts = match (&binding, unanswered || ctx.is_cancelled()) {
+            (Some(b), false) => {
+                let (kind, reply_text) = match &previous {
+                    Some(prev) => {
+                        let end = prev.len().checked_sub(trim_prev_bytes).ok_or(s::INVALID)?;
+                        let kept = prev.get(..end).ok_or(s::INVALID)?;
+                        (ReplyKind::Continue(b.target_seq), tavern::concat_continuation(kept, &text))
+                    }
+                    None => (ReplyKind::Swipe(b.target_seq), text.clone()),
+                };
+                let input = ReplyInput {
+                    spec: prepared.snapshot.spec.clone(),
+                    viewers: prepared.snapshot.viewers.clone(),
+                    kind,
+                    reply_text,
+                    added_text: text.clone(),
+                    projection: None,
+                };
+                scripts::after_reply(store, input).await
+            }
+            _ => None,
+        };
+        ctx.hit_failpoint("before_generation_finalize");
         let _guard = store.coordinator.lock(&task.id).await;
         if ctx.is_cancelled() {
             let status = if usage.is_some() { "settled" } else { "unresolved" };
@@ -328,93 +387,199 @@ impl GenerateActionExecutor {
         let auto_profile = spec.profile_id.clone();
         let auto_model = spec.model_override.clone();
         let hook = store.hook.clone();
-        let story_id = spec.story_id.clone();
-        let req_id = spec.request_id.clone();
-        let task_id = task.id.clone();
-        let attempt_id = ctx.attempt_id.clone();
-        let action_mode = spec.action.clone();
-        let used_memories = prepared.snapshot.recall.used_memories;
+        let snapshot = prepared.snapshot;
+        let outcome = Outcome {
+            task: task.id.clone(),
+            attempt: ctx.attempt_id.clone(),
+            text,
+            reasoning,
+            amount,
+            usage,
+            trim_prev_bytes,
+            dispatches,
+        };
         let (result_json, committed) = db
             .execute_control_write(move |tx| {
-                BudgetLedger::finish_with_usage(tx, &key, "settled", Some(amount), usage.as_ref(), Utc::now()).map_err(provider_error)?;
-                fence.check(tx)?;
-                authorize_action(tx, &spec)?;
-                let settled_microusd = amount.to_string();
-                let (payload, receipt_event) = match action_mode {
-                    GenerateActionModeV1::Regenerate { .. } => {
-                        let seq = target_seq_val.ok_or(s::INVALID)?;
-                        let (ev, swipe_index) = s::append_swipe(tx, hook.as_ref(), &story_id, seq, text)?;
-                        let ev = think(tx, hook.as_ref(), ev, reasoning, false)?;
-                        let ev = save_recall(tx, hook.as_ref(), ev, used_memories, false)?;
-                        (
-                            GenerateActionOutcomePayloadV1::SwipeAppended {
-                                event_uid: ev.uid.clone(),
-                                event_seq: ev.seq.to_string(),
-                                swipe_index,
-                                settled_microusd,
-                            },
-                            Some(ev),
-                        )
-                    }
-                    GenerateActionModeV1::Continue { .. } => {
-                        let seq = target_seq_val.ok_or(s::INVALID)?;
-                        let cur = s::winner(tx, &story_id, seq)?;
-                        if previous.as_deref() != Some(cur.body.as_str()) {
-                            return Err(s::INVALID);
-                        }
-                        let end = cur.body.len().checked_sub(trim_prev_bytes).ok_or(s::INVALID)?;
-                        let combined = tavern::concat_continuation(cur.body.get(..end).ok_or(s::INVALID)?, &text);
-                        let appended_chars = text.chars().count() as u32;
-                        let ev = s::mutate_event(
-                            tx,
-                            hook.as_ref(),
-                            &story_id,
-                            seq,
-                            s::EventMutation::AppendContinuation {
-                                combined_body: combined,
-                                trim_prev_bytes,
-                            },
-                        )?;
-                        let ev = think(tx, hook.as_ref(), ev, reasoning, true)?;
-                        let ev = save_recall(tx, hook.as_ref(), ev, used_memories, true)?;
-                        (
-                            GenerateActionOutcomePayloadV1::Continued {
-                                event_uid: ev.uid.clone(),
-                                event_seq: ev.seq.to_string(),
-                                appended_chars,
-                                settled_microusd,
-                            },
-                            Some(ev),
-                        )
-                    }
-                    GenerateActionModeV1::Ghostwrite { .. } | GenerateActionModeV1::UtilityGen { .. } => {
-                        (GenerateActionOutcomePayloadV1::Draft { text, settled_microusd }, None)
-                    }
-                };
-                let json = serde_json::to_string(&payload).map_err(|_| s::INVALID)?;
-                let committed = receipt_event.is_some();
-                if let Some(ref ev) = receipt_event {
-                    if let Some(sender) = spec.speaker_ids.first().filter(|_| spec.narrator.is_none()) {
-                        for (i, d) in dispatches.into_iter().enumerate() {
-                            s::Dispatch {
-                                kind: d.kind.into(),
-                                sender: sender.clone(),
-                                recipient: d.recipient,
-                                body: d.body,
-                            }
-                            .save(tx, &story_id, None, i)?;
-                        }
-                    }
-                    s::insert_receipt(tx, &task_id, &req_id, &attempt_id, s::GenerationTarget::Event(ev), &json)?;
+                BudgetLedger::finish_with_usage(tx, &key, "settled", Some(amount), outcome.usage.as_ref(), Utc::now()).map_err(provider_error)?;
+                match binding {
+                    Some(binding) => keep_reply(tx, hook.as_ref(), &spec, snapshot, fence, binding, outcome, reply_scripts),
+                    None => keep_draft(tx, &spec, outcome),
                 }
-                Ok((json, committed))
             })
             .await?;
 
+        ctx.hit_failpoint("after_generation_receipt");
         ctx.finalize_completed_now(result_json).await.map_err(|e| Domain(e.code()))?;
         if committed {
             memory_jobs::maybe_auto_extract(store, &auto_story, &auto_channel, Some(&auto_profile), auto_model.as_deref()).await;
         }
         Ok(ExecutorOutcome::AlreadyFinalized)
     }
+}
+
+/// A paid ghostwrite or `/gen` text is kept until the writing box has it.
+fn keep_draft(tx: &Tx<'_>, spec: &GenerateActionInputV1, outcome: Outcome) -> s::Result<(String, bool)> {
+    let payload = GenerateActionOutcomePayloadV1::Draft {
+        text: outcome.text,
+        settled_microusd: outcome.amount.to_string(),
+        story_id: Some(spec.story_id.clone()),
+    };
+    let json = serde_json::to_string(&payload).map_err(|_| s::INVALID)?;
+    let restore_generation = tx.query_row("SELECT restore_generation FROM story_meta WHERE id=1", [], |r| r.get(0))?;
+    let receipt = s::DraftReceipt {
+        channel: spec.channel.clone(),
+        persona_id: s::active_persona(tx, &spec.story_id)?,
+        audience_ids: sorted(&spec.audience_ids),
+        restore_generation,
+    };
+    s::claim_generation_group(tx, &outcome.task, &spec.story_id, &outcome.task, &outcome.attempt, "committed")?;
+    s::insert_receipt(
+        tx,
+        &outcome.task,
+        &spec.request_id,
+        &outcome.attempt,
+        s::GenerationTarget::Draft(&receipt),
+        &json,
+    )?;
+    Ok((json, false))
+}
+
+fn save_dispatches(tx: &Tx<'_>, spec: &GenerateActionInputV1, dispatches: Vec<tavern::SurfaceDispatch>, held: Option<&str>) -> s::Result<()> {
+    if let Some(sender) = spec.speaker_ids.first().filter(|_| spec.narrator.is_none()) {
+        for (i, d) in dispatches.into_iter().enumerate() {
+            s::Dispatch {
+                kind: d.kind.into(),
+                sender: sender.clone(),
+                recipient: d.recipient,
+                body: d.body,
+            }
+            .save(tx, &spec.story_id, held, i)?;
+        }
+    }
+    Ok(())
+}
+
+/// Content and permission changes hold the paid reply. Script changes never do.
+#[allow(clippy::too_many_arguments)]
+fn keep_reply(
+    tx: &Tx<'_>,
+    hook: &dyn s::EventMutationHook,
+    spec: &GenerateActionInputV1,
+    snapshot: GenerationSnapshot,
+    fence: s::VisibilityFence,
+    binding: TargetEventBinding,
+    outcome: Outcome,
+    reply_scripts: Option<ReplyScripts>,
+) -> s::Result<(String, bool)> {
+    let Outcome {
+        task,
+        attempt,
+        text,
+        reasoning,
+        amount,
+        trim_prev_bytes,
+        dispatches,
+        ..
+    } = outcome;
+    let story_id = &spec.story_id;
+    let settled_microusd = amount.to_string();
+    let used = snapshot.recall.used_memories.clone();
+    let reason = if fence.check(tx).is_err() {
+        Some("authorization_changed")
+    } else {
+        match authorize_action(tx, spec) {
+            Ok(Some((now, _))) if now == binding => snapshot.conflict(tx)?.0,
+            Ok(Some(_)) => Some("target_changed"),
+            Ok(None) | Err(Domain(_)) => Some("target_unavailable"),
+            Err(e) => return Err(e),
+        }
+    };
+    let continuing = matches!(spec.action, GenerateActionModeV1::Continue { .. });
+    if let Some(reason) = reason {
+        let mut event = event(&snapshot.spec, text, Some(&attempt));
+        let base_meta = reasoning.map(|r| r.keep("{}", false)).transpose()?.unwrap_or_else(|| "{}".into());
+        let with_recalled = memory_core::recall::keep_recalled_meta(&base_meta, &used)?;
+        event.meta_json = (with_recalled != "{}").then_some(with_recalled);
+        let binding_json = serde_json::to_string(&binding).map_err(|_| s::INVALID)?;
+        let mode = s::HeldMode {
+            action_mode: if continuing { "continue" } else { "regenerate" },
+            target_binding_json: Some(&binding_json),
+            consumed_prev_prefix_bytes: trim_prev_bytes,
+        };
+        let current = s::latest_channel_seq(tx, story_id, &spec.channel)?;
+        let held = s::insert_held_draft(tx, &attempt, &event, reason, snapshot.latest_channel_seq, current, mode)?;
+        save_dispatches(tx, spec, dispatches, Some(&held))?;
+        memory_core::recall::record(tx, &s::GenerationTarget::Held(&held), &used)?;
+        s::claim_generation_group(tx, &task, story_id, &task, &attempt, "held")?;
+        let payload = GenerateActionOutcomePayloadV1::Held {
+            draft_id: held.clone(),
+            conflict_reason: reason.into(),
+            settled_microusd,
+        };
+        let json = serde_json::to_string(&payload).map_err(|_| s::INVALID)?;
+        s::insert_receipt(tx, &task, &spec.request_id, &attempt, s::GenerationTarget::Held(&held), &json)?;
+        return Ok((json, false));
+    }
+    let current = reply_scripts.as_ref().is_some_and(|r| r.current(tx));
+    let seq = binding.target_seq;
+    let (payload, ev) = if continuing {
+        let cur = s::winner(tx, story_id, seq)?;
+        let (ev, appended_chars) = continue_reply(tx, hook, story_id, &cur, &text, trim_prev_bytes)?;
+        let ev = think(tx, hook, ev, reasoning, true)?;
+        let ev = save_recall(tx, hook, ev, used, true)?;
+        (
+            GenerateActionOutcomePayloadV1::Continued {
+                event_uid: ev.uid.clone(),
+                event_seq: ev.seq.to_string(),
+                appended_chars,
+                settled_microusd,
+            },
+            ev,
+        )
+    } else {
+        let (ev, swipe_index) = s::append_swipe(tx, hook, story_id, seq, text)?;
+        let ev = think(tx, hook, ev, reasoning, false)?;
+        let ev = save_recall(tx, hook, ev, used, false)?;
+        (
+            GenerateActionOutcomePayloadV1::SwipeAppended {
+                event_uid: ev.uid.clone(),
+                event_seq: ev.seq.to_string(),
+                swipe_index,
+                settled_microusd,
+            },
+            ev,
+        )
+    };
+    let json = serde_json::to_string(&payload).map_err(|_| s::INVALID)?;
+    save_dispatches(tx, spec, dispatches, None)?;
+    s::claim_generation_group(tx, &task, story_id, &task, &attempt, "committed")?;
+    s::insert_receipt(tx, &task, &spec.request_id, &attempt, s::GenerationTarget::Event(&ev), &json)?;
+    if let Some(reply_scripts) = reply_scripts {
+        reply_scripts.apply(tx, current, hook, story_id, ev.seq)?;
+    }
+    Ok((json, true))
+}
+
+/// Joins the new part on at the boundary the stream left, with an empty journal segment.
+pub(super) fn continue_reply(
+    tx: &Tx<'_>,
+    hook: &dyn s::EventMutationHook,
+    story_id: &str,
+    cur: &s::EventRecord,
+    text: &str,
+    trim_prev_bytes: usize,
+) -> s::Result<(s::EventRecord, u32)> {
+    let end = cur.body.len().checked_sub(trim_prev_bytes).ok_or(s::INVALID)?;
+    let combined = tavern::concat_continuation(cur.body.get(..end).ok_or(s::INVALID)?, text);
+    let ev = s::mutate_event(
+        tx,
+        hook,
+        story_id,
+        cur.seq,
+        s::EventMutation::AppendContinuation {
+            combined_body: combined,
+            trim_prev_bytes,
+        },
+    )?;
+    Ok((ev, text.chars().count() as u32))
 }

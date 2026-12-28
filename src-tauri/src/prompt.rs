@@ -464,14 +464,15 @@ fn load(
     let want = profile.as_ref().map_or(0, |p| history_share(p) as usize * BYTES_PER_TOKEN).saturating_mul(more);
     let (history, cut) = Past::gather(tx, &spec, &viewers, told.map(|keep| (&chapters, keep)), cutoff, want)?;
     let (recap, handoff_digest, handoff_seqs) = handoff_with_seqs(tx, &spec)?;
-    let current = format!("user:{}", spec.request_id);
+    let current = format!("user:{}", spec.effective_user_message_request_id());
+    let is_current = |e: &s::EventRecord| !spec.request_id.is_empty() && (e.uid == current || e.origin_uid.as_deref() == Some(current.as_str()));
     let mut excluded_seqs: std::collections::HashSet<i64> = handoff_seqs.into_iter().collect();
     if let Some(w) = without {
         excluded_seqs.insert(w);
     }
     let mut events = Vec::with_capacity(history.len());
     for e in history {
-        if !spec.request_id.is_empty() && e.uid == current {
+        if is_current(&e) {
             excluded_seqs.insert(e.seq);
             continue;
         }
@@ -489,7 +490,7 @@ fn load(
         } else {
             let mut last_reply = None;
             s::walk_known(tx, id, &spec.channel, &viewers, (1, i64::MAX), true, |e| {
-                if !spec.request_id.is_empty() && e.uid == current {
+                if is_current(&e) {
                     return Ok(true);
                 }
                 if e.kind == "assistant" {
@@ -1521,6 +1522,7 @@ pub(crate) async fn preview_recall(store: &StoryStore, x: ipc::MemoryRecallPrevi
         thinking_level: None,
         narrator: None,
         attachments: vec![],
+        user_message_request_id: None,
     })
     .map_err(|_| s::INVALID)?;
     if absent {

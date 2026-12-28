@@ -92,4 +92,7 @@ pub struct AsideInputV1 {
     pub expected_visibility_epoch: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub expected_restore_generation: Option<String>,
+    /// The same request sent again gets the same words back, and is paid for once.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub request_id: Option<String>,
 }

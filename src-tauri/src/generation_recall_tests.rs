@@ -282,6 +282,7 @@ async fn stage1_phone_and_branch_boundaries_never_leak_unwitnessed_events() {
         thinking_level: None,
         narrator: None,
         attachments: vec![],
+        user_message_request_id: None,
     };
     let secret = prepare(&env.store, ask_dm("dm-secret", "비밀온천 기억나?")).await.unwrap();
     assert!(!secret.request.zones.dynamic_context.contains("비밀온천"));
@@ -662,6 +663,7 @@ async fn stage2_deferred_recall_finds_next_turn_once_regenerates_swipes_and_resp
         thinking_level: None,
         narrator: None,
         attachments: vec![],
+        user_message_request_id: None,
     };
     let secret_dm = prepare(&env.store, dm_spec("dm-unwitnessed", "생각났어?")).await.unwrap();
     assert!(!secret_dm.request.zones.dynamic_context.contains("비밀온실"));
@@ -879,6 +881,7 @@ async fn stage3_auto_notes_single_call_persist_across_turns_held_drafts_and_memo
                 "channel_advanced",
                 1,
                 2,
+                s::HeldMode::REPLY,
             )
         })
         .await

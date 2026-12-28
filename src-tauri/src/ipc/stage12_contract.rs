@@ -216,7 +216,19 @@ pub enum GenerateActionOutcomePayloadV1 {
         settled_microusd: String,
     },
     #[serde(rename_all = "camelCase")]
-    Draft { text: String, settled_microusd: String },
+    Draft {
+        text: String,
+        settled_microusd: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        story_id: Option<String>,
+    },
+    /// Paid for, but the story changed meanwhile. It waits for the person.
+    #[serde(rename_all = "camelCase")]
+    Held {
+        draft_id: String,
+        conflict_reason: String,
+        settled_microusd: String,
+    },
 }
 
 // ---------------------------------------------------------------------------

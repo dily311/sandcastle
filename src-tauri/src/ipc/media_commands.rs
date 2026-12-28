@@ -78,6 +78,7 @@ pub async fn aside_generate_v1(state: State<'_, AppState>, input: AsideInputV1) 
         request: required(input.request)?,
         profile_id: required(input.profile_id)?,
         model_override: normalize_optional_id(input.model_override),
+        request_id: normalize_optional_id(input.request_id),
         ..input
     };
     run(&state, |store| async move { media::aside(&store, input).await }).await

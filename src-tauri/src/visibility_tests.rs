@@ -158,7 +158,9 @@ async fn the_initial_clock_is_kept_by_the_server() {
                     meta_json: Some(json!({"initialClockSnapshot":snapshot,"x":1}).to_string()),
                 },
             )?;
-            assert_eq!(serde_json::from_str::<Value>(&made.meta_json).unwrap(), json!({"x":1}));
+            let made: Value = serde_json::from_str(&made.meta_json).unwrap();
+            assert_eq!(made["x"], 1);
+            assert_eq!(made["initialClockSnapshot"]["clockAtMs"], 0);
             tx.execute(
                 "UPDATE story SET meta_json=json_set(meta_json,'$.initialClockSnapshot',json(?)) WHERE id='s'",
                 [snapshot.to_string()],

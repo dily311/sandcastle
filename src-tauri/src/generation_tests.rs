@@ -25,6 +25,8 @@ mod reasoning;
 mod recall_stage;
 #[path = "generation_scale_tests.rs"]
 mod scale;
+#[path = "generation_scripts_tests.rs"]
+mod scripts_flow;
 #[path = "generation_search_tests.rs"]
 mod search;
 use std::time::Duration;
@@ -48,6 +50,7 @@ fn input(id: &str) -> GenerateTaskSpecV1 {
         thinking_level: None,
         narrator: None,
         attachments: vec![],
+        user_message_request_id: None,
     }
 }
 struct Env {
@@ -508,6 +511,8 @@ impl TaskExecutor for CrashWindow {
                             amount: 1,
                             usage: None,
                         },
+                        None,
+                        &memory_core::MemoryMutationHook,
                     )?;
                 }
                 Ok(())
@@ -815,6 +820,7 @@ async fn live_vertex_gemini_3_8_flash_end_to_end() {
         expected_restore_generation: None,
         narrator: None,
         attachments: vec![],
+        user_message_request_id: None,
         request_id: "live-vertex-req-1".into(),
         story_id: "live-s".into(),
         channel: "scene".into(),

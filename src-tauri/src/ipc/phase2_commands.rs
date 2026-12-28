@@ -10,13 +10,24 @@ use crate::{
     AppState,
 };
 
-use super::phase1_commands::{provider_error, ready, required, track};
+use super::{
+    phase1_commands::{provider_error, ready, required, track},
+    stage12_contract::GenerateActionOutcomePayloadV1,
+};
 use crate::generation;
 use story_core as s;
 
 impl From<s::HeldDraft> for HeldDraftV1 {
     fn from(x: s::HeldDraft) -> Self {
+        let binding = generation::held::binding_of(&x).ok().flatten();
         Self {
+            action_mode: match x.action_mode.as_str() {
+                "regenerate" => HeldDraftModeV1::Regenerate,
+                "continue" => HeldDraftModeV1::Continue,
+                _ => HeldDraftModeV1::Reply,
+            },
+            target_event_seq: binding.as_ref().map(|b| b.target_seq.to_string()),
+            original_swipe_index: binding.map(|b| b.active_swipe_index),
             id: x.id,
             attempt_id: x.attempt_id,
             story_id: x.story_id,
@@ -79,28 +90,7 @@ pub async fn generate_resolve_held_draft_v1(
     let id = required(draft_id)?;
     let fence = super::fence(expected_visibility_epoch, expected_restore_generation)?;
     let store = ready(&state)?.operation().await;
-    let hook = store.hook.clone();
-    let (draft, event) = store
-        .db
-        .execute_write(move |tx| {
-            fence.check(tx)?;
-            let (story, channel, audience): (String, String, String) = tx
-                .query_row("SELECT story_id,channel,audience_ids_json FROM held_drafts WHERE id=?", [&id], |r| {
-                    Ok((r.get(0)?, r.get(1)?, r.get(2)?))
-                })
-                .map_err(|_| s::StoryCoreError::Domain("HELD_DRAFT_NOT_FOUND"))?;
-            let audience: Vec<String> = serde_json::from_str(&audience).unwrap_or_default();
-            if !s::persona_may_see(s::active_persona(tx, &story)?.as_deref(), &channel, &audience) {
-                return Err(s::StoryCoreError::Domain("HELD_DRAFT_NOT_FOUND"));
-            }
-            let (draft, event) = s::resolve_held_draft(tx, &id, action == HeldDraftActionV1::CommitAnyway)?;
-            if let Some(ev) = &event {
-                hook.note_committed(tx, ev)?;
-            }
-            Ok((draft, event))
-        })
-        .await
-        .map_err(|e| track(&state, e))?;
+    let (draft, event) = generation::held::resolve(&store, id, action, fence).await.map_err(|e| track(&state, e))?;
     if let Some(ev) = &event {
         generation::memory_jobs::maybe_auto_extract(&store, &ev.story_id, &ev.channel, None, None).await;
     }
@@ -108,6 +98,72 @@ pub async fn generate_resolve_held_draft_v1(
         draft: draft.into(),
         committed_event: event.map(TryInto::try_into).transpose()?,
     })
+}
+
+/// Paid drafts of this room the writing box has not taken yet, whatever happened to the task list.
+#[tauri::command]
+#[specta::specta]
+pub async fn story_pending_drafts_v1(state: State<'_, AppState>, story_id: String, channel: String) -> Result<Vec<PendingDraftV1>, IpcErrorV1> {
+    let (story, channel) = (required(story_id)?, required(channel)?);
+    ready(&state)?
+        .db
+        .execute_read(move |tx| pending_drafts(tx, &story, &channel))
+        .await
+        .map_err(|e| track(&state, e))
+}
+
+pub(crate) fn pending_drafts(tx: &s::StoryTransaction<'_>, story: &str, channel: &str) -> s::Result<Vec<PendingDraftV1>> {
+    s::authorize_visibility_scope(tx, story, Some(channel), None)?;
+    let persona = s::active_persona(tx, story)?;
+    let mut out = vec![];
+    for d in s::pending_drafts(tx, story, channel)? {
+        if d.persona_id != persona || !s::persona_may_see(persona.as_deref(), &d.channel, &d.audience_ids) {
+            continue;
+        }
+        let Ok(GenerateActionOutcomePayloadV1::Draft { text, settled_microusd, .. }) = serde_json::from_str(&d.result_json) else {
+            continue;
+        };
+        out.push(PendingDraftV1 {
+            request_id: d.request_id,
+            task_id: d.task_id,
+            story_id: story.to_owned(),
+            channel: d.channel,
+            text,
+            settled_microusd,
+            created_at_ms: d.created_at.to_string(),
+        });
+    }
+    Ok(out)
+}
+
+/// The writing box has the draft, or the person let it go.
+#[tauri::command]
+#[specta::specta]
+pub async fn story_ack_draft_v1(
+    state: State<'_, AppState>,
+    request_id: String,
+    expected_visibility_epoch: String,
+    expected_restore_generation: String,
+) -> Result<(), IpcErrorV1> {
+    let request = required(request_id)?;
+    let fence = super::fence(Some(expected_visibility_epoch), Some(expected_restore_generation))?;
+    ready(&state)?
+        .db
+        .execute_write(move |tx| ack_draft(tx, &request, fence))
+        .await
+        .map_err(|e| track(&state, e))
+}
+
+pub(crate) fn ack_draft(tx: &s::StoryTransaction<'_>, request: &str, fence: s::VisibilityFence) -> s::Result<()> {
+    const NOT_FOUND: s::StoryCoreError = s::StoryCoreError::Domain("DRAFT_NOT_FOUND");
+    fence.check(tx)?;
+    let (story, d) = s::draft_receipt(tx, request)?;
+    let persona = s::active_persona(tx, &story).map_err(|_| NOT_FOUND)?;
+    if d.persona_id != persona || !s::persona_may_see(persona.as_deref(), &d.channel, &d.audience_ids) {
+        return Err(NOT_FOUND);
+    }
+    s::authorize_visibility_scope(tx, &story, Some(&d.channel), None).map_err(|_| NOT_FOUND)?;
+    s::ack_draft(tx, request)
 }
 
 #[tauri::command]

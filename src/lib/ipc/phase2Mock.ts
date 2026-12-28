@@ -46,6 +46,8 @@ type Phase2Commands = Pick<
 	| "generateStartV1"
 	| "generateListHeldDraftsV1"
 	| "generateResolveHeldDraftV1"
+	| "storyPendingDraftsV1"
+	| "storyAckDraftV1"
 	| "generateListCacheDiagnosticsV1"
 	| "providerListModelsV1"
 >;
@@ -266,6 +268,9 @@ export function createPhase2MockHandlers(
 					status: "pending",
 					createdAtMs: nowMs(),
 					resolvedAtMs: null,
+					actionMode: "reply",
+					targetEventSeq: null,
+					originalSwipeIndex: null,
 				};
 				heldDrafts.unshift(draft);
 				const outcome: GenerateOutcomePayload = {
@@ -406,6 +411,19 @@ export function createPhase2MockHandlers(
 			draft.status = "committed";
 			draft.resolvedAtMs = ts;
 			return { draft: structuredClone(draft), committedEvent: structuredClone(committedEvent) };
+		},
+
+		storyPendingDraftsV1: async (storyId, channel) => {
+			requireStoryReady();
+			requireText(storyId, "storyId");
+			requireText(channel, "channel");
+			return [];
+		},
+
+		storyAckDraftV1: async requestId => {
+			requireStoryReady();
+			requireText(requestId, "requestId");
+			throw { code: "DRAFT_NOT_FOUND", message: "No paid draft waits under this request", retryable: false } satisfies IpcErrorV1;
 		},
 
 		generateListCacheDiagnosticsV1: async (storyId, limit) => {

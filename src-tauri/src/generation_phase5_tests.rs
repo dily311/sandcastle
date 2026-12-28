@@ -1276,3 +1276,55 @@ async fn failed_first_messages_count_and_stop_after_three_in_a_row() {
     assert_eq!(env.wait(&req).await.status, TaskStatus::Completed);
     env.close().await
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 3)]
+async fn proactive_reply_effects_follow_delivery_and_never_cost_it() {
+    use script_core::ScriptHook;
+    for op in ["deliver", "pause", "advance"] {
+        let (hook, signal, release) = pause("before_proactive_finalize");
+        let env = setup(Some(hook)).await;
+        super::scripts_flow::add_script(&env.store, "s", ScriptHook::AfterReply, "/incvar replies", &[]).await;
+        let req = send(&env).await;
+        entered(&signal).await;
+        env.store
+            .db
+            .execute_write(move |tx| {
+                match op {
+                    "pause" => s::set_story_scripts_paused(tx, "s", true)?,
+                    "advance" => {
+                        append(tx, &channel("dm", "y"), "second", &["me", "y"], 1)?;
+                    }
+                    _ => {}
+                }
+                Ok(())
+            })
+            .await
+            .unwrap();
+        release.send(()).unwrap();
+        let t = env.wait(&req).await;
+        assert_eq!(t.status, TaskStatus::Completed);
+        let result = t.result_text.unwrap();
+        let effects = "SELECT count(*) FROM event WHERE uid LIKE 'gen:%' AND json_extract(meta_json,'$.scriptEffects[0].hook')='after_reply'";
+        match op {
+            "deliver" => {
+                assert!(result.contains("delivered"));
+                assert_eq!(env.count(effects).await, 1);
+                assert_eq!(env.count("SELECT count(*) FROM user_script_runs WHERE status='ok'").await, 1);
+            }
+            "pause" => {
+                assert!(result.contains("delivered"));
+                assert_eq!(env.count("SELECT count(*) FROM event WHERE uid LIKE 'gen:%'").await, 1);
+                assert_eq!(env.count(effects).await, 0);
+                assert_eq!(env.count("SELECT count(*) FROM user_script_runs WHERE status='stale'").await, 1);
+            }
+            _ => {
+                assert!(result.contains("skipped"));
+                assert_eq!(env.count("SELECT count(*) FROM event WHERE uid LIKE 'gen:%'").await, 0);
+                assert_eq!(env.count("SELECT count(*) FROM user_script_runs").await, 0);
+            }
+        }
+        assert_eq!(env.count("SELECT count(*) FROM proactive_job_receipts").await, 1);
+        assert_eq!(env.count("SELECT count(*) FROM budget_ledger WHERE status='settled'").await, 1);
+        env.close().await;
+    }
+}

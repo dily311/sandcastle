@@ -126,6 +126,8 @@ pub fn specta_builder() -> Builder<tauri::Wry> {
             generate_start_v1,
             generate_list_held_drafts_v1,
             generate_resolve_held_draft_v1,
+            story_pending_drafts_v1,
+            story_ack_draft_v1,
             generate_list_cache_diagnostics_v1,
             provider_list_models_v1,
             // Phase 3 Library, Tavern, Regex/Lint, Swipe & Prompt Preview commands

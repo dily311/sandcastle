@@ -429,6 +429,7 @@ async fn live_vertex_context_full_prompt_cache_hit() {
  expected_restore_generation: None,
  narrator: None,
  attachments: vec![],
+        user_message_request_id: None,
                 request_id: req_id.clone(),
                 story_id: "live-cache".into(),
                 channel: "scene".into(),

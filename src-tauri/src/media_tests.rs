@@ -117,6 +117,61 @@ async fn translations_are_paid_once_and_leave_only_a_cache() {
     assert_eq!(count(&store, "SELECT count(*) FROM event").await, 1);
 }
 
+#[tokio::test]
+async fn an_aside_sent_again_is_answered_from_its_receipt() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = store_with(dir.path(), "fake", "", "demo", None).await;
+    let calls = "SELECT count(*) FROM budget_ledger WHERE status='settled' AND call_kind='utility'";
+    let input = |request: &str, id: Option<&str>| AsideInputV1 {
+        story_id: "s".into(),
+        channel: "scene".into(),
+        request: request.into(),
+        system: None,
+        with_story: true,
+        profile_id: "p".into(),
+        model_override: None,
+        expected_visibility_epoch: None,
+        expected_restore_generation: None,
+        request_id: id.map(Into::into),
+    };
+    for _ in 0..2 {
+        assert_eq!(aside(&store, input("name a ship", Some("gen-1"))).await.unwrap(), "The story continues.");
+        assert_eq!(count(&store, calls).await, 1);
+    }
+    assert_eq!(
+        aside(&store, input("name a dog", Some("gen-1"))).await.unwrap_err().code(),
+        "IDEMPOTENCY_CONFLICT"
+    );
+    store
+        .db
+        .execute_write(|tx| {
+            tx.execute_batch(
+                "INSERT INTO utility_op_receipts(request_id,op_kind,story_id,request_fingerprint,status,created_at)
+                 SELECT 'gen-2',op_kind,story_id,request_fingerprint,'in_flight',0 FROM utility_op_receipts WHERE request_id='gen-1'",
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    assert_eq!(
+        aside(&store, input("name a ship", Some("gen-2"))).await.unwrap_err().code(),
+        "REQUEST_IN_FLIGHT"
+    );
+    forget_secret(&store).await;
+    store
+        .db
+        .execute_write(|tx| {
+            tx.execute("UPDATE provider_profiles SET enabled=0", [])?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    assert!(aside(&store, input("name a cat", Some("gen-3"))).await.is_err());
+    assert_eq!(count(&store, "SELECT count(*) FROM utility_op_receipts WHERE request_id='gen-3'").await, 0);
+    aside(&store, input("unkeyed", None)).await.unwrap_err();
+    assert_eq!(count(&store, calls).await, 1);
+}
+
 #[test]
 fn old_sound_makes_room_and_pictures_come_out_of_zips() {
     let dir = tempfile::tempdir().unwrap();

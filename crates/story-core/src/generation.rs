@@ -39,6 +39,7 @@ pub fn raw_story_meta(tx: &Transaction<'_>, id: &str) -> Result<Option<RawStoryM
         .optional()?)
 }
 
+#[derive(Debug)]
 pub struct HeldDraft {
     pub id: String,
     pub attempt_id: String,
@@ -54,10 +55,31 @@ pub struct HeldDraft {
     pub status: String,
     pub created_at_ms: i64,
     pub resolved_at_ms: Option<i64>,
+    pub action_mode: String,
+    pub target_binding_json: Option<String>,
+    pub consumed_prev_prefix_bytes: usize,
+}
+/// What a held reply was going to do, so it can still do that after a restart.
+pub struct HeldMode<'a> {
+    pub action_mode: &'a str,
+    pub target_binding_json: Option<&'a str>,
+    pub consumed_prev_prefix_bytes: usize,
+}
+impl HeldMode<'static> {
+    pub const REPLY: Self = Self {
+        action_mode: "reply",
+        target_binding_json: None,
+        consumed_prev_prefix_bytes: 0,
+    };
 }
 fn draft(r: &Row<'_>) -> rusqlite::Result<HeldDraft> {
     let audience: serde_json::Value = r.get("audience_ids_json")?;
+    let consumed: i64 = r.get("consumed_prev_prefix_bytes")?;
     Ok(HeldDraft {
+        action_mode: r.get("action_mode")?,
+        target_binding_json: r.get("target_binding_json")?,
+        consumed_prev_prefix_bytes: usize::try_from(consumed)
+            .map_err(|_| rusqlite::Error::InvalidQuery)?,
         id: r.get("id")?,
         attempt_id: r.get("attempt_id")?,
         story_id: r.get("story_id")?,
@@ -82,12 +104,14 @@ pub fn insert_held_draft(
     reason: &str,
     snapshot: i64,
     current: i64,
+    mode: HeldMode<'_>,
 ) -> Result<String> {
     let id = new_id();
     tx.execute(
         "INSERT INTO held_drafts(id,attempt_id,story_id,channel,actor_id,
-                    audience_ids_json,content,conflict_reason,snapshot_seq,current_seq,created_at,meta_json)
-                 VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
+                    audience_ids_json,content,conflict_reason,snapshot_seq,current_seq,created_at,meta_json,
+                    action_mode,target_binding_json,consumed_prev_prefix_bytes)
+                 VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
         params![
             id,
             attempt,
@@ -100,10 +124,18 @@ pub fn insert_held_draft(
             snapshot,
             current,
             now_ms(),
-            event.meta_json.as_deref().unwrap_or("{}")
+            event.meta_json.as_deref().unwrap_or("{}"),
+            mode.action_mode,
+            mode.target_binding_json,
+            i64::try_from(mode.consumed_prev_prefix_bytes).map_err(|_| INVALID)?
         ],
     )?;
     Ok(id)
+}
+pub fn held_draft(tx: &Transaction<'_>, id: &str) -> Result<HeldDraft> {
+    tx.query_row("SELECT * FROM held_drafts WHERE id=?", [id], draft)
+        .optional()?
+        .ok_or(StoryCoreError::Domain("HELD_DRAFT_NOT_FOUND"))
 }
 pub fn list_held_drafts(tx: &Transaction<'_>, story: &str, all: bool) -> Result<Vec<HeldDraft>> {
     let mut stmt = tx.prepare(
@@ -113,16 +145,48 @@ pub fn list_held_drafts(tx: &Transaction<'_>, story: &str, all: bool) -> Result<
     let rows = stmt.query_map(params![story, all], draft)?;
     Ok(rows.collect::<rusqlite::Result<_>>()?)
 }
+impl HeldDraft {
+    /// The reply as an event of its own.
+    pub fn as_new_event(&self) -> AppendEventInput {
+        AppendEventInput {
+            story_id: self.story_id.clone(),
+            channel: self.channel.clone(),
+            uid: Some(format!("draft:{}", self.id)),
+            kind: "assistant".into(),
+            actor_id: self.actor_id.clone(),
+            audience_ids: self.audience_ids.clone(),
+            body: self.content.clone(),
+            place: None,
+            at_ms: None,
+            meta_json: Some(self.meta_json.clone()),
+        }
+    }
+}
 pub fn resolve_held_draft(
     tx: &Transaction<'_>,
     id: &str,
     commit: bool,
 ) -> Result<(HeldDraft, Option<EventRecord>)> {
-    let mut d = tx
-        .query_row("SELECT * FROM held_drafts WHERE id=?", [id], draft)
-        .optional()?
-        .ok_or(StoryCoreError::Domain("HELD_DRAFT_NOT_FOUND"))?;
-    if d.status != "pending" {
+    resolve_held_draft_with(tx, id, commit, |d| {
+        Ok((append_event(tx, d.as_new_event())?, true))
+    })
+}
+/// `place` puts a committed reply into the story and says whether the draft's memory rows go
+/// with it as they are. A continuation merges them itself.
+pub fn resolve_held_draft_with(
+    tx: &Transaction<'_>,
+    id: &str,
+    commit: bool,
+    place: impl FnOnce(&HeldDraft) -> Result<(EventRecord, bool)>,
+) -> Result<(HeldDraft, Option<EventRecord>)> {
+    let status = if commit { "committed" } else { "discarded" };
+    let resolved_at = now_ms();
+    let claimed = tx.execute(
+        "UPDATE held_drafts SET status=?,resolved_at=? WHERE id=? AND status='pending'",
+        params![status, resolved_at, id],
+    )?;
+    let d = held_draft(tx, id)?;
+    if claimed != 1 {
         return Err(StoryCoreError::Domain("HELD_DRAFT_ALREADY_RESOLVED"));
     }
     let dispatches = if surfaces_installed(tx)? {
@@ -131,29 +195,20 @@ pub fn resolve_held_draft(
         vec![]
     };
     let event = if commit {
-        Some(append_event(
-            tx,
-            AppendEventInput {
-                story_id: d.story_id.clone(),
-                channel: d.channel.clone(),
-                uid: Some(format!("draft:{id}")),
-                kind: "assistant".into(),
-                actor_id: d.actor_id.clone(),
-                audience_ids: d.audience_ids.clone(),
-                body: d.content.clone(),
-                place: None,
-                at_ms: None,
-                meta_json: Some(d.meta_json.clone()),
-            },
-        )?)
+        let (event, keep_usages) = place(&d)?;
+        if keep_usages && memory_ops_installed(tx)? {
+            tx.execute("INSERT INTO memory_generation_usages SELECT ?,?,position,memory_kind,memory_id,label,story_date
+                FROM held_draft_memory_usages WHERE draft_id=?",params![event.owner_story_id,event.seq,id])?;
+        }
+        tx.execute(
+            "UPDATE generation_receipts SET outcome_kind='committed',event_uid=?,event_seq=? WHERE held_draft_id=?",
+            params![event.uid, event.seq, id],
+        )?;
+        Some(event)
     } else {
         None
     };
     if memory_ops_installed(tx)? {
-        if let Some(e) = &event {
-            tx.execute("INSERT INTO memory_generation_usages SELECT ?,?,position,memory_kind,memory_id,label,story_date
-                FROM held_draft_memory_usages WHERE draft_id=?",params![d.story_id,e.seq,id])?;
-        }
         tx.execute(
             "DELETE FROM held_draft_memory_usages WHERE draft_id=?",
             [id],
@@ -162,13 +217,99 @@ pub fn resolve_held_draft(
     for dispatch in dispatches {
         dispatch.save(tx, &d.story_id, None, 0)?;
     }
-    d.status = if commit { "committed" } else { "discarded" }.into();
-    d.resolved_at_ms = Some(now_ms());
-    tx.execute(
-        "UPDATE held_drafts SET status=?,resolved_at=? WHERE id=?",
-        params![d.status, d.resolved_at_ms, id],
-    )?;
     Ok((d, event))
+}
+/// The one result a generation group keeps. A second claim fails.
+pub fn claim_generation_group(
+    tx: &Transaction<'_>,
+    group: &str,
+    story: &str,
+    task: &str,
+    attempt: &str,
+    status: &str,
+) -> Result<()> {
+    tx.execute(
+        "INSERT INTO generation_group_claims(generation_group_id,story_id,winner_task_id,winner_attempt_id,status,created_at)
+         VALUES(?,?,?,?,?,?)",
+        params![group, story, task, attempt, status, now_ms()],
+    )?;
+    Ok(())
+}
+pub fn settle_generation_claim(tx: &Transaction<'_>, held_draft: &str, status: &str) -> Result<()> {
+    tx.execute(
+        "UPDATE generation_group_claims SET status=? WHERE status='held' AND generation_group_id IN
+         (SELECT task_id FROM generation_receipts WHERE held_draft_id=?)",
+        params![status, held_draft],
+    )?;
+    Ok(())
+}
+/// Who a paid draft may be shown to, so it can still reach the writing box after a restart.
+/// The story is named by `storyId` in the result.
+pub struct DraftReceipt {
+    pub channel: String,
+    pub persona_id: Option<String>,
+    pub audience_ids: Vec<String>,
+    pub restore_generation: i64,
+}
+pub struct PendingDraft {
+    pub request_id: String,
+    pub task_id: String,
+    pub channel: String,
+    pub persona_id: Option<String>,
+    pub audience_ids: Vec<String>,
+    pub result_json: String,
+    pub created_at: i64,
+}
+fn pending_draft(r: &Row<'_>) -> rusqlite::Result<PendingDraft> {
+    let audience: Option<String> = r.get("audience_ids_json")?;
+    Ok(PendingDraft {
+        request_id: r.get("request_id")?,
+        task_id: r.get("task_id")?,
+        channel: r.get::<_, Option<String>>("channel")?.unwrap_or_default(),
+        persona_id: r.get("persona_id")?,
+        audience_ids: serde_json::from_str(audience.as_deref().unwrap_or("[]"))
+            .map_err(|_| rusqlite::Error::InvalidQuery)?,
+        result_json: r.get("result_json")?,
+        created_at: r.get("created_at")?,
+    })
+}
+/// Undelivered paid drafts of this story and room, from before the last restore never.
+pub fn pending_drafts(
+    tx: &Transaction<'_>,
+    story: &str,
+    channel: &str,
+) -> Result<Vec<PendingDraft>> {
+    let mut stmt = tx.prepare(
+        "SELECT * FROM generation_receipts WHERE outcome_kind='draft' AND delivered_at IS NULL
+         AND channel=?2 AND json_extract(result_json,'$.storyId')=?1
+         AND restore_generation=(SELECT restore_generation FROM story_meta WHERE id=1)
+         ORDER BY created_at,request_id",
+    )?;
+    let rows = stmt.query_map(params![story, channel], pending_draft)?;
+    Ok(rows.collect::<rusqlite::Result<_>>()?)
+}
+pub fn draft_receipt(tx: &Transaction<'_>, request: &str) -> Result<(String, PendingDraft)> {
+    tx.query_row(
+        "SELECT *,json_extract(result_json,'$.storyId') story FROM generation_receipts
+         WHERE request_id=? AND outcome_kind='draft'
+         AND restore_generation=(SELECT restore_generation FROM story_meta WHERE id=1)",
+        [request],
+        |r| {
+            Ok((
+                r.get::<_, Option<String>>("story")?.unwrap_or_default(),
+                pending_draft(r)?,
+            ))
+        },
+    )
+    .optional()?
+    .ok_or(StoryCoreError::Domain("DRAFT_NOT_FOUND"))
+}
+pub fn ack_draft(tx: &Transaction<'_>, request: &str) -> Result<()> {
+    tx.execute(
+        "UPDATE generation_receipts SET delivered_at=? WHERE request_id=? AND outcome_kind='draft' AND delivered_at IS NULL",
+        params![now_ms(), request],
+    )?;
+    Ok(())
 }
 pub struct GenerationReceipt {
     pub task_id: String,
@@ -184,7 +325,8 @@ fn receipt(r: &Row<'_>) -> rusqlite::Result<GenerationReceipt> {
 }
 pub enum GenerationTarget<'a> {
     Event(&'a EventRecord),
-    Draft(&'a str),
+    Held(&'a str),
+    Draft(&'a DraftReceipt),
 }
 pub fn insert_receipt(
     tx: &Transaction<'_>,
@@ -194,14 +336,24 @@ pub fn insert_receipt(
     target: GenerationTarget<'_>,
     result: &str,
 ) -> Result<()> {
-    let (kind, uid, seq, draft) = match target {
+    let (kind, uid, seq, held) = match &target {
         GenerationTarget::Event(e) => ("committed", Some(&e.uid), Some(e.seq), None),
-        GenerationTarget::Draft(id) => ("held_draft", None, None, Some(id)),
+        GenerationTarget::Held(id) => ("held_draft", None, None, Some(*id)),
+        GenerationTarget::Draft(_) => ("draft", None, None, None),
     };
+    let draft = match &target {
+        GenerationTarget::Draft(d) => Some(d),
+        _ => None,
+    };
+    let audience = draft
+        .map(|d| serde_json::to_string(&d.audience_ids))
+        .transpose()
+        .map_err(|_| INVALID)?;
     tx.execute(
         "INSERT INTO generation_receipts(task_id,request_id,winning_attempt_id,
-                    outcome_kind,event_uid,event_seq,held_draft_id,result_json,created_at)
-                 VALUES(?,?,?,?,?,?,?,?,?)",
+                    outcome_kind,event_uid,event_seq,held_draft_id,result_json,created_at,
+                    channel,persona_id,audience_ids_json,restore_generation)
+                 VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",
         params![
             task,
             request,
@@ -209,9 +361,13 @@ pub fn insert_receipt(
             kind,
             uid,
             seq,
-            draft,
+            held,
             result,
-            now_ms()
+            now_ms(),
+            draft.map(|d| &d.channel),
+            draft.and_then(|d| d.persona_id.as_ref()),
+            audience,
+            draft.map(|d| d.restore_generation)
         ],
     )?;
     Ok(())

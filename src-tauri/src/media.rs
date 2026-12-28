@@ -527,8 +527,70 @@ pub async fn summarize_chapter(store: &StoryStore, story: String, seq: i64, prof
 }
 
 const ASIDE_ENTRIES: u32 = 30;
-/// Asked for by a command the person ran, so it needs no switch.
+/// Asked for by a command the person ran, so it needs no switch. A request sent again after its
+/// answer was lost gets that answer back and is not paid for twice.
 pub async fn aside(store: &StoryStore, input: AsideInputV1) -> s::Result<String> {
+    use s::rusqlite::OptionalExtension;
+    let Some(request) = input.request_id.clone() else {
+        return aside_once(store, input).await;
+    };
+    let print = s::payload_hash(&serde_json::json!([
+        input.story_id,
+        input.channel,
+        input.request,
+        input.system,
+        input.with_story,
+        input.profile_id,
+        input.model_override
+    ]));
+    let (id, story) = (request.clone(), input.story_id.clone());
+    let cached = store
+        .db
+        .execute_write(move |tx| {
+            let row = tx
+                .query_row(
+                    "SELECT story_id,request_fingerprint,status,result_json FROM utility_op_receipts WHERE request_id=?",
+                    [&id],
+                    |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?, r.get::<_, Option<String>>(3)?)),
+                )
+                .optional()?;
+            match row {
+                Some((owner, old, _, _)) if owner != story || old != print => Err(Domain("IDEMPOTENCY_CONFLICT")),
+                Some((_, _, status, Some(result))) if status == "completed" => serde_json::from_str(&result).map(Some).map_err(|_| s::INVALID),
+                Some(_) => Err(Domain("REQUEST_IN_FLIGHT")),
+                None => {
+                    tx.execute(
+                        "INSERT INTO utility_op_receipts(request_id,op_kind,story_id,request_fingerprint,status,created_at) VALUES(?,'aside',?,?,'in_flight',?)",
+                        (&id, &story, &print, s::now_ms()),
+                    )?;
+                    Ok(None)
+                }
+            }
+        })
+        .await?;
+    if let Some(text) = cached {
+        return Ok(text);
+    }
+    let result = aside_once(store, input).await;
+    let id = request;
+    let kept = result.as_ref().ok().map(|text| serde_json::json!(text).to_string());
+    store
+        .db
+        .execute_write(move |tx| {
+            match kept {
+                Some(json) => tx.execute(
+                    "UPDATE utility_op_receipts SET status='completed',result_json=? WHERE request_id=? AND status='in_flight'",
+                    (&json, &id),
+                )?,
+                None => tx.execute("DELETE FROM utility_op_receipts WHERE request_id=? AND status='in_flight'", [&id])?,
+            };
+            Ok(())
+        })
+        .await?;
+    result
+}
+
+async fn aside_once(store: &StoryStore, input: AsideInputV1) -> s::Result<String> {
     let mut chosen = asked(store, input.profile_id, input.model_override).await?;
     let fence = crate::ipc::fence(input.expected_visibility_epoch.clone(), input.expected_restore_generation.clone()).map_err(|e| Domain(code_of(&e.code)))?;
     let (id, room) = (input.story_id.clone(), input.channel.clone());

@@ -13,9 +13,11 @@ use std::{
 mod actions;
 mod clock;
 mod generation;
+mod reply;
 pub(crate) use actions::*;
 pub(crate) use clock::*;
 pub(crate) use generation::*;
+pub(crate) use reply::*;
 use story_core::{self as s, StoryTransaction as Tx};
 
 #[derive(PartialEq, Eq)]
@@ -52,7 +54,7 @@ fn date(clock: i64, offset: i32) -> s::Result<String> {
 
 /// current_event_hash may seed an ancestry row. Previews must remain read-only even on
 /// imported stories with missing ancestry.
-fn version(tx: &Tx<'_>, e: &s::EventRecord) -> s::Result<String> {
+pub(crate) fn version(tx: &Tx<'_>, e: &s::EventRecord) -> s::Result<String> {
     let (hash, parent): (Option<String>, Option<String>) = tx.query_row(
         "SELECT max(version_hash),parent_hash FROM event_version_ancestry WHERE story_id=? AND seq=? AND rev=?",
         (&e.owner_story_id, e.seq, e.rev),
@@ -62,7 +64,7 @@ fn version(tx: &Tx<'_>, e: &s::EventRecord) -> s::Result<String> {
     Ok(s::payload_hash(&json!([hash, actual])))
 }
 fn snapshot(tx: &Tx<'_>, req: &Request, sample_real_at_ms: i64) -> s::Result<Snapshot> {
-    scoped_snapshot(tx, req, sample_real_at_ms, req.target_seq, None)
+    scoped_snapshot(tx, req, sample_real_at_ms, req.target_seq, None, None)
 }
 fn scoped_snapshot(
     tx: &Tx<'_>,
@@ -70,6 +72,7 @@ fn scoped_snapshot(
     sample_real_at_ms: i64,
     upto: Option<i64>,
     generation: Option<(&StartGenerateInputV1, &[String])>,
+    projection: Option<&Projection>,
 ) -> s::Result<Snapshot> {
     req.fence.check(tx)?;
     let id = &req.story;
@@ -156,18 +159,18 @@ fn scoped_snapshot(
         .find(|p| Some(&p.id) == story.persona_id.as_ref())
         .map(|p| p.name.clone())
         .unwrap_or_default();
+    let projected = |e: &s::EventRecord| projection.filter(|p| p.seq == e.seq);
     let target = req
         .target_seq
         .map(|seq| {
             let e = s::authorize_event_access(tx, id, seq)?;
-            if e.channel != *channel || e.kind != "assistant" || s::literal_draft(&e.meta_json) || e.deleted || e.purged || e.audience_ids != audience {
+            if e.channel != *channel || e.kind != "assistant" || s::literal_draft(&e.meta_json) || e.deleted || e.purged {
                 return Err(s::INVALID);
             }
-            let active = tx.query_row(
-                "SELECT coalesce(max(swipe_index),0) FROM event_swipes WHERE story_id=? AND seq=? AND is_active=1",
-                (&e.owner_story_id, seq),
-                |r| r.get::<_, i64>(0),
-            )?;
+            if let Some(p) = projected(&e) {
+                return Ok(json!([seq, e.uid, e.origin_uid, p.swipe_index, "projected", s::payload_hash(&json!(p.body))]));
+            }
+            let active = active_swipe(tx, &e)?;
             Ok(json!([seq, e.uid, e.origin_uid, active, version(tx, &e)?, s::payload_hash(&json!(e.body))]))
         })
         .transpose()?;
@@ -180,7 +183,16 @@ fn scoped_snapshot(
     } else {
         VisibilityScope::SceneAll
     };
-    let replay = variables::replay_for_viewers(tx, id, &panels, scope, upto)?;
+    let swapped = match projection {
+        Some(p) => {
+            let mut e = s::winner(tx, id, p.seq)?;
+            e.body.clone_from(&p.body);
+            e.meta_json.clone_from(&p.meta_json);
+            Some(e)
+        }
+        None => None,
+    };
+    let replay = variables::replay_for_viewers_with_swipe_override(tx, id, &panels, scope, upto, swapped.as_ref())?;
     let credited_days_digest = s::payload_hash(&json!(replay.credited_days));
     let vars_hash = s::payload_hash(&json!([replay.state.defs, replay.state.values]));
     let meta: Value = serde_json::from_str(&story.meta_json).map_err(|_| s::INVALID)?;
@@ -220,8 +232,16 @@ fn scoped_snapshot(
                 }
             }
             if recent.len() < 20 {
-                recent.push((e.seq, version(tx, &e)?));
-                ctx.push_recent(&tavern::event_text(&e.body));
+                match projected(&e) {
+                    Some(p) => {
+                        recent.push((e.seq, s::payload_hash(&json!([p.swipe_index, p.body, p.meta_json]))));
+                        ctx.push_recent(&tavern::event_text(&p.body));
+                    }
+                    None => {
+                        recent.push((e.seq, version(tx, &e)?));
+                        ctx.push_recent(&tavern::event_text(&e.body));
+                    }
+                }
             }
         }
         Ok(recent.len() < 20 || places.len() < 2)
@@ -254,7 +274,7 @@ fn scoped_snapshot(
         ctx.place,
         ctx.prev_place,
         recent,
-        matches!(req.hook, ScriptHook::PlaceChanged | ScriptHook::VariablesChanged).then_some(next_seq),
+        matches!(req.hook, ScriptHook::PlaceChanged | ScriptHook::VariablesChanged | ScriptHook::AfterReply).then_some(next_seq),
         target
     ])));
     Ok(Snapshot {

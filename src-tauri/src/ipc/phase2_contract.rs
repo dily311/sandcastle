@@ -38,6 +38,15 @@ pub struct StartGenerateInputV1 {
     pub expected_visibility_epoch: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub expected_restore_generation: Option<String>,
+    /// The request that first sent the person's message. A retry keeps it, so the message is written once.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub user_message_request_id: Option<String>,
+}
+
+impl StartGenerateInputV1 {
+    pub fn effective_user_message_request_id(&self) -> &str {
+        self.user_message_request_id.as_deref().unwrap_or(&self.request_id)
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
@@ -84,13 +93,45 @@ pub struct HeldDraftV1 {
     pub status: HeldDraftStatusV1,
     pub created_at_ms: String,
     pub resolved_at_ms: Option<String>,
+    #[serde(default)]
+    pub action_mode: HeldDraftModeV1,
+    /// The reply a held regeneration or continuation was for.
+    pub target_event_seq: Option<String>,
+    /// The try that was showing when a held continuation began.
+    pub original_swipe_index: Option<u32>,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "snake_case")]
+pub enum HeldDraftModeV1 {
+    #[default]
+    Reply,
+    Regenerate,
+    Continue,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "snake_case")]
 pub enum HeldDraftActionV1 {
     CommitAnyway,
+    /// Shows again the try the continuation was written for, then continues it.
+    SwitchToOriginalSwipeAndContinue,
+    /// Keeps a held regeneration or continuation as a reply of its own.
+    CommitAsNewReply,
     Discard,
+}
+
+/// A paid ghostwrite or `/gen` text that has not reached the writing box yet.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct PendingDraftV1 {
+    pub request_id: String,
+    pub task_id: String,
+    pub story_id: String,
+    pub channel: String,
+    pub text: String,
+    pub settled_microusd: String,
+    pub created_at_ms: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
