@@ -3,7 +3,7 @@
 - **작성일**: 2026-12-28
 - **대상**: Sandcastle v3 (Windows 데스크톱 · Android 앱 · 모바일/PC 브라우저)
 - **관련 문서**: [백엔드 명세](v3-backend-spec.md), [출시 계획](v3-release.md), [사용자 스크립트](user-scripts.md)
-- **상태**: 구현 기획안 (초안)
+- **상태**: 아키텍처·보안 감사 반영 완료 — 구현 승인 대기
 
 ---
 
@@ -18,175 +18,231 @@
 
 | 모드 | 핵심 동작 | 대상 기기 저장량 | 대표 상황 |
 |---|---|---|---|
-| **모드 A: 데이터 옮기기** | 호스트 ↔ 클라이언트 간 직접 암호화 스트림으로 SCBK v2 전체 이전(교체/병합) 또는 LAN 증분 동기화 | 전체 데이터 저장 (오프라인 독립 사용) | 새 폰으로 이사, PC ↔ 폰 오프라인 병합 |
-| **모드 B: 옮기지 않고 바로 대화** | 호스트(PC)의 엔진·DB·API 키를 그대로 두고, 폰(Sandcastle 앱 또는 브라우저)이 원격 UI로 붙어 실시간 대화 | **0에 가까움** (연결 정보·초안만 임시 보관) | 집에서 침대에 누워 폰으로 PC 이야기 이어 쓰기, 용량 적은 태블릿/임시 기기 |
+| **모드 A: 데이터 옮기기** | 호스트 ↔ 클라이언트 간 암호화 SCBK v2 스냅샷 단일 아카이브를 HTTP `Range` 이어받기/이어올리기로 직접 이전(병합/교체) + Phase 4 LAN 증분 동기화 | 전체 데이터 저장 (오프라인 독립 사용) | 새 폰으로 이사, PC ↔ 폰 오프라인 병합 |
+| **모드 B: 옮기지 않고 바로 대화** | 호스트(PC)의 엔진·DB·API 키를 그대로 두고, 폰(Sandcastle 앱 또는 일반 모바일 브라우저)이 원격 UI로 붙어 실시간 대화 | **0에 가까움** (연결 정보·초안·UI 오버라이드만 임시 보관) | 집에서 침대에 누워 폰으로 PC 이야기 이어 쓰기, 용량 적은 태블릿/임시 기기 |
 
 ### 핵심 설계 원칙 (Non-Goals & 불변량)
-- **로컬-퍼스트 유지**: 별도 중앙 중계 서버를 운영하지 않는다. 같은 LAN(Wi-Fi) 직접 연결을 기본으로 하며, 집 밖 접속은 사용자의 개인 VPN(Tailscale/WireGuard 등) 호스트 주소를 그대로 지원한다.
-- **Tauri CSP 무완화**: Android/PC Tauri 앱의 `tauri.conf.json` CSP(`connect-src 'self' ipc: http://ipc.localhost ...`)를 `*`로 열지 않는다. 앱-투-앱 연결은 클라이언트 내부 Rust 프록시를 거쳐 TLS 인증서 핀닝을 강제한다.
-- **호스트 보안 경계 유지**: 원격 대화 클라이언트에는 API 키 원문, 전체 초기화, 백업 덮어쓰기, 호스트 파일 경로 접근, 자동 스크립트 승인 권한을 절대 내주지 않는다.
-- **기존 엔진 100% 재사용**: 모드 A는 기존 `sync-core`의 SCBK v2 스트리밍 및 `SyncTarget` 계약을, 모드 B는 기존 프런트엔드의 `TaskTransport` 추상화(`src/lib/ipc/transport.ts`)와 `StoryDbActor`·`TaskManager`·`visibilityEpoch` 펜싱을 그대로 재사용한다.
+- **로컬-퍼스트 유지**: 중앙 중계 서버를 운영하지 않는다. 같은 LAN(Wi-Fi) 직접 연결을 기본으로 하며, 집 밖 접속은 사용자의 개인 VPN(Tailscale/WireGuard 등) 호스트 주소를 그대로 지원한다.
+- **Phase 1~3 호스트/클라이언트 역할 고정**: Android 백그라운드 제약(Android 14+ Foreground Service 필수)으로 인해 **Phase 1~3에서는 PC(데스크톱)가 항상 HTTPS 호스트, Android는 항상 HTTP 클라이언트**로 동작한다. "폰 → PC 이전"은 폰이 암호화 아카이브를 호스트의 `PUT /link/v1/transfer/archive`로 업로드(오프셋 이어올리기)하는 방식으로 양방향 이전을 모두 지원한다.
+- **Tauri CSP 무완화**: Android/PC Tauri 앱의 `tauri.conf.json` CSP(`connect-src 'self' ipc: http://ipc.localhost ...`)를 `*`로 열지 않는다. 앱-투-앱 연결은 클라이언트 내부 Rust 프록시(SPKI 핀닝 + 핸드셰이크 서명 검증)를 거치며, `htmlViewV1`은 앱 클라이언트 로컬에서 직접 처리한다.
+- **호스트 보안 경계 유지 (Deny-by-Default + 전수 테스트)**: `specta_builder()`의 약 200개 전체 커맨드를 명시적 정책 테이블로 분류하며, 미분류 커맨드가 1건이라도 있으면 테스트가 실패한다.
+- **자동 RPC 재시도 금지**: 유료 LLM 중복 호출을 막기 위해 전송 후 실패한 RPC는 절대 자동 재전송하지 않고 `LINK_AMBIGUOUS`로 보고한 뒤 `task_snapshot_v1`으로 상태를 재확인한다.
+- **기존 엔진 100% 재사용**: 모드 A는 기존 `backup::export` / `backup::restore`와 maintenance gate를 그대로 재사용하고, 모드 B는 기존 `TaskTransport`(`src/lib/ipc/transport.ts`)와 `app.state::<AppState>()` 기반 기존 IPC 핸들러를 그대로 재사용한다.
 
 ---
 
 ## 2. 전체 아키텍처
 
 ```text
-┌────────────────────────────────────────────────────────────────────┐
-│ 호스트 기기 (예: Windows PC — Sandcastle 앱, 데이터·API 키 보유)     │
-│                                                                    │
-│  [Svelte UI] ──(로컬 Tauri IPC)──▶ [AppState / StoryStore / TaskMgr]│
-│                                            ▲                       │
-│  [DeviceLinkServer (기본 OFF, TLS)] ───────┘                       │
-│    ├─ /link/v1/pair          (QR·6자리 코드 SPAKE2/X25519 페어링)  │
-│    ├─ /link/v1/transfer/*    (모드 A: SCBK v2 스트림 + 블롭 이어받기)│
-│    ├─ /link/v1/sync/*        (모드 A 확장: SyncTarget LAN 직접 동기화)│
-│    ├─ /link/v1/rpc/{cmd}     (모드 B: Allowlist 검사 후 IPC 디스패치)│
-│    ├─ /link/v1/events        (모드 B: SSE 실시간 TaskEvent/상태 푸시) │
-│    ├─ /link/v1/blobs/{sha}   (모드 B: 가시성 인가 후 바이너리 스트림) │
-│    └─ /app/*                 (모드 B 브라우저용: 내장 dist/ 서빙)   │
-└───────────────────────────────▲────────────────────────────────────┘
-                                │  LAN Wi-Fi / Tailscale (TLS 1.3)
-          ┌─────────────────────┴─────────────────────┐
-          │                                           │
-┌─────────▼──────────────────────┐   ┌────────────────▼─────────────────┐
-│ 클라이언트 1: Sandcastle 앱     │   │ 클라이언트 2: 모바일/PC 브라우저  │
-│ (Android / 보조 PC)             │   │ (앱 미설치 — 모드 B 전용)        │
-│ - Rust LinkProxy (TLS 지문 핀닝)│   │ - 호스트 HTTPS 접속 (최초 1회 신뢰)│
-│ - Tauri CSP 변경 0              │   │ - createRemoteTransport() 자동장착│
-│ - 모드 A(이전) & 모드 B(대화)   │   │ - 모드 B(대화) 즉시 사용          │
-└────────────────────────────────┘   └──────────────────────────────────┘
+┌──────────────────────────────────────────────────────────────────────┐
+│ 호스트 기기 (Windows PC — Sandcastle 앱, 데이터·API 키 보유)          │
+│                                                                      │
+│  [Svelte UI] ──(로컬 Tauri IPC)──▶ [AppState / StoryStore / TaskMgr] │
+│                                            ▲                         │
+│  [DeviceLinkServer (기본 OFF, TLS 1.3)] ───┘                         │
+│   ├─ 주 리스너 (https://<선택IP>:<고정포트>)                         │
+│   │   ├─ /                           (브라우저용 SPA, asset_resolver)│
+│   │   ├─ /link/v1/pair               (QR SPKI / 수동 SPAKE2 페어링)  │
+│   │   ├─ /link/v1/transfer/session   (모드 A: SCBK v2 스냅샷 생성)   │
+│   │   ├─ /link/v1/transfer/archive   (모드 A: GET/PUT HTTP Range)    │
+│   │   ├─ /link/v1/transfer/secrets/* (모드 A: 1회용 60초 키 그랜트)  │
+│   │   ├─ /link/v1/sync/*             (Phase 4: LAN 메일박스 동기화)  │
+│   │   ├─ /link/v1/rpc/{cmd}          (모드 B: 전수 Allowlist RPC)    │
+│   │   └─ /link/v1/events             (모드 B: away::Sink SSE 푸시)   │
+│   └─ 격리 리스너 (https://<선택IP>:<viewPort>, 동일 TLS 키)          │
+│       └─ /{id}                       (브라우저 전용 htmlViewV1 오리진)│
+└────────────────────────────────▲─────────────────────────────────────┘
+                                 │  LAN Wi-Fi / Tailscale (TLS 1.3)
+          ┌──────────────────────┴──────────────────────┐
+          │                                             │
+┌─────────▼───────────────────────┐   ┌─────────────────▼────────────────┐
+│ 클라이언트 1: Sandcastle 앱      │   │ 클라이언트 2: 모바일/PC 브라우저   │
+│ (Android / 보조 PC)              │   │ (앱 미설치 — 모드 B `chat` 전용) │
+│ - Rust LinkProxy (SPKI 핀닝)     │   │ - __Host- 쿠키 + CSRF 헤더 인증   │
+│ - Tauri CSP 변경 0건             │   │ - <meta name="sandcastle-link">  │
+│ - htmlViewV1 클라이언트 로컬 실행 │   │ - htmlViewV1 :viewPort 별도 오리진│
+│ - 모드 A(송/수신) & 모드 B(대화)  │   │ - 호스트 승인 모달(UA+IP) 필수    │
+└─────────────────────────────────┘   └──────────────────────────────────┘
 ```
 
 ### 왜 `TaskTransport` 덕분에 모드 B가 깔끔한가
-현재 [main.ts](file:///c:/Users/dilly311/Documents/Github/sandcastle/src/main.ts)와 [state.svelte.ts](file:///c:/Users/dilly311/Documents/Github/sandcastle/src/app/state.svelte.ts)를 보면, Sandcastle의 전체 Svelte 앱(`createApp(transport)`)은 오직 [transport.ts](file:///c:/Users/dilly311/Documents/Github/sandcastle/src/lib/ipc/transport.ts)의 `TaskTransport` 인터페이스(`commands`, `events.taskEvent`, `events.archiveProgressV1`, 선택적 `window`/`onOpen`)를 통해서만 백엔드와 통신한다.
-
-따라서 프런트엔드 화면 코드(이야기, 폰, 상태창, 기억, 설정 등)를 거의 수정하지 않고도 **`Transport` 구현체만 `createLocalTauriTransport()` ↔ `createRemoteTransport()`로 교체**하면 동일한 UI 전체가 원격 호스트의 데이터 위에서 동작한다.
+현재 [main.ts](file:///c:/Users/dilly311/Documents/Github/sandcastle/src/main.ts)와 [state.svelte.ts](file:///c:/Users/dilly311/Documents/Github/sandcastle/src/app/state.svelte.ts)를 보면, Sandcastle의 전체 Svelte 앱(`createApp(transport)`)은 오직 [transport.ts](file:///c:/Users/dilly311/Documents/Github/sandcastle/src/lib/ipc/transport.ts)의 `TaskTransport` 인터페이스를 통해서만 백엔드와 통신한다.
+`export-bindings`가 커맨드 메타데이터 테이블(`camelName → [snake_cmd, argNames[]]`)을 함께 생성하면, `remoteTransport.ts`의 `Proxy`가 약 200개 전체 커맨드를 일괄 위임하므로 화면 코드를 거의 건드리지 않고도 로컬 ↔ 원격 전환이 가능하다.
 
 ---
 
 ## 3. 공통 연결·페어링·보안 계층
 
-### 3.1 호스트 서버 생명주기
+### 3.1 호스트 서버 생명주기 및 네트워크 바인딩
 - **기본 상태: OFF**. 사용자가 `설정 → 기기 연결`에서 스위치를 켤 때만 리스너를 시작한다.
-- **바인딩 옵션**:
-  - `현재 LAN` (`0.0.0.0:<랜덤 또는 고정 포트>`, 로컬 사설 IPv4/IPv6 및 Tailscale `100.x.y.z` 주소 목록을 감지해 UI에 표시).
-  - 앱 종료 시 자동 중지(기본 ON), Windows 방화벽 허용 안내 제공.
-  - 모바일 기기(Android)도 호스트가 될 수 있으나(폰 → PC 데이터 이전 시 필요), 배터리/백그라운드 제약을 고려해 "이전 중에만 켜기" 안내와 화면 꺼짐 방지(WakeLock)를 둔다.
+- **선택적 인터페이스 바인딩**: `0.0.0.0` 와일드카드 대신 사용자가 선택한 **특정 사설 IPv4/IPv6 또는 Tailscale IP(`100.x.y.z`)**에만 바인딩한다.
+- **Windows 공용 네트워크 차단**: Windows 활성 네트워크 프로필이 `Public(공용)`이면 서버 시작을 거부하고 개인 네트워크 또는 Tailscale 전환을 안내한다.
+- **고정 포트 영속화**: 브라우저 클라이언트의 `localStorage` 오리진이 재시작마다 바뀌지 않도록 호스트 주 포트(`:port`)와 격리 뷰 포트(`:viewPort`)를 설정에 영속 저장한다(충돌 시에만 재할당 안내).
+- **Windows 방화벽 안내**: 최초 리슨 시 Defender 방화벽 팝업이 거부되면 수신이 무응답 실패한다. 서버 시작 후 30초간 수신 연결이 0건이면 "연결이 안 되나요? Windows 방화벽에서 Sandcastle 허용을 확인하세요" 안내를 표시한다(`netsh` 등 관리자 권한 명령은 실행하지 않는다).
+- 앱 종료 시 자동 중지(기본 ON).
 
-### 3.2 전송 암호화 및 인증서 전략
-- 호스트 최초 활성화 시 `app_data_dir/device_link/`에 다음을 생성·보관한다(동기화·백업 제외, 기기 전용):
-  - **호스트 신원키(Ed25519)** + **자체 서명 X.509 TLS 인증서**(SAN에 감지된 LAN IP·호스트명 포함, 변경 시 재발급).
-  - **인증서 지문**: `cert_sha256` (32바이트, QR 코드와 페어링 정보에 포함).
-- **왜 HTTP + 앱 계층 E2EE 대신 HTTPS(TLS 1.3)를 쓰는가**:
-  - 브라우저에서 `http://192.168.x.x`로 접속하면 `Secure Context`가 아니어서 WebCrypto(`crypto.subtle`), 클립보드 API, 오디오/미디어 기능 상당수가 차단된다.
-  - 따라서 **TLS 1.3(HTTPS)을 단일 전송 계층으로 고정**한다.
-    - **Sandcastle 앱 ↔ 앱(Android ↔ PC)**: 클라이언트 Rust(`reqwest`/`tokio-rustls`)가 QR의 `cert_sha256`을 **직접 핀닝 검증**한다. 브라우저 경고 화면 0회, Android Cleartext 차단 무관, MITM 원천 차단.
-    - **브라우저 접속(앱 미설치)**: 최초 1회 자체 서명 인증서 예외 허용 안내(또는 Tailscale HTTPS / 사용자 인증서 선택 시 경고 없음).
+### 3.2 전송 암호화·키 보관·SPKI 핀닝
+- **단일 신원키**: 별도 Ed25519 키(`ed25519-dalek`)를 두지 않고 **TLS 키쌍 자체를 호스트 신원키**로 사용한다.
+- **비밀 저장소 분리 (평문 파일 금지)**:
+  - 호스트 TLS 개인키와 클라이언트 측 `link_token`은 기존 `provider_core::PlatformSecretStore`(OS 키체인)에 저장한다.
+  - 페어링된 피어 목록(`SHA-256(link_token)` 해시, 기기명, 역할, 마지막 접속 시각 — 최소 1분 간격 갱신)만 `app_data_dir/device_link_peers.json`에 저장한다. `story.db` 외부이므로 백업·동기화에서 자동 제외되며 `data_reset` 시 삭제된다. 토큰 해시는 상수 시간(constant-time) 비교한다.
+- **SPKI SHA-256 핀닝 & 인증서 재발급**:
+  - 인증서 전체 해시가 아니라 **SPKI(SubjectPublicKeyInfo) SHA-256**(32바이트 전체)을 핀닝한다.
+  - 인증서는 장기 유효기간(예: 5년)으로 발급하며 LAN IP 변경 등으로 SAN을 갱신해 재발급할 때도 **동일 TLS 키쌍을 재사용**한다. 따라서 앱 클라이언트의 SPKI 핀은 깨지지 않는다(브라우저 인증서 예외는 인증서 단위이므로 재발급 시 브라우저만 재허용 필요함을 UI에 명시).
+- **TLS 핸드셰이크 서명 검증 필수**:
+  - 커스텀 rustls `ServerCertVerifier`는 서버 인증서의 SPKI SHA-256 일치 여부만 확인하고 끝내서는 안 된다(공개 인증서 재전송 공격 방지).
+  - 반드시 `verify_tls12_signature` / `verify_tls13_signature`를 `rustls::crypto::verify_tls1{2,3}_signature(..., &provider.signature_verification_algorithms)`로 위임 호출해 서버가 실제 개인키를 보유함을 검증한다(SAN/호스트명 검증은 생략).
+  - 클라이언트 `reqwest::ClientBuilder::use_preconfigured_tls`에 주입한다.
 
-### 3.3 페어링 프로토콜 (QR 코드 + 6자리 코드)
-1. 호스트가 `기기 추가`를 누르면 3분 유효한 1회용 페어링 세션을 생성한다.
-   - QR 페이로드(JSON / `sandcastle-link://v1?...`): `{ hostName, addresses: [...], port, certSha256, pairingId, oneTimeCode, defaultRole }`
-   - 카메라가 없거나 수동 입력 시 `주소:포트` + `6자리 숫자 코드` + 화면 지문 대조(4단어/6자리 확인 코드) 지원.
-2. 클라이언트가 `POST /link/v1/pair`로 `pairingId`, `oneTimeCode`, `clientDeviceId`, `clientName`, `requestedMode`를 전송한다.
-   - **무차별 대입 방어**: 6자리 코드 5회 오입력 시 페어링 세션 즉시 폐기 + IP당 레이트 리밋.
-   - 성공 시 호스트는 **32바이트 랜덤 기기 토큰(`link_token`)**을 발급해 클라이언트에 반환하고, 호스트에는 **`SHA-256(link_token)` 해시·기기명·역할(`chat` | `manage` | `transfer_only`)·마지막 접속 시각**만 로컬 DB(`device_link_peers.json` 또는 로컬 전용 테이블)에 저장한다.
-3. 호스트 UI의 **연결된 기기 목록**에서 언제든 특정 기기의 토큰을 즉시 폐기(Revoke)할 수 있으며, 폐기 즉시 열려 있는 SSE 스트림과 진행 중인 전송을 강제 종료한다.
+### 3.3 페어링 프로토콜 (QR SPKI / 수동 SPAKE2 / 브라우저 `#fragment`)
+> **보안 원칙**: 6자리 인증서 지문 대조(~20비트 엔트로피, 수 초 내 충돌 생성 가능)는 보안 통제가 아니므로 사용하지 않는다.
 
-### 3.4 네트워크 탐색 (편의 기능)
-- **필수 경로**: QR 코드 스캔 + 수동 `IP:포트` 입력 (모든 공유기·핫스팟·Tailscale 환경에서 100% 동작).
-- **선택 편의(Phase 4)**: mDNS(`_sandcastle._tcp.local`)로 같은 Wi-Fi의 활성 호스트를 목록에 자동 표시(공유기 AP 격리 환경에서는 자동 폴백).
+- **세션 제약**: 호스트당 동시 활성 페어링 세션은 **최대 1개**(세션이 열려 있지 않을 때 `POST /link/v1/pair`는 `404`). 유효 시간 3분, 1회 성공 또는 **세션당 5회 오입력** 시 즉시 폐기. 등록 가능 피어는 최대 8대. 발급되는 `link_token`은 32바이트 CSPRNG 난수.
+- **경로 1 — 앱 QR 스캔 (Android ↔ PC)**:
+  - QR 페이로드(`sandcastle-link://v1?...`): `{ hostName, addresses, port, spkiSha256 (전체 32B), pairingId, oneTimeCode, defaultRole }`.
+  - 클라이언트가 `spkiSha256`으로 SPKI 핀닝 TLS 연결을 맺은 뒤 `POST /link/v1/pair`를 호출한다. (Android 앱은 `tauri-plugin-barcode-scanner` + 카메라 권한 사용).
+- **경로 2 — 수동 `IP:포트` + 6자리 코드 입력 (PC 클라이언트 등)**:
+  - 사전 핀닝된 SPKI가 없으므로 LAN MITM 릴레이를 차단하기 위해 **`spake2`(RustCrypto 순수 Rust)** PAKE를 필수 수행한다.
+  - 양측은 6자리 코드를 비밀번호로 공유키 `K`를 도출한 뒤 `HMAC(K, "client"|"host" || observed_spki_sha256)` 채널 바인딩으로 자신이 본 TLS SPKI 해시를 상호 검증한다. MITM 공격자는 세션당 단 1회 온라인 추측 기회만 가지며 릴레이가 원천 차단된다.
+- **경로 3 — 일반 모바일/PC 브라우저 접속**:
+  - 브라우저용 QR URL은 **`https://<IP>:<port>/#p=<pairingId>.<oneTimeCode>`** 형식을 사용한다. URL `#fragment`는 서버 요청·접속 로그·`Referer`에 전송되지 않으며, 프런트 JS가 읽은 직후 `history.replaceState`로 주소창에서 제거한다. 토큰·코드는 절대 URL 쿼리 스트링에 넣지 않는다.
+  - **TOFU 한계 명시 및 호스트 승인 모달**: 자체 서명 인증서를 쓰는 일반 브라우저는 최초 1회 접속 시 능동 LAN MITM을 브라우저 내부에서 탐지할 수 없다(TOFU). 이를 보완하기 위해 브라우저 페어링 완료 전 **호스트 화면에 승인 모달(요청 브라우저의 User-Agent + IP 표시)**을 띄워 사용자가 명시 확인하도록 하며, 공용망·원격지에서의 실질적 보호를 위해 **Tailscale HTTPS(`tailscale cert`)** 사용을 문서와 UI에서 권장한다.
+
+### 3.4 브라우저 인증·CSRF·Origin·Host 방어 규약
+- **브라우저 세션 인증**:
+  - 페어링 승인 시 호스트는 `__Host-sc_link` 쿠키(`Secure; HttpOnly; SameSite=Strict; Path=/`)를 발급하고, 응답 바디로 1회성 CSRF 토큰을 반환한다(JS 메모리/`sessionStorage`에만 보관, 쿠키 값과 분리).
+  - 모든 브라우저 `POST` 요청은 **`X-Sandcastle-Link: <csrf>`** 헤더가 필수다.
+- **모든 요청에 적용되는 서버 방어 검사**:
+  1. `Host` 헤더가 호스트의 바인딩 허용 주소 목록에 포함되는지 검증(DNS 리바인딩 차단).
+  2. 모든 `POST` 및 SSE(`/link/v1/events`) 요청에서 `Origin` 헤더가 `https://<Host>`와 정확히 일치하는지 검증.
+  3. `Sec-Fetch-Site: cross-site` 요청 즉시 거부.
+  4. CORS 응답 헤더(`Access-Control-Allow-*`)를 일절 발행하지 않는다.
+  5. `POST /link/v1/rpc/*`는 `Content-Type: application/json` 필수.
+- **엔드포인트별 인증 매트릭스**:
+
+| 엔드포인트 | 허용 인증 방식 | 최대 역할 | 비고 |
+|---|---|---|---|
+| `/link/v1/rpc/*`, `/link/v1/events` | Bearer (앱) 또는 `__Host-sc_link` 쿠키 + CSRF (브라우저) | 앱: `chat`/`manage` · **브라우저: `chat` 상한 고정** | 브라우저 `Origin`/`Host`/`Sec-Fetch-Site` 검증 |
+| `/link/v1/transfer/*`, `/link/v1/transfer/secrets/*`, `/link/v1/sync/*` | **Bearer + SPKI 핀닝 앱 클라이언트 전용** | `transfer_only` / `manage` | 쿠키 인증 절대 불가 |
+| `https://<Host>:<viewPort>/{id}` | 피어별 단기 capability URL (쿠키 미사용) | `chat`+ | 별도 오리진 + `sandbox allow-scripts` CSP |
+
+- **즉시 폐기(Revoke)**: 호스트 UI에서 특정 기기를 폐기하면 해당 피어의 토큰 해시 삭제와 동시에 열려 있는 SSE 스트림, 진행 중인 아카이브 전송, 미청구 비밀 그랜트를 즉시 종료·무효화한다.
 
 ---
 
 ## 4. 모드 A — 데이터 옮기기 (Direct Transfer & LAN Sync)
 
-### 4.1 1회성 직접 이전 (SCBK v2 스트리밍)
-기존 `crates/sync-core/src/backup.rs`의 SCBK v2 스트리밍 포맷(`Manifest` → `V2_REC_JSONL` 4MiB 청크 → `V2_REC_BLOB` → `V2_REC_EOF`)을 그대로 활용해 메모리 사용량을 일정하게 유지한다.
+### 4.1 1회성 직접 이전 (기존 `backup.rs` 100% 재사용 + HTTP `Range` 이어받기)
+기존 `crates/sync-core/src/backup.rs`의 실제 제약에 맞춰 포맷 변형 없이 100% 재사용한다:
+- `backup::snapshot`은 `execute_control_write`(쓰기 액터)에서 JSONL을 `data_dir/.backup-*.tmp`에 스풀하고, `backup::export`는 이후 블롭을 읽어 `data_dir` 외부의 seekable 파일(`fs_confined::write_external_stream`)로 기록한다.
+- `backup::read`/`decode_v2`는 전체 블롭이 포함된 seekable `File`과 `v2_payload_digest`를 요구한다.
 
-#### 전송 흐름
-1. **사전 조회 (`GET /link/v1/transfer/manifest`)**:
-   - 호스트가 이야기 수·인물 수·사건 수·라이브러리 수·총 블롭 개수/예상 용량·`schema_version`·`database_id`를 반환한다.
-   - 수신 기기는 남은 저장 공간 확인 후 **가져오기 방식**을 선택한다:
-     - **병합 (`merge`)**: 수신 기기의 기존 데이터를 유지하고 호스트 데이터를 합친다(기존 `backup::merge` 계약).
-     - **교체 (`replace`)**: 수신 기기 데이터를 호스트 데이터로 교체한다(명시적 2차 확인, 기존 `backup::replace` 계약).
-2. **DB 스냅샷 스트림 (`GET /link/v1/transfer/db`)**:
-   - 호스트가 일관된 읽기 트랜잭션(WAL 스냅샷)에서 JSONL 청크를 스트리밍 전송한다.
-   - 전송 중에는 `payload_sha256` 해시를 검증하며 수신 기기의 임시 스테이징 디렉터리에 저장한다.
-3. **블롭 차분·이어받기 (`POST /link/v1/transfer/blobs/diff` → `GET /link/v1/transfer/blobs/{sha256}`)**:
-   - 수신 기기가 로컬 `blobs/`에 이미 보유한 `sha256` 목록을 제외하고 **없는 블롭만** 요청한다.
-   - 병렬 4스트림으로 다운로드하며, 각 파일은 `sha256` 검증 후 임시 스테이징 → 원자적 등록.
-   - Wi-Fi가 중간에 끊겨도 이미 받아 둔 블롭은 그대로 유지되므로 재연결 시 **남은 블롭부터 이어받기**가 자동으로 동작한다.
-4. **원자적 반영**:
-   - 모든 검증이 끝난 뒤에만 수신 기기가 기존 `maintenance gate`를 획득해 `backup::merge` 또는 `backup::replace`를 실행하고 `restore_generation`을 갱신한다.
-   - 실패·취소 시 수신 기기의 라이브 DB는 단 1바이트도 변경되지 않는다.
+따라서 Phase 2에서는 별도 DB/블롭 분할 엔드포인트 대신 **호스트가 암호화 SCBK v2 단일 아카이브를 생성해 불변 스냅샷으로 고정하고, HTTP `Range` 바이트 오프셋으로 이어받기/이어올리기**하는 단순하고 무결한 구조를 채택한다.
 
-#### 기기 전용 민감 데이터 처리 정책
-- **API 키 / OAuth 토큰**: 기본값은 **이전하지 않음(OFF)**. 사용자가 이전 화면에서 "공급자 API 키도 함께 옮기기"를 명시적으로 켜고 호스트 화면에서 1회 확인 버튼을 눌렀을 때만, 현재 TLS + 일회성 세션 키로 암호화된 별도 엔드포인트(`/link/v1/transfer/secrets`)로 이관해 수신 기기의 OS 키체인에 저장한다.
-- **스토리 자동 스크립트 승인**: 기존 보안 불변량(`plans/user-scripts.md`)을 그대로 유지해 이전된 기기에서는 **미승인(비활성)** 상태로 연다.
-- **기기 설정(`localStorage` / `app_settings`)**: 테마·글꼴·글자 크기·상태창 표시 위치 등 비민감 UI 설정은 선택적으로 함께 이관하고, 로컬 동기화 폴더 경로나 알림 기기 ID는 제외한다.
+#### PC → Android 전송 흐름 (다운로드)
+1. **스냅샷 세션 생성 (`POST /link/v1/transfer/session`)**:
+   - 호스트가 기존 `phase6_commands::export`를 호출해 `app_cache_dir/device_link/outbox/<sessionId>.scbk`에 일회성 랜덤 32바이트(base64) 암호문으로 암호화된 SCBK v2 아카이브를 생성한다.
+   - **이 단일 파일 자체가 핀닝된 불변 스냅샷**이므로, 전송 도중 호스트 DB가 변경되거나 블롭이 삭제되어도 manifest-블롭 불일치(TOCTOU)가 원천적으로 발생하지 않는다.
+   - 스냅샷 JSONL 스풀 동안 호스트 쓰기가 잠시 대기하므로(기존 백업과 동일), UI에 `"전송 스냅샷 준비 중…"` 단계를 표시한다.
+   - 호스트는 manifest 요약(이야기·인물·사건·블롭 수), `byte_len`, `archive_sha256`, 일회성 `passphrase`를 인증된 핀닝 TLS 채널로 반환한다(양쪽 디스크 모두 암호화 상태 유지).
+2. **수신 기기 여유 공간 검증 및 방식 선택**:
+   - 아카이브 파일 + 스테이징 블롭 + 복원 전 DB 사본(`vacuum_into`)을 고려해 최소 **`2 × byte_len + 현재 DB 크기`** 이상의 여유 공간을 사전 확인한다.
+   - 사용자가 **병합(`merge`)** 또는 **교체(`replace`, 2차 확인)**를 선택한다.
+3. **바이트 이어받기 (`GET /link/v1/transfer/archive`)**:
+   - 클라이언트가 `app_cache_dir/device_link/inbox/<sessionId>.scbk`에 저장하며, Wi-Fi가 끊겨도 현재 파일 크기를 기준으로 **`Range: bytes=<offset>-`** + **`If-Range: "<archive_sha256>"`** 헤더를 보내 중단 지점부터 즉시 이어받는다.
+   - 수신 완료 후 `archive_sha256` 전체 해시를 검증한다.
+4. **원자적 복원**:
+   - 수신 기기가 기존 `phase6_commands::restore()`를 inbox 파일 경로로 호출한다.
+   - 기존 안전장치가 100% 그대로 동작한다: **maintenance gate, `RESTORE_BLOCKED_ACTIVE_TASKS` 검사, 복원 전 `vacuum_into` 백업, `bump_visibility_epoch`, `restore_generation` 갱신, 수신 기기 `device_id` 보존, 스토리 자동 스크립트 미승인(비활성) 상태 유지**. 실패·취소 시 라이브 DB는 단 1바이트도 변경되지 않는다.
+5. **임시 파일 정리**:
+   - 전송 완료, 피어 폐기, 앱 재시작 시(및 최대 24시간 TTL 만료 시) outbox/inbox 임시 `.scbk` 파일을 즉시 삭제한다.
 
-### 4.2 LAN 직접 증분 동기화 (Phase 4 확장)
-- 기존 `crates/sync-core/src/target.rs`의 `SyncTarget` 트레이트(`list`, `get_bytes`, `put_bytes`, `put_bytes_if_absent`, `delete`)를 호스트의 `/link/v1/sync/*` 엔드포인트에 연결하는 **`LanPeerTarget`**을 구현한다.
-- 이 방식은 기존 `sync-core`의 E2EE 암호화(`SCE2`), 충돌 자동 분기(`auto_fork`), 블롭 복구, `sync_merge_records`를 그대로 재사용하므로 클라우드 없이도 PC ↔ 폰 양방향 증분 동기화가 가능하다.
+#### Android → PC 전송 흐름 (업로드, Phase 1~3 Android 클라이언트 원칙)
+- Android가 백그라운드 HTTP 서버를 열지 않고도 폰 → PC 이전이 가능하도록, Android 앱이 로컬 `app_cache_dir/device_link/outbox/<sessionId>.scbk`에 암호화 SCBK v2를 생성한 뒤 PC 호스트의 **`PUT /link/v1/transfer/archive`**(`Content-Range` / 오프셋 이어올리기)로 업로드한다. 업로드 및 `archive_sha256` 검증 완료 후 PC 호스트가 `phase6_commands::restore()`를 실행한다.
+
+### 4.2 민감 데이터(API 키) 및 비민감 앱 설정 이관 정책
+- **API 키 / 공급자 비밀 — 기본 OFF + 1회용 60초 그랜트**:
+  - `replace` 복원은 보안상 모든 공급자 프로필의 `secret_ref = NULL, enabled = 0`으로 초기화하므로(`restore.rs`), 키 이관은 반드시 **`restore()` 완료 이후**에 별도 단계로 실행한다.
+  - 흐름:
+    1. 사용자가 이전 화면에서 "공급자 API 키도 함께 옮기기"(기본 OFF)를 켠 경우, 복원 완료 후 클라이언트가 `POST /link/v1/transfer/secrets/request { sessionId, profileIds }`를 보낸다.
+    2. **호스트 승인 모달**에 요청 기기명, 대상 프로필 이름, 각 프로필의 바인딩된 엔드포인트(`secret_bound_target`)를 명시하고 사용자의 1회 승인을 받는다.
+    3. 승인 시 호스트는 단기 그랜트 `{ grantId, peerId, sessionId, profileId → secret_bound_target 스냅샷, exp = 60s, used = false }`를 메모리에 생성한다.
+    4. 클라이언트가 동일 피어 토큰·SPKI 핀닝 TLS로 `POST /link/v1/transfer/secrets/claim { grantId }`를 호출하면, 호스트는 `used`를 **원자적 CAS(compare-and-swap)**로 소비하고 각 프로필의 현재 `secret_bound_target`이 승인 시점 스냅샷과 일치하는지 재검증한 뒤 비밀을 반환한다(중복 청구·만료·타깃 변경·피어 폐기 시 즉시 거부; 브라우저 절대 불가).
+    5. 수신 기기는 로컬 DB에 동일 ID와 동일 정규화 `provider_kind:base`를 가진 프로필이 존재할 때만 로컬 `SecretStore`에 기록한다(비밀 페이로드로 프로필을 신규 생성하지 않는다).
+- **비민감 앱 설정(`AppSettingsV1`, SCBK 외부 파일 서비스)**:
+  - 선택 이관(opt-in): `utility_prompts`, `memory_*`, `chapter_recent`, `media`, `story_cards`, `external_media`, `delete_permanently`, 그리고 복원 후 해당 프로필이 존재하는 경우에 한해 `default_profile_id`/`default_model`.
+  - 절대 이관 금지: `window_frame`, `notify_settings.json`. `proactive_poll_interval_secs`는 사용자 선택(기본 OFF).
+
+### 4.3 LAN 직접 증분 동기화 (Phase 4 확장)
+- 기존 `sync_device_config`는 단일 `target_kind`만 보관하므로, 호스트가 이미 Google Drive와 동기화 중인 상태와 충돌하지 않도록 **호스트가 LAN 메일박스 디렉터리를 제공하고 호스트 자신도 해당 디렉터리의 `FolderTarget`으로 동기화하며, 클라이언트의 `LanPeerTarget`이 `/link/v1/sync/*`를 통해 `FolderTarget`을 원격 프록시**하는 구조로 설계한다.
+- `put_bytes_if_absent`는 서버 측에서 `OpenOptions::create_new(true)`로 원자적 생성을 보장한다.
+- 기존 `sync-core`의 E2EE(`SCE2`), 충돌 자동 분기(`auto_fork`), 블롭 복구(중복 전송 제거)를 그대로 재사용한다. (Google Drive + LAN 동시 이중 타깃은 Phase 4 범위에서 명시적으로 제외한다.)
 
 ---
 
 ## 5. 모드 B — 데이터를 옮기지 않고 바로 대화하기 (Remote Companion)
 
-### 5.1 동작 모델: 원격 호스트 연결 (Zero-Copy)
+### 5.1 동작 모델, `main.ts` 원격 감지 및 SPA 서빙
 - 클라이언트는 로컬 SQLite DB나 이미지 블롭을 **전혀 복사하지 않는다**.
-- 클라이언트가 원격 호스트에 연결되면:
-  - **Sandcastle 앱 클라이언트 (Android / 보조 PC)**:
-    - 기존 로컬 `AppState`는 그대로 보존(일시 대기)하되, 프런트엔드 루트(`App.svelte` / `main.ts`)가 `transport`를 `createRemoteProxyTransport(peerId)`로 교체해 재마운트한다.
-    - 모든 원격 호출은 클라이언트 Rust의 `link_rpc_call_v1(peerId, command, argsJson)`를 통해 호스트 HTTPS 서버로 전달된다 → **WebView CSP 수정 0건 + 인증서 지문 핀닝 100% 적용**.
-  - **웹 브라우저 클라이언트 (앱 미설치)**:
-    - 호스트의 `https://<호스트IP>:<포트>/`에 접속해 페어링 코드(또는 저장된 HttpOnly 세션 쿠키)로 인증하면, 호스트가 내장 `dist/`를 서빙하고 `main.ts`가 `createRemoteHttpTransport()`를 자동 장착한다.
-- 원격 모드 중에는 화면 상단(또는 사이드바)에 **"OO PC에 연결됨 · 데이터 저장 안 함 · [연결 끊기]"** 상태 띠를 항상 표시해 사용자가 지금 로컬 데이터인지 원격 호스트인지 혼동하지 않게 한다.
+- **명시적 원격 감지 (`main.ts` 수정 필수)**:
+  - 현재 `main.ts`는 `!isTauri()`일 때 `createMockTransport()`를 부팅하므로, 그대로 두면 호스트가 서빙한 브라우저가 가짜 데이터(Mock)로 부팅된다.
+  - 호스트가 서빙하는 `index.html`에 `<meta name="sandcastle-link" content="v1">`을 주입하고, `main.ts`가 이를 최우선으로 감지해 `createRemoteHttpTransport()`를 장착한다(`!isTauri()` Mock 폴백보다 앞선다).
+- **생성형 커맨드 테이블 기반 `remoteTransport.ts`**:
+  - `export-bindings`가 TypeScript 바인딩과 함께 커맨드 메타데이터 테이블(`camelName → [snake_cmd, argNames[]]`)을 생성한다(기존 `committed_bindings_match_exported_contract` 드리프트 테스트로 보호).
+  - `remoteTransport.ts`는 이 테이블을 감싸는 `Proxy`로 약 200개 전체 커맨드를 `{ argName: value }` JSON 바디의 `POST /link/v1/rpc/{snake_cmd}`로 일괄 매핑한다.
+- **앱 클라이언트 vs 브라우저 클라이언트**:
+  - **Sandcastle 앱 클라이언트(Android / 보조 PC)**: 원격 연결 시 로컬 `AppState`는 보존한 채 `transport`를 `createRemoteProxyTransport(peerId)`로 교체한다. `transport.window`는 로컬 구현을 유지하며 `LocalOnClient` 커맨드는 로컬로 라우팅한다. SSE는 클라이언트 Rust가 수신해 로컬 Tauri 이벤트 `link://task-event`로 재발행한다.
+  - **웹 브라우저 클라이언트(앱 미설치)**: 호스트가 **`/`**(Vite 절대 경로 `/assets/...` 및 해시 라우터 호환, `/app/*` 아님)에서 내장 SPA를 서빙한다. 프로덕션 빌드는 `app.asset_resolver()`, `tauri dev`에서는 `cfg(dev)` 폴백(`../dist` 또는 `localhost:1420` 프록시)을 사용한다.
+- **호스트 자체 보안 응답 헤더 (SPA & API)**:
+  - SPA용 `Content-Security-Policy` (Tauri의 `ipc:`/`ws://localhost:1420`을 그대로 쓰지 않고 호스트 전용 정책 적용):
+    ```text
+    default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline';
+    img-src 'self' data: blob:; media-src 'self' data: blob:; font-src 'self' data: blob:;
+    connect-src 'self'; frame-src https://<Host>:<viewPort>;
+    frame-ancestors 'none'; object-src 'none'; base-uri 'self'; form-action 'none'
+    ```
+  - 공통 헤더: `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, 모든 API 응답에 `Cache-Control: no-store`.
+- 원격 모드 중에는 화면 상단에 **"OO PC에 연결됨 · 데이터 저장 안 함 · [연결 끊기]"** 배너를 항상 표시한다.
 
-### 5.2 원격 프로토콜 명세
+### 5.2 원격 프로토콜, 백엔드 디스패치 및 `htmlViewV1` 격리
+- **백엔드 RPC 디스패치 (`Arc<AppState>` 리팩터링 불필요)**:
+  - `tauri::Manager::state::<AppState>()`가 실제 `State<'_, AppState>`를 반환하고 `AppHandle`은 `Clone`이므로, 생성형 `match` 라우터(`src-tauri/src/device_link/rpc.rs`)가 **역할·정책 검사 → 명명 인자 역직렬화 → 기존 `#[tauri::command]` 함수 직접 호출** 구조로 동작한다.
+  - RPC 안전 한도: 요청 바디 상한 **2 MiB**(`file_stage` 768 KiB 청크 수용), 피어당 동시 처리 상한 **8건**, HTTP 타임아웃 **120초**(장기 작업은 비동기 Task).
+- **SSE 이벤트 팬아웃 (`away::Sink` 내부 브로드캐스트)**:
+  - `away::Sink::emit` (`away.rs`, `from_event_seen` 직후) 내부에 바운드 `tokio::sync::broadcast::Sender<TaskEventV1>`를 추가해 로컬 창·백그라운드 엔진·모든 원격 SSE 클라이언트에 동일 이벤트를 팬아웃한다.
+  - `?sinceRevision` 파라미터는 두지 않는다(TaskManager는 리플레이를 지원하지 않으며, 기존 `taskStore.svelte.ts`가 선구독 후 `resync()`를 수행한다). `broadcast::RecvError::Lagged` 시 서버가 스트림을 닫아 클라이언트가 재연결 후 `tasks.resync()` + 타임라인 재조회를 수행한다.
+  - `notify:open`은 원격에 전달하지 않는다. `ArchiveProgressV1`은 해당 작업을 시작한 피어에게만 전달하며 비-`manage` 피어에는 호스트 절대 경로(`path`)를 제거한다.
+- **이미지·오디오(블롭) 전송**:
+  - 기존 `src/app/pictures.ts`와 `src/app/speech.svelte.ts`는 `blob_get_v1` / `speech_v1`의 base64 결과를 `blob:` URL로 변환해 사용하므로 **Phase 3에서는 기존 RPC 경유를 그대로 유지**한다(앱 WebView CSP `img-src 'self' data: blob:` 변경 0건).
+  - 참고: 기존 `authorize_blob_read`는 스토리 지식/페르소나 가시성 필터이며(스크립트 미설치·그랜트 부재 시 통과) 보안 경계가 아니다. 실제 접근 제어 경계는 **피어 인증 + 역할 정책**이다. (향후 별도 바이너리 `/blobs/{sha}` 최적화 도입 시에도 쿠키 필수 + `Cross-Origin-Resource-Policy: same-origin`을 강제한다.)
+- **`htmlViewV1` 교차 오리진 격리 (P0 보안 규약)**:
+  1. `html_view::answer` 응답 CSP에 **`sandbox allow-scripts`**와 `frame-ancestors`(로컬 Tauri는 앱 오리진, 브라우저 원격은 `https://<Host>`)를 추가한다. 이로써 `/htmlview/{id}` URL이 새 탭(top-level)으로 직접 열리더라도 무조건 opaque origin으로 격리되어 앱 오리진 HTML 인젝션이 원천 차단된다.
+  2. **앱 클라이언트**: `html_view_v1`은 `LocalOnClient`로 분류해 호스트에 보내지 않고 클라이언트 자체 `html_view` 레지스트리에 직접 등록한다(순수 함수, WebView CSP 변경 0건).
+  3. **브라우저 클라이언트**: 호스트가 **두 번째 리스너 포트(`https://<Host>:<viewPort>/{id}`, 동일 TLS 키)**에서 `htmlview`를 서빙해 SPA와 **완전히 분리된 오리진**을 보장한다(Tauri의 `htmlview.localhost`와 동등). 쿠키를 요구하지 않는 피어별 단기 capability URL과 **피어별 페이지/용량 쿼터**를 적용해 원격 피어가 호스트의 전역 64×2MiB 링을 고갈시키지 못하게 한다.
 
-| 채널 | 엔드포인트 | 역할 |
+### 5.3 원격 권한 모델 — 전수 분류 + Exhaustiveness 테스트 (Deny-by-Default)
+`crates/link-core/src/policy.rs`는 `specta_builder()`에 등록된 **모든 커맨드(약 200개)**를 명시적 `match`로 분류하며, 기본값은 **거부(`HostOnly`)**다. **단위 테스트가 `specta_builder()` 전체 커맨드 목록과 `policy.rs`를 대조해 미분류 커맨드가 1건이라도 있으면 빌드를 실패시킨다.**
+
+| 등급 | 대표 커맨드 및 적용 규칙 | 근거 |
 |---|---|---|
-| RPC 명령 | `POST /link/v1/rpc/{command}` | JSON 인자 → 기존 Tauri 커맨드 핸들러와 동일한 서비스 레이어 호출 → JSON 결과 또는 `IpcErrorV1` 반환 |
-| 실시간 이벤트 | `GET /link/v1/events?sinceRevision={rev}` (SSE) | `task://event` (생성 스트리밍 청크·상태 변화·`visibilityEpoch` 변경), `archive-progress-v1`, `notify:open`, `host:heartbeat` 푸시 |
-| 블롭 미디어 | `GET /link/v1/blobs/{sha256}?storyId=...&channel=...` | 이미지/오디오/폰트 바이너리 직접 스트리밍 (`blob_read_v1` Base64 오버헤드 제거, 기존 `blob_visibility` 인가 검증 동일 적용) |
-| 격리 HTML | `GET /link/v1/htmlview/{id}` | 외부 미디어 허용 시 `htmlViewV1`이 발급한 격리 프레임 페이지를 호스트가 동일 엄격 CSP(`nonce`, `default-src 'none'`)로 서빙 |
-| 파일 업로드 | `POST /link/v1/stage` (multipart/스트림) | 원격 기기에서 사진 첨부·캐릭터 카드 가져오기 시 호스트 스테이징으로 직접 업로드 |
+| **HostOnly (원격 영구 차단)** | `provider_set_secret_v1`, `provider_upsert_profile_v1`, `provider_delete_profile_v1`, `provider_set_budget_policy_v1`, `provider_set_model_price_v1`, `sync_configure_v1`, `sync_start_v1`, `sync_oauth_start_v1`, `sync_oauth_complete_v1`, `backup_export_v1`, `backup_inspect_v1`, `backup_restore_v1`, `data_reset_all_v1`(호스트 프로세스 종료 호출), `user_script_set_approval_v1`, `user_script_upsert_v1`, `user_script_delete_v1`, `user_script_test_run_v1`, `user_script_run_manual_v1`, `notify_set_settings_v1`, `notify_request_permission_v1`, `notify_send_test_v1`, `task_submit_v1`, `diag_tail_v1`, `generate_list_cache_diagnostics_v1`, `device_link_*` | API 키·예산, 호스트 수명주기, 스크립트 코드/승인, OS 권한, 호스트 로그 보호. (`provider_core::upsert_profile`의 `secret_bound_target` 보호가 있으나 이중 방어로 영구 차단 유지) |
+| **Manage 전용 (+ 스테이징 경로 강제)** | `tavern_import_archive_v1`, `tavern_export_archive_v1`(임의 `dest_path` 쓰기 차단), `assets_import_zip_v1`, `font_import_v1`, `sticker_pack_import_v1`, `tavern_import_v1`, `tavern_import_chat_jsonl_v1`, 라이브러리·프리셋·로어북·정규식·상태창 템플릿 편집/삭제, `sync_resolve_conflict_v1`, `trash_purge_v1`, `schedule_set_proactive_policy_v1` | 파일 경로를 받는 커맨드는 RPC 레이어에서 반드시 `staged(staging/<peerId>/, path)` 검증 강제. 브라우저는 이 등급 부여 불가(`chat` 상한) |
+| **Chat + 피어 격리 스테이징** | `file_stage_v1`, `file_out_v1`, `file_read_v1` | 사진 첨부·대화 내보내기 지원. 기존 전역 `staging/` 대신 **피어별 격리 디렉터리(`staging/<peerId>/`)** 강제(호스트 `DataSection` 백업 등 타 파일 읽기 원천 차단) |
+| **Chat + 필드 필터링 / No-Op** | `app_settings_set_v1` (UI 전용 필드 `theme`/`colorMode`/`textLook`/폰트/`windowFrame` 제거, `frame_window` 미호출), `notify_set_focus_v1` (원격에서는 no-op) | 폰의 테마 변경이나 포커스 상태가 PC 창 프레임·테마·알림을 건드리지 않도록 차단 |
+| **Chat (기본 허용)** | 이야기·폰·생성·스트리밍·스와이프·편집·분기·검색·기억·상태창·변수·히스토리·TTS·번역·이미지 생성(호스트 예산 한도 내), `slash_execute_v1`, `thread_export_v1`, `tavern_export_chat_jsonl_v1`, `blob_get_v1` | 인메모리 처리·호스트 임의 파일 경로 미접근 확인 완료 |
+| **LocalOnClient (호스트 미전송)** | `html_view_v1`(앱 클라이언트), `diag_heartbeat_v1`, `diag_report_frontend_error_v1`(브라우저는 레이트 리밋/크기 제한 또는 드롭), `prompt_formats_v1` | 순수 로컬 처리 또는 호스트 부하/경로 노출 방지 |
 
-#### 백엔드 디스패치 리팩터링 포인트
-현재 `src-tauri/src/ipc/*_commands.rs`의 핸들러는 `State<'_, AppState>`를 직접 받는다.
-- 원격 RPC에서 Tauri `WebviewWindow` 없이도 동일 로직을 호출할 수 있도록, `AppState`를 공유 참조(`Arc<AppState>`)로 감싸고 원격 RPC 라우터(`src-tauri/src/device_link/rpc.rs`)가 **허용 목록(Allowlist) 검사 → 인자 역직렬화 → 기존 내부 서비스 함수 호출** 경로를 타게 구성한다.
-- 호스트에서 `TaskManager`가 발행하는 `TaskEvent` 브로드캐스트 채널(`tokio::sync::broadcast`)을 `AppState`에 하나 두면, 로컬 Tauri 창과 연결된 모든 원격 SSE 클라이언트가 **동일한 스트리밍 청크와 태스크 상태 변화를 지연 없이 동시에 수신**한다.
-
-### 5.3 원격 권한 모델 (호스트 보안 게이트 — Deny-by-Default)
-원격 클라이언트에는 명시적 **Allowlist**만 개방하며, 기본 역할은 **`chat` (대화 전용)**이다.
-
-| 분류 | `chat` (기본, 대화 전용) | `manage` (호스트 명시 허용) | 호스트 로컬 전용 (원격 영구 차단) |
-|---|---|---|---|
-| 이야기·폰·생성·스트리밍·스와이프·편집·분기 | ✅ 허용 | ✅ 허용 | — |
-| 기억·상태창·변수·히스토리 조회/편집 | ✅ 허용 | ✅ 허용 | — |
-| TTS·번역·이미지 생성 (호스트 예산 한도 내) | ✅ 허용 | ✅ 허용 | — |
-| 캐릭터·프리셋·로어북·정규식·상태창 템플릿 편집/가져오기 | ❌ 읽기만 | ✅ 허용 | — |
-| API 키 조회/수정 (`provider_set_secret_v1` 등) | ❌ 차단 | ❌ 차단 | 🔒 호스트 전용 |
-| 전체 초기화 (`data_reset_all_v1`), 백업 복원 (`backup_restore_v1`) | ❌ 차단 | ❌ 차단 | 🔒 호스트 전용 |
-| 동기화 설정/OAuth (`sync_configure_v1`, `sync_oauth_*`) | ❌ 차단 | ❌ 차단 | 🔒 호스트 전용 |
-| 자동 스크립트 승인 (`user_script_set_approval_v1`) | ❌ 차단 | ❌ 차단 | 🔒 호스트 전용 |
-| 임의 로컬 파일 경로 지정 (`folderPath`, `file_out_v1` 임의 경로) | ❌ 차단 | ❌ 차단 | 🔒 호스트 전용 |
-| 기기 연결 서버 제어·타 기기 페어링 관리 (`device_link_*`) | ❌ 차단 | ❌ 차단 | 🔒 호스트 전용 |
-
-### 5.4 동시 접속·정합성·오프라인 복구
-1. **PC와 폰 동시 열람/대화**:
-   - 호스트의 단일 `StoryDbActor`와 `TaskManager`가 모든 쓰기를 직렬화한다.
-   - 폰에서 메시지를 보내면 호스트의 `TaskEvent`가 PC 화면과 폰 화면 양쪽으로 동시에 브로드캐스트되어 두 기기가 실시간으로 같은 스트리밍을 본다.
-   - 한쪽에서 페르소나를 바꾸거나 이야기를 삭제하면 `visibilityEpoch`가 올라가며, 다른 쪽이 구버전 상태로 쓰기를 시도하면 기존 `STALE_VISIBILITY_EPOCH` 펜싱이 차단하고 즉시 최신 스냅샷을 재동기화한다.
-2. **기기별 로컬 상태 분리**:
-   - 작성 중 초안(`unsent`), 화면 레이아웃/글자 크기 오버라이드, 읽던 위치(`places.ts`), 자동 음성 동의는 클라이언트 기기 자체의 `localStorage`에 `remote:<hostDeviceId>:` 네임스페이스로 분리 저장해 로컬 데이터와 절대 섞이지 않는다.
-   - 호스트가 보낸 `deviceId` 대신 원격 세션별 `clientDeviceId`를 `createApp`에 전달해 `pending` 초안 소유권이 호스트와 충돌하지 않게 한다.
-3. **Wi-Fi 끊김 / 호스트 절전 복구**:
-   - SSE heartbeat(15초)가 끊어지면 클라이언트는 지수 백오프(1s → 2s → 5s → 10s)로 자동 재연결을 시도하고 상단 배너를 `재연결 중…`으로 바꾼다.
-   - 입력 중이던 초안은 유실되지 않으며, 재연결 직후 `task_snapshot_v1` + `story_timeline_v1`을 재동기화해 끊긴 사이 호스트에서 완료된 AI 응답을 그대로 이어 표시한다.
-   - `window.sandcastleBack`(Android 뒤로가기) 및 창 프레임(`transport.window = undefined`)은 원격 모드에서도 기존 모바일 UX 그대로 동작한다.
+### 5.4 동시 접속·정합성·오프라인 복구 및 자동 재시도 금지
+1. **동일 세션 공유 모델**:
+   - PC와 폰은 별개 다중 사용자가 아니라 **호스트의 동일 세션을 두 화면에서 함께 보는 모델**이다. 호스트의 단일 `StoryDbActor`와 `TaskManager`가 모든 쓰기를 직렬화하며, 한쪽에서 페르소나를 전환하면 `visibilityEpoch`가 증가하고 다른 쪽의 구버전 쓰기는 `STALE_VISIBILITY_EPOCH` 펜싱으로 차단된 뒤 최신 스냅샷을 재동기화한다.
+2. **`deviceId` 유지 및 `databaseId` 네임스페이싱**:
+   - `later.svelte.ts`의 `ownedHere`가 호스트의 `sync_device_config.device_id`와 비교하므로, 원격 클라이언트에서도 **`clientDeviceId`를 주입하지 않고 호스트의 `deviceId`를 그대로 사용**한다(그래야 폰에서 예약 메시지를 보낼 수 있다).
+   - 대신 작성 중 초안(`unsent`), `LAST_STORY`, 읽던 위치(`places.ts`), 클라이언트 로컬 테마/글자 크기 오버라이드는 origin이 아닌 **호스트 `databaseId`** 기반 네임스페이스(`remote:<databaseId>:`)로 `localStorage`에 분리 저장한다.
+3. **자동 RPC 재시도 금지 & SSE 재연결**:
+   - 지수 백오프(1s → 2s → 5s → 10s) 자동 재연결은 **SSE 스트림(`/link/v1/events`)에만** 적용한다.
+   - 전송 후 타임아웃이나 연결 끊김이 발생한 `POST /link/v1/rpc/*` 요청은 `IpcErrorV1` 형태(`code: "LINK_AMBIGUOUS"`, "전송되었을 수 있음")로 반환하고 **절대 자동 재전송하지 않는다**(유료 LLM 중복 호출 방지). UI는 재연결 직후 `task_snapshot_v1` + 타임라인 재조회로 실제 실행 여부를 확인하고 끊긴 사이 호스트에서 완료된 응답을 이어 표시한다.
+4. **원격 연결 중 로컬 알림 출처 구분**:
+   - 앱 클라이언트가 원격 호스트를 보는 동안에도 클라이언트 로컬 엔진의 예약/백그라운드 알림이 울릴 수 있으므로, 알림에 출처(로컬 기기 / 원격 호스트명)를 구분해 표시한다.
 
 ---
 
@@ -194,59 +250,70 @@
 
 설정 화면(`설정 → 동기화` 옆 또는 하위 섹션 **`기기 연결`**)에 통합한다.
 
-### 6.1 호스트 화면 ("이 기기 연결 허용")
-- **연결 허용 스위치** (기본 OFF) + 상태 표시(`대기 중 · 192.168.0.12:48210` / `연결됨 1대`).
-- **허용 범위 선택**: `대화 전용(추천)` / `편집 포함(전체 관리)` / `데이터 보내기 전용`.
-- **기기 추가 버튼** → 다이얼로그에 **QR 코드** + **주소·6자리 코드(3분 카운트다운)** + **인증서 지문 6자리** 표시.
-- **연결된 기기 목록**: 기기 이름, 모드 배지, 마지막 접속 시각, `[연결 끊기]` 버튼.
+### 6.1 호스트 화면 ("이 기기 연결 허용" — PC)
+- **연결 허용 스위치** (기본 OFF) + 바인딩 인터페이스/IP 선택(사설 LAN / Tailscale, 공용 네트워크 시 경고·차단) + 상태 표시(`대기 중 · 192.168.0.12:48210` / `연결됨 1대`).
+- **허용 범위 선택**: `대화 전용(추천)` / `편집 포함(앱 전용)` / `데이터 이전 전용`.
+- **기기 추가 버튼** → 다이얼로그에 **앱용 QR 코드(SPKI 포함)** + **브라우저용 QR/주소(`#p=...`)** + **수동 입력용 주소·6자리 코드(3분 카운트다운, SPAKE2)** 표시. (6자리 지문 대조 UI 없음)
+- **브라우저 신규 접속 승인 모달**: User-Agent와 IP를 표시하고 1회 승인.
+- **API 키 이관 승인 모달(모드 A 선택 시)**: 요청 기기명과 프로필명·바인딩 엔드포인트 표시 후 1회 승인(60초 유효).
+- **연결된 기기 목록**: 기기 이름, 연결 유형(앱/브라우저), 역할 배지, 마지막 접속 시각, `[연결 끊기]` 버튼.
+- **방화벽/인증서 안내**: 시작 후 30초 무응답 시 Windows 방화벽 허용 안내, 인증서 재발급 시 브라우저만 재허용 필요 안내, Tailscale HTTPS 권장 안내.
 
-### 6.2 클라이언트 화면 ("다른 기기에 연결")
+### 6.2 클라이언트 화면 ("다른 기기에 연결" — Android / 보조 PC)
 진입 시 목적을 두 개의 명확한 카드로 고른다:
 1. **데이터 없이 바로 대화하기** (모드 B)
-   - QR 스캔(Android 카메라 / 파일) 또는 주소+6자리 코드 입력 → 연결 성공 시 즉시 호스트의 이야기 목록으로 전환.
+   - QR 스캔(Android `tauri-plugin-barcode-scanner`) 또는 수동 `주소:포트` + 6자리 코드(SPAKE2) 입력 → 연결 성공 시 즉시 호스트의 이야기 목록으로 전환.
    - 이전에 페어링한 호스트 목록이 저장되어 있어 다음에는 탭 한 번으로 재연결.
    - 상단 배너에서 언제든 `[로컬로 돌아가기]` 1클릭 복귀.
 2. **데이터 옮기기 / 받기** (모드 A)
-   - 보내기 기기에서 QR 표시 → 받는 기기에서 스캔 → 호스트 요약(이야기 N개·인물 N명·이미지 용량) 확인 → `병합` / `교체` 선택(+ 선택적 API 키 이관 토글, 기본 OFF) → 실시간 진행률(DB / 이미지 M/N장) 및 끊김 시 이어받기.
+   - 방향 선택(`이 기기로 받기` / `PC로 보내기`) → 호스트 스냅샷 준비 표시 → 요약(이야기 N개·인물 N명·아카이브 크기·필요 여유 공간 `2× + DB`) 확인 → `병합` / `교체` 선택(+ 선택적 API 키 이관 토글, **기본 OFF** + 선택적 비민감 설정 이관 토글) → 바이트 진행률 및 끊김 시 HTTP `Range` 이어받기/이어올리기.
 
 ---
 
-## 7. 크레이트·파일 배치 계획
+## 7. 크레이트·파일 배치 및 의존성 계획
 
 ```text
 crates/
 └── link-core/                    # 신규 순수 Rust 크레이트 (네트워크·보안·프로토콜)
     ├── src/lib.rs
-    ├── src/identity.rs           # Ed25519 신원키, 자체 서명 TLS 인증서, 지문 핀닝
-    ├── src/pairing.rs            # 1회용 페어링 세션, 6자리 코드, 레이트 리밋, 토큰 해시
-    ├── src/policy.rs             # 원격 RPC Allowlist & 역할별 권한 검사(chat/manage/transfer)
-    └── src/protocol.rs           # RPC/SSE/Transfer/Sync DTO
+    ├── src/identity.rs           # TLS 키쌍(키체인), 자체 서명 X.509, SPKI SHA-256 핀닝 + 서명 검증
+    ├── src/pairing.rs            # 1회용 페어링 세션(최대 1개/3분/5회), SPAKE2 채널 바인딩, 토큰 해시
+    ├── src/policy.rs             # 약 200개 전수 RPC 정책(HostOnly/Manage/Chat/LocalOnClient) + 완전성 테스트
+    └── src/protocol.rs           # RPC/SSE/Transfer/SecretsGrant/Sync DTO
 
 src-tauri/src/
 └── device_link/                  # 호스트 서버 + 클라이언트 Rust 프록시
-    ├── mod.rs                    # 서버 생명주기, AppState 연동
-    ├── server.rs                 # axum + rustls TLS 서버, SSE 브로드캐스트, dist/ 서빙
-    ├── rpc.rs                    # Allowlist 통과 커맨드 디스패치
-    ├── transfer.rs               # SCBK v2 스트리밍 송수신 + 블롭 차분/이어받기
-    ├── client.rs                 # 앱-투-앱 Rust TLS 핀닝 프록시 (Android/PC 클라이언트)
-    └── lan_target.rs             # Phase 4: SyncTarget 구현체 (LanPeerTarget)
+    ├── mod.rs                    # 서버 생명주기, Windows 프로필/인터페이스 선택, 피어 저장소
+    ├── server.rs                 # axum + tokio-rustls 주 리스너 + :viewPort htmlview 리스너, SPA/CSP, SSE
+    ├── rpc.rs                    # 생성형 match 디스패처(app.state 직접 호출), 피어별 staging 격리, 필드 필터
+    ├── transfer.rs               # outbox/inbox SCBK v2 + HTTP Range GET/PUT + 60s 1회용 비밀 그랜트
+    ├── client.rs                 # 앱-투-앱 Rust SPKI 핀닝 프록시 + SSE→Tauri 이벤트 브리지
+    └── lan_target.rs             # Phase 4: FolderTarget 프록시 기반 LanPeerTarget
 
 src-tauri/src/ipc/
 ├── link_contract.rs              # device_link_* IPC 계약 (specta)
-└── link_commands.rs              # 호스트 시작/중지, 페어링 생성/취소, 클라이언트 프록시
+└── link_commands.rs              # 호스트 시작/중지, 페어링·승인 모달, 클라이언트 프록시
 
 src/
-├── lib/ipc/remoteTransport.ts    # createRemoteHttpTransport & createRemoteProxyTransport
-├── app/link.svelte.ts            # 원격 연결 상태, 재연결, 로컬↔원격 전환 제어
+├── lib/ipc/remoteTransport.ts    # 생성형 커맨드 테이블 기반 Proxy, no-retry(LINK_AMBIGUOUS), LocalOnClient
+├── app/link.svelte.ts            # 원격 연결 상태, SSE 재연결→resync, 로컬↔원격 전환 제어
 └── pages/settings/
     ├── DeviceLinkSection.svelte  # 호스트/클라이언트 설정 화면
-    ├── PairDialog.svelte         # QR·6자리 코드 페어링 다이얼로그
-    └── TransferDialog.svelte     # 모드 A 이전 진행률·이어받기 다이얼로그
+    ├── PairDialog.svelte         # QR(앱/브라우저)·수동 SPAKE2 페어링 다이얼로그
+    └── TransferDialog.svelte     # 모드 A 스냅샷 준비·Range 진행률·이어받기·비밀 이관 다이얼로그
 ```
 
-### 신규 의존성 검토 (Android arm64 호환 포함)
-- `axum` (0.7/0.8) + `tokio-rustls` + `rcgen` (자체 서명 TLS 인증서 생성) + `ed25519-dalek` (또는 기존 `rand`/`sha2`/`chacha20poly1305` 조합): 모두 순수 Rust(`rustls-tls`, OpenSSL NDK 의존 없음)로 Windows 및 Android arm64 크로스 컴파일에 안전하다.
-- QR 생성(프런트 SVG 렌더링): 경량 순수 TS QR 생성기 또는 SVG 매트릭스 생성으로 외부 네트워크 의존 0.
+### 의존성 및 플랫폼 제약 (Android arm64 NDK 호환)
+- **TLS/HTTP/PAKE (순수 Rust + `ring` 고정)**:
+  - `axum = "0.8"`
+  - `rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }`
+  - `tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12"] }`
+  - `rcgen = { version = "0.13", default-features = false, features = ["ring", "pem"] }`
+  - `spake2` (RustCrypto 순수 Rust PAKE)
+  - `src-tauri`의 `tokio`에 `net` 피처 추가 (`reqwest 0.12`는 기존 `rustls-tls` 재사용).
+  - **`ed25519-dalek` 미사용** (TLS 키쌍이 신원키).
+- **`aws-lc-rs` 전면 금지**: `rustls`/`tokio-rustls`/`rcgen` 기본 피처인 `aws-lc-rs`는 Android NDK 빌드 시 cmake + NASM을 요구하므로 `default-features = false` + `ring`으로 고정하고, **`cargo tree -i aws-lc-rs`가 빈 결과임**을 검증 불변량으로 강제한다.
+- **QR 스캔/생성**: 생성은 외부 네트워크 의존 없는 경량 SVG 매트릭스 생성기, Android 스캔은 `tauri-plugin-barcode-scanner`(모바일 전용) + 카메라 권한.
 
 ---
 
@@ -254,10 +321,10 @@ src/
 
 | 단계 | 범위 | 완료 기준 (DoD) | 추정 |
 |---|---|---|---|
-| **Phase 1: 페어링·TLS·호스트 서버 토대** | `crates/link-core`, `device_link/{mod,server,client}.rs`, 페어링 IPC·UI | QR/6자리 코드 페어링, 5회 실패 잠금, TLS 지문 핀닝, 연결 기기 목록·즉시 폐기 동작 | 4~6일 |
-| **Phase 2: 모드 A — 직접 데이터 이전** | `transfer.rs`, SCBK v2 스트리밍 송수신, 블롭 차분/이어받기, `TransferDialog.svelte` | PC ↔ Android 간 500MB+ 데이터 이전(병합/교체), 중간 끊김 후 이어받기, 실패 시 라이브 DB 무변경, 스크립트 미승인 유지 | 5~7일 |
-| **Phase 3: 모드 B — 앱-투-앱 무이전 원격 대화** | `rpc.rs`, SSE 브로드캐스트, 블롭 바이너리 스트림, `remoteTransport.ts`, Allowlist 게이트, 상단 연결 배너 | Android 앱이 데이터 복사 0바이트로 PC 이야기 열람·스트리밍 대화·상태창·기억·폰 사용, PC+폰 동시 실시간 갱신, 위험 커맨드 6종 차단 | 7~10일 |
-| **Phase 4: 브라우저 접속 & LAN 직접 동기화** | 호스트 정적 `dist/` 서빙 + 브라우저 로그인, `htmlViewV1` 원격 프록시, `LanPeerTarget`, 선택적 mDNS | 앱 미설치 스마트폰 브라우저에서 바로 대화, 클라우드 없는 LAN 증분 동기화 및 충돌 분기 검증 | 5~8일 |
+| **Phase 1: 페어링·TLS·호스트 서버 토대** | `crates/link-core`, `device_link/{mod,server,client}.rs`, OS 키체인 키 저장, SPKI 핀닝+서명 검증, SPAKE2 채널 바인딩, 페어링 IPC·UI | QR(SPKI) & 수동(SPAKE2) 페어링, 세션당 5회 실패 잠금, 서명 불일치 거부, 연결 기기 목록·즉시 폐기, `aws-lc-rs` 0건 | 4~6일 |
+| **Phase 2: 모드 A — 직접 데이터 이전 (1순위)** | `transfer.rs`(outbox/inbox SCBK v2 + HTTP `Range` GET/PUT), 여유 공간 `2× + DB` 검사, 60초 1회용 API 키 그랜트(기본 OFF + 호스트 승인 모달), 비민감 설정 선택 이관, `TransferDialog.svelte` | PC ↔ Android 양방향 500MB+ 이전(병합/교체), 중간 끊김 후 `Range` 이어받기/이어올리기, 실패 시 라이브 DB 0바이트 변경, 스크립트 미승인 유지, 비밀 그랜트 재청구/타깃 변조 거부 | 3~4일 |
+| **Phase 3: 모드 B — 무이전 원격 대화 (앱-투-앱 + 모바일 브라우저)** | `export-bindings` 커맨드 테이블, `policy.rs` 전수 분류+완전성 테스트, `rpc.rs`(피어별 staging 격리·필드 필터), `away::Sink` SSE 브로드캐스트, `:viewPort` 격리 `htmlViewV1` + `sandbox allow-scripts` CSP, `/` SPA 서빙(`asset_resolver` + `cfg(dev)` 폴백), 브라우저 `__Host-` 쿠키/CSRF/Origin/Host 방어, `remoteTransport.ts`(no-retry), `link.svelte.ts`, 상단 배너 | Android 앱(SPKI 핀닝)과 일반 모바일 브라우저 모두 데이터 복사 0바이트로 PC 이야기·스트리밍·상태창·기억·폰 사용, PC+폰 동시 실시간 갱신, 미분류 커맨드 0건, 위험 커맨드·교차 사이트·오리진 탈출 전수 차단 | 9~13일 |
+| **Phase 4: LAN 직접 증분 동기화 & 탐색 편의** | `LanPeerTarget`(`FolderTarget` 원격 프록시, `create_new` 원자성), 선택적 mDNS(`_sandcastle._tcp.local`) | 클라우드 없는 LAN 양방향 증분 동기화·충돌 분기·블롭 중복 제거 검증, 같은 Wi-Fi 호스트 자동 목록 표시 | 4~6일 |
 
 ---
 
@@ -265,17 +332,19 @@ src/
 
 | 영역 | 검증 항목 | 기대 결과 |
 |---|---|---|
-| **보안·인증** | 잘못된 TLS 지문(MITM 시뮬레이션), 만료된 페어링 코드, 5회 오입력, 폐기된 토큰 재요청 | 연결/요청 100% 거부, 열린 SSE 즉시 종료 |
-| **권한 격리** | `chat` 역할 원격 클라이언트가 `data_reset_all_v1`, `backup_restore_v1`, `provider_set_secret_v1`, `user_script_set_approval_v1`, `sync_configure_v1` 호출 | 모두 `403 / FORBIDDEN` 거부, 호스트 상태 0 변경 |
-| **가시성·프라이버시** | 원격 `/link/v1/blobs/{sha}`로 비공개 DM·다른 페르소나 블롭 직접 요청 | `blob_visibility` 검증으로 차단 |
-| **모드 A 정합성** | 500MB+ 이전 중 네트워크 차단 후 재시도, 손상된 블롭 해시 변조 | 이미 받은 블롭 건너뛰고 이어받기 성공, 변조 시 롤백 및 라이브 DB 무변경 |
-| **모드 B 동시성** | PC와 폰 동시 접속 중 한쪽에서 생성 스트리밍, 다른 쪽에서 페르소나 변경 | 스트리밍 양쪽 실시간 표시, 페르소나 변경 시 `STALE_VISIBILITY_EPOCH` 펜싱 + 자동 재동기화 |
-| **실기기 검증** | Windows PC 호스트 ↔ Android arm64 실기기 (Wi-Fi + Tailscale + 화면 잠금/복귀) | Tauri CSP 위반 0건, 크래시 0건, 재연결 후 초안 보존 및 응답 이어 보기 성공 |
+| **TLS·페어링 보안** | 동일 공개 인증서·다른 개인키 서버 핸드셰이크, 수동 SPAKE2 MITM 릴레이, 만료/5회 오입력 페어링, 폐기된 토큰 재요청 | 핸드셰이크·릴레이·요청 100% 거부, 열린 SSE 및 진행 전송 즉시 종료 |
+| **브라우저 방어** | `__Host-sc_link` 쿠키로 `Sec-Fetch-Site: cross-site` 또는 CSRF 헤더 누락 `POST`, `Host: evil.test` DNS 리바인딩 | 모두 `403` 거부, CORS 헤더 0건 |
+| **`htmlViewV1` 격리** | 브라우저에서 `https://<Host>:<viewPort>/{id}`를 새 탭(top-level)으로 직접 열기, 원격 피어의 64개 초과 페이지 등록 시도 | CSP `sandbox allow-scripts`로 opaque origin 유지(앱 쿠키/스토리지 접근 불가), 피어별 쿼터로 호스트 페이지 축출 차단 |
+| **전수 권한·경로 격리** | `specta_builder()` 전체 커맨드 대 `policy.rs` 완전성 테스트, `tavern_export_archive_v1` 비-스테이징 `dest_path`, `file_read_v1`로 타 피어/호스트 스테이징 파일 읽기, `chat` 피어의 `HostOnly`/`Manage` 호출 | 미분류 커맨드 0건, 비인가 경로·커맨드 100% `403`, `app_settings_set_v1` UI 필드 제거 및 `notify_set_focus_v1` no-op 확인 |
+| **자동 재시도 금지** | `generate_start_v1` 전송 후 강제 연결 끊김 | 재전송 0회, `LINK_AMBIGUOUS` 보고 후 `task_snapshot_v1`으로 상태 복구 |
+| **모드 A 정합성·비밀** | 500MB+ 전송 중 네트워크 차단 후 절단된 inbox에서 `Range` 이어받기, 변조된 아카이브 해시, 비밀 그랜트 중복 청구·60초 만료·`secret_bound_target` 변경 후 청구 | 오프셋 이어받기 성공, 해시 불일치 시 라이브 DB 0바이트 변경, 비밀 그랜트 위반 100% 거부 |
+| **모드 B 동시성** | PC와 폰 동시 접속 중 생성 스트리밍, 한쪽 페르소나 변경, `broadcast::Lagged` 시뮬레이션 | 스트리밍 양쪽 실시간 표시, `STALE_VISIBILITY_EPOCH` 펜싱 + 자동 재동기화, Lagged 후 재연결 `resync` |
+| **빌드·실기기 불변량** | `cargo fmt/clippy/test`, `cargo tree -i aws-lc-rs` 빈 결과, `pnpm check`, `pnpm test:run`, `pnpm check:layout`, Windows 호스트 ↔ Android arm64 실기기(앱 + Android Chrome LAN/Tailscale, 화면 잠금/복귀, 방화벽 거부, 500MB+ 중단 복구) | Tauri CSP 위반 0건, 크래시 0건, 초안 보존 및 응답 이어 보기 성공 |
 
 ---
 
-## 10. 착수 전 확인 사항
+## 10. 확정된 사용자 결정 사항
 
-1. **1차 우선순위**: 모드 A(데이터 이전)와 모드 B(무이전 원격 대화) 중 어느 쪽을 먼저 체감하고 싶은지에 따라 Phase 2와 Phase 3의 순서를 맞바꿀 수 있다(Phase 1 토대는 공통).
-2. **브라우저 접속(앱 미설치) 필요 여부**: Android 앱-투-앱만으로 충분하면 Phase 4의 브라우저 정적 서빙과 자체 서명 HTTPS 경고 안내 UX를 뒤로 미루고 앱-투-앱 핀닝 UX에 집중할 수 있다.
-3. **API 키 이전 기본값**: 보안상 기본 OFF(호스트에서 명시적 허용 시에만 일회성 E2EE 이관)를 권장한다.
+1. **구현 우선순위**: **Phase 1(공통 토대) → Phase 2(모드 A: 직접 데이터 이전) → Phase 3(모드 B: 앱-투-앱 + 모바일 브라우저 무이전 원격 대화) → Phase 4(LAN 직접 증분 동기화 & mDNS)**.
+2. **모바일 브라우저 접속**: Phase 3에 정식 포함. 호스트는 `/`에서 `app.asset_resolver()`(개발 시 `cfg(dev)` 폴백)로 SPA를 서빙하고 `:viewPort`에서 `htmlViewV1`을 별도 오리진으로 격리하며, 브라우저 역할은 `chat`으로 제한하고 호스트 승인 모달 + Tailscale HTTPS 권장을 함께 제공한다.
+3. **API 키 이전 정책**: **기본 OFF**. 모드 A에서 사용자가 명시적으로 켜고 복원 완료 후 호스트 승인 모달에서 1회 확인한 경우에만 60초 단기 1회용 그랜트(`/link/v1/transfer/secrets/{request,claim}`)로 이관한다.
