@@ -12,6 +12,8 @@ import type { TaskTransport } from "./ipc/transport";
 interface Options {
 	pollMs?: number;
 	bufferLimit?: number;
+	/** Who may see what changed on this device. Called before anything of the new epoch is taken in. */
+	onVisibility?: (epoch: string) => void;
 }
 
 function describeError(error: unknown) {
@@ -41,6 +43,39 @@ export function createTaskStore({ commands, events }: TaskTransport, options: Op
 	let followUp = false;
 	let subscription: Promise<void> | undefined;
 	const buffered: TaskEvent[] = [];
+	/** Nothing of an earlier epoch is taken in once a later one was seen. */
+	let minVisibilityEpoch = 0n;
+	/** Goes up with the epoch, so that reads begun before it are not taken in. */
+	let turn = 0;
+
+	const epochOf = (said: string | null | undefined) => (said ? BigInt(said) : null);
+	/** Forgets everything read under an older epoch and reads again. True when something was let go. */
+	function advanceVisibilityEpoch(epoch: string | null | undefined): boolean {
+		const seen = epochOf(epoch);
+		if (seen === null || seen <= minVisibilityEpoch) return false;
+		const first = minVisibilityEpoch === 0n;
+		minVisibilityEpoch = seen;
+		// The first epoch seen is where this session starts. Nothing older was taken in.
+		if (first) {
+			options.onVisibility?.(String(seen));
+			return false;
+		}
+		turn++;
+		syncInFlight = null;
+		buffered.length = 0;
+		followUp = false;
+		progress = new Map();
+		snapshot = null;
+		needsSnapshot = true;
+		options.onVisibility?.(String(seen));
+		if (!disposed) void resync();
+		return true;
+	}
+	/** Whether something read under `epoch` may still be shown. */
+	const current = (epoch: string | null | undefined) => {
+		const seen = epochOf(epoch);
+		return seen === null || seen >= minVisibilityEpoch;
+	};
 
 	function newer(cursor: RevisionSnapshotV1) {
 		return !snapshot || cursor.databaseId !== snapshot.databaseId ||
@@ -89,7 +124,8 @@ export function createTaskStore({ commands, events }: TaskTransport, options: Op
 	}
 
 	function onEvent(event: TaskEvent) {
-		if (disposed) return;
+		if (disposed || !current(event.visibilityEpoch)) return;
+		if (advanceVisibilityEpoch(event.visibilityEpoch)) return;
 		if (syncInFlight || !snapshot) {
 			if (buffered.length < (options.bufferLimit ?? 256)) buffered.push(event);
 			else followUp = true;
@@ -113,26 +149,35 @@ export function createTaskStore({ commands, events }: TaskTransport, options: Op
 	function resync(): Promise<void> {
 		if (disposed) return Promise.resolve();
 		if (syncInFlight) return syncInFlight;
+		const mine = turn;
+		const gone = () => disposed || mine !== turn;
 		// Assign the lock before invoking IPC, including synchronously firing test transports.
-		syncInFlight = Promise.resolve().then(async () => {
+		const sync: Promise<void> = Promise.resolve().then(async () => {
 			try {
 				await (subscription ??= subscribe());
-				if (disposed) return;
+				if (gone()) return;
 				do {
 					const incoming = await commands.taskSnapshotV1();
-					if (disposed) return;
+					if (gone()) return;
+					if (!current(incoming.visibilityEpoch)) {
+						needsSnapshot = true;
+						break;
+					}
+					if (advanceVisibilityEpoch(incoming.visibilityEpoch)) return;
 					reconcile(incoming);
 					if (!followUp) break;
 					followUp = false;
-				} while (!disposed);
+				} while (!gone());
 			} catch (error) {
+				if (gone()) return;
 				needsSnapshot = true;
 				engineError = describeError(error);
 			} finally {
-				syncInFlight = null;
+				if (syncInFlight === sync) syncInFlight = null;
 			}
 		});
-		return syncInFlight;
+		syncInFlight = sync;
+		return sync;
 	}
 
 	function refreshHealthAndDiag() {
@@ -219,7 +264,8 @@ export function createTaskStore({ commands, events }: TaskTransport, options: Op
 		get error() { return [engineError, healthError, diagError, listenerError].filter(Boolean).join(" · "); },
 		get syncing() { return !!syncInFlight; },
 		get available() { return health?.lifecycleState.phase === "ready" && !!snapshot && !engineError; },
-		start, destroy, refreshHealthAndDiag, resync,
+		get visibilityEpoch() { return minVisibilityEpoch ? String(minVisibilityEpoch) : null; },
+		start, destroy, refreshHealthAndDiag, resync, advanceVisibilityEpoch,
 		submit: (requestId: string, spec: Spec) => act(async () => {
 			const result = await commands.taskSubmitV1(requestId, spec);
 			return (result.deduplicated ? "Deduplicated " : "Submitted ") + result.task.requestId;

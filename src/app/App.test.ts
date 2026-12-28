@@ -1609,7 +1609,7 @@ describe("앱 뼈대", () => {
 			const first = await side.findByRole("switch", { name: "선톡" });
 			await waitFor(() => expect(first).not.toBeChecked());
 			await fireEvent.click(first);
-			await waitFor(() => expect(look.mock.calls).toEqual([["story-root", null, null]]));
+			await waitFor(() => expect(look.mock.calls).toEqual([["story-root", "1", "1"]]));
 			expect(await side.findByText(/^(Yuna, Minji|Minji, Yuna)의 스케줄을 만드는 중/)).toBeInTheDocument();
 			finish();
 			await press("Yuna의 스케줄 만들기");
@@ -1811,7 +1811,7 @@ describe("앱 뼈대", () => {
 		await fireEvent.click(ask.getByRole("button", { name: "장면 설명 받기" }));
 		await waitFor(() => expect(ask.getByRole("textbox")).toHaveValue("a lighthouse in fog, soft light"));
 		await fireEvent.click(ask.getByRole("button", { name: "그리기" }));
-		await waitFor(() => expect(draw).toHaveBeenCalledWith({ prompt: "a lighthouse in fog, soft light", storyId: "story-root", afterSeq: "1" }));
+		await waitFor(() => expect(draw).toHaveBeenCalledWith({ prompt: "a lighthouse in fog, soft light", storyId: "story-root", afterSeq: "1", expectedVisibilityEpoch: "1", expectedRestoreGeneration: "1" }));
 	});
 
 	it("유틸 프롬프트를 고치고, 비우면 기본값으로 돌아온다", async () => {

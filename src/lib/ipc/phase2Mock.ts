@@ -154,6 +154,17 @@ export function createPhase2MockHandlers(
 	const heldDrafts: HeldDraft[] = structuredClone(phase2Fixtures.heldDrafts);
 	const cacheDiagnostics: CacheDiagnostic[] = structuredClone(phase2Fixtures.cacheDiagnostics);
 	const generateFingerprints = new Map<string, string>();
+	/** What each generation was asked, to keep its stopped reply as it would have been written. */
+	const asked = new Map<string, ReturnType<typeof normalizeStartInput>>();
+	/** Stopped tries whose words were kept. Each is kept once. */
+	const kept = new Set<string>();
+	const stoppedReplies = (storyId: string, channel: string) =>
+		bridge.snapshot.tasks
+			.filter(t => t.taskType === "generate_v1" && t.scopeKey === `story:${storyId}:${channel}` && (t.status === "failed" || t.status === "cancelled" || t.status === "interrupted"))
+			.flatMap(t => {
+				const attempt = t.attempts.at(-1);
+				return attempt?.checkpointText && !kept.has(attempt.id) ? [{ attemptId: attempt.id, taskId: t.id, requestId: t.requestId, storyId, channel, mode: "reply", text: attempt.checkpointText, targetEventSeq: null, createdAtMs: t.createdAtMs }] : [];
+			});
 	let draftSerial = 1;
 	let diagSerial = 1;
 
@@ -371,6 +382,7 @@ export function createPhase2MockHandlers(
 				updatedAtMs: nowMs(),
 				keepEligibility: null,
 			};
+			asked.set(task.id, input);
 			bridge.registerRunner(input.requestId, t => runGeneration(t, input, model, snapshotSeq, forceConflict));
 			bridge.snapshot.tasks.unshift(task);
 			bridge.changed(task);
@@ -431,15 +443,31 @@ export function createPhase2MockHandlers(
 
 		storyEligiblePartialRepliesV1: async (storyId, channel) => {
 			requireStoryReady();
-			requireText(storyId, "storyId");
-			requireText(channel, "channel");
-			return [];
+			return stoppedReplies(requireText(storyId, "storyId"), requireText(channel, "channel"));
 		},
 
 		acceptPartialReplyV1: async attemptId => {
 			requireStoryReady();
-			requireText(attemptId, "attemptId");
-			throw { code: "PARTIAL_REPLY_NOT_FOUND", message: "No stopped reply waits under this try", retryable: false } satisfies IpcErrorV1;
+			const id = requireText(attemptId, "attemptId");
+			const task = bridge.snapshot.tasks.find(t => t.attempts.at(-1)?.id === id);
+			const input = task && asked.get(task.id);
+			const text = task?.attempts.at(-1)?.checkpointText;
+			if (!task || !input || !text || kept.has(id) || !(task.status === "failed" || task.status === "cancelled" || task.status === "interrupted")) {
+				throw { code: "PARTIAL_REPLY_NOT_FOUND", message: "No stopped reply waits under this try", retryable: false } satisfies IpcErrorV1;
+			}
+			kept.add(id);
+			task.keepEligibility = null;
+			bridge.changed(task);
+			const event = phase1.appendInternalEvent({
+				storyId: input.storyId,
+				uid: `keep:${id}`,
+				channel: input.channel,
+				kind: "message",
+				actorId: input.narrator ? null : input.speakerIds[0],
+				body: text,
+				audienceIds: input.audienceIds.length > 0 ? input.audienceIds : input.speakerIds,
+			});
+			return { event: structuredClone(event), resultJson: JSON.stringify({ outcome: "committed", eventUid: event.uid, eventSeq: event.seq }) };
 		},
 
 		generateListCacheDiagnosticsV1: async (storyId, limit) => {

@@ -25,6 +25,9 @@ import type {
 } from "$/lib/bindings";
 import phase1Golden from "../../../plans/contracts/phase1-v1.fixtures.json?raw";
 
+/** The device of the mock sync status. */
+export const MOCK_DEVICE_ID = "dev-00000000-0000-4000-8000-000000000001";
+
 export interface Phase1Fixtures {
 	people: PersonRecord[];
 	stories: StoryRecord[];
@@ -613,8 +616,20 @@ export function createPhase1MockState(requireReady: () => void): Phase1MockConte
 			if (input.title) story.title = input.title;
 			if (input.clearPersona) story.personaId = null;
 			else if (input.personaId) story.personaId = input.personaId;
+			const before = JSON.parse(story.metaJson) as { later?: Record<string, unknown>[] };
 			if (input.metaJson) story.metaJson = input.metaJson;
 			if (input.metaPatchJson) story.metaJson = JSON.stringify(Object.fromEntries(Object.entries({ ...JSON.parse(story.metaJson), ...JSON.parse(input.metaPatchJson) }).filter(([, value]) => value !== null)));
+			// Like the engine: a new waiting message belongs to the persona, the room, and the device that wrote it.
+			const meta = JSON.parse(story.metaJson) as { later?: Record<string, unknown>[] };
+			if (Array.isArray(meta.later)) {
+				meta.later = meta.later.map(entry => {
+					const prev = before.later?.find(old => old.id === entry.id);
+					if (prev) return { ...entry, personaId: prev.personaId, audienceIds: prev.audienceIds, ownerDeviceId: prev.ownerDeviceId };
+					const to = Array.isArray(entry.to) ? entry.to.map(String) : [];
+					return { ...entry, personaId: story.personaId, audienceIds: [...new Set([story.personaId, ...to])].sort(), ownerDeviceId: MOCK_DEVICE_ID };
+				});
+				story.metaJson = JSON.stringify(meta);
+			}
 			touched(story);
 			return structuredClone({ ...story, clock: computeClock(story) });
 		},
@@ -674,7 +689,7 @@ export function createPhase1MockState(requireReady: () => void): Phase1MockConte
 			requireReady();
 			return stories
 				.filter(s => includeDeleted || s.deletedAtMs === null)
-				.map(s => structuredClone({ ...s, clock: computeClock(s) }));
+				.map(s => structuredClone({ ...s, clock: computeClock(s), visibilityEpoch: "1", restoreGeneration: "1" }));
 		},
 
 		storyAppendEventV1: async input => {
@@ -774,13 +789,13 @@ export function createPhase1MockState(requireReady: () => void): Phase1MockConte
 			const parentId = requireText(input.parentStoryId, "parentStoryId");
 			const parent = getStory(parentId);
 			const title = requireText(input.title, "title");
-			const forkSeq = parseNonNegativeBigInt(requireText(input.forkSeq, "forkSeq"), "forkSeq")!;
 			const resolvedParent = resolveEvents(parentId);
 			let maxParentSeq = parent.forkSeq !== null ? BigInt(parent.forkSeq) : 0n;
 			for (const ev of resolvedParent) {
 				const seq = BigInt(ev.seq);
 				if (seq > maxParentSeq) maxParentSeq = seq;
 			}
+			const forkSeq = input.forkSeq == null ? maxParentSeq : parseNonNegativeBigInt(requireText(input.forkSeq, "forkSeq"), "forkSeq")!;
 			if (forkSeq <= 0n || forkSeq > maxParentSeq) {
 				throw structuredClone(phase1Fixtures.errors.forkSeqOutOfRange);
 			}

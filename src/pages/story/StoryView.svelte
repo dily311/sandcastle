@@ -155,10 +155,11 @@
 		watch.observe(content.parentElement!);
 		return () => watch.disconnect();
 	}
-	async function send(text: string, attachments: string[] = []) {
+	async function send(text: string, attachments: string[] = [], literal = false) {
 		atEnd = true;
-		return timeline.send(text, target, attachments);
+		return timeline.send(text, target, attachments, literal);
 	}
+	const heldLabel = { commit_anyway: "story.useHeld", switch_to_original_swipe_and_continue: "story.heldSwitch", commit_as_new_reply: "story.heldNew", discard: "story.discard" } as const;
 	const reading = $derived(app.reading.has(story.id));
 	/** Entries marked for deletion, while they are being picked. */
 	let picked = $state.raw<SvelteSet<string> | null>(null);
@@ -182,7 +183,7 @@
 		const key = `${event.seq}:${event.rev}`;
 		if (translated.delete(key)) return;
 		try {
-			const [text] = await app.commands.translateV1({ texts: [stripTags(event.body)], language: null, refresh: false, storyId: story.id });
+			const [text] = await app.commands.translateV1({ texts: [stripTags(event.body)], language: null, refresh: false, storyId: story.id, ...app.fence() });
 			translated.set(key, text);
 		} catch (error) {
 			showError(t("error.translate"), error);
@@ -193,7 +194,7 @@
 		const playback = `${story.id}:${key}`;
 		return [
 			...(media?.translation.enabled ? [{ label: t(translated.has(key) ? "entry.original" : "entry.translate"), icon: "translate" as const, run: () => translate(event) }] : []),
-			...(media?.speech.enabled ? [{ label: t(app.speech.speaking === playback ? "entry.quiet" : "entry.speak"), icon: "speaker" as const, run: () => (app.speech.speaking === playback ? app.speech.stop() : void app.speech.say(playback, translated.get(key) ?? stripTags(event.body), event.actorId)) }] : []),
+			...(media?.speech.enabled ? [{ label: t(app.speech.speaking === playback ? "entry.quiet" : "entry.speak"), icon: "speaker" as const, run: () => (app.speech.speaking === playback ? app.speech.stop() : void app.speech.say(playback, translated.get(key) ?? stripTags(event.body), event.actorId, { storyId: story.id, channel: "scene" })) }] : []),
 			...(media?.image.enabled && !reading ? [{ label: t("entry.draw"), icon: "image" as const, run: () => (drawing = event) }] : []),
 		].map((item, i) => ({ ...item, separated: i === 0 }));
 	}
@@ -297,8 +298,8 @@
 					{#if text || thought}<Speaker person={writer}>{#if thought}<Thoughts text={thought} ms={0} open={!text} />{/if}{#if text}<Markdown {text} />{/if}</Speaker>{/if}
 					<p role="status">{status === "failed" ? `${t("story.failed")} ${explain(error)}` : t(status === "interrupted" ? "story.interrupted" : "story.stopped")}</p>
 					<div>
-						{#if text && act !== "regenerate"}<Button onclick={() => timeline.keep(target)}>{t("story.keep")}</Button>{/if}
-						<Button onclick={() => (act ? timeline.again() : send(""))}>{t("story.again")}</Button>
+						{#if text && timeline.stopped.keep}<Button onclick={() => timeline.keep()}>{t("story.keep")}</Button>{/if}
+						<Button onclick={() => timeline.again()}>{t("story.again")}</Button>
 						{#if text}<Button onclick={() => timeline.dismiss()}>{t("story.discard")}</Button>{/if}
 					</div>
 				</section>
@@ -309,8 +310,17 @@
 					<Markdown text={stripTags(draft.content)} />
 					<p>{t("story.heldBody")}</p>
 					<div>
-						<Button onclick={() => timeline.resolve(draft, true)}>{t("story.useHeld")}</Button>
-						<Button onclick={() => timeline.resolve(draft, false)}>{t("story.discard")}</Button>
+						{#each timeline.heldActions(draft) as action (action)}<Button onclick={() => timeline.resolve(draft, action)}>{t(heldLabel[action])}</Button>{/each}
+					</div>
+				</section>
+			{/each}
+			{#each reading ? [] : timeline.pending as waiting (waiting.requestId)}
+				<section class="stopped" role="group" aria-label={t("compose.recovered")}>
+					<p>{t("compose.recovered")}</p>
+					<Markdown text={waiting.text} />
+					<div>
+						<Button onclick={() => timeline.takeDraft(waiting, true)}>{t("compose.recoveredUse")}</Button>
+						<Button onclick={() => timeline.takeDraft(waiting, false)}>{t("story.discard")}</Button>
 					</div>
 				</section>
 			{/each}

@@ -97,6 +97,9 @@ pub struct StoryRecordV1 {
     /// Who may see what on this device when this was read. Only lists of stories carry it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub visibility_epoch: Option<String>,
+    /// Which restore of this device's data this was read in. Only lists of stories carry it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub restore_generation: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
@@ -170,7 +173,8 @@ pub struct EventRecordV1 {
 #[serde(rename_all = "camelCase")]
 pub struct ForkStoryInputV1 {
     pub parent_story_id: String,
-    pub fork_seq: String,
+    /// Without it, the branch starts at the tip and keeps what the parent knows there, hidden entries too.
+    pub fork_seq: Option<String>,
     pub title: String,
 }
 

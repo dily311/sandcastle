@@ -9,14 +9,15 @@
 
 	/** Draws the scene that ends with an entry. What will be drawn can be changed first. */
 	let { story, event, onclose }: { story: Story; event: StoryEvent; onclose: () => void } = $props();
-	const { commands, touch } = useApp();
+	const { commands, touch, fence } = useApp();
 	let prompt = $state("");
 	let busy = $state<"writing" | "drawing" | null>(null);
 
 	async function describe() {
 		busy = "writing";
 		try {
-			prompt = await commands.imagePromptV1(story.id, event.seq, null, null);
+			const { expectedVisibilityEpoch, expectedRestoreGeneration } = fence();
+			prompt = await commands.imagePromptV1(story.id, event.seq, expectedVisibilityEpoch, expectedRestoreGeneration);
 		} catch (error) {
 			showError(t("error.draw"), error);
 		}
@@ -27,7 +28,7 @@
 		if (!prompt.trim() || busy) return;
 		busy = "drawing";
 		try {
-			await commands.imageGenerateV1({ prompt: prompt.trim(), storyId: story.id, afterSeq: event.seq });
+			await commands.imageGenerateV1({ prompt: prompt.trim(), storyId: story.id, afterSeq: event.seq, ...fence() });
 			touch();
 			onclose();
 		} catch (error) {

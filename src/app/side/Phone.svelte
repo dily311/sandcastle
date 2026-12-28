@@ -86,19 +86,31 @@
 	const worn = $derived((void app.settings, look.mode ? dressed(document.documentElement.dataset.theme!.replace(/-dark$/, ""), look.mode) : undefined));
 	let gathering = $state(false);
 
-	const stamp = $derived(`${app.changes}:${story.updatedAtMs}:${story.personaId}`);
+	const stamp = $derived(`${app.changes}:${story.updatedAtMs}:${story.personaId}:${app.personaEpoch}`);
+	/** What the rooms were read for. Another persona sees none of them until they are read again. */
+	let shown = untrack(() => app.personaEpoch);
 	$effect(() => {
 		void stamp;
-		untrack(() => void load());
+		untrack(() => {
+			if (shown !== app.personaEpoch) {
+				shown = app.personaEpoch;
+				threads = [];
+				calls = [];
+			}
+			void load();
+		});
 	});
 	async function load() {
 		if (!story.personaId) return;
+		const epoch = app.personaEpoch;
 		try {
 			const all = await commands.surfaceListThreadsV1(story.id, story.personaId);
+			// An answer for the persona before may come after the one for now.
+			if (epoch !== app.personaEpoch) return;
 			calls = all.filter(x => x.surfaceKind === "call").map(x => x.channel);
 			threads = all.filter(x => x.surfaceKind === "dm" || x.surfaceKind === "group");
 		} catch (error) {
-			showError(t("error.load"), error);
+			if (epoch === app.personaEpoch) showError(t("error.load"), error);
 		}
 	}
 	const contacts = $derived.by(() => {
@@ -125,8 +137,10 @@
 		const known = threads.find(x => x.surfaceKind === "dm" && x.participantIds.includes(person.id));
 		if (known) return enter(known);
 		if (!story.personaId) return;
+		const epoch = app.personaEpoch;
 		try {
-			const made = await commands.surfaceUpsertThreadV1({ storyId: story.id, channel: "dm:new", surfaceKind: "dm", title: person.name, participantIds: [story.personaId, person.id], muted: false });
+			const made = await commands.surfaceUpsertThreadV1({ storyId: story.id, channel: "dm:new", surfaceKind: "dm", title: person.name, participantIds: [story.personaId, person.id], muted: false, ...app.fence() });
+			if (epoch !== app.personaEpoch) return;
 			threads = [made, ...threads.filter(x => x.id !== made.id)];
 			enter(made);
 		} catch (error) {

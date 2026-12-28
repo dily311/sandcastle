@@ -3,7 +3,7 @@ import { showError } from "$/ui/notices.svelte";
 import type { AppState } from "./state.svelte";
 
 /** First messages and the weeks behind them. The engine looks by itself now and then, and only while the person allows it. */
-export function createOutreach(app: () => Pick<AppState, "commands" | "touch" | "reread" | "generation">) {
+export function createOutreach(app: () => Pick<AppState, "commands" | "touch" | "reread" | "generation" | "fence">) {
 	/** Whose week is being written. */
 	let writing = $state<string | null>(null);
 	/** The story whose people are given a week. */
@@ -34,7 +34,8 @@ export function createOutreach(app: () => Pick<AppState, "commands" | "touch" | 
 			if (looking === story) return;
 			looking = story;
 			try {
-				await app().commands.outreachLookV1(story, null, null);
+				const { expectedVisibilityEpoch, expectedRestoreGeneration } = app().fence();
+				await app().commands.outreachLookV1(story, expectedVisibilityEpoch, expectedRestoreGeneration);
 				await app().reread(story);
 			} catch (error) {
 				showError(t("error.routine"), error);

@@ -241,7 +241,7 @@ export function createPhase1Store({ commands }: TaskTransport) {
 		try {
 			const forked = await commands.storyForkV1({
 				parentStoryId: input.parentStoryId.trim(),
-				forkSeq: input.forkSeq.trim(),
+				forkSeq: input.forkSeq?.trim() || null,
 				title: input.title.trim(),
 			});
 			storyNotice = `Forked ${forked.id} from ${forked.parentId}@${forked.forkSeq}`;

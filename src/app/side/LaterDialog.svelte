@@ -8,7 +8,8 @@
 	import { useApp } from "../state.svelte";
 
 	/** Writes a message now that goes out by itself at a set time. */
-	let { story, channel, to, text: given, attachments, onsaved, onclose }: { story: Story; channel: string; to: string[]; text: string; attachments: string[]; onsaved: () => void; onclose: () => void } = $props();
+	/** `literal` words came from a model or a script; they stay only words while nobody changes them. */
+	let { story, channel, to, text: given, literal = false, attachments, onsaved, onclose }: { story: Story; channel: string; to: string[]; text: string; literal?: boolean; attachments: string[]; onsaved: () => void; onclose: () => void } = $props();
 	const app = useApp();
 	const MINUTE = 60_000;
 	const local = (at: number) => new Date(at - new Date(at).getTimezoneOffset() * MINUTE).toISOString().slice(0, 16);
@@ -35,7 +36,7 @@
 		if (!body || past) return;
 		onsaved();
 		onclose();
-		await app.later.add({ story: story.id, channel, to, body, attachments, at, reply });
+		await app.later.add({ story: story.id, channel, to, body, attachments, at, reply, literalDraft: literal && text === given });
 	}
 </script>
 

@@ -148,14 +148,21 @@ pub async fn story_create_v1(state: State<'_, AppState>, input: CreateStoryInput
 pub async fn story_list_v1(state: State<'_, AppState>, include_deleted: bool) -> Result<Vec<StoryRecordV1>, IpcErrorV1> {
     let store = ready(&state)?;
 
-    let (result, epoch) = store
+    let (result, epoch, generation) = store
         .db
-        .execute_read(move |tx| Ok((s::list_stories(tx, include_deleted)?, s::current_visibility_epoch(tx)?)))
+        .execute_read(move |tx| {
+            Ok((
+                s::list_stories(tx, include_deleted)?,
+                s::current_visibility_epoch(tx)?,
+                s::current_restore_generation(tx)?,
+            ))
+        })
         .await
         .map_err(|err| track(&state, err))?;
     let mut stories: Vec<StoryRecordV1> = convert_all(result)?;
     for story in &mut stories {
         story.visibility_epoch = Some(epoch.to_string());
+        story.restore_generation = Some(generation.to_string());
     }
     Ok(stories)
 }
@@ -217,11 +224,11 @@ pub async fn story_mutate_event_v1(state: State<'_, AppState>, input: MutateEven
 pub async fn story_fork_v1(state: State<'_, AppState>, input: ForkStoryInputV1) -> Result<StoryRecordV1, IpcErrorV1> {
     let store = ready(&state)?.operation().await;
     let parent = required(input.parent_story_id)?;
-    let seq = decimal(input.fork_seq)?;
+    let seq = input.fork_seq.map(decimal).transpose()?;
     let title = required(input.title)?;
     let result = store
         .db
-        .execute_write(move |tx| s::fork_story(tx, &parent, Some(seq), &title))
+        .execute_write(move |tx| s::fork_story(tx, &parent, seq, &title))
         .await
         .map_err(|err| track(&state, err))?;
     result.try_into()

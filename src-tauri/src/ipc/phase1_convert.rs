@@ -55,6 +55,7 @@ impl TryFrom<story_core::StoryRecord> for StoryRecordV1 {
             created_at_ms: x.created_at_ms.to_string(),
             updated_at_ms: x.updated_at_ms.to_string(),
             visibility_epoch: None,
+            restore_generation: None,
         })
     }
 }

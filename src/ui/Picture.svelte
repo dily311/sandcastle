@@ -2,9 +2,10 @@
 	import { useApp } from "$/app/state.svelte";
 	import { t } from "$/i18n/index.svelte";
 
-	let { sha256 }: { sha256: string } = $props();
+	/** A picture of a story or a room is only given to those who may see it there. */
+	let { sha256, storyId = null, channel = null }: { sha256: string; storyId?: string | null; channel?: string | null } = $props();
 	const app = useApp();
-	const url = $derived(app.pictures.url(sha256));
+	const url = $derived((void app.personaEpoch, app.pictures.url(sha256, { storyId, channel })));
 </script>
 
 {#await url then found}

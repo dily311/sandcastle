@@ -26,18 +26,29 @@
 	let under = $state<string | null>(null);
 	let comment = $state("");
 
-	const stamp = $derived(`${app.changes}:${story.updatedAtMs}`);
+	const stamp = $derived(`${app.changes}:${story.updatedAtMs}:${app.personaEpoch}`);
+	let shown = untrack(() => app.personaEpoch);
 	$effect(() => {
 		void stamp;
-		untrack(() => void load());
+		untrack(() => {
+			if (shown !== app.personaEpoch) {
+				shown = app.personaEpoch;
+				posts = [];
+				loaded = false;
+			}
+			void load();
+		});
 	});
 	async function load() {
 		if (!story.personaId) return;
+		const epoch = app.personaEpoch;
 		try {
-			posts = await commands.surfaceSnsListFeedV1({ storyId: story.id, channel: CHANNEL, viewerIds: [story.personaId], limit: 50 });
+			const found = await commands.surfaceSnsListFeedV1({ storyId: story.id, channel: CHANNEL, viewerIds: [story.personaId], limit: 50 });
+			if (epoch !== app.personaEpoch) return;
+			posts = found;
 			loaded = true;
 		} catch (error) {
-			showError(t("error.load"), error);
+			if (epoch === app.personaEpoch) showError(t("error.load"), error);
 		}
 	}
 	async function write(work: () => Promise<unknown>) {

@@ -14,6 +14,7 @@ import type { TaskTransport } from "$/lib/ipc/transport";
 import { createTaskStore } from "$/lib/taskStore.svelte";
 import { t } from "$/i18n/index.svelte";
 import { showError, showInfo } from "$/ui/notices.svelte";
+import { ask } from "$/ui/asking.svelte";
 import { applyAppearance, MESSENGER, setOwnThemes } from "./appearance.svelte";
 import { asPng, base64, pick, saveFile, shrink, stage } from "./files";
 import { createFonts } from "./fonts";
@@ -31,7 +32,19 @@ import { createSpeech } from "./speech.svelte";
 import type { Theme } from "./themes";
 import { createWrites } from "./writes";
 import { createLater } from "./later.svelte";
-import { createUnsent } from "./unsent.svelte";
+import { createUnsent, draftKey, type Draft } from "./unsent.svelte";
+import type { PictureScope } from "./pictures";
+
+/** What the caller last saw of who may see what. A change since stops the call in the engine. */
+export interface Fence {
+	expectedVisibilityEpoch: string | null;
+	expectedRestoreGeneration: string | null;
+}
+/** Who may see what, as an answer of the engine says it. */
+interface Seen {
+	visibilityEpoch?: string | null;
+	restoreGeneration?: string | null;
+}
 
 export interface NewStory {
 	title: string;
@@ -47,12 +60,18 @@ const LAST_STORY = "sandcastle.lastStory";
 
 export function createApp(transport: TaskTransport) {
 	const { commands } = transport;
-	const tasks = createTaskStore(transport);
+	/** Goes up whenever who may see what changes here: another persona, a story gone or back, a sync, a restore. */
+	let personaEpoch = $state(0);
+	let visibilityEpoch = $state<string | null>(null);
+	let restoreGeneration = $state<string | null>(null);
+	/** This device, which alone sends the waiting messages it wrote. */
+	let deviceId: string | null = null;
+	const tasks = createTaskStore(transport, { onVisibility: epoch => void observe({ visibilityEpoch: epoch }) });
 	const router = createRouter();
 	const layout = createLayout();
 	const frame = createFrame(transport.window);
 	const providers = createProviders(commands);
-	const pictures = createPictures(commands);
+	const pictures = createPictures(commands, () => personaEpoch);
 	const library = createLibrary(commands);
 	const fonts = createFonts(library, pictures);
 	let settings = $state.raw<Settings | null>(null);
@@ -66,8 +85,54 @@ export function createApp(transport: TaskTransport) {
 	let creating = $state(false);
 	let searching = $state<string | null>(null);
 	const unsent = createUnsent();
-	const writes = createWrites();
-	const replaced = new SvelteMap<string, string>();
+	const writes = createWrites(() => `${personaEpoch}:${visibilityEpoch ?? ""}`);
+	/** What a draft was before something else wrote over it, by the room it belongs to. */
+	const replaced = new SvelteMap<string, Draft>();
+	const fence = (): Fence => ({ expectedVisibilityEpoch: visibilityEpoch, expectedRestoreGeneration: restoreGeneration });
+	/** For calls that cannot go without knowing what was seen. */
+	function sealed() {
+		if (visibilityEpoch === null || restoreGeneration === null) throw new Error("STALE_VISIBILITY_EPOCH");
+		return { expectedVisibilityEpoch: visibilityEpoch, expectedRestoreGeneration: restoreGeneration };
+	}
+	/** Lets go of everything read or kept for the view before. */
+	function turnOver() {
+		personaEpoch++;
+		writes.invalidate();
+		pictures.forget();
+		speech.forget();
+		replaced.clear();
+		unsent.prune(stories.map(s => s.id), restoreGeneration);
+	}
+	/** Takes in who may see what from an answer. True when that changed what may be shown. */
+	function observe(seen: Seen): boolean {
+		let changed = false;
+		const epoch = seen.visibilityEpoch;
+		if (epoch && (visibilityEpoch === null || BigInt(epoch) > BigInt(visibilityEpoch))) {
+			changed = visibilityEpoch !== null;
+			visibilityEpoch = epoch;
+			tasks.advanceVisibilityEpoch(epoch);
+		}
+		const generation = seen.restoreGeneration;
+		if (generation && generation !== restoreGeneration) {
+			changed ||= restoreGeneration !== null;
+			restoreGeneration = generation;
+		}
+		if (changed) {
+			turnOver();
+			void readStories();
+		}
+		return changed;
+	}
+	/** Stories as the engine shows them to the persona now. */
+	async function readStories() {
+		try {
+			const list = await commands.storyListV1(false);
+			observe(list[0] ?? {});
+			stories = list;
+		} catch {
+			// What is shown stays until the next read.
+		}
+	}
 	/** Goes up when an event was written from outside the page that shows the story. */
 	let changes = $state(0);
 	let previews = $state.raw(new Map<string, { at: string; text: string }>());
@@ -136,8 +201,21 @@ export function createApp(transport: TaskTransport) {
 			return null;
 		}
 	}
+	const speech = createSpeech(
+		commands,
+		personId => {
+			const media = settings?.media;
+			const voice = personId && parse(people.find(p => p.id === personId)?.metaJson ?? "{}").voice;
+			return [media?.speech, providers.get(media?.speech.profileId)?.defaultModel, voice || media?.voice];
+		},
+		{ epoch: () => personaEpoch, fence },
+	);
 	async function load() {
 		try {
+			void commands.syncGetStatusV1().then(
+				status => void (deviceId = status.deviceId),
+				() => {}, // Without sync this device is the only one.
+			);
 			const [saved, notices, ...lists] = await Promise.all([
 				commands.appSettingsGetV1(),
 				commands.notifyGetSettingsV1(),
@@ -146,6 +224,7 @@ export function createApp(transport: TaskTransport) {
 				commands.storyCastsV1(),
 				providers.load(),
 			]);
+			observe(lists[0][0] ?? {});
 			[stories, people] = lists;
 			casts = new Map(lists[2].map(c => [c.storyId, c.personIds]));
 			notify = notices;
@@ -153,7 +232,7 @@ export function createApp(transport: TaskTransport) {
 			void fonts.apply(saved);
 			void library.load().then(() => setOwnThemes(library.all("theme")), () => {});
 			loaded = true;
-			unsent.prune(stories.map(s => s.id));
+			unsent.prune(stories.map(s => s.id), restoreGeneration);
 		} catch (error) {
 			showError(t("error.load"), error);
 		}
@@ -169,12 +248,65 @@ export function createApp(transport: TaskTransport) {
 		providers,
 		pictures,
 		library,
-		marks: createMarks(commands),
-		speech: createSpeech(commands, personId => {
-			const media = settings?.media;
-			const voice = personId && parse(people.find(p => p.id === personId)?.metaJson ?? "{}").voice;
-			return [media?.speech, providers.get(media?.speech.profileId)?.defaultModel, voice || media?.voice];
-		}),
+		marks: createMarks(commands, fence),
+		speech,
+		/** Goes up whenever who may see what changes. Answers asked for before are not shown. */
+		get personaEpoch() {
+			return personaEpoch;
+		},
+		get visibilityEpoch() {
+			return visibilityEpoch;
+		},
+		get restoreGeneration() {
+			return restoreGeneration;
+		},
+		get deviceId() {
+			return deviceId;
+		},
+		/** What was last seen of who may see what, for calls that the engine stops when it changed. */
+		fence,
+		sealed,
+		/** Takes in who may see what from an answer of the engine. */
+		observeVisibility: observe,
+		/** Who may see what changed here. What was read for the view before is let go, then read again. */
+		async visibilityChanged() {
+			turnOver();
+			await readStories();
+		},
+		/** Where what is typed in a room is kept, as the persona of now sees it. */
+		draftKey(storyId: string, channel = "scene", audience: string[] = []) {
+			return draftKey({ storyId, channel, personaId: stories.find(s => s.id === storyId)?.personaId ?? null, audience: channel === "scene" ? [] : audience, restoreGeneration });
+		},
+		/** A draft that holds what only one room knows goes elsewhere only when the person says so. It stays only words. */
+		async releasePrivate(key: string, channel: string): Promise<boolean> {
+			const held = unsent.draft(key);
+			if (!held.privateDraft || held.privateSourceChannel === channel) return true;
+			const yes = await ask({ kind: "confirm", title: t("compose.privateTitle"), body: t("compose.privateBody", { room: held.privateSourceChannel ?? "" }), yes: t("compose.privateYes"), no: t("common.cancel") });
+			if (yes === null) return false;
+			unsent.release(key);
+			return true;
+		},
+		/** Asks the scripts of a story about words before they go out. False when they may not go. */
+		async beforeSend(storyId: string, channel: string, body: string, key: string): Promise<boolean> {
+			const since = personaEpoch;
+			try {
+				const verdict = await commands.userScriptBeforeSendV1({ storyId, channel, body, ...sealed() });
+				if (since !== personaEpoch) return false;
+				for (const notice of verdict.notices) showInfo(notice);
+				if (verdict.decision === "cancel_send") {
+					showInfo(verdict.cancelReason || t("compose.cancelled"));
+					return false;
+				}
+				if (verdict.decision === "draft") {
+					this.write(key, verdict.draftText ?? "", { literalDraft: true });
+					return false;
+				}
+				return true;
+			} catch (error) {
+				showError(t("error.send"), error);
+				return false;
+			}
+		},
 		get settings() {
 			return settings;
 		},
@@ -316,8 +448,9 @@ export function createApp(transport: TaskTransport) {
 			const scopes = channels.map(channel => `story:${id}:${channel}`);
 			for (const task of tasks.snapshot?.tasks ?? []) if (scopes.includes(task.scopeKey ?? "") && (task.status === "pending" || task.status === "running")) await tasks.cancel(task.id, task.version);
 			try {
-				await commands.threadClearV1(id, channels, null, null);
-				for (const channel of channels) this.unsent.set(`${id}/${channel}`, "");
+				const { expectedVisibilityEpoch, expectedRestoreGeneration } = fence();
+				await commands.threadClearV1(id, channels, expectedVisibilityEpoch, expectedRestoreGeneration);
+				for (const channel of channels) unsent.forget(id, channel);
 				await rereadStory(id);
 				changes++;
 				return true;
@@ -358,16 +491,15 @@ export function createApp(transport: TaskTransport) {
 		/** Goes from a talk on the own phone into a new story, which remembers the talk. */
 		async meetFrom(daily: Story, channel: string, others: string[], place: string, note: string) {
 			try {
-				const { events } = await commands.storyTimelinePageV1({ storyId: daily.id, limit: 1 });
 				const names = others.map(id => people.find(p => p.id === id)?.name).filter(Boolean).join(", ");
-				const made = await commands.storyForkV1({ parentStoryId: daily.id, forkSeq: events[0].seq, title: place || names });
+				const made = await commands.storyForkV1({ parentStoryId: daily.id, forkSeq: null, title: place || names });
 				const profile = providers.get(settings?.defaultProfileId) ?? providers.list[0];
-				await commands.storyUpdateV1({ id: made.id, metaJson: JSON.stringify({ fromDaily: true, ...(profile && { generation: { profileId: profile.id, model: profile.defaultModel } }) }) });
+				await commands.storyUpdateV1({ id: made.id, metaJson: JSON.stringify({ fromDaily: true, ...(profile && { generation: { profileId: profile.id, model: profile.defaultModel } }) }), ...fence() });
 				for (const { personId } of await commands.storyListCastV1(made.id)) if (personId !== daily.personaId && !others.includes(personId)) await commands.storyRemoveCastMemberV1(made.id, personId);
-				await commands.storySetClockV1({ storyId: made.id, clockAtMs: String(Date.now()), driver: "narrative" });
+				await commands.storySetClockV1({ clockOpId: crypto.randomUUID(), storyId: made.id, clockAtMs: String(Date.now()), driver: "narrative", ...fence() });
 				const { updatedAtMs: _, failing: __, ...policy } = await commands.scheduleGetProactivePolicyV1(made.id);
 				if (policy.enabled) await commands.scheduleSetProactivePolicyV1({ ...policy, enabled: false });
-				await commands.surfaceHandoffToSceneV1({ storyId: made.id, fromChannel: channel, speakerIds: others, audienceIds: [daily.personaId!, ...others], targetPlace: place || null, summaryNote: note, confirm: true });
+				await commands.surfaceHandoffToSceneV1({ storyId: made.id, fromChannel: channel, speakerIds: others, audienceIds: [daily.personaId!, ...others], targetPlace: place || null, summaryNote: note, confirm: true, ...fence() });
 				await load();
 				router.go({ page: "story", id: made.id });
 			} catch (error) {
@@ -536,7 +668,8 @@ export function createApp(transport: TaskTransport) {
 			const known = stories.find(s => s.id === saved.id);
 			// What was read before a change is older than what is shown.
 			if (known && BigInt(saved.updatedAtMs) < BigInt(known.updatedAtMs)) return;
-			if (known && !writes.idle(saved.id)) saved = { ...saved, metaJson: known.metaJson };
+			// Only a change made here, for who may see what now, stays over what the engine says.
+			if (known && writes.ahead(saved.id)) saved = { ...saved, metaJson: known.metaJson };
 			if (known && (known.updatedAtMs !== saved.updatedAtMs || known.metaJson !== saved.metaJson || known.personaId !== saved.personaId || known.cacheEpoch !== saved.cacheEpoch || known.clock.effectiveClockAtMs !== saved.clock.effectiveClockAtMs)) stories = stories.map(s => (s.id === saved.id ? saved : s));
 		},
 		/** What a story writes with: its own choice while that provider exists, then the app's. */
@@ -592,16 +725,20 @@ export function createApp(transport: TaskTransport) {
 			try {
 				const metaJson = JSON.stringify({ ...parse(this.story(id)?.metaJson ?? "{}"), ...patch });
 				stories = stories.map(s => (s.id === id ? { ...s, metaJson } : s));
+				writes.overlay(id);
+				const since = writes.stamp;
+				const seen = fence();
 				// The engine writes there too, so only what changes is sent.
 				const metaPatchJson = JSON.stringify(Object.fromEntries(Object.entries(patch).map(([name, value]) => [name, value ?? null])));
-				this.keepStory(await writes.run(id, () => commands.storyUpdateV1({ id, metaPatchJson })));
+				const saved = await writes.run(id, () => commands.storyUpdateV1({ id, metaPatchJson, ...seen }));
+				if (since === writes.stamp) this.keepStory(saved);
 			} catch (error) {
 				showError(t("error.save"), error);
 			}
 		},
 		async setClock(id: string, change: { clockAtMs: string | null; driver: ClockDriver }) {
 			try {
-				const clock = await commands.storySetClockV1({ storyId: id, ...change });
+				const clock = await commands.storySetClockV1({ clockOpId: crypto.randomUUID(), storyId: id, ...change, ...fence() });
 				stories = stories.map(s => (s.id === id ? { ...s, clock } : s));
 				return true;
 			} catch (error) {
@@ -611,7 +748,12 @@ export function createApp(transport: TaskTransport) {
 		},
 		async setPersona(id: string, personaId: string | null) {
 			try {
-				this.keepStory(await commands.storyUpdateV1({ id, personaId, clearPersona: personaId === null }));
+				const seen = fence();
+				// What was shown for the persona before is let go before anything is asked of the engine.
+				turnOver();
+				const saved = await commands.storyUpdateV1({ id, personaId, clearPersona: personaId === null, ...seen });
+				stories = stories.map(s => (s.id === id ? saved : s));
+				await readStories();
 			} catch (error) {
 				showError(t("error.save"), error);
 			}
@@ -624,31 +766,35 @@ export function createApp(transport: TaskTransport) {
 				await rereadStory(id);
 				if (!told) return;
 				const from = this.story(id)?.personaId ?? null;
-				await commands.storyAppendEventV1({ storyId: id, channel: "scene", kind: CAUGHT_UP, actorId: personId, audienceIds: [...new Set([from, ...(casts.get(id) ?? [])].filter(p => p !== null))], body: t("cast.caughtUp"), metaJson: JSON.stringify({ from }) });
+				await commands.storyAppendEventV1({ storyId: id, channel: "scene", kind: CAUGHT_UP, actorId: personId, audienceIds: [...new Set([from, ...(casts.get(id) ?? [])].filter(p => p !== null))], body: t("cast.caughtUp"), metaJson: JSON.stringify({ from }), ...fence() });
 				changes++;
 			} catch (error) {
 				showError(t("error.save"), error);
 			}
 		},
 		unsent,
-		/** Replaces what is typed, remembering it so that it can be taken back. */
-		write(id: string, text: string) {
-			replaced.set(id, this.unsent.get(id));
-			this.unsent.set(id, text);
+		/** Puts words that the person did not type into a room's field, remembering what was there so that it can be taken back. */
+		write(key: string, text: string, flags: Partial<Omit<Draft, "text" | "pictures">> = { literalDraft: true }) {
+			replaced.set(key, unsent.draft(key));
+			unsent.write(key, text, flags);
 		},
-		canTakeBack: (id: string) => replaced.has(id),
-		takeBack(id: string) {
-			this.unsent.set(id, replaced.get(id) ?? "");
-			replaced.delete(id);
+		canTakeBack: (key: string) => replaced.has(key),
+		takeBack(key: string) {
+			const before = replaced.get(key);
+			if (before) unsent.restore(key, before);
+			replaced.delete(key);
 		},
 		/** Requests for a draft of the person's own words that were made since the app opened. */
 		drafting: new Set<string>(),
 		/** Stories shown for reading only. */
 		reading: new SvelteSet<string>(),
-		async savePicture(file: File): Promise<string | null> {
+		/** Keeps a picture. With a room, only those who were there may see it; with a story, its readers. */
+		async savePicture(file: File, where: PictureScope & { audience?: string[] } = {}): Promise<string | null> {
 			try {
 				const picture = await shrink(file, 1536);
-				return (await commands.blobPutV1({ mimeType: picture.type, dataB64: await base64(picture) })).sha256;
+				const { storyId, channel, audience } = where;
+				const scope = !storyId ? { kind: "global" as const } : channel && channel !== "scene" ? { kind: "audience" as const, storyId, channel, audienceIds: audience ?? [] } : { kind: "storyPublic" as const, storyId };
+				return (await commands.blobPutV1({ mimeType: picture.type, dataB64: await base64(picture), scope })).sha256;
 			} catch (error) {
 				showError(t("error.picture"), error);
 				return null;
@@ -670,12 +816,12 @@ export function createApp(transport: TaskTransport) {
 			const story = this.story(id);
 			if (!story) return;
 			try {
-				const seq = from.seq ?? (await commands.storyTimelinePageV1({ storyId: id, limit: 1 })).events[0]?.seq;
-				if (!seq) return showInfo(t("stories.nothingYet"));
+				if (!from.seq && !(await commands.storyTimelinePageV1({ storyId: id, limit: 1 })).events.length) return showInfo(t("stories.nothingYet"));
 				const title = from.title?.trim() || t(kind === "copy" ? "stories.copyOf" : "stories.branchOf", { title: story.title });
-				const made = await commands.storyForkV1({ parentStoryId: id, forkSeq: seq, title });
+				// From the end the branch keeps what the story knows there, also what is not shown.
+				const made = await commands.storyForkV1({ parentStoryId: id, forkSeq: from.seq ?? null, title });
 				const metaJson = JSON.stringify({ ...parse(story.metaJson), pinned: undefined, copy: kind === "copy" || undefined });
-				stories = [...stories, await commands.storyUpdateV1({ id: made.id, metaJson })];
+				stories = [...stories, await commands.storyUpdateV1({ id: made.id, metaJson, ...fence() })];
 				casts = new Map(casts).set(made.id, casts.get(id) ?? []);
 				router.go({ page: "story", id: made.id });
 			} catch (error) {
@@ -816,7 +962,7 @@ export function createApp(transport: TaskTransport) {
 		},
 		async rename(id: string, title: string) {
 			try {
-				const saved = await commands.storyUpdateV1({ id, title });
+				const saved = await commands.storyUpdateV1({ id, title, ...fence() });
 				stories = stories.map(s => (s.id === id ? { ...s, title: saved.title, updatedAtMs: saved.updatedAtMs } : s));
 				return true;
 			} catch (error) {
@@ -829,6 +975,7 @@ export function createApp(transport: TaskTransport) {
 				await commands.storySoftDeleteV1("story", [id]);
 				stories = stories.filter(s => s.id !== id);
 				if (router.route.page === "story" && router.route.id === id) router.go({ page: "home" });
+				await this.visibilityChanged();
 				return true;
 			} catch (error) {
 				showError(t("error.delete"), error);

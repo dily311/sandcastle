@@ -2,8 +2,22 @@ import type { commands as Commands } from "$/lib/bindings";
 import { t } from "$/i18n/index.svelte";
 import { showError } from "$/ui/notices.svelte";
 
-/** Playback belongs to an entry. Sound belongs to its text and voice. */
-export function createSpeech(commands: typeof Commands, voiceKey: (personId: string | null) => unknown = () => null) {
+/** Where words were said, and what the caller last saw of who may see what. */
+export interface SpeechPlace {
+	storyId: string | null;
+	channel: string | null;
+	expectedVisibilityEpoch?: string | null;
+	expectedRestoreGeneration?: string | null;
+}
+interface Visibility {
+	/** Goes up whenever who may see what changes. */
+	epoch: () => number;
+	fence: () => { expectedVisibilityEpoch: string | null; expectedRestoreGeneration: string | null };
+}
+const NOWHERE: Visibility = { epoch: () => 0, fence: () => ({ expectedVisibilityEpoch: null, expectedRestoreGeneration: null }) };
+
+/** Playback belongs to an entry. Sound belongs to its text and voice, and to the room it was said in for those who were there. */
+export function createSpeech(commands: typeof Commands, voiceKey: (personId: string | null) => unknown = () => null, visibility: Visibility = NOWHERE) {
 	let speaking = $state<string | null>(null);
 	let audio: HTMLAudioElement | null = null;
 	let url: string | null = null;
@@ -23,11 +37,12 @@ export function createSpeech(commands: typeof Commands, voiceKey: (personId: str
 		speaking = null;
 	}
 
-	async function sound(text: string, personId: string | null) {
-		const id = JSON.stringify([text, personId, voiceKey(personId)]);
+	async function sound(text: string, personId: string | null, place: SpeechPlace) {
+		const epoch = visibility.epoch();
+		const id = JSON.stringify([epoch, place.storyId, place.channel, personId, voiceKey(personId), text]);
 		const known = recent.get(id) ?? pending.get(id);
 		if (known) return known;
-		const request = commands.speechV1({ text, personId }).then(({ mimeType, dataBase64 }) =>
+		const request = commands.speechV1({ text, personId, storyId: place.storyId, channel: place.channel, ...visibility.fence() }).then(({ mimeType, dataBase64 }) =>
 			new Blob([Uint8Array.from(atob(dataBase64), c => c.charCodeAt(0))], { type: mimeType }),
 		);
 		pending.set(id, request);
@@ -35,7 +50,7 @@ export function createSpeech(commands: typeof Commands, voiceKey: (personId: str
 			const blob = await request;
 			// Older sounds are cached on disk by the engine.
 			if (recent.size >= 16) recent.delete(recent.keys().next().value!);
-			recent.set(id, blob);
+			if (epoch === visibility.epoch()) recent.set(id, blob);
 			return blob;
 		} finally {
 			pending.delete(id);
@@ -47,21 +62,30 @@ export function createSpeech(commands: typeof Commands, voiceKey: (personId: str
 			return speaking;
 		},
 		stop,
-		async say(key: string, text: string, personId: string | null) {
+		/** Who may see what changed: nothing said before is played or kept. */
+		forget() {
+			stop();
+			recent.clear();
+			pending.clear();
+		},
+		async say(key: string, text: string, personId: string | null, place: SpeechPlace = { storyId: null, channel: null }) {
 			stop();
 			const current = turn;
+			const epoch = visibility.epoch();
 			speaking = key;
 			try {
-				const blob = await sound(text, personId);
+				const blob = await sound(text, personId, place);
 				if (turn !== current) return;
+				if (epoch !== visibility.epoch()) return stop();
 				url = URL.createObjectURL(blob);
 				audio = new Audio(url);
 				audio.onended = audio.onerror = stop;
+				if (epoch !== visibility.epoch()) return stop();
 				await audio.play();
 			} catch (error) {
 				if (turn !== current) return;
 				stop();
-				showError(t("error.speech"), error);
+				if (epoch === visibility.epoch()) showError(t("error.speech"), error);
 			}
 		},
 	};

@@ -11,7 +11,7 @@ export interface Bookmark {
 const LONGEST = 600;
 
 /** Bookmarks of each story, kept as the reading marks of the person who reads it. */
-export function createMarks(commands: typeof Commands) {
+export function createMarks(commands: typeof Commands, fence: () => { expectedVisibilityEpoch: string | null; expectedRestoreGeneration: string | null } = () => ({ expectedVisibilityEpoch: null, expectedRestoreGeneration: null })) {
 	let known = $state.raw(new Map<string, Bookmark[]>());
 	const of = (story: string) => known.get(story) ?? [];
 	const keep = (story: string, marks: Bookmark[]) => (known = new Map(known).set(story, marks.toSorted((a, b) => Number(BigInt(a.seq) - BigInt(b.seq)))));
@@ -30,7 +30,7 @@ export function createMarks(commands: typeof Commands) {
 		},
 		async add(storyId: string, viewerId: string, event: Pick<StoryEvent, "seq">, text = "") {
 			try {
-				const saved = await commands.readAnnotationUpsertV1({ storyId, viewerId, eventSeq: event.seq, kind: "bookmark", note: text.slice(0, LONGEST) });
+				const saved = await commands.readAnnotationUpsertV1({ storyId, viewerId, eventSeq: event.seq, kind: "bookmark", note: text.slice(0, LONGEST), ...fence() });
 				keep(storyId, [...of(storyId), read(saved)]);
 			} catch (error) {
 				showError(t("error.save"), error);
@@ -38,7 +38,7 @@ export function createMarks(commands: typeof Commands) {
 		},
 		async remove(storyId: string, viewerId: string, id: string) {
 			try {
-				await commands.readAnnotationDeleteV1({ storyId, viewerId, annotationId: id });
+				await commands.readAnnotationDeleteV1({ storyId, viewerId, annotationId: id, ...fence() });
 				keep(storyId, of(storyId).filter(b => b.id !== id));
 			} catch (error) {
 				showError(t("error.delete"), error);

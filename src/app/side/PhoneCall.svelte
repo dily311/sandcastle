@@ -37,7 +37,7 @@
 	onMount(async () => {
 		try {
 			// The room for calls has to be known before anything is said in it.
-			await app.commands.surfaceUpsertThreadV1({ storyId: id, channel: channel.replace(/^dm:/, "call:"), surfaceKind: "call", title, participantIds, muted: false });
+			await app.commands.surfaceUpsertThreadV1({ storyId: id, channel: channel.replace(/^dm:/, "call:"), surfaceKind: "call", title, participantIds, muted: false, ...app.fence() });
 			await line.refresh();
 			if (gone) return;
 			before = BigInt(line.events.at(-1)?.seq ?? 0);
@@ -59,7 +59,7 @@
 		app.speech.stop();
 		if (line.writing) void line.stop();
 		if (before === null || !personaId) return;
-		app.commands.storyAppendEventV1({ storyId: id, channel, kind: "user", actorId: personaId, audienceIds: [...participantIds], body: `<call>${lasted}</call>` }).then(
+		app.commands.storyAppendEventV1({ storyId: id, channel, kind: "user", actorId: personaId, audienceIds: [...participantIds], body: `<call>${lasted}</call>`, ...app.fence() }).then(
 			() => app.touch(),
 			error => showError(t("error.save"), error),
 		);
@@ -81,7 +81,7 @@
 		spoken.add(event.seq);
 		untrack(() => {
 			const words = event.body.replace(/\([^)]*\)/g, " ").trim();
-			if (canSpeak && aloud && words) void app.speech.say(`${id}:${event.seq}:${event.rev}`, words, event.actorId);
+			if (canSpeak && aloud && words) void app.speech.say(`${id}:${event.seq}:${event.rev}`, words, event.actorId, { storyId: id, channel: line.channel });
 		});
 	});
 	let text = $state("");
@@ -112,7 +112,7 @@
 		{/each}
 		{#if line.live !== null && (answered || line.live)}<div role="group" aria-busy="true" aria-label={t("story.writing")}><Markdown text={line.live || "…"} /></div>{/if}
 		{#if line.stopped}
-			<p role="alert">{line.stopped.status === "failed" ? explain(line.stopped.error) : t("story.stopped")} <Button onclick={() => line.send("", null)}>{t("story.again")}</Button></p>
+			<p role="alert">{line.stopped.status === "failed" ? explain(line.stopped.error) : t("story.stopped")} <Button onclick={() => line.again()}>{t("story.again")}</Button></p>
 		{/if}
 	</div>
 	<form onsubmit={speak}>

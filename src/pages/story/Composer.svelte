@@ -7,6 +7,7 @@
 	import AddCastDialog from "$/app/AddCastDialog.svelte";
 	import { pick } from "$/app/files";
 	import { useApp } from "$/app/state.svelte";
+	import { EMPTY } from "$/app/unsent.svelte";
 	import { t } from "$/i18n/index.svelte";
 	import Button from "$/ui/Button.svelte";
 	import IconButton from "$/ui/IconButton.svelte";
@@ -23,7 +24,8 @@
 		timeline: Timeline;
 		/** Who answers. Everyone when null. */
 		target: string | null;
-		send: (text: string, attachments?: string[]) => Promise<boolean>;
+		/** `literal` words go out as they are, never as a command. */
+		send: (text: string, attachments?: string[], literal?: boolean) => Promise<boolean>;
 		pickMany: () => void;
 	}
 	let { story, timeline, target = $bindable(), send, pickMany }: Props = $props();
@@ -31,18 +33,20 @@
 	const cast = $derived(app.castOf(story.id).flatMap(id => app.person(id) ?? []));
 	const choice = $derived(app.generation(story.id));
 	const writing = $derived(timeline.writing);
+	/** Where what is typed here is kept: this story's scene, as the persona of now writes in it. */
+	const key = $derived(app.draftKey(story.id));
 	/** What is typed. A draft shows here while it is written, and cannot be typed over. */
-	const text = $derived(timeline.draft ?? app.unsent.get(story.id));
-	const setText = (next: string) => app.unsent.set(story.id, next);
+	const text = $derived(timeline.draft ?? app.unsent.get(key));
+	const setText = (next: string) => app.unsent.set(key, next);
 	const MOST = 4;
-	const pictures = $derived(app.unsent.pictures(story.id));
-	const setPictures = (next: string[]) => app.unsent.attach(story.id, next);
+	const pictures = $derived(app.unsent.pictures(key));
+	const setPictures = (next: string[]) => app.unsent.attach(key, next);
 	let asking = $state(false);
 	const media = $derived(app.settings?.media);
 	let adding = $state(false);
 	let field = $state<HTMLTextAreaElement>();
 
-	const place = $derived<Place>({ app, storyId: story.id, channel: "scene", timeline, input: { get: () => app.unsent.get(story.id), set: setText } });
+	const place = $derived<Place>({ app, storyId: story.id, channel: "scene", timeline, field: () => key });
 	const runner = createRunner(() => place);
 	const suggestions = $derived(timeline.draft === null ? suggest(text, "scene") : []);
 	let at = $state(0);
@@ -58,45 +62,54 @@
 	function press({ message, send: now }: QuickButton) {
 		if (isSlash(message)) return void runner.run(message);
 		if (now) return void send(message);
-		setText(text.trim() ? `${text}\n${message}` : message);
+		const held = app.unsent.draft(key);
+		const next = text.trim() ? `${text}\n${message}` : message;
+		// Words that were only words stay so with a button's text beside them.
+		if (held.literalDraft) app.unsent.write(key, next, { literalDraft: true });
+		else setText(next);
 		field?.focus();
 	}
 
 	async function submit() {
 		if (writing || runner.running) return;
-		if (isSlash(text) && !pictures.length) {
+		const at = key;
+		if (!app.unsent.draft(at).literalDraft && isSlash(text) && !pictures.length) {
 			const script = text;
 			setText("");
 			return runner.run(script);
 		}
-		const [sent, shown] = [text, pictures];
-		setText("");
-		setPictures([]);
+		if (!(await app.releasePrivate(at, "scene"))) return;
+		const kept = app.unsent.draft(at);
 		// A picture alone still needs words to stand beside in the story.
-		if (await send(sent.trim() || (shown.length ? t("story.showsPicture") : ""), shown)) return;
-		if (!app.unsent.get(story.id)) setText(sent);
-		if (!pictures.length) setPictures(shown);
+		const body = kept.text.trim() || (kept.pictures.length ? t("story.showsPicture") : "");
+		if (body && !(await app.beforeSend(story.id, "scene", body, at))) return;
+		const since = app.personaEpoch;
+		app.unsent.restore(at, EMPTY);
+		if (await send(body, kept.pictures, kept.literalDraft)) return;
+		if (since === app.personaEpoch && !app.unsent.get(at) && !app.unsent.pictures(at).length) app.unsent.restore(at, kept);
 	}
 	async function attach(files: File[]) {
 		for (const file of files.filter(f => f.type.startsWith("image/")).slice(0, MOST - pictures.length)) {
-			const sha = await app.savePicture(file);
+			const sha = await app.savePicture(file, { storyId: story.id, channel: "scene" });
 			if (sha) setPictures([...pictures, sha]);
 		}
 	}
 	async function translate() {
 		if (!media?.translation.enabled) return void (asking = true);
+		const [at, since] = [key, app.personaEpoch];
 		try {
-			const [translated] = await app.commands.translateV1({ texts: [text], language: media.inputLanguage, refresh: false, storyId: story.id });
-			app.write(story.id, translated);
+			const [translated] = await app.commands.translateV1({ texts: [text], language: media.inputLanguage, refresh: false, storyId: story.id, ...app.fence() });
+			// Words a translation wrote are words, never a command.
+			if (since === app.personaEpoch) app.write(at, translated, { literalDraft: true });
 		} catch (error) {
-			showError(t("error.translate"), error);
+			if (since === app.personaEpoch) showError(t("error.translate"), error);
 		}
 	}
 	const items = $derived<MenuItem[]>([
 		{ label: t("compose.picture"), icon: "image", disabled: pictures.length >= MOST, run: async () => attach(await pick("image/*", true)) },
 		{ label: t("compose.ghostwrite"), icon: "edit", disabled: writing, run: () => timeline.act("ghostwrite", text.trim()) },
 		{ label: t("compose.translate"), icon: "translate", disabled: writing || !text.trim(), run: translate },
-		...(app.canTakeBack(story.id) && !writing ? [{ label: t("compose.takeBack"), icon: "undo" as const, run: () => app.takeBack(story.id) }] : []),
+		...(app.canTakeBack(key) && !writing ? [{ label: t("compose.takeBack"), icon: "undo" as const, run: () => app.takeBack(key) }] : []),
 		{ label: t("compose.continue"), icon: "next", separated: true, disabled: writing, run: () => (timeline.lastReply ? timeline.act("continue") : void send("")) },
 		{ label: t("compose.regenerate"), icon: "refresh", disabled: writing || !timeline.lastReply, run: () => timeline.act("regenerate") },
 		...(buttons.length ? [{ label: t(quickHidden ? "quick.show" : "quick.hide"), icon: "bolt" as const, separated: true, run: () => localStorage.setItem(HIDDEN, (quickHidden = !quickHidden) ? "1" : "0") }] : []),
@@ -143,7 +156,7 @@
 			{#if pictures.length}
 				<ul>
 					{#each pictures as sha, i (sha)}
-						<li><Picture sha256={sha} /><button type="button" class="sc-press" aria-label={t("compose.removePicture")} onclick={() => setPictures(pictures.filter((_, at) => at !== i))}><Icon name="close" small /></button></li>
+						<li><Picture sha256={sha} storyId={story.id} channel="scene" /><button type="button" class="sc-press" aria-label={t("compose.removePicture")} onclick={() => setPictures(pictures.filter((_, at) => at !== i))}><Icon name="close" small /></button></li>
 					{/each}
 				</ul>
 			{/if}

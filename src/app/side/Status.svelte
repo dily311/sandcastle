@@ -17,16 +17,25 @@
 	let name = $state("");
 	let value = $state("");
 
-	const stamp = $derived(`${app.changes}:${story.updatedAtMs}`);
+	const stamp = $derived(`${app.changes}:${story.updatedAtMs}:${app.personaEpoch}`);
+	let shown = untrack(() => app.personaEpoch);
 	$effect(() => {
 		void stamp;
-		untrack(() => void load());
+		untrack(() => {
+			if (shown !== app.personaEpoch) {
+				shown = app.personaEpoch;
+				now = null;
+			}
+			void load();
+		});
 	});
 	async function load() {
+		const epoch = app.personaEpoch;
 		try {
-			now = await app.commands.storyVariablesV1(story.id, null, null);
+			const found = await app.commands.storyVariablesV1(story.id, null, "scene");
+			if (epoch === app.personaEpoch) now = found;
 		} catch (error) {
-			showError(t("error.load"), error);
+			if (epoch === app.personaEpoch) showError(t("error.load"), error);
 		}
 	}
 	const read = (v: Variable): unknown => {
@@ -42,7 +51,10 @@
 	};
 	async function set(key: string, next: unknown) {
 		try {
-			now = await app.commands.storyVariablesSetV1(story.id, [{ key, valueJson: JSON.stringify(next) }], null, null, null, null);
+			const { expectedVisibilityEpoch, expectedRestoreGeneration } = app.fence();
+			const epoch = app.personaEpoch;
+			const saved = await app.commands.storyVariablesSetV1(story.id, [{ key, valueJson: JSON.stringify(next) }], "scene", null, expectedVisibilityEpoch, expectedRestoreGeneration);
+			if (epoch === app.personaEpoch) now = saved;
 			app.touch();
 		} catch (error) {
 			showError(t("error.save"), error);

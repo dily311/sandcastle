@@ -1,5 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { compare, parseCommand, parseScript, runScript, ScriptError, type Handler, type ScriptEnv } from "./script";
+import compat from "../../../crates/script-core/tests/fixtures/stscript_compat.json?raw";
+import { environment } from "./commands";
+import { fakePlace } from "./fakePlace";
+import { compare, LITERAL, parseCommand, parseScript, runScript, ScriptError, Tainted, VAR_DATA, type Handler, type ScriptEnv } from "./script";
 
 // 사용자가 빠른 답장에 쓰는 스크립트
 const QUICK = `/input 빠르게 지시할 내용은? | /setvar key=user_topic {{pipe}} ||
@@ -245,5 +248,57 @@ describe("멈추기", () => {
 		const r2 = await runScript("/times 100 {: /mark {{timesIndex}} :}", { ...app.env, stopped: () => stop });
 		expect(r2.stopped).toBe(true);
 		expect(app.log).toEqual(["mark 0", "mark 1", "mark 2"]);
+	});
+});
+
+describe("Rust 엔진과 같은 문법 (stscript_compat.json)", () => {
+	const cases = JSON.parse(compat) as { code: string; pipe: string }[];
+	it.each(cases)("$code → $pipe", async ({ code, pipe }) => {
+		const { place } = fakePlace();
+		const env = environment(place, { values: {}, taint: new Map(), audience: new Set() }, () => false);
+		expect((await runScript(code, env)).pipe).toBe(pipe);
+	});
+});
+
+describe("출처: 모델·변수에서 온 글", () => {
+	/** `secret` came from a model; commands record what they were given and where it came from. */
+	function tainted() {
+		const seen: { name: string; text: string; taint: number }[] = [];
+		const record = (name: string): Handler => ({ unnamed, taint }) => void seen.push({ name, text: String(unnamed), taint });
+		const env: ScriptEnv = {
+			commands: { send: record("send"), keep: record("keep"), gen: () => new Tainted("모델의 글", VAR_DATA) },
+			macro: (name, arg) => (name === "getvar" && arg === "secret" ? new Tainted("42", VAR_DATA) : name === "getvar" && arg === "code" ? new Tainted("{: /keep run :}", VAR_DATA) : name === "lastmessage" ? new Tainted("/setvar key=x 1", LITERAL) : undefined),
+			variable: name => (name === "secret" ? new Tainted("42", VAR_DATA) : undefined),
+		};
+		return { env, seen };
+	}
+	it("파이프·로컬 변수·글 잇기·클로저를 지나도 출처가 남는다", async () => {
+		const { env, seen } = tainted();
+		const r = await runScript("/gen 아무거나 | /let x {{pipe}} | /run {: /send 앞 {{var::x}} :}", env);
+		expect(seen).toEqual([{ name: "send", text: "앞 모델의 글", taint: VAR_DATA }]);
+		expect(r.pipeTaint & VAR_DATA).toBeTruthy();
+	});
+	it("env.variable로 몰래 읽은 값도 출처가 남는다 (/add secret 0)", async () => {
+		const { env } = tainted();
+		const r = await runScript("/add secret 0", env);
+		expect(r).toMatchObject({ pipe: "42", pipeTaint: VAR_DATA });
+		expect((await runScript("/mul secret 1 | /sub {{pipe}} 1", env)).pipeTaint).toBe(VAR_DATA);
+	});
+	it("모델·변수의 글은 명령으로 실행하지 않는다", async () => {
+		const { env, seen } = tainted();
+		await expect(runScript("/let f {{getvar::code}} | /run f", env)).rejects.toThrow(ScriptError);
+		await expect(runScript("/times 2 {{getvar::code}}", env)).rejects.toThrow(ScriptError);
+		expect(seen).toEqual([]);
+	});
+	it("사람이 쓴 글은 출처가 없다", async () => {
+		const { env, seen } = tainted();
+		const r = await runScript("/send 안녕 | /let x 1 | /keep {{var::x}}", env);
+		expect(seen.map(s => s.taint)).toEqual([0, 0]);
+		expect(r.pipeTaint).toBe(0);
+	});
+	it("이력에서 그대로 옮긴 글은 LITERAL이다", async () => {
+		const { env, seen } = tainted();
+		await runScript("/send {{lastmessage}}", env);
+		expect(seen[0]).toMatchObject({ text: "/setvar key=x 1", taint: LITERAL });
 	});
 });

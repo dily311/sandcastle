@@ -57,7 +57,7 @@ async function answer(app: AppState, storyId: string, id: string) {
 	states.set(id, "waiting");
 	try {
 		const memories = await memoriesFor(app, storyId);
-		const text = await app.commands.asideGenerateV1({ storyId, channel: "scene", request: requestOf(question.text, talks.slice(0, -1), memories), system: app.settings?.utilityPrompts.agent ?? null, withStory: true, profileId: choice.profile.id, modelOverride: choice.model });
+		const text = await app.commands.asideGenerateV1({ storyId, channel: "scene", request: requestOf(question.text, talks.slice(0, -1), memories), system: app.settings?.utilityPrompts.agent ?? null, withStory: true, profileId: choice.profile.id, modelOverride: choice.model, requestId: crypto.randomUUID(), ...app.fence() });
 		const now = app.library.get(id);
 		if (now) await app.library.save(now, { dataJson: JSON.stringify({ talks: [...talksOf(now), { own: false, text }] }) });
 		states.delete(id);

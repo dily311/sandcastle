@@ -20,6 +20,13 @@ export interface Later {
 	reply: boolean;
 	/** It was tried and did not go out. It is not tried again by itself. */
 	failed?: boolean;
+	/** Words that were not typed as a command, and go out as they are. */
+	literalDraft?: boolean;
+	/** Set by the engine: the device that wrote it. Only that one sends it, so it is not paid for twice. */
+	ownerDeviceId?: string | null;
+	/** Set by the engine for messages from before it knew who wrote them. They can be read and taken back, not sent. */
+	legacyQuarantined?: boolean;
+	personaId?: string;
 }
 const EVERY = 15_000;
 export const laterOf = (story: Pick<Story, "id" | "metaJson">): Later[] => {
@@ -27,8 +34,11 @@ export const laterOf = (story: Pick<Story, "id" | "metaJson">): Later[] => {
 	return Array.isArray(later) ? (later as Later[]).filter(l => l?.story === story.id && typeof l.body === "string" && Number.isFinite(l.at)) : [];
 };
 
+/** Whether this device may send it, by itself or when asked. Another device, or an old message, may only be read and taken back. */
+export const ownedHere = (one: Later, deviceId: string | null) => one.legacyQuarantined !== true && (one.ownerDeviceId ?? null) === deviceId;
+
 export interface Sender {
-	add: (one: Omit<Later, "id">) => Promise<void>;
+	add: (one: Omit<Later, "id" | "ownerDeviceId" | "legacyQuarantined" | "personaId">) => Promise<void>;
 	remove: (one: Later) => Promise<void>;
 	send: (one: Later) => Promise<void>;
 	look: () => Promise<void>;
@@ -48,19 +58,23 @@ export function createLater(app: () => AppState): Sender {
 	async function send(one: Later) {
 		const here = app();
 		const persona = here.story(one.story)?.personaId;
-		if (!persona || sending.has(one.id) || busy(one)) return;
+		if (!persona || sending.has(one.id) || busy(one) || !ownedHere(one, here.deviceId) || (one.personaId && one.personaId !== persona)) return;
 		sending.add(one.id);
 		const audienceIds = [persona, ...one.to];
+		const since = here.personaEpoch;
 		try {
+			const seen = here.sealed();
 			if (one.reply) {
 				const request = here.generationRequest(one.story);
 				if (!request) throw new Error(t("story.noProvider"));
-				await here.commands.generateStartV1({ ...request, requestId: one.id, channel: one.channel, speakerIds: one.to, audienceIds, groupSecretFilter: one.to.length > 1, narrator: null, userMessageBody: one.body, userActorId: persona, attachments: one.attachments });
+				await here.commands.generateStartV1({ ...request, requestId: one.id, channel: one.channel, speakerIds: one.to, audienceIds, groupSecretFilter: one.to.length > 1, narrator: null, userMessageBody: one.body, userMessageLiteral: one.literalDraft === true, userActorId: persona, attachments: one.attachments, ...seen });
 				await here.tasks.resync();
-			} else await here.commands.storyAppendEventV1({ storyId: one.story, uid: `later:${one.id}`, channel: one.channel, kind: "user", actorId: persona, audienceIds, body: one.body, metaJson: one.attachments.length ? JSON.stringify({ attachments: one.attachments }) : null });
+			} else await here.commands.sendUserMessageV1({ storyId: one.story, channel: one.channel, kind: "user", actorId: persona, audienceIds, body: one.body, literalDraft: one.literalDraft === true, attachments: one.attachments, ...seen });
+			if (since !== here.personaEpoch) return;
 			await remove(one);
 			here.touch();
 		} catch (error) {
+			if (since !== here.personaEpoch) return;
 			await put(one.story, all => all.map(l => (l.id === one.id ? { ...l, failed: true } : l)));
 			showError(t("later.failed"), error);
 		} finally {
@@ -71,16 +85,17 @@ export function createLater(app: () => AppState): Sender {
 	async function look() {
 		if (looking) return;
 		looking = true;
-		const due = app()
-			.everyStory.flatMap(laterOf)
-			.filter(l => !l.failed && l.at <= Date.now())
+		const here = app();
+		const due = here.everyStory
+			.flatMap(laterOf)
+			.filter(l => !l.failed && l.at <= Date.now() && ownedHere(l, here.deviceId))
 			.toSorted((a, b) => a.at - b.at);
 		for (const one of due) await send(one);
 		looking = false;
 	}
 	const timer = setInterval(() => void look(), EVERY);
 	return {
-		add: (one: Omit<Later, "id">) => put(one.story, all => [...all, { ...one, id: crypto.randomUUID() }]),
+		add: one => put(one.story, all => [...all, { ...one, id: crypto.randomUUID() }]),
 		remove,
 		send,
 		look,

@@ -23,7 +23,7 @@
 
 {#if daily}
 	<div class="page">
-		<div class="device">{#key daily.id}<Phone story={daily} bare {chooser} />{/key}</div>
+		<div class="device">{#key `${daily.id}:${app.personaEpoch}`}<Phone story={daily} bare {chooser} />{/key}</div>
 	</div>
 {:else if app.loaded && !persona}
 	<EmptyState title={t("phone.noPersona")} body={t("phone.needsPersona")}><Button look="primary" onclick={() => app.router.go({ page: "personas" })}>{t("people.newPersona")}</Button></EmptyState>

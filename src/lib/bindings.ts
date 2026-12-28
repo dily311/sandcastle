@@ -22,7 +22,7 @@ export const commands = {
 	storyListV1: (includeDeleted: boolean, options?: InvokeOptions) => __TAURI_INVOKE<StoryRecordV1_Serialize[]>("story_list_v1", { includeDeleted }, options),
 	storyAppendEventV1: (input: AppendEventInputV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<EventRecordV1_Serialize>("story_append_event_v1", { input }, options),
 	storyMutateEventV1: (input: MutateEventInputV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<EventRecordV1_Serialize>("story_mutate_event_v1", { input }, options),
-	storyForkV1: (input: ForkStoryInputV1, options?: InvokeOptions) => __TAURI_INVOKE<StoryRecordV1_Serialize>("story_fork_v1", { input }, options),
+	storyForkV1: (input: ForkStoryInputV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<StoryRecordV1_Serialize>("story_fork_v1", { input }, options),
 	storyTimelineV1: (storyId: string, channel: string | null, viewerIds: string[] | null, limit: number, options?: InvokeOptions) => __TAURI_INVOKE<StoryTimelineV1_Serialize>("story_timeline_v1", { storyId, channel, viewerIds, limit }, options),
 	storySearchV1: (storyId: string, query: string, viewerIds: string[] | null, limit: number, options?: InvokeOptions) => __TAURI_INVOKE<EventRecordV1_Serialize[]>("story_search_v1", { storyId, query, viewerIds, limit }, options),
 	storySetClockV1: (input: SetClockInputV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<StoryClockSnapshotV1_Serialize>("story_set_clock_v1", { input }, options),
@@ -1390,9 +1390,19 @@ export type FileStageInputV1_Serialize = {
 	appendTo: string | null,
 };
 
-export type ForkStoryInputV1 = {
+export type ForkStoryInputV1 = ForkStoryInputV1_Serialize | ForkStoryInputV1_Deserialize;
+
+export type ForkStoryInputV1_Deserialize = {
 	parentStoryId: string,
-	forkSeq: string,
+	/**  Without it, the branch starts at the tip and keeps what the parent knows there, hidden entries too. */
+	forkSeq?: string | null,
+	title: string,
+};
+
+export type ForkStoryInputV1_Serialize = {
+	parentStoryId: string,
+	/**  Without it, the branch starts at the tip and keeps what the parent knows there, hidden entries too. */
+	forkSeq: string | null,
 	title: string,
 };
 
@@ -3899,6 +3909,8 @@ export type StoryRecordV1_Deserialize = {
 	updatedAtMs: string,
 	/**  Who may see what on this device when this was read. Only lists of stories carry it. */
 	visibilityEpoch?: string | null,
+	/**  Which restore of this device's data this was read in. Only lists of stories carry it. */
+	restoreGeneration?: string | null,
 };
 
 export type StoryRecordV1_Serialize = {
@@ -3917,6 +3929,8 @@ export type StoryRecordV1_Serialize = {
 	updatedAtMs: string,
 	/**  Who may see what on this device when this was read. Only lists of stories carry it. */
 	visibilityEpoch?: string,
+	/**  Which restore of this device's data this was read in. Only lists of stories carry it. */
+	restoreGeneration?: string,
 };
 
 export type StoryRowV1 = StoryRowV1_Serialize | StoryRowV1_Deserialize;

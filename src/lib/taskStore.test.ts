@@ -305,3 +305,62 @@ describe("commands and diagnostics", () => {
 		expect(submit).toHaveBeenCalledOnce();
 	});
 });
+
+describe("visibility epoch", () => {
+	const at = (epoch: string, revision = "12") => ({ ...structuredClone(fixtures.snapshot), revision, visibilityEpoch: epoch });
+
+	it("drops pushed events of an older epoch and lets go of everything on a newer one before reading again", async () => {
+		const transport = createMockTransport();
+		const seen: string[] = [];
+		store = createTaskStore(transport, { onVisibility: epoch => void seen.push(epoch) });
+		const read = vi.spyOn(transport.commands, "taskSnapshotV1").mockResolvedValue(at("5"));
+		await store.start();
+		expect(store.visibilityEpoch).toBe("5");
+		expect(store.progress.get(running)?.progressSeq).toBe("3");
+
+		transport.emit({ ...progress("9"), visibilityEpoch: "4" });
+		expect(store.progress.get(running)?.progressSeq).toBe("3");
+
+		let release!: (value: Snapshot) => void;
+		read.mockReturnValueOnce(new Promise(done => (release = done)));
+		transport.emit({ ...fixtures.events[0], visibilityEpoch: "6" });
+		expect(seen).toEqual(["5", "6"]);
+		expect(store.snapshot).toBeNull();
+		expect(store.progress.size).toBe(0);
+		// A progress event of the new epoch waits for the fresh, allowed list of tasks.
+		transport.emit({ ...progress("10"), visibilityEpoch: "6" });
+		expect(store.progress.size).toBe(0);
+		release({ ...at("6", "13"), tasks: [], activeProgress: [] });
+		await store.resync();
+		expect(store.snapshot?.revision).toBe("13");
+		expect(store.progress.size).toBe(0);
+	});
+
+	it("does not take in a read that began under the old epoch", async () => {
+		const transport = createMockTransport();
+		store = createTaskStore(transport);
+		const read = vi.spyOn(transport.commands, "taskSnapshotV1").mockResolvedValue(at("5"));
+		await store.start();
+		let late!: (value: Snapshot) => void;
+		read.mockReturnValueOnce(new Promise(done => (late = done))).mockResolvedValue({ ...at("6", "20"), tasks: [], activeProgress: [] });
+		const old = store.resync();
+		await vi.advanceTimersByTimeAsync(0);
+		expect(read).toHaveBeenCalledTimes(2);
+		expect(store.advanceVisibilityEpoch("6")).toBe(true);
+		await store.resync();
+		expect(store.snapshot).toMatchObject({ revision: "20", tasks: [] });
+		late(at("5", "19"));
+		await old;
+		expect(store.snapshot).toMatchObject({ revision: "20", tasks: [] });
+		expect(store.advanceVisibilityEpoch("6")).toBe(false);
+	});
+
+	it("rejects a snapshot older than what was already seen", async () => {
+		const transport = createMockTransport();
+		store = createTaskStore(transport);
+		vi.spyOn(transport.commands, "taskSnapshotV1").mockResolvedValueOnce(at("5")).mockResolvedValue({ ...at("3", "30"), tasks: [] });
+		await store.start();
+		await store.resync();
+		expect(store.snapshot?.visibilityEpoch).toBe("5");
+	});
+});

@@ -22,7 +22,8 @@
 	import { showError, showInfo } from "$/ui/notices.svelte";
 	import { moment as when } from "$/ui/time";
 	import { pick } from "../files";
-	import { laterOf } from "../later.svelte";
+	import { laterOf, ownedHere } from "../later.svelte";
+	import { EMPTY } from "../unsent.svelte";
 	import { isDaily, othersIn, roomLook, withRoom } from "../people";
 	import { isSlash, quickButtons, suggest, type QuickButton } from "../slash/commands";
 	import { createRunner } from "../slash/runner.svelte";
@@ -53,9 +54,10 @@
 	const others = untrack(() => othersIn(story, thread));
 	const room = createTimeline(app, untrack(() => story.id), { channel: untrack(() => thread.channel), others });
 	const GAP = 10 * 60_000;
-	const KEY = untrack(() => `${story.id}/${thread.channel}`);
-	const draft = $derived(app.unsent.get(KEY));
-	const setDraft = (next: string) => app.unsent.set(KEY, next);
+	/** Where what is typed here is kept: this room, as the persona of now writes in it. */
+	const key = $derived(app.draftKey(story.id, thread.channel, others));
+	const draft = $derived(app.unsent.get(key));
+	const setDraft = (next: string) => app.unsent.set(key, next);
 	let list = $state<HTMLElement>();
 	const latest = $derived(room.events.at(-1)?.seq);
 	const people = $derived(others.flatMap(id => app.person(id) ?? []));
@@ -85,7 +87,7 @@
 		if (list && atEnd) list.scrollTop = list.scrollHeight;
 	});
 	$effect(() => {
-		if (latest && story.personaId) app.commands.surfaceMarkThreadReadV1({ storyId: story.id, threadId: thread.id, viewerId: story.personaId, lastReadSeq: latest }).catch(error => showError(t("error.save"), error));
+		if (latest && story.personaId) app.commands.surfaceMarkThreadReadV1({ storyId: story.id, threadId: thread.id, viewerId: story.personaId, lastReadSeq: latest, ...app.fence() }).catch(error => showError(t("error.save"), error));
 	});
 	/** The story on the page shows these messages too. */
 	let wrote = false;
@@ -108,7 +110,7 @@
 		const body = note.trim() || (place.trim() ? t("phone.metAt", { place: place.trim() }) : t("phone.met", { names: people.map(p => p.name).join(", ") }));
 		if (daily) return app.meetFrom(story, thread.channel, others, place.trim(), body);
 		try {
-			const { bridgeEvent } = await app.commands.surfaceHandoffToSceneV1({ storyId: story.id, fromChannel: thread.channel, speakerIds: others, audienceIds, targetPlace: place.trim() || null, summaryNote: body, confirm: true });
+			const { bridgeEvent } = await app.commands.surfaceHandoffToSceneV1({ storyId: story.id, fromChannel: thread.channel, speakerIds: others, audienceIds, targetPlace: place.trim() || null, summaryNote: body, confirm: true, ...app.fence() });
 			app.touch();
 			if (bridgeEvent) app.show(story.id, bridgeEvent.seq);
 		} catch (error) {
@@ -121,14 +123,14 @@
 	$effect(() => {
 		if (tray) return opened(() => (tray = null));
 	});
-	/** Goes out at once. `as` decides whose words it is and whether a reply is asked for. */
-	async function deliver(body: string, attachments: string[] = []) {
+	/** Goes out at once. `as` decides whose words it is and whether a reply is asked for. `literal` words are only words. */
+	async function deliver(body: string, attachments: string[] = [], literal = false) {
 		if (as) {
-			const done = await room.append(as === "me" ? story.personaId : as, body, attachments);
+			const done = await room.append(as === "me" ? story.personaId : as, body, attachments, literal);
 			if (done) app.touch();
 			return done;
 		}
-		return room.send(body, null, attachments);
+		return room.send(body, null, attachments, literal);
 	}
 	function stick(pack: string, label: string) {
 		tray = null;
@@ -136,33 +138,44 @@
 	}
 	async function send(e?: Event) {
 		e?.preventDefault();
+		const at = key;
 		const [text, shown] = [draft.trim(), pictures];
 		if ((!text && !shown.length) || room.writing || runner.running) return;
-		setDraft("");
-		if (isSlash(text) && !shown.length) return runner.run(text);
-		app.unsent.attach(KEY, []);
-		if (await deliver(text || t("phone.photo"), shown)) return;
-		if (!app.unsent.get(KEY)) setDraft(text);
-		if (!app.unsent.pictures(KEY).length) app.unsent.attach(KEY, shown);
+		if (!app.unsent.draft(at).literalDraft && isSlash(text) && !shown.length) {
+			setDraft("");
+			return runner.run(text);
+		}
+		if (!(await app.releasePrivate(at, thread.channel))) return;
+		const kept = app.unsent.draft(at);
+		const body = text || t("phone.photo");
+		if (!(await app.beforeSend(story.id, thread.channel, body, at))) return;
+		const since = app.personaEpoch;
+		app.unsent.restore(at, EMPTY);
+		if (await deliver(body, shown, kept.literalDraft)) return;
+		if (since === app.personaEpoch && !app.unsent.get(at) && !app.unsent.pictures(at).length) app.unsent.restore(at, kept);
 	}
 
 	/** Someone else whose words are being written, or the person without wanting an answer. */
 	let as = $state<string | null>(null);
-	const pictures = $derived(app.unsent.pictures(KEY));
+	const pictures = $derived(app.unsent.pictures(key));
 	const MOST = 4;
 	async function attach(files: File[]) {
+		const at = key;
 		for (const file of files.filter(f => f.type.startsWith("image/")).slice(0, MOST - pictures.length)) {
-			const sha = await app.savePicture(file);
-			if (sha) app.unsent.attach(KEY, [...app.unsent.pictures(KEY), sha]);
+			const sha = await app.savePicture(file, { storyId: story.id, channel: thread.channel, audience: [story.personaId, ...others].filter(id => id !== null) });
+			if (sha) app.unsent.attach(at, [...app.unsent.pictures(at), sha]);
 		}
 	}
-	const runner = createRunner(() => ({ app, storyId: story.id, channel: thread.channel, timeline: room, input: { get: () => app.unsent.get(KEY), set: setDraft } }));
+	const runner = createRunner(() => ({ app, storyId: story.id, channel: thread.channel, timeline: room, field: () => key }));
 	const suggestions = $derived(suggest(draft, thread.channel));
 	const buttons = $derived(quickButtons(app, story.id));
 	function press({ message, send: now }: QuickButton) {
 		if (isSlash(message)) return void runner.run(message);
 		if (now) return void deliver(message);
-		setDraft(draft.trim() ? `${draft}\n${message}` : message);
+		const next = draft.trim() ? `${draft}\n${message}` : message;
+		// Words that were only words stay so with a button's text beside them.
+		if (app.unsent.draft(key).literalDraft) app.unsent.write(key, next, { literalDraft: true });
+		else setDraft(next);
 	}
 	let paying = $state(false);
 	let amount = $state<number | null>(null);
@@ -204,6 +217,7 @@
 		as = people.find(p => p.name === name)?.id ?? null;
 	}
 	let planning = $state(false);
+	const heldLabel = { commit_anyway: "story.useHeld", switch_to_original_swipe_and_continue: "story.heldSwitch", commit_as_new_reply: "story.heldNew", discard: "story.discard" } as const;
 	const waiting = $derived(laterOf(story).filter(l => l.channel === thread.channel).toSorted((a, b) => a.at - b.at));
 	const tiles = $derived<Tile[]>([
 		{ label: t("phone.photoTile"), icon: "image", tone: "green", disabled: pictures.length >= MOST, run: then(async () => attach(await pick("image/*", true))) },
@@ -236,7 +250,7 @@
 	async function mute() {
 		const { id, storyId, channel, surfaceKind, title, participantIds, muted } = thread;
 		try {
-			await app.commands.surfaceUpsertThreadV1({ id, storyId, channel, surfaceKind, title, participantIds, muted: !muted });
+			await app.commands.surfaceUpsertThreadV1({ id, storyId, channel, surfaceKind, title, participantIds, muted: !muted, ...app.fence() });
 			onchanged();
 		} catch (error) {
 			showError(t("error.save"), error);
@@ -269,7 +283,7 @@
 		const key = `${event.seq}:${event.rev}`;
 		if (translated.delete(key)) return;
 		try {
-			const [text] = await app.commands.translateV1({ texts: [stripTags(event.body)], language: null, refresh: false, storyId: story.id });
+			const [text] = await app.commands.translateV1({ texts: [stripTags(event.body)], language: null, refresh: false, storyId: story.id, ...app.fence() });
 			translated.set(key, text);
 		} catch (error) {
 			showError(t("error.translate"), error);
@@ -294,7 +308,7 @@
 			...(room.lastReply?.seq === event.seq ? [{ label: t("phone.again"), icon: "refresh" as const, disabled: !ready, run: () => void room.act("regenerate") }] : []),
 			...(thought && app.settings?.reasoning.view !== "hidden" ? [{ label: t("thoughts.title"), icon: "book" as const, run: () => (thinking = thought.text) }] : []),
 			...(media?.translation.enabled ? [{ label: t(translated.has(key) ? "entry.original" : "entry.translate"), icon: "translate" as const, run: () => translate(event) }] : []),
-			...(media?.speech.enabled ? [{ label: t(speaking ? "entry.quiet" : "entry.speak"), icon: "speaker" as const, run: () => (speaking ? app.speech.stop() : void app.speech.say(playback, translated.get(key) ?? stripTags(event.body), event.actorId)) }] : []),
+			...(media?.speech.enabled ? [{ label: t(speaking ? "entry.quiet" : "entry.speak"), icon: "speaker" as const, run: () => (speaking ? app.speech.stop() : void app.speech.say(playback, translated.get(key) ?? stripTags(event.body), event.actorId, { storyId: story.id, channel: thread.channel })) }] : []),
 			{ label: t("entry.delete"), icon: "trash", danger: true, separated: true, disabled: room.writing, run: async () => (await room.remove([event.seq]), app.touch()) },
 		];
 	}
@@ -313,7 +327,7 @@
 </header>
 {#snippet message(event: StoryEvent, mine: boolean)}
 	{#if people.length > 1 && !mine}<small class="name">{anonymous && picked ? "" : event.actorName}</small>{/if}
-	{#each attachmentsOf(event) as sha, a (a)}<div class="photo"><Picture sha256={sha} /></div>{/each}
+	{#each attachmentsOf(event) as sha, a (a)}<div class="photo"><Picture sha256={sha} storyId={story.id} channel={thread.channel} /></div>{/each}
 	<div class="bubble" data-part="bubble" data-own={mine || undefined} style:--character="var(--color-{hueOf(event.actorId ?? "")}-text)">
 		{#if translated.has(`${event.seq}:${event.rev}`)}<Markdown text={translated.get(`${event.seq}:${event.rev}`)!} />
 		{:else if room.nodesOf(event)}<Rendered nodes={room.nodesOf(event)!} actorId={event.actorId} money={{ outcome: outcome(event), reply: mine || picked ? undefined : answer }} />
@@ -349,7 +363,7 @@
 		<div class="problem" role="alert">
 			<p>{room.stopped.status === "failed" ? `${t("story.failed")} ${explain(room.stopped.error)}` : t("story.stopped")}</p>
 			<div>
-				{#if room.stopped.text && room.stopped.act !== "regenerate"}<Button onclick={() => room.keep(null)}>{t("story.keep")}</Button>{/if}
+				{#if room.stopped.text && room.stopped.keep}<Button onclick={() => room.keep()}>{t("story.keep")}</Button>{/if}
 				<Button onclick={() => room.again()}>{t("story.again")}</Button>
 				<Button onclick={() => room.dismiss()}>{t("common.close")}</Button>
 			</div>
@@ -359,14 +373,21 @@
 		<div class="problem">
 			<Markdown text={stripTags(held.content)} />
 			<p>{t("story.heldBody")}</p>
-			<div><Button onclick={() => room.resolve(held, true)}>{t("story.useHeld")}</Button><Button onclick={() => room.resolve(held, false)}>{t("story.discard")}</Button></div>
+			<div>{#each room.heldActions(held) as action (action)}<Button onclick={() => room.resolve(held, action)}>{t(heldLabel[action])}</Button>{/each}</div>
+		</div>
+	{/each}
+	{#each room.pending as waiting (waiting.requestId)}
+		<div class="problem">
+			<p>{t("compose.recovered")}</p>
+			<Markdown text={waiting.text} />
+			<div><Button onclick={() => room.takeDraft(waiting, true)}>{t("compose.recoveredUse")}</Button><Button onclick={() => room.takeDraft(waiting, false)}>{t("story.discard")}</Button></div>
 		</div>
 	{/each}
 	{#if !picked}
 		{#each waiting as one (one.id)}
 			<div class="message mine later" role="group" aria-label={t("later.waiting")}>
 				<div class="bubble" data-part="bubble" data-own><Markdown text={one.body} /></div>
-				<span><Icon name="clock" small /><small>{one.failed ? t("later.failed") : when(one.at, language())}</small><Button disabled={room.writing || app.later.sending(one)} onclick={() => app.later.send(one)}>{t("later.now")}</Button><IconButton icon="close" label={t("later.cancel")} onclick={() => app.later.remove(one)} /></span>
+				<span><Icon name="clock" small /><small>{one.failed ? t("later.failed") : when(one.at, language())}</small><Button disabled={room.writing || app.later.sending(one) || !ownedHere(one, app.deviceId)} onclick={() => app.later.send(one)}>{t("later.now")}</Button><IconButton icon="close" label={t("later.cancel")} onclick={() => app.later.remove(one)} /></span>
 			</div>
 		{/each}
 	{/if}
@@ -376,7 +397,7 @@
 {#if as}<div class="mode">{as === "me" ? t("phone.quietOn") : t("phone.asOn", { name: app.person(as)?.name ?? "" })}<IconButton icon="close" label={t("phone.modeOff")} onclick={() => (as = null)} /></div>{/if}
 {#if pictures.length}
 	<ul>
-		{#each pictures as sha, i (sha)}<li><button type="button" aria-label={t("compose.removePicture")} onclick={() => app.unsent.attach(KEY, pictures.filter((_, at) => at !== i))}><Picture sha256={sha} /><Icon name="close" small /></button></li>{/each}
+		{#each pictures as sha, i (sha)}<li><button type="button" aria-label={t("compose.removePicture")} onclick={() => app.unsent.attach(key, pictures.filter((_, at) => at !== i))}><Picture sha256={sha} storyId={story.id} channel={thread.channel} /><Icon name="close" small /></button></li>{/each}
 	</ul>
 {/if}
 {#if suggestions.length && draft.length > 1}<SlashMenu options={suggestions} at={-1} onpick={name => setDraft(`/${name} `)} />{/if}
@@ -405,7 +426,7 @@
 {/if}
 {/if}
 
-{#if planning}<LaterDialog {story} channel={thread.channel} to={others} text={draft} attachments={pictures} onsaved={() => (setDraft(""), app.unsent.attach(KEY, []))} onclose={() => (planning = false)} />{/if}
+{#if planning}<LaterDialog {story} channel={thread.channel} to={others} text={draft} literal={app.unsent.draft(key).literalDraft} attachments={pictures} onsaved={() => app.unsent.restore(key, EMPTY)} onclose={() => (planning = false)} />{/if}
 {#if inviting}<GroupDialog {story} from={thread} onmade={made => (onchanged(), made.id !== thread.id && onopen(made))} onclose={() => (inviting = false)} />{/if}
 {#if walling}<RoomLookDialog {story} channel={thread.channel} people={others} onclose={() => (walling = false)} />{/if}
 {#if thinking !== null}

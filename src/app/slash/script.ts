@@ -13,6 +13,22 @@
 import { t, type TextKey } from "$/i18n/index.svelte";
 
 export class ScriptError extends Error {}
+
+/** Where a value came from. Code that the person wrote carries none. */
+export type Taint = number;
+/** Words written down as they were: a draft from a model, a translation, a script's narration. */
+export const LITERAL: Taint = 1;
+/** Words a model or a script wrote, or a variable they set. */
+export const VAR_DATA: Taint = 2;
+/** A value with where it came from. Handlers, macros and variables may give one instead of plain text. */
+export class Tainted {
+	constructor(
+		readonly text: string,
+		readonly taint: Taint,
+	) {}
+}
+export const textOf = (v: string | Tainted | undefined) => (v instanceof Tainted ? v.text : (v ?? ""));
+export const taintOf = (v: unknown) => (v instanceof Tainted ? v.taint : 0);
 const say = (key: string, values: Record<string, unknown> = {}) => t(`slash.${key}` as TextKey, Object.fromEntries(Object.entries(values).map(([k, v]) => [k, String(v)])));
 
 /** 묶음 `{: … :}` — 실행할 때 다시 읽는다. immediate: `{: … :}()` (인자 자리에서 바로 실행) */
@@ -22,6 +38,8 @@ export interface Closure {
 	immediate?: boolean;
 	/** 만들어진 자리의 변수 범위 (실행할 때 붙임 — 묶음은 만든 자리의 변수를 본다) */
 	scope?: Scope;
+	/** Made from words of a model or a variable, not from the script. It is never run. */
+	tainted?: boolean;
 }
 export type ArgValue = string | Closure;
 
@@ -43,14 +61,16 @@ export interface CommandCall {
 	pipe: string;
 	/** 묶음 실행 (앞 결과를 이어받음). 결과는 묶음 안 마지막 결과 */
 	run: (c: ArgValue) => Promise<string>;
+	/** Where the words this command was given came from, all of them together. */
+	taint: Taint;
 }
-/** 커맨드 처리. 돌려준 글이 다음 커맨드의 pipe (undefined면 pipe 그대로) */
-export type Handler = (call: CommandCall) => Promise<string | void> | string | void;
+/** 커맨드 처리. 돌려준 글이 다음 커맨드의 pipe (undefined면 pipe 그대로). Its taint is that of what it was given, and more when it says so. */
+export type Handler = (call: CommandCall) => Promise<string | Tainted | void> | string | Tainted | void;
 
 export interface ScriptEnv {
 	commands: Record<string, Handler>;
 	/** {{이름}}·{{이름::인자}} 값. 모르면 undefined (그대로 둠) */
-	macro?: (name: string, arg: string | undefined) => string | undefined;
+	macro?: (name: string, arg: string | undefined) => string | Tainted | undefined;
 	/** 아는 커맨드지만 지원하지 않는 것 (SillyTavern에서 온 스크립트에 친절한 오류) */
 	unsupported?: string[];
 	/** 실행 단계 상한 (기본 1만) */
@@ -64,7 +84,9 @@ export interface ScriptEnv {
 	/** /run 세트.버튼 · /:세트.버튼 → 그 빠른 답장의 스크립트 (없으면 undefined) */
 	quickReply?: (name: string) => string | undefined;
 	/** /if·/while의 left·right가 변수 이름일 때 대화·전역 변수 값 (범위 변수는 엔진이 먼저 본다) */
-	variable?: (name: string) => string | undefined;
+	variable?: (name: string) => string | Tainted | undefined;
+	/** Set once the run read what only one room may know. It never goes back for the rest of the run. */
+	session?: { private: boolean };
 }
 
 export const DEFAULT_MAX_STEPS = 10_000;
@@ -72,13 +94,21 @@ export const DEFAULT_MAX_LOOP = 1000;
 
 export interface ScriptResult {
 	pipe: string;
+	/** Where the last result came from. */
+	pipeTaint: Taint;
 	aborted: boolean;
 	/** 사용자가 멈춰서 끝남 */
 	stopped?: boolean;
+	/** The run read what only one room may know. */
+	sessionPrivateTainted: boolean;
 }
 
 /** 사용자가 멈춤 */
 class Stopped {}
+/** Ends the run where it is, as if it was stopped: nothing after it runs. */
+export function stopScript(): never {
+	throw new Stopped();
+}
 
 // ---------------------------------------------------------------------------
 // 읽기
@@ -297,16 +327,23 @@ export function abortScript(): never {
 }
 /** /break: 가장 가까운 반복(또는 /run 묶음)을 끝냄 */
 class Break {
-	constructor(readonly value: string) {}
+	constructor(
+		readonly value: string,
+		readonly taint: Taint = 0,
+	) {}
 }
 /** /return: /run으로 부른 묶음(또는 스크립트)을 끝내고 값을 돌려줌 */
 class Return {
-	constructor(readonly value: string) {}
+	constructor(
+		readonly value: string,
+		readonly taint: Taint = 0,
+	) {}
 }
 
 /** 범위 변수 (/let·/var, 묶음마다 하나. 바깥 범위를 본다) */
 export class Scope {
 	private vars = new Map<string, ArgValue>();
+	private taints = new Map<string, Taint>();
 	constructor(readonly parent?: Scope) {}
 	private owner(name: string): Scope | undefined {
 		return this.vars.has(name) ? this : this.parent?.owner(name);
@@ -317,13 +354,19 @@ export class Scope {
 	get(name: string): ArgValue | undefined {
 		return this.owner(name)?.vars.get(name);
 	}
+	taintOf(name: string): Taint {
+		return this.owner(name)?.taints.get(name) ?? 0;
+	}
 	/** /let: 이 범위에 새로 */
-	let(name: string, v: ArgValue) {
+	let(name: string, v: ArgValue, taint: Taint = 0) {
 		this.vars.set(name, v);
+		this.taints.set(name, taint);
 	}
 	/** /var: 있는 범위에 바꾸고, 없으면 이 범위에 */
-	set(name: string, v: ArgValue) {
-		(this.owner(name) ?? this).vars.set(name, v);
+	set(name: string, v: ArgValue, taint: Taint = 0) {
+		const owner = this.owner(name) ?? this;
+		owner.vars.set(name, v);
+		owner.taints.set(name, taint);
 	}
 }
 
@@ -421,7 +464,12 @@ function nameAndValue(text: string): [string, ArgValue | undefined] {
 }
 
 /** {{이름}}·{{이름::인자}} 바꾸기. 글 안의 묶음 `{: … :}`은 그대로 둔다 (그 묶음이 실행될 때 바꾼다 — /times 3 {: … {{timesIndex}} … :}) */
-export function expandMacros(text: string, pipe: string, macro?: ScriptEnv["macro"]): string {
+/** Where the pipe came from, and where to tell what the filled-in macros came from. */
+interface Marks {
+	pipe: Taint;
+	mark: (taint: Taint) => void;
+}
+export function expandMacros(text: string, pipe: string, macro?: ScriptEnv["macro"], marks?: Marks): string {
 	if (text.includes("{:")) {
 		let out = "";
 		let i = 0;
@@ -433,17 +481,17 @@ export function expandMacros(text: string, pipe: string, macro?: ScriptEnv["macr
 				} catch {
 					break; // 닫히지 않은 묶음: 남은 글은 보통 글처럼
 				}
-				out += expandPlain(text.slice(i, j), pipe, macro) + text.slice(j, end);
+				out += expandPlain(text.slice(i, j), pipe, macro, marks) + text.slice(j, end);
 				i = end;
 				j = end - 1;
 			}
 		}
-		return out + expandPlain(text.slice(i), pipe, macro);
+		return out + expandPlain(text.slice(i), pipe, macro, marks);
 	}
-	return expandPlain(text, pipe, macro);
+	return expandPlain(text, pipe, macro, marks);
 }
 
-function expandPlain(text: string, pipe: string, macro?: ScriptEnv["macro"]): string {
+function expandPlain(text: string, pipe: string, macro?: ScriptEnv["macro"], marks?: Marks): string {
 	text = text.replace(/\s*\{\{trim\}\}\s*/gi, "");
 	return text.replace(/\{\{([^{}]+?)\}\}/g, (all, inner: string) => {
 		const [name, ...rest] = inner.split("::");
@@ -451,8 +499,13 @@ function expandPlain(text: string, pipe: string, macro?: ScriptEnv["macro"]): st
 		const raw = name.trim();
 		const colon = raw.indexOf(":");
 		const key = colon < 0 ? raw.toLowerCase() : raw.slice(0, colon).toLowerCase() + raw.slice(colon);
-		if (key === "pipe") return pipe;
-		return macro?.(key, rest.length ? rest.join("::") : undefined) ?? all;
+		if (key === "pipe") {
+			marks?.mark(marks.pipe);
+			return pipe;
+		}
+		const found = macro?.(key, rest.length ? rest.join("::") : undefined);
+		marks?.mark(taintOf(found));
+		return found === undefined ? all : textOf(found);
 	});
 }
 
@@ -554,18 +607,19 @@ export function lengthOf(value: string): number {
 	return [...value].length;
 }
 
-export async function runScript(src: string, env: ScriptEnv, pipe = ""): Promise<ScriptResult> {
+export async function runScript(src: string, env: ScriptEnv, pipe = "", pipeTaint: Taint = 0): Promise<ScriptResult> {
 	const limit = env.maxSteps ?? DEFAULT_MAX_STEPS;
 	const loopLimit = env.maxLoop ?? DEFAULT_MAX_LOOP;
 	let steps = 0;
 	const root = new Scope();
+	const session = () => env.session?.private ?? false;
 
 	/** 엔진이 먼저 보는 매크로: 범위 변수·묶음 인자·반복 번호 */
-	const macroIn = (scope: Scope) => (name: string, arg: string | undefined) => {
+	const macroIn = (scope: Scope) => (name: string, arg: string | undefined): string | Tainted | undefined => {
 		if ((name === "var" || name === "arg") && arg !== undefined) {
 			const [n, index] = arg.split("::");
 			const v = asText(scope.get(n.trim()));
-			return index !== undefined ? (getIndexed(v, index.trim()) ?? "") : v;
+			return new Tainted(index !== undefined ? (getIndexed(v, index.trim()) ?? "") : v, scope.taintOf(n.trim()));
 		}
 		if (name === "timesindex") return asText(scope.get("timesIndex"));
 		if (name === "random" || name === "pick" || name.startsWith("random:") || name.startsWith("pick:")) {
@@ -580,41 +634,65 @@ export async function runScript(src: string, env: ScriptEnv, pipe = ""): Promise
 		return timeMacro(name) ?? env.macro?.(name, arg);
 	};
 
+	/** Words that come from a model or a variable are never run as a script. */
+	const closureFrom = (source: string, scope: Scope, taint: Taint): Closure => ({ kind: "closure", source, scope, ...(taint && { tainted: true }) });
+
 	/** 스크립트 본문 실행 */
-	const run = async (source: string, input: string, scope: Scope): Promise<string> => {
-		let cur = input;
+	const run = async (source: string, input: Tainted, scope: Scope): Promise<Tainted> => {
+		let cur = input.text;
+		let curTaint = input.taint;
 		for (const cmd of parseScript(source)) {
 			if (env.stopped?.()) throw new Stopped();
 			env.trace?.(cmd.name);
 			if (++steps > limit) throw new ScriptError(say("errStepLimit", { limit, name: cmd.name }));
-			if (cmd.breakPipe) cur = "";
-			const pipeNow = cur;
-			const expand = async (v: ArgValue): Promise<ArgValue> =>
-				typeof v === "string" ? expandMacros(v, pipeNow, macroIn(scope)) : v.immediate ? exec({ ...v, immediate: false }, pipeNow, scope, {}, true) : { ...v, scope: v.scope ?? scope };
+			if (cmd.breakPipe) [cur, curTaint] = ["", 0];
+			const [pipeNow, pipeNowTaint] = [cur, curTaint];
+			let callTaint: Taint = 0;
+			const mark = (taint: Taint) => void (callTaint |= taint);
+			const expand = async (v: ArgValue): Promise<ArgValue> => {
+				if (typeof v === "string") return expandMacros(v, pipeNow, macroIn(scope), { pipe: pipeNowTaint, mark });
+				if (!v.immediate) return { ...v, scope: v.scope ?? scope };
+				const done = await exec({ ...v, immediate: false }, new Tainted(pipeNow, pipeNowTaint), scope, {}, true);
+				mark(done.taint);
+				return done.text;
+			};
 			const builtin = builtins[cmd.name];
 			const named: Record<string, ArgValue> = {};
 			for (const [k, v] of Object.entries(cmd.named)) named[k] = await expand(v);
+			if (cmd.unnamed === null) mark(curTaint);
+			const unnamed = cmd.unnamed === null ? cur : await expand(cmd.unnamed);
 			const call: CommandCall = {
 				named,
-				unnamed: cmd.unnamed === null ? cur : await expand(cmd.unnamed),
+				unnamed,
 				pipe: cur,
-				run: (c) => (typeof c === "string" ? Promise.resolve(c) : exec(c, pipeNow, scope, {}, false)),
+				run: async c => {
+					if (typeof c === "string") return c;
+					const done = await exec(c, new Tainted(pipeNow, pipeNowTaint), scope, {}, false);
+					mark(done.taint);
+					return done.text;
+				},
+				taint: callTaint,
 			};
-			const out = builtin ? await builtin(call, { cmd, scope, expand }) : await (env.commands[cmd.name] ?? missing(cmd.name))(call);
-			if (out !== undefined) cur = out;
+			const out = builtin ? await builtin(call, { cmd, scope, expand, mark, taint: () => callTaint, piped: () => new Tainted(pipeNow, pipeNowTaint | callTaint) }) : await (env.commands[cmd.name] ?? missing(cmd.name))(call);
+			if (out !== undefined) [cur, curTaint] = [textOf(out), callTaint | taintOf(out)];
 		}
-		return cur;
+		return new Tainted(cur, curTaint);
 	};
 
 	/** 묶음 실행: 새 범위(만든 자리의 범위를 바깥으로), 선언된 인자 + 넘긴 인자. catchReturn: /run·바로 실행이면 /return을 여기서 받는다 */
-	const exec = async (c: Closure, input: string, from: Scope, args: Record<string, ArgValue>, catchReturn: boolean): Promise<string> => {
+	const exec = async (c: Closure, input: Tainted, from: Scope, args: Record<string, ArgValue>, catchReturn: boolean, argTaint: Taint = 0): Promise<Tainted> => {
+		if (c.tainted) throw new ScriptError(say("errTainted", { name: "run" }));
 		const scope = new Scope(c.scope ?? from);
 		const [params, body] = closureParams(c.source);
-		for (const [k, v] of Object.entries({ ...params, ...args })) scope.let(k, typeof v === "string" ? expandMacros(v, input, macroIn(scope)) : v);
+		for (const [k, v] of Object.entries(params)) {
+			let taint: Taint = 0;
+			scope.let(k, typeof v === "string" ? expandMacros(v, input.text, macroIn(scope), { pipe: input.taint, mark: t => void (taint |= t) }) : v, taint);
+		}
+		for (const [k, v] of Object.entries(args)) scope.let(k, v, argTaint);
 		try {
 			return await run(body, input, scope);
 		} catch (e) {
-			if (catchReturn && e instanceof Return) return e.value;
+			if (catchReturn && e instanceof Return) return new Tainted(e.value, e.taint);
 			throw e;
 		}
 	};
@@ -625,18 +703,24 @@ export async function runScript(src: string, env: ScriptEnv, pipe = ""): Promise
 	};
 
 	/** /if·/while의 left·right: 변수 이름이면 그 값 (범위 → 대화·전역), 아니면 글 그대로 */
-	const operand = (v: ArgValue | undefined, scope: Scope): string => {
+	const operand = (v: ArgValue | undefined, scope: Scope, mark: (taint: Taint) => void): string => {
 		const t = asText(v);
 		if (t && /^[\p{L}\w-]+$/u.test(t)) {
-			if (scope.has(t)) return asText(scope.get(t));
+			if (scope.has(t)) {
+				mark(scope.taintOf(t));
+				return asText(scope.get(t));
+			}
 			const chat = env.variable?.(t);
-			if (chat !== undefined) return chat;
+			if (chat !== undefined) {
+				mark(taintOf(chat));
+				return textOf(chat);
+			}
 		}
 		return t;
 	};
 
 	/** 반복 본문 실행: /break면 그 값으로 끝 */
-	const loop = async (body: ArgValue, input: string, scope: Scope, name: string, each: (i: number) => Promise<boolean>, setIndex?: (s: Scope, i: number) => void): Promise<string> => {
+	const loop = async (body: ArgValue, input: Tainted, scope: Scope, name: string, each: (i: number) => Promise<boolean>, setIndex?: (s: Scope, i: number) => void): Promise<Tainted> => {
 		if (typeof body === "string") throw new ScriptError(say("errLoopBodyClosure", { name }));
 		let cur = input;
 		for (let i = 0; await each(i); i++) {
@@ -646,17 +730,28 @@ export async function runScript(src: string, env: ScriptEnv, pipe = ""): Promise
 			try {
 				cur = await exec({ ...body, scope: inner }, cur, inner, {}, false);
 			} catch (e) {
-				if (e instanceof Break) return e.value;
+				if (e instanceof Break) return new Tainted(e.value, e.taint);
 				throw e;
 			}
 		}
 		return cur;
 	};
 
-	type Builtin = (call: CommandCall, ctx: { cmd: Command; scope: Scope; expand: (v: ArgValue) => Promise<ArgValue> }) => Promise<string | void> | string | void;
+	interface Context {
+		cmd: Command;
+		scope: Scope;
+		expand: (v: ArgValue) => Promise<ArgValue>;
+		/** Adds to where the result of this command came from. */
+		mark: (taint: Taint) => void;
+		/** Where what this command was given came from, so far. */
+		taint: () => Taint;
+		/** What a block of this command starts with: the pipe, and where it and the rest came from. */
+		piped: () => Tainted;
+	}
+	type Builtin = (call: CommandCall, ctx: Context) => Promise<string | Tainted | void> | string | Tainted | void;
 
 	/** 수학 커맨드의 수들: 공백으로 나눈 값 또는 JSON 목록, 변수 이름이면 그 값 */
-	const numbers = (unnamed: ArgValue, scope: Scope, name: string): number[] => {
+	const numbers = (unnamed: ArgValue, scope: Scope, name: string, mark: (taint: Taint) => void): number[] => {
 		const t = asText(unnamed).trim();
 		let parts: string[];
 		try {
@@ -666,13 +761,13 @@ export async function runScript(src: string, env: ScriptEnv, pipe = ""): Promise
 			parts = t ? t.split(/\s+/) : [];
 		}
 		return parts.map((p) => {
-			const n = num(operand(p, scope));
+			const n = num(operand(p, scope, mark));
 			if (n === null) throw new ScriptError(say("errNotANumber", { name, value: p }));
 			return n;
 		});
 	};
-	const math = (name: string, min: number, f: (xs: number[]) => number): Builtin => ({ unnamed }, { scope }) => {
-		const xs = numbers(unnamed, scope, name);
+	const math = (name: string, min: number, f: (xs: number[]) => number): Builtin => ({ unnamed }, { scope, mark }) => {
+		const xs = numbers(unnamed, scope, name, mark);
 		if (xs.length < min) throw new ScriptError(say("errMinNumbers", { name, min }));
 		const r = f(xs);
 		if (!Number.isFinite(r)) throw new ScriptError(say("errResultNotFinite", { name }));
@@ -710,50 +805,50 @@ export async function runScript(src: string, env: ScriptEnv, pipe = ""): Promise
 			return String(how === "round" ? Math.round(r) : how === "ceil" ? Math.ceil(r) : how === "floor" ? Math.floor(r) : r);
 		},
 		// 글자
-		len: ({ unnamed }) => String(lengthOf(asText(unnamed))),
+		len: ({ unnamed }, { scope, mark }) => String(lengthOf(operand(unnamed, scope, mark))),
 		trimstart: ({ unnamed }) => trimStart(asText(unnamed)),
 		trimend: ({ unnamed }) => trimEnd(asText(unnamed)),
 		abort: () => {
 			throw new Abort();
 		},
-		break: ({ named, unnamed, pipe }, { cmd }) => {
-			throw new Break(cmd.unnamed === null && !named.value ? pipe : asText(named.value ?? unnamed));
+		break: ({ named, unnamed, pipe }, { cmd, taint }) => {
+			throw new Break(cmd.unnamed === null && !named.value ? pipe : asText(named.value ?? unnamed), taint());
 		},
-		return: ({ unnamed, pipe }, { cmd }) => {
-			throw new Return(cmd.unnamed === null ? pipe : asText(unnamed));
+		return: ({ unnamed, pipe }, { cmd, taint }) => {
+			throw new Return(cmd.unnamed === null ? pipe : asText(unnamed), taint());
 		},
-		if: async ({ named, unnamed, pipe }, { scope }) => {
-			const ok = compare(operand(named.left, scope), operand(named.right, scope), asText(named.rule) || "eq");
+		if: async ({ named, unnamed }, { scope, mark, piped }) => {
+			const ok = compare(operand(named.left, scope, mark), operand(named.right, scope, mark), asText(named.rule) || "eq");
 			const branch = ok ? unnamed : named.else;
 			if (branch === undefined) return undefined;
-			return typeof branch === "string" ? branch : exec(branch, pipe, scope, {}, false);
+			return typeof branch === "string" ? branch : exec(branch, piped(), scope, {}, false);
 		},
 		// /while left=… right=… rule=… {: … :} — 조건은 바퀴마다 다시 본다 (변수 이름이면 그 값, 매크로도 다시 바꿈)
-		while: async ({ unnamed, pipe }, { cmd, scope, expand }) => {
+		while: async ({ unnamed }, { cmd, scope, expand, mark, piped }) => {
 			const again = async () => {
 				const l = await expand(cmd.named.left ?? "");
 				const r = await expand(cmd.named.right ?? "");
 				const rule = asText(await expand(cmd.named.rule ?? "eq")) || "eq";
-				return compare(operand(l, scope), operand(r, scope), rule);
+				return compare(operand(l, scope, mark), operand(r, scope, mark), rule);
 			};
-			return loop(unnamed, pipe, scope, "while", () => again());
+			return loop(unnamed, piped(), scope, "while", () => again());
 		},
 		// /times 5 {: … {{timesIndex}} … :}
-		times: async ({ unnamed, pipe }, { scope }) => {
+		times: async ({ unnamed }, { scope, taint, piped }) => {
 			let count: string;
 			let body: ArgValue | undefined;
 			if (typeof unnamed === "string") {
 				const [n, v] = nameAndValue(unnamed);
 				count = n;
-				body = v && typeof v !== "string" ? { ...v, scope } : undefined;
+				body = v && typeof v !== "string" ? { ...v, scope, ...(taint() && { tainted: true }) } : undefined;
 			} else throw new ScriptError(say("errTimesCountRequired"));
 			const n = num(count);
 			if (n === null || n < 0) throw new ScriptError(say("errTimesCountInvalid", { count }));
 			if (!body) throw new ScriptError(say("errTimesBodyClosure"));
-			return loop(body, pipe, scope, "times", async (i) => i < n, (s, i) => s.let("timesIndex", String(i)));
+			return loop(body, piped(), scope, "times", async (i) => i < n, (s, i) => s.let("timesIndex", String(i)));
 		},
 		// /run 묶음 | /run 변수이름 | /run 세트.버튼  (이름 있는 인자는 묶음 인자로)
-		run: async ({ named: given, unnamed, pipe }, { scope }) => {
+		run: async ({ named: given, unnamed }, { scope, taint, piped }) => {
 			let target: ArgValue | undefined = unnamed;
 			const named = { ...given };
 			if (typeof unnamed === "string") {
@@ -764,29 +859,29 @@ export async function runScript(src: string, env: ScriptEnv, pipe = ""): Promise
 				Object.assign(named, extra);
 				const name = head.trim();
 				const v = scope.get(name);
-				if (v !== undefined) target = v;
+				if (v !== undefined) target = typeof v === "string" ? closureFrom(v, scope, scope.taintOf(name)) : v;
 				else {
 					const source = env.quickReply?.(name);
 					if (source === undefined) throw new ScriptError(say("errRunTargetNotFound", { name }));
 					target = { kind: "closure", source, scope: root };
 				}
 			}
-			if (typeof target === "string") target = { kind: "closure", source: target, scope };
+			if (typeof target === "string") target = closureFrom(target, scope, taint());
 			try {
-				return await exec(target, pipe, scope, named, true);
+				return await exec(target, piped(), scope, named, true, taint());
 			} catch (e) {
-				if (e instanceof Break) return e.value;
+				if (e instanceof Break) return new Tainted(e.value, e.taint);
 				throw e;
 			}
 		},
 		// /let key=이름 값  ·  /let 이름 값  (이 범위에 새로)
-		let: ({ named, unnamed }, { cmd, scope }) => {
+		let: ({ named, unnamed }, { cmd, scope, taint }) => {
 			const [name, value] = named.key !== undefined ? [asText(named.key), cmd.unnamed === null ? "" : unnamed] : nameAndValue(asText(unnamed));
 			if (!name) throw new ScriptError(say("errLetKeyRequired"));
-			scope.let(name, value === undefined ? "" : typeof value === "string" || !value ? value : { ...value, scope: value.scope ?? scope });
+			scope.let(name, value === undefined ? "" : typeof value === "string" || !value ? value : { ...value, scope: value.scope ?? scope, ...(taint() && { tainted: true }) }, taint());
 		},
 		// /var key=이름 값 (있는 범위에 바꿈) · /var 이름 (값 읽기) · index=로 목록·객체 자리
-		var: ({ named, unnamed }, { cmd, scope }) => {
+		var: ({ named, unnamed }, { cmd, scope, mark, taint }) => {
 			let name: string;
 			let value: ArgValue | undefined;
 			if (named.key !== undefined) [name, value] = [asText(named.key), cmd.unnamed === null ? undefined : unnamed];
@@ -795,19 +890,23 @@ export async function runScript(src: string, env: ScriptEnv, pipe = ""): Promise
 			const index = named.index === undefined ? undefined : asText(named.index);
 			if (value === undefined) {
 				const cur = asText(scope.get(name));
+				mark(scope.taintOf(name));
 				return index !== undefined ? (getIndexed(cur, index) ?? "") : cur;
 			}
-			scope.set(name, index !== undefined ? setIndexed(asText(scope.get(name)), index, asText(value)) : typeof value === "string" ? value : { ...value, scope: value.scope ?? scope });
+			if (index !== undefined) return void scope.set(name, setIndexed(asText(scope.get(name)), index, asText(value)), scope.taintOf(name) | taint());
+			scope.set(name, typeof value === "string" ? value : { ...value, scope: value.scope ?? scope, ...(taint() && { tainted: true }) }, taint());
 		},
 	};
 
+	const end = (result: Omit<ScriptResult, "sessionPrivateTainted">): ScriptResult => ({ ...result, sessionPrivateTainted: session() });
 	try {
-		return { pipe: await run(src, pipe, root), aborted: false };
+		const done = await run(src, new Tainted(pipe, pipeTaint), root);
+		return end({ pipe: done.text, pipeTaint: done.taint, aborted: false });
 	} catch (e) {
-		if (e instanceof Abort) return { pipe: "", aborted: true };
-		if (e instanceof Stopped) return { pipe: "", aborted: true, stopped: true };
-		if (e instanceof Return) return { pipe: e.value, aborted: false };
-		if (e instanceof Break) return { pipe: e.value, aborted: false };
+		if (e instanceof Abort) return end({ pipe: "", pipeTaint: 0, aborted: true });
+		if (e instanceof Stopped) return end({ pipe: "", pipeTaint: 0, aborted: true, stopped: true });
+		if (e instanceof Return) return end({ pipe: e.value, pipeTaint: e.taint, aborted: false });
+		if (e instanceof Break) return end({ pipe: e.value, pipeTaint: e.taint, aborted: false });
 		throw e;
 	}
 }

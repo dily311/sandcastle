@@ -88,7 +88,8 @@
 	{#if layout.narrow}<IconButton icon="close" label={t("side.close")} onclick={() => router.closeDrawer()} />{/if}
 	</div>
 	<div class="content" role="tabpanel" id="{id}-panel" aria-labelledby="{id}-{tab}">
-		{#key story.id}
+		<!-- Another persona reads every panel anew: nothing shown for the one before stays. -->
+		{#key `${story.id}:${app.personaEpoch}`}
 			{#if tab === "phone"}<Phone {story} bare={layout.narrow} />{:else if Current}<Current {story} />{:else}<Overview {story} onpreset={() => (app.panel = "context")} />{/if}
 		{/key}
 	</div>

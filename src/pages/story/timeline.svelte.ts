@@ -3,7 +3,8 @@ import { SvelteSet } from "svelte/reactivity";
 import { CAUGHT_UP, CHAPTER, ILLUSTRATION, PRESENCE, parse } from "$/app/people";
 import type { AppState } from "$/app/state.svelte";
 import { t } from "$/i18n/index.svelte";
-import type { CardNodeV1 as Node, ChapterMarkerV1 as Chapter, EventRecordV1_Serialize as StoryEvent, HeldDraftV1_Serialize as HeldDraft, TaskRecordV1_Serialize as Task } from "$/lib/bindings";
+import type { CardNodeV1 as Node, ChapterMarkerV1 as Chapter, EligiblePartialReplyV1_Serialize as Partial, EventRecordV1_Serialize as StoryEvent, HeldDraftActionV1 as HeldAction, HeldDraftV1_Serialize as HeldDraft, PendingDraftV1 as PendingDraft, TaskRecordV1_Serialize as Task } from "$/lib/bindings";
+import { ask } from "$/ui/asking.svelte";
 import { showError } from "$/ui/notices.svelte";
 
 const PAGE = 50;
@@ -16,6 +17,11 @@ export type Act = "regenerate" | "continue" | "ghostwrite";
 function actOf(task: Task | undefined): { mode: Act; seq: string } | null {
 	const found = /^(regenerate|continue|ghostwrite):(\d*):/.exec(task?.requestId ?? "");
 	return found && { mode: found[1] as Act, seq: found[2] };
+}
+/** The story and room a task writes in, after a sync may have moved it to a branch of its own. */
+export function placeOfTask(task: Pick<Task, "scopeKey" | "effectiveStoryId">): { storyId: string; channel: string } | null {
+	const found = /^story:([^:]+):(.+)$/.exec(task.scopeKey);
+	return found && { storyId: task.effectiveStoryId ?? found[1], channel: found[2] };
 }
 export const attachmentsOf = (event: StoryEvent): string[] => {
 	const { attachments } = parse(event.metaJson);
@@ -39,8 +45,8 @@ export function createTimeline(app: AppState, id: string, room?: Room) {
 	const channel = room?.channel ?? SCENE;
 	const { commands, tasks } = app;
 	const only = room && { channel };
-	/** Where what is typed here is kept. */
-	const key = room ? `${id}/${channel}` : id;
+	/** Where what is typed here is kept, for the persona of now. */
+	const key = () => app.draftKey(id, channel, room?.others ?? []);
 	let all = $state.raw<StoryEvent[]>([]);
 	let hasMore = $state(false);
 	let loaded = $state(false);
@@ -56,6 +62,15 @@ export function createTimeline(app: AppState, id: string, room?: Room) {
 	let refreshes = 0;
 	/** The same words sent again after an error are the same request, not a second one. */
 	let unsent: { key: string; requestId: string } | null = null;
+	/** What each request of this session sent, so that a retry asks the same. */
+	const asks = new Map<string, { text: string; to: string | null; attachments: string[]; literal: boolean }>();
+	/** The retry of a stopped try, kept while it may have to be sent again. */
+	let retrying: { of: string; requestId: string } | null = null;
+	/** Paid drafts that were written while nobody waited for them. */
+	let pending = $state.raw<PendingDraft[]>([]);
+	/** Stopped replies that may still be kept, however far back their tasks are. */
+	let partials = $state.raw<Partial[]>([]);
+	const delivered = new Set<string>();
 	const watched = new SvelteSet<string>();
 	const settled = new SvelteSet<string>();
 	const hidden = new SvelteSet<string>();
@@ -66,9 +81,11 @@ export function createTimeline(app: AppState, id: string, room?: Room) {
 	const visible = (e: StoryEvent) => e.kind !== "variables" && e.kind !== CHAPTER && e.kind !== ILLUSTRATION && app.sees(id, e);
 	const events = $derived(all.filter(visible));
 	/** Gathering memories happens in the same place, but is not a reply. */
-	const latest = $derived(
-		tasks.snapshot?.tasks.filter(task => task.scopeKey === `story:${id}:${channel}` && !task.taskType.startsWith("memory_")).reduce<Task | undefined>((a, b) => (!a || BigInt(b.createdAtMs) > BigInt(a.createdAtMs) ? b : a), undefined),
-	);
+	const here = (task: Task) => {
+		const place = placeOfTask(task);
+		return place?.storyId === id && place.channel === channel;
+	};
+	const latest = $derived(tasks.snapshot?.tasks.filter(task => here(task) && !task.taskType.startsWith("memory_")).reduce<Task | undefined>((a, b) => (!a || BigInt(b.createdAtMs) > BigInt(a.createdAtMs) ? b : a), undefined));
 	const act = $derived(actOf(latest));
 	const mine = (event: StoryEvent) => event.kind === "user" || (event.actorId !== null && event.actorId === persona);
 	/** The reply the story ends with, if it does. */
@@ -77,18 +94,48 @@ export function createTimeline(app: AppState, id: string, room?: Room) {
 		return last && last.channel === channel && !mine(last) && last.kind !== "transition" && last.kind !== CAUGHT_UP && last.kind !== PRESENCE ? last : null;
 	});
 	const stopped = $derived.by(() => {
-		if (!latest || busy(latest) || latest.status === "completed" || settled.has(latest.id)) return null;
-		if (latest.status !== "interrupted" && !watched.has(latest.id)) return null;
-		const saved = latest.attempts.at(-1)?.checkpointText ?? "";
+		if (!latest) {
+			// Its task is too far back to be listed. The engine still knows it may be kept.
+			const partial = partials.find(p => !settled.has(p.taskId));
+			return partial ? { status: "interrupted" as const, error: null, text: partial.text, thought: "", act: (partial.mode === "reply" ? null : partial.mode) as Act | null, keep: partial.attemptId, task: null } : null;
+		}
+		if (busy(latest) || latest.status === "completed" || settled.has(latest.id)) return null;
+		const partial = partials.find(p => p.taskId === latest.id);
+		const keep = latest.keepEligibility?.canKeep ? latest.keepEligibility.attemptId : (partial?.attemptId ?? null);
+		// After a restart nothing was watched here. What the engine says may be kept still shows.
+		if (latest.status !== "interrupted" && !watched.has(latest.id) && !keep) return null;
+		const saved = latest.attempts.at(-1)?.checkpointText ?? partial?.text ?? "";
 		const seen = live?.task === latest.id ? live.text : "";
 		// A draft is already in the field.
 		if (act?.mode === "ghostwrite" && latest.status === "cancelled") return null;
-		return { status: latest.status, error: latest.error, text: seen.length > saved.length ? seen : saved, thought: live?.task === latest.id ? live.thought : "", act: act?.mode ?? null };
+		return { status: latest.status, error: latest.error, text: seen.length > saved.length ? seen : saved, thought: live?.task === latest.id ? live.thought : "", act: act?.mode ?? null, keep, task: latest };
 	});
 	/** Also between the end of a reply and its arrival in the list, so that nothing old shows in between. */
 	const active = $derived(busy(latest) || (latest?.status === "completed" && live?.task === latest.id));
 	const stamp = $derived(`${app.changes}:${latest?.id}:${latest?.status}`);
 
+	// Another persona, or another view of who may see what: nothing read for the one before stays.
+	let epoch = untrack(() => app.personaEpoch);
+	$effect(() => {
+		const now = app.personaEpoch;
+		if (now === epoch) return;
+		epoch = now;
+		untrack(() => {
+			live = null;
+			liveLook = null;
+			drafts = [];
+			pending = [];
+			partials = [];
+			unsent = null;
+			retrying = null;
+			asks.clear();
+			delivered.clear();
+			watched.clear();
+			settled.clear();
+			hidden.clear();
+			void refresh();
+		});
+	});
 	$effect(() => {
 		if (!latest || !busy(latest)) return;
 		const task = latest.id;
@@ -129,8 +176,39 @@ export function createTimeline(app: AppState, id: string, room?: Room) {
 		if (!app.drafting.delete(task.requestId)) return;
 		const outcome = parse(task.resultText ?? "{}");
 		const text = task.status === "completed" && typeof outcome.text === "string" ? outcome.text : live?.task === task.id ? live.text : "";
-		if (text) app.write(key, text.trim());
+		if (text && !delivered.has(task.requestId)) {
+			delivered.add(task.requestId);
+			app.write(key(), text.trim(), { literalDraft: true });
+			if (task.status === "completed") void ack(task.requestId);
+		}
 		if (task.status !== "failed") live = null;
+	}
+	/** Tells the engine the field has the draft, or the person let it go. */
+	async function ack(requestId: string) {
+		try {
+			await commands.storyAckDraftV1(requestId, ...seal());
+			pending = pending.filter(d => d.requestId !== requestId);
+		} catch {
+			// It is offered again next time, and taken once.
+		}
+	}
+	const seal = (): [string, string] => {
+		const { expectedVisibilityEpoch, expectedRestoreGeneration } = app.sealed();
+		return [expectedVisibilityEpoch, expectedRestoreGeneration];
+	};
+	/** Paid drafts nobody took yet go into an empty field at once. Otherwise they wait to be chosen. */
+	function takeDrafts(found: PendingDraft[]) {
+		const field = key();
+		const waiting: PendingDraft[] = [];
+		for (const draft of found) {
+			if (delivered.has(draft.requestId)) continue;
+			if (!app.unsent.get(field) && !waiting.length) {
+				delivered.add(draft.requestId);
+				app.write(field, draft.text.trim(), { literalDraft: true });
+				void ack(draft.requestId);
+			} else waiting.push(draft);
+		}
+		pending = waiting;
 	}
 	const lookKey = (event: StoryEvent) => `${event.seq}:${event.rev}`;
 	const AT_ONCE = 200;
@@ -157,24 +235,35 @@ export function createTimeline(app: AppState, id: string, room?: Room) {
 	}
 	async function load() {
 		const turn = ++refreshes;
+		const since = app.personaEpoch;
+		const stale = () => turn !== refreshes || since !== app.personaEpoch;
 		try {
-			const [page, held, marks] = await Promise.all([commands.storyTimelinePageV1({ storyId: id, limit: PAGE, ...only }), commands.generateListHeldDraftsV1(id, false), room ? [] : commands.chapterListV1(id, []), room ? null : app.readAbsent(id)]);
-			if (turn !== refreshes) return refreshing;
+			const [page, held, marks, , found, stoppedOnes] = await Promise.all([
+				commands.storyTimelinePageV1({ storyId: id, limit: PAGE, ...only }),
+				commands.generateListHeldDraftsV1(id, false),
+				room ? [] : commands.chapterListV1(id, []),
+				room ? null : app.readAbsent(id),
+				commands.storyPendingDraftsV1(id, channel).catch(() => [] as PendingDraft[]),
+				commands.storyEligiblePartialRepliesV1(id, channel).catch(() => [] as Partial[]),
+			]);
+			if (stale()) return refreshing;
 			const from = page.events[0] && BigInt(page.events[0].seq);
 			const older = from === undefined ? [] : all.filter(e => BigInt(e.seq) < from);
 			const joined = page.hasMore && all.length > 0 && page.events.some(e => e.seq === all.at(-1)?.seq);
 			const next = joined ? [...older, ...page.events] : page.events;
 			const dressed = await dress(next);
-			if (turn !== refreshes) return refreshing;
+			if (stale()) return refreshing;
 			looks = dressed;
 			all = next;
 			if (!joined) hasMore = page.hasMore;
 			drafts = held.filter(d => d.channel === channel);
+			partials = stoppedOnes;
+			takeDrafts(found);
 			chapters = marks.toSorted((a, b) => Number(BigInt(a.afterSeq) - BigInt(b.afterSeq)) || Number(BigInt(a.seq) - BigInt(b.seq)));
 			app.keepStory(page.story);
 			loaded = true;
 		} catch (error) {
-			if (turn === refreshes) showError(t("error.load"), error);
+			if (!stale()) showError(t("error.load"), error);
 		}
 	}
 	function older() {
@@ -222,15 +311,34 @@ export function createTimeline(app: AppState, id: string, room?: Room) {
 	const audience = () => [...new Set([persona, ...cast].filter(person => person !== null))];
 	/** Hides what is left of the last reply. An interrupted one also has to be closed in the engine. */
 	async function settle() {
-		if (!latest || busy(latest)) return;
+		if (!latest) {
+			for (const partial of partials) settled.add(partial.taskId);
+			return;
+		}
+		if (busy(latest)) return;
 		const { id: task, version, status } = latest;
 		settled.add(task);
 		live = null;
 		if (status === "interrupted") await tasks.dismiss(task, version);
 	}
+	/** The stopped try a new request tries again, with the person's word when it may already have been sent and paid for. */
+	async function retryOf(): Promise<{ retryOfAttemptId: string; acknowledgeUnresolvedDispatch: boolean | null } | null | false> {
+		const task = stopped?.task;
+		const attempt = task?.attempts.at(-1)?.id;
+		if (!task || !attempt || (task.status !== "failed" && task.status !== "cancelled" && task.status !== "interrupted")) return null;
+		if (!task.hasUnresolvedEffect) return { retryOfAttemptId: attempt, acknowledgeUnresolvedDispatch: null };
+		const sure = await ask({ kind: "confirm", title: t("story.again"), body: t("story.againRisk"), yes: t("story.again"), no: t("common.cancel") });
+		return sure === null ? false : { retryOfAttemptId: attempt, acknowledgeUnresolvedDispatch: true };
+	}
+	/** A request id that stays the same while the same try is sent again. */
+	function retryId(of: string, make: () => string) {
+		if (retrying?.of !== of) retrying = { of, requestId: make() };
+		return retrying.requestId;
+	}
 
 	return {
 		refresh,
+		channel,
 		get others() {
 			return cast;
 		},
@@ -294,24 +402,31 @@ export function createTimeline(app: AppState, id: string, room?: Room) {
 			return drafts.filter(d => !hidden.has(d.id));
 		},
 		older,
-		/** Sends `text`, or asks for more of the story when there is none. False when nothing was sent. */
-		async send(text: string, to: string | null, attachments: string[] = []): Promise<boolean> {
+		/** Sends `text`, or asks for more of the story when there is none. `literal` words never become anything but words. False when nothing was sent. */
+		async send(text: string, to: string | null, attachments: string[] = [], literal = false, retry: { retryOfAttemptId: string; acknowledgeUnresolvedDispatch: boolean | null } | null = null): Promise<boolean> {
 			const request = asked();
 			if (starting || busy(latest) || !request) return false;
 			starting = true;
-			const key = JSON.stringify([text, to, attachments]);
-			if (unsent?.key !== key) unsent = { key, requestId: crypto.randomUUID() };
+			const said = JSON.stringify([text, to, attachments, literal]);
+			const requestId = retry ? retryId(retry.retryOfAttemptId, () => crypto.randomUUID()) : (unsent?.key === said ? unsent : (unsent = { key: said, requestId: crypto.randomUUID() })).requestId;
+			const first = retry ? stopped?.task?.requestId : undefined;
 			try {
 				await settle();
 				await commands.generateStartV1({
 					...request,
-					requestId: unsent.requestId,
+					...app.fence(),
+					requestId,
 					speakerIds: to && !request.narrator ? [to] : cast,
 					userMessageBody: text || null,
+					userMessageLiteral: literal && !!text,
+					userMessageRequestId: text && first ? first : null,
 					userActorId: text ? persona : null,
 					attachments,
+					...retry,
 				});
-				unsent = null;
+				asks.set(requestId, { text, to, attachments, literal });
+				if (retry) retrying = null;
+				else unsent = null;
 				await Promise.all([tasks.resync(), refresh()]);
 				return true;
 			} catch (error) {
@@ -322,21 +437,25 @@ export function createTimeline(app: AppState, id: string, room?: Room) {
 			}
 		},
 		/** Asks for another try at the last reply, more of it, or a draft of the person's next words. */
-		async act(mode: Act, hint = "") {
+		async act(mode: Act, hint = "", retry: { retryOfAttemptId: string; acknowledgeUnresolvedDispatch: boolean | null } | null = null) {
 			const request = asked();
 			const target = mode === "ghostwrite" ? null : lastReply;
 			if (starting || busy(latest) || !request || (mode !== "ghostwrite" && !target)) return;
 			starting = true;
-			const requestId = `${mode}:${target?.seq ?? ""}:${crypto.randomUUID()}`;
+			const make = () => `${mode}:${target?.seq ?? ""}:${crypto.randomUUID()}`;
+			const requestId = retry ? retryId(retry.retryOfAttemptId, make) : make();
 			if (mode === "ghostwrite") app.drafting.add(requestId);
 			try {
 				await settle();
 				await commands.generateActionV1({
 					...request,
+					...app.fence(),
 					requestId,
 					speakerIds: target?.actorId && cast.includes(target.actorId) ? [target.actorId] : request.speakerIds,
 					action: target ? { mode: mode as "regenerate" | "continue", targetEventSeq: target.seq } : { mode: "ghostwrite", hint: hint || null },
+					...retry,
 				});
+				if (retry) retrying = null;
 				await tasks.resync();
 			} catch (error) {
 				app.drafting.delete(requestId);
@@ -347,7 +466,8 @@ export function createTimeline(app: AppState, id: string, room?: Room) {
 		},
 		async swipe(event: StoryEvent, index: number) {
 			try {
-				await commands.storySelectSwipeV1(id, event.seq, index, null, null);
+				const { expectedVisibilityEpoch, expectedRestoreGeneration } = app.fence();
+				await commands.storySelectSwipeV1(id, event.seq, index, expectedVisibilityEpoch, expectedRestoreGeneration);
 				await refresh();
 			} catch (error) {
 				showError(t("error.save"), error);
@@ -356,17 +476,19 @@ export function createTimeline(app: AppState, id: string, room?: Room) {
 		async edit(event: StoryEvent, body: string) {
 			if (body.trim() && body !== event.body) {
 				try {
-					await commands.storyMutateEventV1({ storyId: id, seq: event.seq, mutation: { op: "editBody", body } });
+					await commands.storyMutateEventV1({ storyId: id, seq: event.seq, mutation: { op: "editBody", body }, ...app.fence() });
 				} catch (error) {
 					showError(t("error.save"), error);
 				}
 			}
 			await refresh();
 		},
-		/** Adds something without asking for a reply. */
-		async append(actorId: string | null, body: string, attachments: string[] = []) {
+		/** Adds something without asking for a reply. Words that are `literal` are written as they are and never read as commands or settings. */
+		async append(actorId: string | null, body: string, attachments: string[] = [], literal = false, kind?: "user" | "assistant" | "system") {
+			const as = kind ?? (actorId === persona ? "user" : "assistant");
 			try {
-				await commands.storyAppendEventV1({ storyId: id, channel, kind: actorId === persona ? "user" : "assistant", actorId, audienceIds: audience(), body, metaJson: attachments.length ? JSON.stringify({ attachments }) : null });
+				if (literal) await commands.sendUserMessageV1({ storyId: id, channel, kind: as, actorId, audienceIds: audience(), body, literalDraft: true, attachments, ...app.sealed() });
+				else await commands.storyAppendEventV1({ storyId: id, channel, kind: as, actorId, audienceIds: audience(), body, metaJson: attachments.length ? JSON.stringify({ attachments }) : null, ...app.fence() });
 				await refresh();
 				return true;
 			} catch (error) {
@@ -376,7 +498,8 @@ export function createTimeline(app: AppState, id: string, room?: Room) {
 		},
 		async remove(seqs: Iterable<string>) {
 			try {
-				await commands.storyDeleteEventsV1(id, [...seqs], null, null);
+				const { expectedVisibilityEpoch, expectedRestoreGeneration } = app.fence();
+				await commands.storyDeleteEventsV1(id, [...seqs], expectedVisibilityEpoch, expectedRestoreGeneration);
 			} catch (error) {
 				showError(t("error.delete"), error);
 			}
@@ -386,33 +509,47 @@ export function createTimeline(app: AppState, id: string, room?: Room) {
 			if (latest && busy(latest)) await tasks.cancel(latest.id, latest.version);
 		},
 		dismiss: settle,
-		/** Asks for what was stopped once more. */
+		/** Asks for what was stopped once more, as a retry of that try, so that it stays one reply. */
 		async again() {
 			const mode = stopped?.act;
-			if (mode) await this.act(mode);
-			else await this.send("", null);
+			const retry = await retryOf();
+			if (retry === false) return;
+			if (mode) return this.act(mode, "", retry);
+			const before = stopped?.task && asks.get(stopped.task.requestId);
+			await this.send(before?.text ?? "", before?.to ?? null, before?.attachments ?? [], before?.literal ?? false, retry);
 		},
 		/** Out of sight until the story is opened again. Nothing is decided about it. */
 		hide: (draft: HeldDraft) => void hidden.add(draft.id),
-		/** Puts what a stopped reply had written into the story. */
-		async keep(to: string | null) {
-			if (!stopped?.text) return;
-			const { text, thought } = stopped;
-			const metaJson = thought && JSON.stringify({ reasoning: { text: thought, ms: 0 } });
+		/** Puts what a stopped reply had written into the story, as the engine took it down. Once. */
+		async keep() {
+			const attempt = stopped?.keep;
+			if (!attempt) return;
 			try {
-				if (act?.mode === "continue") {
-					const event = events.find(e => e.seq === act.seq);
-					if (event) await commands.storyMutateEventV1({ storyId: id, seq: event.seq, mutation: { op: "editBody", body: `${event.body} ${text}` } });
-				} else await commands.storyAppendEventV1({ storyId: id, channel, kind: "assistant", actorId: asked()?.narrator ? null : (to ?? cast[0] ?? null), audienceIds: audience(), body: text, metaJson: metaJson || null });
-				await refresh();
+				await commands.acceptPartialReplyV1(attempt, ...seal());
+				partials = partials.filter(p => p.attemptId !== attempt);
+				await Promise.all([tasks.resync(), refresh()]);
 				await settle();
 			} catch (error) {
 				showError(t("error.save"), error);
 			}
 		},
-		async resolve(draft: HeldDraft, use: boolean) {
+		/** Paid drafts that waited while the field was in use. */
+		get pending() {
+			return pending;
+		},
+		/** Puts a waiting draft into the field, or lets it go. Either way the engine stops offering it. */
+		async takeDraft(draft: PendingDraft, use: boolean) {
+			delivered.add(draft.requestId);
+			if (use) app.write(key(), draft.text.trim(), { literalDraft: true });
+			await ack(draft.requestId);
+			pending = pending.filter(d => d.requestId !== draft.requestId);
+		},
+		/** What may be done with a held reply: what it was written for decides. */
+		heldActions: (draft: HeldDraft): HeldAction[] => (draft.actionMode === "continue" ? ["commit_anyway", "switch_to_original_swipe_and_continue", "commit_as_new_reply", "discard"] : draft.actionMode === "regenerate" ? ["commit_anyway", "commit_as_new_reply", "discard"] : ["commit_anyway", "discard"]),
+		async resolve(draft: HeldDraft, action: HeldAction) {
 			try {
-				await commands.generateResolveHeldDraftV1(draft.id, use ? "commit_anyway" : "discard", null, null);
+				const { expectedVisibilityEpoch, expectedRestoreGeneration } = app.fence();
+				await commands.generateResolveHeldDraftV1(draft.id, action, expectedVisibilityEpoch, expectedRestoreGeneration);
 			} catch (error) {
 				showError(t("error.save"), error);
 			}

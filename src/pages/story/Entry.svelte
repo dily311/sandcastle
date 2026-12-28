@@ -74,7 +74,7 @@
 			{#if thought}<Thoughts {...thought} />{/if}
 			<div {@attach highlight}>{#if translation !== null}<Markdown text={translation} />{:else if nodes && !addition}<Rendered {nodes} actorId={event.actorId} {answer} {onchoose} />{:else}<Markdown text={stripTags(addition ? `${event.body} ${addition}` : event.body)} />{/if}</div>
 		{/if}
-		{#if pictures.length || drawn.length}<div class="pictures" data-part="images">{#each pictures as sha, i (i)}<Picture sha256={sha} />{/each}{#each drawn as one (one.seq)}<Picture sha256={one.sha256} />{/each}</div>{/if}
+		{#if pictures.length || drawn.length}<div class="pictures" data-part="images">{#each pictures as sha, i (i)}<Picture sha256={sha} storyId={event.storyId} channel={event.channel} />{/each}{#each drawn as one (one.seq)}<Picture sha256={one.sha256} storyId={event.storyId} channel={event.channel} />{/each}</div>{/if}
 	</Speaker>
 {/if}
 

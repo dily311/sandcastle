@@ -142,6 +142,8 @@ export function createMockTransport(initial: MockFixtures = {}) {
 			}
 		}
 		task.hasUnresolvedEffect = task.attempts.some(a => a.dispatchState === "may_have_dispatched");
+		// Like the engine: a stopped reply with words may be kept.
+		if (task.taskType === "generate_v1" && status !== "completed" && attempt?.checkpointText) task.keepEligibility = { canKeep: true, attemptId: attempt.id, mode: "reply" };
 		task.status = status;
 		task.version = next(task.version);
 		task.activeAttemptId = null;
