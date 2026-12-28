@@ -260,9 +260,29 @@ export function createMockTransport(initial: MockFixtures = {}) {
 	const phase6Handlers = createPhase6MockHandlers(requireStoryReady, taskBridge);
 	const notifyHandlers = createNotifyMockHandlers();
 
+	// The preview has no native listener or secret store. Never simulate a successful pairing.
+	const linkUnavailable = async (): Promise<never> => {
+		throw { code: "LINK_NATIVE_REQUIRED", message: "Device Link requires Sandcastle", retryable: false } satisfies IpcErrorV1;
+	};
 	const emptied = new Set<string>();
 	const mock: typeof commands = {
 		...createActionMockHandlers(requireStoryReady, phase1State, taskBridge),
+		deviceLinkStatusV1: async () => ({
+			running: false, hostName: "Sandcastle", interfaces: [], lastBindAddrs: [],
+			fixedPort: 37912, fixedViewPort: 37913, defaultRole: "chat",
+			spkiSha256: null, peers: [], pendingBrowser: null, hosts: [],
+		}),
+		deviceLinkStartHostV1: linkUnavailable,
+		deviceLinkStopHostV1: linkUnavailable,
+		deviceLinkCreatePairingV1: linkUnavailable,
+		deviceLinkCancelPairingV1: linkUnavailable,
+		deviceLinkApproveBrowserV1: linkUnavailable,
+		deviceLinkRejectBrowserV1: linkUnavailable,
+		deviceLinkRevokePeerV1: linkUnavailable,
+		deviceLinkPairQrV1: linkUnavailable,
+		deviceLinkPairManualV1: linkUnavailable,
+		deviceLinkForgetHostV1: linkUnavailable,
+		deviceLinkPingHostV1: linkUnavailable,
 		healthV1: async () => structuredClone(health),
 		diagTailV1: async limit => structuredClone({ ...diag, entries: limit ? diag.entries.slice(-limit) : [] }),
 		diagHeartbeatV1: async mounted => {

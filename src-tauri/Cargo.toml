@@ -33,10 +33,15 @@ memory-core = { path = "../crates/memory-core" }
 provider-core = { path = "../crates/provider-core" }
 sync-core = { path = "../crates/sync-core" }
 task-core = { path = "../crates/task-core" }
+link-core = { path = "../crates/link-core" }
+axum = "0.8"
+rustls = { version = "0.23", default-features = false, features = ["ring", "std"] }
+tokio-rustls = { version = "0.26", default-features = false, features = ["ring"] }
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls-webpki-roots", "json", "stream"] }
 tauri = { version = "2", features = [] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-tokio = { version = "1", features = ["rt-multi-thread", "sync", "time", "macros"] }
+tokio = { version = "1", features = ["rt-multi-thread", "sync", "time", "macros", "net"] }
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 uuid = { version = "1", features = ["v4"] }
 thiserror = "2"

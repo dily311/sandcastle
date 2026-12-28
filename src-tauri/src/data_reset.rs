@@ -11,7 +11,12 @@ use provider_core::SecretStore;
 use serde::{Deserialize, Serialize};
 use story_core::rusqlite::{Connection, OpenFlags};
 
-use crate::{app_settings, diag::instance_lock::InstanceLock, notify};
+use crate::{
+    app_settings,
+    device_link::{CLIENTS_FILE, STATE_FILE},
+    diag::instance_lock::InstanceLock,
+    notify,
+};
 
 const ATTEMPTS: u32 = if cfg!(test) { 3 } else { 25 };
 const RETRY_DELAY: Duration = Duration::from_millis(200);
@@ -20,6 +25,10 @@ const RETRY_DELAY: Duration = Duration::from_millis(200);
 struct Request {
     /// Keyring references only, never the secrets. `None` when the database was unreadable.
     secret_refs: Option<Vec<String>>,
+    #[serde(default)]
+    link_refs: Vec<String>,
+    #[serde(default)]
+    link_refs_incomplete: bool,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -43,15 +52,59 @@ fn secret_refs(dir: &Path) -> story_core::rusqlite::Result<Vec<String>> {
     refs
 }
 
+// Read only the reference fields so older state files remain erasable after schema changes.
+fn link_refs(dir: &Path) -> (Vec<String>, bool) {
+    let mut refs = Vec::new();
+    let mut incomplete = false;
+    for name in [STATE_FILE, CLIENTS_FILE] {
+        for path in [dir.join(name), dir.join(format!("{name}.tmp"))] {
+            let bytes = match fs::read(path) {
+                Ok(bytes) => bytes,
+                Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
+                Err(_) => {
+                    incomplete = true;
+                    continue;
+                }
+            };
+            let Ok(value) = serde_json::from_slice::<serde_json::Value>(&bytes) else {
+                incomplete = true;
+                continue;
+            };
+            let mut collect = |key: &serde_json::Value| {
+                if let Some(id) = key.as_str().and_then(|s| uuid::Uuid::parse_str(s).ok()) {
+                    refs.push(id.to_string());
+                } else {
+                    incomplete = true;
+                }
+            };
+            if name == STATE_FILE {
+                collect(&value["tls_key_secret_ref"]);
+            } else if let Some(hosts) = value["hosts"].as_array() {
+                for host in hosts {
+                    collect(&host["token_secret_ref"]);
+                }
+            } else {
+                incomplete = true;
+            }
+        }
+    }
+    refs.sort();
+    refs.dedup();
+    (refs, incomplete)
+}
+
 pub fn request(dir: &Path) -> io::Result<()> {
     let path = marker(dir);
     let tmp = path.with_extension("tmp");
     fs::create_dir_all(dir.join("state"))?;
     let file = fs::File::create(&tmp)?;
+    let (link_refs, link_refs_incomplete) = link_refs(dir);
     serde_json::to_writer(
         &file,
         &Request {
             secret_refs: secret_refs(dir).ok(),
+            link_refs,
+            link_refs_incomplete,
         },
     )?;
     file.sync_all()?;
@@ -72,14 +125,18 @@ pub fn run_pending(dir: &Path, secrets: &dyn SecretStore) -> io::Result<Outcome>
     }
     // The process that asked for the reset may still be exiting.
     let _lock = retry(|| InstanceLock::acquire(dir).map_err(io::Error::other))?;
-    let refs = fs::read(&path)
-        .ok()
-        .and_then(|raw| serde_json::from_slice::<Request>(&raw).ok())
-        .and_then(|request| request.secret_refs);
-    let all_secrets_erased = refs.is_some_and(|refs| {
-        // Not `all`: one failure must not keep the others.
-        refs.iter().filter(|key| secrets.set(key, None).is_err()).count() == 0
-    });
+    let request = fs::read(&path).ok().and_then(|raw| serde_json::from_slice::<Request>(&raw).ok());
+    let (mut refs, incomplete) = link_refs(dir);
+    let mut all_secrets_erased = !incomplete && request.as_ref().is_some_and(|r| r.secret_refs.is_some() && !r.link_refs_incomplete);
+    if let Some(request) = request {
+        refs.extend(request.secret_refs.unwrap_or_default());
+        refs.extend(request.link_refs);
+    }
+    refs.sort();
+    refs.dedup();
+    for key in refs {
+        all_secrets_erased &= secrets.set(&key, None).is_ok();
+    }
     for target in owned_files(dir)? {
         retry(|| remove(&target))?;
     }
@@ -98,7 +155,7 @@ fn owned_files(dir: &Path) -> io::Result<Vec<PathBuf>> {
                 || ["story.db", "tasks.db"]
                     .iter()
                     .any(|db| name == *db || name.strip_prefix(db).is_some_and(|rest| rest.starts_with('-')))
-                || [app_settings::FILE_NAME, notify::SETTINGS_FILE_NAME]
+                || [app_settings::FILE_NAME, notify::SETTINGS_FILE_NAME, STATE_FILE, CLIENTS_FILE]
                     .iter()
                     .any(|file| name == *file || name.strip_suffix(".tmp") == Some(file))
         });
@@ -233,6 +290,29 @@ mod tests {
         drop(lock);
         let done = run_pending(dir.path(), &InMemorySecretStore::default()).unwrap();
         assert_eq!(done, Outcome::Erased { all_secrets_erased: true });
+    }
+
+    #[test]
+    fn device_link_erases_all_slots_even_when_story_db_is_broken() {
+        let dir = tempfile::tempdir().unwrap();
+        let secrets = InMemorySecretStore::default();
+        let ids = [(); 4].map(|_| uuid::Uuid::new_v4().to_string());
+        for id in &ids {
+            secrets.set(id, Some("private")).unwrap();
+        }
+        let state = serde_json::json!({"tls_key_secret_ref": ids[0]});
+        let clients = serde_json::json!({"hosts": [{"token_secret_ref":ids[1]}, {"token_secret_ref":ids[2]}]});
+        fs::write(dir.path().join(STATE_FILE), state.to_string()).unwrap();
+        fs::write(dir.path().join(CLIENTS_FILE), clients.to_string()).unwrap();
+        fs::write(dir.path().join("story.db"), "broken").unwrap();
+        request(dir.path()).unwrap();
+        assert!(!fs::read_to_string(marker(dir.path())).unwrap().contains("private"));
+        assert_eq!(run_pending(dir.path(), &secrets).unwrap(), Outcome::Erased { all_secrets_erased: false });
+        assert_eq!(names(dir.path()), ["state"]);
+        for id in &ids[..3] {
+            assert!(!secrets.has(id).unwrap());
+        }
+        assert!(secrets.has(&ids[3]).unwrap());
     }
 
     #[test]

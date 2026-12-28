@@ -416,7 +416,7 @@ pub fn prompt_formats_v1() -> PromptFormatsV1 {
 /// Exported backups and the copy on the sync target stay.
 #[tauri::command]
 #[specta::specta]
-pub fn data_reset_all_v1(app: tauri::AppHandle, state: State<'_, AppState>, confirm: bool) -> Result<DataResetResultV1, IpcErrorV1> {
+pub async fn data_reset_all_v1(app: tauri::AppHandle, state: State<'_, AppState>, confirm: bool) -> Result<DataResetResultV1, IpcErrorV1> {
     if !confirm {
         return Err(invalid());
     }
@@ -426,7 +426,7 @@ pub fn data_reset_all_v1(app: tauri::AppHandle, state: State<'_, AppState>, conf
         AppLifecycleState::InitializationFailed { code, .. } if code != "INSTANCE_ALREADY_RUNNING" => {}
         _ => return Err(error("STORY_STORE_UNAVAILABLE")),
     }
-    crate::data_reset::request(&state.app_data_dir).map_err(|_| error("DATA_RESET_IO_ERROR"))?;
+    state.device_link.request_reset().await.map_err(|_| error("DATA_RESET_IO_ERROR"))?;
     crate::trigger_nonblocking_shutdown(&app, "data_reset", cfg!(desktop));
     Ok(DataResetResultV1 { restarting: cfg!(desktop) })
 }

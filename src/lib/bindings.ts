@@ -245,6 +245,18 @@ export const commands = {
 	 *  Exported backups and the copy on the sync target stay.
 	 */
 	dataResetAllV1: (confirm: boolean, options?: InvokeOptions) => __TAURI_INVOKE<DataResetResultV1>("data_reset_all_v1", { confirm }, options),
+	deviceLinkStatusV1: (options?: InvokeOptions) => __TAURI_INVOKE<LinkStatusV1_Serialize>("device_link_status_v1", undefined, options),
+	deviceLinkStartHostV1: (input: LinkStartHostV1, options?: InvokeOptions) => __TAURI_INVOKE<null>("device_link_start_host_v1", { input }, options),
+	deviceLinkStopHostV1: (options?: InvokeOptions) => __TAURI_INVOKE<null>("device_link_stop_host_v1", undefined, options),
+	deviceLinkCreatePairingV1: (options?: InvokeOptions) => __TAURI_INVOKE<LinkPairingV1>("device_link_create_pairing_v1", undefined, options),
+	deviceLinkCancelPairingV1: (options?: InvokeOptions) => __TAURI_INVOKE<null>("device_link_cancel_pairing_v1", undefined, options),
+	deviceLinkApproveBrowserV1: (requestId: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("device_link_approve_browser_v1", { requestId }, options),
+	deviceLinkRejectBrowserV1: (requestId: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("device_link_reject_browser_v1", { requestId }, options),
+	deviceLinkRevokePeerV1: (peerId: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("device_link_revoke_peer_v1", { peerId }, options),
+	deviceLinkPairQrV1: (qrUri: string, clientName: string, options?: InvokeOptions) => __TAURI_INVOKE<LinkRemoteHostV1>("device_link_pair_qr_v1", { qrUri, clientName }, options),
+	deviceLinkPairManualV1: (input: LinkManualPairV1, options?: InvokeOptions) => __TAURI_INVOKE<LinkRemoteHostV1>("device_link_pair_manual_v1", { input }, options),
+	deviceLinkForgetHostV1: (hostId: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("device_link_forget_host_v1", { hostId }, options),
+	deviceLinkPingHostV1: (hostId: string, options?: InvokeOptions) => __TAURI_INVOKE<LinkPingV1>("device_link_ping_host_v1", { hostId }, options),
 	tavernImportChatJsonlV1: (input: TavernImportChatJsonlInputV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<TavernImportChatJsonlResultV1>("tavern_import_chat_jsonl_v1", { input }, options),
 	tavernExportChatJsonlV1: (input: TavernExportChatJsonlInputV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<TavernExportResultV1>("tavern_export_chat_jsonl_v1", { input }, options),
 	slashListCommandsV1: (options?: InvokeOptions) => __TAURI_INVOKE<SlashCommandSpecV1[]>("slash_list_commands_v1", undefined, options),
@@ -1884,6 +1896,115 @@ export type LibraryRowV1_Serialize = {
 };
 
 export type LibraryScopeV1 = "global" | "character" | "story";
+
+export type LinkBrowserApprovalV1 = {
+	requestId: string,
+	clientName: string,
+	userAgent: string,
+	remoteIp: string,
+	expiresAtMs: string,
+};
+
+export type LinkManualPairV1 = {
+	address: string,
+	port: number,
+	pairingId: string,
+	code: string,
+	clientName: string,
+};
+
+export type LinkPairingV1 = {
+	pairingId: string,
+	qrUri: string,
+	browserUrls: string[],
+	manualSpake2Code: string,
+	expiresAtMs: string,
+};
+
+export type LinkPeerKindV1 = "app" | "browser";
+
+export type LinkPeerV1 = LinkPeerV1_Serialize | LinkPeerV1_Deserialize;
+
+export type LinkPeerV1_Deserialize = {
+	peerId: string,
+	name: string,
+	kind: LinkPeerKindV1,
+	role: LinkRoleV1,
+	createdAtMs: string,
+	lastSeenAtMs: string,
+	userAgent?: string | null,
+	remoteIp?: string | null,
+};
+
+export type LinkPeerV1_Serialize = {
+	peerId: string,
+	name: string,
+	kind: LinkPeerKindV1,
+	role: LinkRoleV1,
+	createdAtMs: string,
+	lastSeenAtMs: string,
+	userAgent: string | null,
+	remoteIp: string | null,
+};
+
+export type LinkPingV1 = {
+	hostName: string,
+	spkiSha256: string,
+	peerId: string,
+	role: LinkRoleV1,
+	peerKind: LinkPeerKindV1,
+};
+
+export type LinkRemoteHostV1 = {
+	hostId: string,
+	hostName: string,
+	addresses: string[],
+	port: number,
+	spkiSha256Hex: string,
+	role: LinkRoleV1,
+	pairedAtMs: string,
+	lastConnectedMs: string,
+};
+
+export type LinkRoleV1 = "chat" | "manage" | "transfer_only";
+
+export type LinkStartHostV1 = {
+	hostName: string,
+	bindAddrs: string[],
+	fixedPort: number,
+	fixedViewPort: number,
+	defaultRole: LinkRoleV1,
+};
+
+export type LinkStatusV1 = LinkStatusV1_Serialize | LinkStatusV1_Deserialize;
+
+export type LinkStatusV1_Deserialize = {
+	running: boolean,
+	hostName: string,
+	interfaces: string[],
+	lastBindAddrs: string[],
+	fixedPort: number,
+	fixedViewPort: number,
+	defaultRole: LinkRoleV1,
+	spkiSha256?: string | null,
+	peers: LinkPeerV1_Deserialize[],
+	pendingBrowser?: LinkBrowserApprovalV1 | null,
+	hosts: LinkRemoteHostV1[],
+};
+
+export type LinkStatusV1_Serialize = {
+	running: boolean,
+	hostName: string,
+	interfaces: string[],
+	lastBindAddrs: string[],
+	fixedPort: number,
+	fixedViewPort: number,
+	defaultRole: LinkRoleV1,
+	spkiSha256: string | null,
+	peers: LinkPeerV1_Serialize[],
+	pendingBrowser: LinkBrowserApprovalV1 | null,
+	hosts: LinkRemoteHostV1[],
+};
 
 export type ListSortV1 = "name" | 
 /**  By when it was last changed. */

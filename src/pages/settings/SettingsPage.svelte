@@ -11,6 +11,7 @@
 	import BudgetSection from "./BudgetSection.svelte";
 	import ChatSection from "./ChatSection.svelte";
 	import DataSection from "./DataSection.svelte";
+	import DeviceLinkSection from "./DeviceLinkSection.svelte";
 	import GeneralSection from "./GeneralSection.svelte";
 	import PhoneSection from "./PhoneSection.svelte";
 	import FilesSection from "./FilesSection.svelte";
@@ -27,7 +28,7 @@
 
 	/** Sections that are lists of files. */
 	const files: Partial<Record<SettingsTab, Kind>> = { presets: "preset", regex: "regex", status: "status_panel", quick: "quick_reply", cards: "story_card", stickers: "sticker_pack" };
-	const views: Partial<Record<SettingsTab, Component<any>>> = { general: GeneralSection, theme: ThemeSection, providers: ProvidersSection, chat: ChatSection, styles: StylesSection, phone: PhoneSection, budget: BudgetSection, sync: SyncSection, data: DataSection };
+	const views: Partial<Record<SettingsTab, Component<any>>> = { general: GeneralSection, theme: ThemeSection, providers: ProvidersSection, chat: ChatSection, styles: StylesSection, phone: PhoneSection, budget: BudgetSection, sync: SyncSection, link: DeviceLinkSection, data: DataSection };
 	const View = $derived(current && views[current]);
 	const kind = $derived(current && files[current]);
 	let root = $state<HTMLElement>();

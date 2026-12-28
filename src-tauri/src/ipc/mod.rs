@@ -8,6 +8,8 @@ pub mod extras_commands;
 pub mod extras_contract;
 pub mod host_commands;
 pub mod host_contract;
+pub mod link_commands;
+pub mod link_contract;
 pub mod media_commands;
 pub mod media_contract;
 pub mod notify_commands;
@@ -54,6 +56,8 @@ pub use extras_commands::*;
 pub use extras_contract::*;
 pub use host_commands::*;
 pub use host_contract::*;
+pub use link_commands::*;
+pub use link_contract::*;
 pub use media_commands::*;
 pub use media_contract::*;
 pub use notify_commands::*;
@@ -291,6 +295,18 @@ pub fn specta_builder() -> Builder<tauri::Wry> {
             app_settings_set_v1,
             prompt_formats_v1,
             data_reset_all_v1,
+            device_link_status_v1,
+            device_link_start_host_v1,
+            device_link_stop_host_v1,
+            device_link_create_pairing_v1,
+            device_link_cancel_pairing_v1,
+            device_link_approve_browser_v1,
+            device_link_reject_browser_v1,
+            device_link_revoke_peer_v1,
+            device_link_pair_qr_v1,
+            device_link_pair_manual_v1,
+            device_link_forget_host_v1,
+            device_link_ping_host_v1,
             tavern_import_chat_jsonl_v1,
             tavern_export_chat_jsonl_v1,
             slash_list_commands_v1,

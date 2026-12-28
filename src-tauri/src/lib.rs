@@ -4,6 +4,7 @@ pub mod app_settings;
 mod away;
 mod cards;
 mod data_reset;
+mod device_link;
 pub mod diag;
 mod generation;
 mod html_view;
@@ -49,6 +50,7 @@ use crate::{
 };
 
 pub struct AppState {
+    device_link: device_link::DeviceLinkManager,
     pub lifecycle: LifecycleController,
     pub app_data_dir: PathBuf,
     pub notify: Arc<notify::NotifyService>,
@@ -75,6 +77,7 @@ impl AppState {
             .map_err(|_| unavailable())?;
         Ok((
             Self {
+                device_link: device_link::DeviceLinkManager::new(dir, store.secrets.clone()),
                 lifecycle,
                 app_data_dir: dir.to_owned(),
                 notify: Arc::new(notify::NotifyService::open(dir)),
@@ -132,6 +135,7 @@ pub(crate) fn trigger_nonblocking_shutdown(app: &tauri::AppHandle, reason: &'sta
     let ctrl = state.lifecycle.clone();
     let handle = app.clone();
     tauri::async_runtime::spawn(async move {
+        handle.state::<AppState>().device_link.shutdown().await;
         let _clean = ctrl.run_bounded_shutdown(prior_state, SHUTDOWN_DEADLINE).await;
         #[cfg(all(target_os = "android", feature = "phase0-fault-inject"))]
         diag::android::flush_mirror().await;
@@ -210,6 +214,7 @@ pub fn run() {
         let oauth_manager = Arc::new(sync_core::oauth::OAuthSessionManager::default());
         notify::init_on_startup(app.handle(), &notify_service.settings());
         app.manage(AppState {
+            device_link: device_link::DeviceLinkManager::new(&data_dir, Arc::new(provider_core::PlatformSecretStore::new(&data_dir))),
             store: store.clone(),
             lifecycle: lifecycle.clone(),
             app_data_dir: data_dir.clone(),

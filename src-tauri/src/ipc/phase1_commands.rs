@@ -608,6 +608,7 @@ mod tests {
     #[test]
     fn lost_actor_degrades_only_domain_commands() {
         let state = AppState {
+            device_link: crate::device_link::DeviceLinkManager::new(std::path::Path::new(""), std::sync::Arc::new(p::InMemorySecretStore::default())),
             lifecycle: crate::lifecycle::LifecycleController::new(Default::default()),
             app_data_dir: Default::default(),
             notify: std::sync::Arc::new(crate::notify::NotifyService::open(std::path::Path::new(""))),

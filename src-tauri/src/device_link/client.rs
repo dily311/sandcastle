@@ -1,0 +1,178 @@
+use super::*;
+use base64::{engine::general_purpose::URL_SAFE_NO_PAD as B64, Engine};
+use link_core::{
+    identity::{build_reqwest_client, decode_spki_hex, pinned_client_config, probing_client_config},
+    pairing::Spake2ClientRound1,
+    protocol::{PairQrRequest, PairQrResponse, SpakeFinishRequest, SpakeStartRequest, SpakeStartResponse},
+};
+use reqwest::{Client, RequestBuilder};
+use tokio::{net::TcpStream, time::timeout};
+use tokio_rustls::TlsConnector;
+
+const TIMEOUT: Duration = Duration::from_secs(10);
+const UNREACHABLE: Error = Error::Local("LINK_UNREACHABLE");
+const INVALID: Error = Error::Local("LINK_INVALID_RESPONSE");
+
+fn pinned(pin: [u8; 32]) -> Result<Client> {
+    Ok(build_reqwest_client(pinned_client_config(pin)?)?)
+}
+
+// Try another advertised address only if the connection was never established.
+// Never replay a request once any bytes may have reached the server.
+async fn request<T: DeserializeOwned>(ips: &[IpAddr], port: u16, build: impl Fn(String) -> RequestBuilder) -> Result<(IpAddr, T)> {
+    if port == 0 || ips.is_empty() || ips.len() > 32 {
+        return Err(Error::Local("LINK_INVALID_ADDRESS"));
+    }
+    for ip in ips {
+        let url = format!("https://{}/link/v1", SocketAddr::new(*ip, port));
+        let mut response = match build(url).timeout(TIMEOUT).send().await {
+            Ok(response) => response,
+            Err(e) if e.is_connect() => continue,
+            Err(_) => return Err(UNREACHABLE),
+        };
+        if !response.status().is_success() {
+            return Err(Error::Http(response.status().as_u16()));
+        }
+        let mut bytes = Vec::new();
+        while let Some(chunk) = response.chunk().await.map_err(|_| UNREACHABLE)? {
+            if bytes.len() + chunk.len() > 16384 {
+                return Err(INVALID);
+            }
+            bytes.extend_from_slice(&chunk);
+        }
+        return Ok((*ip, serde_json::from_slice(&bytes).map_err(|_| INVALID)?));
+    }
+    Err(UNREACHABLE)
+}
+
+fn observed(slot: &Mutex<Option<[u8; 32]>>) -> Result<[u8; 32]> {
+    slot.lock().ok().and_then(|v| *v).ok_or(Error::Local("LINK_MISSING_SPKI"))
+}
+
+async fn round_one(ip: IpAddr, input: &LinkManualPairV1) -> Result<([u8; 32], SpakeFinishRequest, LinkRole)> {
+    // link-core needs the observed SPKI before constructing the SPAKE2 state.
+    // Probe with TLS only, then independently check the actual round-one connection.
+    let slot = Arc::new(Mutex::new(None));
+    let connector = TlsConnector::from(Arc::new(probing_client_config(slot.clone())?));
+    timeout(TIMEOUT, async {
+        let tcp = TcpStream::connect((ip, input.port)).await?;
+        connector.connect(ip.into(), tcp).await
+    })
+    .await
+    .map_err(|_| UNREACHABLE)?
+    .map_err(|_| UNREACHABLE)?;
+    let pin = observed(&slot)?;
+    let (round, msg) = Spake2ClientRound1::start(&input.code, pin);
+    let body = SpakeStartRequest {
+        pairing_id: input.pairing_id.clone(),
+        client_name: input.client_name.clone(),
+        client_spake_msg: B64.encode(msg),
+    };
+    let actual = Arc::new(Mutex::new(None));
+    let probe = build_reqwest_client(probing_client_config(actual.clone())?)?;
+    let (_, out): (_, SpakeStartResponse) = request(&[ip], input.port, |url| probe.post(format!("{url}/pair/start")).json(&body)).await?;
+    if observed(&actual)? != pin {
+        return Err(LinkError::Spake2VerificationFailed.into());
+    }
+    let server_msg = B64.decode(out.server_spake_msg).map_err(|_| INVALID)?;
+    let host_mac = identity::decode_spki_base64url(&out.host_mac)?;
+    let mac = round.finish_and_verify(&server_msg, &host_mac, &input.pairing_id, &out.attempt_id, out.role)?;
+    Ok((
+        pin,
+        SpakeFinishRequest {
+            pairing_id: input.pairing_id.clone(),
+            attempt_id: out.attempt_id,
+            client_mac: B64.encode(mac),
+        },
+        out.role,
+    ))
+}
+
+impl DeviceLinkManager {
+    pub(crate) async fn pair_with_qr(&self, uri: &str, client_name: String) -> Result<LinkRemoteHostV1> {
+        let qr = QrAppPayload::from_uri(uri)?;
+        let mut ips = network::addresses(&qr.addresses)?;
+        let pin = decode_spki_hex(&qr.spki_sha256)?;
+        let client = pinned(pin)?;
+        let body = PairQrRequest {
+            pairing_id: qr.pairing_id,
+            app_qr_code: qr.app_qr_code,
+            client_name,
+        };
+        let (ip, response) = request(&ips, qr.port, |url| client.post(format!("{url}/pair")).json(&body)).await?;
+        ips.sort_by_key(|addr| *addr != ip);
+        self.save_remote(ips, qr.port, pin, qr.default_role, response).await
+    }
+
+    pub(crate) async fn pair_manual_spake2(&self, input: LinkManualPairV1) -> Result<LinkRemoteHostV1> {
+        if input.port == 0 || input.code.len() != 6 || !input.code.bytes().all(|b| b.is_ascii_digit()) {
+            return Err(Error::Local("LINK_INVALID_INPUT"));
+        }
+        let ips = network::addresses(std::slice::from_ref(&input.address))?;
+        let (pin, body, role) = round_one(ips[0], &input).await?;
+        let client = pinned(pin)?;
+        let (_, response) = request(&ips, input.port, |url| client.post(format!("{url}/pair/finish")).json(&body)).await?;
+        self.save_remote(ips, input.port, pin, role, response).await
+    }
+
+    async fn save_remote(&self, addresses: Vec<IpAddr>, port: u16, pin: [u8; 32], role: LinkRole, response: PairQrResponse) -> Result<LinkRemoteHostV1> {
+        if decode_spki_hex(&response.spki_sha256)? != pin || response.role != role || B64.decode(&response.link_token).map_err(|_| INVALID)?.len() != 32 {
+            return Err(INVALID);
+        }
+        let _guard = self.control().await?;
+        let mut clients: Clients = read(&self.dir, CLIENTS_FILE)?;
+        let key = Uuid::new_v4().to_string();
+        let time = now();
+        let host = SavedRemoteHost {
+            host_id: Uuid::new_v4().to_string(),
+            host_name: response.host_name,
+            addresses,
+            port,
+            spki_sha256_hex: identity::encode_spki_hex(&pin),
+            role,
+            token_secret_ref: key.clone(),
+            paired_at_ms: time,
+            last_connected_ms: time,
+        };
+        self.secrets.set(&key, Some(&response.link_token))?;
+        clients.hosts.push(host.clone());
+        if let Err(e) = save(&self.dir, CLIENTS_FILE, &clients) {
+            self.secrets.set(&key, None)?;
+            return Err(e);
+        }
+        Ok(host.into())
+    }
+
+    pub(crate) async fn forget_host(&self, id: &str) -> Result<()> {
+        let _guard = self.control().await?;
+        let mut clients: Clients = read(&self.dir, CLIENTS_FILE)?;
+        if let Some(i) = clients.hosts.iter().position(|h| h.host_id == id) {
+            let host = clients.hosts.remove(i);
+            self.secrets.set(&host.token_secret_ref, None)?;
+            save(&self.dir, CLIENTS_FILE, &clients)?;
+        }
+        Ok(())
+    }
+
+    pub(crate) async fn ping_saved_host(&self, id: &str) -> Result<LinkPingV1> {
+        let (host, token) = {
+            let _guard = self.control().await?;
+            let clients: Clients = read(&self.dir, CLIENTS_FILE)?;
+            let host = clients.hosts.into_iter().find(|h| h.host_id == id).ok_or(Error::Local("LINK_HOST_NOT_FOUND"))?;
+            let token = self.secrets.get(&host.token_secret_ref)?.ok_or(Error::Local("LINK_TOKEN_MISSING"))?;
+            (host, token)
+        };
+        let ips = network::addresses(&strings(&host.addresses))?;
+        let client = pinned(decode_spki_hex(&host.spki_sha256_hex)?)?;
+        let (_, ping): (_, LinkPingV1) = request(&ips, host.port, |url| client.get(format!("{url}/ping")).bearer_auth(&token)).await?;
+        if ping.spki_sha256 != host.spki_sha256_hex || ping.peer_kind != LinkPeerKindV1::App || ping.role != host.role.into() {
+            return Err(INVALID);
+        }
+        let _guard = self.control().await?;
+        let mut clients: Clients = read(&self.dir, CLIENTS_FILE)?;
+        let current = clients.hosts.iter_mut().find(|h| h.host_id == id).ok_or(Error::Local("LINK_HOST_NOT_FOUND"))?;
+        current.last_connected_ms = now();
+        save(&self.dir, CLIENTS_FILE, &clients)?;
+        Ok(ping)
+    }
+}
