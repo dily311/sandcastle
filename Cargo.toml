@@ -9,6 +9,16 @@ opt-level = 3
 [profile.test.package.blake2]
 opt-level = 3
 
+# Exercise the production 50 ms script deadline even in parallel debug tests.
+[profile.test.package.boa_engine]
+opt-level = 2
+
+[profile.test.package.boa_parser]
+opt-level = 2
+
+[profile.test.package.script-core]
+opt-level = 1
+
 [profile.release]
 # Phase 0 contract: preserve unwinding and symbols so worker panic containment
 # (catch_unwind) works in packaged builds and native crash dumps are symbolizable.

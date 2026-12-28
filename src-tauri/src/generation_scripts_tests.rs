@@ -7,13 +7,24 @@ use serde_json::{json, Value};
 use std::net::TcpListener;
 
 pub(super) async fn add_script(store: &StoryStore, story: &'static str, hook: ScriptHook, code: &'static str, watch: &'static [&'static str]) {
+    add_script_in(store, story, hook, ScriptLanguage::Stscript, code, watch).await;
+}
+
+async fn add_script_in(
+    store: &StoryStore,
+    story: &'static str,
+    hook: ScriptHook,
+    language: ScriptLanguage,
+    code: &'static str,
+    watch: &'static [&'static str],
+) {
     store
         .db
         .execute_write(move |tx| {
             let data = StoryScriptData {
                 schema_version: 1,
                 logical_id: s::new_id(),
-                language: ScriptLanguage::Stscript,
+                language,
                 code: code.into(),
                 hooks: vec![hook],
                 channels: vec!["*".into()],
@@ -75,6 +86,53 @@ async fn first_reply(env: &Env, server: &TcpListener, content: &str) -> i64 {
     reply(server, 200, content).await;
     assert_eq!(env.wait("first").await.status, TaskStatus::Completed);
     env.count("SELECT max(seq) FROM event WHERE kind='assistant'").await
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 3)]
+async fn javascript_after_reply_restores_the_original_swipe_without_running_again() {
+    let env = Env::new(None).await;
+    let server = loopback(&env).await;
+    add_script_in(
+        &env.store,
+        "s",
+        ScriptHook::AfterReply,
+        ScriptLanguage::Javascript,
+        r#"function run(ctx) {
+            if (ctx.replyAddedText !== ctx.replyText || !ctx.causeSeq) throw Error();
+            return [{type:"set",key:"last",value:ctx.replyText}];
+        }"#,
+        &[],
+    )
+    .await;
+    let seq = first_reply(&env, &server, "Hello.").await;
+    let regen = Mode::Regenerate {
+        target_event_seq: seq.to_string(),
+    };
+    assert_eq!(act(&env, &server, "again", regen, "Again.").await.status, TaskStatus::Completed);
+    let runs = env.store.db.execute_read(|tx| s::list_script_runs(tx, "s", None, 10)).await.unwrap();
+    assert_eq!(runs.len(), 2);
+    for run in runs {
+        assert_eq!(
+            run.status,
+            script_core::ScriptRunStatus::Ok,
+            "{} ms, {:?}",
+            run.duration_ms,
+            run.summary.error_code
+        );
+    }
+    let hook = env.store.hook.clone();
+    env.store
+        .db
+        .execute_write(move |tx| {
+            assert_eq!(var(tx, "s", "last"), Some(json!("Again.")));
+            s::mutate_event(tx, hook.as_ref(), "s", seq, s::EventMutation::SelectSwipe(0))?;
+            assert_eq!(var(tx, "s", "last"), Some(json!("Hello.")));
+            Ok(())
+        })
+        .await
+        .unwrap();
+    assert_eq!(env.count("SELECT count(*) FROM user_script_runs WHERE status='ok'").await, 2);
+    env.close().await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 3)]

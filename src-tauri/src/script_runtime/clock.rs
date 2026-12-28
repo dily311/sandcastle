@@ -126,10 +126,13 @@ pub(crate) async fn change_clock(
         let prev_date = std::mem::replace(&mut snap.ctx.story_date, date(next, snap.ctx.calendar_offset_minutes)?);
         snap.ctx.delta_ms = next.saturating_sub(previous);
         snap.ctx.clock_at_ms = next;
-        let mut effects = EffectBundle::default();
-        effects.run(&mut snap);
-        snap.ctx.hook = ScriptHook::DayChanged;
-        days(&mut snap, &prev_date, &mut effects)?;
+        let (snap, effects, ()) = snap
+            .prepare(move |snap, effects| {
+                effects.run(snap);
+                snap.ctx.hook = ScriptHook::DayChanged;
+                days(snap, &prev_date, effects)
+            })
+            .await?;
         let write = op.clone();
         if let Some(result) = store
             .db

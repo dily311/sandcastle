@@ -218,8 +218,7 @@ async fn prepare_reply(store: &StoryStore, input: ReplyInput) -> s::Result<Optio
     }
     snap.ctx.reply_text = reply_text;
     snap.ctx.reply_added_text = added_text;
-    let mut effects = EffectBundle::default();
-    effects.run(&mut snap);
+    let (snap, effects, _) = snap.prepare(|snap, effects| Ok(effects.run(snap))).await?;
     Ok(Some(ReplyScripts {
         req,
         spec,

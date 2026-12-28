@@ -13,7 +13,7 @@ pub(crate) async fn before_send(store: &StoryStore, input: UserScriptBeforeSendI
     };
     let mut snap = store.db.execute_read(move |tx| snapshot(tx, &req, s::now_ms())).await?;
     snap.ctx.reply_text = input.body;
-    let results = evaluate(&snap, false).results;
+    let results = snap.evaluate(false).await?.results;
     let mut draft = None;
     let mut cancel = None;
     let mut notices = Vec::new();
@@ -92,7 +92,7 @@ pub(crate) async fn create(store: &StoryStore, mut input: s::CreateStoryInput, s
     for _ in 0..2 {
         let read = creation.clone();
         // Project the real cast, panel scope and approval ordering, without publishing a story.
-        let (mut snap, sample) = store
+        let (snap, sample) = store
             .db
             .execute_read(move |tx| {
                 let sample = s::now_ms();
@@ -102,10 +102,7 @@ pub(crate) async fn create(store: &StoryStore, mut input: s::CreateStoryInput, s
                 Ok((snap, sample))
             })
             .await?;
-        let mut effects = EffectBundle::default();
-        if snap.scripts.iter().any(|item| item.enabled && item.approved) && !snap.paused {
-            effects.run(&mut snap);
-        }
+        let (snap, effects, _) = snap.prepare(|snap, effects| Ok(effects.run(snap))).await?;
         let write = creation.clone();
         let result = store
             .db

@@ -85,9 +85,12 @@ pub(crate) async fn before_generate(
         changes,
         script_state_hash,
         upto,
-        results: snap.as_ref().map(|s| evaluate(s, false).results).unwrap_or_default(),
         #[cfg(test)]
         evaluations: previous.map_or(0, |p| p.evaluations) + u32::from(snap.is_some()),
+        results: match snap {
+            Some(snapshot) => snapshot.evaluate(false).await?.results,
+            None => vec![],
+        },
         ..Default::default()
     }))
 }

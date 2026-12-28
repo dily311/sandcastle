@@ -291,8 +291,27 @@ fn scoped_snapshot(
     })
 }
 
-fn evaluate(snap: &Snapshot, preview: bool) -> UserScriptExecutionV1 {
-    evaluate_group(&snap.ctx, &snap.scripts, snap.paused, preview, &BTreeMap::new())
+// Only owned snapshots cross this boundary. A worker cannot retain a SQLite transaction.
+impl Snapshot {
+    async fn prepare<T: Send + 'static>(
+        mut self,
+        run: impl FnOnce(&mut Self, &mut EffectBundle) -> s::Result<T> + Send + 'static,
+    ) -> s::Result<(Self, EffectBundle, T)> {
+        tokio::task::spawn_blocking(move || {
+            let mut effects = EffectBundle::default();
+            let output = run(&mut self, &mut effects)?;
+            Ok((self, effects, output))
+        })
+        .await
+        .map_err(|_| s::StoryCoreError::Domain("SCRIPT_WORKER_FAILED"))?
+    }
+
+    async fn evaluate(self, preview: bool) -> s::Result<UserScriptExecutionV1> {
+        let (_, _, report) = self
+            .prepare(move |snap, _| Ok(evaluate_group(&snap.ctx, &snap.scripts, snap.paused, preview, &BTreeMap::new())))
+            .await?;
+        Ok(report)
+    }
 }
 
 fn evaluate_group(ctx: &ScriptContext, scripts: &[s::StoryScript], paused: bool, preview: bool, jumps: &BTreeMap<String, i32>) -> UserScriptExecutionV1 {
@@ -531,21 +550,20 @@ const STALE: s::StoryCoreError = s::StoryCoreError::Domain("STALE_SCRIPT_EXECUTI
 async fn optimistic<T: Send + 'static, P: Send + 'static>(
     store: &StoryStore,
     req: Request,
-    evaluate: impl Fn(&mut Snapshot, &mut EffectBundle) -> s::Result<P>,
+    evaluate: impl Fn(&mut Snapshot, &mut EffectBundle) -> s::Result<P> + Clone + Send + 'static,
     write: impl Fn(&Tx<'_>, &Snapshot, EffectBundle, P) -> s::Result<T> + Send + Sync + 'static,
 ) -> s::Result<T> {
     let write = std::sync::Arc::new(write);
     for _ in 0..2 {
         let read = req.clone();
-        let (mut snap, sample) = store
+        let (snap, sample) = store
             .db
             .execute_read(move |tx| {
                 let sample = s::now_ms();
                 Ok((snapshot(tx, &read, sample)?, sample))
             })
             .await?;
-        let mut effects = EffectBundle::default();
-        let prepared = evaluate(&mut snap, &mut effects)?;
+        let (snap, effects, prepared) = snap.prepare(evaluate.clone()).await?;
         let check = req.clone();
         let write = write.clone();
         if let Some(value) = store
@@ -644,7 +662,7 @@ pub(crate) async fn test_run(store: &StoryStore, input: UserScriptTestRunInputV1
         return Err(s::INVALID);
     }
     ctx.seed = input.seed;
-    Ok(evaluate(&snap, true))
+    snap.evaluate(true).await
 }
 
 #[cfg(test)]

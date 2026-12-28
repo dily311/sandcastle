@@ -139,9 +139,6 @@ impl<'a> HookExecution<'a> {
             cancelled: false,
         };
         let mut execute = || {
-            if script.language != ScriptLanguage::Stscript {
-                return Err("unsupported_language");
-            }
             if !script
                 .watch_vars
                 .iter()
@@ -150,8 +147,28 @@ impl<'a> HookExecution<'a> {
                 return Err("read_denied");
             }
             script.validate().map_err(|_| "invalid_definition")?;
-            let commands = syntax::parse(&mut script.code.as_str(), 0)?;
-            let pipe = vm.run(&commands, String::new())?;
+            let pipe = match script.language {
+                ScriptLanguage::Stscript => {
+                    let commands = syntax::parse(&mut script.code.as_str(), 0)?;
+                    vm.run(&commands, String::new())?
+                }
+                ScriptLanguage::Javascript => {
+                    let (effects, deadline) = javascript::run(
+                        script,
+                        vm.ctx,
+                        &vm.vars,
+                        jump_days,
+                        &vm.seed,
+                        self.deadline,
+                        budget,
+                    )?;
+                    vm.deadline = deadline;
+                    for effect in effects {
+                        vm.emit(effect)?;
+                    }
+                    String::new()
+                }
+            };
             vm.check_time()?;
             Ok(pipe)
         };
@@ -300,6 +317,7 @@ impl Vm<'_> {
                 .ok_or("invalid_variable")?;
             out = Some(bounded(tavern::text(&applied.to))?);
         }
+        self.cancelled |= matches!(e, CancelSend { .. });
         self.effects.push(e);
         Ok(out)
     }
@@ -549,10 +567,7 @@ impl Vm<'_> {
             },
             "echo" => Notice { text: arg },
             "narrate" => Narrate { text: arg },
-            "abort" => {
-                self.cancelled = true;
-                CancelSend { reason: arg }
-            }
+            "abort" => CancelSend { reason: arg },
             _ => return Err("unknown_command"),
         };
         self.emit(effect)
@@ -620,9 +635,9 @@ impl Vm<'_> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
-    fn ctx() -> ScriptContext {
+    pub(crate) fn ctx() -> ScriptContext {
         ScriptContext {
             story_id: "s".into(),
             channel: "scene".into(),
@@ -650,7 +665,7 @@ mod tests {
             seed: None,
         }
     }
-    fn data(code: &str) -> StoryScriptData {
+    pub(crate) fn data(code: &str) -> StoryScriptData {
         StoryScriptData {
             schema_version: 1,
             logical_id: uuid::Uuid::nil().to_string(),

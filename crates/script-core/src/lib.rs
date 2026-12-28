@@ -2,6 +2,7 @@
 
 //! Story automation definitions shared by storage, the IPC contract and the executor.
 mod interpreter;
+mod javascript;
 mod syntax;
 pub use interpreter::*;
 use serde::{Deserialize, Serialize};

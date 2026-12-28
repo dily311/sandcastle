@@ -74,6 +74,46 @@ async fn advance(store: &StoryStore, id: &str, day: i64, op: &str) -> s::Result<
 async fn changes(store: &StoryStore) -> u64 {
     store.db.execute_read(|tx| Ok(tx.total_changes())).await.unwrap()
 }
+
+#[tokio::test]
+async fn javascript_preview_is_read_only_and_daily_recovery_survives_restart_and_fork() {
+    let mut daily = initial(
+        DayChanged,
+        r#"function run(ctx) {
+            const hp = Number(ctx.vars.get("체력") ?? 0);
+            return [{type:"set", key:"체력", value:Math.min(100, hp+40)}];
+        }"#,
+        &[],
+    );
+    daily.data.language = ScriptLanguage::Javascript;
+    daily.approved_sha256 = Some(daily.data.approval_sha256());
+    let preview = serde_json::from_value(json!({"storyId":"s","data":daily.data,"hook":"day_changed"})).unwrap();
+    let (dir, store) = setup(vec![initial(StoryCreated, "/setvar key=체력 40", &[]), daily]).await;
+    let before = changes(&store).await;
+    let report = runtime::test_run(&store, preview).await.unwrap();
+    assert_eq!(report.results[0].status, ScriptRunStatus::Ok);
+    assert_eq!(report.variables[0].before, Some(json!(40)));
+    assert_eq!(report.variables[0].after, Some(json!(80)));
+    assert_eq!(changes(&store).await, before);
+    advance(&store, "s", 1, "next").await.unwrap();
+    assert!(store.db.drain_and_close(crate::lifecycle::SHUTDOWN_DEADLINE).await);
+    drop(store);
+    let store = StoryStore::open_file(dir.path()).unwrap();
+    store
+        .db
+        .execute_write(|tx| {
+            let replay = vars(tx, "s")?;
+            assert_eq!(replay.state.get("체력"), Some(json!(80)));
+            assert_eq!(replay.credited_days.len(), 1);
+            assert_eq!(metadata(tx, "s", 2)["scriptEffects"][0]["triggerKey"], "day:2026-01-02");
+            let fork = s::fork_story(tx, "s", Some(1), "past")?;
+            assert_eq!(vars(tx, &fork.id)?.state.get("체력"), Some(json!(40)));
+            Ok(())
+        })
+        .await
+        .unwrap();
+}
+
 #[tokio::test]
 async fn creation_requires_explicit_consent_and_never_fires_on_fork_or_import() {
     let mut unsigned = initial(StoryCreated, "/incvar denied", &[]);

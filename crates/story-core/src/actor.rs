@@ -121,7 +121,7 @@ fn initialize(path: &Path, migrations: Vec<SchemaMigration>) -> Result<Connectio
     } else {
         0
     };
-    if found > supported.into() {
+    if found > i64::from(supported) {
         return Err(Error::SchemaTooNew { found, supported });
     }
     if found > 0 && found < i64::from(supported) {
