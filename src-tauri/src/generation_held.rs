@@ -4,7 +4,7 @@ use crate::{
     ipc::HeldDraftActionV1 as Action,
     script_runtime::{self as scripts, Projection, ReplyInput, ReplyKind, TargetEventBinding},
 };
-use actions::{check_target, continue_reply, save_recall, think};
+use actions::{check_target, continue_reply, keep_making, save_recall};
 
 const NOT_FOUND: s::StoryCoreError = Domain("HELD_DRAFT_NOT_FOUND");
 const TARGET_UNAVAILABLE: s::StoryCoreError = Domain("TARGET_UNAVAILABLE");
@@ -76,11 +76,6 @@ fn viewers_of(d: &s::HeldDraft) -> Vec<String> {
     viewers.sort();
     viewers.dedup();
     viewers
-}
-
-fn reasoning_of_held(d: &s::HeldDraft) -> Option<Reasoning> {
-    let meta: serde_json::Value = serde_json::from_str(&d.meta_json).ok()?;
-    serde_json::from_value(meta.get("reasoning")?.clone()).ok()
 }
 
 fn kept_part(body: &str, trim: usize) -> s::Result<&str> {
@@ -161,7 +156,7 @@ pub(crate) async fn resolve(store: &StoryStore, id: String, action: Action, fenc
                         target(&b)?;
                         decide(&mut current);
                         let (ev, _) = s::append_swipe(tx, hook, &d.story_id, b.target_seq, d.content.clone())?;
-                        let ev = think(tx, hook, ev, reasoning_of_held(d), false)?;
+                        let ev = keep_making(tx, hook, ev, Making::of(&d.meta_json), false)?;
                         let ev = save_recall(tx, hook, ev, memory_core::recall::used_for_held(tx, d)?, false)?;
                         Ok((ev, false))
                     }
@@ -200,7 +195,7 @@ pub(crate) async fn resolve(store: &StoryStore, id: String, action: Action, fenc
 
 fn continue_held(tx: &Tx<'_>, hook: &dyn s::EventMutationHook, d: &s::HeldDraft, cur: &s::EventRecord) -> s::Result<(s::EventRecord, bool)> {
     let (ev, _) = continue_reply(tx, hook, &d.story_id, cur, &d.content, d.consumed_prev_prefix_bytes)?;
-    let ev = think(tx, hook, ev, reasoning_of_held(d), true)?;
+    let ev = keep_making(tx, hook, ev, Making::of(&d.meta_json), true)?;
     let ev = save_recall(tx, hook, ev, memory_core::recall::used_for_held(tx, d)?, true)?;
     Ok((ev, false))
 }

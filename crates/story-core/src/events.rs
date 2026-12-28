@@ -358,6 +358,8 @@ pub fn prompt_meta_changed(old: &str, new: &str) -> bool {
             "stage",
             "reactions",
             "reasoning",
+            "written",
+            "otherWritten",
             "recalled",
             "otherReasoning",
             "otherRecalled",
@@ -542,6 +544,7 @@ fn meta_of_try(
     };
     for (current, other) in [
         ("reasoning", "otherReasoning"),
+        ("written", "otherWritten"),
         ("recalled", "otherRecalled"),
         ("scriptEffects", "otherScriptEffects"),
         ("continuationJournal", "otherContinuationJournal"),

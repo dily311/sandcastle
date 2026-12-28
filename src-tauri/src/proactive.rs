@@ -600,7 +600,7 @@ impl ProactiveDeliverExecutor {
         let Reply {
             text,
             usage,
-            reasoning,
+            making,
             unanswered,
             ..
         } = match generate_once(&*adapter, &prepared, ctx, None, None).await {
@@ -687,7 +687,7 @@ impl ProactiveDeliverExecutor {
                 let seq = if reason.is_none() {
                     s::ensure_thread(tx, &e.story, &e.channel, &e.audience)?;
                     let mut told = event(&snapshot.spec, text, Some(&attempt));
-                    let base_meta = reasoning.map(|r| r.keep("{}", false)).transpose()?.unwrap_or_else(|| "{}".into());
+                    let base_meta = making.keep("{}", false)?;
                     let with_recalled = memory_core::recall::keep_recalled_meta(&base_meta, &snapshot.recall.used_memories)?;
                     told.meta_json = (with_recalled != "{}").then_some(with_recalled);
                     let delivered = s::append_event(tx, told)?;

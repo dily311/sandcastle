@@ -11,7 +11,7 @@ const swipesOf = (event: { body: string; metaJson: string }): string[] => {
 
 /** Another try, more of a reply, or a draft: each streams a few words and then changes the story as the engine would. */
 export function createActionMockHandlers(requireStoryReady: () => void, phase1: Phase1MockContext, bridge: Phase2TaskBridge): Pick<typeof commands, "generateActionV1" | "storyListSwipesV1"> {
-	function run(task: Task, { action, storyId }: ActionInput) {
+	function run(task: Task, { action, storyId, modelOverride }: ActionInput) {
 		const words = { regenerate: ["Another ", "try ", `#${bridge.nextSerial()}`], continue: ["and then ", "the rain ", "stopped."], ghostwrite: ["I nod ", "and step ", "inside."], utility_gen: ["done"] }[action.mode];
 		const id = `act-attempt-${bridge.nextSerial()}`;
 		const attempt: Task["attempts"][number] = { id, taskId: task.id, attemptNo: 1, status: "running", dispatchState: "may_have_dispatched", checkpointSeq: "0", checkpointText: null, startedAtMs: now(), finishedAtMs: null, error: null };
@@ -36,7 +36,7 @@ export function createActionMockHandlers(requireStoryReady: () => void, phase1: 
 				const tries = swipesOf(event);
 				if (action.mode === "regenerate") tries.push(said);
 				const body = action.mode === "regenerate" ? said : `${event.body} ${said}`;
-				phase1.updateInternalEventSwipe(storyId, seq, body, JSON.stringify({ ...JSON.parse(event.metaJson), swipes: tries, activeSwipeIndex: tries.length - 1 }));
+				phase1.updateInternalEventSwipe(storyId, seq, body, JSON.stringify({ ...JSON.parse(event.metaJson), swipes: tries, activeSwipeIndex: tries.length - 1, written: { model: modelOverride ?? "fake-v1", ms: 3100 } }));
 				task.resultText = JSON.stringify(action.mode === "regenerate" ? { outcome: "swipeAppended", eventUid: event.uid, eventSeq: seq, swipeIndex: tries.length - 1, settledMicrousd } : { outcome: "continued", eventUid: event.uid, eventSeq: seq, appendedChars: said.length, settledMicrousd });
 			} else task.resultText = JSON.stringify({ outcome: "draft", text: said, settledMicrousd });
 			bridge.finish(task, "completed");

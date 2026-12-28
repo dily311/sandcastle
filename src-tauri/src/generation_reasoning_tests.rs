@@ -38,6 +38,9 @@ async fn shown(env: &Env) -> (String, Option<String>) {
     let event = last(env).await;
     (event.body, reasoning_of(&event.meta_json))
 }
+async fn written(env: &Env) -> Written {
+    Making::of(&last(env).await.meta_json).written.unwrap()
+}
 fn set(env: &Env, reasoning: ReasoningSettingsV1) {
     let patch = AppSettingsPatchV1 {
         reasoning: Some(reasoning),
@@ -143,6 +146,56 @@ async fn each_try_keeps_what_was_thought_for_it() {
     // It is there to be read by the person and by nobody else.
     let next = everything(&prepare(&env.store, input("next")).await.unwrap().request.zones);
     assert!(next.contains("Three.") && !next.contains("hidden") && !next.contains("third"));
+    env.close().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 3)]
+async fn each_try_keeps_its_model_and_its_time() {
+    let env = Env::new(None).await;
+    let server = loopback(&env).await;
+    let model = prepare(&env.store, input("look")).await.unwrap().request.model;
+    env.start("once").await;
+    reply(&server, 200, "One.").await;
+    assert_eq!(env.wait("once").await.status, TaskStatus::Completed);
+    let (seq, first) = (last(&env).await.seq, written(&env).await);
+    assert_eq!(first.model, model);
+    assert!(first.ms.is_some());
+    let target = || seq.to_string();
+    let edit = |json: &'static str| {
+        let hook = env.store.hook.clone();
+        let change = move |tx: &Tx<'_>| {
+            let mut meta: serde_json::Value = serde_json::from_str(&s::winner(tx, "s", seq)?.meta_json).unwrap();
+            meta["written"] = serde_json::from_str(json).unwrap();
+            s::mutate_event(tx, hook.as_ref(), "s", seq, s::EventMutation::EditMeta(meta.to_string()))
+        };
+        env.store.db.execute_write(change)
+    };
+    edit(r#"{"model":"old","ms":500000}"#).await.unwrap();
+
+    act(&env, &server, "again", Mode::Regenerate { target_event_seq: target() }, "Two.").await;
+    let second = written(&env).await;
+    assert!(second.model == model && second.ms.unwrap() < 500_000);
+    let select = |index| {
+        let hook = env.store.hook.clone();
+        let change = move |tx: &Tx<'_>| s::mutate_event(tx, hook.as_ref(), "s", seq, s::EventMutation::SelectSwipe(index));
+        env.store.db.execute_write(change)
+    };
+    select(0).await.unwrap();
+    assert_eq!(written(&env).await.model, "old");
+
+    // More of a reply takes longer, and is by whoever wrote last.
+    act(&env, &server, "more", Mode::Continue { target_event_seq: target() }, "Three.").await;
+    let longer = written(&env).await;
+    assert!(longer.model == model && longer.ms.unwrap() >= 500_000);
+    // Where the first part has no time, a part would pass for the whole.
+    edit(r#"{"model":"old"}"#).await.unwrap();
+    act(&env, &server, "most", Mode::Continue { target_event_seq: target() }, "Four.").await;
+    assert_eq!(written(&env).await.ms, None);
+    select(1).await.unwrap();
+    assert_eq!(written(&env).await.ms, second.ms);
+
+    let next = everything(&prepare(&env.store, input("next")).await.unwrap().request.zones);
+    assert!(next.contains("Two.") && !next.contains(&model));
     env.close().await;
 }
 

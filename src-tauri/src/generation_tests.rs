@@ -512,7 +512,7 @@ impl TaskExecutor for CrashWindow {
                             task: id,
                             attempt,
                             text: "durable".into(),
-                            reasoning: None,
+                            making: Making::default(),
                             amount: 1,
                             usage: None,
                         },

@@ -2,7 +2,7 @@
 //! try and nothing it was written against has changed. Keeping it never bills again.
 use super::*;
 use crate::script_runtime::{self as scripts, ReplyInput, ReplyKind, ReplyScripts, TargetEventBinding};
-use actions::{check_target, continue_reply, save_recall};
+use actions::{check_target, continue_reply, keep_making, save_recall};
 use ipc::stage12_contract::GenerateActionOutcomePayloadV1;
 
 const NOT_FOUND: s::StoryCoreError = Domain("PARTIAL_REPLY_NOT_FOUND");
@@ -26,9 +26,11 @@ pub(crate) struct KeptSnapshot {
     handoff_digest: [u8; 32],
     epoch: i64,
     used_memories: Vec<(u32, String, String, String, String)>,
+    #[serde(default)]
+    model: Option<String>,
 }
 impl KeptSnapshot {
-    pub(super) fn json(snapshot: &GenerationSnapshot) -> s::Result<String> {
+    pub(super) fn json(snapshot: &GenerationSnapshot, model: &str) -> s::Result<String> {
         let c = &snapshot.clock;
         let kept = Self {
             spec: snapshot.spec.clone(),
@@ -47,11 +49,19 @@ impl KeptSnapshot {
                 .iter()
                 .map(|u| (u.position, u.memory_kind.clone(), u.memory_id.clone(), u.label.clone(), u.story_date.clone()))
                 .collect(),
+            model: Some(model.to_owned()),
         };
         serde_json::to_string(&kept).map_err(|_| s::INVALID)
     }
     pub(crate) fn parse(json: &str) -> s::Result<Self> {
         serde_json::from_str(json).map_err(|_| s::INVALID)
+    }
+    /// How long a stopped reply took is not known.
+    fn making(&self) -> Making {
+        Making {
+            reasoning: None,
+            written: self.model.clone().map(|model| Written { model, ms: None }),
+        }
     }
     pub(crate) fn audience(&self) -> &[String] {
         &self.spec.audience_ids
@@ -243,7 +253,9 @@ fn commit(
     if s::group_reserved_by_other(tx, &p.group, "")? {
         return Err(Domain("GENERATION_GROUP_BUSY"));
     }
-    let mut snapshot = KeptSnapshot::parse(&p.generation_snapshot_json)?.restore();
+    let kept = KeptSnapshot::parse(&p.generation_snapshot_json)?;
+    let making = kept.making();
+    let mut snapshot = kept.restore();
     snapshot.spec.story_id = p.story_id.clone();
     if snapshot.conflict(tx)?.0.is_some() {
         return Err(STALE);
@@ -257,7 +269,7 @@ fn commit(
     let (ev, payload) = match (p.mode.as_str(), binding_of(&p)?) {
         ("reply", _) => {
             let mut new = event(spec, p.reply_text.clone(), Some(attempt));
-            let meta = memory_core::recall::keep_recalled_meta("{}", &used)?;
+            let meta = memory_core::recall::keep_recalled_meta(&making.keep("{}", false)?, &used)?;
             new.meta_json = (meta != "{}").then_some(meta);
             if spec.channel == "scene" && spec.speaker_ids.len() > 1 && s::story_host(tx, &story)?.is_some() {
                 new.actor_id = None;
@@ -285,6 +297,7 @@ fn commit(
             }
             if mode == "continue" {
                 let (ev, appended_chars) = continue_reply(tx, hook, &story, &cur, &p.reply_text, p.consumed_prev_prefix_bytes)?;
+                let ev = keep_making(tx, hook, ev, making, true)?;
                 let ev = save_recall(tx, hook, ev, used, true)?;
                 let payload = serde_json::to_string(&GenerateActionOutcomePayloadV1::Continued {
                     event_uid: ev.uid.clone(),
@@ -295,6 +308,7 @@ fn commit(
                 (ev, payload)
             } else {
                 let (ev, swipe_index) = s::append_swipe(tx, hook, &story, b.target_seq, p.reply_text.clone())?;
+                let ev = keep_making(tx, hook, ev, making, false)?;
                 let ev = save_recall(tx, hook, ev, used, false)?;
                 let payload = serde_json::to_string(&GenerateActionOutcomePayloadV1::SwipeAppended {
                     event_uid: ev.uid.clone(),

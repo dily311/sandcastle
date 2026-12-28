@@ -509,7 +509,7 @@ impl GenerationSnapshot {
             task,
             attempt,
             text,
-            reasoning,
+            making,
             amount,
             usage,
             dispatches,
@@ -536,7 +536,7 @@ impl GenerationSnapshot {
             .record(tx, &self.spec.story_id, &format!("attempt:{attempt}"))
             .map_err(provider_error)?;
         let mut event = event(&self.spec, text, Some(&attempt));
-        let base_meta = reasoning.map(|r| r.keep("{}", false)).transpose()?.unwrap_or_else(|| "{}".into());
+        let base_meta = making.keep("{}", false)?;
         let with_recalled = memory_core::recall::keep_recalled_meta(&base_meta, &self.recall.used_memories)?;
         event.meta_json = (with_recalled != "{}").then_some(with_recalled);
         if self.spec.channel == "scene" && self.spec.speaker_ids.len() > 1 && s::story_host(tx, &self.spec.story_id)?.is_some() {
@@ -602,7 +602,7 @@ struct Completion {
     task: String,
     attempt: String,
     text: String,
-    reasoning: Option<Reasoning>,
+    making: Making,
     amount: i64,
     usage: Option<p::Usage>,
 }
@@ -668,7 +668,7 @@ impl GenerateTaskExecutor {
                 story_id: story.clone(),
                 channel: prepared.snapshot.spec.channel.clone(),
                 mode: "reply".into(),
-                generation_snapshot_json: keep::KeptSnapshot::json(&prepared.snapshot)?,
+                generation_snapshot_json: keep::KeptSnapshot::json(&prepared.snapshot, &prepared.request.model)?,
                 ..Default::default()
             },
         };
@@ -716,7 +716,7 @@ impl GenerateTaskExecutor {
             text,
             dispatches,
             usage,
-            reasoning,
+            making,
             unanswered,
             ..
         } = match generate_once(&*adapter, &prepared, ctx, None, Some(&partial)).await {
@@ -771,7 +771,7 @@ impl GenerateTaskExecutor {
             task: task.id.clone(),
             attempt: ctx.attempt_id.clone(),
             text,
-            reasoning,
+            making,
             amount,
             usage,
         };
@@ -827,7 +827,7 @@ struct Reply {
     text: String,
     dispatches: Vec<tavern::SurfaceDispatch>,
     usage: Option<p::Usage>,
-    reasoning: Option<Reasoning>,
+    making: Making,
     /// The model ended while it was still reasoning. That text was kept as the checkpoint.
     unanswered: bool,
 }
@@ -837,19 +837,50 @@ struct Reasoning {
     text: String,
     ms: u64,
 }
-impl Reasoning {
-    /// Puts it with the event. More of the same reply adds to what was thought for the first part.
+/// Which model wrote a reply, and how long it took where that is known.
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
+struct Written {
+    model: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    ms: Option<u64>,
+}
+/// How a reply came to be. Kept with the event for the person to see, and never sent again.
+#[derive(Clone, Default, serde::Serialize, serde::Deserialize)]
+struct Making {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    reasoning: Option<Reasoning>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    written: Option<Written>,
+}
+impl Making {
+    fn of(meta_json: &str) -> Self {
+        serde_json::from_str(meta_json).unwrap_or_default()
+    }
+    /// Puts it with the event. More of the same reply adds to what the first part took.
     fn keep(self, meta_json: &str, more: bool) -> s::Result<String> {
         let mut meta: serde_json::Map<String, serde_json::Value> = serde_json::from_str(meta_json).map_err(|_| s::INVALID)?;
-        let before = meta.get("reasoning").filter(|_| more);
-        let whole = match before.and_then(|r| serde_json::from_value::<Self>(r.clone()).ok()) {
-            Some(before) => Self {
-                text: ending(&format!("{}\n\n{}", before.text, self.text)).to_owned(),
-                ms: before.ms.saturating_add(self.ms),
-            },
-            None => self,
-        };
-        meta.insert("reasoning".into(), serde_json::to_value(whole).map_err(|_| s::INVALID)?);
+        let before = |key: &str| meta.get(key).filter(|_| more).cloned();
+        let reasoning = self
+            .reasoning
+            .map(|now| match before("reasoning").and_then(|r| serde_json::from_value::<Reasoning>(r).ok()) {
+                Some(before) => Reasoning {
+                    text: ending(&format!("{}\n\n{}", before.text, now.text)).to_owned(),
+                    ms: before.ms.saturating_add(now.ms),
+                },
+                None => now,
+            });
+        let written = self.written.map(|now| {
+            let first = before("written").and_then(|w| serde_json::from_value::<Written>(w).ok()).and_then(|w| w.ms);
+            // The time of a part alone would pass for the time of the whole.
+            let ms = if more { first.zip(now.ms).map(|(a, b)| a.saturating_add(b)) } else { now.ms };
+            Written { ms, ..now }
+        });
+        if let Some(reasoning) = reasoning {
+            meta.insert("reasoning".into(), serde_json::to_value(reasoning).map_err(|_| s::INVALID)?);
+        }
+        if let Some(written) = written {
+            meta.insert("written".into(), serde_json::to_value(written).map_err(|_| s::INVALID)?);
+        }
         Ok(serde_json::Value::Object(meta).to_string())
     }
 }
@@ -859,7 +890,11 @@ pub fn reasoning_of(meta_json: &str) -> Option<String> {
 }
 pub fn reasoning_meta(text: String) -> s::Result<String> {
     let text = ending(&text).to_owned();
-    Reasoning { text, ms: 0 }.keep("{}", false)
+    Making {
+        reasoning: Some(Reasoning { text, ms: 0 }),
+        written: None,
+    }
+    .keep("{}", false)
 }
 const MAX_REASONING_BYTES: usize = 64 * 1024;
 /// Where it led matters more than where it began.
@@ -1013,6 +1048,7 @@ async fn generate_once(
         never = save_while_writing(ctx, unsaved) => match never {},
         never = keep_partial_while_writing(partial, raw_unsaved) => match never {},
     };
+    let took = began.elapsed().as_millis() as u64;
     if let Some(sink) = partial {
         Partial::of(&filter).save(sink).await;
     }
@@ -1035,7 +1071,7 @@ async fn generate_once(
             text: String::new(),
             dispatches: vec![],
             usage,
-            reasoning: None,
+            making: Making::default(),
             unanswered: true,
         }
     };
@@ -1080,7 +1116,13 @@ async fn generate_once(
         text,
         dispatches,
         usage,
-        reasoning,
+        making: Making {
+            reasoning,
+            written: Some(Written {
+                model: prepared.request.model.clone(),
+                ms: Some(took),
+            }),
+        },
         unanswered: false,
     })
 }

@@ -303,7 +303,7 @@ export function createPhase2MockHandlers(
 					kind: "message",
 					actorId: input.narrator ? null : input.speakerIds[0],
 					body: fullText,
-					metaJson: thought ? JSON.stringify({ reasoning: { text: thought, ms: 4000 } }) : undefined,
+					metaJson: JSON.stringify({ ...(thought && { reasoning: { text: thought, ms: 4000 } }), written: { model: input.modelOverride ?? "fake-v1", ms: 9700 } }),
 					audienceIds: input.audienceIds.length > 0 ? input.audienceIds : input.speakerIds,
 				});
 				const outcome: GenerateOutcomePayload = {

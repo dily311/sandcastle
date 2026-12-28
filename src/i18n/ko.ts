@@ -1,4 +1,8 @@
 export const ko = {
+	"entry.model": "{name} 모델이 쓴 답변입니다",
+	"entry.seconds": "{count}초",
+	"entry.minutes": "{minutes}분 {seconds}초",
+	"entry.tookHelp": "답변을 받는 데 걸린 시간입니다",
 	"quick.all": "모두 보기",
 	"story.writeAs": "{name}(으)로 쓰기",
 	"story.stopReading": "읽기 모드 끝내기",

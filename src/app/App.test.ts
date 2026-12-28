@@ -1849,6 +1849,31 @@ describe("앱 뼈대", () => {
 		await waitFor(async () => expect((await transport.commands.appSettingsGetV1()).utilityPrompts.ghostwrite).toBe(first));
 	});
 
+	it("답변 아래에 쓴 모델과 걸린 시간이 보이고, 내 글과 일코 모드에는 보이지 않는다", async () => {
+		const transport = createMockTransport();
+		const say = (kind: string, body: string, written?: object) => transport.commands.storyAppendEventV1({ storyId: "story-root", channel: "scene", kind, actorId: kind === "user" ? "person-me" : "person-yuna", audienceIds: ["person-me", "person-yuna"], body, metaJson: written ? JSON.stringify({ written }) : null });
+		await say("assistant", "비가 그쳤다.", { model: "anthropic/sonnet-5-6", ms: 9712 });
+		await say("assistant", "오래 걸린 답.", { model: "opus-5-6", ms: 65_200 });
+		await say("assistant", "멈춘 답.", { model: "opus-5-6" });
+		await say("assistant", "예전 답.");
+		await say("user", "내가 쓴 글.");
+		const foot = async (body: string) => (await screen.findByText(body)).closest("article")!.querySelector("footer")!;
+		const facts = async (body: string) => [...(await foot(body)).querySelectorAll("[data-part=message-facts]")].map(e => e.textContent?.trim());
+		history.replaceState(null, "", "#/story/story-root");
+		render(App, { transport });
+		expect(await facts("비가 그쳤다.")).toEqual(["sonnet-5-6", "9.7초"]);
+		expect((await foot("비가 그쳤다.")).querySelector("[title*='anthropic/sonnet-5-6']")).not.toBeNull();
+		expect(await facts("오래 걸린 답.")).toEqual(["opus-5-6", "1분 5초"]);
+		expect(await facts("멈춘 답.")).toEqual(["opus-5-6"]);
+		expect(await facts("예전 답.")).toEqual([]);
+		expect(await facts("내가 쓴 글.")).toEqual([]);
+		cleanup();
+		await transport.commands.notifySetSettingsV1({ ...(await transport.commands.notifyGetSettingsV1()), disguiseMode: true });
+		render(App, { transport });
+		await screen.findByText("비가 그쳤다.");
+		await waitFor(async () => expect(await facts("비가 그쳤다.")).toEqual([]));
+	});
+
 	describe("메시지의 모습", () => {
 		async function open(prepare?: (t: ReturnType<typeof createMockTransport>) => Promise<unknown>) {
 			const transport = createMockTransport();

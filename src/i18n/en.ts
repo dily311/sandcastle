@@ -1,6 +1,10 @@
 import type { ko } from "./ko";
 
 export const en: Record<keyof typeof ko, string> = {
+	"entry.model": "Written by {name}",
+	"entry.seconds": "{count}s",
+	"entry.minutes": "{minutes}m {seconds}s",
+	"entry.tookHelp": "How long the reply took",
 	"quick.all": "Show all",
 	"story.writeAs": "Write as {name}",
 	"story.stopReading": "Stop reading",

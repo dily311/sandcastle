@@ -12,7 +12,7 @@
 	import Menu, { type MenuItem } from "$/ui/Menu.svelte";
 	import Markdown from "$/ui/Markdown.svelte";
 	import Picture from "$/ui/Picture.svelte";
-	import { attachmentsOf, thoughtOf } from "./timeline.svelte";
+	import { attachmentsOf, thoughtOf, writtenOf } from "./timeline.svelte";
 	import { paint, rangeOf } from "./passages";
 	import Rendered from "./Rendered.svelte";
 	import Speaker from "./Speaker.svelte";
@@ -27,6 +27,15 @@
 	const name = $derived(actor?.name ?? event.actorName);
 	const pictures = $derived(attachmentsOf(event));
 	const thought = $derived(app.settings?.reasoning.view === "hidden" ? null : thoughtOf(event));
+	/** A disguised story does not say that a model wrote it. */
+	const written = $derived(mine || app.notify?.disguiseMode ? null : writtenOf(event));
+	const took = $derived.by(() => {
+		if (!written || written.ms === null) return null;
+		const seconds = written.ms / 1000;
+		if (seconds < 60) return t("entry.seconds", { count: seconds.toFixed(1) });
+		const whole = Math.round(seconds);
+		return t("entry.minutes", { minutes: String(Math.floor(whole / 60)), seconds: String(whole % 60) });
+	});
 	let draft = $state("");
 	$effect(() => {
 		if (editing) draft = untrack(() => event.body);
@@ -44,7 +53,7 @@
 	/** What is done most often stands beside the menu. */
 	const FIRST = ["copy", "edit", "translate"];
 	const ahead = $derived(items.filter(item => item.icon && FIRST.includes(item.icon)));
-	const written = $derived(Number(event.realAtMs));
+	const writtenAt = $derived(Number(event.realAtMs));
 	let menu = $state<ReturnType<typeof Menu>>();
 	const oncontextmenu = (e: MouseEvent) => menu?.onContext(e);
 </script>
@@ -68,11 +77,13 @@
 {:else}
 	{#snippet marks()}{#if kept}<span class="mark" title={t("entry.bookmarked")}><Icon name="bookmark" small /><span class="sr-only">{t("entry.bookmarked")}</span></span>{/if}{/snippet}
 	{#snippet foot()}
-		{#if app.settings?.messageLook.showTime}<time data-part="message-time" datetime={new Date(written).toISOString()} title={moment(written, language())}>{since(written, language(), now)}</time>{/if}
+		{#if app.settings?.messageLook.showTime}<time data-part="message-time" datetime={new Date(writtenAt).toISOString()} title={moment(writtenAt, language())}>{since(writtenAt, language(), now)}</time>{/if}
+		{#if written}<small class="model" data-part="message-facts" title={t("entry.model", { name: written.model })}><Icon name="model" small />{written.model.split("/").at(-1)}</small>{/if}
 		{#if tokens !== null}<small data-part="message-facts" title={t("entry.tokensHelp")}>{t("entry.tokens", { count: tokens.toLocaleString(language()) })}</small>{/if}
+		{#if took}<small data-part="message-facts" title={t("entry.tookHelp")}>{took}</small>{/if}
 		{#if translation !== null}<span>{t("entry.translated")}</span>{/if}
 	{/snippet}
-	<Speaker person={actor} {name} {number} {mine} {marks} tools={more} foot={app.settings?.messageLook.showTime || tokens !== null || translation !== null ? foot : undefined} class={marked ? "marked" : undefined} data-seq={event.seq} {oncontextmenu}>
+	<Speaker person={actor} {name} {number} {mine} {marks} tools={more} foot={app.settings?.messageLook.showTime || written || tokens !== null || translation !== null ? foot : undefined} class={marked ? "marked" : undefined} data-seq={event.seq} {oncontextmenu}>
 		{#if editing}{@render editor()}
 		{:else}
 			{#if thought}<Thoughts {...thought} />{/if}
@@ -140,6 +151,11 @@
 	}
 	small {
 		font: inherit;
+	}
+	.model {
+		display: inline-flex;
+		align-items: center;
+		gap: var(--space-4);
 	}
 	.pictures {
 		display: flex;

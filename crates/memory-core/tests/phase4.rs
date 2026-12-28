@@ -431,7 +431,7 @@ fn metadata_keeps_extracted_memories_and_pending_reads_across_forks() -> Result<
     assert_ne!(updated.meta_json, original.meta_json);
     assert!(parent_read.unchanged(&tx)? && child_read.unchanged(&tx)?);
     edit(
-        r#"{"reactions":[],"reasoning":{},"recalled":[],"otherReasoning":{},"otherRecalled":{},"otherMemoryUsages":{}}"#,
+        r#"{"reactions":[],"reasoning":{},"written":{},"otherWritten":{},"recalled":[],"otherReasoning":{},"otherRecalled":{},"otherMemoryUsages":{}}"#,
     )?;
     edit("{}")?;
     assert_eq!(s::story(&tx, "s")?.cache_epoch, epoch);

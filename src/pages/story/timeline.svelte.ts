@@ -34,6 +34,12 @@ export function thoughtOf(event: StoryEvent): { text: string; ms: number } | nul
 	return typeof kept?.text === "string" && kept.text ? { text: kept.text, ms: Number(kept.ms) || 0 } : null;
 }
 
+/** Which model wrote it, and how long that took. A stopped reply has no time, and older ones have neither. */
+export function writtenOf(event: StoryEvent): { model: string; ms: number | null } | null {
+	const kept = parse(event.metaJson).written as { model?: unknown; ms?: unknown } | undefined;
+	return typeof kept?.model === "string" && kept.model ? { model: kept.model, ms: typeof kept.ms === "number" ? kept.ms : null } : null;
+}
+
 /** A conversation outside the scene, and who the person talks to there. */
 export interface Room {
 	channel: string;

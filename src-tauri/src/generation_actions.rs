@@ -209,10 +209,12 @@ pub(super) async fn direct(store: &StoryStore, spec: &GenerateActionInputV1) -> 
     })
 }
 
-/// Keeps what was thought with the reply on screen.
-pub(super) fn think(tx: &Tx<'_>, hook: &dyn s::EventMutationHook, ev: s::EventRecord, reasoning: Option<Reasoning>, more: bool) -> s::Result<s::EventRecord> {
-    let Some(reasoning) = reasoning else { return Ok(ev) };
-    let meta = reasoning.keep(&ev.meta_json, more)?;
+/// Keeps how it was made with the reply on screen.
+pub(super) fn keep_making(tx: &Tx<'_>, hook: &dyn s::EventMutationHook, ev: s::EventRecord, making: Making, more: bool) -> s::Result<s::EventRecord> {
+    let meta = making.keep(&ev.meta_json, more)?;
+    if meta == ev.meta_json {
+        return Ok(ev);
+    }
     s::mutate_event(tx, hook, &ev.story_id, ev.seq, s::EventMutation::EditMeta(meta))
 }
 /// A continuation extends the current try. Regeneration starts a fresh one.
@@ -253,7 +255,7 @@ struct Outcome {
     task: String,
     attempt: String,
     text: String,
-    reasoning: Option<Reasoning>,
+    making: Making,
     amount: i64,
     usage: Option<p::Usage>,
     trim_prev_bytes: usize,
@@ -315,7 +317,7 @@ impl GenerateActionExecutor {
                     story_id: spec.story_id.clone(),
                     channel: spec.channel.clone(),
                     mode: if continuing { "continue" } else { "regenerate" }.into(),
-                    generation_snapshot_json: keep::KeptSnapshot::json(&prepared.snapshot)?,
+                    generation_snapshot_json: keep::KeptSnapshot::json(&prepared.snapshot, &prepared.request.model)?,
                     target_binding_json: Some(serde_json::to_string(b).map_err(|_| s::INVALID)?),
                     ..Default::default()
                 },
@@ -357,7 +359,7 @@ impl GenerateActionExecutor {
         let Reply {
             text,
             usage,
-            reasoning,
+            making,
             unanswered,
             trim_prev_bytes,
             dispatches,
@@ -428,7 +430,7 @@ impl GenerateActionExecutor {
             task: task.id.clone(),
             attempt: ctx.attempt_id.clone(),
             text,
-            reasoning,
+            making,
             amount,
             usage,
             trim_prev_bytes,
@@ -512,7 +514,7 @@ fn keep_reply(
         task,
         attempt,
         text,
-        reasoning,
+        making,
         amount,
         trim_prev_bytes,
         dispatches,
@@ -534,7 +536,7 @@ fn keep_reply(
     let continuing = matches!(spec.action, GenerateActionModeV1::Continue { .. });
     if let Some(reason) = reason {
         let mut event = event(&snapshot.spec, text, Some(&attempt));
-        let base_meta = reasoning.map(|r| r.keep("{}", false)).transpose()?.unwrap_or_else(|| "{}".into());
+        let base_meta = making.keep("{}", false)?;
         let with_recalled = memory_core::recall::keep_recalled_meta(&base_meta, &used)?;
         event.meta_json = (with_recalled != "{}").then_some(with_recalled);
         let binding_json = serde_json::to_string(&binding).map_err(|_| s::INVALID)?;
@@ -562,7 +564,7 @@ fn keep_reply(
     let (payload, ev) = if continuing {
         let cur = s::winner(tx, story_id, seq)?;
         let (ev, appended_chars) = continue_reply(tx, hook, story_id, &cur, &text, trim_prev_bytes)?;
-        let ev = think(tx, hook, ev, reasoning, true)?;
+        let ev = keep_making(tx, hook, ev, making, true)?;
         let ev = save_recall(tx, hook, ev, used, true)?;
         (
             GenerateActionOutcomePayloadV1::Continued {
@@ -575,7 +577,7 @@ fn keep_reply(
         )
     } else {
         let (ev, swipe_index) = s::append_swipe(tx, hook, story_id, seq, text)?;
-        let ev = think(tx, hook, ev, reasoning, false)?;
+        let ev = keep_making(tx, hook, ev, making, false)?;
         let ev = save_recall(tx, hook, ev, used, false)?;
         (
             GenerateActionOutcomePayloadV1::SwipeAppended {
