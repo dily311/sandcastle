@@ -304,3 +304,75 @@
 [data-theme='pixel-dusk'] :is([data-region='main'], [data-region='panel']) {
   --color-input-card: var(--color-field);
 }
+
+/* 이야기 카드: 노을 도트 RPG 창과 따뜻한 양피지 편지 */
+[data-theme='pixel-dusk'][data-theme] [data-part='card'] {
+  padding: var(--space-12) var(--space-16);
+  border: 2px solid var(--color-line-strong);
+  border-left: 4px solid var(--tone);
+  border-radius: 0px;
+  background: var(--color-sunken);
+  box-shadow: 4px 4px 0 #161c2380;
+}
+[data-theme='pixel-dusk'][data-theme] [data-part='card'][data-tone='paper'] {
+  border: 2px solid #8e3f20;
+  border-radius: 0px;
+  background: var(--color-quote);
+  box-shadow: 4px 4px 0 #161c2380;
+  color: #141a21;
+  --color-text: #141a21;
+  --color-text-soft: #3c322b;
+  --color-line: #b89872;
+  --color-line-strong: #8e3f20;
+  --color-main: #fdf2e2;
+  --color-sunken: #ead4b4;
+  --color-accent-soft: #ead4b4;
+}
+[data-theme='pixel-dusk'][data-theme] [data-part='card'] [data-part='card'],
+[data-theme='pixel-dusk'][data-theme] [data-part='card'] [data-part='card'][data-tone='paper'] {
+  box-shadow: none;
+}
+[data-theme='pixel-dusk'][data-theme] [data-part='card-badge'] {
+  padding: 2px var(--space-8);
+  border: 2px solid var(--color-line-strong);
+  border-left: 4px solid var(--tone);
+  border-radius: 0px;
+  background: var(--color-main);
+  color: var(--color-text);
+  font-family: var(--font-label);
+}
+[data-theme='pixel-dusk'][data-theme] [data-part='card-bar'] {
+  font-family: var(--font-label);
+}
+[data-theme='pixel-dusk'][data-theme] [data-part='card-progress'] {
+  height: 10px;
+  border: 2px solid var(--color-line-strong);
+  border-radius: 0px;
+  background: var(--color-main);
+}
+[data-theme='pixel-dusk'][data-theme] [data-part='card-progress']::-webkit-progress-bar {
+  background: var(--color-main);
+}
+[data-theme='pixel-dusk'][data-theme] [data-part='card-progress']::-webkit-progress-value {
+  background: var(--tone, var(--color-accent));
+}
+[data-theme='pixel-dusk'][data-theme] [data-part='card-progress']::-moz-progress-bar {
+  background: var(--tone, var(--color-accent));
+}
+[data-theme='pixel-dusk'][data-theme] [data-part='card-divider'] {
+  height: 0;
+  border-top: 2px dashed var(--color-line-strong);
+  background: none;
+}
+[data-theme='pixel-dusk'][data-theme] [data-part='card-choice'] {
+  border: 2px solid var(--color-line-strong);
+  border-radius: 0px;
+  --press-rest: var(--color-main);
+  box-shadow: 2px 2px 0 #161c2380;
+}
+[data-theme='pixel-dusk'][data-theme] [data-part='card-choice'][data-chosen]:disabled {
+  --press-rest: var(--color-accent-soft);
+  border-color: var(--color-accent);
+  box-shadow: none;
+  opacity: 1;
+}

@@ -438,3 +438,108 @@
   --mix-over: 16%;
   --color-input-card: var(--color-field);
 }
+
+/* 이야기 카드: 기차표 조각, 점선 절취선, 타자기 라벨, 네모 체크 선택지 */
+[data-theme^='ticket'][data-theme] [data-part='card'] {
+  position: relative;
+  padding: var(--space-12) var(--space-16);
+  border: 1px solid var(--color-edge);
+  border-left: 3px solid var(--tone);
+  border-radius: 0px;
+  background: var(--paper) 0 0 / 480px var(--color-main);
+  box-shadow: none;
+}
+[data-theme^='ticket'][data-theme] [data-part='card'][data-tone='paper'] {
+  padding: var(--space-16) var(--space-20);
+  border: var(--dash);
+  border-radius: 0px;
+  background: var(--paper) 0 0 / 480px var(--color-quote);
+  box-shadow:
+    inset 0 0 0 3px var(--color-quote),
+    inset 0 0 0 4px var(--color-line);
+  -webkit-mask:
+    radial-gradient(circle at 0 50%, #ffffff00 7px, #000000 7.5px) 0 0 / 51% 100% no-repeat,
+    radial-gradient(circle at 100% 50%, #ffffff00 7px, #000000 7.5px) 100% 0 / 51% 100% no-repeat;
+  mask:
+    radial-gradient(circle at 0 50%, #ffffff00 7px, #000000 7.5px) 0 0 / 51% 100% no-repeat,
+    radial-gradient(circle at 100% 50%, #ffffff00 7px, #000000 7.5px) 100% 0 / 51% 100% no-repeat;
+}
+[data-theme^='ticket'][data-theme] [data-part='card'] [data-part='card'] {
+  padding: var(--space-10) var(--space-12);
+  border-style: dashed;
+  box-shadow: none;
+  -webkit-mask: none;
+  mask: none;
+}
+[data-theme^='ticket'][data-theme] [data-part='card'] [data-part='card'][data-tone='paper'] {
+  padding: var(--space-10) var(--space-12);
+  border: 1px dashed var(--color-edge);
+  box-shadow: none;
+  -webkit-mask: none;
+  mask: none;
+}
+[data-theme^='ticket'][data-theme] [data-part='card-badge'] {
+  padding: 2px var(--space-8);
+  border: 1px solid var(--color-edge);
+  border-left: 3px solid var(--tone);
+  border-radius: 0px;
+  background: var(--color-sunken);
+  color: var(--color-text);
+  font-family: var(--font-type);
+  letter-spacing: 0.02em;
+}
+[data-theme^='ticket'][data-theme] [data-part='card-bar'] {
+  font-family: var(--font-type);
+}
+[data-theme^='ticket'][data-theme] [data-part='card-progress'] {
+  height: 8px;
+  border: 1px solid var(--color-edge);
+  border-radius: 0px;
+  background: var(--color-sunken);
+}
+[data-theme^='ticket'][data-theme] [data-part='card-progress']::-webkit-progress-bar {
+  background: var(--color-sunken);
+}
+[data-theme^='ticket'][data-theme] [data-part='card-progress']::-webkit-progress-value {
+  background: var(--tone, var(--color-accent));
+}
+[data-theme^='ticket'][data-theme] [data-part='card-progress']::-moz-progress-bar {
+  background: var(--tone, var(--color-accent));
+}
+[data-theme^='ticket'][data-theme] [data-part='card-divider'] {
+  height: 0;
+  border-top: var(--dash);
+  background: none;
+}
+[data-theme^='ticket'][data-theme] [data-part='card-choice'] {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: var(--space-8) var(--space-12);
+  border: 1px solid var(--color-edge);
+  border-radius: 0px;
+  --press-rest: var(--color-main);
+  box-shadow: none;
+}
+[data-theme^='ticket'][data-theme] [data-part='card-choice']::after {
+  content: '';
+  flex: none;
+  margin-left: auto;
+  width: 15px;
+  height: 15px;
+  border: 1.5px solid var(--color-text);
+}
+@media (hover: hover) {
+  [data-theme^='ticket'][data-theme] [data-part='card-choice']:hover:not(:disabled)::after {
+    background-color: var(--color-text);
+  }
+}
+[data-theme^='ticket'][data-theme] [data-part='card-choice'][data-chosen]:disabled {
+  --press-rest: var(--color-sunken);
+  border-style: dashed;
+  opacity: 1;
+}
+[data-theme^='ticket'][data-theme] [data-part='card-choice'][data-chosen]:disabled::after {
+  background-color: var(--color-text);
+}

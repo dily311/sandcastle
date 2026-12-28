@@ -903,3 +903,112 @@
 [data-theme='terminal'][data-theme] aside[data-region='panel'] {
   box-shadow: inset 1px 0 0 var(--color-line-strong);
 }
+
+/* ── 이야기 카드: CRT 로그 창, 주사선, 대괄호 배지와 선택지 ── */
+[data-theme='terminal'][data-theme] [data-part='card'] {
+  position: relative;
+  padding: var(--space-12) var(--space-16);
+  border: 1px solid var(--color-line-strong);
+  border-left: 3px solid var(--tone);
+  border-radius: 0px;
+  background: var(--color-sunken);
+  box-shadow: none;
+}
+[data-theme='terminal'][data-theme] [data-part='card']::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background-image: var(--scan);
+  pointer-events: none;
+}
+[data-theme='terminal'][data-theme] [data-part='card'][data-tone='paper'] {
+  border: 1px dashed var(--color-accent);
+  border-radius: 0px;
+  background: var(--color-quote);
+  box-shadow: none;
+}
+[data-theme='terminal'][data-theme] [data-part='card'] [data-part='card'],
+[data-theme='terminal'][data-theme] [data-part='card'] [data-part='card'][data-tone='paper'] {
+  background: var(--color-main);
+}
+[data-theme='terminal'][data-theme] [data-part='card'] [data-part='card']::after {
+  content: none;
+}
+[data-theme='terminal'][data-theme] [data-part='card-badge'] {
+  padding: 0;
+  border-radius: 0px;
+  background: #ffffff00;
+  color: var(--tone, var(--color-accent));
+  font-family: var(--font-small);
+}
+[data-theme='terminal'][data-theme] [data-part='card-badge']::before {
+  content: '[';
+  color: var(--color-text-faint);
+}
+[data-theme='terminal'][data-theme] [data-part='card-badge']::after {
+  content: ']';
+  color: var(--color-text-faint);
+}
+[data-theme='terminal'][data-theme] [data-part='card-bar'] {
+  font-family: var(--font-small);
+}
+[data-theme='terminal'][data-theme] [data-part='card-progress'] {
+  height: 8px;
+  border: 1px solid var(--color-line-strong);
+  border-radius: 0px;
+  background: var(--color-main);
+}
+[data-theme='terminal'][data-theme] [data-part='card-progress']::-webkit-progress-bar {
+  background: var(--color-main);
+}
+[data-theme='terminal'][data-theme] [data-part='card-progress']::-webkit-progress-value {
+  background: var(--tone, var(--color-accent));
+}
+[data-theme='terminal'][data-theme] [data-part='card-progress']::-moz-progress-bar {
+  background: var(--tone, var(--color-accent));
+}
+[data-theme='terminal'][data-theme] [data-part='card-divider'] {
+  height: 0;
+  border-top: 1px dashed var(--color-line-strong);
+  background: none;
+}
+[data-theme='terminal'][data-theme] [data-part='card-choice'] {
+  display: inline-flex;
+  align-items: center;
+  align-self: flex-start;
+  gap: 8px;
+  padding: var(--space-4) 0;
+  border-radius: 0px;
+  --press-rest: #ffffff00;
+  --edge: #ffffff00;
+  box-shadow: none;
+  font-family: var(--font-ui);
+}
+[data-theme='terminal'][data-theme] [data-part='card-choice']::before {
+  content: '[' / '';
+  position: static;
+  color: var(--color-text-faint);
+}
+[data-theme='terminal'][data-theme] [data-part='card-choice']::after {
+  content: ']' / '';
+  color: var(--color-text-faint);
+}
+@media (hover: hover) {
+  [data-theme='terminal'][data-theme] [data-part='card-choice']:hover:not(:disabled)::before,
+  [data-theme='terminal'][data-theme] [data-part='card-choice']:hover:not(:disabled)::after {
+    color: #ffffff;
+  }
+}
+[data-theme='terminal'][data-theme] [data-part='card-choice']:is(:active, :focus-visible):not(:disabled)::before,
+[data-theme='terminal'][data-theme] [data-part='card-choice']:is(:active, :focus-visible):not(:disabled)::after {
+  color: #ffffff;
+}
+[data-theme='terminal'][data-theme] [data-part='card-choice'][data-chosen]:disabled {
+  --press-rest: #ffffff00;
+  color: var(--color-accent);
+  opacity: 1;
+}
+[data-theme='terminal'][data-theme] [data-part='card-choice'][data-chosen]:disabled::before,
+[data-theme='terminal'][data-theme] [data-part='card-choice'][data-chosen]:disabled::after {
+  color: var(--color-accent);
+}

@@ -143,3 +143,76 @@
 [data-theme='swiss'] [data-region='panel'] {
   --color-input-card: var(--color-field);
 }
+
+/* 이야기 카드: 스위스 타이포 격자 — 굵은 윗줄과 날카로운 먹선 */
+[data-theme='swiss'][data-theme] [data-part='card'] {
+  padding: var(--space-12) var(--space-16);
+  border: 1px solid var(--color-text);
+  border-top: 4px solid var(--tone);
+  border-radius: 0px;
+  background: var(--color-main);
+  box-shadow: none;
+}
+[data-theme='swiss'][data-theme] [data-part='card'][data-tone='gray'] {
+  border-top-color: var(--color-text);
+}
+[data-theme='swiss'][data-theme] [data-part='card'][data-tone='paper'] {
+  border: 1px solid var(--color-line-strong);
+  border-block: 2px solid var(--color-text);
+  border-radius: 0px;
+  background: var(--color-sunken);
+  box-shadow: none;
+}
+[data-theme='swiss'][data-theme] [data-part='card'] [data-part='card'] {
+  border-top-width: 2px;
+}
+[data-theme='swiss'][data-theme] [data-part='card-badge'] {
+  padding: 2px var(--space-8);
+  border: 1px solid var(--color-text);
+  border-left: 4px solid var(--tone);
+  border-radius: 0px;
+  background: var(--color-main);
+  color: var(--color-text);
+  font-weight: var(--weight-strong);
+  letter-spacing: 0.02em;
+}
+[data-theme='swiss'][data-theme] [data-part='card-badge'][data-tone='gray'] {
+  border-left: 1px solid var(--color-text);
+  background: var(--color-text);
+  color: var(--color-main);
+}
+[data-theme='swiss'][data-theme] [data-part='card-bar'][data-tone='gray'] {
+  --tone: var(--color-text);
+}
+[data-theme='swiss'][data-theme] [data-part='card-progress'] {
+  height: 8px;
+  border: 1px solid var(--color-text);
+  border-radius: 0px;
+  background: var(--color-sunken);
+}
+[data-theme='swiss'][data-theme] [data-part='card-progress']::-webkit-progress-bar {
+  background: var(--color-sunken);
+}
+[data-theme='swiss'][data-theme] [data-part='card-progress']::-webkit-progress-value {
+  background: var(--tone, var(--color-text));
+}
+[data-theme='swiss'][data-theme] [data-part='card-progress']::-moz-progress-bar {
+  background: var(--tone, var(--color-text));
+}
+[data-theme='swiss'][data-theme] [data-part='card-divider'] {
+  height: 0;
+  border-top: 2px solid var(--color-text);
+  background: none;
+}
+[data-theme='swiss'][data-theme] [data-part='card-choice'] {
+  border: 1px solid var(--color-text);
+  border-radius: 0px;
+  --press-rest: var(--color-main);
+  box-shadow: none;
+}
+[data-theme='swiss'][data-theme] [data-part='card-choice'][data-chosen]:disabled {
+  --press-rest: var(--color-text);
+  --press-ink: var(--color-main);
+  color: var(--color-main);
+  opacity: 1;
+}

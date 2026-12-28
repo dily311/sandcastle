@@ -563,3 +563,92 @@
 [data-theme^='garden'] :is([data-region='nav'], [data-region='panel']) {
   --color-input: var(--color-sunken);
 }
+
+/* 이야기 카드: 전시 입장권 액자, 꽃은 굵은 밑줄, 정원은 오른쪽 바코드 띠 */
+:is([data-theme^='bloom'], [data-theme^='garden'])[data-theme] [data-part='card'] {
+  position: relative;
+  padding: var(--space-12) var(--space-16);
+  border: var(--rule);
+  border-left: 4px solid var(--tone);
+  border-radius: 0px;
+  background: var(--color-main);
+  box-shadow: none;
+}
+:is([data-theme^='bloom'], [data-theme^='garden'])[data-theme] [data-part='card'][data-tone='paper'] {
+  border: var(--rule);
+  border-radius: 0px;
+  background: var(--color-sunken);
+  box-shadow: none;
+}
+[data-theme^='bloom'][data-theme] [data-part='card'],
+[data-theme^='bloom'][data-theme] [data-part='card'][data-tone='paper'] {
+  border-bottom: 4px solid var(--color-text);
+}
+[data-theme^='bloom'][data-theme] [data-part='card'] [data-part='card'],
+[data-theme^='bloom'][data-theme] [data-part='card'] [data-part='card'][data-tone='paper'] {
+  border-bottom: var(--rule);
+}
+[data-theme^='garden'][data-theme] [data-part='card'][data-tone='paper'] {
+  padding-right: 44px;
+}
+[data-theme^='garden'][data-theme] [data-part='card'][data-tone='paper']::after {
+  content: '';
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  bottom: 10px;
+  width: 22px;
+  padding-left: 6px;
+  border-left: var(--rule);
+  background-image: linear-gradient(var(--bars));
+  background-size: 100% 82px;
+  background-clip: content-box;
+  color: var(--color-text);
+  pointer-events: none;
+}
+[data-theme^='garden'][data-theme] [data-part='card'] [data-part='card'][data-tone='paper'] {
+  padding-right: var(--space-16);
+}
+[data-theme^='garden'][data-theme] [data-part='card'] [data-part='card'][data-tone='paper']::after {
+  content: none;
+}
+:is([data-theme^='bloom'], [data-theme^='garden'])[data-theme] [data-part='card-badge'] {
+  padding: 2px var(--space-8);
+  border: var(--rule);
+  border-left: 3px solid var(--tone);
+  border-radius: 0px;
+  background: var(--color-sunken);
+  color: var(--color-text);
+}
+:is([data-theme^='bloom'], [data-theme^='garden'])[data-theme] [data-part='card-progress'] {
+  height: 8px;
+  border: var(--rule);
+  border-radius: 0px;
+  background: var(--color-sunken);
+}
+:is([data-theme^='bloom'], [data-theme^='garden'])[data-theme] [data-part='card-progress']::-webkit-progress-bar {
+  background: var(--color-sunken);
+}
+:is([data-theme^='bloom'], [data-theme^='garden'])[data-theme] [data-part='card-progress']::-webkit-progress-value {
+  background: var(--tone, var(--color-accent));
+}
+:is([data-theme^='bloom'], [data-theme^='garden'])[data-theme] [data-part='card-progress']::-moz-progress-bar {
+  background: var(--tone, var(--color-accent));
+}
+:is([data-theme^='bloom'], [data-theme^='garden'])[data-theme] [data-part='card-divider'] {
+  height: 0;
+  border-top: var(--rule);
+  background: none;
+}
+:is([data-theme^='bloom'], [data-theme^='garden'])[data-theme] [data-part='card-choice'] {
+  border: var(--rule);
+  border-radius: 0px;
+  --press-rest: var(--color-main);
+  box-shadow: none;
+}
+:is([data-theme^='bloom'], [data-theme^='garden'])[data-theme] [data-part='card-choice'][data-chosen]:disabled {
+  --press-rest: var(--color-selected);
+  --press-ink: var(--color-on-selected);
+  color: var(--color-on-selected);
+  opacity: 1;
+}

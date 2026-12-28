@@ -260,3 +260,86 @@
   --color-input: #34423a;
   --color-input-card: #34423a;
 }
+
+/* 이야기 카드: 레트로 던전 RPG 이중 테두리 창과 양피지 문서 */
+[data-theme='pixel-dungeon'][data-theme] [data-part='card'] {
+  padding: var(--space-16);
+  border: 3px solid var(--color-line-strong);
+  border-left: 4px solid var(--tone);
+  border-radius: var(--radius-card);
+  background: var(--color-main);
+  box-shadow:
+    inset 0 0 0 2px var(--color-main),
+    inset 0 0 0 4px var(--color-line);
+}
+[data-theme='pixel-dungeon'][data-theme] [data-part='card'][data-tone='paper'] {
+  border: 3px solid #5a6b54;
+  border-radius: var(--radius-card);
+  background: var(--color-quote);
+  box-shadow:
+    inset 0 0 0 2px var(--color-quote),
+    inset 0 0 0 4px #87946a;
+  color: #1d2722;
+  --color-text: #1d2722;
+  --color-text-soft: #364531;
+  --color-line: #5a6b54;
+  --color-line-strong: #5a6b54;
+  --color-main: #ebefc9;
+  --color-sunken: #d2d7a9;
+  --color-accent-soft: #d2d7a9;
+}
+[data-theme='pixel-dungeon'][data-theme] [data-part='card'] [data-part='card'] {
+  padding: var(--space-12);
+  border-width: 2px;
+  border-left-width: 4px;
+  box-shadow: none;
+}
+[data-theme='pixel-dungeon'][data-theme] [data-part='card'] [data-part='card'][data-tone='paper'] {
+  padding: var(--space-12);
+  border-width: 2px;
+  box-shadow: none;
+}
+[data-theme='pixel-dungeon'][data-theme] [data-part='card-badge'] {
+  padding: 2px var(--space-8);
+  border: 2px solid var(--color-line-strong);
+  border-left: 4px solid var(--tone);
+  border-radius: 0px;
+  background: var(--color-sunken);
+  color: var(--color-text);
+  font-family: var(--font-ui);
+}
+[data-theme='pixel-dungeon'][data-theme] [data-part='card-bar'] {
+  font-family: var(--font-ui);
+}
+[data-theme='pixel-dungeon'][data-theme] [data-part='card-progress'] {
+  height: 10px;
+  border: 2px solid var(--color-line-strong);
+  border-radius: 0px;
+  background: var(--color-sunken);
+}
+[data-theme='pixel-dungeon'][data-theme] [data-part='card-progress']::-webkit-progress-bar {
+  background: var(--color-sunken);
+}
+[data-theme='pixel-dungeon'][data-theme] [data-part='card-progress']::-webkit-progress-value {
+  background: var(--tone, var(--color-accent));
+}
+[data-theme='pixel-dungeon'][data-theme] [data-part='card-progress']::-moz-progress-bar {
+  background: var(--tone, var(--color-accent));
+}
+[data-theme='pixel-dungeon'][data-theme] [data-part='card-divider'] {
+  height: 0;
+  border-top: 2px dashed var(--color-line-strong);
+  background: none;
+}
+[data-theme='pixel-dungeon'][data-theme] [data-part='card-choice'] {
+  border: 3px solid var(--color-line);
+  border-radius: var(--radius-card);
+  --press-rest: var(--color-sunken);
+  box-shadow: none;
+  font-family: var(--font-ui);
+}
+[data-theme='pixel-dungeon'][data-theme] [data-part='card-choice'][data-chosen]:disabled {
+  --press-rest: var(--color-accent-soft);
+  border-color: var(--color-line-strong);
+  opacity: 1;
+}

@@ -58,20 +58,25 @@
 				{/each}
 			{/if}
 		{:else if kind === "box"}
-			<div class="box {toneOf(props.tone)}">{@render draw(children)}</div>
+			{@const tone = toneOf(props.tone)}
+			<div class="box {tone}" data-part="card" data-tone={tone}>{@render draw(children)}</div>
 		{:else if kind === "row"}
-			<div class="row" class:center={props.align === "center"} class:end={props.align === "end"}>{@render draw(children)}</div>
+			<div class="row" data-part="card-row" class:center={props.align === "center"} class:end={props.align === "end"}>{@render draw(children)}</div>
 		{:else if kind === "text"}
-			<span class="words" class:bold={"bold" in props && props.bold !== "false"} class:italic={"italic" in props && props.italic !== "false"} class:muted={"muted" in props && props.muted !== "false"} class:small={props.size === "small"} class:large={props.size === "large"} class:center={props.align === "center"} class:end={props.align === "end"}>{text}{@render draw(children)}</span>
+			<span class="words" data-part="card-text" class:bold={"bold" in props && props.bold !== "false"} class:italic={"italic" in props && props.italic !== "false"} class:muted={"muted" in props && props.muted !== "false"} class:small={props.size === "small"} class:large={props.size === "large"} class:center={props.align === "center"} class:end={props.align === "end"}>{text}{@render draw(children)}</span>
 		{:else if kind === "image"}
 			{@const sha = pictureOf(props.label)}
-			{#if sha}<div class="picture"><Picture sha256={sha} /></div>{:else if props.alt}<span class="words muted">{props.alt}</span>{/if}
+			{#if sha}<div class="picture" data-part="card-image"><Picture sha256={sha} /></div>{:else if props.alt}<span class="words muted" data-part="card-image">{props.alt}</span>{/if}
 		{:else if kind === "badge"}
-			{#if text}<span class="badge {toneOf(props.tone)}">{text}</span>{/if}
+			{#if text}
+				{@const tone = toneOf(props.tone)}
+				<span class="badge {tone}" data-part="card-badge" data-tone={tone}>{text}</span>
+			{/if}
 		{:else if kind === "bar"}
-			<div class="bar {toneOf(props.tone)}"><span>{props.label}</span><span>{props.value} / {props.max || 100}</span><progress max="100" value={share(props)} aria-label={props.label}></progress></div>
+			{@const tone = toneOf(props.tone)}
+			<div class="bar {tone}" data-part="card-bar" data-tone={tone}><span>{props.label}</span><span>{props.value} / {props.max || 100}</span><progress data-part="card-progress" max="100" value={share(props)} aria-label={props.label}></progress></div>
 		{:else if kind === "divider"}
-			<hr />
+			<hr data-part="card-divider" />
 		{:else if kind === "speech"}
 			{@const speaker = app.person(props.personId)}
 			{@const mood = moodOf(speaker, props.mood)}
@@ -80,7 +85,7 @@
 				<div><b>{props.name}{#if props.mood}<small>{props.mood}</small>{/if}</b>{@render draw(children)}</div>
 			</div>
 		{:else if kind === "choice" && (onchoose || chosen === null || chosen === text)}
-			<button type="button" class="choice sc-press sc-edge" class:chosen={chosen === text} disabled={!onchoose} onclick={() => onchoose?.(text)}>{#if children.length}{@render draw(children)}{:else}{text}{/if}</button>
+			<button type="button" class="choice sc-press sc-edge" data-part="card-choice" data-chosen={chosen === text ? "" : undefined} class:chosen={chosen === text} disabled={!onchoose} onclick={() => onchoose?.(text)}>{#if children.length}{@render draw(children)}{:else}{text}{/if}</button>
 		{/if}
 	{/each}
 {/snippet}
