@@ -15,6 +15,7 @@
 	import Phone from "./side/Phone.svelte";
 	import Pictures from "./side/Pictures.svelte";
 	import Status from "./side/Status.svelte";
+	import StoryScripts from "./side/StoryScripts.svelte";
 	import Branches from "./side/Branches.svelte";
 	import { useApp } from "./state.svelte";
 
@@ -33,6 +34,7 @@
 		{ id: "agent", icon: "ask", view: Agent },
 		{ id: "pictures", icon: "image", view: Pictures },
 		{ id: "appearance", icon: "theme", view: Appearance },
+		{ id: "scripts", icon: "bolt", view: StoryScripts },
 	] as const;
 	type Tab = (typeof all)[number]["id"];
 	const tab = $derived<Tab>(all.find(one => one.id === app.panel)?.id ?? "overview");
@@ -90,7 +92,7 @@
 	<div class="content" role="tabpanel" id="{id}-panel" aria-labelledby="{id}-{tab}">
 		<!-- Another persona reads every panel anew: nothing shown for the one before stays. -->
 		{#key `${story.id}:${app.personaEpoch}`}
-			{#if tab === "phone"}<Phone {story} bare={layout.narrow} />{:else if Current}<Current {story} />{:else}<Overview {story} onpreset={() => (app.panel = "context")} />{/if}
+			{#if tab === "phone"}<Phone {story} bare={layout.narrow} />{:else if Current}<Current {story} />{:else}<Overview {story} onpreset={() => (app.panel = "context")} onscripts={() => (app.panel = "scripts")} />{/if}
 		{/key}
 	</div>
 </aside>

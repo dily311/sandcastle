@@ -129,26 +129,73 @@ export function createScriptsMockHandlers(
 			const runs = stateOf(input.storyId).runs.filter(r => !input.channel || r.channel === input.channel);
 			return structuredClone(runs.slice(0, input.limit));
 		},
-		userScriptTestRunV1: async (_input: UserScriptTestRunInputV1_Deserialize): Promise<UserScriptExecutionV1_Serialize> => {
+		userScriptTestRunV1: async (input: UserScriptTestRunInputV1_Deserialize): Promise<UserScriptExecutionV1_Serialize> => {
 			requireStoryReady();
+			const vars = input.vars ?? {};
+			const hpBefore = typeof vars["체력"] === "number" ? vars["체력"] : 40;
+			const hasAdd40 = (input.data?.code ?? "").includes("40");
+			const hpAfter = hasAdd40 ? Math.min(100, hpBefore + 40) : hpBefore;
+			const variables =
+				hasAdd40
+					? [{ key: "체력", before: hpBefore, after: hpAfter }]
+					: [];
 			return {
-				results: [],
-				variables: [],
+				results: [
+					{
+						scriptId: input.scriptId ?? "preview",
+						status: "ok",
+						durationMs: 1,
+						effects: hasAdd40 ? [{ type: "set", key: "체력", value: hpAfter }] : [],
+						promptBytes: 0,
+						reason: null,
+					},
+				],
+				variables,
 				promptPreview: "",
 				promptBytes: 0,
 				estimatedTokens: 0,
-				durationMs: 0,
+				durationMs: 1,
 			};
 		},
-		userScriptRunManualV1: async (_input: UserScriptRunManualInputV1): Promise<UserScriptExecutionV1_Serialize> => {
+		userScriptRunManualV1: async (input: UserScriptRunManualInputV1): Promise<UserScriptExecutionV1_Serialize> => {
 			requireStoryReady();
+			const state = stateOf(input.storyId);
+			const item = state.scripts.get(input.scriptId);
+			if (!item) throw { code: "LIBRARY_ITEM_NOT_FOUND", message: "Script not found" };
+			if (!item.approved) throw { code: "SCRIPT_UNAPPROVED", message: "Script not approved" };
+			const run: UserScriptRunV1_Serialize = {
+				id: `mock-run-${++serial}`,
+				storyId: input.storyId,
+				scriptId: item.id,
+				logicalScriptId: item.data.logicalId,
+				scriptVersion: item.currentSha256.slice(0, 16),
+				hook: "manual",
+				channel: input.channel,
+				triggerKey: `manual:${serial}`,
+				causeSeq: null,
+				status: "ok",
+				durationMs: "1",
+				summaryJson: "{}",
+				createdAtMs: String(Date.now()),
+			};
+			state.runs.unshift(run);
+			item.lastRun = run;
 			return {
-				results: [],
+				results: [
+					{
+						scriptId: item.id,
+						status: "ok",
+						durationMs: 1,
+						effects: [],
+						promptBytes: 0,
+						reason: null,
+					},
+				],
 				variables: [],
 				promptPreview: "",
 				promptBytes: 0,
 				estimatedTokens: 0,
-				durationMs: 0,
+				durationMs: 1,
 			};
 		},
 		userScriptBeforeSendV1: async (_input: UserScriptBeforeSendInputV1): Promise<UserScriptBeforeSendResultV1_Serialize> => {

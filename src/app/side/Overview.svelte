@@ -26,7 +26,7 @@
 	import RegexGroup from "./RegexGroup.svelte";
 	import { blank, scriptsOf } from "./regexes";
 
-	let { story, onpreset }: { story: Story; onpreset: () => void } = $props();
+	let { story, onpreset, onscripts = () => {} }: { story: Story; onpreset: () => void; onscripts?: () => void } = $props();
 	const app = useApp();
 	const { library, providers } = app;
 	const choice = $derived(app.generation(story.id));
@@ -203,6 +203,12 @@
 		{#each cast as person (person.id)}
 			<Button onclick={() => (adding = person.id)}><Icon name="plus" small />{t("side.addRegex", { name: person.name })}</Button>
 		{/each}
+	</section>
+	<hr />
+	<section>
+		<h2>{t("storyScripts.title")}</h2>
+		<p class="note">{t("storyScripts.help")}</p>
+		<Button onclick={onscripts}><Icon name="bolt" small />{t("storyScripts.manage")}</Button>
 	</section>
 	<hr />
 	<section>
