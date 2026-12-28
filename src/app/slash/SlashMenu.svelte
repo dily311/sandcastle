@@ -1,35 +1,39 @@
 <script lang="ts">
 	import { t } from "$/i18n/index.svelte";
+	import Icon from "$/ui/Icon.svelte";
+	import type { suggest } from "./commands";
 
 	/** Commands that fit what is typed. The field keeps the focus and passes its keys on. */
-	let { options, at, onpick }: { options: { name: string; about: string }[]; at: number; onpick: (name: string) => void } = $props();
+	let { options, at, onpick }: { options: ReturnType<typeof suggest>; at: number; onpick: (name: string) => void } = $props();
 	const see = (on: boolean) => (row: HTMLElement) => void (on && row.scrollIntoView?.({ block: "nearest" }));
 </script>
 
 <ul role="listbox" aria-label={t("slash.list")}>
-	{#each options as option, i (option.name)}
+	{#each options as { name, icon, about }, i (name)}
 		<!-- svelte-ignore a11y_click_events_have_key_events -->
-		<li role="option" tabindex="-1" aria-selected={i === at} {@attach see(i === at)} onpointerdown={e => e.preventDefault()} onclick={() => onpick(option.name)}><b>/{option.name}</b><span>{option.about}</span></li>
+		<li role="option" tabindex="-1" aria-selected={i === at} {@attach see(i === at)} onpointerdown={e => e.preventDefault()} onclick={() => onpick(name)}><Icon name={icon} /><b>{name}</b><span>{about}</span></li>
 	{/each}
 </ul>
 
 <style>
 	ul {
-		max-height: 15rem;
-		margin: 0 0 var(--space-8);
-		padding: var(--space-4);
+		max-height: min(22rem, 50vh);
+		margin: 0;
+		padding: var(--space-6);
 		overflow-y: auto;
-		border-radius: var(--radius-control);
+		border-radius: var(--radius-card);
 		background: var(--color-popover);
 		box-shadow: var(--shadow-popover);
 		list-style: none;
+		scrollbar-width: thin;
 	}
 	li {
 		display: flex;
-		align-items: baseline;
-		gap: var(--space-12);
-		padding: var(--space-6) var(--space-12);
-		border-radius: var(--radius-small);
+		align-items: center;
+		gap: var(--space-10);
+		min-height: var(--height-row);
+		padding: var(--space-6) var(--space-10);
+		border-radius: var(--radius-control);
 		font: var(--text-body);
 		cursor: pointer;
 	}
@@ -38,11 +42,13 @@
 		background-image: linear-gradient(var(--color-hover) 0 0);
 	}
 	b {
-		flex: 0 0 6.5rem;
-		font-weight: var(--weight-medium);
+		flex: none;
+		font: var(--text-body-strong);
 	}
 	span {
-		min-width: 0;
-		color: var(--color-text-soft);
+		overflow: hidden;
+		color: var(--color-text-faint);
+		text-overflow: ellipsis;
+		white-space: nowrap;
 	}
 </style>

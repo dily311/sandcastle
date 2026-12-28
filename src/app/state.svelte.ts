@@ -73,6 +73,7 @@ export function createApp(transport: TaskTransport) {
 	const frame = createFrame(transport.window);
 	const providers = createProviders(commands);
 	const pictures = createPictures(commands, () => personaEpoch);
+	const agents = new SvelteMap<string, string>();
 	const imports = createImports(transport, () => Promise.all([load(), library.load()]));
 	const library = createLibrary(commands);
 	const fonts = createFonts(library, pictures);
@@ -895,6 +896,12 @@ export function createApp(transport: TaskTransport) {
 		},
 		set panel(next: string) {
 			panel = next;
+		},
+		/** Stories whose page shows the talk with the agent, each with a question to ask at once. */
+		agents,
+		openAgent(story: string, question = "") {
+			agents.set(story, question);
+			router.closeDrawer();
 		},
 		openPanel(next: string) {
 			panel = next;

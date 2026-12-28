@@ -1,4 +1,6 @@
 <script lang="ts">
+	import { drop } from "$/app/drop";
+	import { ACCEPT } from "$/app/imports.svelte";
 	import type { PersonRecordV1_Serialize as Person } from "$/lib/bindings";
 	import { cardText, isFavorite, tagsOf } from "$/app/people";
 	import { byName } from "$/app/listing.svelte";
@@ -51,8 +53,8 @@
 	];
 	const busy = $derived(app.imports.now !== null);
 
-	async function importCards() {
-		const made = await app.imports.run(true);
+	async function importCards(given?: File[]) {
+		const made = await app.imports.run(true, given);
 		if (made?.people.length === 1 && !app.imports.report) app.router.go({ page: "characters", id: made.people[0] });
 	}
 	async function create() {
@@ -64,11 +66,11 @@
 {#if person}
 	{#key person.id}{#if edit || person.kind !== "character"}<PersonPage {person} />{:else}<CharacterPage {person} />{/if}{/key}
 {:else}
-	<Page>
+	<Page drop={page === "characters" && drop(ACCEPT, importCards, { over: "[data-region=main]" })}>
 		<ListTools search={t("people.search")} bind:query {shape} {settings} changed={only !== ""}>
 			{#snippet end()}
 				{#if page === "characters"}
-					<Menu icon="plus" label={t("people.add")} items={[{ label: t("people.newCharacter"), icon: "plus", run: create }, { label: t(busy ? "people.importing" : "people.import"), icon: "download", disabled: busy, run: importCards }]} />
+					<Menu icon="plus" label={t("people.add")} items={[{ label: t("people.newCharacter"), icon: "plus", run: create }, { label: t(busy ? "people.importing" : "people.import"), icon: "download", disabled: busy, run: () => importCards() }]} />
 				{:else}<IconButton icon="plus" label={t("people.newPersona")} onclick={create} />{/if}
 			{/snippet}
 		</ListTools>
@@ -86,7 +88,7 @@
 										e.preventDefault();
 										app.router.go({ page, id: p.id });
 									}}>{p.name}</a
-								>{#if p.id === app.persona?.id && page === "personas"} <small>{t("providers.default")}</small>{/if}
+								>{#if p.id === app.persona?.id && page === "personas"} <span class="badge">{t("providers.default")}</span>{/if}
 							</h3>
 							<span class:loved={isFavorite(p)}>
 								<IconButton icon="heart" label={t(isFavorite(p) ? "people.unfavoriteOf" : "people.favoriteOf", { name: p.name })} aria-pressed={isFavorite(p)} onclick={() => app.favor(p.id, !isFavorite(p))} />
@@ -98,7 +100,7 @@
 				{/each}
 			</ul>
 		{:else if app.loaded}
-			<EmptyState title={t(all.length ? "common.noMatch" : page === "characters" ? "people.noCharacters" : "people.noPersonas")} body={all.length ? undefined : t(page === "characters" ? "people.noCharactersBody" : "people.noPersonasBody")} />
+			<EmptyState icon={all.length ? "search" : page === "characters" ? "characters" : "person"} title={t(all.length ? "common.noMatch" : page === "characters" ? "people.noCharacters" : "people.noPersonas")} body={all.length ? undefined : t(page === "characters" ? "people.noCharactersBody" : "people.noPersonasBody")} />
 		{/if}
 	</Page>
 {/if}
@@ -192,17 +194,27 @@
 		background: var(--color-card);
 		font: var(--text-page);
 	}
-	.personas .picture {
-		aspect-ratio: 1;
+	.title .badge {
+		flex: none;
+		margin: 0;
+		padding: var(--space-2) var(--space-6);
+		border-radius: var(--radius-small);
+		background: var(--color-accent-soft);
+		font: var(--text-caption-medium);
 	}
 	li:hover .picture {
 		opacity: var(--opacity-hover);
 	}
 	h3 {
+		display: flex;
 		flex: 1;
+		align-items: center;
+		gap: var(--space-6);
 		min-width: 0;
-		overflow: hidden;
 		font: var(--text-body-medium);
+	}
+	h3 > a {
+		overflow: hidden;
 		text-overflow: ellipsis;
 		white-space: nowrap;
 	}
@@ -214,9 +226,5 @@
 		-webkit-box-orient: vertical;
 		-webkit-line-clamp: 1;
 		line-clamp: 1;
-	}
-	h3 small {
-		color: var(--color-text-faint);
-		font: var(--text-caption);
 	}
 </style>

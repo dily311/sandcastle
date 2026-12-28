@@ -1,4 +1,9 @@
 export const ko = {
+	"drop.none": "여기에 넣을 수 있는 파일이 아닙니다.",
+	"library.emptyPack": "위의 더하기 버튼으로 만드세요.",
+	"slash.do.agent": "에이전트에게 이야기에 대해 묻기: 질문",
+	"agent.back": "이야기로 돌아가기",
+	"library.emptyBody": "위의 더하기 버튼으로 만들거나, 파일을 여기에 끌어다 놓으세요.",
 	"settings.styles": "그림체",
 	"settings.styles.words": "그림체 화풍 이미지 그림 예시 art style image example",
 	"styles.new": "새 그림체",

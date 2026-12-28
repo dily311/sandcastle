@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { drop } from "$/app/drop";
 	import { untrack } from "svelte";
 	import { pick } from "$/app/files";
 	import { cardText, greetingsOf, isFavorite, tagsOf, withCard, type CardField } from "$/app/people";
@@ -40,8 +41,8 @@
 		const [first = "", ...rest] = greetings.filter(text => text.trim());
 		return app.savePerson(person.id, { cardJson: withCard(person, { first_mes: first, alternate_greetings: rest }) });
 	}
-	async function changePicture() {
-		const [file] = await pick("image/*", false);
+	async function changePicture(given?: File[]) {
+		const [file] = given ?? (await pick("image/*", false));
 		if (file) await app.setAvatar(person.id, file);
 	}
 </script>
@@ -61,7 +62,7 @@
 	<Contents start label={t("side.chapters")} {titles}>
 		{#snippet index()}
 			<div class="face">
-				<button type="button" class="picture" aria-label={t("people.picture")} title={t("people.picture")} onclick={changePicture}><Portrait {person} /></button>
+				<button type="button" class="picture" aria-label={t("people.picture")} title={t("people.picture")} onclick={() => changePicture()} {@attach drop("image/*", changePicture, { over: "[data-region=main]", one: true })}><Portrait {person} /></button>
 				{#if !isCharacter}<Button disabled={app.persona?.id === person.id} onclick={() => app.change({ defaultPersonaId: person.id })}>{t(app.persona?.id === person.id ? "people.isDefault" : "providers.makeDefault")}</Button>{/if}
 			</div>
 		{/snippet}

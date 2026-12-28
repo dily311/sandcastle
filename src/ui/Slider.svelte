@@ -76,7 +76,9 @@
 	.value::-webkit-inner-spin-button {
 		display: none;
 	}
+	/* The icon ends where the track ends. */
 	.slider > :global(button) {
+		margin-right: calc(var(--space-2) - var(--bleed-icon));
 		--height-control: var(--height-pill);
 	}
 	.track {

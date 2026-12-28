@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { drop } from "$/app/drop";
 	import { type Dress, isBuiltIn, themes, wornId } from "$/app/appearance.svelte";
 	import { pick, saveFile } from "$/app/files";
 	import { useApp } from "$/app/state.svelte";
@@ -28,8 +29,8 @@
 		const made = await app.addTheme(t("theme.new"), contentOf(themes()[0]));
 		if (made) edit(made.id);
 	}
-	async function bring() {
-		const [file] = await pick(".json", false);
+	async function bring(given?: File[]) {
+		const [file] = given ?? (await pick(".json", false));
 		if (!file) return;
 		const read = themeFrom(await file.text());
 		if (!read) return showError(t("error.import", { file: file.name }), t("theme.notATheme"));
@@ -55,8 +56,8 @@
 	}
 </script>
 
-<Section title={t("settings.gallery")}>
-	{#snippet actions()}<Button onclick={bring}>{t("side.fromFile")}</Button><Button look="primary" onclick={create}><Icon name="plus" small />{t("theme.new")}</Button>{/snippet}
+<Section title={t("settings.gallery")} drop={drop(".json", bring, { over: "[data-region=main]", one: true })}>
+	{#snippet actions()}<Button onclick={() => bring()}>{t("side.fromFile")}</Button><Button look="primary" onclick={create}><Icon name="plus" small />{t("theme.new")}</Button>{/snippet}
 	{#if app.settings}
 		{#if app.notify?.disguiseMode}<p>{t("theme.disguised")}</p>{/if}
 		<ThemeGallery value={wornId(app.settings.theme)} {menu} onchange={theme => app.change({ theme })} />

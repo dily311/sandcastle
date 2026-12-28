@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { drop } from "$/app/drop";
 	import { untrack } from "svelte";
 	import type { AppSettingsV1_Serialize as Settings, LibraryItemV1_Serialize as Item } from "$/lib/bindings";
 	import { pick, stage } from "$/app/files";
@@ -35,8 +36,9 @@
 	let busy = $state(false);
 	$effect(() => void library.load().catch(error => showError(t("error.load"), error)));
 
-	async function add() {
-		const files = await pick(".ttf,.otf,.woff,.woff2,.zip", true);
+	const ACCEPT = ".ttf,.otf,.woff,.woff2,.zip";
+	async function add(given?: File[]) {
+		const files = given ?? (await pick(ACCEPT, true));
 		if (!files.length) return;
 		busy = true;
 		try {
@@ -67,7 +69,7 @@
 	{#each fonts as font (font.id)}
 		<div class="font"><span>{font.name}</span><IconButton icon="close" label={t("side.delete", { name: font.name })} onclick={() => remove(font)} /></div>
 	{/each}
-	<div class="add"><Button disabled={busy} onclick={add}><Icon name="plus" small />{t(busy ? "people.importing" : "fonts.add")}</Button></div>
+	<div class="add" {@attach drop(ACCEPT, add, { over: "[data-region=main]" })}><Button disabled={busy} onclick={() => add()}><Icon name="plus" small />{t(busy ? "people.importing" : "fonts.add")}</Button></div>
 </Group>
 
 <style>

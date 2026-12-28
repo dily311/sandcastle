@@ -118,14 +118,24 @@ describe("옆 패널", () => {
 		await fireEvent.click(side.getByRole("tab", { name: tab }));
 		return { ...opened, side };
 	}
+	/** Types the command in the field of the story, which gives its place to the agent. */
+	async function agent(transport = createMockTransport(), words = "/agent") {
+		const opened = await open("#/story/story-root", transport);
+		const field = await opened.main.findByRole("textbox", { name: "다음에 무슨 일이 일어날까요?" });
+		await opened.main.findByText(/meet at the bookstore/);
+		await fireEvent.input(field, { target: { value: words } });
+		await fireEvent.submit(field.closest("form")!);
+		await opened.main.findByRole("log", { name: "에이전트" });
+		return opened;
+	}
 	it("에이전트에게 물으면 답이 남고, 이야기에는 들어가지 않는다", async () => {
-		const { transport, side } = await panel("에이전트");
+		const { transport, main } = await agent();
 		const events = async () => (await transport.commands.storyTimelinePageV1({ storyId: "story-root" })).events.length;
 		const before = await events();
 		const asked = vi.spyOn(transport.commands, "asideGenerateV1");
-		await fireEvent.input(side.getByRole("textbox", { name: "질문하기" }), { target: { value: "서점은 어디야?" } });
-		await fireEvent.click(side.getByRole("button", { name: "보내기" }));
-		expect(await side.findByText(/부탁한 글/)).toBeInTheDocument();
+		await fireEvent.input(main.getByRole("textbox", { name: "질문하기" }), { target: { value: "서점은 어디야?" } });
+		await fireEvent.click(main.getByRole("button", { name: "보내기" }));
+		expect(await main.findByText(/부탁한 글/)).toBeInTheDocument();
 		expect(asked).toHaveBeenCalledTimes(1);
 		expect(asked.mock.calls[0][0]).toMatchObject({ withStory: true, system: "Answer about the story, apart from it." });
 		expect(asked.mock.calls[0][0].request).toContain("[Question]\n서점은 어디야?");
@@ -137,15 +147,42 @@ describe("옆 패널", () => {
 	it("답을 받지 못하면 알리고, 다시 누를 때만 다시 묻는다", async () => {
 		const transport = createMockTransport();
 		const asked = vi.spyOn(transport.commands, "asideGenerateV1").mockRejectedValueOnce({ code: "X", message: "" });
-		const { side } = await panel("에이전트", transport);
-		await fireEvent.input(side.getByRole("textbox", { name: "질문하기" }), { target: { value: "누가 왔어?" } });
-		await fireEvent.click(side.getByRole("button", { name: "보내기" }));
-		const alert = within(await side.findByRole("alert"));
+		const { main } = await agent(transport);
+		await fireEvent.input(main.getByRole("textbox", { name: "질문하기" }), { target: { value: "누가 왔어?" } });
+		await fireEvent.click(main.getByRole("button", { name: "보내기" }));
+		const alert = within(await main.findByRole("alert"));
 		expect(asked).toHaveBeenCalledTimes(1);
 		await fireEvent.click(alert.getByRole("button"));
-		expect(await side.findByText(/부탁한 글/)).toBeInTheDocument();
+		expect(await main.findByText(/부탁한 글/)).toBeInTheDocument();
 		expect(asked).toHaveBeenCalledTimes(2);
-		expect(side.getAllByText("누가 왔어?").length).toBeGreaterThan(0);
+		expect(main.getAllByText("누가 왔어?").length).toBeGreaterThan(0);
+	});
+	it("/agent 뒤에 쓴 질문은 바로 묻고, 돌아가면 이야기가 그대로 있다", async () => {
+		const transport = createMockTransport();
+		const asked = vi.spyOn(transport.commands, "asideGenerateV1");
+		const { main, press } = await agent(transport, "/agent 누가 왔어?");
+		expect(await main.findByText(/부탁한 글/)).toBeInTheDocument();
+		expect(asked).toHaveBeenCalledTimes(1);
+		expect(main.queryByText(/meet at the bookstore/)).toBeNull();
+		await press("이야기로 돌아가기");
+		expect(await main.findByText(/meet at the bookstore/)).toBeInTheDocument();
+		expect(await main.findByRole("textbox", { name: "다음에 무슨 일이 일어날까요?" })).toHaveValue("");
+		expect(asked).toHaveBeenCalledTimes(1);
+	});
+	it("월드인포 화면에 파일을 놓으면 가져온다", async () => {
+		const transport = createMockTransport();
+		const brought = vi.spyOn(transport.commands, "tavernImportV1");
+		const { main } = await open("#/world", transport);
+		await main.findByRole("button", { name: "항목 추가" });
+		const event = new Event("drop", { bubbles: true, cancelable: true });
+		Object.assign(event, { dataTransfer: { types: ["Files"], files: [new File(['{"entries":{}}'], "등대.json", { type: "application/json" })] } });
+		screen.getByRole("main").querySelector("[data-region=main]")!.dispatchEvent(event);
+		await waitFor(() => expect(brought).toHaveBeenCalledTimes(1));
+		expect(brought.mock.calls[0][0]).toMatchObject({ fileName: "등대.json", scope: "global" });
+	});
+	it("오른쪽 탭에는 에이전트가 없다", async () => {
+		const { side } = await panel("기억");
+		expect(side.queryByRole("tab", { name: "에이전트" })).toBeNull();
 	});
 	it("기억 지도에서 기억을 찾고, 인물 관계로 바꿔 본다", async () => {
 		const { side } = await panel("기억");

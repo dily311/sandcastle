@@ -19,7 +19,7 @@ export interface Asked {
 	character: string;
 	answer: (who: { personaId: string; characterId: string } | null) => void;
 }
-const ACCEPT = ".zip,.charx,.png,.json,.jsonl";
+export const ACCEPT = ".zip,.charx,.png,.json,.jsonl";
 const HEAD = 64 * 1024;
 const ofItem: Partial<Record<string, Kind>> = { lorebook: "lorebooks", preset: "presets", regex: "regexSets", quick_reply: "quickReplies" };
 
@@ -81,9 +81,9 @@ export function createImports({ commands, events }: TaskTransport, reload: () =>
 		},
 		close: () => void (report = null),
 		/** `quiet` says nothing where a single card is all there was, because its page opens then. */
-		async run(quiet = false): Promise<Report | null> {
+		async run(quiet = false, given?: File[]): Promise<Report | null> {
 			if (now || asked) return null;
-			const files = await pick(ACCEPT, true);
+			const files = given ?? (await pick(ACCEPT, true));
 			if (!files.length) return null;
 			const into: Report = { counts: { characters: 0, personas: 0, images: 0, chats: 0, lorebooks: 0, presets: 0, regexSets: 0, quickReplies: 0, warnings: [] }, people: [], stories: [], failed: [] };
 			for (const file of files) {

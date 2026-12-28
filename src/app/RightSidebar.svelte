@@ -5,7 +5,6 @@
 	import Icon from "$/ui/Icon.svelte";
 	import IconButton from "$/ui/IconButton.svelte";
 	import { createSorting, moved } from "$/ui/sorting.svelte";
-	import Agent from "./side/Agent.svelte";
 	import Appearance from "./side/Appearance.svelte";
 	import Cast from "./side/Cast.svelte";
 	import Chapters from "./side/Chapters.svelte";
@@ -26,7 +25,6 @@
 		{ id: "context", icon: "gauge", view: Context },
 		{ id: "chapters", icon: "tree", view: Chapters },
 		{ id: "memory", icon: "database", view: Memories },
-		{ id: "agent", icon: "ask", view: Agent },
 		{ id: "pictures", icon: "image", view: Pictures },
 		{ id: "cast", icon: "cast", view: Cast },
 		{ id: "status", icon: "variable", view: Status },
@@ -143,7 +141,7 @@
 	.content {
 		flex: 1;
 		min-height: 0;
-		overflow-y: auto;
+		overflow: hidden auto;
 		/* The bar always has its room, and the panels leave that much less, so both sides look the same. */
 		scrollbar-gutter: stable;
 		--panel-end: var(--space-2);

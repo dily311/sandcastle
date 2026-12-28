@@ -2299,8 +2299,9 @@ describe("앱 뼈대", () => {
 		const before = await names();
 		await screen.findByRole("heading", { level: 2, name: "프리셋" });
 		expect(screen.queryByRole("button", { name: "카드로 보기" })).toBeNull();
-		expect(screen.getByRole("button", { name: "파일에서 가져오기…" })).toBeInTheDocument();
-		await fireEvent.click(screen.getByRole("button", { name: "새로 만들기" }));
+		await fireEvent.click(screen.getByRole("button", { name: "항목 추가" }));
+		expect(await screen.findByRole("menuitem", { name: "파일에서 가져오기…" })).toBeInTheDocument();
+		await fireEvent.click(screen.getByRole("menuitem", { name: "새로 만들기" }));
 		await screen.findByRole("heading", { level: 2, name: "새 프리셋" });
 		expect(location.hash).toMatch(/^#\/settings\/presets\/./);
 		await fireEvent.click(screen.getByRole("button", { name: "새 프리셋 메뉴" }));
@@ -2356,7 +2357,7 @@ describe("앱 뼈대", () => {
 			const list = within(await main.findByRole("listbox", { name: "명령어" }));
 			expect(list.getAllByRole("option").length).toBeGreaterThan(15);
 			await fireEvent.input(field, { target: { value: "/se" } });
-			await waitFor(() => expect(list.getAllByRole("option").map(o => o.querySelector("b")!.textContent)).toEqual(["/send", "/sendas", "/search", "/setvar"]));
+			await waitFor(() => expect(list.getAllByRole("option").map(o => o.querySelector("b")!.textContent)).toEqual(["send", "sendas", "search", "setvar"]));
 			await fireEvent.keyDown(field, { key: "ArrowDown" });
 			await fireEvent.keyDown(field, { key: "Enter" });
 			expect(field).toHaveValue("/sendas ");
@@ -2711,7 +2712,6 @@ describe("앱 뼈대", () => {
 			const main = within(screen.getByRole("main"));
 			const press = async (name: string | RegExp) => fireEvent.click(await main.findByRole("button", { name }));
 			const add = async () => {
-				if (["#/world", "#/settings/presets"].includes(hash)) return press("새로 만들기");
 				await press("항목 추가");
 				await fireEvent.click(await main.findByRole("menuitem", { name: "새로 만들기" }));
 			};

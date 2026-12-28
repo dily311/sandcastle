@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { drop } from "$/app/drop";
 	import { untrack } from "svelte";
 	import type { PhoneOwnerV1 as Owner, StoryRecordV1_Serialize as Story } from "$/lib/bindings";
 	import { language, t, type TextKey } from "$/i18n/index.svelte";
@@ -40,8 +41,8 @@
 			showError(t("error.load"), error);
 		}
 	}
-	async function hang(where: "wall" | "room") {
-		const [file] = await pick("image/*", false);
+	async function hang(where: "wall" | "room", given?: File[]) {
+		const [file] = given ?? (await pick("image/*", false));
 		const sha = file && (await app.savePicture(file));
 		if (sha) await app.changePhoneLook(persona.id, { [where]: sha });
 	}
@@ -69,7 +70,7 @@
 				{#each ["wall", "room"] as const as where (where)}
 					{@const sha = look[where] ?? (where === "wall" ? assetsOf(persona).background : null)}
 					<div>
-						<button type="button" class="paper" aria-label={t(`phoneSettings.${where}`)} onclick={() => hang(where)}>{#if sha}<Picture sha256={sha} />{:else}<Icon name="image" />{/if}</button>
+						<button type="button" class="paper" aria-label={t(`phoneSettings.${where}`)} onclick={() => hang(where)} {@attach drop("image/*", files => hang(where, files), { one: true })}>{#if sha}<Picture sha256={sha} />{:else}<Icon name="image" />{/if}</button>
 						<span>{t(`phoneSettings.${where}`)}</span>
 						{#if look[where]}<Button onclick={() => app.changePhoneLook(persona.id, { [where]: null })}>{t("look.normal")}</Button>{/if}
 					</div>

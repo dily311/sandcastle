@@ -144,7 +144,7 @@
 					<div class="group"><h2>{part.name} <small>{part.stories.length}</small></h2><StoryGrid stories={part.stories} menus shape={shape.now} tile={shape.tile} {picked} /></div>
 				{/each}
 			{:else if found.length}<StoryGrid stories={found} menus shape={shape.now} tile={shape.tile} {picked} />
-			{:else if app.loaded}<EmptyState title={t(app.stories.length ? "stories.noMatch" : "stories.none")} />{/if}
+			{:else if app.loaded}<EmptyState icon={app.stories.length ? "search" : "stories"} title={t(app.stories.length ? "stories.noMatch" : "stories.none")} />{/if}
 		{/each}
 	</section>
 </Page>

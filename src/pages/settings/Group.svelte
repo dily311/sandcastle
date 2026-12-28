@@ -13,6 +13,10 @@
 		color: var(--color-group, var(--color-label));
 		font: var(--text-group, var(--text-section));
 	}
+	/* The title of the page already stands apart from it. */
+	h3:first-child {
+		margin-top: 0;
+	}
 	div {
 		padding: var(--space-4) var(--inset-card);
 		border-top: var(--stroke-rule) var(--style-rule) var(--color-text);

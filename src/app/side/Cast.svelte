@@ -39,7 +39,7 @@
 		</ul>
 		<p class="note">{t("cast.orderHelp")}{#if cast.length > 1}<br />{t("cast.hereHelp")}{/if}</p>
 	{:else}
-		<EmptyState title={t("cast.nobody")} body={t("cast.nobodyHelp")} />
+		<EmptyState icon="characters" title={t("cast.nobody")} body={t("cast.nobodyHelp")} />
 	{/if}
 </Panel>
 {#if adding}<AddCastDialog {story} onclose={() => (adding = false)} />{/if}

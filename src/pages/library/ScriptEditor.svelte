@@ -28,7 +28,7 @@
 </label>
 <details>
 	<summary>{t("scripts.commands")}</summary>
-	<dl>{#each listed as name (name)}<dt>/{name}</dt><dd>{t(`slash.do.${name}` as TextKey)}</dd>{/each}</dl>
+	<dl>{#each Object.keys(listed) as name (name)}<dt>/{name}</dt><dd>{t(`slash.do.${name}` as TextKey)}</dd>{/each}</dl>
 </details>
 
 <style>

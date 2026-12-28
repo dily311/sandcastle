@@ -7,6 +7,7 @@
 </script>
 
 <script lang="ts">
+	import { drop } from "$/app/drop";
 	import type { StoryRecordV1_Serialize as Story } from "$/lib/bindings";
 	import { pick, saveFile } from "$/app/files";
 	import { dressed, themes } from "$/app/appearance.svelte";
@@ -101,8 +102,8 @@
 		await image.decode();
 		return image;
 	}
-	async function upload() {
-		const [file] = await pick("image/*", false);
+	async function upload(given?: File[]) {
+		const [file] = given ?? (await pick("image/*", false));
 		const sha = file && (await app.savePicture(file));
 		if (!sha) return;
 		own = [sha, ...own];
@@ -130,7 +131,7 @@
 </script>
 
 <Dialog title={t("entry.card")} wide {onclose}>
-	<div class="card">
+	<div class="card" {@attach drop("image/*", upload, { over: "dialog", one: true })}>
 		<div class="preview">{#if shown}<img src={shown} alt={t("card.preview")} />{/if}</div>
 		<div class="options">
 			{#if app.layout.narrow}<RadioGroup label={t("card.tabs")} value={tab} options={tabs.map(value => ({ value, label: t(`card.tab.${value}`) }))} onchange={next => (tab = next)} />{/if}
@@ -141,7 +142,7 @@
 					{#each [...own, ...offered] as sha, i (sha)}
 						<button type="button" role="radio" aria-checked={background === sha} aria-label={t("card.pictureNo", { count: String(i + 1) })} onclick={() => (background = sha)}><Picture sha256={sha} /></button>
 					{/each}
-					<button type="button" aria-label={t("card.upload")} title={t("card.upload")} onclick={upload}><Icon name="plus" small /></button>
+					<button type="button" aria-label={t("card.upload")} title={t("card.upload")} onclick={() => upload()}><Icon name="plus" small /></button>
 				</div>
 			</div>
 			{#if background}<div class="row"><span aria-hidden="true">{t("card.shade")}</span><Switch label={t("card.shade")} checked={looks.shade} onchange={on => (looks.shade = on)} /></div>{/if}

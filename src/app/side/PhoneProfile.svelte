@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { drop } from "$/app/drop";
 	import type { PersonRecordV1_Serialize as Person, StoryRecordV1_Serialize as Story } from "$/lib/bindings";
 	import { t } from "$/i18n/index.svelte";
 	import Button from "$/ui/Button.svelte";
@@ -33,19 +34,19 @@
 		await app.decorateProfile(story.id, person.id);
 		decorating = false;
 	}
-	async function changeCover() {
-		const [file] = await pick("image/*", false);
+	async function changeCover(given?: File[]) {
+		const [file] = given ?? (await pick("image/*", false));
 		const sha = file && (await app.savePicture(file));
 		if (sha) await app.savePhoneProfile(story.id, person.id, { cover: sha });
 	}
 </script>
 
-<section aria-label={t("profile.of", { name: person.name })} aria-busy={decorating}>
+<section aria-label={t("profile.of", { name: person.name })} aria-busy={decorating} {@attach drop("image/*", changeCover, { over: "[role=tabpanel]", one: true })}>
 	{#if cover}<div class="cover"><Picture sha256={cover} /></div>{/if}
 	<header>
 		<IconButton icon="close" label={t("common.close")} onclick={onback} />
 		<span>
-			<IconButton icon="image" label={t("profile.cover")} onclick={changeCover} />
+			<IconButton icon="image" label={t("profile.cover")} onclick={() => changeCover()} />
 			{#if profile.cover}<IconButton icon="undo" label={t("profile.coverBack")} onclick={() => app.savePhoneProfile(story.id, person.id, { cover: null })} />{/if}
 		</span>
 	</header>

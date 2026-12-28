@@ -50,6 +50,12 @@ body {
 	white-space: nowrap;
 }
 
+/* Files are held over it, and it takes them. */
+[data-drop-here] {
+	outline: var(--stroke-thick) dashed var(--color-accent);
+	outline-offset: calc(-1 * var(--stroke-thick));
+}
+
 /* Bookmarked words. */
 ::highlight(bookmark) {
 	background-color: var(--color-yellow-mark);

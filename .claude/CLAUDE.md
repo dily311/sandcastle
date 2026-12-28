@@ -11,4 +11,4 @@ ai 채팅앱 (svelte + tauri + pure css + pixi.js, Windows·Android). 나를 위
 - 비밀(키·토큰)은 OS keyring(`service/secret_store.rs`)에만. 이미 있는 마이그레이션 파일은 수정 금지 — 새 것은 `crates/story-core/`에 다음 번호로 더하고 `sync_core::migrations()`에 올린다.
 - 하위 호환 레이어 없이 낡은 것은 바로 삭제. `main` 직접 커밋·force push 금지, 커밋·push·PR은 요청 시에만(커밋 메시지 한국어).
 - 주석 최소화. 코드가 주석이 되게 할 것.
-- 검증: `pnpm check`, `pnpm test:run`, `cargo fmt --all --check`, `cargo test --workspace`, `cargo clippy --workspace --all-targets -- -D warnings`.
+- 검증: `pnpm check`, `pnpm test:run`, `pnpm check:layout`(화면을 고쳤을 때), `cargo fmt --all --check`, `cargo test --workspace`, `cargo clippy --workspace --all-targets -- -D warnings`.

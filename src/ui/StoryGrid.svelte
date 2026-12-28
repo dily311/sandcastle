@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { drop } from "$/app/drop";
 	import type { SvelteSet } from "svelte/reactivity";
 	import type { StoryRecordV1_Serialize as Story } from "$/lib/bindings";
 	import type { Shape } from "$/app/shape.svelte";
@@ -14,6 +15,10 @@
 	/** While `picked` is given, a press marks a story instead of opening it. */
 	let { stories, menus = false, shape = { layout: "cards", size: "medium", words: true }, tile = null, picked = null }: { stories: Story[]; menus?: boolean; shape?: Shape; tile?: string | null; picked?: SvelteSet<string> | null } = $props();
 	const app = useApp();
+	async function cover(id: string, [file]: File[]) {
+		const sha = await app.savePicture(file);
+		if (sha) await app.setCover(id, sha);
+	}
 	const cards: Record<string, StoryCardMenu> = $state({});
 
 	$effect(() => app.loadPreviews(stories));
@@ -21,7 +26,7 @@
 
 <ul class={shape.layout} style:--width-tile={tile}>
 	{#each stories as story (story.id)}
-		<li class:picked={picked?.has(story.id)} oncontextmenu={e => cards[story.id]?.onContext(e)}>
+		<li class:picked={picked?.has(story.id)} oncontextmenu={e => cards[story.id]?.onContext(e)} {@attach menus && !picked && drop("image/*", files => cover(story.id, files), { one: true })}>
 			<StoryCover {story} />
 			<div class="head">
 				<h3>
@@ -103,6 +108,7 @@
 		grid-column: 3;
 	}
 	.list .menu {
+		justify-self: end;
 		grid-row: 1 / 3;
 		grid-column: 4;
 	}

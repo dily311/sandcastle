@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { refuse } from "$/app/drop";
 	import ImportDialog from "./ImportDialog.svelte";
 	import type { Snippet } from "svelte";
 	import { t } from "$/i18n/index.svelte";
@@ -74,6 +75,8 @@
 </script>
 
 <svelte:window
+	ondragover={refuse}
+	ondrop={refuse}
 	onkeydown={e => {
 		if (e.key === "Escape" && router.drawer) router.closeDrawer();
 		if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
@@ -167,6 +170,8 @@
 		padding-bottom: var(--safe-bottom);
 		padding-left: var(--safe-left);
 		overflow-y: auto;
+		/* What is on the page does not move when it grows longer than the window. */
+		scrollbar-gutter: stable;
 		scrollbar-width: thin;
 		scrollbar-color: var(--color-line-strong) transparent;
 	}

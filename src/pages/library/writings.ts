@@ -18,9 +18,10 @@ export function scriptOf(item: { dataJson: string }) {
 	return { code: text(code), about: text(about) };
 }
 /** A script from elsewhere comes in switched off, to be read first. */
-export async function bringWritings(library: Library, kind: Writing) {
+export const writingFiles: Record<Writing, string> = { document: ".txt,.md", user_script: ".txt,.json" };
+export async function bringWritings(library: Library, kind: Writing, given?: File[]) {
 	const made = [];
-	for (const file of await pick(kind === "document" ? ".txt,.md" : ".txt,.json", true)) {
+	for (const file of given ?? (await pick(writingFiles[kind], true))) {
 		const [name, words] = [file.name.replace(/\.[^.]+$/, "").trim() || file.name, await file.text()];
 		const found = kind === "user_script" && /\.json$/i.test(file.name) ? scriptOf({ dataJson: words }) : null;
 		const item = await library.add(kind, name, kind === "document" ? { text: words } : (found ?? { code: words, about: "" }));

@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { drop } from "$/app/drop";
 	import type { ProactivePolicyV1 as Policy, StoryRecordV1_Serialize as Story } from "$/lib/bindings";
 	import { language, t } from "$/i18n/index.svelte";
 	import AddModel from "$/pages/settings/AddModel.svelte";
@@ -55,8 +56,8 @@
 		openBook(made.id);
 	}
 
-	async function bringBook() {
-		const added = await library.importFile("lorebook");
+	async function bringBook(given?: File[]) {
+		const added = await library.importFile("lorebook", "global", null, given);
 		if (added.length) await bind([...bound, ...added.map(b => b.id)]);
 	}
 
@@ -144,7 +145,7 @@
 		<h2>{t("side.lore")}</h2>
 		{#each cast as person (person.id)}
 			{@const own = library.of("lorebook", "character", person.id)}
-			<div class="books">
+			<div class="books" {@attach drop(".json", files => library.importFile("lorebook", "character", person.id, files), { one: true })}>
 				<span>{person.name} <small class="note">{t("side.loreCharacter")}</small></span>
 				<Chips
 					label={t("side.loreOf", { name: person.name })}
@@ -155,7 +156,7 @@
 				/>
 			</div>
 		{/each}
-		<div class="books">
+		<div class="books" {@attach drop(".json", bringBook, { one: true })}>
 			<span>{t("side.loreStory")}</span>
 			<Chips
 				label={t("side.loreStory")}

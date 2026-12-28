@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { drop } from "$/app/drop";
 	import type { LibraryItemV1_Serialize as Item } from "$/lib/bindings";
 	import { pick, stage } from "$/app/files";
 	import { useApp } from "$/app/state.svelte";
@@ -24,8 +25,9 @@
 		if (!label || stickers.some((s, i) => i !== at && s.label === label)) return void (field.value = stickers[at].label);
 		void change(at, { label });
 	}
-	async function add() {
-		const files = await pick("image/*,.zip", true);
+	const ACCEPT = "image/*,.zip";
+	async function add(given?: File[]) {
+		const files = given ?? (await pick(ACCEPT, true));
 		if (!files.length) return;
 		busy = true;
 		try {
@@ -41,7 +43,7 @@
 	}
 </script>
 
-<p>{t("library.sticker_packHelp")}</p>
+<p {@attach drop(ACCEPT, add, { over: "[data-region=main]" })}>{t("library.sticker_packHelp")}</p>
 <ul>
 	{#each stickers as sticker, i (sticker.label)}
 		<li>
@@ -54,7 +56,7 @@
 		</li>
 	{/each}
 </ul>
-<div><Button disabled={busy} onclick={add}><Icon name="plus" small />{t(busy ? "people.importing" : "sticker.add")}</Button></div>
+<div><Button disabled={busy} onclick={() => add()}><Icon name="plus" small />{t(busy ? "people.importing" : "sticker.add")}</Button></div>
 
 <style>
 	p {

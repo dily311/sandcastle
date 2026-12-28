@@ -22,6 +22,14 @@
 
 - `node src/lib/design/check/check-tokens.mjs`: 직접 적은 값, 없는 토큰, 안 쓰는 토큰
 - `node src/lib/design/check/check-contrast.mjs`: 테마마다 글자와 바탕의 대비 4.5:1
+- `pnpm check:layout`: 줄 맞춤. 견본을 채운 앱의 모든 화면과 옆 패널을 Edge나 Chrome에서 넓은 창과 좁은 창으로 열어, 끝선에서 조금 벗어난 것을 px로 알려요. 30초쯤 걸리고, 화면을 고쳤으면 돌려요. 새 화면은 `src/dev/layout.ts`의 목록에 더해요
+
+### 줄 맞춤 규칙
+
+- 끝선은 버튼 상자가 아니라 **보이는 그림**으로 맞춰요. 줄 끝의 아이콘 버튼은 `--bleed-icon`(32px 버튼)이나 `--bleed-icon-small`(24px 버튼)만큼 밖으로 내밀어요
+- 옆 패널은 `Panel.svelte`가 줄 끝 버튼을 알아서 맞춰요. 패널마다 따로 여백을 주지 않아요
+- 제목은 화면마다 같은 높이에서 시작해요. 제목 옆에 버튼이 있든 없든 같아요
+- 일부러 줄 밖에 두는 것에는 `data-free`를 붙여요
 
 ## 앱에서 다르게 만든 것
 

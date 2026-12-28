@@ -84,6 +84,18 @@
 			width: 2rem;
 			height: var(--height-control);
 		}
+		/* An icon at the end of a line ends where the fields end. */
+		:is(.control, .line, .top, h2, form) > button[aria-label]:last-child:where(:not(.wide, .tool, [role], dialog *, [popover] *)) {
+			justify-self: end;
+			margin-right: calc(-1 * var(--bleed-icon));
+		}
+		.slider > button[aria-label] {
+			margin-right: calc(-1 * var(--bleed-icon));
+		}
+		/* The button is taller than the words beside it, and does not push them down. */
+		h2 > button[aria-label]:where(:not(dialog *, [popover] *)) {
+			margin-block: calc(-1 * var(--space-8));
+		}
 		button.plain:where(:not(dialog *, [popover] *)),
 		button.danger:where(:not(dialog *, [popover] *)) {
 			min-height: var(--height-property);

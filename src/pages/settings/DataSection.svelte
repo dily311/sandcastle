@@ -1,4 +1,6 @@
 <script lang="ts">
+	import { accepts, drop } from "$/app/drop";
+	import { ACCEPT } from "$/app/imports.svelte";
 	import type { BackupManifestV1_Serialize as Manifest } from "$/lib/bindings";
 	import { pick, saveWritten, stage } from "$/app/files";
 	import { TRASH } from "$/app/router.svelte";
@@ -57,9 +59,15 @@
 			await commands.tavernExportArchiveV1({ destPath: path, personId: null });
 			await saveWritten(commands, path, name, "application/zip");
 		});
-	const choose = () =>
+	const BACKUP = ".scbackup";
+	/** One place for a backup and for what comes from another app. */
+	const take = (files: File[]) => {
+		const backup = files.find(file => accepts(BACKUP, file));
+		return backup ? choose([backup]) : app.imports.run(false, files);
+	};
+	const choose = (given?: File[]) =>
 		work("read", "data.readFailed", async () => {
-			const [file] = await pick(".scbackup", false);
+			const [file] = given ?? (await pick(BACKUP, false));
 			if (!file) return;
 			found = { path: await stage(commands, file), name: file.name, manifest: null, passphrase: "" };
 			await look().catch(() => {}); // It may be locked. The dialog asks for the passphrase.
@@ -81,10 +89,10 @@
 {#if item === TRASH}
 	<TrashPage />
 {:else}
-	<Section title={t("settings.data")}>
+	<Section title={t("settings.data")} drop={drop(`${BACKUP},${ACCEPT}`, take, { over: "[data-region=main]" })}>
 		<Group title={t("data.backup")}>
 			<Row label={t("data.save")} help={t("data.saveHelp")}><Button disabled={busy !== null} onclick={() => ((passphrase = ""), (saving = true))}>{t(busy === "export" ? "data.working" : "data.saveNow")}</Button></Row>
-			<Row label={t("data.restore")} help={t("data.restoreHelp")}><Button disabled={busy !== null} onclick={choose}>{t(busy === "read" ? "data.working" : "data.pick")}</Button></Row>
+			<Row label={t("data.restore")} help={t("data.restoreHelp")}><Button disabled={busy !== null} onclick={() => choose()}>{t(busy === "read" ? "data.working" : "data.pick")}</Button></Row>
 		</Group>
 		<Group>
 			<Row label={t("tavern.import")} help={t("tavern.importHelp")}><Button disabled={app.imports.now !== null} onclick={() => app.imports.run()}>{t(app.imports.now ? "people.importing" : "data.pick")}</Button></Row>

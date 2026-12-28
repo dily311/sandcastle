@@ -1,6 +1,11 @@
 import type { ko } from "./ko";
 
 export const en: Record<keyof typeof ko, string> = {
+	"drop.none": "That file does not belong here.",
+	"library.emptyPack": "Make one with the plus above.",
+	"slash.do.agent": "Ask the agent about the story: question",
+	"agent.back": "Back to the story",
+	"library.emptyBody": "Make one with the plus above, or drop a file here.",
 	"settings.styles": "Image styles",
 	"settings.styles.words": "그림체 화풍 이미지 그림 예시 art style image example",
 	"styles.new": "New style",

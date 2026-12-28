@@ -63,7 +63,7 @@
   --size-app-gap: 44px;
   --size-icon: 16px;
   --bleed-icon: 9px; /* 32px 버튼의 상자 끝에서 보이는 그림까지. 끝에 놓는 버튼을 이만큼 밖으로 내밀면 그림이 글과 카드의 선에 맞아요 */
-  --bleed-icon-small: 7px; /* 24~28px 버튼 */
+  --bleed-icon-small: 5px; /* 24px 버튼 */
   --size-icon-small: 12px;
   --size-icon-large: 24px;
   --size-icon-panel: 14px; /* 옆 패널 안 */

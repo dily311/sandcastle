@@ -4,6 +4,7 @@ import { scriptOf } from "$/pages/library/writings";
 import { t, type TextKey } from "$/i18n/index.svelte";
 import { showError, showInfo } from "$/ui/notices.svelte";
 import { ask } from "$/ui/asking.svelte";
+import type { IconName } from "$/ui/icons";
 import { parse } from "$/app/people";
 import type { EventRecordV1_Serialize as StoryEvent } from "$/lib/bindings";
 import { abortScript, addTo, getIndexed, LITERAL, roll, runScript, ScriptError, setIndexed, stopScript, Tainted, VAR_DATA, type ArgValue, type Handler, type ScriptEnv, type Taint } from "./script";
@@ -25,12 +26,36 @@ const GLOBALS_TAINTED = "sandcastle.slash.globalsTainted";
 /** Known to SillyTavern, without a counterpart here. */
 const UNSUPPORTED = ["import", "fetch", "js", "api", "bg", "theme", "css", "member-add", "member-remove", "member-get", "member-count", "group", "sd", "imagine", "inject", "listinjects", "flushinject", "hide", "unhide", "comment"];
 /** Shown while a command is typed. The rest of STscript works as well. */
-export const listed = ["send", "sys", "sendas", "trigger", "continue", "regen", "impersonate", "gen", "genraw", "chapter", "branch", "bookmark", "time", "search", "del", "persona", "preset", "model", "setvar", "getvar", "roll", "echo"] as const;
+export const listed = {
+	agent: "ask",
+	send: "send",
+	sys: "book",
+	sendas: "userPlus",
+	trigger: "chat",
+	continue: "next",
+	regen: "refresh",
+	impersonate: "edit",
+	gen: "model",
+	genraw: "plan",
+	chapter: "list",
+	branch: "branch",
+	bookmark: "bookmark",
+	time: "clock",
+	search: "search",
+	del: "trash",
+	persona: "person",
+	preset: "manage",
+	model: "cloud",
+	setvar: "variable",
+	getvar: "eye",
+	roll: "target",
+	echo: "bell",
+} as const satisfies Record<string, IconName>;
 /** Commands of the scene. A phone room has neither chapters nor swipes to speak of. */
-const ofScene = new Set<string>(["chapter", "branch", "bookmark"]);
+const ofScene = new Set<string>(["agent", "chapter", "branch", "bookmark"]);
 export const suggest = (typed: string, channel: string) => {
 	const start = /^\/([a-z-]*)$/i.exec(typed)?.[1].toLowerCase();
-	return start === undefined ? [] : listed.filter(name => name.startsWith(start) && (channel === "scene" || !ofScene.has(name))).map(name => ({ name, about: t(`slash.do.${name}` as TextKey) }));
+	return start === undefined ? [] : (Object.keys(listed) as (keyof typeof listed)[]).filter(name => name.startsWith(start) && (channel === "scene" || !ofScene.has(name))).map(name => ({ name, icon: listed[name], about: t(`slash.do.${name}` as TextKey) }));
 };
 export const isSlash = (text: string) => /^\/(?:[a-z]|:)/i.test(text.trimStart());
 
@@ -375,6 +400,7 @@ export function environment(place: Place, vars: Vars, stopped: () => boolean): S
 			return new Date(next ?? now).toLocaleString();
 		},
 		search: () => app.search(storyId),
+		agent: ({ unnamed }) => app.openAgent(storyId, text(unnamed).trim()),
 		roll: ({ unnamed }) => {
 			const sum = roll(text(unnamed).trim() || "1d6");
 			if (sum === null) throw fail("errNotANumber", { name: "roll", value: text(unnamed) });

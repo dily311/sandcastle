@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { drop } from "$/app/drop";
 	import { untrack } from "svelte";
 	import type { LibraryItemV1_Serialize as Item } from "$/lib/bindings";
 	import { pick } from "$/app/files";
@@ -39,8 +40,8 @@
 		if (using) await wear(style);
 	}
 	autosave(() => written, save);
-	async function add() {
-		const files = await pick("image/*", true);
+	async function add(given?: File[]) {
+		const files = given ?? (await pick("image/*", true));
 		if (!files.length) return;
 		busy = true;
 		for (const file of files) {
@@ -58,7 +59,7 @@
 	}
 </script>
 
-<Section title={item.name}>
+<Section title={item.name} drop={drop("image/*", add, { over: "[data-region=main]" })}>
 	{#snippet actions()}
 		<Button disabled={worn} onclick={async () => (await save(), await wear(now))}>{t(worn ? "styles.worn" : "styles.wear")}</Button>
 		<IconButton icon="trash" label={t("side.delete", { name: item.name })} onclick={() => (removing = true)} />
@@ -79,7 +80,7 @@
 				{/each}
 			</ul>
 		{/if}
-		<div><Button disabled={busy} onclick={add}><Icon name="plus" small />{t(busy ? "people.importing" : "styles.addPicture")}</Button></div>
+		<div><Button disabled={busy} onclick={() => add()}><Icon name="plus" small />{t(busy ? "people.importing" : "styles.addPicture")}</Button></div>
 	</div>
 </Section>
 {#if large}<Dialog title={item.name} wide onclose={() => (large = null)}><div class="large"><Picture sha256={large} /></div></Dialog>{/if}

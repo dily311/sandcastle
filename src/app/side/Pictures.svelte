@@ -101,7 +101,7 @@
 		</ul>
 		{#if next && filter !== "people"}<Button onclick={() => load(true)}>{t("library.moreImages")}</Button>{/if}
 	{:else if loaded}
-		<EmptyState title={t("pictures.none")} body={t("pictures.noneHelp")} />
+		<EmptyState icon="image" title={t("pictures.none")} body={t("pictures.noneHelp")} />
 	{/if}
 </Panel>
 

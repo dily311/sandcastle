@@ -8,6 +8,7 @@
     "dev": "vite",
     "build": "vite build",
     "check": "svelte-check --tsconfig ./tsconfig.app.json && tsc -p tsconfig.node.json",
+    "check:layout": "node scripts/check-layout.mjs",
     "test": "vitest",
     "test:run": "vitest run",
     "tauri": "tauri"

@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { drop } from "$/app/drop";
 	import { untrack } from "svelte";
 	import { SvelteSet } from "svelte/reactivity";
 	import type { MemoryMutationActionV1 as Change, StoryRecordV1_Serialize as Story, UsedMemoryRefV1 as Used } from "$/lib/bindings";
@@ -156,8 +157,8 @@
 	}
 	const send = () => saveFile(`${story.title.replace(/[\\/:*?"<>|]/g, "_")} - ${t("side.memory")}.json`, new Blob([JSON.stringify(all.filter(m => m.group !== "summaries").map(m => ({ text: m.text, detail: m.detail, date: m.date, about: ownerOf(m) })), null, 2)], { type: "application/json" })).catch(error => showError(t("error.export"), error));
 	/** Takes back what was sent out. Beliefs and feelings come as things that are known, with whose they were. */
-	async function bring() {
-		const [file] = await pick(".json", false);
+	async function bring(given?: File[]) {
+		const [file] = given ?? (await pick(".json", false));
 		if (!file) return;
 		let count = 0;
 		try {
@@ -257,12 +258,12 @@
 				<Button onclick={() => (picked = null)}>{t("memory.finish")}</Button>
 			</div>
 		{:else}
-			<div class="tools" class:three={rooms}>
+			<div class="tools" class:three={rooms} {@attach drop(".json", bring, { over: "[role=tabpanel]", one: true })}>
 				{@render tool("list", t("memory.summarize"), () => (summing = true))}
 				{#if !rooms}
 					{@render tool("relation", t("memory.relations"), () => (mapped = "people"))}
 					{@render tool("model", "3D", () => (mapped = "space"))}
-					{@render tool("ask", t("memory.ask"), () => app.openPanel("agent"))}
+					{@render tool("ask", t("memory.ask"), () => app.openAgent(story.id))}
 				{/if}
 				{@render tool("edit", t("memory.change"), () => ([picked, open, editing] = [new SvelteSet(), null, null]), t("memory.changeMany"))}
 				<div class="tool sc-edge">

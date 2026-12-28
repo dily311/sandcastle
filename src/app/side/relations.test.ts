@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { requestOf, talksOf } from "./agentTalks.svelte";
+import { requestOf, talksOf } from "$/pages/story/agentTalks.svelte";
 import type { Memory } from "./memories";
 import { relationsOf } from "./relations";
 

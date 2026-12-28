@@ -167,7 +167,7 @@
 							{@const ways = under(entry.number)}
 							{@const few = narrowed || spread.has(entry.number) ? ways : ways.slice(0, FEW)}
 							<li>
-								<button type="button" class="row sc-press" title={t("moment.open")} aria-current={entry.seq === reading ? "location" : undefined} onclick={() => app.show(story.id, entry.seq)}><i class="dot"></i><span class="number">#{entry.number}</span><span class="words">{plain(entry.words)}</span>{#if entry.channel !== "scene"}<Icon name="phone" small />{/if}</button>
+								<button type="button" class="row sc-press" title={t("moment.open")} aria-current={entry.seq === reading ? "location" : undefined} onclick={() => app.show(story.id, entry.seq)}><i class="dot" data-free></i><span class="number">#{entry.number}</span><span class="words">{plain(entry.words)}</span>{#if entry.channel !== "scene"}<Icon name="phone" small />{/if}</button>
 								{#each marksOf(entry.seq) as mark (mark.id)}
 									<div class="mark">
 										<button type="button" class="sc-press" title={t("moment.open")} onclick={() => app.show(story.id, mark.seq, mark.text)}><Icon name="bookmark" small /><span class="words">{said(mark)}</span></button>
@@ -214,6 +214,10 @@
 		display: flex;
 		align-items: center;
 		gap: var(--space-4);
+	}
+	.tools > :global(button:last-of-type),
+	.chapter > :global(button:last-of-type:not(:first-child)) {
+		margin-right: calc(-1 * var(--bleed-icon));
 	}
 	.tools > :global(:first-child) {
 		flex: 1;
@@ -319,8 +323,9 @@
 		display: flex;
 		align-items: center;
 		gap: var(--space-8);
-		width: 100%;
+		width: calc(100% + var(--space-8));
 		min-height: var(--height-row);
+		margin-right: calc(-1 * var(--space-8));
 		padding: 0 var(--space-8) 0 calc(var(--trunk) + var(--space-16));
 		border-radius: var(--radius-control);
 		text-align: left;

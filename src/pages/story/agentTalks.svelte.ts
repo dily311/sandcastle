@@ -1,8 +1,8 @@
 import { SvelteMap } from "svelte/reactivity";
 import type { LibraryItemV1_Serialize as Item } from "$/lib/bindings";
 import { t } from "$/i18n/index.svelte";
-import type { AppState } from "../state.svelte";
-import { memoriesOf } from "./memories";
+import type { AppState } from "$/app/state.svelte";
+import { memoriesOf } from "$/app/side/memories";
 
 export interface Talk {
 	own: boolean;

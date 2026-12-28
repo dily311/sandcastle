@@ -80,8 +80,8 @@ export function createLibrary(commands: typeof Commands) {
 				items = items.filter(i => i.id !== id);
 			}),
 		/** Asks for a file. Returns what it held of `kind`. */
-		async importFile(kind: Kind, scope: Scope = "global", scopeId: string | null = null): Promise<Item[]> {
-			const [file] = await pick(".json", false);
+		async importFile(kind: Kind, scope: Scope = "global", scopeId: string | null = null, given?: File[]): Promise<Item[]> {
+			const [file] = given ?? (await pick(".json", false));
 			if (!file) return [];
 			try {
 				const { createdItems } = await commands.tavernImportV1({ fileName: file.name, payloadBase64: await base64(file), scope, scopeId });

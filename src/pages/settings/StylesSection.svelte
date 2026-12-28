@@ -44,7 +44,7 @@
 				{/each}
 			</ul>
 		{:else}
-			<EmptyState title={t("styles.none")} body={t("styles.noneHelp")} />
+			<EmptyState icon="image" title={t("styles.none")} body={t("styles.noneHelp")} />
 		{/if}
 	</Section>
 {/if}

@@ -295,7 +295,7 @@
 			</div>
 		</section>
 	{:else if list}
-		<EmptyState title={t("storyScripts.none")} body={t("storyScripts.noneHelp")} />
+		<EmptyState icon="code" title={t("storyScripts.none")} body={t("storyScripts.noneHelp")} />
 	{/if}
 
 	<hr />

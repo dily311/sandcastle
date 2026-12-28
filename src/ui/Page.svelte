@@ -1,11 +1,12 @@
 <script lang="ts">
 	import type { Snippet } from "svelte";
+	import type { Attachment } from "svelte/attachments";
 
-	/** The column a page stands in. */
-	let { children }: { children: Snippet } = $props();
+	/** The column a page stands in. `drop` takes files that are dropped on it. */
+	let { drop, children }: { drop?: Attachment<HTMLElement> | false; children: Snippet } = $props();
 </script>
 
-<div>{@render children()}</div>
+<div {@attach drop}>{@render children()}</div>
 
 <style>
 	div {

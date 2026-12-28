@@ -112,7 +112,7 @@
 				{/each}
 			</section>
 		{:else if now && !now.panels.length}
-			<EmptyState title={t("status.none")} body={t("status.noneHelp")} />
+			<EmptyState icon="status" title={t("status.none")} body={t("status.noneHelp")} />
 		{/if}
 		<section>
 			<h2>{t("status.add")}</h2>

@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { drop } from "$/app/drop";
 	import type { StoryRecordV1_Serialize as Story } from "$/lib/bindings";
 	import { t, type TextKey } from "$/i18n/index.svelte";
 	import Button from "$/ui/Button.svelte";
@@ -25,8 +26,8 @@
 			}).concat(look.image ?? []),
 		),
 	]);
-	async function upload() {
-		const [file] = await pick("image/*", false);
+	async function upload(given?: File[]) {
+		const [file] = given ?? (await pick("image/*", false));
 		const sha = file && (await app.savePicture(file));
 		if (sha) await change({ image: sha });
 	}
@@ -40,7 +41,7 @@
 	{#if pictures.length}
 		<div class="pictures">{#each pictures as sha (sha)}<button type="button" aria-label={t("room.picture")} aria-pressed={look.image === sha} onclick={() => change({ image: sha })}><Picture sha256={sha} /></button>{/each}</div>
 	{/if}
-	<div><Button onclick={upload}><Icon name="image" small />{t("card.upload")}</Button></div>
+	<div {@attach drop("image/*", upload, { over: "dialog", one: true })}><Button onclick={() => upload()}><Icon name="image" small />{t("card.upload")}</Button></div>
 </Dialog>
 
 <style>

@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { drop } from "$/app/drop";
 	import type { PersonRecordV1_Serialize as Person } from "$/lib/bindings";
 	import { pick, stage } from "$/app/files";
 	import { assetsOf } from "$/app/people";
@@ -15,9 +16,10 @@
 	const app = useApp();
 	const expressions = $derived(assetsOf(person).expressions);
 	let busy = $state(false);
+	const ACCEPT = "image/*,.zip";
 
-	async function add() {
-		const files = await pick("image/*,.zip", true);
+	async function add(given?: File[]) {
+		const files = given ?? (await pick(ACCEPT, true));
 		if (!files.length) return;
 		busy = true;
 		try {
@@ -48,7 +50,7 @@
 	}
 </script>
 
-<section>
+<section {@attach drop(ACCEPT, add)}>
 	<h2>{t("people.expressions")}</h2>
 	<p>{t("people.expressionsHelp")}</p>
 	{#if expressions.length}
@@ -61,7 +63,7 @@
 			{/each}
 		</ul>
 	{/if}
-	<div><Button disabled={busy} onclick={add}><Icon name="plus" small />{t(busy ? "people.importing" : "people.addExpressions")}</Button></div>
+	<div><Button disabled={busy} onclick={() => add()}><Icon name="plus" small />{t(busy ? "people.importing" : "people.addExpressions")}</Button></div>
 </section>
 
 <style>

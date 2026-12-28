@@ -111,7 +111,7 @@
 			{/each}
 		</ul>
 		{#if matching.length > most}<div><Button onclick={() => (most += PAGE)}>{t("library.moreImages")}</Button></div>{/if}
-	{:else}<EmptyState title={t("common.noMatch")} />{/if}
+	{:else}<EmptyState icon="search" title={t("common.noMatch")} />{/if}
 {:else}
 	<ListTools search={t("library.searchFolders")} bind:query {shape} changed={where !== "all"} settings={[{ id: "where", icon: "filter", label: t("stories.filter"), choices: wheres.map(value => ({ label: t(`library.imageOf.${value}`), checked: where === value, pick: () => (where = value) })) }]} />
 	{#if shown.length}
@@ -123,7 +123,7 @@
 			{/each}
 		</ul>
 	{:else if kept}
-		<EmptyState title={t(kept.length ? "common.noMatch" : "library.noImages")} />
+		<EmptyState icon={kept.length ? "search" : "image"} title={t(kept.length ? "common.noMatch" : "library.noImages")} />
 	{/if}
 {/if}
 {#if open}

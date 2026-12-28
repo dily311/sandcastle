@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { drop } from "$/app/drop";
 	import { tick, untrack } from "svelte";
 	import { SvelteMap, SvelteSet } from "svelte/reactivity";
 	import type { EventRecordV1_Serialize as StoryEvent, StoryRecordV1_Serialize as Story, StoryThreadV1 as Thread } from "$/lib/bindings";
@@ -25,9 +26,10 @@
 	import { laterOf, ownedHere } from "../later.svelte";
 	import { EMPTY } from "../unsent.svelte";
 	import { isDaily, othersIn, roomLook, withRoom } from "../people";
-	import { isSlash, quickButtons, suggest, type QuickButton } from "../slash/commands";
+	import { isSlash, quickButtons, type QuickButton } from "../slash/commands";
 	import { createRunner } from "../slash/runner.svelte";
 	import QuickReplyBar from "../slash/QuickReplyBar.svelte";
+	import { createSuggesting } from "../slash/suggesting.svelte";
 	import SlashMenu from "../slash/SlashMenu.svelte";
 	import GroupDialog from "./GroupDialog.svelte";
 	import LaterDialog from "./LaterDialog.svelte";
@@ -168,7 +170,7 @@
 		}
 	}
 	const runner = createRunner(() => ({ app, storyId: story.id, channel: thread.channel, timeline: room, field: () => key }));
-	const suggestions = $derived(suggest(draft, thread.channel));
+	const suggesting = createSuggesting(() => draft, () => thread.channel, name => setDraft(`/${name} `));
 	const buttons = $derived(quickButtons(app, story.id));
 	function press({ message, send: now }: QuickButton) {
 		if (isSlash(message)) return void runner.run(message);
@@ -401,10 +403,10 @@
 		{#each pictures as sha, i (sha)}<li><button type="button" aria-label={t("compose.removePicture")} onclick={() => app.unsent.attach(key, pictures.filter((_, at) => at !== i))}><Picture sha256={sha} storyId={story.id} channel={thread.channel} /><Icon name="close" small /></button></li>{/each}
 	</ul>
 {/if}
-{#if suggestions.length && draft.length > 1}<SlashMenu options={suggestions} at={-1} onpick={name => setDraft(`/${name} `)} />{/if}
-<form onsubmit={send}>
+<form class="write" onsubmit={send} {@attach drop("image/*", attach, { over: "[role=tabpanel]" })}>
+	{#if suggesting.options.length}<div class="commands"><SlashMenu options={suggesting.options} at={suggesting.at} onpick={name => setDraft(`/${name} `)} /></div>{/if}
 	<span class="plus" class:turned={tray !== null}><IconButton icon="plus" label={t("story.add")} aria-expanded={tray !== null} onclick={() => ((document.activeElement as HTMLElement | null)?.blur(), (tray = tray ? null : "plus"))} /></span>
-	<textarea rows="1" aria-label={t("phone.message")} placeholder={t("phone.message")} bind:value={() => draft, setDraft} onfocus={() => (tray = null)} onkeydown={e => e.key === "Enter" && !e.shiftKey && !e.isComposing && void send(e)}></textarea>
+	<textarea rows="1" aria-label={t("phone.message")} placeholder={t("phone.message")} bind:value={() => draft, setDraft} onfocus={() => (tray = null)} onkeydown={e => !suggesting.onkeydown(e) && e.key === "Enter" && !e.shiftKey && !e.isComposing && void send(e)}></textarea>
 	{#if runner.running}<IconButton icon="stop" label={t("slash.stop")} onclick={runner.stop} />
 	{:else if room.writing}<IconButton icon="stop" label={t("story.stop")} onclick={() => room.stop()} />
 	{:else}<IconButton icon="send" label={t("phone.send")} type="submit" disabled={(!draft.trim() && !pictures.length) || (!as && !app.generation(story.id))} />{/if}
@@ -754,6 +756,14 @@
 		display: flex;
 		flex-wrap: wrap;
 		gap: var(--space-4);
+	}
+	.write {
+		position: relative;
+	}
+	.commands {
+		position: absolute;
+		z-index: var(--layer-content);
+		inset: auto 0 calc(100% + var(--space-8));
 	}
 	form {
 		padding: var(--space-4) var(--space-4) var(--space-4) var(--space-12);

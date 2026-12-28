@@ -20,7 +20,6 @@
 	.sample {
 		padding: var(--space-12) var(--space-16);
 		border-radius: var(--radius-control);
-		background-color: var(--color-card);
-		--color-input: var(--color-input-card);
+		background-color: var(--color-input);
 	}
 </style>

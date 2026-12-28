@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { drop } from "$/app/drop";
 	import { untrack } from "svelte";
 	import type { BudgetSnapshotV1_Serialize as Budget, CacheDiagnosticV1_Serialize as Cache, CatalogModelV1_Serialize as CatalogModel, PromptPreviewV1 as Preview, StoryRecordV1_Serialize as Story } from "$/lib/bindings";
 	import { explain } from "$/i18n/errors";
@@ -66,8 +67,8 @@
 		const made = await library.add("preset", t("side.newPreset"), { prompts: [{ ...freshBlock(t("preset.main")), identifier: "main", content: FIRST_WORDS }, history], promptOrder: ["main", "chatHistory"], temperature: null, maxTokens: null, topP: null, topK: null });
 		if (made) await library.bind(story.id, { presetId: made.id });
 	}
-	async function importPreset() {
-		const [made] = await library.importFile("preset");
+	async function importPreset(given?: File[]) {
+		const [made] = await library.importFile("preset", "global", null, given);
 		if (made) await library.bind(story.id, { presetId: made.id });
 	}
 </script>
@@ -87,9 +88,9 @@
 		{#if preset}
 			<p class="note">{t("side.presetShared")}</p>
 		{:else}
-			<div class="actions">
+			<div class="actions" {@attach drop(".json", importPreset, { over: "[role=tabpanel]", one: true })}>
 				<Button onclick={create}><Icon name="plus" small />{t("side.newPreset")}</Button>
-				<Button onclick={importPreset}>{t("side.fromFile")}</Button>
+				<Button onclick={() => importPreset()}>{t("side.fromFile")}</Button>
 			</div>
 		{/if}
 	</section>

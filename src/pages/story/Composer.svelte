@@ -1,9 +1,11 @@
 <script lang="ts">
+	import { drop } from "$/app/drop";
 	import type { StoryRecordV1_Serialize as Story } from "$/lib/bindings";
-	import { isSlash, quickButtons, suggest, userScripts, type Place, type QuickButton } from "$/app/slash/commands";
+	import { isSlash, quickButtons, userScripts, type Place, type QuickButton } from "$/app/slash/commands";
 	import StoryActions from "$/app/StoryActions.svelte";
 	import QuickReplies from "$/app/slash/QuickReplies.svelte";
 	import { createRunner } from "$/app/slash/runner.svelte";
+	import { createSuggesting } from "$/app/slash/suggesting.svelte";
 	import SlashMenu from "$/app/slash/SlashMenu.svelte";
 	import AddCastDialog from "$/app/AddCastDialog.svelte";
 	import { pick } from "$/app/files";
@@ -49,13 +51,8 @@
 
 	const place = $derived<Place>({ app, storyId: story.id, channel: "scene", timeline, field: () => key });
 	const runner = createRunner(() => place);
-	const suggestions = $derived(timeline.draft === null ? suggest(text, "scene") : []);
-	let at = $state(0);
-	$effect(() => {
-		void suggestions.length;
-		at = 0;
-	});
 	const complete = (name: string) => (setText(`/${name} `), field?.focus());
+	const suggesting = createSuggesting(() => (timeline.draft === null ? text : ""), () => "scene", complete);
 	const persona = $derived(app.person(story.personaId));
 	const hint = $derived(persona ? t("story.writeAs", { name: persona.name }) : t("story.input"));
 	let actions = $state<StoryActions>();
@@ -121,20 +118,7 @@
 		about,
 	]);
 	function onkeydown(e: KeyboardEvent) {
-		if (suggestions.length && !e.isComposing) {
-			const step = { ArrowDown: 1, ArrowUp: -1 }[e.key];
-			if (step) {
-				e.preventDefault();
-				at = (at + step + suggestions.length) % suggestions.length;
-				return;
-			}
-			// A command that is written in full is ready to go.
-			const whole = suggestions.some(s => `/${s.name}` === text.trim());
-			if (e.key === "Tab" || (e.key === "Enter" && !whole)) {
-				e.preventDefault();
-				return complete(suggestions[at].name);
-			}
-		}
+		if (suggesting.onkeydown(e)) return;
 		// Enter also finishes a Korean syllable, and on a phone it is the only way to a new line.
 		if (e.key !== "Enter" || e.shiftKey || e.isComposing || window.matchMedia("(pointer: coarse)").matches) return;
 		e.preventDefault();
@@ -146,10 +130,11 @@
 	{#if !choice}
 		<div class="missing sc-edge" data-region="composer"><p>{t("story.noProvider")}</p><Button look="primary" onclick={() => app.router.go({ page: "settings", tab: "providers", item: "new" })}>{t("providers.add")}</Button><Menu label={t("story.add")} items={actions?.items() ?? []} /></div>
 	{:else}
-		{#if suggestions.length}<SlashMenu options={suggestions} {at} onpick={complete} />{/if}
+		{#if suggesting.options.length}<div class="commands"><SlashMenu options={suggesting.options} at={suggesting.at} onpick={complete} /></div>{/if}
 		<form
 			class="sc-edge"
 			data-region="composer"
+			{@attach drop("image/*", attach, { over: "[data-region=main]" })}
 			onsubmit={e => {
 				e.preventDefault();
 				void submit();
@@ -211,6 +196,11 @@
 		max-width: calc(var(--width-story) + var(--space-page) * 2);
 		margin: 0 auto;
 		padding: var(--space-10) var(--space-page) var(--space-16);
+	}
+	/* Over the words of the story, which stay where they are. */
+	.commands {
+		position: absolute;
+		inset: auto var(--space-page) 100%;
 	}
 	form,
 	.missing {
