@@ -116,7 +116,7 @@
 		display: flex;
 		align-items: center;
 		gap: var(--space-4);
-		padding: var(--space-4) var(--space-12) var(--space-4) var(--space-16);
+		padding: var(--space-4) var(--panel-end, var(--space-12)) var(--space-4) var(--space-12);
 		border-bottom: var(--stroke-thin) solid var(--color-line);
 		background: var(--color-panel);
 		color: var(--color-text-soft);
@@ -138,10 +138,10 @@
 		padding: var(--space-8);
 	}
 	.search {
-		padding: var(--space-8) var(--space-16) 0;
+		padding: var(--space-8) var(--panel-end, var(--space-12)) 0 var(--space-12);
 	}
 	.contents {
-		padding: var(--space-8) var(--space-8) var(--space-16);
+		padding: var(--space-8) 0 var(--space-20) var(--space-4);
 		font: var(--text-body);
 	}
 	.chapter,

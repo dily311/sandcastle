@@ -1103,6 +1103,24 @@ describe("앱 뼈대", () => {
 		expect(screen.queryByRole("textbox", { name: "번역 모델" })).toBeNull();
 	});
 
+	it("상태창은 윗줄, 스티커, 인라인 가운데 고른 곳에 보이고, 끄면 어디에도 없다", async () => {
+		for (const [place, buttons, inline] of [["top", 1, false], ["sticker", 1, false], ["inline", 0, true], ["none", 0, false]] as const) {
+			const transport = createMockTransport();
+			await transport.commands.storyVariablesSetV1("story-root", [{ key: "호감도", valueJson: "30" }], "scene", null, "1", "1");
+			history.replaceState(null, "", "#/settings/status");
+			render(App, { transport });
+			await fireEvent.change(await screen.findByRole("combobox", { name: "표시 방식" }), { target: { value: place } });
+			await waitFor(async () => expect((await transport.commands.appSettingsGetV1()).statusPlace).toBe(place));
+			location.hash = "#/story/story-root";
+			const main = within(screen.getByRole("main"));
+			await main.findByText(/meet at the bookstore/);
+			expect(main.queryAllByRole("button", { name: "상태창 보기" })).toHaveLength(buttons);
+			if (inline) expect(await main.findByRole("group", { name: "상태창" })).toHaveTextContent("호감도");
+			else expect(main.queryByRole("group", { name: "상태창" })).toBeNull();
+			cleanup();
+		}
+	});
+
 	describe("오른쪽 칸", () => {
 		async function open(prepare?: (commands: ReturnType<typeof createMockTransport>["commands"]) => Promise<unknown>) {
 			history.replaceState(null, "", "#/story/story-root");
@@ -1850,7 +1868,7 @@ describe("앱 뼈대", () => {
 		it("이야기마다 글자 크기와 글꼴을 다르게 둔다", async () => {
 			const { side, main, press, meta } = await open("테마");
 			await fireEvent.input(side.getByRole("slider", { name: "글자 크기 (%)" }), { target: { value: "120" } });
-			await fireEvent.click(side.getByRole("radio", { name: "명조" }));
+			await fireEvent.change(side.getByRole("combobox", { name: "글꼴" }), { target: { value: "serif" } });
 			await waitFor(async () => expect((await meta()).look).toMatchObject({ size: 120, font: "serif" }), { timeout: 2000 });
 			await waitFor(() => expect(main.getByText(/meet at the bookstore/).closest(".story")!.getAttribute("style")).toContain("--font-serif"));
 			await press("초기화");
@@ -1860,8 +1878,8 @@ describe("앱 뼈대", () => {
 		it("이야기마다 테마를 정하면 그 이야기에서만 입고, 일코 모드에서는 입지 않는다", async () => {
 			const { transport, side, meta } = await open("테마");
 			const worn = () => document.documentElement.dataset.theme;
-			expect(side.getByRole("radio", { name: "앱 테마 따르기" })).toBeChecked();
-			await fireEvent.click(side.getByRole("radio", { name: "흰 배경" }));
+			await fireEvent.click(side.getByRole("button", { name: "테마: 앱 테마 따르기" }));
+			await fireEvent.click(side.getByRole("option", { name: "흰 배경" }));
 			await waitFor(() => expect(worn()).toBe("white"));
 			expect((await meta()).theme).toBe("white");
 			expect((await transport.commands.appSettingsGetV1()).theme).toBe("butter");
@@ -2442,6 +2460,8 @@ describe("앱 뼈대", () => {
 				vi.spyOn(commands, "trashRestoreV1").mockImplementation(async (_, id) => ((things = things.filter(x => x.id !== id)), null));
 			});
 			const purge = vi.spyOn(transport.commands, "trashPurgeV1");
+			expect(screen.queryByText("지운 이야기")).toBeNull();
+			await press("휴지통 관리");
 			await press("지운 이야기 복원");
 			await waitFor(() => expect(screen.queryByText("지운 이야기")).toBeNull());
 			await press("지운 인물 영구 삭제");
@@ -2483,9 +2503,37 @@ describe("앱 뼈대", () => {
 			const link = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
 			URL.createObjectURL ??= () => "blob:file";
 			await press("파일로 저장");
-			await waitFor(() => expect(link).toHaveBeenCalled());
+			const ask = within(await screen.findByRole("dialog", { name: "암호를 사용할까요?" }));
+			expect(written).not.toHaveBeenCalled();
+			expect(ask.getByRole("button", { name: "암호로 저장" })).toBeDisabled();
+			await fireEvent.click(ask.getByRole("button", { name: "암호 없이 저장" }));
+			await waitFor(() => expect(link).toHaveBeenCalledOnce());
 			expect(written.mock.calls[0][0]).toMatchObject({ passphrase: null });
+			expect(screen.queryByRole("dialog")).toBeNull();
+			await press("파일로 저장");
+			const again = within(await screen.findByRole("dialog"));
+			await fireEvent.input(again.getByLabelText("암호"), { target: { value: "비밀" } });
+			await fireEvent.click(again.getByRole("button", { name: "암호로 저장" }));
+			await waitFor(() => expect(link).toHaveBeenCalledTimes(2));
+			expect(written.mock.calls[1][0]).toMatchObject({ passphrase: "비밀" });
 			link.mockRestore();
+		});
+
+		it("동기화 위치는 고르는 칸이고, 암호는 버튼을 눌러 연 창에서 적는다", async () => {
+			const status = { deviceId: "d", targetKind: "folder" as const, folderPath: "D:/Sync", driveClientId: null, driveAccountHint: null, hasPassphrase: false, hasDriveToken: false, keyFingerprint: null, lastSyncAtMs: null, lastSyncStatus: "never", lastSyncError: null, localBlobCount: 0, unresolvedConflictCount: 0 };
+			const { transport, press } = await open("#/settings/sync", ({ commands }) => {
+				vi.spyOn(commands, "syncGetStatusV1").mockResolvedValue(status);
+			});
+			const configure = vi.spyOn(transport.commands, "syncConfigureV1").mockResolvedValue({ ...status, hasPassphrase: true });
+			expect(await screen.findByRole("combobox", { name: "동기화 위치" })).toHaveValue("folder");
+			expect(screen.queryByLabelText("암호")).toBeNull();
+			await press("암호 사용");
+			const ask = within(await screen.findByRole("dialog", { name: "암호 사용" }));
+			await fireEvent.input(ask.getByLabelText("암호"), { target: { value: "비밀" } });
+			await fireEvent.click(ask.getByRole("button", { name: "저장" }));
+			await waitFor(() => expect(configure).toHaveBeenCalledWith(expect.objectContaining({ targetKind: "folder", passphrase: "비밀" })));
+			await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+			expect(await screen.findByRole("button", { name: "암호 변경" })).toBeInTheDocument();
 		});
 
 		it("처음 동기화할 때는 이 기기가 처음인지 묻는다", async () => {

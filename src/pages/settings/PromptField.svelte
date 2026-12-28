@@ -27,6 +27,7 @@
 
 <style>
 	/* Lines part them, like the other rows of a card. */
+	details + :global(.row),
 	details:not(:first-child) {
 		border-top: var(--stroke-thin) solid var(--color-line);
 	}

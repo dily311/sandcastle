@@ -22,7 +22,7 @@
 	{#key profile.id}<ProviderDetail {profile} />{/key}
 {:else}
 	<Section title={t("settings.providers")}>
-		{#snippet actions()}<Button look="primary" onclick={() => open("new")}><Icon name="plus" small />{t("providers.add")}</Button>{/snippet}
+		{#snippet actions()}<Button onclick={() => open("new")}><Icon name="plus" small />{t("providers.add")}</Button>{/snippet}
 		{#if app.providers.list.length}
 			<Group>
 				{#each app.providers.list as p (p.id)}

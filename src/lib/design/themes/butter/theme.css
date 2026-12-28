@@ -129,14 +129,3 @@
 [data-theme='butter'] [data-region='main'] {
   --color-input-card: #e6e6e0;
 }
-
-/* 본문은 띠 없이 맨 윗줄까지 한 색으로 이어져요 */
-[data-theme^='butter'] main:has(> [data-region='main']) {
-  background-color: var(--color-main);
-}
-[data-theme^='butter'] main:has(> [data-face='grouped']) {
-  background-color: var(--color-ground);
-}
-[data-theme^='butter'] main > [data-part='strip'] {
-  background: none;
-}

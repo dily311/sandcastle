@@ -5,11 +5,7 @@
   --color-input-card: var(--color-field);
 }
 
-/* 묶음 화면(설정): 옅은 바탕 위에 카드가 떠 있어요. 밝은 테마는 바탕이 옅은 면이고 카드가 본문색, 어두운 테마는 거꾸로 카드가 더 밝아요 */
-:is([data-theme='white-dark'], [data-theme='butter-dark'], [data-theme='kakao-dark'], [data-theme='wave-dark'], [data-theme='bloom-dark'], [data-theme='garden-dark'], [data-theme='ticket-dark'], [data-theme='pixel-dusk'], [data-theme='pixel-dungeon']) {
-  --color-ground: var(--color-main);
-  --color-ground-card: var(--color-sunken);
-}
+/* 묶음 화면(설정): 다른 화면과 같은 바탕 위에 옅은 면의 카드가 있어요. 버튼은 바탕에서도 카드 위에서도 보이게 카드보다 한 단계 진해요 */
 :root [data-region='main'][data-face='grouped'] {
   --mix-over: 11%;
   --color-background: var(--color-ground);
@@ -17,6 +13,7 @@
   --color-tile: var(--color-ground-card);
   --color-input: var(--color-ground-card);
   --color-input-card: var(--color-ground);
+  --color-button: color-mix(in srgb, var(--color-text) var(--mix-over), var(--color-sunken));
   --color-group: var(--color-text-soft);
   --text-group: var(--text-caption-medium);
   --radius-group: var(--radius-dialog);

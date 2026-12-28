@@ -10,7 +10,6 @@
 	import Section from "./Section.svelte";
 
 	const app = useApp();
-	const media = ["translation", "speech", "image"] as const;
 	const writing = ["ghostwrite", "continueReply", "regenerateReply", "aside", "agent", "cards", "variables"] as const;
 	const narrators = ["author", "speakers", "narratorOmniscient", "narratorLimited", "narratorObserver", "narratorFirstPerson"] as const;
 </script>
@@ -27,8 +26,10 @@
 			<LinkRow tab="cards" />
 		</Group>
 		<Group title={t("settings.convenience")}>
-			{#each media as kind (kind)}<MediaRows {kind} />{/each}
+			<MediaRows kind="translation" />
 			<PromptField name="translate" />
+			<MediaRows kind="speech" />
+			<MediaRows kind="image" />
 			<PromptField name="imagePrompt" />
 		</Group>
 		<Group title={t("prompts.writing")}>

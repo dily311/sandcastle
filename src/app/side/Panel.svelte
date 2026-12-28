@@ -12,7 +12,7 @@
 		display: flex;
 		flex-direction: column;
 		gap: var(--space-16);
-		padding: var(--space-8) var(--space-12) var(--space-20);
+		padding: var(--space-8) var(--panel-end, var(--space-12)) var(--space-20) var(--space-12);
 	}
 	/* Dialogs and popovers opened from here keep their own look. */
 	.panel :global {

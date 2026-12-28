@@ -268,8 +268,8 @@
 		position: relative;
 		display: flex;
 		flex-direction: column;
-		height: calc(100% - var(--space-12));
-		margin: 0 var(--space-12) var(--space-12);
+		height: calc(100% - var(--space-20));
+		margin: var(--space-8) var(--panel-end, var(--space-12)) var(--space-12) var(--space-12);
 		overflow: hidden;
 		border-radius: var(--radius-dialog);
 		background-color: var(--color-main);

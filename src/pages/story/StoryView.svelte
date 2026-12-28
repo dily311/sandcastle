@@ -1,4 +1,6 @@
 <script lang="ts">
+	import StatusSticker from "$/app/StatusSticker.svelte";
+	import Status from "$/app/side/Status.svelte";
 	import { tick, untrack } from "svelte";
 	import { SvelteMap, SvelteSet } from "svelte/reactivity";
 	import type { EventRecordV1_Serialize as StoryEvent, StoryRecordV1_Serialize as Story } from "$/lib/bindings";
@@ -288,6 +290,7 @@
 			{/each}
 			{@render chapters(timeline.events.length)}
 			{#if replies}{#key replies.rev}<Swipes storyId={story.id} event={replies} onselect={i => timeline.swipe(replies, i)} />{/key}{/if}
+			{#if app.settings?.statusPlace === "inline" && timeline.events.length && !picked}<Status {story} inline />{/if}
 			{#if timeline.live !== null}
 				<Speaker person={writer} aria-label={t("story.writing")} aria-busy="true">
 						{#if timeline.liveThought}<Thoughts text={timeline.liveThought} ms={null} />{/if}
@@ -340,6 +343,7 @@
 			oncopy={copy}
 		/>
 	{/if}
+	{#if app.settings?.statusPlace === "sticker"}<StatusSticker {story} />{/if}
 	{#if !atEnd}<div class="end"><IconButton icon="down" label={t("story.toEnd")} onclick={toEnd} /></div>{/if}
 	{#if picked}
 		<div class="picking" role="toolbar" aria-label={t("story.pickMany")}>

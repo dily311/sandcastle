@@ -24,7 +24,7 @@
 </script>
 
 {#if media}
-	<Row label={name} help={t(usable.length ? `media.${kind}Help` : "media.noProvider")}><div class="wide"><Picker label={name} value={chosen} options={[{ value: "", label: t("memoryModel.none") }, ...usable.map(p => ({ value: p.id, label: p.name, detail: p.defaultModel }))]} onchange={pick} /></div></Row>
+	<Row label={name} help={t(`media.${kind}Help`)}><div class="wide"><Picker label={name} value={chosen} options={[{ value: "", label: t("memoryModel.none") }, ...usable.map(p => ({ value: p.id, label: p.name, detail: p.defaultModel }))]} onchange={pick} /></div></Row>
 	{#if chosen}
 		<Row label={t("media.modelOf", { name })} help={t("media.modelHelp")}><TextField bare label={t("media.modelOf", { name })} value={media[kind].model} onchange={e => change({ [kind]: { ...media[kind], model: e.currentTarget.value.trim() } })} /></Row>
 		{#if kind === "translation"}

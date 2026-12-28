@@ -89,7 +89,7 @@
 		flex-direction: column;
 		gap: var(--space-8);
 		height: 100%;
-		padding: var(--space-8) var(--space-12) var(--space-12);
+		padding: var(--space-8) var(--panel-end, var(--space-12)) var(--space-12) var(--space-12);
 	}
 	.top {
 		display: flex;

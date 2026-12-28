@@ -1,6 +1,7 @@
 <script lang="ts">
 	import type { BackupManifestV1_Serialize as Manifest } from "$/lib/bindings";
 	import { pick, saveWritten, stage } from "$/app/files";
+	import { TRASH } from "$/app/router.svelte";
 	import { useApp } from "$/app/state.svelte";
 	import { language, t } from "$/i18n/index.svelte";
 	import Button from "$/ui/Button.svelte";
@@ -12,12 +13,15 @@
 	import Group from "./Group.svelte";
 	import Row from "./Row.svelte";
 	import Section from "./Section.svelte";
-	import TrashGroup from "./TrashGroup.svelte";
+	import TrashPage from "./TrashPage.svelte";
 
+	let { item }: { item?: string } = $props();
 	const app = useApp();
 	const { commands } = app;
 	let busy = $state<"export" | "read" | "restore" | "archive" | null>(null);
 	let passphrase = $state("");
+	/** Asked for a passphrase before anything is written. */
+	let saving = $state(false);
 	/** A backup that was picked, before anything is restored. */
 	let found = $state<{ path: string; name: string; manifest: Manifest | null; passphrase: string } | null>(null);
 	let mode = $state<"merge" | "replace">("merge");
@@ -35,16 +39,17 @@
 		}
 		busy = null;
 	}
-	const backup = () =>
-		work("export", "data.backupFailed", async () => {
+	const backup = (secret: string | null) => {
+		saving = false;
+		return work("export", "data.backupFailed", async () => {
 			const name = `sandcastle-${stamp()}.scbackup`;
 			const path = await commands.fileOutV1(name);
-			const { blobsLost, usedPercent } = await commands.backupExportV1({ destPath: path, passphrase: passphrase || null });
+			const { blobsLost, usedPercent } = await commands.backupExportV1({ destPath: path, passphrase: secret });
 			await saveWritten(commands, path, name, "application/octet-stream");
 			if (blobsLost) showInfo(t("data.lost", { count: String(blobsLost) }));
 			if (usedPercent >= 80) showInfo(t("data.filling", { percent: String(usedPercent) }));
-			passphrase = "";
 		});
+	};
 	const archive = () =>
 		work("archive", "error.export", async () => {
 			const name = `sillytavern-${stamp()}.zip`;
@@ -73,23 +78,36 @@
 	const reset = () => work("restore", "data.resetFailed", () => commands.dataResetAllV1(true));
 </script>
 
-<Section title={t("settings.data")}>
-	<Group title={t("data.backup")}>
-		<Row label={t("data.save")} help={t("data.saveHelp")}><Button disabled={busy !== null} onclick={backup}>{t(busy === "export" ? "data.working" : "data.saveNow")}</Button></Row>
-		<Row label={t("data.lock")} help={t("data.lockHelp")}><TextField bare type="password" autocomplete="new-password" label={t("data.lock")} bind:value={passphrase} /></Row>
-		<Row label={t("data.restore")} help={t("data.restoreHelp")}><Button disabled={busy !== null} onclick={choose}>{t(busy === "read" ? "data.working" : "data.pick")}</Button></Row>
-	</Group>
-	<Group>
-		<Row label={t("data.archive")} help={t("data.archiveHelp")}><Button disabled={busy !== null} onclick={archive}>{t(busy === "archive" ? "data.working" : "menu.export")}</Button></Row>
-	</Group>
-	<Group title={t("trash.title")}>
-		{#if app.settings}<Row label={t("trash.permanent")} help={t("trash.permanentHelp")}><Switch label={t("trash.permanent")} checked={app.settings.deletePermanently} onchange={deletePermanently => app.change({ deletePermanently })} /></Row>{/if}
-		<TrashGroup />
-	</Group>
-	<Group title={t("data.danger")}>
-		<Row label={t("data.reset")} help={t("data.resetHelp")}><Button look="danger" onclick={() => ((typed = ""), (resetting = true))}>{t("data.reset")}</Button></Row>
-	</Group>
-</Section>
+{#if item === TRASH}
+	<TrashPage />
+{:else}
+	<Section title={t("settings.data")}>
+		<Group title={t("data.backup")}>
+			<Row label={t("data.save")} help={t("data.saveHelp")}><Button disabled={busy !== null} onclick={() => ((passphrase = ""), (saving = true))}>{t(busy === "export" ? "data.working" : "data.saveNow")}</Button></Row>
+			<Row label={t("data.restore")} help={t("data.restoreHelp")}><Button disabled={busy !== null} onclick={choose}>{t(busy === "read" ? "data.working" : "data.pick")}</Button></Row>
+		</Group>
+		<Group>
+			<Row label={t("data.archive")} help={t("data.archiveHelp")}><Button disabled={busy !== null} onclick={archive}>{t(busy === "archive" ? "data.working" : "menu.export")}</Button></Row>
+		</Group>
+		<Group title={t("trash.title")}>
+			{#if app.settings}<Row label={t("trash.permanent")} help={t("trash.permanentHelp")}><Switch label={t("trash.permanent")} checked={app.settings.deletePermanently} onchange={deletePermanently => app.change({ deletePermanently })} /></Row>{/if}
+			<Row label={t("trash.title")} help={t("trash.help")}><Button aria-label={t("settings.manageOf", { name: t("trash.title") })} onclick={() => app.router.go({ page: "settings", tab: "data", item: TRASH })}>{t("side.manage")}</Button></Row>
+		</Group>
+		<Group title={t("data.danger")}>
+			<Row label={t("data.reset")} help={t("data.resetHelp")}><Button look="danger" onclick={() => ((typed = ""), (resetting = true))}>{t("data.reset")}</Button></Row>
+		</Group>
+	</Section>
+{/if}
+
+{#if saving}
+	<Dialog title={t("data.lockAsk")} onclose={() => (saving = false)}>
+		<form onsubmit={e => (e.preventDefault(), void (passphrase && backup(passphrase)))}>
+			<TextField label={t("data.lock")} type="password" autocomplete="new-password" bind:value={passphrase} />
+			<p>{t("data.lockHelp")}</p>
+			<div class="actions"><Button onclick={() => backup(null)}>{t("data.saveOpen")}</Button><Button look="primary" type="submit" disabled={!passphrase}>{t("data.saveLocked")}</Button></div>
+		</form>
+	</Dialog>
+{/if}
 
 {#if found}
 	<Dialog title={t("data.restore")} onclose={() => (found = null)}>

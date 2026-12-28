@@ -10,13 +10,14 @@
 </script>
 
 <script lang="ts">
+	import type { Snippet } from "svelte";
 	import { t } from "$/i18n/index.svelte";
 	import Face from "./Face.svelte";
 	import Icon from "./Icon.svelte";
 	import Popover from "./Popover.svelte";
 
 	/** A select whose list can be searched. */
-	let { label, value, options, onchange }: { label: string; value: string; options: Choice[]; onchange: (value: string) => void } = $props();
+	let { label, value, options, lead, onchange }: { label: string; value: string; options: Choice[]; /** A small picture before each name. */ lead?: Snippet<[string]>; onchange: (value: string) => void } = $props();
 	const current = $derived(options.find(o => o.value === value));
 	let query = $state("");
 	const words = $derived(query.trim().toLocaleLowerCase());
@@ -39,6 +40,7 @@
 <Popover label="{label}: {current?.label ?? t('side.none')}" icon="down" role="dialog" changes {onkeydown} onopen={() => (query = "")}>
 	{#snippet button()}
 		{#if current?.person}<Face person={current.person} size="1.375rem" />{/if}
+		{@render lead?.(value)}
 		<span class="now">{current?.label ?? t("side.none")}</span>
 	{/snippet}
 	{#snippet children(close)}
@@ -56,6 +58,7 @@
 					}}
 				>
 					{#if option.person}<Face person={option.person} size="1.75rem" />{/if}
+					{@render lead?.(option.value)}
 					<span class="text"><span>{option.label}</span>{#if option.detail}<small>{option.detail}</small>{/if}</span>
 					{#if option.value === value}<Icon name="check" small />{/if}
 				</button>

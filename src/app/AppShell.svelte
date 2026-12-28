@@ -152,7 +152,7 @@
 		flex: 1;
 		flex-direction: column;
 		min-width: 0;
-		background-color: var(--color-nav);
+		background-color: var(--color-main);
 	}
 	.page {
 		position: relative;
@@ -172,8 +172,6 @@
 	main:has(:global([data-cover])) > :global(header) {
 		position: absolute;
 		inset: 0 0 auto;
-		border-color: transparent;
-		background: transparent;
 		pointer-events: none;
 	}
 	main:has(:global([data-cover])) > :global(header > button) {

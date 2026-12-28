@@ -7,6 +7,8 @@
 	import IconButton from "$/ui/IconButton.svelte";
 	import { showError } from "$/ui/notices.svelte";
 	import { ago } from "$/ui/time";
+	import Group from "./Group.svelte";
+	import Section from "./Section.svelte";
 
 	const app = useApp();
 	const { commands } = app;
@@ -45,16 +47,20 @@
 	}
 </script>
 
-{#each things as thing (`${thing.entityKind}:${thing.id}`)}
-	<div class="thing">
-		<div><b>{thing.label}</b><small>{t(`trash.${thing.entityKind}`)} · {ago(Number(thing.deletedAtMs), language())}</small></div>
-		<IconButton icon="undo" label={t("trash.restore", { name: thing.label })} onclick={() => restore(thing)} />
-		<IconButton icon="trash" label={t("trash.purge", { name: thing.label })} onclick={() => (purging = { only: thing })} />
-	</div>
-{:else}
-	{#if loaded}<p>{t("trash.empty")}</p>{/if}
-{/each}
-{#if things.length}<div class="all"><Button look="danger" onclick={() => (purging = { only: null })}>{t("trash.purgeAll")}</Button></div>{/if}
+<Section title={t("trash.title")}>
+	{#snippet actions()}{#if things.length}<Button look="danger" onclick={() => (purging = { only: null })}>{t("trash.purgeAll")}</Button>{/if}{/snippet}
+	<Group>
+		{#each things as thing (`${thing.entityKind}:${thing.id}`)}
+			<div class="thing">
+				<div><b>{thing.label}</b><small>{t(`trash.${thing.entityKind}`)} · {ago(Number(thing.deletedAtMs), language())}</small></div>
+				<IconButton icon="undo" label={t("trash.restore", { name: thing.label })} onclick={() => restore(thing)} />
+				<IconButton icon="trash" label={t("trash.purge", { name: thing.label })} onclick={() => (purging = { only: thing })} />
+			</div>
+		{:else}
+			{#if loaded}<p>{t("trash.empty")}</p>{/if}
+		{/each}
+	</Group>
+</Section>
 
 {#if purging}
 	<Dialog title={t("trash.purgeTitle")} onclose={() => (purging = null)}>
@@ -67,7 +73,7 @@
 	.thing {
 		display: flex;
 		align-items: center;
-		min-height: 3rem;
+		min-height: var(--height-setting);
 	}
 	.thing > div {
 		display: flex;
@@ -88,9 +94,6 @@
 	}
 	p {
 		padding: var(--space-12) 0;
-	}
-	.all {
-		padding: var(--space-8) 0 var(--space-12);
 	}
 	.confirm {
 		display: flex;

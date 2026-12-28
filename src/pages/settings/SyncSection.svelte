@@ -6,7 +6,7 @@
 	import Button from "$/ui/Button.svelte";
 	import Dialog from "$/ui/Dialog.svelte";
 	import { showError, showInfo } from "$/ui/notices.svelte";
-	import RadioGroup from "$/ui/RadioGroup.svelte";
+	import Select from "$/ui/Select.svelte";
 	import TextField from "$/ui/TextField.svelte";
 	import { ago } from "$/ui/time";
 	import { parse } from "$/app/people";
@@ -20,6 +20,7 @@
 	let conflicts = $state.raw<Conflict[]>([]);
 	let folder = $state("");
 	let passphrase = $state("");
+	let locking = $state(false);
 	let clientId = $state("");
 	let clientSecret = $state("");
 	let login = $state.raw<Login | null>(null);
@@ -98,7 +99,7 @@
 <Section title={t("settings.sync")}>
 	{#if status}
 		<Group>
-			<Row label={t("sync.where")}><RadioGroup label={t("sync.where")} value={status.targetKind} options={(["none", "folder", "google_drive"] as const).map(value => ({ value, label: t(`sync.${value}`) }))} onchange={kind => configure(kind)} /></Row>
+			<Row label={t("sync.where")}><Select label={t("sync.where")} value={status.targetKind} options={(["none", "folder", "google_drive"] as const).map(value => ({ value, label: t(`sync.${value}`) }))} onchange={kind => configure(kind)} /></Row>
 			{#if status.targetKind === "folder"}
 				<div class="field"><TextField label={t("sync.folderPath")} placeholder={"D:\\Sync\\Sandcastle"} bind:value={folder} onchange={() => configure("folder")} /><p>{t("sync.folderHelp")}</p></div>
 			{:else if status.targetKind === "google_drive"}
@@ -115,11 +116,7 @@
 				</div>
 			{/if}
 			{#if status.targetKind !== "none"}
-				<form class="field" onsubmit={e => (e.preventDefault(), void configure(status!.targetKind, { passphrase }))}>
-					<TextField label={t(status.hasPassphrase ? "sync.newPassphrase" : "data.lock")} type="password" autocomplete="new-password" bind:value={passphrase} />
-					<p>{t(status.hasPassphrase ? "sync.hasPassphrase" : "sync.passphraseHelp")}</p>
-					<div><Button type="submit" disabled={!passphrase}>{t("common.save")}</Button></div>
-				</form>
+				<Row label={t("data.lock")} help={t(status.hasPassphrase ? "sync.hasPassphrase" : "sync.passphraseHelp")}><Button onclick={() => ((passphrase = ""), (locking = true))}>{t(status.hasPassphrase ? "sync.changePassphrase" : "sync.usePassphrase")}</Button></Row>
 			{/if}
 		</Group>
 		{#if status.targetKind !== "none"}
@@ -148,6 +145,16 @@
 		{/if}
 	{/if}
 </Section>
+{#if locking && status}
+	{@const target = status.targetKind}
+	<Dialog title={t(status.hasPassphrase ? "sync.changePassphrase" : "sync.usePassphrase")} onclose={() => (locking = false)}>
+		<form onsubmit={async e => (e.preventDefault(), (await configure(target, { passphrase })) && (locking = false))}>
+			<TextField label={t(status.hasPassphrase ? "sync.newPassphrase" : "data.lock")} type="password" autocomplete="new-password" bind:value={passphrase} />
+			<p>{t("sync.passphraseHelp")}</p>
+			<div class="actions end"><Button onclick={() => (locking = false)}>{t("common.cancel")}</Button><Button look="primary" type="submit" disabled={!passphrase}>{t("common.save")}</Button></div>
+		</form>
+	</Dialog>
+{/if}
 {#if asking}
 	<Dialog title={t("sync.first")} onclose={() => (asking = false)}>
 		<p>{t("sync.firstBody")}</p>
@@ -166,6 +173,11 @@
 	.problem {
 		padding-bottom: var(--space-12);
 		color: var(--color-danger-text);
+	}
+	form {
+		display: flex;
+		flex-direction: column;
+		gap: var(--space-12);
 	}
 	.field {
 		display: flex;

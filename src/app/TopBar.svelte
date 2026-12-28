@@ -16,7 +16,8 @@
 		toggle: (side: Side) => void;
 	}
 	let { story, leftOpen, rightOpen, last, toggle }: Props = $props();
-	const { router, layout } = useApp();
+	const app = useApp();
+	const { router, layout } = app;
 	const title = $derived.by(() => {
 		const { page } = router.route;
 		if (page === "story") return story?.title ?? "";
@@ -28,7 +29,7 @@
 	const inside = $derived(layout.narrow && above !== null);
 </script>
 
-<header class:last class:over={story} data-region={story ? "header" : "nav"} data-part={!story && !layout.narrow ? "strip" : undefined} data-tauri-drag-region>
+<header class:last class:over={story} data-region="header" data-tauri-drag-region>
 	{#if inside}
 		<IconButton icon="back" label={t("nav.back")} onclick={() => router.up(above!)} />
 	{:else if !leftOpen}
@@ -37,13 +38,12 @@
 	<!-- Hidden where the chapter, the sidebar, or the settings section already shows the name. -->
 	<h1 data-tauri-drag-region><span data-tauri-drag-region class:sr-only={story || !layout.narrow || inside}>{title}</span></h1>
 	{#if story}
-		<StatusButton {story} />
+		{#if app.settings?.statusPlace === "top"}<StatusButton {story} />{/if}
 		<IconButton icon="right" label={t(rightOpen ? "side.rightClose" : "side.rightOpen")} aria-expanded={rightOpen} onclick={() => toggle("right")} />
 	{/if}
 </header>
 
 <style>
-	/* Above what scrolls below it, so that its line is never covered. */
 	header {
 		position: relative;
 		z-index: var(--layer-content);
@@ -52,7 +52,6 @@
 		align-items: center;
 		height: calc(var(--height-bar) + var(--safe-top));
 		padding: var(--safe-top) calc(var(--space-10) + var(--safe-right)) 0 calc(var(--space-10) + var(--safe-left));
-		border-bottom: var(--stroke-thin) solid var(--color-line-strong);
 	}
 	/* Over the text of a story only the buttons show, and the text between them can be picked. */
 	.over {

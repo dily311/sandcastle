@@ -309,6 +309,7 @@ export type AppSettingsPatchV1_Deserialize = {
 	deletePermanently?: boolean | null,
 	storyCards?: boolean | null,
 	externalMedia?: boolean | null,
+	statusPlace?: StatusPlaceV1 | null,
 	windowFrame?: boolean | null,
 	memoryAutoExtract?: boolean | null,
 	/**  From 5 to 200. */
@@ -344,6 +345,7 @@ export type AppSettingsPatchV1_Serialize = {
 	deletePermanently: boolean | null,
 	storyCards: boolean | null,
 	externalMedia: boolean | null,
+	statusPlace: StatusPlaceV1 | null,
 	windowFrame: boolean | null,
 	memoryAutoExtract: boolean | null,
 	/**  From 5 to 200. */
@@ -385,6 +387,7 @@ export type AppSettingsV1_Deserialize = {
 	storyCards?: boolean,
 	/**  Pictures, sound, and video of other sites load by themselves. */
 	externalMedia?: boolean,
+	statusPlace?: StatusPlaceV1,
 	/**  The title bar of the system around the window, instead of buttons drawn by the page. */
 	windowFrame?: boolean,
 	/**  Automatically runs `memory_extract` in the background once enough unextracted messages accumulate. */
@@ -426,6 +429,7 @@ export type AppSettingsV1_Serialize = {
 	storyCards: boolean,
 	/**  Pictures, sound, and video of other sites load by themselves. */
 	externalMedia: boolean,
+	statusPlace: StatusPlaceV1,
 	/**  The title bar of the system around the window, instead of buttons drawn by the page. */
 	windowFrame: boolean,
 	/**  Automatically runs `memory_extract` in the background once enough unextracted messages accumulate. */
@@ -3707,6 +3711,15 @@ export type StartMemoryExtractInputV1_Serialize = {
 	expectedVisibilityEpoch?: string,
 	expectedRestoreGeneration?: string,
 };
+
+/**  Where the status panels of a story are opened from while it is read. */
+export type StatusPlaceV1 = 
+/**  A button in the first line. */
+"top" | 
+/**  Floats over the story and can be dragged. */
+"sticker" | 
+/**  Open below the last message. */
+"inline" | "none";
 
 export type StickerPackImportInputV1 = StickerPackImportInputV1_Serialize | StickerPackImportInputV1_Deserialize;
 

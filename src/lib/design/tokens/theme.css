@@ -22,8 +22,8 @@
   --color-card: var(--gray-0);
   --color-field: var(--gray-0);
   --color-sunken: var(--gray-10);
-  --color-ground: var(--color-sunken); /* 묶음 화면(설정)의 바탕과 그 위의 카드 */
-  --color-ground-card: var(--color-main);
+  --color-ground: var(--color-main); /* 묶음 화면(설정)의 바탕과 그 위의 카드. 바탕은 다른 화면과 같아요 */
+  --color-ground-card: var(--color-sunken);
   --color-selected: var(--gray-30);
 
   /* 글자 */

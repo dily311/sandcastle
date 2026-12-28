@@ -26,7 +26,7 @@
 	import ItemPage from "./ItemPage.svelte";
 
 	/** The items of one kind, and the one that is open: in place of the list, or beside it when `split`. */
-	let { kind, id, onopen, onleave, title, split = false }: { kind: Kind; id: string | undefined; onopen: (item: Item) => void; onleave: () => void; title?: Snippet; split?: boolean } = $props();
+	let { kind, id, onopen, onleave, title, head, split = false }: { kind: Kind; id: string | undefined; onopen: (item: Item) => void; onleave: () => void; title?: Snippet; /** What stands over the list and its tools. */ head?: Snippet; split?: boolean } = $props();
 	const app = useApp();
 	const { library } = app;
 	const lore = $derived(kind === "lorebook");
@@ -117,6 +117,7 @@
 {#snippet everything()}
 	<div class="page" class:bare={simple && !title}>
 		{#if title}<div class="title">{@render title()}</div>{/if}
+		{@render head?.()}
 		{#if !simple}<ListTools search={t("common.search")} bind:query shape={split ? undefined : shape} onpick={shown.length ? () => (picked = new SvelteSet()) : undefined} picking={picked ? picking : undefined}>
 			{#snippet end()}
 				{#if kind === "sticker_pack"}<IconButton icon="plus" label={t("library.create")} onclick={create} />

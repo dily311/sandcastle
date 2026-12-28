@@ -12,6 +12,8 @@ export type Side = "left" | "right";
 export const insideOf: Partial<Record<SettingsTab, SettingsTab>> = { status: "chat", quick: "chat", regex: "chat", cards: "chat", stickers: "phone" };
 /** Where the themes are managed, below the section that wears one. */
 export const GALLERY = "gallery";
+/** What was deleted, below the section about data. */
+export const TRASH = "trash";
 /** The page a page was opened from. */
 export function parentOf(route: Route): Route | null {
 	if ((route.page === "characters" || route.page === "personas" || route.page === "library" || route.page === "world") && route.id) return route.edit ? { page: route.page, id: route.id } : { page: route.page };

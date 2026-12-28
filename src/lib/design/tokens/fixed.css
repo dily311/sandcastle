@@ -31,7 +31,7 @@
   --width-tile: 168px; /* 격자 카드 한 장의 가장 좁은 폭 */
 
   /* 높이 */
-  --height-bar: 40px; /* 맨 윗줄. 아래에 실선이 있어요 */
+  --height-bar: 40px; /* 맨 윗줄. 본문과 같은 바탕이에요 */
   --height-hero: 372px;
   --height-button: 40px;
   --height-property: 36px;

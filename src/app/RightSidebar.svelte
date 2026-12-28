@@ -109,7 +109,6 @@
 		flex-shrink: 0;
 		align-items: center;
 		height: var(--height-bar);
-		border-bottom: var(--stroke-thin) solid var(--color-line-strong);
 		padding: 0 calc(var(--space-10) + var(--window-buttons)) 0 var(--space-10);
 	}
 	.tabs {
@@ -147,7 +146,16 @@
 		flex: 1;
 		min-height: 0;
 		overflow-y: auto;
-		scrollbar-width: thin;
-		scrollbar-color: var(--color-line-strong) transparent;
+		/* The bar always has its room, and the panels leave that much less, so both sides look the same. */
+		scrollbar-gutter: stable;
+		--panel-end: var(--space-2);
+	}
+	.content::-webkit-scrollbar {
+		width: var(--space-10);
+	}
+	.content::-webkit-scrollbar-thumb {
+		border: var(--stroke-thick) solid transparent;
+		border-radius: var(--radius-round);
+		background: var(--color-line-strong) content-box;
 	}
 </style>

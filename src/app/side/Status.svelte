@@ -11,7 +11,8 @@
 	import Panel from "./Panel.svelte";
 
 	/** Status panels and the values behind them. */
-	let { story }: { story: Story } = $props();
+	/** `inline` only shows them, as a part of the story. */
+	let { story, inline = false }: { story: Story; inline?: boolean } = $props();
 	const app = useApp();
 	let now = $state.raw<Variables | null>(null);
 	let name = $state("");
@@ -71,43 +72,99 @@
 	}
 </script>
 
-<Panel>
+{#snippet panels()}
 	{#each now?.panels ?? [] as panel (panel.itemId)}
 		<section aria-label={panel.name}>
-			<h2>{panel.name}</h2>
+			{#if !inline}<h2>{panel.name}</h2>{/if}
 			<div class="panel"><Frame html={panel.html} title={panel.name} /></div>
 		</section>
 	{/each}
-	{#if now?.variables.length}
-		<section aria-label={t("status.values")}>
-			<h2>{t("status.values")}</h2>
-			{#each now.variables as variable (variable.key)}
-				{@const known = read(variable)}
-				<div class="line">
-					<span title={variable.key}>{variable.key}</span>
-					{#if typeof known === "boolean"}
-						<Switch label={variable.key} checked={known} onchange={on => set(variable.key, on)} />
-					{:else}
-						<input aria-label={variable.key} value={words(variable)} onchange={e => set(variable.key, typed(e.currentTarget.value, known))} />
-					{/if}
-					{#if variable.changedSeq && variable.changedSeq !== "0"}<IconButton icon="stories" label={t("status.where", { name: variable.key })} onclick={() => app.show(story.id, variable.changedSeq!)} />{/if}
-				</div>
-			{/each}
-		</section>
-	{:else if now && !now.panels.length}
-		<EmptyState title={t("status.none")} body={t("status.noneHelp")} />
+{/snippet}
+
+{#if inline}
+	{#if now?.panels.length || now?.variables.length}
+		<div class="inline" role="group" aria-label={t("side.status")}>
+			{#if now.panels.length}{@render panels()}
+			{:else}<dl class="panel">{#each now.variables as variable (variable.key)}<div><dt>{variable.key}</dt><dd>{words(variable)}</dd></div>{/each}</dl>{/if}
+		</div>
 	{/if}
-	<section>
-		<h2>{t("status.add")}</h2>
-		<form onsubmit={add}>
-			<input aria-label={t("status.name")} placeholder={t("status.name")} bind:value={name} /><input aria-label={t("status.value")} placeholder={t("status.value")} bind:value />
-			<IconButton icon="plus" label={t("status.add")} type="submit" disabled={!name.trim()} />
-		</form>
-		<p class="note">{t("status.help")}</p>
-	</section>
-</Panel>
+{:else}
+	<Panel>
+		{@render panels()}
+		{#if now?.variables.length}
+			<section aria-label={t("status.values")}>
+				<h2>{t("status.values")}</h2>
+				{#each now.variables as variable (variable.key)}
+					{@const known = read(variable)}
+					<div class="line">
+						<span title={variable.key}>{variable.key}</span>
+						{#if typeof known === "boolean"}
+							<Switch label={variable.key} checked={known} onchange={on => set(variable.key, on)} />
+						{:else}
+							<input aria-label={variable.key} value={words(variable)} onchange={e => set(variable.key, typed(e.currentTarget.value, known))} />
+						{/if}
+						{#if variable.changedSeq && variable.changedSeq !== "0"}<IconButton icon="stories" label={t("status.where", { name: variable.key })} onclick={() => app.show(story.id, variable.changedSeq!)} />{/if}
+					</div>
+				{/each}
+			</section>
+		{:else if now && !now.panels.length}
+			<EmptyState title={t("status.none")} body={t("status.noneHelp")} />
+		{/if}
+		<section>
+			<h2>{t("status.add")}</h2>
+			<form onsubmit={add}>
+				<input aria-label={t("status.name")} placeholder={t("status.name")} bind:value={name} /><input aria-label={t("status.value")} placeholder={t("status.value")} bind:value />
+				<IconButton icon="plus" label={t("status.add")} type="submit" disabled={!name.trim()} />
+			</form>
+			<p class="note">{t("status.help")}</p>
+		</section>
+	</Panel>
+{/if}
 
 <style>
+	/* Its own, because it also opens in a panel over the story. */
+	section {
+		display: flex;
+		flex-direction: column;
+		gap: var(--space-8);
+	}
+	h2 {
+		color: var(--color-group, var(--color-text-soft));
+		font: var(--text-group, var(--text-caption-medium));
+	}
+	input {
+		width: 100%;
+		min-width: 0;
+		min-height: var(--height-property);
+		padding: 0 var(--space-12);
+		border-radius: var(--radius-control);
+		background-color: var(--color-input);
+		font: var(--text-body);
+	}
+	.inline {
+		display: flex;
+		flex-direction: column;
+		gap: var(--space-8);
+	}
+	dl {
+		display: grid;
+		gap: var(--space-4);
+		margin: 0;
+		font: var(--text-body);
+	}
+	dl > div {
+		display: flex;
+		justify-content: space-between;
+		gap: var(--space-12);
+	}
+	dt {
+		color: var(--color-text-soft);
+	}
+	dd {
+		margin: 0;
+		overflow-wrap: anywhere;
+		text-align: right;
+	}
 	.panel {
 		padding: var(--space-12);
 		border-radius: var(--radius-control);
