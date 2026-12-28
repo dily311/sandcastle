@@ -128,7 +128,7 @@ async fn paid<T>(
 fn still_allowed(settings: &crate::app_settings::AppSettingsService, search: Option<&MemoryModelV1>) -> bool {
     let Some(expected) = search else { return true };
     let current = settings.get();
-    current.memory_summaries && current.memory_model.as_ref() == Some(expected)
+    current.memory_model.as_ref() == Some(expected)
 }
 
 pub(crate) struct Chosen {

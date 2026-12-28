@@ -1087,6 +1087,22 @@ describe("앱 뼈대", () => {
 		expect(screen.queryByRole("dialog")).toBeNull();
 	});
 
+	it("편의 기능은 공급자를 고르면 켜지고, 사용 안 함을 고르면 꺼진다", async () => {
+		const transport = createMockTransport();
+		history.replaceState(null, "", "#/settings/chat");
+		render(App, { transport });
+		const saved = async () => (await transport.commands.appSettingsGetV1()).media.translation;
+		await fireEvent.click(await screen.findByRole("button", { name: "번역: 사용 안 함" }));
+		await fireEvent.click(screen.getAllByRole("option")[1]);
+		await waitFor(async () => expect((await saved()).enabled).toBe(true));
+		expect((await saved()).profileId).toBeTruthy();
+		expect(await screen.findByRole("textbox", { name: "번역 모델" })).toBeInTheDocument();
+		await fireEvent.click(screen.getByRole("button", { name: /^번역: / }));
+		await fireEvent.click(screen.getByRole("option", { name: "사용 안 함" }));
+		await waitFor(async () => expect((await saved()).enabled).toBe(false));
+		expect(screen.queryByRole("textbox", { name: "번역 모델" })).toBeNull();
+	});
+
 	describe("오른쪽 칸", () => {
 		async function open(prepare?: (commands: ReturnType<typeof createMockTransport>["commands"]) => Promise<unknown>) {
 			history.replaceState(null, "", "#/story/story-root");
@@ -1389,12 +1405,13 @@ describe("앱 뼈대", () => {
 			history.replaceState(null, "", "#/settings/memory");
 			render(App, { transport });
 			const saved = async () => (await transport.commands.appSettingsGetV1()).memoryModel;
-			expect(await saved()).toBeNull();
+			await transport.commands.appSettingsSetV1({ memoryModel: { profileId: "", model: "" } });
 			const choose = async (name: RegExp) => {
 				await fireEvent.click(await screen.findByRole("button", { name: /^기억 보조 모델:/ }));
 				await fireEvent.click(await screen.findByRole("option", { name }));
 			};
 			expect(await screen.findByText(/최근 대화가 이 공급자에게도 전송됩니다/)).toBeInTheDocument();
+			expect(screen.queryByRole("switch", { name: "자동 기억 정리" })).toBeNull();
 			await choose(/작은 공급자/);
 			await waitFor(async () => expect(await saved()).toEqual({ profileId: small.id, model: "" }));
 			cleanup();
@@ -1484,19 +1501,15 @@ describe("앱 뼈대", () => {
 			await waitFor(() => expect(side.queryByText(/선물은 우산/)).toBeNull());
 		});
 
-		it("메모리 요약을 설정에서 끄면 기억 탭이 비고, 그 자리에서 다시 켠다", async () => {
-			const { transport, side, press } = await open("기억", c => c.appSettingsSetV1({ memorySummaries: false }));
-			await side.findByText("메모리 요약이 꺼져 있습니다");
+		it("기억 보조 모델이 없으면 기억 탭이 비고, 그 자리에서 고르러 간다", async () => {
+			const { transport, side, press } = await open("기억", c => c.appSettingsSetV1({ memoryModel: { profileId: "", model: "" } }));
+			await side.findByText("기억 보조 모델을 선택하지 않아 메모리를 사용하지 않습니다");
 			expect(side.queryByRole("button", { name: "기억 정리" })).toBeNull();
-			await press("켜기");
-			expect(await side.findByRole("group", { name: "챕터 요약" })).toBeInTheDocument();
-			expect((await transport.commands.appSettingsGetV1()).memorySummaries).toBe(true);
-			cleanup();
-			history.replaceState(null, "", "#/settings/memory");
-			render(App, { transport });
-			await fireEvent.click(await screen.findByRole("switch", { name: "메모리 요약" }));
-			await waitFor(async () => expect((await transport.commands.appSettingsGetV1()).memorySummaries).toBe(false));
-			expect(screen.queryByRole("button", { name: "늘리기" })).toBeNull();
+			await press("모델 선택");
+			await fireEvent.click(await screen.findByRole("button", { name: "기억 보조 모델: 사용 안 함" }));
+			await fireEvent.click(screen.getAllByRole("option")[1]);
+			expect(await screen.findByRole("button", { name: "늘리기" })).toBeInTheDocument();
+			await waitFor(async () => expect((await transport.commands.appSettingsGetV1()).memoryModel).not.toBeNull());
 		});
 
 		it("기억 정리는 누를 때만 한 번 부른다", async () => {
@@ -2035,7 +2048,7 @@ describe("앱 뼈대", () => {
 			for (const name of ["대화", "메모리", "폰", "프리셋"]) expect(list.getByRole("link", { name })).toBeInTheDocument();
 			for (const name of ["알림", "번역", "음성", "이미지", "상태창", "빠른 답장", "정규식"]) expect(list.queryByRole("link", { name })).toBeNull();
 			await setting("대화");
-			for (const name of ["번역", "음성", "이미지 생성"]) expect(await screen.findByRole("switch", { name })).toBeInTheDocument();
+			for (const name of ["번역", "음성", "이미지 생성"]) expect(await screen.findByRole("button", { name: `${name}: 사용 안 함` })).toBeInTheDocument();
 			expect(await screen.findByRole("textbox", { name: "대필", hidden: true })).toBeInTheDocument();
 			for (const name of ["상태창", "빠른 답장", "정규식"]) {
 				await fireEvent.click(await screen.findByRole("button", { name: `${name} 관리` }));
@@ -2151,9 +2164,9 @@ describe("앱 뼈대", () => {
 		const names = async () => (await transport.commands.libraryListV1("preset", false)).map(i => i.name);
 		const before = await names();
 		await screen.findByRole("heading", { level: 2, name: "프리셋" });
-		await fireEvent.click(screen.getByRole("button", { name: "항목 추가" }));
-		expect(screen.getByRole("menuitem", { name: "파일에서 가져오기…" })).toBeInTheDocument();
-		await fireEvent.click(screen.getByRole("menuitem", { name: "새로 만들기" }));
+		expect(screen.queryByRole("button", { name: "카드로 보기" })).toBeNull();
+		expect(screen.getByRole("button", { name: "파일에서 가져오기…" })).toBeInTheDocument();
+		await fireEvent.click(screen.getByRole("button", { name: "새로 만들기" }));
 		await screen.findByRole("heading", { level: 2, name: "새 프리셋" });
 		expect(location.hash).toMatch(/^#\/settings\/presets\/./);
 		await fireEvent.click(screen.getByRole("button", { name: "새 프리셋 메뉴" }));
@@ -2510,6 +2523,7 @@ describe("앱 뼈대", () => {
 			const main = within(screen.getByRole("main"));
 			const press = async (name: string | RegExp) => fireEvent.click(await main.findByRole("button", { name }));
 			const add = async () => {
+				if (["#/world", "#/settings/presets"].includes(hash)) return press("새로 만들기");
 				await press("항목 추가");
 				await fireEvent.click(await main.findByRole("menuitem", { name: "새로 만들기" }));
 			};

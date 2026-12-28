@@ -92,7 +92,7 @@ pub async fn generate_resolve_held_draft_v1(
     let store = ready(&state)?.operation().await;
     let (draft, event) = generation::held::resolve(&store, id, action, fence).await.map_err(|e| track(&state, e))?;
     if let Some(ev) = &event {
-        generation::memory_jobs::maybe_auto_extract(&store, &ev.story_id, &ev.channel, None, None).await;
+        generation::memory_jobs::maybe_auto_extract(&store, &ev.story_id, &ev.channel).await;
     }
     Ok(ResolveHeldDraftResultV1 {
         draft: draft.into(),
@@ -221,7 +221,7 @@ pub async fn accept_partial_reply_v1(
     let store = ready(&state)?.operation().await;
     let mgr = super::require_engine(&state)?;
     let (event, result_json) = generation::keep::accept(&store, &mgr, attempt, fence).await?;
-    generation::memory_jobs::maybe_auto_extract(&store, &event.story_id, &event.channel, None, None).await;
+    generation::memory_jobs::maybe_auto_extract(&store, &event.story_id, &event.channel).await;
     Ok(AcceptPartialReplyResultV1 {
         event: event.try_into()?,
         result_json,

@@ -433,7 +433,7 @@ pub(crate) fn is_note(e: &s::EventRecord) -> bool {
 }
 /// How many entries of a summarized chapter stay whole. None while memories and summaries are off.
 fn remembering(settings: &crate::app_settings::AppSettingsV1) -> Option<usize> {
-    settings.memory_summaries.then_some(settings.chapter_recent as usize)
+    settings.remembers().then_some(settings.chapter_recent as usize)
 }
 /// `more` asks for that many times what usually fills a prompt.
 fn load(

@@ -564,10 +564,7 @@ async fn scarf_recall_after_300_events_open_promises_and_stable_prefix() {
     env.sql("UPDATE story SET clock_at=2592000000").await;
     let late = preview_prompt(&env.store, spec.clone()).await.unwrap();
     assert_eq!(first.prefix_hash, late.prefix_hash);
-    let remember = |on| crate::app_settings::AppSettingsPatchV1 {
-        memory_summaries: Some(on),
-        ..Default::default()
-    };
+    let remember = |on| crate::app_settings::AppSettingsPatchV1::remembering(on);
     env.store.settings.update(remember(false)).unwrap();
     assert!(preview_recall(&env.store, preview(&spec)).await.unwrap().used_memories.is_empty());
     env.store.settings.update(remember(true)).unwrap();
@@ -717,10 +714,7 @@ async fn revalidate_persisted_jobs_before_any_dispatch() {
 async fn startup_and_transition_promote_only_the_receipted_attempt() {
     let env = Env::new(None).await;
     seed(&env, "paid").await;
-    let off = crate::app_settings::AppSettingsPatchV1 {
-        memory_summaries: Some(false),
-        ..Default::default()
-    };
+    let off = crate::app_settings::AppSettingsPatchV1::remembering(false);
     env.store.settings.update(off).unwrap();
     // Simulate tasks.db lagging behind two durable story.db completions.
     for job in [extract("guard"), compress("startup", 2)] {

@@ -2,12 +2,13 @@
 	import { useApp } from "$/app/state.svelte";
 	import { t } from "$/i18n/index.svelte";
 	import Group from "./Group.svelte";
-	import MemoryModelGroup from "./MemoryModelGroup.svelte";
 	import PromptField from "./PromptField.svelte";
 	import Section from "./Section.svelte";
 	import Row from "./Row.svelte";
 	import IconButton from "$/ui/IconButton.svelte";
+	import Picker from "$/ui/Picker.svelte";
 	import Switch from "$/ui/Switch.svelte";
+	import TextField from "$/ui/TextField.svelte";
 
 	const app = useApp();
 	const FEWEST = 5;
@@ -17,6 +18,12 @@
 	const recent = $derived(app.settings?.chapterRecent ?? 8);
 	const extractEvery = $derived(app.settings?.memoryExtractEvery ?? 30);
 	const keys = ["memoryQuery", "recall", "notes", "memoryExtract", "memoryCompress", "chapterSummary"] as const;
+	/** Choosing a model is the consent to pay for it. Without one there is no memory. */
+	const chosen = $derived(app.settings?.memoryModel);
+	/** NovelAI wants a person to start every call. */
+	const usable = $derived(app.providers.list.filter(p => p.providerKind !== "novelai"));
+	const active = $derived(chosen && usable.some(p => p.id === chosen.profileId) ? chosen : null);
+	const options = $derived([{ value: "", label: t("memoryModel.none") }, ...usable.map(p => ({ value: p.id, label: p.name, detail: p.defaultModel }))]);
 
 	function changeEvery(e: Event & { currentTarget: HTMLInputElement }) {
 		const parsed = Math.round(Number(e.currentTarget.value));
@@ -29,8 +36,9 @@
 <Section title={t("settings.memory")}>
 	{#if app.settings}
 		<Group>
-			<Row label={t("settings.memorySummaries")} help={t("settings.memoryHelp")}><Switch label={t("settings.memorySummaries")} checked={app.settings.memorySummaries} onchange={memorySummaries => app.change({ memorySummaries })} /></Row>
-			{#if app.settings.memorySummaries}
+			<Row label={t("memoryModel.title")} help={t("memoryModel.help")}><div class="wide"><Picker label={t("memoryModel.title")} value={active?.profileId ?? ""} {options} onchange={profileId => app.change({ memoryModel: profileId ? { profileId, model: "" } : null })} /></div></Row>
+			{#if active}
+				<Row label={t("providers.model")} help={t("media.modelHelp")}><TextField bare label={t("providers.model")} value={active.model} onchange={e => app.change({ memoryModel: { ...active, model: e.currentTarget.value.trim() } })} /></Row>
 				<Row label={t("chapters.recent")} help={t("chapters.recentHelp", { count: String(recent) })}>
 					<div class="steps" role="group" aria-label={t("chapters.recent")}>
 						<IconButton icon="down" label={t("chapters.fewer")} disabled={recent <= FEWEST} onclick={() => app.change({ chapterRecent: recent - 1 })} />
@@ -47,13 +55,15 @@
 			{/if}
 		</Group>
 	{/if}
-	{#if app.settings?.memorySummaries}<MemoryModelGroup />{/if}
 	<Group title={t("prompts.title")}>
 		{#each keys as name (name)}<PromptField {name} />{/each}
 	</Group>
 </Section>
 
 <style>
+	.wide {
+		width: 14rem;
+	}
 	.steps {
 		display: inline-flex;
 		align-items: center;

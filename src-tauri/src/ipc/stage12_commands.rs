@@ -156,11 +156,13 @@ pub async fn provider_delete_profile_v1(state: State<'_, AppState>, profile_id: 
     let store = ready(&state)?.operation().await;
     let id = required(profile_id)?;
     let secrets = store.secrets.clone();
+    let gone = id.clone();
     let res = store
         .db
         .execute_write(move |tx| p::delete_profile(tx, secrets.as_ref(), &id).map_err(provider_error))
         .await
         .map_err(|e| track(&state, e))?;
+    store.settings.forget_helper(&gone).map_err(|_| error("APP_SETTINGS_IO_ERROR"))?;
     Ok(DeleteProfileResultV1 {
         deleted: res.deleted,
         disabled_due_to_history: res.disabled_due_to_history,

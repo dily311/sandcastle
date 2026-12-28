@@ -106,13 +106,7 @@ async fn queued_search_checks_consent_before_reserving() {
                     .unwrap();
             }
             _ => {
-                env.store
-                    .settings
-                    .update(AppSettingsPatchV1 {
-                        memory_summaries: Some(false),
-                        ..Default::default()
-                    })
-                    .unwrap();
+                env.store.settings.update(crate::app_settings::AppSettingsPatchV1::remembering(false)).unwrap();
             }
         }
         calls.add_permits(1);
@@ -211,9 +205,9 @@ async fn it_is_asked_only_when_it_can_change_something() {
     let (env, server) = full(60).await;
     choose(&env, "");
     assert_eq!(env.store.settings.get().memory_model, None);
-    assert!(told(&env, said(SAID)).await.contains("Sold"));
+    assert!(!told(&env, said(SAID)).await.contains("Sold"));
     choose(&env, "gone");
-    told(&env, said(SAID)).await;
+    assert!(told(&env, said(SAID)).await.contains("Sold"));
     // This service forbids calls nobody asked for.
     env.sql("INSERT INTO provider_profiles(id,name,provider_kind,default_model,max_context_tokens,max_output_tokens,created_at,updated_at) VALUES('n','n','novelai','kayra',8000,100,0,0)").await;
     choose(&env, "n");
@@ -260,10 +254,7 @@ async fn it_is_asked_only_when_it_can_change_something() {
     let proactive_dir = proactive::direction(&env.store, "s", "proactive_dm").await.unwrap();
     prompt::prepare_directed(&env.store, input("proactive"), proactive_dir).await.unwrap();
 
-    let off = AppSettingsPatchV1 {
-        memory_summaries: Some(false),
-        ..Default::default()
-    };
+    let off = crate::app_settings::AppSettingsPatchV1::remembering(false);
     env.store.settings.update(off).unwrap();
     told(&env, said(SAID)).await;
     assert!(server.accept().is_err());

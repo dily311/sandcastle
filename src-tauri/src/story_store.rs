@@ -29,7 +29,7 @@ pub struct StoreMutationHook(pub Arc<crate::app_settings::AppSettingsService>);
 
 impl StoreMutationHook {
     pub fn note_committed(&self, tx: &story_core::StoryTransaction<'_>, event: &story_core::EventRecord) -> Result<()> {
-        if self.0.get().memory_summaries {
+        if self.0.get().remembers() {
             memory_core::apply_event_notes(tx, event)?;
         }
         Ok(())
@@ -56,7 +56,7 @@ impl story_core::EventMutationHook for StoreMutationHook {
         memory_core::MemoryMutationHook.before_event_mutated(tx, ctx)
     }
     fn after_event_mutated(&self, tx: &story_core::StoryTransaction<'_>, ctx: &story_core::MutationContext<'_>) -> Result<()> {
-        memory_core::MemoryMutationHook.after_event_mutated_with_notes(tx, ctx, self.0.get().memory_summaries)
+        memory_core::MemoryMutationHook.after_event_mutated_with_notes(tx, ctx, self.0.get().remembers())
     }
 }
 

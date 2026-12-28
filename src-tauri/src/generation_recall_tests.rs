@@ -194,14 +194,8 @@ async fn stage1_old_unextracted_talk_and_two_syllable_words_are_recalled_without
         "used_for_event exposes recalled event: {used:?}"
     );
 
-    // Common rule: memorySummaries = false disables raw event recall.
-    env.store
-        .settings
-        .update(AppSettingsPatchV1 {
-            memory_summaries: Some(false),
-            ..Default::default()
-        })
-        .unwrap();
+    // Common rule: no helper chosen disables raw event recall.
+    env.store.settings.update(crate::app_settings::AppSettingsPatchV1::remembering(false)).unwrap();
     let mut ask_off = input("ask-off");
     ask_off.user_message_body = Some("등대 기억나?".into());
     let off_prepared = prepare(&env.store, ask_off).await.unwrap();
@@ -813,7 +807,7 @@ async fn stage3_auto_notes_single_call_persist_across_turns_held_drafts_and_memo
         .await
         .unwrap();
 
-    // System prompt teaches `<note>` on normal replies, NOT on Ghostwrite / UtilityGen, and NOT when memorySummaries = false.
+    // System prompt teaches `<note>` on normal replies, NOT on Ghostwrite / UtilityGen, and NOT when no helper chosen.
     let normal = prepare(&env.store, input("note-prompt-check")).await.unwrap();
     assert!(
         normal.request.zones.fixed_system.contains("<note"),
@@ -922,14 +916,8 @@ async fn stage3_auto_notes_single_call_persist_across_turns_held_drafts_and_memo
         .unwrap();
     assert_eq!(count_key("held_goal").await, 1, "accepted held draft writes its note");
 
-    // Common rule: `memorySummaries = false` stops auto-note creation (including on edit) and omits `<note>` instruction.
-    env.store
-        .settings
-        .update(AppSettingsPatchV1 {
-            memory_summaries: Some(false),
-            ..Default::default()
-        })
-        .unwrap();
+    // Common rule: `no helper chosen` stops auto-note creation (including on edit) and omits `<note>` instruction.
+    env.store.settings.update(crate::app_settings::AppSettingsPatchV1::remembering(false)).unwrap();
     let off_p = prepare(&env.store, input("note-off-prompt")).await.unwrap();
     assert!(!off_p.request.zones.fixed_system.contains("<note"));
 
@@ -939,14 +927,8 @@ async fn stage3_auto_notes_single_call_persist_across_turns_held_drafts_and_memo
     phase4::reply(&server, 200, "알겠어! <note kind=\"turn\" key=\"while_off\">Should not be saved.</note>").await;
     assert_eq!(env.wait("note-turn-off").await.status, TaskStatus::Completed);
 
-    env.store
-        .settings
-        .update(AppSettingsPatchV1 {
-            memory_summaries: Some(true),
-            ..Default::default()
-        })
-        .unwrap();
-    assert_eq!(count_key("while_off").await, 0, "no note saved while memorySummaries was off");
+    env.store.settings.update(crate::app_settings::AppSettingsPatchV1::remembering(true)).unwrap();
+    assert_eq!(count_key("while_off").await, 0, "no note saved while memory was off");
 
     env.close().await;
 }
@@ -957,6 +939,10 @@ async fn enable_extraction(env: &Env) {
         .update(AppSettingsPatchV1 {
             memory_auto_extract: Some(true),
             memory_extract_every: Some(5),
+            memory_model: Some(crate::app_settings::MemoryModelV1 {
+                profile_id: "p".into(),
+                model: "".into(),
+            }),
             ..Default::default()
         })
         .unwrap();
@@ -979,7 +965,7 @@ async fn regression_queued_auto_extract_obeys_opt_out() {
     enable_extraction(&env).await;
     env.start("busy").await;
     entered(&signal).await;
-    memory_jobs::maybe_auto_extract(&env.store, "s", "scene", Some("p"), None).await;
+    memory_jobs::maybe_auto_extract(&env.store, "s", "scene").await;
     let queued = env
         .mgr
         .snapshot()
@@ -1010,7 +996,7 @@ async fn regression_auto_extract_opt_out_after_authorization_releases_reservatio
     let (hook, signal, release) = pause("after_dispatch_auth_before_send");
     let env = Env::new(Some(hook)).await;
     enable_extraction(&env).await;
-    memory_jobs::maybe_auto_extract(&env.store, "s", "scene", Some("p"), None).await;
+    memory_jobs::maybe_auto_extract(&env.store, "s", "scene").await;
     entered(&signal).await;
     let task = env.mgr.snapshot().await.unwrap().tasks.into_iter().next().unwrap();
     env.store
@@ -1032,7 +1018,7 @@ async fn regression_failed_auto_extract_waits_for_new_messages_after_restart() {
     let env = Env::new(None).await;
     enable_extraction(&env).await;
     let server = phase4::loopback(&env).await;
-    memory_jobs::maybe_auto_extract(&env.store, "s", "scene", Some("p"), None).await;
+    memory_jobs::maybe_auto_extract(&env.store, "s", "scene").await;
     phase4::reply(&server, 200, "invalid").await;
     let task = env.mgr.snapshot().await.unwrap().tasks.into_iter().next().unwrap();
     assert_eq!(env.wait(&task.request_id).await.status, TaskStatus::Failed);
@@ -1051,7 +1037,7 @@ async fn regression_failed_auto_extract_waits_for_new_messages_after_restart() {
             })
             .await
             .unwrap();
-        memory_jobs::maybe_auto_extract(&store, "s", "scene", Some("p"), None).await;
+        memory_jobs::maybe_auto_extract(&store, "s", "scene").await;
         assert_eq!(mgr.snapshot().await.unwrap().tasks.len(), if i < 10 { 1 } else { 2 });
     }
     phase4::reply(&server, 200, r#"{"episode":{"title":"day","summary":"test"}}"#).await;
@@ -1103,7 +1089,7 @@ async fn wait_task(env: &Env, request_id: &str) -> TaskRecord {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn stage4_auto_extract_runs_at_adjustable_threshold_falls_back_to_story_model_and_caps_at_one_per_reply() {
+async fn stage4_auto_extract_runs_at_adjustable_threshold_and_caps_at_one_per_reply() {
     let env = stage4_env().await;
     let server = phase4::loopback(&env).await;
     let aux_server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
@@ -1187,6 +1173,10 @@ async fn stage4_auto_extract_runs_at_adjustable_threshold_falls_back_to_story_mo
         .settings
         .update(AppSettingsPatchV1 {
             memory_auto_extract: Some(true),
+            memory_model: Some(crate::app_settings::MemoryModelV1 {
+                profile_id: "p".into(),
+                model: "small-model".into(),
+            }),
             ..Default::default()
         })
         .unwrap();
@@ -1197,15 +1187,13 @@ async fn stage4_auto_extract_runs_at_adjustable_threshold_falls_back_to_story_mo
     tokio::time::sleep(std::time::Duration::from_millis(50)).await;
     assert!(extract_tasks().await.is_empty(), "opening/previewing old story triggers 0 calls");
 
-    // Fallback when `memory_model` is None: uses the conversation's own profile (`p`) and `model_override`!
     let mut backlog_turn = input("s4-backlog-1");
-    backlog_turn.model_override = Some("story-custom-model".into());
     backlog_turn.user_message_body = Some("오랜만에 말을 건다.".into());
     admit(&env.store, &env.mgr, backlog_turn).await.unwrap();
     phase4::reply(&server, 200, "오랜만이야!").await;
     assert_eq!(wait_task(&env, "s4-backlog-1").await.status, TaskStatus::Completed);
 
-    // Wait for the single auto-extract request on `server` (same provider as conversation, with `story-custom-model`).
+    // Wait for the single auto-extract request on `server` (the helper is `p` with `small-model`).
     let extract_req = phase4::reply(
         &server,
         200,
@@ -1213,8 +1201,8 @@ async fn stage4_auto_extract_runs_at_adjustable_threshold_falls_back_to_story_mo
     )
     .await;
     assert!(
-        extract_req.contains("\"model\":\"story-custom-model\""),
-        "fallback must use the conversation's model_override when memoryModel is unset: {extract_req}"
+        extract_req.contains("\"model\":\"small-model\""),
+        "only the chosen helper gathers: {extract_req}"
     );
     let tasks = tokio::time::timeout(std::time::Duration::from_secs(3), async {
         loop {
@@ -1234,7 +1222,7 @@ async fn stage4_auto_extract_runs_at_adjustable_threshold_falls_back_to_story_mo
     assert_eq!(wm_after_first, 50, "first auto-extract read oldest 50 events");
 
     // Advance watermark to tip so we can test adjustable threshold (`memory_extract_every = 6`)
-    // AND auxiliary `memoryModel` preference AND Scenario 5 (`memorySummaries = false`).
+    // AND auxiliary `memoryModel` preference AND Scenario 5 (`no helper chosen`).
     let tip = env
         .store
         .db
@@ -1274,27 +1262,24 @@ async fn stage4_auto_extract_runs_at_adjustable_threshold_falls_back_to_story_mo
     tokio::time::sleep(std::time::Duration::from_millis(60)).await;
     assert_eq!(extract_tasks().await.len(), 1, "4 < 6 threshold -> still 1 extract task total");
 
-    // Scenario 5: If `memory_summaries` is turned off, reaching threshold 6 makes 0 extract calls.
-    env.store
-        .settings
-        .update(AppSettingsPatchV1 {
-            memory_summaries: Some(false),
-            ..Default::default()
-        })
-        .unwrap();
+    // Scenario 5: If the helper is taken away, reaching threshold 6 makes 0 extract calls.
+    env.store.settings.update(crate::app_settings::AppSettingsPatchV1::remembering(false)).unwrap();
     let mut s5 = input("s4-summaries-off");
     s5.user_message_body = Some("여섯 개째 대화지만 메모리 요약 끔.".into());
     admit(&env.store, &env.mgr, s5).await.unwrap();
     phase4::reply(&server, 200, "아무 호출 없음.").await;
     assert_eq!(wait_task(&env, "s4-summaries-off").await.status, TaskStatus::Completed);
     tokio::time::sleep(std::time::Duration::from_millis(60)).await;
-    assert_eq!(extract_tasks().await.len(), 1, "memorySummaries=false -> 0 auto-extract calls");
+    assert_eq!(extract_tasks().await.len(), 1, "no helper chosen -> 0 auto-extract calls");
 
-    // Re-enable `memory_summaries`: next reply has >= 6 unextracted messages and calls `aux_server` (`aux-fast`)!
+    // Choose it again: next reply has >= 6 unextracted messages and calls `aux_server` (`aux-fast`)!
     env.store
         .settings
         .update(AppSettingsPatchV1 {
-            memory_summaries: Some(true),
+            memory_model: Some(crate::app_settings::MemoryModelV1 {
+                profile_id: "aux".into(),
+                model: "aux-fast".into(),
+            }),
             ..Default::default()
         })
         .unwrap();

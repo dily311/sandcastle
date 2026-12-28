@@ -381,7 +381,7 @@
 		gap: var(--space-8);
 	}
 	.story {
-		--height-bar: calc(var(--space-48) + var(--space-4) + var(--safe-top));
+		--height-bar: calc(var(--space-32) + var(--space-8) + var(--safe-top));
 		position: relative;
 		display: flex;
 		flex: 1;

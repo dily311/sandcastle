@@ -80,6 +80,7 @@ impl Env {
         )
         .unwrap();
         let store = StoryStore::open_file(dir.path()).unwrap();
+        store.settings.update(crate::app_settings::AppSettingsPatchV1::remembering(true)).unwrap();
         store.db.execute_write(|tx|{
  tx.execute_batch("INSERT INTO person(id,name,kind,created_at,updated_at) VALUES('y','Yuna','character',0,0),('m','Minji','character',0,0);
  INSERT INTO story(id,title,clock_at,created_at,updated_at) VALUES('s','Book',0,0,0);

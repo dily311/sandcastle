@@ -380,12 +380,11 @@ pub struct AppSettingsV1 {
     pub external_media: bool,
     /// The title bar of the system around the window, instead of buttons drawn by the page.
     pub window_frame: bool,
-    /// Gathers and joins memories, and tells the model what they and the chapter summaries say.
-    pub memory_summaries: bool,
     /// Automatically runs `memory_extract` in the background once enough unextracted messages accumulate.
     pub memory_auto_extract: bool,
     /// Unextracted message count in a channel before automatic extraction triggers after a reply.
     pub memory_extract_every: u32,
+    /// Gathers, joins, and looks for memories. Without one there are no memories and no chapter summaries in a prompt.
     pub memory_model: Option<MemoryModelV1>,
     /// How many of the latest entries of a summarized chapter are still sent whole.
     pub chapter_recent: u32,
@@ -395,6 +394,12 @@ pub struct AppSettingsV1 {
     pub mono_font_id: Option<String>,
     pub media: MediaSettingsV1,
     pub utility_prompts: UtilityPromptsV1,
+}
+
+impl AppSettingsV1 {
+    pub fn remembers(&self) -> bool {
+        self.memory_model.is_some()
+    }
 }
 
 impl Default for AppSettingsV1 {
@@ -416,7 +421,6 @@ impl Default for AppSettingsV1 {
             story_cards: false,
             external_media: false,
             window_frame: false,
-            memory_summaries: true,
             memory_auto_extract: false,
             memory_extract_every: DEFAULT_MEMORY_EXTRACT_EVERY,
             memory_model: None,
@@ -485,7 +489,6 @@ pub struct AppSettingsPatchV1 {
     pub story_cards: Option<bool>,
     pub external_media: Option<bool>,
     pub window_frame: Option<bool>,
-    pub memory_summaries: Option<bool>,
     pub memory_auto_extract: Option<bool>,
     /// From 5 to 200.
     pub memory_extract_every: Option<u32>,
@@ -593,9 +596,6 @@ impl AppSettingsService {
         if let Some(on) = patch.window_frame {
             next.window_frame = on;
         }
-        if let Some(on) = patch.memory_summaries {
-            next.memory_summaries = on;
-        }
         if let Some(on) = patch.memory_auto_extract {
             next.memory_auto_extract = on;
         }
@@ -629,6 +629,20 @@ impl AppSettingsService {
         Ok(next)
     }
 
+    /// A provider that is gone gathers no memories.
+    pub fn forget_helper(&self, profile_id: &str) -> Result<(), String> {
+        if self.get().memory_model.is_some_and(|m| m.profile_id == profile_id) {
+            self.update(AppSettingsPatchV1 {
+                memory_model: Some(MemoryModelV1 {
+                    profile_id: String::new(),
+                    model: String::new(),
+                }),
+                ..Default::default()
+            })?;
+        }
+        Ok(())
+    }
+
     fn persist(&self, settings: &AppSettingsV1) -> Result<(), String> {
         if let Some(parent) = self.path.parent() {
             let _ = std::fs::create_dir_all(parent);
@@ -637,6 +651,20 @@ impl AppSettingsService {
         let bytes = serde_json::to_vec_pretty(settings).map_err(|e| e.to_string())?;
         std::fs::write(&tmp, bytes).map_err(|e| e.to_string())?;
         std::fs::rename(&tmp, &self.path).map_err(|e| e.to_string())
+    }
+}
+
+#[cfg(test)]
+impl AppSettingsPatchV1 {
+    /// Memory on, with a helper that cannot be called, or off.
+    pub fn remembering(on: bool) -> Self {
+        Self {
+            memory_model: Some(MemoryModelV1 {
+                profile_id: if on { "gone" } else { "" }.into(),
+                model: String::new(),
+            }),
+            ..Default::default()
+        }
     }
 }
 
@@ -660,5 +688,17 @@ mod tests {
         assert_eq!((settings.theme.as_str(), settings.color_mode), ("butter", ColorModeV1::System));
         assert_eq!((settings.disguise_theme.as_str(), settings.text_look), ("kakao", TextLookV1::default()));
         assert_eq!(settings.message_look, MessageLookV1::default());
+    }
+
+    #[test]
+    fn memory_goes_with_the_provider_that_gathers_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let service = AppSettingsService::open(dir.path());
+        assert!(!service.get().remembers());
+        assert!(service.update(AppSettingsPatchV1::remembering(true)).unwrap().remembers());
+        service.forget_helper("another").unwrap();
+        assert!(service.get().remembers());
+        service.forget_helper("gone").unwrap();
+        assert!(!service.get().remembers());
     }
 }

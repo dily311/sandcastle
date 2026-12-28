@@ -679,11 +679,11 @@ export function createApp(transport: TaskTransport) {
 			const profile = own ?? providers.get(settings?.defaultProfileId) ?? providers.list[0];
 			return profile && { profile, model: (own && saved.model) || profile.defaultModel };
 		},
-		/** What gathers and joins memories: the model chosen for it, or the one the story writes with. */
-		memoryChoice(id: string) {
+		/** What gathers and joins memories. */
+		get memoryChoice() {
 			const chosen = settings?.memoryModel;
 			const profile = chosen && providers.get(chosen.profileId);
-			return profile && profile.providerKind !== "novelai" ? { profile, model: chosen.model || profile.defaultModel } : this.generation(id);
+			return profile && profile.providerKind !== "novelai" ? { profile, model: chosen.model || profile.defaultModel } : null;
 		},
 		async setGeneration(id: string, profileId: string, model: string, listed?: CatalogModel) {
 			try {
@@ -922,7 +922,7 @@ export function createApp(transport: TaskTransport) {
 		found: () => void (sought = null),
 		person: (id: string | null) => people.find(p => p.id === id),
 		/** Shows the choice at once and takes it back if it cannot be saved. */
-		async change(patch: Partial<Pick<Settings, "theme" | "themePicture" | "disguiseTheme" | "textLook" | "messageLook" | "colorMode" | "language" | "defaultProfileId" | "defaultPersonaId" | "media" | "memorySummaries" | "memoryAutoExtract" | "memoryExtractEvery" | "memoryModel" | "chapterRecent" | "storyCards" | "externalMedia" | "windowFrame" | "reasoning" | "appFontId" | "textFontId" | "monoFontId" | "deletePermanently">>) {
+		async change(patch: Partial<Pick<Settings, "theme" | "themePicture" | "disguiseTheme" | "textLook" | "messageLook" | "colorMode" | "language" | "defaultProfileId" | "defaultPersonaId" | "media" | "memoryAutoExtract" | "memoryExtractEvery" | "memoryModel" | "chapterRecent" | "storyCards" | "externalMedia" | "windowFrame" | "reasoning" | "appFontId" | "textFontId" | "monoFontId" | "deletePermanently">>) {
 			if (!settings) return;
 			const before = settings;
 			show({ ...settings, ...patch });

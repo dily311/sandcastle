@@ -310,7 +310,6 @@ export type AppSettingsPatchV1_Deserialize = {
 	storyCards?: boolean | null,
 	externalMedia?: boolean | null,
 	windowFrame?: boolean | null,
-	memorySummaries?: boolean | null,
 	memoryAutoExtract?: boolean | null,
 	/**  From 5 to 200. */
 	memoryExtractEvery?: number | null,
@@ -346,7 +345,6 @@ export type AppSettingsPatchV1_Serialize = {
 	storyCards: boolean | null,
 	externalMedia: boolean | null,
 	windowFrame: boolean | null,
-	memorySummaries: boolean | null,
 	memoryAutoExtract: boolean | null,
 	/**  From 5 to 200. */
 	memoryExtractEvery: number | null,
@@ -389,12 +387,11 @@ export type AppSettingsV1_Deserialize = {
 	externalMedia?: boolean,
 	/**  The title bar of the system around the window, instead of buttons drawn by the page. */
 	windowFrame?: boolean,
-	/**  Gathers and joins memories, and tells the model what they and the chapter summaries say. */
-	memorySummaries?: boolean,
 	/**  Automatically runs `memory_extract` in the background once enough unextracted messages accumulate. */
 	memoryAutoExtract?: boolean,
 	/**  Unextracted message count in a channel before automatic extraction triggers after a reply. */
 	memoryExtractEvery?: number,
+	/**  Gathers, joins, and looks for memories. Without one there are no memories and no chapter summaries in a prompt. */
 	memoryModel?: MemoryModelV1_Deserialize | null,
 	/**  How many of the latest entries of a summarized chapter are still sent whole. */
 	chapterRecent?: number,
@@ -431,12 +428,11 @@ export type AppSettingsV1_Serialize = {
 	externalMedia: boolean,
 	/**  The title bar of the system around the window, instead of buttons drawn by the page. */
 	windowFrame: boolean,
-	/**  Gathers and joins memories, and tells the model what they and the chapter summaries say. */
-	memorySummaries: boolean,
 	/**  Automatically runs `memory_extract` in the background once enough unextracted messages accumulate. */
 	memoryAutoExtract: boolean,
 	/**  Unextracted message count in a channel before automatic extraction triggers after a reply. */
 	memoryExtractEvery: number,
+	/**  Gathers, joins, and looks for memories. Without one there are no memories and no chapter summaries in a prompt. */
 	memoryModel: MemoryModelV1_Serialize | null,
 	/**  How many of the latest entries of a summarized chapter are still sent whole. */
 	chapterRecent: number,

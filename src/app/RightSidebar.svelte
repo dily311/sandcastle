@@ -109,6 +109,7 @@
 		flex-shrink: 0;
 		align-items: center;
 		height: var(--height-bar);
+		border-bottom: var(--stroke-thin) solid var(--color-line-strong);
 		padding: 0 calc(var(--space-10) + var(--window-buttons)) 0 var(--space-10);
 	}
 	.tabs {

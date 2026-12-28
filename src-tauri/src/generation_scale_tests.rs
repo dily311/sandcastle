@@ -84,10 +84,7 @@ async fn reading_only_the_end_sends_the_very_same_prompt() {
             .await
             .unwrap();
         for memory_summaries in [true, false] {
-            let patch = crate::app_settings::AppSettingsPatchV1 {
-                memory_summaries: Some(memory_summaries),
-                ..Default::default()
-            };
+            let patch = crate::app_settings::AppSettingsPatchV1::remembering(memory_summaries);
             env.store.settings.update(patch).unwrap();
             let [short, whole] = prompt::tests::both_ways(&env.store, input("scale")).await;
             assert!(short == whole, "{events} {chapters} {cutoff} {memory_summaries}");

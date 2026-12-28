@@ -14,6 +14,7 @@
 	import Button from "$/ui/Button.svelte";
 	import Dialog from "$/ui/Dialog.svelte";
 	import EmptyState from "$/ui/EmptyState.svelte";
+	import Icon from "$/ui/Icon.svelte";
 	import IconButton from "$/ui/IconButton.svelte";
 	import ListTools from "$/ui/ListTools.svelte";
 	import Menu, { type MenuItem } from "$/ui/Menu.svelte";
@@ -29,6 +30,8 @@
 	const app = useApp();
 	const { library } = app;
 	const lore = $derived(kind === "lorebook");
+	/** Only the names, and what adds one below them. */
+	const simple = $derived(lore || kind === "preset");
 	const item = $derived(library.get(id));
 	let query = $state("");
 	const words = $derived(query.trim().toLocaleLowerCase());
@@ -48,6 +51,7 @@
 	const whose = (i: Item) => (i.scope === "global" ? t("side.global") : i.scope === "character" ? app.person(i.scopeId)?.name : app.story(i.scopeId ?? "")?.title) ?? t("library.gone");
 	const uses = (i: Item) => (i.kind === "preset" || (i.scope === "global" && i.kind !== "document" && i.kind !== "user_script") ? [] : i.kind === "document" ? [documentOf(i).text.trim().slice(0, 120)].filter(Boolean) : i.kind === "user_script" ? [scriptOf(i).about, i.scope === "global" ? "" : whose(i)].filter(Boolean) : [whose(i)]);
 	const shape = createShape(untrack(() => `library.${kind}`), "list");
+	const layout = $derived(split || simple ? "list" : shape.now.layout);
 	/** Things marked to be deleted together, while they are being picked. */
 	let picked = $state.raw<SvelteSet<string> | null>(null);
 	async function removePicked() {
@@ -111,16 +115,16 @@
 	<PickBar count={marks.size} all={marks.size === shown.length} body={t(app.settings?.deletePermanently ? "library.deletePermanentBody" : "library.deleteBody")} onall={() => (marks.size === shown.length ? marks.clear() : shown.forEach(i => marks.add(i.id)))} ondelete={removePicked} onclose={() => (picked = null)} />
 {/snippet}
 {#snippet everything()}
-	<div class="page">
+	<div class="page" class:bare={simple && !title}>
 		{#if title}<div class="title">{@render title()}</div>{/if}
-		<ListTools search={t("common.search")} bind:query shape={split ? undefined : shape} onpick={shown.length ? () => (picked = new SvelteSet()) : undefined} picking={picked ? picking : undefined}>
+		{#if !simple}<ListTools search={t("common.search")} bind:query shape={split ? undefined : shape} onpick={shown.length ? () => (picked = new SvelteSet()) : undefined} picking={picked ? picking : undefined}>
 			{#snippet end()}
 				{#if kind === "sticker_pack"}<IconButton icon="plus" label={t("library.create")} onclick={create} />
 				{:else}<Menu icon="plus" label={t("library.add")} items={[{ label: t("library.create"), icon: "plus", run: create }, { label: t("side.fromFile"), icon: "download", run: bring }]} />{/if}
 			{/snippet}
-		</ListTools>
+		</ListTools>{/if}
 		{#if shown.length}
-			<ul class={split ? "list" : shape.now.layout} class:sc-rows={split || shape.now.layout === "list"} style:--width-tile={shape.tile} aria-label={t(`library.${plain(kind)}`)}>
+			<ul class={layout} class:sc-rows={layout === "list"} style:--width-tile={shape.tile} aria-label={t(`library.${plain(kind)}`)}>
 				{#each shown as i (i.id)}
 					<li class:off={!i.enabled} class:picked={picked?.has(i.id)} class:current={split && i.id === id}>
 						<button type="button" aria-pressed={picked ? picked.has(i.id) : undefined} aria-current={split && i.id === id ? "page" : undefined} onclick={() => press(i)}><b>{i.name}</b>{#if (split || shape.now.words) && uses(i).length}<small>{uses(i).join(" · ")}</small>{/if}</button>
@@ -133,6 +137,7 @@
 		{:else}
 			<EmptyState title={t(all.length ? "common.noMatch" : "library.empty")} />
 		{/if}
+		{#if simple}<div class="adds"><Button onclick={create}><Icon name="plus" small />{t("library.create")}</Button><Button onclick={bring}><Icon name="download" small />{t("side.fromFile")}</Button></div>{/if}
 	</div>
 {/snippet}
 {#snippet one(item: Item)}{#key item.id}<ItemPage {item} items={menu(item)} bare={split} />{/key}{/snippet}
@@ -162,6 +167,9 @@
 		flex-direction: column;
 		gap: var(--space-4);
 		min-width: 0;
+	}
+	.bare {
+		padding-top: var(--space-8);
 	}
 	.title {
 		display: flex;
@@ -197,6 +205,12 @@
 	}
 	.current {
 		background-color: var(--color-selected);
+	}
+	.adds {
+		display: flex;
+		flex-wrap: wrap;
+		gap: var(--space-8);
+		padding-top: var(--space-12);
 	}
 	.about {
 		color: var(--color-text-soft);

@@ -777,8 +777,6 @@ impl GenerateTaskExecutor {
         };
         let auto_story = snapshot.spec.story_id.clone();
         let auto_channel = snapshot.spec.channel.clone();
-        let auto_profile = snapshot.spec.profile_id.clone();
-        let auto_model = snapshot.spec.model_override.clone();
         let hook = store.hook.clone();
         let (result, committed) = db
             .execute_control_write(move |tx| snapshot.commit(tx, completion, scripts, hook.as_ref()))
@@ -786,7 +784,7 @@ impl GenerateTaskExecutor {
         ctx.hit_failpoint("after_generation_receipt");
         ctx.finalize_completed_now(result).await.map_err(|e| Domain(e.code()))?;
         if committed {
-            memory_jobs::maybe_auto_extract(store, &auto_story, &auto_channel, Some(&auto_profile), auto_model.as_deref()).await;
+            memory_jobs::maybe_auto_extract(store, &auto_story, &auto_channel).await;
         }
         Ok(ExecutorOutcome::AlreadyFinalized)
     }

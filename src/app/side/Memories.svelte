@@ -45,7 +45,7 @@
 	const channels = $derived(rooms ?? [SCENE]);
 	/** The first channel that has something new. */
 	let next = $state<string | null>(null);
-	const choice = $derived(app.memoryChoice(story.id));
+	const choice = $derived(app.memoryChoice);
 	const request = $derived(app.generationRequest(story.id));
 	const work = $derived(
 		tasks.snapshot?.tasks.filter(task => task.taskType === "memory_extract_v1" && channels.some(c => task.scopeKey === `story:${story.id}:${c}`)).reduce<NonNullable<typeof tasks.snapshot>["tasks"][number] | undefined>((a, b) => (!a || BigInt(b.createdAtMs) > BigInt(a.createdAtMs) ? b : a), undefined),
@@ -172,8 +172,8 @@
 {/snippet}
 
 <Panel>
-	{#if app.settings && !app.settings.memorySummaries}
-		<EmptyState title={t("memory.off")}><Button onclick={() => app.change({ memorySummaries: true })}>{t("memory.turnOn")}</Button></EmptyState>
+	{#if app.settings && !app.settings.memoryModel}
+		<EmptyState title={t("memory.off")}><Button onclick={() => app.router.go({ page: "settings", tab: "memory" })}>{t("memory.turnOn")}</Button></EmptyState>
 	{:else}
 		<section aria-label={t("memory.remember")}>
 			<div class="top">

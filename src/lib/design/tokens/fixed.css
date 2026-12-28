@@ -31,8 +31,7 @@
   --width-tile: 168px; /* 격자 카드 한 장의 가장 좁은 폭 */
 
   /* 높이 */
-  --height-bar: 52px;
-  --height-strip: 48px; /* 홈, 라이브러리, 설정의 맨 윗줄. 사이드바 버튼과 창 버튼만 있어요 */
+  --height-bar: 40px; /* 맨 윗줄. 아래에 실선이 있어요 */
   --height-hero: 372px;
   --height-button: 40px;
   --height-property: 36px;

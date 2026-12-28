@@ -149,6 +149,10 @@ async fn regression_away_waits_for_extraction_after_delivery() {
         .update(crate::app_settings::AppSettingsPatchV1 {
             memory_auto_extract: Some(true),
             memory_extract_every: Some(5),
+            memory_model: Some(crate::app_settings::MemoryModelV1 {
+                profile_id: "p".into(),
+                model: String::new(),
+            }),
             ..Default::default()
         })
         .unwrap();

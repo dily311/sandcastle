@@ -649,8 +649,6 @@ impl ProactiveDeliverExecutor {
         let settled = if cancel { amount } else { Some(amount.unwrap_or(estimate)) };
         let auto_story = e.story.clone();
         let auto_channel = e.channel.clone();
-        let auto_profile = e.profile.clone();
-        let auto_model = e.model.clone();
         let hook = store.hook.clone();
         let result = db
             .execute_control_write(move |tx| {
@@ -709,7 +707,7 @@ impl ProactiveDeliverExecutor {
             Some((result, delivered)) => {
                 let out = finish(ctx, result).await?;
                 if delivered {
-                    memory_jobs::maybe_auto_extract(store, &auto_story, &auto_channel, Some(&auto_profile), auto_model.as_deref()).await;
+                    memory_jobs::maybe_auto_extract(store, &auto_story, &auto_channel).await;
                 }
                 Ok(out)
             }

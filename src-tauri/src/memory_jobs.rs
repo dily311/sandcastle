@@ -190,51 +190,12 @@ fn usable_auto_profile(tx: &Tx<'_>, profile_id: &str, model_override: Option<Str
     Some((profile, key, normalize_optional_id(model_override)))
 }
 
-fn resolve_auto_extract_model(
-    tx: &Tx<'_>,
-    settings: &AppSettingsV1,
-    story_meta_json: &str,
-    fallback_profile_id: Option<&str>,
-    fallback_model: Option<&str>,
-) -> Option<(p::ProviderProfile, Option<String>, Option<String>)> {
-    if let Some(mm) = &settings.memory_model {
-        if let Some(chosen) = usable_auto_profile(tx, &mm.profile_id, Some(mm.model.clone())) {
-            return Some(chosen);
-        }
-    }
-    if let Some(pid) = fallback_profile_id {
-        return usable_auto_profile(tx, pid, fallback_model.map(str::to_owned));
-    }
-    if let Ok(meta) = serde_json::from_str::<serde_json::Value>(story_meta_json) {
-        if let Some(pid) = meta["generation"]["profileId"].as_str() {
-            let model = meta["generation"]["model"].as_str().map(str::to_owned);
-            if let Some(chosen) = usable_auto_profile(tx, pid, model) {
-                return Some(chosen);
-            }
-        }
-    }
-    if let Some(pid) = settings.default_profile_id.as_deref() {
-        if let Some(chosen) = usable_auto_profile(tx, pid, settings.default_model.clone()) {
-            return Some(chosen);
-        }
-    }
-    let first_id: Option<String> = tx
-        .query_row(
-            "SELECT id FROM provider_profiles WHERE enabled=1 AND provider_kind!='novelai' ORDER BY created_at,id LIMIT 1",
-            [],
-            |r| r.get(0),
-        )
-        .optional()
-        .ok()
-        .flatten();
-    first_id.and_then(|pid| usable_auto_profile(tx, &pid, None))
-}
-
-pub(crate) async fn maybe_auto_extract(store: &StoryStore, story_id: &str, channel: &str, fallback_profile_id: Option<&str>, fallback_model: Option<&str>) {
+pub(crate) async fn maybe_auto_extract(store: &StoryStore, story_id: &str, channel: &str) {
     let settings = store.settings.get();
-    if !settings.memory_summaries || !settings.memory_auto_extract {
+    if !settings.memory_auto_extract {
         return;
     }
+    let Some(helper) = settings.memory_model.clone() else { return };
     let Some(mgr) = store.task_manager() else { return };
     let scope = format!("story:{story_id}:{channel}");
     let Ok(snap) = mgr.snapshot().await else { return };
@@ -248,9 +209,6 @@ pub(crate) async fn maybe_auto_extract(store: &StoryStore, story_id: &str, chann
     let op_store = store.operation().await;
     let story_owned = story_id.to_owned();
     let channel_owned = channel.to_owned();
-    let fb_profile = fallback_profile_id.map(str::to_owned);
-    let fb_model = fallback_model.map(str::to_owned);
-    let settings_copy = settings.clone();
 
     let Ok(Some((input, spec, work, profile, key, budget_snap))) = op_store
         .db
@@ -282,9 +240,7 @@ pub(crate) async fn maybe_auto_extract(store: &StoryStore, story_id: &str, chann
             if tip_seq <= last_extracted {
                 return Ok(None);
             }
-            let Some((profile, key, model_override)) =
-                resolve_auto_extract_model(tx, &settings_copy, &story_rec.meta_json, fb_profile.as_deref(), fb_model.as_deref())
-            else {
+            let Some((profile, key, model_override)) = usable_auto_profile(tx, &helper.profile_id, Some(helper.model)) else {
                 return Ok(None);
             };
             let request_id = format!("{AUTO_EXTRACT_PREFIX}{tip_seq}:{}", s::new_id());
@@ -653,7 +609,7 @@ async fn dispatch(store: &StoryStore, task: &TaskRecord, ctx: &TaskContext, spec
     let kind = spec.kind();
     let token = ctx.cancel_token().clone();
     let automatic = is_auto_extract(&task.request_id);
-    let allowed = move |settings: &AppSettingsV1| settings.memory_summaries && (!automatic || settings.memory_auto_extract);
+    let allowed = move |settings: &AppSettingsV1| settings.remembers() && (!automatic || settings.memory_auto_extract);
     let settings = store.settings.clone();
     let fence = spec.fence;
     store

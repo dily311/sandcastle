@@ -156,6 +156,7 @@
 	}
 	.page {
 		position: relative;
+		z-index: var(--layer-art);
 		display: flex;
 		flex: 1;
 		flex-direction: column;
@@ -170,8 +171,8 @@
 	/* The home screen of the phone reaches the top of the window, behind the buttons. */
 	main:has(:global([data-cover])) > :global(header) {
 		position: absolute;
-		z-index: var(--layer-bar);
 		inset: 0 0 auto;
+		border-color: transparent;
 		background: transparent;
 		pointer-events: none;
 	}

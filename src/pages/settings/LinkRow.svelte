@@ -6,24 +6,11 @@
 	import Row from "./Row.svelte";
 
 	/** A line of a card that opens a list of its own. */
-	let { tab, count }: { tab: SettingsTab; count: number } = $props();
+	let { tab }: { tab: SettingsTab } = $props();
 	const { router } = useApp();
 	const name = $derived(t(`settings.${tab}`));
 </script>
 
 <Row label={name}>
-	<div><small>{count}</small><Button aria-label={t("settings.manageOf", { name })} onclick={() => router.go({ page: "settings", tab })}>{t("side.manage")}</Button></div>
+	<Button aria-label={t("settings.manageOf", { name })} onclick={() => router.go({ page: "settings", tab })}>{t("side.manage")}</Button>
 </Row>
-
-<style>
-	div {
-		display: flex;
-		align-items: center;
-		gap: var(--space-12);
-	}
-	small {
-		color: var(--color-text-faint);
-		font: var(--text-caption);
-		font-variant-numeric: tabular-nums;
-	}
-</style>

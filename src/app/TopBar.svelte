@@ -28,7 +28,7 @@
 	const inside = $derived(layout.narrow && above !== null);
 </script>
 
-<header class:last class:strip={!story && !layout.narrow} class:over={story} data-region={story ? "header" : "nav"} data-part={!story && !layout.narrow ? "strip" : undefined} data-tauri-drag-region>
+<header class:last class:over={story} data-region={story ? "header" : "nav"} data-part={!story && !layout.narrow ? "strip" : undefined} data-tauri-drag-region>
 	{#if inside}
 		<IconButton icon="back" label={t("nav.back")} onclick={() => router.up(above!)} />
 	{:else if !leftOpen}
@@ -43,21 +43,20 @@
 </header>
 
 <style>
+	/* Above what scrolls below it, so that its line is never covered. */
 	header {
+		position: relative;
+		z-index: var(--layer-content);
 		display: flex;
 		flex-shrink: 0;
 		align-items: center;
 		height: calc(var(--height-bar) + var(--safe-top));
 		padding: var(--safe-top) calc(var(--space-10) + var(--safe-right)) 0 calc(var(--space-10) + var(--safe-left));
-	}
-	/* The first line of a page carries its own buttons. */
-	.strip {
-		height: calc(var(--height-strip) + var(--safe-top));
+		border-bottom: var(--stroke-thin) solid var(--color-line-strong);
 	}
 	/* Over the text of a story only the buttons show, and the text between them can be picked. */
 	.over {
 		position: absolute;
-		z-index: var(--layer-bar);
 		inset: 0 0 auto;
 		pointer-events: none;
 	}

@@ -421,8 +421,6 @@ impl GenerateActionExecutor {
 
         let auto_story = spec.story_id.clone();
         let auto_channel = spec.channel.clone();
-        let auto_profile = spec.profile_id.clone();
-        let auto_model = spec.model_override.clone();
         let hook = store.hook.clone();
         let snapshot = prepared.snapshot;
         let outcome = Outcome {
@@ -449,7 +447,7 @@ impl GenerateActionExecutor {
         ctx.hit_failpoint("after_generation_receipt");
         ctx.finalize_completed_now(result_json).await.map_err(|e| Domain(e.code()))?;
         if committed {
-            memory_jobs::maybe_auto_extract(store, &auto_story, &auto_channel, Some(&auto_profile), auto_model.as_deref()).await;
+            memory_jobs::maybe_auto_extract(store, &auto_story, &auto_channel).await;
         }
         Ok(ExecutorOutcome::AlreadyFinalized)
     }

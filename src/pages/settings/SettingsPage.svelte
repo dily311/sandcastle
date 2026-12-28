@@ -93,7 +93,7 @@
 	.both > .list {
 		position: sticky;
 		top: 0;
-		max-height: calc(100dvh - var(--height-strip) - var(--space-12));
+		max-height: calc(100dvh - var(--height-bar) - var(--space-12));
 		overflow-y: auto;
 		scrollbar-width: none;
 	}

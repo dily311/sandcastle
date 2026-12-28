@@ -156,10 +156,7 @@ async fn a_finished_chapter_is_told_by_its_summary_and_latest_lines() {
     let told = summarize(&env, first("They met at sea.", false)).await;
     assert!(told.contains("Chapter summary: They met at sea."), "{told}");
     assert!(!told.contains("line 07") && told.contains("line 08") && told.contains("after two"), "{told}");
-    let off = |on| crate::app_settings::AppSettingsPatchV1 {
-        memory_summaries: Some(on),
-        ..Default::default()
-    };
+    let off = |on| crate::app_settings::AppSettingsPatchV1::remembering(on);
     env.store.settings.update(off(false)).unwrap();
     let whole = summarize(&env, first("They met at sea.", false)).await;
     assert!(whole.contains("line 07") && !whole.contains("Chapter summary"), "{whole}");
