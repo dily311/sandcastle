@@ -723,6 +723,16 @@ export function createPhase3MockHandlers(
 			let appliedRuleCount = 0;
 			let skippedRuleCount = 0;
 
+			if (input.scriptJson) {
+				const [script] = [JSON.parse(input.scriptJson)].flat();
+				const [, body, flags] = /^\/([\s\S]+)\/([a-z]*)$/.exec(script.findRegex) ?? [null, script.findRegex, "g"];
+				try {
+					const tried = outputText.replace(new RegExp(body, flags), script.replaceString);
+					return { outputText: tried, appliedRuleCount: tried === outputText ? 0 : 1, skippedRuleCount: 0 };
+				} catch {
+					return { outputText, appliedRuleCount: 0, skippedRuleCount: 1 };
+				}
+			}
 			const regexItems = items
 				.filter(item => item.kind === "regex" && item.deletedAtMs === null)
 				.filter(item => item.scope !== "story" || !storyId || item.scopeId === storyId)

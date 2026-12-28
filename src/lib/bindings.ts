@@ -2965,6 +2965,8 @@ export type RegexPreviewInputV1_Deserialize = {
 	target: string,
 	sampleText: string,
 	applyResponseLint: boolean,
+	/**  Tries this script alone, saved or not, instead of those in the library. */
+	scriptJson?: string | null,
 };
 
 export type RegexPreviewInputV1_Serialize = {
@@ -2977,6 +2979,8 @@ export type RegexPreviewInputV1_Serialize = {
 	target: string,
 	sampleText: string,
 	applyResponseLint: boolean,
+	/**  Tries this script alone, saved or not, instead of those in the library. */
+	scriptJson: string | null,
 };
 
 export type RegexPreviewResultV1 = {

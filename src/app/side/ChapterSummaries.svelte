@@ -47,8 +47,6 @@
 </script>
 
 {#if outline.chapters.length}
-	<details open>
-		<summary>{t("chapters.summaries")} <small>{outline.chapters.filter(c => summaries[c.seq]?.text).length}/{outline.chapters.length}</small></summary>
 		<div class="list" role="group" aria-label={t("chapters.summaries")}>
 		{#each outline.chapters as section, i (section.seq)}
 			{@const summary = summaries[section.seq]}
@@ -77,23 +75,13 @@
 			</article>
 		{/each}
 		</div>
-	</details>
 {/if}
 
 <style>
 	.list {
 		display: flex;
 		flex-direction: column;
-		gap: var(--space-2);
-	}
-	summary {
-		margin-bottom: var(--space-8);
-		color: var(--color-text-soft);
-		font: var(--text-caption-strong);
-		cursor: pointer;
-	}
-	summary small {
-		font-weight: var(--weight-regular);
+		gap: var(--space-6);
 	}
 	.head button:first-child {
 		display: flex;

@@ -263,6 +263,11 @@ pub async fn library_preview_regex_v1(state: State<'_, AppState>, input: RegexPr
     if input.sample_text.len() > t::MAX_INPUT_BYTES {
         return Err(invalid());
     }
+    if let Some(script) = input.script_json.clone() {
+        return tokio::task::spawn_blocking(move || preview_regex(input, vec![script]))
+            .await
+            .map_err(|_| invalid())?;
+    }
     let id = input.story_id.clone().map(required).transpose()?;
     let character = input.character_name.clone();
     let rows = ready(&state)?
@@ -305,5 +310,19 @@ mod tests {
         }
         let out = preview_regex(serde_json::from_value(v["regexPreviewInput"].clone()).unwrap(), vec![rows[2].data_json.clone()]).unwrap();
         assert_eq!(out, serde_json::from_value(v["regexPreviewResult"].clone()).unwrap());
+    }
+    #[test]
+    fn one_script_is_tried_before_it_is_saved() {
+        let tried = |find: &str| {
+            let input: RegexPreviewInputV1 = serde_json::from_value(serde_json::json!({
+                "characterName": "", "userName": "", "placement": "ai_output", "target": "stored", "sampleText": "a1b22", "applyResponseLint": false,
+            }))
+            .unwrap();
+            let script = serde_json::json!([{ "scriptName": "n", "findRegex": find, "replaceString": "<$1>", "placement": [2] }]);
+            preview_regex(input, vec![script.to_string()])
+        };
+        let out = tried(r"/(\d+)/g").unwrap();
+        assert_eq!((out.output_text.as_str(), out.applied_rule_count), ("a<1>b<22>", 1));
+        assert!(tried("/(/g").map_or(true, |out| out.skipped_rule_count == 1));
     }
 }

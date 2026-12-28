@@ -136,6 +136,8 @@ pub struct RegexPreviewInputV1 {
     pub target: String,
     pub sample_text: String,
     pub apply_response_lint: bool,
+    /// Tries this script alone, saved or not, instead of those in the library.
+    pub script_json: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]

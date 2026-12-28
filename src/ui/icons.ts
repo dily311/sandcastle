@@ -64,6 +64,7 @@ export const icons = {
 	filter: "filter",
 	sort: "sort",
 	clock: "clock",
+	target: "target",
 	plus: "add",
 	menu: "menu",
 	eye: "visible",

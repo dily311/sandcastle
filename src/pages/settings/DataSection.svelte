@@ -87,6 +87,7 @@
 			<Row label={t("data.restore")} help={t("data.restoreHelp")}><Button disabled={busy !== null} onclick={choose}>{t(busy === "read" ? "data.working" : "data.pick")}</Button></Row>
 		</Group>
 		<Group>
+			<Row label={t("tavern.import")} help={t("tavern.importHelp")}><Button disabled={app.imports.now !== null} onclick={() => app.imports.run()}>{t(app.imports.now ? "people.importing" : "data.pick")}</Button></Row>
 			<Row label={t("data.archive")} help={t("data.archiveHelp")}><Button disabled={busy !== null} onclick={archive}>{t(busy === "archive" ? "data.working" : "menu.export")}</Button></Row>
 		</Group>
 		<Group title={t("trash.title")}>

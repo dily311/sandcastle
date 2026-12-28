@@ -1,0 +1,120 @@
+<script lang="ts">
+	import { t } from "$/i18n/index.svelte";
+	import Button from "$/ui/Button.svelte";
+	import Dialog from "$/ui/Dialog.svelte";
+	import Picker from "$/ui/Picker.svelte";
+	import { type Asked, kinds } from "./imports.svelte";
+	import { useApp } from "./state.svelte";
+
+	/** What a file is asked about, how far it is, and what came of it. */
+	const app = useApp();
+	const { imports } = app;
+	/** Going on without being watched. */
+	let hidden = $state(false);
+	$effect(() => {
+		if (!imports.now) hidden = false;
+	});
+	const share = $derived(imports.now?.total ? Math.min(100, Math.round((imports.now.done / imports.now.total) * 100)) : null);
+	const of = (kind: "persona" | "character") => app.people.filter(p => p.kind === kind);
+	let who = $state({ personaId: "", characterId: "" });
+	function guess({ user, character }: Asked) {
+		const named = (kind: "persona" | "character", name: string) => of(kind).find(p => p.name === name)?.id;
+		who = { personaId: named("persona", user) ?? app.persona?.id ?? of("persona")[0]?.id ?? "", characterId: named("character", character) ?? "" };
+	}
+	$effect(() => {
+		if (imports.asked) guess(imports.asked);
+	});
+	function open(page: "characters" | "stories") {
+		const { people, stories } = imports.report!;
+		imports.close();
+		if (page === "stories") app.router.go(stories.length === 1 ? { page: "story", id: stories[0] } : { page });
+		else app.router.go({ page, id: people.length === 1 ? people[0] : undefined });
+	}
+</script>
+
+{#if imports.asked}
+	{@const asked = imports.asked}
+	<Dialog title={t("tavern.whose")} onclose={() => asked.answer(null)}>
+		<p>{t("tavern.whoseBody", { file: asked.file, user: asked.user || "?", character: asked.character || "?" })}</p>
+		{#each [["persona", "personaId", "story.persona"], ["character", "characterId", "tavern.character"]] as const as [kind, key, label] (key)}
+			<div class="who"><span aria-hidden="true">{t(label)}</span><Picker label={t(label)} value={who[key]} options={of(kind).map(p => ({ value: p.id, label: p.name, person: p }))} onchange={id => (who[key] = id)} /></div>
+		{/each}
+		<div class="actions"><Button onclick={() => asked.answer(null)}>{t("tavern.skip")}</Button><Button look="primary" disabled={!who.personaId || !who.characterId} onclick={() => asked.answer({ ...who })}>{t("tavern.bring")}</Button></div>
+	</Dialog>
+{:else if imports.now && !hidden}
+	<Dialog title={t("people.importing")} onclose={() => (hidden = true)}>
+		<p>{imports.now.file}</p>
+		<progress max="100" value={share ?? undefined} aria-label={t("people.importing")}></progress>
+	</Dialog>
+{:else if imports.report}
+	{@const { counts, people, stories, failed } = imports.report}
+	<Dialog title={t("tavern.done")} onclose={imports.close}>
+		<dl>
+			{#each kinds.filter(kind => counts[kind]) as kind (kind)}<div><dt>{t(`tavern.${kind}`)}</dt><dd>{counts[kind].toLocaleString()}</dd></div>{/each}
+		</dl>
+		{#if failed.length}<p role="alert" class="wrong">{t("tavern.failed", { files: failed.join(", ") })}</p>{/if}
+		{#if counts.warnings.length}
+			<details>
+				<summary>{t("tavern.left", { count: String(counts.warnings.length) })}</summary>
+				<ul>{#each counts.warnings as warning, i (i)}<li>{warning}</li>{/each}</ul>
+			</details>
+		{/if}
+		<div class="actions">
+			{#if people.length}<Button onclick={() => open("characters")}>{t("tavern.seePeople")}</Button>{/if}
+			{#if stories.length}<Button onclick={() => open("stories")}>{t("tavern.seeStories")}</Button>{/if}
+			<Button look="primary" onclick={imports.close}>{t("sync.fine")}</Button>
+		</div>
+	</Dialog>
+{/if}
+
+<style>
+	p,
+	summary {
+		color: var(--color-text-soft);
+		font: var(--text-body);
+		overflow-wrap: anywhere;
+	}
+	.wrong {
+		color: var(--color-danger-text);
+	}
+	.who {
+		display: grid;
+		grid-template-columns: var(--width-label) minmax(0, 1fr);
+		align-items: center;
+		gap: var(--space-8);
+	}
+	progress {
+		width: 100%;
+		accent-color: var(--color-accent);
+	}
+	dl {
+		margin: 0;
+	}
+	dl > div {
+		display: flex;
+		justify-content: space-between;
+		min-height: var(--height-row);
+	}
+	dd {
+		margin: 0;
+		font-variant-numeric: tabular-nums;
+	}
+	summary {
+		cursor: pointer;
+	}
+	ul {
+		max-height: 12rem;
+		margin: var(--space-8) 0 0;
+		padding-left: var(--space-20);
+		overflow-y: auto;
+		color: var(--color-text-soft);
+		font: var(--text-caption);
+		overflow-wrap: anywhere;
+	}
+	.actions {
+		display: flex;
+		flex-wrap: wrap;
+		justify-content: flex-end;
+		gap: var(--space-8);
+	}
+</style>

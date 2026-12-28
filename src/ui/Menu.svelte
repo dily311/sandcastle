@@ -17,12 +17,12 @@
 </script>
 
 <script lang="ts">
-	import { tick } from "svelte";
+	import { tick, type Snippet } from "svelte";
 	import { t } from "$/i18n/index.svelte";
 	import Icon from "./Icon.svelte";
 	import Popover from "./Popover.svelte";
 
-	let { label, items, icon = "more" }: { label: string; items: MenuItem[]; icon?: IconName } = $props();
+	let { label, items, icon = "more", face }: { label: string; items: MenuItem[]; icon?: IconName; /** What the button shows beside its icon. */ face?: Snippet } = $props();
 	/** Position of the item whose own items are shown. */
 	let inside = $state<number | null>(null);
 	const shown = $derived(inside === null ? items : (items[inside]?.items ?? items));
@@ -52,7 +52,7 @@
 	}
 </script>
 
-<Popover bind:this={popover} {label} {icon} role="menu" {onkeydown} onopen={() => (inside = null)}>
+<Popover bind:this={popover} {label} {icon} button={face} fit={!!face} role="menu" {onkeydown} onopen={() => (inside = null)}>
 	{#snippet children(close)}
 		<div bind:this={list}>
 			{#if inside !== null}

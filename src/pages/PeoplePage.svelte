@@ -49,13 +49,11 @@
 		{ label: t("people.edit"), icon: "edit", run: () => app.router.go({ page, id: p.id, edit: p.kind === "character" }) },
 		...personMenu(app, p, () => (deleting = p)),
 	];
-	let busy = $state(false);
+	const busy = $derived(app.imports.now !== null);
 
 	async function importCards() {
-		busy = true;
-		const created = await app.importCards();
-		busy = false;
-		if (created.length === 1) app.router.go({ page: "characters", id: created[0] });
+		const made = await app.imports.run(true);
+		if (made?.people.length === 1 && !app.imports.report) app.router.go({ page: "characters", id: made.people[0] });
 	}
 	async function create() {
 		const created = await app.createPerson(kind, t(kind === "character" ? "people.newCharacter" : "people.newPersona"));

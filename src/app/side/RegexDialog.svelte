@@ -6,6 +6,7 @@
 	import Select from "$/ui/Select.svelte";
 	import TextField from "$/ui/TextField.svelte";
 	import { placements, type Script } from "./regexes";
+	import RegexTrial from "./RegexTrial.svelte";
 
 	let { script, onsave, onclose }: { script: Script; onsave: (script: Script) => void; onclose: () => void } = $props();
 	let draft = $state(untrack(() => ({ ...script, placement: [...script.placement] })));
@@ -51,6 +52,7 @@
 			<TextField label={t("regex.minDepth")} inputmode="numeric" bind:value={least} />
 			<TextField label={t("regex.maxDepth")} inputmode="numeric" bind:value={most} />
 		</div>
+		<RegexTrial script={draft} />
 		<div class="actions">
 			<Button onclick={onclose}>{t("common.cancel")}</Button>
 			<Button look="primary" type="submit" disabled={!draft.scriptName.trim() || !draft.findRegex.trim() || !draft.placement.length}>{t("common.save")}</Button>

@@ -10,8 +10,11 @@ export function personMenu(app: AppState, person: Person, ondelete: () => void):
 	const more: MenuItem[] =
 		person.kind !== "persona"
 			? [
-					{ label: t("people.exportPng"), icon: "image", run: () => void app.exportPerson(person.id, "png_v3") },
-					{ label: t("people.exportJson"), icon: "download", run: () => void app.exportPerson(person.id, "json_v3") },
+					{
+						label: t("menu.export"),
+						icon: "download",
+						items: ([["png_v3", "image"], ["json_v3", "overview"], ["charx", "folder"], ["bundle", "world"], ["png_v2", "image"], ["json_v2", "overview"]] as const).map(([format, icon]) => ({ label: t(`people.export.${format}`), icon, separated: format === "png_v2", run: () => void app.exportPerson(person.id, format) })),
+					},
 				]
 			: [{ label: t("providers.makeDefault"), icon: "check", disabled: app.persona?.id === person.id, run: () => void app.change({ defaultPersonaId: person.id }) }];
 	return [{ label: t(favorite ? "people.unfavorite" : "people.favorite"), icon: "heart", run: () => void app.favor(person.id, !favorite) }, ...more, { label: t("stories.delete"), icon: "trash", danger: true, separated: true, run: ondelete }];

@@ -1,4 +1,5 @@
 <script lang="ts">
+	import ImportDialog from "./ImportDialog.svelte";
 	import type { Snippet } from "svelte";
 	import { t } from "$/i18n/index.svelte";
 	import HomePage from "$/pages/HomePage.svelte";
@@ -107,6 +108,7 @@
 	</div>
 {/snippet}
 {#if app.searching !== null}<SearchDialog storyId={app.searching || null} onclose={app.endSearch} />{/if}
+<ImportDialog />
 {#if app.creating}<NewStoryDialog onclose={app.endNewStory} />{/if}
 
 {#snippet left()}<LeftSidebar onclose={() => toggle("left")} />{/snippet}

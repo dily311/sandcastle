@@ -1,5 +1,5 @@
 import { stripTags } from "$/app/side/moments";
-import type { CardNodeV1, LibraryItemV1_Serialize, LibraryKindV1, StoryVariableV1_Serialize, TavernArchiveCountsV1, commands } from "$/lib/bindings";
+import type { CardNodeV1, LibraryItemV1_Serialize, LibraryKindV1, StoryVariableV1_Serialize, VariableStepV1_Serialize, TavernArchiveCountsV1, commands } from "$/lib/bindings";
 
 // Tags are drawn by the backend. The mock shows every text as Markdown.
 const markdown = (text: string): CardNodeV1[] => [{ kind: "markdown", text, props: {}, children: [] }];
@@ -42,6 +42,7 @@ const choices = (text: string): CardNodeV1[] =>
 
 export function createArchiveMockHandlers(requireStoryReady: () => void): ArchiveCommands {
 	let variables: StoryVariableV1_Serialize[] = [];
+	const steps: VariableStepV1_Serialize[] = [];
 	return {
 		tavernImportArchiveV1: async sourcePath => {
 			requireStoryReady();
@@ -72,10 +73,11 @@ export function createArchiveMockHandlers(requireStoryReady: () => void): Archiv
 			requireStoryReady();
 			return { variables: structuredClone(variables), panels: [] };
 		},
-		storyVariableHistoryV1: async () => [],
+		storyVariableHistoryV1: async () => structuredClone(steps),
 		storyVariablesSetV1: async (_storyId, values) => {
 			requireStoryReady();
 			for (const { key, valueJson } of values) {
+				steps.push({ seq: "1", atMs: String(Date.now()), key, fromJson: variables.find(v => v.key === key)?.valueJson ?? null, toJson: valueJson });
 				variables = variables.filter(v => v.key !== key);
 				variables.push({ key, valueJson, defined: false, changedSeq: "1", tainted: false, varScope: "story_public" });
 			}

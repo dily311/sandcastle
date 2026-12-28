@@ -12,10 +12,11 @@ export async function base64(blob: Blob): Promise<string> {
 	return url.slice(url.indexOf(",") + 1);
 }
 /** Sends a picked file to the backend in pieces and returns its path there. */
-export async function stage(commands: typeof Commands, file: File): Promise<string> {
+export async function stage(commands: typeof Commands, file: File, onsent?: (bytes: number) => void): Promise<string> {
 	let path: string | null = null;
 	for (let at = 0; at < file.size || path === null; at += CHUNK) {
 		path = await commands.fileStageV1({ fileName: file.name, dataBase64: await base64(file.slice(at, at + CHUNK)), appendTo: path });
+		onsent?.(Math.min(file.size, at + CHUNK));
 	}
 	return path;
 }

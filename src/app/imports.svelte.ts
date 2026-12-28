@@ -1,0 +1,106 @@
+import type { TavernArchiveCountsV1 as Counts } from "$/lib/bindings";
+import { t } from "$/i18n/index.svelte";
+import type { TaskTransport } from "$/lib/ipc/transport";
+import { showError } from "$/ui/notices.svelte";
+import { base64, pick, stage } from "./files";
+
+export type Kind = Exclude<keyof Counts, "warnings">;
+export const kinds = ["characters", "personas", "chats", "lorebooks", "presets", "regexSets", "quickReplies", "images"] as const satisfies readonly Kind[];
+export interface Report {
+	counts: Counts;
+	people: string[];
+	stories: string[];
+	failed: string[];
+}
+/** Whose talk a log is. The log itself only knows names. */
+export interface Asked {
+	file: string;
+	user: string;
+	character: string;
+	answer: (who: { personaId: string; characterId: string } | null) => void;
+}
+const ACCEPT = ".zip,.charx,.png,.json,.jsonl";
+const HEAD = 64 * 1024;
+const ofItem: Partial<Record<string, Kind>> = { lorebook: "lorebooks", preset: "presets", regex: "regexSets", quick_reply: "quickReplies" };
+
+/** Files of SillyTavern and RisuAI: whole user folders, cards, chat logs, and what a library holds. */
+export function createImports({ commands, events }: TaskTransport, reload: () => Promise<unknown>) {
+	let now = $state.raw<{ file: string; done: number; total: number } | null>(null);
+	let report = $state.raw<Report | null>(null);
+	let asked = $state.raw<Asked | null>(null);
+
+	async function archive(file: File, into: Report) {
+		const path = await stage(commands, file, sent => (now = { file: file.name, done: sent, total: file.size }));
+		now = { file: file.name, done: 0, total: 0 };
+		const stop = await events.archiveProgressV1?.listen(({ payload }) => payload.path === path && now && (now = { ...now, done: payload.done, total: payload.total }));
+		try {
+			const { counts, createdPersonIds, createdStoryIds } = await commands.tavernImportArchiveV1(path);
+			for (const kind of kinds) into.counts[kind] += counts[kind];
+			into.counts.warnings.push(...counts.warnings);
+			into.people.push(...createdPersonIds);
+			into.stories.push(...createdStoryIds);
+		} finally {
+			stop?.();
+		}
+	}
+	async function log(file: File, into: Report) {
+		let names: { user_name?: unknown; character_name?: unknown } = {};
+		try {
+			names = JSON.parse((await file.slice(0, HEAD).text()).split("\n", 1)[0]);
+		} catch {
+			// The engine says what is wrong with it.
+		}
+		const who = await new Promise<Parameters<Asked["answer"]>[0]>(answer => (asked = { file: file.name, user: String(names.user_name ?? ""), character: String(names.character_name ?? ""), answer }));
+		asked = null;
+		if (!who) return;
+		const { storyId } = await commands.tavernImportChatJsonlV1({ payloadBase64: await base64(file), title: file.name.replace(/\.jsonl$/i, ""), ...who });
+		into.counts.chats += 1;
+		into.stories.push(storyId);
+	}
+	async function one(file: File, into: Report) {
+		const { createdPerson, createdItems } = await commands.tavernImportV1({ fileName: file.name, payloadBase64: await base64(file) });
+		if (createdPerson) {
+			into.counts.characters += 1;
+			into.people.push(createdPerson.id);
+		}
+		for (const { kind } of createdItems) {
+			const counted = ofItem[kind];
+			if (counted) into.counts[counted] += 1;
+		}
+	}
+	return {
+		/** The file that is read right now, and how much of it is done. A total of 0 is not known yet. */
+		get now() {
+			return now;
+		},
+		get report() {
+			return report;
+		},
+		get asked() {
+			return asked;
+		},
+		close: () => void (report = null),
+		/** `quiet` says nothing where a single card is all there was, because its page opens then. */
+		async run(quiet = false): Promise<Report | null> {
+			if (now || asked) return null;
+			const files = await pick(ACCEPT, true);
+			if (!files.length) return null;
+			const into: Report = { counts: { characters: 0, personas: 0, images: 0, chats: 0, lorebooks: 0, presets: 0, regexSets: 0, quickReplies: 0, warnings: [] }, people: [], stories: [], failed: [] };
+			for (const file of files) {
+				now = { file: file.name, done: 0, total: 0 };
+				try {
+					await (/\.(charx|zip)$/i.test(file.name) ? archive(file, into) : /\.jsonl$/i.test(file.name) ? log(file, into) : one(file, into));
+				} catch (error) {
+					into.failed.push(file.name);
+					showError(t("error.import", { file: file.name }), error);
+				}
+			}
+			now = null;
+			await reload();
+			const { counts, people, stories, failed } = into;
+			const some = kinds.some(kind => counts[kind]);
+			if ((some || counts.warnings.length) && !(quiet && people.length === 1 && !stories.length && !failed.length && !counts.warnings.length)) report = into;
+			return into;
+		},
+	};
+}

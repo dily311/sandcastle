@@ -3,7 +3,6 @@
 	import { t } from "$/i18n/index.svelte";
 	import Button from "$/ui/Button.svelte";
 	import Dialog from "$/ui/Dialog.svelte";
-	import RadioGroup from "$/ui/RadioGroup.svelte";
 	import SearchField from "$/ui/SearchField.svelte";
 	import type { Memory } from "./memories";
 	import MemorySpace from "./MemorySpace.svelte";
@@ -11,11 +10,10 @@
 	import { relationsOf } from "./relations";
 
 	/** Loaded when it is asked for, and gone with its drawing when it closes. */
-	let { memories, used, people, onshow, onclose }: { memories: Memory[]; used: Set<string>; people: Person[]; onshow: (memory: Memory) => void; onclose: () => void } = $props();
+	let { view, memories, used, people, onshow, onclose }: { view: "space" | "people"; memories: Memory[]; used: Set<string>; people: Person[]; onshow: (memory: Memory) => void; onclose: () => void } = $props();
 	/** Comparing every pair takes longer the more there are. */
 	const MOST = 600;
 	const drawn = $derived(memories.slice(0, MOST));
-	let view = $state<"space" | "people">("space");
 	let query = $state("");
 	let selected = $state<string | null>(null);
 	const words = $derived(query.trim().toLocaleLowerCase());
@@ -24,13 +22,10 @@
 	const relations = $derived(relationsOf(people, memories));
 </script>
 
-<Dialog title={t("space.title")} full {onclose}>
-	<div class="top">
-		<RadioGroup label={t("space.title")} value={view} options={(["space", "people"] as const).map(value => ({ value, label: t(`space.view.${value}`) }))} onchange={next => (view = next)} />
-		{#if view === "space"}<SearchField label={t("space.search")} bind:value={query} />{/if}
-	</div>
+<Dialog title={t(`space.view.${view}`)} full {onclose}>
 	{#if view === "people"}<RelationMap {people} {relations} />
 	{:else}
+		<SearchField label={t("space.search")} bind:value={query} />
 		<MemorySpace memories={drawn} {used} {selected} {shown} onpick={id => (selected = id)} />
 		{#if memory}
 			<div class="card" role="status">
@@ -43,11 +38,6 @@
 </Dialog>
 
 <style>
-	.top {
-		display: flex;
-		flex-wrap: wrap;
-		gap: var(--space-8);
-	}
 	.card {
 		display: flex;
 		flex-direction: column;

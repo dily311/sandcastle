@@ -271,7 +271,7 @@ export function createPhase1MockState(requireReady: () => void): Phase1MockConte
 		revision += 1n;
 		return revision.toString();
 	};
-	const nextId = (prefix: string) => `${prefix}-${++serial}`;
+	const nextId = (prefix: string) => `${prefix}-new-${++serial}`;
 
 	function getStory(storyId: string): StoryRecord {
 		const story = stories.find(s => s.id === storyId);

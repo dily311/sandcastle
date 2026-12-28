@@ -149,14 +149,16 @@ describe("옆 패널", () => {
 	});
 	it("기억 지도에서 기억을 찾고, 인물 관계로 바꿔 본다", async () => {
 		const { side } = await panel("기억");
-		await fireEvent.click(await side.findByRole("button", { name: "기억 지도 열기" }));
+		await fireEvent.click(await side.findByRole("button", { name: "3D" }));
 		const map = within(await screen.findByRole("dialog", { name: "기억 지도" }));
 		const space = map.getByRole("application");
 		expect(space.querySelectorAll(".point").length).toBeGreaterThan(1);
 		await fireEvent.input(map.getByRole("searchbox"), { target: { value: "scarf" } });
 		await waitFor(() => expect(space.querySelectorAll(".point:not(.away)").length).toBeLessThan(space.querySelectorAll(".point").length));
-		await fireEvent.click(map.getByRole("radio", { name: "관계" }));
-		expect(map.getByRole("button", { name: /Me/ })).toBeInTheDocument();
+		await fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
+		await fireEvent.click(map.getByRole("button", { name: "닫기" }));
+		await fireEvent.click(side.getByRole("button", { name: "관계도" }));
+		expect(await within(await screen.findByRole("dialog", { name: "관계도" })).findByRole("button", { name: /Me/ })).toBeInTheDocument();
 	});
 });
 

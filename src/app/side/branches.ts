@@ -1,30 +1,29 @@
 import type { StoryLengthV1 as Length, StoryRecordV1_Serialize as Story } from "$/lib/bindings";
 
-export interface Lane {
+/** Another way a story went, or the one it came from. */
+export interface Fork {
 	story: Story;
-	lane: number;
-	parent: number | null;
-	/** The number of the entry it leaves its parent at, or of the first entry. */
-	start: number;
-	entries: number;
-	/** The row it ends on. Half a row lower when nothing was added since it branched. */
-	end: number;
+	/** The number of the entry it leaves this story at. */
+	at: number;
+	/** That entry. */
+	seq: string;
+	/** The story this one left, going on without it. */
+	origin: boolean;
 }
-/** One lane for each story of a family, the original first and every branch after its parent. */
-export function lanesOf(root: Story, childrenOf: (id: string) => Story[], lengths: Map<string, Length>): Lane[] {
-	const lanes: Lane[] = [];
-	const at = (story: Story) => Math.max(1, lengths.get(story.id)?.forkedAt ?? 1);
-	const walk = (story: Story, above: number[]) => {
-		const lane = lanes.length;
-		const start = lane ? at(story) : 1;
-		// A branch of what a branch inherited leaves the line it was written on.
-		const parent = above.findLast(i => lanes[i].start < start) ?? above[0] ?? null;
-		const entries = Math.max(lengths.get(story.id)?.entries ?? 0, start);
-		lanes.push({ story, lane, parent, start, entries, end: entries === start && parent !== null ? start + 0.5 : entries });
-		for (const child of childrenOf(story.id).toSorted((a, b) => at(a) - at(b) || Number(BigInt(a.createdAtMs) - BigInt(b.createdAtMs)))) walk(child, [...above, lane]);
-	};
-	walk(root, []);
-	return lanes;
+/** Every way to another story of the family that can be seen from the line of `story`: its own branches, those of what it inherited, and where it left itself. */
+export function forksOf(story: Story, parentOf: (story: Story) => Story | undefined, childrenOf: (id: string) => Story[], lengths: Map<string, Length>): Fork[] {
+	const at = (one: Story) => Math.max(1, lengths.get(one.id)?.forkedAt ?? 1);
+	const found: Fork[] = [];
+	/** What comes after this number is not part of the line. */
+	let reach = Infinity;
+	let last = "0";
+	let from: Story | null = null;
+	for (let one: Story | undefined = story; one; [from, one] = [one, parentOf(one)]) {
+		if (from) {
+			if (at(from) < reach) [reach, last] = [at(from), from.forkSeq ?? "0"];
+			found.push({ story: one, at: reach, seq: last, origin: true });
+		}
+		for (const child of childrenOf(one.id)) if (child.id !== from?.id && at(child) <= reach) found.push({ story: child, at: at(child), seq: child.forkSeq ?? "0", origin: false });
+	}
+	return found.sort((a, b) => a.at - b.at || Number(b.origin) - Number(a.origin) || Number(BigInt(a.story.createdAtMs) - BigInt(b.story.createdAtMs)));
 }
-/** Only where something happens: the start, every fork, and every end. */
-export const rowsOf = (lanes: Lane[]): number[] => [...new Set([1, ...lanes.flatMap(l => [l.start, l.end])])].sort((a, b) => a - b);

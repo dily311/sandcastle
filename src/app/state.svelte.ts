@@ -16,12 +16,13 @@ import { t } from "$/i18n/index.svelte";
 import { showError, showInfo } from "$/ui/notices.svelte";
 import { ask } from "$/ui/asking.svelte";
 import { applyAppearance, MESSENGER, setOwnThemes } from "./appearance.svelte";
-import { asPng, base64, pick, saveFile, shrink, stage } from "./files";
+import { asPng, base64, saveFile, saveWritten, shrink } from "./files";
 import { createFonts } from "./fonts";
 import { createLibrary } from "./library.svelte";
 import { createFrame } from "./frame.svelte";
 import { createLayout } from "./layout.svelte";
 import { assetsOf, dailyId, hiddenContactsOf, phoneProfileOf, type PhoneLook, type PhoneProfile, phoneLookOf, castOrderOf, CAUGHT_UP, fillNames, generationOf, greetingsOf, hostIdOf, hostTieOf, isDaily, isFromDaily, isSeen, isCopy, parse, tellingOf, type View } from "./people";
+import { createImports } from "./imports.svelte";
 import { createOutreach } from "./outreach.svelte";
 import { createPictures } from "./pictures";
 import { createMarks } from "./marks.svelte";
@@ -72,6 +73,7 @@ export function createApp(transport: TaskTransport) {
 	const frame = createFrame(transport.window);
 	const providers = createProviders(commands);
 	const pictures = createPictures(commands, () => personaEpoch);
+	const imports = createImports(transport, () => Promise.all([load(), library.load()]));
 	const library = createLibrary(commands);
 	const fonts = createFonts(library, pictures);
 	let settings = $state.raw<Settings | null>(null);
@@ -619,13 +621,20 @@ export function createApp(transport: TaskTransport) {
 			const person = people.find(p => p.id === id);
 			if (person) await this.savePerson(id, { metaJson: JSON.stringify({ ...parse(person.metaJson), favorite: on || undefined }) });
 		},
-		/** A card other apps can read. A picture card needs the picture as PNG. */
-		async exportPerson(id: string, format: "png_v3" | "json_v3") {
+		/** A card other apps can read. A picture card needs the picture as PNG. A bundle also holds the books and scripts of the person. */
+		async exportPerson(id: string, format: "png_v3" | "json_v3" | "png_v2" | "json_v2" | "charx" | "bundle") {
 			try {
 				const person = people.find(p => p.id === id)!;
+				if (format === "charx") {
+					const name = `${person.name.replace(/[\\/:*?"<>|]/g, "_")}.charx`;
+					const path = await commands.fileOutV1(name);
+					await commands.tavernExportArchiveV1({ destPath: path, personId: id });
+					return await saveWritten(commands, path, name, "application/zip");
+				}
 				const avatar = assetsOf(person).avatar;
-				const url = format === "png_v3" && avatar ? await pictures.url(avatar) : null;
-				const file = await commands.tavernExportCharacterV1({ personId: id, format, basePngBase64: url && (await asPng(url)), includeCharacterLibrary: true });
+				const url = !format.startsWith("json") && avatar ? await pictures.url(avatar) : null;
+				const basePngBase64 = url && (await asPng(url));
+				const file = await (format === "bundle" ? commands.tavernExportBundleV1({ personId: id, lorebookIds: [], includePng: true, basePngBase64, includeCharacterLibrary: true }) : commands.tavernExportCharacterV1({ personId: id, format, basePngBase64, includeCharacterLibrary: true }));
 				await saveFile(file.fileName, new Blob([Uint8Array.from(atob(file.payloadBase64), c => c.charCodeAt(0))], { type: file.mimeType }));
 			} catch (error) {
 				showError(t("error.export"), error);
@@ -641,27 +650,7 @@ export function createApp(transport: TaskTransport) {
 				return false;
 			}
 		},
-		/** Cards as pictures, JSON, or charx, and whole SillyTavern folders as ZIP. Returns the new characters. */
-		async importCards(): Promise<string[]> {
-			const created: string[] = [];
-			for (const file of await pick(".png,.json,.charx,.zip", true)) {
-				try {
-					if (/\.(charx|zip)$/i.test(file.name)) created.push(...(await commands.tavernImportArchiveV1(await stage(commands, file))).createdPersonIds);
-					else {
-						const result = await commands.tavernImportV1({ fileName: file.name, payloadBase64: await base64(file) });
-						if (result.createdPerson) created.push(result.createdPerson.id);
-						else showInfo(t("people.importedLibrary", { file: file.name }));
-					}
-				} catch (error) {
-					showError(t("error.import", { file: file.name }), error);
-				}
-			}
-			if (created.length) {
-				await load();
-				if (created.length > 1) showInfo(t("people.imported", { count: String(created.length) }));
-			}
-			return created;
-		},
+		imports,
 		story: (id: string) => stories.find(s => s.id === id),
 		/** Takes in what a story became while it was read or written. */
 		keepStory(saved: Story) {

@@ -16,7 +16,6 @@
 	import Pictures from "./side/Pictures.svelte";
 	import Status from "./side/Status.svelte";
 	import StoryScripts from "./side/StoryScripts.svelte";
-	import Branches from "./side/Branches.svelte";
 	import { useApp } from "./state.svelte";
 
 	let { story }: { story: Story } = $props();
@@ -26,7 +25,6 @@
 		{ id: "overview", icon: "manage", view: null },
 		{ id: "context", icon: "gauge", view: Context },
 		{ id: "chapters", icon: "tree", view: Chapters },
-		{ id: "timeline", icon: "branch", view: Branches },
 		{ id: "memory", icon: "database", view: Memories },
 		{ id: "agent", icon: "ask", view: Agent },
 		{ id: "pictures", icon: "image", view: Pictures },

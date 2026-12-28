@@ -44,7 +44,7 @@ export {
 
 export interface TaskTransport {
 	commands: typeof commands;
-	events: { taskEvent: Pick<typeof events.taskEvent, "listen"> };
+	events: { taskEvent: Pick<typeof events.taskEvent, "listen">; archiveProgressV1?: Pick<typeof events.archiveProgressV1, "listen"> };
 	/** A notification was pressed. */
 	onOpen?: (cb: (target: NotifyOpen) => void) => Promise<() => void>;
 	/** Only where the app has a window of its own. */

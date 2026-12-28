@@ -1,3 +1,5 @@
+import { SvelteMap } from "svelte/reactivity";
+
 const KEY = "sandcastle.places";
 const MOST = 200;
 
@@ -8,10 +10,15 @@ function read(): Record<string, string> {
 		return {};
 	}
 }
+/** Goes up when a story is left somewhere else. */
+const moved = new SvelteMap<string, number>();
+/** The same as `placeOf`, for what is shown while the story is read. */
+export const readingAt = (story: string): string | null => (moved.get(story), placeOf(story));
 /** Which entry each story was left at. A story left at its end has none. */
 export const placeOf = (story: string): string | null => read()[story] ?? null;
 export function keepPlace(story: string, seq: string | null) {
 	const { [story]: _, ...others } = read();
 	const next = seq === null ? others : { ...others, [story]: seq };
 	localStorage.setItem(KEY, JSON.stringify(Object.fromEntries(Object.entries(next).slice(-MOST))));
+	moved.set(story, (moved.get(story) ?? 0) + 1);
 }

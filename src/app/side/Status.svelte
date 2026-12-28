@@ -9,6 +9,7 @@
 	import Switch from "$/ui/Switch.svelte";
 	import { useApp } from "../state.svelte";
 	import Panel from "./Panel.svelte";
+	import VariableSteps from "./VariableSteps.svelte";
 
 	/** Status panels and the values behind them. */
 	/** `inline` only shows them, as a part of the story. */
@@ -17,6 +18,8 @@
 	let now = $state.raw<Variables | null>(null);
 	let name = $state("");
 	let value = $state("");
+	/** The value whose past is shown. */
+	let traced = $state<string | null>(null);
 
 	const stamp = $derived(`${app.changes}:${story.updatedAtMs}:${app.personaEpoch}`);
 	let shown = untrack(() => app.personaEpoch);
@@ -103,8 +106,9 @@
 						{:else}
 							<input aria-label={variable.key} value={words(variable)} onchange={e => set(variable.key, typed(e.currentTarget.value, known))} />
 						{/if}
-						{#if variable.changedSeq && variable.changedSeq !== "0"}<IconButton icon="stories" label={t("status.where", { name: variable.key })} onclick={() => app.show(story.id, variable.changedSeq!)} />{/if}
+						<IconButton icon="clock" label={t("status.history", { name: variable.key })} aria-expanded={traced === variable.key} onclick={() => (traced = traced === variable.key ? null : variable.key)} />
 					</div>
+					{#if traced === variable.key}<VariableSteps {story} name={variable.key} />{/if}
 				{/each}
 			</section>
 		{:else if now && !now.panels.length}
