@@ -5,7 +5,9 @@ edition = "2021"
 license = "AGPL-3.0"
 
 [dependencies]
-boa_engine = { version = "0.22", default-features = false }
+# Android arm64 uses Top-Byte-Ignore (TBI) / tagged pointers (e.g. 0xb4...),
+# which panic at runtime under Boa's default NaN-boxed JsValueInner.
+boa_engine = { version = "0.22", default-features = false, features = ["jsvalue-enum"] }
 tavern = { path = "../tavern" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

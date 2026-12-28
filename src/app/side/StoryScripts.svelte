@@ -240,7 +240,7 @@
 		<h2>{t("storyScripts.title")}</h2>
 		<p class="note">{t("storyScripts.help")}</p>
 		{#if list}
-			<div class="row">
+			<div class="pause">
 				<span>{t("storyScripts.pauseAll")}</span>
 				<Switch label={t("storyScripts.pauseAll")} checked={list.scriptsPaused} onchange={setPaused} />
 			</div>
@@ -328,6 +328,13 @@
 {/if}
 
 <style>
+	.pause {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: var(--space-8);
+		font: var(--text-body);
+	}
 	.bar {
 		display: flex;
 		flex-wrap: wrap;
