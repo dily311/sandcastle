@@ -9,6 +9,7 @@ import { t } from "$/i18n/index.svelte";
 import { showError } from "$/ui/notices.svelte";
 import { base64, pick } from "./files";
 import { createWrites } from "./writes";
+import { isStyle } from "./imageStyles";
 import { byName } from "./listing.svelte";
 
 /** Presets, lorebooks, and regexes, and which of them each story uses. */
@@ -32,7 +33,8 @@ export function createLibrary(commands: typeof Commands) {
 	return {
 		load,
 		get: (id: string | null | undefined) => items.find(i => i.id === id),
-		all: (kind: Kind) => items.filter(i => i.kind === kind),
+		all: (kind: Kind) => items.filter(i => i.kind === kind && !isStyle(i)),
+		styles: () => items.filter(isStyle).toSorted((a, b) => byName(a.name, b.name)),
 		/** One kind in the order it applies, or by name where there is no order. */
 		of: (kind: Kind, scope: Scope, scopeId: string | null = null) =>
 			items.filter(i => i.kind === kind && i.scope === scope && i.scopeId === scopeId).toSorted((a, b) => a.sortOrder - b.sortOrder || byName(a.name, b.name)),

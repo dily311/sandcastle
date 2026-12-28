@@ -14,6 +14,7 @@
 	import SearchField from "$/ui/SearchField.svelte";
 	import OptionsPanel, { type Setting } from "$/ui/OptionsPanel.svelte";
 	import { pick, saveFile } from "../files";
+	import { MEMORY } from "../router.svelte";
 	import { useApp } from "../state.svelte";
 	import ChapterSummaries from "./ChapterSummaries.svelte";
 	import { isEntry } from "./moments";
@@ -246,7 +247,7 @@
 
 <Panel>
 	{#if app.settings && !app.settings.memoryModel}
-		<EmptyState title={t("memory.off")}><Button onclick={() => app.router.go({ page: "settings", tab: "memory" })}>{t("memory.turnOn")}</Button></EmptyState>
+		<EmptyState title={t("memory.off")}><Button onclick={() => app.router.go({ page: "settings", tab: "chat", item: MEMORY })}>{t("memory.turnOn")}</Button></EmptyState>
 	{:else}
 		{#if picked}
 			{@const marks = picked}

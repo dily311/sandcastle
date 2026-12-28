@@ -2,24 +2,26 @@ import { closeNewest } from "$/ui/overlays";
 
 export const pages = ["home", "stories", "characters", "phone", "library", "world", "personas", "settings"] as const;
 export type Page = (typeof pages)[number];
-export const settingsTabs = ["general", "theme", "providers", "presets", "regex", "budget", "chat", "cards", "status", "quick", "memory", "phone", "stickers", "sync", "data"] as const;
+export const settingsTabs = ["general", "theme", "providers", "presets", "regex", "budget", "chat", "cards", "status", "quick", "styles", "phone", "stickers", "sync", "data"] as const;
 export type SettingsTab = (typeof settingsTabs)[number];
 type PeoplePage = "characters" | "personas" | "library" | "world";
 export type Route = { page: Exclude<Page, "settings" | PeoplePage> } | { page: PeoplePage; id?: string; edit?: boolean } | { page: "settings"; tab?: SettingsTab; item?: string } | { page: "story"; id: string };
 export type Side = "left" | "right";
 
 /** Lists that open from a line of another section, and are not in the index themselves. */
-export const insideOf: Partial<Record<SettingsTab, SettingsTab>> = { status: "chat", quick: "chat", regex: "chat", cards: "chat", stickers: "phone" };
+export const insideOf: Partial<Record<SettingsTab, SettingsTab>> = { status: "chat", quick: "chat", regex: "chat", cards: "chat", styles: "chat", stickers: "phone" };
 /** Where the themes are managed, below the section that wears one. */
 export const GALLERY = "gallery";
 /** What was deleted, below the section about data. */
 export const TRASH = "trash";
+/** The part about memory of the section about chats. */
+export const MEMORY = "memory";
 /** The page a page was opened from. */
 export function parentOf(route: Route): Route | null {
 	if ((route.page === "characters" || route.page === "personas" || route.page === "library" || route.page === "world") && route.id) return route.edit ? { page: route.page, id: route.id } : { page: route.page };
 	if (route.page !== "settings" || !route.tab) return null;
 	if (route.tab === "theme" && route.item && route.item !== GALLERY) return { page: "settings", tab: "theme", item: GALLERY };
-	return route.item ? { page: "settings", tab: route.tab } : { page: "settings", tab: insideOf[route.tab] };
+	return route.item && route.item !== MEMORY ? { page: "settings", tab: route.tab } : { page: "settings", tab: insideOf[route.tab] };
 }
 
 export function href(route: Route): string {

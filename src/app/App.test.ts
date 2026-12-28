@@ -884,6 +884,13 @@ describe("앱 뼈대", () => {
 			await waitFor(() => expect(main.queryByText("북마크한 메시지")).toBeNull());
 		});
 
+		it("챕터를 나누지 않은 이야기의 첫머리는 이야기 이름이 아니라 시작이다", async () => {
+			const { main } = await open();
+			expect(await main.findByRole("heading", { level: 2, name: "시작" })).toBeInTheDocument();
+			expect(main.queryByRole("heading", { level: 2, name: "Bookstore Saturday" })).toBeNull();
+			expect(screen.getByRole("heading", { level: 1, name: "Bookstore Saturday" })).toBeInTheDocument();
+		});
+
 		it("그 메시지에서 분기하고, 챕터를 시작하고, 지운다", async () => {
 			const { transport, main, choose } = await open();
 			await choose("여기서 챕터 시작");
@@ -942,7 +949,7 @@ describe("앱 뼈대", () => {
 
 			cleanup();
 			const transport = createMockTransport();
-			history.replaceState(null, "", "#/settings/memory");
+			history.replaceState(null, "", "#/settings/chat");
 			render(App, { transport });
 			expect(await screen.findByText("기억 떠올리기 (<recall>)")).toBeInTheDocument();
 			expect(await screen.findByText("자동 메모 (<note>)")).toBeInTheDocument();
@@ -1086,6 +1093,50 @@ describe("앱 뼈대", () => {
 		await fireEvent.keyDown(field, { key: "Enter" });
 		expect(await screen.findByRole("heading", { level: 1, name: "Bookstore Saturday" })).toBeInTheDocument();
 		expect(screen.queryByRole("dialog")).toBeNull();
+	});
+
+	it("그림체를 예시 그림과 함께 모아 두고, 고르면 그 글로 그린다. 문서 목록에는 섞이지 않는다", async () => {
+		URL.createObjectURL ??= () => "blob:picture";
+		const transport = createMockTransport();
+		const { media } = await transport.commands.appSettingsGetV1();
+		await transport.commands.appSettingsSetV1({ media: { ...media, imageStyle: "watercolor, soft light", imageNegative: "text" } });
+		history.replaceState(null, "", "#/settings/chat");
+		render(App, { transport });
+		const drawn = async () => (({ imageStyle, imageNegative }) => [imageStyle, imageNegative])((await transport.commands.appSettingsGetV1()).media);
+		const press = async (name: string | RegExp) => fireEvent.click(await screen.findByRole("button", { name }));
+		const type = async (name: string, value: string) => fireEvent.input(await screen.findByRole("textbox", { name }), { target: { value } });
+		expect(await screen.findByRole("button", { name: "그림체: 직접 입력한 그림체" })).toBeInTheDocument();
+		await press("그림체 관리");
+		await press("새 그림체");
+		expect(await screen.findByRole("textbox", { name: "그림체" })).toHaveValue("watercolor, soft light");
+		await type("이름", "수채");
+		await type("그림체", "watercolor");
+		await waitFor(async () => expect(await drawn()).toEqual(["watercolor", "text"]), { timeout: 2000 });
+		vi.stubGlobal("createImageBitmap", async () => ({ width: 1, height: 1, close: () => {} }));
+		vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue({ drawImage: () => {} } as never);
+		let n = 0;
+		vi.spyOn(HTMLCanvasElement.prototype, "toBlob").mockImplementation(done => done(new Blob([`picture ${n++}`], { type: "image/webp" })));
+		vi.spyOn(HTMLInputElement.prototype, "click").mockImplementationOnce(function (this: HTMLInputElement) {
+			Object.defineProperty(this, "files", { value: [new File(["a"], "a.png"), new File(["b"], "b.png")] });
+			this.dispatchEvent(new Event("change"));
+		});
+		await press("예시 그림 추가");
+		await waitFor(() => expect(within(screen.getByRole("list", { name: "예시 그림" })).getAllByRole("listitem")).toHaveLength(2));
+		await press("뒤로");
+		await fireEvent.click(await within(await screen.findByRole("list", { name: "그림체" })).findByRole("button", { name: /^수채 *사용 중/ }));
+		await press("뒤로");
+		await screen.findByRole("list", { name: "그림체" });
+		await press("뒤로");
+		await screen.findByRole("heading", { level: 2, name: "대화" });
+		await press("그림체: 수채");
+		await fireEvent.click(await screen.findByRole("option", { name: "그림체 없음" }));
+		await waitFor(async () => expect(await drawn()).toEqual(["", ""]));
+		const [kept] = (await transport.commands.libraryListV1("document", false)).filter(i => i.name === "수채");
+		expect(JSON.parse(kept.dataJson)).toMatchObject({ text: "watercolor", imageStyle: { negative: "text" } });
+		location.hash = "#/library";
+		await fireEvent.click(await screen.findByRole("tab", { name: "문서" }));
+		expect(screen.queryByText("수채")).toBeNull();
+		vi.unstubAllGlobals();
 	});
 
 	it("편의 기능은 공급자를 고르면 켜지고, 사용 안 함을 고르면 꺼진다", async () => {
@@ -1395,7 +1446,7 @@ describe("앱 뼈대", () => {
 
 		it("챕터마다 그대로 보낼 메시지 수는 설정에서 정한다", async () => {
 			const transport = createMockTransport();
-			history.replaceState(null, "", "#/settings/memory");
+			history.replaceState(null, "", "#/settings/chat");
 			render(App, { transport });
 			await fireEvent.click(await screen.findByRole("button", { name: "늘리기" }));
 			await waitFor(async () => expect((await transport.commands.appSettingsGetV1()).chapterRecent).toBe(9));
@@ -1403,7 +1454,7 @@ describe("앱 뼈대", () => {
 
 		it("자동 기억 정리를 켜고 미정리 메시지 기준을 바꿀 수 있다", async () => {
 			const transport = createMockTransport();
-			history.replaceState(null, "", "#/settings/memory");
+			history.replaceState(null, "", "#/settings/chat");
 			render(App, { transport });
 			const initial = await transport.commands.appSettingsGetV1();
 			expect(initial.memoryAutoExtract).toBe(false);
@@ -1430,7 +1481,7 @@ describe("앱 뼈대", () => {
 		it("기억 보조 모델을 고르면 기억 정리도 그 모델이 하고, 다시 끌 수 있다", async () => {
 			const transport = createMockTransport();
 			const small = await transport.commands.providerUpsertProfileV1({ name: "작은 공급자", providerKind: "fake", baseUrl: null, defaultModel: "small-1", maxContextTokens: 32000, maxOutputTokens: 1000, enabled: true });
-			history.replaceState(null, "", "#/settings/memory");
+			history.replaceState(null, "", "#/settings/chat");
 			render(App, { transport });
 			const saved = async () => (await transport.commands.appSettingsGetV1()).memoryModel;
 			await transport.commands.appSettingsSetV1({ memoryModel: { profileId: "", model: "" } });
@@ -1454,7 +1505,7 @@ describe("앱 뼈대", () => {
 			await waitFor(() => expect(start).toHaveBeenCalledWith(expect.objectContaining({ profileId: small.id, modelOverride: "small-1" })));
 			cleanup();
 
-			history.replaceState(null, "", "#/settings/memory");
+			history.replaceState(null, "", "#/settings/chat");
 			let release!: () => void;
 			const originalSet = transport.commands.appSettingsSetV1;
 			vi.spyOn(transport.commands, "appSettingsSetV1").mockImplementationOnce(
@@ -2128,8 +2179,8 @@ describe("앱 뼈대", () => {
 			expect(await screen.findByRole("textbox", { name: "전화 통화", hidden: true })).toHaveValue("mine");
 			expect(screen.queryByRole("textbox", { name: "대필", hidden: true })).toBeNull();
 			const list = within(screen.getByRole("navigation", { name: "설정 목록" }));
-			for (const name of ["대화", "메모리", "폰", "프리셋"]) expect(list.getByRole("link", { name })).toBeInTheDocument();
-			for (const name of ["알림", "번역", "음성", "이미지", "상태창", "빠른 답장", "정규식"]) expect(list.queryByRole("link", { name })).toBeNull();
+			for (const name of ["대화", "폰", "프리셋"]) expect(list.getByRole("link", { name })).toBeInTheDocument();
+			for (const name of ["알림", "메모리", "그림체", "번역", "음성", "이미지", "상태창", "빠른 답장", "정규식"]) expect(list.queryByRole("link", { name })).toBeNull();
 			await setting("대화");
 			for (const name of ["번역", "음성", "이미지 생성"]) expect(await screen.findByRole("button", { name: `${name}: 사용 안 함` })).toBeInTheDocument();
 			expect(await screen.findByRole("textbox", { name: "대필", hidden: true })).toBeInTheDocument();

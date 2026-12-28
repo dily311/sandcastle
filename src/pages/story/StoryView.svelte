@@ -268,7 +268,7 @@
 	<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
 	<div class="scroller" class:past={past && !quiet && !backdrop} bind:this={scroller} {onscroll} ontouchstart={() => (touched = true)} onscrollend={() => (touched = false)} onclick={e => quiet && !(e.target as Element).closest("button, a") && (quiet = false)}>
 		<div class="sheet" data-part="sheet" {@attach follow}>
-			{#if blocks.length}{#if headless}<ChapterHead {story} seq="0" title={story.title} number={1} at={beganAt(0)} place={timeline.events[0].place} fixed />{:else}{@render chapters(blocks[0].at)}{/if}{/if}
+			{#if blocks.length}{#if headless}<ChapterHead {story} seq="0" title={t("chapters.opening")} number={1} at={beganAt(0)} place={timeline.events[0].place} fixed />{:else}{@render chapters(blocks[0].at)}{/if}{/if}
 			<div class="messages" data-part="messages">
 			{#each blocks as { seq, at: i, talk }, b (seq)}
 				{@const event = timeline.events[i]}
