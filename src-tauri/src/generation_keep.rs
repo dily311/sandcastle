@@ -59,6 +59,7 @@ impl KeptSnapshot {
     /// How long a stopped reply took is not known.
     fn making(&self) -> Making {
         Making {
+            bridge_effects: vec![],
             reasoning: None,
             written: self.model.clone().map(|model| Written { model, ms: None }),
         }
@@ -176,6 +177,8 @@ fn plan(tx: &Tx<'_>, attempt: &str, fence: s::VisibilityFence) -> s::Result<(s::
         kind,
         reply_text,
         added_text: p.reply_text.clone(),
+        trim_prev_bytes: p.consumed_prev_prefix_bytes,
+        bridge_effects: vec![],
         projection: None,
     };
     Ok((p, input))

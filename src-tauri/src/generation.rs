@@ -397,6 +397,8 @@ struct Prepared {
     plan: p::ContextPlanResult,
     history: HistoryShare,
     rules: Vec<tavern::RegexScript>,
+    bridges: Vec<tavern::RegexBridgeRule>,
+    defs: std::collections::BTreeMap<String, tavern::VariableDef>,
     reasoning: crate::app_settings::ReasoningSettingsV1,
     character: String,
     user: String,
@@ -538,6 +540,7 @@ impl GenerationSnapshot {
         let mut event = event(&self.spec, text, Some(&attempt));
         let base_meta = making.keep("{}", false)?;
         let with_recalled = memory_core::recall::keep_recalled_meta(&base_meta, &self.recall.used_memories)?;
+        s::validate_reserved_event_meta(&event.channel, &event.kind, &with_recalled)?;
         event.meta_json = (with_recalled != "{}").then_some(with_recalled);
         if self.spec.channel == "scene" && self.spec.speaker_ids.len() > 1 && s::story_host(tx, &self.spec.story_id)?.is_some() {
             event.actor_id = None;
@@ -719,7 +722,7 @@ impl GenerateTaskExecutor {
             making,
             unanswered,
             ..
-        } = match generate_once(&*adapter, &prepared, ctx, None, Some(&partial)).await {
+        } = match generate_once(&*adapter, &prepared, ctx, None, Some(&partial), true).await {
             Ok(out) => out,
             Err(err) => {
                 let status = if err.billing_certainty == p::BillingCertainty::DefinitivelyUnbilled {
@@ -744,6 +747,8 @@ impl GenerateTaskExecutor {
                 kind: crate::script_runtime::ReplyKind::New(format!("gen:{}", ctx.attempt_id)),
                 reply_text: text.clone(),
                 added_text: text.clone(),
+                trim_prev_bytes: 0,
+                bridge_effects: making.bridge_effects.clone(),
                 projection: None,
             };
             crate::script_runtime::after_reply(store, input).await
@@ -845,6 +850,8 @@ struct Written {
 /// How a reply came to be. Kept with the event for the person to see, and never sent again.
 #[derive(Clone, Default, serde::Serialize, serde::Deserialize)]
 struct Making {
+    #[serde(default, rename = "bridgeEffects", skip_serializing_if = "Vec::is_empty")]
+    bridge_effects: Vec<tavern::BridgeEffect>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     reasoning: Option<Reasoning>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -879,6 +886,19 @@ impl Making {
         if let Some(written) = written {
             meta.insert("written".into(), serde_json::to_value(written).map_err(|_| s::INVALID)?);
         }
+        if !self.bridge_effects.is_empty() {
+            let effects = serde_json::to_value(self.bridge_effects).map_err(|_| s::INVALID)?;
+            if more {
+                let segment = meta
+                    .get_mut("continuationJournal")
+                    .and_then(|v| v.as_array_mut())
+                    .and_then(|j| j.last_mut())
+                    .ok_or(s::INVALID)?;
+                segment["bridgeEffects"] = effects;
+            } else {
+                meta.insert("bridgeEffects".into(), effects);
+            }
+        }
         Ok(serde_json::Value::Object(meta).to_string())
     }
 }
@@ -890,7 +910,7 @@ pub fn reasoning_meta(text: String) -> s::Result<String> {
     let text = ending(&text).to_owned();
     Making {
         reasoning: Some(Reasoning { text, ms: 0 }),
-        written: None,
+        ..Default::default()
     }
     .keep("{}", false)
 }
@@ -982,6 +1002,7 @@ async fn generate_once(
     ctx: &TaskContext,
     previous: Option<&str>,
     partial: Option<&frontier::PartialSink>,
+    chat_reply: bool,
 ) -> Result<Reply, p::ProviderCallError> {
     let seed = (prepared.snapshot.spec.channel == "scene").then_some(previous.unwrap_or_default());
     let mut filter = tavern::SceneStreamFilter::new(prepared.reasoning.reader(&prepared.request.model), seed);
@@ -1076,16 +1097,18 @@ async fn generate_once(
     } else {
         tavern::lint_reply_preserving_open_boundary
     };
-    let text = lint(
-        &text,
-        &prepared.rules,
-        &tavern::RegexContext {
-            character: &prepared.character,
-            user: &prepared.user,
-            depth: 0,
-        },
-    )
-    .text;
+    let regex_ctx = tavern::RegexContext {
+        character: &prepared.character,
+        user: &prepared.user,
+        depth: 0,
+    };
+    let text = lint(&text, &prepared.rules, &regex_ctx).text;
+    let (text, bridge_effects) = if chat_reply && !prepared.bridges.is_empty() {
+        let result = tavern::apply_regex_bridges(&text, &prepared.bridges, &prepared.defs, &regex_ctx, tavern::variable_changes(&text).len());
+        (result.clean_body, result.effects)
+    } else {
+        (text, vec![])
+    };
     let visible_text = tavern::strip_variables(&text);
     if previous.is_none() && !text.trim().is_empty() && visible_text.trim().is_empty() && dispatches.is_empty() {
         if !thought.is_empty() {
@@ -1108,6 +1131,7 @@ async fn generate_once(
         dispatches,
         usage,
         making: Making {
+            bridge_effects,
             reasoning,
             written: Some(Written {
                 model: prepared.request.model.clone(),

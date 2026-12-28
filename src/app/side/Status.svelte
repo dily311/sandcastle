@@ -4,10 +4,12 @@
 	import { t } from "$/i18n/index.svelte";
 	import EmptyState from "$/ui/EmptyState.svelte";
 	import Frame from "$/ui/Frame.svelte";
+	import Icon from "$/ui/Icon.svelte";
 	import IconButton from "$/ui/IconButton.svelte";
 	import { showError } from "$/ui/notices.svelte";
 	import Switch from "$/ui/Switch.svelte";
 	import { useApp } from "../state.svelte";
+	import Filters from "./Filters.svelte";
 	import Panel from "./Panel.svelte";
 	import VariableSteps from "./VariableSteps.svelte";
 
@@ -20,26 +22,37 @@
 	let value = $state("");
 	/** The value whose past is shown. */
 	let traced = $state<string | null>(null);
+	let tab = $state<"now" | "history">("now");
+	let inlineHistory = $state(false);
 
-	const stamp = $derived(`${app.changes}:${story.updatedAtMs}:${app.personaEpoch}`);
-	let shown = untrack(() => app.personaEpoch);
+	const stamp = $derived(`${story.id}:${app.changes}:${story.updatedAtMs}:${app.personaEpoch}`);
+	let shown = untrack(() => `${story.id}:${app.personaEpoch}`);
+	let loadReq = 0;
 	$effect(() => {
 		void stamp;
-		untrack(() => {
-			if (shown !== app.personaEpoch) {
-				shown = app.personaEpoch;
-				now = null;
-			}
-			void load();
-		});
-	});
-	async function load() {
+		const storyId = story.id;
 		const epoch = app.personaEpoch;
+		const context = `${storyId}:${epoch}`;
+		untrack(() => {
+			if (shown !== context) {
+				shown = context;
+				now = null;
+				traced = null;
+				inlineHistory = false;
+			}
+			void load(storyId, epoch);
+		});
+		return () => {
+			loadReq++;
+		};
+	});
+	async function load(storyId = story.id, epoch = app.personaEpoch) {
+		const id = ++loadReq;
 		try {
-			const found = await app.commands.storyVariablesV1(story.id, null, "scene");
-			if (epoch === app.personaEpoch) now = found;
+			const found = await app.commands.storyVariablesV1(storyId, null, "scene");
+			if (id === loadReq && story.id === storyId && epoch === app.personaEpoch) now = found;
 		} catch (error) {
-			if (epoch === app.personaEpoch) showError(t("error.load"), error);
+			if (id === loadReq && story.id === storyId && epoch === app.personaEpoch) showError(t("error.load"), error);
 		}
 	}
 	const read = (v: Variable): unknown => {
@@ -56,9 +69,10 @@
 	async function set(key: string, next: unknown) {
 		try {
 			const { expectedVisibilityEpoch, expectedRestoreGeneration } = app.fence();
+			const storyId = story.id;
 			const epoch = app.personaEpoch;
-			const saved = await app.commands.storyVariablesSetV1(story.id, [{ key, valueJson: JSON.stringify(next) }], "scene", null, expectedVisibilityEpoch, expectedRestoreGeneration);
-			if (epoch === app.personaEpoch) now = saved;
+			const saved = await app.commands.storyVariablesSetV1(storyId, [{ key, valueJson: JSON.stringify(next) }], "scene", null, expectedVisibilityEpoch, expectedRestoreGeneration);
+			if (story.id === storyId && epoch === app.personaEpoch) now = saved;
 			app.touch();
 		} catch (error) {
 			showError(t("error.save"), error);
@@ -79,7 +93,7 @@
 	{#each now?.panels ?? [] as panel (panel.itemId)}
 		<section aria-label={panel.name}>
 			{#if !inline}<h2>{panel.name}</h2>{/if}
-			<div class="panel"><Frame html={panel.html} title={panel.name} /></div>
+			<div class="panel"><Frame html={panel.html} title={panel.name} mode="status-panel" /></div>
 		</section>
 	{/each}
 {/snippet}
@@ -89,39 +103,63 @@
 		<div class="inline" role="group" aria-label={t("side.status")}>
 			{#if now.panels.length}{@render panels()}
 			{:else}<dl class="panel">{#each now.variables as variable (variable.key)}<div><dt>{variable.key}</dt><dd>{words(variable)}</dd></div>{/each}</dl>{/if}
+			<div class="inline-actions">
+				<button type="button" class="history-toggle sc-press" aria-expanded={inlineHistory} onclick={() => (inlineHistory = !inlineHistory)}>
+					<Icon name="clock" small />
+					<span>{inlineHistory ? t("status.hideHistory") : t("status.showHistory")}</span>
+				</button>
+			</div>
+			{#if inlineHistory}
+				<div class="panel">
+					<VariableSteps {story} limit={15} />
+				</div>
+			{/if}
 		</div>
 	{/if}
 {:else}
 	<Panel>
-		{@render panels()}
-		{#if now?.variables.length}
-			<section aria-label={t("status.values")}>
-				<h2>{t("status.values")}</h2>
-				{#each now.variables as variable (variable.key)}
-					{@const known = read(variable)}
-					<div class="line">
-						<span title={variable.key}>{variable.key}</span>
-						{#if typeof known === "boolean"}
-							<Switch label={variable.key} checked={known} onchange={on => set(variable.key, on)} />
-						{:else}
-							<input aria-label={variable.key} value={words(variable)} onchange={e => set(variable.key, typed(e.currentTarget.value, known))} />
-						{/if}
-						<IconButton icon="clock" label={t("status.history", { name: variable.key })} aria-expanded={traced === variable.key} onclick={() => (traced = traced === variable.key ? null : variable.key)} />
-					</div>
-					{#if traced === variable.key}<VariableSteps {story} name={variable.key} />{/if}
-				{/each}
+		<Filters
+			label={t("side.status")}
+			value={tab}
+			options={[
+				{ value: "now", label: t("status.tabNow") },
+				{ value: "history", label: t("status.tabHistory") },
+			]}
+			onchange={next => (tab = next)}
+		/>
+		{#if tab === "now"}
+			{@render panels()}
+			{#if now?.variables.length}
+				<section aria-label={t("status.values")}>
+					<h2>{t("status.values")}</h2>
+					{#each now.variables as variable (variable.key)}
+						{@const known = read(variable)}
+						<div class="line">
+							<span title={variable.key}>{variable.key}</span>
+							{#if typeof known === "boolean"}
+								<Switch label={variable.key} checked={known} onchange={on => set(variable.key, on)} />
+							{:else}
+								<input aria-label={variable.key} value={words(variable)} onchange={e => set(variable.key, typed(e.currentTarget.value, known))} />
+							{/if}
+							<IconButton icon="clock" label={t("status.history", { name: variable.key })} aria-expanded={traced === variable.key} onclick={() => (traced = traced === variable.key ? null : variable.key)} />
+						</div>
+						{#if traced === variable.key}<VariableSteps {story} name={variable.key} />{/if}
+					{/each}
+				</section>
+			{:else if now && !now.panels.length}
+				<EmptyState icon="status" title={t("status.none")} body={t("status.noneHelp")} />
+			{/if}
+			<section>
+				<h2>{t("status.add")}</h2>
+				<form onsubmit={add}>
+					<input aria-label={t("status.name")} placeholder={t("status.name")} bind:value={name} /><input aria-label={t("status.value")} placeholder={t("status.value")} bind:value />
+					<IconButton icon="plus" label={t("status.add")} type="submit" disabled={!name.trim()} />
+				</form>
+				<p class="note">{t("status.help")}</p>
 			</section>
-		{:else if now && !now.panels.length}
-			<EmptyState icon="status" title={t("status.none")} body={t("status.noneHelp")} />
+		{:else}
+			<VariableSteps {story} />
 		{/if}
-		<section>
-			<h2>{t("status.add")}</h2>
-			<form onsubmit={add}>
-				<input aria-label={t("status.name")} placeholder={t("status.name")} bind:value={name} /><input aria-label={t("status.value")} placeholder={t("status.value")} bind:value />
-				<IconButton icon="plus" label={t("status.add")} type="submit" disabled={!name.trim()} />
-			</form>
-			<p class="note">{t("status.help")}</p>
-		</section>
 	</Panel>
 {/if}
 
@@ -149,6 +187,20 @@
 		display: flex;
 		flex-direction: column;
 		gap: var(--space-8);
+	}
+	.inline-actions {
+		display: flex;
+		justify-content: flex-end;
+	}
+	.history-toggle {
+		display: inline-flex;
+		align-items: center;
+		gap: var(--space-6);
+		min-height: var(--height-pill);
+		padding: 0 var(--space-10);
+		border-radius: var(--radius-control);
+		color: var(--color-text-soft);
+		font: var(--text-caption);
 	}
 	dl {
 		display: grid;

@@ -10,6 +10,158 @@ impl EventMutationHook for Hook {
         }
     }
 }
+#[test]
+fn search_and_recall_return_only_visible_body() -> Result<()> {
+    let mut db = setup()?;
+    let tx = db.transaction()?;
+    let body = "hi{{ SetVar ::hidden::secret}}{{addvar::hidden::3}}<note>secret</note>{{incvar::hidden}}{{DECVAR::hidden}}!";
+    assert_eq!(strip_hidden_tags(body), "hi!");
+    assert_eq!(
+        strip_hidden_tags("{{getvar::a}}{{setvar::k::secret"),
+        "{{getvar::a}}"
+    );
+    mutate_event(
+        &tx,
+        &Hook(false),
+        "a",
+        1,
+        EventMutation::EditBody(body.into()),
+    )?;
+    let recall = |q: &str| {
+        scan_events_for_recall(&tx, "a", &Default::default(), &[], &[], None, |b| {
+            b.contains(q)
+        })
+    };
+    for q in ["hidden", "secret", "incvar", "decvar"] {
+        assert!(search(&tx, "a", q, &[], 10)?.is_empty());
+        assert!(search_global(&tx, q, &[], 10)?.is_empty());
+        assert!(recall(q)?.is_empty());
+    }
+    assert_eq!(search(&tx, "a", "hi", &[], 10)?[0].body, "hi!");
+    assert_eq!(search_global(&tx, "hi", &[], 10)?[0].event.body, "hi!");
+    assert_eq!(recall("hi")?[0].body, "hi!");
+    Ok(())
+}
+
+#[test]
+fn bridge_metadata_is_typed_bounded_and_internal() {
+    use serde_json::json;
+    let valid = |m: serde_json::Value| {
+        validate_reserved_event_meta("scene", "assistant", &m.to_string()).is_ok()
+    };
+    for k in ["bridgeEffects", "otherBridgeEffects"] {
+        assert!(RESERVED_EVENT_META_KEYS.contains(&k) && INTERNAL_EVENT_META_KEYS.contains(&k));
+    }
+    let good = json!([{"key":"a","value":true},{"key":"b","value":1},{"key":"c","value":"v"}]);
+    assert!(valid(
+        json!({"bridgeEffects":good,"otherBridgeEffects":{"0":good}})
+    ));
+    assert!(!valid(json!({"otherBridgeEffects":{"bad":good}})));
+    assert!(!valid(
+        json!({"bridgeEffects":[{"key":"k","value":"x".repeat(1024*1024)}]})
+    ));
+    for bad in [
+        json!(1),
+        json!([{}]),
+        json!([{"key":"","value":2}]),
+        json!([{"key":"a","value":null}]),
+        json!([{"key":"a","value":[] }]),
+        json!([{"key":"a","value":{} }]),
+        json!([{"key":"a","value":1,"trusted":true}]),
+        json!(vec![good[0].clone(); 101]),
+    ] {
+        let journal = json!([{"bodyEndByte":2,"bridgeEffects":bad}]);
+        assert!(!valid(json!({"bridgeEffects":bad})));
+        assert!(!valid(json!({"otherBridgeEffects":{"1":bad}})));
+        assert!(!valid(json!({"continuationJournal":journal})));
+        assert!(!valid(json!({"otherContinuationJournal":{"1":journal}})));
+    }
+}
+
+#[test]
+fn invalid_audience_never_becomes_scene() -> Result<()> {
+    use serde_json::json;
+    let mut db = setup()?;
+    let tx = db.transaction()?;
+    let mut e = winner(&tx, "a", 1)?;
+    e.channel = "notice:variables".into();
+    e.kind = "variables".into();
+    for channel in [
+        None,
+        Some("scene"),
+        Some("notice:x"),
+        Some("bad"),
+        Some("dm:"),
+    ] {
+        let mut m = json!({"varScope":"audience"});
+        if let Some(c) = channel {
+            m["varChannel"] = json!(c);
+        }
+        e.meta_json = m.to_string();
+        assert!(validate_reserved_event_meta(&e.channel, &e.kind, &e.meta_json).is_err());
+        assert!(!Sight::scene_all(None).sees(&e));
+    }
+    validate_reserved_event_meta(
+        &e.channel,
+        &e.kind,
+        r#"{"varScope":"audience","varChannel":"dm:x"}"#,
+    )
+}
+
+#[test]
+fn bridges_follow_the_active_swipe_and_survive_continuation_edits() -> Result<()> {
+    use serde_json::{json, Value};
+    use EventMutation::*;
+    let mut db = setup()?;
+    let tx = db.transaction()?;
+    let change = |op| -> Result<Value> {
+        let e = mutate_event(&tx, &Hook(false), "a", 1, op)?;
+        Ok(serde_json::from_str(&e.meta_json).unwrap())
+    };
+    let a = json!([{"key":"hp","value":1}]);
+    let b = json!([{"key":"hp","value":2}]);
+    tx.execute(
+        "UPDATE event SET kind='assistant',meta_json=?",
+        [json!({"bridgeEffects":a,"otherBridgeEffects":{"1":b}})],
+    )?;
+    let swapped = change(SelectSwipe(1))?;
+    assert_eq!(swapped["bridgeEffects"], b);
+    assert_eq!(swapped["otherBridgeEffects"]["0"], a);
+    change(SelectSwipe(0))?;
+    let append = |body: &str| {
+        change(AppendContinuation {
+            combined_body: body.into(),
+            trim_prev_bytes: 0,
+        })
+    };
+    let mut m = append("one밤")?;
+    assert!(m.get("bridgeEffects").is_none());
+    assert_eq!(m["continuationJournal"][0]["bridgeEffects"], a);
+    assert_eq!(m["continuationJournal"][1]["bridgeEffects"], json!([]));
+    m["continuationJournal"][1]["bridgeEffects"] = b.clone();
+    change(EditMeta(m.to_string()))?;
+    append("one밤!")?;
+    change(SelectSwipe(1))?;
+    assert_eq!(
+        change(SelectSwipe(0))?["continuationJournal"][1]["bridgeEffects"],
+        b
+    );
+    let edited = change(EditBody("edited".into()))?;
+    assert!(edited.get("continuationJournal").is_none());
+    assert_eq!(edited["bridgeEffects"], json!([a[0], b[0]]));
+    // Isolate the metadata predicate: even an empty scriptEffects array would qualify.
+    change(EditMeta(
+        json!({"bridgeEffects":edited["bridgeEffects"]}).to_string(),
+    ))?;
+    tx.execute("CREATE TABLE local_visibility_state(id INTEGER)", [])?;
+    let candidates = |upto| events_mentioning(&tx, "a", "setvar", upto, &Sight::scene_all(None));
+    assert!(candidates(0)?.is_empty());
+    assert_eq!(candidates(1)?.len(), 1);
+    change(EditMeta(json!({"otherBridgeEffects":{"1":b}}).to_string()))?;
+    assert!(candidates(1)?.is_empty());
+    Ok(())
+}
+
 fn setup() -> Result<Connection> {
     let mut db = Connection::open_in_memory()?;
     db.execute_batch(SCHEMA_V1_SQL)?;

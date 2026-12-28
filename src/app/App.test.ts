@@ -2827,7 +2827,7 @@ describe("앱 뼈대", () => {
 
 		it("설정에서 폴더 ZIP과 대화 로그를 한 번에 불러오고, 대화는 누구의 것인지 묻고, 무엇이 들어왔는지 알려 준다", async () => {
 			const { transport, page } = await open("#/settings/data");
-			vi.spyOn(transport.commands, "tavernImportArchiveV1").mockResolvedValue({ kind: "user_folder", createdPersonIds: ["person-yuna", "person-minji"], createdStoryIds: ["story-root"], counts: { characters: 2, personas: 1, images: 0, chats: 1, lorebooks: 3, presets: 0, regexSets: 0, quickReplies: 0, warnings: ["themes/dark.json"] } });
+			vi.spyOn(transport.commands, "tavernImportArchiveV1").mockResolvedValue({ kind: "user_folder", createdPersonIds: ["person-yuna", "person-minji"], createdRegexItemIds: [], createdStoryIds: ["story-root"], counts: { characters: 2, personas: 1, images: 0, chats: 1, lorebooks: 3, presets: 0, regexSets: 0, quickReplies: 0, warnings: ["themes/dark.json"] } });
 			const log = vi.spyOn(transport.commands, "tavernImportChatJsonlV1");
 			choose(new File(["PK"], "default-user.zip"), new File([`${JSON.stringify({ user_name: "Me", character_name: "Yuna" })}\n{}`], "비 오는 날.jsonl"));
 			const row = (await page.findByText("SillyTavern에서 불러오기")).closest<HTMLElement>(".row")!;

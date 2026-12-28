@@ -209,7 +209,9 @@ pub const USER_SCRIPTS_MIGRATION: SchemaMigration = SchemaMigration {
 };
 
 /// Written only by the app's own bookkeeping, never by a person or an import.
-pub const RESERVED_EVENT_META_KEYS: [&str; 11] = [
+pub const RESERVED_EVENT_META_KEYS: [&str; 13] = [
+    "bridgeEffects",
+    "otherBridgeEffects",
     "scriptEffects",
     "otherScriptEffects",
     "scriptRun",
@@ -327,6 +329,20 @@ fn text_of(v: &Value) -> Option<&str> {
     v.as_str().filter(|s| !s.is_empty())
 }
 
+fn bridge_effects(value: &Value) -> bool {
+    value.as_array().is_some_and(|items| {
+        items.len() <= 100
+            && items.iter().all(|item| {
+                item.as_object().is_some_and(|o| o.len() == 2)
+                    && item["key"].as_str().is_some_and(|s| !s.trim().is_empty())
+                    && matches!(
+                        item["value"],
+                        Value::String(_) | Value::Number(_) | Value::Bool(_)
+                    )
+            })
+    })
+}
+
 /// Checks the reserved keys of an event that came from elsewhere. Their presence alone grants nothing.
 pub fn validate_reserved_event_meta(channel: &str, kind: &str, meta_json: &str) -> Result<()> {
     let Ok(Value::Object(meta)) = serde_json::from_str::<Value>(meta_json) else {
@@ -345,18 +361,24 @@ pub fn validate_reserved_event_meta(channel: &str, kind: &str, meta_json: &str) 
     let list = |v: &Value| v.as_array().is_some_and(|a| a.len() <= MAX_RESERVED_ITEMS);
     for (key, value) in &meta {
         let ok = match key.as_str() {
-            "otherScriptEffects" | "otherContinuationJournal" => {
+            "bridgeEffects" => kind == "assistant" && bridge_effects(value),
+            "otherBridgeEffects" | "otherScriptEffects" | "otherContinuationJournal" => {
                 kind == "assistant"
                     && value.as_object().is_some_and(|m| {
                         m.len() <= MAX_RESERVED_ITEMS
                             && m.iter().all(|(k, v)| {
                                 k.parse::<u32>().is_ok()
-                                    && if key == "otherScriptEffects" {
-                                        list(v)
-                                            && v.as_array()
-                                                .is_some_and(|a| a.iter().all(Value::is_object))
-                                    } else {
-                                        v.is_array() && journal_is_monotonic(v)
+                                    && match key.as_str() {
+                                        "otherBridgeEffects" => {
+                                            k.bytes().all(|b| b.is_ascii_digit())
+                                                && bridge_effects(v)
+                                        }
+                                        "otherScriptEffects" => {
+                                            list(v)
+                                                && v.as_array()
+                                                    .is_some_and(|a| a.iter().all(Value::is_object))
+                                        }
+                                        _ => v.is_array() && journal_is_monotonic(v, true),
                                     }
                             })
                     })
@@ -369,7 +391,8 @@ pub fn validate_reserved_event_meta(channel: &str, kind: &str, meta_json: &str) 
                         .is_some_and(|a| a.iter().all(Value::is_object))
             }
             "continuationJournal" => {
-                matches!(kind, "assistant" | "variables") && journal_is_monotonic(value)
+                matches!(kind, "assistant" | "variables")
+                    && journal_is_monotonic(value, kind == "assistant")
             }
             "scriptRun" => value.is_object(),
             "scriptNarrate" => kind == "system" && value.is_boolean(),
@@ -377,7 +400,8 @@ pub fn validate_reserved_event_meta(channel: &str, kind: &str, meta_json: &str) 
             "varScope" => {
                 bookkeeping
                     && matches!(kind, "variables" | "clock")
-                    && matches!(value.as_str(), Some("story_public" | "audience"))
+                    && (value == "story_public"
+                        || (value == "audience" && meta.contains_key("varChannel")))
             }
             "clockSnapshot" => {
                 bookkeeping
@@ -388,9 +412,8 @@ pub fn validate_reserved_event_meta(channel: &str, kind: &str, meta_json: &str) 
                 bookkeeping
                     && kind == "variables"
                     && meta.get("varScope").and_then(Value::as_str) == Some("audience")
-                    && text_of(value).is_some_and(|c| {
-                        c != "scene" && !c.starts_with("notice:") && validate_channel(c).is_ok()
-                    })
+                    && text_of(value)
+                        .is_some_and(|c| is_private_channel(c) && validate_channel(c).is_ok())
             }
             "varTaintedKeys" => {
                 bookkeeping
@@ -410,7 +433,7 @@ pub fn validate_reserved_event_meta(channel: &str, kind: &str, meta_json: &str) 
 }
 
 /// Segment boundaries of a continued reply only move forward.
-fn journal_is_monotonic(value: &Value) -> bool {
+fn journal_is_monotonic(value: &Value, allow_bridge: bool) -> bool {
     let segments = match value {
         Value::Array(a) => a,
         Value::Object(o) => match o.get("segments") {
@@ -426,6 +449,11 @@ fn journal_is_monotonic(value: &Value) -> bool {
     let mut last = 0u64;
     for s in segments {
         let Some(o) = s.as_object() else { return false };
+        if o.get("bridgeEffects")
+            .is_some_and(|v| !allow_bridge || !bridge_effects(v))
+        {
+            return false;
+        }
         if let Some(end_byte) = o.get("bodyEndByte") {
             let Some(end_byte) = end_byte.as_u64() else {
                 return false;

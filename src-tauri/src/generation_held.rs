@@ -115,6 +115,8 @@ fn plan(tx: &Tx<'_>, id: &str, action: Action, fence: s::VisibilityFence) -> s::
         kind,
         reply_text,
         added_text: d.content.clone(),
+        trim_prev_bytes: d.consumed_prev_prefix_bytes,
+        bridge_effects: Making::of(&d.meta_json).bridge_effects,
         projection,
     };
     Ok((d, Some(input)))
@@ -138,6 +140,7 @@ pub(crate) async fn resolve(store: &StoryStore, id: String, action: Action, fenc
             let decide = |current: &mut bool| *current = reply_scripts.as_ref().is_some_and(|r| r.current(tx));
             let hook = hook.as_ref();
             let (draft, event) = s::resolve_held_draft_with(tx, &id, placement.is_some(), |d| {
+                s::validate_reserved_event_meta(&d.channel, "assistant", &d.meta_json)?;
                 let binding = binding_of(d)?;
                 let target = |b: &TargetEventBinding| {
                     check_target(tx, &d.story_id, &d.channel, &d.audience_ids, b.target_seq).map_err(|e| match e {

@@ -4,6 +4,7 @@
 	import Dialog from "$/ui/Dialog.svelte";
 	import Picker from "$/ui/Picker.svelte";
 	import { type Asked, kinds } from "./imports.svelte";
+	import RegexBridgeDialog from "./side/RegexBridgeDialog.svelte";
 	import { useApp } from "./state.svelte";
 
 	/** What a file is asked about, how far it is, and what came of it. */
@@ -11,8 +12,15 @@
 	const { imports } = app;
 	/** Going on without being watched. */
 	let hidden = $state(false);
+	let converting = $state.raw<{ itemId: string; scriptIndex: number } | null>(null);
+	let converted = $state<string[]>([]);
 	$effect(() => {
 		if (!imports.now) hidden = false;
+	});
+	$effect(() => {
+		void imports.report;
+		converting = null;
+		converted = [];
 	});
 	const share = $derived(imports.now?.total ? Math.min(100, Math.round((imports.now.done / imports.now.total) * 100)) : null);
 	const of = (kind: "persona" | "character") => app.people.filter(p => p.kind === kind);
@@ -47,12 +55,30 @@
 		<progress max="100" value={share ?? undefined} aria-label={t("people.importing")}></progress>
 	</Dialog>
 {:else if imports.report}
-	{@const { counts, people, stories, failed } = imports.report}
+	{@const { counts, people, stories, failed, statusCandidates } = imports.report}
 	<Dialog title={t("tavern.done")} onclose={imports.close}>
 		<dl>
 			{#each kinds.filter(kind => counts[kind]) as kind (kind)}<div><dt>{t(`tavern.${kind}`)}</dt><dd>{counts[kind].toLocaleString()}</dd></div>{/each}
 		</dl>
 		{#if failed.length}<p role="alert" class="wrong">{t("tavern.failed", { files: failed.join(", ") })}</p>{/if}
+		{#if statusCandidates.length}
+			<section class="candidates">
+				<p class="notice">{t("regexBridge.importNotice", { count: String(statusCandidates.length) })}</p>
+				<ul class="candidate-list">
+					{#each statusCandidates as candidate (`${candidate.itemId}:${candidate.scriptIndex}`)}
+						{@const key = `${candidate.itemId}:${candidate.scriptIndex}`}
+						{@const done = candidate.alreadyConverted || converted.includes(key)}
+						<li>
+							<span class="candidate-name">
+								{candidate.name}
+								{#if done}<span class="badge">{t("regexBridge.alreadyConverted")}</span>{/if}
+							</span>
+							<Button onclick={() => (converting = { itemId: candidate.itemId, scriptIndex: candidate.scriptIndex })}>{t("regexBridge.convert")}</Button>
+						</li>
+					{/each}
+				</ul>
+			</section>
+		{/if}
 		{#if counts.warnings.length}
 			<details>
 				<summary>{t("tavern.left", { count: String(counts.warnings.length) })}</summary>
@@ -65,6 +91,17 @@
 			<Button look="primary" onclick={imports.close}>{t("sync.fine")}</Button>
 		</div>
 	</Dialog>
+{/if}
+{#if converting}
+	<RegexBridgeDialog
+		itemId={converting.itemId}
+		scriptIndex={converting.scriptIndex}
+		onclose={() => (converting = null)}
+		onconverted={result => {
+			const key = `${result.sourceItemId}:${result.scriptIndex}`;
+			if (!converted.includes(key)) converted = [...converted, key];
+		}}
+	/>
 {/if}
 
 <style>
@@ -116,5 +153,52 @@
 		flex-wrap: wrap;
 		justify-content: flex-end;
 		gap: var(--space-8);
+	}
+	.candidates {
+		display: flex;
+		flex-direction: column;
+		gap: var(--space-8);
+		padding: var(--space-12);
+		border-radius: var(--radius-control);
+		background-color: var(--color-sunken);
+	}
+	.notice {
+		color: var(--color-text);
+		font: var(--text-body);
+	}
+	.candidate-list {
+		display: flex;
+		flex-direction: column;
+		gap: var(--space-8);
+		max-height: none;
+		margin: 0;
+		padding: 0;
+		list-style: none;
+		color: var(--color-text);
+		font: var(--text-body);
+	}
+	.candidate-list li {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		justify-content: space-between;
+		gap: var(--space-8);
+	}
+	.candidate-name {
+		display: inline-flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: var(--space-6);
+		font: var(--text-body-medium);
+	}
+	.badge {
+		display: inline-flex;
+		align-items: center;
+		min-height: var(--height-badge);
+		padding: var(--space-2) var(--space-8);
+		border-radius: var(--radius-badge);
+		background-color: var(--color-accent-soft);
+		color: var(--color-accent-text);
+		font: var(--text-caption-medium);
 	}
 </style>

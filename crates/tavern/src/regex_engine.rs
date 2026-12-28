@@ -126,6 +126,12 @@ fn expand(mut t: &str, character: &str, user: &str, limit: usize, escape: bool) 
     Some(out)
 }
 fn compile(r: &RegexScript, c: &RegexContext) -> Option<(fancy_regex::Regex, bool)> {
+    compile_for_analysis(r, c).map(|(re, global, _)| (re, global))
+}
+pub(crate) fn compile_for_analysis(
+    r: &RegexScript,
+    c: &RegexContext,
+) -> Option<(fancy_regex::Regex, bool, String)> {
     if r.find_regex.is_empty()
         || r.find_regex.len() > MAX_PATTERN_BYTES
         || r.replace_string.len() > MAX_REPLACEMENT_BYTES
@@ -149,7 +155,7 @@ fn compile(r: &RegexScript, c: &RegexContext) -> Option<(fancy_regex::Regex, boo
         )?
     };
     let (source, global) = pattern_source(&pat, flags).ok()?;
-    Some((compile_pattern(&source).ok()?, global))
+    Some((compile_pattern(&source).ok()?, global, source))
 }
 
 /// Both scripts and World Info use the same size and backtracking limits.
@@ -203,6 +209,44 @@ pub fn validate_regex_script(r: &RegexScript) -> Result<()> {
     .ok_or(TavernError::Regex)?;
     Ok(())
 }
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum ReplacementToken<'a> {
+    Literal(&'a str),
+    Group(usize),
+    Dollar,
+}
+
+pub(crate) fn tokenize_replacement(mut repl: &str) -> Vec<ReplacementToken<'_>> {
+    use ReplacementToken::*;
+    let mut tokens = Vec::new();
+    while let Some((literal, next)) = repl.split_once('$') {
+        if !literal.is_empty() {
+            tokens.push(Literal(literal));
+        }
+        let digits = next.bytes().take_while(u8::is_ascii_digit).count();
+        if digits == 0 {
+            tokens.push(Dollar);
+            repl = next.strip_prefix('$').unwrap_or(next);
+        } else {
+            // Overflowing references are out of range for every compiled pattern.
+            tokens.push(Group(next[..digits].parse().unwrap_or(usize::MAX)));
+            repl = &next[digits..];
+        }
+    }
+    if !repl.is_empty() {
+        tokens.push(Literal(repl));
+    }
+    tokens
+}
+
+pub(crate) fn trim_capture<'a>(text: &'a str, trims: &[String]) -> std::borrow::Cow<'a, str> {
+    let mut text = std::borrow::Cow::Borrowed(text);
+    for trim in trims.iter().filter(|s| !s.is_empty()) {
+        text = text.replace(trim, "").into();
+    }
+    text
+}
+
 fn replace(
     r: &RegexScript,
     c: &RegexContext,
@@ -220,6 +264,7 @@ fn replace(
         MAX_REPLACEMENT_BYTES,
     )?;
     let mut out = String::new();
+    let tokens = tokenize_replacement(&repl);
     let mut cursor = 0;
     let mut pos = 0;
     let mut count = 0;
@@ -231,31 +276,21 @@ fn replace(
         *total += 1;
         let m = caps.get(0)?;
         push(&mut out, &s[cursor..m.start()], MAX_OUTPUT_BYTES)?;
-        let mut tail = repl.as_str();
-        while let Some((literal, next)) = tail.split_once('$') {
-            push(&mut out, literal, MAX_OUTPUT_BYTES)?;
-            let digits = next.bytes().take_while(u8::is_ascii_digit).count();
-            if digits > 0 {
-                let index = next[..digits].parse::<usize>().ok()?;
-                if let Some(group) = (index < caps.len()).then(|| caps.get(index)).flatten() {
-                    if r.trim_strings.is_empty() {
-                        push(&mut out, group.as_str(), MAX_OUTPUT_BYTES)?;
-                        tail = &next[digits..];
-                        continue;
+        for token in &tokens {
+            match *token {
+                ReplacementToken::Literal(s) => push(&mut out, s, MAX_OUTPUT_BYTES)?,
+                ReplacementToken::Dollar => push(&mut out, "$", MAX_OUTPUT_BYTES)?,
+                ReplacementToken::Group(index) => {
+                    if let Some(group) = (index < caps.len()).then(|| caps.get(index)).flatten() {
+                        push(
+                            &mut out,
+                            &trim_capture(group.as_str(), &r.trim_strings),
+                            MAX_OUTPUT_BYTES,
+                        )?;
                     }
-                    let mut text = group.as_str().to_string();
-                    for trim in r.trim_strings.iter().filter(|x| !x.is_empty()) {
-                        text = text.replace(trim, "");
-                    }
-                    push(&mut out, &text, MAX_OUTPUT_BYTES)?;
                 }
-                tail = &next[digits..];
-            } else {
-                push(&mut out, "$", MAX_OUTPUT_BYTES)?;
-                tail = next.strip_prefix('$').unwrap_or(next);
             }
         }
-        push(&mut out, tail, MAX_OUTPUT_BYTES)?;
         cursor = m.end();
         pos = cursor;
         if !global || pos == s.len() {

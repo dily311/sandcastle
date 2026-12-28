@@ -64,7 +64,7 @@ pub(crate) fn version(tx: &Tx<'_>, e: &s::EventRecord) -> s::Result<String> {
     Ok(s::payload_hash(&json!([hash, actual])))
 }
 fn snapshot(tx: &Tx<'_>, req: &Request, sample_real_at_ms: i64) -> s::Result<Snapshot> {
-    scoped_snapshot(tx, req, sample_real_at_ms, req.target_seq, None, None)
+    scoped_snapshot(tx, req, sample_real_at_ms, req.target_seq, None, None, None)
 }
 fn scoped_snapshot(
     tx: &Tx<'_>,
@@ -73,6 +73,7 @@ fn scoped_snapshot(
     upto: Option<i64>,
     generation: Option<(&StartGenerateInputV1, &[String])>,
     projection: Option<&Projection>,
+    pending: Option<&PendingContinuation>,
 ) -> s::Result<Snapshot> {
     req.fence.check(tx)?;
     let id = &req.story;
@@ -183,7 +184,7 @@ fn scoped_snapshot(
     } else {
         VisibilityScope::SceneAll
     };
-    let swapped = match projection {
+    let mut swapped = match projection {
         Some(p) => {
             let mut e = s::winner(tx, id, p.seq)?;
             e.body.clone_from(&p.body);
@@ -192,6 +193,12 @@ fn scoped_snapshot(
         }
         None => None,
     };
+    if let Some(pending) = pending {
+        if swapped.is_none() {
+            swapped = Some(s::winner(tx, id, req.target_seq.ok_or(s::INVALID)?)?);
+        }
+        pending.project(swapped.as_mut().ok_or(s::INVALID)?)?;
+    }
     let replay = variables::replay_for_viewers_with_swipe_override(tx, id, &panels, scope, upto, swapped.as_ref())?;
     let credited_days_digest = s::payload_hash(&json!(replay.credited_days));
     let vars_hash = s::payload_hash(&json!([replay.state.defs, replay.state.values]));

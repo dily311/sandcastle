@@ -125,6 +125,10 @@ export const commands = {
 	storyVariablesV1: (storyId: string, atSeq: string | null, channel: string | null, options?: InvokeOptions) => __TAURI_INVOKE<StoryVariablesV1_Serialize>("story_variables_v1", { storyId, atSeq, channel }, options),
 	/**  Every change in story order that one room may know, for graphs and "back to this message". */
 	storyVariableHistoryV1: (storyId: string, channel: string | null, options?: InvokeOptions) => __TAURI_INVOKE<VariableStepV1_Serialize[]>("story_variable_history_v1", { storyId, channel }, options),
+	statusPanelPreviewV1: (dataJson: string, characterName: string, userName: string, options?: InvokeOptions) => __TAURI_INVOKE<StatusPanelPreviewV1>("status_panel_preview_v1", { dataJson, characterName, userName }, options),
+	regexDetectStatusPanelsV1: (itemIds: string[], options?: InvokeOptions) => __TAURI_INVOKE<DetectedRegexStatusPanelV1[]>("regex_detect_status_panels_v1", { itemIds }, options),
+	regexAnalyzeStatusPanelV1: (itemId: string, scriptIndex: number, sampleText: string | null, options?: InvokeOptions) => __TAURI_INVOKE<RegexBridgePlanV1_Serialize>("regex_analyze_status_panel_v1", { itemId, scriptIndex, sampleText }, options),
+	regexConvertToStatusPanelV1: (input: RegexConvertInputV1, options?: InvokeOptions) => __TAURI_INVOKE<RegexConvertResultV1>("regex_convert_to_status_panel_v1", { input }, options),
 	/**  Changes values by hand. The change belongs to this branch and this room, like a message. */
 	storyVariablesSetV1: (storyId: string, values: VariableValueV1[], channel: string | null, taintedKeys: string[] | null, expectedVisibilityEpoch: string | null, expectedRestoreGeneration: string | null, options?: InvokeOptions) => __TAURI_INVOKE<StoryVariablesV1_Serialize>("story_variables_set_v1", { storyId, values, channel, taintedKeys, expectedVisibilityEpoch, expectedRestoreGeneration }, options),
 	userScriptListV1: (input: UserScriptListInputV1, options?: InvokeOptions) => __TAURI_INVOKE<UserScriptListV1_Serialize>("user_script_list_v1", { input }, options),
@@ -1178,6 +1182,16 @@ export type DeleteRoutineInputV1 = {
 };
 
 export type DeleteTargetKindV1 = "person" | "story";
+
+export type DetectedRegexStatusPanelV1 = {
+	itemId: string,
+	scriptIndex: number,
+	sourceHash: string,
+	name: string,
+	eligibility: RegexBridgeEligibilityV1,
+	variableCount: number,
+	alreadyConverted: boolean,
+};
 
 export type DiagLogEntry = {
 	/**  Unix epoch milliseconds as decimal string (64-bit safe over IPC). */
@@ -2490,6 +2504,15 @@ export type PageAskV1_Serialize = {
 	limit: number,
 };
 
+export type PanelDiagnosticSeverityV1 = "warning" | "error";
+
+export type PanelDiagnosticV1 = {
+	code: string,
+	severity: PanelDiagnosticSeverityV1,
+	startByte: number,
+	endByte: number,
+};
+
 /**  A paid ghostwrite or `/gen` text that has not reached the writing box yet. */
 export type PendingDraftV1 = {
 	requestId: string,
@@ -2951,6 +2974,68 @@ export type ReasoningSettingsV1_Deserialize = {
 export type ReasoningSettingsV1_Serialize = {
 	/**  By the name of the model. Others are recognized by themselves. */
 	formats: { [key in string]: ReasoningFormatV1_Serialize },
+};
+
+export type RegexBridgeEligibilityV1 = "automatic" | "review_required" | "template_only" | "unsupported";
+
+export type RegexBridgePlanV1 = RegexBridgePlanV1_Serialize | RegexBridgePlanV1_Deserialize;
+
+export type RegexBridgePlanV1_Deserialize = {
+	itemId: string,
+	scriptIndex: number,
+	sourceHash: string,
+	name: string,
+	markdownOnly: boolean,
+	promptOnly: boolean,
+	eligibility: RegexBridgeEligibilityV1,
+	warnings: RegexBridgeWarningV1[],
+	panelJson: string,
+	sample?: RegexBridgeSampleV1 | null,
+};
+
+export type RegexBridgePlanV1_Serialize = {
+	itemId: string,
+	scriptIndex: number,
+	sourceHash: string,
+	name: string,
+	markdownOnly: boolean,
+	promptOnly: boolean,
+	eligibility: RegexBridgeEligibilityV1,
+	warnings: RegexBridgeWarningV1[],
+	panelJson: string,
+	sample: RegexBridgeSampleV1 | null,
+};
+
+export type RegexBridgeSampleV1 = {
+	cleanBody: string,
+	effects: VariableValueV1[],
+	removedSpans: RegexBridgeSpanV1[],
+};
+
+export type RegexBridgeSpanV1 = {
+	startByte: number,
+	endByte: number,
+};
+
+export type RegexBridgeWarningV1 = "stripped_script" | "inline_event_handler" | "unsupported_cbs" | "macro_mode_raw" | "whole_match_ref" | "out_of_range_capture" | "no_captures_found" | "prompt_overlap_hint" | "existing_key_collision";
+
+export type RegexConvertInputV1 = {
+	sourceItemId: string,
+	scriptIndex: number,
+	conversionId: string,
+	expectedSourceHash: string,
+	mode: RegexConvertModeV1,
+	panelJson: string,
+	disableOriginal: boolean,
+};
+
+export type RegexConvertModeV1 = "bridge" | "pure";
+
+export type RegexConvertResultV1 = {
+	panelItemId: string,
+	sourceItemId: string,
+	scriptIndex: number,
+	conversionId: string,
 };
 
 export type RegexPreviewInputV1 = RegexPreviewInputV1_Serialize | RegexPreviewInputV1_Deserialize;
@@ -3721,6 +3806,12 @@ export type StartMemoryExtractInputV1_Serialize = {
 	/**  What the caller last saw of who may see what. Admission pins what holds then. */
 	expectedVisibilityEpoch?: string,
 	expectedRestoreGeneration?: string,
+};
+
+export type StatusPanelPreviewV1 = {
+	html: string,
+	diagnostics: PanelDiagnosticV1[],
+	truncated: boolean,
 };
 
 /**  Where the status panels of a story are opened from while it is read. */
@@ -4499,6 +4590,7 @@ export type TavernArchiveExportInputV1_Serialize = {
 export type TavernArchiveImportResultV1 = {
 	kind: TavernArchiveKindV1,
 	createdPersonIds: string[],
+	createdRegexItemIds: string[],
 	createdStoryIds: string[],
 	counts: TavernArchiveCountsV1,
 };
@@ -5481,9 +5573,15 @@ export type UtilityPromptsV1_Serialize = {
 	transfer: string,
 };
 
+export type VariableStepSourceV1 = "message" | "manual" | "script" | "regex_bridge";
+
 export type VariableStepV1 = VariableStepV1_Serialize | VariableStepV1_Deserialize;
 
 export type VariableStepV1_Deserialize = {
+	ordinal: number,
+	source: VariableStepSourceV1,
+	actorName?: string | null,
+	excerpt?: string | null,
 	seq: string,
 	atMs: string,
 	key: string,
@@ -5492,6 +5590,10 @@ export type VariableStepV1_Deserialize = {
 };
 
 export type VariableStepV1_Serialize = {
+	ordinal: number,
+	source: VariableStepSourceV1,
+	actorName: string | null,
+	excerpt: string | null,
 	seq: string,
 	atMs: string,
 	key: string,

@@ -290,3 +290,36 @@ async fn one_broken_file_does_not_stop_a_folder_import() {
         "TAVERN_PARSE_ERROR"
     );
 }
+
+#[tokio::test]
+async fn archive_import_reports_ids_from_every_regex_source() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = StoryStore::open_file(dir.path()).unwrap();
+    let scripts = json!([{"scriptName":"Meter","findRegex":"HP:([0-9]+)","replaceString":"HP $1","markdownOnly":true}]);
+    let card = json!({"spec":"chara_card_v2","data":{"name":"A","extensions":{"regex_scripts":scripts}}}).to_string();
+    let charx = dir.path().join("a.charx");
+    zip_at(&charx, &[("card.json", card.as_bytes())]);
+    let first = blocking(&store, move |st| import_archive(st, &charx, &quiet)).await.unwrap();
+    assert_eq!(first.created_regex_item_ids.len(), 1);
+    let zip = dir.path().join("all.zip");
+    zip_at(
+        &zip,
+        &[
+            ("characters/A.json", card.as_bytes()),
+            (
+                "OpenAI Settings/Main.json",
+                json!({"prompts":[],"regex_scripts":scripts}).to_string().as_bytes(),
+            ),
+            ("regex/Meter.json", scripts.to_string().as_bytes()),
+            ("settings.json", json!({"extension_settings":{"regex":scripts}}).to_string().as_bytes()),
+        ],
+    );
+    let all = blocking(&store, move |st| import_archive(st, &zip, &quiet)).await.unwrap();
+    assert_eq!(all.created_regex_item_ids.len(), 4, "{all:?}");
+    assert_eq!(all.counts.regex_sets, 4);
+    let ids: HashSet<_> = first.created_regex_item_ids.into_iter().chain(all.created_regex_item_ids).collect();
+    let items = read(&store, |tx| s::library_list(tx, Some("regex"), false)).await;
+    assert_eq!(items.len(), 5);
+    assert!(items.iter().all(|item| ids.contains(&item.id)));
+    assert_eq!(items.iter().filter(|item| item.scope == "character").count(), 2);
+}

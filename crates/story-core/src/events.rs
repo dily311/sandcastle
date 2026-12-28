@@ -220,9 +220,10 @@ fn body_metadata(e: &EventRecord, op: &EventMutation) -> Result<Option<String>> 
             }
             let map = meta.as_object_mut().ok_or(INVALID)?;
             let effects = map.remove("scriptEffects").unwrap_or(json!([]));
+            let bridges = map.remove("bridgeEffects").unwrap_or(json!([]));
             let segments = map
                 .entry("continuationJournal")
-                .or_insert_with(|| json!([{"bodyEndByte":prev,"scriptEffects":effects}]))
+                .or_insert_with(|| json!([{"bodyEndByte":prev,"scriptEffects":effects,"bridgeEffects":bridges}]))
                 .as_array_mut()
                 .ok_or(INVALID)?;
             for seg in segments.iter_mut() {
@@ -232,21 +233,25 @@ fn body_metadata(e: &EventRecord, op: &EventMutation) -> Result<Option<String>> 
                 }
                 seg["bodyEndByte"] = end.into();
             }
-            segments.push(json!({"bodyEndByte":combined_body.len(),"scriptEffects":[]}));
+            segments.push(
+                json!({"bodyEndByte":combined_body.len(),"scriptEffects":[],"bridgeEffects":[]}),
+            );
         }
         EventMutation::EditBody(_) if meta["continuationJournal"].is_array() => {
             let segments = meta
                 .as_object_mut()
                 .and_then(|m| m.remove("continuationJournal"))
                 .ok_or(INVALID)?;
-            let effects = segments
-                .as_array()
-                .into_iter()
-                .flatten()
-                .flat_map(|seg| seg["scriptEffects"].as_array().into_iter().flatten())
-                .cloned()
-                .collect();
-            meta["scriptEffects"] = Value::Array(effects);
+            for key in ["scriptEffects", "bridgeEffects"] {
+                let effects = segments
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .flat_map(|seg| seg[key].as_array().into_iter().flatten())
+                    .cloned()
+                    .collect();
+                meta[key] = Value::Array(effects);
+            }
         }
         _ => return Ok(None),
     }
@@ -547,6 +552,7 @@ fn meta_of_try(
         ("written", "otherWritten"),
         ("recalled", "otherRecalled"),
         ("scriptEffects", "otherScriptEffects"),
+        ("bridgeEffects", "otherBridgeEffects"),
         ("continuationJournal", "otherContinuationJournal"),
     ] {
         let shown = meta.remove(current);
@@ -622,10 +628,36 @@ fn partial_hidden_tag_tail(rest: &str) -> bool {
     })
 }
 
-/// Removes hidden state/recall/note tags (including partial trailing tags) from event text.
+/// Remove setter syntax even when the value is invalid or the stream stopped mid-write.
+fn strip_setters(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some((prefix, tail)) = rest.split_once("{{") {
+        out.push_str(prefix);
+        let name = tail.trim_start();
+        let setter = ["setvar", "addvar", "incvar", "decvar"].iter().any(|op| {
+            name.get(..op.len())
+                .is_some_and(|s| s.eq_ignore_ascii_case(op))
+                && name[op.len()..].trim_start().starts_with("::")
+        });
+        if setter {
+            let Some((_, next)) = tail.split_once("}}") else {
+                return out;
+            };
+            rest = next;
+        } else {
+            out.push_str("{{");
+            rest = tail;
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
+/// Removes hidden state/recall/note tags and setter macros from event text.
 pub fn strip_hidden_tags(text: &str) -> String {
     if !text.contains('<') {
-        return text.to_owned();
+        return strip_setters(text);
     }
     let mut out = String::with_capacity(text.len());
     let mut i = 0;
@@ -680,7 +712,7 @@ pub fn strip_hidden_tags(text: &str) -> String {
         out.push('<');
         i += 1;
     }
-    out
+    strip_setters(&out)
 }
 
 /// Records the change made by `write` as the next link of the event's version chain.
@@ -1304,10 +1336,12 @@ fn search_in(
         if out.len() >= limit as usize {
             break;
         }
-        let ev = event_row(id, row)?;
-        if sight.is_none_or(|s| s.sees(&ev))
-            && strip_hidden_tags(&ev.body).to_lowercase().contains(&wanted)
-        {
+        let mut ev = event_row(id, row)?;
+        if sight.is_some_and(|s| !s.sees(&ev)) {
+            continue;
+        }
+        ev.body = strip_hidden_tags(&ev.body);
+        if ev.body.to_lowercase().contains(&wanted) {
             out.push(ev);
         }
     }
@@ -1497,6 +1531,7 @@ pub fn events_mentioning(
              ON e.story_id=l.story_id AND e.seq<=min(l.upto_seq,?2)
              WHERE e.kind='variables'
                 OR json_extract(e.meta_json,'$.scriptEffects') IS NOT NULL
+                OR json_extract(e.meta_json,'$.bridgeEffects') IS NOT NULL
                 OR json_extract(e.meta_json,'$.continuationJournal') IS NOT NULL"
         ))?;
         let rows = stmt.query_map(params![id, upto], |r| r.get::<_, i64>(0))?;

@@ -24,16 +24,37 @@ export const mediaHtml = (tag: MediaTag, url: string, alt: string) => `<${tag} s
 
 /** What is inside the app already. */
 const inside = (raw: string) => /^\s*(data:|blob:|#)/i.test(raw);
-const ADDRESSES = ["src", "poster", "href", "xlink:href"];
+const ADDRESSES = ["src", "poster", "href", "xlink:href", "background", "action", "formaction"];
 /** These would ask for something as soon as the page is there, or take it somewhere else. */
 const NEVER = "script, meta, base, link, iframe, frame, object, embed, portal";
 const CSS_URL = /url\(\s*(?:"([^"]*)"|'([^']*)'|([^)]*))\s*\)/gi;
+const CSS_IMPORT = /@import\s+(?:url\(\s*(?:"([^"]*)"|'([^']*)'|([^)]*))\s*\)|"([^"]*)"|'([^']*)')[^;]*;?/gi;
+
+const srcsetUrls = (set: string) =>
+	set
+		.trim()
+		.split(/,\s+|\s*,\s*(?=[a-z][a-z0-9+.-]*:|\/\/)/i)
+		.map(part => part.trim().split(/\s/)[0])
+		.filter(Boolean);
+
+const hasInternalMedia = (media: Element) => {
+	const tag = media.tagName.toLowerCase();
+	if (tag === "picture") return inside(media.querySelector("img")?.getAttribute("src") ?? "");
+	if (tag === "img") return inside(media.getAttribute("src") ?? "");
+	return inside(media.getAttribute("src") ?? "") || [...media.querySelectorAll("source")].some(source => inside(source.getAttribute("src") ?? ""));
+};
 
 /**
  * The page with its outside media, or with a button for each while they are not `shown`.
+ * When `allowButtons` is false and `shown` is false, external media and URLs are stripped silently.
  * It is read without being drawn, so that reading it asks for nothing.
  */
-export function pageWith(html: string, shown: boolean, button: (site: string, alt: string) => string): { html: string; sites: string[] } {
+export function pageWith(
+	html: string,
+	shown: boolean,
+	button: (site: string, alt: string) => string,
+	allowButtons = true,
+): { html: string; sites: string[] } {
 	const page = new DOMParser().parseFromString(html, "text/html");
 	const sites = new Set<string>();
 	let buttons = 0;
@@ -44,13 +65,26 @@ export function pageWith(html: string, shown: boolean, button: (site: string, al
 		if (address) sites.add(address.site);
 		return address !== null && shown;
 	};
-	const css = (text: string) => text.replace(CSS_URL, (whole, a?: string, b?: string, c?: string) => (pass(a ?? b ?? c ?? "") ? whole : "none"));
+	const css = (text: string) =>
+		text
+			.replace(CSS_IMPORT, (whole, a?: string, b?: string, c?: string, d?: string, e?: string) => (pass(a ?? b ?? c ?? d ?? e ?? "") ? whole : ""))
+			.replace(CSS_URL, (whole, a?: string, b?: string, c?: string) => (pass(a ?? b ?? c ?? "") ? whole : "none"));
 
 	page.querySelectorAll(NEVER).forEach(one => one.remove());
 	for (const media of page.querySelectorAll("img, audio, video, picture")) {
 		const parts = [media, ...media.querySelectorAll("img, source")];
-		const site = parts.flatMap(part => [part.getAttribute("src") ?? "", (part.getAttribute("srcset") ?? "").trim().split(/\s/)[0]]).flatMap(raw => addressOf(raw) ?? [])[0]?.site;
+		const rawUrls = parts.flatMap(part => [
+			part.getAttribute("src") ?? "",
+			part.getAttribute("poster") ?? "",
+			...srcsetUrls(part.getAttribute("srcset") ?? ""),
+		]);
+		const site = rawUrls.flatMap(raw => addressOf(raw) ?? [])[0]?.site;
 		if (shown || !site || !page.contains(media)) continue;
+		if (!allowButtons) {
+			if (!hasInternalMedia(media)) media.remove();
+			sites.add(site);
+			continue;
+		}
 		const stand = page.createElement("button");
 		stand.type = "button";
 		stand.dataset.external = "";
@@ -60,19 +94,25 @@ export function pageWith(html: string, shown: boolean, button: (site: string, al
 		buttons++;
 	}
 	for (const one of page.querySelectorAll("*")) {
-		if (one.tagName !== "A") for (const name of ADDRESSES) if (one.hasAttribute(name) && !pass(one.getAttribute(name)!)) one.removeAttribute(name);
+		if (one.tagName !== "A" || !allowButtons) {
+			for (const name of ADDRESSES) {
+				if (one.hasAttribute(name) && !pass(one.getAttribute(name)!)) one.removeAttribute(name);
+			}
+		}
 		const set = one.getAttribute("srcset");
-		if (set !== null && !set.split(/,\s+/).every(part => pass(part.trim().split(/\s/)[0]))) one.removeAttribute("srcset");
+		if (set !== null && !srcsetUrls(set).every(pass)) one.removeAttribute("srcset");
 		const style = one.getAttribute("style");
-		if (style !== null && CSS_URL.test(style)) one.setAttribute("style", css(style));
-		CSS_URL.lastIndex = 0;
+		if (style !== null) {
+			const next = css(style);
+			if (next !== style) one.setAttribute("style", next);
+		}
 		if (one.tagName.toLowerCase() === "style") one.textContent = css(one.textContent ?? "");
 	}
 	for (const media of page.querySelectorAll("audio, video")) {
 		media.removeAttribute("autoplay");
 		media.setAttribute("controls", "");
 	}
-	if (!shown && sites.size && !buttons) {
+	if (!shown && allowButtons && sites.size && !buttons) {
 		const stand = page.createElement("button");
 		stand.type = "button";
 		stand.dataset.external = "";

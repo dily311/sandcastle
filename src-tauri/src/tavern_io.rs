@@ -385,6 +385,7 @@ fn empty(kind: TavernArchiveKindV1) -> TavernArchiveImportResultV1 {
     TavernArchiveImportResultV1 {
         kind,
         created_person_ids: vec![],
+        created_regex_item_ids: vec![],
         created_story_ids: vec![],
         counts: Default::default(),
     }
@@ -420,9 +421,17 @@ fn import_charx(store: &StoryStore, archive: &mut Source, path: &Path, progress:
     out.counts.images = images.len() as u32;
     let (person, items) = Handle::current().block_on(commit(store, decoded, images))?;
     out.counts.characters = 1;
-    out.counts.count_items(&items);
+    out.count_items(&items);
     out.created_person_ids.extend(person.map(|p| p.id));
     Ok(out)
+}
+
+impl TavernArchiveImportResultV1 {
+    fn count_items(&mut self, items: &[s::LibraryItem]) {
+        self.counts.count_items(items);
+        self.created_regex_item_ids
+            .extend(items.iter().filter(|item| item.kind == "regex").map(|item| item.id.clone()));
+    }
 }
 
 impl TavernArchiveCountsV1 {
@@ -504,7 +513,7 @@ impl FolderImport<'_> {
                 self.db.block_on(commit(self.store, decoded, vec![]))
             });
             if let Some((_, items)) = self.keep(entry.name(), result)? {
-                self.out.counts.count_items(&items);
+                self.out.count_items(&items);
             }
             self.ticker.tick();
         }
@@ -558,7 +567,7 @@ impl FolderImport<'_> {
         let id = person.ok_or(PARSE)?.id;
         self.out.counts.characters += 1;
         self.out.counts.images += count;
-        self.out.counts.count_items(&items);
+        self.out.count_items(&items);
         self.out.created_person_ids.push(id.clone());
         Ok(id)
     }
@@ -593,7 +602,7 @@ impl FolderImport<'_> {
                 let decoded = decode(json(scripts)?.into_bytes(), "SillyTavern", ("global", None));
                 let result = decoded.and_then(|decoded| self.db.block_on(commit(self.store, decoded, vec![])));
                 if let Some((_, items)) = self.keep("settings.json", result)? {
-                    self.out.counts.count_items(&items);
+                    self.out.count_items(&items);
                 }
             }
         }

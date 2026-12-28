@@ -8,7 +8,9 @@ pub const STALE_VISIBILITY_EPOCH: StoryCoreError = StoryCoreError::Domain("STALE
 /// Kinds only the app's own bookkeeping writes.
 pub const BOOKKEEPING_KINDS: [&str; 2] = ["variables", "clock"];
 /// Kept out of what the app shows: they are the app's own notes on an entry.
-pub const INTERNAL_EVENT_META_KEYS: [&str; 9] = [
+pub const INTERNAL_EVENT_META_KEYS: [&str; 11] = [
+    "bridgeEffects",
+    "otherBridgeEffects",
     "scriptEffects",
     "otherScriptEffects",
     "continuationJournal",
@@ -168,9 +170,13 @@ pub fn origin_channel(e: &EventRecord) -> String {
     if e.channel == VARIABLES_CHANNEL {
         let meta = meta_of(&e.meta_json);
         if meta.get("varScope").and_then(Value::as_str) == Some("audience") {
-            if let Some(c) = meta.get("varChannel").and_then(Value::as_str) {
-                return c.into();
-            }
+            // An invalid legacy audience must never become a public scene.
+            return meta
+                .get("varChannel")
+                .and_then(Value::as_str)
+                .filter(|c| is_private_channel(c) && validate_channel(c).is_ok())
+                .unwrap_or_default()
+                .into();
         }
         return "scene".into();
     }
@@ -194,6 +200,9 @@ impl Sight {
     /// Whether this reader may see the entry at all.
     pub fn sees(&self, e: &EventRecord) -> bool {
         let origin = origin_channel(e);
+        if origin.is_empty() {
+            return false;
+        }
         let private = is_private_channel(&origin);
         if e.channel.starts_with("notice:") && e.channel != VARIABLES_CHANNEL {
             return e.audience_ids.is_empty() || self.persona_heard(&e.audience_ids);

@@ -14,7 +14,19 @@ pub struct Panel {
     pub name: String,
     pub data: StatusPanel,
 }
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum VariableStepSource {
+    Message,
+    Manual,
+    Script,
+    RegexBridge,
+}
+
 pub struct Step {
+    pub ordinal: u32,
+    pub source: VariableStepSource,
+    pub actor_name: Option<String>,
+    pub excerpt: Option<String>,
     pub seq: i64,
     pub at_ms: i64,
     pub change: Applied,
@@ -100,6 +112,18 @@ pub fn replay_for_viewers_with_swipe_override(
     upto: Option<i64>,
     swipe: Option<&s::EventRecord>,
 ) -> s::Result<Replay> {
+    replay_for_viewers_with_options(tx, story, panels, scope, upto, swipe, false)
+}
+
+pub fn replay_for_viewers_with_options(
+    tx: &Tx<'_>,
+    story: &str,
+    panels: &[Panel],
+    scope: VisibilityScope<'_>,
+    upto: Option<i64>,
+    swipe: Option<&s::EventRecord>,
+    include_excerpts: bool,
+) -> s::Result<Replay> {
     let sight = sight(tx, story, scope)?;
     let mut state = VariableState::new(panels.iter().map(|p| &p.data));
     let mut steps = vec![];
@@ -117,6 +141,16 @@ pub fn replay_for_viewers_with_swipe_override(
     }
     for e in events {
         let meta: serde_json::Value = serde_json::from_str(&e.meta_json).unwrap_or_default();
+        if e.channel == CHANNEL && meta["varScope"] == "audience" {
+            s::validate_reserved_event_meta(&e.channel, &e.kind, &e.meta_json)?;
+        }
+        state.begin_event();
+        let mut ordinal = 0;
+        let excerpt = if include_excerpts && !s::BOOKKEEPING_KINDS.contains(&e.kind.as_str()) {
+            t::history_excerpt(&e.body)
+        } else {
+            None
+        };
         let mut setters = if flag(&meta, "literalDraft") || flag(&meta, "scriptNarrate") {
             vec![]
         } else {
@@ -134,27 +168,45 @@ pub fn replay_for_viewers_with_swipe_override(
             "story_public"
         };
         let by_person = matches!(e.kind.as_str(), "user" | KIND);
-        let mut apply = |op: &t::Change, script: bool| {
-            if let Some(change) = state.apply_checked(op, script || by_person) {
-                let tainted =
-                    script || !by_person || tainted_keys.contains(&change.key) || (!op.is_set() && origins.get(&change.key).is_some_and(|o| o.tainted));
+        let native_source = if e.kind == KIND {
+            VariableStepSource::Manual
+        } else {
+            VariableStepSource::Message
+        };
+        let mut record = |applied: Option<Applied>, source, is_set: bool| {
+            if let Some(change) = applied {
+                let tainted = matches!(source, VariableStepSource::RegexBridge | VariableStepSource::Script)
+                    || !by_person
+                    || tainted_keys.contains(&change.key)
+                    || (!is_set && origins.get(&change.key).is_some_and(|o| o.tainted));
                 origins.insert(change.key.clone(), Origin { tainted, var_scope });
                 if change.from.as_ref() != Some(&change.to) {
                     steps.push(Step {
                         seq: e.seq,
+                        ordinal,
+                        source,
+                        actor_name: e.actor_name.clone(),
+                        excerpt: excerpt.clone(),
                         at_ms: e.at_ms,
                         change,
                     });
+                    ordinal += 1;
                 }
             }
         };
         // Parse the complete body once. A setter split across segments belongs to the
         // segment containing its closing delimiter, even when the opening is much older.
-        let mut segment = |end: usize, effects: &serde_json::Value| {
+        let mut segment = |end: usize, seg: &serde_json::Value| -> s::Result<()> {
             while let Some(span) = setters.next_if(|span| span.end_byte <= end) {
-                apply(&span.change, false);
+                record(state.apply_checked(&span.change, by_person), native_source, span.change.is_set());
             }
-            for entry in effects.as_array().into_iter().flatten() {
+            if let Some(bridges) = seg.get("bridgeEffects") {
+                for effect in bridges.as_array().ok_or(s::INVALID)? {
+                    let effect = serde_json::from_value(effect.clone()).map_err(|_| s::INVALID)?;
+                    record(state.apply_bridge_checked(&effect), VariableStepSource::RegexBridge, true);
+                }
+            }
+            for entry in seg["scriptEffects"].as_array().into_iter().flatten() {
                 let (Some(id), Some(trigger)) = (entry["logicalScriptId"].as_str(), entry["triggerKey"].as_str()) else {
                     continue;
                 };
@@ -168,23 +220,26 @@ pub fn replay_for_viewers_with_swipe_override(
                 for op in entry["ops"].as_array().into_iter().flatten() {
                     if let Ok(effect) = serde_json::from_value::<script_core::ScriptEffect>(op.clone()) {
                         if let Some(change) = effect.variable_change() {
-                            apply(&change, true);
+                            record(state.apply_checked(&change, true), VariableStepSource::Script, change.is_set());
                         }
                     }
                 }
             }
+            Ok(())
         };
-        if let Some(journal) = meta["continuationJournal"].as_array() {
+        let journal = &meta["continuationJournal"];
+        if let Some(journal) = journal.as_array().or_else(|| journal["segments"].as_array()) {
             for seg in journal {
                 let end = seg["bodyEndByte"].as_u64().and_then(|n| usize::try_from(n).ok()).ok_or(s::INVALID)?;
                 if !e.body.is_char_boundary(end) {
                     return Err(s::INVALID);
                 }
-                segment(end, &seg["scriptEffects"]);
+                segment(end, seg)?;
             }
         } else {
-            segment(e.body.len(), &meta["scriptEffects"]);
+            segment(e.body.len(), &meta)?;
         }
+        state.end_event();
     }
     Ok(Replay {
         state,
@@ -233,11 +288,12 @@ pub fn set_with_effects(
     };
     if !entries.is_empty() {
         meta["scriptEffects"] = serde_json::json!(entries);
-        s::validate_reserved_event_meta(CHANNEL, KIND, &meta.to_string())?;
     }
     if !tainted.is_empty() {
         meta["varTaintedKeys"] = serde_json::json!(tainted);
     }
+    let encoded = meta.to_string();
+    s::validate_reserved_event_meta(CHANNEL, KIND, &encoded)?;
     s::append_event(
         tx,
         s::AppendEventInput {
@@ -250,7 +306,7 @@ pub fn set_with_effects(
             place: None,
             body,
             at_ms: None,
-            meta_json: Some(meta.to_string()),
+            meta_json: Some(encoded),
         },
     )?;
     Ok(())

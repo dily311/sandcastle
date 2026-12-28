@@ -1236,6 +1236,17 @@ async fn scenario_5_inert_data_and_reserved_ipcs() {
     })
     .await
     .unwrap();
+    // Exercise the recall positive control with memory enabled on this device's fake provider.
+    d.state()
+        .settings
+        .update(sandcastle_lib::app_settings::AppSettingsPatchV1 {
+            memory_model: Some(sandcastle_lib::app_settings::MemoryModelV1 {
+                profile_id: "p".into(),
+                model: "demo".into(),
+            }),
+            ..Default::default()
+        })
+        .unwrap();
     let preview = generate_preview_prompt_v1(d.state(), request("literal")).await.unwrap();
     assert!(!preview.zone2_dynamic_summary.contains("Recall check:"));
     // Positive control: the same tag on an ordinary model reply requests a lookup.
@@ -1363,3 +1374,6 @@ async fn scenario_6_no_scripts_and_paused_scripts_are_byte_identical() {
         assert_eq!(String::from_utf8(other_bytes).unwrap(), std::str::from_utf8(&bytes).unwrap());
     }
 }
+
+#[path = "status_panel/bridge.rs"]
+mod status_panel;

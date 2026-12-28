@@ -33,6 +33,7 @@ pub struct TavernArchiveCountsV1 {
 pub struct TavernArchiveImportResultV1 {
     pub kind: TavernArchiveKindV1,
     pub created_person_ids: Vec<String>,
+    pub created_regex_item_ids: Vec<String>,
     pub created_story_ids: Vec<String>,
     pub counts: TavernArchiveCountsV1,
 }

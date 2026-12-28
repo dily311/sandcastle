@@ -603,7 +603,7 @@ impl ProactiveDeliverExecutor {
             making,
             unanswered,
             ..
-        } = match generate_once(&*adapter, &prepared, ctx, None, None).await {
+        } = match generate_once(&*adapter, &prepared, ctx, None, None, false).await {
             Ok(out) => out,
             Err(err) => {
                 let _guard = store.coordinator.lock(coord).await;
@@ -639,6 +639,8 @@ impl ProactiveDeliverExecutor {
                 kind: crate::script_runtime::ReplyKind::New(format!("gen:{}", ctx.attempt_id)),
                 reply_text: text.clone(),
                 added_text: text.clone(),
+                trim_prev_bytes: 0,
+                bridge_effects: vec![],
                 projection: None,
             };
             crate::script_runtime::after_reply(store, input).await

@@ -8,7 +8,7 @@
 	import { placements, type Script } from "./regexes";
 	import RegexTrial from "./RegexTrial.svelte";
 
-	let { script, onsave, onclose }: { script: Script; onsave: (script: Script) => void; onclose: () => void } = $props();
+	let { script, onsave, onclose, onconvert }: { script: Script; onsave: (script: Script) => void; onclose: () => void; onconvert?: () => void } = $props();
 	let draft = $state(untrack(() => ({ ...script, placement: [...script.placement] })));
 	const depth = (n: number | null) => (n === null ? "" : String(n));
 	let least = $state(untrack(() => depth(script.minDepth)));
@@ -54,6 +54,9 @@
 		</div>
 		<RegexTrial script={draft} />
 		<div class="actions">
+			{#if onconvert}
+				<Button onclick={() => { onclose(); onconvert(); }}>{t("regexBridge.convert")}</Button>
+			{/if}
 			<Button onclick={onclose}>{t("common.cancel")}</Button>
 			<Button look="primary" type="submit" disabled={!draft.scriptName.trim() || !draft.findRegex.trim() || !draft.placement.length}>{t("common.save")}</Button>
 		</div>
@@ -107,6 +110,7 @@
 	}
 	.actions {
 		display: flex;
+		flex-wrap: wrap;
 		justify-content: flex-end;
 		gap: var(--space-8);
 	}

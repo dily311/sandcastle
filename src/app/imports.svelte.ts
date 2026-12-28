@@ -1,4 +1,4 @@
-import type { TavernArchiveCountsV1 as Counts } from "$/lib/bindings";
+import type { DetectedRegexStatusPanelV1, TavernArchiveCountsV1 as Counts } from "$/lib/bindings";
 import { t } from "$/i18n/index.svelte";
 import type { TaskTransport } from "$/lib/ipc/transport";
 import { showError } from "$/ui/notices.svelte";
@@ -11,6 +11,8 @@ export interface Report {
 	people: string[];
 	stories: string[];
 	failed: string[];
+	regexItemIds: string[];
+	statusCandidates: DetectedRegexStatusPanelV1[];
 }
 /** Whose talk a log is. The log itself only knows names. */
 export interface Asked {
@@ -34,11 +36,12 @@ export function createImports({ commands, events }: TaskTransport, reload: () =>
 		now = { file: file.name, done: 0, total: 0 };
 		const stop = await events.archiveProgressV1?.listen(({ payload }) => payload.path === path && now && (now = { ...now, done: payload.done, total: payload.total }));
 		try {
-			const { counts, createdPersonIds, createdStoryIds } = await commands.tavernImportArchiveV1(path);
+			const { counts, createdPersonIds, createdRegexItemIds, createdStoryIds } = await commands.tavernImportArchiveV1(path);
 			for (const kind of kinds) into.counts[kind] += counts[kind];
 			into.counts.warnings.push(...counts.warnings);
 			into.people.push(...createdPersonIds);
 			into.stories.push(...createdStoryIds);
+			into.regexItemIds.push(...createdRegexItemIds);
 		} finally {
 			stop?.();
 		}
@@ -63,9 +66,10 @@ export function createImports({ commands, events }: TaskTransport, reload: () =>
 			into.counts.characters += 1;
 			into.people.push(createdPerson.id);
 		}
-		for (const { kind } of createdItems) {
+		for (const { id, kind } of createdItems) {
 			const counted = ofItem[kind];
 			if (counted) into.counts[counted] += 1;
+			if (kind === "regex") into.regexItemIds.push(id);
 		}
 	}
 	return {
@@ -85,7 +89,7 @@ export function createImports({ commands, events }: TaskTransport, reload: () =>
 			if (now || asked) return null;
 			const files = given ?? (await pick(ACCEPT, true));
 			if (!files.length) return null;
-			const into: Report = { counts: { characters: 0, personas: 0, images: 0, chats: 0, lorebooks: 0, presets: 0, regexSets: 0, quickReplies: 0, warnings: [] }, people: [], stories: [], failed: [] };
+			const into: Report = { counts: { characters: 0, personas: 0, images: 0, chats: 0, lorebooks: 0, presets: 0, regexSets: 0, quickReplies: 0, warnings: [] }, people: [], stories: [], failed: [], regexItemIds: [], statusCandidates: [] };
 			for (const file of files) {
 				now = { file: file.name, done: 0, total: 0 };
 				try {
@@ -96,10 +100,18 @@ export function createImports({ commands, events }: TaskTransport, reload: () =>
 				}
 			}
 			now = null;
+			into.regexItemIds = [...new Set(into.regexItemIds)];
+			if (into.regexItemIds.length) {
+				try {
+					into.statusCandidates = await commands.regexDetectStatusPanelsV1(into.regexItemIds);
+				} catch {
+					// Detection failure must never mark the import as failed.
+				}
+			}
 			await reload();
-			const { counts, people, stories, failed } = into;
+			const { counts, people, stories, failed, statusCandidates } = into;
 			const some = kinds.some(kind => counts[kind]);
-			if ((some || counts.warnings.length) && !(quiet && people.length === 1 && !stories.length && !failed.length && !counts.warnings.length)) report = into;
+			if ((some || counts.warnings.length || statusCandidates.length) && !(quiet && people.length === 1 && !stories.length && !failed.length && !counts.warnings.length && !statusCandidates.length)) report = into;
 			return into;
 		},
 	};

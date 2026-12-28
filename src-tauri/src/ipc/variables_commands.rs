@@ -97,7 +97,7 @@ pub async fn story_variable_history_v1(state: State<'_, AppState>, story_id: Str
             s::story(tx, &story)?;
             let viewers = readers(tx, &story, &channel)?;
             let panels = variables::panels(tx, &story)?;
-            Ok(variables::replay_for_viewers(tx, &story, &panels, scope_of(&channel, &viewers), None)?.steps)
+            Ok(variables::replay_for_viewers_with_options(tx, &story, &panels, scope_of(&channel, &viewers), None, None, true)?.steps)
         })
         .await
         .map_err(|e| track(&state, e))?;
@@ -105,6 +105,15 @@ pub async fn story_variable_history_v1(state: State<'_, AppState>, story_id: Str
         .into_iter()
         .map(|x| VariableStepV1 {
             seq: x.seq.to_string(),
+            ordinal: x.ordinal,
+            actor_name: x.actor_name,
+            excerpt: x.excerpt,
+            source: match x.source {
+                variables::VariableStepSource::Message => VariableStepSourceV1::Message,
+                variables::VariableStepSource::Manual => VariableStepSourceV1::Manual,
+                variables::VariableStepSource::Script => VariableStepSourceV1::Script,
+                variables::VariableStepSource::RegexBridge => VariableStepSourceV1::RegexBridge,
+            },
             at_ms: x.at_ms.to_string(),
             key: x.change.key,
             from_json: x.change.from.map(|v| v.to_string()),
@@ -136,6 +145,71 @@ pub async fn story_variables_set_v1(
         .collect::<Result<serde_json::Map<_, _>, IpcErrorV1>>()?;
     let store = ready(&state)?.operation().await;
     crate::script_runtime::set_variables(&store, story, channel, values, tainted, fence)
+        .await
+        .map_err(|e| track(&state, e))
+}
+
+#[path = "regex_conversion.rs"]
+mod conversion;
+
+#[tauri::command]
+#[specta::specta]
+pub fn status_panel_preview_v1(data_json: String, character_name: String, user_name: String) -> Result<StatusPanelPreviewV1, IpcErrorV1> {
+    let panel = tavern::parse_status_panel(data_json.as_bytes()).map_err(|_| super::phase1_commands::invalid())?;
+    let state = tavern::VariableState::new([&panel]);
+    let output = tavern::render_panel_with_diagnostics(&panel.template, &state, &character_name, &user_name);
+    Ok(StatusPanelPreviewV1 {
+        html: output.html,
+        diagnostics: output
+            .diagnostics
+            .into_iter()
+            .map(|d| PanelDiagnosticV1 {
+                code: d.code,
+                severity: match d.severity {
+                    tavern::PanelDiagnosticSeverity::Warning => PanelDiagnosticSeverityV1::Warning,
+                    tavern::PanelDiagnosticSeverity::Error => PanelDiagnosticSeverityV1::Error,
+                },
+                start_byte: d.start_byte,
+                end_byte: d.end_byte,
+            })
+            .collect(),
+        truncated: output.truncated,
+    })
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn regex_detect_status_panels_v1(state: State<'_, AppState>, item_ids: Vec<String>) -> Result<Vec<DetectedRegexStatusPanelV1>, IpcErrorV1> {
+    ready(&state)?
+        .db
+        .execute_read(move |tx| conversion::detect(tx, item_ids))
+        .await
+        .map_err(|e| track(&state, e))
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn regex_analyze_status_panel_v1(
+    state: State<'_, AppState>,
+    item_id: String,
+    script_index: u32,
+    sample_text: Option<String>,
+) -> Result<RegexBridgePlanV1, IpcErrorV1> {
+    let id = required(item_id)?;
+    ready(&state)?
+        .db
+        .execute_read(move |tx| conversion::analyze(tx, &id, script_index, sample_text.as_deref()))
+        .await
+        .map_err(|e| track(&state, e))
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn regex_convert_to_status_panel_v1(state: State<'_, AppState>, input: RegexConvertInputV1) -> Result<RegexConvertResultV1, IpcErrorV1> {
+    let store = ready(&state)?.operation().await;
+    store
+        .db
+        .execute_write(move |tx| conversion::convert(tx, input))
         .await
         .map_err(|e| track(&state, e))
 }

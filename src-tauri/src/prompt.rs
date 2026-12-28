@@ -87,7 +87,7 @@ impl Library {
  AND ((i.kind='preset' AND i.id=(SELECT preset_id FROM story_library_links WHERE story_id=?1))
  OR (i.kind='lorebook' AND (b.story_id IS NOT NULL OR (i.scope='character' AND i.scope_id IN (SELECT value FROM json_each(?2)))))
  OR (?3 AND i.kind='sticker_pack' AND (i.scope!='character' OR i.scope_id IN (SELECT value FROM json_each(?2))))
- OR (i.kind='regex' AND (i.scope!='character' OR i.scope_id IN (SELECT value FROM json_each(?2)))))
+ OR (i.kind IN ('regex','status_panel') AND (i.scope!='character' OR i.scope_id IN (SELECT value FROM json_each(?2)))))
  ORDER BY i.kind,b.story_id IS NULL,b.sort_order,CASE WHEN b.story_id IS NOT NULL THEN i.id END,
  CASE i.scope WHEN 'global' THEN 0 WHEN 'character' THEN 1 ELSE 2 END,i.sort_order,i.order_key,i.id",
         )?;
@@ -272,6 +272,7 @@ struct Source {
     latest: i64,
     speakers: Vec<i64>,
     variables: tavern::VariableState,
+    bridges: Vec<tavern::RegexBridgeRule>,
     story_cards: Vec<tavern::StoryCard>,
     author_note: Option<AuthorNote>,
     elsewhere: Vec<String>,
@@ -564,6 +565,19 @@ fn load(
     };
     let followed = spec.narrator.as_ref().and_then(|n| n.focus_id.as_ref().or(story.persona_id.as_ref()));
     let focus = followed.map(|id| s::person_name(tx, id)).transpose()?;
+    let library = Library::load(tx, &spec)?;
+    let panels = library
+        .0
+        .iter()
+        .filter(|a| a.kind == "status_panel")
+        .filter_map(|a| {
+            Some(crate::variables::Panel {
+                id: a.identity[0].as_str()?.to_owned(),
+                name: a.identity[5].as_str()?.to_owned(),
+                data: tavern::parse_status_panel(a.data.as_bytes()).ok()?,
+            })
+        })
+        .collect::<Vec<_>>();
     Ok(Source {
         recap,
         handoff_digest,
@@ -573,7 +587,13 @@ fn load(
         cut,
         latest: s::latest_channel_seq(tx, id, &spec.channel)?,
         speakers: s::speaker_latest_seqs(tx, id, &viewers)?,
-        library: Library::load(tx, &spec)?,
+        library,
+        bridges: panels
+            .iter()
+            .flat_map(|p| &p.data.bridges)
+            .take(tavern::MAX_TOTAL_ACTIVE_BRIDGES)
+            .cloned()
+            .collect(),
         variables: {
             let scope = if reads_all(&spec) {
                 crate::variables::VisibilityScope::SceneAll
@@ -583,7 +603,7 @@ fn load(
                     viewers: &viewers,
                 }
             };
-            crate::variables::replay_for_viewers(tx, id, &crate::variables::panels(tx, id)?, scope, None)?.state
+            crate::variables::replay_for_viewers(tx, id, &panels, scope, without.map(|seq| seq.saturating_sub(1)))?.state
         },
         story_cards: crate::cards::active_cards(tx, id)?,
         author_note: AuthorNote::of(&story.meta_json),
@@ -630,7 +650,7 @@ struct Templates<'a> {
 impl Templates<'_> {
     fn expand(&mut self, s: &str) -> s::Result<String> {
         let out = tavern::expand_macros_bounded(s, self.ctx.character, self.ctx.user, self.left.min(MAX_TEMPLATE_BLOCK_BYTES)).ok_or(LIMIT)?;
-        let out = if out.contains("::") { self.variables.expand(&out) } else { out };
+        let out = if out.contains("::") { self.variables.expand_for_prompt(&out) } else { out };
         self.left = self.left.checked_sub(out.len()).ok_or(LIMIT)?;
         Ok(out)
     }
@@ -834,6 +854,7 @@ fn assemble_generation(source: Source, guidance: Guidance, direction: Direction)
         latest,
         speakers,
         variables,
+        bridges,
         story_cards,
         author_note,
         elsewhere,
@@ -859,7 +880,7 @@ fn assemble_generation(source: Source, guidance: Guidance, direction: Direction)
         user: &user,
         depth: 0,
     };
-    let state_lines = variables.prompt_lines();
+    let sections = variables.prompt_sections();
     let mut templates = Templates {
         ctx,
         variables,
@@ -1062,8 +1083,20 @@ fn assemble_generation(source: Source, guidance: Guidance, direction: Direction)
         }
         line(&mut dynamic, &recap)?;
     }
-    if !state_lines.is_empty() {
-        told_to(&mut dynamic, &prompts.variables.replace("{{variables}}", &state_lines.join("\n")))?;
+    let custom = prompts.variables != UtilityPromptsV1::default().variables;
+    if sections.native_has_writable || custom {
+        if !sections.native_lines.is_empty() || (custom && !sections.bridge_lines.is_empty()) {
+            told_to(&mut dynamic, &prompts.variables.replace("{{variables}}", &sections.native_lines.join("\n")))?;
+        }
+        if !sections.bridge_lines.is_empty() && !prompts.variables.trim().is_empty() {
+            line(&mut dynamic, "Current story state (read-only):")?;
+            line(&mut dynamic, &sections.bridge_lines.join("\n"))?;
+        }
+    } else if !sections.native_lines.is_empty() || !sections.bridge_lines.is_empty() {
+        line(&mut dynamic, "Current story state (read-only):")?;
+        for entry in sections.native_lines.iter().chain(&sections.bridge_lines) {
+            line(&mut dynamic, entry)?;
+        }
     }
     if let (true, [only]) = (told_by_host && !narrated, spec.speaker_ids.as_slice()) {
         if let Some(card) = cards.iter().find(|c| c.id == *only) {
@@ -1230,9 +1263,11 @@ fn assemble_generation(source: Source, guidance: Guidance, direction: Direction)
         history,
         profile,
         key,
+        defs: templates.variables.defs,
         character,
         user,
         rules,
+        bridges,
         reasoning: guidance.reasoning,
         constant,
         keyword,

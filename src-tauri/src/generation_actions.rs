@@ -212,6 +212,7 @@ pub(super) async fn direct(store: &StoryStore, spec: &GenerateActionInputV1) -> 
 /// Keeps how it was made with the reply on screen.
 pub(super) fn keep_making(tx: &Tx<'_>, hook: &dyn s::EventMutationHook, ev: s::EventRecord, making: Making, more: bool) -> s::Result<s::EventRecord> {
     let meta = making.keep(&ev.meta_json, more)?;
+    s::validate_reserved_event_meta(&ev.channel, &ev.kind, &meta)?;
     if meta == ev.meta_json {
         return Ok(ev);
     }
@@ -242,6 +243,7 @@ pub(super) fn save_recall(
         used = previous;
     }
     let meta = memory_core::recall::keep_recalled_meta(&event.meta_json, &used)?;
+    s::validate_reserved_event_meta(&event.channel, &event.kind, &meta)?;
     if meta != event.meta_json {
         event = s::mutate_event(tx, hook, &event.story_id, event.seq, s::EventMutation::EditMeta(meta))?;
     }
@@ -363,7 +365,7 @@ impl GenerateActionExecutor {
             unanswered,
             trim_prev_bytes,
             dispatches,
-        } = match generate_once(&*adapter, &prepared, ctx, previous.as_deref(), partial.as_ref()).await {
+        } = match generate_once(&*adapter, &prepared, ctx, previous.as_deref(), partial.as_ref(), binding.is_some()).await {
             Ok(out) => out,
             Err(err) => {
                 let status = if err.billing_certainty == p::BillingCertainty::DefinitivelyUnbilled {
@@ -395,6 +397,8 @@ impl GenerateActionExecutor {
                     kind,
                     reply_text,
                     added_text: text.clone(),
+                    trim_prev_bytes,
+                    bridge_effects: making.bridge_effects.clone(),
                     projection: None,
                 };
                 scripts::after_reply(store, input).await
@@ -536,6 +540,7 @@ fn keep_reply(
         let mut event = event(&snapshot.spec, text, Some(&attempt));
         let base_meta = making.keep("{}", false)?;
         let with_recalled = memory_core::recall::keep_recalled_meta(&base_meta, &used)?;
+        s::validate_reserved_event_meta(&event.channel, &event.kind, &with_recalled)?;
         event.meta_json = (with_recalled != "{}").then_some(with_recalled);
         let binding_json = serde_json::to_string(&binding).map_err(|_| s::INVALID)?;
         let mode = s::HeldMode {

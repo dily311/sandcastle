@@ -147,3 +147,52 @@ async fn memories_are_asked_for_in_the_words_of_the_person() {
     assert_eq!(env.wait("own").await.status, TaskStatus::Completed);
     env.close().await;
 }
+
+#[tokio::test]
+async fn regeneration_rewinds_state_and_prompts_keep_bridge_keys_out_of_write_instructions() {
+    let env = Env::new(None).await;
+    env.store
+        .db
+        .execute_write(|tx| {
+            ensure(tx, &input("start"))?;
+            library(
+                tx,
+                "status_panel",
+                json!({"variables":[
+                    {"key":"private","default":"DoNotDisclose","aiRead":false,"aiWrite":false},
+                    {"key":"ro","default":"visible","aiRead":true},
+                    {"key":"hp","kind":"number","default":17,"aiWrite":true,"updateMode":"regex_bridge"}
+                ]}),
+            )?;
+            let preset = library(
+                tx,
+                "preset",
+                json!({"prompts":[{"identifier":"main","role":"system","content":"Secret={{getvar::private}} Health={{getvar::hp}}"}]}),
+            )?;
+            s::story_bind_library(tx, "s", Some(&preset), &[])?;
+            let mut e = event(&input("start"), "Past.".into(), Some("old"));
+            e.meta_json = Some(json!({"bridgeEffects":[{"key":"hp","value":49}]}).to_string());
+            s::append_event(tx, e)?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    let normal = sent(&env, "s").await;
+    assert!(normal.contains("Health=49") && normal.contains("visible"), "{normal}");
+    assert!(!normal.contains("DoNotDisclose") && !normal.contains("<updateVar>"));
+    let regen = asked(&env, "s", Mode::Regenerate { target_event_seq: "2".into() }).await;
+    assert!(regen.contains("Health=17") && !regen.contains("Health=49"), "{regen}");
+    env.store
+        .db
+        .execute_write(|tx| {
+            library(tx, "status_panel", json!({"variables":[{"key":"mana","aiWrite":true}]}))?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    let mixed = sent(&env, "s").await;
+    let (native, read_only) = mixed.split_once("Current story state (read-only):").unwrap();
+    assert!(native.contains("mana") && native.contains("<updateVar>") && !native.contains("- hp ("));
+    assert!(read_only.contains("- hp (number, regex bridge): 49"));
+    env.close().await;
+}

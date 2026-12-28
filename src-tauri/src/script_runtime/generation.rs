@@ -71,7 +71,7 @@ pub(crate) async fn before_generate(
                     fence: crate::generation::spec_fence(&spec)?,
                     target_seq: None,
                 };
-                let mut snap = scoped_snapshot(tx, &req, s::now_ms(), upto, Some((&spec, &viewers)), None)?;
+                let mut snap = scoped_snapshot(tx, &req, s::now_ms(), upto, Some((&spec, &viewers)), None, None)?;
                 snap.scripts.retain(|s| s.enabled && s.approved);
                 Some(snap)
             } else {

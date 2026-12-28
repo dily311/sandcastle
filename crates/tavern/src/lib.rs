@@ -22,10 +22,12 @@ mod lore;
 pub use lore::{LoreCache, LoreIssue, LoreMatcher};
 mod parser;
 mod png;
+pub mod regex_bridge;
 pub mod regex_engine;
 pub use lint::*;
 pub use parser::*;
 pub use png::*;
+pub use regex_bridge::*;
 pub use regex_engine::*;
 pub type Result<T> = std::result::Result<T, TavernError>;
 #[derive(Debug, thiserror::Error)]

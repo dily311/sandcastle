@@ -4,7 +4,7 @@ import type { CardNodeV1, LibraryItemV1_Serialize, LibraryKindV1, StoryVariableV
 // Tags are drawn by the backend. The mock shows every text as Markdown.
 const markdown = (text: string): CardNodeV1[] => [{ kind: "markdown", text, props: {}, children: [] }];
 
-type ArchiveCommands = Pick<typeof commands, "tavernImportArchiveV1" | "tavernExportArchiveV1" | "assetsImportZipV1" | "fileStageV1" | "fileOutV1" | "fileReadV1" | "stickerPackImportV1" | "fontImportV1" | "storyVariablesV1" | "storyVariableHistoryV1" | "storyVariablesSetV1" | "storyCardsRenderV1" | "storyRenderEntriesV1" | "storyCardsListV1" | "storyCardPreviewV1" | "htmlViewV1" | "tokensCountV1">;
+type ArchiveCommands = Pick<typeof commands, "tavernImportArchiveV1" | "tavernExportArchiveV1" | "assetsImportZipV1" | "fileStageV1" | "fileOutV1" | "fileReadV1" | "stickerPackImportV1" | "fontImportV1" | "storyVariablesV1" | "storyVariableHistoryV1" | "storyVariablesSetV1" | "statusPanelPreviewV1" | "regexDetectStatusPanelsV1" | "regexAnalyzeStatusPanelV1" | "regexConvertToStatusPanelV1" | "storyCardsRenderV1" | "storyRenderEntriesV1" | "storyCardsListV1" | "storyCardPreviewV1" | "htmlViewV1" | "tokensCountV1">;
 
 const counts = (characters: number): TavernArchiveCountsV1 => ({
 	characters,
@@ -43,12 +43,14 @@ const choices = (text: string): CardNodeV1[] =>
 export function createArchiveMockHandlers(requireStoryReady: () => void): ArchiveCommands {
 	let variables: StoryVariableV1_Serialize[] = [];
 	const steps: VariableStepV1_Serialize[] = [];
+	let nextOrdinal = 0;
 	return {
 		tavernImportArchiveV1: async sourcePath => {
 			requireStoryReady();
 			return {
 				kind: sourcePath.endsWith(".charx") ? "charx" : "user_folder",
 				createdPersonIds: ["mock-imported-person"],
+				createdRegexItemIds: [],
 				createdStoryIds: [],
 				counts: counts(1),
 			};
@@ -77,11 +79,63 @@ export function createArchiveMockHandlers(requireStoryReady: () => void): Archiv
 		storyVariablesSetV1: async (_storyId, values) => {
 			requireStoryReady();
 			for (const { key, valueJson } of values) {
-				steps.push({ seq: "1", atMs: String(Date.now()), key, fromJson: variables.find(v => v.key === key)?.valueJson ?? null, toJson: valueJson });
+				steps.push({ seq: "1", ordinal: nextOrdinal++, source: "manual", actorName: null, excerpt: null, atMs: String(Date.now()), key, fromJson: variables.find(v => v.key === key)?.valueJson ?? null, toJson: valueJson });
 				variables = variables.filter(v => v.key !== key);
 				variables.push({ key, valueJson, defined: false, changedSeq: "1", tainted: false, varScope: "story_public" });
 			}
 			return { variables: structuredClone(variables), panels: [] };
+		},
+		statusPanelPreviewV1: async (dataJson, characterName, userName) => {
+			requireStoryReady();
+			let template = "";
+			const defs = new Map<string, string>();
+			try {
+				const parsed = JSON.parse(dataJson) as { template?: unknown; variables?: { key?: unknown; default?: unknown }[] };
+				if (typeof parsed.template === "string") template = parsed.template;
+				if (Array.isArray(parsed.variables)) {
+					for (const variable of parsed.variables) {
+						if (typeof variable?.key === "string" && variable.default !== undefined && variable.default !== null) {
+							defs.set(variable.key.trim(), String(variable.default));
+						}
+					}
+				}
+			} catch {
+				// Invalid JSON previews as empty HTML.
+			}
+			const esc = (text: string) => text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+			const html = template
+				.replace(/\{\{getvar::([^}]+)\}\}/g, (_, key: string) => esc(defs.get(key.trim()) ?? ""))
+				.replaceAll("{{char}}", esc(characterName))
+				.replaceAll("{{user}}", esc(userName));
+			return { html, diagnostics: [], truncated: false };
+		},
+		regexDetectStatusPanelsV1: async () => {
+			requireStoryReady();
+			return [];
+		},
+		regexAnalyzeStatusPanelV1: async (itemId, scriptIndex, sampleText) => {
+			requireStoryReady();
+			return {
+				itemId,
+				scriptIndex,
+				sourceHash: "mock-source-hash",
+				name: "Mock Status Panel",
+				markdownOnly: true,
+				promptOnly: false,
+				eligibility: "automatic",
+				warnings: [],
+				panelJson: JSON.stringify({ variables: [], template: "", bridges: [] }),
+				sample: sampleText ? { cleanBody: sampleText, effects: [], removedSpans: [] } : null,
+			};
+		},
+		regexConvertToStatusPanelV1: async input => {
+			requireStoryReady();
+			return {
+				panelItemId: "mock-status_panel",
+				sourceItemId: input.sourceItemId,
+				scriptIndex: input.scriptIndex,
+				conversionId: input.conversionId,
+			};
 		},
 		storyCardsRenderV1: async input => {
 			requireStoryReady();

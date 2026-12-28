@@ -14,7 +14,11 @@ pub const MAX_VARIABLES: usize = 500;
 pub const MAX_TEMPLATE_BYTES: usize = 100 * 1024;
 const MAX_KEY_CHARS: usize = 128;
 const MAX_VALUE_BYTES: usize = 32_000;
-const MAX_CHANGES: usize = 100;
+pub const MAX_CHANGES: usize = 100;
+pub const MAX_BRIDGES_PER_PANEL: usize = 16;
+pub const MAX_TOTAL_ACTIVE_BRIDGES: usize = 32;
+pub const MAX_TRIM_STRINGS: usize = 16;
+pub const MAX_TRIM_STRING_BYTES: usize = 128;
 const OPEN: &str = "<updatevar";
 const CLOSE: &str = "</updatevar>";
 pub const MAX_RECALL_CHARS: usize = 200;
@@ -117,6 +121,53 @@ pub enum VariableKind {
     Number,
     Boolean,
 }
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum VariableUpdateMode {
+    #[default]
+    Native,
+    RegexBridge,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct RegexBridgeCapture {
+    pub group_index: u32,
+    pub key: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct RegexBridgeRule {
+    pub id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_item_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_hash: Option<String>,
+    pub find_regex: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub trim_strings: Vec<String>,
+    #[serde(default)]
+    pub substitute_regex: MacroMode,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub min_depth: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_depth: Option<u32>,
+    pub captures: Vec<RegexBridgeCapture>,
+    #[serde(default = "default_true")]
+    pub strip_match: bool,
+}
+fn default_true() -> bool {
+    true
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct BridgeEffect {
+    pub key: String,
+    pub value: Value,
+}
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default, deny_unknown_fields)]
 pub struct VariableDef {
@@ -131,6 +182,13 @@ pub struct VariableDef {
     pub ai_read: bool,
     /// Implies `ai_read`.
     pub ai_write: bool,
+    #[serde(default)]
+    pub update_mode: VariableUpdateMode,
+}
+impl VariableDef {
+    pub(crate) fn bridge_writable(&self) -> bool {
+        self.ai_write && self.update_mode == VariableUpdateMode::RegexBridge
+    }
 }
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default, deny_unknown_fields)]
@@ -138,9 +196,15 @@ pub struct StatusPanel {
     pub variables: Vec<VariableDef>,
     /// HTML with `{{getvar::key}}`, `{{char}}`, and `{{user}}`. Empty shows no panel.
     pub template: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub bridges: Vec<RegexBridgeRule>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub conversion_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub conversion_fingerprint: Option<String>,
 }
 
-fn valid_key(key: &str) -> bool {
+pub(crate) fn valid_key(key: &str) -> bool {
     !key.is_empty()
         && key == key.trim()
         && key.chars().count() <= MAX_KEY_CHARS
@@ -161,6 +225,25 @@ pub fn parse_status_panel(bytes: &[u8]) -> Result<StatusPanel> {
                     .is_none_or(|v| coerce(d.kind, v).is_some())
                 && d.min.zip(d.max).is_none_or(|(lo, hi)| lo <= hi)
                 && d.max_step.is_none_or(|n| n > 0.0)
+        })
+        && panel.bridges.len() <= MAX_BRIDGES_PER_PANEL
+        && panel.bridges.iter().all(|rule| {
+            let ctx = RegexContext {
+                character: "char",
+                user: "user",
+                depth: 0,
+            };
+            let Some((re, _)) = rule.compile(&ctx) else {
+                return false;
+            };
+            rule.captures.iter().all(|c| {
+                (1..re.captures_len()).contains(&(c.group_index as usize))
+                    && valid_key(&c.key)
+                    && panel
+                        .variables
+                        .iter()
+                        .any(|d| d.key == c.key && d.bridge_writable())
+            })
         });
     valid.then_some(panel).ok_or(TavernError::Invalid)
 }
@@ -185,7 +268,7 @@ fn as_number(value: &Value) -> Option<f64> {
         .or_else(|| value.as_str()?.trim().parse().ok())
         .filter(|n| n.is_finite())
 }
-fn coerce(kind: VariableKind, value: &Value) -> Option<Value> {
+pub(crate) fn coerce(kind: VariableKind, value: &Value) -> Option<Value> {
     match kind {
         VariableKind::Number => number(as_number(value)?),
         VariableKind::Boolean => value
@@ -440,11 +523,20 @@ pub struct Applied {
     pub to: Value,
 }
 
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct PromptSections {
+    pub native_lines: Vec<String>,
+    pub native_has_writable: bool,
+    pub bridge_lines: Vec<String>,
+}
+
 /// Definitions by key, with the values the visible messages produced so far.
 #[derive(Debug, Clone, Default)]
 pub struct VariableState {
     pub defs: BTreeMap<String, VariableDef>,
     pub values: Values,
+    event_baselines: BTreeMap<String, Option<f64>>,
+    event_active: bool,
 }
 impl VariableState {
     /// Later panels win, so pass the most specific one last.
@@ -456,8 +548,18 @@ impl VariableState {
             .collect();
         Self {
             defs,
-            values: Values::new(),
+            ..Default::default()
         }
+    }
+
+    /// Keep the same baseline across all segments, including trusted writes between AI writes.
+    pub fn begin_event(&mut self) {
+        self.event_active = true;
+        self.event_baselines.clear();
+    }
+    pub fn end_event(&mut self) {
+        self.event_active = false;
+        self.event_baselines.clear();
     }
     pub fn get(&self, key: &str) -> Option<Value> {
         self.values.get(key).cloned().or_else(|| {
@@ -474,11 +576,27 @@ impl VariableState {
     /// Unlike apply(), distinguish a valid same-value write (which can change provenance)
     /// from a rejected operation.
     pub fn apply_checked(&mut self, change: &Change, trusted: bool) -> Option<Applied> {
+        self.write(change, trusted, VariableUpdateMode::Native)
+    }
+    pub fn apply_bridge_checked(&mut self, effect: &BridgeEffect) -> Option<Applied> {
+        self.write(
+            &Change::set(&effect.key, effect.value.clone()),
+            false,
+            VariableUpdateMode::RegexBridge,
+        )
+    }
+    fn write(
+        &mut self,
+        change: &Change,
+        trusted: bool,
+        mode: VariableUpdateMode,
+    ) -> Option<Applied> {
         if !valid_key(&change.key) {
             return None;
         }
         let def = self.defs.get(&change.key);
-        let allowed = trusted || def.map_or(change.macro_form, |d| d.ai_write);
+        let allowed =
+            trusted || def.map_or(change.macro_form, |d| d.ai_write && d.update_mode == mode);
         if !allowed
             || (!self.values.contains_key(&change.key) && self.values.len() >= MAX_VARIABLES)
         {
@@ -500,13 +618,26 @@ impl VariableState {
             .filter(|d| d.kind == VariableKind::Number)
             .zip(as_number(&to))
         {
-            if let Some((step, old)) = def.max_step.zip(old).filter(|_| !trusted) {
-                n = n.clamp(old - step, old + step);
+            if let Some(step) = def.max_step {
+                let baseline = if self.event_active {
+                    *self
+                        .event_baselines
+                        .entry(change.key.clone())
+                        .or_insert(old)
+                } else {
+                    old
+                };
+                if let Some(start) = baseline.filter(|_| !trusted) {
+                    n = n.clamp(start - step, start + step);
+                }
             }
             n = n
                 .max(def.min.unwrap_or(f64::MIN))
                 .min(def.max.unwrap_or(f64::MAX));
             to = number(n)?;
+            if let Some(slot) = self.event_baselines.get_mut(&change.key) {
+                slot.get_or_insert(n);
+            }
         }
         if from.as_ref() != Some(&to) {
             self.values.insert(change.key.clone(), to.clone());
@@ -518,13 +649,36 @@ impl VariableState {
         })
     }
     pub fn read(&mut self, body: &str, trusted: bool) -> Vec<Applied> {
-        variable_changes(body)
+        let standalone = !self.event_active;
+        if standalone {
+            self.begin_event();
+        }
+        let applied = variable_changes(body)
             .iter()
             .filter_map(|c| self.apply(c, trusted))
-            .collect()
+            .collect();
+        if standalone {
+            self.end_event();
+        }
+        applied
     }
     /// One line per variable the model may see.
     pub fn prompt_lines(&self) -> Vec<String> {
+        self.readable_lines().map(|(_, line)| line).collect()
+    }
+    pub fn prompt_sections(&self) -> PromptSections {
+        let mut sections = PromptSections::default();
+        for (d, line) in self.readable_lines() {
+            if d.update_mode == VariableUpdateMode::Native {
+                sections.native_has_writable |= d.ai_write;
+                sections.native_lines.push(line);
+            } else {
+                sections.bridge_lines.push(line);
+            }
+        }
+        sections
+    }
+    fn readable_lines(&self) -> impl Iterator<Item = (&VariableDef, String)> {
         self.defs
             .values()
             .filter(|d| d.ai_read || d.ai_write)
@@ -543,7 +697,16 @@ impl VariableState {
                 if let Some(step) = d.max_step.filter(|_| d.ai_write) {
                     notes.push(format!("at most {step} per reply"));
                 }
-                notes.push(if d.ai_write { "writable" } else { "read-only" }.to_owned());
+                notes.push(
+                    if d.bridge_writable() {
+                        "regex bridge"
+                    } else if d.ai_write {
+                        "writable"
+                    } else {
+                        "read-only"
+                    }
+                    .to_owned(),
+                );
                 let meaning = match d.description.trim() {
                     "" => String::new(),
                     text => format!(" — {text}"),
@@ -551,12 +714,20 @@ impl VariableState {
                 let value = self
                     .get(&d.key)
                     .map_or_else(|| "(unset)".to_owned(), |v| text(&v));
-                format!("- {} ({}){meaning}: {value}", d.key, notes.join(", "))
+                (
+                    d,
+                    format!("- {} ({}){meaning}: {value}", d.key, notes.join(", ")),
+                )
             })
-            .collect()
     }
     /// Runs setters and fills `{{getvar::key}}`, as presets and lorebooks expect.
     pub fn expand(&mut self, template: &str) -> String {
+        self.expand_with_access(template, false)
+    }
+    pub fn expand_for_prompt(&mut self, template: &str) -> String {
+        self.expand_with_access(template, true)
+    }
+    fn expand_with_access(&mut self, template: &str, prompt: bool) -> String {
         let mut out = String::with_capacity(template.len());
         let mut rest = template;
         while let Some((before, after)) = rest.split_once("{{") {
@@ -571,7 +742,10 @@ impl VariableState {
                 .split_once("::")
                 .filter(|(name, _)| name.trim().eq_ignore_ascii_case("getvar"));
             if let Some((_, key)) = getter {
-                out.push_str(&self.get(key.trim()).map(|v| text(&v)).unwrap_or_default());
+                let key = key.trim();
+                if !prompt || self.defs.get(key).is_none_or(|d| d.ai_read || d.ai_write) {
+                    out.push_str(&self.get(key).map(|v| text(&v)).unwrap_or_default());
+                }
             } else {
                 let mut changes = vec![];
                 let left = take_macros(&whole, |key, op, _, _| {
@@ -593,106 +767,11 @@ impl VariableState {
     }
 }
 
-const ADDRESSES: [&str; 6] = [
-    "src",
-    "srcset",
-    "poster",
-    "href",
-    "xlink:href",
-    "background",
-];
-/// Whether what comes next in this HTML would be part of an address.
-/// What a story knows must not travel to another site inside one.
-fn in_address(html: &str) -> bool {
-    let (mut tag, mut quote, mut value) = (false, None, None::<String>);
-    let (mut name, mut plain) = (String::new(), String::new());
-    let mut chars = html.chars().peekable();
-    while let Some(c) = chars.next() {
-        if !tag {
-            tag = c == '<' && chars.peek().is_some_and(char::is_ascii_alphabetic);
-            if tag {
-                (quote, value) = (None, None);
-                name.clear();
-                plain.clear();
-            } else {
-                plain.push(c);
-            }
-            continue;
-        }
-        match (&mut value, quote) {
-            (Some(said), Some(end)) if c != end => said.push(c),
-            (Some(_), Some(_)) => {
-                (quote, value) = (None, None);
-                name.clear();
-            }
-            (_, None) if c == '>' => tag = false,
-            (Some(said), None) if said.is_empty() && matches!(c, '"' | '\'') => quote = Some(c),
-            (Some(said), None) if c.is_whitespace() => {
-                if !said.is_empty() {
-                    value = None;
-                    name.clear();
-                }
-            }
-            (Some(said), None) => said.push(c),
-            (None, _) if c == '=' => value = Some(String::new()),
-            (None, _) if c.is_whitespace() => name.clear(),
-            (None, _) => name.push(c.to_ascii_lowercase()),
-        }
-    }
-    if tag && ADDRESSES.contains(&name.as_str()) {
-        return true;
-    }
-    let text = if tag {
-        value.unwrap_or_default()
-    } else {
-        plain
-    }
-    .to_ascii_lowercase();
-    let open = |from: &str| text.rfind(from).is_some_and(|at| !text[at..].contains(')'));
-    let ends = |c: char| c.is_whitespace() || matches!(c, '"' | '\'' | '(' | ')');
-    let word = text.rsplit(ends).next().unwrap_or_default();
-    open("url(") || open("](") || word.contains("//")
-}
-
-/// Fills a panel. Values are escaped because the model can write them.
-pub fn render_panel(template: &str, state: &VariableState, character: &str, user: &str) -> String {
-    let escape = |text: &str| {
-        text.replace('&', "&amp;")
-            .replace('<', "&lt;")
-            .replace('>', "&gt;")
-            .replace('"', "&quot;")
-            .replace('\'', "&#39;")
-    };
-    let mut out = String::with_capacity(template.len());
-    let mut rest = template;
-    while let Some((before, after)) = rest.split_once("{{") {
-        out.push_str(before);
-        let Some((inner, tail)) = after.split_once("}}") else {
-            out.push_str("{{");
-            rest = after;
-            continue;
-        };
-        let name = inner.trim();
-        match name.split_once("::") {
-            Some((get, _)) if get.trim().eq_ignore_ascii_case("getvar") && in_address(&out) => {}
-            Some((get, key)) if get.trim().eq_ignore_ascii_case("getvar") => {
-                out.push_str(&escape(
-                    &state.get(key.trim()).map(|v| text(&v)).unwrap_or_default(),
-                ));
-            }
-            None if name.eq_ignore_ascii_case("char") => out.push_str(&escape(character)),
-            None if name.eq_ignore_ascii_case("user") => out.push_str(&escape(user)),
-            _ => {
-                out.push_str("{{");
-                out.push_str(inner);
-                out.push_str("}}");
-            }
-        }
-        rest = tail;
-    }
-    out.push_str(rest);
-    out
-}
+mod panel;
+pub use panel::*;
+mod excerpt;
+pub use excerpt::history_excerpt;
+pub(crate) use excerpt::{has_visible_text, hidden_spans};
 
 #[cfg(test)]
 mod tests {

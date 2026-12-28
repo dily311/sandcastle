@@ -636,3 +636,6 @@ async fn a_retry_writes_the_first_message_once_even_after_relocation() {
     assert_eq!(env.count("SELECT count(*) FROM event WHERE kind='user'").await, 1);
     env.close().await;
 }
+
+#[path = "generation_bridge_tests.rs"]
+mod bridge;
