@@ -122,7 +122,8 @@
 	}
 	.list {
 		grid-template-columns: minmax(0, 1fr);
-		gap: var(--space-4);
+		gap: 0;
+		margin: 0 calc(-1 * var(--space-8));
 	}
 	.list li {
 		display: grid;

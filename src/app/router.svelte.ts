@@ -9,7 +9,7 @@ export type Route = { page: Exclude<Page, "settings" | PeoplePage> } | { page: P
 export type Side = "left" | "right";
 
 /** Lists that open from a line of another section, and are not in the index themselves. */
-export const insideOf: Partial<Record<SettingsTab, SettingsTab>> = { cards: "chat", stickers: "phone" };
+export const insideOf: Partial<Record<SettingsTab, SettingsTab>> = { status: "chat", quick: "chat", regex: "chat", cards: "chat", stickers: "phone" };
 /** Where the themes are managed, below the section that wears one. */
 export const GALLERY = "gallery";
 /** The page a page was opened from. */

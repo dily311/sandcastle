@@ -2,9 +2,9 @@
 	import type { Component } from "svelte";
 	import { href, insideOf, type SettingsTab } from "$/app/router.svelte";
 	import { useApp } from "$/app/state.svelte";
-	import { t, type TextKey } from "$/i18n/index.svelte";
+	import { settingGroups, settingIcons, settingMatches } from "$/app/settingsIndex";
+	import { t } from "$/i18n/index.svelte";
 	import Icon from "$/ui/Icon.svelte";
-	import type { IconName } from "$/ui/icons";
 	import type { LibraryKindV1 as Kind } from "$/lib/bindings";
 	import Page from "$/ui/Page.svelte";
 	import SearchField from "$/ui/SearchField.svelte";
@@ -25,18 +25,11 @@
 	const both = $derived(!layout.narrow);
 	const current = $derived(tab ?? (both ? "general" : undefined));
 
-	const groups: { title: TextKey; tabs: SettingsTab[] }[] = [
-		{ title: "settings.group.app", tabs: ["general", "theme"] },
-		{ title: "settings.group.ai", tabs: ["providers", "presets", "regex", "budget"] },
-		{ title: "settings.group.features", tabs: ["chat", "status", "quick", "memory", "phone"] },
-		{ title: "settings.group.manage", tabs: ["sync", "data"] },
-	];
 	/** Sections that are lists of files. */
 	const files: Partial<Record<SettingsTab, Kind>> = { presets: "preset", regex: "regex", status: "status_panel", quick: "quick_reply", cards: "story_card", stickers: "sticker_pack" };
 	const views: Partial<Record<SettingsTab, Component<any>>> = { general: GeneralSection, theme: ThemeSection, providers: ProvidersSection, chat: ChatSection, memory: MemorySection, phone: PhoneSection, budget: BudgetSection, sync: SyncSection, data: DataSection };
 	const View = $derived(current && views[current]);
 	const kind = $derived(current && files[current]);
-	const icons: Record<SettingsTab, IconName> = { general: "settings", theme: "theme", providers: "cloud", presets: "manage", regex: "regex", budget: "budget", chat: "stories", cards: "card", status: "status", quick: "bolt", memory: "memory", phone: "phone", stickers: "smile", sync: "refresh", data: "folder" };
 	let root = $state<HTMLElement>();
 	// A page inside a section starts at its top.
 	$effect(() => {
@@ -46,8 +39,7 @@
 	});
 	let query = $state("");
 	const words = $derived(query.trim().toLocaleLowerCase());
-	const matches = (id: SettingsTab) => `${t(`settings.${id}`)} ${t(`settings.${id}.words`)}`.toLocaleLowerCase().includes(words);
-	const shown = $derived(groups.map(g => ({ ...g, tabs: g.tabs.filter(matches) })).filter(g => g.tabs.length));
+	const shown = $derived(settingGroups.map(g => ({ ...g, tabs: g.tabs.filter(id => settingMatches(id, words)) })).filter(g => g.tabs.length));
 </script>
 
 {#snippet list()}
@@ -66,7 +58,7 @@
 								onclick={e => {
 									e.preventDefault();
 									router.go({ page: "settings", tab: id });
-								}}><Icon name={icons[id]} /><span>{t(`settings.${id}`)}</span>{#if !both}<Icon name="forward" small />{/if}</a
+								}}><Icon name={settingIcons[id]} /><span>{t(`settings.${id}`)}</span>{#if !both}<Icon name="forward" small />{/if}</a
 							>
 						{/each}
 					</div>

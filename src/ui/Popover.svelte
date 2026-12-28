@@ -17,10 +17,12 @@
 		above?: boolean;
 		/** What the button shows. Then it is as wide as its place, and so is the panel. */
 		button?: Snippet;
+		/** The panel is as wide as what is in it, and begins where the button does. */
+		fit?: boolean;
 		onopen?: () => void;
 		children: Snippet<[close: () => void]>;
 	}
-	let { label, icon, role, changes = false, above: over = false, button: face, onopen, onkeydown, children }: Props = $props();
+	let { label, icon, role, changes = false, above: over = false, button: face, fit: own = false, onopen, onkeydown, children }: Props = $props();
 	const GAP = 4;
 	const EDGE = 8;
 	/** Narrower lists cut off most names. */
@@ -63,9 +65,9 @@
 			const above = box.top - GAP - EDGE;
 			const below = height - box.bottom - GAP - EDGE;
 			const up = over ? panel.scrollHeight < above : above > below && (changes || panel.scrollHeight > below);
-			const room = face ? Math.min(Math.max(box.width, NARROWEST * textScale()), window.innerWidth - 2 * EDGE) : wide;
-			if (face) panel.style.width = `${room}px`;
-			panel.style.right = `${Math.max(EDGE, Math.min(window.innerWidth - box.right, window.innerWidth - EDGE - room))}px`;
+			const room = own ? Math.max(box.width, panel.offsetWidth) : face ? Math.min(Math.max(box.width, NARROWEST * textScale()), window.innerWidth - 2 * EDGE) : wide;
+			if (face && !own) panel.style.width = `${room}px`;
+			panel.style.right = `${Math.max(EDGE, Math.min(window.innerWidth - (own ? box.left + room : box.right), window.innerWidth - EDGE - room))}px`;
 			panel.style.top = up ? "auto" : `${box.bottom + GAP}px`;
 			panel.style.bottom = up ? `${window.innerHeight - box.top + GAP}px` : "auto";
 			// Not under the system bars.

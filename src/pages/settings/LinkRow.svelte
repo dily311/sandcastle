@@ -1,39 +1,29 @@
 <script lang="ts">
-	import { href, type SettingsTab } from "$/app/router.svelte";
+	import type { SettingsTab } from "$/app/router.svelte";
 	import { useApp } from "$/app/state.svelte";
 	import { t } from "$/i18n/index.svelte";
-	import Icon from "$/ui/Icon.svelte";
+	import Button from "$/ui/Button.svelte";
+	import Row from "./Row.svelte";
 
 	/** A line of a card that opens a list of its own. */
 	let { tab, count }: { tab: SettingsTab; count: number } = $props();
 	const { router } = useApp();
+	const name = $derived(t(`settings.${tab}`));
 </script>
 
-<a
-	class="row"
-	href={href({ page: "settings", tab })}
-	onclick={e => {
-		e.preventDefault();
-		router.go({ page: "settings", tab });
-	}}><span>{t(`settings.${tab}`)}</span><small>{count}</small><Icon name="forward" small /></a
->
+<Row label={name}>
+	<div><small>{count}</small><Button aria-label={t("settings.manageOf", { name })} onclick={() => router.go({ page: "settings", tab })}>{t("side.manage")}</Button></div>
+</Row>
 
 <style>
-	a {
+	div {
 		display: flex;
 		align-items: center;
-		gap: var(--space-8);
-		min-height: var(--height-setting);
+		gap: var(--space-12);
 	}
-	a:not(:first-child),
-	a + :global(.row) {
-		border-top: var(--stroke-thin) solid var(--color-line);
-	}
-	span {
-		flex: 1;
-	}
-	small,
-	a > :global(.icon) {
+	small {
 		color: var(--color-text-faint);
+		font: var(--text-caption);
+		font-variant-numeric: tabular-nums;
 	}
 </style>

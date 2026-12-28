@@ -9,7 +9,7 @@
 	import Picker from "$/ui/Picker.svelte";
 	import RadioGroup from "$/ui/RadioGroup.svelte";
 	import Switch from "$/ui/Switch.svelte";
-	import DisguiseGroup from "./DisguiseGroup.svelte";
+	import DisguiseRows from "./DisguiseRows.svelte";
 	import FontsGroup from "./FontsGroup.svelte";
 	import Group from "./Group.svelte";
 	import MessageLookGroup from "./MessageLookGroup.svelte";
@@ -46,15 +46,15 @@
 						<Button onclick={() => app.router.go({ page: "settings", tab: "theme", item: GALLERY })}>{t("side.manage")}</Button>
 					</div>
 				</Row>
+				<DisguiseRows />
 				{#if PICTURED.has(wornId(app.settings.theme))}<Row label={t("theme.picture")} help={t("theme.pictureHelp")}><Switch label={t("theme.picture")} checked={app.settings.themePicture} onchange={themePicture => app.change({ themePicture })} /></Row>{/if}
 				{#if app.frame.window}<Row label={t("settings.frame")} help={t("settings.frameHelp")}><Switch label={t("settings.frame")} checked={app.settings.windowFrame} onchange={windowFrame => app.change({ windowFrame })} /></Row>{/if}
 			</Group>
 			<FontsGroup settings={app.settings} />
 			<MessageLookGroup look={app.settings.messageLook} />
 			<Group>
-				<Row label={t("external.show")} help={t("external.help")}><Switch label={t("external.show")} checked={app.settings.externalMedia} onchange={externalMedia => app.change({ externalMedia })} /></Row>
+				<Row label={t("external.show")}><Switch label={t("external.show")} checked={app.settings.externalMedia} onchange={externalMedia => app.change({ externalMedia })} /></Row>
 			</Group>
-			<DisguiseGroup />
 		{/if}
 	</Section>
 {/if}

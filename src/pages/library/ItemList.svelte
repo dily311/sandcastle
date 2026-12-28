@@ -112,7 +112,8 @@
 {/snippet}
 {#snippet everything()}
 	<div class="page">
-		<ListTools search={t("common.search")} bind:query {title} shape={split ? undefined : shape} onpick={shown.length ? () => (picked = new SvelteSet()) : undefined} picking={picked ? picking : undefined}>
+		{#if title}<div class="title">{@render title()}</div>{/if}
+		<ListTools search={t("common.search")} bind:query shape={split ? undefined : shape} onpick={shown.length ? () => (picked = new SvelteSet()) : undefined} picking={picked ? picking : undefined}>
 			{#snippet end()}
 				{#if kind === "sticker_pack"}<IconButton icon="plus" label={t("library.create")} onclick={create} />
 				{:else}<Menu icon="plus" label={t("library.add")} items={[{ label: t("library.create"), icon: "plus", run: create }, { label: t("side.fromFile"), icon: "download", run: bring }]} />{/if}
@@ -161,6 +162,15 @@
 		flex-direction: column;
 		gap: var(--space-4);
 		min-width: 0;
+	}
+	.title {
+		display: flex;
+		align-items: center;
+		min-height: var(--height-control);
+		padding-top: var(--space-4);
+	}
+	.title > :global(button:first-child) {
+		margin-left: calc(-1 * var(--bleed-icon));
 	}
 	.split {
 		display: grid;

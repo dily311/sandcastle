@@ -4,7 +4,7 @@
 	import IconButton from "./IconButton.svelte";
 	import { opened } from "./overlays";
 
-	let { title, wide = false, full = false, onclose, children }: { title: string; wide?: boolean; full?: boolean; onclose: () => void; children: Snippet } = $props();
+	let { title, wide = false, full = false, bare = false, onclose, children }: { title: string; wide?: boolean; full?: boolean; /** Nothing but what is given: no title, no button to close it. */ bare?: boolean; onclose: () => void; children: Snippet } = $props();
 	const id = $props.id();
 	let dialog = $state<HTMLDialogElement>();
 
@@ -16,9 +16,9 @@
 	}
 </script>
 
-<dialog bind:this={dialog} class="sc-over" class:wide class:full data-region="popover" {@attach open} aria-labelledby="{id}-title" {onclose} onclick={e => e.target === e.currentTarget && e.currentTarget.close()}>
+<dialog bind:this={dialog} class="sc-over" class:wide class:full class:bare data-region="popover" {@attach open} aria-labelledby={bare ? undefined : `${id}-title`} aria-label={bare ? title : undefined} {onclose} onclick={e => e.target === e.currentTarget && e.currentTarget.close()}>
 	<div class="body">
-		<header><h2 id="{id}-title">{title}</h2><IconButton icon="close" label={t("common.close")} onclick={() => dialog?.close()} /></header>
+		{#if !bare}<header><h2 id="{id}-title">{title}</h2><IconButton icon="close" label={t("common.close")} onclick={() => dialog?.close()} /></header>{/if}
 		{@render children()}
 	</div>
 </dialog>
@@ -63,6 +63,15 @@
 		flex-direction: column;
 		gap: var(--space-12);
 		padding: var(--space-20);
+	}
+	/* Stays at its place while what it shows grows and shrinks. */
+	.bare {
+		width: min(var(--width-story), calc(100vw - var(--space-32)));
+		margin-top: 12vh;
+	}
+	.bare > .body {
+		gap: 0;
+		padding: 0;
 	}
 	h2 {
 		font: var(--text-section);

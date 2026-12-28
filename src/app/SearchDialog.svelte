@@ -1,130 +1,291 @@
 <script lang="ts">
-	import type { GlobalSearchHitV1_Serialize as Hit } from "$/lib/bindings";
+	import type { GlobalSearchHitV1_Serialize as Hit, LibraryItemV1_Serialize as Item } from "$/lib/bindings";
 	import { language, t } from "$/i18n/index.svelte";
 	import Dialog from "$/ui/Dialog.svelte";
+	import Icon from "$/ui/Icon.svelte";
+	import type { IconName } from "$/ui/icons";
 	import { showError } from "$/ui/notices.svelte";
-	import RadioGroup from "$/ui/RadioGroup.svelte";
-	import TextField from "$/ui/TextField.svelte";
-	import { moment as when } from "$/ui/time";
-	import { isNote } from "./people";
+	import Popover from "$/ui/Popover.svelte";
+	import { ago } from "$/ui/time";
+	import { sorted } from "./listing.svelte";
+	import { folderOf, isNote } from "./people";
+	import type { Route, SettingsTab } from "./router.svelte";
+	import { settingIcons, settingsAbout } from "./settingsIndex";
 	import { plain } from "./side/moments";
 	import { useApp } from "./state.svelte";
 
-	/** Finds words in what the reader has seen, in one story or in all. */
+	/** Finds anything in the app by its name, and words in what the reader has seen. */
 	let { storyId, onclose }: { storyId: string | null; onclose: () => void } = $props();
 	const app = useApp();
 	const PAUSE = 250;
 	const MOST = 200;
-	let query = $state("");
+	const RECENT = 20;
+	const scopes = $derived([...(storyId ? (["here"] as const) : []), "all", "chats", "people", "files", "settings"] as const);
+	type Scope = "here" | "all" | "chats" | "people" | "files" | "settings";
 	// svelte-ignore state_referenced_locally
-	let here = $state(storyId !== null);
+	let scope = $state<Scope>(storyId ? "here" : "all");
+	let query = $state("");
+	const words = $derived(query.trim().toLocaleLowerCase());
 	let hits = $state.raw<Hit[]>([]);
+	/** What the messages on screen were found for. */
 	let done = $state("");
 	let turn = 0;
+	let field = $state<HTMLInputElement>();
+	const readsMessages = $derived(scope === "here" || scope === "all" || scope === "chats");
 
+	$effect(() => void app.library.load().catch(error => showError(t("error.load"), error)));
 	$effect(() => {
-		const words = query.trim();
+		const asked = query.trim();
 		const mine = ++turn;
-		if (!words) {
+		if (!asked || !readsMessages) {
 			hits = [];
 			done = "";
 			return;
 		}
-		const timer = setTimeout(() => void find(words, mine), PAUSE);
+		const timer = setTimeout(() => void find(asked, mine), PAUSE);
 		return () => clearTimeout(timer);
 	});
-	async function find(words: string, mine: number) {
+	async function find(asked: string, mine: number) {
 		const readers = [...new Set(app.everyStory.map(s => app.readerOf(s.id)).filter(id => id !== null))];
 		try {
-			const found = (await Promise.all(readers.map(async id => (await app.commands.storySearchGlobalV1({ query: words, viewerIds: [id], limit: MOST })).filter(h => app.readerOf(h.storyId) === id)))).flat();
+			const found = (await Promise.all(readers.map(async id => (await app.commands.storySearchGlobalV1({ query: asked, viewerIds: [id], limit: MOST })).filter(h => app.readerOf(h.storyId) === id)))).flat();
 			if (mine !== turn) return;
 			hits = found.filter(h => !isNote(h.event.kind)).sort((a, b) => Number(BigInt(b.event.realAtMs) - BigInt(a.event.realAtMs)));
-			done = words;
+			done = asked;
 		} catch (error) {
 			if (mine === turn) showError(t("error.load"), error);
 		}
 	}
-	/** Every branch holds what came before it. Once is enough, in the story where it was written. */
-	const shown = $derived(here ? hits.filter(h => h.storyId === storyId) : hits.filter(h => h.event.ownerStoryId === h.storyId));
-	/** Stories by their title. */
-	const titled = $derived(done && !here ? app.stories.filter(s => s.title.toLocaleLowerCase().includes(done.toLocaleLowerCase())) : []);
 	/** The words with a little around them. */
 	function around(body: string): [string, string, string] {
 		const text = plain(body);
 		const at = text.toLocaleLowerCase().indexOf(done.toLocaleLowerCase());
 		if (at < 0) return [text.slice(0, 120), "", ""];
-		const from = Math.max(0, at - 40);
+		const from = Math.max(0, at - 24);
 		return [(from ? "…" : "") + text.slice(from, at), text.slice(at, at + done.length), text.slice(at + done.length, at + done.length + 90)];
+	}
+
+	interface Found {
+		id: string;
+		icon: IconName;
+		title: string;
+		/** Said beside the title: where it belongs. */
+		note?: string;
+		noteIcon?: IconName;
+		at?: number;
+		/** Words of a message, with the ones that were looked for. */
+		body?: [string, string, string];
+		open: () => void;
+	}
+	const go = (route: Route) => () => app.router.go(route);
+	const places: Partial<Record<Item["kind"], { icon: IconName; route: (id: string) => Route }>> = {
+		lorebook: { icon: "world", route: id => ({ page: "world", id }) },
+		document: { icon: "overview", route: id => ({ page: "library", id }) },
+		user_script: { icon: "code", route: id => ({ page: "library", id }) },
+		...Object.fromEntries((Object.entries({ preset: "presets", regex: "regex", status_panel: "status", quick_reply: "quick", story_card: "cards", sticker_pack: "stickers" }) as [Item["kind"], SettingsTab][]).map(([kind, tab]) => [kind, { icon: settingIcons[tab], route: (item: string): Route => ({ page: "settings", tab, item }) }])),
+	};
+	const has = (name: string) => name.toLocaleLowerCase().includes(words);
+	const chats = $derived<Found[]>(
+		sorted(app.stories, "recent")
+			.toSorted((a, b) => Number(b.updatedAtMs) - Number(a.updatedAtMs))
+			.filter(s => has(s.title))
+			.slice(0, words ? undefined : RECENT)
+			.map(s => ({ id: s.id, icon: "stories", title: s.title, note: folderOf(s) || undefined, noteIcon: "folder", at: Number(s.updatedAtMs), open: go({ page: "story", id: s.id }) })),
+	);
+	const people = $derived<Found[]>(app.people.filter(p => has(p.name)).map(p => ({ id: p.id, icon: p.kind === "persona" ? "person" : "characters", title: p.name, note: p.kind === "persona" ? t("story.persona") : undefined, open: go({ page: p.kind === "persona" ? "personas" : "characters", id: p.id }) })));
+	const files = $derived<Found[]>(
+		(Object.keys(places) as (keyof typeof places)[]).flatMap(kind =>
+			app.library.all(kind).filter(i => has(i.name)).map((i): Found => ({ id: i.id, icon: places[kind]!.icon, title: i.name, note: t(`library.${kind}` as "library.preset"), open: go(places[kind]!.route(i.id)) })),
+		),
+	);
+	const settings = $derived<Found[]>(settingsAbout(words).map(tab => ({ id: tab, icon: settingIcons[tab], title: t(`settings.${tab}`), note: scope === "all" ? t("nav.settings") : undefined, open: go({ page: "settings", tab }) })));
+	/** Every branch holds what came before it. Once is enough, in the story where it was written. */
+	const messages = $derived<Found[]>(
+		(scope === "here" ? hits.filter(h => h.storyId === storyId) : hits.filter(h => h.event.ownerStoryId === h.storyId)).map(h => {
+			const body = around(h.event.body);
+			return { id: `${h.storyId}:${h.event.seq}`, icon: "ask", title: h.event.actorName ?? t("entry.narration"), note: scope === "here" ? undefined : h.storyTitle, at: Number(h.event.realAtMs), body, open: () => app.show(h.storyId, h.event.seq, body[1], h.event.channel) };
+		}),
+	);
+	const groups = $derived.by(() => {
+		const part = (label: string, found: Found[]) => ({ label, found });
+		const [talks, said] = [part(t(words ? "search.stories" : "search.recent"), chats), part(t("search.found"), messages)];
+		const all = { here: words ? [said] : [talks], chats: [talks, said], people: [part(t("search.scope.people"), people)], files: [part(t("search.scope.files"), files)], settings: [part(t("search.scope.settings"), settings)], all: words ? [talks, part(t("search.scope.people"), people), part(t("search.scope.files"), files), part(t("search.scope.settings"), settings), said] : [talks] }[scope];
+		let from = 0;
+		return all.filter(g => g.found.length).map(g => ({ ...g, from: (from += g.found.length) - g.found.length }));
+	});
+	const rows = $derived(groups.flatMap(g => g.found));
+	/** Messages come a moment after the names. */
+	const waiting = $derived(readsMessages && done !== query.trim());
+
+	/** The row that Enter opens. */
+	let at = $state(0);
+	$effect(() => {
+		void [words, scope];
+		at = 0;
+	});
+	const id = $props.id();
+	let list = $state<HTMLElement>();
+	function open(found: Found | undefined) {
+		if (!found) return;
+		onclose();
+		found.open();
+	}
+	function onkeydown(e: KeyboardEvent) {
+		if (e.isComposing) return;
+		const step = { ArrowDown: 1, ArrowUp: -1 }[e.key];
+		if (e.key === "Enter") {
+			e.preventDefault();
+			open(rows[at]);
+		} else if (step && rows.length) {
+			e.preventDefault();
+			at = (at + step + rows.length) % rows.length;
+			list?.querySelector(`[data-at="${at}"]`)?.scrollIntoView?.({ block: "nearest" });
+		}
 	}
 </script>
 
-<Dialog title={t("search.title")} {onclose}>
-	<!-- svelte-ignore a11y_autofocus -->
-	<TextField label={t("search.words")} bare type="search" autofocus placeholder={t("search.words")} bind:value={query} />
-	{#if storyId}<RadioGroup label={t("search.where")} value={here ? "here" : "all"} options={[{ value: "here", label: t("side.thisStory") }, { value: "all", label: t("search.all") }]} onchange={value => (here = value === "here")} />{/if}
-	{#if titled.length}
-		<ul aria-label={t("search.stories")}>
-			{#each titled as story (story.id)}<li><button type="button" onclick={() => (app.router.go({ page: "story", id: story.id }), onclose())}><b>{story.title}</b></button></li>{/each}
-		</ul>
-	{/if}
-	<ul aria-label={t("search.found")}>
-		{#each shown as hit (`${hit.storyId}:${hit.event.seq}`)}
-			{@const [before, match, after] = around(hit.event.body)}
-			<li>
-				<button type="button" onclick={() => (app.show(hit.storyId, hit.event.seq, match, hit.event.channel), onclose())}>
-					<small><b>{hit.event.actorName ?? t("entry.narration")}</b><span>{here ? "" : `${hit.storyTitle} · `}{when(Number(hit.event.atMs), language())}</span></small>
-					<span>{before}<mark>{match}</mark>{after}</span>
-				</button>
-			</li>
+<Dialog bare title={t("search.title")} {onclose}>
+	<div class="top">
+		<div class="scope">
+			<Popover label="{t('search.where')}: {t(`search.scope.${scope}`)}" icon="down" role="menu" fit>
+				{#snippet button()}<span>{t(`search.scope.${scope}`)}</span>{/snippet}
+				{#snippet children(close)}
+					{#each scopes as one (one)}
+						<button type="button" class="choice sc-press sc-press-inset" role="menuitemradio" aria-checked={one === scope} onclick={() => ((scope = one), close(), field?.focus())}><span>{t(`search.scope.${one}`)}</span>{#if one === scope}<Icon name="check" small />{/if}</button>
+					{/each}
+				{/snippet}
+			</Popover>
+		</div>
+		<!-- svelte-ignore a11y_autofocus -->
+		<input type="search" autofocus autocomplete="off" aria-label={t("search.title")} aria-controls="{id}-found" aria-activedescendant={rows.length ? `${id}-${at}` : undefined} placeholder={t("search.in", { where: t(`search.scope.${scope}`) })} bind:this={field} bind:value={query} {onkeydown} />
+	</div>
+	<div class="found" id="{id}-found" bind:this={list}>
+		{#each groups as group (group.label)}
+			<ul aria-label={group.label}>
+				{#each group.found as found, i (found.id)}
+					{@const place = group.from + i}
+					<li>
+						<button type="button" class="row sc-press sc-press-inset" class:on={place === at} id="{id}-{place}" data-at={place} onpointermove={() => (at = place)} onclick={() => open(found)}>
+							<Icon name={found.icon} />
+							<span class="name"><b>{found.title}</b>{#if found.note}<small>{#if found.noteIcon}<Icon name={found.noteIcon} small />{/if}{found.note}</small>{/if}{#if found.body}<span class="body">{found.body[0]}<mark>{found.body[1]}</mark>{found.body[2]}</span>{/if}</span>
+							{#if found.at}<time>{ago(found.at, language())}</time>{/if}
+						</button>
+					</li>
+				{/each}
+			</ul>
 		{:else}
-			{#if done && !titled.length}<li class="none">{t("common.noMatch")}</li>{/if}
+			{#if !waiting}<p>{t("common.noMatch")}</p>{/if}
 		{/each}
-	</ul>
+	</div>
 </Dialog>
 
 <style>
-	ul {
+	.top {
 		display: flex;
-		flex-direction: column;
-		gap: var(--space-2);
-		height: 50vh;
-		margin: 0;
-		padding: 0;
-		overflow-y: auto;
-		list-style: none;
+		align-items: center;
+		gap: var(--space-8);
+		padding: var(--space-8);
+		border-bottom: var(--stroke-thin) solid var(--color-line);
 	}
-	button {
-		display: flex;
-		flex-direction: column;
-		gap: var(--space-2);
-		width: 100%;
-		padding: var(--space-8) var(--space-12);
-		border: 0;
-		border-radius: var(--radius-control);
+	.scope {
+		flex: none;
+		--height-pick: var(--height-control);
+	}
+	input {
+		flex: 1;
+		min-width: 0;
+		height: var(--height-control);
+		outline: 0;
 		background: transparent;
-		font: var(--text-body);
-		overflow-wrap: anywhere;
+		color: var(--color-text);
+	}
+	input::-webkit-search-cancel-button {
+		display: none;
+	}
+	.choice {
+		display: flex;
+		align-items: center;
+		gap: var(--space-8);
+		width: 100%;
+		min-height: var(--height-row);
+		padding: 0 var(--space-8);
+		border-radius: var(--radius-control);
 		text-align: left;
 	}
-	button:hover {
-		background-image: linear-gradient(var(--color-hover) 0 0);
+	.choice > span {
+		flex: 1;
+	}
+	.choice[aria-checked="true"] {
+		font: var(--text-body-medium);
+	}
+	.found {
+		height: min(56vh, 30rem);
+		padding: var(--space-4) var(--space-8) var(--space-8);
+		overflow-y: auto;
+		scrollbar-width: thin;
+		scrollbar-color: var(--color-line-strong) transparent;
+	}
+	ul {
+		margin: 0;
+		padding: 0;
+		list-style: none;
+	}
+	.row {
+		display: flex;
+		align-items: center;
+		gap: var(--space-10);
+		width: 100%;
+		min-height: var(--height-property);
+		padding: var(--space-6) var(--space-10);
+		border-radius: var(--radius-control);
+		text-align: left;
+	}
+	.on {
+		--press-rest: var(--color-sunken);
+	}
+	.name {
+		display: flex;
+		flex: 1;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 0 var(--space-10);
+		min-width: 0;
+	}
+	b {
+		overflow: hidden;
+		max-width: 100%;
+		font: var(--text-body-medium);
+		text-overflow: ellipsis;
+		white-space: nowrap;
 	}
 	small {
-		display: flex;
-		justify-content: space-between;
-		gap: var(--space-8);
+		display: inline-flex;
+		align-items: center;
+		gap: var(--space-4);
+		color: var(--color-text-faint);
+		font: var(--text-body);
+	}
+	.body {
+		flex: 1 0 100%;
+		overflow: hidden;
 		color: var(--color-text-soft);
-		font: var(--text-caption);
+		text-overflow: ellipsis;
+		white-space: nowrap;
 	}
 	mark {
 		border-radius: var(--radius-small);
-		background: var(--color-accent-soft);
+		background-color: var(--color-accent-soft);
 		color: inherit;
 	}
-	.none {
-		padding: var(--space-24);
+	time {
+		flex: none;
+		color: var(--color-text-faint);
+		font: var(--text-caption);
+		font-variant-numeric: tabular-nums;
+	}
+	p {
+		padding: var(--space-48) var(--space-20);
 		color: var(--color-text-soft);
-		font: var(--text-body);
 		text-align: center;
 	}
 </style>

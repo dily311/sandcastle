@@ -18,11 +18,6 @@
 
 <style>
 	h2 {
-		padding: 0 var(--space-4);
 		font: var(--text-body-strong);
-	}
-	/* Without the button before it, the name begins where the list does. */
-	h2:first-child {
-		padding-left: var(--bleed-icon);
 	}
 </style>

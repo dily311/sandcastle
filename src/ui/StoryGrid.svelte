@@ -39,13 +39,12 @@
 							e.preventDefault();
 							app.router.go({ page: "story", id: story.id });
 						}}>{story.title}</a
-					>
+					>{#if isPinned(story)}<Icon name="pin" small />{/if}
 				</h3>
-				{#if isPinned(story)}<Icon name="pin" small />{/if}
 				{#if menus && !picked}<span class="menu"><StoryCardMenu bind:this={cards[story.id]} {story} /></span>{/if}
 			</div>
 			{#if shape.words}<p>{app.preview(story.id) || t("stories.empty")}</p>{/if}
-			<small>{#if story.id === app.lastStory}<span class="last">{t("stories.last")}</span>{/if}{ago(Number(story.updatedAtMs), language())}</small>
+			<small>{ago(Number(story.updatedAtMs), language())}</small>
 		</li>
 	{/each}
 </ul>
@@ -64,17 +63,19 @@
 		position: relative;
 		min-width: 0;
 	}
-	/* One line each: the picture, the name, the words, and when. */
+	/* One line each: the picture, the name over the words, when, and the menu. The edge of a line is
+	   outside the column, so that what it shows stands where the tools above begin and end. */
 	.list {
 		grid-template-columns: minmax(0, 1fr);
-		gap: var(--space-4);
+		gap: 0;
+		margin: 0 calc(-1 * var(--space-8));
 	}
 	.list li {
 		display: grid;
-		grid-template-columns: var(--size-app) minmax(0, 1fr) auto;
+		grid-template-columns: var(--size-app) minmax(0, 1fr) auto var(--height-control-small);
 		align-items: center;
 		gap: 0 var(--space-12);
-		padding: var(--space-6) var(--space-8);
+		padding: var(--space-8);
 		border-radius: var(--radius-control);
 	}
 	.list li:hover {
@@ -86,16 +87,24 @@
 		border-radius: var(--radius-control);
 	}
 	.list .head {
-		margin-top: 0;
+		display: contents;
+	}
+	.list h3 {
+		grid-column: 2;
 	}
 	.list p {
+		grid-row: 2;
 		grid-column: 2;
 		-webkit-line-clamp: 1;
 		line-clamp: 1;
 	}
 	.list small {
-		grid-row: 1;
+		grid-row: 1 / 3;
 		grid-column: 3;
+	}
+	.list .menu {
+		grid-row: 1 / 3;
+		grid-column: 4;
 	}
 	.picked a::after {
 		outline: var(--stroke-thick) solid var(--color-text);
@@ -127,8 +136,13 @@
 	h3 {
 		flex: 1;
 		min-width: 0;
-		overflow: hidden;
+		display: flex;
+		align-items: center;
+		gap: var(--space-6);
 		font: var(--text-body-medium);
+	}
+	h3 > a {
+		overflow: hidden;
 		text-overflow: ellipsis;
 		white-space: nowrap;
 	}
@@ -149,14 +163,9 @@
 		line-clamp: 2;
 	}
 	small {
-		display: flex;
-		flex-wrap: wrap;
-		gap: 0 var(--space-8);
+		display: block;
 		color: var(--color-text-faint);
 		font: var(--text-caption);
-	}
-	.last {
-		color: var(--color-accent-text);
-		font: var(--text-caption-medium);
+		font-variant-numeric: tabular-nums;
 	}
 </style>

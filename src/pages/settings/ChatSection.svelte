@@ -18,6 +18,11 @@
 
 <Section title={t("settings.chat")}>
 	{#if app.settings}
+		<Group>
+			<LinkRow tab="status" count={app.library.all("status_panel").length} />
+			<LinkRow tab="quick" count={app.library.all("quick_reply").length} />
+			<LinkRow tab="regex" count={app.library.all("regex").length} />
+		</Group>
 		<Group title={t("settings.storyCards")}>
 			<Row label={t("settings.storyCards")} help={t("settings.storyCardsHelp")}><Switch label={t("settings.storyCards")} checked={app.settings.storyCards} onchange={storyCards => app.change({ storyCards })} /></Row>
 			<LinkRow tab="cards" count={app.library.all("story_card").length} />
