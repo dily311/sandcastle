@@ -47,7 +47,7 @@ function paint() {
 	root.dataset.speech = current.speech;
 	root.dataset.names = current.names;
 	// Android draws its status icons over the page.
-	(window as { SandcastleBars?: { setDark(dark: boolean): void } }).SandcastleBars?.setDark(root.dataset.theme.endsWith("-dark"));
+	(window as { SandcastleBars?: { setDark(dark: boolean): void } }).SandcastleBars?.setDark(getComputedStyle(root).colorScheme === "dark");
 }
 export function wearForStory(theme: string | null) {
 	story = theme;

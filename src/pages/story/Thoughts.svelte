@@ -13,8 +13,8 @@
 	};
 </script>
 
-<details>
-	<summary><Icon name="down" small />{title}</summary>
+<details data-part="thoughts">
+	<summary><Icon name="down" small /><span class="title">{title}</span></summary>
 	<p {@attach follow}>{text}</p>
 </details>
 

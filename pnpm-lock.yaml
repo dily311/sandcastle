@@ -38,6 +38,9 @@ importers:
       '@fontsource/nanum-brush-script':
         specifier: ^6.0.0
         version: 6.0.0
+      '@fontsource/nanum-gothic-coding':
+        specifier: ^6.0.0
+        version: 6.0.0
       '@fontsource/nanum-myeongjo':
         specifier: ^6.0.0
         version: 6.0.0
@@ -356,6 +359,9 @@ packages:
 
   '@fontsource/nanum-brush-script@6.0.0':
     resolution: {integrity: sha512-N/0vRf6mmM3I8zpH6Rs0nvK5uUkPVHTbjtq/nAHw0AhUpHp1BA+ydXzEAsa+ARwlvkGXDL/9ZhwfBYdV72KuKw==}
+
+  '@fontsource/nanum-gothic-coding@6.0.0':
+    resolution: {integrity: sha512-rvwoac2qcscYccjzq+AbtFPHSQjuZ3DujWUXc/fjALHcXSig1y9KYTEzwszgBNqnBuw3g/H8+lxDOuu630gAVw==}
 
   '@fontsource/nanum-myeongjo@6.0.0':
     resolution: {integrity: sha512-OKCeJ3LuVOx6vJOt6kMST2LqqOtyjkwMsfNhLjJZoXA/7UJXkl0dgykLXi9IQaCCFHnHR8av16wg3NBVSDgwmA==}
@@ -1318,6 +1324,8 @@ snapshots:
   '@fontsource/mrs-saint-delafield@6.0.0': {}
 
   '@fontsource/nanum-brush-script@6.0.0': {}
+
+  '@fontsource/nanum-gothic-coding@6.0.0': {}
 
   '@fontsource/nanum-myeongjo@6.0.0': {}
 

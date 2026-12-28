@@ -79,7 +79,7 @@
 				{#if menu(section).length}<Menu label={t("chapters.menu", { name: name(section) })} items={menu(section)} />{/if}
 			</div>
 			{#if open}
-				{#if notes.banners[section.seq]}<div class="banner"><Picture sha256={notes.banners[section.seq]} /></div>{/if}
+				{#if notes.banners[section.seq]}<div class="banner"><div data-part="chapter-picture"><Picture sha256={notes.banners[section.seq]} /></div></div>{/if}
 				<ol>
 					{#each entries as entry (entry.seq)}
 						<li>
@@ -184,7 +184,13 @@
 	.banner {
 		padding: var(--space-4) var(--space-8) var(--space-8);
 	}
+	.banner > div {
+		position: relative;
+		overflow: hidden;
+		border-radius: var(--radius-control);
+	}
 	.banner :global(img) {
+		display: block;
 		width: 100%;
 		height: 5rem;
 		border-radius: var(--radius-control);

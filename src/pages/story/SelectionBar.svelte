@@ -64,7 +64,7 @@
 </script>
 
 {#if passage}
-	<div data-selection role="toolbar" aria-label={t("pick.label")} popover="manual" {@attach place}>
+	<div data-part="inverse" data-selection role="toolbar" aria-label={t("pick.label")} popover="manual" {@attach place}>
 		{#if onbookmark}<button type="button" class="sc-press" onpointerdown={e => e.preventDefault()} onclick={() => use(onbookmark)}><Icon name="bookmark" small />{t("entry.bookmark")}</button>{/if}
 		<button type="button" class="sc-press" onpointerdown={e => e.preventDefault()} onclick={() => use(oncard)}><Icon name="card" small />{t("entry.card")}</button>
 		<button type="button" class="sc-press" onpointerdown={e => e.preventDefault()} onclick={() => use(p => oncopy(p.text))}><Icon name="copy" small />{t("entry.copy")}</button>

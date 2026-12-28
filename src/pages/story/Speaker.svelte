@@ -12,12 +12,14 @@
 		name?: string | null;
 		number?: number | null;
 		mine?: boolean;
+		/** What is known about it in one line, for the themes that show it so. */
+		log?: string;
 		marks?: Snippet;
 		tools?: Snippet;
 		foot?: Snippet;
 		children: Snippet;
 	}
-	let { person, name = person?.name, number = null, mine = false, marks, tools, foot, children, ...rest }: Props = $props();
+	let { person, name = person?.name, number = null, mine = false, log = "", marks, tools, foot, children, ...rest }: Props = $props();
 	const app = useApp();
 	const look = $derived(app.settings?.messageLook);
 	const shape = $derived((person?.kind === "persona" ? look?.personaFace : look?.characterFace) ?? "circle");
@@ -27,7 +29,8 @@
 <article data-part="message" data-own={mine || undefined} class:faceless={!face} {...rest}>
 	{#if name || face || tools}
 		<header data-part="message-head">
-			{#if face}<span class="face" data-part="message-face"><Face {...face} size="var(--size-avatar-large)" /></span>{/if}
+			{#if face}<span class="face" data-part="message-face" data-label={name}><Face {...face} size="var(--size-avatar-large)" /></span>{/if}
+			<span class="log" data-part="message-log" data-log={log}></span>
 			{#if name}<b data-part="message-name">{name}</b>{/if}
 			{#if number !== null}<span class="quiet" data-part="message-id" title={t("entry.number", { number: String(number) })}><i>#</i>{number}</span>{/if}
 			<span class="marks" data-part="message-marks">{@render marks?.()}</span>
@@ -68,6 +71,9 @@
 		color: var(--color-text-faint);
 		font: var(--text-caption);
 		font-variant-numeric: tabular-nums;
+	}
+	.log {
+		display: none;
 	}
 	.marks {
 		display: contents;

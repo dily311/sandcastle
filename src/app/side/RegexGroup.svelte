@@ -124,4 +124,7 @@
 		cursor: grab;
 		touch-action: none;
 	}
+	summary small {
+		color: inherit;
+	}
 </style>

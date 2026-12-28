@@ -18,6 +18,7 @@
 	import { createApp, provideApp } from "./state.svelte";
 	import { restoreAppearance, restoreOwnThemes } from "./appearance.svelte";
 	import AppShell from "./AppShell.svelte";
+	import { watchBurst } from "$/lib/design/themes/terminal/burst";
 	import WindowButtons from "./WindowButtons.svelte";
 
 	let { transport }: { transport: TaskTransport } = $props();
@@ -35,6 +36,7 @@
 		app.setRoom(storyId, channel);
 		app.openPanel("phone");
 	}
+	onMount(watchBurst);
 	onMount(() => {
 		void app.tasks.start();
 		const saveFailed = () => showError(t("error.export"), "SAVE_FAILED");

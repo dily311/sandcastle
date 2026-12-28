@@ -294,7 +294,7 @@
 			{#if timeline.live !== null}
 				<Speaker person={writer} aria-label={t("story.writing")} aria-busy="true">
 						{#if timeline.liveThought}<Thoughts text={timeline.liveThought} ms={null} />{/if}
-						{#if timeline.liveNodes}<Rendered nodes={timeline.liveNodes} />{:else if timeline.live}<Markdown text={timeline.live} />{:else if !timeline.liveThought}<p class="waiting" role="status"><span class="sr-only">{t("story.writing")}</span><i></i><i></i><i></i></p>{/if}
+						{#if timeline.liveNodes}<Rendered nodes={timeline.liveNodes} />{:else if timeline.live}<Markdown text={timeline.live} />{:else if !timeline.liveThought}<p class="waiting" data-part="writing" role="status"><span class="sr-only">{t("story.writing")}</span><i></i><i></i><i></i></p>{/if}
 				</Speaker>
 			{:else if timeline.stopped && !reading}
 				{@const { status, error, text, thought, act } = timeline.stopped}

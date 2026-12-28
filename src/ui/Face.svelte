@@ -5,7 +5,7 @@
 	let { person, size = "1.875rem", shape = "rounded" }: { person: Person; size?: string; shape?: Exclude<FaceShapeV1, "none"> } = $props();
 </script>
 
-<span class={shape} style:width={size} style:height={shape === "portrait" ? `calc(${size} * 4 / 3)` : size} style:font-size="calc({size} * 0.45)"><Portrait {person} /></span>
+<span class={shape} data-part="face" style:width={size} style:height={shape === "portrait" ? `calc(${size} * 4 / 3)` : size} style:font-size="calc({size} * 0.45)"><Portrait {person} /></span>
 
 <style>
 	span {

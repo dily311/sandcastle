@@ -36,6 +36,13 @@
 		const whole = Math.round(seconds);
 		return t("entry.minutes", { minutes: String(Math.floor(whole / 60)), seconds: String(whole % 60) });
 	});
+	/** The same facts as below the text, in one line that only breaks between them. */
+	const log = $derived(
+		[written?.model.split("/").at(-1), app.settings?.messageLook.showTime && moment(Number(event.realAtMs), language()), tokens !== null && t("entry.tokens", { count: tokens.toLocaleString(language()) }), took]
+			.filter(fact => typeof fact === "string")
+			.map(fact => fact.replaceAll(" ", "\u00a0"))
+			.join("\u00a0/ "),
+	);
 	let draft = $state("");
 	$effect(() => {
 		if (editing) draft = untrack(() => event.body);
@@ -83,13 +90,13 @@
 		{#if took}<small data-part="message-facts" title={t("entry.tookHelp")}>{took}</small>{/if}
 		{#if translation !== null}<span>{t("entry.translated")}</span>{/if}
 	{/snippet}
-	<Speaker person={actor} {name} {number} {mine} {marks} tools={more} foot={app.settings?.messageLook.showTime || written || tokens !== null || translation !== null ? foot : undefined} class={marked ? "marked" : undefined} data-seq={event.seq} {oncontextmenu}>
+	<Speaker person={actor} {name} {number} {mine} {log} {marks} tools={more} foot={app.settings?.messageLook.showTime || written || tokens !== null || translation !== null ? foot : undefined} class={marked ? "marked" : undefined} data-seq={event.seq} {oncontextmenu}>
 		{#if editing}{@render editor()}
 		{:else}
 			{#if thought}<Thoughts {...thought} />{/if}
 			<div {@attach highlight}>{#if translation !== null}<Markdown text={translation} />{:else if nodes && !addition}<Rendered {nodes} actorId={event.actorId} {answer} {onchoose} />{:else}<Markdown text={stripTags(addition ? `${event.body} ${addition}` : event.body)} />{/if}</div>
 		{/if}
-		{#if pictures.length || drawn.length}<div class="pictures" data-part="images">{#each pictures as sha, i (i)}<Picture sha256={sha} storyId={event.storyId} channel={event.channel} />{/each}{#each drawn as one (one.seq)}<Picture sha256={one.sha256} storyId={event.storyId} channel={event.channel} />{/each}</div>{/if}
+		{#if pictures.length || drawn.length}<div class="pictures" data-part="images">{#each pictures as sha, i (i)}<span><Picture sha256={sha} storyId={event.storyId} channel={event.channel} /></span>{/each}{#each drawn as one (one.seq)}<span><Picture sha256={one.sha256} storyId={event.storyId} channel={event.channel} /></span>{/each}</div>{/if}
 	</Speaker>
 {/if}
 
@@ -162,6 +169,10 @@
 		flex-wrap: wrap;
 		gap: var(--space-8);
 		margin-top: var(--space-10);
+	}
+	.pictures > span {
+		display: inline-flex;
+		max-width: 100%;
 	}
 	.pictures :global(img) {
 		max-width: min(100%, 16rem);

@@ -6,7 +6,7 @@
 
 <div class="stack">
 	{#each toasts as toast (toast.id)}
-		<div class="toast" role={toast.info ? "status" : "alert"}>
+		<div class="toast" data-part="inverse" role={toast.info ? "status" : "alert"}>
 			<div><b>{toast.text}</b>{#if toast.detail}<span>{toast.detail}</span>{/if}</div>
 			<IconButton icon="close" label={t("common.dismiss")} onclick={() => dismiss(toast.id)} />
 		</div>

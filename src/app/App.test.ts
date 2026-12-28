@@ -183,7 +183,7 @@ describe("앱 뼈대", () => {
 		expect(location.hash).toBe("#/settings/theme/gallery");
 		const gallery = await screen.findByRole("radiogroup", { name: "테마" });
 		const looks = () => [...gallery.querySelectorAll<HTMLElement>("[data-theme]")].map(e => e.dataset.theme);
-		await waitFor(() => expect(looks()).toEqual(["butter-dark", "white-dark", "swiss", "watercolor", "wave-dark", "bloom-dark", "garden-dark", "ticket-dark", "dither-cloud", "pixel-dusk", "pixel-dungeon", "kakao-dark"]));
+		await waitFor(() => expect(looks()).toEqual(["butter-dark", "white-dark", "swiss", "watercolor", "wave-dark", "bloom-dark", "garden-dark", "ticket-dark", "dither-cloud", "pixel-dusk", "pixel-dungeon", "terminal", "kakao-dark"]));
 		await fireEvent.click(within(gallery).getByRole("radio", { name: "흰 배경" }));
 		await fireEvent.click(screen.getByRole("button", { name: "뒤로" }));
 		expect(await screen.findByRole("button", { name: "테마: 흰 배경" })).toBeInTheDocument();

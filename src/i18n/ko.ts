@@ -1,4 +1,5 @@
 export const ko = {
+	"theme.terminal": "터미널",
 	"status.place.inline": "인라인",
 	"status.place.inlineHelp": "대화의 마지막 메시지 아래에 상태창을 펼쳐 보여 줍니다.",
 	"sync.usePassphrase": "암호 사용",

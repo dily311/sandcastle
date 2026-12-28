@@ -1,6 +1,7 @@
 import type { ko } from "./ko";
 
 export const en: Record<keyof typeof ko, string> = {
+	"theme.terminal": "Terminal",
 	"status.place.inline": "Inline",
 	"status.place.inlineHelp": "Shown open below the last message.",
 	"sync.usePassphrase": "Use a passphrase",
