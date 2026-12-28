@@ -1,6 +1,8 @@
 import type { ko } from "./ko";
 
 export const en: Record<keyof typeof ko, string> = {
+	"nav.previous": "Previous page",
+	"nav.next": "Next page",
 	"settings.open": "Open",
 	"notify.send": "Send",
 	"entry.model": "Written by {name}",

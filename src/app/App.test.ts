@@ -68,6 +68,37 @@ describe("앱 뼈대", () => {
 		expect(screen.queryByRole("navigation", { name: "화면" })).toBeNull();
 	});
 
+	it("사이드바 윗줄의 버튼으로 찾고, 이전 화면과 다음 화면을 오간다. 접어도 같은 버튼이 있다", async () => {
+		render(App, { transport: createMockTransport() });
+		const button = (name: string) => screen.getByRole("button", { name });
+		await nav();
+		const row = ["왼쪽 사이드바 닫기", "통합검색", "이전 화면", "다음 화면"].map(button);
+		for (const [i, one] of row.slice(1).entries()) expect(row[i].compareDocumentPosition(one)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+		expect(button("이전 화면")).toBeDisabled();
+		expect(button("다음 화면")).toBeDisabled();
+		await list();
+		await fireEvent.click(within(await nav()).getByRole("link", { name: "설정" }));
+		await fireEvent.click(button("이전 화면"));
+		await screen.findByRole("region", { name: "대화" });
+		expect(location.hash).toBe("#/stories");
+		await fireEvent.click(button("왼쪽 사이드바 닫기"));
+		await fireEvent.click(button("다음 화면"));
+		await screen.findByRole("navigation", { name: "설정 목록" });
+		expect(button("다음 화면")).toBeDisabled();
+		// Another way from here leaves nothing ahead.
+		await fireEvent.click(button("이전 화면"));
+		await screen.findByRole("region", { name: "대화" });
+		await fireEvent.click(await screen.findByRole("link", { name: "Bookstore Saturday" }));
+		await screen.findByRole("heading", { level: 1, name: "Bookstore Saturday" });
+		expect(button("다음 화면")).toBeDisabled();
+		await fireEvent.click(button("이전 화면"));
+		await waitFor(() => expect(button("다음 화면")).toBeEnabled());
+		location.hash = "#/phone";
+		await waitFor(() => expect(button("다음 화면")).toBeDisabled());
+		await fireEvent.click(button("통합검색"));
+		expect(await screen.findByRole("dialog", { name: "통합검색" })).toBeInTheDocument();
+	});
+
 	it("폰에서는 서랍으로 열리고, 뒤로 가기는 화면이 아니라 서랍을 닫는다", async () => {
 		setNarrow(true);
 		history.replaceState(null, "", "#/settings");

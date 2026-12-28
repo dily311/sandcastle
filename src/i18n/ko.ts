@@ -1,4 +1,6 @@
 export const ko = {
+	"nav.previous": "이전 화면",
+	"nav.next": "다음 화면",
 	"settings.open": "열기",
 	"notify.send": "보내기",
 	"entry.model": "{name} 모델이 쓴 답변입니다",

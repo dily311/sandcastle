@@ -1,8 +1,8 @@
 <script lang="ts">
 	import { t } from "$/i18n/index.svelte";
 	import Icon from "$/ui/Icon.svelte";
-	import IconButton from "$/ui/IconButton.svelte";
 	import ArtSlot from "./ArtSlot.svelte";
+	import NavButtons from "./NavButtons.svelte";
 	import { href, type Route } from "./router.svelte";
 	import { useApp } from "./state.svelte";
 	import { createToday } from "./today.svelte";
@@ -34,8 +34,7 @@
 <aside aria-label={t("side.left")} data-region="nav">
 	<ArtSlot slot="nav" />
 	<div class="crown" data-tauri-drag-region>
-		<button type="button" class="search sc-press" title="Ctrl+K" onclick={() => app.search()}><Icon name="search" /><span>{t("search.title")}</span></button>
-		<IconButton icon="left" label={t("side.leftClose")} aria-expanded="true" onclick={onclose} />
+		<NavButtons open toggle={onclose} />
 	</div>
 	<nav aria-label={t("nav.label")}>
 		{#each items as { page, icon } (page)}
@@ -60,7 +59,6 @@
 		display: flex;
 		flex: none;
 		align-items: center;
-		gap: var(--space-4);
 		height: var(--height-bar);
 		padding: 0 var(--space-10);
 	}
@@ -68,19 +66,6 @@
 	.crown > :global(button[aria-expanded]) {
 		background-color: transparent;
 		color: var(--color-text-soft);
-	}
-	.search {
-		--press-rest: var(--color-input);
-		--press-ink: var(--color-text-soft);
-		display: flex;
-		flex: 1;
-		align-items: center;
-		gap: var(--space-10);
-		min-width: 0;
-		height: var(--height-control);
-		padding: 0 var(--space-10);
-		border-radius: var(--radius-control);
-		white-space: nowrap;
 	}
 	nav {
 		position: relative;

@@ -108,7 +108,7 @@
   --radius-small: 6px;
   --radius-control: 10px;
   --radius-card: 14px;
-  --radius-main: 18px;
+  --radius-main: 0px;
   --radius-badge: 999px;
   --height-badge: 20px;
   --stroke-main: 0px;
@@ -131,4 +131,15 @@
 /* 입력칸이 놓인 면과 구분되게 */
 [data-theme='butter'] [data-region='main'] {
   --color-input-card: #e6e6e0;
+}
+
+/* 본문은 모서리도 띠도 없이 맨 윗줄까지 한 색으로 이어져요 */
+[data-theme^='butter'] main:has(> [data-region='main']) {
+  background-color: var(--color-main);
+}
+[data-theme^='butter'] main:has(> [data-face='grouped']) {
+  background-color: var(--color-ground);
+}
+[data-theme^='butter'] main > [data-part='strip'] {
+  background: none;
 }

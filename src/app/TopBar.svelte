@@ -2,6 +2,7 @@
 	import type { StoryRecordV1_Serialize as Story } from "$/lib/bindings";
 	import { t, type TextKey } from "$/i18n/index.svelte";
 	import IconButton from "$/ui/IconButton.svelte";
+	import NavButtons from "./NavButtons.svelte";
 	import StatusButton from "./StatusButton.svelte";
 	import { useApp } from "./state.svelte";
 	import { parentOf, type Side } from "./router.svelte";
@@ -27,11 +28,11 @@
 	const inside = $derived(layout.narrow && above !== null);
 </script>
 
-<header class:last class:strip={!story && !layout.narrow} class:over={story} data-region={story ? "header" : "nav"} data-tauri-drag-region>
+<header class:last class:strip={!story && !layout.narrow} class:over={story} data-region={story ? "header" : "nav"} data-part={!story && !layout.narrow ? "strip" : undefined} data-tauri-drag-region>
 	{#if inside}
 		<IconButton icon="back" label={t("nav.back")} onclick={() => router.up(above!)} />
 	{:else if !leftOpen}
-		<IconButton icon="left" label={t("side.leftOpen")} aria-expanded="false" onclick={() => toggle("left")} />
+		<NavButtons open={false} toggle={() => toggle("left")} />
 	{/if}
 	<!-- Hidden where the chapter, the sidebar, or the settings section already shows the name. -->
 	<h1 data-tauri-drag-region><span data-tauri-drag-region class:sr-only={story || !layout.narrow || inside}>{title}</span></h1>

@@ -60,16 +60,29 @@ declare global {
 /** Pages and phone drawers share the browser history, so Android's back button closes a drawer first. */
 export function createRouter() {
 	const entry = (): Entry => ({ depth: 0, ...(history.state as Partial<Entry> | null) });
-	const push = (next: Omit<Entry, "depth">, url?: string) => history.pushState({ ...next, depth: entry().depth + 1 }, "", url);
+	/** Where we are among our own pages, and the farthest one that is still ahead. */
+	let at = $state(entry().depth);
+	let top = $state(entry().depth);
+	const push = (next: Omit<Entry, "depth">, url?: string) => {
+		history.pushState({ ...next, depth: entry().depth + 1 }, "", url);
+		at = top = entry().depth;
+	};
 	const replace = (next: Omit<Entry, "depth">, url?: string) => history.replaceState({ ...next, depth: entry().depth }, "", url);
 	let route = $state.raw(parse(location.hash));
 	let drawer = $state<Side | null>(null);
 	// A drawer does not survive a reload.
-	if (entry().drawer) replace({});
+	if (entry().drawer || !history.state) replace({});
 
 	function sync() {
 		route = parse(location.hash);
 		drawer = entry().drawer ?? null;
+		// An address that was typed leaves nothing ahead of it.
+		if (!history.state) {
+			replace({});
+			top = 0;
+		}
+		at = entry().depth;
+		top = Math.max(top, at);
 	}
 	window.addEventListener("popstate", sync);
 	// The WebView would skip entries made by a swipe, because a swipe is not a press.
@@ -87,6 +100,14 @@ export function createRouter() {
 		get drawer() {
 			return drawer;
 		},
+		get canBack() {
+			return at > 0;
+		},
+		get canForward() {
+			return at < top;
+		},
+		back: () => void window.sandcastleBack?.(),
+		forward: () => history.forward(),
 		go(next: Route) {
 			const url = href(next);
 			// The drawer's entry becomes the new page, so back returns to the page below it.

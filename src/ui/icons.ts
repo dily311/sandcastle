@@ -80,6 +80,8 @@ export const icons = {
 	signal: "signal",
 	battery: "battery",
 	back: "previous",
+	arrowLeft: "arrow-left",
+	arrowRight: "arrow-right",
 	manage: "manage",
 	tree: "tree",
 	database: "database",
