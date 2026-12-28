@@ -33,7 +33,6 @@ const aboutStory = async (item: string) => {
 };
 /** From one section of the settings to another. */
 const setting = async (name: string) => {
-	await fireEvent.click(screen.getByRole("button", { name: "뒤로" }));
 	await fireEvent.click(within(await screen.findByRole("navigation", { name: "설정 목록" })).getByRole("link", { name }));
 };
 
@@ -173,18 +172,28 @@ describe("앱 뼈대", () => {
 		expect(screen.getByRole("button", { name: "테마: 버터" })).toBeInTheDocument();
 	});
 
-	it("설정은 목록부터 보이고, 낱말로 찾아 들어갔다가 뒤로 나온다", async () => {
+	it("데스크톱의 설정은 목록과 내용이 나란히 보이고, 낱말로 찾을 수 있다", async () => {
 		history.replaceState(null, "", "#/settings");
 		render(App, { transport: createMockTransport() });
 		const list = within(await screen.findByRole("navigation", { name: "설정 목록" }));
-		expect(list.getByRole("link", { name: "일반" })).toBeInTheDocument();
+		expect(list.getByRole("link", { name: "일반" })).toHaveAttribute("aria-current", "page");
+		expect(await screen.findByRole("switch", { name: "알림 받기" })).toBeInTheDocument();
+		expect(screen.queryByRole("button", { name: "뒤로" })).toBeNull();
 		await fireEvent.input(screen.getByRole("searchbox", { name: "설정 검색" }), { target: { value: "다크" } });
 		expect(list.queryByRole("link", { name: "일반" })).toBeNull();
 		await fireEvent.click(list.getByRole("link", { name: "테마" }));
 		expect(await screen.findByRole("heading", { level: 2, name: "테마" })).toBeInTheDocument();
-		expect(screen.queryByRole("navigation", { name: "설정 목록" })).toBeNull();
-		await fireEvent.click(screen.getByRole("button", { name: "뒤로" }));
-		expect(await screen.findByRole("navigation", { name: "설정 목록" })).toBeInTheDocument();
+		expect(list.getByRole("link", { name: "테마" })).toHaveAttribute("aria-current", "page");
+	});
+
+	it("테스트용 진단 화면에는 갈 수 없다", async () => {
+		history.replaceState(null, "", "#/diagnostics");
+		render(App, { transport: createMockTransport() });
+		await nav();
+		expect(await screen.findByRole("region", { name: "이어 읽기" })).toBeInTheDocument();
+		await fireEvent.click(within(await nav()).getByRole("link", { name: "설정" }));
+		await screen.findByRole("heading", { level: 2, name: "일반" });
+		expect(screen.queryByText(/진단/)).toBeNull();
 	});
 
 	it("폰의 설정은 목록부터 보이고, 고르면 그 화면만, 뒤로 가면 목록이다", async () => {
@@ -1960,15 +1969,17 @@ describe("앱 뼈대", () => {
 			render(App, { transport });
 			expect(await screen.findByRole("textbox", { name: "전화 통화", hidden: true })).toHaveValue("mine");
 			expect(screen.queryByRole("textbox", { name: "대필", hidden: true })).toBeNull();
-			await fireEvent.click(screen.getByRole("button", { name: "뒤로" }));
-			const list = within(await screen.findByRole("navigation", { name: "설정 목록" }));
-			for (const name of ["이야기", "상태창", "빠른 답장", "메모리", "폰", "번역", "음성", "이미지", "프리셋", "정규식"]) expect(list.getByRole("link", { name })).toBeInTheDocument();
-			await fireEvent.click(list.getByRole("link", { name: "번역" }));
-			expect(await screen.findByRole("switch", { name: "번역" })).toBeInTheDocument();
-			await setting("이야기");
+			const list = within(screen.getByRole("navigation", { name: "설정 목록" }));
+			for (const name of ["대화", "상태창", "빠른 답장", "메모리", "폰", "프리셋", "정규식"]) expect(list.getByRole("link", { name })).toBeInTheDocument();
+			for (const name of ["알림", "번역", "음성", "이미지"]) expect(list.queryByRole("link", { name })).toBeNull();
+			await setting("대화");
+			for (const name of ["번역", "음성", "이미지 생성"]) expect(await screen.findByRole("switch", { name })).toBeInTheDocument();
 			expect(await screen.findByRole("textbox", { name: "대필", hidden: true })).toBeInTheDocument();
 			await fireEvent.click(screen.getByRole("link", { name: /^이야기 카드/ }));
 			expect(await screen.findByRole("heading", { level: 2, name: "이야기 카드" })).toBeInTheDocument();
+			expect(list.getByRole("link", { name: "대화" })).toHaveAttribute("aria-current", "page");
+			await fireEvent.click(screen.getByRole("button", { name: "뒤로" }));
+			expect(await screen.findByRole("heading", { level: 2, name: "대화" })).toBeInTheDocument();
 		});
 	});
 

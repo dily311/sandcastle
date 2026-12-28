@@ -51,7 +51,7 @@
 			</Group>
 			<FontsGroup settings={app.settings} />
 			<MessageLookGroup look={app.settings.messageLook} />
-			<Group title={t("external.title")}>
+			<Group>
 				<Row label={t("external.show")} help={t("external.help")}><Switch label={t("external.show")} checked={app.settings.externalMedia} onchange={externalMedia => app.change({ externalMedia })} /></Row>
 			</Group>
 			<DisguiseGroup />

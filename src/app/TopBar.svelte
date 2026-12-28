@@ -20,7 +20,7 @@
 		const { page } = router.route;
 		if (page === "story") return story?.title ?? "";
 		if (router.route.page === "settings" && router.route.tab) return t(`settings.${router.route.tab}`);
-		return page === "diagnostics" ? "" : t(`nav.${page}` satisfies TextKey);
+		return t(`nav.${page}` satisfies TextKey);
 	});
 	/** The list this page came from, for the pages a phone shows one at a time. */
 	const above = $derived(parentOf(router.route));

@@ -10,7 +10,6 @@
 	import { onMount, untrack } from "svelte";
 	import type { TaskTransport } from "$/lib/ipc/transport";
 	import { t } from "$/i18n/index.svelte";
-	import Button from "$/ui/Button.svelte";
 	import EmptyState from "$/ui/EmptyState.svelte";
 	import Questions from "$/ui/Questions.svelte";
 	import Toasts from "$/ui/Toasts.svelte";
@@ -21,7 +20,7 @@
 	import AppShell from "./AppShell.svelte";
 	import WindowButtons from "./WindowButtons.svelte";
 
-	let { transport, preview = false }: { transport: TaskTransport; preview?: boolean } = $props();
+	let { transport }: { transport: TaskTransport } = $props();
 	restoreOwnThemes();
 	restoreAppearance();
 	const app = provideApp(createApp(untrack(() => transport)));
@@ -74,18 +73,10 @@
 
 <svelte:head><title>Sandcastle</title></svelte:head>
 
-{#if app.router.route.page === "diagnostics"}
-	<div class="diagnostics">
-		<div class="back" data-tauri-drag-region><Button onclick={() => app.router.go({ page: "settings" })}>{t("nav.back")}</Button></div>
-		{#await import("$/dev/Diagnostics.svelte") then { default: Diagnostics }}
-			<Diagnostics {transport} {preview} />
-		{/await}
-	</div>
-{:else if phase?.phase === "initializationFailed"}
+{#if phase?.phase === "initializationFailed"}
 	<main data-tauri-drag-region>
 		<EmptyState title={t("start.failed")} body={t("start.failedBody")}>
 			<code>{phase.code} · {phase.message}</code>
-			<Button onclick={() => app.router.go({ page: "diagnostics" })}>{t("settings.diagnostics")}</Button>
 		</EmptyState>
 	</main>
 {:else if ready}
@@ -108,16 +99,5 @@
 	code {
 		font: var(--text-caption);
 		user-select: text;
-	}
-	.diagnostics {
-		height: 100%;
-		padding: var(--safe-top) var(--safe-right) var(--safe-bottom) var(--safe-left);
-		overflow-y: auto;
-	}
-	.back {
-		padding: var(--space-8);
-	}
-	.back :global(button) {
-		color: var(--color-text);
 	}
 </style>

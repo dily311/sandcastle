@@ -28,6 +28,6 @@ window.addEventListener("unhandledrejection", ev => {
 watchEnvironment();
 const target = document.getElementById("app");
 if (target) {
-	mount(App, { target, props: { transport, preview } });
+	mount(App, { target, props: { transport } });
 }
 document.getElementById("boot-splash")?.remove();
