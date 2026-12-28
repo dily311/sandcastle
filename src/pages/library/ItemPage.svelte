@@ -1,6 +1,7 @@
 <script lang="ts">
 	import type { LibraryItemV1_Serialize as Item } from "$/lib/bindings";
 	import { useApp } from "$/app/state.svelte";
+	import Back from "$/app/Back.svelte";
 	import LoreBook from "$/app/side/LoreBook.svelte";
 	import Panel from "$/app/side/Panel.svelte";
 	import PresetEditor from "$/app/side/PresetEditor.svelte";
@@ -19,14 +20,15 @@
 	import QuickReplyEditor from "./QuickReplyEditor.svelte";
 	import StickerEditor from "./StickerEditor.svelte";
 
-	let { item, items }: { item: Item; items: MenuItem[] } = $props();
+	/** `bare` when it stands beside its list. */
+	let { item, items, bare = false }: { item: Item; items: MenuItem[]; bare?: boolean } = $props();
 	const { library } = useApp();
 	let query = $state("");
 	let adding = $state(false);
 </script>
 
 <article>
-	<header><h2>{item.name}</h2><Menu icon="dots" label={t("stories.menu", { title: item.name })} {items} /></header>
+	<header>{#if !bare}<Back />{/if}<h2>{item.name}</h2><Menu icon="dots" label={t("stories.menu", { title: item.name })} {items} /></header>
 	{#if item.kind === "preset"}
 		<p>{t("side.presetShared")}</p>
 		<div class="sheet"><Panel><PresetEditor preset={item} /></Panel></div>
@@ -46,6 +48,9 @@
 {#if adding}<RegexDialog script={blank()} onsave={script => void library.save(item, { dataJson: JSON.stringify([...scriptsOf(item), script]) })} onclose={() => (adding = false)} />{/if}
 
 <style>
+	header > :global(button:first-child) {
+		margin-left: calc(-1 * var(--bleed-icon));
+	}
 	article {
 		display: flex;
 		flex-direction: column;
@@ -54,10 +59,12 @@
 	header {
 		display: flex;
 		align-items: center;
-		justify-content: space-between;
-		gap: var(--space-12);
+		gap: var(--space-4);
+		min-height: var(--height-bar);
 	}
 	h2 {
+		flex: 1;
+		min-width: 0;
 		overflow: hidden;
 		font: var(--text-page);
 		text-overflow: ellipsis;

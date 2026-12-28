@@ -248,8 +248,10 @@
 	/** Whether the time is worth saying before a block. */
 	const timeOf = (b: number) => {
 		const at = (block: number) => Number(timeline.events[blocks[block].at].atMs);
-		return b === 0 ? !timeline.hasMore : Math.abs(at(b) - at(b - 1)) >= GAP;
+		return b === 0 ? !timeline.hasMore && !headless : Math.abs(at(b) - at(b - 1)) >= GAP;
 	};
+	/** Nothing was parted into chapters, so the story itself has the head. */
+	const headless = $derived(!timeline.hasMore && timeline.events.length > 0 && !timeline.events.some((_, i) => timeline.chaptersAt(i).length) && !timeline.chaptersAt(timeline.events.length).length);
 	const beganAt = (i: number) => {
 		const first = timeline.events[i];
 		return first ? Number(first.atMs) : null;
@@ -264,7 +266,7 @@
 	<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
 	<div class="scroller" class:past={past && !quiet && !backdrop} bind:this={scroller} {onscroll} ontouchstart={() => (touched = true)} onscrollend={() => (touched = false)} onclick={e => quiet && !(e.target as Element).closest("button, a") && (quiet = false)}>
 		<div class="sheet" data-part="sheet" {@attach follow}>
-			{#if blocks.length}{@render chapters(blocks[0].at)}{/if}
+			{#if blocks.length}{#if headless}<ChapterHead {story} seq="0" title={story.title} number={1} at={beganAt(0)} place={timeline.events[0].place} fixed />{:else}{@render chapters(blocks[0].at)}{/if}{/if}
 			<div class="messages" data-part="messages">
 			{#each blocks as { seq, at: i, talk }, b (seq)}
 				{@const event = timeline.events[i]}
@@ -345,7 +347,9 @@
 			<Button onclick={() => (picked = null)}>{t("common.cancel")}</Button>
 			<Button look="danger" disabled={!picked.size} onclick={removePicked}>{t("stories.deleteConfirm")}</Button>
 		</div>
-	{:else if !reading}
+	{:else if reading}
+		<div class="picking"><span>{t("menu.read")}</span><Button onclick={() => app.reading.delete(story.id)}>{t("story.stopReading")}</Button></div>
+	{:else}
 		<div class="below" inert={quiet} {@attach tallAs}><Composer {story} {timeline} {send} pickMany={() => (picked = new SvelteSet())} bind:target /></div>
 	{/if}
 </div>

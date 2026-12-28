@@ -81,6 +81,7 @@
 		background-image: linear-gradient(var(--color-hover) 0 0);
 	}
 	.list li > :global(.cover) {
+		font: var(--text-section);
 		grid-row: 1 / 3;
 		border-radius: var(--radius-control);
 	}

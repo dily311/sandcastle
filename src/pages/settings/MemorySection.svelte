@@ -26,7 +26,7 @@
 	}
 </script>
 
-<Section title={t("settings.memory")} lead={t("settings.memoryLead")}>
+<Section title={t("settings.memory")}>
 	{#if app.settings}
 		<Group>
 			<Row label={t("settings.memorySummaries")} help={t("settings.memoryHelp")}><Switch label={t("settings.memorySummaries")} checked={app.settings.memorySummaries} onchange={memorySummaries => app.change({ memorySummaries })} /></Row>

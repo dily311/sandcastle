@@ -32,7 +32,7 @@
 	}
 </script>
 
-<Section title={t("settings.notifications")} lead={t("settings.notificationsLead")}>
+<Section title={t("settings.notifications")}>
 	{#if now}
 		<Group>
 			<Row label={t("notify.enabled")}><Switch label={t("notify.enabled")} checked={now.enabled} onchange={enabled => change({ enabled })} /></Row>

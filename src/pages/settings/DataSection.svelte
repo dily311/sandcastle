@@ -73,7 +73,7 @@
 	const reset = () => work("restore", "data.resetFailed", () => commands.dataResetAllV1(true));
 </script>
 
-<Section title={t("settings.data")} lead={t("settings.dataLead")}>
+<Section title={t("settings.data")}>
 	<Group title={t("data.backup")}>
 		<Row label={t("data.save")} help={t("data.saveHelp")}><Button disabled={busy !== null} onclick={backup}>{t(busy === "export" ? "data.working" : "data.saveNow")}</Button></Row>
 		<Row label={t("data.lock")} help={t("data.lockHelp")}><TextField bare type="password" autocomplete="new-password" label={t("data.lock")} bind:value={passphrase} /></Row>

@@ -39,6 +39,7 @@
 	let deleting = $state(false);
 	let naming = $state(false);
 	let setting = $state(false);
+	let arranging = $state(false);
 	/** The character a new regex is for. */
 	let adding = $state<string | null>(null);
 
@@ -127,34 +128,14 @@
 			<span aria-hidden="true">{t("story.persona")}</span>
 			<div class="control">
 				<Picker label={t("story.persona")} value={persona?.id ?? ""} options={[...personas.map(p => ({ value: p.id, label: p.name, person: p })), { value: "", label: t("story.nobody") }]} onchange={id => app.setPersona(story.id, id || null)} />
-				<IconButton icon="characters" label={t("side.managePersonas")} onclick={() => app.router.go({ page: "personas" })} />
+				<IconButton icon="plus" label={t("side.managePersonas")} onclick={() => app.router.go({ page: "personas" })} />
 			</div>
 		</div>
 		<div class="row">
-			<span aria-hidden="true">{t("view.title")}</span>
-			<div class="control">
-				<Picker label={t("view.title")} value={telling.view} options={views.filter(v => v !== "characters" || cast.length).map(v => ({ value: v, label: t(`view.${v}`), detail: t(`view.${v}Help`) }))} onchange={view => tell({ view })} />
-			</div>
+			<span aria-hidden="true">{t("side.storySettings")}</span>
+			<div class="control"><button type="button" class="wide sc-pick" aria-label={t("side.storySettings")} onclick={() => (arranging = true)}><span>{t("side.manage")}</span><Icon name="forward" small /></button></div>
 		</div>
-		{#if telling.view !== "characters" && telling.view !== "omniscient"}
-			<div class="row">
-				<span aria-hidden="true">{t("view.focus")}</span>
-				<div class="control">
-					<Picker label={t("view.focus")} value={telling.focus?.id ?? ""} options={[persona, ...cast].filter(p => p !== undefined).map(p => ({ value: p.id, label: p.name, person: p }))} onchange={focusId => tell({ focusId })} />
-				</div>
-			</div>
-		{/if}
-		<div class="row">
-			<span>{t("side.time")}</span>
-			<div class="control"><span>{time}</span><IconButton icon="clock" label={t("clock.title")} onclick={() => (setting = true)} /></div>
-		</div>
-		{#if policy && persona && cast.length}
-			<div class="row">
-				<span aria-hidden="true">{t("life.first")}</span>
-				<div class="control"><Switch label={t("life.first")} checked={policy.enabled} onchange={letWrite} /><Hint label={t("life.aboutFirst")} text={t("life.firstHelp")} /></div>
-			</div>
-			{#if policy.enabled && policy.failing}<p class="note" role="alert">{t("life.failing")}</p><Button onclick={() => letWrite(true)}>{t("life.retry")}</Button>{/if}
-		{/if}
+		{#if policy?.enabled && policy.failing}<p class="note" role="alert">{t("life.failing")}</p><Button onclick={() => letWrite(true)}>{t("life.retry")}</Button>{/if}
 	</section>
 	<hr />
 	<section>
@@ -163,6 +144,8 @@
 			{#snippet add()}<AddCast {story} />{/snippet}
 		</Chips>
 	</section>
+	<hr />
+	<Notes {story} />
 	<hr />
 	<section>
 		<h2>{t("side.lore")}</h2>
@@ -191,8 +174,6 @@
 		</div>
 	</section>
 	<hr />
-	<Notes {story} />
-	<hr />
 	<section>
 		<h2>{t("side.regex")} <small>{t("side.regexActive", { count: String(active) })}</small></h2>
 		{#each regexes as group (group.id)}
@@ -219,6 +200,36 @@
 	<Button look="danger" onclick={() => (deleting = true)}><Icon name="trash" small />{t("side.deleteStory")}</Button>
 </Panel>
 
+{#if arranging}
+	<Dialog title={t("side.storySettings")} onclose={() => (arranging = false)}>
+		<div class="rows">
+			<div class="row">
+				<span aria-hidden="true">{t("view.title")}</span>
+				<div class="control">
+					<Picker label={t("view.title")} value={telling.view} options={views.filter(v => v !== "characters" || cast.length).map(v => ({ value: v, label: t(`view.${v}`), detail: t(`view.${v}Help`) }))} onchange={view => tell({ view })} />
+				</div>
+			</div>
+			{#if telling.view !== "characters" && telling.view !== "omniscient"}
+				<div class="row">
+					<span aria-hidden="true">{t("view.focus")}</span>
+					<div class="control">
+						<Picker label={t("view.focus")} value={telling.focus?.id ?? ""} options={[persona, ...cast].filter(p => p !== undefined).map(p => ({ value: p.id, label: p.name, person: p }))} onchange={focusId => tell({ focusId })} />
+					</div>
+				</div>
+			{/if}
+			<div class="row">
+				<span>{t("side.time")}</span>
+				<div class="control"><span>{time}</span><IconButton icon="clock" label={t("clock.title")} onclick={() => (setting = true)} /></div>
+			</div>
+			{#if policy && persona && cast.length}
+				<div class="row">
+					<span aria-hidden="true">{t("life.first")}</span>
+					<div class="control"><Switch label={t("life.first")} checked={policy.enabled} onchange={letWrite} /><Hint label={t("life.aboutFirst")} text={t("life.firstHelp")} /></div>
+				</div>
+			{/if}
+		</div>
+	</Dialog>
+{/if}
 {#if setting}<ClockDialog {story} onclose={() => (setting = false)} />{/if}
 {#if naming && choice}
 	<Dialog title={t("providers.addModel")} onclose={() => (naming = false)}>
@@ -232,6 +243,41 @@
 {/if}
 
 <style>
+	.wide {
+		display: flex;
+		align-items: center;
+		min-height: var(--height-property);
+		padding: 0 var(--space-10);
+		border-radius: var(--radius-control);
+	}
+	.wide > span {
+		flex: 1;
+		text-align: left;
+	}
+	.rows {
+		display: flex;
+		flex-direction: column;
+		gap: var(--space-8);
+	}
+	.rows .row {
+		display: grid;
+		grid-template-columns: var(--width-label) minmax(0, 1fr);
+		align-items: center;
+		gap: var(--space-8);
+		min-height: var(--height-property);
+	}
+	.rows .control {
+		display: flex;
+		align-items: center;
+		gap: var(--space-4);
+	}
+	.rows .control > :global(:first-child) {
+		flex: 1;
+		min-width: 0;
+	}
+	.rows .control > :global([role="switch"]) {
+		flex: none;
+	}
 	.books {
 		display: flex;
 		flex-direction: column;

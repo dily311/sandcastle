@@ -5,11 +5,13 @@
 	import ArtSlot from "./ArtSlot.svelte";
 	import { href, type Route } from "./router.svelte";
 	import { useApp } from "./state.svelte";
+	import { createToday } from "./today.svelte";
 
 	/** Only the menu. The room below it belongs to the drawing of the theme. */
 	let { onclose }: { onclose: () => void } = $props();
 	const app = useApp();
 	const { router } = app;
+	const today = createToday(app, () => app.dailyOf(app.phoneHolder?.id));
 	const items = [
 		{ page: "home", icon: "home" },
 		{ page: "characters", icon: "characters" },
@@ -37,7 +39,7 @@
 	</div>
 	<nav aria-label={t("nav.label")}>
 		{#each items as { page, icon } (page)}
-			<a class="sc-press sc-press-inset" href={href({ page })} aria-current={current === page ? "page" : undefined} onclick={e => follow(e, { page })}><Icon name={icon} />{t(`nav.${page}`)}</a>
+			<a class="sc-press sc-press-inset" href={href({ page })} aria-current={current === page ? "page" : undefined} onclick={e => follow(e, { page })}><Icon name={icon} />{t(`nav.${page}`)}{#if page === "phone" && today.unread}<small class="unread" aria-label={t("phone.unread", { count: String(today.unread) })}>{today.unread}</small>{/if}</a>
 		{/each}
 	</nav>
 </aside>
@@ -95,6 +97,19 @@
 		min-height: var(--height-row);
 		padding: 0 var(--space-10);
 		border-radius: var(--radius-control);
+	}
+	.unread {
+		display: grid;
+		place-items: center;
+		min-width: var(--size-avatar-small);
+		height: var(--size-avatar-small);
+		margin-right: calc(-1 * var(--space-6));
+		margin-left: auto;
+		padding: 0 var(--space-6);
+		border-radius: var(--radius-round);
+		background-color: var(--color-accent);
+		color: var(--color-on-accent);
+		font: var(--text-caption-strong);
 	}
 	a[aria-current] {
 		font: var(--text-body-medium);

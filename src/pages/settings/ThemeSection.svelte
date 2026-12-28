@@ -69,7 +69,7 @@
 {#if editing}
 	{#key editing.id}<ThemePage item={editing} />{/key}
 {:else}
-	<Section title={t("settings.theme")} lead={t("settings.themeLead")}>
+	<Section title={t("settings.theme")}>
 		{#if app.settings}
 			<Group>
 				<Row label={t("settings.mode")} help={t("settings.modeHelp")}>

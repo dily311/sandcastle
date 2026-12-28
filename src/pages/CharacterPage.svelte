@@ -4,12 +4,16 @@
 	import { useApp } from "$/app/state.svelte";
 	import { language, t } from "$/i18n/index.svelte";
 	import Button from "$/ui/Button.svelte";
+	import Back from "$/app/Back.svelte";
+	import Contents from "$/ui/Contents.svelte";
+	import Heading from "$/ui/Heading.svelte";
+	import Page from "$/ui/Page.svelte";
 	import Dialog from "$/ui/Dialog.svelte";
 	import Face from "$/ui/Face.svelte";
 	import Icon from "$/ui/Icon.svelte";
 	import IconButton from "$/ui/IconButton.svelte";
 	import Markdown from "$/ui/Markdown.svelte";
-	import Menu from "$/ui/Menu.svelte";
+	import Menu, { type MenuItem } from "$/ui/Menu.svelte";
 	import Picture from "$/ui/Picture.svelte";
 	import Portrait from "$/ui/Portrait.svelte";
 	import StoryGrid from "$/ui/StoryGrid.svelte";
@@ -32,9 +36,37 @@
 	const LONG = 400;
 	let whole = $state(false);
 	let greeting = $state(0);
-	let shown = $state<{ sha256: string; label: string } | null>(null);
-	let deleting = $state(false);
 	let busy = $state(false);
+	/** Everything there is to see of them. The first is the face. */
+	const pictures = $derived([
+		{ sha256: assets.avatar, label: person.name },
+		...(assets.background ? [{ sha256: assets.background, label: t("pictures.background", { name: person.name }) }] : []),
+		...assets.expressions.map(one => ({ sha256: one.blobSha256, label: one.label })),
+	]);
+	const THUMBS = 5;
+	let at = $state(0);
+	const now = $derived(pictures[at] ?? pictures[0]);
+	let gallery = $state(false);
+	const first = $derived(stories.reduce((least, s) => Math.min(least, Number(s.createdAtMs)), Infinity));
+	const day = (ms: number) => new Date(ms).toLocaleDateString(language(), { dateStyle: "medium" });
+	const facts = $derived([
+		...(stories.length
+			? [
+					[t("nav.stories"), String(stories.length)],
+					[t("people.firstMet"), day(first)],
+					[t("people.lastTalk"), ago(Number(last.updatedAtMs), language())],
+				]
+			: []),
+		...(tagsOf(person).length ? [[t("people.tags"), tagsOf(person).join(", ")]] : []),
+	]);
+	const titles = $derived([greetings.length && t("card.greetings"), stories.length && t("people.stories"), cast.length && t("host.cast"), assets.expressions.length && t("people.expressions")].filter(x => typeof x === "string"));
+	const items = $derived<MenuItem[]>([
+		...(last ? [{ label: t("people.startNew"), icon: "plus" as const, disabled: busy, run: () => void start(0) }] : []),
+		...(cast.length ? [] : [{ label: t("people.write"), icon: "chat" as const, run: () => void app.writeTo(person.id) }]),
+		...personMenu(app, person, () => (deleting = true)).slice(1),
+	]);
+	let shown = $state<{ sha256: string | null; label: string } | null>(null);
+	let deleting = $state(false);
 	async function start(from: number) {
 		busy = true;
 		await app.startWith(person, from);
@@ -43,213 +75,231 @@
 	const edit = () => app.router.go({ page: "characters", id: person.id, edit: true });
 </script>
 
-<article>
-	{#if assets.background}<div class="banner"><Picture sha256={assets.background} /></div>{/if}
-	<header>
-		<div class="portrait"><Portrait {person} /></div>
-		<div class="head">
-			<div class="title">
-				<h2>{person.name}</h2>
-				<IconButton icon="heart" label={t(isFavorite(person) ? "people.unfavorite" : "people.favorite")} aria-pressed={isFavorite(person)} onclick={() => app.favor(person.id, !isFavorite(person))} />
-				<IconButton icon="edit" label={t("people.edit")} onclick={edit} />
-				<Menu icon="dots" label={t("stories.menu", { title: person.name })} items={personMenu(app, person, () => (deleting = true)).slice(1)} />
+<Page>
+	<div class="bar"><Back /></div>
+	<div class="top">
+		<button type="button" class="picture" aria-label={t("pictures.open", { name: now.label })} onclick={() => now.sha256 && (shown = now)}>{#if now.sha256 && at}<Picture sha256={now.sha256} />{:else}<Portrait {person} />{/if}</button>
+		{#if pictures.length > 1}
+			<div class="thumbs">
+				{#each pictures.slice(0, pictures.length > THUMBS ? THUMBS - 1 : THUMBS) as one, i (i)}{@render thumb(one, i)}{/each}
+				{#if pictures.length > THUMBS}<button type="button" class="thumb more sc-press" aria-label={t("people.gallery")} onclick={() => (gallery = true)}>+{pictures.length - THUMBS + 1}</button>{/if}
 			</div>
-			{#if tagsOf(person).length}<p class="tags">{#each tagsOf(person) as tag, i (i)}<span>{tag}</span>{/each}</p>{/if}
-			{#if last}<p class="note">{t("people.lastMet", { count: String(stories.length), time: ago(Number(last.updatedAtMs), language()) })}</p>{/if}
+		{/if}
+		<div class="intro">
+			<div class="who">
+			<h2>{person.name}</h2>
+			{#if facts.length}<dl>{#each facts as [name, value] (name)}<div><dt>{name}</dt><dd>{value}</dd></div>{/each}</dl>{/if}
+			</div>
+			<div class="words">
+			{#if about}
+				<div class="about" class:folded={about.length > LONG && !whole}><Markdown text={about} /></div>
+				{#if about.length > LONG}<div><Button onclick={() => (whole = !whole)}>{t(whole ? "people.less" : "people.more")}</Button></div>{/if}
+			{:else}<p class="note">{t("people.noAbout")}</p>{/if}
+			</div>
 			<div class="actions">
-				{#if last}<Button look="primary" onclick={() => app.router.go({ page: "story", id: last.id })}><Icon name="stories" small />{t("people.goOn")}</Button>{/if}
-				<Button look={last ? undefined : "primary"} disabled={busy} onclick={() => start(0)}><Icon name="plus" small />{t(last ? "people.startNew" : "people.start")}</Button>
-				{#if !cast.length}<Button onclick={() => app.writeTo(person.id)}><Icon name="chat" small />{t("people.write")}</Button>{/if}
+				<span class="go">
+					{#if last}<Button look="primary" onclick={() => app.router.go({ page: "story", id: last.id })}><Icon name="send" />{t("people.goOn")}</Button>
+					{:else}<Button look="primary" disabled={busy} onclick={() => start(0)}><Icon name="send" />{t("people.start")}</Button>{/if}
+				</span>
+				<Button onclick={edit}>{t("people.edit")}</Button>
+				<IconButton icon="heart" label={t(isFavorite(person) ? "people.unfavorite" : "people.favorite")} aria-pressed={isFavorite(person)} onclick={() => app.favor(person.id, !isFavorite(person))} />
+				<Menu icon="dots" label={t("stories.menu", { title: person.name })} {items} />
 			</div>
 		</div>
-	</header>
-	<section>
-		<h3>{t("people.about")}</h3>
-		{#if about}
-			<div class="about" class:folded={about.length > LONG && !whole}><Markdown text={about} /></div>
-			{#if about.length > LONG}<div><Button onclick={() => (whole = !whole)}>{t(whole ? "people.less" : "people.more")}</Button></div>{/if}
-		{:else}
-			<p class="note">{t("people.noAbout")}</p>
-			<div><Button onclick={edit}><Icon name="edit" small />{t("people.edit")}</Button></div>
-		{/if}
-	</section>
-	{#if cast.length}
-		<section>
-			<h3>{t("host.cast")}</h3>
-			<div class="cast">{#each cast as one (one.id)}<Button onclick={() => app.router.go({ page: "characters", id: one.id, edit: true })}><Face person={one} size="1.5rem" />{one.name}</Button>{/each}</div>
-		</section>
+	</div>
+	{#if titles.length}
+		<Contents label={t("side.chapters")} {titles}>
+			{#if greetings.length}
+				<section aria-label={t("card.greetings")}>
+					<Heading title={t("card.greetings")} count={greetings.length}>
+						{#if greetings.length > 1}
+							<span class="turn"><IconButton icon="back" label={t("people.previousGreeting")} disabled={greeting === 0} onclick={() => greeting--} /><IconButton icon="forward" label={t("people.nextGreeting")} disabled={greeting === greetings.length - 1} onclick={() => greeting++} /></span>
+						{/if}
+					</Heading>
+					<div class="greeting"><Markdown text={greetings[greeting]} /></div>
+					<div><Button disabled={busy} onclick={() => start(greeting)}>{t("people.startHere")}</Button></div>
+				</section>
+			{/if}
+			{#if stories.length}
+				<section aria-label={t("people.stories")}>
+					<Heading title={t("people.stories")} count={stories.length} />
+					<StoryGrid {stories} shape={{ layout: "list", size: "medium", words: true }} />
+				</section>
+			{/if}
+			{#if cast.length}
+				<section aria-label={t("host.cast")}>
+					<Heading title={t("host.cast")} count={cast.length} />
+					<div class="cast">{#each cast as one (one.id)}<button type="button" onclick={() => app.router.go({ page: "characters", id: one.id, edit: true })}><span><Portrait person={one} /></span><b>{one.name}</b></button>{/each}</div>
+				</section>
+			{/if}
+			{#if assets.expressions.length}
+				<section aria-label={t("people.expressions")}>
+					<Heading title={t("people.expressions")} count={assets.expressions.length} />
+					<ul>
+						{#each assets.expressions as one (one.label)}
+							<li><button type="button" aria-label={t("pictures.open", { name: one.label })} onclick={() => (shown = { sha256: one.blobSha256, label: one.label })}><Picture sha256={one.blobSha256} /></button><small>{one.label}</small></li>
+						{/each}
+					</ul>
+				</section>
+			{/if}
+		</Contents>
 	{/if}
-	{#if greetings.length}
-		<section>
-			<div class="line">
-				<h3>{t("card.greetings")}</h3>
-				{#if greetings.length > 1}
-					<span><IconButton icon="back" label={t("people.previousGreeting")} disabled={greeting === 0} onclick={() => greeting--} />{greeting + 1} / {greetings.length}<IconButton icon="forward" label={t("people.nextGreeting")} disabled={greeting === greetings.length - 1} onclick={() => greeting++} /></span>
-				{/if}
-			</div>
-			<div class="greeting"><Markdown text={greetings[greeting]} /></div>
-			<div><Button disabled={busy} onclick={() => start(greeting)}>{t("people.startHere")}</Button></div>
-		</section>
-	{/if}
-	{#if stories.length}
-		<section>
-			<h3>{t("people.stories")}</h3>
-			<StoryGrid {stories} />
-		</section>
-	{/if}
-	{#if assets.expressions.length}
-		<section>
-			<h3>{t("people.expressions")}</h3>
-			<ul>
-				{#each assets.expressions as one (one.label)}
-					<li><button type="button" aria-label={t("pictures.open", { name: one.label })} onclick={() => (shown = { sha256: one.blobSha256, label: one.label })}><Picture sha256={one.blobSha256} /></button><small>{one.label}</small></li>
-				{/each}
-			</ul>
-		</section>
-	{/if}
-</article>
+</Page>
 
-{#if shown}<Dialog title={shown.label} onclose={() => (shown = null)}><div class="big"><Picture sha256={shown.sha256} /></div></Dialog>{/if}
+{#snippet thumb(one: { sha256: string | null; label: string }, i: number)}
+	<button type="button" class="thumb" class:on={i === at} aria-label={t("people.show", { name: one.label })} aria-pressed={i === at} onclick={() => ((at = i), (gallery = false))}>{#if one.sha256}<Picture sha256={one.sha256} />{:else}<Portrait {person} />{/if}</button>
+{/snippet}
+{#if gallery}<Dialog title={t("people.gallery")} onclose={() => (gallery = false)}><div class="gallery">{#each pictures as one, i (i)}{@render thumb(one, i)}{/each}</div></Dialog>{/if}
+{#if shown?.sha256}<Dialog title={shown.label} onclose={() => (shown = null)}><div class="big"><Picture sha256={shown.sha256} /></div></Dialog>{/if}
 {#if deleting}<DeletePersonDialog {person} ondeleted={() => app.router.up({ page: "characters" })} onclose={() => (deleting = false)} />{/if}
 
 <style>
-	article {
-		display: flex;
-		flex-direction: column;
-		gap: var(--space-24);
-		width: 100%;
-		max-width: calc(var(--width-form) + var(--space-page) * 2);
-		margin: 0 auto;
-		padding: var(--space-12) var(--space-page) var(--space-32);
-	}
-	.banner :global(img) {
-		width: 100%;
-		height: 12rem;
-		border-radius: var(--radius-card);
-		object-fit: cover;
-	}
-	header {
-		display: flex;
-		gap: var(--space-20);
-	}
-	.portrait {
-		flex-shrink: 0;
-		align-self: flex-start;
-		width: 11rem;
-		aspect-ratio: var(--ratio-portrait);
-		overflow: hidden;
-		border-radius: var(--radius-card);
-		background: var(--color-card);
-		font: var(--text-title);
-	}
-	.head {
-		display: flex;
-		flex: 1;
-		flex-direction: column;
-		gap: var(--space-12);
-		min-width: 0;
-	}
-	.title,
-	.line,
-	.line span {
+	.bar {
 		display: flex;
 		align-items: center;
+		margin-left: calc(-1 * var(--bleed-icon));
 	}
-	.line {
-		justify-content: space-between;
+	.top {
+		display: grid;
+		grid-template: "picture intro" auto "thumbs intro" 1fr / var(--width-portrait) minmax(0, 1fr);
+		gap: var(--space-8) var(--space-48);
+		padding: var(--space-4) 0 var(--space-48);
 	}
-	.line span {
-		color: var(--color-text-soft);
-		font: var(--text-body);
-		font-variant-numeric: tabular-nums;
+	.picture {
+		grid-area: picture;
+		width: 100%;
+		overflow: hidden;
+		border-radius: var(--radius-card);
+		font: var(--text-title);
+		aspect-ratio: var(--ratio-portrait);
 	}
-	.line :global(button:disabled) {
-		opacity: var(--opacity-off);
+	.top :global(img),
+	.gallery :global(img) {
+		width: 100%;
+		height: 100%;
+		object-fit: cover;
 	}
-	.title :global([aria-pressed="true"]) {
-		color: var(--color-red-text);
+	.thumbs {
+		display: grid;
+		grid-area: thumbs;
+		grid-template-columns: repeat(5, minmax(0, 1fr));
+		align-self: start;
+		gap: var(--space-8);
 	}
-	h2 {
-		flex: 1;
+	.thumb {
+		overflow: hidden;
+		border-radius: var(--radius-control);
+		aspect-ratio: 1;
+	}
+	.on {
+		outline: var(--stroke-thick) solid var(--color-text);
+		outline-offset: var(--stroke-thick);
+	}
+	.more {
+		--press-rest: var(--color-sunken);
+		display: grid;
+		place-items: center;
+		font: var(--text-body-medium);
+	}
+	.gallery {
+		display: grid;
+		grid-template-columns: repeat(auto-fill, minmax(var(--width-tile-small), 1fr));
+		gap: var(--space-12);
+		padding: var(--space-4);
+	}
+	.intro {
+		display: flex;
+		flex-direction: column;
+		grid-area: intro;
+		gap: var(--space-20);
 		min-width: 0;
+	}
+
+	h2 {
 		font: var(--text-page);
 		overflow-wrap: anywhere;
 	}
-	h3 {
-		font: var(--text-section);
+	dl {
+		margin: var(--space-12) 0 0;
 	}
-	.tags {
+	dl div {
 		display: flex;
-		flex-wrap: wrap;
-		gap: var(--space-4);
+		gap: var(--space-10);
+		padding: var(--space-4) 0;
 	}
-	.tags span {
-		padding: var(--space-2) var(--space-8);
-		border-radius: var(--radius-small);
-		background-color: var(--color-scope-global);
-		color: var(--color-on-scope-global);
-		font: var(--text-caption-medium);
+	dt {
+		flex: 0 0 var(--width-label);
+		color: var(--color-text-faint);
 	}
-	.cast {
-		display: flex;
-		flex-wrap: wrap;
-		gap: var(--space-8);
+	dd {
+		margin: 0;
 	}
-	.note {
-		color: var(--color-text-soft);
-		font: var(--text-body);
+	.who {
+		grid-area: who;
+		min-width: 0;
+	}
+	.words {
+		grid-area: words;
 	}
 	.actions {
+		--height-control: var(--height-button);
 		display: flex;
-		flex-wrap: wrap;
-		align-items: flex-end;
+		align-items: center;
 		gap: var(--space-8);
-		margin-top: auto;
+		max-width: calc(var(--width-popover) + var(--space-64) * 2);
 	}
-	section {
+	.go {
+		display: grid;
+		flex: 1;
+	}
+	.actions :global([aria-pressed="true"]) {
+		background-color: transparent;
+		color: var(--color-red-text);
+	}
+	.turn {
 		display: flex;
-		flex-direction: column;
-		gap: var(--space-12);
+		margin-right: calc(-1 * var(--bleed-icon));
+	}
+	.note,
+	small {
+		color: var(--color-text-soft);
 	}
 	.about,
 	.greeting {
+		font: var(--text-story);
 		overflow-wrap: anywhere;
 		user-select: text;
+	}
+	.greeting {
+		margin-bottom: var(--space-12);
 	}
 	.folded {
 		max-height: 11rem;
 		overflow: hidden;
 		mask-image: linear-gradient(black 60%, transparent);
 	}
-	.greeting {
-		max-height: 18rem;
-		padding: var(--space-16);
-		overflow-y: auto;
-		border-radius: var(--radius-card);
-		background-color: var(--color-card);
-		--color-input: var(--color-input-card);
-	}
+	.cast,
 	ul {
 		display: grid;
-		grid-template-columns: repeat(auto-fill, minmax(6.5rem, 1fr));
-		gap: var(--space-12);
+		grid-template-columns: repeat(auto-fill, minmax(var(--width-tile-small), 1fr));
+		gap: var(--space-16) var(--space-12);
 		margin: 0;
 		padding: 0;
 		list-style: none;
 	}
-	li {
-		display: flex;
-		flex-direction: column;
-		gap: var(--space-4);
-		min-width: 0;
-		text-align: center;
+	.cast button {
+		text-align: left;
+	}
+	.cast span,
+	li button {
+		display: block;
+		width: 100%;
+		overflow: hidden;
+		border-radius: var(--radius-card);
+		background-color: var(--color-card);
+		aspect-ratio: var(--ratio-portrait);
 	}
 	li button {
-		padding: 0;
-		overflow: hidden;
-		border: 0;
-		border-radius: var(--radius-control);
-		background: var(--color-card);
 		aspect-ratio: 1;
 	}
 	li :global(img) {
@@ -258,12 +308,19 @@
 		object-fit: cover;
 		object-position: top;
 	}
+	.cast b,
 	small {
+		display: block;
+		margin-top: var(--space-6);
 		overflow: hidden;
-		color: var(--color-text-soft);
-		font: var(--text-caption);
 		text-overflow: ellipsis;
 		white-space: nowrap;
+	}
+	.cast b {
+		font: var(--text-body-medium);
+	}
+	small {
+		font: var(--text-caption);
 	}
 	.big :global(img) {
 		max-width: 100%;
@@ -271,17 +328,20 @@
 		margin: 0 auto;
 		border-radius: var(--radius-control);
 	}
-	@media (max-width: 900px) {
-		article {
-			gap: var(--space-20);
-			padding: var(--space-8) var(--space-16) var(--space-24);
-		}
-		.portrait {
-			width: 7.5rem;
-		}
-		header {
-			flex-wrap: wrap;
-			gap: var(--space-16);
-		}
+	:global(:root[data-size="large"]) .top {
+		grid-template-columns: 2fr 3fr;
+		column-gap: var(--space-24);
+	}
+	:global(:root:is([data-size="small"], [data-size="medium"])) .top {
+		grid-template: "picture who" auto "thumbs thumbs" auto "words words" auto "go go" auto / 2fr 3fr;
+		gap: var(--space-12) var(--space-16);
+		padding-bottom: var(--space-24);
+	}
+	:global(:root:is([data-size="small"], [data-size="medium"])) .intro {
+		display: contents;
+	}
+	:global(:root:is([data-size="small"], [data-size="medium"])) .actions {
+		grid-area: go;
+		max-width: none;
 	}
 </style>

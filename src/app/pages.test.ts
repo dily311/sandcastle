@@ -22,7 +22,7 @@ async function open(hash: string, transport = createMockTransport()) {
 	const press = async (name: string | RegExp) => fireEvent.click(await main.findByRole("button", { name }));
 	const choose = async (menu: string, ...items: string[]) => {
 		await press(menu);
-		for (const name of items) await fireEvent.click(await main.findByRole(/^(카드로|목록으로)/.test(name) ? "menuitemradio" : "menuitem", { name }));
+		for (const name of items) await fireEvent.click(await main.findByRole("menuitem", { name }));
 	};
 	return { transport, main, press, choose };
 }
@@ -30,12 +30,13 @@ const saved = { timeout: 2000 };
 
 describe("라이브러리의 글", () => {
 	it("문서를 쓰면 저절로 저장되고, 내용으로도 찾는다", async () => {
-		const { transport, main, press } = await open("#/library");
-		await fireEvent.click(await main.findByRole("radio", { name: "문서" }));
-		await press("새로 만들기");
+		const { transport, main, press, choose } = await open("#/library");
+		await fireEvent.click(await main.findByRole("tab", { name: "문서" }));
+		await choose("항목 추가", "새로 만들기");
 		await fireEvent.input(await main.findByRole("textbox", { name: "내용" }), { target: { value: "항구의 등대는 밤 열 시에 꺼진다." } });
 		await waitFor(async () => expect(JSON.parse((await transport.commands.libraryListV1("document", false))[0].dataJson).text).toContain("등대"), saved);
 		location.hash = "#/library";
+		await press("검색");
 		await fireEvent.input(await main.findByRole("searchbox"), { target: { value: "등대는" } });
 		expect(within(main.getByRole("list", { name: "문서" })).getByText("새 문서")).toBeInTheDocument();
 	});
@@ -57,13 +58,13 @@ describe("라이브러리의 글", () => {
 	});
 
 	it("파일에서 가져온 스크립트는 꺼진 채 들어온다", async () => {
-		const { transport, main, press } = await open("#/library");
-		await fireEvent.click(await main.findByRole("radio", { name: "유저 스크립트" }));
+		const { transport, main, choose } = await open("#/library");
+		await fireEvent.click(await main.findByRole("tab", { name: "유저 스크립트" }));
 		vi.spyOn(HTMLInputElement.prototype, "click").mockImplementationOnce(function (this: HTMLInputElement) {
 			Object.defineProperty(this, "files", { value: [new File(['{"code":"/echo 안녕","about":"인사"}'], "인사.json")] });
 			this.onchange?.(new Event("change"));
 		});
-		await press("파일에서 가져오기…");
+		await choose("항목 추가", "파일에서 가져오기…");
 		await waitFor(async () => {
 			const [item] = await transport.commands.libraryListV1("user_script", false);
 			expect(item).toMatchObject({ name: "인사", enabled: false });
@@ -73,8 +74,8 @@ describe("라이브러리의 글", () => {
 
 	it("월드인포는 메뉴에 따로 있고 라이브러리에는 없다", async () => {
 		const { main } = await open("#/library");
-		await main.findByRole("radio", { name: "프리셋" });
-		expect(main.queryByRole("radio", { name: "월드인포" })).toBeNull();
+		await main.findByRole("tab", { name: "이미지" });
+		expect(main.getAllByRole("tab").map(tab => tab.textContent?.trim())).toEqual(["이미지", "문서", "유저 스크립트"]);
 		await fireEvent.click(within(screen.getByRole("navigation", { name: "화면" })).getByRole("link", { name: "월드인포" }));
 		expect(await main.findByRole("list", { name: "월드인포" })).toBeInTheDocument();
 	});
@@ -83,22 +84,22 @@ describe("라이브러리의 글", () => {
 describe("목록 모양", () => {
 	it("카드와 목록을 바꾸면 다시 열어도 그대로다", async () => {
 		const first = await open("#/stories");
-		await first.choose("목록 모양", "목록으로 보기");
+		await first.press("목록으로 보기");
 		const grid = async (main: typeof first.main) => (await main.findByRole("link", { name: "Bookstore Saturday" })).closest("ul")!;
 		expect(await grid(first.main)).toHaveClass("list");
 		cleanup();
 		const again = await open("#/stories");
 		expect(await grid(again.main)).toHaveClass("list");
-		await again.choose("목록 모양", "카드로 보기");
+		await again.press("카드로 보기");
 		expect(await grid(again.main)).toHaveClass("cards");
 	});
 
 	it("여러 이야기를 골라 한 번 묻고 지운다. 고르는 동안에는 열리지 않는다", async () => {
 		const transport = createMockTransport();
 		for (const title of ["하나", "둘", "셋"]) await transport.commands.storyCreateV1({ title, personaId: null, clockDriver: "manual", initialClockAtMs: "0" });
-		const { main, press, choose } = await open("#/stories", transport);
+		const { main, press } = await open("#/stories", transport);
 		await main.findByRole("link", { name: "하나" });
-		await choose("목록 모양", "여러 개 선택");
+		await press("여러 개 선택");
 		for (const name of ["하나", "둘"]) await fireEvent.click(await main.findByRole("button", { name }));
 		expect(location.hash).toBe("#/stories");
 		expect(main.getByRole("status")).toHaveTextContent("2");

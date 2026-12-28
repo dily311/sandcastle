@@ -1,24 +1,37 @@
 <script lang="ts">
 	import type { Snippet } from "svelte";
+	import { t } from "$/i18n/index.svelte";
+	import IconButton from "./IconButton.svelte";
 	import { opened } from "./overlays";
 
 	let { title, wide = false, full = false, onclose, children }: { title: string; wide?: boolean; full?: boolean; onclose: () => void; children: Snippet } = $props();
 	const id = $props.id();
+	let dialog = $state<HTMLDialogElement>();
 
 	function open(element: HTMLDialogElement) {
 		element.showModal();
+		// The first thing to do in it, not the button that closes it.
+		if (!element.querySelector("[autofocus]")) element.querySelector<HTMLElement>(".body > :not(header) :is(input, textarea, select, button):enabled, .body > :is(input, textarea, select, button):enabled")?.focus();
 		return opened(() => element.close());
 	}
 </script>
 
-<dialog class="sc-over" class:wide class:full data-region="popover" {@attach open} aria-labelledby="{id}-title" {onclose} onclick={e => e.target === e.currentTarget && e.currentTarget.close()}>
+<dialog bind:this={dialog} class="sc-over" class:wide class:full data-region="popover" {@attach open} aria-labelledby="{id}-title" {onclose} onclick={e => e.target === e.currentTarget && e.currentTarget.close()}>
 	<div class="body">
-		<h2 id="{id}-title">{title}</h2>
+		<header><h2 id="{id}-title">{title}</h2><IconButton icon="close" label={t("common.close")} onclick={() => dialog?.close()} /></header>
 		{@render children()}
 	</div>
 </dialog>
 
 <style>
+	header {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: var(--space-8);
+		min-height: var(--height-control);
+		margin-right: calc(-1 * var(--bleed-icon));
+	}
 	dialog {
 		width: min(var(--width-dialog), calc(100vw - var(--space-32)));
 		max-height: calc(100dvh - var(--safe-top) - var(--safe-bottom) - var(--space-32));

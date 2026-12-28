@@ -134,6 +134,7 @@
   --color-on-picture: var(--gray-0);
   --color-picture-shade: #12141ab8;
   --color-picture-tint: #12141a66;
+  --color-picture-glass: #ffffff3d;
 
   --color-on-avatar: var(--gray-0);
   --mix-over: 8%; /* 올렸을 때 덮는 글자색의 양 */

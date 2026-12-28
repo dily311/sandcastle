@@ -21,7 +21,7 @@
 {:else if profile}
 	{#key profile.id}<ProviderDetail {profile} />{/key}
 {:else}
-	<Section title={t("settings.providers")} lead={t("settings.providersLead")}>
+	<Section title={t("settings.providers")}>
 		{#snippet actions()}<Button look="primary" onclick={() => open("new")}><Icon name="plus" small />{t("providers.add")}</Button>{/snippet}
 		{#if app.providers.list.length}
 			<Group>

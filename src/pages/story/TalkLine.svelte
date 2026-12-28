@@ -8,7 +8,7 @@
 	/** Says that something was said on the phone, and opens it there. */
 	let { story, talk, seq, marked = false }: { story: Story; talk: Talk; seq: string; marked?: boolean } = $props();
 	const app = useApp();
-	const icons = { messages: "chat", call: "call", feed: "heart" } as const;
+	const icons = { messages: "phone", call: "call", feed: "heart" } as const;
 	const names = $derived([...new Set(talk.events.flatMap(e => e.audienceIds))].flatMap(id => (id === story.personaId ? [] : (app.person(id)?.name ?? []))).join(", ") || t("nav.phone"));
 	function open() {
 		app.setRoom(story.id, talk.room);
@@ -21,15 +21,18 @@
 <style>
 	button {
 		--press-rest: var(--color-card);
-		--press-ink: var(--color-text-soft);
 		display: flex;
-		align-self: center;
 		align-items: center;
 		gap: var(--space-8);
-		max-width: 100%;
-		min-height: var(--height-row);
+		width: 100%;
+		min-height: var(--height-button);
 		padding: var(--space-4) var(--space-12);
+		font: var(--text-body-medium);
+		text-align: left;
 		border-radius: var(--radius-control);
+	}
+	span {
+		flex: 1;
 	}
 	.marked {
 		outline: var(--stroke-focus) solid var(--color-focus);

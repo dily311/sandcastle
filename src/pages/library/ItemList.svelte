@@ -1,28 +1,31 @@
 <script lang="ts">
 	import type { Snippet } from "svelte";
+	import { untrack } from "svelte";
 	import { SvelteSet } from "svelte/reactivity";
 	import type { LibraryItemV1_Serialize as Item, LibraryKindV1 as Kind } from "$/lib/bindings";
 	import { saveFile } from "$/app/files";
 	import { byName } from "$/app/listing.svelte";
 	import { createShape } from "$/app/shape.svelte";
+	import { parse } from "$/app/people";
 	import { useApp } from "$/app/state.svelte";
 	import { freshBlock, FIRST_WORDS } from "$/app/side/presets";
+	import { scriptsOf } from "$/app/side/regexes";
 	import { t } from "$/i18n/index.svelte";
 	import Button from "$/ui/Button.svelte";
 	import Dialog from "$/ui/Dialog.svelte";
 	import EmptyState from "$/ui/EmptyState.svelte";
-	import Icon from "$/ui/Icon.svelte";
+	import IconButton from "$/ui/IconButton.svelte";
+	import ListTools from "$/ui/ListTools.svelte";
 	import Menu, { type MenuItem } from "$/ui/Menu.svelte";
 	import NameDialog from "$/ui/NameDialog.svelte";
 	import PickBar from "$/ui/PickBar.svelte";
 	import { showError } from "$/ui/notices.svelte";
 	import Switch from "$/ui/Switch.svelte";
-	import SearchField from "$/ui/SearchField.svelte";
 	import { bringWritings, documentOf, fileOf, scriptOf } from "./writings";
 	import ItemPage from "./ItemPage.svelte";
 
-	/** The items of one kind, and the one that is open. `children` stand between the tools and the list. */
-	let { kind, id, onopen, onleave, children }: { kind: Kind; id: string | undefined; onopen: (item: Item) => void; onleave: () => void; children?: Snippet } = $props();
+	/** The items of one kind, and the one that is open: in place of the list, or beside it when `split`. */
+	let { kind, id, onopen, onleave, title, split = false }: { kind: Kind; id: string | undefined; onopen: (item: Item) => void; onleave: () => void; title?: Snippet; split?: boolean } = $props();
 	const app = useApp();
 	const { library } = app;
 	const lore = $derived(kind === "lorebook");
@@ -35,9 +38,16 @@
 	let removing = $state.raw<Item | null>(null);
 
 	$effect(() => void library.load().catch(error => showError(t("error.load"), error)));
+	/** How much is inside. */
+	const sizeOf = (i: Item) => {
+		if (i.kind === "regex") return String(scriptsOf(i).length);
+		const data = parse(i.dataJson);
+		const parts = [data.entries, data.promptOrder, data.stickers, data.variables].find(Array.isArray);
+		return parts ? String(parts.length) : "";
+	};
 	const whose = (i: Item) => (i.scope === "global" ? t("side.global") : i.scope === "character" ? app.person(i.scopeId)?.name : app.story(i.scopeId ?? "")?.title) ?? t("library.gone");
-	const uses = (i: Item) => (i.kind === "preset" ? [] : i.kind === "document" ? [documentOf(i).text.trim().slice(0, 120)].filter(Boolean) : i.kind === "user_script" ? [scriptOf(i).about, whose(i)].filter(Boolean) : [whose(i)]);
-	const shape = createShape("library", "list");
+	const uses = (i: Item) => (i.kind === "preset" || (i.scope === "global" && i.kind !== "document" && i.kind !== "user_script") ? [] : i.kind === "document" ? [documentOf(i).text.trim().slice(0, 120)].filter(Boolean) : i.kind === "user_script" ? [scriptOf(i).about, i.scope === "global" ? "" : whose(i)].filter(Boolean) : [whose(i)]);
+	const shape = createShape(untrack(() => `library.${kind}`), "list");
 	/** Things marked to be deleted together, while they are being picked. */
 	let picked = $state.raw<SvelteSet<string> | null>(null);
 	async function removePicked() {
@@ -96,27 +106,24 @@
 	}
 </script>
 
-{#if item}
-	{#key item.id}<ItemPage {item} items={menu(item)} />{/key}
-{:else}
+{#snippet picking()}
+	{@const marks = picked!}
+	<PickBar count={marks.size} all={marks.size === shown.length} body={t(app.settings?.deletePermanently ? "library.deletePermanentBody" : "library.deleteBody")} onall={() => (marks.size === shown.length ? marks.clear() : shown.forEach(i => marks.add(i.id)))} ondelete={removePicked} onclose={() => (picked = null)} />
+{/snippet}
+{#snippet everything()}
 	<div class="page">
-		{#if picked}
-			{@const marks = picked}
-			<PickBar count={marks.size} all={marks.size === shown.length} body={t(app.settings?.deletePermanently ? "library.deletePermanentBody" : "library.deleteBody")} onall={() => (marks.size === shown.length ? marks.clear() : shown.forEach(i => marks.add(i.id)))} ondelete={removePicked} onclose={() => (picked = null)} />
-		{:else}
-		<div class="tools">
-			<SearchField label={t("common.search")} bind:value={query} />
-			<Menu icon={shape.now.layout === "cards" ? "grid" : "list"} label={t("shape.label")} items={shape.items(shown.length ? () => (picked = new SvelteSet()) : undefined)} />
-			{#if kind !== "sticker_pack"}<Button onclick={bring}>{t("side.fromFile")}</Button>{/if}
-			<Button look="primary" onclick={create}><Icon name="plus" small />{t("library.create")}</Button>
-		</div>
-		{/if}
-		{@render children?.()}
+		<ListTools search={t("common.search")} bind:query {title} shape={split ? undefined : shape} onpick={shown.length ? () => (picked = new SvelteSet()) : undefined} picking={picked ? picking : undefined}>
+			{#snippet end()}
+				{#if kind === "sticker_pack"}<IconButton icon="plus" label={t("library.create")} onclick={create} />
+				{:else}<Menu icon="plus" label={t("library.add")} items={[{ label: t("library.create"), icon: "plus", run: create }, { label: t("side.fromFile"), icon: "download", run: bring }]} />{/if}
+			{/snippet}
+		</ListTools>
 		{#if shown.length}
-			<ul class={shape.now.layout} style:--width-tile={shape.tile} aria-label={t(`library.${plain(kind)}`)}>
+			<ul class={split ? "list" : shape.now.layout} class:sc-rows={split || shape.now.layout === "list"} style:--width-tile={shape.tile} aria-label={t(`library.${plain(kind)}`)}>
 				{#each shown as i (i.id)}
-					<li class:off={!i.enabled} class:picked={picked?.has(i.id)}>
-						<button type="button" aria-pressed={picked ? picked.has(i.id) : undefined} onclick={() => press(i)}><b>{i.name}</b>{#if shape.now.words && uses(i).length}<small>{uses(i).join(" · ")}</small>{/if}</button>
+					<li class:off={!i.enabled} class:picked={picked?.has(i.id)} class:current={split && i.id === id}>
+						<button type="button" aria-pressed={picked ? picked.has(i.id) : undefined} aria-current={split && i.id === id ? "page" : undefined} onclick={() => press(i)}><b>{i.name}</b>{#if (split || shape.now.words) && uses(i).length}<small>{uses(i).join(" · ")}</small>{/if}</button>
+						<small class="size">{sizeOf(i)}</small>
 						{#if !picked}<span class="ends">{#if kind !== "preset" && kind !== "document"}<Switch label={t("side.use", { name: i.name })} checked={i.enabled} onchange={enabled => library.save(i, { enabled })} />{/if}
 						<Menu label={t("stories.menu", { title: i.name })} items={menu(i)} /></span>{/if}
 					</li>
@@ -126,7 +133,16 @@
 			<EmptyState title={t(all.length ? "common.noMatch" : "library.empty")} />
 		{/if}
 	</div>
-{/if}
+{/snippet}
+{#snippet one(item: Item)}{#key item.id}<ItemPage {item} items={menu(item)} bare={split} />{/key}{/snippet}
+
+{#if split}
+	<div class="split">
+		{@render everything()}
+		<div class="beside">{#if item}{@render one(item)}{:else}<EmptyState title={t("library.pickOne")} />{/if}</div>
+	</div>
+{:else if item}{@render one(item)}
+{:else}{@render everything()}{/if}
 
 {#if renaming}
 	{@const target = renaming}
@@ -143,12 +159,34 @@
 	.page {
 		display: flex;
 		flex-direction: column;
-		gap: var(--space-12);
+		gap: var(--space-4);
+		min-width: 0;
 	}
-	.tools {
-		display: flex;
-		flex-wrap: wrap;
-		gap: var(--space-8);
+	.split {
+		display: grid;
+		grid-template-columns: var(--width-list) minmax(0, 1fr);
+		gap: var(--space-24);
+		align-items: start;
+	}
+	.split > .page {
+		position: sticky;
+		top: 0;
+	}
+	.beside {
+		padding-top: var(--space-4);
+	}
+	.size {
+		flex: none;
+		font-variant-numeric: tabular-nums;
+	}
+	.list .size {
+		width: var(--width-number);
+	}
+	.cards .size {
+		padding: 0 var(--space-16);
+	}
+	.current {
+		background-color: var(--color-selected);
 	}
 	.about {
 		color: var(--color-text-soft);
@@ -165,6 +203,8 @@
 		gap: var(--space-12);
 	}
 	.cards li {
+		border-radius: var(--radius-card);
+		background-color: var(--color-tile, var(--color-card));
 		flex-direction: column;
 		align-items: stretch;
 		min-height: 7rem;
@@ -193,7 +233,6 @@
 	ul {
 		display: flex;
 		flex-direction: column;
-		gap: var(--space-4);
 		margin: 0;
 		padding: 0;
 		list-style: none;
@@ -203,8 +242,6 @@
 		align-items: center;
 		gap: var(--space-8);
 		padding-right: var(--space-8);
-		border-radius: var(--radius-control);
-		background-color: var(--color-card);
 		--color-input: var(--color-input-card);
 	}
 	.off b {
@@ -215,14 +252,39 @@
 		flex: 1;
 		flex-direction: column;
 		min-width: 0;
-		padding: var(--space-12) var(--space-16);
+		padding: var(--space-6) 0;
 		border: 0;
-		border-radius: var(--radius-control);
 		background: transparent;
 		text-align: left;
 	}
-	li > button:hover {
+	li {
+		position: relative;
+	}
+	/* The whole line opens it, under the switch and the menu. */
+	li > button::before {
+		position: absolute;
+		inset: 0;
+		content: "";
+	}
+	li > button:focus-visible {
+		outline: 0;
+	}
+	li:has(> button:focus-visible) {
+		outline: var(--stroke-focus) solid var(--color-focus);
+		outline-offset: calc(-1 * var(--stroke-focus));
+	}
+	li:hover {
 		background-image: linear-gradient(var(--color-hover) 0 0);
+	}
+	.cards li > button {
+		padding: var(--space-12) var(--space-16);
+	}
+	b {
+		font: var(--text-body-medium);
+	}
+	.ends {
+		position: relative;
+		z-index: var(--layer-content);
 	}
 	small {
 		color: var(--color-text-soft);
@@ -232,10 +294,5 @@
 		display: flex;
 		justify-content: flex-end;
 		gap: var(--space-8);
-	}
-	@media (max-width: 560px) {
-		.tools > :global(button) {
-			flex: 1;
-		}
 	}
 </style>

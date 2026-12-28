@@ -10,10 +10,10 @@
 	import Picture from "$/ui/Picture.svelte";
 
 	/** Where a chapter begins. What comes before the first one is chapter "0". */
-	let { story, seq, title, number, at, fixed }: { story: Story; seq: string; title: string; number: number; at: number | null; fixed: boolean } = $props();
+	let { story, seq, title, number, at, place = null, fixed }: { story: Story; seq: string; title: string; number: number; at: number | null; place?: string | null; fixed: boolean } = $props();
 	const app = useApp();
 	const banner = $derived(chapterNotesOf(story).banners[seq]);
-	const day = $derived(at === null ? "" : new Date(at).toLocaleDateString(language(), { month: "long", day: "numeric" }));
+	const day = $derived(at === null ? "" : new Date(at).toLocaleString(language(), { month: "long", day: "numeric", ...(place !== null || seq === "0" ? { hour: "numeric", minute: "2-digit" } : {}) }));
 	let menu = $state<ReturnType<typeof Menu>>();
 	let renaming = $state(false);
 	const items = $derived<MenuItem[]>(
@@ -33,7 +33,7 @@
 	<div class="column" data-part="chapter">
 		<div class="number" data-part="chapter-number" data-number={String(number).padStart(2, "0")}>{t("chapters.number", { count: String(number), padded: String(number).padStart(2, "0") })}</div>
 		<h2 data-part="chapter-title">{title}</h2>
-		{#if day}<div class="place" data-part="chapter-place"><span data-part="chapter-when">{day}</span></div>{/if}
+		{#if day}<div class="place" data-part="chapter-place">{#if place}<span data-part="chapter-where">{place}</span>{", "}{/if}<span data-part="chapter-when">{day}</span></div>{/if}
 		{#if items.length}<span class="menu"><Menu bind:this={menu} label={t("chapters.menu", { name: title })} {items} /></span>{/if}
 	</div>
 	{#if banner}<div class="picture"><Picture sha256={banner} /></div>{/if}

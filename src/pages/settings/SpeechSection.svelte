@@ -4,6 +4,6 @@
 	import Section from "./Section.svelte";
 </script>
 
-<Section title={t("settings.speech")} lead={t("settings.speechLead")}>
+<Section title={t("settings.speech")}>
 	<MediaGroup kind="speech" />
 </Section>

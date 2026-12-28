@@ -1,5 +1,5 @@
 import { t } from "$/i18n/index.svelte";
-import type { MenuItem } from "$/ui/Menu.svelte";
+import type { Setting } from "$/ui/OptionsPanel.svelte";
 
 const KEY = "sandcastle.shapes";
 /** The narrowest a card gets, in pixels. */
@@ -35,12 +35,12 @@ export function createShape(list: string, first: Shape["layout"]) {
 		get tile() {
 			return now.layout === "cards" && now.size !== "medium" ? `${sizes[now.size]}px` : null;
 		},
-		items: (pickMany?: () => void): MenuItem[] => [
-			{ label: t("shape.cards"), checked: now.layout === "cards", run: () => set({ layout: "cards" }) },
-			{ label: t("shape.list"), checked: now.layout === "list", run: () => set({ layout: "list" }) },
-			...(now.layout === "cards" ? [{ label: t("shape.size"), separated: true, items: (Object.keys(sizes) as Size[]).map(size => ({ label: t(`shape.${size}`), checked: now.size === size, run: () => set({ size }) })) }] : []),
-			{ label: t(now.words ? "shape.hideWords" : "shape.showWords"), separated: now.layout === "list", run: () => set({ words: !now.words }) },
-			...(pickMany ? [{ label: t("shape.pickMany"), icon: "checks" as const, separated: true, run: pickMany }] : []),
-		],
+		flip: () => set({ layout: now.layout === "cards" ? "list" : "cards" }),
+		get settings(): Setting[] {
+			return [
+				{ id: "words", icon: "eye", label: t("shape.words"), choices: [true, false].map(words => ({ label: t(words ? "shape.showWords" : "shape.hideWords"), checked: now.words === words, pick: () => set({ words }) })) },
+				...(now.layout === "cards" ? [{ id: "size", icon: "grid" as const, label: t("shape.size"), choices: (Object.keys(sizes) as Size[]).map(size => ({ label: t(`shape.${size}`), checked: now.size === size, pick: () => set({ size }) })) }] : []),
+			];
+		},
 	};
 }

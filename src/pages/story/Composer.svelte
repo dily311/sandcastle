@@ -1,7 +1,8 @@
 <script lang="ts">
 	import type { StoryRecordV1_Serialize as Story } from "$/lib/bindings";
 	import { isSlash, quickButtons, suggest, userScripts, type Place, type QuickButton } from "$/app/slash/commands";
-	import QuickReplyBar from "$/app/slash/QuickReplyBar.svelte";
+	import StoryActions from "$/app/StoryActions.svelte";
+	import QuickReplies from "$/app/slash/QuickReplies.svelte";
 	import { createRunner } from "$/app/slash/runner.svelte";
 	import SlashMenu from "$/app/slash/SlashMenu.svelte";
 	import AddCastDialog from "$/app/AddCastDialog.svelte";
@@ -55,8 +56,10 @@
 		at = 0;
 	});
 	const complete = (name: string) => (setText(`/${name} `), field?.focus());
-	const HIDDEN = "sandcastle.quickHidden";
-	let quickHidden = $state(localStorage.getItem(HIDDEN) === "1");
+	const persona = $derived(app.person(story.personaId));
+	const hint = $derived(persona ? t("story.writeAs", { name: persona.name }) : t("story.input"));
+	let actions = $state<StoryActions>();
+	const about = $derived<MenuItem>({ label: t("menu.story"), icon: "dots", separated: true, items: actions?.items() ?? [] });
 	const buttons = $derived(quickButtons(app, story.id));
 	const scripts = $derived(userScripts(app, story.id));
 	function press({ message, send: now }: QuickButton) {
@@ -112,10 +115,10 @@
 		...(app.canTakeBack(key) && !writing ? [{ label: t("compose.takeBack"), icon: "undo" as const, run: () => app.takeBack(key) }] : []),
 		{ label: t("compose.continue"), icon: "next", separated: true, disabled: writing, run: () => (timeline.lastReply ? timeline.act("continue") : void send("")) },
 		{ label: t("compose.regenerate"), icon: "refresh", disabled: writing || !timeline.lastReply, run: () => timeline.act("regenerate") },
-		...(buttons.length ? [{ label: t(quickHidden ? "quick.show" : "quick.hide"), icon: "bolt" as const, separated: true, run: () => localStorage.setItem(HIDDEN, (quickHidden = !quickHidden) ? "1" : "0") }] : []),
-		...(scripts.length ? [{ label: t("library.user_script"), icon: "bolt" as const, separated: !buttons.length, disabled: writing || runner.running, items: scripts.map(s => ({ label: s.name, run: () => void runner.run(s.code) })) }] : []),
+		...(scripts.length ? [{ label: t("library.user_script"), icon: "code" as const, separated: true, disabled: writing || runner.running, items: scripts.map(s => ({ label: s.name, run: () => void runner.run(s.code) })) }] : []),
 		{ label: t("story.pickMany"), icon: "checks", separated: true, disabled: writing || !timeline.events.length, run: pickMany },
 		{ label: t("story.addCastMore"), icon: "characters", separated: true, run: () => (adding = true) },
+		about,
 	]);
 	function onkeydown(e: KeyboardEvent) {
 		if (suggestions.length && !e.isComposing) {
@@ -141,10 +144,9 @@
 
 <div class="composer">
 	{#if !choice}
-		<div class="missing sc-edge" data-region="composer"><p>{t("story.noProvider")}</p><Button look="primary" onclick={() => app.router.go({ page: "settings", tab: "providers", item: "new" })}>{t("providers.add")}</Button></div>
+		<div class="missing sc-edge" data-region="composer"><p>{t("story.noProvider")}</p><Button look="primary" onclick={() => app.router.go({ page: "settings", tab: "providers", item: "new" })}>{t("providers.add")}</Button><Menu label={t("story.add")} items={actions?.items() ?? []} /></div>
 	{:else}
 		{#if suggestions.length}<SlashMenu options={suggestions} {at} onpick={complete} />{/if}
-		{#if buttons.length && !quickHidden}<QuickReplyBar {buttons} disabled={writing || runner.running} onpress={press} />{/if}
 		<form
 			class="sc-edge"
 			data-region="composer"
@@ -166,7 +168,7 @@
 				readonly={timeline.draft !== null}
 				rows="1"
 				aria-label={t("story.input")}
-				placeholder={t(timeline.draft === null ? "story.input" : "compose.drafting")}
+				placeholder={timeline.draft === null ? hint : t("compose.drafting")}
 				{onkeydown}
 				oninput={e => setText(e.currentTarget.value)}
 				onpaste={e => {
@@ -181,6 +183,7 @@
 				{#if cast.length > 1 && app.telling(story.id).view === "characters"}
 					<span class="whom"><Select label={t("story.target")} value={target ?? ""} options={[{ value: "", label: t("story.everyone") }, ...cast.map(p => ({ value: p.id, label: p.name }))]} onchange={id => (target = id || null)} /></span>
 				{/if}
+				{#if buttons.length}<span class="quick"><QuickReplies {buttons} disabled={writing || runner.running} onpress={press} /></span>{/if}
 				<span class="go" class:writing={writing || runner.running}>
 					{#if runner.running}
 						<IconButton icon="stop" label={t("slash.stop")} onclick={runner.stop} />
@@ -195,6 +198,7 @@
 		</form>
 	{/if}
 </div>
+<StoryActions bind:this={actions} {story} />
 {#if asking}<TranslationDialog onclose={() => (asking = false)} ondone={translate} />{/if}
 {#if adding}<AddCastDialog {story} onclose={() => (adding = false)} />{/if}
 
@@ -215,7 +219,7 @@
 	}
 	form {
 		display: grid;
-		grid-template-columns: auto minmax(0, 1fr) auto;
+		grid-template-columns: auto minmax(0, 1fr) auto auto;
 		align-items: end;
 		gap: var(--space-4);
 		padding: var(--space-8);
@@ -283,10 +287,14 @@
 		grid-row: 2;
 		grid-column: 1;
 	}
+	.quick,
 	.go {
 		display: inline-flex;
 		grid-row: 2;
 		grid-column: 3;
+	}
+	.go {
+		grid-column: 4;
 	}
 	.go :global(button) {
 		--press-rest: var(--color-accent);

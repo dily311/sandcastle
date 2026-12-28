@@ -8,6 +8,7 @@
 	import { language, t } from "$/i18n/index.svelte";
 	import Icon from "$/ui/Icon.svelte";
 	import Button from "$/ui/Button.svelte";
+	import IconButton from "$/ui/IconButton.svelte";
 	import Menu, { type MenuItem } from "$/ui/Menu.svelte";
 	import Markdown from "$/ui/Markdown.svelte";
 	import Picture from "$/ui/Picture.svelte";
@@ -40,13 +41,16 @@
 		void tick().then(() => element.isConnected && paint(owner, words.flatMap(text => rangeOf(element, text) ?? [])));
 		return () => paint(owner, []);
 	};
+	/** What is done most often stands beside the menu. */
+	const FIRST = ["copy", "edit", "translate"];
+	const ahead = $derived(items.filter(item => item.icon && FIRST.includes(item.icon)));
 	const written = $derived(Number(event.realAtMs));
 	let menu = $state<ReturnType<typeof Menu>>();
 	const oncontextmenu = (e: MouseEvent) => menu?.onContext(e);
 </script>
 
 {#snippet more()}
-	{#if items.length && !editing}<span class="menu"><Menu bind:this={menu} label={t("entry.menu", { name: name ?? t("entry.narration") })} {items} /></span>{/if}
+	{#if items.length && !editing}<span class="menu">{#each ahead as item (item.icon)}<IconButton icon={item.icon!} label={item.label} aria-pressed={item.icon === "translate" ? translation !== null : undefined} disabled={item.disabled} onclick={item.run} />{/each}<Menu bind:this={menu} label={t("entry.menu", { name: name ?? t("entry.narration") })} {items} /></span>{/if}
 {/snippet}
 {#snippet editor()}
 	<form onsubmit={e => (e.preventDefault(), onedit?.(draft))}>
@@ -125,13 +129,12 @@
 		field-sizing: content;
 	}
 	@media (hover: hover) {
-		.menu {
+		.transition .menu {
 			opacity: 0;
 		}
-		:global(article:hover) .menu,
 		.transition:hover .menu,
-		.menu:focus-within,
-		.menu:has(:global([aria-expanded="true"])) {
+		.transition .menu:focus-within,
+		.transition .menu:has(:global([aria-expanded="true"])) {
 			opacity: 1;
 		}
 	}

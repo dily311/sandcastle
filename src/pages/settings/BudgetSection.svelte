@@ -38,7 +38,7 @@
 	}
 </script>
 
-<Section title={t("settings.budget")} lead={t("settings.budgetLead")}>
+<Section title={t("settings.budget")}>
 	{#if budget}
 		<Group title={t("budget.spent")}>
 			<Row label={t("budget.today")} help={t("budget.todayHelp")}>{dollars(budget.dailySpentMicrousd, language())}</Row>

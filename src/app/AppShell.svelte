@@ -118,7 +118,7 @@
 	<main inert={layout.narrow && router.drawer !== null}>
 		<TopBar {story} leftOpen={expanded("left")} rightOpen={expanded("right")} last={layout.narrow || !story || !layout.open.right} {toggle} />
 		{#if degraded}<p class="band" role="status">{t("start.degraded")}</p>{/if}
-		<div class="page" class:beside={!layout.narrow && layout.open.left} data-region="main" data-face={route.page === "settings" ? "grouped" : undefined}>
+		<div class="page" class:beside={!layout.narrow && layout.open.left} data-scroll data-region="main" data-face={route.page === "settings" || route.page === "library" || route.page === "world" ? "grouped" : undefined}>
 			{#if route.page === "story"}
 				<StoryPage {story} />
 			{:else if route.page === "settings"}
@@ -170,7 +170,18 @@
 		scrollbar-color: var(--color-line-strong) transparent;
 	}
 	.beside {
-		border-radius: var(--radius-main) 0 0 0;
+		border-radius: var(--radius-main) 0 0 var(--radius-main);
+	}
+	/* The home screen of the phone reaches the top of the window, behind the buttons. */
+	main:has(:global([data-cover])) > :global(header) {
+		position: absolute;
+		z-index: var(--layer-bar);
+		inset: 0 0 auto;
+		background: transparent;
+		pointer-events: none;
+	}
+	main:has(:global([data-cover])) > :global(header > button) {
+		pointer-events: auto;
 	}
 	.band {
 		padding: var(--space-8) var(--space-16);

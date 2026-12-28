@@ -1,57 +1,36 @@
+<script lang="ts" module>
+	/** What a person collects. Files that decide how the app works are in the settings. */
+	const kinds = ["image", "document", "user_script"] as const;
+	/** Stays while the app is open, so coming back finds the same tab. */
+	let picked = $state<(typeof kinds)[number]>("image");
+</script>
+
 <script lang="ts">
 	import { useApp } from "$/app/state.svelte";
-	import Filters from "$/app/side/Filters.svelte";
 	import { t } from "$/i18n/index.svelte";
+	import Page from "$/ui/Page.svelte";
+	import Tabs from "$/ui/Tabs.svelte";
 	import Images from "./Images.svelte";
 	import ItemList from "./ItemList.svelte";
 
-	/** Everything that shapes how stories are written and shown. The books of the world have a page of their own. */
 	let { page, id }: { page: "library" | "world"; id: string | undefined } = $props();
-	const { library, router } = useApp();
-	const kinds = ["preset", "regex", "quick_reply", "sticker_pack", "status_panel", "story_card", "image", "document", "user_script"] as const;
-	let picked = $state<(typeof kinds)[number]>("preset");
+	const { library, router, layout } = useApp();
 	const item = $derived(library.get(id));
+	const icons = { image: "asset", document: "overview", user_script: "code" } as const;
 	// Leaving an item goes back to others like it.
 	$effect(() => {
 		const kind = kinds.find(k => k === item?.kind);
 		if (kind) picked = kind;
 	});
+	const kind = $derived(page === "world" ? "lorebook" : picked);
+	const split = $derived(kind === "document" && !layout.narrow);
+	const open = (id: string) => (split && item ? router.replace({ page, id }) : router.go({ page, id }));
 </script>
 
-{#snippet choose()}
-	{#if page === "world"}<p>{t("library.lorebookHelp")}</p>
-	{:else}
-	<Filters label={t("library.kinds")} value={picked} options={kinds.map(k => ({ value: k, label: t(`library.${k}`) }))} onchange={k => (picked = k)} />
-	<p>{t(`library.${picked}Help`)}</p>
+<Page>
+	{#if page === "library" && (!item || split)}
+		<Tabs label={t("library.kinds")} value={picked} tabs={kinds.map(value => ({ value, icon: icons[value], label: t(`library.${value}`) }))} onchange={kind => ((picked = kind), id && router.up({ page }))} />
 	{/if}
-{/snippet}
-
-<div class="page" class:open={item}>
-	{#if page === "world"}
-		<ItemList kind="lorebook" {id} onopen={made => router.go({ page, id: made.id })} onleave={() => router.up({ page })}>{@render choose()}</ItemList>
-	{:else if picked === "image" && !item}
-		<Images>{@render choose()}</Images>
-	{:else}
-		<ItemList kind={picked === "image" ? "preset" : picked} {id} onopen={made => router.go({ page, id: made.id })} onleave={() => router.up({ page })}>{@render choose()}</ItemList>
-	{/if}
-</div>
-
-<style>
-	.page {
-		display: flex;
-		flex: 1;
-		flex-direction: column;
-		gap: var(--space-12);
-		width: 100%;
-		max-width: calc(var(--width-form) + var(--space-page) * 2);
-		margin: 0 auto;
-		padding: var(--space-8) var(--space-page) var(--space-32);
-	}
-	.open {
-		max-width: calc(var(--width-form) + var(--space-page) * 2);
-	}
-	p {
-		color: var(--color-text-soft);
-		font: var(--text-body);
-	}
-</style>
+	{#if kind === "image" && !item}<Images />
+	{:else}{#key kind}<ItemList kind={kind === "image" ? "document" : kind} {id} {split} onopen={made => open(made.id)} onleave={() => router.up({ page })} />{/key}{/if}
+</Page>

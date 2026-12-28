@@ -2,11 +2,20 @@ import { closeNewest } from "$/ui/overlays";
 
 export const pages = ["home", "stories", "characters", "phone", "library", "world", "personas", "settings", "diagnostics"] as const;
 export type Page = (typeof pages)[number];
-export const settingsTabs = ["general", "theme", "notifications", "chat", "memory", "phone", "variables", "speech", "image", "providers", "presets", "budget", "sync", "data"] as const;
+export const settingsTabs = ["general", "theme", "notifications", "providers", "presets", "regex", "budget", "chat", "cards", "status", "quick", "memory", "phone", "stickers", "translation", "speech", "image", "sync", "data"] as const;
 export type SettingsTab = (typeof settingsTabs)[number];
 type PeoplePage = "characters" | "personas" | "library" | "world";
 export type Route = { page: Exclude<Page, "settings" | PeoplePage> } | { page: PeoplePage; id?: string; edit?: boolean } | { page: "settings"; tab?: SettingsTab; item?: string } | { page: "story"; id: string };
 export type Side = "left" | "right";
+
+/** Lists that open from a line of another section, and are not in the index themselves. */
+export const insideOf: Partial<Record<SettingsTab, SettingsTab>> = { cards: "chat", stickers: "phone" };
+/** The page a page was opened from. */
+export function parentOf(route: Route): Route | null {
+	if ((route.page === "characters" || route.page === "personas" || route.page === "library" || route.page === "world") && route.id) return route.edit ? { page: route.page, id: route.id } : { page: route.page };
+	if (route.page !== "settings" || !route.tab) return null;
+	return route.item ? { page: "settings", tab: route.tab } : { page: "settings", tab: insideOf[route.tab] };
+}
 
 export function href(route: Route): string {
 	if (route.page === "story") return `#/story/${encodeURIComponent(route.id)}`;

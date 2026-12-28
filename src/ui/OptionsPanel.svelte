@@ -1,4 +1,6 @@
 <script lang="ts" module>
+	import type { IconName } from "./icons";
+
 	export interface Choice {
 		label: string;
 		checked: boolean;
@@ -6,6 +8,7 @@
 	}
 	export interface Setting {
 		id: string;
+		icon?: IconName;
 		label: string;
 		choices: Choice[];
 		/** A second choice on the same page, such as the direction of a sort. */
@@ -17,7 +20,6 @@
 	import { tick } from "svelte";
 	import { t } from "$/i18n/index.svelte";
 	import Icon from "./Icon.svelte";
-	import type { IconName } from "./icons";
 	import Popover from "./Popover.svelte";
 
 	/** Settings one per line. Each opens its choices in the same panel, however many there are. */
@@ -81,7 +83,7 @@
 		{:else}
 			{#each settings as setting (setting.id)}
 				<button type="button" class="sc-press sc-press-inset" data-setting={setting.id} onclick={() => go(setting.id)}>
-					<span>{setting.label}</span><small>{chosen(setting)}</small><span class="next"><Icon name="forward" small /></span>
+					{#if setting.icon}<Icon name={setting.icon} small />{/if}<span class="name">{setting.label}</span><small>{chosen(setting)}</small><span class="next"><Icon name="forward" small /></span>
 				</button>
 			{/each}
 			{#if onreset}<button type="button" class="sc-press sc-press-inset" onclick={onreset}>{t("common.reset")}</button>{/if}
@@ -105,7 +107,8 @@
 		padding: 0 var(--space-8);
 		border-radius: var(--radius-control);
 	}
-	button > span:first-child {
+	button > span:first-child:not(:global(.icon)),
+	.name {
 		flex: 1;
 		min-width: 0;
 		overflow: hidden;

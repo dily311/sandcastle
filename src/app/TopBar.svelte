@@ -2,9 +2,9 @@
 	import type { StoryRecordV1_Serialize as Story } from "$/lib/bindings";
 	import { t, type TextKey } from "$/i18n/index.svelte";
 	import IconButton from "$/ui/IconButton.svelte";
-	import StoryMenu from "./StoryMenu.svelte";
+	import StatusButton from "./StatusButton.svelte";
 	import { useApp } from "./state.svelte";
-	import type { Route, Side } from "./router.svelte";
+	import { parentOf, type Side } from "./router.svelte";
 
 	interface Props {
 		story: Story | undefined;
@@ -23,16 +23,11 @@
 		return page === "diagnostics" ? "" : t(`nav.${page}` satisfies TextKey);
 	});
 	/** The list this page came from, for the pages a phone shows one at a time. */
-	const above = $derived.by((): Route | null => {
-		const { route } = router;
-		if ((route.page === "characters" || route.page === "personas" || route.page === "library" || route.page === "world") && route.id) return route.edit ? { page: route.page, id: route.id } : { page: route.page };
-		if (route.page !== "settings" || !route.tab) return null;
-		return route.item ? { page: "settings", tab: route.tab } : { page: "settings" };
-	});
+	const above = $derived(parentOf(router.route));
 	const inside = $derived(layout.narrow && above !== null);
 </script>
 
-<header class:last class:over={story} data-region={story ? "header" : "nav"} data-tauri-drag-region>
+<header class:last class:strip={!story && !layout.narrow} class:over={story} data-region={story ? "header" : "nav"} data-tauri-drag-region>
 	{#if inside}
 		<IconButton icon="back" label={t("nav.back")} onclick={() => router.up(above!)} />
 	{:else if !leftOpen}
@@ -41,7 +36,7 @@
 	<!-- Hidden where the chapter, the sidebar, or the settings section already shows the name. -->
 	<h1 data-tauri-drag-region><span data-tauri-drag-region class:sr-only={story || !layout.narrow || inside}>{title}</span></h1>
 	{#if story}
-		<StoryMenu {story} listOpen={leftOpen} toggleList={() => toggle("left")} />
+		<StatusButton {story} />
 		<IconButton icon="right" label={t(rightOpen ? "side.rightClose" : "side.rightOpen")} aria-expanded={rightOpen} onclick={() => toggle("right")} />
 	{/if}
 </header>
@@ -53,6 +48,10 @@
 		align-items: center;
 		height: calc(var(--height-bar) + var(--safe-top));
 		padding: var(--safe-top) calc(var(--space-10) + var(--safe-right)) 0 calc(var(--space-10) + var(--safe-left));
+	}
+	/* The first line of a page carries its own buttons. */
+	.strip {
+		height: calc(var(--height-strip) + var(--safe-top));
 	}
 	/* Over the text of a story only the buttons show, and the text between them can be picked. */
 	.over {

@@ -95,7 +95,7 @@
 	const ready = $derived(status && (status.targetKind === "folder" ? !!status.folderPath : status.targetKind === "google_drive" ? status.hasDriveToken : false) && status.hasPassphrase);
 </script>
 
-<Section title={t("settings.sync")} lead={t("settings.syncLead")}>
+<Section title={t("settings.sync")}>
 	{#if status}
 		<Group>
 			<Row label={t("sync.where")}><RadioGroup label={t("sync.where")} value={status.targetKind} options={(["none", "folder", "google_drive"] as const).map(value => ({ value, label: t(`sync.${value}`) }))} onchange={kind => configure(kind)} /></Row>

@@ -40,13 +40,14 @@
 	interface Props {
 		story: Story;
 		thread: Thread;
-		onback: () => void;
+		/** Null where the list of rooms stands beside it. */
+		onback: (() => void) | null;
 		oncall?: (() => void) | null;
 		/** Something about the room itself changed. */
 		onchanged: () => void;
 		/** Shows when people are free. */
 		onlife: () => void;
-		onopen: (thread: Thread) => void;
+		onopen: (thread: Thread | null) => void;
 		onprofile: (person: string) => void;
 	}
 	let { story, thread, onback, oncall = null, onchanged, onlife, onopen, onprofile }: Props = $props();
@@ -260,7 +261,7 @@
 	async function clear() {
 		if ((await ask({ kind: "confirm", title: t("room.clearTitle"), body: t("room.clearBody"), yes: t("stories.deleteConfirm"), no: t("common.cancel") })) === null) return;
 		if (room.writing) await room.stop();
-		if (await app.clearRooms(story.id, [thread.channel])) onback();
+		if (await app.clearRooms(story.id, [thread.channel])) onback ? onback() : (onopen(null), onchanged());
 	}
 	const roomItems = $derived<MenuItem[]>([
 		{ label: t("room.members"), icon: "userPlus", run: () => (inviting = true) },
@@ -315,8 +316,8 @@
 </script>
 
 <header>
-	<IconButton icon="back" label={t("phone.back")} onclick={onback} />
-	{#if people.length === 1}<button type="button" class="who" title={t("profile.open")} onclick={() => onprofile(people[0].id)}><Face person={people[0]} size="1.75rem" /><b>{thread.title}</b></button>
+	{#if onback}<IconButton icon="back" label={t("phone.back")} onclick={onback} />{/if}
+	{#if people.length === 1}<button type="button" class="who" title={t("profile.open")} onclick={() => onprofile(people[0].id)}><Face person={people[0]} size="var(--size-avatar-header)" shape="circle" /><b>{thread.title}</b></button>
 	{:else}{#if people[0]}<Face person={people[0]} size="1.75rem" />{/if}<b>{thread.title}</b>{/if}
 	<span class="end">
 		<IconButton icon="search" label={t("search.title")} onclick={() => app.search(story.id)} />

@@ -15,7 +15,7 @@
 	const saveWords = (key: "disguiseTitle" | "disguiseBody") => (e: Event) => void app.changeNotify({ [key]: (e.currentTarget as HTMLInputElement).value });
 </script>
 
-<Section title={t("settings.general")} lead={t("settings.generalLead")}>
+<Section title={t("settings.general")}>
 	{#if app.settings && notify}
 		<Group>
 			<Row label={t("settings.language")} help={t("settings.languageHelp")}>

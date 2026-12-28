@@ -6,12 +6,12 @@
 	import { createShape } from "$/app/shape.svelte";
 	import { useApp } from "$/app/state.svelte";
 	import { t } from "$/i18n/index.svelte";
-	import Button from "$/ui/Button.svelte";
 	import EmptyState from "$/ui/EmptyState.svelte";
-	import Icon from "$/ui/Icon.svelte";
 	import IconButton from "$/ui/IconButton.svelte";
 	import Menu, { type MenuItem } from "$/ui/Menu.svelte";
-	import SearchField from "$/ui/SearchField.svelte";
+	import ListTools from "$/ui/ListTools.svelte";
+	import Page from "$/ui/Page.svelte";
+	import type { Setting } from "$/ui/OptionsPanel.svelte";
 	import Portrait from "$/ui/Portrait.svelte";
 	import DeletePersonDialog from "./DeletePersonDialog.svelte";
 	import { personMenu } from "./personMenu.svelte";
@@ -28,8 +28,20 @@
 	const shape = createShape("people", "cards");
 	const shown = $derived.by(() => {
 		const words = query.trim().toLocaleLowerCase();
-		return all.filter(p => `${p.name} ${tagsOf(p).join(" ")}`.toLocaleLowerCase().includes(words));
+		const found = all.filter(p => `${p.name} ${tagsOf(p).join(" ")}`.toLocaleLowerCase().includes(words) && (only === "" || (only === LOVED ? isFavorite(p) : tagsOf(p).includes(only))));
+		return sort === "name" ? found : found.toSorted((a, b) => lastMet(b) - lastMet(a));
 	});
+	const LOVED = "\0loved";
+	/** Only the loved ones, or those with one tag. */
+	let wanted = $state("");
+	let sort = $state<"name" | "recent">("name");
+	const tags = $derived([...new Set(all.flatMap(tagsOf))].toSorted(byName));
+	const only = $derived(wanted === LOVED || tags.includes(wanted) ? wanted : "");
+	const lastMet = (p: Person) => Math.max(0, ...app.stories.filter(s => s.personaId === p.id || app.castOf(s.id).includes(p.id)).map(s => Number(s.updatedAtMs)));
+	const settings = $derived<Setting[]>([
+		{ id: "only", icon: "filter", label: t("stories.filter"), choices: [{ value: "", label: t("stories.filter.all") }, { value: LOVED, label: t("people.favorite") }, ...tags.map(tag => ({ value: tag, label: tag }))].map(({ value, label }) => ({ label, checked: only === value, pick: () => (wanted = value) })) },
+		{ id: "sort", icon: "sort", label: t("stories.sort"), choices: (["name", "recent"] as const).map(value => ({ label: t(`stories.groupSort.${value}`), checked: sort === value, pick: () => (sort = value) })) },
+	]);
 	const menus: Record<string, ReturnType<typeof Menu> | undefined> = $state({});
 	let deleting = $state.raw<Person | null>(null);
 	const itemsOf = (p: Person): MenuItem[] => [
@@ -54,15 +66,16 @@
 {#if person}
 	{#key person.id}{#if edit || person.kind !== "character"}<PersonPage {person} />{:else}<CharacterPage {person} />{/if}{/key}
 {:else}
-	<div class="page">
-		<div class="tools">
-			<SearchField label={t("people.search")} bind:value={query} />
-			<Menu icon={shape.now.layout === "cards" ? "grid" : "list"} label={t("shape.label")} items={shape.items()} />
-			{#if page === "characters"}<Button disabled={busy} onclick={importCards}>{t(busy ? "people.importing" : "people.import")}</Button>{/if}
-			<Button look="primary" onclick={create}><Icon name="plus" />{t(page === "characters" ? "people.newCharacter" : "people.newPersona")}</Button>
-		</div>
+	<Page>
+		<ListTools search={t("people.search")} bind:query {shape} {settings} changed={only !== ""}>
+			{#snippet end()}
+				{#if page === "characters"}
+					<Menu icon="plus" label={t("people.add")} items={[{ label: t("people.newCharacter"), icon: "plus", run: create }, { label: t(busy ? "people.importing" : "people.import"), icon: "download", disabled: busy, run: importCards }]} />
+				{:else}<IconButton icon="plus" label={t("people.newPersona")} onclick={create} />{/if}
+			{/snippet}
+		</ListTools>
 		{#if shown.length}
-			<ul class={shape.now.layout} style:--width-tile={shape.tile}>
+			<ul class="{shape.now.layout} {page}" style:--width-tile={shape.tile}>
 				{#each shown as p (p.id)}
 					<li oncontextmenu={e => menus[p.id]?.onContext(e, true)}>
 						<div class="picture"><Portrait person={p} /></div>
@@ -75,14 +88,13 @@
 										e.preventDefault();
 										app.router.go({ page, id: p.id });
 									}}>{p.name}</a
-								>
+								>{#if p.id === app.persona?.id && page === "personas"} <small>{t("providers.default")}</small>{/if}
 							</h3>
-							<span>
+							<span class:loved={isFavorite(p)}>
 								<IconButton icon="heart" label={t(isFavorite(p) ? "people.unfavoriteOf" : "people.favoriteOf", { name: p.name })} aria-pressed={isFavorite(p)} onclick={() => app.favor(p.id, !isFavorite(p))} />
 								<Menu bind:this={menus[p.id]} icon="dots" label={t("stories.menu", { title: p.name })} items={itemsOf(p)} />
 							</span>
 						</div>
-						{#if p.id === app.persona?.id && page === "personas"}<small class="badge">{t("providers.default")}</small>{/if}
 						{#if shape.now.words}<p>{cardText(p, "description")}</p>{/if}
 					</li>
 				{/each}
@@ -90,31 +102,12 @@
 		{:else if app.loaded}
 			<EmptyState title={t(all.length ? "common.noMatch" : page === "characters" ? "people.noCharacters" : "people.noPersonas")} body={all.length ? undefined : t(page === "characters" ? "people.noCharactersBody" : "people.noPersonasBody")} />
 		{/if}
-	</div>
+	</Page>
 {/if}
 
 {#if deleting}<DeletePersonDialog person={deleting} onclose={() => (deleting = null)} />{/if}
 
 <style>
-	.page {
-		display: flex;
-		flex: 1;
-		flex-direction: column;
-		gap: var(--space-20);
-		width: 100%;
-		max-width: calc(var(--width-page) + var(--space-page) * 2);
-		margin: 0 auto;
-		padding: var(--space-12) var(--space-page) var(--space-64);
-	}
-	.tools {
-		display: flex;
-		flex-wrap: wrap;
-		gap: var(--space-8);
-	}
-	.tools > :global(button) {
-		min-height: var(--height-control);
-		white-space: nowrap;
-	}
 	ul {
 		display: grid;
 		grid-template-columns: repeat(auto-fill, minmax(min(100%, var(--width-tile)), 1fr));
@@ -158,11 +151,6 @@
 		-webkit-line-clamp: 1;
 		line-clamp: 1;
 	}
-	.list .badge {
-		grid-row: 1;
-		grid-column: 3;
-		margin-right: 4.5rem;
-	}
 	a::after {
 		position: absolute;
 		inset: 0;
@@ -179,7 +167,7 @@
 		display: flex;
 		align-items: center;
 		gap: var(--space-4);
-		margin-top: var(--space-4);
+		margin-top: var(--space-8);
 	}
 	.title span {
 		--height-control: var(--height-control-small);
@@ -189,7 +177,13 @@
 		display: flex;
 		flex-shrink: 0;
 	}
+	@media (hover: hover) {
+		li:not(:hover) .title span:not(.loved):not(:focus-within) :global([aria-pressed]) {
+			visibility: hidden;
+		}
+	}
 	.title :global([aria-pressed="true"]) {
+		background-color: transparent;
 		color: var(--color-red-text);
 	}
 	.picture {
@@ -197,7 +191,10 @@
 		overflow: hidden;
 		border-radius: var(--radius-card);
 		background: var(--color-card);
-		font: var(--text-title);
+		font: var(--text-page);
+	}
+	.personas .picture {
+		aspect-ratio: 1;
 	}
 	li:hover .picture {
 		opacity: var(--opacity-hover);
@@ -213,26 +210,14 @@
 	p {
 		display: -webkit-box;
 		overflow: hidden;
-		color: var(--color-text-soft);
-		font: var(--text-body);
+		color: var(--color-text-faint);
+		font: var(--text-caption);
 		-webkit-box-orient: vertical;
-		-webkit-line-clamp: 2;
-		line-clamp: 2;
+		-webkit-line-clamp: 1;
+		line-clamp: 1;
 	}
-	.badge {
-		padding: var(--space-2) var(--space-6);
-		border-radius: var(--radius-small);
-		background: var(--color-accent-soft);
-		font: var(--text-caption-medium);
-	}
-	@media (max-width: 900px) {
-		.page {
-			gap: var(--space-16);
-			padding: var(--space-4) var(--space-16) var(--space-16);
-		}
-		ul {
-			grid-template-columns: repeat(auto-fill, minmax(min(100%, 8.5rem), 1fr));
-			gap: var(--space-12);
-		}
+	h3 small {
+		color: var(--color-text-faint);
+		font: var(--text-caption);
 	}
 </style>

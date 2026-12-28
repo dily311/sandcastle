@@ -1,22 +1,43 @@
 <script lang="ts">
-	import { isFavorite } from "$/app/people";
+	import type { Snippet } from "svelte";
+	import { assetsOf, isFavorite } from "$/app/people";
 	import { byName } from "$/app/listing.svelte";
 	import { href, type Route } from "$/app/router.svelte";
 	import { useApp } from "$/app/state.svelte";
+	import StoryCardMenu from "$/app/StoryCardMenu.svelte";
+	import { createToday } from "$/app/today.svelte";
 	import { language, t } from "$/i18n/index.svelte";
 	import Button from "$/ui/Button.svelte";
 	import EmptyState from "$/ui/EmptyState.svelte";
 	import Face from "$/ui/Face.svelte";
+	import Heading from "$/ui/Heading.svelte";
 	import Icon from "$/ui/Icon.svelte";
-	import StoryCover from "$/ui/StoryCover.svelte";
+	import IconButton from "$/ui/IconButton.svelte";
+	import Page from "$/ui/Page.svelte";
+	import Picture from "$/ui/Picture.svelte";
+	import { hueOf } from "$/ui/seed";
 	import StoryGrid from "$/ui/StoryGrid.svelte";
 	import { ago } from "$/ui/time";
 
 	const app = useApp();
 	/** The story that was read last, or the newest. */
 	const story = $derived(app.stories.find(s => s.id === app.lastStory) ?? app.stories[0]);
-	const others = $derived(app.stories.filter(s => s !== story).slice(0, 6));
+	const picture = $derived(story && assetsOf(story).background);
 	const favorites = $derived(app.people.filter(p => p.kind === "character" && isFavorite(p)).toSorted((a, b) => byName(a.name, b.name)));
+	const daily = $derived(app.dailyOf(app.phoneHolder?.id));
+	const today = createToday(app, () => daily);
+	const FEW = 3;
+	/** As many as one line holds. */
+	let columns = $state(6);
+	const measured = (box: HTMLElement) => {
+		if (typeof ResizeObserver === "undefined") return;
+		const watch = new ResizeObserver(() => {
+			const line = box.querySelector("ul");
+			if (line) columns = Math.max(1, getComputedStyle(line).gridTemplateColumns.split(" ").length);
+		});
+		watch.observe(box);
+		return () => watch.disconnect();
+	};
 	$effect(() => {
 		if (story) app.loadPreviews([story]);
 	});
@@ -27,18 +48,46 @@
 	};
 </script>
 
+{#snippet more(label: string, page: "phone" | "characters" | "stories")}<IconButton icon="forward" {label} onclick={() => app.router.go({ page })} />{/snippet}
+{#snippet card(title: string, label: string, none: string, some: boolean, children: Snippet)}
+	<section class="card" aria-label={title}>
+		<Heading {title}>{@render more(label, "phone")}</Heading>
+		{#if some}<ul>{@render children()}</ul>{:else}<p class="none">{none}</p>{/if}
+	</section>
+{/snippet}
+{#snippet texts()}
+	{#each today.texts.slice(0, FEW) as text (text.channel)}
+		<li><button type="button" class="sc-press" onclick={() => daily && app.openPhone(daily.id, text.channel)}>{#if text.person}<Face person={text.person} size="var(--size-avatar-item)" shape="circle" />{/if}<span class="who"><b>{text.name}</b><small>{text.body}</small></span><small class="unread" aria-label={t("phone.unread", { count: String(text.count) })}>{text.count}</small></button></li>
+	{/each}
+{/snippet}
+{#snippet plans()}
+	{#each today.plans.slice(0, FEW) as plan (plan.id)}
+		<li><div><time>{plan.time}</time><span class="who"><b>{plan.what || t(`life.${plan.status}`)}</b><small>{plan.who}</small></span></div></li>
+	{/each}
+{/snippet}
+
 {#if story}
 	{@const route = { page: "story" as const, id: story.id }}
-	<div class="home">
-		<section aria-label={t("home.last")}>
-			<a class="last" href={href(route)} onclick={e => follow(e, route)}>
-				<StoryCover {story} />
-				<span class="words"><b>{story.title}</b><span class="preview">{app.preview(story.id)}</span><small>{ago(Number(story.updatedAtMs), language())}</small></span>
-			</a>
-		</section>
+	<Page>
+		<div class="top">
+			<section class="last" class:plain={!picture} aria-label={t("home.last")} style:--tone="var(--color-{hueOf(story.id)}-soft)" style:--ink="var(--color-{hueOf(story.id)}-text)">
+				{#if picture}<Picture sha256={picture} />{/if}
+				<span class="corner"><StoryCardMenu {story} /></span>
+				<div class="words">
+					<h1>{story.title}</h1>
+					<blockquote>{app.preview(story.id)}</blockquote>
+					<p>{ago(Number(story.updatedAtMs), language())}</p>
+					<a class="sc-press" data-tone="accent" aria-label={t("home.goOn", { title: story.title })} href={href(route)} onclick={e => follow(e, route)}><Icon name="send" />{t("home.continue")}</a>
+				</div>
+			</section>
+			<div class="side">
+				{@render card(t("home.texts"), t("home.allTexts"), t("home.noTexts"), today.texts.length > 0, texts)}
+				{@render card(t("home.plans"), t("home.allPlans"), t("home.noPlans"), today.plans.length > 0, plans)}
+			</div>
+		</div>
 		{#if favorites.length}
-			<section>
-				<h2>{t("home.favorites")}</h2>
+			<section aria-label={t("home.favorites")}>
+				<Heading title={t("home.favorites")}>{@render more(t("home.allCharacters"), "characters")}</Heading>
 				<div class="people">
 					{#each favorites as person (person.id)}
 						{@const to = { page: "characters" as const, id: person.id }}
@@ -47,13 +96,11 @@
 				</div>
 			</section>
 		{/if}
-		{#if others.length}
-			<section>
-				<h2>{t("stories.recent")}</h2>
-				<StoryGrid stories={others} />
-			</section>
-		{/if}
-	</div>
+		<section aria-label={t("nav.stories")} {@attach measured}>
+			<Heading title={t("nav.stories")}>{@render more(t("home.allStories"), "stories")}</Heading>
+			<StoryGrid stories={app.stories.slice(0, columns)} menus />
+		</section>
+	</Page>
 {:else if app.loaded}
 	<EmptyState title={t("stories.none")} body={t("home.firstBody")}>
 		<div class="start"><Button look="primary" onclick={() => app.newStory()}><Icon name="plus" small />{t("stories.new")}</Button><Button onclick={() => app.router.go({ page: "characters" })}>{t("nav.characters")}</Button></div>
@@ -61,93 +108,162 @@
 {/if}
 
 <style>
-	.home {
-		display: flex;
-		flex-direction: column;
-		gap: var(--space-section);
-		width: 100%;
-		max-width: calc(var(--width-page) + var(--space-page) * 2);
-		margin: 0 auto;
-		padding: var(--space-12) var(--space-page) var(--space-64);
+	.top {
+		display: grid;
+		grid-template-columns: minmax(0, 1fr) var(--width-popover);
+		gap: var(--space-24);
 	}
-	h2 {
-		margin-bottom: var(--space-heading);
-		color: var(--color-label);
-		font: var(--text-section);
+	.top,
+	section:not(.last, .card, :last-child) {
+		margin-bottom: calc(var(--space-section) - var(--space-4));
 	}
 	/* The words stand on the picture, over the dark side of it. */
 	.last {
 		position: relative;
 		display: flex;
 		align-items: flex-end;
-		min-height: var(--height-banner);
+		min-height: var(--height-hero);
 		overflow: hidden;
 		border-radius: var(--radius-card);
-	}
-	.last > :global(.cover) {
-		position: absolute;
-		inset: 0;
-		height: 100%;
-		border-radius: 0;
-	}
-	.last > :global(.cover svg) {
-		width: 50%;
-		margin-left: 50%;
-	}
-	.words {
-		position: relative;
-		z-index: var(--layer-content);
-		display: flex;
-		flex-direction: column;
-		gap: var(--space-4);
-		width: 100%;
-		min-width: 0;
-		padding: var(--space-20);
-	}
-	.last:has(:global(.cover img)) {
 		color: var(--color-on-picture);
 	}
-	.last:has(:global(.cover img))::before {
+	.plain {
+		background-color: var(--tone);
+		color: var(--ink);
+	}
+	.last > :global(img) {
+		position: absolute;
+		inset: 0;
+		width: 100%;
+		height: 100%;
+		filter: var(--art-image-filter);
+		object-fit: cover;
+		object-position: 70% 50%;
+	}
+	.last:not(.plain)::before {
 		position: absolute;
 		z-index: var(--layer-content);
 		inset: 0;
 		background-image: linear-gradient(75deg, var(--color-picture-shade), var(--color-picture-tint) 48%, transparent 72%);
 		content: "";
 	}
-	.words b {
+	.corner {
+		position: absolute;
+		z-index: var(--layer-bar);
+		top: var(--space-12);
+		right: var(--space-12);
+		border-radius: var(--radius-control);
+	}
+	.last:not(.plain) .corner {
+		background-color: var(--color-picture-tint);
+		--color-text-soft: var(--color-on-picture);
+	}
+	.words {
+		position: relative;
+		z-index: var(--layer-content);
+		min-width: 0;
+		padding: var(--space-20);
+	}
+	h1 {
 		font: var(--text-page);
 	}
-	.words small {
-		color: inherit;
-	}
-	.preview {
+	blockquote {
 		display: -webkit-box;
-		max-width: 36rem;
+		max-width: var(--width-dialog);
+		margin: var(--space-4) 0 0;
 		overflow: hidden;
 		font: var(--text-story);
 		-webkit-box-orient: vertical;
-		-webkit-line-clamp: 3;
-		line-clamp: 3;
+		-webkit-line-clamp: 2;
+		line-clamp: 2;
 	}
-	small {
-		color: var(--color-text-soft);
+	.words p {
+		padding: var(--space-4) 0 var(--space-16);
+	}
+	.words a {
+		display: inline-flex;
+		align-items: center;
+		gap: var(--space-6);
+		min-height: var(--height-button);
+		padding: 0 var(--space-16);
+		border-radius: var(--radius-control);
+	}
+	.side {
+		display: grid;
+		grid-template-rows: 1fr 1fr;
+		gap: var(--space-16);
+	}
+	.card {
+		min-width: 0;
+		padding: var(--space-6) var(--inset-card);
+		border-radius: var(--radius-card);
+		background-color: var(--color-card);
+	}
+	.card ul {
+		margin: 0 calc(-1 * var(--space-6));
+		padding: 0;
+		list-style: none;
+	}
+	.card li > * {
+		display: flex;
+		align-items: center;
+		gap: var(--space-10);
+		width: 100%;
+		min-height: var(--height-item);
+		padding: 0 var(--space-6);
+		border-radius: var(--radius-control);
+		text-align: left;
+	}
+	.who {
+		display: flex;
+		flex: 1;
+		flex-direction: column;
+		min-width: 0;
+	}
+	.who > * {
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+	.who b {
+		font: var(--text-body-medium);
+	}
+	small,
+	.none {
+		color: var(--color-text-faint);
 		font: var(--text-caption);
+	}
+	time {
+		width: var(--width-number);
+		color: var(--color-text-soft);
+		font-variant-numeric: tabular-nums;
+	}
+	.unread {
+		display: grid;
+		place-items: center;
+		min-width: var(--size-avatar-small);
+		height: var(--size-avatar-small);
+		padding: 0 var(--space-6);
+		border-radius: var(--radius-round);
+		background-color: var(--color-accent);
+		color: var(--color-on-accent);
+		font: var(--text-caption-strong);
 	}
 	.people {
 		display: flex;
-		flex-wrap: wrap;
-		gap: var(--space-16);
+		gap: var(--space-8);
+		overflow-x: auto;
+		scrollbar-width: none;
 	}
 	.people a {
-		display: flex;
-		flex-direction: column;
-		align-items: center;
-		gap: var(--space-4);
-		width: 5rem;
-		font: var(--text-body);
+		flex: none;
+		width: var(--size-face);
+		font: var(--text-caption);
+		text-align: center;
 	}
-	.people span {
-		max-width: 100%;
+	.people a > span:last-child {
+		display: block;
+		margin-top: var(--space-6);
 		overflow: hidden;
 		text-overflow: ellipsis;
 		white-space: nowrap;
@@ -155,5 +271,14 @@
 	.start {
 		display: flex;
 		gap: var(--space-8);
+	}
+	:global(:root:is([data-size="small"], [data-size="medium"], [data-size="large"])) .top {
+		grid-template-columns: minmax(0, 1fr);
+	}
+	:global(:root[data-size="large"]) .side {
+		grid-template: auto / 1fr 1fr;
+	}
+	:global(:root:is([data-size="small"], [data-size="medium"])) .side {
+		grid-template-rows: auto;
 	}
 </style>

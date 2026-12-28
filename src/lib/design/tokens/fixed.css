@@ -12,6 +12,12 @@
   --motion-panel: 200ms;
   --mix-person: 18%; /* 말풍선에 사람 색을 섞는 양 */
   --width-nav: 244px;
+  --width-list: 344px; /* 대화방과 문서의 목록 칸 */
+  --width-portrait: 340px; /* 캐릭터 화면의 큰 그림 */
+  --width-popover: 320px;
+  --width-cell: 72px;
+  --width-number: 56px;
+  --width-tile-small: 108px;
   --width-side: 232px; /* 설정의 갈래, 캐릭터의 목차 */
   --width-story: 680px;
   --width-form: 760px;
@@ -26,6 +32,8 @@
 
   /* 높이 */
   --height-bar: 52px;
+  --height-strip: 48px; /* 홈, 라이브러리, 설정의 맨 윗줄. 사이드바 버튼과 창 버튼만 있어요 */
+  --height-hero: 372px;
   --height-button: 40px;
   --height-property: 36px;
   --height-row: 32px;
@@ -49,9 +57,11 @@
   --size-avatar-small: 20px;
   --size-avatar-medium: 24px;
   --size-avatar-large: 28px;
+  --size-avatar-item: 32px;
   --size-face: 72px; /* 한 줄로 늘어놓는 동그란 얼굴 */
   --size-knob: 16px;
   --size-app: 60px;
+  --size-app-gap: 44px;
   --size-icon: 16px;
   --bleed-icon: 9px; /* 32px 버튼의 상자 끝에서 보이는 그림까지. 끝에 놓는 버튼을 이만큼 밖으로 내밀면 그림이 글과 카드의 선에 맞아요 */
   --bleed-icon-small: 7px; /* 24~28px 버튼 */
@@ -127,8 +137,10 @@
   --space-page: var(--space-16);
   --space-frame: 0px;
   --space-indent: 0px;
+  --height-hero: 384px;
   --height-banner: 200px;
   --width-tile: 140px;
+  --size-app-gap: 0px;
 }
 
 /* 움직임 줄이기를 켠 사람에게는 멈춰서 보여 줘요 */

@@ -23,18 +23,18 @@
 	const app = useApp();
 	const { layout, router } = app;
 	const all = [
-		{ id: "overview", icon: "overview", view: null },
-		{ id: "chapters", icon: "list", view: Chapters },
-		{ id: "timeline", icon: "branch", view: Branches },
-		{ id: "cast", icon: "characters", view: Cast },
-		{ id: "memory", icon: "memory", view: Memories },
-		{ id: "phone", icon: "phone", view: Phone },
-		{ id: "status", icon: "status", view: Status },
+		{ id: "overview", icon: "manage", view: null },
 		{ id: "context", icon: "gauge", view: Context },
+		{ id: "chapters", icon: "tree", view: Chapters },
+		{ id: "timeline", icon: "branch", view: Branches },
+		{ id: "memory", icon: "database", view: Memories },
 		{ id: "agent", icon: "ask", view: Agent },
 		{ id: "pictures", icon: "image", view: Pictures },
+		{ id: "cast", icon: "cast", view: Cast },
+		{ id: "status", icon: "variable", view: Status },
+		{ id: "phone", icon: "phone", view: Phone },
 		{ id: "appearance", icon: "theme", view: Appearance },
-		{ id: "scripts", icon: "bolt", view: StoryScripts },
+		{ id: "scripts", icon: "code", view: StoryScripts },
 	] as const;
 	type Tab = (typeof all)[number]["id"];
 	const tab = $derived<Tab>(all.find(one => one.id === app.panel)?.id ?? "overview");

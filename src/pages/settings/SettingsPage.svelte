@@ -5,6 +5,9 @@
 	import { t, type TextKey } from "$/i18n/index.svelte";
 	import Icon from "$/ui/Icon.svelte";
 	import type { IconName } from "$/ui/icons";
+	import type { LibraryKindV1 as Kind } from "$/lib/bindings";
+	import Page from "$/ui/Page.svelte";
+	import SearchField from "$/ui/SearchField.svelte";
 	import BudgetSection from "./BudgetSection.svelte";
 	import ChatSection from "./ChatSection.svelte";
 	import DataSection from "./DataSection.svelte";
@@ -13,34 +16,33 @@
 	import NotificationsSection from "./NotificationsSection.svelte";
 	import MemorySection from "./MemorySection.svelte";
 	import PhoneSection from "./PhoneSection.svelte";
-	import PresetsSection from "./PresetsSection.svelte";
+	import FilesSection from "./FilesSection.svelte";
+	import TranslationSection from "./TranslationSection.svelte";
 	import ProvidersSection from "./ProvidersSection.svelte";
 	import SpeechSection from "./SpeechSection.svelte";
 	import SyncSection from "./SyncSection.svelte";
 	import ThemeSection from "./ThemeSection.svelte";
-	import VariablesSection from "./VariablesSection.svelte";
 
 	let { tab, item }: { tab: SettingsTab | undefined; item: string | undefined } = $props();
-	const { router, layout } = useApp();
+	const { router } = useApp();
 
 	const groups: { title: TextKey; tabs: SettingsTab[] }[] = [
 		{ title: "settings.group.app", tabs: ["general", "theme", "notifications"] },
-		{ title: "settings.group.story", tabs: ["chat", "memory", "phone", "variables", "speech", "image"] },
-		{ title: "settings.group.ai", tabs: ["providers", "presets", "budget"] },
+		{ title: "settings.group.ai", tabs: ["providers", "presets", "regex", "budget"] },
+		{ title: "settings.group.features", tabs: ["chat", "status", "quick", "memory", "phone", "translation", "speech", "image"] },
 		{ title: "settings.group.manage", tabs: ["sync", "data"] },
 	];
-	const views: Record<SettingsTab, Component<any>> = { general: GeneralSection, theme: ThemeSection, notifications: NotificationsSection, providers: ProvidersSection, presets: PresetsSection, chat: ChatSection, memory: MemorySection, phone: PhoneSection, variables: VariablesSection, speech: SpeechSection, image: ImageSection, budget: BudgetSection, sync: SyncSection, data: DataSection };
-	const current = $derived(tab ?? "general");
-	const View = $derived(views[current]);
-	// A phone shows the list or one section, never both.
-	const list = $derived(!layout.narrow || !tab);
-	const body = $derived(!layout.narrow || tab);
-
-	const icons: Partial<Record<SettingsTab, IconName>> = { presets: "list", variables: "status", speech: "speaker", sync: "refresh", data: "library", notifications: "bell" };
-	let scroller = $state<HTMLElement>();
+	/** Sections that are lists of files. */
+	const files: Partial<Record<SettingsTab, Kind>> = { presets: "preset", regex: "regex", status: "status_panel", quick: "quick_reply", cards: "story_card", stickers: "sticker_pack" };
+	const views: Partial<Record<SettingsTab, Component<any>>> = { general: GeneralSection, theme: ThemeSection, notifications: NotificationsSection, providers: ProvidersSection, chat: ChatSection, memory: MemorySection, phone: PhoneSection, translation: TranslationSection, speech: SpeechSection, image: ImageSection, budget: BudgetSection, sync: SyncSection, data: DataSection };
+	const View = $derived(tab && views[tab]);
+	const kind = $derived(tab && files[tab]);
+	const icons: Record<SettingsTab, IconName> = { general: "settings", theme: "theme", notifications: "bell", providers: "cloud", presets: "manage", regex: "regex", budget: "budget", chat: "overview", cards: "card", status: "status", quick: "bolt", memory: "memory", phone: "phone", stickers: "smile", translation: "translate", speech: "speaker", image: "asset", sync: "refresh", data: "folder" };
+	let root = $state<HTMLElement>();
 	// A page inside a section starts at its top.
 	$effect(() => {
-		void [current, item];
+		void [tab, item];
+		const scroller = root?.closest("[data-scroll]");
 		if (scroller) scroller.scrollTop = 0;
 	});
 	let query = $state("");
@@ -49,106 +51,80 @@
 	const shown = $derived(groups.map(g => ({ ...g, tabs: g.tabs.filter(matches) })).filter(g => g.tabs.length));
 </script>
 
-<div class="settings">
-	{#if list}
-		<nav aria-label={t("settings.list")} class:alone={layout.narrow}>
-			<label class="search sc-field">
-				<Icon name="search" /><span class="sr-only">{t("settings.search")}</span>
-				<input type="search" placeholder={t("settings.search")} bind:value={query} />
-			</label>
-			{#each shown as group (group.title)}
-				<p>{t(group.title)}</p>
-				{#each group.tabs as id (id)}
-					<a
-						class="sc-press sc-press-inset"
-						href={href({ page: "settings", tab: id })}
-						aria-current={!layout.narrow && id === current ? "page" : undefined}
-						onclick={e => {
-							e.preventDefault();
-							router.go({ page: "settings", tab: id });
-						}}><Icon name={icons[id] ?? (id as IconName)} />{t(`settings.${id}`)}</a
-					>
+<Page>
+	<div class="settings" class:wide={kind || (tab === "theme" && item)} bind:this={root}>
+		{#if tab && kind}{#key tab}<FilesSection {tab} {kind} {item} />{/key}
+		{:else if View}{#key tab}<View {item} />{/key}
+		{:else}
+			<div class="search"><SearchField label={t("settings.search")} bind:value={query} /></div>
+			<nav aria-label={t("settings.list")}>
+				{#each shown as group (group.title)}
+					<section aria-label={t(group.title)}>
+						<h2>{t(group.title)}</h2>
+						<div class="sc-rows">
+							{#each group.tabs as id (id)}
+								<a
+									class="sc-press sc-press-inset"
+									href={href({ page: "settings", tab: id })}
+									onclick={e => {
+										e.preventDefault();
+										router.go({ page: "settings", tab: id });
+									}}><Icon name={icons[id]} /><span>{t(`settings.${id}`)}</span><Icon name="forward" small /></a
+								>
+							{/each}
+						</div>
+					</section>
+				{:else}
+					<p>{t("settings.noMatch")}</p>
 				{/each}
-			{:else}
-				<p>{t("settings.noMatch")}</p>
-			{/each}
-		</nav>
-	{/if}
-	{#if body}
-		<div class="body" bind:this={scroller}>
-			{#key current}<div class="inner"><View {item} /></div>{/key}
-		</div>
-	{/if}
-</div>
+			</nav>
+		{/if}
+	</div>
+</Page>
 
 <style>
 	.settings {
 		display: flex;
-		flex: 1;
-		min-height: 0;
+		flex-direction: column;
+		width: 100%;
+		max-width: var(--width-form);
+	}
+	.wide {
+		max-width: none;
+	}
+	.search {
+		position: sticky;
+		z-index: var(--layer-bar);
+		top: 0;
+		display: flex;
+		padding: var(--space-4) 0 var(--space-8);
+		background-color: var(--color-background);
 	}
 	nav {
 		display: flex;
 		flex-direction: column;
-		flex-shrink: 0;
-		gap: var(--stroke-thin);
-		width: calc(var(--width-side) + var(--space-page));
-		padding: var(--space-12) var(--space-12) var(--space-16) var(--space-page);
-		overflow-y: auto;
+		gap: var(--space-section);
+		padding-top: var(--space-8);
+		/* Lines between the rows begin where the names do. */
+		--rule: calc(var(--inset-card) + var(--size-icon) + var(--space-10));
 	}
-	nav.alone {
-		width: 100%;
-	}
-	.search {
-		display: flex;
-		flex-shrink: 0;
-		align-items: center;
-		gap: var(--space-8);
-		height: var(--height-row);
-		padding: 0 var(--space-10);
-		border-radius: var(--radius-control);
-		background: var(--color-input);
-		color: var(--color-text-soft);
-		font: var(--text-body);
-	}
-	input {
-		flex: 1;
-		min-width: 0;
-		border: 0;
-		outline: 0;
-		background: transparent;
-		color: var(--color-text);
-	}
-	p {
-		margin: var(--space-16) var(--space-10) var(--space-4);
-		color: var(--color-text-soft);
-		font: var(--text-caption-strong);
+	h2 {
+		margin-bottom: var(--space-heading);
+		color: var(--color-group, var(--color-label));
+		font: var(--text-group, var(--text-section));
 	}
 	a {
 		display: flex;
 		align-items: center;
 		gap: var(--space-10);
-		min-height: var(--height-row);
-		padding: 0 var(--space-10);
-		border-radius: var(--radius-control);
-		
 	}
-	a[aria-current] {
-		font: var(--text-body-medium);
-	}
-	.body {
+	a > span {
 		flex: 1;
-		min-width: 0;
-		overflow-y: auto;
 	}
-	.inner {
-		max-width: calc(var(--width-form) + var(--space-page) * 2);
-		margin: 0 auto;
-		padding: var(--space-24) var(--space-24) var(--space-32);
+	a > :global(.icon:last-child) {
+		color: var(--color-text-faint);
 	}
-	@media (max-width: 900px) {
-		.inner {
-			padding: var(--space-12) var(--space-16) var(--space-24);
-		}
+	p {
+		color: var(--color-text-soft);
 	}
 </style>

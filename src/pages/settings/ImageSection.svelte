@@ -4,6 +4,6 @@
 	import Section from "./Section.svelte";
 </script>
 
-<Section title={t("settings.image")} lead={t("settings.imageLead")}>
+<Section title={t("settings.image")}>
 	<MediaGroup kind="image" />
 </Section>

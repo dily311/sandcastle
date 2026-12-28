@@ -11,8 +11,8 @@
 <div class="bar" role="toolbar" aria-label={t("shape.pickMany")}>
 	<span role="status">{t("story.picked", { count: String(count) })}</span>
 	<Button onclick={onall}>{t(all ? "shape.none" : "shape.all")}</Button>
-	<Button onclick={onclose}>{t("common.cancel")}</Button>
 	<Button look="danger" disabled={!count} onclick={() => (asking = true)}>{t("stories.deleteConfirm")}</Button>
+	<span class="cancel"><Button onclick={onclose}>{t("common.cancel")}</Button></span>
 </div>
 {#if asking}
 	<Dialog title={t("shape.deleteTitle", { count: String(count) })} onclose={() => (asking = false)}>
@@ -24,14 +24,21 @@
 <style>
 	.bar {
 		display: flex;
+		flex: 1;
+		padding: 0 var(--bleed-icon);
 		align-items: center;
 		gap: var(--space-8);
 	}
-	.bar > :global(button) {
-		min-height: var(--height-control);
+	.bar :global(button) {
+		--height-button: var(--height-control);
 	}
-	span {
-		flex: 1;
+	[role="status"] {
+		margin-right: var(--space-4);
+		font: var(--text-body-strong);
+		font-variant-numeric: tabular-nums;
+	}
+	.cancel {
+		margin-left: auto;
 	}
 	p {
 		color: var(--color-text-soft);
