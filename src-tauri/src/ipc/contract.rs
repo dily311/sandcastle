@@ -115,6 +115,9 @@ pub struct AttemptRecordV1 {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct TaskRecordV1 {
+    /// Current visibility when acknowledging sync start, before the eventual merge outcome.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub visibility_epoch: Option<String>,
     pub id: String,
     pub request_id: String,
     pub task_type: String,

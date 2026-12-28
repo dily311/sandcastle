@@ -56,4 +56,5 @@ windows-core = "0.62"
 jni = "0.21"
 
 [dev-dependencies]
+tauri = { version = "2", features = ["test"] }
 tempfile = "3"

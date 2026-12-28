@@ -139,9 +139,12 @@ pub(crate) async fn admit(store: &StoryStore, mgr: &Arc<TaskManager>, job: Job) 
         .map_err(|e| error(e.code()))?;
     let json = pin(&json.map_err(|_| invalid())?, pinned)?;
     let (version, json) = task_envelope::encode(store, json)?;
-    mgr.submit_custom(request, kind.into(), scope, version, json)
+    let submitted = mgr
+        .submit_custom(request, kind.into(), scope, version, json)
         .await
-        .map_err(ipc::convert::map_error)
+        .map_err(ipc::convert::map_error)?;
+    store.note_task_epoch(&submitted.task.id, pinned.visibility_epoch);
+    Ok(submitted)
 }
 
 /// Writes the fence the job was admitted under into what is kept of it.
@@ -331,7 +334,9 @@ pub(crate) async fn maybe_auto_extract(store: &StoryStore, story_id: &str, chann
     let Ok((version, encoded)) = task_envelope::encode(&op_store, raw_json) else {
         return;
     };
-    let _ = mgr.submit_custom(input.request_id, EXTRACT.into(), scope, version, encoded).await;
+    if let Ok(submitted) = mgr.submit_custom(input.request_id, EXTRACT.into(), scope, version, encoded).await {
+        op_store.note_task_epoch(&submitted.task.id, spec.fence.visibility_epoch);
+    }
 }
 
 async fn wait_for_active_story_replies(store: &StoryStore, ctx: &TaskContext, story_id: &str) {
@@ -749,6 +754,8 @@ async fn run(store: &StoryStore, task: &TaskRecord, ctx: &TaskContext) -> s::Res
         _ => return Err(s::INVALID),
     };
     let spec = job.validate().map_err(|_| s::INVALID)?;
+    // Also cover resumed tasks and workers that start before submit_custom returns.
+    store.note_task_epoch(&task.id, spec.fence.visibility_epoch);
     if spec.request != task.request_id || task.spec_version != 1 {
         return Err(s::INVALID);
     }

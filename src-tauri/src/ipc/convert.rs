@@ -128,6 +128,7 @@ pub fn from_attempt(a: AttemptRecord) -> AttemptRecordV1 {
 
 pub fn from_task(t: TaskRecord) -> TaskRecordV1 {
     TaskRecordV1 {
+        visibility_epoch: None,
         id: t.id,
         request_id: t.request_id,
         task_type: t.task_type,

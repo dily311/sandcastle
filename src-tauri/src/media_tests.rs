@@ -118,6 +118,18 @@ async fn translations_are_paid_once_and_leave_only_a_cache() {
 }
 
 #[tokio::test]
+async fn a_stale_routine_request_never_reserves_or_writes() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = store_with(dir.path(), "fake", "", "demo", None).await;
+    let fence = store.db.execute_read(s::VisibilityFence::capture).await.unwrap();
+    store.db.execute_write(s::bump_visibility_epoch).await.unwrap();
+    let result = write_routine(&store, "s".into(), "y".into(), "p".into(), None, fence).await;
+    assert_eq!(result.unwrap_err().code(), "STALE_VISIBILITY_EPOCH");
+    assert_eq!(count(&store, "SELECT count(*) FROM budget_ledger").await, 0);
+    assert_eq!(count(&store, "SELECT count(*) FROM character_routines").await, 0);
+}
+
+#[tokio::test]
 async fn an_aside_sent_again_is_answered_from_its_receipt() {
     let dir = tempfile::tempdir().unwrap();
     let store = store_with(dir.path(), "fake", "", "demo", None).await;

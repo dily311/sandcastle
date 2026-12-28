@@ -178,8 +178,8 @@ impl SyncRunExecutor {
                 if restore as u64 != generation {
                     return Err(RESTORED);
                 }
-                let outcome: SyncRunOutcomePayloadV1 = serde_json::from_value(prepared.apply(tx, &id)?).map_err(|_| s::INVALID)?;
-                s::bump_visibility_epoch(tx)?;
+                let mut outcome: SyncRunOutcomePayloadV1 = serde_json::from_value(prepared.apply(tx, &id)?).map_err(|_| s::INVALID)?;
+                outcome.visibility_epoch = Some(s::bump_visibility_epoch(tx)?.to_string());
                 let result = serde_json::to_string(&outcome).map_err(|_| s::INVALID)?;
                 if cancel.is_cancelled() {
                     return Err(Domain("TASK_CANCELLED"));

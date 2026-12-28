@@ -558,11 +558,27 @@ async fn progress_pushed_after_a_switch_carries_no_words() {
     let dir = tempfile::tempdir().unwrap();
     let store = seeded(dir.path()).await;
     let epoch = store.refresh_visibility_epoch().await;
-    store.note_task_epoch("t", Some(epoch));
+    use crate::generation::memory_jobs::{self, Job};
+    let mgr = task_core::TaskManager::open_file(dir.path().join("tasks.db"), std::sync::Arc::new(task_core::NoopEventSink), Default::default()).unwrap();
+    crate::generation::initialize(&mgr, &store).await.unwrap();
+    store
+        .db
+        .execute_write(|tx| {
+            tx.execute_batch(
+                "INSERT INTO provider_profiles(id,name,provider_kind,default_model,max_context_tokens,max_output_tokens,created_at,updated_at)
+                          VALUES('p','demo','fake','demo',100000,100,0,0)",
+            )?;
+            say(tx, "scene", "y", &["a", "y"], "secret", None)?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    let input = serde_json::from_value(json!({"storyId":"s","channel":"scene","requestId":"memory","profileId":"p","includeEpisode":true})).unwrap();
+    let task = memory_jobs::admit(&store, &mgr, Job::Extract(input)).await.unwrap().task;
     let progress = || task_core::TaskEvent::ProgressUpdated {
         database_id: "d".into(),
         progress: task_core::ProgressSnapshot {
-            task_id: "t".into(),
+            task_id: task.id.clone(),
             attempt_id: "x".into(),
             progress_seq: 1,
             current: 1,
@@ -583,6 +599,7 @@ async fn progress_pushed_after_a_switch_carries_no_words() {
     let after = store.refresh_visibility_epoch().await;
     let late = convert::from_event_seen(progress(), Some(after), |t| store.task_is_stale(t));
     assert_eq!(text(late), (String::new(), Some(after.to_string())));
+    mgr.shutdown(crate::lifecycle::SHUTDOWN_DEADLINE).await;
 }
 
 #[tokio::test]

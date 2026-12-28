@@ -92,6 +92,9 @@ pub struct SyncStartInputV1 {
 #[derive(Debug, Clone, Serialize, Deserialize, Type, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct SyncRunOutcomePayloadV1 {
+    /// Epoch committed by this merge. Older receipts predate epoch tracking.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub visibility_epoch: Option<String>,
     pub sync_run_id: String,
     pub target_kind: SyncTargetKindV1,
     pub mode: SyncRunModeV1,

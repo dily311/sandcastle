@@ -96,7 +96,11 @@ pub async fn routine_generate_v1(
 ) -> Result<u32, IpcErrorV1> {
     let (story, person, profile) = (required(story_id)?, required(person_id)?, required(profile_id)?);
     let model = normalize_optional_id(model_override);
-    run(&state, |store| async move { media::write_routine(&store, story, person, profile, model).await }).await
+    run(&state, |store| async move {
+        let fence = store.db.execute_read(|tx| s::VisibilityFence::default().pinned(tx)).await?;
+        media::write_routine(&store, story, person, profile, model, fence).await
+    })
+    .await
 }
 
 /// Writes an image prompt for the scene that ends at `seq`.

@@ -60,7 +60,14 @@ impl Guard {
 
 /// Reserves, calls, and settles. A crash in between is settled on the next start through the
 /// same `attempt:` prefix that tasks use.
-async fn paid<T>(store: &StoryStore, calls: &Semaphore, chosen: &Chosen, estimate: i64, call: impl Future<Output = Reply<T>>) -> s::Result<T> {
+async fn paid<T>(
+    store: &StoryStore,
+    calls: &Semaphore,
+    chosen: &Chosen,
+    estimate: i64,
+    call: impl Future<Output = Reply<T>>,
+    receipt: impl FnOnce(&T) -> Option<(String, String)>,
+) -> s::Result<T> {
     let _permit = calls.acquire().await.map_err(|_| s::StoryCoreError::Unavailable)?;
     let key = format!("attempt:{}", s::new_id());
     let (id, reserve) = (chosen.profile.id.clone(), key.clone());
@@ -98,9 +105,22 @@ async fn paid<T>(store: &StoryStore, calls: &Semaphore, chosen: &Chosen, estimat
         Err(err) if err.billing_certainty == p::BillingCertainty::DefinitivelyUnbilled => ("released", None, None),
         Err(_) => ("unresolved", None, None),
     };
+    let completion = reply.as_ref().ok().and_then(|(value, _)| receipt(value));
     store
         .db
-        .execute_control_write(move |tx| p::BudgetLedger::finish_with_usage(tx, &key, status, amount, usage.as_ref(), Utc::now()).map_err(provider_error))
+        .execute_control_write(move |tx| {
+            p::BudgetLedger::finish_with_usage(tx, &key, status, amount, usage.as_ref(), Utc::now()).map_err(provider_error)?;
+            if let Some((id, json)) = completion {
+                let updated = tx.execute(
+                    "UPDATE utility_op_receipts SET status='completed',result_json=? WHERE request_id=? AND status='in_flight'",
+                    (json, id),
+                )?;
+                if updated != 1 {
+                    return Err(Domain("IDEMPOTENCY_CONFLICT"));
+                }
+            }
+            Ok(())
+        })
         .await?;
     reply.map(|(value, _)| value).map_err(|err| provider_error(err.error))
 }
@@ -162,6 +182,18 @@ pub(crate) async fn write_text_with(
     calls: &Semaphore,
     limit: Option<std::time::Duration>,
 ) -> s::Result<String> {
+    text_call(store, chosen, system, text, calls, limit, |_| None).await
+}
+
+async fn text_call(
+    store: &StoryStore,
+    chosen: &Chosen,
+    system: String,
+    text: String,
+    calls: &Semaphore,
+    limit: Option<std::time::Duration>,
+    receipt: impl FnOnce(&String) -> Option<(String, String)>,
+) -> s::Result<String> {
     let counter = p::TokenCounter::new(&chosen.profile.provider_kind, &chosen.model);
     let (fixed, input) = (counter.count(&system).saturating_add(16), counter.count(&text).saturating_add(16));
     let output = chosen.profile.max_output_tokens;
@@ -197,13 +229,15 @@ pub(crate) async fn write_text_with(
             })??,
             None => run.await?,
         };
-        Ok((raw, usage))
+        let mut reader = store.settings.get().reasoning.reader(&chosen.model);
+        reader.push(&raw);
+        reader.finish();
+        Ok((tavern::tidy(reader.answer()), usage))
     };
-    let raw = paid(store, calls, chosen, estimate, call).await?;
-    let mut reader = store.settings.get().reasoning.reader(&chosen.model);
-    reader.push(&raw);
-    reader.finish();
-    let text = tavern::tidy(reader.answer());
+    checked_text(paid(store, calls, chosen, estimate, call, receipt).await?)
+}
+
+fn checked_text(text: String) -> s::Result<String> {
     if text.is_empty() {
         return Err(Domain("PROVIDER_STREAM_ERROR"));
     }
@@ -349,7 +383,7 @@ pub async fn speak(store: &StoryStore, input: SpeechInputV1) -> s::Result<(Vec<u
     let client = client(store, &chosen)?;
     let estimate = p::estimate_speech(&chosen.pricing, &request).map_err(provider_error)?;
     let call = async { client.speech(&request, &Default::default()).await.map(|m| (m.bytes, m.usage)) };
-    let bytes = paid(store, &CALLS, &chosen, estimate, call).await?;
+    let bytes = paid(store, &CALLS, &chosen, estimate, call, |_| None).await?;
     if bytes.is_empty() {
         return Err(Domain("PROVIDER_STREAM_ERROR"));
     }
@@ -437,7 +471,7 @@ pub async fn draw(store: &StoryStore, input: ImageGenerateInputV1) -> s::Result<
     let client = client(store, &chosen)?;
     let estimate = p::estimate_image(&chosen.pricing, &request).map_err(provider_error)?;
     let call = async { client.image(&request, &Default::default()).await.map(|m| (m.bytes, m.usage)) };
-    let bytes = unwrap_picture(paid(store, &CALLS, &chosen, estimate, call).await?)?;
+    let bytes = unwrap_picture(paid(store, &CALLS, &chosen, estimate, call, |_| None).await?)?;
     let (mime, _) = tavern::image_type(&bytes).ok_or(s::INVALID)?;
     let blob = Blob::stage(&store.data_dir, mime, &bytes)?;
     let mut result = ImageGenerateResultV1 {
@@ -532,7 +566,7 @@ const ASIDE_ENTRIES: u32 = 30;
 pub async fn aside(store: &StoryStore, input: AsideInputV1) -> s::Result<String> {
     use s::rusqlite::OptionalExtension;
     let Some(request) = input.request_id.clone() else {
-        return aside_once(store, input).await;
+        return aside_once(store, input, |_| None).await;
     };
     let print = s::payload_hash(&serde_json::json!([
         input.story_id,
@@ -544,9 +578,13 @@ pub async fn aside(store: &StoryStore, input: AsideInputV1) -> s::Result<String>
         input.model_override
     ]));
     let (id, story) = (request.clone(), input.story_id.clone());
+    let fence = crate::ipc::fence(input.expected_visibility_epoch.clone(), input.expected_restore_generation.clone()).map_err(|e| Domain(code_of(&e.code)))?;
+    let room = input.channel.clone();
     let cached = store
         .db
         .execute_write(move |tx| {
+            fence.check(tx)?;
+            s::authorize_visibility_scope(tx, &story, Some(&room), None)?;
             let row = tx
                 .query_row(
                     "SELECT story_id,request_fingerprint,status,result_json FROM utility_op_receipts WHERE request_id=?",
@@ -569,28 +607,29 @@ pub async fn aside(store: &StoryStore, input: AsideInputV1) -> s::Result<String>
         })
         .await?;
     if let Some(text) = cached {
-        return Ok(text);
+        return checked_text(text);
     }
-    let result = aside_once(store, input).await;
-    let id = request;
-    let kept = result.as_ref().ok().map(|text| serde_json::json!(text).to_string());
-    store
-        .db
-        .execute_write(move |tx| {
-            match kept {
-                Some(json) => tx.execute(
-                    "UPDATE utility_op_receipts SET status='completed',result_json=? WHERE request_id=? AND status='in_flight'",
-                    (&json, &id),
-                )?,
-                None => tx.execute("DELETE FROM utility_op_receipts WHERE request_id=? AND status='in_flight'", [&id])?,
-            };
-            Ok(())
-        })
-        .await?;
+    // Once the provider answered, a failed settlement must not reopen this
+    // request for a second dispatch. Successful settlement stores the tidy answer.
+    let mut answered = false;
+    let result = aside_once(store, input, |text| {
+        answered = true;
+        Some((request.clone(), serde_json::json!(text).to_string()))
+    })
+    .await;
+    if result.is_err() && !answered {
+        store
+            .db
+            .execute_write(move |tx| {
+                tx.execute("DELETE FROM utility_op_receipts WHERE request_id=? AND status='in_flight'", [request])?;
+                Ok(())
+            })
+            .await?;
+    }
     result
 }
 
-async fn aside_once(store: &StoryStore, input: AsideInputV1) -> s::Result<String> {
+async fn aside_once(store: &StoryStore, input: AsideInputV1, receipt: impl FnOnce(&String) -> Option<(String, String)>) -> s::Result<String> {
     let mut chosen = asked(store, input.profile_id, input.model_override).await?;
     let fence = crate::ipc::fence(input.expected_visibility_epoch.clone(), input.expected_restore_generation.clone()).map_err(|e| Domain(code_of(&e.code)))?;
     let (id, room) = (input.story_id.clone(), input.channel.clone());
@@ -622,7 +661,7 @@ async fn aside_once(store: &StoryStore, input: AsideInputV1) -> s::Result<String
             .await?;
         text = format!("[Story so far]\n{lines}\n\n[Request]\n{text}");
     }
-    write_text(store, &chosen, system, text).await
+    text_call(store, &chosen, system, text, &CALLS, None, receipt).await
 }
 pub(crate) async fn asked(store: &StoryStore, profile_id: String, model: Option<String>) -> s::Result<Chosen> {
     let choice = MediaChoiceV1 {
@@ -712,8 +751,18 @@ fn habits(raw: &str) -> Option<Vec<s::schedule::Routine>> {
     (!rows.is_empty()).then_some(rows)
 }
 /// Turning on first messages asks for this, so it needs no switch of its own. Whoever has a routine keeps it.
-pub async fn write_routine(store: &StoryStore, story: String, person: String, profile_id: String, model: Option<String>) -> s::Result<u32> {
-    let chosen = asked(store, profile_id, model).await?;
+pub async fn write_routine(
+    store: &StoryStore,
+    story: String,
+    person: String,
+    profile_id: String,
+    model: Option<String>,
+    fence: s::VisibilityFence,
+) -> s::Result<u32> {
+    let id = story.clone();
+    let guard = store.db.execute_read(move |tx| Guard::pinned(tx, fence, Some(&id))).await?;
+    let mut chosen = asked(store, profile_id, model).await?;
+    chosen.guard = guard.clone();
     let prompts = crate::generation::utility_prompts(store, Some(story.clone())).await?;
     let (id, who) = (story.clone(), person.clone());
     let card = store
@@ -733,6 +782,7 @@ pub async fn write_routine(store: &StoryStore, story: String, person: String, pr
     store
         .db
         .execute_write(move |tx| {
+            guard.check(tx)?;
             for row in &rows {
                 s::schedule::upsert_routine(tx, &story, &person, row)?;
             }
@@ -765,4 +815,4 @@ mod habit_tests {
 
 #[cfg(test)]
 #[path = "media_tests.rs"]
-mod tests;
+mod media_tests;

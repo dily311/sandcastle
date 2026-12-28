@@ -59,6 +59,34 @@ pub struct AppState {
 }
 
 impl AppState {
+    /// Start the same file-backed services as the desktop shell without a window.
+    /// The caller owns the lifecycle and must drain it before reopening the directory.
+    pub async fn open_headless(dir: &std::path::Path, mgr: Arc<TaskManager>) -> story_core::Result<(Self, story_core::StoryDbActor)> {
+        let lifecycle = LifecycleController::new(DiagLogger::with_data_dir(dir));
+        let unavailable = || story_core::StoryCoreError::Unavailable;
+        let lock = InstanceLock::acquire(dir).map_err(|_| unavailable())?;
+        let session = SessionSentinel::start(dir).map_err(|_| unavailable())?;
+        let settings = Arc::new(app_settings::AppSettingsService::open(dir));
+        let store = story_store::open_after_tasks_with_settings(dir, &mgr, &lifecycle, settings.clone()).await?;
+        let db = store.db.clone();
+        let drain = story_store::composite_drain(mgr.clone(), db.clone());
+        lifecycle
+            .complete_startup_ready(lock, session, None, None, true, Some(drain))
+            .map_err(|_| unavailable())?;
+        Ok((
+            Self {
+                lifecycle,
+                app_data_dir: dir.to_owned(),
+                notify: Arc::new(notify::NotifyService::open(dir)),
+                settings,
+                oauth: Arc::default(),
+                store: Arc::new(std::sync::OnceLock::from(store)),
+                engine: Arc::new(Mutex::new(Some(mgr))),
+            },
+            db,
+        ))
+    }
+
     pub fn engine(&self) -> Option<Arc<TaskManager>> {
         self.engine.lock().unwrap_or_else(|e| e.into_inner()).clone()
     }

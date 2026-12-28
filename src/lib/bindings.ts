@@ -4230,6 +4230,8 @@ export type SyncRunModeV1 = "full" | "push_only" | "pull_only";
 export type SyncRunOutcomePayloadV1 = SyncRunOutcomePayloadV1_Serialize | SyncRunOutcomePayloadV1_Deserialize;
 
 export type SyncRunOutcomePayloadV1_Deserialize = {
+	/**  Epoch committed by this merge. Older receipts predate epoch tracking. */
+	visibilityEpoch?: string | null,
 	syncRunId: string,
 	targetKind: SyncTargetKindV1,
 	mode: SyncRunModeV1,
@@ -4253,6 +4255,8 @@ export type SyncRunOutcomePayloadV1_Deserialize = {
 };
 
 export type SyncRunOutcomePayloadV1_Serialize = {
+	/**  Epoch committed by this merge. Older receipts predate epoch tracking. */
+	visibilityEpoch?: string,
 	syncRunId: string,
 	targetKind: SyncTargetKindV1,
 	mode: SyncRunModeV1,
@@ -4356,6 +4360,8 @@ export type TaskEventV1_Serialize = { kind: "lifecycleChanged"; databaseId: stri
 export type TaskRecordV1 = TaskRecordV1_Serialize | TaskRecordV1_Deserialize;
 
 export type TaskRecordV1_Deserialize = {
+	/**  Current visibility when acknowledging sync start, before the eventual merge outcome. */
+	visibilityEpoch?: string | null,
 	id: string,
 	requestId: string,
 	taskType: string,
@@ -4377,6 +4383,8 @@ export type TaskRecordV1_Deserialize = {
 };
 
 export type TaskRecordV1_Serialize = {
+	/**  Current visibility when acknowledging sync start, before the eventual merge outcome. */
+	visibilityEpoch?: string,
 	id: string,
 	requestId: string,
 	taskType: string,

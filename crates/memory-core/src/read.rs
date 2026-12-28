@@ -648,19 +648,14 @@ impl<'a, 'db> BranchEventResolver<'a, 'db> {
         for &seq in seqs {
             let (is_private_channel, deleted_or_purged) = {
                 let e = self.events.get(&seq).ok_or(story_core::EVENT_NOT_FOUND)?;
-                (
-                    e.channel.starts_with("dm:")
-                        || e.channel.starts_with("call:")
-                        || e.channel.starts_with("letter:"),
-                    e.deleted || e.purged,
-                )
+                (e.channel != "scene", e.deleted || e.purged)
             };
             if is_private_channel {
                 if deleted_or_purged {
                     return Ok(true);
                 }
                 let aud = self.audience_of(seq)?.unwrap_or(&[]);
-                if !all_present(destination, aud) {
+                if aud.is_empty() || !all_present(destination, aud) {
                     return Ok(true);
                 }
             }
@@ -749,6 +744,8 @@ pub fn list_authorized_memories(
     destination: &[String],
     check_private_sources: bool,
 ) -> Result<MemorySnapshot> {
+    // Scene catch-up never grants access to a different room, even for a solo viewer.
+    let check_private_sources = check_private_sources || !destination.is_empty();
     let unique = viewers.iter().collect::<HashSet<_>>().len();
     if group && unique == 0 {
         return Err(INVALID);
@@ -1129,6 +1126,9 @@ pub fn list_authorized_memories(
         let mut w_stmt = tx.prepare_cached(
             "SELECT person_id FROM episode_witnesses WHERE episode_id = ?1 ORDER BY person_id",
         )?;
+        let mut src_stmt = tx.prepare_cached(
+            "SELECT event_seq FROM memory_sources WHERE memory_kind=?1 AND memory_id=?2",
+        )?;
         let mut rows = stmt.query(params![story, include_inactive])?;
         while let Some(r) = rows.next()? {
             let id: String = r.get(0)?;
@@ -1145,6 +1145,20 @@ pub fn list_authorized_memories(
             let witness_ids = fetch_witnesses(&mut w_stmt, &id)?;
             if !caught.all_know(destination, end_seq, &witness_ids) {
                 continue;
+            }
+            // A summary may span several source events. Only expand scene-only
+            // episodes, even when the last event happens to be in the scene.
+            if !all_present(destination, &witness_ids) {
+                let seqs = fetch_sources_with_anchor(&mut src_stmt, "episode", &id, end_seq)?;
+                resolver.resolve_seqs(seqs.iter().copied())?;
+                if seqs.iter().any(|seq| {
+                    resolver
+                        .events
+                        .get(seq)
+                        .is_none_or(|e| e.channel != "scene")
+                }) {
+                    continue;
+                }
             }
             out.episodes.push(Summary {
                 title: r.get(5)?,

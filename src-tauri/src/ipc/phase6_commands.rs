@@ -59,8 +59,11 @@ pub async fn sync_configure_v1(state: State<'_, AppState>, input: SyncConfigureI
 #[tauri::command]
 #[specta::specta]
 pub async fn sync_start_v1(state: State<'_, AppState>, input: SyncStartInputV1) -> Result<TaskRecordV1, IpcErrorV1> {
-    let task = sync_jobs::admit(ready(&state)?, &super::require_engine(&state)?, input).await?;
-    Ok(super::convert::from_task(task))
+    let store = ready(&state)?;
+    let task = sync_jobs::admit(store, &super::require_engine(&state)?, input).await?;
+    let mut response = super::convert::from_task(task);
+    response.visibility_epoch = Some(store.refresh_visibility_epoch().await.to_string());
+    Ok(response)
 }
 
 pub(crate) fn conflicts(tx: &Tx<'_>, story: Option<String>, unresolved: bool, id: Option<&str>) -> s::Result<Vec<SyncMergeRecordV1>> {

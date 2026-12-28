@@ -364,6 +364,7 @@ async fn sync_crash_after_receipt_promotes_completed_exactly_once() {
     assert_eq!(done.status, TaskStatus::Completed, "{:?}", done.error);
     let outcome: SyncRunOutcomePayloadV1 = serde_json::from_str(&done.result_text.unwrap()).unwrap();
     assert_eq!(outcome.sync_run_id, task.id);
+    assert_eq!(outcome.visibility_epoch, Some(env.store.refresh_visibility_epoch().await.to_string()));
     assert!(outcome.pushed_bundle_sha256.is_some());
     assert_eq!(start_sync(&env, "crash").await.id, task.id);
     assert_eq!(env.count("SELECT count(*) FROM sync_job_receipts").await, 1);
