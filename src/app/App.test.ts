@@ -1131,8 +1131,9 @@ describe("앱 뼈대", () => {
 		it("등장인물을 더할 때 지금까지의 이야기를 알게 할 수 있다", async () => {
 			const { transport, side } = await open();
 			const append = vi.spyOn(transport.commands, "storyAppendEventV1");
+			await fireEvent.click(side.getByRole("button", { name: "스토리 설정" }));
 			await fireEvent.click(side.getByRole("button", { name: "등장인물 추가" }));
-			const dialog = within(screen.getByRole("dialog"));
+			const dialog = within(screen.getByRole("dialog", { name: "등장인물 추가" }));
 			await fireEvent.click(dialog.getByRole("switch", { name: "지금까지의 이야기를 알고 있음" }));
 			await fireEvent.click(dialog.getByRole("button", { name: /Minji/ }));
 			expect(await within(screen.getByRole("main")).findByText("Minji · 지금까지의 이야기를 알게 됨")).toBeInTheDocument();
@@ -1735,19 +1736,19 @@ describe("앱 뼈대", () => {
 			await waitFor(() => expect(routine.mock.calls.map(c => [c[0].startMinute, c[0].endMinute])).toEqual([[1320, 1440], [0, 360]]));
 		});
 
-		it("개요에서 등장인물을 칩으로 빼고, 선톡을 켜고 끈다", async () => {
+		it("스토리 설정에서 등장인물을 칩으로 빼고, 선톡을 켜고 끈다", async () => {
 			const { transport, side, press } = await open("개요");
 			const cast = () => within(side.getByRole("group", { name: "등장인물" }));
 			const enabled = async () => (await transport.commands.scheduleGetProactivePolicyV1("story-root")).enabled;
 			const before = await enabled();
+			expect(side.queryByRole("group", { name: "등장인물" })).toBeNull();
 			await press("스토리 설정");
 			await fireEvent.click(await side.findByRole("switch", { name: "선톡" }));
 			await waitFor(async () => expect(await enabled()).toBe(!before));
-			await fireEvent.click(within(screen.getByRole("dialog", { name: "스토리 설정" })).getByRole("button", { name: "닫기" }));
 			await fireEvent.click(cast().getByRole("button", { name: "Yuna 제거" }));
 			await waitFor(() => expect(cast().queryByText("Yuna")).toBeNull());
 			await press("등장인물 추가");
-			expect(await screen.findByRole("dialog")).toBeInTheDocument();
+			expect(await screen.findByRole("dialog", { name: "등장인물 추가" })).toBeInTheDocument();
 		});
 
 		it("선톡이 이어서 실패해 멈추면 알리고, 다시 켤 수 있다", async () => {

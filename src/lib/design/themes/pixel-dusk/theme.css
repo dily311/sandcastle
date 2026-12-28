@@ -106,16 +106,13 @@
   --radius-badge: 0px;
   --radius-control: 0px;
   --radius-card: 0px;
-  --radius-main: 0px;
   --radius-dialog: 0px;
   --radius-bubble: 0px;
   --radius-app: 0px;
   --radius-round: 0px;
   --stroke-card: 0px;
-  --stroke-main: 0px;
   --stroke-tray: 0px;
   --inset-card: 0px;
-  --inset-main: 0px;
 
   --shadow-composer: 0 0 #00000000;
   --shadow-popover: 6px 6px 0 #161c2380;

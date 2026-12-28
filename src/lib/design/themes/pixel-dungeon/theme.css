@@ -111,7 +111,6 @@
   --radius-badge: 0px;
   --radius-control: 0px;
   --radius-card: 4px;
-  --radius-main: 0px;
   --radius-dialog: 4px;
   --radius-bubble: 4px;
   --radius-app: 4px;
@@ -119,9 +118,7 @@
   --stroke-card: 3px;
   --stroke-row: var(--stroke-thin);
   --color-card-line: var(--color-line);
-  --stroke-main: 0px;
   --stroke-tray: 0px;
-  --inset-main: 0px;
 
   --shadow-composer: 0 0 #00000000;
   --shadow-popover: 0 0 #00000000;

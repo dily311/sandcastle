@@ -159,7 +159,6 @@
   --radius-small: var(--corner-4);
   --radius-control: var(--corner-8);
   --radius-card: var(--corner-12);
-  --radius-main: var(--corner-12);
   --radius-dialog: var(--corner-16);
   --radius-app: var(--corner-16);
   --radius-bubble: var(--corner-16);
@@ -168,12 +167,10 @@
   --height-badge: var(--line-16);
   --stroke-card: var(--stroke-thin);
   --stroke-row: 0px; /* 카드 안의 줄 사이 선. 카드에 면이 없는 테마에서만 */
-  --stroke-main: var(--stroke-thin);
   --stroke-rule: 0px;
   --style-rule: solid;
   --stroke-tray: var(--space-4);
   --inset-card: var(--space-12);
-  --inset-main: var(--space-frame);
 
   /* 그림자 */
   --shadow-composer: 0 4px 14px #0000000a;

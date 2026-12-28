@@ -95,7 +95,7 @@ pub fn export_room(tx: &Tx<'_>, story: &str, channel: &str, format: ThreadExport
     events.retain(|e| !is_note(e));
     let heading = match format {
         ThreadExportFormatV1::Jsonl => {
-            let log = tavern_io::chat_log(tx, &record, events, false)?;
+            let log = tavern_io::chat_log(tx, &record, events)?;
             let text = tavern::export_chat_jsonl(&log).map_err(|_| Domain("TAVERN_EXPORT_ERROR"))?;
             return Ok((title, text));
         }

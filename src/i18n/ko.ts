@@ -1358,7 +1358,6 @@ export const ko = {
 	"thoughts.now": "생각하는 중",
 	"thoughts.took": "{seconds}초 동안 생각함",
 	"thoughts.title": "생각",
-	"export.thoughts": "AI의 생각도 넣기",
 	"reasoning.format": "추론 형식",
 	"reasoning.auto": "자동",
 	"reasoning.own": "직접 입력",

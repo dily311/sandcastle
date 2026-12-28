@@ -22,9 +22,9 @@ export function asText(story: Story, events: StoryEvent[], format: "md" | "txt",
 	const name = (e: StoryEvent) => (e.actorName ? (format === "md" ? `**${e.actorName}**\n\n` : `${e.actorName}: `) : "");
 	return [format === "md" ? `# ${story.title}` : story.title, ...read.map(e => name(e) + e.body)].join("\n\n") + "\n";
 }
-export async function exportStory(commands: typeof Commands, story: Story, format: Format, sees: (e: StoryEvent) => boolean, includeReasoning: boolean): Promise<void> {
+export async function exportStory(commands: typeof Commands, story: Story, format: Format, sees: (e: StoryEvent) => boolean): Promise<void> {
 	if (format === "jsonl") {
-		const file = await commands.tavernExportChatJsonlV1({ storyId: story.id, includeReasoning });
+		const file = await commands.tavernExportChatJsonlV1({ storyId: story.id });
 		return saveFile(file.fileName, new Blob([Uint8Array.from(atob(file.payloadBase64), c => c.charCodeAt(0))], { type: file.mimeType }));
 	}
 	const text = asText(story, await everything(commands, story.id), format, sees);

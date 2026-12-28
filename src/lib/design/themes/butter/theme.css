@@ -108,11 +108,8 @@
   --radius-small: 6px;
   --radius-control: 10px;
   --radius-card: 14px;
-  --radius-main: 0px;
   --radius-badge: 999px;
   --height-badge: 20px;
-  --stroke-main: 0px;
-  --inset-main: 0px;
   --art-margin: none;
   --text-chapter: 400 14px / 22px var(--font-title);
 }
@@ -133,7 +130,7 @@
   --color-input-card: #e6e6e0;
 }
 
-/* 본문은 모서리도 띠도 없이 맨 윗줄까지 한 색으로 이어져요 */
+/* 본문은 띠 없이 맨 윗줄까지 한 색으로 이어져요 */
 [data-theme^='butter'] main:has(> [data-region='main']) {
   background-color: var(--color-main);
 }

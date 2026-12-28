@@ -185,18 +185,15 @@ impl PopBody for Vec<s::EventRecord> {
 }
 
 #[tokio::test]
-async fn reasoning_leaves_the_app_only_when_asked_for() {
+async fn reasoning_always_goes_along_with_a_chat() {
     let dir = tempfile::tempdir().unwrap();
     let store = seeded(dir.path()).await;
-    let logs = read(&store, |tx| {
+    let log = read(&store, |tx| {
         let story = s::list_stories(tx, false)?.remove(0);
-        let log = |with| chat_log(tx, &story, s::timeline(tx, &story.id, Some("scene"), &[], 10)?.events, with);
-        Ok([log(true)?, log(false)?])
+        chat_log(tx, &story, s::timeline(tx, &story.id, Some("scene"), &[], 10)?.events)
     })
     .await;
-    let [with, without] = logs.map(|log| t::export_chat_jsonl(&log).unwrap());
-    assert!(!without.contains("늦은 까닭"));
-    let back = t::parse_chat_jsonl(with.as_bytes()).unwrap();
+    let back = t::parse_chat_jsonl(t::export_chat_jsonl(&log).unwrap().as_bytes()).unwrap();
     let thoughts: Vec<_> = back.messages.iter().map(|m| m.reasoning.as_deref()).collect();
     assert_eq!(thoughts, [None, Some("늦은 까닭")]);
 }

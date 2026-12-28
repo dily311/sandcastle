@@ -4527,14 +4527,12 @@ export type TavernExportChatJsonlInputV1_Deserialize = {
 	storyId: string,
 	channel?: string | null,
 	viewerIds?: string[] | null,
-	includeReasoning?: boolean,
 };
 
 export type TavernExportChatJsonlInputV1_Serialize = {
 	storyId: string,
 	channel: string | null,
 	viewerIds: string[] | null,
-	includeReasoning: boolean,
 };
 
 export type TavernExportFormatV1 = "json_v2" | "json_v3" | "png_v2" | "png_v3";

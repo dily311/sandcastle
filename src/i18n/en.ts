@@ -1357,7 +1357,6 @@ export const en: Record<keyof typeof ko, string> = {
 	"thoughts.now": "Thinking",
 	"thoughts.took": "Thought for {seconds}s",
 	"thoughts.title": "Thoughts",
-	"export.thoughts": "Include what the AI thought",
 	"reasoning.format": "Reasoning format",
 	"reasoning.auto": "Automatic",
 	"reasoning.own": "Custom",

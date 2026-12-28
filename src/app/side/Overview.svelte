@@ -138,13 +138,6 @@
 		{#if policy?.enabled && policy.failing}<p class="note" role="alert">{t("life.failing")}</p><Button onclick={() => letWrite(true)}>{t("life.retry")}</Button>{/if}
 	</section>
 	<hr />
-	<section>
-		<h2>{t("story.cast")}</h2>
-		<Chips label={t("story.cast")} picked={cast.map(person => ({ id: person.id, label: person.name, person }))} onopen={id => app.router.go({ page: "characters", id })} onremove={id => app.removeCast(story.id, id)}>
-			{#snippet add()}<AddCast {story} />{/snippet}
-		</Chips>
-	</section>
-	<hr />
 	<Notes {story} />
 	<hr />
 	<section>
@@ -203,6 +196,12 @@
 {#if arranging}
 	<Dialog title={t("side.storySettings")} onclose={() => (arranging = false)}>
 		<div class="rows">
+			<div class="cast">
+				<span aria-hidden="true">{t("story.cast")}</span>
+				<Chips label={t("story.cast")} picked={cast.map(person => ({ id: person.id, label: person.name, person }))} onopen={id => app.router.go({ page: "characters", id })} onremove={id => app.removeCast(story.id, id)}>
+					{#snippet add()}<AddCast {story} />{/snippet}
+				</Chips>
+			</div>
 			<div class="row">
 				<span aria-hidden="true">{t("view.title")}</span>
 				<div class="control">
@@ -258,6 +257,11 @@
 		display: flex;
 		flex-direction: column;
 		gap: var(--space-8);
+	}
+	.cast {
+		display: grid;
+		gap: var(--space-4);
+		--color-card: var(--color-input);
 	}
 	.rows .row {
 		display: grid;

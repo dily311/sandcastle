@@ -519,7 +519,7 @@ async fn stage2_deferred_recall_finds_next_turn_once_regenerates_swipes_and_resp
             let hits = s::search(tx, "s", "blue umbrella", &[], 10)?;
             let ev = s::winner(tx, "s", hesitate_seq)?;
             let story = s::story(tx, "s")?;
-            let log = crate::tavern_io::chat_log(tx, &story, vec![ev.clone()], false)?;
+            let log = crate::tavern_io::chat_log(tx, &story, vec![ev.clone()])?;
             Ok((hits.len(), crate::outline::plain(&ev.body, 200), log.messages[0].mes.clone()))
         })
         .await

@@ -307,7 +307,7 @@ pub fn import_chat(tx: &Tx<'_>, hook: &dyn s::EventMutationHook, log: t::TavernC
     Ok(out)
 }
 
-pub fn chat_log(tx: &Tx<'_>, story: &s::StoryRecord, events: Vec<s::EventRecord>, with_reasoning: bool) -> s::Result<t::TavernChatLog> {
+pub fn chat_log(tx: &Tx<'_>, story: &s::StoryRecord, events: Vec<s::EventRecord>) -> s::Result<t::TavernChatLog> {
     let persona = story.persona_id.as_deref();
     let user_name = persona.and_then(|id| s::person_name(tx, id).ok()).unwrap_or_else(|| "User".into());
     let mut character_name = None;
@@ -328,7 +328,7 @@ pub fn chat_log(tx: &Tx<'_>, story: &s::StoryRecord, events: Vec<s::EventRecord>
             character_name = Some(name.clone());
         }
         let swipes = s::list_swipes(tx, &story.id, event.seq)?;
-        let reasoning = with_reasoning.then(|| crate::generation::reasoning_of(&event.meta_json)).flatten();
+        let reasoning = crate::generation::reasoning_of(&event.meta_json);
         messages.push(t::TavernChatMessage {
             reasoning,
             name,
@@ -919,7 +919,7 @@ fn export_folder(store: &StoryStore, writer: &mut Writer, progress: Progress<'_>
             }
             channels
                 .into_iter()
-                .map(|(name, events)| Ok((name, chat_log(tx, &story, events, false)?)))
+                .map(|(name, events)| Ok((name, chat_log(tx, &story, events)?)))
                 .collect::<s::Result<Vec<_>>>()
         }))?;
         for (channel, log) in logs {

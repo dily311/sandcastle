@@ -298,8 +298,6 @@ pub struct TavernExportChatJsonlInputV1 {
     pub story_id: String,
     pub channel: Option<String>,
     pub viewer_ids: Option<Vec<String>>,
-    #[serde(default)]
-    pub include_reasoning: bool,
 }
 
 // ---------------------------------------------------------------------------

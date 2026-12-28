@@ -72,7 +72,6 @@
 
   /* 화면 여백 */
   --space-page: var(--space-24);
-  --space-frame: var(--space-8);
   --space-message: var(--space-20);
   --space-indent: calc(var(--size-avatar-large) + var(--space-8));
   --space-section: var(--space-32); /* 묶음과 다음 소제목 사이 */
@@ -135,7 +134,6 @@
 :root[data-size='medium'] {
   --width-script: 64px;
   --space-page: var(--space-16);
-  --space-frame: 0px;
   --space-indent: 0px;
   --height-hero: 384px;
   --height-banner: 200px;

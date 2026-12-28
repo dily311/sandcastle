@@ -118,7 +118,7 @@
 	<main inert={layout.narrow && router.drawer !== null}>
 		<TopBar {story} leftOpen={expanded("left")} rightOpen={expanded("right")} last={layout.narrow || !story || !layout.open.right} {toggle} />
 		{#if degraded}<p class="band" role="status">{t("start.degraded")}</p>{/if}
-		<div class="page" class:beside={!layout.narrow && layout.open.left} data-scroll data-region="main" data-face={route.page === "settings" || route.page === "library" || route.page === "world" ? "grouped" : undefined}>
+		<div class="page" data-scroll data-region="main" data-face={route.page === "settings" || route.page === "library" || route.page === "world" ? "grouped" : undefined}>
 			{#if route.page === "story"}
 				<StoryPage {story} />
 			{:else if route.page === "settings"}
@@ -146,7 +146,6 @@
 		height: calc(100% - var(--keyboard));
 		overflow: hidden;
 	}
-	/* The ground of the sidebar goes on behind the round corner of the page. */
 	main {
 		position: relative;
 		display: flex;
@@ -165,12 +164,8 @@
 		padding-bottom: var(--safe-bottom);
 		padding-left: var(--safe-left);
 		overflow-y: auto;
-		box-shadow: 0 0 0 var(--stroke-main) var(--color-line);
 		scrollbar-width: thin;
 		scrollbar-color: var(--color-line-strong) transparent;
-	}
-	.beside {
-		border-radius: var(--radius-main) 0 0 var(--radius-main);
 	}
 	/* The home screen of the phone reaches the top of the window, behind the buttons. */
 	main:has(:global([data-cover])) > :global(header) {
@@ -190,6 +185,10 @@
 	.column {
 		position: relative;
 		flex-shrink: 0;
+	}
+	/* One line parts the sidebar from the page. */
+	.column.left {
+		border-right: var(--stroke-thin) solid var(--color-line-strong);
 	}
 	.column:focus {
 		outline: 0;
