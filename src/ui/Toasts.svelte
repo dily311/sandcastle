@@ -1,10 +1,13 @@
 <script lang="ts">
+	import type { NoticePlaceV1 } from "$/lib/bindings";
 	import { t } from "$/i18n/index.svelte";
 	import IconButton from "./IconButton.svelte";
 	import { dismiss, toasts } from "./notices.svelte";
+
+	let { place = "bottom" }: { place?: NoticePlaceV1 } = $props();
 </script>
 
-<div class="stack">
+<div class="stack" data-place={place}>
 	{#each toasts as toast (toast.id)}
 		<div class="toast" data-part="inverse" role={toast.info ? "status" : "alert"}>
 			<div><b>{toast.text}</b>{#if toast.detail}<span>{toast.detail}</span>{/if}</div>
@@ -25,6 +28,18 @@
 		align-items: center;
 		gap: var(--space-8);
 		pointer-events: none;
+	}
+	/* Under the first line, where the buttons of the window are. The newest one is nearest to the edge. */
+	[data-place^="top"] {
+		top: calc(var(--height-bar) + var(--space-8) + var(--safe-top));
+		bottom: auto;
+		flex-direction: column-reverse;
+	}
+	[data-place$="left"] {
+		align-items: flex-start;
+	}
+	[data-place$="right"] {
+		align-items: flex-end;
 	}
 	.toast {
 		--color-text-soft: var(--color-on-inverse);

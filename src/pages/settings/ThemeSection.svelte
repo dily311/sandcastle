@@ -6,8 +6,10 @@
 	import { PICTURED } from "$/lib/design/themes";
 	import { t } from "$/i18n/index.svelte";
 	import Button from "$/ui/Button.svelte";
+	import { showInfo } from "$/ui/notices.svelte";
 	import Picker from "$/ui/Picker.svelte";
 	import RadioGroup from "$/ui/RadioGroup.svelte";
+	import Select from "$/ui/Select.svelte";
 	import Switch from "$/ui/Switch.svelte";
 	import DisguiseRows from "./DisguiseRows.svelte";
 	import FontsGroup from "./FontsGroup.svelte";
@@ -21,6 +23,12 @@
 	let { item }: { item?: string } = $props();
 	const app = useApp();
 	const editing = $derived(app.library.all("theme").find(i => i.id === item));
+	const places = ["top_left", "top", "top_right", "bottom_left", "bottom", "bottom_right"] as const;
+	/** Shows one there, to see where it is. */
+	async function place(noticePlace: (typeof places)[number]) {
+		await app.change({ noticePlace });
+		showInfo(t("notices.here"));
+	}
 	const modes: ColorModeV1[] = ["system", "light", "dark"];
 </script>
 
@@ -53,6 +61,7 @@
 			<FontsGroup settings={app.settings} />
 			<MessageLookGroup look={app.settings.messageLook} />
 			<Group>
+				<Row label={t("notices.place")} help={t("notices.placeHelp")}><Select label={t("notices.place")} value={app.settings.noticePlace} options={places.map(value => ({ value, label: t(`notices.place.${value}`) }))} onchange={place} /></Row>
 				<Row label={t("external.show")}><Switch label={t("external.show")} checked={app.settings.externalMedia} onchange={externalMedia => app.change({ externalMedia })} /></Row>
 			</Group>
 		{/if}

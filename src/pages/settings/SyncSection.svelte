@@ -21,6 +21,13 @@
 	let folder = $state("");
 	let passphrase = $state("");
 	let locking = $state(false);
+	/** Picked, but not saved while what it needs is missing. */
+	let picked = $state<Target | null>(null);
+	const target = $derived(picked ?? status?.targetKind ?? "none");
+	const saved = $derived(status !== null && target === status.targetKind);
+	/** The Explorer copies a path in quotes. */
+	const path = $derived(folder.trim().replace(/^"(.*)"$/, "$1"));
+	const whole = $derived(/^([a-z]:[\\/]|\\\\|\/)/i.test(path));
 	let clientId = $state("");
 	let clientSecret = $state("");
 	let login = $state.raw<Login | null>(null);
@@ -55,13 +62,19 @@
 	}
 	async function configure(targetKind: Target, more: { passphrase?: string; clearDriveToken?: boolean } = {}) {
 		try {
-			status = await commands.syncConfigureV1({ targetKind, folderPath: folder.trim() || null, driveClientId: clientId.trim() || null, driveAccountHint: status?.driveAccountHint, ...more });
+			status = await commands.syncConfigureV1({ targetKind, folderPath: path || null, driveClientId: clientId.trim() || null, driveAccountHint: status?.driveAccountHint, ...more });
 			passphrase = "";
+			picked = null;
 			return true;
 		} catch (error) {
 			showError(t("error.save"), error);
 			return false;
 		}
+	}
+	/** A place is saved once it can be found: a folder with its path, a drive with its client. */
+	function pick(kind: Target) {
+		picked = kind;
+		if (kind === "none" || (kind === "folder" && whole) || (kind === "google_drive" && clientId.trim())) void configure(kind);
 	}
 	async function sync(allowInitializeRemote = false) {
 		asking = false;
@@ -99,10 +112,10 @@
 <Section title={t("settings.sync")}>
 	{#if status}
 		<Group>
-			<Row label={t("sync.where")}><Select label={t("sync.where")} value={status.targetKind} options={(["none", "folder", "google_drive"] as const).map(value => ({ value, label: t(`sync.${value}`) }))} onchange={kind => configure(kind)} /></Row>
-			{#if status.targetKind === "folder"}
-				<div class="field"><TextField label={t("sync.folderPath")} placeholder={"D:\\Sync\\Sandcastle"} bind:value={folder} onchange={() => configure("folder")} /><p>{t("sync.folderHelp")}</p></div>
-			{:else if status.targetKind === "google_drive"}
+			<Row label={t("sync.where")}><Select label={t("sync.where")} value={target} options={(["none", "folder", "google_drive"] as const).map(value => ({ value, label: t(`sync.${value}`) }))} onchange={pick} /></Row>
+			{#if target === "folder"}
+				<div class="field"><TextField label={t("sync.folderPath")} placeholder={"D:\\Sync\\Sandcastle"} bind:value={folder} onchange={() => whole && configure("folder")} />{#if !whole}<p class={path ? "wrong" : undefined} role="status">{t(path ? "sync.folderWhole" : "sync.folderNeeded")}</p>{/if}<p>{t("sync.folderHelp")}</p></div>
+			{:else if target === "google_drive"}
 				<div class="field">
 					{#if status.hasDriveToken}
 						<p>{t("sync.connected")}</p><div><Button onclick={() => configure("google_drive", { clearDriveToken: true })}>{t("sync.disconnect")}</Button></div>
@@ -115,11 +128,11 @@
 					{/if}
 				</div>
 			{/if}
-			{#if status.targetKind !== "none"}
+			{#if saved && target !== "none"}
 				<Row label={t("data.lock")} help={t(status.hasPassphrase ? "sync.hasPassphrase" : "sync.passphraseHelp")}><Button onclick={() => ((passphrase = ""), (locking = true))}>{t(status.hasPassphrase ? "sync.changePassphrase" : "sync.usePassphrase")}</Button></Row>
 			{/if}
 		</Group>
-		{#if status.targetKind !== "none"}
+		{#if saved && target !== "none"}
 			<Group>
 				<Row label={t("sync.now")} help={status.lastSyncAtMs ? t("sync.last", { time: ago(Number(status.lastSyncAtMs), language()) }) : t("sync.never")}><Button look="primary" disabled={!ready || running} onclick={() => (status!.lastSyncAtMs ? sync() : (asking = true))}>{t(running ? "sync.running" : "sync.start")}</Button></Row>
 				{#if pictures.restored}<p class="note">{t("sync.restored", { count: String(pictures.restored) })}</p>{/if}
@@ -146,7 +159,6 @@
 	{/if}
 </Section>
 {#if locking && status}
-	{@const target = status.targetKind}
 	<Dialog title={t(status.hasPassphrase ? "sync.changePassphrase" : "sync.usePassphrase")} onclose={() => (locking = false)}>
 		<form onsubmit={async e => (e.preventDefault(), (await configure(target, { passphrase })) && (locking = false))}>
 			<TextField label={t(status.hasPassphrase ? "sync.newPassphrase" : "data.lock")} type="password" autocomplete="new-password" bind:value={passphrase} />
@@ -178,6 +190,9 @@
 		display: flex;
 		flex-direction: column;
 		gap: var(--space-12);
+	}
+	.wrong {
+		color: var(--color-danger-text);
 	}
 	.field {
 		display: flex;

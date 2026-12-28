@@ -310,6 +310,7 @@ export type AppSettingsPatchV1_Deserialize = {
 	storyCards?: boolean | null,
 	externalMedia?: boolean | null,
 	statusPlace?: StatusPlaceV1 | null,
+	noticePlace?: NoticePlaceV1 | null,
 	windowFrame?: boolean | null,
 	memoryAutoExtract?: boolean | null,
 	/**  From 5 to 200. */
@@ -346,6 +347,7 @@ export type AppSettingsPatchV1_Serialize = {
 	storyCards: boolean | null,
 	externalMedia: boolean | null,
 	statusPlace: StatusPlaceV1 | null,
+	noticePlace: NoticePlaceV1 | null,
 	windowFrame: boolean | null,
 	memoryAutoExtract: boolean | null,
 	/**  From 5 to 200. */
@@ -388,6 +390,7 @@ export type AppSettingsV1_Deserialize = {
 	/**  Pictures, sound, and video of other sites load by themselves. */
 	externalMedia?: boolean,
 	statusPlace?: StatusPlaceV1,
+	noticePlace?: NoticePlaceV1,
 	/**  The title bar of the system around the window, instead of buttons drawn by the page. */
 	windowFrame?: boolean,
 	/**  Automatically runs `memory_extract` in the background once enough unextracted messages accumulate. */
@@ -430,6 +433,7 @@ export type AppSettingsV1_Serialize = {
 	/**  Pictures, sound, and video of other sites load by themselves. */
 	externalMedia: boolean,
 	statusPlace: StatusPlaceV1,
+	noticePlace: NoticePlaceV1,
 	/**  The title bar of the system around the window, instead of buttons drawn by the page. */
 	windowFrame: boolean,
 	/**  Automatically runs `memory_extract` in the background once enough unextracted messages accumulate. */
@@ -2280,6 +2284,9 @@ export type NarratorViewV1 =
 "limited" | 
 /**  Third person, only what shows on the outside. */
 "observer" | "first_person";
+
+/**  Where the app's own messages appear. */
+export type NoticePlaceV1 = "top_left" | "top" | "top_right" | "bottom_left" | "bottom" | "bottom_right";
 
 export type NotifyFocusInputV1 = NotifyFocusInputV1_Serialize | NotifyFocusInputV1_Deserialize;
 

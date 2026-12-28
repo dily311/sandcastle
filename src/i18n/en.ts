@@ -1,6 +1,20 @@
 import type { ko } from "./ko";
 
 export const en: Record<keyof typeof ko, string> = {
+	"error.SYNC_UNSAFE_PATH": "The folder cannot be opened. Check that it exists. The data folder of the app and linked folders cannot be used.",
+	"sync.folderNeeded": "Saved once the path is there.",
+	"sync.folderWhole": "Enter the whole path, starting with the drive, such as D:\\Sync.",
+	"notices.place": "Where messages appear",
+	"notices.placeHelp": "For what the app itself says, such as a failed save.",
+	"notices.here": "Messages appear here.",
+	"notices.place.top_left": "Top left",
+	"notices.place.top": "Top",
+	"notices.place.top_right": "Top right",
+	"notices.place.bottom_left": "Bottom left",
+	"notices.place.bottom": "Bottom",
+	"notices.place.bottom_right": "Bottom right",
+	"slider.type": "Type {name}",
+	"slider.resetOf": "Reset {name}",
 	"theme.terminal": "Terminal",
 	"status.place.inline": "Inline",
 	"status.place.inlineHelp": "Shown open below the last message.",
@@ -385,7 +399,6 @@ export const en: Record<keyof typeof ko, string> = {
 	"preset.inChat": "In the conversation",
 	"preset.content": "Content",
 	"slider.unset": "Provider default",
-	"slider.reset": "Back to the provider default",
 	"meter.tokens": "{count} tokens",
 	"meter.system": "Setup and characters {count}",
 	"meter.history": "Conversation {count}",

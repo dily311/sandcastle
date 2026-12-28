@@ -279,6 +279,19 @@ pub enum StatusPlaceV1 {
     None,
 }
 
+/// Where the app's own messages appear.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "snake_case")]
+pub enum NoticePlaceV1 {
+    TopLeft,
+    Top,
+    TopRight,
+    BottomLeft,
+    #[default]
+    Bottom,
+    BottomRight,
+}
+
 /// How story text looks unless a story says otherwise. None is the look of the app.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase", default)]
@@ -393,6 +406,7 @@ pub struct AppSettingsV1 {
     /// Pictures, sound, and video of other sites load by themselves.
     pub external_media: bool,
     pub status_place: StatusPlaceV1,
+    pub notice_place: NoticePlaceV1,
     /// The title bar of the system around the window, instead of buttons drawn by the page.
     pub window_frame: bool,
     /// Automatically runs `memory_extract` in the background once enough unextracted messages accumulate.
@@ -436,6 +450,7 @@ impl Default for AppSettingsV1 {
             story_cards: false,
             external_media: false,
             status_place: Default::default(),
+            notice_place: Default::default(),
             window_frame: false,
             memory_auto_extract: false,
             memory_extract_every: DEFAULT_MEMORY_EXTRACT_EVERY,
@@ -505,6 +520,7 @@ pub struct AppSettingsPatchV1 {
     pub story_cards: Option<bool>,
     pub external_media: Option<bool>,
     pub status_place: Option<StatusPlaceV1>,
+    pub notice_place: Option<NoticePlaceV1>,
     pub window_frame: Option<bool>,
     pub memory_auto_extract: Option<bool>,
     /// From 5 to 200.
@@ -612,6 +628,9 @@ impl AppSettingsService {
         }
         if let Some(place) = patch.status_place {
             next.status_place = place;
+        }
+        if let Some(place) = patch.notice_place {
+            next.notice_place = place;
         }
         if let Some(on) = patch.window_frame {
             next.window_frame = on;

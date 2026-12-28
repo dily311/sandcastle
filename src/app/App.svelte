@@ -88,7 +88,7 @@
 {/if}
 <WindowButtons />
 <Questions />
-<Toasts />
+<Toasts place={app.settings?.noticePlace} />
 
 <style>
 	main {

@@ -367,6 +367,10 @@ export function createPhase6MockHandlers(
 			const nextDriveClient = normOpt(input.driveClientId);
 			const nextDriveHint = normOpt(input.driveAccountHint);
 
+			// As the engine does: a place has to be told before it is kept.
+			if (input.targetKind === "folder" && !nextFolder) validationError("folderPath is required");
+			if (input.targetKind === "google_drive" && !nextDriveClient) validationError("driveClientId is required");
+
 			status.targetKind = input.targetKind;
 			if (input.targetKind === "none") {
 				status.folderPath = null;

@@ -421,3 +421,25 @@ async fn queued_sync_rejects_a_changed_config_before_touching_remote() {
     assert!(!remote.path().join("sandcastle-sync/meta/sync_meta.json").exists());
     env.close().await;
 }
+
+#[tokio::test]
+async fn a_saved_folder_can_be_saved_again_as_it_was_told() {
+    let mut env = Env::new(None).await;
+    env.store.secrets = Arc::new(provider_core::InMemorySecretStore::default());
+    let remote = tempfile::tempdir().unwrap();
+    let nothing = SyncConfigureInputV1 {
+        folder_path: None,
+        ..folder(remote.path())
+    };
+    assert_eq!(configure(&env.store, nothing).await.unwrap_err().code, "VALIDATION_ERROR");
+    let told = configure(&env.store, folder(remote.path())).await.unwrap().folder_path.unwrap();
+    let again = SyncConfigureInputV1 {
+        folder_path: Some(told.clone()),
+        passphrase: Some("another".into()),
+        ..folder(remote.path())
+    };
+    let status = configure(&env.store, again).await.unwrap();
+    assert!(status.has_passphrase);
+    assert_eq!(status.folder_path, Some(told));
+    env.close().await;
+}

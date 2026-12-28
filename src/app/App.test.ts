@@ -1121,6 +1121,16 @@ describe("앱 뼈대", () => {
 		}
 	});
 
+	it("알림 위치를 고르면 그 자리에 알림이 하나 떠서 보여 준다", async () => {
+		const transport = createMockTransport();
+		history.replaceState(null, "", "#/settings/theme");
+		render(App, { transport });
+		await fireEvent.change(await screen.findByRole("combobox", { name: "알림 위치" }), { target: { value: "top_right" } });
+		const shown = await screen.findByText("알림이 여기에 표시됩니다.");
+		expect(shown.closest("[data-place]")).toHaveAttribute("data-place", "top_right");
+		expect((await transport.commands.appSettingsGetV1()).noticePlace).toBe("top_right");
+	});
+
 	describe("오른쪽 칸", () => {
 		async function open(prepare?: (commands: ReturnType<typeof createMockTransport>["commands"]) => Promise<unknown>) {
 			history.replaceState(null, "", "#/story/story-root");
@@ -1871,6 +1881,14 @@ describe("앱 뼈대", () => {
 			await fireEvent.change(side.getByRole("combobox", { name: "글꼴" }), { target: { value: "serif" } });
 			await waitFor(async () => expect((await meta()).look).toMatchObject({ size: 120, font: "serif" }), { timeout: 2000 });
 			await waitFor(() => expect(main.getByText(/meet at the bookstore/).closest(".story")!.getAttribute("style")).toContain("--font-serif"));
+			const typed = side.getByRole("spinbutton", { name: "줄 간격 직접 입력" });
+			expect(typed).toHaveValue(null);
+			await fireEvent.change(typed, { target: { value: "9" } });
+			expect(typed).toHaveValue(2.3);
+			await fireEvent.change(typed, { target: { value: "1.72" } });
+			await waitFor(async () => expect((await meta()).look).toMatchObject({ size: 120, line: 1.72 }), { timeout: 2000 });
+			await press("줄 간격 초기화");
+			await waitFor(async () => expect((await meta()).look).toMatchObject({ size: 120, line: null }), { timeout: 2000 });
 			await press("초기화");
 			await waitFor(async () => expect(await meta()).not.toHaveProperty("look"), { timeout: 2000 });
 		});
@@ -2534,6 +2552,30 @@ describe("앱 뼈대", () => {
 			await waitFor(() => expect(configure).toHaveBeenCalledWith(expect.objectContaining({ targetKind: "folder", passphrase: "비밀" })));
 			await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
 			expect(await screen.findByRole("button", { name: "암호 변경" })).toBeInTheDocument();
+		});
+
+		it("동기화 위치는 필요한 값을 적은 뒤에만 저장하고, 그 전에는 오류를 내지 않는다", async () => {
+			const { transport } = await open("#/settings/sync");
+			await transport.commands.syncConfigureV1({ targetKind: "none" });
+			cleanup();
+			render(App, { transport });
+			const configure = vi.spyOn(transport.commands, "syncConfigureV1");
+			const where = await screen.findByRole("combobox", { name: "동기화 위치" });
+			await fireEvent.change(where, { target: { value: "google_drive" } });
+			expect(await screen.findByRole("textbox", { name: "클라이언트 ID" })).toBeInTheDocument();
+			await fireEvent.change(where, { target: { value: "folder" } });
+			const path = await screen.findByRole("textbox", { name: "폴더 경로" });
+			expect(screen.getByText("폴더 경로를 입력하면 저장됩니다.")).toBeInTheDocument();
+			expect(screen.queryByRole("button", { name: /^암호/ })).toBeNull();
+			await fireEvent.input(path, { target: { value: "Sync" } });
+			await fireEvent.change(path);
+			expect(screen.getByText(/전체 경로를 입력해 주세요/)).toBeInTheDocument();
+			expect(configure).not.toHaveBeenCalled();
+			expect(screen.queryByRole("alert")).toBeNull();
+			await fireEvent.input(path, { target: { value: '"D:\\Sync"' } });
+			await fireEvent.change(path);
+			await waitFor(() => expect(configure).toHaveBeenCalledWith(expect.objectContaining({ targetKind: "folder", folderPath: "D:\\Sync" })));
+			expect(await screen.findByRole("button", { name: /^암호/ })).toBeInTheDocument();
 		});
 
 		it("처음 동기화할 때는 이 기기가 처음인지 묻는다", async () => {
