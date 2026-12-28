@@ -72,6 +72,8 @@ pub struct StoryStore {
     // a second reader independently, even on caller cancellation.
     _op_guard: Option<Arc<tokio::sync::OwnedRwLockReadGuard<()>>>,
     pub coordinator: Arc<crate::generation::AttemptFinalizeCoordinator>,
+    /// One operation at a time on a generation group. Taken before `coordinator`, never after.
+    pub(crate) groups: Arc<crate::generation::AttemptFinalizeCoordinator>,
     pub auth: Arc<provider_core::VertexAuthCache>,
     pub db: StoryDbActor,
     pub hook: Arc<StoreMutationHook>,
@@ -158,6 +160,7 @@ impl StoryStore {
             _op_guard: None,
             auth: Arc::default(),
             coordinator: Arc::default(),
+            groups: Arc::default(),
             db,
             hook: Arc::new(StoreMutationHook(settings.clone())),
             secrets: Arc::new(PlatformSecretStore::new(dir)),

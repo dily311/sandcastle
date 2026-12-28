@@ -1164,6 +1164,8 @@ async fn whatever_is_asked_for_is_counted_before_it_is_paid_for() {
             temperature_milli: None,
             thinking_level: None,
             narrator: None,
+            retry_of_attempt_id: None,
+            acknowledge_unresolved_dispatch: None,
             action,
         }
     };

@@ -60,6 +60,8 @@ async fn act(env: &Env, server: &TcpListener, id: &str, action: Mode, content: &
         temperature_milli: None,
         thinking_level: None,
         narrator: None,
+        retry_of_attempt_id: None,
+        acknowledge_unresolved_dispatch: None,
         action,
     };
     actions::admit_action(&env.store, &env.mgr, spec).await.unwrap();
@@ -288,6 +290,8 @@ async fn a_widened_audience_or_a_literal_draft_may_not_be_redone() {
             temperature_milli: None,
             thinking_level: None,
             narrator: None,
+            retry_of_attempt_id: None,
+            acknowledge_unresolved_dispatch: None,
             action,
         }
     };

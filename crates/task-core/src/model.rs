@@ -111,6 +111,16 @@ impl DispatchState {
     }
 }
 
+/// Tasks to read whole, however old. The snapshot keeps only the latest few.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TaskQuery {
+    Ids(Vec<String>),
+    Requests(Vec<String>),
+    Types(Vec<String>),
+    /// The tasks these attempts belong to.
+    Attempts(Vec<String>),
+}
+
 /// Derived safety predicate across full attempt history.
 /// Never erased by cancellation, failure, dismiss, or subsequent attempts.
 pub fn has_unresolved_effect(attempts: &[AttemptRecord]) -> bool {

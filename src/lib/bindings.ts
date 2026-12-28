@@ -45,6 +45,10 @@ export const commands = {
 	storyPendingDraftsV1: (storyId: string, channel: string, options?: InvokeOptions) => __TAURI_INVOKE<PendingDraftV1[]>("story_pending_drafts_v1", { storyId, channel }, options),
 	/**  The writing box has the draft, or the person let it go. */
 	storyAckDraftV1: (requestId: string, expectedVisibilityEpoch: string, expectedRestoreGeneration: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("story_ack_draft_v1", { requestId, expectedVisibilityEpoch, expectedRestoreGeneration }, options),
+	/**  Stopped replies of this room that may still be kept, however far back their tasks are. */
+	storyEligiblePartialRepliesV1: (storyId: string, channel: string, options?: InvokeOptions) => __TAURI_INVOKE<EligiblePartialReplyV1_Serialize[]>("story_eligible_partial_replies_v1", { storyId, channel }, options),
+	/**  Keeps a stopped reply as it stood. Only the current try of its group, once. */
+	acceptPartialReplyV1: (attemptId: string, expectedVisibilityEpoch: string, expectedRestoreGeneration: string, options?: InvokeOptions) => __TAURI_INVOKE<AcceptPartialReplyResultV1_Serialize>("accept_partial_reply_v1", { attemptId, expectedVisibilityEpoch, expectedRestoreGeneration }, options),
 	generateListCacheDiagnosticsV1: (storyId: string, limit: number, options?: InvokeOptions) => __TAURI_INVOKE<CacheDiagnosticV1_Serialize[]>("generate_list_cache_diagnostics_v1", { storyId, limit }, options),
 	providerListModelsV1: (profileId: string, options?: InvokeOptions) => __TAURI_INVOKE<string[]>("provider_list_models_v1", { profileId }, options),
 	tavernImportV1: (input: TavernImportInputV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<TavernImportResultV1_Serialize>("tavern_import_v1", { input }, options),
@@ -250,6 +254,20 @@ export const events = {
 };
 
 /* Types */
+export type AcceptPartialReplyResultV1 = AcceptPartialReplyResultV1_Serialize | AcceptPartialReplyResultV1_Deserialize;
+
+export type AcceptPartialReplyResultV1_Deserialize = {
+	event: EventRecordV1_Deserialize,
+	/**  The task's result as if it had finished with these words. */
+	resultJson: string,
+};
+
+export type AcceptPartialReplyResultV1_Serialize = {
+	event: EventRecordV1_Serialize,
+	/**  The task's result as if it had finished with these words. */
+	resultJson: string,
+};
+
 export type ActiveCardV1 = ActiveCardV1_Serialize | ActiveCardV1_Deserialize;
 
 export type ActiveCardV1_Deserialize = {
@@ -1181,6 +1199,37 @@ export type DiagTailV1_Serialize = {
 
 export type DispatchStateV1 = "not_dispatched" | "may_have_dispatched" | "confirmed";
 
+/**  A stopped reply that may still be kept, however old its task is. */
+export type EligiblePartialReplyV1 = EligiblePartialReplyV1_Serialize | EligiblePartialReplyV1_Deserialize;
+
+/**  A stopped reply that may still be kept, however old its task is. */
+export type EligiblePartialReplyV1_Deserialize = {
+	attemptId: string,
+	taskId: string,
+	requestId: string,
+	storyId: string,
+	channel: string,
+	/**  `reply`, `regenerate` or `continue`. */
+	mode: string,
+	text: string,
+	targetEventSeq?: string | null,
+	createdAtMs: string,
+};
+
+/**  A stopped reply that may still be kept, however old its task is. */
+export type EligiblePartialReplyV1_Serialize = {
+	attemptId: string,
+	taskId: string,
+	requestId: string,
+	storyId: string,
+	channel: string,
+	/**  `reply`, `regenerate` or `continue`. */
+	mode: string,
+	text: string,
+	targetEventSeq: string | null,
+	createdAtMs: string,
+};
+
 export type EntityAssetsInputV1 = EntityAssetsInputV1_Serialize | EntityAssetsInputV1_Deserialize;
 
 export type EntityAssetsInputV1_Deserialize = {
@@ -1379,6 +1428,10 @@ export type GenerateActionInputV1_Deserialize = {
 	/**  What the caller last saw of who may see what. A change since stops the call. */
 	expectedVisibilityEpoch?: string | null,
 	expectedRestoreGeneration?: string | null,
+	/**  The stopped try this request tries again. Its group stays the same. */
+	retryOfAttemptId?: string | null,
+	/**  The person knows an earlier try of the group may already have been sent and paid for. */
+	acknowledgeUnresolvedDispatch?: boolean | null,
 };
 
 export type GenerateActionInputV1_Serialize = {
@@ -1397,6 +1450,10 @@ export type GenerateActionInputV1_Serialize = {
 	/**  What the caller last saw of who may see what. A change since stops the call. */
 	expectedVisibilityEpoch?: string,
 	expectedRestoreGeneration?: string,
+	/**  The stopped try this request tries again. Its group stays the same. */
+	retryOfAttemptId?: string,
+	/**  The person knows an earlier try of the group may already have been sent and paid for. */
+	acknowledgeUnresolvedDispatch?: boolean,
 };
 
 export type GenerateActionModeV1 = GenerateActionModeV1_Serialize | GenerateActionModeV1_Deserialize;
@@ -1689,6 +1746,13 @@ export type IpcErrorV1 = {
 	code: string,
 	message: string,
 	retryable: boolean,
+};
+
+export type KeepEligibilityV1 = {
+	canKeep: boolean,
+	attemptId: string,
+	/**  `reply`, `regenerate` or `continue`. */
+	mode: string,
 };
 
 export type LibraryFilterV1 = LibraryFilterV1_Serialize | LibraryFilterV1_Deserialize;
@@ -3323,6 +3387,12 @@ export type SlashExecuteInputV1_Deserialize = {
 	/**  What the caller last saw of who may see what. A change since stops the call. */
 	expectedVisibilityEpoch?: string | null,
 	expectedRestoreGeneration?: string | null,
+	/**  Kept by the caller across a resend, so a generating command is submitted once. */
+	requestId?: string | null,
+	/**  The stopped try this request tries again. Its group stays the same. */
+	retryOfAttemptId?: string | null,
+	/**  The person knows an earlier try of the group may already have been sent and paid for. */
+	acknowledgeUnresolvedDispatch?: boolean | null,
 };
 
 export type SlashExecuteInputV1_Serialize = {
@@ -3338,6 +3408,12 @@ export type SlashExecuteInputV1_Serialize = {
 	/**  What the caller last saw of who may see what. A change since stops the call. */
 	expectedVisibilityEpoch?: string,
 	expectedRestoreGeneration?: string,
+	/**  Kept by the caller across a resend, so a generating command is submitted once. */
+	requestId?: string,
+	/**  The stopped try this request tries again. Its group stays the same. */
+	retryOfAttemptId?: string,
+	/**  The person knows an earlier try of the group may already have been sent and paid for. */
+	acknowledgeUnresolvedDispatch?: boolean,
 };
 
 export type SlashExecuteResultV1 = SlashExecuteResultV1_Serialize | SlashExecuteResultV1_Deserialize;
@@ -3534,6 +3610,10 @@ export type StartGenerateInputV1_Deserialize = {
 	expectedRestoreGeneration?: string | null,
 	/**  The request that first sent the person's message. A retry keeps it, so the message is written once. */
 	userMessageRequestId?: string | null,
+	/**  The stopped try this request tries again. Its group stays the same. */
+	retryOfAttemptId?: string | null,
+	/**  The person knows an earlier try of the group may already have been sent and paid for. */
+	acknowledgeUnresolvedDispatch?: boolean | null,
 };
 
 export type StartGenerateInputV1_Serialize = {
@@ -3560,6 +3640,10 @@ export type StartGenerateInputV1_Serialize = {
 	expectedRestoreGeneration?: string,
 	/**  The request that first sent the person's message. A retry keeps it, so the message is written once. */
 	userMessageRequestId?: string,
+	/**  The stopped try this request tries again. Its group stays the same. */
+	retryOfAttemptId?: string,
+	/**  The person knows an earlier try of the group may already have been sent and paid for. */
+	acknowledgeUnresolvedDispatch?: boolean,
 };
 
 export type StartMemoryCompressInputV1 = StartMemoryCompressInputV1_Serialize | StartMemoryCompressInputV1_Deserialize;
@@ -4288,6 +4372,8 @@ export type TaskRecordV1_Deserialize = {
 	updatedAtMs: string,
 	/**  The story the task belongs to now, after a sync moved it. Absent for tasks of no story. */
 	effectiveStoryId?: string | null,
+	/**  Whether the stopped reply of this task may be kept now, and which try that is. */
+	keepEligibility?: KeepEligibilityV1 | null,
 };
 
 export type TaskRecordV1_Serialize = {
@@ -4307,6 +4393,8 @@ export type TaskRecordV1_Serialize = {
 	updatedAtMs: string,
 	/**  The story the task belongs to now, after a sync moved it. Absent for tasks of no story. */
 	effectiveStoryId?: string,
+	/**  Whether the stopped reply of this task may be kept now, and which try that is. */
+	keepEligibility: KeepEligibilityV1 | null,
 };
 
 export type TaskSnapshotV1 = TaskSnapshotV1_Serialize | TaskSnapshotV1_Deserialize;

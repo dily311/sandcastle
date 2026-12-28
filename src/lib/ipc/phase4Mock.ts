@@ -460,6 +460,7 @@ export function createPhase4MockHandlers(
 				attempts: [],
 				createdAtMs: nowMs(),
 				updatedAtMs: nowMs(),
+				keepEligibility: null,
 			};
 			bridge.registerRunner(requestId, t =>
 				runExtractTask(t, { storyId, channel, startSeq, endSeq, includeEpisode: Boolean(rawInput.includeEpisode) }),
@@ -517,6 +518,7 @@ export function createPhase4MockHandlers(
 				attempts: [],
 				createdAtMs: nowMs(),
 				updatedAtMs: nowMs(),
+				keepEligibility: null,
 			};
 			bridge.registerRunner(requestId, t =>
 				runCompressTask(t, { storyId, channel, tier, startSeq, endSeq }),

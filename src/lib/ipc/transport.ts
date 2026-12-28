@@ -293,7 +293,7 @@ export function createMockTransport(initial: MockFixtures = {}) {
 				id: "mock-task-" + ++serial, requestId, taskType: "fake", scopeKey: spec.scopeKey,
 				specVersion: spec.specVersion, status: "pending", version: "1", activeAttemptId: null,
 				hasUnresolvedEffect: false, resultText: null, error: null, attempts: [],
-				createdAtMs: now(), updatedAtMs: now(),
+				createdAtMs: now(), updatedAtMs: now(), keepEligibility: null,
 			};
 			snapshot.tasks.unshift(task);
 			changed(task);

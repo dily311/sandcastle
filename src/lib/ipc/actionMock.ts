@@ -47,7 +47,7 @@ export function createActionMockHandlers(requireStoryReady: () => void, phase1: 
 	return {
 		generateActionV1: async input => {
 			requireStoryReady();
-			const task: Task = { id: `mock-action-${bridge.nextSerial()}`, requestId: input.requestId, taskType: "generate_action_v1", scopeKey: `story:${input.storyId}:${input.channel}`, specVersion: 1, status: "pending", version: "1", activeAttemptId: null, hasUnresolvedEffect: false, resultText: null, error: null, attempts: [], createdAtMs: now(), updatedAtMs: now() };
+			const task: Task = { id: `mock-action-${bridge.nextSerial()}`, requestId: input.requestId, taskType: "generate_action_v1", scopeKey: `story:${input.storyId}:${input.channel}`, specVersion: 1, status: "pending", version: "1", activeAttemptId: null, hasUnresolvedEffect: false, resultText: null, error: null, attempts: [], createdAtMs: now(), updatedAtMs: now(), keepEligibility: null };
 			bridge.registerRunner(input.requestId, t => run(t, input));
 			bridge.snapshot.tasks.unshift(task);
 			bridge.changed(task);

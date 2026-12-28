@@ -65,6 +65,8 @@ fn spec_of(d: &s::HeldDraft) -> GenerateTaskSpecV1 {
         expected_visibility_epoch: None,
         expected_restore_generation: None,
         user_message_request_id: None,
+        retry_of_attempt_id: None,
+        acknowledge_unresolved_dispatch: None,
     }
 }
 

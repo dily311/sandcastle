@@ -136,6 +136,98 @@ pub(crate) fn pending_drafts(tx: &s::StoryTransaction<'_>, story: &str, channel:
     Ok(out)
 }
 
+/// Stopped replies of this room that may still be kept, however far back their tasks are.
+#[tauri::command]
+#[specta::specta]
+pub async fn story_eligible_partial_replies_v1(
+    state: State<'_, AppState>,
+    story_id: String,
+    channel: String,
+) -> Result<Vec<EligiblePartialReplyV1>, IpcErrorV1> {
+    let (story, channel) = (required(story_id)?, required(channel)?);
+    let store = ready(&state)?;
+    let mgr = super::require_engine(&state)?;
+    eligible_partial_replies(store, &mgr, story, channel).await.map_err(|e| track(&state, e))
+}
+
+pub(crate) async fn eligible_partial_replies(
+    store: &crate::story_store::StoryStore,
+    mgr: &task_core::TaskManager,
+    story: String,
+    channel: String,
+) -> s::Result<Vec<EligiblePartialReplyV1>> {
+    let (read_story, read_channel) = (story.clone(), channel.clone());
+    let found = store
+        .db
+        .execute_read(move |tx| {
+            s::authorize_visibility_scope(tx, &read_story, Some(&read_channel), None)?;
+            let mut found = vec![];
+            for p in s::frontier_partial_replies(tx, &read_story, &read_channel)? {
+                let audience = generation::keep::KeptSnapshot::parse(&p.generation_snapshot_json)?.audience().to_vec();
+                if generation::keep::authorized(tx, &p.story_id, &p.channel, &audience).is_ok() {
+                    found.push(p);
+                }
+            }
+            Ok(found)
+        })
+        .await?;
+    let ids = found.iter().map(|p| p.task_id.clone()).collect();
+    let tasks: std::collections::HashMap<String, task_core::TaskRecord> = mgr
+        .query(task_core::TaskQuery::Ids(ids))
+        .await
+        .map_err(|e| s::StoryCoreError::Domain(e.code()))?
+        .into_iter()
+        .map(|t| (t.id.clone(), t))
+        .collect();
+    let current = store.gate.current();
+    let mut out = vec![];
+    for p in found {
+        let Some(task) = tasks.get(&p.task_id) else { continue };
+        let fresh = generation::task_envelope::decode(task.spec_version, &task.spec_json).is_ok_and(|(g, _)| g == current);
+        let keepable = matches!(
+            task.status,
+            task_core::TaskStatus::Failed | task_core::TaskStatus::Cancelled | task_core::TaskStatus::Interrupted
+        );
+        if !fresh || !keepable || task.attempts.last().is_none_or(|a| a.id != p.attempt_id) {
+            continue;
+        }
+        let target = generation::keep::target_seq(&p);
+        out.push(EligiblePartialReplyV1 {
+            attempt_id: p.attempt_id,
+            task_id: p.task_id,
+            request_id: task.request_id.clone(),
+            story_id: p.story_id,
+            channel: p.channel,
+            mode: p.mode,
+            text: p.reply_text,
+            target_event_seq: target.map(|n| n.to_string()),
+            created_at_ms: p.created_at.to_string(),
+        });
+    }
+    Ok(out)
+}
+
+/// Keeps a stopped reply as it stood. Only the current try of its group, once.
+#[tauri::command]
+#[specta::specta]
+pub async fn accept_partial_reply_v1(
+    state: State<'_, AppState>,
+    attempt_id: String,
+    expected_visibility_epoch: String,
+    expected_restore_generation: String,
+) -> Result<AcceptPartialReplyResultV1, IpcErrorV1> {
+    let attempt = required(attempt_id)?;
+    let fence = super::fence(Some(expected_visibility_epoch), Some(expected_restore_generation))?;
+    let store = ready(&state)?.operation().await;
+    let mgr = super::require_engine(&state)?;
+    let (event, result_json) = generation::keep::accept(&store, &mgr, attempt, fence).await?;
+    generation::memory_jobs::maybe_auto_extract(&store, &event.story_id, &event.channel, None, None).await;
+    Ok(AcceptPartialReplyResultV1 {
+        event: event.try_into()?,
+        result_json,
+    })
+}
+
 /// The writing box has the draft, or the person let it go.
 #[tauri::command]
 #[specta::specta]

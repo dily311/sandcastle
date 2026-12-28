@@ -159,6 +159,21 @@ impl TaskManager {
     ) -> Result<Option<crate::DispatchState>, TaskCoreError> {
         Ok(self.db.attempt_state(id).await?.map(|(_, d)| d))
     }
+    /// Whole tasks with their full attempt history, outside the snapshot window too.
+    pub async fn query(&self, query: crate::TaskQuery) -> Result<Vec<TaskRecord>, TaskCoreError> {
+        self.db.query(query).await
+    }
+    pub async fn get_task(&self, id: &str) -> Result<Option<TaskRecord>, TaskCoreError> {
+        Ok(self
+            .db
+            .query(crate::TaskQuery::Ids(vec![id.to_owned()]))
+            .await?
+            .pop())
+    }
+    /// The task a resume operation moved, once it is on disk.
+    pub async fn resume_op_task(&self, op: &str) -> Result<Option<String>, TaskCoreError> {
+        self.db.resume_op(op).await
+    }
     pub async fn reconcile_receipt_to_completed(
         &self,
         id: &str,

@@ -48,6 +48,8 @@ type Phase2Commands = Pick<
 	| "generateResolveHeldDraftV1"
 	| "storyPendingDraftsV1"
 	| "storyAckDraftV1"
+	| "storyEligiblePartialRepliesV1"
+	| "acceptPartialReplyV1"
 	| "generateListCacheDiagnosticsV1"
 	| "providerListModelsV1"
 >;
@@ -367,6 +369,7 @@ export function createPhase2MockHandlers(
 				attempts: [],
 				createdAtMs: nowMs(),
 				updatedAtMs: nowMs(),
+				keepEligibility: null,
 			};
 			bridge.registerRunner(input.requestId, t => runGeneration(t, input, model, snapshotSeq, forceConflict));
 			bridge.snapshot.tasks.unshift(task);
@@ -424,6 +427,19 @@ export function createPhase2MockHandlers(
 			requireStoryReady();
 			requireText(requestId, "requestId");
 			throw { code: "DRAFT_NOT_FOUND", message: "No paid draft waits under this request", retryable: false } satisfies IpcErrorV1;
+		},
+
+		storyEligiblePartialRepliesV1: async (storyId, channel) => {
+			requireStoryReady();
+			requireText(storyId, "storyId");
+			requireText(channel, "channel");
+			return [];
+		},
+
+		acceptPartialReplyV1: async attemptId => {
+			requireStoryReady();
+			requireText(attemptId, "attemptId");
+			throw { code: "PARTIAL_REPLY_NOT_FOUND", message: "No stopped reply waits under this try", retryable: false } satisfies IpcErrorV1;
 		},
 
 		generateListCacheDiagnosticsV1: async (storyId, limit) => {

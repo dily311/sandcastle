@@ -283,6 +283,8 @@ async fn stage1_phone_and_branch_boundaries_never_leak_unwitnessed_events() {
         narrator: None,
         attachments: vec![],
         user_message_request_id: None,
+        retry_of_attempt_id: None,
+        acknowledge_unresolved_dispatch: None,
     };
     let secret = prepare(&env.store, ask_dm("dm-secret", "비밀온천 기억나?")).await.unwrap();
     assert!(!secret.request.zones.dynamic_context.contains("비밀온천"));
@@ -470,6 +472,8 @@ async fn stage2_deferred_recall_finds_next_turn_once_regenerates_swipes_and_resp
             temperature_milli: None,
             thinking_level: None,
             narrator: None,
+            retry_of_attempt_id: None,
+            acknowledge_unresolved_dispatch: None,
             action,
         };
         let dir = actions::direct(&env.store, &act).await.unwrap();
@@ -550,6 +554,8 @@ async fn stage2_deferred_recall_finds_next_turn_once_regenerates_swipes_and_resp
         temperature_milli: None,
         thinking_level: None,
         narrator: None,
+        retry_of_attempt_id: None,
+        acknowledge_unresolved_dispatch: None,
         action: ipc::GenerateActionModeV1::Regenerate {
             target_event_seq: hesitate_seq.to_string(),
         },
@@ -664,6 +670,8 @@ async fn stage2_deferred_recall_finds_next_turn_once_regenerates_swipes_and_resp
         narrator: None,
         attachments: vec![],
         user_message_request_id: None,
+        retry_of_attempt_id: None,
+        acknowledge_unresolved_dispatch: None,
     };
     let secret_dm = prepare(&env.store, dm_spec("dm-unwitnessed", "생각났어?")).await.unwrap();
     assert!(!secret_dm.request.zones.dynamic_context.contains("비밀온실"));

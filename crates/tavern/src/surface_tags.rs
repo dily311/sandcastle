@@ -8,14 +8,14 @@ pub const MAX_TAG_ATTR_BYTES: usize = 256;
 // Same ceiling as the generation stream. Keep standalone extraction bounded too.
 const MAX_SCENE_BYTES: usize = 1024 * 1024;
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SurfaceDispatch {
     pub kind: &'static str,
     pub recipient: String,
     pub body: String,
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct StreamingSurfaceFilter {
     clean: String,
     dispatches: Vec<SurfaceDispatch>,

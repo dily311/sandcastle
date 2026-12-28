@@ -22,6 +22,7 @@ pub use manager::{
 pub use model::{
     has_unresolved_effect, AttemptRecord, AttemptStatus, CancelOutcome, DbMetaInfo, DispatchState,
     EngineHealthStats, FakeBehavior, FakeTaskSpec, ProgressSnapshot, RevisionSnapshot,
-    ShutdownDrainOutcome, SubmitResult, TaskCoreError, TaskErrorInfo, TaskEvent, TaskRecord,
-    TaskSnapshot, TaskStatus, WriteAck, FAKE_TASK_TYPE, MAX_PENDING_TASKS, SCHEMA_VERSION,
+    ShutdownDrainOutcome, SubmitResult, TaskCoreError, TaskErrorInfo, TaskEvent, TaskQuery,
+    TaskRecord, TaskSnapshot, TaskStatus, WriteAck, FAKE_TASK_TYPE, MAX_PENDING_TASKS,
+    SCHEMA_VERSION,
 };

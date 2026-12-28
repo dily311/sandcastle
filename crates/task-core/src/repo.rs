@@ -10,8 +10,9 @@ use rusqlite::{params, Connection, OptionalExtension, Transaction, TransactionBe
 use crate::{
     model::{
         has_unresolved_effect, AttemptRecord, AttemptStatus, CancelOutcome, DbMetaInfo,
-        DispatchState, RevisionSnapshot, SubmitResult, TaskCoreError, TaskErrorInfo, TaskRecord,
-        TaskSnapshot, TaskStatus, WriteAck, MAX_DIAG_EVENTS, MAX_SNAPSHOT_TASKS, SCHEMA_VERSION,
+        DispatchState, RevisionSnapshot, SubmitResult, TaskCoreError, TaskErrorInfo, TaskQuery,
+        TaskRecord, TaskSnapshot, TaskStatus, WriteAck, MAX_DIAG_EVENTS, MAX_SNAPSHOT_TASKS,
+        SCHEMA_VERSION,
     },
     state::validate_transition,
 };
@@ -512,6 +513,51 @@ impl TaskRepo {
             task_version: expected_task_version,
             revision: rev,
         })
+    }
+
+    pub(crate) fn query(&mut self, query: &TaskQuery) -> Result<Vec<TaskRecord>, TaskCoreError> {
+        let (sql, keys) = match query {
+            TaskQuery::Ids(keys) => ("SELECT id FROM tasks WHERE id = ?1", keys),
+            TaskQuery::Requests(keys) => (
+                "SELECT id FROM tasks WHERE request_id = ?1 ORDER BY created_at, id",
+                keys,
+            ),
+            TaskQuery::Types(keys) => (
+                "SELECT id FROM tasks WHERE task_type = ?1 ORDER BY created_at, id",
+                keys,
+            ),
+            TaskQuery::Attempts(keys) => ("SELECT task_id FROM task_attempts WHERE id = ?1", keys),
+        };
+        let tx = self.conn.transaction().map_err(db_err)?;
+        let mut ids = Vec::new();
+        {
+            let mut stmt = tx.prepare(sql).map_err(db_err)?;
+            for key in keys {
+                let rows = stmt
+                    .query_map([key], |r| r.get::<_, String>(0))
+                    .map_err(db_err)?;
+                for id in rows {
+                    ids.push(id.map_err(db_err)?);
+                }
+            }
+        }
+        let tasks = ids
+            .iter()
+            .map(|id| read_task_with_attempts(&tx, id))
+            .collect::<Result<Vec<_>, _>>()?;
+        tx.commit().map_err(db_err)?;
+        Ok(tasks)
+    }
+
+    pub(crate) fn resume_op(&self, op: &str) -> Result<Option<String>, TaskCoreError> {
+        self.conn
+            .query_row(
+                "SELECT task_id FROM task_resume_ops WHERE resume_op_id = ?1",
+                [op],
+                |r| r.get(0),
+            )
+            .optional()
+            .map_err(db_err)
     }
 
     pub(crate) fn attempt_state(

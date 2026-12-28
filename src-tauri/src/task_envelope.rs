@@ -25,7 +25,7 @@ pub(super) fn encode(store: &StoryStore, json: String) -> Result<(u32, String), 
     }
 }
 
-pub(super) fn decode(version: u32, json: &str) -> s::Result<(u64, Cow<'_, str>)> {
+pub(crate) fn decode(version: u32, json: &str) -> s::Result<(u64, Cow<'_, str>)> {
     match version {
         1 => Ok((1, Cow::Borrowed(json))),
         2 => {

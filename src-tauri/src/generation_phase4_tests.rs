@@ -1168,6 +1168,8 @@ async fn another_reply_is_asked_for_without_showing_the_first() {
         temperature_milli: None,
         thinking_level: None,
         narrator: None,
+        retry_of_attempt_id: None,
+        acknowledge_unresolved_dispatch: None,
         action: ipc::GenerateActionModeV1::Regenerate {
             target_event_seq: seq.to_string(),
         },

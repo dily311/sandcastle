@@ -128,6 +128,8 @@ pub fn specta_builder() -> Builder<tauri::Wry> {
             generate_resolve_held_draft_v1,
             story_pending_drafts_v1,
             story_ack_draft_v1,
+            story_eligible_partial_replies_v1,
+            accept_partial_reply_v1,
             generate_list_cache_diagnostics_v1,
             provider_list_models_v1,
             // Phase 3 Library, Tavern, Regex/Lint, Swipe & Prompt Preview commands
@@ -405,6 +407,7 @@ async fn seen_task(store: &crate::story_store::StoryStore, task: task_core::Task
     let seen = access.get(&task.id).cloned().unwrap_or(convert::TaskAccess {
         effective_story_id: None,
         open: !task.scope_key.starts_with("story:"),
+        keep: None,
     });
     convert::from_task_seen(task, &seen)
 }
@@ -462,6 +465,17 @@ pub async fn task_resume_v1(state: State<'_, AppState>, task_id: String, expecte
     let engine = require_engine(&state)?;
     let ver = convert::parse_u64_decimal("expectedVersion", &expected_version)?;
     let operation = task_operation(&state).await;
+    if let Some(store) = &operation {
+        let generating = engine
+            .get_task(&task_id)
+            .await
+            .map_err(|err| map_and_track_degraded(&state, err))?
+            .is_some_and(|t| crate::generation::frontier::GENERATION_TYPES.contains(&t.task_type.as_str()));
+        if generating {
+            let task = crate::generation::frontier::resume(store, &engine, &task_id, ver, acknowledge_risk).await?;
+            return Ok(seen_task(store, task).await);
+        }
+    }
     let _guard = guard_task_transition(operation.as_ref(), &engine, &task_id).await?;
     if let Some(store) = &operation {
         crate::generation::task_envelope::verify_resume(store, &engine, &task_id).await?;

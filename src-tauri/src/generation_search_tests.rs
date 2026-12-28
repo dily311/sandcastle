@@ -165,6 +165,8 @@ async fn what_is_said_another_way_is_found_and_paid_once() {
         temperature_milli: None,
         thinking_level: None,
         narrator: None,
+        retry_of_attempt_id: None,
+        acknowledge_unresolved_dispatch: None,
         action: ipc::GenerateActionModeV1::Regenerate {
             target_event_seq: reply.to_string(),
         },
@@ -248,6 +250,8 @@ async fn it_is_asked_only_when_it_can_change_something() {
             temperature_milli: None,
             thinking_level: None,
             narrator: None,
+            retry_of_attempt_id: None,
+            acknowledge_unresolved_dispatch: None,
             action,
         };
         let dir = actions::direct(&env.store, &act).await.unwrap();

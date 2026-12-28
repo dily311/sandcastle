@@ -41,6 +41,12 @@ pub struct StartGenerateInputV1 {
     /// The request that first sent the person's message. A retry keeps it, so the message is written once.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub user_message_request_id: Option<String>,
+    /// The stopped try this request tries again. Its group stays the same.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub retry_of_attempt_id: Option<String>,
+    /// The person knows an earlier try of the group may already have been sent and paid for.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub acknowledge_unresolved_dispatch: Option<bool>,
 }
 
 impl StartGenerateInputV1 {
@@ -132,6 +138,30 @@ pub struct PendingDraftV1 {
     pub text: String,
     pub settled_microusd: String,
     pub created_at_ms: String,
+}
+
+/// A stopped reply that may still be kept, however old its task is.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct EligiblePartialReplyV1 {
+    pub attempt_id: String,
+    pub task_id: String,
+    pub request_id: String,
+    pub story_id: String,
+    pub channel: String,
+    /// `reply`, `regenerate` or `continue`.
+    pub mode: String,
+    pub text: String,
+    pub target_event_seq: Option<String>,
+    pub created_at_ms: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct AcceptPartialReplyResultV1 {
+    pub event: EventRecordV1,
+    /// The task's result as if it had finished with these words.
+    pub result_json: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]

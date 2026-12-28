@@ -606,6 +606,9 @@ pub async fn slash_execute_v1(state: State<'_, AppState>, input: SlashExecuteInp
     let profile_id = normalize_optional_id(input.profile_id).or_else(|| state.settings.get().default_profile_id);
     let model_override = normalize_optional_id(input.model_override).or_else(|| state.settings.get().default_model);
     let fence = super::fence(input.expected_visibility_epoch, input.expected_restore_generation)?;
+    let request_id = normalize_optional_id(input.request_id);
+    let retry_of_attempt_id = normalize_optional_id(input.retry_of_attempt_id);
+    let acknowledge_unresolved_dispatch = input.acknowledge_unresolved_dispatch;
     {
         let (sid, channel, audience) = (sid.clone(), channel.clone(), audience_ids.clone());
         store
@@ -950,7 +953,7 @@ pub async fn slash_execute_v1(state: State<'_, AppState>, input: SlashExecuteInp
                 GenerateActionInputV1 {
                     expected_visibility_epoch: fence.visibility_epoch.map(|n| n.to_string()),
                     expected_restore_generation: fence.restore_generation.map(|n| n.to_string()),
-                    request_id: format!("slash:{}:{}", cmd, s::new_id()),
+                    request_id: request_id.unwrap_or_else(|| format!("slash:{}:{}", cmd, s::new_id())),
                     story_id: sid,
                     channel,
                     profile_id: pid,
@@ -961,6 +964,8 @@ pub async fn slash_execute_v1(state: State<'_, AppState>, input: SlashExecuteInp
                     temperature_milli: None,
                     thinking_level: None,
                     narrator: None,
+                    retry_of_attempt_id,
+                    acknowledge_unresolved_dispatch,
                     action,
                 },
             )

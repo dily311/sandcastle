@@ -510,6 +510,8 @@ fn generation_spec(e: &q::Event) -> s::Result<GenerateTaskSpecV1> {
         narrator: None,
         attachments: vec![],
         user_message_request_id: None,
+        retry_of_attempt_id: None,
+        acknowledge_unresolved_dispatch: None,
         group_secret_filter: false,
     })
     .map_err(|_| s::INVALID)
@@ -601,7 +603,7 @@ impl ProactiveDeliverExecutor {
             reasoning,
             unanswered,
             ..
-        } = match generate_once(&*adapter, &prepared, ctx, None).await {
+        } = match generate_once(&*adapter, &prepared, ctx, None, None).await {
             Ok(out) => out,
             Err(err) => {
                 let _guard = store.coordinator.lock(coord).await;

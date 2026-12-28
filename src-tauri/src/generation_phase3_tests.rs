@@ -764,6 +764,8 @@ async fn live_phase3_multi_provider_free_end_to_end() {
                 narrator: None,
                 attachments: vec![],
                 user_message_request_id: None,
+                retry_of_attempt_id: None,
+                acknowledge_unresolved_dispatch: None,
             };
             let prev = preview_prompt(&store, req.clone()).await.unwrap();
             assert_eq!(prev.resolved_model, *model_name);

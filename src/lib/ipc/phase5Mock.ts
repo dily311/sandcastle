@@ -1202,6 +1202,7 @@ export function createPhase5MockHandlers(
 						attempts: [],
 						createdAtMs: ts,
 						updatedAtMs: ts,
+						keepEligibility: null,
 					};
 					ev.taskId = task.id;
 					if (!firstClaimed) firstClaimed = stripScheduledEvent(ev);

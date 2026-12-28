@@ -5,7 +5,7 @@ const REASONING: [&str; 4] = ["think", "thinking", "reasoning", "thought"];
 const FENCE: usize = 3;
 
 /// Takes the reasoning out of a reply while it arrives.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct StreamingThinkFilter {
     /// What this model writes around its reasoning, when it is none of the known tags.
     own: Option<(String, String)>,

@@ -24,7 +24,7 @@ use tokio::sync::{mpsc, oneshot};
 use crate::{
     model::{
         AttemptRecord, CancelOutcome, DbMetaInfo, RevisionSnapshot, TaskCoreError, TaskErrorInfo,
-        TaskRecord, TaskSnapshot, WriteAck,
+        TaskQuery, TaskRecord, TaskSnapshot, WriteAck,
     },
     repo::{InterruptedBatch, TaskRepo},
 };
@@ -97,6 +97,14 @@ pub(crate) enum ControlCmd {
     AttemptState {
         id: String,
         reply: oneshot::Sender<Result<AttemptState, TaskCoreError>>,
+    },
+    Query {
+        query: TaskQuery,
+        reply: oneshot::Sender<Result<Vec<TaskRecord>, TaskCoreError>>,
+    },
+    ResumeOp {
+        op: String,
+        reply: oneshot::Sender<Result<Option<String>, TaskCoreError>>,
     },
     Reconcile {
         id: String,
@@ -376,6 +384,22 @@ impl DbActorHandle {
         self.send_control(
             ControlCmd::AttemptState {
                 id: id.into(),
+                reply,
+            },
+            rx,
+        )
+        .await
+    }
+    pub(crate) async fn query(&self, query: TaskQuery) -> Result<Vec<TaskRecord>, TaskCoreError> {
+        let (reply, rx) = oneshot::channel();
+        self.send_control(ControlCmd::Query { query, reply }, rx)
+            .await
+    }
+    pub(crate) async fn resume_op(&self, op: &str) -> Result<Option<String>, TaskCoreError> {
+        let (reply, rx) = oneshot::channel();
+        self.send_control(
+            ControlCmd::ResumeOp {
+                op: op.into(),
                 reply,
             },
             rx,
@@ -768,6 +792,14 @@ fn handle_control(repo: &mut TaskRepo, cmd: ControlCmd) -> ControlFlow {
     match cmd {
         ControlCmd::AttemptState { id, reply } => {
             let _ = reply.send(repo.attempt_state(&id));
+            ControlFlow::Continue
+        }
+        ControlCmd::Query { query, reply } => {
+            let _ = reply.send(repo.query(&query));
+            ControlFlow::Continue
+        }
+        ControlCmd::ResumeOp { op, reply } => {
+            let _ = reply.send(repo.resume_op(&op));
             ControlFlow::Continue
         }
         ControlCmd::Reconcile {

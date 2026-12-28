@@ -235,8 +235,12 @@ impl Merge<'_, '_> {
                 (k - 1, target),
             )?;
         }
+        let mut requests = HashSet::new();
         for ev in staged {
             let seq = ev.row.seq;
+            if let Some(request) = ev.logical().strip_prefix("user:") {
+                requests.insert(request.to_owned());
+            }
             ev.insert(tx, f)?;
             route(tx, target, f, seq, ev.logical())?;
             let ctx = MutationContext {
@@ -247,6 +251,13 @@ impl Merge<'_, '_> {
             };
             Hook.before_event_mutated(tx, &ctx)?;
             Hook.after_event_mutated(tx, &ctx)?;
+        }
+        for draft in sc::relocate_generation_state(tx, target, f, k, &requests)? {
+            tx.execute(
+                "UPDATE held_draft_memory_usages SET memory_id=m.fresh FROM sc_map m
+                 WHERE draft_id=? AND m.kind=memory_kind AND memory_id=m.old",
+                [draft],
+            )?;
         }
         memories::retire(tx, target, f, k, losing)?;
         tx.execute(

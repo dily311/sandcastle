@@ -67,6 +67,8 @@ async fn asked(env: &Env, story: &str, action: Mode) -> String {
         temperature_milli: None,
         thinking_level: None,
         narrator: None,
+        retry_of_attempt_id: None,
+        acknowledge_unresolved_dispatch: None,
         action,
     };
     let direction = actions::direct(&env.store, &spec).await.unwrap();

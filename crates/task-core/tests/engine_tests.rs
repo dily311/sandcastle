@@ -617,3 +617,72 @@ async fn real_child_process_hard_kill_pending_and_running_stream_resume_reconstr
         ShutdownDrainOutcome::ClosedCleanly
     );
 }
+
+#[tokio::test]
+async fn whole_tasks_are_read_by_id_request_type_attempt_and_resume_operation() {
+    let dir = tempfile::tempdir().unwrap();
+    let mgr = TaskManager::open_file_default(dir.path().join("tasks.db")).unwrap();
+    let spec = |behavior| FakeTaskSpec {
+        spec_version: 1,
+        scope_key: "lookup".into(),
+        behavior,
+    };
+    let failed = mgr
+        .submit_fake(
+            "req-fail".into(),
+            spec(FakeBehavior::Fail {
+                delay_ms: 0,
+                code: "X".into(),
+                message: "x".into(),
+                retryable: true,
+                dispatch_first: false,
+            }),
+        )
+        .await
+        .unwrap()
+        .task;
+    let failed = wait_for_status(&mgr, &failed.id, |s| s == TaskStatus::Failed).await;
+    let attempt = failed.attempts[0].id.clone();
+
+    let by = |q| {
+        let mgr = mgr.clone();
+        async move { mgr.query(q).await.unwrap() }
+    };
+    assert_eq!(
+        by(task_core::TaskQuery::Ids(vec![failed.id.clone()])).await[0]
+            .attempts
+            .len(),
+        1
+    );
+    assert_eq!(
+        by(task_core::TaskQuery::Requests(vec!["req-fail".into()])).await[0].id,
+        failed.id
+    );
+    assert_eq!(
+        by(task_core::TaskQuery::Types(vec![
+            task_core::FAKE_TASK_TYPE.into()
+        ]))
+        .await
+        .len(),
+        1
+    );
+    assert_eq!(
+        by(task_core::TaskQuery::Attempts(vec![attempt])).await[0].id,
+        failed.id
+    );
+    assert!(by(task_core::TaskQuery::Ids(vec!["missing".into()]))
+        .await
+        .is_empty());
+    assert!(mgr.get_task("missing").await.unwrap().is_none());
+
+    assert_eq!(mgr.resume_op_task("op-1").await.unwrap(), None);
+    mgr.resume_once(&failed.id, failed.version, false, Some("op-1"))
+        .await
+        .unwrap();
+    assert_eq!(
+        mgr.resume_op_task("op-1").await.unwrap(),
+        Some(failed.id.clone())
+    );
+    wait_for_status(&mgr, &failed.id, |s| s == TaskStatus::Failed).await;
+    mgr.shutdown(Duration::from_secs(2)).await;
+}

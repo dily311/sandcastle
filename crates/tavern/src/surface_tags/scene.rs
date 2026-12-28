@@ -1,6 +1,7 @@
 use super::*;
 /// Keep dispatch bytes out of the reasoning parser. A pending surface prefix survives
 /// an explicit reasoning block. An implicit close retracts the provisional answer.
+#[derive(Clone)]
 pub struct SceneStreamFilter {
     seed: String,
     surface: Option<StreamingSurfaceFilter>,
@@ -74,6 +75,10 @@ impl SceneStreamFilter {
         self.surface
             .as_ref()
             .map_or(0, StreamingSurfaceFilter::consumed_prev_prefix_bytes)
+    }
+    /// What `finish` would give if the stream ended here.
+    pub fn partial(&self) -> (String, Vec<SurfaceDispatch>) {
+        self.clone().finish()
     }
     pub fn finish(mut self) -> (String, Vec<SurfaceDispatch>) {
         let tail = self.think.finish();

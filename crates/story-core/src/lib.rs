@@ -147,3 +147,5 @@ pub use rusqlite::{self, Transaction as StoryTransaction};
 
 mod generation;
 pub use generation::*;
+mod frontier;
+pub use frontier::*;

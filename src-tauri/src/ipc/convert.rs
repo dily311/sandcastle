@@ -143,6 +143,7 @@ pub fn from_task(t: TaskRecord) -> TaskRecordV1 {
         created_at_ms: t.created_at_ms.to_string(),
         updated_at_ms: t.updated_at_ms.to_string(),
         effective_story_id: None,
+        keep_eligibility: None,
     }
 }
 
@@ -151,12 +152,14 @@ pub fn from_task(t: TaskRecord) -> TaskRecordV1 {
 pub struct TaskAccess {
     pub effective_story_id: Option<String>,
     pub open: bool,
+    pub keep: Option<KeepEligibilityV1>,
 }
 
 /// A task as the person as played now may see it. A task they may not see keeps its state and loses its words.
 pub fn from_task_seen(t: TaskRecord, access: &TaskAccess) -> TaskRecordV1 {
     let mut v = from_task(t);
     v.effective_story_id = access.effective_story_id.clone();
+    v.keep_eligibility = access.keep.clone().filter(|_| access.open);
     if !access.open {
         v.result_text = None;
         for a in &mut v.attempts {
@@ -210,6 +213,7 @@ pub fn task_access(tx: &story_core::StoryTransaction<'_>, t: &TaskRecord) -> sto
         return Ok(TaskAccess {
             effective_story_id: None,
             open: true,
+            keep: None,
         });
     };
     let current = story_core::current_restore_generation(tx)?;
@@ -224,9 +228,18 @@ pub fn task_access(tx: &story_core::StoryTransaction<'_>, t: &TaskRecord) -> sto
             None => story_core::authorize_visibility_scope(tx, &effective, Some(channel), None).is_ok(),
         };
     }
+    let keep = match open {
+        true => crate::generation::keep::eligibility(tx, t, &effective)?.map(|p| KeepEligibilityV1 {
+            can_keep: true,
+            attempt_id: p.attempt_id,
+            mode: p.mode,
+        }),
+        false => None,
+    };
     Ok(TaskAccess {
         effective_story_id: Some(effective),
         open,
+        keep,
     })
 }
 
@@ -279,6 +292,7 @@ pub fn from_snapshot_seen(snap: TaskSnapshot, session_id: String, access: &std::
         access.get(&t.id).cloned().unwrap_or(TaskAccess {
             effective_story_id: None,
             open: !t.scope_key.starts_with("story:"),
+            keep: None,
         })
     };
     let closed: std::collections::HashSet<String> = snap.tasks.iter().filter(|t| !seen(t).open).map(|t| t.id.clone()).collect();

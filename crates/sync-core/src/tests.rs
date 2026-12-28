@@ -446,3 +446,159 @@ async fn several_stories_are_trashed_together_then_picked_or_emptied() {
         .unwrap();
     export(&db).await;
 }
+
+#[tokio::test]
+async fn relocation_moves_held_replies_and_generation_groups_with_their_request() {
+    let a = tempfile::tempdir().unwrap();
+    let b = tempfile::tempdir().unwrap();
+    let (a, b) = (test_db(a.path()), test_db(b.path()));
+    init(&a).await;
+    import(&b, export(&a).await).await;
+    a.execute_write(|tx| {
+        append(tx, "s", "winner")?;
+        tx.execute("UPDATE event SET real_at_ms=1 WHERE uid='winner'", [])?;
+        finalize_initial_event_hash(tx, "s", 2)
+    })
+    .await
+    .unwrap();
+    let draft = b
+        .execute_write(|tx| {
+            append(tx, "s", "user:loser")?;
+            tx.execute_batch(
+                "INSERT INTO short_term_notes(id,story_id,kind,note_key,body,origin_seq,created_rev,created_at,updated_at)
+                 VALUES('note','s','goal','n','old',2,1,1,1);",
+            )?;
+            let reply = |story: &str, body: &str| AppendEventInput {
+                story_id: story.into(),
+                uid: None,
+                actor_id: None,
+                channel: "scene".into(),
+                kind: "assistant".into(),
+                body: body.into(),
+                audience_ids: vec!["a".into()],
+                at_ms: None,
+                meta_json: None,
+                place: None,
+            };
+            let draft = insert_held_draft(tx, "held-try", &reply("s", "held"), "channel_advanced", 1, 2, HeldMode::REPLY)?;
+            insert_receipt(tx, "held-task", "loser", "held-try", GenerationTarget::Held(&draft), "{}")?;
+            tx.execute(
+                "INSERT INTO held_draft_memory_usages VALUES(?,0,'short_term_note','note','n','')",
+                [&draft],
+            )?;
+            for (attempt, group, request) in [("moved-try", "moved", "loser"), ("stay-try", "stay", "other")] {
+                save_partial_reply(
+                    tx,
+                    &PartialReply {
+                        attempt_id: attempt.into(),
+                        group: group.into(),
+                        task_id: format!("{group}-task"),
+                        request_id: request.into(),
+                        story_id: "s".into(),
+                        channel: "scene".into(),
+                        mode: "reply".into(),
+                        generation_snapshot_json: "{}".into(),
+                        reply_classification: "reply_text".into(),
+                        reply_text: "words".into(),
+                        dispatches_json: "[]".into(),
+                        ..Default::default()
+                    },
+                )?;
+                advance_frontier(tx, group, "s", &format!("{group}-task"), attempt)?;
+                reserve(
+                    tx,
+                    &Reservation {
+                        op_id: request.into(),
+                        op_kind: "initial".into(),
+                        group: group.into(),
+                        story_id: "s".into(),
+                        predecessor_attempt_id: None,
+                        expected_task_fingerprint: Some("f".into()),
+                        task_id: None,
+                        status: "reserved".into(),
+                    },
+                )?;
+                settle_reservation(tx, request, "registered", Some(&format!("{group}-task")))?;
+            }
+            Ok(draft)
+        })
+        .await
+        .unwrap();
+    assert_eq!(import(&b, export(&a).await).await.forks, 1);
+    b.execute_write(move |tx| {
+        let (f, _) = find_user_event_for_request(tx, "s", "loser")?.unwrap();
+        assert_ne!(f, "s");
+        let held = held_draft(tx, &draft)?;
+        assert_eq!(
+            (held.story_id.as_str(), held.status.as_str()),
+            (f.as_str(), "pending")
+        );
+        assert!(list_held_drafts(tx, "s", true)?.is_empty());
+        assert_eq!(
+            tx.query_row(
+                "SELECT held_draft_id FROM generation_receipts WHERE request_id='loser'",
+                [],
+                |r| r.get::<_, String>(0)
+            )?,
+            draft
+        );
+        let usage: String = tx.query_row(
+            "SELECT memory_id FROM held_draft_memory_usages WHERE draft_id=?",
+            [&draft],
+            |r| r.get(0),
+        )?;
+        assert_ne!(usage, "note");
+        assert!(tx
+            .prepare("SELECT 1 FROM short_term_notes WHERE id=? AND story_id=?")?
+            .exists([&usage, &f])?);
+
+        let moved = partial_reply(tx, "moved-try")?.unwrap();
+        assert_eq!(moved.story_id, f);
+        assert_eq!(
+            moved.retired_reason.as_deref(),
+            Some("sync_conflict_relocated")
+        );
+        assert!(moved.retired_at.is_some() && !moved.open());
+        assert_eq!(frontier(tx, "moved")?.unwrap().story_id, f);
+        assert_eq!(reservation(tx, "loser")?.unwrap().story_id, f);
+        let stay = partial_reply(tx, "stay-try")?.unwrap();
+        assert_eq!(stay.story_id, "s");
+        assert!(stay.open());
+        let shown: Vec<String> = frontier_partial_replies(tx, "s", "scene")?
+            .into_iter()
+            .map(|p| p.attempt_id)
+            .collect();
+        assert_eq!(shown, vec!["stay-try".to_owned()]);
+        assert!(frontier_partial_replies(tx, &f, "scene")?.is_empty());
+
+        save_partial_reply(
+            tx,
+            &PartialReply {
+                attempt_id: "native-try".into(),
+                group: "moved".into(),
+                task_id: "native-task".into(),
+                request_id: "native".into(),
+                story_id: f.clone(),
+                channel: "scene".into(),
+                mode: "reply".into(),
+                generation_snapshot_json: "{}".into(),
+                reply_classification: "reply_text".into(),
+                reply_text: "on the branch".into(),
+                dispatches_json: "[]".into(),
+                ..Default::default()
+            },
+        )?;
+        advance_frontier(tx, "moved", &f, "native-task", "native-try")?;
+        let native: Vec<String> = frontier_partial_replies(tx, &f, "scene")?
+            .into_iter()
+            .map(|p| p.attempt_id)
+            .collect();
+        assert_eq!(native, vec!["native-try".to_owned()]);
+        assert!(frontier_partial_replies(tx, "s", "scene")?
+            .iter()
+            .all(|p| p.group != "moved"));
+        Ok(())
+    })
+    .await
+    .unwrap();
+}

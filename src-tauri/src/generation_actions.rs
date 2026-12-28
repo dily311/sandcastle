@@ -20,6 +20,7 @@ pub(crate) async fn admit_action(store: &StoryStore, mgr: &Arc<TaskManager>, inp
         memory_jobs::cancel_pending_auto_extract(store, mgr).await;
     }
     let store = store.operation().await;
+    let fingerprint = frontier::fingerprint(&spec)?;
     let check = spec.clone();
     let fence = super::spec_fence(&to_base_spec(&spec)).map_err(|e| error(e.code()))?;
     let pinned = store
@@ -34,13 +35,20 @@ pub(crate) async fn admit_action(store: &StoryStore, mgr: &Arc<TaskManager>, inp
     let mut spec = spec;
     spec.expected_visibility_epoch = pinned.visibility_epoch.map(|n| n.to_string());
     spec.expected_restore_generation = pinned.restore_generation.map(|n| n.to_string());
-    let key = spec.request_id.clone();
-    let scope = format!("story:{}:{}", spec.story_id, spec.channel);
-    let json = serde_json::to_string(&spec).map_err(|_| invalid())?;
-    let (version, json) = task_envelope::encode(&store, json)?;
-    mgr.submit_custom(key, GENERATE_ACTION.into(), scope, version, json)
-        .await
-        .map_err(ipc::convert::map_error)
+    let retry = spec
+        .retry_of_attempt_id
+        .clone()
+        .map(|a| (a, spec.acknowledge_unresolved_dispatch == Some(true)));
+    let (request, story) = (spec.request_id.clone(), spec.story_id.clone());
+    frontier::admit_in_group(&store, mgr, &request, &story, fingerprint, retry, || async {
+        let scope = format!("story:{}:{}", spec.story_id, spec.channel);
+        let json = serde_json::to_string(&spec).map_err(|_| invalid())?;
+        let (version, json) = task_envelope::encode(&store, json)?;
+        mgr.submit_custom(request.clone(), GENERATE_ACTION.into(), scope, version, json)
+            .await
+            .map_err(ipc::convert::map_error)
+    })
+    .await
 }
 
 fn validate_action(mut spec: GenerateActionInputV1) -> Result<GenerateActionInputV1, IpcErrorV1> {
@@ -52,6 +60,7 @@ fn validate_action(mut spec: GenerateActionInputV1) -> Result<GenerateActionInpu
     spec.audience_ids = ids(spec.audience_ids)?;
     spec.model_override = normalize_optional_id(spec.model_override);
     spec.thinking_level = normalize_optional_id(spec.thinking_level);
+    spec.retry_of_attempt_id = normalize_optional_id(spec.retry_of_attempt_id);
     if !has_writer(&spec.speaker_ids, &spec.narrator, &spec.channel)
         || spec.temperature_milli.is_some_and(|v| v > 2000)
         || s::validate_channel(&spec.channel).is_err()
@@ -134,6 +143,8 @@ pub(super) fn to_base_spec(spec: &GenerateActionInputV1) -> GenerateTaskSpecV1 {
         narrator: spec.narrator.clone(),
         attachments: vec![],
         user_message_request_id: None,
+        retry_of_attempt_id: None,
+        acknowledge_unresolved_dispatch: None,
     }
 }
 
@@ -238,6 +249,7 @@ pub(super) fn save_recall(
 
 /// What a finished regeneration or continuation keeps, and where.
 struct Outcome {
+    group: String,
     task: String,
     attempt: String,
     text: String,
@@ -291,6 +303,27 @@ impl GenerateActionExecutor {
         let action_check = spec.clone();
         let expected = binding.clone();
         let (epoch, rollover) = (prepared.snapshot.diag.epoch, prepared.rollover);
+        let group = frontier::group_of(store, &task.request_id).await?;
+        let partial = match &binding {
+            Some(b) => Some(frontier::PartialSink {
+                db: db.clone(),
+                template: s::PartialReply {
+                    attempt_id: ctx.attempt_id.clone(),
+                    group: group.clone(),
+                    task_id: task.id.clone(),
+                    request_id: spec.request_id.clone(),
+                    story_id: spec.story_id.clone(),
+                    channel: spec.channel.clone(),
+                    mode: if continuing { "continue" } else { "regenerate" }.into(),
+                    generation_snapshot_json: keep::KeptSnapshot::json(&prepared.snapshot)?,
+                    target_binding_json: Some(serde_json::to_string(b).map_err(|_| s::INVALID)?),
+                    ..Default::default()
+                },
+            }),
+            None => None,
+        };
+        let in_group = store.groups.lock(&group).await;
+        let barrier = (group.clone(), task.clone(), ctx.attempt_id.clone());
         let reservation = db
             .execute_control_write(move |tx| {
                 let start = tx.total_changes();
@@ -298,6 +331,7 @@ impl GenerateActionExecutor {
                     return Err(Domain("TASK_CANCELLED"));
                 }
                 fence.check(tx)?;
+                frontier::pass(tx, &barrier.0, &action_check.story_id, &barrier.1, &barrier.2)?;
                 let now = authorize_action(tx, &action_check)?.map(|(b, _)| b);
                 if now != expected {
                     return Err(Domain("TARGET_CHANGED"));
@@ -309,6 +343,7 @@ impl GenerateActionExecutor {
                 Ok((start, tx.total_changes()))
             })
             .await?;
+        drop(in_group);
 
         if let Err(err) = ctx.authorize_dispatch().await {
             reconcile(db, &ctx.attempt_id, Some(DispatchState::NotDispatched)).await?;
@@ -326,7 +361,7 @@ impl GenerateActionExecutor {
             unanswered,
             trim_prev_bytes,
             dispatches,
-        } = match generate_once(&*adapter, &prepared, ctx, previous.as_deref()).await {
+        } = match generate_once(&*adapter, &prepared, ctx, previous.as_deref(), partial.as_ref()).await {
             Ok(out) => out,
             Err(err) => {
                 let status = if err.billing_certainty == p::BillingCertainty::DefinitivelyUnbilled {
@@ -389,6 +424,7 @@ impl GenerateActionExecutor {
         let hook = store.hook.clone();
         let snapshot = prepared.snapshot;
         let outcome = Outcome {
+            group,
             task: task.id.clone(),
             attempt: ctx.attempt_id.clone(),
             text,
@@ -432,7 +468,7 @@ fn keep_draft(tx: &Tx<'_>, spec: &GenerateActionInputV1, outcome: Outcome) -> s:
         audience_ids: sorted(&spec.audience_ids),
         restore_generation,
     };
-    s::claim_generation_group(tx, &outcome.task, &spec.story_id, &outcome.task, &outcome.attempt, "committed")?;
+    s::claim_generation_group(tx, &outcome.group, &spec.story_id, &outcome.task, &outcome.attempt, "committed")?;
     s::insert_receipt(
         tx,
         &outcome.task,
@@ -472,6 +508,7 @@ fn keep_reply(
     reply_scripts: Option<ReplyScripts>,
 ) -> s::Result<(String, bool)> {
     let Outcome {
+        group,
         task,
         attempt,
         text,
@@ -510,7 +547,7 @@ fn keep_reply(
         let held = s::insert_held_draft(tx, &attempt, &event, reason, snapshot.latest_channel_seq, current, mode)?;
         save_dispatches(tx, spec, dispatches, Some(&held))?;
         memory_core::recall::record(tx, &s::GenerationTarget::Held(&held), &used)?;
-        s::claim_generation_group(tx, &task, story_id, &task, &attempt, "held")?;
+        s::claim_generation_group(tx, &group, story_id, &task, &attempt, "held")?;
         let payload = GenerateActionOutcomePayloadV1::Held {
             draft_id: held.clone(),
             conflict_reason: reason.into(),
@@ -552,7 +589,7 @@ fn keep_reply(
     };
     let json = serde_json::to_string(&payload).map_err(|_| s::INVALID)?;
     save_dispatches(tx, spec, dispatches, None)?;
-    s::claim_generation_group(tx, &task, story_id, &task, &attempt, "committed")?;
+    s::claim_generation_group(tx, &group, story_id, &task, &attempt, "committed")?;
     s::insert_receipt(tx, &task, &spec.request_id, &attempt, s::GenerationTarget::Event(&ev), &json)?;
     if let Some(reply_scripts) = reply_scripts {
         reply_scripts.apply(tx, current, hook, story_id, ev.seq)?;

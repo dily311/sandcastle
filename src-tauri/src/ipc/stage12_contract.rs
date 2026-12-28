@@ -195,6 +195,12 @@ pub struct GenerateActionInputV1 {
     pub expected_visibility_epoch: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub expected_restore_generation: Option<String>,
+    /// The stopped try this request tries again. Its group stays the same.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub retry_of_attempt_id: Option<String>,
+    /// The person knows an earlier try of the group may already have been sent and paid for.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub acknowledge_unresolved_dispatch: Option<bool>,
 }
 
 /// JSON payload serialized into `TaskRecordV1.resultText` upon `generate_action_v1` completion.
@@ -327,6 +333,15 @@ pub struct SlashExecuteInputV1 {
     pub expected_visibility_epoch: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub expected_restore_generation: Option<String>,
+    /// Kept by the caller across a resend, so a generating command is submitted once.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub request_id: Option<String>,
+    /// The stopped try this request tries again. Its group stays the same.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub retry_of_attempt_id: Option<String>,
+    /// The person knows an earlier try of the group may already have been sent and paid for.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub acknowledge_unresolved_dispatch: Option<bool>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Type)]

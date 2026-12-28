@@ -458,6 +458,7 @@ export function createPhase6MockHandlers(
 				attempts: [],
 				createdAtMs: nowMs(),
 				updatedAtMs: nowMs(),
+				keepEligibility: null,
 			};
 			bridge.registerRunner(requestId, t => runSyncTask(t, input.mode));
 			bridge.snapshot.tasks.unshift(task);

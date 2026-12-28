@@ -25,8 +25,12 @@ mod tests;
 
 #[path = "generation_actions.rs"]
 pub(crate) mod actions;
+#[path = "generation_frontier.rs"]
+pub(crate) mod frontier;
 #[path = "generation_held.rs"]
 pub(crate) mod held;
+#[path = "generation_keep.rs"]
+pub(crate) mod keep;
 #[path = "memory_jobs.rs"]
 pub(crate) mod memory_jobs;
 #[path = "proactive.rs"]
@@ -131,6 +135,7 @@ pub async fn initialize(mgr: &Arc<TaskManager>, store: &StoryStore) -> s::Result
     for receipt in db.execute_control_read(s::list_receipts).await? {
         promote(mgr, receipt).await.map_err(|e| Domain(e.code()))?;
     }
+    frontier::recover(store, mgr).await?;
     let pending = db.execute_control_read(|tx| BudgetLedger::pending_attempts(tx).map_err(provider_error)).await?;
     for attempt in pending {
         let state = mgr.lookup_attempt_dispatch_state(&attempt).await.map_err(|e| Domain(e.code()))?;
@@ -166,6 +171,7 @@ fn validate(mut spec: GenerateTaskSpecV1) -> Result<GenerateTaskSpecV1, IpcError
     spec.audience_ids = ids(spec.audience_ids)?;
     spec.user_actor_id = normalize_optional_id(spec.user_actor_id);
     spec.user_message_request_id = normalize_optional_id(spec.user_message_request_id);
+    spec.retry_of_attempt_id = normalize_optional_id(spec.retry_of_attempt_id);
     spec.model_override = normalize_optional_id(spec.model_override);
     spec.thinking_level = normalize_optional_id(spec.thinking_level);
     spec.user_message_body = spec.user_message_body.map(content).transpose()?;
@@ -244,6 +250,7 @@ pub async fn admit(store: &StoryStore, mgr: &Arc<TaskManager>, spec: GenerateTas
     let mut spec = validate(spec)?;
     memory_jobs::cancel_pending_auto_extract(store, mgr).await;
     let store = &store.operation().await;
+    let fingerprint = frontier::fingerprint(&spec)?;
     let mut check = spec.clone();
     let fence = spec_fence(&spec).map_err(|e| error(e.code()))?;
     let pinned = store
@@ -287,22 +294,30 @@ pub async fn admit(store: &StoryStore, mgr: &Arc<TaskManager>, spec: GenerateTas
     if let Some(check) = &store.gate.checkpoint {
         check("before_generation_submit");
     }
-    let json = serde_json::to_string(&spec).map_err(|_| invalid())?;
-    let (version, json) = task_envelope::encode(store, json)?;
-    let result = mgr
-        .submit_custom(
-            spec.request_id.clone(),
-            GENERATE.into(),
-            format!("story:{}:{}", spec.story_id, spec.channel),
-            version,
-            json,
-        )
-        .await
-        .map_err(ipc::convert::map_error)?;
-    if spec.user_message_body.is_some() {
-        store.db.execute_control_write(move |tx| ensure(tx, &spec)).await.map_err(|e| error(e.code()))?;
-    }
-    Ok(result)
+    let retry = spec
+        .retry_of_attempt_id
+        .clone()
+        .map(|a| (a, spec.acknowledge_unresolved_dispatch == Some(true)));
+    let (request, story) = (spec.request_id.clone(), spec.story_id.clone());
+    frontier::admit_in_group(store, mgr, &request, &story, fingerprint, retry, || async move {
+        let json = serde_json::to_string(&spec).map_err(|_| invalid())?;
+        let (version, json) = task_envelope::encode(store, json)?;
+        let result = mgr
+            .submit_custom(
+                spec.request_id.clone(),
+                GENERATE.into(),
+                format!("story:{}:{}", spec.story_id, spec.channel),
+                version,
+                json,
+            )
+            .await
+            .map_err(ipc::convert::map_error)?;
+        if spec.user_message_body.is_some() {
+            store.db.execute_control_write(move |tx| ensure(tx, &spec)).await.map_err(|e| error(e.code()))?;
+        }
+        Ok(result)
+    })
+    .await
 }
 
 pub(crate) fn adapter(store: &StoryStore, profile: &p::ProviderProfile, key: Option<&str>) -> p::Result<Box<dyn ProviderAdapter>> {
@@ -490,6 +505,7 @@ impl GenerationSnapshot {
         hook: &dyn s::EventMutationHook,
     ) -> s::Result<(String, bool)> {
         let Completion {
+            group,
             task,
             attempt,
             text,
@@ -568,7 +584,7 @@ impl GenerationSnapshot {
         let is_committed = matches!(target, s::GenerationTarget::Event(_));
         memory_core::recall::record(tx, &target, &self.recall.used_memories)?;
         let claim = if is_committed { "committed" } else { "held" };
-        s::claim_generation_group(tx, &task, &self.spec.story_id, &task, &attempt, claim)?;
+        s::claim_generation_group(tx, &group, &self.spec.story_id, &task, &attempt, claim)?;
         let kept = match &target {
             s::GenerationTarget::Event(e) => Some((e.story_id.clone(), e.seq)),
             _ => None,
@@ -582,6 +598,7 @@ impl GenerationSnapshot {
 }
 struct Completion {
     dispatches: Vec<tavern::SurfaceDispatch>,
+    group: String,
     task: String,
     attempt: String,
     text: String,
@@ -620,6 +637,7 @@ impl GenerateTaskExecutor {
             return Err(s::INVALID);
         }
         store.note_task_epoch(&task.id, spec_fence(&spec)?.visibility_epoch);
+        let answers = spec.effective_user_message_request_id().to_owned();
         let mut effective = spec.clone();
         let mut route = None;
         if spec.user_message_body.is_some() {
@@ -639,6 +657,23 @@ impl GenerateTaskExecutor {
         let rollover = prepared.rollover;
         let token = ctx.cancel_token().clone();
         let fence = spec_fence(&prepared.snapshot.spec)?;
+        let group = frontier::group_of(store, &task.request_id).await?;
+        let partial = frontier::PartialSink {
+            db: db.clone(),
+            template: s::PartialReply {
+                attempt_id: ctx.attempt_id.clone(),
+                group: group.clone(),
+                task_id: task.id.clone(),
+                request_id: answers,
+                story_id: story.clone(),
+                channel: prepared.snapshot.spec.channel.clone(),
+                mode: "reply".into(),
+                generation_snapshot_json: keep::KeptSnapshot::json(&prepared.snapshot)?,
+                ..Default::default()
+            },
+        };
+        let in_group = store.groups.lock(&group).await;
+        let (barrier_task, attempt) = (task.clone(), ctx.attempt_id.clone());
         let reservation = db
             .execute_control_write(move |tx| {
                 let start = tx.total_changes();
@@ -646,6 +681,7 @@ impl GenerateTaskExecutor {
                     return Err(Domain("TASK_CANCELLED"));
                 }
                 fence.check(tx)?;
+                frontier::pass(tx, &group, &story, &barrier_task, &attempt)?;
                 if let Some((source, seq)) = &route {
                     let (resolved, event) =
                         s::find_user_event_for_request(tx, &source.story_id, source.effective_user_message_request_id())?.ok_or(s::INVALID)?;
@@ -667,6 +703,7 @@ impl GenerateTaskExecutor {
                 Ok((start, tx.total_changes()))
             })
             .await?;
+        drop(in_group);
         if let Err(err) = ctx.authorize_dispatch().await {
             reconcile(db, &ctx.attempt_id, Some(DispatchState::NotDispatched)).await?;
             if ctx.is_cancelled() || matches!(err, task_core::TaskCoreError::StaleAttemptWrite { .. }) {
@@ -682,7 +719,7 @@ impl GenerateTaskExecutor {
             reasoning,
             unanswered,
             ..
-        } = match generate_once(&*adapter, &prepared, ctx, None).await {
+        } = match generate_once(&*adapter, &prepared, ctx, None, Some(&partial)).await {
             Ok(out) => out,
             Err(err) => {
                 let status = if err.billing_certainty == p::BillingCertainty::DefinitivelyUnbilled {
@@ -730,6 +767,7 @@ impl GenerateTaskExecutor {
         }
         let completion = Completion {
             dispatches,
+            group: partial.template.group.clone(),
             task: task.id.clone(),
             attempt: ctx.attempt_id.clone(),
             text,
@@ -867,7 +905,51 @@ async fn dispatch_scripts(store: &StoryStore, prepared: &mut Prepared, attempt: 
     result
 }
 
-async fn generate_once(adapter: &dyn ProviderAdapter, prepared: &Prepared, ctx: &TaskContext, previous: Option<&str>) -> Result<Reply, p::ProviderCallError> {
+/// The raw reply as it stands, for keeping a try that stops: nothing taken out but private dispatches.
+#[derive(Clone)]
+struct Partial {
+    reply: String,
+    reasoning: String,
+    consumed: usize,
+    dispatches: Vec<tavern::SurfaceDispatch>,
+}
+impl Partial {
+    fn of(filter: &tavern::SceneStreamFilter) -> Self {
+        let (reply, dispatches) = filter.partial();
+        Self {
+            reply,
+            reasoning: ending(&filter.thought()).to_owned(),
+            consumed: filter.consumed_prev_prefix_bytes(),
+            dispatches,
+        }
+    }
+    async fn save(self, sink: &frontier::PartialSink) {
+        sink.save(self.reply, self.reasoning, self.consumed, &self.dispatches).await
+    }
+}
+async fn keep_partial_while_writing(
+    sink: Option<&frontier::PartialSink>,
+    mut unsaved: tokio::sync::watch::Receiver<Option<Partial>>,
+) -> std::convert::Infallible {
+    if let Some(sink) = sink {
+        while unsaved.changed().await.is_ok() {
+            let partial = unsaved.borrow_and_update().clone();
+            if let Some(partial) = partial {
+                partial.save(sink).await;
+            }
+            tokio::time::sleep(CHECKPOINT_INTERVAL).await;
+        }
+    }
+    std::future::pending().await
+}
+
+async fn generate_once(
+    adapter: &dyn ProviderAdapter,
+    prepared: &Prepared,
+    ctx: &TaskContext,
+    previous: Option<&str>,
+    partial: Option<&frontier::PartialSink>,
+) -> Result<Reply, p::ProviderCallError> {
     let seed = (prepared.snapshot.spec.channel == "scene").then_some(previous.unwrap_or_default());
     let mut filter = tavern::SceneStreamFilter::new(prepared.reasoning.reader(&prepared.request.model), seed);
     let shown_thoughts = prepared.request.show_thoughts;
@@ -879,6 +961,7 @@ async fn generate_once(adapter: &dyn ProviderAdapter, prepared: &Prepared, ctx: 
     let mut thought_for = None;
     let mut chunks = 0u32;
     let (written, unsaved) = tokio::sync::watch::channel(String::new());
+    let (raw, raw_unsaved) = tokio::sync::watch::channel(None);
     let mut on_delta = |piece: p::Piece<'_>| {
         if overflow {
             return;
@@ -918,6 +1001,9 @@ async fn generate_once(adapter: &dyn ProviderAdapter, prepared: &Prepared, ctx: 
             if !shown.is_empty() {
                 written.send_replace(shown.clone());
             }
+            if partial.is_some() {
+                raw.send_replace(Some(Partial::of(&filter)));
+            }
             ctx.report_reply(chunks, None, shown, thought);
             last = Some(std::time::Instant::now());
         }
@@ -925,7 +1011,11 @@ async fn generate_once(adapter: &dyn ProviderAdapter, prepared: &Prepared, ctx: 
     let response = tokio::select! {
         response = adapter.stream_generate(&prepared.request, &stream_cancel, &mut on_delta) => response,
         never = save_while_writing(ctx, unsaved) => match never {},
+        never = keep_partial_while_writing(partial, raw_unsaved) => match never {},
     };
+    if let Some(sink) = partial {
+        Partial::of(&filter).save(sink).await;
+    }
     let usage = if overflow {
         Err(p::ProviderCallError {
             error: p::ProviderError::Stream,

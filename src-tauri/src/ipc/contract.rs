@@ -132,6 +132,18 @@ pub struct TaskRecordV1 {
     /// The story the task belongs to now, after a sync moved it. Absent for tasks of no story.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub effective_story_id: Option<String>,
+    /// Whether the stopped reply of this task may be kept now, and which try that is.
+    #[serde(default)]
+    pub keep_eligibility: Option<KeepEligibilityV1>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct KeepEligibilityV1 {
+    pub can_keep: bool,
+    pub attempt_id: String,
+    /// `reply`, `regenerate` or `continue`.
+    pub mode: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]

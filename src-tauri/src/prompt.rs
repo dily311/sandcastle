@@ -1432,6 +1432,17 @@ pub(super) struct Recall {
     pub(super) used_memories: Vec<memory_core::recall::UsedMemoryRef>,
 }
 impl Recall {
+    /// What a stopped try had recalled, kept with its words.
+    pub(super) fn kept(used_memories: Vec<memory_core::recall::UsedMemoryRef>) -> Self {
+        Self {
+            now: 0,
+            short: 0,
+            recalled: 0,
+            formatted_block: String::new(),
+            estimated_tokens: 0,
+            used_memories,
+        }
+    }
     pub(super) fn into_preview(self, story_id: String) -> ipc::MemoryRecallPreviewV1 {
         ipc::MemoryRecallPreviewV1 {
             story_id,
@@ -1523,6 +1534,8 @@ pub(crate) async fn preview_recall(store: &StoryStore, x: ipc::MemoryRecallPrevi
         narrator: None,
         attachments: vec![],
         user_message_request_id: None,
+        retry_of_attempt_id: None,
+        acknowledge_unresolved_dispatch: None,
     })
     .map_err(|_| s::INVALID)?;
     if absent {

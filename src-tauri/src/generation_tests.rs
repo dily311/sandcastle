@@ -5,6 +5,8 @@ mod caching;
 mod guidance;
 #[path = "generation_host_tests.rs"]
 mod host;
+#[path = "generation_keep_tests.rs"]
+mod keep_flow;
 #[path = "generation_lists_tests.rs"]
 mod lists;
 #[path = "generation_outreach_tests.rs"]
@@ -51,6 +53,8 @@ fn input(id: &str) -> GenerateTaskSpecV1 {
         narrator: None,
         attachments: vec![],
         user_message_request_id: None,
+        retry_of_attempt_id: None,
+        acknowledge_unresolved_dispatch: None,
     }
 }
 struct Env {
@@ -504,6 +508,7 @@ impl TaskExecutor for CrashWindow {
                         tx,
                         Completion {
                             dispatches: vec![],
+                            group: id.clone(),
                             task: id,
                             attempt,
                             text: "durable".into(),
@@ -821,6 +826,8 @@ async fn live_vertex_gemini_3_8_flash_end_to_end() {
         narrator: None,
         attachments: vec![],
         user_message_request_id: None,
+        retry_of_attempt_id: None,
+        acknowledge_unresolved_dispatch: None,
         request_id: "live-vertex-req-1".into(),
         story_id: "live-s".into(),
         channel: "scene".into(),

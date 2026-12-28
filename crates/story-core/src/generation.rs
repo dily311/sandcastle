@@ -237,7 +237,7 @@ pub fn claim_generation_group(
 }
 pub fn settle_generation_claim(tx: &Transaction<'_>, held_draft: &str, status: &str) -> Result<()> {
     tx.execute(
-        "UPDATE generation_group_claims SET status=? WHERE status='held' AND generation_group_id IN
+        "UPDATE generation_group_claims SET status=? WHERE status='held' AND winner_task_id IN
          (SELECT task_id FROM generation_receipts WHERE held_draft_id=?)",
         params![status, held_draft],
     )?;
