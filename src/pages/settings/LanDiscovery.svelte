@@ -70,9 +70,15 @@
 				showError(t("link.addressesRolledBack", { name: host.hostName }), silence);
 				return;
 			}
+			const addresses = mergeLanAddresses(host.addresses, answered);
+			const kept = new Set(addresses.map(a => a.toLowerCase()));
+			if (!answered.some(a => kept.has(a.toLowerCase()))) {
+				showError(t("link.addressesFull", { name: host.hostName }), "");
+				return;
+			}
 			const updated = await commands.deviceLinkUpdateHostAddressesV1({
 				hostId: host.hostId,
-				addresses: mergeLanAddresses(host.addresses, answered),
+				addresses,
 				port: item.port !== host.port ? item.port : null,
 			});
 			showInfo(t("link.addressesVerified", { name: updated.hostName }));

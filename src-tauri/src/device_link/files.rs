@@ -56,16 +56,21 @@ impl Files {
         }
         Ok(())
     }
-    /// What an output file may still grow by: the least room left for it, this peer and all peers.
-    pub(super) fn room(&self, id: &str) -> Reply<u64> {
-        let entries = self.entries.lock().map_err(|_| denied())?;
-        let file = entries.get(id).map_or(0, |e| e.bytes);
-        let peer: u64 = entries.values().map(|e| e.bytes).sum();
-        let all = self.all.load(SeqCst);
-        Ok(FILE_BYTES
-            .saturating_sub(file)
-            .min(PEER_BYTES.saturating_sub(peer))
-            .min(ALL_BYTES.saturating_sub(all)))
+    /// Takes `n` more bytes for an output file while it is written, so writers running at once share the caps.
+    pub(super) fn grow(&self, id: &str, n: u64) -> bool {
+        let Ok(mut entries) = self.entries.lock() else {
+            return false;
+        };
+        let Some(file) = entries.get(id).map(|e| e.bytes) else {
+            return false;
+        };
+        if self.reserve(&entries, file, n).is_err() {
+            return false;
+        }
+        if let Some(entry) = entries.get_mut(id) {
+            entry.bytes += n;
+        }
+        true
     }
     fn release(&self, n: u64) {
         let _ = self.all.try_update(SeqCst, SeqCst, |v| Some(v.saturating_sub(n)));
@@ -288,8 +293,6 @@ fn output_files_and_partial_writes_count_what_is_on_disk() {
 
     let big = files.call("file_out_v1", serde_json::json!({"fileName":"huge.zip"})).unwrap();
     let big = big.as_str().unwrap().to_owned();
-    assert_eq!(files.room(&big).unwrap(), FILE_BYTES);
-    assert_eq!(files.room(&out).unwrap(), FILE_BYTES - 4096);
     let huge = files.resolve(&big, true).unwrap();
     fs::File::create(&huge).unwrap().set_len(FILE_BYTES + 1).unwrap();
     assert_eq!(files.settle_output(&big).unwrap_err().code, "LINK_FILE_QUOTA");
@@ -314,5 +317,44 @@ fn output_files_and_partial_writes_count_what_is_on_disk() {
     drop(entries);
     assert_eq!(all.load(SeqCst), 4096 + 43);
     drop(files);
+    assert_eq!(all.load(SeqCst), 0);
+}
+
+#[cfg(test)]
+#[test]
+fn outputs_written_at_once_never_take_more_than_the_shared_caps() {
+    let dir = tempfile::tempdir().unwrap();
+    let all: &'static AtomicU64 = Box::leak(Box::new(AtomicU64::new(0)));
+    let peers: Vec<_> = ["a", "b", "c"].map(|p| std::sync::Arc::new(Files::sharing(dir.path(), p, all))).into();
+    let mut writers = vec![];
+    for files in &peers {
+        for _ in 0..3 {
+            let out = files.call("file_out_v1", serde_json::json!({"fileName":"export.zip"})).unwrap();
+            let (files, out) = (files.clone(), out.as_str().unwrap().to_owned());
+            writers.push(std::thread::spawn(move || {
+                let mut took = 0u64;
+                while files.grow(&out, 1 << 20) {
+                    took += 1 << 20;
+                }
+                took
+            }));
+        }
+    }
+    let took: Vec<u64> = writers.into_iter().map(|w| w.join().unwrap()).collect();
+    assert!(took.iter().all(|t| *t <= FILE_BYTES));
+    assert!(took.chunks(3).all(|peer| peer.iter().sum::<u64>() <= PEER_BYTES));
+    assert_eq!(took.iter().sum::<u64>(), ALL_BYTES);
+    assert_eq!(all.load(SeqCst), ALL_BYTES);
+
+    let ids: Vec<String> = peers[0].entries.lock().unwrap().keys().cloned().collect();
+    for id in &ids {
+        peers[0].settle_output(id).unwrap();
+    }
+    assert_eq!(
+        all.load(SeqCst),
+        ALL_BYTES - took[..3].iter().sum::<u64>(),
+        "unwritten reservations are given back"
+    );
+    drop(peers);
     assert_eq!(all.load(SeqCst), 0);
 }

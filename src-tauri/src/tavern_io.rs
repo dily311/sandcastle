@@ -765,13 +765,8 @@ pub fn avatar_png(dir: &Path, person: &s::PersonRecord) -> Option<Vec<u8>> {
 }
 
 /// The finished archive replaces `dest` only when every part was written.
-/// `max_bytes` is the room a remote peer has left; the archive stops as soon as it would need more.
-pub fn export_archive(
-    store: &StoryStore,
-    input: TavernArchiveExportInputV1,
-    progress: Progress<'_>,
-    max_bytes: Option<u64>,
-) -> s::Result<TavernArchiveCountsV1> {
+/// `grow` takes room a remote peer has left as the archive grows; it stops as soon as none is given.
+pub fn export_archive(store: &StoryStore, input: TavernArchiveExportInputV1, progress: Progress<'_>, grow: Option<Grow>) -> s::Result<TavernArchiveCountsV1> {
     let dest = Path::new(&input.dest_path);
     let parent = dest.parent().filter(|p| !p.as_os_str().is_empty()).ok_or(s::INVALID)?.canonicalize()?;
     if parent.starts_with(store.data_dir.canonicalize()?) {
@@ -780,7 +775,8 @@ pub fn export_archive(
     let temp = parent.join(format!(".{}.tmp", s::new_id()));
     let over = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
     let write = || {
-        let file = Bounded::new(File::create(&temp)?, max_bytes.unwrap_or(u64::MAX), over.clone());
+        let grow = grow.clone().unwrap_or_else(|| std::sync::Arc::new(|_| true));
+        let file = Bounded::new(File::create(&temp)?, grow, over.clone());
         let mut writer = ArchiveWriter::new(std::io::BufWriter::new(file));
         let counts = match &input.person_id {
             Some(id) => export_charx(store, id, &mut writer),
@@ -804,24 +800,36 @@ pub fn export_archive(
 
 const QUOTA: s::StoryCoreError = Domain("LINK_FILE_QUOTA");
 
-/// A file that refuses any write that would make it longer than `cap`, and says so in `over`.
+/// Asks for `n` more bytes of room and says whether they were given.
+pub type Grow = std::sync::Arc<dyn Fn(u64) -> bool + Send + Sync>;
+
+/// A file that asks `grow` before it gets longer, refuses a write that is not given room, and says so in `over`.
 pub(crate) struct Bounded<W> {
     inner: W,
     at: u64,
-    cap: u64,
+    end: u64,
+    grow: Grow,
     over: std::sync::Arc<std::sync::atomic::AtomicBool>,
 }
 impl<W> Bounded<W> {
-    pub(crate) fn new(inner: W, cap: u64, over: std::sync::Arc<std::sync::atomic::AtomicBool>) -> Self {
-        Self { inner, at: 0, cap, over }
+    pub(crate) fn new(inner: W, grow: Grow, over: std::sync::Arc<std::sync::atomic::AtomicBool>) -> Self {
+        Self {
+            inner,
+            at: 0,
+            end: 0,
+            grow,
+            over,
+        }
     }
 }
 impl<W: std::io::Write> std::io::Write for Bounded<W> {
     fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
-        if self.at.checked_add(buf.len() as u64).is_none_or(|end| end > self.cap) {
+        let end = self.at.checked_add(buf.len() as u64);
+        if end.is_none_or(|end| end > self.end && !(self.grow)(end - self.end)) {
             self.over.store(true, std::sync::atomic::Ordering::SeqCst);
             return Err(std::io::Error::other("LINK_FILE_QUOTA"));
         }
+        self.end = self.end.max(end.unwrap_or(0));
         let n = self.inner.write(buf)?;
         self.at += n as u64;
         Ok(n)

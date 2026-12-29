@@ -33,8 +33,8 @@ pub(super) fn encode(value: impl Serialize) -> Reply {
 pub(crate) struct ArchiveTarget {
     pub id: String,
     pub progress: broadcast::Sender<ipc::ArchiveProgressV1>,
-    /// Bytes an output file may still take in the peer's staging area.
-    pub room: Option<u64>,
+    /// Takes room in the peer's staging area as an output file grows.
+    pub grow: Option<crate::tavern_io::Grow>,
 }
 tokio::task_local! {
     pub(crate) static ARCHIVE: ArchiveTarget;
@@ -190,16 +190,16 @@ pub(super) async fn execute(host: &super::SharedHost, peer: &super::PeerSessionD
     let Some(id) = archive else {
         return call.await;
     };
-    let room = match cmd {
-        "tavern_export_archive_v1" => Some(peer.files.room(&id)?),
-        _ => None,
-    };
+    let grow = (cmd == "tavern_export_archive_v1").then(|| {
+        let (files, id) = (peer.files.clone(), id.clone());
+        std::sync::Arc::new(move |n| files.grow(&id, n)) as crate::tavern_io::Grow
+    });
     let result = ARCHIVE
         .scope(
             ArchiveTarget {
                 id: id.clone(),
                 progress: peer.progress.clone(),
-                room,
+                grow,
             },
             call,
         )

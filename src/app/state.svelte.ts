@@ -159,13 +159,18 @@ export function createApp(transport: TaskTransport) {
 		if (restored) void readPeople();
 		return changed;
 	}
+	/** An answer asked under an older restore generation, even the first one learned, is read again. */
+	function settlePeople(asked: number, generation: string | null, read: Person[]) {
+		if (disposed || asked !== peopleRead) return;
+		if (generation === restoreGeneration) people = read;
+		else void readPeople();
+	}
 	/** People as they are after the newest restore; an answer read before it is dropped. */
 	async function readPeople() {
 		const asked = ++peopleRead;
 		const generation = restoreGeneration;
 		try {
-			const read = await commands.storyListPeopleV1(false);
-			if (!disposed && asked === peopleRead && generation === restoreGeneration) people = read;
+			settlePeople(asked, generation, await commands.storyListPeopleV1(false));
 		} catch {
 			// What is shown stays until the next read.
 		}
@@ -327,6 +332,7 @@ export function createApp(transport: TaskTransport) {
 				() => {}, // Without sync this device is the only one.
 			);
 			const [storiesAsked, castsAsked, peopleAsked, ask] = [++storiesRead, ++castsRead, ++peopleRead, ++storyAsks];
+			const generation = restoreGeneration;
 			const [saved, notices, ...lists] = await Promise.all([
 				commands.appSettingsGetV1(),
 				commands.notifyGetSettingsV1(),
@@ -336,9 +342,10 @@ export function createApp(transport: TaskTransport) {
 				providers.load(),
 			]);
 			if (disposed) return;
+			const peopleGeneration = generation === restoreGeneration ? (lists[0][0]?.restoreGeneration || generation) : generation;
 			observe(lists[0][0] ?? {});
 			if (storiesAsked === storiesRead) stories = newest(lists[0], ask);
-			if (peopleAsked === peopleRead) people = lists[1];
+			settlePeople(peopleAsked, peopleGeneration, lists[1]);
 			if (castsAsked === castsRead) casts = new Map(lists[2].map(c => [c.storyId, c.personIds]));
 			notify = notices;
 			show(saved);
@@ -970,8 +977,9 @@ export function createApp(transport: TaskTransport) {
 			try {
 				await work();
 				const asked = ++peopleRead;
+				const generation = restoreGeneration;
 				const [read] = await Promise.all([commands.storyListPeopleV1(false), readCasts(), library.load()]);
-				if (!disposed && asked === peopleRead) people = read;
+				settlePeople(asked, generation, read);
 				return true;
 			} catch (error) {
 				showError(t("error.save"), error);

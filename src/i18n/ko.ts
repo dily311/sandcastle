@@ -1836,6 +1836,7 @@ export const ko = {
 	"link.transfer.stage.finalizing": "설정과 키 받는 중…",
 	"link.qrTooLong": "이 링크는 QR 코드로 담기에 너무 깁니다. 다른 기기로 복사하거나 코드를 사용하세요.",
 	"link.addressesVerified": "저장했고 {name}에 고정된 보안 연결로 닿았습니다.",
+	"link.addressesFull": "{name}이(가) 새 주소에서 응답했지만 저장된 주소가 이미 16개입니다. 오래된 주소를 먼저 지워 주세요. 아무것도 바꾸지 않았습니다",
 	"link.addressesRolledBack": "{name}이(가) 그곳에서 응답하지 않아 저장된 주소를 그대로 두었습니다",
 	"link.transfer.finalizingHint": "이야기는 복원했습니다. 설정과 키를 아직 받는 중이니 두 기기의 연결을 유지하세요.",
 	"link.transfer.finalizeFailed": "이야기는 복원했지만 설정이나 키를 받지 못했습니다. 확인한 뒤 다른 기기에서 다시 보내 주세요.",

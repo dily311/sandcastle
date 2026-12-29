@@ -130,12 +130,20 @@ async fn an_export_stops_before_it_outgrows_the_room_it_was_given() {
         dest_path: zip.to_string_lossy().into_owned(),
         person_id: None,
     };
-    let err = blocking(&store, move |st| export_archive(st, input, &quiet, Some(1024))).await.unwrap_err();
+    let left = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(1024));
+    let room = |left: std::sync::Arc<std::sync::atomic::AtomicU64>| -> Grow {
+        std::sync::Arc::new(move |n| {
+            left.try_update(std::sync::atomic::Ordering::SeqCst, std::sync::atomic::Ordering::SeqCst, |v| v.checked_sub(n))
+                .is_ok()
+        })
+    };
+    let grow = room(left.clone());
+    let err = blocking(&store, move |st| export_archive(st, input, &quiet, Some(grow))).await.unwrap_err();
     assert_eq!(err.code(), "LINK_FILE_QUOTA");
     assert_eq!(std::fs::read_dir(out.path()).unwrap().count(), 0, "nothing is left behind");
 
     let over = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
-    let mut file = Bounded::new(std::io::Cursor::new(Vec::new()), 10, over.clone());
+    let mut file = Bounded::new(std::io::Cursor::new(Vec::new()), room(std::sync::Arc::new(10.into())), over.clone());
     file.write_all(&[1; 8]).unwrap();
     assert!(file.write_all(&[1; 3]).is_err());
     assert!(over.load(std::sync::atomic::Ordering::SeqCst));

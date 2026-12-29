@@ -61,9 +61,9 @@ pub async fn tavern_export_archive_v1(
         person_id: normalize_optional_id(input.person_id),
     };
     let path = input.dest_path.clone();
-    let room = crate::device_link::rpc::ARCHIVE.try_with(|a| a.room).ok().flatten();
+    let grow = crate::device_link::rpc::ARCHIVE.try_with(|a| a.grow.clone()).ok().flatten();
     run(app, &state, path, move |store, _, progress| {
-        tavern_io::export_archive(store, input, progress, room)
+        tavern_io::export_archive(store, input, progress, grow)
     })
     .await
 }

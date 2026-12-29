@@ -246,4 +246,48 @@ describe("늦게 온 응답이 새 이야기·인물을 덮지 않는다 (P1-6)"
 		expect(app.people.every(p => p.name.endsWith(" 복원"))).toBe(true);
 		app.destroy();
 	});
+
+	it("처음 복원 세대를 알게 되기 전에 load가 물은 인물 목록은 버리고 다시 읽는다", async () => {
+		const base = createMockTransport();
+		const { transport, send } = withStoryEvents(base);
+		const app = createApp(transport);
+		expect(app.restoreGeneration).toBeNull();
+		const people = await base.commands.storyListPeopleV1(false);
+		const slow = later<typeof people>();
+		const asked = vi.spyOn(base.commands, "storyListPeopleV1");
+		asked
+			.mockImplementationOnce(() => slow.promise)
+			.mockResolvedValue(people.map(p => ({ ...p, name: `${p.name} 복원` })));
+		const loading = app.load();
+		await waitFor(() => expect(asked).toHaveBeenCalledTimes(1));
+		send({ kind: "restoreChanged", visibilityEpoch: "2", restoreGeneration: "2" });
+		expect(app.restoreGeneration).toBe("2");
+		slow.resolve(people.map(p => ({ ...p, name: `${p.name} 옛` })));
+		await loading;
+		await waitFor(() => expect(app.people.length).toBeGreaterThan(0));
+		await waitFor(() => expect(app.people.every(p => p.name.endsWith(" 복원"))).toBe(true));
+		app.destroy();
+	});
+
+	it("처음 복원 세대를 알게 되기 전에 changeHost가 물은 인물 목록은 버리고 다시 읽는다", async () => {
+		const base = createMockTransport();
+		const { transport, send } = withStoryEvents(base);
+		const app = createApp(transport);
+		const people = await base.commands.storyListPeopleV1(false);
+		const slow = later<typeof people>();
+		const asked = vi.spyOn(base.commands, "storyListPeopleV1");
+		asked
+			.mockImplementationOnce(() => slow.promise)
+			.mockResolvedValue(people.map(p => ({ ...p, name: `${p.name} 복원` })));
+		expect(app.restoreGeneration).toBeNull();
+		const changing = app.changeHost(async () => {});
+		await waitFor(() => expect(asked).toHaveBeenCalledTimes(1));
+		send({ kind: "restoreChanged", visibilityEpoch: "2", restoreGeneration: "2" });
+		expect(app.restoreGeneration).toBe("2");
+		slow.resolve(people.map(p => ({ ...p, name: `${p.name} 옛` })));
+		await changing;
+		await waitFor(() => expect(app.people.length).toBeGreaterThan(0));
+		await waitFor(() => expect(app.people.every(p => p.name.endsWith(" 복원"))).toBe(true));
+		app.destroy();
+	});
 });
