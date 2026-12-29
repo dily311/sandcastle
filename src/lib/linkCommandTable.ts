@@ -46,7 +46,7 @@ export const linkCommandTable = {
 	tavernImportV1: { cmd: "tavern_import_v1", args: ["input"], policy: "manage" },
 	libraryListV1: { cmd: "library_list_v1", args: ["kind", "includeDeleted"], policy: "chat" },
 	libraryUpsertV1: { cmd: "library_upsert_v1", args: ["input"], policy: "manage" },
-	libraryDeleteV1: { cmd: "library_delete_v1", args: ["itemIds"], policy: "manage" },
+	libraryDeleteV1: { cmd: "library_delete_v1", args: ["itemIds", "expectedVisibilityEpoch", "expectedRestoreGeneration"], policy: "manage" },
 	storyBindLibraryV1: { cmd: "story_bind_library_v1", args: ["input"], policy: "chat" },
 	storyGetLibraryBindingV1: { cmd: "story_get_library_binding_v1", args: ["storyId"], policy: "chat" },
 	storyCreateWithGreetingV1: { cmd: "story_create_with_greeting_v1", args: ["input"], policy: "chat" },

@@ -181,14 +181,20 @@ pub fn run_pending(dir: &Path, secrets: &dyn SecretStore) -> io::Result<Outcome>
         refs.extend(request.link_refs);
     }
     refs.extend(noted_orphans(dir));
+    // Keys saved after the request was made are erased too.
+    match secret_refs(dir) {
+        Ok(live) => refs.extend(live),
+        Err(_) => all_secrets_erased &= !dir.join("story.db").exists(),
+    }
     refs.sort();
     refs.dedup();
-    for key in refs {
-        all_secrets_erased &= secrets.set(&key, None).is_ok();
-    }
+    let left: Vec<String> = refs.into_iter().filter(|key| secrets.set(key, None).is_err()).collect();
+    all_secrets_erased &= left.is_empty();
     for target in owned_files(dir)? {
         retry(|| remove(&target))?;
     }
+    // Slots that could not be erased stay noted, so the next restore or reset tries them again.
+    write_orphans(dir, &left)?;
     retry(|| fs::remove_file(&path))?;
     Ok(Outcome::Erased { all_secrets_erased })
 }
@@ -387,6 +393,42 @@ mod tests {
         run_pending(dir.path(), &secrets).unwrap();
         assert!(!secrets.has(&late).unwrap());
         assert!(!dir.path().join(ORPHANED_FILE).exists());
+    }
+
+    struct Stuck(InMemorySecretStore, &'static str);
+    impl SecretStore for Stuck {
+        fn get(&self, key: &str) -> provider_core::Result<Option<provider_core::Secret>> {
+            self.0.get(key)
+        }
+        fn set(&self, key: &str, value: Option<&str>) -> provider_core::Result<()> {
+            if key == self.1 && value.is_none() {
+                return Err(provider_core::ProviderError::SecretStoreError);
+            }
+            self.0.set(key, value)
+        }
+    }
+
+    #[tokio::test]
+    async fn keys_saved_after_the_request_are_erased_and_failed_ones_stay_noted() {
+        let dir = tempfile::tempdir().unwrap();
+        let secrets = Stuck(InMemorySecretStore::default(), "key-stuck");
+        for key in ["key-a", "key-late", "key-stuck"] {
+            secrets.set(key, Some("value")).unwrap();
+        }
+        used_folder(dir.path()).await;
+        let db = Connection::open(dir.path().join("story.db")).unwrap();
+        db.execute_batch(
+            "UPDATE provider_profiles SET secret_ref='key-late' WHERE id='a';
+             UPDATE sync_device_config SET passphrase_secret_ref='key-stuck';",
+        )
+        .unwrap();
+        drop(db);
+        let done = run_pending(dir.path(), &secrets).unwrap();
+        assert_eq!(done, Outcome::Erased { all_secrets_erased: false });
+        assert!(!secrets.has("key-a").unwrap() && !secrets.has("key-late").unwrap());
+        assert!(secrets.has("key-stuck").unwrap());
+        assert_eq!(noted_orphans(dir.path()), ["key-stuck"]);
+        assert!(!dir.path().join("story.db").exists());
     }
 
     #[test]

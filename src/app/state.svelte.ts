@@ -90,6 +90,10 @@ export function createApp(transport: TaskTransport) {
 	/** Only the newest read of a list is shown; an answer overtaken on the way is dropped. */
 	let storiesRead = 0;
 	let castsRead = 0;
+	let peopleRead = 0;
+	/** Reads of stories in the order they were asked, and the newest one shown for each story. */
+	let storyAsks = 0;
+	const storyShown = new Map<string, number>();
 	/** This device, which alone sends the waiting messages it wrote. */
 	let deviceId: string | null = transport.remoteInfo?.hostDeviceId ?? null;
 	const tasks = createTaskStore(transport, { onVisibility: epoch => void observe({ visibilityEpoch: epoch }) });
@@ -101,7 +105,7 @@ export function createApp(transport: TaskTransport) {
 	const pictures = createPictures(commands, () => personaEpoch);
 	const agents = new SvelteMap<string, string>();
 	const imports = createImports(transport, () => Promise.all([load(), library.load()]));
-	const library = createLibrary(commands);
+	const library = createLibrary(commands, () => sealed());
 	const fonts = createFonts(library, pictures);
 	let settings = $state.raw<Settings | null>(null);
 	let notify = $state.raw<Notify | null>(null);
@@ -155,12 +159,13 @@ export function createApp(transport: TaskTransport) {
 	/** Stories as the engine shows them to the persona now. */
 	async function readStories() {
 		const asked = ++storiesRead;
+		const ask = ++storyAsks;
 		try {
 			const list = await commands.storyListV1(false);
 			if (disposed || asked !== storiesRead) return;
 			observe(list[0] ?? {});
 			if (asked !== storiesRead) return;
-			stories = list;
+			stories = newest(list, ask);
 		} catch {
 			// What is shown stays until the next read.
 		}
@@ -226,6 +231,7 @@ export function createApp(transport: TaskTransport) {
 		return parent && !isDaily(parent) ? parent : undefined;
 	}
 	function keepPerson(saved: Person) {
+		peopleRead++;
 		people = people.map(p => (p.id === saved.id ? saved : p));
 	}
 	function show(next: Settings) {
@@ -261,9 +267,23 @@ export function createApp(transport: TaskTransport) {
 		if (disposed || asked !== castsRead) return;
 		casts = new Map(read.map(c => [c.storyId, c.personIds]));
 	}
-	/** The engine also notes in the story who was taken out of it. */
+	/** A whole list, except stories read again on their own since it was asked for. */
+	function newest(list: Story[], ask: number): Story[] {
+		return list.map(story => {
+			if ((storyShown.get(story.id) ?? 0) > ask) return stories.find(s => s.id === story.id) ?? story;
+			storyShown.set(story.id, ask);
+			return story;
+		});
+	}
+	/** The engine also notes in the story who was taken out of it. An answer overtaken by a newer read, or from before a restore, is dropped. */
 	async function rereadStory(id: string) {
+		const ask = ++storyAsks;
+		const generation = restoreGeneration;
 		const { story } = await commands.storyTimelinePageV1({ storyId: id, limit: 1 });
+		if (disposed || generation !== restoreGeneration || (storyShown.get(id) ?? 0) > ask) return;
+		const known = stories.find(s => s.id === id);
+		if (known && BigInt(story.updatedAtMs) < BigInt(known.updatedAtMs)) return;
+		storyShown.set(id, ask);
 		stories = stories.map(s => (s.id === id ? story : s));
 	}
 	const dailies = new Map<string, Promise<Story | null>>();
@@ -292,7 +312,7 @@ export function createApp(transport: TaskTransport) {
 				status => void (deviceId = status.deviceId),
 				() => {}, // Without sync this device is the only one.
 			);
-			const [storiesAsked, castsAsked] = [++storiesRead, ++castsRead];
+			const [storiesAsked, castsAsked, peopleAsked, ask] = [++storiesRead, ++castsRead, ++peopleRead, ++storyAsks];
 			const [saved, notices, ...lists] = await Promise.all([
 				commands.appSettingsGetV1(),
 				commands.notifyGetSettingsV1(),
@@ -303,8 +323,8 @@ export function createApp(transport: TaskTransport) {
 			]);
 			if (disposed) return;
 			observe(lists[0][0] ?? {});
-			if (storiesAsked === storiesRead) stories = lists[0];
-			people = lists[1];
+			if (storiesAsked === storiesRead) stories = newest(lists[0], ask);
+			if (peopleAsked === peopleRead) people = lists[1];
 			if (castsAsked === castsRead) casts = new Map(lists[2].map(c => [c.storyId, c.personIds]));
 			notify = notices;
 			show(saved);
@@ -657,6 +677,7 @@ export function createApp(transport: TaskTransport) {
 		async createPerson(kind: "character" | "persona", name: string) {
 			try {
 				const person = await commands.storyCreatePersonV1({ kind, name });
+				peopleRead++;
 				people = [...people, person];
 				return person;
 			} catch (error) {
@@ -720,6 +741,7 @@ export function createApp(transport: TaskTransport) {
 		async removePerson(id: string) {
 			try {
 				await commands.storySoftDeleteV1("person", [id], fence().expectedVisibilityEpoch, fence().expectedRestoreGeneration);
+				peopleRead++;
 				people = people.filter(p => p.id !== id && hostTieOf(p)?.id !== id);
 				return true;
 			} catch (error) {
@@ -933,7 +955,9 @@ export function createApp(transport: TaskTransport) {
 		async changeHost(work: () => Promise<unknown>) {
 			try {
 				await work();
-				[people] = await Promise.all([commands.storyListPeopleV1(false), readCasts(), library.load()]);
+				const asked = ++peopleRead;
+				const [read] = await Promise.all([commands.storyListPeopleV1(false), readCasts(), library.load()]);
+				if (!disposed && asked === peopleRead) people = read;
 				return true;
 			} catch (error) {
 				showError(t("error.save"), error);

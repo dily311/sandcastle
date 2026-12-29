@@ -99,7 +99,7 @@
 			switching = null;
 			return true;
 		} catch (error) {
-			if (!more.passphrase && targetKind !== status?.targetKind && (error as { code?: string } | null)?.code === "SYNC_REKEY_NOT_SUPPORTED") {
+			if (!more.passphrase && moves(targetKind, more) && (error as { code?: string } | null)?.code === "SYNC_REKEY_NOT_SUPPORTED") {
 				askPassphrase(targetKind, more);
 				return false;
 			}
@@ -107,8 +107,16 @@
 			return false;
 		}
 	}
+	/** Whether saving this would point sync at another place than the one in use, not only another kind. */
+	function moves(kind: Target, more: More) {
+		if (!status || kind !== status.targetKind) return true;
+		if (kind === "folder") return (path || null) !== status.folderPath;
+		if (kind === "google_drive") return (clientId.trim() || null) !== status.driveClientId;
+		if (kind === "lan_peer") return (more.lanPeerId ?? status.lanPeerId) !== status.lanPeerId || (more.lanTargetKey ?? status.lanTargetKey) !== status.lanTargetKey;
+		return false;
+	}
 	function askPassphrase(kind: Target, more: More = {}) {
-		switching = kind === status?.targetKind ? null : { kind, more };
+		switching = moves(kind, more) ? { kind, more } : null;
 		passphrase = "";
 		locking = true;
 	}
@@ -124,6 +132,7 @@
 	async function sync(allowInitializeRemote = false) {
 		asking = false;
 		try {
+			if (status?.targetKind === "lan_peer") await allowLocalNetwork(commands);
 			await commands.syncStartV1({ requestId: crypto.randomUUID(), mode: "full", allowInitializeRemote });
 			await tasks.resync();
 		} catch (error) {

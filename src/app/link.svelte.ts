@@ -4,6 +4,7 @@ import {
 	createRemoteProxyTransport,
 	logoutBrowser,
 	makeIpcError,
+	readStoredBrowserCsrf,
 	writeStoredBrowserCsrf,
 	type TauriEventListen,
 } from "$/lib/ipc/remoteTransport";
@@ -145,11 +146,13 @@ export interface BrowserRootMountDriver {
 export function createBrowserLinkController(driver: BrowserRootMountDriver) {
 	let activeRemote: TaskTransport | null = null;
 	let switching = false;
+	let sessionCsrf: string | null = null;
 
 	async function enterRemoteSession(bootstrap: RemoteSessionInfo, csrfToken: string): Promise<void> {
 		if (switching) return;
 		switching = true;
 		try {
+			sessionCsrf = csrfToken;
 			await driver.unmountCurrent();
 			setStorageNamespace(storageNamespaceForRemote(bootstrap.storyDatabaseId));
 			const remoteTransport = createRemoteHttpTransport({
@@ -179,6 +182,7 @@ export function createBrowserLinkController(driver: BrowserRootMountDriver) {
 			await driver.unmountCurrent();
 			previous?.dispose?.();
 			writeStoredBrowserCsrf(null);
+			sessionCsrf = null;
 			setStorageNamespace("");
 			driver.onTransportChange?.(null);
 			driver.mountGate(reason);
@@ -192,7 +196,8 @@ export function createBrowserLinkController(driver: BrowserRootMountDriver) {
 			throw new Error("LINK_NATIVE_REQUIRED");
 		},
 		disconnectRemote: async () => {
-			await logoutBrowser();
+			await logoutBrowser(sessionCsrf ?? readStoredBrowserCsrf(), driver.fetchImpl);
+			sessionCsrf = null;
 			await leaveToGate("disconnected");
 		},
 	};

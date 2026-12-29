@@ -7,6 +7,7 @@
 		parseBrowserPairingHash,
 		pollBrowserPair,
 		submitBrowserPair,
+		writeStoredBrowserCsrf,
 		type ParsedBrowserHashPair,
 	} from "$/lib/ipc/remoteTransport";
 	import type { RemoteSessionInfo } from "$/lib/ipc/transport";
@@ -123,14 +124,19 @@
 			}
 			if (!live()) return;
 			if (result.status === "approved" && result.csrfToken) {
-				stopPolling();
+				clearTimeout(timer);
 				pending = null;
+				// Cancel stays possible until the session is handed over: it aborts this signal.
+				const kept = () => !destroyed && !signal.aborted && submits === mine;
 				try {
 					const bootstrap = await fetchBrowserBootstrap(fetchImpl);
-					if (destroyed) return;
+					if (!kept()) return;
+					stopPolling();
+					writeStoredBrowserCsrf(result.csrfToken);
 					await onAuthenticated({ bootstrap, csrfToken: result.csrfToken });
 				} catch (error) {
-					if (destroyed || submits !== mine) return;
+					if (!kept()) return;
+					stopPolling();
 					errorMessage = explain(error);
 					stage = "form";
 				}

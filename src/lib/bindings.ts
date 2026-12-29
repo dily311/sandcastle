@@ -55,7 +55,7 @@ export const commands = {
 	libraryListV1: (kind: LibraryKindV1 | null, includeDeleted: boolean, options?: InvokeOptions) => __TAURI_INVOKE<LibraryItemV1_Serialize[]>("library_list_v1", { kind, includeDeleted }, options),
 	libraryUpsertV1: (input: UpsertLibraryItemInputV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<LibraryItemV1_Serialize>("library_upsert_v1", { input }, options),
 	/**  Deletes presets, books, and the like, all of them or none. `false` means they are in the trash. */
-	libraryDeleteV1: (itemIds: string[], options?: InvokeOptions) => __TAURI_INVOKE<boolean>("library_delete_v1", { itemIds }, options),
+	libraryDeleteV1: (itemIds: string[], expectedVisibilityEpoch: string | null, expectedRestoreGeneration: string | null, options?: InvokeOptions) => __TAURI_INVOKE<boolean>("library_delete_v1", { itemIds, expectedVisibilityEpoch, expectedRestoreGeneration }, options),
 	storyBindLibraryV1: (input: BindStoryLibraryInputV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<StoryLibraryBindingV1_Serialize>("story_bind_library_v1", { input }, options),
 	storyGetLibraryBindingV1: (storyId: string, options?: InvokeOptions) => __TAURI_INVOKE<StoryLibraryBindingV1_Serialize>("story_get_library_binding_v1", { storyId }, options),
 	storyCreateWithGreetingV1: (input: CreateStoryWithGreetingInputV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<StoryTimelineV1_Serialize>("story_create_with_greeting_v1", { input }, options),
@@ -2169,6 +2169,8 @@ export type LinkTransferV1_Deserialize = {
 	blobs: number,
 	pendingSecrets?: LinkPendingSecretsV1 | null,
 	error?: string | null,
+	/**  The archive is already in this device's data, whatever happens after. */
+	restored: boolean,
 };
 
 export type LinkTransferV1_Serialize = {
@@ -2189,6 +2191,8 @@ export type LinkTransferV1_Serialize = {
 	blobs: number,
 	pendingSecrets: LinkPendingSecretsV1 | null,
 	error: string | null,
+	/**  The archive is already in this device's data, whatever happens after. */
+	restored: boolean,
 };
 
 export type LinkUpdateHostAddressesV1 = LinkUpdateHostAddressesV1_Serialize | LinkUpdateHostAddressesV1_Deserialize;

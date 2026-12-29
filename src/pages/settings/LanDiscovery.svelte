@@ -2,12 +2,11 @@
 	import type { LinkDiscoveredHostV1, LinkRemoteHostV1 } from "$/lib/bindings";
 	import { allowLocalNetwork } from "$/app/link.svelte";
 	import { useApp } from "$/app/state.svelte";
-	import { mergeAddresses } from "./lanAddresses";
+	import { mergeLanAddresses } from "./lanAddresses";
 	import { t } from "$/i18n/index.svelte";
 	import Button from "$/ui/Button.svelte";
 	import { showError, showInfo } from "$/ui/notices.svelte";
 
-	const MAX_ADDRESSES = 16;
 	const MIN_PREFIX = 16;
 
 	let {
@@ -52,22 +51,25 @@
 		}
 	}
 
+	/** What mDNS suggests is kept only once the pinned host answers there; otherwise the saved host is put back. */
 	async function apply(item: LinkDiscoveredHostV1, host: LinkRemoteHostV1) {
 		if (applying) return;
 		applying = host.hostId;
+		const moved = item.port !== host.port;
 		try {
 			const updated = await commands.deviceLinkUpdateHostAddressesV1({
 				hostId: host.hostId,
-				addresses: mergeAddresses(host.addresses, item.addresses, MAX_ADDRESSES),
-				port: item.port === host.port ? null : item.port,
+				addresses: mergeLanAddresses(host.addresses, item.addresses),
+				port: moved ? item.port : null,
 			});
-			await onapplied();
 			try {
 				await commands.deviceLinkPingHostV1(updated.hostId);
 				showInfo(t("link.addressesVerified", { name: updated.hostName }));
 			} catch (error) {
-				showError(t("link.addressesUnverified", { name: updated.hostName }), error);
+				await commands.deviceLinkUpdateHostAddressesV1({ hostId: host.hostId, addresses: host.addresses, port: moved ? host.port : null }).catch(() => undefined);
+				showError(t("link.addressesRolledBack", { name: updated.hostName }), error);
 			}
+			await onapplied();
 		} catch (error) {
 			showError(t("error.save"), error);
 		} finally {

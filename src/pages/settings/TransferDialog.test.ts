@@ -86,6 +86,7 @@ function makeTransfer(overrides: Partial<LinkTransfer> = {}): LinkTransfer {
 		blobs: 15,
 		pendingSecrets: null,
 		error: null,
+		restored: false,
 		...overrides,
 	};
 }
@@ -178,6 +179,7 @@ async function setup(initialTransfers: LinkTransfer[] = [], statusOverrides: Par
 			approveSecretsUploadSpy,
 			rejectSecretsUploadSpy,
 		},
+		transport,
 	};
 }
 
@@ -431,7 +433,7 @@ describe("Phase 2 — Mode A Direct Data Transfer UI", () => {
 	it("keeps polling through finalizing without a cancel button, and shows a restored-but-not-finished failure", async () => {
 		const { main, setTransfers, spies } = await setup();
 		spies.startDownloadSpy.mockImplementationOnce(async () => {
-			setTransfers([makeTransfer({ stage: "finalizing", committedOffset: String(1024 * 1024) })]);
+			setTransfers([makeTransfer({ stage: "finalizing", committedOffset: String(1024 * 1024), restored: true })]);
 			return "sess-1";
 		});
 
@@ -444,7 +446,7 @@ describe("Phase 2 — Mode A Direct Data Transfer UI", () => {
 		expect(dialog.getByText(/이야기는 복원했습니다/)).toBeInTheDocument();
 		expect(dialog.queryByRole("button", { name: "이전 취소" })).toBeNull();
 
-		setTransfers([makeTransfer({ stage: "failed", committedOffset: String(1024 * 1024), error: "LINK_UNREACHABLE" })]);
+		setTransfers([makeTransfer({ stage: "failed", committedOffset: String(1024 * 1024), error: "LINK_UNREACHABLE", restored: true })]);
 		expect(await dialog.findByText(/이야기는 복원했지만 설정이나 키를 받지 못했습니다/, {}, { timeout: 3000 })).toBeInTheDocument();
 		expect(dialog.queryByRole("button", { name: "다시 시도 / 이어받기" })).toBeNull();
 		await waitFor(() => expect(toasts.some(toast => toast.text.includes("이야기는 복원했지만"))).toBe(true));
@@ -453,7 +455,7 @@ describe("Phase 2 — Mode A Direct Data Transfer UI", () => {
 	it("reports completion only once finalizing turns committed", async () => {
 		const { main, setTransfers, spies } = await setup();
 		spies.startDownloadSpy.mockImplementationOnce(async () => {
-			setTransfers([makeTransfer({ stage: "finalizing", committedOffset: String(1024 * 1024) })]);
+			setTransfers([makeTransfer({ stage: "finalizing", committedOffset: String(1024 * 1024), restored: true })]);
 			return "sess-1";
 		});
 		await fireEvent.click(await main.findByRole("button", { name: "데이터 이전" }));
@@ -462,7 +464,24 @@ describe("Phase 2 — Mode A Direct Data Transfer UI", () => {
 		await dialog.findByText("설정과 키 받는 중…");
 		expect(toasts.some(toast => toast.text === "데이터 수신 및 복원이 완료되었습니다.")).toBe(false);
 
-		setTransfers([makeTransfer({ stage: "committed", committedOffset: String(1024 * 1024) })]);
+		setTransfers([makeTransfer({ stage: "committed", committedOffset: String(1024 * 1024), restored: true })]);
 		await waitFor(() => expect(toasts.some(toast => toast.text === "데이터 수신 및 복원이 완료되었습니다.")).toBe(true), { timeout: 3000 });
+	});
+
+	it("treats a failure right after the restore as restored even when no poll saw finalizing", async () => {
+		const { main, setTransfers, spies, transport } = await setup();
+		const reread = vi.spyOn(transport.commands, "storyListV1");
+		spies.startDownloadSpy.mockImplementationOnce(async () => {
+			setTransfers([makeTransfer({ stage: "failed", committedOffset: String(1024 * 1024), error: "LINK_UNREACHABLE", restored: true })]);
+			return "sess-1";
+		});
+		await fireEvent.click(await main.findByRole("button", { name: "데이터 이전" }));
+		const dialog = within(await screen.findByRole("dialog", { name: /Living Room PC/ }));
+		const before = reread.mock.calls.length;
+		await fireEvent.click(dialog.getByRole("button", { name: "이 기기로 받기 시작" }));
+		expect(await dialog.findByText(/이야기는 복원했지만 설정이나 키를 받지 못했습니다/, {}, { timeout: 3000 })).toBeInTheDocument();
+		expect(dialog.queryByRole("button", { name: "다시 시도 / 이어받기" })).toBeNull();
+		await waitFor(() => expect(toasts.some(toast => toast.text.includes("이야기는 복원했지만"))).toBe(true));
+		await waitFor(() => expect(reread.mock.calls.length).toBeGreaterThan(before));
 	});
 });

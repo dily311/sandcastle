@@ -173,7 +173,10 @@ pub(super) fn parse_sandcastle_query(packet: &[u8]) -> Option<bool> {
     let _ancount = read_u16(packet, &mut off)?;
     let _nscount = read_u16(packet, &mut off)?;
     let _arcount = read_u16(packet, &mut off)?;
-    for _ in 0..qdcount.min(32) {
+    if qdcount > MAX_QUESTIONS {
+        return None;
+    }
+    for _ in 0..qdcount {
         let qname = read_name(packet, &mut off)?;
         let qtype = read_u16(packet, &mut off)?;
         let qclass = read_u16(packet, &mut off)?;
@@ -504,6 +507,22 @@ pub(super) async fn discover_lan_hosts(timeout_dur: Duration) -> Vec<LinkDiscove
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn queries_with_too_many_questions_are_dropped_not_clamped() {
+        let query = encode_ptr_query();
+        let question = &query[12..];
+        let packet = |n: u16| {
+            let mut p = query[..12].to_vec();
+            p[4..6].copy_from_slice(&n.to_be_bytes());
+            for _ in 0..n {
+                p.extend_from_slice(question);
+            }
+            p
+        };
+        assert_eq!(parse_sandcastle_query(&packet(MAX_QUESTIONS)), Some(true));
+        assert_eq!(parse_sandcastle_query(&packet(MAX_QUESTIONS + 1)), None);
+    }
 
     #[test]
     fn mdns_query_and_advertisement_roundtrip_and_filtering() {

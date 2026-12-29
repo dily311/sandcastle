@@ -261,6 +261,50 @@ async fn trash_and_purge(db: &StoryDbActor, id: &str) {
         .unwrap();
     assert_eq!((done.purged_stories, done.skipped), (1, 0));
 }
+#[tokio::test]
+async fn a_purge_never_reaches_an_item_restored_or_trashed_again_since_it_was_listed() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = test_db(dir.path());
+    init(&db).await;
+    let key = TrashKey {
+        entity_kind: "story".into(),
+        id: "s".into(),
+    };
+    let seen = {
+        let key = key.clone();
+        db.execute_write(move |tx| {
+            soft_delete(tx, "story", "s")?;
+            trashed_at(tx, &key)
+        })
+        .await
+        .unwrap()
+    };
+    assert!(seen.is_some());
+    let k = key.clone();
+    let skipped = db
+        .execute_write(move |tx| {
+            tx.execute("UPDATE story SET deleted_at=NULL WHERE id='s'", [])?;
+            let restored = purge_if_still_trashed(tx, &memory_core::MemoryMutationHook, &k, seen)?;
+            tx.execute(
+                "UPDATE story SET deleted_at=?1 WHERE id='s'",
+                [seen.unwrap() + 1],
+            )?;
+            let again = purge_if_still_trashed(tx, &memory_core::MemoryMutationHook, &k, seen)?;
+            Ok((restored.skipped, again.skipped, again.purged_stories))
+        })
+        .await
+        .unwrap();
+    assert_eq!(skipped, (1, 1, 0));
+    let done = db
+        .execute_write(move |tx| {
+            let now = trashed_at(tx, &key)?;
+            purge_if_still_trashed(tx, &memory_core::MemoryMutationHook, &key, now)
+        })
+        .await
+        .unwrap();
+    assert_eq!((done.purged_stories, done.skipped), (1, 0));
+}
+
 async fn remember(db: &StoryDbActor) {
     db.execute_write(|tx| {
         append(tx, "s", "second")?;

@@ -1,4 +1,5 @@
 use super::*;
+use rusqlite::OptionalExtension;
 
 #[derive(Debug)]
 pub struct Restored {
@@ -10,6 +11,46 @@ pub struct Restored {
     pub library_items_restored: u32,
     pub memory_items_restored: u32,
     pub blobs_restored: u32,
+    /// The profiles this restore brought, as they stand without a key when it commits.
+    pub keyless_profiles: Vec<KeylessProfile>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct KeylessProfile {
+    pub profile_id: String,
+    pub provider_kind: String,
+    pub bound_target: Option<String>,
+}
+
+fn profile_ids(db: &Connection) -> Result<std::collections::BTreeSet<String>> {
+    let mut stmt = db.prepare("SELECT id FROM provider_profiles")?;
+    let ids = stmt
+        .query_map([], |r| r.get::<_, String>(0))?
+        .collect::<rusqlite::Result<_>>()?;
+    Ok(ids)
+}
+
+fn keyless(
+    tx: &Transaction<'_>,
+    ids: impl IntoIterator<Item = String>,
+) -> Result<Vec<KeylessProfile>> {
+    let mut stmt = tx.prepare(
+        "SELECT provider_kind,secret_bound_target FROM provider_profiles WHERE id=?1 AND secret_ref IS NULL",
+    )?;
+    let mut out = Vec::new();
+    for id in ids {
+        if let Some((provider_kind, bound_target)) = stmt
+            .query_row([&id], |r| Ok((r.get(0)?, r.get(1)?)))
+            .optional()?
+        {
+            out.push(KeylessProfile {
+                profile_id: id,
+                provider_kind,
+                bound_target,
+            });
+        }
+    }
+    Ok(out)
 }
 
 fn generation(tx: &Transaction<'_>) -> Result<u64> {
@@ -40,6 +81,7 @@ pub fn replace(tx: &Transaction<'_>, archive: Archive) -> Result<Restored> {
         source,
         ..
     } = archive;
+    let brought = profile_ids(&source)?;
     tx.execute_batch("
         DELETE FROM proactive_job_receipts;
         DELETE FROM scheduled_events;
@@ -118,6 +160,7 @@ pub fn replace(tx: &Transaction<'_>, archive: Archive) -> Result<Restored> {
         library_items_restored: m.library_items_count,
         memory_items_restored: m.memory_items_count,
         blobs_restored: m.blobs_count,
+        keyless_profiles: keyless(tx, brought)?,
     })
 }
 
@@ -209,6 +252,8 @@ pub fn merge(tx: &Transaction<'_>, a: Archive) -> Result<Restored> {
     let library = count(tx, "library_items")?;
     let blobs = count(tx, "sync_blobs")?;
     let memories = count(tx, "memory_versions")?;
+    let kept = profile_ids(tx)?;
+    let brought = profile_ids(&a.source)?;
     copy(
         tx,
         &a.source,
@@ -248,5 +293,6 @@ pub fn merge(tx: &Transaction<'_>, a: Archive) -> Result<Restored> {
         library_items_restored: count(tx, "library_items")?.saturating_sub(library),
         memory_items_restored: count(tx, "memory_versions")?.saturating_sub(memories),
         blobs_restored: count(tx, "sync_blobs")?.saturating_sub(blobs),
+        keyless_profiles: keyless(tx, brought.difference(&kept).cloned())?,
     })
 }

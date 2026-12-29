@@ -2587,6 +2587,32 @@ describe("앱 뼈대", () => {
 			await waitFor(() => expect(purge).toHaveBeenCalledWith({ scope: "items", items: [{ entityKind: "person", id: "person" }] }, expect.any(String), expect.any(String)));
 		});
 
+		it("휴지통의 복원·영구 삭제는 목록을 읽었을 때의 세대로만 한다", async () => {
+			let generation = "1";
+			let lists = 0;
+			let things = ["story", "person"].map(kind => ({ entityKind: kind as "story" | "person", id: kind, label: kind === "story" ? "지운 이야기" : "지운 인물", deletedAtMs: "1", purgeAfterMs: "2", expired: false }));
+			const { transport, press } = await open("#/settings/data", ({ commands }) => {
+				const read = commands.storyListV1.bind(commands);
+				vi.spyOn(commands, "storyListV1").mockImplementation(async deleted => (await read(deleted)).map(s => ({ ...s, restoreGeneration: generation })));
+				vi.spyOn(commands, "trashListV1").mockImplementation(async () => {
+					if (++lists > 1) throw { code: "INTERNAL", message: "offline", retryable: true };
+					return things;
+				});
+				vi.spyOn(commands, "trashRestoreV1").mockImplementation(async (_, id) => ((things = things.filter(x => x.id !== id)), null));
+			});
+			const restore = vi.spyOn(transport.commands, "trashRestoreV1");
+			const purge = vi.spyOn(transport.commands, "trashPurgeV1").mockResolvedValue({ purgedStories: 0, purgedPeople: 1, purgedLibraryItems: 0, scrubbedReferencedPeople: 0, skipped: 0 });
+			await press("휴지통 관리");
+			await screen.findByText("지운 이야기");
+			generation = "2";
+			await press("지운 이야기 복원");
+			await waitFor(() => expect(lists).toBe(2));
+			expect(restore).toHaveBeenCalledWith("story", "story", "1", "1");
+			await press("지운 인물 영구 삭제");
+			await fireEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "삭제" }));
+			await waitFor(() => expect(purge).toHaveBeenCalledWith({ scope: "items", items: [{ entityKind: "person", id: "person" }] }, "1", "1"));
+		});
+
 		it("갈라진 이야기에서 이 기기 것은 원래 자리가 아니라 가지에 있을 수 있다", async () => {
 			for (const originalIsTheirs of [false, true]) {
 				const { transport, press } = await open("#/settings/sync", ({ commands }) => {
@@ -2715,6 +2741,43 @@ describe("앱 뼈대", () => {
 			await waitFor(() => expect(configure).toHaveBeenCalledTimes(2));
 			expect(configure.mock.calls[1][0]).toMatchObject({ targetKind: "lan_peer", lanPeerId: "studio", lanTargetKey: key, passphrase: "허브 암호" });
 			await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+		});
+
+		it("같은 LAN 종류라도 다른 PC로 바꾸면 그곳의 암호를 묻고 고른 PC를 지킨다 (P1-14)", async () => {
+			const host = (hostId: string, hostName: string) => ({ hostId, hostName, addresses: ["192.168.0.50"], port: 37912, spkiSha256Hex: "a".repeat(64), role: "manage" as const, pairedAtMs: "1", lastConnectedMs: "1" });
+			const [keyA, keyB] = ["box-a", "box-b"].map(box => `lan_peer:${"a".repeat(64)}:${box}`);
+			const status = { deviceId: "d", targetKind: "lan_peer" as const, folderPath: null, driveClientId: null, driveAccountHint: null, lanPeerId: "pc-a", lanTargetKey: keyA, hasPassphrase: true, hasDriveToken: false, keyFingerprint: null, lastSyncAtMs: null, lastSyncStatus: "never", lastSyncError: null, localBlobCount: 0, unresolvedConflictCount: 0 };
+			const { transport } = await open("#/settings/sync", ({ commands }) => {
+				vi.spyOn(commands, "syncGetStatusV1").mockResolvedValue(status);
+				vi.spyOn(commands, "deviceLinkStatusV1").mockResolvedValue({ running: false, hostName: "Phone", interfaces: [], lastBindAddrs: [], fixedPort: 37912, fixedViewPort: 37913, defaultRole: "chat", spkiSha256: null, peers: [], pendingBrowser: null, hosts: [host("pc-a", "PC A"), host("pc-b", "PC B")] });
+			});
+			vi.spyOn(transport.commands, "deviceLinkLanSyncInfoV1").mockResolvedValue({ mailboxId: "box-b", hostSpkiSha256: "a".repeat(64), targetKey: keyB });
+			const configure = vi
+				.spyOn(transport.commands, "syncConfigureV1")
+				.mockRejectedValueOnce({ code: "SYNC_REKEY_NOT_SUPPORTED", message: "", retryable: false })
+				.mockResolvedValueOnce({ ...status, lanPeerId: "pc-b", lanTargetKey: keyB } as never);
+			await fireEvent.change(await screen.findByRole("combobox", { name: "동기화할 PC" }), { target: { value: "pc-b" } });
+			const ask = within(await screen.findByRole("dialog", { name: "그곳의 암호로 바꾸기" }));
+			expect(toasts).toHaveLength(0);
+			await fireEvent.input(ask.getByLabelText("이곳의 암호"), { target: { value: "B 암호" } });
+			await fireEvent.click(ask.getByRole("button", { name: "저장" }));
+			await waitFor(() => expect(configure).toHaveBeenCalledTimes(2));
+			expect(configure.mock.calls[1][0]).toMatchObject({ targetKind: "lan_peer", lanPeerId: "pc-b", lanTargetKey: keyB, passphrase: "B 암호" });
+		});
+
+		it("LAN 위치로 동기화하기 전에 로컬 네트워크 권한부터 확인한다 (P1-4)", async () => {
+			const key = `lan_peer:${"a".repeat(64)}:box-1`;
+			const { transport, press } = await open("#/settings/sync", ({ commands }) => {
+				vi.spyOn(commands, "syncGetStatusV1").mockResolvedValue({ deviceId: "d", targetKind: "lan_peer", folderPath: null, driveClientId: null, driveAccountHint: null, lanPeerId: "studio", lanTargetKey: key, hasPassphrase: true, hasDriveToken: false, keyFingerprint: null, lastSyncAtMs: "1", lastSyncStatus: "completed", lastSyncError: null, localBlobCount: 0, unresolvedConflictCount: 0 });
+			});
+			const allow = vi.spyOn(transport.commands, "deviceLinkEnsureLocalNetworkPermissionV1").mockResolvedValueOnce({ granted: false, canAskAgain: true });
+			const start = vi.spyOn(transport.commands, "syncStartV1").mockResolvedValue({} as never);
+			await press("지금 동기화");
+			await waitFor(() => expect(allow).toHaveBeenCalled());
+			expect(start).not.toHaveBeenCalled();
+			await press("지금 동기화");
+			await waitFor(() => expect(start).toHaveBeenCalledTimes(1));
+			expect(allow).toHaveBeenCalledTimes(2);
 		});
 
 		it("처음 동기화할 때는 이 기기가 처음인지 묻는다", async () => {

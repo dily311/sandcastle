@@ -137,7 +137,7 @@ export function createPhase3Store({ commands }: TaskTransport) {
 		libraryError = "";
 		libraryNotice = "";
 		try {
-			await commands.libraryDeleteV1([id.trim()]);
+			await commands.libraryDeleteV1([id.trim()], null, null);
 			storyUnavailable = false;
 			libraryNotice = `Soft-deleted library item ${id.trim()}`;
 			await refreshLibrary(kindFilter, includeDeleted);

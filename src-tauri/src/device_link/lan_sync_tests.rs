@@ -422,3 +422,42 @@ async fn lan_sync_endpoints_reject_browser_cookies_chat_role_and_revoked_peers()
     host.manager.shutdown().await;
     client.manager.shutdown().await;
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn device_manifests_belong_to_one_peer_in_any_letter_case_and_only_by_writing_a_new_one() {
+    let host = SyncDevice::new().await;
+    let port = host.start_host(LinkRoleV1::Manage).await;
+    let mut peers = Vec::new();
+    for name in ["PhoneA", "PhoneB"] {
+        let device = SyncDevice::new().await;
+        let pairing = host.manager.create_pairing().await.unwrap();
+        let saved = device.manager.pair_with_qr(&pairing.qr_uri, name.into()).await.unwrap();
+        let (_, token) = device.manager.credentials(&saved.host_id).await.unwrap();
+        let http = build_reqwest_client(pinned_client_config(decode_spki_hex(&saved.spki_sha256_hex).unwrap()).unwrap()).unwrap();
+        peers.push((device, http, token));
+    }
+    let object = |name: &str| format!("https://127.0.0.1:{port}/link/v1/sync/object?name={name}");
+    let put = |i: usize, name: &str| peers[i].1.put(object(name)).bearer_auth(&peers[i].2).body("{}").send();
+    let delete = |i: usize, name: &str| peers[i].1.delete(object(name)).bearer_auth(&peers[i].2).send();
+    let code = |r: reqwest::Result<reqwest::Response>| r.unwrap().status().as_u16();
+
+    assert_eq!(code(delete(0, "devices/fresh.scsync").await), 403);
+    assert_eq!(code(put(0, "devices/Phone-A.scsync").await), 200);
+    assert_eq!(code(put(0, "devices/PHONE-A.scsync").await), 200);
+    assert_eq!(code(put(1, "devices/phone-a.scsync").await), 403);
+    assert_eq!(code(delete(1, "devices/phone-A.scsync").await), 403);
+    assert_eq!(code(delete(0, "devices/fresh.scsync").await), 403);
+
+    let shared = host.manager.mailbox.get().unwrap().target.clone();
+    shared.put_bytes_blocking("devices/left-behind.scsync", b"{}").unwrap();
+    assert_eq!(code(put(1, "devices/left-behind.scsync").await), 403);
+    assert_eq!(code(put(1, "devices/LEFT-BEHIND.scsync").await), 403);
+    assert_eq!(code(delete(1, "devices/left-behind.scsync").await), 403);
+    assert!(shared.has_device_blocking("devices/left-behind.scsync").unwrap());
+
+    assert_eq!(code(delete(0, "devices/phone-a.scsync").await), 204);
+    assert!(!shared.has_device_blocking("devices/phone-a.scsync").unwrap());
+    let owners = host.manager.control().await.unwrap().host().unwrap().state.sync_devices.clone();
+    assert_eq!(owners.keys().collect::<Vec<_>>(), ["phone-a"]);
+    host.manager.shutdown().await;
+}

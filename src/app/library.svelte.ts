@@ -13,7 +13,7 @@ import { isStyle } from "./imageStyles";
 import { byName } from "./listing.svelte";
 
 /** Presets, lorebooks, and regexes, and which of them each story uses. */
-export function createLibrary(commands: typeof Commands) {
+export function createLibrary(commands: typeof Commands, sealed: () => { expectedVisibilityEpoch: string; expectedRestoreGeneration: string }) {
 	let items = $state.raw<Item[]>([]);
 	let bindings = $state.raw(new Map<string, Binding>());
 
@@ -76,7 +76,8 @@ export function createLibrary(commands: typeof Commands) {
 			}),
 		remove: (id: string) =>
 			attempt(async () => {
-				await commands.libraryDeleteV1([id]);
+				const seen = sealed();
+				await commands.libraryDeleteV1([id], seen.expectedVisibilityEpoch, seen.expectedRestoreGeneration);
 				items = items.filter(i => i.id !== id);
 			}),
 		/** Asks for a file. Returns what it held of `kind`. */

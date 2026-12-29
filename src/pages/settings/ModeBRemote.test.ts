@@ -367,4 +367,29 @@ describe("Mode B UI: RemoteBanner, BrowserLinkGate, and DeviceLinkSection Connec
 		expect(polls[1].requestId).toBe("req-2");
 		vi.useRealTimers();
 	});
+	it("BrowserLinkGate cancelled while the approved session is still loading never signs in (P1-15)", async () => {
+		vi.useFakeTimers({ shouldAdvanceTime: true });
+		sessionStorage.clear();
+		let release: (value: Response) => void = () => {};
+		const fetchImpl = vi.fn(async (input: RequestInfo | URL) => {
+			const url = String(input);
+			if (url === "/link/v1/browser/pair") return new Response(JSON.stringify({ requestId: "req-1", pollSecret: "poll", status: "pending_host_approval", expiresAtMs: Date.now() + 60_000 }), { status: 200 });
+			if (url === "/link/v1/browser/poll") return new Response(JSON.stringify({ requestId: "req-1", status: "approved", expiresAtMs: Date.now() + 60_000, csrfToken: "csrf-late" }), { status: 200 });
+			if (url === "/link/v1/bootstrap") return new Promise<Response>(resolve => (release = resolve));
+			return new Response("", { status: 404 });
+		}) as unknown as typeof fetch;
+		const onAuthenticated = vi.fn();
+		render(BrowserLinkGate, { initialHashPair: { pairingId: "pair-1", code: "code-1" }, fetchImpl, pollIntervalMs: 500, onAuthenticated });
+		expect(await screen.findByText("PC 호스트에서 승인 대기 중…")).toBeInTheDocument();
+		await vi.advanceTimersByTimeAsync(500);
+		await waitFor(() => expect(fetchImpl).toHaveBeenCalledWith("/link/v1/bootstrap", expect.anything()));
+		await fireEvent.click(screen.getByRole("button", { name: "취소" }));
+		release(new Response(JSON.stringify({ storyDatabaseId: "db", hostDeviceId: "pc", hostName: "PC", role: "chat", peerKind: "browser", restoreGeneration: 1, visibilityEpoch: 1, viewPort: 37913 }), { status: 200 }));
+		await vi.advanceTimersByTimeAsync(0);
+		await Promise.resolve();
+		expect(onAuthenticated).toHaveBeenCalledTimes(0);
+		expect(sessionStorage.length).toBe(0);
+		expect(screen.queryByRole("alert")).toBeNull();
+		vi.useRealTimers();
+	});
 });

@@ -50,7 +50,7 @@
 	/** Sessions whose stories were already restored here before settings and keys came. */
 	let restoredSessionIds = $state.raw(new Set<string>());
 	let lastFailedSessionId: string | null = null;
-	const restoredThenFailed = $derived(transfer?.stage === "failed" && restoredSessionIds.has(transfer.sessionId));
+	const restoredThenFailed = $derived(transfer?.stage === "failed" && transfer.restored);
 
 	const directionOptions = $derived<{ value: LinkTransferDirectionV1; label: string }[]>([
 		{ value: "download_to_client", label: t("link.transfer.receive") },
@@ -110,16 +110,13 @@
 				transfer = match;
 				sessionId = match.sessionId;
 				direction = match.direction;
-				if (match.stage === "finalizing" && !restoredSessionIds.has(match.sessionId)) {
+				if (match.restored && match.stage !== "committed" && !restoredSessionIds.has(match.sessionId)) {
 					restoredSessionIds = new Set([...restoredSessionIds, match.sessionId]);
 					if (match.direction === "download_to_client") await app.load();
 				}
 				if (match.stage === "failed" && lastFailedSessionId !== match.sessionId) {
 					lastFailedSessionId = match.sessionId;
-					if (restoredSessionIds.has(match.sessionId)) {
-						if (match.direction === "download_to_client") await app.load();
-						showError(t("link.transfer.finalizeFailed"), { code: match.error ?? "LINK_TRANSFER_FAILED" });
-					}
+					if (match.restored) showError(t("link.transfer.finalizeFailed"), { code: match.error ?? "LINK_TRANSFER_FAILED" });
 				}
 				if (match.stage === "committed" && lastCommittedSessionId !== match.sessionId) {
 					lastCommittedSessionId = match.sessionId;

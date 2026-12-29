@@ -49,7 +49,7 @@ macro_rules! link_commands {
             tavern_import_v1: Manage call(state, input) None,
             library_list_v1: Chat call(state, kind, includeDeleted) None,
             library_upsert_v1: Manage call(state, input) None,
-            library_delete_v1: Manage call(state, itemIds) None,
+            library_delete_v1: Manage call(state, itemIds, expectedVisibilityEpoch, expectedRestoreGeneration) Root,
             story_bind_library_v1: Chat call(state, input) None,
             story_get_library_binding_v1: Chat call(state, storyId) None,
             story_create_with_greeting_v1: Chat call(state, input) None,

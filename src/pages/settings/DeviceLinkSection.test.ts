@@ -457,6 +457,32 @@ describe("DeviceLinkSection & PairDialog", () => {
 		expect(main.getAllByLabelText("포트")[0]).toHaveValue(48400);
 	});
 
+	it("puts a saved host back when it does not answer at the address mDNS suggested (P1-12)", async () => {
+		const saved = {
+			hostId: "host-1",
+			hostName: "Studio PC",
+			addresses: ["192.168.0.50"],
+			port: 48210,
+			spkiSha256Hex: "ab".repeat(32),
+			role: "manage" as const,
+			pairedAtMs: String(Date.now()),
+			lastConnectedMs: String(Date.now()),
+		};
+		const { main, transport } = await openDeviceLink(makeStatus({ hosts: [saved] }));
+		vi.spyOn(transport.commands, "deviceLinkDiscoverLanV1").mockResolvedValue([{ hostName: "Studio PC", addresses: ["192.168.0.66"], port: 49999, spkiPrefix: "ab".repeat(8) }]);
+		const update = vi.spyOn(transport.commands, "deviceLinkUpdateHostAddressesV1").mockImplementation(async input => ({ ...saved, addresses: input.addresses, port: input.port ?? saved.port }));
+		vi.spyOn(transport.commands, "deviceLinkPingHostV1").mockRejectedValue({ code: "LINK_UNREACHABLE", message: "", retryable: true });
+
+		const discover = within(main.getByRole("region", { name: "같은 Wi-Fi에서 찾기" }));
+		await fireEvent.click(discover.getByRole("button", { name: "찾기" }));
+		const studio = within((await discover.findByText("Studio PC")).closest("li")!);
+		await fireEvent.click(studio.getByRole("button", { name: "이 IP 적용" }));
+		await waitFor(() => expect(update).toHaveBeenCalledTimes(2));
+		expect(update.mock.calls[0][0]).toEqual({ hostId: "host-1", addresses: ["192.168.0.50", "192.168.0.66"], port: 49999 });
+		expect(update.mock.calls[1][0]).toEqual({ hostId: "host-1", addresses: ["192.168.0.50"], port: 48210 });
+		await waitFor(() => expect(toasts.some(toast => toast.text.includes("저장된 주소를 그대로 두었습니다"))).toBe(true));
+	});
+
 	it("makes this PC the LAN sync hub by pointing sync at the Device Link mailbox", async () => {
 		const transport = createMockTransport();
 		vi.spyOn(transport.commands, "deviceLinkStatusV1").mockResolvedValue(makeStatus({ running: true }));

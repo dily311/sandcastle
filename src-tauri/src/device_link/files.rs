@@ -59,6 +59,34 @@ impl Files {
     fn release(&self, n: u64) {
         let _ = self.all.try_update(SeqCst, SeqCst, |v| Some(v.saturating_sub(n)));
     }
+    /// After a write of `reserved` bytes, keeps what actually landed on disk and gives back the rest.
+    fn landed(&self, entry: &mut Entry, reserved: u64) {
+        let on_disk = fs::symlink_metadata(&entry.path).map_or(entry.bytes, |m| m.len());
+        let landed = on_disk.saturating_sub(entry.bytes).min(reserved);
+        self.release(reserved - landed);
+        entry.bytes += landed;
+    }
+
+    /// Counts what a command wrote into an output file. One that does not fit is removed.
+    pub(super) fn settle_output(&self, id: &str) -> Reply<()> {
+        let mut entries = self.entries.lock().map_err(|_| denied())?;
+        let Some((held, path)) = entries.get(id).map(|e| (e.bytes, e.path.clone())) else {
+            return Ok(());
+        };
+        let size = fs::symlink_metadata(&path).ok().filter(|m| m.is_file()).map_or(0, |m| m.len());
+        if size > held {
+            if let Err(e) = self.reserve(&entries, held, size - held) {
+                let _ = fs::remove_file(&path);
+                return Err(e);
+            }
+        } else {
+            self.release(held - size);
+        }
+        if let Some(entry) = entries.get_mut(id) {
+            entry.bytes = size;
+        }
+        Ok(())
+    }
 
     fn create(&self, name: String, data: Option<Vec<u8>>) -> Reply {
         let mut entries = self.entries.lock().map_err(|_| denied())?;
@@ -97,13 +125,15 @@ impl Files {
         let name = tavern::file_stem(&name);
         let path = dir.join(format!("sc-{name}"));
         if let Some(bytes) = &data {
-            fs::OpenOptions::new()
+            let written = fs::OpenOptions::new()
                 .write(true)
                 .create_new(true)
                 .open(&path)
-                .map_err(failed)?
-                .write_all(bytes)
-                .map_err(failed)?;
+                .and_then(|mut f| f.write_all(bytes));
+            if let Err(e) = written {
+                let _ = fs::remove_dir_all(&dir);
+                return Err(failed(e));
+            }
         }
         Ok((id, (path, data.is_none())))
     }
@@ -143,13 +173,9 @@ impl Files {
                     let file = entries.get(&id).map_or(0, |e| e.bytes);
                     self.reserve(&entries, file, n)?;
                     let written = fs::OpenOptions::new().append(true).open(path).and_then(|mut f| f.write_all(&bytes));
-                    if let Err(e) = written {
-                        self.release(n);
-                        return Err(failed(e));
-                    }
-                    if let Some(entry) = entries.get_mut(&id) {
-                        entry.bytes += n;
-                    }
+                    let entry = entries.get_mut(&id).ok_or_else(denied)?;
+                    self.landed(entry, n);
+                    written.map_err(failed)?;
                     Ok(Value::String(id))
                 } else {
                     self.create(input.file_name, Some(bytes))
@@ -233,4 +259,47 @@ fn staging_stops_at_file_peer_and_shared_byte_caps() {
     drop(a);
     assert_eq!(all.load(SeqCst), 128 << 20);
     stage(&c, None).unwrap();
+}
+
+#[cfg(test)]
+#[test]
+fn output_files_and_partial_writes_count_what_is_on_disk() {
+    let dir = tempfile::tempdir().unwrap();
+    let all: &'static AtomicU64 = Box::leak(Box::new(AtomicU64::new(0)));
+    let files = Files::sharing(dir.path(), "a", all);
+    let out = files.call("file_out_v1", serde_json::json!({"fileName":"export.zip"})).unwrap();
+    let out = out.as_str().unwrap().to_owned();
+    let path = files.resolve(&out, true).unwrap();
+    fs::write(&path, vec![1u8; 4096]).unwrap();
+    files.settle_output(&out).unwrap();
+    assert_eq!(all.load(SeqCst), 4096);
+    assert_eq!(files.resolve(&out, false).unwrap(), path);
+
+    let big = files.call("file_out_v1", serde_json::json!({"fileName":"huge.zip"})).unwrap();
+    let big = big.as_str().unwrap().to_owned();
+    let huge = files.resolve(&big, true).unwrap();
+    fs::File::create(&huge).unwrap().set_len(FILE_BYTES + 1).unwrap();
+    assert_eq!(files.settle_output(&big).unwrap_err().code, "LINK_FILE_QUOTA");
+    assert!(!huge.exists());
+    assert_eq!(all.load(SeqCst), 4096);
+
+    let staged = files
+        .call("file_stage_v1", serde_json::json!({"input":{"fileName":"a.bin","dataBase64":"AAAA"}}))
+        .unwrap();
+    let staged = staged.as_str().unwrap().to_owned();
+    assert_eq!(all.load(SeqCst), 4096 + 3);
+    let mut entries = files.entries.lock().unwrap();
+    files.reserve(&entries, 3, 100).unwrap();
+    fs::OpenOptions::new()
+        .append(true)
+        .open(&entries[&staged].path)
+        .unwrap()
+        .write_all(&[9u8; 40])
+        .unwrap();
+    files.landed(entries.get_mut(&staged).unwrap(), 100);
+    assert_eq!(entries[&staged].bytes, 43);
+    drop(entries);
+    assert_eq!(all.load(SeqCst), 4096 + 43);
+    drop(files);
+    assert_eq!(all.load(SeqCst), 0);
 }

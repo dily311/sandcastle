@@ -638,3 +638,87 @@ async fn keys_entered_while_host_approval_waits_are_never_replaced() {
     t.apply(&s, vec![entry()], None, Some(asked)).await.unwrap();
     assert_eq!(device.secret().await.as_deref(), Some("from-host"));
 }
+
+#[tokio::test]
+async fn automatic_keys_only_reach_profiles_the_restore_brought_as_they_stood_then() {
+    let f = Pair::new().await;
+    f.pc.seed().await;
+    f.phone
+        .store
+        .db
+        .execute_write(|tx| {
+            tx.execute_batch(
+                "INSERT INTO provider_profiles(id,name,provider_kind,base_url,default_model,max_context_tokens,max_output_tokens,created_at,updated_at)
+                 VALUES('local','Mine','openai','https://api.openai.com/v1','demo',100000,100,0,0);",
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    let mut input = f.options(Mode::Merge);
+    input.transfer_secrets = true;
+    let local = f.phone.manager.start_transfer(&f.host_id, Some(input)).await.unwrap();
+    let t = f.phone.service();
+    let pending = tokio::time::timeout(Duration::from_secs(30), async {
+        loop {
+            if let Some(v) = f.pc.service().status().into_iter().find_map(|s| s.pending_secrets) {
+                return v;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .unwrap();
+    let asked: Vec<_> = pending.profiles.iter().map(|p| p.profile_id.as_str()).collect();
+    assert_eq!(asked, ["p"]);
+    assert_eq!(t.session(&local).unwrap().state().keyless.as_ref().unwrap().ids(), ["p"]);
+    assert!(t.status().iter().any(|s| s.session_id == local && s.restored));
+    f.phone.key("typed-after-restore").await;
+    f.pc.service().decide_keys(&pending.grant_id, false, true).await.unwrap();
+    while t.session(&local).unwrap().state().running {
+        tokio::time::sleep(Duration::from_millis(10)).await
+    }
+    assert_eq!(t.session(&local).unwrap().state().stage, Stage::Committed);
+    assert_eq!(f.phone.secret().await.as_deref(), Some("typed-after-restore"));
+    let untouched = f
+        .phone
+        .store
+        .db
+        .execute_read(|tx| Ok(tx.query_row("SELECT secret_ref IS NULL FROM provider_profiles WHERE id='local'", [], |r| r.get::<_, bool>(0))?))
+        .await
+        .unwrap();
+    assert!(untouched);
+}
+
+#[tokio::test]
+async fn a_lost_connection_after_restore_resumes_only_what_follows() {
+    let f = Pair::new().await;
+    f.pc.seed().await;
+    let input = || LinkDownloadV1 {
+        transfer_settings: true,
+        ..f.options(Mode::Merge)
+    };
+    let local = f.phone.manager.start_transfer(&f.host_id, Some(input())).await.unwrap();
+    let t = f.phone.service();
+    while t.session(&local).unwrap().state().running {
+        tokio::time::sleep(Duration::from_millis(10)).await
+    }
+    assert_eq!(f.phone.stories().await, 1);
+    let s = t.session(&local).unwrap();
+    {
+        let mut p = s.state();
+        assert!(p.restored);
+        p.stage = Stage::Finalizing;
+        p.error = Some("LINK_INTERRUPTED".into());
+    }
+    assert_eq!(f.phone.manager.start_transfer(&f.host_id, Some(input())).await.unwrap(), local);
+    while s.state().running {
+        tokio::time::sleep(Duration::from_millis(10)).await
+    }
+    let (stage, error) = {
+        let p = s.state();
+        (p.stage, p.error.clone())
+    };
+    assert_eq!((stage, error), (Stage::Committed, None));
+    assert_eq!(f.phone.stories().await, 1);
+}

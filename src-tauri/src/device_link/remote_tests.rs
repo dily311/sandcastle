@@ -577,7 +577,7 @@ async fn chat_peer_never_sees_or_steers_host_sync_tasks() {
 #[tokio::test]
 async fn deletes_from_before_a_restore_never_reach_restored_data() {
     use tauri::Manager;
-    for cmd in ["story_soft_delete_v1", "trash_restore_v1", "trash_purge_v1"] {
+    for cmd in ["story_soft_delete_v1", "trash_restore_v1", "trash_purge_v1", "library_delete_v1"] {
         let r = rpc::authorize(LinkRole::Manage, PeerKind::App, cmd, &json!({"expectedVisibilityEpoch":"1"}));
         assert_eq!(r.unwrap_err().code, "LINK_FENCE_REQUIRED", "{cmd}");
     }
@@ -647,6 +647,17 @@ async fn deletes_from_before_a_restore_never_reach_restored_data() {
     );
     assert_eq!(chapter.await.unwrap_err().code, "RESTORE_GENERATION_MISMATCH");
     assert!(trashed("SELECT 1 FROM story WHERE id='s' AND deleted_at IS NULL AND purged=0").await);
+    let made = call(
+        "library_upsert_v1",
+        json!({"input":{"kind":"document","name":"p","scope":"global","scopeId":null,"enabled":true,"sortOrder":0,"dataJson":"{\"text\":\"\"}"}}),
+    );
+    let item = made.await.unwrap()["id"].as_str().unwrap().to_owned();
+    let gone = call(
+        "library_delete_v1",
+        json!({"itemIds":[item],"expectedVisibilityEpoch":epoch,"expectedRestoreGeneration":old}),
+    );
+    assert_eq!(gone.await.unwrap_err().code, "RESTORE_GENERATION_MISMATCH");
+    assert!(trashed("SELECT 1 FROM library_items WHERE deleted_at IS NULL").await);
     let fresh = now().await;
     let delete = call(
         "story_soft_delete_v1",
@@ -717,6 +728,43 @@ async fn scheduled_reply_survives_a_refused_admission_without_saying_it_twice() 
     let (left, said) = waiting().await;
     assert_eq!(said, 1);
     assert_eq!((left.len(), &left[0]["failed"], &left[0]["replyPending"]), (1, &json!(true), &json!(true)));
+    // A person's stale settings can neither drop the pending reply nor mark one of their own.
+    let mut edited = left[0].clone();
+    edited.as_object_mut().unwrap().remove("replyPending");
+    edited["failed"] = json!(false);
+    let forged = json!({"id":"forged","channel":"scene","to":[],"body":"x","replyPending":true});
+    for stale in [json!({}), json!({"later":[]}), json!({"later":[edited]}), json!({"later":[forged]})] {
+        store
+            .db
+            .execute_write(move |tx| {
+                s::update_story(
+                    tx,
+                    s::UpdateStoryInput {
+                        id: "s".into(),
+                        title: None,
+                        persona_id: None,
+                        clear_persona: false,
+                        meta_json: Some(stale.to_string()),
+                        meta_patch: None,
+                    },
+                )
+            })
+            .await
+            .unwrap();
+        let now = waiting().await.0;
+        assert!(now.contains(&left[0]), "{now:?}");
+        assert!(now.iter().all(|e| e["id"] == "later" || e.get("replyPending").is_none()), "{now:?}");
+    }
+    store
+        .db
+        .execute_write(|tx| {
+            let mut meta: Value = serde_json::from_str(&s::story(tx, "s")?.meta_json).unwrap();
+            meta["later"].as_array_mut().unwrap().retain(|e| e["id"] == "later");
+            tx.execute("UPDATE story SET meta_json=? WHERE id='s'", [meta.to_string()])?;
+            Ok(())
+        })
+        .await
+        .unwrap();
     // Admission was refused here. Sending again asks for the reply only.
     let again = send().await.unwrap().unwrap();
     assert_eq!(again.user_message_body.as_deref(), Some("hello"));

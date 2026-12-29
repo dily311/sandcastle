@@ -103,6 +103,7 @@ pub(super) struct Held {
     bound_target: Option<String>,
     secret_ref: Option<String>,
 }
+#[derive(Clone)]
 pub(super) struct Asked {
     restore_generation: i64,
     profiles: Vec<Held>,
@@ -110,6 +111,23 @@ pub(super) struct Asked {
 impl Asked {
     pub(super) fn ids(&self) -> Vec<String> {
         self.profiles.iter().map(|h| h.profile_id.clone()).collect()
+    }
+    pub(super) fn restored(restore_generation: i64, profiles: Vec<sync_core::backup::KeylessProfile>) -> Self {
+        Self {
+            restore_generation,
+            profiles: profiles
+                .into_iter()
+                .map(|p| Held {
+                    profile_id: p.profile_id,
+                    provider_kind: p.provider_kind,
+                    bound_target: p.bound_target,
+                    secret_ref: None,
+                })
+                .collect(),
+        }
+    }
+    pub(super) fn is_empty(&self) -> bool {
+        self.profiles.is_empty()
     }
 }
 

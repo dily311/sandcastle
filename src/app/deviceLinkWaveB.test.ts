@@ -185,3 +185,45 @@ describe("원격에서 가시성 검증값을 함께 보낸다 (P1-8)", () => {
 		await waitFor(() => expect(diagnostics).toHaveBeenCalled());
 	});
 });
+
+describe("늦게 온 응답이 새 이야기·인물을 덮지 않는다 (P1-6)", () => {
+	function later<T>() {
+		let resolve: (value: T) => void = () => {};
+		const promise = new Promise<T>(r => (resolve = r));
+		return { promise, resolve };
+	}
+
+	it("이야기를 다시 읽은 두 응답이 거꾸로 와도 나중에 물은 것이 남는다", async () => {
+		const base = createMockTransport();
+		const app = createApp(base);
+		await app.load();
+		const id = app.stories[0].id;
+		const page = await base.commands.storyTimelinePageV1({ storyId: id, limit: 1 });
+		const slow = later<typeof page>();
+		vi.spyOn(base.commands, "storyTimelinePageV1")
+			.mockImplementationOnce(() => slow.promise)
+			.mockResolvedValueOnce({ ...page, story: { ...page.story, title: "새 제목" } });
+		const first = app.reread(id);
+		await app.reread(id);
+		expect(app.stories.find(s => s.id === id)?.title).toBe("새 제목");
+		slow.resolve({ ...page, story: { ...page.story, title: "옛 제목" } });
+		await first;
+		expect(app.stories.find(s => s.id === id)?.title).toBe("새 제목");
+	});
+
+	it("인물 목록을 두 번 읽어 먼저 물은 답이 늦게 와도 버린다", async () => {
+		const base = createMockTransport();
+		const app = createApp(base);
+		await app.load();
+		const people = await base.commands.storyListPeopleV1(false);
+		const slow = later<typeof people>();
+		vi.spyOn(base.commands, "storyListPeopleV1")
+			.mockImplementationOnce(() => slow.promise)
+			.mockResolvedValueOnce(people.map(p => ({ ...p, name: `${p.name} 새` })));
+		const first = app.changeHost(async () => {});
+		await app.changeHost(async () => {});
+		slow.resolve(people.map(p => ({ ...p, name: `${p.name} 옛` })));
+		await first;
+		expect(app.people.every(p => p.name.endsWith(" 새"))).toBe(true);
+	});
+});

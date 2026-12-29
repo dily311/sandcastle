@@ -339,6 +339,15 @@ fn provider_secret_refs(tx: &s::StoryTransaction<'_>) -> s::Result<Vec<String>> 
 }
 
 pub(crate) async fn restore(store: &StoryStore, mgr: &TaskManager, source: impl Into<RestoreSource>) -> s::Result<BackupRestoreResultV1> {
+    Ok(restore_keyless(store, mgr, source).await?.0)
+}
+
+/// Also hands back the profiles the restore brought without a key, read in its own transaction.
+pub(crate) async fn restore_keyless(
+    store: &StoryStore,
+    mgr: &TaskManager,
+    source: impl Into<RestoreSource>,
+) -> s::Result<(BackupRestoreResultV1, Vec<backup::KeylessProfile>)> {
     let RestoreSource(input, transfer_sha) = source.into();
     let mode = input.mode;
     if mode == BackupRestoreModeV1::Replace && input.confirm_replace != Some(true) {
@@ -438,7 +447,7 @@ pub(crate) async fn restore(store: &StoryStore, mgr: &TaskManager, source: impl 
     })
     .await;
     let epoch = store.refresh_visibility_epoch().await;
-    Ok(BackupRestoreResultV1 {
+    let result = BackupRestoreResultV1 {
         visibility_epoch: Some(epoch.to_string()),
         restore_generation: Some(out.generation.to_string()),
         mode,
@@ -451,7 +460,8 @@ pub(crate) async fn restore(store: &StoryStore, mgr: &TaskManager, source: impl 
         blobs_restored: out.blobs_restored,
         auto_forks_created: out.auto_forks_created,
         restored_at_ms: s::now_ms().to_string(),
-    })
+    };
+    Ok((result, out.keyless_profiles))
 }
 
 #[tauri::command]

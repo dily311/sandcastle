@@ -1,16 +1,16 @@
 /**
- * Saved addresses stay first, since one of them may be the one that answers now.
- * Found ones are added after them; when there is no room, the last saved ones give way.
+ * Saved addresses all stay, first, since one of them may be the one that answers now.
+ * Found ones only fill the room left up to `limit`.
  */
-export function mergeAddresses(saved: readonly string[], found: readonly string[], max: number): string[] {
+export function mergeLanAddresses(saved: readonly string[], found: readonly string[], limit = 16): string[] {
 	const seen = new Set<string>();
-	const unique = (list: readonly string[]) => list.filter(address => {
-		const key = address.toLowerCase();
-		if (seen.has(key)) return false;
-		seen.add(key);
-		return true;
-	});
+	const unique = (list: readonly string[]) =>
+		list.filter(address => {
+			const key = address.toLowerCase();
+			if (seen.has(key)) return false;
+			seen.add(key);
+			return true;
+		});
 	const kept = unique(saved);
-	const fresh = unique(found).slice(0, max);
-	return [...kept.slice(0, Math.max(0, max - fresh.length)), ...fresh];
+	return [...kept, ...unique(found).slice(0, Math.max(0, limit - kept.length))];
 }

@@ -254,9 +254,9 @@ struct Later {
     literal_draft: bool,
 }
 
-/// The draft stays until its reply is admitted, marked failed so that a crash or a refused
-/// admission leaves it for the person to send again. It is never tried again by itself.
-const REPLY_PENDING: &str = "replyPending";
+// The draft stays until its reply is admitted, marked failed so that a crash or a refused
+// admission leaves it for the person to send again. It is never tried again by itself.
+use story_core::REPLY_PENDING;
 
 impl ScheduledReplyInputV1 {
     /// Consume the stored draft and append its user event in the same SQLite transaction.
@@ -313,7 +313,7 @@ impl ScheduledReplyInputV1 {
             if waiting.is_empty() {
                 meta.as_object_mut().ok_or(s::INVALID)?.remove("later");
             }
-            s::update_story(
+            s::engine_update_story(
                 tx,
                 s::UpdateStoryInput {
                     id: self.story_id.clone(),
@@ -392,7 +392,7 @@ pub(crate) fn settle_reply(tx: &story_core::StoryTransaction<'_>, story_id: &str
     if waiting.is_empty() {
         meta.as_object_mut().ok_or(s::INVALID)?.remove("later");
     }
-    s::update_story(
+    s::engine_update_story(
         tx,
         s::UpdateStoryInput {
             id: story_id.into(),

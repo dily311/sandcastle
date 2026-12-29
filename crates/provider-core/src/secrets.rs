@@ -47,10 +47,13 @@ pub struct PlatformSecretStore {
 
 impl PlatformSecretStore {
     pub fn new(_data_dir: &Path) -> Self {
-        Self {
+        let store = Self {
             #[cfg(unix)]
             dir: _data_dir.join("secrets"),
-        }
+        };
+        #[cfg(target_os = "android")]
+        let _ = store.slots().migrate_legacy_slots();
+        store
     }
     fn token(key: &str) -> Result<String> {
         uuid::Uuid::parse_str(key)
@@ -304,9 +307,9 @@ pub trait SlotCipher: Send + Sync {
     fn open(&self, sealed: &[u8]) -> Result<Vec<u8>>;
 }
 
-/// `secrets/<uuid>.enc` holds `SCS1 | iv(12) | ciphertext | tag(16)`. A plaintext slot left by
-/// an older build is sealed and removed the first time it is read. Without the cipher nothing
-/// is read or written in the clear.
+/// `secrets/<uuid>.enc` holds `SCS1 | iv(12) | ciphertext | tag(16)`. Plaintext slots left by
+/// an older build are sealed and removed at startup, or the first time they are read. Without
+/// the cipher nothing is read or written in the clear. Slot access is serialized process-wide.
 #[cfg(any(target_os = "android", test))]
 mod sealed {
     use super::*;
@@ -390,10 +393,39 @@ mod sealed {
                 .ok_or(SecretStoreError)?;
             String::from_utf8(cipher.open(payload)?).map_err(|_| SecretStoreError)
         }
+        fn guard() -> Result<std::sync::MutexGuard<'static, ()>> {
+            static SLOT_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+            SLOT_LOCK.lock().map_err(|_| SecretStoreError)
+        }
         pub(super) fn get(&self, key: &str) -> Result<Option<Secret>> {
+            let _slot = Self::guard()?;
+            self.get_unlocked(key)
+        }
+        /// Seals every plaintext slot an older build left behind, including ones a crash left
+        /// next to their sealed copy. Returns how many slots could not be migrated.
+        pub(super) fn migrate_legacy_slots(&self) -> Result<usize> {
+            let _slot = Self::guard()?;
+            let entries = match fs::read_dir(self.dir) {
+                Ok(entries) => entries,
+                Err(e) if e.kind() == ErrorKind::NotFound => return Ok(0),
+                Err(_) => return Err(SecretStoreError),
+            };
+            let legacy: Vec<String> = entries
+                .flatten()
+                .filter_map(|e| e.file_name().into_string().ok())
+                .filter(|name| PlatformSecretStore::token(name).is_ok_and(|t| &t == name))
+                .collect();
+            Ok(legacy
+                .iter()
+                .filter(|name| self.get_unlocked(name).is_err())
+                .count())
+        }
+        fn get_unlocked(&self, key: &str) -> Result<Option<Secret>> {
             let (sealed, legacy) = self.paths(key)?;
             if let Some(data) = Self::read(&sealed)? {
-                return Self::open(self.cipher()?, &data).map(|v| Some(Secret(v)));
+                let value = Self::open(self.cipher()?, &data)?;
+                Self::remove(&legacy)?;
+                return Ok(Some(Secret(value)));
             }
             let Some(plain) = Self::read(&legacy)? else {
                 return Ok(None);
@@ -405,6 +437,7 @@ mod sealed {
             Ok(Some(Secret(value)))
         }
         pub(super) fn set(&self, key: &str, value: Option<&str>) -> Result<()> {
+            let _slot = Self::guard()?;
             let (sealed, legacy) = self.paths(key)?;
             match value {
                 Some(v) => self.write(&sealed, &Self::seal(self.cipher()?, v.as_bytes())?)?,
@@ -577,5 +610,87 @@ mod tests {
         assert!(slots(Some(good)).get(&old).unwrap().is_none());
         assert_eq!(std::fs::read_dir(&root).unwrap().count(), 0);
         assert!(slots(Some(good)).get("not-a-uuid").is_err());
+    }
+
+    #[test]
+    fn startup_sweep_seals_untouched_slots_and_clears_crash_leftovers() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("secrets");
+        let good: &'static dyn SlotCipher = Box::leak(Box::new(Xor(true)));
+        let slots = sealed::Slots {
+            dir: &root,
+            cipher: Some(good),
+        };
+        let crashed = uuid::Uuid::new_v4().to_string();
+        let untouched = uuid::Uuid::new_v4().to_string();
+        slots.set(&crashed, Some("sealed-new")).unwrap();
+        std::fs::write(root.join(&crashed), "stale-plain").unwrap();
+        std::fs::write(root.join(&untouched), "legacy-plain").unwrap();
+        std::fs::write(root.join("notes.txt"), "ignored").unwrap();
+
+        let none = sealed::Slots {
+            dir: &root,
+            cipher: None,
+        };
+        assert_eq!(none.migrate_legacy_slots().unwrap(), 2);
+        assert!(root.join(&untouched).exists());
+
+        assert_eq!(slots.migrate_legacy_slots().unwrap(), 0);
+        assert!(!root.join(&crashed).exists() && !root.join(&untouched).exists());
+        assert!(root.join("notes.txt").exists());
+        let raw = std::fs::read(root.join(format!("{untouched}.enc"))).unwrap();
+        assert!(!raw.windows(12).any(|w| w == b"legacy-plain"));
+        assert_eq!(slots.get(&crashed).unwrap().unwrap().expose(), "sealed-new");
+        assert_eq!(
+            slots.get(&untouched).unwrap().unwrap().expose(),
+            "legacy-plain"
+        );
+
+        std::fs::write(root.join(&crashed), "stale-plain").unwrap();
+        assert_eq!(slots.get(&crashed).unwrap().unwrap().expose(), "sealed-new");
+        assert!(!root.join(&crashed).exists());
+        assert_eq!(
+            sealed::Slots {
+                dir: &dir.path().join("missing"),
+                cipher: Some(good)
+            }
+            .migrate_legacy_slots()
+            .unwrap(),
+            0
+        );
+    }
+
+    #[test]
+    fn concurrent_slot_writes_never_tear() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("secrets");
+        let good: &'static dyn SlotCipher = Box::leak(Box::new(Xor(true)));
+        let key = uuid::Uuid::new_v4().to_string();
+        std::thread::scope(|scope| {
+            for n in 0..8 {
+                let (root, key) = (&root, &key);
+                scope.spawn(move || {
+                    let slots = sealed::Slots {
+                        dir: root,
+                        cipher: Some(good),
+                    };
+                    for _ in 0..20 {
+                        slots.set(key, Some(&format!("value-{n}"))).unwrap();
+                        assert!(slots
+                            .get(key)
+                            .unwrap()
+                            .unwrap()
+                            .expose()
+                            .starts_with("value-"));
+                    }
+                });
+            }
+        });
+        let left: Vec<_> = std::fs::read_dir(&root)
+            .unwrap()
+            .flatten()
+            .map(|e| e.file_name())
+            .collect();
+        assert_eq!(left, vec![std::ffi::OsString::from(format!("{key}.enc"))]);
     }
 }

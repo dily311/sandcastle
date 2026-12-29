@@ -434,31 +434,35 @@ impl PairingManager {
     ) -> Result<PendingHostBrowserApproval> {
         self.ensure_peer_capacity(current_peer_count)?;
         let code = input.code.trim();
-        let matched = match input.pairing_id.map(str::trim).filter(|id| !id.is_empty()) {
-            Some(pairing_id) => {
-                self.reserve_attempt(pairing_id, now_ms)?;
-                let Some(session) = self.active.as_ref() else {
-                    return Err(LinkError::NoActivePairingSession);
-                };
-                ct_str_eq(code, &session.browser_bootstrap_code)
-                    | ct_str_eq(code, &session.browser_code)
-            }
-            None => {
-                let pairing_id = self
+        let pairing_id = input.pairing_id.map(str::trim).filter(|id| !id.is_empty());
+        let short =
+            pairing_id.is_none() || (code.len() == 6 && code.bytes().all(|b| b.is_ascii_digit()));
+        let matched = if short {
+            // Every try at the 6-digit code draws on one budget, with or without the QR link.
+            let pairing_id = match pairing_id {
+                Some(id) => id.to_owned(),
+                None => self
                     .active
                     .as_ref()
                     .map(|s| s.pairing_id.clone())
-                    .ok_or(LinkError::NoActivePairingSession)?;
-                self.validate_session_active(&pairing_id, now_ms)?;
-                let Some(session) = self.active.as_mut() else {
-                    return Err(LinkError::NoActivePairingSession);
-                };
-                if session.short_attempts_remaining == 0 {
-                    return Err(LinkError::PairingAttemptsExhausted);
-                }
-                session.short_attempts_remaining -= 1;
-                ct_str_eq(code, &session.browser_code)
+                    .ok_or(LinkError::NoActivePairingSession)?,
+            };
+            self.validate_session_active(&pairing_id, now_ms)?;
+            let Some(session) = self.active.as_mut() else {
+                return Err(LinkError::NoActivePairingSession);
+            };
+            if session.short_attempts_remaining == 0 {
+                return Err(LinkError::PairingAttemptsExhausted);
             }
+            session.short_attempts_remaining -= 1;
+            ct_str_eq(code, &session.browser_code)
+        } else {
+            let pairing_id = pairing_id.ok_or(LinkError::NoActivePairingSession)?;
+            self.reserve_attempt(pairing_id, now_ms)?;
+            let Some(session) = self.active.as_ref() else {
+                return Err(LinkError::NoActivePairingSession);
+            };
+            ct_str_eq(code, &session.browser_bootstrap_code)
         };
 
         if !matched {
@@ -990,6 +994,38 @@ mod tests {
             mgr.active_session(T0 + 100).unwrap().attempts_remaining,
             MAX_PAIRING_ATTEMPTS
         );
+    }
+
+    #[test]
+    fn the_six_digit_code_has_one_budget_with_or_without_the_qr_link() {
+        let mut mgr = PairingManager::new();
+        let session = mgr.start_session(LinkRole::Chat, 0, T0).unwrap();
+        let wrong = wrong_six_digits(&session);
+        for i in 0..MAX_PAIRING_ATTEMPTS {
+            let mut input = short_code_input(&wrong);
+            if i % 2 == 0 {
+                input.pairing_id = Some(&session.pairing_id);
+            }
+            let err = mgr
+                .start_browser_bootstrap(input, 0, T0 + i64::from(i))
+                .unwrap_err();
+            assert!(matches!(err, LinkError::InvalidPairingCredential));
+        }
+        for linked in [false, true] {
+            let mut input = short_code_input(&session.browser_code);
+            if linked {
+                input.pairing_id = Some(&session.pairing_id);
+            }
+            let err = mgr.start_browser_bootstrap(input, 0, T0 + 20).unwrap_err();
+            assert!(matches!(err, LinkError::PairingAttemptsExhausted));
+        }
+        assert_eq!(
+            mgr.active_session(T0 + 20).unwrap().attempts_remaining,
+            MAX_PAIRING_ATTEMPTS
+        );
+        let mut token = short_code_input(&session.browser_bootstrap_code);
+        token.pairing_id = Some(&session.pairing_id);
+        assert!(mgr.start_browser_bootstrap(token, 0, T0 + 30).is_ok());
     }
 
     #[test]

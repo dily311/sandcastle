@@ -109,6 +109,17 @@ impl FolderTarget {
         let (dir, leaf) = self.location(name)?;
         Ok(dir.write(leaf, data, replace)?.then(|| sha(data)))
     }
+    /// Whether a device manifest named like `name`, in any letter case, is already there.
+    pub fn has_device_blocking(&self, name: &str) -> Result<bool> {
+        let id = device(name).ok_or(UNSAFE)?;
+        let leaf = format!("{id}.scsync");
+        Ok(self
+            .root
+            .child("devices")?
+            .list(usize::MAX)?
+            .iter()
+            .any(|n| n.eq_ignore_ascii_case(&leaf)))
+    }
     pub fn list_blocking(&self, prefix: &str) -> Result<Vec<RemoteEntry>> {
         validate_prefix(prefix)?;
         let (parent, filter) = prefix.split_once('/').ok_or(UNSAFE)?;

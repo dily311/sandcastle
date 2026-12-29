@@ -463,6 +463,10 @@ const STAMPS: [&str; 4] = [
     "legacyQuarantined",
 ];
 
+/// Marks a waiting message whose words went out but whose reply was not admitted yet.
+/// Only the engine sets or clears it: a person's settings can neither drop nor forge it.
+pub const REPLY_PENDING: &str = "replyPending";
+
 /// Takes the settings a person wrote and keeps what they could not see or may not change.
 /// Waiting messages of another persona stay as they were. New ones are stamped with who wrote
 /// them, for whom, and on which device. Only the device that wrote one may change it.
@@ -472,6 +476,17 @@ pub fn reconcile_story_meta(
     persona: Option<&str>,
     old_json: &str,
     new_json: &str,
+) -> Result<String> {
+    reconcile_story_meta_as(tx, story_id, persona, old_json, new_json, false)
+}
+
+pub(crate) fn reconcile_story_meta_as(
+    tx: &Transaction<'_>,
+    story_id: &str,
+    persona: Option<&str>,
+    old_json: &str,
+    new_json: &str,
+    engine: bool,
 ) -> Result<String> {
     let old = meta_of(old_json);
     let mut new = meta_of(new_json);
@@ -500,10 +515,13 @@ pub fn reconcile_story_meta(
         .cloned()
         .collect();
     let hidden: BTreeSet<String> = kept.iter().filter_map(id_of).collect();
+    let awaiting = |e: &Value| !engine && e.get(REPLY_PENDING) == Some(&json!(true));
+    let mut written = BTreeSet::new();
     for mut entry in after {
         let Some(id) = id_of(&entry) else {
             return Err(INVALID);
         };
+        written.insert(id.clone());
         let old_entry = before
             .iter()
             .find(|e| id_of(e).as_deref() == Some(id.as_str()));
@@ -513,9 +531,16 @@ pub fn reconcile_story_meta(
             }
             continue;
         }
+        if let Some(prev) = old_entry.filter(|prev| awaiting(prev)) {
+            kept.push(prev.clone());
+            continue;
+        }
         let Some(obj) = entry.as_object_mut() else {
             return Err(INVALID);
         };
+        if !engine {
+            obj.remove(REPLY_PENDING);
+        }
         match old_entry {
             Some(prev) => {
                 let owned = prev.get("legacyQuarantined") != Some(&json!(true))
@@ -555,6 +580,15 @@ pub fn reconcile_story_meta(
         }
         kept.push(entry);
     }
+    kept.extend(
+        before
+            .iter()
+            .filter(|e| {
+                awaiting(e)
+                    && id_of(e).is_some_and(|id| !written.contains(&id) && !hidden.contains(&id))
+            })
+            .cloned(),
+    );
     if kept.is_empty() {
         new.remove("later");
     } else {

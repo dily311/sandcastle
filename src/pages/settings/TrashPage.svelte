@@ -16,19 +16,27 @@
 	let loaded = $state(false);
 	/** What is about to be gone for good. Null for everything. */
 	let purging = $state.raw<{ only: Thing | null } | null>(null);
+	/** Who could see what when the list shown was read. Acting on the list is held to it. */
+	let listFence: ReturnType<typeof app.sealed> | null = null;
 
 	async function load() {
 		try {
+			const seen = app.sealed();
 			things = (await commands.trashListV1(null)).toSorted((a, b) => Number(BigInt(b.deletedAtMs) - BigInt(a.deletedAtMs)));
+			listFence = seen;
 			loaded = true;
 		} catch (error) {
 			showError(t("error.load"), error);
 		}
 	}
 	$effect(() => void load());
+	function listed() {
+		if (!listFence) throw new Error("STALE_VISIBILITY_EPOCH");
+		return listFence;
+	}
 	async function restore(thing: Thing) {
 		try {
-			const seen = app.fence();
+			const seen = listed();
 			await commands.trashRestoreV1(thing.entityKind, thing.id, seen.expectedVisibilityEpoch, seen.expectedRestoreGeneration);
 			await app.load();
 		} catch (error) {
@@ -40,7 +48,7 @@
 		const { only } = purging!;
 		purging = null;
 		try {
-			const seen = app.fence();
+			const seen = listed();
 			await commands.trashPurgeV1(
 				only ? { scope: "items", items: [{ entityKind: only.entityKind, id: only.id }] } : { scope: "all" },
 				seen.expectedVisibilityEpoch,

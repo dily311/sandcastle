@@ -99,7 +99,14 @@ function normalizeRemoteError(error: unknown): IpcErrorV1 {
 
 function isTerminalDisconnectError(error: unknown): boolean {
 	const code = isIpcError(error) ? error.code : typeof error === "string" ? error : "";
-	return code === "LINK_HTTP_401" || code === "LINK_UNAUTHORIZED" || code === "LINK_FORBIDDEN" || code === "LINK_HOST_NOT_FOUND" || code === "LINK_TOKEN_MISSING";
+	return (
+		code === "LINK_HTTP_401" ||
+		code === "LINK_UNAUTHORIZED" ||
+		code === "LINK_FORBIDDEN" ||
+		code === "LINK_HOST_NOT_FOUND" ||
+		code === "LINK_TOKEN_MISSING" ||
+		code === "LINK_LOCAL_NETWORK_DENIED"
+	);
 }
 
 function createEmitter<T>() {
@@ -233,7 +240,11 @@ export function createRemoteProxyTransport(
 			reconnectTimer = undefined;
 			if (disposed) return;
 			void localTransport.commands
-				.deviceLinkConnectRemoteV1(hostId)
+				.deviceLinkEnsureLocalNetworkPermissionV1()
+				.then(({ granted }) => {
+					if (!granted) throw makeIpcError("LINK_LOCAL_NETWORK_DENIED", "Local network access was not allowed");
+					return localTransport.commands.deviceLinkConnectRemoteV1(hostId);
+				})
 				.then(next => {
 					if (disposed) return;
 					bind(next);
@@ -409,18 +420,24 @@ export async function pollBrowserPair(
 	if (!response.ok) {
 		throw await parseErrorResponse(response, response.status === 401 ? "LINK_UNAUTHORIZED" : "LINK_PAIRING_EXPIRED");
 	}
-	const result = (await response.json()) as BrowserPairPollResult;
-	if (result.status === "approved" && result.csrfToken) {
-		writeStoredBrowserCsrf(result.csrfToken);
-	}
-	return result;
+	return (await response.json()) as BrowserPairPollResult;
 }
 
-/** Ends this browser on the host: the host forgets it and clears the cookie, so a reload asks again. */
-export async function logoutBrowser(fetchImpl: typeof fetch = fetch): Promise<void> {
-	const csrf = readStoredBrowserCsrf();
-	if (!csrf) return;
-	await fetchImpl("/link/v1/browser/logout", { method: "POST", credentials: "same-origin", headers: { "x-sandcastle-link": csrf } }).catch(() => undefined);
+/**
+ * Ends this browser on the host: the host forgets it and clears the cookie, so a reload asks again.
+ * Rejects unless the host confirmed it, so a session still alive there is never shown as ended.
+ */
+export async function logoutBrowser(csrf: string | null = readStoredBrowserCsrf(), fetchImpl: typeof fetch = fetch): Promise<void> {
+	if (!csrf) throw makeIpcError("LINK_UNAUTHORIZED", "Missing CSRF token", false);
+	let response: Response;
+	try {
+		response = await fetchImpl("/link/v1/browser/logout", { method: "POST", credentials: "same-origin", headers: { "x-sandcastle-link": csrf } });
+	} catch {
+		throw makeIpcError("LINK_UNREACHABLE", "Logout did not reach the host", true);
+	}
+	if (response.status !== 200 && response.status !== 204) {
+		throw await parseErrorResponse(response, response.status === 401 ? "LINK_UNAUTHORIZED" : "LINK_FORBIDDEN");
+	}
 }
 
 export async function fetchBrowserCsrf(fetchImpl: typeof fetch = fetch): Promise<string> {

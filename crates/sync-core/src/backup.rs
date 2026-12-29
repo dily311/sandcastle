@@ -16,7 +16,7 @@ use std::{
 use story_core::StoryCoreError;
 
 mod restore;
-pub use restore::{merge, replace, Restored};
+pub use restore::{merge, replace, KeylessProfile, Restored};
 #[cfg(test)]
 mod tests;
 

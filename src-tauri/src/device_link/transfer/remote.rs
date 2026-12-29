@@ -103,8 +103,12 @@ impl DeviceLinkManager {
                 t.upload(&s, &remote).await
             };
             if let Err(e) = result {
-                let remote_id = s.state().remote_id.clone();
-                if matches!(e, Error::Local("LINK_INTERRUPTED")) && remote_id.is_some() && !s.terminal() {
+                let (remote_id, finalizing) = {
+                    let p = s.state();
+                    (p.remote_id.clone(), p.restored && p.stage == Stage::Finalizing)
+                };
+                let resumable = (finalizing && s.active().is_ok()) || (matches!(e, Error::Local("LINK_INTERRUPTED")) && remote_id.is_some());
+                if resumable && !s.terminal() {
                     s.state().error = Some(e.to_string());
                 } else {
                     let abort = !s.terminal() || s.state().stage == Stage::Failed;
@@ -149,7 +153,8 @@ impl DeviceLinkManager {
             let _: SecretsGrantSummary = json(remote.request(Method::POST, "secrets/upload").json(&body)).await?;
             Ok(())
         } else {
-            t.fetch_keys(&s, &remote, ids).await
+            let asked = t.ask(ids).await?;
+            t.fetch_keys(&s, &remote, asked).await
         }
     }
 }
@@ -182,15 +187,20 @@ impl Transfers {
             let etag = format!("\"{}\"", s.state().manifest.archive_sha256);
             self.receive_range(s, remote, &id, &etag).await?;
         }
-        {
-            let mut p = s.state();
-            if p.stage != Stage::Verified {
-                return Err(CONFLICT);
-            }
-            p.stage = Stage::Approved;
-        }
         let finalizing = input.transfer_settings || input.transfer_secrets;
-        self.restore(s, input.mode, input.confirm_replace, finalizing).await?;
+        if !s.state().restored {
+            {
+                let mut p = s.state();
+                if p.stage != Stage::Verified {
+                    return Err(CONFLICT);
+                }
+                p.stage = Stage::Approved;
+            }
+            self.restore(s, input.mode, input.confirm_replace, finalizing).await?;
+        } else if s.state().stage != Stage::Finalizing {
+            return Err(CONFLICT);
+        }
+        s.state().error = None;
         send(remote.session(Method::POST, "complete", &id)).await?;
         if input.transfer_settings {
             let v = json(remote.request(Method::GET, "settings")).await?;
@@ -198,18 +208,10 @@ impl Transfers {
             self.apply_settings(v).await?;
         }
         if input.transfer_secrets {
-            // A restore leaves the profiles it brought without a key. The ones kept here keep theirs.
-            let ids = self
-                .store
-                .db
-                .execute_read(|tx| {
-                    let mut stmt = tx.prepare("SELECT id FROM provider_profiles WHERE secret_ref IS NULL ORDER BY id")?;
-                    let ids = stmt.query_map([], |row| row.get::<_, String>(0))?.collect::<std::result::Result<Vec<_>, _>>()?;
-                    Ok(ids)
-                })
-                .await?;
-            if !ids.is_empty() {
-                self.fetch_keys(s, remote, ids).await?;
+            // Only what this restore brought without a key, as it stood when the restore committed.
+            let keyless = s.state().keyless.clone().ok_or(CONFLICT)?;
+            if !keyless.is_empty() {
+                self.fetch_keys(s, remote, keyless).await?;
             }
         }
         let mut p = s.state();
@@ -328,9 +330,8 @@ impl Transfers {
         }
     }
 
-    async fn fetch_keys(&self, s: &Arc<Session>, remote: &Remote, profile_ids: Vec<String>) -> Result<()> {
+    async fn fetch_keys(&self, s: &Arc<Session>, remote: &Remote, asked: secrets::Asked) -> Result<()> {
         s.active()?;
-        let asked = self.ask(profile_ids).await?;
         let body = SecretsRequestBody {
             session_id: s.remote_id()?,
             profile_ids: asked.ids(),

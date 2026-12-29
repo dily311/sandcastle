@@ -205,13 +205,20 @@ pub async fn story_delete_events_v1(
 /// Deletes presets, books, and the like, all of them or none. `false` means they are in the trash.
 #[tauri::command]
 #[specta::specta]
-pub async fn library_delete_v1(state: State<'_, AppState>, item_ids: Vec<String>) -> Result<bool, IpcErrorV1> {
+pub async fn library_delete_v1(
+    state: State<'_, AppState>,
+    item_ids: Vec<String>,
+    expected_visibility_epoch: Option<String>,
+    expected_restore_generation: Option<String>,
+) -> Result<bool, IpcErrorV1> {
+    let fence = super::fence(expected_visibility_epoch, expected_restore_generation)?;
     let items: Vec<String> = ids(item_ids)?.into_iter().collect::<BTreeSet<_>>().into_iter().collect();
     let store = ready(&state)?.operation().await;
     let gone = items.clone();
     let held = store
         .db
         .execute_write(move |tx| {
+            fence.check_restore_first(tx)?;
             gone.iter().try_for_each(|id| s::library_soft_delete(tx, id).map(drop))?;
             s::VisibilityFence::held_generation(tx)
         })

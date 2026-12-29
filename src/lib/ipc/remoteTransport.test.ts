@@ -679,4 +679,31 @@ describe("browser logout (P1-3)", () => {
 		expect(mounted).toEqual(["gate:disconnected"]);
 		vi.unstubAllGlobals();
 	});
+
+	it("uses the CSRF token of the session it entered and never pretends a failed logout succeeded", async () => {
+		const outcomes: (() => Promise<Response>)[] = [
+			async () => new Response(JSON.stringify({ code: "LINK_FORBIDDEN", message: "csrf", retryable: false }), { status: 403 }),
+			async () => new Response("oops", { status: 500 }),
+			async () => {
+				throw new TypeError("network down");
+			},
+		];
+		for (const outcome of outcomes) {
+			const fetchImpl = vi.fn(outcome);
+			const mounted: string[] = [];
+			const ctrl = createBrowserLinkController({ mountApp: () => mounted.push("app"), mountGate: reason => mounted.push(`gate:${reason}`), unmountCurrent: () => {}, fetchImpl });
+			await ctrl.enterRemoteSession(makeRemoteInfo({ mode: "browser", peerKind: "browser" }), "csrf-memory");
+			writeStoredBrowserCsrf(null);
+			await expect(ctrl.controller.disconnectRemote()).rejects.toMatchObject({ code: expect.any(String) });
+			expect(fetchImpl).toHaveBeenCalledWith("/link/v1/browser/logout", expect.objectContaining({ headers: { "x-sandcastle-link": "csrf-memory" } }));
+			expect(mounted).toEqual(["app"]);
+		}
+		const mounted: string[] = [];
+		const fetchImpl = vi.fn(async () => new Response(null, { status: 204 }));
+		const ctrl = createBrowserLinkController({ mountApp: () => mounted.push("app"), mountGate: reason => mounted.push(`gate:${reason}`), unmountCurrent: () => {}, fetchImpl });
+		writeStoredBrowserCsrf(null);
+		await expect(ctrl.controller.disconnectRemote()).rejects.toMatchObject({ code: "LINK_UNAUTHORIZED" });
+		expect(fetchImpl).not.toHaveBeenCalled();
+		expect(mounted).toEqual([]);
+	});
 });

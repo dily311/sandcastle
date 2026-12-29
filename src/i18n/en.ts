@@ -1838,7 +1838,7 @@ export const en: Record<keyof typeof ko, string> = {
 	"link.transfer.stage.finalizing": "Bringing settings and keys…",
 	"link.qrTooLong": "This link is too long for a QR code. Copy it to the other device, or use the code instead.",
 	"link.addressesVerified": "Saved and reached {name} over its pinned connection.",
-	"link.addressesUnverified": "Saved, but {name} did not answer yet",
+	"link.addressesRolledBack": "{name} did not answer there, so its saved address was kept",
 	"link.transfer.finalizingHint": "The stories are restored. Settings and keys are still on their way; keep both devices connected.",
 	"link.transfer.finalizeFailed": "The stories were restored, but settings or keys did not come across. Check them, then send them again from the other device.",
 	"link.transfer.stage.committed": "Committed",

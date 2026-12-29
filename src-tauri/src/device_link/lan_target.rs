@@ -129,22 +129,35 @@ async fn get_object(Extension(mailbox): Extension<Arc<LanMailbox>>, Query(q): Qu
 
 /// What a paired app may change in the shared mailbox: the sync metadata only once, its own
 /// device manifest only, and shared pieces only by adding them. Clearing is the host's.
-enum Object<'a> {
+enum Object {
     Meta,
-    Device(&'a str),
+    Device,
     Shared,
 }
-fn object(name: &str) -> Object<'_> {
+fn object(name: &str) -> Object {
     if name == sync_core::target::META {
         Object::Meta
-    } else if let Some(device) = name.strip_prefix("devices/").and_then(|n| n.strip_suffix(".scsync")) {
-        Object::Device(device)
+    } else if name.starts_with("devices/") && name.ends_with(".scsync") {
+        Object::Device
     } else {
         Object::Shared
     }
 }
 
-async fn claim_device(shared: &SharedHost, peer: &str, device: &str) -> Result<()> {
+/// Device IDs name files, and Windows folders ignore letter case, so ownership does too.
+/// A peer only ever takes a manifest nobody holds that is not there yet, and only by writing it.
+async fn claim_device(shared: &SharedHost, mailbox: &LanMailbox, peer: &str, name: &str, writing: bool) -> Result<()> {
+    let device = name
+        .strip_prefix("devices/")
+        .and_then(|n| n.strip_suffix(".scsync"))
+        .ok_or(Error::Http(403))?
+        .to_ascii_lowercase();
+    let target = mailbox.target.clone();
+    let probe = name.to_owned();
+    let present = tokio::task::spawn_blocking(move || target.has_device_blocking(&probe))
+        .await
+        .map_err(|_| Error::Http(500))?
+        .map_err(map_store_err)?;
     let db = lock_host(shared)?.db.clone();
     let own = match db {
         Some(db) => db
@@ -153,22 +166,31 @@ async fn claim_device(shared: &SharedHost, peer: &str, device: &str) -> Result<(
             .map_err(|_| Error::Http(500))?,
         None => None,
     };
-    if own.as_deref() == Some(device) {
+    if own.is_some_and(|own| own.eq_ignore_ascii_case(&device)) {
         return Err(Error::Http(403));
     }
     let mut host = lock_host(shared)?;
     let live: std::collections::HashSet<String> = host.state.peers.iter().map(|p| p.peer_id.clone()).collect();
-    match host.state.sync_devices.get(device) {
+    let owner = host
+        .state
+        .sync_devices
+        .iter()
+        .find(|(id, owner)| id.eq_ignore_ascii_case(&device) && live.contains(*owner))
+        .map(|(_, owner)| owner.clone());
+    match owner {
         Some(owner) if owner == peer => return Ok(()),
-        Some(owner) if live.contains(owner) => return Err(Error::Http(403)),
-        _ => {}
+        Some(_) => return Err(Error::Http(403)),
+        None if !writing || present => return Err(Error::Http(403)),
+        None => {}
     }
     if host.state.sync_devices.values().any(|owner| owner == peer) {
         return Err(Error::Http(403));
     }
     let before = host.state.sync_devices.clone();
-    host.state.sync_devices.retain(|_, owner| live.contains(owner));
-    host.state.sync_devices.insert(device.to_owned(), peer.to_owned());
+    host.state
+        .sync_devices
+        .retain(|id, owner| live.contains(owner) && !id.eq_ignore_ascii_case(&device));
+    host.state.sync_devices.insert(device, peer.to_owned());
     if let Err(e) = save(&host.dir, STATE_FILE, &host.state) {
         host.state.sync_devices = before;
         return Err(e);
@@ -196,8 +218,8 @@ async fn put_object(
     let shared_piece = match object(&q.name) {
         Object::Meta if !if_none_match => return Err(Error::Http(403)),
         Object::Meta => false,
-        Object::Device(device) => {
-            claim_device(&shared, &peer.peer_id, device).await?;
+        Object::Device => {
+            claim_device(&shared, &mailbox, &peer.peer_id, &q.name, true).await?;
             false
         }
         Object::Shared => !if_none_match,
@@ -264,7 +286,7 @@ async fn delete_object(
 ) -> Result<StatusCode> {
     sync_core::target::limit(&q.name).map_err(map_store_err)?;
     match object(&q.name) {
-        Object::Device(device) => claim_device(&shared, &peer.peer_id, device).await?,
+        Object::Device => claim_device(&shared, &mailbox, &peer.peer_id, &q.name, false).await?,
         Object::Meta | Object::Shared => return Err(Error::Http(403)),
     }
     let target = mailbox.target.clone();

@@ -178,6 +178,15 @@ fn patched(meta: &str, patch: &str) -> Result<String> {
 }
 
 pub fn update_story(tx: &Transaction<'_>, x: UpdateStoryInput) -> Result<StoryRecord> {
+    update_story_as(tx, x, false)
+}
+
+/// For the engine alone: it may mark or settle a waiting message whose reply is pending.
+pub fn engine_update_story(tx: &Transaction<'_>, x: UpdateStoryInput) -> Result<StoryRecord> {
+    update_story_as(tx, x, true)
+}
+
+fn update_story_as(tx: &Transaction<'_>, x: UpdateStoryInput, engine: bool) -> Result<StoryRecord> {
     if let Some(ref title) = x.title {
         if title.trim().is_empty() {
             return Err(INVALID);
@@ -212,12 +221,13 @@ pub fn update_story(tx: &Transaction<'_>, x: UpdateStoryInput) -> Result<StoryRe
     let persona_changed = next_persona != existing.persona_id;
     let meta = match meta {
         Some(meta) => {
-            let kept = crate::reconcile_story_meta(
+            let kept = crate::visibility::reconcile_story_meta_as(
                 tx,
                 &x.id,
                 existing.persona_id.as_deref(),
                 &existing.meta_json,
                 &meta,
+                engine,
             )?;
             if persona_changed && later_of(&kept) != later_of(&existing.meta_json) {
                 return Err(INVALID);

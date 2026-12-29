@@ -502,7 +502,23 @@ pub fn purge_trash_item(
     Ok(res)
 }
 
+/// When the item went into the trash, or `None` once it is restored or already purged.
+pub fn trashed_at(tx: &Transaction<'_>, item: &TrashKey) -> Result<Option<i64>> {
+    let sql = match item.entity_kind.as_str() {
+        "story" => "SELECT deleted_at FROM story WHERE id = ?1 AND purged = 0",
+        "person" => "SELECT deleted_at FROM person WHERE id = ?1 AND name <> '[Purged]'",
+        "library_item" => "SELECT deleted_at FROM library_items WHERE id = ?1",
+        _ => return Err(INVALID),
+    };
+    Ok(tx
+        .query_row(sql, [&item.id], |r| r.get::<_, Option<i64>>(0))
+        .optional()?
+        .flatten())
+}
+
 /// Commits each item separately so other reads and writes run in between.
+/// Every step is held to the restore generation the caller saw and to the moment each item
+/// was trashed then, so an item restored or trashed again in between is skipped, never purged.
 /// After an error the finished items stay purged, and the same call can be repeated.
 pub async fn purge_trash(
     db: &StoryDbActor,
@@ -513,26 +529,40 @@ pub async fn purge_trash(
     let (items, held) = db
         .execute_read(move |tx| {
             fence.check_restore_first(tx)?;
-            Ok((
-                trash_in_scope(tx, scope)?,
-                VisibilityFence::held_generation(tx)?,
-            ))
+            let items = trash_in_scope(tx, scope)?
+                .into_iter()
+                .map(|item| Ok((trashed_at(tx, &item)?, item)))
+                .collect::<Result<Vec<_>>>()?;
+            Ok((items, VisibilityFence::held_generation(tx)?))
         })
         .await?;
     let mut total = TrashPurgeResult::default();
-    for (i, item) in items.into_iter().enumerate() {
+    for (seen, item) in items {
         let hook = hook.clone();
         total += db
             .execute_write(move |tx| {
-                if i == 0 {
-                    fence.check_restore_first(tx)?;
-                }
                 held.check_restore_first(tx)?;
-                purge_trash_item(tx, hook.as_ref(), &item)
+                purge_if_still_trashed(tx, hook.as_ref(), &item, seen)
             })
             .await?;
     }
     Ok(total)
+}
+
+/// Purges only while the item is the same trashed copy that was seen at `seen`.
+pub fn purge_if_still_trashed(
+    tx: &Transaction<'_>,
+    hook: &dyn EventMutationHook,
+    item: &TrashKey,
+    seen: Option<i64>,
+) -> Result<TrashPurgeResult> {
+    if seen.is_none() || trashed_at(tx, item)? != seen {
+        return Ok(TrashPurgeResult {
+            skipped: 1,
+            ..Default::default()
+        });
+    }
+    purge_trash_item(tx, hook, item)
 }
 
 // ---------------------------------------------------------------------------

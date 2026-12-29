@@ -64,6 +64,10 @@ struct Progress {
     running: bool,
     error: Option<String>,
     pending: Option<secrets::Pending>,
+    /// Set once the restore commits. Later steps only finish what follows it.
+    restored: bool,
+    /// The profiles that restore brought without a key, the only ones keys are fetched for unasked.
+    keyless: Option<secrets::Asked>,
 }
 
 fn guard<T>(lock: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -150,6 +154,8 @@ impl Transfers {
                 running: false,
                 error: None,
                 pending: None,
+                restored: false,
+                keyless: None,
             }),
         });
         all.insert(s.id.to_string(), s.clone());
@@ -212,6 +218,7 @@ impl Transfers {
                     blobs: m.blobs,
                     pending_secrets: p.pending.as_ref().map(|v| v.summary()),
                     error: p.error.clone(),
+                    restored: p.restored,
                 }
             })
             .collect()
@@ -273,8 +280,14 @@ impl Transfers {
                 Some(p.manifest.archive_sha256.clone()),
             )
         };
-        phase6_commands::restore(&self.store, &self.engine, source).await?;
-        s.state().stage = if finalizing { Stage::Finalizing } else { Stage::Committed };
+        let (out, keyless) = phase6_commands::restore_keyless(&self.store, &self.engine, source).await?;
+        let generation = out.restore_generation.as_deref().and_then(|g| g.parse().ok()).ok_or(INVALID)?;
+        {
+            let mut p = s.state();
+            p.restored = true;
+            p.keyless = Some(secrets::Asked::restored(generation, keyless));
+            p.stage = if finalizing { Stage::Finalizing } else { Stage::Committed };
+        }
         s.cleanup();
         Ok(())
     }

@@ -197,6 +197,8 @@ pub struct LinkTransferV1 {
     pub blobs: u32,
     pub pending_secrets: Option<LinkPendingSecretsV1>,
     pub error: Option<String>,
+    /// The archive is already in this device's data, whatever happens after.
+    pub restored: bool,
 }
 
 #[derive(Serialize, Type, Clone, Copy, Debug, PartialEq, Eq)]

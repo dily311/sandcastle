@@ -185,19 +185,25 @@ pub(super) async fn execute(host: &super::SharedHost, peer: &super::PeerSessionD
             .map(remote_snapshot);
     }
     let call = REMOTE_CHAT.scope(role == LinkRole::Chat, dispatch(target, cmd, args));
-    if let Some(id) = archive {
-        ARCHIVE
-            .scope(
-                ArchiveTarget {
-                    id,
-                    progress: peer.progress.clone(),
-                },
-                call,
-            )
+    let Some(id) = archive else {
+        return call.await;
+    };
+    let result = ARCHIVE
+        .scope(
+            ArchiveTarget {
+                id: id.clone(),
+                progress: peer.progress.clone(),
+            },
+            call,
+        )
+        .await;
+    if cmd == "tavern_export_archive_v1" {
+        let files = peer.files.clone();
+        tokio::task::spawn_blocking(move || files.settle_output(&id))
             .await
-    } else {
-        call.await
+            .map_err(|_| error("FILE_STAGE_ERROR"))??;
     }
+    result
 }
 
 /// Host tasks such as sync never reach a remote peer, not even as a name.
