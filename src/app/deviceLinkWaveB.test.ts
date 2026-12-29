@@ -290,4 +290,24 @@ describe("늦게 온 응답이 새 이야기·인물을 덮지 않는다 (P1-6)"
 		await waitFor(() => expect(app.people.every(p => p.name.endsWith(" 복원"))).toBe(true));
 		app.destroy();
 	});
+
+	it("load가 복원 세대 없이 끝난 뒤 처음 온 복원 알림에도 인물 목록을 다시 읽는다", async () => {
+		const base = createMockTransport();
+		const { transport, send } = withStoryEvents(base);
+		const app = createApp(transport);
+		const stories = await base.commands.storyListV1(false);
+		vi.spyOn(base.commands, "storyListV1").mockResolvedValueOnce(stories.map(s => ({ ...s, restoreGeneration: undefined })));
+		const asked = vi.spyOn(base.commands, "storyListPeopleV1");
+		await app.load();
+		expect(app.restoreGeneration).toBeNull();
+		expect(asked).toHaveBeenCalledTimes(1);
+		const people = await base.commands.storyListPeopleV1(false);
+		asked.mockClear().mockResolvedValue(people.map(p => ({ ...p, name: `${p.name} 복원` })));
+		send({ kind: "restoreChanged", visibilityEpoch: "2", restoreGeneration: "2" });
+		expect(app.restoreGeneration).toBe("2");
+		await waitFor(() => expect(asked).toHaveBeenCalledTimes(1));
+		await waitFor(() => expect(app.people.length).toBeGreaterThan(0));
+		await waitFor(() => expect(app.people.every(p => p.name.endsWith(" 복원"))).toBe(true));
+		app.destroy();
+	});
 });

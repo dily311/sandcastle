@@ -137,7 +137,7 @@ export function createApp(transport: TaskTransport) {
 		unsent.prune(stories.map(s => s.id), restoreGeneration);
 	}
 	/** Takes in who may see what from an answer. True when that changed what may be shown. */
-	function observe(seen: Seen): boolean {
+	function observe(seen: Seen, restoreEvent = false): boolean {
 		let changed = false;
 		const epoch = seen.visibilityEpoch;
 		if (epoch && (visibilityEpoch === null || BigInt(epoch) > BigInt(visibilityEpoch))) {
@@ -148,7 +148,7 @@ export function createApp(transport: TaskTransport) {
 		const generation = seen.restoreGeneration;
 		let restored = false;
 		if (generation && (restoreGeneration === null || BigInt(generation) > BigInt(restoreGeneration))) {
-			restored = restoreGeneration !== null;
+			restored = restoreEvent || restoreGeneration !== null;
 			changed ||= restored;
 			restoreGeneration = generation;
 		}
@@ -215,7 +215,7 @@ export function createApp(transport: TaskTransport) {
 	if (transport.events.storyEvent) {
 		void transport.events.storyEvent.listen(({ payload }) => {
 			if (disposed) return;
-			const turnedOver = observe({ visibilityEpoch: payload.visibilityEpoch, restoreGeneration: payload.restoreGeneration });
+			const turnedOver = observe({ visibilityEpoch: payload.visibilityEpoch, restoreGeneration: payload.restoreGeneration }, payload.kind === "restoreChanged");
 			if (!turnedOver) {
 				void readStories();
 				void readCasts();
