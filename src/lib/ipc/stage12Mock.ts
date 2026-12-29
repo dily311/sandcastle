@@ -140,6 +140,7 @@ function mockStory(id: string, title = "Mock Story", metaJson = "{}"): StoryReco
 
 export function createStage12MockHandlers(requireStoryReady: () => void): Stage12Commands {
 	let settings: AppSettingsV1_Serialize = {
+		music: { autoplayInStory: true, allowYoutubeEmbed: false, volume: 60, muted: false, fadeMs: 800, duckPercent: 20, onLeaveStory: "pause" },
 		language: "ko",
 		theme: "butter",
 		themePicture: true,
@@ -256,6 +257,7 @@ export function createStage12MockHandlers(requireStoryReady: () => void): Stage1
 		appSettingsGetV1: async (): Promise<AppSettingsV1_Serialize> => structuredClone(settings),
 		appSettingsSetV1: async (patch: AppSettingsPatchV1_Deserialize): Promise<AppSettingsV1_Serialize> => {
 			settings = {
+				music: { ...settings.music, ...patch.music },
 				language: patch.language ?? settings.language,
 				theme: patch.theme ?? settings.theme,
 				themePicture: patch.themePicture ?? settings.themePicture,

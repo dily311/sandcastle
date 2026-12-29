@@ -148,6 +148,38 @@ pub(super) fn authorize(role: LinkRole, kind: PeerKind, cmd: &str, args: &Value)
     Ok(())
 }
 
+fn peer_settings(mut settings: crate::app_settings::AppSettingsV1) -> Reply {
+    settings.music.allow_youtube_embed = false;
+    encode(settings)
+}
+
+#[test]
+fn music_policy_blocks_every_remote_command() {
+    let commands: Vec<_> = link_core::policy::COMMANDS.iter().filter(|c| c.starts_with("music_")).collect();
+    assert_eq!(commands.len(), 26);
+    for cmd in commands {
+        assert_eq!(classify_command(cmd), Some(CommandPolicy::LocalOnClient));
+        for kind in [PeerKind::App, PeerKind::Browser] {
+            assert!(authorize(LinkRole::Manage, kind, cmd, &serde_json::json!({})).is_err());
+        }
+    }
+    assert!(authorize(
+        LinkRole::Manage,
+        PeerKind::App,
+        "app_settings_set_v1",
+        &serde_json::json!({"patch":{"music":{"allowYoutubeEmbed":true}}})
+    )
+    .is_err());
+}
+
+#[test]
+fn peer_settings_never_disclose_consent() {
+    let mut settings = crate::app_settings::AppSettingsV1::default();
+    settings.music.allow_youtube_embed = true;
+    assert_eq!(peer_settings(settings.clone()).unwrap()["music"]["allowYoutubeEmbed"], false);
+    assert!(settings.music.allow_youtube_embed);
+}
+
 pub(super) async fn execute(host: &super::SharedHost, peer: &super::PeerSessionData, authority: &str, cmd: &str, mut args: Value) -> Reply {
     let role = peer.role;
     authorize(role, peer.kind, cmd, &args)?;
@@ -159,10 +191,13 @@ pub(super) async fn execute(host: &super::SharedHost, peer: &super::PeerSessionD
         return super::web::register(host, peer, authority, html).map(Value::String);
     }
     let app = super::lock_host(host)?.app.clone();
-    if cmd == "app_settings_set_v1" {
-        let patch = arg(&mut args, "patch")?;
+    if matches!(cmd, "app_settings_get_v1" | "app_settings_set_v1") {
         let state = app.as_ref().ok_or(Error::Local("LINK_HOST_OFF"))?.state::<AppState>();
-        return encode(state.settings.update(patch).map_err(|_| error("APP_SETTINGS_IO_ERROR"))?);
+        return peer_settings(if cmd == "app_settings_get_v1" {
+            state.settings.get()
+        } else {
+            state.settings.update(arg(&mut args, "patch")?).map_err(|_| error("APP_SETTINGS_IO_ERROR"))?
+        });
     }
     if matches!(cmd, "file_stage_v1" | "file_read_v1" | "file_out_v1") {
         let files = peer.files.clone();

@@ -12,6 +12,8 @@ pub mod link_commands;
 pub mod link_contract;
 pub mod media_commands;
 pub mod media_contract;
+pub mod music_commands;
+pub mod music_contract;
 pub mod notify_commands;
 pub mod notify_contract;
 pub mod pages_commands;
@@ -60,6 +62,8 @@ pub use link_commands::*;
 pub use link_contract::*;
 pub use media_commands::*;
 pub use media_contract::*;
+pub use music_commands::*;
+pub use music_contract::*;
 pub use notify_commands::*;
 pub use notify_contract::*;
 pub use pages_commands::*;
@@ -92,7 +96,8 @@ macro_rules! register_commands {
         pub fn specta_builder() -> Builder<tauri::Wry> {
             Builder::<tauri::Wry>::new()
                 .commands(collect_commands![$($cmd),*])
-                .events(collect_events![TaskEventV1, ArchiveProgressV1])
+                .events(collect_events![TaskEventV1, ArchiveProgressV1, MusicYtStateEventV1])
+                .typ::<MusicStreamFailureV1>()
                 .typ::<GenerateOutcomePayloadV1>()
                 .typ::<GenerateActionOutcomePayloadV1>()
                 .typ::<MemoryExtractOutcomePayloadV1>()

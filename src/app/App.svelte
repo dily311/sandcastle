@@ -1,12 +1,5 @@
-<script lang="ts" module>
-	declare global {
-		interface Window {
-			SandcastleNotify?: { take(): string | null };
-		}
-	}
-</script>
-
 <script lang="ts">
+	import { installAndroidBridge } from "./androidBridge";
 	import { onMount, untrack } from "svelte";
 	import type { TaskTransport } from "$/lib/ipc/transport";
 	import { t } from "$/i18n/index.svelte";
@@ -23,6 +16,7 @@
 	import WindowButtons from "./WindowButtons.svelte";
 
 	let { transport, onDisconnect }: { transport: TaskTransport; onDisconnect?: () => Promise<void> | void } = $props();
+	installAndroidBridge();
 	restoreOwnThemes();
 	restoreAppearance();
 	const app = provideApp(createApp(untrack(() => transport)));
@@ -44,14 +38,25 @@
 		const saveFailed = () => showError(t("error.export"), "SAVE_FAILED");
 		window.addEventListener("sc-save-failed", saveFailed);
 		// On Android the pressed notification waits until the page asks.
-		const pressed = () => {
-			const target = parse(window.SandcastleNotify?.take() ?? "{}");
-			if (typeof target.storyId === "string") openTarget(target.storyId, typeof target.channel === "string" ? target.channel : null);
+		let taking = false, queued = false, disposed = false;
+		const pressed = async () => {
+			if (taking) { queued = true; return; }
+			taking = true;
+			try {
+				do {
+					queued = false;
+					const target = parse((await window.SandcastleNotify?.take()) ?? "{}");
+					if (!disposed && typeof target.storyId === "string") openTarget(target.storyId, typeof target.channel === "string" ? target.channel : null);
+				} while (queued && !disposed);
+			} finally {
+				taking = false;
+			}
 		};
 		window.addEventListener("sc-notify-open", pressed);
 		pressed();
 		const listening = transport.onOpen?.(({ storyId, channel }) => void (storyId && openTarget(storyId, channel)));
 		return () => {
+			disposed = true;
 			registerAmbiguousResyncHandler(null);
 			window.removeEventListener("sc-save-failed", saveFailed);
 			window.removeEventListener("sc-notify-open", pressed);

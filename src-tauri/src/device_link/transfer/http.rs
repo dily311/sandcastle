@@ -157,8 +157,20 @@ async fn upload_keys(Extension(t): Service, Extension(peer): Peer, Json(req): Js
 }
 
 async fn settings(Extension(t): Service) -> Result<Json<AppSettingsSubset>> {
-    let v = t.store.settings.get();
-    Ok(Json(AppSettingsSubset {
+    Ok(Json(settings_subset(t.store.settings.get())?))
+}
+
+#[test]
+fn transfer_excludes_device_music_consent() {
+    let mut settings = crate::app_settings::AppSettingsV1::default();
+    settings.music.allow_youtube_embed = true;
+    let wire = serde_json::to_value(settings_subset(settings).unwrap()).unwrap();
+    assert!(wire.get("music").is_none());
+    assert!(!wire.to_string().contains("allowYoutubeEmbed"));
+}
+
+fn settings_subset(v: crate::app_settings::AppSettingsV1) -> Result<AppSettingsSubset> {
+    Ok(AppSettingsSubset {
         utility_prompts: serde_json::to_value(v.utility_prompts).map_err(|_| INVALID)?,
         memory_auto_extract: v.memory_auto_extract,
         memory_extract_every: v.memory_extract_every,
@@ -170,5 +182,5 @@ async fn settings(Extension(t): Service) -> Result<Json<AppSettingsSubset>> {
         delete_permanently: v.delete_permanently,
         default_profile_id: v.default_profile_id,
         default_model: v.default_model,
-    }))
+    })
 }

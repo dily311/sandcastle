@@ -14,6 +14,10 @@ pub mod ipc;
 pub mod lifecycle;
 mod media;
 mod memory_search;
+mod music;
+#[cfg(target_os = "windows")]
+mod music_picker_win;
+mod music_protocol;
 pub mod notify;
 mod outline;
 mod outreach;
@@ -31,6 +35,7 @@ mod tavern_io;
 mod variables;
 #[cfg(test)]
 mod visibility_tests;
+mod yt_bridge;
 
 use std::{
     path::PathBuf,
@@ -52,6 +57,8 @@ use crate::{
 };
 
 pub struct AppState {
+    music: Arc<music::MusicService>,
+    yt_bridge: yt_bridge::YtBridgeServer,
     device_link: Arc<device_link::DeviceLinkManager>,
     pub lifecycle: LifecycleController,
     pub app_data_dir: PathBuf,
@@ -69,6 +76,8 @@ impl AppState {
         let lifecycle = LifecycleController::new(DiagLogger::with_data_dir(dir));
         let unavailable = || story_core::StoryCoreError::Unavailable;
         let lock = InstanceLock::acquire(dir).map_err(|_| unavailable())?;
+        let music = Arc::new(music::MusicService::new_unloaded(dir));
+        music.activate_after_lock().map_err(|_| unavailable())?;
         let session = SessionSentinel::start(dir).map_err(|_| unavailable())?;
         let settings = Arc::new(app_settings::AppSettingsService::open(dir));
         let store = story_store::open_after_tasks_with_settings(dir, &mgr, &lifecycle, settings.clone()).await?;
@@ -81,6 +90,8 @@ impl AppState {
         let _ = store.device_link.set(device_link.clone());
         Ok((
             Self {
+                music,
+                yt_bridge: Default::default(),
                 device_link,
                 lifecycle,
                 app_data_dir: dir.to_owned(),
@@ -139,6 +150,7 @@ pub(crate) fn trigger_nonblocking_shutdown(app: &tauri::AppHandle, reason: &'sta
     let ctrl = state.lifecycle.clone();
     let handle = app.clone();
     tauri::async_runtime::spawn(async move {
+        handle.state::<AppState>().yt_bridge.shutdown().await;
         handle.state::<AppState>().device_link.shutdown().await;
         let _clean = ctrl.run_bounded_shutdown(prior_state, SHUTDOWN_DEADLINE).await;
         #[cfg(all(target_os = "android", feature = "phase0-fault-inject"))]
@@ -171,6 +183,20 @@ pub fn run() {
     #[cfg(target_os = "android")]
     let builder = builder.plugin(notify::android::plugin());
     let builder = builder.register_uri_scheme_protocol(html_view::SCHEME, |_, request| html_view::answer(&request));
+    let builder = builder.register_asynchronous_uri_scheme_protocol("music", |ctx, req, responder| {
+        let service = ctx.app_handle().try_state::<AppState>().map(|s| s.music.clone());
+        tauri::async_runtime::spawn(async move {
+            let response = match service {
+                Some(service) => music_protocol::answer(service, req).await,
+                None => {
+                    let mut resp = tauri::http::Response::new(Vec::new());
+                    *resp.status_mut() = tauri::http::StatusCode::SERVICE_UNAVAILABLE;
+                    resp
+                }
+            };
+            responder.respond(response);
+        });
+    });
     let builder = builder.invoke_handler(specta.invoke_handler()).setup(move |app| {
         specta.mount_events(app);
         // Never return Err for recoverable initialization failures: Tauri 2.13 panics on setup Err.
@@ -218,6 +244,8 @@ pub fn run() {
         let oauth_manager = Arc::new(sync_core::oauth::OAuthSessionManager::default());
         notify::init_on_startup(app.handle(), &notify_service.settings());
         app.manage(AppState {
+            music: Arc::new(music::MusicService::new_unloaded(&data_dir)),
+            yt_bridge: Default::default(),
             device_link: Arc::new(device_link::DeviceLinkManager::new(
                 &data_dir,
                 Arc::new(provider_core::PlatformSecretStore::new(&data_dir)),
@@ -237,6 +265,8 @@ pub fn run() {
         let app_handle = app.handle().clone();
         #[cfg(target_os = "android")]
         away::app_is_here(app_handle.clone());
+        #[cfg(target_os = "android")]
+        let _ = android_bridge::MUSIC_APP.set(app_handle.clone());
         tauri::async_runtime::spawn(async move {
             // Optional deterministic init delay for testing close-during-Starting.
             if let Ok(delay_str) = std::env::var("SANDCASTLE_V3_INIT_DELAY_MS") {
@@ -368,6 +398,9 @@ pub fn run() {
                 store: domain,
                 ..
             } = engine;
+            if let Err(e) = app_handle.state::<AppState>().music.activate_after_lock() {
+                init_ctrl.logger.error("music", format!("Music library unavailable: {e}"));
+            }
             let db_meta = mgr.meta().clone();
             init_ctrl.logger.info(
                 "db",

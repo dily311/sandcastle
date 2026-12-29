@@ -619,7 +619,13 @@ mod tests {
     }
     #[test]
     fn lost_actor_degrades_only_domain_commands() {
+        let dir = tempfile::tempdir().unwrap();
+        let _lock = crate::diag::instance_lock::InstanceLock::acquire(dir.path()).unwrap();
+        let music = std::sync::Arc::new(crate::music::MusicService::new_unloaded(dir.path()));
+        music.activate_after_lock().unwrap();
         let state = AppState {
+            music,
+            yt_bridge: Default::default(),
             device_link: std::sync::Arc::new(crate::device_link::DeviceLinkManager::new(
                 std::path::Path::new(""),
                 std::sync::Arc::new(p::InMemorySecretStore::default()),

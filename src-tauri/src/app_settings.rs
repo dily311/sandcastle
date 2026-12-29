@@ -379,10 +379,52 @@ impl Default for MessageLookV1 {
     }
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "snake_case")]
+pub enum MusicLeaveStoryV1 {
+    #[default]
+    Pause,
+    Keep,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase", default)]
+pub struct MusicSettingsV1 {
+    pub autoplay_in_story: bool,
+    pub allow_youtube_embed: bool,
+    pub volume: u8,
+    pub muted: bool,
+    pub fade_ms: u16,
+    pub duck_percent: u8,
+    pub on_leave_story: MusicLeaveStoryV1,
+}
+impl Default for MusicSettingsV1 {
+    fn default() -> Self {
+        Self {
+            autoplay_in_story: true,
+            allow_youtube_embed: false,
+            volume: 60,
+            muted: false,
+            fade_ms: 800,
+            duck_percent: 20,
+            on_leave_story: MusicLeaveStoryV1::Pause,
+        }
+    }
+}
+impl MusicSettingsV1 {
+    pub fn normalize(&mut self) {
+        self.volume = self.volume.min(100);
+        self.fade_ms = self.fade_ms.min(3000);
+        self.duck_percent = self.duck_percent.min(100);
+    }
+}
+
 // `default` keeps the saved file readable when a setting is added.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase", default)]
 pub struct AppSettingsV1 {
+    #[serde(default)]
+    pub music: MusicSettingsV1,
     pub language: String,
     /// A theme name from the interface.
     pub theme: String,
@@ -434,6 +476,7 @@ impl AppSettingsV1 {
 impl Default for AppSettingsV1 {
     fn default() -> Self {
         Self {
+            music: Default::default(),
             language: "ko".into(),
             theme: "butter".into(),
             theme_picture: true,
@@ -501,6 +544,7 @@ pub struct UtilityPromptsPatchV1 {
 #[derive(Debug, Clone, Default, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct AppSettingsPatchV1 {
+    pub music: Option<MusicSettingsV1>,
     pub language: Option<String>,
     pub theme: Option<String>,
     pub theme_picture: Option<bool>,
@@ -549,6 +593,7 @@ impl AppSettingsService {
             .ok()
             .and_then(|raw| serde_json::from_str::<AppSettingsV1>(&raw).ok())
             .unwrap_or_default();
+        loaded.music.normalize();
         loaded.memory_extract_every = loaded.memory_extract_every.clamp(MIN_MEMORY_EXTRACT_EVERY, MAX_MEMORY_EXTRACT_EVERY);
         Self {
             path,
@@ -563,6 +608,10 @@ impl AppSettingsService {
     pub fn update(&self, patch: AppSettingsPatchV1) -> Result<AppSettingsV1, String> {
         let mut guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
         let mut next = guard.clone();
+        if let Some(music) = patch.music {
+            next.music = music;
+        }
+        next.music.normalize();
         if let Some(lang) = patch.language {
             let trimmed = lang.trim().to_ascii_lowercase();
             if trimmed == "ko" || trimmed == "en" {
@@ -740,4 +789,31 @@ mod tests {
         service.forget_helper("gone").unwrap();
         assert!(!service.get().remembers());
     }
+}
+#[test]
+fn music_defaults_and_clamps_on_read_and_write() {
+    let dir = tempfile::tempdir().unwrap();
+    let defaults = AppSettingsService::open(dir.path()).get().music;
+    assert!(defaults.autoplay_in_story && !defaults.allow_youtube_embed && !defaults.muted);
+    assert_eq!((defaults.volume, defaults.fade_ms, defaults.duck_percent), (60, 800, 20));
+    let loud = MusicSettingsV1 {
+        volume: 255,
+        fade_ms: u16::MAX,
+        duck_percent: 110,
+        ..defaults
+    };
+    std::fs::write(dir.path().join(FILE_NAME), serde_json::json!({"music":loud}).to_string()).unwrap();
+    let service = AppSettingsService::open(dir.path());
+    let loaded = service.get().music;
+    assert_eq!((loaded.volume, loaded.fade_ms, loaded.duck_percent), (100, 3000, 100));
+    assert_eq!(
+        service
+            .update(AppSettingsPatchV1 {
+                music: Some(loud),
+                ..Default::default()
+            })
+            .unwrap()
+            .music,
+        loaded
+    );
 }

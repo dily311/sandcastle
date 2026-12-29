@@ -71,7 +71,59 @@ fn inside(a: &Path, b: &Path) -> bool {
     }
 }
 
+/// Directory handle for existing, user-selected content. No create or publish API.
+pub struct ExternalDir(Directory);
+
+#[derive(Debug, PartialEq, Eq)]
+pub struct ConfinedEntry {
+    pub name: String,
+    pub is_dir: bool,
+}
+
+impl ExternalDir {
+    pub fn open_existing_dir(
+        data_dir: &Path,
+        path: &Path,
+        reject_data_dir_ancestor: bool,
+    ) -> Result<(Self, PathBuf)> {
+        let (dir, canonical) = Directory::external(data_dir, path, reject_data_dir_ancestor)?;
+        Ok((Self(dir), canonical))
+    }
+    pub fn child_existing(&self, name: &str) -> Result<Self> {
+        self.0.child_existing(name).map(Self)
+    }
+    pub fn open_file_read(&self, name: &str) -> Result<File> {
+        self.0.open_file_read(name)
+    }
+    pub fn list_entries(&self, max: usize) -> Result<Vec<ConfinedEntry>> {
+        self.0.list_entries(max)
+    }
+}
+
 impl Directory {
+    fn child_existing(&self, name: &str) -> Result<Self> {
+        leaf(name)?;
+        self.0.child(name, false).map(Self)
+    }
+    fn open_file_read(&self, name: &str) -> Result<File> {
+        leaf(name)?;
+        let file = self.0.file(name)?;
+        if !file.metadata()?.is_file() {
+            return Err(UNSAFE);
+        }
+        Ok(file)
+    }
+    fn list_entries(&self, max: usize) -> Result<Vec<ConfinedEntry>> {
+        let mut entries = Vec::new();
+        for name in self.0.list(max)? {
+            let is_dir = self.child_existing(&name).is_ok();
+            if is_dir || self.open_file_read(&name).is_ok() {
+                entries.push(ConfinedEntry { name, is_dir });
+            }
+        }
+        Ok(entries)
+    }
+
     pub(crate) fn open(path: &Path) -> Result<Self> {
         Dir::root(path).map(Self)
     }
@@ -305,6 +357,35 @@ mod tests {
         assert!(Directory::open(&link).is_err());
         assert!(Directory::open(&link.join("inside")).is_err());
         assert!(dir.child("link").is_err());
+        let (external, _) = ExternalDir::open_existing_dir(&data, base.path(), false).unwrap();
+        assert!(external.child_existing("link").is_err());
+        assert!(external.open_file_read("link").is_err());
+        assert!(!external
+            .list_entries(10)
+            .unwrap()
+            .iter()
+            .any(|e| e.name == "link"));
+    }
+    #[test]
+    fn external_read_only_rejects_unsafe_components_and_protected_paths() {
+        let base = tempfile::tempdir().unwrap();
+        let data = base.path().join("data");
+        let path = base.path().join("songs");
+        std::fs::create_dir_all(data.join("inside")).unwrap();
+        std::fs::create_dir(&path).unwrap();
+        for p in [&data, &data.join("inside"), base.path()] {
+            assert!(ExternalDir::open_existing_dir(&data, p, true).is_err());
+        }
+        let (dir, _) = ExternalDir::open_existing_dir(&data, &path, true).unwrap();
+        for bad in ["..", "song.mp3:stream", "a/b", "a\\b", "x."] {
+            assert!(dir.child_existing(bad).is_err());
+            assert!(dir.open_file_read(bad).is_err());
+        }
+        assert!(dir.child_existing("missing").is_err());
+        assert!(!path.join("missing").exists());
+        std::fs::write(path.join("song.mp3"), b"ok").unwrap();
+        assert!(!dir.list_entries(1).unwrap()[0].is_dir);
+        assert!(dir.open_file_read("song.mp3").is_ok());
     }
 
     #[test]

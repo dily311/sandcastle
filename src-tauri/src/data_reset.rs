@@ -158,7 +158,10 @@ pub fn request(dir: &Path) -> io::Result<()> {
         },
     )?;
     file.sync_all()?;
-    fs::rename(tmp, path)
+    fs::rename(tmp, path)?;
+    #[cfg(target_os = "android")]
+    crate::android_bridge::release_all();
+    Ok(())
 }
 
 #[cfg_attr(not(any(test, target_os = "android")), allow(dead_code))]
@@ -221,9 +224,17 @@ fn owned_files(dir: &Path) -> io::Result<Vec<PathBuf>> {
                 || ["story.db", "tasks.db"]
                     .iter()
                     .any(|db| name == *db || name.strip_prefix(db).is_some_and(|rest| rest.starts_with('-')))
-                || [app_settings::FILE_NAME, notify::SETTINGS_FILE_NAME, STATE_FILE, CLIENTS_FILE, ORPHANED_FILE]
-                    .iter()
-                    .any(|file| name == *file || name.strip_suffix(".tmp") == Some(file))
+                || [
+                    app_settings::FILE_NAME,
+                    notify::SETTINGS_FILE_NAME,
+                    STATE_FILE,
+                    CLIENTS_FILE,
+                    ORPHANED_FILE,
+                    crate::music::FILE_NAME,
+                    "music_library.json.corrupt",
+                ]
+                .iter()
+                .any(|file| name == *file || name.strip_suffix(".tmp") == Some(file))
         });
         if owned {
             found.push(entry.path());
@@ -284,6 +295,9 @@ mod tests {
             "tasks.db",
             "tasks.db-wal",
             notify::SETTINGS_FILE_NAME,
+            "music_library.json",
+            "music_library.json.tmp",
+            "music_library.json.corrupt",
             ".backup-old.tmp",
             "my-notes.txt",
             "story.db.txt",

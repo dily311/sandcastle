@@ -397,9 +397,9 @@ pub fn app_settings_get_v1(state: State<'_, AppState>) -> AppSettingsV1 {
 
 #[tauri::command]
 #[specta::specta]
-pub fn app_settings_set_v1(app: tauri::AppHandle, state: State<'_, AppState>, patch: AppSettingsPatchV1) -> Result<AppSettingsV1, IpcErrorV1> {
+pub async fn app_settings_set_v1(app: tauri::AppHandle, state: State<'_, AppState>, patch: AppSettingsPatchV1) -> Result<AppSettingsV1, IpcErrorV1> {
     let framed = patch.window_frame;
-    let saved = state.settings.update(patch).map_err(|_| error("APP_SETTINGS_IO_ERROR"))?;
+    let saved = state.yt_bridge.update(&state.settings, patch).await.map_err(error)?;
     if framed.is_some() {
         crate::frame_window(&app, saved.window_frame);
     }
@@ -427,6 +427,7 @@ pub async fn data_reset_all_v1(app: tauri::AppHandle, state: State<'_, AppState>
         _ => return Err(error("STORY_STORE_UNAVAILABLE")),
     }
     state.device_link.request_reset().await.map_err(|_| error("DATA_RESET_IO_ERROR"))?;
+    state.music.reset();
     crate::trigger_nonblocking_shutdown(&app, "data_reset", cfg!(desktop));
     Ok(DataResetResultV1 { restarting: cfg!(desktop) })
 }

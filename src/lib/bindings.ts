@@ -237,6 +237,32 @@ export const commands = {
 	generateActionV1: (input: GenerateActionInputV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<TaskSubmitResultV1_Serialize>("generate_action_v1", { input }, options),
 	syncOauthStartV1: (input: SyncOAuthStartInputV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<SyncOAuthStartResultV1>("sync_oauth_start_v1", { input }, options),
 	syncOauthCompleteV1: (input: SyncOAuthCompleteInputV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<SyncStatusV1_Serialize>("sync_oauth_complete_v1", { input }, options),
+	musicLibraryGetV1: (options?: InvokeOptions) => __TAURI_INVOKE<MusicLibraryV1_Serialize>("music_library_get_v1", undefined, options),
+	musicSettingsGetV1: (options?: InvokeOptions) => __TAURI_INVOKE<MusicSettingsV1_Serialize>("music_settings_get_v1", undefined, options),
+	musicSettingsSetV1: (music: MusicSettingsV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<MusicSettingsV1_Serialize>("music_settings_set_v1", { music }, options),
+	musicPickFolderV1: (recursive: boolean, options?: InvokeOptions) => __TAURI_INVOKE<MusicFolderV1_Serialize | null>("music_pick_folder_v1", { recursive }, options),
+	musicPickFilesV1: (options?: InvokeOptions) => __TAURI_INVOKE<MusicTrackV1_Serialize[]>("music_pick_files_v1", undefined, options),
+	musicFolderAddV1: (path: string, recursive: boolean, options?: InvokeOptions) => __TAURI_INVOKE<MusicFolderV1_Serialize>("music_folder_add_v1", { path, recursive }, options),
+	musicFolderRemoveV1: (folderId: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("music_folder_remove_v1", { folderId }, options),
+	musicFolderRescanV1: (folderId: string, options?: InvokeOptions) => __TAURI_INVOKE<MusicLibraryV1_Serialize>("music_folder_rescan_v1", { folderId }, options),
+	musicFolderScanCancelV1: (folderId: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("music_folder_scan_cancel_v1", { folderId }, options),
+	musicTrackAddLocalV1: (path: string, options?: InvokeOptions) => __TAURI_INVOKE<MusicTrackV1_Serialize>("music_track_add_local_v1", { path }, options),
+	musicTrackAddYoutubeV1: (url: string, title: string | null, options?: InvokeOptions) => __TAURI_INVOKE<MusicTrackV1_Serialize>("music_track_add_youtube_v1", { url, title }, options),
+	musicTrackUpdateV1: (trackId: string, title: string, artist: string, tags: string[], options?: InvokeOptions) => __TAURI_INVOKE<MusicTrackV1_Serialize>("music_track_update_v1", { trackId, title, artist, tags }, options),
+	musicTrackRemoveV1: (trackId: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("music_track_remove_v1", { trackId }, options),
+	musicPlaylistUpsertV1: (playlistId: string | null, name: string, trackIds: string[], options?: InvokeOptions) => __TAURI_INVOKE<MusicPlaylistV1>("music_playlist_upsert_v1", { playlistId, name, trackIds }, options),
+	musicPlaylistRemoveV1: (playlistId: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("music_playlist_remove_v1", { playlistId }, options),
+	musicCueOverrideSetV1: (dbId: string, storyId: string, label: string, trackId: string | null, options?: InvokeOptions) => __TAURI_INVOKE<null>("music_cue_override_set_v1", { dbId, storyId, label, trackId }, options),
+	musicDefaultOverrideSetV1: (dbId: string, storyId: string, trackId: string | null, options?: InvokeOptions) => __TAURI_INVOKE<null>("music_default_override_set_v1", { dbId, storyId, trackId }, options),
+	musicPruneMissingV1: (options?: InvokeOptions) => __TAURI_INVOKE<null>("music_prune_missing_v1", undefined, options),
+	musicStreamTokenV1: (trackId: string, options?: InvokeOptions) => __TAURI_INVOKE<string>("music_stream_token_v1", { trackId }, options),
+	musicStreamTokenCheckV1: (token: string, options?: InvokeOptions) => __TAURI_INVOKE<MusicStreamTokenStatusV1>("music_stream_token_check_v1", { token }, options),
+	musicStreamTokenRevokeV1: (token: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("music_stream_token_revoke_v1", { token }, options),
+	musicYtBridgeUrlV1: (options?: InvokeOptions) => __TAURI_INVOKE<string>("music_yt_bridge_url_v1", undefined, options),
+	musicYtOpenV1: (input: MusicYtOpenInputV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<null>("music_yt_open_v1", { input }, options),
+	musicYtControlV1: (input: MusicYtControlInputV1, options?: InvokeOptions) => __TAURI_INVOKE<null>("music_yt_control_v1", { input }, options),
+	musicYtCloseV1: (playGen: number | null, options?: InvokeOptions) => __TAURI_INVOKE<null>("music_yt_close_v1", { playGen }, options),
+	musicOpenYoutubeExternalV1: (videoId: string, startSeconds: number | null, options?: InvokeOptions) => __TAURI_INVOKE<null>("music_open_youtube_external_v1", { videoId, startSeconds }, options),
 	appSettingsGetV1: (options?: InvokeOptions) => __TAURI_INVOKE<AppSettingsV1_Serialize>("app_settings_get_v1", undefined, options),
 	appSettingsSetV1: (patch: AppSettingsPatchV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<AppSettingsV1_Serialize>("app_settings_set_v1", { patch }, options),
 	promptFormatsV1: (options?: InvokeOptions) => __TAURI_INVOKE<PromptFormatsV1>("prompt_formats_v1", undefined, options),
@@ -291,6 +317,7 @@ export const commands = {
 /** Events */
 export const events = {
 	archiveProgressV1: makeEvent<ArchiveProgressV1, ArchiveProgressV1>("archive-progress-v1"),
+	musicYtState: makeEvent<MusicYtStateEventV1_Serialize, MusicYtStateEventV1_Deserialize>("music://yt-state"),
 	taskEvent: makeEvent<TaskEventV1_Serialize, TaskEventV1_Deserialize>("task://event"),
 };
 
@@ -332,6 +359,7 @@ export type AppLifecycleState = { phase: "starting" } | { phase: "ready" } | { p
 export type AppSettingsPatchV1 = AppSettingsPatchV1_Serialize | AppSettingsPatchV1_Deserialize;
 
 export type AppSettingsPatchV1_Deserialize = {
+	music?: MusicSettingsV1_Deserialize | null,
 	language?: string | null,
 	theme?: string | null,
 	themePicture?: boolean | null,
@@ -369,6 +397,7 @@ export type AppSettingsPatchV1_Deserialize = {
 };
 
 export type AppSettingsPatchV1_Serialize = {
+	music: MusicSettingsV1_Serialize | null,
 	language: string | null,
 	theme: string | null,
 	themePicture: boolean | null,
@@ -408,6 +437,7 @@ export type AppSettingsPatchV1_Serialize = {
 export type AppSettingsV1 = AppSettingsV1_Serialize | AppSettingsV1_Deserialize;
 
 export type AppSettingsV1_Deserialize = {
+	music?: MusicSettingsV1_Deserialize,
 	language?: string,
 	/**  A theme name from the interface. */
 	theme?: string,
@@ -451,6 +481,7 @@ export type AppSettingsV1_Deserialize = {
 };
 
 export type AppSettingsV1_Serialize = {
+	music: MusicSettingsV1_Serialize,
 	language: string,
 	/**  A theme name from the interface. */
 	theme: string,
@@ -2572,6 +2603,174 @@ export type ModelPriceV1_Serialize = {
 	cacheRead: number | null,
 	cacheWrite: number | null,
 	long: LongModelPriceV1_Serialize | null,
+};
+
+export type MusicFolderKindV1 = "desktop_path" | "android_saf_tree";
+
+export type MusicFolderV1 = MusicFolderV1_Serialize | MusicFolderV1_Deserialize;
+
+export type MusicFolderV1_Deserialize = {
+	id: string,
+	name: string,
+	kind: MusicFolderKindV1,
+	pathOrUri: string,
+	recursive: boolean,
+	addedAtMs: string,
+	lastScannedAtMs?: string | null,
+};
+
+export type MusicFolderV1_Serialize = {
+	id: string,
+	name: string,
+	kind: MusicFolderKindV1,
+	pathOrUri: string,
+	recursive: boolean,
+	addedAtMs: string,
+	lastScannedAtMs: string | null,
+};
+
+export type MusicLeaveStoryV1 = "pause" | "keep";
+
+export type MusicLibraryV1 = MusicLibraryV1_Serialize | MusicLibraryV1_Deserialize;
+
+export type MusicLibraryV1_Deserialize = {
+	version: number,
+	folders: MusicFolderV1_Deserialize[],
+	tracks: MusicTrackV1_Deserialize[],
+	playlists: MusicPlaylistV1[],
+	localDefaultOverrides?: { [key in string]: string },
+	localCueOverrides?: { [key in string]: string },
+};
+
+export type MusicLibraryV1_Serialize = {
+	version: number,
+	folders: MusicFolderV1_Serialize[],
+	tracks: MusicTrackV1_Serialize[],
+	playlists: MusicPlaylistV1[],
+	localDefaultOverrides: { [key in string]: string },
+	localCueOverrides: { [key in string]: string },
+};
+
+export type MusicPlaylistV1 = {
+	id: string,
+	name: string,
+	trackIds: string[],
+	createdAtMs: string,
+	updatedAtMs: string,
+};
+
+export type MusicSettingsV1 = MusicSettingsV1_Serialize | MusicSettingsV1_Deserialize;
+
+export type MusicSettingsV1_Deserialize = {
+	autoplayInStory?: boolean,
+	allowYoutubeEmbed?: boolean,
+	volume?: number,
+	muted?: boolean,
+	fadeMs?: number,
+	duckPercent?: number,
+	onLeaveStory?: MusicLeaveStoryV1,
+};
+
+export type MusicSettingsV1_Serialize = {
+	autoplayInStory: boolean,
+	allowYoutubeEmbed: boolean,
+	volume: number,
+	muted: boolean,
+	fadeMs: number,
+	duckPercent: number,
+	onLeaveStory: MusicLeaveStoryV1,
+};
+
+export type MusicSourceV1 = MusicSourceV1_Serialize | MusicSourceV1_Deserialize;
+
+export type MusicSourceV1_Deserialize = { kind: "local_file"; parentDir: string; fileName: string } | { kind: "local_folder_file"; folderId: string; relSegments: string[]; fileName: string } | { kind: "android_saf_file"; documentUri: string; fileName: string } | { kind: "android_saf_folder_file"; folderId: string; treeUri: string; documentId: string; documentUri: string; fileName: string } | { kind: "youtube"; videoId: string; startSeconds?: number | null; originalUrl: string };
+
+export type MusicSourceV1_Serialize = { kind: "local_file"; parentDir: string; fileName: string } | { kind: "local_folder_file"; folderId: string; relSegments: string[]; fileName: string } | { kind: "android_saf_file"; documentUri: string; fileName: string } | { kind: "android_saf_folder_file"; folderId: string; treeUri: string; documentId: string; documentUri: string; fileName: string } | { kind: "youtube"; videoId: string; startSeconds: number | null; originalUrl: string };
+
+export type MusicStreamFailureV1 = "missing_file" | "io_error";
+
+export type MusicStreamTokenStatusV1 = "valid" | "expired" | "missing_file" | "io_error";
+
+export type MusicTrackV1 = MusicTrackV1_Serialize | MusicTrackV1_Deserialize;
+
+export type MusicTrackV1_Deserialize = {
+	id: string,
+	title: string,
+	artist: string,
+	tags: string[],
+	source: MusicSourceV1_Deserialize,
+	available: boolean,
+	addedAtMs: string,
+};
+
+export type MusicTrackV1_Serialize = {
+	id: string,
+	title: string,
+	artist: string,
+	tags: string[],
+	source: MusicSourceV1_Serialize,
+	available: boolean,
+	addedAtMs: string,
+};
+
+export type MusicYtActionV1 = { kind: "play" } | { kind: "pause" } | { kind: "stop" } | { kind: "seek"; value: number | null } | { kind: "volume"; value: number } | { kind: "mute"; value: boolean } | { kind: "bounds"; value: MusicYtBoundsV1 };
+
+export type MusicYtBoundsV1 = {
+	x: number,
+	y: number,
+	width: number,
+	height: number,
+};
+
+export type MusicYtControlInputV1 = {
+	action: MusicYtActionV1,
+	playGen: number,
+};
+
+export type MusicYtOpenInputV1 = MusicYtOpenInputV1_Serialize | MusicYtOpenInputV1_Deserialize;
+
+export type MusicYtOpenInputV1_Deserialize = {
+	videoId: string,
+	startSeconds?: number | null,
+	autoplay: boolean,
+	volume: number,
+	muted: boolean,
+	loopTrack: boolean,
+	playGen: number,
+	bounds: MusicYtBoundsV1,
+};
+
+export type MusicYtOpenInputV1_Serialize = {
+	videoId: string,
+	startSeconds: number | null,
+	autoplay: boolean,
+	volume: number,
+	muted: boolean,
+	loopTrack: boolean,
+	playGen: number,
+	bounds: MusicYtBoundsV1,
+};
+
+export type MusicYtStateEventV1 = MusicYtStateEventV1_Serialize | MusicYtStateEventV1_Deserialize;
+
+export type MusicYtStateEventV1_Deserialize = {
+	playGen: number,
+	ready: boolean,
+	state: number,
+	currentTime: number | null,
+	duration: number | null,
+	errorCode?: number | null,
+	autoplayBlocked: boolean,
+};
+
+export type MusicYtStateEventV1_Serialize = {
+	playGen: number,
+	ready: boolean,
+	state: number,
+	currentTime: number | null,
+	duration: number | null,
+	errorCode: number | null,
+	autoplayBlocked: boolean,
 };
 
 export type MutateEventInputV1 = MutateEventInputV1_Serialize | MutateEventInputV1_Deserialize;

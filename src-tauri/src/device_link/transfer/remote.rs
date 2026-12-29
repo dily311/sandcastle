@@ -364,6 +364,8 @@ impl Transfers {
             .execute_read(move |tx| Ok(id.filter(|id| !id.trim().is_empty() && id.trim() == id && provider_core::profile_metadata(tx, id).is_ok())))
             .await?;
         let patch = AppSettingsPatchV1 {
+            // A transfer must preserve this device's own YouTube consent.
+            music: None,
             utility_prompts: Some(serde_json::from_value(v.utility_prompts).map_err(|_| INVALID)?),
             memory_auto_extract: Some(v.memory_auto_extract),
             memory_extract_every: Some(v.memory_extract_every),

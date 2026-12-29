@@ -10,7 +10,7 @@ import android.os.Process
 import android.system.Os
 import android.util.Base64
 import android.util.Log
-import android.webkit.JavascriptInterface
+import androidx.webkit.WebViewFeature
 import android.webkit.WebView
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.enableEdgeToEdge
@@ -29,7 +29,6 @@ private const val TAG = "SandcastleV3Diag"
 class NotifyOpenBridge {
   @Volatile var pending: String? = null
 
-  @JavascriptInterface
   fun take(): String? {
     val p = pending
     pending = null
@@ -39,7 +38,6 @@ class NotifyOpenBridge {
 
 /** The page draws behind the system bars, so their icons follow the app's theme, not the device's. */
 class SystemBars(private val activity: MainActivity) {
-  @JavascriptInterface
   fun setDark(dark: Boolean) {
     activity.runOnUiThread {
       WindowCompat.getInsetsController(activity.window, activity.window.decorView).run {
@@ -67,14 +65,12 @@ class FileSaver(private val activity: MainActivity) {
     }.start()
   }
 
-  @JavascriptInterface
   fun save(name: String, mimeType: String, dataBase64: String) {
     val bytes = Base64.decode(dataBase64, Base64.DEFAULT)
     ask(name, mimeType) { it.write(bytes) }
   }
 
   /** For exports too large to pass through the page. Only what the app put in its cache. */
-  @JavascriptInterface
   fun saveFrom(path: String, name: String, mimeType: String) {
     val file = File(path).canonicalFile
     if (!file.startsWith(activity.cacheDir.canonicalFile) || !file.isFile) return activity.tellPage("sc-save-failed")
@@ -99,6 +95,8 @@ class MainActivity : TauriActivity() {
   private var diagDir: File? = null
   private val notifyOpen = NotifyOpenBridge()
   private val fileSaver = FileSaver(this)
+  val musicPicker = MusicPicker(this)
+  val youtube = AndroidYoutubeHost(this)
   private var webView: WebView? = null
   private var pendingPermissionCallback: ((Boolean) -> Unit)? = null
   private val notifyPermissionLauncher =
@@ -165,9 +163,26 @@ class MainActivity : TauriActivity() {
   override fun onWebViewCreate(webView: WebView) {
     super.onWebViewCreate(webView)
     this.webView = webView
-    webView.addJavascriptInterface(notifyOpen, "SandcastleNotify")
-    webView.addJavascriptInterface(SystemBars(this), "SandcastleBars")
-    webView.addJavascriptInterface(fileSaver, "SandcastleFiles")
+    if (!WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) return
+    val allowedOrigins = mutableSetOf("http://tauri.localhost", "https://tauri.localhost")
+    if (BuildConfig.DEBUG) allowedOrigins.addAll(setOf("http://localhost:1420", "http://127.0.0.1:1420"))
+    val bars = SystemBars(this)
+    WebViewCompat.addWebMessageListener(webView, "SandcastleMainBridge", allowedOrigins) { _, message, _, isMainFrame, reply ->
+      if (!isMainFrame) return@addWebMessageListener
+      runCatching {
+        val request = JSONObject(message.data ?: return@addWebMessageListener)
+        when (request.getString("kind")) {
+          "notify.take" -> {
+            val id = request.getString("id")
+            reply.postMessage(JSONObject().put("id", id).put("payload", notifyOpen.take() ?: JSONObject.NULL).toString())
+          }
+          "bars.dark" -> bars.setDark(request.getBoolean("dark"))
+          "files.save" -> fileSaver.save(request.getString("name"), request.getString("mimeType"), request.getString("dataBase64"))
+          "files.saveFrom" -> fileSaver.saveFrom(request.getString("path"), request.getString("name"), request.getString("mimeType"))
+          else -> Unit
+        }
+      }.onFailure { tellPage("sc-save-failed") }
+    }
   }
 
   override fun onCreate(savedInstanceState: Bundle?) {
@@ -175,6 +190,7 @@ class MainActivity : TauriActivity() {
     configureEnvironment()
     SecretBox.ensure()
     LocalNetwork.ensureLoaded()
+    MusicBridge.attach(this)
     LocalNetwork.activity = WeakReference(this)
     lifecycleEvent("onCreate")
     recordExitHistory()
@@ -278,10 +294,12 @@ class MainActivity : TauriActivity() {
 
   override fun onResume() {
     super.onResume()
+    youtube.resume()
     lifecycleEvent("onResume")
   }
 
   override fun onPause() {
+    youtube.pause()
     lifecycleEvent("onPause")
     super.onPause()
   }
@@ -292,6 +310,9 @@ class MainActivity : TauriActivity() {
   }
 
   override fun onDestroy() {
+    youtube.destroy()
+    musicPicker.finish(emptyList())
+    MusicBridge.detach(this)
     lifecycleEvent("onDestroy")
     super.onDestroy()
   }

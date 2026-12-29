@@ -302,7 +302,36 @@ export function createMockTransport(initial: MockFixtures = {}) {
 		throw { code: "LINK_NATIVE_REQUIRED", message: "Device Link requires Sandcastle", retryable: false } satisfies IpcErrorV1;
 	};
 	const emptied = new Set<string>();
+	const musicUnavailable = async (): Promise<never> => {
+		throw { code: "MUSIC_PLATFORM_UNSUPPORTED", message: "Music requires a native device", retryable: false };
+	};
 	const mock: typeof commands = {
+		musicLibraryGetV1: async () => ({ version: 1, folders: [], tracks: [], playlists: [], localDefaultOverrides: {}, localCueOverrides: {} }),
+		musicSettingsGetV1: async () => (await mock.appSettingsGetV1()).music,
+		musicSettingsSetV1: async music => (await mock.appSettingsSetV1({ music })).music,
+		musicPickFolderV1: async () => null,
+		musicPickFilesV1: async () => [],
+		musicFolderAddV1: musicUnavailable,
+		musicFolderRemoveV1: musicUnavailable,
+		musicFolderRescanV1: musicUnavailable,
+		musicFolderScanCancelV1: async () => null,
+		musicTrackAddLocalV1: musicUnavailable,
+		musicTrackAddYoutubeV1: musicUnavailable,
+		musicTrackUpdateV1: musicUnavailable,
+		musicTrackRemoveV1: musicUnavailable,
+		musicPlaylistUpsertV1: musicUnavailable,
+		musicPlaylistRemoveV1: musicUnavailable,
+		musicCueOverrideSetV1: musicUnavailable,
+		musicDefaultOverrideSetV1: musicUnavailable,
+		musicPruneMissingV1: musicUnavailable,
+		musicStreamTokenV1: musicUnavailable,
+		musicStreamTokenCheckV1: async () => "expired",
+		musicStreamTokenRevokeV1: async () => null,
+		musicYtBridgeUrlV1: musicUnavailable,
+		musicYtOpenV1: musicUnavailable,
+		musicYtControlV1: musicUnavailable,
+		musicYtCloseV1: async () => null,
+		musicOpenYoutubeExternalV1: musicUnavailable,
 		...createActionMockHandlers(requireStoryReady, phase1State, taskBridge),
 		deviceLinkStatusV1: async () => ({
 			running: false, hostName: "Sandcastle", interfaces: [], lastBindAddrs: [],
