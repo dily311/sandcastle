@@ -31,7 +31,7 @@ describe("Phase 6 store & fixture-backed mock", () => {
 
 		expect(configured).not.toBeNull();
 		expect(configured?.targetKind).toBe("google_drive");
-		expect(configured?.folderPath).toBeNull();
+		expect(configured?.folderPath).toBe(phase6Fixtures.syncStatus.folderPath);
 		expect(configured?.driveClientId).toBe("client-123.apps.googleusercontent.com");
 		expect(configured?.driveAccountHint).toBe("alice@example.com");
 		expect(configured?.hasPassphrase).toBe(true);

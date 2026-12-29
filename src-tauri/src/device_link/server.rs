@@ -102,6 +102,10 @@ fn router(host: SharedHost) -> Router {
             "/link/v1/transfer",
             transfer::routes().route_layer(middleware::from_fn_with_state(host.clone(), transfer_auth)),
         )
+        .nest(
+            "/link/v1/sync",
+            lan_target::routes().route_layer(middleware::from_fn_with_state(host.clone(), sync_auth)),
+        )
         .merge(
             Router::new()
                 .route("/link/v1/rpc/{command}", post(remote_rpc))
@@ -150,7 +154,7 @@ async fn security(State(host): State<SharedHost>, req: Request, next: Next) -> R
     let mut response = if !allowed_host(&host, req.headers()) {
         failure(403, rpc::denied())
     } else {
-        let seconds = if req.uri().path().starts_with("/link/v1/transfer/") {
+        let seconds = if req.uri().path().starts_with("/link/v1/transfer/") || req.uri().path().starts_with("/link/v1/sync/") {
             1800
         } else if rpc {
             120
@@ -230,6 +234,23 @@ async fn transfer_auth(State(host): State<SharedHost>, mut req: Request, next: N
     }
     let transfers = lock_host(&host)?.transfers.clone().ok_or(Error::Http(503))?;
     req.extensions_mut().insert(transfers);
+    req.extensions_mut().insert(auth.peer.clone());
+    authorized(auth, req, next).await
+}
+
+async fn sync_auth(State(host): State<SharedHost>, mut req: Request, next: Next) -> Result<Response> {
+    if !native(req.headers()) {
+        return Err(Error::Http(403));
+    }
+    let token = single(req.headers(), "authorization")
+        .and_then(|s| s.strip_prefix("Bearer "))
+        .ok_or(Error::Http(401))?;
+    let auth = authenticate(&host, PeerKind::App, token, None)?;
+    if !link_core::policy::check_transfer_access(auth.peer.role, auth.peer.kind) {
+        return Err(Error::Http(403));
+    }
+    let mailbox = lock_host(&host)?.mailbox.clone().ok_or(Error::Http(503))?;
+    req.extensions_mut().insert(mailbox);
     req.extensions_mut().insert(auth.peer.clone());
     authorized(auth, req, next).await
 }
@@ -390,8 +411,8 @@ async fn browser_pair(
     let mut host = lock_host(&shared)?;
     let count = host.state.peers.len();
     let input = BrowserBootstrapInput {
-        pairing_id: &data.pairing_id,
-        browser_bootstrap_code: &data.browser_bootstrap_code,
+        pairing_id: data.pairing_id.as_deref(),
+        code: &data.code,
         client_name: data.client_name.as_deref(),
         user_agent: single(&headers, "user-agent").unwrap_or_default(),
         remote_ip: &remote.0.to_string(),

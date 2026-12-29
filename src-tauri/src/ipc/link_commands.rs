@@ -81,6 +81,13 @@ pub async fn device_link_forget_host_v1(state: State<'_, AppState>, host_id: Str
 
 #[tauri::command]
 #[specta::specta]
+pub async fn device_link_update_host_addresses_v1(state: State<'_, AppState>, input: LinkUpdateHostAddressesV1) -> Result<LinkRemoteHostV1, IpcErrorV1> {
+    ready(&state)?;
+    state.device_link.update_host_addresses(input).await.map_err(Into::into)
+}
+
+#[tauri::command]
+#[specta::specta]
 pub async fn device_link_ping_host_v1(state: State<'_, AppState>, host_id: String) -> Result<LinkPingV1, IpcErrorV1> {
     ready(&state)?;
     state.device_link.ping_saved_host(&host_id).await.map_err(Into::into)
@@ -211,6 +218,27 @@ pub async fn device_link_connect_remote_v1(app: tauri::AppHandle, state: State<'
 pub async fn device_link_disconnect_remote_v1(state: State<'_, AppState>) -> Result<(), IpcErrorV1> {
     state.device_link.disconnect_remote().await;
     Ok(())
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn device_link_discover_lan_v1(state: State<'_, AppState>) -> Result<Vec<LinkDiscoveredHostV1>, IpcErrorV1> {
+    ready(&state)?;
+    Ok(state.device_link.discover_lan().await)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn device_link_lan_sync_info_v1(state: State<'_, AppState>, host_id: String) -> Result<LinkLanSyncInfoV1, IpcErrorV1> {
+    ready(&state)?;
+    state.device_link.lan_sync_info(&host_id).await.map_err(Into::into)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn device_link_host_mailbox_path_v1(state: State<'_, AppState>) -> Result<LinkHostMailboxV1, IpcErrorV1> {
+    ready(&state)?;
+    state.device_link.host_mailbox_info().await.map_err(Into::into)
 }
 
 #[derive(serde::Deserialize)]

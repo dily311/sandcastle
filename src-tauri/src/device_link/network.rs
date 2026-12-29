@@ -20,6 +20,29 @@ pub(super) fn addresses(raw: &[String]) -> Result<Vec<IpAddr>> {
         .collect()
 }
 
+const MAX_SAVED_ADDRESSES: usize = 16;
+
+/// Saved hosts hold IP literals only: a hostname could resolve outside the
+/// local-unicast ranges that `allowed` enforces.
+pub(super) fn saved_host_addresses(raw: &[String]) -> Result<Vec<IpAddr>> {
+    if raw.len() > MAX_SAVED_ADDRESSES {
+        return Err(Error::Local("LINK_INVALID_ADDRESS"));
+    }
+    let mut out: Vec<IpAddr> = Vec::new();
+    for entry in raw {
+        let trimmed = entry.trim();
+        let literal = trimmed.strip_prefix('[').and_then(|s| s.strip_suffix(']')).unwrap_or(trimmed);
+        let ip: IpAddr = literal.parse().ok().filter(allowed).ok_or(Error::Local("LINK_INVALID_ADDRESS"))?;
+        if !out.contains(&ip) {
+            out.push(ip);
+        }
+    }
+    if out.is_empty() {
+        return Err(Error::Local("LINK_INVALID_ADDRESS"));
+    }
+    Ok(out)
+}
+
 #[cfg(windows)]
 fn hidden(program: &str) -> Command {
     use std::os::windows::process::CommandExt;
@@ -87,5 +110,34 @@ mod tests {
         for ip in ["::1", "127.0.0.1", "10.0.0.1", "192.168.1.2", "fd00::1", "100.64.0.0", "100.127.255.255"] {
             assert!(addresses(&[ip.into()]).is_ok());
         }
+    }
+
+    #[test]
+    fn saved_host_addresses_are_trimmed_deduplicated_local_ip_literals() {
+        let raw = |v: &[&str]| v.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
+        let ok = saved_host_addresses(&raw(&[" 192.168.0.12 ", "100.101.102.103", "192.168.0.12", "[fd00::5]"])).unwrap();
+        assert_eq!(strings(&ok), ["192.168.0.12", "100.101.102.103", "fd00::5"]);
+        for bad in [
+            "https://192.168.0.12",
+            "192.168.0.12/24",
+            "192.168.0.12:37912",
+            "192.168 .0.12",
+            "192.168.\u{1b}0.12",
+            "desktop.local",
+            "8.8.8.8",
+            "0.0.0.0",
+            "",
+            "   ",
+        ] {
+            assert!(saved_host_addresses(&raw(&["10.0.0.1", bad])).is_err(), "{bad:?}");
+        }
+        assert!(saved_host_addresses(&[]).is_err());
+        let many: Vec<String> = (1..=17).map(|i| format!("10.0.0.{i}")).collect();
+        assert!(saved_host_addresses(&many).is_err());
+        assert_eq!(saved_host_addresses(&many[..16]).unwrap().len(), 16);
+    }
+
+    fn strings(ips: &[IpAddr]) -> Vec<String> {
+        ips.iter().map(ToString::to_string).collect()
     }
 }

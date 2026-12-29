@@ -86,7 +86,7 @@ type Phase6Commands = Pick<
 	| "backupRestoreV1"
 >;
 
-const TARGET_KINDS = new Set<SyncTargetKindV1>(["none", "folder", "google_drive"]);
+const TARGET_KINDS = new Set<SyncTargetKindV1>(["none", "folder", "google_drive", "lan_peer"]);
 const SYNC_MODES = new Set<SyncRunModeV1>(["full", "push_only", "pull_only"]);
 const CONFLICT_ACTIONS = new Set<SyncConflictActionV1>([
 	"mark_resolved",
@@ -362,35 +362,44 @@ export function createPhase6MockHandlers(
 			const prevTargetKind = status.targetKind;
 			const prevFolder = status.folderPath;
 			const prevDriveClient = status.driveClientId;
+			const prevLanKey = status.lanTargetKey ?? null;
 
 			const nextFolder = normOpt(input.folderPath);
 			const nextDriveClient = normOpt(input.driveClientId);
 			const nextDriveHint = normOpt(input.driveAccountHint);
+			const nextLanPeerId = normOpt(input.lanPeerId);
+			const nextLanTargetKey = normOpt(input.lanTargetKey);
 
 			// As the engine does: a place has to be told before it is kept.
-			if (input.targetKind === "folder" && !nextFolder) validationError("folderPath is required");
-			if (input.targetKind === "google_drive" && !nextDriveClient) validationError("driveClientId is required");
+			if (input.targetKind === "folder" && !nextFolder && !status.folderPath) validationError("folderPath is required");
+			if (input.targetKind === "google_drive" && !nextDriveClient && !status.driveClientId) validationError("driveClientId is required");
+			if (input.targetKind === "lan_peer" && ((!nextLanPeerId && !status.lanPeerId) || (!nextLanTargetKey && !status.lanTargetKey))) {
+				validationError("lanPeerId and lanTargetKey are required");
+			}
 
 			status.targetKind = input.targetKind;
 			if (input.targetKind === "none") {
-				status.folderPath = null;
-				status.driveClientId = null;
-				status.driveAccountHint = null;
 				remoteInitialized = false;
 				remoteKeyFingerprint = null;
 			} else if (input.targetKind === "folder") {
-				status.folderPath = nextFolder;
-				status.driveClientId = null;
-				status.driveAccountHint = null;
-				if (prevTargetKind !== "folder" || prevFolder !== nextFolder) {
+				status.folderPath = nextFolder ?? status.folderPath;
+				if (prevTargetKind !== "folder" || prevFolder !== status.folderPath) {
+					remoteInitialized = false;
+					remoteKeyFingerprint = null;
+				}
+			} else if (input.targetKind === "lan_peer") {
+				status.lanPeerId = nextLanPeerId ?? status.lanPeerId;
+				status.lanTargetKey = nextLanTargetKey ?? status.lanTargetKey;
+				if (prevTargetKind !== "lan_peer" || prevLanKey !== status.lanTargetKey) {
 					remoteInitialized = false;
 					remoteKeyFingerprint = null;
 				}
 			} else {
-				status.folderPath = null;
-				status.driveClientId = nextDriveClient;
-				status.driveAccountHint = nextDriveHint;
-				if (prevTargetKind !== "google_drive" || prevDriveClient !== nextDriveClient) {
+				status.driveClientId = nextDriveClient ?? status.driveClientId;
+				if (input.driveAccountHint !== undefined) {
+					status.driveAccountHint = nextDriveHint;
+				}
+				if (prevTargetKind !== "google_drive" || prevDriveClient !== status.driveClientId) {
 					remoteInitialized = false;
 					remoteKeyFingerprint = null;
 				}
@@ -430,7 +439,8 @@ export function createPhase6MockHandlers(
 
 			const targetReady =
 				(status.targetKind === "folder" && Boolean(status.folderPath)) ||
-				(status.targetKind === "google_drive" && Boolean(status.driveClientId) && hasDriveToken);
+				(status.targetKind === "google_drive" && Boolean(status.driveClientId) && hasDriveToken) ||
+				(status.targetKind === "lan_peer" && Boolean(status.lanPeerId) && Boolean(status.lanTargetKey));
 			if (!targetReady || passphraseHash === null) {
 				throw structuredClone(phase6Fixtures.errors.syncNotConfigured);
 			}

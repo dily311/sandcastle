@@ -209,6 +209,7 @@ macro_rules! link_commands {
             device_link_pair_manual_v1: HostOnly blocked(state, input) None,
             device_link_forget_host_v1: HostOnly blocked(state, hostId) None,
             device_link_ping_host_v1: HostOnly blocked(state, hostId) None,
+            device_link_update_host_addresses_v1: HostOnly blocked(state, input) None,
             device_link_transfer_status_v1: HostOnly blocked(state) None,
             device_link_start_download_transfer_v1: HostOnly blocked(state, input) None,
             device_link_start_upload_transfer_v1: HostOnly blocked(state, hostId) None,
@@ -229,6 +230,9 @@ macro_rules! link_commands {
             device_link_rpc_call_v1: HostOnly blocked(state, hostId, command, argsJson) None,
             device_link_connect_remote_v1: HostOnly blocked(state, hostId) None,
             device_link_disconnect_remote_v1: HostOnly blocked(state) None,
+            device_link_discover_lan_v1: HostOnly blocked(state) None,
+            device_link_lan_sync_info_v1: HostOnly blocked(state, hostId) None,
+            device_link_host_mailbox_path_v1: HostOnly blocked(state) None,
             send_scheduled_reply_v1: Chat call(state, input) Input,
         }
     };

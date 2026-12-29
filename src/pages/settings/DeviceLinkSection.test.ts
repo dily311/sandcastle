@@ -28,6 +28,7 @@ function makePairing(overrides: Partial<LinkPairingV1> = {}): LinkPairingV1 {
 		pairingId: "pair-0194-abcd",
 		qrUri: "sandcastle-link://v1?hostName=My+Desktop&addresses=192.168.0.12&port=48210&spkiSha256=" + "a".repeat(64) + "&pairingId=pair-0194-abcd&appQrCode=secretcode123456&defaultRole=chat",
 		browserUrls: ["https://192.168.0.12:48210/#p=pair-0194-abcd.browserboot123"],
+		browserCode: "730518",
 		manualSpake2Code: "482913",
 		expiresAtMs: String(Date.now() + 180_000),
 		...overrides,
@@ -340,5 +341,112 @@ describe("DeviceLinkSection & PairDialog", () => {
 		await waitFor(() => expect(spies.forgetHostSpy).toHaveBeenCalledWith("host-qr-1"));
 		await waitFor(() => expect(main.queryByText("Studio PC")).toBeNull());
 		expect(main.getByText("Bedroom PC")).toBeInTheDocument();
+	});
+
+	it("shows the short browser address and 6-digit browser code beside the QR for camera-less PCs", async () => {
+		const { main } = await openDeviceLink(makeStatus({ running: true }));
+		await fireEvent.click(await main.findByRole("button", { name: "기기 추가" }));
+		const dialog = within(await screen.findByRole("dialog", { name: "새 기기 추가" }));
+		await fireEvent.click(dialog.getByRole("tab", { name: "브라우저" }));
+
+		expect(dialog.getByTestId("browser-code")).toHaveTextContent("730518");
+		expect(dialog.getByTestId("browser-short-url")).toHaveTextContent(/^https:\/\/192\.168\.0\.12:48210\/$/);
+		expect(dialog.getByText("https://192.168.0.12:48210/#p=pair-0194-abcd.browserboot123")).toBeInTheDocument();
+		expect(dialog.getByRole("img", { name: "기기 연결 QR 코드" })).toBeInTheDocument();
+
+		const writeText = vi.fn().mockResolvedValue(undefined);
+		Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
+		await fireEvent.click(within(dialog.getByTestId("browser-code").parentElement!).getByRole("button", { name: "복사" }));
+		await waitFor(() => expect(writeText).toHaveBeenCalledWith("730518"));
+	});
+
+	it("edits a saved host's IP list and port without re-pairing", async () => {
+		const saved = {
+			hostId: "host-1",
+			hostName: "Studio PC",
+			addresses: ["192.168.0.50", "10.0.0.5"],
+			port: 48210,
+			spkiSha256Hex: "b".repeat(64),
+			role: "manage" as const,
+			pairedAtMs: String(Date.now()),
+			lastConnectedMs: String(Date.now()),
+		};
+		const { main, transport } = await openDeviceLink(makeStatus({ hosts: [saved] }));
+		const update = vi.spyOn(transport.commands, "deviceLinkUpdateHostAddressesV1").mockImplementation(async input => ({
+			...saved,
+			addresses: input.addresses,
+			port: input.port ?? saved.port,
+		}));
+
+		await fireEvent.click(await main.findByRole("button", { name: "IP 주소 편집" }));
+		const editor = within(main.getByRole("group", { name: "Studio PC 주소" }));
+		expect(editor.getByText("기본")).toBeInTheDocument();
+
+		await fireEvent.input(editor.getByLabelText("새 IP 주소"), { target: { value: "https://100.101.102.103" } });
+		await fireEvent.click(editor.getByRole("button", { name: "추가" }));
+		expect(editor.getByRole("alert")).toHaveTextContent(/IP 주소만/);
+
+		await fireEvent.input(editor.getByLabelText("새 IP 주소"), { target: { value: " 100.101.102.103 " } });
+		await fireEvent.click(editor.getByRole("button", { name: "추가" }));
+		const tailscaleRow = within(editor.getByText("100.101.102.103").closest("li")!);
+		await fireEvent.click(tailscaleRow.getByRole("button", { name: "맨 앞으로" }));
+		await fireEvent.click(editor.getByRole("button", { name: "192.168.0.50 삭제" }));
+		await fireEvent.input(editor.getByLabelText("포트"), { target: { value: "48300" } });
+		await fireEvent.click(editor.getByRole("button", { name: "저장" }));
+
+		await waitFor(() =>
+			expect(update).toHaveBeenCalledWith({ hostId: "host-1", addresses: ["100.101.102.103", "10.0.0.5"], port: 48300 }),
+		);
+		await waitFor(() => expect(main.queryByRole("group", { name: "Studio PC 주소" })).toBeNull());
+	});
+
+	it("finds hosts on the same Wi-Fi: applies a saved host's new IP and fills manual pairing for a new one", async () => {
+		const saved = {
+			hostId: "host-1",
+			hostName: "Studio PC",
+			addresses: ["192.168.0.50"],
+			port: 48210,
+			spkiSha256Hex: "ab".repeat(32),
+			role: "manage" as const,
+			pairedAtMs: String(Date.now()),
+			lastConnectedMs: String(Date.now()),
+		};
+		const { main, transport } = await openDeviceLink(makeStatus({ hosts: [saved] }));
+		vi.spyOn(transport.commands, "deviceLinkDiscoverLanV1").mockResolvedValue([
+			{ hostName: "Studio PC", addresses: ["192.168.0.77"], port: 48210, spkiPrefix: "ab".repeat(8) },
+			{ hostName: "Living Room", addresses: ["192.168.0.88"], port: 48400, spkiPrefix: "cd".repeat(8) },
+		]);
+		const update = vi.spyOn(transport.commands, "deviceLinkUpdateHostAddressesV1").mockResolvedValue({ ...saved, addresses: ["192.168.0.77", "192.168.0.50"] });
+
+		const discover = within(main.getByRole("region", { name: "같은 Wi-Fi에서 찾기" }));
+		await fireEvent.click(discover.getByRole("button", { name: "찾기" }));
+		const studio = within((await discover.findByText("Studio PC")).closest("li")!);
+		expect(studio.getByText("저장된 호스트")).toBeInTheDocument();
+		await fireEvent.click(studio.getByRole("button", { name: "이 IP 적용" }));
+		await waitFor(() =>
+			expect(update).toHaveBeenCalledWith({ hostId: "host-1", addresses: ["192.168.0.77", "192.168.0.50"], port: null }),
+		);
+
+		const living = within(discover.getByText("Living Room").closest("li")!);
+		await fireEvent.click(living.getByRole("button", { name: "수동 페어링에 채우기" }));
+		expect(main.getByLabelText("호스트 주소 (IP)")).toHaveValue("192.168.0.88");
+		expect(main.getAllByLabelText("포트")[0]).toHaveValue(48400);
+	});
+
+	it("makes this PC the LAN sync hub by pointing sync at the Device Link mailbox", async () => {
+		const transport = createMockTransport();
+		vi.spyOn(transport.commands, "deviceLinkStatusV1").mockResolvedValue(makeStatus({ running: true }));
+		vi.spyOn(transport.commands, "deviceLinkHostMailboxPathV1").mockResolvedValue({ mailboxPath: "C:\\Sandcastle\\device_link\\sync_mailbox", mailboxId: "box-1" });
+		const configure = vi.spyOn(transport.commands, "syncConfigureV1");
+		render(App, { transport });
+		await screen.findByRole("navigation", { name: "화면" });
+		const main = within(screen.getByRole("main"));
+		await main.findByRole("heading", { name: "기기 연결", level: 2 });
+
+		await fireEvent.click(await main.findByRole("button", { name: "이 PC를 허브로" }));
+		await waitFor(() =>
+			expect(configure).toHaveBeenCalledWith({ targetKind: "folder", folderPath: "C:\\Sandcastle\\device_link\\sync_mailbox" }),
+		);
+		expect(await main.findByText("허브 사용 중")).toBeInTheDocument();
 	});
 });

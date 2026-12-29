@@ -290,4 +290,41 @@ describe("Mode B UI: RemoteBanner, BrowserLinkGate, and DeviceLinkSection Connec
 			},
 		});
 	});
+
+	it("BrowserLinkGate pairs a camera-less PC with only the 6-digit code, and still accepts a pasted #p= link", async () => {
+		const bodies: Record<string, unknown>[] = [];
+		const fetchImpl = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+			if (String(input) === "/link/v1/browser/pair") {
+				bodies.push(JSON.parse(String(init?.body)) as Record<string, unknown>);
+				if (bodies.length === 1) return new Response(JSON.stringify({ code: "LINK_INVALID_PAIRING_CREDENTIAL" }), { status: 401 });
+				return new Response(
+					JSON.stringify({ requestId: "req-1", pollSecret: "poll-1", status: "pending_host_approval", expiresAtMs: Date.now() + 60_000 }),
+					{ status: 200 },
+				);
+			}
+			return new Response(JSON.stringify({ requestId: "req-1", status: "pending_host_approval", expiresAtMs: Date.now() + 60_000 }), { status: 200 });
+		}) as unknown as typeof fetch;
+
+		render(BrowserLinkGate, { fetchImpl, pollIntervalMs: 60_000, onAuthenticated: vi.fn() });
+
+		expect(screen.queryByLabelText("페어링 ID")).toBeNull();
+		const submit = screen.getByRole("button", { name: "연결 요청" });
+		const code = screen.getByLabelText("6자리 코드");
+		await fireEvent.input(code, { target: { value: "12345" } });
+		expect(submit).toBeDisabled();
+
+		await fireEvent.input(code, { target: { value: "111111" } });
+		await fireEvent.click(submit);
+		expect(await screen.findByRole("alert")).toHaveTextContent(/코드가 맞지 않습니다/);
+		expect(bodies[0]).toEqual({ code: "111111", clientName: "Web Browser" });
+
+		await fireEvent.click(screen.getByRole("button", { name: "QR 주소 붙여넣기" }));
+		await fireEvent.input(screen.getByLabelText("QR 주소(#p= 포함)"), {
+			target: { value: "https://192.168.0.12:48210/#p=pair-77.boot-code-88" },
+		});
+		await fireEvent.click(screen.getByRole("button", { name: "연결 요청" }));
+		expect(await screen.findByText("PC 호스트에서 승인 대기 중…")).toBeInTheDocument();
+		expect(bodies[1]).toEqual({ pairingId: "pair-77", code: "boot-code-88", clientName: "Web Browser" });
+	});
 });
+

@@ -15,6 +15,7 @@ pub const MAX_BUNDLE_JSON_BYTES: usize = 32 * 1024 * 1024;
 /// One line can be this long. Pieces are otherwise about a megabyte.
 pub const MAX_PIECE_BYTES: usize = 40 * 1024 * 1024;
 pub const MAX_META_BYTES: usize = 64 * 1024;
+pub const MAX_OBJECT_BYTES: usize = MAX_PIECE_BYTES + OVERHEAD;
 pub const META: &str = "meta/sync_meta.json";
 pub(crate) const REMOTE: StoryCoreError = Domain("SYNC_REMOTE_ERROR");
 pub(crate) const CONFLICT: StoryCoreError = Domain("SYNC_INIT_CONFLICT");
@@ -61,7 +62,7 @@ pub(crate) fn device(name: &str) -> Option<&str> {
         .strip_suffix(".scsync")
         .filter(|id| valid_id(id))
 }
-fn limit(name: &str) -> Result<usize> {
+pub fn limit(name: &str) -> Result<usize> {
     if name == META {
         Ok(MAX_META_BYTES)
     } else if device(name).is_some() {
@@ -74,7 +75,7 @@ fn limit(name: &str) -> Result<usize> {
         Err(UNSAFE)
     }
 }
-fn validate_prefix(prefix: &str) -> Result<()> {
+pub fn validate_prefix(prefix: &str) -> Result<()> {
     if matches!(prefix, "devices/" | "blobs/" | "pieces/") {
         return Ok(());
     }
@@ -93,6 +94,9 @@ impl FolderTarget {
             key: folder_key(&path),
         })
     }
+    pub fn open(data_dir: &Path, folder: &Path) -> Result<Self> {
+        Self::new(data_dir, folder)
+    }
     fn location<'a>(&self, name: &'a str) -> Result<(Directory, &'a str)> {
         limit(name)?;
         let (dir, leaf) = name.split_once('/').ok_or(UNSAFE)?;
@@ -105,35 +109,7 @@ impl FolderTarget {
         let (dir, leaf) = self.location(name)?;
         Ok(dir.write(leaf, data, replace)?.then(|| sha(data)))
     }
-}
-fn hash_chunk(
-    scope: &str,
-    dir: &Directory,
-    chunk: &[(String, String, usize)],
-) -> Result<Vec<RemoteEntry>> {
-    let mut out = Vec::with_capacity(chunk.len());
-    for (leaf, name, cap) in chunk {
-        let (size, version_tag) = dir.known_hash(scope, leaf, *cap)?;
-        out.push(RemoteEntry {
-            name: name.clone(),
-            size,
-            version_tag,
-            created_time: None,
-            remote_id: None,
-        });
-    }
-    Ok(out)
-}
-
-#[async_trait::async_trait]
-impl SyncTarget for FolderTarget {
-    fn kind(&self) -> &'static str {
-        "folder"
-    }
-    fn target_key(&self) -> String {
-        self.key.clone()
-    }
-    async fn list(&self, prefix: &str) -> Result<Vec<RemoteEntry>> {
+    pub fn list_blocking(&self, prefix: &str) -> Result<Vec<RemoteEntry>> {
         validate_prefix(prefix)?;
         let (parent, filter) = prefix.split_once('/').ok_or(UNSAFE)?;
         let dir = self.root.child(parent)?;
@@ -183,18 +159,61 @@ impl SyncTarget for FolderTarget {
             Ok(all)
         })
     }
-    async fn get_bytes(&self, name: &str, max: usize) -> Result<Vec<u8>> {
+    pub fn get_bytes_blocking(&self, name: &str, max: usize) -> Result<Vec<u8>> {
         let (dir, leaf) = self.location(name)?;
         dir.read(leaf, max.min(limit(name)?))
     }
-    async fn put_bytes(&self, name: &str, data: &[u8]) -> Result<String> {
+    pub fn put_bytes_blocking(&self, name: &str, data: &[u8]) -> Result<String> {
         self.put(name, data, true)?.ok_or(REMOTE)
     }
-    async fn put_bytes_if_absent(&self, name: &str, data: &[u8]) -> Result<Option<String>> {
+    pub fn put_bytes_if_absent_blocking(&self, name: &str, data: &[u8]) -> Result<Option<String>> {
         self.put(name, data, false)
     }
-    async fn delete(&self, name: &str) -> Result<()> {
+    pub fn delete_blocking(&self, name: &str) -> Result<()> {
         let (dir, leaf) = self.location(name)?;
         dir.delete(leaf)
+    }
+}
+fn hash_chunk(
+    scope: &str,
+    dir: &Directory,
+    chunk: &[(String, String, usize)],
+) -> Result<Vec<RemoteEntry>> {
+    let mut out = Vec::with_capacity(chunk.len());
+    for (leaf, name, cap) in chunk {
+        let (size, version_tag) = dir.known_hash(scope, leaf, *cap)?;
+        out.push(RemoteEntry {
+            name: name.clone(),
+            size,
+            version_tag,
+            created_time: None,
+            remote_id: None,
+        });
+    }
+    Ok(out)
+}
+
+#[async_trait::async_trait]
+impl SyncTarget for FolderTarget {
+    fn kind(&self) -> &'static str {
+        "folder"
+    }
+    fn target_key(&self) -> String {
+        self.key.clone()
+    }
+    async fn list(&self, prefix: &str) -> Result<Vec<RemoteEntry>> {
+        self.list_blocking(prefix)
+    }
+    async fn get_bytes(&self, name: &str, max: usize) -> Result<Vec<u8>> {
+        self.get_bytes_blocking(name, max)
+    }
+    async fn put_bytes(&self, name: &str, data: &[u8]) -> Result<String> {
+        self.put_bytes_blocking(name, data)
+    }
+    async fn put_bytes_if_absent(&self, name: &str, data: &[u8]) -> Result<Option<String>> {
+        self.put_bytes_if_absent_blocking(name, data)
+    }
+    async fn delete(&self, name: &str) -> Result<()> {
+        self.delete_blocking(name)
     }
 }

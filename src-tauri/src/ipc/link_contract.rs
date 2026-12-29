@@ -105,8 +105,18 @@ pub struct LinkPairingV1 {
     pub pairing_id: String,
     pub qr_uri: String,
     pub browser_urls: Vec<String>,
+    pub browser_code: String,
     pub manual_spake2_code: String,
     pub expires_at_ms: String,
+}
+
+#[derive(Deserialize, Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct LinkUpdateHostAddressesV1 {
+    pub host_id: String,
+    pub addresses: Vec<String>,
+    #[serde(default)]
+    pub port: Option<u16>,
 }
 
 #[derive(Deserialize, Type)]
@@ -265,3 +275,27 @@ pub struct ScheduledReplyInputV1 {
 #[derive(Serialize, Type)]
 #[serde(transparent)]
 pub struct LinkRpcValueV1(#[specta(type = specta_typescript::Unknown)] pub serde_json::Value);
+
+#[derive(Serialize, Deserialize, Type, Clone, Debug, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct LinkDiscoveredHostV1 {
+    pub host_name: String,
+    pub addresses: Vec<String>,
+    pub port: u16,
+    pub spki_prefix: String,
+}
+
+#[derive(Serialize, Deserialize, Type, Clone, Debug, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct LinkLanSyncInfoV1 {
+    pub mailbox_id: String,
+    pub host_spki_sha256: String,
+    pub target_key: String,
+}
+
+#[derive(Serialize, Deserialize, Type, Clone, Debug, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct LinkHostMailboxV1 {
+    pub mailbox_path: String,
+    pub mailbox_id: String,
+}

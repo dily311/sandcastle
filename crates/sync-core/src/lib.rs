@@ -39,6 +39,7 @@ pub fn migrations() -> Vec<story_core::SchemaMigration> {
         AUTO_EXTRACT_FAILURES_MIGRATION,
         WRITINGS_MIGRATION,
         USER_SCRIPTS_MIGRATION,
+        LAN_PEER_SYNC_MIGRATION,
     ]
 }
 pub fn open_db(dir: &std::path::Path) -> Result<story_core::StoryDbActor> {

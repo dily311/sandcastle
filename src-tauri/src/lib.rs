@@ -50,7 +50,7 @@ use crate::{
 };
 
 pub struct AppState {
-    device_link: device_link::DeviceLinkManager,
+    device_link: Arc<device_link::DeviceLinkManager>,
     pub lifecycle: LifecycleController,
     pub app_data_dir: PathBuf,
     pub notify: Arc<notify::NotifyService>,
@@ -75,9 +75,11 @@ impl AppState {
         lifecycle
             .complete_startup_ready(lock, session, None, None, true, Some(drain))
             .map_err(|_| unavailable())?;
+        let device_link = Arc::new(device_link::DeviceLinkManager::new(dir, store.secrets.clone()));
+        let _ = store.device_link.set(device_link.clone());
         Ok((
             Self {
-                device_link: device_link::DeviceLinkManager::new(dir, store.secrets.clone()),
+                device_link,
                 lifecycle,
                 app_data_dir: dir.to_owned(),
                 notify: Arc::new(notify::NotifyService::open(dir)),
@@ -214,7 +216,10 @@ pub fn run() {
         let oauth_manager = Arc::new(sync_core::oauth::OAuthSessionManager::default());
         notify::init_on_startup(app.handle(), &notify_service.settings());
         app.manage(AppState {
-            device_link: device_link::DeviceLinkManager::new(&data_dir, Arc::new(provider_core::PlatformSecretStore::new(&data_dir))),
+            device_link: Arc::new(device_link::DeviceLinkManager::new(
+                &data_dir,
+                Arc::new(provider_core::PlatformSecretStore::new(&data_dir)),
+            )),
             store: store.clone(),
             lifecycle: lifecycle.clone(),
             app_data_dir: data_dir.clone(),
@@ -378,17 +383,17 @@ pub fn run() {
             let sched_mgr = mgr.clone();
             let sched_ctrl = init_ctrl.clone();
             let sched_settings = settings_service.clone();
+            let dl = app_handle.state::<AppState>().device_link.clone();
+            let _ = domain.device_link.set(dl.clone());
+            if let Ok(local_data) = app_handle.path().app_local_data_dir() {
+                let _ = dl.init_mailbox(&local_data, &domain.data_dir);
+            }
             if let Ok(cache) = app_handle.path().app_cache_dir() {
-                if app_handle
-                    .state::<AppState>()
-                    .device_link
-                    .init_transfers(&cache, domain.clone(), mgr.clone())
-                    .is_err()
-                {
+                if dl.init_transfers(&cache, domain.clone(), mgr.clone()).is_err() {
                     init_ctrl.logger.info("device_link", "Transfer cache unavailable".to_owned());
                 }
             }
-            app_handle.state::<AppState>().device_link.watch(&domain, Some(app_handle.clone()));
+            dl.watch(&domain, Some(app_handle.clone()));
             let _ = store.set(domain);
             *engine_slot.lock().unwrap_or_else(|e| e.into_inner()) = Some(mgr.clone());
 

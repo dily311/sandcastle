@@ -2654,10 +2654,9 @@ describe("앱 뼈대", () => {
 		});
 
 		it("동기화 위치는 필요한 값을 적은 뒤에만 저장하고, 그 전에는 오류를 내지 않는다", async () => {
-			const { transport } = await open("#/settings/sync");
-			await transport.commands.syncConfigureV1({ targetKind: "none" });
-			cleanup();
-			render(App, { transport });
+			const { transport } = await open("#/settings/sync", ({ commands }) => {
+				vi.spyOn(commands, "syncGetStatusV1").mockResolvedValue({ deviceId: "d", targetKind: "none", folderPath: null, driveClientId: null, driveAccountHint: null, hasPassphrase: false, hasDriveToken: false, keyFingerprint: null, lastSyncAtMs: null, lastSyncStatus: "never", lastSyncError: null, localBlobCount: 0, unresolvedConflictCount: 0 });
+			});
 			const configure = vi.spyOn(transport.commands, "syncConfigureV1");
 			const where = await screen.findByRole("combobox", { name: "동기화 위치" });
 			await fireEvent.change(where, { target: { value: "google_drive" } });
@@ -2674,6 +2673,23 @@ describe("앱 뼈대", () => {
 			await fireEvent.input(path, { target: { value: '"D:\\Sync"' } });
 			await fireEvent.change(path);
 			await waitFor(() => expect(configure).toHaveBeenCalledWith(expect.objectContaining({ targetKind: "folder", folderPath: "D:\\Sync" })));
+			expect(await screen.findByRole("button", { name: /^암호/ })).toBeInTheDocument();
+		});
+
+		it("같은 Wi-Fi의 PC를 고르면 그 PC의 메일박스 키로 LAN 동기화 위치를 저장한다", async () => {
+			const host = (id: string, name: string, role: "chat" | "manage" | "transfer_only") => ({ hostId: id, hostName: name, addresses: ["192.168.0.50"], port: 37912, spkiSha256Hex: "a".repeat(64), role, pairedAtMs: "1", lastConnectedMs: "1" });
+			const { transport } = await open("#/settings/sync", ({ commands }) => {
+				vi.spyOn(commands, "deviceLinkStatusV1").mockResolvedValue({ running: false, hostName: "Phone", interfaces: [], lastBindAddrs: [], fixedPort: 37912, fixedViewPort: 37913, defaultRole: "chat", spkiSha256: null, peers: [], pendingBrowser: null, hosts: [host("chat-only", "Chat PC", "chat"), host("studio", "Studio PC", "manage")] });
+			});
+			const info = vi.spyOn(transport.commands, "deviceLinkLanSyncInfoV1").mockResolvedValue({ mailboxId: "box-1", hostSpkiSha256: "a".repeat(64), targetKey: `lan_peer:${"a".repeat(64)}:box-1` });
+			const configure = vi.spyOn(transport.commands, "syncConfigureV1");
+			await fireEvent.change(await screen.findByRole("combobox", { name: "동기화 위치" }), { target: { value: "lan_peer" } });
+			const pick = await screen.findByRole("combobox", { name: "동기화할 PC" });
+			expect(within(pick).queryByText(/Chat PC/)).toBeNull();
+			expect(configure).not.toHaveBeenCalled();
+			await fireEvent.change(pick, { target: { value: "studio" } });
+			await waitFor(() => expect(info).toHaveBeenCalledWith("studio"));
+			await waitFor(() => expect(configure).toHaveBeenCalledWith(expect.objectContaining({ targetKind: "lan_peer", lanPeerId: "studio", lanTargetKey: `lan_peer:${"a".repeat(64)}:box-1` })));
 			expect(await screen.findByRole("button", { name: /^암호/ })).toBeInTheDocument();
 		});
 

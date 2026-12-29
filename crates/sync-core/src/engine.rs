@@ -221,7 +221,7 @@ async fn read_entry(target: &dyn SyncTarget, entry: &RemoteEntry, max: usize) ->
     };
     if entry.size != bytes.len() as u64
         || bytes.len() > max
-        || (target.kind() == "folder" && sha(&bytes) != entry.version_tag)
+        || (matches!(target.kind(), "folder" | "lan_peer") && sha(&bytes) != entry.version_tag)
     {
         return Err(REMOTE);
     }

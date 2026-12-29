@@ -1,5 +1,9 @@
 mod client;
 mod files;
+#[cfg(test)]
+mod lan_sync_tests;
+pub(crate) mod lan_target;
+mod mdns;
 mod network;
 #[cfg(test)]
 mod remote_tests;
@@ -85,9 +89,15 @@ impl LinkSecretStore for SecretStoreAdapter {
     }
 }
 
+fn new_mailbox_id() -> String {
+    Uuid::new_v4().to_string()
+}
+
 #[derive(Serialize, Deserialize, Clone)]
 struct HostState {
     tls_key_secret_ref: String,
+    #[serde(default = "new_mailbox_id")]
+    mailbox_id: String,
     host_name: String,
     fixed_port: u16,
     fixed_view_port: u16,
@@ -100,6 +110,7 @@ impl Default for HostState {
     fn default() -> Self {
         Self {
             tls_key_secret_ref: Uuid::new_v4().to_string(),
+            mailbox_id: new_mailbox_id(),
             host_name: "Sandcastle".into(),
             fixed_port: 37912,
             fixed_view_port: 37913,
@@ -215,6 +226,7 @@ struct Host {
     db: Option<story_core::StoryDbActor>,
     events: stream::Events,
     transfers: Option<Arc<transfer::Transfers>>,
+    mailbox: Option<Arc<lan_target::LanMailbox>>,
     dir: PathBuf,
     state: HostState,
     spki: [u8; 32],
@@ -309,6 +321,7 @@ pub(crate) struct DeviceLinkManager {
     events: stream::Events,
     db: std::sync::OnceLock<story_core::StoryDbActor>,
     transfers: std::sync::OnceLock<Arc<transfer::Transfers>>,
+    mailbox: std::sync::OnceLock<Arc<lan_target::LanMailbox>>,
     dir: PathBuf,
     secrets: SecretStoreAdapter,
     control: tokio::sync::Mutex<Control>,
@@ -321,9 +334,34 @@ impl DeviceLinkManager {
             events: tokio::sync::broadcast::channel(256).0,
             db: Default::default(),
             transfers: Default::default(),
+            mailbox: Default::default(),
             secrets: SecretStoreAdapter(secrets),
             control: Default::default(),
         }
+    }
+
+    fn load_or_persist_host_state(&self) -> Result<HostState> {
+        let path = self.dir.join(STATE_FILE);
+        let needs_persist = match fs::read(&path) {
+            Ok(bytes) => serde_json::from_slice::<serde_json::Value>(&bytes)
+                .ok()
+                .and_then(|v| v.get("mailbox_id").and_then(serde_json::Value::as_str).map(str::to_owned))
+                .is_none_or(|s| s.trim().is_empty()),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => true,
+            Err(e) => return Err(e.into()),
+        };
+        let mut state: HostState = read(&self.dir, STATE_FILE)?;
+        if state.mailbox_id.trim().is_empty() {
+            state.mailbox_id = new_mailbox_id();
+        }
+        if needs_persist {
+            save(&self.dir, STATE_FILE, &state)?;
+        }
+        Ok(state)
+    }
+
+    pub(crate) async fn discover_lan(&self) -> Vec<LinkDiscoveredHostV1> {
+        mdns::discover_lan_hosts(Duration::from_millis(1200)).await
     }
 
     async fn control(&self) -> Result<tokio::sync::MutexGuard<'_, Control>> {
@@ -384,6 +422,9 @@ impl DeviceLinkManager {
             }
         }
         let mut state: HostState = read(&self.dir, STATE_FILE)?;
+        if state.mailbox_id.trim().is_empty() {
+            state.mailbox_id = new_mailbox_id();
+        }
         state.host_name = input.host_name.trim().to_owned();
         state.fixed_port = input.fixed_port;
         state.fixed_view_port = input.fixed_view_port;
@@ -399,6 +440,12 @@ impl DeviceLinkManager {
             &strings(&state.last_bind_addrs),
         )?;
         let tls = id.server_config()?;
+        let mdns_ad = state.last_bind_addrs.iter().any(|ip| !ip.is_loopback()).then(|| mdns::MdnsAdvertisement {
+            host_name: state.host_name.clone(),
+            addresses: state.last_bind_addrs.clone(),
+            port: state.fixed_port,
+            spki_prefix: identity::encode_spki_hex(&id.spki_sha256).chars().take(16).collect(),
+        });
         use tauri::Manager;
         let staging = match &app {
             Some(handle) => handle.path().app_cache_dir().map_err(|_| Error::Local("LINK_STORAGE_ERROR"))?,
@@ -413,6 +460,7 @@ impl DeviceLinkManager {
             events: self.events.clone(),
             dir: self.dir.clone(),
             transfers: self.transfers.get().cloned(),
+            mailbox: self.mailbox.get().cloned(),
             state,
             spki: id.spki_sha256,
             pairing: PairingManager::new(),
@@ -421,10 +469,13 @@ impl DeviceLinkManager {
             stopped: false,
         }));
         let (shutdown, _) = watch::channel(());
-        let tasks = listeners
+        let mut tasks: Vec<JoinHandle<()>> = listeners
             .into_iter()
             .map(|(tcp, view)| server::serve(tcp, view, tls.clone(), host.clone(), shutdown.subscribe()))
             .collect();
+        if let Some(ad) = mdns_ad {
+            tasks.push(mdns::spawn_responder(ad, shutdown.subscribe()));
+        }
         control.running = Some(Running { host, shutdown, tasks });
         Ok(())
     }
@@ -510,6 +561,7 @@ impl DeviceLinkManager {
             pairing_id: info.pairing_id,
             qr_uri,
             browser_urls,
+            browser_code: info.browser_code,
             manual_spake2_code: info.manual_spake2_code,
             expires_at_ms: info.expires_at_ms.to_string(),
         })

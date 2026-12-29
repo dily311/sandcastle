@@ -346,7 +346,7 @@ async function parseErrorResponse(response: Response, fallbackCode: string): Pro
 }
 
 export async function submitBrowserPair(
-	input: { pairingId: string; browserBootstrapCode: string; clientName?: string },
+	input: { pairingId?: string; code: string; clientName?: string },
 	fetchImpl: typeof fetch = fetch,
 ): Promise<BrowserPairStartResult> {
 	const response = await fetchImpl("/link/v1/browser/pair", {
@@ -354,8 +354,8 @@ export async function submitBrowserPair(
 		credentials: "same-origin",
 		headers: { "Content-Type": "application/json" },
 		body: JSON.stringify({
-			pairingId: input.pairingId,
-			browserBootstrapCode: input.browserBootstrapCode,
+			...(input.pairingId?.trim() ? { pairingId: input.pairingId.trim() } : {}),
+			code: input.code.trim(),
 			...(input.clientName?.trim() ? { clientName: input.clientName.trim() } : {}),
 		}),
 	});

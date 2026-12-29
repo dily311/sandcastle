@@ -1,5 +1,5 @@
 <script lang="ts">
-	import type { SyncConflictActionV1 as Action, SyncMergeRecordV1_Serialize as Conflict, SyncOAuthStartResultV1 as Login, SyncStatusV1_Serialize as Status, SyncTargetKindV1 as Target } from "$/lib/bindings";
+	import type { LinkRemoteHostV1 as LanHost, SyncConflictActionV1 as Action, SyncMergeRecordV1_Serialize as Conflict, SyncOAuthStartResultV1 as Login, SyncStatusV1_Serialize as Status, SyncTargetKindV1 as Target } from "$/lib/bindings";
 	import { useApp } from "$/app/state.svelte";
 	import { explain } from "$/i18n/errors";
 	import { language, t } from "$/i18n/index.svelte";
@@ -33,6 +33,10 @@
 	let login = $state.raw<Login | null>(null);
 	/** The folder is empty: this device would be the first one there. */
 	let asking = $state(false);
+	/** Paired PCs whose role may read and write the LAN mailbox. */
+	let lanHosts = $state.raw<LanHost[]>([]);
+	let lanBusy = $state(false);
+	const lanHost = $derived(lanHosts.find(host => host.hostId === status?.lanPeerId));
 
 	const run = $derived(tasks.snapshot?.tasks.filter(task => task.taskType.startsWith("sync")).reduce<NonNullable<typeof tasks.snapshot>["tasks"][number] | undefined>((a, b) => (!a || BigInt(b.createdAtMs) > BigInt(a.createdAtMs) ? b : a), undefined));
 	const running = $derived(run?.status === "pending" || run?.status === "running");
@@ -60,7 +64,29 @@
 			showError(t("error.load"), error);
 		}
 	}
-	async function configure(targetKind: Target, more: { passphrase?: string; clearDriveToken?: boolean } = {}) {
+	async function loadLanHosts() {
+		try {
+			lanHosts = (await commands.deviceLinkStatusV1()).hosts.filter(host => host.role !== "chat");
+		} catch {
+			lanHosts = [];
+		}
+	}
+	$effect(() => {
+		if (target === "lan_peer") void loadLanHosts();
+	});
+	async function pickLanHost(hostId: string) {
+		if (lanBusy || !hostId) return;
+		lanBusy = true;
+		try {
+			const info = await commands.deviceLinkLanSyncInfoV1(hostId);
+			await configure("lan_peer", { lanPeerId: hostId, lanTargetKey: info.targetKey });
+		} catch (error) {
+			showError(t("error.save"), error);
+		} finally {
+			lanBusy = false;
+		}
+	}
+	async function configure(targetKind: Target, more: { passphrase?: string; clearDriveToken?: boolean; lanPeerId?: string; lanTargetKey?: string } = {}) {
 		try {
 			status = await commands.syncConfigureV1({ targetKind, folderPath: path || null, driveClientId: clientId.trim() || null, driveAccountHint: status?.driveAccountHint, ...more });
 			passphrase = "";
@@ -74,7 +100,7 @@
 	/** A place is saved once it can be found: a folder with its path, a drive with its client. */
 	function pick(kind: Target) {
 		picked = kind;
-		if (kind === "none" || (kind === "folder" && whole) || (kind === "google_drive" && clientId.trim())) void configure(kind);
+		if (kind === "none" || (kind === "folder" && whole) || (kind === "google_drive" && clientId.trim()) || (kind === "lan_peer" && status?.lanPeerId && status.lanTargetKey)) void configure(kind);
 	}
 	async function sync(allowInitializeRemote = false) {
 		asking = false;
@@ -106,13 +132,13 @@
 		}
 		await load();
 	}
-	const ready = $derived(status && (status.targetKind === "folder" ? !!status.folderPath : status.targetKind === "google_drive" ? status.hasDriveToken : false) && status.hasPassphrase);
+	const ready = $derived(status && (status.targetKind === "folder" ? !!status.folderPath : status.targetKind === "google_drive" ? status.hasDriveToken : status.targetKind === "lan_peer" ? !!status.lanPeerId && !!status.lanTargetKey : false) && status.hasPassphrase);
 </script>
 
 <Section title={t("settings.sync")}>
 	{#if status}
 		<Group>
-			<Row label={t("sync.where")}><Select label={t("sync.where")} value={target} options={(["none", "folder", "google_drive"] as const).map(value => ({ value, label: t(`sync.${value}`) }))} onchange={pick} /></Row>
+			<Row label={t("sync.where")}><Select label={t("sync.where")} value={target} options={(["none", "folder", "google_drive", "lan_peer"] as const).map(value => ({ value, label: t(`sync.${value}`) }))} onchange={pick} /></Row>
 			{#if target === "folder"}
 				<div class="field"><TextField label={t("sync.folderPath")} placeholder={"D:\\Sync\\Sandcastle"} bind:value={folder} onchange={() => whole && configure("folder")} />{#if !whole}<p class={path ? "wrong" : undefined} role="status">{t(path ? "sync.folderWhole" : "sync.folderNeeded")}</p>{/if}<p>{t("sync.folderHelp")}</p></div>
 			{:else if target === "google_drive"}
@@ -127,6 +153,18 @@
 						{#if login}<p>{t("sync.openLink")} <a href={login.authUrl} target="_blank" rel="noreferrer">{t("sync.link")}</a></p>{/if}
 					{/if}
 				</div>
+			{:else if target === "lan_peer"}
+				{#if lanHosts.length}
+					<Row label={t("sync.lanHost")}>
+						<Select
+							label={t("sync.lanHost")}
+							value={lanHost?.hostId ?? ""}
+							options={[...(lanHost ? [] : [{ value: "", label: t("sync.lanPick") }]), ...lanHosts.map(host => ({ value: host.hostId, label: `${host.hostName} · ${host.addresses[0] ?? ""}` }))]}
+							onchange={pickLanHost}
+						/>
+					</Row>
+				{/if}
+				<div class="field"><p>{t("sync.lanHelp")}</p>{#if !lanHosts.length}<p role="status">{t("sync.lanNoHosts")}</p>{/if}</div>
 			{/if}
 			{#if saved && target !== "none"}
 				<Row label={t("data.lock")} help={t(status.hasPassphrase ? "sync.hasPassphrase" : "sync.passphraseHelp")}><Button onclick={() => ((passphrase = ""), (locking = true))}>{t(status.hasPassphrase ? "sync.changePassphrase" : "sync.usePassphrase")}</Button></Row>

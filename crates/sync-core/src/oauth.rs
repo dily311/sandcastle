@@ -350,6 +350,8 @@ impl OAuthSessionManager {
             folder_path: None,
             drive_client_id: Some(session.client_id),
             drive_account_hint: None,
+            lan_peer_id: None,
+            lan_target_key: None,
             passphrase: None,
             drive_token_json: Some(token_json),
             clear_passphrase: None,

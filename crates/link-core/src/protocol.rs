@@ -148,8 +148,9 @@ pub enum BrowserPairStatus {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct BrowserPairRequest {
-    pub pairing_id: String,
-    pub browser_bootstrap_code: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pairing_id: Option<String>,
+    pub code: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub client_name: Option<String>,
 }
@@ -313,6 +314,34 @@ pub struct AppSettingsSubset {
     pub delete_permanently: bool,
     pub default_profile_id: Option<String>,
     pub default_model: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct LanSyncInfoResponse {
+    pub mailbox_id: String,
+    pub host_spki_sha256: String,
+    pub target_key: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct LanSyncEntry {
+    pub name: String,
+    pub size: u64,
+    pub version_tag: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct LanSyncListResponse {
+    pub entries: Vec<LanSyncEntry>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct LanSyncPutResponse {
+    pub version_tag: String,
 }
 
 #[cfg(test)]

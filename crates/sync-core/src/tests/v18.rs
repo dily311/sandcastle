@@ -806,7 +806,7 @@ async fn v3_design_schema_18_upgrades_to_19_keeping_global_user_script_separate_
     .unwrap();
     assert!(old.drain_and_close(std::time::Duration::from_secs(5)).await);
 
-    let db = test_db(dir.path());
+    let db = open_at(dir.path(), 19);
     db.execute_write(|tx| {
         let ver: i64 = tx.query_row(
             "SELECT schema_version FROM story_meta WHERE id=1",

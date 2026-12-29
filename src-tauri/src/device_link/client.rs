@@ -160,6 +160,29 @@ impl DeviceLinkManager {
         Ok(())
     }
 
+    /// Re-points a saved host at new addresses (DHCP change, Tailscale) without
+    /// touching its SPKI pin or token, so no re-pairing is needed.
+    pub(crate) async fn update_host_addresses(&self, input: LinkUpdateHostAddressesV1) -> Result<LinkRemoteHostV1> {
+        let addresses = network::saved_host_addresses(&input.addresses)?;
+        if input.port == Some(0) {
+            return Err(Error::Local("LINK_INVALID_INPUT"));
+        }
+        let _guard = self.control().await?;
+        let mut clients: Clients = read(&self.dir, CLIENTS_FILE)?;
+        let host = clients
+            .hosts
+            .iter_mut()
+            .find(|h| h.host_id == input.host_id)
+            .ok_or(Error::Local("LINK_HOST_NOT_FOUND"))?;
+        host.addresses = addresses;
+        if let Some(port) = input.port {
+            host.port = port;
+        }
+        let updated = host.clone();
+        save(&self.dir, CLIENTS_FILE, &clients)?;
+        Ok(updated.into())
+    }
+
     pub(super) async fn credentials(&self, id: &str) -> Result<(SavedRemoteHost, String)> {
         let (host, token) = {
             let _guard = self.control().await?;

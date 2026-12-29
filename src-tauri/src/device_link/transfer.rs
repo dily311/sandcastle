@@ -77,6 +77,7 @@ impl DeviceLinkManager {
             dir.cleanup_stale_transfer_files()?;
             Ok(Arc::new(dir))
         };
+        let data_dir = store.data_dir.clone();
         let transfers = Arc::new(Transfers {
             inbox: prepare(true)?,
             outbox: prepare(false)?,
@@ -84,6 +85,7 @@ impl DeviceLinkManager {
             engine,
             sessions: Default::default(),
         });
+        let _ = self.init_mailbox(cache, &data_dir);
         let weak = Arc::downgrade(&transfers);
         self.transfers.set(transfers).map_err(|_| CONFLICT)?;
         tokio::spawn(async move {

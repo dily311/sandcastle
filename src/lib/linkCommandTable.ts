@@ -206,6 +206,7 @@ export const linkCommandTable = {
 	deviceLinkPairManualV1: { cmd: "device_link_pair_manual_v1", args: ["input"], policy: "host_only" },
 	deviceLinkForgetHostV1: { cmd: "device_link_forget_host_v1", args: ["hostId"], policy: "host_only" },
 	deviceLinkPingHostV1: { cmd: "device_link_ping_host_v1", args: ["hostId"], policy: "host_only" },
+	deviceLinkUpdateHostAddressesV1: { cmd: "device_link_update_host_addresses_v1", args: ["input"], policy: "host_only" },
 	deviceLinkTransferStatusV1: { cmd: "device_link_transfer_status_v1", args: [], policy: "host_only" },
 	deviceLinkStartDownloadTransferV1: { cmd: "device_link_start_download_transfer_v1", args: ["input"], policy: "host_only" },
 	deviceLinkStartUploadTransferV1: { cmd: "device_link_start_upload_transfer_v1", args: ["hostId"], policy: "host_only" },
@@ -226,5 +227,8 @@ export const linkCommandTable = {
 	deviceLinkRpcCallV1: { cmd: "device_link_rpc_call_v1", args: ["hostId", "command", "argsJson"], policy: "host_only" },
 	deviceLinkConnectRemoteV1: { cmd: "device_link_connect_remote_v1", args: ["hostId"], policy: "host_only" },
 	deviceLinkDisconnectRemoteV1: { cmd: "device_link_disconnect_remote_v1", args: [], policy: "host_only" },
+	deviceLinkDiscoverLanV1: { cmd: "device_link_discover_lan_v1", args: [], policy: "host_only" },
+	deviceLinkLanSyncInfoV1: { cmd: "device_link_lan_sync_info_v1", args: ["hostId"], policy: "host_only" },
+	deviceLinkHostMailboxPathV1: { cmd: "device_link_host_mailbox_path_v1", args: [], policy: "host_only" },
 	sendScheduledReplyV1: { cmd: "send_scheduled_reply_v1", args: ["input"], policy: "chat" },
 } as const satisfies Record<keyof typeof commands, { cmd: string; args: readonly string[]; policy: "host_only" | "manage" | "chat" | "local_on_client" }>;

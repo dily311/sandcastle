@@ -257,6 +257,7 @@ export const commands = {
 	deviceLinkPairManualV1: (input: LinkManualPairV1, options?: InvokeOptions) => __TAURI_INVOKE<LinkRemoteHostV1>("device_link_pair_manual_v1", { input }, options),
 	deviceLinkForgetHostV1: (hostId: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("device_link_forget_host_v1", { hostId }, options),
 	deviceLinkPingHostV1: (hostId: string, options?: InvokeOptions) => __TAURI_INVOKE<LinkPingV1>("device_link_ping_host_v1", { hostId }, options),
+	deviceLinkUpdateHostAddressesV1: (input: LinkUpdateHostAddressesV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<LinkRemoteHostV1>("device_link_update_host_addresses_v1", { input }, options),
 	deviceLinkTransferStatusV1: (options?: InvokeOptions) => __TAURI_INVOKE<LinkTransferV1_Serialize[]>("device_link_transfer_status_v1", undefined, options),
 	deviceLinkStartDownloadTransferV1: (input: LinkDownloadV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<string>("device_link_start_download_transfer_v1", { input }, options),
 	deviceLinkStartUploadTransferV1: (hostId: string, options?: InvokeOptions) => __TAURI_INVOKE<string>("device_link_start_upload_transfer_v1", { hostId }, options),
@@ -277,6 +278,9 @@ export const commands = {
 	deviceLinkRpcCallV1: (hostId: string, command: string, argsJson: string, options?: InvokeOptions) => __TAURI_INVOKE<LinkRpcValueV1>("device_link_rpc_call_v1", { hostId, command, argsJson }, options),
 	deviceLinkConnectRemoteV1: (hostId: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("device_link_connect_remote_v1", { hostId }, options),
 	deviceLinkDisconnectRemoteV1: (options?: InvokeOptions) => __TAURI_INVOKE<null>("device_link_disconnect_remote_v1", undefined, options),
+	deviceLinkDiscoverLanV1: (options?: InvokeOptions) => __TAURI_INVOKE<LinkDiscoveredHostV1[]>("device_link_discover_lan_v1", undefined, options),
+	deviceLinkLanSyncInfoV1: (hostId: string, options?: InvokeOptions) => __TAURI_INVOKE<LinkLanSyncInfoV1>("device_link_lan_sync_info_v1", { hostId }, options),
+	deviceLinkHostMailboxPathV1: (options?: InvokeOptions) => __TAURI_INVOKE<LinkHostMailboxV1>("device_link_host_mailbox_path_v1", undefined, options),
 	sendScheduledReplyV1: (input: ScheduledReplyInputV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<null>("send_scheduled_reply_v1", { input }, options),
 };
 
@@ -1937,6 +1941,13 @@ export type LinkBrowserApprovalV1 = {
 	expiresAtMs: string,
 };
 
+export type LinkDiscoveredHostV1 = {
+	hostName: string,
+	addresses: string[],
+	port: number,
+	spkiPrefix: string,
+};
+
 export type LinkDownloadV1 = LinkDownloadV1_Serialize | LinkDownloadV1_Deserialize;
 
 export type LinkDownloadV1_Deserialize = {
@@ -1955,6 +1966,17 @@ export type LinkDownloadV1_Serialize = {
 	transferSecrets: boolean,
 };
 
+export type LinkHostMailboxV1 = {
+	mailboxPath: string,
+	mailboxId: string,
+};
+
+export type LinkLanSyncInfoV1 = {
+	mailboxId: string,
+	hostSpkiSha256: string,
+	targetKey: string,
+};
+
 export type LinkManualPairV1 = {
 	address: string,
 	port: number,
@@ -1967,6 +1989,7 @@ export type LinkPairingV1 = {
 	pairingId: string,
 	qrUri: string,
 	browserUrls: string[],
+	browserCode: string,
 	manualSpake2Code: string,
 	expiresAtMs: string,
 };
@@ -2118,6 +2141,20 @@ export type LinkTransferV1_Serialize = {
 	blobs: number,
 	pendingSecrets: LinkPendingSecretsV1 | null,
 	error: string | null,
+};
+
+export type LinkUpdateHostAddressesV1 = LinkUpdateHostAddressesV1_Serialize | LinkUpdateHostAddressesV1_Deserialize;
+
+export type LinkUpdateHostAddressesV1_Deserialize = {
+	hostId: string,
+	addresses: string[],
+	port?: number | null,
+};
+
+export type LinkUpdateHostAddressesV1_Serialize = {
+	hostId: string,
+	addresses: string[],
+	port: number | null,
 };
 
 export type ListSortV1 = "name" | 
@@ -4498,6 +4535,8 @@ export type SyncConfigureInputV1_Deserialize = {
 	folderPath?: string | null,
 	driveClientId?: string | null,
 	driveAccountHint?: string | null,
+	lanPeerId?: string | null,
+	lanTargetKey?: string | null,
 	/**  Optional E2EE passphrase (stored ONLY in OS SecretStore; omitted = keep existing). */
 	passphrase?: string | null,
 	/**  Optional Google Drive OAuth token JSON (stored ONLY in OS SecretStore; omitted = keep existing). */
@@ -4511,6 +4550,8 @@ export type SyncConfigureInputV1_Serialize = {
 	folderPath: string | null,
 	driveClientId: string | null,
 	driveAccountHint: string | null,
+	lanPeerId?: string,
+	lanTargetKey?: string,
 	/**  Optional E2EE passphrase (stored ONLY in OS SecretStore; omitted = keep existing). */
 	passphrase: string | null,
 	/**  Optional Google Drive OAuth token JSON (stored ONLY in OS SecretStore; omitted = keep existing). */
@@ -4700,6 +4741,8 @@ export type SyncStatusV1_Deserialize = {
 	folderPath?: string | null,
 	driveClientId?: string | null,
 	driveAccountHint?: string | null,
+	lanPeerId?: string | null,
+	lanTargetKey?: string | null,
 	hasPassphrase: boolean,
 	hasDriveToken: boolean,
 	keyFingerprint?: string | null,
@@ -4717,6 +4760,8 @@ export type SyncStatusV1_Serialize = {
 	folderPath: string | null,
 	driveClientId: string | null,
 	driveAccountHint: string | null,
+	lanPeerId?: string,
+	lanTargetKey?: string,
 	hasPassphrase: boolean,
 	hasDriveToken: boolean,
 	keyFingerprint: string | null,
@@ -4728,7 +4773,7 @@ export type SyncStatusV1_Serialize = {
 	unresolvedConflictCount: number,
 };
 
-export type SyncTargetKindV1 = "none" | "folder" | "google_drive";
+export type SyncTargetKindV1 = "none" | "folder" | "google_drive" | "lan_peer";
 
 export type TaskErrorV1 = {
 	code: string,

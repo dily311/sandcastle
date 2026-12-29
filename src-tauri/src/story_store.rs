@@ -80,6 +80,7 @@ pub struct StoryStore {
     pub secrets: Arc<dyn SecretStore>,
     pub settings: Arc<crate::app_settings::AppSettingsService>,
     pub(crate) tasks: Arc<OnceLock<Weak<TaskManager>>>,
+    pub(crate) device_link: Arc<OnceLock<Arc<crate::device_link::DeviceLinkManager>>>,
     /// The last `local_visibility_state.visibility_epoch` this process saw committed. Never goes back.
     pub(crate) visibility_epoch: Arc<std::sync::atomic::AtomicI64>,
     /// The epoch each running task was admitted under, for what its progress may show.
@@ -166,6 +167,7 @@ impl StoryStore {
             secrets: Arc::new(PlatformSecretStore::new(dir)),
             settings,
             tasks: Arc::default(),
+            device_link: Arc::default(),
             visibility_epoch: Arc::new(std::sync::atomic::AtomicI64::new(1)),
             task_epochs: Arc::default(),
         })
@@ -296,7 +298,7 @@ mod tests {
             db.execute_read(|tx| Ok(tx.query_row("SELECT schema_version FROM story_meta", [], |r| r.get::<_, i64>(0))?))
                 .await
                 .unwrap(),
-            19
+            20
         );
         let (entered, waiting) = tokio::sync::oneshot::channel();
         let (release, blocked) = std::sync::mpsc::channel();
@@ -356,6 +358,8 @@ async fn standalone_and_combined_migration_backups() {
         (16, 17),
         (17, 18),
         (18, 19),
+        (18, 20),
+        (19, 20),
     ] {
         let dir = tempfile::tempdir().unwrap();
         let open = |n| StoryDbActor::open_file(dir.path().join("story.db"), sync_core::migrations().into_iter().take(n).collect()).unwrap();

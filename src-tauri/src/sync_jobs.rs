@@ -136,10 +136,22 @@ impl SyncRunExecutor {
         cfg.ensure_ready()?;
         let mode = ipc::phase1_commands::encode(spec.mode).map_err(|_| s::INVALID)?;
         let dispatch = async { ctx.authorize_dispatch().await.map(|_| ()).map_err(|e| Domain(e.code())) };
-        let prepared = tokio::select! {
-            biased;
-            _=ctx.cancel_token().cancelled()=>return Ok(ExecutorOutcome::Cancelled),
-            out=engine::prepare(&context,&cfg,&mode,spec.allow_initialize_remote,dispatch)=>out?,
+        let prepared = if cfg.target_kind == "lan_peer" {
+            let dl = store.device_link.get().ok_or(Domain("SYNC_REMOTE_ERROR"))?;
+            let peer_id = cfg.lan_peer_id.as_deref().ok_or(Domain("SYNC_NOT_CONFIGURED"))?;
+            let target_key = cfg.lan_target_key.as_deref().ok_or(Domain("SYNC_NOT_CONFIGURED"))?;
+            let target = dl.lan_peer_target(peer_id, target_key).await.map_err(|_| Domain("SYNC_REMOTE_ERROR"))?;
+            tokio::select! {
+                biased;
+                _=ctx.cancel_token().cancelled()=>return Ok(ExecutorOutcome::Cancelled),
+                out=engine::prepare_with_target(&context,&cfg,&target,&mode,spec.allow_initialize_remote,dispatch)=>out?,
+            }
+        } else {
+            tokio::select! {
+                biased;
+                _=ctx.cancel_token().cancelled()=>return Ok(ExecutorOutcome::Cancelled),
+                out=engine::prepare(&context,&cfg,&mode,spec.allow_initialize_remote,dispatch)=>out?,
+            }
         };
         ctx.hit_failpoint("before_sync_finalize");
         let _guard = store.coordinator.lock(&task.id).await;

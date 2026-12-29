@@ -9,6 +9,12 @@ pub const SYNC_BACKUP_MIGRATION: SchemaMigration = SchemaMigration {
     name: "0008_sync_backup_v1",
     sql: include_str!("../0008_sync_backup_v1.sql"),
 };
+pub const LAN_PEER_SYNC_MIGRATION: SchemaMigration = SchemaMigration {
+    needs_fk_rebuild: true,
+    id: 20,
+    name: "0020_lan_peer_sync_v1",
+    sql: include_str!("../0020_lan_peer_sync_v1.sql"),
+};
 pub const MAX_FORK_CHAIN_DEPTH: usize = 64;
 pub fn sync_v8_installed(tx: &Transaction<'_>) -> Result<bool> {
     Ok(tx

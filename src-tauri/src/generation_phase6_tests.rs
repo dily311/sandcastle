@@ -111,7 +111,7 @@ async fn replacement_fences_old_resumes_and_rehydrates_generation_after_restart(
     )
     .await
     .unwrap();
-    assert_eq!(output.schema_version, 19);
+    assert_eq!(output.schema_version, 20);
     let mut input = BackupRestoreInputV1 {
         source_path: path,
         passphrase: None,
@@ -299,6 +299,8 @@ fn folder(path: &std::path::Path) -> SyncConfigureInputV1 {
         passphrase: Some("sync-fixture-only".into()),
         drive_client_id: None,
         drive_account_hint: None,
+        lan_peer_id: None,
+        lan_target_key: None,
         drive_token_json: None,
         clear_passphrase: None,
         clear_drive_token: None,

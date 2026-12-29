@@ -21,8 +21,10 @@
 	import TextField from "$/ui/TextField.svelte";
 	import { ago } from "$/ui/time";
 	import Group from "./Group.svelte";
+	import LanDiscovery from "./LanDiscovery.svelte";
 	import PairDialog from "./PairDialog.svelte";
 	import Row from "./Row.svelte";
+	import SavedHostAddresses from "./SavedHostAddresses.svelte";
 	import Section from "./Section.svelte";
 	import TransferDialog from "./TransferDialog.svelte";
 	import { formatBytes, formatCountdown, isCancellableStage, isTerminalStage, progressPercent } from "./transferFormat";
@@ -70,6 +72,10 @@
 	// Per-host ping results
 	let pingResults = $state<Record<string, LinkPingV1>>({});
 	let pingingHostId = $state<string | null>(null);
+	let editingHostId = $state<string | null>(null);
+
+	/** This PC's sync folder is the Device Link mailbox, so LAN peers sync through it. */
+	let lanHub = $state<{ mailboxPath: string; active: boolean } | null>(null);
 
 	const roleOptions = $derived(ROLES.map(value => ({ value, label: t(`link.role.${value}`) })));
 	const restoreModeOptions = $derived<{ value: BackupRestoreModeV1; label: string }[]>([
@@ -138,8 +144,43 @@
 		}
 	}
 
+	async function loadLanHub() {
+		try {
+			const [mailbox, sync] = await Promise.all([commands.deviceLinkHostMailboxPathV1(), commands.syncGetStatusV1()]);
+			lanHub = { mailboxPath: mailbox.mailboxPath, active: sync.targetKind === "folder" && sync.folderPath === mailbox.mailboxPath };
+		} catch {
+			lanHub = null;
+		}
+	}
+
+	async function useLanHub() {
+		if (busy || !lanHub) return;
+		busy = "lanHub";
+		try {
+			await commands.syncConfigureV1({ targetKind: "folder", folderPath: lanHub.mailboxPath });
+			showInfo(t("link.lanHubDone"));
+			await loadLanHub();
+		} catch (error) {
+			showError(t("error.save"), error);
+		} finally {
+			busy = null;
+		}
+	}
+
+	function fillManual(address: string, port: number) {
+		manualAddress = address;
+		manualPort = String(port);
+	}
+
+	async function hostAddressesSaved() {
+		editingHostId = null;
+		await load(true);
+	}
+
 	$effect(() => {
-		if (!isRemote) void load();
+		if (isRemote) return;
+		void load();
+		void loadLanHub();
 	});
 
 	// Poll status while host is running or transfers are active so approvals and progress appear automatically.
@@ -706,6 +747,16 @@
 				/>
 			</Row>
 
+			{#if lanHub}
+				<Row label={t("link.lanHubTitle")} help={t("link.lanHubHelp")}>
+					{#if lanHub.active}
+						<span class="badge ok">{t("link.lanHubActive")}</span>
+					{:else}
+						<Button disabled={busy !== null} onclick={useLanHub}>{t("link.lanHubUse")}</Button>
+					{/if}
+				</Row>
+			{/if}
+
 			<p class="tailscale">{t("link.tailscaleHint")}</p>
 		</Group>
 
@@ -801,6 +852,8 @@
 					<Button type="submit" disabled={!canPairManual || busy !== null}>{t("link.pairManualSubmit")}</Button>
 				</div>
 			</form>
+
+			<LanDiscovery hosts={status.hosts} disabled={busy !== null} onapplied={() => load(true)} onfill={fillManual} />
 		</Group>
 
 		<Group title={t("link.hostsTitle")}>
@@ -831,11 +884,21 @@
 									{busy === `connect:${host.hostId}` ? t("link.remote.connecting") : t("link.remote.connectChat")}
 								</Button>
 								<Button disabled={busy !== null} onclick={() => (transferHost = host)}>{t("link.transfer.open")}</Button>
+								<Button
+									disabled={busy !== null}
+									aria-expanded={editingHostId === host.hostId}
+									onclick={() => (editingHostId = editingHostId === host.hostId ? null : host.hostId)}
+								>
+									{t("link.editAddresses")}
+								</Button>
 								<Button disabled={pingingHostId !== null || busy !== null} onclick={() => pingHost(host)}>
 									{pingingHostId === host.hostId ? t("link.pinging") : t("link.ping")}
 								</Button>
 								<Button look="danger" disabled={busy !== null} onclick={() => forgetHost(host)}>{t("link.forget")}</Button>
 							</div>
+							{#if editingHostId === host.hostId}
+								<SavedHostAddresses {host} onsaved={hostAddressesSaved} oncancel={() => (editingHostId = null)} />
+							{/if}
 						</li>
 					{/each}
 				</ul>

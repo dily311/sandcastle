@@ -310,6 +310,10 @@ export function createMockTransport(initial: MockFixtures = {}) {
 		deviceLinkRpcCallV1: linkUnavailable,
 		deviceLinkConnectRemoteV1: linkUnavailable,
 		deviceLinkDisconnectRemoteV1: linkUnavailable,
+		deviceLinkDiscoverLanV1: async () => [],
+		deviceLinkLanSyncInfoV1: linkUnavailable,
+		deviceLinkHostMailboxPathV1: linkUnavailable,
+		deviceLinkUpdateHostAddressesV1: linkUnavailable,
 		sendScheduledReplyV1: async input => {
 			requireStoryReady();
 			const story = phase1State.getStory(input.storyId);

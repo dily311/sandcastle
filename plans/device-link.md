@@ -127,8 +127,9 @@
 | 6 | 호스트가 `clientMac` 검증과 세션 소비를 원자적으로 수행한 **이후에만** 32B `link_token` 발급 |
 
 - **경로 3 — 일반 모바일/PC 브라우저 접속 (`POST /link/v1/browser/pair`)**:
-  - 브라우저 QR URL은 **`https://<IP>:<port>/#p=<pairingId>.<browserBootstrapCode>`** 형식(`#fragment`는 서버·로그·`Referer`에 전송되지 않으며, JS가 읽은 즉시 `history.replaceState`로 제거).
-  - `browserBootstrapCode`는 브라우저 전용 일회용 부트스트랩 자격증명으로 앱 Bearer 엔드포인트에서는 거부된다.
+  - **모바일 브라우저(카메라 있음)**: QR URL **`https://<IP>:<port>/#p=<pairingId>.<browserBootstrapCode>`** 형식(`#fragment`는 서버·로그·`Referer`에 전송되지 않으며, JS가 읽은 즉시 `history.replaceState`로 제거).
+  - **PC 브라우저(카메라 없음)**: 사용자가 짧은 주소(`https://<IP>:<port>/`)만 열고 호스트 `PairDialog`에 표시되는 **브라우저 전용 6자리 숫자 코드(`browserCode`)**만 입력해 페어링 요청 가능(호스트당 동시 활성 세션이 최대 1개이므로 `pairingId` 생략 허용, 세션당 5회 원자적 시도 예산 공유).
+  - `browserBootstrapCode` 및 `browserCode`는 브라우저 전용 자격증명으로 서버에서 용도를 엄격히 분리해 앱 Bearer 엔드포인트(`/link/v1/pair`, `/link/v1/pair/start`)에서는 거부된다.
   - **TOFU 한계 명시 & 호스트 승인 모달**: 자체 서명 인증서 브라우저의 최초 방문은 능동 LAN MITM을 브라우저 내에서 탐지할 수 없으므로, 페어링 완료 전 **호스트 화면에 승인 모달(User-Agent + IP 표시)**을 띄워 명시 승인하도록 하고 **Tailscale HTTPS(`tailscale cert`)**를 권장한다.
 
 ### 3.4 브라우저 인증·CSRF·`fetch()` SSE·Origin/Host 방어 (P1-2)
@@ -273,6 +274,7 @@
 - **호스트 화면 (PC)**: 연결 허용 스위치(기본 OFF), 인터페이스/IP 선택(공용망 차단), 허용 범위(`대화 전용`/`편집 포함(앱)`/`데이터 이전 전용`), 기기 추가(앱 QR + 브라우저 `#p=` QR/URL + 수동 SPAKE2 6자리 코드), 브라우저 승인 모달(UA+IP), Android→PC 업로드 복원 승인 모달, API 키 이관 승인 모달(60초), 연결된 기기 목록 + 즉시 폐기, 30초 무응답 방화벽 안내 + Tailscale HTTPS 권장 안내.
 - **클라이언트 화면 (Android / 보조 PC)**:
   - **데이터 없이 바로 대화하기(모드 B)**: QR 스캔(Android) / 수동 SPAKE2 입력 → 저장된 호스트 1탭 재연결 → 상단 배너 `"OO PC에 연결됨 · 데이터 저장 안 함 · [로컬로 돌아가기]"`.
+  - **저장된 호스트 IP 주소 등록/편집 (`device_link_update_host_addresses_v1`)**: PC의 DHCP LAN IP가 바뀌거나 Tailscale IP로 전환될 때, 기존 SPKI 핀과 토큰을 유지한 채 재페어링 없이 저장된 호스트 카드에서 IP 주소 목록과 포트를 직접 추가·수정·정렬할 수 있다(mDNS로 동일 SPKI 호스트가 발견되면 1클릭 IP 적용 지원).
   - **데이터 옮기기 / 받기(모드 A)**: 방향(`이 기기로 받기` / `PC로 보내기`) → 스냅샷 준비 표시 → 여유 공간(`2× + DB`) 검사 → `병합`/`교체` 선택(+ API 키 이관 토글 **기본 OFF** + 비민감 설정 선택) → `Range` 바이트 진행률 및 이어받기/이어올리기.
 
 ---

@@ -43,6 +43,7 @@
 
 	const appQr = $derived.by(() => qrSvgPath(encodeQr(pairing.qrUri, "M"), 4));
 	const activeBrowserUrl = $derived(pairing.browserUrls[browserIndex] ?? pairing.browserUrls[0] ?? "");
+	const shortBrowserUrls = $derived([...new Set(pairing.browserUrls.map(url => url.split("#")[0] ?? url))]);
 	const browserQr = $derived.by(() => (activeBrowserUrl ? qrSvgPath(encodeQr(activeBrowserUrl, "M"), 4) : null));
 
 	const tabs = $derived<{ value: PairTab; label: string; icon: "phone" | "cast" | "code" }[]>([
@@ -97,6 +98,22 @@
 		</div>
 	{:else if tab === "browser"}
 		<div class="panel" role="tabpanel">
+			<p>{t("link.browserShortHelp")}</p>
+			<div class="code-box">
+				<span class="label">{t("link.browserCode")}</span>
+				<strong class="spake-code" data-testid="browser-code">{pairing.browserCode}</strong>
+				<Button onclick={() => copyText(pairing.browserCode)}>{t("link.copy")}</Button>
+			</div>
+			{#if shortBrowserUrls.length}
+				<ul class="url-list" aria-label={t("link.browserShortAddresses")}>
+					{#each shortBrowserUrls as url (url)}
+						<li class="copy-row">
+							<code class="uri" data-testid="browser-short-url">{url}</code>
+							<Button onclick={() => copyText(url)}>{t("link.copyUrl")}</Button>
+						</li>
+					{/each}
+				</ul>
+			{/if}
 			<p>{t("link.browserQrHelp")}</p>
 			{#if browserQr && activeBrowserUrl}
 				<div class="qr-frame">

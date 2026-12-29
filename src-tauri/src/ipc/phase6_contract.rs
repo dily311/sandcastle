@@ -13,6 +13,7 @@ pub enum SyncTargetKindV1 {
     None,
     Folder,
     GoogleDrive,
+    LanPeer,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, Type, PartialEq, Eq)]
@@ -54,6 +55,10 @@ pub struct SyncStatusV1 {
     pub folder_path: Option<String>,
     pub drive_client_id: Option<String>,
     pub drive_account_hint: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lan_peer_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lan_target_key: Option<String>,
     pub has_passphrase: bool,
     pub has_drive_token: bool,
     pub key_fingerprint: Option<String>,
@@ -72,6 +77,10 @@ pub struct SyncConfigureInputV1 {
     pub folder_path: Option<String>,
     pub drive_client_id: Option<String>,
     pub drive_account_hint: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lan_peer_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lan_target_key: Option<String>,
     /// Optional E2EE passphrase (stored ONLY in OS SecretStore; omitted = keep existing).
     pub passphrase: Option<String>,
     /// Optional Google Drive OAuth token JSON (stored ONLY in OS SecretStore; omitted = keep existing).

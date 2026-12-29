@@ -38,7 +38,7 @@ function isTerminalStatus(status: TaskRecord["status"]): boolean {
 }
 
 function isSyncTargetKind(value: unknown): value is SyncTargetKindV1 {
-	return value === "none" || value === "folder" || value === "google_drive";
+	return value === "none" || value === "folder" || value === "google_drive" || value === "lan_peer";
 }
 
 function isSyncRunMode(value: unknown): value is SyncRunModeV1 {

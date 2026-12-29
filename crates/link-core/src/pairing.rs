@@ -42,6 +42,7 @@ pub struct PairingSessionInfo {
     pub app_qr_code: String,
     pub manual_spake2_code: String,
     pub browser_bootstrap_code: String,
+    pub browser_code: String,
     pub role: LinkRole,
     pub attempts_remaining: u8,
     pub created_at_ms: i64,
@@ -59,11 +60,12 @@ pub struct PendingHostBrowserApproval {
     pub expires_at_ms: i64,
 }
 
-/// Input metadata for Path 3 (`BrowserBootstrap`).
+/// Input metadata for Path 3 (`BrowserBootstrap`). Without `pairing_id` (a camera-less
+/// browser typing the short code) only the 6-digit `browser_code` is accepted.
 #[derive(Debug, Clone, Copy)]
 pub struct BrowserBootstrapInput<'a> {
-    pub pairing_id: &'a str,
-    pub browser_bootstrap_code: &'a str,
+    pub pairing_id: Option<&'a str>,
+    pub code: &'a str,
     pub client_name: Option<&'a str>,
     pub user_agent: &'a str,
     pub remote_ip: &'a str,
@@ -175,6 +177,7 @@ struct ActivePairingSession {
     app_qr_code: Zeroizing<String>,
     manual_spake2_code: Zeroizing<String>,
     browser_bootstrap_code: Zeroizing<String>,
+    browser_code: Zeroizing<String>,
     role: LinkRole,
     attempts_remaining: u8,
     created_at_ms: i64,
@@ -189,6 +192,7 @@ impl ActivePairingSession {
             app_qr_code: (*self.app_qr_code).clone(),
             manual_spake2_code: (*self.manual_spake2_code).clone(),
             browser_bootstrap_code: (*self.browser_bootstrap_code).clone(),
+            browser_code: (*self.browser_code).clone(),
             role: self.role,
             attempts_remaining: self.attempts_remaining,
             created_at_ms: self.created_at_ms,
@@ -221,11 +225,19 @@ impl PairingManager {
             return Err(LinkError::PeerLimitReached { max: MAX_PEERS });
         }
 
+        let manual_spake2_code = generate_six_digit_code();
+        let browser_code = loop {
+            let code = generate_six_digit_code();
+            if *code != *manual_spake2_code {
+                break code;
+            }
+        };
         let session = ActivePairingSession {
             pairing_id: Uuid::new_v4().to_string(),
             app_qr_code: generate_random_token(),
-            manual_spake2_code: generate_six_digit_code(),
+            manual_spake2_code,
             browser_bootstrap_code: generate_random_token(),
+            browser_code,
             role,
             attempts_remaining: MAX_PAIRING_ATTEMPTS,
             created_at_ms: now_ms,
@@ -284,7 +296,8 @@ impl PairingManager {
             };
             (
                 ct_str_eq(submitted_code, &session.app_qr_code),
-                ct_str_eq(submitted_code, &session.browser_bootstrap_code),
+                ct_str_eq(submitted_code, &session.browser_bootstrap_code)
+                    | ct_str_eq(submitted_code, &session.browser_code),
                 ct_str_eq(submitted_code, &session.manual_spake2_code),
                 session.role,
             )
@@ -411,8 +424,10 @@ impl PairingManager {
         Ok(mint_app_peer(&attempt.client_name, attempt.role, now_ms))
     }
 
-    /// Path 3 (`BrowserBootstrap`): verifies `browser_bootstrap_code` and transitions to a
+    /// Path 3 (`BrowserBootstrap`): verifies the browser credential and transitions to a
     /// pending host-local approval request (carrying User-Agent and remote IP for the host modal).
+    /// With `pairing_id` (the `#p=` QR link) the bootstrap token or the 6-digit browser code is
+    /// accepted; without it only the 6-digit browser code of the single active session is.
     pub fn start_browser_bootstrap(
         &mut self,
         input: BrowserBootstrapInput<'_>,
@@ -420,20 +435,33 @@ impl PairingManager {
         now_ms: i64,
     ) -> Result<PendingHostBrowserApproval> {
         self.ensure_peer_capacity(current_peer_count)?;
-        self.reserve_attempt(input.pairing_id, now_ms)?;
+        let pairing_id = input.pairing_id.map(str::trim).filter(|id| !id.is_empty());
+        let pairing_id = match pairing_id {
+            Some(id) => id.to_owned(),
+            None => self
+                .active
+                .as_ref()
+                .map(|s| s.pairing_id.clone())
+                .ok_or(LinkError::NoActivePairingSession)?,
+        };
+        self.reserve_attempt(&pairing_id, now_ms)?;
 
         let (matched_browser, matched_qr, matched_spake2) = {
             let Some(session) = self.active.as_ref() else {
                 return Err(LinkError::NoActivePairingSession);
             };
-            (
-                ct_str_eq(
-                    input.browser_bootstrap_code,
-                    &session.browser_bootstrap_code,
-                ),
-                ct_str_eq(input.browser_bootstrap_code, &session.app_qr_code),
-                ct_str_eq(input.browser_bootstrap_code, &session.manual_spake2_code),
-            )
+            let code = input.code.trim();
+            let short = ct_str_eq(code, &session.browser_code);
+            if input.pairing_id.is_some_and(|id| !id.trim().is_empty()) {
+                (
+                    ct_str_eq(code, &session.browser_bootstrap_code) | short,
+                    ct_str_eq(code, &session.app_qr_code),
+                    ct_str_eq(code, &session.manual_spake2_code),
+                )
+            } else {
+                // A wrong short guess must not reveal whether it hit another purpose's code.
+                (short, false, false)
+            }
         };
 
         if !matched_browser {
@@ -845,8 +873,8 @@ mod tests {
         let err = mgr
             .start_browser_bootstrap(
                 BrowserBootstrapInput {
-                    pairing_id: &session.pairing_id,
-                    browser_bootstrap_code: &session.app_qr_code,
+                    pairing_id: Some(&session.pairing_id),
+                    code: &session.app_qr_code,
                     client_name: Some("Safari"),
                     user_agent: "Mozilla/5.0",
                     remote_ip: "192.168.1.50",
@@ -867,8 +895,8 @@ mod tests {
         let pending = mgr
             .start_browser_bootstrap(
                 BrowserBootstrapInput {
-                    pairing_id: &session.pairing_id,
-                    browser_bootstrap_code: &session.browser_bootstrap_code,
+                    pairing_id: Some(&session.pairing_id),
+                    code: &session.browser_bootstrap_code,
                     client_name: Some("Mobile Chrome"),
                     user_agent: "Mozilla/5.0 Android",
                     remote_ip: "192.168.1.77",
@@ -891,6 +919,159 @@ mod tests {
             &minted.cookie_token,
             &minted.peer.token_sha256_hex
         ));
+    }
+
+    fn short_code_input<'a>(code: &'a str) -> BrowserBootstrapInput<'a> {
+        BrowserBootstrapInput {
+            pairing_id: None,
+            code,
+            client_name: Some("Desktop Firefox"),
+            user_agent: "Mozilla/5.0 Windows",
+            remote_ip: "192.168.1.20",
+        }
+    }
+
+    fn wrong_six_digits(session: &PairingSessionInfo) -> String {
+        (0..10)
+            .map(|d| format!("{d}{d}{d}{d}{d}{d}"))
+            .find(|c| *c != session.browser_code && *c != session.manual_spake2_code)
+            .unwrap()
+    }
+
+    #[test]
+    fn browser_code_is_a_separate_six_digit_credential() {
+        let mut mgr = PairingManager::new();
+        for _ in 0..64 {
+            let s = mgr.start_session(LinkRole::Manage, 0, T0).unwrap();
+            assert_eq!(s.browser_code.len(), 6);
+            assert!(s.browser_code.bytes().all(|b| b.is_ascii_digit()));
+            assert_ne!(s.browser_code, s.manual_spake2_code);
+        }
+    }
+
+    #[test]
+    fn browser_code_without_pairing_id_needs_host_approval_and_caps_chat() {
+        let mut mgr = PairingManager::new();
+        let session = mgr.start_session(LinkRole::Manage, 0, T0).unwrap();
+
+        let pending = mgr
+            .start_browser_bootstrap(short_code_input(&session.browser_code), 0, T0 + 100)
+            .unwrap();
+        assert_eq!(pending.client_name, "Desktop Firefox");
+        assert_eq!(pending.remote_ip, "192.168.1.20");
+        assert!(mgr.active_session(T0 + 100).is_none());
+
+        let minted = mgr
+            .approve_browser_pairing(&pending.request_id, 0, T0 + 200)
+            .unwrap();
+        assert_eq!(minted.peer.kind, PeerKind::Browser);
+        assert_eq!(minted.peer.role, LinkRole::Chat);
+    }
+
+    #[test]
+    fn browser_code_also_accepted_with_matching_pairing_id() {
+        let mut mgr = PairingManager::new();
+        let session = mgr.start_session(LinkRole::Chat, 0, T0).unwrap();
+        let mut input = short_code_input(&session.browser_code);
+        input.pairing_id = Some(&session.pairing_id);
+        assert!(mgr.start_browser_bootstrap(input, 0, T0 + 100).is_ok());
+    }
+
+    #[test]
+    fn short_path_rejects_other_purpose_codes_without_revealing_them() {
+        let mut mgr = PairingManager::new();
+        let session = mgr.start_session(LinkRole::Chat, 0, T0).unwrap();
+        for code in [
+            session.manual_spake2_code.as_str(),
+            session.browser_bootstrap_code.as_str(),
+            session.app_qr_code.as_str(),
+        ] {
+            let err = mgr
+                .start_browser_bootstrap(short_code_input(code), 0, T0 + 100)
+                .unwrap_err();
+            assert!(matches!(err, LinkError::InvalidPairingCredential));
+        }
+        assert_eq!(mgr.active_session(T0 + 100).unwrap().attempts_remaining, 2);
+    }
+
+    #[test]
+    fn wrong_browser_codes_share_the_five_attempt_budget() {
+        let mut mgr = PairingManager::new();
+        let session = mgr.start_session(LinkRole::Chat, 0, T0).unwrap();
+        let wrong = wrong_six_digits(&session);
+
+        for i in 1..MAX_PAIRING_ATTEMPTS {
+            let err = mgr
+                .start_browser_bootstrap(short_code_input(&wrong), 0, T0 + i64::from(i))
+                .unwrap_err();
+            assert!(matches!(err, LinkError::InvalidPairingCredential));
+            assert_eq!(
+                mgr.active_session(T0 + 10).unwrap().attempts_remaining,
+                MAX_PAIRING_ATTEMPTS - i
+            );
+        }
+        let err = mgr
+            .start_browser_bootstrap(short_code_input(&wrong), 0, T0 + 10)
+            .unwrap_err();
+        assert!(matches!(err, LinkError::InvalidPairingCredential));
+        assert!(mgr.active_session(T0 + 10).is_none());
+
+        let err = mgr
+            .start_browser_bootstrap(short_code_input(&session.browser_code), 0, T0 + 11)
+            .unwrap_err();
+        assert!(matches!(err, LinkError::NoActivePairingSession));
+    }
+
+    #[test]
+    fn browser_code_without_session_or_after_expiry_fails() {
+        let mut mgr = PairingManager::new();
+        assert!(matches!(
+            mgr.start_browser_bootstrap(short_code_input("123456"), 0, T0),
+            Err(LinkError::NoActivePairingSession)
+        ));
+        let session = mgr.start_session(LinkRole::Chat, 0, T0).unwrap();
+        assert!(matches!(
+            mgr.start_browser_bootstrap(
+                short_code_input(&session.browser_code),
+                0,
+                T0 + PAIRING_TTL_MS
+            ),
+            Err(LinkError::PairingExpired)
+        ));
+    }
+
+    #[test]
+    fn browser_code_rejected_on_app_qr_and_spake2() {
+        let mut mgr = PairingManager::new();
+        let session = mgr.start_session(LinkRole::Manage, 0, T0).unwrap();
+
+        let err = mgr
+            .redeem_app_qr(&session.pairing_id, &session.browser_code, "App", 0, T0)
+            .err()
+            .unwrap();
+        assert!(matches!(err, LinkError::PairingPurposeMismatch));
+
+        let (client_r1, client_msg) = Spake2ClientRound1::start(&session.browser_code, HOST_SPKI);
+        let server_r1 = mgr
+            .start_spake2(
+                &session.pairing_id,
+                "App",
+                &client_msg,
+                &HOST_SPKI,
+                0,
+                T0 + 100,
+            )
+            .unwrap();
+        let err = client_r1
+            .finish_and_verify(
+                &server_r1.server_spake_msg,
+                &server_r1.host_mac,
+                &session.pairing_id,
+                &server_r1.attempt_id,
+                server_r1.role,
+            )
+            .unwrap_err();
+        assert!(matches!(err, LinkError::Spake2VerificationFailed));
     }
 
     #[test]

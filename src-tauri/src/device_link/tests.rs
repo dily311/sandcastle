@@ -70,9 +70,9 @@ impl Fixture {
 
 fn browser_request(info: &LinkPairingV1) -> BrowserPairRequest {
     BrowserPairRequest {
-        pairing_id: info.pairing_id.clone(),
+        pairing_id: Some(info.pairing_id.clone()),
         client_name: Some("Browser".into()),
-        browser_bootstrap_code: info.browser_urls[0].rsplit_once('.').unwrap().1.to_owned(),
+        code: info.browser_urls[0].rsplit_once('.').unwrap().1.to_owned(),
     }
 }
 
@@ -154,7 +154,7 @@ async fn manual_spake2_tls_ping_and_wrong_code() {
 async fn browser_bootstrap_is_not_an_app_credential() {
     let f = Fixture::new().await;
     let (info, qr, client) = f.pairing().await;
-    let code = browser_request(&info).browser_bootstrap_code;
+    let code = browser_request(&info).code;
     let body = json!({"pairingId": qr.pairing_id, "appQrCode": code, "clientName":"Phone"});
     checked(client.post(f.url("pair")).json(&body), 403).await;
     let body = json!({"pairingId": qr.pairing_id, "clientSpakeMsg": code, "clientName":"Phone"});
@@ -244,4 +244,153 @@ async fn reset_stops_host_and_prevents_late_writes() {
     for name in [STATE_FILE, CLIENTS_FILE] {
         assert!(!f.dir.path().join(name).exists());
     }
+}
+
+fn short_code_request(code: &str) -> Value {
+    json!({"code": code, "clientName": "Desktop Firefox"})
+}
+
+fn wrong_short_code(info: &LinkPairingV1) -> String {
+    (0..10)
+        .map(|d| d.to_string().repeat(6))
+        .find(|c| *c != info.browser_code && *c != info.manual_spake2_code)
+        .unwrap()
+}
+
+#[tokio::test]
+async fn browser_six_digit_code_without_pairing_id_reaches_cookie_and_csrf() {
+    let f = Fixture::new().await;
+    let (info, _, client) = f.pairing().await;
+    assert_eq!(info.browser_code.len(), 6);
+    assert!(info.browser_urls.iter().all(|url| !url.contains(&format!(".{}", info.browser_code))));
+    let request = short_code_request(&info.browser_code);
+    checked(
+        client
+            .post(f.url("browser/pair"))
+            .header("origin", "https://evil.test")
+            .header("sec-fetch-site", "same-origin")
+            .json(&request),
+        403,
+    )
+    .await;
+    checked(
+        client
+            .post(f.url("browser/pair"))
+            .header("origin", f.origin())
+            .header("sec-fetch-site", "cross-site")
+            .json(&request),
+        403,
+    )
+    .await;
+    let pending: Value = checked(f.browser_post(&client, "browser/pair", &request).header("user-agent", "Desktop UA"), 200)
+        .await
+        .json()
+        .await
+        .unwrap();
+    let approval = f.manager.status().await.unwrap().pending_browser.unwrap();
+    assert_eq!(pending["requestId"], approval.request_id);
+    assert_eq!((approval.user_agent.as_str(), approval.remote_ip.as_str()), ("Desktop UA", "127.0.0.1"));
+    assert_eq!(approval.client_name, "Desktop Firefox");
+    f.manager.decide_browser(&approval.request_id, true).await.unwrap();
+    let poll = json!({"requestId": approval.request_id, "pollSecret": pending["pollSecret"]});
+    let approved = checked(f.browser_post(&client, "browser/poll", &poll), 200).await;
+    let header = approved.headers()["set-cookie"].to_str().unwrap().to_owned();
+    let cookie = header.strip_suffix("; Secure; HttpOnly; SameSite=Strict; Path=/").unwrap().to_owned();
+    let body: Value = approved.json().await.unwrap();
+    let csrf = body["csrfToken"].as_str().unwrap().to_owned();
+    let get = |path: &str| client.get(f.url(path)).header("cookie", &cookie).header("sec-fetch-site", "same-origin");
+    let ping: LinkPingV1 = checked(get("ping"), 200).await.json().await.unwrap();
+    assert_eq!((ping.peer_kind, ping.role), (LinkPeerKindV1::Browser, LinkRoleV1::Chat));
+    let refreshed: Value = checked(get("browser/csrf"), 200).await.json().await.unwrap();
+    assert_eq!(refreshed["csrfToken"], csrf);
+}
+
+#[tokio::test]
+async fn wrong_browser_six_digit_codes_exhaust_the_session_budget() {
+    let f = Fixture::new().await;
+    let (info, _, client) = f.pairing().await;
+    let wrong = short_code_request(&wrong_short_code(&info));
+    for _ in 0..link_core::pairing::MAX_PAIRING_ATTEMPTS {
+        checked(f.browser_post(&client, "browser/pair", &wrong), 401).await;
+    }
+    checked(f.browser_post(&client, "browser/pair", &short_code_request(&info.browser_code)), 404).await;
+    assert!(f.manager.status().await.unwrap().pending_browser.is_none());
+}
+
+#[tokio::test]
+async fn browser_six_digit_code_is_not_an_app_credential() {
+    let f = Fixture::new().await;
+    let (info, qr, client) = f.pairing().await;
+    let body = json!({"pairingId": qr.pairing_id, "appQrCode": info.browser_code, "clientName": "Phone"});
+    checked(client.post(f.url("pair")).json(&body), 403).await;
+    let manual = LinkManualPairV1 {
+        address: "127.0.0.1".into(),
+        port: f.port,
+        pairing_id: info.pairing_id.clone(),
+        client_name: "Phone".into(),
+        code: info.browser_code.clone(),
+    };
+    assert!(matches!(
+        f.manager.pair_manual_spake2(manual).await,
+        Err(Error::Core(LinkError::Spake2VerificationFailed))
+    ));
+    assert!(read::<HostState>(f.dir.path(), STATE_FILE).unwrap().peers.is_empty());
+    assert!(!f.dir.path().join(CLIENTS_FILE).exists());
+}
+
+#[tokio::test]
+async fn updating_saved_host_addresses_keeps_pin_and_token_without_repairing() {
+    let f = Fixture::new().await;
+    let (info, _, _) = f.pairing().await;
+    let saved = f.manager.pair_with_qr(&info.qr_uri, "Phone".into()).await.unwrap();
+    let before: Clients = read(f.dir.path(), CLIENTS_FILE).unwrap();
+    let update = |addresses: &[&str], port: Option<u16>| LinkUpdateHostAddressesV1 {
+        host_id: saved.host_id.clone(),
+        addresses: addresses.iter().map(|s| (*s).to_owned()).collect(),
+        port,
+    };
+
+    let stale = f.manager.update_host_addresses(update(&["10.255.255.1"], Some(f.port + 1))).await.unwrap();
+    assert_eq!((stale.addresses.as_slice(), stale.port), (["10.255.255.1".to_owned()].as_slice(), f.port + 1));
+    assert!(f.manager.ping_saved_host(&saved.host_id).await.is_err());
+
+    let moved = f
+        .manager
+        .update_host_addresses(update(&[" 127.0.0.1 ", "100.100.1.2", "127.0.0.1"], Some(f.port)))
+        .await
+        .unwrap();
+    assert_eq!(moved.addresses, ["127.0.0.1", "100.100.1.2"]);
+    let ping = f.manager.ping_saved_host(&saved.host_id).await.unwrap();
+    assert_eq!(ping.spki_sha256, saved.spki_sha256_hex);
+
+    let kept = f.manager.update_host_addresses(update(&["100.100.1.2", "127.0.0.1"], None)).await.unwrap();
+    assert_eq!(kept.port, f.port);
+    let after: Clients = read(f.dir.path(), CLIENTS_FILE).unwrap();
+    assert_eq!(after.hosts[0].spki_sha256_hex, before.hosts[0].spki_sha256_hex);
+    assert_eq!(after.hosts[0].token_secret_ref, before.hosts[0].token_secret_ref);
+    assert!(f.secrets.has(&after.hosts[0].token_secret_ref).unwrap());
+
+    for (addresses, port) in [
+        (&[][..], None),
+        (&["https://127.0.0.1"][..], None),
+        (&["127.0.0.1/admin"][..], None),
+        (&["127.0.0.1:37912"][..], None),
+        (&["evil.test"][..], None),
+        (&["8.8.8.8"][..], None),
+        (&["127.0.0.1\u{0}"][..], None),
+        (&["127.0.0.1"][..], Some(0)),
+    ] {
+        assert!(
+            f.manager.update_host_addresses(update(addresses, port)).await.is_err(),
+            "{addresses:?} {port:?}"
+        );
+    }
+    let mut missing = update(&["127.0.0.1"], None);
+    missing.host_id = "missing".into();
+    assert!(matches!(
+        f.manager.update_host_addresses(missing).await,
+        Err(Error::Local("LINK_HOST_NOT_FOUND"))
+    ));
+    let unchanged: Clients = read(f.dir.path(), CLIENTS_FILE).unwrap();
+    assert_eq!(strings(&unchanged.hosts[0].addresses), ["100.100.1.2", "127.0.0.1"]);
 }

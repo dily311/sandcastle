@@ -4,6 +4,7 @@
 	import { t } from "$/i18n/index.svelte";
 	import {
 		fetchBrowserBootstrap,
+		parseBrowserPairingHash,
 		pollBrowserPair,
 		submitBrowserPair,
 		type ParsedBrowserHashPair,
@@ -28,8 +29,9 @@
 	} = $props();
 
 	let clientName = $state(defaultBrowserName());
-	let pairingId = $state("");
-	let bootstrapCode = $state("");
+	let shortCode = $state("");
+	let pastedLink = $state("");
+	let pasteOpen = $state(false);
 	let stage = $state<"form" | "submitting" | "waiting" | "rejected" | "expired">("form");
 	let errorMessage = $state<string | null>(null);
 	let pending = $state.raw<{ requestId: string; pollSecret: string; expiresAtMs: number } | null>(null);
@@ -37,6 +39,14 @@
 	let destroyed = false;
 
 	const countdown = $derived(pending ? formatCountdown(String(pending.expiresAtMs), nowMs) : null);
+	const shortCodeValid = $derived(/^\d{6}$/.test(shortCode.trim()));
+	const pastedPair = $derived(pasteOpen ? parsePastedLink(pastedLink) : null);
+	const canSubmit = $derived(stage !== "submitting" && (pasteOpen ? pastedPair !== null : shortCodeValid));
+
+	function parsePastedLink(raw: string): ParsedBrowserHashPair | null {
+		const hash = raw.trim().split("#").slice(1).join("#");
+		return hash ? parseBrowserPairingHash(hash) : null;
+	}
 
 	function defaultBrowserName(): string {
 		const ua = typeof navigator !== "undefined" ? navigator.userAgent : "";
@@ -45,17 +55,16 @@
 		return "Web Browser";
 	}
 
-	async function startPair(id: string, code: string) {
-		const trimmedId = id.trim();
+	async function startPair(code: string, pairingId?: string) {
 		const trimmedCode = code.trim();
-		if (!trimmedId || !trimmedCode) return;
+		if (!trimmedCode) return;
 		stage = "submitting";
 		errorMessage = null;
 		try {
 			const res = await submitBrowserPair(
 				{
-					pairingId: trimmedId,
-					browserBootstrapCode: trimmedCode,
+					pairingId,
+					code: trimmedCode,
 					clientName: clientName.trim() || undefined,
 				},
 				fetchImpl,
@@ -107,7 +116,9 @@
 
 	function handleSubmit(event: SubmitEvent) {
 		event.preventDefault();
-		void startPair(pairingId, bootstrapCode);
+		if (!canSubmit) return;
+		if (pasteOpen && pastedPair) void startPair(pastedPair.code, pastedPair.pairingId);
+		else void startPair(shortCode);
 	}
 
 	function resetForm() {
@@ -117,11 +128,7 @@
 	}
 
 	onMount(() => {
-		if (initialHashPair) {
-			pairingId = initialHashPair.pairingId;
-			bootstrapCode = initialHashPair.code;
-			void startPair(initialHashPair.pairingId, initialHashPair.code);
-		}
+		if (initialHashPair) void startPair(initialHashPair.code, initialHashPair.pairingId);
 		return () => {
 			destroyed = true;
 		};
@@ -186,15 +193,30 @@
 			</div>
 		{:else}
 			<form class="form" onsubmit={handleSubmit}>
+				{#if pasteOpen}
+					<TextField
+						label={t("link.browserGate.pasteLink")}
+						placeholder="https://192.168.0.10:37912/#p=…"
+						bind:value={pastedLink}
+						disabled={stage === "submitting"}
+					/>
+				{:else}
+					<p class="hint">{t("link.browserGate.codeHelp")}</p>
+					<TextField
+						label={t("link.browserGate.shortCode")}
+						bind:value={shortCode}
+						inputmode="numeric"
+						maxlength={6}
+						autocomplete="one-time-code"
+						disabled={stage === "submitting"}
+					/>
+				{/if}
 				<TextField label={t("link.clientName")} bind:value={clientName} disabled={stage === "submitting"} />
-				<TextField label={t("link.pairingId")} bind:value={pairingId} disabled={stage === "submitting"} />
-				<TextField label={t("link.browserGate.bootstrapCode")} bind:value={bootstrapCode} disabled={stage === "submitting"} />
 				<div class="actions">
-					<Button
-						look="primary"
-						type="submit"
-						disabled={stage === "submitting" || !pairingId.trim() || !bootstrapCode.trim()}
-					>
+					<Button disabled={stage === "submitting"} onclick={() => (pasteOpen = !pasteOpen)}>
+						{pasteOpen ? t("link.browserGate.useShortCode") : t("link.browserGate.usePasteLink")}
+					</Button>
+					<Button look="primary" type="submit" disabled={!canSubmit}>
 						{stage === "submitting" ? t("link.browserGate.submitting") : t("link.browserGate.connectSubmit")}
 					</Button>
 				</div>
@@ -240,6 +262,7 @@
 		font: var(--text-body-strong);
 	}
 	.subtitle,
+	.hint,
 	.waiting p {
 		margin: 0;
 		color: var(--color-text-soft);
@@ -279,6 +302,7 @@
 	}
 	.actions {
 		display: flex;
+		flex-wrap: wrap;
 		justify-content: flex-end;
 		gap: var(--space-8);
 	}

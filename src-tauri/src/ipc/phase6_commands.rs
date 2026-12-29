@@ -34,6 +34,8 @@ pub(crate) async fn configure(store: &StoryStore, input: SyncConfigureInputV1) -
         folder_path: input.folder_path,
         drive_client_id: input.drive_client_id,
         drive_account_hint: input.drive_account_hint,
+        lan_peer_id: input.lan_peer_id,
+        lan_target_key: input.lan_target_key,
         passphrase: input.passphrase,
         drive_token_json: input.drive_token_json,
         clear_passphrase: input.clear_passphrase,
