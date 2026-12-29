@@ -5,6 +5,8 @@
 	import { SvelteMap, SvelteSet } from "svelte/reactivity";
 	import type { EventRecordV1_Serialize as StoryEvent, StoryRecordV1_Serialize as Story } from "$/lib/bindings";
 	import { assetsOf, lookOf } from "$/app/people";
+	import { bgmConfigOf } from "$/app/music";
+	import MusicMiniPlayer from "$/app/MusicMiniPlayer.svelte";
 	import ArtSlot from "$/app/ArtSlot.svelte";
 	import { lookStyle } from "$/app/side/look";
 	import { useApp } from "$/app/state.svelte";
@@ -259,6 +261,7 @@
 		return first ? Number(first.atMs) : null;
 	};
 	const writer = $derived(app.telling(story.id).view === "characters" ? app.person(target ?? app.castOf(story.id)[0] ?? null) : undefined);
+	const showMusic = $derived(!app.notify?.disguiseMode && (app.music.current !== null || app.music.statusKind !== "idle" || bgmConfigOf(story).enabled));
 	/** The newest reply of the scene. A new one, a swipe, an edit, or a deletion may change the music. */
 	const lastReply = $derived.by(() => {
 		const reply = timeline.events.findLast(e => e.channel === "scene" && e.kind === "assistant");
@@ -365,7 +368,7 @@
 	{:else if reading}
 		<div class="picking"><span>{t("menu.read")}</span><Button onclick={() => app.reading.delete(story.id)}>{t("story.stopReading")}</Button></div>
 	{:else}
-		<div class="below" inert={quiet} {@attach tallAs}><Composer {story} {timeline} {send} pickMany={() => (picked = new SvelteSet())} bind:target /></div>
+		<div class="below" inert={quiet} {@attach tallAs}>{#if showMusic}<MusicMiniPlayer storyId={story.id} />{/if}<Composer {story} {timeline} {send} pickMany={() => (picked = new SvelteSet())} bind:target /></div>
 	{/if}
 </div>
 

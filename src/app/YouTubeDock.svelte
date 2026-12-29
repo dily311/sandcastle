@@ -86,8 +86,8 @@
 		z-index: var(--layer-tooltip);
 		display: flex;
 		flex-direction: column;
-		width: var(--width-options);
-		min-width: var(--width-options);
+		width: var(--size-youtube-dock);
+		min-width: var(--size-youtube-dock);
 		margin: 0;
 		padding: 0;
 		overflow: hidden;
@@ -100,26 +100,34 @@
 	header {
 		display: flex;
 		align-items: center;
-		gap: var(--space-4);
-		height: var(--height-bar);
-		padding: 0 var(--space-4) 0 var(--space-12);
+		gap: var(--space-2);
+		min-height: var(--height-pill);
+		padding: 0 var(--space-2) 0 var(--space-8);
+	}
+	header > :global(button) {
+		width: var(--height-control-small);
+		height: var(--height-control-small);
 	}
 	b {
 		flex: 1;
 		min-width: 0;
 		overflow: hidden;
-		font: var(--text-body-medium);
+		font: var(--text-caption-medium);
 		text-overflow: ellipsis;
 		white-space: nowrap;
 	}
 	.screen {
 		display: flex;
-		min-height: var(--height-banner);
+		width: var(--size-youtube-dock);
+		height: var(--size-youtube-dock);
+		min-height: var(--size-youtube-dock);
 		background-color: var(--color-sunken);
 	}
 	iframe {
 		flex: 1;
-		min-height: var(--height-banner);
+		width: var(--size-youtube-dock);
+		height: var(--size-youtube-dock);
+		min-height: var(--size-youtube-dock);
 		border: 0;
 	}
 </style>

@@ -5,66 +5,105 @@
 	import MusicPlayerPopover from "./MusicPlayerPopover.svelte";
 	import { useApp } from "./state.svelte";
 
+	let { storyId }: { storyId?: string } = $props();
 	const app = useApp();
 	const music = app.music;
 	const current = $derived(music.current);
 	/** The person has to do something before it plays. */
 	const asks = $derived(music.statusKind === "blocked_autoplay" || music.statusKind === "yt_consent_required" || music.statusKind === "browser_external_only");
 	const failed = $derived(music.statusKind === "file_missing" || music.statusKind === "unsupported_codec" || music.statusKind === "io_error" || music.statusKind === "yt_error");
-	const compact = $derived(app.layout.narrow || !current);
 	const label = $derived(asks ? t("music.playerAsks") : failed ? t("music.playerFailed") : current ? t("music.playerOf", { title: current.title }) : t("music.player"));
+	const title = $derived(current?.title ?? t("music.player"));
+	const subtitle = $derived.by(() => {
+		if (!current) return storyId && music.activeStoryCue ? music.activeStoryCue : "";
+		if (current.artist) return current.artist;
+		if (asks) return t(music.statusKind === "yt_consent_required" ? "music.allowYoutube" : music.statusKind === "browser_external_only" ? "music.openExternal" : "music.play");
+		if (failed) return t(music.statusKind === "file_missing" ? "music.unavailable" : "music.retry");
+		if (current.source.kind === "youtube") return t("music.source.youtube");
+		return "";
+	});
 	const playing = $derived(music.playing);
 </script>
 
-{#snippet face()}<span class="name">{current?.title}</span>{/snippet}
+{#snippet face()}
+	<span class="meta">
+		<span class="title">{title}</span>
+		{#if subtitle}<span class="artist">{subtitle}</span>{/if}
+	</span>
+{/snippet}
 
-<span class="mini" class:compact class:asks={asks || failed} data-music-control>
-	{#if compact}
-		<Popover {label} icon="music" role="dialog" changes>{#snippet children(close)}<MusicPlayerPopover {close} />{/snippet}</Popover>
-	{:else}
-		<Popover {label} icon="music" role="dialog" changes button={face}>{#snippet children(close)}<MusicPlayerPopover {close} />{/snippet}</Popover>
+<div class="wrap">
+	<div class="bar" class:asks={asks || failed} data-music-control>
+		<Popover {label} role="dialog" changes fit button={face}>{#snippet children(close)}<MusicPlayerPopover {close} />{/snippet}</Popover>
 		{#if asks}
 			<IconButton icon="play" label={t("music.play")} onclick={() => music.resume()} />
 		{:else}
-			<IconButton icon={playing ? "pause" : "play"} label={t(playing ? "music.pause" : "music.play")} onclick={() => (playing ? music.pause() : music.resume())} />
+			<IconButton icon={playing ? "pause" : "play"} label={t(playing ? "music.pause" : "music.play")} disabled={!current} onclick={() => (playing ? music.pause() : music.resume())} />
 		{/if}
-	{/if}
-</span>
+	</div>
+</div>
 
 <style>
-	.mini {
+	.wrap {
+		position: relative;
+		z-index: var(--layer-content);
+		flex-shrink: 0;
+		width: 100%;
+		max-width: calc(var(--width-story) + var(--space-page) * 2);
+		margin: 0 auto;
+		padding: var(--space-8) var(--space-page) 0;
+	}
+	.bar {
 		position: relative;
 		display: flex;
-		flex-shrink: 1;
 		align-items: center;
-		min-width: 0;
-		max-width: var(--width-side);
-		pointer-events: auto;
+		gap: var(--space-4);
+		min-height: var(--height-button);
+		padding: var(--space-4) var(--space-4) var(--space-4) var(--space-12);
+		border-radius: var(--radius-card);
+		background-color: var(--color-input);
 	}
-	.compact {
-		flex-shrink: 0;
-	}
-	.mini:not(.compact) {
-		--height-pick: var(--height-control);
-	}
-	.mini:not(.compact) > :global(.wide) {
-		flex-direction: row-reverse;
-		padding: 0 var(--space-8);
-	}
-	.name {
+	.bar > :global(.wide) {
 		flex: 1;
 		min-width: 0;
+		min-height: var(--height-control);
+		padding: 0 var(--space-4);
+		border-radius: var(--radius-control);
+		background-color: transparent;
+	}
+	.meta {
+		display: flex;
+		flex: 1;
+		align-items: baseline;
+		gap: var(--space-8);
+		min-width: 0;
 		overflow: hidden;
-		font: var(--text-body);
+	}
+	.title {
+		flex: 0 1 auto;
+		min-width: 0;
+		overflow: hidden;
+		color: var(--color-text);
+		font: var(--text-body-medium);
 		text-overflow: ellipsis;
 		white-space: nowrap;
 	}
-	/* Something waits for the person: a small mark at the corner of the button. */
-	.asks::after {
+	.artist {
+		flex: 0 2 auto;
+		min-width: 0;
+		overflow: hidden;
+		color: var(--color-text-soft);
+		font: var(--text-caption);
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+	.bar > :global(button:last-child) {
+		--press-ink: var(--color-text);
+	}
+	/* Something waits for the person: a small mark beside the title. */
+	.asks::before {
 		content: "";
-		position: absolute;
-		top: var(--space-4);
-		left: var(--space-4);
+		flex-shrink: 0;
 		width: var(--size-point-used);
 		height: var(--size-point-used);
 		border-radius: var(--radius-round);

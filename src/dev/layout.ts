@@ -88,17 +88,37 @@ async function run(): Promise<{ findings: Finding[]; starts: Record<string, numb
 	document.querySelector<HTMLElement>('main [aria-label^="비 오는 밤"]')?.click();
 	await wait(600);
 	header("윗줄 음악 재생 중", findings);
+	if (document.querySelector("[data-region=header] [data-music-control]")) findings.push({ where: "윗줄 음악 재생 중", what: "overflow", by: 1, detail: "음악 바가 윗줄에 있음" });
+	const libBar = document.querySelector<HTMLElement>("main .music-bar [data-music-control]");
+	if (!libBar) findings.push({ where: "하단 음악 바", what: "missing", by: 0, detail: "" });
+	else {
+		const b = libBar.getBoundingClientRect();
+		if (b.left < 0 || b.right > window.innerWidth + 1 || b.bottom > window.innerHeight + 1) findings.push({ where: "하단 음악 바", what: "overflow", by: Math.round(Math.max(-b.left, b.right - window.innerWidth, b.bottom - window.innerHeight)), detail: "" });
+	}
 	const dock = document.querySelector("[data-music-control].dock");
 	if (!dock) findings.push({ where: "YouTube 도크", what: "missing", by: 0, detail: "" });
 	else {
 		const box = dock.querySelector(".screen")!.getBoundingClientRect();
 		if (box.width < 200 || box.height < 200) findings.push({ where: "YouTube 도크", what: "small", by: Math.round(Math.min(box.width, box.height)), detail: "" });
+		if (box.width > 201 || box.height > 201) findings.push({ where: "YouTube 도크", what: "overflow", by: Math.round(Math.max(box.width - 200, box.height - 200)), detail: `${Math.round(box.width)}x${Math.round(box.height)}` });
 		const all = dock.getBoundingClientRect();
 		if (all.left < 0 || all.top < 0 || all.right > window.innerWidth || all.bottom > window.innerHeight) findings.push({ where: "YouTube 도크", what: "overflow", by: Math.round(Math.max(-all.left, -all.top, all.right - window.innerWidth, all.bottom - window.innerHeight)), detail: "" });
 	}
 	location.hash = "#/story/story-root";
 	await wait(800);
 	header("윗줄 이야기", findings);
+	if (document.querySelector("[data-region=header] [data-music-control]")) findings.push({ where: "윗줄 이야기", what: "overflow", by: 1, detail: "음악 바가 윗줄에 있음" });
+	const storyBar = document.querySelector<HTMLElement>("main .below [data-music-control]");
+	const composer = document.querySelector<HTMLElement>("main [data-region=composer]");
+	if (!storyBar || !composer) findings.push({ where: "이야기 음악 바", what: "missing", by: 0, detail: "" });
+	else {
+		const sb = storyBar.getBoundingClientRect();
+		const cb = composer.getBoundingClientRect();
+		if (Math.abs(sb.left - cb.left) > 1.6) findings.push({ where: "이야기 음악 바", what: "left", by: Math.round((sb.left - cb.left) * 10) / 10, detail: "composer" });
+		if (Math.abs(sb.right - cb.right) > 1.6) findings.push({ where: "이야기 음악 바", what: "right", by: Math.round((sb.right - cb.right) * 10) / 10, detail: "composer" });
+		if (sb.bottom > cb.top + 1) findings.push({ where: "이야기 음악 바", what: "overflow", by: Math.round(sb.bottom - cb.top), detail: "composer 겹침" });
+		if (storyBar.scrollWidth > storyBar.clientWidth + 1) findings.push({ where: "이야기 음악 바", what: "overflow", by: Math.round(storyBar.scrollWidth - storyBar.clientWidth), detail: "bar" });
+	}
 	for (const tab of document.querySelectorAll<HTMLElement>("aside [role=tab]")) {
 		const label = tab.getAttribute("aria-label")!;
 		tab.click();

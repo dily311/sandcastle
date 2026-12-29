@@ -14,6 +14,7 @@
 	import { wearForStory } from "./appearance.svelte";
 	import { createDrawers } from "./drawer.svelte";
 	import LeftSidebar from "./LeftSidebar.svelte";
+	import MusicMiniPlayer from "./MusicMiniPlayer.svelte";
 	import { limits, textScale } from "./layout.svelte";
 	import NewStoryDialog from "./NewStoryDialog.svelte";
 	import { themeIdOf } from "./people";
@@ -144,6 +145,9 @@
 				<HomePage />
 			{/if}
 		</div>
+		{#if route.page !== "story" && !app.notify?.disguiseMode && (app.music.current !== null || app.music.statusKind !== "idle")}
+			<div class="music-bar"><MusicMiniPlayer /></div>
+		{/if}
 	</main>
 	{#if story && shown("right")}{@render column("right", right)}{/if}
 </div>
@@ -185,9 +189,17 @@
 		inset: 0 0 auto;
 		pointer-events: none;
 	}
-	main:has(:global([data-cover])) > :global(header > button),
-	main:has(:global([data-cover])) > :global(header > [data-music-control]) {
+	main:has(:global([data-cover])) > :global(header > button) {
 		pointer-events: auto;
+	}
+	.music-bar {
+		position: relative;
+		z-index: var(--layer-content);
+		flex-shrink: 0;
+		padding: 0 var(--safe-right) calc(var(--space-12) + var(--safe-bottom)) var(--safe-left);
+	}
+	main:has(> .music-bar) > .page {
+		padding-bottom: 0;
 	}
 	.band {
 		padding: var(--space-8) var(--space-16);

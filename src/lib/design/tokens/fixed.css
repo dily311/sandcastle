@@ -26,6 +26,7 @@
   --width-dialog: 400px;
   --width-tooltip: 256px;
   --width-window-button: 38px;
+  --size-youtube-dock: 200px; /* YouTube 공식 최소 재생 영역(200×200) */
   --width-window: calc(var(--width-window-button) * 3 + var(--space-4)); /* 최소화, 최대화, 닫기 */
   --width-label: 68px;
   --width-tile: 168px; /* 격자 카드 한 장의 가장 좁은 폭 */

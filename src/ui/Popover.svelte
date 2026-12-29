@@ -8,7 +8,7 @@
 
 	interface Props {
 		label: string;
-		icon: IconName;
+		icon?: IconName;
 		role: "menu" | "dialog";
 		/** The content changes while open, so the side with more room is taken from the start. */
 		changes?: boolean;
@@ -65,7 +65,7 @@
 			const above = box.top - GAP - EDGE;
 			const below = height - box.bottom - GAP - EDGE;
 			const up = over ? panel.scrollHeight < above : above > below && (changes || panel.scrollHeight > below);
-			const room = own ? Math.max(box.width, panel.offsetWidth) : face ? Math.min(Math.max(box.width, NARROWEST * textScale()), window.innerWidth - 2 * EDGE) : wide;
+			const room = own ? panel.offsetWidth : face ? Math.min(Math.max(box.width, NARROWEST * textScale()), window.innerWidth - 2 * EDGE) : wide;
 			if (face && !own) panel.style.width = `${room}px`;
 			panel.style.right = `${Math.max(EDGE, Math.min(window.innerWidth - (own ? box.left + room : box.right), window.innerWidth - EDGE - room))}px`;
 			panel.style.top = up ? "auto" : `${box.bottom + GAP}px`;
@@ -99,8 +99,8 @@
 <svelte:window onpointerdown={e => open && !inside(e, panel) && hide()} onscrollcapture={e => open && movesButton(e) && hide()} />
 
 {#if face}
-	<button type="button" class="wide sc-pick" aria-label={label} title={label} aria-haspopup={role} aria-expanded={open} bind:this={button} onclick={toggle}>{@render face()}<Icon name={icon} small /></button>
-{:else}
+	<button type="button" class="wide sc-pick" aria-label={label} title={label} aria-haspopup={role} aria-expanded={open} bind:this={button} onclick={toggle}>{@render face()}{#if icon}<Icon name={icon} small />{/if}</button>
+{:else if icon}
 	<IconButton {icon} {label} aria-haspopup={role} aria-expanded={open} bind:element={button} onclick={toggle} />
 {/if}
 {#if open}
