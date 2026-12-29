@@ -648,9 +648,10 @@ pub fn read(data_dir: &Path, path: &Path, pass: Option<&str>) -> Result<Archive>
     }
 }
 
-fn decode_v2(file: File, total_len: u64, pass: Option<&str>) -> Result<Archive> {
-    let stage_handle = file.try_clone().map_err(|_| BAD)?;
-    let mut reader = BufReader::with_capacity(1024 * 1024, file);
+fn v2_header(
+    reader: &mut impl Read,
+    total_len: u64,
+) -> Result<(BackupArchiveManifestV1, [u8; 32], u64, u64)> {
     let mut meta_prefix = [0u8; 6];
     reader.read_exact(&mut meta_prefix).map_err(|_| BAD)?;
     let flags = u16::from_le_bytes([meta_prefix[0], meta_prefix[1]]);
@@ -693,6 +694,60 @@ fn decode_v2(file: File, total_len: u64, pass: Option<&str>) -> Result<Archive> 
         return Err(BAD);
     }
     manifest.check_header_common(2)?;
+    Ok((manifest, header_hash, payload_start, payload_len))
+}
+
+/// Check the exact bytes being published or opened for a link restore.
+pub(crate) fn verify_transfer(
+    file: &mut File,
+    len: u64,
+    sha: &str,
+) -> Result<BackupArchiveManifestV1> {
+    if len > fs_confined::MAX_STREAMING_BACKUP_FILE_BYTES || file.metadata()?.len() != len {
+        return Err(BAD);
+    }
+    file.rewind()?;
+    let mut magic = [0; 6];
+    file.read_exact(&mut magic)?;
+    if &magic != b"SCBK\x02\x00" {
+        return Err(BAD);
+    }
+    let (manifest, ..) = v2_header(file, len)?;
+    if !manifest.encrypted {
+        return Err(BAD);
+    }
+    file.rewind()?;
+    let mut digest = Sha256::new();
+    let mut buffer = vec![0; 256 * 1024];
+    loop {
+        let n = file.read(&mut buffer)?;
+        if n == 0 {
+            break;
+        }
+        digest.update(&buffer[..n]);
+    }
+    if format!("{:x}", digest.finalize()) != sha {
+        return Err(BAD);
+    }
+    Ok(manifest)
+}
+
+pub fn read_transfer(
+    data_dir: &Path,
+    path: &Path,
+    pass: Option<&str>,
+    sha: &str,
+) -> Result<Archive> {
+    let (mut file, len) = fs_confined::open_external_read(data_dir, path)?;
+    verify_transfer(&mut file, len, sha)?;
+    file.seek(SeekFrom::Start(6))?;
+    decode_v2(file, len, pass)
+}
+
+fn decode_v2(file: File, total_len: u64, pass: Option<&str>) -> Result<Archive> {
+    let stage_handle = file.try_clone().map_err(|_| BAD)?;
+    let mut reader = BufReader::with_capacity(1024 * 1024, file);
+    let (manifest, header_hash, payload_start, payload_len) = v2_header(&mut reader, total_len)?;
     let keys = manifest.derive_keys(pass)?;
 
     let mut source = scratch()?;

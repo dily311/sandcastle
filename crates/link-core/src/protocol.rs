@@ -192,6 +192,128 @@ impl From<&LinkError> for LinkErrorBody {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TransferDirection {
+    DownloadToClient,
+    UploadToHost,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TransferStage {
+    Preparing,
+    Receiving,
+    Verified,
+    AwaitingHostApproval,
+    Approved,
+    Restoring,
+    Committed,
+    Failed,
+    Cancelled,
+}
+
+#[derive(Clone, Serialize, Deserialize, Default, Debug)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct TransferManifestSummary {
+    pub stories: u32,
+    pub people: u32,
+    pub events: u32,
+    pub libraries: u32,
+    pub blobs: u32,
+    pub byte_len: u64,
+    pub archive_sha256: String,
+    pub host_db_bytes: u64,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct TransferSessionResponse {
+    pub session_id: String,
+    pub manifest: TransferManifestSummary,
+    pub passphrase: String,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct UploadSessionRequest {
+    pub byte_len: u64,
+    pub archive_sha256: String,
+    pub passphrase: String,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct UploadSessionResponse {
+    pub session_id: String,
+    pub committed_offset: u64,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct OffsetResponse {
+    pub committed_offset: u64,
+    pub expected_len: u64,
+    pub stage: TransferStage,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct SecretsRequestBody {
+    pub session_id: String,
+    pub profile_ids: Vec<String>,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct SecretsGrantSummary {
+    pub grant_id: String,
+    pub session_id: String,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct SecretsClaimBody {
+    pub grant_id: String,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct SecretEntry {
+    pub profile_id: String,
+    pub bound_target: String,
+    pub secret: String,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct SecretsClaimResponse {
+    pub entries: Vec<SecretEntry>,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct SecretsUploadBody {
+    pub session_id: String,
+    pub entries: Vec<SecretEntry>,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct AppSettingsSubset {
+    pub utility_prompts: serde_json::Value,
+    pub memory_auto_extract: bool,
+    pub memory_extract_every: u32,
+    pub memory_model: Option<serde_json::Value>,
+    pub chapter_recent: u32,
+    pub media: serde_json::Value,
+    pub story_cards: bool,
+    pub external_media: bool,
+    pub delete_permanently: bool,
+    pub default_profile_id: Option<String>,
+    pub default_model: Option<String>,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

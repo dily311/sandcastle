@@ -13,13 +13,13 @@ const TIMEOUT: Duration = Duration::from_secs(10);
 const UNREACHABLE: Error = Error::Local("LINK_UNREACHABLE");
 const INVALID: Error = Error::Local("LINK_INVALID_RESPONSE");
 
-fn pinned(pin: [u8; 32]) -> Result<Client> {
+pub(super) fn pinned(pin: [u8; 32]) -> Result<Client> {
     Ok(build_reqwest_client(pinned_client_config(pin)?)?)
 }
 
 // Try another advertised address only if the connection was never established.
 // Never replay a request once any bytes may have reached the server.
-async fn request<T: DeserializeOwned>(ips: &[IpAddr], port: u16, build: impl Fn(String) -> RequestBuilder) -> Result<(IpAddr, T)> {
+pub(super) async fn request<T: DeserializeOwned>(ips: &[IpAddr], port: u16, build: impl Fn(String) -> RequestBuilder) -> Result<(IpAddr, T)> {
     if port == 0 || ips.is_empty() || ips.len() > 32 {
         return Err(Error::Local("LINK_INVALID_ADDRESS"));
     }
@@ -148,13 +148,16 @@ impl DeviceLinkManager {
         let mut clients: Clients = read(&self.dir, CLIENTS_FILE)?;
         if let Some(i) = clients.hosts.iter().position(|h| h.host_id == id) {
             let host = clients.hosts.remove(i);
+            if let Some(t) = self.transfers.get() {
+                t.cancel_peer(false, Some(id));
+            }
             self.secrets.set(&host.token_secret_ref, None)?;
             save(&self.dir, CLIENTS_FILE, &clients)?;
         }
         Ok(())
     }
 
-    pub(crate) async fn ping_saved_host(&self, id: &str) -> Result<LinkPingV1> {
+    pub(super) async fn credentials(&self, id: &str) -> Result<(SavedRemoteHost, String)> {
         let (host, token) = {
             let _guard = self.control().await?;
             let clients: Clients = read(&self.dir, CLIENTS_FILE)?;
@@ -162,6 +165,11 @@ impl DeviceLinkManager {
             let token = self.secrets.get(&host.token_secret_ref)?.ok_or(Error::Local("LINK_TOKEN_MISSING"))?;
             (host, token)
         };
+        Ok((host, token))
+    }
+
+    pub(crate) async fn ping_saved_host(&self, id: &str) -> Result<LinkPingV1> {
+        let (host, token) = self.credentials(id).await?;
         let ips = network::addresses(&strings(&host.addresses))?;
         let client = pinned(decode_spki_hex(&host.spki_sha256_hex)?)?;
         let (_, ping): (_, LinkPingV1) = request(&ips, host.port, |url| client.get(format!("{url}/ping")).bearer_auth(&token)).await?;

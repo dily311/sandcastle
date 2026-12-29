@@ -133,6 +133,10 @@ impl VertexCredential {
 #[derive(Default)]
 pub struct VertexAuthCache(Mutex<HashMap<String, Arc<CustomServiceAccount>>>);
 impl VertexAuthCache {
+    /// A replace restore invalidates every previous profile reference.
+    pub fn clear_all(&self) {
+        self.0.lock().unwrap_or_else(|e| e.into_inner()).clear();
+    }
     pub fn clear(&self, id: &str) {
         self.0.lock().unwrap_or_else(|e| e.into_inner()).remove(id);
     }

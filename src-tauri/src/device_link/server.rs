@@ -98,6 +98,10 @@ fn router(host: SharedHost) -> Router {
         .merge(browser)
         .merge(bootstrap)
         .layer(DefaultBodyLimit::max(8192))
+        .nest(
+            "/link/v1/transfer",
+            transfer::routes().route_layer(middleware::from_fn_with_state(host.clone(), transfer_auth)),
+        )
         .layer(middleware::from_fn_with_state(host.clone(), security))
         .with_state(host)
 }
@@ -116,7 +120,7 @@ impl IntoResponse for Error {
     }
 }
 
-fn single<'a>(headers: &'a HeaderMap, name: &str) -> Option<&'a str> {
+pub(super) fn single<'a>(headers: &'a HeaderMap, name: &str) -> Option<&'a str> {
     let mut values = headers.get_all(name).iter();
     let value = values.next()?.to_str().ok()?;
     values.next().is_none().then_some(value)
@@ -137,7 +141,8 @@ async fn security(State(host): State<SharedHost>, req: Request, next: Next) -> R
     let mut response = if !allowed_host(&host, req.headers()) {
         StatusCode::FORBIDDEN.into_response()
     } else {
-        timeout(Duration::from_secs(15), next.run(req))
+        let seconds = if req.uri().path().starts_with("/link/v1/transfer/") { 1800 } else { 15 };
+        timeout(Duration::from_secs(seconds), next.run(req))
             .await
             .unwrap_or_else(|_| StatusCode::REQUEST_TIMEOUT.into_response())
     };
@@ -194,6 +199,23 @@ async fn app_auth(State(host): State<SharedHost>, req: Request, next: Next) -> R
         .and_then(|s| s.strip_prefix("Bearer "))
         .ok_or(Error::Http(401))?;
     let auth = authenticate(&host, PeerKind::App, token, None)?;
+    authorized(auth, req, next).await
+}
+
+async fn transfer_auth(State(host): State<SharedHost>, mut req: Request, next: Next) -> Result<Response> {
+    if !native(req.headers()) {
+        return Err(Error::Http(403));
+    }
+    let token = single(req.headers(), "authorization")
+        .and_then(|s| s.strip_prefix("Bearer "))
+        .ok_or(Error::Http(401))?;
+    let auth = authenticate(&host, PeerKind::App, token, None)?;
+    if !link_core::policy::check_transfer_access(auth.peer.role, auth.peer.kind) {
+        return Err(Error::Http(403));
+    }
+    let transfers = lock_host(&host)?.transfers.clone().ok_or(Error::Http(503))?;
+    req.extensions_mut().insert(transfers);
+    req.extensions_mut().insert(auth.peer.clone());
     authorized(auth, req, next).await
 }
 

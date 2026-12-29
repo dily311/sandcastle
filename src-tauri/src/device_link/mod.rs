@@ -3,6 +3,7 @@ mod network;
 mod server;
 #[cfg(test)]
 mod tests;
+pub(crate) mod transfer;
 
 use std::{
     collections::HashMap,
@@ -181,6 +182,7 @@ struct PeerSession {
 }
 
 struct Host {
+    transfers: Option<Arc<transfer::Transfers>>,
     dir: PathBuf,
     state: HostState,
     spki: [u8; 32],
@@ -226,6 +228,9 @@ impl Running {
     fn signal_stop(&self) {
         if let Ok(mut host) = lock_host(&self.host) {
             host.stopped = true;
+            if let Some(t) = &host.transfers {
+                t.cancel_peer(true, None);
+            }
             host.cancel_pairing();
             host.sessions.clear();
         }
@@ -266,6 +271,7 @@ impl Control {
 /// The manager owns the listeners. Router clones only hold the current host generation.
 /// Serialize start/stop and local file changes, never hold this lock across client HTTP.
 pub(crate) struct DeviceLinkManager {
+    transfers: std::sync::OnceLock<Arc<transfer::Transfers>>,
     dir: PathBuf,
     secrets: SecretStoreAdapter,
     control: tokio::sync::Mutex<Control>,
@@ -275,6 +281,7 @@ impl DeviceLinkManager {
     pub(crate) fn new(dir: &Path, secrets: Arc<dyn SecretStore>) -> Self {
         Self {
             dir: dir.into(),
+            transfers: Default::default(),
             secrets: SecretStoreAdapter(secrets),
             control: Default::default(),
         }
@@ -295,12 +302,18 @@ impl DeviceLinkManager {
     pub(crate) async fn shutdown(&self) {
         let mut control = self.control.lock().await;
         control.closed = true;
+        if let Some(t) = self.transfers.get() {
+            t.cancel_peer(false, None);
+        }
         control.stop().await;
     }
 
     pub(crate) async fn request_reset(&self) -> io::Result<()> {
         let mut control = self.control.lock().await;
         control.stop().await;
+        if let Some(t) = self.transfers.get() {
+            t.cancel_peer(false, None);
+        }
         crate::data_reset::request(&self.dir)?;
         control.closed = true;
         Ok(())
@@ -345,6 +358,7 @@ impl DeviceLinkManager {
         let tls = id.server_config()?;
         let host = Arc::new(Mutex::new(Host {
             dir: self.dir.clone(),
+            transfers: self.transfers.get().cloned(),
             state,
             spki: id.spki_sha256,
             pairing: PairingManager::new(),
@@ -478,6 +492,9 @@ impl DeviceLinkManager {
             host = control.host()?;
             // Dropping the sole sender wakes every request subscribed for this peer.
             host.sessions.remove(id);
+            if let Some(t) = &host.transfers {
+                t.cancel_peer(true, Some(id));
+            }
             &mut host.state
         } else {
             offline = read(&self.dir, STATE_FILE)?;

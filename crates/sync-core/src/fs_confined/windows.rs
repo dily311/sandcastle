@@ -236,7 +236,7 @@ impl Dir {
         relative(
             self.parent()?,
             Path::new(temp),
-            FILE_GENERIC_WRITE | DELETE,
+            FILE_GENERIC_READ | FILE_GENERIC_WRITE | DELETE,
             0,
             nt::FILE_CREATE,
             nt::FILE_NON_DIRECTORY_FILE,

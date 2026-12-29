@@ -316,12 +316,27 @@ pub async fn backup_inspect_v1(state: State<'_, AppState>, input: BackupInspectI
 
 const BUSY: s::StoryCoreError = Domain("RESTORE_BLOCKED_ACTIVE_TASKS");
 
-pub(crate) async fn restore(store: &StoryStore, mgr: &TaskManager, input: BackupRestoreInputV1) -> s::Result<BackupRestoreResultV1> {
+// The network cannot opt into the general backup reader or supply a path.
+pub(crate) struct RestoreSource(pub BackupRestoreInputV1, pub Option<String>);
+
+impl From<BackupRestoreInputV1> for RestoreSource {
+    fn from(input: BackupRestoreInputV1) -> Self {
+        Self(input, None)
+    }
+}
+
+pub(crate) async fn restore(store: &StoryStore, mgr: &TaskManager, source: impl Into<RestoreSource>) -> s::Result<BackupRestoreResultV1> {
+    let RestoreSource(input, transfer_sha) = source.into();
     let mode = input.mode;
     if mode == BackupRestoreModeV1::Replace && input.confirm_replace != Some(true) {
         return Err(s::INVALID);
     }
-    let archive = read_archive(store, input.source_path, input.passphrase).await?;
+    let archive = if let Some(sha) = transfer_sha {
+        let dir = store.data_dir.clone();
+        blocking(move || backup::read_transfer(&dir, Path::new(&input.source_path), input.passphrase.as_deref(), &sha)).await?
+    } else {
+        read_archive(store, input.source_path, input.passphrase).await?
+    };
     let store = match mode {
         BackupRestoreModeV1::Merge => store.operation().await,
         BackupRestoreModeV1::Replace => {
@@ -379,6 +394,7 @@ pub(crate) async fn restore(store: &StoryStore, mgr: &TaskManager, input: Backup
         }
         BackupRestoreModeV1::Replace => {
             let generation = store.gate.generation.clone();
+            let auth = store.auth.clone();
             store
                 .db
                 .execute_control_write_with_post_commit(
@@ -387,7 +403,10 @@ pub(crate) async fn restore(store: &StoryStore, mgr: &TaskManager, input: Backup
                         s::bump_visibility_epoch(tx)?;
                         Ok(out)
                     },
-                    move |out| generation.store(out.generation, Ordering::SeqCst),
+                    move |out| {
+                        generation.store(out.generation, Ordering::SeqCst);
+                        auth.clear_all();
+                    },
                 )
                 .await?
         }

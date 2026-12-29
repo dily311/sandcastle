@@ -257,6 +257,18 @@ export const commands = {
 	deviceLinkPairManualV1: (input: LinkManualPairV1, options?: InvokeOptions) => __TAURI_INVOKE<LinkRemoteHostV1>("device_link_pair_manual_v1", { input }, options),
 	deviceLinkForgetHostV1: (hostId: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("device_link_forget_host_v1", { hostId }, options),
 	deviceLinkPingHostV1: (hostId: string, options?: InvokeOptions) => __TAURI_INVOKE<LinkPingV1>("device_link_ping_host_v1", { hostId }, options),
+	deviceLinkTransferStatusV1: (options?: InvokeOptions) => __TAURI_INVOKE<LinkTransferV1_Serialize[]>("device_link_transfer_status_v1", undefined, options),
+	deviceLinkStartDownloadTransferV1: (input: LinkDownloadV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<string>("device_link_start_download_transfer_v1", { input }, options),
+	deviceLinkStartUploadTransferV1: (hostId: string, options?: InvokeOptions) => __TAURI_INVOKE<string>("device_link_start_upload_transfer_v1", { hostId }, options),
+	deviceLinkCancelTransferV1: (sessionId: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("device_link_cancel_transfer_v1", { sessionId }, options),
+	deviceLinkApproveUploadRestoreV1: (sessionId: string, mode: BackupRestoreModeV1, confirmReplace: boolean, options?: InvokeOptions) => __TAURI_INVOKE<null>("device_link_approve_upload_restore_v1", { sessionId, mode, confirmReplace }, options),
+	deviceLinkRejectUploadRestoreV1: (sessionId: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("device_link_reject_upload_restore_v1", { sessionId }, options),
+	deviceLinkRequestSecretsDownloadV1: (sessionId: string, profileIds: string[], options?: InvokeOptions) => __TAURI_INVOKE<null>("device_link_request_secrets_download_v1", { sessionId, profileIds }, options),
+	deviceLinkUploadSecretsV1: (sessionId: string, profileIds: string[], confirmed: boolean, options?: InvokeOptions) => __TAURI_INVOKE<null>("device_link_upload_secrets_v1", { sessionId, profileIds, confirmed }, options),
+	deviceLinkApproveSecretsGrantV1: (grantId: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("device_link_approve_secrets_grant_v1", { grantId }, options),
+	deviceLinkApproveSecretsUploadV1: (grantId: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("device_link_approve_secrets_upload_v1", { grantId }, options),
+	deviceLinkRejectSecretsGrantV1: (grantId: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("device_link_reject_secrets_grant_v1", { grantId }, options),
+	deviceLinkRejectSecretsUploadV1: (grantId: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("device_link_reject_secrets_upload_v1", { grantId }, options),
 	tavernImportChatJsonlV1: (input: TavernImportChatJsonlInputV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<TavernImportChatJsonlResultV1>("tavern_import_chat_jsonl_v1", { input }, options),
 	tavernExportChatJsonlV1: (input: TavernExportChatJsonlInputV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<TavernExportResultV1>("tavern_export_chat_jsonl_v1", { input }, options),
 	slashListCommandsV1: (options?: InvokeOptions) => __TAURI_INVOKE<SlashCommandSpecV1[]>("slash_list_commands_v1", undefined, options),
@@ -1905,6 +1917,24 @@ export type LinkBrowserApprovalV1 = {
 	expiresAtMs: string,
 };
 
+export type LinkDownloadV1 = LinkDownloadV1_Serialize | LinkDownloadV1_Deserialize;
+
+export type LinkDownloadV1_Deserialize = {
+	hostId: string,
+	mode: BackupRestoreModeV1,
+	confirmReplace?: boolean,
+	transferSettings?: boolean,
+	transferSecrets?: boolean,
+};
+
+export type LinkDownloadV1_Serialize = {
+	hostId: string,
+	mode: BackupRestoreModeV1,
+	confirmReplace: boolean,
+	transferSettings: boolean,
+	transferSecrets: boolean,
+};
+
 export type LinkManualPairV1 = {
 	address: string,
 	port: number,
@@ -1947,6 +1977,13 @@ export type LinkPeerV1_Serialize = {
 	remoteIp: string | null,
 };
 
+export type LinkPendingSecretsV1 = {
+	grantId: string,
+	stage: LinkSecretStageV1,
+	profiles: LinkSecretProfileV1[],
+	expiresAtMs: string,
+};
+
 export type LinkPingV1 = {
 	hostName: string,
 	spkiSha256: string,
@@ -1967,6 +2004,14 @@ export type LinkRemoteHostV1 = {
 };
 
 export type LinkRoleV1 = "chat" | "manage" | "transfer_only";
+
+export type LinkSecretProfileV1 = {
+	profileId: string,
+	name: string,
+	boundTarget: string,
+};
+
+export type LinkSecretStageV1 = "awaiting_host_secrets_approval" | "awaiting_host_grant_approval" | "granted";
 
 export type LinkStartHostV1 = {
 	hostName: string,
@@ -2004,6 +2049,52 @@ export type LinkStatusV1_Serialize = {
 	peers: LinkPeerV1_Serialize[],
 	pendingBrowser: LinkBrowserApprovalV1 | null,
 	hosts: LinkRemoteHostV1[],
+};
+
+export type LinkTransferDirectionV1 = "download_to_client" | "upload_to_host";
+
+export type LinkTransferStageV1 = "preparing" | "receiving" | "verified" | "awaiting_host_approval" | "approved" | "restoring" | "committed" | "failed" | "cancelled";
+
+export type LinkTransferV1 = LinkTransferV1_Serialize | LinkTransferV1_Deserialize;
+
+export type LinkTransferV1_Deserialize = {
+	sessionId: string,
+	peerId: string,
+	peerName: string,
+	localHost: boolean,
+	direction: LinkTransferDirectionV1,
+	stage: LinkTransferStageV1,
+	committedOffset: string,
+	byteLen: string,
+	archiveSha256: string,
+	hostDbBytes: string,
+	stories: number,
+	people: number,
+	events: number,
+	libraries: number,
+	blobs: number,
+	pendingSecrets?: LinkPendingSecretsV1 | null,
+	error?: string | null,
+};
+
+export type LinkTransferV1_Serialize = {
+	sessionId: string,
+	peerId: string,
+	peerName: string,
+	localHost: boolean,
+	direction: LinkTransferDirectionV1,
+	stage: LinkTransferStageV1,
+	committedOffset: string,
+	byteLen: string,
+	archiveSha256: string,
+	hostDbBytes: string,
+	stories: number,
+	people: number,
+	events: number,
+	libraries: number,
+	blobs: number,
+	pendingSecrets: LinkPendingSecretsV1 | null,
+	error: string | null,
 };
 
 export type ListSortV1 = "name" | 

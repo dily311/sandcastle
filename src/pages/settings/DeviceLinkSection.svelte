@@ -1,16 +1,20 @@
 <script lang="ts">
 	import type {
+		BackupRestoreModeV1,
 		LinkPairingV1,
 		LinkPeerV1_Serialize as LinkPeer,
 		LinkPingV1,
 		LinkRemoteHostV1,
 		LinkRoleV1,
 		LinkStatusV1_Serialize as LinkStatus,
+		LinkTransferV1_Serialize as LinkTransfer,
 	} from "$/lib/bindings";
 	import { useApp } from "$/app/state.svelte";
+	import { explain } from "$/i18n/errors";
 	import { language, t } from "$/i18n/index.svelte";
 	import Button from "$/ui/Button.svelte";
 	import { showError, showInfo } from "$/ui/notices.svelte";
+	import RadioGroup from "$/ui/RadioGroup.svelte";
 	import Select from "$/ui/Select.svelte";
 	import Switch from "$/ui/Switch.svelte";
 	import TextField from "$/ui/TextField.svelte";
@@ -19,14 +23,18 @@
 	import PairDialog from "./PairDialog.svelte";
 	import Row from "./Row.svelte";
 	import Section from "./Section.svelte";
+	import TransferDialog from "./TransferDialog.svelte";
+	import { formatBytes, formatCountdown, isCancellableStage, isTerminalStage, progressPercent } from "./transferFormat";
 
 	const POLL_INTERVAL_MS = 3000;
 	const FIREWALL_HINT_MS = 30_000;
 	const ROLES: readonly LinkRoleV1[] = ["chat", "manage", "transfer_only"];
 
-	const { commands } = useApp();
+	const app = useApp();
+	const { commands } = app;
 
 	let status = $state.raw<LinkStatus | null>(null);
+	let transfers = $state.raw<LinkTransfer[]>([]);
 	let initialized = $state(false);
 	let busy = $state<string | null>(null);
 
@@ -37,8 +45,13 @@
 	let fixedViewPort = $state("37913");
 	let defaultRole = $state<LinkRoleV1>("chat");
 
-	// Active pairing dialog
+	// Active pairing & transfer dialogs
 	let pairing = $state.raw<LinkPairingV1 | null>(null);
+	let transferHost = $state.raw<LinkRemoteHostV1 | null>(null);
+
+	// Per-session host upload restore approval controls
+	let restoreChoices = $state<Record<string, { mode: BackupRestoreModeV1; confirmReplace: boolean }>>({});
+	let nowMs = $state(Date.now());
 
 	// 30s firewall notice when host is running with 0 peers
 	let showFirewallHint = $state(false);
@@ -56,7 +69,21 @@
 	let pingingHostId = $state<string | null>(null);
 
 	const roleOptions = $derived(ROLES.map(value => ({ value, label: t(`link.role.${value}`) })));
+	const restoreModeOptions = $derived<{ value: BackupRestoreModeV1; label: string }[]>([
+		{ value: "merge", label: t("link.transfer.modeMerge") },
+		{ value: "replace", label: t("link.transfer.modeReplace") },
+	]);
 	const hostRunning = $derived(Boolean(status?.running));
+	const hostTransfers = $derived(transfers.filter(item => item.localHost));
+	const pendingUploadRestores = $derived(hostTransfers.filter(item => item.stage === "awaiting_host_approval"));
+	const pendingSecretsGrants = $derived(
+		hostTransfers.filter(item => item.pendingSecrets?.stage === "awaiting_host_grant_approval"),
+	);
+	const pendingSecretsUploads = $derived(
+		hostTransfers.filter(item => item.pendingSecrets?.stage === "awaiting_host_secrets_approval"),
+	);
+	const hasPendingSecrets = $derived(pendingSecretsGrants.length > 0 || pendingSecretsUploads.length > 0);
+	const hasActiveTransfer = $derived(transfers.some(item => !isTerminalStage(item.stage) || Boolean(item.pendingSecrets)));
 	const awaitingFirstPeer = $derived(Boolean(status?.running && status.peers.length === 0));
 	const activeAddresses = $derived(
 		status?.lastBindAddrs.length ? status.lastBindAddrs : selectedAddrs.length ? selectedAddrs : (status?.interfaces ?? []),
@@ -95,8 +122,12 @@
 
 	async function load(silent = false) {
 		try {
-			const next = await commands.deviceLinkStatusV1();
+			const [next, nextTransfers] = await Promise.all([
+				commands.deviceLinkStatusV1(),
+				commands.deviceLinkTransferStatusV1().catch(() => [] as LinkTransfer[]),
+			]);
 			status = next;
+			transfers = nextTransfers;
 			syncFormFromStatus(next);
 		} catch (error) {
 			if (!silent) showError(t("error.load"), error);
@@ -107,12 +138,22 @@
 		void load();
 	});
 
-	// Poll status while host is running so pending browser approvals and new peers appear automatically.
+	// Poll status while host is running or transfers are active so approvals and progress appear automatically.
 	$effect(() => {
-		if (!hostRunning) return;
+		if (!hostRunning && !hasActiveTransfer) return;
 		const timer = setInterval(() => {
 			void load(true);
 		}, POLL_INTERVAL_MS);
+		return () => clearInterval(timer);
+	});
+
+	// Tick 1s countdown while any 60s secrets approval card is visible.
+	$effect(() => {
+		if (!hasPendingSecrets) return;
+		nowMs = Date.now();
+		const timer = setInterval(() => {
+			nowMs = Date.now();
+		}, 1000);
 		return () => clearInterval(timer);
 	});
 
@@ -306,6 +347,97 @@
 		}
 	}
 
+	function restoreChoice(sessionId: string): { mode: BackupRestoreModeV1; confirmReplace: boolean } {
+		return restoreChoices[sessionId] ?? { mode: "merge", confirmReplace: false };
+	}
+
+	function setRestoreMode(sessionId: string, mode: BackupRestoreModeV1) {
+		restoreChoices = { ...restoreChoices, [sessionId]: { mode, confirmReplace: false } };
+	}
+
+	function setRestoreConfirm(sessionId: string, confirmReplace: boolean) {
+		const prev = restoreChoice(sessionId);
+		restoreChoices = { ...restoreChoices, [sessionId]: { ...prev, confirmReplace } };
+	}
+
+	async function decideUploadRestore(sessionId: string, approve: boolean) {
+		if (busy) return;
+		const choice = restoreChoice(sessionId);
+		if (approve && choice.mode === "replace" && !choice.confirmReplace) {
+			showError(t("error.save"), t("error.LINK_CONFIRM_REPLACE"));
+			return;
+		}
+		busy = `${approve ? "approveRestore" : "rejectRestore"}:${sessionId}`;
+		try {
+			if (approve) {
+				await commands.deviceLinkApproveUploadRestoreV1(sessionId, choice.mode, choice.mode === "replace" && choice.confirmReplace);
+				showInfo(t("link.transfer.restoreApproved"));
+				await app.load();
+			} else {
+				await commands.deviceLinkRejectUploadRestoreV1(sessionId);
+				showInfo(t("link.transfer.restoreRejected"));
+			}
+			await load();
+		} catch (error) {
+			showError(t("error.save"), error);
+		} finally {
+			busy = null;
+		}
+	}
+
+	async function decideSecretsGrant(grantId: string, approve: boolean) {
+		if (busy) return;
+		busy = `${approve ? "approveGrant" : "rejectGrant"}:${grantId}`;
+		try {
+			if (approve) {
+				await commands.deviceLinkApproveSecretsGrantV1(grantId);
+				showInfo(t("link.transfer.secretsGrantApproved"));
+			} else {
+				await commands.deviceLinkRejectSecretsGrantV1(grantId);
+				showInfo(t("link.transfer.secretsGrantRejected"));
+			}
+			await load();
+		} catch (error) {
+			showError(t("error.save"), error);
+		} finally {
+			busy = null;
+		}
+	}
+
+	async function decideSecretsUpload(grantId: string, approve: boolean) {
+		if (busy) return;
+		busy = `${approve ? "approveSecretsUpload" : "rejectSecretsUpload"}:${grantId}`;
+		try {
+			if (approve) {
+				await commands.deviceLinkApproveSecretsUploadV1(grantId);
+				showInfo(t("link.transfer.secretsUploadApproved"));
+				await app.load();
+			} else {
+				await commands.deviceLinkRejectSecretsUploadV1(grantId);
+				showInfo(t("link.transfer.secretsUploadRejected"));
+			}
+			await load();
+		} catch (error) {
+			showError(t("error.save"), error);
+		} finally {
+			busy = null;
+		}
+	}
+
+	async function cancelHostTransfer(sessionId: string) {
+		if (busy) return;
+		busy = `cancelTransfer:${sessionId}`;
+		try {
+			await commands.deviceLinkCancelTransferV1(sessionId);
+			showInfo(t("link.transfer.cancelledToast"));
+			await load();
+		} catch (error) {
+			showError(t("error.save"), error);
+		} finally {
+			busy = null;
+		}
+	}
+
 	function formatTime(msStr: string): string {
 		const ms = Number(msStr);
 		return ms > 0 ? ago(ms, language()) : t("link.neverSeen");
@@ -345,6 +477,124 @@
 				</div>
 			</section>
 		{/if}
+
+		{#each pendingUploadRestores as item (item.sessionId)}
+			{@const choice = restoreChoice(item.sessionId)}
+			<section class="alert-card" role="alert" aria-label={t("link.transfer.hostRestoreTitle")}>
+				<div class="alert-head">
+					<strong>{t("link.transfer.hostRestoreTitle")}</strong>
+					<p>{t("link.transfer.hostRestoreHelp", { peer: item.peerName })}</p>
+				</div>
+				<dl class="pending-meta">
+					<div>
+						<dt>{t("link.transfer.archiveSize")}</dt>
+						<dd>{formatBytes(item.byteLen)}</dd>
+					</div>
+					<div>
+						<dt>{t("link.transfer.archiveSha")}</dt>
+						<dd><code>{item.archiveSha256.slice(0, 16)}</code></dd>
+					</div>
+					<div>
+						<dt>{t("link.transfer.progressTitle")}</dt>
+						<dd>
+							{t("link.transfer.manifest", {
+								stories: String(item.stories),
+								people: String(item.people),
+								events: String(item.events),
+								libraries: String(item.libraries),
+								blobs: String(item.blobs),
+							})}
+						</dd>
+					</div>
+				</dl>
+				<RadioGroup
+					label={t("link.transfer.restoreMode")}
+					value={choice.mode}
+					options={restoreModeOptions}
+					onchange={mode => setRestoreMode(item.sessionId, mode)}
+				/>
+				{#if choice.mode === "replace"}
+					<label class="confirm-check">
+						<input
+							type="checkbox"
+							checked={choice.confirmReplace}
+							onchange={e => setRestoreConfirm(item.sessionId, e.currentTarget.checked)}
+						/>
+						<span>{t("link.transfer.confirmReplace")}</span>
+					</label>
+				{/if}
+				<div class="actions">
+					<Button look="danger" disabled={busy !== null} onclick={() => decideUploadRestore(item.sessionId, false)}>{t("link.reject")}</Button>
+					<Button
+						look={choice.mode === "replace" ? "danger" : "primary"}
+						disabled={busy !== null || (choice.mode === "replace" && !choice.confirmReplace)}
+						onclick={() => decideUploadRestore(item.sessionId, true)}
+					>
+						{t("link.transfer.approveRestore")}
+					</Button>
+				</div>
+			</section>
+		{/each}
+
+		{#each pendingSecretsGrants as item (item.pendingSecrets?.grantId ?? item.sessionId)}
+			{#if item.pendingSecrets}
+				{@const pending = item.pendingSecrets}
+				{@const timer = formatCountdown(pending.expiresAtMs, nowMs)}
+				<section class="alert-card" role="alert" aria-label={t("link.transfer.hostSecretsGrantTitle")}>
+					<div class="alert-head">
+						<strong>{t("link.transfer.hostSecretsGrantTitle")}</strong>
+						<p>{t("link.transfer.hostSecretsGrantHelp", { peer: item.peerName })}</p>
+					</div>
+					<p class="countdown" class:expired={timer.expired}>
+						{timer.expired ? t("link.expired") : t("link.expiresIn", { time: timer.text })}
+					</p>
+					<ul class="secret-list">
+						{#each pending.profiles as profile (profile.profileId)}
+							<li>
+								<b>{profile.name}</b>
+								<code>{profile.boundTarget}</code>
+							</li>
+						{/each}
+					</ul>
+					<div class="actions">
+						<Button look="danger" disabled={busy !== null} onclick={() => decideSecretsGrant(pending.grantId, false)}>{t("link.reject")}</Button>
+						<Button look="primary" disabled={busy !== null || timer.expired} onclick={() => decideSecretsGrant(pending.grantId, true)}>
+							{t("link.transfer.approveSecretsGrant")}
+						</Button>
+					</div>
+				</section>
+			{/if}
+		{/each}
+
+		{#each pendingSecretsUploads as item (item.pendingSecrets?.grantId ?? item.sessionId)}
+			{#if item.pendingSecrets}
+				{@const pending = item.pendingSecrets}
+				{@const timer = formatCountdown(pending.expiresAtMs, nowMs)}
+				<section class="alert-card" role="alert" aria-label={t("link.transfer.hostSecretsUploadTitle")}>
+					<div class="alert-head">
+						<strong>{t("link.transfer.hostSecretsUploadTitle")}</strong>
+						<p>{t("link.transfer.hostSecretsUploadHelp", { peer: item.peerName })}</p>
+					</div>
+					<p class="countdown" class:expired={timer.expired}>
+						{timer.expired ? t("link.expired") : t("link.expiresIn", { time: timer.text })}
+					</p>
+					<ul class="secret-list">
+						{#each pending.profiles as profile (profile.profileId)}
+							<li>
+								<b>{profile.name}</b>
+								<code>{profile.boundTarget}</code>
+							</li>
+						{/each}
+					</ul>
+					<div class="actions">
+						<Button look="danger" disabled={busy !== null} onclick={() => decideSecretsUpload(pending.grantId, false)}>{t("link.reject")}</Button>
+						<Button look="primary" disabled={busy !== null || timer.expired} onclick={() => decideSecretsUpload(pending.grantId, true)}>
+							{t("link.transfer.approveSecretsUpload")}
+						</Button>
+					</div>
+				</section>
+			{/if}
+		{/each}
 
 		<Group title={t("link.hostTitle")}>
 			<Row
@@ -434,6 +684,44 @@
 			{/if}
 		</Group>
 
+		{#if hostTransfers.length}
+			<Group title={t("link.transfer.hostActivityTitle")}>
+				<ul class="items">
+					{#each hostTransfers as item (item.sessionId)}
+						{@const pct = progressPercent(item.committedOffset, item.byteLen)}
+						<li class="item">
+							<div class="info">
+								<div class="head">
+									<b>{item.peerName}</b>
+									<span class="badge">
+										{item.direction === "upload_to_host" ? t("link.transfer.send") : t("link.transfer.receive")}
+									</span>
+									<span class="badge role">{t(`link.transfer.stage.${item.stage}`)}</span>
+								</div>
+								{#if Number(item.byteLen) > 0}
+									<span class="sub">
+										{t("link.transfer.bytesProgress", {
+											done: formatBytes(item.committedOffset),
+											total: formatBytes(item.byteLen),
+											percent: String(pct),
+										})}
+									</span>
+								{/if}
+								{#if item.error}
+									<span class="sub err">{explain({ code: item.error })}</span>
+								{/if}
+							</div>
+							{#if isCancellableStage(item.stage)}
+								<Button look="danger" disabled={busy !== null} onclick={() => cancelHostTransfer(item.sessionId)}>
+									{t("link.transfer.cancel")}
+								</Button>
+							{/if}
+						</li>
+					{/each}
+				</ul>
+			</Group>
+		{/if}
+
 		<Group title={t("link.clientTitle")}>
 			<div class="field">
 				<TextField label={t("link.clientName")} bind:value={clientName} />
@@ -482,6 +770,7 @@
 								</span>
 							</div>
 							<div class="actions">
+								<Button disabled={busy !== null} onclick={() => (transferHost = host)}>{t("link.transfer.open")}</Button>
 								<Button disabled={pingingHostId !== null || busy !== null} onclick={() => pingHost(host)}>
 									{pingingHostId === host.hostId ? t("link.pinging") : t("link.ping")}
 								</Button>
@@ -504,6 +793,14 @@
 		port={status.fixedPort}
 		oncancel={cancelPairing}
 		onclose={() => (pairing = null)}
+	/>
+{/if}
+
+{#if transferHost}
+	<TransferDialog
+		host={transferHost}
+		onupdated={() => load(true)}
+		onclose={() => (transferHost = null)}
 	/>
 {/if}
 
@@ -675,6 +972,39 @@
 	}
 	.empty {
 		padding: var(--space-12) 0;
+	}
+	.confirm-check {
+		display: flex;
+		align-items: flex-start;
+		gap: var(--space-8);
+		padding: var(--space-8) var(--space-10);
+		border-radius: var(--radius-control);
+		background-color: var(--color-danger-soft);
+		color: var(--color-danger-text);
+		font: var(--text-caption-medium);
+	}
+	.countdown {
+		color: var(--color-text);
+		font: var(--text-caption-strong);
+	}
+	.countdown.expired,
+	.err {
+		color: var(--color-danger-text);
+	}
+	.secret-list {
+		display: flex;
+		flex-direction: column;
+		gap: var(--space-6);
+		list-style: none;
+	}
+	.secret-list li {
+		display: flex;
+		flex-wrap: wrap;
+		gap: var(--space-8);
+		align-items: baseline;
+		padding: var(--space-6) var(--space-10);
+		border-radius: var(--radius-control);
+		background-color: var(--color-card);
 	}
 	.actions {
 		display: flex;

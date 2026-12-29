@@ -141,6 +141,13 @@ fn binding_guard() -> Result<()> {
     let sa = json!({"projectId":"outer-project","location":"us-central1","serviceAccount":{"type":"service_account","client_email":"x","private_key":"x"}});
     set_secret(&tx, &NoReads, "p", Some(&sa.to_string()))?;
     assert_eq!(meta()?.0.pricing_target()?, "us-central1");
+    let p = meta()?.0;
+    assert_eq!(verified_bound_target(&p)?, "vertex:global:us-central1");
+    assert_eq!(
+        incoming_bound_target(&p, &sa.to_string())?,
+        verified_bound_target(&p)?
+    );
+    assert!(incoming_bound_target(&p, &sa.to_string().replace("us-central1", "us-east1")).is_err());
     Ok(())
 }
 

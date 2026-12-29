@@ -146,7 +146,7 @@ impl Dir {
         open(
             self.fd(),
             &name(s)?,
-            libc::O_WRONLY | libc::O_CREAT | libc::O_EXCL,
+            libc::O_RDWR | libc::O_CREAT | libc::O_EXCL,
         )
     }
     pub(super) fn publish(

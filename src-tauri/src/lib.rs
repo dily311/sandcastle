@@ -378,6 +378,16 @@ pub fn run() {
             let sched_mgr = mgr.clone();
             let sched_ctrl = init_ctrl.clone();
             let sched_settings = settings_service.clone();
+            if let Ok(cache) = app_handle.path().app_cache_dir() {
+                if app_handle
+                    .state::<AppState>()
+                    .device_link
+                    .init_transfers(&cache, domain.clone(), mgr.clone())
+                    .is_err()
+                {
+                    init_ctrl.logger.info("device_link", "Transfer cache unavailable".to_owned());
+                }
+            }
             let _ = store.set(domain);
             *engine_slot.lock().unwrap_or_else(|e| e.into_inner()) = Some(mgr.clone());
 

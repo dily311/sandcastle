@@ -128,3 +128,111 @@ pub struct LinkPingV1 {
     pub role: LinkRoleV1,
     pub peer_kind: LinkPeerKindV1,
 }
+
+#[derive(Deserialize, Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct LinkDownloadV1 {
+    pub host_id: String,
+    pub mode: super::BackupRestoreModeV1,
+    #[serde(default)]
+    pub confirm_replace: bool,
+    #[serde(default)]
+    pub transfer_settings: bool,
+    #[serde(default)]
+    pub transfer_secrets: bool,
+}
+
+#[derive(Serialize, Type, Clone)]
+#[serde(rename_all = "camelCase")]
+pub struct LinkSecretProfileV1 {
+    pub profile_id: String,
+    pub name: String,
+    pub bound_target: String,
+}
+
+#[derive(Serialize, Type, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum LinkSecretStageV1 {
+    AwaitingHostSecretsApproval,
+    AwaitingHostGrantApproval,
+    Granted,
+}
+
+#[derive(Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct LinkPendingSecretsV1 {
+    pub grant_id: String,
+    pub stage: LinkSecretStageV1,
+    pub profiles: Vec<LinkSecretProfileV1>,
+    pub expires_at_ms: String,
+}
+
+#[derive(Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct LinkTransferV1 {
+    pub session_id: String,
+    pub peer_id: String,
+    pub peer_name: String,
+    pub local_host: bool,
+    pub direction: LinkTransferDirectionV1,
+    pub stage: LinkTransferStageV1,
+    pub committed_offset: String,
+    pub byte_len: String,
+    pub archive_sha256: String,
+    pub host_db_bytes: String,
+    pub stories: u32,
+    pub people: u32,
+    pub events: u32,
+    pub libraries: u32,
+    pub blobs: u32,
+    pub pending_secrets: Option<LinkPendingSecretsV1>,
+    pub error: Option<String>,
+}
+
+#[derive(Serialize, Type, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum LinkTransferDirectionV1 {
+    DownloadToClient,
+    UploadToHost,
+}
+
+impl From<link_core::protocol::TransferDirection> for LinkTransferDirectionV1 {
+    fn from(value: link_core::protocol::TransferDirection) -> Self {
+        use link_core::protocol::TransferDirection;
+        match value {
+            TransferDirection::DownloadToClient => Self::DownloadToClient,
+            TransferDirection::UploadToHost => Self::UploadToHost,
+        }
+    }
+}
+
+#[derive(Serialize, Type, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum LinkTransferStageV1 {
+    Preparing,
+    Receiving,
+    Verified,
+    AwaitingHostApproval,
+    Approved,
+    Restoring,
+    Committed,
+    Failed,
+    Cancelled,
+}
+
+impl From<link_core::protocol::TransferStage> for LinkTransferStageV1 {
+    fn from(value: link_core::protocol::TransferStage) -> Self {
+        use link_core::protocol::TransferStage;
+        match value {
+            TransferStage::Preparing => Self::Preparing,
+            TransferStage::Receiving => Self::Receiving,
+            TransferStage::Verified => Self::Verified,
+            TransferStage::AwaitingHostApproval => Self::AwaitingHostApproval,
+            TransferStage::Approved => Self::Approved,
+            TransferStage::Restoring => Self::Restoring,
+            TransferStage::Committed => Self::Committed,
+            TransferStage::Failed => Self::Failed,
+            TransferStage::Cancelled => Self::Cancelled,
+        }
+    }
+}

@@ -194,6 +194,39 @@ pub fn upsert_profile(
     profile(tx, store, &id)
 }
 
+/// Return the complete, validated stored binding, including the credential's
+/// location when a Vertex profile uses a different default location.
+pub fn verified_bound_target(profile: &ProviderProfile) -> Result<String> {
+    profile.bound_target()?;
+    profile
+        .secret_bound_target
+        .clone()
+        .ok_or(ProviderError::SecretMissing)
+}
+
+fn credential_target(p: &ProviderProfile, raw: &str) -> Result<String> {
+    let base = canonical_base(&p.provider_kind, &p.base_url)?;
+    if raw.trim().is_empty() || base.starts_with("http://") {
+        return Err(ProviderError::Validation);
+    }
+    Ok(if p.provider_kind == "vertex" {
+        let cred = VertexCredential::parse(raw, &base)?;
+        format!("vertex:{base}:{}", cred.location())
+    } else {
+        format!("{}:{base}", p.provider_kind)
+    })
+}
+
+/// Backups strip both secret columns. Reconstruct the prospective binding
+/// from local metadata and reject attempts to replace a different binding.
+pub fn incoming_bound_target(p: &ProviderProfile, raw: &str) -> Result<String> {
+    let target = credential_target(p, raw)?;
+    if p.secret_bound_target.is_some() && verified_bound_target(p)? != target {
+        return Err(ProviderError::Validation);
+    }
+    Ok(target)
+}
+
 pub fn set_secret(
     db: &Connection,
     store: &dyn SecretStore,
@@ -202,20 +235,7 @@ pub fn set_secret(
 ) -> Result<bool> {
     let (p, key) = profile_metadata(db, id)?;
     let secret = value.filter(|v| !v.trim().is_empty());
-    let target = if let Some(raw) = secret {
-        let base = canonical_base(&p.provider_kind, &p.base_url)?;
-        if base.starts_with("http://") {
-            return Err(ProviderError::Validation);
-        }
-        Some(if p.provider_kind == "vertex" {
-            let cred = VertexCredential::parse(raw, &base)?;
-            format!("vertex:{base}:{}", cred.location())
-        } else {
-            format!("{}:{base}", p.provider_kind)
-        })
-    } else {
-        None
-    };
+    let target = secret.map(|raw| credential_target(&p, raw)).transpose()?;
     let next = Uuid::new_v4().to_string();
     // Stage under a fresh reference. A failed SQLite transaction cannot authorize the new value.
     if secret.is_some() {
