@@ -20,7 +20,7 @@ fn input(port: u16) -> LinkStartHostV1 {
         host_name: "Desktop".into(),
         bind_addrs: vec!["127.0.0.1".into()],
         fixed_port: port,
-        fixed_view_port: 37913,
+        fixed_view_port: std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port(),
         default_role: LinkRoleV1::Manage,
     }
 }
@@ -31,7 +31,7 @@ impl Fixture {
         let secrets = Arc::new(InMemorySecretStore::default());
         let manager = DeviceLinkManager::new(dir.path(), secrets.clone());
         let port = TcpListener::bind("127.0.0.1:0").await.unwrap().local_addr().unwrap().port();
-        manager.start(input(port)).await.unwrap();
+        manager.start(input(port), None).await.unwrap();
         Self { manager, secrets, dir, port }
     }
 
@@ -114,7 +114,7 @@ async fn qr_tls_ping_restart_revoke_and_forget() {
     .await;
     f.manager.stop().await;
     assert!(tokio::net::TcpStream::connect(("127.0.0.1", f.port)).await.is_err());
-    f.manager.start(input(f.port)).await.unwrap();
+    f.manager.start(input(f.port), None).await.unwrap();
     assert_eq!(f.manager.ping_saved_host(&id).await.unwrap().peer_id, ping.peer_id);
     let mut cancelled = f.manager.control().await.unwrap().host().unwrap().sessions[&ping.peer_id].cancel.subscribe();
     f.manager.revoke_peer(&ping.peer_id).await.unwrap();
@@ -234,7 +234,7 @@ async fn reset_stops_host_and_prevents_late_writes() {
     let state: HostState = read(f.dir.path(), STATE_FILE).unwrap();
     let clients: Clients = read(f.dir.path(), CLIENTS_FILE).unwrap();
     f.manager.request_reset().await.unwrap();
-    assert!(f.manager.start(input(f.port)).await.is_err());
+    assert!(f.manager.start(input(f.port), None).await.is_err());
     assert!(f.manager.ping_saved_host(&saved.host_id).await.is_err());
     assert!(tokio::net::TcpStream::connect(("127.0.0.1", f.port)).await.is_err());
     crate::data_reset::run_pending(f.dir.path(), f.secrets.as_ref()).unwrap();

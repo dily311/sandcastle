@@ -2,6 +2,9 @@
 
 //! Sandcastle v3 pure-Rust Task engine (zero Tauri/WebView dependencies).
 
+// Let event consumers adapt the bounded receiver without a second forwarding queue.
+pub use futures::stream::unfold;
+
 pub mod db;
 pub mod executor;
 pub mod manager;

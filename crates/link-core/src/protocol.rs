@@ -171,6 +171,7 @@ pub struct BootstrapResponse {
     pub host_device_id: String,
     pub host_name: String,
     pub role: LinkRole,
+    pub peer_kind: PeerKind,
     pub restore_generation: u64,
     pub visibility_epoch: u64,
     pub view_port: u16,

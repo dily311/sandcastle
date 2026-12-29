@@ -62,13 +62,13 @@ impl Connected<IncomingStream<'_, TlsListener>> for Remote {
     }
 }
 
-pub(super) fn serve(tcp: TcpListener, config: Arc<rustls::ServerConfig>, host: SharedHost, mut stop: watch::Receiver<()>) -> JoinHandle<()> {
+pub(super) fn serve(tcp: TcpListener, view: bool, config: Arc<rustls::ServerConfig>, host: SharedHost, mut stop: watch::Receiver<()>) -> JoinHandle<()> {
     let listener = TlsListener {
         tcp,
         tls: TlsAcceptor::from(config),
         handshakes: JoinSet::new(),
     };
-    let app = router(host).into_make_service_with_connect_info::<Remote>();
+    let app = if view { web::router(host) } else { router(host) }.into_make_service_with_connect_info::<Remote>();
     tokio::spawn(async move {
         let _ = axum::serve(listener, app)
             .with_graceful_shutdown(async move {
@@ -102,6 +102,14 @@ fn router(host: SharedHost) -> Router {
             "/link/v1/transfer",
             transfer::routes().route_layer(middleware::from_fn_with_state(host.clone(), transfer_auth)),
         )
+        .merge(
+            Router::new()
+                .route("/link/v1/rpc/{command}", post(remote_rpc))
+                .route("/link/v1/bootstrap", get(remote_bootstrap))
+                .route("/link/v1/events", get(remote_events).post(remote_events))
+                .route_layer(middleware::from_fn_with_state(host.clone(), remote_auth)),
+        )
+        .fallback(get(web::spa))
         .layer(middleware::from_fn_with_state(host.clone(), security))
         .with_state(host)
 }
@@ -138,13 +146,20 @@ fn allowed_host(host: &SharedHost, headers: &HeaderMap) -> bool {
 }
 
 async fn security(State(host): State<SharedHost>, req: Request, next: Next) -> Response {
+    let rpc = req.uri().path().starts_with("/link/v1/rpc/");
     let mut response = if !allowed_host(&host, req.headers()) {
-        StatusCode::FORBIDDEN.into_response()
+        failure(403, rpc::denied())
     } else {
-        let seconds = if req.uri().path().starts_with("/link/v1/transfer/") { 1800 } else { 15 };
+        let seconds = if req.uri().path().starts_with("/link/v1/transfer/") {
+            1800
+        } else if rpc {
+            120
+        } else {
+            15
+        };
         timeout(Duration::from_secs(seconds), next.run(req))
             .await
-            .unwrap_or_else(|_| StatusCode::REQUEST_TIMEOUT.into_response())
+            .unwrap_or_else(|_| failure(408, Error::Local(if rpc { "LINK_AMBIGUOUS" } else { "LINK_TIMEOUT" }).into()))
     };
     let headers = response.headers_mut();
     headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
@@ -233,7 +248,10 @@ fn browser_session(host: &SharedHost, req: &Request) -> Result<Auth> {
         .split(';')
         .filter_map(|s| s.trim().strip_prefix("__Host-sc_link="));
     let token = cookies.next().filter(|_| cookies.next().is_none()).ok_or(Error::Http(401))?;
-    let csrf = if req.method() == Method::POST {
+    let csrf = if req.method() == Method::POST || req.uri().path() == "/link/v1/events" {
+        if single(req.headers(), "origin") != single(req.headers(), "host").map(|h| format!("https://{h}")).as_deref() {
+            return Err(Error::Http(403));
+        }
         Some(single(req.headers(), "x-sandcastle-link").ok_or(Error::Http(403))?)
     } else {
         None
@@ -243,6 +261,7 @@ fn browser_session(host: &SharedHost, req: &Request) -> Result<Auth> {
 
 #[derive(Clone)]
 struct Auth {
+    data: Arc<PeerSessionData>,
     peer: PeerRecord,
     csrf: Option<String>,
     cancelled: watch::Receiver<()>,
@@ -261,7 +280,9 @@ fn authenticate(shared: &SharedHost, kind: PeerKind, token: &str, csrf: Option<&
     if kind == PeerKind::Browser {
         peer.role = LinkRole::Chat;
     }
+    let staging = host.staging.clone();
     let session = host.sessions.entry(peer.peer_id.clone()).or_insert_with(|| PeerSession {
+        data: PeerSessionData::new(&peer, &staging),
         cancel: watch::channel(()).0,
         csrf: (kind == PeerKind::Browser).then(|| generate_random_token().to_string()),
     });
@@ -275,6 +296,7 @@ fn authenticate(shared: &SharedHost, kind: PeerKind, token: &str, csrf: Option<&
         }
     }
     let auth = Auth {
+        data: session.data.clone(),
         peer,
         csrf: session.csrf.clone(),
         cancelled: session.cancel.subscribe(),
@@ -418,10 +440,12 @@ async fn browser_poll(State(shared): State<SharedHost>, Json(data): Json<PollReq
             let id = minted.peer.peer_id.clone();
             body.csrf_token = Some(minted.csrf_token.to_string());
             body.status = BrowserPairStatus::Approved;
+            let data = PeerSessionData::new(&minted.peer, &host.staging);
             host.insert_peer(minted.peer)?;
             host.sessions.insert(
                 id,
                 PeerSession {
+                    data,
                     cancel: watch::channel(()).0,
                     csrf: body.csrf_token.clone(),
                 },
@@ -431,6 +455,108 @@ async fn browser_poll(State(shared): State<SharedHost>, Json(data): Json<PollReq
         body.status = BrowserPairStatus::Rejected;
     }
     Ok(Json(body).into_response())
+}
+
+fn failure(status: u16, err: IpcErrorV1) -> Response {
+    (StatusCode::from_u16(status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR), Json(err)).into_response()
+}
+
+async fn remote_auth(state: State<SharedHost>, req: Request, next: Next) -> Response {
+    match ping_auth(state, req, next).await {
+        Ok(response) => response,
+        Err(e) => failure(
+            match e {
+                Error::Http(n) => n,
+                _ => 503,
+            },
+            e.into(),
+        ),
+    }
+}
+
+async fn remote_rpc(
+    State(host): State<SharedHost>,
+    Extension(auth): Extension<Auth>,
+    axum::extract::Path(cmd): axum::extract::Path<String>,
+    req: Request,
+) -> Response {
+    let Ok(_permit) = auth.data.limit.try_acquire() else {
+        return failure(429, Error::Local("LINK_BUSY").into());
+    };
+    if !single(req.headers(), "content-type")
+        .and_then(|s| s.split(';').next())
+        .is_some_and(|s| s.trim().eq_ignore_ascii_case("application/json"))
+    {
+        return failure(415, Error::Local("LINK_JSON_REQUIRED").into());
+    }
+    let authority = single(req.headers(), "host").unwrap_or_default().to_owned();
+    let Ok(body) = axum::body::to_bytes(req.into_body(), 2 * 1024 * 1024).await else {
+        return failure(413, Error::Local("LINK_BODY_LIMIT").into());
+    };
+    let Ok(args) = serde_json::from_slice(&body) else {
+        return failure(400, crate::ipc::phase1_commands::invalid());
+    };
+    match rpc::execute(&host, &auth.data, &authority, &cmd, args).await {
+        Ok(mut data) => {
+            if auth.peer.role != LinkRole::Manage {
+                rpc::redact(&mut data)
+            }
+            Json(data).into_response()
+        }
+        Err(mut e) => {
+            if auth.peer.role != LinkRole::Manage {
+                e.message = e.code.clone();
+            }
+            failure(if e.code == "LINK_FORBIDDEN" { 403 } else { 400 }, e)
+        }
+    }
+}
+
+async fn remote_events(State(host): State<SharedHost>, Extension(auth): Extension<Auth>) -> Response {
+    if auth.peer.role == LinkRole::TransferOnly {
+        return failure(403, rpc::denied());
+    }
+    let Ok(host) = lock_host(&host) else {
+        return failure(503, Error::Local("LINK_HOST_OFF").into());
+    };
+    stream::Subscription::new(&host.events, &auth.data, auth.cancelled).response()
+}
+
+async fn remote_bootstrap(State(shared): State<SharedHost>, Extension(auth): Extension<Auth>) -> Response {
+    if auth.peer.role == LinkRole::TransferOnly {
+        return failure(403, rpc::denied());
+    }
+    let (db, host_name, view_port) = {
+        let Ok(host) = lock_host(&shared) else {
+            return failure(503, Error::Local("LINK_HOST_OFF").into());
+        };
+        (host.db.clone(), host.state.host_name.clone(), host.state.fixed_view_port)
+    };
+    let unavailable = || failure(503, Error::Local("STORY_STORE_UNAVAILABLE").into());
+    let Some(db) = db else { return unavailable() };
+    let result = db
+        .execute_read(move |tx| {
+            let (story_database_id, host_device_id) = tx.query_row(
+                "SELECT database_id,device_id FROM story_meta,sync_device_config WHERE story_meta.id=1 AND sync_device_config.id=1",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )?;
+            Ok(link_core::protocol::BootstrapResponse {
+                story_database_id,
+                host_device_id,
+                host_name,
+                view_port,
+                role: auth.peer.role,
+                peer_kind: auth.peer.kind,
+                restore_generation: story_core::current_restore_generation(tx)? as u64,
+                visibility_epoch: story_core::current_visibility_epoch(tx)? as u64,
+            })
+        })
+        .await;
+    match result {
+        Ok(data) => Json(data).into_response(),
+        Err(_) => unavailable(),
+    }
 }
 
 #[cfg(test)]

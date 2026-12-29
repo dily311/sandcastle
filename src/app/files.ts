@@ -1,4 +1,5 @@
 import type { commands as Commands } from "$/lib/bindings";
+import { isRemoteCommands } from "$/lib/ipc/remoteTransport";
 
 const CHUNK = 3 * 256 * 1024;
 
@@ -58,8 +59,10 @@ export async function saveFile(name: string, blob: Blob): Promise<void> {
 	setTimeout(() => URL.revokeObjectURL(link.href), 60_000);
 }
 /** Hands over a file the engine wrote to a path from `fileOutV1`. */
-export async function saveWritten(commands: typeof Commands, path: string, name: string, mimeType: string): Promise<void> {
-	if (window.SandcastleFiles?.saveFrom) return window.SandcastleFiles.saveFrom(path, name, mimeType);
+export async function saveWritten(commands: typeof Commands, path: string, name: string, mimeType: string, remote = false): Promise<void> {
+	// Remote mode returns peer-scoped opaque file IDs (not local Android filesystem paths),
+	// so always stream chunks via fileReadV1 instead of native saveFrom().
+	if (!remote && !isRemoteCommands(commands) && window.SandcastleFiles?.saveFrom) return window.SandcastleFiles.saveFrom(path, name, mimeType);
 	const parts: Uint8Array<ArrayBuffer>[] = [];
 	for (let offset: string | null = "0"; offset !== null; ) {
 		const piece: { dataBase64: string; nextOffset: string | null } = await commands.fileReadV1(path, offset);

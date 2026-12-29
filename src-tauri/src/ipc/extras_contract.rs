@@ -146,6 +146,10 @@ pub struct CastMemberV1 {
 #[derive(Debug, Clone, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct SnsCreatePostInputV1 {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expected_visibility_epoch: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expected_restore_generation: Option<String>,
     pub story_id: String,
     pub channel: String,
     pub actor_id: String,
@@ -159,6 +163,10 @@ pub struct SnsCreatePostInputV1 {
 #[derive(Debug, Clone, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct SnsCreateCommentInputV1 {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expected_visibility_epoch: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expected_restore_generation: Option<String>,
     pub story_id: String,
     pub channel: String,
     pub parent_event_seq: String,
@@ -171,6 +179,10 @@ pub struct SnsCreateCommentInputV1 {
 #[derive(Debug, Clone, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct SnsReactInputV1 {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expected_visibility_epoch: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expected_restore_generation: Option<String>,
     pub story_id: String,
     pub post_seq: String,
     pub actor_id: String,

@@ -64,7 +64,7 @@
 		const body = text.trim();
 		if (!body) return;
 		text = "";
-		await write(() => commands.surfaceSnsPostV1({ storyId: story.id, channel: CHANNEL, actorId: author, audienceIds: everyone, body }));
+		await write(() => commands.surfaceSnsPostV1({ ...app.fence(), storyId: story.id, channel: CHANNEL, actorId: author, audienceIds: everyone, body }));
 	}
 	async function reply(e: SubmitEvent, parentEventSeq: string) {
 		e.preventDefault();
@@ -72,7 +72,7 @@
 		if (!body) return;
 		comment = "";
 		under = null;
-		await write(() => commands.surfaceSnsCommentV1({ storyId: story.id, channel: CHANNEL, parentEventSeq, actorId: author, audienceIds: everyone, body }));
+		await write(() => commands.surfaceSnsCommentV1({ ...app.fence(), storyId: story.id, channel: CHANNEL, parentEventSeq, actorId: author, audienceIds: everyone, body }));
 	}
 	const likes = (p: Post) => p.reactions.find(r => r.reaction === LIKE)?.actorIds ?? [];
 </script>
@@ -89,7 +89,7 @@
 			<header>{#if person}<Face {person} size="1.75rem" />{/if}<b>{person?.name ?? one.event.actorName}</b><time>{when(Number(one.event.atMs), language())}</time></header>
 			<p>{one.event.body}</p>
 			<div class="tools">
-				<button type="button" aria-pressed={likes(one).includes(author)} onclick={() => write(() => commands.surfaceSnsReactV1({ storyId: story.id, postSeq: one.event.seq, actorId: author, reaction: LIKE }))}><Icon name="heart" small />{t("feed.like")}{likes(one).length ? ` ${likes(one).length}` : ""}</button>
+				<button type="button" aria-pressed={likes(one).includes(author)} onclick={() => write(() => commands.surfaceSnsReactV1({ ...app.fence(), storyId: story.id, postSeq: one.event.seq, actorId: author, reaction: LIKE }))}><Icon name="heart" small />{t("feed.like")}{likes(one).length ? ` ${likes(one).length}` : ""}</button>
 				<button type="button" onclick={() => (under = under === one.event.seq ? null : one.event.seq)}>{t("feed.comment")}{one.comments.length ? ` ${one.comments.length}` : ""}</button>
 			</div>
 			{#each one.comments as c (c.event.seq)}<p class="comment"><b>{app.person(c.event.actorId)?.name ?? c.event.actorName}</b> {c.event.body}</p>{/each}

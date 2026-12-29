@@ -175,6 +175,9 @@ pub async fn user_script_list_runs_v1(state: State<'_, AppState>, input: UserScr
 
 impl SendUserMessageInputV1 {
     pub(crate) fn execute(self, tx: &Tx<'_>) -> s::Result<s::EventRecord> {
+        self.execute_with_uid(tx, None)
+    }
+    pub(crate) fn execute_with_uid(self, tx: &Tx<'_>, uid: Option<String>) -> s::Result<s::EventRecord> {
         fence(Some(self.expected_visibility_epoch), Some(self.expected_restore_generation))
             .map_err(|_| s::INVALID)?
             .check(tx)?;
@@ -210,7 +213,7 @@ impl SendUserMessageInputV1 {
             tx,
             s::AppendEventInput {
                 story_id: self.story_id,
-                uid: None,
+                uid,
                 channel: self.channel,
                 kind: self.kind,
                 actor_id: self.actor_id,

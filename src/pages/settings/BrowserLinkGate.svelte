@@ -1,0 +1,285 @@
+<script lang="ts">
+	import { onMount } from "svelte";
+	import { explain } from "$/i18n/errors";
+	import { t } from "$/i18n/index.svelte";
+	import {
+		fetchBrowserBootstrap,
+		pollBrowserPair,
+		submitBrowserPair,
+		type ParsedBrowserHashPair,
+	} from "$/lib/ipc/remoteTransport";
+	import type { RemoteSessionInfo } from "$/lib/ipc/transport";
+	import Button from "$/ui/Button.svelte";
+	import TextField from "$/ui/TextField.svelte";
+	import { formatCountdown } from "./transferFormat";
+
+	let {
+		initialHashPair = null,
+		disconnectedReason = null,
+		onAuthenticated,
+		fetchImpl = fetch,
+		pollIntervalMs = 1500,
+	}: {
+		initialHashPair?: ParsedBrowserHashPair | null;
+		disconnectedReason?: string | null;
+		onAuthenticated: (result: { bootstrap: RemoteSessionInfo; csrfToken: string }) => void | Promise<void>;
+		fetchImpl?: typeof fetch;
+		pollIntervalMs?: number;
+	} = $props();
+
+	let clientName = $state(defaultBrowserName());
+	let pairingId = $state("");
+	let bootstrapCode = $state("");
+	let stage = $state<"form" | "submitting" | "waiting" | "rejected" | "expired">("form");
+	let errorMessage = $state<string | null>(null);
+	let pending = $state.raw<{ requestId: string; pollSecret: string; expiresAtMs: number } | null>(null);
+	let nowMs = $state(Date.now());
+	let destroyed = false;
+
+	const countdown = $derived(pending ? formatCountdown(String(pending.expiresAtMs), nowMs) : null);
+
+	function defaultBrowserName(): string {
+		const ua = typeof navigator !== "undefined" ? navigator.userAgent : "";
+		if (/Android/i.test(ua)) return "Android Browser";
+		if (/iPhone|iPad/i.test(ua)) return "iOS Browser";
+		return "Web Browser";
+	}
+
+	async function startPair(id: string, code: string) {
+		const trimmedId = id.trim();
+		const trimmedCode = code.trim();
+		if (!trimmedId || !trimmedCode) return;
+		stage = "submitting";
+		errorMessage = null;
+		try {
+			const res = await submitBrowserPair(
+				{
+					pairingId: trimmedId,
+					browserBootstrapCode: trimmedCode,
+					clientName: clientName.trim() || undefined,
+				},
+				fetchImpl,
+			);
+			if (destroyed) return;
+			pending = {
+				requestId: res.requestId,
+				pollSecret: res.pollSecret,
+				expiresAtMs: res.expiresAtMs,
+			};
+			stage = "waiting";
+		} catch (error) {
+			if (destroyed) return;
+			errorMessage = explain(error);
+			stage = "form";
+		}
+	}
+
+	async function pollOnce() {
+		const current = pending;
+		if (!current || stage !== "waiting" || destroyed) return;
+		try {
+			const result = await pollBrowserPair(current.requestId, current.pollSecret, fetchImpl);
+			if (destroyed || pending?.requestId !== current.requestId) return;
+			if (result.status === "approved" && result.csrfToken) {
+				pending = null;
+				const bootstrap = await fetchBrowserBootstrap(fetchImpl);
+				if (destroyed) return;
+				await onAuthenticated({ bootstrap, csrfToken: result.csrfToken });
+				return;
+			}
+			if (result.status === "rejected") {
+				pending = null;
+				stage = "rejected";
+				return;
+			}
+			if (result.status === "expired") {
+				pending = null;
+				stage = "expired";
+				return;
+			}
+		} catch (error) {
+			if (destroyed) return;
+			errorMessage = explain(error);
+			pending = null;
+			stage = "form";
+		}
+	}
+
+	function handleSubmit(event: SubmitEvent) {
+		event.preventDefault();
+		void startPair(pairingId, bootstrapCode);
+	}
+
+	function resetForm() {
+		pending = null;
+		errorMessage = null;
+		stage = "form";
+	}
+
+	onMount(() => {
+		if (initialHashPair) {
+			pairingId = initialHashPair.pairingId;
+			bootstrapCode = initialHashPair.code;
+			void startPair(initialHashPair.pairingId, initialHashPair.code);
+		}
+		return () => {
+			destroyed = true;
+		};
+	});
+
+	$effect(() => {
+		if (stage !== "waiting" || !pending) return;
+		const tick = setInterval(() => {
+			nowMs = Date.now();
+		}, 1000);
+		const pollTimer = setInterval(() => {
+			void pollOnce();
+		}, pollIntervalMs);
+		return () => {
+			clearInterval(tick);
+			clearInterval(pollTimer);
+		};
+	});
+</script>
+
+<main class="gate" data-region="main">
+	<section class="card" aria-labelledby="browser-gate-title">
+		<header class="head">
+			<h1 id="browser-gate-title">{t("link.browserGate.title")}</h1>
+			<p class="subtitle">{t("link.browserGate.subtitle")}</p>
+		</header>
+
+		{#if disconnectedReason && stage === "form" && !errorMessage}
+			<p class="notice" role="status">{t("link.browserGate.disconnected")}</p>
+		{/if}
+
+		{#if errorMessage}
+			<p class="notice warn" role="alert">{errorMessage}</p>
+		{/if}
+
+		{#if stage === "waiting"}
+			<div class="waiting" role="status">
+				<h2>{t("link.browserGate.waitingTitle")}</h2>
+				<p>{t("link.browserGate.waitingBody")}</p>
+				{#if countdown}
+					<p class="countdown" class:expired={countdown.expired}>
+						{countdown.expired ? t("link.expired") : t("link.expiresIn", { time: countdown.text })}
+					</p>
+				{/if}
+				<div class="actions">
+					<Button onclick={resetForm}>{t("link.browserGate.cancel")}</Button>
+				</div>
+			</div>
+		{:else if stage === "rejected"}
+			<div class="waiting" role="alert">
+				<p class="notice warn">{t("link.browserGate.rejected")}</p>
+				<div class="actions">
+					<Button look="primary" onclick={resetForm}>{t("link.browserGate.retry")}</Button>
+				</div>
+			</div>
+		{:else if stage === "expired"}
+			<div class="waiting" role="alert">
+				<p class="notice warn">{t("link.browserGate.expired")}</p>
+				<div class="actions">
+					<Button look="primary" onclick={resetForm}>{t("link.browserGate.retry")}</Button>
+				</div>
+			</div>
+		{:else}
+			<form class="form" onsubmit={handleSubmit}>
+				<TextField label={t("link.clientName")} bind:value={clientName} disabled={stage === "submitting"} />
+				<TextField label={t("link.pairingId")} bind:value={pairingId} disabled={stage === "submitting"} />
+				<TextField label={t("link.browserGate.bootstrapCode")} bind:value={bootstrapCode} disabled={stage === "submitting"} />
+				<div class="actions">
+					<Button
+						look="primary"
+						type="submit"
+						disabled={stage === "submitting" || !pairingId.trim() || !bootstrapCode.trim()}
+					>
+						{stage === "submitting" ? t("link.browserGate.submitting") : t("link.browserGate.connectSubmit")}
+					</Button>
+				</div>
+			</form>
+		{/if}
+
+		<p class="note" role="note">{t("link.browserTofuNote")}</p>
+	</section>
+</main>
+
+<style>
+	.gate {
+		display: flex;
+		min-height: 100%;
+		align-items: center;
+		justify-content: center;
+		padding: var(--space-24);
+		background-color: var(--color-canvas);
+	}
+	.card {
+		display: flex;
+		flex-direction: column;
+		gap: var(--space-16);
+		width: min(100%, var(--width-dialog));
+		padding: var(--space-24);
+		border: var(--stroke-thin) solid var(--color-line);
+		border-radius: var(--radius-dialog);
+		background-color: var(--color-card);
+	}
+	.head {
+		display: flex;
+		flex-direction: column;
+		gap: var(--space-6);
+	}
+	h1 {
+		margin: 0;
+		color: var(--color-text);
+		font: var(--text-page);
+	}
+	h2 {
+		margin: 0;
+		color: var(--color-text);
+		font: var(--text-body-strong);
+	}
+	.subtitle,
+	.waiting p {
+		margin: 0;
+		color: var(--color-text-soft);
+		font: var(--text-body);
+	}
+	.form,
+	.waiting {
+		display: flex;
+		flex-direction: column;
+		gap: var(--space-12);
+	}
+	.notice {
+		margin: 0;
+		padding: var(--space-10) var(--space-12);
+		border-radius: var(--radius-control);
+		background-color: var(--color-accent-soft);
+		color: var(--color-accent-text);
+		font: var(--text-caption-medium);
+	}
+	.notice.warn {
+		background-color: var(--color-danger-soft);
+		color: var(--color-danger-text);
+	}
+	.countdown {
+		color: var(--color-text);
+		font: var(--text-caption-strong);
+	}
+	.countdown.expired {
+		color: var(--color-danger-text);
+	}
+	.note {
+		margin: 0;
+		padding-top: var(--space-12);
+		border-top: var(--stroke-thin) solid var(--color-line);
+		color: var(--color-text-soft);
+		font: var(--text-caption);
+	}
+	.actions {
+		display: flex;
+		justify-content: flex-end;
+		gap: var(--space-8);
+	}
+</style>

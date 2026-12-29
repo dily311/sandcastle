@@ -7,6 +7,7 @@ import { ask } from "$/ui/asking.svelte";
 import type { IconName } from "$/ui/icons";
 import { parse } from "$/app/people";
 import type { EventRecordV1_Serialize as StoryEvent } from "$/lib/bindings";
+import { namespacedKey } from "$/lib/storageNamespace";
 import { abortScript, addTo, getIndexed, LITERAL, roll, runScript, ScriptError, setIndexed, stopScript, Tainted, VAR_DATA, type ArgValue, type Handler, type ScriptEnv, type Taint } from "./script";
 
 /** Where commands run: the scene of a story, or a room on its phone. */
@@ -113,14 +114,14 @@ export const quickButtons = (app: AppState, storyId: string): QuickButton[] =>
 type Store = Record<string, string>;
 const readGlobals = (): Store => {
 	try {
-		return JSON.parse(localStorage.getItem(GLOBALS) ?? "{}");
+		return JSON.parse(localStorage.getItem(namespacedKey(GLOBALS)) ?? "{}");
 	} catch {
 		return {};
 	}
 };
 const readTaintedGlobals = (): Set<string> => {
 	try {
-		const list = JSON.parse(localStorage.getItem(GLOBALS_TAINTED) ?? "[]") as unknown;
+		const list = JSON.parse(localStorage.getItem(namespacedKey(GLOBALS_TAINTED)) ?? "[]") as unknown;
 		return new Set(Array.isArray(list) ? list.map(String) : []);
 	} catch {
 		return new Set();
@@ -216,8 +217,8 @@ export function environment(place: Place, vars: Vars, stopped: () => boolean): S
 	};
 	const readGlobal = (key: string) => new Tainted(globals[key] ?? "", taintedGlobals.has(key) ? VAR_DATA : 0);
 	const keepGlobals = () => {
-		localStorage.setItem(GLOBALS, JSON.stringify(globals));
-		localStorage.setItem(GLOBALS_TAINTED, JSON.stringify([...taintedGlobals]));
+		localStorage.setItem(namespacedKey(GLOBALS), JSON.stringify(globals));
+		localStorage.setItem(namespacedKey(GLOBALS_TAINTED), JSON.stringify([...taintedGlobals]));
 	};
 	interface Kind {
 		prefix: "" | "global";

@@ -587,6 +587,8 @@ async fn scenario_2_room_persona_blobs_handoff_history_and_stale_writes() {
     let image = blob_put_v1(
         d.state(),
         BlobPutInputV1 {
+            expected_visibility_epoch: None,
+            expected_restore_generation: None,
             mime_type: "image/png".into(),
             data_b64: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=".into(),
             scope: Some(BlobScopeInputV1::Audience {
@@ -710,7 +712,7 @@ async fn scenario_2_room_persona_blobs_handoff_history_and_stale_writes() {
 async fn scenario_2_routine_settles_but_cannot_write_after_persona_switch() {
     let d = Device::new().await;
     let provider = Provider::attach(&d).await;
-    let generate = routine_generate_v1(d.state(), "s".into(), "y".into(), "p".into(), None);
+    let generate = routine_generate_v1(d.state(), "s".into(), "y".into(), "p".into(), None, None, None);
     let switch = async {
         let (mut socket, _) = provider.accept().await;
         story_update_v1(d.state(), dto(json!({"id":"s","personaId":"b"}))).await.unwrap();

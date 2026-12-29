@@ -15,13 +15,14 @@
 	import Toasts from "$/ui/Toasts.svelte";
 	import { showError } from "$/ui/notices.svelte";
 	import { isDaily, parse } from "./people";
+	import { registerAmbiguousResyncHandler } from "./link.svelte";
 	import { createApp, provideApp } from "./state.svelte";
 	import { restoreAppearance, restoreOwnThemes } from "./appearance.svelte";
 	import AppShell from "./AppShell.svelte";
 	import { watchBurst } from "$/lib/design/themes/terminal/burst";
 	import WindowButtons from "./WindowButtons.svelte";
 
-	let { transport }: { transport: TaskTransport } = $props();
+	let { transport, onDisconnect }: { transport: TaskTransport; onDisconnect?: () => Promise<void> | void } = $props();
 	restoreOwnThemes();
 	restoreAppearance();
 	const app = provideApp(createApp(untrack(() => transport)));
@@ -38,6 +39,7 @@
 	}
 	onMount(watchBurst);
 	onMount(() => {
+		registerAmbiguousResyncHandler(() => app.resyncRemote());
 		void app.tasks.start();
 		const saveFailed = () => showError(t("error.export"), "SAVE_FAILED");
 		window.addEventListener("sc-save-failed", saveFailed);
@@ -50,6 +52,7 @@
 		pressed();
 		const listening = transport.onOpen?.(({ storyId, channel }) => void (storyId && openTarget(storyId, channel)));
 		return () => {
+			registerAmbiguousResyncHandler(null);
 			window.removeEventListener("sc-save-failed", saveFailed);
 			window.removeEventListener("sc-notify-open", pressed);
 			void listening?.then(stop => stop());
@@ -82,7 +85,7 @@
 		</EmptyState>
 	</main>
 {:else if ready}
-	<AppShell degraded={phase?.phase === "degraded"} />
+	<AppShell degraded={phase?.phase === "degraded"} {onDisconnect} />
 {:else}
 	<main data-tauri-drag-region><p role="status">{t("start.waiting")}</p></main>
 {/if}

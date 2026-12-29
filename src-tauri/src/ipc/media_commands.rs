@@ -93,11 +93,14 @@ pub async fn routine_generate_v1(
     person_id: String,
     profile_id: String,
     model_override: Option<String>,
+    expected_visibility_epoch: Option<String>,
+    expected_restore_generation: Option<String>,
 ) -> Result<u32, IpcErrorV1> {
+    let fence = super::fence(expected_visibility_epoch, expected_restore_generation)?;
     let (story, person, profile) = (required(story_id)?, required(person_id)?, required(profile_id)?);
     let model = normalize_optional_id(model_override);
     run(&state, |store| async move {
-        let fence = store.db.execute_read(|tx| s::VisibilityFence::default().pinned(tx)).await?;
+        let fence = store.db.execute_read(move |tx| fence.pinned(tx)).await?;
         media::write_routine(&store, story, person, profile, model, fence).await
     })
     .await

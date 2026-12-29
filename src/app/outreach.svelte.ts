@@ -21,7 +21,8 @@ export function createOutreach(app: () => Pick<AppState, "commands" | "touch" | 
 			if (writing || !choice) return;
 			writing = person;
 			try {
-				await here.commands.routineGenerateV1(story, person, choice.profile.id, choice.model);
+				const seen = here.fence();
+				await here.commands.routineGenerateV1(story, person, choice.profile.id, choice.model, seen.expectedVisibilityEpoch, seen.expectedRestoreGeneration);
 				here.touch();
 			} catch (error) {
 				showError(t("error.routine"), error);

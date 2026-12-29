@@ -23,7 +23,7 @@ function describeError(error: unknown) {
 	return String(error);
 }
 
-export function createTaskStore({ commands, events }: TaskTransport, options: Options = {}) {
+export function createTaskStore({ commands, events, remote }: TaskTransport, options: Options = {}) {
 	let snapshot = $state.raw<Snapshot | null>(null);
 	let progress = $state.raw(new Map<string, Progress>());
 	let health = $state.raw<Health | null>(null);
@@ -193,10 +193,12 @@ export function createTaskStore({ commands, events }: TaskTransport, options: Op
 					needsSnapshot = true;
 				}
 			}).catch(error => { healthError = describeError(error); }),
-			commands.diagTailV1(30).then(value => {
-				diag = value;
-				diagError = "";
-			}).catch(error => { diagError = describeError(error); }),
+			remote
+				? Promise.resolve()
+				: commands.diagTailV1(30).then(value => {
+					diag = value;
+					diagError = "";
+				}).catch(error => { diagError = describeError(error); }),
 		]).then(() => { refreshInFlight = null; });
 		return refreshInFlight;
 	}

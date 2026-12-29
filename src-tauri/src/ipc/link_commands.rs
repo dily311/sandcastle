@@ -11,9 +11,9 @@ pub async fn device_link_status_v1(state: State<'_, AppState>) -> Result<LinkSta
 
 #[tauri::command]
 #[specta::specta]
-pub async fn device_link_start_host_v1(state: State<'_, AppState>, input: LinkStartHostV1) -> Result<(), IpcErrorV1> {
+pub async fn device_link_start_host_v1(app: tauri::AppHandle, state: State<'_, AppState>, input: LinkStartHostV1) -> Result<(), IpcErrorV1> {
     ready(&state)?;
-    state.device_link.start(input).await.map_err(Into::into)
+    state.device_link.start(input, Some(app)).await.map_err(Into::into)
 }
 
 #[tauri::command]
@@ -186,4 +186,137 @@ pub async fn device_link_reject_secrets_grant_v1(state: State<'_, AppState>, gra
 pub async fn device_link_reject_secrets_upload_v1(state: State<'_, AppState>, grant_id: String) -> Result<(), IpcErrorV1> {
     ready(&state)?;
     state.device_link.transfer()?.decide_keys(&grant_id, true, false).await.map_err(Into::into)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn device_link_bootstrap_host_v1(state: State<'_, AppState>, host_id: String) -> Result<LinkBootstrapV1, IpcErrorV1> {
+    state.device_link.bootstrap_host(&host_id).await.map_err(Into::into)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn device_link_rpc_call_v1(state: State<'_, AppState>, host_id: String, command: String, args_json: String) -> Result<LinkRpcValueV1, IpcErrorV1> {
+    state.device_link.rpc_call(&host_id, &command, &args_json).await.map(LinkRpcValueV1)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn device_link_connect_remote_v1(app: tauri::AppHandle, state: State<'_, AppState>, host_id: String) -> Result<(), IpcErrorV1> {
+    state.device_link.connect_remote(app, host_id).await.map_err(Into::into)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn device_link_disconnect_remote_v1(state: State<'_, AppState>) -> Result<(), IpcErrorV1> {
+    state.device_link.disconnect_remote().await;
+    Ok(())
+}
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Later {
+    channel: String,
+    to: Vec<String>,
+    body: String,
+    reply: bool,
+    #[serde(default)]
+    attachments: Vec<String>,
+    #[serde(default)]
+    literal_draft: bool,
+}
+
+impl ScheduledReplyInputV1 {
+    /// Consume the stored draft and append its user event in the same SQLite transaction.
+    /// The durable event UID also guards against a stale meta patch resurrecting the draft.
+    pub(crate) fn deliver(self, tx: &story_core::StoryTransaction<'_>) -> story_core::Result<Option<super::StartGenerateInputV1>> {
+        use story_core as s;
+        let story = s::story(tx, &self.story_id)?;
+        let persona = story.persona_id.ok_or(s::INVALID)?;
+        let mut meta: serde_json::Value = serde_json::from_str(&story.meta_json).map_err(|_| s::INVALID)?;
+        let waiting = meta["later"].as_array_mut().ok_or(s::INVALID)?;
+        let entry = waiting
+            .iter()
+            .find(|e| e["id"] == self.draft_id && e["story"] == self.story_id)
+            .ok_or(s::INVALID)?;
+        if self.draft_id.trim().is_empty()
+            || !s::may_deliver_later(tx, &self.story_id, entry)?
+            || s::find_user_event_for_request(tx, &self.story_id, &self.draft_id)?.is_some()
+        {
+            return Err(s::INVALID);
+        }
+        let draft: Later = serde_json::from_value(entry.clone()).map_err(|_| s::INVALID)?;
+        let mut audience = vec![persona.clone()];
+        audience.extend(draft.to.clone());
+        let input = super::SendUserMessageInputV1 {
+            story_id: self.story_id.clone(),
+            channel: draft.channel.clone(),
+            kind: "user".into(),
+            actor_id: Some(persona.clone()),
+            audience_ids: audience.clone(),
+            body: draft.body.clone(),
+            literal_draft: draft.literal_draft,
+            attachments: draft.attachments.clone(),
+            expected_visibility_epoch: self.expected_visibility_epoch.clone(),
+            expected_restore_generation: self.expected_restore_generation.clone(),
+        };
+        input.execute_with_uid(tx, Some(format!("user:{}", self.draft_id)))?;
+        waiting.retain(|e| e["id"] != self.draft_id);
+        if waiting.is_empty() {
+            meta.as_object_mut().ok_or(s::INVALID)?.remove("later");
+        }
+        s::update_story(
+            tx,
+            s::UpdateStoryInput {
+                id: self.story_id.clone(),
+                meta_json: Some(meta.to_string()),
+                title: None,
+                persona_id: None,
+                clear_persona: false,
+                meta_patch: None,
+            },
+        )?;
+        if !draft.reply {
+            return Ok(None);
+        }
+        let profile_id = self.profile_id.ok_or(s::INVALID)?;
+        provider_core::profile_metadata(tx, &profile_id).map_err(super::phase1_commands::provider_error)?;
+        Ok(Some(super::StartGenerateInputV1 {
+            request_id: self.draft_id,
+            story_id: self.story_id,
+            channel: draft.channel,
+            profile_id,
+            model_override: self.model_override,
+            group_secret_filter: draft.to.len() > 1,
+            speaker_ids: draft.to,
+            audience_ids: audience,
+            user_actor_id: Some(persona),
+            user_message_body: Some(draft.body),
+            user_message_literal: draft.literal_draft,
+            attachments: draft.attachments,
+            expected_visibility_epoch: Some(self.expected_visibility_epoch),
+            expected_restore_generation: Some(self.expected_restore_generation),
+            narrator: None,
+            temperature_milli: None,
+            thinking_level: None,
+            user_message_request_id: None,
+            retry_of_attempt_id: None,
+            acknowledge_unresolved_dispatch: None,
+        }))
+    }
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn send_scheduled_reply_v1(state: State<'_, AppState>, input: ScheduledReplyInputV1) -> Result<(), IpcErrorV1> {
+    let store = ready(&state)?.operation().await;
+    let spec = store
+        .db
+        .execute_write(move |tx| input.deliver(tx))
+        .await
+        .map_err(|e| super::phase1_commands::track(&state, e))?;
+    if let Some(spec) = spec {
+        crate::generation::admit(&store, &super::require_engine(&state)?, spec).await?;
+    }
+    Ok(())
 }

@@ -87,257 +87,71 @@ pub use stage12_contract::*;
 pub use variables_commands::*;
 pub use variables_contract::*;
 
-pub fn specta_builder() -> Builder<tauri::Wry> {
-    Builder::<tauri::Wry>::new()
-        .commands(collect_commands![
-            // Phase 0 commands (frozen)
-            health_v1,
-            task_submit_v1,
-            task_cancel_v1,
-            task_resume_v1,
-            task_dismiss_v1,
-            task_snapshot_v1,
-            task_revision_v1,
-            diag_tail_v1,
-            diag_report_frontend_error_v1,
-            diag_heartbeat_v1,
-            // Phase 1 Story & CoW commands
-            story_create_person_v1,
-            story_list_people_v1,
-            story_create_v1,
-            story_list_v1,
-            story_append_event_v1,
-            story_mutate_event_v1,
-            story_fork_v1,
-            story_timeline_v1,
-            story_search_v1,
-            story_set_clock_v1,
-            story_soft_delete_v1,
-            // Phase 1 Memory commands
-            memory_upsert_short_term_v1,
-            memory_upsert_world_fact_v1,
-            memory_upsert_belief_v1,
-            memory_list_v1,
-            memory_mutate_item_v1,
-            // Phase 1 Provider, Secret & Budget commands
-            provider_upsert_profile_v1,
-            provider_list_profiles_v1,
-            provider_set_secret_v1,
-            provider_get_budget_v1,
-            provider_set_budget_policy_v1,
-            provider_plan_context_v1,
-            // Phase 2 Vertical Generation & Vertex AI commands
-            generate_start_v1,
-            generate_list_held_drafts_v1,
-            generate_resolve_held_draft_v1,
-            story_pending_drafts_v1,
-            story_ack_draft_v1,
-            story_eligible_partial_replies_v1,
-            accept_partial_reply_v1,
-            generate_list_cache_diagnostics_v1,
-            provider_list_models_v1,
-            // Phase 3 Library, Tavern, Regex/Lint, Swipe & Prompt Preview commands
-            tavern_import_v1,
-            library_list_v1,
-            library_upsert_v1,
-            library_delete_v1,
-            story_bind_library_v1,
-            story_get_library_binding_v1,
-            story_create_with_greeting_v1,
-            story_select_swipe_v1,
-            library_preview_regex_v1,
-            generate_preview_prompt_v1,
-            // Phase 4 3-Layer Memory Extraction, Witness-Isolated Compression & Recall commands
-            memory_extract_start_v1,
-            memory_compress_start_v1,
-            memory_upsert_character_memory_v1,
-            memory_list_character_memories_v1,
-            memory_list_summaries_v1,
-            memory_get_used_for_event_v1,
-            memory_get_watermark_v1,
-            memory_recall_preview_v1,
-            // Phase 5 Multi-Surface Channels, Era Skins, ReadView & Proactive Schedule commands
-            surface_set_era_v1,
-            surface_upsert_thread_v1,
-            surface_list_threads_v1,
-            surface_handoff_to_scene_v1,
-            read_view_get_v1,
-            read_annotation_upsert_v1,
-            read_progress_set_v1,
-            schedule_upsert_routine_v1,
-            schedule_get_proactive_policy_v1,
-            schedule_set_proactive_policy_v1,
-            schedule_evaluate_and_enqueue_v1,
-            schedule_list_events_v1,
-            schedule_cancel_event_v1,
-            // Phase 6 E2EE Two-Device Sync, Blobs & Unified Backup/Restore commands
-            sync_get_status_v1,
-            sync_configure_v1,
-            sync_start_v1,
-            sync_list_conflicts_v1,
-            sync_resolve_conflict_v1,
-            blob_put_v1,
-            blob_get_v1,
-            blob_list_images_v1,
-            backup_export_v1,
-            backup_inspect_v1,
-            backup_restore_v1,
-            // Notification & Disguise Mode (일코모드) commands
-            notify_get_settings_v1,
-            notify_set_settings_v1,
-            notify_set_focus_v1,
-            notify_request_permission_v1,
-            notify_send_test_v1,
-            // Extended v3 backend commands (Global Search, Trash, Export, Cast, SNS Feed, Chapters)
-            story_search_global_v1,
-            trash_list_v1,
-            trash_restore_v1,
-            trash_purge_v1,
-            tavern_export_character_v1,
-            tavern_export_lorebook_v1,
-            tavern_export_bundle_v1,
-            tavern_import_archive_v1,
-            tavern_export_archive_v1,
-            assets_import_zip_v1,
-            file_stage_v1,
-            file_out_v1,
-            file_read_v1,
-            sticker_pack_import_v1,
-            font_import_v1,
-            story_variables_v1,
-            story_variable_history_v1,
-            status_panel_preview_v1,
-            regex_detect_status_panels_v1,
-            regex_analyze_status_panel_v1,
-            regex_convert_to_status_panel_v1,
-            story_variables_set_v1,
-            user_script_list_v1,
-            user_script_upsert_v1,
-            user_script_delete_v1,
-            user_script_set_approval_v1,
-            user_script_set_story_pause_v1,
-            user_script_list_runs_v1,
-            user_script_test_run_v1,
-            user_script_run_manual_v1,
-            user_script_before_send_v1,
-            send_user_message_v1,
-            provider_model_catalog_v1,
-            provider_model_price_v1,
-            provider_set_model_price_v1,
-            story_previews_v1,
-            story_lengths_v1,
-            story_casts_v1,
-            story_cards_render_v1,
-            host_get_v1,
-            host_cast_upsert_v1,
-            host_cast_reorder_v1,
-            host_cast_remove_v1,
-            host_cast_copy_v1,
-            host_cast_from_lorebook_v1,
-            story_start_v1,
-            scene_absent_get_v1,
-            scene_absent_set_v1,
-            story_render_entries_v1,
-            tokens_count_v1,
-            story_cards_list_v1,
-            story_card_preview_v1,
-            html_view_v1,
-            translate_v1,
-            speech_v1,
-            image_generate_v1,
-            image_prompt_v1,
-            chapter_summarize_v1,
-            aside_generate_v1,
-            routine_generate_v1,
-            people_page_v1,
-            library_page_v1,
-            story_page_v1,
-            story_outline_v1,
-            story_position_v1,
-            story_pictures_v1,
-            story_delete_events_v1,
-            phone_owners_v1,
-            phone_profile_generate_v1,
-            thread_clear_v1,
-            thread_export_v1,
-            outreach_look_v1,
-            story_list_cast_v1,
-            story_add_cast_member_v1,
-            story_remove_cast_member_v1,
-            surface_sns_post_v1,
-            surface_sns_comment_v1,
-            surface_sns_react_v1,
-            surface_sns_list_feed_v1,
-            chapter_list_v1,
-            chapter_split_v1,
-            chapter_rename_v1,
-            chapter_delete_v1,
-            chapter_auto_split_v1,
-            // Stage 1 & Stage 2 completeness commands (CRUD, Pagination, Swipes, Delayed Reply,
-            // Generation Modes, OAuth2 PKCE, App Settings, Chat JSONL IO, Assets, Slash Commands)
-            story_update_person_v1,
-            story_update_v1,
-            person_set_assets_v1,
-            story_set_assets_v1,
-            provider_delete_profile_v1,
-            surface_get_era_v1,
-            surface_mark_thread_read_v1,
-            read_annotation_delete_v1,
-            schedule_list_routines_v1,
-            schedule_delete_routine_v1,
-            story_timeline_page_v1,
-            story_list_swipes_v1,
-            schedule_delayed_reply_v1,
-            generate_action_v1,
-            sync_oauth_start_v1,
-            sync_oauth_complete_v1,
-            app_settings_get_v1,
-            app_settings_set_v1,
-            prompt_formats_v1,
-            data_reset_all_v1,
-            device_link_status_v1,
-            device_link_start_host_v1,
-            device_link_stop_host_v1,
-            device_link_create_pairing_v1,
-            device_link_cancel_pairing_v1,
-            device_link_approve_browser_v1,
-            device_link_reject_browser_v1,
-            device_link_revoke_peer_v1,
-            device_link_pair_qr_v1,
-            device_link_pair_manual_v1,
-            device_link_forget_host_v1,
-            device_link_ping_host_v1,
-            device_link_transfer_status_v1,
-            device_link_start_download_transfer_v1,
-            device_link_start_upload_transfer_v1,
-            device_link_cancel_transfer_v1,
-            device_link_approve_upload_restore_v1,
-            device_link_reject_upload_restore_v1,
-            device_link_request_secrets_download_v1,
-            device_link_upload_secrets_v1,
-            device_link_approve_secrets_grant_v1,
-            device_link_approve_secrets_upload_v1,
-            device_link_reject_secrets_grant_v1,
-            device_link_reject_secrets_upload_v1,
-            tavern_import_chat_jsonl_v1,
-            tavern_export_chat_jsonl_v1,
-            slash_list_commands_v1,
-            slash_execute_v1,
-        ])
-        .events(collect_events![TaskEventV1, ArchiveProgressV1])
-        .typ::<GenerateOutcomePayloadV1>()
-        .typ::<GenerateActionOutcomePayloadV1>()
-        .typ::<MemoryExtractOutcomePayloadV1>()
-        .typ::<MemoryCompressOutcomePayloadV1>()
-        .typ::<ProactiveDeliverOutcomePayloadV1>()
-        .typ::<SyncRunOutcomePayloadV1>()
-        .typ::<NotifyOpenPayloadV1>()
+macro_rules! register_commands {
+    ($($cmd:ident: $policy:ident $mode:ident($($arg:ident),*) $fence:ident,)*) => {
+        pub fn specta_builder() -> Builder<tauri::Wry> {
+            Builder::<tauri::Wry>::new()
+                .commands(collect_commands![$($cmd),*])
+                .events(collect_events![TaskEventV1, ArchiveProgressV1])
+                .typ::<GenerateOutcomePayloadV1>()
+                .typ::<GenerateActionOutcomePayloadV1>()
+                .typ::<MemoryExtractOutcomePayloadV1>()
+                .typ::<MemoryCompressOutcomePayloadV1>()
+                .typ::<ProactiveDeliverOutcomePayloadV1>()
+                .typ::<SyncRunOutcomePayloadV1>()
+                .typ::<NotifyOpenPayloadV1>()
+        }
+    };
+}
+link_core::link_commands!(register_commands);
+
+pub(crate) struct CommandTable;
+
+fn camel(name: &str) -> String {
+    let mut parts = name.trim_start_matches('_').split('_');
+    let mut out = parts.next().unwrap_or_default().to_owned();
+    for part in parts {
+        let mut chars = part.chars();
+        if let Some(first) = chars.next() {
+            out.extend(first.to_uppercase());
+            out.push_str(chars.as_str());
+        }
+    }
+    out
+}
+
+impl tauri_specta::LanguageExt for CommandTable {
+    type Error = std::io::Error;
+    fn export(self, cfg: &tauri_specta::BuilderConfiguration, path: &std::path::Path) -> std::io::Result<()> {
+        use link_core::policy::{classify_command, COMMANDS};
+        let mut table =
+            String::from("// Generated by export-bindings. Do not edit.\nimport type { commands } from \"./bindings\";\n\nexport const linkCommandTable = {\n");
+        if cfg.commands.len() != COMMANDS.len() {
+            return Err(std::io::Error::other("Incomplete command registry"));
+        }
+        for command in &cfg.commands {
+            let cmd = command.name();
+            let policy = classify_command(cmd).ok_or_else(|| std::io::Error::other(format!("Unclassified command {cmd}")))?;
+            let args: Vec<_> = command.args().iter().map(|(name, _)| camel(name)).collect();
+            if !crate::device_link::rpc::wire_args(cmd).eq(args.iter().map(String::as_str)) {
+                return Err(std::io::Error::other(format!("RPC argument mismatch for {cmd}: {args:?}")));
+            }
+            table.push_str(&format!(
+                "\t{}: {{ cmd: {cmd:?}, args: {args:?}, policy: {} }},\n",
+                camel(cmd),
+                serde_json::to_string(&policy)?
+            ));
+        }
+        table.push_str("} as const satisfies Record<keyof typeof commands, { cmd: string; args: readonly string[]; policy: \"host_only\" | \"manage\" | \"chat\" | \"local_on_client\" }>;\n");
+        std::fs::write(path, table)
+    }
 }
 
 pub fn export_bindings(path: &str) -> Result<(), String> {
     let builder = specta_builder();
+    builder.export(specta_typescript::Typescript::default(), path).map_err(|err| err.to_string())?;
     builder
-        .export(specta_typescript::Typescript::default(), path)
+        .export(CommandTable, std::path::Path::new(path).with_file_name("linkCommandTable.ts"))
         .map_err(|err| format!("failed to export TypeScript bindings to {path}: {err}"))
 }
 
@@ -600,15 +414,12 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let generated_path = dir.path().join("bindings.ts");
         export_bindings(generated_path.to_str().unwrap()).unwrap();
-        let generated = std::fs::read_to_string(&generated_path).unwrap().replace("\r\n", "\n");
-        let committed_path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../src/lib/bindings.ts");
-        let committed = std::fs::read_to_string(&committed_path)
-            .expect("src/lib/bindings.ts must exist; run `cargo run --bin export-bindings`")
-            .replace("\r\n", "\n");
-        assert_eq!(
-            generated, committed,
-            "src/lib/bindings.ts drifted from Rust contract; re-run `cargo run --bin export-bindings`"
-        );
+        for file in ["bindings.ts", "linkCommandTable.ts"] {
+            let generated = std::fs::read_to_string(dir.path().join(file)).unwrap().replace("\r\n", "\n");
+            let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../src/lib").join(file);
+            let committed = std::fs::read_to_string(path).unwrap().replace("\r\n", "\n");
+            assert_eq!(generated, committed, "{file} drifted from Rust contract; re-run export-bindings");
+        }
     }
 
     #[test]

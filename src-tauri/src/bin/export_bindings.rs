@@ -18,5 +18,5 @@ fn main() {
         eprintln!("{err}");
         std::process::exit(1);
     }
-    println!("Exported TypeScript bindings to {path_str}");
+    println!("Exported TypeScript bindings to {path_str} and linkCommandTable.ts");
 }

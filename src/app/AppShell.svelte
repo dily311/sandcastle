@@ -18,11 +18,12 @@
 	import NewStoryDialog from "./NewStoryDialog.svelte";
 	import { themeIdOf } from "./people";
 	import RightSidebar from "./RightSidebar.svelte";
+	import RemoteBanner from "./RemoteBanner.svelte";
 	import type { Side } from "./router.svelte";
 	import SearchDialog from "./SearchDialog.svelte";
 	import TopBar from "./TopBar.svelte";
 
-	let { degraded }: { degraded: boolean } = $props();
+	let { degraded, onDisconnect }: { degraded: boolean; onDisconnect?: () => Promise<void> | void } = $props();
 	const app = useApp();
 	const { router, layout } = app;
 	const route = $derived(router.route);
@@ -122,6 +123,7 @@
 	{#if shown("left")}{@render column("left", left)}{/if}
 	<main inert={layout.narrow && router.drawer !== null}>
 		<TopBar {story} leftOpen={expanded("left")} rightOpen={expanded("right")} last={layout.narrow || !story || !layout.open.right} {toggle} />
+		<RemoteBanner {onDisconnect} />
 		{#if degraded}<p class="band" role="status">{t("start.degraded")}</p>{/if}
 		<div class="page" data-scroll data-region="main" data-face={route.page === "settings" || route.page === "library" || route.page === "world" ? "grouped" : undefined}>
 			{#if route.page === "story"}

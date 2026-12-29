@@ -160,6 +160,10 @@ pub struct SyncResolveConflictInputV1 {
 #[derive(Debug, Clone, Serialize, Deserialize, Type, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct BlobPutInputV1 {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expected_visibility_epoch: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expected_restore_generation: Option<String>,
     pub mime_type: String,
     pub data_b64: String,
     /// Who may see the picture. Without it, anyone: the shared gallery.

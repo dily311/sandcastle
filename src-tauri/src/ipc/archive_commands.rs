@@ -20,8 +20,17 @@ async fn run<T: Send + 'static>(
     work: impl FnOnce(&StoryStore, &Path, tavern_io::Progress<'_>) -> s::Result<T> + Send + 'static,
 ) -> Result<T, IpcErrorV1> {
     let store = ready(state)?.operation().await;
+    let remote = crate::device_link::rpc::ARCHIVE.try_with(Clone::clone).ok();
     tokio::task::spawn_blocking(move || {
         let progress = |done, total| {
+            if let Some(target) = &remote {
+                let _ = target.progress.send(ArchiveProgressV1 {
+                    path: target.id.clone(),
+                    done,
+                    total,
+                });
+                return;
+            }
             let path = path.clone();
             let _ = ArchiveProgressV1 { path, done, total }.emit(&app);
         };
@@ -159,7 +168,7 @@ pub async fn file_out_v1(app: AppHandle, file_name: String) -> Result<String, Ip
 }
 
 const PIECE: usize = 3 * 256 * 1024;
-fn piece(root: &Path, path: &Path, offset: u64) -> Result<FilePieceV1, IpcErrorV1> {
+pub(crate) fn piece(root: &Path, path: &Path, offset: u64) -> Result<FilePieceV1, IpcErrorV1> {
     use std::io::{Read, Seek, SeekFrom};
     if !staged(root, path) {
         return Err(invalid());

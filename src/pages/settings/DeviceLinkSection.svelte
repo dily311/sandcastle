@@ -9,6 +9,7 @@
 		LinkStatusV1_Serialize as LinkStatus,
 		LinkTransferV1_Serialize as LinkTransfer,
 	} from "$/lib/bindings";
+	import { connectAppRemote, disconnectRemote } from "$/app/link.svelte";
 	import { useApp } from "$/app/state.svelte";
 	import { explain } from "$/i18n/errors";
 	import { language, t } from "$/i18n/index.svelte";
@@ -32,6 +33,8 @@
 
 	const app = useApp();
 	const { commands } = app;
+	const remoteInfo = $derived(app.transport.remoteInfo ?? null);
+	const isRemote = $derived(Boolean(app.transport.remote));
 
 	let status = $state.raw<LinkStatus | null>(null);
 	let transfers = $state.raw<LinkTransfer[]>([]);
@@ -121,6 +124,7 @@
 	}
 
 	async function load(silent = false) {
+		if (isRemote) return;
 		try {
 			const [next, nextTransfers] = await Promise.all([
 				commands.deviceLinkStatusV1(),
@@ -135,12 +139,12 @@
 	}
 
 	$effect(() => {
-		void load();
+		if (!isRemote) void load();
 	});
 
 	// Poll status while host is running or transfers are active so approvals and progress appear automatically.
 	$effect(() => {
-		if (!hostRunning && !hasActiveTransfer) return;
+		if (isRemote || (!hostRunning && !hasActiveTransfer)) return;
 		const timer = setInterval(() => {
 			void load(true);
 		}, POLL_INTERVAL_MS);
@@ -438,6 +442,30 @@
 		}
 	}
 
+	async function connectChat(host: LinkRemoteHostV1) {
+		if (busy || host.role === "transfer_only") return;
+		busy = `connect:${host.hostId}`;
+		try {
+			await connectAppRemote(host.hostId);
+		} catch (error) {
+			showError(t("error.load"), error);
+		} finally {
+			busy = null;
+		}
+	}
+
+	async function leaveRemoteSession() {
+		if (busy) return;
+		busy = "disconnect";
+		try {
+			await disconnectRemote();
+		} catch (error) {
+			showError(t("error.load"), error);
+		} finally {
+			busy = null;
+		}
+	}
+
 	function formatTime(msStr: string): string {
 		const ms = Number(msStr);
 		return ms > 0 ? ago(ms, language()) : t("link.neverSeen");
@@ -446,10 +474,34 @@
 
 <Section title={t("settings.link")} lead={t("link.lead")}>
 	{#snippet actions()}
-		<Button disabled={busy !== null} onclick={() => load()}>{t("link.refresh")}</Button>
+		{#if !isRemote}
+			<Button disabled={busy !== null} onclick={() => load()}>{t("link.refresh")}</Button>
+		{/if}
 	{/snippet}
 
-	{#if status}
+	{#if isRemote && remoteInfo}
+		<section class="alert-card" aria-label={t("link.remote.activeTitle")}>
+			<div class="alert-head">
+				<strong>{t("link.remote.activeTitle")}</strong>
+				<p>{t("link.remote.activeHelp", { name: remoteInfo.hostName })}</p>
+			</div>
+			<dl class="pending-meta">
+				<div>
+					<dt>{t("link.hostName")}</dt>
+					<dd>{remoteInfo.hostName}</dd>
+				</div>
+				<div>
+					<dt>{t("link.defaultRole")}</dt>
+					<dd><span class="badge role">{t(`link.role.${remoteInfo.role}`)}</span></dd>
+				</div>
+			</dl>
+			<div class="actions">
+				<Button look="primary" disabled={busy !== null} onclick={leaveRemoteSession}>
+					{remoteInfo.mode === "app" ? t("link.remote.backToLocal") : t("link.remote.disconnect")}
+				</Button>
+			</div>
+		</section>
+	{:else if status}
 		{#if status.pendingBrowser}
 			{@const pending = status.pendingBrowser}
 			<section class="alert-card" role="alert" aria-label={t("link.browserPendingTitle")}>
@@ -770,6 +822,14 @@
 								</span>
 							</div>
 							<div class="actions">
+								<Button
+									look="primary"
+									disabled={busy !== null || host.role === "transfer_only"}
+									title={host.role === "transfer_only" ? t("link.remote.transferOnlyHint") : undefined}
+									onclick={() => connectChat(host)}
+								>
+									{busy === `connect:${host.hostId}` ? t("link.remote.connecting") : t("link.remote.connectChat")}
+								</Button>
 								<Button disabled={busy !== null} onclick={() => (transferHost = host)}>{t("link.transfer.open")}</Button>
 								<Button disabled={pingingHostId !== null || busy !== null} onclick={() => pingHost(host)}>
 									{pingingHostId === host.hostId ? t("link.pinging") : t("link.ping")}

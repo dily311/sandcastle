@@ -389,6 +389,7 @@ pub async fn story_remove_cast_member_v1(state: State<'_, AppState>, story_id: S
 #[tauri::command]
 #[specta::specta]
 pub async fn surface_sns_post_v1(state: State<'_, AppState>, input: SnsCreatePostInputV1) -> Result<EventRecordV1, IpcErrorV1> {
+    let fence = super::fence(input.expected_visibility_epoch, input.expected_restore_generation)?;
     let store = ready(&state)?.operation().await;
     let req = s::SnsPostInput {
         story_id: required(input.story_id)?,
@@ -409,6 +410,7 @@ pub async fn surface_sns_post_v1(state: State<'_, AppState>, input: SnsCreatePos
     let ev = store
         .db
         .execute_write(move |tx| {
+            fence.check(tx)?;
             s::authorize_write_audience(tx, &req.story_id, &req.channel, Some(&req.actor_id), &req.audience_ids)?;
             s::sns_create_post(tx, req)
         })
@@ -420,6 +422,7 @@ pub async fn surface_sns_post_v1(state: State<'_, AppState>, input: SnsCreatePos
 #[tauri::command]
 #[specta::specta]
 pub async fn surface_sns_comment_v1(state: State<'_, AppState>, input: SnsCreateCommentInputV1) -> Result<EventRecordV1, IpcErrorV1> {
+    let fence = super::fence(input.expected_visibility_epoch, input.expected_restore_generation)?;
     let store = ready(&state)?.operation().await;
     let req = s::SnsCommentInput {
         story_id: required(input.story_id)?,
@@ -433,6 +436,7 @@ pub async fn surface_sns_comment_v1(state: State<'_, AppState>, input: SnsCreate
     let ev = store
         .db
         .execute_write(move |tx| {
+            fence.check(tx)?;
             s::authorize_write_audience(tx, &req.story_id, &req.channel, Some(&req.actor_id), &req.audience_ids)?;
             s::authorize_event_access(tx, &req.story_id, req.parent_event_seq)?;
             s::sns_create_comment(tx, req)
@@ -445,6 +449,7 @@ pub async fn surface_sns_comment_v1(state: State<'_, AppState>, input: SnsCreate
 #[tauri::command]
 #[specta::specta]
 pub async fn surface_sns_react_v1(state: State<'_, AppState>, input: SnsReactInputV1) -> Result<EventRecordV1, IpcErrorV1> {
+    let fence = super::fence(input.expected_visibility_epoch, input.expected_restore_generation)?;
     let store = ready(&state)?.operation().await;
     let sid = required(input.story_id)?;
     let seq = decimal(input.post_seq)?;
@@ -454,6 +459,7 @@ pub async fn surface_sns_react_v1(state: State<'_, AppState>, input: SnsReactInp
     let ev = store
         .db
         .execute_write(move |tx| {
+            fence.check(tx)?;
             let post = s::authorize_event_access(tx, &sid, seq)?;
             let persona = s::active_persona(tx, &sid)?;
             if persona.as_deref() != Some(actor.as_str()) && !s::non_persona_cast(tx, &sid)?.contains(&actor) {

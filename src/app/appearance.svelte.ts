@@ -1,5 +1,6 @@
 import type { AppSettingsV1_Serialize as Settings, MessageLookV1_Serialize as MessageLook, MessageStyleV1 as MessageStyle, LibraryItemV1_Serialize as Item } from "$/lib/bindings";
 import { DEFAULT_THEME, THEMES, type Mode } from "$/lib/design/themes";
+import { namespacedKey } from "$/lib/storageNamespace";
 import { cssOf, themeOf } from "./themes";
 import { setLanguage, t, type TextKey } from "$/i18n/index.svelte";
 
@@ -26,13 +27,15 @@ export function dressed(id: string, mode: Mode): string {
 export type Appearance = Pick<Settings, "theme" | "themePicture" | "colorMode" | "language"> & Pick<MessageLook, "speech" | "names"> & { messages: MessageStyle };
 
 const KEY = "sandcastle.appearance";
+const DEFAULT_APPEARANCE: Appearance = { theme: DEFAULT_THEME, colorMode: "system", language: "ko", messages: "theme", themePicture: true, speech: "plain", names: "plain" };
 const dark = () => window.matchMedia("(prefers-color-scheme: dark)");
 let mode = $state<Mode>("light");
 /** What the brightness setting comes to right now. */
 export const shownMode = () => mode;
 /** What the open story wears. Not kept: the next start is not in a story yet. */
 let story: string | null = null;
-let current: Appearance = { theme: DEFAULT_THEME, colorMode: "system", language: "ko", messages: "theme", themePicture: true, speech: "plain", names: "plain" };
+let current: Appearance = { ...DEFAULT_APPEARANCE };
+let watchingDark = false;
 
 function paint() {
 	const root = document.documentElement;
@@ -55,20 +58,25 @@ export function wearForStory(theme: string | null) {
 }
 export function applyAppearance(next: Appearance) {
 	current = { theme: next.theme, colorMode: next.colorMode, language: next.language, messages: next.messages, themePicture: next.themePicture, speech: next.speech, names: next.names };
-	localStorage.setItem(KEY, JSON.stringify(current));
+	localStorage.setItem(namespacedKey(KEY), JSON.stringify(current));
 	setLanguage(current.language);
 	paint();
 }
 /** The settings file is read later than the first paint, so the last look is kept here too. */
 export function restoreAppearance() {
+	const storageKey = namespacedKey(KEY);
 	try {
-		current = { ...current, ...JSON.parse(localStorage.getItem(KEY) ?? "{}") };
+		current = { ...DEFAULT_APPEARANCE, ...JSON.parse(localStorage.getItem(storageKey) ?? "{}") };
 	} catch {
-		localStorage.removeItem(KEY);
+		current = { ...DEFAULT_APPEARANCE };
+		localStorage.removeItem(storageKey);
 	}
 	setLanguage(current.language);
 	paint();
-	dark().addEventListener("change", paint);
+	if (!watchingDark) {
+		watchingDark = true;
+		dark().addEventListener("change", paint);
+	}
 }
 
 const OWN = "sandcastle.themes";
@@ -87,14 +95,20 @@ function wear(items: Dress[], css: string) {
 export function setOwnThemes(items: Pick<Item, "id" | "name" | "dataJson">[]) {
 	const css = cssOf(items);
 	const names = items.map(({ id, name, dataJson }) => ({ id, name, bubbles: themeOf({ dataJson }).bubbles }));
-	localStorage.setItem(OWN, JSON.stringify({ names, css }));
+	localStorage.setItem(namespacedKey(OWN), JSON.stringify({ names, css }));
 	wear(names, css);
 }
 export function restoreOwnThemes() {
+	const storageKey = namespacedKey(OWN);
 	try {
-		const { names, css } = JSON.parse(localStorage.getItem(OWN) ?? "{}");
+		const raw = localStorage.getItem(storageKey);
+		if (!raw) {
+			if (own.length) wear([], "");
+			return;
+		}
+		const { names, css } = JSON.parse(raw);
 		if (Array.isArray(names) && typeof css === "string") wear(names, css);
 	} catch {
-		localStorage.removeItem(OWN);
+		localStorage.removeItem(storageKey);
 	}
 }

@@ -388,6 +388,7 @@ pub fn run() {
                     init_ctrl.logger.info("device_link", "Transfer cache unavailable".to_owned());
                 }
             }
+            app_handle.state::<AppState>().device_link.watch(&domain, Some(app_handle.clone()));
             let _ = store.set(domain);
             *engine_slot.lock().unwrap_or_else(|e| e.into_inner()) = Some(mgr.clone());
 

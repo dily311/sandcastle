@@ -194,7 +194,26 @@ enum Control {
     Run(Job),
     DrainAndClose(oneshot::Sender<bool>),
 }
+/// A committed change, in actor order. No story content leaves the transaction.
+#[derive(Clone, Copy)]
+pub struct StoryCommit {
+    pub visibility_epoch: i64,
+    pub restore_generation: i64,
+    pub visibility_changed: bool,
+    pub restore_changed: bool,
+}
+type Observer = Arc<dyn Fn(StoryCommit) + Send + Sync>;
+fn stamp(db: &Connection) -> Option<(i64, i64)> {
+    db.query_row(
+        "SELECT visibility_epoch,restore_generation FROM local_visibility_state,story_meta
+         WHERE local_visibility_state.id=1 AND story_meta.id=1",
+        [],
+        |row| Ok((row.get(0)?, row.get(1)?)),
+    )
+    .ok()
+}
 struct Actor {
+    observer: std::sync::OnceLock<Observer>,
     // Serializes admission with closing the queue. SQLite never runs under this lock.
     jobs: Mutex<Option<mpsc::SyncSender<Job>>>,
     control: mpsc::Sender<Control>,
@@ -214,6 +233,10 @@ impl Drop for Actor {
 #[derive(Clone)]
 pub struct StoryDbActor(Arc<Actor>, Option<Arc<dyn Send + Sync>>);
 impl StoryDbActor {
+    /// Install once on the shared actor, including guarded and control writes.
+    pub fn observe_commits(&self, observer: impl Fn(StoryCommit) + Send + Sync + 'static) {
+        let _ = self.0.observer.set(Arc::new(observer));
+    }
     pub fn open_file(path: PathBuf, migrations: Vec<SchemaMigration>) -> Result<Self> {
         Self::with_capacity(path, migrations, 128)
     }
@@ -278,6 +301,7 @@ impl StoryDbActor {
         opened.recv().map_err(|_| Error::ActorLost)??;
         Ok(Self(
             Arc::new(Actor {
+                observer: Default::default(),
                 jobs: Mutex::new(Some(jobs)),
                 control,
                 thread: handle.thread().clone(),
@@ -311,11 +335,34 @@ impl StoryDbActor {
         f: impl FnOnce(&Transaction<'_>) -> Result<R> + Send + 'static,
         after: impl FnOnce(&R) + Send + 'static,
     ) -> Result<R> {
+        let observer = self.0.observer.get().cloned();
         self.submit(priority, move |db| {
+            let changes = db.total_changes();
+            let before = if observer.is_some() && matches!(behavior, TransactionBehavior::Immediate)
+            {
+                stamp(db)
+            } else {
+                None
+            };
             let tx = db.transaction_with_behavior(behavior)?;
             let out = f(&tx)?;
             tx.commit()?;
             after(&out);
+            if db.total_changes() != changes {
+                if let (
+                    Some(observer),
+                    Some((epoch, generation)),
+                    Some((visibility_epoch, restore_generation)),
+                ) = (observer, before, stamp(db))
+                {
+                    observer(StoryCommit {
+                        visibility_epoch,
+                        restore_generation,
+                        visibility_changed: epoch != visibility_epoch,
+                        restore_changed: generation != restore_generation,
+                    });
+                }
+            }
             Ok(out)
         })
         .await

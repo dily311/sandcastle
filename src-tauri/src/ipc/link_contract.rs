@@ -236,3 +236,32 @@ impl From<link_core::protocol::TransferStage> for LinkTransferStageV1 {
         }
     }
 }
+
+#[derive(Serialize, Deserialize, Type, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct LinkBootstrapV1 {
+    pub story_database_id: String,
+    pub host_device_id: String,
+    pub host_name: String,
+    pub role: LinkRoleV1,
+    pub peer_kind: LinkPeerKindV1,
+    pub restore_generation: String,
+    pub visibility_epoch: String,
+    pub view_port: u16,
+}
+
+#[derive(Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct ScheduledReplyInputV1 {
+    pub story_id: String,
+    pub draft_id: String,
+    pub expected_visibility_epoch: String,
+    pub expected_restore_generation: String,
+    pub profile_id: Option<String>,
+    pub model_override: Option<String>,
+}
+
+/// The generated command table selects the response type on the calling side.
+#[derive(Serialize, Type)]
+#[serde(transparent)]
+pub struct LinkRpcValueV1(#[specta(type = specta_typescript::Unknown)] pub serde_json::Value);

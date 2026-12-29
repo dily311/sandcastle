@@ -9,6 +9,8 @@ import type {
 	FakeTaskSpecV1_Deserialize as Spec,
 	HealthSnapshotV1_Serialize as Health,
 	IpcErrorV1,
+	LinkPeerKindV1,
+	LinkRoleV1,
 	TaskEventV1_Serialize as TaskEvent,
 	TaskRecordV1_Serialize as Task,
 	TaskSnapshotV1_Serialize as Snapshot,
@@ -42,13 +44,45 @@ export {
 	phase6Fixtures,
 };
 
+export type RemoteConnectionState = "connected" | "reconnecting" | "disconnected";
+
+export interface RemoteStoryEvent {
+	kind: "storyChanged" | "visibilityChanged" | "restoreChanged";
+	visibilityEpoch: string;
+	restoreGeneration: string;
+}
+
+export interface RemoteSessionInfo {
+	mode: "app" | "browser";
+	hostId?: string;
+	hostName: string;
+	hostDeviceId: string;
+	storyDatabaseId: string;
+	role: LinkRoleV1;
+	peerKind: LinkPeerKindV1;
+	restoreGeneration: string;
+	visibilityEpoch: string;
+	viewPort: number;
+}
+
 export interface TaskTransport {
+	/** The host session alone polls scheduled messages. */
+	remote?: boolean;
+	/** Active remote session metadata when running in Mode B. */
+	remoteInfo?: RemoteSessionInfo;
 	commands: typeof commands;
-	events: { taskEvent: Pick<typeof events.taskEvent, "listen">; archiveProgressV1?: Pick<typeof events.archiveProgressV1, "listen"> };
+	events: {
+		taskEvent: Pick<typeof events.taskEvent, "listen">;
+		archiveProgressV1?: Pick<typeof events.archiveProgressV1, "listen">;
+		storyEvent?: { listen: (cb: (event: { payload: RemoteStoryEvent }) => void) => Promise<() => void> };
+		connectionState?: { listen: (cb: (state: RemoteConnectionState) => void) => Promise<() => void> };
+	};
 	/** A notification was pressed. */
 	onOpen?: (cb: (target: NotifyOpen) => void) => Promise<() => void>;
 	/** Only where the app has a window of its own. */
 	window?: AppWindow;
+	/** Releases underlying remote streams and timers when the mounted app is destroyed. */
+	dispose?: () => void;
 }
 
 export function createTauriTransport(): TaskTransport {
@@ -272,6 +306,30 @@ export function createMockTransport(initial: MockFixtures = {}) {
 			fixedPort: 37912, fixedViewPort: 37913, defaultRole: "chat",
 			spkiSha256: null, peers: [], pendingBrowser: null, hosts: [],
 		}),
+		deviceLinkBootstrapHostV1: linkUnavailable,
+		deviceLinkRpcCallV1: linkUnavailable,
+		deviceLinkConnectRemoteV1: linkUnavailable,
+		deviceLinkDisconnectRemoteV1: linkUnavailable,
+		sendScheduledReplyV1: async input => {
+			requireStoryReady();
+			const story = phase1State.getStory(input.storyId);
+			if (!story?.personaId) throw new Error("INVALID_INPUT");
+			const meta = JSON.parse(story.metaJson);
+			const all: import("$/app/later.svelte").Later[] = meta.later ?? [];
+			const draft = all.find(l => l.id === input.draftId && l.story === story.id);
+			if (!draft || draft.legacyQuarantined || (draft.personaId && draft.personaId !== story.personaId)) throw new Error("INVALID_INPUT");
+			meta.later = all.filter(l => l.id !== draft.id);
+			await mock.storyUpdateV1({ id: story.id, metaJson: JSON.stringify(meta) });
+			const common = { storyId: story.id, channel: draft.channel, audienceIds: [story.personaId, ...draft.to], attachments: draft.attachments,
+				expectedVisibilityEpoch: input.expectedVisibilityEpoch, expectedRestoreGeneration: input.expectedRestoreGeneration };
+			if (draft.reply && input.profileId) {
+				await mock.generateStartV1({ ...common, profileId: input.profileId, modelOverride: input.modelOverride, requestId: draft.id, speakerIds: draft.to,
+					userActorId: story.personaId, userMessageBody: draft.body, userMessageLiteral: draft.literalDraft, groupSecretFilter: draft.to.length > 1 });
+			} else {
+				await mock.sendUserMessageV1({ ...common, kind: "user", body: draft.body, actorId: story.personaId, literalDraft: !!draft.literalDraft });
+			}
+			return null;
+		},
 		deviceLinkStartHostV1: linkUnavailable,
 		deviceLinkStopHostV1: linkUnavailable,
 		deviceLinkCreatePairingV1: linkUnavailable,

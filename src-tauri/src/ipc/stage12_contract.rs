@@ -147,6 +147,10 @@ pub struct EventSwipeV1 {
 #[derive(Debug, Clone, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct ScheduleDelayedReplyInputV1 {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expected_visibility_epoch: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expected_restore_generation: Option<String>,
     pub story_id: String,
     pub channel: String,
     pub actor_id: String,

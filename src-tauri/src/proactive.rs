@@ -262,6 +262,7 @@ pub(crate) async fn schedule_delayed_reply(
 ) -> Result<ipc::ScheduledEventV1, IpcErrorV1> {
     let store = &store.operation().await;
     let now = Utc::now().timestamp_millis();
+    let fence = ipc::fence(x.expected_visibility_epoch, x.expected_restore_generation)?;
     let real_due_at_ms = decimal(x.real_due_at_ms)?;
     let story = required(x.story_id)?;
     let channel = required(x.channel)?;
@@ -290,7 +291,10 @@ pub(crate) async fn schedule_delayed_reply(
     };
     let saved = store
         .db
-        .execute_write(move |tx| q::schedule_delayed_reply(tx, event, real_due_at_ms, now))
+        .execute_write(move |tx| {
+            fence.check(tx)?;
+            q::schedule_delayed_reply(tx, event, real_due_at_ms, now)
+        })
         .await
         .map_err(map)?;
     scheduled(saved)

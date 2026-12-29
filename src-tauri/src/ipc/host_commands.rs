@@ -241,12 +241,23 @@ pub async fn scene_absent_get_v1(state: State<'_, AppState>, story_id: String) -
 /// Writes down who is not in the scene from here on. `body` says it in the words of the person.
 #[tauri::command]
 #[specta::specta]
-pub async fn scene_absent_set_v1(state: State<'_, AppState>, story_id: String, absent_ids: Vec<String>, body: String) -> Result<EventRecordV1, IpcErrorV1> {
+pub async fn scene_absent_set_v1(
+    state: State<'_, AppState>,
+    story_id: String,
+    absent_ids: Vec<String>,
+    body: String,
+    expected_visibility_epoch: Option<String>,
+    expected_restore_generation: Option<String>,
+) -> Result<EventRecordV1, IpcErrorV1> {
     let store = ready(&state)?.operation().await;
+    let fence = super::fence(expected_visibility_epoch, expected_restore_generation)?;
     let (story, absent, body) = (required(story_id)?, ids(absent_ids)?, content(body)?);
     store
         .db
-        .execute_write(move |tx| s::set_absent(tx, &story, absent, body))
+        .execute_write(move |tx| {
+            fence.check(tx)?;
+            s::set_absent(tx, &story, absent, body)
+        })
         .await
         .map_err(|e| track(&state, e))?
         .try_into()

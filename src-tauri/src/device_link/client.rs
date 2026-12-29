@@ -144,7 +144,10 @@ impl DeviceLinkManager {
     }
 
     pub(crate) async fn forget_host(&self, id: &str) -> Result<()> {
-        let _guard = self.control().await?;
+        let mut guard = self.control().await?;
+        if guard.remote.as_ref().is_some_and(|r| r.id == id) {
+            guard.remote.take();
+        }
         let mut clients: Clients = read(&self.dir, CLIENTS_FILE)?;
         if let Some(i) = clients.hosts.iter().position(|h| h.host_id == id) {
             let host = clients.hosts.remove(i);
@@ -182,5 +185,139 @@ impl DeviceLinkManager {
         current.last_connected_ms = now();
         save(&self.dir, CLIENTS_FILE, &clients)?;
         Ok(ping)
+    }
+}
+
+pub(super) struct RemoteStream {
+    id: String,
+    task: JoinHandle<()>,
+}
+impl Drop for RemoteStream {
+    fn drop(&mut self) {
+        self.task.abort();
+    }
+}
+
+fn ambiguous() -> IpcErrorV1 {
+    Error::Local("LINK_AMBIGUOUS").into()
+}
+
+impl DeviceLinkManager {
+    pub(crate) async fn bootstrap_host(&self, id: &str) -> Result<LinkBootstrapV1> {
+        let (host, token) = self.credentials(id).await?;
+        let client = pinned(decode_spki_hex(&host.spki_sha256_hex)?)?;
+        let (_, body): (_, link_core::protocol::BootstrapResponse) =
+            request(&host.addresses, host.port, |url| client.get(format!("{url}/bootstrap")).bearer_auth(&token)).await?;
+        if body.peer_kind != PeerKind::App || body.role != host.role {
+            return Err(INVALID);
+        }
+        Ok(LinkBootstrapV1 {
+            story_database_id: body.story_database_id,
+            host_device_id: body.host_device_id,
+            host_name: body.host_name,
+            role: body.role.into(),
+            peer_kind: LinkPeerKindV1::App,
+            restore_generation: body.restore_generation.to_string(),
+            visibility_epoch: body.visibility_epoch.to_string(),
+            view_port: body.view_port,
+        })
+    }
+
+    async fn remote_request(&self, id: &str, cmd: Option<(&str, &str)>) -> Result<RequestBuilder> {
+        let (host, token) = self.credentials(id).await?;
+        let ip = host.addresses.first().ok_or(INVALID)?;
+        let url = format!("https://{}/link/v1", SocketAddr::new(*ip, host.port));
+        let client = pinned(decode_spki_hex(&host.spki_sha256_hex)?)?;
+        let builder = if let Some((cmd, args)) = cmd {
+            if !link_core::policy::check_command_access(host.role, PeerKind::App, cmd) {
+                return Err(Error::Local("LINK_FORBIDDEN"));
+            }
+            client
+                .post(format!("{url}/rpc/{cmd}"))
+                .header("content-type", "application/json")
+                .body(args.to_owned())
+                .timeout(Duration::from_secs(120))
+        } else {
+            client.get(format!("{url}/events"))
+        };
+        Ok(builder.bearer_auth(token))
+    }
+
+    pub(crate) async fn rpc_call(&self, id: &str, cmd: &str, args: &str) -> rpc::Reply {
+        let builder = self.remote_request(id, Some((cmd, args))).await?;
+        // A connect error precedes dispatch. Anything else (including a lost
+        // success body) leaves the outcome unknown. Never replay the POST.
+        let response = builder
+            .send()
+            .await
+            .map_err(|e| if e.is_connect() && !e.is_timeout() { UNREACHABLE.into() } else { ambiguous() })?;
+        if response.status().is_success() {
+            response.json().await.map_err(|_| ambiguous())
+        } else {
+            Err(response.json::<IpcErrorV1>().await.unwrap_or_else(|_| ambiguous()))
+        }
+    }
+
+    pub(crate) async fn connect_remote(&self, app: tauri::AppHandle, id: String) -> Result<()> {
+        use tauri::Emitter;
+        let request = self.remote_request(&id, None).await?;
+        let response = timeout(TIMEOUT, request.send()).await.map_err(|_| UNREACHABLE)?.map_err(|_| UNREACHABLE)?;
+        if !response.status().is_success() {
+            return Err(Error::Http(response.status().as_u16()));
+        }
+        let mut control = self.control().await?;
+        if !read::<Clients>(&self.dir, CLIENTS_FILE)?.hosts.iter().any(|h| h.host_id == id) {
+            return Err(Error::Local("LINK_HOST_NOT_FOUND"));
+        }
+        control.remote.take();
+        let host_id = id.clone();
+        let task = tokio::spawn(async move {
+            consume(response, |name, data| {
+                let _ = app.emit(name, data);
+            })
+            .await;
+            let _ = app.emit("link://disconnected", host_id);
+        });
+        control.remote = Some(RemoteStream { id, task });
+        Ok(())
+    }
+
+    pub(crate) async fn disconnect_remote(&self) {
+        self.control.lock().await.remote.take();
+    }
+}
+
+pub(super) async fn consume(mut response: reqwest::Response, mut emit: impl FnMut(&str, serde_json::Value)) {
+    let mut buffer = Vec::new();
+    while let Ok(Ok(Some(chunk))) = timeout(Duration::from_secs(45), response.chunk()).await {
+        for byte in chunk {
+            if byte == b'\r' {
+                continue;
+            }
+            buffer.push(byte);
+            if buffer.len() > 2 * 1024 * 1024 {
+                return;
+            }
+            if !buffer.ends_with(b"\n\n") {
+                continue;
+            }
+            let Ok(frame) = std::str::from_utf8(&buffer) else { return };
+            let field = |key: &str| frame.lines().find_map(|line| line.strip_prefix(key)).map(str::trim);
+            let name = match field("event:") {
+                Some("task_event") => "link://task-event",
+                Some("story_changed" | "visibility_changed" | "restore_changed") => "link://story-event",
+                Some("archive_progress") => "link://archive-progress",
+                Some("heartbeat") => {
+                    buffer.clear();
+                    continue;
+                }
+                _ => return,
+            };
+            let Some(data) = field("data:").and_then(|s| serde_json::from_str(s).ok()) else {
+                return;
+            };
+            emit(name, data);
+            buffer.clear();
+        }
     }
 }

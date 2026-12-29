@@ -1,9 +1,15 @@
 mod client;
+mod files;
 mod network;
+#[cfg(test)]
+mod remote_tests;
+pub(crate) mod rpc;
 mod server;
+mod stream;
 #[cfg(test)]
 mod tests;
 pub(crate) mod transfer;
+mod web;
 
 use std::{
     collections::HashMap,
@@ -176,12 +182,38 @@ enum Decision {
     Rejected,
 }
 
+struct PeerSessionData {
+    id: String,
+    role: LinkRole,
+    kind: PeerKind,
+    files: Arc<files::Files>,
+    progress: tokio::sync::broadcast::Sender<crate::ipc::ArchiveProgressV1>,
+    limit: tokio::sync::Semaphore,
+}
+impl PeerSessionData {
+    fn new(peer: &PeerRecord, staging: &Path) -> Arc<Self> {
+        Arc::new(Self {
+            id: peer.peer_id.clone(),
+            role: link_core::policy::effective_role(peer.role, peer.kind),
+            kind: peer.kind,
+            files: Arc::new(files::Files::new(staging, &peer.peer_id)),
+            progress: tokio::sync::broadcast::channel(128).0,
+            limit: tokio::sync::Semaphore::new(8),
+        })
+    }
+}
 struct PeerSession {
+    data: Arc<PeerSessionData>,
     cancel: watch::Sender<()>,
     csrf: Option<String>,
 }
 
 struct Host {
+    app: Option<tauri::AppHandle>,
+    staging: PathBuf,
+    pages: web::Pages,
+    db: Option<story_core::StoryDbActor>,
+    events: stream::Events,
     transfers: Option<Arc<transfer::Transfers>>,
     dir: PathBuf,
     state: HostState,
@@ -233,6 +265,8 @@ impl Running {
             }
             host.cancel_pairing();
             host.sessions.clear();
+            host.pages.clear();
+            host.app = None;
         }
         self.shutdown.send_replace(());
     }
@@ -246,6 +280,7 @@ impl Drop for Running {
 
 #[derive(Default)]
 struct Control {
+    remote: Option<client::RemoteStream>,
     running: Option<Running>,
     closed: bool,
 }
@@ -271,6 +306,8 @@ impl Control {
 /// The manager owns the listeners. Router clones only hold the current host generation.
 /// Serialize start/stop and local file changes, never hold this lock across client HTTP.
 pub(crate) struct DeviceLinkManager {
+    events: stream::Events,
+    db: std::sync::OnceLock<story_core::StoryDbActor>,
     transfers: std::sync::OnceLock<Arc<transfer::Transfers>>,
     dir: PathBuf,
     secrets: SecretStoreAdapter,
@@ -281,6 +318,8 @@ impl DeviceLinkManager {
     pub(crate) fn new(dir: &Path, secrets: Arc<dyn SecretStore>) -> Self {
         Self {
             dir: dir.into(),
+            events: tokio::sync::broadcast::channel(256).0,
+            db: Default::default(),
             transfers: Default::default(),
             secrets: SecretStoreAdapter(secrets),
             control: Default::default(),
@@ -301,6 +340,7 @@ impl DeviceLinkManager {
 
     pub(crate) async fn shutdown(&self) {
         let mut control = self.control.lock().await;
+        control.remote.take();
         control.closed = true;
         if let Some(t) = self.transfers.get() {
             t.cancel_peer(false, None);
@@ -315,11 +355,12 @@ impl DeviceLinkManager {
             t.cancel_peer(false, None);
         }
         crate::data_reset::request(&self.dir)?;
+        control.remote.take();
         control.closed = true;
         Ok(())
     }
 
-    pub(crate) async fn start(&self, input: LinkStartHostV1) -> Result<()> {
+    pub(crate) async fn start(&self, input: LinkStartHostV1, app: Option<tauri::AppHandle>) -> Result<()> {
         let ips = network::addresses(&input.bind_addrs)?;
         if input.fixed_port == 0
             || input.fixed_view_port == 0
@@ -338,7 +379,9 @@ impl DeviceLinkManager {
         }
         let mut listeners = Vec::new();
         for ip in &ips {
-            listeners.push(TcpListener::bind((*ip, input.fixed_port)).await.map_err(|_| Error::Local("LINK_BIND_FAILED"))?);
+            for (port, view) in [(input.fixed_port, false), (input.fixed_view_port, true)] {
+                listeners.push((TcpListener::bind((*ip, port)).await.map_err(|_| Error::Local("LINK_BIND_FAILED"))?, view));
+            }
         }
         let mut state: HostState = read(&self.dir, STATE_FILE)?;
         state.host_name = input.host_name.trim().to_owned();
@@ -356,7 +399,18 @@ impl DeviceLinkManager {
             &strings(&state.last_bind_addrs),
         )?;
         let tls = id.server_config()?;
+        use tauri::Manager;
+        let staging = match &app {
+            Some(handle) => handle.path().app_cache_dir().map_err(|_| Error::Local("LINK_STORAGE_ERROR"))?,
+            None => self.dir.clone(),
+        }
+        .join("staging");
         let host = Arc::new(Mutex::new(Host {
+            app,
+            staging,
+            pages: Default::default(),
+            db: self.db.get().cloned(),
+            events: self.events.clone(),
             dir: self.dir.clone(),
             transfers: self.transfers.get().cloned(),
             state,
@@ -369,7 +423,7 @@ impl DeviceLinkManager {
         let (shutdown, _) = watch::channel(());
         let tasks = listeners
             .into_iter()
-            .map(|tcp| server::serve(tcp, tls.clone(), host.clone(), shutdown.subscribe()))
+            .map(|(tcp, view)| server::serve(tcp, view, tls.clone(), host.clone(), shutdown.subscribe()))
             .collect();
         control.running = Some(Running { host, shutdown, tasks });
         Ok(())
@@ -492,6 +546,7 @@ impl DeviceLinkManager {
             host = control.host()?;
             // Dropping the sole sender wakes every request subscribed for this peer.
             host.sessions.remove(id);
+            host.pages.retain(|_, p| p.peer != id);
             if let Some(t) = &host.transfers {
                 t.cancel_peer(true, Some(id));
             }

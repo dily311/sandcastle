@@ -47,7 +47,7 @@
 			const name = `sandcastle-${stamp()}.scbackup`;
 			const path = await commands.fileOutV1(name);
 			const { blobsLost, usedPercent } = await commands.backupExportV1({ destPath: path, passphrase: secret });
-			await saveWritten(commands, path, name, "application/octet-stream");
+			await saveWritten(commands, path, name, "application/octet-stream", Boolean(app.transport.remote));
 			if (blobsLost) showInfo(t("data.lost", { count: String(blobsLost) }));
 			if (usedPercent >= 80) showInfo(t("data.filling", { percent: String(usedPercent) }));
 		});
@@ -57,7 +57,7 @@
 			const name = `sillytavern-${stamp()}.zip`;
 			const path = await commands.fileOutV1(name);
 			await commands.tavernExportArchiveV1({ destPath: path, personId: null });
-			await saveWritten(commands, path, name, "application/zip");
+			await saveWritten(commands, path, name, "application/zip", Boolean(app.transport.remote));
 		});
 	const BACKUP = ".scbackup";
 	/** One place for a backup and for what comes from another app. */

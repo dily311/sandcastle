@@ -1,4 +1,5 @@
 import { SvelteMap } from "svelte/reactivity";
+import { namespacedKey } from "$/lib/storageNamespace";
 
 /** What was typed and not sent yet. */
 export interface Draft {
@@ -44,13 +45,14 @@ function draftOf(saved: Partial<Draft>): Draft {
 
 /** What was typed and not sent yet, by room. Leaving the page or the app keeps it. */
 export function createUnsent() {
+	const storageKey = namespacedKey(KEY);
 	const drafts = new SvelteMap<string, Draft>();
 	try {
-		for (const [key, saved] of Object.entries(JSON.parse(localStorage.getItem(KEY) ?? "{}")) as [string, Partial<Draft>][]) if (placeOf(key)) drafts.set(key, draftOf(saved));
+		for (const [key, saved] of Object.entries(JSON.parse(localStorage.getItem(storageKey) ?? "{}")) as [string, Partial<Draft>][]) if (placeOf(key)) drafts.set(key, draftOf(saved));
 	} catch {
-		localStorage.removeItem(KEY);
+		localStorage.removeItem(storageKey);
 	}
-	const keep = () => localStorage.setItem(KEY, JSON.stringify(Object.fromEntries(drafts)));
+	const keep = () => localStorage.setItem(storageKey, JSON.stringify(Object.fromEntries(drafts)));
 	function put(key: string, next: Draft) {
 		if (next.text || next.pictures.length) drafts.set(key, next);
 		else drafts.delete(key);

@@ -67,6 +67,8 @@ impl TaskEventSink for Sink {
             Some(store) => ipc::convert::from_event_seen(event, Some(store.current_visibility_epoch()), |task| store.task_is_stale(task)),
             None => ipc::convert::from_event(event),
         };
+        use tauri::Manager;
+        app.state::<crate::AppState>().device_link.task_event(&seen);
         let _ = seen.emit(app);
     }
 }

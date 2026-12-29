@@ -10,7 +10,8 @@ import type {
 	StoryRecordV1_Serialize as Story,
 } from "$/lib/bindings";
 import { DEFAULT_THEME } from "$/lib/design/themes";
-import type { TaskTransport } from "$/lib/ipc/transport";
+import type { RemoteConnectionState, TaskTransport } from "$/lib/ipc/transport";
+import { namespacedKey } from "$/lib/storageNamespace";
 import { createTaskStore } from "$/lib/taskStore.svelte";
 import { t } from "$/i18n/index.svelte";
 import { showError, showInfo } from "$/ui/notices.svelte";
@@ -58,16 +59,34 @@ export interface NewStory {
 }
 
 const LAST_STORY = "sandcastle.lastStory";
+const REMOTE_LOCAL_UI_KEYS = new Set([
+	"theme",
+	"themePicture",
+	"disguiseTheme",
+	"textLook",
+	"messageLook",
+	"colorMode",
+	"language",
+	"windowFrame",
+	"appFontId",
+	"textFontId",
+	"monoFontId",
+	"reasoning",
+]);
 
 export function createApp(transport: TaskTransport) {
 	const { commands } = transport;
+	const lastStoryKey = namespacedKey(LAST_STORY);
+	const initialVisibilityEpoch = transport.remoteInfo?.visibilityEpoch ?? null;
 	/** Goes up whenever who may see what changes here: another persona, a story gone or back, a sync, a restore. */
 	let personaEpoch = $state(0);
-	let visibilityEpoch = $state<string | null>(null);
-	let restoreGeneration = $state<string | null>(null);
+	let visibilityEpoch = $state<string | null>(initialVisibilityEpoch);
+	let restoreGeneration = $state<string | null>(transport.remoteInfo?.restoreGeneration ?? null);
+	let connectionState = $state<RemoteConnectionState>("connected");
 	/** This device, which alone sends the waiting messages it wrote. */
-	let deviceId: string | null = null;
+	let deviceId: string | null = transport.remoteInfo?.hostDeviceId ?? null;
 	const tasks = createTaskStore(transport, { onVisibility: epoch => void observe({ visibilityEpoch: epoch }) });
+	if (initialVisibilityEpoch) tasks.advanceVisibilityEpoch(initialVisibilityEpoch);
 	const router = createRouter();
 	const layout = createLayout();
 	const frame = createFrame(transport.window);
@@ -146,7 +165,49 @@ export function createApp(transport: TaskTransport) {
 	let sought = $state.raw<{ story: string; seq: string; words: string } | null>(null);
 	/** Whose own phone is shown. The default persona's until another is picked. */
 	let holder = $state<string | null>(null);
-	let lastStory = $state(localStorage.getItem(LAST_STORY));
+	let lastStory = $state(localStorage.getItem(lastStoryKey));
+
+	let disposed = false;
+	let stopStoryEvents: (() => void) | undefined;
+	let stopConnectionState: (() => void) | undefined;
+	let lastConnectionState: RemoteConnectionState = "connected";
+
+	function resyncRemote() {
+		void tasks.resync();
+		void readStories();
+		void readCasts();
+		changes++;
+	}
+
+	if (transport.events.storyEvent) {
+		void transport.events.storyEvent.listen(({ payload }) => {
+			if (disposed) return;
+			const turnedOver = observe({ visibilityEpoch: payload.visibilityEpoch, restoreGeneration: payload.restoreGeneration });
+			if (!turnedOver) {
+				void readStories();
+				void readCasts();
+				changes++;
+			}
+		}).then(stop => {
+			if (disposed) stop();
+			else stopStoryEvents = stop;
+		});
+	}
+
+	if (transport.events.connectionState) {
+		void transport.events.connectionState.listen(next => {
+			if (disposed) return;
+			const previous = lastConnectionState;
+			lastConnectionState = next;
+			connectionState = next;
+			if (previous !== "connected" && next === "connected") {
+				resyncRemote();
+			}
+		}).then(stop => {
+			if (disposed) stop();
+			else stopConnectionState = stop;
+		});
+	}
 
 	const recent = $derived(stories.filter(s => !isDaily(s) && !parentOf(s)).sort((a, b) => Number(BigInt(b.updatedAtMs) - BigInt(a.updatedAtMs))));
 
@@ -350,7 +411,7 @@ export function createApp(transport: TaskTransport) {
 			const main = this.mainStory(id);
 			if (!main || main.id === lastStory) return;
 			lastStory = main.id;
-			localStorage.setItem(LAST_STORY, main.id);
+			localStorage.setItem(lastStoryKey, main.id);
 		},
 		branchesOf: (id: string) => stories.filter(s => parentOf(s)?.id === id),
 		parentOf,
@@ -601,7 +662,7 @@ export function createApp(transport: TaskTransport) {
 		async setAvatar(id: string, file: File) {
 			try {
 				const picture = await shrink(file);
-				const { sha256 } = await commands.blobPutV1({ mimeType: picture.type, dataB64: await base64(picture) });
+				const { sha256 } = await commands.blobPutV1({ ...fence(), mimeType: picture.type, dataB64: await base64(picture) });
 				const { background, expressions } = assetsOf(people.find(p => p.id === id)!);
 				const saved = await writes.run(id, () => commands.personSetAssetsV1({ targetId: id, avatarBlobSha256: sha256, backgroundBlobSha256: background, expressions }));
 				if (writes.idle(id)) keepPerson(saved);
@@ -630,7 +691,7 @@ export function createApp(transport: TaskTransport) {
 					const name = `${person.name.replace(/[\\/:*?"<>|]/g, "_")}.charx`;
 					const path = await commands.fileOutV1(name);
 					await commands.tavernExportArchiveV1({ destPath: path, personId: id });
-					return await saveWritten(commands, path, name, "application/zip");
+					return await saveWritten(commands, path, name, "application/zip", Boolean(transport.remote));
 				}
 				const avatar = assetsOf(person).avatar;
 				const url = !format.startsWith("json") && avatar ? await pictures.url(avatar) : null;
@@ -784,7 +845,7 @@ export function createApp(transport: TaskTransport) {
 				const picture = await shrink(file, 1536);
 				const { storyId, channel, audience } = where;
 				const scope = !storyId ? { kind: "global" as const } : channel && channel !== "scene" ? { kind: "audience" as const, storyId, channel, audienceIds: audience ?? [] } : { kind: "storyPublic" as const, storyId };
-				return (await commands.blobPutV1({ mimeType: picture.type, dataB64: await base64(picture), scope })).sha256;
+				return (await commands.blobPutV1({ ...fence(), mimeType: picture.type, dataB64: await base64(picture), scope })).sha256;
 			} catch (error) {
 				showError(t("error.picture"), error);
 				return null;
@@ -843,7 +904,8 @@ export function createApp(transport: TaskTransport) {
 			const gone = castOf(id).filter(p => !hereOf(id).includes(p) && p !== person.id);
 			const absentIds = here ? gone : [...gone, person.id];
 			try {
-				await commands.sceneAbsentSetV1(id, absentIds, t(here ? "cast.cameLine" : "cast.leftLine", { name: person.name }));
+				const seen = fence();
+				await commands.sceneAbsentSetV1(id, absentIds, t(here ? "cast.cameLine" : "cast.leftLine", { name: person.name }), seen.expectedVisibilityEpoch, seen.expectedRestoreGeneration);
 				absent = new Map(absent).set(id, absentIds);
 				changes++;
 			} catch (error) {
@@ -922,6 +984,29 @@ export function createApp(transport: TaskTransport) {
 			if (!settings) return;
 			const before = settings;
 			show({ ...settings, ...patch });
+			if (transport.remote) {
+				const remoteEntries = Object.entries(patch).filter(([key]) => !REMOTE_LOCAL_UI_KEYS.has(key));
+				if (!remoteEntries.length) {
+					void fonts.apply(settings);
+					return;
+				}
+				const remotePatch = Object.fromEntries(remoteEntries) as typeof patch;
+				try {
+					const saved = await writes.run("settings", () =>
+						commands.appSettingsSetV1({
+							...remotePatch,
+							memoryModel: remotePatch.memoryModel === null ? { profileId: "", model: "" } : remotePatch.memoryModel,
+							clearDefaultProfile: remotePatch.defaultProfileId === null,
+						}),
+					);
+					if (writes.idle("settings")) show({ ...saved, ...Object.fromEntries(Object.entries(settings).filter(([key]) => REMOTE_LOCAL_UI_KEYS.has(key))) });
+					void fonts.apply(settings);
+				} catch (error) {
+					show(before);
+					showError(t("error.save"), error);
+				}
+				return;
+			}
 			try {
 				const saved = await writes.run("settings", () =>
 					commands.appSettingsSetV1({
@@ -978,13 +1063,23 @@ export function createApp(transport: TaskTransport) {
 				return false;
 			}
 		},
+		get connectionState() {
+			return connectionState;
+		},
+		resyncRemote,
 		destroy() {
+			disposed = true;
+			stopStoryEvents?.();
+			stopStoryEvents = undefined;
+			stopConnectionState?.();
+			stopConnectionState = undefined;
 			later.destroy();
 			this.speech.stop();
 			tasks.destroy();
 			router.destroy();
 			layout.destroy();
 			frame.destroy();
+			transport.dispose?.();
 		},
 		/** Lets characters write first, where that is allowed. */
 		get later() {

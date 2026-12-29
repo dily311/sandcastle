@@ -48,6 +48,14 @@ pub fn answer(request: &Request<Vec<u8>>) -> Response<Vec<u8>> {
     let pages = PAGES.lock().unwrap_or_else(PoisonError::into_inner);
     let html = pages.iter().find(|(known, _)| known == id).map(|(_, html)| html.clone());
     drop(pages);
+    let ancestors = if cfg!(dev) {
+        "http://localhost:1420 http://127.0.0.1:1420"
+    } else {
+        "tauri://localhost http://tauri.localhost https://tauri.localhost"
+    };
+    page(html, ancestors)
+}
+pub(crate) fn page(html: Option<String>, ancestors: &str) -> Response<Vec<u8>> {
     let status = if html.is_some() { StatusCode::OK } else { StatusCode::NOT_FOUND };
     let nonce = uuid::Uuid::new_v4().simple().to_string();
     let body = format!(
@@ -57,7 +65,10 @@ pub fn answer(request: &Request<Vec<u8>>) -> Response<Vec<u8>> {
     Response::builder()
         .status(status)
         .header("Content-Type", "text/html; charset=utf-8")
-        .header("Content-Security-Policy", policy(&nonce))
+        .header(
+            "Content-Security-Policy",
+            format!("{}; sandbox allow-scripts; frame-ancestors {ancestors}", policy(&nonce)),
+        )
         .header("X-Content-Type-Options", "nosniff")
         .header("Referrer-Policy", "no-referrer")
         .header("Cache-Control", "no-store")
@@ -82,6 +93,7 @@ mod tests {
         let url = register("<img src=\"https://a.test/x.png\"><script>alert(1)</script>".into()).unwrap();
         let (status, policy, body) = get(&url);
         assert_eq!(status, StatusCode::OK);
+        assert!(policy.contains("sandbox allow-scripts; frame-ancestors "));
         assert!(body.contains("https://a.test/x.png"));
         let part = |name: &str| policy.split("; ").find(|p| p.starts_with(name)).unwrap().to_owned();
         for name in ["img-src", "media-src"] {

@@ -304,7 +304,7 @@ pub async fn story_set_clock_v1(state: State<'_, AppState>, input: SetClockInput
 /// Follows the "delete permanently" setting for items that were just moved to the trash.
 /// Going through the trash keeps the first step all-or-nothing and a failed purge recoverable.
 pub(crate) async fn purge_if_permanent(store: &StoryStore, kind: &str, ids: &[String]) -> s::Result<bool> {
-    if !store.settings.get().delete_permanently {
+    if crate::device_link::rpc::chat_peer() || !store.settings.get().delete_permanently {
         return Ok(false);
     }
     let items = ids

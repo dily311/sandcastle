@@ -5,3 +5,4 @@ pub mod identity;
 pub mod pairing;
 pub mod policy;
 pub mod protocol;
+mod registry;

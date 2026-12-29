@@ -166,14 +166,18 @@ impl Pair {
         let pc = Device::new();
         let phone = Device::new();
         let port = TcpListener::bind("127.0.0.1:0").await.unwrap().local_addr().unwrap().port();
+        let view_port = TcpListener::bind("127.0.0.1:0").await.unwrap().local_addr().unwrap().port();
         pc.manager
-            .start(LinkStartHostV1 {
-                host_name: "Desktop".into(),
-                bind_addrs: vec!["127.0.0.1".into()],
-                fixed_port: port,
-                fixed_view_port: if port == 37913 { 37914 } else { 37913 },
-                default_role: LinkRoleV1::TransferOnly,
-            })
+            .start(
+                LinkStartHostV1 {
+                    host_name: "Desktop".into(),
+                    bind_addrs: vec!["127.0.0.1".into()],
+                    fixed_port: port,
+                    fixed_view_port: view_port,
+                    default_role: LinkRoleV1::TransferOnly,
+                },
+                None,
+            )
             .await
             .unwrap();
         let qr = pc.manager.create_pairing().await.unwrap();

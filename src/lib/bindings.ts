@@ -170,7 +170,7 @@ export const commands = {
 	/**  The people of a story who are not in the scene now. */
 	sceneAbsentGetV1: (storyId: string, options?: InvokeOptions) => __TAURI_INVOKE<string[]>("scene_absent_get_v1", { storyId }, options),
 	/**  Writes down who is not in the scene from here on. `body` says it in the words of the person. */
-	sceneAbsentSetV1: (storyId: string, absentIds: string[], body: string, options?: InvokeOptions) => __TAURI_INVOKE<EventRecordV1_Serialize>("scene_absent_set_v1", { storyId, absentIds, body }, options),
+	sceneAbsentSetV1: (storyId: string, absentIds: string[], body: string, expectedVisibilityEpoch: string | null, expectedRestoreGeneration: string | null, options?: InvokeOptions) => __TAURI_INVOKE<EventRecordV1_Serialize>("scene_absent_set_v1", { storyId, absentIds, body, expectedVisibilityEpoch, expectedRestoreGeneration }, options),
 	/**  What to draw for entries of a story: the display regexes, then the story cards. */
 	storyRenderEntriesV1: (input: RenderEntriesInputV1, options?: InvokeOptions) => __TAURI_INVOKE<CardNodeV1[][]>("story_render_entries_v1", { input }, options),
 	/**  About how many tokens the model reads each text as, in order. Counted here, without a call. */
@@ -191,7 +191,7 @@ export const commands = {
 	/**  Words written for a slash command. They do not go into the story by themselves. */
 	asideGenerateV1: (input: AsideInputV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<string>("aside_generate_v1", { input }, options),
 	/**  Writes a week for someone who has none yet, and returns how many routines were added. */
-	routineGenerateV1: (storyId: string, personId: string, profileId: string, modelOverride: string | null, options?: InvokeOptions) => __TAURI_INVOKE<number>("routine_generate_v1", { storyId, personId, profileId, modelOverride }, options),
+	routineGenerateV1: (storyId: string, personId: string, profileId: string, modelOverride: string | null, expectedVisibilityEpoch: string | null, expectedRestoreGeneration: string | null, options?: InvokeOptions) => __TAURI_INVOKE<number>("routine_generate_v1", { storyId, personId, profileId, modelOverride, expectedVisibilityEpoch, expectedRestoreGeneration }, options),
 	peoplePageV1: (ask: PageAskV1_Deserialize, filter: PeopleFilterV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<PeoplePageV1_Serialize>("people_page_v1", { ask, filter }, options),
 	libraryPageV1: (ask: PageAskV1_Deserialize, filter: LibraryFilterV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<LibraryPageV1_Serialize>("library_page_v1", { ask, filter }, options),
 	storyPageV1: (ask: PageAskV1_Deserialize, filter: StoryFilterV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<StoryPageV1_Serialize>("story_page_v1", { ask, filter }, options),
@@ -214,7 +214,7 @@ export const commands = {
 	storyRemoveCastMemberV1: (storyId: string, personId: string, options?: InvokeOptions) => __TAURI_INVOKE<CastMemberV1[]>("story_remove_cast_member_v1", { storyId, personId }, options),
 	surfaceSnsPostV1: (input: SnsCreatePostInputV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<EventRecordV1_Serialize>("surface_sns_post_v1", { input }, options),
 	surfaceSnsCommentV1: (input: SnsCreateCommentInputV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<EventRecordV1_Serialize>("surface_sns_comment_v1", { input }, options),
-	surfaceSnsReactV1: (input: SnsReactInputV1, options?: InvokeOptions) => __TAURI_INVOKE<EventRecordV1_Serialize>("surface_sns_react_v1", { input }, options),
+	surfaceSnsReactV1: (input: SnsReactInputV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<EventRecordV1_Serialize>("surface_sns_react_v1", { input }, options),
 	surfaceSnsListFeedV1: (input: SnsListFeedInputV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<SnsFeedPostV1_Serialize[]>("surface_sns_list_feed_v1", { input }, options),
 	chapterListV1: (storyId: string, viewerIds: string[], options?: InvokeOptions) => __TAURI_INVOKE<ChapterMarkerV1[]>("chapter_list_v1", { storyId, viewerIds }, options),
 	chapterSplitV1: (input: ChapterSplitInputV1, options?: InvokeOptions) => __TAURI_INVOKE<ChapterSplitResultV1>("chapter_split_v1", { input }, options),
@@ -273,6 +273,11 @@ export const commands = {
 	tavernExportChatJsonlV1: (input: TavernExportChatJsonlInputV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<TavernExportResultV1>("tavern_export_chat_jsonl_v1", { input }, options),
 	slashListCommandsV1: (options?: InvokeOptions) => __TAURI_INVOKE<SlashCommandSpecV1[]>("slash_list_commands_v1", undefined, options),
 	slashExecuteV1: (input: SlashExecuteInputV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<SlashExecuteResultV1_Serialize>("slash_execute_v1", { input }, options),
+	deviceLinkBootstrapHostV1: (hostId: string, options?: InvokeOptions) => __TAURI_INVOKE<LinkBootstrapV1>("device_link_bootstrap_host_v1", { hostId }, options),
+	deviceLinkRpcCallV1: (hostId: string, command: string, argsJson: string, options?: InvokeOptions) => __TAURI_INVOKE<LinkRpcValueV1>("device_link_rpc_call_v1", { hostId, command, argsJson }, options),
+	deviceLinkConnectRemoteV1: (hostId: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("device_link_connect_remote_v1", { hostId }, options),
+	deviceLinkDisconnectRemoteV1: (options?: InvokeOptions) => __TAURI_INVOKE<null>("device_link_disconnect_remote_v1", undefined, options),
+	sendScheduledReplyV1: (input: ScheduledReplyInputV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<null>("send_scheduled_reply_v1", { input }, options),
 };
 
 /** Events */
@@ -810,6 +815,8 @@ export type BlobGetInputV1_Serialize = {
 export type BlobPutInputV1 = BlobPutInputV1_Serialize | BlobPutInputV1_Deserialize;
 
 export type BlobPutInputV1_Deserialize = {
+	expectedVisibilityEpoch?: string | null,
+	expectedRestoreGeneration?: string | null,
 	mimeType: string,
 	dataB64: string,
 	/**  Who may see the picture. Without it, anyone: the shared gallery. */
@@ -817,6 +824,8 @@ export type BlobPutInputV1_Deserialize = {
 };
 
 export type BlobPutInputV1_Serialize = {
+	expectedVisibilityEpoch?: string,
+	expectedRestoreGeneration?: string,
 	mimeType: string,
 	dataB64: string,
 	/**  Who may see the picture. Without it, anyone: the shared gallery. */
@@ -1909,6 +1918,17 @@ export type LibraryRowV1_Serialize = {
 
 export type LibraryScopeV1 = "global" | "character" | "story";
 
+export type LinkBootstrapV1 = {
+	storyDatabaseId: string,
+	hostDeviceId: string,
+	hostName: string,
+	role: LinkRoleV1,
+	peerKind: LinkPeerKindV1,
+	restoreGeneration: string,
+	visibilityEpoch: string,
+	viewPort: number,
+};
+
 export type LinkBrowserApprovalV1 = {
 	requestId: string,
 	clientName: string,
@@ -2004,6 +2024,9 @@ export type LinkRemoteHostV1 = {
 };
 
 export type LinkRoleV1 = "chat" | "manage" | "transfer_only";
+
+/**  The generated command table selects the response type on the calling side. */
+export type LinkRpcValueV1 = unknown;
 
 export type LinkSecretProfileV1 = {
 	profileId: string,
@@ -3389,6 +3412,8 @@ export type SceneHandoffResultV1_Serialize = {
 export type ScheduleDelayedReplyInputV1 = ScheduleDelayedReplyInputV1_Serialize | ScheduleDelayedReplyInputV1_Deserialize;
 
 export type ScheduleDelayedReplyInputV1_Deserialize = {
+	expectedVisibilityEpoch?: string | null,
+	expectedRestoreGeneration?: string | null,
 	storyId: string,
 	channel: string,
 	actorId: string,
@@ -3400,6 +3425,8 @@ export type ScheduleDelayedReplyInputV1_Deserialize = {
 };
 
 export type ScheduleDelayedReplyInputV1_Serialize = {
+	expectedVisibilityEpoch?: string,
+	expectedRestoreGeneration?: string,
 	storyId: string,
 	channel: string,
 	actorId: string,
@@ -3454,6 +3481,26 @@ export type ScheduledEventV1_Serialize = {
 	nudgeCount: number,
 	createdAtMs: string,
 	updatedAtMs: string,
+};
+
+export type ScheduledReplyInputV1 = ScheduledReplyInputV1_Serialize | ScheduledReplyInputV1_Deserialize;
+
+export type ScheduledReplyInputV1_Deserialize = {
+	storyId: string,
+	draftId: string,
+	expectedVisibilityEpoch: string,
+	expectedRestoreGeneration: string,
+	profileId?: string | null,
+	modelOverride?: string | null,
+};
+
+export type ScheduledReplyInputV1_Serialize = {
+	storyId: string,
+	draftId: string,
+	expectedVisibilityEpoch: string,
+	expectedRestoreGeneration: string,
+	profileId: string | null,
+	modelOverride: string | null,
 };
 
 export type ScriptEffect = { type: "set"; key: string; value: ScriptValue } | { type: "add"; key: string; delta: number | null } | { type: "prompt"; text: string } | { type: "notice"; text: string } | { type: "narrate"; text: string } | { type: "draft"; text: string; literal: boolean } | { type: "cancel_send"; reason: string };
@@ -3761,6 +3808,8 @@ export type SnsCommentV1_Serialize = {
 export type SnsCreateCommentInputV1 = SnsCreateCommentInputV1_Serialize | SnsCreateCommentInputV1_Deserialize;
 
 export type SnsCreateCommentInputV1_Deserialize = {
+	expectedVisibilityEpoch?: string | null,
+	expectedRestoreGeneration?: string | null,
 	storyId: string,
 	channel: string,
 	parentEventSeq: string,
@@ -3771,6 +3820,8 @@ export type SnsCreateCommentInputV1_Deserialize = {
 };
 
 export type SnsCreateCommentInputV1_Serialize = {
+	expectedVisibilityEpoch?: string,
+	expectedRestoreGeneration?: string,
 	storyId: string,
 	channel: string,
 	parentEventSeq: string,
@@ -3783,6 +3834,8 @@ export type SnsCreateCommentInputV1_Serialize = {
 export type SnsCreatePostInputV1 = SnsCreatePostInputV1_Serialize | SnsCreatePostInputV1_Deserialize;
 
 export type SnsCreatePostInputV1_Deserialize = {
+	expectedVisibilityEpoch?: string | null,
+	expectedRestoreGeneration?: string | null,
 	storyId: string,
 	channel: string,
 	actorId: string,
@@ -3794,6 +3847,8 @@ export type SnsCreatePostInputV1_Deserialize = {
 };
 
 export type SnsCreatePostInputV1_Serialize = {
+	expectedVisibilityEpoch?: string,
+	expectedRestoreGeneration?: string,
 	storyId: string,
 	channel: string,
 	actorId: string,
@@ -3838,7 +3893,20 @@ export type SnsListFeedInputV1_Serialize = {
 	limit: number | null,
 };
 
-export type SnsReactInputV1 = {
+export type SnsReactInputV1 = SnsReactInputV1_Serialize | SnsReactInputV1_Deserialize;
+
+export type SnsReactInputV1_Deserialize = {
+	expectedVisibilityEpoch?: string | null,
+	expectedRestoreGeneration?: string | null,
+	storyId: string,
+	postSeq: string,
+	actorId: string,
+	reaction: string,
+};
+
+export type SnsReactInputV1_Serialize = {
+	expectedVisibilityEpoch?: string,
+	expectedRestoreGeneration?: string,
 	storyId: string,
 	postSeq: string,
 	actorId: string,

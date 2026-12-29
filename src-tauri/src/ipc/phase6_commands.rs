@@ -149,12 +149,16 @@ pub async fn sync_resolve_conflict_v1(state: State<'_, AppState>, input: SyncRes
 #[specta::specta]
 pub async fn blob_put_v1(state: State<'_, AppState>, input: BlobPutInputV1) -> Result<BlobRecordV1, IpcErrorV1> {
     let store = ready(&state)?.operation().await;
+    let fence = super::fence(input.expected_visibility_epoch, input.expected_restore_generation)?;
     let scope = input.scope.clone().unwrap_or(BlobScopeInputV1::Global);
     {
         let scope = scope.clone();
         store
             .db
-            .execute_read(move |tx| check_blob_scope(tx, &scope))
+            .execute_read(move |tx| {
+                fence.check(tx)?;
+                check_blob_scope(tx, &scope)
+            })
             .await
             .map_err(|e| track(&state, e))?;
     }
@@ -167,6 +171,7 @@ pub async fn blob_put_v1(state: State<'_, AppState>, input: BlobPutInputV1) -> R
     store
         .db
         .execute_write(move |tx| {
+            fence.check(tx)?;
             check_blob_scope(tx, &scope)?;
             let (kind, story, channel, audience) = blob_scope_parts(&scope);
             s::record_blob_scope(tx, &sha, kind, story, channel, audience)

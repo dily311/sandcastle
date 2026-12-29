@@ -47,6 +47,7 @@ export interface Sender {
 }
 export function createLater(app: () => AppState): Sender {
 	const sending = new SvelteSet<string>();
+	const attempted = new Set<string>();
 	const put = (story: string, change: (all: Later[]) => Later[]) => {
 		const known = app().story(story);
 		const next = known ? change(laterOf(known)) : [];
@@ -60,22 +61,33 @@ export function createLater(app: () => AppState): Sender {
 		const persona = here.story(one.story)?.personaId;
 		if (!persona || sending.has(one.id) || busy(one) || !ownedHere(one, here.deviceId) || (one.personaId && one.personaId !== persona)) return;
 		sending.add(one.id);
-		const audienceIds = [persona, ...one.to];
+		attempted.add(one.id);
 		const since = here.personaEpoch;
 		try {
-			const seen = here.sealed();
-			if (one.reply) {
-				const request = here.generationRequest(one.story);
-				if (!request) throw new Error(t("story.noProvider"));
-				await here.commands.generateStartV1({ ...request, requestId: one.id, channel: one.channel, speakerIds: one.to, audienceIds, groupSecretFilter: one.to.length > 1, narrator: null, userMessageBody: one.body, userMessageLiteral: one.literalDraft === true, userActorId: persona, attachments: one.attachments, ...seen });
-				await here.tasks.resync();
-			} else await here.commands.sendUserMessageV1({ storyId: one.story, channel: one.channel, kind: "user", actorId: persona, audienceIds, body: one.body, literalDraft: one.literalDraft === true, attachments: one.attachments, ...seen });
+			const request = one.reply ? here.generationRequest(one.story) : null;
+			if (one.reply && !request) throw new Error(t("story.noProvider"));
+			await here.commands.sendScheduledReplyV1({
+				storyId: one.story, draftId: one.id, ...here.sealed(),
+				profileId: request?.profileId, modelOverride: request?.modelOverride,
+			});
 			if (since !== here.personaEpoch) return;
-			await remove(one);
+			await here.reread(one.story);
+			if (one.reply) await here.tasks.resync();
 			here.touch();
 		} catch (error) {
 			if (since !== here.personaEpoch) return;
-			await put(one.story, all => all.map(l => (l.id === one.id ? { ...l, failed: true } : l)));
+			// A racing host or peer may already have consumed this draft.
+			try {
+				await here.reread(one.story);
+			} catch {
+				showError(t("later.failed"), error);
+				return;
+			}
+			if (since !== here.personaEpoch) return;
+			const current = here.story(one.story);
+			if (current && laterOf(current).some(l => l.id === one.id)) {
+				await put(one.story, all => all.map(l => (l.id === one.id ? { ...l, failed: true } : l)));
+			}
 			showError(t("later.failed"), error);
 		} finally {
 			sending.delete(one.id);
@@ -83,17 +95,21 @@ export function createLater(app: () => AppState): Sender {
 	}
 	let looking = false;
 	async function look() {
-		if (looking) return;
+		if (app().transport.remote || looking) return;
 		looking = true;
 		const here = app();
-		const due = here.everyStory
-			.flatMap(laterOf)
-			.filter(l => !l.failed && l.at <= Date.now() && ownedHere(l, here.deviceId))
+		const all = here.everyStory.flatMap(laterOf);
+		for (const id of attempted) if (!all.some(l => l.id === id)) attempted.delete(id);
+		const due = all
+			.filter(l => !l.failed && !attempted.has(l.id) && l.at <= Date.now() && ownedHere(l, here.deviceId))
 			.toSorted((a, b) => a.at - b.at);
-		for (const one of due) await send(one);
-		looking = false;
+		try {
+			for (const one of due) await send(one);
+		} finally {
+			looking = false;
+		}
 	}
-	const timer = setInterval(() => void look(), EVERY);
+	const timer = app().transport.remote ? undefined : setInterval(() => void look(), EVERY);
 	return {
 		add: one => put(one.story, all => [...all, { ...one, id: crypto.randomUUID() }]),
 		remove,

@@ -14,7 +14,7 @@ import type {
 	SnsCreatePostInputV1_Deserialize,
 	SnsFeedPostV1_Serialize,
 	SnsListFeedInputV1_Deserialize,
-	SnsReactInputV1,
+	SnsReactInputV1_Deserialize,
 	TavernExportBundleInputV1_Deserialize,
 	TavernExportCharacterInputV1_Deserialize,
 	TavernExportResultV1,
@@ -242,7 +242,7 @@ export function createExtrasMockHandlers(requireStoryReady: () => void): ExtrasC
 			}
 			return structuredClone(event);
 		},
-		surfaceSnsReactV1: async (input: SnsReactInputV1): Promise<EventRecordV1_Serialize> => {
+		surfaceSnsReactV1: async (input: SnsReactInputV1_Deserialize): Promise<EventRecordV1_Serialize> => {
 			requireStoryReady();
 			const post = (snsPostsByStory.get(input.storyId) ?? []).find(p => p.event.seq === input.postSeq);
 			if (post) {
