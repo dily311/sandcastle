@@ -45,6 +45,33 @@ it("이미 만든 음성은 다시 쓰되 목소리가 바뀌면 새로 요청�
 	speech.stop();
 });
 
+it("소리를 받아 오는 동안은 들리지 않고, 재생이 시작된 뒤부터 끝날 때까지만 들린다", async () => {
+	const { speech, say, played } = setup();
+	let answer!: (value: { mimeType: string; dataBase64: string }) => void;
+	say.mockImplementationOnce(() => new Promise(done => (answer = done)));
+	let started!: () => void;
+	played.mockImplementationOnce(() => new Promise<void>(done => (started = done)));
+	const saying = speech.say("1:1", "A", "a");
+	expect(speech.speaking).toBe("1:1");
+	expect(speech.audible).toBe(false);
+	answer({ mimeType: "audio/mp3", dataBase64: "QQ==" });
+	await vi.waitFor(() => expect(played).toHaveBeenCalled());
+	expect(speech.audible).toBe(false);
+	started();
+	await saying;
+	expect(speech.audible).toBe(true);
+	speech.stop();
+	expect(speech.audible).toBe(false);
+});
+
+it("재생이 막히면 들리지 않은 채로 끝난다", async () => {
+	const { speech, played } = setup();
+	played.mockRejectedValueOnce(new DOMException("blocked", "NotAllowedError"));
+	await speech.say("1:1", "A", "a");
+	expect(speech.audible).toBe(false);
+	expect(speech.speaking).toBe(null);
+});
+
 it("같은 음성을 다시 눌러도 한 번만 요청하고 마지막 재생만 시작한다", async () => {
 	const { speech, say, played } = setup();
 	const first = speech.say("1:1", "A", "a");

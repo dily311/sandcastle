@@ -1,0 +1,912 @@
+import { untrack } from "svelte";
+import type {
+	MusicLibraryV1_Serialize as Library,
+	MusicSettingsV1_Serialize as Settings,
+	MusicTrackV1_Serialize as Track,
+	MusicYtActionV1 as YtAction,
+	MusicYtBoundsV1 as Bounds,
+	MusicYtStateEventV1 as YtState,
+	StoryActiveBgmResultV1_Serialize as ActiveBgm,
+	StoryBgmFallbackV1_Serialize as Fallback,
+} from "$/lib/bindings";
+import { musicChannel } from "$/lib/ipc/musicChannel";
+import type { TaskTransport } from "$/lib/ipc/transport";
+import { t } from "$/i18n/index.svelte";
+import { showError } from "$/ui/notices.svelte";
+import { computeEffectiveVolume, DEFAULT_MUSIC, fileNameOf, mimeOf, musicStreamUrl, overrideKey, platformOf, youtubeWatchUrl, type Platform } from "./music";
+
+export type MusicStatus = "idle" | "playing" | "paused" | "blocked_autoplay" | "file_missing" | "unsupported_codec" | "io_error" | "yt_consent_required" | "yt_error" | "browser_external_only";
+export type Repeat = "off" | "all" | "one";
+export interface PlayableItem {
+	key: string;
+	title: string;
+	artist: string;
+	source: { kind: "local"; trackId: string; fileName: string } | { kind: "youtube"; videoId: string; startSeconds: number | null };
+}
+export interface YtBridgeInfo {
+	url: string;
+	channelToken: string;
+	expectedBridgeOrigin: string;
+}
+/** What plays next: one item in its queue. */
+interface Next {
+	item: PlayableItem;
+	queue: PlayableItem[];
+	index: number;
+	startAt?: number;
+}
+type Origin = "story" | "manual";
+type YtCommand = { cmd: "play" | "pause" | "stop" } | { cmd: "seek" | "volume"; value: number } | { cmd: "mute"; value: boolean };
+interface LocalAttempt {
+	gen: number;
+	audio: HTMLAudioElement;
+	token: string | null;
+	item: PlayableItem & { source: { kind: "local" } };
+	retried: boolean;
+	recovering: boolean;
+	released: boolean;
+}
+interface YtAttempt {
+	gen: number;
+	item: PlayableItem & { source: { kind: "youtube" } };
+	ready: boolean;
+}
+
+export interface MusicDeps {
+	transport: TaskTransport;
+	settings: () => Settings | null;
+	disguised: () => boolean;
+	/** Speech is coming out now, so music steps back. */
+	audible: () => boolean;
+	fence: () => { expectedVisibilityEpoch: string | null; expectedRestoreGeneration: string | null };
+	personaEpoch: () => number;
+	databaseId: (storyId: string) => Promise<string | null>;
+	platform?: Platform;
+}
+
+const EMPTY: Library = { version: 1, folders: [], tracks: [], playlists: [], localDefaultOverrides: {}, localCueOverrides: {} };
+const YT_ERRORS = new Set([2, 5, 100, 101, 150, 153]);
+const READY_TIMEOUT_MS = 10_000;
+const MEDIA_ERR_NETWORK = 2;
+const MEDIA_ERR_SRC_NOT_SUPPORTED = 4;
+const DEFAULT_BOUNDS: Bounds = { x: 0, y: 0, width: 256, height: 200 };
+
+const isLocal = (item: PlayableItem): item is LocalAttempt["item"] => item.source.kind === "local";
+const notAllowed = (error: unknown) => (error as { name?: unknown } | null)?.name === "NotAllowedError";
+const reason = (error: unknown) => (error && typeof error === "object" && "message" in error ? String(error.message) : String(error));
+
+export function itemOf(track: Track): PlayableItem {
+	const { source } = track;
+	return {
+		key: `track:${track.id}`,
+		title: track.title,
+		artist: track.artist,
+		source: source.kind === "youtube" ? { kind: "youtube", videoId: source.videoId, startSeconds: source.startSeconds } : { kind: "local", trackId: track.id, fileName: source.fileName },
+	};
+}
+
+/** The one player of the app. It lives beside every page, so music goes on while pages change. */
+export function createMusic(deps: MusicDeps) {
+	const { commands } = deps.transport;
+	const platform = deps.platform ?? platformOf();
+	const browser = deps.transport.remoteInfo?.mode === "browser";
+	const music = () => deps.settings() ?? DEFAULT_MUSIC;
+	const raf = (cb: () => void) => (typeof requestAnimationFrame === "function" ? requestAnimationFrame(cb) : setTimeout(cb, 16));
+	const caf = (id: number | ReturnType<typeof setTimeout>) => (typeof cancelAnimationFrame === "function" && typeof id === "number" ? cancelAnimationFrame(id) : clearTimeout(id));
+
+	let library = $state.raw<Library>(EMPTY);
+	let libraryRead = false;
+	let loading = $state(false);
+	let scanningFolders = $state.raw<string[]>([]);
+	let queue = $state.raw<PlayableItem[]>([]);
+	let queueIndex = $state(-1);
+	let repeat = $state<Repeat>("off");
+	let shuffle = $state(false);
+	let current = $state.raw<PlayableItem | null>(null);
+	let statusKind = $state<MusicStatus>("idle");
+	let buffering = $state(false);
+	let currentTime = $state(0);
+	let duration = $state(0);
+	let errorMessage = $state<string | null>(null);
+	let ytErrorCode = $state<number | null>(null);
+	let ytDockOpen = $state(false);
+	let ytBridgeInfo = $state.raw<YtBridgeInfo | null>(null);
+	let activePlayGen = $state(0);
+	let activeStoryCue = $state<string | null>(null);
+	let externalUrl = $state<string | null>(null);
+	let origin = $state<Origin | null>(null);
+
+	let switchGen = 0;
+	let fadeFactor = 1;
+	let frame: number | ReturnType<typeof setTimeout> | null = null;
+	let local: LocalAttempt | null = null;
+	let yt: YtAttempt | null = null;
+	let channel: ReturnType<typeof musicChannel> | null = null;
+	let attached: HTMLIFrameElement | null = null;
+	let readyTimer: ReturnType<typeof setTimeout> | undefined;
+	let endedGen = -1;
+	let ytBounds = DEFAULT_BOUNDS;
+	let ytSent: { volume: number; muted: boolean } | null = null;
+	let gesture: (() => void) | null = null;
+	let destroyed = false;
+
+	let storyId: string | null = null;
+	let storySync = 0;
+	let lastScene: { uid: string | null; rev: string | null } | null = null;
+	let manual: { storyId: string; uid: string | null; rev: string | null } | null = null;
+	let storyTarget: string | null = null;
+
+	const volumeOf = (factor: number) => {
+		const m = music();
+		return computeEffectiveVolume({ baseVolume: m.volume, muted: m.muted, disguised: deps.disguised(), fadeFactor: factor, ducking: deps.audible(), duckPercent: m.duckPercent });
+	};
+	function applyVolume() {
+		if (local) local.audio.volume = volumeOf(fadeFactor);
+		if (!yt) return;
+		const next = { volume: Math.round(volumeOf(1) * 100), muted: music().muted || deps.disguised() };
+		if (ytSent?.volume !== next.volume) ytCommand({ cmd: "volume", value: next.volume });
+		if (ytSent?.muted !== next.muted) ytCommand({ cmd: "mute", value: next.muted });
+		ytSent = next;
+	}
+
+	/** Moves the fade of local music toward `to`. Stops early once another change took over. */
+	function fade(to: number, gen: number): Promise<void> {
+		const ms = music().fadeMs;
+		const from = fadeFactor;
+		if (ms <= 0 || from === to || !local) {
+			fadeFactor = to;
+			applyVolume();
+			return Promise.resolve();
+		}
+		return new Promise(done => {
+			const began = performance.now();
+			const step = () => {
+				frame = null;
+				if (gen !== switchGen || destroyed) return done();
+				const k = Math.min(1, (performance.now() - began) / ms);
+				fadeFactor = from + (to - from) * k;
+				applyVolume();
+				if (k >= 1) done();
+				else frame = raf(step);
+			};
+			frame = raf(step);
+		});
+	}
+
+	function cancelGesture() {
+		gesture?.();
+		gesture = null;
+	}
+	/** The browser refused to start sound unasked. The next touch or key starts it. */
+	function awaitGesture(resume: () => void) {
+		cancelGesture();
+		if (typeof window === "undefined") return;
+		const go = () => {
+			cancelGesture();
+			resume();
+		};
+		window.addEventListener("pointerdown", go, true);
+		window.addEventListener("keydown", go, true);
+		gesture = () => {
+			window.removeEventListener("pointerdown", go, true);
+			window.removeEventListener("keydown", go, true);
+		};
+	}
+
+	function fail(kind: MusicStatus, message: string | null = null) {
+		statusKind = kind;
+		errorMessage = message;
+		buffering = false;
+	}
+
+	function releaseLocal(att: LocalAttempt) {
+		if (att.released) return;
+		att.released = true;
+		const a = att.audio;
+		a.onplaying = a.onpause = a.onwaiting = a.ontimeupdate = a.ondurationchange = a.onended = a.onerror = null;
+		a.pause();
+		a.removeAttribute?.("src");
+		a.load?.();
+		if (att.token) void commands.musicStreamTokenRevokeV1(att.token).catch(() => {});
+		if (local === att) local = null;
+	}
+
+	function ytCommand(command: YtCommand) {
+		if (!yt) return;
+		if (platform !== "android") return channel?.send(yt.gen, command);
+		const action: YtAction = command.cmd === "seek" || command.cmd === "volume" || command.cmd === "mute" ? ({ kind: command.cmd, value: command.value } as YtAction) : { kind: command.cmd };
+		void commands.musicYtControlV1({ action, playGen: yt.gen }).catch(() => {});
+	}
+	/** `gen` closes only the player of that change; null closes whatever plays. */
+	function releaseYoutube(gen: number | null) {
+		clearTimeout(readyTimer);
+		if (yt && platform !== "android") channel?.send(yt.gen, { cmd: "stop" });
+		if (!browser && platform === "android" && (yt || gen === null)) void commands.musicYtCloseV1(gen).catch(() => {});
+		yt = null;
+		ytSent = null;
+	}
+	function closeDock() {
+		channel?.dispose();
+		channel = null;
+		attached = null;
+		ytBridgeInfo = null;
+		ytDockOpen = false;
+	}
+
+	const loopsOne = () => repeat === "one" || (origin === "story" && queue.length === 1);
+	const live = (att: LocalAttempt) => !att.released && local === att && att.gen === switchGen;
+	/** Takes a playing attempt under a new change, so an older fade or start lets go of it. */
+	function adopt(att: LocalAttempt) {
+		att.gen = ++switchGen;
+		activePlayGen = att.gen;
+		return att.gen;
+	}
+
+	async function transitionTo(next: Next | null, why: Origin): Promise<void> {
+		const gen = ++switchGen;
+		activePlayGen = gen;
+		cancelGesture();
+		errorMessage = null;
+		ytErrorCode = null;
+		externalUrl = null;
+		const leaving = local;
+		if (leaving) {
+			await fade(0, gen);
+			releaseLocal(leaving);
+		}
+		if (gen !== switchGen) return;
+		if (yt) releaseYoutube(yt.gen);
+		origin = next ? why : null;
+		current = next?.item ?? null;
+		queue = next?.queue ?? [];
+		queueIndex = next?.index ?? -1;
+		currentTime = next?.startAt ?? 0;
+		duration = 0;
+		buffering = false;
+		statusKind = "idle";
+		if (!next) return closeDock();
+		if (isLocal(next.item)) {
+			closeDock();
+			await playLocal(next.item, gen, next.startAt ?? 0);
+		} else await playYoutube(next.item as YtAttempt["item"], gen);
+	}
+
+	function wire(att: LocalAttempt) {
+		const a = att.audio;
+		const mine = () => local === att && !att.released;
+		a.onplaying = () => {
+			if (!mine()) return;
+			statusKind = "playing";
+			buffering = false;
+		};
+		a.onpause = () => {
+			if (mine() && !a.ended && statusKind === "playing") statusKind = "paused";
+		};
+		a.onwaiting = () => void (mine() && (buffering = true));
+		a.ontimeupdate = () => void (mine() && (currentTime = a.currentTime));
+		a.ondurationchange = () => void (mine() && Number.isFinite(a.duration) && (duration = a.duration));
+		a.onended = () => void (mine() && advance(true));
+		a.onerror = () => void (mine() && recover(att));
+	}
+
+	async function playLocal(item: LocalAttempt["item"], gen: number, startAt: number) {
+		const own = new Audio();
+		own.crossOrigin = "anonymous";
+		const att: LocalAttempt = { gen, audio: own, token: null, item, retried: false, recovering: false, released: false };
+		buffering = true;
+		try {
+			att.token = await commands.musicStreamTokenV1(item.source.trackId);
+		} catch (error) {
+			if (gen === switchGen) fail((error as { code?: string })?.code === "MUSIC_NOT_FOUND" ? "file_missing" : "io_error", reason(error));
+			return releaseLocal(att);
+		}
+		if (gen !== switchGen) return releaseLocal(att);
+		wire(att);
+		own.src = musicStreamUrl(att.token, platform);
+		if (startAt > 0) own.currentTime = startAt;
+		local = att;
+		fadeFactor = music().fadeMs > 0 ? 0 : 1;
+		applyVolume();
+		await start(att);
+	}
+
+	async function start(att: LocalAttempt): Promise<void> {
+		try {
+			await att.audio.play();
+		} catch (error) {
+			if (!live(att)) return releaseLocal(att);
+			if (notAllowed(error)) {
+				fail("blocked_autoplay");
+				awaitGesture(() => void (live(att) && start(att)));
+				return;
+			}
+			if (att.audio.error) return recover(att);
+			return fail("io_error", reason(error));
+		}
+		if (!live(att)) return releaseLocal(att);
+		if (att.audio.paused === true) return;
+		statusKind = "playing";
+		buffering = false;
+		errorMessage = null;
+		await fade(1, att.gen);
+	}
+
+	/** Tells an expired link, a file gone, a disk that failed, and a format this device cannot play apart. */
+	async function recover(att: LocalAttempt): Promise<void> {
+		if (att.recovering) return;
+		att.recovering = true;
+		const code = att.audio.error?.code;
+		const at = att.audio.currentTime || currentTime;
+		if (code !== MEDIA_ERR_NETWORK && code !== MEDIA_ERR_SRC_NOT_SUPPORTED) return fail("io_error", att.audio.error?.message || null);
+		const status = att.token ? await commands.musicStreamTokenCheckV1(att.token).catch(() => "io_error" as const) : "expired";
+		if (!live(att)) return;
+		if (status === "expired" && !att.retried) {
+			att.retried = true;
+			let token: string;
+			try {
+				token = await commands.musicStreamTokenV1(att.item.source.trackId);
+			} catch (error) {
+				if (live(att)) fail("file_missing", reason(error));
+				return;
+			}
+			if (!live(att)) return void commands.musicStreamTokenRevokeV1(token).catch(() => {});
+			att.token = token;
+			att.audio.src = musicStreamUrl(token, platform);
+			att.audio.currentTime = at;
+			att.recovering = false;
+			return start(att);
+		}
+		att.audio.pause();
+		if (status === "missing_file") return fail("file_missing", att.item.title);
+		if (status === "valid") {
+			const mime = mimeOf(att.item.source.fileName);
+			return fail("unsupported_codec", `${mime ?? att.item.source.fileName}: ${(mime && att.audio.canPlayType?.(mime)) || "no"}`);
+		}
+		fail("io_error", att.item.title);
+	}
+
+	async function playYoutube(item: YtAttempt["item"], gen: number) {
+		const { videoId, startSeconds } = item.source;
+		if (browser) {
+			externalUrl = youtubeWatchUrl(videoId, startSeconds);
+			return fail("browser_external_only");
+		}
+		if (!music().allowYoutubeEmbed) return fail("yt_consent_required");
+		const att: YtAttempt = { gen, item, ready: false };
+		yt = att;
+		buffering = true;
+		const m = music();
+		if (platform === "android") {
+			try {
+				await commands.musicYtOpenV1({ videoId, startSeconds, autoplay: true, volume: Math.round(volumeOf(1) * 100), muted: m.muted || deps.disguised(), loopTrack: loopsOne(), playGen: gen, bounds: ytBounds });
+			} catch (error) {
+				if (gen !== switchGen) return;
+				yt = null;
+				return fail("yt_error", reason(error));
+			}
+			if (gen !== switchGen || yt !== att) return void commands.musicYtCloseV1(gen).catch(() => {});
+			ytDockOpen = true;
+			return armReady(att);
+		}
+		let url: string;
+		try {
+			url = ytBridgeInfo?.url ?? (await commands.musicYtBridgeUrlV1());
+		} catch (error) {
+			if (gen !== switchGen || yt !== att) return;
+			yt = null;
+			return fail("yt_error", reason(error));
+		}
+		if (gen !== switchGen || yt !== att) return;
+		if (!music().allowYoutubeEmbed) {
+			yt = null;
+			return fail("yt_consent_required");
+		}
+		if (ytBridgeInfo?.url !== url) {
+			closeDock();
+			const parsed = new URL(url);
+			ytBridgeInfo = { url, channelToken: parsed.hash.slice(1), expectedBridgeOrigin: parsed.origin };
+		}
+		ytDockOpen = true;
+		if (channel) openInFrame(att);
+		armReady(att);
+	}
+	function openInFrame(att: YtAttempt) {
+		const { videoId, startSeconds } = att.item.source;
+		const m = music();
+		ytSent = { volume: Math.round(volumeOf(1) * 100), muted: m.muted || deps.disguised() };
+		channel?.send(att.gen, { cmd: "open", videoId, startSeconds: startSeconds ?? 0, volume: ytSent.volume, muted: ytSent.muted, autoplay: true, loopTrack: loopsOne() });
+	}
+	function armReady(att: YtAttempt) {
+		clearTimeout(readyTimer);
+		readyTimer = setTimeout(() => {
+			if (yt === att && !att.ready) failYoutube(null, "timeout");
+		}, READY_TIMEOUT_MS);
+	}
+	function failYoutube(code: number | null, message: string | null) {
+		ytErrorCode = code;
+		fail("yt_error", message);
+	}
+
+	function onYtState(state: YtState) {
+		const att = yt;
+		if (!att || state.playGen !== att.gen) return;
+		if (state.ready && !att.ready) {
+			att.ready = true;
+			clearTimeout(readyTimer);
+		}
+		if (state.currentTime != null && Number.isFinite(state.currentTime)) currentTime = state.currentTime;
+		if (state.duration && Number.isFinite(state.duration)) duration = state.duration;
+		if (state.errorCode != null && YT_ERRORS.has(state.errorCode)) return failYoutube(state.errorCode, null);
+		if (state.autoplayBlocked) {
+			fail("blocked_autoplay");
+			return awaitGesture(() => void (yt === att && ytCommand({ cmd: "play" })));
+		}
+		if (state.state === 1) {
+			statusKind = "playing";
+			buffering = false;
+		} else if (state.state === 2) statusKind = "paused";
+		else if (state.state === 3) buffering = true;
+		else if (state.state === 0 && endedGen !== att.gen) {
+			endedGen = att.gen;
+			void advance(true);
+		}
+	}
+
+	function pickNext(step: 1 | -1, auto: boolean): number | null {
+		if (!queue.length) return null;
+		if (auto && loopsOne()) return queueIndex;
+		if (shuffle && step === 1 && queue.length > 1) {
+			let i = queueIndex;
+			while (i === queueIndex) i = Math.floor(Math.random() * queue.length);
+			return i;
+		}
+		const i = queueIndex + step;
+		if (i >= 0 && i < queue.length) return i;
+		return repeat === "all" || origin === "story" ? (i + queue.length) % queue.length : null;
+	}
+	async function advance(auto: boolean, step: 1 | -1 = 1) {
+		const i = pickNext(step, auto);
+		if (i === null) {
+			if (auto) await transitionTo(null, origin ?? "manual");
+			return;
+		}
+		const list = queue;
+		await transitionTo({ item: list[i], queue: list, index: i }, origin ?? "manual");
+	}
+
+	/** Stops everything at once, without a fade. */
+	function silenceNow() {
+		switchGen++;
+		activePlayGen = switchGen;
+		cancelGesture();
+		if (local) releaseLocal(local);
+		if (yt || ytBridgeInfo) releaseYoutube(null);
+		closeDock();
+		current = null;
+		origin = null;
+		storyTarget = null;
+		queue = [];
+		queueIndex = -1;
+		statusKind = "idle";
+		buffering = false;
+	}
+	/** The consent to YouTube on this device was taken back. */
+	function revokeYoutube() {
+		const was = yt !== null || current?.source.kind === "youtube";
+		if (yt) {
+			switchGen++;
+			activePlayGen = switchGen;
+		}
+		clearTimeout(readyTimer);
+		yt = null;
+		ytSent = null;
+		closeDock();
+		if (!browser) void commands.musicYtCloseV1(null).catch(() => {});
+		if (was) fail("yt_consent_required");
+	}
+
+	async function pauseWithFade() {
+		const att = local;
+		if (att) {
+			const gen = adopt(att);
+			await fade(0, gen);
+			if (gen !== switchGen || local !== att) return;
+			att.audio.pause();
+		} else ytCommand({ cmd: "pause" });
+		if (current) statusKind = "paused";
+	}
+	function resume() {
+		cancelGesture();
+		if (local) {
+			const att = local;
+			adopt(att);
+			void start(att);
+		} else if (yt) ytCommand({ cmd: "play" });
+		else if (current) void transitionTo({ item: current, queue: queue.length ? queue : [current], index: Math.max(0, queueIndex), startAt: currentTime }, origin ?? "manual");
+	}
+
+	async function refresh() {
+		loading = true;
+		try {
+			library = await commands.musicLibraryGetV1();
+			libraryRead = true;
+		} catch (error) {
+			showError(t("error.load"), error);
+		} finally {
+			loading = false;
+		}
+	}
+	/** Runs a change of the library, then reads it again. */
+	async function edit<T>(work: () => Promise<T>): Promise<T | null> {
+		try {
+			const done = await work();
+			await refresh();
+			return done;
+		} catch (error) {
+			showError(t("error.save"), error);
+			return null;
+		}
+	}
+
+	async function rescanFolder(folderId: string) {
+		scanningFolders = [...scanningFolders, folderId];
+		try {
+			library = await commands.musicFolderRescanV1(folderId);
+			libraryRead = true;
+			return true;
+		} catch (error) {
+			showError(t("error.load"), error);
+			return false;
+		} finally {
+			scanningFolders = scanningFolders.filter(id => id !== folderId);
+		}
+	}
+
+	const available = (id: string | null | undefined) => {
+		const track = id ? library.tracks.find(x => x.id === id && x.available) : undefined;
+		return track ? itemOf(track) : null;
+	};
+	function fallbackItem(fallback: Fallback | null): PlayableItem | null {
+		if (!fallback) return null;
+		if (fallback.kind === "youtube") return { key: `yt:${fallback.videoId}:${fallback.startSeconds ?? 0}`, title: fallback.title, artist: "", source: { kind: "youtube", videoId: fallback.videoId, startSeconds: fallback.startSeconds } };
+		const wanted = fallback.fileName.toLowerCase();
+		const usable = library.tracks.filter(x => x.available);
+		const match = usable.find(x => fileNameOf(x) === fallback.fileName) ?? usable.find(x => fileNameOf(x)?.toLowerCase() === wanted);
+		return match ? itemOf(match) : null;
+	}
+	const single = (item: PlayableItem | null): Next | null => (item ? { item, queue: [item], index: 0 } : null);
+	/** This device's own pick first, then what the story names, then what it falls back to. */
+	function plan(result: ActiveBgm, dbId: string | null, id: string): { next: Next; key: string } | null {
+		if (result.kind === "cue") {
+			const own = dbId && result.normalizedLabel ? library.localCueOverrides[overrideKey(dbId, id, result.normalizedLabel)] : undefined;
+			const next = single(available(own) ?? available(result.trackId) ?? fallbackItem(result.fallback));
+			return next && { next, key: `cue:${result.normalizedLabel}:${next.item.key}` };
+		}
+		const own = dbId ? library.localDefaultOverrides[overrideKey(dbId, id)] : undefined;
+		const direct = available(own) ?? available(result.trackId);
+		if (direct) return { next: single(direct)!, key: `default:${direct.key}` };
+		const list = result.playlistId ? library.playlists.find(p => p.id === result.playlistId) : undefined;
+		const items = (list?.trackIds ?? []).map(available).filter((x): x is PlayableItem => x !== null);
+		if (list && items.length) {
+			const index = shuffle ? Math.floor(Math.random() * items.length) : 0;
+			return { next: { item: items[index], queue: items, index }, key: `default:playlist:${list.id}` };
+		}
+		const next = single(fallbackItem(result.fallback));
+		return next && { next, key: `default:${next.item.key}` };
+	}
+
+	/** Works out what the story plays now and goes there. A pick of the person holds while the scene stays as it was. */
+	async function syncStory(id: string, _trigger?: string) {
+		const ask = ++storySync;
+		if (storyId !== id) {
+			storyId = id;
+			manual = null;
+			lastScene = null;
+		}
+		const epoch = deps.personaEpoch();
+		const fresh = () => !destroyed && ask === storySync && storyId === id && epoch === deps.personaEpoch();
+		const asked = deps.fence();
+		let result: ActiveBgm;
+		try {
+			result = await commands.storyActiveBgmV1(id, asked.expectedVisibilityEpoch, asked.expectedRestoreGeneration);
+		} catch {
+			return;
+		}
+		if (!fresh()) return;
+		const seen = deps.fence();
+		if ((seen.expectedVisibilityEpoch !== null && result.visibilityEpoch !== seen.expectedVisibilityEpoch) || (seen.expectedRestoreGeneration !== null && result.restoreGeneration !== seen.expectedRestoreGeneration)) return;
+		lastScene = { uid: result.lastSceneUid, rev: result.lastSceneRev };
+		if (manual) {
+			if (manual.storyId === id && manual.uid === lastScene.uid && manual.rev === lastScene.rev) return;
+			manual = null;
+		}
+		activeStoryCue = result.kind === "cue" ? result.label : null;
+		if (deps.disguised() || !music().autoplayInStory) return;
+		if (result.kind === "disabled" || result.kind === "none") {
+			storyTarget = null;
+			if (origin === "story") await transitionTo(null, "story");
+			return;
+		}
+		if (result.kind === "stop") {
+			if (storyTarget === "stop" && !current) return;
+			storyTarget = "stop";
+			if (current) await transitionTo(null, "story");
+			return;
+		}
+		if (!libraryRead) await refresh();
+		const dbId = await deps.databaseId(id).catch(() => null);
+		if (!fresh()) return;
+		const chosen = plan(result, dbId, id);
+		if (!chosen) {
+			storyTarget = null;
+			if (origin === "story") await transitionTo(null, "story");
+			if (fresh() && result.fallback?.kind === "local") fail("file_missing", result.fallback.title);
+			return;
+		}
+		if (chosen.key === storyTarget && origin === "story" && (local || yt)) {
+			if (statusKind === "paused") resume();
+			return;
+		}
+		storyTarget = chosen.key;
+		await transitionTo(chosen.next, "story");
+	}
+
+	/** Played by the person's hand. Inside a story it holds until the scene moves on. */
+	async function playManual(next: Next | null, silence = false) {
+		if (!next && !silence) return;
+		manual = storyId && lastScene ? { storyId, ...lastScene } : null;
+		storyTarget = null;
+		await transitionTo(next, "manual");
+	}
+
+	const unlistenYt = deps.transport.events.musicYtState?.listen(event => onYtState(event.payload));
+	const onVisibility = () => {
+		if (document.visibilityState !== "visible" && yt) {
+			ytCommand({ cmd: "pause" });
+			if (current) statusKind = "paused";
+		}
+	};
+	if (typeof document !== "undefined") document.addEventListener("visibilitychange", onVisibility);
+
+	let allowed = music().allowYoutubeEmbed;
+	const stopEffects = $effect.root(() => {
+		$effect(() => {
+			void [music().volume, music().muted, music().duckPercent, deps.audible(), deps.disguised()];
+			untrack(applyVolume);
+		});
+		$effect(() => {
+			const allow = music().allowYoutubeEmbed;
+			untrack(() => {
+				if (allowed && !allow) revokeYoutube();
+				allowed = allow;
+			});
+		});
+		$effect(() => {
+			if (deps.disguised()) untrack(silenceNow);
+		});
+	});
+
+	return {
+		get library() {
+			return library;
+		},
+		get tracks() {
+			return library.tracks;
+		},
+		get folders() {
+			return library.folders;
+		},
+		get playlists() {
+			return library.playlists;
+		},
+		get loading() {
+			return loading;
+		},
+		get scanningFolders() {
+			return scanningFolders;
+		},
+		get queue() {
+			return queue;
+		},
+		get queueIndex() {
+			return queueIndex;
+		},
+		get repeat() {
+			return repeat;
+		},
+		set repeat(value: Repeat) {
+			repeat = value;
+		},
+		get shuffle() {
+			return shuffle;
+		},
+		set shuffle(value: boolean) {
+			shuffle = value;
+		},
+		get current() {
+			return current;
+		},
+		get playing() {
+			return statusKind === "playing";
+		},
+		get paused() {
+			return statusKind === "paused";
+		},
+		get buffering() {
+			return buffering;
+		},
+		get currentTime() {
+			return currentTime;
+		},
+		get duration() {
+			return duration;
+		},
+		get statusKind() {
+			return statusKind;
+		},
+		get errorMessage() {
+			return errorMessage;
+		},
+		get ytErrorCode() {
+			return ytErrorCode;
+		},
+		get ytDockOpen() {
+			return ytDockOpen;
+		},
+		get ytBridgeInfo() {
+			return ytBridgeInfo;
+		},
+		get activePlayGen() {
+			return activePlayGen;
+		},
+		get activeStoryCue() {
+			return activeStoryCue;
+		},
+		/** A checked watch link, where YouTube cannot be shown here. */
+		get externalUrl() {
+			return externalUrl;
+		},
+		/** Whether what plays was chosen by a story or by the person. */
+		get origin() {
+			return origin;
+		},
+		/** Goes up once for every change of what plays. */
+		get switchGen() {
+			return switchGen;
+		},
+
+		refresh,
+		async pickFolder(recursive = true) {
+			const folder = await edit(() => commands.musicPickFolderV1(recursive));
+			if (folder) await rescanFolder(folder.id);
+			return folder;
+		},
+		pickFiles: () => edit(() => commands.musicPickFilesV1()),
+		async addFolder(path: string, recursive = true) {
+			const folder = await edit(() => commands.musicFolderAddV1(path, recursive));
+			if (folder) await rescanFolder(folder.id);
+			return folder;
+		},
+		removeFolder: (folderId: string) => edit(() => commands.musicFolderRemoveV1(folderId)),
+		rescanFolder,
+		cancelScan: (folderId: string) => commands.musicFolderScanCancelV1(folderId).catch(() => null),
+		addLocalFile: (path: string) => edit(() => commands.musicTrackAddLocalV1(path)),
+		addYoutube: (url: string, title: string | null = null) => edit(() => commands.musicTrackAddYoutubeV1(url, title)),
+		updateTrack: (trackId: string, title: string, artist: string, tags: string[]) => edit(() => commands.musicTrackUpdateV1(trackId, title, artist, tags)),
+		removeTrack: (trackId: string) => edit(() => commands.musicTrackRemoveV1(trackId)),
+		upsertPlaylist: (playlistId: string | null, name: string, trackIds: string[]) => edit(() => commands.musicPlaylistUpsertV1(playlistId, name, trackIds)),
+		removePlaylist: (playlistId: string) => edit(() => commands.musicPlaylistRemoveV1(playlistId)),
+		setCueOverride: (dbId: string, id: string, label: string, trackId: string | null) => edit(() => commands.musicCueOverrideSetV1(dbId, id, label, trackId)),
+		setDefaultOverride: (dbId: string, id: string, trackId: string | null) => edit(() => commands.musicDefaultOverrideSetV1(dbId, id, trackId)),
+		pruneMissing: () => edit(() => commands.musicPruneMissingV1()),
+		async openYoutubeExternal(videoId: string, startSeconds: number | null = null) {
+			try {
+				await commands.musicOpenYoutubeExternalV1(videoId, startSeconds);
+			} catch (error) {
+				showError(t("error.load"), error);
+			}
+		},
+
+		playItem: (item: PlayableItem, list: PlayableItem[] = [item]) => playManual({ item, queue: list, index: Math.max(0, list.indexOf(item)) }),
+		playTrack(trackId: string, listIds?: string[]) {
+			const list = (listIds ?? [trackId]).map(available).filter((x): x is PlayableItem => x !== null);
+			const index = list.findIndex(x => x.key === `track:${trackId}`);
+			return playManual(index < 0 ? null : { item: list[index], queue: list, index });
+		},
+		playPlaylist(playlistId: string, from = 0) {
+			const list = (library.playlists.find(p => p.id === playlistId)?.trackIds ?? []).map(available).filter((x): x is PlayableItem => x !== null);
+			const index = Math.min(Math.max(0, from), list.length - 1);
+			return playManual(list.length ? { item: list[index], queue: list, index } : null);
+		},
+		pause() {
+			cancelGesture();
+			if (local) {
+				adopt(local);
+				local.audio.pause();
+			} else ytCommand({ cmd: "pause" });
+			if (current) statusKind = "paused";
+		},
+		resume,
+		stop: () => playManual(null, true),
+		next: () => advance(false, 1),
+		previous: () => advance(false, -1),
+		seek(seconds: number) {
+			const to = Math.max(0, Math.min(seconds, duration || seconds));
+			if (local) local.audio.currentTime = to;
+			else ytCommand({ cmd: "seek", value: to });
+			currentTime = to;
+		},
+		/** Tries what failed once more, from where it stopped. */
+		retry() {
+			if (!current) return;
+			return transitionTo({ item: current, queue: queue.length ? queue : [current], index: Math.max(0, queueIndex), startAt: currentTime }, origin ?? "manual");
+		},
+
+		/** The iframe of the bridge loaded. Only then can it be told what to play. */
+		attachYoutubeFrame(frameElement: HTMLIFrameElement) {
+			if (!ytBridgeInfo || platform === "android") return;
+			if (attached !== frameElement) {
+				channel?.dispose();
+				channel = musicChannel(frameElement, ytBridgeInfo.url, onYtState);
+				attached = frameElement;
+			}
+			if (yt) openInFrame(yt);
+		},
+		/** Where the native player of Android sits on screen. */
+		setYoutubeBounds(bounds: Bounds) {
+			ytBounds = bounds;
+			if (yt && platform === "android") void commands.musicYtControlV1({ action: { kind: "bounds", value: bounds }, playGen: yt.gen }).catch(() => {});
+		},
+		/** The dock went mostly out of sight. */
+		youtubeVisible(visible: boolean) {
+			if (!visible && yt) {
+				ytCommand({ cmd: "pause" });
+				if (current) statusKind = "paused";
+			}
+		},
+		/** The person closed the dock: YouTube stops at once. */
+		closeYoutube() {
+			if (!yt && !ytBridgeInfo) return;
+			switchGen++;
+			activePlayGen = switchGen;
+			releaseYoutube(null);
+			closeDock();
+			if (current?.source.kind === "youtube") statusKind = "paused";
+		},
+
+		syncStory,
+		/** Leaving a story pauses what the story played, unless set to keep it. What the person played stays. */
+		leaveStory() {
+			storySync++;
+			storyId = null;
+			manual = null;
+			lastScene = null;
+			activeStoryCue = null;
+			if (music().onLeaveStory === "pause" && origin === "story") void pauseWithFade();
+		},
+		/** Who may see what changed: an answer asked before is not used. */
+		onTurnOver() {
+			storySync++;
+		},
+		onDisguise(disguised: boolean) {
+			if (disguised) silenceNow();
+		},
+		destroy() {
+			if (destroyed) return;
+			const hadYoutube = yt !== null || ytBridgeInfo !== null;
+			destroyed = true;
+			switchGen++;
+			storySync++;
+			cancelGesture();
+			if (frame !== null) caf(frame);
+			clearTimeout(readyTimer);
+			if (local) releaseLocal(local);
+			if (hadYoutube) releaseYoutube(null);
+			closeDock();
+			stopEffects();
+			void unlistenYt?.then(off => off());
+			if (typeof document !== "undefined") document.removeEventListener("visibilitychange", onVisibility);
+		},
+	};
+}
+export type Music = ReturnType<typeof createMusic>;

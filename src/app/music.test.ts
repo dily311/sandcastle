@@ -1,0 +1,751 @@
+import { flushSync } from "svelte";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { MusicSettingsV1_Serialize as Settings, MusicYtStateEventV1_Serialize as YtState, StoryActiveBgmResultV1_Serialize as ActiveBgm } from "$/lib/bindings";
+import { createRemoteHttpTransport } from "$/lib/ipc/remoteTransport";
+import { createMockTransport, type TaskTransport } from "$/lib/ipc/transport";
+import { toasts } from "$/ui/notices.svelte";
+import {
+	bgmConfigOf,
+	computeEffectiveVolume,
+	DEFAULT_MUSIC,
+	extractBgmDirectives,
+	formatDuration,
+	musicStreamUrl,
+	normalizeBgmLabel,
+	overrideKey,
+	parseYoutubeUrl,
+	withBgmConfig,
+	youtubeWatchUrl,
+} from "./music";
+import { createMusic, type PlayableItem } from "./music.svelte";
+import { stripTags } from "./side/moments";
+import { createApp } from "./state.svelte";
+
+const VIDEO = "dQw4w9WgXcQ";
+
+class FakeAudio {
+	static made: FakeAudio[] = [];
+	static playImpl: (audio: FakeAudio) => Promise<void> = async () => {};
+	crossOrigin: string | null = null;
+	/** What `crossOrigin` was each time `src` was set. */
+	crossOriginAtSrc: (string | null)[] = [];
+	#src = "";
+	volume = 1;
+	currentTime = 0;
+	duration = Number.NaN;
+	paused = true;
+	ended = false;
+	error: { code: number; message: string } | null = null;
+	onplaying: (() => void) | null = null;
+	onpause: (() => void) | null = null;
+	onwaiting: (() => void) | null = null;
+	ontimeupdate: (() => void) | null = null;
+	ondurationchange: (() => void) | null = null;
+	onended: (() => void) | null = null;
+	onerror: (() => void) | null = null;
+	canPlayType = vi.fn(() => "");
+	play = vi.fn(async () => {
+		await FakeAudio.playImpl(this);
+		this.paused = false;
+		this.onplaying?.();
+	});
+	pause = vi.fn(() => {
+		this.paused = true;
+		this.onpause?.();
+	});
+	constructor(src?: string) {
+		if (src) this.#src = src;
+		FakeAudio.made.push(this);
+	}
+	get src() {
+		return this.#src;
+	}
+	set src(value: string) {
+		this.crossOriginAtSrc.push(this.crossOrigin);
+		this.#src = value;
+	}
+}
+
+function deferred<T>() {
+	let resolve!: (value: T) => void;
+	const promise = new Promise<T>(done => (resolve = done));
+	return { promise, resolve };
+}
+const settle = () => new Promise(done => setTimeout(done, 0));
+
+beforeEach(() => {
+	FakeAudio.made = [];
+	FakeAudio.playImpl = async () => {};
+	vi.stubGlobal("Audio", FakeAudio);
+	vi.stubGlobal("URL", class extends URL {
+		static createObjectURL = () => crypto.randomUUID();
+		static revokeObjectURL = () => {};
+	});
+	toasts.length = 0;
+});
+afterEach(() => {
+	vi.unstubAllGlobals();
+	vi.restoreAllMocks();
+	vi.useRealTimers();
+});
+
+describe("공통 테스트 벡터 (Rust와 같다)", () => {
+	it("YouTube 주소는 엔진과 같은 규칙으로만 받는다", () => {
+		expect(parseYoutubeUrl(`https://www.youtube.com/watch?v=${VIDEO}&t=1m30s`)).toEqual({ videoId: VIDEO, startSeconds: 90, url: `https://www.youtube.com/watch?v=${VIDEO}&t=90s` });
+		expect(parseYoutubeUrl(`https://youtu.be/${VIDEO}?t=42`)?.startSeconds).toBe(42);
+		expect(parseYoutubeUrl(`https://music.youtube.com/watch?v=${VIDEO}`)?.videoId).toBe(VIDEO);
+		expect(parseYoutubeUrl(`https://www.youtube.com/shorts/${VIDEO}/`)?.videoId).toBe(VIDEO);
+		expect(parseYoutubeUrl(`https://www.youtube-nocookie.com/embed/${VIDEO}?start=86400`)?.startSeconds).toBe(86400);
+		expect(parseYoutubeUrl(`https://youtu.be/${VIDEO}?v=${VIDEO}`)?.videoId).toBe(VIDEO);
+		for (const bad of [
+			`http://www.youtube.com/watch?v=${VIDEO}`,
+			`https://evil.com/watch?v=${VIDEO}`,
+			`https://youtube.com.evil.com/watch?v=${VIDEO}`,
+			`https://user@www.youtube.com/watch?v=${VIDEO}`,
+			`https://www.youtube.com:8443/watch?v=${VIDEO}`,
+			`https://www.youtube.com/watch?v=${VIDEO}&v=aaaaaaaaaaa`,
+			`https://www.youtube.com/watch?v=short`,
+			`https://www.youtube.com/watch?v=${VIDEO}&t=86401`,
+			`https://www.youtube.com/watch?v=${VIDEO}&t=1x`,
+			`https://www.youtube.com/watch?v=${VIDEO}&t=10&start=11`,
+			`https://www.youtube.com/playlist?list=x`,
+			`https://youtu.be/a/${VIDEO}`,
+			` https://youtu.be/${VIDEO}`,
+			`https://www.%79outube.com/watch?v=${VIDEO}`,
+			"not a url",
+		]) {
+			expect(parseYoutubeUrl(bad), bad).toBeNull();
+		}
+		expect(youtubeWatchUrl(VIDEO)).toBe(`https://www.youtube.com/watch?v=${VIDEO}`);
+		expect(() => youtubeWatchUrl("x")).toThrow();
+	});
+
+	it("장면 이름은 접고 줄이고 길이를 잰다", () => {
+		expect(normalizeBgmLabel("  Rainy   Night\t")).toBe("rainy night");
+		expect(normalizeBgmLabel("비 오는 밤")).toBe("비 오는 밤");
+		expect(normalizeBgmLabel("가".repeat(48))).toBe("가".repeat(48));
+		expect(normalizeBgmLabel("가".repeat(49))).toBeNull();
+		for (const bad of ["", "   ", ".", "..", " . ", "a/b", "a\\b", "c:x", "<x", "x>", "a\u0000b", "a\u0007b"]) expect(normalizeBgmLabel(bad), JSON.stringify(bad)).toBeNull();
+	});
+
+	it("완성된 태그만 순서대로 읽고 다른 숨은 태그 안은 건너뛴다", () => {
+		const body = "비가 왔다. <bgm>Rainy  Night</bgm> 그리고 <BGM >off</bgm > 끝 <bgm>a/b</bgm><bgm>STOP</bgm><bgm>none</bgm><bgm/><bgm>  calm </bgm>";
+		expect(extractBgmDirectives(body)).toEqual([{ kind: "play", label: "Rainy Night" }, { kind: "stop" }, { kind: "stop" }, { kind: "stop" }, { kind: "play", label: "calm" }]);
+		expect(extractBgmDirectives(`<bgm>${"x".repeat(257)}</bgm>`)).toEqual([]);
+		expect(extractBgmDirectives(`<bgm>${" ".repeat(252)}calm</bgm>`)).toEqual([{ kind: "play", label: "calm" }]);
+		expect(extractBgmDirectives(`<bgm>${"가".repeat(48)}</bgm>`)).toEqual([{ kind: "play", label: "가".repeat(48) }]);
+		expect(extractBgmDirectives(`<bgm>${"가".repeat(86)}</bgm>`)).toEqual([]);
+		expect(extractBgmDirectives("<bgm>unclosed")).toEqual([]);
+		expect(extractBgmDirectives("<bgmx>a</bgmx>")).toEqual([]);
+		expect(extractBgmDirectives("<note>x <bgm>rain</bgm></note>")).toEqual([]);
+		expect(extractBgmDirectives("<note>x</note> <bgm>rain</bgm>")).toEqual([{ kind: "play", label: "rain" }]);
+	});
+
+	it("확정된 글은 완성된 태그만 지우고, 홀로 남은 <bgm> 뒤의 글은 삼키지 않는다", () => {
+		expect(stripTags("비가 왔다. <bgm>rain</bgm>")).toBe("비가 왔다.");
+		expect(stripTags('a <bgm>rain</bgm> b <bgm src="x" /> c')).toBe("a b c");
+		expect(stripTags("<bgm>off</bgm>")).toBe("");
+		expect(stripTags("<bgm>rain</bgm>\n\n비가 온다.")).toBe("\n\n비가 온다.");
+		for (const kept of ["그는 <bgm> 태그를 말했다. 그리고 이야기는 계속된다.", "말 <bgm", "말 <bg", "<bgmx>a</bgmx>"]) expect(stripTags(kept)).toBe(kept);
+		const long = `앞 <bgm>${"x".repeat(257)}</bgm> 뒤`;
+		expect(stripTags(long)).toBe(long);
+		const stray = `앞 <bgm>${"x".repeat(300)} 뒤의 이야기`;
+		expect(stripTags(stray)).toBe(stray);
+		expect(stripTags(`앞 <bgm>${"가".repeat(48)}</bgm> 뒤`)).toBe("앞 뒤");
+		const tooManyBytes = `앞 <bgm>${"가".repeat(86)}</bgm> 뒤`;
+		expect(stripTags(tooManyBytes)).toBe(tooManyBytes);
+		expect(stripTags("말 <note>비밀</note> <bgm>rain</bgm>")).toBe("말");
+	});
+
+	it("흐르는 중에는 끝에 오는 미완성 꼬리만 잠시 숨긴다", () => {
+		for (const partial of ["말 <", "말 <b", "말 <bg", "말 <bgm", "말 <bgm>", "말 <bgm>비 오는", "말 <bgm>rain</bg", "말 <bgm>rain</bgm", '말 <bgm src="x"']) {
+			expect(stripTags(partial, true), partial).toBe("말");
+		}
+		expect(stripTags("말 <bgm>rain</bgm>", true)).toBe("말");
+		const goneTooFar = `말 <bgm>${"x".repeat(276)}`;
+		expect(stripTags(goneTooFar, true)).toBe(goneTooFar);
+		expect(stripTags("말 <bgm>비 오는", false)).toBe("말 <bgm>비 오는");
+	});
+
+	it("이야기 설정은 엔진이 받을 모양만 읽고 쓴다", () => {
+		const track = crypto.randomUUID();
+		const list = crypto.randomUUID();
+		const meta = JSON.stringify({ title: "x", bgm: { enabled: true, autoSwitch: true, defaultTrackId: track, cues: [{ label: "Rain", mood: "slow" }] } });
+		expect(bgmConfigOf({ metaJson: meta })).toMatchObject({ enabled: true, defaultTrackId: track, cues: [{ label: "Rain", mood: "slow", trackId: null, fallback: null }] });
+		expect(bgmConfigOf({ metaJson: JSON.stringify({ bgm: { enabled: "yes" } }) }).enabled).toBe(false);
+		expect(withBgmConfig(meta, { defaultPlaylistId: list }).bgm).toMatchObject({ defaultTrackId: null, defaultPlaylistId: list });
+		expect(withBgmConfig(meta, { defaultTrackId: track }).bgm).toMatchObject({ defaultTrackId: track, defaultPlaylistId: null });
+		for (const bad of [
+			{ cues: [{ label: "off", mood: "", trackId: null, fallback: null }] },
+			{ cues: [{ label: "a", mood: "", trackId: null, fallback: null }, { label: " A ", mood: "", trackId: null, fallback: null }] },
+			{ cues: [{ label: "a", mood: "C:\\Music\\a.mp3", trackId: null, fallback: null }] },
+			{ defaultFallback: { kind: "youtube" as const, videoId: VIDEO, startSeconds: 86401, title: "x" } },
+			{ defaultFallback: { kind: "local" as const, fileName: "../a.mp3", title: "x" } },
+			{ defaultFallback: { kind: "local" as const, fileName: "a.mp3", title: "/storage/emulated/0/a" } },
+			{ defaultTrackId: "not-a-uuid" },
+		]) {
+			expect(() => withBgmConfig(meta, bad), JSON.stringify(bad)).toThrow();
+		}
+	});
+
+	it("소리 크기·주소·키·시간을 한 곳에서 계산한다", () => {
+		const base = { baseVolume: 60, muted: false, disguised: false, fadeFactor: 1, ducking: false, duckPercent: 20 };
+		expect(computeEffectiveVolume(base)).toBeCloseTo(0.6);
+		expect(computeEffectiveVolume({ ...base, ducking: true })).toBeCloseTo(0.12);
+		expect(computeEffectiveVolume({ ...base, fadeFactor: 0.5 })).toBeCloseTo(0.3);
+		expect(computeEffectiveVolume({ ...base, muted: true })).toBe(0);
+		expect(computeEffectiveVolume({ ...base, disguised: true })).toBe(0);
+		expect(musicStreamUrl("abc", "windows")).toBe("http://music.localhost/t/abc");
+		expect(musicStreamUrl("abc", "android")).toBe("http://music.localhost/t/abc");
+		expect(musicStreamUrl("abc", "mac")).toBe("music://localhost/t/abc");
+		expect(overrideKey("db", "s")).toBe("db\u001fs");
+		expect(overrideKey("db", "s", "rain storm")).toBe("db\u001fs\u001frain storm");
+		expect(formatDuration(5)).toBe("0:05");
+		expect(formatDuration(3725)).toBe("1:02:05");
+	});
+});
+
+type Options = { platform?: "windows" | "android"; settings?: Partial<Settings>; transport?: TaskTransport };
+function setup({ platform = "windows", settings = {}, transport }: Options = {}) {
+	const mock = createMockTransport();
+	const yt = new Set<(event: { payload: YtState }) => void>();
+	const base: TaskTransport = transport ?? { ...mock, events: { ...mock.events, musicYtState: { listen: async cb => (yt.add(cb as never), () => void yt.delete(cb as never)) } } };
+	const state = { settings: { ...DEFAULT_MUSIC, fadeMs: 0, ...settings } as Settings, disguised: false, audible: false, epoch: 0 };
+	if (!transport) void mock.commands.appSettingsSetV1({ music: state.settings });
+	const music = createMusic({
+		transport: base,
+		settings: () => state.settings,
+		disguised: () => state.disguised,
+		audible: () => state.audible,
+		fence: () => ({ expectedVisibilityEpoch: "1", expectedRestoreGeneration: "1" }),
+		personaEpoch: () => state.epoch,
+		databaseId: async () => "db-1",
+		platform,
+	});
+	const emitYt = (payload: Partial<YtState> & { playGen: number }) => {
+		for (const cb of yt) cb({ payload: { ready: true, state: -1, currentTime: 0, duration: 0, errorCode: null, autoplayBlocked: false, ...payload } });
+	};
+	return { music, commands: base.commands, state, emitYt };
+}
+async function addTracks({ commands, music }: { commands: TaskTransport["commands"]; music: { refresh(): Promise<void> } }, ...names: string[]) {
+	const made = [];
+	for (const name of names) made.push(await commands.musicTrackAddLocalV1(`C:\\Music\\${name}`));
+	await music.refresh();
+	return made;
+}
+const bgm = (over: Partial<ActiveBgm> = {}): ActiveBgm => ({
+	kind: "default", label: null, normalizedLabel: null, trackId: null, playlistId: null, fallback: null,
+	lastSceneUid: "u1", lastSceneRev: "1", visibilityEpoch: "1", restoreGeneration: "1", ...over,
+});
+const playingAudio = () => FakeAudio.made.filter(a => !a.paused);
+
+describe("StoryBgmDirector", () => {
+	it("기본곡을 이 기기 주소로 재생하고 crossOrigin을 src보다 먼저 둔다", async () => {
+		const { music, commands } = setup();
+		const [a] = await addTracks({ commands, music }, "theme.mp3");
+		vi.spyOn(commands, "storyActiveBgmV1").mockResolvedValue(bgm({ trackId: a.id }));
+		await music.syncStory("s1", "enter");
+		expect(music.current?.title).toBe("theme");
+		expect(music.statusKind).toBe("playing");
+		expect(music.origin).toBe("story");
+		const [audio] = FakeAudio.made;
+		expect(audio.src).toMatch(/^http:\/\/music\.localhost\/t\/[0-9a-f]{64}$/);
+		expect(audio.crossOriginAtSrc).toEqual(["anonymous"]);
+		expect(audio.volume).toBeCloseTo(0.6);
+		music.destroy();
+	});
+
+	it("기본 재생목록은 가용 곡을 큐로 싣고, 끝나면 다음 곡으로, 마지막 뒤에는 처음으로 돈다", async () => {
+		const { music, commands } = setup();
+		const [a, b] = await addTracks({ commands, music }, "a.mp3", "b.mp3");
+		const list = (await music.upsertPlaylist(null, "밤", [a.id, b.id]))!;
+		vi.spyOn(commands, "storyActiveBgmV1").mockResolvedValue(bgm({ playlistId: list.id }));
+		await music.syncStory("s1");
+		expect(music.queue.map(x => x.title)).toEqual(["a", "b"]);
+		expect(music.current?.title).toBe("a");
+		FakeAudio.made[0].onended?.();
+		await vi.waitFor(() => expect(music.current?.title).toBe("b"));
+		FakeAudio.made[1].onended?.();
+		await vi.waitFor(() => expect(music.current?.title).toBe("a"));
+		await music.syncStory("s1");
+		expect(FakeAudio.made).toHaveLength(3);
+		music.destroy();
+	});
+
+	it("AI 큐가 오면 그 곡으로 바꾸고, 같은 큐가 다시 와도 다시 시작하지 않는다", async () => {
+		const { music, commands } = setup();
+		const [a, b] = await addTracks({ commands, music }, "a.mp3", "rain.mp3");
+		const active = vi.spyOn(commands, "storyActiveBgmV1").mockResolvedValue(bgm({ trackId: a.id }));
+		await music.syncStory("s1");
+		active.mockResolvedValue(bgm({ kind: "cue", label: "Rain", normalizedLabel: "rain", trackId: b.id, lastSceneUid: "u2" }));
+		await music.syncStory("s1", "reply");
+		expect(music.current?.title).toBe("rain");
+		expect(music.activeStoryCue).toBe("Rain");
+		const gen = music.switchGen;
+		active.mockResolvedValue(bgm({ kind: "cue", label: "Rain", normalizedLabel: "rain", trackId: b.id, lastSceneUid: "u3" }));
+		await music.syncStory("s1", "reply");
+		expect(music.switchGen).toBe(gen);
+		expect(playingAudio()).toHaveLength(1);
+		music.destroy();
+	});
+
+	it("손으로 고른 곡은 같은 장면 동안 남고, 스와이프로 rev가 바뀌면 이야기 곡으로 돌아간다", async () => {
+		const { music, commands } = setup();
+		const [a, b, c] = await addTracks({ commands, music }, "a.mp3", "mine.mp3", "cue.mp3");
+		const active = vi.spyOn(commands, "storyActiveBgmV1").mockResolvedValue(bgm({ trackId: a.id }));
+		await music.syncStory("s1");
+		await music.playTrack(b.id);
+		expect(music.origin).toBe("manual");
+		active.mockResolvedValue(bgm({ kind: "cue", label: "x", normalizedLabel: "x", trackId: c.id }));
+		await music.syncStory("s1", "refresh");
+		expect(music.current?.title).toBe("mine");
+		active.mockResolvedValue(bgm({ kind: "cue", label: "x", normalizedLabel: "x", trackId: c.id, lastSceneRev: "2" }));
+		await music.syncStory("s1", "swipe");
+		expect(music.current?.title).toBe("cue");
+		expect(music.origin).toBe("story");
+		music.destroy();
+	});
+
+	it("Stop이면 조용히 멈추고 다시 물어도 조용하다", async () => {
+		const { music, commands } = setup();
+		const [a] = await addTracks({ commands, music }, "a.mp3");
+		const active = vi.spyOn(commands, "storyActiveBgmV1").mockResolvedValue(bgm({ trackId: a.id }));
+		await music.syncStory("s1");
+		active.mockResolvedValue(bgm({ kind: "stop", lastSceneUid: "u2" }));
+		await music.syncStory("s1", "reply");
+		expect(music.current).toBeNull();
+		expect(music.statusKind).toBe("idle");
+		expect(FakeAudio.made[0].paused).toBe(true);
+		const gen = music.switchGen;
+		await music.syncStory("s1", "refresh");
+		expect(music.switchGen).toBe(gen);
+		expect(playingAudio()).toHaveLength(0);
+		music.destroy();
+	});
+
+	it("이 기기의 재연결은 storyDatabaseId 범위 안에서만 쓴다", async () => {
+		const { music, commands } = setup();
+		const [a, b, c, d] = await addTracks({ commands, music }, "story.mp3", "mine.mp3", "cue.mp3", "other.mp3");
+		await music.setDefaultOverride("db-2", "s1", d.id);
+		const active = vi.spyOn(commands, "storyActiveBgmV1").mockResolvedValue(bgm({ trackId: a.id }));
+		await music.syncStory("s1");
+		expect(music.current?.title).toBe("story");
+		await music.setDefaultOverride("db-1", "s1", b.id);
+		await music.syncStory("s1");
+		expect(music.current?.title).toBe("mine");
+		await music.setCueOverride("db-1", "s1", " RAIN ", c.id);
+		active.mockResolvedValue(bgm({ kind: "cue", label: "Rain", normalizedLabel: "rain", trackId: a.id }));
+		await music.syncStory("s1");
+		expect(music.current?.title).toBe("cue");
+		music.destroy();
+	});
+
+	it("장면 곡이 이 기기에 없으면 같은 파일 이름의 곡으로, 그것도 없으면 file_missing을 알린다", async () => {
+		const { music, commands } = setup();
+		await addTracks({ commands, music }, "Rain.mp3");
+		const active = vi.spyOn(commands, "storyActiveBgmV1").mockResolvedValue(bgm({ trackId: crypto.randomUUID(), fallback: { kind: "local", fileName: "rain.mp3", title: "비" } }));
+		await music.syncStory("s1");
+		expect(music.current?.title).toBe("Rain");
+		active.mockResolvedValue(bgm({ kind: "cue", label: "x", normalizedLabel: "x", fallback: { kind: "local", fileName: "gone.mp3", title: "없는 곡" } }));
+		await music.syncStory("s1");
+		expect(music.statusKind).toBe("file_missing");
+		expect(music.errorMessage).toBe("없는 곡");
+		music.destroy();
+	});
+
+	it("autoplayInStory가 꺼져 있거나 위장 중이면 아무것도 틀지 않는다", async () => {
+		for (const turn of ["autoplay", "disguise"] as const) {
+			const { music, commands, state } = setup({ settings: { autoplayInStory: turn !== "autoplay" } });
+			state.disguised = turn === "disguise";
+			const [a] = await addTracks({ commands, music }, "a.mp3");
+			const active = vi.spyOn(commands, "storyActiveBgmV1").mockResolvedValue(bgm({ trackId: a.id }));
+			await music.syncStory("s1");
+			expect(active).toHaveBeenCalled();
+			expect(music.current).toBeNull();
+			expect(FakeAudio.made).toHaveLength(0);
+			music.destroy();
+		}
+	});
+
+	it("위장 모드가 켜지면 바로 멈추고 YouTube도 닫는다", async () => {
+		const { music, commands } = setup({ platform: "android", settings: { allowYoutubeEmbed: true } });
+		const [a] = await addTracks({ commands, music }, "a.mp3");
+		const revoke = vi.spyOn(commands, "musicStreamTokenRevokeV1");
+		await music.playTrack(a.id);
+		music.onDisguise(true);
+		expect(FakeAudio.made[0].pause).toHaveBeenCalled();
+		expect(revoke).toHaveBeenCalledTimes(1);
+		expect(music.current).toBeNull();
+		const close = vi.spyOn(commands, "musicYtCloseV1");
+		const yt = await commands.musicTrackAddYoutubeV1(`https://youtu.be/${VIDEO}`, null);
+		await music.refresh();
+		await music.playTrack(yt.id);
+		music.onDisguise(true);
+		expect(close).toHaveBeenCalledWith(null);
+		music.destroy();
+	});
+
+	it("turnOver 뒤에 온 이전 답은 쓰지 않는다", async () => {
+		const { music, commands, state } = setup();
+		const [a] = await addTracks({ commands, music }, "a.mp3");
+		const late = deferred<ActiveBgm>();
+		vi.spyOn(commands, "storyActiveBgmV1").mockReturnValue(late.promise);
+		const syncing = music.syncStory("s1");
+		music.onTurnOver();
+		state.epoch++;
+		late.resolve(bgm({ trackId: a.id }));
+		await syncing;
+		expect(music.current).toBeNull();
+		expect(FakeAudio.made).toHaveLength(0);
+		music.destroy();
+	});
+
+	it("이야기를 떠나면 이야기가 튼 곡만 멈추고, 사람이 튼 곡은 그대로 둔다", async () => {
+		const { music, commands } = setup();
+		const [a, b] = await addTracks({ commands, music }, "a.mp3", "b.mp3");
+		vi.spyOn(commands, "storyActiveBgmV1").mockResolvedValue(bgm({ trackId: a.id }));
+		await music.syncStory("s1");
+		music.leaveStory();
+		await vi.waitFor(() => expect(music.statusKind).toBe("paused"));
+		expect(FakeAudio.made[0].paused).toBe(true);
+		await music.syncStory("s1");
+		expect(music.statusKind).toBe("playing");
+		expect(FakeAudio.made).toHaveLength(1);
+		await music.playTrack(b.id);
+		music.leaveStory();
+		await settle();
+		expect(music.statusKind).toBe("playing");
+		music.destroy();
+	});
+
+	it("destroy는 모든 재생과 토큰·대기 중인 동기화를 정리한다", async () => {
+		const { music, commands } = setup();
+		const [a] = await addTracks({ commands, music }, "a.mp3");
+		const active = vi.spyOn(commands, "storyActiveBgmV1").mockResolvedValue(bgm({ trackId: a.id }));
+		await music.syncStory("s1");
+		const revoke = vi.spyOn(commands, "musicStreamTokenRevokeV1");
+		const late = deferred<ActiveBgm>();
+		active.mockReturnValue(late.promise);
+		const syncing = music.syncStory("s1");
+		music.destroy();
+		late.resolve(bgm({ trackId: a.id, lastSceneRev: "9" }));
+		await syncing;
+		expect(FakeAudio.made[0].paused).toBe(true);
+		expect(revoke).toHaveBeenCalledTimes(1);
+		expect(FakeAudio.made).toHaveLength(1);
+	});
+
+	it("목 엔진의 story_active_bgm_v1이 마지막 장면의 <bgm>을 끝까지 따라간다", async () => {
+		const { music, commands } = setup();
+		const [a, rain] = await addTracks({ commands, music }, "a.mp3", "rain.mp3");
+		const metaJson = JSON.stringify({ bgm: { enabled: true, autoSwitch: true, defaultTrackId: a.id, cues: [{ label: "Rain", mood: "slow", trackId: rain.id }] } });
+		const story = await commands.storyCreateV1({ title: "비", personaId: null, clockDriver: "manual", initialClockAtMs: "0", metaJson });
+		await music.syncStory(story.id);
+		expect(music.current?.title).toBe("a");
+		await commands.storyAppendEventV1({ storyId: story.id, channel: "scene", kind: "assistant", body: "비가 왔다. <bgm>rain</bgm>", audienceIds: [] });
+		await music.syncStory(story.id, "reply");
+		expect(music.current?.title).toBe("rain");
+		await commands.storyAppendEventV1({ storyId: story.id, channel: "scene", kind: "assistant", body: "<note>x <bgm>off</bgm></note>그쳤다.", audienceIds: [] });
+		await music.syncStory(story.id, "reply");
+		expect(music.current?.title).toBe("rain");
+		await commands.storyAppendEventV1({ storyId: story.id, channel: "scene", kind: "assistant", body: "고요. <bgm>off</bgm>", audienceIds: [] });
+		await music.syncStory(story.id, "reply");
+		expect(music.current).toBeNull();
+		music.destroy();
+	});
+});
+
+describe("재생 엔진", () => {
+	it("A → B → C 전환은 각각 한 번만 세대를 올리고, 늦게 온 A·B는 자기 오디오만 정리한다", async () => {
+		const { music, commands } = setup();
+		const tracks = await addTracks({ commands, music }, "a.mp3", "b.mp3", "c.mp3");
+		await music.refresh();
+		const tokens = tracks.map(() => deferred<string>());
+		let asked = 0;
+		vi.spyOn(commands, "musicStreamTokenV1").mockImplementation(() => tokens[asked++].promise);
+		const revoke = vi.spyOn(commands, "musicStreamTokenRevokeV1");
+		const before = music.switchGen;
+		const plays = tracks.map(t => music.playTrack(t.id));
+		await vi.waitFor(() => expect(asked).toBe(3));
+		expect(music.switchGen).toBe(before + 3);
+		tokens[2].resolve("c".repeat(64));
+		await plays[2];
+		tokens[0].resolve("a".repeat(64));
+		tokens[1].resolve("b".repeat(64));
+		await Promise.all(plays);
+		const [audioA, audioB, audioC] = FakeAudio.made;
+		expect(audioC.play).toHaveBeenCalledTimes(1);
+		expect(audioC.paused).toBe(false);
+		expect(audioA.play).not.toHaveBeenCalled();
+		expect(audioB.play).not.toHaveBeenCalled();
+		expect(audioC.pause).not.toHaveBeenCalled();
+		expect(revoke.mock.calls.map(([token]) => token).sort()).toEqual(["a".repeat(64), "b".repeat(64)]);
+		expect(music.current?.title).toBe("c");
+		expect(music.switchGen).toBe(before + 3);
+		music.destroy();
+	});
+
+	it("토큰이 만료되면 한 번만 새로 받아 마지막 자리에서 잇고, 두 번째는 io_error로 끝낸다", async () => {
+		const { music, commands } = setup();
+		const [a] = await addTracks({ commands, music }, "a.mp3");
+		const issue = vi.spyOn(commands, "musicStreamTokenV1");
+		await music.playTrack(a.id);
+		const [audio] = FakeAudio.made;
+		const first = audio.src;
+		vi.spyOn(commands, "musicStreamTokenCheckV1").mockResolvedValue("expired");
+		audio.currentTime = 42;
+		audio.error = { code: 4, message: "" };
+		audio.onerror?.();
+		await vi.waitFor(() => expect(audio.play).toHaveBeenCalledTimes(2));
+		expect(issue).toHaveBeenCalledTimes(2);
+		expect(audio.src).not.toBe(first);
+		expect(audio.currentTime).toBe(42);
+		expect(music.statusKind).toBe("playing");
+		audio.onerror?.();
+		await vi.waitFor(() => expect(music.statusKind).toBe("io_error"));
+		expect(issue).toHaveBeenCalledTimes(2);
+		music.destroy();
+	});
+
+	it.each([
+		["missing_file", "file_missing"],
+		["io_error", "io_error"],
+		["valid", "unsupported_codec"],
+	] as const)("토큰 상태 %s는 %s로 알린다", async (status, kind) => {
+		const { music, commands } = setup();
+		const [a] = await addTracks({ commands, music }, "a.flac");
+		await music.playTrack(a.id);
+		const [audio] = FakeAudio.made;
+		vi.spyOn(commands, "musicStreamTokenCheckV1").mockResolvedValue(status);
+		audio.error = { code: 2, message: "" };
+		audio.onerror?.();
+		await vi.waitFor(() => expect(music.statusKind).toBe(kind));
+		if (kind === "unsupported_codec") {
+			expect(audio.canPlayType).toHaveBeenCalledWith("audio/flac");
+			expect(music.errorMessage).toBe("audio/flac: no");
+		}
+		expect(toasts).toHaveLength(0);
+		music.destroy();
+	});
+
+	it("자동 재생이 막히면 알림 없이 기다렸다가 처음 누를 때 이어서 튼다", async () => {
+		const { music, commands } = setup();
+		const [a] = await addTracks({ commands, music }, "a.mp3");
+		FakeAudio.playImpl = async () => {
+			FakeAudio.playImpl = async () => {};
+			throw new DOMException("blocked", "NotAllowedError");
+		};
+		await music.playTrack(a.id);
+		expect(music.statusKind).toBe("blocked_autoplay");
+		expect(toasts).toHaveLength(0);
+		window.dispatchEvent(new Event("pointerdown"));
+		await vi.waitFor(() => expect(music.statusKind).toBe("playing"));
+		expect(FakeAudio.made[0].play).toHaveBeenCalledTimes(2);
+		window.dispatchEvent(new Event("pointerdown"));
+		await settle();
+		expect(FakeAudio.made[0].play).toHaveBeenCalledTimes(2);
+		music.destroy();
+	});
+
+	it("YouTube는 이 기기의 동의 없이는 브리지를 열지 않는다", async () => {
+		const { music, commands } = setup();
+		const bridge = vi.spyOn(commands, "musicYtBridgeUrlV1");
+		const yt = await commands.musicTrackAddYoutubeV1(`https://youtu.be/${VIDEO}`, "주제가");
+		await music.refresh();
+		await music.playTrack(yt.id);
+		expect(music.statusKind).toBe("yt_consent_required");
+		expect(music.ytBridgeInfo).toBeNull();
+		expect(bridge).not.toHaveBeenCalled();
+		music.destroy();
+	});
+
+	it("Windows 브리지: ready가 오면 재생, 10초 안에 안 오면 yt_error, 오류 코드와 중복 ended를 가린다", async () => {
+		vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+		const { music, commands } = setup({ settings: { allowYoutubeEmbed: true } });
+		const yt = await commands.musicTrackAddYoutubeV1(`https://youtu.be/${VIDEO}?t=5`, "주제가");
+		await music.refresh();
+		await music.playTrack(yt.id);
+		let info = music.ytBridgeInfo!;
+		expect(info.expectedBridgeOrigin).toBe("http://127.0.0.1:43219");
+		expect(info.channelToken).toMatch(/^[0-9a-f]{64}$/);
+		expect(music.ytDockOpen).toBe(true);
+		const mount = () => {
+			const made = document.createElement("iframe");
+			document.body.append(made);
+			const sent = vi.spyOn(made.contentWindow!, "postMessage").mockImplementation(() => {});
+			music.attachYoutubeFrame(made);
+			return { made, sent };
+		};
+		let { made: frame, sent: post } = mount();
+		expect(post).toHaveBeenCalledWith(expect.objectContaining({ cmd: "open", videoId: VIDEO, startSeconds: 5, token: info.channelToken, playGen: music.activePlayGen }), info.expectedBridgeOrigin);
+		const say = (data: Partial<YtState>, from: Window | null = frame.contentWindow, origin = info.expectedBridgeOrigin) =>
+			window.dispatchEvent(new MessageEvent("message", { origin, source: from, data: { token: info.channelToken, playGen: music.activePlayGen, ready: true, state: 1, currentTime: 1, duration: 100, errorCode: null, autoplayBlocked: false, ...data } }));
+		say({}, window);
+		say({}, frame.contentWindow, "http://127.0.0.1:1");
+		expect(music.statusKind).not.toBe("playing");
+		say({});
+		expect(music.statusKind).toBe("playing");
+		vi.advanceTimersByTime(10_000);
+		expect(music.statusKind).toBe("playing");
+		const gen = music.switchGen;
+		say({ state: 0 });
+		say({ state: 0 });
+		await vi.waitFor(() => expect(music.statusKind).toBe("idle"));
+		expect(music.switchGen).toBe(gen + 1);
+
+		expect(frame.isConnected).toBe(false);
+		await music.playTrack(yt.id);
+		({ made: frame, sent: post } = mount());
+		info = music.ytBridgeInfo!;
+		expect(post).toHaveBeenCalledWith(expect.objectContaining({ cmd: "open", playGen: music.activePlayGen }), info.expectedBridgeOrigin);
+		vi.advanceTimersByTime(10_000);
+		expect(music.statusKind).toBe("yt_error");
+		for (const code of [2, 5, 100, 101, 150, 153]) {
+			await music.playTrack(yt.id);
+			say({ errorCode: code });
+			expect(music.ytErrorCode).toBe(code);
+			expect(music.statusKind).toBe("yt_error");
+		}
+		music.destroy();
+		frame.remove();
+	});
+
+	it("Android 네이티브 플레이어: 취소된 전환은 자기 세대만 닫고 상태 이벤트는 현재 세대만 받는다", async () => {
+		const { music, commands, emitYt } = setup({ platform: "android", settings: { allowYoutubeEmbed: true } });
+		const yt = await commands.musicTrackAddYoutubeV1(`https://youtu.be/${VIDEO}`, null);
+		const [a] = await addTracks({ commands, music }, "a.mp3");
+		await music.refresh();
+		const opening = deferred<null>();
+		const open = vi.spyOn(commands, "musicYtOpenV1").mockReturnValueOnce(opening.promise);
+		const close = vi.spyOn(commands, "musicYtCloseV1");
+		const first = music.playTrack(yt.id);
+		await vi.waitFor(() => expect(open).toHaveBeenCalledTimes(1));
+		const stale = open.mock.calls[0][0].playGen;
+		await music.playTrack(a.id);
+		opening.resolve(null);
+		await first;
+		expect(close.mock.calls.map(([gen]) => gen)).toContain(stale);
+		expect(close).not.toHaveBeenCalledWith(null);
+		await music.playTrack(yt.id);
+		const gen = open.mock.calls[1][0].playGen;
+		expect(open.mock.calls[1][0]).toMatchObject({ videoId: VIDEO, autoplay: true, volume: 60, muted: false, bounds: { width: 256, height: 200 } });
+		emitYt({ playGen: stale, state: 1 });
+		expect(music.statusKind).not.toBe("playing");
+		emitYt({ playGen: gen, state: 1 });
+		expect(music.statusKind).toBe("playing");
+		emitYt({ playGen: gen, autoplayBlocked: true });
+		expect(music.statusKind).toBe("blocked_autoplay");
+		music.destroy();
+		expect(close).toHaveBeenLastCalledWith(null);
+	});
+
+	it("Browser Mode B는 임베드하지 않고 검증된 외부 링크만 준다 (RPC 0건)", async () => {
+		const fetchImpl = vi.fn(async () => new Response("{}", { status: 200 })) as unknown as typeof fetch;
+		const transport = createRemoteHttpTransport({
+			remoteInfo: { mode: "browser", hostName: "PC", hostDeviceId: "d", storyDatabaseId: "db", role: "chat", peerKind: "browser", restoreGeneration: "1", visibilityEpoch: "1", viewPort: 1 },
+			fetchImpl,
+			autoConnectStream: false,
+		});
+		const { music } = setup({ transport });
+		await music.refresh();
+		expect(music.tracks).toEqual([]);
+		const item: PlayableItem = { key: "yt", title: "주제가", artist: "", source: { kind: "youtube", videoId: VIDEO, startSeconds: 7 } };
+		await music.playItem(item);
+		expect(music.statusKind).toBe("browser_external_only");
+		expect(music.externalUrl).toBe(`https://www.youtube.com/watch?v=${VIDEO}&t=7s`);
+		expect(music.ytBridgeInfo).toBeNull();
+		music.destroy();
+		expect(fetchImpl).not.toHaveBeenCalled();
+		transport.dispose?.();
+	});
+});
+
+describe("앱과 함께 (반응성)", () => {
+	async function openApp() {
+		const transport = createMockTransport();
+		const app = createApp(transport);
+		await app.load();
+		await app.change({ music: { ...app.settings!.music, fadeMs: 0 } });
+		const [a] = await addTracks({ commands: transport.commands, music: app.music }, "a.mp3");
+		await app.music.refresh();
+		return { app, transport, a };
+	}
+
+	it("TTS가 실제로 들리는 동안만 음악을 duckPercent만큼 줄인다", async () => {
+		const { app, transport, a } = await openApp();
+		vi.spyOn(transport.commands, "speechV1").mockResolvedValue({ mimeType: "audio/mp3", dataBase64: "QQ==" });
+		await app.music.playTrack(a.id);
+		const audio = FakeAudio.made[0];
+		flushSync();
+		expect(audio.volume).toBeCloseTo(0.6);
+		await app.speech.say("1:1", "안녕", null);
+		flushSync();
+		expect(app.speech.audible).toBe(true);
+		expect(audio.volume).toBeCloseTo(0.12);
+		app.speech.stop();
+		flushSync();
+		expect(audio.volume).toBeCloseTo(0.6);
+		app.destroy();
+	});
+
+	it("externalMedia로는 YouTube가 열리지 않고, 기기 동의를 거두면 바로 닫힌다", async () => {
+		const { app, transport } = await openApp();
+		const yt = await transport.commands.musicTrackAddYoutubeV1(`https://youtu.be/${VIDEO}`, null);
+		await app.music.refresh();
+		const bridge = vi.spyOn(transport.commands, "musicYtBridgeUrlV1");
+		await app.change({ externalMedia: true });
+		await app.music.playTrack(yt.id);
+		expect(app.music.statusKind).toBe("yt_consent_required");
+		expect(bridge).not.toHaveBeenCalled();
+		await app.change({ music: { ...app.settings!.music, allowYoutubeEmbed: true } });
+		await app.music.playTrack(yt.id);
+		expect(bridge).toHaveBeenCalledTimes(1);
+		expect(app.music.ytBridgeInfo).not.toBeNull();
+		const close = vi.spyOn(transport.commands, "musicYtCloseV1");
+		await app.change({ music: { ...app.settings!.music, allowYoutubeEmbed: false } });
+		flushSync();
+		expect(app.music.ytBridgeInfo).toBeNull();
+		expect(app.music.ytDockOpen).toBe(false);
+		expect(app.music.statusKind).toBe("yt_consent_required");
+		expect(close).toHaveBeenCalledWith(null);
+		app.destroy();
+	});
+
+	it("위장 모드를 켜면 음악이 바로 멈춘다", async () => {
+		const { app, a } = await openApp();
+		await app.music.playTrack(a.id);
+		await app.changeNotify({ disguiseMode: true });
+		flushSync();
+		expect(FakeAudio.made[0].paused).toBe(true);
+		expect(app.music.current).toBeNull();
+		app.destroy();
+	});
+});
+
+describe("원격 Mode B의 음악 설정은 이 기기에 남는다", () => {
+	const remoteInfo = { mode: "app" as const, hostId: "h", hostName: "PC", hostDeviceId: "d", storyDatabaseId: "db-r", role: "manage" as const, peerKind: "app" as const, restoreGeneration: "1", visibilityEpoch: "1", viewPort: 1 };
+
+	it("불러올 때 이 기기 설정을 덮어 쓰고, 바꾸면 이 기기에 저장하며 실패하면 되돌린다", async () => {
+		const base = createMockTransport();
+		const own = { ...DEFAULT_MUSIC, volume: 33, allowYoutubeEmbed: true };
+		const get = vi.spyOn(base.commands, "musicSettingsGetV1").mockResolvedValue(own);
+		const app = createApp({ ...base, remote: true, remoteInfo });
+		await app.load();
+		expect(get).toHaveBeenCalled();
+		expect(app.settings?.music).toEqual(own);
+		const set = vi.spyOn(base.commands, "musicSettingsSetV1").mockImplementation(async music => ({ ...own, ...music }));
+		const host = vi.spyOn(base.commands, "appSettingsSetV1");
+		await app.change({ music: { ...own, volume: 80 } });
+		expect(set).toHaveBeenCalledWith({ ...own, volume: 80 });
+		expect(host).not.toHaveBeenCalled();
+		expect(app.settings?.music.volume).toBe(80);
+		set.mockRejectedValueOnce({ code: "IO", message: "disk", retryable: false });
+		await app.change({ music: { ...own, volume: 10 } });
+		expect(app.settings?.music.volume).toBe(80);
+		expect(toasts.length).toBeGreaterThan(0);
+		get.mockResolvedValue({ ...own, volume: 44 });
+		app.resyncRemote();
+		await vi.waitFor(() => expect(app.settings?.music.volume).toBe(44));
+		app.destroy();
+	});
+});

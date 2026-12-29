@@ -32,6 +32,7 @@ import { createHostMockHandlers } from "./hostMock";
 import { createPricesMockHandlers } from "./pricesMock";
 import { createScriptsMockHandlers } from "./scriptsMock";
 import { createStage12MockHandlers } from "./stage12Mock";
+import { createMusicMockHandlers } from "./musicMock";
 import { createPhase6MockHandlers, phase6Fixtures } from "./phase6Mock";
 
 export {
@@ -74,6 +75,8 @@ export interface TaskTransport {
 	events: {
 		taskEvent: Pick<typeof events.taskEvent, "listen">;
 		archiveProgressV1?: Pick<typeof events.archiveProgressV1, "listen">;
+		/** The native YouTube player of this device. */
+		musicYtState?: Pick<typeof events.musicYtState, "listen">;
 		storyEvent?: { listen: (cb: (event: { payload: RemoteStoryEvent }) => void) => Promise<() => void> };
 		connectionState?: { listen: (cb: (state: RemoteConnectionState) => void) => Promise<() => void> };
 	};
@@ -302,48 +305,8 @@ export function createMockTransport(initial: MockFixtures = {}) {
 		throw { code: "LINK_NATIVE_REQUIRED", message: "Device Link requires Sandcastle", retryable: false } satisfies IpcErrorV1;
 	};
 	const emptied = new Set<string>();
-	const musicUnavailable = async (): Promise<never> => {
-		throw { code: "MUSIC_PLATFORM_UNSUPPORTED", message: "Music requires a native device", retryable: false };
-	};
 	const mock: typeof commands = {
-		storyActiveBgmV1: async () => ({
-			kind: "disabled",
-			label: null,
-			normalizedLabel: null,
-			trackId: null,
-			playlistId: null,
-			fallback: null,
-			lastSceneUid: null,
-			lastSceneRev: null,
-			visibilityEpoch: "0",
-			restoreGeneration: "0",
-		}),
-		musicLibraryGetV1: async () => ({ version: 1, folders: [], tracks: [], playlists: [], localDefaultOverrides: {}, localCueOverrides: {} }),
-		musicSettingsGetV1: async () => (await mock.appSettingsGetV1()).music,
-		musicSettingsSetV1: async music => (await mock.appSettingsSetV1({ music })).music,
-		musicPickFolderV1: async () => null,
-		musicPickFilesV1: async () => [],
-		musicFolderAddV1: musicUnavailable,
-		musicFolderRemoveV1: musicUnavailable,
-		musicFolderRescanV1: musicUnavailable,
-		musicFolderScanCancelV1: async () => null,
-		musicTrackAddLocalV1: musicUnavailable,
-		musicTrackAddYoutubeV1: musicUnavailable,
-		musicTrackUpdateV1: musicUnavailable,
-		musicTrackRemoveV1: musicUnavailable,
-		musicPlaylistUpsertV1: musicUnavailable,
-		musicPlaylistRemoveV1: musicUnavailable,
-		musicCueOverrideSetV1: musicUnavailable,
-		musicDefaultOverrideSetV1: musicUnavailable,
-		musicPruneMissingV1: musicUnavailable,
-		musicStreamTokenV1: musicUnavailable,
-		musicStreamTokenCheckV1: async () => "expired",
-		musicStreamTokenRevokeV1: async () => null,
-		musicYtBridgeUrlV1: musicUnavailable,
-		musicYtOpenV1: musicUnavailable,
-		musicYtControlV1: musicUnavailable,
-		musicYtCloseV1: async () => null,
-		musicOpenYoutubeExternalV1: musicUnavailable,
+		...createMusicMockHandlers(() => mock),
 		...createActionMockHandlers(requireStoryReady, phase1State, taskBridge),
 		deviceLinkStatusV1: async () => ({
 			running: false, hostName: "Sandcastle", interfaces: [], lastBindAddrs: [],

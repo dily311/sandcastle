@@ -4,11 +4,14 @@ import type {
 	IpcErrorV1,
 	LinkPeerKindV1,
 	LinkRoleV1,
+	MusicSettingsV1_Serialize as MusicSettings,
 	PromptFormatsV1,
 	TaskEventV1_Serialize as TaskEvent,
 	commands as Commands,
 } from "$/lib/bindings";
+import { normalizeMusicSettings, validVideo, youtubeWatchUrl } from "$/app/music";
 import { linkCommandTable } from "$/lib/linkCommandTable";
+import { namespacedKey } from "$/lib/storageNamespace";
 import type { RemoteConnectionState, RemoteSessionInfo, RemoteStoryEvent, TaskTransport } from "./transport";
 
 export type CommandName = keyof typeof linkCommandTable;
@@ -290,6 +293,7 @@ export function createRemoteProxyTransport(
 		commands: commandsProxy,
 		window: localTransport.window,
 		events: {
+			musicYtState: localTransport.events.musicYtState,
 			taskEvent: {
 				listen: async cb => taskEmitter.listen(cb),
 			},
@@ -534,6 +538,45 @@ export function parseSseBuffer(buffer: string): { frames: SseFrame[]; remainder:
 	return { frames, remainder };
 }
 
+const BROWSER_MUSIC_KEY = "sandcastle.musicSettings";
+
+/** A browser never embeds YouTube, so it never holds that consent. */
+const browserMusicOf = (raw: unknown): MusicSettings => ({ ...normalizeMusicSettings(raw), allowYoutubeEmbed: false });
+function readBrowserMusic(): MusicSettings {
+	try {
+		return browserMusicOf(JSON.parse(localStorage.getItem(namespacedKey(BROWSER_MUSIC_KEY)) ?? "null"));
+	} catch {
+		return browserMusicOf(null);
+	}
+}
+
+/**
+ * A browser has no music of its own on the host: nothing of it is sent there. Settings stay in
+ * this browser, and YouTube only opens as a checked outside link.
+ */
+async function browserMusic(name: string, callArgs: unknown[]): Promise<unknown> {
+	if (name === "musicLibraryGetV1") return { version: 1, folders: [], tracks: [], playlists: [], localDefaultOverrides: {}, localCueOverrides: {} };
+	if (name === "musicSettingsGetV1") return readBrowserMusic();
+	if (name === "musicSettingsSetV1") {
+		const next = browserMusicOf({ ...readBrowserMusic(), ...(callArgs[0] as object | undefined) });
+		try {
+			localStorage.setItem(namespacedKey(BROWSER_MUSIC_KEY), JSON.stringify(next));
+		} catch {
+			throw makeIpcError("MUSIC_SETTINGS_UNSAVED", "This browser could not keep the music settings");
+		}
+		return next;
+	}
+	if (name === "musicOpenYoutubeExternalV1") {
+		const [videoId, startSeconds] = callArgs as [unknown, unknown];
+		if (typeof videoId !== "string" || !(startSeconds === null || startSeconds === undefined || typeof startSeconds === "number") || !validVideo(videoId, startSeconds ?? null)) {
+			throw makeIpcError("VALIDATION_ERROR", "Not a YouTube video");
+		}
+		window.open(youtubeWatchUrl(videoId, startSeconds ?? null), "_blank", "noopener,noreferrer");
+		return null;
+	}
+	throw makeIpcError("MUSIC_LOCAL_UNAVAILABLE_IN_BROWSER", "Music of this device is not available in a browser");
+}
+
 export function createRemoteHttpTransport(options: RemoteHttpTransportOptions): TaskTransport {
 	const fetchImpl = options.fetchImpl ?? fetch;
 	const delays = options.reconnectDelaysMs ?? DEFAULT_RECONNECT_DELAYS_MS;
@@ -734,6 +777,7 @@ export function createRemoteHttpTransport(options: RemoteHttpTransportOptions): 
 		// - diagReportFrontendErrorV1 is rate-limited local console logging (no RPC)
 		// - promptFormatsV1 returns standard format strings locally
 		if (entry.policy === "local_on_client" && name !== "htmlViewV1") {
+			if (name.startsWith("music")) return browserMusic(name, callArgs);
 			if (name === "diagHeartbeatV1") return undefined;
 			if (name === "diagReportFrontendErrorV1") {
 				const now = Date.now();

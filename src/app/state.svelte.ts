@@ -31,6 +31,7 @@ import { createProviders } from "./providers.svelte";
 import { createRouter } from "./router.svelte";
 import { lookFrom, wearLook } from "./side/look";
 import { createSpeech } from "./speech.svelte";
+import { createMusic } from "./music.svelte";
 import type { Theme } from "./themes";
 import { createWrites } from "./writes";
 import { createLater } from "./later.svelte";
@@ -72,6 +73,7 @@ const REMOTE_LOCAL_UI_KEYS = new Set([
 	"textFontId",
 	"monoFontId",
 	"reasoning",
+	"music",
 ]);
 
 /** The only settings a remote device may change on its host. */
@@ -133,6 +135,8 @@ export function createApp(transport: TaskTransport) {
 		writes.invalidate();
 		pictures.forget();
 		speech.forget();
+		music.onTurnOver();
+		storyDatabase = null;
 		replaced.clear();
 		unsent.prune(stories.map(s => s.id), restoreGeneration);
 	}
@@ -207,6 +211,7 @@ export function createApp(transport: TaskTransport) {
 
 	function resyncRemote() {
 		void tasks.resync();
+		void readOwnMusic();
 		void readStories();
 		void readCasts();
 		changes++;
@@ -325,6 +330,33 @@ export function createApp(transport: TaskTransport) {
 		},
 		{ epoch: () => personaEpoch, fence },
 	);
+	/** The story database the stories here belong to, which scopes the music this device picked for them. */
+	let storyDatabase: Promise<string | null> | null = null;
+	const music = createMusic({
+		transport,
+		settings: () => settings?.music ?? null,
+		disguised: () => notify?.disguiseMode ?? false,
+		audible: () => speech.audible,
+		fence,
+		personaEpoch: () => personaEpoch,
+		databaseId: storyId =>
+			(storyDatabase ??= transport.remoteInfo
+				? Promise.resolve(transport.remoteInfo.storyDatabaseId)
+				: commands.storyTimelinePageV1({ storyId, limit: 1 }).then(
+						page => page.databaseId,
+						() => (storyDatabase = null),
+					)),
+	});
+	/** Music settings belong to this device, even when the rest comes from a host. */
+	async function readOwnMusic() {
+		if (!transport.remote) return;
+		try {
+			const own = await commands.musicSettingsGetV1();
+			if (!disposed && settings) show({ ...settings, music: own });
+		} catch {
+			// The host's copy stays until the next read.
+		}
+	}
 	async function load() {
 		try {
 			void commands.syncGetStatusV1().then(
@@ -333,8 +365,9 @@ export function createApp(transport: TaskTransport) {
 			);
 			const [storiesAsked, castsAsked, peopleAsked, ask] = [++storiesRead, ++castsRead, ++peopleRead, ++storyAsks];
 			const generation = restoreGeneration;
-			const [saved, notices, ...lists] = await Promise.all([
+			const [saved, ownMusic, notices, ...lists] = await Promise.all([
 				commands.appSettingsGetV1(),
+				transport.remote ? commands.musicSettingsGetV1().catch(() => null) : null,
 				commands.notifyGetSettingsV1(),
 				commands.storyListV1(false),
 				commands.storyListPeopleV1(false),
@@ -348,7 +381,7 @@ export function createApp(transport: TaskTransport) {
 			settlePeople(peopleAsked, peopleGeneration, lists[1]);
 			if (castsAsked === castsRead) casts = new Map(lists[2].map(c => [c.storyId, c.personIds]));
 			notify = notices;
-			show(saved);
+			show(ownMusic ? { ...saved, music: ownMusic } : saved);
 			void fonts.apply(saved);
 			void library.load().then(() => setOwnThemes(library.all("theme")), () => {});
 			loaded = true;
@@ -370,6 +403,7 @@ export function createApp(transport: TaskTransport) {
 		library,
 		marks: createMarks(commands, fence),
 		speech,
+		music,
 		/** Goes up whenever who may see what changes. Answers asked for before are not shown. */
 		get personaEpoch() {
 			return personaEpoch;
@@ -1041,11 +1075,21 @@ export function createApp(transport: TaskTransport) {
 		found: () => void (sought = null),
 		person: (id: string | null) => people.find(p => p.id === id),
 		/** Shows the choice at once and takes it back if it cannot be saved. */
-		async change(patch: Partial<Pick<Settings, "theme" | "themePicture" | "disguiseTheme" | "textLook" | "messageLook" | "colorMode" | "language" | "defaultProfileId" | "defaultPersonaId" | "media" | "memoryAutoExtract" | "memoryExtractEvery" | "memoryModel" | "chapterRecent" | "storyCards" | "externalMedia" | "statusPlace" | "noticePlace" | "windowFrame" | "reasoning" | "appFontId" | "textFontId" | "monoFontId" | "deletePermanently">>) {
+		async change(patch: Partial<Pick<Settings, "theme" | "themePicture" | "disguiseTheme" | "textLook" | "messageLook" | "colorMode" | "language" | "defaultProfileId" | "defaultPersonaId" | "media" | "memoryAutoExtract" | "memoryExtractEvery" | "memoryModel" | "chapterRecent" | "storyCards" | "externalMedia" | "statusPlace" | "noticePlace" | "windowFrame" | "reasoning" | "appFontId" | "textFontId" | "monoFontId" | "deletePermanently" | "music">>) {
 			if (!settings) return;
 			const before = settings;
 			show({ ...settings, ...patch });
 			if (transport.remote) {
+				if (patch.music) {
+					try {
+						const own = await commands.musicSettingsSetV1(patch.music);
+						if (settings) show({ ...settings, music: own });
+					} catch (error) {
+						show(before);
+						showError(t("error.save"), error);
+						return;
+					}
+				}
 				const remoteEntries = Object.entries(patch).filter(([key]) => !REMOTE_LOCAL_UI_KEYS.has(key));
 				if (!remoteEntries.length) {
 					void fonts.apply(settings);
@@ -1135,6 +1179,7 @@ export function createApp(transport: TaskTransport) {
 			stopConnectionState = undefined;
 			later.destroy();
 			this.speech.stop();
+			music.destroy();
 			tasks.destroy();
 			router.destroy();
 			layout.destroy();

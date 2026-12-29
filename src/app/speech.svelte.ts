@@ -19,6 +19,8 @@ const NOWHERE: Visibility = { epoch: () => 0, fence: () => ({ expectedVisibility
 /** Playback belongs to an entry. Sound belongs to its text and voice, and to the room it was said in for those who were there. */
 export function createSpeech(commands: typeof Commands, voiceKey: (personId: string | null) => unknown = () => null, visibility: Visibility = NOWHERE) {
 	let speaking = $state<string | null>(null);
+	/** Sound is coming out now, not while it is being fetched or made ready. */
+	let audible = $state(false);
 	let audio: HTMLAudioElement | null = null;
 	let url: string | null = null;
 	let turn = 0;
@@ -28,13 +30,14 @@ export function createSpeech(commands: typeof Commands, voiceKey: (personId: str
 	function stop() {
 		turn++;
 		if (audio) {
-			audio.onended = audio.onerror = null;
+			audio.onended = audio.onerror = audio.onplaying = audio.onpause = null;
 			audio.pause();
 			audio = null;
 		}
 		if (url) URL.revokeObjectURL(url);
 		url = null;
 		speaking = null;
+		audible = false;
 	}
 
 	async function sound(text: string, personId: string | null, place: SpeechPlace) {
@@ -61,6 +64,9 @@ export function createSpeech(commands: typeof Commands, voiceKey: (personId: str
 		get speaking() {
 			return speaking;
 		},
+		get audible() {
+			return audible;
+		},
 		stop,
 		/** Who may see what changed: nothing said before is played or kept. */
 		forget() {
@@ -78,10 +84,13 @@ export function createSpeech(commands: typeof Commands, voiceKey: (personId: str
 				if (turn !== current) return;
 				if (epoch !== visibility.epoch()) return stop();
 				url = URL.createObjectURL(blob);
-				audio = new Audio(url);
-				audio.onended = audio.onerror = stop;
+				const own = (audio = new Audio(url));
+				own.onended = own.onerror = stop;
+				own.onplaying = () => void (audible = audio === own);
+				own.onpause = () => void (audio === own && (audible = false));
 				if (epoch !== visibility.epoch()) return stop();
-				await audio.play();
+				await own.play();
+				if (turn === current && audio === own) audible = true;
 			} catch (error) {
 				if (turn !== current) return;
 				stop();

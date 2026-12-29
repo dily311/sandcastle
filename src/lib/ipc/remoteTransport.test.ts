@@ -707,3 +707,96 @@ describe("browser logout (P1-3)", () => {
 		expect(mounted).toEqual([]);
 	});
 });
+
+describe("Browser Mode B music stays in the browser (0 RPC)", () => {
+	const VIDEO = "dQw4w9WgXcQ";
+	const args: Record<string, unknown[]> = {
+		musicLibraryGetV1: [],
+		musicSettingsGetV1: [],
+		musicSettingsSetV1: [{ volume: 30 }],
+		musicPickFolderV1: [true],
+		musicPickFilesV1: [],
+		musicFolderAddV1: ["C:\\Music", true],
+		musicFolderRemoveV1: ["f-1"],
+		musicFolderRescanV1: ["f-1"],
+		musicFolderScanCancelV1: ["f-1"],
+		musicTrackAddLocalV1: ["C:\\Music\\a.mp3"],
+		musicTrackAddYoutubeV1: [`https://youtu.be/${VIDEO}`, null],
+		musicTrackUpdateV1: ["t-1", "a", "", []],
+		musicTrackRemoveV1: ["t-1"],
+		musicPlaylistUpsertV1: [null, "list", []],
+		musicPlaylistRemoveV1: ["p-1"],
+		musicCueOverrideSetV1: ["db", "s", "rain", null],
+		musicDefaultOverrideSetV1: ["db", "s", null],
+		musicPruneMissingV1: [],
+		musicStreamTokenV1: ["t-1"],
+		musicStreamTokenCheckV1: ["tok"],
+		musicStreamTokenRevokeV1: ["tok"],
+		musicYtBridgeUrlV1: [],
+		musicYtOpenV1: [{ videoId: VIDEO, startSeconds: null, autoplay: true, volume: 50, muted: false, loopTrack: false, playGen: 1, bounds: { x: 0, y: 0, width: 256, height: 200 } }],
+		musicYtControlV1: [{ action: { kind: "play" }, playGen: 1 }],
+		musicYtCloseV1: [null],
+		musicOpenYoutubeExternalV1: [VIDEO, 30],
+	};
+	const answered = new Set(["musicLibraryGetV1", "musicSettingsGetV1", "musicSettingsSetV1", "musicOpenYoutubeExternalV1"]);
+
+	beforeEach(() => {
+		localStorage.clear();
+		setStorageNamespace(storageNamespaceForRemote("db-browser-music"));
+		writeStoredBrowserCsrf(null);
+	});
+	afterEach(() => {
+		setStorageNamespace("");
+		vi.restoreAllMocks();
+	});
+
+	function browser() {
+		const fetchImpl = vi.fn(async () => new Response("{}", { status: 200 })) as unknown as typeof fetch;
+		const transport = createRemoteHttpTransport({ remoteInfo: makeRemoteInfo({ mode: "browser", peerKind: "browser" }), fetchImpl, autoConnectStream: false });
+		return { fetchImpl, transport };
+	}
+
+	it("covers every one of the 26 local music commands", () => {
+		const local = Object.entries(linkCommandTable).filter(([name, e]) => name.startsWith("music") && e.policy === "local_on_client").map(([name]) => name);
+		expect(local).toHaveLength(26);
+		expect(local.sort()).toEqual(Object.keys(args).sort());
+	});
+
+	it.each(Object.keys(args))("%s never sends an HTTP request to the host", async name => {
+		const { fetchImpl, transport } = browser();
+		const open = vi.spyOn(window, "open").mockReturnValue(null);
+		const call = (transport.commands as unknown as Record<string, (...a: unknown[]) => Promise<unknown>>)[name](...args[name]);
+		if (answered.has(name)) await expect(call).resolves.toBeDefined();
+		else await expect(call).rejects.toMatchObject({ code: "MUSIC_LOCAL_UNAVAILABLE_IN_BROWSER" });
+		expect(fetchImpl).not.toHaveBeenCalled();
+		if (name === "musicOpenYoutubeExternalV1") expect(open).toHaveBeenCalledWith(`https://www.youtube.com/watch?v=${VIDEO}&t=30s`, "_blank", "noopener,noreferrer");
+		transport.dispose?.();
+	});
+
+	it("shows an empty library and keeps music settings in this browser, without the YouTube consent", async () => {
+		const { fetchImpl, transport } = browser();
+		expect(await transport.commands.musicLibraryGetV1()).toEqual({ version: 1, folders: [], tracks: [], playlists: [], localDefaultOverrides: {}, localCueOverrides: {} });
+		expect(await transport.commands.musicSettingsGetV1()).toMatchObject({ volume: 60, allowYoutubeEmbed: false, fadeMs: 800 });
+		const saved = await transport.commands.musicSettingsSetV1({ volume: 250, muted: true, allowYoutubeEmbed: true, onLeaveStory: "keep" });
+		expect(saved).toMatchObject({ volume: 100, muted: true, allowYoutubeEmbed: false, onLeaveStory: "keep" });
+		expect(JSON.parse(localStorage.getItem(namespacedKey("sandcastle.musicSettings"))!)).toEqual(saved);
+		expect(localStorage.getItem("sandcastle.musicSettings")).toBeNull();
+		transport.dispose?.();
+		const again = browser();
+		expect(await again.transport.commands.musicSettingsGetV1()).toEqual(saved);
+		expect(fetchImpl).not.toHaveBeenCalled();
+		expect(again.fetchImpl).not.toHaveBeenCalled();
+		again.transport.dispose?.();
+	});
+
+	it("opens only checked YouTube ids outside", async () => {
+		const { fetchImpl, transport } = browser();
+		const open = vi.spyOn(window, "open").mockReturnValue(null);
+		for (const [id, start] of [["short", null], [VIDEO, 86401], ["javascript:x", null]] as const) {
+			await expect(transport.commands.musicOpenYoutubeExternalV1(id, start)).rejects.toMatchObject({ code: "VALIDATION_ERROR" });
+		}
+		expect(open).not.toHaveBeenCalled();
+		expect(fetchImpl).not.toHaveBeenCalled();
+		transport.dispose?.();
+	});
+});
