@@ -108,6 +108,16 @@ fn asset(app: Option<tauri::AppHandle>, name: &str) -> Option<(Vec<u8>, String)>
     Some((asset.bytes, asset.mime_type))
 }
 
+const LINK_META: &str = r#"<meta name="sandcastle-link" content="v1">"#;
+
+fn inject_link_meta(html: &str) -> String {
+    if html.contains("<head>") {
+        html.replacen("<head>", &format!("<head>{LINK_META}"), 1)
+    } else {
+        format!("{LINK_META}{html}")
+    }
+}
+
 pub(super) async fn spa(State(shared): State<SharedHost>, req: Request) -> Response {
     let headers = req.headers();
     if single(headers, "sec-fetch-site") == Some("cross-site") && single(headers, "sec-fetch-mode") != Some("navigate") {
@@ -136,8 +146,22 @@ pub(super) async fn spa(State(shared): State<SharedHost>, req: Request) -> Respo
         let Ok(html) = String::from_utf8(body) else {
             return StatusCode::INTERNAL_SERVER_ERROR.into_response();
         };
-        body = html.replacen("<head>", r#"<head><meta name="sandcastle-link" content="v1">"#, 1).into_bytes();
+        body = inject_link_meta(&html).into_bytes();
     }
     let csp=format!("default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' data: blob:; font-src 'self' data: blob:; connect-src 'self'; frame-src {view}; frame-ancestors 'none'; object-src 'none'; base-uri 'self'; form-action 'none'");
     ([(header::CONTENT_TYPE, mime), (header::CONTENT_SECURITY_POLICY, csp)], body).into_response()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn link_meta_is_injected_with_or_without_head() {
+        assert_eq!(inject_link_meta(""), LINK_META);
+        assert_eq!(
+            inject_link_meta("<!doctype html><html><head><title>x</title></head></html>"),
+            format!("<!doctype html><html><head>{LINK_META}<title>x</title></head></html>")
+        );
+    }
 }
