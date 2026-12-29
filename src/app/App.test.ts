@@ -2051,7 +2051,7 @@ describe("앱 뼈대", () => {
 			await nav();
 			const page = within(screen.getByRole("main"));
 			const toc = within(await page.findByRole("navigation", { name: "목차" }));
-			expect(toc.getAllByRole("button").map(b => b.querySelector("span")?.textContent)).toEqual(expect.arrayContaining(["소개", "말투", "대화", "통계"]));
+			expect(toc.getAllByRole("button").map(b => b.querySelector("span")?.textContent)).toEqual(["소개", "말투"]);
 			expect(page.getAllByText("등대 우체국 직원").length).toBeGreaterThan(1);
 			expect(within(page.getByRole("list", { name: "태그" })).getByText("섬")).toBeInTheDocument();
 			expect(page.queryByRole("button", { name: "문자 보내기" })).toBeNull();
