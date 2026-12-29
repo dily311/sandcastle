@@ -58,6 +58,18 @@ pub(crate) fn hidden_spans(body: &str, history: bool) -> Vec<Range<usize>> {
             i += 1;
             continue;
         }
+        if crate::bgm::is_bgm_head(rest) {
+            match crate::bgm::bgm_tag_at(body, i) {
+                Some(tag) => {
+                    if stack.is_empty() {
+                        ranges.push(i..tag.end);
+                    }
+                    i = tag.end;
+                }
+                None => i += 1,
+            }
+            continue;
+        }
         let head = &rest[1..];
         let closing = head.starts_with('/');
         let head = head.strip_prefix('/').unwrap_or(head);

@@ -231,7 +231,7 @@ pub fn mime(name: &str) -> Option<&'static str> {
         _ => return None,
     })
 }
-fn valid_video(id: &str, start: Option<u32>) -> bool {
+pub(crate) fn valid_video(id: &str, start: Option<u32>) -> bool {
     id.len() == 11 && id.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_')) && start.unwrap_or(0) <= 86400
 }
 pub fn external_url(id: &str, start: Option<u32>) -> Result<String> {

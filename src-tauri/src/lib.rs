@@ -30,6 +30,7 @@ mod script_runtime;
 mod scripts_tests;
 #[cfg(feature = "phase0-fault-inject")]
 mod soak_driver;
+mod story_bgm;
 mod story_store;
 mod tavern_io;
 mod variables;

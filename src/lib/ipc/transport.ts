@@ -306,6 +306,18 @@ export function createMockTransport(initial: MockFixtures = {}) {
 		throw { code: "MUSIC_PLATFORM_UNSUPPORTED", message: "Music requires a native device", retryable: false };
 	};
 	const mock: typeof commands = {
+		storyActiveBgmV1: async () => ({
+			kind: "disabled",
+			label: null,
+			normalizedLabel: null,
+			trackId: null,
+			playlistId: null,
+			fallback: null,
+			lastSceneUid: null,
+			lastSceneRev: null,
+			visibilityEpoch: "0",
+			restoreGeneration: "0",
+		}),
 		musicLibraryGetV1: async () => ({ version: 1, folders: [], tracks: [], playlists: [], localDefaultOverrides: {}, localCueOverrides: {} }),
 		musicSettingsGetV1: async () => (await mock.appSettingsGetV1()).music,
 		musicSettingsSetV1: async music => (await mock.appSettingsSetV1({ music })).music,

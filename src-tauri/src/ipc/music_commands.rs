@@ -1,6 +1,6 @@
 use super::{
     music_contract::*,
-    phase1_commands::{error, invalid},
+    phase1_commands::{error, invalid, ready, required, track},
     IpcErrorV1,
 };
 use crate::{app_settings::AppSettingsPatchV1, music, AppState};
@@ -15,6 +15,32 @@ async fn run<T: Send + 'static>(state: &AppState, task: impl FnOnce(&music::Musi
         .await
         .map_err(|_| error("MUSIC_IO_ERROR"))?
         .map_err(error)
+}
+
+/// What should play in the story now, worked out from all of its scene.
+#[tauri::command]
+#[specta::specta]
+pub async fn story_active_bgm_v1(
+    state: State<'_, AppState>,
+    story_id: String,
+    expected_visibility_epoch: Option<String>,
+    expected_restore_generation: Option<String>,
+) -> Result<StoryActiveBgmResultV1, IpcErrorV1> {
+    let story = required(story_id)?;
+    let fence = super::fence(expected_visibility_epoch, expected_restore_generation)?;
+    let key = story.clone();
+    let active = ready(&state)?
+        .db
+        .execute_read(move |tx| crate::story_bgm::resolve_active_bgm(tx, &key, fence))
+        .await
+        .map_err(|e| track(&state, e))?;
+    if active.invalid {
+        state
+            .lifecycle
+            .logger
+            .warn("story_bgm", format!("story {story} has a bgm setting that is not valid; music stays off"));
+    }
+    Ok(active.into())
 }
 
 #[tauri::command]

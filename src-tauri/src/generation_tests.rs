@@ -1,4 +1,6 @@
 use super::*;
+#[path = "generation_bgm_tests.rs"]
+mod bgm;
 #[path = "generation_caching_tests.rs"]
 mod caching;
 #[path = "generation_guidance_tests.rs"]
@@ -516,6 +518,7 @@ impl TaskExecutor for CrashWindow {
                             making: Making::default(),
                             amount: 1,
                             usage: None,
+                            prompts: Default::default(),
                         },
                         None,
                         &memory_core::MemoryMutationHook,

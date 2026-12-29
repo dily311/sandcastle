@@ -23,6 +23,8 @@ pub struct UtilityPromptsV1 {
     pub recall: String,
     /// Lets the reply record or close short-term notes via `<note ...>...</note>`.
     pub notes: String,
+    /// `{{bgm}}` becomes the scenes with music of the story, one `label: mood` per line. Used in scenes while auto switching is on.
+    pub bgm: String,
     pub proactive_dm: String,
     pub handoff_recap: String,
     pub ghostwrite: String,
@@ -70,6 +72,7 @@ impl Default for UtilityPromptsV1 {
             memory_query: "You help find old memories, which are written in English. Read the latest entries and list up to 20 English search words for the past events, places, objects, and people that the last one may be about. Use the earlier entries only to understand what it refers to. Include synonyms and other forms of a word (lend, lent, borrow), and spell names and place names exactly as they are written. Answer only with the words, separated by commas.".into(),
             recall: "When asked about something from the past that is not in the conversation or Memory above, never invent an answer. Hesitate naturally in character and end the reply with one block: <recall>search words in English and in the story's language</recall> (at most 200 characters; English words search memories and story-language words search earlier dialogue). Leave <recall> out when the answer is already above or no lookup is needed.".into(),
             notes: "When this reply introduces, updates, or finishes an important short-term fact, goal, unspoken intent, or rule that must not be forgotten once it scrolls away, you may end the reply with at most 2 tags (up to 200 characters each): <note kind=\"turn\" key=\"short_key\">concise English note keeping proper nouns in their original script</note> (kind: turn, goal, intent, or rule), or <note key=\"short_key\" done /> when an existing note under Notes above is finished. Ground notes strictly in the conversation and Memory, never repeat unchanged notes already listed under Notes, and trust the raw dialogue over older notes whenever they conflict. Leave <note> out when nothing new needs to be noted.".into(),
+            bgm: "Background music follows the mood of this story. These scenes have music, one per line as label: mood.\n{{bgm}}\nWhen the mood of the scene clearly turns into one of them, end the reply with one tag: <bgm>label</bgm>, using an exact label from the list. Write <bgm>off</bgm> only when the music should stop. Leave the tag out while the mood stays the same, never invent labels, and never mention the music in the story.".into(),
             proactive_dm: "Send a natural, in-character proactive check-in message consistent with the character's current routine and recent shared memories.".into(),
             handoff_recap: "Summarize the recent phone conversation concisely so the scene transition feels seamless.".into(),
             ghostwrite: "Write the next reply strictly from the user persona's point of view, matching the user's established voice and current scene context. Output only the reply text.".into(),
@@ -98,7 +101,7 @@ impl Default for UtilityPromptsV1 {
 }
 
 /// Instructions that go into a reply. The others are the whole request, so nothing would be left without them.
-pub const SWITCHED: [&str; 17] = [
+pub const SWITCHED: [&str; 18] = [
     "variables",
     "cards",
     "stickers",
@@ -116,6 +119,7 @@ pub const SWITCHED: [&str; 17] = [
     "regenerateReply",
     "recall",
     "notes",
+    "bgm",
 ];
 impl UtilityPromptsV1 {
     fn map(&self, change: impl Fn(&str, &mut Value)) -> serde_json::Result<Self> {
@@ -516,6 +520,7 @@ pub struct UtilityPromptsPatchV1 {
     pub memory_query: Option<String>,
     pub recall: Option<String>,
     pub notes: Option<String>,
+    pub bgm: Option<String>,
     pub proactive_dm: Option<String>,
     pub handoff_recap: Option<String>,
     pub ghostwrite: Option<String>,

@@ -382,6 +382,8 @@ struct GenerationSnapshot {
     library_fingerprint: [u8; 32],
     memory_fingerprint: [u8; 32],
     handoff_digest: [u8; 32],
+    /// What the model was told about music. None when it was told nothing.
+    bgm_prompt_fingerprint: Option<String>,
     diag: p::CacheDiagnostics,
 }
 /// The part of a prompt that is the story so far.
@@ -474,7 +476,8 @@ fn effective_viewers(tx: &Tx<'_>, spec: &GenerateTaskSpecV1) -> s::Result<Vec<St
 }
 
 impl GenerationSnapshot {
-    fn conflict(&self, tx: &Tx<'_>) -> s::Result<(Option<&'static str>, i64)> {
+    /// Every reply that is kept was written in the story itself, so music is told as there.
+    fn conflict(&self, tx: &Tx<'_>, prompts: &crate::app_settings::UtilityPromptsV1) -> s::Result<(Option<&'static str>, i64)> {
         let id = &self.spec.story_id;
         let Some(meta) = s::raw_story_meta(tx, id)?.filter(|m| m.deleted_at.is_none() && !m.purged) else {
             return Ok((Some("story_deleted"), self.latest_channel_seq));
@@ -494,6 +497,8 @@ impl GenerationSnapshot {
             Some("handoff_changed")
         } else if memories(tx, &self.spec, &self.viewers)?.1 != self.memory_fingerprint {
             Some("memory_changed")
+        } else if prompt::bgm_fingerprint(tx, &self.spec, prompts)? != self.bgm_prompt_fingerprint {
+            Some("bgm_changed")
         } else {
             None
         };
@@ -515,6 +520,7 @@ impl GenerationSnapshot {
             amount,
             usage,
             dispatches,
+            prompts,
         } = completion;
         let mut authorized = vec![];
         // Nobody is there to hold the phone when a narrator writes.
@@ -530,7 +536,7 @@ impl GenerationSnapshot {
                 authorized.push(d)
             }
         }
-        let (conflict, seq) = self.conflict(tx)?;
+        let (conflict, seq) = self.conflict(tx, &prompts)?;
         BudgetLedger::finish_with_usage(tx, &format!("attempt:{attempt}"), "settled", Some(amount), usage.as_ref(), Utc::now()).map_err(provider_error)?;
         self.diag.actual_cached_tokens = usage.and_then(|u| u.cached_tokens);
         self.diag.cache_write_tokens = usage.and_then(|u| u.cache_write_tokens);
@@ -608,6 +614,8 @@ struct Completion {
     making: Making,
     amount: i64,
     usage: Option<p::Usage>,
+    /// The app-wide instructions as they are when the reply is kept.
+    prompts: crate::app_settings::UtilityPromptsV1,
 }
 struct GenerateTaskExecutor(StoryStore);
 #[async_trait::async_trait]
@@ -779,6 +787,7 @@ impl GenerateTaskExecutor {
             making,
             amount,
             usage,
+            prompts: store.settings.get().utility_prompts,
         };
         let auto_story = snapshot.spec.story_id.clone();
         let auto_channel = snapshot.spec.channel.clone();
@@ -958,6 +967,16 @@ async fn dispatch_scripts(store: &StoryStore, prepared: &mut Prepared, attempt: 
     result
 }
 
+/// Whether `after` in place of `before` gives the story something: more to read, or for a
+/// continuation, `added` changing values. Tags alone, like `<bgm>off</bgm>`, give nothing, so such
+/// a reply is never kept and never changes the music.
+pub(crate) fn worth_keeping(before: Option<&str>, after: &str, added: &str) -> bool {
+    let shown = |text: &str| tavern::strip_variables(text).trim().to_owned();
+    let (was, now) = (shown(before.unwrap_or_default()), shown(after));
+    let reads = !now.is_empty() && !was.starts_with(&now);
+    reads || (before.is_some() && !tavern::variable_changes(added).is_empty() && tavern::bgm_directives(added).is_empty())
+}
+
 /// The raw reply as it stands, for keeping a try that stops: nothing taken out but private dispatches.
 #[derive(Clone)]
 struct Partial {
@@ -1046,7 +1065,7 @@ async fn generate_once(
         chunks = chunks.saturating_add(1);
         if last.is_none_or(|t: std::time::Instant| t.elapsed().as_millis() >= 50) {
             let thought = ending(&filter.thought()).to_owned();
-            let shown = tavern::strip_variables(filter.visible());
+            let shown = tavern::strip_variables_with(filter.visible(), true);
             if !shown.is_empty() {
                 written.send_replace(shown.clone());
             }
@@ -1110,7 +1129,14 @@ async fn generate_once(
         (text, vec![])
     };
     let visible_text = tavern::strip_variables(&text);
-    if previous.is_none() && !text.trim().is_empty() && visible_text.trim().is_empty() && dispatches.is_empty() {
+    let gained = match previous {
+        Some(prev) => {
+            let kept = prev.get(..prev.len().saturating_sub(trim_prev_bytes)).unwrap_or(prev);
+            worth_keeping(Some(prev), &tavern::concat_continuation(kept, &text), &text)
+        }
+        None => worth_keeping(None, &text, &text),
+    };
+    if !text.trim().is_empty() && !gained && dispatches.is_empty() {
         if !thought.is_empty() {
             return Ok(unanswered(thought).await);
         }

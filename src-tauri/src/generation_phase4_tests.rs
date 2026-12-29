@@ -483,7 +483,7 @@ async fn authenticated_listeners_singleton_groups_and_conflicts() {
             dm.audience_ids = vec!["m".into()];
             dm.actor_id = None;
             s::append_event(tx, dm)?;
-            assert_eq!(prepared.snapshot.conflict(tx)?.0, Some("speaker_other_channel_advanced"));
+            assert_eq!(prepared.snapshot.conflict(tx, &Default::default())?.0, Some("speaker_other_channel_advanced"));
             Ok(())
         })
         .await

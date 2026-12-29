@@ -452,7 +452,14 @@ async fn fingerprints_are_content_based_and_branch_local() {
     ] {
         let snap = prepare(&env.store, spec.clone()).await.unwrap().snapshot;
         env.sql(stmt).await;
-        assert_eq!(env.store.db.execute_read(move |tx| Ok(snap.conflict(tx)?.0)).await.unwrap(), want);
+        assert_eq!(
+            env.store
+                .db
+                .execute_read(move |tx| Ok(snap.conflict(tx, &Default::default())?.0))
+                .await
+                .unwrap(),
+            want
+        );
     }
     env.close().await;
 }

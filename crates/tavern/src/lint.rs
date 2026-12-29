@@ -182,11 +182,21 @@ pub fn tidy(text: &str) -> String {
         })
         .collect()
 }
+/// The last `<bgm>` is still waiting for its `</bgm>`, close enough to get one.
+fn open_bgm(lower: &str) -> bool {
+    let Some(at) = lower.rfind("<bgm") else {
+        return false;
+    };
+    crate::bgm::is_bgm_head(&lower[at..])
+        && lower.rfind("</bgm") < Some(at)
+        && crate::bgm::may_become_bgm(lower, at)
+}
 fn open_boundary(text: &str) -> bool {
     let lower = text.to_ascii_lowercase();
     if lower.rfind('<') > lower.rfind('>')
         || lower.rfind("{{") > lower.rfind("}}")
         || lower.rfind("<updatevar") > lower.rfind("</updatevar>")
+        || open_bgm(&lower)
     {
         return true;
     }
@@ -266,4 +276,38 @@ pub fn lint_assistant_response(
         ctx,
         is_edit,
     )
+}
+
+#[cfg(test)]
+mod bgm_boundary_tests {
+    use super::*;
+
+    #[test]
+    fn a_continuation_joins_an_open_bgm_tag_directly() {
+        assert!(open_boundary("비가 왔다. <bgm>비 오는"));
+        assert!(open_boundary("비가 왔다. <BGM>rain"));
+        assert!(open_boundary("비가 왔다. <bgm>rain</bgm> 또 <bgm>calm"));
+        assert!(!open_boundary("비가 왔다. <bgm>rain</bgm>"));
+        assert!(!open_boundary("그는 <bgmx>라고 썼다"));
+        let stray = format!("그는 <bgm> 태그를 말했다. {}", "이야기 ".repeat(60));
+        assert!(!open_boundary(&stray));
+        assert_eq!(
+            concat_continuation("비가 왔다. <bgm>rain", "y night</bgm>"),
+            "비가 왔다. <bgm>rainy night</bgm>"
+        );
+        assert_eq!(
+            concat_continuation("비가 왔다. <bgm>rain</bgm>", "Then"),
+            "비가 왔다. <bgm>rain</bgm> Then"
+        );
+        let lint = lint_reply_preserving_open_boundary(
+            "말했다. <bgm>rain ",
+            &[],
+            &RegexContext {
+                character: "a",
+                user: "b",
+                depth: 0,
+            },
+        );
+        assert_eq!(lint.text, "말했다. <bgm>rain ");
+    }
 }

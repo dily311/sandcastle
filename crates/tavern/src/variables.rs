@@ -22,7 +22,7 @@ pub const MAX_TRIM_STRING_BYTES: usize = 128;
 const OPEN: &str = "<updatevar";
 const CLOSE: &str = "</updatevar>";
 pub const MAX_RECALL_CHARS: usize = 200;
-const HIDDEN_TAGS: [&str; 3] = ["updatevar", "recall", "note"];
+const HIDDEN_TAGS: [&str; 4] = ["updatevar", "recall", "note", "bgm"];
 
 fn hidden_tag_head(rest: &str) -> Option<(&'static str, usize)> {
     let after_lt = rest.strip_prefix('<')?;
@@ -43,7 +43,7 @@ fn hidden_tag_head(rest: &str) -> Option<(&'static str, usize)> {
     None
 }
 
-fn partial_hidden_tag_tail(rest: &str) -> bool {
+fn partial_hidden_tag_tail(rest: &str, streaming: bool) -> bool {
     let Some(after_lt) = rest.strip_prefix('<') else {
         return false;
     };
@@ -51,7 +51,8 @@ fn partial_hidden_tag_tail(rest: &str) -> bool {
     if after_lt.is_empty() {
         return true;
     }
-    HIDDEN_TAGS.iter().any(|tag| {
+    let mut tags = HIDDEN_TAGS.iter().filter(|tag| streaming || **tag != "bgm");
+    tags.any(|tag| {
         if after_lt.len() < tag.len() {
             tag[..after_lt.len()].eq_ignore_ascii_case(after_lt)
         } else {
@@ -451,8 +452,29 @@ pub fn variable_change_spans(body: &str) -> Vec<SpannedChange> {
 }
 
 /// The message as people and later prompts should see it. Drops an unfinished tag too, so it
-/// also fits text that is still streaming.
+/// also fits text that is still streaming, except `<bgm>`, which hides only when complete.
 pub fn strip_variables(body: &str) -> String {
+    strip_variables_with(body, false)
+}
+
+/// `streaming` also hides a `<bgm` at the end that may still become a complete tag.
+pub fn strip_variables_with(body: &str, streaming: bool) -> String {
+    let (out, changed) = scan_hidden(body, streaming, |_| {});
+    let clean = take_macros(&out, |_, _, _, _| {});
+    if changed {
+        clean.trim_end().to_owned()
+    } else {
+        clean
+    }
+}
+
+/// The text outside hidden tags, and whether any was left out. `bgm` gets the inside of each
+/// complete `<bgm>` tag outside the other hidden tags.
+pub(crate) fn scan_hidden(
+    body: &str,
+    streaming: bool,
+    mut bgm: impl FnMut(std::ops::Range<usize>),
+) -> (String, bool) {
     let mut out = String::with_capacity(body.len());
     let mut i = 0;
     let mut changed = false;
@@ -463,6 +485,26 @@ pub fn strip_variables(body: &str) -> String {
             break;
         };
         let from_lt = &rest[lt..];
+        if let Some(("bgm", _)) = hidden_tag_head(from_lt) {
+            let at = i + lt;
+            if let Some(tag) = crate::bgm::bgm_tag_at(body, at) {
+                changed = true;
+                out.push_str(rest[..lt].trim_end_matches([' ', '\t']));
+                if let Some(inner) = tag.inner {
+                    bgm(inner);
+                }
+                i = tag.end;
+                continue;
+            }
+            if streaming && crate::bgm::may_become_bgm(body, at) {
+                changed = true;
+                out.push_str(rest[..lt].trim_end_matches([' ', '\t']));
+                break;
+            }
+            out.push_str(&rest[..=lt]);
+            i += lt + 1;
+            continue;
+        }
         if let Some((tag, head_len)) = hidden_tag_head(from_lt) {
             changed = true;
             out.push_str(rest[..lt].trim_end_matches([' ', '\t']));
@@ -500,7 +542,7 @@ pub fn strip_variables(body: &str) -> String {
             i = closed.unwrap_or(body.len());
             continue;
         }
-        if partial_hidden_tag_tail(from_lt) && !from_lt.contains('>') {
+        if partial_hidden_tag_tail(from_lt, streaming) && !from_lt.contains('>') {
             changed = true;
             out.push_str(rest[..lt].trim_end_matches([' ', '\t']));
             break;
@@ -508,12 +550,7 @@ pub fn strip_variables(body: &str) -> String {
         out.push_str(&rest[..=lt]);
         i += lt + 1;
     }
-    let clean = take_macros(&out, |_, _, _, _| {});
-    if changed {
-        clean.trim_end().to_owned()
-    } else {
-        clean
-    }
+    (out, changed)
 }
 
 #[derive(Debug, Clone, PartialEq)]

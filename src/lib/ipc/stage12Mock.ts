@@ -71,6 +71,7 @@ const defaultUtilityPrompts = () => ({
 	memoryCompress: "Summarize the event span chronologically while preserving witness boundaries.",
 	recall: "Hesitate naturally and end with <recall>search words</recall> when unsure of the past.",
 	notes: "End with at most 2 <note kind=\"turn\" key=\"key\">note</note> tags when important context changes.",
+	bgm: "Scenes with music:\n{{bgm}}\nEnd with <bgm>label</bgm> when the mood turns into one of them.",
 	proactiveDm: "Send a natural in-character proactive check-in message.",
 	author: "You are the author.",
 	speakers: "Write [Name|mood]: words.",

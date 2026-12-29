@@ -427,6 +427,7 @@ impl GenerateActionExecutor {
         let auto_channel = spec.channel.clone();
         let hook = store.hook.clone();
         let snapshot = prepared.snapshot;
+        let prompts = store.settings.get().utility_prompts;
         let outcome = Outcome {
             group,
             task: task.id.clone(),
@@ -442,7 +443,7 @@ impl GenerateActionExecutor {
             .execute_control_write(move |tx| {
                 BudgetLedger::finish_with_usage(tx, &key, "settled", Some(amount), outcome.usage.as_ref(), Utc::now()).map_err(provider_error)?;
                 match binding {
-                    Some(binding) => keep_reply(tx, hook.as_ref(), &spec, snapshot, fence, binding, outcome, reply_scripts),
+                    Some(binding) => keep_reply(tx, hook.as_ref(), &spec, snapshot, &prompts, fence, binding, outcome, reply_scripts),
                     None => keep_draft(tx, &spec, outcome),
                 }
             })
@@ -506,6 +507,7 @@ fn keep_reply(
     hook: &dyn s::EventMutationHook,
     spec: &GenerateActionInputV1,
     snapshot: GenerationSnapshot,
+    prompts: &crate::app_settings::UtilityPromptsV1,
     fence: s::VisibilityFence,
     binding: TargetEventBinding,
     outcome: Outcome,
@@ -529,7 +531,7 @@ fn keep_reply(
         Some("authorization_changed")
     } else {
         match authorize_action(tx, spec) {
-            Ok(Some((now, _))) if now == binding => snapshot.conflict(tx)?.0,
+            Ok(Some((now, _))) if now == binding => snapshot.conflict(tx, prompts)?.0,
             Ok(Some(_)) => Some("target_changed"),
             Ok(None) | Err(Domain(_)) => Some("target_unavailable"),
             Err(e) => return Err(e),

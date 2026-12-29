@@ -1293,6 +1293,7 @@ export const ko = {
 	"prompts.aside": "요청한 글 쓰기 (/gen)",
 	"prompts.recall": "기억 떠올리기 (<recall>)",
 	"prompts.notes": "자동 메모 (<note>)",
+	"prompts.bgm": "장면 음악 전환 (<bgm>)",
 	"prompts.routine": "스케줄 만들기 ({{language}})",
 	"prompts.call": "전화 통화",
 	"prompts.transfer": "송금",

@@ -193,6 +193,7 @@ macro_rules! link_commands {
             generate_action_v1: Chat call(state, input) Input,
             sync_oauth_start_v1: HostOnly blocked(state, input) None,
             sync_oauth_complete_v1: HostOnly blocked(state, input) None,
+            story_active_bgm_v1: Chat call(state, storyId, expectedVisibilityEpoch, expectedRestoreGeneration) Root,
             music_library_get_v1: LocalOnClient blocked(state) None,
             music_settings_get_v1: LocalOnClient blocked(state) None,
             music_settings_set_v1: LocalOnClient blocked(state, music) None,

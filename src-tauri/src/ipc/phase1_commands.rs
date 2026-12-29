@@ -128,6 +128,7 @@ pub async fn story_list_people_v1(state: State<'_, AppState>, include_deleted: b
 #[specta::specta]
 pub async fn story_create_v1(state: State<'_, AppState>, input: CreateStoryInputV1) -> Result<StoryRecordV1, IpcErrorV1> {
     let store = ready(&state)?.operation().await;
+    crate::story_bgm::check_bgm_change(None, input.meta_json.as_deref(), None).map_err(|e| track(&state, e))?;
     let x = s::CreateStoryInput {
         id: normalize_optional_id(input.id),
         title: required(input.title)?,

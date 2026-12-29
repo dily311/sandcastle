@@ -430,7 +430,9 @@ pub(crate) struct PartialSink {
 impl PartialSink {
     pub(crate) async fn save(&self, reply: String, reasoning: String, consumed: usize, dispatches: &[tavern::SurfaceDispatch]) {
         let mut p = self.template.clone();
-        p.reply_classification = s::PartialReply::classify(&reply, &reasoning).into();
+        let continuing = (self.template.mode == "continue").then_some("");
+        let readable = !dispatches.is_empty() || super::worth_keeping(continuing, &reply, &reply);
+        p.reply_classification = s::PartialReply::classify(&reply, readable, &reasoning).into();
         p.reply_text = reply;
         p.reasoning_text = (!reasoning.is_empty()).then_some(reasoning);
         p.consumed_prev_prefix_bytes = consumed;

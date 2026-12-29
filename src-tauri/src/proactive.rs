@@ -656,6 +656,7 @@ impl ProactiveDeliverExecutor {
         let auto_story = e.story.clone();
         let auto_channel = e.channel.clone();
         let hook = store.hook.clone();
+        let prompts = store.settings.get().utility_prompts;
         let result = db
             .execute_control_write(move |tx| {
                 BudgetLedger::finish_with_usage(
@@ -685,7 +686,7 @@ impl ProactiveDeliverExecutor {
                     Ok(()) if current.actor != e.actor || current.audience != e.audience || current.story != e.story || current.channel != e.channel => {
                         Some("destination_changed")
                     }
-                    Ok(()) => snapshot.conflict(tx)?.0,
+                    Ok(()) => snapshot.conflict(tx, &prompts)?.0,
                 };
                 let current = reason.is_none() && scripts.as_ref().is_some_and(|s| s.current(tx));
                 let seq = if reason.is_none() {

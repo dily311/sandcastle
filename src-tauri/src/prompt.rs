@@ -52,6 +52,15 @@ pub(crate) async fn utility_prompts(store: &StoryStore, story: Option<String>) -
         None => prompts,
     })
 }
+/// What the model would be told about music in this story now, with these app-wide instructions.
+pub(super) fn bgm_fingerprint(tx: &Tx<'_>, spec: &GenerateTaskSpecV1, prompts: &UtilityPromptsV1) -> s::Result<Option<String>> {
+    let story = s::story(tx, &spec.story_id)?;
+    let told = match s::story_preset(tx, &spec.story_id)?.and_then(|data| tavern::parse_preset(data.as_bytes()).ok()) {
+        Some(preset) => prompts.clone().under(&preset.utility_prompts).bgm,
+        None => prompts.bgm.clone(),
+    };
+    Ok(crate::story_bgm::bgm_prompt_fingerprint(&told, &story.meta_json, &spec.channel, false))
+}
 /// What a request asks for besides the next reply. It is part of the prompt before anything is
 /// counted, so that the budget covers what is really sent.
 #[derive(Default, Clone)]
@@ -267,6 +276,7 @@ struct Source {
     memory_fingerprint: [u8; 32],
     library: Library,
     meta: s::RawStoryMeta,
+    story_meta_json: String,
     now: i64,
     cutoff: i64,
     latest: i64,
@@ -582,6 +592,7 @@ fn load(
         recap,
         handoff_digest,
         meta: s::raw_story_meta(tx, id)?.ok_or(Domain("STORY_NOT_FOUND"))?,
+        story_meta_json: story.meta_json.clone(),
         now: story.clock.effective_clock_at_ms,
         cutoff,
         cut,
@@ -850,6 +861,7 @@ fn assemble_generation(source: Source, guidance: Guidance, direction: Direction)
         memory_fingerprint,
         library,
         meta,
+        story_meta_json,
         now,
         latest,
         speakers,
@@ -1002,6 +1014,10 @@ fn assemble_generation(source: Source, guidance: Guidance, direction: Direction)
     if is_remembering && !direction.bare && !direction.out_of_story {
         told_to(&mut system, &prompts.recall)?;
         told_to(&mut system, &prompts.notes)?;
+    }
+    let bgm = crate::story_bgm::bgm_prompt(&prompts.bgm, &story_meta_json, &spec.channel, direction.out_of_story || direction.bare);
+    if let Some(told) = &bgm {
+        told_to(&mut system, told)?;
     }
     injections.extend(post);
     if let Some(note) = author_note {
@@ -1251,6 +1267,7 @@ fn assemble_generation(source: Source, guidance: Guidance, direction: Direction)
         speaker_latest_seqs: speakers,
         memory_fingerprint,
         library_fingerprint,
+        bgm_prompt_fingerprint: bgm.as_deref().map(crate::story_bgm::fingerprint),
         diag,
     };
     Ok(Some(Prepared {

@@ -9,6 +9,7 @@ use actions::{check_target, continue_reply, keep_making, save_recall};
 const NOT_FOUND: s::StoryCoreError = Domain("HELD_DRAFT_NOT_FOUND");
 const TARGET_UNAVAILABLE: s::StoryCoreError = Domain("TARGET_UNAVAILABLE");
 const SWIPE_CHANGED: s::StoryCoreError = Domain("SWIPE_CHANGED");
+const NOTHING_TO_READ: s::StoryCoreError = Domain("REPLY_UNANSWERED");
 
 fn authorized(tx: &Tx<'_>, d: &s::HeldDraft) -> s::Result<()> {
     if !s::persona_may_see(s::active_persona(tx, &d.story_id)?.as_deref(), &d.channel, &d.audience_ids) {
@@ -82,6 +83,10 @@ fn kept_part(body: &str, trim: usize) -> s::Result<&str> {
     body.get(..body.len().checked_sub(trim).ok_or(s::INVALID)?).ok_or(s::INVALID)
 }
 
+fn joined(d: &s::HeldDraft, body: &str) -> s::Result<String> {
+    Ok(tavern::concat_continuation(kept_part(body, d.consumed_prev_prefix_bytes)?, &d.content))
+}
+
 /// Reads what the scripts would see, and with `SwitchAndContinue` as if the original try showed.
 fn plan(tx: &Tx<'_>, id: &str, action: Action, fence: s::VisibilityFence) -> s::Result<(s::HeldDraft, Option<ReplyInput>)> {
     fence.check(tx)?;
@@ -98,14 +103,13 @@ fn plan(tx: &Tx<'_>, id: &str, action: Action, fence: s::VisibilityFence) -> s::
         (Placement::Swipe, Some(b)) => (ReplyKind::Swipe(b.target_seq), d.content.clone()),
         (Placement::Continue, Some(b)) => {
             let cur = s::winner(tx, &d.story_id, b.target_seq)?;
-            let joined = tavern::concat_continuation(kept_part(&cur.body, d.consumed_prev_prefix_bytes)?, &d.content);
-            (ReplyKind::Continue(b.target_seq), joined)
+            (ReplyKind::Continue(b.target_seq), joined(&d, &cur.body)?)
         }
         (Placement::SwitchAndContinue, Some(b)) => {
             let original: Projection = scripts::original_swipe(tx, &d.story_id, b)?;
-            let joined = tavern::concat_continuation(kept_part(&original.body, d.consumed_prev_prefix_bytes)?, &d.content);
+            let text = joined(&d, &original.body)?;
             projection = Some(original);
-            (ReplyKind::Continue(b.target_seq), joined)
+            (ReplyKind::Continue(b.target_seq), text)
         }
         _ => return Err(s::INVALID),
     };
@@ -139,6 +143,15 @@ pub(crate) async fn resolve(store: &StoryStore, id: String, action: Action, fenc
             let mut current = false;
             let decide = |current: &mut bool| *current = reply_scripts.as_ref().is_some_and(|r| r.current(tx));
             let hook = hook.as_ref();
+            let dispatched = s::held_draft_dispatches(tx, &id)?;
+            let readable = |d: &s::HeldDraft, before: Option<&str>| {
+                let after = before.map_or_else(|| Ok(d.content.clone()), |body| joined(d, body))?;
+                if dispatched || worth_keeping(before, &after, &d.content) {
+                    Ok(())
+                } else {
+                    Err(NOTHING_TO_READ)
+                }
+            };
             let (draft, event) = s::resolve_held_draft_with(tx, &id, placement.is_some(), |d| {
                 s::validate_reserved_event_meta(&d.channel, "assistant", &d.meta_json)?;
                 let binding = binding_of(d)?;
@@ -150,6 +163,7 @@ pub(crate) async fn resolve(store: &StoryStore, id: String, action: Action, fenc
                 };
                 match (placement.ok_or(s::INVALID)?, binding) {
                     (Placement::NewReply, _) => {
+                        readable(d, None)?;
                         decide(&mut current);
                         let ev = s::append_event(tx, d.as_new_event())?;
                         hook.note_committed(tx, &ev)?;
@@ -157,6 +171,7 @@ pub(crate) async fn resolve(store: &StoryStore, id: String, action: Action, fenc
                     }
                     (Placement::Swipe, Some(b)) => {
                         target(&b)?;
+                        readable(d, None)?;
                         decide(&mut current);
                         let (ev, _) = s::append_swipe(tx, hook, &d.story_id, b.target_seq, d.content.clone())?;
                         let ev = keep_making(tx, hook, ev, Making::of(&d.meta_json), false)?;
@@ -168,12 +183,14 @@ pub(crate) async fn resolve(store: &StoryStore, id: String, action: Action, fenc
                         if now.active_swipe_index != b.active_swipe_index || now.version_hash != b.version_hash {
                             return Err(SWIPE_CHANGED);
                         }
+                        readable(d, Some(&cur.body))?;
                         decide(&mut current);
                         continue_held(tx, hook, d, &cur)
                     }
                     (Placement::SwitchAndContinue, Some(b)) => {
                         let (now, _) = target(&b)?;
                         let original = scripts::original_swipe(tx, &d.story_id, &b)?;
+                        readable(d, Some(&original.body))?;
                         if now.active_swipe_index != original.swipe_index {
                             s::mutate_event(tx, hook, &d.story_id, b.target_seq, s::EventMutation::SelectSwipe(original.swipe_index))?;
                         }

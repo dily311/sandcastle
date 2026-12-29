@@ -1,6 +1,11 @@
 #![cfg_attr(not(test), deny(clippy::unwrap_used, clippy::expect_used))]
 pub mod surface_tags;
 pub use surface_tags::*;
+mod bgm;
+pub use bgm::{
+    bgm_directives, is_stop_label, normalize_bgm_label, BgmDirective, MAX_BGM_INNER_BYTES,
+    MAX_BGM_LABEL_CHARS,
+};
 pub mod archive;
 pub use archive::*;
 pub mod cards;

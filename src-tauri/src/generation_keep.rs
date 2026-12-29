@@ -28,6 +28,8 @@ pub(crate) struct KeptSnapshot {
     used_memories: Vec<(u32, String, String, String, String)>,
     #[serde(default)]
     model: Option<String>,
+    #[serde(default)]
+    pub bgm_prompt_fingerprint: Option<String>,
 }
 impl KeptSnapshot {
     pub(super) fn json(snapshot: &GenerationSnapshot, model: &str) -> s::Result<String> {
@@ -50,6 +52,7 @@ impl KeptSnapshot {
                 .map(|u| (u.position, u.memory_kind.clone(), u.memory_id.clone(), u.label.clone(), u.story_date.clone()))
                 .collect(),
             model: Some(model.to_owned()),
+            bgm_prompt_fingerprint: snapshot.bgm_prompt_fingerprint.clone(),
         };
         serde_json::to_string(&kept).map_err(|_| s::INVALID)
     }
@@ -97,6 +100,7 @@ impl KeptSnapshot {
             library_fingerprint: self.library_fingerprint,
             memory_fingerprint: self.memory_fingerprint,
             handoff_digest: self.handoff_digest,
+            bgm_prompt_fingerprint: self.bgm_prompt_fingerprint,
             diag: p::CacheDiagnostics {
                 epoch: self.epoch,
                 prefix_hash: String::new(),
@@ -158,17 +162,20 @@ fn plan(tx: &Tx<'_>, attempt: &str, fence: s::VisibilityFence) -> s::Result<(s::
     if !p.open() {
         return Err(UNAVAILABLE);
     }
-    let (kind, reply_text) = match (p.mode.as_str(), binding_of(&p)?) {
-        ("reply", _) => (ReplyKind::New(format!("gen:{attempt}")), p.reply_text.clone()),
-        ("regenerate", Some(b)) => (ReplyKind::Swipe(b.target_seq), p.reply_text.clone()),
+    let (kind, reply_text, before) = match (p.mode.as_str(), binding_of(&p)?) {
+        ("reply", _) => (ReplyKind::New(format!("gen:{attempt}")), p.reply_text.clone(), None),
+        ("regenerate", Some(b)) => (ReplyKind::Swipe(b.target_seq), p.reply_text.clone(), None),
         ("continue", Some(b)) => {
             let cur = s::winner(tx, &p.story_id, b.target_seq)?;
             let joined = tavern::concat_continuation(kept_part(&cur.body, p.consumed_prev_prefix_bytes)?, &p.reply_text);
-            (ReplyKind::Continue(b.target_seq), joined)
+            (ReplyKind::Continue(b.target_seq), joined, Some(cur.body))
         }
         _ => return Err(s::INVALID),
     };
     safe(&p.channel, &reply_text)?;
+    if !worth_keeping(before.as_deref(), &reply_text, &p.reply_text) && frontier::dispatches_of(&p.dispatches_json)?.is_empty() {
+        return Err(UNAVAILABLE);
+    }
     let mut spec = snapshot.spec;
     spec.story_id = p.story_id.clone();
     let input = ReplyInput {
@@ -224,9 +231,10 @@ pub(crate) async fn accept(
     let hook = store.hook.clone();
     let request = task.request_id.clone();
     let kept = attempt.clone();
+    let prompts = store.settings.get().utility_prompts;
     let (event, result) = store
         .db
-        .execute_write(move |tx| commit(tx, hook.as_ref(), &kept, &request, fence, reply_scripts))
+        .execute_write(move |tx| commit(tx, hook.as_ref(), &kept, &request, &prompts, fence, reply_scripts))
         .await
         .map_err(|e| error(e.code()))?;
     // A task that failed now has its result. A cancelled one stays cancelled.
@@ -243,6 +251,7 @@ fn commit(
     hook: &crate::story_store::StoreMutationHook,
     attempt: &str,
     request: &str,
+    prompts: &crate::app_settings::UtilityPromptsV1,
     fence: s::VisibilityFence,
     reply_scripts: Option<ReplyScripts>,
 ) -> s::Result<(s::EventRecord, String)> {
@@ -260,7 +269,7 @@ fn commit(
     let making = kept.making();
     let mut snapshot = kept.restore();
     snapshot.spec.story_id = p.story_id.clone();
-    if snapshot.conflict(tx)?.0.is_some() {
+    if snapshot.conflict(tx, prompts)?.0.is_some() {
         return Err(STALE);
     }
     let current = reply_scripts.as_ref().is_some_and(|r| r.current(tx));

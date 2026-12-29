@@ -44,7 +44,7 @@ pub async fn story_cards_render_v1(state: State<'_, AppState>, input: RenderCard
         .execute_read(move |tx| cards::active_cards(tx, &story))
         .await
         .map_err(|e| track(&state, e))?;
-    let draw = |text: &String| t::render_cards(&t::strip_variables(text), &active, input.streaming);
+    let draw = |text: &String| t::render_cards(&t::strip_variables_with(text, input.streaming), &active, input.streaming);
     Ok(input.texts.iter().map(|text| draw(text).into_iter().map(node).collect()).collect())
 }
 

@@ -237,6 +237,8 @@ export const commands = {
 	generateActionV1: (input: GenerateActionInputV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<TaskSubmitResultV1_Serialize>("generate_action_v1", { input }, options),
 	syncOauthStartV1: (input: SyncOAuthStartInputV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<SyncOAuthStartResultV1>("sync_oauth_start_v1", { input }, options),
 	syncOauthCompleteV1: (input: SyncOAuthCompleteInputV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<SyncStatusV1_Serialize>("sync_oauth_complete_v1", { input }, options),
+	/**  What should play in the story now, worked out from all of its scene. */
+	storyActiveBgmV1: (storyId: string, expectedVisibilityEpoch: string | null, expectedRestoreGeneration: string | null, options?: InvokeOptions) => __TAURI_INVOKE<StoryActiveBgmResultV1_Serialize>("story_active_bgm_v1", { storyId, expectedVisibilityEpoch, expectedRestoreGeneration }, options),
 	musicLibraryGetV1: (options?: InvokeOptions) => __TAURI_INVOKE<MusicLibraryV1_Serialize>("music_library_get_v1", undefined, options),
 	musicSettingsGetV1: (options?: InvokeOptions) => __TAURI_INVOKE<MusicSettingsV1_Serialize>("music_settings_get_v1", undefined, options),
 	musicSettingsSetV1: (music: MusicSettingsV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<MusicSettingsV1_Serialize>("music_settings_set_v1", { music }, options),
@@ -4425,6 +4427,50 @@ export type StickerPackImportResultV1_Serialize = {
 	skipped: string[],
 };
 
+export type StoryActiveBgmKindV1 = 
+/**  The story has no music, it is off, or its setting is not valid. */
+"disabled" | 
+/**  Nothing was asked for and there is no default. */
+"none" | 
+/**  The scene asked for silence. */
+"stop" | "default" | "cue";
+
+export type StoryActiveBgmResultV1 = StoryActiveBgmResultV1_Serialize | StoryActiveBgmResultV1_Deserialize;
+
+export type StoryActiveBgmResultV1_Deserialize = {
+	kind: StoryActiveBgmKindV1,
+	/**  The cue as the story names it. */
+	label?: string | null,
+	normalizedLabel?: string | null,
+	trackId?: string | null,
+	playlistId?: string | null,
+	fallback?: StoryBgmFallbackV1_Deserialize | null,
+	lastSceneUid?: string | null,
+	lastSceneRev?: string | null,
+	visibilityEpoch: string,
+	restoreGeneration: string,
+};
+
+export type StoryActiveBgmResultV1_Serialize = {
+	kind: StoryActiveBgmKindV1,
+	/**  The cue as the story names it. */
+	label: string | null,
+	normalizedLabel: string | null,
+	trackId: string | null,
+	playlistId: string | null,
+	fallback: StoryBgmFallbackV1_Serialize | null,
+	lastSceneUid: string | null,
+	lastSceneRev: string | null,
+	visibilityEpoch: string,
+	restoreGeneration: string,
+};
+
+export type StoryBgmFallbackV1 = StoryBgmFallbackV1_Serialize | StoryBgmFallbackV1_Deserialize;
+
+export type StoryBgmFallbackV1_Deserialize = { kind: "youtube"; videoId: string; startSeconds?: number | null; title: string } | { kind: "local"; fileName: string; title: string };
+
+export type StoryBgmFallbackV1_Serialize = { kind: "youtube"; videoId: string; startSeconds: number | null; title: string } | { kind: "local"; fileName: string; title: string };
+
 export type StoryCastV1 = {
 	storyId: string,
 	/**  Characters in the order they joined, without the persona. */
@@ -5997,6 +6043,7 @@ export type UtilityPromptsPatchV1_Deserialize = {
 	memoryQuery?: string | null,
 	recall?: string | null,
 	notes?: string | null,
+	bgm?: string | null,
 	proactiveDm?: string | null,
 	handoffRecap?: string | null,
 	ghostwrite?: string | null,
@@ -6028,6 +6075,7 @@ export type UtilityPromptsPatchV1_Serialize = {
 	memoryQuery: string | null,
 	recall: string | null,
 	notes: string | null,
+	bgm: string | null,
 	proactiveDm: string | null,
 	handoffRecap: string | null,
 	ghostwrite: string | null,
@@ -6064,6 +6112,8 @@ export type UtilityPromptsV1_Deserialize = {
 	recall?: string,
 	/**  Lets the reply record or close short-term notes via `<note ...>...</note>`. */
 	notes?: string,
+	/**  `{{bgm}}` becomes the scenes with music of the story, one `label: mood` per line. Used in scenes while auto switching is on. */
+	bgm?: string,
 	proactiveDm?: string,
 	handoffRecap?: string,
 	ghostwrite?: string,
@@ -6112,6 +6162,8 @@ export type UtilityPromptsV1_Serialize = {
 	recall: string,
 	/**  Lets the reply record or close short-term notes via `<note ...>...</note>`. */
 	notes: string,
+	/**  `{{bgm}}` becomes the scenes with music of the story, one `label: mood` per line. Used in scenes while auto switching is on. */
+	bgm: string,
 	proactiveDm: string,
 	handoffRecap: string,
 	ghostwrite: string,

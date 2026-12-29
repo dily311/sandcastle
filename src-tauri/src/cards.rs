@@ -48,7 +48,7 @@ impl Look {
         } else {
             t::RegexPlacement::UserInput
         };
-        let shown = t::RegexProcessor(&self.rules).apply(&t::strip_variables(text), place, t::RegexTarget::Display, &context, false);
+        let shown = t::RegexProcessor(&self.rules).apply(&t::strip_variables_with(text, streaming), place, t::RegexTarget::Display, &context, false);
         let nodes = t::render_cards(&shown.text, &self.cards, streaming);
         if from_model {
             t::split_speech(nodes, &|name| self.names.get(&name.to_lowercase()).cloned())

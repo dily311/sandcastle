@@ -103,6 +103,10 @@ pub async fn story_update_v1(state: State<'_, AppState>, input: UpdateStoryInput
         .db
         .execute_write(move |tx| {
             fence.check(tx)?;
+            if req.meta_json.is_some() || req.meta_patch.is_some() {
+                let before = s::story(tx, &req.id)?.meta_json;
+                crate::story_bgm::check_bgm_change(Some(&before), req.meta_json.as_deref(), req.meta_patch.as_deref())?;
+            }
             let row = s::update_story(tx, req)?;
             Ok((row, s::current_visibility_epoch(tx)?))
         })

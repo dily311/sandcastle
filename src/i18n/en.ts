@@ -1295,6 +1295,7 @@ export const en: Record<keyof typeof ko, string> = {
 	"prompts.aside": "Writing on request (/gen)",
 	"prompts.recall": "Recalling memories (<recall>)",
 	"prompts.notes": "Automatic notes (<note>)",
+	"prompts.bgm": "Scene music changes (<bgm>)",
 	"prompts.routine": "Writing routines ({{language}})",
 	"prompts.call": "Phone calls",
 	"prompts.transfer": "Sending money",
