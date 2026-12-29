@@ -155,3 +155,103 @@ fn a_reply_of_tags_alone_is_never_kept() {
     assert!(more("앞.", "{{setvar::hp::90}}"), "a continuation may only change values");
     assert!(!more("앞.", "{{setvar::hp::90}}<bgm>off</bgm>"), "but never the music without words");
 }
+
+const REJECTED: &str = "<bgm>off</bgm><sms to='unknown'>hi</sms>";
+const PRIVATE: &str = "<bgm>off</bgm><sms to='m'>hi</sms>";
+
+async fn room() -> Env {
+    let env = Env::new(None).await;
+    env.sql("INSERT INTO story_cast VALUES('s','y',0),('s','m',0)").await;
+    set_meta(&env, json!({"bgm": bgm(true)})).await;
+    env
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 3)]
+async fn only_authorized_dispatches_can_stand_alone_and_never_switch_music() {
+    let env = room().await;
+    let server = phase4::loopback(&env).await;
+    env.start("invalid").await;
+    phase4::reply(&server, 200, REJECTED).await;
+    assert_eq!(env.wait("invalid").await.error.unwrap().code, UNANSWERED);
+    assert_eq!(env.count("SELECT count(*) FROM event WHERE kind='assistant'").await, 0);
+    assert_eq!(env.count("SELECT count(*) FROM budget_ledger WHERE status='settled'").await, 1);
+    env.start("private").await;
+    phase4::reply(&server, 200, PRIVATE).await;
+    let task = env.wait("private").await;
+    assert_eq!(task.status, TaskStatus::Completed, "{:?}", task.error);
+    assert_eq!(env.count("SELECT count(*) FROM event WHERE channel LIKE 'dm:%' AND body='hi'").await, 1);
+    assert!(matches!(active(&env).await.resolved, ResolvedBgm::Default { .. }));
+    env.close().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 3)]
+async fn swipe_and_split_continuation_recheck_the_scene_after_dispatch_authorization() {
+    use ipc::GenerateActionModeV1 as Mode;
+    let env = room().await;
+    let server = phase4::loopback(&env).await;
+    say(&env, "first", &[("assistant", "Words <bgm>")]).await;
+    let regen = Mode::Regenerate { target_event_seq: "1".into() };
+    let more = Mode::Continue { target_event_seq: "1".into() };
+    let split = r#"off</bgm><updateVar>{"set":{"hp":3}}</updateVar><sms to='unknown'>hi</sms>"#;
+    for (id, mode, words) in [("again", regen, REJECTED), ("more", more, split)] {
+        let task = scripts_flow::act(&env, &server, id, mode, words).await;
+        assert_eq!(task.error.unwrap().code, UNANSWERED);
+    }
+    assert_eq!(env.count("SELECT count(*) FROM event WHERE body='Words <bgm>'").await, 1);
+    assert_eq!(env.count("SELECT count(*) FROM event_swipes").await, 0);
+    assert_eq!(env.count("SELECT count(*) FROM budget_ledger WHERE status='settled'").await, 2);
+    let more = Mode::Continue { target_event_seq: "1".into() };
+    let allowed = split.replace("unknown", "m");
+    let task = scripts_flow::act(&env, &server, "allowed", more, &allowed).await;
+    assert_eq!(task.status, TaskStatus::Completed, "{:?}", task.error);
+    assert_eq!(env.count("SELECT count(*) FROM event WHERE body='Words <bgm>'").await, 1);
+    assert_eq!(env.count("SELECT count(*) FROM event WHERE body='hi'").await, 1);
+    env.close().await;
+}
+
+#[tokio::test]
+async fn held_adoption_rechecks_the_recipient_and_suppresses_music() {
+    let env = room().await;
+    let id = env
+        .store
+        .db
+        .execute_write(|tx| {
+            let draft = event(&input("hold"), "<bgm>off</bgm>".into(), Some("held"));
+            let id = s::insert_held_draft(tx, "held", &draft, "channel_advanced", 0, 0, s::HeldMode::REPLY)?;
+            s::Dispatch {
+                sender: "y".into(),
+                recipient: "m".into(),
+                kind: "sms".into(),
+                body: "hi".into(),
+            }
+            .save(tx, "s", Some(&id), 0)?;
+            Ok(id)
+        })
+        .await
+        .unwrap();
+    let adopt = || held::resolve(&env.store, id.clone(), ipc::HeldDraftActionV1::CommitAnyway, Default::default());
+    env.sql("DELETE FROM story_cast WHERE person_id='m'").await;
+    assert_eq!(adopt().await.unwrap_err().code(), UNANSWERED);
+    env.sql("INSERT INTO story_cast VALUES('s','m',0)").await;
+    assert!(adopt().await.unwrap().1.unwrap().body.is_empty());
+    assert_eq!(env.count("SELECT count(*) FROM event WHERE body='hi'").await, 1);
+    env.close().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 3)]
+async fn keeping_a_partial_rechecks_dispatches_and_suppresses_music() {
+    for (words, allowed) in [(REJECTED, false), (PRIVATE, true)] {
+        let env = room().await;
+        let server = phase4::loopback(&env).await;
+        let t = keep_flow::broken(&env, &server, words).await;
+        let kept = keep_flow::accept(&env, &t.attempts[0].id).await;
+        if allowed {
+            assert!(kept.unwrap().0.body.is_empty());
+        } else {
+            assert_eq!(kept.unwrap_err().code, "PARTIAL_REPLY_UNAVAILABLE");
+        }
+        assert_eq!(env.count("SELECT count(*) FROM event WHERE body='hi'").await, i64::from(allowed));
+        assert!(matches!(active(&env).await.resolved, ResolvedBgm::Default { .. }));
+        env.close().await;
+    }
+}

@@ -1,3 +1,4 @@
+import playerScript from "../../src-tauri/src/yt_player.js?raw";
 import { flushSync } from "svelte";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { MusicSettingsV1_Serialize as Settings, MusicYtStateEventV1_Serialize as YtState, StoryActiveBgmResultV1_Serialize as ActiveBgm } from "$/lib/bindings";
@@ -17,7 +18,7 @@ import {
 	withBgmConfig,
 	youtubeWatchUrl,
 } from "./music";
-import { createMusic, type PlayableItem } from "./music.svelte";
+import { createMusic, itemOf, type PlayableItem } from "./music.svelte";
 import { stripTags } from "./side/moments";
 import { createApp } from "./state.svelte";
 
@@ -212,6 +213,7 @@ function setup({ platform = "windows", settings = {}, transport }: Options = {})
 	const base: TaskTransport = transport ?? { ...mock, events: { ...mock.events, musicYtState: { listen: async cb => (yt.add(cb as never), () => void yt.delete(cb as never)) } } };
 	const state = { settings: { ...DEFAULT_MUSIC, fadeMs: 0, ...settings } as Settings, disguised: false, audible: false, epoch: 0 };
 	if (!transport) void mock.commands.appSettingsSetV1({ music: state.settings });
+	const databaseId = vi.fn(async () => "db-1");
 	const music = createMusic({
 		transport: base,
 		settings: () => state.settings,
@@ -219,13 +221,13 @@ function setup({ platform = "windows", settings = {}, transport }: Options = {})
 		audible: () => state.audible,
 		fence: () => ({ expectedVisibilityEpoch: "1", expectedRestoreGeneration: "1" }),
 		personaEpoch: () => state.epoch,
-		databaseId: async () => "db-1",
+		databaseId,
 		platform,
 	});
 	const emitYt = (payload: Partial<YtState> & { playGen: number }) => {
 		for (const cb of yt) cb({ payload: { ready: true, state: -1, currentTime: 0, duration: 0, errorCode: null, autoplayBlocked: false, ...payload } });
 	};
-	return { music, commands: base.commands, state, emitYt };
+	return { music, commands: base.commands, state, emitYt, databaseId };
 }
 async function addTracks({ commands, music }: { commands: TaskTransport["commands"]; music: { refresh(): Promise<void> } }, ...names: string[]) {
 	const made = [];
@@ -240,6 +242,132 @@ const bgm = (over: Partial<ActiveBgm> = {}): ActiveBgm => ({
 const playingAudio = () => FakeAudio.made.filter(a => !a.paused);
 
 describe("StoryBgmDirector", () => {
+	it.each(["leaveStory", "onTurnOver", "pause"] as const)("토큰을 기다리다가 %s 하면 늦은 토큰은 폐기한다", async cancel => {
+		const { music, commands } = setup();
+		const [track] = await addTracks({ commands, music }, "rain.mp3");
+		vi.spyOn(commands, "storyActiveBgmV1").mockResolvedValue(bgm({ trackId: track.id }));
+		const token = deferred<string>();
+		const issue = vi.spyOn(commands, "musicStreamTokenV1").mockReturnValueOnce(token.promise);
+		const revoke = vi.spyOn(commands, "musicStreamTokenRevokeV1");
+		const syncing = music.syncStory("s");
+		await vi.waitFor(() => expect(issue).toHaveBeenCalled());
+		music[cancel]();
+		token.resolve("a".repeat(64));
+		await syncing;
+		expect(FakeAudio.made[0].play).not.toHaveBeenCalled();
+		expect(revoke).toHaveBeenCalledWith("a".repeat(64));
+		expect(music.buffering).toBe(false);
+		expect(music.playing).toBe(false);
+		if (cancel === "onTurnOver") expect(music.queue).toEqual([]);
+		music.destroy();
+	});
+
+	it.each(["story", "library", "database"])("%s 응답을 기다리며 직접 고른 곡을 유지한다", async phase => {
+		const { music, commands, databaseId } = setup();
+		const a = await commands.musicTrackAddLocalV1("C:\\Music\\story.mp3");
+		const b = await commands.musicTrackAddLocalV1("C:\\Music\\manual.mp3");
+		if (phase !== "library") await music.refresh();
+		const data = await commands.musicLibraryGetV1();
+		const gate = deferred<void>();
+		const active = vi.spyOn(commands, "storyActiveBgmV1").mockResolvedValue(bgm({ trackId: a.id }));
+		const read = vi.spyOn(commands, "musicLibraryGetV1");
+		if (phase === "story") active.mockReturnValueOnce(gate.promise.then(() => bgm({ trackId: a.id })));
+		if (phase === "library") read.mockReturnValueOnce(gate.promise.then(() => data));
+		if (phase === "database") databaseId.mockReturnValueOnce(gate.promise.then(() => "db-1"));
+		const syncing = music.syncStory("s");
+		await vi.waitFor(() => expect({ story: active, library: read, database: databaseId }[phase]).toHaveBeenCalled());
+		if (phase === "library") await music.playItem(itemOf(b));
+		else await music.playTrack(b.id);
+		gate.resolve();
+		await syncing;
+		expect(music.current?.title).toBe("manual");
+		music.destroy();
+	});
+
+	it("직접 멈춘 곡은 장면이 바뀌어도 같은 곡이면 멈춰 있고 사용자 전환은 즉시 비운다", async () => {
+		const { music, commands } = setup();
+		const [a] = await addTracks({ commands, music }, "rain.mp3");
+		const active = vi.spyOn(commands, "storyActiveBgmV1").mockResolvedValue(bgm({ trackId: a.id }));
+		await music.syncStory("s");
+		music.pause();
+		active.mockResolvedValue(bgm({ trackId: a.id, kind: "cue", label: "Rain", normalizedLabel: "rain", lastSceneRev: "2" }));
+		await music.syncStory("s");
+		expect(music.paused).toBe(true);
+		music.resume();
+		await settle();
+		expect(music.playing).toBe(true);
+		music.onTurnOver();
+		expect(playingAudio()).toEqual([]);
+		expect(music.queue).toEqual([]);
+		expect(music.activeStoryCue).toBeNull();
+		music.destroy();
+	});
+
+	it("페이드 중 일시정지한 오디오는 이전 전환이 해제하지 않는다", async () => {
+		const { music, commands, state } = setup();
+		const [a, b] = await addTracks({ commands, music }, "a.mp3", "b.mp3");
+		await music.playTrack(a.id);
+		state.settings.fadeMs = 30;
+		const switching = music.playTrack(b.id);
+		music.pause();
+		music.resume();
+		await switching;
+		await vi.waitFor(() => expect(music.playing).toBe(true));
+		expect(playingAudio()).toEqual([FakeAudio.made[0]]);
+		expect(FakeAudio.made).toHaveLength(1);
+		music.destroy();
+	});
+
+	it("브리지 주소나 스트림 발급 중 위장 모드로 바뀌면 재생을 시작하지 않는다", async () => {
+		const { music, commands, state } = setup({ settings: { allowYoutubeEmbed: true } });
+		const yt = await commands.musicTrackAddYoutubeV1(`https://youtu.be/${VIDEO}`, null);
+		const [a] = await addTracks({ commands, music }, "theme.mp3");
+		const local = music.playTrack(a.id);
+		state.disguised = true;
+		await local;
+		expect(FakeAudio.made[0].play).not.toHaveBeenCalled();
+		state.disguised = false;
+		const bridge = music.playTrack(yt.id);
+		state.disguised = true;
+		await bridge;
+		expect(music.ytDockOpen).toBe(false);
+		expect(music.ytBridgeInfo).toBeNull();
+		music.destroy();
+	});
+
+	it("위장 중에는 직접 재생하거나 재개해도 오디오와 도크가 열리지 않는다", async () => {
+		const { music, commands, state } = setup({ settings: { allowYoutubeEmbed: true } });
+		const yt = await commands.musicTrackAddYoutubeV1(`https://youtu.be/${VIDEO}`, null);
+		const [a] = await addTracks({ commands, music }, "a.mp3");
+		const list = await music.upsertPlaylist(null, "list", [a.id, yt.id]);
+		state.disguised = true;
+		await music.playTrack(a.id);
+		await music.playTrack(yt.id);
+		await music.playPlaylist(list!.id);
+		music.resume();
+		music.toggle();
+		expect(music.current).toBeNull();
+		expect(music.ytDockOpen).toBe(false);
+		expect(FakeAudio.made).toHaveLength(0);
+		music.destroy();
+	});
+
+	it("재생목록에서 사라진 곡 뒤의 선택은 ID로 찾는다", async () => {
+		const { music, commands } = setup();
+		const [a, b, c] = await addTracks({ commands, music }, "a.mp3", "b.mp3", "c.mp3");
+		const list = await music.upsertPlaylist(null, "list", [a.id, b.id, c.id]);
+		const data = await commands.musicLibraryGetV1();
+		data.tracks.find(track => track.id === a.id)!.available = false;
+		vi.spyOn(commands, "musicLibraryGetV1").mockResolvedValue(data);
+		await music.refresh();
+		await music.playPlaylist(list!.id, b.id);
+		expect(music.current?.title).toBe("b");
+		expect(music.queueIndex).toBe(0);
+		await music.playPlaylist(list!.id, a.id);
+		expect(music.current?.title).toBe("b");
+		music.destroy();
+	});
+
 	it("기본곡을 이 기기 주소로 재생하고 crossOrigin을 src보다 먼저 둔다", async () => {
 		const { music, commands } = setup();
 		const [a] = await addTracks({ commands, music }, "theme.mp3");
@@ -435,6 +563,27 @@ describe("StoryBgmDirector", () => {
 		expect(FakeAudio.made).toHaveLength(1);
 	});
 
+	it("목 엔진은 직접 쓴 초안을 제외하고 1만 건 전의 지시도 찾는다", async () => {
+		const { commands, music } = setup();
+		const metaJson = JSON.stringify({ bgm: { enabled: true, autoSwitch: true, cues: [] } });
+		const story = await commands.storyCreateV1({ title: "비", personaId: null, clockDriver: "manual", initialClockAtMs: "0", metaJson });
+		const event = await commands.storyAppendEventV1({ storyId: story.id, channel: "scene", kind: "assistant", body: "words", audienceIds: [] });
+		const template = await commands.storyTimelinePageV1({ storyId: story.id });
+		const events = Array.from({ length: 10002 }, (_, i) => ({
+			...event, seq: String(i + 1), uid: "e" + i, body: i === 0 || i === 10001 ? "words <bgm>off</bgm>" : "words",
+			metaJson: i === 10001 ? '{"literalDraft":true}' : "{}",
+		}));
+		// The preview resolves lineage before slicing each requested page.
+		const { createMusicMockHandlers } = await import("$/lib/ipc/musicMock");
+		const mock = createMusicMockHandlers(() => ({ ...commands, storyTimelinePageV1: async ({ beforeSeq, limit }) => {
+			const end = beforeSeq ? Number(beforeSeq) - 1 : events.length;
+			const start = Math.max(0, end - (limit ?? 50));
+			return { ...template, events: events.slice(start, end), hasMore: start > 0, nextBeforeSeq: events[start].seq };
+		} }));
+		expect(await mock.storyActiveBgmV1(story.id, null, null)).toMatchObject({ kind: "stop", lastSceneUid: "e10000" });
+		music.destroy();
+	});
+
 	it("목 엔진의 story_active_bgm_v1이 마지막 장면의 <bgm>을 끝까지 따라간다", async () => {
 		const { music, commands } = setup();
 		const [a, rain] = await addTracks({ commands, music }, "a.mp3", "rain.mp3");
@@ -455,7 +604,59 @@ describe("StoryBgmDirector", () => {
 	});
 });
 
+describe("YouTube 브리지", () => {
+	it.each(["play", "pause", "stop"])("준비 전 마지막 음량과 음소거, %s 의도를 적용한다", intent => {
+		const initial = { token: "a".repeat(64), playGen: 4, cmd: "open", videoId: VIDEO, startSeconds: 0, volume: 60, muted: false, autoplay: true, loopTrack: false };
+		const calls: string[] = [];
+		let state = -1;
+		let events!: Record<string, () => void>;
+		class Player {
+			constructor(_: string, options: { events: typeof events }) { events = options.events; }
+			getPlayerState() { return state; }
+			getCurrentTime() { return 0; }
+			getDuration() { return 1; }
+			setVolume(v: number) { calls.push(`volume:${v}`); }
+			mute() { calls.push("mute"); }
+			playVideo() { calls.push("play"); }
+		}
+		const bridge = { YT: { Player } } as { YT: { Player: typeof Player }; control: (command: unknown) => void };
+		const page = { hidden: false, head: { append() {} }, body: { replaceChildren() {} }, createElement: () => ({}), addEventListener() {} };
+		const postMessage = vi.fn();
+		// Exercise the exact script embedded by Rust without loading an external iframe.
+		new Function("window", "document", "YT", "initial", "MusicState", "expectedParentOrigin", "setInterval", playerScript)(bridge, page, bridge.YT, initial, { postMessage }, null, vi.fn());
+		const send = (cmd: string, value?: number | boolean) => bridge.control({ cmd, token: initial.token, playGen: initial.playGen, ...(value === undefined ? {} : { value }) });
+		send("volume", 40);
+		send("volume", 12);
+		send("mute", true);
+		send("pause");
+		send(intent);
+		expect(calls).toEqual([]);
+		events.onReady();
+		expect(calls).toEqual(intent === "play" ? ["volume:12", "mute", "play"] : ["volume:12", "mute"]);
+		events.onAutoplayBlocked();
+		expect(JSON.parse(postMessage.mock.lastCall![0]).autoplayBlocked).toBe(true);
+		state = 1;
+		events.onStateChange();
+		expect(JSON.parse(postMessage.mock.lastCall![0]).autoplayBlocked).toBe(false);
+	});
+});
+
 describe("재생 엔진", () => {
+	it("play가 늦게 끝나도 일시정지한 오디오를 되살리지 않는다", async () => {
+		const { music, commands } = setup();
+		const [a] = await addTracks({ commands, music }, "a.mp3");
+		const delayed = deferred<void>();
+		FakeAudio.playImpl = () => delayed.promise;
+		const playing = music.playTrack(a.id);
+		await vi.waitFor(() => expect(FakeAudio.made[0].play).toHaveBeenCalled());
+		music.toggle();
+		delayed.resolve();
+		await playing;
+		expect(playingAudio()).toEqual([]);
+		expect(music.paused).toBe(true);
+		music.destroy();
+	});
+
 	it("A → B → C 전환은 각각 한 번만 세대를 올리고, 늦게 온 A·B는 자기 오디오만 정리한다", async () => {
 		const { music, commands } = setup();
 		const tracks = await addTracks({ commands, music }, "a.mp3", "b.mp3", "c.mp3");
@@ -574,6 +775,8 @@ describe("재생 엔진", () => {
 			document.body.append(made);
 			const sent = vi.spyOn(made.contentWindow!, "postMessage").mockImplementation(() => {});
 			music.attachYoutubeFrame(made);
+			expect(sent).not.toHaveBeenCalled();
+			music.youtubeVisible(true);
 			return { made, sent };
 		};
 		let { made: frame, sent: post } = mount();
@@ -619,6 +822,12 @@ describe("재생 엔진", () => {
 		const open = vi.spyOn(commands, "musicYtOpenV1").mockReturnValueOnce(opening.promise);
 		const close = vi.spyOn(commands, "musicYtCloseV1");
 		const first = music.playTrack(yt.id);
+		expect(open).not.toHaveBeenCalled();
+		music.setYoutubeBounds({ x: 0, y: 0, width: 199, height: 200 });
+		music.youtubeVisible(true);
+		expect(open).not.toHaveBeenCalled();
+		music.setYoutubeBounds({ x: 0, y: 0, width: 256, height: 200 });
+		music.youtubeVisible(true);
 		await vi.waitFor(() => expect(open).toHaveBeenCalledTimes(1));
 		const stale = open.mock.calls[0][0].playGen;
 		await music.playTrack(a.id);
@@ -627,14 +836,28 @@ describe("재생 엔진", () => {
 		expect(close.mock.calls.map(([gen]) => gen)).toContain(stale);
 		expect(close).not.toHaveBeenCalledWith(null);
 		await music.playTrack(yt.id);
+		music.youtubeVisible(true);
 		const gen = open.mock.calls[1][0].playGen;
-		expect(open.mock.calls[1][0]).toMatchObject({ videoId: VIDEO, autoplay: true, volume: 60, muted: false, bounds: { width: 256, height: 200 } });
+		expect(open.mock.calls[1][0]).toMatchObject({ videoId: VIDEO, autoplay: false, volume: 60, muted: false, bounds: { width: 256, height: 200 } });
 		emitYt({ playGen: stale, state: 1 });
 		expect(music.statusKind).not.toBe("playing");
 		emitYt({ playGen: gen, state: 1 });
 		expect(music.statusKind).toBe("playing");
 		emitYt({ playGen: gen, autoplayBlocked: true });
 		expect(music.statusKind).toBe("blocked_autoplay");
+		emitYt({ playGen: gen, state: 1, autoplayBlocked: true });
+		expect(music.playing).toBe(true);
+		const control = vi.spyOn(commands, "musicYtControlV1");
+		music.youtubeVisible(false);
+		music.resume();
+		music.toggle();
+		emitYt({ playGen: gen, state: 1 });
+		emitYt({ playGen: gen, state: 0 });
+		expect(music.paused).toBe(true);
+		expect(control.mock.calls.every(([input]) => input.action.kind === "pause")).toBe(true);
+		music.youtubeVisible(true);
+		music.resume();
+		expect(control.mock.calls.at(-1)?.[0].action.kind).toBe("play");
 		music.destroy();
 		expect(close).toHaveBeenLastCalledWith(null);
 	});
@@ -654,6 +877,9 @@ describe("재생 엔진", () => {
 		expect(music.statusKind).toBe("browser_external_only");
 		expect(music.externalUrl).toBe(`https://www.youtube.com/watch?v=${VIDEO}&t=7s`);
 		expect(music.ytBridgeInfo).toBeNull();
+		const external = vi.spyOn(window, "open").mockReturnValue(null);
+		music.toggle();
+		expect(external).toHaveBeenCalledWith(music.externalUrl, "_blank", "noopener,noreferrer");
 		music.destroy();
 		expect(fetchImpl).not.toHaveBeenCalled();
 		transport.dispose?.();

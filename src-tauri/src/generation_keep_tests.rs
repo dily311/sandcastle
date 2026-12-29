@@ -82,7 +82,7 @@ async fn keep_of(env: &Env, t: TaskRecord) -> Option<ipc::KeepEligibilityV1> {
     let id = t.id.clone();
     env.store.task_access(vec![t]).await.remove(&id).and_then(|a| a.keep)
 }
-async fn accept(env: &Env, attempt: &str) -> Result<(s::EventRecord, String), IpcErrorV1> {
+pub(super) async fn accept(env: &Env, attempt: &str) -> Result<(s::EventRecord, String), IpcErrorV1> {
     let fence = fence(env).await;
     keep::accept(&env.store, &env.mgr, attempt.into(), fence).await
 }
@@ -123,7 +123,7 @@ fn retry(id: &str, of: &str, acknowledge: bool) -> GenerateTaskSpecV1 {
     spec
 }
 /// "a" fails partway through its first try, which leaves these words.
-async fn broken(env: &Env, server: &TcpListener, words: &str) -> TaskRecord {
+pub(super) async fn broken(env: &Env, server: &TcpListener, words: &str) -> TaskRecord {
     env.start("a").await;
     answer(server, words, End::Break).await;
     let t = env.wait("a").await;

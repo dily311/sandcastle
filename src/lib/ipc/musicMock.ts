@@ -1,3 +1,4 @@
+import { parse } from "$/app/people";
 import { bgmConfigOf, extractBgmDirectives, mimeOf, normalizeBgmLabel, overrideKey, parseYoutubeUrl, validVideo } from "$/app/music";
 import type {
 	IpcErrorV1,
@@ -77,17 +78,20 @@ export function createMusicMockHandlers(app: () => Pick<typeof commands, "appSet
 		storyActiveBgmV1: async (storyId, expectedVisibilityEpoch, expectedRestoreGeneration) => {
 			const story = (await app().storyListV1(false)).find(s => s.id === storyId);
 			if (!story) throw fail("NOT_FOUND");
-			const { events } = await app().storyTimelinePageV1({ storyId, channel: "scene", limit: 10_000 });
 			const config = bgmConfigOf(story);
-			const scene = events.filter(e => e.kind === "assistant" && !e.deleted).reverse();
 			const base: ActiveBgm = {
 				kind: "disabled", label: null, normalizedLabel: null, trackId: null, playlistId: null, fallback: null,
-				lastSceneUid: scene[0]?.uid ?? null, lastSceneRev: scene[0]?.rev ?? null,
+				lastSceneUid: null, lastSceneRev: null,
 				visibilityEpoch: expectedVisibilityEpoch ?? "1", restoreGeneration: expectedRestoreGeneration ?? "1",
 			};
-			if (!config.enabled) return base;
-			if (config.autoSwitch) {
-				for (const event of scene) {
+			let beforeSeq: string | undefined;
+			do {
+				const page = await app().storyTimelinePageV1({ storyId, channel: "scene", limit: 500, beforeSeq });
+				for (const event of page.events.reverse()) {
+					if (event.kind !== "assistant" || event.deleted || event.purged || parse(event.metaJson).literalDraft === true) continue;
+					base.lastSceneUid ??= event.uid;
+					base.lastSceneRev ??= event.rev;
+					if (!config.enabled || !config.autoSwitch) break;
 					for (const directive of extractBgmDirectives(event.body).reverse()) {
 						if (directive.kind === "stop") return { ...base, kind: "stop" };
 						const wanted = normalizeBgmLabel(directive.label);
@@ -95,7 +99,9 @@ export function createMusicMockHandlers(app: () => Pick<typeof commands, "appSet
 						if (cue) return { ...base, kind: "cue", label: cue.label, normalizedLabel: wanted, trackId: cue.trackId, fallback: cue.fallback };
 					}
 				}
-			}
+				beforeSeq = page.hasMore ? page.nextBeforeSeq ?? undefined : undefined;
+			} while (beforeSeq && (!base.lastSceneUid || (config.enabled && config.autoSwitch)));
+			if (!config.enabled) return base;
 			const { defaultTrackId, defaultPlaylistId, defaultFallback } = config;
 			if (!defaultTrackId && !defaultPlaylistId && !defaultFallback) return { ...base, kind: "none" };
 			return { ...base, kind: "default", trackId: defaultTrackId, playlistId: defaultPlaylistId, fallback: defaultFallback };

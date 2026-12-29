@@ -262,14 +262,11 @@
 	};
 	const writer = $derived(app.telling(story.id).view === "characters" ? app.person(target ?? app.castOf(story.id)[0] ?? null) : undefined);
 	const showMusic = $derived(!app.notify?.disguiseMode && (app.music.current !== null || app.music.statusKind !== "idle" || bgmConfigOf(story).enabled));
-	/** The newest reply of the scene. A new one, a swipe, an edit, or a deletion may change the music. */
-	const lastReply = $derived.by(() => {
-		const reply = timeline.events.findLast(e => e.channel === "scene" && e.kind === "assistant");
-		return reply ? `${reply.uid}:${reply.rev}` : null;
-	});
+	/** Earlier replies may supply the active cue even when the newest reply stays unchanged. */
+	const sceneVersion = $derived(timeline.events.map(e => `${e.uid}:${e.rev}`).join("|"));
 	$effect(() => {
 		if (!timeline.loaded) return;
-		void [lastReply, story.metaJson];
+		void [timeline.revision, sceneVersion, story.id, story.metaJson, app.personaEpoch, app.restoreGeneration, app.visibilityEpoch];
 		untrack(() => void app.music.syncStory(story.id, "scene"));
 	});
 	$effect(() => () => app.music.leaveStory());

@@ -137,10 +137,6 @@ fn binding_of(p: &s::PartialReply) -> s::Result<Option<TargetEventBinding>> {
         .transpose()
 }
 
-fn kept_part(body: &str, trim: usize) -> s::Result<&str> {
-    body.get(..body.len().checked_sub(trim).ok_or(s::INVALID)?).ok_or(s::INVALID)
-}
-
 /// A dispatch finished or cut across the join stays private: what is kept must read the same
 /// after dispatches are taken out.
 fn safe(channel: &str, text: &str) -> s::Result<()> {
@@ -154,9 +150,9 @@ fn safe(channel: &str, text: &str) -> s::Result<()> {
 }
 
 /// The text the story would read after keeping, and what the scripts are told.
-fn plan(tx: &Tx<'_>, attempt: &str, fence: s::VisibilityFence) -> s::Result<(s::PartialReply, ReplyInput)> {
+fn plan(tx: &Tx<'_>, attempt: &str, fence: s::VisibilityFence) -> s::Result<(s::PartialReply, Option<ReplyInput>, Vec<s::Dispatch>)> {
     fence.check(tx)?;
-    let p = s::partial_reply(tx, attempt)?.ok_or(NOT_FOUND)?;
+    let mut p = s::partial_reply(tx, attempt)?.ok_or(NOT_FOUND)?;
     let snapshot = KeptSnapshot::parse(&p.generation_snapshot_json)?;
     authorized(tx, &p.story_id, &p.channel, snapshot.audience())?;
     if !p.open() {
@@ -167,17 +163,23 @@ fn plan(tx: &Tx<'_>, attempt: &str, fence: s::VisibilityFence) -> s::Result<(s::
         ("regenerate", Some(b)) => (ReplyKind::Swipe(b.target_seq), p.reply_text.clone(), None),
         ("continue", Some(b)) => {
             let cur = s::winner(tx, &p.story_id, b.target_seq)?;
-            let joined = tavern::concat_continuation(kept_part(&cur.body, p.consumed_prev_prefix_bytes)?, &p.reply_text);
+            let joined = joined_reply(&cur.body, &p.reply_text, p.consumed_prev_prefix_bytes)?;
             (ReplyKind::Continue(b.target_seq), joined, Some(cur.body))
         }
         _ => return Err(s::INVALID),
     };
     safe(&p.channel, &reply_text)?;
-    if !worth_keeping(before.as_deref(), &reply_text, &p.reply_text) && frontier::dispatches_of(&p.dispatches_json)?.is_empty() {
-        return Err(UNAVAILABLE);
-    }
     let mut spec = snapshot.spec;
     spec.story_id = p.story_id.clone();
+    let dispatches = authorized_dispatches(tx, &spec, frontier::dispatches_of(&p.dispatches_json)?)?;
+    match scene_content(before.as_deref(), &reply_text, &p.reply_text, !dispatches.is_empty()) {
+        SceneContent::Empty => return Err(UNAVAILABLE),
+        SceneContent::DispatchOnly => {
+            p.reply_text.clear();
+            return Ok((p, None, dispatches));
+        }
+        SceneContent::Readable => {}
+    }
     let input = ReplyInput {
         spec,
         viewers: snapshot.viewers,
@@ -188,7 +190,7 @@ fn plan(tx: &Tx<'_>, attempt: &str, fence: s::VisibilityFence) -> s::Result<(s::
         bridge_effects: vec![],
         projection: None,
     };
-    Ok((p, input))
+    Ok((p, Some(input), dispatches))
 }
 
 /// Keeps the current stopped try of its group. The group then has its result.
@@ -226,8 +228,11 @@ pub(crate) async fn accept(
         return Err(error(UNAVAILABLE.code()));
     }
     let read = attempt.clone();
-    let (_, input) = store.db.execute_read(move |tx| plan(tx, &read, fence)).await.map_err(|e| error(e.code()))?;
-    let reply_scripts = scripts::after_reply(store, input).await;
+    let (_, input, _) = store.db.execute_read(move |tx| plan(tx, &read, fence)).await.map_err(|e| error(e.code()))?;
+    let reply_scripts = match input {
+        Some(input) => scripts::after_reply(store, input).await,
+        None => None,
+    };
     let hook = store.hook.clone();
     let request = task.request_id.clone();
     let kept = attempt.clone();
@@ -255,7 +260,9 @@ fn commit(
     fence: s::VisibilityFence,
     reply_scripts: Option<ReplyScripts>,
 ) -> s::Result<(s::EventRecord, String)> {
-    let (p, _) = plan(tx, attempt, fence)?;
+    let (p, input, dispatches) = plan(tx, attempt, fence)?;
+    let readable = input.is_some();
+    let reply_scripts = reply_scripts.filter(|_| readable);
     if s::frontier(tx, &p.group)?.is_none_or(|f| f.attempt_id != attempt || f.story_id != p.story_id) {
         return Err(Domain("FRONTIER_MOVED"));
     }
@@ -276,8 +283,6 @@ fn commit(
     let used = snapshot.recall.used_memories.clone();
     let story = p.story_id.clone();
     let spec = &snapshot.spec;
-    let dispatches = frontier::dispatches_of(&p.dispatches_json)?;
-    let sender = spec.speaker_ids.first().filter(|_| spec.narrator.is_none()).cloned();
     let (ev, payload) = match (p.mode.as_str(), binding_of(&p)?) {
         ("reply", _) => {
             let mut new = event(spec, p.reply_text.clone(), Some(attempt));
@@ -308,9 +313,13 @@ fn commit(
                 return Err(Domain("TARGET_CHANGED"));
             }
             if mode == "continue" {
-                let (ev, appended_chars) = continue_reply(tx, hook, &story, &cur, &p.reply_text, p.consumed_prev_prefix_bytes)?;
-                let ev = keep_making(tx, hook, ev, making, true)?;
-                let ev = save_recall(tx, hook, ev, used, true)?;
+                let (ev, appended_chars) = if readable {
+                    let (ev, chars) = continue_reply(tx, hook, &story, &cur, &p.reply_text, p.consumed_prev_prefix_bytes)?;
+                    let ev = keep_making(tx, hook, ev, making, true)?;
+                    (save_recall(tx, hook, ev, used, true)?, chars)
+                } else {
+                    (cur, 0)
+                };
                 let payload = serde_json::to_string(&GenerateActionOutcomePayloadV1::Continued {
                     event_uid: ev.uid.clone(),
                     event_seq: ev.seq.to_string(),
@@ -319,9 +328,13 @@ fn commit(
                 });
                 (ev, payload)
             } else {
-                let (ev, swipe_index) = s::append_swipe(tx, hook, &story, b.target_seq, p.reply_text.clone())?;
-                let ev = keep_making(tx, hook, ev, making, false)?;
-                let ev = save_recall(tx, hook, ev, used, false)?;
+                let (ev, swipe_index) = if readable {
+                    let (ev, index) = s::append_swipe(tx, hook, &story, b.target_seq, p.reply_text.clone())?;
+                    let ev = keep_making(tx, hook, ev, making, false)?;
+                    (save_recall(tx, hook, ev, used, false)?, index)
+                } else {
+                    (cur, b.active_swipe_index)
+                };
                 let payload = serde_json::to_string(&GenerateActionOutcomePayloadV1::SwipeAppended {
                     event_uid: ev.uid.clone(),
                     event_seq: ev.seq.to_string(),
@@ -334,18 +347,8 @@ fn commit(
         _ => return Err(s::INVALID),
     };
     let result = payload.map_err(|_| s::INVALID)?;
-    if let Some(sender) = sender {
-        for (i, d) in dispatches.into_iter().enumerate() {
-            let d = s::Dispatch {
-                kind: d.kind.into(),
-                sender: sender.clone(),
-                recipient: d.recipient,
-                body: d.body,
-            };
-            if d.authorized(tx, &story)? {
-                d.save(tx, &story, None, i)?;
-            }
-        }
+    for (i, d) in dispatches.iter().enumerate() {
+        d.save(tx, &story, None, i)?;
     }
     s::insert_receipt(tx, &p.task_id, request, attempt, s::GenerationTarget::Event(&ev), &result)?;
     s::claim_generation_group(tx, &p.group, &story, &p.task_id, attempt, "accepted")?;

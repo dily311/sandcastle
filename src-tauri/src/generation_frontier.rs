@@ -424,14 +424,18 @@ pub(crate) async fn resume(store: &StoryStore, mgr: &Arc<TaskManager>, task_id: 
 
 /// Words of a try as they arrive, kept so the reply can still be kept if the try stops.
 pub(crate) struct PartialSink {
+    pub previous: Option<String>,
     pub db: s::StoryDbActor,
     pub template: s::PartialReply,
 }
 impl PartialSink {
     pub(crate) async fn save(&self, reply: String, reasoning: String, consumed: usize, dispatches: &[tavern::SurfaceDispatch]) {
         let mut p = self.template.clone();
-        let continuing = (self.template.mode == "continue").then_some("");
-        let readable = !dispatches.is_empty() || super::worth_keeping(continuing, &reply, &reply);
+        let readable = !dispatches.is_empty()
+            || match self.previous.as_deref() {
+                None => super::worth_keeping(None, &reply, &reply),
+                Some(prev) => super::joined_reply(prev, &reply, consumed).is_ok_and(|joined| super::worth_keeping(Some(prev), &joined, &reply)),
+            };
         p.reply_classification = s::PartialReply::classify(&reply, readable, &reasoning).into();
         p.reply_text = reply;
         p.reasoning_text = (!reasoning.is_empty()).then_some(reasoning);

@@ -167,17 +167,18 @@ pub fn resolve_held_draft(
     id: &str,
     commit: bool,
 ) -> Result<(HeldDraft, Option<EventRecord>)> {
-    resolve_held_draft_with(tx, id, commit, |d| {
+    resolve_held_draft_with(tx, id, commit, |d, _| {
         Ok((append_event(tx, d.as_new_event())?, true))
     })
 }
 /// `place` puts a committed reply into the story and says whether the draft's memory rows go
-/// with it as they are. A continuation merges them itself.
+/// with it as they are. A continuation merges them itself. The callback receives
+/// whether any private messages survived the final authorization check.
 pub fn resolve_held_draft_with(
     tx: &Transaction<'_>,
     id: &str,
     commit: bool,
-    place: impl FnOnce(&HeldDraft) -> Result<(EventRecord, bool)>,
+    place: impl FnOnce(&HeldDraft, bool) -> Result<(EventRecord, bool)>,
 ) -> Result<(HeldDraft, Option<EventRecord>)> {
     let status = if commit { "committed" } else { "discarded" };
     let resolved_at = now_ms();
@@ -195,7 +196,7 @@ pub fn resolve_held_draft_with(
         vec![]
     };
     let event = if commit {
-        let (event, keep_usages) = place(&d)?;
+        let (event, keep_usages) = place(&d, !dispatches.is_empty())?;
         if keep_usages && memory_ops_installed(tx)? {
             tx.execute("INSERT INTO memory_generation_usages SELECT ?,?,position,memory_kind,memory_id,label,story_date
                 FROM held_draft_memory_usages WHERE draft_id=?",params![event.owner_story_id,event.seq,id])?;

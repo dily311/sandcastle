@@ -5,6 +5,7 @@ edition = "2021"
 license = "AGPL-3.0"
 
 [dependencies]
+tavern = { path = "../tavern" }
 script-core = { path = "../script-core" }
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 serde_json = "1"

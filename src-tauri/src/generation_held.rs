@@ -9,7 +9,6 @@ use actions::{check_target, continue_reply, keep_making, save_recall};
 const NOT_FOUND: s::StoryCoreError = Domain("HELD_DRAFT_NOT_FOUND");
 const TARGET_UNAVAILABLE: s::StoryCoreError = Domain("TARGET_UNAVAILABLE");
 const SWIPE_CHANGED: s::StoryCoreError = Domain("SWIPE_CHANGED");
-const NOTHING_TO_READ: s::StoryCoreError = Domain("REPLY_UNANSWERED");
 
 fn authorized(tx: &Tx<'_>, d: &s::HeldDraft) -> s::Result<()> {
     if !s::persona_may_see(s::active_persona(tx, &d.story_id)?.as_deref(), &d.channel, &d.audience_ids) {
@@ -79,12 +78,8 @@ fn viewers_of(d: &s::HeldDraft) -> Vec<String> {
     viewers
 }
 
-fn kept_part(body: &str, trim: usize) -> s::Result<&str> {
-    body.get(..body.len().checked_sub(trim).ok_or(s::INVALID)?).ok_or(s::INVALID)
-}
-
 fn joined(d: &s::HeldDraft, body: &str) -> s::Result<String> {
-    Ok(tavern::concat_continuation(kept_part(body, d.consumed_prev_prefix_bytes)?, &d.content))
+    joined_reply(body, &d.content, d.consumed_prev_prefix_bytes)
 }
 
 /// Reads what the scripts would see, and with `SwitchAndContinue` as if the original try showed.
@@ -143,16 +138,17 @@ pub(crate) async fn resolve(store: &StoryStore, id: String, action: Action, fenc
             let mut current = false;
             let decide = |current: &mut bool| *current = reply_scripts.as_ref().is_some_and(|r| r.current(tx));
             let hook = hook.as_ref();
-            let dispatched = s::held_draft_dispatches(tx, &id)?;
-            let readable = |d: &s::HeldDraft, before: Option<&str>| {
-                let after = before.map_or_else(|| Ok(d.content.clone()), |body| joined(d, body))?;
-                if dispatched || worth_keeping(before, &after, &d.content) {
-                    Ok(())
-                } else {
-                    Err(NOTHING_TO_READ)
-                }
-            };
-            let (draft, event) = s::resolve_held_draft_with(tx, &id, placement.is_some(), |d| {
+            let mut scene_kept = false;
+            let (draft, event) = s::resolve_held_draft_with(tx, &id, placement.is_some(), |d, dispatched| {
+                let mut readable = |before: Option<&str>| {
+                    let after = before.map(|body| joined(d, body)).transpose()?;
+                    scene_kept = match scene_content(before, after.as_deref().unwrap_or(&d.content), &d.content, dispatched) {
+                        SceneContent::Empty => return Err(Domain(UNANSWERED)),
+                        SceneContent::DispatchOnly => false,
+                        SceneContent::Readable => true,
+                    };
+                    Ok::<_, s::StoryCoreError>(scene_kept)
+                };
                 s::validate_reserved_event_meta(&d.channel, "assistant", &d.meta_json)?;
                 let binding = binding_of(d)?;
                 let target = |b: &TargetEventBinding| {
@@ -163,15 +159,20 @@ pub(crate) async fn resolve(store: &StoryStore, id: String, action: Action, fenc
                 };
                 match (placement.ok_or(s::INVALID)?, binding) {
                     (Placement::NewReply, _) => {
-                        readable(d, None)?;
+                        let mut new = d.as_new_event();
+                        if !readable(None)? {
+                            new.body.clear();
+                        }
                         decide(&mut current);
-                        let ev = s::append_event(tx, d.as_new_event())?;
+                        let ev = s::append_event(tx, new)?;
                         hook.note_committed(tx, &ev)?;
                         Ok((ev, true))
                     }
                     (Placement::Swipe, Some(b)) => {
-                        target(&b)?;
-                        readable(d, None)?;
+                        let (_, cur) = target(&b)?;
+                        if !readable(None)? {
+                            return Ok((cur, false));
+                        }
                         decide(&mut current);
                         let (ev, _) = s::append_swipe(tx, hook, &d.story_id, b.target_seq, d.content.clone())?;
                         let ev = keep_making(tx, hook, ev, Making::of(&d.meta_json), false)?;
@@ -183,14 +184,18 @@ pub(crate) async fn resolve(store: &StoryStore, id: String, action: Action, fenc
                         if now.active_swipe_index != b.active_swipe_index || now.version_hash != b.version_hash {
                             return Err(SWIPE_CHANGED);
                         }
-                        readable(d, Some(&cur.body))?;
+                        if !readable(Some(&cur.body))? {
+                            return Ok((cur, false));
+                        }
                         decide(&mut current);
                         continue_held(tx, hook, d, &cur)
                     }
                     (Placement::SwitchAndContinue, Some(b)) => {
-                        let (now, _) = target(&b)?;
+                        let (now, cur) = target(&b)?;
                         let original = scripts::original_swipe(tx, &d.story_id, &b)?;
-                        readable(d, Some(&original.body))?;
+                        if !readable(Some(&original.body))? {
+                            return Ok((cur, false));
+                        }
                         if now.active_swipe_index != original.swipe_index {
                             s::mutate_event(tx, hook, &d.story_id, b.target_seq, s::EventMutation::SelectSwipe(original.swipe_index))?;
                         }
@@ -203,7 +208,7 @@ pub(crate) async fn resolve(store: &StoryStore, id: String, action: Action, fenc
             })?;
             if let Some(ev) = &event {
                 s::settle_generation_claim(tx, &draft.id, "committed")?;
-                if let Some(reply_scripts) = reply_scripts {
+                if let Some(reply_scripts) = reply_scripts.filter(|_| scene_kept) {
                     reply_scripts.apply(tx, current, hook, &ev.story_id, ev.seq)?;
                 }
             }

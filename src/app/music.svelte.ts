@@ -47,9 +47,13 @@ interface LocalAttempt {
 	released: boolean;
 }
 interface YtAttempt {
+	/** The bridge keeps its original ID when a pause takes ownership. */
 	gen: number;
+	owner: number;
 	item: PlayableItem & { source: { kind: "youtube" } };
 	ready: boolean;
+	opened: boolean;
+	paused: boolean;
 }
 
 export interface MusicDeps {
@@ -69,7 +73,8 @@ const YT_ERRORS = new Set([2, 5, 100, 101, 150, 153]);
 const READY_TIMEOUT_MS = 10_000;
 const MEDIA_ERR_NETWORK = 2;
 const MEDIA_ERR_SRC_NOT_SUPPORTED = 4;
-const DEFAULT_BOUNDS: Bounds = { x: 0, y: 0, width: 256, height: 200 };
+export const MIN_YOUTUBE_SIDE = 200;
+const DEFAULT_BOUNDS: Bounds = { x: 0, y: 0, width: 256, height: MIN_YOUTUBE_SIDE };
 
 const isLocal = (item: PlayableItem): item is LocalAttempt["item"] => item.source.kind === "local";
 const notAllowed = (error: unknown) => (error as { name?: unknown } | null)?.name === "NotAllowedError";
@@ -117,8 +122,12 @@ export function createMusic(deps: MusicDeps) {
 	let origin = $state<Origin | null>(null);
 
 	let switchGen = 0;
+	let switching = false;
+	let userPaused = false;
+	let leavePaused = false;
+	let ytScreenVisible = false;
 	let fadeFactor = 1;
-	let frame: number | ReturnType<typeof setTimeout> | null = null;
+	let cancelFade: (() => void) | null = null;
 	let local: LocalAttempt | null = null;
 	let yt: YtAttempt | null = null;
 	let channel: ReturnType<typeof musicChannel> | null = null;
@@ -135,6 +144,9 @@ export function createMusic(deps: MusicDeps) {
 	let lastScene: { uid: string | null; rev: string | null } | null = null;
 	let manual: { storyId: string; uid: string | null; rev: string | null } | null = null;
 	let storyTarget: string | null = null;
+	const owns = (gen: number) => !destroyed && switchGen === gen && !deps.disguised();
+	const fits = (bounds: Bounds) => bounds.width >= MIN_YOUTUBE_SIDE && bounds.height >= MIN_YOUTUBE_SIDE;
+	const visible = () => ytScreenVisible && fits(ytBounds) && !deps.disguised() && music().allowYoutubeEmbed && (typeof document === "undefined" || !document.hidden);
 
 	const volumeOf = (factor: number) => {
 		const m = music();
@@ -152,6 +164,7 @@ export function createMusic(deps: MusicDeps) {
 	/** Moves the fade of local music toward `to`. Stops early once another change took over. */
 	function fade(to: number, gen: number): Promise<void> {
 		const ms = music().fadeMs;
+		cancelFade?.();
 		const from = fadeFactor;
 		if (ms <= 0 || from === to || !local) {
 			fadeFactor = to;
@@ -160,16 +173,23 @@ export function createMusic(deps: MusicDeps) {
 		}
 		return new Promise(done => {
 			const began = performance.now();
+			const finish = () => {
+				cancelFade = null;
+				done();
+			};
 			const step = () => {
-				frame = null;
-				if (gen !== switchGen || destroyed) return done();
+				if (!owns(gen)) return finish();
 				const k = Math.min(1, (performance.now() - began) / ms);
 				fadeFactor = from + (to - from) * k;
 				applyVolume();
-				if (k >= 1) done();
+				if (k >= 1) finish();
 				else frame = raf(step);
 			};
-			frame = raf(step);
+			let frame = raf(step);
+			cancelFade = () => {
+				caf(frame);
+				finish();
+			};
 		});
 	}
 
@@ -212,7 +232,7 @@ export function createMusic(deps: MusicDeps) {
 	}
 
 	function ytCommand(command: YtCommand) {
-		if (!yt) return;
+		if (!yt?.opened || (command.cmd === "play" && (!visible() || yt.paused || !owns(yt.owner)))) return;
 		if (platform !== "android") return channel?.send(yt.gen, command);
 		const action: YtAction = command.cmd === "seek" || command.cmd === "volume" || command.cmd === "mute" ? ({ kind: command.cmd, value: command.value } as YtAction) : { kind: command.cmd };
 		void commands.musicYtControlV1({ action, playGen: yt.gen }).catch(() => {});
@@ -231,30 +251,36 @@ export function createMusic(deps: MusicDeps) {
 		attached = null;
 		ytBridgeInfo = null;
 		ytDockOpen = false;
+		ytScreenVisible = false;
 	}
 
 	const loopsOne = () => repeat === "one" || (origin === "story" && queue.length === 1);
-	const live = (att: LocalAttempt) => !att.released && local === att && att.gen === switchGen;
-	/** Takes a playing attempt under a new change, so an older fade or start lets go of it. */
-	function adopt(att: LocalAttempt) {
-		att.gen = ++switchGen;
-		activePlayGen = att.gen;
-		return att.gen;
+	const live = (att: LocalAttempt, gen = att.gen) => !att.released && local === att && att.gen === gen && owns(gen);
+	function invalidate() {
+		switching = false;
+		cancelFade?.();
+		cancelGesture();
+		activePlayGen = ++switchGen;
+		return switchGen;
 	}
 
-	async function transitionTo(next: Next | null, why: Origin): Promise<void> {
-		const gen = ++switchGen;
-		activePlayGen = gen;
-		cancelGesture();
+	async function transitionTo(next: Next | null, why: Origin, target = storyTarget): Promise<void> {
+		if (destroyed || deps.disguised()) return;
+		const gen = invalidate();
+		switching = true;
 		errorMessage = null;
 		ytErrorCode = null;
 		externalUrl = null;
 		const leaving = local;
 		if (leaving) {
 			await fade(0, gen);
+			if (!owns(gen) || local !== leaving) return;
 			releaseLocal(leaving);
 		}
-		if (gen !== switchGen) return;
+		if (!owns(gen)) return;
+		switching = false;
+		userPaused = leavePaused = false;
+		storyTarget = why === "story" ? target : null;
 		if (yt) releaseYoutube(yt.gen);
 		origin = next ? why : null;
 		current = next?.item ?? null;
@@ -273,7 +299,7 @@ export function createMusic(deps: MusicDeps) {
 
 	function wire(att: LocalAttempt) {
 		const a = att.audio;
-		const mine = () => local === att && !att.released;
+		const mine = () => live(att) && !userPaused && !leavePaused;
 		a.onplaying = () => {
 			if (!mine()) return;
 			statusKind = "playing";
@@ -297,10 +323,10 @@ export function createMusic(deps: MusicDeps) {
 		try {
 			att.token = await commands.musicStreamTokenV1(item.source.trackId);
 		} catch (error) {
-			if (gen === switchGen) fail((error as { code?: string })?.code === "MUSIC_NOT_FOUND" ? "file_missing" : "io_error", reason(error));
+			if (owns(gen)) fail((error as { code?: string })?.code === "MUSIC_NOT_FOUND" ? "file_missing" : "io_error", reason(error));
 			return releaseLocal(att);
 		}
-		if (gen !== switchGen) return releaseLocal(att);
+		if (!owns(gen) || current !== item) return releaseLocal(att);
 		wire(att);
 		own.src = musicStreamUrl(att.token, platform);
 		if (startAt > 0) own.currentTime = startAt;
@@ -311,45 +337,52 @@ export function createMusic(deps: MusicDeps) {
 	}
 
 	async function start(att: LocalAttempt): Promise<void> {
+		const gen = att.gen;
+		if (!live(att, gen)) return;
 		try {
 			await att.audio.play();
 		} catch (error) {
-			if (!live(att)) return releaseLocal(att);
+			if (!live(att, gen)) return;
 			if (notAllowed(error)) {
 				fail("blocked_autoplay");
-				awaitGesture(() => void (live(att) && start(att)));
+				awaitGesture(() => void (live(att, gen) && start(att)));
 				return;
 			}
 			if (att.audio.error) return recover(att);
 			return fail("io_error", reason(error));
 		}
-		if (!live(att)) return releaseLocal(att);
+		if (!live(att, gen)) {
+			// A newer resume may already own this element.
+			if (att.released || userPaused || leavePaused || deps.disguised()) att.audio.pause();
+			return;
+		}
 		if (att.audio.paused === true) return;
 		statusKind = "playing";
 		buffering = false;
 		errorMessage = null;
-		await fade(1, att.gen);
+		await fade(1, gen);
 	}
 
 	/** Tells an expired link, a file gone, a disk that failed, and a format this device cannot play apart. */
 	async function recover(att: LocalAttempt): Promise<void> {
-		if (att.recovering) return;
+		const gen = att.gen;
+		if (att.recovering || !live(att, gen)) return;
 		att.recovering = true;
 		const code = att.audio.error?.code;
 		const at = att.audio.currentTime || currentTime;
 		if (code !== MEDIA_ERR_NETWORK && code !== MEDIA_ERR_SRC_NOT_SUPPORTED) return fail("io_error", att.audio.error?.message || null);
 		const status = att.token ? await commands.musicStreamTokenCheckV1(att.token).catch(() => "io_error" as const) : "expired";
-		if (!live(att)) return;
+		if (!live(att, gen)) return;
 		if (status === "expired" && !att.retried) {
 			att.retried = true;
 			let token: string;
 			try {
 				token = await commands.musicStreamTokenV1(att.item.source.trackId);
 			} catch (error) {
-				if (live(att)) fail("file_missing", reason(error));
+				if (live(att, gen)) fail("file_missing", reason(error));
 				return;
 			}
-			if (!live(att)) return void commands.musicStreamTokenRevokeV1(token).catch(() => {});
+			if (!live(att, gen)) return void commands.musicStreamTokenRevokeV1(token).catch(() => {});
 			att.token = token;
 			att.audio.src = musicStreamUrl(token, platform);
 			att.audio.currentTime = at;
@@ -372,54 +405,58 @@ export function createMusic(deps: MusicDeps) {
 			return fail("browser_external_only");
 		}
 		if (!music().allowYoutubeEmbed) return fail("yt_consent_required");
-		const att: YtAttempt = { gen, item, ready: false };
+		if (!owns(gen)) return;
+		const att: YtAttempt = { gen, owner: gen, item, ready: false, opened: false, paused: false };
 		yt = att;
 		buffering = true;
-		const m = music();
-		if (platform === "android") {
+		if (platform !== "android" && !ytBridgeInfo) {
 			try {
-				await commands.musicYtOpenV1({ videoId, startSeconds, autoplay: true, volume: Math.round(volumeOf(1) * 100), muted: m.muted || deps.disguised(), loopTrack: loopsOne(), playGen: gen, bounds: ytBounds });
+				const url = await commands.musicYtBridgeUrlV1();
+				if (yt !== att || !owns(gen)) return;
+				const parsed = new URL(url);
+				ytBridgeInfo = { url, channelToken: parsed.hash.slice(1), expectedBridgeOrigin: parsed.origin };
 			} catch (error) {
-				if (gen !== switchGen) return;
+				if (yt !== att || !owns(gen)) return;
 				yt = null;
 				return fail("yt_error", reason(error));
 			}
-			if (gen !== switchGen || yt !== att) return void commands.musicYtCloseV1(gen).catch(() => {});
-			ytDockOpen = true;
-			return armReady(att);
 		}
-		let url: string;
+		if (!owns(gen) || yt !== att) return;
+		if (!music().allowYoutubeEmbed) return revokeYoutube();
+		ytDockOpen = true;
+		await openVisiblePlayer(att);
+	}
+
+	/** Both the iframe and the screen measurement can arrive first. */
+	async function openVisiblePlayer(att: YtAttempt) {
+		if (yt !== att || !owns(att.owner) || !ytDockOpen || !visible() || att.opened || att.paused) return;
+		if (platform !== "android" && !channel) return;
+		const { videoId, startSeconds } = att.item.source;
+		att.opened = true;
+		ytSent = { volume: Math.round(volumeOf(1) * 100), muted: music().muted };
+		// Repeat goes through advance(), so visibility is checked on every start.
+		const options = { videoId, ...ytSent, loopTrack: false };
+		armReady(att);
+		if (platform !== "android") {
+			channel?.send(att.gen, { cmd: "open", ...options, startSeconds: startSeconds ?? 0, autoplay: true });
+			return;
+		}
 		try {
-			url = ytBridgeInfo?.url ?? (await commands.musicYtBridgeUrlV1());
+			// Native creation is asynchronous. Wait for its ready event to authorize play.
+			await commands.musicYtOpenV1({ ...options, startSeconds, autoplay: false, playGen: att.gen, bounds: ytBounds });
 		} catch (error) {
-			if (gen !== switchGen || yt !== att) return;
+			if (yt !== att || !owns(att.owner)) return;
+			clearTimeout(readyTimer);
 			yt = null;
 			return fail("yt_error", reason(error));
 		}
-		if (gen !== switchGen || yt !== att) return;
-		if (!music().allowYoutubeEmbed) {
-			yt = null;
-			return fail("yt_consent_required");
-		}
-		if (ytBridgeInfo?.url !== url) {
-			closeDock();
-			const parsed = new URL(url);
-			ytBridgeInfo = { url, channelToken: parsed.hash.slice(1), expectedBridgeOrigin: parsed.origin };
-		}
-		ytDockOpen = true;
-		if (channel) openInFrame(att);
-		armReady(att);
-	}
-	function openInFrame(att: YtAttempt) {
-		const { videoId, startSeconds } = att.item.source;
-		const m = music();
-		ytSent = { volume: Math.round(volumeOf(1) * 100), muted: m.muted || deps.disguised() };
-		channel?.send(att.gen, { cmd: "open", videoId, startSeconds: startSeconds ?? 0, volume: ytSent.volume, muted: ytSent.muted, autoplay: true, loopTrack: loopsOne() });
+		if (yt !== att || !owns(att.owner)) return void commands.musicYtCloseV1(att.gen).catch(() => {});
+		if (!visible() || att.paused) ytCommand({ cmd: "pause" });
 	}
 	function armReady(att: YtAttempt) {
 		clearTimeout(readyTimer);
 		readyTimer = setTimeout(() => {
-			if (yt === att && !att.ready) failYoutube(null, "timeout");
+			if (yt === att && owns(att.owner) && !att.ready) failYoutube(null, "timeout");
 		}, READY_TIMEOUT_MS);
 	}
 	function failYoutube(code: number | null, message: string | null) {
@@ -429,23 +466,37 @@ export function createMusic(deps: MusicDeps) {
 
 	function onYtState(state: YtState) {
 		const att = yt;
-		if (!att || state.playGen !== att.gen) return;
-		if (state.ready && !att.ready) {
+		if (!att?.opened || state.playGen !== att.gen || !owns(att.owner)) return;
+		const firstReady = state.ready && !att.ready;
+		if (firstReady) {
 			att.ready = true;
 			clearTimeout(readyTimer);
 		}
 		if (state.currentTime != null && Number.isFinite(state.currentTime)) currentTime = state.currentTime;
 		if (state.duration && Number.isFinite(state.duration)) duration = state.duration;
 		if (state.errorCode != null && YT_ERRORS.has(state.errorCode)) return failYoutube(state.errorCode, null);
-		if (state.autoplayBlocked) {
+		if (!visible() || att.paused) {
+			if (state.state === 1 || state.state === 3) ytCommand({ cmd: "pause" });
+			return;
+		}
+		if (!state.ready) return;
+		if (firstReady && platform === "android" && state.state !== 1) {
+			ytSent = null;
+			applyVolume();
+			ytCommand({ cmd: "play" });
+		}
+		if (state.autoplayBlocked && state.state !== 1) {
 			fail("blocked_autoplay");
 			return awaitGesture(() => void (yt === att && ytCommand({ cmd: "play" })));
 		}
 		if (state.state === 1) {
+			cancelGesture();
 			statusKind = "playing";
 			buffering = false;
-		} else if (state.state === 2) statusKind = "paused";
-		else if (state.state === 3) buffering = true;
+		} else if (state.state === 2) {
+			statusKind = "paused";
+			buffering = false;
+		} else if (state.state === 3) buffering = true;
 		else if (state.state === 0 && endedGen !== att.gen) {
 			endedGen = att.gen;
 			void advance(true);
@@ -465,6 +516,8 @@ export function createMusic(deps: MusicDeps) {
 		return repeat === "all" || origin === "story" ? (i + queue.length) % queue.length : null;
 	}
 	async function advance(auto: boolean, step: 1 | -1 = 1) {
+		if (destroyed || deps.disguised() || (auto && (userPaused || leavePaused))) return;
+		if (!auto) storySync++;
 		const i = pickNext(step, auto);
 		if (i === null) {
 			if (auto) await transitionTo(null, origin ?? "manual");
@@ -476,9 +529,12 @@ export function createMusic(deps: MusicDeps) {
 
 	/** Stops everything at once, without a fade. */
 	function silenceNow() {
-		switchGen++;
-		activePlayGen = switchGen;
-		cancelGesture();
+		storySync++;
+		invalidate();
+		userPaused = leavePaused = false;
+		activeStoryCue = externalUrl = errorMessage = null;
+		ytErrorCode = null;
+		currentTime = duration = 0;
 		if (local) releaseLocal(local);
 		if (yt || ytBridgeInfo) releaseYoutube(null);
 		closeDock();
@@ -493,10 +549,7 @@ export function createMusic(deps: MusicDeps) {
 	/** The consent to YouTube on this device was taken back. */
 	function revokeYoutube() {
 		const was = yt !== null || current?.source.kind === "youtube";
-		if (yt) {
-			switchGen++;
-			activePlayGen = switchGen;
-		}
+		if (yt) invalidate();
 		clearTimeout(readyTimer);
 		yt = null;
 		ytSent = null;
@@ -505,24 +558,54 @@ export function createMusic(deps: MusicDeps) {
 		if (was) fail("yt_consent_required");
 	}
 
-	async function pauseWithFade() {
+	async function pausePlayback(fadeOut: boolean) {
+		const gen = invalidate();
+		buffering = false;
 		const att = local;
 		if (att) {
-			const gen = adopt(att);
-			await fade(0, gen);
-			if (gen !== switchGen || local !== att) return;
+			att.gen = gen;
+			att.recovering = false;
+			if (fadeOut && !att.audio.paused) await fade(0, gen);
+			if (!live(att, gen)) return;
 			att.audio.pause();
-		} else ytCommand({ cmd: "pause" });
+		} else if (yt) {
+			yt.owner = gen;
+			activePlayGen = yt.gen;
+			yt.paused = true;
+			ytCommand({ cmd: "pause" });
+			if (!yt.ready) {
+				releaseYoutube(yt.gen);
+				closeDock();
+			}
+		}
 		if (current) statusKind = "paused";
 	}
+	function pause() {
+		storySync++;
+		userPaused = true;
+		leavePaused = false;
+		void pausePlayback(false);
+	}
 	function resume() {
+		if (destroyed || deps.disguised() || (yt && !visible())) return;
+		storySync++;
+		userPaused = leavePaused = false;
 		cancelGesture();
 		if (local) {
 			const att = local;
-			adopt(att);
+			att.gen = invalidate();
 			void start(att);
-		} else if (yt) ytCommand({ cmd: "play" });
-		else if (current) void transitionTo({ item: current, queue: queue.length ? queue : [current], index: Math.max(0, queueIndex), startAt: currentTime }, origin ?? "manual");
+		} else if (yt && owns(yt.owner)) {
+			yt.paused = false;
+			ytCommand({ cmd: "play" });
+		} else if (current) void transitionTo({ item: current, queue: queue.length ? queue : [current], index: Math.max(0, queueIndex), startAt: currentTime }, origin ?? "manual");
+	}
+	function toggle() {
+		if (destroyed || deps.disguised()) return;
+		if (statusKind === "browser_external_only" && externalUrl) {
+			window.open(externalUrl, "_blank", "noopener,noreferrer");
+		} else if (statusKind === "playing" || buffering) pause();
+		else resume();
 	}
 
 	async function refresh() {
@@ -598,13 +681,15 @@ export function createMusic(deps: MusicDeps) {
 	/** Works out what the story plays now and goes there. A pick of the person holds while the scene stays as it was. */
 	async function syncStory(id: string, _trigger?: string) {
 		const ask = ++storySync;
+		const gen = switchGen;
 		if (storyId !== id) {
 			storyId = id;
 			manual = null;
 			lastScene = null;
 		}
 		const epoch = deps.personaEpoch();
-		const fresh = () => !destroyed && ask === storySync && storyId === id && epoch === deps.personaEpoch();
+		const requested = () => !destroyed && !deps.disguised() && ask === storySync && storyId === id && epoch === deps.personaEpoch();
+		const fresh = () => gen === switchGen && requested();
 		const asked = deps.fence();
 		let result: ActiveBgm;
 		try {
@@ -634,37 +719,49 @@ export function createMusic(deps: MusicDeps) {
 			return;
 		}
 		if (!libraryRead) await refresh();
+		if (!fresh()) return;
 		const dbId = await deps.databaseId(id).catch(() => null);
 		if (!fresh()) return;
 		const chosen = plan(result, dbId, id);
 		if (!chosen) {
 			storyTarget = null;
 			if (origin === "story") await transitionTo(null, "story");
-			if (fresh() && result.fallback?.kind === "local") fail("file_missing", result.fallback.title);
+			if (requested() && !current && result.fallback?.kind === "local") fail("file_missing", result.fallback.title);
 			return;
 		}
-		if (chosen.key === storyTarget && origin === "story" && (local || yt)) {
-			if (statusKind === "paused") resume();
+		if (userPaused && chosen.next.item.key === current?.key) return;
+		if (origin === "story" && current && !switching && chosen.key === storyTarget) {
+			if (leavePaused && !userPaused) resume();
 			return;
 		}
-		storyTarget = chosen.key;
-		await transitionTo(chosen.next, "story");
+		await transitionTo(chosen.next, "story", chosen.key);
 	}
 
 	/** Played by the person's hand. Inside a story it holds until the scene moves on. */
 	async function playManual(next: Next | null, silence = false) {
-		if (!next && !silence) return;
+		if (destroyed || deps.disguised() || (!next && !silence)) return;
+		storySync++;
 		manual = storyId && lastScene ? { storyId, ...lastScene } : null;
 		storyTarget = null;
 		await transitionTo(next, "manual");
 	}
 
 	const unlistenYt = deps.transport.events.musicYtState?.listen(event => onYtState(event.payload));
-	const onVisibility = () => {
-		if (document.visibilityState !== "visible" && yt) {
+	function youtubeVisible(verified: boolean) {
+		ytScreenVisible = verified && ytDockOpen && !deps.disguised() && (typeof document === "undefined" || !document.hidden);
+		if (!yt) return;
+		if (visible()) {
+			void openVisiblePlayer(yt);
+		} else if (yt.opened && !yt.paused) {
+			cancelGesture();
+			yt.paused = true;
 			ytCommand({ cmd: "pause" });
-			if (current) statusKind = "paused";
+			buffering = false;
+			statusKind = "paused";
 		}
+	}
+	const onVisibility = () => {
+		if (document.hidden) youtubeVisible(false);
 	};
 	if (typeof document !== "undefined") document.addEventListener("visibilitychange", onVisibility);
 
@@ -800,6 +897,7 @@ export function createMusic(deps: MusicDeps) {
 		setDefaultOverride: (dbId: string, id: string, trackId: string | null) => edit(() => commands.musicDefaultOverrideSetV1(dbId, id, trackId)),
 		pruneMissing: () => edit(() => commands.musicPruneMissingV1()),
 		async openYoutubeExternal(videoId: string, startSeconds: number | null = null) {
+			if (deps.disguised()) return;
 			try {
 				await commands.musicOpenYoutubeExternalV1(videoId, startSeconds);
 			} catch (error) {
@@ -813,32 +911,27 @@ export function createMusic(deps: MusicDeps) {
 			const index = list.findIndex(x => x.key === `track:${trackId}`);
 			return playManual(index < 0 ? null : { item: list[index], queue: list, index });
 		},
-		playPlaylist(playlistId: string, from = 0) {
+		playPlaylist(playlistId: string, trackId?: string) {
 			const list = (library.playlists.find(p => p.id === playlistId)?.trackIds ?? []).map(available).filter((x): x is PlayableItem => x !== null);
-			const index = Math.min(Math.max(0, from), list.length - 1);
-			return playManual(list.length ? { item: list[index], queue: list, index } : null);
+			const index = trackId === undefined ? 0 : list.findIndex(item => item.key === `track:${trackId}`);
+			return playManual(list[index] ? { item: list[index], queue: list, index } : null);
 		},
-		pause() {
-			cancelGesture();
-			if (local) {
-				adopt(local);
-				local.audio.pause();
-			} else ytCommand({ cmd: "pause" });
-			if (current) statusKind = "paused";
-		},
+		pause,
 		resume,
+		toggle,
 		stop: () => playManual(null, true),
 		next: () => advance(false, 1),
 		previous: () => advance(false, -1),
 		seek(seconds: number) {
 			const to = Math.max(0, Math.min(seconds, duration || seconds));
 			if (local) local.audio.currentTime = to;
-			else ytCommand({ cmd: "seek", value: to });
+			else if (visible() && !yt?.paused) ytCommand({ cmd: "seek", value: to });
 			currentTime = to;
 		},
 		/** Tries what failed once more, from where it stopped. */
 		retry() {
-			if (!current) return;
+			if (!current || deps.disguised()) return;
+			storySync++;
 			return transitionTo({ item: current, queue: queue.length ? queue : [current], index: Math.max(0, queueIndex), startAt: currentTime }, origin ?? "manual");
 		},
 
@@ -850,25 +943,22 @@ export function createMusic(deps: MusicDeps) {
 				channel = musicChannel(frameElement, ytBridgeInfo.url, onYtState);
 				attached = frameElement;
 			}
-			if (yt) openInFrame(yt);
+			if (yt) void openVisiblePlayer(yt);
 		},
 		/** Where the native player of Android sits on screen. */
 		setYoutubeBounds(bounds: Bounds) {
 			ytBounds = bounds;
-			if (yt && platform === "android") void commands.musicYtControlV1({ action: { kind: "bounds", value: bounds }, playGen: yt.gen }).catch(() => {});
+			if (!fits(bounds)) return youtubeVisible(false);
+			if (yt?.opened && platform === "android") void commands.musicYtControlV1({ action: { kind: "bounds", value: bounds }, playGen: yt.gen }).catch(() => {});
 		},
-		/** The dock went mostly out of sight. */
-		youtubeVisible(visible: boolean) {
-			if (!visible && yt) {
-				ytCommand({ cmd: "pause" });
-				if (current) statusKind = "paused";
-			}
-		},
+		youtubeVisible,
 		/** The person closed the dock: YouTube stops at once. */
 		closeYoutube() {
 			if (!yt && !ytBridgeInfo) return;
-			switchGen++;
-			activePlayGen = switchGen;
+			storySync++;
+			invalidate();
+			userPaused = true;
+			buffering = false;
 			releaseYoutube(null);
 			closeDock();
 			if (current?.source.kind === "youtube") statusKind = "paused";
@@ -884,11 +974,16 @@ export function createMusic(deps: MusicDeps) {
 			manual = null;
 			lastScene = null;
 			activeStoryCue = null;
-			if (music().onLeaveStory === "pause" && origin === "story") void pauseWithFade();
+			const pending = switching || (buffering && statusKind !== "playing") || local?.recovering;
+			if (pending || (origin === "story" && music().onLeaveStory === "pause")) {
+				leavePaused = !userPaused;
+				void pausePlayback(true);
+			}
 		},
 		/** Who may see what changed: an answer asked before is not used. */
 		onTurnOver() {
-			storySync++;
+			silenceNow();
+			storyId = manual = lastScene = null;
 		},
 		onDisguise(disguised: boolean) {
 			if (disguised) silenceNow();
@@ -900,7 +995,7 @@ export function createMusic(deps: MusicDeps) {
 			switchGen++;
 			storySync++;
 			cancelGesture();
-			if (frame !== null) caf(frame);
+			cancelFade?.();
 			clearTimeout(readyTimer);
 			if (local) releaseLocal(local);
 			if (hadYoutube) releaseYoutube(null);

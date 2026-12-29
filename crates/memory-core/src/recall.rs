@@ -750,11 +750,24 @@ pub fn rank_and_format_with_events(
             corpus.last().map_or_else(HashSet::new, |s| terms(s));
         focus_terms.extend(terms(words));
         let needles = Needles::from_terms(&focus_terms);
-        let event_abouts: Vec<HashSet<String>> = raw_events
+        // RawEvent is also accepted directly. Score and excerpt the same visible
+        // body even when the caller did not use the database candidate scanner.
+        let visible: Vec<_> = raw_events
             .iter()
-            .map(|ev| match &ev.actor_name {
-                Some(who) => terms(&format!("{who} {}", ev.body)),
-                None => terms(&ev.body),
+            .map(|ev| {
+                let body = if ev.body.contains(['<', '{']) {
+                    std::borrow::Cow::Owned(s::strip_hidden_tags(&ev.body))
+                } else {
+                    std::borrow::Cow::Borrowed(ev.body.as_str())
+                };
+                (ev, body)
+            })
+            .collect();
+        let event_abouts: Vec<HashSet<String>> = visible
+            .iter()
+            .map(|(ev, body)| match &ev.actor_name {
+                Some(who) => terms(&format!("{who} {body}")),
+                None => terms(body),
             })
             .collect();
         let focus_corpus: Vec<String> = corpus.last().cloned().into_iter().collect();
@@ -765,27 +778,30 @@ pub fn rank_and_format_with_events(
             words,
             existing_abouts.into_iter().chain(event_abouts.iter()),
         );
-        let mut matched_events: Vec<_> = raw_events
-            .iter()
+        let mut matched_events: Vec<_> = visible
+            .into_iter()
             .zip(event_abouts)
-            .filter_map(|(ev, about)| {
+            .filter_map(|((ev, body), about)| {
                 let score = event_query.score(&about);
-                (score > 0).then_some(((Reverse(score), Reverse(ev.seq)), ev))
+                (score > 0 && !body.trim().is_empty()).then_some((
+                    (Reverse(score), Reverse(ev.seq)),
+                    ev,
+                    body,
+                ))
             })
             .collect();
         matched_events.sort_by_key(|a| a.0);
         matched_events.truncate(MAX_RECALLED_EVENTS);
         matched_events
             .into_iter()
-            .map(|(_, ev)| {
+            .map(|(_, ev, body)| {
                 let date = s::story_date(ev.at_ms);
-                let snippet = snippet_around(&ev.body, &needles, EVENT_SNIPPET_CHARS);
+                let snippet = snippet_around(&body, &needles, EVENT_SNIPPET_CHARS);
                 let line_text = match ev.actor_name.as_deref().filter(|n| !n.trim().is_empty()) {
                     Some(name) => format!("{name}: {snippet}"),
                     None => snippet,
                 };
-                let label =
-                    format_event_label(ev.actor_name.as_deref(), &ev.body, EVENT_LABEL_CHARS);
+                let label = format_event_label(ev.actor_name.as_deref(), &body, EVENT_LABEL_CHARS);
                 (ev.seq, date, label, line_text)
             })
             .collect::<Vec<_>>()
@@ -833,6 +849,30 @@ pub fn rank_and_format_with_events(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn recall_scores_labels_and_snippets_use_only_visible_words() {
+        let events = [RawEvent {
+            seq: 1,
+            actor_name: None,
+            at_ms: 0,
+            body: "Lantern <bgm>rain</bgm> here <bgm>still visible".into(),
+        }];
+        let query = |words: &str| {
+            rank_and_format_with_events(
+                &MemorySnapshot::default(),
+                &events,
+                &[words.to_owned()],
+                "",
+                0,
+            )
+        };
+        assert!(query("rain").is_empty());
+        let found = query("lantern");
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].reference.label, "Lantern here <bgm>still visible");
+        assert_eq!(found[0].text, "- Lantern here <bgm>still visible\n");
+    }
 
     fn note(id: &str, summary: &str, seq: i64) -> CharacterMemory {
         CharacterMemory {

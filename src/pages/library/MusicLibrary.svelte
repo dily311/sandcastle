@@ -17,6 +17,7 @@
 
 	const app = useApp();
 	const music = app.music;
+	const disguised = $derived(!!app.notify?.disguiseMode);
 	const android = typeof navigator !== "undefined" && /Android/.test(navigator.userAgent);
 	const browser = app.transport.remoteInfo?.mode === "browser";
 	$effect(() => void music.refresh());
@@ -111,7 +112,7 @@
 			<ul class="sc-rows" aria-label={t("music.view.tracks")}>
 				{#each shown as track (track.id)}
 					<li class="line">
-						<IconButton icon="play" label={t("music.playOf", { title: track.title })} disabled={!track.available} onclick={() => music.playTrack(track.id, playable)} />
+						<IconButton icon="play" label={t("music.playOf", { title: track.title })} disabled={disguised || !track.available} onclick={() => music.playTrack(track.id, playable)} />
 						<div class="text">
 							<b>{track.title}</b>
 							{#if track.artist || track.tags.length}<small>{[track.artist, ...track.tags.map(tag => `#${tag}`)].filter(Boolean).join(" · ")}</small>{/if}
@@ -184,7 +185,7 @@
 		<div class="head">
 			<IconButton icon="back" label={t("music.toPlaylists")} onclick={() => (openList = null)} />
 			<h2>{list.name} <small>{list.trackIds.length}</small></h2>
-			<IconButton icon="play" label={t("music.playOf", { title: list.name })} disabled={!list.trackIds.length} onclick={() => music.playPlaylist(list.id)} />
+			<IconButton icon="play" label={t("music.playOf", { title: list.name })} disabled={disguised || !list.trackIds.length} onclick={() => music.playPlaylist(list.id)} />
 		</div>
 		{#if others.length}
 			<Select label={t("music.addTrack")} value="" options={[{ value: "", label: t("music.addTrack") }, ...others.map(track => ({ value: track.id, label: track.title }))]} onchange={id => id && addTo(list, id)} />
@@ -194,7 +195,7 @@
 				{#each list.trackIds as id, i (`${id}:${i}`)}
 					{@const track = trackOf(id)}
 					<li class="line">
-						<IconButton icon="play" label={t("music.playOf", { title: track?.title ?? id })} disabled={!track?.available} onclick={() => music.playPlaylist(list.id, i)} />
+						<IconButton icon="play" label={t("music.playOf", { title: track?.title ?? id })} disabled={disguised || !track?.available} onclick={() => music.playPlaylist(list.id, id)} />
 						<div class="text"><b>{track?.title ?? t("music.unavailable")}</b></div>
 						<IconButton icon="up" label={t("music.moveUp")} disabled={i === 0} onclick={() => move(list, i, -1)} />
 						<IconButton icon="down" label={t("music.moveDown")} disabled={i === list.trackIds.length - 1} onclick={() => move(list, i, 1)} />
@@ -211,7 +212,7 @@
 			<ul class="sc-rows" aria-label={t("music.view.playlists")}>
 				{#each music.playlists as playlist (playlist.id)}
 					<li class="line">
-						<IconButton icon="play" label={t("music.playOf", { title: playlist.name })} disabled={!playlist.trackIds.length} onclick={() => music.playPlaylist(playlist.id)} />
+						<IconButton icon="play" label={t("music.playOf", { title: playlist.name })} disabled={disguised || !playlist.trackIds.length} onclick={() => music.playPlaylist(playlist.id)} />
 						<button type="button" class="open" onclick={() => (openList = playlist.id)}><b>{playlist.name}</b><small>{t("music.trackCount", { count: String(playlist.trackIds.length) })}</small></button>
 						<Menu
 							label={t("music.playlistMenu", { name: playlist.name })}

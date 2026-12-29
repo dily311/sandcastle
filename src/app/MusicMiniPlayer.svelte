@@ -22,7 +22,7 @@
 		if (current.source.kind === "youtube") return t("music.source.youtube");
 		return "";
 	});
-	const playing = $derived(music.playing);
+	const playing = $derived(music.playing || music.buffering);
 </script>
 
 {#snippet face()}
@@ -35,11 +35,7 @@
 <div class="wrap">
 	<div class="bar" class:asks={asks || failed} data-music-control>
 		<Popover {label} role="dialog" changes fit button={face}>{#snippet children(close)}<MusicPlayerPopover {close} />{/snippet}</Popover>
-		{#if asks}
-			<IconButton icon="play" label={t("music.play")} onclick={() => music.resume()} />
-		{:else}
-			<IconButton icon={playing ? "pause" : "play"} label={t(playing ? "music.pause" : "music.play")} disabled={!current} onclick={() => (playing ? music.pause() : music.resume())} />
-		{/if}
+		<IconButton icon={playing ? "pause" : "play"} label={t(playing ? "music.pause" : "music.play")} disabled={!current} onclick={music.toggle} />
 	</div>
 </div>
 

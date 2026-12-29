@@ -16,7 +16,7 @@
 	const youtube = $derived(current?.source.kind === "youtube" ? current.source : null);
 	const browser = app.transport.remoteInfo?.mode === "browser";
 	const source = $derived<TextKey>(music.origin === "story" ? "music.source.story" : youtube ? "music.source.youtube" : "music.source.local");
-	const playing = $derived(music.playing || (music.buffering && music.statusKind === "idle"));
+	const playing = $derived(music.playing || music.buffering);
 	const ytErrors: Record<number, TextKey> = { 2: "music.ytError.2", 5: "music.ytError.5", 100: "music.ytError.100", 101: "music.ytError.101", 150: "music.ytError.101", 153: "music.ytError.153" };
 	const ytError = $derived(music.ytErrorCode !== null && ytErrors[music.ytErrorCode] ? t(ytErrors[music.ytErrorCode]) : t("music.ytError.other"));
 	const repeatNext = { off: "all", all: "one", one: "off" } as const;
@@ -34,7 +34,6 @@
 		close();
 		app.router.go({ page: "library" });
 	}
-	const toggle = () => (music.playing ? music.pause() : music.resume());
 </script>
 
 <div class="player" data-music-control>
@@ -92,7 +91,7 @@
 	<div class="controls">
 		<IconButton icon="shuffle" label={t("music.shuffle")} aria-pressed={music.shuffle} onclick={() => (music.shuffle = !music.shuffle)} />
 		<IconButton icon="prevTrack" label={t("music.previous")} disabled={music.queue.length < 2} onclick={() => music.previous()} />
-		<IconButton icon={playing ? "pause" : "play"} label={t(playing ? "music.pause" : "music.play")} disabled={!current} onclick={toggle} />
+		<IconButton icon={playing ? "pause" : "play"} label={t(playing ? "music.pause" : "music.play")} disabled={!current} onclick={music.toggle} />
 		<IconButton icon="nextTrack" label={t("music.next")} disabled={music.queue.length < 2} onclick={() => music.next()} />
 		<IconButton icon={music.repeat === "one" ? "repeatOne" : "repeat"} label={t(repeatLabel[music.repeat])} aria-pressed={music.repeat !== "off"} onclick={() => (music.repeat = repeatNext[music.repeat])} />
 	</div>

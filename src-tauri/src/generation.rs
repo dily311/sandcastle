@@ -510,7 +510,7 @@ impl GenerationSnapshot {
         completion: Completion,
         scripts: Option<crate::script_runtime::ReplyScripts>,
         hook: &dyn s::EventMutationHook,
-    ) -> s::Result<(String, bool)> {
+    ) -> s::Result<Option<(String, bool)>> {
         let Completion {
             group,
             task,
@@ -522,22 +522,16 @@ impl GenerationSnapshot {
             dispatches,
             prompts,
         } = completion;
-        let mut authorized = vec![];
-        // Nobody is there to hold the phone when a narrator writes.
-        let sender = self.spec.speaker_ids.first().filter(|_| self.spec.narrator.is_none());
-        for (d, sender) in dispatches.into_iter().zip(sender.into_iter().cycle()) {
-            let d = s::Dispatch {
-                kind: d.kind.into(),
-                sender: sender.clone(),
-                recipient: d.recipient,
-                body: d.body,
-            };
-            if d.authorized(tx, &self.spec.story_id)? {
-                authorized.push(d)
-            }
-        }
-        let (conflict, seq) = self.conflict(tx, &prompts)?;
+        let authorized = authorized_dispatches(tx, &self.spec, dispatches)?;
         BudgetLedger::finish_with_usage(tx, &format!("attempt:{attempt}"), "settled", Some(amount), usage.as_ref(), Utc::now()).map_err(provider_error)?;
+        // The provider finished even if the last recipient disappeared. Settle usage
+        // in this transaction and report an unanswered task only after it commits.
+        let (text, scripts) = match scene_content(None, &text, &text, !authorized.is_empty()) {
+            SceneContent::Readable => (text, scripts),
+            SceneContent::DispatchOnly => (String::new(), None),
+            SceneContent::Empty => return Ok(None),
+        };
+        let (conflict, seq) = self.conflict(tx, &prompts)?;
         self.diag.actual_cached_tokens = usage.and_then(|u| u.cached_tokens);
         self.diag.cache_write_tokens = usage.and_then(|u| u.cache_write_tokens);
         self.diag
@@ -602,7 +596,7 @@ impl GenerationSnapshot {
         if let (Some(scripts), Some((story, seq))) = (scripts, kept) {
             scripts.apply(tx, current, hook, &story, seq)?;
         }
-        Ok((result, is_committed))
+        Ok(Some((result, is_committed)))
     }
 }
 struct Completion {
@@ -670,6 +664,7 @@ impl GenerateTaskExecutor {
         let fence = spec_fence(&prepared.snapshot.spec)?;
         let group = frontier::group_of(store, &task.request_id).await?;
         let partial = frontier::PartialSink {
+            previous: None,
             db: db.clone(),
             template: s::PartialReply {
                 attempt_id: ctx.attempt_id.clone(),
@@ -794,7 +789,8 @@ impl GenerateTaskExecutor {
         let hook = store.hook.clone();
         let (result, committed) = db
             .execute_control_write(move |tx| snapshot.commit(tx, completion, scripts, hook.as_ref()))
-            .await?;
+            .await?
+            .ok_or(Domain(UNANSWERED))?;
         ctx.hit_failpoint("after_generation_receipt");
         ctx.finalize_completed_now(result).await.map_err(|e| Domain(e.code()))?;
         if committed {
@@ -967,6 +963,49 @@ async fn dispatch_scripts(store: &StoryStore, prepared: &mut Prepared, attempt: 
     result
 }
 
+/// Only private messages that can actually be delivered count toward a reply.
+fn authorized_dispatches(tx: &Tx<'_>, spec: &GenerateTaskSpecV1, dispatches: Vec<tavern::SurfaceDispatch>) -> s::Result<Vec<s::Dispatch>> {
+    let mut authorized = vec![];
+    // Nobody is there to hold the phone when a narrator writes.
+    let Some(sender) = spec.speaker_ids.first().filter(|_| spec.channel == "scene" && spec.narrator.is_none()) else {
+        return Ok(authorized);
+    };
+    for d in dispatches {
+        let d = s::Dispatch {
+            kind: d.kind.into(),
+            sender: sender.clone(),
+            recipient: d.recipient,
+            body: d.body,
+        };
+        if d.authorized(tx, &spec.story_id)? {
+            authorized.push(d)
+        }
+    }
+    Ok(authorized)
+}
+
+enum SceneContent {
+    Readable,
+    /// Only private messages may be committed. Leave any existing swipe intact.
+    DispatchOnly,
+    Empty,
+}
+
+fn scene_content(before: Option<&str>, after: &str, added: &str, dispatched: bool) -> SceneContent {
+    if worth_keeping(before, after, added) {
+        SceneContent::Readable
+    } else if dispatched {
+        SceneContent::DispatchOnly
+    } else {
+        SceneContent::Empty
+    }
+}
+
+fn joined_reply(prev: &str, added: &str, trim: usize) -> s::Result<String> {
+    let end = prev.len().checked_sub(trim).ok_or(s::INVALID)?;
+    Ok(tavern::concat_continuation(prev.get(..end).ok_or(s::INVALID)?, added))
+}
+
 /// Whether `after` in place of `before` gives the story something: more to read, or for a
 /// continuation, `added` changing values. Tags alone, like `<bgm>off</bgm>`, give nothing, so such
 /// a reply is never kept and never changes the music.
@@ -974,7 +1013,7 @@ pub(crate) fn worth_keeping(before: Option<&str>, after: &str, added: &str) -> b
     let shown = |text: &str| tavern::strip_variables(text).trim().to_owned();
     let (was, now) = (shown(before.unwrap_or_default()), shown(after));
     let reads = !now.is_empty() && !was.starts_with(&now);
-    reads || (before.is_some() && !tavern::variable_changes(added).is_empty() && tavern::bgm_directives(added).is_empty())
+    reads || before.is_some_and(|prev| !tavern::variable_changes(added).is_empty() && tavern::bgm_directives(after) == tavern::bgm_directives(prev))
 }
 
 /// The raw reply as it stands, for keeping a try that stops: nothing taken out but private dispatches.
@@ -1108,7 +1147,7 @@ async fn generate_once(
     };
     let trim_prev_bytes = filter.consumed_prev_prefix_bytes();
     let (text, dispatches) = filter.finish();
-    if text.trim().is_empty() && !thought.is_empty() {
+    if text.trim().is_empty() && !thought.is_empty() && dispatches.is_empty() {
         return Ok(unanswered(thought).await);
     }
     let lint = if previous.is_some() {

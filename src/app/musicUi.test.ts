@@ -43,6 +43,7 @@ beforeEach(() => {
 afterEach(() => {
 	cleanup();
 	vi.restoreAllMocks();
+	vi.unstubAllGlobals();
 	toasts.length = 0;
 });
 
@@ -55,7 +56,78 @@ async function open(hash: string, transport: TaskTransport = createMockTransport
 }
 const headerEl = () => document.querySelector<HTMLElement>("[data-region=header]")!;
 
+function observePlayer() {
+	let intersect!: (ratio: number) => void;
+	let resize!: () => void;
+	vi.stubGlobal("IntersectionObserver", class {
+		constructor(private callback: IntersectionObserverCallback) {}
+		observe(element: Element) {
+			if (element.matches(".screen")) intersect = ratio => this.callback([{ intersectionRatio: ratio } as IntersectionObserverEntry], this as unknown as IntersectionObserver);
+		}
+		disconnect() {}
+		unobserve() {}
+	});
+	vi.stubGlobal("ResizeObserver", class {
+		constructor(private callback: ResizeObserverCallback) {}
+		observe(element: Element) {
+			if (element.matches(".screen")) resize = () => this.callback([], this as unknown as ResizeObserver);
+		}
+		disconnect() {}
+		unobserve() {}
+	});
+	return { intersect: (ratio: number) => intersect(ratio), resize: () => resize() };
+}
+
 describe("음악 플레이어", () => {
+	it("Android는 화면 키보드와 뷰포트 이동에 맞춰 재생 영역을 갱신한다", async () => {
+		const { intersect } = observePlayer();
+		vi.spyOn(navigator, "userAgent", "get").mockReturnValue("Android");
+		const viewport = Object.assign(new EventTarget(), { width: 360, height: 600, offsetLeft: 0, offsetTop: 0 });
+		vi.stubGlobal("visualViewport", viewport);
+		const transport = createMockTransport();
+		const c = transport.commands;
+		await c.appSettingsSetV1({ music: { ...(await c.appSettingsGetV1()).music, allowYoutubeEmbed: true } });
+		const song = await c.musicTrackAddYoutubeV1("https://youtu.be/dQw4w9WgXcQ", "노래");
+		const start = vi.spyOn(c, "musicYtOpenV1");
+		const control = vi.spyOn(c, "musicYtControlV1");
+		await open("#/stories", transport);
+		const music = players[0];
+		await music.refresh();
+		await music.playTrack(song.id);
+		await waitFor(() => expect(document.querySelector(".dock .screen")).toBeInTheDocument());
+		const element = document.querySelector<HTMLElement>(".dock .screen")!;
+		vi.spyOn(element, "getBoundingClientRect").mockReturnValue(new DOMRect(30, 200, 210, 210));
+		expect(start).not.toHaveBeenCalled();
+		intersect(1);
+		expect(start).toHaveBeenCalledWith(expect.objectContaining({ bounds: { x: 30, y: 200, width: 210, height: 210 } }));
+		viewport.offsetTop = 50;
+		viewport.dispatchEvent(new Event("scroll"));
+		expect(control).toHaveBeenCalledWith(expect.objectContaining({ action: { kind: "bounds", value: { x: 30, y: 150, width: 210, height: 210 } } }));
+		viewport.height = 230;
+		viewport.dispatchEvent(new Event("resize"));
+		expect(control).toHaveBeenLastCalledWith(expect.objectContaining({ action: { kind: "pause" } }));
+	});
+
+	it("버퍼링 중 하단 바와 팝오버에서 일시정지하면 늦은 응답이 재생되지 않는다", async () => {
+		const transport = createMockTransport();
+		const song = await transport.commands.musicTrackAddLocalV1("C:\\Music\\theme.mp3");
+		const { main } = await open("#/stories", transport);
+		const music = players[0];
+		await music.refresh();
+		let finish!: (token: string) => void;
+		vi.spyOn(transport.commands, "musicStreamTokenV1").mockImplementationOnce(() => new Promise(resolve => (finish = resolve)));
+		const starting = music.playTrack(song.id);
+		expect(await main.findByRole("button", { name: "일시정지" })).toBeInTheDocument();
+		await fireEvent.click(main.getByRole("button", { name: "음악 플레이어: theme" }));
+		const dialog = within(await screen.findByRole("dialog", { name: "음악 플레이어: theme" }));
+		await fireEvent.click(dialog.getByRole("button", { name: "일시정지" }));
+		finish("a".repeat(64));
+		await starting;
+		expect(dialog.getByRole("button", { name: "재생" })).toBeInTheDocument();
+		expect(music.paused).toBe(true);
+		expect(HTMLMediaElement.prototype.play).not.toHaveBeenCalled();
+	});
+
 	it("윗줄에는 음악 컨트롤이 없고, 쉬고 있을 때는 다른 화면에도 하단 바가 없다", async () => {
 		const { mainEl } = await open("#/stories");
 		expect(headerEl().querySelector("[data-music-control]")).toBeNull();
@@ -131,6 +203,7 @@ describe("음악 플레이어", () => {
 	it("이야기 BGM이 켜져 있으면 재생 중인 곡이 없어도 입력창 위에 빈 바가 보이고, YouTube 도크는 최소 크기를 지킨다", async () => {
 		const transport = createMockTransport();
 		await transport.commands.appSettingsSetV1({ music: { ...(await transport.commands.appSettingsGetV1()).music, allowYoutubeEmbed: true } });
+		const { intersect, resize } = observePlayer();
 		const song = await transport.commands.musicTrackAddYoutubeV1("https://youtu.be/dQw4w9WgXcQ?t=90", "비 오는 밤");
 		await transport.commands.storyUpdateV1({ id: "story-root", metaPatchJson: JSON.stringify({ bgm: { enabled: true, autoSwitch: true, defaultTrackId: null, defaultPlaylistId: null, defaultFallback: null, cues: [] } }), expectedVisibilityEpoch: null, expectedRestoreGeneration: null });
 		const { mainEl } = await open("#/story/story-root", transport);
@@ -153,11 +226,40 @@ describe("음악 플레이어", () => {
 			expect(el).not.toBeNull();
 			return el!;
 		});
-		expect(dock.querySelector(".screen")).toBeInTheDocument();
+		const playerScreen = dock.querySelector<HTMLElement>(".screen")!;
+		const rect = vi.spyOn(playerScreen, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 210, 199));
+		const frame = playerScreen.querySelector("iframe")!;
+		const post = vi.spyOn(frame.contentWindow!, "postMessage").mockImplementation(() => {});
+		await fireEvent.load(frame);
+		intersect(1);
+		expect(post).not.toHaveBeenCalled();
+		intersect(0.5);
+		rect.mockReturnValue(new DOMRect(0, 0, 210, 200));
+		resize();
+		expect(post).not.toHaveBeenCalled();
+		intersect(0.51);
+		expect(post).toHaveBeenCalledWith(expect.objectContaining({ cmd: "open", autoplay: true }), expect.any(String));
+		intersect(0.5);
+		music.resume();
+		expect(post).toHaveBeenLastCalledWith(expect.objectContaining({ cmd: "pause" }), expect.any(String));
 	});
 });
 
 describe("보관함의 음악", () => {
+	it("위장 중에는 YouTube와 로컬 곡의 재생 버튼이 꺼진다", async () => {
+		const transport = createMockTransport();
+		const c = transport.commands;
+		await c.notifySetSettingsV1({ ...(await c.notifyGetSettingsV1()), disguiseMode: true });
+		const yt = await c.musicTrackAddYoutubeV1("https://youtu.be/dQw4w9WgXcQ", "노래");
+		await c.musicTrackAddLocalV1("C:\\Music\\theme.mp3");
+		const { main } = await open("#/library", transport);
+		await fireEvent.click(await main.findByRole("tab", { name: "음악" }));
+		expect(await main.findByRole("button", { name: "노래 재생" })).toBeDisabled();
+		expect(main.getByRole("button", { name: "theme 재생" })).toBeDisabled();
+		await players[0].playTrack(yt.id);
+		expect(document.querySelector(".dock")).toBeNull();
+	});
+
 	it("음악 탭은 글 목록과 따로 그려지고, YouTube 링크는 고치기 전에 확인한다", async () => {
 		const { transport, main } = await open("#/library");
 		const listed = vi.spyOn(transport.commands, "libraryListV1");
@@ -204,6 +306,23 @@ describe("보관함의 음악", () => {
 });
 
 describe("이야기의 BGM", () => {
+	it("마지막 답변이 그대로여도 앞 장면을 편집하면 BGM을 다시 읽는다", async () => {
+		const transport = createMockTransport();
+		for (const body of ["Earlier <bgm>off</bgm>", "Latest"]) {
+			await transport.commands.storyAppendEventV1({ storyId: "story-root", channel: "scene", kind: "assistant", body, actorId: "person-minji", audienceIds: ["person-me", "person-minji"] });
+		}
+		const { main } = await open("#/story/story-root", transport);
+		const earlier = within((await main.findByText(/Earlier/)).closest("article")!);
+		await fireEvent.click(earlier.getByRole("button", { name: "편집" }));
+		const edit = earlier.getByRole("textbox", { name: "편집" });
+		await fireEvent.input(edit, { target: { value: "Edited <bgm>rain</bgm>" } });
+		const sync = vi.mocked(players[0].syncStory);
+		sync.mockClear();
+		await fireEvent.click(earlier.getByRole("button", { name: "저장" }));
+		expect(await main.findByText(/Edited/)).toBeInTheDocument();
+		await waitFor(() => expect(sync).toHaveBeenCalledWith("story-root", "scene"));
+	});
+
 	it("오른쪽 패널 끝의 음악 탭에서 켜고 장면 BGM을 더하면 이야기 메타에 저장된다", async () => {
 		const transport = createMockTransport();
 		const updated = vi.spyOn(transport.commands, "storyUpdateV1");

@@ -14,7 +14,7 @@ impl EventMutationHook for Hook {
 fn search_and_recall_return_only_visible_body() -> Result<()> {
     let mut db = setup()?;
     let tx = db.transaction()?;
-    let body = "hi{{ SetVar ::hidden::secret}}{{addvar::hidden::3}}<note>secret</note>{{incvar::hidden}}{{DECVAR::hidden}}!";
+    let body = "hi{{ SetVar ::hidden::secret}}{{addvar::hidden::3}}<note>secret</note>{{incvar::hidden}}{{DECVAR::hidden}}<bgm>rain</bgm>!";
     assert_eq!(strip_hidden_tags(body), "hi!");
     assert_eq!(
         strip_hidden_tags("{{getvar::a}}{{setvar::k::secret"),
@@ -32,7 +32,7 @@ fn search_and_recall_return_only_visible_body() -> Result<()> {
             b.contains(q)
         })
     };
-    for q in ["hidden", "secret", "incvar", "decvar"] {
+    for q in ["hidden", "secret", "incvar", "decvar", "rain", "bgm"] {
         assert!(search(&tx, "a", q, &[], 10)?.is_empty());
         assert!(search_global(&tx, q, &[], 10)?.is_empty());
         assert!(recall(q)?.is_empty());
@@ -40,6 +40,22 @@ fn search_and_recall_return_only_visible_body() -> Result<()> {
     assert_eq!(search(&tx, "a", "hi", &[], 10)?[0].body, "hi!");
     assert_eq!(search_global(&tx, "hi", &[], 10)?[0].event.body, "hi!");
     assert_eq!(recall("hi")?[0].body, "hi!");
+    let open = "hi <bgm>still visible";
+    mutate_event(
+        &tx,
+        &Hook(false),
+        "a",
+        1,
+        EventMutation::EditBody(open.into()),
+    )?;
+    assert_eq!(search(&tx, "a", "visible", &[], 10)?[0].body, open);
+    assert_eq!(recall("visible")?[0].body, open);
+    let long = format!("<bgm>{}</bgm>", "가".repeat(86));
+    assert_eq!(strip_hidden_tags(&long), long);
+    assert_eq!(
+        strip_hidden_tags(&format!("<BGM>{}a</bgm>", "가".repeat(85))),
+        ""
+    );
     Ok(())
 }
 

@@ -56,6 +56,7 @@ export function createTimeline(app: AppState, id: string, room?: Room) {
 	let all = $state.raw<StoryEvent[]>([]);
 	let hasMore = $state(false);
 	let loaded = $state(false);
+	let revision = $state<string | null>(null);
 	let starting = $state(false);
 	let drafts = $state.raw<HeldDraft[]>([]);
 	let chapters = $state.raw<Chapter[]>([]);
@@ -261,6 +262,7 @@ export function createTimeline(app: AppState, id: string, room?: Room) {
 			if (stale()) return refreshing;
 			looks = dressed;
 			all = next;
+			revision = page.revision;
 			if (!joined) hasMore = page.hasMore;
 			drafts = held.filter(d => d.channel === channel);
 			partials = stoppedOnes;
@@ -366,6 +368,9 @@ export function createTimeline(app: AppState, id: string, room?: Room) {
 		},
 		get hasMore() {
 			return hasMore;
+		},
+		get revision() {
+			return revision;
 		},
 		get loaded() {
 			return loaded;

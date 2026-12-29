@@ -478,17 +478,6 @@ impl Dispatch {
     }
 }
 
-pub fn held_draft_dispatches(tx: &Transaction<'_>, draft_id: &str) -> Result<bool> {
-    if !surfaces_installed(tx)? {
-        return Ok(false);
-    }
-    Ok(tx.query_row(
-        "SELECT EXISTS(SELECT 1 FROM held_draft_dispatches WHERE draft_id=?)",
-        [draft_id],
-        |r| r.get(0),
-    )?)
-}
-
 pub(crate) fn held_dispatches(
     tx: &Transaction<'_>,
     draft: &HeldDraft,

@@ -2,13 +2,14 @@
 	import { t } from "$/i18n/index.svelte";
 	import IconButton from "$/ui/IconButton.svelte";
 	import { platformOf } from "./music";
+	import { MIN_YOUTUBE_SIDE } from "./music.svelte";
 	import { useApp } from "./state.svelte";
 
 	const app = useApp();
 	const music = app.music;
 	const android = platformOf() === "android";
 	const browser = app.transport.remoteInfo?.mode === "browser";
-	const shown = $derived(music.ytDockOpen && !browser && !!app.settings?.music.allowYoutubeEmbed && (android || music.ytBridgeInfo !== null));
+	const shown = $derived(music.ytDockOpen && !app.notify?.disguiseMode && !browser && !!app.settings?.music.allowYoutubeEmbed && (android || music.ytBridgeInfo !== null));
 	const youtube = $derived(music.current?.source.kind === "youtube" ? music.current.source : null);
 	/** More than half of the player in sight, on a page that is in sight. */
 	const HALF = 0.5;
@@ -16,41 +17,47 @@
 	/** Lives in the top layer, so drawers and the page do not cover it. Pauses once it is mostly hidden. */
 	function dock(element: HTMLElement) {
 		element.showPopover?.();
-		let seen = true;
-		const tell = () => music.youtubeVisible(seen && document.visibilityState === "visible");
-		const watch =
-			typeof IntersectionObserver === "undefined"
-				? null
-				: new IntersectionObserver(
-						entries => {
-							const last = entries.at(-1) as (IntersectionObserverEntry & { isVisible?: boolean }) | undefined;
-							if (!last) return;
-							seen = last.intersectionRatio > HALF && last.isVisible !== false;
-							tell();
-						},
-						{ threshold: [0, HALF, 1], trackVisibility: true, delay: 100 } as IntersectionObserverInit,
-					);
-		watch?.observe(element);
-		document.addEventListener("visibilitychange", tell);
-		return () => {
-			watch?.disconnect();
-			document.removeEventListener("visibilitychange", tell);
-		};
 	}
-	/** On Android a player of the system lies over this place. */
+
+	/** Only the actual player counts toward visibility, never the header. */
 	function screen(element: HTMLElement) {
-		if (!android) return;
-		const send = () => {
+		let seen = false;
+		const viewport = window.visualViewport;
+		const measure = () => {
 			const box = element.getBoundingClientRect();
-			music.setYoutubeBounds({ x: Math.round(box.left), y: Math.round(box.top), width: Math.round(box.width), height: Math.round(box.height) });
+			const { width, height } = box;
+			const left = viewport?.offsetLeft ?? 0;
+			const top = viewport?.offsetTop ?? 0;
+			const visibleWidth = Math.max(0, Math.min(box.right, left + (viewport?.width ?? window.innerWidth)) - Math.max(box.left, left));
+			const visibleHeight = Math.max(0, Math.min(box.bottom, top + (viewport?.height ?? window.innerHeight)) - Math.max(box.top, top));
+			const fits = width >= MIN_YOUTUBE_SIDE && height >= MIN_YOUTUBE_SIDE;
+			if (android && fits) {
+				music.setYoutubeBounds({ x: Math.round(box.left - left), y: Math.round(box.top - top), width: Math.round(width), height: Math.round(height) });
+			}
+			music.youtubeVisible(seen && document.visibilityState === "visible" && fits && visibleWidth * visibleHeight > HALF * width * height);
 		};
-		send();
-		const watch = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(send);
+		const watch = typeof IntersectionObserver === "undefined" ? null : new IntersectionObserver(entries => {
+			const last = entries.at(-1) as (IntersectionObserverEntry & { isVisible?: boolean }) | undefined;
+			if (!last) return;
+			seen = last.intersectionRatio > HALF && last.isVisible !== false;
+			measure();
+		}, { threshold: [0, HALF, HALF + Number.EPSILON, 1], trackVisibility: true, delay: 100 } as IntersectionObserverInit);
+		const resize = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(measure);
 		watch?.observe(element);
-		window.addEventListener("resize", send);
+		resize?.observe(element);
+		measure();
+		document.addEventListener("visibilitychange", measure);
+		window.addEventListener("resize", measure);
+		viewport?.addEventListener("resize", measure);
+		viewport?.addEventListener("scroll", measure);
 		return () => {
+			music.youtubeVisible(false);
 			watch?.disconnect();
-			window.removeEventListener("resize", send);
+			resize?.disconnect();
+			document.removeEventListener("visibilitychange", measure);
+			window.removeEventListener("resize", measure);
+			viewport?.removeEventListener("resize", measure);
+			viewport?.removeEventListener("scroll", measure);
 		};
 	}
 </script>

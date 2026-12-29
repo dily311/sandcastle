@@ -55,7 +55,7 @@ fn var(tx: &Tx<'_>, story: &str, key: &str) -> Option<Value> {
 fn meta(tx: &Tx<'_>, seq: i64) -> Value {
     serde_json::from_str(&s::winner(tx, "s", seq).unwrap().meta_json).unwrap()
 }
-async fn act(env: &Env, server: &TcpListener, id: &str, action: Mode, content: &str) -> TaskRecord {
+pub(super) async fn act(env: &Env, server: &TcpListener, id: &str, action: Mode, content: &str) -> TaskRecord {
     let base = input(id);
     let spec = GenerateActionInputV1 {
         expected_visibility_epoch: None,

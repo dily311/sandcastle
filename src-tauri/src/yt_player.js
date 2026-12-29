@@ -7,7 +7,9 @@
   let player, pending, ready = false, closed = false, playGen = -1, errorCode = null, autoplayBlocked = false;
   function emit() {
     if (closed || playGen < 0) return;
-    const data = { token, playGen, ready, state: ready ? player.getPlayerState() ?? -1 : -1,
+    const state = ready ? player.getPlayerState() ?? -1 : -1;
+    if (state === 1) autoplayBlocked = false;
+    const data = { token, playGen, ready, state,
       currentTime: ready ? player.getCurrentTime() || 0 : 0, duration: ready ? player.getDuration() || 0 : 0,
       errorCode, autoplayBlocked };
     if (native) MusicState.postMessage(JSON.stringify(data));
@@ -29,7 +31,7 @@
           !Number.isInteger(d.volume) || !number(d.volume,100) ||
           [d.muted,d.autoplay,d.loopTrack].some(v => typeof v !== "boolean")) return;
       playGen = d.playGen;
-      pending = d;
+      pending = { ...d };
       ready = autoplayBlocked = false;
       errorCode = null;
       start();
@@ -38,11 +40,13 @@
     if (d.playGen !== playGen) return;
     if (d.cmd === "close" && shape()) return close();
     if (!ready) {
-      if (["pause","stop"].includes(d.cmd) && shape()) pending.autoplay = false;
+      if (["play","pause","stop"].includes(d.cmd) && shape()) pending.autoplay = d.cmd === "play" && !document.hidden;
+      if (d.cmd === "volume" && shape("value") && Number.isInteger(d.value) && number(d.value,100)) pending.volume = d.value;
+      if (d.cmd === "mute" && shape("value") && typeof d.value === "boolean") pending.muted = d.value;
       return;
     }
     switch (d.cmd) {
-      case "play": if (shape()) player.playVideo(); break;
+      case "play": if (shape() && !document.hidden) player.playVideo(); break;
       case "pause": if (shape()) player.pauseVideo(); break;
       case "stop": if (shape()) player.stopVideo(); break;
       case "seek": if (shape("value") && number(d.value,86400)) player.seekTo(d.value,true); break;
@@ -66,7 +70,7 @@
           if (!active()) return;
           ready = true;
           player.setVolume(d.volume);
-          if (d.muted) player.mute();
+          d.muted ? player.mute() : player.unMute();
           if (d.autoplay && !document.hidden) player.playVideo();
           emit();
         },
@@ -85,7 +89,11 @@
     });
     fetch(location.pathname + "?watch",{cache:"no-store"}).then(close,close);
   }
-  document.addEventListener("visibilitychange", () => { if (document.hidden && ready) player.pauseVideo(); });
+  document.addEventListener("visibilitychange", () => {
+    if (!document.hidden || closed) return;
+    if (pending) pending.autoplay = false;
+    if (ready) player.pauseVideo();
+  });
   setInterval(() => { if (ready) emit(); },1000);
   window.onYouTubeIframeAPIReady = start;
   document.head.append(Object.assign(document.createElement("script"),{src:"https://www.youtube.com/iframe_api"}));

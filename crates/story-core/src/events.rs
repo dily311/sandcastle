@@ -585,49 +585,6 @@ fn meta_of_try(
     Ok(changed.then(|| serde_json::Value::Object(meta).to_string()))
 }
 
-const HIDDEN_TAGS: [&str; 3] = ["updatevar", "recall", "note"];
-
-fn hidden_tag_head(rest: &str) -> Option<(&'static str, usize)> {
-    let after_lt = rest.strip_prefix('<')?;
-    for tag in HIDDEN_TAGS {
-        if after_lt.len() >= tag.len()
-            && after_lt.is_char_boundary(tag.len())
-            && after_lt[..tag.len()].eq_ignore_ascii_case(tag)
-        {
-            let next = after_lt[tag.len()..].chars().next();
-            if matches!(
-                next,
-                None | Some('>') | Some('/') | Some(' ') | Some('\t') | Some('\r') | Some('\n')
-            ) {
-                return Some((tag, 1 + tag.len()));
-            }
-        }
-    }
-    None
-}
-
-fn partial_hidden_tag_tail(rest: &str) -> bool {
-    let Some(after_lt) = rest.strip_prefix('<') else {
-        return false;
-    };
-    let after_lt = after_lt.strip_prefix('/').unwrap_or(after_lt);
-    if after_lt.is_empty() {
-        return true;
-    }
-    HIDDEN_TAGS.iter().any(|tag| {
-        if after_lt.len() < tag.len() {
-            tag[..after_lt.len()].eq_ignore_ascii_case(after_lt)
-        } else {
-            after_lt.is_char_boundary(tag.len())
-                && after_lt[..tag.len()].eq_ignore_ascii_case(tag)
-                && !after_lt[tag.len()..].contains('>')
-                && (after_lt.len() == tag.len()
-                    || after_lt[tag.len()..]
-                        .starts_with(|c: char| c == '/' || c.is_ascii_whitespace()))
-        }
-    })
-}
-
 /// Remove setter syntax even when the value is invalid or the stream stopped mid-write.
 fn strip_setters(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
@@ -654,65 +611,14 @@ fn strip_setters(text: &str) -> String {
     out
 }
 
-/// Removes hidden state/recall/note tags and setter macros from event text.
+/// Use the same bounded, finished-message scanner as display and prompt generation.
+/// Search also hides malformed and interrupted setters.
 pub fn strip_hidden_tags(text: &str) -> String {
-    if !text.contains('<') {
-        return strip_setters(text);
+    if text.contains('<') {
+        strip_setters(&tavern::strip_variables(text))
+    } else {
+        strip_setters(text)
     }
-    let mut out = String::with_capacity(text.len());
-    let mut i = 0;
-    while i < text.len() {
-        let rest = &text[i..];
-        let Some(lt) = rest.find('<') else {
-            out.push_str(rest);
-            break;
-        };
-        out.push_str(&rest[..lt]);
-        i += lt;
-        let from_lt = &text[i..];
-        if let Some((tag, head_len)) = hidden_tag_head(from_lt) {
-            let after_head = &from_lt[head_len..];
-            let Some(gt) = after_head.find('>') else {
-                break;
-            };
-            let self_closing = after_head[..gt].trim_end().ends_with('/');
-            i += head_len + gt + 1;
-            if self_closing {
-                continue;
-            }
-            let close_pat = format!("</{tag}");
-            let mut cursor = i;
-            let mut closed = None;
-            while let Some(pos) = text[cursor..].find('<') {
-                let cand = cursor + pos;
-                let tail = &text[cand..];
-                if tail.len() >= close_pat.len()
-                    && tail.is_char_boundary(close_pat.len())
-                    && tail[..close_pat.len()].eq_ignore_ascii_case(&close_pat)
-                {
-                    let after_close = &tail[close_pat.len()..];
-                    if after_close.starts_with(|c: char| c == '>' || c.is_ascii_whitespace()) {
-                        if let Some(end_gt) = after_close.find('>') {
-                            closed = Some(cand + close_pat.len() + end_gt + 1);
-                            break;
-                        } else {
-                            closed = Some(text.len());
-                            break;
-                        }
-                    }
-                }
-                cursor = cand + 1;
-            }
-            i = closed.unwrap_or(text.len());
-            continue;
-        }
-        if partial_hidden_tag_tail(from_lt) && !from_lt.contains('>') {
-            break;
-        }
-        out.push('<');
-        i += 1;
-    }
-    strip_setters(&out)
 }
 
 /// Records the change made by `write` as the next link of the event's version chain.

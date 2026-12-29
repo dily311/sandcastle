@@ -261,6 +261,7 @@ struct Outcome {
     amount: i64,
     usage: Option<p::Usage>,
     trim_prev_bytes: usize,
+    previous: Option<String>,
     dispatches: Vec<tavern::SurfaceDispatch>,
 }
 
@@ -310,6 +311,7 @@ impl GenerateActionExecutor {
         let group = frontier::group_of(store, &task.request_id).await?;
         let partial = match &binding {
             Some(b) => Some(frontier::PartialSink {
+                previous: previous.clone(),
                 db: db.clone(),
                 template: s::PartialReply {
                     attempt_id: ctx.attempt_id.clone(),
@@ -429,6 +431,7 @@ impl GenerateActionExecutor {
         let snapshot = prepared.snapshot;
         let prompts = store.settings.get().utility_prompts;
         let outcome = Outcome {
+            previous,
             group,
             task: task.id.clone(),
             attempt: ctx.attempt_id.clone(),
@@ -444,10 +447,11 @@ impl GenerateActionExecutor {
                 BudgetLedger::finish_with_usage(tx, &key, "settled", Some(amount), outcome.usage.as_ref(), Utc::now()).map_err(provider_error)?;
                 match binding {
                     Some(binding) => keep_reply(tx, hook.as_ref(), &spec, snapshot, &prompts, fence, binding, outcome, reply_scripts),
-                    None => keep_draft(tx, &spec, outcome),
+                    None => keep_draft(tx, &spec, outcome).map(Some),
                 }
             })
-            .await?;
+            .await?
+            .ok_or(Domain(UNANSWERED))?;
 
         ctx.hit_failpoint("after_generation_receipt");
         ctx.finalize_completed_now(result_json).await.map_err(|e| Domain(e.code()))?;
@@ -485,17 +489,9 @@ fn keep_draft(tx: &Tx<'_>, spec: &GenerateActionInputV1, outcome: Outcome) -> s:
     Ok((json, false))
 }
 
-fn save_dispatches(tx: &Tx<'_>, spec: &GenerateActionInputV1, dispatches: Vec<tavern::SurfaceDispatch>, held: Option<&str>) -> s::Result<()> {
-    if let Some(sender) = spec.speaker_ids.first().filter(|_| spec.narrator.is_none()) {
-        for (i, d) in dispatches.into_iter().enumerate() {
-            s::Dispatch {
-                kind: d.kind.into(),
-                sender: sender.clone(),
-                recipient: d.recipient,
-                body: d.body,
-            }
-            .save(tx, &spec.story_id, held, i)?;
-        }
+fn save_dispatches(tx: &Tx<'_>, story: &str, dispatches: &[s::Dispatch], held: Option<&str>) -> s::Result<()> {
+    for (i, d) in dispatches.iter().enumerate() {
+        d.save(tx, story, held, i)?;
     }
     Ok(())
 }
@@ -512,8 +508,9 @@ fn keep_reply(
     binding: TargetEventBinding,
     outcome: Outcome,
     reply_scripts: Option<ReplyScripts>,
-) -> s::Result<(String, bool)> {
+) -> s::Result<Option<(String, bool)>> {
     let Outcome {
+        previous,
         group,
         task,
         attempt,
@@ -525,6 +522,13 @@ fn keep_reply(
         ..
     } = outcome;
     let story_id = &spec.story_id;
+    let dispatches = authorized_dispatches(tx, &snapshot.spec, dispatches)?;
+    let combined = previous.as_deref().map(|prev| joined_reply(prev, &text, trim_prev_bytes)).transpose()?;
+    let (text, reply_scripts, readable) = match scene_content(previous.as_deref(), combined.as_deref().unwrap_or(&text), &text, !dispatches.is_empty()) {
+        SceneContent::Readable => (text, reply_scripts, true),
+        SceneContent::DispatchOnly => (String::new(), None, false),
+        SceneContent::Empty => return Ok(None),
+    };
     let settled_microusd = amount.to_string();
     let used = snapshot.recall.used_memories.clone();
     let reason = if fence.check(tx).is_err() {
@@ -552,7 +556,7 @@ fn keep_reply(
         };
         let current = s::latest_channel_seq(tx, story_id, &spec.channel)?;
         let held = s::insert_held_draft(tx, &attempt, &event, reason, snapshot.latest_channel_seq, current, mode)?;
-        save_dispatches(tx, spec, dispatches, Some(&held))?;
+        save_dispatches(tx, story_id, &dispatches, Some(&held))?;
         memory_core::recall::record(tx, &s::GenerationTarget::Held(&held), &used)?;
         s::claim_generation_group(tx, &group, story_id, &task, &attempt, "held")?;
         let payload = GenerateActionOutcomePayloadV1::Held {
@@ -562,15 +566,19 @@ fn keep_reply(
         };
         let json = serde_json::to_string(&payload).map_err(|_| s::INVALID)?;
         s::insert_receipt(tx, &task, &spec.request_id, &attempt, s::GenerationTarget::Held(&held), &json)?;
-        return Ok((json, false));
+        return Ok(Some((json, false)));
     }
     let current = reply_scripts.as_ref().is_some_and(|r| r.current(tx));
     let seq = binding.target_seq;
     let (payload, ev) = if continuing {
         let cur = s::winner(tx, story_id, seq)?;
-        let (ev, appended_chars) = continue_reply(tx, hook, story_id, &cur, &text, trim_prev_bytes)?;
-        let ev = keep_making(tx, hook, ev, making, true)?;
-        let ev = save_recall(tx, hook, ev, used, true)?;
+        let (ev, appended_chars) = if readable {
+            let (ev, chars) = continue_reply(tx, hook, story_id, &cur, &text, trim_prev_bytes)?;
+            let ev = keep_making(tx, hook, ev, making, true)?;
+            (save_recall(tx, hook, ev, used, true)?, chars)
+        } else {
+            (cur, 0)
+        };
         (
             GenerateActionOutcomePayloadV1::Continued {
                 event_uid: ev.uid.clone(),
@@ -581,9 +589,13 @@ fn keep_reply(
             ev,
         )
     } else {
-        let (ev, swipe_index) = s::append_swipe(tx, hook, story_id, seq, text)?;
-        let ev = keep_making(tx, hook, ev, making, false)?;
-        let ev = save_recall(tx, hook, ev, used, false)?;
+        let (ev, swipe_index) = if readable {
+            let (ev, index) = s::append_swipe(tx, hook, story_id, seq, text)?;
+            let ev = keep_making(tx, hook, ev, making, false)?;
+            (save_recall(tx, hook, ev, used, false)?, index)
+        } else {
+            (s::winner(tx, story_id, seq)?, binding.active_swipe_index)
+        };
         (
             GenerateActionOutcomePayloadV1::SwipeAppended {
                 event_uid: ev.uid.clone(),
@@ -595,13 +607,13 @@ fn keep_reply(
         )
     };
     let json = serde_json::to_string(&payload).map_err(|_| s::INVALID)?;
-    save_dispatches(tx, spec, dispatches, None)?;
+    save_dispatches(tx, story_id, &dispatches, None)?;
     s::claim_generation_group(tx, &group, story_id, &task, &attempt, "committed")?;
     s::insert_receipt(tx, &task, &spec.request_id, &attempt, s::GenerationTarget::Event(&ev), &json)?;
     if let Some(reply_scripts) = reply_scripts {
         reply_scripts.apply(tx, current, hook, story_id, ev.seq)?;
     }
-    Ok((json, true))
+    Ok(Some((json, true)))
 }
 
 /// Joins the new part on at the boundary the stream left, with an empty journal segment.
@@ -613,8 +625,7 @@ pub(super) fn continue_reply(
     text: &str,
     trim_prev_bytes: usize,
 ) -> s::Result<(s::EventRecord, u32)> {
-    let end = cur.body.len().checked_sub(trim_prev_bytes).ok_or(s::INVALID)?;
-    let combined = tavern::concat_continuation(cur.body.get(..end).ok_or(s::INVALID)?, text);
+    let combined = joined_reply(&cur.body, text, trim_prev_bytes)?;
     let ev = s::mutate_event(
         tx,
         hook,
