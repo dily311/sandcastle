@@ -8,6 +8,8 @@
 	let { name }: { name: keyof Prompts } = $props();
 	const app = useApp();
 	const formats = app.commands.promptFormatsV1();
+	/** The host keeps its own instructions. */
+	const remote = Boolean(app.transport.remote);
 	/** An empty prompt goes back to the one the app came with. */
 	async function save(field: HTMLTextAreaElement) {
 		await app.savePrompt(name, field.value);
@@ -18,7 +20,7 @@
 {#if app.settings}
 	<details>
 		<summary><span>{t(`prompts.${name}`)}</span><Icon name="forward" small /></summary>
-		<textarea rows="8" aria-label={t(`prompts.${name}`)} value={app.settings.utilityPrompts[name]} onchange={e => save(e.currentTarget)}></textarea>
+		<textarea rows="8" aria-label={t(`prompts.${name}`)} disabled={remote} value={app.settings.utilityPrompts[name]} onchange={e => save(e.currentTarget)}></textarea>
 		{#if name === "memoryExtract" || name === "memoryCompress"}
 			{#await formats then fixed}<p>{t("prompts.fixed")}</p><pre>{fixed[name]}</pre>{/await}
 		{/if}
@@ -61,6 +63,10 @@
 		margin: var(--space-8) 0 var(--space-12);
 		white-space: pre-wrap;
 		overflow-wrap: anywhere;
+	}
+	textarea:disabled {
+		color: var(--color-text-soft);
+		cursor: default;
 	}
 	textarea {
 		display: block;

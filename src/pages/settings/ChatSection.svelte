@@ -21,7 +21,7 @@
 		// The page goes to its top first.
 		if (item === MEMORY && memory) void tick().then(() => memory?.firstElementChild?.scrollIntoView?.({ block: "start" }));
 	});
-	const writing = ["ghostwrite", "continueReply", "regenerateReply", "aside", "agent", "cards", "variables"] as const;
+	const writing = ["ghostwrite", "continueReply", "regenerateReply", "aside", "agent", "cards", "variables", "bgm"] as const;
 	const remembering = ["memoryQuery", "recall", "notes", "memoryExtract", "memoryCompress", "chapterSummary"] as const;
 	const narrators = ["author", "speakers", "narratorOmniscient", "narratorLimited", "narratorObserver", "narratorFirstPerson"] as const;
 </script>
@@ -40,6 +40,7 @@
 		<Group><MediaRows kind="speech" /></Group>
 		<Group><MediaRows kind="image" /><PromptField name="imagePrompt" /></Group>
 		<div class="memory" bind:this={memory}><MemoryGroup /></div>
+		{#if app.transport.remote}<p class="note">{t("prompts.remote")}</p>{/if}
 		<Group title={t("prompts.memory")}>
 			{#each remembering as name (name)}<PromptField {name} />{/each}
 		</Group>
@@ -60,6 +61,10 @@
 	}
 	.memory {
 		display: contents;
+	}
+	.note {
+		color: var(--color-text-soft);
+		font: var(--text-caption);
 	}
 	/* The title of the page lies over the top. */
 	.memory > :global(h3) {

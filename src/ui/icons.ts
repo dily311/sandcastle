@@ -95,5 +95,14 @@ export const icons = {
 	plan: "plan",
 	video: "video",
 	model: "model",
+	music: "music",
+	play: "play",
+	pause: "pause",
+	prevTrack: "prev-track",
+	nextTrack: "next-track",
+	repeat: "repeat",
+	repeatOne: "repeat-one",
+	shuffle: "shuffle",
+	youtube: "youtube",
 } as const;
 export type IconName = keyof typeof icons;

@@ -259,6 +259,17 @@
 		return first ? Number(first.atMs) : null;
 	};
 	const writer = $derived(app.telling(story.id).view === "characters" ? app.person(target ?? app.castOf(story.id)[0] ?? null) : undefined);
+	/** The newest reply of the scene. A new one, a swipe, an edit, or a deletion may change the music. */
+	const lastReply = $derived.by(() => {
+		const reply = timeline.events.findLast(e => e.channel === "scene" && e.kind === "assistant");
+		return reply ? `${reply.uid}:${reply.rev}` : null;
+	});
+	$effect(() => {
+		if (!timeline.loaded) return;
+		void [lastReply, story.metaJson];
+		untrack(() => void app.music.syncStory(story.id, "scene"));
+	});
+	$effect(() => () => app.music.leaveStory());
 </script>
 
 {#snippet chapters(i: number)}{#each timeline.chaptersAt(i) as chapter (chapter.seq)}<ChapterHead {story} {...chapter} at={beganAt(i)} fixed={reading || picked !== null} />{/each}{/snippet}
@@ -300,7 +311,7 @@
 				{@const { status, error, text, thought, act } = timeline.stopped}
 				<section class="stopped" role="group" aria-label={t("story.stopped")}>
 					<span class="close"><IconButton icon="close" label={t("common.close")} onclick={() => timeline.dismiss()} /></span>
-					{#if text || thought}<Speaker person={writer}>{#if thought}<Thoughts text={thought} ms={0} />{/if}{#if text}<Markdown {text} />{/if}</Speaker>{/if}
+					{#if text || thought}<Speaker person={writer}>{#if thought}<Thoughts text={thought} ms={0} />{/if}{#if text}<Markdown text={stripTags(text, true)} />{/if}</Speaker>{/if}
 					<p role="status">{status === "failed" ? `${t("story.failed")} ${explain(error)}` : t(status === "interrupted" ? "story.interrupted" : "story.stopped")}</p>
 					<div>
 						{#if text && timeline.stopped.keep}<Button onclick={() => timeline.keep()}>{t("story.keep")}</Button>{/if}

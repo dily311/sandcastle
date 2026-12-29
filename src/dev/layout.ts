@@ -23,6 +23,23 @@ async function fill({ commands }: ReturnType<typeof createMockTransport>) {
 	await add("quick_reply", "자주 쓰는 답", { name: "a", entries: [], autoSend: false });
 	await add("document", "설정 메모", { text: "등대는 섬의 북쪽에 있다." });
 	await add("document", "수채화", { text: "watercolor", imageStyle: { negative: "", pictures: [] } });
+	await commands.appSettingsSetV1({ music: { ...(await commands.appSettingsGetV1()).music, allowYoutubeEmbed: true } });
+	const folder = await commands.musicFolderAddV1("C:\\Music\\여름 바다 OST 모음집 — 아주 긴 폴더 이름", true);
+	await commands.musicFolderRescanV1(folder.id);
+	const song = await commands.musicTrackAddYoutubeV1("https://youtu.be/dQw4w9WgXcQ?t=90", "비 오는 밤의 아주 긴 곡 제목이 윗줄을 넘치지 않는지");
+	await commands.musicPlaylistUpsertV1(null, "전투", [song.id]);
+	await commands.storyUpdateV1({ id: "story-root", metaPatchJson: JSON.stringify({ bgm: { enabled: true, autoSwitch: true, defaultTrackId: null, defaultPlaylistId: null, defaultFallback: null, cues: [{ label: "전투", mood: "칼이 부딪히는 긴박한 순간", trackId: song.id, fallback: null }] } }), expectedVisibilityEpoch: null, expectedRestoreGeneration: null });
+}
+/** Whether the bar at the top holds all it shows. */
+function header(where: string, findings: Finding[]) {
+	const bar = document.querySelector("[data-region=header]");
+	if (!bar) return void findings.push({ where, what: "missing", by: 0, detail: "" });
+	if (bar.scrollWidth > bar.clientWidth + 1) findings.push({ where, what: "overflow", by: bar.scrollWidth - bar.clientWidth, detail: "header" });
+	const box = bar.getBoundingClientRect();
+	for (const one of bar.querySelectorAll("button")) {
+		const own = one.getBoundingClientRect();
+		if (own.width && (own.right > box.right + 1 || own.left < box.left - 1)) findings.push({ where, what: "overflow", by: Math.round(Math.max(own.right - box.right, box.left - own.left)), detail: one.getAttribute("aria-label") ?? "" });
+	}
 }
 
 /** Visits every page and side panel, and tells what does not stand in line. */
@@ -56,8 +73,32 @@ async function run(): Promise<{ findings: Finding[]; starts: Record<string, numb
 			look(`${hash} (다른 모양)`, page());
 		}
 	}
+	// The music of this device: every view of its tab, then the bar and the player of YouTube while a song plays.
+	location.hash = "#/library";
+	await wait(350);
+	[...document.querySelectorAll<HTMLElement>("main [role=tab]")].find(tab => tab.textContent?.trim() === "음악")?.click();
+	await wait(350);
+	for (const view of document.querySelectorAll<HTMLElement>("main [role=radiogroup] label")) {
+		view.click();
+		await wait(250);
+		look(`library 음악 ${view.textContent?.trim()}`, page());
+	}
+	document.querySelector<HTMLElement>("main [role=radiogroup] label")?.click();
+	await wait(250);
+	document.querySelector<HTMLElement>('main [aria-label^="비 오는 밤"]')?.click();
+	await wait(600);
+	header("윗줄 음악 재생 중", findings);
+	const dock = document.querySelector("[data-music-control].dock");
+	if (!dock) findings.push({ where: "YouTube 도크", what: "missing", by: 0, detail: "" });
+	else {
+		const box = dock.querySelector(".screen")!.getBoundingClientRect();
+		if (box.width < 200 || box.height < 200) findings.push({ where: "YouTube 도크", what: "small", by: Math.round(Math.min(box.width, box.height)), detail: "" });
+		const all = dock.getBoundingClientRect();
+		if (all.left < 0 || all.top < 0 || all.right > window.innerWidth || all.bottom > window.innerHeight) findings.push({ where: "YouTube 도크", what: "overflow", by: Math.round(Math.max(-all.left, -all.top, all.right - window.innerWidth, all.bottom - window.innerHeight)), detail: "" });
+	}
 	location.hash = "#/story/story-root";
 	await wait(800);
+	header("윗줄 이야기", findings);
 	for (const tab of document.querySelectorAll<HTMLElement>("aside [role=tab]")) {
 		const label = tab.getAttribute("aria-label")!;
 		tab.click();

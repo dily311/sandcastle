@@ -9,7 +9,7 @@ import { createServer } from "vite";
 const browser = [process.env.BROWSER_PATH, "C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe", "C:/Program Files/Google/Chrome/Application/chrome.exe", "/usr/bin/google-chrome", "/usr/bin/chromium"].find(path => path && existsSync(path));
 if (!browser) throw new Error("Edge나 Chrome이 없어요. BROWSER_PATH로 알려 주세요.");
 const LIMIT = 90_000;
-const words = { left: "왼쪽 끝이", right: "오른쪽 끝이", middle: "가운데가", overflow: "옆으로 넘친 것이", start: "시작이", missing: "화면이 없어요" };
+const words = { left: "왼쪽 끝이", right: "오른쪽 끝이", middle: "가운데가", overflow: "옆으로 넘친 것이", start: "시작이", missing: "화면이 없어요", small: "200px보다 작아요" };
 
 const waiting = new Map();
 async function measure(server, width, height) {

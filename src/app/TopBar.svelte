@@ -2,6 +2,7 @@
 	import type { StoryRecordV1_Serialize as Story } from "$/lib/bindings";
 	import { t, type TextKey } from "$/i18n/index.svelte";
 	import IconButton from "$/ui/IconButton.svelte";
+	import MusicMiniPlayer from "./MusicMiniPlayer.svelte";
 	import NavButtons from "./NavButtons.svelte";
 	import StatusButton from "./StatusButton.svelte";
 	import { useApp } from "./state.svelte";
@@ -27,6 +28,7 @@
 	/** The list this page came from, for the pages a phone shows one at a time. */
 	const above = $derived(parentOf(router.route));
 	const inside = $derived(layout.narrow && above !== null);
+	const music = $derived(!app.notify?.disguiseMode);
 </script>
 
 <header class:last class:over={story} data-region="header" data-tauri-drag-region>
@@ -37,6 +39,7 @@
 	{/if}
 	<!-- Hidden where the chapter, the sidebar, or the settings section already shows the name. -->
 	<h1 data-tauri-drag-region><span data-tauri-drag-region class:sr-only={story || !layout.narrow || inside}>{title}</span></h1>
+	{#if music}<MusicMiniPlayer />{/if}
 	{#if story}
 		{#if app.settings?.statusPlace === "top"}<StatusButton {story} />{/if}
 		<IconButton icon="right" label={t(rightOpen ? "side.rightClose" : "side.rightOpen")} aria-expanded={rightOpen} onclick={() => toggle("right")} />
@@ -70,10 +73,12 @@
 		transition-delay: 0s, var(--motion-panel);
 	}
 	/* Over a picture the buttons have a ground of their own. */
-	:global(main:has([data-staged])) .over > :global(button) {
+	:global(main:has([data-staged])) .over > :global(button),
+	:global(main:has([data-staged])) .over > :global([data-music-control] button) {
 		background-color: var(--color-main);
 	}
-	.over > :global(button) {
+	.over > :global(button),
+	.over > :global([data-music-control]) {
 		pointer-events: auto;
 	}
 	.last {

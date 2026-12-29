@@ -22,6 +22,7 @@
 	import type { Side } from "./router.svelte";
 	import SearchDialog from "./SearchDialog.svelte";
 	import TopBar from "./TopBar.svelte";
+	import YouTubeDock from "./YouTubeDock.svelte";
 
 	let { degraded, onDisconnect }: { degraded: boolean; onDisconnect?: () => Promise<void> | void } = $props();
 	const app = useApp();
@@ -114,6 +115,7 @@
 {#if app.searching !== null}<SearchDialog storyId={app.searching || null} onclose={app.endSearch} />{/if}
 <ImportDialog />
 {#if app.creating}<NewStoryDialog onclose={app.endNewStory} />{/if}
+<YouTubeDock />
 
 {#snippet left()}<LeftSidebar onclose={() => toggle("left")} />{/snippet}
 {#snippet right()}{#if story}<RightSidebar {story} />{/if}{/snippet}
@@ -183,7 +185,8 @@
 		inset: 0 0 auto;
 		pointer-events: none;
 	}
-	main:has(:global([data-cover])) > :global(header > button) {
+	main:has(:global([data-cover])) > :global(header > button),
+	main:has(:global([data-cover])) > :global(header > [data-music-control]) {
 		pointer-events: auto;
 	}
 	.band {

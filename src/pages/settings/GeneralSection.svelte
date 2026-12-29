@@ -3,6 +3,7 @@
 	import { t } from "$/i18n/index.svelte";
 	import Select from "$/ui/Select.svelte";
 	import Group from "./Group.svelte";
+	import MusicGroup from "./MusicGroup.svelte";
 	import NotifyGroup from "./NotifyGroup.svelte";
 	import Row from "./Row.svelte";
 	import Section from "./Section.svelte";
@@ -26,6 +27,7 @@
 			</Row>
 		</Group>
 		<NotifyGroup />
+		<MusicGroup />
 		<Group title={t("settings.info")}>
 			<Row label={t("settings.version")}>{app.tasks.health?.appVersion}</Row>
 		</Group>

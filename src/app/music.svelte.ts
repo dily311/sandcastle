@@ -875,6 +875,8 @@ export function createMusic(deps: MusicDeps) {
 		},
 
 		syncStory,
+		/** The story database a story belongs to, which scopes what this device picked for it. */
+		databaseId: (id: string) => deps.databaseId(id).catch(() => null),
 		/** Leaving a story pauses what the story played, unless set to keep it. What the person played stays. */
 		leaveStory() {
 			storySync++;
