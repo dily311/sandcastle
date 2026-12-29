@@ -1,5 +1,7 @@
 #![cfg_attr(not(test), deny(clippy::unwrap_used, clippy::expect_used))]
 
+#[cfg(target_os = "android")]
+mod android_bridge;
 pub mod app_settings;
 mod away;
 mod cards;
@@ -423,7 +425,7 @@ pub fn run() {
                     retention_days: story_core::DEFAULT_TRASH_RETENTION_DAYS,
                     now: story_core::now_ms(),
                 };
-                match story_core::purge_trash(&trash_db, Arc::new(memory_core::MemoryMutationHook), scope).await {
+                match story_core::purge_trash(&trash_db, Arc::new(memory_core::MemoryMutationHook), scope, Default::default()).await {
                     Ok(res) if res.purged_stories + res.purged_people + res.purged_library_items + res.scrubbed_referenced_people > 0 => {
                         trash_logger.info(
                             "trash",

@@ -209,10 +209,13 @@ pub async fn library_delete_v1(state: State<'_, AppState>, item_ids: Vec<String>
     let items: Vec<String> = ids(item_ids)?.into_iter().collect::<BTreeSet<_>>().into_iter().collect();
     let store = ready(&state)?.operation().await;
     let gone = items.clone();
-    store
+    let held = store
         .db
-        .execute_write(move |tx| gone.iter().try_for_each(|id| s::library_soft_delete(tx, id).map(drop)))
+        .execute_write(move |tx| {
+            gone.iter().try_for_each(|id| s::library_soft_delete(tx, id).map(drop))?;
+            s::VisibilityFence::held_generation(tx)
+        })
         .await
         .map_err(|e| track(&state, e))?;
-    purge_if_permanent(&store, "library_item", &items).await.map_err(|e| track(&state, e))
+    purge_if_permanent(&store, "library_item", &items, held).await.map_err(|e| track(&state, e))
 }

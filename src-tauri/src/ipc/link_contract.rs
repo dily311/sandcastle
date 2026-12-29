@@ -225,6 +225,7 @@ pub enum LinkTransferStageV1 {
     AwaitingHostApproval,
     Approved,
     Restoring,
+    Finalizing,
     Committed,
     Failed,
     Cancelled,
@@ -240,6 +241,7 @@ impl From<link_core::protocol::TransferStage> for LinkTransferStageV1 {
             TransferStage::AwaitingHostApproval => Self::AwaitingHostApproval,
             TransferStage::Approved => Self::Approved,
             TransferStage::Restoring => Self::Restoring,
+            TransferStage::Finalizing => Self::Finalizing,
             TransferStage::Committed => Self::Committed,
             TransferStage::Failed => Self::Failed,
             TransferStage::Cancelled => Self::Cancelled,
@@ -298,4 +300,12 @@ pub struct LinkLanSyncInfoV1 {
 pub struct LinkHostMailboxV1 {
     pub mailbox_path: String,
     pub mailbox_id: String,
+}
+
+/// Android 17 asks the person before the app may reach devices on the local network.
+#[derive(Serialize, Deserialize, Type, Clone, Debug, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct LinkLocalNetworkPermissionV1 {
+    pub granted: bool,
+    pub can_ask_again: bool,
 }

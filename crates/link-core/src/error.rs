@@ -31,9 +31,6 @@ pub enum LinkError {
     #[error("pairing attempt budget exhausted")]
     PairingAttemptsExhausted,
 
-    #[error("pairing credential purpose mismatch")]
-    PairingPurposeMismatch,
-
     #[error("invalid pairing credential")]
     InvalidPairingCredential,
 
@@ -71,7 +68,6 @@ impl LinkError {
             Self::NoActivePairingSession => "LINK_NO_ACTIVE_PAIRING",
             Self::PairingExpired => "LINK_PAIRING_EXPIRED",
             Self::PairingAttemptsExhausted => "LINK_PAIRING_ATTEMPTS_EXHAUSTED",
-            Self::PairingPurposeMismatch => "LINK_PAIRING_PURPOSE_MISMATCH",
             Self::InvalidPairingCredential => "LINK_INVALID_PAIRING_CREDENTIAL",
             Self::InvalidSpake2State => "LINK_INVALID_SPAKE2_STATE",
             Self::Spake2VerificationFailed => "LINK_SPAKE2_VERIFICATION_FAILED",
@@ -88,7 +84,7 @@ impl LinkError {
             Self::NoActivePairingSession | Self::PendingApprovalNotFound => 404,
             Self::PairingExpired | Self::PendingApprovalExpired => 410,
             Self::PairingAttemptsExhausted => 429,
-            Self::PairingPurposeMismatch | Self::Forbidden { .. } => 403,
+            Self::Forbidden { .. } => 403,
             Self::InvalidPairingCredential
             | Self::InvalidSpake2State
             | Self::Spake2VerificationFailed => 401,

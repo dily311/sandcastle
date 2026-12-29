@@ -1,5 +1,6 @@
 <script lang="ts">
 	import type { LinkRemoteHostV1 as LanHost, SyncConflictActionV1 as Action, SyncMergeRecordV1_Serialize as Conflict, SyncOAuthStartResultV1 as Login, SyncStatusV1_Serialize as Status, SyncTargetKindV1 as Target } from "$/lib/bindings";
+	import { allowLocalNetwork } from "$/app/link.svelte";
 	import { useApp } from "$/app/state.svelte";
 	import { explain } from "$/i18n/errors";
 	import { language, t } from "$/i18n/index.svelte";
@@ -78,6 +79,7 @@
 		if (lanBusy || !hostId) return;
 		lanBusy = true;
 		try {
+			await allowLocalNetwork(commands);
 			const info = await commands.deviceLinkLanSyncInfoV1(hostId);
 			await configure("lan_peer", { lanPeerId: hostId, lanTargetKey: info.targetKey });
 		} catch (error) {
@@ -86,16 +88,33 @@
 			lanBusy = false;
 		}
 	}
-	async function configure(targetKind: Target, more: { passphrase?: string; clearDriveToken?: boolean; lanPeerId?: string; lanTargetKey?: string } = {}) {
+	type More = { passphrase?: string; clearDriveToken?: boolean; lanPeerId?: string; lanTargetKey?: string };
+	/** A place locked with another passphrase than this one's: it is switched to together with its own. */
+	let switching = $state.raw<{ kind: Target; more: More } | null>(null);
+	async function configure(targetKind: Target, more: More = {}) {
 		try {
 			status = await commands.syncConfigureV1({ targetKind, folderPath: path || null, driveClientId: clientId.trim() || null, driveAccountHint: status?.driveAccountHint, ...more });
 			passphrase = "";
 			picked = null;
+			switching = null;
 			return true;
 		} catch (error) {
+			if (!more.passphrase && targetKind !== status?.targetKind && (error as { code?: string } | null)?.code === "SYNC_REKEY_NOT_SUPPORTED") {
+				askPassphrase(targetKind, more);
+				return false;
+			}
 			showError(t("error.save"), error);
 			return false;
 		}
+	}
+	function askPassphrase(kind: Target, more: More = {}) {
+		switching = kind === status?.targetKind ? null : { kind, more };
+		passphrase = "";
+		locking = true;
+	}
+	function closeLock() {
+		locking = false;
+		switching = null;
 	}
 	/** A place is saved once it can be found: a folder with its path, a drive with its client. */
 	function pick(kind: Target) {
@@ -167,7 +186,11 @@
 				<div class="field"><p>{t("sync.lanHelp")}</p>{#if !lanHosts.length}<p role="status">{t("sync.lanNoHosts")}</p>{/if}</div>
 			{/if}
 			{#if saved && target !== "none"}
-				<Row label={t("data.lock")} help={t(status.hasPassphrase ? "sync.hasPassphrase" : "sync.passphraseHelp")}><Button onclick={() => ((passphrase = ""), (locking = true))}>{t(status.hasPassphrase ? "sync.changePassphrase" : "sync.usePassphrase")}</Button></Row>
+				<Row label={t("data.lock")} help={t(status.hasPassphrase ? "sync.hasPassphrase" : "sync.passphraseHelp")}><Button onclick={() => askPassphrase(target)}>{t(status.hasPassphrase ? "sync.changePassphrase" : "sync.usePassphrase")}</Button></Row>
+			{:else if target === "folder" && whole}
+				<Row label={t("data.lock")} help={t("sync.switchPassphraseHelp")}><Button onclick={() => askPassphrase("folder")}>{t("sync.switchWithPassphrase")}</Button></Row>
+			{:else if target === "google_drive" && clientId.trim()}
+				<Row label={t("data.lock")} help={t("sync.switchPassphraseHelp")}><Button onclick={() => askPassphrase("google_drive")}>{t("sync.switchWithPassphrase")}</Button></Row>
 			{/if}
 		</Group>
 		{#if saved && target !== "none"}
@@ -197,11 +220,11 @@
 	{/if}
 </Section>
 {#if locking && status}
-	<Dialog title={t(status.hasPassphrase ? "sync.changePassphrase" : "sync.usePassphrase")} onclose={() => (locking = false)}>
-		<form onsubmit={async e => (e.preventDefault(), (await configure(target, { passphrase })) && (locking = false))}>
-			<TextField label={t(status.hasPassphrase ? "sync.newPassphrase" : "data.lock")} type="password" autocomplete="new-password" bind:value={passphrase} />
-			<p>{t("sync.passphraseHelp")}</p>
-			<div class="actions end"><Button onclick={() => (locking = false)}>{t("common.cancel")}</Button><Button look="primary" type="submit" disabled={!passphrase}>{t("common.save")}</Button></div>
+	<Dialog title={t(switching ? "sync.switchWithPassphrase" : status.hasPassphrase ? "sync.changePassphrase" : "sync.usePassphrase")} onclose={closeLock}>
+		<form onsubmit={async e => (e.preventDefault(), (await configure(switching?.kind ?? target, { ...switching?.more, passphrase })) && closeLock())}>
+			<TextField label={t(switching ? "sync.targetPassphrase" : status.hasPassphrase ? "sync.newPassphrase" : "data.lock")} type="password" autocomplete={switching ? "current-password" : "new-password"} bind:value={passphrase} />
+			<p>{t(switching ? "sync.switchPassphraseHelp" : "sync.passphraseHelp")}</p>
+			<div class="actions end"><Button onclick={closeLock}>{t("common.cancel")}</Button><Button look="primary" type="submit" disabled={!passphrase}>{t("common.save")}</Button></div>
 		</form>
 	</Dialog>
 {/if}

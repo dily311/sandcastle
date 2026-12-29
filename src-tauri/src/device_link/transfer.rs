@@ -256,7 +256,7 @@ impl Transfers {
         })
     }
 
-    async fn restore(&self, s: &Session, mode: Mode, confirmed: bool) -> Result<()> {
+    async fn restore(&self, s: &Session, mode: Mode, confirmed: bool, finalizing: bool) -> Result<()> {
         let source = {
             let mut p = s.state();
             if p.stage != Stage::Approved {
@@ -274,7 +274,7 @@ impl Transfers {
             )
         };
         phase6_commands::restore(&self.store, &self.engine, source).await?;
-        s.state().stage = Stage::Committed;
+        s.state().stage = if finalizing { Stage::Finalizing } else { Stage::Committed };
         s.cleanup();
         Ok(())
     }
@@ -296,7 +296,7 @@ impl Transfers {
         drop(p);
         let service = self.clone();
         tokio::spawn(async move {
-            if let Err(e) = service.restore(&s, mode, confirmed).await {
+            if let Err(e) = service.restore(&s, mode, confirmed, false).await {
                 s.fail(e)
             }
         });

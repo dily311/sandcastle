@@ -2,6 +2,8 @@ import type { LinkBootstrapV1 } from "$/lib/bindings";
 import {
 	createRemoteHttpTransport,
 	createRemoteProxyTransport,
+	logoutBrowser,
+	makeIpcError,
 	writeStoredBrowserCsrf,
 	type TauriEventListen,
 } from "$/lib/ipc/remoteTransport";
@@ -42,6 +44,12 @@ export async function disconnectRemote(): Promise<void> {
 	await controller.disconnectRemote();
 }
 
+/** Android 17 asks the person before the app may reach devices on the local network. */
+export async function allowLocalNetwork(commands: { deviceLinkEnsureLocalNetworkPermissionV1: () => Promise<{ granted: boolean }> }): Promise<void> {
+	const { granted } = await commands.deviceLinkEnsureLocalNetworkPermissionV1();
+	if (!granted) throw makeIpcError("LINK_LOCAL_NETWORK_DENIED", "Local network access was not allowed");
+}
+
 export function bootstrapToRemoteInfo(hostId: string, bootstrap: LinkBootstrapV1): RemoteSessionInfo {
 	return {
 		mode: "app",
@@ -77,8 +85,9 @@ export function createAppLinkController(localTransport: TaskTransport, driver: A
 		if (switching) return;
 		switching = true;
 		try {
+			await allowLocalNetwork(localTransport.commands);
 			const bootstrap = await localTransport.commands.deviceLinkBootstrapHostV1(hostId);
-			await localTransport.commands.deviceLinkConnectRemoteV1(hostId);
+			const connectionId = await localTransport.commands.deviceLinkConnectRemoteV1(hostId);
 			const remoteInfo = bootstrapToRemoteInfo(hostId, bootstrap);
 
 			await driver.unmountCurrent();
@@ -86,6 +95,7 @@ export function createAppLinkController(localTransport: TaskTransport, driver: A
 
 			const remoteTransport = createRemoteProxyTransport(hostId, localTransport, {
 				remoteInfo,
+				connectionId,
 				listenEvent: driver.listenEvent,
 				onAmbiguousRpc: () => triggerAmbiguousResync(),
 				onReconnect: () => triggerAmbiguousResync(),
@@ -181,7 +191,10 @@ export function createBrowserLinkController(driver: BrowserRootMountDriver) {
 		connectAppHost: async () => {
 			throw new Error("LINK_NATIVE_REQUIRED");
 		},
-		disconnectRemote: () => leaveToGate("disconnected"),
+		disconnectRemote: async () => {
+			await logoutBrowser();
+			await leaveToGate("disconnected");
+		},
 	};
 
 	return {

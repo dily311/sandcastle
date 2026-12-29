@@ -20,6 +20,7 @@ import androidx.webkit.WebViewCompat
 import com.dilly311.sandcastle.v3.notify.NotifyPoster
 import java.io.File
 import java.io.OutputStream
+import java.lang.ref.WeakReference
 import java.util.UUID
 import org.json.JSONObject
 
@@ -107,6 +108,22 @@ class MainActivity : TauriActivity() {
       cb?.invoke(granted)
     }
 
+  private var pendingLocalNetwork: ((Boolean) -> Unit)? = null
+  private val localNetworkLauncher =
+    registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+      val cb = pendingLocalNetwork
+      pendingLocalNetwork = null
+      cb?.invoke(granted)
+    }
+
+  fun requestLocalNetwork(callback: (Boolean) -> Unit) {
+    runOnUiThread {
+      pendingLocalNetwork?.invoke(false)
+      pendingLocalNetwork = callback
+      localNetworkLauncher.launch(LocalNetwork.PERMISSION)
+    }
+  }
+
   fun tellPage(event: String) = runOnUiThread { webView?.evaluateJavascript("window.dispatchEvent(new Event('$event'))", null) }
 
   fun requestNotifyPermission(callback: (Boolean) -> Unit) {
@@ -156,6 +173,9 @@ class MainActivity : TauriActivity() {
   override fun onCreate(savedInstanceState: Bundle?) {
     activityInstanceId = UUID.randomUUID().toString()
     configureEnvironment()
+    SecretBox.ensure()
+    LocalNetwork.ensureLoaded()
+    LocalNetwork.activity = WeakReference(this)
     lifecycleEvent("onCreate")
     recordExitHistory()
     recordWebViewPackage()

@@ -303,7 +303,7 @@ pub async fn story_set_clock_v1(state: State<'_, AppState>, input: SetClockInput
 
 /// Follows the "delete permanently" setting for items that were just moved to the trash.
 /// Going through the trash keeps the first step all-or-nothing and a failed purge recoverable.
-pub(crate) async fn purge_if_permanent(store: &StoryStore, kind: &str, ids: &[String]) -> s::Result<bool> {
+pub(crate) async fn purge_if_permanent(store: &StoryStore, kind: &str, ids: &[String], held: s::VisibilityFence) -> s::Result<bool> {
     if crate::device_link::rpc::chat_peer() || !store.settings.get().delete_permanently {
         return Ok(false);
     }
@@ -314,14 +314,21 @@ pub(crate) async fn purge_if_permanent(store: &StoryStore, kind: &str, ids: &[St
             id: id.clone(),
         })
         .collect();
-    s::purge_trash(&store.db, store.hook.clone(), s::PurgeScope::Items(items)).await?;
+    s::purge_trash(&store.db, store.hook.clone(), s::PurgeScope::Items(items), held).await?;
     Ok(true)
 }
 
-pub(crate) async fn delete(store: &StoryStore, kind: &str, ids: &[String]) -> s::Result<(i64, bool)> {
+/// The purge that may follow is held to the restore generation the move to the trash saw.
+pub(crate) async fn delete(store: &StoryStore, kind: &str, ids: &[String], fence: s::VisibilityFence) -> s::Result<(i64, bool)> {
     let (table, targets) = (kind.to_owned(), ids.to_vec());
-    let at = store.db.execute_write(move |tx| s::soft_delete_all(tx, &table, &targets)).await?;
-    Ok((at, purge_if_permanent(store, kind, ids).await?))
+    let (at, held) = store
+        .db
+        .execute_write(move |tx| {
+            fence.check_restore_first(tx)?;
+            Ok((s::soft_delete_all(tx, &table, &targets)?, s::VisibilityFence::held_generation(tx)?))
+        })
+        .await?;
+    Ok((at, purge_if_permanent(store, kind, ids, held).await?))
 }
 
 #[tauri::command]
@@ -330,10 +337,15 @@ pub async fn story_soft_delete_v1(
     state: State<'_, AppState>,
     target_kind: DeleteTargetKindV1,
     target_ids: Vec<String>,
+    expected_visibility_epoch: Option<String>,
+    expected_restore_generation: Option<String>,
 ) -> Result<SoftDeleteResultV1, IpcErrorV1> {
+    let fence = super::fence(expected_visibility_epoch, expected_restore_generation)?;
     let store = ready(&state)?.operation().await;
     let target_ids = ids(target_ids)?;
-    let (deleted_at, permanent) = delete(&store, &encode(target_kind)?, &target_ids).await.map_err(|err| track(&state, err))?;
+    let (deleted_at, permanent) = delete(&store, &encode(target_kind)?, &target_ids, fence)
+        .await
+        .map_err(|err| track(&state, err))?;
     store.refresh_visibility_epoch().await;
     Ok(SoftDeleteResultV1 {
         target_ids,

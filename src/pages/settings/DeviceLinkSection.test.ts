@@ -226,6 +226,27 @@ describe("DeviceLinkSection & PairDialog", () => {
 		await waitFor(() => expect(screen.queryByRole("dialog", { name: "새 기기 추가" })).toBeNull());
 	});
 
+	it("keeps PairDialog usable when a link is too long for any QR code (P1-17)", async () => {
+		const { main, spies } = await openDeviceLink(makeStatus({ running: true }));
+		const qrUri = "sandcastle-link://v1?payload=" + "x".repeat(900);
+		const browserUrl = "https://192.168.0.12:48210/#p=" + "y".repeat(900);
+		spies.createPairingSpy.mockResolvedValueOnce(makePairing({ qrUri, browserUrls: [browserUrl] }));
+		await fireEvent.click(await main.findByRole("button", { name: "기기 추가" }));
+		const dialog = within(await screen.findByRole("dialog", { name: "새 기기 추가" }));
+		expect(dialog.queryByRole("img", { name: "기기 연결 QR 코드" })).toBeNull();
+		expect(dialog.getByText(/QR 코드로 담기에 너무 깁니다/)).toBeInTheDocument();
+		expect(dialog.getByText(qrUri)).toBeInTheDocument();
+		expect(dialog.getByRole("button", { name: "URI 복사" })).toBeEnabled();
+
+		await fireEvent.click(dialog.getByRole("tab", { name: "브라우저" }));
+		expect(dialog.getByTestId("browser-code")).toHaveTextContent("730518");
+		expect(dialog.getByText(/QR 코드로 담기에 너무 깁니다/)).toBeInTheDocument();
+		expect(dialog.getByText(browserUrl)).toBeInTheDocument();
+
+		await fireEvent.click(dialog.getByRole("tab", { name: "수동 코드 (SPAKE2)" }));
+		expect(dialog.getByTestId("spake2-code")).toHaveTextContent("482913");
+	});
+
 	it("approves and rejects pending browser approval requests", async () => {
 		const pending = {
 			requestId: "req-browser-1",
@@ -416,7 +437,8 @@ describe("DeviceLinkSection & PairDialog", () => {
 			{ hostName: "Studio PC", addresses: ["192.168.0.77"], port: 48210, spkiPrefix: "ab".repeat(8) },
 			{ hostName: "Living Room", addresses: ["192.168.0.88"], port: 48400, spkiPrefix: "cd".repeat(8) },
 		]);
-		const update = vi.spyOn(transport.commands, "deviceLinkUpdateHostAddressesV1").mockResolvedValue({ ...saved, addresses: ["192.168.0.77", "192.168.0.50"] });
+		const update = vi.spyOn(transport.commands, "deviceLinkUpdateHostAddressesV1").mockResolvedValue({ ...saved, addresses: ["192.168.0.50", "192.168.0.77"] });
+		const ping = vi.spyOn(transport.commands, "deviceLinkPingHostV1").mockResolvedValue({ hostName: "Studio PC", role: "manage" } as never);
 
 		const discover = within(main.getByRole("region", { name: "같은 Wi-Fi에서 찾기" }));
 		await fireEvent.click(discover.getByRole("button", { name: "찾기" }));
@@ -424,8 +446,10 @@ describe("DeviceLinkSection & PairDialog", () => {
 		expect(studio.getByText("저장된 호스트")).toBeInTheDocument();
 		await fireEvent.click(studio.getByRole("button", { name: "이 IP 적용" }));
 		await waitFor(() =>
-			expect(update).toHaveBeenCalledWith({ hostId: "host-1", addresses: ["192.168.0.77", "192.168.0.50"], port: null }),
+			expect(update).toHaveBeenCalledWith({ hostId: "host-1", addresses: ["192.168.0.50", "192.168.0.77"], port: null }),
 		);
+		await waitFor(() => expect(ping).toHaveBeenCalledWith("host-1"));
+		await waitFor(() => expect(toasts.some(toast => toast.text.includes("고정된 보안 연결로 닿았습니다"))).toBe(true));
 
 		const living = within(discover.getByText("Living Room").closest("li")!);
 		await fireEvent.click(living.getByRole("button", { name: "수동 페어링에 채우기" }));

@@ -86,7 +86,10 @@ export interface TaskTransport {
 }
 
 export function createTauriTransport(): TaskTransport {
-	return { commands, events, onOpen: cb => listen<NotifyOpen>("notify:open", e => cb(e.payload)), window: /Android/.test(navigator.userAgent) ? undefined : desktopWindow() };
+	return {
+		commands,
+		events: { ...events, storyEvent: { listen: cb => listen<RemoteStoryEvent>("link://story-event", cb) } },
+		onOpen: cb => listen<NotifyOpen>("notify:open", e => cb(e.payload)), window: /Android/.test(navigator.userAgent) ? undefined : desktopWindow() };
 }
 function desktopWindow(): AppWindow {
 	const own = getCurrentWindow();
@@ -311,6 +314,7 @@ export function createMockTransport(initial: MockFixtures = {}) {
 		deviceLinkConnectRemoteV1: linkUnavailable,
 		deviceLinkDisconnectRemoteV1: linkUnavailable,
 		deviceLinkDiscoverLanV1: async () => [],
+		deviceLinkEnsureLocalNetworkPermissionV1: async () => ({ granted: true, canAskAgain: false }),
 		deviceLinkLanSyncInfoV1: linkUnavailable,
 		deviceLinkHostMailboxPathV1: linkUnavailable,
 		deviceLinkUpdateHostAddressesV1: linkUnavailable,

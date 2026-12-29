@@ -14,10 +14,10 @@ async function write(app: AppState, work: () => Promise<unknown>) {
 	}
 	app.touch();
 }
-export const renameChapter = (app: AppState, story: Story, chapterSeq: string, newTitle: string) => write(app, () => app.commands.chapterRenameV1({ storyId: story.id, chapterSeq, newTitle }));
+export const renameChapter = (app: AppState, story: Story, chapterSeq: string, newTitle: string) => write(app, () => app.commands.chapterRenameV1({ storyId: story.id, chapterSeq, newTitle, ...app.fence() }));
 /** Joins a chapter to the one before it. What was kept about it goes too. */
 export async function removeChapter(app: AppState, story: Story, seq: string) {
-	await write(app, () => app.commands.chapterDeleteV1({ storyId: story.id, chapterSeq: seq }));
+	await write(app, () => app.commands.chapterDeleteV1({ storyId: story.id, chapterSeq: seq, ...app.fence() }));
 	const { summaries, banners } = chapterNotesOf(story);
 	await app.patchStoryMeta(story.id, { chapters: { summaries: without(summaries, seq), banners: without(banners, seq) } });
 }

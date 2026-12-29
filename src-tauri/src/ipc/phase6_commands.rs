@@ -332,6 +332,12 @@ impl From<BackupRestoreInputV1> for RestoreSource {
     }
 }
 
+fn provider_secret_refs(tx: &s::StoryTransaction<'_>) -> s::Result<Vec<String>> {
+    let mut stmt = tx.prepare("SELECT secret_ref FROM provider_profiles WHERE secret_ref IS NOT NULL")?;
+    let refs = stmt.query_map([], |r| r.get(0))?.collect::<Result<_, _>>()?;
+    Ok(refs)
+}
+
 pub(crate) async fn restore(store: &StoryStore, mgr: &TaskManager, source: impl Into<RestoreSource>) -> s::Result<BackupRestoreResultV1> {
     let RestoreSource(input, transfer_sha) = source.into();
     let mode = input.mode;
@@ -376,6 +382,9 @@ pub(crate) async fn restore(store: &StoryStore, mgr: &TaskManager, source: impl 
         check("before_vacuum");
     }
     store.db.vacuum_into(path.clone()).await?;
+    let linked = store.db.execute_read(provider_secret_refs).await?;
+    let noted_dir = store.data_dir.clone();
+    blocking(move || crate::data_reset::note_orphans(&noted_dir, linked).map_err(Into::into)).await?;
     let dir = store.data_dir.clone();
     let fence = store.db.clone();
     let archive = blocking(move || {
@@ -418,6 +427,16 @@ pub(crate) async fn restore(store: &StoryStore, mgr: &TaskManager, source: impl 
                 .await?
         }
     };
+    let in_use = store.db.execute_read(provider_secret_refs).await?.into_iter().collect();
+    let (dir, secrets, auth) = (store.data_dir.clone(), store.secrets.clone(), store.auth.clone());
+    // The restore stands either way. A slot left behind stays noted for the next try or reset.
+    let _ = blocking(move || {
+        for key in crate::data_reset::erase_orphans(&dir, secrets.as_ref(), &in_use)? {
+            auth.clear(&key);
+        }
+        Ok(())
+    })
+    .await;
     let epoch = store.refresh_visibility_epoch().await;
     Ok(BackupRestoreResultV1 {
         visibility_epoch: Some(epoch.to_string()),

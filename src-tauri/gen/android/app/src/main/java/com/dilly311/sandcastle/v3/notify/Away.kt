@@ -6,6 +6,7 @@ import android.app.job.JobScheduler
 import android.app.job.JobService
 import android.content.ComponentName
 import android.content.Context
+import com.dilly311.sandcastle.v3.SecretBox
 import org.json.JSONArray
 
 /** The engine without a screen. It answers with the notifications to show. */
@@ -40,6 +41,7 @@ class AwayJob : JobService() {
   override fun onStartJob(params: JobParameters): Boolean {
     Thread {
       runCatching {
+        SecretBox.ensure()
         val shown = JSONArray(Away.look(filesDir.absolutePath) ?: "[]")
         for (i in 0 until shown.length()) {
           NotifySpec.fromJson(shown.getJSONObject(i).toString())?.let { NotifyPoster.post(applicationContext, it) }

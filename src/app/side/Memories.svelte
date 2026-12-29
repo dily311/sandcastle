@@ -185,7 +185,7 @@
 			const seqs = episodes.flatMap(e => [BigInt(e.startSeq), BigInt(e.endSeq)]);
 			if (!seqs.length) return;
 			const [startSeq, endSeq] = [seqs.reduce((a, b) => (a < b ? a : b)), seqs.reduce((a, b) => (a > b ? a : b))].map(String);
-			await commands.memoryCompressStartV1({ requestId: crypto.randomUUID(), storyId: story.id, channel: SCENE, tier: 2, startSeq, endSeq, profileId: choice.profile.id, modelOverride: choice.model });
+			await commands.memoryCompressStartV1({ requestId: crypto.randomUUID(), storyId: story.id, channel: SCENE, tier: 2, startSeq, endSeq, profileId: choice.profile.id, modelOverride: choice.model, ...app.sealed() });
 			await tasks.resync();
 		} catch (error) {
 			showError(t("error.send"), error);
@@ -196,7 +196,7 @@
 		if (!choice || !channel || starting || working) return;
 		starting = true;
 		try {
-			await commands.memoryExtractStartV1({ requestId: crypto.randomUUID(), storyId: story.id, channel, profileId: choice.profile.id, modelOverride: choice.model, includeEpisode: true });
+			await commands.memoryExtractStartV1({ requestId: crypto.randomUUID(), storyId: story.id, channel, profileId: choice.profile.id, modelOverride: choice.model, includeEpisode: true, ...app.sealed() });
 			await tasks.resync();
 		} catch (error) {
 			showError(t("error.send"), error);

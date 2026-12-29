@@ -36,6 +36,7 @@ impl SyncDevice {
         let engine = TaskManager::open_file_default(data.path().join("tasks.db")).unwrap();
         let manager = Arc::new(DeviceLinkManager::new(data.path(), store.secrets.clone()));
         let _ = store.device_link.set(manager.clone());
+        manager.watch(&store, None);
         manager.init_transfers(cache.path(), store.clone(), engine.clone()).unwrap();
         crate::generation::initialize(&engine, &store).await.unwrap();
         Self {
@@ -135,7 +136,7 @@ impl SyncDevice {
 async fn lan_sync_e2ee_bidirectional_init_race_conflict_fork_and_blob_recovery() {
     let host = SyncDevice::new().await;
     let client = SyncDevice::new().await;
-    let _port = host.start_host(LinkRoleV1::Manage).await;
+    let port = host.start_host(LinkRoleV1::Manage).await;
 
     // Pair client to host over TLS 1.3 + SPKI pinning.
     let pairing = host.manager.create_pairing().await.unwrap();
@@ -158,8 +159,22 @@ async fn lan_sync_e2ee_bidirectional_init_race_conflict_fork_and_blob_recovery()
     let win_a = res_a.unwrap();
     let win_b = res_b.unwrap();
     assert_ne!(win_a.is_some(), win_b.is_some(), "exactly one initializer must win put_bytes_if_absent");
-    // Delete the race test META so real E2EE sync initializes cleanly.
-    race_a.delete(META).await.unwrap();
+    // A paired app may create META once, never replace or delete it.
+    let (_, token) = client.manager.credentials(&saved.host_id).await.unwrap();
+    let http = build_reqwest_client(pinned_client_config(decode_spki_hex(&saved.spki_sha256_hex).unwrap()).unwrap()).unwrap();
+    let object = |name: &str| format!("https://127.0.0.1:{port}/link/v1/sync/object?name={name}");
+    let status = |r: reqwest::Response| r.status().as_u16();
+    assert_eq!(status(http.delete(object(META)).bearer_auth(&token).send().await.unwrap()), 403);
+    assert_eq!(status(http.put(object(META)).bearer_auth(&token).body("{}").send().await.unwrap()), 403);
+    assert!(race_a.delete(META).await.is_err());
+    let piece = format!("pieces/{}", "a".repeat(64));
+    assert_eq!(status(http.put(object(&piece)).bearer_auth(&token).body("x").send().await.unwrap()), 200);
+    assert_eq!(status(http.put(object(&piece)).bearer_auth(&token).body("x").send().await.unwrap()), 200);
+    assert_eq!(status(http.put(object(&piece)).bearer_auth(&token).body("y").send().await.unwrap()), 409);
+    assert_eq!(status(http.delete(object(&piece)).bearer_auth(&token).send().await.unwrap()), 403);
+    let shared = host.manager.mailbox.get().unwrap().target.clone();
+    shared.delete_blocking(&piece).unwrap();
+    shared.delete_blocking(META).unwrap();
 
     // 2) Configure Host as FolderTarget on its LAN mailbox and Client as LanPeerTarget.
     let host_status = phase6_commands::configure(
@@ -259,6 +274,18 @@ async fn lan_sync_e2ee_bidirectional_init_race_conflict_fork_and_blob_recovery()
     let client_fork = client.run_sync("client-pull-fork", SyncRunModeV1::PullOnly, false).await;
     assert_eq!(host_fork.auto_forks_created, 1);
     assert_eq!(client_fork.auto_forks_created, 1);
+
+    // Each app writes only its own device manifest; the host's and other devices' stay out of reach.
+    let mine = client.store.sync_context().current().await.unwrap().device_id;
+    let hosts = host.store.sync_context().current().await.unwrap().device_id;
+    for other in [hosts.as_str(), "someone-else"] {
+        let name = format!("devices/{other}.scsync");
+        assert_eq!(status(http.put(object(&name)).bearer_auth(&token).body("{}").send().await.unwrap()), 403);
+        assert_eq!(status(http.delete(object(&name)).bearer_auth(&token).send().await.unwrap()), 403);
+    }
+    let kept = host.manager.mailbox.get().unwrap().target.list_blocking("devices/").unwrap();
+    assert!(kept.iter().any(|e| e.name == format!("devices/{hosts}.scsync")));
+    assert_ne!(mine, hosts);
 
     // 5) Blob recovery: delete local blob file on Client, run sync -> restored from Host LAN mailbox.
     let local_blob = client.store.data_dir.join("blobs").join(&blob_sha);

@@ -1,7 +1,7 @@
 <script lang="ts">
 	import type { LinkPairingV1 } from "$/lib/bindings";
 	import { t } from "$/i18n/index.svelte";
-	import { encodeQr, qrSvgPath } from "$/lib/qr";
+	import { fittingQrSvg } from "$/lib/qr";
 	import Button from "$/ui/Button.svelte";
 	import Dialog from "$/ui/Dialog.svelte";
 	import { showError, showInfo } from "$/ui/notices.svelte";
@@ -41,10 +41,10 @@
 	const expired = $derived(expiresAt > 0 && remainingSecs <= 0);
 	const countdown = $derived(`${Math.floor(remainingSecs / 60)}:${String(remainingSecs % 60).padStart(2, "0")}`);
 
-	const appQr = $derived.by(() => qrSvgPath(encodeQr(pairing.qrUri, "M"), 4));
+	const appQr = $derived(fittingQrSvg(pairing.qrUri));
 	const activeBrowserUrl = $derived(pairing.browserUrls[browserIndex] ?? pairing.browserUrls[0] ?? "");
 	const shortBrowserUrls = $derived([...new Set(pairing.browserUrls.map(url => url.split("#")[0] ?? url))]);
-	const browserQr = $derived.by(() => (activeBrowserUrl ? qrSvgPath(encodeQr(activeBrowserUrl, "M"), 4) : null));
+	const browserQr = $derived(activeBrowserUrl ? fittingQrSvg(activeBrowserUrl) : null);
 
 	const tabs = $derived<{ value: PairTab; label: string; icon: "phone" | "cast" | "code" }[]>([
 		{ value: "app", label: t("link.tabAppQr"), icon: "phone" },
@@ -86,11 +86,15 @@
 	{#if tab === "app"}
 		<div class="panel" role="tabpanel">
 			<p>{t("link.appQrHelp")}</p>
-			<div class="qr-frame">
-				<svg class="qr" viewBox={appQr.viewBox} role="img" aria-label={t("link.qrCodeAlt")} shape-rendering="crispEdges">
-					<path d={appQr.path} fill="currentColor" />
-				</svg>
-			</div>
+			{#if appQr}
+				<div class="qr-frame">
+					<svg class="qr" viewBox={appQr.viewBox} role="img" aria-label={t("link.qrCodeAlt")} shape-rendering="crispEdges">
+						<path d={appQr.path} fill="currentColor" />
+					</svg>
+				</div>
+			{:else}
+				<p class="notice" role="status">{t("link.qrTooLong")}</p>
+			{/if}
 			<div class="copy-row">
 				<code class="uri">{pairing.qrUri}</code>
 				<Button onclick={() => copyText(pairing.qrUri)}>{t("link.copyUri")}</Button>
@@ -115,12 +119,16 @@
 				</ul>
 			{/if}
 			<p>{t("link.browserQrHelp")}</p>
-			{#if browserQr && activeBrowserUrl}
-				<div class="qr-frame">
-					<svg class="qr" viewBox={browserQr.viewBox} role="img" aria-label={t("link.qrCodeAlt")} shape-rendering="crispEdges">
-						<path d={browserQr.path} fill="currentColor" />
-					</svg>
-				</div>
+			{#if activeBrowserUrl}
+				{#if browserQr}
+					<div class="qr-frame">
+						<svg class="qr" viewBox={browserQr.viewBox} role="img" aria-label={t("link.qrCodeAlt")} shape-rendering="crispEdges">
+							<path d={browserQr.path} fill="currentColor" />
+						</svg>
+					</div>
+				{:else}
+					<p class="notice" role="status">{t("link.qrTooLong")}</p>
+				{/if}
 				<ul class="url-list">
 					{#each pairing.browserUrls as url, index (url)}
 						<li class="copy-row" class:picked={index === browserIndex}>

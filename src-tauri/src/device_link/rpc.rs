@@ -174,6 +174,16 @@ pub(super) async fn execute(host: &super::SharedHost, peer: &super::PeerSessionD
         app: app.as_ref(),
         state: app.as_ref().map(|a| a.state::<AppState>()),
     };
+    if matches!(cmd, "task_cancel_v1" | "task_resume_v1" | "task_dismiss_v1") {
+        let state = target.state.as_ref().ok_or_else(|| error("LINK_HOST_OFF"))?;
+        ipc::remote_task_allowed(state, args["taskId"].as_str().ok_or_else(invalid)?).await?;
+    }
+    if cmd == "task_snapshot_v1" {
+        return REMOTE_CHAT
+            .scope(role == LinkRole::Chat, dispatch(target, cmd, args))
+            .await
+            .map(remote_snapshot);
+    }
     let call = REMOTE_CHAT.scope(role == LinkRole::Chat, dispatch(target, cmd, args));
     if let Some(id) = archive {
         ARCHIVE
@@ -190,13 +200,32 @@ pub(super) async fn execute(host: &super::SharedHost, peer: &super::PeerSessionD
     }
 }
 
+/// Host tasks such as sync never reach a remote peer, not even as a name.
+pub(super) fn remote_snapshot(mut snapshot: Value) -> Value {
+    let mut kept = std::collections::HashSet::new();
+    if let Some(tasks) = snapshot["tasks"].as_array_mut() {
+        tasks.retain(|t| {
+            let open = ipc::remote_task_visible(t["taskType"].as_str().unwrap_or_default(), t["scopeKey"].as_str().unwrap_or_default());
+            if open {
+                kept.insert(t["id"].as_str().unwrap_or_default().to_owned());
+            }
+            open
+        });
+    }
+    if let Some(progress) = snapshot["activeProgress"].as_array_mut() {
+        progress.retain(|p| p["taskId"].as_str().is_some_and(|id| kept.contains(id)));
+    }
+    snapshot
+}
+
 /// Host paths have no meaning on another device. In particular sync settings
 /// can contain a local folder path even when the caller only asked for status.
+/// Only fields named as paths are cleared; story text that looks like a path stays as written.
 pub(super) fn redact(value: &mut Value) {
     match value {
         Value::Object(map) => {
             for (key, v) in map {
-                if key == "path" || key.ends_with("Path") {
+                if key == "path" || key.ends_with("Path") || key.ends_with("Paths") {
                     *v = Value::Null;
                 } else {
                     redact(v)
@@ -204,7 +233,27 @@ pub(super) fn redact(value: &mut Value) {
             }
         }
         Value::Array(items) => items.iter_mut().for_each(redact),
-        Value::String(s) if s.starts_with(r"\\") || s.as_bytes().get(1) == Some(&b':') && matches!(s.as_bytes().get(2), Some(b'/' | b'\\')) => s.clear(),
         _ => {}
     }
+}
+
+#[cfg(test)]
+#[test]
+fn redaction_clears_path_fields_and_keeps_story_text() {
+    let mut value = serde_json::json!({
+        "folderPath": "C:\\Users\\me\\Sync",
+        "path": "/data/x",
+        "sourcePaths": ["C:\\a.png"],
+        "events": [{"body": "C:\\Windows 폴더를 열었다", "note": "\\\\server\\share", "destPath": "D:\\out"}],
+    });
+    redact(&mut value);
+    assert_eq!(
+        value,
+        serde_json::json!({
+            "folderPath": null,
+            "path": null,
+            "sourcePaths": null,
+            "events": [{"body": "C:\\Windows 폴더를 열었다", "note": "\\\\server\\share", "destPath": null}],
+        })
+    );
 }

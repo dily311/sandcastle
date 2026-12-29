@@ -9,7 +9,7 @@
 		LinkStatusV1_Serialize as LinkStatus,
 		LinkTransferV1_Serialize as LinkTransfer,
 	} from "$/lib/bindings";
-	import { connectAppRemote, disconnectRemote } from "$/app/link.svelte";
+	import { allowLocalNetwork, connectAppRemote, disconnectRemote } from "$/app/link.svelte";
 	import { useApp } from "$/app/state.svelte";
 	import { explain } from "$/i18n/errors";
 	import { language, t } from "$/i18n/index.svelte";
@@ -326,6 +326,7 @@
 		if (busy || !qrUri.trim() || !clientName.trim()) return;
 		busy = "pairQr";
 		try {
+			await allowLocalNetwork(commands);
 			const host = await commands.deviceLinkPairQrV1(qrUri.trim(), clientName.trim());
 			qrUri = "";
 			showInfo(t("link.paired", { name: host.hostName }));
@@ -342,6 +343,7 @@
 		if (busy || !canPairManual) return;
 		busy = "pairManual";
 		try {
+			await allowLocalNetwork(commands);
 			const host = await commands.deviceLinkPairManualV1({
 				address: manualAddress.trim(),
 				port: Number(manualPort),
@@ -360,10 +362,20 @@
 		}
 	}
 
+	async function openTransfer(host: LinkRemoteHostV1) {
+		try {
+			await allowLocalNetwork(commands);
+			transferHost = host;
+		} catch (error) {
+			showError(t("error.load"), error);
+		}
+	}
+
 	async function pingHost(host: LinkRemoteHostV1) {
 		if (pingingHostId) return;
 		pingingHostId = host.hostId;
 		try {
+			await allowLocalNetwork(commands);
 			const result = await commands.deviceLinkPingHostV1(host.hostId);
 			pingResults = { ...pingResults, [host.hostId]: result };
 			showInfo(t("link.pingOk", { name: result.hostName, role: t(`link.role.${result.role}`) }));
@@ -883,7 +895,7 @@
 								>
 									{busy === `connect:${host.hostId}` ? t("link.remote.connecting") : t("link.remote.connectChat")}
 								</Button>
-								<Button disabled={busy !== null} onclick={() => (transferHost = host)}>{t("link.transfer.open")}</Button>
+								<Button disabled={busy !== null} onclick={() => openTransfer(host)}>{t("link.transfer.open")}</Button>
 								<Button
 									disabled={busy !== null}
 									aria-expanded={editingHostId === host.hostId}

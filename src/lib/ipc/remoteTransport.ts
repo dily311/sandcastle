@@ -164,11 +164,18 @@ export type TauriEventListen = <T>(
 
 export interface RemoteProxyCallbacks {
 	remoteInfo: RemoteSessionInfo;
+	/** Returned by `deviceLinkConnectRemoteV1`; only this connection's events are heard. */
+	connectionId: string;
 	listenEvent?: TauriEventListen;
 	onAmbiguousRpc?: (command: string, error: IpcErrorV1) => void;
 	onConnectionState?: (state: RemoteConnectionState) => void;
 	onReconnect?: () => void;
 	reconnectDelaysMs?: readonly number[];
+}
+
+/** Every native remote stream emits under its own connection-scoped event names. */
+export function remoteEventName(connectionId: string, kind: "task-event" | "story-event" | "archive-progress" | "disconnected"): string {
+	return `link://remote/${connectionId}/${kind}`;
 }
 
 export function createRemoteProxyTransport(
@@ -180,18 +187,41 @@ export function createRemoteProxyTransport(
 		callbacks.listenEvent ?? ((event, handler) => listen(event, handler));
 	const delays = callbacks.reconnectDelaysMs ?? DEFAULT_RECONNECT_DELAYS_MS;
 	const stateEmitter = createEmitter<RemoteConnectionState>();
+	const taskEmitter = createEmitter<{ event: string; id: number; payload: TaskEvent }>();
+	const storyEmitter = createEmitter<{ payload: RemoteStoryEvent }>();
+	const progressEmitter = createEmitter<{ event: string; id: number; payload: ArchiveProgressV1 }>();
 
 	let disposed = false;
 	let connectionState: RemoteConnectionState = "connected";
 	let reconnectAttempt = 0;
 	let reconnectTimer: ReturnType<typeof setTimeout> | undefined;
-	let disconnectUnlisten: (() => void) | undefined;
+	let connection = callbacks.connectionId;
+	let unbind: (() => void)[] = [];
 
 	function setConnectionState(next: RemoteConnectionState) {
 		if (connectionState === next) return;
 		connectionState = next;
 		callbacks.onConnectionState?.(next);
 		stateEmitter.emit(next);
+	}
+
+	function bind(id: string) {
+		for (const off of unbind) off();
+		unbind = [];
+		connection = id;
+		const live = () => !disposed && connection === id;
+		const on = <T>(kind: Parameters<typeof remoteEventName>[1], handler: (event: { event: string; id: number; payload: T }) => void) => {
+			void listenEvent<T>(remoteEventName(id, kind), event => {
+				if (live()) handler(event);
+			}).then(off => {
+				if (live()) unbind.push(off);
+				else off();
+			});
+		};
+		on<TaskEvent>("task-event", event => taskEmitter.emit(event));
+		on<RemoteStoryEvent>("story-event", event => storyEmitter.emit(event));
+		on<ArchiveProgressV1>("archive-progress", event => progressEmitter.emit(event));
+		on<unknown>("disconnected", () => scheduleReconnect());
 	}
 
 	function scheduleReconnect() {
@@ -204,8 +234,9 @@ export function createRemoteProxyTransport(
 			if (disposed) return;
 			void localTransport.commands
 				.deviceLinkConnectRemoteV1(hostId)
-				.then(() => {
+				.then(next => {
 					if (disposed) return;
+					bind(next);
 					reconnectAttempt = 0;
 					setConnectionState("connected");
 					callbacks.onReconnect?.();
@@ -221,13 +252,7 @@ export function createRemoteProxyTransport(
 		}, delay);
 	}
 
-	void listenEvent<string>("link://disconnected", ev => {
-		if (disposed || ev.payload !== hostId) return;
-		scheduleReconnect();
-	}).then(unlisten => {
-		if (disposed) unlisten();
-		else disconnectUnlisten = unlisten;
-	});
+	bind(connection);
 
 	const commandsProxy = createCommandProxy(async (name, callArgs) => {
 		const entry = linkCommandTable[name];
@@ -255,13 +280,13 @@ export function createRemoteProxyTransport(
 		window: localTransport.window,
 		events: {
 			taskEvent: {
-				listen: cb => listenEvent<TaskEvent>("link://task-event", cb),
+				listen: async cb => taskEmitter.listen(cb),
 			},
 			archiveProgressV1: {
-				listen: cb => listenEvent<ArchiveProgressV1>("link://archive-progress", cb),
+				listen: async cb => progressEmitter.listen(cb),
 			},
 			storyEvent: {
-				listen: cb => listenEvent<RemoteStoryEvent>("link://story-event", cb),
+				listen: async cb => storyEmitter.listen(cb),
 			},
 			connectionState: {
 				listen: async cb => {
@@ -275,8 +300,11 @@ export function createRemoteProxyTransport(
 			disposed = true;
 			clearTimeout(reconnectTimer);
 			reconnectTimer = undefined;
-			disconnectUnlisten?.();
-			disconnectUnlisten = undefined;
+			for (const off of unbind) off();
+			unbind = [];
+			taskEmitter.clear();
+			storyEmitter.clear();
+			progressEmitter.clear();
 			stateEmitter.clear();
 			void localTransport.commands.deviceLinkDisconnectRemoteV1().catch(() => {});
 		},
@@ -369,10 +397,12 @@ export async function pollBrowserPair(
 	requestId: string,
 	pollSecret: string,
 	fetchImpl: typeof fetch = fetch,
+	signal?: AbortSignal,
 ): Promise<BrowserPairPollResult> {
 	const response = await fetchImpl("/link/v1/browser/poll", {
 		method: "POST",
 		credentials: "same-origin",
+		signal,
 		headers: { "Content-Type": "application/json" },
 		body: JSON.stringify({ requestId, pollSecret }),
 	});
@@ -384,6 +414,13 @@ export async function pollBrowserPair(
 		writeStoredBrowserCsrf(result.csrfToken);
 	}
 	return result;
+}
+
+/** Ends this browser on the host: the host forgets it and clears the cookie, so a reload asks again. */
+export async function logoutBrowser(fetchImpl: typeof fetch = fetch): Promise<void> {
+	const csrf = readStoredBrowserCsrf();
+	if (!csrf) return;
+	await fetchImpl("/link/v1/browser/logout", { method: "POST", credentials: "same-origin", headers: { "x-sandcastle-link": csrf } }).catch(() => undefined);
 }
 
 export async function fetchBrowserCsrf(fetchImpl: typeof fetch = fetch): Promise<string> {

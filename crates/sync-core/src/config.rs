@@ -272,13 +272,17 @@ impl Context {
                 }
             }
             "lan_peer" => {
-                let peer = match input.lan_peer_id {
-                    Some(s) => norm_opt(Some(s)).ok_or(INVALID)?,
-                    None => old.lan_peer_id.clone().ok_or(INVALID)?,
-                };
-                let lkey = match input.lan_target_key {
-                    Some(s) => norm_opt(Some(s)).ok_or(INVALID)?,
-                    None => old.lan_target_key.clone().ok_or(INVALID)?,
+                // The peer and its key name one target, so they change together.
+                let (peer, lkey) = match (input.lan_peer_id, input.lan_target_key) {
+                    (Some(p), Some(k)) => (
+                        norm_opt(Some(p)).ok_or(INVALID)?,
+                        norm_opt(Some(k)).ok_or(INVALID)?,
+                    ),
+                    (None, None) => (
+                        old.lan_peer_id.clone().ok_or(INVALID)?,
+                        old.lan_target_key.clone().ok_or(INVALID)?,
+                    ),
+                    _ => return Err(INVALID),
                 };
                 if !valid_lan_target_key(&lkey) {
                     return Err(INVALID);

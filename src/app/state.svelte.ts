@@ -74,6 +74,9 @@ const REMOTE_LOCAL_UI_KEYS = new Set([
 	"reasoning",
 ]);
 
+/** The only settings a remote device may change on its host. */
+export const REMOTE_HOST_KEYS = new Set(["chapterRecent", "storyCards", "statusPlace", "noticePlace"]);
+
 export function createApp(transport: TaskTransport) {
 	const { commands } = transport;
 	const lastStoryKey = namespacedKey(LAST_STORY);
@@ -83,6 +86,10 @@ export function createApp(transport: TaskTransport) {
 	let visibilityEpoch = $state<string | null>(initialVisibilityEpoch);
 	let restoreGeneration = $state<string | null>(transport.remoteInfo?.restoreGeneration ?? null);
 	let connectionState = $state<RemoteConnectionState>("connected");
+	let disposed = false;
+	/** Only the newest read of a list is shown; an answer overtaken on the way is dropped. */
+	let storiesRead = 0;
+	let castsRead = 0;
 	/** This device, which alone sends the waiting messages it wrote. */
 	let deviceId: string | null = transport.remoteInfo?.hostDeviceId ?? null;
 	const tasks = createTaskStore(transport, { onVisibility: epoch => void observe({ visibilityEpoch: epoch }) });
@@ -135,7 +142,7 @@ export function createApp(transport: TaskTransport) {
 			tasks.advanceVisibilityEpoch(epoch);
 		}
 		const generation = seen.restoreGeneration;
-		if (generation && generation !== restoreGeneration) {
+		if (generation && (restoreGeneration === null || BigInt(generation) > BigInt(restoreGeneration))) {
 			changed ||= restoreGeneration !== null;
 			restoreGeneration = generation;
 		}
@@ -147,9 +154,12 @@ export function createApp(transport: TaskTransport) {
 	}
 	/** Stories as the engine shows them to the persona now. */
 	async function readStories() {
+		const asked = ++storiesRead;
 		try {
 			const list = await commands.storyListV1(false);
+			if (disposed || asked !== storiesRead) return;
 			observe(list[0] ?? {});
+			if (asked !== storiesRead) return;
 			stories = list;
 		} catch {
 			// What is shown stays until the next read.
@@ -167,7 +177,6 @@ export function createApp(transport: TaskTransport) {
 	let holder = $state<string | null>(null);
 	let lastStory = $state(localStorage.getItem(lastStoryKey));
 
-	let disposed = false;
 	let stopStoryEvents: (() => void) | undefined;
 	let stopConnectionState: (() => void) | undefined;
 	let lastConnectionState: RemoteConnectionState = "connected";
@@ -247,7 +256,10 @@ export function createApp(transport: TaskTransport) {
 	};
 	const hostCastOf = (id: string) => people.flatMap(p => { const tie = hostTieOf(p); return tie?.id === id ? [{ person: p, order: tie.order }] : []; }).sort((a, b) => a.order - b.order).map(c => c.person);
 	async function readCasts() {
-		casts = new Map((await commands.storyCastsV1()).map(c => [c.storyId, c.personIds]));
+		const asked = ++castsRead;
+		const read = await commands.storyCastsV1();
+		if (disposed || asked !== castsRead) return;
+		casts = new Map(read.map(c => [c.storyId, c.personIds]));
 	}
 	/** The engine also notes in the story who was taken out of it. */
 	async function rereadStory(id: string) {
@@ -280,6 +292,7 @@ export function createApp(transport: TaskTransport) {
 				status => void (deviceId = status.deviceId),
 				() => {}, // Without sync this device is the only one.
 			);
+			const [storiesAsked, castsAsked] = [++storiesRead, ++castsRead];
 			const [saved, notices, ...lists] = await Promise.all([
 				commands.appSettingsGetV1(),
 				commands.notifyGetSettingsV1(),
@@ -288,9 +301,11 @@ export function createApp(transport: TaskTransport) {
 				commands.storyCastsV1(),
 				providers.load(),
 			]);
+			if (disposed) return;
 			observe(lists[0][0] ?? {});
-			[stories, people] = lists;
-			casts = new Map(lists[2].map(c => [c.storyId, c.personIds]));
+			if (storiesAsked === storiesRead) stories = lists[0];
+			people = lists[1];
+			if (castsAsked === castsRead) casts = new Map(lists[2].map(c => [c.storyId, c.personIds]));
 			notify = notices;
 			show(saved);
 			void fonts.apply(saved);
@@ -546,7 +561,7 @@ export function createApp(transport: TaskTransport) {
 			try {
 				const known = (await commands.surfaceListThreadsV1(daily.id, persona.id)).find(x => x.surfaceKind === "dm" && x.participantIds.includes(person));
 				await this.addContacts(daily.id, [person]);
-				const thread = known ?? (await commands.surfaceUpsertThreadV1({ storyId: daily.id, channel: "dm:new", surfaceKind: "dm", title: people.find(p => p.id === person)?.name ?? "", participantIds: [persona.id, person], muted: false }));
+				const thread = known ?? (await commands.surfaceUpsertThreadV1({ storyId: daily.id, channel: "dm:new", surfaceKind: "dm", title: people.find(p => p.id === person)?.name ?? "", participantIds: [persona.id, person], muted: false, ...sealed() }));
 				this.openPhone(daily.id, thread.channel);
 			} catch (error) {
 				showError(t("error.create"), error);
@@ -704,7 +719,7 @@ export function createApp(transport: TaskTransport) {
 		},
 		async removePerson(id: string) {
 			try {
-				await commands.storySoftDeleteV1("person", [id]);
+				await commands.storySoftDeleteV1("person", [id], fence().expectedVisibilityEpoch, fence().expectedRestoreGeneration);
 				people = people.filter(p => p.id !== id && hostTieOf(p)?.id !== id);
 				return true;
 			} catch (error) {
@@ -990,15 +1005,14 @@ export function createApp(transport: TaskTransport) {
 					void fonts.apply(settings);
 					return;
 				}
+				if (remoteEntries.some(([key]) => !REMOTE_HOST_KEYS.has(key))) {
+					show(before);
+					showError(t("error.save"), { code: "LINK_FORBIDDEN", message: "Only the host changes this setting", retryable: false });
+					return;
+				}
 				const remotePatch = Object.fromEntries(remoteEntries) as typeof patch;
 				try {
-					const saved = await writes.run("settings", () =>
-						commands.appSettingsSetV1({
-							...remotePatch,
-							memoryModel: remotePatch.memoryModel === null ? { profileId: "", model: "" } : remotePatch.memoryModel,
-							clearDefaultProfile: remotePatch.defaultProfileId === null,
-						}),
-					);
+					const saved = await writes.run("settings", () => commands.appSettingsSetV1(remotePatch));
 					if (writes.idle("settings")) show({ ...saved, ...Object.fromEntries(Object.entries(settings).filter(([key]) => REMOTE_LOCAL_UI_KEYS.has(key))) });
 					void fonts.apply(settings);
 				} catch (error) {
@@ -1053,7 +1067,7 @@ export function createApp(transport: TaskTransport) {
 		},
 		async remove(id: string) {
 			try {
-				await commands.storySoftDeleteV1("story", [id]);
+				await commands.storySoftDeleteV1("story", [id], fence().expectedVisibilityEpoch, fence().expectedRestoreGeneration);
 				stories = stories.filter(s => s.id !== id);
 				if (router.route.page === "story" && router.route.id === id) router.go({ page: "home" });
 				await this.visibilityChanged();

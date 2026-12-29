@@ -215,9 +215,14 @@ async fn purged_items_stay_tombstones_that_trash_and_expiry_never_bring_back() {
     })
     .await
     .unwrap();
-    purge_trash(&a, std::sync::Arc::new(MemoryMutationHook), PurgeScope::All)
-        .await
-        .unwrap();
+    purge_trash(
+        &a,
+        std::sync::Arc::new(MemoryMutationHook),
+        PurgeScope::All,
+        Default::default(),
+    )
+    .await
+    .unwrap();
     a.execute_read(|tx| {
         assert_eq!(
             tx.query_row("SELECT count(*) FROM library_items", [], |r| r

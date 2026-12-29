@@ -25,7 +25,7 @@ export function isTerminalStage(stage: LinkTransferStageV1): boolean {
 }
 
 export function isCancellableStage(stage: LinkTransferStageV1): boolean {
-	return !isTerminalStage(stage) && stage !== "approved" && stage !== "restoring";
+	return !isTerminalStage(stage) && stage !== "approved" && stage !== "restoring" && stage !== "finalizing";
 }
 
 export function formatCountdown(expiresAtMs: string, nowMs: number): { expired: boolean; text: string } {

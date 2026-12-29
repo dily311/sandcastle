@@ -121,13 +121,23 @@ pub async fn trash_list_v1(state: State<'_, AppState>, retention_days: Option<u3
 
 #[tauri::command]
 #[specta::specta]
-pub async fn trash_restore_v1(state: State<'_, AppState>, entity_kind: TrashEntityKindV1, id: String) -> Result<(), IpcErrorV1> {
+pub async fn trash_restore_v1(
+    state: State<'_, AppState>,
+    entity_kind: TrashEntityKindV1,
+    id: String,
+    expected_visibility_epoch: Option<String>,
+    expected_restore_generation: Option<String>,
+) -> Result<(), IpcErrorV1> {
+    let fence = super::fence(expected_visibility_epoch, expected_restore_generation)?;
     let store = ready(&state)?.operation().await;
     let kind = encode(entity_kind)?;
     let target = required(id)?;
     store
         .db
-        .execute_write(move |tx| s::restore_trash(tx, &kind, &target))
+        .execute_write(move |tx| {
+            fence.check_restore_first(tx)?;
+            s::restore_trash(tx, &kind, &target)
+        })
         .await
         .map_err(|e| track(&state, e))?;
     store.refresh_visibility_epoch().await;
@@ -136,7 +146,13 @@ pub async fn trash_restore_v1(state: State<'_, AppState>, entity_kind: TrashEnti
 
 #[tauri::command]
 #[specta::specta]
-pub async fn trash_purge_v1(state: State<'_, AppState>, input: TrashPurgeInputV1) -> Result<TrashPurgeResultV1, IpcErrorV1> {
+pub async fn trash_purge_v1(
+    state: State<'_, AppState>,
+    input: TrashPurgeInputV1,
+    expected_visibility_epoch: Option<String>,
+    expected_restore_generation: Option<String>,
+) -> Result<TrashPurgeResultV1, IpcErrorV1> {
+    let fence = super::fence(expected_visibility_epoch, expected_restore_generation)?;
     let store = ready(&state)?.operation().await;
     let scope = match input {
         TrashPurgeInputV1::Items { items } => s::PurgeScope::Items(
@@ -156,7 +172,9 @@ pub async fn trash_purge_v1(state: State<'_, AppState>, input: TrashPurgeInputV1
         },
         TrashPurgeInputV1::All => s::PurgeScope::All,
     };
-    let res = s::purge_trash(&store.db, store.hook.clone(), scope).await.map_err(|e| track(&state, e))?;
+    let res = s::purge_trash(&store.db, store.hook.clone(), scope, fence)
+        .await
+        .map_err(|e| track(&state, e))?;
     store.refresh_visibility_epoch().await;
     Ok(TrashPurgeResultV1 {
         purged_stories: res.purged_stories,
@@ -546,10 +564,14 @@ pub async fn chapter_split_v1(state: State<'_, AppState>, input: ChapterSplitInp
     let after_seq = decimal(input.after_seq)?;
     let title = required(input.title)?;
     let audience = ids(input.audience_ids)?;
+    let fence = super::fence(input.expected_visibility_epoch, input.expected_restore_generation)?;
     let hook = store.hook.clone();
     let (marker, expired) = store
         .db
-        .execute_write(move |tx| s::split_chapter(tx, hook.as_ref(), &sid, after_seq, &title, audience, false))
+        .execute_write(move |tx| {
+            fence.check_restore_first(tx)?;
+            s::split_chapter(tx, hook.as_ref(), &sid, after_seq, &title, audience, false)
+        })
         .await
         .map_err(|e| track(&state, e))?;
     Ok(ChapterSplitResultV1 {
@@ -565,10 +587,14 @@ pub async fn chapter_rename_v1(state: State<'_, AppState>, input: ChapterRenameI
     let sid = required(input.story_id)?;
     let seq = decimal(input.chapter_seq)?;
     let new_title = required(input.new_title)?;
+    let fence = super::fence(input.expected_visibility_epoch, input.expected_restore_generation)?;
     let hook = store.hook.clone();
     let marker = store
         .db
-        .execute_write(move |tx| s::rename_chapter(tx, hook.as_ref(), &sid, seq, &new_title))
+        .execute_write(move |tx| {
+            fence.check_restore_first(tx)?;
+            s::rename_chapter(tx, hook.as_ref(), &sid, seq, &new_title)
+        })
         .await
         .map_err(|e| track(&state, e))?;
     Ok(chapter_marker_v1(marker))
@@ -580,10 +606,14 @@ pub async fn chapter_delete_v1(state: State<'_, AppState>, input: ChapterDeleteI
     let store = ready(&state)?.operation().await;
     let sid = required(input.story_id)?;
     let seq = decimal(input.chapter_seq)?;
+    let fence = super::fence(input.expected_visibility_epoch, input.expected_restore_generation)?;
     let hook = store.hook.clone();
     store
         .db
-        .execute_write(move |tx| s::delete_chapter(tx, hook.as_ref(), &sid, seq))
+        .execute_write(move |tx| {
+            fence.check_restore_first(tx)?;
+            s::delete_chapter(tx, hook.as_ref(), &sid, seq)
+        })
         .await
         .map_err(|e| track(&state, e))
 }
@@ -596,10 +626,14 @@ pub async fn chapter_auto_split_v1(state: State<'_, AppState>, input: ChapterAut
     let viewers = ids(input.viewer_ids)?;
     let gap_hours = input.gap_hours.unwrap_or(6);
     let max_events = input.max_events_per_chapter.unwrap_or(40);
+    let fence = super::fence(input.expected_visibility_epoch, input.expected_restore_generation)?;
     let hook = store.hook.clone();
     let (markers, expired) = store
         .db
-        .execute_write(move |tx| s::auto_split_chapters(tx, hook.as_ref(), &sid, &viewers, gap_hours, max_events))
+        .execute_write(move |tx| {
+            fence.check_restore_first(tx)?;
+            s::auto_split_chapters(tx, hook.as_ref(), &sid, &viewers, gap_hours, max_events)
+        })
         .await
         .map_err(|e| track(&state, e))?;
     Ok(ChapterAutoSplitResultV1 {

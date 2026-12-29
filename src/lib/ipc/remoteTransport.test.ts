@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { applyAppearance, restoreAppearance } from "$/app/appearance.svelte";
 import { saveWritten } from "$/app/files";
-import { createAppLinkController } from "$/app/link.svelte";
+import { createAppLinkController, createBrowserLinkController } from "$/app/link.svelte";
 import { createUnsent, draftKey } from "$/app/unsent.svelte";
 import { linkCommandTable } from "$/lib/linkCommandTable";
 import {
@@ -16,6 +16,7 @@ import {
 	parseBrowserPairingHash,
 	parseSseBuffer,
 	readStoredBrowserCsrf,
+	remoteEventName,
 	writeStoredBrowserCsrf,
 	type TauriEventListen,
 } from "$/lib/ipc/remoteTransport";
@@ -115,6 +116,7 @@ describe("linkCommandTable proxy & argument mapping", () => {
 		const bus = createFakeEventBus();
 		const remote = createRemoteProxyTransport("host-1", local, {
 			remoteInfo: makeRemoteInfo(),
+			connectionId: "conn-1",
 			listenEvent: bus.listenEvent,
 		});
 		expect(isRemoteCommands(remote.commands)).toBe(true);
@@ -152,6 +154,7 @@ describe("createRemoteProxyTransport (App-to-App Mode B)", () => {
 
 		const remote = createRemoteProxyTransport("host-1", localWithWindow, {
 			remoteInfo: makeRemoteInfo(),
+			connectionId: "conn-1",
 			listenEvent: bus.listenEvent,
 		});
 
@@ -192,6 +195,7 @@ describe("createRemoteProxyTransport (App-to-App Mode B)", () => {
 
 		const remote = createRemoteProxyTransport("host-1", local, {
 			remoteInfo: makeRemoteInfo(),
+			connectionId: "conn-1",
 			listenEvent: bus.listenEvent,
 			onAmbiguousRpc,
 		});
@@ -214,53 +218,67 @@ describe("createRemoteProxyTransport (App-to-App Mode B)", () => {
 		remote.dispose?.();
 	});
 
-	it("forwards link:// events and reconnects with exponential backoff on link://disconnected", async () => {
+	it("forwards only this connection's events and reconnects with exponential backoff when it ends", async () => {
 		vi.useFakeTimers();
 		const local = createMockTransport();
 		const bus = createFakeEventBus();
 		const connectSpy = vi
 			.spyOn(local.commands, "deviceLinkConnectRemoteV1")
 			.mockRejectedValueOnce({ code: "LINK_UNREACHABLE", message: "offline", retryable: true })
-			.mockResolvedValueOnce(null);
+			.mockResolvedValueOnce("conn-2");
 		const disconnectSpy = vi.spyOn(local.commands, "deviceLinkDisconnectRemoteV1").mockResolvedValue(null);
 
 		const states: RemoteConnectionState[] = [];
 		const onReconnect = vi.fn();
 		const remote = createRemoteProxyTransport("host-1", local, {
 			remoteInfo: makeRemoteInfo(),
+			connectionId: "conn-1",
 			listenEvent: bus.listenEvent,
 			onConnectionState: s => states.push(s),
 			onReconnect,
 			reconnectDelaysMs: [1000, 2000],
 		});
+		await vi.advanceTimersByTimeAsync(0);
 
 		const receivedTasks: unknown[] = [];
 		const receivedStories: unknown[] = [];
 		await remote.events.taskEvent.listen(ev => receivedTasks.push(ev.payload));
 		await remote.events.storyEvent?.listen(ev => receivedStories.push(ev.payload));
 
-		bus.emit("link://task-event", { kind: "lifecycleChanged", databaseId: "tdb", revision: "2", taskId: "t1", attemptId: null, status: "running", version: "1" });
-		bus.emit("link://story-event", { kind: "storyChanged", visibilityEpoch: "13", restoreGeneration: "4" });
+		bus.emit(remoteEventName("conn-1", "task-event"), { kind: "lifecycleChanged", databaseId: "tdb", revision: "2", taskId: "t1", attemptId: null, status: "running", version: "1" });
+		bus.emit(remoteEventName("conn-1", "story-event"), { kind: "storyChanged", visibilityEpoch: "13", restoreGeneration: "4" });
+		// The host this device also runs emits its own changes under the plain name. They are not the remote host's.
+		bus.emit("link://story-event", { kind: "storyChanged", visibilityEpoch: "99", restoreGeneration: "99" });
+		bus.emit("link://task-event", { kind: "lifecycleChanged", databaseId: "local", revision: "9", taskId: "x", attemptId: null, status: "running", version: "1" });
 
 		expect(receivedTasks).toHaveLength(1);
 		expect(receivedStories).toEqual([{ kind: "storyChanged", visibilityEpoch: "13", restoreGeneration: "4" }]);
 
-		// Simulate SSE disconnect
-		bus.emit("link://disconnected", "host-1");
+		bus.emit(remoteEventName("conn-1", "disconnected"), null);
 		expect(states).toEqual(["reconnecting"]);
 
-		// First backoff (1000ms) fails -> schedules second backoff (2000ms)
 		await vi.advanceTimersByTimeAsync(1000);
 		expect(connectSpy).toHaveBeenCalledTimes(1);
 		expect(onReconnect).not.toHaveBeenCalled();
 
-		// Second backoff (2000ms) succeeds -> connected + onReconnect
 		await vi.advanceTimersByTimeAsync(2000);
 		expect(connectSpy).toHaveBeenCalledTimes(2);
 		expect(states).toEqual(["reconnecting", "connected"]);
 		expect(onReconnect).toHaveBeenCalledTimes(1);
 
+		// A late event of the closed connection is dropped; the new one is heard.
+		bus.emit(remoteEventName("conn-1", "story-event"), { kind: "restoreChanged", visibilityEpoch: "1", restoreGeneration: "1" });
+		bus.emit(remoteEventName("conn-1", "disconnected"), null);
+		expect(states).toEqual(["reconnecting", "connected"]);
+		bus.emit(remoteEventName("conn-2", "story-event"), { kind: "storyChanged", visibilityEpoch: "14", restoreGeneration: "4" });
+		expect(receivedStories).toEqual([
+			{ kind: "storyChanged", visibilityEpoch: "13", restoreGeneration: "4" },
+			{ kind: "storyChanged", visibilityEpoch: "14", restoreGeneration: "4" },
+		]);
+
 		remote.dispose?.();
+		bus.emit(remoteEventName("conn-2", "story-event"), { kind: "storyChanged", visibilityEpoch: "15", restoreGeneration: "4" });
+		expect(receivedStories).toHaveLength(2);
 		expect(disconnectSpy).toHaveBeenCalledTimes(1);
 	});
 });
@@ -579,6 +597,7 @@ describe("Storage namespace isolation & remote file export guard", () => {
 
 		const remote = createRemoteProxyTransport("host-1", local, {
 			remoteInfo: makeRemoteInfo(),
+			connectionId: "conn-1",
 			listenEvent: bus.listenEvent,
 		});
 
@@ -604,7 +623,7 @@ describe("Storage namespace isolation & remote file export guard", () => {
 			visibilityEpoch: "9",
 			viewPort: 37913,
 		});
-		vi.spyOn(local.commands, "deviceLinkConnectRemoteV1").mockResolvedValue(null);
+		vi.spyOn(local.commands, "deviceLinkConnectRemoteV1").mockResolvedValue("conn-app-1");
 		vi.spyOn(local.commands, "deviceLinkDisconnectRemoteV1").mockResolvedValue(null);
 
 		const events: string[] = [];
@@ -640,5 +659,24 @@ describe("Storage namespace isolation & remote file export guard", () => {
 		]);
 		expect(getStorageNamespace()).toBe("");
 		expect(mountedTransport).toBe(local);
+	});
+});
+
+describe("browser logout (P1-3)", () => {
+	it("disconnecting a browser session posts the CSRF-checked logout, forgets the CSRF token, and returns to the gate", async () => {
+		writeStoredBrowserCsrf("csrf-live");
+		const fetchSpy = vi.fn(async () => new Response(null, { status: 204 }));
+		vi.stubGlobal("fetch", fetchSpy);
+		const mounted: string[] = [];
+		const ctrl = createBrowserLinkController({
+			mountApp: () => mounted.push("app"),
+			mountGate: reason => mounted.push(`gate:${reason}`),
+			unmountCurrent: () => {},
+		});
+		await ctrl.controller.disconnectRemote();
+		expect(fetchSpy).toHaveBeenCalledWith("/link/v1/browser/logout", expect.objectContaining({ method: "POST", credentials: "same-origin", headers: { "x-sandcastle-link": "csrf-live" } }));
+		expect(readStoredBrowserCsrf()).toBeNull();
+		expect(mounted).toEqual(["gate:disconnected"]);
+		vi.unstubAllGlobals();
 	});
 });

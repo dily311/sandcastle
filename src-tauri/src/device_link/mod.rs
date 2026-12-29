@@ -104,6 +104,9 @@ struct HostState {
     default_role: LinkRole,
     peers: Vec<PeerRecord>,
     last_bind_addrs: Vec<IpAddr>,
+    /// The one sync device each paired app writes its manifest as, by device id.
+    #[serde(default)]
+    sync_devices: std::collections::BTreeMap<String, String>,
 }
 
 impl Default for HostState {
@@ -117,6 +120,7 @@ impl Default for HostState {
             default_role: LinkRole::Chat,
             peers: Vec::new(),
             last_bind_addrs: Vec::new(),
+            sync_devices: Default::default(),
         }
     }
 }
@@ -246,6 +250,17 @@ impl Host {
         Ok(())
     }
 
+    fn forget_peer(&mut self, id: &str) -> Result<()> {
+        self.sessions.remove(id);
+        self.pages.retain(|_, p| p.peer != id);
+        if let Some(t) = &self.transfers {
+            t.cancel_peer(true, Some(id));
+        }
+        self.state.peers.retain(|p| p.peer_id != id);
+        self.state.sync_devices.retain(|_, owner| owner != id);
+        save(&self.dir, STATE_FILE, &self.state)
+    }
+
     fn cancel_pairing(&mut self) {
         self.pairing = PairingManager::new();
         self.poll = None;
@@ -319,6 +334,8 @@ impl Control {
 /// Serialize start/stop and local file changes, never hold this lock across client HTTP.
 pub(crate) struct DeviceLinkManager {
     events: stream::Events,
+    task_feed: std::sync::OnceLock<tokio::sync::mpsc::UnboundedSender<crate::ipc::TaskEventV1>>,
+    session_addresses: std::sync::Mutex<HashMap<String, IpAddr>>,
     db: std::sync::OnceLock<story_core::StoryDbActor>,
     transfers: std::sync::OnceLock<Arc<transfer::Transfers>>,
     mailbox: std::sync::OnceLock<Arc<lan_target::LanMailbox>>,
@@ -332,6 +349,8 @@ impl DeviceLinkManager {
         Self {
             dir: dir.into(),
             events: tokio::sync::broadcast::channel(256).0,
+            task_feed: Default::default(),
+            session_addresses: Default::default(),
             db: Default::default(),
             transfers: Default::default(),
             mailbox: Default::default(),
@@ -592,22 +611,13 @@ impl DeviceLinkManager {
 
     pub(crate) async fn revoke_peer(&self, id: &str) -> Result<()> {
         let control = self.control().await?;
-        let mut offline;
-        let mut host;
-        let state = if control.running.is_some() {
-            host = control.host()?;
+        if control.running.is_some() {
             // Dropping the sole sender wakes every request subscribed for this peer.
-            host.sessions.remove(id);
-            host.pages.retain(|_, p| p.peer != id);
-            if let Some(t) = &host.transfers {
-                t.cancel_peer(true, Some(id));
-            }
-            &mut host.state
-        } else {
-            offline = read(&self.dir, STATE_FILE)?;
-            &mut offline
-        };
-        state.peers.retain(|p| p.peer_id != id);
-        save(&self.dir, STATE_FILE, state)
+            return control.host()?.forget_peer(id);
+        }
+        let mut offline: HostState = read(&self.dir, STATE_FILE)?;
+        offline.peers.retain(|p| p.peer_id != id);
+        offline.sync_devices.retain(|_, owner| owner != id);
+        save(&self.dir, STATE_FILE, &offline)
     }
 }

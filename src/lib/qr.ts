@@ -542,3 +542,15 @@ export function qrSvgPath(matrix: Pick<QrMatrix, "size" | "modules">, quietZone 
 		totalSize,
 	};
 }
+
+/** Level M while the text fits, then level L. Null when not even that holds it; the text is then shown and copied instead. */
+export function fittingQrSvg(text: string, quietZone = 4): QrSvg | null {
+	for (const level of ["M", "L"] as const) {
+		try {
+			return qrSvgPath(encodeQr(text, level), quietZone);
+		} catch {
+			// Too long at this level; try the next one.
+		}
+	}
+	return null;
+}

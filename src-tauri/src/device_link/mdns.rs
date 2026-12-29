@@ -186,15 +186,19 @@ pub(super) fn parse_sandcastle_query(packet: &[u8]) -> Option<bool> {
     None
 }
 
+const MAX_QUESTIONS: u16 = 32;
+const MAX_RECORDS: usize = 64;
+
 /// Encodes an authoritative mDNS DNS-SD response containing PTR, SRV, TXT, and A/AAAA records.
 pub(super) fn encode_advertisement(ad: &MdnsAdvertisement, ttl: u32) -> Vec<u8> {
     let label = sanitize_label(&ad.spki_prefix);
     let instance_fqdn = format!("{label}.{SERVICE_TYPE}");
     let target_fqdn = format!("{label}.local");
 
-    let addr_count = ad.addresses.len().min(16);
+    // Loopback means this device to whoever reads it, never the host.
+    let shown: Vec<&IpAddr> = ad.addresses.iter().filter(|ip| !ip.is_loopback()).take(16).collect();
     let ancount = 3u16; // PTR + SRV + TXT
-    let arcount = addr_count as u16;
+    let arcount = shown.len() as u16;
 
     let mut buf = Vec::with_capacity(256);
     buf.extend_from_slice(&0u16.to_be_bytes()); // ID = 0
@@ -225,7 +229,7 @@ pub(super) fn encode_advertisement(ad: &MdnsAdvertisement, ttl: u32) -> Vec<u8> 
     push_rr(&mut buf, &instance_fqdn, TYPE_TXT, CLASS_IN | CLASS_FLUSH, ttl, &txt_rdata);
 
     // A / AAAA records in Additional section
-    for ip in ad.addresses.iter().take(addr_count) {
+    for ip in shown {
         match ip {
             IpAddr::V4(v4) => push_rr(&mut buf, &target_fqdn, TYPE_A, CLASS_IN | CLASS_FLUSH, ttl, &v4.octets()),
             IpAddr::V6(v6) => push_rr(&mut buf, &target_fqdn, TYPE_AAAA, CLASS_IN | CLASS_FLUSH, ttl, &v6.octets()),
@@ -236,8 +240,8 @@ pub(super) fn encode_advertisement(ad: &MdnsAdvertisement, ttl: u32) -> Vec<u8> 
 
 fn is_allowed_discovered_ip(ip: &IpAddr) -> bool {
     match ip {
-        IpAddr::V4(v4) => v4.is_loopback() || v4.is_private() || (u32::from(*v4) >> 22 == u32::from(Ipv4Addr::new(100, 64, 0, 0)) >> 22),
-        IpAddr::V6(v6) => v6.is_loopback() || v6.is_unique_local(),
+        IpAddr::V4(v4) => v4.is_private() || (u32::from(*v4) >> 22 == u32::from(Ipv4Addr::new(100, 64, 0, 0)) >> 22),
+        IpAddr::V6(v6) => v6.is_unique_local(),
     }
 }
 
@@ -257,16 +261,15 @@ pub(super) fn decode_advertisement(packet: &[u8]) -> Option<MdnsAdvertisement> {
     let nscount = read_u16(packet, &mut off)?;
     let arcount = read_u16(packet, &mut off)?;
 
-    for _ in 0..qdcount.min(32) {
+    let total_rrs = usize::from(ancount).saturating_add(usize::from(nscount)).saturating_add(usize::from(arcount));
+    if qdcount > MAX_QUESTIONS || total_rrs > MAX_RECORDS {
+        return None;
+    }
+    for _ in 0..qdcount {
         let _ = read_name(packet, &mut off)?;
         let _ = read_u16(packet, &mut off)?;
         let _ = read_u16(packet, &mut off)?;
     }
-
-    let total_rrs = usize::from(ancount)
-        .saturating_add(usize::from(nscount))
-        .saturating_add(usize::from(arcount))
-        .min(64);
 
     let mut instances: Vec<String> = Vec::new();
     let mut srvs: BTreeMap<String, (u16, String)> = BTreeMap::new();
@@ -293,18 +296,22 @@ pub(super) fn decode_advertisement(packet: &[u8]) -> Option<MdnsAdvertisement> {
         match rtype {
             TYPE_PTR if lower_name == SERVICE_TYPE => {
                 let mut rpos = rdata_start;
-                if let Some(inst) = read_name(packet, &mut rpos) {
-                    instances.push(inst.to_ascii_lowercase());
+                let inst = read_name(packet, &mut rpos)?;
+                if rpos != rdata_end {
+                    return None;
                 }
+                instances.push(inst.to_ascii_lowercase());
             }
             TYPE_SRV if rdlen >= 6 => {
                 let mut rpos = rdata_start;
                 let _prio = read_u16(packet, &mut rpos)?;
                 let _weight = read_u16(packet, &mut rpos)?;
                 let port = read_u16(packet, &mut rpos)?;
-                if let Some(target) = read_name(packet, &mut rpos) {
-                    srvs.insert(lower_name, (port, target.to_ascii_lowercase()));
+                let target = read_name(packet, &mut rpos)?;
+                if rpos != rdata_end {
+                    return None;
                 }
+                srvs.insert(lower_name, (port, target.to_ascii_lowercase()));
             }
             TYPE_TXT => {
                 let mut map = BTreeMap::new();
@@ -314,7 +321,7 @@ pub(super) fn decode_advertisement(packet: &[u8]) -> Option<MdnsAdvertisement> {
                     rpos += 1;
                     let send = rpos.checked_add(slen)?;
                     if send > rdata_end {
-                        break;
+                        return None;
                     }
                     if let Ok(entry) = std::str::from_utf8(&packet[rpos..send]) {
                         if let Some((k, v)) = entry.split_once('=') {
@@ -537,6 +544,36 @@ mod tests {
             spki_prefix: "abcdef0123456789".into(),
         };
         assert!(decode_advertisement(&encode_advertisement(&public_only, DEFAULT_TTL)).is_none());
+
+        // Loopback is neither announced nor taken from others.
+        let looped = MdnsAdvertisement {
+            addresses: vec![
+                IpAddr::V4(Ipv4Addr::LOCALHOST),
+                IpAddr::V6(Ipv6Addr::LOCALHOST),
+                IpAddr::V4(Ipv4Addr::new(10, 0, 0, 2)),
+            ],
+            ..ad.clone()
+        };
+        let decoded = decode_advertisement(&encode_advertisement(&looped, DEFAULT_TTL)).unwrap();
+        assert_eq!(decoded.addresses, [IpAddr::V4(Ipv4Addr::new(10, 0, 0, 2))]);
+        let mut forged = encode_advertisement(&ad, DEFAULT_TTL);
+        let a = forged.windows(4).position(|w| w == [192, 168, 1, 42]).unwrap();
+        forged[a..a + 4].copy_from_slice(&[127, 0, 0, 1]);
+        assert!(decode_advertisement(&forged).is_none_or(|d| d.addresses.iter().all(|ip| !ip.is_loopback())));
+
+        // Too many records, a name running past its record, or a cut TXT string end the packet.
+        let mut crowded = packet.clone();
+        crowded[10..12].copy_from_slice(&65u16.to_be_bytes());
+        assert!(decode_advertisement(&crowded).is_none());
+        let mut questions = packet.clone();
+        questions[4..6].copy_from_slice(&33u16.to_be_bytes());
+        assert!(decode_advertisement(&questions).is_none());
+        let rdlen_at = 12 + SERVICE_TYPE.trim_end_matches('.').len() + 2 + 8;
+        let mut long_ptr = packet.clone();
+        long_ptr.splice(rdlen_at + 2..rdlen_at + 2, [0u8]);
+        let grown = u16::from_be_bytes([long_ptr[rdlen_at], long_ptr[rdlen_at + 1]]) + 1;
+        long_ptr[rdlen_at..rdlen_at + 2].copy_from_slice(&grown.to_be_bytes());
+        assert!(decode_advertisement(&long_ptr).is_none());
 
         // Truncated / malformed packets never panic.
         for cut in 0..packet.len().min(40) {

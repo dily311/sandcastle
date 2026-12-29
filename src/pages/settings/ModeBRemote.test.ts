@@ -326,5 +326,45 @@ describe("Mode B UI: RemoteBanner, BrowserLinkGate, and DeviceLinkSection Connec
 		expect(await screen.findByText("PC 호스트에서 승인 대기 중…")).toBeInTheDocument();
 		expect(bodies[1]).toEqual({ pairingId: "pair-77", code: "boot-code-88", clientName: "Web Browser" });
 	});
-});
 
+	it("BrowserLinkGate polls one request at a time, aborts it on cancel, and a stale poll error never touches a newer request (P1-15)", async () => {
+		vi.useFakeTimers({ shouldAdvanceTime: true });
+		const polls: { requestId: string; reject: (error: unknown) => void; signal?: AbortSignal | null }[] = [];
+		let pairs = 0;
+		const fetchImpl = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+			const url = String(input);
+			if (url === "/link/v1/browser/pair") {
+				pairs++;
+				return new Response(JSON.stringify({ requestId: `req-${pairs}`, pollSecret: "poll", status: "pending_host_approval", expiresAtMs: Date.now() + 60_000 }), { status: 200 });
+			}
+			if (url === "/link/v1/browser/poll") {
+				const { requestId } = JSON.parse(String(init?.body)) as { requestId: string };
+				return new Promise<Response>((_, reject) => polls.push({ requestId, reject, signal: init?.signal }));
+			}
+			return new Response("", { status: 404 });
+		}) as unknown as typeof fetch;
+
+		render(BrowserLinkGate, { initialHashPair: { pairingId: "pair-1", code: "code-1" }, fetchImpl, pollIntervalMs: 500, onAuthenticated: vi.fn() });
+		expect(await screen.findByText("PC 호스트에서 승인 대기 중…")).toBeInTheDocument();
+
+		await vi.advanceTimersByTimeAsync(2_000);
+		expect(polls).toHaveLength(1);
+
+		await fireEvent.click(screen.getByRole("button", { name: "취소" }));
+		expect(polls[0].signal?.aborted).toBe(true);
+
+		await fireEvent.input(screen.getByLabelText("6자리 코드"), { target: { value: "123456" } });
+		await fireEvent.click(screen.getByRole("button", { name: "연결 요청" }));
+		expect(await screen.findByText("PC 호스트에서 승인 대기 중…")).toBeInTheDocument();
+
+		polls[0].reject(new TypeError("network down"));
+		await vi.advanceTimersByTimeAsync(0);
+		expect(screen.queryByRole("alert")).toBeNull();
+		expect(screen.getByText("PC 호스트에서 승인 대기 중…")).toBeInTheDocument();
+
+		await vi.advanceTimersByTimeAsync(500);
+		expect(polls).toHaveLength(2);
+		expect(polls[1].requestId).toBe("req-2");
+		vi.useRealTimers();
+	});
+});

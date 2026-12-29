@@ -28,7 +28,8 @@
 	$effect(() => void load());
 	async function restore(thing: Thing) {
 		try {
-			await commands.trashRestoreV1(thing.entityKind, thing.id);
+			const seen = app.fence();
+			await commands.trashRestoreV1(thing.entityKind, thing.id, seen.expectedVisibilityEpoch, seen.expectedRestoreGeneration);
 			await app.load();
 		} catch (error) {
 			showError(t("trash.restoreFailed"), error);
@@ -39,7 +40,12 @@
 		const { only } = purging!;
 		purging = null;
 		try {
-			await commands.trashPurgeV1(only ? { scope: "items", items: [{ entityKind: only.entityKind, id: only.id }] } : { scope: "all" });
+			const seen = app.fence();
+			await commands.trashPurgeV1(
+				only ? { scope: "items", items: [{ entityKind: only.entityKind, id: only.id }] } : { scope: "all" },
+				seen.expectedVisibilityEpoch,
+				seen.expectedRestoreGeneration,
+			);
 		} catch (error) {
 			showError(t("error.delete"), error);
 		}

@@ -37,6 +37,54 @@ pub enum Outcome {
     Erased { all_secrets_erased: bool },
 }
 
+/// Keyring slots a restore unlinked from their profiles. Kept until erased, so a reset still finds them.
+pub(crate) const ORPHANED_FILE: &str = "orphaned_secret_refs.json";
+
+fn noted_orphans(dir: &Path) -> Vec<String> {
+    fs::read(dir.join(ORPHANED_FILE))
+        .ok()
+        .and_then(|raw| serde_json::from_slice::<Vec<String>>(&raw).ok())
+        .unwrap_or_default()
+}
+
+fn write_orphans(dir: &Path, refs: &[String]) -> io::Result<()> {
+    let path = dir.join(ORPHANED_FILE);
+    if refs.is_empty() {
+        return remove(&path);
+    }
+    let tmp = dir.join(format!("{ORPHANED_FILE}.tmp"));
+    let file = fs::File::create(&tmp)?;
+    serde_json::to_writer(&file, refs)?;
+    file.sync_all()?;
+    fs::rename(tmp, path)
+}
+
+/// Before a restore: every slot it might unlink.
+pub(crate) fn note_orphans(dir: &Path, refs: impl IntoIterator<Item = String>) -> io::Result<()> {
+    let mut all = noted_orphans(dir);
+    all.extend(refs.into_iter().filter(|r| uuid::Uuid::parse_str(r).is_ok()));
+    all.sort();
+    all.dedup();
+    write_orphans(dir, &all)
+}
+
+/// After it: erases the noted slots no profile uses any more. The ones that fail stay noted.
+pub(crate) fn erase_orphans(dir: &Path, secrets: &dyn SecretStore, in_use: &std::collections::HashSet<String>) -> io::Result<Vec<String>> {
+    let (mut erased, mut left) = (Vec::new(), Vec::new());
+    for key in noted_orphans(dir) {
+        if in_use.contains(&key) {
+            continue;
+        }
+        if secrets.set(&key, None).is_ok() {
+            erased.push(key);
+        } else {
+            left.push(key);
+        }
+    }
+    write_orphans(dir, &left)?;
+    Ok(erased)
+}
+
 fn marker(dir: &Path) -> PathBuf {
     dir.join("state").join("reset-requested.json")
 }
@@ -132,6 +180,7 @@ pub fn run_pending(dir: &Path, secrets: &dyn SecretStore) -> io::Result<Outcome>
         refs.extend(request.secret_refs.unwrap_or_default());
         refs.extend(request.link_refs);
     }
+    refs.extend(noted_orphans(dir));
     refs.sort();
     refs.dedup();
     for key in refs {
@@ -155,7 +204,7 @@ fn owned_files(dir: &Path) -> io::Result<Vec<PathBuf>> {
                 || ["story.db", "tasks.db"]
                     .iter()
                     .any(|db| name == *db || name.strip_prefix(db).is_some_and(|rest| rest.starts_with('-')))
-                || [app_settings::FILE_NAME, notify::SETTINGS_FILE_NAME, STATE_FILE, CLIENTS_FILE]
+                || [app_settings::FILE_NAME, notify::SETTINGS_FILE_NAME, STATE_FILE, CLIENTS_FILE, ORPHANED_FILE]
                     .iter()
                     .any(|file| name == *file || name.strip_suffix(".tmp") == Some(file))
         });
@@ -313,6 +362,31 @@ mod tests {
             assert!(!secrets.has(id).unwrap());
         }
         assert!(secrets.has(&ids[3]).unwrap());
+    }
+
+    #[test]
+    fn slots_a_restore_unlinked_are_erased_now_or_by_the_next_reset() {
+        let dir = tempfile::tempdir().unwrap();
+        let secrets = InMemorySecretStore::default();
+        let ids = [(); 3].map(|_| uuid::Uuid::new_v4().to_string());
+        for id in &ids {
+            secrets.set(id, Some("private")).unwrap();
+        }
+        note_orphans(dir.path(), ids.iter().cloned().chain(["not-a-slot".into()])).unwrap();
+        assert!(!fs::read_to_string(dir.path().join(ORPHANED_FILE)).unwrap().contains("not-a-slot"));
+        let in_use = std::collections::HashSet::from([ids[0].clone()]);
+        assert_eq!(erase_orphans(dir.path(), &secrets, &in_use).unwrap().len(), 2);
+        assert!(secrets.has(&ids[0]).unwrap() && !secrets.has(&ids[1]).unwrap() && !secrets.has(&ids[2]).unwrap());
+        assert!(!dir.path().join(ORPHANED_FILE).exists());
+
+        // A crash after the restore leaves the note for the reset.
+        let late = uuid::Uuid::new_v4().to_string();
+        secrets.set(&late, Some("private")).unwrap();
+        note_orphans(dir.path(), [late.clone()]).unwrap();
+        request(dir.path()).unwrap();
+        run_pending(dir.path(), &secrets).unwrap();
+        assert!(!secrets.has(&late).unwrap());
+        assert!(!dir.path().join(ORPHANED_FILE).exists());
     }
 
     #[test]

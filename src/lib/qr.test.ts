@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { encodeQr, qrSvgPath, type QrMatrix } from "./qr";
+import { encodeQr, fittingQrSvg, qrSvgPath, type QrMatrix } from "./qr";
 
 function moduleAt(qr: QrMatrix, r: number, c: number): boolean {
 	return qr.modules[r * qr.size + c];
@@ -123,5 +123,45 @@ describe("QR code generator", () => {
 
 	it("throws RangeError when payload exceeds maximum supported version capacity", () => {
 		expect(() => encodeQr("a".repeat(1200), "L")).toThrow(RangeError);
+	});
+});
+
+describe("QR capacity fallback (P1-17)", () => {
+	/** What the host builds for a 220-character ASCII host name and one IPv4 address. */
+	function longPairingUri() {
+		const json = JSON.stringify({
+			hostName: "h".repeat(220),
+			addresses: ["192.168.0.20"],
+			port: 37912,
+			spkiSha256: "a".repeat(64),
+			pairingId: "0194f012-3456-789a-bcde-f0123456789a",
+			appQrCode: "B".repeat(43),
+			defaultRole: "chat",
+		});
+		const base64 = btoa(json).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+		return `sandcastle-link://v1?payload=${base64}`;
+	}
+
+	it("encodes the 679-byte pairing URI that overflows level M by falling back to level L", () => {
+		const uri = longPairingUri();
+		expect(new TextEncoder().encode(uri).length).toBe(679);
+		expect(() => encodeQr(uri, "M")).toThrow(RangeError);
+		const matrix = encodeQr(uri, "L");
+		expect(matrix.version).toBeLessThanOrEqual(20);
+		expect(matrix.modules).toHaveLength(matrix.size * matrix.size);
+		const svg = fittingQrSvg(uri);
+		expect(svg).not.toBeNull();
+		expect(svg!.totalSize).toBe(matrix.size + 8);
+	});
+
+	it("keeps level M while the text fits", () => {
+		const short = "https://192.168.0.12:48210/#p=pair.code";
+		expect(fittingQrSvg(short)).toEqual(qrSvgPath(encodeQr(short, "M"), 4));
+	});
+
+	it("returns null instead of throwing when even level L cannot hold the text", () => {
+		const oversized = "sandcastle-link://v1?payload=" + "x".repeat(900);
+		expect(() => encodeQr(oversized, "L")).toThrow(RangeError);
+		expect(fittingQrSvg(oversized)).toBeNull();
 	});
 });

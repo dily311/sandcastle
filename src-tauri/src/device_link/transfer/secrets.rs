@@ -95,6 +95,42 @@ fn incoming(tx: &StoryTransaction<'_>, e: &SecretEntry) -> story_core::Result<Sn
     })
 }
 
+/// What this device held for a profile when it asked for keys. A key entered since is never replaced.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub(super) struct Held {
+    profile_id: String,
+    provider_kind: String,
+    bound_target: Option<String>,
+    secret_ref: Option<String>,
+}
+pub(super) struct Asked {
+    restore_generation: i64,
+    profiles: Vec<Held>,
+}
+impl Asked {
+    pub(super) fn ids(&self) -> Vec<String> {
+        self.profiles.iter().map(|h| h.profile_id.clone()).collect()
+    }
+}
+
+fn held(tx: &StoryTransaction<'_>, id: &str) -> story_core::Result<Option<Held>> {
+    use story_core::rusqlite::OptionalExtension;
+    Ok(tx
+        .query_row(
+            "SELECT id,provider_kind,secret_bound_target,secret_ref FROM provider_profiles WHERE id=?",
+            [id],
+            |r| {
+                Ok(Held {
+                    profile_id: r.get(0)?,
+                    provider_kind: r.get(1)?,
+                    bound_target: r.get(2)?,
+                    secret_ref: r.get(3)?,
+                })
+            },
+        )
+        .optional()?)
+}
+
 // set_secret writes a fresh UUID and retires the previous UUID. Delay
 // retirement until SQLite commits, and discard staged keys on rollback.
 struct Rotation {
@@ -160,7 +196,29 @@ impl Session {
 }
 
 impl Transfers {
-    pub(super) async fn apply(&self, s: &Arc<Session>, entries: Vec<SecretEntry>, expected: Option<Vec<Snapshot>>) -> Result<()> {
+    /// Notes what the asked profiles hold now, before the request leaves this device.
+    pub(super) async fn ask(&self, ids: Vec<String>) -> Result<Asked> {
+        validate_ids(ids.iter().map(String::as_str))?;
+        Ok(self
+            .store
+            .db
+            .execute_read(move |tx| {
+                let mut profiles = Vec::new();
+                for id in &ids {
+                    profiles.extend(held(tx, id)?);
+                }
+                if profiles.is_empty() {
+                    return Err(MISMATCH);
+                }
+                Ok(Asked {
+                    restore_generation: story_core::current_restore_generation(tx)?,
+                    profiles,
+                })
+            })
+            .await?)
+    }
+
+    pub(super) async fn apply(&self, s: &Arc<Session>, entries: Vec<SecretEntry>, expected: Option<Vec<Snapshot>>, asked: Option<Asked>) -> Result<()> {
         validate_ids(entries.iter().map(|e| e.profile_id.as_str()))?;
         let store = self.store.operation().await;
         let auth = store.auth.clone();
@@ -174,10 +232,22 @@ impl Transfers {
             .db
             .execute_control_write_with_post_commit(
                 move |tx| {
-                    if session.state().stage != Stage::Committed || *session.stop.borrow() {
+                    if !matches!(session.state().stage, Stage::Committed | Stage::Finalizing) || *session.stop.borrow() {
                         return Err(MISMATCH);
                     }
+                    if let Some(asked) = &asked {
+                        if story_core::current_restore_generation(tx)? != asked.restore_generation {
+                            return Err(story_core::RESTORE_GENERATION_MISMATCH);
+                        }
+                    }
+                    let mut kept = Vec::new();
                     for (i, e) in entries.iter().enumerate() {
+                        if let Some(asked) = &asked {
+                            let was = asked.profiles.iter().find(|h| h.profile_id == e.profile_id).ok_or(MISMATCH)?;
+                            if held(tx, &e.profile_id)?.as_ref() != Some(was) {
+                                continue;
+                            }
+                        }
                         let local = incoming(tx, e)?;
                         if expected.as_ref().is_some_and(|list| {
                             list.get(i)
@@ -185,8 +255,9 @@ impl Transfers {
                         }) {
                             return Err(MISMATCH);
                         }
+                        kept.push(e);
                     }
-                    for e in entries {
+                    for e in kept {
                         provider::set_secret(tx, &rotation, &e.profile_id, Some(&e.secret)).map_err(provider_error)?;
                     }
                     Ok(rotation)
@@ -289,7 +360,7 @@ impl Transfers {
             let v = p.pending.take().ok_or(CONFLICT)?;
             (v.incoming.ok_or(CONFLICT)?, v.entries)
         };
-        self.apply(&s, entries, Some(snapshot)).await
+        self.apply(&s, entries, Some(snapshot), None).await
     }
 
     pub(super) async fn claim(&self, peer: &PeerRecord, req: SecretsClaimBody) -> Result<SecretsClaimResponse> {

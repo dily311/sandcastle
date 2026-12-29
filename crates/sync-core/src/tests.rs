@@ -256,7 +256,7 @@ async fn trash_and_purge(db: &StoryDbActor, id: &str) {
         .await
         .unwrap();
     let hook = std::sync::Arc::new(memory_core::MemoryMutationHook);
-    let done = purge_trash(db, hook, PurgeScope::Items(vec![item]))
+    let done = purge_trash(db, hook, PurgeScope::Items(vec![item]), Default::default())
         .await
         .unwrap();
     assert_eq!((done.purged_stories, done.skipped), (1, 0));
@@ -420,7 +420,9 @@ async fn several_stories_are_trashed_together_then_picked_or_emptied() {
     };
     for expected in [(2, 0), (0, 2)] {
         let scope = PurgeScope::Items(vec![pick(&ids[0]), pick(&ids[1])]);
-        let done = purge_trash(&db, hook.clone(), scope).await.unwrap();
+        let done = purge_trash(&db, hook.clone(), scope, Default::default())
+            .await
+            .unwrap();
         assert_eq!((done.purged_stories, done.skipped), expected);
     }
     // Emptying ignores the 30 days, and never touches what is not in the trash.
@@ -429,13 +431,15 @@ async fn several_stories_are_trashed_together_then_picked_or_emptied() {
         now: now_ms(),
     };
     assert_eq!(
-        purge_trash(&db, hook.clone(), fresh)
+        purge_trash(&db, hook.clone(), fresh, Default::default())
             .await
             .unwrap()
             .purged_stories,
         0
     );
-    let done = purge_trash(&db, hook, PurgeScope::All).await.unwrap();
+    let done = purge_trash(&db, hook, PurgeScope::All, Default::default())
+        .await
+        .unwrap();
     assert_eq!(
         (done.purged_stories, trashed().await, live().await),
         (1, 0, 1)

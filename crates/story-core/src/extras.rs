@@ -508,13 +508,28 @@ pub async fn purge_trash(
     db: &StoryDbActor,
     hook: Arc<dyn EventMutationHook>,
     scope: PurgeScope,
+    fence: VisibilityFence,
 ) -> Result<TrashPurgeResult> {
-    let items = db.execute_read(move |tx| trash_in_scope(tx, scope)).await?;
+    let (items, held) = db
+        .execute_read(move |tx| {
+            fence.check_restore_first(tx)?;
+            Ok((
+                trash_in_scope(tx, scope)?,
+                VisibilityFence::held_generation(tx)?,
+            ))
+        })
+        .await?;
     let mut total = TrashPurgeResult::default();
-    for item in items {
+    for (i, item) in items.into_iter().enumerate() {
         let hook = hook.clone();
         total += db
-            .execute_write(move |tx| purge_trash_item(tx, hook.as_ref(), &item))
+            .execute_write(move |tx| {
+                if i == 0 {
+                    fence.check_restore_first(tx)?;
+                }
+                held.check_restore_first(tx)?;
+                purge_trash_item(tx, hook.as_ref(), &item)
+            })
             .await?;
     }
     Ok(total)

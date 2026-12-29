@@ -156,7 +156,7 @@ async fn browser_bootstrap_is_not_an_app_credential() {
     let (info, qr, client) = f.pairing().await;
     let code = browser_request(&info).code;
     let body = json!({"pairingId": qr.pairing_id, "appQrCode": code, "clientName":"Phone"});
-    checked(client.post(f.url("pair")).json(&body), 403).await;
+    checked(client.post(f.url("pair")).json(&body), 401).await;
     let body = json!({"pairingId": qr.pairing_id, "clientSpakeMsg": code, "clientName":"Phone"});
     checked(client.post(f.url("pair/start")).json(&body), 401).await;
     assert!(read::<HostState>(f.dir.path(), STATE_FILE).unwrap().peers.is_empty());
@@ -306,15 +306,16 @@ async fn browser_six_digit_code_without_pairing_id_reaches_cookie_and_csrf() {
 }
 
 #[tokio::test]
-async fn wrong_browser_six_digit_codes_exhaust_the_session_budget() {
+async fn wrong_browser_six_digit_codes_lock_only_the_short_code() {
     let f = Fixture::new().await;
     let (info, _, client) = f.pairing().await;
     let wrong = short_code_request(&wrong_short_code(&info));
     for _ in 0..link_core::pairing::MAX_PAIRING_ATTEMPTS {
         checked(f.browser_post(&client, "browser/pair", &wrong), 401).await;
     }
-    checked(f.browser_post(&client, "browser/pair", &short_code_request(&info.browser_code)), 404).await;
+    checked(f.browser_post(&client, "browser/pair", &short_code_request(&info.browser_code)), 429).await;
     assert!(f.manager.status().await.unwrap().pending_browser.is_none());
+    f.manager.pair_with_qr(&info.qr_uri, "Phone".into()).await.unwrap();
 }
 
 #[tokio::test]
@@ -322,7 +323,7 @@ async fn browser_six_digit_code_is_not_an_app_credential() {
     let f = Fixture::new().await;
     let (info, qr, client) = f.pairing().await;
     let body = json!({"pairingId": qr.pairing_id, "appQrCode": info.browser_code, "clientName": "Phone"});
-    checked(client.post(f.url("pair")).json(&body), 403).await;
+    checked(client.post(f.url("pair")).json(&body), 401).await;
     let manual = LinkManualPairV1 {
         address: "127.0.0.1".into(),
         port: f.port,

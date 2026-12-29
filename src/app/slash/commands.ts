@@ -375,7 +375,7 @@ export function environment(place: Place, vars: Vars, stopped: () => boolean): S
 			const title = text(unnamed).trim();
 			if (!title) throw fail("errEmpty", { name: "chapter" });
 			live();
-			await commands.chapterSplitV1({ storyId, afterSeq: events().at(-1)?.seq ?? "0", title, audienceIds: audienceIds() });
+			await commands.chapterSplitV1({ storyId, afterSeq: events().at(-1)?.seq ?? "0", title, audienceIds: audienceIds(), ...app.fence() });
 			app.touch();
 		},
 		branch: async ({ unnamed }) => {

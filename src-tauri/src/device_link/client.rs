@@ -229,10 +229,13 @@ impl DeviceLinkManager {
     pub(crate) async fn bootstrap_host(&self, id: &str) -> Result<LinkBootstrapV1> {
         let (host, token) = self.credentials(id).await?;
         let client = pinned(decode_spki_hex(&host.spki_sha256_hex)?)?;
-        let (_, body): (_, link_core::protocol::BootstrapResponse) =
+        let (working, body): (_, link_core::protocol::BootstrapResponse) =
             request(&host.addresses, host.port, |url| client.get(format!("{url}/bootstrap")).bearer_auth(&token)).await?;
         if body.peer_kind != PeerKind::App || body.role != host.role {
             return Err(INVALID);
+        }
+        if let Ok(mut held) = self.session_addresses.lock() {
+            held.insert(id.to_owned(), working);
         }
         Ok(LinkBootstrapV1 {
             story_database_id: body.story_database_id,
@@ -248,7 +251,9 @@ impl DeviceLinkManager {
 
     async fn remote_request(&self, id: &str, cmd: Option<(&str, &str)>) -> Result<RequestBuilder> {
         let (host, token) = self.credentials(id).await?;
-        let ip = host.addresses.first().ok_or(INVALID)?;
+        // The session stays on the address whose pinned TLS answered. A failed write is never sent elsewhere.
+        let working = self.session_addresses.lock().ok().and_then(|p| p.get(id).copied());
+        let ip = working.iter().chain(&host.addresses).find(|ip| host.addresses.contains(ip)).ok_or(INVALID)?;
         let url = format!("https://{}/link/v1", SocketAddr::new(*ip, host.port));
         let client = pinned(decode_spki_hex(&host.spki_sha256_hex)?)?;
         let builder = if let Some((cmd, args)) = cmd {
@@ -281,7 +286,8 @@ impl DeviceLinkManager {
         }
     }
 
-    pub(crate) async fn connect_remote(&self, app: tauri::AppHandle, id: String) -> Result<()> {
+    /// Each connection emits under its own `link://remote/<connection>/` names, so a closed one is never heard again.
+    pub(crate) async fn connect_remote(&self, app: tauri::AppHandle, id: String) -> Result<String> {
         use tauri::Emitter;
         let request = self.remote_request(&id, None).await?;
         let response = timeout(TIMEOUT, request.send()).await.map_err(|_| UNREACHABLE)?.map_err(|_| UNREACHABLE)?;
@@ -293,16 +299,17 @@ impl DeviceLinkManager {
             return Err(Error::Local("LINK_HOST_NOT_FOUND"));
         }
         control.remote.take();
-        let host_id = id.clone();
+        let connection = Uuid::new_v4().simple().to_string();
+        let prefix = format!("link://remote/{connection}");
         let task = tokio::spawn(async move {
             consume(response, |name, data| {
-                let _ = app.emit(name, data);
+                let _ = app.emit(&format!("{prefix}/{name}"), data);
             })
             .await;
-            let _ = app.emit("link://disconnected", host_id);
+            let _ = app.emit(&format!("{prefix}/disconnected"), ());
         });
         control.remote = Some(RemoteStream { id, task });
-        Ok(())
+        Ok(connection)
     }
 
     pub(crate) async fn disconnect_remote(&self) {
@@ -327,9 +334,9 @@ pub(super) async fn consume(mut response: reqwest::Response, mut emit: impl FnMu
             let Ok(frame) = std::str::from_utf8(&buffer) else { return };
             let field = |key: &str| frame.lines().find_map(|line| line.strip_prefix(key)).map(str::trim);
             let name = match field("event:") {
-                Some("task_event") => "link://task-event",
-                Some("story_changed" | "visibility_changed" | "restore_changed") => "link://story-event",
-                Some("archive_progress") => "link://archive-progress",
+                Some("task_event") => "task-event",
+                Some("story_changed" | "visibility_changed" | "restore_changed") => "story-event",
+                Some("archive_progress") => "archive-progress",
                 Some("heartbeat") => {
                     buffer.clear();
                     continue;

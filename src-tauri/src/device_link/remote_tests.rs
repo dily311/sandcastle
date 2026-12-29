@@ -145,7 +145,10 @@ async fn chat_delete_only_trashes_even_if_host_purges() {
             ..Default::default()
         })
         .unwrap();
-    let args = json!({"targetKind":"story","targetIds":["s"]});
+    let fence = store.db.execute_write(story_core::VisibilityFence::capture).await.unwrap();
+    let args = json!({"targetKind":"story","targetIds":["s"],
+        "expectedVisibilityEpoch":fence.visibility_epoch.unwrap().to_string(),
+        "expectedRestoreGeneration":fence.restore_generation.unwrap().to_string()});
     let result = rpc::REMOTE_CHAT
         .scope(
             true,
@@ -355,7 +358,6 @@ async fn live_pinned_rpc_bootstrap_spa_and_event_bridge() {
     f.manager.task_event(&task());
     seed(&f.store).await;
     let mut next = async || timeout(Duration::from_secs(5), recv.recv()).await.unwrap().unwrap();
-    assert_eq!(next().await.0, "link://task-event");
     assert_eq!(next().await.1["kind"], "storyChanged");
     f.store
         .db
@@ -376,10 +378,13 @@ async fn live_pinned_rpc_bootstrap_spa_and_event_bridge() {
             total: 2,
         })
         .unwrap();
-    assert_eq!(next().await.0, "link://archive-progress");
+    assert_eq!(next().await.0, "archive-progress");
     let mut lagged = stream::Subscription::new(&f.manager.events, &data, cancelled);
     for _ in 0..257 {
-        f.manager.task_event(&task());
+        let _ = f.manager.events.send(stream::LinkStreamEvent {
+            name: "story_changed",
+            data: json!({}),
+        });
     }
     assert!(lagged.next().await.is_none());
     f.manager.revoke_peer(&peer_id).await.unwrap();
@@ -495,4 +500,266 @@ async fn archive_progress_is_not_shared_or_sent_to_the_wrong_peer() {
     assert!(timeout(Duration::from_millis(50), second.next()).await.is_err());
     drop(stop);
     assert!(second.next().await.is_none());
+}
+
+#[tokio::test]
+async fn chat_peer_never_sees_or_steers_host_sync_tasks() {
+    use tauri::Manager;
+    let dir = tempfile::tempdir().unwrap();
+    let mgr = task_core::TaskManager::open_file_default(dir.path().join("tasks.db")).unwrap();
+    let (state, _) = crate::AppState::open_headless(dir.path(), mgr.clone()).await.unwrap();
+    let app = tauri::test::mock_app();
+    assert!(app.manage(state));
+    let state = app.state::<crate::AppState>();
+    let sync = mgr
+        .submit_custom("sync-req".into(), "sync_run_v1".into(), "sync".into(), 1, "{}".into())
+        .await
+        .unwrap()
+        .task;
+    for _ in ["cancel", "resume", "dismiss"] {
+        assert_eq!(ipc::remote_task_allowed(&state, &sync.id).await.unwrap_err().code, "LINK_FORBIDDEN");
+    }
+    assert_eq!(ipc::remote_task_allowed(&state, "missing").await.unwrap_err().code, "LINK_FORBIDDEN");
+    let snapshot = rpc::REMOTE_CHAT
+        .scope(
+            true,
+            rpc::dispatch(
+                rpc::Target {
+                    app: None,
+                    state: Some(app.state()),
+                },
+                "task_snapshot_v1",
+                json!({}),
+            ),
+        )
+        .await
+        .unwrap();
+    assert!(snapshot["tasks"].as_array().unwrap().iter().any(|t| t["id"] == sync.id.as_str()));
+    let seen = rpc::remote_snapshot(snapshot);
+    assert!(seen["tasks"].as_array().unwrap().iter().all(|t| t["id"] != sync.id.as_str()));
+    assert!(seen["activeProgress"].as_array().unwrap().iter().all(|p| p["taskId"] != sync.id.as_str()));
+
+    let (events, mut sse) = tokio::sync::broadcast::channel(16);
+    let (feed, tasks) = tokio::sync::mpsc::unbounded_channel();
+    let engine = mgr.clone();
+    let forward = tokio::spawn(stream::forward_tasks(tasks, events, move |id: String| {
+        let engine = engine.clone();
+        async move {
+            id == "chat"
+                || engine
+                    .get_task(&id)
+                    .await
+                    .ok()
+                    .flatten()
+                    .is_some_and(|t| ipc::remote_task_visible(&t.task_type, &t.scope_key))
+        }
+    }));
+    let event = |id: &str| ipc::TaskEventV1::LifecycleChanged {
+        database_id: "db".into(),
+        revision: "1".into(),
+        task_id: id.into(),
+        attempt_id: None,
+        status: ipc::TaskStatusV1::Running,
+        version: "1".into(),
+        visibility_epoch: None,
+    };
+    for id in [sync.id.as_str(), "chat", sync.id.as_str()] {
+        feed.send(event(id)).unwrap();
+    }
+    drop(feed);
+    forward.await.unwrap();
+    assert_eq!(sse.recv().await.unwrap().data["taskId"], "chat");
+    assert!(sse.try_recv().is_err());
+    let before = state.lifecycle.try_begin_draining().unwrap();
+    assert!(state.lifecycle.run_bounded_shutdown(before, Duration::from_secs(10)).await);
+}
+
+#[tokio::test]
+async fn deletes_from_before_a_restore_never_reach_restored_data() {
+    use tauri::Manager;
+    for cmd in ["story_soft_delete_v1", "trash_restore_v1", "trash_purge_v1"] {
+        let r = rpc::authorize(LinkRole::Manage, PeerKind::App, cmd, &json!({"expectedVisibilityEpoch":"1"}));
+        assert_eq!(r.unwrap_err().code, "LINK_FENCE_REQUIRED", "{cmd}");
+    }
+    for cmd in ["chapter_split_v1", "chapter_rename_v1", "chapter_delete_v1", "chapter_auto_split_v1"] {
+        let r = rpc::authorize(LinkRole::Chat, PeerKind::App, cmd, &json!({"input":{"storyId":"s"}}));
+        assert_eq!(r.unwrap_err().code, "LINK_FENCE_REQUIRED", "{cmd}");
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let mgr = task_core::TaskManager::open_file_default(dir.path().join("tasks.db")).unwrap();
+    let (state, _) = crate::AppState::open_headless(dir.path(), mgr).await.unwrap();
+    let app = tauri::test::mock_app();
+    assert!(app.manage(state));
+    let state = app.state::<crate::AppState>();
+    let store = state.store.get().unwrap();
+    seed(store).await;
+    store
+        .settings
+        .update(crate::app_settings::AppSettingsPatchV1 {
+            delete_permanently: Some(true),
+            ..Default::default()
+        })
+        .unwrap();
+    let now = || async { store.db.execute_write(story_core::VisibilityFence::capture).await.unwrap() };
+    let call = |cmd: &'static str, args: Value| {
+        rpc::dispatch(
+            rpc::Target {
+                app: None,
+                state: Some(app.state()),
+            },
+            cmd,
+            args,
+        )
+    };
+    let seen = now().await;
+    let old = seen.restore_generation.unwrap().to_string();
+    store
+        .db
+        .execute_write(|tx| {
+            story_core::soft_delete(tx, "story", "s")?;
+            tx.execute("UPDATE story_meta SET restore_generation=restore_generation+1", [])?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    let epoch = now().await.visibility_epoch.unwrap().to_string();
+    let purge = call(
+        "trash_purge_v1",
+        json!({"input":{"scope":"all"},"expectedVisibilityEpoch":epoch,"expectedRestoreGeneration":old}),
+    );
+    assert_eq!(purge.await.unwrap_err().code, "RESTORE_GENERATION_MISMATCH");
+    let trashed = |sql: &'static str| async move { store.db.execute_read(move |tx| Ok(tx.prepare(sql)?.exists([])?)).await.unwrap() };
+    assert!(trashed("SELECT 1 FROM story WHERE id='s' AND deleted_at IS NOT NULL AND purged=0").await);
+    store
+        .db
+        .execute_write(|tx| Ok(tx.execute("UPDATE story SET deleted_at=NULL WHERE id='s'", [])?))
+        .await
+        .unwrap();
+    let epoch = now().await.visibility_epoch.unwrap().to_string();
+    let delete = call(
+        "story_soft_delete_v1",
+        json!({"targetKind":"story","targetIds":["s"],"expectedVisibilityEpoch":epoch,"expectedRestoreGeneration":old}),
+    );
+    assert_eq!(delete.await.unwrap_err().code, "RESTORE_GENERATION_MISMATCH");
+    let chapter = call(
+        "chapter_delete_v1",
+        json!({"input":{"storyId":"s","chapterSeq":"1","expectedVisibilityEpoch":epoch,"expectedRestoreGeneration":old}}),
+    );
+    assert_eq!(chapter.await.unwrap_err().code, "RESTORE_GENERATION_MISMATCH");
+    assert!(trashed("SELECT 1 FROM story WHERE id='s' AND deleted_at IS NULL AND purged=0").await);
+    let fresh = now().await;
+    let delete = call(
+        "story_soft_delete_v1",
+        json!({"targetKind":"story","targetIds":["s"],
+            "expectedVisibilityEpoch":fresh.visibility_epoch.unwrap().to_string(),
+            "expectedRestoreGeneration":fresh.restore_generation.unwrap().to_string()}),
+    );
+    assert_eq!(delete.await.unwrap()["permanent"], true);
+    let before = state.lifecycle.try_begin_draining().unwrap();
+    assert!(state.lifecycle.run_bounded_shutdown(before, Duration::from_secs(10)).await);
+}
+
+#[tokio::test]
+async fn scheduled_reply_survives_a_refused_admission_without_saying_it_twice() {
+    use story_core as s;
+    let dir = tempfile::tempdir().unwrap();
+    let store = StoryStore::open_file(dir.path()).unwrap();
+    seed(&store).await;
+    let fence = store
+        .db
+        .execute_write(|tx| {
+            tx.execute_batch(
+                "INSERT INTO provider_profiles(id,name,provider_kind,base_url,default_model,max_context_tokens,max_output_tokens,created_at,updated_at)
+                VALUES('p','P','openai','https://api.openai.com/v1','demo',100000,100,0,0);",
+            )?;
+            let draft = json!({"story":"s","id":"later","channel":s::canonical_pair_channel("dm","a","b")?,"to":["b"],"body":"hello","at":1,"reply":true});
+            s::update_story(
+                tx,
+                s::UpdateStoryInput {
+                    id: "s".into(),
+                    title: None,
+                    persona_id: None,
+                    clear_persona: false,
+                    meta_json: Some(json!({"later":[draft]}).to_string()),
+                    meta_patch: None,
+                },
+            )?;
+            s::VisibilityFence::capture(tx)
+        })
+        .await
+        .unwrap();
+    let send = || {
+        store.db.execute_write(move |tx| {
+            ScheduledReplyInputV1 {
+                story_id: "s".into(),
+                draft_id: "later".into(),
+                profile_id: Some("p".into()),
+                model_override: None,
+                expected_visibility_epoch: s::current_visibility_epoch(tx)?.to_string(),
+                expected_restore_generation: fence.restore_generation.unwrap().to_string(),
+            }
+            .deliver(tx)
+        })
+    };
+    let first = send().await.unwrap().unwrap();
+    assert_eq!(first.request_id, "later");
+    let waiting = || async {
+        store
+            .db
+            .execute_read(|tx| {
+                let meta: Value = serde_json::from_str(&s::story(tx, "s")?.meta_json).unwrap();
+                let said = tx.query_row("SELECT count(*) FROM event WHERE uid='user:later'", [], |r| r.get::<_, i64>(0))?;
+                Ok((meta["later"].as_array().cloned().unwrap_or_default(), said))
+            })
+            .await
+            .unwrap()
+    };
+    let (left, said) = waiting().await;
+    assert_eq!(said, 1);
+    assert_eq!((left.len(), &left[0]["failed"], &left[0]["replyPending"]), (1, &json!(true), &json!(true)));
+    // Admission was refused here. Sending again asks for the reply only.
+    let again = send().await.unwrap().unwrap();
+    assert_eq!(again.user_message_body.as_deref(), Some("hello"));
+    assert_eq!(waiting().await.1, 1);
+    store
+        .db
+        .execute_write(|tx| crate::ipc::link_commands::settle_reply(tx, "s", "later"))
+        .await
+        .unwrap();
+    let (left, said) = waiting().await;
+    assert!(left.is_empty());
+    assert_eq!(said, 1);
+    assert!(send().await.is_err());
+}
+
+#[tokio::test]
+async fn browser_logout_forgets_the_peer_and_clears_the_cookie() {
+    let f = Live::new().await;
+    let cookie = f.browser();
+    let get = |path: &str| f.client.get(f.url(path)).header("cookie", &cookie).header("sec-fetch-site", "same-origin");
+    let csrf = get("browser/csrf").send().await.unwrap().json::<Value>().await.unwrap()["csrfToken"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let logout = || {
+        f.client
+            .post(f.url("browser/logout"))
+            .header("cookie", &cookie)
+            .header("sec-fetch-site", "same-origin")
+            .header("origin", &f.origin)
+    };
+    assert_eq!(logout().send().await.unwrap().status(), 403);
+    assert_eq!(logout().header("x-sandcastle-link", "wrong").send().await.unwrap().status(), 403);
+    let cross = logout().header("x-sandcastle-link", &csrf).header("origin", "https://evil.test");
+    assert_ne!(cross.send().await.unwrap().status(), 204);
+    let done = logout().header("x-sandcastle-link", &csrf).send().await.unwrap();
+    assert_eq!(done.status(), 204);
+    assert_eq!(
+        done.headers()["set-cookie"],
+        "__Host-sc_link=; Secure; HttpOnly; SameSite=Strict; Path=/; Max-Age=0"
+    );
+    assert_eq!(get("bootstrap").send().await.unwrap().status(), 401);
+    assert_eq!(get("browser/csrf").send().await.unwrap().status(), 401);
+    assert!(lock_host(&f.shared).unwrap().state.peers.iter().all(|p| p.peer_id != "browser"));
+    f.manager.shutdown().await;
 }

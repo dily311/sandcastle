@@ -210,6 +210,8 @@ pub enum TransferStage {
     AwaitingHostApproval,
     Approved,
     Restoring,
+    /// Restored here. Settings and keys asked for with the transfer are still coming.
+    Finalizing,
     Committed,
     Failed,
     Cancelled,

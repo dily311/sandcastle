@@ -940,14 +940,14 @@ async fn deleting_skips_the_trash_only_while_the_option_is_on() {
     };
     let trashed = "SELECT count(*) FROM story WHERE deleted_at IS NOT NULL AND NOT purged";
 
-    assert!(!delete(&env.store, "story", &["c".into()]).await.unwrap().1);
+    assert!(!delete(&env.store, "story", &["c".into()], Default::default()).await.unwrap().1);
     assert_eq!(env.count(trashed).await, 1);
 
     env.store.settings.update(option(true)).unwrap();
     // One wrong pick still deletes nothing.
-    assert!(delete(&env.store, "story", &["s".into(), "ghost".into()]).await.is_err());
+    assert!(delete(&env.store, "story", &["s".into(), "ghost".into()], Default::default()).await.is_err());
     assert_eq!(env.count("SELECT count(*) FROM event WHERE body='secret'").await, 1);
-    assert!(delete(&env.store, "story", &["s".into(), "b".into()]).await.unwrap().1);
+    assert!(delete(&env.store, "story", &["s".into(), "b".into()], Default::default()).await.unwrap().1);
     assert_eq!(env.count("SELECT count(*) FROM event WHERE body='secret'").await, 0);
     assert_eq!(env.count("SELECT count(*) FROM story WHERE purged").await, 2);
     // What was already in the trash stays recoverable.

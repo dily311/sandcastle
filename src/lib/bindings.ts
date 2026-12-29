@@ -26,7 +26,7 @@ export const commands = {
 	storyTimelineV1: (storyId: string, channel: string | null, viewerIds: string[] | null, limit: number, options?: InvokeOptions) => __TAURI_INVOKE<StoryTimelineV1_Serialize>("story_timeline_v1", { storyId, channel, viewerIds, limit }, options),
 	storySearchV1: (storyId: string, query: string, viewerIds: string[] | null, limit: number, options?: InvokeOptions) => __TAURI_INVOKE<EventRecordV1_Serialize[]>("story_search_v1", { storyId, query, viewerIds, limit }, options),
 	storySetClockV1: (input: SetClockInputV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<StoryClockSnapshotV1_Serialize>("story_set_clock_v1", { input }, options),
-	storySoftDeleteV1: (targetKind: DeleteTargetKindV1, targetIds: string[], options?: InvokeOptions) => __TAURI_INVOKE<SoftDeleteResultV1>("story_soft_delete_v1", { targetKind, targetIds }, options),
+	storySoftDeleteV1: (targetKind: DeleteTargetKindV1, targetIds: string[], expectedVisibilityEpoch: string | null, expectedRestoreGeneration: string | null, options?: InvokeOptions) => __TAURI_INVOKE<SoftDeleteResultV1>("story_soft_delete_v1", { targetKind, targetIds, expectedVisibilityEpoch, expectedRestoreGeneration }, options),
 	memoryUpsertShortTermV1: (input: UpsertShortTermNoteInputV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<ShortTermNoteV1>("memory_upsert_short_term_v1", { input }, options),
 	memoryUpsertWorldFactV1: (input: UpsertWorldFactInputV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<WorldFactV1>("memory_upsert_world_fact_v1", { input }, options),
 	memoryUpsertBeliefV1: (input: UpsertBeliefInputV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<CharacterBeliefV1_Serialize>("memory_upsert_belief_v1", { input }, options),
@@ -102,8 +102,8 @@ export const commands = {
 	notifySendTestV1: (input: NotifyTestInputV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<NotifyPreviewResultV1_Serialize>("notify_send_test_v1", { input }, options),
 	storySearchGlobalV1: (input: GlobalSearchInputV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<GlobalSearchHitV1_Serialize[]>("story_search_global_v1", { input }, options),
 	trashListV1: (retentionDays: number | null, options?: InvokeOptions) => __TAURI_INVOKE<TrashItemV1[]>("trash_list_v1", { retentionDays }, options),
-	trashRestoreV1: (entityKind: TrashEntityKindV1, id: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("trash_restore_v1", { entityKind, id }, options),
-	trashPurgeV1: (input: TrashPurgeInputV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<TrashPurgeResultV1>("trash_purge_v1", { input }, options),
+	trashRestoreV1: (entityKind: TrashEntityKindV1, id: string, expectedVisibilityEpoch: string | null, expectedRestoreGeneration: string | null, options?: InvokeOptions) => __TAURI_INVOKE<null>("trash_restore_v1", { entityKind, id, expectedVisibilityEpoch, expectedRestoreGeneration }, options),
+	trashPurgeV1: (input: TrashPurgeInputV1_Deserialize, expectedVisibilityEpoch: string | null, expectedRestoreGeneration: string | null, options?: InvokeOptions) => __TAURI_INVOKE<TrashPurgeResultV1>("trash_purge_v1", { input, expectedVisibilityEpoch, expectedRestoreGeneration }, options),
 	tavernExportCharacterV1: (input: TavernExportCharacterInputV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<TavernExportResultV1>("tavern_export_character_v1", { input }, options),
 	tavernExportLorebookV1: (libraryItemId: string, options?: InvokeOptions) => __TAURI_INVOKE<TavernExportResultV1>("tavern_export_lorebook_v1", { libraryItemId }, options),
 	tavernExportBundleV1: (input: TavernExportBundleInputV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<TavernExportResultV1>("tavern_export_bundle_v1", { input }, options),
@@ -217,9 +217,9 @@ export const commands = {
 	surfaceSnsReactV1: (input: SnsReactInputV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<EventRecordV1_Serialize>("surface_sns_react_v1", { input }, options),
 	surfaceSnsListFeedV1: (input: SnsListFeedInputV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<SnsFeedPostV1_Serialize[]>("surface_sns_list_feed_v1", { input }, options),
 	chapterListV1: (storyId: string, viewerIds: string[], options?: InvokeOptions) => __TAURI_INVOKE<ChapterMarkerV1[]>("chapter_list_v1", { storyId, viewerIds }, options),
-	chapterSplitV1: (input: ChapterSplitInputV1, options?: InvokeOptions) => __TAURI_INVOKE<ChapterSplitResultV1>("chapter_split_v1", { input }, options),
-	chapterRenameV1: (input: ChapterRenameInputV1, options?: InvokeOptions) => __TAURI_INVOKE<ChapterMarkerV1>("chapter_rename_v1", { input }, options),
-	chapterDeleteV1: (input: ChapterDeleteInputV1, options?: InvokeOptions) => __TAURI_INVOKE<null>("chapter_delete_v1", { input }, options),
+	chapterSplitV1: (input: ChapterSplitInputV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<ChapterSplitResultV1>("chapter_split_v1", { input }, options),
+	chapterRenameV1: (input: ChapterRenameInputV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<ChapterMarkerV1>("chapter_rename_v1", { input }, options),
+	chapterDeleteV1: (input: ChapterDeleteInputV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<null>("chapter_delete_v1", { input }, options),
 	chapterAutoSplitV1: (input: ChapterAutoSplitInputV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<ChapterAutoSplitResultV1>("chapter_auto_split_v1", { input }, options),
 	storyUpdatePersonV1: (input: UpdatePersonInputV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<PersonRecordV1_Serialize>("story_update_person_v1", { input }, options),
 	storyUpdateV1: (input: UpdateStoryInputV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<StoryRecordV1_Serialize>("story_update_v1", { input }, options),
@@ -276,12 +276,14 @@ export const commands = {
 	slashExecuteV1: (input: SlashExecuteInputV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<SlashExecuteResultV1_Serialize>("slash_execute_v1", { input }, options),
 	deviceLinkBootstrapHostV1: (hostId: string, options?: InvokeOptions) => __TAURI_INVOKE<LinkBootstrapV1>("device_link_bootstrap_host_v1", { hostId }, options),
 	deviceLinkRpcCallV1: (hostId: string, command: string, argsJson: string, options?: InvokeOptions) => __TAURI_INVOKE<LinkRpcValueV1>("device_link_rpc_call_v1", { hostId, command, argsJson }, options),
-	deviceLinkConnectRemoteV1: (hostId: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("device_link_connect_remote_v1", { hostId }, options),
+	deviceLinkConnectRemoteV1: (hostId: string, options?: InvokeOptions) => __TAURI_INVOKE<string>("device_link_connect_remote_v1", { hostId }, options),
 	deviceLinkDisconnectRemoteV1: (options?: InvokeOptions) => __TAURI_INVOKE<null>("device_link_disconnect_remote_v1", undefined, options),
 	deviceLinkDiscoverLanV1: (options?: InvokeOptions) => __TAURI_INVOKE<LinkDiscoveredHostV1[]>("device_link_discover_lan_v1", undefined, options),
 	deviceLinkLanSyncInfoV1: (hostId: string, options?: InvokeOptions) => __TAURI_INVOKE<LinkLanSyncInfoV1>("device_link_lan_sync_info_v1", { hostId }, options),
 	deviceLinkHostMailboxPathV1: (options?: InvokeOptions) => __TAURI_INVOKE<LinkHostMailboxV1>("device_link_host_mailbox_path_v1", undefined, options),
 	sendScheduledReplyV1: (input: ScheduledReplyInputV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<null>("send_scheduled_reply_v1", { input }, options),
+	/**  Asks for the local network before pairing, finding or reaching a host. Elsewhere it is always there. */
+	deviceLinkEnsureLocalNetworkPermissionV1: (options?: InvokeOptions) => __TAURI_INVOKE<LinkLocalNetworkPermissionV1>("device_link_ensure_local_network_permission_v1", undefined, options),
 };
 
 /** Events */
@@ -979,6 +981,8 @@ export type ChapterAutoSplitInputV1_Deserialize = {
 	viewerIds: string[],
 	gapHours?: number | null,
 	maxEventsPerChapter?: number | null,
+	expectedVisibilityEpoch?: string | null,
+	expectedRestoreGeneration?: string | null,
 };
 
 export type ChapterAutoSplitInputV1_Serialize = {
@@ -986,6 +990,8 @@ export type ChapterAutoSplitInputV1_Serialize = {
 	viewerIds: string[],
 	gapHours: number | null,
 	maxEventsPerChapter: number | null,
+	expectedVisibilityEpoch?: string,
+	expectedRestoreGeneration?: string,
 };
 
 export type ChapterAutoSplitResultV1 = {
@@ -993,9 +999,20 @@ export type ChapterAutoSplitResultV1 = {
 	expiredShortTermCount: number,
 };
 
-export type ChapterDeleteInputV1 = {
+export type ChapterDeleteInputV1 = ChapterDeleteInputV1_Serialize | ChapterDeleteInputV1_Deserialize;
+
+export type ChapterDeleteInputV1_Deserialize = {
 	storyId: string,
 	chapterSeq: string,
+	expectedVisibilityEpoch?: string | null,
+	expectedRestoreGeneration?: string | null,
+};
+
+export type ChapterDeleteInputV1_Serialize = {
+	storyId: string,
+	chapterSeq: string,
+	expectedVisibilityEpoch?: string,
+	expectedRestoreGeneration?: string,
 };
 
 export type ChapterMarkerV1 = {
@@ -1007,17 +1024,42 @@ export type ChapterMarkerV1 = {
 	autoGenerated: boolean,
 };
 
-export type ChapterRenameInputV1 = {
+export type ChapterRenameInputV1 = ChapterRenameInputV1_Serialize | ChapterRenameInputV1_Deserialize;
+
+export type ChapterRenameInputV1_Deserialize = {
 	storyId: string,
 	chapterSeq: string,
 	newTitle: string,
+	expectedVisibilityEpoch?: string | null,
+	expectedRestoreGeneration?: string | null,
 };
 
-export type ChapterSplitInputV1 = {
+export type ChapterRenameInputV1_Serialize = {
+	storyId: string,
+	chapterSeq: string,
+	newTitle: string,
+	expectedVisibilityEpoch?: string,
+	expectedRestoreGeneration?: string,
+};
+
+export type ChapterSplitInputV1 = ChapterSplitInputV1_Serialize | ChapterSplitInputV1_Deserialize;
+
+export type ChapterSplitInputV1_Deserialize = {
 	storyId: string,
 	afterSeq: string,
 	title: string,
 	audienceIds: string[],
+	expectedVisibilityEpoch?: string | null,
+	expectedRestoreGeneration?: string | null,
+};
+
+export type ChapterSplitInputV1_Serialize = {
+	storyId: string,
+	afterSeq: string,
+	title: string,
+	audienceIds: string[],
+	expectedVisibilityEpoch?: string,
+	expectedRestoreGeneration?: string,
 };
 
 export type ChapterSplitResultV1 = {
@@ -1977,6 +2019,12 @@ export type LinkLanSyncInfoV1 = {
 	targetKey: string,
 };
 
+/**  Android 17 asks the person before the app may reach devices on the local network. */
+export type LinkLocalNetworkPermissionV1 = {
+	granted: boolean,
+	canAskAgain: boolean,
+};
+
 export type LinkManualPairV1 = {
 	address: string,
 	port: number,
@@ -2099,7 +2147,7 @@ export type LinkStatusV1_Serialize = {
 
 export type LinkTransferDirectionV1 = "download_to_client" | "upload_to_host";
 
-export type LinkTransferStageV1 = "preparing" | "receiving" | "verified" | "awaiting_host_approval" | "approved" | "restoring" | "committed" | "failed" | "cancelled";
+export type LinkTransferStageV1 = "preparing" | "receiving" | "verified" | "awaiting_host_approval" | "approved" | "restoring" | "finalizing" | "committed" | "failed" | "cancelled";
 
 export type LinkTransferV1 = LinkTransferV1_Serialize | LinkTransferV1_Deserialize;
 

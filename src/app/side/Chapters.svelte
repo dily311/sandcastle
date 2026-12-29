@@ -120,7 +120,7 @@
 	async function split() {
 		splitting = false;
 		try {
-			const { chapters } = await app.commands.chapterAutoSplitV1({ storyId: story.id, viewerIds: reader ? [reader] : [] });
+			const { chapters } = await app.commands.chapterAutoSplitV1({ storyId: story.id, viewerIds: reader ? [reader] : [], ...app.fence() });
 			showInfo(chapters.length ? t("chapters.splitDone", { count: String(chapters.length) }) : t("chapters.splitNone"));
 		} catch (error) {
 			showError(t("error.save"), error);

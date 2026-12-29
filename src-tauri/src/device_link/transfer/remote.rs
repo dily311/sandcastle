@@ -189,7 +189,8 @@ impl Transfers {
             }
             p.stage = Stage::Approved;
         }
-        self.restore(s, input.mode, input.confirm_replace).await?;
+        let finalizing = input.transfer_settings || input.transfer_secrets;
+        self.restore(s, input.mode, input.confirm_replace, finalizing).await?;
         send(remote.session(Method::POST, "complete", &id)).await?;
         if input.transfer_settings {
             let v = json(remote.request(Method::GET, "settings")).await?;
@@ -197,11 +198,12 @@ impl Transfers {
             self.apply_settings(v).await?;
         }
         if input.transfer_secrets {
+            // A restore leaves the profiles it brought without a key. The ones kept here keep theirs.
             let ids = self
                 .store
                 .db
                 .execute_read(|tx| {
-                    let mut stmt = tx.prepare("SELECT id FROM provider_profiles ORDER BY id")?;
+                    let mut stmt = tx.prepare("SELECT id FROM provider_profiles WHERE secret_ref IS NULL ORDER BY id")?;
                     let ids = stmt.query_map([], |row| row.get::<_, String>(0))?.collect::<std::result::Result<Vec<_>, _>>()?;
                     Ok(ids)
                 })
@@ -210,6 +212,11 @@ impl Transfers {
                 self.fetch_keys(s, remote, ids).await?;
             }
         }
+        let mut p = s.state();
+        if p.stage != Stage::Finalizing && finalizing {
+            return Err(CONFLICT);
+        }
+        p.stage = Stage::Committed;
         Ok(())
     }
 
@@ -313,7 +320,7 @@ impl Transfers {
             }
             match status.stage {
                 Stage::Committed | Stage::Cancelled | Stage::Failed => return Ok(()),
-                Stage::AwaitingHostApproval | Stage::Approved | Stage::Restoring => {}
+                Stage::AwaitingHostApproval | Stage::Approved | Stage::Restoring | Stage::Finalizing => {}
                 _ => return Err(INVALID),
             }
             tokio::time::sleep(Duration::from_secs(1)).await;
@@ -323,9 +330,10 @@ impl Transfers {
 
     async fn fetch_keys(&self, s: &Arc<Session>, remote: &Remote, profile_ids: Vec<String>) -> Result<()> {
         s.active()?;
+        let asked = self.ask(profile_ids).await?;
         let body = SecretsRequestBody {
             session_id: s.remote_id()?,
-            profile_ids,
+            profile_ids: asked.ids(),
         };
         let pending: SecretsGrantSummary = json(remote.request(Method::POST, "secrets/request").json(&body)).await?;
         if pending.session_id != body.session_id {
@@ -339,7 +347,7 @@ impl Transfers {
                     if response.entries.iter().any(|e| !body.profile_ids.contains(&e.profile_id)) {
                         return Err(INVALID);
                     }
-                    return self.apply(s, response.entries, None).await;
+                    return self.apply(s, response.entries, None, Some(asked)).await;
                 }
                 Err(Error::Http(409)) => tokio::time::sleep(Duration::from_millis(500)).await,
                 Err(e) => return Err(e),

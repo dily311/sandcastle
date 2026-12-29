@@ -427,4 +427,42 @@ describe("Phase 2 — Mode A Direct Data Transfer UI", () => {
 		await fireEvent.click(uploadCard4.getByRole("button", { name: "거절" }));
 		await waitFor(() => expect(fourth.spies.rejectSecretsUploadSpy).toHaveBeenCalledWith("grant-up-2"));
 	});
+
+	it("keeps polling through finalizing without a cancel button, and shows a restored-but-not-finished failure", async () => {
+		const { main, setTransfers, spies } = await setup();
+		spies.startDownloadSpy.mockImplementationOnce(async () => {
+			setTransfers([makeTransfer({ stage: "finalizing", committedOffset: String(1024 * 1024) })]);
+			return "sess-1";
+		});
+
+		await fireEvent.click(await main.findByRole("button", { name: "데이터 이전" }));
+		const dialog = within(await screen.findByRole("dialog", { name: /Living Room PC/ }));
+		await fireEvent.click(dialog.getByRole("switch", { name: "비민감 앱 설정 함께 이관" }));
+		await fireEvent.click(dialog.getByRole("button", { name: "이 기기로 받기 시작" }));
+
+		expect(await dialog.findByText("설정과 키 받는 중…")).toBeInTheDocument();
+		expect(dialog.getByText(/이야기는 복원했습니다/)).toBeInTheDocument();
+		expect(dialog.queryByRole("button", { name: "이전 취소" })).toBeNull();
+
+		setTransfers([makeTransfer({ stage: "failed", committedOffset: String(1024 * 1024), error: "LINK_UNREACHABLE" })]);
+		expect(await dialog.findByText(/이야기는 복원했지만 설정이나 키를 받지 못했습니다/, {}, { timeout: 3000 })).toBeInTheDocument();
+		expect(dialog.queryByRole("button", { name: "다시 시도 / 이어받기" })).toBeNull();
+		await waitFor(() => expect(toasts.some(toast => toast.text.includes("이야기는 복원했지만"))).toBe(true));
+	});
+
+	it("reports completion only once finalizing turns committed", async () => {
+		const { main, setTransfers, spies } = await setup();
+		spies.startDownloadSpy.mockImplementationOnce(async () => {
+			setTransfers([makeTransfer({ stage: "finalizing", committedOffset: String(1024 * 1024) })]);
+			return "sess-1";
+		});
+		await fireEvent.click(await main.findByRole("button", { name: "데이터 이전" }));
+		const dialog = within(await screen.findByRole("dialog", { name: /Living Room PC/ }));
+		await fireEvent.click(dialog.getByRole("button", { name: "이 기기로 받기 시작" }));
+		await dialog.findByText("설정과 키 받는 중…");
+		expect(toasts.some(toast => toast.text === "데이터 수신 및 복원이 완료되었습니다.")).toBe(false);
+
+		setTransfers([makeTransfer({ stage: "committed", committedOffset: String(1024 * 1024) })]);
+		await waitFor(() => expect(toasts.some(toast => toast.text === "데이터 수신 및 복원이 완료되었습니다.")).toBe(true), { timeout: 3000 });
+	});
 });

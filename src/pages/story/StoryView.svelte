@@ -235,7 +235,7 @@
 		const i = timeline.events.findIndex(e => e.seq === now.event.seq);
 		const audienceIds = [...new Set([story.personaId, ...app.castOf(story.id)].filter(id => id !== null))];
 		try {
-			await app.commands.chapterSplitV1({ storyId: story.id, afterSeq: timeline.events[i - 1]?.seq ?? "0", title: name, audienceIds });
+			await app.commands.chapterSplitV1({ storyId: story.id, afterSeq: timeline.events[i - 1]?.seq ?? "0", title: name, audienceIds, ...app.fence() });
 		} catch (error) {
 			showError(t("error.save"), error);
 		}

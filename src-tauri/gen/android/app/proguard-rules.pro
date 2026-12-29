@@ -21,3 +21,5 @@
 #-renamesourcefileattribute SourceFile
 # Rust finds these by name.
 -keep class com.dilly311.sandcastle.v3.notify.Away { *; }
+-keep class com.dilly311.sandcastle.v3.SecretBox { *; }
+-keep class com.dilly311.sandcastle.v3.LocalNetwork { *; }

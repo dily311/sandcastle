@@ -307,7 +307,7 @@ export function createPhase1Store({ commands }: TaskTransport) {
 		storyError = "";
 		storyNotice = "";
 		try {
-			const result = await commands.storySoftDeleteV1(targetKind, targetIds.map(id => id.trim()));
+			const result = await commands.storySoftDeleteV1(targetKind, targetIds.map(id => id.trim()), null, null);
 			storyNotice = `Soft-deleted ${result.targetKind} ${result.targetIds.join(", ")}`;
 			await refreshStoryState();
 			return result;

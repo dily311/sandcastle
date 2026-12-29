@@ -573,7 +573,7 @@ async fn secret_rotation_rolls_back_whole_batch_and_never_creates_profiles() {
         bound_target: "openai:https://api.openai.com/v1".into(),
         secret: "replacement".into(),
     };
-    assert!(t.apply(&s, vec![entry("p"), entry("other")], None).await.is_err());
+    assert!(t.apply(&s, vec![entry("p"), entry("other")], None, None).await.is_err());
     assert_eq!(device.secret().await.as_deref(), Some("first"));
     device
         .store
@@ -590,6 +590,51 @@ async fn secret_rotation_rolls_back_whole_batch_and_never_creates_profiles() {
         })
         .await
         .unwrap();
-    assert!(t.apply(&s, vec![entry("p"), entry("other")], None).await.is_err());
+    assert!(t.apply(&s, vec![entry("p"), entry("other")], None, None).await.is_err());
     assert_eq!(device.secret().await.as_deref(), Some("first"));
+}
+
+#[tokio::test]
+async fn keys_entered_while_host_approval_waits_are_never_replaced() {
+    let device = Device::new();
+    device.seed().await;
+    let t = device.service();
+    let s = t.create(false, "saved", "Desktop", Direction::DownloadToClient).unwrap();
+    s.state().stage = Stage::Committed;
+    let entry = || SecretEntry {
+        profile_id: "p".into(),
+        bound_target: "openai:https://api.openai.com/v1".into(),
+        secret: "from-host".into(),
+    };
+    let asked = t.ask(vec!["p".into(), "missing".into()]).await.unwrap();
+    assert_eq!(asked.ids(), ["p"]);
+    device.key("entered-here").await;
+    t.apply(&s, vec![entry()], None, Some(asked)).await.unwrap();
+    assert_eq!(device.secret().await.as_deref(), Some("entered-here"));
+
+    device
+        .store
+        .db
+        .execute_write(|tx| Ok(tx.execute("UPDATE provider_profiles SET secret_ref=NULL,secret_bound_target=NULL", [])?))
+        .await
+        .unwrap();
+    let asked = t.ask(vec!["p".into()]).await.unwrap();
+    device.key("typed-meanwhile").await;
+    t.apply(&s, vec![entry()], None, Some(asked)).await.unwrap();
+    assert_eq!(device.secret().await.as_deref(), Some("typed-meanwhile"));
+
+    let asked = t.ask(vec!["p".into()]).await.unwrap();
+    device
+        .store
+        .db
+        .execute_write(|tx| Ok(tx.execute("UPDATE story_meta SET restore_generation=restore_generation+1", [])?))
+        .await
+        .unwrap();
+    let err = t.apply(&s, vec![entry()], None, Some(asked)).await.unwrap_err();
+    assert_eq!(crate::ipc::IpcErrorV1::from(err).code, "RESTORE_GENERATION_MISMATCH");
+    assert_eq!(device.secret().await.as_deref(), Some("typed-meanwhile"));
+
+    let asked = t.ask(vec!["p".into()]).await.unwrap();
+    t.apply(&s, vec![entry()], None, Some(asked)).await.unwrap();
+    assert_eq!(device.secret().await.as_deref(), Some("from-host"));
 }

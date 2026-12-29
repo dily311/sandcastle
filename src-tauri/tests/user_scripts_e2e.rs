@@ -1327,8 +1327,10 @@ async fn scenario_5_revert_merge_and_trash_restore_revoke_consent() {
     assert_eq!(d.list("s").await[0].data, changed);
     requires_approval(&d).await;
     d.approve(&d.list("s").await[0]).await;
-    story_soft_delete_v1(d.state(), DeleteTargetKindV1::Story, vec!["s".into()]).await.unwrap();
-    trash_restore_v1(d.state(), TrashEntityKindV1::Story, "s".into()).await.unwrap();
+    story_soft_delete_v1(d.state(), DeleteTargetKindV1::Story, vec!["s".into()], None, None)
+        .await
+        .unwrap();
+    trash_restore_v1(d.state(), TrashEntityKindV1::Story, "s".into(), None, None).await.unwrap();
     requires_approval(&d).await;
     remote.close().await;
     d.close().await;

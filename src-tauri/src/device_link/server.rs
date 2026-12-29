@@ -86,6 +86,7 @@ fn router(host: SharedHost) -> Router {
         .route_layer(middleware::from_fn(native_only));
     let browser = Router::new()
         .route("/link/v1/browser/csrf", get(csrf))
+        .route("/link/v1/browser/logout", post(browser_logout))
         .route_layer(middleware::from_fn_with_state(host.clone(), browser_auth));
     let bootstrap = Router::new()
         .route("/link/v1/browser/pair", post(browser_pair))
@@ -356,6 +357,13 @@ async fn ping(State(shared): State<SharedHost>, Extension(auth): Extension<Auth>
 
 async fn csrf(Extension(auth): Extension<Auth>) -> Result<Json<serde_json::Value>> {
     Ok(Json(serde_json::json!({"csrfToken": auth.csrf.ok_or(Error::Http(401))?})))
+}
+
+/// Ends this browser for good: the host forgets it and the cookie is cleared, so a reload asks again.
+async fn browser_logout(State(shared): State<SharedHost>, Extension(auth): Extension<Auth>) -> Result<Response> {
+    lock_host(&shared)?.forget_peer(&auth.peer.peer_id)?;
+    let cleared = HeaderValue::from_static("__Host-sc_link=; Secure; HttpOnly; SameSite=Strict; Path=/; Max-Age=0");
+    Ok((StatusCode::NO_CONTENT, [(header::SET_COOKIE, cleared)]).into_response())
 }
 
 fn app_credentials(host: &mut Host, minted: MintedAppPeer) -> Result<Json<PairQrResponse>> {

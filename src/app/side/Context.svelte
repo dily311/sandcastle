@@ -38,9 +38,9 @@
 		if (!request) return;
 		try {
 			const [seen, known, last, spent] = await Promise.all([
-				commands.generatePreviewPromptV1({ ...request, requestId: crypto.randomUUID() }),
+				commands.generatePreviewPromptV1({ ...request, requestId: crypto.randomUUID(), ...app.sealed() }),
 				app.providers.price(request.profileId, request.modelOverride),
-				commands.generateListCacheDiagnosticsV1(story.id, REPLIES),
+				app.transport.remote ? [] : commands.generateListCacheDiagnosticsV1(story.id, REPLIES),
 				commands.providerGetBudgetV1(),
 			]);
 			if (mine !== asked) return;

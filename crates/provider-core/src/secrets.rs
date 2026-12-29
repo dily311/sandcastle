@@ -232,7 +232,7 @@ mod windows {
     }
 }
 
-#[cfg(unix)]
+#[cfg(all(unix, not(target_os = "android")))]
 mod unix {
     use super::*;
     use std::{
@@ -297,6 +297,152 @@ mod unix {
     }
 }
 
+/// Seals a slot with a key the platform keeps. The key itself never reaches the app.
+#[cfg(any(target_os = "android", test))]
+pub trait SlotCipher: Send + Sync {
+    fn seal(&self, plain: &[u8]) -> Result<Vec<u8>>;
+    fn open(&self, sealed: &[u8]) -> Result<Vec<u8>>;
+}
+
+/// `secrets/<uuid>.enc` holds `SCS1 | iv(12) | ciphertext | tag(16)`. A plaintext slot left by
+/// an older build is sealed and removed the first time it is read. Without the cipher nothing
+/// is read or written in the clear.
+#[cfg(any(target_os = "android", test))]
+mod sealed {
+    use super::*;
+    use std::{fs, io::ErrorKind, io::Write, path::PathBuf};
+    const MAGIC: &[u8; 4] = b"SCS1";
+    const MIN_PAYLOAD: usize = 12 + 16;
+
+    pub(super) struct Slots<'a> {
+        pub dir: &'a Path,
+        pub cipher: Option<&'a dyn SlotCipher>,
+    }
+    impl Slots<'_> {
+        fn cipher(&self) -> Result<&dyn SlotCipher> {
+            self.cipher.ok_or(SecretStoreError)
+        }
+        fn paths(&self, key: &str) -> Result<(PathBuf, PathBuf)> {
+            let token = PlatformSecretStore::token(key)?;
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
+                if let Err(e) = fs::DirBuilder::new().mode(0o700).create(self.dir) {
+                    if e.kind() != ErrorKind::AlreadyExists {
+                        return Err(SecretStoreError);
+                    }
+                }
+                let info = self.dir.symlink_metadata().map_err(|_| SecretStoreError)?;
+                if !info.is_dir() || info.permissions().mode() & 0o077 != 0 {
+                    return Err(SecretStoreError);
+                }
+            }
+            #[cfg(not(unix))]
+            fs::create_dir_all(self.dir).map_err(|_| SecretStoreError)?;
+            Ok((self.dir.join(format!("{token}.enc")), self.dir.join(token)))
+        }
+        fn read(path: &Path) -> Result<Option<Vec<u8>>> {
+            match path.symlink_metadata() {
+                Ok(m) if m.is_file() => fs::read(path).map(Some).map_err(|_| SecretStoreError),
+                Err(e) if e.kind() == ErrorKind::NotFound => Ok(None),
+                _ => Err(SecretStoreError),
+            }
+        }
+        fn remove(path: &Path) -> Result<()> {
+            match fs::remove_file(path) {
+                Err(e) if e.kind() != ErrorKind::NotFound => Err(SecretStoreError),
+                _ => Ok(()),
+            }
+        }
+        fn write(&self, path: &Path, data: &[u8]) -> Result<()> {
+            let tmp = self.dir.join(format!("{}.tmp", uuid::Uuid::new_v4()));
+            let mut open = fs::OpenOptions::new();
+            open.write(true).create_new(true);
+            #[cfg(unix)]
+            std::os::unix::fs::OpenOptionsExt::mode(&mut open, 0o600);
+            let mut file = open.open(&tmp).map_err(|_| SecretStoreError)?;
+            if file
+                .write_all(data)
+                .and_then(|_| file.sync_all())
+                .and_then(|_| fs::rename(&tmp, path))
+                .is_err()
+            {
+                let _ = fs::remove_file(&tmp);
+                return Err(SecretStoreError);
+            }
+            #[cfg(unix)]
+            fs::File::open(self.dir)
+                .and_then(|d| d.sync_all())
+                .map_err(|_| SecretStoreError)?;
+            Ok(())
+        }
+        pub(super) fn seal(cipher: &dyn SlotCipher, plain: &[u8]) -> Result<Vec<u8>> {
+            let payload = cipher.seal(plain)?;
+            if payload.len() < MIN_PAYLOAD + plain.len() {
+                return Err(SecretStoreError);
+            }
+            Ok([MAGIC.as_slice(), &payload].concat())
+        }
+        pub(super) fn open(cipher: &dyn SlotCipher, data: &[u8]) -> Result<String> {
+            let payload = data
+                .strip_prefix(MAGIC.as_slice())
+                .filter(|p| p.len() >= MIN_PAYLOAD)
+                .ok_or(SecretStoreError)?;
+            String::from_utf8(cipher.open(payload)?).map_err(|_| SecretStoreError)
+        }
+        pub(super) fn get(&self, key: &str) -> Result<Option<Secret>> {
+            let (sealed, legacy) = self.paths(key)?;
+            if let Some(data) = Self::read(&sealed)? {
+                return Self::open(self.cipher()?, &data).map(|v| Some(Secret(v)));
+            }
+            let Some(plain) = Self::read(&legacy)? else {
+                return Ok(None);
+            };
+            let cipher = self.cipher()?;
+            let value = String::from_utf8(plain).map_err(|_| SecretStoreError)?;
+            self.write(&sealed, &Self::seal(cipher, value.as_bytes())?)?;
+            Self::remove(&legacy)?;
+            Ok(Some(Secret(value)))
+        }
+        pub(super) fn set(&self, key: &str, value: Option<&str>) -> Result<()> {
+            let (sealed, legacy) = self.paths(key)?;
+            match value {
+                Some(v) => self.write(&sealed, &Self::seal(self.cipher()?, v.as_bytes())?)?,
+                None => Self::remove(&sealed)?,
+            }
+            Self::remove(&legacy)
+        }
+    }
+}
+
+#[cfg(target_os = "android")]
+static CIPHER: std::sync::OnceLock<Box<dyn SlotCipher>> = std::sync::OnceLock::new();
+
+/// Called once by the app when Android hands over its keystore. Until then every slot read or write fails.
+#[cfg(target_os = "android")]
+pub fn install_slot_cipher(cipher: Box<dyn SlotCipher>) -> bool {
+    CIPHER.set(cipher).is_ok()
+}
+
+#[cfg(target_os = "android")]
+impl SecretStore for PlatformSecretStore {
+    fn get(&self, key: &str) -> Result<Option<Secret>> {
+        self.slots().get(key)
+    }
+    fn set(&self, key: &str, value: Option<&str>) -> Result<()> {
+        self.slots().set(key, value)
+    }
+}
+#[cfg(target_os = "android")]
+impl PlatformSecretStore {
+    fn slots(&self) -> sealed::Slots<'_> {
+        sealed::Slots {
+            dir: &self.dir,
+            cipher: CIPHER.get().map(|c| c.as_ref()),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::{chunks::*, *};
@@ -349,5 +495,87 @@ mod tests {
         set(&mut db, key, None).unwrap();
         assert!(db.data.is_empty());
         assert!(get(&db, key).unwrap().is_none());
+    }
+
+    struct Xor(bool);
+    impl SlotCipher for Xor {
+        fn seal(&self, plain: &[u8]) -> Result<Vec<u8>> {
+            if !self.0 {
+                return Err(SecretStoreError);
+            }
+            let mut out = vec![7u8; 12];
+            out.extend(plain.iter().map(|b| b ^ 0x5a));
+            out.extend([9u8; 16]);
+            Ok(out)
+        }
+        fn open(&self, sealed: &[u8]) -> Result<Vec<u8>> {
+            if !self.0 || sealed[sealed.len() - 16..] != [9u8; 16] {
+                return Err(SecretStoreError);
+            }
+            Ok(sealed[12..sealed.len() - 16]
+                .iter()
+                .map(|b| b ^ 0x5a)
+                .collect())
+        }
+    }
+
+    #[test]
+    fn sealed_slots_never_touch_plaintext_and_migrate_old_ones() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("secrets");
+        let key = uuid::Uuid::new_v4().to_string();
+        let good = Xor(true);
+        let broken = Xor(false);
+        let slots = |cipher: Option<&'static dyn SlotCipher>| sealed::Slots { dir: &root, cipher };
+        let good: &'static dyn SlotCipher = Box::leak(Box::new(good));
+        let broken: &'static dyn SlotCipher = Box::leak(Box::new(broken));
+
+        slots(Some(good)).set(&key, Some("sk-live")).unwrap();
+        let raw = std::fs::read(root.join(format!("{key}.enc"))).unwrap();
+        assert!(raw.starts_with(b"SCS1") && !raw.windows(7).any(|w| w == b"sk-live"));
+        assert!(!root.join(&key).exists());
+        assert_eq!(
+            slots(Some(good)).get(&key).unwrap().unwrap().expose(),
+            "sk-live"
+        );
+        assert!(slots(Some(broken)).get(&key).is_err());
+        assert!(slots(None).get(&key).is_err());
+        assert!(slots(Some(broken)).set(&key, Some("other")).is_err());
+        assert!(slots(None).set(&key, Some("other")).is_err());
+        assert_eq!(
+            slots(Some(good)).get(&key).unwrap().unwrap().expose(),
+            "sk-live"
+        );
+
+        let mut tampered = raw.clone();
+        let end = tampered.len() - 1;
+        tampered[end] ^= 1;
+        std::fs::write(root.join(format!("{key}.enc")), &tampered).unwrap();
+        assert!(slots(Some(good)).get(&key).is_err());
+        std::fs::write(root.join(format!("{key}.enc")), b"SCS1short").unwrap();
+        assert!(slots(Some(good)).get(&key).is_err());
+
+        let old = uuid::Uuid::new_v4().to_string();
+        std::fs::write(root.join(&old), "legacy-token").unwrap();
+        assert!(slots(Some(broken)).get(&old).is_err());
+        assert!(slots(None).get(&old).is_err());
+        assert!(root.join(&old).exists() && !root.join(format!("{old}.enc")).exists());
+        assert_eq!(
+            slots(Some(good)).get(&old).unwrap().unwrap().expose(),
+            "legacy-token"
+        );
+        assert!(!root.join(&old).exists());
+        let sealed = std::fs::read(root.join(format!("{old}.enc"))).unwrap();
+        assert!(!sealed.windows(12).any(|w| w == b"legacy-token"));
+        assert_eq!(
+            slots(Some(good)).get(&old).unwrap().unwrap().expose(),
+            "legacy-token"
+        );
+
+        slots(None).set(&old, None).unwrap();
+        slots(None).set(&key, None).unwrap();
+        assert!(slots(Some(good)).get(&old).unwrap().is_none());
+        assert_eq!(std::fs::read_dir(&root).unwrap().count(), 0);
+        assert!(slots(Some(good)).get("not-a-uuid").is_err());
     }
 }

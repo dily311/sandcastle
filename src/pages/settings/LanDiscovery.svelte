@@ -1,6 +1,8 @@
 <script lang="ts">
 	import type { LinkDiscoveredHostV1, LinkRemoteHostV1 } from "$/lib/bindings";
+	import { allowLocalNetwork } from "$/app/link.svelte";
 	import { useApp } from "$/app/state.svelte";
+	import { mergeAddresses } from "./lanAddresses";
 	import { t } from "$/i18n/index.svelte";
 	import Button from "$/ui/Button.svelte";
 	import { showError, showInfo } from "$/ui/notices.svelte";
@@ -32,18 +34,16 @@
 		return hosts.find(host => host.spkiSha256Hex.toLowerCase().startsWith(prefix));
 	}
 
-	function mergedAddresses(item: LinkDiscoveredHostV1, host: LinkRemoteHostV1): string[] {
-		return [...new Set([...item.addresses, ...host.addresses])].slice(0, MAX_ADDRESSES);
-	}
-
 	function upToDate(item: LinkDiscoveredHostV1, host: LinkRemoteHostV1): boolean {
-		return host.port === item.port && item.addresses.every((address, index) => host.addresses[index] === address);
+		const saved = new Set(host.addresses.map(a => a.toLowerCase()));
+		return host.port === item.port && item.addresses.every(address => saved.has(address.toLowerCase()));
 	}
 
 	async function search() {
 		if (searching) return;
 		searching = true;
 		try {
+			await allowLocalNetwork(commands);
 			found = await commands.deviceLinkDiscoverLanV1();
 		} catch (error) {
 			showError(t("error.load"), error);
@@ -58,11 +58,16 @@
 		try {
 			const updated = await commands.deviceLinkUpdateHostAddressesV1({
 				hostId: host.hostId,
-				addresses: mergedAddresses(item, host),
+				addresses: mergeAddresses(host.addresses, item.addresses, MAX_ADDRESSES),
 				port: item.port === host.port ? null : item.port,
 			});
-			showInfo(t("link.addressesSaved", { name: updated.hostName }));
 			await onapplied();
+			try {
+				await commands.deviceLinkPingHostV1(updated.hostId);
+				showInfo(t("link.addressesVerified", { name: updated.hostName }));
+			} catch (error) {
+				showError(t("link.addressesUnverified", { name: updated.hostName }), error);
+			}
 		} catch (error) {
 			showError(t("error.save"), error);
 		} finally {

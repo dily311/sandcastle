@@ -31,12 +31,12 @@
 			if (group) {
 				const members = [...new Set([...group.participantIds, ...picked])];
 				const left = members.filter(id => id !== story.personaId && !picked.includes(id));
-				await app.commands.surfaceUpsertThreadV1({ id: group.id, storyId: story.id, channel: group.channel, surfaceKind: "group", title: name.trim() || suggested, participantIds: members, muted: group.muted });
+				await app.commands.surfaceUpsertThreadV1({ id: group.id, storyId: story.id, channel: group.channel, surfaceKind: "group", title: name.trim() || suggested, participantIds: members, muted: group.muted, ...app.sealed() });
 				await app.patchStoryMeta(story.id, withRoom(story, group.channel, { left: left.length ? left : undefined }));
 				onmade(group);
 				return onclose();
 			}
-			onmade(await app.commands.surfaceUpsertThreadV1({ storyId: story.id, channel: `group:${crypto.randomUUID()}`, surfaceKind: "group", title: name.trim() || suggested, participantIds: [story.personaId, ...picked], muted: false }));
+			onmade(await app.commands.surfaceUpsertThreadV1({ storyId: story.id, channel: `group:${crypto.randomUUID()}`, surfaceKind: "group", title: name.trim() || suggested, participantIds: [story.personaId, ...picked], muted: false, ...app.sealed() }));
 			onclose();
 		} catch (error) {
 			showError(t("error.create"), error);

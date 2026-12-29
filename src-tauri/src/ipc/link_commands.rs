@@ -209,7 +209,7 @@ pub async fn device_link_rpc_call_v1(state: State<'_, AppState>, host_id: String
 
 #[tauri::command]
 #[specta::specta]
-pub async fn device_link_connect_remote_v1(app: tauri::AppHandle, state: State<'_, AppState>, host_id: String) -> Result<(), IpcErrorV1> {
+pub async fn device_link_connect_remote_v1(app: tauri::AppHandle, state: State<'_, AppState>, host_id: String) -> Result<String, IpcErrorV1> {
     state.device_link.connect_remote(app, host_id).await.map_err(Into::into)
 }
 
@@ -254,9 +254,14 @@ struct Later {
     literal_draft: bool,
 }
 
+/// The draft stays until its reply is admitted, marked failed so that a crash or a refused
+/// admission leaves it for the person to send again. It is never tried again by itself.
+const REPLY_PENDING: &str = "replyPending";
+
 impl ScheduledReplyInputV1 {
     /// Consume the stored draft and append its user event in the same SQLite transaction.
     /// The durable event UID also guards against a stale meta patch resurrecting the draft.
+    /// A draft whose message went out but whose reply was not admitted only asks for the reply again.
     pub(crate) fn deliver(self, tx: &story_core::StoryTransaction<'_>) -> story_core::Result<Option<super::StartGenerateInputV1>> {
         use story_core as s;
         let story = s::story(tx, &self.story_id)?;
@@ -264,46 +269,62 @@ impl ScheduledReplyInputV1 {
         let mut meta: serde_json::Value = serde_json::from_str(&story.meta_json).map_err(|_| s::INVALID)?;
         let waiting = meta["later"].as_array_mut().ok_or(s::INVALID)?;
         let entry = waiting
-            .iter()
+            .iter_mut()
             .find(|e| e["id"] == self.draft_id && e["story"] == self.story_id)
             .ok_or(s::INVALID)?;
-        if self.draft_id.trim().is_empty()
-            || !s::may_deliver_later(tx, &self.story_id, entry)?
-            || s::find_user_event_for_request(tx, &self.story_id, &self.draft_id)?.is_some()
-        {
+        if self.draft_id.trim().is_empty() || !s::may_deliver_later(tx, &self.story_id, entry)? {
             return Err(s::INVALID);
         }
         let draft: Later = serde_json::from_value(entry.clone()).map_err(|_| s::INVALID)?;
+        let sent = s::find_user_event_for_request(tx, &self.story_id, &self.draft_id)?.is_some();
+        let retry = sent && draft.reply && entry[REPLY_PENDING] == true;
+        if sent && !retry {
+            return Err(s::INVALID);
+        }
         let mut audience = vec![persona.clone()];
         audience.extend(draft.to.clone());
-        let input = super::SendUserMessageInputV1 {
-            story_id: self.story_id.clone(),
-            channel: draft.channel.clone(),
-            kind: "user".into(),
-            actor_id: Some(persona.clone()),
-            audience_ids: audience.clone(),
-            body: draft.body.clone(),
-            literal_draft: draft.literal_draft,
-            attachments: draft.attachments.clone(),
-            expected_visibility_epoch: self.expected_visibility_epoch.clone(),
-            expected_restore_generation: self.expected_restore_generation.clone(),
-        };
-        input.execute_with_uid(tx, Some(format!("user:{}", self.draft_id)))?;
-        waiting.retain(|e| e["id"] != self.draft_id);
-        if waiting.is_empty() {
-            meta.as_object_mut().ok_or(s::INVALID)?.remove("later");
+        if retry {
+            let seen = |v: &str| v.parse::<i64>().map_err(|_| s::INVALID);
+            s::VisibilityFence {
+                visibility_epoch: Some(seen(&self.expected_visibility_epoch)?),
+                restore_generation: Some(seen(&self.expected_restore_generation)?),
+            }
+            .check_restore_first(tx)?;
+        } else {
+            let input = super::SendUserMessageInputV1 {
+                story_id: self.story_id.clone(),
+                channel: draft.channel.clone(),
+                kind: "user".into(),
+                actor_id: Some(persona.clone()),
+                audience_ids: audience.clone(),
+                body: draft.body.clone(),
+                literal_draft: draft.literal_draft,
+                attachments: draft.attachments.clone(),
+                expected_visibility_epoch: self.expected_visibility_epoch.clone(),
+                expected_restore_generation: self.expected_restore_generation.clone(),
+            };
+            input.execute_with_uid(tx, Some(format!("user:{}", self.draft_id)))?;
+            if draft.reply {
+                entry[REPLY_PENDING] = true.into();
+                entry["failed"] = true.into();
+            } else {
+                waiting.retain(|e| e["id"] != self.draft_id);
+            }
+            if waiting.is_empty() {
+                meta.as_object_mut().ok_or(s::INVALID)?.remove("later");
+            }
+            s::update_story(
+                tx,
+                s::UpdateStoryInput {
+                    id: self.story_id.clone(),
+                    meta_json: Some(meta.to_string()),
+                    title: None,
+                    persona_id: None,
+                    clear_persona: false,
+                    meta_patch: None,
+                },
+            )?;
         }
-        s::update_story(
-            tx,
-            s::UpdateStoryInput {
-                id: self.story_id.clone(),
-                meta_json: Some(meta.to_string()),
-                title: None,
-                persona_id: None,
-                clear_persona: false,
-                meta_patch: None,
-            },
-        )?;
         if !draft.reply {
             return Ok(None);
         }
@@ -344,7 +365,56 @@ pub async fn send_scheduled_reply_v1(state: State<'_, AppState>, input: Schedule
         .await
         .map_err(|e| super::phase1_commands::track(&state, e))?;
     if let Some(spec) = spec {
+        let (story, draft) = (spec.story_id.clone(), spec.request_id.clone());
         crate::generation::admit(&store, &super::require_engine(&state)?, spec).await?;
+        store
+            .db
+            .execute_write(move |tx| settle_reply(tx, &story, &draft))
+            .await
+            .map_err(|e| super::phase1_commands::track(&state, e))?;
     }
     Ok(())
+}
+
+/// The reply was admitted, so the draft has done all it was for.
+pub(crate) fn settle_reply(tx: &story_core::StoryTransaction<'_>, story_id: &str, draft_id: &str) -> story_core::Result<()> {
+    use story_core as s;
+    let story = s::story(tx, story_id)?;
+    let mut meta: serde_json::Value = serde_json::from_str(&story.meta_json).map_err(|_| s::INVALID)?;
+    let Some(waiting) = meta["later"].as_array_mut() else {
+        return Ok(());
+    };
+    let before = waiting.len();
+    waiting.retain(|e| !(e["id"] == draft_id && e[REPLY_PENDING] == true));
+    if waiting.len() == before {
+        return Ok(());
+    }
+    if waiting.is_empty() {
+        meta.as_object_mut().ok_or(s::INVALID)?.remove("later");
+    }
+    s::update_story(
+        tx,
+        s::UpdateStoryInput {
+            id: story_id.into(),
+            meta_json: Some(meta.to_string()),
+            title: None,
+            persona_id: None,
+            clear_persona: false,
+            meta_patch: None,
+        },
+    )?;
+    Ok(())
+}
+
+/// Asks for the local network before pairing, finding or reaching a host. Elsewhere it is always there.
+#[tauri::command]
+#[specta::specta]
+pub async fn device_link_ensure_local_network_permission_v1() -> Result<LinkLocalNetworkPermissionV1, IpcErrorV1> {
+    #[cfg(target_os = "android")]
+    let (granted, can_ask_again) = tauri::async_runtime::spawn_blocking(crate::android_bridge::ensure_local_network)
+        .await
+        .map_err(|_| super::phase1_commands::error("LINK_LOCAL_NETWORK_DENIED"))?;
+    #[cfg(not(target_os = "android"))]
+    let (granted, can_ask_again) = (true, false);
+    Ok(LinkLocalNetworkPermissionV1 { granted, can_ask_again })
 }

@@ -244,6 +244,10 @@ pub struct ChapterSplitInputV1 {
     pub after_seq: String,
     pub title: String,
     pub audience_ids: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expected_visibility_epoch: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expected_restore_generation: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Type)]
@@ -259,6 +263,10 @@ pub struct ChapterRenameInputV1 {
     pub story_id: String,
     pub chapter_seq: String,
     pub new_title: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expected_visibility_epoch: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expected_restore_generation: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Type)]
@@ -266,6 +274,10 @@ pub struct ChapterRenameInputV1 {
 pub struct ChapterDeleteInputV1 {
     pub story_id: String,
     pub chapter_seq: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expected_visibility_epoch: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expected_restore_generation: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Type)]
@@ -275,6 +287,10 @@ pub struct ChapterAutoSplitInputV1 {
     pub viewer_ids: Vec<String>,
     pub gap_hours: Option<u32>,
     pub max_events_per_chapter: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expected_visibility_epoch: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expected_restore_generation: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Type)]

@@ -180,6 +180,9 @@ struct ActivePairingSession {
     browser_code: Zeroizing<String>,
     role: LinkRole,
     attempts_remaining: u8,
+    /// The 6-digit browser code typed without the pairing link has its own five tries,
+    /// so guessing it never ends the session for the app QR or a SPAKE2 exchange under way.
+    short_attempts_remaining: u8,
     created_at_ms: i64,
     expires_at_ms: i64,
     spake2_attempts: HashMap<String, PendingSpake2Attempt>,
@@ -240,6 +243,7 @@ impl PairingManager {
             browser_code,
             role,
             attempts_remaining: MAX_PAIRING_ATTEMPTS,
+            short_attempts_remaining: MAX_PAIRING_ATTEMPTS,
             created_at_ms: now_ms,
             expires_at_ms: now_ms.saturating_add(PAIRING_TTL_MS),
             spake2_attempts: HashMap::new(),
@@ -290,24 +294,18 @@ impl PairingManager {
         self.ensure_peer_capacity(current_peer_count)?;
         self.reserve_attempt(pairing_id, now_ms)?;
 
-        let (matched_qr, matched_browser, matched_spake2, role) = {
+        let (matched_qr, role) = {
             let Some(session) = self.active.as_ref() else {
                 return Err(LinkError::NoActivePairingSession);
             };
             (
                 ct_str_eq(submitted_code, &session.app_qr_code),
-                ct_str_eq(submitted_code, &session.browser_bootstrap_code)
-                    | ct_str_eq(submitted_code, &session.browser_code),
-                ct_str_eq(submitted_code, &session.manual_spake2_code),
                 session.role,
             )
         };
 
         if !matched_qr {
             self.invalidate_if_exhausted();
-            if matched_browser || matched_spake2 {
-                return Err(LinkError::PairingPurposeMismatch);
-            }
             return Err(LinkError::InvalidPairingCredential);
         }
 
@@ -435,40 +433,36 @@ impl PairingManager {
         now_ms: i64,
     ) -> Result<PendingHostBrowserApproval> {
         self.ensure_peer_capacity(current_peer_count)?;
-        let pairing_id = input.pairing_id.map(str::trim).filter(|id| !id.is_empty());
-        let pairing_id = match pairing_id {
-            Some(id) => id.to_owned(),
-            None => self
-                .active
-                .as_ref()
-                .map(|s| s.pairing_id.clone())
-                .ok_or(LinkError::NoActivePairingSession)?,
-        };
-        self.reserve_attempt(&pairing_id, now_ms)?;
-
-        let (matched_browser, matched_qr, matched_spake2) = {
-            let Some(session) = self.active.as_ref() else {
-                return Err(LinkError::NoActivePairingSession);
-            };
-            let code = input.code.trim();
-            let short = ct_str_eq(code, &session.browser_code);
-            if input.pairing_id.is_some_and(|id| !id.trim().is_empty()) {
-                (
-                    ct_str_eq(code, &session.browser_bootstrap_code) | short,
-                    ct_str_eq(code, &session.app_qr_code),
-                    ct_str_eq(code, &session.manual_spake2_code),
-                )
-            } else {
-                // A wrong short guess must not reveal whether it hit another purpose's code.
-                (short, false, false)
+        let code = input.code.trim();
+        let matched = match input.pairing_id.map(str::trim).filter(|id| !id.is_empty()) {
+            Some(pairing_id) => {
+                self.reserve_attempt(pairing_id, now_ms)?;
+                let Some(session) = self.active.as_ref() else {
+                    return Err(LinkError::NoActivePairingSession);
+                };
+                ct_str_eq(code, &session.browser_bootstrap_code)
+                    | ct_str_eq(code, &session.browser_code)
+            }
+            None => {
+                let pairing_id = self
+                    .active
+                    .as_ref()
+                    .map(|s| s.pairing_id.clone())
+                    .ok_or(LinkError::NoActivePairingSession)?;
+                self.validate_session_active(&pairing_id, now_ms)?;
+                let Some(session) = self.active.as_mut() else {
+                    return Err(LinkError::NoActivePairingSession);
+                };
+                if session.short_attempts_remaining == 0 {
+                    return Err(LinkError::PairingAttemptsExhausted);
+                }
+                session.short_attempts_remaining -= 1;
+                ct_str_eq(code, &session.browser_code)
             }
         };
 
-        if !matched_browser {
+        if !matched {
             self.invalidate_if_exhausted();
-            if matched_qr || matched_spake2 {
-                return Err(LinkError::PairingPurposeMismatch);
-            }
             return Err(LinkError::InvalidPairingCredential);
         }
 
@@ -574,18 +568,19 @@ impl PairingManager {
             return Err(LinkError::NoActivePairingSession);
         };
         if session.attempts_remaining == 0 {
-            self.active = None;
+            self.invalidate_if_exhausted();
             return Err(LinkError::PairingAttemptsExhausted);
         }
         session.attempts_remaining -= 1;
         Ok(())
     }
 
+    /// A SPAKE2 exchange already past its first round may still finish.
     fn invalidate_if_exhausted(&mut self) {
         if self
             .active
             .as_ref()
-            .is_some_and(|s| s.attempts_remaining == 0)
+            .is_some_and(|s| s.attempts_remaining == 0 && s.spake2_attempts.is_empty())
         {
             self.active = None;
         }
@@ -832,7 +827,7 @@ mod tests {
         let mut mgr = PairingManager::new();
         let session = mgr.start_session(LinkRole::Manage, 0, T0).unwrap();
 
-        // 1. Browser bootstrap code presented to App QR endpoint -> rejected with PairingPurposeMismatch
+        // 1. Browser bootstrap code presented to App QR endpoint -> same 401 as any wrong code
         let err = mgr
             .redeem_app_qr(
                 &session.pairing_id,
@@ -843,7 +838,7 @@ mod tests {
             )
             .err()
             .unwrap();
-        assert!(matches!(err, LinkError::PairingPurposeMismatch));
+        assert!(matches!(err, LinkError::InvalidPairingCredential));
 
         // 2. Browser bootstrap code used as SPAKE2 password -> MAC verification fails
         let (client_r1, client_msg) =
@@ -869,7 +864,7 @@ mod tests {
             .unwrap_err();
         assert!(matches!(err, LinkError::Spake2VerificationFailed));
 
-        // 3. App QR code presented to Browser Bootstrap endpoint -> rejected with PairingPurposeMismatch
+        // 3. App QR code presented to Browser Bootstrap endpoint -> same 401 as any wrong code
         let err = mgr
             .start_browser_bootstrap(
                 BrowserBootstrapInput {
@@ -883,7 +878,7 @@ mod tests {
                 T0 + 200,
             )
             .unwrap_err();
-        assert!(matches!(err, LinkError::PairingPurposeMismatch));
+        assert!(matches!(err, LinkError::InvalidPairingCredential));
     }
 
     #[test]
@@ -991,35 +986,80 @@ mod tests {
                 .unwrap_err();
             assert!(matches!(err, LinkError::InvalidPairingCredential));
         }
-        assert_eq!(mgr.active_session(T0 + 100).unwrap().attempts_remaining, 2);
+        assert_eq!(
+            mgr.active_session(T0 + 100).unwrap().attempts_remaining,
+            MAX_PAIRING_ATTEMPTS
+        );
     }
 
     #[test]
-    fn wrong_browser_codes_share_the_five_attempt_budget() {
+    fn wrong_short_codes_lock_only_the_short_code() {
         let mut mgr = PairingManager::new();
         let session = mgr.start_session(LinkRole::Chat, 0, T0).unwrap();
         let wrong = wrong_six_digits(&session);
+        let (client, msg) = Spake2ClientRound1::start(&session.manual_spake2_code, HOST_SPKI);
+        let round1 = mgr
+            .start_spake2(&session.pairing_id, "Phone", &msg, &HOST_SPKI, 0, T0)
+            .unwrap();
 
-        for i in 1..MAX_PAIRING_ATTEMPTS {
+        for i in 1..=MAX_PAIRING_ATTEMPTS {
             let err = mgr
                 .start_browser_bootstrap(short_code_input(&wrong), 0, T0 + i64::from(i))
                 .unwrap_err();
             assert!(matches!(err, LinkError::InvalidPairingCredential));
-            assert_eq!(
-                mgr.active_session(T0 + 10).unwrap().attempts_remaining,
-                MAX_PAIRING_ATTEMPTS - i
-            );
         }
         let err = mgr
-            .start_browser_bootstrap(short_code_input(&wrong), 0, T0 + 10)
+            .start_browser_bootstrap(short_code_input(&session.browser_code), 0, T0 + 10)
             .unwrap_err();
-        assert!(matches!(err, LinkError::InvalidPairingCredential));
-        assert!(mgr.active_session(T0 + 10).is_none());
+        assert!(matches!(err, LinkError::PairingAttemptsExhausted));
+        assert_eq!(
+            mgr.active_session(T0 + 10).unwrap().attempts_remaining,
+            MAX_PAIRING_ATTEMPTS - 1
+        );
 
+        let mac = client
+            .finish_and_verify(
+                &round1.server_spake_msg,
+                &round1.host_mac,
+                &session.pairing_id,
+                &round1.attempt_id,
+                round1.role,
+            )
+            .unwrap();
+        mgr.finish_spake2(&session.pairing_id, &round1.attempt_id, &mac, 0, T0 + 20)
+            .unwrap();
+    }
+
+    #[test]
+    fn exhausted_budget_keeps_a_spake2_exchange_under_way() {
+        let mut mgr = PairingManager::new();
+        let session = mgr.start_session(LinkRole::Chat, 0, T0).unwrap();
+        for _ in 1..MAX_PAIRING_ATTEMPTS {
+            assert!(mgr
+                .redeem_app_qr(&session.pairing_id, "wrong", "App", 0, T0)
+                .is_err());
+        }
+        let (client, msg) = Spake2ClientRound1::start(&session.manual_spake2_code, HOST_SPKI);
+        let round1 = mgr
+            .start_spake2(&session.pairing_id, "Phone", &msg, &HOST_SPKI, 0, T0)
+            .unwrap();
         let err = mgr
-            .start_browser_bootstrap(short_code_input(&session.browser_code), 0, T0 + 11)
-            .unwrap_err();
-        assert!(matches!(err, LinkError::NoActivePairingSession));
+            .redeem_app_qr(&session.pairing_id, "wrong", "App", 0, T0 + 1)
+            .err()
+            .unwrap();
+        assert!(matches!(err, LinkError::PairingAttemptsExhausted));
+        let mac = client
+            .finish_and_verify(
+                &round1.server_spake_msg,
+                &round1.host_mac,
+                &session.pairing_id,
+                &round1.attempt_id,
+                round1.role,
+            )
+            .unwrap();
+        mgr.finish_spake2(&session.pairing_id, &round1.attempt_id, &mac, 0, T0 + 2)
+            .unwrap();
+        assert!(mgr.active_session(T0 + 2).is_none());
     }
 
     #[test]
@@ -1049,7 +1089,7 @@ mod tests {
             .redeem_app_qr(&session.pairing_id, &session.browser_code, "App", 0, T0)
             .err()
             .unwrap();
-        assert!(matches!(err, LinkError::PairingPurposeMismatch));
+        assert!(matches!(err, LinkError::InvalidPairingCredential));
 
         let (client_r1, client_msg) = Spake2ClientRound1::start(&session.browser_code, HOST_SPKI);
         let server_r1 = mgr
@@ -1093,15 +1133,15 @@ mod tests {
             assert!(res.is_ok(), "attempt {i} should consume budget");
         }
 
-        // 6th call sees budget exhausted, immediately invalidates session, and returns PairingAttemptsExhausted.
+        // 6th call sees budget exhausted. Only the exchanges already under way may still finish.
         let (_c, msg) = Spake2ClientRound1::start(&session.manual_spake2_code, HOST_SPKI);
         let err = mgr
             .start_spake2(&session.pairing_id, "Legit", &msg, &HOST_SPKI, 0, T0 + 1000)
             .unwrap_err();
         assert!(matches!(err, LinkError::PairingAttemptsExhausted));
-        assert!(mgr.active_session(T0 + 1000).is_none());
+        assert_eq!(mgr.active_session(T0 + 1000).unwrap().attempts_remaining, 0);
 
-        // Subsequent call sees no active session.
+        // Nothing new gets through.
         let err = mgr
             .redeem_app_qr(
                 &session.pairing_id,
@@ -1112,7 +1152,7 @@ mod tests {
             )
             .err()
             .unwrap();
-        assert!(matches!(err, LinkError::NoActivePairingSession));
+        assert!(matches!(err, LinkError::PairingAttemptsExhausted));
     }
 
     #[test]

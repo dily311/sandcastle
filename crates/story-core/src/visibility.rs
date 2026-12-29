@@ -5,6 +5,8 @@ use serde_json::{json, Map, Value};
 use std::collections::BTreeSet;
 
 pub const STALE_VISIBILITY_EPOCH: StoryCoreError = StoryCoreError::Domain("STALE_VISIBILITY_EPOCH");
+pub const RESTORE_GENERATION_MISMATCH: StoryCoreError =
+    StoryCoreError::Domain("RESTORE_GENERATION_MISMATCH");
 /// Kinds only the app's own bookkeeping writes.
 pub const BOOKKEEPING_KINDS: [&str; 2] = ["variables", "clock"];
 /// Kept out of what the app shows: they are the app's own notes on an entry.
@@ -57,6 +59,22 @@ impl VisibilityFence {
             }
         }
         Ok(())
+    }
+    /// A call made before a restore never reaches what the restore brought back.
+    pub fn check_restore_first(&self, tx: &Transaction<'_>) -> Result<()> {
+        if let Some(generation) = self.restore_generation {
+            if current_restore_generation(tx)? != generation {
+                return Err(RESTORE_GENERATION_MISMATCH);
+            }
+        }
+        self.check(tx)
+    }
+    /// Only the restore generation seen now, for later steps of the same call.
+    pub fn held_generation(tx: &Transaction<'_>) -> Result<Self> {
+        Ok(Self {
+            visibility_epoch: None,
+            restore_generation: Some(current_restore_generation(tx)?),
+        })
     }
     /// Fills what the caller left out with what holds now, so later checks hold it to this moment.
     pub fn pinned(self, tx: &Transaction<'_>) -> Result<Self> {

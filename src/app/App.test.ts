@@ -1537,7 +1537,7 @@ describe("앱 뼈대", () => {
 
 		it("분기가 없으면 만드는 법을 알려 준다", async () => {
 			const { side, pick } = await open("목차", async c => {
-				for (const s of await c.storyListV1(false)) if (s.parentId === "story-root") await c.storySoftDeleteV1("story", [s.id]);
+				for (const s of await c.storyListV1(false)) if (s.parentId === "story-root") await c.storySoftDeleteV1("story", [s.id], null, null);
 			});
 			await pick("모아 보기", "분기만");
 			expect(await side.findByText(/아직 분기가 없습니다/)).toBeInTheDocument();
@@ -2584,7 +2584,7 @@ describe("앱 뼈대", () => {
 			await press("지운 인물 영구 삭제");
 			expect(purge).not.toHaveBeenCalled();
 			await fireEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "삭제" }));
-			await waitFor(() => expect(purge).toHaveBeenCalledWith({ scope: "items", items: [{ entityKind: "person", id: "person" }] }));
+			await waitFor(() => expect(purge).toHaveBeenCalledWith({ scope: "items", items: [{ entityKind: "person", id: "person" }] }, expect.any(String), expect.any(String)));
 		});
 
 		it("갈라진 이야기에서 이 기기 것은 원래 자리가 아니라 가지에 있을 수 있다", async () => {
@@ -2691,6 +2691,30 @@ describe("앱 뼈대", () => {
 			await waitFor(() => expect(info).toHaveBeenCalledWith("studio"));
 			await waitFor(() => expect(configure).toHaveBeenCalledWith(expect.objectContaining({ targetKind: "lan_peer", lanPeerId: "studio", lanTargetKey: `lan_peer:${"a".repeat(64)}:box-1` })));
 			expect(await screen.findByRole("button", { name: /^암호/ })).toBeInTheDocument();
+		});
+
+		it("다른 암호로 잠긴 위치로 바꿀 때는 그 암호를 받아 위치와 함께 한 번에 저장한다 (P1-14)", async () => {
+			const host = { hostId: "studio", hostName: "Studio PC", addresses: ["192.168.0.50"], port: 37912, spkiSha256Hex: "a".repeat(64), role: "manage" as const, pairedAtMs: "1", lastConnectedMs: "1" };
+			const status = { deviceId: "d", targetKind: "folder" as const, folderPath: "D:/Sync", driveClientId: null, driveAccountHint: null, hasPassphrase: true, hasDriveToken: false, keyFingerprint: null, lastSyncAtMs: null, lastSyncStatus: "never", lastSyncError: null, localBlobCount: 0, unresolvedConflictCount: 0 };
+			const { transport } = await open("#/settings/sync", ({ commands }) => {
+				vi.spyOn(commands, "syncGetStatusV1").mockResolvedValue(status);
+				vi.spyOn(commands, "deviceLinkStatusV1").mockResolvedValue({ running: false, hostName: "Phone", interfaces: [], lastBindAddrs: [], fixedPort: 37912, fixedViewPort: 37913, defaultRole: "chat", spkiSha256: null, peers: [], pendingBrowser: null, hosts: [host] });
+			});
+			const key = `lan_peer:${"a".repeat(64)}:box-1`;
+			vi.spyOn(transport.commands, "deviceLinkLanSyncInfoV1").mockResolvedValue({ mailboxId: "box-1", hostSpkiSha256: "a".repeat(64), targetKey: key });
+			const configure = vi
+				.spyOn(transport.commands, "syncConfigureV1")
+				.mockRejectedValueOnce({ code: "SYNC_REKEY_NOT_SUPPORTED", message: "", retryable: false })
+				.mockResolvedValueOnce({ ...status, targetKind: "lan_peer", lanPeerId: "studio", lanTargetKey: key } as never);
+			await fireEvent.change(await screen.findByRole("combobox", { name: "동기화 위치" }), { target: { value: "lan_peer" } });
+			await fireEvent.change(await screen.findByRole("combobox", { name: "동기화할 PC" }), { target: { value: "studio" } });
+			const ask = within(await screen.findByRole("dialog", { name: "그곳의 암호로 바꾸기" }));
+			expect(toasts).toHaveLength(0);
+			await fireEvent.input(ask.getByLabelText("이곳의 암호"), { target: { value: "허브 암호" } });
+			await fireEvent.click(ask.getByRole("button", { name: "저장" }));
+			await waitFor(() => expect(configure).toHaveBeenCalledTimes(2));
+			expect(configure.mock.calls[1][0]).toMatchObject({ targetKind: "lan_peer", lanPeerId: "studio", lanTargetKey: key, passphrase: "허브 암호" });
+			await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
 		});
 
 		it("처음 동기화할 때는 이 기기가 처음인지 묻는다", async () => {

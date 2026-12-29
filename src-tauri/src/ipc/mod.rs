@@ -273,6 +273,33 @@ async fn guard_task_transition(
     }
 }
 
+/// The tasks a conversation starts. Only these are shown to and steered by a remote peer.
+pub(crate) fn remote_task_visible(task_type: &str, scope_key: &str) -> bool {
+    matches!(
+        task_type,
+        "generate_v1" | "generate_action_v1" | "memory_extract_v1" | "memory_compress_v1" | "proactive_deliver_v1"
+    ) && scope_key.starts_with("story:")
+}
+
+/// Looks the task up on the host. Sync and other host tasks, and rooms the person may not see, stay closed.
+pub(crate) async fn remote_task_allowed(state: &AppState, task_id: &str) -> Result<(), IpcErrorV1> {
+    let forbidden = || phase1_commands::error("LINK_FORBIDDEN");
+    let engine = require_engine(state)?;
+    let task = engine
+        .get_task(task_id)
+        .await
+        .map_err(|err| map_and_track_degraded(state, err))?
+        .filter(|t| remote_task_visible(&t.task_type, &t.scope_key))
+        .ok_or_else(forbidden)?;
+    let store = state.store.get().ok_or_else(forbidden)?;
+    let id = task.id.clone();
+    if store.task_access(vec![task]).await.get(&id).is_some_and(|a| a.open) {
+        Ok(())
+    } else {
+        Err(forbidden())
+    }
+}
+
 #[tauri::command]
 #[specta::specta]
 pub async fn task_cancel_v1(state: State<'_, AppState>, task_id: String, expected_version: String) -> Result<CancelOutcomeV1, IpcErrorV1> {

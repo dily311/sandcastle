@@ -28,7 +28,7 @@ const OBJECT_TIMEOUT: Duration = Duration::from_secs(120);
 
 pub(super) struct LanMailbox {
     pub(super) path: PathBuf,
-    target: Arc<FolderTarget>,
+    pub(super) target: Arc<FolderTarget>,
     write_lock: Arc<Mutex<()>>,
 }
 
@@ -127,7 +127,63 @@ async fn get_object(Extension(mailbox): Extension<Arc<LanMailbox>>, Query(q): Qu
         .into_response())
 }
 
-async fn put_object(Extension(mailbox): Extension<Arc<LanMailbox>>, Query(q): Query<ObjectQuery>, headers: HeaderMap, body: Bytes) -> Result<Response> {
+/// What a paired app may change in the shared mailbox: the sync metadata only once, its own
+/// device manifest only, and shared pieces only by adding them. Clearing is the host's.
+enum Object<'a> {
+    Meta,
+    Device(&'a str),
+    Shared,
+}
+fn object(name: &str) -> Object<'_> {
+    if name == sync_core::target::META {
+        Object::Meta
+    } else if let Some(device) = name.strip_prefix("devices/").and_then(|n| n.strip_suffix(".scsync")) {
+        Object::Device(device)
+    } else {
+        Object::Shared
+    }
+}
+
+async fn claim_device(shared: &SharedHost, peer: &str, device: &str) -> Result<()> {
+    let db = lock_host(shared)?.db.clone();
+    let own = match db {
+        Some(db) => db
+            .execute_read(|tx| Ok(sync_core::config::Config::load(tx).ok().map(|c| c.device_id)))
+            .await
+            .map_err(|_| Error::Http(500))?,
+        None => None,
+    };
+    if own.as_deref() == Some(device) {
+        return Err(Error::Http(403));
+    }
+    let mut host = lock_host(shared)?;
+    let live: std::collections::HashSet<String> = host.state.peers.iter().map(|p| p.peer_id.clone()).collect();
+    match host.state.sync_devices.get(device) {
+        Some(owner) if owner == peer => return Ok(()),
+        Some(owner) if live.contains(owner) => return Err(Error::Http(403)),
+        _ => {}
+    }
+    if host.state.sync_devices.values().any(|owner| owner == peer) {
+        return Err(Error::Http(403));
+    }
+    let before = host.state.sync_devices.clone();
+    host.state.sync_devices.retain(|_, owner| live.contains(owner));
+    host.state.sync_devices.insert(device.to_owned(), peer.to_owned());
+    if let Err(e) = save(&host.dir, STATE_FILE, &host.state) {
+        host.state.sync_devices = before;
+        return Err(e);
+    }
+    Ok(())
+}
+
+async fn put_object(
+    State(shared): State<SharedHost>,
+    Extension(peer): Extension<PeerRecord>,
+    Extension(mailbox): Extension<Arc<LanMailbox>>,
+    Query(q): Query<ObjectQuery>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Result<Response> {
     let cap = sync_core::target::limit(&q.name).map_err(map_store_err)?;
     if body.len() > cap {
         return Err(Error::Http(413));
@@ -137,6 +193,18 @@ async fn put_object(Extension(mailbox): Extension<Arc<LanMailbox>>, Query(q): Qu
         Some(_) if server::single(&headers, "if-none-match") == Some("*") => true,
         Some(_) => return Err(Error::Http(400)),
     };
+    let shared_piece = match object(&q.name) {
+        Object::Meta if !if_none_match => return Err(Error::Http(403)),
+        Object::Meta => false,
+        Object::Device(device) => {
+            claim_device(&shared, &peer.peer_id, device).await?;
+            false
+        }
+        Object::Shared => !if_none_match,
+    };
+    if shared_piece {
+        return add_shared(&mailbox, q.name, body.to_vec()).await;
+    }
     let target = mailbox.target.clone();
     let write_lock = mailbox.write_lock.clone();
     let name = q.name;
@@ -165,8 +233,40 @@ async fn put_object(Extension(mailbox): Extension<Arc<LanMailbox>>, Query(q): Qu
     }
 }
 
-async fn delete_object(Extension(mailbox): Extension<Arc<LanMailbox>>, Query(q): Query<ObjectQuery>) -> Result<StatusCode> {
+/// Shared pieces are named by what they hold. One already there is kept, never replaced by other bytes.
+async fn add_shared(mailbox: &LanMailbox, name: String, data: Vec<u8>) -> Result<Response> {
+    let target = mailbox.target.clone();
+    let write_lock = mailbox.write_lock.clone();
+    let tag = tokio::task::spawn_blocking(move || {
+        let _guard = write_lock.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(tag) = target.put_bytes_if_absent_blocking(&name, &data)? {
+            return Ok(Some(tag));
+        }
+        if target.get_bytes_blocking(&name, data.len().saturating_add(1))? != data {
+            return Ok(None);
+        }
+        Ok(target.list_blocking(&name)?.into_iter().next().map(|e| e.version_tag))
+    })
+    .await
+    .map_err(|_| Error::Http(500))?
+    .map_err(map_store_err)?;
+    match tag {
+        Some(version_tag) => Ok(Json(LanSyncPutResponse { version_tag }).into_response()),
+        None => Ok(StatusCode::CONFLICT.into_response()),
+    }
+}
+
+async fn delete_object(
+    State(shared): State<SharedHost>,
+    Extension(peer): Extension<PeerRecord>,
+    Extension(mailbox): Extension<Arc<LanMailbox>>,
+    Query(q): Query<ObjectQuery>,
+) -> Result<StatusCode> {
     sync_core::target::limit(&q.name).map_err(map_store_err)?;
+    match object(&q.name) {
+        Object::Device(device) => claim_device(&shared, &peer.peer_id, device).await?,
+        Object::Meta | Object::Shared => return Err(Error::Http(403)),
+    }
     let target = mailbox.target.clone();
     let write_lock = mailbox.write_lock.clone();
     let name = q.name;
@@ -335,6 +435,9 @@ impl SyncTarget for LanPeerTarget {
 
     async fn delete(&self, name: &str) -> sync_core::Result<()> {
         sync_core::target::limit(name)?;
+        if name.starts_with("pieces/") || name.starts_with("blobs/") {
+            return Ok(());
+        }
         let resp = self
             .send(LIST_TIMEOUT, |c, base| c.delete(format!("{base}/object")).query(&[("name", name)]))
             .await?;
@@ -387,10 +490,15 @@ impl DeviceLinkManager {
         })
     }
 
+    /// The key is worked out again from the pinned host and the mailbox it serves now.
     pub(crate) async fn lan_peer_target(&self, host_id: &str, target_key: &str) -> Result<LanPeerTarget> {
+        let live = self.lan_sync_info(host_id).await?;
         let (host, token) = self.credentials(host_id).await?;
         if !check_transfer_access(host.role, PeerKind::App) {
             return Err(Error::Local("LINK_FORBIDDEN"));
+        }
+        if sync_core::config::lan_peer_key(&host.spki_sha256_hex, &live.mailbox_id) != target_key {
+            return Err(Error::Local("SYNC_CONFIG_CHANGED"));
         }
         let ips = network::addresses(&strings(&host.addresses))?;
         let client = client::pinned(decode_spki_hex(&host.spki_sha256_hex)?)?;

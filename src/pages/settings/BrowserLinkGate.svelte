@@ -55,9 +55,20 @@
 		return "Web Browser";
 	}
 
+	let submits = 0;
+	let polling: AbortController | null = null;
+
+	function stopPolling() {
+		polling?.abort();
+		polling = null;
+	}
+
 	async function startPair(code: string, pairingId?: string) {
 		const trimmedCode = code.trim();
 		if (!trimmedCode) return;
+		stopPolling();
+		const mine = ++submits;
+		pending = null;
 		stage = "submitting";
 		errorMessage = null;
 		try {
@@ -69,49 +80,71 @@
 				},
 				fetchImpl,
 			);
-			if (destroyed) return;
+			if (destroyed || mine !== submits) return;
 			pending = {
 				requestId: res.requestId,
 				pollSecret: res.pollSecret,
 				expiresAtMs: res.expiresAtMs,
 			};
 			stage = "waiting";
+			beginPolling(pending);
 		} catch (error) {
-			if (destroyed) return;
+			if (destroyed || mine !== submits) return;
 			errorMessage = explain(error);
 			stage = "form";
 		}
 	}
 
-	async function pollOnce() {
-		const current = pending;
-		if (!current || stage !== "waiting" || destroyed) return;
-		try {
-			const result = await pollBrowserPair(current.requestId, current.pollSecret, fetchImpl);
-			if (destroyed || pending?.requestId !== current.requestId) return;
+	/** One poll at a time: the next is asked for only after the last answered. */
+	function beginPolling(request: { requestId: string; pollSecret: string }) {
+		stopPolling();
+		const controller = new AbortController();
+		polling = controller;
+		const { signal } = controller;
+		const mine = submits;
+		const live = () => !signal.aborted && !destroyed && pending?.requestId === request.requestId;
+		let timer: ReturnType<typeof setTimeout> | undefined;
+		signal.addEventListener("abort", () => clearTimeout(timer));
+		const next = () => {
+			if (live()) timer = setTimeout(() => void pollOnce(), pollIntervalMs);
+		};
+		const pollOnce = async () => {
+			if (!live()) return;
+			let result;
+			try {
+				result = await pollBrowserPair(request.requestId, request.pollSecret, fetchImpl, signal);
+			} catch (error) {
+				if (!live()) return;
+				stopPolling();
+				errorMessage = explain(error);
+				pending = null;
+				stage = "form";
+				return;
+			}
+			if (!live()) return;
 			if (result.status === "approved" && result.csrfToken) {
+				stopPolling();
 				pending = null;
-				const bootstrap = await fetchBrowserBootstrap(fetchImpl);
-				if (destroyed) return;
-				await onAuthenticated({ bootstrap, csrfToken: result.csrfToken });
+				try {
+					const bootstrap = await fetchBrowserBootstrap(fetchImpl);
+					if (destroyed) return;
+					await onAuthenticated({ bootstrap, csrfToken: result.csrfToken });
+				} catch (error) {
+					if (destroyed || submits !== mine) return;
+					errorMessage = explain(error);
+					stage = "form";
+				}
 				return;
 			}
-			if (result.status === "rejected") {
+			if (result.status === "rejected" || result.status === "expired") {
+				stopPolling();
 				pending = null;
-				stage = "rejected";
+				stage = result.status;
 				return;
 			}
-			if (result.status === "expired") {
-				pending = null;
-				stage = "expired";
-				return;
-			}
-		} catch (error) {
-			if (destroyed) return;
-			errorMessage = explain(error);
-			pending = null;
-			stage = "form";
-		}
+			next();
+		};
+		next();
 	}
 
 	function handleSubmit(event: SubmitEvent) {
@@ -122,6 +155,8 @@
 	}
 
 	function resetForm() {
+		stopPolling();
+		submits++;
 		pending = null;
 		errorMessage = null;
 		stage = "form";
@@ -131,6 +166,7 @@
 		if (initialHashPair) void startPair(initialHashPair.code, initialHashPair.pairingId);
 		return () => {
 			destroyed = true;
+			stopPolling();
 		};
 	});
 
@@ -139,13 +175,7 @@
 		const tick = setInterval(() => {
 			nowMs = Date.now();
 		}, 1000);
-		const pollTimer = setInterval(() => {
-			void pollOnce();
-		}, pollIntervalMs);
-		return () => {
-			clearInterval(tick);
-			clearInterval(pollTimer);
-		};
+		return () => clearInterval(tick);
 	});
 </script>
 
