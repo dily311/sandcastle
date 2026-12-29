@@ -310,7 +310,7 @@ async fn wrong_browser_six_digit_codes_lock_only_the_short_code() {
     let f = Fixture::new().await;
     let (info, _, client) = f.pairing().await;
     let wrong = short_code_request(&wrong_short_code(&info));
-    for _ in 0..link_core::pairing::MAX_PAIRING_ATTEMPTS {
+    for _ in 0..link_core::pairing::MAX_SHORT_CODE_ATTEMPTS_PER_IP {
         checked(f.browser_post(&client, "browser/pair", &wrong), 401).await;
     }
     checked(f.browser_post(&client, "browser/pair", &short_code_request(&info.browser_code)), 429).await;
@@ -351,7 +351,16 @@ async fn updating_saved_host_addresses_keeps_pin_and_token_without_repairing() {
         port,
     };
 
+    let probe = |address: &'static str, port: u16| f.manager.probe_host_address(&saved.host_id, address, port);
+    assert_eq!(probe("127.0.0.1", f.port).await.unwrap().spki_sha256, saved.spki_sha256_hex);
+    assert!(probe("127.0.0.1", f.port + 1).await.is_err());
+    for (address, port) in [("evil.test", f.port), ("8.8.8.8", f.port), ("127.0.0.1", 0), ("", f.port)] {
+        assert!(probe(address, port).await.is_err(), "{address} {port}");
+    }
+    assert_eq!(read::<Clients>(f.dir.path(), CLIENTS_FILE).unwrap().hosts[0].port, before.hosts[0].port);
+
     let stale = f.manager.update_host_addresses(update(&["10.255.255.1"], Some(f.port + 1))).await.unwrap();
+    assert!(probe("127.0.0.1", f.port + 1).await.is_err(), "a probe never falls back to the saved addresses");
     assert_eq!((stale.addresses.as_slice(), stale.port), (["10.255.255.1".to_owned()].as_slice(), f.port + 1));
     assert!(f.manager.ping_saved_host(&saved.host_id).await.is_err());
 

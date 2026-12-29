@@ -26,6 +26,8 @@ pub(super) struct Pending {
     pub(super) expires: i64,
     used: AtomicBool,
     incoming: Option<Vec<SecretEntry>>,
+    /// The profiles a download asked keys for, so asking again after a lost connection finds this one.
+    asked: Vec<String>,
 }
 
 impl Pending {
@@ -186,11 +188,23 @@ impl Session {
         }
     }
 
-    fn queue(&self, entries: Vec<Snapshot>, incoming: Option<Vec<SecretEntry>>) -> Result<SecretsGrantSummary> {
+    fn queue(&self, entries: Vec<Snapshot>, incoming: Option<Vec<SecretEntry>>, mut asked: Vec<String>) -> Result<SecretsGrantSummary> {
         self.expire_pending(now());
+        asked.sort();
+        asked.dedup();
         let mut p = self.state();
-        if p.stage != Stage::Committed || *self.stop.borrow() || p.pending.is_some() {
+        if p.stage != Stage::Committed || *self.stop.borrow() {
             return Err(CONFLICT);
+        }
+        if let Some(v) = &p.pending {
+            let same = incoming.is_none() && v.incoming.is_none() && v.asked == asked && !v.used.load(Ordering::Acquire);
+            if !same {
+                return Err(CONFLICT);
+            }
+            return Ok(SecretsGrantSummary {
+                grant_id: v.id.clone(),
+                session_id: self.id.to_string(),
+            });
         }
         let id = Uuid::new_v4().to_string();
         let (stage, ttl) = if incoming.is_some() {
@@ -205,6 +219,7 @@ impl Session {
             expires: now() + ttl,
             used: AtomicBool::new(false),
             incoming,
+            asked,
         });
         Ok(SecretsGrantSummary {
             grant_id: id,
@@ -311,6 +326,7 @@ impl Transfers {
             return Err(CONFLICT);
         }
         validate_ids(req.profile_ids.iter().map(String::as_str))?;
+        let asked = req.profile_ids.clone();
         let store = self.store.operation().await;
         let entries = store
             .db
@@ -329,7 +345,7 @@ impl Transfers {
                 Ok(list)
             })
             .await?;
-        s.queue(entries, None)
+        s.queue(entries, None, asked)
     }
 
     pub(super) async fn upload_keys(&self, peer: &PeerRecord, body: SecretsUploadBody) -> Result<SecretsGrantSummary> {
@@ -346,7 +362,7 @@ impl Transfers {
                 Ok((list, body.entries))
             })
             .await?;
-        s.queue(list, Some(entries))
+        s.queue(list, Some(entries), Vec::new())
     }
 
     fn grant(&self, id: &str) -> Result<Arc<Session>> {

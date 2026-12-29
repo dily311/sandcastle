@@ -257,6 +257,8 @@ export const commands = {
 	deviceLinkPairManualV1: (input: LinkManualPairV1, options?: InvokeOptions) => __TAURI_INVOKE<LinkRemoteHostV1>("device_link_pair_manual_v1", { input }, options),
 	deviceLinkForgetHostV1: (hostId: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("device_link_forget_host_v1", { hostId }, options),
 	deviceLinkPingHostV1: (hostId: string, options?: InvokeOptions) => __TAURI_INVOKE<LinkPingV1>("device_link_ping_host_v1", { hostId }, options),
+	/**  Asks the saved host's pinned identity at one address and port only, before that place is saved. */
+	deviceLinkProbeHostAddressV1: (hostId: string, address: string, port: number, options?: InvokeOptions) => __TAURI_INVOKE<LinkPingV1>("device_link_probe_host_address_v1", { hostId, address, port }, options),
 	deviceLinkUpdateHostAddressesV1: (input: LinkUpdateHostAddressesV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<LinkRemoteHostV1>("device_link_update_host_addresses_v1", { input }, options),
 	deviceLinkTransferStatusV1: (options?: InvokeOptions) => __TAURI_INVOKE<LinkTransferV1_Serialize[]>("device_link_transfer_status_v1", undefined, options),
 	deviceLinkStartDownloadTransferV1: (input: LinkDownloadV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<string>("device_link_start_download_transfer_v1", { input }, options),

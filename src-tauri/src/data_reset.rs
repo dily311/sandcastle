@@ -40,11 +40,13 @@ pub enum Outcome {
 /// Keyring slots a restore unlinked from their profiles. Kept until erased, so a reset still finds them.
 pub(crate) const ORPHANED_FILE: &str = "orphaned_secret_refs.json";
 
-fn noted_orphans(dir: &Path) -> Vec<String> {
-    fs::read(dir.join(ORPHANED_FILE))
-        .ok()
-        .and_then(|raw| serde_json::from_slice::<Vec<String>>(&raw).ok())
-        .unwrap_or_default()
+/// None noted is an empty list. One that cannot be read is an error, so its slots are never written over.
+fn noted_orphans(dir: &Path) -> io::Result<Vec<String>> {
+    match fs::read(dir.join(ORPHANED_FILE)) {
+        Ok(raw) => serde_json::from_slice(&raw).map_err(io::Error::from),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(Vec::new()),
+        Err(e) => Err(e),
+    }
 }
 
 fn write_orphans(dir: &Path, refs: &[String]) -> io::Result<()> {
@@ -61,7 +63,7 @@ fn write_orphans(dir: &Path, refs: &[String]) -> io::Result<()> {
 
 /// Before a restore: every slot it might unlink.
 pub(crate) fn note_orphans(dir: &Path, refs: impl IntoIterator<Item = String>) -> io::Result<()> {
-    let mut all = noted_orphans(dir);
+    let mut all = noted_orphans(dir)?;
     all.extend(refs.into_iter().filter(|r| uuid::Uuid::parse_str(r).is_ok()));
     all.sort();
     all.dedup();
@@ -71,7 +73,7 @@ pub(crate) fn note_orphans(dir: &Path, refs: impl IntoIterator<Item = String>) -
 /// After it: erases the noted slots no profile uses any more. The ones that fail stay noted.
 pub(crate) fn erase_orphans(dir: &Path, secrets: &dyn SecretStore, in_use: &std::collections::HashSet<String>) -> io::Result<Vec<String>> {
     let (mut erased, mut left) = (Vec::new(), Vec::new());
-    for key in noted_orphans(dir) {
+    for key in noted_orphans(dir)? {
         if in_use.contains(&key) {
             continue;
         }
@@ -180,7 +182,10 @@ pub fn run_pending(dir: &Path, secrets: &dyn SecretStore) -> io::Result<Outcome>
         refs.extend(request.secret_refs.unwrap_or_default());
         refs.extend(request.link_refs);
     }
-    refs.extend(noted_orphans(dir));
+    let noted = noted_orphans(dir);
+    let unread_orphans = noted.is_err();
+    all_secrets_erased &= !unread_orphans;
+    refs.extend(noted.unwrap_or_default());
     // Keys saved after the request was made are erased too.
     match secret_refs(dir) {
         Ok(live) => refs.extend(live),
@@ -190,11 +195,17 @@ pub fn run_pending(dir: &Path, secrets: &dyn SecretStore) -> io::Result<Outcome>
     refs.dedup();
     let left: Vec<String> = refs.into_iter().filter(|key| secrets.set(key, None).is_err()).collect();
     all_secrets_erased &= left.is_empty();
+    let orphans = dir.join(ORPHANED_FILE);
     for target in owned_files(dir)? {
-        retry(|| remove(&target))?;
+        if !(unread_orphans && target == orphans) {
+            retry(|| remove(&target))?;
+        }
     }
     // Slots that could not be erased stay noted, so the next restore or reset tries them again.
-    write_orphans(dir, &left)?;
+    // A note that could not be read is kept as it is rather than written over.
+    if !unread_orphans {
+        write_orphans(dir, &left)?;
+    }
     retry(|| fs::remove_file(&path))?;
     Ok(Outcome::Erased { all_secrets_erased })
 }
@@ -427,8 +438,22 @@ mod tests {
         assert_eq!(done, Outcome::Erased { all_secrets_erased: false });
         assert!(!secrets.has("key-a").unwrap() && !secrets.has("key-late").unwrap());
         assert!(secrets.has("key-stuck").unwrap());
-        assert_eq!(noted_orphans(dir.path()), ["key-stuck"]);
+        assert_eq!(noted_orphans(dir.path()).unwrap(), ["key-stuck"]);
         assert!(!dir.path().join("story.db").exists());
+    }
+
+    #[test]
+    fn an_unreadable_orphan_note_is_kept_not_written_over_or_deleted() {
+        let dir = tempfile::tempdir().unwrap();
+        let secrets = InMemorySecretStore::default();
+        let note = dir.path().join(ORPHANED_FILE);
+        fs::write(&note, "{not json").unwrap();
+        assert!(note_orphans(dir.path(), [uuid::Uuid::new_v4().to_string()]).is_err());
+        assert!(erase_orphans(dir.path(), &secrets, &Default::default()).is_err());
+        request(dir.path()).unwrap();
+        assert_eq!(run_pending(dir.path(), &secrets).unwrap(), Outcome::Erased { all_secrets_erased: false });
+        assert_eq!(fs::read_to_string(&note).unwrap(), "{not json");
+        assert!(!marker(dir.path()).exists());
     }
 
     #[test]

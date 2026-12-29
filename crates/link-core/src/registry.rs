@@ -209,6 +209,7 @@ macro_rules! link_commands {
             device_link_pair_manual_v1: HostOnly blocked(state, input) None,
             device_link_forget_host_v1: HostOnly blocked(state, hostId) None,
             device_link_ping_host_v1: HostOnly blocked(state, hostId) None,
+            device_link_probe_host_address_v1: HostOnly blocked(state, hostId, address, port) None,
             device_link_update_host_addresses_v1: HostOnly blocked(state, input) None,
             device_link_transfer_status_v1: HostOnly blocked(state) None,
             device_link_start_download_transfer_v1: HostOnly blocked(state, input) None,

@@ -144,14 +144,16 @@ fn object(name: &str) -> Object {
     }
 }
 
-/// Device IDs name files, and Windows folders ignore letter case, so ownership does too.
+/// Device IDs name files, and Windows folders ignore letter case while Android's do not, so a
+/// manifest is only ever named in lower case: its file and its owner are then one and the same.
 /// A peer only ever takes a manifest nobody holds that is not there yet, and only by writing it.
 async fn claim_device(shared: &SharedHost, mailbox: &LanMailbox, peer: &str, name: &str, writing: bool) -> Result<()> {
     let device = name
         .strip_prefix("devices/")
         .and_then(|n| n.strip_suffix(".scsync"))
+        .filter(|id| !id.bytes().any(|b| b.is_ascii_uppercase()))
         .ok_or(Error::Http(403))?
-        .to_ascii_lowercase();
+        .to_owned();
     let target = mailbox.target.clone();
     let probe = name.to_owned();
     let present = tokio::task::spawn_blocking(move || target.has_device_blocking(&probe))
@@ -171,17 +173,18 @@ async fn claim_device(shared: &SharedHost, mailbox: &LanMailbox, peer: &str, nam
     }
     let mut host = lock_host(shared)?;
     let live: std::collections::HashSet<String> = host.state.peers.iter().map(|p| p.peer_id.clone()).collect();
-    let owner = host
+    let owners: std::collections::BTreeSet<&String> = host
         .state
         .sync_devices
         .iter()
-        .find(|(id, owner)| id.eq_ignore_ascii_case(&device) && live.contains(*owner))
-        .map(|(_, owner)| owner.clone());
-    match owner {
-        Some(owner) if owner == peer => return Ok(()),
-        Some(_) => return Err(Error::Http(403)),
-        None if !writing || present => return Err(Error::Http(403)),
-        None => {}
+        .filter(|(id, owner)| id.eq_ignore_ascii_case(&device) && live.contains(*owner))
+        .map(|(_, owner)| owner)
+        .collect();
+    match owners.into_iter().collect::<Vec<_>>()[..] {
+        [owner] if owner == peer => return Ok(()),
+        [_, ..] => return Err(Error::Http(403)),
+        [] if !writing || present => return Err(Error::Http(403)),
+        [] => {}
     }
     if host.state.sync_devices.values().any(|owner| owner == peer) {
         return Err(Error::Http(403));

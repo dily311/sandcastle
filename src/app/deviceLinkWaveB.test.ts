@@ -226,4 +226,24 @@ describe("늦게 온 응답이 새 이야기·인물을 덮지 않는다 (P1-6)"
 		await first;
 		expect(app.people.every(p => p.name.endsWith(" 새"))).toBe(true);
 	});
+
+	it("복원 전에 물은 인물 목록이 복원 뒤에 와도 버린다", async () => {
+		const base = createMockTransport();
+		const { transport, send } = withStoryEvents(base, true);
+		const app = createApp(transport);
+		await app.load();
+		const people = await base.commands.storyListPeopleV1(false);
+		expect(people.length).toBeGreaterThan(0);
+		const slow = later<typeof people>();
+		vi.spyOn(base.commands, "storyListPeopleV1")
+			.mockImplementationOnce(() => slow.promise)
+			.mockResolvedValueOnce(people.map(p => ({ ...p, name: `${p.name} 복원` })));
+		const first = app.changeHost(async () => {});
+		send({ kind: "restoreChanged", visibilityEpoch: "2", restoreGeneration: "2" });
+		await waitFor(() => expect(app.people.every(p => p.name.endsWith(" 복원"))).toBe(true));
+		slow.resolve(people.map(p => ({ ...p, name: `${p.name} 옛` })));
+		await first;
+		expect(app.people.every(p => p.name.endsWith(" 복원"))).toBe(true);
+		app.destroy();
+	});
 });

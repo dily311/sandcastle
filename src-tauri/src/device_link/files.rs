@@ -56,6 +56,17 @@ impl Files {
         }
         Ok(())
     }
+    /// What an output file may still grow by: the least room left for it, this peer and all peers.
+    pub(super) fn room(&self, id: &str) -> Reply<u64> {
+        let entries = self.entries.lock().map_err(|_| denied())?;
+        let file = entries.get(id).map_or(0, |e| e.bytes);
+        let peer: u64 = entries.values().map(|e| e.bytes).sum();
+        let all = self.all.load(SeqCst);
+        Ok(FILE_BYTES
+            .saturating_sub(file)
+            .min(PEER_BYTES.saturating_sub(peer))
+            .min(ALL_BYTES.saturating_sub(all)))
+    }
     fn release(&self, n: u64) {
         let _ = self.all.try_update(SeqCst, SeqCst, |v| Some(v.saturating_sub(n)));
     }
@@ -277,6 +288,8 @@ fn output_files_and_partial_writes_count_what_is_on_disk() {
 
     let big = files.call("file_out_v1", serde_json::json!({"fileName":"huge.zip"})).unwrap();
     let big = big.as_str().unwrap().to_owned();
+    assert_eq!(files.room(&big).unwrap(), FILE_BYTES);
+    assert_eq!(files.room(&out).unwrap(), FILE_BYTES - 4096);
     let huge = files.resolve(&big, true).unwrap();
     fs::File::create(&huge).unwrap().set_len(FILE_BYTES + 1).unwrap();
     assert_eq!(files.settle_output(&big).unwrap_err().code, "LINK_FILE_QUOTA");

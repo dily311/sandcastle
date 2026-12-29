@@ -206,6 +206,7 @@ export const linkCommandTable = {
 	deviceLinkPairManualV1: { cmd: "device_link_pair_manual_v1", args: ["input"], policy: "host_only" },
 	deviceLinkForgetHostV1: { cmd: "device_link_forget_host_v1", args: ["hostId"], policy: "host_only" },
 	deviceLinkPingHostV1: { cmd: "device_link_ping_host_v1", args: ["hostId"], policy: "host_only" },
+	deviceLinkProbeHostAddressV1: { cmd: "device_link_probe_host_address_v1", args: ["hostId", "address", "port"], policy: "host_only" },
 	deviceLinkUpdateHostAddressesV1: { cmd: "device_link_update_host_addresses_v1", args: ["input"], policy: "host_only" },
 	deviceLinkTransferStatusV1: { cmd: "device_link_transfer_status_v1", args: [], policy: "host_only" },
 	deviceLinkStartDownloadTransferV1: { cmd: "device_link_start_download_transfer_v1", args: ["input"], policy: "host_only" },

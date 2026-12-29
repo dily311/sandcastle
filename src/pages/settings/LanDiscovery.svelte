@@ -51,24 +51,31 @@
 		}
 	}
 
-	/** What mDNS suggests is kept only once the pinned host answers there; otherwise the saved host is put back. */
+	/** What mDNS suggests is saved only where the pinned host itself answers; the saved place is never touched first. */
 	async function apply(item: LinkDiscoveredHostV1, host: LinkRemoteHostV1) {
 		if (applying) return;
 		applying = host.hostId;
-		const moved = item.port !== host.port;
 		try {
+			const answered: string[] = [];
+			let silence: unknown = null;
+			for (const address of item.addresses) {
+				try {
+					await commands.deviceLinkProbeHostAddressV1(host.hostId, address, item.port);
+					answered.push(address);
+				} catch (error) {
+					silence ??= error;
+				}
+			}
+			if (!answered.length) {
+				showError(t("link.addressesRolledBack", { name: host.hostName }), silence);
+				return;
+			}
 			const updated = await commands.deviceLinkUpdateHostAddressesV1({
 				hostId: host.hostId,
-				addresses: mergeLanAddresses(host.addresses, item.addresses),
-				port: moved ? item.port : null,
+				addresses: mergeLanAddresses(host.addresses, answered),
+				port: item.port !== host.port ? item.port : null,
 			});
-			try {
-				await commands.deviceLinkPingHostV1(updated.hostId);
-				showInfo(t("link.addressesVerified", { name: updated.hostName }));
-			} catch (error) {
-				await commands.deviceLinkUpdateHostAddressesV1({ hostId: host.hostId, addresses: host.addresses, port: moved ? host.port : null }).catch(() => undefined);
-				showError(t("link.addressesRolledBack", { name: updated.hostName }), error);
-			}
+			showInfo(t("link.addressesVerified", { name: updated.hostName }));
 			await onapplied();
 		} catch (error) {
 			showError(t("error.save"), error);

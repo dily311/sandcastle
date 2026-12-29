@@ -438,7 +438,7 @@ describe("DeviceLinkSection & PairDialog", () => {
 			{ hostName: "Living Room", addresses: ["192.168.0.88"], port: 48400, spkiPrefix: "cd".repeat(8) },
 		]);
 		const update = vi.spyOn(transport.commands, "deviceLinkUpdateHostAddressesV1").mockResolvedValue({ ...saved, addresses: ["192.168.0.50", "192.168.0.77"] });
-		const ping = vi.spyOn(transport.commands, "deviceLinkPingHostV1").mockResolvedValue({ hostName: "Studio PC", role: "manage" } as never);
+		const probe = vi.spyOn(transport.commands, "deviceLinkProbeHostAddressV1").mockResolvedValue({ hostName: "Studio PC", role: "manage" } as never);
 
 		const discover = within(main.getByRole("region", { name: "같은 Wi-Fi에서 찾기" }));
 		await fireEvent.click(discover.getByRole("button", { name: "찾기" }));
@@ -448,7 +448,8 @@ describe("DeviceLinkSection & PairDialog", () => {
 		await waitFor(() =>
 			expect(update).toHaveBeenCalledWith({ hostId: "host-1", addresses: ["192.168.0.50", "192.168.0.77"], port: null }),
 		);
-		await waitFor(() => expect(ping).toHaveBeenCalledWith("host-1"));
+		expect(probe).toHaveBeenCalledWith("host-1", "192.168.0.77", 48210);
+		expect(probe.mock.invocationCallOrder[0]).toBeLessThan(update.mock.invocationCallOrder[0]);
 		await waitFor(() => expect(toasts.some(toast => toast.text.includes("고정된 보안 연결로 닿았습니다"))).toBe(true));
 
 		const living = within(discover.getByText("Living Room").closest("li")!);
@@ -457,7 +458,7 @@ describe("DeviceLinkSection & PairDialog", () => {
 		expect(main.getAllByLabelText("포트")[0]).toHaveValue(48400);
 	});
 
-	it("puts a saved host back when it does not answer at the address mDNS suggested (P1-12)", async () => {
+	it("asks the pinned host at the suggested address and port first and saves nothing when it does not answer (P1-12)", async () => {
 		const saved = {
 			hostId: "host-1",
 			hostName: "Studio PC",
@@ -469,18 +470,49 @@ describe("DeviceLinkSection & PairDialog", () => {
 			lastConnectedMs: String(Date.now()),
 		};
 		const { main, transport } = await openDeviceLink(makeStatus({ hosts: [saved] }));
-		vi.spyOn(transport.commands, "deviceLinkDiscoverLanV1").mockResolvedValue([{ hostName: "Studio PC", addresses: ["192.168.0.66"], port: 49999, spkiPrefix: "ab".repeat(8) }]);
-		const update = vi.spyOn(transport.commands, "deviceLinkUpdateHostAddressesV1").mockImplementation(async input => ({ ...saved, addresses: input.addresses, port: input.port ?? saved.port }));
-		vi.spyOn(transport.commands, "deviceLinkPingHostV1").mockRejectedValue({ code: "LINK_UNREACHABLE", message: "", retryable: true });
+		vi.spyOn(transport.commands, "deviceLinkDiscoverLanV1").mockResolvedValue([{ hostName: "Studio PC", addresses: ["192.168.0.66", "192.168.0.67"], port: 49999, spkiPrefix: "ab".repeat(8) }]);
+		const update = vi.spyOn(transport.commands, "deviceLinkUpdateHostAddressesV1");
+		const ping = vi.spyOn(transport.commands, "deviceLinkPingHostV1");
+		const probe = vi.spyOn(transport.commands, "deviceLinkProbeHostAddressV1").mockRejectedValue({ code: "LINK_UNREACHABLE", message: "", retryable: true });
 
 		const discover = within(main.getByRole("region", { name: "같은 Wi-Fi에서 찾기" }));
 		await fireEvent.click(discover.getByRole("button", { name: "찾기" }));
 		const studio = within((await discover.findByText("Studio PC")).closest("li")!);
 		await fireEvent.click(studio.getByRole("button", { name: "이 IP 적용" }));
-		await waitFor(() => expect(update).toHaveBeenCalledTimes(2));
-		expect(update.mock.calls[0][0]).toEqual({ hostId: "host-1", addresses: ["192.168.0.50", "192.168.0.66"], port: 49999 });
-		expect(update.mock.calls[1][0]).toEqual({ hostId: "host-1", addresses: ["192.168.0.50"], port: 48210 });
 		await waitFor(() => expect(toasts.some(toast => toast.text.includes("저장된 주소를 그대로 두었습니다"))).toBe(true));
+		expect(probe.mock.calls).toEqual([
+			["host-1", "192.168.0.66", 49999],
+			["host-1", "192.168.0.67", 49999],
+		]);
+		expect(update).not.toHaveBeenCalled();
+		expect(ping).not.toHaveBeenCalled();
+	});
+
+	it("saves only the suggested addresses where the pinned host answered (P1-12)", async () => {
+		const saved = {
+			hostId: "host-1",
+			hostName: "Studio PC",
+			addresses: ["192.168.0.50"],
+			port: 48210,
+			spkiSha256Hex: "ab".repeat(32),
+			role: "manage" as const,
+			pairedAtMs: String(Date.now()),
+			lastConnectedMs: String(Date.now()),
+		};
+		const { main, transport } = await openDeviceLink(makeStatus({ hosts: [saved] }));
+		vi.spyOn(transport.commands, "deviceLinkDiscoverLanV1").mockResolvedValue([{ hostName: "Studio PC", addresses: ["192.168.0.66", "192.168.0.67"], port: 49999, spkiPrefix: "ab".repeat(8) }]);
+		const update = vi.spyOn(transport.commands, "deviceLinkUpdateHostAddressesV1").mockImplementation(async input => ({ ...saved, addresses: input.addresses, port: input.port ?? saved.port }));
+		vi.spyOn(transport.commands, "deviceLinkProbeHostAddressV1").mockImplementation(async (_, address) => {
+			if (address === "192.168.0.66") throw { code: "LINK_UNREACHABLE", message: "", retryable: true };
+			return { hostName: "Studio PC", role: "manage" } as never;
+		});
+
+		const discover = within(main.getByRole("region", { name: "같은 Wi-Fi에서 찾기" }));
+		await fireEvent.click(discover.getByRole("button", { name: "찾기" }));
+		const studio = within((await discover.findByText("Studio PC")).closest("li")!);
+		await fireEvent.click(studio.getByRole("button", { name: "이 IP 적용" }));
+		await waitFor(() => expect(update).toHaveBeenCalledTimes(1));
+		expect(update.mock.calls[0][0]).toEqual({ hostId: "host-1", addresses: ["192.168.0.50", "192.168.0.67"], port: 49999 });
 	});
 
 	it("makes this PC the LAN sync hub by pointing sync at the Device Link mailbox", async () => {

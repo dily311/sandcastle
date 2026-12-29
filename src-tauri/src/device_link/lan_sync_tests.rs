@@ -424,7 +424,7 @@ async fn lan_sync_endpoints_reject_browser_cookies_chat_role_and_revoked_peers()
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn device_manifests_belong_to_one_peer_in_any_letter_case_and_only_by_writing_a_new_one() {
+async fn device_manifests_are_lower_case_belong_to_one_peer_and_only_by_writing_a_new_one() {
     let host = SyncDevice::new().await;
     let port = host.start_host(LinkRoleV1::Manage).await;
     let mut peers = Vec::new();
@@ -442,8 +442,11 @@ async fn device_manifests_belong_to_one_peer_in_any_letter_case_and_only_by_writ
     let code = |r: reqwest::Result<reqwest::Response>| r.unwrap().status().as_u16();
 
     assert_eq!(code(delete(0, "devices/fresh.scsync").await), 403);
-    assert_eq!(code(put(0, "devices/Phone-A.scsync").await), 200);
-    assert_eq!(code(put(0, "devices/PHONE-A.scsync").await), 200);
+    assert_eq!(code(put(0, "devices/Phone-A.scsync").await), 403);
+    assert_eq!(code(put(0, "devices/phone-a.scsync").await), 200);
+    assert_eq!(code(put(0, "devices/phone-a.scsync").await), 200);
+    assert_eq!(code(put(0, "devices/PHONE-A.scsync").await), 403);
+    assert_eq!(code(delete(0, "devices/PHONE-A.scsync").await), 403);
     assert_eq!(code(put(1, "devices/phone-a.scsync").await), 403);
     assert_eq!(code(delete(1, "devices/phone-A.scsync").await), 403);
     assert_eq!(code(delete(0, "devices/fresh.scsync").await), 403);
@@ -459,5 +462,22 @@ async fn device_manifests_belong_to_one_peer_in_any_letter_case_and_only_by_writ
     assert!(!shared.has_device_blocking("devices/phone-a.scsync").unwrap());
     let owners = host.manager.control().await.unwrap().host().unwrap().state.sync_devices.clone();
     assert_eq!(owners.keys().collect::<Vec<_>>(), ["phone-a"]);
+    let names = shared.list_blocking("devices/").unwrap().into_iter().map(|e| e.name).collect::<Vec<_>>();
+    assert_eq!(names, ["devices/left-behind.scsync"]);
+
+    {
+        let control = host.manager.control().await.unwrap();
+        let mut runtime = control.host().unwrap();
+        let ids: Vec<String> = runtime.state.peers.iter().map(|p| p.peer_id.clone()).collect();
+        runtime.state.sync_devices.clear();
+        runtime.state.sync_devices.insert("twin".into(), ids[0].clone());
+        runtime.state.sync_devices.insert("TWIN".into(), ids[1].clone());
+    }
+    shared.put_bytes_blocking("devices/twin.scsync", b"{}").unwrap();
+    for i in 0..2 {
+        assert_eq!(code(put(i, "devices/twin.scsync").await), 403);
+        assert_eq!(code(delete(i, "devices/twin.scsync").await), 403);
+    }
+    assert!(shared.has_device_blocking("devices/twin.scsync").unwrap());
     host.manager.shutdown().await;
 }

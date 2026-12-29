@@ -194,14 +194,29 @@ impl DeviceLinkManager {
         Ok((host, token))
     }
 
-    pub(crate) async fn ping_saved_host(&self, id: &str) -> Result<LinkPingV1> {
-        let (host, token) = self.credentials(id).await?;
-        let ips = network::addresses(&strings(&host.addresses))?;
+    async fn ping_at(host: &SavedRemoteHost, token: &str, ips: &[IpAddr], port: u16) -> Result<LinkPingV1> {
         let client = pinned(decode_spki_hex(&host.spki_sha256_hex)?)?;
-        let (_, ping): (_, LinkPingV1) = request(&ips, host.port, |url| client.get(format!("{url}/ping")).bearer_auth(&token)).await?;
+        let (_, ping): (_, LinkPingV1) = request(ips, port, |url| client.get(format!("{url}/ping")).bearer_auth(token)).await?;
         if ping.spki_sha256 != host.spki_sha256_hex || ping.peer_kind != LinkPeerKindV1::App || ping.role != host.role.into() {
             return Err(INVALID);
         }
+        Ok(ping)
+    }
+
+    /// Whether the saved host answers at this one address and port. The saved addresses are not tried.
+    pub(crate) async fn probe_host_address(&self, id: &str, address: &str, port: u16) -> Result<LinkPingV1> {
+        let ips = network::saved_host_addresses(&[address.to_owned()])?;
+        if ips.len() != 1 || port == 0 {
+            return Err(Error::Local("LINK_INVALID_INPUT"));
+        }
+        let (host, token) = self.credentials(id).await?;
+        Self::ping_at(&host, &token, &ips, port).await
+    }
+
+    pub(crate) async fn ping_saved_host(&self, id: &str) -> Result<LinkPingV1> {
+        let (host, token) = self.credentials(id).await?;
+        let ips = network::addresses(&strings(&host.addresses))?;
+        let ping = Self::ping_at(&host, &token, &ips, host.port).await?;
         let _guard = self.control().await?;
         let mut clients: Clients = read(&self.dir, CLIENTS_FILE)?;
         let current = clients.hosts.iter_mut().find(|h| h.host_id == id).ok_or(Error::Local("LINK_HOST_NOT_FOUND"))?;

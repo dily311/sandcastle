@@ -2613,6 +2613,31 @@ describe("앱 뼈대", () => {
 			await waitFor(() => expect(purge).toHaveBeenCalledWith({ scope: "items", items: [{ entityKind: "person", id: "person" }] }, "1", "1"));
 		});
 
+		it("영구 삭제 확인창은 복원 세대가 바뀌면 닫히고 새 세대로 삭제하지 않는다", async () => {
+			let generation = "1";
+			let restored!: () => void;
+			let things = ["story", "person"].map(kind => ({ entityKind: kind as "story" | "person", id: kind, label: kind === "story" ? "지운 이야기" : "지운 인물", deletedAtMs: "1", purgeAfterMs: "2", expired: false }));
+			const { transport, press } = await open("#/settings/data", ({ commands }) => {
+				const read = commands.storyListV1.bind(commands);
+				vi.spyOn(commands, "storyListV1").mockImplementation(async deleted => (await read(deleted)).map(s => ({ ...s, restoreGeneration: generation })));
+				vi.spyOn(commands, "trashListV1").mockImplementation(async () => things);
+				vi.spyOn(commands, "trashRestoreV1").mockImplementation((_, id) => new Promise(done => (restored = () => ((things = things.filter(x => x.id !== id)), done(null)))));
+			});
+			const purge = vi.spyOn(transport.commands, "trashPurgeV1").mockResolvedValue({ purgedStories: 0, purgedPeople: 1, purgedLibraryItems: 0, scrubbedReferencedPeople: 0, skipped: 0 });
+			await press("휴지통 관리");
+			await screen.findByText("지운 이야기");
+			await press("지운 이야기 복원");
+			await waitFor(() => expect(restored).toBeTypeOf("function"));
+			await press("지운 인물 영구 삭제");
+			const dialog = await screen.findByRole("dialog");
+			const confirm = within(dialog).getByRole("button", { name: "삭제" });
+			generation = "2";
+			restored();
+			await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+			await fireEvent.click(confirm);
+			expect(purge).not.toHaveBeenCalled();
+		});
+
 		it("갈라진 이야기에서 이 기기 것은 원래 자리가 아니라 가지에 있을 수 있다", async () => {
 			for (const originalIsTheirs of [false, true]) {
 				const { transport, press } = await open("#/settings/sync", ({ commands }) => {

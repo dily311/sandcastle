@@ -93,6 +93,14 @@ pub async fn device_link_ping_host_v1(state: State<'_, AppState>, host_id: Strin
     state.device_link.ping_saved_host(&host_id).await.map_err(Into::into)
 }
 
+/// Asks the saved host's pinned identity at one address and port only, before that place is saved.
+#[tauri::command]
+#[specta::specta]
+pub async fn device_link_probe_host_address_v1(state: State<'_, AppState>, host_id: String, address: String, port: u16) -> Result<LinkPingV1, IpcErrorV1> {
+    ready(&state)?;
+    state.device_link.probe_host_address(&host_id, &address, port).await.map_err(Into::into)
+}
+
 #[tauri::command]
 #[specta::specta]
 pub async fn device_link_transfer_status_v1(state: State<'_, AppState>) -> Result<Vec<LinkTransferV1>, IpcErrorV1> {

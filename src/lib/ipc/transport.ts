@@ -349,6 +349,7 @@ export function createMockTransport(initial: MockFixtures = {}) {
 		deviceLinkPairManualV1: linkUnavailable,
 		deviceLinkForgetHostV1: linkUnavailable,
 		deviceLinkPingHostV1: linkUnavailable,
+		deviceLinkProbeHostAddressV1: linkUnavailable,
 		deviceLinkTransferStatusV1: async () => [],
 		deviceLinkStartDownloadTransferV1: linkUnavailable,
 		deviceLinkStartUploadTransferV1: linkUnavailable,

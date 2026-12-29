@@ -146,15 +146,29 @@ export function createApp(transport: TaskTransport) {
 			tasks.advanceVisibilityEpoch(epoch);
 		}
 		const generation = seen.restoreGeneration;
+		let restored = false;
 		if (generation && (restoreGeneration === null || BigInt(generation) > BigInt(restoreGeneration))) {
-			changed ||= restoreGeneration !== null;
+			restored = restoreGeneration !== null;
+			changed ||= restored;
 			restoreGeneration = generation;
 		}
 		if (changed) {
 			turnOver();
 			void readStories();
 		}
+		if (restored) void readPeople();
 		return changed;
+	}
+	/** People as they are after the newest restore; an answer read before it is dropped. */
+	async function readPeople() {
+		const asked = ++peopleRead;
+		const generation = restoreGeneration;
+		try {
+			const read = await commands.storyListPeopleV1(false);
+			if (!disposed && asked === peopleRead && generation === restoreGeneration) people = read;
+		} catch {
+			// What is shown stays until the next read.
+		}
 	}
 	/** Stories as the engine shows them to the persona now. */
 	async function readStories() {

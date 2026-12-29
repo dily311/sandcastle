@@ -21,6 +21,8 @@ pub const MAX_PEERS: usize = 8;
 pub const PAIRING_TTL_MS: i64 = 3 * 60 * 1000;
 pub const BROWSER_APPROVAL_TTL_MS: i64 = 2 * 60 * 1000;
 pub const MAX_PAIRING_ATTEMPTS: u8 = 5;
+/// Tries at the 6-digit browser code from one address, so no one device spends the whole budget.
+pub const MAX_SHORT_CODE_ATTEMPTS_PER_IP: u8 = 3;
 
 pub const SPAKE2_PROTOCOL_VERSION: &[u8] = b"sandcastle-link-spake2-v1";
 const SPAKE2_ID_CLIENT: &[u8] = b"sandcastle-link-client-v1";
@@ -183,6 +185,7 @@ struct ActivePairingSession {
     /// The 6-digit browser code typed without the pairing link has its own five tries,
     /// so guessing it never ends the session for the app QR or a SPAKE2 exchange under way.
     short_attempts_remaining: u8,
+    short_attempts_by_ip: HashMap<String, u8>,
     created_at_ms: i64,
     expires_at_ms: i64,
     spake2_attempts: HashMap<String, PendingSpake2Attempt>,
@@ -244,6 +247,7 @@ impl PairingManager {
             role,
             attempts_remaining: MAX_PAIRING_ATTEMPTS,
             short_attempts_remaining: MAX_PAIRING_ATTEMPTS,
+            short_attempts_by_ip: HashMap::new(),
             created_at_ms: now_ms,
             expires_at_ms: now_ms.saturating_add(PAIRING_TTL_MS),
             spake2_attempts: HashMap::new(),
@@ -451,9 +455,14 @@ impl PairingManager {
             let Some(session) = self.active.as_mut() else {
                 return Err(LinkError::NoActivePairingSession);
             };
-            if session.short_attempts_remaining == 0 {
+            let tries = session
+                .short_attempts_by_ip
+                .entry(input.remote_ip.trim().to_owned())
+                .or_default();
+            if session.short_attempts_remaining == 0 || *tries >= MAX_SHORT_CODE_ATTEMPTS_PER_IP {
                 return Err(LinkError::PairingAttemptsExhausted);
             }
+            *tries += 1;
             session.short_attempts_remaining -= 1;
             ct_str_eq(code, &session.browser_code)
         } else {
@@ -930,6 +939,14 @@ mod tests {
         }
     }
 
+    const SHORT_CODE_IPS: [&str; 5] = [
+        "192.168.1.31",
+        "192.168.1.32",
+        "192.168.1.33",
+        "192.168.1.34",
+        "192.168.1.35",
+    ];
+
     fn wrong_six_digits(session: &PairingSessionInfo) -> String {
         (0..10)
             .map(|d| format!("{d}{d}{d}{d}{d}{d}"))
@@ -1003,6 +1020,7 @@ mod tests {
         let wrong = wrong_six_digits(&session);
         for i in 0..MAX_PAIRING_ATTEMPTS {
             let mut input = short_code_input(&wrong);
+            input.remote_ip = SHORT_CODE_IPS[usize::from(i)];
             if i % 2 == 0 {
                 input.pairing_id = Some(&session.pairing_id);
             }
@@ -1029,6 +1047,36 @@ mod tests {
     }
 
     #[test]
+    fn one_address_runs_out_of_short_code_tries_before_the_session_does() {
+        let mut mgr = PairingManager::new();
+        let session = mgr.start_session(LinkRole::Chat, 0, T0).unwrap();
+        let wrong = wrong_six_digits(&session);
+        for i in 0..MAX_SHORT_CODE_ATTEMPTS_PER_IP {
+            let err = mgr
+                .start_browser_bootstrap(short_code_input(&wrong), 0, T0 + i64::from(i))
+                .unwrap_err();
+            assert!(matches!(err, LinkError::InvalidPairingCredential));
+        }
+        let err = mgr
+            .start_browser_bootstrap(short_code_input(&session.browser_code), 0, T0 + 10)
+            .unwrap_err();
+        assert!(matches!(err, LinkError::PairingAttemptsExhausted));
+
+        let mut other = short_code_input(&wrong);
+        other.remote_ip = SHORT_CODE_IPS[0];
+        let err = mgr.start_browser_bootstrap(other, 0, T0 + 11).unwrap_err();
+        assert!(matches!(err, LinkError::InvalidPairingCredential));
+        let mut other = short_code_input(&wrong);
+        other.remote_ip = SHORT_CODE_IPS[1];
+        let err = mgr.start_browser_bootstrap(other, 0, T0 + 12).unwrap_err();
+        assert!(matches!(err, LinkError::InvalidPairingCredential));
+        let mut last = short_code_input(&session.browser_code);
+        last.remote_ip = SHORT_CODE_IPS[2];
+        let err = mgr.start_browser_bootstrap(last, 0, T0 + 13).unwrap_err();
+        assert!(matches!(err, LinkError::PairingAttemptsExhausted));
+    }
+
+    #[test]
     fn wrong_short_codes_lock_only_the_short_code() {
         let mut mgr = PairingManager::new();
         let session = mgr.start_session(LinkRole::Chat, 0, T0).unwrap();
@@ -1039,8 +1087,10 @@ mod tests {
             .unwrap();
 
         for i in 1..=MAX_PAIRING_ATTEMPTS {
+            let mut input = short_code_input(&wrong);
+            input.remote_ip = SHORT_CODE_IPS[usize::from(i - 1)];
             let err = mgr
-                .start_browser_bootstrap(short_code_input(&wrong), 0, T0 + i64::from(i))
+                .start_browser_bootstrap(input, 0, T0 + i64::from(i))
                 .unwrap_err();
             assert!(matches!(err, LinkError::InvalidPairingCredential));
         }

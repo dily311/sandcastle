@@ -122,6 +122,27 @@ async fn seeded(dir: &Path) -> StoryStore {
 }
 
 #[tokio::test]
+async fn an_export_stops_before_it_outgrows_the_room_it_was_given() {
+    let (a, out) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let store = seeded(a.path()).await;
+    let zip = out.path().join("st.zip");
+    let input = TavernArchiveExportInputV1 {
+        dest_path: zip.to_string_lossy().into_owned(),
+        person_id: None,
+    };
+    let err = blocking(&store, move |st| export_archive(st, input, &quiet, Some(1024))).await.unwrap_err();
+    assert_eq!(err.code(), "LINK_FILE_QUOTA");
+    assert_eq!(std::fs::read_dir(out.path()).unwrap().count(), 0, "nothing is left behind");
+
+    let over = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let mut file = Bounded::new(std::io::Cursor::new(Vec::new()), 10, over.clone());
+    file.write_all(&[1; 8]).unwrap();
+    assert!(file.write_all(&[1; 3]).is_err());
+    assert!(over.load(std::sync::atomic::Ordering::SeqCst));
+    assert_eq!(file.inner.get_ref().len(), 8);
+}
+
+#[tokio::test]
 async fn everything_survives_a_trip_through_a_sillytavern_folder() {
     let (a, b, out) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
     let zip = out.path().join("st.zip");
@@ -131,9 +152,9 @@ async fn everything_survives_a_trip_through_a_sillytavern_folder() {
         person_id: None,
     };
     let inside = input(&a.path().join("x.zip"));
-    assert!(blocking(&store, move |st| export_archive(st, inside, &quiet)).await.is_err());
+    assert!(blocking(&store, move |st| export_archive(st, inside, &quiet, None)).await.is_err());
     let whole = input(&zip);
-    let sent = blocking(&store, move |st| export_archive(st, whole, &quiet)).await.unwrap();
+    let sent = blocking(&store, move |st| export_archive(st, whole, &quiet, None)).await.unwrap();
     assert_eq!(sent.warnings, [""; 0]);
     assert_eq!((sent.characters, sent.personas, sent.images, sent.chats), (1, 1, 2, 2));
     assert_eq!((sent.lorebooks, sent.presets, sent.regex_sets, sent.quick_replies), (1, 1, 1, 1));
@@ -212,7 +233,7 @@ async fn one_character_travels_as_charx() {
         dest_path: path.to_string_lossy().into_owned(),
         person_id: Some(person.id),
     };
-    assert_eq!(blocking(&store, move |st| export_archive(st, input, &quiet)).await.unwrap().images, 3);
+    assert_eq!(blocking(&store, move |st| export_archive(st, input, &quiet, None)).await.unwrap().images, 3);
 
     let store = StoryStore::open_file(b.path()).unwrap();
     let got = blocking(&store, move |st| import_archive(st, &path, &quiet)).await.unwrap();

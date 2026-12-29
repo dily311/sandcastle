@@ -61,7 +61,11 @@ pub async fn tavern_export_archive_v1(
         person_id: normalize_optional_id(input.person_id),
     };
     let path = input.dest_path.clone();
-    run(app, &state, path, move |store, _, progress| tavern_io::export_archive(store, input, progress)).await
+    let room = crate::device_link::rpc::ARCHIVE.try_with(|a| a.room).ok().flatten();
+    run(app, &state, path, move |store, _, progress| {
+        tavern_io::export_archive(store, input, progress, room)
+    })
+    .await
 }
 
 /// Adds every image of a ZIP as an expression. Folders become versions: `v1/smile`.

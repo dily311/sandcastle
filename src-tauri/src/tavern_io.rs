@@ -765,20 +765,28 @@ pub fn avatar_png(dir: &Path, person: &s::PersonRecord) -> Option<Vec<u8>> {
 }
 
 /// The finished archive replaces `dest` only when every part was written.
-pub fn export_archive(store: &StoryStore, input: TavernArchiveExportInputV1, progress: Progress<'_>) -> s::Result<TavernArchiveCountsV1> {
+/// `max_bytes` is the room a remote peer has left; the archive stops as soon as it would need more.
+pub fn export_archive(
+    store: &StoryStore,
+    input: TavernArchiveExportInputV1,
+    progress: Progress<'_>,
+    max_bytes: Option<u64>,
+) -> s::Result<TavernArchiveCountsV1> {
     let dest = Path::new(&input.dest_path);
     let parent = dest.parent().filter(|p| !p.as_os_str().is_empty()).ok_or(s::INVALID)?.canonicalize()?;
     if parent.starts_with(store.data_dir.canonicalize()?) {
         return Err(s::INVALID);
     }
     let temp = parent.join(format!(".{}.tmp", s::new_id()));
+    let over = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
     let write = || {
-        let mut writer = ArchiveWriter::new(std::io::BufWriter::new(File::create(&temp)?));
+        let file = Bounded::new(File::create(&temp)?, max_bytes.unwrap_or(u64::MAX), over.clone());
+        let mut writer = ArchiveWriter::new(std::io::BufWriter::new(file));
         let counts = match &input.person_id {
             Some(id) => export_charx(store, id, &mut writer),
             None => export_folder(store, &mut writer, progress),
         }?;
-        let file = writer.finish().map_err(|_| EXPORT)?.into_inner().map_err(|e| e.into_error())?;
+        let file = writer.finish().map_err(|_| EXPORT)?.into_inner().map_err(|e| e.into_error())?.inner;
         file.sync_all()?;
         drop(file);
         std::fs::rename(&temp, dest)?;
@@ -788,10 +796,48 @@ pub fn export_archive(store: &StoryStore, input: TavernArchiveExportInputV1, pro
     if result.is_err() {
         let _ = std::fs::remove_file(&temp);
     }
+    if over.load(std::sync::atomic::Ordering::SeqCst) {
+        return Err(QUOTA);
+    }
     result
 }
 
-type Writer = ArchiveWriter<std::io::BufWriter<File>>;
+const QUOTA: s::StoryCoreError = Domain("LINK_FILE_QUOTA");
+
+/// A file that refuses any write that would make it longer than `cap`, and says so in `over`.
+pub(crate) struct Bounded<W> {
+    inner: W,
+    at: u64,
+    cap: u64,
+    over: std::sync::Arc<std::sync::atomic::AtomicBool>,
+}
+impl<W> Bounded<W> {
+    pub(crate) fn new(inner: W, cap: u64, over: std::sync::Arc<std::sync::atomic::AtomicBool>) -> Self {
+        Self { inner, at: 0, cap, over }
+    }
+}
+impl<W: std::io::Write> std::io::Write for Bounded<W> {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        if self.at.checked_add(buf.len() as u64).is_none_or(|end| end > self.cap) {
+            self.over.store(true, std::sync::atomic::Ordering::SeqCst);
+            return Err(std::io::Error::other("LINK_FILE_QUOTA"));
+        }
+        let n = self.inner.write(buf)?;
+        self.at += n as u64;
+        Ok(n)
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.inner.flush()
+    }
+}
+impl<W: std::io::Seek> std::io::Seek for Bounded<W> {
+    fn seek(&mut self, pos: std::io::SeekFrom) -> std::io::Result<u64> {
+        self.at = self.inner.seek(pos)?;
+        Ok(self.at)
+    }
+}
+
+type Writer = ArchiveWriter<std::io::BufWriter<Bounded<File>>>;
 
 fn export_charx(store: &StoryStore, id: &str, writer: &mut Writer) -> s::Result<TavernArchiveCountsV1> {
     let id = id.to_owned();

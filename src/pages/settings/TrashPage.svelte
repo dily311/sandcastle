@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { untrack } from "svelte";
 	import type { TrashItemV1 as Thing } from "$/lib/bindings";
 	import { useApp } from "$/app/state.svelte";
 	import { language, t } from "$/i18n/index.svelte";
@@ -14,16 +15,26 @@
 	const { commands } = app;
 	let things = $state.raw<Thing[]>([]);
 	let loaded = $state(false);
-	/** What is about to be gone for good. Null for everything. */
-	let purging = $state.raw<{ only: Thing | null } | null>(null);
+	type Fence = ReturnType<typeof app.sealed>;
+	/** What is about to be gone for good, null for everything, held to the list it was picked from. */
+	let purging = $state.raw<{ only: Thing | null; fence: Fence } | null>(null);
 	/** Who could see what when the list shown was read. Acting on the list is held to it. */
-	let listFence: ReturnType<typeof app.sealed> | null = null;
+	let listFence: Fence | null = null;
 
+	const same = (a: Fence, b: Fence) => a.expectedVisibilityEpoch === b.expectedVisibilityEpoch && a.expectedRestoreGeneration === b.expectedRestoreGeneration;
+	/** A question asked about an older list is no longer asked. */
+	function outlive(seen: Fence) {
+		untrack(() => {
+			if (purging && !same(purging.fence, seen)) purging = null;
+		});
+	}
 	async function load() {
 		try {
 			const seen = app.sealed();
+			outlive(seen);
 			things = (await commands.trashListV1(null)).toSorted((a, b) => Number(BigInt(b.deletedAtMs) - BigInt(a.deletedAtMs)));
 			listFence = seen;
+			outlive(seen);
 			loaded = true;
 		} catch (error) {
 			showError(t("error.load"), error);
@@ -44,15 +55,22 @@
 		}
 		await load();
 	}
+	function ask(only: Thing | null) {
+		try {
+			purging = { only, fence: listed() };
+		} catch (error) {
+			showError(t("error.delete"), error);
+		}
+	}
 	async function purge() {
-		const { only } = purging!;
+		if (!purging) return;
+		const { only, fence } = purging;
 		purging = null;
 		try {
-			const seen = listed();
 			await commands.trashPurgeV1(
 				only ? { scope: "items", items: [{ entityKind: only.entityKind, id: only.id }] } : { scope: "all" },
-				seen.expectedVisibilityEpoch,
-				seen.expectedRestoreGeneration,
+				fence.expectedVisibilityEpoch,
+				fence.expectedRestoreGeneration,
 			);
 		} catch (error) {
 			showError(t("error.delete"), error);
@@ -62,13 +80,13 @@
 </script>
 
 <Section title={t("trash.title")}>
-	{#snippet actions()}{#if things.length}<Button look="danger" onclick={() => (purging = { only: null })}>{t("trash.purgeAll")}</Button>{/if}{/snippet}
+	{#snippet actions()}{#if things.length}<Button look="danger" onclick={() => ask(null)}>{t("trash.purgeAll")}</Button>{/if}{/snippet}
 	<Group>
 		{#each things as thing (`${thing.entityKind}:${thing.id}`)}
 			<div class="thing">
 				<div><b>{thing.label}</b><small>{t(`trash.${thing.entityKind}`)} · {ago(Number(thing.deletedAtMs), language())}</small></div>
 				<IconButton icon="undo" label={t("trash.restore", { name: thing.label })} onclick={() => restore(thing)} />
-				<IconButton icon="trash" label={t("trash.purge", { name: thing.label })} onclick={() => (purging = { only: thing })} />
+				<IconButton icon="trash" label={t("trash.purge", { name: thing.label })} onclick={() => ask(thing)} />
 			</div>
 		{:else}
 			{#if loaded}<p>{t("trash.empty")}</p>{/if}

@@ -722,3 +722,34 @@ async fn a_lost_connection_after_restore_resumes_only_what_follows() {
     assert_eq!((stage, error), (Stage::Committed, None));
     assert_eq!(f.phone.stories().await, 1);
 }
+
+#[tokio::test]
+async fn asking_for_keys_again_after_a_lost_connection_finds_the_same_grant() {
+    let f = Pair::new().await;
+    f.pc.seed().await;
+    let mut input = f.options(Mode::Merge);
+    input.transfer_secrets = true;
+    let local = f.phone.manager.start_transfer(&f.host_id, Some(input)).await.unwrap();
+    let t = f.phone.service();
+    let pending = tokio::time::timeout(Duration::from_secs(30), async {
+        loop {
+            if let Some(v) = f.pc.service().status().into_iter().find_map(|s| s.pending_secrets) {
+                return v;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .unwrap();
+    let session = t.session(&local).unwrap().state().remote_id.clone().unwrap();
+    let ask = |ids: serde_json::Value| f.req(Method::POST, "secrets/request").json(&json!({"sessionId":session,"profileIds":ids}));
+    let again: SecretsGrantSummary = checked(ask(json!(["p"])), 200).await.json().await.unwrap();
+    assert_eq!(again.grant_id, pending.grant_id);
+    checked(ask(json!(["p", "other"])), 409).await;
+    f.pc.service().decide_keys(&pending.grant_id, false, true).await.unwrap();
+    while t.session(&local).unwrap().state().running {
+        tokio::time::sleep(Duration::from_millis(10)).await
+    }
+    assert_eq!(t.session(&local).unwrap().state().stage, Stage::Committed);
+    assert!(f.phone.secret().await.is_some());
+}
