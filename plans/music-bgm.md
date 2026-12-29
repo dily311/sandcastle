@@ -3,7 +3,7 @@
 - **작성일**: 2026-12-29 (아스트라 1·2·3차 교차검증 전수 반영)
 - **대상**: Sandcastle v3 (Windows 데스크톱 · Android 앱 · Device Link 원격 모드 대응)
 - **관련 문서**: [백엔드 명세](v3-backend-spec.md), [기기 연결](device-link.md), [사용자 스크립트](user-scripts.md)
-- **상태**: Slice 0~3 구현 및 호스트 자동 검증 전수 통과 완료 (실기기 Windows WebView2·Android arm64 자격 검증 보류)
+- **상태**: Slice 0~3 구현, 호스트 자동 검증, Windows WebView2 및 Android arm64(Galaxy A34 SM-A346N) 실기기 검증 완료 (Android OS 대화상자 기반 SAF 파일 선택은 수동 터치 항목)
 
 ---
 
