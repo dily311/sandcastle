@@ -21,6 +21,8 @@
 	const current = $derived(options.find(o => o.value === value));
 	let query = $state("");
 	const words = $derived(query.trim().toLocaleLowerCase());
+	/** Typing narrows a long list down. */
+	const SHOWN = 100;
 	const found = $derived(options.filter(o => `${o.label} ${o.detail ?? ""}`.toLocaleLowerCase().includes(words)));
 
 	function onkeydown(e: KeyboardEvent, panel: HTMLElement) {
@@ -46,7 +48,7 @@
 	{#snippet children(close)}
 		<label class="search sc-field"><Icon name="search" small /><input type="search" data-first aria-label={t("common.search")} placeholder={t("common.search")} autocomplete="off" bind:value={query} /></label>
 		<div role="listbox" aria-label={label}>
-			{#each found as option (option.value)}
+			{#each found.slice(0, SHOWN) as option (option.value)}
 				<button
 					type="button"
 					class="sc-press sc-press-inset"
@@ -65,6 +67,7 @@
 			{:else}
 				<p>{t("common.noMatch")}</p>
 			{/each}
+			{#if found.length > SHOWN}<p>{t("common.more", { count: String(found.length - SHOWN) })}</p>{/if}
 		</div>
 	{/snippet}
 </Popover>

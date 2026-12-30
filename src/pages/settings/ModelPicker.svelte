@@ -58,7 +58,7 @@
 			{#each found.slice(0, SHOWN) as model (model.id)}{@render option(model, model.id, describe(model))}{/each}
 		</div>
 		{#if !found.length}<p>{t("providers.noModel")}</p>{/if}
-		{#if found.length > SHOWN}<p>{t("providers.moreModels", { count: String(found.length - SHOWN) })}</p>{/if}
+		{#if found.length > SHOWN}<p>{t("common.more", { count: String(found.length - SHOWN) })}</p>{/if}
 	{:catch error}
 		<p role="alert">{explain(error)}</p>
 	{/await}

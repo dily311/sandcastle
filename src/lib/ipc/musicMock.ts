@@ -25,6 +25,8 @@ type MusicCommands = Pick<
 	| "musicTrackAddLocalV1"
 	| "musicTrackAddYoutubeV1"
 	| "musicTrackUpdateV1"
+	| "musicTagsReadV1"
+	| "musicTrackArtV1"
 	| "musicTrackRemoveV1"
 	| "musicPlaylistUpsertV1"
 	| "musicPlaylistRemoveV1"
@@ -59,7 +61,7 @@ export function createMusicMockHandlers(app: () => Pick<typeof commands, "appSet
 		if (!(await app().appSettingsGetV1()).music.allowYoutubeEmbed) throw fail("MUSIC_YT_CONSENT_REQUIRED");
 	};
 	function addTrack(source: Track["source"], title: string): Track {
-		const made: Track = { id: crypto.randomUUID(), title, artist: "", tags: [], source, available: true, addedAtMs: now() };
+		const made: Track = { id: crypto.randomUUID(), title, artist: "", album: null, tags: [], source, available: true, addedAtMs: now() };
 		library.tracks.push(made);
 		return structuredClone(made);
 	}
@@ -161,10 +163,15 @@ export function createMusicMockHandlers(app: () => Pick<typeof commands, "appSet
 			if (!parsed || (title !== null && !text(title, 120))) throw fail("VALIDATION_ERROR");
 			return addTrack({ kind: "youtube", videoId: parsed.videoId, startSeconds: parsed.startSeconds, originalUrl: url }, title?.trim() || `YouTube ${parsed.videoId}`);
 		},
-		musicTrackUpdateV1: async (trackId, title, artist, tags) => {
+		musicTagsReadV1: async () => {
+			for (const t of library.tracks) if (t.source.kind !== "youtube") t.album ??= t.source.kind === "local_folder_file" ? "빗소리 모음" : "";
+			return structuredClone(library);
+		},
+		musicTrackArtV1: async trackId => (track(trackId), null),
+		musicTrackUpdateV1: async (trackId, title, artist, album, tags) => {
 			const found = track(trackId);
-			if (!text(title, 120) || !text(artist, 120, 0) || tags.length > 16 || !tags.every(tag => text(tag, 32))) throw fail("VALIDATION_ERROR");
-			Object.assign(found, { title, artist, tags: [...tags] });
+			if (!text(title, 120) || !text(artist, 120, 0) || !text(album, 120, 0) || tags.length > 16 || !tags.every(tag => text(tag, 32))) throw fail("VALIDATION_ERROR");
+			Object.assign(found, { title, artist, album, tags: [...tags] });
 			return structuredClone(found);
 		},
 		musicTrackRemoveV1: async trackId => {

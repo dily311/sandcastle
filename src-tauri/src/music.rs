@@ -85,6 +85,9 @@ pub struct MusicTrackV1 {
     pub id: String,
     pub title: String,
     pub artist: String,
+    /// None until the file was asked for it.
+    #[serde(default)]
+    pub album: Option<String>,
     pub tags: Vec<String>,
     pub source: MusicSourceV1,
     pub available: bool,
@@ -368,6 +371,7 @@ fn new_track(source: MusicSourceV1) -> MusicTrackV1 {
         id: id(),
         title: title(name.rsplit_once('.').map_or(name, |p| p.0)),
         artist: String::new(),
+        album: None,
         tags: vec![],
         source,
         available: true,
@@ -406,6 +410,7 @@ impl MusicLibraryV1 {
                 || !text(&t.title, 120)
                 || t.artist.chars().count() > 120
                 || t.artist.chars().any(char::is_control)
+                || t.album.as_ref().is_some_and(|a| a.chars().count() > 120 || a.chars().any(char::is_control))
                 || t.tags.len() > 16
                 || t.tags.iter().any(|s| !text(s, 32))
             {
@@ -597,6 +602,55 @@ impl MusicService {
             Some(Some(MusicStreamFailureV1::IoError)) => IoError,
         }
     }
+    fn source_of(lib: &MusicLibraryV1, track: &MusicTrackV1) -> StreamSource {
+        let root = track
+            .source
+            .folder()
+            .and_then(|folder| lib.folders.iter().find(|f| f.id == folder).map(|f| f.path_or_uri.clone()));
+        StreamSource {
+            source: track.source.clone(),
+            root,
+        }
+    }
+    /// Fills in what the files say of themselves, for some of the tracks that were not asked yet.
+    /// A name the person gave stays.
+    pub fn read_tags(&self) -> Result<MusicLibraryV1> {
+        const AT_ONCE: usize = 100;
+        let lib = self.get()?;
+        let waiting = |t: &&MusicTrackV1| t.album.is_none() && t.available && t.source.name().is_some();
+        let found: HashMap<String, crate::music_tags::Tags> = lib
+            .tracks
+            .iter()
+            .filter(waiting)
+            .take(AT_ONCE)
+            .map(|t| {
+                let read = crate::music_tags::tags(&self.data_dir, &Self::source_of(&lib, t));
+                (t.id.clone(), read.unwrap_or_default())
+            })
+            .collect();
+        if found.is_empty() {
+            return Ok(lib);
+        }
+        self.change(|lib| {
+            for t in &mut lib.tracks {
+                let Some(said) = found.get(&t.id) else { continue };
+                if !said.title.is_empty() && t.title == new_track(t.source.clone()).title {
+                    t.title = said.title.clone();
+                }
+                if t.artist.is_empty() {
+                    t.artist = said.artist.clone();
+                }
+                t.album.get_or_insert_with(|| said.album.clone());
+            }
+            Ok(lib.clone())
+        })
+    }
+    /// The picture of the album, small enough for a list.
+    pub fn art(&self, track: &str) -> Result<Option<Vec<u8>>> {
+        let lib = self.get()?;
+        let t = lib.tracks.iter().find(|t| t.id == track).ok_or(MISSING)?;
+        Ok(t.source.name().and_then(|_| crate::music_tags::art(&self.data_dir, &Self::source_of(&lib, t))))
+    }
     pub fn stream(&self, key: &str) -> Option<StreamSource> {
         let state = lock(&self.library);
         let lib = state.as_ref()?;
@@ -607,16 +661,10 @@ impl MusicService {
             return None;
         }
         let track = lib.tracks.iter().find(|t| t.id == entry.track)?;
-        let root = track
-            .source
-            .folder()
-            .and_then(|folder| lib.folders.iter().find(|f| f.id == folder).map(|f| f.path_or_uri.clone()));
+        let source = Self::source_of(lib, track);
         entry.used = Instant::now();
         tokens.push_back(entry);
-        Some(StreamSource {
-            source: track.source.clone(),
-            root,
-        })
+        Some(source)
     }
     pub fn record(&self, key: &str, failure: Option<MusicStreamFailureV1>) {
         if let Some(entry) = lock(&self.tokens).iter_mut().find(|c| c.key == key) {
@@ -672,11 +720,12 @@ impl MusicService {
             Ok(tracks)
         })
     }
-    pub fn update_track(&self, track: &str, name: String, artist: String, tags: Vec<String>) -> Result<MusicTrackV1> {
+    pub fn update_track(&self, track: &str, name: String, artist: String, album: String, tags: Vec<String>) -> Result<MusicTrackV1> {
         self.change(|lib| {
             let t = lib.tracks.iter_mut().find(|t| t.id == track).ok_or(MISSING)?;
             t.title = name;
             t.artist = artist;
+            t.album = Some(album);
             t.tags = tags;
             Ok(t.clone())
         })
@@ -1024,7 +1073,8 @@ mod tests {
             .iter()
             .find(|t| matches!(&t.source,LocalFolderFile{rel_segments,..} if rel_segments.is_empty()))
             .unwrap();
-        m.update_track(&t.id, "custom".into(), "artist".into(), vec!["tag".into()]).unwrap();
+        m.update_track(&t.id, "custom".into(), "artist".into(), "album".into(), vec!["tag".into()])
+            .unwrap();
         let key = m.issue(t.id.clone()).unwrap();
         fs::remove_file(songs.join("song.mp3")).unwrap();
         let flag = Arc::new(AtomicBool::new(false));
@@ -1037,10 +1087,35 @@ mod tests {
         fs::write(songs.join(if cfg!(windows) { "SONG.mp3" } else { "song.mp3" }), b"new").unwrap();
         let again = m.rescan(&f.id).unwrap();
         let found = again.tracks.iter().find(|v| v.id == t.id).unwrap();
-        assert!(found.available && found.title == "custom" && found.artist == "artist" && found.tags == ["tag"]);
+        assert!(found.available && found.title == "custom" && found.artist == "artist" && found.album.as_deref() == Some("album") && found.tags == ["tag"]);
         m.remove_folder(&f.id).unwrap();
         assert!(m.stream(&key).is_none());
         assert!(songs.join("a/song.mp3").exists());
+    }
+    #[test]
+    fn names_and_albums_come_from_the_files_and_what_the_person_wrote_stays() {
+        let (_tmp, _guard, m, songs) = fixture();
+        for name in ["one.mp3", "two.mp3"] {
+            fs::write(songs.join(name), crate::music_tags::tests::song(None)).unwrap();
+        }
+        fs::write(songs.join("three.mp3"), b"no tags").unwrap();
+        image::RgbImage::new(4, 4).save(songs.join("cover.png")).unwrap();
+        let folder = m.add_folder(songs.display().to_string(), true).unwrap();
+        let track = |name: &str| m.get().unwrap().tracks.into_iter().find(|t| t.source.name() == Some(name)).unwrap();
+        m.rescan(&folder.id).unwrap();
+        assert!(track("one.mp3").album.is_none());
+        m.update_track(&track("two.mp3").id, "mine".into(), "".into(), "".into(), vec![]).unwrap();
+        m.read_tags().unwrap();
+        let (one, two, three) = (track("one.mp3"), track("two.mp3"), track("three.mp3"));
+        assert_eq!(
+            (one.title.as_str(), one.artist.as_str(), one.album.as_deref()),
+            ("젖은 봉투", "연안 악단", Some("비 오는 밤"))
+        );
+        assert_eq!((two.title.as_str(), two.album.as_deref()), ("mine", Some("")));
+        assert_eq!((three.title.as_str(), three.album.as_deref()), ("three", Some("")));
+        // The picture beside the files stands for an album that has none inside.
+        assert!(m.art(&one.id).unwrap().is_some());
+        assert_eq!(m.art("missing").unwrap_err(), "MUSIC_NOT_FOUND");
     }
     #[test]
     fn limits_are_transactional() {

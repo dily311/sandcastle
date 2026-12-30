@@ -168,9 +168,25 @@ pub async fn music_track_update_v1(
     track_id: String,
     title: String,
     artist: String,
+    album: String,
     tags: Vec<String>,
 ) -> Result<MusicTrackV1, IpcErrorV1> {
-    run(&state, move |m| m.update_track(&track_id, title, artist, tags)).await
+    run(&state, move |m| m.update_track(&track_id, title, artist, album, tags)).await
+}
+
+/// Reads names and albums out of some of the files that were not asked yet. Asked again until none is left.
+#[tauri::command]
+#[specta::specta]
+pub async fn music_tags_read_v1(state: State<'_, AppState>) -> Result<MusicLibraryV1, IpcErrorV1> {
+    run(&state, move |m| m.read_tags()).await
+}
+
+/// The album picture of a file as a small JPEG in base64, or nothing when it has none.
+#[tauri::command]
+#[specta::specta]
+pub async fn music_track_art_v1(state: State<'_, AppState>, track_id: String) -> Result<Option<String>, IpcErrorV1> {
+    use base64::{engine::general_purpose::STANDARD, Engine};
+    run(&state, move |m| Ok(m.art(&track_id)?.map(|jpeg| STANDARD.encode(jpeg)))).await
 }
 
 #[tauri::command]

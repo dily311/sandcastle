@@ -1,14 +1,18 @@
 <script lang="ts">
 	import type { MusicTrackV1_Serialize as Track, StoryBgmFallbackV1_Serialize as Fallback, StoryRecordV1_Serialize as Story } from "$/lib/bindings";
 	import { t } from "$/i18n/index.svelte";
+	import AlbumArt from "$/ui/AlbumArt.svelte";
 	import Button from "$/ui/Button.svelte";
 	import Dialog from "$/ui/Dialog.svelte";
 	import IconButton from "$/ui/IconButton.svelte";
 	import { showError } from "$/ui/notices.svelte";
+	import Picker from "$/ui/Picker.svelte";
 	import Select from "$/ui/Select.svelte";
 	import Switch from "$/ui/Switch.svelte";
 	import TextField from "$/ui/TextField.svelte";
 	import { bgmConfigOf, fileNameOf, normalizeBgmLabel, overrideKey, parseYoutubeUrl, validCueLabel, validFileName, validMood, validTitle, withBgmConfig, type StoryBgmConfig, type StoryBgmCue } from "../music";
+	import { artOf, creditsOf } from "../music.svelte";
+	import { MUSIC } from "../router.svelte";
 	import { useApp } from "../state.svelte";
 	import Panel from "./Panel.svelte";
 
@@ -36,7 +40,7 @@
 	}
 
 	const usable = $derived(music.tracks.filter(track => track.available));
-	const trackOptions = $derived([{ value: "", label: t("bgm.noTrack") }, ...usable.map(track => ({ value: track.id, label: track.title }))]);
+	const trackOptions = $derived([{ value: "", label: t("bgm.noTrack") }, ...usable.map(track => ({ value: track.id, label: track.title, detail: creditsOf(track) || undefined }))]);
 	/** What other devices can look for when this track is not theirs. */
 	function fallbackOf(track: Track | undefined): Fallback | null {
 		if (!track || !validTitle(track.title)) return null;
@@ -111,12 +115,15 @@
 	const removeCue = (at: number) => save({ cues: config.cues.filter((_, i) => i !== at) });
 </script>
 
+{#snippet art(id: string)}{@const track = usable.find(x => x.id === id)}{#if track}<AlbumArt of={artOf(track)} />{/if}{/snippet}
+
 <Panel>
 	<section aria-label={t("side.bgm")}>
 		<h2>{t("side.bgm")}</h2>
 		<div class="line"><span aria-hidden="true">{t("bgm.enabled")}</span><Switch label={t("bgm.enabled")} checked={config.enabled} onchange={enabled => save({ enabled })} /></div>
 		<div class="line"><span aria-hidden="true">{t("bgm.autoSwitch")}</span><Switch label={t("bgm.autoSwitch")} checked={config.autoSwitch} disabled={!config.enabled} onchange={autoSwitch => save({ autoSwitch })} /></div>
 		<p class="note">{t(app.settings?.music.autoplayInStory === false ? "bgm.autoplayOff" : "bgm.help")}</p>
+		{#if !usable.length}<p class="note">{t("bgm.noMusic")}</p><div><Button onclick={() => app.router.go({ page: "settings", tab: "chat", item: MUSIC })}>{t("music.setFolder")}</Button></div>{/if}
 	</section>
 	<hr />
 	<section aria-label={t("bgm.default")}>
@@ -138,7 +145,7 @@
 			<div class="row">
 				<span aria-hidden="true">{t("bgm.track")}</span>
 				<div class="control">
-					<Select label={t("bgm.track")} value={here(config.defaultTrackId) ? config.defaultTrackId! : ""} options={trackOptions} onchange={pickDefault} />
+					<Picker lead={art} label={t("bgm.track")} value={here(config.defaultTrackId) ? config.defaultTrackId! : ""} options={trackOptions} onchange={pickDefault} />
 					<IconButton icon="play" label={t("bgm.preview")} disabled={!here(config.defaultTrackId)} onclick={() => config.defaultTrackId && music.playTrack(config.defaultTrackId)} />
 				</div>
 			</div>
@@ -155,7 +162,7 @@
 		{/if}
 		{#if defaultMissing}
 			<p class="note">{t("bgm.notHere", { title: config.defaultFallback?.title ?? t("bgm.kind.track") })}</p>
-			<div class="row"><span aria-hidden="true">{t("bgm.relink")}</span><Select label={t("bgm.relink")} value={defaultOwn} options={trackOptions} onchange={relinkDefault} /></div>
+			<div class="row"><span aria-hidden="true">{t("bgm.relink")}</span><Picker lead={art} label={t("bgm.relink")} value={defaultOwn} options={trackOptions} onchange={relinkDefault} /></div>
 		{/if}
 	</section>
 	<hr />
@@ -174,7 +181,7 @@
 				{#if cue.mood}<p class="note">{cue.mood}</p>{/if}
 				<p class="note">{title ?? t("bgm.noTrack")}</p>
 				{#if missingHere(cue.trackId, cue.fallback)}
-					<div class="row"><span aria-hidden="true">{t("bgm.relink")}</span><Select label={t("bgm.relinkOf", { label: cue.label })} value={cueOwn(cue.label)} options={trackOptions} onchange={id => relinkCue(cue.label, id)} /></div>
+					<div class="row"><span aria-hidden="true">{t("bgm.relink")}</span><Picker lead={art} label={t("bgm.relinkOf", { label: cue.label })} value={cueOwn(cue.label)} options={trackOptions} onchange={id => relinkCue(cue.label, id)} /></div>
 				{/if}
 			</div>
 		{:else}
@@ -189,7 +196,7 @@
 		<form class="form" onsubmit={e => (e.preventDefault(), void saveCue())}>
 			<TextField label={t("bgm.label")} bind:value={editing.label} maxlength={48} placeholder={t("bgm.labelHint")} />
 			<TextField label={t("bgm.mood")} bind:value={editing.mood} maxlength={160} placeholder={t("bgm.moodHint")} />
-			<label class="pick"><span>{t("bgm.track")}</span><Select label={t("bgm.track")} value={editing.trackId} options={trackOptions} onchange={id => editing && (editing.trackId = id)} /></label>
+			<div class="pick"><span aria-hidden="true">{t("bgm.track")}</span><Picker lead={art} label={t("bgm.track")} value={editing.trackId} options={trackOptions} onchange={id => editing && (editing.trackId = id)} /></div>
 			<TextField label={t("bgm.orYoutube")} bind:value={editing.url} placeholder="https://youtu.be/..." />
 			{#if wrong}<p class="wrong" role="alert">{wrong}</p>{/if}
 			<div class="end"><Button onclick={() => (editing = null)}>{t("common.cancel")}</Button><Button look="primary" type="submit" disabled={!editing.label.trim()}>{t("common.save")}</Button></div>

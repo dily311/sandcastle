@@ -22,8 +22,14 @@ export interface PlayableItem {
 	key: string;
 	title: string;
 	artist: string;
+	album: string;
 	source: { kind: "local"; trackId: string; fileName: string } | { kind: "youtube"; videoId: string; startSeconds: number | null };
 }
+/** What a picture of an album is asked for by. */
+export type ArtOf = { kind: "local"; trackId: string } | { kind: "youtube"; videoId: string };
+export const artOf = ({ id, source }: Track): ArtOf => (source.kind === "youtube" ? { kind: "youtube", videoId: source.videoId } : { kind: "local", trackId: id });
+/** Who plays it, and where it is from. */
+export const creditsOf = ({ artist, album }: { artist: string; album: string | null }) => [artist, album].filter(Boolean).join(" · ");
 export interface YtBridgeInfo {
 	url: string;
 	channelToken: string;
@@ -93,6 +99,7 @@ export function itemOf(track: Track): PlayableItem {
 		key: `track:${track.id}`,
 		title: track.title,
 		artist: track.artist,
+		album: track.album ?? "",
 		source: source.kind === "youtube" ? { kind: "youtube", videoId: source.videoId, startSeconds: source.startSeconds } : { kind: "local", trackId: track.id, fileName: source.fileName },
 	};
 }
@@ -632,11 +639,48 @@ export function createMusic(deps: MusicDeps) {
 		try {
 			library = await commands.musicLibraryGetV1();
 			libraryRead = true;
+			void readTags();
 		} catch (error) {
 			showError(t("error.load"), error);
 		} finally {
 			loading = false;
 		}
+	}
+	const unread = () => library.tracks.filter(x => x.album == null && x.available && x.source.kind !== "youtube").length;
+	let readingTags = false;
+	/** Files are asked for their names and albums a few at a time, so that a new folder shows at once. */
+	async function readTags() {
+		if (readingTags) return;
+		readingTags = true;
+		try {
+			for (let left = unread(); left && !destroyed; ) {
+				library = await commands.musicTagsReadV1();
+				const now = unread();
+				if (now >= left) break;
+				left = now;
+			}
+			const known = current && library.tracks.find(x => current!.key === `track:${x.id}`);
+			if (known) current = itemOf(known);
+		} catch {
+			// The names of the files are still there.
+		} finally {
+			readingTags = false;
+		}
+	}
+	const arts = new Map<string, Promise<string | null>>();
+	const MOST_ARTS = 300;
+	/** The address of the picture of an album. YouTube is asked only where it may be shown. */
+	function art(of: ArtOf): Promise<string | null> {
+		if (of.kind === "youtube") return Promise.resolve(!browser && music().allowYoutubeEmbed ? `https://i.ytimg.com/vi/${encodeURIComponent(of.videoId)}/mqdefault.jpg` : null);
+		const known = arts.get(of.trackId);
+		if (known) return known;
+		const asked = commands.musicTrackArtV1(of.trackId).then(
+			jpeg => jpeg && `data:image/jpeg;base64,${jpeg}`,
+			() => null,
+		);
+		arts.set(of.trackId, asked);
+		if (arts.size > MOST_ARTS) arts.delete(arts.keys().next().value!);
+		return asked;
 	}
 	/** Runs a change of the library, then reads it again. */
 	async function edit<T>(work: () => Promise<T>): Promise<T | null> {
@@ -655,6 +699,7 @@ export function createMusic(deps: MusicDeps) {
 		try {
 			library = await commands.musicFolderRescanV1(folderId);
 			libraryRead = true;
+			void readTags();
 			return true;
 		} catch (error) {
 			showError(t("error.load"), error);
@@ -670,7 +715,7 @@ export function createMusic(deps: MusicDeps) {
 	};
 	function fallbackItem(fallback: Fallback | null): PlayableItem | null {
 		if (!fallback) return null;
-		if (fallback.kind === "youtube") return { key: `yt:${fallback.videoId}:${fallback.startSeconds ?? 0}`, title: fallback.title, artist: "", source: { kind: "youtube", videoId: fallback.videoId, startSeconds: fallback.startSeconds } };
+		if (fallback.kind === "youtube") return { key: `yt:${fallback.videoId}:${fallback.startSeconds ?? 0}`, title: fallback.title, artist: "", album: "", source: { kind: "youtube", videoId: fallback.videoId, startSeconds: fallback.startSeconds } };
 		const wanted = fallback.fileName.toLowerCase();
 		const usable = library.tracks.filter(x => x.available);
 		const match = usable.find(x => fileNameOf(x) === fallback.fileName) ?? usable.find(x => fileNameOf(x)?.toLowerCase() === wanted);
@@ -907,6 +952,7 @@ export function createMusic(deps: MusicDeps) {
 		},
 
 		refresh,
+		art,
 		async pickFolder(recursive = true) {
 			const folder = await edit(() => commands.musicPickFolderV1(recursive));
 			if (folder) await rescanFolder(folder.id);
@@ -923,7 +969,7 @@ export function createMusic(deps: MusicDeps) {
 		cancelScan: (folderId: string) => commands.musicFolderScanCancelV1(folderId).catch(() => null),
 		addLocalFile: (path: string) => edit(() => commands.musicTrackAddLocalV1(path)),
 		addYoutube: (url: string, title: string | null = null) => edit(() => commands.musicTrackAddYoutubeV1(url, title)),
-		updateTrack: (trackId: string, title: string, artist: string, tags: string[]) => edit(() => commands.musicTrackUpdateV1(trackId, title, artist, tags)),
+		updateTrack: (trackId: string, title: string, artist: string, album: string, tags: string[]) => edit(() => commands.musicTrackUpdateV1(trackId, title, artist, album, tags)),
 		removeTrack: (trackId: string) => edit(() => commands.musicTrackRemoveV1(trackId)),
 		upsertPlaylist: (playlistId: string | null, name: string, trackIds: string[]) => edit(() => commands.musicPlaylistUpsertV1(playlistId, name, trackIds)),
 		removePlaylist: (playlistId: string) => edit(() => commands.musicPlaylistRemoveV1(playlistId)),

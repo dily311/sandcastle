@@ -723,7 +723,9 @@ describe("Browser Mode B music stays in the browser (0 RPC)", () => {
 		musicFolderScanCancelV1: ["f-1"],
 		musicTrackAddLocalV1: ["C:\\Music\\a.mp3"],
 		musicTrackAddYoutubeV1: [`https://youtu.be/${VIDEO}`, null],
-		musicTrackUpdateV1: ["t-1", "a", "", []],
+		musicTrackUpdateV1: ["t-1", "a", "", "", []],
+		musicTagsReadV1: [],
+		musicTrackArtV1: ["t-1"],
 		musicTrackRemoveV1: ["t-1"],
 		musicPlaylistUpsertV1: [null, "list", []],
 		musicPlaylistRemoveV1: ["p-1"],
@@ -757,9 +759,9 @@ describe("Browser Mode B music stays in the browser (0 RPC)", () => {
 		return { fetchImpl, transport };
 	}
 
-	it("covers every one of the 26 local music commands", () => {
+	it("covers every one of the 28 local music commands", () => {
 		const local = Object.entries(linkCommandTable).filter(([name, e]) => name.startsWith("music") && e.policy === "local_on_client").map(([name]) => name);
-		expect(local).toHaveLength(26);
+		expect(local).toHaveLength(28);
 		expect(local.sort()).toEqual(Object.keys(args).sort());
 	});
 

@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { t, type TextKey } from "$/i18n/index.svelte";
 	import { openMusicTab } from "$/pages/library/musicTab.svelte";
+	import AlbumArt from "$/ui/AlbumArt.svelte";
 	import Button from "$/ui/Button.svelte";
 	import Icon from "$/ui/Icon.svelte";
 	import IconButton from "$/ui/IconButton.svelte";
@@ -38,10 +39,12 @@
 
 <div class="player" data-music-control>
 	<header>
-		<Icon name={youtube ? "youtube" : "music"} />
+		<AlbumArt of={current?.source ?? null} large />
 		<div class="title">
 			<b>{current?.title ?? t("music.nothing")}</b>
-			{#if current}<span><span class="badge">{t(source)}</span>{#if current.artist}{current.artist}{/if}</span>{/if}
+			{#if current?.artist}<span>{current.artist}</span>{/if}
+			{#if current?.album}<span>{current.album}</span>{/if}
+			{#if current}<span><span class="badge">{t(source)}</span></span>{/if}
 		</div>
 	</header>
 

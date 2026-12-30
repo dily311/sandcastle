@@ -6,6 +6,7 @@
 	import Select from "$/ui/Select.svelte";
 	import Switch from "$/ui/Switch.svelte";
 	import Group from "./Group.svelte";
+	import MusicFolders from "./MusicFolders.svelte";
 	import PromptGroup from "./PromptGroup.svelte";
 	import Row from "./Row.svelte";
 
@@ -24,6 +25,7 @@
 {/snippet}
 
 <Group title={t("settings.music")}>
+	{#if !browser}<MusicFolders />{/if}
 	<Row label={t("settings.music.autoplay")} help={t("settings.music.autoplayHelp")}><Switch label={t("settings.music.autoplay")} checked={music.autoplayInStory} onchange={autoplayInStory => set({ autoplayInStory })} /></Row>
 	{#if browser}
 		<Row label={t("settings.music.youtube")} help={t("settings.music.youtubeBrowser")}><Switch label={t("settings.music.youtube")} checked={false} disabled onchange={() => {}} /></Row>

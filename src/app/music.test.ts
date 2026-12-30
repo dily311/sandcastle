@@ -1013,7 +1013,7 @@ describe("재생 엔진", () => {
 		const { music } = setup({ transport });
 		await music.refresh();
 		expect(music.tracks).toEqual([]);
-		const item: PlayableItem = { key: "yt", title: "주제가", artist: "", source: { kind: "youtube", videoId: VIDEO, startSeconds: 7 } };
+		const item: PlayableItem = { key: "yt", title: "주제가", artist: "", album: "", source: { kind: "youtube", videoId: VIDEO, startSeconds: 7 } };
 		await music.playItem(item);
 		expect(music.statusKind).toBe("browser_external_only");
 		expect(music.externalUrl).toBe(`https://www.youtube.com/watch?v=${VIDEO}&t=7s`);

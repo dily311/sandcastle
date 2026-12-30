@@ -1,8 +1,10 @@
 <script lang="ts">
 	import { t } from "$/i18n/index.svelte";
+	import AlbumArt from "$/ui/AlbumArt.svelte";
 	import IconButton from "$/ui/IconButton.svelte";
 	import Popover from "$/ui/Popover.svelte";
 	import MusicPlayerPopover from "./MusicPlayerPopover.svelte";
+	import { creditsOf } from "./music.svelte";
 	import { useApp } from "./state.svelte";
 
 	let { storyId }: { storyId?: string } = $props();
@@ -16,7 +18,8 @@
 	const title = $derived(current?.title ?? t("music.player"));
 	const subtitle = $derived.by(() => {
 		if (!current) return storyId && music.activeStoryCue ? music.activeStoryCue : "";
-		if (current.artist) return current.artist;
+		const credits = creditsOf(current);
+		if (credits) return credits;
 		if (asks) return t(music.statusKind === "yt_consent_required" ? "music.allowYoutube" : music.statusKind === "browser_external_only" ? "music.openExternal" : "music.play");
 		if (failed) return t(music.statusKind === "file_missing" ? "music.unavailable" : "music.retry");
 		if (current.source.kind === "youtube") return t("music.source.youtube");
@@ -26,6 +29,7 @@
 </script>
 
 {#snippet face()}
+	<AlbumArt of={current?.source ?? null} />
 	<span class="meta">
 		<span class="title">{title}</span>
 		{#if subtitle}<span class="artist">{subtitle}</span>{/if}
@@ -55,7 +59,7 @@
 		align-items: center;
 		gap: var(--space-4);
 		min-height: var(--height-button);
-		padding: var(--space-4) var(--space-4) var(--space-4) var(--space-12);
+		padding: var(--space-4);
 		border-radius: var(--radius-card);
 		background-color: var(--color-input);
 	}
@@ -70,14 +74,12 @@
 	.meta {
 		display: flex;
 		flex: 1;
-		align-items: baseline;
-		gap: var(--space-8);
+		flex-direction: column;
 		min-width: 0;
 		overflow: hidden;
+		text-align: left;
 	}
 	.title {
-		flex: 0 1 auto;
-		min-width: 0;
 		overflow: hidden;
 		color: var(--color-text);
 		font: var(--text-body-medium);
@@ -85,8 +87,6 @@
 		white-space: nowrap;
 	}
 	.artist {
-		flex: 0 2 auto;
-		min-width: 0;
 		overflow: hidden;
 		color: var(--color-text-soft);
 		font: var(--text-caption);

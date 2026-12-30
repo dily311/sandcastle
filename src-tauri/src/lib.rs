@@ -20,6 +20,7 @@ mod music;
 #[cfg(target_os = "windows")]
 mod music_picker_win;
 mod music_protocol;
+mod music_tags;
 pub mod notify;
 mod outline;
 mod outreach;

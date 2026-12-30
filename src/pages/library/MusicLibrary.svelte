@@ -1,8 +1,10 @@
 <script lang="ts">
 	import type { MusicPlaylistV1 as Playlist, MusicTrackV1_Serialize as Track } from "$/lib/bindings";
-	import { DEFAULT_MUSIC, formatDuration, parseYoutubeUrl } from "$/app/music";
+	import { artOf, creditsOf } from "$/app/music.svelte";
+	import { MUSIC } from "$/app/router.svelte";
 	import { useApp } from "$/app/state.svelte";
 	import { t } from "$/i18n/index.svelte";
+	import AlbumArt from "$/ui/AlbumArt.svelte";
 	import Button from "$/ui/Button.svelte";
 	import Dialog from "$/ui/Dialog.svelte";
 	import EmptyState from "$/ui/EmptyState.svelte";
@@ -14,15 +16,14 @@
 	import RadioGroup from "$/ui/RadioGroup.svelte";
 	import Select from "$/ui/Select.svelte";
 	import TextField from "$/ui/TextField.svelte";
+	import YoutubeDialog from "./YoutubeDialog.svelte";
 
 	const app = useApp();
 	const music = app.music;
 	const disguised = $derived(!!app.notify?.disguiseMode);
-	const android = typeof navigator !== "undefined" && /Android/.test(navigator.userAgent);
-	const browser = app.transport.remoteInfo?.mode === "browser";
 	$effect(() => void music.refresh());
 
-	const views = ["tracks", "folders", "youtube", "playlists"] as const;
+	const views = ["tracks", "playlists"] as const;
 	let view = $state<(typeof views)[number]>("tracks");
 
 	let query = $state("");
@@ -32,23 +33,23 @@
 		const words = query.trim().toLocaleLowerCase();
 		return music.tracks.filter(track => {
 			if (source !== "all" && isYoutube(track) !== (source === "youtube")) return false;
-			return !words || [track.title, track.artist, ...track.tags].some(x => x.toLocaleLowerCase().includes(words));
+			return !words || [track.title, track.artist, track.album ?? "", ...track.tags].some(x => x.toLocaleLowerCase().includes(words));
 		});
 	});
 	const missing = $derived(music.tracks.filter(track => !track.available).length);
 	const playable = $derived(shown.filter(track => track.available).map(track => track.id));
 
 	let editing = $state.raw<Track | null>(null);
-	let fields = $state({ title: "", artist: "", tags: "" });
+	let fields = $state({ title: "", artist: "", album: "", tags: "" });
 	function edit(track: Track) {
 		editing = track;
-		fields = { title: track.title, artist: track.artist, tags: track.tags.join(", ") };
+		fields = { title: track.title, artist: track.artist, album: track.album ?? "", tags: track.tags.join(", ") };
 	}
 	async function saveEdit() {
 		const track = editing;
 		if (!track || !fields.title.trim()) return;
 		const tags = [...new Set(fields.tags.split(",").map(tag => tag.trim()).filter(Boolean))];
-		if (await music.updateTrack(track.id, fields.title.trim(), fields.artist.trim(), tags)) editing = null;
+		if (await music.updateTrack(track.id, fields.title.trim(), fields.artist.trim(), fields.album.trim(), tags)) editing = null;
 	}
 
 	/** What a new playlist starts with, while its name is asked. */
@@ -71,23 +72,12 @@
 		];
 	}
 
-	let path = $state("");
-	const typedPath = $derived(path.trim().replace(/^"(.*)"$/, "$1").trim());
-	async function addPath(kind: "folder" | "file") {
-		const done = kind === "folder" ? await music.addFolder(typedPath) : await music.addLocalFile(typedPath);
-		if (done) path = "";
-	}
-	const countOf = (folderId: string) => music.tracks.filter(track => (track.source.kind === "local_folder_file" || track.source.kind === "android_saf_folder_file") && track.source.folderId === folderId).length;
-
-	let url = $state("");
-	let ytTitle = $state("");
-	const parsed = $derived(parseYoutubeUrl(url.trim()));
-	const settings = $derived(app.settings?.music ?? DEFAULT_MUSIC);
-	async function addYoutube(e: SubmitEvent) {
-		e.preventDefault();
-		if (!parsed) return;
-		if (await music.addYoutube(url.trim(), ytTitle.trim() || null)) [url, ytTitle] = ["", ""];
-	}
+	let linking = $state(false);
+	const adds = $derived<MenuItem[]>([
+		{ label: t("music.upload"), icon: "music", run: () => void music.pickFiles() },
+		{ label: t("music.addYoutubeTitle"), icon: "youtube", run: () => void (linking = true) },
+		{ label: t("music.setFolder"), icon: "folder", separated: true, run: () => app.router.go({ page: "settings", tab: "chat", item: MUSIC }) },
+	]);
 
 	let openList = $state<string | null>(null);
 	const list = $derived(music.playlists.find(playlist => playlist.id === openList));
@@ -104,7 +94,9 @@
 	<RadioGroup label={t("music.views")} value={view} options={views.map(value => ({ value, label: t(`music.view.${value}`) }))} onchange={next => ((view = next), (openList = null))} />
 
 	{#if view === "tracks"}
-		<ListTools search={t("music.searchTracks")} bind:query changed={source !== "all"} onreset={() => (source = "all")} settings={[{ id: "source", icon: "filter", label: t("music.source"), choices: (["all", "local", "youtube"] as const).map(value => ({ label: t(`music.source.${value}`), checked: source === value, pick: () => (source = value) })) }]} />
+		<ListTools search={t("music.searchTracks")} bind:query changed={source !== "all"} onreset={() => (source = "all")} settings={[{ id: "source", icon: "filter", label: t("music.source"), choices: (["all", "local", "youtube"] as const).map(value => ({ label: t(`music.source.${value}`), checked: source === value, pick: () => (source = value) })) }]}>
+			{#snippet end()}<Menu icon="plus" label={t("music.add")} items={adds} />{/snippet}
+		</ListTools>
 		{#if missing}
 			<div class="notice" role="status"><p>{t("music.missingCount", { count: String(missing) })}</p><Button onclick={() => music.pruneMissing()}><Icon name="trash" small />{t("music.prune")}</Button></div>
 		{/if}
@@ -113,9 +105,10 @@
 				{#each shown as track (track.id)}
 					<li class="line">
 						<IconButton icon="play" label={t("music.playOf", { title: track.title })} disabled={disguised || !track.available} onclick={() => music.playTrack(track.id, playable)} />
+						<AlbumArt of={artOf(track)} />
 						<div class="text">
 							<b>{track.title}</b>
-							{#if track.artist || track.tags.length}<small>{[track.artist, ...track.tags.map(tag => `#${tag}`)].filter(Boolean).join(" · ")}</small>{/if}
+							{#if creditsOf(track) || track.tags.length}<small>{[creditsOf(track), ...track.tags.map(tag => `#${tag}`)].filter(Boolean).join(" · ")}</small>{/if}
 						</div>
 						{#if isYoutube(track)}<span class="badge"><Icon name="youtube" small />YouTube</span>{/if}
 						{#if !track.available}<span class="badge warn">{t("music.unavailable")}</span>{/if}
@@ -128,58 +121,6 @@
 		{:else}
 			<EmptyState icon="music" title={t("music.emptyTracks")} body={t("music.emptyTracksBody")} />
 		{/if}
-	{:else if view === "folders"}
-		<div class="actions">
-			<Button onclick={() => music.pickFolder(true)}><Icon name="folder" small />{t("music.pickFolder")}</Button>
-			<Button onclick={() => music.pickFiles()}><Icon name="music" small />{t("music.pickFiles")}</Button>
-		</div>
-		{#if !android}
-			<form class="direct" onsubmit={e => (e.preventDefault(), void addPath("folder"))}>
-				<TextField label={t("music.path")} bind:value={path} placeholder={t("music.pathHint")} />
-				<div class="actions">
-					<Button type="submit" disabled={!typedPath}>{t("music.addFolder")}</Button>
-					<Button disabled={!typedPath} onclick={() => addPath("file")}>{t("music.addFile")}</Button>
-				</div>
-			</form>
-		{/if}
-		{#if music.folders.length}
-			<ul class="sc-rows" aria-label={t("music.view.folders")}>
-				{#each music.folders as folder (folder.id)}
-					{@const scanning = music.scanningFolders.includes(folder.id)}
-					<li class="line">
-						<Icon name="folder" />
-						<div class="text">
-							<b>{folder.name}</b>
-							<small title={folder.pathOrUri}>{folder.pathOrUri}</small>
-						</div>
-						<span class="badge">{t("music.trackCount", { count: String(countOf(folder.id)) })}</span>
-						{#if folder.recursive}<span class="badge">{t("music.recursive")}</span>{/if}
-						{#if scanning}
-							<Button onclick={() => music.cancelScan(folder.id)}>{t("music.cancelScan")}</Button>
-						{:else}
-							<Button onclick={() => music.rescanFolder(folder.id)}>{t("music.rescan")}</Button>
-						{/if}
-						<IconButton icon="trash" label={t("music.removeFolder", { name: folder.name })} onclick={() => music.removeFolder(folder.id)} />
-					</li>
-				{/each}
-			</ul>
-		{:else}
-			<EmptyState icon="folder" title={t("music.emptyFolders")} body={t("music.emptyFoldersBody")} />
-		{/if}
-	{:else if view === "youtube"}
-		{#if browser}
-			<div class="notice" role="status"><p>{t("music.browserOnly")}</p></div>
-		{:else if !settings.allowYoutubeEmbed}
-			<div class="notice" role="status"><p>{t("music.ytOff")}</p><Button onclick={() => app.change({ music: { ...settings, allowYoutubeEmbed: true } })}>{t("music.allowYoutube")}</Button></div>
-		{/if}
-		<form class="direct" onsubmit={addYoutube}>
-			<TextField label={t("music.ytUrl")} bind:value={url} placeholder="https://www.youtube.com/watch?v=..." />
-			<p class="preview" class:wrong={url.trim() && !parsed} role="status">
-				{#if parsed}{t("music.ytPreview", { id: parsed.videoId, start: parsed.startSeconds === null ? "0:00" : formatDuration(parsed.startSeconds) })}{:else if url.trim()}{t("music.ytInvalid")}{:else}{t("music.ytHint")}{/if}
-			</p>
-			<TextField label={t("music.titleOptional")} bind:value={ytTitle} maxlength={120} />
-			<div class="actions"><Button look="primary" type="submit" disabled={!parsed}><Icon name="plus" small />{t("music.addYoutube")}</Button></div>
-		</form>
 	{:else if list}
 		{@const others = music.tracks.filter(track => !list.trackIds.includes(track.id))}
 		<div class="head">
@@ -196,7 +137,8 @@
 					{@const track = trackOf(id)}
 					<li class="line">
 						<IconButton icon="play" label={t("music.playOf", { title: track?.title ?? id })} disabled={disguised || !track?.available} onclick={() => music.playPlaylist(list.id, id)} />
-						<div class="text"><b>{track?.title ?? t("music.unavailable")}</b></div>
+						<AlbumArt of={track ? artOf(track) : null} />
+						<div class="text"><b>{track?.title ?? t("music.unavailable")}</b>{#if track && creditsOf(track)}<small>{creditsOf(track)}</small>{/if}</div>
 						<IconButton icon="up" label={t("music.moveUp")} disabled={i === 0} onclick={() => move(list, i, -1)} />
 						<IconButton icon="down" label={t("music.moveDown")} disabled={i === list.trackIds.length - 1} onclick={() => move(list, i, 1)} />
 						<IconButton icon="close" label={t("music.removeFromList")} onclick={() => without(list, i)} />
@@ -235,11 +177,13 @@
 		<form class="direct" onsubmit={e => (e.preventDefault(), void saveEdit())}>
 			<TextField label={t("music.title")} bind:value={fields.title} maxlength={120} />
 			<TextField label={t("music.artist")} bind:value={fields.artist} maxlength={120} />
+			<TextField label={t("music.album")} bind:value={fields.album} maxlength={120} />
 			<TextField label={t("music.tags")} bind:value={fields.tags} placeholder={t("music.tagsHint")} />
 			<div class="actions end"><Button onclick={() => (editing = null)}>{t("common.cancel")}</Button><Button look="primary" type="submit" disabled={!fields.title.trim()}>{t("common.save")}</Button></div>
 		</form>
 	</Dialog>
 {/if}
+{#if linking}<YoutubeDialog onclose={() => (linking = false)} />{/if}
 {#if naming}
 	<NameDialog title={t(naming.playlist ? "music.rename" : "music.newPlaylist")} label={t("music.playlistName")} value={naming.playlist?.name ?? ""} onsave={named} onclose={() => (naming = null)} />
 {/if}
@@ -261,6 +205,7 @@
 		list-style: none;
 	}
 	.line {
+		--color-input: var(--color-input-card);
 		display: flex;
 		flex-wrap: wrap;
 		align-items: center;
@@ -336,13 +281,6 @@
 		display: flex;
 		flex-direction: column;
 		gap: var(--space-10);
-	}
-	.preview {
-		color: var(--color-text-soft);
-		font: var(--text-caption);
-	}
-	.preview.wrong {
-		color: var(--color-danger-text);
 	}
 	.head {
 		display: flex;

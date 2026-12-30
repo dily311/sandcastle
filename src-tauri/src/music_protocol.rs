@@ -150,35 +150,47 @@ fn path_error(err: story_core::StoryCoreError) -> u16 {
         _ => 504,
     }
 }
-fn read_source(data: &Path, source: StreamSource, req: &Req) -> Result<Reply, u16> {
+/// The folder a file of this device lies in, and its name.
+#[cfg(not(target_os = "android"))]
+pub(crate) fn place<'a>(data: &Path, source: &'a StreamSource) -> Result<(ExternalDir, &'a str), u16> {
     use MusicSourceV1::*;
     let name = source.source.name().ok_or(403u16)?;
-    let content_type = mime(name).ok_or(403u16)?;
+    let (root, segments, folder): (&str, &[String], bool) = match &source.source {
+        LocalFile { parent_dir, .. } => (parent_dir, &[], false),
+        LocalFolderFile { rel_segments, .. } => (source.root.as_deref().ok_or(404u16)?, rel_segments, true),
+        _ => return Err(403),
+    };
+    let (mut dir, _) = ExternalDir::open_existing_dir(data, Path::new(root), folder).map_err(path_error)?;
+    for segment in segments {
+        dir = dir.child_existing(segment).map_err(path_error)?;
+    }
+    Ok((dir, name))
+}
+/// A file the person let this app read. The tree it was found in has to be the one that is kept.
+#[cfg(target_os = "android")]
+pub(crate) fn open(source: &StreamSource) -> Result<crate::android_bridge::SafFile, u16> {
+    use MusicSourceV1::*;
+    let (AndroidSafFile { document_uri, .. } | AndroidSafFolderFile { document_uri, .. }) = &source.source else {
+        return Err(403);
+    };
+    if let AndroidSafFolderFile { tree_uri, .. } = &source.source {
+        if source.root.as_deref() != Some(tree_uri.as_str()) {
+            return Err(403);
+        }
+    }
+    crate::android_bridge::SafFile::open(document_uri)
+}
+fn read_source(data: &Path, source: StreamSource, req: &Req) -> Result<Reply, u16> {
+    let content_type = source.source.name().and_then(mime).ok_or(403u16)?;
     #[cfg(target_os = "android")]
     {
-        let (AndroidSafFile { document_uri, .. } | AndroidSafFolderFile { document_uri, .. }) = &source.source else {
-            return Err(403);
-        };
-        if let AndroidSafFolderFile { tree_uri, .. } = &source.source {
-            if source.root.as_deref() != Some(tree_uri.as_str()) {
-                return Err(403);
-            }
-        }
         let _ = data;
-        let file = crate::android_bridge::SafFile::open(document_uri)?;
+        let file = open(&source)?;
         Ok(serve(req, content_type, file.length, file.seekable, |s, len| file.read(s, len)))
     }
     #[cfg(not(target_os = "android"))]
     {
-        let (root, segments, folder): (&str, &[String], bool) = match &source.source {
-            LocalFile { parent_dir, .. } => (parent_dir, &[], false),
-            LocalFolderFile { rel_segments, .. } => (source.root.as_deref().ok_or(404u16)?, rel_segments, true),
-            _ => return Err(403),
-        };
-        let (mut dir, _) = ExternalDir::open_existing_dir(data, Path::new(root), folder).map_err(path_error)?;
-        for segment in segments {
-            dir = dir.child_existing(segment).map_err(path_error)?;
-        }
+        let (dir, name) = place(data, &source)?;
         let mut file = dir.open_file_read(name).map_err(path_error)?;
         let size = file.metadata().map_err(|_| 504u16)?.len();
         Ok(serve(req, content_type, Some(size), true, |start, len| {
