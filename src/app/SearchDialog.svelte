@@ -10,7 +10,7 @@
 	import { ago } from "$/ui/time";
 	import { sorted } from "./listing.svelte";
 	import { folderOf, hostIdOf, isNote } from "./people";
-	import type { Route, SettingsTab } from "./router.svelte";
+	import type { Page, Route, SettingsTab } from "./router.svelte";
 	import { settingIcons, settingsAbout } from "./settingsIndex";
 	import { plain } from "./side/moments";
 	import { useApp } from "./state.svelte";
@@ -79,6 +79,16 @@
 		open: () => void;
 	}
 	const go = (route: Route) => () => app.router.go(route);
+	const shortcuts: readonly { page: Page; icon: IconName; open: () => void }[] = [
+		{ page: "home", icon: "home", open: go({ page: "home" }) },
+		{ page: "stories", icon: "stories", open: go({ page: "stories" }) },
+		{ page: "characters", icon: "characters", open: go({ page: "characters" }) },
+		{ page: "personas", icon: "person", open: go({ page: "personas" }) },
+		{ page: "world", icon: "world", open: go({ page: "world" }) },
+		{ page: "phone", icon: "phone", open: go({ page: "phone" }) },
+		{ page: "library", icon: "library", open: go({ page: "library" }) },
+		{ page: "settings", icon: "settings", open: () => app.router.go({ page: "settings", tab: app.layout.narrow ? undefined : app.router.lastSettings }) },
+	];
 	const places: Partial<Record<Item["kind"], { icon: IconName; route: (id: string) => Route }>> = {
 		lorebook: { icon: "world", route: id => ({ page: "world", id }) },
 		document: { icon: "overview", route: id => ({ page: "library", id }) },
@@ -169,28 +179,49 @@
 		<input type="search" autofocus autocomplete="off" aria-label={t("search.title")} aria-controls="{id}-found" aria-activedescendant={rows.length ? `${id}-${at}` : undefined} placeholder={t("search.in", { where: t(`search.scope.${scope}`) })} bind:this={field} bind:value={query} {onkeydown} />
 	</div>
 	<div class="found" id="{id}-found" bind:this={list}>
-		{#if !words && readsMessages && lately.length}
-			<ul class="faces" aria-label={t("search.recentPeople")}>
-				{#each lately as person (person.id)}
-					<li><button type="button" title={person.name} onclick={() => open({ open: go({ page: "characters", id: person.id }) })}><Face {person} size="var(--space-48)" shape="circle" /><span>{person.name}</span></button></li>
-				{/each}
-			</ul>
+		{#if !words && (scope === "all" || scope === "here")}
+			<section class="group">
+				<div class="label" id="{id}-quick">{t("search.quick")}</div>
+				<ul class="quick" aria-labelledby="{id}-quick">
+					{#each shortcuts as item (item.page)}
+						<li>
+							<button type="button" class="sc-press sc-press-inset" onclick={() => open({ open: item.open })}>
+								<Icon name={item.icon} small />
+								<span>{t(`nav.${item.page}`)}</span>
+							</button>
+						</li>
+					{/each}
+				</ul>
+			</section>
 		{/if}
-		{#each groups as group (group.label)}
-			<ul aria-label={group.label}>
-				{#each group.found as found, i (found.id)}
-					{@const place = group.from + i}
-					<li>
-						<button type="button" class="row sc-press sc-press-inset" class:on={place === at} id="{id}-{place}" data-at={place} onpointermove={() => (at = place)} onclick={() => open(found)}>
-							<Icon name={found.icon} />
-							<span class="name"><b>{found.title}</b>{#if found.note}<small>{#if found.noteIcon}<Icon name={found.noteIcon} small />{/if}{found.note}</small>{/if}{#if found.body}<span class="body">{found.body[0]}<mark>{found.body[1]}</mark>{found.body[2]}</span>{/if}</span>
-							{#if found.at}<time>{ago(found.at, language())}</time>{/if}
-						</button>
-					</li>
-				{/each}
-			</ul>
+		{#if !words && readsMessages && lately.length}
+			<section class="group">
+				<div class="label" id="{id}-faces">{t("search.recentPeople")}</div>
+				<ul class="faces" aria-labelledby="{id}-faces">
+					{#each lately as person (person.id)}
+						<li><button type="button" title={person.name} onclick={() => open({ open: go({ page: "characters", id: person.id }) })}><Face {person} size="var(--space-48)" shape="circle" /><span>{person.name}</span></button></li>
+					{/each}
+				</ul>
+			</section>
+		{/if}
+		{#each groups as group, gi (group.label)}
+			<section class="group">
+				<div class="label" id="{id}-group-{gi}">{group.label}</div>
+				<ul aria-labelledby="{id}-group-{gi}">
+					{#each group.found as found, i (found.id)}
+						{@const place = group.from + i}
+						<li>
+							<button type="button" class="row sc-press sc-press-inset" class:on={place === at} id="{id}-{place}" data-at={place} onpointermove={() => (at = place)} onclick={() => open(found)}>
+								<Icon name={found.icon} />
+								<span class="name"><b>{found.title}</b>{#if found.note}<small>{#if found.noteIcon}<Icon name={found.noteIcon} small />{/if}{found.note}</small>{/if}{#if found.body}<span class="body">{found.body[0]}<mark>{found.body[1]}</mark>{found.body[2]}</span>{/if}</span>
+								{#if found.at}<time>{ago(found.at, language())}</time>{/if}
+							</button>
+						</li>
+					{/each}
+				</ul>
+			</section>
 		{:else}
-			{#if !waiting}<p>{t("common.noMatch")}</p>{/if}
+			{#if !waiting}<p class="empty">{t("common.noMatch")}</p>{/if}
 		{/each}
 	</div>
 </Dialog>
@@ -246,10 +277,35 @@
 		padding: 0;
 		list-style: none;
 	}
+	.group + .group {
+		margin-top: var(--space-10);
+	}
+	.label {
+		padding: var(--space-6) var(--space-10) var(--space-4);
+		color: var(--color-label);
+		font: var(--text-group);
+	}
+	.quick {
+		display: flex;
+		flex-wrap: wrap;
+		gap: var(--space-6);
+		padding: var(--space-2) var(--space-10) var(--space-4);
+	}
+	.quick button {
+		display: inline-flex;
+		align-items: center;
+		gap: var(--space-6);
+		min-height: var(--height-pill);
+		padding: 0 var(--space-10);
+		border-radius: var(--radius-control);
+		--press-rest: var(--color-sunken);
+		color: var(--color-text);
+		font: var(--text-caption-medium);
+	}
 	.faces {
 		display: flex;
 		gap: var(--space-4);
-		padding: var(--space-8) var(--space-4) var(--space-12);
+		padding: var(--space-2) var(--space-4) var(--space-4);
 		overflow-x: auto;
 		scrollbar-width: none;
 	}
@@ -326,7 +382,7 @@
 		font: var(--text-caption);
 		font-variant-numeric: tabular-nums;
 	}
-	p {
+	.empty {
 		padding: var(--space-48) var(--space-20);
 		color: var(--color-text-soft);
 		text-align: center;

@@ -1240,10 +1240,17 @@ describe("앱 뼈대", () => {
 		const ask = within(await screen.findByRole("dialog", { name: "통합검색" }));
 		expect(ask.queryByRole("heading")).toBeNull();
 		expect(ask.queryByRole("button", { name: "닫기" })).toBeNull();
-		const faces = ask.getByRole("list", { name: "최근 대화한 캐릭터" });
+		const quick = ask.getByRole("list", { name: "빠른 이동" });
+		const faces = ask.getByRole("list", { name: "최근 캐릭터" });
+		const recentList = ask.getByRole("list", { name: "최근 대화" });
+		expect(ask.getByText("빠른 이동")).toBeInTheDocument();
+		expect(ask.getByText("최근 캐릭터")).toBeInTheDocument();
+		expect(ask.getByText("최근 대화")).toBeInTheDocument();
+		expect(within(quick).getAllByRole("button").map(b => b.textContent?.trim())).toEqual(["홈", "대화", "캐릭터", "페르소나", "월드인포", "폰", "라이브러리", "설정"]);
+		expect(quick.compareDocumentPosition(faces) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 		expect(within(faces).getAllByRole("button").map(b => b.title)).toEqual(["Yuna"]);
-		expect(faces.compareDocumentPosition(ask.getByRole("list", { name: "최근 대화" })) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-		const recent = within(ask.getByRole("list", { name: "최근 대화" }));
+		expect(faces.compareDocumentPosition(recentList) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+		const recent = within(recentList);
 		expect(recent.getAllByRole("button").map(b => b.querySelector("b")!.textContent)).toEqual(["가을 편지", "Bookstore Saturday"]);
 		expect(recent.getByRole("button", { name: /^가을 편지/ })).toHaveTextContent("겨울");
 		const look = async (from: string, to: string) => {
@@ -1264,8 +1271,12 @@ describe("앱 뼈대", () => {
 		expect(await screen.findByRole("heading", { level: 1, name: "Bookstore Saturday" })).toBeInTheDocument();
 		expect(screen.queryByRole("dialog")).toBeNull();
 		await fireEvent.click(screen.getByRole("button", { name: "통합검색" }));
-		await fireEvent.click(within(await screen.findByRole("list", { name: "최근 대화한 캐릭터" })).getByRole("button", { name: "Yuna" }));
+		await fireEvent.click(within(await screen.findByRole("list", { name: "최근 캐릭터" })).getByRole("button", { name: "Yuna" }));
 		expect(location.hash).toBe("#/characters/person-yuna");
+		expect(screen.queryByRole("dialog")).toBeNull();
+		await fireEvent.click(screen.getByRole("button", { name: "통합검색" }));
+		await fireEvent.click(within(await screen.findByRole("list", { name: "빠른 이동" })).getByRole("button", { name: "홈" }));
+		expect(location.hash).toBe("#/");
 		expect(screen.queryByRole("dialog")).toBeNull();
 	});
 
