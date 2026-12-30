@@ -185,6 +185,8 @@ export const commands = {
 	storyCardPreviewV1: (dataJson: string, sample: string, options?: InvokeOptions) => __TAURI_INVOKE<CardNodeV1[]>("story_card_preview_v1", { dataJson, sample }, options),
 	/**  Where a page with media of other sites can be seen for a moment. Only that address lets them in. */
 	htmlViewV1: (html: string, options?: InvokeOptions) => __TAURI_INVOKE<string>("html_view_v1", { html }, options),
+	/**  The same for a page whose own scripts may run, alone in their frame. `outside` lets pictures of other sites in. */
+	htmlScriptViewV1: (html: string, outside: boolean, options?: InvokeOptions) => __TAURI_INVOKE<string>("html_script_view_v1", { html, outside }, options),
 	translateV1: (input: TranslateInputV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<string[]>("translate_v1", { input }, options),
 	speechV1: (input: SpeechInputV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<SpeechResultV1>("speech_v1", { input }, options),
 	imageGenerateV1: (input: ImageGenerateInputV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<ImageGenerateResultV1_Serialize>("image_generate_v1", { input }, options),

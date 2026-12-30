@@ -3262,7 +3262,7 @@ describe("앱 뼈대", () => {
 			const { commands } = transport;
 			choose(new File([JSON.stringify(card)], "haru.json"));
 			await bring(page);
-			await fireEvent.click(await page.findByRole("button", { name: "편집" }));
+			await fireEvent.click(await page.findByRole("tab", { name: "편집" }));
 			const add = async (name: string) => {
 				await fireEvent.click(await page.findByRole("button", { name: "인물 추가" }));
 				const ask = within(await screen.findByRole("dialog"));
@@ -3273,7 +3273,6 @@ describe("앱 뼈대", () => {
 			await add("하나");
 			await add("두리");
 			const host = (await commands.storyListPeopleV1(false)).find(p => p.name === "하루")!;
-			await fireEvent.click(page.getByRole("button", { name: "뒤로" }));
 			await fireEvent.click(await page.findByRole("button", { name: "이야기 시작" }));
 			expect(await screen.findByRole("heading", { level: 1, name: "하루" })).toBeInTheDocument();
 			const story = (await commands.storyListV1(false)).find(s => s.title === "하루")!;
@@ -3299,11 +3298,65 @@ describe("앱 뼈대", () => {
 			expect(await screen.findByRole("alert")).toHaveTextContent("memo.json");
 		});
 
+		it("캐릭터는 소개글부터 보이고, 탭으로 편집과 대화, 갤러리를 오간다", async () => {
+			const { page } = await open("#/characters/person-yuna");
+			expect((await page.findAllByRole("tab")).map(tab => tab.textContent)).toEqual(["소개글", "편집", "대화", "갤러리"]);
+			expect(page.getByRole("tab", { name: "소개글" })).toHaveAttribute("aria-selected", "true");
+			expect(page.queryByRole("navigation", { name: "목차" })).toBeNull();
+			await fireEvent.click(page.getByRole("tab", { name: "편집" }));
+			expect(location.hash).toBe("#/characters/person-yuna/edit");
+			expect(await page.findByRole("tabpanel", { name: "편집" })).toBeInTheDocument();
+			expect(page.getByRole("button", { name: "이미지 변경" })).toBeInTheDocument();
+			await fireEvent.click(page.getByRole("tab", { name: "대화" }));
+			await waitFor(() => expect(location.hash).toBe("#/characters/person-yuna"));
+			expect(await page.findByRole("tabpanel", { name: "대화" })).toHaveTextContent("아직 함께한 대화가 없습니다.");
+			await fireEvent.click(page.getByRole("tab", { name: "갤러리" }));
+			expect(page.getByRole("tabpanel", { name: "갤러리" })).toBeInTheDocument();
+			// The tabs leave no steps behind them.
+			await fireEvent.click(page.getByRole("button", { name: "뒤로" }));
+			await waitFor(() => expect(location.hash).toBe("#/characters"));
+		});
+
+		it("소개글은 HTML로 꾸미고, 스크립트는 켠 뒤에만 따로 된 칸에서 돈다", async () => {
+			const { transport, page } = await open("#/characters/person-yuna/edit");
+			const seen = vi.spyOn(transport.commands, "htmlScriptViewV1").mockResolvedValue("http://htmlview.localhost/1");
+			const meta = async () => JSON.parse((await transport.commands.storyListPeopleV1(false)).find(p => p.id === "person-yuna")!.metaJson);
+			const write = async (text: string) => {
+				await fireEvent.click(await page.findByRole("tab", { name: "편집" }));
+				const field = await page.findByRole("textbox", { name: "소개글" });
+				await fireEvent.input(field, { target: { value: text } });
+				await fireEvent.change(field);
+				await waitFor(async () => expect((await meta()).creator_notes).toBe(text));
+				await fireEvent.click(page.getByRole("tab", { name: "소개글" }));
+			};
+			await write("**등대**에 삽니다");
+			expect((await page.findByText("등대")).tagName).toBe("STRONG");
+			await write("<style>b{color:red}</style><b>{{char}}</b>");
+			const still = await page.findByTitle("Yuna 소개글");
+			expect(still).toHaveAttribute("sandbox", "allow-same-origin");
+			expect(still.getAttribute("srcdoc")).toContain("<b>Yuna</b>");
+			expect(page.queryByRole("note")).toBeNull();
+			await write("<b>{{user}}</b><script>document.title</script>");
+			expect((await page.findByTitle("Yuna 소개글")).getAttribute("srcdoc")).not.toContain("document.title");
+			expect(seen).not.toHaveBeenCalled();
+			await fireEvent.click(within(page.getByRole("note")).getByRole("button", { name: "스크립트 켜기" }));
+			await waitFor(() => expect(page.getByTitle("Yuna 소개글")).toHaveAttribute("src", "http://htmlview.localhost/1"));
+			expect(page.getByTitle("Yuna 소개글")).toHaveAttribute("sandbox", "allow-scripts");
+			// Scripts are not told who is reading, and nothing comes from outside while that is off.
+			expect(seen).toHaveBeenCalledWith(expect.stringContaining("<b>User</b>"), false);
+			expect((await meta()).introScripts).toBe(true);
+			// Where they cannot run, the words still show.
+			seen.mockRejectedValue({ code: "VALIDATION" });
+			await write("<b>글</b><script>1</script>");
+			expect(await page.findByText(/스크립트를 실행할 수 없어/)).toBeInTheDocument();
+			expect(page.getByTitle("Yuna 소개글").getAttribute("srcdoc")).toContain("<b>글</b>");
+		});
+
 		it("카드를 고쳐도 화면에 없는 내용은 남는다", async () => {
 			const { transport, page } = await open("#/characters");
 			choose(new File([JSON.stringify(card)], "haru.json"));
 			await bring(page);
-			await fireEvent.click(await page.findByRole("button", { name: "편집" }));
+			await fireEvent.click(await page.findByRole("tab", { name: "편집" }));
 			expect(location.hash).toMatch(/\/edit$/);
 			const field = await page.findByRole("textbox", { name: "설명" });
 			const person = (await transport.commands.storyListPeopleV1(false)).find(p => p.name === "하루")!;
@@ -3319,7 +3372,7 @@ describe("앱 뼈대", () => {
 			const { transport, page } = await open("#/characters");
 			choose(new File([JSON.stringify(card)], "haru.json"));
 			await bring(page);
-			await fireEvent.click(await page.findByRole("button", { name: "편집" }));
+			await fireEvent.click(await page.findByRole("tab", { name: "편집" }));
 			const [about, nature] = [await page.findByRole("textbox", { name: "설명" }), page.getByRole("textbox", { name: "성격" })];
 			const real = transport.commands.storyUpdatePersonV1;
 			let first = true;

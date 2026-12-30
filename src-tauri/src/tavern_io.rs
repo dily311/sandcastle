@@ -895,6 +895,10 @@ pub fn import_images(store: &StoryStore, input: AssetImportZipInputV1, progress:
 pub fn card_of(person: &s::PersonRecord, library: &[s::LibraryItem]) -> t::Card {
     let mut card: t::Card = serde_json::from_str(&person.card_json).unwrap_or_default();
     card.name = person.name.clone();
+    let meta: Value = serde_json::from_str(&person.meta_json).unwrap_or_default();
+    if let Some(said) = meta["creator_notes"].as_str() {
+        card.creator_notes = said.to_owned();
+    }
     let owned = library.iter().filter(|x| x.scope == "character" && x.scope_id.as_deref() == Some(&person.id));
     for item in owned {
         if item.kind == "lorebook" && card.character_book.is_none() {

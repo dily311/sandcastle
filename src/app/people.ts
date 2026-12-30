@@ -115,6 +115,11 @@ export const hostTieOf = (person: { metaJson: string }) => {
 	const { id, order } = object(parse(person.metaJson).host);
 	return typeof id === "string" && id ? { id, order: Number(order) || 0 } : null;
 };
+/** What the maker of a character says to people, and whether its scripts were let in. The model never reads it. */
+export const introOf = (person: { metaJson: string }) => {
+	const { creator_notes, introScripts } = parse(person.metaJson);
+	return { text: typeof creator_notes === "string" ? creator_notes.trim() : "", scripts: introScripts === true };
+};
 export const hostIdOf = (story: { metaJson: string }) => {
 	const { hostId } = parse(story.metaJson);
 	return typeof hostId === "string" ? hostId : null;

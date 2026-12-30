@@ -109,6 +109,13 @@ pub fn html_view_v1(html: String) -> Result<String, IpcErrorV1> {
     crate::html_view::register(html).map_err(|_| invalid())
 }
 
+/// The same for a page whose own scripts may run, alone in their frame. `outside` lets pictures of other sites in.
+#[tauri::command]
+#[specta::specta]
+pub fn html_script_view_v1(html: String, outside: bool) -> Result<String, IpcErrorV1> {
+    crate::html_view::register_scripts(html, outside).map_err(|_| invalid())
+}
+
 /// Draws `sample` with an unsaved card, for the editor. Fails when the card is not valid.
 #[tauri::command]
 #[specta::specta]

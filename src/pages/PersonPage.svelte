@@ -1,8 +1,7 @@
 <script lang="ts">
 	import { drop } from "$/app/drop";
-	import { untrack } from "svelte";
 	import { pick } from "$/app/files";
-	import { cardText, greetingsOf, isFavorite, tagsOf, withCard, type CardField } from "$/app/people";
+	import { isFavorite } from "$/app/people";
 	import { useApp } from "$/app/state.svelte";
 	import { t } from "$/i18n/index.svelte";
 	import type { PersonRecordV1_Serialize as Person } from "$/lib/bindings";
@@ -11,45 +10,29 @@
 	import Heading from "$/ui/Heading.svelte";
 	import Page from "$/ui/Page.svelte";
 	import Button from "$/ui/Button.svelte";
-	import GrowingText from "$/ui/GrowingText.svelte";
-	import Icon from "$/ui/Icon.svelte";
 	import IconButton from "$/ui/IconButton.svelte";
 	import Menu from "$/ui/Menu.svelte";
 	import Portrait from "$/ui/Portrait.svelte";
 	import StoryGrid from "$/ui/StoryGrid.svelte";
 
 	import DeletePersonDialog from "./DeletePersonDialog.svelte";
-	import HostCast from "./HostCast.svelte";
-	import Expressions from "./Expressions.svelte";
+	import PersonForm from "./PersonForm.svelte";
 	import { personMenu } from "./personMenu.svelte";
 
+	/** One of the person's own personas, or someone inside a card. */
 	let { person }: { person: Person } = $props();
 	const app = useApp();
 	const isCharacter = $derived(person.kind !== "persona");
-	const isCard = $derived(person.kind === "character");
 	const page = $derived(isCharacter ? ("characters" as const) : ("personas" as const));
-	const basics: CardField[] = untrack(() => (person.kind !== "persona" ? ["description", "personality", "scenario"] : ["description"]));
-	const advanced: CardField[] = ["mes_example", "system_prompt", "post_history_instructions"];
 	const stories = $derived(app.stories.filter(s => s.personaId === person.id));
-	let name = $state(untrack(() => person.name));
-	const titles = $derived(isCard ? [t("card.basics"), t("card.greetings"), t("host.cast"), t("people.expressions"), t("providers.details")] : isCharacter ? [t("card.basics"), t("people.expressions"), t("providers.details")] : []);
-	let greetings = $state(untrack(() => greetingsOf(person)));
+	const titles = $derived(isCharacter ? [t("card.basics"), t("people.expressions"), t("providers.details")] : []);
 	let deleting = $state(false);
 
-	const save = (field: CardField, text: string) => app.savePerson(person.id, { cardJson: withCard(person, { [field]: text }) });
-	function saveGreetings() {
-		const [first = "", ...rest] = greetings.filter(text => text.trim());
-		return app.savePerson(person.id, { cardJson: withCard(person, { first_mes: first, alternate_greetings: rest }) });
-	}
 	async function changePicture(given?: File[]) {
 		const [file] = given ?? (await pick("image/*", false));
 		if (file) await app.setAvatar(person.id, file);
 	}
 </script>
-
-{#snippet field(key: CardField)}
-	<GrowingText label={t(`card.${key}`)} value={cardText(person, key)} onchange={text => save(key, text)} />
-{/snippet}
 
 <Page>
 	<div class="bar">
@@ -66,35 +49,7 @@
 				{#if !isCharacter}<Button disabled={app.persona?.id === person.id} onclick={() => app.change({ defaultPersonaId: person.id })}>{t(app.persona?.id === person.id ? "people.isDefault" : "providers.makeDefault")}</Button>{/if}
 			</div>
 		{/snippet}
-		<section aria-label={t("card.basics")}>
-			<Heading title={t("card.basics")} />
-			<div class="form">
-				<label>{t("providers.name")}<input class="sc-edge sc-field" maxlength="80" bind:value={name} onchange={() => (name.trim() ? app.savePerson(person.id, { name: name.trim() }) : (name = person.name))} /></label>
-				{#each basics as key (key)}{@render field(key)}{/each}
-				{#if tagsOf(person).length}<p class="tags">{#each tagsOf(person) as tag, i (i)}<span>{tag}</span>{/each}</p>{/if}
-			</div>
-		</section>
-		{#if isCard}
-			<section aria-label={t("card.greetings")}>
-				<Heading title={t("card.greetings")} count={greetings.length}><Button onclick={() => greetings.push("")}><Icon name="plus" small />{t("card.addGreeting")}</Button></Heading>
-				<div class="form">
-					{#each greetings as _, i (i)}
-						<div class="greeting">
-							<GrowingText label={t("card.greeting", { n: String(i + 1) })} value={greetings[i]} onchange={text => ((greetings[i] = text), saveGreetings())} />
-							<IconButton icon="trash" label={t("card.removeGreeting", { n: String(i + 1) })} onclick={() => (greetings.splice(i, 1), saveGreetings())} />
-						</div>
-					{/each}
-				</div>
-			</section>
-			<section aria-label={t("host.cast")}><HostCast host={person} /></section>
-		{/if}
-		{#if isCharacter}
-			<section aria-label={t("people.expressions")}><Expressions {person} /></section>
-			<section aria-label={t("providers.details")}>
-				<Heading title={t("providers.details")} />
-				<div class="form">{#each advanced as key (key)}{@render field(key)}{/each}</div>
-			</section>
-		{/if}
+		<PersonForm {person} />
 		{#if !isCharacter && stories.length}
 			<section aria-label={t("nav.stories")}>
 				<Heading title={t("nav.stories")} count={stories.length} />
@@ -140,40 +95,5 @@
 	}
 	.picture:hover {
 		opacity: var(--opacity-hover);
-	}
-	.form {
-		display: flex;
-		flex-direction: column;
-		gap: var(--space-16);
-	}
-	label {
-		display: flex;
-		flex-direction: column;
-		gap: var(--space-4);
-		color: var(--color-text-soft);
-	}
-	input {
-		min-height: var(--height-button);
-		padding: 0 var(--space-10);
-		border-radius: var(--radius-control);
-		background-color: var(--color-input);
-		color: var(--color-text);
-	}
-	.tags {
-		display: flex;
-		flex-wrap: wrap;
-		gap: var(--space-4);
-	}
-	.tags span {
-		padding: var(--space-2) var(--space-8);
-		border-radius: var(--radius-small);
-		background-color: var(--color-scope-global);
-		color: var(--color-on-scope-global);
-		font: var(--text-caption-medium);
-	}
-	.greeting {
-		display: flex;
-		align-items: flex-start;
-		gap: var(--space-4);
 	}
 </style>

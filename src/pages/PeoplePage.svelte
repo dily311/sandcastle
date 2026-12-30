@@ -64,7 +64,7 @@
 </script>
 
 {#if person}
-	{#key person.id}{#if edit || person.kind !== "character"}<PersonPage {person} />{:else}<CharacterPage {person} />{/if}{/key}
+	{#key person.id}{#if person.kind === "character"}<CharacterPage {person} {edit} />{:else}<PersonPage {person} />{/if}{/key}
 {:else}
 	<Page drop={page === "characters" && drop(ACCEPT, importCards, { over: "[data-region=main]" })}>
 		<ListTools search={t("people.search")} bind:query {shape} {settings} changed={only !== ""}>

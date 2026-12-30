@@ -4,7 +4,7 @@ import type { CardNodeV1, LibraryItemV1_Serialize, LibraryKindV1, StoryVariableV
 // Tags are drawn by the backend. The mock shows every text as Markdown.
 const markdown = (text: string): CardNodeV1[] => [{ kind: "markdown", text, props: {}, children: [] }];
 
-type ArchiveCommands = Pick<typeof commands, "tavernImportArchiveV1" | "tavernExportArchiveV1" | "assetsImportZipV1" | "fileStageV1" | "fileOutV1" | "fileSaveWrittenV1" | "fileReadV1" | "stickerPackImportV1" | "fontImportV1" | "storyVariablesV1" | "storyVariableHistoryV1" | "storyVariablesSetV1" | "statusPanelPreviewV1" | "regexDetectStatusPanelsV1" | "regexAnalyzeStatusPanelV1" | "regexConvertToStatusPanelV1" | "storyCardsRenderV1" | "storyRenderEntriesV1" | "storyCardsListV1" | "storyCardPreviewV1" | "htmlViewV1" | "tokensCountV1">;
+type ArchiveCommands = Pick<typeof commands, "tavernImportArchiveV1" | "tavernExportArchiveV1" | "assetsImportZipV1" | "fileStageV1" | "fileOutV1" | "fileSaveWrittenV1" | "fileReadV1" | "stickerPackImportV1" | "fontImportV1" | "storyVariablesV1" | "storyVariableHistoryV1" | "storyVariablesSetV1" | "statusPanelPreviewV1" | "regexDetectStatusPanelsV1" | "regexAnalyzeStatusPanelV1" | "regexConvertToStatusPanelV1" | "storyCardsRenderV1" | "storyRenderEntriesV1" | "storyCardsListV1" | "storyCardPreviewV1" | "htmlViewV1" | "htmlScriptViewV1" | "tokensCountV1">;
 
 const counts = (characters: number): TavernArchiveCountsV1 => ({
 	characters,
@@ -40,6 +40,7 @@ const choices = (text: string): CardNodeV1[] =>
 		return { kind: found ? "choice" : "markdown", text: found ? found[1] : part, props: {}, children: [] };
 	});
 
+const viewed = (html: string) => URL.createObjectURL(new Blob([`<!doctype html><meta charset="utf-8"><script>addEventListener("DOMContentLoaded",()=>new ResizeObserver(()=>parent.postMessage({height:Math.ceil(document.body.getBoundingClientRect().height)},"*")).observe(document.body))</script>${html}`], { type: "text/html" }));
 export function createArchiveMockHandlers(requireStoryReady: () => void, metaOf: (storyId: string) => Promise<string>): ArchiveCommands {
 	let variables: StoryVariableV1_Serialize[] = [];
 	const steps: VariableStepV1_Serialize[] = [];
@@ -152,7 +153,8 @@ export function createArchiveMockHandlers(requireStoryReady: () => void, metaOf:
 			requireStoryReady();
 			return [];
 		},
-		htmlViewV1: async html => URL.createObjectURL(new Blob([`<!doctype html><meta charset="utf-8"><script>addEventListener("DOMContentLoaded",()=>new ResizeObserver(()=>parent.postMessage({height:Math.ceil(document.body.getBoundingClientRect().height)},"*")).observe(document.body))</script>${html}`], { type: "text/html" })),
+		htmlViewV1: async html => viewed(html),
+		htmlScriptViewV1: async html => viewed(html),
 		storyCardPreviewV1: async (_dataJson, sample) => markdown(sample),
 		fileOutV1: async name => `/mock-staging/${name}`,
 		fileSaveWrittenV1: async () => false,

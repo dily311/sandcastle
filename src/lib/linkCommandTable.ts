@@ -145,6 +145,7 @@ export const linkCommandTable = {
 	storyCardsListV1: { cmd: "story_cards_list_v1", args: ["storyId"], policy: "chat" },
 	storyCardPreviewV1: { cmd: "story_card_preview_v1", args: ["dataJson", "sample"], policy: "chat" },
 	htmlViewV1: { cmd: "html_view_v1", args: ["html"], policy: "local_on_client" },
+	htmlScriptViewV1: { cmd: "html_script_view_v1", args: ["html", "outside"], policy: "local_on_client" },
 	translateV1: { cmd: "translate_v1", args: ["input"], policy: "chat" },
 	speechV1: { cmd: "speech_v1", args: ["input"], policy: "chat" },
 	imageGenerateV1: { cmd: "image_generate_v1", args: ["input"], policy: "chat" },

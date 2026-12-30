@@ -148,6 +148,7 @@ macro_rules! link_commands {
             story_cards_list_v1: Chat call(state, storyId) None,
             story_card_preview_v1: Chat call(dataJson, sample) None,
             html_view_v1: LocalOnClient blocked(html) None,
+            html_script_view_v1: LocalOnClient blocked(html, outside) None,
             translate_v1: Chat call(state, input) Input,
             speech_v1: Chat call(state, input) Input,
             image_generate_v1: Chat call(state, input) Input,

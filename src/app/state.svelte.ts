@@ -799,6 +799,10 @@ export function createApp(transport: TaskTransport) {
 			const person = people.find(p => p.id === id);
 			if (person) await this.savePerson(id, { metaJson: JSON.stringify({ ...parse(person.metaJson), favorite: on || undefined }) });
 		},
+		async saveIntro(id: string, { text, scripts }: { text?: string; scripts?: boolean }) {
+			const person = people.find(p => p.id === id);
+			if (person) await this.savePerson(id, { metaJson: JSON.stringify({ ...parse(person.metaJson), ...(text === undefined ? {} : { creator_notes: text }), ...(scripts === undefined ? {} : { introScripts: scripts || undefined }) }) });
+		},
 		/** A card other apps can read. A picture card needs the picture as PNG. A bundle also holds the books and scripts of the person. */
 		async exportPerson(id: string, format: "png_v3" | "json_v3" | "png_v2" | "json_v2" | "charx" | "bundle") {
 			try {

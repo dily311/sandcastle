@@ -1,16 +1,15 @@
 <script lang="ts">
 	import type { PersonRecordV1_Serialize as Person } from "$/lib/bindings";
-	import { assetsOf, cardText, fillNames, greetingsOf, hostIdOf, isFavorite, parse, tagsOf } from "$/app/people";
+	import { drop } from "$/app/drop";
+	import { pick } from "$/app/files";
+	import { assetsOf, cardText, fillNames, greetingsOf, hostIdOf, introOf, isFavorite, tagsOf } from "$/app/people";
 	import { useApp } from "$/app/state.svelte";
 	import { language, t } from "$/i18n/index.svelte";
 	import Button from "$/ui/Button.svelte";
 	import Back from "$/app/Back.svelte";
-	import Contents from "$/ui/Contents.svelte";
 	import ImageViewer from "$/ui/ImageViewer.svelte";
 	import Heading from "$/ui/Heading.svelte";
 	import Page from "$/ui/Page.svelte";
-	import Dialog from "$/ui/Dialog.svelte";
-	import Face from "$/ui/Face.svelte";
 	import Icon from "$/ui/Icon.svelte";
 	import IconButton from "$/ui/IconButton.svelte";
 	import Markdown from "$/ui/Markdown.svelte";
@@ -18,24 +17,24 @@
 	import Picture from "$/ui/Picture.svelte";
 	import Portrait from "$/ui/Portrait.svelte";
 	import StoryGrid from "$/ui/StoryGrid.svelte";
+	import Tabs from "$/ui/Tabs.svelte";
 	import { ago } from "$/ui/time";
 	import DeletePersonDialog from "./DeletePersonDialog.svelte";
+	import Introduction from "./Introduction.svelte";
+	import PersonForm from "./PersonForm.svelte";
 	import { personMenu } from "./personMenu.svelte";
 
-	/** A character as someone to meet. What they are made of is on the editing page. */
-	let { person }: { person: Person } = $props();
+	/** A character as someone to meet, and with `edit` as something to write. */
+	let { person, edit = false }: { person: Person; edit?: boolean } = $props();
 	const app = useApp();
 	const assets = $derived(assetsOf(person));
 	const fill = (text: string) => fillNames(text, person.name, app.persona?.name ?? "User");
-	/** What the maker of the card says to people comes before what the card says to the model. */
-	const about = $derived(fill(String(parse(person.metaJson).creator_notes ?? "").trim() || cardText(person, "description").trim()));
+	/** Without words from the maker of the card, what the card says to the model has to do. */
+	const about = $derived(introOf(person).text ? "" : fill(cardText(person, "description").trim()));
 	const greetings = $derived(greetingsOf(person).map(fill));
 	const stories = $derived(app.stories.filter(s => hostIdOf(s) === person.id || app.castOf(s.id).includes(person.id)));
 	const last = $derived(stories[0]);
 	const cast = $derived(app.hostCastOf(person.id));
-	/** Longer words start out folded. */
-	const LONG = 400;
-	let whole = $state(false);
 	let greeting = $state(0);
 	let busy = $state(false);
 	/** Everything there is to see of them. The first is the face. */
@@ -47,7 +46,6 @@
 	const THUMBS = 5;
 	let at = $state(0);
 	const now = $derived(pictures[at] ?? pictures[0]);
-	let gallery = $state(false);
 	const first = $derived(stories.reduce((least, s) => Math.min(least, Number(s.createdAtMs)), Infinity));
 	const day = (ms: number) => new Date(ms).toLocaleDateString(language(), { dateStyle: "medium" });
 	const facts = $derived([
@@ -60,7 +58,25 @@
 			: []),
 		...(tagsOf(person).length ? [[t("people.tags"), tagsOf(person).join(", ")]] : []),
 	]);
-	const titles = $derived([greetings.length && t("card.greetings"), stories.length && t("people.stories"), cast.length && t("host.cast"), assets.expressions.length && t("people.expressions")].filter(x => typeof x === "string"));
+	type Tab = "intro" | "edit" | "stories" | "gallery" | "cast";
+	let open = $state<Exclude<Tab, "edit">>("intro");
+	const tabs = $derived([
+		{ value: "intro" as Tab, label: t("people.introText"), icon: "book" as const },
+		{ value: "edit" as Tab, label: t("people.edit"), icon: "edit" as const },
+		{ value: "stories" as Tab, label: t("people.stories"), icon: "chat" as const },
+		{ value: "gallery" as Tab, label: t("people.gallery"), icon: "image" as const },
+		...(cast.length ? [{ value: "cast" as Tab, label: t("host.cast"), icon: "cast" as const }] : []),
+	]);
+	const tab = $derived<Tab>(edit ? "edit" : tabs.some(one => one.value === open) ? open : "intro");
+	/** Editing has an address of its own, so that others can lead to it. */
+	function turn(to: Tab) {
+		if (to !== "edit") open = to;
+		if ((to === "edit") !== edit) app.router.replace({ page: "characters", id: person.id, edit: to === "edit" });
+	}
+	async function changePicture(given?: File[]) {
+		const [file] = given ?? (await pick("image/*", false));
+		if (file) await app.setAvatar(person.id, file);
+	}
 	const items = $derived<MenuItem[]>([
 		...(last ? [{ label: t("people.startNew"), icon: "plus" as const, disabled: busy, run: () => void start(0) }] : []),
 		...(cast.length ? [] : [{ label: t("people.write"), icon: "chat" as const, run: () => void app.writeTo(person.id) }]),
@@ -80,17 +96,17 @@
 		await app.startWith(person, from);
 		busy = false;
 	}
-	const edit = () => app.router.go({ page: "characters", id: person.id, edit: true });
 </script>
 
 <Page>
 	<div class="bar"><Back /></div>
 	<div class="top">
-		<button type="button" class="picture" aria-label={t("pictures.open", { name: now.label })} onclick={() => enlarge(now.sha256, now.label)}>{#if now.sha256 && at}<Picture sha256={now.sha256} />{:else}<Portrait {person} />{/if}</button>
-		{#if pictures.length > 1}
+		{#if edit}<button type="button" class="picture" aria-label={t("people.picture")} title={t("people.picture")} onclick={() => changePicture()} {@attach drop("image/*", changePicture, { over: "[data-region=main]", one: true })}><Portrait {person} /></button>
+		{:else}<button type="button" class="picture" aria-label={t("pictures.open", { name: now.label })} onclick={() => enlarge(now.sha256, now.label)}>{#if now.sha256 && at}<Picture sha256={now.sha256} />{:else}<Portrait {person} />{/if}</button>{/if}
+		{#if pictures.length > 1 && !edit}
 			<div class="thumbs">
 				{#each pictures.slice(0, pictures.length > THUMBS ? THUMBS - 1 : THUMBS) as one, i (i)}{@render thumb(one, i)}{/each}
-				{#if pictures.length > THUMBS}<button type="button" class="thumb more sc-press" aria-label={t("people.gallery")} onclick={() => (gallery = true)}>+{pictures.length - THUMBS + 1}</button>{/if}
+				{#if pictures.length > THUMBS}<button type="button" class="thumb more sc-press" aria-label={t("people.gallery")} onclick={() => turn("gallery")}>+{pictures.length - THUMBS + 1}</button>{/if}
 			</div>
 		{/if}
 		<div class="intro">
@@ -98,66 +114,57 @@
 			<h2>{person.name}</h2>
 			{#if facts.length}<dl>{#each facts as [name, value] (name)}<div><dt>{name}</dt><dd>{value}</dd></div>{/each}</dl>{/if}
 			</div>
-			<div class="words">
-			{#if about}
-				<div class="about" class:folded={about.length > LONG && !whole}><Markdown text={about} /></div>
-				{#if about.length > LONG}<div><Button onclick={() => (whole = !whole)}>{t(whole ? "people.less" : "people.more")}</Button></div>{/if}
-			{:else}<p class="note">{t("people.noAbout")}</p>{/if}
-			</div>
 			<div class="actions">
 				<span class="go">
 					{#if last}<Button look="primary" onclick={() => app.router.go({ page: "story", id: last.id })}><Icon name="send" />{t("people.goOn")}</Button>
 					{:else}<Button look="primary" disabled={busy} onclick={() => start(0)}><Icon name="send" />{t("people.start")}</Button>{/if}
 				</span>
-				<Button onclick={edit}>{t("people.edit")}</Button>
 				<IconButton icon="heart" label={t(isFavorite(person) ? "people.unfavorite" : "people.favorite")} aria-pressed={isFavorite(person)} onclick={() => app.favor(person.id, !isFavorite(person))} />
 				<Menu icon="dots" label={t("stories.menu", { title: person.name })} {items} />
 			</div>
+			<div class="about">
+				<Tabs label={person.name} value={tab} {tabs} onchange={turn} />
+				<div class="body" role="tabpanel" aria-label={tabs.find(one => one.value === tab)?.label}>
+					{#if tab === "edit"}
+						<PersonForm {person} />
+					{:else if tab === "stories"}
+						{#if stories.length}<StoryGrid {stories} shape={{ layout: "list", size: "medium", words: true }} />
+						{:else}<p class="note">{t("people.noStories")}</p>{/if}
+					{:else if tab === "gallery"}
+						{#if seen.length}
+							<ul>
+								{#each seen as one, i (i)}
+									<li><button type="button" aria-label={t("pictures.open", { name: one.label })} onclick={() => (large = i)}><Picture sha256={one.sha256} /></button><small>{one.label}</small></li>
+								{/each}
+							</ul>
+						{:else}<p class="note">{t("people.noPictures")}</p>{/if}
+					{:else if tab === "cast"}
+						<div class="cast">{#each cast as one (one.id)}<button type="button" onclick={() => app.router.go({ page: "characters", id: one.id, edit: true })}><span><Portrait person={one} /></span><b>{one.name}</b></button>{/each}</div>
+					{:else}
+						{#if introOf(person).text}<div class="words"><Introduction {person} /></div>
+						{:else if about}<div class="words"><Markdown text={about} /></div>
+						{:else}<p class="note">{t("people.noAbout")}</p>{/if}
+						{#if greetings.length}
+							<section aria-label={t("card.greetings")}>
+								<Heading title={t("card.greetings")} count={greetings.length}>
+									{#if greetings.length > 1}
+										<span class="turn"><IconButton icon="back" label={t("people.previousGreeting")} disabled={greeting === 0} onclick={() => greeting--} /><IconButton icon="forward" label={t("people.nextGreeting")} disabled={greeting === greetings.length - 1} onclick={() => greeting++} /></span>
+									{/if}
+								</Heading>
+								<div class="words"><Markdown text={greetings[Math.min(greeting, greetings.length - 1)]} /></div>
+								<div class="here"><Button disabled={busy} onclick={() => start(greeting)}>{t("people.startHere")}</Button></div>
+							</section>
+						{/if}
+					{/if}
+				</div>
+			</div>
 		</div>
 	</div>
-	{#if titles.length}
-		<Contents label={t("side.chapters")} {titles}>
-			{#if greetings.length}
-				<section aria-label={t("card.greetings")}>
-					<Heading title={t("card.greetings")} count={greetings.length}>
-						{#if greetings.length > 1}
-							<span class="turn"><IconButton icon="back" label={t("people.previousGreeting")} disabled={greeting === 0} onclick={() => greeting--} /><IconButton icon="forward" label={t("people.nextGreeting")} disabled={greeting === greetings.length - 1} onclick={() => greeting++} /></span>
-						{/if}
-					</Heading>
-					<div class="greeting"><Markdown text={greetings[greeting]} /></div>
-					<div><Button disabled={busy} onclick={() => start(greeting)}>{t("people.startHere")}</Button></div>
-				</section>
-			{/if}
-			{#if stories.length}
-				<section aria-label={t("people.stories")}>
-					<Heading title={t("people.stories")} count={stories.length} />
-					<StoryGrid {stories} shape={{ layout: "list", size: "medium", words: true }} />
-				</section>
-			{/if}
-			{#if cast.length}
-				<section aria-label={t("host.cast")}>
-					<Heading title={t("host.cast")} count={cast.length} />
-					<div class="cast">{#each cast as one (one.id)}<button type="button" onclick={() => app.router.go({ page: "characters", id: one.id, edit: true })}><span><Portrait person={one} /></span><b>{one.name}</b></button>{/each}</div>
-				</section>
-			{/if}
-			{#if assets.expressions.length}
-				<section aria-label={t("people.expressions")}>
-					<Heading title={t("people.expressions")} count={assets.expressions.length} />
-					<ul>
-						{#each assets.expressions as one (one.label)}
-							<li><button type="button" aria-label={t("pictures.open", { name: one.label })} onclick={() => enlarge(one.blobSha256, one.label)}><Picture sha256={one.blobSha256} /></button><small>{one.label}</small></li>
-						{/each}
-					</ul>
-				</section>
-			{/if}
-		</Contents>
-	{/if}
 </Page>
 
 {#snippet thumb(one: { sha256: string | null; label: string }, i: number)}
-	<button type="button" class="thumb" class:on={i === at} aria-label={t("people.show", { name: one.label })} aria-pressed={i === at} onclick={() => ((at = i), (gallery = false))}>{#if one.sha256}<Picture sha256={one.sha256} />{:else}<Portrait {person} />{/if}</button>
+	<button type="button" class="thumb" class:on={i === at} aria-label={t("people.show", { name: one.label })} aria-pressed={i === at} onclick={() => (at = i)}>{#if one.sha256}<Picture sha256={one.sha256} />{:else}<Portrait {person} />{/if}</button>
 {/snippet}
-{#if gallery}<Dialog title={t("people.gallery")} onclose={() => (gallery = false)}><div class="gallery">{#each pictures as one, i (i)}{@render thumb(one, i)}{/each}</div></Dialog>{/if}
 {#if large !== null && seen[large]}<ImageViewer shot={seen[large]} at={large} total={seen.length} onstep={by => (large = (large! + by + seen.length) % seen.length)} onclose={() => (large = null)} />{/if}
 {#if deleting}<DeletePersonDialog {person} ondeleted={() => app.router.up({ page: "characters" })} onclose={() => (deleting = false)} />{/if}
 
@@ -171,7 +178,7 @@
 		display: grid;
 		grid-template: "picture intro" auto "thumbs intro" 1fr / var(--width-portrait) minmax(0, 1fr);
 		gap: var(--space-8) var(--space-48);
-		padding: var(--space-4) 0 var(--space-48);
+		padding: var(--space-4) 0 var(--space-24);
 	}
 	.picture {
 		grid-area: picture;
@@ -181,8 +188,7 @@
 		font: var(--text-title);
 		aspect-ratio: var(--ratio-portrait);
 	}
-	.top :global(img),
-	.gallery :global(img) {
+	.top :global(img) {
 		width: 100%;
 		height: 100%;
 		object-fit: cover;
@@ -208,12 +214,6 @@
 		display: grid;
 		place-items: center;
 		font: var(--text-body-medium);
-	}
-	.gallery {
-		display: grid;
-		grid-template-columns: repeat(auto-fill, minmax(var(--width-tile-small), 1fr));
-		gap: var(--space-12);
-		padding: var(--space-4);
 	}
 	.intro {
 		display: flex;
@@ -242,12 +242,14 @@
 	dd {
 		margin: 0;
 	}
+	.about {
+		grid-area: about;
+		min-width: 0;
+		max-width: var(--width-story);
+	}
 	.who {
 		grid-area: who;
 		min-width: 0;
-	}
-	.words {
-		grid-area: words;
 	}
 	.actions {
 		--height-control: var(--height-button);
@@ -272,19 +274,19 @@
 	small {
 		color: var(--color-text-soft);
 	}
-	.about,
-	.greeting {
+	.body {
+		display: flex;
+		flex-direction: column;
+		gap: var(--space-section);
+		padding-top: var(--space-20);
+	}
+	.words {
 		font: var(--text-story);
 		overflow-wrap: anywhere;
 		user-select: text;
 	}
-	.greeting {
-		margin-bottom: var(--space-12);
-	}
-	.folded {
-		max-height: 11rem;
-		overflow: hidden;
-		mask-image: linear-gradient(black 60%, transparent);
+	.here {
+		margin-top: var(--space-12);
 	}
 	.cast,
 	ul {
@@ -335,7 +337,7 @@
 		column-gap: var(--space-24);
 	}
 	:global(:root:is([data-size="small"], [data-size="medium"])) .top {
-		grid-template: "picture who" auto "thumbs thumbs" auto "words words" auto "go go" auto / 2fr 3fr;
+		grid-template: "picture who" auto "thumbs thumbs" auto "go go" auto "about about" auto / 2fr 3fr;
 		gap: var(--space-12) var(--space-16);
 		padding-bottom: var(--space-24);
 	}

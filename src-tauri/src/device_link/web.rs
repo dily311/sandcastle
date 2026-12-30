@@ -76,7 +76,7 @@ async fn view(State(shared): State<SharedHost>, mut req: Request) -> Response {
         .filter(|p| p.ancestor == ancestor)
         .map(|p| p.html.clone());
     drop(host);
-    crate::html_view::page(html, &ancestor).map(axum::body::Body::from)
+    crate::html_view::page(html.map(|html| crate::html_view::Page { html, scripts: None }), &ancestor).map(axum::body::Body::from)
 }
 
 #[cfg(dev)]
