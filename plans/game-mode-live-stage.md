@@ -89,7 +89,8 @@
 #### 활성 `GameScene` 결정론적 판정 규칙 (G0, LLM 호출 0건)
 - 각 가시 `scene` 사건(및 `preview_place`) 시점에서 `Story.meta_json.game.scenes`가 비어 있으면 활성 장면은 `None`.
 - 직전 활성 장면 `prev_scene`의 `next[]` 중 `when` 조건(내부 `compute_state` 기준)이 모두 참인 전이가 있으면 **`next[]` 배열 순서상 첫 번째 항목**을 선택한다.
-- 위 전이가 없거나 최초 평가인 경우, `scenes[]` 중 `when` 조건이 모두 참이고 (`scene.place`가 지정돼 있으면 현재 `canonical_place`와 일치하는) **`scenes[]` 배열 순서상 첫 번째 장면**을 선택한다.
+- 위 전이가 없으면 직전 활성 장면에 머문다. 단, 그 장면의 `place`가 현재 장소와 다르면 나온다(머물지 않으면 갈 길이 없는 장면에서 사건마다 첫 장면으로 되돌아간다).
+- 최초 평가이거나 머물 장면이 없으면, `scenes[]` 중 `when` 조건이 모두 참이고 (`scene.place`가 지정돼 있으면 현재 `canonical_place`와 일치하는) **`scenes[]` 배열 순서상 첫 번째 장면**을 선택한다.
 - `active_scene_id` 또는 `canonical_place`가 직전 사건과 달라지면 해당 사건을 **새 장소/장면 경계**로 기록한다.
 
 #### 읽기 위치 앵커 통합 입력 계약 (`StoryBgmAnchorV1`, B-05)
@@ -144,7 +145,7 @@ pub struct StoryActiveBgmInputV1 {
 - **계약 동시 갱신 대상**: `src-tauri/src/ipc/music_contract.rs`, `music_commands.rs`, `crates/link-core/src/registry.rs:196`, `export-bindings` → `src/lib/bindings.ts`, `src/lib/ipc/musicMock.ts`, `src/lib/ipc/remoteTransport.ts`.
 
 ### 4.2 시점 추적 및 수동 오버라이드 무효화 분리 (B-05)
-- `story_active_bgm_v1` 응답에 **`bgmContextFingerprint: string`**(기준 사건 UID + 본문 `<bgm>` 지시 해시 + `canonical_place` + `active_scene_id` + 현재 비트의 `StageCue.bgmCue` 해시로 구성, **표정·배경 전용 `stage` 편집은 제외**)과 **`anchorMatched: bool`**을 포함한다.
+- `story_active_bgm_v1` 응답에 **`bgmContextFingerprint: string`**(지금 곡을 정한 본문 `<bgm>` 지시와 그 지시가 든 사건 UID. 읽는 자리의 사건 UID는 넣지 않는다. 넣으면 대사를 넘길 때마다 고른 곡이 풀린다 + `canonical_place` + `active_scene_id` + 현재 비트의 `StageCue.bgmCue` 해시로 구성, **표정·배경 전용 `stage` 편집은 제외**)과 **`anchorMatched: bool`**을 포함한다.
 - 수동 오버라이드 키는 `(storyId, bgmContextFingerprint)`로 고정한다. 표정만 편집하거나 `story ↔ vn ↔ live ↔ rpg`를 전환할 때는 수동 곡이 유지되고, 실제 서사 `<bgm>`·장소·장면·`StageCue.bgmCue`가 바뀔 때만 오버라이드가 자연스럽게 해제된다.
 
 ### 4.3 TTS 립싱크 · 안전한 오디오 분석 · YouTube×촬영 모드 정책 (B-13)
@@ -251,6 +252,14 @@ pub struct StoryActiveBgmInputV1 {
 ---
 
 ## 6. 통합 구현 슬라이스 (G0~G5 — 순방향 의존성 확정)
+
+**진행 (2026-12-30, `feat/game-mode`)**: G0~G3 구현. 남은 것은 아래와 같다.
+- G0: `<stage>` 숨김 태그와 `aiStageCues`(AI가 표정·모션을 지시하는 선택 기능), `stage_prompt_fingerprint`.
+- G1: 대사창 모양(`dialogStyle`)과 화면 비율 설정.
+- G2: 환경 파티클, Android 실기기 확인(`visualViewport`, 뒤로 가기, 메모리).
+- G3: 실제 실리태번에서 연 왕복 확인(형식 시험은 통과).
+- 장소명으로 옛 대화를 찾는 회상(game-mode.md 5.4의 P2)은 아직이다.
+- 선물은 답변 생성과 묶지 않고 건네는 순간 사건 한 건으로 확정한다. 이어지는 답이 실패해도 건넨 사실은 남고, 같은 `logicalActionId`로는 다시 빠지지 않는다.
 
 | 슬라이스 | 핵심 범위 | 선행 의존 | 완료·검증 기준 |
 |---|---|---|---|

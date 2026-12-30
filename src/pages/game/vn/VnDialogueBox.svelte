@@ -29,7 +29,7 @@
 	let measure = $state<HTMLElement>();
 	const beat = $derived(player.beat);
 	const name = $derived(beat?.voice?.name ?? "");
-	const typing = createTyping(() => (beat?.kind === "words" ? beat.text : ""), () => `${player.event?.uid}:${beat?.at}`);
+	const typing = createTyping(() => (beat?.kind === "words" ? beat.text : ""));
 	const speech = $derived(app.settings?.media.speech.enabled ?? false);
 	const playback = $derived(`${story.id}:vn:${player.event?.seq}:${beat?.at}`);
 	const here = $derived([app.person(story.personaId), ...app.hereOf(story.id).map(id => app.person(id))].flatMap(p => p?.name ?? []));
