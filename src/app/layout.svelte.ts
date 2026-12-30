@@ -63,6 +63,10 @@ export function createLayout() {
 		get narrow() {
 			return narrow;
 		},
+		/** The left sidebar stands beside the page. */
+		get docked() {
+			return !narrow && open.left;
+		},
 		get tabs() {
 			return tabs;
 		},

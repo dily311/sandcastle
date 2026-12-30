@@ -155,7 +155,7 @@
 				<HomePage />
 			{/if}
 		</div>
-		{#if route.page !== "story" && !app.notify?.disguiseMode && (app.music.current !== null || app.music.statusKind !== "idle")}
+		{#if route.page !== "story" && !layout.docked && !app.notify?.disguiseMode && (app.music.current !== null || app.music.statusKind !== "idle")}
 			<div class="music-bar"><MusicMiniPlayer /></div>
 		{/if}
 	</main>

@@ -104,7 +104,6 @@
 			<ul class="sc-rows" aria-label={t("music.view.tracks")}>
 				{#each shown as track (track.id)}
 					<li class="line">
-						<IconButton icon="play" label={t("music.playOf", { title: track.title })} disabled={disguised || !track.available} onclick={() => music.playTrack(track.id, playable)} />
 						<AlbumArt of={artOf(track)} />
 						<div class="text">
 							<b>{track.title}</b>
@@ -112,6 +111,7 @@
 						</div>
 						{#if isYoutube(track)}<span class="badge"><Icon name="youtube" small />YouTube</span>{/if}
 						{#if !track.available}<span class="badge warn">{t("music.unavailable")}</span>{/if}
+						<IconButton icon="play" label={t("music.playOf", { title: track.title })} disabled={disguised || !track.available} onclick={() => music.playTrack(track.id, playable)} />
 						<Menu label={t("music.trackMenu", { title: track.title })} items={trackMenu(track)} />
 					</li>
 				{/each}
@@ -136,9 +136,9 @@
 				{#each list.trackIds as id, i (`${id}:${i}`)}
 					{@const track = trackOf(id)}
 					<li class="line">
-						<IconButton icon="play" label={t("music.playOf", { title: track?.title ?? id })} disabled={disguised || !track?.available} onclick={() => music.playPlaylist(list.id, id)} />
 						<AlbumArt of={track ? artOf(track) : null} />
 						<div class="text"><b>{track?.title ?? t("music.unavailable")}</b>{#if track && creditsOf(track)}<small>{creditsOf(track)}</small>{/if}</div>
+						<IconButton icon="play" label={t("music.playOf", { title: track?.title ?? id })} disabled={disguised || !track?.available} onclick={() => music.playPlaylist(list.id, id)} />
 						<IconButton icon="up" label={t("music.moveUp")} disabled={i === 0} onclick={() => move(list, i, -1)} />
 						<IconButton icon="down" label={t("music.moveDown")} disabled={i === list.trackIds.length - 1} onclick={() => move(list, i, 1)} />
 						<IconButton icon="close" label={t("music.removeFromList")} onclick={() => without(list, i)} />
@@ -154,8 +154,8 @@
 			<ul class="sc-rows" aria-label={t("music.view.playlists")}>
 				{#each music.playlists as playlist (playlist.id)}
 					<li class="line">
-						<IconButton icon="play" label={t("music.playOf", { title: playlist.name })} disabled={disguised || !playlist.trackIds.length} onclick={() => music.playPlaylist(playlist.id)} />
 						<button type="button" class="open" onclick={() => (openList = playlist.id)}><b>{playlist.name}</b><small>{t("music.trackCount", { count: String(playlist.trackIds.length) })}</small></button>
+						<IconButton icon="play" label={t("music.playOf", { title: playlist.name })} disabled={disguised || !playlist.trackIds.length} onclick={() => music.playPlaylist(playlist.id)} />
 						<Menu
 							label={t("music.playlistMenu", { name: playlist.name })}
 							items={[

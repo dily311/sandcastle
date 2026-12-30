@@ -99,12 +99,16 @@ async function run(): Promise<{ findings: Finding[]; starts: Record<string, numb
 	await wait(600);
 	header("윗줄 음악 재생 중", findings);
 	if (document.querySelector("[data-region=header] [data-music-control]")) findings.push({ where: "윗줄 음악 재생 중", what: "overflow", by: 1, detail: "음악 바가 윗줄에 있음" });
-	const libBar = document.querySelector<HTMLElement>("main .music-bar [data-music-control]");
-	if (!libBar) findings.push({ where: "하단 음악 바", what: "missing", by: 0, detail: "" });
-	else {
-		const b = libBar.getBoundingClientRect();
-		if (b.left < 0 || b.right > window.innerWidth + 1 || b.bottom > window.innerHeight + 1) findings.push({ where: "하단 음악 바", what: "overflow", by: Math.round(Math.max(-b.left, b.right - window.innerWidth, b.bottom - window.innerHeight)), detail: "" });
-	}
+	/** A desktop has the player in its sidebar, a phone at the foot of the page. */
+	const wide = !!document.querySelector("aside[data-region=nav] nav");
+	const inside = (where: string, player: HTMLElement | null) => {
+		if (!player) return void findings.push({ where, what: "missing", by: 0, detail: "" });
+		const b = player.getBoundingClientRect();
+		if (b.left < 0 || b.right > window.innerWidth + 1 || b.bottom > window.innerHeight + 1) findings.push({ where, what: "overflow", by: Math.round(Math.max(-b.left, b.right - window.innerWidth, b.bottom - window.innerHeight)), detail: "" });
+		if (player.scrollWidth > player.clientWidth + 1) findings.push({ where, what: "overflow", by: Math.round(player.scrollWidth - player.clientWidth), detail: "" });
+	};
+	inside(wide ? "사이드바 카세트" : "하단 음악 바", document.querySelector(wide ? "aside [data-music-control]" : "main .music-bar [data-music-control]"));
+	if (wide && document.querySelector("main [data-music-control]")) findings.push({ where: "사이드바 카세트", what: "overflow", by: 1, detail: "본문에도 음악 바가 있음" });
 	const dock = document.querySelector("[data-music-control].dock");
 	if (!dock) findings.push({ where: "YouTube 도크", what: "missing", by: 0, detail: "" });
 	else {
@@ -121,7 +125,8 @@ async function run(): Promise<{ findings: Finding[]; starts: Record<string, numb
 	if (document.querySelector("[data-region=header] [data-music-control]")) findings.push({ where: "윗줄 이야기", what: "overflow", by: 1, detail: "음악 바가 윗줄에 있음" });
 	const storyBar = document.querySelector<HTMLElement>("main .below [data-music-control]");
 	const composer = document.querySelector<HTMLElement>("main [data-region=composer]");
-	if (!storyBar || !composer) findings.push({ where: "이야기 음악 바", what: "missing", by: 0, detail: "" });
+	if (wide) inside("이야기의 사이드바 카세트", document.querySelector("aside [data-music-control]"));
+	else if (!storyBar || !composer) findings.push({ where: "이야기 음악 바", what: "missing", by: 0, detail: "" });
 	else {
 		const sb = storyBar.getBoundingClientRect();
 		const cb = composer.getBoundingClientRect();

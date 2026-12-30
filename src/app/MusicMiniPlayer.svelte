@@ -4,44 +4,32 @@
 	import IconButton from "$/ui/IconButton.svelte";
 	import Popover from "$/ui/Popover.svelte";
 	import MusicPlayerPopover from "./MusicPlayerPopover.svelte";
-	import { creditsOf } from "./music.svelte";
+	import { createMusicFace } from "./musicFace.svelte";
 	import { useApp } from "./state.svelte";
 
+	/** The player where there is no sidebar to hold it: on a phone, or with the sidebar closed. */
 	let { storyId }: { storyId?: string } = $props();
 	const app = useApp();
-	const music = app.music;
-	const current = $derived(music.current);
-	/** The person has to do something before it plays. */
-	const asks = $derived(music.statusKind === "blocked_autoplay" || music.statusKind === "yt_consent_required" || music.statusKind === "browser_external_only");
-	const failed = $derived(music.statusKind === "file_missing" || music.statusKind === "unsupported_codec" || music.statusKind === "io_error" || music.statusKind === "yt_error");
-	const label = $derived(asks ? t("music.playerAsks") : failed ? t("music.playerFailed") : current ? t("music.playerOf", { title: current.title }) : t("music.player"));
-	const title = $derived(current?.title ?? t("music.player"));
-	const subtitle = $derived.by(() => {
-		if (!current) return storyId && music.activeStoryCue ? music.activeStoryCue : "";
-		const credits = creditsOf(current);
-		if (credits) return credits;
-		if (asks) return t(music.statusKind === "yt_consent_required" ? "music.allowYoutube" : music.statusKind === "browser_external_only" ? "music.openExternal" : "music.play");
-		if (failed) return t(music.statusKind === "file_missing" ? "music.unavailable" : "music.retry");
-		if (current.source.kind === "youtube") return t("music.source.youtube");
-		return "";
-	});
-	const playing = $derived(music.playing || music.buffering);
+	const { music, layout } = app;
+	const face = createMusicFace(app, () => storyId);
 </script>
 
-{#snippet face()}
-	<AlbumArt of={current?.source ?? null} />
+{#snippet words()}
+	<AlbumArt of={face.current?.source ?? null} />
 	<span class="meta">
-		<span class="title">{title}</span>
-		{#if subtitle}<span class="artist">{subtitle}</span>{/if}
+		<span class="title">{face.title}</span>
+		{#if face.subtitle}<span class="artist">{face.subtitle}</span>{/if}
 	</span>
 {/snippet}
 
+{#if face.shown && !layout.docked}
 <div class="wrap">
-	<div class="bar" class:asks={asks || failed} data-music-control>
-		<Popover {label} role="dialog" changes fit button={face}>{#snippet children(close)}<MusicPlayerPopover {close} />{/snippet}</Popover>
-		<IconButton icon={playing ? "pause" : "play"} label={t(playing ? "music.pause" : "music.play")} disabled={!current} onclick={music.toggle} />
+	<div class="bar" class:asks={face.waits} data-music-control>
+		<Popover label={face.label} role="dialog" changes fit button={words}>{#snippet children(close)}<MusicPlayerPopover {close} />{/snippet}</Popover>
+		<IconButton icon={face.playing ? "pause" : "play"} label={t(face.playing ? "music.pause" : "music.play")} disabled={!face.current} onclick={music.toggle} />
 	</div>
 </div>
+{/if}
 
 <style>
 	.wrap {

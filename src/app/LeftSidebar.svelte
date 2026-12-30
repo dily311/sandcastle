@@ -2,15 +2,16 @@
 	import { t } from "$/i18n/index.svelte";
 	import Icon from "$/ui/Icon.svelte";
 	import ArtSlot from "./ArtSlot.svelte";
+	import MusicCassette from "./MusicCassette.svelte";
 	import NavButtons from "./NavButtons.svelte";
 	import { href, type Route } from "./router.svelte";
 	import { useApp } from "./state.svelte";
 	import { createToday } from "./today.svelte";
 
-	/** Only the menu. The room below it belongs to the drawing of the theme. */
+	/** The menu, and on a desktop the music that plays. The room between them belongs to the drawing of the theme. */
 	let { onclose }: { onclose: () => void } = $props();
 	const app = useApp();
-	const { router } = app;
+	const { router, layout } = app;
 	const today = createToday(app, () => app.dailyOf(app.phoneHolder?.id));
 	const items = [
 		{ page: "home", icon: "home" },
@@ -40,6 +41,7 @@
 			<a class="sc-press sc-press-inset" href={href({ page })} aria-current={current === page ? "page" : undefined} onclick={e => follow(e, { page })}><Icon name={icon} />{t(`nav.${page}`)}{#if page === "phone" && today.unread}<small class="unread" aria-label={t("phone.unread", { count: String(today.unread) })}>{today.unread}</small>{/if}</a>
 		{/each}
 	</nav>
+	{#if layout.docked}<MusicCassette />{/if}
 </aside>
 
 <style>

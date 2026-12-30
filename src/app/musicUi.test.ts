@@ -55,6 +55,8 @@ async function open(hash: string, transport: TaskTransport = createMockTransport
 	const mainEl = screen.getByRole("main");
 	return { transport, mainEl, main: within(mainEl) };
 }
+/** The player of a desktop. */
+const cassette = async () => within(screen.getByRole("complementary", { name: "메뉴" })).findByRole("region", { name: "음악 플레이어" });
 const headerEl = () => document.querySelector<HTMLElement>("[data-region=header]")!;
 
 function observePlayer() {
@@ -114,17 +116,18 @@ describe("음악 플레이어", () => {
 		expect(control).toHaveBeenLastCalledWith(expect.objectContaining({ action: { kind: "pause" } }));
 	});
 
-	it("버퍼링 중 하단 바와 팝오버에서 일시정지하면 늦은 응답이 재생되지 않는다", async () => {
+	it("버퍼링 중 카세트와 팝오버에서 일시정지하면 늦은 응답이 재생되지 않는다", async () => {
 		const transport = createMockTransport();
 		const song = await transport.commands.musicTrackAddLocalV1("C:\\Music\\theme.mp3");
-		const { main } = await open("#/stories", transport);
+		await open("#/stories", transport);
 		const music = players[0];
 		await music.refresh();
 		let finish!: (token: string) => void;
 		vi.spyOn(transport.commands, "musicStreamTokenV1").mockImplementationOnce(() => new Promise(resolve => (finish = resolve)));
 		const starting = music.playTrack(song.id);
-		expect(await main.findByRole("button", { name: "일시정지" })).toBeInTheDocument();
-		await fireEvent.click(main.getByRole("button", { name: "음악 플레이어: theme" }));
+		const tape = within(await cassette());
+		expect(await tape.findByRole("button", { name: "일시정지" })).toBeInTheDocument();
+		await fireEvent.click(tape.getByRole("button", { name: "음악 플레이어: theme" }));
 		const dialog = within(await screen.findByRole("dialog", { name: "음악 플레이어: theme" }));
 		await fireEvent.click(dialog.getByRole("button", { name: "일시정지" }));
 		finish("a".repeat(64));
@@ -140,7 +143,7 @@ describe("음악 플레이어", () => {
 		expect(mainEl.querySelector("[data-music-control]")).toBeNull();
 	});
 
-	it("곡을 틀면 다른 화면 아래에 바가 나타나고, 왼쪽을 누르면 플레이어 창이 열리며 음량이 저장된다", async () => {
+	it("곡을 틀면 사이드바에 카세트가 나타나고, 이름표를 누르면 플레이어 창이 열리며 음량이 저장된다. 사이드바를 접으면 화면 아래의 바가 된다", async () => {
 		const { transport, mainEl, main } = await open("#/library");
 		await fireEvent.click(await main.findByRole("tab", { name: "음악" }));
 		await fireEvent.click(await main.findByRole("button", { name: "음악 추가" }));
@@ -154,11 +157,8 @@ describe("음악 플레이어", () => {
 		expect(await main.findAllByText("빗소리 모음")).toHaveLength(2);
 		await fireEvent.click(await main.findByRole("button", { name: "first 재생" }));
 		expect(headerEl().querySelector("[data-music-control]")).toBeNull();
-		const bar = await waitFor(() => {
-			const el = mainEl.querySelector<HTMLElement>(".music-bar [data-music-control]");
-			expect(el).not.toBeNull();
-			return el!;
-		});
+		const bar = await cassette();
+		expect(mainEl.querySelector("[data-music-control]")).toBeNull();
 		const trigger = within(bar).getByRole("button", { name: "음악 플레이어: first" });
 		await fireEvent.click(trigger);
 		const player = within(await screen.findByRole("dialog", { name: "음악 플레이어: first" }));
@@ -171,6 +171,9 @@ describe("음악 플레이어", () => {
 		expect(player.getByRole("button", { name: "전체 반복" })).toHaveAttribute("aria-pressed", "true");
 		await fireEvent.click(player.getByRole("button", { name: "보관함에서 관리" }));
 		expect(await main.findByRole("tab", { name: "음악", selected: true })).toBeInTheDocument();
+		await fireEvent.click(screen.getByRole("button", { name: "왼쪽 사이드바 닫기" }));
+		await waitFor(() => expect(mainEl.querySelector(".music-bar [data-music-control]")).not.toBeNull());
+		expect(document.querySelectorAll("[data-music-control]")).toHaveLength(1);
 	});
 
 	it("이야기에서는 입력창 바로 위에 곡 제목·아티스트 바가 보이고, 재생 버튼은 창을 열지 않고 토글하며 위장 모드에서 숨는다", async () => {
@@ -183,6 +186,8 @@ describe("음악 플레이어", () => {
 		const music = players[0];
 		await music.refresh();
 		await music.playTrack(first.id);
+		expect(within(await cassette()).getByText("연안 악단 · 밤비")).toBeInTheDocument();
+		await fireEvent.click(screen.getByRole("button", { name: "왼쪽 사이드바 닫기" }));
 		const bar = await waitFor(() => {
 			const el = mainEl.querySelector<HTMLElement>(".below [data-music-control]");
 			expect(el).not.toBeNull();
@@ -206,8 +211,9 @@ describe("음악 플레이어", () => {
 		cleanup();
 
 		await transport.commands.notifySetSettingsV1({ ...(await transport.commands.notifyGetSettingsV1()), disguiseMode: true });
-		const disguised = await open("#/story/story-root", transport);
-		expect(disguised.mainEl.querySelector("[data-music-control]")).toBeNull();
+		localStorage.clear();
+		await open("#/story/story-root", transport);
+		expect(document.querySelector("[data-music-control]")).toBeNull();
 		expect(headerEl().querySelector("[data-music-control]")).toBeNull();
 	});
 
@@ -218,6 +224,8 @@ describe("음악 플레이어", () => {
 		const song = await transport.commands.musicTrackAddYoutubeV1("https://youtu.be/dQw4w9WgXcQ?t=90", "비 오는 밤");
 		await transport.commands.storyUpdateV1({ id: "story-root", metaPatchJson: JSON.stringify({ bgm: { enabled: true, autoSwitch: true, defaultTrackId: null, defaultPlaylistId: null, defaultFallback: null, cues: [] } }), expectedVisibilityEpoch: null, expectedRestoreGeneration: null });
 		const { mainEl } = await open("#/story/story-root", transport);
+		expect(within(await cassette()).getByRole("button", { name: "재생" })).toBeDisabled();
+		await fireEvent.click(screen.getByRole("button", { name: "왼쪽 사이드바 닫기" }));
 		const bar = await waitFor(() => {
 			const el = mainEl.querySelector<HTMLElement>(".below [data-music-control]");
 			expect(el).not.toBeNull();

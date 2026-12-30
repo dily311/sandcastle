@@ -1,7 +1,6 @@
 <script lang="ts">
 	import type { StoryRecordV1_Serialize as Story } from "$/lib/bindings";
 	import MusicMiniPlayer from "$/app/MusicMiniPlayer.svelte";
-	import { bgmConfigOf } from "$/app/music";
 	import { lookOf } from "$/app/people";
 	import { lookStyle } from "$/app/side/look";
 	import Status from "$/app/side/Status.svelte";
@@ -126,7 +125,7 @@
 		{#if open && player.choices.length}
 			<div class="choices" role="group" aria-label={t("game.choices")}>{#each player.choices as choice (choice)}<button type="button" class="sc-press sc-edge" onclick={() => player.send(choice)}>{choice}</button>{/each}</div>
 		{/if}
-		{#if app.music.current || app.music.statusKind !== "idle" || bgmConfigOf(story).enabled}<MusicMiniPlayer storyId={story.id} />{/if}
+		<MusicMiniPlayer storyId={story.id} />
 		<Composer {story} {timeline} more={acts} send={(text, attachments, literal) => player.send(text, attachments, literal, target)} bind:target />
 	{/if}
 </section>
