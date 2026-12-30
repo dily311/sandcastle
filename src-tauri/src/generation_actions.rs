@@ -524,9 +524,9 @@ fn keep_reply(
     let story_id = &spec.story_id;
     let dispatches = authorized_dispatches(tx, &snapshot.spec, dispatches)?;
     let combined = previous.as_deref().map(|prev| joined_reply(prev, &text, trim_prev_bytes)).transpose()?;
-    let (text, reply_scripts, readable) = match scene_content(previous.as_deref(), combined.as_deref().unwrap_or(&text), &text, !dispatches.is_empty()) {
+    let (text, reply_scripts, readable) = match scene_content(tx, story_id, previous.as_deref(), combined.as_deref().unwrap_or(&text), &text, &dispatches)? {
         SceneContent::Readable => (text, reply_scripts, true),
-        SceneContent::DispatchOnly => (String::new(), None, false),
+        SceneContent::DispatchOnly(_) => (String::new(), None, false),
         SceneContent::Empty => return Ok(None),
     };
     let settled_microusd = amount.to_string();

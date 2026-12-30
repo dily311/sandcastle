@@ -32,7 +32,13 @@
 			const visibleHeight = Math.max(0, Math.min(box.bottom, top + (viewport?.height ?? window.innerHeight)) - Math.max(box.top, top));
 			const fits = width >= MIN_YOUTUBE_SIDE && height >= MIN_YOUTUBE_SIDE;
 			if (android && fits) {
-				music.setYoutubeBounds({ x: Math.round(box.left - left), y: Math.round(box.top - top), width: Math.round(width), height: Math.round(height) });
+				// Signed offsets keep the native player aligned when the viewport clips an edge.
+				void music.setYoutubeBounds({
+					x: Math.round(box.left - left),
+					y: Math.round(box.top - top),
+					width: Math.round(width),
+					height: Math.round(height),
+				});
 			}
 			music.youtubeVisible(seen && document.visibilityState === "visible" && fits && visibleWidth * visibleHeight > HALF * width * height);
 		};

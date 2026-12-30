@@ -120,8 +120,8 @@ pub enum MusicStreamTokenStatusV1 {
 #[derive(Clone, Debug, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct MusicYtBoundsV1 {
-    pub x: u32,
-    pub y: u32,
+    pub x: i32,
+    pub y: i32,
     pub width: u32,
     pub height: u32,
 }
@@ -173,7 +173,7 @@ pub struct MusicYtStateEventV1 {
 
 impl MusicYtBoundsV1 {
     fn valid(&self) -> bool {
-        (200..=16384).contains(&self.width) && (200..=16384).contains(&self.height) && self.x <= 16384 && self.y <= 16384
+        (200..=16384).contains(&self.width) && (200..=16384).contains(&self.height) && (-16384..=16384).contains(&self.x) && (-16384..=16384).contains(&self.y)
     }
 }
 impl MusicYtOpenInputV1 {
@@ -899,6 +899,32 @@ impl Scanner<'_> {
 mod tests {
     use super::*;
     use crate::diag::instance_lock::InstanceLock;
+
+    #[test]
+    fn youtube_viewport_accepts_signed_offsets_within_limits() {
+        let mut input: MusicYtOpenInputV1 = serde_json::from_value(serde_json::json!({
+            "videoId": "dQw4w9WgXcQ", "autoplay": false, "volume": 60, "muted": false, "loopTrack": false,
+            "playGen": 1, "bounds": {"x": -30, "y": -20, "width": 256, "height": 200}
+        }))
+        .unwrap();
+        for (x, y, width, height, valid) in [
+            (-30, -20, 256, 200, true),
+            (-16384, 16384, 200, 200, true),
+            (-16385, 0, 256, 200, false),
+            (0, i32::MIN, 256, 200, false),
+            (16385, 0, 256, 200, false),
+            (0, 0, 199, 200, false),
+            (0, 0, 200, 199, false),
+        ] {
+            input.bounds = MusicYtBoundsV1 { x, y, width, height };
+            assert_eq!(input.valid(), valid);
+            let control = MusicYtControlInputV1 {
+                action: MusicYtActionV1::Bounds(input.bounds.clone()),
+                play_gen: 1,
+            };
+            assert_eq!(control.valid(), valid);
+        }
+    }
 
     fn fixture() -> (tempfile::TempDir, InstanceLock, MusicService, PathBuf) {
         let tmp = tempfile::tempdir().unwrap();

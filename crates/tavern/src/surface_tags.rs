@@ -178,16 +178,7 @@ impl StreamingSurfaceFilter {
             self.flush_prefix();
         }
         self.dispatches.retain(|d| !d.body.is_empty());
-        if self.clean.trim().is_empty() {
-            if let Some(first) = self.dispatches.first() {
-                self.clean = if first.kind == "sms" {
-                    "[Sent a message]"
-                } else {
-                    "[Sent a letter]"
-                }
-                .into();
-            }
-        }
+        // Only the commit transaction knows which dispatches can be delivered.
         (self.clean, self.dispatches)
     }
 }
@@ -217,7 +208,7 @@ mod tests {
         }
         assert_eq!(
             extract_surface_tags("<letter to='a'>\u{ae00}</letter>").0,
-            "[Sent a letter]"
+            ""
         );
     }
     #[test]
@@ -230,7 +221,7 @@ mod tests {
         }
         assert_eq!(f.finish(), ("ok".into(), vec![]));
         let (clean, d) = extract_surface_tags(&"<sms to='a'>bad</sms>".repeat(10));
-        assert_eq!(clean, "[Sent a message]");
+        assert_eq!(clean, "");
         assert_eq!(d.len(), 8);
     }
 }

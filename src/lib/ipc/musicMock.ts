@@ -3,6 +3,7 @@ import { bgmConfigOf, extractBgmDirectives, mimeOf, normalizeBgmLabel, overrideK
 import type {
 	IpcErrorV1,
 	MusicFolderV1_Serialize as Folder,
+	MusicYtBoundsV1 as Bounds,
 	MusicLibraryV1_Serialize as Library,
 	MusicTrackV1_Serialize as Track,
 	StoryActiveBgmResultV1_Serialize as ActiveBgm,
@@ -41,6 +42,8 @@ type MusicCommands = Pick<
 >;
 
 const fail = (code: string, message = code): IpcErrorV1 => ({ code, message, retryable: false });
+const validBounds = ({ x, y, width, height }: Bounds) =>
+	[x, y, width, height].every(Number.isInteger) && Math.abs(x) <= 16384 && Math.abs(y) <= 16384 && width >= 200 && width <= 16384 && height >= 200 && height <= 16384;
 const now = () => Date.now().toString();
 const hex = () => Array.from(crypto.getRandomValues(new Uint8Array(32)), b => b.toString(16).padStart(2, "0")).join("");
 const text = (value: string, max: number, min = 1) => [...value].length >= min && [...value].length <= max && !/\p{Cc}/u.test(value);
@@ -78,11 +81,15 @@ export function createMusicMockHandlers(app: () => Pick<typeof commands, "appSet
 		storyActiveBgmV1: async (storyId, expectedVisibilityEpoch, expectedRestoreGeneration) => {
 			const story = (await app().storyListV1(false)).find(s => s.id === storyId);
 			if (!story) throw fail("NOT_FOUND");
+			const { visibilityEpoch, restoreGeneration } = story;
+			if (visibilityEpoch == null || restoreGeneration == null ||
+				(expectedVisibilityEpoch !== null && expectedVisibilityEpoch !== visibilityEpoch) ||
+				(expectedRestoreGeneration !== null && expectedRestoreGeneration !== restoreGeneration)) throw fail("STALE_VISIBILITY_EPOCH");
 			const config = bgmConfigOf(story);
 			const base: ActiveBgm = {
 				kind: "disabled", label: null, normalizedLabel: null, trackId: null, playlistId: null, fallback: null,
 				lastSceneUid: null, lastSceneRev: null,
-				visibilityEpoch: expectedVisibilityEpoch ?? "1", restoreGeneration: expectedRestoreGeneration ?? "1",
+				visibilityEpoch, restoreGeneration,
 			};
 			let beforeSeq: string | undefined;
 			do {
@@ -208,12 +215,16 @@ export function createMusicMockHandlers(app: () => Pick<typeof commands, "appSet
 		},
 		musicYtOpenV1: async input => {
 			await consent();
-			if (!validVideo(input.videoId, input.startSeconds ?? null) || input.bounds.width < 200 || input.bounds.height < 200) throw fail("VALIDATION_ERROR");
+			if (!validVideo(input.videoId, input.startSeconds ?? null) || !validBounds(input.bounds)) throw fail("VALIDATION_ERROR");
 			ytActive = input.playGen;
 			return null;
 		},
-		musicYtControlV1: async () => {
+		musicYtControlV1: async ({ action, playGen }) => {
 			await consent();
+			if (action.kind === "bounds") {
+				if (!validBounds(action.value)) throw fail("VALIDATION_ERROR");
+				if (playGen !== ytActive) throw fail("MUSIC_ANDROID_ERROR");
+			}
 			return null;
 		},
 		musicYtCloseV1: async playGen => {

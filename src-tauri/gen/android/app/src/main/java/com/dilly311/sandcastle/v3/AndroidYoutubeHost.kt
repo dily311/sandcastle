@@ -22,7 +22,8 @@ class AndroidYoutubeHost(private val activity: MainActivity) {
   private fun bounds(b: JSONObject): FrameLayout.LayoutParams {
     fun dp(n: Int) = (activity.resources.displayMetrics.density * n).roundToInt()
     return FrameLayout.LayoutParams(dp(b.getInt("width").coerceAtLeast(200)), dp(b.getInt("height").coerceAtLeast(200))).apply {
-      gravity = Gravity.TOP or Gravity.START
+      // The visual viewport uses physical left/top, including negative offsets in RTL.
+      gravity = Gravity.TOP or Gravity.LEFT
       leftMargin = dp(b.getInt("x"))
       topMargin = dp(b.getInt("y"))
     }
@@ -34,11 +35,16 @@ class AndroidYoutubeHost(private val activity: MainActivity) {
       "open" -> open(args)
       "control" -> {
         val input = args.getJSONObject("input")
-        if (active != input.getLong("playGen")) return
+        val gen = input.getLong("playGen")
         val action = input.getJSONObject("action")
         val kind = action.getString("kind")
-        if (kind == "bounds") view?.layoutParams = bounds(action.getJSONObject("value"))
-        else control(kind, action.opt("value"))
+        if (kind == "bounds") {
+          // A successful bounds response must mean we positioned this exact player.
+          check(active == gen)
+          checkNotNull(view).layoutParams = bounds(action.getJSONObject("value"))
+        } else if (active == gen) {
+          control(kind, action.opt("value"))
+        }
       }
     }
   }

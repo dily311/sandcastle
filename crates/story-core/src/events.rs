@@ -1254,6 +1254,7 @@ fn search_in(
     Ok(out)
 }
 
+/// The body has already passed through `strip_hidden_tags`. Its output can still contain literal tags.
 pub struct RecallCandidate {
     pub seq: i64,
     pub actor_name: Option<String>,

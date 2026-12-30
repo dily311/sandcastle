@@ -1163,6 +1163,37 @@ fn regression_swipes_restore_structured_memory_usage() -> Result<()> {
 }
 
 #[test]
+fn recall_preserves_literal_bgm_shortened_by_a_long_hidden_note() -> Result<()> {
+    let mut c = db(true);
+    let tx = c.transaction()?;
+    let seq = append(&tx, &[])?;
+    let raw = format!(
+        "<bgm>lantern<note>{}</note> dusk</bgm>",
+        "hidden".repeat(50)
+    );
+    tx.execute("UPDATE event SET body=? WHERE seq=?", params![raw, seq])?;
+    let corpus = ["lantern".to_owned()];
+    let events = recall::find_raw_events(
+        &tx,
+        "s",
+        &corpus,
+        "",
+        recall::RawEventScope {
+            excluded: &Default::default(),
+            viewers: &[],
+            destination: &[],
+            only_cast: None,
+        },
+    )?;
+    let ranked =
+        recall::rank_and_format_with_events(&MemorySnapshot::default(), &events, &corpus, "", 0);
+    assert_eq!(ranked.len(), 1);
+    assert_eq!(ranked[0].reference.label, "<bgm>lantern dusk</bgm>");
+    assert_eq!(ranked[0].text, "- <bgm>lantern dusk</bgm>\n");
+    Ok(())
+}
+
+#[test]
 fn regression_recall_skips_bodies_beyond_the_scan_limit() -> Result<()> {
     let mut c = db(true);
     // Reading the oldest body raises an SQLite error. Even sorting it would exceed the scan budget.

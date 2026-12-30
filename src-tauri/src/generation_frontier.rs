@@ -433,10 +433,10 @@ impl PartialSink {
         let mut p = self.template.clone();
         let readable = !dispatches.is_empty()
             || match self.previous.as_deref() {
-                None => super::worth_keeping(None, &reply, &reply),
-                Some(prev) => super::joined_reply(prev, &reply, consumed).is_ok_and(|joined| super::worth_keeping(Some(prev), &joined, &reply)),
+                None => super::worth_keeping(None, &reply, &reply, None),
+                Some(prev) => super::joined_reply(prev, &reply, consumed).is_ok_and(|joined| super::worth_keeping(Some(prev), &joined, &reply, None)),
             };
-        p.reply_classification = s::PartialReply::classify(&reply, readable, &reasoning).into();
+        p.reply_classification = s::PartialReply::classify(readable, &reasoning).into();
         p.reply_text = reply;
         p.reasoning_text = (!reasoning.is_empty()).then_some(reasoning);
         p.consumed_prev_prefix_bytes = consumed;

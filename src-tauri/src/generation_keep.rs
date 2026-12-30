@@ -172,10 +172,10 @@ fn plan(tx: &Tx<'_>, attempt: &str, fence: s::VisibilityFence) -> s::Result<(s::
     let mut spec = snapshot.spec;
     spec.story_id = p.story_id.clone();
     let dispatches = authorized_dispatches(tx, &spec, frontier::dispatches_of(&p.dispatches_json)?)?;
-    match scene_content(before.as_deref(), &reply_text, &p.reply_text, !dispatches.is_empty()) {
+    match scene_content(tx, &p.story_id, before.as_deref(), &reply_text, &p.reply_text, &dispatches)? {
         SceneContent::Empty => return Err(UNAVAILABLE),
-        SceneContent::DispatchOnly => {
-            p.reply_text.clear();
+        SceneContent::DispatchOnly(notice) => {
+            p.reply_text = notice.into();
             return Ok((p, None, dispatches));
         }
         SceneContent::Readable => {}

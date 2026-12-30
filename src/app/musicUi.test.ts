@@ -103,6 +103,11 @@ describe("음악 플레이어", () => {
 		viewport.offsetTop = 50;
 		viewport.dispatchEvent(new Event("scroll"));
 		expect(control).toHaveBeenCalledWith(expect.objectContaining({ action: { kind: "bounds", value: { x: 30, y: 150, width: 210, height: 210 } } }));
+		viewport.offsetLeft = 55;
+		viewport.offsetTop = 220;
+		viewport.dispatchEvent(new Event("scroll"));
+		expect(control).toHaveBeenLastCalledWith(expect.objectContaining({ action: { kind: "bounds", value: { x: -25, y: -20, width: 210, height: 210 } } }));
+		viewport.offsetTop = 50;
 		viewport.height = 230;
 		viewport.dispatchEvent(new Event("resize"));
 		expect(control).toHaveBeenLastCalledWith(expect.objectContaining({ action: { kind: "pause" } }));

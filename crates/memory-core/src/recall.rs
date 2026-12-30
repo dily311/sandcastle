@@ -19,7 +19,29 @@ pub struct RawEvent {
     pub seq: i64,
     pub actor_name: Option<String>,
     pub at_ms: i64,
-    pub body: String,
+    pub body: RecallBody,
+}
+
+/// Visible words shared by scoring, excerpts and labels. Stripping is not idempotent:
+/// a long literal BGM tag can become short enough to parse after removing a note.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RecallBody(String);
+
+impl From<&str> for RecallBody {
+    fn from(raw: &str) -> Self {
+        Self(s::strip_hidden_tags(raw))
+    }
+}
+
+impl From<s::RecallCandidate> for RawEvent {
+    fn from(candidate: s::RecallCandidate) -> Self {
+        Self {
+            seq: candidate.seq,
+            actor_name: candidate.actor_name,
+            at_ms: candidate.at_ms,
+            body: RecallBody(candidate.body),
+        }
+    }
 }
 
 const MAX_RECALLED_EVENTS: usize = 5;
@@ -95,9 +117,8 @@ pub fn replace_for_event(
     record(tx, &GenerationTarget::Event(event), used)
 }
 
-fn format_event_label(actor_name: Option<&str>, body: &str, max_chars: usize) -> String {
-    let clean = s::strip_hidden_tags(body);
-    let collapsed = clean.split_whitespace().collect::<Vec<_>>().join(" ");
+fn format_event_label(actor_name: Option<&str>, body: &RecallBody, max_chars: usize) -> String {
+    let collapsed = body.0.split_whitespace().collect::<Vec<_>>().join(" ");
     let whole = match actor_name.filter(|n| !n.trim().is_empty()) {
         Some(name) => format!("{name}: {collapsed}"),
         None => collapsed,
@@ -181,7 +202,7 @@ pub fn used_for_event(tx: &Transaction<'_>, story: &str, seq: i64) -> Result<Vec
                     memory_id: rseq.to_string(),
                     label: format_event_label(
                         ev.actor_name.as_deref(),
-                        &ev.body,
+                        &RecallBody::from(ev.body.as_str()),
                         EVENT_LABEL_CHARS,
                     ),
                     story_date: s::story_date(ev.at_ms),
@@ -530,15 +551,7 @@ pub fn find_raw_events(
         |body| needles.matches(body),
     )?;
     if candidates.len() <= MAX_EVENT_CANDIDATES {
-        return Ok(candidates
-            .into_iter()
-            .map(|c| RawEvent {
-                seq: c.seq,
-                actor_name: c.actor_name,
-                at_ms: c.at_ms,
-                body: c.body,
-            })
-            .collect());
+        return Ok(candidates.into_iter().map(RawEvent::from).collect());
     }
     let abouts: Vec<HashSet<String>> = candidates.iter().map(|c| terms(&c.body)).collect();
     let query = Query::new(query_texts, words, abouts.iter());
@@ -552,15 +565,7 @@ pub fn find_raw_events(
         .collect();
     scored.sort_by_key(|a| a.0);
     scored.truncate(MAX_EVENT_CANDIDATES);
-    Ok(scored
-        .into_iter()
-        .map(|(_, c)| RawEvent {
-            seq: c.seq,
-            actor_name: c.actor_name,
-            at_ms: c.at_ms,
-            body: c.body,
-        })
-        .collect())
+    Ok(scored.into_iter().map(|(_, c)| RawEvent::from(c)).collect())
 }
 
 pub fn has_matching_terms(text: &str, words: &str) -> bool {
@@ -750,24 +755,11 @@ pub fn rank_and_format_with_events(
             corpus.last().map_or_else(HashSet::new, |s| terms(s));
         focus_terms.extend(terms(words));
         let needles = Needles::from_terms(&focus_terms);
-        // RawEvent is also accepted directly. Score and excerpt the same visible
-        // body even when the caller did not use the database candidate scanner.
-        let visible: Vec<_> = raw_events
+        let event_abouts: Vec<HashSet<String>> = raw_events
             .iter()
-            .map(|ev| {
-                let body = if ev.body.contains(['<', '{']) {
-                    std::borrow::Cow::Owned(s::strip_hidden_tags(&ev.body))
-                } else {
-                    std::borrow::Cow::Borrowed(ev.body.as_str())
-                };
-                (ev, body)
-            })
-            .collect();
-        let event_abouts: Vec<HashSet<String>> = visible
-            .iter()
-            .map(|(ev, body)| match &ev.actor_name {
-                Some(who) => terms(&format!("{who} {body}")),
-                None => terms(body),
+            .map(|ev| match &ev.actor_name {
+                Some(who) => terms(&format!("{who} {}", ev.body.0)),
+                None => terms(&ev.body.0),
             })
             .collect();
         let focus_corpus: Vec<String> = corpus.last().cloned().into_iter().collect();
@@ -778,30 +770,28 @@ pub fn rank_and_format_with_events(
             words,
             existing_abouts.into_iter().chain(event_abouts.iter()),
         );
-        let mut matched_events: Vec<_> = visible
-            .into_iter()
+        let mut matched_events: Vec<_> = raw_events
+            .iter()
             .zip(event_abouts)
-            .filter_map(|((ev, body), about)| {
+            .filter_map(|(ev, about)| {
                 let score = event_query.score(&about);
-                (score > 0 && !body.trim().is_empty()).then_some((
-                    (Reverse(score), Reverse(ev.seq)),
-                    ev,
-                    body,
-                ))
+                (score > 0 && !ev.body.0.trim().is_empty())
+                    .then_some(((Reverse(score), Reverse(ev.seq)), ev))
             })
             .collect();
         matched_events.sort_by_key(|a| a.0);
         matched_events.truncate(MAX_RECALLED_EVENTS);
         matched_events
             .into_iter()
-            .map(|(_, ev, body)| {
+            .map(|(_, ev)| {
                 let date = s::story_date(ev.at_ms);
-                let snippet = snippet_around(&body, &needles, EVENT_SNIPPET_CHARS);
+                let snippet = snippet_around(&ev.body.0, &needles, EVENT_SNIPPET_CHARS);
                 let line_text = match ev.actor_name.as_deref().filter(|n| !n.trim().is_empty()) {
                     Some(name) => format!("{name}: {snippet}"),
                     None => snippet,
                 };
-                let label = format_event_label(ev.actor_name.as_deref(), &body, EVENT_LABEL_CHARS);
+                let label =
+                    format_event_label(ev.actor_name.as_deref(), &ev.body, EVENT_LABEL_CHARS);
                 (ev.seq, date, label, line_text)
             })
             .collect::<Vec<_>>()

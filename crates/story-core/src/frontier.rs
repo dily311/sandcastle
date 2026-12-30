@@ -201,10 +201,9 @@ pub struct PartialReply {
     pub created_at: i64,
 }
 impl PartialReply {
-    /// `readable` tells whether the reply leaves anything to read once its tags are out. Tags
-    /// alone, like `<bgm>off</bgm>`, are never a reply that can be kept.
-    pub fn classify(reply: &str, readable: bool, reasoning: &str) -> &'static str {
-        if readable && !reply.trim().is_empty() {
+    /// A candidate may consist solely of private dispatches. Keeping it rechecks authorization.
+    pub fn classify(has_candidate: bool, reasoning: &str) -> &'static str {
+        if has_candidate {
             "reply_text"
         } else if !reasoning.trim().is_empty() {
             "reasoning_only"

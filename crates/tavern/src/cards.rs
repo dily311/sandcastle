@@ -618,6 +618,25 @@ pub fn render_cards(text: &str, cards: &[StoryCard], streaming: bool) -> Vec<Car
     renderer.nodes(&parse(text, streaming), 0, None)
 }
 
+/// Compare the visible content of two replies without counting empty card markup.
+/// Non-text leaves that survive rendering (e.g. an image) occupy one visible slot.
+pub fn rendered_content(text: &str, cards: &[StoryCard]) -> String {
+    fn collect(nodes: &[CardNode], out: &mut String) {
+        for node in nodes {
+            if !node.children.is_empty() {
+                collect(&node.children, out);
+            } else if node.kind == CardNodeKind::Markdown {
+                out.push_str(&node.text);
+            } else {
+                out.push('\u{fffc}');
+            }
+        }
+    }
+    let mut out = String::new();
+    collect(&render_cards(text, cards, false), &mut out);
+    out
+}
+
 fn plain_nodes(nodes: &[Raw<'_>], labelled: bool) -> String {
     nodes.iter().map(|n| plain_node(n, labelled)).collect()
 }
@@ -691,13 +710,17 @@ fn plain_node(node: &Raw<'_>, labelled: bool) -> String {
         _ => plain_nodes(children, labelled),
     }
 }
-fn plain(text: &str, labelled: bool) -> String {
-    let text = strip_variables(text);
-    let mut parts = text.split('<').skip(1);
-    if !parts.any(|p| {
+/// Fast path for callers that would otherwise have to load story templates.
+pub fn may_contain_cards(text: &str) -> bool {
+    text.split('<').skip(1).any(|p| {
         p.trim_start_matches('/')
             .starts_with(|c: char| c.is_ascii_uppercase())
-    }) {
+    })
+}
+
+fn plain(text: &str, labelled: bool) -> String {
+    let text = strip_variables(text);
+    if !may_contain_cards(&text) {
         return text;
     }
     plain_nodes(&parse(&text, false), labelled)
@@ -736,6 +759,23 @@ mod card_tests {
         show(&render_cards(text, &default_cards(), false))
     }
     const KEY: &str = "Text bold=true[\"오래된 열쇠\"]";
+
+    #[test]
+    fn only_rendered_content_counts_toward_a_reply() {
+        let cards = default_cards();
+        for empty in [
+            "<Text></Text>",
+            "<Box><Text>  </Text></Box>",
+            "<Bar value='bad'/>",
+            "<Image alt='hidden'/>",
+        ] {
+            assert_eq!(rendered_content(empty, &cards), "");
+            assert_eq!(rendered_content(&format!("word{empty}"), &cards), "word");
+        }
+        assert_eq!(rendered_content("<Text>word</Text>", &cards), "word");
+        assert!(rendered_content("<Item name='key'/>", &cards).contains("key"));
+        assert!(!rendered_content("<Image label='photo'/>", &cards).is_empty());
+    }
 
     #[test]
     fn a_tag_becomes_its_template() {

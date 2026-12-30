@@ -142,12 +142,12 @@ async fn the_newest_scene_tag_decides_what_plays() {
 
 #[test]
 fn a_reply_of_tags_alone_is_never_kept() {
-    let fresh = |text: &str| worth_keeping(None, text, text);
+    let fresh = |text: &str| worth_keeping(None, text, text, Some(&[]));
     assert!(fresh("비가 왔다. <bgm>rain</bgm>"));
     assert!(!fresh("<bgm>off</bgm>"));
     assert!(!fresh("  <bgm>rain</bgm>\n<note key=\"k\" done />"));
     assert!(!fresh("{{setvar::hp::90}}"), "a new reply still needs words");
-    let more = |before: &str, added: &str| worth_keeping(Some(before), &tavern::concat_continuation(before, added), added);
+    let more = |before: &str, added: &str| worth_keeping(Some(before), &tavern::concat_continuation(before, added), added, Some(&[]));
     assert!(more("앞.", "뒤."));
     assert!(!more("앞.", "<bgm>off</bgm>"));
     assert!(!more("앞 <bgm>", "rain</bgm>"));
@@ -156,7 +156,8 @@ fn a_reply_of_tags_alone_is_never_kept() {
     assert!(!more("앞.", "{{setvar::hp::90}}<bgm>off</bgm>"), "but never the music without words");
 }
 
-const REJECTED: &str = "<bgm>off</bgm><sms to='unknown'>hi</sms>";
+const REJECTED: &str = "<sms to='unknown'>hi</sms><bgm>off</bgm>";
+const EMPTY_CARD: &str = "<Text></Text><bgm>off</bgm>";
 const PRIVATE: &str = "<bgm>off</bgm><sms to='m'>hi</sms>";
 
 async fn room() -> Env {
@@ -164,6 +165,67 @@ async fn room() -> Env {
     env.sql("INSERT INTO story_cast VALUES('s','y',0),('s','m',0)").await;
     set_meta(&env, json!({"bgm": bgm(true)})).await;
     env
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 3)]
+async fn invisible_replies_never_replace_the_scene_or_stop_its_music() {
+    use ipc::GenerateActionModeV1 as Mode;
+    for words in [REJECTED, EMPTY_CARD] {
+        let env = room().await;
+        let server = phase4::loopback(&env).await;
+        say(&env, "first", &[("assistant", "Words <bgm>Battle</bgm>")]).await;
+        let original = active(&env).await;
+        for (id, mode) in [
+            ("regen", Mode::Regenerate { target_event_seq: "1".into() }),
+            ("continue", Mode::Continue { target_event_seq: "1".into() }),
+        ] {
+            let task = scripts_flow::act(&env, &server, id, mode, words).await;
+            assert_eq!(task.error.unwrap().code, UNANSWERED);
+        }
+        env.start("new").await;
+        phase4::reply(&server, 200, words).await;
+        assert_eq!(env.wait("new").await.error.unwrap().code, UNANSWERED);
+        assert_eq!(env.count("SELECT count(*) FROM budget_ledger WHERE status='settled'").await, 3);
+        assert_eq!(env.count("SELECT count(*) FROM event_swipes").await, 0);
+        assert_eq!(env.count("SELECT count(*) FROM event WHERE kind='assistant'").await, 1);
+        assert_eq!(active(&env).await.last_scene, original.last_scene);
+        assert_eq!(active(&env).await.resolved, original.resolved);
+        env.close().await;
+    }
+}
+
+#[tokio::test]
+async fn invisible_held_replies_cannot_be_adopted() {
+    for words in [REJECTED, EMPTY_CARD] {
+        let env = room().await;
+        let id = env
+            .store
+            .db
+            .execute_write(move |tx| {
+                let (text, dispatches) = tavern::extract_surface_tags(words);
+                let draft = event(&input("hold"), text, Some("held"));
+                let id = s::insert_held_draft(tx, "held", &draft, "channel_advanced", 0, 0, s::HeldMode::REPLY)?;
+                // Simulate a recipient who was in the cast when the draft was held.
+                for d in dispatches {
+                    tx.execute(
+                        "INSERT INTO person(id,name,kind,created_at,updated_at) VALUES(?,'Former','character',0,0)",
+                        [&d.recipient],
+                    )?;
+                    tx.execute(
+                        "INSERT INTO held_draft_dispatches VALUES(?,0,'sms','dm:unknown:y','y',?,?)",
+                        [&id, &d.recipient, &d.body],
+                    )?;
+                }
+                Ok(id)
+            })
+            .await
+            .unwrap();
+        let result = held::resolve(&env.store, id, ipc::HeldDraftActionV1::CommitAnyway, Default::default()).await;
+        assert_eq!(result.unwrap_err().code(), UNANSWERED);
+        assert_eq!(env.count("SELECT count(*) FROM event").await, 0);
+        assert!(matches!(active(&env).await.resolved, ResolvedBgm::Default { .. }));
+        env.close().await;
+    }
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 3)]
@@ -180,6 +242,11 @@ async fn only_authorized_dispatches_can_stand_alone_and_never_switch_music() {
     let task = env.wait("private").await;
     assert_eq!(task.status, TaskStatus::Completed, "{:?}", task.error);
     assert_eq!(env.count("SELECT count(*) FROM event WHERE channel LIKE 'dm:%' AND body='hi'").await, 1);
+    assert_eq!(env.count("SELECT count(*) FROM event WHERE body='[Sent a message]'").await, 1);
+    env.start("letter").await;
+    phase4::reply(&server, 200, "<sms to='unknown'>x</sms><letter to='m'>letter</letter>").await;
+    assert_eq!(env.wait("letter").await.status, TaskStatus::Completed);
+    assert_eq!(env.count("SELECT count(*) FROM event WHERE body='[Sent a letter]'").await, 1);
     assert!(matches!(active(&env).await.resolved, ResolvedBgm::Default { .. }));
     env.close().await;
 }
@@ -233,20 +300,20 @@ async fn held_adoption_rechecks_the_recipient_and_suppresses_music() {
     env.sql("DELETE FROM story_cast WHERE person_id='m'").await;
     assert_eq!(adopt().await.unwrap_err().code(), UNANSWERED);
     env.sql("INSERT INTO story_cast VALUES('s','m',0)").await;
-    assert!(adopt().await.unwrap().1.unwrap().body.is_empty());
+    assert_eq!(adopt().await.unwrap().1.unwrap().body, "[Sent a message]");
     assert_eq!(env.count("SELECT count(*) FROM event WHERE body='hi'").await, 1);
     env.close().await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 3)]
 async fn keeping_a_partial_rechecks_dispatches_and_suppresses_music() {
-    for (words, allowed) in [(REJECTED, false), (PRIVATE, true)] {
+    for (words, allowed) in [(REJECTED, false), (EMPTY_CARD, false), (PRIVATE, true), ("<sms to='m'>hi</sms>", true)] {
         let env = room().await;
         let server = phase4::loopback(&env).await;
         let t = keep_flow::broken(&env, &server, words).await;
         let kept = keep_flow::accept(&env, &t.attempts[0].id).await;
         if allowed {
-            assert!(kept.unwrap().0.body.is_empty());
+            assert_eq!(kept.unwrap().0.body, "[Sent a message]");
         } else {
             assert_eq!(kept.unwrap_err().code, "PARTIAL_REPLY_UNAVAILABLE");
         }

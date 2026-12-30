@@ -139,15 +139,17 @@ pub(crate) async fn resolve(store: &StoryStore, id: String, action: Action, fenc
             let decide = |current: &mut bool| *current = reply_scripts.as_ref().is_some_and(|r| r.current(tx));
             let hook = hook.as_ref();
             let mut scene_kept = false;
-            let (draft, event) = s::resolve_held_draft_with(tx, &id, placement.is_some(), |d, dispatched| {
-                let mut readable = |before: Option<&str>| {
+            let (draft, event) = s::resolve_held_draft_with(tx, &id, placement.is_some(), |d, dispatches| {
+                let mut dispatch_notice = |before: Option<&str>| {
                     let after = before.map(|body| joined(d, body)).transpose()?;
-                    scene_kept = match scene_content(before, after.as_deref().unwrap_or(&d.content), &d.content, dispatched) {
-                        SceneContent::Empty => return Err(Domain(UNANSWERED)),
-                        SceneContent::DispatchOnly => false,
-                        SceneContent::Readable => true,
-                    };
-                    Ok::<_, s::StoryCoreError>(scene_kept)
+                    match scene_content(tx, &d.story_id, before, after.as_deref().unwrap_or(&d.content), &d.content, dispatches)? {
+                        SceneContent::Empty => Err(Domain(UNANSWERED)),
+                        SceneContent::DispatchOnly(text) => Ok(Some(text)),
+                        SceneContent::Readable => {
+                            scene_kept = true;
+                            Ok(None)
+                        }
+                    }
                 };
                 s::validate_reserved_event_meta(&d.channel, "assistant", &d.meta_json)?;
                 let binding = binding_of(d)?;
@@ -160,8 +162,8 @@ pub(crate) async fn resolve(store: &StoryStore, id: String, action: Action, fenc
                 match (placement.ok_or(s::INVALID)?, binding) {
                     (Placement::NewReply, _) => {
                         let mut new = d.as_new_event();
-                        if !readable(None)? {
-                            new.body.clear();
+                        if let Some(text) = dispatch_notice(None)? {
+                            new.body = text.into();
                         }
                         decide(&mut current);
                         let ev = s::append_event(tx, new)?;
@@ -170,7 +172,7 @@ pub(crate) async fn resolve(store: &StoryStore, id: String, action: Action, fenc
                     }
                     (Placement::Swipe, Some(b)) => {
                         let (_, cur) = target(&b)?;
-                        if !readable(None)? {
+                        if dispatch_notice(None)?.is_some() {
                             return Ok((cur, false));
                         }
                         decide(&mut current);
@@ -184,7 +186,7 @@ pub(crate) async fn resolve(store: &StoryStore, id: String, action: Action, fenc
                         if now.active_swipe_index != b.active_swipe_index || now.version_hash != b.version_hash {
                             return Err(SWIPE_CHANGED);
                         }
-                        if !readable(Some(&cur.body))? {
+                        if dispatch_notice(Some(&cur.body))?.is_some() {
                             return Ok((cur, false));
                         }
                         decide(&mut current);
@@ -193,7 +195,7 @@ pub(crate) async fn resolve(store: &StoryStore, id: String, action: Action, fenc
                     (Placement::SwitchAndContinue, Some(b)) => {
                         let (now, cur) = target(&b)?;
                         let original = scripts::original_swipe(tx, &d.story_id, &b)?;
-                        if !readable(Some(&original.body))? {
+                        if dispatch_notice(Some(&original.body))?.is_some() {
                             return Ok((cur, false));
                         }
                         if now.active_swipe_index != original.swipe_index {

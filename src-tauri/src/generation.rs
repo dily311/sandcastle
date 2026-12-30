@@ -526,9 +526,9 @@ impl GenerationSnapshot {
         BudgetLedger::finish_with_usage(tx, &format!("attempt:{attempt}"), "settled", Some(amount), usage.as_ref(), Utc::now()).map_err(provider_error)?;
         // The provider finished even if the last recipient disappeared. Settle usage
         // in this transaction and report an unanswered task only after it commits.
-        let (text, scripts) = match scene_content(None, &text, &text, !authorized.is_empty()) {
-            SceneContent::Readable => (text, scripts),
-            SceneContent::DispatchOnly => (String::new(), None),
+        let (text, scripts, notice) = match scene_content(tx, &self.spec.story_id, None, &text, &text, &authorized)? {
+            SceneContent::Readable => (text, scripts, None),
+            SceneContent::DispatchOnly(notice) => (String::new(), None, Some(notice)),
             SceneContent::Empty => return Ok(None),
         };
         let (conflict, seq) = self.conflict(tx, &prompts)?;
@@ -562,6 +562,10 @@ impl GenerationSnapshot {
                 s::GenerationTarget::Held(&held),
             )
         } else {
+            // Held drafts stay empty until dispatches are authorized again on adoption.
+            if let Some(notice) = notice {
+                event.body = notice.into();
+            }
             committed = s::append_event(tx, event)?;
             if self.notes_enabled {
                 memory_core::apply_event_notes(tx, &committed)?;
@@ -987,18 +991,21 @@ fn authorized_dispatches(tx: &Tx<'_>, spec: &GenerateTaskSpecV1, dispatches: Vec
 enum SceneContent {
     Readable,
     /// Only private messages may be committed. Leave any existing swipe intact.
-    DispatchOnly,
+    DispatchOnly(&'static str),
     Empty,
 }
 
-fn scene_content(before: Option<&str>, after: &str, added: &str, dispatched: bool) -> SceneContent {
-    if worth_keeping(before, after, added) {
+fn scene_content(tx: &Tx<'_>, story: &str, before: Option<&str>, after: &str, added: &str, authorized: &[s::Dispatch]) -> s::Result<SceneContent> {
+    let cards = (tavern::may_contain_cards(after) || before.is_some_and(tavern::may_contain_cards))
+        .then(|| crate::cards::active_cards(tx, story))
+        .transpose()?;
+    Ok(if worth_keeping(before, after, added, cards.as_deref()) {
         SceneContent::Readable
-    } else if dispatched {
-        SceneContent::DispatchOnly
+    } else if let Some(first) = authorized.first() {
+        SceneContent::DispatchOnly(if first.kind == "sms" { "[Sent a message]" } else { "[Sent a letter]" })
     } else {
         SceneContent::Empty
-    }
+    })
 }
 
 fn joined_reply(prev: &str, added: &str, trim: usize) -> s::Result<String> {
@@ -1009,8 +1016,15 @@ fn joined_reply(prev: &str, added: &str, trim: usize) -> s::Result<String> {
 /// Whether `after` in place of `before` gives the story something: more to read, or for a
 /// continuation, `added` changing values. Tags alone, like `<bgm>off</bgm>`, give nothing, so such
 /// a reply is never kept and never changes the music.
-pub(crate) fn worth_keeping(before: Option<&str>, after: &str, added: &str) -> bool {
-    let shown = |text: &str| tavern::strip_variables(text).trim().to_owned();
+fn worth_keeping(before: Option<&str>, after: &str, added: &str, cards: Option<&[tavern::StoryCard]>) -> bool {
+    // Streaming checks are provisional. Only the transaction has the active story templates.
+    let shown = |text: &str| {
+        let mut clean = tavern::strip_variables(text);
+        if let Some(cards) = cards.filter(|_| clean.contains('<')) {
+            clean = tavern::rendered_content(&clean, cards);
+        }
+        clean.trim().to_owned()
+    };
     let (was, now) = (shown(before.unwrap_or_default()), shown(after));
     let reads = !now.is_empty() && !was.starts_with(&now);
     reads || before.is_some_and(|prev| !tavern::variable_changes(added).is_empty() && tavern::bgm_directives(after) == tavern::bgm_directives(prev))
@@ -1171,9 +1185,9 @@ async fn generate_once(
     let gained = match previous {
         Some(prev) => {
             let kept = prev.get(..prev.len().saturating_sub(trim_prev_bytes)).unwrap_or(prev);
-            worth_keeping(Some(prev), &tavern::concat_continuation(kept, &text), &text)
+            worth_keeping(Some(prev), &tavern::concat_continuation(kept, &text), &text, None)
         }
-        None => worth_keeping(None, &text, &text),
+        None => worth_keeping(None, &text, &text, None),
     };
     if !text.trim().is_empty() && !gained && dispatches.is_empty() {
         if !thought.is_empty() {
