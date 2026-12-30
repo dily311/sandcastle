@@ -7,7 +7,7 @@
 
 <span class="folder" aria-hidden="true">
 	<span class="back"></span>
-	<span class="photos">{#each pictures.slice(0, 3) as sha (sha)}<Picture sha256={sha} />{/each}</span>
+	<span class="photos">{#each pictures.slice(0, 3) as sha (sha)}<Picture sha256={sha} thumbnail lazy />{/each}</span>
 	<span class="front"></span>
 </span>
 

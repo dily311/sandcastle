@@ -11,7 +11,7 @@ import type {
 } from "$/lib/bindings";
 import { DEFAULT_THEME } from "$/lib/design/themes";
 import type { RemoteConnectionState, TaskTransport } from "$/lib/ipc/transport";
-import { namespacedKey } from "$/lib/storageNamespace";
+import { getStorageNamespace, namespacedKey } from "$/lib/storageNamespace";
 import { createTaskStore } from "$/lib/taskStore.svelte";
 import { t } from "$/i18n/index.svelte";
 import { showError, showInfo } from "$/ui/notices.svelte";
@@ -82,6 +82,9 @@ export const REMOTE_HOST_KEYS = new Set(["chapterRecent", "storyCards", "statusP
 export function createApp(transport: TaskTransport) {
 	const { commands } = transport;
 	const lastStoryKey = namespacedKey(LAST_STORY);
+	const initialNamespace = getStorageNamespace();
+	/** Whether what comes back late still belongs to this app and its storage. */
+	const live = () => !disposed && getStorageNamespace() === initialNamespace;
 	const initialVisibilityEpoch = transport.remoteInfo?.visibilityEpoch ?? null;
 	/** Goes up whenever who may see what changes here: another persona, a story gone or back, a sync, a restore. */
 	let personaEpoch = $state(0);
@@ -383,7 +386,7 @@ export function createApp(transport: TaskTransport) {
 			notify = notices;
 			show(ownMusic ? { ...saved, music: ownMusic } : saved);
 			void fonts.apply(saved);
-			void library.load().then(() => setOwnThemes(library.all("theme")), () => {});
+			void library.load().then(() => live() && setOwnThemes(library.all("theme")), () => {});
 			loaded = true;
 			unsent.prune(stories.map(s => s.id), restoreGeneration);
 		} catch (error) {
@@ -785,8 +788,14 @@ export function createApp(transport: TaskTransport) {
 					return await saveWritten(commands, path, name, "application/zip", Boolean(transport.remote));
 				}
 				const avatar = assetsOf(person).avatar;
-				const url = !format.startsWith("json") && avatar ? await pictures.url(avatar) : null;
-				const basePngBase64 = url && (await asPng(url));
+				const lease = !format.startsWith("json") && avatar ? pictures.acquire(avatar) : null;
+				let basePngBase64: string | null = null;
+				try {
+					const url = await lease?.url;
+					basePngBase64 = url ? await asPng(url) : null;
+				} finally {
+					lease?.release();
+				}
 				const file = await (format === "bundle" ? commands.tavernExportBundleV1({ personId: id, lorebookIds: [], includePng: true, basePngBase64, includeCharacterLibrary: true }) : commands.tavernExportCharacterV1({ personId: id, format, basePngBase64, includeCharacterLibrary: true }));
 				await saveFile(file.fileName, new Blob([Uint8Array.from(atob(file.payloadBase64), c => c.charCodeAt(0))], { type: file.mimeType }));
 			} catch (error) {
@@ -1128,14 +1137,14 @@ export function createApp(transport: TaskTransport) {
 		},
 		async addTheme(name: string, theme: Theme) {
 			const made = await library.add("theme", name, theme);
-			if (made) setOwnThemes(library.all("theme"));
+			if (made && live()) setOwnThemes(library.all("theme"));
 			return made;
 		},
 		async removeTheme(id: string) {
 			if (settings?.theme === id) await this.change({ theme: DEFAULT_THEME });
 			if (settings?.disguiseTheme === id) await this.change({ disguiseTheme: MESSENGER });
 			await library.remove(id);
-			setOwnThemes(library.all("theme"));
+			if (live()) setOwnThemes(library.all("theme"));
 		},
 		async savePrompt(key: keyof Settings["utilityPrompts"], text: string) {
 			try {
@@ -1184,6 +1193,8 @@ export function createApp(transport: TaskTransport) {
 			router.destroy();
 			layout.destroy();
 			frame.destroy();
+			fonts.destroy();
+			pictures.destroy();
 			transport.dispose?.();
 		},
 		/** Lets characters write first, where that is allowed. */

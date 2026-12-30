@@ -203,10 +203,12 @@
 	/** The wall. Its address is only known once the picture is read. */
 	const paper = (element: HTMLElement) => {
 		let gone = false;
-		if (wall) void wall.then(url => !gone && (element.style.backgroundImage = url ? `url("${url}")` : ""));
+		const lease = picture ? app.pictures.acquire(picture) : null;
+		void lease?.url.then(url => !gone && (element.style.backgroundImage = url ? `url("${url}")` : ""));
 		return () => {
 			gone = true;
 			element.style.backgroundImage = "";
+			lease?.release();
 		};
 	};
 	const ready = $derived(!!app.generation(story.id) && !room.writing);
@@ -237,7 +239,6 @@
 
 	const look = $derived(roomLook(story, thread.channel));
 	const picture = $derived(look.image ?? (look.ground ? null : app.phoneLook(story.personaId).room));
-	const wall = $derived(picture ? app.pictures.url(picture) : null);
 	let inviting = $state(false);
 	let walling = $state(false);
 	/** Messages marked for a picture, while they are being marked. */

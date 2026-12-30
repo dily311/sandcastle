@@ -95,12 +95,17 @@
 		}
 	}
 	async function load(sha: string): Promise<HTMLImageElement | null> {
-		const url = await app.pictures.url(sha);
-		if (!url) return null;
-		const image = new Image();
-		image.src = url;
-		await image.decode();
-		return image;
+		const lease = app.pictures.acquire(sha);
+		try {
+			const url = await lease.url;
+			if (!url) return null;
+			const image = new Image();
+			image.src = url;
+			await image.decode();
+			return image;
+		} finally {
+			lease.release();
+		}
 	}
 	async function upload(given?: File[]) {
 		const [file] = given ?? (await pick("image/*", false));

@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { StoryRecordV1_Serialize as Story } from "$/lib/bindings";
 import { createMockTransport } from "$/lib/ipc/mockTransport";
+import { setStorageNamespace } from "$/lib/storageNamespace";
 import { createPictures } from "./pictures";
 import { createSpeech } from "./speech.svelte";
 import { createApp } from "./state.svelte";
@@ -168,5 +169,44 @@ describe("쓰다 만 글", () => {
 		expect(unsent.draft(key).literalDraft).toBe(false);
 		unsent.restore(key, EMPTY);
 		expect(unsent.draft(key)).toEqual(EMPTY);
+	});
+});
+
+describe("저장 공간이 바뀐 뒤 늦게 온 테마", () => {
+	async function lateThemes(after: (app: ReturnType<typeof createApp>) => void) {
+		const transport = createMockTransport();
+		const list = transport.commands.libraryListV1;
+		let finish!: () => void;
+		vi.spyOn(transport.commands, "libraryListV1").mockImplementation(async (...args) => {
+			const items = await list(...args);
+			await new Promise<void>(done => (finish = done));
+			return items;
+		});
+		const app = createApp(transport);
+		await app.load();
+		await vi.waitFor(() => expect(finish).toBeTypeOf("function"));
+		localStorage.clear();
+		after(app);
+		finish();
+		await new Promise(done => setTimeout(done, 0));
+		return app;
+	}
+	afterEach(() => setStorageNamespace(""));
+
+	it("다른 저장 공간으로 넘어갔으면 그곳의 테마를 덮지 않는다", async () => {
+		const app = await lateThemes(() => setStorageNamespace("remote:other:"));
+		expect(localStorage.getItem("remote:other:sandcastle.themes")).toBeNull();
+		app.destroy();
+	});
+
+	it("끝낸 앱은 테마를 쓰지 않는다", async () => {
+		await lateThemes(app => app.destroy());
+		expect(localStorage.getItem("sandcastle.themes")).toBeNull();
+	});
+
+	it("그대로면 테마를 적는다", async () => {
+		const app = await lateThemes(() => {});
+		expect(localStorage.getItem("sandcastle.themes")).not.toBeNull();
+		app.destroy();
 	});
 });

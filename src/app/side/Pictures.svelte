@@ -26,8 +26,9 @@
 		key: string;
 		sha256: string;
 		label: string;
-		/** The entry it was shown in. Pictures of people have none. */
+		/** The entry it was shown in, and the room. Pictures of people have none. */
 		seq: string | null;
+		channel: string | null;
 		chapter: string | null;
 	}
 	let told = $state.raw<StoryPicture[]>([]);
@@ -53,14 +54,14 @@
 			if (mine === asked) showError(t("error.load"), error);
 		}
 	}
-	const inStory = $derived(told.map((p, i): Shot => ({ key: `${p.seq}:${p.sha256}:${i}`, sha256: p.sha256, label: when(Number(p.atMs), language()), seq: p.seq, chapter: p.chapterSeq })));
+	const inStory = $derived(told.map((p, i): Shot => ({ key: `${p.seq}:${p.sha256}:${i}`, sha256: p.sha256, label: when(Number(p.atMs), language()), seq: p.seq, channel: p.channel, chapter: p.chapterSeq })));
 	const ofPeople = $derived(
 		[story.personaId, ...app.castOf(story.id)]
 			.flatMap(id => app.person(id) ?? [])
 			.flatMap(person => {
 				const { avatar, background, expressions } = assetsOf(person);
 				const own = [avatar && { sha256: avatar, label: person.name }, background && { sha256: background, label: t("pictures.background", { name: person.name }) }, ...expressions.map(e => ({ sha256: e.blobSha256, label: `${person.name} · ${e.label}` }))].filter(x => !!x);
-				return own.map((x, i): Shot => ({ key: `${person.id}:${i}`, seq: null, chapter: null, ...x }));
+				return own.map((x, i): Shot => ({ key: `${person.id}:${i}`, seq: null, channel: null, chapter: null, ...x }));
 			}),
 	);
 	const shots = $derived([...(filter === "people" ? [] : inStory), ...(filter === "story" ? [] : ofPeople)]);
@@ -71,10 +72,11 @@
 		if (at !== null) at = (at + by + shots.length) % shots.length;
 	}
 	const notes = $derived(chapterNotesOf(story));
+	const scopeOf = (shot: Shot) => (shot.channel ? { storyId: story.id, channel: shot.channel } : {});
 
 	async function save(shot: Shot) {
 		try {
-			const { mimeType, dataB64 } = await app.commands.blobGetV1({ sha256: shot.sha256 });
+			const { mimeType, dataB64 } = await app.commands.blobGetV1({ sha256: shot.sha256, ...scopeOf(shot) });
 			const bytes = Uint8Array.from(atob(dataB64), c => c.charCodeAt(0));
 			await saveFile(`${shot.sha256.slice(0, 12)}.${mimeType.split("/")[1]?.split("+")[0] ?? "img"}`, new Blob([bytes], { type: mimeType }));
 		} catch (error) {
@@ -96,7 +98,7 @@
 	{#if shots.length}
 		<ul>
 			{#each shots as shot, i (shot.key)}
-				<li><button type="button" class="wide" aria-label={t("pictures.open", { name: shot.label })} onclick={() => (at = i)}><Picture sha256={shot.sha256} /></button><span>{shot.label}</span></li>
+				<li><button type="button" class="wide" aria-label={t("pictures.open", { name: shot.label })} onclick={() => (at = i)}><Picture sha256={shot.sha256} {...scopeOf(shot)} thumbnail lazy /></button><span>{shot.label}</span></li>
 			{/each}
 		</ul>
 		{#if next && filter !== "people"}<Button onclick={() => load(true)}>{t("library.moreImages")}</Button>{/if}
@@ -108,7 +110,7 @@
 {#if current}
 	{@const shot = current}
 	<Dialog title={shot.label} onclose={() => (at = null)}>
-		<div class="big">{#key shot.key}<Picture sha256={shot.sha256} />{/key}</div>
+		<div class="big">{#key shot.key}<Picture sha256={shot.sha256} {...scopeOf(shot)} />{/key}</div>
 		{#if shots.length > 1}
 			<div class="steps"><IconButton icon="back" label={t("pictures.previous")} onclick={() => step(-1)} /><span>{(at ?? 0) + 1} / {shots.length + (filter === "people" ? 0 : total - told.length)}</span><IconButton icon="forward" label={t("pictures.next")} onclick={() => step(1)} /></div>
 		{/if}

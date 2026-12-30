@@ -14,9 +14,13 @@
 	$effect(() => {
 		url = null;
 		if (!avatar) return;
+		const lease = app.pictures.acquire(avatar);
 		let current = true;
-		void app.pictures.url(avatar).then(found => current && (url = found));
-		return () => (current = false);
+		void lease.url.then(found => current && (url = found));
+		return () => {
+			current = false;
+			lease.release();
+		};
 	});
 </script>
 

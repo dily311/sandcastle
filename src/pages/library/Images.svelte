@@ -107,7 +107,7 @@
 	{#if matching.length}
 		<ul class="cards" aria-label={folder.name}>
 			{#each matching.slice(0, most) as k (k.sha256)}
-				<li><button type="button" class="shot" aria-label={t("pictures.open", { name: nameOf(k) })} onclick={() => (open = k)}><Picture sha256={k.sha256} /></button><small>{nameOf(k)}</small></li>
+				<li><button type="button" class="shot" aria-label={t("pictures.open", { name: nameOf(k) })} onclick={() => (open = k)}><Picture sha256={k.sha256} thumbnail lazy /></button><small>{nameOf(k)}</small></li>
 			{/each}
 		</ul>
 		{#if matching.length > most}<div><Button onclick={() => (most += PAGE)}>{t("library.moreImages")}</Button></div>{/if}

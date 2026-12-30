@@ -1,4 +1,5 @@
 import type { commands as Commands } from "$/lib/bindings";
+import { isTauri } from "@tauri-apps/api/core";
 import { isRemoteCommands } from "$/lib/ipc/remoteTransport";
 
 const CHUNK = 3 * 256 * 1024;
@@ -58,16 +59,57 @@ export async function saveFile(name: string, blob: Blob): Promise<void> {
 	link.click();
 	setTimeout(() => URL.revokeObjectURL(link.href), 60_000);
 }
-/** Hands over a file the engine wrote to a path from `fileOutV1`. */
-export async function saveWritten(commands: typeof Commands, path: string, name: string, mimeType: string, remote = false): Promise<void> {
-	// Remote mode returns peer-scoped opaque file IDs (not local Android filesystem paths),
-	// so always stream chunks via fileReadV1 instead of native saveFrom().
-	if (!remote && !isRemoteCommands(commands) && window.SandcastleFiles?.saveFrom) return window.SandcastleFiles.saveFrom(path, name, mimeType);
-	const parts: Uint8Array<ArrayBuffer>[] = [];
+/** Past this a browser without a save picker would hold the whole file in memory at once. */
+export const MAX_BROWSER_BLOB_BYTES = 256 * 1024 * 1024;
+interface SavePicker {
+	showSaveFilePicker(options: { suggestedName: string; types?: { accept: Record<string, string[]> }[] }): Promise<{ createWritable(): Promise<{ write(data: BufferSource): Promise<void>; close(): Promise<void>; abort(): Promise<void> }> }>;
+}
+const bytesOf = (dataBase64: string) => Uint8Array.from(atob(dataBase64), c => c.charCodeAt(0));
+const isAbort = (error: unknown) => error instanceof DOMException && error.name === "AbortError";
+async function* piecesOf(commands: typeof Commands, path: string) {
 	for (let offset: string | null = "0"; offset !== null; ) {
 		const piece: { dataBase64: string; nextOffset: string | null } = await commands.fileReadV1(path, offset);
-		parts.push(Uint8Array.from(atob(piece.dataBase64), c => c.charCodeAt(0)));
+		yield bytesOf(piece.dataBase64);
 		offset = piece.nextOffset;
+	}
+}
+/** Hands over a file the engine wrote to a path from `fileOutV1`. Large backups go straight from disk to disk wherever the platform allows. */
+export async function saveWritten(commands: typeof Commands, path: string, name: string, mimeType: string, remote = false, { maxBlobBytes = MAX_BROWSER_BLOB_BYTES } = {}): Promise<void> {
+	// Remote mode returns peer-scoped opaque file IDs, never local paths, so they are always read in pieces.
+	const local = !remote && !isRemoteCommands(commands);
+	if (local && window.SandcastleFiles?.saveFrom) return window.SandcastleFiles.saveFrom(path, name, mimeType);
+	if (local && isTauri()) {
+		try {
+			await commands.fileSaveWrittenV1(path, name);
+			return;
+		} catch (error) {
+			if ((error as { code?: string } | null)?.code !== "FILE_SAVE_UNSUPPORTED") throw error;
+		}
+	}
+	if (!window.SandcastleFiles && "showSaveFilePicker" in window) {
+		let file;
+		try {
+			const handle = await (window as unknown as SavePicker).showSaveFilePicker({ suggestedName: name });
+			file = await handle.createWritable();
+		} catch (error) {
+			if (isAbort(error)) return;
+			throw error;
+		}
+		try {
+			for await (const bytes of piecesOf(commands, path)) await file.write(bytes);
+			await file.close();
+		} catch (error) {
+			await file.abort().catch(() => {});
+			throw error;
+		}
+		return;
+	}
+	const parts: Uint8Array<ArrayBuffer>[] = [];
+	let size = 0;
+	for await (const bytes of piecesOf(commands, path)) {
+		size += bytes.byteLength;
+		if (size > maxBlobBytes) throw new Error(`FILE_TOO_LARGE: ${name} is over ${Math.floor(maxBlobBytes / 1024 / 1024)} MiB; save it from the app or a browser that can pick where to save`);
+		parts.push(bytes);
 	}
 	await saveFile(name, new Blob(parts, { type: mimeType }));
 }
