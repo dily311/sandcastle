@@ -5,6 +5,7 @@
 	import { openMusicTab } from "$/pages/library/musicTab.svelte";
 	import AlbumArt from "$/ui/AlbumArt.svelte";
 	import Button from "$/ui/Button.svelte";
+	import Dialog from "$/ui/Dialog.svelte";
 	import Icon from "$/ui/Icon.svelte";
 	import IconButton from "$/ui/IconButton.svelte";
 	import Menu from "$/ui/Menu.svelte";
@@ -75,7 +76,17 @@
 	}
 	/** The list comes beside the player once it is asked for, and stays for the next time. */
 	const { layout } = app;
-	const listed = $derived(layout.player.listed);
+	/** A small phone has no room beside the player, so there the list is a window of its own. */
+	const small = document.documentElement.dataset.size === "small";
+	/** How far down the video reaches, which a list over it must not cover. Null while the list is closed. */
+	let sheet = $state<number | null>(null);
+	let video = $state<HTMLElement>();
+	const listed = $derived(small ? sheet !== null : layout.player.listed);
+	function toggleList() {
+		query = null;
+		if (small) sheet = video ? Math.round(video.getBoundingClientRect().bottom) : 0;
+		else layout.setPlayer({ listed: !listed });
+	}
 	const orders = $derived(ORDERS.map(order => ({ label: t(`music.order.${order}`), checked: layout.player.order === order, run: () => (layout.setPlayer({ order }), music.rearrange()) })));
 	/** What is looked for in the list. Null while nobody looks. */
 	let query = $state<string | null>(null);
@@ -91,10 +102,21 @@
 		query = null;
 	}
 	const focus = (element: HTMLElement) => element.querySelector("input")?.focus();
-	/** The song that plays, in the middle of the list. */
-	function center(list: HTMLElement) {
-		const now = list.querySelector<HTMLElement>("[aria-current]");
-		if (now) list.scrollTop = now.offsetTop - (list.clientHeight - now.offsetHeight) / 2;
+	/** The song that plays is in the middle of the list when it opens, and never out of sight when another begins. */
+	function follow(list: HTMLElement) {
+		let first = true;
+		$effect(() => {
+			void music.queueIndex;
+			const frame = requestAnimationFrame(() => {
+				const now = list.querySelector<HTMLElement>("[aria-current]");
+				if (!now) return;
+				const box = list.closest("dialog") ?? list;
+				const [place, view] = [now.getBoundingClientRect(), box.getBoundingClientRect()];
+				if (first || place.top < view.top || place.bottom > view.bottom) box.scrollTop += place.top - view.top - (box.clientHeight - place.height) / 2;
+				first = false;
+			});
+			return () => cancelAnimationFrame(frame);
+		});
 	}
 	function manage() {
 		openMusicTab();
@@ -103,10 +125,25 @@
 	}
 </script>
 
+{#snippet queue()}
+		<div class="tools">
+		<div class="list"><Select label={t("music.queue")} value={chosen} options={choices} onchange={choose} /><IconButton icon="search" label={t("music.queueSearch")} aria-expanded={query !== null} onclick={() => (query = query === null ? "" : null)} /><Menu icon="sort" label={t("music.order")} items={orders} /></div>
+		{#if query !== null}<div class="find" role="presentation" {@attach focus} onkeydown={endSearch}><SearchField label={t("music.queueSearch")} bind:value={query} /></div>{/if}
+		</div>
+		<ol {@attach follow}>
+			{#each found as { item, i } (item.key)}
+				<li oncontextmenu={e => onContext(e, music.trackOf(item))}><button type="button" class="sc-press sc-press-inset" aria-current={i === music.queueIndex ? "true" : undefined} onclick={() => play(item)}><AlbumArt of={music.pictureOf(item)} /><span class="words"><span>{item.title}</span>{#if creditsOf(item)}<small>{creditsOf(item)}</small>{/if}</span>{#if i === music.queueIndex}<Icon name="music" small />{/if}</button></li>
+			{:else}
+				<li class="none">{t("common.noMatch")}</li>
+			{/each}
+		</ol>
+		<div class="foot"><Button onclick={manage}><Icon name="library" small />{t("music.manage")}</Button></div>
+{/snippet}
+
 <!-- Not a button of it: a mouse opened it, and a ring around one of them would only look like a choice. -->
-<div class="player" class:listed tabindex="-1" data-first data-music-control>
+<div class="player" class:listed={listed && !small} tabindex="-1" data-first data-music-control>
 	<section class="now" aria-label={t("music.player")}>
-	{#if youtube && music.ytDockOpen}<div class="video" {@attach holdYoutube}></div>{:else}
+	{#if youtube && music.ytDockOpen}<div class="video" bind:this={video} {@attach holdYoutube}></div>{:else}
 		<div class="cover" role="presentation" oncontextmenu={e => onContext(e, track)}><AlbumArt of={music.pictureOf(current)} large /></div>
 	{/if}
 	<div class="body">
@@ -144,7 +181,7 @@
 	{/if}
 
 	<div class="controls">
-		<IconButton icon="playlist" label={t("music.queue")} aria-expanded={listed} onclick={() => (layout.setPlayer({ listed: !listed }), (query = null))} />
+		<IconButton icon="playlist" label={t("music.queue")} aria-expanded={listed} aria-haspopup={small ? "dialog" : undefined} onclick={toggleList} />
 		<IconButton icon="shuffle" label={t("music.shuffle")} aria-pressed={music.shuffle} onclick={() => (music.shuffle = !music.shuffle)} />
 		<IconButton icon="prevTrack" label={t("music.previous")} disabled={music.queue.length < 2} onclick={() => music.previous()} />
 		<IconButton icon={playing ? "pause" : "play"} label={t(playing ? "music.pause" : "music.play")} disabled={!current && !rows.length} onclick={() => (current ? music.toggle() : play(rows[0]))} />
@@ -172,19 +209,11 @@
 	</div>
 	</div>
 	</section>
-	{#if listed}
-	<section class="queue" aria-label={t("music.queue")}>
-		<div class="list"><Select label={t("music.queue")} value={chosen} options={choices} onchange={choose} /><IconButton icon="search" label={t("music.queueSearch")} aria-expanded={query !== null} onclick={() => (query = query === null ? "" : null)} /><Menu icon="sort" label={t("music.order")} items={orders} /></div>
-		{#if query !== null}<div class="find" role="presentation" {@attach focus} onkeydown={endSearch}><SearchField label={t("music.queueSearch")} bind:value={query} /></div>{/if}
-		<ol {@attach center}>
-			{#each found as { item, i } (item.key)}
-				<li oncontextmenu={e => onContext(e, music.trackOf(item))}><button type="button" class="sc-press sc-press-inset" aria-current={i === music.queueIndex ? "true" : undefined} onclick={() => play(item)}><AlbumArt of={music.pictureOf(item)} /><span class="words"><span>{item.title}</span>{#if creditsOf(item)}<small>{creditsOf(item)}</small>{/if}</span>{#if i === music.queueIndex}<Icon name="music" small />{/if}</button></li>
-			{:else}
-				<li class="none">{t("common.noMatch")}</li>
-			{/each}
-		</ol>
-		<Button onclick={manage}><Icon name="library" small />{t("music.manage")}</Button>
-	</section>
+	{#if listed && !small}<section class="queue" aria-label={t("music.queue")}>{@render queue()}</section>{/if}
+	{#if sheet !== null}
+		<div class="over" style:--covered={sheet ? `${sheet}px` : null}>
+			<Dialog title={t("music.queue")} onclose={() => (sheet = null)}><div class="whole">{@render queue()}</div></Dialog>
+		</div>
 	{/if}
 	<SongActions bind:this={actions} />
 	<Menu bind:this={menu} unseen label={t("music.trackMenu", { title: pressed?.title ?? "" })} items={pressed && actions ? [actions.playlists(pressed), ...actions.art(pressed)] : []} />
@@ -216,11 +245,14 @@
 	.cover {
 		overflow: hidden;
 	}
-	/* YouTube asks for 200px at least. */
+	/* As high for a video as for a picture, so that the buttons stay where they are from song to song. */
+	.video,
+	.cover > :global(.art) {
+		height: var(--width-popover);
+		aspect-ratio: auto;
+	}
 	.video {
 		width: 100%;
-		min-height: var(--size-youtube-dock);
-		aspect-ratio: 16 / 10;
 		background-color: var(--color-sunken);
 	}
 	.body {
@@ -395,6 +427,23 @@
 		border-radius: var(--radius-control);
 		text-align: left;
 	}
+	ol button[aria-current] {
+		--press-rest: var(--color-selected);
+		--press-ink: var(--color-on-selected);
+		color: var(--color-on-selected);
+		font: var(--text-body-medium);
+	}
+	ol button[aria-current] small {
+		color: inherit;
+	}
+	.tools {
+		display: flex;
+		flex-direction: column;
+		gap: var(--space-8);
+	}
+	.foot {
+		display: grid;
+	}
 	.words {
 		display: flex;
 		flex: 1;
@@ -418,18 +467,35 @@
 	:global(:root[data-size="small"]) .now {
 		border-left: 0;
 	}
-	/* Leaves room for the list under it. */
-	:global(:root[data-size="small"]) .cover > :global(.art) {
-		height: 34vh;
-		aspect-ratio: auto;
+	.over {
+		display: contents;
 	}
-	:global(:root[data-size="small"]) .queue {
-		height: auto;
-		min-height: 0;
-		padding-top: 0;
+	/* Under the video, which goes on playing. Only the window itself scrolls. */
+	:global(:root[data-size="small"]) .over :global(dialog) {
+		max-height: calc(100% - var(--covered, var(--space-24)) - var(--keyboard));
 	}
-	:global(:root[data-size="small"]) ol {
-		flex: none;
-		max-height: 24vh;
+	.over :global(dialog header),
+	.whole .tools {
+		position: sticky;
+		z-index: var(--layer-bar);
+		top: 0;
+		background-color: var(--color-popover);
+	}
+	.over :global(dialog header) {
+		margin-top: calc(-1 * var(--space-8));
+		padding: var(--space-8) 0;
+	}
+	.whole .tools {
+		top: calc(var(--height-control) + var(--space-16));
+		padding: var(--space-4) 0 var(--space-8);
+	}
+	.whole .foot {
+		position: sticky;
+		bottom: 0;
+		padding: var(--space-8) 0;
+		background-color: var(--color-popover);
+	}
+	.whole ol {
+		overflow: visible;
 	}
 </style>

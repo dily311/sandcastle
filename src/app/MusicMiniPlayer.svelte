@@ -60,7 +60,7 @@
 		background-color: transparent;
 	}
 	/* What is pressed is one surface, also under the pointer. */
-	.bar :global(.art) {
+	.bar > :global(.wide > .art) {
 		background-color: transparent;
 	}
 	.meta {
