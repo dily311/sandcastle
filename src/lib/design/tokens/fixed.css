@@ -9,7 +9,6 @@
   --size-point: 3px; /* 메모리 공간의 점. 반지름이에요 */
   --size-point-used: 5px;
   --motion-turn: 600ms; /* 메모리 공간이 도는 시간 */
-  --motion-reel: 2400ms; /* 카세트의 테이프가 한 바퀴 도는 시간 */
   --motion-panel: 200ms;
   --mix-wall: 45%;
   --mix-person: 18%; /* 말풍선에 사람 색을 섞는 양 */
@@ -149,7 +148,6 @@
 @media (prefers-reduced-motion: reduce) {
   :root {
     --motion-turn: 0ms;
-    --motion-reel: 0ms;
     --motion-panel: 0ms;
     --motion-hover: 0ms;
     --motion-enter: 0ms;

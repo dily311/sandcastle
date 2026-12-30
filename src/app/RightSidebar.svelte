@@ -5,6 +5,7 @@
 	import Icon from "$/ui/Icon.svelte";
 	import IconButton from "$/ui/IconButton.svelte";
 	import { createSorting, moved } from "$/ui/sorting.svelte";
+	import MusicStatus from "./MusicStatus.svelte";
 	import Appearance from "./side/Appearance.svelte";
 	import Bgm from "./side/Bgm.svelte";
 	import Cast from "./side/Cast.svelte";
@@ -93,6 +94,7 @@
 			{#if tab === "phone"}<Phone {story} bare={layout.narrow} />{:else if Current}<Current {story} />{:else}<Overview {story} onpreset={() => (app.panel = "context")} onscripts={() => (app.panel = "scripts")} />{/if}
 		{/key}
 	</div>
+	{#if !layout.narrow}<MusicStatus />{/if}
 </aside>
 
 <style>

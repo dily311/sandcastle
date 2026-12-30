@@ -7,7 +7,7 @@
 	import { createMusicFace } from "./musicFace.svelte";
 	import { useApp } from "./state.svelte";
 
-	/** The player where there is no sidebar to hold it: on a phone, or with the sidebar closed. */
+	/** The player of a phone. A desktop has `MusicStatus`. */
 	let { storyId }: { storyId?: string } = $props();
 	const app = useApp();
 	const { music, layout } = app;
@@ -22,7 +22,7 @@
 	</span>
 {/snippet}
 
-{#if face.shown && !layout.docked}
+{#if face.shown && layout.narrow}
 <div class="wrap">
 	<div class="bar" class:asks={face.waits} data-music-control>
 		<Popover label={face.label} role="dialog" changes fit button={words}>{#snippet children(close)}<MusicPlayerPopover {close} />{/snippet}</Popover>

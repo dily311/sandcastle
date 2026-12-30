@@ -8,6 +8,7 @@
 	import { createDrawers } from "./drawer.svelte";
 	import LeftSidebar from "./LeftSidebar.svelte";
 	import MusicMiniPlayer from "./MusicMiniPlayer.svelte";
+	import MusicStatus from "./MusicStatus.svelte";
 	import { limits, textScale } from "./layout.svelte";
 	import { themeIdOf } from "./people";
 	import RemoteBanner from "./RemoteBanner.svelte";
@@ -155,7 +156,9 @@
 				<HomePage />
 			{/if}
 		</div>
-		{#if route.page !== "story" && !layout.docked && !app.notify?.disguiseMode && (app.music.current !== null || app.music.statusKind !== "idle")}
+		{#if !layout.narrow}
+			{#if !story || !layout.open.right}<MusicStatus />{/if}
+		{:else if route.page !== "story" && !app.notify?.disguiseMode && (app.music.current !== null || app.music.statusKind !== "idle")}
 			<div class="music-bar"><MusicMiniPlayer /></div>
 		{/if}
 	</main>
