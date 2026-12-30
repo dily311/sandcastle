@@ -2,13 +2,14 @@
 	import type { GlobalSearchHitV1_Serialize as Hit, LibraryItemV1_Serialize as Item } from "$/lib/bindings";
 	import { language, t } from "$/i18n/index.svelte";
 	import Dialog from "$/ui/Dialog.svelte";
+	import Face from "$/ui/Face.svelte";
 	import Icon from "$/ui/Icon.svelte";
 	import type { IconName } from "$/ui/icons";
 	import { showError } from "$/ui/notices.svelte";
 	import Popover from "$/ui/Popover.svelte";
 	import { ago } from "$/ui/time";
 	import { sorted } from "./listing.svelte";
-	import { folderOf, isNote } from "./people";
+	import { folderOf, hostIdOf, isNote } from "./people";
 	import type { Route, SettingsTab } from "./router.svelte";
 	import { settingIcons, settingsAbout } from "./settingsIndex";
 	import { plain } from "./side/moments";
@@ -92,6 +93,14 @@
 			.slice(0, words ? undefined : RECENT)
 			.map(s => ({ id: s.id, icon: "stories", title: s.title, note: folderOf(s) || undefined, noteIcon: "folder", at: Number(s.updatedAtMs), open: go({ page: "story", id: s.id }) })),
 	);
+	const FACES = 20;
+	/** Those of the newest chats, each once. */
+	const lately = $derived(
+		[...new Set(app.stories.toSorted((a, b) => Number(b.updatedAtMs) - Number(a.updatedAtMs)).flatMap(s => [hostIdOf(s), ...app.castOf(s.id)]))]
+			.flatMap(id => (id ? (app.person(id) ?? []) : []))
+			.filter(p => p.kind === "character")
+			.slice(0, FACES),
+	);
 	const people = $derived<Found[]>(app.people.filter(p => has(p.name)).map(p => ({ id: p.id, icon: p.kind === "persona" ? "person" : "characters", title: p.name, note: p.kind === "persona" ? t("story.persona") : undefined, open: go({ page: p.kind === "persona" ? "personas" : "characters", id: p.id }) })));
 	const files = $derived<Found[]>(
 		(Object.keys(places) as (keyof typeof places)[]).flatMap(kind =>
@@ -125,7 +134,7 @@
 	});
 	const id = $props.id();
 	let list = $state<HTMLElement>();
-	function open(found: Found | undefined) {
+	function open(found: Pick<Found, "open"> | undefined) {
 		if (!found) return;
 		onclose();
 		found.open();
@@ -160,6 +169,13 @@
 		<input type="search" autofocus autocomplete="off" aria-label={t("search.title")} aria-controls="{id}-found" aria-activedescendant={rows.length ? `${id}-${at}` : undefined} placeholder={t("search.in", { where: t(`search.scope.${scope}`) })} bind:this={field} bind:value={query} {onkeydown} />
 	</div>
 	<div class="found" id="{id}-found" bind:this={list}>
+		{#if !words && readsMessages && lately.length}
+			<ul class="faces" aria-label={t("search.recentPeople")}>
+				{#each lately as person (person.id)}
+					<li><button type="button" title={person.name} onclick={() => open({ open: go({ page: "characters", id: person.id }) })}><Face {person} size="var(--space-48)" shape="circle" /><span>{person.name}</span></button></li>
+				{/each}
+			</ul>
+		{/if}
 		{#each groups as group (group.label)}
 			<ul aria-label={group.label}>
 				{#each group.found as found, i (found.id)}
@@ -229,6 +245,33 @@
 		margin: 0;
 		padding: 0;
 		list-style: none;
+	}
+	.faces {
+		display: flex;
+		gap: var(--space-4);
+		padding: var(--space-8) var(--space-4) var(--space-12);
+		overflow-x: auto;
+		scrollbar-width: none;
+	}
+	.faces button {
+		display: flex;
+		flex-direction: column;
+		align-items: center;
+		gap: var(--space-6);
+		width: var(--width-cell);
+		padding: var(--space-4) 0;
+		border-radius: var(--radius-control);
+		font: var(--text-caption);
+	}
+	.faces button:hover {
+		background-color: var(--color-hover);
+	}
+	.faces span:last-child {
+		overflow: hidden;
+		max-width: 100%;
+		padding: 0 var(--space-4);
+		text-overflow: ellipsis;
+		white-space: nowrap;
 	}
 	.row {
 		display: flex;

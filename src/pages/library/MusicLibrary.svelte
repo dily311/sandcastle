@@ -2,7 +2,6 @@
 	import type { MusicPlaylistV1 as Playlist, MusicTrackV1_Serialize as Track } from "$/lib/bindings";
 	import SongActions from "$/app/SongActions.svelte";
 	import { artOf, creditsOf } from "$/app/music.svelte";
-	import { MUSIC } from "$/app/router.svelte";
 	import { useApp } from "$/app/state.svelte";
 	import { t } from "$/i18n/index.svelte";
 	import AlbumArt from "$/ui/AlbumArt.svelte";
@@ -83,7 +82,7 @@
 	const adds = $derived<MenuItem[]>([
 		{ label: t("music.upload"), icon: "music", run: () => void music.pickFiles() },
 		{ label: t("music.addYoutubeTitle"), icon: "youtube", run: () => void (linking = true) },
-		{ label: t("music.setFolder"), icon: "folder", separated: true, run: () => app.router.go({ page: "settings", tab: "chat", item: MUSIC }) },
+		{ label: t("music.setFolder"), icon: "folder", separated: true, run: () => app.router.go({ page: "settings", tab: "music" }) },
 	]);
 
 	let openList = $state<string | null>(null);

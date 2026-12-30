@@ -93,9 +93,9 @@
 {:else}
 	<main data-tauri-drag-region><p role="status">{t("start.waiting")}</p></main>
 {/if}
+<WindowButtons only={app.router.settings && ready ? "seen" : undefined} />
 <!-- The settings have their own, because nothing outside them can be pressed. -->
 {#if !app.router.settings || !ready}
-	<WindowButtons />
 	<Questions />
 	<Toasts place={app.settings?.noticePlace} />
 {/if}

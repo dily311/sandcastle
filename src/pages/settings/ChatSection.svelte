@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { tick } from "svelte";
-	import { MEMORY, MUSIC } from "$/app/router.svelte";
+	import { MEMORY } from "$/app/router.svelte";
 	import { useApp } from "$/app/state.svelte";
 	import { t } from "$/i18n/index.svelte";
 	import Button from "$/ui/Button.svelte";
@@ -9,7 +9,6 @@
 	import LinkRow from "./LinkRow.svelte";
 	import MediaRows from "./MediaRows.svelte";
 	import MemoryGroup from "./MemoryGroup.svelte";
-	import MusicGroup from "./MusicGroup.svelte";
 	import PromptGroup from "./PromptGroup.svelte";
 	import Row from "./Row.svelte";
 	import Section from "./Section.svelte";
@@ -45,7 +44,6 @@
 		<Group title={t("settings.media")}><MediaRows kind="translation" /></Group>
 		<Group><MediaRows kind="speech" /></Group>
 		<Group><MediaRows kind="image" /></Group>
-		<div class="part" bind:this={parts[MUSIC]}><MusicGroup /></div>
 		<Group title={t("prompts.title")}>
 			<PromptGroup label={t("prompts.writing")} names={writing} />
 			<PromptGroup label={t("prompts.narrators")} names={narrators} />

@@ -220,6 +220,11 @@ describe("앱 뼈대", () => {
 		const buttons = within(await screen.findByRole("group", { name: "창 버튼" }));
 		const root = document.documentElement;
 		expect(root).toHaveAttribute("data-frameless");
+		// The ones that are seen lie behind the settings, and cannot be found twice.
+		const seen = document.querySelector("[aria-hidden=true][role=group]");
+		expect(seen).not.toBeNull();
+		expect(seen!.closest("dialog")).toBeNull();
+		expect(within(screen.getByRole("dialog", { name: "설정" })).queryByRole("heading", { name: "설정" })).toBeNull();
 		await fireEvent.click(buttons.getByRole("button", { name: "최소화" }));
 		await fireEvent.click(buttons.getByRole("button", { name: "최대화" }));
 		await fireEvent.click(await buttons.findByRole("button", { name: "이전 크기로" }));
@@ -1166,6 +1171,7 @@ describe("앱 뼈대", () => {
 
 	it("통합검색은 비어 있으면 최근 대화를 보이고, 어디를 찾을지 고르고, 화살표와 Enter로 연다", async () => {
 		const transport = createMockTransport();
+		await transport.commands.storyAddCastMemberV1("story-root", "person-yuna");
 		await transport.commands.storyCreateV1({ title: "가을 편지", personaId: null, clockDriver: "manual", initialClockAtMs: "0", metaJson: JSON.stringify({ folder: "겨울" }) });
 		render(App, { transport });
 		await story();
@@ -1173,6 +1179,9 @@ describe("앱 뼈대", () => {
 		const ask = within(await screen.findByRole("dialog", { name: "통합검색" }));
 		expect(ask.queryByRole("heading")).toBeNull();
 		expect(ask.queryByRole("button", { name: "닫기" })).toBeNull();
+		const faces = ask.getByRole("list", { name: "최근 대화한 캐릭터" });
+		expect(within(faces).getAllByRole("button").map(b => b.title)).toEqual(["Yuna"]);
+		expect(faces.compareDocumentPosition(ask.getByRole("list", { name: "최근 대화" })) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 		const recent = within(ask.getByRole("list", { name: "최근 대화" }));
 		expect(recent.getAllByRole("button").map(b => b.querySelector("b")!.textContent)).toEqual(["가을 편지", "Bookstore Saturday"]);
 		expect(recent.getByRole("button", { name: /^가을 편지/ })).toHaveTextContent("겨울");
@@ -1192,6 +1201,10 @@ describe("앱 뼈대", () => {
 		await fireEvent.keyDown(field, { key: "ArrowDown" });
 		await fireEvent.keyDown(field, { key: "Enter" });
 		expect(await screen.findByRole("heading", { level: 1, name: "Bookstore Saturday" })).toBeInTheDocument();
+		expect(screen.queryByRole("dialog")).toBeNull();
+		await fireEvent.click(screen.getByRole("button", { name: "통합검색" }));
+		await fireEvent.click(within(await screen.findByRole("list", { name: "최근 대화한 캐릭터" })).getByRole("button", { name: "Yuna" }));
+		expect(location.hash).toBe("#/characters/person-yuna");
 		expect(screen.queryByRole("dialog")).toBeNull();
 	});
 

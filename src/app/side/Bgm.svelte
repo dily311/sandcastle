@@ -12,7 +12,6 @@
 	import TextField from "$/ui/TextField.svelte";
 	import { bgmConfigOf, fileNameOf, normalizeBgmLabel, overrideKey, parseYoutubeUrl, validCueLabel, validFileName, validMood, validTitle, withBgmConfig, type StoryBgmConfig, type StoryBgmCue } from "../music";
 	import { artOf, creditsOf } from "../music.svelte";
-	import { MUSIC } from "../router.svelte";
 	import { useApp } from "../state.svelte";
 	import Panel from "./Panel.svelte";
 
@@ -123,7 +122,7 @@
 		<div class="line"><span aria-hidden="true">{t("bgm.enabled")}</span><Switch label={t("bgm.enabled")} checked={config.enabled} onchange={enabled => save({ enabled })} /></div>
 		<div class="line"><span aria-hidden="true">{t("bgm.autoSwitch")}</span><Switch label={t("bgm.autoSwitch")} checked={config.autoSwitch} disabled={!config.enabled} onchange={autoSwitch => save({ autoSwitch })} /></div>
 		<p class="note">{t(app.settings?.music.autoplayInStory === false ? "bgm.autoplayOff" : "bgm.help")}</p>
-		{#if !usable.length}<p class="note">{t("bgm.noMusic")}</p><div><Button onclick={() => app.router.go({ page: "settings", tab: "chat", item: MUSIC })}>{t("music.setFolder")}</Button></div>{/if}
+		{#if !usable.length}<p class="note">{t("bgm.noMusic")}</p><div><Button onclick={() => app.router.go({ page: "settings", tab: "music" })}>{t("music.setFolder")}</Button></div>{/if}
 	</section>
 	<hr />
 	<section aria-label={t("bgm.default")}>

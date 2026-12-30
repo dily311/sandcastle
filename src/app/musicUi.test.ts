@@ -590,10 +590,10 @@ describe("이야기의 BGM", () => {
 });
 
 describe("음악 설정", () => {
-	it("대화 설정의 음악 묶음에서 이 기기의 YouTube 동의와 떠날 때의 동작을 고른다", async () => {
-		const { transport } = await open("#/settings/chat");
-		const group = await screen.findByRole("heading", { name: "음악 및 BGM" });
-		expect(group).toBeInTheDocument();
+	it("설정의 음악 탭에서 이 기기의 YouTube 동의와 떠날 때의 동작을 고른다", async () => {
+		const { transport } = await open("#/settings");
+		await fireEvent.click(within(await screen.findByRole("navigation", { name: "설정 목록" })).getByRole("link", { name: "음악" }));
+		expect(await screen.findByRole("heading", { name: "이야기 BGM" })).toBeInTheDocument();
 		expect(screen.getByText(/이 기기에만 저장되고 동기화·기기 연결로 옮겨지지 않습니다/)).toBeInTheDocument();
 		await fireEvent.click(screen.getByRole("switch", { name: "이 기기에서 YouTube 임베드 재생 허용" }));
 		await fireEvent.change(screen.getByRole("combobox", { name: "이야기에서 나갈 때" }), { target: { value: "keep" } });
@@ -609,15 +609,15 @@ describe("음악 설정", () => {
 			remote: true,
 			remoteInfo: { mode: "app", hostId: "host", storyDatabaseId: "db-remote", hostDeviceId: "dev-host", hostName: "PC", role: "chat", peerKind: "app", restoreGeneration: "1", visibilityEpoch: "1", viewPort: 1 },
 		};
-		await open("#/settings/chat", transport);
-		for (const [group, name] of [["BGM 프롬프트", "장면 음악 전환 (<bgm>)"], ["글쓰기 프롬프트", "대필"]]) {
+		for (const [tab, group, name] of [["music", "BGM 프롬프트", "장면 음악 전환 (<bgm>)"], ["chat", "글쓰기 프롬프트", "대필"]]) {
+			await open(`#/settings/${tab}`, transport);
 			await fireEvent.click(await screen.findByRole("button", { name: `${group} 관리` }));
 			if (name === "대필") await fireEvent.click(await screen.findByRole("button", { name: /^대필/ }));
 			const dialog = within(await screen.findByRole("dialog", { name }));
 			expect(dialog.getByText("원격 연결 중에는 지시문을 호스트 기기에서만 고칠 수 있습니다.")).toBeInTheDocument();
 			expect(dialog.getByRole("textbox")).toBeDisabled();
 			await fireEvent.click(dialog.getByRole("button", { name: "뒤로" }));
-			if (name === "대필") await fireEvent.click(screen.getByRole("button", { name: "설정 닫기" }));
+			cleanup();
 		}
 	});
 });

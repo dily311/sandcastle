@@ -2,7 +2,7 @@ import { closeNewest } from "$/ui/overlays";
 
 export const pages = ["home", "stories", "characters", "phone", "library", "world", "personas", "settings"] as const;
 export type Page = (typeof pages)[number];
-export const settingsTabs = ["general", "theme", "providers", "presets", "regex", "budget", "chat", "cards", "status", "quick", "styles", "phone", "stickers", "sync", "link", "data"] as const;
+export const settingsTabs = ["general", "theme", "providers", "presets", "regex", "budget", "chat", "cards", "status", "quick", "styles", "music", "phone", "stickers", "sync", "link", "data"] as const;
 export type SettingsTab = (typeof settingsTabs)[number];
 type PeoplePage = "characters" | "personas" | "library" | "world";
 export type SettingsRoute = { page: "settings"; tab?: SettingsTab; item?: string };
@@ -19,9 +19,8 @@ export const GALLERY = "gallery";
 export const TRASH = "trash";
 /** The part about memory of the section about chats. */
 export const MEMORY = "memory";
-export const MUSIC = "music";
 /** Names of parts of a section, which are no pages of their own. */
-export const partsOf = [MEMORY, MUSIC];
+export const partsOf = [MEMORY];
 /** The page a page was opened from. */
 export function parentOf(route: Route): Route | null {
 	if ((route.page === "characters" || route.page === "personas" || route.page === "library" || route.page === "world") && route.id) return route.edit ? { page: route.page, id: route.id } : { page: route.page };

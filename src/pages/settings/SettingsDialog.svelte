@@ -19,6 +19,7 @@
 	import DeviceLinkSection from "./DeviceLinkSection.svelte";
 	import FilesSection from "./FilesSection.svelte";
 	import GeneralSection from "./GeneralSection.svelte";
+	import MusicSection from "./MusicSection.svelte";
 	import PhoneSection from "./PhoneSection.svelte";
 	import ProvidersSection from "./ProvidersSection.svelte";
 	import StylesSection from "./StylesSection.svelte";
@@ -42,7 +43,7 @@
 
 	/** Sections that are lists of files. */
 	const files: Partial<Record<SettingsTab, Kind>> = { presets: "preset", regex: "regex", status: "status_panel", quick: "quick_reply", cards: "story_card", stickers: "sticker_pack" };
-	const views: Partial<Record<SettingsTab, Component<any>>> = { general: GeneralSection, theme: ThemeSection, providers: ProvidersSection, chat: ChatSection, styles: StylesSection, phone: PhoneSection, budget: BudgetSection, sync: SyncSection, link: DeviceLinkSection, data: DataSection };
+	const views: Partial<Record<SettingsTab, Component<any>>> = { general: GeneralSection, theme: ThemeSection, providers: ProvidersSection, chat: ChatSection, styles: StylesSection, music: MusicSection, phone: PhoneSection, budget: BudgetSection, sync: SyncSection, link: DeviceLinkSection, data: DataSection };
 	const View = $derived(current && views[current]);
 	const kind = $derived(current && files[current]);
 	let query = $state("");
@@ -138,9 +139,8 @@
 	onpointerdown={e => (outside = e.target === dialog && !stage.depth && !dialog?.querySelector("[popover][data-region=popover]"))}
 	onclick={e => outside && e.target === dialog && close()}
 >
-	<header>
+	<header class:over={both}>
 		{#if inside}<IconButton icon="back" label={t("nav.back")} onclick={back} />{/if}
-		<h2>{inside ? "" : t("settings.title")}</h2>
 		<IconButton icon="close" label={t("settings.close")} onclick={close} />
 	</header>
 	<div class="settings" class:both>
@@ -154,9 +154,9 @@
 			</div>
 		{/if}
 	</div>
-	<!-- The rest of the app cannot be pressed while this is open. -->
+	<!-- The rest of the app cannot be pressed while this is open. These lie under the window, where it does not cover them. -->
 	{#if frame.window && !frame.framed}<div class="strip" data-tauri-drag-region></div>{/if}
-	<WindowButtons />
+	<WindowButtons only="pressed" />
 	<Questions />
 	<Toasts place={app.settings?.noticePlace} />
 </dialog>
@@ -175,8 +175,13 @@
 		overflow: clip;
 		border: 0;
 		border-radius: var(--radius-dialog);
+		outline: 0;
 		box-shadow: var(--shadow-popover);
 		animation: sc-pop var(--motion-enter) var(--ease-out);
+	}
+	/* The buttons of the window stay whole over it. */
+	:global(:root[data-frameless]) dialog {
+		height: min(var(--height-settings), calc(100dvh - var(--height-bar) * 2));
 	}
 	:global(:root[data-size="small"]) dialog {
 		width: 100%;
@@ -188,6 +193,7 @@
 	}
 	.strip {
 		position: fixed;
+		z-index: var(--layer-beneath);
 		inset: 0 0 auto;
 		height: var(--height-bar);
 	}
@@ -201,9 +207,20 @@
 	header > :global(button:first-child) {
 		margin-left: calc(-1 * var(--bleed-icon));
 	}
-	h2 {
-		flex: 1;
-		font: var(--text-section);
+	header > :global(button:last-child) {
+		margin-left: auto;
+	}
+	/* Beside the title of the section, not over it. */
+	.over {
+		position: absolute;
+		z-index: var(--layer-tooltip);
+		top: var(--space-16);
+		right: calc(var(--space-20) - var(--bleed-icon));
+		min-height: 0;
+		padding: 0;
+	}
+	.both .section > :global(header) {
+		padding-right: var(--height-control);
 	}
 	.settings {
 		flex: 1;
@@ -212,6 +229,7 @@
 	.both {
 		display: grid;
 		grid-template-columns: var(--width-side) minmax(0, 1fr);
+		padding-top: var(--space-12);
 	}
 	/* The list and the section scroll by themselves. */
 	.list,
