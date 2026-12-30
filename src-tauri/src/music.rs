@@ -1113,8 +1113,8 @@ mod tests {
         );
         assert_eq!((two.title.as_str(), two.album.as_deref()), ("mine", Some("")));
         assert_eq!((three.title.as_str(), three.album.as_deref()), ("three", Some("")));
-        // The picture beside the files stands for an album that has none inside.
-        assert!(m.art(&one.id).unwrap().is_some());
+        // A picture that only lies in the same folder may be of another album.
+        assert!(m.art(&one.id).unwrap().is_none());
         assert_eq!(m.art("missing").unwrap_err(), "MUSIC_NOT_FOUND");
     }
     #[test]

@@ -6,22 +6,7 @@ use std::{
     path::Path,
 };
 
-#[cfg(not(target_os = "android"))]
-const MAX_PICTURE: u64 = 16 * 1024 * 1024;
 const SIDE: u32 = 320;
-/// What people call the picture of an album that lies beside its files.
-#[cfg(not(target_os = "android"))]
-const BESIDE: [&str; 9] = [
-    "cover.jpg",
-    "folder.jpg",
-    "front.jpg",
-    "cover.png",
-    "folder.png",
-    "front.png",
-    "cover.jpeg",
-    "cover.webp",
-    "folder.webp",
-];
 
 #[derive(Default)]
 pub struct Tags {
@@ -75,13 +60,7 @@ pub fn tags(data: &Path, source: &StreamSource) -> Option<Tags> {
 #[cfg(not(target_os = "android"))]
 pub fn art(data: &Path, source: &StreamSource) -> Option<Vec<u8>> {
     let (dir, name) = crate::music_protocol::place(data, source).ok()?;
-    picture_in(dir.open_file_read(name).ok()?).or_else(|| {
-        BESIDE.iter().find_map(|name| {
-            let mut bytes = Vec::new();
-            dir.open_file_read(name).ok()?.take(MAX_PICTURE).read_to_end(&mut bytes).ok()?;
-            small(&bytes)
-        })
-    })
+    picture_in(dir.open_file_read(name).ok()?)
 }
 
 #[cfg(target_os = "android")]
