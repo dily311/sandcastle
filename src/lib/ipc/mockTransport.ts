@@ -380,7 +380,7 @@ export function createMockTransport(initial: MockFixtures = {}) {
 		...notifyHandlers,
 		...createExtrasMockHandlers(requireStoryReady),
 		...createHostMockHandlers(() => mock),
-		...createGameMockHandlers(() => mock),
+		...createGameMockHandlers(() => mock, phase1State.setEventMeta),
 		...createPagesMockHandlers(() => mock),
 		...createPhoneMockHandlers(() => mock, emptied),
 		...createArchiveMockHandlers(requireStoryReady, async storyId => (await mock.storyListV1(false)).find(s => s.id === storyId)?.metaJson ?? "{}"),

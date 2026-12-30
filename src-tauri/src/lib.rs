@@ -9,6 +9,7 @@ mod data_reset;
 mod device_link;
 pub mod diag;
 mod game;
+mod game_director;
 mod generation;
 mod html_view;
 pub mod ipc;

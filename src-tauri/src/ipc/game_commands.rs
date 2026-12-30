@@ -63,6 +63,108 @@ pub struct GiveItemResultV1 {
     pub already_given: bool,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct GameEndingSeenV1 {
+    pub id: String,
+    /// The entry that reached it.
+    pub seq: String,
+}
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct StoryGameStateV1 {
+    pub place: Option<String>,
+    pub scene_id: Option<String>,
+    pub endings: Vec<GameEndingSeenV1>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct StageEntryV1 {
+    pub seq: String,
+    /// The entry as the page parts it. A cue names the line it begins with.
+    pub lines: Vec<String>,
+}
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct StageDirectInputV1 {
+    pub story_id: String,
+    pub profile_id: String,
+    pub model_override: Option<String>,
+    /// At most twelve. All of them are one call.
+    pub entries: Vec<StageEntryV1>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expected_visibility_epoch: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expected_restore_generation: Option<String>,
+}
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct StageDirectPersonV1 {
+    pub person_id: String,
+    pub name: String,
+    /// Empty when the picture asked for does not exist.
+    pub expression: String,
+    pub position: String,
+}
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct StageDirectCueV1 {
+    pub line: u32,
+    /// The name of a place of the game that has a picture.
+    pub background: Option<String>,
+    /// Everyone on stage from here on. Absent leaves them as they were.
+    pub people: Option<Vec<StageDirectPersonV1>>,
+    pub cut: bool,
+}
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct StageDirectEntryV1 {
+    pub seq: String,
+    pub cues: Vec<StageDirectCueV1>,
+}
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct StageDirectResultV1 {
+    pub entries: Vec<StageDirectEntryV1>,
+    /// Pictures the story could have used.
+    pub missing: Vec<String>,
+}
+
+/// Where the game has come to at the end of the story.
+#[tauri::command]
+#[specta::specta]
+pub async fn story_game_state_v1(state: State<'_, AppState>, story_id: String) -> Result<StoryGameStateV1, IpcErrorV1> {
+    let story = required(story_id)?;
+    let now = ready(&state)?
+        .db
+        .execute_read(move |tx| {
+            let game = crate::game::StoryGameMeta::of(&s::story(tx, &story)?.meta_json).unwrap_or_default();
+            game.progress(tx, &story, i64::MAX, None, true)
+        })
+        .await
+        .map_err(|e| track(&state, e))?;
+    Ok(StoryGameStateV1 {
+        place: now.place,
+        scene_id: now.scene,
+        endings: now.endings.into_iter().map(|(id, seq)| GameEndingSeenV1 { id, seq: seq.to_string() }).collect(),
+    })
+}
+
+/// Asks a model how some entries could be staged. Nothing is kept by this.
+#[tauri::command]
+#[specta::specta]
+pub async fn stage_direct_v1(state: State<'_, AppState>, input: StageDirectInputV1) -> Result<StageDirectResultV1, IpcErrorV1> {
+    let input = StageDirectInputV1 {
+        story_id: required(input.story_id)?,
+        profile_id: required(input.profile_id)?,
+        model_override: normalize_optional_id(input.model_override),
+        ..input
+    };
+    let store = ready(&state)?.operation().await;
+    crate::game_director::direct(&store, input).await.map_err(|e| track(&state, e))
+}
+
 /// Stages the words of one try, or takes its staging away. What was told stays the same.
 #[tauri::command]
 #[specta::specta]

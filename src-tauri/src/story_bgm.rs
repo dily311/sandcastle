@@ -313,55 +313,6 @@ fn stand(tx: &Tx<'_>, story: &str, anchor: Option<&Anchor>) -> s::Result<(Option
     Ok((Some(e), if same { anchor.text_offset } else { 0 }, matched))
 }
 
-/// The place and the scene of the game, and since when both have been what they are.
-struct Setting {
-    place: Option<String>,
-    scene: Option<String>,
-    since: i64,
-}
-fn setting(tx: &Tx<'_>, story: &str, game: &StoryGameMeta, upto: i64, preview: Option<&str>) -> s::Result<Setting> {
-    let places = s::places_upto(tx, story, upto)?;
-    // Without scenes only a change of place begins something new.
-    let seqs: Vec<i64> = if game.scenes.is_empty() {
-        places.iter().map(|(seq, _)| *seq).collect()
-    } else {
-        let lived = |e: &s::Skimmed| e.seq <= upto && e.channel == "scene" && !s::BOOKKEEPING.contains(&e.kind.as_str());
-        s::skim(tx, story, s::Look::Nothing)?.iter().filter(|e| lived(e)).map(|e| e.seq).collect()
-    };
-    let truth = crate::variables::compute(tx, story, &crate::variables::panels(tx, story)?, Some(upto), None)?;
-    let mut state = tavern::VariableState::default();
-    state.defs.clone_from(&truth.state.defs);
-    let mut steps = truth.steps.into_iter().peekable();
-    let mut places = places.into_iter().peekable();
-    let mut now = Setting {
-        place: None,
-        scene: None,
-        since: 0,
-    };
-    for seq in seqs {
-        while let Some(step) = steps.next_if(|step| step.seq <= seq) {
-            state.values.insert(step.change.key, step.change.to);
-        }
-        let mut place = now.place.clone();
-        while let Some((_, said)) = places.next_if(|(at, _)| *at <= seq) {
-            place = Some(game.canonical(&said));
-        }
-        let scene = game.next_scene(now.scene.as_deref(), &state, place.as_deref()).map(|s| s.id.clone());
-        if (&place, &scene) != (&now.place, &now.scene) {
-            now = Setting { place, scene, since: seq };
-        }
-    }
-    if let Some(place) = preview.map(|p| game.canonical(p)).filter(|p| now.place.as_ref() != Some(p)) {
-        let scene = game.next_scene(now.scene.as_deref(), &truth.state, Some(&place)).map(|s| s.id.clone());
-        now = Setting {
-            place: Some(place),
-            scene,
-            since: i64::MAX,
-        };
-    }
-    Ok(now)
-}
-
 /// What plays where someone is in the game: what the story asked for since this scene or place
 /// began, then the staging of the words on screen, the scene, the place, and the story's own music.
 pub fn resolve_game_bgm(tx: &Tx<'_>, story_id: &str, fence: s::VisibilityFence, anchor: Option<&Anchor>, preview: Option<&str>) -> s::Result<ActiveBgm> {
@@ -374,7 +325,7 @@ pub fn resolve_game_bgm(tx: &Tx<'_>, story_id: &str, fence: s::VisibilityFence, 
     let game = StoryGameMeta::of(&meta).unwrap_or_default();
     let (at, offset, anchor_matched) = stand(tx, story_id, anchor)?;
     let upto = at.as_ref().map_or(0, |e| e.seq);
-    let now = setting(tx, story_id, &game, upto, preview)?;
+    let now = game.progress(tx, story_id, upto, preview, false)?;
     let mut asked = None;
     if config.auto_switch && now.since <= upto {
         s::walk(tx, story_id, Some("scene"), &[], (now.since, upto), true, |e| {

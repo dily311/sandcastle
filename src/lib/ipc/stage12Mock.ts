@@ -93,6 +93,8 @@ const defaultUtilityPrompts = () => ({
 	routine: "Write a week as JSON in {{language}}.",
 	phoneProfile: "Write a profile as JSON in {{language}}.",
 	call: "Write only what is said aloud.",
+	gameScene: "The scene is {{title}}. {{brief}}",
+	stageDirection: "Stage these entries as JSON with {{people}} and {{backgrounds}}.",
 	transfer: "Money can be sent.",
 	imagePrompt: "Describe the scene as an image prompt.",
 });

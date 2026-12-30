@@ -216,6 +216,7 @@ export interface Phase1MockContext {
 	removeProfile: (profileId: string) => void;
 	hasSecret: (profileId: string) => boolean;
 	tipSeqOf: (storyId: string) => bigint;
+	setEventMeta: (storyId: string, seq: string, metaJson: string) => void;
 	appendInternalEvent: (input: {
 		storyId: string;
 		uid: string;
@@ -1327,6 +1328,12 @@ export function createPhase1MockState(requireReady: () => void): Phase1MockConte
 		},
 		hasSecret: profileId => secrets.has(profileId),
 		tipSeqOf: storyId => tipSeqOf(storyId),
+		setEventMeta: (storyId, seq, metaJson) => {
+			const event = events.find(e => e.storyId === storyId && e.seq === seq);
+			if (!event) return;
+			Object.assign(event, { metaJson, rev: (BigInt(event.rev) + 1n).toString() });
+			bumpRevision();
+		},
 		appendInternalEvent,
 	};
 }

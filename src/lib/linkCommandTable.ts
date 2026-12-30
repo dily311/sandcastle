@@ -195,6 +195,8 @@ export const linkCommandTable = {
 	storyStageSetV1: { cmd: "story_stage_set_v1", args: ["input"], policy: "chat" },
 	storyRoutinesAtV1: { cmd: "story_routines_at_v1", args: ["storyId", "atMs"], policy: "chat" },
 	storyGiveItemV1: { cmd: "story_give_item_v1", args: ["input"], policy: "chat" },
+	storyGameStateV1: { cmd: "story_game_state_v1", args: ["storyId"], policy: "chat" },
+	stageDirectV1: { cmd: "stage_direct_v1", args: ["input"], policy: "chat" },
 	musicLibraryGetV1: { cmd: "music_library_get_v1", args: [], policy: "local_on_client" },
 	musicSettingsGetV1: { cmd: "music_settings_get_v1", args: [], policy: "local_on_client" },
 	musicSettingsSetV1: { cmd: "music_settings_set_v1", args: ["music"], policy: "local_on_client" },

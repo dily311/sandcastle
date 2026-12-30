@@ -58,6 +58,10 @@ pub struct UtilityPromptsV1 {
     pub routine: String,
     /// Asks for words as JSON. The card of the person and what they lived through follow.
     pub phone_profile: String,
+    /// Told in a game while one of its scenes is on. `{{title}}` and `{{brief}}` are that scene.
+    pub game_scene: String,
+    /// Asks for the staging of some entries as JSON. `{{people}}` and `{{backgrounds}}` are what there is.
+    pub stage_direction: String,
     /// Used on the phone while people talk by voice.
     pub call: String,
     /// Used in phone chats.
@@ -93,6 +97,8 @@ impl Default for UtilityPromptsV1 {
             agent: "You talk with the person who is writing this story, about the story. Answer from the story so far, the memories, and the talk before this question, and say so when they do not tell. You are not a character and nothing you say becomes part of the story. Answer briefly, in the language of the question.".into(),
             routine: "Write the ordinary week of this person as a JSON array of 3 to 8 objects: {\"days\":[1,2,3,4,5],\"from\":\"09:00\",\"to\":\"18:00\",\"status\":\"busy\",\"place\":\"\",\"label\":\"\"}. days: 1 is Monday, 7 is Sunday. status: busy (cannot answer the phone), sleep, or free. Include sleep. Times do not overlap on one day; a night may end after midnight. label and place are a few words in {{language}}. Follow the person's job, age, and habits; guess modestly what is not said. Output only the JSON.".into(),
             phone_profile: "Write the messenger profile this person would set for themselves right now, as one JSON object: {\"status\":\"\",\"note\":\"\",\"songTitle\":\"\",\"songArtist\":\"\"}. status: the line under their name, at most 20 characters. note: a small note on the wall of the profile, one or two short lines. songTitle and songArtist: a song they would show there. Write in {{language}} and in their own voice. Let their mood after what happened lately show, but tell nothing they would keep from the people who can see it. Output only the JSON.".into(),
+            game_scene: "The story is at this scene now: {{title}}. {{brief}} Let it play out at its own pace. Do not name the scene, and do not run ahead of it.".into(),
+            stage_direction: "You stage a story as a visual novel. Each entry begins with #id, and its lines are numbered. Say where the background or the people on stage change, using only these pictures.\nPeople and their expressions:\n{{people}}\nBackgrounds:\n{{backgrounds}}\nAnswer with one JSON object: {\"entries\":[{\"id\":\"12\",\"cues\":[{\"line\":0,\"background\":\"\",\"people\":[{\"name\":\"\",\"expression\":\"\",\"position\":\"left\"}],\"transition\":\"fade\"}]}],\"missing\":[]}. A cue holds until the next one, so write one only where something changes, and leave out what stays the same. people is everyone on stage from then on, at most three. position: left, center, or right. transition: fade or cut. Copy names exactly. missing: pictures the story needed and did not have, a few words each. Output only the JSON.".into(),
             call: "This is a voice call. Write only what the speaker says aloud, one or two short spoken sentences, without narration, actions, quotation marks, tags, or pictures. Sounds heard over the phone may stand in parentheses.".into(),
             transfer: "Money can be sent in this chat by writing <transfer amount=\"10000\">memo</transfer>, with a whole amount in won. To answer money you were sent, write <transfer amount=\"10000\" status=\"accepted\"></transfer> or status=\"returned\". Send money only when it truly fits the moment, never as a habit.".into(),
             image_prompt: "Describe the last moment of this scene as one English image prompt of comma-separated phrases: who is visible, looks, clothes, pose, expression, place, light, and mood. Leave out names, dialogue, and anything unseen. Output only the prompt.".into(),
@@ -101,7 +107,7 @@ impl Default for UtilityPromptsV1 {
 }
 
 /// Instructions that go into a reply. The others are the whole request, so nothing would be left without them.
-pub const SWITCHED: [&str; 18] = [
+pub const SWITCHED: [&str; 19] = [
     "variables",
     "cards",
     "stickers",
@@ -120,6 +126,7 @@ pub const SWITCHED: [&str; 18] = [
     "recall",
     "notes",
     "bgm",
+    "gameScene",
 ];
 impl UtilityPromptsV1 {
     fn map(&self, change: impl Fn(&str, &mut Value)) -> serde_json::Result<Self> {
@@ -545,6 +552,8 @@ pub struct UtilityPromptsPatchV1 {
     pub agent: Option<String>,
     pub routine: Option<String>,
     pub phone_profile: Option<String>,
+    pub game_scene: Option<String>,
+    pub stage_direction: Option<String>,
     pub call: Option<String>,
     pub transfer: Option<String>,
 }

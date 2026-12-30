@@ -1,16 +1,34 @@
 import type { commands, IpcErrorV1 } from "$/lib/bindings";
 
-type GameCommands = Pick<typeof commands, "storyStageSetV1" | "storyRoutinesAtV1" | "storyGiveItemV1">;
+type GameCommands = Pick<typeof commands, "storyStageSetV1" | "storyRoutinesAtV1" | "storyGiveItemV1" | "storyGameStateV1" | "stageDirectV1">;
 const invalid: IpcErrorV1 = { code: "VALIDATION_ERROR", message: "Invalid", retryable: false };
 const parse = (json: string) => JSON.parse(json) as Record<string, any>;
 
 /** What a game asks of the engine, over the same stories, values, and routines as the rest of the mock. */
-export function createGameMockHandlers(engine: () => typeof commands): GameCommands {
+export function createGameMockHandlers(engine: () => typeof commands, setMeta: (storyId: string, seq: string, metaJson: string) => void): GameCommands {
 	return {
-		storyStageSetV1: async ({ storyId, seq }) => {
-			const event = (await engine().storyTimelinePageV1({ storyId, limit: 500 })).events.find(e => e.seq === seq);
+		storyStageSetV1: async ({ storyId, seq, stageJson }) => {
+			const read = async () => (await engine().storyTimelinePageV1({ storyId, limit: 500 })).events.find(e => e.seq === seq);
+			const event = await read();
 			if (!event) throw invalid;
-			return event;
+			const { stage: _, ...meta } = parse(event.metaJson);
+			setMeta(storyId, seq, JSON.stringify(stageJson ? { ...meta, stage: parse(stageJson) } : meta));
+			return (await read())!;
+		},
+		/** Only endings with one number to reach, as the values are now. */
+		storyGameStateV1: async storyId => {
+			const all = engine();
+			const story = (await all.storyListV1(false)).find(s => s.id === storyId);
+			const game = parse(story?.metaJson ?? "{}").game ?? {};
+			const { variables } = await all.storyVariablesV1(storyId, null, "scene");
+			const met = (when: { variable: string; op: string; value: number }[]) => when.every(c => { const now = Number(JSON.parse(variables.find(v => v.key === c.variable)?.valueJson ?? "0")); return c.op === ">=" ? now >= c.value : now <= c.value; });
+			const last = (await all.storyTimelinePageV1({ storyId, channel: "scene", limit: 1 })).events.at(-1);
+			const ending = (game.endings ?? []).find((e: any) => e.when.length && met(e.when));
+			return { place: last?.place ?? null, sceneId: (game.scenes ?? []).find((x: any) => met(x.when))?.id ?? null, endings: ending && last ? [{ id: ending.id, seq: last.seq }] : [] };
+		},
+		stageDirectV1: async ({ storyId, entries }) => {
+			const people = (await engine().storyListCastV1(storyId)).filter(c => c.kind !== "persona");
+			return { entries: entries.map(e => ({ seq: e.seq, cues: [{ line: 0, background: null, people: people.slice(0, 1).map(p => ({ personId: p.personId, name: p.name, expression: "joy", position: "left" })), cut: false }] })), missing: ["밤바다"] };
 		},
 		storyRoutinesAtV1: async (storyId, atMs) => {
 			const all = engine();

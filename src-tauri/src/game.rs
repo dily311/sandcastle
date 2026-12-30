@@ -270,6 +270,63 @@ impl StoryGameMeta {
     }
 }
 
+/// Where a game has come to.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Progress {
+    pub place: Option<String>,
+    pub scene: Option<String>,
+    /// Since when the place and the scene are what they are.
+    pub since: i64,
+    /// Endings in the order they were reached, and the entry that reached each. They are read out
+    /// of the story, so every branch and every try has its own.
+    pub endings: Vec<(String, i64)>,
+}
+impl StoryGameMeta {
+    /// The ending that holds now. One without conditions is not finished yet, and never does.
+    fn ending(&self, state: &VariableState) -> Option<&GameEnding> {
+        let open = self.endings.iter().filter(|e| !e.when.is_empty() && all_hold(&e.when, state));
+        open.min_by_key(|e| e.order)
+    }
+    /// Goes through the story up to an entry. `preview` is a place looked at and not gone to yet.
+    pub fn progress(&self, tx: &s::StoryTransaction<'_>, story: &str, upto: i64, preview: Option<&str>, endings: bool) -> s::Result<Progress> {
+        let places = s::places_upto(tx, story, upto)?;
+        // Without scenes only a change of place begins something new.
+        let seqs: Vec<i64> = if self.scenes.is_empty() && !(endings && !self.endings.is_empty()) {
+            places.iter().map(|(seq, _)| *seq).collect()
+        } else {
+            let lived = |e: &s::Skimmed| e.seq <= upto && e.channel == "scene" && !s::BOOKKEEPING.contains(&e.kind.as_str());
+            s::skim(tx, story, s::Look::Nothing)?.iter().filter(|e| lived(e)).map(|e| e.seq).collect()
+        };
+        let truth = crate::variables::compute(tx, story, &crate::variables::panels(tx, story)?, Some(upto), None)?;
+        let mut state = VariableState::default();
+        state.defs.clone_from(&truth.state.defs);
+        let mut steps = truth.steps.into_iter().peekable();
+        let mut places = places.into_iter().peekable();
+        let mut now = Progress::default();
+        for seq in seqs {
+            while let Some(step) = steps.next_if(|step| step.seq <= seq) {
+                state.values.insert(step.change.key, step.change.to);
+            }
+            let mut place = now.place.clone();
+            while let Some((_, said)) = places.next_if(|(at, _)| *at <= seq) {
+                place = Some(self.canonical(&said));
+            }
+            let scene = self.next_scene(now.scene.as_deref(), &state, place.as_deref()).map(|s| s.id.clone());
+            if (&place, &scene) != (&now.place, &now.scene) {
+                (now.place, now.scene, now.since) = (place, scene, seq);
+            }
+            if let Some(ending) = self.ending(&state).filter(|e| endings && !now.endings.iter().any(|(id, _)| *id == e.id)) {
+                now.endings.push((ending.id.clone(), seq));
+            }
+        }
+        if let Some(place) = preview.map(|p| self.canonical(p)).filter(|p| now.place.as_ref() != Some(p)) {
+            now.scene = self.next_scene(now.scene.as_deref(), &truth.state, Some(&place)).map(|s| s.id.clone());
+            (now.place, now.since) = (Some(place), i64::MAX);
+        }
+        Ok(now)
+    }
+}
+
 /// How one try of an entry is staged. It holds for the very words it was made for.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]

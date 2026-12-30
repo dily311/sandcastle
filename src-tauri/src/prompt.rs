@@ -283,6 +283,8 @@ struct Source {
     now: i64,
     /// Where the story is now, as far as anyone said.
     place: Option<String>,
+    /// The scene of the game that is on, as its title and what it is about.
+    scene: Option<(String, String)>,
     cutoff: i64,
     latest: i64,
     speakers: Vec<i64>,
@@ -605,6 +607,15 @@ fn load(
             None if reads_all(&spec) => s::place_before(tx, id, without.unwrap_or(i64::MAX))?,
             told => told.clone(),
         },
+        scene: match crate::game::StoryGameMeta::of(&story.meta_json).filter(|g| playing && reads_all(&spec) && !g.scenes.is_empty()) {
+            Some(game) => {
+                let upto = without.map_or(i64::MAX, |seq| seq.saturating_sub(1));
+                let now = game.progress(tx, id, upto, spec.place.as_deref(), false)?.scene;
+                let scene = now.and_then(|id| game.scene(&id).map(|s| (s.title.clone(), s.brief.clone())));
+                scene.filter(|(title, brief)| !title.trim().is_empty() || !brief.trim().is_empty())
+            }
+            None => None,
+        },
         cutoff,
         cut,
         latest: s::latest_channel_seq(tx, id, &spec.channel)?,
@@ -877,6 +888,7 @@ fn assemble_generation(source: Source, guidance: Guidance, direction: Direction)
         story_meta_json,
         now,
         place,
+        scene,
         latest,
         speakers,
         variables,
@@ -1050,6 +1062,10 @@ fn assemble_generation(source: Source, guidance: Guidance, direction: Direction)
     let mut dynamic = format!("Story time: {} (delta {delta} ms)\n", clock.format("%Y-%m-%dT%H:%M:%S%.3f"));
     if let Some(place) = &place {
         line(&mut dynamic, &format!("Place: {place}"))?;
+    }
+    if let Some((title, brief)) = scene.filter(|_| !direction.out_of_story && !direction.bare) {
+        let words = prompts.game_scene.replace("{{title}}", title.trim()).replace("{{brief}}", brief.trim());
+        told_to(&mut dynamic, &templates.expand(&words)?)?;
     }
     dynamic.push_str(&came_up);
     let (mut constant, mut keyword) = (0, 0);

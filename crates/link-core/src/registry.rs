@@ -198,6 +198,8 @@ macro_rules! link_commands {
             story_stage_set_v1: Chat call(state, input) Input,
             story_routines_at_v1: Chat call(state, storyId, atMs) None,
             story_give_item_v1: Chat call(state, input) Input,
+            story_game_state_v1: Chat call(state, storyId) None,
+            stage_direct_v1: Chat call(state, input) Input,
             music_library_get_v1: LocalOnClient blocked(state) None,
             music_settings_get_v1: LocalOnClient blocked(state) None,
             music_settings_set_v1: LocalOnClient blocked(state, music) None,

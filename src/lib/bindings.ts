@@ -250,6 +250,10 @@ export const commands = {
 	 *  tells it, both or neither.
 	 */
 	storyGiveItemV1: (input: GiveItemInputV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<GiveItemResultV1>("story_give_item_v1", { input }, options),
+	/**  Where the game has come to at the end of the story. */
+	storyGameStateV1: (storyId: string, options?: InvokeOptions) => __TAURI_INVOKE<StoryGameStateV1_Serialize>("story_game_state_v1", { storyId }, options),
+	/**  Asks a model how some entries could be staged. Nothing is kept by this. */
+	stageDirectV1: (input: StageDirectInputV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<StageDirectResultV1_Serialize>("stage_direct_v1", { input }, options),
 	musicLibraryGetV1: (options?: InvokeOptions) => __TAURI_INVOKE<MusicLibraryV1_Serialize>("music_library_get_v1", undefined, options),
 	musicSettingsGetV1: (options?: InvokeOptions) => __TAURI_INVOKE<MusicSettingsV1_Serialize>("music_settings_get_v1", undefined, options),
 	musicSettingsSetV1: (music: MusicSettingsV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<MusicSettingsV1_Serialize>("music_settings_set_v1", { music }, options),
@@ -1567,6 +1571,12 @@ export type FrontendErrorV1_Serialize = {
 	kind: string,
 	message: string,
 	stack: string | null,
+};
+
+export type GameEndingSeenV1 = {
+	id: string,
+	/**  The entry that reached it. */
+	seq: string,
 };
 
 export type GenerateActionInputV1 = GenerateActionInputV1_Serialize | GenerateActionInputV1_Deserialize;
@@ -4322,6 +4332,88 @@ export type SpeechResultV1 = {
 	dataBase64: string,
 };
 
+export type StageDirectCueV1 = StageDirectCueV1_Serialize | StageDirectCueV1_Deserialize;
+
+export type StageDirectCueV1_Deserialize = {
+	line: number,
+	/**  The name of a place of the game that has a picture. */
+	background?: string | null,
+	/**  Everyone on stage from here on. Absent leaves them as they were. */
+	people?: StageDirectPersonV1[] | null,
+	cut: boolean,
+};
+
+export type StageDirectCueV1_Serialize = {
+	line: number,
+	/**  The name of a place of the game that has a picture. */
+	background: string | null,
+	/**  Everyone on stage from here on. Absent leaves them as they were. */
+	people: StageDirectPersonV1[] | null,
+	cut: boolean,
+};
+
+export type StageDirectEntryV1 = StageDirectEntryV1_Serialize | StageDirectEntryV1_Deserialize;
+
+export type StageDirectEntryV1_Deserialize = {
+	seq: string,
+	cues: StageDirectCueV1_Deserialize[],
+};
+
+export type StageDirectEntryV1_Serialize = {
+	seq: string,
+	cues: StageDirectCueV1_Serialize[],
+};
+
+export type StageDirectInputV1 = StageDirectInputV1_Serialize | StageDirectInputV1_Deserialize;
+
+export type StageDirectInputV1_Deserialize = {
+	storyId: string,
+	profileId: string,
+	modelOverride?: string | null,
+	/**  At most twelve. All of them are one call. */
+	entries: StageEntryV1[],
+	expectedVisibilityEpoch?: string | null,
+	expectedRestoreGeneration?: string | null,
+};
+
+export type StageDirectInputV1_Serialize = {
+	storyId: string,
+	profileId: string,
+	modelOverride: string | null,
+	/**  At most twelve. All of them are one call. */
+	entries: StageEntryV1[],
+	expectedVisibilityEpoch?: string,
+	expectedRestoreGeneration?: string,
+};
+
+export type StageDirectPersonV1 = {
+	personId: string,
+	name: string,
+	/**  Empty when the picture asked for does not exist. */
+	expression: string,
+	position: string,
+};
+
+export type StageDirectResultV1 = StageDirectResultV1_Serialize | StageDirectResultV1_Deserialize;
+
+export type StageDirectResultV1_Deserialize = {
+	entries: StageDirectEntryV1_Deserialize[],
+	/**  Pictures the story could have used. */
+	missing: string[],
+};
+
+export type StageDirectResultV1_Serialize = {
+	entries: StageDirectEntryV1_Serialize[],
+	/**  Pictures the story could have used. */
+	missing: string[],
+};
+
+export type StageEntryV1 = {
+	seq: string,
+	/**  The entry as the page parts it. A cue names the line it begins with. */
+	lines: string[],
+};
+
 export type StageSetInputV1 = StageSetInputV1_Serialize | StageSetInputV1_Deserialize;
 
 export type StageSetInputV1_Deserialize = {
@@ -4668,6 +4760,20 @@ export type StoryFilterV1_Serialize = {
 	folder: string | null,
 	/**  Only stories that have branches. */
 	branched: boolean,
+};
+
+export type StoryGameStateV1 = StoryGameStateV1_Serialize | StoryGameStateV1_Deserialize;
+
+export type StoryGameStateV1_Deserialize = {
+	place?: string | null,
+	sceneId?: string | null,
+	endings: GameEndingSeenV1[],
+};
+
+export type StoryGameStateV1_Serialize = {
+	place: string | null,
+	sceneId: string | null,
+	endings: GameEndingSeenV1[],
 };
 
 /**  Entries are numbered as the reader meets them, without the notes a story keeps about itself. */
@@ -6212,6 +6318,8 @@ export type UtilityPromptsPatchV1_Deserialize = {
 	agent?: string | null,
 	routine?: string | null,
 	phoneProfile?: string | null,
+	gameScene?: string | null,
+	stageDirection?: string | null,
 	call?: string | null,
 	transfer?: string | null,
 };
@@ -6244,6 +6352,8 @@ export type UtilityPromptsPatchV1_Serialize = {
 	agent: string | null,
 	routine: string | null,
 	phoneProfile: string | null,
+	gameScene: string | null,
+	stageDirection: string | null,
 	call: string | null,
 	transfer: string | null,
 };
@@ -6294,6 +6404,10 @@ export type UtilityPromptsV1_Deserialize = {
 	routine?: string,
 	/**  Asks for words as JSON. The card of the person and what they lived through follow. */
 	phoneProfile?: string,
+	/**  Told in a game while one of its scenes is on. `{{title}}` and `{{brief}}` are that scene. */
+	gameScene?: string,
+	/**  Asks for the staging of some entries as JSON. `{{people}}` and `{{backgrounds}}` are what there is. */
+	stageDirection?: string,
 	/**  Used on the phone while people talk by voice. */
 	call?: string,
 	/**  Used in phone chats. */
@@ -6344,6 +6458,10 @@ export type UtilityPromptsV1_Serialize = {
 	routine: string,
 	/**  Asks for words as JSON. The card of the person and what they lived through follow. */
 	phoneProfile: string,
+	/**  Told in a game while one of its scenes is on. `{{title}}` and `{{brief}}` are that scene. */
+	gameScene: string,
+	/**  Asks for the staging of some entries as JSON. `{{people}}` and `{{backgrounds}}` are what there is. */
+	stageDirection: string,
 	/**  Used on the phone while people talk by voice. */
 	call: string,
 	/**  Used in phone chats. */

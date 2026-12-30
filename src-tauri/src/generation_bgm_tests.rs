@@ -453,3 +453,72 @@ async fn a_place_in_the_text_is_found_again_or_begins_the_entry() {
     assert_eq!((name.as_str(), gone.anchor_matched), ("Battle", false));
     env.close().await;
 }
+
+#[tokio::test]
+async fn a_game_goes_from_its_first_scene_to_an_ending_without_a_call() {
+    let env = Env::new(None).await;
+    let at_least = |n: i64| json!([{"variable": "love", "op": ">=", "value": n}]);
+    set_meta(
+        &env,
+        json!({"game": {
+            "version": 1,
+            "variables": [{"key": "love", "type": "number", "initial": "0", "visibility": "public"}],
+            "scenes": [
+                {"id": "meet", "title": "First day", "brief": "They meet by {{getvar::love}} chance.", "next": [{"sceneId": "close", "when": at_least(2)}]},
+                {"id": "close", "title": "Closer", "when": at_least(2)},
+            ],
+            "endings": [
+                {"id": "unfinished", "title": "?", "when": [], "order": 0},
+                {"id": "good", "title": "Together", "when": at_least(3), "order": 2},
+                {"id": "best", "title": "Forever", "when": at_least(4), "order": 1},
+            ],
+        }}),
+    )
+    .await;
+    let play = |on| {
+        let patch = crate::app_settings::AppSettingsPatchV1 {
+            game_enabled: Some(on),
+            ..Default::default()
+        };
+        env.store.settings.update(patch).unwrap();
+    };
+    let now = async |story: &'static str| {
+        let read = move |tx: &Tx<'_>| {
+            let game = crate::game::StoryGameMeta::of(&s::story(tx, "s")?.meta_json).unwrap();
+            game.progress(tx, story, i64::MAX, None, true)
+        };
+        env.store.db.execute_read(read).await.unwrap()
+    };
+    at_places(&env, &[("Hello. {{addvar::love::1}}", None)]).await;
+    assert_eq!((now("s").await.scene.as_deref(), now("s").await.endings.len()), (Some("meet"), 0));
+    let sent = |on| {
+        play(on);
+        let (store, spec) = (env.store.clone(), input("next"));
+        async move { prepare(&store, spec).await.unwrap().request.zones.dynamic_context }
+    };
+    assert!(sent(true).await.contains("at this scene now: First day. They meet by 1 chance."));
+    assert!(!sent(false).await.contains("First day"));
+    play(true);
+    at_places(
+        &env,
+        &[
+            ("Closer. {{addvar::love::1}}", None),
+            ("Together. {{addvar::love::1}}", None),
+            ("Forever. {{addvar::love::1}}", None),
+        ],
+    )
+    .await;
+    let done = now("s").await;
+    assert_eq!(done.scene.as_deref(), Some("close"));
+    assert_eq!(done.endings, [("good".into(), 3), ("best".into(), 4)]);
+    // Another try at the last entry never came to that ending.
+    let hook = env.store.hook.clone();
+    env.store
+        .db
+        .execute_write(move |tx| s::append_swipe(tx, hook.as_ref(), "s", 4, "Goodbye.".into()).map(drop))
+        .await
+        .unwrap();
+    assert_eq!(now("s").await.endings, [("good".into(), 3)]);
+    assert_eq!(env.count("SELECT count(*) FROM budget_ledger").await, 0);
+    env.close().await;
+}
