@@ -34,6 +34,12 @@ android {
         }
     }
     compileSdk = 37
+    // AGP strips release .so with the NDK's llvm-strip; pin AGP to the NDK the build actually uses.
+    listOf("NDK_HOME", "ANDROID_NDK_HOME")
+        .firstNotNullOfOrNull { providers.environmentVariable(it).orNull }
+        ?.let { File(it).name }
+        ?.takeIf { Regex("""\d+\.\d+\.\d+""").matches(it) }
+        ?.let { ndkVersion = it }
     namespace = "com.dilly311.sandcastle.v3"
     defaultConfig {
         manifestPlaceholders["usesCleartextTraffic"] = "false"
@@ -50,12 +56,6 @@ android {
             isDebuggable = true
             isJniDebuggable = true
             isMinifyEnabled = false
-            packaging {
-                jniLibs.keepDebugSymbols.add("*/arm64-v8a/*.so")
-                jniLibs.keepDebugSymbols.add("*/armeabi-v7a/*.so")
-                jniLibs.keepDebugSymbols.add("*/x86/*.so")
-                jniLibs.keepDebugSymbols.add("*/x86_64/*.so")
-            }
         }
         getByName("release") {
             signingConfigs.findByName("release")?.let { signingConfig = it }
@@ -89,6 +89,15 @@ android {
     }
     buildFeatures {
         buildConfig = true
+    }
+}
+
+androidComponents {
+    onVariants(selector().withBuildType("debug")) { variant ->
+        variant.packaging.jniLibs.keepDebugSymbols.add("**/*.so")
+    }
+    onVariants(selector().withBuildType("release")) { variant ->
+        variant.packaging.jniLibs.useLegacyPackaging.set(true)
     }
 }
 
