@@ -862,6 +862,17 @@ describe("재생 엔진", () => {
 		expect(music.statusKind).toBe("playing");
 		vi.advanceTimersByTime(10_000);
 		expect(music.statusKind).toBe("playing");
+		// What was on its way before the pause is stopped again. What starts after it was started on the video itself.
+		music.pause();
+		say({ state: 1 });
+		expect(post).toHaveBeenLastCalledWith(expect.objectContaining({ cmd: "pause" }), info.expectedBridgeOrigin);
+		expect(music.paused).toBe(true);
+		say({ state: 2 });
+		const told = post.mock.calls.length;
+		say({ state: 3 });
+		say({ state: 1 });
+		expect(music.statusKind).toBe("playing");
+		expect(post).toHaveBeenCalledTimes(told);
 		const gen = music.switchGen;
 		say({ state: 0 });
 		say({ state: 0 });

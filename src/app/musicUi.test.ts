@@ -168,7 +168,7 @@ describe("음악 플레이어", () => {
 		await fireEvent.click(trigger);
 		const player = within(await screen.findByRole("dialog", { name: "음악 플레이어: first" }));
 		expect(player.getByText("로컬")).toBeInTheDocument();
-		expect(player.getByText("빗소리 모음")).toBeInTheDocument();
+		expect(within(player.getByRole("region", { name: "음악 플레이어" })).getByText("빗소리 모음")).toBeInTheDocument();
 		expect(player.getByRole("list")).toHaveTextContent("second");
 		await fireEvent.change(player.getByRole("slider", { name: "음량" }), { target: { value: "35" } });
 		await waitFor(async () => expect((await transport.commands.appSettingsGetV1()).music.volume).toBe(35));
@@ -267,6 +267,20 @@ describe("음악 플레이어", () => {
 		intersect(0.5);
 		music.resume();
 		expect(post).toHaveBeenLastCalledWith(expect.objectContaining({ cmd: "pause" }), expect.any(String));
+		// Asked for while it was out of sight, it plays once it is back.
+		intersect(1);
+		expect(post).toHaveBeenLastCalledWith(expect.objectContaining({ cmd: "play" }), expect.any(String));
+
+		// The player keeps room for the video, and gets it without the frame loading anew.
+		const opened = await screen.findByRole("dialog", { name: "음악 플레이어: 비 오는 밤" });
+		vi.spyOn(opened.querySelector(".video")!, "getBoundingClientRect").mockReturnValue(new DOMRect(40, 50, 320, 200));
+		await waitFor(() => expect(dock).toHaveStyle({ left: "40px", top: "50px", width: "320px", height: "200px" }));
+		expect(dock.querySelector("header")).toBeNull();
+		expect(dock.querySelector("iframe")).toBe(frame);
+		await fireEvent.keyDown(opened, { key: "Escape" });
+		await waitFor(() => expect(dock.querySelector("header")).not.toBeNull());
+		expect(dock.getAttribute("style")).toBeNull();
+		expect(dock.querySelector("iframe")).toBe(frame);
 	});
 });
 

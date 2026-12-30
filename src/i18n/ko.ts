@@ -2037,7 +2037,7 @@ export const ko = {
 	"music.volume": "음량",
 	"music.mute": "음소거",
 	"music.unmute": "음소거 해제",
-	"music.queue": "재생 대기열",
+	"music.queue": "재생목록",
 	"music.manage": "보관함에서 관리",
 	"music.blocked": "브라우저가 자동 재생을 막았습니다. 눌러서 재생하세요.",
 	"music.consentNeeded": "이 기기에서 YouTube 임베드를 허용해야 재생할 수 있습니다.",

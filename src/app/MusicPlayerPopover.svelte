@@ -7,7 +7,9 @@
 	import IconButton from "$/ui/IconButton.svelte";
 	import Range from "$/ui/Range.svelte";
 	import { DEFAULT_MUSIC, formatDuration } from "./music";
+	import { creditsOf } from "./music.svelte";
 	import { useApp } from "./state.svelte";
+	import { holdYoutube } from "./youtubePlace.svelte";
 
 	let { close }: { close: () => void } = $props();
 	const app = useApp();
@@ -30,6 +32,11 @@
 		await setMusic({ allowYoutubeEmbed: true });
 		if (app.settings?.music.allowYoutubeEmbed) await music.retry();
 	}
+	/** The song that plays, in the middle of the list. */
+	function center(list: HTMLElement) {
+		const now = list.querySelector<HTMLElement>("[aria-current]");
+		if (now) list.scrollTop = now.offsetTop - (list.clientHeight - now.offsetHeight) / 2;
+	}
 	function manage() {
 		openMusicTab();
 		close();
@@ -38,15 +45,13 @@
 </script>
 
 <div class="player" data-music-control>
-	<header>
-		<AlbumArt of={current?.source ?? null} large />
-		<div class="title">
-			<b>{current?.title ?? t("music.nothing")}</b>
-			{#if current?.artist}<span>{current.artist}</span>{/if}
-			{#if current?.album}<span>{current.album}</span>{/if}
-			{#if current}<span><span class="badge">{t(source)}</span></span>{/if}
-		</div>
-	</header>
+	<section class="now" aria-label={t("music.player")}>
+	{#if youtube && music.ytDockOpen}<div class="video" {@attach holdYoutube}></div>{:else}<div class="cover"><AlbumArt of={current?.source ?? null} large /></div>{/if}
+	<div class="title">
+		<b>{current?.title ?? t("music.nothing")}</b>
+		{#if current && creditsOf(current)}<span>{creditsOf(current)}</span>{/if}
+		{#if current}<span class="badge">{t(source)}</span>{/if}
+	</div>
 
 	{#if music.statusKind === "blocked_autoplay"}
 		<div class="notice" role="status"><p>{t("music.blocked")}</p><Button onclick={() => music.resume()}><Icon name="play" small />{t("music.play")}</Button></div>
@@ -94,7 +99,7 @@
 	<div class="controls">
 		<IconButton icon="shuffle" label={t("music.shuffle")} aria-pressed={music.shuffle} onclick={() => (music.shuffle = !music.shuffle)} />
 		<IconButton icon="prevTrack" label={t("music.previous")} disabled={music.queue.length < 2} onclick={() => music.previous()} />
-		<IconButton icon={playing ? "pause" : "play"} label={t(playing ? "music.pause" : "music.play")} disabled={!current} onclick={music.toggle} />
+		<IconButton data-first icon={playing ? "pause" : "play"} label={t(playing ? "music.pause" : "music.play")} disabled={!current} onclick={music.toggle} />
 		<IconButton icon="nextTrack" label={t("music.next")} disabled={music.queue.length < 2} onclick={() => music.next()} />
 		<IconButton icon={music.repeat === "one" ? "repeatOne" : "repeat"} label={t(repeatLabel[music.repeat])} aria-pressed={music.repeat !== "off"} onclick={() => (music.repeat = repeatNext[music.repeat])} />
 	</div>
@@ -104,52 +109,62 @@
 		<Range label={t("music.volume")} value={settings.volume} max={100} onchange={volume => setMusic({ volume })} />
 	</div>
 
-	{#if music.queue.length > 1}
-		<section aria-label={t("music.queue")}>
-			<h3>{t("music.queue")}</h3>
-			<ol>
-				{#each music.queue as item, i (item.key)}
-					<li><button type="button" class="sc-press sc-press-inset" aria-current={i === music.queueIndex ? "true" : undefined} onclick={() => music.playItem(item, music.queue)}><span>{item.title}</span>{#if i === music.queueIndex}<Icon name="music" small />{/if}</button></li>
-				{/each}
-			</ol>
-		</section>
-	{/if}
-	<Button onclick={manage}><Icon name="library" small />{t("music.manage")}</Button>
+	</section>
+	<section class="queue" aria-label={t("music.queue")}>
+		<h3>{t("music.queue")} <small>{music.queue.length}</small></h3>
+		<ol {@attach center}>
+			{#each music.queue as item, i (item.key)}
+				<li><button type="button" class="sc-press sc-press-inset" aria-current={i === music.queueIndex ? "true" : undefined} onclick={() => music.playItem(item, music.queue)}><AlbumArt of={item.source} /><span class="words"><span>{item.title}</span>{#if creditsOf(item)}<small>{creditsOf(item)}</small>{/if}</span>{#if i === music.queueIndex}<Icon name="music" small />{/if}</button></li>
+			{/each}
+		</ol>
+		<Button onclick={manage}><Icon name="library" small />{t("music.manage")}</Button>
+	</section>
 </div>
 
 <style>
+	/* The list on the left, what plays on the right. */
 	.player {
+		display: grid;
+		grid-template-areas: "queue now";
+		grid-template-columns: var(--width-options) var(--width-popover);
+		gap: var(--space-20);
+		max-width: 100%;
+		padding: var(--space-12);
+	}
+	.now {
 		display: flex;
 		flex-direction: column;
+		grid-area: now;
 		gap: var(--space-12);
-		width: min(var(--width-popover), 100%);
-		padding: var(--space-8);
-	}
-	header {
-		display: flex;
-		align-items: center;
-		gap: var(--space-10);
 		min-width: 0;
+	}
+	.cover {
+		width: var(--width-options);
+		max-width: 100%;
+		margin: 0 auto;
+	}
+	/* YouTube asks for 200px at least. */
+	.video {
+		width: 100%;
+		min-height: var(--size-youtube-dock);
+		aspect-ratio: 16 / 10;
+		border-radius: var(--radius-control);
+		background-color: var(--color-sunken);
 	}
 	.title {
 		display: flex;
-		flex: 1;
 		flex-direction: column;
-		min-width: 0;
-	}
-	.title b,
-	.title > span {
-		overflow: hidden;
-		text-overflow: ellipsis;
-		white-space: nowrap;
-	}
-	.title b {
-		font: var(--text-body-strong);
-	}
-	.title > span {
-		display: flex;
 		align-items: center;
-		gap: var(--space-6);
+		gap: var(--space-2);
+		min-width: 0;
+		text-align: center;
+	}
+	.title > b {
+		max-width: 100%;
+		font: var(--text-body-strong);
+		overflow-wrap: anywhere;
+	}
+	.title > span:not(.badge) {
 		color: var(--color-text-soft);
 		font: var(--text-caption);
 	}
@@ -212,17 +227,32 @@
 		align-items: center;
 		gap: var(--space-8);
 	}
-	h3 {
-		color: var(--color-text-soft);
-		font: var(--text-caption-medium);
-	}
-	ol {
+	/* As tall as the player beside it, however long the list is. */
+	.queue {
 		display: flex;
 		flex-direction: column;
-		max-height: var(--height-banner);
-		margin: var(--space-4) 0 0;
+		grid-area: queue;
+		gap: var(--space-8);
+		min-width: 0;
+		height: 0;
+		min-height: 100%;
+	}
+	h3 {
+		font: var(--text-body-strong);
+	}
+	h3 small,
+	.words small {
+		color: var(--color-text-soft);
+		font: var(--text-caption);
+	}
+	ol {
+		position: relative;
+		flex: 1;
+		min-height: 0;
+		margin: 0;
 		padding: 0;
 		overflow-y: auto;
+		scrollbar-width: thin;
 		list-style: none;
 	}
 	ol button {
@@ -230,16 +260,36 @@
 		align-items: center;
 		gap: var(--space-8);
 		width: 100%;
-		min-height: var(--height-control);
+		min-height: var(--height-item);
 		padding: 0 var(--space-8);
 		border-radius: var(--radius-control);
 		text-align: left;
 	}
-	ol button span {
+	.words {
+		display: flex;
 		flex: 1;
+		flex-direction: column;
 		min-width: 0;
+	}
+	.words > * {
 		overflow: hidden;
 		text-overflow: ellipsis;
 		white-space: nowrap;
+	}
+	:global(:root[data-size="small"]) .player {
+		grid-template-areas: "now" "queue";
+		grid-template-columns: minmax(0, 1fr);
+		padding: 0;
+	}
+	:global(:root[data-size="small"]) .cover {
+		width: var(--size-youtube-dock);
+	}
+	:global(:root[data-size="small"]) .queue {
+		height: auto;
+		min-height: 0;
+	}
+	:global(:root[data-size="small"]) ol {
+		flex: none;
+		max-height: 24vh;
 	}
 </style>

@@ -46,8 +46,9 @@
 		color: var(--color-text-faint);
 	}
 	.large {
-		width: var(--width-cell);
-		height: var(--width-cell);
+		width: 100%;
+		height: auto;
+		aspect-ratio: 1;
 		border-radius: var(--radius-control);
 	}
 	img {

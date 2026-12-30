@@ -99,6 +99,7 @@
 
 <style>
 	aside {
+		position: relative;
 		display: flex;
 		flex-direction: column;
 		height: 100%;
@@ -149,6 +150,10 @@
 		/* The bar always has its room, and the panels leave that much less, so both sides look the same. */
 		scrollbar-gutter: stable;
 		--panel-end: var(--space-2);
+	}
+	/* Its end can be scrolled out from under the name of the song. */
+	.content:has(~ :global(.status)) {
+		padding-bottom: calc(var(--height-control-small) + var(--space-12));
 	}
 	.content::-webkit-scrollbar {
 		width: var(--space-10);

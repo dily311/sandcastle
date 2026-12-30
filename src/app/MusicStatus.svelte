@@ -5,7 +5,8 @@
 	import MusicPlayerPopover from "./MusicPlayerPopover.svelte";
 	import { useApp } from "./state.svelte";
 
-	/** What plays now, in one quiet line at the lower corner of a desktop. A press on it opens the player. */
+	/** What plays now, in a few quiet words over the lower corner of a desktop. A press on it opens the player. */
+	let { clear = false }: { /** Keeps away from the column of text in the middle of the page. */ clear?: boolean } = $props();
 	const app = useApp();
 	const face = createMusicFace(app, () => (app.router.page.page === "story" ? app.router.page.id : undefined));
 </script>
@@ -15,25 +16,27 @@
 {/snippet}
 
 {#if face.shown && face.current}
-	<div class="status" class:waits={face.waits} data-music-control><Popover label={face.label} role="dialog" changes fit button={words}>{#snippet children(close)}<MusicPlayerPopover {close} />{/snippet}</Popover></div>
+	<div class="status" class:waits={face.waits} class:clear data-music-control><Popover label={face.label} role="dialog" changes fit button={words}>{#snippet children(close)}<MusicPlayerPopover {close} />{/snippet}</Popover></div>
 {/if}
 
 <style>
+	/* Lies over the page, so the page keeps its whole height. */
 	.status {
-		position: relative;
-		z-index: var(--layer-content);
-		display: flex;
-		flex: none;
-		justify-content: flex-end;
-		padding: 0 var(--space-8) var(--space-4);
+		position: absolute;
+		z-index: var(--layer-bar);
+		right: var(--space-8);
+		bottom: var(--space-6);
+		max-width: min(100% - var(--space-16), var(--width-dialog));
+	}
+	/* Beside the field for writing, and only the icon where there is no room beside it. */
+	.clear {
+		max-width: max(var(--height-control), (100% - var(--width-story)) / 2 - var(--space-16));
 	}
 	.status > :global(.wide) {
 		gap: var(--space-6);
-		width: auto;
-		max-width: min(100%, var(--width-dialog));
 		min-height: var(--height-control-small);
 		padding: 0 var(--space-8);
-		background-color: transparent;
+		background-color: var(--color-popover);
 		color: var(--color-text-soft);
 		font: var(--text-caption);
 	}

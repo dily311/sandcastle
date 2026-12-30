@@ -66,6 +66,8 @@ interface YtAttempt {
 	ready: boolean;
 	opened: boolean;
 	paused: boolean;
+	/** The player said that it stopped, so what plays after that was started by the person on the video itself. */
+	stopped: boolean;
 	boundsFailed: boolean;
 }
 
@@ -429,7 +431,7 @@ export function createMusic(deps: MusicDeps) {
 		}
 		if (!music().allowYoutubeEmbed) return fail("yt_consent_required");
 		if (!owns(gen)) return;
-		const att: YtAttempt = { gen, owner: gen, item, ready: false, opened: false, paused: false, boundsFailed: false };
+		const att: YtAttempt = { gen, owner: gen, item, ready: false, opened: false, paused: false, stopped: false, boundsFailed: false };
 		yt = att;
 		buffering = true;
 		if (platform !== "android" && !ytBridgeInfo) {
@@ -498,6 +500,11 @@ export function createMusic(deps: MusicDeps) {
 		if (state.currentTime != null && Number.isFinite(state.currentTime)) currentTime = state.currentTime;
 		if (state.duration && Number.isFinite(state.duration)) duration = state.duration;
 		if (state.errorCode != null && YT_ERRORS.has(state.errorCode)) return failYoutube(state.errorCode, null);
+		if (att.paused && state.state === 2) att.stopped = true;
+		if (att.paused && att.stopped && (state.state === 1 || state.state === 3) && visible()) {
+			manualIntentGen++;
+			userPaused = leavePaused = att.paused = att.stopped = false;
+		}
 		if (!visible() || att.paused) {
 			if (state.state === 1 || state.state === 3) ytCommand({ cmd: "pause" });
 			return;
@@ -595,6 +602,7 @@ export function createMusic(deps: MusicDeps) {
 			yt.owner = gen;
 			activePlayGen = yt.gen;
 			yt.paused = true;
+			yt.stopped = false;
 			ytCommand({ cmd: "pause" });
 			if (!yt.ready) {
 				releaseYoutube(yt.gen);
@@ -610,8 +618,13 @@ export function createMusic(deps: MusicDeps) {
 		void pausePlayback(false);
 	}
 	function resume() {
-		if (destroyed || deps.disguised() || (yt && !visible())) return;
+		if (destroyed || deps.disguised()) return;
 		manualIntentGen++;
+		if (yt && !visible()) {
+			// It starts once it is in sight.
+			userPaused = leavePaused = yt.paused = false;
+			return;
+		}
 		resumePlayback();
 	}
 	function resumePlayback() {
@@ -827,13 +840,16 @@ export function createMusic(deps: MusicDeps) {
 
 	const unlistenYt = deps.transport.events.musicYtState?.listen(event => onYtState(event.payload));
 	function youtubeVisible(verified: boolean) {
+		const before = visible();
 		ytScreenVisible = verified && ytDockOpen && !deps.disguised() && (typeof document === "undefined" || !document.hidden);
 		if (!yt) return;
 		if (visible()) {
+			if (yt.opened && !before) ytCommand({ cmd: "play" });
 			void openVisiblePlayer(yt);
 		} else if (yt.opened && !yt.paused) {
 			cancelGesture();
 			yt.paused = true;
+			yt.stopped = false;
 			ytCommand({ cmd: "pause" });
 			buffering = false;
 			statusKind = "paused";

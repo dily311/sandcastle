@@ -157,7 +157,7 @@
 			{/if}
 		</div>
 		{#if !layout.narrow}
-			{#if !story || !layout.open.right}<MusicStatus />{/if}
+			{#if !story || !layout.open.right}<MusicStatus clear={route.page === "story"} />{/if}
 		{:else if route.page !== "story" && !app.notify?.disguiseMode && (app.music.current !== null || app.music.statusKind !== "idle")}
 			<div class="music-bar"><MusicMiniPlayer /></div>
 		{/if}
@@ -209,6 +209,10 @@
 	}
 	main:has(:global([data-cover])) > :global(header > button) {
 		pointer-events: auto;
+	}
+	/* The end of the page can be scrolled out from under the name of the song. */
+	.page:not(.whole):has(~ :global(.status)) {
+		padding-bottom: calc(var(--height-control-small) + var(--space-12));
 	}
 	.music-bar {
 		position: relative;
