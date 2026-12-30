@@ -4,7 +4,7 @@
 	import { selected, type Passage } from "./passages";
 
 	/** Shows up at words that were picked, with what can be done with them. */
-	let { within, onbookmark, oncard, oncopy }: { within: HTMLElement; onbookmark: ((p: Passage) => void) | null; oncard: (p: Passage) => void; oncopy: (text: string) => void } = $props();
+	let { within, onedit, onbookmark, oncard, oncopy }: { within: HTMLElement; /** What changes these words, where they can be changed. */ onedit: (p: Passage) => (() => void) | null; onbookmark: ((p: Passage) => void) | null; oncard: (p: Passage) => void; oncopy: (text: string) => void } = $props();
 	const coarse = window.matchMedia("(pointer: coarse)").matches;
 	/** Long enough for the handles of a phone to settle. */
 	const PAUSE = coarse ? 450 : 60;
@@ -64,7 +64,9 @@
 </script>
 
 {#if passage}
+	{@const edit = onedit(passage)}
 	<div data-part="inverse" data-selection role="toolbar" aria-label={t("pick.label")} popover="manual" {@attach place}>
+		{#if edit}<button type="button" class="sc-press" onpointerdown={e => e.preventDefault()} onclick={() => use(edit)}><Icon name="edit" small />{t("pick.edit")}</button>{/if}
 		{#if onbookmark}<button type="button" class="sc-press" onpointerdown={e => e.preventDefault()} onclick={() => use(onbookmark)}><Icon name="bookmark" small />{t("entry.bookmark")}</button>{/if}
 		<button type="button" class="sc-press" onpointerdown={e => e.preventDefault()} onclick={() => use(oncard)}><Icon name="card" small />{t("entry.card")}</button>
 		<button type="button" class="sc-press" onpointerdown={e => e.preventDefault()} onclick={() => use(p => oncopy(p.text))}><Icon name="copy" small />{t("entry.copy")}</button>

@@ -789,6 +789,8 @@ export const en: Record<keyof typeof ko, string> = {
 	"look.sample": "The wind died down, and the harbour lights came on one by one.",
 	"look.help": "Only for this story.",
 	"pick.label": "Selected words",
+	"pick.edit": "Edit",
+	"pick.words": "Selected words",
 	"entry.menu": "Menu of {name}'s entry",
 	"entry.narration": "Narration",
 	"entry.copy": "Copy",

@@ -26,7 +26,8 @@
 	import DrawDialog from "./DrawDialog.svelte";
 	import Entry from "./Entry.svelte";
 	import { createMeasures } from "./measures.svelte";
-	import { rangeOf, type Passage } from "./passages";
+	import PassageEditor from "./PassageEditor.svelte";
+	import { rangeOf, spanOf, type Passage } from "./passages";
 	import Rendered from "./Rendered.svelte";
 	import { keepPlace, placeOf } from "./places";
 	import Picture from "$/ui/Picture.svelte";
@@ -114,7 +115,7 @@
 	let touched = false;
 	let last = 0;
 	let run = 0;
-	const busy = () => editing !== null || picked !== null || !window.getSelection()?.isCollapsed || !!document.querySelector("textarea:focus, input:focus, [popover][data-region], dialog[open]");
+	const busy = () => editing !== null || rewriting !== null || picked !== null || !window.getSelection()?.isCollapsed || !!document.querySelector("textarea:focus, input:focus, [popover][data-region], dialog[open]");
 	function readOn() {
 		if (!scroller) return;
 		const step = scroller.scrollTop - last;
@@ -213,6 +214,20 @@
 	}
 	const cardOf = (event: StoryEvent, text = stripTags(event.body)): CardText => ({ text, at: Number(event.atMs) });
 	const at = (p: Passage) => timeline.events.find(e => e.seq === p.seq);
+	/** Words of an entry that are being changed, and where they stand in it. */
+	let rewriting = $state.raw<{ event: StoryEvent; from: number; to: number; box: DOMRect } | null>(null);
+	function rewrite(p: Passage) {
+		const event = at(p);
+		if (!event || reading || timeline.writing || blocks.find(b => b.seq === p.seq)?.talk) return null;
+		const span = translated.has(`${event.seq}:${event.rev}`) ? null : spanOf(event.body, p);
+		// Words that are not found as they are written, like a card, are changed with all of the entry.
+		return () => (span ? (rewriting = { event, ...span, box: p.box }) : (editing = event.seq));
+	}
+	function rewrote(words: string) {
+		const { event, from, to } = rewriting!;
+		rewriting = null;
+		void timeline.edit(event, event.body.slice(0, from) + words + event.body.slice(to));
+	}
 	function menuOf(event: StoryEvent): MenuItem[] {
 		if (reading) return [{ label: t("entry.copy"), icon: "copy", run: () => copy(stripTags(event.body)) }, { label: t("entry.card"), icon: "card", run: () => (card = cardOf(event)) }, ...toolsFor(event)];
 		const kept = bookmarks.find(b => b.seq === event.seq && !b.text);
@@ -298,6 +313,7 @@
 	{#if scroller && !picked}
 		<SelectionBar
 			within={scroller}
+			onedit={rewrite}
 			onbookmark={reader && !reading ? p => void app.marks.add(story.id, reader, p, p.text) : null}
 			oncard={p => {
 				const event = at(p);
@@ -305,6 +321,7 @@
 			}}
 			oncopy={copy}
 		/>
+		{#if rewriting}<PassageEditor within={scroller} text={rewriting.event.body.slice(rewriting.from, rewriting.to)} box={rewriting.box} onsave={rewrote} onclose={() => (rewriting = null)} />{/if}
 	{/if}
 	{#if app.settings?.statusPlace === "sticker"}<StatusSticker {story} />{/if}
 	{#if !atEnd}<div class="end"><IconButton icon="down" label={t("story.toEnd")} onclick={toEnd} /></div>{/if}

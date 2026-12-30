@@ -787,6 +787,8 @@ export const ko = {
 	"look.sample": "바람이 멎자, 항구의 불빛이 하나둘 켜졌다.",
 	"look.help": "이 이야기에만 적용됩니다.",
 	"pick.label": "선택한 글",
+	"pick.edit": "수정",
+	"pick.words": "고른 글",
 	"entry.menu": "{name} 메시지 메뉴",
 	"entry.narration": "서술",
 	"entry.copy": "복사",

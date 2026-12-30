@@ -29,6 +29,33 @@ export function rangeOf(root: Element, words: string): Range | null {
 	return range;
 }
 
+/** Words of commands that are not shown, tags, and values that are set. */
+const UNSEEN = /<(updatevar|recall|note|bgm)(?=[\s/>])[^>]*?(?:\/>|>[\s\S]*?(?:<\/\1\s*>|$))|\{\{(?:setvar|addvar|incvar|decvar)::[^}]*\}\}|<[^>]*>/gi;
+const MARKUP = /[\s*_~`#>\\]/;
+/** The letters of a text without its markup, and where each stands. */
+function letters(source: string) {
+	const hidden = [...source.matchAll(UNSEEN)].map(found => [found.index, found.index + found[0].length]);
+	let text = "";
+	const at: number[] = [];
+	for (let i = 0; i < source.length; i++) {
+		const skipped = hidden.find(([from, to]) => i >= from && i < to);
+		if (skipped) i = skipped[1] - 1;
+		else if (!MARKUP.test(source[i])) {
+			text += source[i];
+			at.push(i);
+		}
+	}
+	return { text, at };
+}
+/** Where words that are seen on the page stand in what was written. Of the same words, those as far in as `before` says. */
+export function spanOf(body: string, { text, before }: Pick<Passage, "text" | "before">): { from: number; to: number } | null {
+	const [all, wanted, ahead] = [letters(body), letters(text).text, letters(before).text.length];
+	if (!wanted) return null;
+	let best = -1;
+	for (let i = all.text.indexOf(wanted); i >= 0; i = all.text.indexOf(wanted, i + 1)) if (best < 0 || Math.abs(i - ahead) < Math.abs(best - ahead)) best = i;
+	return best < 0 ? null : { from: all.at[best], to: all.at[best + wanted.length - 1] + 1 };
+}
+
 const NAME = "bookmark";
 const painted = new Map<string, Range[]>();
 /** Colors passages without touching the page. `owner` replaces what it painted before. */
@@ -44,6 +71,8 @@ export function paint(owner: string, ranges: Range[]) {
 export interface Passage {
 	seq: string;
 	text: string;
+	/** What stands before it in the same entry. */
+	before: string;
 	box: DOMRect;
 }
 /** What is selected, cut to the words of the entry where the selection began. */
@@ -59,7 +88,10 @@ export function selected(within: HTMLElement): Passage | null {
 	if (!root.contains(range.endContainer)) range.setEnd(root, root.childNodes.length);
 	const box = range.getBoundingClientRect();
 	const text = blocks(range).trim();
-	return text ? { seq: entry.dataset.seq!, text, box } : null;
+	const ahead = document.createRange();
+	ahead.setStart(root, 0);
+	ahead.setEnd(range.startContainer, range.startOffset);
+	return text ? { seq: entry.dataset.seq!, text, before: blocks(ahead), box } : null;
 }
 /** The text of a range, with a line break between its paragraphs. */
 function blocks(range: Range): string {

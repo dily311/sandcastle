@@ -1206,6 +1206,30 @@ describe("앱 뼈대", () => {
 		expect(screen.getByRole("button", { name: "처음대로" })).toBeDisabled();
 	});
 
+	it("글을 골라 수정을 누르면 그 자리에서 그 말만 고친다", async () => {
+		const transport = createMockTransport();
+		await transport.commands.storyAppendEventV1({ storyId: "story-root", channel: "scene", kind: "user", actorId: "person-me", audienceIds: ["person-me"], body: "비가 *그쳤다*. 그래. 우산을 접었다. 그래." });
+		history.replaceState(null, "", "#/story/story-root");
+		Range.prototype.getBoundingClientRect ??= () => new DOMRect();
+		render(App, { transport });
+		const line = await screen.findByText(/우산을 접었다/);
+		const last = [...line.childNodes].find((node): node is Text => node instanceof Text && node.data.includes("접었다"))!;
+		const pick = async (from: number, to: number) => {
+			window.getSelection()!.setBaseAndExtent(last, from, last, to);
+			await fireEvent.pointerUp(document);
+			return within(await screen.findByRole("toolbar", { name: "선택한 글", hidden: true }));
+		};
+		const from = last.data.lastIndexOf("그래");
+		await fireEvent.click((await pick(from, from + 2)).getByRole("button", { name: "수정", hidden: true }));
+		const field = await screen.findByRole("textbox", { name: "고른 글", hidden: true });
+		expect(field).toHaveValue("그래");
+		await fireEvent.input(field, { target: { value: "좋아" } });
+		await fireEvent.keyDown(field, { key: "Enter", ctrlKey: true });
+		const bodies = async () => (await transport.commands.storyTimelinePageV1({ storyId: "story-root" })).events.map(e => e.body);
+		await waitFor(async () => expect(await bodies()).toContain("비가 *그쳤다*. 그래. 우산을 접었다. 좋아."));
+		expect(screen.queryByRole("textbox", { name: "고른 글", hidden: true })).toBeNull();
+	});
+
 	it("통합검색은 비어 있으면 최근 대화를 보이고, 어디를 찾을지 고르고, 화살표와 Enter로 연다", async () => {
 		const transport = createMockTransport();
 		await transport.commands.storyAddCastMemberV1("story-root", "person-yuna");
