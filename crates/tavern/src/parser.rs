@@ -118,7 +118,17 @@ pub struct PromptBlock {
     pub injection_position: u32,
     #[serde(alias = "injection_depth")]
     pub injection_depth: u32,
+    /// What is asked for when it is sent, in the words of SillyTavern. Empty is always.
+    #[serde(
+        alias = "injection_trigger",
+        deserialize_with = "listed",
+        skip_serializing_if = "Vec::is_empty"
+    )]
+    pub injection_trigger: Vec<String>,
     pub marker: bool,
+}
+fn listed<'de, D: serde::Deserializer<'de>>(d: D) -> std::result::Result<Vec<String>, D::Error> {
+    Ok(Option::deserialize(d)?.unwrap_or_default())
 }
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]

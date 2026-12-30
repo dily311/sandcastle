@@ -83,6 +83,30 @@ pub(super) struct Direction {
     pub out_of_story: bool,
     /// What to look for in the memories besides the talk.
     pub words: String,
+    /// What is asked for, in the words that the blocks of a preset know it by.
+    pub trigger: Trigger,
+}
+#[derive(Default, Clone, Copy)]
+pub(super) enum Trigger {
+    #[default]
+    Send,
+    Continue,
+    /// Another try at the last reply, which this app keeps beside the others.
+    Again,
+    Ghostwrite,
+    Quiet,
+}
+impl Trigger {
+    fn wants(self, block: &tavern::PromptBlock) -> bool {
+        let known: &[&str] = match self {
+            Self::Send => &["normal"],
+            Self::Continue => &["continue"],
+            Self::Again => &["regenerate", "swipe"],
+            Self::Ghostwrite => &["impersonate"],
+            Self::Quiet => &["quiet"],
+        };
+        block.injection_trigger.is_empty() || block.injection_trigger.iter().any(|t| known.contains(&t.as_str()))
+    }
 }
 impl Library {
     fn load(tx: &Tx<'_>, spec: &GenerateTaskSpecV1) -> s::Result<Self> {
@@ -705,7 +729,13 @@ fn told_to(s: &mut String, instruction: &str) -> s::Result<()> {
     }
     line(s, instruction)
 }
-fn preset_blocks(preset: &tavern::Preset, templates: &mut Templates<'_>, system: &mut String, injections: &mut Vec<(usize, p::Message)>) -> s::Result<()> {
+fn preset_blocks(
+    preset: &tavern::Preset,
+    trigger: Trigger,
+    templates: &mut Templates<'_>,
+    system: &mut String,
+    injections: &mut Vec<(usize, p::Message)>,
+) -> s::Result<()> {
     let blocks = &preset.prompts;
     let index: HashMap<_, _> = blocks.iter().map(|p| (p.identifier.as_str(), p)).collect();
     let order = if preset.prompt_order.is_empty() {
@@ -719,7 +749,7 @@ fn preset_blocks(preset: &tavern::Preset, templates: &mut Templates<'_>, system:
             after = true;
             continue;
         }
-        let Some(b) = index.get(key).filter(|b| b.enabled && !b.marker && !b.content.is_empty()) else {
+        let Some(b) = index.get(key).filter(|b| b.enabled && !b.marker && !b.content.is_empty() && trigger.wants(b)) else {
             continue;
         };
         let text = templates.expand(&b.content)?;
@@ -957,7 +987,7 @@ fn assemble_generation(source: Source, guidance: Guidance, direction: Direction)
     let mut injections = vec![];
     let mut system = String::new();
     if let Some(p) = &preset {
-        preset_blocks(p, &mut templates, &mut system, &mut injections)?;
+        preset_blocks(p, direction.trigger, &mut templates, &mut system, &mut injections)?;
         if let Some(n) = p.max_tokens.filter(|n| *n > 0) {
             profile.max_output_tokens = profile.max_output_tokens.min(n)
         }

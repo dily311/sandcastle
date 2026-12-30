@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { LibraryItemV1_Serialize as Item } from "$/lib/bindings";
-import { readOverrides, readPreset, writePreset } from "./presets";
+import { atTimes, freshBlock, readOverrides, readPreset, timesOf, writePreset } from "./presets";
 import { regroup, scriptsOf } from "./regexes";
 
 describe("프리셋", () => {
@@ -19,6 +19,16 @@ describe("프리셋", () => {
 		const written = writePreset("{}", [], readPreset("{}").options, { variables: { on: false, text: " " }, cards: { on: true }, regenerateReply: { text: "짧게" } });
 		expect(readOverrides(written)).toEqual({ variables: { on: false }, regenerateReply: { text: "짧게" } });
 		expect(writePreset(written, [], readPreset(written).options, {})).not.toContain("utilityPrompts");
+	});
+	it("블록을 언제 보낼지 SillyTavern의 말로 적고, 모두 고르거나 모두 빼면 항상이다", () => {
+		const block = readPreset(JSON.stringify({ prompts: [{ identifier: "a", injection_trigger: ["swipe", "quiet"] }] })).blocks[0];
+		expect(timesOf(block)).toEqual(["again"]);
+		const more = atTimes(block, "continue");
+		expect(more).toEqual(["continue", "regenerate", "swipe", "quiet"]);
+		expect(atTimes({ ...block, injectionTrigger: ["continue"] }, "continue")).toEqual([]);
+		let one = freshBlock("새 블록");
+		for (const time of ["send", "again", "ghostwrite", "continue"] as const) one = { ...one, injectionTrigger: atTimes(one, time) };
+		expect(one.injectionTrigger).toEqual([]);
 	});
 	it("읽지 못하는 프리셋은 비어 보인다", () => expect(readPreset("{").blocks).toEqual([]));
 });

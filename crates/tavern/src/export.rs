@@ -150,6 +150,7 @@ pub fn export_preset_value(preset: &Preset, raw: &str) -> Value {
                 "marker": p.marker,
                 "injection_position": p.injection_position,
                 "injection_depth": p.injection_depth,
+                "injection_trigger": p.injection_trigger,
             })
         })
         .collect();

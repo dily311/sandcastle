@@ -96,6 +96,42 @@ async fn each_story_is_told_by_its_own_preset() {
 }
 
 #[tokio::test]
+async fn a_block_is_sent_only_when_it_was_said_to_be() {
+    let (env, _) = two_stories([json!({}), json!({})]).await;
+    let block = |name: &str, when: &[&str]| json!({"identifier": name, "content": format!("block-{name}"), "injectionTrigger": when});
+    let blocks = [
+        block("ever", &[]),
+        block("send", &["normal"]),
+        block("more", &["continue"]),
+        block("again", &["swipe"]),
+        block("mine", &["impersonate"]),
+        block("other", &["quiet"]),
+    ];
+    env.store
+        .db
+        .execute_write(move |tx| {
+            let preset = library(tx, "preset", json!({ "prompts": blocks }))?;
+            s::story_bind_library(tx, "s", Some(&preset), &[])
+        })
+        .await
+        .unwrap();
+    let found = |text: String| {
+        ["ever", "send", "more", "again", "mine", "other"]
+            .into_iter()
+            .filter(|name| text.contains(&format!("block-{name}")))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(found(sent(&env, "s").await), ["ever", "send"]);
+    assert_eq!(found(asked(&env, "s", Mode::Continue { target_event_seq: "1".into() }).await), ["ever", "more"]);
+    assert_eq!(
+        found(asked(&env, "s", Mode::Regenerate { target_event_seq: "9".into() }).await),
+        ["ever", "again"]
+    );
+    assert_eq!(found(asked(&env, "s", Mode::Ghostwrite { hint: None }).await), ["ever", "mine"]);
+    env.close().await;
+}
+
+#[tokio::test]
 async fn a_preset_turns_instructions_off_but_no_feature_on() {
     let (env, other) = two_stories([
         json!({"variables":{"on":false},"author":{"on":false},"cards":{"on":true}}),

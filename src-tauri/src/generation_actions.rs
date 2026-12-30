@@ -10,7 +10,7 @@ use ipc::{
     phase1_commands::{decimal, invalid, normalize_optional_id, provider_error, required},
     stage12_contract::{GenerateActionInputV1, GenerateActionModeV1, GenerateActionOutcomePayloadV1},
 };
-use prompt::Direction;
+use prompt::{Direction, Trigger};
 
 pub(super) const GENERATE_ACTION: &str = "generate_action_v1";
 
@@ -178,6 +178,7 @@ pub(super) async fn direct(store: &StoryStore, spec: &GenerateActionInputV1) -> 
         GenerateActionModeV1::Regenerate { target_event_seq } => Direction {
             input: told(&prompts.regenerate_reply),
             without: Some(target_event_seq.parse().map_err(|_| s::INVALID)?),
+            trigger: Trigger::Again,
             ..Default::default()
         },
         GenerateActionModeV1::Continue { target_event_seq } => {
@@ -188,6 +189,7 @@ pub(super) async fn direct(store: &StoryStore, spec: &GenerateActionInputV1) -> 
                 script_upto: Some(seq),
                 input: told(&prompts.continue_reply).map(|asked| format!("{asked}\n\n{}", tavern::strip_variables(&target.body))),
                 no_search: true,
+                trigger: Trigger::Continue,
                 ..Default::default()
             }
         }
@@ -197,6 +199,7 @@ pub(super) async fn direct(store: &StoryStore, spec: &GenerateActionInputV1) -> 
                 None => prompts.ghostwrite.trim().to_owned(),
             }),
             no_search: true,
+            trigger: Trigger::Ghostwrite,
             out_of_story: true,
             ..Default::default()
         },
@@ -204,6 +207,7 @@ pub(super) async fn direct(store: &StoryStore, spec: &GenerateActionInputV1) -> 
             input: Some(prompt.clone()),
             bare: *raw,
             no_search: true,
+            trigger: Trigger::Quiet,
             out_of_story: true,
             ..Default::default()
         },

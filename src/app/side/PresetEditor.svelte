@@ -11,7 +11,7 @@
 	import Switch from "$/ui/Switch.svelte";
 	import { useApp } from "../state.svelte";
 	import PresetPrompts from "./PresetPrompts.svelte";
-	import { freshBlock, isHistory, readOverrides, readPreset, writePreset } from "./presets";
+	import { atTimes, freshBlock, isHistory, readOverrides, readPreset, times, timesOf, writePreset } from "./presets";
 
 	/** Changes save themselves once typing stops. */
 	let { preset }: { preset: Item } = $props();
@@ -62,6 +62,7 @@
 					</button>
 					{#if block.marker || isHistory(block)}<span class="badge">{t(isHistory(block) ? "preset.history" : "preset.filled")}</span>
 					{:else if block.injectionPosition === 1}<span class="badge">{t("preset.atDepth", { depth: String(block.injectionDepth) })}</span>{/if}
+					{#if block.injectionTrigger.length}<span class="badge">{timesOf(block).map(time => t(`preset.time.${time}`)).join(", ") || t("preset.timeOther")}</span>{/if}
 					<Switch label={t("side.use", { name: block.name })} checked={block.enabled} onchange={on => (block.enabled = on)} />
 				</div>
 				{#if open === key}
@@ -75,6 +76,13 @@
 								<div><span aria-hidden="true">{t("preset.position")}</span><Select label={t("preset.position")} value={String(block.injectionPosition)} options={[{ value: "0", label: t("preset.inOrder") }, { value: "1", label: t("preset.inChat") }]} onchange={at => (block.injectionPosition = Number(at))} /></div>
 							</div>
 							{#if block.injectionPosition === 1}<label><span>{t("side.depth")}</span><input type="number" min="0" max="999" value={block.injectionDepth} onchange={e => (block.injectionDepth = Math.max(0, Math.round(e.currentTarget.valueAsNumber) || 0))} /></label>{/if}
+							<div class="when" role="group" aria-label={t("preset.when")}>
+								<span aria-hidden="true">{t("preset.when")}</span>
+								<div>
+									<button type="button" class="sc-press" aria-pressed={!block.injectionTrigger.length} onclick={() => (block.injectionTrigger = [])}>{t("preset.always")}</button>
+									{#each times as time (time)}<button type="button" class="sc-press" aria-pressed={timesOf(block).includes(time)} onclick={() => (block.injectionTrigger = atTimes(block, time))}>{t(`preset.time.${time}`)}</button>{/each}
+								</div>
+							</div>
 							<label><span>{t("preset.content")}</span><textarea rows="4" bind:value={block.content}></textarea></label>
 							<Button look="danger" onclick={() => (blocks = blocks.filter(b => b.key !== key))}><Icon name="trash" small />{t("preset.deleteBlock")}</Button>
 						{/if}
@@ -172,6 +180,18 @@
 		grid-template-columns: 1fr 1fr;
 		gap: var(--space-8);
 	}
+	.when > div {
+		display: flex;
+		flex-wrap: wrap;
+		gap: var(--space-4);
+	}
+	.when button {
+		--press-rest: var(--color-input);
+		min-height: var(--height-control);
+		padding: 0 var(--space-10);
+		border-radius: var(--radius-control);
+	}
+	.when,
 	.two > div,
 	.body label {
 		display: flex;

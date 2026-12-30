@@ -85,6 +85,18 @@ fn a_preset_carries_what_it_says_instead_of_the_app() {
 fn assets() {
     let p=parse_preset(br#"{"prompts":[{"identifier":"x","injection_position":"in_chat"}],"prompt_order":[{"order":[{"identifier":"x","enabled":true}]}],"temp_openai":0.4,"openai_max_tokens":65}"#).unwrap();
     assert_eq!(p.prompts[0].injection_position, 1);
+    let told = parse_preset(br#"{"prompts":[{"identifier":"x","injection_trigger":["continue","swipe"]},{"identifier":"y","injection_trigger":null}]}"#).unwrap();
+    assert_eq!(told.prompts[0].injection_trigger, ["continue", "swipe"]);
+    assert!(told.prompts[1].injection_trigger.is_empty());
+    let kept = serde_json::to_string(&told).unwrap();
+    assert_eq!(
+        parse_preset(kept.as_bytes()).unwrap().prompts[0].injection_trigger,
+        ["continue", "swipe"]
+    );
+    assert_eq!(
+        export_preset_value(&told, "{}")["prompts"][0]["injection_trigger"],
+        serde_json::json!(["continue", "swipe"])
+    );
     assert_eq!(p.prompt_order, ["x"]);
     assert_eq!((p.temperature, p.max_tokens), (Some(0.4), Some(65)));
     assert_eq!(
