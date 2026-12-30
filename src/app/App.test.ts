@@ -973,6 +973,7 @@ describe("앱 뼈대", () => {
 			const transport = createMockTransport();
 			history.replaceState(null, "", "#/settings/chat");
 			render(App, { transport });
+			await fireEvent.click(await screen.findByRole("button", { name: "메모리 프롬프트 관리" }));
 			expect(await screen.findByText("기억 떠올리기 (<recall>)")).toBeInTheDocument();
 			expect(await screen.findByText("자동 메모 (<note>)")).toBeInTheDocument();
 		});
@@ -1415,7 +1416,7 @@ describe("앱 뼈대", () => {
 			expect(main.getByText("2화").parentElement).toHaveTextContent(/\d+월 \d+일/);
 			expect(main.getByText("2화").closest(".chapter")!.querySelector("img")).toBeNull();
 			expect(side.queryByRole("button", { name: /새 챕터/ })).toBeNull();
-			await press(/시작/);
+			await press(/· 시작/);
 			expect(await within(side.getByRole("region", { name: "시작" })).findByRole("listitem")).toHaveTextContent(/^#1Let's meet/);
 			expect(side.queryByText(/요약/)).toBeNull();
 			await fireEvent.input(side.getByRole("searchbox", { name: "목차에서 검색" }), { target: { value: "없는 말" } });
@@ -1436,6 +1437,40 @@ describe("앱 뼈대", () => {
 			await fireEvent.contextMenu(main.getByRole("heading", { level: 2, name: "비 갠 뒤" }));
 			await fireEvent.click(await main.findByRole("menuitem", { name: "챕터 구분 삭제" }));
 			await waitFor(() => expect(main.queryByRole("heading", { level: 2, name: "비 갠 뒤" })).toBeNull());
+		});
+
+		it("목차에서 오른쪽 버튼을 누르면 챕터의 제목과 그림, 줄에 보일 글을 바꾼다", async () => {
+			const { transport, side, main, dialog, type, meta } = await open("목차");
+			vi.spyOn(transport.commands, "blobPutV1").mockResolvedValue({ sha256: "e".repeat(64) } as never);
+			vi.stubGlobal("createImageBitmap", async () => ({ width: 1, height: 1, close: () => {} }));
+			vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue({ drawImage: () => {} } as never);
+			vi.spyOn(HTMLCanvasElement.prototype, "toBlob").mockImplementation(done => done(new Blob(["picture"], { type: "image/webp" })));
+			vi.spyOn(HTMLInputElement.prototype, "click").mockImplementationOnce(function (this: HTMLInputElement) {
+				Object.defineProperty(this, "files", { value: [new File(["a"], "a.png", { type: "image/png" })] });
+				this.dispatchEvent(new Event("change"));
+			});
+			const choose = async (on: HTMLElement, name: string) => {
+				await fireEvent.contextMenu(on);
+				await fireEvent.click(await side.findByRole("menuitem", { name }));
+			};
+			const chapter = await side.findByRole("button", { name: /시작$/ });
+			await choose(chapter, "제목 바꾸기");
+			await type(await dialog("제목 바꾸기"), "제목", "첫 만남");
+			await fireEvent.click((await dialog("제목 바꾸기")).getByRole("button", { name: "저장" }));
+			expect(await main.findByRole("heading", { level: 2, name: "첫 만남" })).toBeInTheDocument();
+			await choose(await side.findByRole("button", { name: /첫 만남$/ }), "이미지 추가…");
+			await waitFor(async () => expect((await meta()).chapters).toMatchObject({ opening: "첫 만남", banners: { "0": "e".repeat(64) } }));
+			const row = () => within(side.getByRole("region", { name: "첫 만남" })).getAllByRole("listitem")[0].querySelector<HTMLElement>("button")!;
+			await waitFor(() => expect(row()).toHaveTextContent(/Let's meet/));
+			await choose(row(), "목차 글 바꾸기");
+			await type(await dialog("목차 글 바꾸기"), "목차에 보일 글", "서점 약속");
+			await fireEvent.click((await dialog("목차 글 바꾸기")).getByRole("button", { name: "저장" }));
+			await waitFor(() => expect(row()).toHaveTextContent("#1서점 약속"));
+			expect(main.getByText(/meet at the bookstore/)).toBeInTheDocument();
+			await choose(row(), "원래 글로 되돌리기");
+			await waitFor(() => expect(row()).toHaveTextContent(/Let's meet/));
+			expect((await meta()).chapters.opening).toBe("첫 만남");
+			vi.unstubAllGlobals();
 		});
 
 		it("탭 아이콘을 끌어 순서를 바꾸면 다시 열어도 그대로고, 끈 탭이 골라지지는 않는다", async () => {
@@ -2090,7 +2125,10 @@ describe("앱 뼈대", () => {
 		const first = (await transport.commands.appSettingsGetV1()).utilityPrompts.ghostwrite;
 		const saved = async () => (await transport.commands.appSettingsGetV1()).utilityPrompts.ghostwrite;
 		const open = async () => {
-			await fireEvent.click(await screen.findByRole("button", { name: "대필 변경" }));
+			await fireEvent.click(await screen.findByRole("button", { name: "글쓰기 프롬프트 관리" }));
+			const list = within(await screen.findByRole("dialog", { name: "글쓰기 프롬프트" }));
+			expect(list.getAllByRole("listitem")).toHaveLength(6);
+			await fireEvent.click(list.getByRole("button", { name: /^대필/ }));
 			return within(await screen.findByRole("dialog", { name: "대필" }));
 		};
 		expect(screen.queryByRole("textbox", { name: "대필" })).toBeNull();
@@ -2103,6 +2141,10 @@ describe("앱 뼈대", () => {
 		await fireEvent.click(dialog.getByRole("button", { name: "기본값으로" }));
 		await waitFor(() => expect(dialog.getByRole("textbox")).toHaveValue(first));
 		expect(await saved()).toBe(first);
+		await fireEvent.input(dialog.getByRole("textbox"), { target: { value: "Kept on the way back." } });
+		await fireEvent.click(dialog.getByRole("button", { name: "목록" }));
+		await waitFor(async () => expect(await saved()).toBe("Kept on the way back."));
+		expect(within(await screen.findByRole("dialog", { name: "글쓰기 프롬프트" })).getAllByRole("listitem")).toHaveLength(6);
 	});
 
 	it("답변 아래에 쓴 모델과 걸린 시간이 보이고, 내 글과 일코 모드에는 보이지 않는다", async () => {
@@ -2206,16 +2248,17 @@ describe("앱 뼈대", () => {
 			await transport.commands.appSettingsSetV1({ utilityPrompts: { call: "mine" } });
 			history.replaceState(null, "", "#/settings/phone");
 			render(App, { transport });
-			await fireEvent.click(await screen.findByRole("button", { name: "전화 통화 변경" }));
+			await fireEvent.click(await screen.findByRole("button", { name: "폰 프롬프트 관리" }));
+			await fireEvent.click(await screen.findByRole("button", { name: /^전화 통화/ }));
 			expect(await screen.findByRole("textbox", { name: "전화 통화" })).toHaveValue("mine");
 			await fireEvent.click(screen.getByRole("button", { name: "완료" }));
-			expect(screen.queryByRole("button", { name: "대필 변경" })).toBeNull();
+			expect(screen.queryByRole("button", { name: "글쓰기 프롬프트 관리" })).toBeNull();
 			const list = within(screen.getByRole("navigation", { name: "설정 목록" }));
 			for (const name of ["대화", "폰", "프리셋"]) expect(list.getByRole("link", { name })).toBeInTheDocument();
 			for (const name of ["알림", "메모리", "그림체", "번역", "음성", "이미지", "상태창", "빠른 답장", "정규식"]) expect(list.queryByRole("link", { name })).toBeNull();
 			await setting("대화");
 			for (const name of ["번역", "음성", "이미지 생성"]) expect(await screen.findByRole("button", { name: `${name}: 사용 안 함` })).toBeInTheDocument();
-			expect(await screen.findByRole("button", { name: "대필 변경" })).toBeInTheDocument();
+			expect(await screen.findByRole("button", { name: "글쓰기 프롬프트 관리" })).toBeInTheDocument();
 			for (const name of ["상태창", "빠른 답장", "정규식"]) {
 				await fireEvent.click(await screen.findByRole("button", { name: `${name} 관리` }));
 				expect(await screen.findByRole("heading", { level: 2, name })).toBeInTheDocument();
@@ -2297,7 +2340,8 @@ describe("앱 뼈대", () => {
 		await fireEvent.input(screen.getByRole("textbox", { name: "알림 제목" }), { target: { value: "메모" } });
 		await fireEvent.change(screen.getByRole("textbox", { name: "알림 제목" }));
 		await waitFor(async () => expect((await transport.commands.notifyGetSettingsV1()).disguiseTitle).toBe("메모"));
-		await fireEvent.change(screen.getByRole("combobox", { name: "일코 모드 테마" }), { target: { value: "t-work" } });
+		await fireEvent.click(screen.getByRole("button", { name: /^일코 모드 테마: / }));
+		await fireEvent.click(document.querySelector<HTMLElement>('[role=option]:has([data-theme^="t-work"])')!);
 		await waitFor(() => expect(root.dataset.theme).toBe("t-work"));
 		expect(root).not.toHaveAttribute("data-bubbles");
 		await fireEvent.click(mode);

@@ -6,7 +6,7 @@
 	import Select from "$/ui/Select.svelte";
 	import Switch from "$/ui/Switch.svelte";
 	import Group from "./Group.svelte";
-	import PromptField from "./PromptField.svelte";
+	import PromptGroup from "./PromptGroup.svelte";
 	import Row from "./Row.svelte";
 
 	const app = useApp();
@@ -44,7 +44,7 @@
 			onchange={onLeaveStory => set({ onLeaveStory })}
 		/>
 	</Row>
-	<PromptField name="bgm" />
+	<PromptGroup label={t("prompts.of.bgm")} names={["bgm"]} />
 </Group>
 
 <style>

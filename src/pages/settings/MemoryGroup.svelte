@@ -1,10 +1,9 @@
 <script lang="ts">
 	import { useApp } from "$/app/state.svelte";
 	import { t } from "$/i18n/index.svelte";
-	import Fold from "./Fold.svelte";
 	import Group from "./Group.svelte";
 	import ModelField from "./ModelField.svelte";
-	import PromptField from "./PromptField.svelte";
+	import PromptGroup from "./PromptGroup.svelte";
 	import Row from "./Row.svelte";
 	import IconButton from "$/ui/IconButton.svelte";
 	import Picker from "$/ui/Picker.svelte";
@@ -52,7 +51,7 @@
 					<input class="count" type="number" min={MIN_EVERY} max={MAX_EVERY} step="1" aria-label={t("settings.memoryExtractEvery")} value={extractEvery} onchange={changeEvery} />
 				</Row>
 			{/if}
-			<Fold title={t("prompts.title")}>{#each prompts as name (name)}<PromptField {name} />{/each}</Fold>
+			<PromptGroup label={t("prompts.of.memory")} names={prompts} />
 		{/if}
 	</Group>
 {/if}

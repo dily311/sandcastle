@@ -66,7 +66,7 @@
 		flex: 1;
 		min-width: 0;
 		overflow: hidden;
-		font: var(--text-page);
+		font: var(--text-body-strong);
 		text-overflow: ellipsis;
 	}
 	p {

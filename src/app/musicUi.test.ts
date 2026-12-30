@@ -402,8 +402,9 @@ describe("음악 설정", () => {
 			remoteInfo: { mode: "app", hostId: "host", storyDatabaseId: "db-remote", hostDeviceId: "dev-host", hostName: "PC", role: "chat", peerKind: "app", restoreGeneration: "1", visibilityEpoch: "1", viewPort: 1 },
 		};
 		await open("#/settings/chat", transport);
-		for (const name of ["장면 음악 전환 (<bgm>)", "대필"]) {
-			await fireEvent.click(await screen.findByRole("button", { name: `${name} 변경` }));
+		for (const [group, name] of [["BGM 프롬프트", "장면 음악 전환 (<bgm>)"], ["글쓰기 프롬프트", "대필"]]) {
+			await fireEvent.click(await screen.findByRole("button", { name: `${group} 관리` }));
+			if (name === "대필") await fireEvent.click(await screen.findByRole("button", { name: /^대필/ }));
 			const dialog = within(await screen.findByRole("dialog", { name }));
 			expect(dialog.getByText("원격 연결 중에는 지시문을 호스트 기기에서만 고칠 수 있습니다.")).toBeInTheDocument();
 			expect(dialog.getByRole("textbox")).toBeDisabled();

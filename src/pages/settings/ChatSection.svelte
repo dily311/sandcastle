@@ -10,7 +10,7 @@
 	import MediaRows from "./MediaRows.svelte";
 	import MemoryGroup from "./MemoryGroup.svelte";
 	import MusicGroup from "./MusicGroup.svelte";
-	import PromptField from "./PromptField.svelte";
+	import PromptGroup from "./PromptGroup.svelte";
 	import Row from "./Row.svelte";
 	import Section from "./Section.svelte";
 
@@ -22,7 +22,7 @@
 		// The page goes to its top first.
 		if (item === MEMORY && memory) void tick().then(() => memory?.firstElementChild?.scrollIntoView?.({ block: "start" }));
 	});
-	/** An instruction of one feature stands with that feature, and only while it is used. */
+	/** The instructions of a feature stand with it, and only while it is used. */
 	const writing = ["ghostwrite", "continueReply", "regenerateReply", "variables", "aside", "agent"] as const;
 	const narrators = ["author", "speakers", "narratorOmniscient", "narratorLimited", "narratorObserver", "narratorFirstPerson"] as const;
 </script>
@@ -37,19 +37,17 @@
 		</Group>
 		<Group title={t("settings.play")}>
 			<Row label={t("settings.storyCards")} help={t("settings.storyCardsHelp")}><div class="both"><Button aria-label={t("settings.manageOf", { name: t("settings.cards") })} onclick={() => app.router.go({ page: "settings", tab: "cards" })}>{t("side.manage")}</Button><Switch label={t("settings.storyCards")} checked={app.settings.storyCards} onchange={storyCards => app.change({ storyCards })} /></div></Row>
-			{#if app.settings.storyCards}<PromptField name="cards" />{/if}
+			{#if app.settings.storyCards}<PromptGroup label={t("prompts.of.cards")} names={["cards"]} />{/if}
 			<Row label={t("settings.game")} help={t("settings.gameHelp")}><Switch label={t("settings.game")} checked={app.settings.gameEnabled} onchange={gameEnabled => app.change({ gameEnabled })} /></Row>
-			{#if app.settings.gameEnabled}<PromptField name="gameScene" /><PromptField name="stageDirection" />{/if}
+			{#if app.settings.gameEnabled}<PromptGroup label={t("prompts.of.game")} names={["gameScene", "stageDirection"]} />{/if}
 		</Group>
 		<Group title={t("settings.media")}><MediaRows kind="translation" /></Group>
 		<Group><MediaRows kind="speech" /></Group>
 		<Group><MediaRows kind="image" /></Group>
 		<MusicGroup />
-		<Group title={t("prompts.writing")}>
-			{#each writing as name (name)}<PromptField {name} />{/each}
-		</Group>
-		<Group title={t("prompts.narrators")}>
-			{#each narrators as name (name)}<PromptField {name} />{/each}
+		<Group title={t("prompts.title")}>
+			<PromptGroup label={t("prompts.writing")} names={writing} />
+			<PromptGroup label={t("prompts.narrators")} names={narrators} />
 		</Group>
 	{/if}
 </Section>

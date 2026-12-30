@@ -1,6 +1,6 @@
 <script lang="ts">
 	import type { ColorModeV1 } from "$/lib/bindings";
-	import { themes, wornId } from "$/app/appearance.svelte";
+	import { dressed, shownMode, themes, wornId } from "$/app/appearance.svelte";
 	import { GALLERY } from "$/app/router.svelte";
 	import { useApp } from "$/app/state.svelte";
 	import { PICTURED } from "$/lib/design/themes";
@@ -11,6 +11,7 @@
 	import RadioGroup from "$/ui/RadioGroup.svelte";
 	import Select from "$/ui/Select.svelte";
 	import Switch from "$/ui/Switch.svelte";
+	import ThemeSwatch from "$/ui/ThemeSwatch.svelte";
 	import DisguiseRows from "./DisguiseRows.svelte";
 	import FontsGroup from "./FontsGroup.svelte";
 	import Group from "./Group.svelte";
@@ -32,6 +33,8 @@
 	const modes: ColorModeV1[] = ["system", "light", "dark"];
 </script>
 
+{#snippet swatch(id: string)}<ThemeSwatch theme={dressed(id, shownMode())} />{/snippet}
+
 {#if editing}
 	{#key editing.id}<ThemePage item={editing} />{/key}
 {:else if item === GALLERY}
@@ -50,7 +53,7 @@
 				</Row>
 				<Row label={t("settings.theme")} help={app.notify?.disguiseMode ? t("theme.disguised") : undefined}>
 					<div class="theme">
-						<Picker label={t("settings.theme")} value={wornId(app.settings.theme)} options={themes().map(x => ({ value: x.id, label: x.name }))} onchange={theme => app.change({ theme })} />
+						<Picker label={t("settings.theme")} value={wornId(app.settings.theme)} lead={swatch} options={themes().map(x => ({ value: x.id, label: x.name }))} onchange={theme => app.change({ theme })} />
 						<Button onclick={() => app.router.go({ page: "settings", tab: "theme", item: GALLERY })}>{t("side.manage")}</Button>
 					</div>
 				</Row>
@@ -71,7 +74,9 @@
 <style>
 	.theme {
 		display: grid;
-		grid-template-columns: 12rem auto;
+		grid-template-columns: minmax(0, 1fr) auto;
+		width: var(--width-options);
+		max-width: 100%;
 		align-items: center;
 		gap: var(--space-8);
 	}

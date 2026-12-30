@@ -8,7 +8,7 @@
 	import Select from "$/ui/Select.svelte";
 	import TextField from "$/ui/TextField.svelte";
 	import ModelField from "./ModelField.svelte";
-	import PromptField from "./PromptField.svelte";
+	import PromptGroup from "./PromptGroup.svelte";
 	import Row from "./Row.svelte";
 
 	type Kind = "translation" | "speech" | "image";
@@ -67,7 +67,7 @@
 			</div>
 		</Row>
 	{/if}
-	{#if chosen && prompt}<PromptField name={prompt} />{/if}
+	{#if chosen && prompt}<PromptGroup label={t(`prompts.${prompt}`)} names={[prompt]} />{/if}
 {/if}
 
 <style>
