@@ -15,13 +15,15 @@
 	import { language, t } from "$/i18n/index.svelte";
 	import Button from "$/ui/Button.svelte";
 	import { showError, showInfo } from "$/ui/notices.svelte";
+	import Menu from "$/ui/Menu.svelte";
 	import RadioGroup from "$/ui/RadioGroup.svelte";
 	import Select from "$/ui/Select.svelte";
 	import Switch from "$/ui/Switch.svelte";
 	import TextField from "$/ui/TextField.svelte";
 	import { ago } from "$/ui/time";
+	import ConnectDialog from "./ConnectDialog.svelte";
+	import Fold from "./Fold.svelte";
 	import Group from "./Group.svelte";
-	import LanDiscovery from "./LanDiscovery.svelte";
 	import PairDialog from "./PairDialog.svelte";
 	import Row from "./Row.svelte";
 	import SavedHostAddresses from "./SavedHostAddresses.svelte";
@@ -61,13 +63,7 @@
 	// 30s firewall notice when host is running with 0 peers
 	let showFirewallHint = $state(false);
 
-	// Client pairing form state
-	let clientName = $state("");
-	let qrUri = $state("");
-	let manualAddress = $state("");
-	let manualPort = $state("37912");
-	let manualPairingId = $state("");
-	let manualCode = $state("");
+	let connecting = $state(false);
 
 	// Per-host ping results
 	let pingResults = $state<Record<string, LinkPingV1>>({});
@@ -97,21 +93,9 @@
 	const activeAddresses = $derived(
 		status?.lastBindAddrs.length ? status.lastBindAddrs : selectedAddrs.length ? selectedAddrs : (status?.interfaces ?? []),
 	);
-	const canPairManual = $derived(
-		Boolean(
-			manualAddress.trim() &&
-				Number(manualPort) >= 1 &&
-				Number(manualPort) <= 65535 &&
-				manualPairingId.trim() &&
-				manualCode.trim().length >= 6 &&
-				clientName.trim(),
-		),
-	);
-
 	function syncFormFromStatus(next: LinkStatus) {
 		if (!initialized) {
 			hostName = next.hostName || "Sandcastle";
-			clientName ||= next.hostName || "Sandcastle";
 			fixedPort = String(next.fixedPort);
 			fixedViewPort = String(next.fixedViewPort);
 			defaultRole = next.defaultRole;
@@ -167,11 +151,6 @@
 		}
 	}
 
-	function fillManual(address: string, port: number) {
-		manualAddress = address;
-		manualPort = String(port);
-	}
-
 	async function hostAddressesSaved() {
 		editingHostId = null;
 		await load(true);
@@ -218,33 +197,33 @@
 		selectedAddrs = selectedAddrs.includes(addr) ? selectedAddrs.filter(item => item !== addr) : [...selectedAddrs, addr];
 	}
 
-	async function toggleHost(enable: boolean) {
+	async function stop() {
 		if (busy) return;
-		if (!enable) {
-			busy = "stop";
-			try {
-				await commands.deviceLinkStopHostV1();
-				pairing = null;
-				showInfo(t("link.hostStoppedToast"));
-				await load();
-			} catch (error) {
-				showError(t("error.save"), error);
-			} finally {
-				busy = null;
-			}
-			return;
+		busy = "stop";
+		try {
+			await commands.deviceLinkStopHostV1();
+			pairing = null;
+			showInfo(t("link.hostStoppedToast"));
+			await load();
+		} catch (error) {
+			showError(t("error.save"), error);
+		} finally {
+			busy = null;
 		}
+	}
 
+	async function start(): Promise<boolean> {
+		if (busy) return false;
 		const bindAddrs = selectedAddrs.filter(addr => status?.interfaces.includes(addr) ?? true);
 		if (!bindAddrs.length) {
-			showError(t("error.save"), t("link.selectInterface"));
-			return;
+			showError(t("error.save"), t(status?.interfaces.length ? "link.selectInterface" : "link.noInterfaces"));
+			return false;
 		}
 		const port = Number(fixedPort);
 		const viewPort = Number(fixedViewPort);
 		if (!Number.isInteger(port) || !Number.isInteger(viewPort) || port < 1 || port > 65535 || viewPort < 1 || viewPort > 65535 || port === viewPort) {
 			showError(t("error.save"), t("link.invalidPort"));
-			return;
+			return false;
 		}
 
 		busy = "start";
@@ -258,15 +237,18 @@
 			});
 			showInfo(t("link.hostStarted"));
 			await load();
+			return true;
 		} catch (error) {
 			showError(t("error.save"), error);
+			return false;
 		} finally {
 			busy = null;
 		}
 	}
 
-	async function createPairing() {
-		if (busy) return;
+	/** A device can only be added while connections are allowed, so asking for one allows them. */
+	async function addDevice() {
+		if (busy || (!status?.running && !(await start()))) return;
 		busy = "pair";
 		try {
 			pairing = await commands.deviceLinkCreatePairingV1();
@@ -313,47 +295,6 @@
 		try {
 			await commands.deviceLinkRevokePeerV1(peer.peerId);
 			showInfo(t("link.peerRevoked", { name: peer.name }));
-			await load();
-		} catch (error) {
-			showError(t("error.save"), error);
-		} finally {
-			busy = null;
-		}
-	}
-
-	async function pairByQr(event: SubmitEvent) {
-		event.preventDefault();
-		if (busy || !qrUri.trim() || !clientName.trim()) return;
-		busy = "pairQr";
-		try {
-			await allowLocalNetwork(commands);
-			const host = await commands.deviceLinkPairQrV1(qrUri.trim(), clientName.trim());
-			qrUri = "";
-			showInfo(t("link.paired", { name: host.hostName }));
-			await load();
-		} catch (error) {
-			showError(t("error.save"), error);
-		} finally {
-			busy = null;
-		}
-	}
-
-	async function pairManually(event: SubmitEvent) {
-		event.preventDefault();
-		if (busy || !canPairManual) return;
-		busy = "pairManual";
-		try {
-			await allowLocalNetwork(commands);
-			const host = await commands.deviceLinkPairManualV1({
-				address: manualAddress.trim(),
-				port: Number(manualPort),
-				pairingId: manualPairingId.trim(),
-				code: manualCode.trim(),
-				clientName: clientName.trim(),
-			});
-			manualPairingId = "";
-			manualCode = "";
-			showInfo(t("link.paired", { name: host.hostName }));
 			await load();
 		} catch (error) {
 			showError(t("error.save"), error);
@@ -526,12 +467,6 @@
 </script>
 
 <Section title={t("settings.link")} lead={t("link.lead")}>
-	{#snippet actions()}
-		{#if !isRemote}
-			<Button disabled={busy !== null} onclick={() => load()}>{t("link.refresh")}</Button>
-		{/if}
-	{/snippet}
-
 	{#if isRemote && remoteInfo}
 		<section class="alert-card" aria-label={t("link.remote.activeTitle")}>
 			<div class="alert-head">
@@ -708,17 +643,41 @@
 					? t("link.hostRunning", { addrs: activeAddresses.join(", "), port: String(status.fixedPort) })
 					: t("link.hostStopped")}
 			>
-				<Switch label={t("link.hostToggle")} checked={status.running} disabled={busy !== null} onchange={toggleHost} />
+				<Switch label={t("link.hostToggle")} checked={status.running} disabled={busy !== null} onchange={on => void (on ? start() : stop())} />
 			</Row>
 
 			<Row label={t("link.addDevice")} help={t("link.addDeviceHelp")}>
-				<Button look="primary" disabled={!status.running || busy !== null} onclick={createPairing}>{t("link.addDevice")}</Button>
+				<Button look="primary" disabled={busy !== null} onclick={addDevice}>{t("link.addDevice")}</Button>
 			</Row>
 
 			{#if showFirewallHint}
 				<p class="notice warn" role="status">{t("link.firewallNotice")}</p>
 			{/if}
 
+			{#if status.peers.length}
+				<ul class="items" aria-label={t("link.peersTitle")}>
+					{#each status.peers as peer (peer.peerId)}
+						<li class="item">
+							<div class="info">
+								<div class="head">
+									<b>{peer.name}</b>
+									<span class="badge">{t(`link.kind.${peer.kind}`)}</span>
+									<span class="badge role">{t(`link.role.${peer.role}`)}</span>
+								</div>
+								<span class="sub">
+									{t("link.lastSeen", { time: formatTime(peer.lastSeenAtMs) })}
+									{#if peer.remoteIp}
+										· <code>{peer.remoteIp}</code>
+									{/if}
+								</span>
+							</div>
+							<Button look="danger" disabled={busy !== null} onclick={() => revokePeer(peer)}>{t("link.revoke")}</Button>
+						</li>
+					{/each}
+				</ul>
+			{/if}
+
+			<Fold title={t("link.advanced")}>
 			<div class="field">
 				{#if status.running}
 					<p>{t("link.stopToEdit")}</p>
@@ -748,7 +707,7 @@
 				</div>
 			</div>
 
-			<Row label={t("link.defaultRole")}>
+			<Row field label={t("link.defaultRole")} help={t("link.defaultRoleHelp")}>
 				<Select
 					label={t("link.defaultRole")}
 					value={defaultRole}
@@ -770,33 +729,7 @@
 			{/if}
 
 			<p class="tailscale">{t("link.tailscaleHint")}</p>
-		</Group>
-
-		<Group title={t("link.peersTitle")}>
-			{#if status.peers.length}
-				<ul class="items">
-					{#each status.peers as peer (peer.peerId)}
-						<li class="item">
-							<div class="info">
-								<div class="head">
-									<b>{peer.name}</b>
-									<span class="badge">{t(`link.kind.${peer.kind}`)}</span>
-									<span class="badge role">{t(`link.role.${peer.role}`)}</span>
-								</div>
-								<span class="sub">
-									{t("link.lastSeen", { time: formatTime(peer.lastSeenAtMs) })}
-									{#if peer.remoteIp}
-										· <code>{peer.remoteIp}</code>
-									{/if}
-								</span>
-							</div>
-							<Button look="danger" disabled={busy !== null} onclick={() => revokePeer(peer)}>{t("link.revoke")}</Button>
-						</li>
-					{/each}
-				</ul>
-			{:else}
-				<p class="empty">{t("link.noPeers")}</p>
-			{/if}
+			</Fold>
 		</Group>
 
 		{#if hostTransfers.length}
@@ -838,37 +771,6 @@
 		{/if}
 
 		<Group title={t("link.clientTitle")}>
-			<div class="field">
-				<TextField label={t("link.clientName")} bind:value={clientName} />
-			</div>
-
-			<form class="subform" onsubmit={pairByQr}>
-				<h4>{t("link.pairQrTitle")}</h4>
-				<TextField label={t("link.qrUriLabel")} placeholder={t("link.qrUriPlaceholder")} bind:value={qrUri} />
-				<div class="actions">
-					<Button look="primary" type="submit" disabled={!qrUri.trim() || !clientName.trim() || busy !== null}>{t("link.pairQrSubmit")}</Button>
-				</div>
-			</form>
-
-			<form class="subform" onsubmit={pairManually}>
-				<h4>{t("link.pairManualTitle")}</h4>
-				<div class="grid">
-					<TextField label={t("link.address")} placeholder={t("link.addressPlaceholder")} bind:value={manualAddress} />
-					<TextField label={t("link.port")} type="number" min="1" max="65535" bind:value={manualPort} />
-				</div>
-				<div class="grid">
-					<TextField label={t("link.pairingId")} bind:value={manualPairingId} />
-					<TextField label={t("link.spake2Code")} maxlength={6} inputmode="numeric" bind:value={manualCode} />
-				</div>
-				<div class="actions">
-					<Button type="submit" disabled={!canPairManual || busy !== null}>{t("link.pairManualSubmit")}</Button>
-				</div>
-			</form>
-
-			<LanDiscovery hosts={status.hosts} disabled={busy !== null} onapplied={() => load(true)} onfill={fillManual} />
-		</Group>
-
-		<Group title={t("link.hostsTitle")}>
 			{#if status.hosts.length}
 				<ul class="items">
 					{#each status.hosts as host (host.hostId)}
@@ -896,17 +798,14 @@
 									{busy === `connect:${host.hostId}` ? t("link.remote.connecting") : t("link.remote.connectChat")}
 								</Button>
 								<Button disabled={busy !== null} onclick={() => openTransfer(host)}>{t("link.transfer.open")}</Button>
-								<Button
-									disabled={busy !== null}
-									aria-expanded={editingHostId === host.hostId}
-									onclick={() => (editingHostId = editingHostId === host.hostId ? null : host.hostId)}
-								>
-									{t("link.editAddresses")}
-								</Button>
-								<Button disabled={pingingHostId !== null || busy !== null} onclick={() => pingHost(host)}>
-									{pingingHostId === host.hostId ? t("link.pinging") : t("link.ping")}
-								</Button>
-								<Button look="danger" disabled={busy !== null} onclick={() => forgetHost(host)}>{t("link.forget")}</Button>
+								<Menu
+									label={t("link.hostMenu", { name: host.hostName })}
+									items={[
+										{ label: t("link.ping"), icon: "refresh", disabled: pingingHostId !== null || busy !== null, run: () => void pingHost(host) },
+										{ label: t("link.editAddresses"), icon: "edit", disabled: busy !== null, run: () => void (editingHostId = host.hostId) },
+										{ label: t("link.forget"), icon: "trash", danger: true, separated: true, disabled: busy !== null, run: () => void forgetHost(host) },
+									]}
+								/>
 							</div>
 							{#if editingHostId === host.hostId}
 								<SavedHostAddresses {host} onsaved={hostAddressesSaved} oncancel={() => (editingHostId = null)} />
@@ -914,12 +813,15 @@
 						</li>
 					{/each}
 				</ul>
-			{:else}
-				<p class="empty">{t("link.noHosts")}</p>
 			{/if}
+			<Row label={t("link.connectNew")} help={t("link.connectNewHelp")}><Button disabled={busy !== null} onclick={() => (connecting = true)}>{t("link.connect")}</Button></Row>
 		</Group>
 	{/if}
 </Section>
+
+{#if connecting && status}
+	<ConnectDialog name={hostName} hosts={status.hosts} onchanged={() => load(true)} onclose={() => (connecting = false)} />
+{/if}
 
 {#if pairing && status}
 	<PairDialog
@@ -994,9 +896,6 @@
 		padding: var(--space-12) 0;
 		border-top: var(--stroke-thin) solid var(--color-line);
 	}
-	.field:first-child {
-		border-top: 0;
-	}
 	.interfaces {
 		display: flex;
 		flex-direction: column;
@@ -1040,18 +939,6 @@
 	.tailscale {
 		padding: var(--space-8) 0 var(--space-12);
 		border-top: var(--stroke-thin) solid var(--color-line);
-	}
-	.subform {
-		display: flex;
-		flex-direction: column;
-		gap: var(--space-10);
-		padding: var(--space-12) 0;
-		border-top: var(--stroke-thin) solid var(--color-line);
-	}
-	h4 {
-		margin: 0;
-		color: var(--color-text);
-		font: var(--text-body-medium);
 	}
 	.items {
 		display: flex;
@@ -1104,9 +991,6 @@
 	.badge.ok {
 		background-color: var(--color-accent-soft);
 		color: var(--color-accent-text);
-	}
-	.empty {
-		padding: var(--space-12) 0;
 	}
 	.confirm-check {
 		display: flex;

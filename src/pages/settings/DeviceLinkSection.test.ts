@@ -151,17 +151,35 @@ async function openDeviceLink(initialStatus: LinkStatus = makeStatus()) {
 	};
 }
 
+type Main = Awaited<ReturnType<typeof openDeviceLink>>["main"];
+async function openConnect(main: Main) {
+	await fireEvent.click(await main.findByRole("button", { name: "연결하기" }));
+	return within(await screen.findByRole("dialog", { name: "다른 기기에 연결" }));
+}
+async function fromMenu(main: Main, host: string, item: string) {
+	await fireEvent.click(await main.findByRole("button", { name: `${host} 메뉴` }));
+	await fireEvent.click(await screen.findByRole("menuitem", { name: item }));
+}
+
 describe("DeviceLinkSection & PairDialog", () => {
+	it("allows connections by itself when a device is added while they are off", async () => {
+		const { main, spies } = await openDeviceLink();
+		await fireEvent.click(await main.findByRole("button", { name: "기기 추가" }));
+		expect(await screen.findByRole("dialog", { name: "새 기기 추가" })).toBeInTheDocument();
+		expect(spies.startSpy).toHaveBeenCalledTimes(1);
+		expect(spies.createPairingSpy).toHaveBeenCalledTimes(1);
+	});
+
 	it("renders host status, starts and stops host with selected config, and shows 30s firewall notice", async () => {
 		vi.useFakeTimers({ shouldAdvanceTime: true });
 		const { main, spies } = await openDeviceLink();
 
-		expect(await main.findByLabelText("호스트 이름")).toHaveValue("My Desktop");
+		expect(await main.findByLabelText("이 기기 이름")).toHaveValue("My Desktop");
 		expect(main.getByText(/Tailscale HTTPS/)).toBeInTheDocument();
 
 		// Select second interface too & change role to manage
 		await fireEvent.click(main.getByLabelText("100.80.12.34"));
-		await fireEvent.change(main.getByRole("combobox", { name: "기본 허용 범위" }), { target: { value: "manage" } });
+		await fireEvent.change(main.getByRole("combobox", { name: "새 기기에 허용할 범위" }), { target: { value: "manage" } });
 
 		// Start host
 		const toggle = main.getByRole("switch", { name: "연결 허용" });
@@ -213,7 +231,7 @@ describe("DeviceLinkSection & PairDialog", () => {
 		expect(dialog.getByRole("note")).toHaveTextContent(/Tailscale HTTPS/);
 
 		// Manual SPAKE2 tab: 6-digit code, pairingId, host addresses, port, and NO certificate fingerprint UI
-		await fireEvent.click(dialog.getByRole("tab", { name: "수동 코드 (SPAKE2)" }));
+		await fireEvent.click(dialog.getByRole("tab", { name: "6자리 코드" }));
 		expect(dialog.getByTestId("spake2-code")).toHaveTextContent("482913");
 		expect(dialog.getByText("pair-0194-abcd")).toBeInTheDocument();
 		expect(dialog.getByText("192.168.0.12")).toBeInTheDocument();
@@ -236,14 +254,14 @@ describe("DeviceLinkSection & PairDialog", () => {
 		expect(dialog.queryByRole("img", { name: "기기 연결 QR 코드" })).toBeNull();
 		expect(dialog.getByText(/QR 코드로 담기에 너무 깁니다/)).toBeInTheDocument();
 		expect(dialog.getByText(qrUri)).toBeInTheDocument();
-		expect(dialog.getByRole("button", { name: "URI 복사" })).toBeEnabled();
+		expect(dialog.getByRole("button", { name: "링크 복사" })).toBeEnabled();
 
 		await fireEvent.click(dialog.getByRole("tab", { name: "브라우저" }));
 		expect(dialog.getByTestId("browser-code")).toHaveTextContent("730518");
 		expect(dialog.getByText(/QR 코드로 담기에 너무 깁니다/)).toBeInTheDocument();
 		expect(dialog.getByText(browserUrl)).toBeInTheDocument();
 
-		await fireEvent.click(dialog.getByRole("tab", { name: "수동 코드 (SPAKE2)" }));
+		await fireEvent.click(dialog.getByRole("tab", { name: "6자리 코드" }));
 		expect(dialog.getByTestId("spake2-code")).toHaveTextContent("482913");
 	});
 
@@ -318,26 +336,29 @@ describe("DeviceLinkSection & PairDialog", () => {
 		expect(main.getByText("iPad Safari")).toBeInTheDocument();
 	});
 
-	it("supports client QR URI pairing, manual SPAKE2 pairing, pinging, and forgetting saved hosts", async () => {
+	it("supports client QR URI pairing, 6-digit code pairing, pinging, and forgetting saved hosts", async () => {
 		const { main, spies } = await openDeviceLink();
 
-		// 1. Pair by QR URI
-		await fireEvent.input(await main.findByLabelText("페어링 URI"), {
+		// 1. Pair by link
+		let dialog = await openConnect(main);
+		await fireEvent.input(dialog.getByLabelText("연결 링크"), {
 			target: { value: "sandcastle-link://v1?hostName=Studio+PC&port=48210" },
 		});
-		await fireEvent.click(main.getByRole("button", { name: "QR URI로 페어링" }));
+		await fireEvent.click(dialog.getByRole("button", { name: "링크로 연결" }));
 
 		await waitFor(() =>
 			expect(spies.pairQrSpy).toHaveBeenCalledWith("sandcastle-link://v1?hostName=Studio+PC&port=48210", "My Desktop"),
 		);
 		expect(await main.findByText("Studio PC")).toBeInTheDocument();
+		await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
 
-		// 2. Pair manually via SPAKE2
-		await fireEvent.input(main.getByLabelText("호스트 주소 (IP)"), { target: { value: "192.168.0.99" } });
-		await fireEvent.input(main.getByLabelText("포트"), { target: { value: "48210" } });
-		await fireEvent.input(main.getByLabelText("페어링 ID"), { target: { value: "pair-9999" } });
-		await fireEvent.input(main.getByLabelText("6자리 SPAKE2 코드"), { target: { value: "123456" } });
-		await fireEvent.click(main.getByRole("button", { name: "수동 코드로 페어링" }));
+		// 2. Pair with the 6-digit code
+		dialog = await openConnect(main);
+		await fireEvent.input(dialog.getByLabelText("기기 주소 (IP)"), { target: { value: "192.168.0.99" } });
+		await fireEvent.input(dialog.getByLabelText("포트"), { target: { value: "48210" } });
+		await fireEvent.input(dialog.getByLabelText("페어링 ID"), { target: { value: "pair-9999" } });
+		await fireEvent.input(dialog.getByLabelText("6자리 코드"), { target: { value: "123456" } });
+		await fireEvent.click(dialog.getByText("코드로 연결"));
 
 		await waitFor(() =>
 			expect(spies.pairManualSpy).toHaveBeenCalledWith({
@@ -349,16 +370,15 @@ describe("DeviceLinkSection & PairDialog", () => {
 			}),
 		);
 		expect(await main.findByText("Bedroom PC")).toBeInTheDocument();
+		await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
 
-		// 3. Ping first saved host
-		const pingButtons = main.getAllByRole("button", { name: "연결 확인" });
-		await fireEvent.click(pingButtons[0]);
+		// 3. Ping the first saved host
+		await fromMenu(main, "Studio PC", "연결 확인");
 		await waitFor(() => expect(spies.pingHostSpy).toHaveBeenCalledWith("host-qr-1"));
 		expect(await main.findByText("Studio PC 응답 정상 (대화 전용)")).toBeInTheDocument();
 
-		// 4. Forget first saved host
-		const forgetButtons = main.getAllByRole("button", { name: "잊기" });
-		await fireEvent.click(forgetButtons[0]);
+		// 4. Forget it
+		await fromMenu(main, "Studio PC", "잊기");
 		await waitFor(() => expect(spies.forgetHostSpy).toHaveBeenCalledWith("host-qr-1"));
 		await waitFor(() => expect(main.queryByText("Studio PC")).toBeNull());
 		expect(main.getByText("Bedroom PC")).toBeInTheDocument();
@@ -399,7 +419,7 @@ describe("DeviceLinkSection & PairDialog", () => {
 			port: input.port ?? saved.port,
 		}));
 
-		await fireEvent.click(await main.findByRole("button", { name: "IP 주소 편집" }));
+		await fromMenu(main, "Studio PC", "IP 주소 편집");
 		const editor = within(main.getByRole("group", { name: "Studio PC 주소" }));
 		expect(editor.getByText("기본")).toBeInTheDocument();
 
@@ -440,10 +460,11 @@ describe("DeviceLinkSection & PairDialog", () => {
 		const update = vi.spyOn(transport.commands, "deviceLinkUpdateHostAddressesV1").mockResolvedValue({ ...saved, addresses: ["192.168.0.50", "192.168.0.77"] });
 		const probe = vi.spyOn(transport.commands, "deviceLinkProbeHostAddressV1").mockResolvedValue({ hostName: "Studio PC", role: "manage" } as never);
 
-		const discover = within(main.getByRole("region", { name: "같은 Wi-Fi에서 찾기" }));
+		const dialog = await openConnect(main);
+		const discover = within(dialog.getByRole("region", { name: "같은 Wi-Fi에서 찾기" }));
 		await fireEvent.click(discover.getByRole("button", { name: "찾기" }));
 		const studio = within((await discover.findByText("Studio PC")).closest("li")!);
-		expect(studio.getByText("저장된 호스트")).toBeInTheDocument();
+		expect(studio.getByText("연결한 적 있음")).toBeInTheDocument();
 		await fireEvent.click(studio.getByRole("button", { name: "이 IP 적용" }));
 		await waitFor(() =>
 			expect(update).toHaveBeenCalledWith({ hostId: "host-1", addresses: ["192.168.0.50", "192.168.0.77"], port: null }),
@@ -453,9 +474,9 @@ describe("DeviceLinkSection & PairDialog", () => {
 		await waitFor(() => expect(toasts.some(toast => toast.text.includes("고정된 보안 연결로 닿았습니다"))).toBe(true));
 
 		const living = within(discover.getByText("Living Room").closest("li")!);
-		await fireEvent.click(living.getByRole("button", { name: "수동 페어링에 채우기" }));
-		expect(main.getByLabelText("호스트 주소 (IP)")).toHaveValue("192.168.0.88");
-		expect(main.getAllByLabelText("포트")[0]).toHaveValue(48400);
+		await fireEvent.click(living.getByRole("button", { name: "이 기기에 연결" }));
+		expect(dialog.getByLabelText("기기 주소 (IP)")).toHaveValue("192.168.0.88");
+		expect(dialog.getByLabelText("포트")).toHaveValue(48400);
 	});
 
 	it("asks the pinned host at the suggested address and port first and saves nothing when it does not answer (P1-12)", async () => {
@@ -475,7 +496,8 @@ describe("DeviceLinkSection & PairDialog", () => {
 		const ping = vi.spyOn(transport.commands, "deviceLinkPingHostV1");
 		const probe = vi.spyOn(transport.commands, "deviceLinkProbeHostAddressV1").mockRejectedValue({ code: "LINK_UNREACHABLE", message: "", retryable: true });
 
-		const discover = within(main.getByRole("region", { name: "같은 Wi-Fi에서 찾기" }));
+		const dialog = await openConnect(main);
+		const discover = within(dialog.getByRole("region", { name: "같은 Wi-Fi에서 찾기" }));
 		await fireEvent.click(discover.getByRole("button", { name: "찾기" }));
 		const studio = within((await discover.findByText("Studio PC")).closest("li")!);
 		await fireEvent.click(studio.getByRole("button", { name: "이 IP 적용" }));
@@ -507,7 +529,8 @@ describe("DeviceLinkSection & PairDialog", () => {
 			return { hostName: "Studio PC", role: "manage" } as never;
 		});
 
-		const discover = within(main.getByRole("region", { name: "같은 Wi-Fi에서 찾기" }));
+		const dialog = await openConnect(main);
+		const discover = within(dialog.getByRole("region", { name: "같은 Wi-Fi에서 찾기" }));
 		await fireEvent.click(discover.getByRole("button", { name: "찾기" }));
 		const studio = within((await discover.findByText("Studio PC")).closest("li")!);
 		await fireEvent.click(studio.getByRole("button", { name: "이 IP 적용" }));
@@ -531,7 +554,8 @@ describe("DeviceLinkSection & PairDialog", () => {
 		const update = vi.spyOn(transport.commands, "deviceLinkUpdateHostAddressesV1");
 		const probe = vi.spyOn(transport.commands, "deviceLinkProbeHostAddressV1").mockResolvedValue({ hostName: "Studio PC", role: "manage" } as never);
 
-		const discover = within(main.getByRole("region", { name: "같은 Wi-Fi에서 찾기" }));
+		const dialog = await openConnect(main);
+		const discover = within(dialog.getByRole("region", { name: "같은 Wi-Fi에서 찾기" }));
 		await fireEvent.click(discover.getByRole("button", { name: "찾기" }));
 		const studio = within((await discover.findByText("Studio PC")).closest("li")!);
 		await fireEvent.click(studio.getByRole("button", { name: "이 IP 적용" }));

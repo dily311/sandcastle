@@ -14,7 +14,7 @@ async function until(ready: () => unknown, limit = 8000) {
 	await document.fonts.ready;
 	await new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)));
 }
-const pages = ["", "stories", "characters", "personas", "library", "world", "settings/general", "settings/theme", "settings/theme/gallery", "settings/providers", "settings/presets", "settings/budget", "settings/chat", "settings/status", "settings/quick", "settings/regex", "settings/cards", "settings/styles", "settings/phone", "settings/stickers", "settings/sync", "settings/data", "settings/data/trash"];
+const pages = ["", "stories", "characters", "personas", "library", "world", "settings/general", "settings/theme", "settings/theme/gallery", "settings/providers", "settings/presets", "settings/budget", "settings/chat", "settings/status", "settings/quick", "settings/regex", "settings/cards", "settings/styles", "settings/phone", "settings/stickers", "settings/sync", "settings/link", "settings/data", "settings/data/trash"];
 const listed = ["stories", "characters", "personas"];
 
 async function fill({ commands }: ReturnType<typeof createMockTransport>) {
@@ -147,7 +147,7 @@ async function run(): Promise<{ findings: Finding[]; starts: Record<string, numb
 		await wait(200);
 		[...document.querySelectorAll<HTMLElement>("[role=option]")].find(option => option.textContent?.trim() === name)?.click();
 	};
-	for (const name of ["비주얼 노벨", "라이브 스테이지", "장소 지도"]) {
+	for (const name of ["비주얼 노벨", "라이브 스테이지"]) {
 		await show(name);
 		await until(() => document.querySelector("[data-part=game]"));
 		await wait(500);
