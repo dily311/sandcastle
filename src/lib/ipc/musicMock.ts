@@ -27,6 +27,7 @@ type MusicCommands = Pick<
 	| "musicTrackUpdateV1"
 	| "musicTagsReadV1"
 	| "musicTrackArtV1"
+	| "musicTrackArtSetV1"
 	| "musicTrackRemoveV1"
 	| "musicPlaylistUpsertV1"
 	| "musicPlaylistRemoveV1"
@@ -61,7 +62,7 @@ export function createMusicMockHandlers(app: () => Pick<typeof commands, "appSet
 		if (!(await app().appSettingsGetV1()).music.allowYoutubeEmbed) throw fail("MUSIC_YT_CONSENT_REQUIRED");
 	};
 	function addTrack(source: Track["source"], title: string): Track {
-		const made: Track = { id: crypto.randomUUID(), title, artist: "", album: null, tags: [], source, available: true, addedAtMs: now() };
+		const made: Track = { id: crypto.randomUUID(), title, artist: "", album: null, art: null, tags: [], source, available: true, addedAtMs: now() };
 		library.tracks.push(made);
 		return structuredClone(made);
 	}
@@ -168,6 +169,12 @@ export function createMusicMockHandlers(app: () => Pick<typeof commands, "appSet
 			return structuredClone(library);
 		},
 		musicTrackArtV1: async trackId => (track(trackId), null),
+		musicTrackArtSetV1: async (trackId, art) => {
+			const found = track(trackId);
+			if (art && (art.x > 100 || art.y > 100 || art.zoom < 100 || art.zoom > 300 || (art.blobSha256 && !/^[0-9a-f]{64}$/.test(art.blobSha256)))) throw fail("VALIDATION_ERROR");
+			found.art = art && { ...art, blobSha256: art.blobSha256 ?? null };
+			return structuredClone(found);
+		},
 		musicTrackUpdateV1: async (trackId, title, artist, album, tags) => {
 			const found = track(trackId);
 			if (!text(title, 120) || !text(artist, 120, 0) || !text(album, 120, 0) || tags.length > 16 || !tags.every(tag => text(tag, 32))) throw fail("VALIDATION_ERROR");

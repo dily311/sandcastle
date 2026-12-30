@@ -1,5 +1,6 @@
 import { untrack } from "svelte";
 import type {
+	MusicArtV1 as Look,
 	MusicLibraryV1_Serialize as Library,
 	MusicSettingsV1_Serialize as Settings,
 	MusicTrackV1_Serialize as Track,
@@ -26,8 +27,8 @@ export interface PlayableItem {
 	source: { kind: "local"; trackId: string; fileName: string } | { kind: "youtube"; videoId: string; startSeconds: number | null };
 }
 /** What a picture of an album is asked for by. */
-export type ArtOf = { kind: "local"; trackId: string } | { kind: "youtube"; videoId: string };
-export const artOf = ({ id, source }: Track): ArtOf => (source.kind === "youtube" ? { kind: "youtube", videoId: source.videoId } : { kind: "local", trackId: id });
+export type ArtOf = ({ kind: "local"; trackId: string } | { kind: "youtube"; videoId: string }) & { look?: Look | null };
+export const artOf = ({ id, source, art }: Track): ArtOf => ({ ...(source.kind === "youtube" ? { kind: "youtube", videoId: source.videoId } : { kind: "local", trackId: id }), look: art });
 /** Who plays it, and where it is from. */
 export const creditsOf = ({ artist, album }: { artist: string; album: string | null }) => [artist, album].filter(Boolean).join(" · ");
 export interface YtBridgeInfo {
@@ -680,21 +681,26 @@ export function createMusic(deps: MusicDeps) {
 			readingTags = false;
 		}
 	}
-	const arts = new Map<string, Promise<string | null>>();
-	const MOST_ARTS = 300;
+	/** Pictures that were asked for, the small ones of lists and the few that were seen large. */
+	const arts = { small: new Map<string, Promise<string | null>>(), large: new Map<string, Promise<string | null>>() };
+	const MOST_ARTS = { small: 300, large: 12 };
 	/** The address of the picture of an album. YouTube is asked only where it may be shown. */
-	function art(of: ArtOf): Promise<string | null> {
-		if (of.kind === "youtube") return Promise.resolve(!browser && music().allowYoutubeEmbed ? `https://i.ytimg.com/vi/${encodeURIComponent(of.videoId)}/mqdefault.jpg` : null);
-		const known = arts.get(of.trackId);
+	function art(of: ArtOf, large = false): Promise<string | null> {
+		if (of.kind === "youtube") return Promise.resolve(!browser && music().allowYoutubeEmbed ? `https://i.ytimg.com/vi/${encodeURIComponent(of.videoId)}/${large ? "maxresdefault" : "mqdefault"}.jpg` : null);
+		const size = large ? "large" : "small";
+		const known = arts[size].get(of.trackId);
 		if (known) return known;
-		const asked = commands.musicTrackArtV1(of.trackId).then(
+		const asked = commands.musicTrackArtV1(of.trackId, large).then(
 			jpeg => jpeg && `data:image/jpeg;base64,${jpeg}`,
 			() => null,
 		);
-		arts.set(of.trackId, asked);
-		if (arts.size > MOST_ARTS) arts.delete(arts.keys().next().value!);
+		arts[size].set(of.trackId, asked);
+		if (arts[size].size > MOST_ARTS[size]) arts[size].delete(arts[size].keys().next().value!);
 		return asked;
 	}
+	const tracksByKey = $derived(new Map(library.tracks.map(track => [`track:${track.id}`, track])));
+	/** The track of the library that an item was made of. A story can name a video that is not kept there. */
+	const trackOf = (item: PlayableItem | null) => (item ? tracksByKey.get(item.key) : undefined);
 	/** Runs a change of the library, then reads it again. */
 	async function edit<T>(work: () => Promise<T>): Promise<T | null> {
 		try {
@@ -986,6 +992,13 @@ export function createMusic(deps: MusicDeps) {
 		addLocalFile: (path: string) => edit(() => commands.musicTrackAddLocalV1(path)),
 		addYoutube: (url: string, title: string | null = null) => edit(() => commands.musicTrackAddYoutubeV1(url, title)),
 		updateTrack: (trackId: string, title: string, artist: string, album: string, tags: string[]) => edit(() => commands.musicTrackUpdateV1(trackId, title, artist, album, tags)),
+		setArt: (trackId: string, look: Look | null) => edit(() => commands.musicTrackArtSetV1(trackId, look)),
+		trackOf,
+		/** Of what is in the library now, so that a changed picture is seen at once. */
+		pictureOf(item: PlayableItem | null): ArtOf | null {
+			const track = trackOf(item);
+			return track ? artOf(track) : (item?.source ?? null);
+		},
 		removeTrack: (trackId: string) => edit(() => commands.musicTrackRemoveV1(trackId)),
 		upsertPlaylist: (playlistId: string | null, name: string, trackIds: string[]) => edit(() => commands.musicPlaylistUpsertV1(playlistId, name, trackIds)),
 		removePlaylist: (playlistId: string) => edit(() => commands.musicPlaylistRemoveV1(playlistId)),

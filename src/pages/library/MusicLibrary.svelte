@@ -1,5 +1,6 @@
 <script lang="ts">
 	import type { MusicPlaylistV1 as Playlist, MusicTrackV1_Serialize as Track } from "$/lib/bindings";
+	import ArtEditor from "$/app/ArtEditor.svelte";
 	import { artOf, creditsOf } from "$/app/music.svelte";
 	import { MUSIC } from "$/app/router.svelte";
 	import { useApp } from "$/app/state.svelte";
@@ -60,9 +61,19 @@
 		if (asked) await music.upsertPlaylist(asked.playlist?.id ?? null, name, asked.playlist?.trackIds ?? asked.trackIds);
 	}
 	const addTo = (playlist: Playlist, trackId: string) => (playlist.trackIds.includes(trackId) ? null : music.upsertPlaylist(playlist.id, playlist.name, [...playlist.trackIds, trackId]));
+	let editor = $state<ArtEditor>();
+	let artMenu = $state<Menu>();
+	/** Whose picture was pressed with the right button. */
+	let pictured = $state.raw<Track | null>(null);
+	function onArt(e: MouseEvent, track: Track) {
+		e.preventDefault();
+		pictured = track;
+		artMenu?.openAt(e.clientX, e.clientY);
+	}
 	function trackMenu(track: Track): MenuItem[] {
 		return [
 			{ label: t("music.edit"), icon: "edit", run: () => edit(track) },
+			{ label: t("music.art"), icon: "image", items: editor?.items(track) ?? [] },
 			{
 				label: t("music.addToPlaylist"),
 				icon: "plus",
@@ -104,12 +115,11 @@
 			<ul class="sc-rows" aria-label={t("music.view.tracks")}>
 				{#each shown as track (track.id)}
 					<li class="line">
-						<AlbumArt of={artOf(track)} />
+						<div role="presentation" oncontextmenu={e => onArt(e, track)}><AlbumArt of={artOf(track)} /></div>
 						<div class="text">
 							<b>{track.title}</b>
 							{#if creditsOf(track) || track.tags.length}<small>{[creditsOf(track), ...track.tags.map(tag => `#${tag}`)].filter(Boolean).join(" · ")}</small>{/if}
 						</div>
-						{#if isYoutube(track)}<span class="badge"><Icon name="youtube" small />YouTube</span>{/if}
 						{#if !track.available}<span class="badge warn">{t("music.unavailable")}</span>{/if}
 						<IconButton icon="play" label={t("music.playOf", { title: track.title })} disabled={disguised || !track.available} onclick={() => music.playTrack(track.id, playable)} />
 						<Menu label={t("music.trackMenu", { title: track.title })} items={trackMenu(track)} />
@@ -172,6 +182,8 @@
 	{/if}
 </div>
 
+<ArtEditor bind:this={editor} />
+<Menu bind:this={artMenu} unseen label={t("music.artMenu")} items={pictured ? (editor?.items(pictured) ?? []) : []} />
 {#if editing}
 	<Dialog title={t("music.edit")} onclose={() => (editing = null)}>
 		<form class="direct" onsubmit={e => (e.preventDefault(), void saveEdit())}>

@@ -6,7 +6,9 @@ use std::{
     path::Path,
 };
 
-const SIDE: u32 = 320;
+/// The longest side of a picture in a list, and of the one that is seen large. Screens have up to three dots for a pixel.
+const SIDE: u32 = 128;
+const LARGE_SIDE: u32 = 1024;
 
 #[derive(Default)]
 pub struct Tags {
@@ -31,25 +33,29 @@ fn tags_in(file: impl Read + Seek) -> Option<Tags> {
     })
 }
 
-fn picture_in(file: impl Read + Seek) -> Option<Vec<u8>> {
+fn picture_in(file: impl Read + Seek, large: bool) -> Option<Vec<u8>> {
     let options = ParseOptions::new().read_properties(false);
     let read = Probe::new(BufReader::new(file)).options(options).guess_file_type().ok()?.read().ok()?;
     let all: Vec<_> = read.tags().iter().flat_map(|t| t.pictures()).collect();
     let front = all.iter().find(|p| p.pic_type() == PictureType::CoverFront).or(all.first())?;
-    small(front.data())
+    fitted(front.data(), if large { LARGE_SIDE } else { SIDE })
 }
 
 /// Pictures come from anywhere, so their size is checked before they are unpacked.
-fn small(bytes: &[u8]) -> Option<Vec<u8>> {
+fn fitted(bytes: &[u8], side: u32) -> Option<Vec<u8>> {
     let mut reader = image::ImageReader::new(std::io::Cursor::new(bytes)).with_guessed_format().ok()?;
     let mut limits = image::Limits::default();
     limits.max_image_width = Some(8_000);
     limits.max_image_height = Some(8_000);
     reader.limits(limits);
-    let picture = reader.decode().ok()?.thumbnail(SIDE, SIDE).into_rgb8();
-    let mut out = std::io::Cursor::new(Vec::new());
-    picture.write_to(&mut out, image::ImageFormat::Jpeg).ok()?;
-    Some(out.into_inner())
+    let mut picture = reader.decode().ok()?;
+    if picture.width().max(picture.height()) > side {
+        picture = picture.resize(side, side, image::imageops::FilterType::Lanczos3);
+    }
+    let mut out = Vec::new();
+    let encoder = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, 90);
+    picture.into_rgb8().write_with_encoder(encoder).ok()?;
+    Some(out)
 }
 
 #[cfg(not(target_os = "android"))]
@@ -58,9 +64,9 @@ pub fn tags(data: &Path, source: &StreamSource) -> Option<Tags> {
     tags_in(dir.open_file_read(name).ok()?)
 }
 #[cfg(not(target_os = "android"))]
-pub fn art(data: &Path, source: &StreamSource) -> Option<Vec<u8>> {
+pub fn art(data: &Path, source: &StreamSource, large: bool) -> Option<Vec<u8>> {
     let (dir, name) = crate::music_protocol::place(data, source).ok()?;
-    picture_in(dir.open_file_read(name).ok()?)
+    picture_in(dir.open_file_read(name).ok()?, large)
 }
 
 #[cfg(target_os = "android")]
@@ -68,8 +74,8 @@ pub fn tags(_: &Path, source: &StreamSource) -> Option<Tags> {
     tags_in(Saf::open(source)?)
 }
 #[cfg(target_os = "android")]
-pub fn art(_: &Path, source: &StreamSource) -> Option<Vec<u8>> {
-    picture_in(Saf::open(source)?)
+pub fn art(_: &Path, source: &StreamSource, large: bool) -> Option<Vec<u8>> {
+    picture_in(Saf::open(source)?, large)
 }
 /// A shared file of Android, read like any other.
 #[cfg(target_os = "android")]
@@ -148,11 +154,15 @@ pub(crate) mod tests {
             (tags.title.as_str(), tags.artist.as_str(), tags.album.as_str()),
             ("젖은 봉투", "연안 악단", "비 오는 밤")
         );
-        let jpeg = picture_in(Cursor::new(&file)).unwrap();
-        let shown = image::load_from_memory(&jpeg).unwrap();
-        assert_eq!((shown.width(), shown.height()), (SIDE, SIDE));
-        assert!(picture_in(Cursor::new(song(None))).is_none());
-        assert!(picture_in(Cursor::new(song(Some(b"no picture")))).is_none());
+        let side = |own: u32, large| {
+            let jpeg = picture_in(Cursor::new(song(Some(&png(own)))), large).unwrap();
+            image::load_from_memory(&jpeg).unwrap().width()
+        };
+        assert_eq!((side(1500, false), side(1500, true)), (SIDE, LARGE_SIDE));
+        // One that is smaller already is not blown up.
+        assert_eq!((side(90, false), side(900, true)), (90, 900));
+        assert!(picture_in(Cursor::new(song(None)), true).is_none());
+        assert!(picture_in(Cursor::new(song(Some(b"no picture"))), true).is_none());
         assert!(tags_in(Cursor::new(b"not music at all")).is_none());
     }
 }

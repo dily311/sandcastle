@@ -22,10 +22,27 @@
 	}
 
 	let measureNow = () => {};
-	/** Lies over the room that the open player keeps for it, and goes back to the corner when that closes. */
-	function follow(element: HTMLElement) {
+	const EDGE = 8;
+	const NUDGE = 16;
+	/** Lies over the room that the open player keeps for it. When that closes, it goes back to where the person put it, or to its corner. */
+	function place(element: HTMLElement) {
 		const { slot } = youtubePlace;
-		if (!slot) return;
+		const { dock: spot } = app.layout;
+		if (!slot) {
+			if (!spot) return;
+			const put = () => {
+				const { width, height } = element.getBoundingClientRect();
+				const within = (at: number, room: number) => `${Math.max(EDGE, Math.min(at, room - EDGE))}px`;
+				Object.assign(element.style, { left: within(spot.x, window.innerWidth - width), top: within(spot.y, window.innerHeight - height), right: "auto", bottom: "auto" });
+				untrack(measureNow);
+			};
+			put();
+			window.addEventListener("resize", put);
+			return () => {
+				window.removeEventListener("resize", put);
+				element.removeAttribute("style");
+			};
+		}
 		let last = "";
 		let frame = requestAnimationFrame(function step() {
 			frame = requestAnimationFrame(step);
@@ -45,6 +62,24 @@
 			cancelAnimationFrame(frame);
 			element.removeAttribute("style");
 		};
+	}
+
+	/** The line with the title carries it. */
+	function drag(start: PointerEvent & { currentTarget: HTMLElement }) {
+		if (start.button || (start.target as Element).closest("button")) return;
+		const handle = start.currentTarget;
+		const { left, top } = handle.parentElement!.getBoundingClientRect();
+		handle.setPointerCapture(start.pointerId);
+		const move = (e: PointerEvent) => app.layout.moveDock({ x: left + e.clientX - start.clientX, y: top + e.clientY - start.clientY });
+		handle.addEventListener("pointermove", move);
+		handle.addEventListener("lostpointercapture", () => handle.removeEventListener("pointermove", move), { once: true });
+	}
+	function nudge(e: KeyboardEvent & { currentTarget: HTMLElement }) {
+		const by = { ArrowLeft: [-NUDGE, 0], ArrowRight: [NUDGE, 0], ArrowUp: [0, -NUDGE], ArrowDown: [0, NUDGE] }[e.key];
+		if (!by || e.target !== e.currentTarget) return;
+		e.preventDefault();
+		const { left, top } = e.currentTarget.parentElement!.getBoundingClientRect();
+		app.layout.moveDock({ x: left + by[0], y: top + by[1] });
 	}
 
 	/** Only the actual player counts toward visibility, never the header. */
@@ -100,8 +135,10 @@
 </script>
 
 {#if shown}
-	<section class="dock" class:raised={!app.layout.narrow} class:aside={!app.layout.narrow && app.layout.open.left} class:placed={youtubePlace.slot} popover="manual" data-over aria-label={t("music.dock")} data-music-control {@attach dock} {@attach follow}>
-		{#if !youtubePlace.slot}<header>
+	<section class="dock" class:wide={!app.layout.narrow} class:placed={youtubePlace.slot} popover="manual" data-over aria-label={t("music.dock")} data-music-control {@attach dock} {@attach place}>
+		{#if !youtubePlace.slot}
+		<!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
+		<header role="group" aria-label={t("music.moveDock")} title={t("music.moveDock")} tabindex="0" onpointerdown={drag} onkeydown={nudge} ondblclick={() => app.layout.moveDock(null)}>
 			<b>{music.current?.title ?? t("music.dock")}</b>
 			{#if youtube}<IconButton icon="youtube" label={t("music.openExternal")} onclick={() => music.openYoutubeExternal(youtube.videoId, youtube.startSeconds)} />{/if}
 			<IconButton icon="close" label={t("music.closeDock")} onclick={() => music.closeYoutube()} />
@@ -141,12 +178,8 @@
 		box-shadow: var(--shadow-popover);
 		color: var(--color-text);
 	}
-	/* Over the name of the song and the field for writing. */
-	.raised {
-		bottom: calc(var(--height-button) + var(--space-48));
-	}
 	/* The sidebar has room under its menu, where it covers nothing. */
-	.aside {
+	.wide {
 		right: auto;
 		bottom: var(--space-10);
 		left: var(--space-10);
@@ -155,8 +188,11 @@
 		right: auto;
 		bottom: auto;
 		min-width: 0;
-		border-radius: var(--radius-control);
+		border-radius: 0 var(--radius-card) 0 0;
 		box-shadow: none;
+	}
+	:global(:root[data-size="small"]) .dock.placed {
+		border-radius: var(--radius-dialog) var(--radius-dialog) 0 0;
 	}
 	.placed :is(.screen, iframe) {
 		width: 100%;
@@ -169,6 +205,9 @@
 		gap: var(--space-2);
 		min-height: var(--height-pill);
 		padding: 0 var(--space-2) 0 var(--space-8);
+		cursor: move;
+		touch-action: none;
+		user-select: none;
 	}
 	header > :global(button) {
 		width: var(--height-control-small);

@@ -114,6 +114,9 @@
 		bind:this={panel}
 		{@attach place}
 		onkeydown={e => {
+			// A dialog that was opened from it closes by itself.
+			const over = (e.target as Element).closest("dialog");
+			if (over && e.currentTarget.contains(over)) return;
 			if (e.key === "Escape") {
 				e.preventDefault();
 				e.stopPropagation();

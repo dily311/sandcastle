@@ -156,7 +156,7 @@ fn peer_settings(mut settings: crate::app_settings::AppSettingsV1) -> Reply {
 #[test]
 fn music_policy_blocks_every_remote_command() {
     let commands: Vec<_> = link_core::policy::COMMANDS.iter().filter(|c| c.starts_with("music_")).collect();
-    assert_eq!(commands.len(), 28);
+    assert_eq!(commands.len(), 29);
     for cmd in commands {
         assert_eq!(classify_command(cmd), Some(CommandPolicy::LocalOnClient));
         for kind in [PeerKind::App, PeerKind::Browser] {

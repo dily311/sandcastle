@@ -181,12 +181,19 @@ pub async fn music_tags_read_v1(state: State<'_, AppState>) -> Result<MusicLibra
     run(&state, move |m| m.read_tags()).await
 }
 
-/// The album picture of a file as a small JPEG in base64, or nothing when it has none.
+/// The album picture of a file as a JPEG in base64, or nothing when it has none.
 #[tauri::command]
 #[specta::specta]
-pub async fn music_track_art_v1(state: State<'_, AppState>, track_id: String) -> Result<Option<String>, IpcErrorV1> {
+pub async fn music_track_art_v1(state: State<'_, AppState>, track_id: String, large: bool) -> Result<Option<String>, IpcErrorV1> {
     use base64::{engine::general_purpose::STANDARD, Engine};
-    run(&state, move |m| Ok(m.art(&track_id)?.map(|jpeg| STANDARD.encode(jpeg)))).await
+    run(&state, move |m| Ok(m.art(&track_id, large)?.map(|jpeg| STANDARD.encode(jpeg)))).await
+}
+
+/// Another picture for a track, or another part of its own. Nothing goes back to what the file has.
+#[tauri::command]
+#[specta::specta]
+pub async fn music_track_art_set_v1(state: State<'_, AppState>, track_id: String, art: Option<MusicArtV1>) -> Result<MusicTrackV1, IpcErrorV1> {
+    run(&state, move |m| m.set_art(&track_id, art)).await
 }
 
 #[tauri::command]

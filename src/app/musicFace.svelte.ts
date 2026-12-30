@@ -17,7 +17,6 @@ export function createMusicFace(app: AppState, storyId: () => string | undefined
 		if (credits) return credits;
 		if (asks) return t(music.statusKind === "yt_consent_required" ? "music.allowYoutube" : music.statusKind === "browser_external_only" ? "music.openExternal" : "music.play");
 		if (failed) return t(music.statusKind === "file_missing" ? "music.unavailable" : "music.retry");
-		if (current.source.kind === "youtube") return t("music.source.youtube");
 		return "";
 	});
 	const story = $derived(app.story(storyId() ?? ""));

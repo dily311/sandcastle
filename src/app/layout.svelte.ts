@@ -19,6 +19,12 @@ interface Saved {
 	width: Record<Side, number>;
 	/** Panels of the right column, in the order the person gave them. */
 	tabs: string[];
+	/** Where the person put the small video of YouTube. Null leaves it at its corner. */
+	dock: Spot | null;
+}
+export interface Spot {
+	x: number;
+	y: number;
 }
 
 /** Column sizes belong to this window, so they are not synced settings. */
@@ -36,6 +42,8 @@ export function createLayout() {
 	const open = $state({ left: saved.open?.left ?? true, right: saved.open?.right ?? true });
 	const width = $state({ left: clamp("left", saved.width?.left), right: clamp("right", saved.width?.right) });
 	let tabs = $state.raw<string[]>(Array.isArray(saved.tabs) ? saved.tabs : []);
+	const put = saved.dock;
+	let dock = $state.raw<Spot | null>(put && Number.isFinite(put.x) && Number.isFinite(put.y) ? { x: put.x, y: put.y } : null);
 	const query = window.matchMedia("(max-width: 900px)");
 	let narrow = $state(query.matches);
 	const onchange = () => (narrow = query.matches);
@@ -55,13 +63,20 @@ export function createLayout() {
 		}
 	};
 	viewport?.addEventListener("resize", fit);
-	const save = () => localStorage.setItem(KEY, JSON.stringify({ open, width, tabs }));
+	const save = () => localStorage.setItem(KEY, JSON.stringify({ open, width, tabs, dock }));
 
 	return {
 		open,
 		width,
 		get narrow() {
 			return narrow;
+		},
+		get dock() {
+			return dock;
+		},
+		moveDock(to: Spot | null) {
+			dock = to;
+			save();
 		},
 		get tabs() {
 			return tabs;

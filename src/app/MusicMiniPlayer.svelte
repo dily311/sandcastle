@@ -15,7 +15,7 @@
 </script>
 
 {#snippet words()}
-	<AlbumArt of={face.current?.source ?? null} />
+	<AlbumArt of={music.pictureOf(face.current)} />
 	<span class="meta">
 		<span class="title">{face.title}</span>
 		{#if face.subtitle}<span class="artist">{face.subtitle}</span>{/if}

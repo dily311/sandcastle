@@ -270,8 +270,10 @@ export const commands = {
 	musicTrackUpdateV1: (trackId: string, title: string, artist: string, album: string, tags: string[], options?: InvokeOptions) => __TAURI_INVOKE<MusicTrackV1_Serialize>("music_track_update_v1", { trackId, title, artist, album, tags }, options),
 	/**  Reads names and albums out of some of the files that were not asked yet. Asked again until none is left. */
 	musicTagsReadV1: (options?: InvokeOptions) => __TAURI_INVOKE<MusicLibraryV1_Serialize>("music_tags_read_v1", undefined, options),
-	/**  The album picture of a file as a small JPEG in base64, or nothing when it has none. */
-	musicTrackArtV1: (trackId: string, options?: InvokeOptions) => __TAURI_INVOKE<string | null>("music_track_art_v1", { trackId }, options),
+	/**  The album picture of a file as a JPEG in base64, or nothing when it has none. */
+	musicTrackArtV1: (trackId: string, large: boolean, options?: InvokeOptions) => __TAURI_INVOKE<string | null>("music_track_art_v1", { trackId, large }, options),
+	/**  Another picture for a track, or another part of its own. Nothing goes back to what the file has. */
+	musicTrackArtSetV1: (trackId: string, art: MusicArtV1_Deserialize | null, options?: InvokeOptions) => __TAURI_INVOKE<MusicTrackV1_Serialize>("music_track_art_set_v1", { trackId, art }, options),
 	musicTrackRemoveV1: (trackId: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("music_track_remove_v1", { trackId }, options),
 	musicPlaylistUpsertV1: (playlistId: string | null, name: string, trackIds: string[], options?: InvokeOptions) => __TAURI_INVOKE<MusicPlaylistV1>("music_playlist_upsert_v1", { playlistId, name, trackIds }, options),
 	musicPlaylistRemoveV1: (playlistId: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("music_playlist_remove_v1", { playlistId }, options),
@@ -2682,6 +2684,26 @@ export type ModelPriceV1_Serialize = {
 	long: LongModelPriceV1_Serialize | null,
 };
 
+export type MusicArtV1 = MusicArtV1_Serialize | MusicArtV1_Deserialize;
+
+export type MusicArtV1_Deserialize = {
+	/**  A picture that stands in place of the one in the file. */
+	blobSha256?: string | null,
+	/**  What of it is seen: the place in percent, and the size in percent of the one that just fills the frame. */
+	x: number,
+	y: number,
+	zoom: number,
+};
+
+export type MusicArtV1_Serialize = {
+	/**  A picture that stands in place of the one in the file. */
+	blobSha256: string | null,
+	/**  What of it is seen: the place in percent, and the size in percent of the one that just fills the frame. */
+	x: number,
+	y: number,
+	zoom: number,
+};
+
 export type MusicFolderKindV1 = "desktop_path" | "android_saf_tree";
 
 export type MusicFolderV1 = MusicFolderV1_Serialize | MusicFolderV1_Deserialize;
@@ -2776,6 +2798,8 @@ export type MusicTrackV1_Deserialize = {
 	artist: string,
 	/**  None until the file was asked for it. */
 	album?: string | null,
+	/**  How the person wants its picture. The file itself is never changed. */
+	art?: MusicArtV1_Deserialize | null,
 	tags: string[],
 	source: MusicSourceV1_Deserialize,
 	available: boolean,
@@ -2788,6 +2812,8 @@ export type MusicTrackV1_Serialize = {
 	artist: string,
 	/**  None until the file was asked for it. */
 	album: string | null,
+	/**  How the person wants its picture. The file itself is never changed. */
+	art: MusicArtV1_Serialize | null,
 	tags: string[],
 	source: MusicSourceV1_Serialize,
 	available: boolean,

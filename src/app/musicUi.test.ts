@@ -167,7 +167,7 @@ describe("음악 플레이어", () => {
 		const trigger = within(bar).getByRole("button", { name: "음악 플레이어: first" });
 		await fireEvent.click(trigger);
 		const player = within(await screen.findByRole("dialog", { name: "음악 플레이어: first" }));
-		expect(player.getByText("로컬")).toBeInTheDocument();
+		expect(player.queryByText("로컬")).toBeNull();
 		expect(within(player.getByRole("region", { name: "음악 플레이어" })).getByText("빗소리 모음")).toBeInTheDocument();
 		expect(player.getByRole("list")).toHaveTextContent("second");
 		await fireEvent.change(player.getByRole("slider", { name: "음량" }), { target: { value: "35" } });
@@ -281,6 +281,19 @@ describe("음악 플레이어", () => {
 		await waitFor(() => expect(dock.querySelector("header")).not.toBeNull());
 		expect(dock.getAttribute("style")).toBeNull();
 		expect(dock.querySelector("iframe")).toBe(frame);
+
+		// The line with the title carries it, and it stays where it was put.
+		vi.spyOn(dock, "getBoundingClientRect").mockReturnValue(new DOMRect(100, 100, 200, 228));
+		const title = within(dock).getByRole("group", { name: /^끌어서 옮기기/, hidden: true });
+		title.setPointerCapture = () => {};
+		await fireEvent.pointerDown(title, { button: 0, clientX: 110, clientY: 110 });
+		await fireEvent.pointerMove(title, { clientX: 310, clientY: 160 });
+		await fireEvent.lostPointerCapture(title);
+		await fireEvent.pointerMove(title, { clientX: 0, clientY: 0 });
+		expect(dock).toHaveStyle({ left: "300px", top: "150px" });
+		expect(JSON.parse(localStorage.getItem("sandcastle.layout")!).dock).toEqual({ x: 300, y: 150 });
+		await fireEvent.dblClick(title);
+		expect(dock.getAttribute("style")).toBeNull();
 	});
 });
 
@@ -296,6 +309,58 @@ describe("보관함의 음악", () => {
 		expect(await main.findAllByRole("button", { name: "노래 재생" })).toHaveLength(3);
 		const rows = within(main.getByRole("list", { name: "곡" })).getAllByRole("listitem");
 		await waitFor(() => expect(rows.map(row => row.querySelector("img")?.src)).toEqual([...files.slice(0, 2).map(({ id }) => `data:image/jpeg;base64,${btoa(id)}`), undefined]));
+	});
+
+	it("앨범 아트를 우클릭해 다른 이미지로 바꾸고, 보일 부분을 고르고, 원래대로 되돌린다", async () => {
+		const transport = createMockTransport();
+		const c = transport.commands;
+		const song = await c.musicTrackAddLocalV1("C:\\Music\\theme.mp3");
+		const { sha256 } = await c.blobPutV1({ mimeType: "image/png", dataB64: "iVBORw0KGgo=" });
+		await c.musicTrackArtSetV1(song.id, { blobSha256: sha256, x: 50, y: 50, zoom: 100 });
+		const file = vi.spyOn(c, "musicTrackArtV1").mockResolvedValue("QQ==");
+		URL.createObjectURL ??= () => "blob:picture";
+		vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:chosen");
+		const { main } = await open("#/library", transport);
+		await fireEvent.click(await main.findByRole("tab", { name: "음악" }));
+		const art = () => main.getByRole("list", { name: "곡" }).querySelector("img");
+		await waitFor(() => expect(art()?.src).toBe("blob:chosen"));
+		expect(file).not.toHaveBeenCalled();
+
+		await fireEvent.contextMenu(art()!);
+		const menu = within(await screen.findByRole("menu", { name: "앨범 아트 메뉴" }));
+		expect(menu.getAllByRole("menuitem").map(x => x.textContent?.trim())).toEqual(["이미지 교체…", "표시 위치 변경…", "원래 이미지로"]);
+		await fireEvent.click(menu.getByRole("menuitem", { name: "표시 위치 변경…" }));
+		const dialog = within(await screen.findByRole("dialog", { name: "앨범 아트 표시 위치" }));
+		await fireEvent.keyDown(dialog.getByRole("button", { name: "끌어서 위치 옮기기" }), { key: "ArrowRight" });
+		await fireEvent.change(dialog.getByRole("slider", { name: "크기" }), { target: { value: "150" } });
+		await fireEvent.click(dialog.getByRole("button", { name: "저장" }));
+		await waitFor(async () => expect((await c.musicLibraryGetV1()).tracks[0].art).toEqual({ blobSha256: sha256, x: 55, y: 50, zoom: 150 }));
+
+		await fireEvent.contextMenu(art()!);
+		await fireEvent.click(await screen.findByRole("menuitem", { name: "원래 이미지로" }));
+		await waitFor(() => expect(art()?.src).toBe("data:image/jpeg;base64,QQ=="));
+		expect(file).toHaveBeenCalledWith(song.id, false);
+	});
+
+	it("플레이어에서 재생목록을 고르면 그 목록을 틀고, 큰 앨범 아트는 큰 그림으로 묻는다", async () => {
+		const transport = createMockTransport();
+		const c = transport.commands;
+		const [one, two] = [await c.musicTrackAddLocalV1("C:\\Music\\one.mp3"), await c.musicTrackAddLocalV1("C:\\Music\\two.mp3")];
+		const list = await c.musicPlaylistUpsertV1(null, "전투", [two.id]);
+		const file = vi.spyOn(c, "musicTrackArtV1");
+		await open("#/library", transport);
+		const music = players[0];
+		await music.refresh();
+		await music.playTrack(one.id, [one.id, two.id]);
+		await fireEvent.click(within(await status()).getByRole("button", { name: "음악 플레이어: one" }));
+		const choice = await screen.findByRole("combobox", { name: "재생목록" });
+		expect(choice).toHaveDisplayValue("모든 곡");
+		expect(file).toHaveBeenCalledWith(one.id, true);
+		await fireEvent.change(choice, { target: { value: list.id } });
+		await waitFor(() => expect(music.current?.title).toBe("two"));
+		expect(screen.getByRole("combobox", { name: "재생목록" })).toHaveDisplayValue("전투");
+		await music.playTrack(one.id);
+		await waitFor(() => expect(screen.getByRole("combobox", { name: "재생목록" })).toHaveDisplayValue("지금 듣는 곡"));
 	});
 
 	it("위장 중에는 YouTube와 로컬 곡의 재생 버튼이 꺼진다", async () => {

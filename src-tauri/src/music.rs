@@ -79,6 +79,23 @@ pub enum MusicSourceV1 {
     },
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct MusicArtV1 {
+    /// A picture that stands in place of the one in the file.
+    pub blob_sha256: Option<String>,
+    /// What of it is seen: the place in percent, and the size in percent of the one that just fills the frame.
+    pub x: u8,
+    pub y: u8,
+    pub zoom: u16,
+}
+impl MusicArtV1 {
+    fn valid(&self) -> bool {
+        let hash = |s: &String| s.len() == 64 && s.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'));
+        self.blob_sha256.as_ref().is_none_or(hash) && self.x <= 100 && self.y <= 100 && (100..=300).contains(&self.zoom)
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct MusicTrackV1 {
@@ -88,6 +105,9 @@ pub struct MusicTrackV1 {
     /// None until the file was asked for it.
     #[serde(default)]
     pub album: Option<String>,
+    /// How the person wants its picture. The file itself is never changed.
+    #[serde(default)]
+    pub art: Option<MusicArtV1>,
     pub tags: Vec<String>,
     pub source: MusicSourceV1,
     pub available: bool,
@@ -372,6 +392,7 @@ fn new_track(source: MusicSourceV1) -> MusicTrackV1 {
         title: title(name.rsplit_once('.').map_or(name, |p| p.0)),
         artist: String::new(),
         album: None,
+        art: None,
         tags: vec![],
         source,
         available: true,
@@ -411,6 +432,7 @@ impl MusicLibraryV1 {
                 || t.artist.chars().count() > 120
                 || t.artist.chars().any(char::is_control)
                 || t.album.as_ref().is_some_and(|a| a.chars().count() > 120 || a.chars().any(char::is_control))
+                || t.art.as_ref().is_some_and(|a| !a.valid())
                 || t.tags.len() > 16
                 || t.tags.iter().any(|s| !text(s, 32))
             {
@@ -645,11 +667,13 @@ impl MusicService {
             Ok(lib.clone())
         })
     }
-    /// The picture of the album, small enough for a list.
-    pub fn art(&self, track: &str) -> Result<Option<Vec<u8>>> {
+    /// The picture of the album, as large as it is shown.
+    pub fn art(&self, track: &str, large: bool) -> Result<Option<Vec<u8>>> {
         let lib = self.get()?;
         let t = lib.tracks.iter().find(|t| t.id == track).ok_or(MISSING)?;
-        Ok(t.source.name().and_then(|_| crate::music_tags::art(&self.data_dir, &Self::source_of(&lib, t))))
+        Ok(t.source
+            .name()
+            .and_then(|_| crate::music_tags::art(&self.data_dir, &Self::source_of(&lib, t), large)))
     }
     pub fn stream(&self, key: &str) -> Option<StreamSource> {
         let state = lock(&self.library);
@@ -727,6 +751,13 @@ impl MusicService {
             t.artist = artist;
             t.album = Some(album);
             t.tags = tags;
+            Ok(t.clone())
+        })
+    }
+    pub fn set_art(&self, track: &str, art: Option<MusicArtV1>) -> Result<MusicTrackV1> {
+        self.change(|lib| {
+            let t = lib.tracks.iter_mut().find(|t| t.id == track).ok_or(MISSING)?;
+            t.art = art;
             Ok(t.clone())
         })
     }
@@ -1114,8 +1145,20 @@ mod tests {
         assert_eq!((two.title.as_str(), two.album.as_deref()), ("mine", Some("")));
         assert_eq!((three.title.as_str(), three.album.as_deref()), ("three", Some("")));
         // A picture that only lies in the same folder may be of another album.
-        assert!(m.art(&one.id).unwrap().is_none());
-        assert_eq!(m.art("missing").unwrap_err(), "MUSIC_NOT_FOUND");
+        assert!(m.art(&one.id, false).unwrap().is_none());
+        assert_eq!(m.art("missing", true).unwrap_err(), "MUSIC_NOT_FOUND");
+        let look = |x, zoom| MusicArtV1 {
+            blob_sha256: Some("a".repeat(64)),
+            x,
+            y: 50,
+            zoom,
+        };
+        assert_eq!(m.set_art(&one.id, Some(look(20, 150))).unwrap().art, Some(look(20, 150)));
+        assert!(m.set_art(&one.id, Some(look(101, 150))).is_err() && m.set_art(&one.id, Some(look(0, 99))).is_err());
+        // It outlives a new look into the folder.
+        m.rescan(&folder.id).unwrap();
+        assert_eq!(track("one.mp3").art, Some(look(20, 150)));
+        assert!(m.set_art(&one.id, None).unwrap().art.is_none());
     }
     #[test]
     fn limits_are_transactional() {
