@@ -9,6 +9,7 @@
 	import LeftSidebar from "./LeftSidebar.svelte";
 	import MusicMiniPlayer from "./MusicMiniPlayer.svelte";
 	import MusicStatus from "./MusicStatus.svelte";
+	import { type Action, pressed } from "./keys.svelte";
 	import { limits, textScale } from "./layout.svelte";
 	import { themeIdOf } from "./people";
 	import RemoteBanner from "./RemoteBanner.svelte";
@@ -76,6 +77,21 @@
 		e.preventDefault();
 		layout.resize(side, layout.width[side] + (side === "left" ? step : -step));
 	}
+	/** What the keys do. The settings and other windows over the page are left as they are. */
+	const over = () => document.querySelector("dialog[open]") !== null;
+	const run: Record<Action, () => void> = {
+		search: () => app.search(story?.id),
+		newStory: () => over() || app.newStory(),
+		settings: () => router.settings || router.go({ page: "settings", tab: layout.narrow ? undefined : router.lastSettings }),
+		home: () => over() || router.go({ page: "home" }),
+		back: () => history.back(),
+		forward: () => history.forward(),
+		left: () => over() || toggle("left"),
+		right: () => over() || (story && toggle("right")),
+		play: () => app.music.toggle(),
+		previousTrack: () => void app.music.previous(),
+		nextTrack: () => void app.music.next(),
+	};
 	const focusInside = (drawer: HTMLElement) => {
 		// Not while a finger is still pulling it out.
 		if (!layout.narrow || !router.drawer) return;
@@ -90,14 +106,11 @@
 	ondrop={refuse}
 	onkeydown={e => {
 		if (e.key === "Escape" && router.drawer) router.closeDrawer();
-		if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
-			e.preventDefault();
-			app.search(story?.id);
-		}
-		if ((e.ctrlKey || e.metaKey) && e.key === "," && !router.settings) {
-			e.preventDefault();
-			router.go({ page: "settings", tab: layout.narrow ? undefined : router.lastSettings });
-		}
+		const now = pressed(e);
+		const action = now && !e.defaultPrevented && app.keys.at(now);
+		if (!action) return;
+		e.preventDefault();
+		run[action]();
 	}}
 />
 

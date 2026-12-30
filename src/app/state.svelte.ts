@@ -22,6 +22,7 @@ import { createFonts } from "./fonts";
 import { createLibrary } from "./library.svelte";
 import { createFrame } from "./frame.svelte";
 import { createGameLocal } from "./game.svelte";
+import { createKeys } from "./keys.svelte";
 import { createLayout } from "./layout.svelte";
 import { assetsOf, dailyId, hiddenContactsOf, phoneProfileOf, type PhoneLook, type PhoneProfile, phoneLookOf, castOrderOf, CAUGHT_UP, fillNames, generationOf, greetingsOf, hostIdOf, hostTieOf, isDaily, isFromDaily, isSeen, isCopy, parse, tellingOf, type View } from "./people";
 import { createImports } from "./imports.svelte";
@@ -106,6 +107,7 @@ export function createApp(transport: TaskTransport) {
 	if (initialVisibilityEpoch) tasks.advanceVisibilityEpoch(initialVisibilityEpoch);
 	const router = createRouter();
 	const layout = createLayout();
+	const keys = createKeys();
 	const frame = createFrame(transport.window);
 	const providers = createProviders(commands);
 	const pictures = createPictures(commands, () => personaEpoch);
@@ -403,6 +405,7 @@ export function createApp(transport: TaskTransport) {
 		tasks,
 		router,
 		layout,
+		keys,
 		frame,
 		providers,
 		pictures,

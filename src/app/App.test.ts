@@ -1158,7 +1158,7 @@ describe("앱 뼈대", () => {
 		vi.spyOn(transport.commands, "storySearchGlobalV1").mockImplementation(async ({ query }) => (query === "bookstore" ? [{ storyId: "story-root", storyTitle: "Bookstore Saturday", event: events[0] }] : []));
 		render(App, { transport });
 		await nav();
-		await fireEvent.keyDown(window, { key: "k", ctrlKey: true });
+		await fireEvent.keyDown(window, { key: "k", code: "KeyK", ctrlKey: true });
 		const ask = within(await screen.findByRole("dialog", { name: "통합검색" }));
 		await fireEvent.input(ask.getByRole("searchbox"), { target: { value: "없는 말" } });
 		expect(await ask.findByText("검색 결과가 없습니다.")).toBeInTheDocument();
@@ -1167,6 +1167,43 @@ describe("앱 뼈대", () => {
 		await fireEvent.click(await within(await ask.findByRole("list", { name: "검색된 메시지" })).findByRole("button"));
 		const main = within(screen.getByRole("main"));
 		await waitFor(() => expect(main.getByText(/meet at the bookstore/).closest("[data-seq]")).toHaveClass("marked"));
+	});
+
+	it("설정에서 단축키를 새 키로 바꾸고, 겹치면 옮겨 오고, 지우고, 처음대로 되돌린다", async () => {
+		history.replaceState(null, "", "#/settings/keys");
+		render(App, { transport: createMockTransport() });
+		const page = within(await screen.findByRole("dialog", { name: "설정" }));
+		const key = (name: string) => page.getByRole("button", { name: new RegExp(`^${name}: .*바꾸기$`) });
+		const give = async (name: string, press: object) => {
+			await fireEvent.click(key(name));
+			await fireEvent.keyDown(key(name), press);
+		};
+		expect(await page.findByRole("button", { name: "통합검색: Ctrl + K, 바꾸기" })).toBeInTheDocument();
+		// Letters alone are for writing, and Escape leaves everything as it was, the settings too.
+		await give("통합검색", { key: "ㅔ", code: "KeyP" });
+		expect(page.getByRole("status")).toHaveTextContent(/^P.* 글을 쓸 때/);
+		await fireEvent.keyDown(key("통합검색"), { key: "Escape", code: "Escape" });
+		expect(key("통합검색")).toHaveAccessibleName("통합검색: Ctrl + K, 바꾸기");
+		await give("통합검색", { key: "ㅔ", code: "KeyP", ctrlKey: true, shiftKey: true });
+		expect(key("통합검색")).toHaveAccessibleName("통합검색: Ctrl + Shift + P, 바꾸기");
+		await give("재생/일시정지", { key: ",", code: "Comma", ctrlKey: true });
+		expect(page.getByRole("status")).toHaveTextContent("설정 열기");
+		expect(key("설정 열기")).toHaveAccessibleName("설정 열기: 없음, 바꾸기");
+		await fireEvent.click(page.getByRole("button", { name: "홈으로 단축키 지우기" }));
+		expect(JSON.parse(localStorage.getItem("sandcastle.keys")!)).toEqual({ search: "Ctrl+Shift+KeyP", settings: null, play: "Ctrl+Comma", home: null });
+
+		await fireEvent.click(page.getByRole("button", { name: "설정 닫기" }));
+		await fireEvent.keyDown(window, { key: "k", code: "KeyK", ctrlKey: true });
+		expect(screen.queryByRole("dialog", { name: "통합검색" })).toBeNull();
+		await fireEvent.keyDown(window, { key: "P", code: "KeyP", ctrlKey: true, shiftKey: true });
+		expect(await screen.findByRole("dialog", { name: "통합검색" })).toBeInTheDocument();
+		cleanup();
+
+		history.replaceState(null, "", "#/settings/keys");
+		render(App, { transport: createMockTransport() });
+		await fireEvent.click(await screen.findByRole("button", { name: "처음대로" }));
+		expect(screen.getByRole("button", { name: "통합검색: Ctrl + K, 바꾸기" })).toBeInTheDocument();
+		expect(screen.getByRole("button", { name: "처음대로" })).toBeDisabled();
 	});
 
 	it("통합검색은 비어 있으면 최근 대화를 보이고, 어디를 찾을지 고르고, 화살표와 Enter로 연다", async () => {
@@ -2174,13 +2211,16 @@ describe("앱 뼈대", () => {
 			});
 			await fireEvent.click(side.getByRole("radio", { name: "이야기" }));
 			await press(/크게 보기/);
-			await press("챕터 배너로 설정", screen as never);
+			await fireEvent.contextMenu(await screen.findByRole("button", { name: "확대" }));
+			await fireEvent.click(await screen.findByRole("menuitem", { name: "챕터 배너로 설정" }));
+			await fireEvent.click(within(screen.getByRole("button", { name: "확대" }).closest("dialog")!).getByRole("button", { name: "닫기" }));
 			await waitFor(async () => expect(Object.keys((await meta()).chapters.banners)).toEqual(["0"]));
 			await fireEvent.click(side.getByRole("tab", { name: "목차" }));
 			expect(await within(await side.findByRole("region", { name: "시작" })).findByRole("img")).toBeInTheDocument();
 			await fireEvent.click(side.getByRole("tab", { name: "이미지" }));
 			await press(/크게 보기/);
-			await press("이 장면으로 이동", screen as never);
+			await fireEvent.contextMenu(await screen.findByRole("button", { name: "확대" }));
+			await fireEvent.click(await screen.findByRole("menuitem", { name: "이 장면으로 이동" }));
 			await waitFor(() => expect(main.getByText("그림이야").closest("[data-seq]")).toHaveClass("marked"));
 			expect(transport).toBeDefined();
 		});
@@ -2502,7 +2542,10 @@ describe("앱 뼈대", () => {
 		expect(within(await screen.findByRole("list", { name: "Yuna" })).getAllByRole("listitem")).toHaveLength(1);
 		// One that someone wears is deleted together with its place there.
 		await fireEvent.click(screen.getByRole("button", { name: /^Yuna.*(크게|열기|보기)/ }));
-		await fireEvent.click(within(await screen.findByRole("dialog", { name: "Yuna" })).getByRole("button", { name: "삭제" }));
+		const viewer = within(await screen.findByRole("dialog", { name: "Yuna" }));
+		expect(viewer.queryByRole("button", { name: "삭제" })).toBeNull();
+		await fireEvent.click(viewer.getByRole("button", { name: "이미지 메뉴" }));
+		await fireEvent.click(await screen.findByRole("menuitem", { name: "삭제" }));
 		const sure = within(await screen.findByRole("dialog", { name: "이미지를 삭제할까요?" }));
 		expect(sure.getByText(/^Yuna에서 쓰고 있습니다/)).toBeInTheDocument();
 		await fireEvent.click(sure.getByRole("button", { name: "삭제" }));
