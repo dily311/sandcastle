@@ -45,10 +45,10 @@
 			<Row label={t("budget.month")}>{dollars(budget.monthlySpentMicrousd, language())}</Row>
 		</Group>
 		<Group title={t("budget.limits")}>
-			<Row label={t("budget.daily")} help={t("budget.limitHelp")}>
+			<Row field label={t("budget.daily")} help={t("budget.limitHelp")}>
 				<TextField bare label={t("budget.daily")} inputmode="decimal" placeholder={t("budget.none")} bind:value={daily} onchange={save} />
 			</Row>
-			<Row label={t("budget.monthly")}>
+			<Row field label={t("budget.monthly")}>
 				<TextField bare label={t("budget.monthly")} inputmode="decimal" placeholder={t("budget.none")} bind:value={monthly} onchange={save} />
 			</Row>
 		</Group>

@@ -325,6 +325,28 @@ describe("앱 뼈대", () => {
 			expect((await transport.commands.providerListProfilesV1())[0].maxContextTokens).toBe(32_000);
 		});
 
+		it("키는 열쇠를 눌러야 넣을 수 있고, 이름은 한 번만 나온다", async () => {
+			const transport = createMockTransport();
+			const profile = await transport.commands.providerUpsertProfileV1({ name: "OpenRouter", providerKind: "openai", baseUrl: "https://openrouter.ai/api/v1", defaultModel: "mock/offered", maxContextTokens: 32000, maxOutputTokens: 1000, enabled: true });
+			await transport.commands.appSettingsSetV1({ defaultProfileId: profile.id });
+			history.replaceState(null, "", "#/settings/providers");
+			render(App, { transport });
+			await screen.findByRole("button", { name: "OpenRouter 열기" });
+			const main = within(screen.getByRole("main"));
+			expect(await main.findByText("기본")).toBeInTheDocument();
+			expect(main.getByText("mock/offered")).toBeInTheDocument();
+			await fireEvent.click(main.getByRole("button", { name: "OpenRouter 열기" }));
+			await main.findByRole("heading", { level: 2, name: "OpenRouter" });
+			expect(main.getAllByText("OpenRouter")).toHaveLength(1);
+			expect(screen.queryByLabelText("새 키")).toBeNull();
+			await fireEvent.click(await main.findByRole("button", { name: "API 키 관리" }));
+			const dialog = within(await screen.findByRole("dialog", { name: "API 키" }));
+			await fireEvent.input(dialog.getByLabelText("새 키"), { target: { value: "sk-new" } });
+			await fireEvent.click(dialog.getByRole("button", { name: "저장" }));
+			await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+			expect((await transport.commands.providerListProfilesV1()).find(p => p.id === profile.id)?.hasSecret).toBe(true);
+		});
+
 		it("키가 틀리면 이유를 보여 주고 아무것도 남기지 않는다", async () => {
 			const transport = createMockTransport();
 			vi.spyOn(transport.commands, "providerModelCatalogV1").mockRejectedValue({ code: "PROVIDER_HTTP_ERROR", message: "PROVIDER_HTTP_ERROR", retryable: false });
@@ -1148,11 +1170,14 @@ describe("앱 뼈대", () => {
 		await fireEvent.click(screen.getAllByRole("option")[1]);
 		await waitFor(async () => expect((await saved()).enabled).toBe(true));
 		expect((await saved()).profileId).toBeTruthy();
-		expect(await screen.findByRole("textbox", { name: "번역 모델" })).toBeInTheDocument();
+		await fireEvent.click(await screen.findByRole("button", { name: "번역 모델: 공급자 기본 (fake-v1)" }));
+		await fireEvent.click(await screen.findByRole("option", { name: /^fake-v1/ }));
+		await waitFor(async () => expect((await saved()).model).toBe("fake-v1"));
+		expect(screen.queryByRole("textbox", { name: "번역 모델" })).toBeNull();
 		await fireEvent.click(screen.getByRole("button", { name: /^번역: / }));
 		await fireEvent.click(screen.getByRole("option", { name: "사용 안 함" }));
 		await waitFor(async () => expect((await saved()).enabled).toBe(false));
-		expect(screen.queryByRole("textbox", { name: "번역 모델" })).toBeNull();
+		expect(screen.queryByRole("button", { name: /^번역 모델: / })).toBeNull();
 	});
 
 	it("상태창은 윗줄, 스티커, 인라인 가운데 고른 곳에 보이고, 끄면 어디에도 없다", async () => {
@@ -1512,9 +1537,9 @@ describe("앱 뼈대", () => {
 				patch => new Promise(resolve => (release = () => resolve(originalSet(patch)))),
 			);
 			render(App, { transport });
-			expect(await screen.findByRole("textbox", { name: "모델" })).toBeInTheDocument();
+			expect(await screen.findByRole("button", { name: "모델: 공급자 기본 (small-1)" })).toBeInTheDocument();
 			await choose(/사용 안 함/);
-			expect(screen.queryByRole("textbox", { name: "모델" })).toBeNull();
+			expect(screen.queryByRole("button", { name: /^모델: / })).toBeNull();
 			release();
 			await waitFor(async () => expect(await saved()).toBeNull());
 		});
@@ -2058,21 +2083,26 @@ describe("앱 뼈대", () => {
 		await waitFor(() => expect(draw).toHaveBeenCalledWith({ prompt: "a lighthouse in fog, soft light", storyId: "story-root", afterSeq: "1", expectedVisibilityEpoch: "1", expectedRestoreGeneration: "1" }));
 	});
 
-	it("유틸 프롬프트를 고치고, 비우면 기본값으로 돌아온다", async () => {
+	it("유틸 프롬프트를 새 창에서 고치고, 기본값으로 되돌린다", async () => {
 		history.replaceState(null, "", "#/settings/chat");
 		const transport = createMockTransport();
 		render(App, { transport });
 		const first = (await transport.commands.appSettingsGetV1()).utilityPrompts.ghostwrite;
-		await screen.findByText("대필");
-		const field = screen.getByRole("textbox", { name: "대필", hidden: true });
-		expect(field.closest("details")).not.toHaveAttribute("open");
-		await fireEvent.input(field, { target: { value: "Write one short line." } });
-		await fireEvent.change(field);
-		await waitFor(async () => expect((await transport.commands.appSettingsGetV1()).utilityPrompts.ghostwrite).toBe("Write one short line."));
-		await fireEvent.input(field, { target: { value: "" } });
-		await fireEvent.change(field);
-		await waitFor(() => expect(field).toHaveValue(first));
-		await waitFor(async () => expect((await transport.commands.appSettingsGetV1()).utilityPrompts.ghostwrite).toBe(first));
+		const saved = async () => (await transport.commands.appSettingsGetV1()).utilityPrompts.ghostwrite;
+		const open = async () => {
+			await fireEvent.click(await screen.findByRole("button", { name: "대필 변경" }));
+			return within(await screen.findByRole("dialog", { name: "대필" }));
+		};
+		expect(screen.queryByRole("textbox", { name: "대필" })).toBeNull();
+		let dialog = await open();
+		await fireEvent.input(dialog.getByRole("textbox"), { target: { value: "Write one short line." } });
+		await fireEvent.click(dialog.getByRole("button", { name: "완료" }));
+		await waitFor(async () => expect(await saved()).toBe("Write one short line."));
+		dialog = await open();
+		expect(dialog.getByRole("textbox")).toHaveValue("Write one short line.");
+		await fireEvent.click(dialog.getByRole("button", { name: "기본값으로" }));
+		await waitFor(() => expect(dialog.getByRole("textbox")).toHaveValue(first));
+		expect(await saved()).toBe(first);
 	});
 
 	it("답변 아래에 쓴 모델과 걸린 시간이 보이고, 내 글과 일코 모드에는 보이지 않는다", async () => {
@@ -2176,14 +2206,16 @@ describe("앱 뼈대", () => {
 			await transport.commands.appSettingsSetV1({ utilityPrompts: { call: "mine" } });
 			history.replaceState(null, "", "#/settings/phone");
 			render(App, { transport });
-			expect(await screen.findByRole("textbox", { name: "전화 통화", hidden: true })).toHaveValue("mine");
-			expect(screen.queryByRole("textbox", { name: "대필", hidden: true })).toBeNull();
+			await fireEvent.click(await screen.findByRole("button", { name: "전화 통화 변경" }));
+			expect(await screen.findByRole("textbox", { name: "전화 통화" })).toHaveValue("mine");
+			await fireEvent.click(screen.getByRole("button", { name: "완료" }));
+			expect(screen.queryByRole("button", { name: "대필 변경" })).toBeNull();
 			const list = within(screen.getByRole("navigation", { name: "설정 목록" }));
 			for (const name of ["대화", "폰", "프리셋"]) expect(list.getByRole("link", { name })).toBeInTheDocument();
 			for (const name of ["알림", "메모리", "그림체", "번역", "음성", "이미지", "상태창", "빠른 답장", "정규식"]) expect(list.queryByRole("link", { name })).toBeNull();
 			await setting("대화");
 			for (const name of ["번역", "음성", "이미지 생성"]) expect(await screen.findByRole("button", { name: `${name}: 사용 안 함` })).toBeInTheDocument();
-			expect(await screen.findByRole("textbox", { name: "대필", hidden: true })).toBeInTheDocument();
+			expect(await screen.findByRole("button", { name: "대필 변경" })).toBeInTheDocument();
 			for (const name of ["상태창", "빠른 답장", "정규식"]) {
 				await fireEvent.click(await screen.findByRole("button", { name: `${name} 관리` }));
 				expect(await screen.findByRole("heading", { level: 2, name })).toBeInTheDocument();

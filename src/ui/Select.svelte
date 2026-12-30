@@ -19,6 +19,7 @@
 		max-width: 100%;
 	}
 	select {
+		flex: 1;
 		appearance: none;
 		min-width: var(--width-tile);
 		max-width: 100%;

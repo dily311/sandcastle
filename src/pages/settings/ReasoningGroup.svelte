@@ -32,7 +32,7 @@
 	}
 </script>
 
-<Row label={t("reasoning.format")} help={t(own ? "reasoning.ownHelp" : "reasoning.autoHelp")}>
+<Row field label={t("reasoning.format")} help={t(own ? "reasoning.ownHelp" : "reasoning.autoHelp")}>
 	<Select label={t("reasoning.format")} value={own ? "own" : "auto"} options={[{ value: "auto", label: t("reasoning.auto") }, { value: "own", label: t("reasoning.own") }]} onchange={value => ((own = value === "own"), save())} />
 </Row>
 {#if own}

@@ -6,6 +6,7 @@
 	import Select from "$/ui/Select.svelte";
 	import Switch from "$/ui/Switch.svelte";
 	import Group from "./Group.svelte";
+	import PromptField from "./PromptField.svelte";
 	import Row from "./Row.svelte";
 
 	const app = useApp();
@@ -29,10 +30,10 @@
 	{:else}
 		<Row label={t("settings.music.youtube")} help={t("settings.music.youtubeHelp")}><Switch label={t("settings.music.youtube")} checked={music.allowYoutubeEmbed} onchange={allowYoutubeEmbed => set({ allowYoutubeEmbed })} /></Row>
 	{/if}
-	<Row label={t("settings.music.volume")}>{@render slide("volume", t("settings.music.volume"), 100, 1, n => `${n}%`)}</Row>
-	<Row label={t("settings.music.fade")} help={t("settings.music.fadeHelp")}>{@render slide("fadeMs", t("settings.music.fade"), 3000, 100, n => t("settings.music.seconds", { n: (n / 1000).toFixed(1) }))}</Row>
-	<Row label={t("settings.music.duck")} help={t("settings.music.duckHelp")}>{@render slide("duckPercent", t("settings.music.duck"), 100, 5, n => `${n}%`)}</Row>
-	<Row label={t("settings.music.leave")}>
+	<Row field label={t("settings.music.volume")}>{@render slide("volume", t("settings.music.volume"), 100, 1, n => `${n}%`)}</Row>
+	<Row field label={t("settings.music.fade")}>{@render slide("fadeMs", t("settings.music.fade"), 3000, 100, n => t("settings.music.seconds", { n: (n / 1000).toFixed(1) }))}</Row>
+	<Row field label={t("settings.music.duck")}>{@render slide("duckPercent", t("settings.music.duck"), 100, 5, n => `${n}%`)}</Row>
+	<Row field label={t("settings.music.leave")}>
 		<Select
 			label={t("settings.music.leave")}
 			value={music.onLeaveStory}
@@ -43,6 +44,7 @@
 			onchange={onLeaveStory => set({ onLeaveStory })}
 		/>
 	</Row>
+	<PromptField name="bgm" />
 </Group>
 
 <style>
@@ -50,8 +52,6 @@
 		display: flex;
 		align-items: center;
 		gap: var(--space-10);
-		width: var(--width-options);
-		max-width: 100%;
 	}
 	output {
 		min-width: var(--space-48);

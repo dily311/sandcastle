@@ -61,8 +61,12 @@ export function createProviders(commands: typeof Commands) {
 		},
 		/** Makes `model` the profile's own, saving the price the provider offers so it can be called. */
 		async pick(profile: Profile, model: CatalogModel): Promise<Profile> {
-			if (model.source === "offered" && model.price) await commands.providerSetModelPriceV1(profile.id, model.id, model.price);
+			await this.keepPrice(profile.id, model);
 			return save(profile, { defaultModel: model.id, ...limitsFor(model) });
+		},
+		/** A price only the provider's list tells is saved, so that the budget can count the calls. */
+		async keepPrice(id: string, model: CatalogModel) {
+			if (model.source === "offered" && model.price) await commands.providerSetModelPriceV1(id, model.id, model.price);
 		},
 		price: (id: string, model: string) => commands.providerModelPriceV1(id, model),
 		setPrice: (id: string, model: string, price: ModelPrice) => commands.providerSetModelPriceV1(id, model, price),

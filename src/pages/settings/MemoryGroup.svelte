@@ -1,12 +1,14 @@
 <script lang="ts">
 	import { useApp } from "$/app/state.svelte";
 	import { t } from "$/i18n/index.svelte";
+	import Fold from "./Fold.svelte";
 	import Group from "./Group.svelte";
+	import ModelField from "./ModelField.svelte";
+	import PromptField from "./PromptField.svelte";
 	import Row from "./Row.svelte";
 	import IconButton from "$/ui/IconButton.svelte";
 	import Picker from "$/ui/Picker.svelte";
 	import Switch from "$/ui/Switch.svelte";
-	import TextField from "$/ui/TextField.svelte";
 
 	/** How stories are remembered. */
 	const app = useApp();
@@ -14,6 +16,7 @@
 	const MOST = 10;
 	const MIN_EVERY = 5;
 	const MAX_EVERY = 200;
+	const prompts = ["memoryQuery", "recall", "notes", "memoryExtract", "memoryCompress", "chapterSummary"] as const;
 	const recent = $derived(app.settings?.chapterRecent ?? 8);
 	const extractEvery = $derived(app.settings?.memoryExtractEvery ?? 30);
 	/** Choosing a model is the consent to pay for it. Without one there is no memory. */
@@ -33,9 +36,9 @@
 
 {#if app.settings}
 	<Group title={t("settings.memory")}>
-		<Row label={t("memoryModel.title")} help={t("memoryModel.help")}><div class="wide"><Picker label={t("memoryModel.title")} value={active?.profileId ?? ""} {options} onchange={profileId => app.change({ memoryModel: profileId ? { profileId, model: "" } : null })} /></div></Row>
+		<Row field label={t("memoryModel.title")} help={t("memoryModel.help")}><Picker label={t("memoryModel.title")} value={active?.profileId ?? ""} {options} onchange={profileId => app.change({ memoryModel: profileId ? { profileId, model: "" } : null })} /></Row>
 		{#if active}
-			<Row label={t("providers.model")} help={t("media.modelHelp")}><TextField bare label={t("providers.model")} value={active.model} onchange={e => app.change({ memoryModel: { ...active, model: e.currentTarget.value.trim() } })} /></Row>
+			<Row field label={t("providers.model")}><ModelField label={t("providers.model")} profile={app.providers.get(active.profileId)!} value={active.model} onchange={model => app.change({ memoryModel: { ...active, model } })} /></Row>
 			<Row label={t("chapters.recent")} help={t("chapters.recentHelp", { count: String(recent) })}>
 				<div class="steps" role="group" aria-label={t("chapters.recent")}>
 					<IconButton icon="down" label={t("chapters.fewer")} disabled={recent <= FEWEST} onclick={() => app.change({ chapterRecent: recent - 1 })} />
@@ -49,14 +52,12 @@
 					<input class="count" type="number" min={MIN_EVERY} max={MAX_EVERY} step="1" aria-label={t("settings.memoryExtractEvery")} value={extractEvery} onchange={changeEvery} />
 				</Row>
 			{/if}
+			<Fold title={t("prompts.title")}>{#each prompts as name (name)}<PromptField {name} />{/each}</Fold>
 		{/if}
 	</Group>
 {/if}
 
 <style>
-	.wide {
-		width: 14rem;
-	}
 	.steps {
 		display: inline-flex;
 		align-items: center;

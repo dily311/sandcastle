@@ -50,7 +50,7 @@
 		{/each}
 	</div>
 	{#if service}
-		<Group title={service.name || t("providers.custom")}>
+		<Group>
 			<form onsubmit={connect}>
 				<TextField label={t("providers.name")} bind:value={name} maxlength={80} />
 				{#if service.id === "custom"}

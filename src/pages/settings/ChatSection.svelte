@@ -9,6 +9,7 @@
 	import LinkRow from "./LinkRow.svelte";
 	import MediaRows from "./MediaRows.svelte";
 	import MemoryGroup from "./MemoryGroup.svelte";
+	import MusicGroup from "./MusicGroup.svelte";
 	import PromptField from "./PromptField.svelte";
 	import Row from "./Row.svelte";
 	import Section from "./Section.svelte";
@@ -21,32 +22,29 @@
 		// The page goes to its top first.
 		if (item === MEMORY && memory) void tick().then(() => memory?.firstElementChild?.scrollIntoView?.({ block: "start" }));
 	});
-	const writing = ["ghostwrite", "continueReply", "regenerateReply", "aside", "agent", "cards", "variables", "bgm", "gameScene", "stageDirection"] as const;
-	const remembering = ["memoryQuery", "recall", "notes", "memoryExtract", "memoryCompress", "chapterSummary"] as const;
+	/** An instruction of one feature stands with that feature, and only while it is used. */
+	const writing = ["ghostwrite", "continueReply", "regenerateReply", "variables", "aside", "agent"] as const;
 	const narrators = ["author", "speakers", "narratorOmniscient", "narratorLimited", "narratorObserver", "narratorFirstPerson"] as const;
 </script>
 
 <Section title={t("settings.chat")}>
 	{#if app.settings}
+		<div class="memory" bind:this={memory}><MemoryGroup /></div>
 		<Group title={t("settings.convenience")}>
 			<LinkRow tab="status" />
 			<LinkRow tab="quick" />
 			<LinkRow tab="regex" />
 		</Group>
-		<Group>
+		<Group title={t("settings.play")}>
 			<Row label={t("settings.storyCards")} help={t("settings.storyCardsHelp")}><div class="both"><Button aria-label={t("settings.manageOf", { name: t("settings.cards") })} onclick={() => app.router.go({ page: "settings", tab: "cards" })}>{t("side.manage")}</Button><Switch label={t("settings.storyCards")} checked={app.settings.storyCards} onchange={storyCards => app.change({ storyCards })} /></div></Row>
-		</Group>
-		<Group>
+			{#if app.settings.storyCards}<PromptField name="cards" />{/if}
 			<Row label={t("settings.game")} help={t("settings.gameHelp")}><Switch label={t("settings.game")} checked={app.settings.gameEnabled} onchange={gameEnabled => app.change({ gameEnabled })} /></Row>
+			{#if app.settings.gameEnabled}<PromptField name="gameScene" /><PromptField name="stageDirection" />{/if}
 		</Group>
-		<Group><MediaRows kind="translation" /><PromptField name="translate" /></Group>
+		<Group title={t("settings.media")}><MediaRows kind="translation" /></Group>
 		<Group><MediaRows kind="speech" /></Group>
-		<Group><MediaRows kind="image" /><PromptField name="imagePrompt" /></Group>
-		<div class="memory" bind:this={memory}><MemoryGroup /></div>
-		{#if app.transport.remote}<p class="note">{t("prompts.remote")}</p>{/if}
-		<Group title={t("prompts.memory")}>
-			{#each remembering as name (name)}<PromptField {name} />{/each}
-		</Group>
+		<Group><MediaRows kind="image" /></Group>
+		<MusicGroup />
 		<Group title={t("prompts.writing")}>
 			{#each writing as name (name)}<PromptField {name} />{/each}
 		</Group>
@@ -64,10 +62,6 @@
 	}
 	.memory {
 		display: contents;
-	}
-	.note {
-		color: var(--color-text-soft);
-		font: var(--text-caption);
 	}
 	/* The title of the page lies over the top. */
 	.memory > :global(h3) {

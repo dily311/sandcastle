@@ -850,7 +850,7 @@ export function createApp(transport: TaskTransport) {
 		},
 		async setGeneration(id: string, profileId: string, model: string, listed?: CatalogModel) {
 			try {
-				if (listed?.source === "offered" && listed.price) await providers.setPrice(profileId, model, listed.price);
+				if (listed) await providers.keepPrice(profileId, listed);
 				await this.patchStoryMeta(id, { generation: { profileId, model } });
 			} catch (error) {
 				showError(t("error.save"), error);

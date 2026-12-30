@@ -382,8 +382,8 @@ describe("이야기의 BGM", () => {
 });
 
 describe("음악 설정", () => {
-	it("일반 설정의 음악 묶음에서 이 기기의 YouTube 동의와 떠날 때의 동작을 고른다", async () => {
-		const { transport } = await open("#/settings/general");
+	it("대화 설정의 음악 묶음에서 이 기기의 YouTube 동의와 떠날 때의 동작을 고른다", async () => {
+		const { transport } = await open("#/settings/chat");
 		const group = await screen.findByRole("heading", { name: "음악 및 BGM" });
 		expect(group).toBeInTheDocument();
 		expect(screen.getByText(/이 기기에만 저장되고 동기화·기기 연결로 옮겨지지 않습니다/)).toBeInTheDocument();
@@ -402,8 +402,12 @@ describe("음악 설정", () => {
 			remoteInfo: { mode: "app", hostId: "host", storyDatabaseId: "db-remote", hostDeviceId: "dev-host", hostName: "PC", role: "chat", peerKind: "app", restoreGeneration: "1", visibilityEpoch: "1", viewPort: 1 },
 		};
 		await open("#/settings/chat", transport);
-		expect(await screen.findByText("원격 연결 중에는 지시문을 호스트 기기에서만 고칠 수 있습니다.")).toBeInTheDocument();
-		expect(screen.getByRole("textbox", { name: "장면 음악 전환 (<bgm>)" })).toBeDisabled();
-		expect(screen.getByRole("textbox", { name: "대필" })).toBeDisabled();
+		for (const name of ["장면 음악 전환 (<bgm>)", "대필"]) {
+			await fireEvent.click(await screen.findByRole("button", { name: `${name} 변경` }));
+			const dialog = within(await screen.findByRole("dialog", { name }));
+			expect(dialog.getByText("원격 연결 중에는 지시문을 호스트 기기에서만 고칠 수 있습니다.")).toBeInTheDocument();
+			expect(dialog.getByRole("textbox")).toBeDisabled();
+			await fireEvent.click(dialog.getByRole("button", { name: "닫기" }));
+		}
 	});
 });

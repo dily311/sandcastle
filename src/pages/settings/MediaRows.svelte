@@ -7,6 +7,8 @@
 	import Picker from "$/ui/Picker.svelte";
 	import Select from "$/ui/Select.svelte";
 	import TextField from "$/ui/TextField.svelte";
+	import ModelField from "./ModelField.svelte";
+	import PromptField from "./PromptField.svelte";
 	import Row from "./Row.svelte";
 
 	type Kind = "translation" | "speech" | "image";
@@ -21,7 +23,13 @@
 	const usable = $derived(app.providers.list.filter(p => !able[kind] || (able[kind] as readonly string[]).includes(p.providerKind)));
 	const change = (patch: Partial<Media>) => app.change({ media: { ...media!, ...patch } });
 	const chosen = $derived(media?.[kind].enabled && usable.some(p => p.id === media[kind].profileId) ? media[kind].profileId! : "");
+	const profile = $derived(app.providers.get(chosen));
 	const name = $derived(t(`media.${kind}`));
+	/** Which models of a long list make sound or pictures, and the ones NovelAI leaves out of its list. */
+	const made = { speech: /tts|speech|audio/i, image: /image|diffusion/i };
+	const novelai = { speech: ["v2"], image: ["nai-diffusion-4-5-full", "nai-diffusion-4-5-curated"] };
+	const prompts = { translation: "translate", speech: null, image: "imagePrompt" } as const;
+	const prompt = $derived(prompts[kind]);
 	const OWN = "own";
 	const styles = $derived(app.library.styles());
 	const worn = $derived(media && wornStyle(styles, media));
@@ -39,36 +47,36 @@
 </script>
 
 {#if media}
-	<Row label={name} help={t(`media.${kind}Help`)}><div class="wide"><Picker label={name} value={chosen} options={[{ value: "", label: t("memoryModel.none") }, ...usable.map(p => ({ value: p.id, label: p.name, detail: p.defaultModel }))]} onchange={pick} /></div></Row>
+	<Row field label={name} help={t(`media.${kind}Help`)}><Picker label={name} value={chosen} options={[{ value: "", label: t("memoryModel.none") }, ...usable.map(p => ({ value: p.id, label: p.name, detail: p.defaultModel }))]} onchange={pick} /></Row>
 	{#if chosen}
-		<Row label={t("media.modelOf", { name })} help={t("media.modelHelp")}><TextField bare label={t("media.modelOf", { name })} value={media[kind].model} onchange={e => change({ [kind]: { ...media[kind], model: e.currentTarget.value.trim() } })} /></Row>
+		<Row field label={t("media.modelOf", { name })} help={kind === "translation" ? undefined : t(`media.${kind}Model`)}><ModelField label={t("media.modelOf", { name })} profile={profile!} value={media[kind].model} fits={kind === "translation" ? undefined : id => made[kind].test(id)} known={kind === "translation" || profile?.providerKind !== "novelai" ? undefined : novelai[kind]} onchange={model => change({ [kind]: { ...media[kind], model } })} /></Row>
 		{#if kind === "translation"}
-			<Row label={t("media.replies")}><Select label={t("media.replies")} value={media.translationLanguage} options={languages.map(value => ({ value, label: t(`translate.${value}`) }))} onchange={translationLanguage => change({ translationLanguage })} /></Row>
-			<Row label={t("media.input")}><Select label={t("media.input")} value={media.inputLanguage} options={languages.map(value => ({ value, label: t(`translate.${value}`) }))} onchange={inputLanguage => change({ inputLanguage })} /></Row>
+			<Row field label={t("media.replies")}><Select label={t("media.replies")} value={media.translationLanguage} options={languages.map(value => ({ value, label: t(`translate.${value}`) }))} onchange={translationLanguage => change({ translationLanguage })} /></Row>
+			<Row field label={t("media.input")}><Select label={t("media.input")} value={media.inputLanguage} options={languages.map(value => ({ value, label: t(`translate.${value}`) }))} onchange={inputLanguage => change({ inputLanguage })} /></Row>
 		{:else if kind === "speech"}
-			<Row label={t("media.voice")} help={t("media.voiceHelp")}><TextField bare label={t("media.voice")} value={media.voice} onchange={e => change({ voice: e.currentTarget.value.trim() })} /></Row>
+			<Row field label={t("media.voice")} help={t("media.voiceHelp")}><TextField bare label={t("media.voice")} value={media.voice} onchange={e => change({ voice: e.currentTarget.value.trim() })} /></Row>
 		{:else}
-			<Row label={t("media.size")}><Select label={t("media.size")} value={`${media.imageWidth}x${media.imageHeight}`} options={[...new Set([...sizes, `${media.imageWidth}x${media.imageHeight}`])].map(value => ({ value, label: value.replace("x", " × ") }))} onchange={size => { const [imageWidth, imageHeight] = size.split("x").map(Number); void change({ imageWidth, imageHeight }); }} /></Row>
+			<Row field label={t("media.size")}><Select label={t("media.size")} value={`${media.imageWidth}x${media.imageHeight}`} options={[...new Set([...sizes, `${media.imageWidth}x${media.imageHeight}`])].map(value => ({ value, label: value.replace("x", " × ") }))} onchange={size => { const [imageWidth, imageHeight] = size.split("x").map(Number); void change({ imageWidth, imageHeight }); }} /></Row>
 		{/if}
 	{/if}
 	{#if kind === "image"}
-		<Row label={t("media.style")}>
+		<Row label={t("media.style")} help={t("media.styleHelp")}>
 			<div class="style">
 				<Picker label={t("media.style")} value={worn?.id ?? (loose ? OWN : "")} options={[{ value: "", label: t("styles.no") }, ...(loose ? [{ value: OWN, label: t("styles.loose"), detail: media.imageStyle || media.imageNegative }] : []), ...styles.map(s => ({ value: s.id, label: s.name, detail: styleOf(s).text }))]} onchange={wear} />
 				<Button aria-label={t("settings.manageOf", { name: t("media.style") })} onclick={() => app.router.go({ page: "settings", tab: "styles" })}>{t("side.manage")}</Button>
 			</div>
 		</Row>
 	{/if}
+	{#if chosen && prompt}<PromptField name={prompt} />{/if}
 {/if}
 
 <style>
 	.style {
 		display: grid;
-		grid-template-columns: 12rem auto;
+		grid-template-columns: minmax(0, 1fr) auto;
+		width: var(--width-options);
+		max-width: 100%;
 		align-items: center;
 		gap: var(--space-8);
-	}
-	.wide {
-		width: 14rem;
 	}
 </style>

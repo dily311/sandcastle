@@ -9,7 +9,23 @@
 	import TextField from "$/ui/TextField.svelte";
 	import AddModel from "./AddModel.svelte";
 
-	let { profile, current = profile.defaultModel, floating = false, onpick }: { profile: Profile; current?: string; /** In a panel that scrolls by itself. */ floating?: boolean; onpick: (model: CatalogModel) => void } = $props();
+	interface Props {
+		profile: Profile;
+		current?: string;
+		/** In a panel that scrolls by itself. */
+		floating?: boolean;
+		/** Whether a model can be added here, though it floats. */
+		adds?: boolean;
+		/** Which models to show before anything is searched for. */
+		fits?: (id: string) => boolean;
+		/** Models the provider has but does not list. */
+		known?: readonly string[];
+		/** What choosing none is called. */
+		usual?: string;
+		onusual?: () => void;
+		onpick: (model: CatalogModel) => void;
+	}
+	let { profile, current = profile.defaultModel, floating = false, adds = !floating, fits = () => true, known = [], usual, onusual, onpick }: Props = $props();
 	const app = useApp();
 	/** Some services list hundreds. Typing narrows them down. */
 	const SHOWN = 60;
@@ -19,7 +35,7 @@
 	let adding = $state(false);
 	const describe = (m: CatalogModel) =>
 		[
-			m.price ? t("providers.priceShort", { input: dollars(m.price.input, language()), output: dollars(m.price.output, language()) }) : t("providers.noPrice"),
+			m.source === "built_in" && !m.price ? "" : m.price ? t("providers.priceShort", { input: dollars(m.price.input, language()), output: dollars(m.price.output, language()) }) : t("providers.noPrice"),
 			m.contextTokens && t("providers.contextShort", { tokens: m.contextTokens.toLocaleString(language(), { notation: "compact" }) }),
 		]
 			.filter(Boolean)
@@ -35,17 +51,20 @@
 	{#await load}
 		<p role="status">{t("start.waiting")}</p>
 	{:then models}
-		{@const found = models.filter(m => m.id.toLowerCase().includes(words))}
+		{@const all = [...known.filter(id => !models.some(m => m.id === id)).map((id): CatalogModel => ({ id, contextTokens: null, maxOutputTokens: null, price: null, source: "built_in" })), ...models]}
+		{@const found = all.filter(m => (words ? m.id.toLowerCase().includes(words) : fits(m.id)))}
 		<div class="list" role="listbox" aria-label={t("providers.model")}>
+			{#if usual && !words}<button type="button" role="option" aria-selected={!current} onclick={onusual}><b>{usual}</b></button>{/if}
 			{#each found.slice(0, SHOWN) as model (model.id)}{@render option(model, model.id, describe(model))}{/each}
 		</div>
+		{#if !found.length}<p>{t("providers.noModel")}</p>{/if}
 		{#if found.length > SHOWN}<p>{t("providers.moreModels", { count: String(found.length - SHOWN) })}</p>{/if}
 	{:catch error}
 		<p role="alert">{explain(error)}</p>
 	{/await}
 	{#if adding}
 		<AddModel {profile} name={query.trim()} onadd={onpick} oncancel={() => (adding = false)} />
-	{:else if !floating}
+	{:else if adds}
 		<Button onclick={() => (adding = true)}><Icon name="plus" small />{t("providers.addModel")}</Button>
 	{/if}
 </div>

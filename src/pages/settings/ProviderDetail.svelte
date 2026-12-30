@@ -10,6 +10,7 @@
 	import { showError } from "$/ui/notices.svelte";
 	import TextField from "$/ui/TextField.svelte";
 	import Group from "./Group.svelte";
+	import KeyRow from "./KeyRow.svelte";
 	import ModelPicker from "./ModelPicker.svelte";
 	import ReasoningGroup from "./ReasoningGroup.svelte";
 	import Row from "./Row.svelte";
@@ -20,7 +21,6 @@
 	let name = $state(untrack(() => profile.name));
 	let context = $state(untrack(() => String(profile.maxContextTokens)));
 	let output = $state(untrack(() => String(profile.maxOutputTokens)));
-	let secret = $state("");
 	let input = $state("");
 	let out = $state("");
 	let current = $state.raw<CatalogModel | null>(null);
@@ -80,43 +80,33 @@
 	}
 </script>
 
-<Section title={profile.name} lead={serviceName(profile)}>
+<Section title={profile.name} lead={serviceName(profile) === profile.name ? "" : serviceName(profile)}>
 	<Group title={t("providers.model")}>
 		<Row label={profile.defaultModel} help={price ? t("providers.priceLine", { input: dollars(price.input, language()), output: dollars(price.output, language()) }) : undefined}>
 			<Button aria-expanded={choosing} onclick={() => (choosing = !choosing)}>{t("providers.chooseModel")}</Button>
 		</Row>
 		{#if choosing}<ModelPicker {profile} onpick={pick} />{/if}
 		{#if current && (current.source === "unknown" || current.source === "saved")}
-			<div class="prices" class:needed={current.source === "unknown"}>
-				<p>{t(current.source === "unknown" ? "providers.priceNeeded" : "providers.priceSaved")}</p>
+			<div class="prices">
+				{#if current.source === "unknown"}<p>{t("providers.priceNeeded")}</p>{/if}
 				<TextField label={t("providers.priceInput")} inputmode="decimal" bind:value={input} onchange={savePrice} />
 				<TextField label={t("providers.priceOutput")} inputmode="decimal" bind:value={out} onchange={savePrice} />
 			</div>
 		{/if}
 	</Group>
 	<Group title={t("providers.details")}>
-		<Row label={t("providers.name")}>
+		<Row field label={t("providers.name")}>
 			<TextField bare label={t("providers.name")} bind:value={name} maxlength={80} onchange={() => (name.trim() ? attempt(() => app.providers.save(profile, { name: name.trim() })) : (name = profile.name))} />
 		</Row>
-		<Row label={t("providers.context")} help={t("providers.contextHelp")}>
+		<Row field label={t("providers.context")} help={t("providers.contextHelp")}>
 			<TextField bare label={t("providers.context")} inputmode="numeric" bind:value={context} onchange={saveLimits} />
 		</Row>
-		<Row label={t("providers.output")} help={t("providers.outputHelp")}>
+		<Row field label={t("providers.output")} help={t("providers.outputHelp")}>
 			<TextField bare label={t("providers.output")} inputmode="numeric" bind:value={output} onchange={saveLimits} />
 		</Row>
 		<ReasoningGroup model={profile.defaultModel} />
 		{#if !profile.baseUrl.startsWith("http://") && profile.providerKind !== "fake"}
-			<Row label={t("providers.key")} help={t(profile.hasSecret ? "providers.keySaved" : "providers.keyMissing")}>
-				<form
-					onsubmit={async e => {
-						e.preventDefault();
-						if (secret.trim() && (await attempt(() => app.providers.setSecret(profile.id, secret)))) secret = "";
-					}}
-				>
-					<TextField bare label={t("providers.newKey")} type="password" placeholder={t("providers.newKey")} bind:value={secret} />
-					<Button type="submit" disabled={!secret.trim()}>{t("common.save")}</Button>
-				</form>
-			</Row>
+			<KeyRow {profile} />
 		{/if}
 	</Group>
 	<div class="actions">
@@ -144,18 +134,11 @@
 	}
 	.prices p {
 		grid-column: 1 / -1;
-	}
-	.needed p {
 		color: var(--color-danger-text);
 	}
 	p {
 		color: var(--color-text-soft);
 		font: var(--text-body);
-	}
-	form {
-		display: flex;
-		align-items: center;
-		gap: var(--space-8);
 	}
 	.actions {
 		display: flex;

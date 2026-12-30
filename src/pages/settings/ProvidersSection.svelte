@@ -26,8 +26,7 @@
 		{#if app.providers.list.length}
 			<Group>
 				{#each app.providers.list as p (p.id)}
-					<Row label={p.name} help={`${serviceName(p)} · ${p.defaultModel}`}>
-						{#if p.id === app.settings?.defaultProfileId}<span class="badge">{t("providers.default")}</span>{/if}
+					<Row label={p.name} badge={p.id === app.settings?.defaultProfileId ? t("providers.default") : undefined} help={serviceName(p) === p.name ? p.defaultModel : `${serviceName(p)} · ${p.defaultModel}`}>
 						<Button aria-label={t("providers.open", { name: p.name })} onclick={() => open(p.id)}>{t("settings.open")}</Button>
 					</Row>
 				{/each}
@@ -39,13 +38,6 @@
 {/if}
 
 <style>
-	.badge {
-		margin-right: var(--space-8);
-		padding: var(--space-2) var(--space-6);
-		border-radius: var(--radius-small);
-		background: var(--color-accent-soft);
-		font: var(--text-caption-medium);
-	}
 	p {
 		color: var(--color-text-soft);
 		font: var(--text-body);

@@ -108,5 +108,6 @@ export const icons = {
 	map: "map",
 	bag: "bag",
 	hidden: "hidden",
+	key: "key",
 } as const;
 export type IconName = keyof typeof icons;
