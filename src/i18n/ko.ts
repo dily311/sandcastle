@@ -606,6 +606,8 @@ export const ko = {
 	"common.save": "저장",
 	"common.dismiss": "알림 닫기",
 	"error.load": "불러오지 못했습니다",
+	"lazy.failed": "화면을 불러오지 못했습니다",
+	"lazy.retry": "다시 시도",
 	"error.save": "저장하지 못했습니다",
 	"error.delete": "삭제하지 못했습니다",
 	"side.chapters": "목차",

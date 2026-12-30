@@ -1,6 +1,6 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/svelte";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { createMockTransport, fixtures } from "$/lib/ipc/transport";
+import { createMockTransport, fixtures } from "$/lib/ipc/mockTransport";
 import Diagnostics from "./Diagnostics.svelte";
 
 afterEach(cleanup);

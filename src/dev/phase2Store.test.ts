@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { createMockTransport, fixtures, phase1Fixtures, phase2Fixtures } from "$/lib/ipc/transport";
+import { createMockTransport, fixtures, phase1Fixtures, phase2Fixtures } from "$/lib/ipc/mockTransport";
 import { createPhase1Store } from "./phase1Store.svelte";
 import { createPhase2Store } from "./phase2Store.svelte";
 

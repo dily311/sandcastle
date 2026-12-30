@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { applyAppearance, restoreAppearance } from "$/app/appearance.svelte";
+import { applyAppearance, restoreForCurrentNamespace } from "$/app/appearance.svelte";
 import { saveWritten } from "$/app/files";
 import { createAppLinkController, createBrowserLinkController } from "$/app/link.svelte";
 import { createUnsent, draftKey } from "$/app/unsent.svelte";
@@ -20,7 +20,8 @@ import {
 	writeStoredBrowserCsrf,
 	type TauriEventListen,
 } from "$/lib/ipc/remoteTransport";
-import { createMockTransport, type RemoteConnectionState, type RemoteSessionInfo, type TaskTransport } from "$/lib/ipc/transport";
+import { createMockTransport } from "$/lib/ipc/mockTransport";
+import type { RemoteConnectionState, RemoteSessionInfo, TaskTransport } from "$/lib/ipc/transport";
 import {
 	getStorageNamespace,
 	namespacedKey,
@@ -569,7 +570,7 @@ describe("Storage namespace isolation & remote file export guard", () => {
 
 		// 3. Switch back to local namespace — everything local is 100% intact!
 		setStorageNamespace("");
-		restoreAppearance();
+		void restoreForCurrentNamespace();
 		const restoredLocalUnsent = createUnsent();
 		expect(restoredLocalUnsent.get(localDraftKey)).toBe("My precious local draft");
 		expect(restoredLocalUnsent.get(remoteDraftKey)).toBe("");

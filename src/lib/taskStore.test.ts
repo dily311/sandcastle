@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { TaskSnapshotV1_Serialize as Snapshot } from "./bindings";
-import { createMockTransport, fixtures } from "./ipc/transport";
+import { createMockTransport, fixtures } from "./ipc/mockTransport";
 import { createTaskStore } from "./taskStore.svelte";
 
 const running = "task-running-1";

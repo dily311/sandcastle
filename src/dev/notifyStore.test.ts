@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { createMockTransport } from "$/lib/ipc/transport";
+import { createMockTransport } from "$/lib/ipc/mockTransport";
 import { createNotifyStore } from "./notifyStore.svelte";
 
 describe("Notify store & Disguise Mode mock", () => {

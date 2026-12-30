@@ -1,13 +1,19 @@
-import "../lib/design/themes/typefaces";
-import "../lib/design/tokens/index.css";
-import "../styles/base.css";
+import { installThemeStyles } from "../lib/design/themes/load";
 import { mount } from "svelte";
 import App from "../app/App.svelte";
 import { watchEnvironment } from "../lib/design/tokens/environment";
-import { createMockTransport } from "../lib/ipc/transport";
+import { createMockTransport } from "../lib/ipc/mockTransport";
 import { audit, type Finding, gapsOf, startOf } from "./layoutAudit";
 
+installThemeStyles();
 const wait = (ms: number) => new Promise(done => setTimeout(done, ms));
+/** Pages come in files of their own: waits until what is asked for is on the page, with its fonts, and has been drawn. */
+async function until(ready: () => unknown, limit = 8000) {
+	const end = performance.now() + limit;
+	while (!ready() && performance.now() < end) await wait(50);
+	await document.fonts.ready;
+	await new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)));
+}
 const pages = ["", "stories", "characters", "personas", "library", "world", "settings/general", "settings/theme", "settings/theme/gallery", "settings/providers", "settings/presets", "settings/budget", "settings/chat", "settings/status", "settings/quick", "settings/regex", "settings/cards", "settings/styles", "settings/phone", "settings/stickers", "settings/sync", "settings/data", "settings/data/trash"];
 const listed = ["stories", "characters", "personas"];
 
@@ -50,8 +56,8 @@ async function run(): Promise<{ findings: Finding[]; starts: Record<string, numb
 	await fill(transport);
 	location.hash = "#/stories";
 	mount(App, { target: document.getElementById("app")!, props: { transport } });
-	await document.fonts.ready;
 	await wait(1200);
+	await until(() => document.querySelector("[data-region=main] > div"));
 	const findings: Finding[] = [];
 	const starts: Record<string, number> = {};
 	const gaps: Record<string, number[]> = {};
@@ -65,6 +71,7 @@ async function run(): Promise<{ findings: Finding[]; starts: Record<string, numb
 	for (const hash of pages) {
 		location.hash = `#/${hash}`;
 		await wait(350);
+		await until(page);
 		look(hash, page());
 		if (listed.includes(hash)) {
 			const flip = document.querySelector<HTMLElement>('main [aria-label="목록으로 보기"], main [aria-label="카드로 보기"]');
@@ -76,6 +83,7 @@ async function run(): Promise<{ findings: Finding[]; starts: Record<string, numb
 	// The music of this device: every view of its tab, then the bar and the player of YouTube while a song plays.
 	location.hash = "#/library";
 	await wait(350);
+	await until(() => document.querySelector("main [role=tab]"));
 	[...document.querySelectorAll<HTMLElement>("main [role=tab]")].find(tab => tab.textContent?.trim() === "음악")?.click();
 	await wait(350);
 	for (const view of document.querySelectorAll<HTMLElement>("main [role=radiogroup] label")) {
@@ -106,6 +114,7 @@ async function run(): Promise<{ findings: Finding[]; starts: Record<string, numb
 	}
 	location.hash = "#/story/story-root";
 	await wait(800);
+	await until(() => document.querySelector("main [data-region=composer]") && document.querySelector("aside [role=tab]"));
 	header("윗줄 이야기", findings);
 	if (document.querySelector("[data-region=header] [data-music-control]")) findings.push({ where: "윗줄 이야기", what: "overflow", by: 1, detail: "음악 바가 윗줄에 있음" });
 	const storyBar = document.querySelector<HTMLElement>("main .below [data-music-control]");

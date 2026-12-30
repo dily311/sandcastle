@@ -1,10 +1,12 @@
 <script lang="ts">
 	import { type Dress, dressed, shownMode, themes } from "$/app/appearance.svelte";
 	import { t } from "$/i18n/index.svelte";
+	import { ensureAllThemesLoaded } from "$/lib/design/themes/load";
 	import Menu, { type MenuItem } from "$/ui/Menu.svelte";
 
 	let { value, menu, onchange }: { value: string; menu?: (theme: Dress) => MenuItem[]; onchange: (theme: string) => void } = $props();
 	const name = $props.id();
+	$effect(() => void ensureAllThemesLoaded().catch(() => {}));
 </script>
 
 <div class="gallery" role="radiogroup" aria-label={t("settings.theme")}>

@@ -10,15 +10,14 @@
 	import { isDaily, parse } from "./people";
 	import { registerAmbiguousResyncHandler } from "./link.svelte";
 	import { createApp, provideApp } from "./state.svelte";
-	import { restoreAppearance, restoreOwnThemes } from "./appearance.svelte";
+	import { restoreForCurrentNamespace } from "./appearance.svelte";
 	import AppShell from "./AppShell.svelte";
 	import { watchBurst } from "$/lib/design/themes/terminal/burst";
 	import WindowButtons from "./WindowButtons.svelte";
 
 	let { transport, onDisconnect }: { transport: TaskTransport; onDisconnect?: () => Promise<void> | void } = $props();
 	installAndroidBridge();
-	restoreOwnThemes();
-	restoreAppearance();
+	void restoreForCurrentNamespace();
 	const app = provideApp(createApp(untrack(() => transport)));
 	const phase = $derived(app.tasks.health?.lifecycleState);
 	const ready = $derived(phase?.phase === "ready" || phase?.phase === "degraded");

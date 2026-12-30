@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { StoryRecordV1_Serialize as Story } from "$/lib/bindings";
-import { createMockTransport } from "$/lib/ipc/transport";
+import { createMockTransport } from "$/lib/ipc/mockTransport";
 import { createPictures } from "./pictures";
 import { createSpeech } from "./speech.svelte";
 import { createApp } from "./state.svelte";

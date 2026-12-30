@@ -5,7 +5,7 @@ import type {
 	LinkTransferV1_Serialize as LinkTransfer,
 	ProviderProfileV1,
 } from "$/lib/bindings";
-import { createMockTransport } from "$/lib/ipc/transport";
+import { createMockTransport } from "$/lib/ipc/mockTransport";
 import { toasts } from "$/ui/notices.svelte";
 import App from "../../app/App.svelte";
 import { setNarrow } from "../../../vitest.setup";

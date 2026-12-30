@@ -6,7 +6,7 @@
 		ScheduledEventKindV1,
 		SurfaceKindV1,
 	} from "$/lib/bindings";
-	import { canonicalPairChannel, phase5Fixtures } from "$/lib/ipc/transport";
+	import { canonicalPairChannel, phase5Fixtures } from "$/lib/ipc/mockTransport";
 	import type { Phase1Store } from "$/dev/phase1Store.svelte";
 	import { parseCsvIds } from "$/dev/phase1Store.svelte";
 	import type { Phase5Store } from "$/dev/phase5Store.svelte";

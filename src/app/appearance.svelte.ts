@@ -1,5 +1,6 @@
 import type { AppSettingsV1_Serialize as Settings, MessageLookV1_Serialize as MessageLook, MessageStyleV1 as MessageStyle, LibraryItemV1_Serialize as Item } from "$/lib/bindings";
 import { DEFAULT_THEME, THEMES, type Mode } from "$/lib/design/themes";
+import { ensureThemeLoaded, isThemeLoaded } from "$/lib/design/themes/load";
 import { namespacedKey } from "$/lib/storageNamespace";
 import { cssOf, themeOf } from "./themes";
 import { setLanguage, t, type TextKey } from "$/i18n/index.svelte";
@@ -37,20 +38,38 @@ let story: string | null = null;
 let current: Appearance = { ...DEFAULT_APPEARANCE };
 let watchingDark = false;
 
+/** Counts the looks asked for, so a theme that arrives late never covers a later one. */
+let asked = 0;
+let ready: Promise<void> = Promise.resolve();
+/** Settles once the look asked for last is on the page. */
+export const appearanceReady = () => ready;
+
 function paint() {
-	const root = document.documentElement;
 	const isDark = current.colorMode === "dark" || (current.colorMode === "system" && dark().matches);
 	const all = [...builtIn, ...own];
 	const worn = all.find(x => x.id === story) ?? all.find(x => x.id === wornId(current.theme))!;
-	mode = isDark ? "dark" : "light";
-	root.dataset.theme = dressed(worn.id, mode);
-	root.toggleAttribute("data-bubbles", worn.bubbles === true);
-	root.dataset.messages = current.messages !== "theme" ? current.messages : worn.bubbles ? "bubble" : "plain";
-	root.dataset.picture = current.themePicture ? "on" : "off";
-	root.dataset.speech = current.speech;
-	root.dataset.names = current.names;
-	// Android draws its status icons over the page.
-	(window as { SandcastleBars?: { setDark(dark: boolean): void } }).SandcastleBars?.setDark(getComputedStyle(root).colorScheme === "dark");
+	const shown = isDark ? "dark" : "light";
+	const turn = ++asked;
+	const put = () => {
+		if (turn !== asked) return;
+		const root = document.documentElement;
+		mode = shown;
+		root.dataset.theme = dressed(worn.id, shown);
+		root.toggleAttribute("data-bubbles", worn.bubbles === true);
+		root.dataset.messages = current.messages !== "theme" ? current.messages : worn.bubbles ? "bubble" : "plain";
+		root.dataset.picture = current.themePicture ? "on" : "off";
+		root.dataset.speech = current.speech;
+		root.dataset.names = current.names;
+		// Android draws its status icons over the page.
+		(window as { SandcastleBars?: { setDark(dark: boolean): void } }).SandcastleBars?.setDark(getComputedStyle(root).colorScheme === "dark");
+	};
+	if (isThemeLoaded(worn.id)) {
+		put();
+		ready = Promise.resolve();
+	} else {
+		// A sheet that cannot be fetched still leaves the theme worn, with the shared values under it.
+		ready = ensureThemeLoaded(worn.id).catch(() => {}).then(put);
+	}
 }
 export function wearForStory(theme: string | null) {
 	story = theme;
@@ -63,7 +82,7 @@ export function applyAppearance(next: Appearance) {
 	paint();
 }
 /** The settings file is read later than the first paint, so the last look is kept here too. */
-export function restoreAppearance() {
+function restoreAppearance() {
 	const storageKey = namespacedKey(KEY);
 	try {
 		current = { ...DEFAULT_APPEARANCE, ...JSON.parse(localStorage.getItem(storageKey) ?? "{}") };
@@ -98,7 +117,7 @@ export function setOwnThemes(items: Pick<Item, "id" | "name" | "dataJson">[]) {
 	localStorage.setItem(namespacedKey(OWN), JSON.stringify({ names, css }));
 	wear(names, css);
 }
-export function restoreOwnThemes() {
+function restoreOwnThemes() {
 	const storageKey = namespacedKey(OWN);
 	try {
 		const raw = localStorage.getItem(storageKey);
@@ -111,4 +130,11 @@ export function restoreOwnThemes() {
 	} catch {
 		localStorage.removeItem(storageKey);
 	}
+}
+
+/** The themes and the look kept under the storage namespace in use: the local one, or that of the host a remote session reads. */
+export function restoreForCurrentNamespace(): Promise<void> {
+	restoreOwnThemes();
+	restoreAppearance();
+	return appearanceReady();
 }

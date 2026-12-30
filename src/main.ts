@@ -1,10 +1,8 @@
-import "./lib/design/themes/typefaces";
-import "./lib/design/tokens/index.css";
-import "./styles/base.css";
+import { installThemeStyles } from "./lib/design/themes/load";
 import { isTauri } from "@tauri-apps/api/core";
 import { mount, unmount } from "svelte";
 import App from "./app/App.svelte";
-import { restoreAppearance, restoreOwnThemes } from "./app/appearance.svelte";
+import { appearanceReady, restoreForCurrentNamespace } from "./app/appearance.svelte";
 import {
 	createAppLinkController,
 	createBrowserLinkController,
@@ -17,7 +15,7 @@ import {
 	fetchBrowserCsrf,
 	isBrowserLinkDocument,
 } from "./lib/ipc/remoteTransport";
-import { createMockTransport, createTauriTransport, type TaskTransport } from "./lib/ipc/transport";
+import { createTauriTransport, type TaskTransport } from "./lib/ipc/transport";
 import { setStorageNamespace } from "./lib/storageNamespace";
 import BrowserLinkGate from "./pages/settings/BrowserLinkGate.svelte";
 
@@ -39,7 +37,19 @@ window.addEventListener("unhandledrejection", ev => {
 	reportFrontendError("unhandledrejection", msg, stack);
 });
 
+installThemeStyles();
 watchEnvironment();
+
+/** The splash stays until the saved theme is on the page, so its look never flashes in late. */
+async function reveal() {
+	await appearanceReady();
+	document.getElementById("boot-splash")?.remove();
+}
+
+async function createPreviewTransport() {
+	const { createMockTransport } = await import("./lib/ipc/mockTransport");
+	return createMockTransport();
+}
 
 async function boot() {
 	const target = document.getElementById("app");
@@ -55,8 +65,7 @@ async function boot() {
 
 	// Explicit remote browser mode detection MUST run BEFORE !isTauri() mock fallback.
 	if (isBrowserLinkDocument()) {
-		restoreOwnThemes();
-		restoreAppearance();
+		void restoreForCurrentNamespace();
 		const initialHashPair = consumeBrowserPairingHash();
 		let gateHashPair = initialHashPair;
 
@@ -92,7 +101,7 @@ async function boot() {
 				const csrfToken = await fetchBrowserCsrf();
 				const bootstrap = await fetchBrowserBootstrap();
 				await browserLink.enterRemoteSession(bootstrap, csrfToken);
-				document.getElementById("boot-splash")?.remove();
+				await reveal();
 				return;
 			} catch {
 				// Not authenticated yet; fall through to BrowserLinkGate.
@@ -110,12 +119,13 @@ async function boot() {
 			},
 		});
 		gateHashPair = null;
-		document.getElementById("boot-splash")?.remove();
+		await reveal();
 		return;
 	}
 
 	setStorageNamespace("");
-	const localTransport = isTauri() ? createTauriTransport() : createMockTransport();
+	void restoreForCurrentNamespace();
+	const localTransport = isTauri() ? createTauriTransport() : await createPreviewTransport();
 	activeTransport = localTransport;
 
 	const appLink = createAppLinkController(localTransport, {
@@ -130,7 +140,7 @@ async function boot() {
 	registerRemoteController(appLink);
 
 	mounted = mount(App, { target, props: { transport: localTransport } });
-	document.getElementById("boot-splash")?.remove();
+	await reveal();
 }
 
 void boot();

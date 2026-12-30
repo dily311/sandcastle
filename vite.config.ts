@@ -9,7 +9,7 @@ const host = process.env.TAURI_DEV_HOST;
 export default defineConfig({
 	plugins: [svelte(), svelteTesting()],
 	build: {
-		cssCodeSplit: false,
+		cssCodeSplit: true,
 	},
 	test: {
 		environment: "jsdom",

@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from "vitest";
-import { createMockTransport } from "$/lib/ipc/transport";
+import { createMockTransport } from "$/lib/ipc/mockTransport";
 import { createSpeech } from "./speech.svelte";
 
 afterEach(() => {

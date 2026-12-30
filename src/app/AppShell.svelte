@@ -1,29 +1,35 @@
 <script lang="ts">
 	import { refuse } from "$/app/drop";
-	import ImportDialog from "./ImportDialog.svelte";
 	import type { Snippet } from "svelte";
 	import { t } from "$/i18n/index.svelte";
 	import HomePage from "$/pages/HomePage.svelte";
-	import SettingsPage from "$/pages/settings/SettingsPage.svelte";
-	import PeoplePage from "$/pages/PeoplePage.svelte";
-	import LibraryPage from "$/pages/library/LibraryPage.svelte";
-	import PhonePage from "$/pages/PhonePage.svelte";
-	import StoriesPage from "$/pages/StoriesPage.svelte";
-	import StoryPage from "$/pages/story/StoryPage.svelte";
 	import { useApp } from "./state.svelte";
 	import { wearForStory } from "./appearance.svelte";
 	import { createDrawers } from "./drawer.svelte";
 	import LeftSidebar from "./LeftSidebar.svelte";
 	import MusicMiniPlayer from "./MusicMiniPlayer.svelte";
 	import { limits, textScale } from "./layout.svelte";
-	import NewStoryDialog from "./NewStoryDialog.svelte";
 	import { themeIdOf } from "./people";
-	import RightSidebar from "./RightSidebar.svelte";
 	import RemoteBanner from "./RemoteBanner.svelte";
 	import type { Side } from "./router.svelte";
-	import SearchDialog from "./SearchDialog.svelte";
 	import TopBar from "./TopBar.svelte";
 	import YouTubeDock from "./YouTubeDock.svelte";
+	import Lazy from "./LazyPart.svelte";
+	import { lazy } from "./lazyLoad.svelte";
+
+	/** Pages and what opens over them come in files of their own, fetched the first time they are shown. */
+	const parts = {
+		settings: lazy(() => import("$/pages/settings/SettingsPage.svelte")),
+		people: lazy(() => import("$/pages/PeoplePage.svelte")),
+		library: lazy(() => import("$/pages/library/LibraryPage.svelte")),
+		phone: lazy(() => import("$/pages/PhonePage.svelte")),
+		stories: lazy(() => import("$/pages/StoriesPage.svelte")),
+		story: lazy(() => import("$/pages/story/StoryPage.svelte")),
+		right: lazy(() => import("./RightSidebar.svelte")),
+		search: lazy(() => import("./SearchDialog.svelte")),
+		newStory: lazy(() => import("./NewStoryDialog.svelte")),
+		importing: lazy(() => import("./ImportDialog.svelte")),
+	};
 
 	let { degraded, onDisconnect }: { degraded: boolean; onDisconnect?: () => Promise<void> | void } = $props();
 	const app = useApp();
@@ -113,13 +119,13 @@
 		{/if}
 	</div>
 {/snippet}
-{#if app.searching !== null}<SearchDialog storyId={app.searching || null} onclose={app.endSearch} />{/if}
-<ImportDialog />
-{#if app.creating}<NewStoryDialog onclose={app.endNewStory} />{/if}
+{#if app.searching !== null}<Lazy of={parts.search} props={{ storyId: app.searching || null, onclose: app.endSearch }} dialog />{/if}
+{#if app.imports.asked || app.imports.now || app.imports.report}<Lazy of={parts.importing} props={{}} dialog />{/if}
+{#if app.creating}<Lazy of={parts.newStory} props={{ onclose: app.endNewStory }} dialog />{/if}
 <YouTubeDock />
 
 {#snippet left()}<LeftSidebar onclose={() => toggle("left")} />{/snippet}
-{#snippet right()}{#if story}<RightSidebar {story} />{/if}{/snippet}
+{#snippet right()}{#if story}<Lazy of={parts.right} props={{ story }} />{/if}{/snippet}
 
 <!-- svelte-ignore a11y_no_static_element_interactions -->
 <div class="shell" data-region="app" ontouchstart={drawers.ontouchstart} ontouchmove={drawers.ontouchmove} ontouchend={drawers.ontouchend} ontouchcancel={drawers.ontouchcancel}>
@@ -130,17 +136,17 @@
 		{#if degraded}<p class="band" role="status">{t("start.degraded")}</p>{/if}
 		<div class="page" data-scroll data-region="main" data-face={route.page === "settings" || route.page === "library" || route.page === "world" ? "grouped" : undefined}>
 			{#if route.page === "story"}
-				<StoryPage {story} />
+				<Lazy of={parts.story} props={{ story }} />
 			{:else if route.page === "settings"}
-				<SettingsPage tab={route.tab} item={route.item} />
+				<Lazy of={parts.settings} props={{ tab: route.tab, item: route.item }} />
 			{:else if route.page === "stories"}
-				<StoriesPage />
+				<Lazy of={parts.stories} props={{}} />
 			{:else if route.page === "characters" || route.page === "personas"}
-				<PeoplePage page={route.page} id={route.id} edit={route.edit} />
+				<Lazy of={parts.people} props={{ page: route.page, id: route.id, edit: route.edit }} />
 			{:else if route.page === "library" || route.page === "world"}
-				{#key route.page}<LibraryPage page={route.page} id={route.id} />{/key}
+				{#key route.page}<Lazy of={parts.library} props={{ page: route.page, id: route.id }} />{/key}
 			{:else if route.page === "phone"}
-				<PhonePage />
+				<Lazy of={parts.phone} props={{}} />
 			{:else}
 				<HomePage />
 			{/if}

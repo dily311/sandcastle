@@ -1,11 +1,5 @@
 import { describe, expect, it } from "vitest";
-import {
-	canonicalPairChannel,
-	createMockTransport,
-	fixtures,
-	phase1Fixtures,
-	phase5Fixtures,
-} from "$/lib/ipc/transport";
+import { canonicalPairChannel, createMockTransport, fixtures, phase1Fixtures, phase5Fixtures } from "$/lib/ipc/mockTransport";
 import { evaluateRoutineAt, inQuietHours } from "$/lib/ipc/phase5Mock";
 import { createPhase5Store, parseProactiveDeliverOutcome } from "./phase5Store.svelte";
 

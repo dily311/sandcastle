@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { createMockTransport, fixtures, phase1Fixtures, phase4Fixtures } from "$/lib/ipc/transport";
+import { createMockTransport, fixtures, phase1Fixtures, phase4Fixtures } from "$/lib/ipc/mockTransport";
 import {
 	createPhase4Store,
 	parseMemoryCompressOutcome,

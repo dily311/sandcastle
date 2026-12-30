@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { t, type TextKey } from "$/i18n/index.svelte";
-	import { openMusicTab } from "$/pages/library/LibraryPage.svelte";
+	import { openMusicTab } from "$/pages/library/musicTab.svelte";
 	import Button from "$/ui/Button.svelte";
 	import Icon from "$/ui/Icon.svelte";
 	import IconButton from "$/ui/IconButton.svelte";

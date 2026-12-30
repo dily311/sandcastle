@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { createMockTransport, fixtures, phase1Fixtures, phase6Fixtures } from "$/lib/ipc/transport";
+import { createMockTransport, fixtures, phase1Fixtures, phase6Fixtures } from "$/lib/ipc/mockTransport";
 import { createPhase6Store, parseSyncRunOutcome } from "./phase6Store.svelte";
 
 describe("Phase 6 store & fixture-backed mock", () => {

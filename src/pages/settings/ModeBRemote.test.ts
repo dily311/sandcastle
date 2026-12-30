@@ -3,13 +3,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import App from "$/app/App.svelte";
 import { registerRemoteController } from "$/app/link.svelte";
 import type { LinkStatusV1_Serialize as LinkStatus } from "$/lib/bindings";
-import {
-	createMockTransport,
-	type RemoteConnectionState,
-	type RemoteSessionInfo,
-	type RemoteStoryEvent,
-	type TaskTransport,
-} from "$/lib/ipc/transport";
+import { createMockTransport } from "$/lib/ipc/mockTransport";
+import type { RemoteConnectionState, RemoteSessionInfo, RemoteStoryEvent, TaskTransport } from "$/lib/ipc/transport";
 import { setStorageNamespace } from "$/lib/storageNamespace";
 import { toasts } from "$/ui/notices.svelte";
 import BrowserLinkGate from "./BrowserLinkGate.svelte";

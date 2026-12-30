@@ -5,7 +5,7 @@
 		SyncRunModeV1,
 		SyncTargetKindV1,
 	} from "$/lib/bindings";
-	import { phase6Fixtures } from "$/lib/ipc/transport";
+	import { phase6Fixtures } from "$/lib/ipc/mockTransport";
 	import type { Phase6Store } from "$/dev/phase6Store.svelte";
 
 	let {

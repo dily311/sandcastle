@@ -1,7 +1,8 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/svelte";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { StoryRecordV1_Serialize as Story } from "$/lib/bindings";
-import { createMockTransport, type RemoteStoryEvent, type TaskTransport } from "$/lib/ipc/transport";
+import { createMockTransport } from "$/lib/ipc/mockTransport";
+import type { RemoteStoryEvent, TaskTransport } from "$/lib/ipc/transport";
 import { toasts } from "$/ui/notices.svelte";
 import { setNarrow } from "../../vitest.setup";
 import App from "./App.svelte";

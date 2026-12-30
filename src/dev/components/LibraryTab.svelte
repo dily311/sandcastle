@@ -1,6 +1,6 @@
 <script lang="ts">
 	import type { LibraryItemV1_Serialize as LibraryItem, LibraryKindV1, LibraryScopeV1 } from "$/lib/bindings";
-	import { phase3Fixtures } from "$/lib/ipc/transport";
+	import { phase3Fixtures } from "$/lib/ipc/mockTransport";
 	import type { Phase1Store } from "$/dev/phase1Store.svelte";
 	import { parseCsvIds } from "$/dev/phase1Store.svelte";
 	import type { Phase3Store } from "$/dev/phase3Store.svelte";

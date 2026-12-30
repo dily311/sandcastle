@@ -77,7 +77,7 @@
 					<h1>{story.title}</h1>
 					<blockquote>{app.preview(story.id)}</blockquote>
 					<p>{ago(Number(story.updatedAtMs), language())}</p>
-					<a class="sc-press" data-tone="accent" aria-label={t("home.goOn", { title: story.title })} href={href(route)} onclick={e => follow(e, route)}><Icon name="send" />{t("home.continue")}</a>
+					<a class="sc-press" data-tone="accent" aria-label={t("home.goOn", { title: story.title })} href={href(route)} onclick={e => follow(e, route)}><Icon name="forward" />{t("home.continue")}</a>
 				</div>
 			</section>
 			<div class="side">
@@ -96,10 +96,13 @@
 				</div>
 			</section>
 		{/if}
-		<section aria-label={t("nav.stories")} {@attach measured}>
-			<Heading title={t("nav.stories")}>{@render more(t("home.allStories"), "stories")}</Heading>
-			<StoryGrid stories={app.stories.slice(0, columns)} menus />
-		</section>
+		<!-- One story is already the one above. -->
+		{#if app.stories.length > 1}
+			<section aria-label={t("nav.stories")} {@attach measured}>
+				<Heading title={t("nav.stories")}>{@render more(t("home.allStories"), "stories")}</Heading>
+				<StoryGrid stories={app.stories.slice(0, columns)} menus />
+			</section>
+		{/if}
 	</Page>
 {:else if app.loaded}
 	<EmptyState title={t("stories.none")} body={t("home.firstBody")}>
@@ -113,7 +116,7 @@
 		grid-template-columns: minmax(0, 1fr) var(--width-popover);
 		gap: var(--space-24);
 	}
-	.top,
+	.top:not(:last-child),
 	section:not(.last, .card, :last-child) {
 		margin-bottom: calc(var(--space-section) - var(--space-4));
 	}
@@ -127,9 +130,15 @@
 		border-radius: var(--radius-card);
 		color: var(--color-on-picture);
 	}
+	/* Without a picture the words start at the top, and the box is as tall as they are. */
 	.plain {
+		align-items: flex-start;
+		min-height: 0;
 		background-color: var(--tone);
 		color: var(--ink);
+	}
+	.plain .words {
+		padding-right: calc(var(--space-12) * 2 + var(--height-control));
 	}
 	.last > :global(img) {
 		position: absolute;
@@ -188,9 +197,11 @@
 		padding: 0 var(--space-16);
 		border-radius: var(--radius-control);
 	}
+	/* Cards are as tall as what they hold, also when there is nothing in them. */
 	.side {
 		display: grid;
-		grid-template-rows: 1fr 1fr;
+		grid-auto-rows: min-content;
+		align-content: start;
 		gap: var(--space-16);
 	}
 	.card {

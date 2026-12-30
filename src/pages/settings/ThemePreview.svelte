@@ -1,9 +1,11 @@
 <script lang="ts">
 	import { dressed } from "$/app/appearance.svelte";
 	import { t } from "$/i18n/index.svelte";
+	import { ensureThemeLoaded } from "$/lib/design/themes/load";
 
 	/** A small app wearing the theme: the sidebar, a talk, and the field to write in. */
 	let { theme, mode, bubbles }: { theme: string; mode: "light" | "dark"; bubbles: boolean } = $props();
+	$effect(() => void ensureThemeLoaded(theme).catch(() => {}));
 </script>
 
 <div class="app" class:bubbles data-theme={dressed(theme, mode)} aria-hidden="true">

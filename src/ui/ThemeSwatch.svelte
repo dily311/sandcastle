@@ -1,6 +1,9 @@
 <script lang="ts">
 	/** The grounds and the accent of a theme, in its own colors. `theme` is what the page would wear. */
+	import { ensureThemeLoaded } from "$/lib/design/themes/load";
+
 	let { theme }: { theme: string } = $props();
+	$effect(() => void ensureThemeLoaded(theme).catch(() => {}));
 </script>
 
 <span class="sc-thumb" data-theme={theme}><span data-region="nav"></span><span class="main" data-region="main"><i></i></span></span>

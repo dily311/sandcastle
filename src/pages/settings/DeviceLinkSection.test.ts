@@ -1,7 +1,7 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/svelte";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { LinkPairingV1, LinkStatusV1_Serialize as LinkStatus } from "$/lib/bindings";
-import { createMockTransport } from "$/lib/ipc/transport";
+import { createMockTransport } from "$/lib/ipc/mockTransport";
 import { toasts } from "$/ui/notices.svelte";
 import App from "../../app/App.svelte";
 import { setNarrow } from "../../../vitest.setup";

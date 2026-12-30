@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { DetectedRegexStatusPanelV1 } from "$/lib/bindings";
-import { createMockTransport } from "$/lib/ipc/transport";
+import { createMockTransport } from "$/lib/ipc/mockTransport";
 import { toasts } from "$/ui/notices.svelte";
 import { createImports } from "./imports.svelte";
 

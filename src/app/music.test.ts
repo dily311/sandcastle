@@ -3,7 +3,8 @@ import { flushSync } from "svelte";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { MusicSettingsV1_Serialize as Settings, MusicYtStateEventV1_Serialize as YtState, StoryActiveBgmResultV1_Serialize as ActiveBgm } from "$/lib/bindings";
 import { createRemoteHttpTransport } from "$/lib/ipc/remoteTransport";
-import { createMockTransport, type TaskTransport } from "$/lib/ipc/transport";
+import { createMockTransport } from "$/lib/ipc/mockTransport";
+import type { TaskTransport } from "$/lib/ipc/transport";
 import { toasts } from "$/ui/notices.svelte";
 import {
 	bgmConfigOf,

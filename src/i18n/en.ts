@@ -608,6 +608,8 @@ export const en: Record<keyof typeof ko, string> = {
 	"common.save": "Save",
 	"common.dismiss": "Dismiss",
 	"error.load": "Could not load stories",
+	"lazy.failed": "Could not open this screen",
+	"lazy.retry": "Try again",
 	"error.save": "Could not save",
 	"error.delete": "Could not delete",
 	"side.chapters": "Contents",

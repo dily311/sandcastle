@@ -1,5 +1,9 @@
 import "@testing-library/jest-dom/vitest";
+import { configure } from "@testing-library/svelte";
 import { vi } from "vitest";
+
+// Pages come in files of their own. The first time a test opens one, it is compiled on the spot.
+configure({ asyncUtilTimeout: 4000 });
 
 // jsdom has none of these.
 let narrow = false;
