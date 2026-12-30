@@ -39,7 +39,7 @@ async function open(game: object | null = null, on = true, last = "마지막 말
 const main = () => within(screen.getByRole("main"));
 const press = async (name: string) => fireEvent.click(await main().findByRole("button", { name }));
 /** The view of a story is chosen in the overview beside it. */
-async function show(name: "스토리" | "비주얼 노벨" | "라이브 스테이지" | "장소 지도") {
+async function show(name: "스토리" | "비주얼 노벨" | "라이브 스테이지") {
 	const side = within(await screen.findByRole("complementary", { name: "이야기 정보" }));
 	await fireEvent.click(await side.findByRole("button", { name: /^보기: / }));
 	await fireEvent.click(await screen.findByRole("option", { name }));
@@ -67,7 +67,7 @@ describe("게임 화면", () => {
 		expect(screen.queryByRole("button", { name: /^보기: / })).toBeNull();
 	});
 
-	it("스토리와 세 게임 화면을 오가도 읽던 문장과 초안이 남고, AI를 부르지 않는다", async () => {
+	it("스토리와 두 게임 화면을 오가도 읽던 문장과 초안이 남고, AI를 부르지 않는다", async () => {
 		const { called, commands } = await open();
 		await fireEvent.input(await field(), { target: { value: "쓰다 만 글" } });
 		await show("비주얼 노벨");
@@ -129,24 +129,19 @@ describe("게임 화면", () => {
 
 describe("장소와 상태", () => {
 	const places = { placeAliases: { "그 카페": "카페" }, scenes: [{ id: "sea", title: "바다", place: "바다", when: [], brief: "", next: [] }] };
-	it("지도에서 고른 장소와 사람으로 대화가 시작되고, 보낸 말에 장소가 남는다", async () => {
-		const { called, commands } = await open(places);
-		localStorage.setItem("sandcastle.game", "{}");
-		await show("장소 지도");
-		await press("바다");
-		const spot = within(await main().findByRole("region", { name: "바다" }));
-		await fireEvent.click(spot.getByRole("checkbox", { name: "Minji" }));
-		await fireEvent.click(spot.getByRole("button", { name: "여기서 만나기" }));
-		await line("바다에서 Yuna를 만난다.");
+	it("고른 장소로 이동하고, 보낸 말에 장소가 남는다", async () => {
+		const { called } = await open(places);
+		await show("비주얼 노벨");
+		await field();
+		await press("추가");
+		await fireEvent.click(await screen.findByRole("menuitem", { name: "이동" }));
+		const dialog = within(await screen.findByRole("dialog", { name: "이동" }));
+		await fireEvent.click(await dialog.findByRole("button", { name: "바다" }));
 		expect(called.start).not.toHaveBeenCalled();
-		expect(await commands.sceneAbsentGetV1(STORY)).toEqual(["person-minji"]);
 		await fireEvent.input(await field(), { target: { value: "바람이 분다" } });
 		await press("보내기");
 		await waitFor(() => expect(called.start).toHaveBeenCalledTimes(1));
-		expect(called.start.mock.calls[0][0]).toMatchObject({ place: "바다", speakerIds: ["person-yuna"] });
-		await press("더 보기");
-		await fireEvent.click(await screen.findByRole("menuitem", { name: "지도로" }));
-		await main().findByRole("list", { name: "장소" });
+		expect(called.start.mock.calls[0][0]).toMatchObject({ place: "바다" });
 	});
 
 	it("상태는 스토리와 같은 상태창으로 보고, 선물은 소지품에서 한 번만 빠진다", async () => {

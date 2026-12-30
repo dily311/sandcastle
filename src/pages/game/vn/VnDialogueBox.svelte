@@ -19,7 +19,7 @@
 	import Menu, { type MenuItem } from "$/ui/Menu.svelte";
 	import DirectionDialog from "../convert/DirectionDialog.svelte";
 	import GiftDialog from "../GiftDialog.svelte";
-	import PlacesDialog from "../map/PlacesDialog.svelte";
+	import PlacesDialog from "../PlacesDialog.svelte";
 	import type { Player } from "../player.svelte";
 	import { createProgress } from "../progress.svelte";
 	import { createTyping } from "./typing.svelte";
@@ -43,7 +43,6 @@
 	const typing = createTyping(() => (beat?.kind === "words" ? beat.text : ""));
 	const speech = $derived(app.settings?.media.speech.enabled ?? false);
 	const playback = $derived(`${story.id}:vn:${player.event?.seq}:${beat?.at}`);
-	const here = $derived([app.person(story.personaId), ...app.hereOf(story.id).map(id => app.person(id))].flatMap(p => p?.name ?? []));
 	const open = $derived(player.atEnd && typing.done);
 	const progress = createProgress(app, () => story);
 	/** Told with the last words of the entry that came to it. The story may still go on. */
@@ -128,7 +127,6 @@
 			<div class="choices" role="group" aria-label={t("game.choices")}>{#each player.choices as choice (choice)}<button type="button" class="sc-press sc-edge" onclick={() => player.send(choice)}>{choice}</button>{/each}</div>
 		{/if}
 		{#if app.music.current || app.music.statusKind !== "idle" || bgmConfigOf(story).enabled}<MusicMiniPlayer storyId={story.id} />{/if}
-		<p class="here">{t("game.here", { names: here.join(", ") })}</p>
 		<Composer {story} {timeline} more={acts} send={(text, attachments, literal) => player.send(text, attachments, literal, target)} bind:target />
 	{/if}
 </section>
@@ -210,8 +208,7 @@
 		border-radius: var(--radius-control);
 		font: var(--text-body-medium);
 	}
-	.waiting,
-	.here {
+	.waiting {
 		margin: 0;
 		color: var(--color-text-soft);
 		font: var(--text-caption);

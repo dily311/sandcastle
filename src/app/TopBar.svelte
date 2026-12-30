@@ -59,6 +59,10 @@
 		inset: 0 0 auto;
 		pointer-events: none;
 	}
+	/* Without the frame of the system, the window is moved by it. */
+	:global(:root[data-frameless]) .over {
+		pointer-events: auto;
+	}
 	.over {
 		transition:
 			translate var(--motion-panel) var(--ease-out),

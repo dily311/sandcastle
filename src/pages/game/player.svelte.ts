@@ -35,7 +35,6 @@ export function createPlayer(app: AppState, story: () => Story, timeline: Timeli
 	let opened = $state(false);
 	let fits = $state.raw<Fits>(ROUGHLY);
 	let liveOffset = $state(0);
-	let preview = $state<string | null>(null);
 	const marks = $state<Record<string, Mark>>({});
 	const markKey = (event: StoryEvent) => `${event.uid}:${event.rev}`;
 
@@ -79,7 +78,7 @@ export function createPlayer(app: AppState, story: () => Story, timeline: Timeli
 		}
 		return null;
 	};
-	const went = $derived(preview ?? (atEnd || timeline.writing ? timeline.place : null));
+	const went = $derived(atEnd || timeline.writing ? timeline.place : null);
 	const place = $derived(went !== null ? canonical(game, went) : block ? placeUpTo(block.at) : null);
 	const chapter = $derived.by(() => {
 		for (let i = block?.at ?? -1; i >= 0; i--) {
@@ -126,7 +125,7 @@ export function createPlayer(app: AppState, story: () => Story, timeline: Timeli
 
 	let turn = 0;
 	$effect(() => {
-		const [e, offset, going, last] = [event, beat?.at ?? 0, preview ?? (atEnd ? timeline.place : null), atEnd];
+		const [e, offset, going, last] = [event, beat?.at ?? 0, atEnd ? timeline.place : null, atEnd];
 		if (!opened || !e || speaking) return;
 		const mine = ++turn;
 		untrack(() => {
@@ -239,13 +238,6 @@ export function createPlayer(app: AppState, story: () => Story, timeline: Timeli
 		},
 		set fits(next: Fits) {
 			fits = next;
-		},
-		/** A place someone looks at on the map. Nothing happens there yet. */
-		get preview() {
-			return preview;
-		},
-		set preview(next: string | null) {
-			preview = next;
 		},
 		/** False when there is nothing after this yet. */
 		next(): boolean {

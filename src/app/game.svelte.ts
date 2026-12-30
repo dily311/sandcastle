@@ -2,7 +2,7 @@ import { SvelteMap } from "svelte/reactivity";
 import { namespacedKey } from "$/lib/storageNamespace";
 
 export type View = "story" | "game";
-export const templates = ["vn", "live", "rpg"] as const;
+export const templates = ["vn", "live"] as const;
 export type Template = (typeof templates)[number];
 /** Where someone reads. Named as the engine names it, so that music follows the same place. */
 export interface ReadingPosition {
@@ -19,8 +19,6 @@ interface Saved {
 	resume: Record<string, ReadingPosition>;
 	/** Sound costs money, so a line speaks by itself only where this was allowed. */
 	autoVoice: boolean;
-	/** How often things were done here, to tell later whether walking around is worth building. Never leaves this device. */
-	tallies: Record<string, number>;
 }
 const KEY = "sandcastle.game";
 const MOST = 200;
@@ -48,10 +46,9 @@ export function createGameLocal() {
 	const template = picked(saved.template, (v): v is Template => templates.some(x => x === v));
 	const resume = picked(saved.resume, isPosition);
 	let autoVoice = $state(saved.autoVoice === true);
-	const tallies = picked(saved.tallies, (v): v is number => Number.isInteger(v));
 	const latest = <T>(map: SvelteMap<string, T>) => Object.fromEntries([...map].slice(-MOST));
 	function keep() {
-		const next: Saved = { version: 1, view: latest(view), template: latest(template), resume: latest(resume), autoVoice, tallies: Object.fromEntries(tallies) };
+		const next: Saved = { version: 1, view: latest(view), template: latest(template), resume: latest(resume), autoVoice };
 		localStorage.setItem(storageKey, JSON.stringify(next));
 	}
 	function put<T>(map: SvelteMap<string, T>, key: string, value: T) {
@@ -67,7 +64,6 @@ export function createGameLocal() {
 			autoVoice = on;
 			keep();
 		},
-		tally: (name: string) => put(tallies, name, (tallies.get(name) ?? 0) + 1),
 		viewOf: (storyId: string): View => view.get(storyId) ?? "story",
 		show: (storyId: string, next: View) => put(view, storyId, next),
 		templateOf: (storyId: string): Template => template.get(storyId) ?? "vn",

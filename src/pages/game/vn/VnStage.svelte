@@ -2,14 +2,13 @@
 	import type { StoryRecordV1_Serialize as Story } from "$/lib/bindings";
 	import { useApp } from "$/app/state.svelte";
 	import type { Timeline } from "$/pages/story/timeline.svelte";
-	import { t } from "$/i18n/index.svelte";
 	import Picture from "$/ui/Picture.svelte";
 	import Backdrop from "../Backdrop.svelte";
 	import type { Player } from "../player.svelte";
 	import { faceOf, type StageCharacter } from "./direction";
 	import VnDialogueBox from "./VnDialogueBox.svelte";
 
-	let { story, timeline, player, onleave = null }: { story: Story; timeline: Timeline; player: Player; onleave?: (() => void) | null } = $props();
+	let { story, timeline, player }: { story: Story; timeline: Timeline; player: Player } = $props();
 	const app = useApp();
 	/** Whoever spoke last stays while someone tells what happens. */
 	let last = $state.raw<StageCharacter | null>(null);
@@ -35,7 +34,7 @@
 			{#each figures as one (one.personId)}<div class="figure {one.position}" class:quiet={player.beat?.voice?.personId !== one.personId}>{#key one.sha}<Picture sha256={one.sha} />{/key}</div>{/each}
 		</div>
 	{/if}
-	<VnDialogueBox {story} {timeline} {player} more={onleave ? [{ label: t("game.toMap"), icon: "map", run: onleave }] : []} />
+	<VnDialogueBox {story} {timeline} {player} />
 </div>
 
 <style>
