@@ -1222,6 +1222,11 @@ describe("앱 뼈대", () => {
 		});
 		await press("예시 그림 추가");
 		await waitFor(() => expect(within(screen.getByRole("list", { name: "예시 그림" })).getAllByRole("listitem")).toHaveLength(2));
+		// The viewer closes alone: the page of the style stays open in the settings.
+		await fireEvent.click(screen.getAllByRole("button", { name: /크게 보기$/ })[0]);
+		await fireEvent.keyDown(await screen.findByRole("button", { name: "확대" }), { key: "Escape" });
+		await waitFor(() => expect(screen.queryByRole("button", { name: "확대" })).toBeNull());
+		expect(screen.getByRole("list", { name: "예시 그림" })).toBeInTheDocument();
 		await press("뒤로");
 		await fireEvent.click(await within(await screen.findByRole("list", { name: "그림체" })).findByRole("button", { name: /^수채 *사용 중/ }));
 		await press("뒤로");

@@ -728,6 +728,7 @@ export const en: Record<keyof typeof ko, string> = {
 	"pictures.noneHelp": "Pictures from the story and of its people gather here.",
 	"pictures.previous": "Previous picture",
 	"pictures.next": "Next picture",
+	"pictures.zoom": "Zoom",
 	"pictures.banner": "Use as chapter banner",
 	"lore.search": "Search world info",
 	"lore.bookOf": "The world of {title}",

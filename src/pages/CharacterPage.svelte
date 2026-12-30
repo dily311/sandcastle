@@ -6,6 +6,7 @@
 	import Button from "$/ui/Button.svelte";
 	import Back from "$/app/Back.svelte";
 	import Contents from "$/ui/Contents.svelte";
+	import ImageViewer from "$/ui/ImageViewer.svelte";
 	import Heading from "$/ui/Heading.svelte";
 	import Page from "$/ui/Page.svelte";
 	import Dialog from "$/ui/Dialog.svelte";
@@ -65,7 +66,14 @@
 		...(cast.length ? [] : [{ label: t("people.write"), icon: "chat" as const, run: () => void app.writeTo(person.id) }]),
 		...personMenu(app, person, () => (deleting = true)).slice(1),
 	]);
-	let shown = $state<{ sha256: string | null; label: string } | null>(null);
+	/** Those there is a file of. Without one the face is drawn from the name. */
+	const seen = $derived(pictures.flatMap(({ sha256, label }) => (sha256 ? [{ sha256, label }] : [])));
+	/** The one that is seen large. */
+	let large = $state<number | null>(null);
+	const enlarge = (sha256: string | null, label: string) => {
+		const i = seen.findIndex(one => one.sha256 === sha256 && one.label === label);
+		if (i >= 0) large = i;
+	};
 	let deleting = $state(false);
 	async function start(from: number) {
 		busy = true;
@@ -78,7 +86,7 @@
 <Page>
 	<div class="bar"><Back /></div>
 	<div class="top">
-		<button type="button" class="picture" aria-label={t("pictures.open", { name: now.label })} onclick={() => now.sha256 && (shown = now)}>{#if now.sha256 && at}<Picture sha256={now.sha256} />{:else}<Portrait {person} />{/if}</button>
+		<button type="button" class="picture" aria-label={t("pictures.open", { name: now.label })} onclick={() => enlarge(now.sha256, now.label)}>{#if now.sha256 && at}<Picture sha256={now.sha256} />{:else}<Portrait {person} />{/if}</button>
 		{#if pictures.length > 1}
 			<div class="thumbs">
 				{#each pictures.slice(0, pictures.length > THUMBS ? THUMBS - 1 : THUMBS) as one, i (i)}{@render thumb(one, i)}{/each}
@@ -137,7 +145,7 @@
 					<Heading title={t("people.expressions")} count={assets.expressions.length} />
 					<ul>
 						{#each assets.expressions as one (one.label)}
-							<li><button type="button" aria-label={t("pictures.open", { name: one.label })} onclick={() => (shown = { sha256: one.blobSha256, label: one.label })}><Picture sha256={one.blobSha256} /></button><small>{one.label}</small></li>
+							<li><button type="button" aria-label={t("pictures.open", { name: one.label })} onclick={() => enlarge(one.blobSha256, one.label)}><Picture sha256={one.blobSha256} /></button><small>{one.label}</small></li>
 						{/each}
 					</ul>
 				</section>
@@ -150,7 +158,7 @@
 	<button type="button" class="thumb" class:on={i === at} aria-label={t("people.show", { name: one.label })} aria-pressed={i === at} onclick={() => ((at = i), (gallery = false))}>{#if one.sha256}<Picture sha256={one.sha256} />{:else}<Portrait {person} />{/if}</button>
 {/snippet}
 {#if gallery}<Dialog title={t("people.gallery")} onclose={() => (gallery = false)}><div class="gallery">{#each pictures as one, i (i)}{@render thumb(one, i)}{/each}</div></Dialog>{/if}
-{#if shown?.sha256}<Dialog title={shown.label} onclose={() => (shown = null)}><div class="big"><Picture sha256={shown.sha256} /></div></Dialog>{/if}
+{#if large !== null && seen[large]}<ImageViewer shot={seen[large]} at={large} total={seen.length} onstep={by => (large = (large! + by + seen.length) % seen.length)} onclose={() => (large = null)} />{/if}
 {#if deleting}<DeletePersonDialog {person} ondeleted={() => app.router.up({ page: "characters" })} onclose={() => (deleting = false)} />{/if}
 
 <style>
@@ -321,12 +329,6 @@
 	}
 	small {
 		font: var(--text-caption);
-	}
-	.big :global(img) {
-		max-width: 100%;
-		max-height: 65vh;
-		margin: 0 auto;
-		border-radius: var(--radius-control);
 	}
 	:global(:root[data-size="large"]) .top {
 		grid-template-columns: 2fr 3fr;

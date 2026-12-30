@@ -3,10 +3,9 @@
 	import type { StoryPictureV1 as StoryPicture, StoryRecordV1_Serialize as Story } from "$/lib/bindings";
 	import { language, t } from "$/i18n/index.svelte";
 	import Button from "$/ui/Button.svelte";
-	import Dialog from "$/ui/Dialog.svelte";
 	import EmptyState from "$/ui/EmptyState.svelte";
 	import Icon from "$/ui/Icon.svelte";
-	import IconButton from "$/ui/IconButton.svelte";
+	import ImageViewer from "$/ui/ImageViewer.svelte";
 	import { showError } from "$/ui/notices.svelte";
 	import Picture from "$/ui/Picture.svelte";
 	import { moment as when } from "$/ui/time";
@@ -85,14 +84,6 @@
 	}
 </script>
 
-<svelte:window
-	onkeydown={e => {
-		if (!current) return;
-		if (e.key === "ArrowLeft") step(-1);
-		if (e.key === "ArrowRight") step(1);
-	}}
-/>
-
 <Panel>
 	<Filters label={t("pictures.show")} value={filter} options={[{ value: "all", label: t("times.all") }, { value: "story", label: t("pictures.story") }, { value: "people", label: t("pictures.people") }]} onchange={value => ((filter = value), (at = null))} />
 	{#if shots.length}
@@ -109,12 +100,8 @@
 
 {#if current}
 	{@const shot = current}
-	<Dialog title={shot.label} onclose={() => (at = null)}>
-		<div class="big">{#key shot.key}<Picture sha256={shot.sha256} {...scopeOf(shot)} />{/key}</div>
-		{#if shots.length > 1}
-			<div class="steps"><IconButton icon="back" label={t("pictures.previous")} onclick={() => step(-1)} /><span>{(at ?? 0) + 1} / {shots.length + (filter === "people" ? 0 : total - told.length)}</span><IconButton icon="forward" label={t("pictures.next")} onclick={() => step(1)} /></div>
-		{/if}
-		<div class="actions">
+	<ImageViewer shot={{ sha256: shot.sha256, label: shot.label, ...scopeOf(shot) }} at={at ?? 0} total={shots.length + (filter === "people" ? 0 : total - told.length)} onstep={step} onclose={() => (at = null)}>
+		{#snippet actions()}
 			{#if shot.seq}
 				{@const seq = shot.seq}
 				<Button onclick={() => (app.show(story.id, seq), (at = null))}><Icon name="stories" small />{t("moment.open")}</Button>
@@ -125,8 +112,8 @@
 			{/if}
 			<Button onclick={() => app.setCover(story.id, shot.sha256)}><Icon name="book" small />{t("pictures.cover")}</Button>
 			<Button onclick={() => save(shot)}><Icon name="download" small />{t("common.save")}</Button>
-		</div>
-	</Dialog>
+		{/snippet}
+	</ImageViewer>
 {/if}
 
 <style>
@@ -165,26 +152,5 @@
 		width: 100%;
 		height: 100%;
 		object-fit: cover;
-	}
-	.big {
-		display: flex;
-		justify-content: center;
-	}
-	.big :global(img) {
-		max-width: 100%;
-		max-height: 55vh;
-		border-radius: var(--radius-control);
-	}
-	.steps {
-		display: flex;
-		align-items: center;
-		justify-content: space-between;
-		color: var(--color-text-soft);
-		font: var(--text-caption);
-	}
-	.actions {
-		display: flex;
-		flex-wrap: wrap;
-		gap: var(--space-8);
 	}
 </style>

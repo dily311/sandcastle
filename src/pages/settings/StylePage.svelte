@@ -11,6 +11,7 @@
 	import Dialog from "$/ui/Dialog.svelte";
 	import Icon from "$/ui/Icon.svelte";
 	import IconButton from "$/ui/IconButton.svelte";
+	import ImageViewer from "$/ui/ImageViewer.svelte";
 	import Picture from "$/ui/Picture.svelte";
 	import TextField from "$/ui/TextField.svelte";
 	import Section from "./Section.svelte";
@@ -25,7 +26,7 @@
 	let pictures = $state.raw(start.pictures);
 	let busy = $state(false);
 	let removing = $state(false);
-	let large = $state<string | null>(null);
+	let large = $state<number | null>(null);
 	const now = $derived<ImageStyle>({ text: text.trim(), negative: negative.trim(), pictures });
 	const written = $derived(JSON.stringify([name.trim(), now]));
 	let last = untrack(() => written);
@@ -74,7 +75,7 @@
 			<ul aria-label={t("styles.examples")}>
 				{#each pictures as sha, i (sha)}
 					<li>
-						<button type="button" class="open" aria-label={t("pictures.open", { name: `${item.name} ${i + 1}` })} onclick={() => (large = sha)}><Picture sha256={sha} /></button>
+						<button type="button" class="open" aria-label={t("pictures.open", { name: `${item.name} ${i + 1}` })} onclick={() => (large = i)}><Picture sha256={sha} /></button>
 						<div class="off"><IconButton icon="close" label={t("side.delete", { name: `${item.name} ${i + 1}` })} onclick={() => (pictures = pictures.filter(p => p !== sha))} /></div>
 					</li>
 				{/each}
@@ -83,7 +84,7 @@
 		<div><Button disabled={busy} onclick={() => add()}><Icon name="plus" small />{t(busy ? "people.importing" : "styles.addPicture")}</Button></div>
 	</div>
 </Section>
-{#if large}<Dialog title={item.name} wide onclose={() => (large = null)}><div class="large"><Picture sha256={large} /></div></Dialog>{/if}
+{#if large !== null && pictures[large]}<ImageViewer shot={{ sha256: pictures[large], label: item.name }} at={large} total={pictures.length} onstep={by => (large = (large! + by + pictures.length) % pictures.length)} onclose={() => (large = null)} />{/if}
 {#if removing}
 	<Dialog title={t("people.deleteTitle", { name: item.name })} onclose={() => (removing = false)}>
 		<p>{t(app.settings?.deletePermanently ? "library.deletePermanentBody" : "library.deleteBody")}</p>
@@ -134,11 +135,6 @@
 		right: var(--space-4);
 		border-radius: var(--radius-control);
 		background-color: var(--color-main);
-	}
-	.large :global(img) {
-		width: 100%;
-		max-height: 70vh;
-		object-fit: contain;
 	}
 	.actions {
 		display: flex;

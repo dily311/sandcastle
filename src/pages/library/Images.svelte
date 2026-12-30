@@ -5,9 +5,9 @@
 	import { useApp } from "$/app/state.svelte";
 	import { language, t } from "$/i18n/index.svelte";
 	import Button from "$/ui/Button.svelte";
-	import Dialog from "$/ui/Dialog.svelte";
 	import EmptyState from "$/ui/EmptyState.svelte";
 	import Icon from "$/ui/Icon.svelte";
+	import ImageViewer from "$/ui/ImageViewer.svelte";
 	import { showError } from "$/ui/notices.svelte";
 	import { ask } from "$/ui/asking.svelte";
 	import PickBar from "$/ui/PickBar.svelte";
@@ -30,7 +30,8 @@
 	let kept = $state.raw<Kept[] | null>(null);
 	let where = $state<Where>("all");
 	let most = $state(PAGE);
-	let open = $state.raw<Kept | null>(null);
+	/** The one that is seen large. */
+	let open = $state<string | null>(null);
 
 	$effect(() => {
 		void load();
@@ -94,6 +95,7 @@
 	let inside = $state<string | null>(null);
 	const folder = $derived(folders.find(f => f.id === inside));
 	const matching = $derived((folder?.pictures ?? []).filter(k => nameOf(k).toLocaleLowerCase().includes(words)));
+	const at = $derived(matching.findIndex(k => k.sha256 === open));
 	const enter = (id: string | null) => ([inside, query, most, picked] = [id, "", PAGE, null]);
 	$effect(() => {
 		if (folder) return opened(() => enter(null));
@@ -134,7 +136,7 @@
 	}
 	/** Pictures marked to be deleted together, while they are being picked. */
 	let picked = $state.raw<SvelteSet<string> | null>(null);
-	const press = (k: Kept) => (picked ? void (picked.has(k.sha256) ? picked.delete(k.sha256) : picked.add(k.sha256)) : void (open = k));
+	const press = (k: Kept) => (picked ? void (picked.has(k.sha256) ? picked.delete(k.sha256) : picked.add(k.sha256)) : void (open = k.sha256));
 	async function save({ sha256, mimeType }: Kept) {
 		try {
 			const { dataB64 } = await app.commands.blobGetV1({ sha256 });
@@ -175,12 +177,11 @@
 		<EmptyState icon={kept.length ? "search" : "image"} title={t(kept.length ? "common.noMatch" : "library.noImages")} />
 	{/if}
 {/if}
-{#if open}
-	{@const shot = open}
-	<Dialog title={nameOf(shot)} onclose={() => (open = null)}>
-		<div class="big"><Picture sha256={shot.sha256} /></div>
-		<div class="actions"><Button onclick={() => save(shot)}><Icon name="download" small />{t("common.save")}</Button><Button look="danger" onclick={() => removeOne(shot)}><Icon name="trash" small />{t("stories.deleteConfirm")}</Button></div>
-	</Dialog>
+{#if matching[at]}
+	{@const shot = matching[at]}
+	<ImageViewer shot={{ sha256: shot.sha256, label: nameOf(shot) }} {at} total={matching.length} onstep={by => (open = matching[(at + by + matching.length) % matching.length].sha256)} onclose={() => (open = null)}>
+		{#snippet actions()}<Button onclick={() => save(shot)}><Icon name="download" small />{t("common.save")}</Button><Button look="danger" onclick={() => removeOne(shot)}><Icon name="trash" small />{t("stories.deleteConfirm")}</Button>{/snippet}
+	</ImageViewer>
 {/if}
 
 <style>
@@ -247,11 +248,6 @@
 	.picked {
 		outline: var(--stroke-thick) solid var(--color-text);
 	}
-	.actions {
-		display: flex;
-		justify-content: space-between;
-		gap: var(--space-8);
-	}
 	.shot + small {
 		display: block;
 		padding-top: var(--space-6);
@@ -261,14 +257,5 @@
 		height: 100%;
 		filter: var(--art-image-filter);
 		object-fit: cover;
-	}
-	.big {
-		display: flex;
-		justify-content: center;
-	}
-	.big :global(img) {
-		max-width: 100%;
-		max-height: 60vh;
-		border-radius: var(--radius-control);
 	}
 </style>

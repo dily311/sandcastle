@@ -726,6 +726,7 @@ export const ko = {
 	"pictures.noneHelp": "이야기에 첨부한 이미지와 인물의 이미지가 여기에 모입니다.",
 	"pictures.previous": "이전 이미지",
 	"pictures.next": "다음 이미지",
+	"pictures.zoom": "확대",
 	"pictures.banner": "챕터 배너로 설정",
 	"lore.search": "월드인포 검색",
 	"lore.bookOf": "{title}의 세계",

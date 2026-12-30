@@ -68,4 +68,37 @@ describe("이야기의 이미지 모음", () => {
 		expect(asked).toHaveLength(3);
 		for (const input of asked) expect(input).toMatchObject({ storyId: "story-root", channel: "dm:yuna" });
 	});
+
+	it("누른 이미지는 화면 전체의 뷰어로 열려, 화살표로 넘기고 누르면 커지고 바깥을 누르면 닫힌다", async () => {
+		const transport = createMockTransport();
+		const item = (seq: string, sha256: string) => ({ seq, atMs: "1700000000000", sha256, channel: "scene", chapterSeq: "1" });
+		vi.spyOn(transport.commands, "storyPicturesV1").mockResolvedValue({ items: [item("8", "one"), item("7", "two")], next: null, total: 2 });
+		const get = vi.spyOn(transport.commands, "blobGetV1").mockImplementation(async ({ sha256 }) => ({ sha256, mimeType: "image/png", dataB64: "QQ==" }) as never);
+		render(App, { transport });
+		const aside = within(await screen.findByRole("complementary", { name: "이야기 정보" }));
+		await fireEvent.click(aside.getByRole("tab", { name: "이미지" }));
+		await fireEvent.click(aside.getByRole("radio", { name: "이야기" }));
+		await fireEvent.click((await aside.findAllByRole("button", { name: /크게 보기/ }))[0]);
+		const dialog = await screen.findByRole("dialog");
+		const viewer = within(dialog);
+		expect(viewer.getByText("1 / 2")).toBeInTheDocument();
+		await fireEvent.keyDown(window, { key: "ArrowRight" });
+		expect(await viewer.findByText("2 / 2")).toBeInTheDocument();
+		await waitFor(() => expect(get.mock.calls.map(([input]) => input.sha256)).toContain("two"));
+		await fireEvent.click(viewer.getByRole("button", { name: "다음 이미지" }));
+		expect(await viewer.findByText("1 / 2")).toBeInTheDocument();
+
+		const paper = viewer.getByRole("button", { name: "확대" });
+		await waitFor(() => expect(paper.querySelector("img")).not.toBeNull());
+		vi.spyOn(paper.querySelector("img")!, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 300, 200));
+		HTMLElement.prototype.scrollTo ??= () => {};
+		await fireEvent.click(paper);
+		expect(paper).toHaveAttribute("aria-pressed", "true");
+		expect(paper).toHaveStyle({ width: "600px" });
+		await fireEvent.click(paper);
+		expect(paper).toHaveAttribute("aria-pressed", "false");
+
+		await fireEvent.click(paper.parentElement!);
+		await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+	});
 });
