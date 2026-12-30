@@ -10,7 +10,6 @@
 	import ArtSlot from "$/app/ArtSlot.svelte";
 	import { lookStyle } from "$/app/side/look";
 	import { useApp } from "$/app/state.svelte";
-	import { explain } from "$/i18n/errors";
 	import { t } from "$/i18n/index.svelte";
 	import NameDialog from "$/ui/NameDialog.svelte";
 	import Button from "$/ui/Button.svelte";
@@ -38,12 +37,12 @@
 	import TalkLine from "./TalkLine.svelte";
 	import TimeMark from "./TimeMark.svelte";
 	import UsedMemories from "./UsedMemories.svelte";
-	import { attachmentsOf, createTimeline } from "./timeline.svelte";
+	import { attachmentsOf, type Timeline } from "./timeline.svelte";
+	import Unsettled from "./Unsettled.svelte";
 
-	let { story }: { story: Story } = $props();
+	let { story, timeline }: { story: Story; timeline: Timeline } = $props();
 	const app = useApp();
-	const timeline = createTimeline(app, untrack(() => story.id));
-	const measures = createMeasures(app, untrack(() => story.id), timeline);
+	const measures = createMeasures(app, untrack(() => story.id), untrack(() => timeline));
 	const blocks = $derived(blocksOf(timeline.events, i => timeline.chaptersAt(i).length > 0));
 	/** For how long ago things were written. */
 	let now = $state(Date.now());
@@ -163,7 +162,6 @@
 		atEnd = true;
 		return timeline.send(text, target, attachments, literal);
 	}
-	const heldLabel = { commit_anyway: "story.useHeld", switch_to_original_swipe_and_continue: "story.heldSwitch", commit_as_new_reply: "story.heldNew", discard: "story.discard" } as const;
 	const reading = $derived(app.reading.has(story.id));
 	/** Entries marked for deletion, while they are being picked. */
 	let picked = $state.raw<SvelteSet<string> | null>(null);
@@ -262,19 +260,6 @@
 	};
 	const writer = $derived(app.telling(story.id).view === "characters" ? app.person(target ?? app.castOf(story.id)[0] ?? null) : undefined);
 	const showMusic = $derived(!app.notify?.disguiseMode && (app.music.current !== null || app.music.statusKind !== "idle" || bgmConfigOf(story).enabled));
-	/** Earlier replies may supply the active cue even when the newest reply stays unchanged. */
-	const sceneVersion = $derived(timeline.events.map(e => `${e.uid}:${e.rev}`).join("|"));
-	$effect(() => {
-		const id = story.id;
-		void [app.personaEpoch, app.restoreGeneration, app.visibilityEpoch];
-		untrack(() => app.music.enterStory(id));
-	});
-	$effect(() => {
-		if (!timeline.loaded) return;
-		void [timeline.revision, sceneVersion, story.id, story.metaJson, app.personaEpoch, app.restoreGeneration, app.visibilityEpoch];
-		untrack(() => void app.music.syncStory(story.id, "scene"));
-	});
-	$effect(() => () => app.music.leaveStory());
 </script>
 
 {#snippet chapters(i: number)}{#each timeline.chaptersAt(i) as chapter (chapter.seq)}<ChapterHead {story} {...chapter} at={beganAt(i)} fixed={reading || picked !== null} />{/each}{/snippet}
@@ -312,39 +297,8 @@
 						{#if timeline.liveThought}<Thoughts text={timeline.liveThought} ms={null} />{/if}
 						{#if timeline.liveNodes}<Rendered nodes={timeline.liveNodes} />{:else if timeline.live}<Markdown text={timeline.live} />{:else if !timeline.liveThought}<p class="waiting" data-part="writing" role="status"><span class="sr-only">{t("story.writing")}</span><i></i><i></i><i></i></p>{/if}
 				</Speaker>
-			{:else if timeline.stopped && !reading}
-				{@const { status, error, text, thought, act } = timeline.stopped}
-				<section class="stopped" role="group" aria-label={t("story.stopped")}>
-					<span class="close"><IconButton icon="close" label={t("common.close")} onclick={() => timeline.dismiss()} /></span>
-					{#if text || thought}<Speaker person={writer}>{#if thought}<Thoughts text={thought} ms={0} />{/if}{#if text}<Markdown text={stripTags(text, true)} />{/if}</Speaker>{/if}
-					<p role="status">{status === "failed" ? `${t("story.failed")} ${explain(error)}` : t(status === "interrupted" ? "story.interrupted" : "story.stopped")}</p>
-					<div>
-						{#if text && timeline.stopped.keep}<Button onclick={() => timeline.keep()}>{t("story.keep")}</Button>{/if}
-						<Button onclick={() => timeline.again()}>{t("story.again")}</Button>
-						{#if text}<Button onclick={() => timeline.dismiss()}>{t("story.discard")}</Button>{/if}
-					</div>
-				</section>
 			{/if}
-			{#each reading ? [] : timeline.drafts as draft (draft.id)}
-				<section class="stopped" role="group" aria-label={t("story.held")}>
-					<span class="close"><IconButton icon="close" label={t("common.close")} onclick={() => timeline.hide(draft)} /></span>
-					<Markdown text={stripTags(draft.content)} />
-					<p>{t("story.heldBody")}</p>
-					<div>
-						{#each timeline.heldActions(draft) as action (action)}<Button onclick={() => timeline.resolve(draft, action)}>{t(heldLabel[action])}</Button>{/each}
-					</div>
-				</section>
-			{/each}
-			{#each reading ? [] : timeline.pending as waiting (waiting.requestId)}
-				<section class="stopped" role="group" aria-label={t("compose.recovered")}>
-					<p>{t("compose.recovered")}</p>
-					<Markdown text={waiting.text} />
-					<div>
-						<Button onclick={() => timeline.takeDraft(waiting, true)}>{t("compose.recoveredUse")}</Button>
-						<Button onclick={() => timeline.takeDraft(waiting, false)}>{t("story.discard")}</Button>
-					</div>
-				</section>
-			{/each}
+			{#if !reading}<Unsettled {timeline} {writer} />{/if}
 			</div>
 		</div>
 	</div>
@@ -505,29 +459,6 @@
 		to {
 			opacity: var(--opacity-disabled);
 		}
-	}
-	.close {
-		position: absolute;
-		top: var(--space-4);
-		right: var(--space-4);
-	}
-	.stopped {
-		position: relative;
-		display: flex;
-		flex-direction: column;
-		gap: var(--space-12);
-		padding: var(--space-16) var(--space-48) var(--space-16) var(--space-16);
-		border-radius: var(--radius-card);
-		background-color: var(--color-card);
-	}
-	.stopped > p {
-		color: var(--color-text-soft);
-		font: var(--text-body);
-	}
-	.stopped > div:last-child {
-		display: flex;
-		flex-wrap: wrap;
-		gap: var(--space-8);
 	}
 	.pick {
 		display: flex;

@@ -36,6 +36,9 @@
 		<Group>
 			<Row label={t("settings.storyCards")} help={t("settings.storyCardsHelp")}><div class="both"><Button aria-label={t("settings.manageOf", { name: t("settings.cards") })} onclick={() => app.router.go({ page: "settings", tab: "cards" })}>{t("side.manage")}</Button><Switch label={t("settings.storyCards")} checked={app.settings.storyCards} onchange={storyCards => app.change({ storyCards })} /></div></Row>
 		</Group>
+		<Group>
+			<Row label={t("settings.game")} help={t("settings.gameHelp")}><Switch label={t("settings.game")} checked={app.settings.gameEnabled} onchange={gameEnabled => app.change({ gameEnabled })} /></Row>
+		</Group>
 		<Group><MediaRows kind="translation" /><PromptField name="translate" /></Group>
 		<Group><MediaRows kind="speech" /></Group>
 		<Group><MediaRows kind="image" /><PromptField name="imagePrompt" /></Group>

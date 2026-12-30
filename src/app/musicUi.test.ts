@@ -326,7 +326,7 @@ describe("이야기의 BGM", () => {
 		sync.mockClear();
 		await fireEvent.click(earlier.getByRole("button", { name: "저장" }));
 		expect(await main.findByText(/Edited/)).toBeInTheDocument();
-		await waitFor(() => expect(sync).toHaveBeenCalledWith("story-root", "scene"));
+		await waitFor(() => expect(sync).toHaveBeenCalledWith("story-root", null));
 	});
 
 	it("오른쪽 패널 끝의 음악 탭에서 켜고 장면 BGM을 더하면 이야기 메타에 저장된다", async () => {
@@ -369,7 +369,7 @@ describe("이야기의 BGM", () => {
 		transport.commands.storyEligiblePartialRepliesV1 = async (storyId, channel) => [{ attemptId: "attempt-1", taskId: "task-gone", requestId: "request-1", storyId, channel, mode: "reply", text: "검이 빛났다.<bgm>전투</bgm> 그리고 정적", targetEventSeq: null, createdAtMs: "1" }];
 		const { main } = await open("#/story/story-root", transport);
 		const music = players[0];
-		await waitFor(() => expect(music.syncStory).toHaveBeenCalledWith("story-root", "scene"));
+		await waitFor(() => expect(music.syncStory).toHaveBeenCalledWith("story-root", null));
 		const stopped = within(await main.findByRole("group", { name: "응답을 멈췄습니다." }));
 		expect(stopped.getByText(/검이 빛났다\./)).toBeInTheDocument();
 		expect(stopped.queryByText(/전투/)).toBeNull();

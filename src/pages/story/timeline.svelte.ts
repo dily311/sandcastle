@@ -70,7 +70,9 @@ export function createTimeline(app: AppState, id: string, room?: Room) {
 	/** The same words sent again after an error are the same request, not a second one. */
 	let unsent: { key: string; requestId: string } | null = null;
 	/** What each request of this session sent, so that a retry asks the same. */
-	const asks = new Map<string, { text: string; to: string | null; attachments: string[]; literal: boolean }>();
+	const asks = new Map<string, { text: string; to: string | null; attachments: string[]; literal: boolean; place: string | null }>();
+	/** Where the next message happens, when someone went there before saying anything. */
+	let place = $state<string | null>(null);
 	/** The retry of a stopped try, kept while it may have to be sent again. */
 	let retrying: { of: string; requestId: string } | null = null;
 	/** Paid drafts that were written while nobody waited for them. */
@@ -347,6 +349,12 @@ export function createTimeline(app: AppState, id: string, room?: Room) {
 	return {
 		refresh,
 		channel,
+		get place() {
+			return place;
+		},
+		set place(next: string | null) {
+			place = next;
+		},
 		get others() {
 			return cast;
 		},
@@ -414,11 +422,11 @@ export function createTimeline(app: AppState, id: string, room?: Room) {
 		},
 		older,
 		/** Sends `text`, or asks for more of the story when there is none. `literal` words never become anything but words. False when nothing was sent. */
-		async send(text: string, to: string | null, attachments: string[] = [], literal = false, retry: { retryOfAttemptId: string; acknowledgeUnresolvedDispatch: boolean | null } | null = null): Promise<boolean> {
+		async send(text: string, to: string | null, attachments: string[] = [], literal = false, retry: { retryOfAttemptId: string; acknowledgeUnresolvedDispatch: boolean | null } | null = null, where: string | null = place): Promise<boolean> {
 			const request = asked();
 			if (starting || busy(latest) || !request) return false;
 			starting = true;
-			const said = JSON.stringify([text, to, attachments, literal]);
+			const said = JSON.stringify([text, to, attachments, literal, where]);
 			const requestId = retry ? retryId(retry.retryOfAttemptId, () => crypto.randomUUID()) : (unsent?.key === said ? unsent : (unsent = { key: said, requestId: crypto.randomUUID() })).requestId;
 			const first = retry ? stopped?.task?.requestId : undefined;
 			try {
@@ -432,10 +440,11 @@ export function createTimeline(app: AppState, id: string, room?: Room) {
 					userMessageLiteral: literal && !!text,
 					userMessageRequestId: text && first ? first : null,
 					userActorId: text ? persona : null,
+					...(where && !room && { place: where }),
 					attachments,
 					...retry,
 				});
-				asks.set(requestId, { text, to, attachments, literal });
+				asks.set(requestId, { text, to, attachments, literal, place: where });
 				if (retry) retrying = null;
 				else unsent = null;
 				await Promise.all([tasks.resync(), refresh()]);
@@ -527,7 +536,7 @@ export function createTimeline(app: AppState, id: string, room?: Room) {
 			if (retry === false) return;
 			if (mode) return this.act(mode, "", retry);
 			const before = stopped?.task && asks.get(stopped.task.requestId);
-			await this.send(before?.text ?? "", before?.to ?? null, before?.attachments ?? [], before?.literal ?? false, retry);
+			await this.send(before?.text ?? "", before?.to ?? null, before?.attachments ?? [], before?.literal ?? false, retry, before ? before.place : place);
 		},
 		/** Out of sight until the story is opened again. Nothing is decided about it. */
 		hide: (draft: HeldDraft) => void hidden.add(draft.id),

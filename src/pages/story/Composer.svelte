@@ -29,7 +29,8 @@
 		target: string | null;
 		/** `literal` words go out as they are, never as a command. */
 		send: (text: string, attachments?: string[], literal?: boolean) => Promise<boolean>;
-		pickMany: () => void;
+		/** Left out where entries are not listed. */
+		pickMany?: () => void;
 	}
 	let { story, timeline, target = $bindable(), send, pickMany }: Props = $props();
 	const app = useApp();
@@ -113,7 +114,7 @@
 		{ label: t("compose.continue"), icon: "next", separated: true, disabled: writing, run: () => (timeline.lastReply ? timeline.act("continue") : void send("")) },
 		{ label: t("compose.regenerate"), icon: "refresh", disabled: writing || !timeline.lastReply, run: () => timeline.act("regenerate") },
 		...(scripts.length ? [{ label: t("library.user_script"), icon: "code" as const, separated: true, disabled: writing || runner.running, items: scripts.map(s => ({ label: s.name, run: () => void runner.run(s.code) })) }] : []),
-		{ label: t("story.pickMany"), icon: "checks", separated: true, disabled: writing || !timeline.events.length, run: pickMany },
+		...(pickMany ? [{ label: t("story.pickMany"), icon: "checks" as const, separated: true, disabled: writing || !timeline.events.length, run: pickMany }] : []),
 		{ label: t("story.addCastMore"), icon: "characters", separated: true, run: () => (adding = true) },
 		about,
 	]);

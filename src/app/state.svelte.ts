@@ -21,6 +21,7 @@ import { asPng, base64, saveFile, saveWritten, shrink } from "./files";
 import { createFonts } from "./fonts";
 import { createLibrary } from "./library.svelte";
 import { createFrame } from "./frame.svelte";
+import { createGameLocal } from "./game.svelte";
 import { createLayout } from "./layout.svelte";
 import { assetsOf, dailyId, hiddenContactsOf, phoneProfileOf, type PhoneLook, type PhoneProfile, phoneLookOf, castOrderOf, CAUGHT_UP, fillNames, generationOf, greetingsOf, hostIdOf, hostTieOf, isDaily, isFromDaily, isSeen, isCopy, parse, tellingOf, type View } from "./people";
 import { createImports } from "./imports.svelte";
@@ -123,6 +124,7 @@ export function createApp(transport: TaskTransport) {
 	let creating = $state(false);
 	let searching = $state<string | null>(null);
 	const unsent = createUnsent();
+	const game = createGameLocal();
 	const writes = createWrites(() => `${personaEpoch}:${visibilityEpoch ?? ""}`);
 	/** What a draft was before something else wrote over it, by the room it belongs to. */
 	const replaced = new SvelteMap<string, Draft>();
@@ -407,6 +409,15 @@ export function createApp(transport: TaskTransport) {
 		marks: createMarks(commands, fence),
 		speech,
 		music,
+		game,
+		/** Whether stories may be played as games now. Disguise mode comes before it. */
+		get playable() {
+			return (settings?.gameEnabled ?? false) && !(notify?.disguiseMode ?? false);
+		},
+		/** Whether the page of a story shows it as a game. */
+		plays(id: string) {
+			return this.playable && game.viewOf(id) === "game";
+		},
 		/** Goes up whenever who may see what changes. Answers asked for before are not shown. */
 		get personaEpoch() {
 			return personaEpoch;
@@ -1084,7 +1095,7 @@ export function createApp(transport: TaskTransport) {
 		found: () => void (sought = null),
 		person: (id: string | null) => people.find(p => p.id === id),
 		/** Shows the choice at once and takes it back if it cannot be saved. */
-		async change(patch: Partial<Pick<Settings, "theme" | "themePicture" | "disguiseTheme" | "textLook" | "messageLook" | "colorMode" | "language" | "defaultProfileId" | "defaultPersonaId" | "media" | "memoryAutoExtract" | "memoryExtractEvery" | "memoryModel" | "chapterRecent" | "storyCards" | "externalMedia" | "statusPlace" | "noticePlace" | "windowFrame" | "reasoning" | "appFontId" | "textFontId" | "monoFontId" | "deletePermanently" | "music">>) {
+		async change(patch: Partial<Pick<Settings, "theme" | "themePicture" | "disguiseTheme" | "textLook" | "messageLook" | "colorMode" | "language" | "defaultProfileId" | "defaultPersonaId" | "media" | "memoryAutoExtract" | "memoryExtractEvery" | "memoryModel" | "chapterRecent" | "storyCards" | "gameEnabled" | "externalMedia" | "statusPlace" | "noticePlace" | "windowFrame" | "reasoning" | "appFontId" | "textFontId" | "monoFontId" | "deletePermanently" | "music">>) {
 			if (!settings) return;
 			const before = settings;
 			show({ ...settings, ...patch });

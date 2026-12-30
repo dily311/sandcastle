@@ -29,12 +29,13 @@ async function fill({ commands }: ReturnType<typeof createMockTransport>) {
 	await add("quick_reply", "자주 쓰는 답", { name: "a", entries: [], autoSend: false });
 	await add("document", "설정 메모", { text: "등대는 섬의 북쪽에 있다." });
 	await add("document", "수채화", { text: "watercolor", imageStyle: { negative: "", pictures: [] } });
-	await commands.appSettingsSetV1({ music: { ...(await commands.appSettingsGetV1()).music, allowYoutubeEmbed: true } });
+	await commands.appSettingsSetV1({ gameEnabled: true, music: { ...(await commands.appSettingsGetV1()).music, allowYoutubeEmbed: true } });
 	const folder = await commands.musicFolderAddV1("C:\\Music\\여름 바다 OST 모음집 — 아주 긴 폴더 이름", true);
 	await commands.musicFolderRescanV1(folder.id);
 	const song = await commands.musicTrackAddYoutubeV1("https://youtu.be/dQw4w9WgXcQ?t=90", "비 오는 밤의 아주 긴 곡 제목이 윗줄을 넘치지 않는지");
 	await commands.musicPlaylistUpsertV1(null, "전투", [song.id]);
 	await commands.storyUpdateV1({ id: "story-root", metaPatchJson: JSON.stringify({ bgm: { enabled: true, autoSwitch: true, defaultTrackId: null, defaultPlaylistId: null, defaultFallback: null, cues: [{ label: "전투", mood: "칼이 부딪히는 긴박한 순간", trackId: song.id, fallback: null }] } }), expectedVisibilityEpoch: null, expectedRestoreGeneration: null });
+	await commands.storyUpdateV1({ id: "story-root", metaPatchJson: JSON.stringify({ game: { version: 1, variables: [{ key: "호감도", type: "number", initial: "30", show: "relation", visibility: "public" }, { key: "가방", type: "list", initial: '["목도리"]', show: "bag", visibility: "private" }], placeAliases: { "그 카페": "아주 긴 이름을 가진 바닷가의 작은 카페" } } }), expectedVisibilityEpoch: null, expectedRestoreGeneration: null });
 }
 /** Whether the bar at the top holds all it shows. */
 function header(where: string, findings: Finding[]) {
@@ -134,6 +135,20 @@ async function run(): Promise<{ findings: Finding[]; starts: Record<string, numb
 		await wait(400);
 		if (label !== "폰") look(`패널 ${label}`, document.querySelector("aside [role=tabpanel] > *"));
 	}
+	document.querySelector<HTMLElement>('[aria-label="게임 화면으로 보기"]')?.click();
+	for (const name of ["비주얼 노벨", "라이브 스테이지", "장소 지도"]) {
+		await until(() => document.querySelector("[data-part=game]"));
+		document.querySelector<HTMLElement>('[aria-label="게임 화면 고르기"]')?.click();
+		await wait(200);
+		[...document.querySelectorAll<HTMLElement>("[role=menuitemradio]")].find(item => item.textContent?.includes(name))?.click();
+		await wait(500);
+		header(`윗줄 ${name}`, findings);
+		const stage = document.querySelector<HTMLElement>("[data-part=game]");
+		if (!stage) findings.push({ where: name, what: "missing", by: 0, detail: "" });
+		else if (stage.scrollWidth > stage.clientWidth + 1) findings.push({ where: name, what: "overflow", by: stage.scrollWidth - stage.clientWidth, detail: "" });
+	}
+	document.querySelector<HTMLElement>('[aria-label="스토리 화면으로 보기"]')?.click();
+	await until(() => document.querySelector("main .messages"));
 	document.querySelector<HTMLElement>("aside [role=tab]")?.click();
 	const field = document.querySelector<HTMLTextAreaElement>("main form textarea");
 	if (field) {

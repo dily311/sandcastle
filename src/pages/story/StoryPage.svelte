@@ -4,14 +4,14 @@
 	import { t } from "$/i18n/index.svelte";
 	import EmptyState from "$/ui/EmptyState.svelte";
 	import AgentView from "./AgentView.svelte";
-	import StoryView from "./StoryView.svelte";
+	import StoryShell from "./StoryShell.svelte";
 
 	let { story }: { story: Story | undefined } = $props();
 	const app = useApp();
 </script>
 
 {#if story}
-	{#key story.id}{#if app.agents.has(story.id)}<AgentView {story} />{:else}<StoryView {story} />{/if}{/key}
+	{#key story.id}{#if app.agents.has(story.id)}<AgentView {story} />{:else}<StoryShell {story} />{/if}{/key}
 {:else if app.loaded}
 	<EmptyState title={t("stories.missing")} body={t("stories.missingBody")} />
 {/if}

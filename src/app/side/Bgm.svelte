@@ -32,7 +32,7 @@
 			return showError(t("error.save"), error);
 		}
 		await app.patchStoryMeta(story.id, patch);
-		await music.syncStory(story.id, "config");
+		await music.syncStory(story.id);
 	}
 
 	const usable = $derived(music.tracks.filter(track => track.available));
@@ -65,13 +65,13 @@
 	async function relinkDefault(trackId: string) {
 		if (!dbId) return;
 		await music.setDefaultOverride(dbId, story.id, trackId || null);
-		await music.syncStory(story.id, "config");
+		await music.syncStory(story.id);
 	}
 	const cueOwn = (label: string) => (dbId ? (music.library.localCueOverrides[overrideKey(dbId, story.id, normalizeBgmLabel(label))] ?? "") : "");
 	async function relinkCue(label: string, trackId: string) {
 		if (!dbId) return;
 		await music.setCueOverride(dbId, story.id, label, trackId || null);
-		await music.syncStory(story.id, "config");
+		await music.syncStory(story.id);
 	}
 
 	const playing = $derived(normalizeBgmLabel(music.activeStoryCue ?? ""));

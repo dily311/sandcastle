@@ -104,5 +104,9 @@ export const icons = {
 	repeatOne: "repeat-one",
 	shuffle: "shuffle",
 	youtube: "youtube",
+	game: "game",
+	map: "map",
+	bag: "bag",
+	hidden: "hidden",
 } as const;
 export type IconName = keyof typeof icons;
