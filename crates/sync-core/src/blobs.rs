@@ -53,6 +53,10 @@ pub fn verify_hash(data_dir: &Path, hash: &str, expected_len: usize) -> Result<(
     }
     Ok(())
 }
+/// Removes the content of a blob that was forgotten.
+pub fn discard(data_dir: &Path, hash: &str) -> Result<()> {
+    dir(data_dir, hash)?.delete(hash)
+}
 /// How long the stored file is, without reading it.
 pub fn stored_len(data_dir: &Path, hash: &str) -> Option<u64> {
     dir(data_dir, hash).ok()?.len(hash).ok()

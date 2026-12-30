@@ -21,6 +21,8 @@ mod host;
 pub use host::*;
 mod phone;
 pub use phone::*;
+mod pictures;
+pub use pictures::*;
 pub mod read_view;
 pub mod schedule;
 pub use actor::*;

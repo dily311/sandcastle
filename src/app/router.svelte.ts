@@ -19,12 +19,15 @@ export const GALLERY = "gallery";
 export const TRASH = "trash";
 /** The part about memory of the section about chats. */
 export const MEMORY = "memory";
+export const MUSIC = "music";
+/** Names of parts of a section, which are no pages of their own. */
+export const partsOf = [MEMORY, MUSIC];
 /** The page a page was opened from. */
 export function parentOf(route: Route): Route | null {
 	if ((route.page === "characters" || route.page === "personas" || route.page === "library" || route.page === "world") && route.id) return route.edit ? { page: route.page, id: route.id } : { page: route.page };
 	if (route.page !== "settings" || !route.tab) return null;
 	if (route.tab === "theme" && route.item && route.item !== GALLERY) return { page: "settings", tab: "theme", item: GALLERY };
-	return route.item && route.item !== MEMORY ? { page: "settings", tab: route.tab } : { page: "settings", tab: insideOf[route.tab] };
+	return route.item && !partsOf.includes(route.item) ? { page: "settings", tab: route.tab } : { page: "settings", tab: insideOf[route.tab] };
 }
 
 export function href(route: Route): string {
@@ -87,6 +90,10 @@ export function createRouter() {
 	let page = $state.raw<PageRoute>(route.page === "settings" ? behind() : route);
 	/** The section that was open when the settings were last closed. */
 	let last: SettingsTab | undefined;
+	/** Going back past several entries takes a moment. What is asked for meanwhile waits, or it would be undone. */
+	let leaving = false;
+	let waiting: (() => void) | null = null;
+	const later = (work: () => void) => (leaving ? void (waiting = work) : work());
 	let drawer = $state<Side | null>(null);
 	// A drawer does not survive a reload.
 	if (entry().drawer || !history.state) replace({});
@@ -104,6 +111,10 @@ export function createRouter() {
 		// The same page goes on as it was.
 		if (href(next) !== href(page)) page = next;
 		if (before.page === "settings" && route.page !== "settings") last = before.tab;
+		leaving = false;
+		const asked = waiting;
+		waiting = null;
+		asked?.();
 		at = entry().depth;
 		top = Math.max(top, at);
 	}
@@ -148,6 +159,7 @@ export function createRouter() {
 			last = route.tab;
 			route = page;
 			top = 0;
+			leaving = true;
 			history.go(base - depth);
 		},
 		get drawer() {
@@ -162,31 +174,39 @@ export function createRouter() {
 		back: () => void window.sandcastleBack?.(),
 		forward: () => history.forward(),
 		go(next: Route) {
-			const url = href(next);
-			const { depth } = entry();
-			const over = next.page !== "settings" ? {} : route.page === "settings" ? kept() : { under: href(page), base: drawer ? depth - 1 : depth };
-			// The drawer's entry becomes the new page, so back returns to the page below it.
-			if (drawer || url === href(route)) replace(over, url);
-			else push({ from: href(route), ...over }, url);
-			sync();
+			later(() => {
+				const url = href(next);
+				const { depth } = entry();
+				const over = next.page !== "settings" ? {} : route.page === "settings" ? kept() : { under: href(page), base: drawer ? depth - 1 : depth };
+				// The drawer's entry becomes the new page, so back returns to the page below it.
+				if (drawer || url === href(route)) replace(over, url);
+				else push({ from: href(route), ...over }, url);
+				sync();
+			});
 		},
 		/** Swaps the current page, for a step nobody should go back to. */
 		replace(next: Route) {
-			replace({ from: entry().from, ...kept() }, href(next));
-			sync();
+			later(() => {
+				replace({ from: entry().from, ...kept() }, href(next));
+				sync();
+			});
 		},
 		/** To the page above, without leaving a second copy of it in the history. */
 		up(parent: Route) {
-			if (entry().from === href(parent)) history.back();
-			else {
-				replace(kept(), href(parent));
-				sync();
-			}
+			later(() => {
+				if (entry().from === href(parent)) history.back();
+				else {
+					replace(kept(), href(parent));
+					sync();
+				}
+			});
 		},
 		openDrawer(side: Side) {
-			if (drawer) replace({ drawer: side });
-			else push({ drawer: side });
-			drawer = side;
+			later(() => {
+				if (drawer) replace({ drawer: side });
+				else push({ drawer: side });
+				drawer = side;
+			});
 		},
 		closeDrawer() {
 			if (drawer) history.back();

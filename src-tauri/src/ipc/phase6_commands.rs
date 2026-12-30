@@ -236,6 +236,26 @@ pub async fn blob_list_images_v1(state: State<'_, AppState>) -> Result<Vec<BlobR
         .map_err(|e| track(&state, e))
 }
 
+/// Deletes a picture that nothing uses, for good.
+#[tauri::command]
+#[specta::specta]
+pub async fn blob_delete_v1(state: State<'_, AppState>, sha256: String) -> Result<(), IpcErrorV1> {
+    let store = ready(&state)?.operation().await;
+    let sha = required(sha256)?;
+    let hash = sha.clone();
+    store
+        .db
+        .execute_write(move |tx| s::delete_blob(tx, &hash))
+        .await
+        .map_err(|e| track(&state, e))?;
+    let dir = store.data_dir.clone();
+    // It is forgotten already. A file that will not go is only room that is not freed.
+    if let Ok(Err(err)) = tokio::task::spawn_blocking(move || blobs::discard(&dir, &sha)).await {
+        state.lifecycle.logger.warn("blobs", format!("a deleted picture left its file behind: {err}"));
+    }
+    Ok(())
+}
+
 async fn blocking<T: Send + 'static>(f: impl FnOnce() -> s::Result<T> + Send + 'static) -> s::Result<T> {
     tokio::task::spawn_blocking(f).await.map_err(|_| Domain("BACKUP_INVALID"))?
 }

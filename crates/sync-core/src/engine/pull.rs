@@ -102,12 +102,15 @@ impl Run<'_> {
 
     async fn download(&mut self, bundle: &SyncBundleV2) -> Result<Received> {
         let mut hashes = HashSet::new();
+        let deleted = self.ctx.db.execute_read(story_core::deleted_blobs).await?;
         for blob in &bundle.required_blobs {
             blob.validate()?;
             if !hashes.insert(blob.sha256.as_str()) {
                 return Err(invalid());
             }
-            if blobs::has_verified(&self.ctx.data_dir, &blob.sha256, blob.byte_len) {
+            if deleted.contains(&blob.sha256)
+                || blobs::has_verified(&self.ctx.data_dir, &blob.sha256, blob.byte_len)
+            {
                 continue;
             }
             self.fetch_blob(blob).await?;

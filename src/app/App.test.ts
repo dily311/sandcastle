@@ -162,6 +162,12 @@ describe("앱 뼈대", () => {
 		// It opens again where it was left.
 		await fireEvent.click(screen.getByRole("button", { name: "설정" }));
 		await screen.findByRole("heading", { level: 2, name: "대화" });
+		// Going on at once is not undone by the way back that is still under way.
+		screen.getByRole("button", { name: "설정 닫기" }).click();
+		within(screen.getByRole("navigation", { name: "화면" })).getByRole("link", { name: "라이브러리" }).click();
+		await screen.findByRole("heading", { level: 1, name: "라이브러리" });
+		await new Promise(done => setTimeout(done, 100));
+		expect(location.hash).toBe("#/library");
 	});
 
 	it("설정에서 묻는 것은 새 창이 아니라 다음 화면이고, 창을 닫아도 쓰던 글이 남는다", async () => {
@@ -2476,8 +2482,17 @@ describe("앱 뼈대", () => {
 		await fireEvent.click(screen.getByRole("button", { name: "필터와 정렬" }));
 		await fireEvent.click(screen.getByRole("button", { name: /^Yuna/ }));
 		expect(within(await screen.findByRole("list", { name: "Yuna" })).getAllByRole("listitem")).toHaveLength(1);
-		await fireEvent.click(screen.getByRole("button", { name: "폴더 목록으로" }));
-		await fireEvent.click(await screen.findByRole("button", { name: "폴더 검색" }));
+		// One that someone wears is deleted together with its place there.
+		await fireEvent.click(screen.getByRole("button", { name: /^Yuna.*(크게|열기|보기)/ }));
+		await fireEvent.click(within(await screen.findByRole("dialog", { name: "Yuna" })).getByRole("button", { name: "삭제" }));
+		const sure = within(await screen.findByRole("dialog", { name: "이미지를 삭제할까요?" }));
+		expect(sure.getByText(/^Yuna에서 쓰고 있습니다/)).toBeInTheDocument();
+		await fireEvent.click(sure.getByRole("button", { name: "삭제" }));
+		await waitFor(async () => expect((await transport.commands.blobListImagesV1()).map(b => b.sha256)).not.toContain(sha256));
+		expect(JSON.stringify((await transport.commands.storyListPeopleV1(false)).find(p => p.id === "person-yuna"))).not.toContain(sha256);
+		// Nobody wears a picture any more, so there is no folder of people left.
+		expect(await screen.findByText("검색 결과가 없습니다.")).toBeInTheDocument();
+		await fireEvent.click(screen.getByRole("button", { name: "폴더 검색" }));
 		await fireEvent.input(screen.getByRole("searchbox", { name: "폴더 검색" }), { target: { value: "없는 말" } });
 		expect(await screen.findByText("검색 결과가 없습니다.")).toBeInTheDocument();
 	});

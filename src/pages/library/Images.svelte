@@ -9,6 +9,10 @@
 	import EmptyState from "$/ui/EmptyState.svelte";
 	import Icon from "$/ui/Icon.svelte";
 	import { showError } from "$/ui/notices.svelte";
+	import { ask } from "$/ui/asking.svelte";
+	import PickBar from "$/ui/PickBar.svelte";
+	import { SvelteSet } from "svelte/reactivity";
+	import { forgetPicture } from "$/app/side/chapters";
 	import Folder from "$/ui/Folder.svelte";
 	import IconButton from "$/ui/IconButton.svelte";
 	import ListTools from "$/ui/ListTools.svelte";
@@ -29,11 +33,15 @@
 	let open = $state.raw<Kept | null>(null);
 
 	$effect(() => {
-		Promise.all([app.commands.blobListImagesV1(), app.library.load()]).then(
-			([found]) => (kept = found),
-			error => showError(t("error.load"), error),
-		);
+		void load();
 	});
+	async function load() {
+		try {
+			[kept] = await Promise.all([app.commands.blobListImagesV1(), app.library.load()]);
+		} catch (error) {
+			showError(t("error.load"), error);
+		}
+	}
 	let query = $state("");
 	const words = $derived(query.trim().toLocaleLowerCase());
 	/** Pictures are named by hash wherever they are used. */
@@ -86,10 +94,47 @@
 	let inside = $state<string | null>(null);
 	const folder = $derived(folders.find(f => f.id === inside));
 	const matching = $derived((folder?.pictures ?? []).filter(k => nameOf(k).toLocaleLowerCase().includes(words)));
-	const enter = (id: string | null) => ([inside, query, most] = [id, "", PAGE]);
+	const enter = (id: string | null) => ([inside, query, most, picked] = [id, "", PAGE, null]);
 	$effect(() => {
 		if (folder) return opened(() => enter(null));
 	});
+	/** Takes a picture away from everyone who wears it, and then deletes it. */
+	async function remove(sha: string) {
+		const without = (own: string | null) => (own === sha ? null : own);
+		for (const person of app.people) {
+			const { avatar, background, expressions } = assetsOf(person);
+			if (![avatar, background, ...expressions.map(e => e.blobSha256)].includes(sha)) continue;
+			await app.dress(person.id, { avatar: without(avatar), background: without(background), expressions: expressions.filter(e => e.blobSha256 !== sha) });
+		}
+		for (const pack of app.library.all("sticker_pack")) {
+			const stickers = stickersOf(pack);
+			if (stickers.some(s => s.blobSha256 === sha)) await app.library.save(pack, { dataJson: JSON.stringify({ stickers: stickers.filter(s => s.blobSha256 !== sha) }) });
+		}
+		for (const story of app.everyStory) {
+			if (assetsOf(story).background === sha) await app.setCover(story.id, null);
+			await forgetPicture(app, story, sha);
+		}
+		await app.commands.blobDeleteV1(sha);
+	}
+	async function removeAll(shas: string[]) {
+		try {
+			for (const sha of shas) await remove(sha);
+		} catch (error) {
+			showError(t("error.delete"), error);
+		}
+		await load();
+		if (folder === undefined) enter(null);
+	}
+	async function removeOne(k: Kept) {
+		const names = [...new Set(uses.get(k.sha256)?.map(u => u.name))].join(", ");
+		const sure = await ask({ kind: "confirm", title: t("library.deleteImage"), body: names ? t("library.deleteImageUsed", { names }) : t("library.deleteImageBody"), yes: t("stories.deleteConfirm"), no: t("common.cancel") });
+		if (!sure) return;
+		open = null;
+		await removeAll([k.sha256]);
+	}
+	/** Pictures marked to be deleted together, while they are being picked. */
+	let picked = $state.raw<SvelteSet<string> | null>(null);
+	const press = (k: Kept) => (picked ? void (picked.has(k.sha256) ? picked.delete(k.sha256) : picked.add(k.sha256)) : void (open = k));
 	async function save({ sha256, mimeType }: Kept) {
 		try {
 			const { dataB64 } = await app.commands.blobGetV1({ sha256 });
@@ -100,14 +145,18 @@
 	}
 </script>
 
+{#snippet picking()}
+	{@const marks = picked!}
+	<PickBar count={marks.size} all={marks.size === matching.length} body={t("library.deleteImagesBody")} onall={() => (marks.size === matching.length ? marks.clear() : matching.forEach(k => marks.add(k.sha256)))} ondelete={() => ((picked = null), void removeAll([...marks]))} onclose={() => (picked = null)} />
+{/snippet}
 {#if folder}
-	<ListTools search={t("library.searchImages")} bind:query>
+	<ListTools search={t("library.searchImages")} bind:query onpick={() => (picked = new SvelteSet())} picking={picked ? picking : undefined}>
 		{#snippet title()}<IconButton icon="back" label={t("library.toFolders")} onclick={() => enter(null)} /><h2>{folder.name} <small>{folder.pictures.length}</small></h2>{/snippet}
 	</ListTools>
 	{#if matching.length}
 		<ul class="cards" aria-label={folder.name}>
 			{#each matching.slice(0, most) as k (k.sha256)}
-				<li><button type="button" class="shot" aria-label={t("pictures.open", { name: nameOf(k) })} onclick={() => (open = k)}><Picture sha256={k.sha256} thumbnail lazy /></button><small>{nameOf(k)}</small></li>
+				<li><button type="button" class="shot" class:picked={picked?.has(k.sha256)} aria-pressed={picked ? picked.has(k.sha256) : undefined} aria-label={t("pictures.open", { name: nameOf(k) })} onclick={() => press(k)}><Picture sha256={k.sha256} thumbnail lazy /></button><small>{nameOf(k)}</small></li>
 			{/each}
 		</ul>
 		{#if matching.length > most}<div><Button onclick={() => (most += PAGE)}>{t("library.moreImages")}</Button></div>{/if}
@@ -130,7 +179,7 @@
 	{@const shot = open}
 	<Dialog title={nameOf(shot)} onclose={() => (open = null)}>
 		<div class="big"><Picture sha256={shot.sha256} /></div>
-		<div><Button onclick={() => save(shot)}><Icon name="download" small />{t("common.save")}</Button></div>
+		<div class="actions"><Button onclick={() => save(shot)}><Icon name="download" small />{t("common.save")}</Button><Button look="danger" onclick={() => removeOne(shot)}><Icon name="trash" small />{t("stories.deleteConfirm")}</Button></div>
 	</Dialog>
 {/if}
 
@@ -194,6 +243,14 @@
 		border-radius: var(--radius-card);
 		background-color: var(--color-tile, var(--color-card));
 		aspect-ratio: 1;
+	}
+	.picked {
+		outline: var(--stroke-thick) solid var(--color-text);
+	}
+	.actions {
+		display: flex;
+		justify-content: space-between;
+		gap: var(--space-8);
 	}
 	.shot + small {
 		display: block;

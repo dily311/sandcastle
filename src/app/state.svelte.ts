@@ -764,6 +764,11 @@ export function createApp(transport: TaskTransport) {
 				showError(t("error.save"), error);
 			}
 		},
+		/** The pictures someone wears, all at once. Says so to the caller when it fails. */
+		async dress(id: string, { avatar, background, expressions }: ReturnType<typeof assetsOf>) {
+			const saved = await writes.run(id, () => commands.personSetAssetsV1({ targetId: id, avatarBlobSha256: avatar, backgroundBlobSha256: background, expressions }));
+			if (writes.idle(id)) keepPerson(saved);
+		},
 		async setAvatar(id: string, file: File) {
 			try {
 				const picture = await shrink(file);

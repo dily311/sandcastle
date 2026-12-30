@@ -118,13 +118,24 @@ impl Prepared {
             let bundle = &staged.bundle;
             let skip = pull::watermark(tx, &self.cfg.target_key, bundle)?;
             let stats = if let Some(received) = &staged.received {
-                for blob in &bundle.required_blobs {
+                let deleted = story_core::deleted_blobs(tx)?;
+                let (gone, kept): (Vec<_>, Vec<_>) = bundle
+                    .required_blobs
+                    .iter()
+                    .partition(|blob| deleted.contains(&blob.sha256));
+                for blob in kept {
                     blob.register(tx)?
                 }
                 applied += 1;
                 let before = memory::forks(tx)?;
                 let domain = &received.domain;
                 let mut stats = merge::apply(tx, domain, &bundle.device_id, run_id, &mut quota)?;
+                // Deleted here, but used again over there. Its file comes with the next repair.
+                for blob in gone {
+                    if story_core::blob_in_use(tx, &blob.sha256)? {
+                        blob.register(tx)?
+                    }
+                }
                 let peer = memory::Peer {
                     database_id: &bundle.database_id,
                     generation: bundle.restore_generation,

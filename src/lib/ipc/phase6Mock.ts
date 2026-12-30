@@ -81,6 +81,7 @@ type Phase6Commands = Pick<
 	| "blobPutV1"
 	| "blobGetV1"
 	| "blobListImagesV1"
+	| "blobDeleteV1"
 	| "backupExportV1"
 	| "backupInspectV1"
 	| "backupRestoreV1"
@@ -537,6 +538,12 @@ export function createPhase6MockHandlers(
 		blobListImagesV1: async () => {
 			requireStoryReady();
 			return [...blobs.values()].map(b => structuredClone(b.record)).filter(r => r.mimeType.startsWith("image/")).reverse();
+		},
+
+		blobDeleteV1: async sha256 => {
+			requireStoryReady();
+			if (!blobs.delete(sha256)) throw structuredClone(phase6Fixtures.errors.blobNotFound);
+			return null;
 		},
 
 		blobGetV1: async input => {

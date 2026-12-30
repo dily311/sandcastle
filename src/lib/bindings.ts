@@ -92,6 +92,8 @@ export const commands = {
 	blobPutV1: (input: BlobPutInputV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<BlobRecordV1>("blob_put_v1", { input }, options),
 	blobGetV1: (input: BlobGetInputV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<BlobDataV1>("blob_get_v1", { input }, options),
 	blobListImagesV1: (options?: InvokeOptions) => __TAURI_INVOKE<BlobRecordV1[]>("blob_list_images_v1", undefined, options),
+	/**  Deletes a picture that nothing uses, for good. */
+	blobDeleteV1: (sha256: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("blob_delete_v1", { sha256 }, options),
 	backupExportV1: (input: BackupExportInputV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<BackupExportResultV1_Serialize>("backup_export_v1", { input }, options),
 	backupInspectV1: (input: BackupInspectInputV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<BackupManifestV1_Serialize>("backup_inspect_v1", { input }, options),
 	backupRestoreV1: (input: BackupRestoreInputV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<BackupRestoreResultV1_Serialize>("backup_restore_v1", { input }, options),
@@ -265,7 +267,11 @@ export const commands = {
 	musicFolderScanCancelV1: (folderId: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("music_folder_scan_cancel_v1", { folderId }, options),
 	musicTrackAddLocalV1: (path: string, options?: InvokeOptions) => __TAURI_INVOKE<MusicTrackV1_Serialize>("music_track_add_local_v1", { path }, options),
 	musicTrackAddYoutubeV1: (url: string, title: string | null, options?: InvokeOptions) => __TAURI_INVOKE<MusicTrackV1_Serialize>("music_track_add_youtube_v1", { url, title }, options),
-	musicTrackUpdateV1: (trackId: string, title: string, artist: string, tags: string[], options?: InvokeOptions) => __TAURI_INVOKE<MusicTrackV1_Serialize>("music_track_update_v1", { trackId, title, artist, tags }, options),
+	musicTrackUpdateV1: (trackId: string, title: string, artist: string, album: string, tags: string[], options?: InvokeOptions) => __TAURI_INVOKE<MusicTrackV1_Serialize>("music_track_update_v1", { trackId, title, artist, album, tags }, options),
+	/**  Reads names and albums out of some of the files that were not asked yet. Asked again until none is left. */
+	musicTagsReadV1: (options?: InvokeOptions) => __TAURI_INVOKE<MusicLibraryV1_Serialize>("music_tags_read_v1", undefined, options),
+	/**  The album picture of a file as a small JPEG in base64, or nothing when it has none. */
+	musicTrackArtV1: (trackId: string, options?: InvokeOptions) => __TAURI_INVOKE<string | null>("music_track_art_v1", { trackId }, options),
 	musicTrackRemoveV1: (trackId: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("music_track_remove_v1", { trackId }, options),
 	musicPlaylistUpsertV1: (playlistId: string | null, name: string, trackIds: string[], options?: InvokeOptions) => __TAURI_INVOKE<MusicPlaylistV1>("music_playlist_upsert_v1", { playlistId, name, trackIds }, options),
 	musicPlaylistRemoveV1: (playlistId: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("music_playlist_remove_v1", { playlistId }, options),
@@ -2768,6 +2774,8 @@ export type MusicTrackV1_Deserialize = {
 	id: string,
 	title: string,
 	artist: string,
+	/**  None until the file was asked for it. */
+	album?: string | null,
 	tags: string[],
 	source: MusicSourceV1_Deserialize,
 	available: boolean,
@@ -2778,6 +2786,8 @@ export type MusicTrackV1_Serialize = {
 	id: string,
 	title: string,
 	artist: string,
+	/**  None until the file was asked for it. */
+	album: string | null,
 	tags: string[],
 	source: MusicSourceV1_Serialize,
 	available: boolean,

@@ -43,6 +43,10 @@ async function chooseBanner(app: AppState, story: Story, seq: string) {
 	const sha = file && (await app.savePicture(file));
 	if (sha) await keep(app, story, ({ banners }) => ({ banners: { ...banners, [seq]: sha } }));
 }
+/** Takes a picture away from every chapter it stands on. */
+export async function forgetPicture(app: AppState, story: Story, sha: string) {
+	if (Object.values(chapterNotesOf(story).banners).includes(sha)) await keep(app, story, ({ banners }) => ({ banners: Object.fromEntries(Object.entries(banners).filter(([, own]) => own !== sha)) }));
+}
 /** What an entry is called in the contents. Without a name it shows its own words. */
 export const labelEntry = (app: AppState, story: Story, seq: string, label: string | null) => keep(app, story, ({ labels }) => ({ labels: label === null ? without(labels, seq) : { ...labels, [seq]: label } }));
 

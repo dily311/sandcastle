@@ -547,6 +547,61 @@ async fn a_picture_missing_or_broken_here_comes_back_from_the_remote() {
 }
 
 #[tokio::test]
+async fn a_picture_deleted_here_comes_back_only_when_it_is_used_again() {
+    let (_home, a, remote, target, _) = with_picture().await;
+    let (_other, b) = device();
+    b.configure(folder(remote.path(), "pass")).await.unwrap();
+    let hash = sha(PICTURE);
+    let has = |ctx: &Context| {
+        let (db, hash) = (ctx.db.clone(), hash.clone());
+        async move {
+            db.execute_read(move |tx| {
+                Ok(tx
+                    .prepare("SELECT 1 FROM sync_blobs WHERE sha256=?")?
+                    .exists([hash])?)
+            })
+            .await
+            .unwrap()
+        }
+    };
+    sync(&b, &target, "full", false).await.unwrap();
+    assert!(has(&b).await);
+
+    let gone = hash.clone();
+    b.db.execute_write(move |tx| story_core::delete_blob(tx, &gone))
+        .await
+        .unwrap();
+    blobs::discard(&b.data_dir, &hash).unwrap();
+    a.db.execute_write(|tx| crate::tests::append(tx, "s", &new_id()))
+        .await
+        .unwrap();
+    sync(&a, &target, "full", false).await.unwrap();
+    let quiet = sync(&b, &target, "full", false).await.unwrap();
+    assert_eq!(quiet["blobsDownloaded"], 0);
+    assert!(!has(&b).await && !b.data_dir.join("blobs").join(&hash).exists());
+
+    let used = hash.clone();
+    a.db.execute_write(move |tx| {
+        tx.execute(
+            "INSERT INTO person(id,name,kind,meta_json,created_at,updated_at) VALUES('face','Face','character',?,1,1)",
+            [json!({ "avatarBlobSha256": used }).to_string()],
+        )?;
+        assert_eq!(
+            story_core::delete_blob(tx, &used).unwrap_err().code(),
+            "BLOB_IN_USE"
+        );
+        Ok(())
+    })
+    .await
+    .unwrap();
+    sync(&a, &target, "full", false).await.unwrap();
+    sync(&b, &target, "full", false).await.unwrap();
+    assert!(has(&b).await);
+    sync(&b, &target, "full", false).await.unwrap();
+    assert!(b.data_dir.join("blobs").join(&hash).exists());
+}
+
+#[tokio::test]
 async fn a_picture_that_is_gone_everywhere_does_not_stop_the_rest() {
     let (_home, a, remote, target, file) = with_picture().await;
     let (_other, b) = device();

@@ -172,7 +172,8 @@
 		max-height: none;
 		margin: auto;
 		padding: 0;
-		overflow: hidden;
+		/* Going to a part of a section scrolls that section, never the window. */
+		overflow: clip;
 		border: 0;
 		border-radius: var(--radius-dialog);
 		box-shadow: var(--shadow-popover);
