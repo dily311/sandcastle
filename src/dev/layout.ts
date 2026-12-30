@@ -14,7 +14,7 @@ async function until(ready: () => unknown, limit = 8000) {
 	await document.fonts.ready;
 	await new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)));
 }
-const pages = ["", "stories", "characters", "personas", "library", "world", "settings/general", "settings/theme", "settings/theme/gallery", "settings/keys", "settings/providers", "settings/presets", "settings/budget", "settings/chat", "settings/status", "settings/quick", "settings/regex", "settings/cards", "settings/styles", "settings/music", "settings/phone", "settings/stickers", "settings/sync", "settings/link", "settings/data", "settings/data/trash"];
+const pages = ["", "stories", "characters", "characters/person-yuna", "characters/person-yuna/edit", "personas", "library", "world", "settings/general", "settings/theme", "settings/theme/gallery", "settings/keys", "settings/providers", "settings/presets", "settings/budget", "settings/chat", "settings/status", "settings/quick", "settings/regex", "settings/cards", "settings/styles", "settings/music", "settings/phone", "settings/stickers", "settings/sync", "settings/link", "settings/data", "settings/data/trash"];
 const listed = ["stories", "characters", "personas"];
 
 async function fill({ commands }: ReturnType<typeof createMockTransport>) {

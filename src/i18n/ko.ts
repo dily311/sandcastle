@@ -1360,6 +1360,8 @@ export const ko = {
 	"prompts.transfer": "송금",
 	"people.edit": "편집",
 	"people.noAbout": "아직 소개가 없습니다.",
+	"people.more": "더 보기",
+	"people.less": "접기",
 	"people.noStories": "아직 함께한 대화가 없습니다.",
 	"people.noPictures": "아직 이미지가 없습니다. 편집 탭에서 넣을 수 있습니다.",
 	"people.introOf": "{name} 소개글",

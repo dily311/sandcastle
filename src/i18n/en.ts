@@ -1362,6 +1362,8 @@ export const en: Record<keyof typeof ko, string> = {
 	"prompts.transfer": "Sending money",
 	"people.edit": "Edit",
 	"people.noAbout": "Nothing written yet.",
+	"people.more": "More",
+	"people.less": "Less",
 	"people.noStories": "No stories together yet.",
 	"people.noPictures": "No pictures yet. Add them in the Edit tab.",
 	"people.introOf": "About {name}",

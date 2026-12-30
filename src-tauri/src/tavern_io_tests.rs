@@ -462,3 +462,19 @@ async fn a_game_comes_back_from_sillytavern_with_its_values() {
     })
     .await;
 }
+
+#[test]
+fn a_rewritten_introduction_goes_out_with_the_card() {
+    let person = |meta: serde_json::Value| s::PersonRecord {
+        id: "y".into(),
+        kind: "character".into(),
+        name: "Yuna".into(),
+        card_json: json!({"description":"lives in a lighthouse","creator_notes":"old"}).to_string(),
+        meta_json: meta.to_string(),
+        deleted_at_ms: None,
+        created_at_ms: 0,
+        updated_at_ms: 0,
+    };
+    assert_eq!(card_of(&person(json!({"creator_notes":"<b>new</b>"})), &[]).creator_notes, "<b>new</b>");
+    assert_eq!(card_of(&person(json!({})), &[]).creator_notes, "old");
+}

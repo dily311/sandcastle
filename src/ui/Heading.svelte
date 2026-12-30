@@ -22,7 +22,8 @@
 		color: var(--color-text-faint);
 		font: var(--text-caption);
 	}
-	div > :global(button) {
+	/* A button with words is seen as a box, and its box already stands at the end. */
+	div > :global(button:not(.plain, .primary, .danger)) {
 		margin-right: calc(-1 * var(--bleed-icon));
 	}
 </style>
