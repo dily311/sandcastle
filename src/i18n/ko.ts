@@ -408,6 +408,7 @@ export const ko = {
 	"story.opening": "첫 장면",
 	"story.noOpening": "빈 이야기로 시작",
 	"error.picture": "이미지를 저장하지 못했습니다",
+	"error.movingPicture": "움직이는 이미지는 {size}MB까지 넣을 수 있습니다.",
 	"error.import": "{file}을(를) 가져오지 못했습니다",
 	"common.close": "닫기",
 	"common.more": "{count}개가 더 있습니다. 이름으로 검색해 보세요.",

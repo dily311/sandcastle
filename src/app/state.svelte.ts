@@ -17,7 +17,7 @@ import { t } from "$/i18n/index.svelte";
 import { showError, showInfo } from "$/ui/notices.svelte";
 import { ask } from "$/ui/asking.svelte";
 import { applyAppearance, MESSENGER, setOwnThemes } from "./appearance.svelte";
-import { asPng, base64, saveFile, saveWritten, shrink } from "./files";
+import { asPng, base64, moves, saveFile, saveWritten, shrink } from "./files";
 import { createFonts } from "./fonts";
 import { createLibrary } from "./library.svelte";
 import { createFrame } from "./frame.svelte";
@@ -62,6 +62,8 @@ export interface NewStory {
 }
 
 const LAST_STORY = "sandcastle.lastStory";
+/** The backend takes 16 MB of one file. */
+const MOST_MOVING = 12 * 1024 * 1024;
 const REMOTE_LOCAL_UI_KEYS = new Set([
 	"theme",
 	"themePicture",
@@ -961,10 +963,15 @@ export function createApp(transport: TaskTransport) {
 		/** Stories shown for reading only. */
 		reading: new SvelteSet<string>(),
 		/** Keeps a picture. With a room, only those who were there may see it; with a story, its readers. */
-		async savePicture(file: File, where: PictureScope & { audience?: string[] } = {}): Promise<string | null> {
+		async savePicture(file: File, where: PictureScope & { audience?: string[]; /** One that moves is kept as it is, for a place where it may. */ moving?: boolean } = {}): Promise<string | null> {
 			try {
-				const picture = await shrink(file, 1536);
-				const { storyId, channel, audience } = where;
+				const { storyId, channel, audience, moving } = where;
+				const whole = moving && (await moves(file));
+				if (whole && file.size > MOST_MOVING) {
+					showInfo(t("error.movingPicture", { size: String(MOST_MOVING / 1024 / 1024) }));
+					return null;
+				}
+				const picture = whole ? file : await shrink(file, 1536);
 				const scope = !storyId ? { kind: "global" as const } : channel && channel !== "scene" ? { kind: "audience" as const, storyId, channel, audienceIds: audience ?? [] } : { kind: "storyPublic" as const, storyId };
 				return (await commands.blobPutV1({ ...fence(), mimeType: picture.type, dataB64: await base64(picture), scope })).sha256;
 			} catch (error) {

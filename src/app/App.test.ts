@@ -1617,6 +1617,14 @@ describe("앱 뼈대", () => {
 			expect(await main.findByRole("heading", { level: 2, name: "첫 만남" })).toBeInTheDocument();
 			await choose(await side.findByRole("button", { name: /첫 만남$/ }), "이미지 추가…");
 			await waitFor(async () => expect((await meta()).chapters).toMatchObject({ opening: "첫 만남", banners: { "0": "e".repeat(64) } }));
+			expect(vi.mocked(transport.commands.blobPutV1).mock.lastCall![0]).toMatchObject({ mimeType: "image/webp" });
+			// One that moves keeps moving.
+			vi.mocked(HTMLInputElement.prototype.click).mockImplementationOnce(function (this: HTMLInputElement) {
+				Object.defineProperty(this, "files", { value: [new File(["GIF89a"], "a.gif", { type: "image/gif" })] });
+				this.dispatchEvent(new Event("change"));
+			});
+			await choose(await side.findByRole("button", { name: /첫 만남$/ }), "이미지 바꾸기…");
+			await waitFor(() => expect(vi.mocked(transport.commands.blobPutV1).mock.lastCall![0]).toMatchObject({ mimeType: "image/gif", dataB64: btoa("GIF89a") }));
 			const row = () => within(side.getByRole("region", { name: "첫 만남" })).getAllByRole("listitem")[0].querySelector<HTMLElement>("button")!;
 			await waitFor(() => expect(row()).toHaveTextContent(/Let's meet/));
 			await choose(row(), "목차 글 바꾸기");

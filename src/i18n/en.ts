@@ -410,6 +410,7 @@ export const en: Record<keyof typeof ko, string> = {
 	"story.opening": "Opening scene",
 	"story.noOpening": "Start empty",
 	"error.picture": "Could not save the picture",
+	"error.movingPicture": "A moving picture can be up to {size} MB.",
 	"error.import": "Could not import {file}",
 	"common.close": "Close",
 	"common.more": "{count} more. Search by name.",

@@ -33,6 +33,13 @@ export async function shrink(file: File, longest = 1024): Promise<Blob> {
 	image.close();
 	return new Promise((done, fail) => canvas.toBlob(blob => (blob ? done(blob) : fail(new Error("no picture"))), "image/webp", 0.9));
 }
+/** Whether a picture moves: a GIF, or a WebP or PNG that says so at its beginning. */
+export async function moves(file: File): Promise<boolean> {
+	if (file.type === "image/gif") return true;
+	if (file.type !== "image/webp" && file.type !== "image/png") return false;
+	const start = String.fromCharCode(...new Uint8Array(await file.slice(0, 64).arrayBuffer()));
+	return start.includes(file.type === "image/webp" ? "ANIM" : "acTL");
+}
 export function pick(accept: string, multiple: boolean): Promise<File[]> {
 	return new Promise(done => {
 		const input = document.createElement("input");

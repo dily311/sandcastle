@@ -40,7 +40,7 @@ async function removeChapter(app: AppState, story: Story, seq: string) {
 }
 async function chooseBanner(app: AppState, story: Story, seq: string) {
 	const [file] = await pick("image/*", false);
-	const sha = file && (await app.savePicture(file));
+	const sha = file && (await app.savePicture(file, { moving: true }));
 	if (sha) await keep(app, story, ({ banners }) => ({ banners: { ...banners, [seq]: sha } }));
 }
 /** Takes a picture away from every chapter it stands on. */
