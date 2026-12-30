@@ -128,7 +128,6 @@
 <dialog
 	bind:this={dialog}
 	class="sc-over"
-	class:clear={both && current === "theme"}
 	data-region="main"
 	data-face="grouped"
 	aria-label={t("settings.title")}
@@ -178,10 +177,6 @@
 		border-radius: var(--radius-dialog);
 		box-shadow: var(--shadow-popover);
 		animation: sc-pop var(--motion-enter) var(--ease-out);
-	}
-	/* The colors of the app are being chosen, so they are to be seen. */
-	.clear::backdrop {
-		background: none;
 	}
 	:global(:root[data-size="small"]) dialog {
 		width: 100%;
