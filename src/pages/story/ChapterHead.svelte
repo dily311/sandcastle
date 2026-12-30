@@ -1,11 +1,11 @@
 <script lang="ts">
 	import type { StoryRecordV1_Serialize as Story } from "$/lib/bindings";
 	import { chapterNotesOf } from "$/app/people";
-	import { removeBanner, removeChapter, renameChapter } from "$/app/side/chapters";
+	import { chapterMenu, chapterName, renameChapter } from "$/app/side/chapters";
 	import ArtSlot from "$/app/ArtSlot.svelte";
 	import { useApp } from "$/app/state.svelte";
 	import { language, t } from "$/i18n/index.svelte";
-	import Menu, { type MenuItem } from "$/ui/Menu.svelte";
+	import Menu from "$/ui/Menu.svelte";
 	import NameDialog from "$/ui/NameDialog.svelte";
 	import Picture from "$/ui/Picture.svelte";
 
@@ -16,15 +16,8 @@
 	const day = $derived(at === null ? "" : new Date(at).toLocaleString(language(), { month: "long", day: "numeric", ...(place !== null || seq === "0" ? { hour: "numeric", minute: "2-digit" } : {}) }));
 	let menu = $state<ReturnType<typeof Menu>>();
 	let renaming = $state(false);
-	const items = $derived<MenuItem[]>(
-		fixed
-			? []
-			: [
-					...(seq === "0" ? [] : [{ label: t("stories.rename"), icon: "edit" as const, run: () => void (renaming = true) }]),
-					...(banner ? [{ label: t("chapters.noBanner"), icon: "image" as const, run: () => void removeBanner(app, story, seq) }] : []),
-					...(seq === "0" ? [] : [{ label: t("chapters.remove"), icon: "trash" as const, danger: true, run: () => void removeChapter(app, story, seq) }]),
-				],
-	);
+	const name = $derived(chapterName(story, { seq, title }));
+	const items = $derived(fixed ? [] : chapterMenu(app, story, seq, () => void (renaming = true)));
 </script>
 
 <!-- svelte-ignore a11y_no_static_element_interactions -->
@@ -32,13 +25,13 @@
 	<ArtSlot slot="chapter" />
 	<div class="column" data-part="chapter">
 		<div class="number" data-part="chapter-number" data-number={String(number).padStart(2, "0")}>{t("chapters.number", { count: String(number), padded: String(number).padStart(2, "0") })}</div>
-		<h2 data-part="chapter-title">{title}</h2>
+		<h2 data-part="chapter-title">{name}</h2>
 		{#if day}<div class="place" data-part="chapter-place">{#if place}<span data-part="chapter-where">{place}</span>{", "}{/if}<span data-part="chapter-when">{day}</span></div>{/if}
-		{#if items.length}<span class="menu"><Menu bind:this={menu} label={t("chapters.menu", { name: title })} {items} /></span>{/if}
+		{#if items.length}<span class="menu"><Menu bind:this={menu} label={t("chapters.menu", { name })} {items} /></span>{/if}
 	</div>
 	{#if banner}<div class="picture"><Picture sha256={banner} /></div>{/if}
 </header>
-{#if renaming}<NameDialog title={t("stories.rename")} label={t("chapters.title")} value={title} onsave={name => ((renaming = false), void renameChapter(app, story, seq, name))} onclose={() => (renaming = false)} />{/if}
+{#if renaming}<NameDialog title={t("chapters.rename")} label={t("chapters.title")} value={name} onsave={next => ((renaming = false), void renameChapter(app, story, seq, next))} onclose={() => (renaming = false)} />{/if}
 
 <style>
 	.chapter {

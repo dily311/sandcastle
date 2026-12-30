@@ -6,6 +6,7 @@
 	import Switch from "$/ui/Switch.svelte";
 	import { chapterNotesOf } from "../people";
 	import { useApp } from "../state.svelte";
+	import { chapterName } from "./chapters";
 	import { createOutline } from "./outline.svelte";
 
 	/** What each chapter came to. A finished chapter is sent as its summary. */
@@ -51,7 +52,7 @@
 		{#each outline.chapters as section, i (section.seq)}
 			{@const summary = summaries[section.seq]}
 			{@const full = open === section.seq || editing === section.seq}
-			{@const name = section.title || t("chapters.opening")}
+			{@const name = chapterName(story, section)}
 			<article aria-label={name}>
 				<div class="head">
 					<button type="button" aria-expanded={full} onclick={() => (open = full ? null : section.seq)}><span class="number">{i + 1}</span><b>{name}</b></button>

@@ -21,6 +21,7 @@
 	import Markdown from "$/ui/Markdown.svelte";
 	import { blocksOf } from "./blocks";
 	import CardDialog, { type CardText } from "./CardDialog.svelte";
+	import { startChapter } from "$/app/side/chapters";
 	import ChapterHead from "./ChapterHead.svelte";
 	import Composer from "./Composer.svelte";
 	import DrawDialog from "./DrawDialog.svelte";
@@ -233,13 +234,7 @@
 		naming = null;
 		if (now.kind === "branch") return app.split(story.id, "branch", { seq: now.event.seq, title: name });
 		const i = timeline.events.findIndex(e => e.seq === now.event.seq);
-		const audienceIds = [...new Set([story.personaId, ...app.castOf(story.id)].filter(id => id !== null))];
-		try {
-			await app.commands.chapterSplitV1({ storyId: story.id, afterSeq: timeline.events[i - 1]?.seq ?? "0", title: name, audienceIds, ...app.fence() });
-		} catch (error) {
-			showError(t("error.save"), error);
-		}
-		app.touch();
+		await startChapter(app, story, timeline.events[i - 1]?.seq ?? "0", name);
 	}
 	/** What the person said next. */
 	const answerTo = (i: number) => {
@@ -269,7 +264,7 @@
 	<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
 	<div class="scroller" class:past={past && !quiet && !backdrop} bind:this={scroller} {onscroll} ontouchstart={() => (touched = true)} onscrollend={() => (touched = false)} onclick={e => quiet && !(e.target as Element).closest("button, a") && (quiet = false)}>
 		<div class="sheet" data-part="sheet" {@attach follow}>
-			{#if blocks.length}{#if headless}<ChapterHead {story} seq="0" title={t("chapters.opening")} number={1} at={beganAt(0)} place={timeline.events[0].place} fixed />{:else}{@render chapters(blocks[0].at)}{/if}{/if}
+			{#if blocks.length}{#if headless}<ChapterHead {story} seq="0" title="" number={1} at={beganAt(0)} place={timeline.events[0].place} fixed={reading || picked !== null} />{:else}{@render chapters(blocks[0].at)}{/if}{/if}
 			<div class="messages" data-part="messages">
 			{#each blocks as { seq, at: i, talk }, b (seq)}
 				{@const event = timeline.events[i]}

@@ -96,6 +96,10 @@ export interface ChapterNotes {
 	summaries: Record<string, { text: string; off: boolean }>;
 	/** Pictures at the head of chapters, by the same key. */
 	banners: Record<string, string>;
+	/** The name given to what came before the first chapter. */
+	opening: string;
+	/** Names given to entries in the contents, by their `seq`. */
+	labels: Record<string, string>;
 }
 export function chapterNotesOf(story: { metaJson: string }): ChapterNotes {
 	const saved = object(parse(story.metaJson).chapters);
@@ -103,8 +107,8 @@ export function chapterNotesOf(story: { metaJson: string }): ChapterNotes {
 		const { text, off } = object(value);
 		return [seq, { text: typeof text === "string" ? text : "", off: off === true }] as const;
 	});
-	const banners = Object.entries(object(saved.banners)).filter((entry): entry is [string, string] => typeof entry[1] === "string");
-	return { summaries: Object.fromEntries(summaries), banners: Object.fromEntries(banners) };
+	const words = (value: unknown) => Object.fromEntries(Object.entries(object(value)).filter((entry): entry is [string, string] => typeof entry[1] === "string"));
+	return { summaries: Object.fromEntries(summaries), banners: words(saved.banners), opening: typeof saved.opening === "string" ? saved.opening : "", labels: words(saved.labels) };
 }
 /** The card someone belongs to, and their place in it. */
 export const hostTieOf = (person: { metaJson: string }) => {

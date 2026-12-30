@@ -22,7 +22,7 @@
 	import Icon from "./Icon.svelte";
 	import Popover from "./Popover.svelte";
 
-	let { label, items, icon = "more", face }: { label: string; items: MenuItem[]; icon?: IconName; /** What the button shows beside its icon. */ face?: Snippet } = $props();
+	let { label, items, icon = "more", face, unseen = false }: { label: string; items: MenuItem[]; /** Has no button, and is opened from outside. */ unseen?: boolean; icon?: IconName; /** What the button shows beside its icon. */ face?: Snippet } = $props();
 	/** Position of the item whose own items are shown. */
 	let inside = $state<number | null>(null);
 	const shown = $derived(inside === null ? items : (items[inside]?.items ?? items));
@@ -35,6 +35,8 @@
 		e.preventDefault();
 		popover?.openAt(e.clientX, e.clientY);
 	}
+
+	export const openAt = (x: number, y: number) => popover?.openAt(x, y);
 
 	async function enter(next: number | null) {
 		inside = next;
@@ -52,7 +54,7 @@
 	}
 </script>
 
-<Popover bind:this={popover} {label} {icon} button={face} fit={!!face} role="menu" {onkeydown} onopen={() => (inside = null)}>
+<Popover bind:this={popover} {label} icon={unseen ? undefined : icon} button={face} fit={!!face} role="menu" {onkeydown} onopen={() => (inside = null)}>
 	{#snippet children(close)}
 		<div bind:this={list}>
 			{#if inside !== null}

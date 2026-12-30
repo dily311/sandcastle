@@ -17,7 +17,7 @@
 	import { chapterNotesOf } from "../people";
 	import { useApp } from "../state.svelte";
 	import { type Fork, forksOf } from "./branches";
-	import { removeBanner, removeChapter, renameChapter } from "./chapters";
+	import { chapterMenu, chapterName, labelEntry, renameChapter, startChapter } from "./chapters";
 	import { plain } from "./moments";
 	import { createOutline, type Chapter, type Entry } from "./outline.svelte";
 
@@ -76,7 +76,7 @@
 	const sought = $derived({
 		query: words,
 		only: only === "mark" ? [...marks.keys()] : only === "branch" ? forks.map(f => f.seq) : null,
-		hits: words ? [...[...marks].filter(([, all]) => only !== "branch" && all.some(b => b.text.toLocaleLowerCase().includes(words))).map(([seq]) => seq), ...(only === "mark" ? [] : forks.filter(named).map(f => f.seq))] : [],
+		hits: words ? [...[...marks].filter(([, all]) => only !== "branch" && all.some(b => b.text.toLocaleLowerCase().includes(words))).map(([seq]) => seq), ...(only === "all" ? Object.entries(notes.labels).filter(([, label]) => label.toLocaleLowerCase().includes(words)).map(([seq]) => seq) : []), ...(only === "mark" ? [] : forks.filter(named).map(f => f.seq))] : [],
 	});
 	const marksOf = (seq: string) => (only === "branch" ? [] : (marks.get(seq) ?? []));
 	const under = (n: number) => (only === "mark" ? [] : forks.filter(f => f.at === n && (!words || only !== "branch" || named(f) || !forks.some(x => x.at === n && named(x)))));
@@ -133,13 +133,37 @@
 		{ label: t("chapters.split"), icon: "list", run: () => void (splitting = true) },
 	]);
 	let renaming = $state.raw<Chapter | null>(null);
-	const name = (section: Chapter) => section.title || t("chapters.opening");
+	const name = (section: Chapter) => chapterName(story, section);
 	const said = (b: Bookmark) => (b.text ? `"${b.text}"` : t("entry.bookmarked"));
-	const menu = (section: Chapter): MenuItem[] => [
-		...(section.seq === "0" ? [] : [{ label: t("stories.rename"), icon: "edit" as const, run: () => void (renaming = section) }]),
-		...(notes.banners[section.seq] ? [{ label: t("chapters.noBanner"), icon: "image" as const, run: () => void removeBanner(app, story, section.seq) }] : []),
-		...(section.seq === "0" ? [] : [{ label: t("chapters.remove"), icon: "trash" as const, danger: true, run: () => void removeChapter(app, story, section.seq) }]),
-	];
+	const menu = (section: Chapter) => chapterMenu(app, story, section.seq, () => void (renaming = section));
+	/** What an entry is asked for a name for. `after` is the one before it. */
+	let naming = $state.raw<{ kind: "label" | "chapter" | "branch"; entry: Entry; after: string } | null>(null);
+	const wordsOf = (entry: Entry) => notes.labels[entry.seq] ?? plain(entry.words);
+	function entryMenu(entry: Entry, before: Entry | undefined): MenuItem[] {
+		const ask = (kind: "label" | "chapter" | "branch") => () => void (naming = { kind, entry, after: before?.seq ?? "0" });
+		return [
+			{ label: t("moment.open"), icon: "target", run: () => app.show(story.id, entry.seq) },
+			{ label: t("chapters.relabel"), icon: "edit", separated: true, run: ask("label") },
+			...(notes.labels[entry.seq] ? [{ label: t("chapters.unlabel"), icon: "undo" as const, run: () => void labelEntry(app, story, entry.seq, null) }] : []),
+			...(before && !narrowed ? [{ label: t("entry.chapter"), icon: "list" as const, separated: true, run: ask("chapter") }] : []),
+			{ label: t("entry.branch"), icon: "branch", separated: !before || narrowed, run: ask("branch") },
+		];
+	}
+	function finish(name: string) {
+		const { kind, entry, after } = naming!;
+		naming = null;
+		if (kind === "label") void labelEntry(app, story, entry.seq, name);
+		else if (kind === "chapter") void startChapter(app, story, after, name);
+		else void app.split(story.id, "branch", { seq: entry.seq, title: name });
+	}
+	/** One menu for all lines, because long stories have thousands of them. */
+	let context = $state<ReturnType<typeof Menu>>();
+	let offered = $state.raw<MenuItem[]>([]);
+	function onContext(e: MouseEvent, items: MenuItem[]) {
+		e.preventDefault();
+		offered = items;
+		context?.openAt(e.clientX, e.clientY);
+	}
 </script>
 
 {#snippet fork()}<svg viewBox="0 0 20 36" preserveAspectRatio="none" aria-hidden="true"><path d="M0 0C0 14 6 18 20 18" vector-effect="non-scaling-stroke" /></svg>{/snippet}
@@ -157,17 +181,17 @@
 			{@const many = inside(section).length}
 			<section aria-label={name(section)}>
 				<div class="chapter">
-					<button type="button" class="sc-press" aria-expanded={open} disabled={narrowed} onclick={() => turn(section.seq)}><span class="caret" class:open><Icon name="forward" small /></span><b>{t("chapters.number", { count: String(number) })} · {name(section)}</b>{#if !open && many}<span class="many" title={t("branches.forks", { count: String(many) })}><Icon name="branch" small />{many}</span>{/if}</button>
-					{#if menu(section).length}<Menu label={t("chapters.menu", { name: name(section) })} items={menu(section)} />{/if}
+					<button type="button" class="sc-press" aria-expanded={open} disabled={narrowed} onclick={() => turn(section.seq)} oncontextmenu={e => onContext(e, menu(section))}><span class="caret" class:open><Icon name="forward" small /></span><b>{t("chapters.number", { count: String(number) })} · {name(section)}</b>{#if !open && many}<span class="many" title={t("branches.forks", { count: String(many) })}><Icon name="branch" small />{many}</span>{/if}</button>
+					<Menu label={t("chapters.menu", { name: name(section) })} items={menu(section)} />
 				</div>
 				{#if open}
 					{#if notes.banners[section.seq] && !narrowed}<div class="banner"><div data-part="chapter-picture"><Picture sha256={notes.banners[section.seq]} /></div></div>{/if}
 					<ol class="tree" class:line={!narrowed}>
-						{#each entries as entry (entry.seq)}
+						{#each entries as entry, i (entry.seq)}
 							{@const ways = under(entry.number)}
 							{@const few = narrowed || spread.has(entry.number) ? ways : ways.slice(0, FEW)}
 							<li>
-								<button type="button" class="row sc-press" title={t("moment.open")} aria-current={entry.seq === reading ? "location" : undefined} onclick={() => app.show(story.id, entry.seq)}><i class="dot" data-free></i><span class="number">#{entry.number}</span><span class="words">{plain(entry.words)}</span>{#if entry.channel !== "scene"}<Icon name="phone" small />{/if}</button>
+								<button type="button" class="row sc-press" title={t("moment.open")} aria-current={entry.seq === reading ? "location" : undefined} onclick={() => app.show(story.id, entry.seq)} oncontextmenu={e => onContext(e, entryMenu(entry, entries[i - 1]))}><i class="dot" data-free></i><span class="number">#{entry.number}</span><span class="words">{wordsOf(entry)}</span>{#if entry.channel !== "scene"}<Icon name="phone" small />{/if}</button>
 								{#each marksOf(entry.seq) as mark (mark.id)}
 									<div class="mark">
 										<button type="button" class="sc-press" title={t("moment.open")} onclick={() => app.show(story.id, mark.seq, mark.text)}><Icon name="bookmark" small /><span class="words">{said(mark)}</span></button>
@@ -192,6 +216,11 @@
 	</div>
 </div>
 
+<Menu bind:this={context} unseen label={t("chapters.entryMenu")} items={offered} />
+{#if naming}
+	{@const { kind, entry } = naming}
+	<NameDialog title={t(kind === "label" ? "chapters.relabel" : `entry.${kind}`)} label={t(kind === "label" ? "chapters.label" : kind === "chapter" ? "chapters.title" : "providers.name")} value={kind === "label" ? wordsOf(entry) : ""} onsave={finish} onclose={() => (naming = null)} />
+{/if}
 {#if splitting}
 	<Dialog title={t("chapters.split")} onclose={() => (splitting = false)}>
 		<p>{t("chapters.splitBody")}</p>
@@ -199,8 +228,8 @@
 	</Dialog>
 {/if}
 {#if renaming}
-	{@const { seq, title } = renaming}
-	<NameDialog title={t("stories.rename")} label={t("chapters.title")} value={title} onsave={name => ((renaming = null), void renameChapter(app, story, seq, name))} onclose={() => (renaming = null)} />
+	{@const { seq } = renaming}
+	<NameDialog title={t("chapters.rename")} label={t("chapters.title")} value={name(renaming)} onsave={next => (void renameChapter(app, story, seq, next), (renaming = null))} onclose={() => (renaming = null)} />
 {/if}
 
 <style>

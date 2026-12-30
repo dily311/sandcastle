@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { untrack } from "svelte";
 	import type { StoryRecordV1_Serialize as Story } from "$/lib/bindings";
+	import { chapterName } from "$/app/side/chapters";
 	import { useApp } from "$/app/state.svelte";
 	import { t } from "$/i18n/index.svelte";
 	import Button from "$/ui/Button.svelte";
@@ -18,7 +19,7 @@
 
 <p>{t("game.convertHelp")}</p>
 {#if work.chapters.length}
-	<Select label={t("game.convertChapter")} value={work.chosen ?? ""} options={work.chapters.map((c, i) => ({ value: c.seq, label: `${i + 1}. ${c.title || t("chapters.opening")}` }))} onchange={seq => void work.pick(seq)} />
+	<Select label={t("game.convertChapter")} value={work.chosen ?? ""} options={work.chapters.map((c, i) => ({ value: c.seq, label: `${i + 1}. ${chapterName(story, c)}` }))} onchange={seq => void work.pick(seq)} />
 {/if}
 <p role="status">{t("game.convertDone", { made: String(work.made), total: String(work.total) })}{#if work.left && !work.running} {t("game.convertCalls", { count: String(work.calls) })}{/if}</p>
 {#if work.made && !work.running}<label class="again"><span>{t("game.convertAgain")}</span><Switch label={t("game.convertAgain")} checked={work.again} onchange={on => (work.again = on)} /></label>{/if}

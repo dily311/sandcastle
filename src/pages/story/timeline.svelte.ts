@@ -369,7 +369,7 @@ export function createTimeline(app: AppState, id: string, room?: Room) {
 			// What was told before the first chapter counts as one, like in the side panel.
 			const opening = chapters.length > 0 && (hasMore || (events.length > 0 && BigInt(events[0].seq) <= BigInt(chapters[0].afterSeq)));
 			const here = chapters.flatMap((c, at) => (from !== null && BigInt(c.afterSeq) >= from && (to === null || BigInt(c.afterSeq) < to) ? [{ seq: c.seq, title: c.title, number: at + (opening ? 2 : 1) }] : []));
-			return opening && i === 0 && !hasMore ? [{ seq: "0", title: t("chapters.opening"), number: 1 }, ...here] : here;
+			return opening && i === 0 && !hasMore ? [{ seq: "0", title: "", number: 1 }, ...here] : here;
 		},
 		get firstSeq() {
 			return all[0]?.seq;
