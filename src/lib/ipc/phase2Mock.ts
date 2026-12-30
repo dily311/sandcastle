@@ -104,6 +104,7 @@ function normalizeStartInput(input: StartGenerateInput) {
 	return {
 		narrator: input.narrator ?? null,
 		attachments: input.attachments ?? [],
+		place: normOpt(input.place),
 		requestId,
 		storyId,
 		channel,
@@ -298,6 +299,7 @@ export function createPhase2MockHandlers(
 				const eventUid = `gen:${attemptId}`;
 				const committed = phase1.appendInternalEvent({
 					storyId: input.storyId,
+					place: input.place,
 					uid: eventUid,
 					channel: input.channel,
 					kind: "message",
@@ -356,6 +358,7 @@ export function createPhase2MockHandlers(
 					kind: "message",
 					actorId: input.userActorId,
 					body: input.userMessageBody,
+					place: input.place,
 					metaJson: input.attachments.length ? JSON.stringify({ attachments: input.attachments }) : undefined,
 					audienceIds: userAudience,
 				});

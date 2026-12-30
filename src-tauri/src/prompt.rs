@@ -30,6 +30,8 @@ struct Guidance {
     lore_cache: Arc<tavern::LoreCache>,
     prompts: UtilityPromptsV1,
     cards_on: bool,
+    /// Whether games are on, so that their values are told and may be changed.
+    playing: bool,
     reasoning: ReasoningSettingsV1,
 }
 impl Guidance {
@@ -38,6 +40,7 @@ impl Guidance {
             lore_cache: store.lore_cache.clone(),
             prompts: settings.utility_prompts,
             cards_on: settings.story_cards,
+            playing: settings.game_enabled,
             reasoning: settings.reasoning,
         }
     }
@@ -449,6 +452,7 @@ fn remembering(settings: &crate::app_settings::AppSettingsV1) -> Option<usize> {
     settings.remembers().then_some(settings.chapter_recent as usize)
 }
 /// `more` asks for that many times what usually fills a prompt.
+#[allow(clippy::too_many_arguments)]
 fn load(
     tx: &Tx<'_>,
     spec: GenerateTaskSpecV1,
@@ -457,6 +461,7 @@ fn load(
     words: &str,
     without: Option<i64>,
     out_of_story: bool,
+    playing: bool,
 ) -> s::Result<Source> {
     let id = &spec.story_id;
     authorize(tx, &spec)?;
@@ -620,7 +625,9 @@ fn load(
                     viewers: &viewers,
                 }
             };
-            crate::variables::replay_for_viewers(tx, id, &panels, scope, without.map(|seq| seq.saturating_sub(1)))?.state
+            let mut readers = destination(tx, &spec)?;
+            readers.extend(viewers.iter().cloned());
+            crate::variables::told(tx, id, &panels, scope, without.map(|seq| seq.saturating_sub(1)), &readers, playing)?
         },
         story_cards: crate::cards::active_cards(tx, id)?,
         author_note: AuthorNote::of(&story.meta_json),
@@ -1359,11 +1366,11 @@ async fn assemble(store: &StoryStore, spec: GenerateTaskSpecV1, remembering: Opt
     loop {
         let (spec, guidance, direction) = (spec.clone(), guidance.clone(), direction.clone());
         let words = direction.words.clone();
-        let without = direction.without;
+        let (without, playing) = (direction.without, guidance.playing);
         let out_of_story = direction.out_of_story || direction.bare;
         let mut source = store
             .db
-            .execute_read(move |tx| load(tx, spec, remembering, more, &words, without, out_of_story))
+            .execute_read(move |tx| load(tx, spec, remembering, more, &words, without, out_of_story, playing))
             .await?;
         source.events.retain(|e| Some(e.seq) != direction.without);
         let made = tokio::task::spawn_blocking(move || assemble_generation(source, guidance, direction));
@@ -1627,7 +1634,7 @@ pub(crate) async fn preview_recall(store: &StoryStore, x: ipc::MemoryRecallPrevi
         let snapshot = search(store, spec, peek).await?.snapshot;
         return Ok(snapshot.recall.into_preview(snapshot.spec.story_id));
     };
-    let source = store.db.execute_read(move |tx| load(tx, spec, remembering, 1, "", None, false)).await?;
+    let source = store.db.execute_read(move |tx| load(tx, spec, remembering, 1, "", None, false, false)).await?;
     tokio::task::spawn_blocking(move || {
         // Explicit budgets name no model, so these are plain Gemma tokens.
         let counter = p::TokenCounter::new("gemini", "");
@@ -1675,7 +1682,7 @@ pub(super) mod tests {
     /// What is sent, and what would be sent had the whole story been read. Then how much was read.
     pub async fn both_ways(store: &StoryStore, spec: GenerateTaskSpecV1) -> [String; 2] {
         let settings = store.settings.get();
-        let (keep, guidance) = (remembering(&settings), Guidance::new(settings, store));
+        let (keep, guidance) = (remembering(&settings), Guidance::new(settings.clone(), store));
         let whole = spec.clone();
         let mut source = store
             .db
@@ -1684,7 +1691,7 @@ pub(super) mod tests {
                 Ok(Source {
                     events,
                     cut: false,
-                    ..load(tx, whole, keep, 1, "", None, false)?
+                    ..load(tx, whole, keep, 1, "", None, false, settings.game_enabled)?
                 })
             })
             .await

@@ -62,6 +62,7 @@ impl KeptSnapshot {
     /// How long a stopped reply took is not known.
     fn making(&self) -> Making {
         Making {
+            game_var_skipped: false,
             bridge_effects: vec![],
             reasoning: None,
             written: self.model.clone().map(|model| Written { model, ms: None }),
@@ -236,10 +237,10 @@ pub(crate) async fn accept(
     let hook = store.hook.clone();
     let request = task.request_id.clone();
     let kept = attempt.clone();
-    let prompts = store.settings.get().utility_prompts;
+    let settings = store.settings.get();
     let (event, result) = store
         .db
-        .execute_write(move |tx| commit(tx, hook.as_ref(), &kept, &request, &prompts, fence, reply_scripts))
+        .execute_write(move |tx| commit(tx, hook.as_ref(), &kept, &request, &settings, fence, reply_scripts))
         .await
         .map_err(|e| error(e.code()))?;
     // A task that failed now has its result. A cancelled one stays cancelled.
@@ -256,7 +257,7 @@ fn commit(
     hook: &crate::story_store::StoreMutationHook,
     attempt: &str,
     request: &str,
-    prompts: &crate::app_settings::UtilityPromptsV1,
+    settings: &crate::app_settings::AppSettingsV1,
     fence: s::VisibilityFence,
     reply_scripts: Option<ReplyScripts>,
 ) -> s::Result<(s::EventRecord, String)> {
@@ -273,10 +274,11 @@ fn commit(
         return Err(Domain("GENERATION_GROUP_BUSY"));
     }
     let kept = KeptSnapshot::parse(&p.generation_snapshot_json)?;
-    let making = kept.making();
+    let mut making = kept.making();
+    making.game_var_skipped = crate::variables::skips(tx, &p.story_id, settings.game_enabled)?;
     let mut snapshot = kept.restore();
     snapshot.spec.story_id = p.story_id.clone();
-    if snapshot.conflict(tx, prompts)?.0.is_some() {
+    if snapshot.conflict(tx, &settings.utility_prompts)?.0.is_some() {
         return Err(STALE);
     }
     let current = reply_scripts.as_ref().is_some_and(|r| r.current(tx));

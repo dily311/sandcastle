@@ -11,7 +11,7 @@ async fn two_stories(said: [serde_json::Value; 2]) -> (Env, String) {
         .store
         .db
         .execute_write(move |tx| {
-            ensure(tx, &input("first"))?;
+            ensure(tx, &input("first"), true)?;
             let panel = json!({"variables":[{"key":"hp","kind":"number","default":50,"aiWrite":true}]});
             library(tx, "status_panel", panel)?;
             let other = s::fork_story(tx, "s", Some(1), "other")?.id;
@@ -154,7 +154,7 @@ async fn regeneration_rewinds_state_and_prompts_keep_bridge_keys_out_of_write_in
     env.store
         .db
         .execute_write(|tx| {
-            ensure(tx, &input("start"))?;
+            ensure(tx, &input("start"), true)?;
             library(
                 tx,
                 "status_panel",

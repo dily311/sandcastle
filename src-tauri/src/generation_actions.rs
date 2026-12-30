@@ -430,7 +430,7 @@ impl GenerateActionExecutor {
         let auto_channel = spec.channel.clone();
         let hook = store.hook.clone();
         let snapshot = prepared.snapshot;
-        let prompts = store.settings.get().utility_prompts;
+        let settings = store.settings.get();
         let outcome = Outcome {
             previous,
             group,
@@ -447,7 +447,7 @@ impl GenerateActionExecutor {
             .execute_control_write(move |tx| {
                 BudgetLedger::finish_with_usage(tx, &key, "settled", Some(amount), outcome.usage.as_ref(), Utc::now()).map_err(provider_error)?;
                 match binding {
-                    Some(binding) => keep_reply(tx, hook.as_ref(), &spec, snapshot, &prompts, fence, binding, outcome, reply_scripts),
+                    Some(binding) => keep_reply(tx, hook.as_ref(), &spec, snapshot, &settings, fence, binding, outcome, reply_scripts),
                     None => keep_draft(tx, &spec, outcome).map(Some),
                 }
             })
@@ -504,7 +504,7 @@ fn keep_reply(
     hook: &dyn s::EventMutationHook,
     spec: &GenerateActionInputV1,
     snapshot: GenerationSnapshot,
-    prompts: &crate::app_settings::UtilityPromptsV1,
+    settings: &crate::app_settings::AppSettingsV1,
     fence: s::VisibilityFence,
     binding: TargetEventBinding,
     outcome: Outcome,
@@ -516,13 +516,14 @@ fn keep_reply(
         task,
         attempt,
         text,
-        making,
+        mut making,
         amount,
         trim_prev_bytes,
         dispatches,
         ..
     } = outcome;
     let story_id = &spec.story_id;
+    making.game_var_skipped = crate::variables::skips(tx, story_id, settings.game_enabled)?;
     let dispatches = authorized_dispatches(tx, &snapshot.spec, dispatches)?;
     let combined = previous.as_deref().map(|prev| joined_reply(prev, &text, trim_prev_bytes)).transpose()?;
     let (text, reply_scripts, readable) = match scene_content(tx, story_id, previous.as_deref(), combined.as_deref().unwrap_or(&text), &text, &dispatches)? {
@@ -536,7 +537,7 @@ fn keep_reply(
         Some("authorization_changed")
     } else {
         match authorize_action(tx, spec) {
-            Ok(Some((now, _))) if now == binding => snapshot.conflict(tx, prompts)?.0,
+            Ok(Some((now, _))) if now == binding => snapshot.conflict(tx, &settings.utility_prompts)?.0,
             Ok(Some(_)) => Some("target_changed"),
             Ok(None) | Err(Domain(_)) => Some("target_unavailable"),
             Err(e) => return Err(e),

@@ -1,5 +1,6 @@
 //! The music of a story: what `meta.bgm` may hold, what the model is told about it, and what plays now.
 
+use crate::game::StoryGameMeta;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
@@ -96,6 +97,11 @@ fn names_a_path(text: &str) -> bool {
 
 fn plain(text: &str, chars: std::ops::RangeInclusive<usize>) -> bool {
     chars.contains(&text.chars().count()) && !text.contains(char::is_control) && !names_a_path(text)
+}
+
+/// A name for music as the story uses it. Never an id, an address, or a file.
+pub fn is_cue_label(label: &str) -> bool {
+    !names_a_path(label) && tavern::normalize_bgm_label(label).is_some_and(|label| !tavern::is_stop_label(&label))
 }
 
 fn title(text: &str) -> bool {
@@ -221,6 +227,20 @@ pub struct ActiveBgm {
     pub last_scene: Option<(String, i64)>,
     pub visibility_epoch: i64,
     pub restore_generation: i64,
+    /// Changes when the story asks for other music. A pick of the person holds until then.
+    pub context: String,
+    /// Whether the place in the text that was asked about is still there.
+    pub anchor_matched: bool,
+}
+
+/// Where someone reads, as the app remembers it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Anchor {
+    pub event_uid: String,
+    pub seq: i64,
+    pub active_swipe: u32,
+    pub text_hash: String,
+    pub text_offset: u32,
 }
 
 /// What should play in a story now. The newest `<bgm>` of the scene wins, with the same answer
@@ -260,11 +280,149 @@ pub fn resolve_active_bgm(tx: &Tx<'_>, story_id: &str, fence: s::VisibilityFence
         (Some(config), None) => config.default_music(),
     };
     Ok(ActiveBgm {
+        context: fingerprint(&serde_json::json!(last_scene).to_string()),
+        anchor_matched: true,
         resolved,
         invalid,
         last_scene,
         visibility_epoch: s::current_visibility_epoch(tx)?,
         restore_generation: s::current_restore_generation(tx)?,
+    })
+}
+
+/// Where the reader is: the entry, how far into it, and whether that is where they left off.
+fn stand(tx: &Tx<'_>, story: &str, anchor: Option<&Anchor>) -> s::Result<(Option<s::EventRecord>, u32, bool)> {
+    let latest = |upto: i64| {
+        let mut found = None;
+        s::walk(tx, story, Some("scene"), &[], (1, upto), true, |e| {
+            found = (!s::BOOKKEEPING.contains(&e.kind.as_str())).then_some(e);
+            Ok(found.is_none())
+        })?;
+        s::Result::Ok(found)
+    };
+    let Some(anchor) = anchor else {
+        return Ok((latest(i64::MAX)?, u32::MAX, true));
+    };
+    let Some(e) = s::scene_event(tx, story, &anchor.event_uid)? else {
+        let before = latest(anchor.seq)?;
+        let near = if before.is_some() { before } else { latest(i64::MAX)? };
+        return Ok((near, 0, false));
+    };
+    let same = crate::script_runtime::active_swipe(tx, &e)? == anchor.active_swipe && crate::script_runtime::body_sha256(&e.body) == anchor.text_hash;
+    let matched = same && e.seq == anchor.seq;
+    Ok((Some(e), if same { anchor.text_offset } else { 0 }, matched))
+}
+
+/// The place and the scene of the game, and since when both have been what they are.
+struct Setting {
+    place: Option<String>,
+    scene: Option<String>,
+    since: i64,
+}
+fn setting(tx: &Tx<'_>, story: &str, game: &StoryGameMeta, upto: i64, preview: Option<&str>) -> s::Result<Setting> {
+    let places = s::places_upto(tx, story, upto)?;
+    // Without scenes only a change of place begins something new.
+    let seqs: Vec<i64> = if game.scenes.is_empty() {
+        places.iter().map(|(seq, _)| *seq).collect()
+    } else {
+        let lived = |e: &s::Skimmed| e.seq <= upto && e.channel == "scene" && !s::BOOKKEEPING.contains(&e.kind.as_str());
+        s::skim(tx, story, s::Look::Nothing)?.iter().filter(|e| lived(e)).map(|e| e.seq).collect()
+    };
+    let truth = crate::variables::compute(tx, story, &crate::variables::panels(tx, story)?, Some(upto), None)?;
+    let mut state = tavern::VariableState::default();
+    state.defs.clone_from(&truth.state.defs);
+    let mut steps = truth.steps.into_iter().peekable();
+    let mut places = places.into_iter().peekable();
+    let mut now = Setting {
+        place: None,
+        scene: None,
+        since: 0,
+    };
+    for seq in seqs {
+        while let Some(step) = steps.next_if(|step| step.seq <= seq) {
+            state.values.insert(step.change.key, step.change.to);
+        }
+        let mut place = now.place.clone();
+        while let Some((_, said)) = places.next_if(|(at, _)| *at <= seq) {
+            place = Some(game.canonical(&said));
+        }
+        let scene = game.next_scene(now.scene.as_deref(), &state, place.as_deref()).map(|s| s.id.clone());
+        if (&place, &scene) != (&now.place, &now.scene) {
+            now = Setting { place, scene, since: seq };
+        }
+    }
+    if let Some(place) = preview.map(|p| game.canonical(p)).filter(|p| now.place.as_ref() != Some(p)) {
+        let scene = game.next_scene(now.scene.as_deref(), &truth.state, Some(&place)).map(|s| s.id.clone());
+        now = Setting {
+            place: Some(place),
+            scene,
+            since: i64::MAX,
+        };
+    }
+    Ok(now)
+}
+
+/// What plays where someone is in the game: what the story asked for since this scene or place
+/// began, then the staging of the words on screen, the scene, the place, and the story's own music.
+pub fn resolve_game_bgm(tx: &Tx<'_>, story_id: &str, fence: s::VisibilityFence, anchor: Option<&Anchor>, preview: Option<&str>) -> s::Result<ActiveBgm> {
+    let plain = resolve_active_bgm(tx, story_id, fence)?;
+    if plain.resolved == ResolvedBgm::Disabled {
+        return Ok(plain);
+    }
+    let meta = s::story(tx, story_id)?.meta_json;
+    let config = config_of(&meta).ok_or(s::INVALID)??;
+    let game = StoryGameMeta::of(&meta).unwrap_or_default();
+    let (at, offset, anchor_matched) = stand(tx, story_id, anchor)?;
+    let upto = at.as_ref().map_or(0, |e| e.seq);
+    let now = setting(tx, story_id, &game, upto, preview)?;
+    let mut asked = None;
+    if config.auto_switch && now.since <= upto {
+        s::walk(tx, story_id, Some("scene"), &[], (now.since, upto), true, |e| {
+            if e.kind == "assistant" && !s::literal_draft(&e.meta_json) {
+                asked = tavern::bgm_directives(&e.body)
+                    .into_iter()
+                    .rev()
+                    .find_map(|directive| match directive {
+                        tavern::BgmDirective::Stop => Some(ResolvedBgm::Stop),
+                        tavern::BgmDirective::Play(label) => config.cue(&label).cloned().map(ResolvedBgm::Cue),
+                    })
+                    .map(|found| (e.uid, found));
+            }
+            Ok(asked.is_none())
+        })?;
+    }
+    let staged = at
+        .as_ref()
+        .filter(|_| now.since <= upto)
+        .map(|e| Ok::<_, s::StoryCoreError>(crate::game::StageDirection::of(e, crate::script_runtime::active_swipe(tx, e)?)))
+        .transpose()?
+        .flatten()
+        .and_then(|stage| stage.bgm_at(offset).map(str::to_owned));
+    let of_scene = now.scene.as_deref().and_then(|id| game.scene(id)).and_then(|scene| scene.bgm_cue.as_deref());
+    let of_place = now.place.as_ref().and_then(|place| game.place_bgm_cues.get(place)).map(String::as_str);
+    let context = serde_json::json!([
+        asked.as_ref().map(|(uid, found)| (
+            uid,
+            matches!(found, ResolvedBgm::Stop),
+            match found {
+                ResolvedBgm::Cue(cue) => Some(&cue.label),
+                _ => None,
+            }
+        )),
+        now.place,
+        now.scene,
+        staged,
+    ]);
+    let cue = |label: &str| config.cue(label).cloned().map(ResolvedBgm::Cue);
+    let resolved = asked
+        .map(|(_, found)| found)
+        .or_else(|| [staged.as_deref(), of_scene, of_place].into_iter().flatten().find_map(cue))
+        .unwrap_or_else(|| config.default_music());
+    Ok(ActiveBgm {
+        resolved,
+        context: fingerprint(&context.to_string()),
+        anchor_matched,
+        ..plain
     })
 }
 

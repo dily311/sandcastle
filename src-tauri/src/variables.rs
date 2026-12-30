@@ -1,5 +1,7 @@
 //! Reads story variables out of the visible events. Nothing here is stored.
 
+use crate::game::{GameVariable, GameVisibility, StoryGameMeta};
+use std::collections::BTreeSet;
 use story_core::{self as s, StoryTransaction as Tx};
 use tavern::{self as t, Applied, StatusPanel, VariableState};
 
@@ -49,8 +51,13 @@ pub fn panels(tx: &Tx<'_>, story: &str) -> s::Result<Vec<Panel>> {
 /// Who reads the variables: everyone at the scene, or the people of one room.
 #[derive(Debug, Clone, Copy)]
 pub enum VisibilityScope<'a> {
+    /// Everything the person as played now lived through. Only for working things out.
+    Everything,
     SceneAll,
-    ChannelViewers { channel: &'a str, viewers: &'a [String] },
+    ChannelViewers {
+        channel: &'a str,
+        viewers: &'a [String],
+    },
 }
 
 /// Where the value of a key last came from.
@@ -60,6 +67,8 @@ pub struct Origin {
     pub tainted: bool,
     /// `story_public` or `audience`.
     pub var_scope: &'static str,
+    /// Who was there every time since the value was last set as a whole.
+    pub witnesses: BTreeSet<String>,
 }
 
 pub struct Replay {
@@ -67,12 +76,107 @@ pub struct Replay {
     pub credited_days: std::collections::BTreeSet<(String, String)>,
     pub steps: Vec<Step>,
     pub origins: std::collections::BTreeMap<String, Origin>,
+    pub game: Option<StoryGameMeta>,
+}
+
+impl Replay {
+    /// Keys of the game that these people may not know.
+    pub fn hidden_from(&self, readers: &[String]) -> BTreeSet<String> {
+        let vars = self.game.iter().flat_map(|g| &g.variables);
+        vars.filter(|v| !self.knows(v, readers)).map(|v| v.key.clone()).collect()
+    }
+    fn knows(&self, var: &GameVariable, readers: &[String]) -> bool {
+        let all = |test: &dyn Fn(&String) -> bool| !readers.is_empty() && readers.iter().all(test);
+        match var.visibility {
+            GameVisibility::Public => true,
+            GameVisibility::Witnesses => self.origins.get(&var.key).is_some_and(|o| all(&|r| o.witnesses.contains(r))),
+            GameVisibility::Private => var.owner_person_id.as_ref().is_some_and(|owner| all(&|r| r == owner)),
+            GameVisibility::System => false,
+        }
+    }
+}
+
+/// Values of the game as they really are, whatever any one room knows of them.
+pub fn compute(tx: &Tx<'_>, story: &str, panels: &[Panel], upto: Option<i64>, swipe: Option<&s::EventRecord>) -> s::Result<Replay> {
+    replay_for_viewers_with_swipe_override(tx, story, panels, VisibilityScope::Everything, upto, swipe)
+}
+
+/// Puts the values of the game into what a room knows: all of them for `None`, and otherwise only
+/// those that every one of `readers` may know. The others are as if they were not there.
+pub fn with_game(room: &mut Replay, truth: &Replay, readers: Option<&[String]>, playing: bool) {
+    let Some(game) = &truth.game else { return };
+    for var in &game.variables {
+        let key = &var.key;
+        let known = readers.is_none_or(|r| truth.knows(var, r));
+        room.origins.remove(key);
+        room.state.values.remove(key);
+        let Some(def) = truth.state.defs.get(key).filter(|_| known) else {
+            // Without a definition a macro could still ask for it.
+            room.state.defs.insert(
+                key.clone(),
+                t::VariableDef {
+                    key: key.clone(),
+                    ..Default::default()
+                },
+            );
+            continue;
+        };
+        let mut def = def.clone();
+        def.ai_read &= playing;
+        def.ai_write &= playing;
+        room.state.defs.insert(key.clone(), def);
+        if let Some(value) = truth.state.values.get(key) {
+            room.state.values.insert(key.clone(), value.clone());
+        }
+        if let Some(origin) = truth.origins.get(key) {
+            room.origins.insert(key.clone(), origin.clone());
+        }
+    }
+}
+
+/// What the model is told in a room where `readers` are.
+pub fn told(
+    tx: &Tx<'_>,
+    story: &str,
+    panels: &[Panel],
+    scope: VisibilityScope<'_>,
+    upto: Option<i64>,
+    readers: &[String],
+    playing: bool,
+) -> s::Result<VariableState> {
+    let mut room = replay_for_viewers(tx, story, panels, scope, upto)?;
+    if room.game.as_ref().is_some_and(|g| !g.variables.is_empty()) {
+        let truth = compute(tx, story, panels, upto, None)?;
+        with_game(&mut room, &truth, Some(readers), playing);
+    }
+    Ok(room.state)
+}
+
+/// The mark on what is written while the game is off, so that turning it on again changes nothing.
+pub const SKIPPED: &str = "gameVarSkipped";
+pub fn skips(tx: &Tx<'_>, story: &str, playing: bool) -> s::Result<bool> {
+    if playing {
+        return Ok(false);
+    }
+    // A story deleted meanwhile still has to keep what was paid for.
+    let meta: String = tx.query_row("SELECT meta_json FROM story WHERE id=?", [story], |r| r.get(0))?;
+    Ok(StoryGameMeta::of(&meta).is_some_and(|g| !g.variables.is_empty()))
+}
+pub fn mark_skipped(meta_json: Option<String>) -> s::Result<Option<String>> {
+    let mut meta: serde_json::Value = serde_json::from_str(meta_json.as_deref().unwrap_or("{}")).map_err(|_| s::INVALID)?;
+    meta.as_object_mut().ok_or(s::INVALID)?.insert(SKIPPED.into(), true.into());
+    Ok(Some(meta.to_string()))
 }
 
 pub fn sight(tx: &Tx<'_>, story: &str, scope: VisibilityScope<'_>) -> s::Result<s::Sight> {
     let persona = s::active_persona(tx, story)?;
     Ok(match scope {
         VisibilityScope::SceneAll => s::Sight::scene_all(persona),
+        VisibilityScope::Everything => s::Sight {
+            persona,
+            channel: None,
+            viewers: vec![],
+        },
         VisibilityScope::ChannelViewers { channel: "scene", viewers } => s::Sight {
             persona,
             channel: Some("scene".into()),
@@ -126,6 +230,10 @@ pub fn replay_for_viewers_with_options(
 ) -> s::Result<Replay> {
     let sight = sight(tx, story, scope)?;
     let mut state = VariableState::new(panels.iter().map(|p| &p.data));
+    let game = StoryGameMeta::of(&s::story(tx, story)?.meta_json);
+    if let Some(game) = &game {
+        game.define(&mut state);
+    }
     let mut steps = vec![];
     let mut origins = std::collections::BTreeMap::<String, Origin>::new();
     let mut seen = std::collections::BTreeMap::new();
@@ -173,13 +281,18 @@ pub fn replay_for_viewers_with_options(
         } else {
             VariableStepSource::Message
         };
+        let present: BTreeSet<String> = e.audience_ids.iter().chain(&e.actor_id).cloned().collect();
         let mut record = |applied: Option<Applied>, source, is_set: bool| {
             if let Some(change) = applied {
                 let tainted = matches!(source, VariableStepSource::RegexBridge | VariableStepSource::Script)
                     || !by_person
                     || tainted_keys.contains(&change.key)
                     || (!is_set && origins.get(&change.key).is_some_and(|o| o.tainted));
-                origins.insert(change.key.clone(), Origin { tainted, var_scope });
+                let witnesses = match origins.get(&change.key).filter(|_| !is_set) {
+                    Some(before) => before.witnesses.intersection(&present).cloned().collect(),
+                    None => present.clone(),
+                };
+                origins.insert(change.key.clone(), Origin { tainted, var_scope, witnesses });
                 if change.from.as_ref() != Some(&change.to) {
                     steps.push(Step {
                         seq: e.seq,
@@ -197,12 +310,19 @@ pub fn replay_for_viewers_with_options(
         // Parse the complete body once. A setter split across segments belongs to the
         // segment containing its closing delimiter, even when the opening is much older.
         let mut segment = |end: usize, seg: &serde_json::Value| -> s::Result<()> {
+            let skipped = |key: &str| flag(seg, SKIPPED) && game.as_ref().is_some_and(|g| g.variable(key).is_some());
             while let Some(span) = setters.next_if(|span| span.end_byte <= end) {
+                if skipped(span.change.key()) {
+                    continue;
+                }
                 record(state.apply_checked(&span.change, by_person), native_source, span.change.is_set());
             }
             if let Some(bridges) = seg.get("bridgeEffects") {
                 for effect in bridges.as_array().ok_or(s::INVALID)? {
-                    let effect = serde_json::from_value(effect.clone()).map_err(|_| s::INVALID)?;
+                    let effect: t::BridgeEffect = serde_json::from_value(effect.clone()).map_err(|_| s::INVALID)?;
+                    if skipped(&effect.key) {
+                        continue;
+                    }
                     record(state.apply_bridge_checked(&effect), VariableStepSource::RegexBridge, true);
                 }
             }
@@ -219,7 +339,7 @@ pub fn replay_for_viewers_with_options(
                 }
                 for op in entry["ops"].as_array().into_iter().flatten() {
                     if let Ok(effect) = serde_json::from_value::<script_core::ScriptEffect>(op.clone()) {
-                        if let Some(change) = effect.variable_change() {
+                        if let Some(change) = effect.variable_change().filter(|c| !skipped(c.key())) {
                             record(state.apply_checked(&change, true), VariableStepSource::Script, change.is_set());
                         }
                     }
@@ -246,6 +366,7 @@ pub fn replay_for_viewers_with_options(
         steps,
         origins,
         credited_days,
+        game,
     })
 }
 
@@ -537,6 +658,194 @@ mod tests {
                 assert_eq!(hp(tx, &fork, None)?, "37");
                 say(tx, &fork, "user", "{{setvar::hp::37}}")?;
                 assert!(!replay_for_viewers(tx, &fork, &panels(tx, &fork)?, VisibilityScope::SceneAll, None)?.origins["hp"].tainted);
+                Ok(())
+            })
+            .await
+            .unwrap();
+    }
+
+    fn heard(tx: &Tx<'_>, channel: &str, kind: &str, body: &str, audience: &[&str]) -> s::Result<i64> {
+        let actor = if kind == "user" { "me" } else { audience[audience.len() - 1] };
+        Ok(s::append_event(
+            tx,
+            s::AppendEventInput {
+                story_id: "s".into(),
+                uid: None,
+                channel: channel.into(),
+                kind: kind.into(),
+                actor_id: Some(actor.into()),
+                place: None,
+                body: body.into(),
+                audience_ids: audience.iter().map(|x| (*x).into()).collect(),
+                at_ms: None,
+                meta_json: None,
+            },
+        )?
+        .seq)
+    }
+    async fn played(dir: &std::path::Path) -> StoryStore {
+        let store = seeded(dir).await;
+        store
+            .db
+            .execute_write(|tx| {
+                tx.execute_batch("INSERT INTO person(id,name,kind,created_at,updated_at) VALUES('m','민지','character',0,0)")?;
+                s::add_cast_member(tx, "s", "m")?;
+                let var = |key: &str, visibility: &str| json!({"key": key, "type": "text", "initial": "", "visibility": visibility});
+                let mut meta = Some(
+                    json!({"game": {"version": 1, "variables": [
+                        var("선물", "witnesses"), var("날씨", "public"), var("지갑", "private"), var("플래그", "system"),
+                        {"key": "호감도", "type": "number", "initial": "10", "min": 0, "max": 100, "visibility": "witnesses"},
+                    ]}})
+                    .to_string(),
+                );
+                crate::game::settle_change(None, Some("me"), &mut meta, &mut None)?;
+                tx.execute("UPDATE story SET meta_json=? WHERE id='s'", [meta])?;
+                Ok(())
+            })
+            .await
+            .unwrap();
+        store
+    }
+    fn room_knows(tx: &Tx<'_>, channel: &str, readers: &[&str], key: &str) -> String {
+        let readers: Vec<String> = readers.iter().map(|x| (*x).into()).collect();
+        let scope = match channel {
+            "scene" => VisibilityScope::SceneAll,
+            channel => VisibilityScope::ChannelViewers { channel, viewers: &readers },
+        };
+        let mut state = told(tx, "s", &panels(tx, "s").unwrap(), scope, None, &readers, true).unwrap();
+        let lines = state.prompt_lines().join("\n");
+        let macro_text = state.expand_for_prompt(&format!("{{{{getvar::{key}}}}}"));
+        assert_eq!(lines.contains(key), !macro_text.is_empty(), "{lines}");
+        macro_text
+    }
+
+    #[tokio::test]
+    async fn a_surprise_reaches_no_room_that_was_not_there() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = played(dir.path()).await;
+        store
+            .db
+            .execute_write(|tx| {
+                heard(
+                    tx,
+                    "scene",
+                    "assistant",
+                    "골랐다. {{setvar::선물::목도리}}{{setvar::지갑::3만원}}{{setvar::날씨::눈}}{{setvar::플래그::깜짝}}{{addvar::호감도::5}}",
+                    &["me", "y"],
+                )?;
+                let yuna = |key| room_knows(tx, "dm:y", &["me", "y"], key);
+                let minji = |key| room_knows(tx, "dm:m", &["me", "m"], key);
+                assert_eq!(
+                    [yuna("선물"), yuna("날씨"), yuna("지갑"), yuna("플래그"), yuna("호감도")],
+                    ["목도리", "눈", "", "", "15"]
+                );
+                assert_eq!(
+                    [minji("선물"), minji("날씨"), minji("지갑"), minji("플래그"), minji("호감도")],
+                    ["", "눈", "", "", ""]
+                );
+                assert_eq!(room_knows(tx, "scene", &["me", "y", "m"], "선물"), "");
+                assert_eq!(room_knows(tx, "scene", &["me"], "지갑"), "3만원");
+
+                // Seeing only the last step does not tell what it all adds up to.
+                heard(tx, "scene", "assistant", "웃었다. {{addvar::호감도::5}}", &["me", "y", "m"])?;
+                assert_eq!((minji("호감도").as_str(), yuna("호감도").as_str()), ("", "20"));
+                heard(tx, "scene", "assistant", "처음부터. {{setvar::호감도::40}}", &["me", "y", "m"])?;
+                assert_eq!(minji("호감도"), "40");
+
+                // Whoever is played now, the purse stays with who had it.
+                tx.execute_batch(
+                    "INSERT INTO person(id,name,kind,created_at,updated_at) VALUES('you','너','persona',0,0); UPDATE story SET persona_id='you' WHERE id='s';",
+                )?;
+                assert_eq!(room_knows(tx, "scene", &["you"], "지갑"), "");
+                Ok(())
+            })
+            .await
+            .unwrap();
+    }
+
+    #[tokio::test]
+    async fn what_was_written_while_the_game_was_off_never_counts_later() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = played(dir.path()).await;
+        store
+            .db
+            .execute_write(|tx| {
+                let hook = memory_core::MemoryMutationHook;
+                let love = |tx: &Tx<'_>| compute(tx, "s", &[], None, None).unwrap().state.get("호감도").unwrap();
+                let add = "{{addvar::호감도::5}}{{addvar::hp::1}}";
+                let seq = say(tx, "s", "assistant", &format!("하나 {add}"))?;
+                let body = s::winner(tx, "s", seq)?.body;
+                let more = s::EventMutation::AppendContinuation {
+                    combined_body: format!("{body} 둘 {add}"),
+                    trim_prev_bytes: 0,
+                };
+                let e = s::mutate_event(tx, &hook, "s", seq, more)?;
+                assert_eq!(love(tx), json!(20));
+                let mut meta: serde_json::Value = serde_json::from_str(&e.meta_json).unwrap();
+                meta["continuationJournal"][1][SKIPPED] = true.into();
+                let kept = s::mutate_event(tx, &hook, "s", seq, s::EventMutation::EditMeta(meta.to_string()))?;
+                s::validate_reserved_event_meta("scene", "assistant", &kept.meta_json)?;
+                assert_eq!(love(tx), json!(15));
+                // Values that are not the game's go on as before.
+                assert_eq!(compute(tx, "s", &[], None, None)?.state.get("hp"), Some(json!(2)));
+
+                let (e, _) = s::append_swipe(tx, &hook, "s", seq, format!("다시 {add}"))?;
+                s::mutate_event(tx, &hook, "s", seq, s::EventMutation::EditMeta(mark_skipped(Some(e.meta_json))?.unwrap()))?;
+                assert_eq!(love(tx), json!(10));
+                s::mutate_event(tx, &hook, "s", seq, SelectSwipe(0))?;
+                assert_eq!(love(tx), json!(15));
+                s::mutate_event(tx, &hook, "s", seq, SelectSwipe(1))?;
+                assert_eq!(love(tx), json!(10));
+                assert!(skips(tx, "s", false)? && !skips(tx, "s", true)?);
+                Ok(())
+            })
+            .await
+            .unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_gift_changes_hands_once_in_each_line_of_the_story() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = played(dir.path()).await;
+        store
+            .db
+            .execute_write(|tx| {
+                let mut meta: serde_json::Value = serde_json::from_str(&s::story(tx, "s")?.meta_json).unwrap();
+                let bag = json!({"key": "가방", "type": "list", "initial": "[\"목도리\",\"</b>책\",\"목도리\"]", "visibility": "private"});
+                meta["game"]["variables"].as_array_mut().unwrap().push(bag);
+                tx.execute("UPDATE story SET meta_json=? WHERE id='s'", [meta.to_string()])?;
+                let bag = |tx: &Tx<'_>, id: &str| t::text(&compute(tx, id, &[], None, None).unwrap().state.get("가방").unwrap());
+                let gift = |story: &str, action: &str, item: &str| crate::game::Gift {
+                    story: story.into(),
+                    action: action.into(),
+                    key: "가방".into(),
+                    item: item.into(),
+                    recipient: "y".into(),
+                    audience: vec!["me".into(), "y".into()],
+                    body: "유나에게 목도리를 건넸다.".into(),
+                    place: Some("카페".into()),
+                };
+                let start = say(tx, "s", "user", "안녕")?;
+                let before = s::fork_story(tx, "s", Some(start), "before")?.id;
+                let (e, again) = crate::game::give(tx, &gift("s", "one", "목도리"))?;
+                assert!(!again);
+                assert_eq!(
+                    (e.place.as_deref(), s::strip_hidden_tags(&e.body).as_str()),
+                    (Some("카페"), "유나에게 목도리를 건넸다.")
+                );
+                assert_eq!(bag(tx, "s"), "[\"</b>책\",\"목도리\"]");
+                let (same, again) = crate::game::give(tx, &gift("s", "one", "목도리"))?;
+                assert_eq!((same.seq, again), (e.seq, true));
+                let after = s::fork_story(tx, "s", Some(e.seq), "after")?.id;
+                assert!(crate::game::give(tx, &gift(&after, "one", "목도리"))?.1);
+                assert!(!crate::game::give(tx, &gift(&before, "one", "목도리"))?.1);
+                assert_eq!(bag(tx, "s"), bag(tx, &before));
+                crate::game::give(tx, &gift("s", "two", "</b>책"))?;
+                assert_eq!(bag(tx, "s"), "[\"목도리\"]");
+                assert_eq!(crate::game::give(tx, &gift("s", "three", "없는 것")).unwrap_err().code(), "ITEM_NOT_HELD");
+                let mut absent = gift("s", "four", "목도리");
+                absent.recipient = "m".into();
+                assert!(crate::game::give(tx, &absent).is_err());
                 Ok(())
             })
             .await

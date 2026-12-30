@@ -240,7 +240,16 @@ export const commands = {
 	syncOauthStartV1: (input: SyncOAuthStartInputV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<SyncOAuthStartResultV1>("sync_oauth_start_v1", { input }, options),
 	syncOauthCompleteV1: (input: SyncOAuthCompleteInputV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<SyncStatusV1_Serialize>("sync_oauth_complete_v1", { input }, options),
 	/**  What should play in the story now, worked out from all of its scene. */
-	storyActiveBgmV1: (storyId: string, expectedVisibilityEpoch: string | null, expectedRestoreGeneration: string | null, options?: InvokeOptions) => __TAURI_INVOKE<StoryActiveBgmResultV1_Serialize>("story_active_bgm_v1", { storyId, expectedVisibilityEpoch, expectedRestoreGeneration }, options),
+	storyActiveBgmV1: (input: StoryActiveBgmInputV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<StoryActiveBgmResultV1_Serialize>("story_active_bgm_v1", { input }, options),
+	/**  Stages the words of one try, or takes its staging away. What was told stays the same. */
+	storyStageSetV1: (input: StageSetInputV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<EventRecordV1_Serialize>("story_stage_set_v1", { input }, options),
+	/**  What each person of a story is doing at a moment of its clock, or now, as their routines say. */
+	storyRoutinesAtV1: (storyId: string, atMs: string | null, options?: InvokeOptions) => __TAURI_INVOKE<RoutineAtV1[]>("story_routines_at_v1", { storyId, atMs }, options),
+	/**
+	 *  Gives something the person has to someone who is there: the thing leaves the bag and the story
+	 *  tells it, both or neither.
+	 */
+	storyGiveItemV1: (input: GiveItemInputV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<GiveItemResultV1>("story_give_item_v1", { input }, options),
 	musicLibraryGetV1: (options?: InvokeOptions) => __TAURI_INVOKE<MusicLibraryV1_Serialize>("music_library_get_v1", undefined, options),
 	musicSettingsGetV1: (options?: InvokeOptions) => __TAURI_INVOKE<MusicSettingsV1_Serialize>("music_settings_get_v1", undefined, options),
 	musicSettingsSetV1: (music: MusicSettingsV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<MusicSettingsV1_Serialize>("music_settings_set_v1", { music }, options),
@@ -381,6 +390,7 @@ export type AppSettingsPatchV1_Deserialize = {
 	proactivePollIntervalSecs?: number | null,
 	deletePermanently?: boolean | null,
 	storyCards?: boolean | null,
+	gameEnabled?: boolean | null,
 	externalMedia?: boolean | null,
 	statusPlace?: StatusPlaceV1 | null,
 	noticePlace?: NoticePlaceV1 | null,
@@ -419,6 +429,7 @@ export type AppSettingsPatchV1_Serialize = {
 	proactivePollIntervalSecs: number | null,
 	deletePermanently: boolean | null,
 	storyCards: boolean | null,
+	gameEnabled: boolean | null,
 	externalMedia: boolean | null,
 	statusPlace: StatusPlaceV1 | null,
 	noticePlace: NoticePlaceV1 | null,
@@ -462,6 +473,8 @@ export type AppSettingsV1_Deserialize = {
 	deletePermanently?: boolean,
 	/**  Lets the model write story cards. Existing ones are always drawn. */
 	storyCards?: boolean,
+	/**  Stories may be played as games. Off hides it all and leaves the values of games as they are. */
+	gameEnabled?: boolean,
 	/**  Pictures, sound, and video of other sites load by themselves. */
 	externalMedia?: boolean,
 	statusPlace?: StatusPlaceV1,
@@ -506,6 +519,8 @@ export type AppSettingsV1_Serialize = {
 	deletePermanently: boolean,
 	/**  Lets the model write story cards. Existing ones are always drawn. */
 	storyCards: boolean,
+	/**  Stories may be played as games. Off hides it all and leaves the values of games as they are. */
+	gameEnabled: boolean,
 	/**  Pictures, sound, and video of other sites load by themselves. */
 	externalMedia: boolean,
 	statusPlace: StatusPlaceV1,
@@ -1621,6 +1636,48 @@ export type GenerateActionOutcomePayloadV1_Serialize = { outcome: "swipeAppended
 
 /**  JSON payload serialized into `TaskRecordV1.resultText` upon `generate_v1` completion. */
 export type GenerateOutcomePayloadV1 = { outcome: "committed"; eventUid: string; eventSeq: string; settledMicrousd: string; prefixHash: string } | { outcome: "heldDraft"; draftId: string; conflictReason: string; settledMicrousd: string; prefixHash: string };
+
+export type GiveItemInputV1 = GiveItemInputV1_Serialize | GiveItemInputV1_Deserialize;
+
+export type GiveItemInputV1_Deserialize = {
+	storyId: string,
+	/**  Made once when the person begins to give. However often it is sent, one thing changes hands. */
+	logicalActionId: string,
+	/**  The list the thing is taken from. */
+	itemKey: string,
+	item: string,
+	recipientId: string,
+	/**  Who is there and sees it. */
+	audienceIds: string[],
+	/**  How the story tells it. */
+	body: string,
+	place?: string | null,
+	expectedVisibilityEpoch?: string | null,
+	expectedRestoreGeneration?: string | null,
+};
+
+export type GiveItemInputV1_Serialize = {
+	storyId: string,
+	/**  Made once when the person begins to give. However often it is sent, one thing changes hands. */
+	logicalActionId: string,
+	/**  The list the thing is taken from. */
+	itemKey: string,
+	item: string,
+	recipientId: string,
+	/**  Who is there and sees it. */
+	audienceIds: string[],
+	/**  How the story tells it. */
+	body: string,
+	place?: string,
+	expectedVisibilityEpoch?: string,
+	expectedRestoreGeneration?: string,
+};
+
+export type GiveItemResultV1 = {
+	eventSeq: string,
+	/**  It had been given before, so nothing changed now. */
+	alreadyGiven: boolean,
+};
 
 export type GlobalSearchHitV1 = GlobalSearchHitV1_Serialize | GlobalSearchHitV1_Deserialize;
 
@@ -3651,6 +3708,15 @@ export type RevisionSnapshotV1 = {
 	revision: string,
 };
 
+export type RoutineAtV1 = {
+	personId: string,
+	/**  `sleep`, `busy`, or `free`. */
+	status: string,
+	/**  Empty when the routine names none. */
+	place: string,
+	label: string,
+};
+
 export type RoutineStatusV1 = "free" | "busy" | "sleep";
 
 export type SceneHandoffInputV1 = SceneHandoffInputV1_Serialize | SceneHandoffInputV1_Deserialize;
@@ -4256,6 +4322,32 @@ export type SpeechResultV1 = {
 	dataBase64: string,
 };
 
+export type StageSetInputV1 = StageSetInputV1_Serialize | StageSetInputV1_Deserialize;
+
+export type StageSetInputV1_Deserialize = {
+	storyId: string,
+	seq: string,
+	/**  The try it is for, and the SHA-256 of the words it was made for. */
+	swipe: number,
+	textHash: string,
+	/**  The whole staging as JSON. Without it the staging is taken away. */
+	stageJson?: string | null,
+	expectedVisibilityEpoch?: string | null,
+	expectedRestoreGeneration?: string | null,
+};
+
+export type StageSetInputV1_Serialize = {
+	storyId: string,
+	seq: string,
+	/**  The try it is for, and the SHA-256 of the words it was made for. */
+	swipe: number,
+	textHash: string,
+	/**  The whole staging as JSON. Without it the staging is taken away. */
+	stageJson: string | null,
+	expectedVisibilityEpoch?: string,
+	expectedRestoreGeneration?: string,
+};
+
 export type StartGenerateInputV1 = StartGenerateInputV1_Serialize | StartGenerateInputV1_Deserialize;
 
 export type StartGenerateInputV1_Deserialize = {
@@ -4433,6 +4525,32 @@ export type StickerPackImportResultV1_Serialize = {
 	skipped: string[],
 };
 
+export type StoryActiveBgmInputV1 = StoryActiveBgmInputV1_Serialize | StoryActiveBgmInputV1_Deserialize;
+
+export type StoryActiveBgmInputV1_Deserialize = {
+	storyId: string,
+	/**  The end of the story when nothing is said. */
+	anchor?: StoryBgmAnchorV1 | null,
+	/**  Off, only the words of the story decide, as before there were games. */
+	gameEnabled?: boolean,
+	/**  A place that is looked at before anything happens there. */
+	previewPlace?: string | null,
+	expectedVisibilityEpoch?: string | null,
+	expectedRestoreGeneration?: string | null,
+};
+
+export type StoryActiveBgmInputV1_Serialize = {
+	storyId: string,
+	/**  The end of the story when nothing is said. */
+	anchor?: StoryBgmAnchorV1,
+	/**  Off, only the words of the story decide, as before there were games. */
+	gameEnabled: boolean,
+	/**  A place that is looked at before anything happens there. */
+	previewPlace?: string,
+	expectedVisibilityEpoch?: string,
+	expectedRestoreGeneration?: string,
+};
+
 export type StoryActiveBgmKindV1 = 
 /**  The story has no music, it is off, or its setting is not valid. */
 "disabled" | 
@@ -4455,6 +4573,10 @@ export type StoryActiveBgmResultV1_Deserialize = {
 	lastSceneRev?: string | null,
 	visibilityEpoch: string,
 	restoreGeneration: string,
+	/**  A pick of the person holds for as long as this stays the same. */
+	bgmContextFingerprint: string,
+	/**  False when the place that was asked about has changed, so that the app corrects its own. */
+	anchorMatched: boolean,
 };
 
 export type StoryActiveBgmResultV1_Serialize = {
@@ -4469,6 +4591,20 @@ export type StoryActiveBgmResultV1_Serialize = {
 	lastSceneRev: string | null,
 	visibilityEpoch: string,
 	restoreGeneration: string,
+	/**  A pick of the person holds for as long as this stays the same. */
+	bgmContextFingerprint: string,
+	/**  False when the place that was asked about has changed, so that the app corrects its own. */
+	anchorMatched: boolean,
+};
+
+/**  Where someone reads in the scene. */
+export type StoryBgmAnchorV1 = {
+	eventUid: string,
+	seq: string,
+	activeSwipe: number,
+	/**  SHA-256 of the body the place was in. */
+	textHash: string,
+	textOffset: number,
 };
 
 export type StoryBgmFallbackV1 = StoryBgmFallbackV1_Serialize | StoryBgmFallbackV1_Deserialize;
@@ -4804,6 +4940,8 @@ export type StoryVariableV1_Deserialize = {
 	tainted: boolean,
 	/**  `story_public`, or `audience` when only the people of one room may know it. */
 	varScope: string,
+	/**  Whether the person as played now would know it. False for values a game keeps to itself. */
+	knownToPlayer: boolean,
 };
 
 export type StoryVariableV1_Serialize = {
@@ -4818,6 +4956,8 @@ export type StoryVariableV1_Serialize = {
 	tainted: boolean,
 	/**  `story_public`, or `audience` when only the people of one room may know it. */
 	varScope: string,
+	/**  Whether the person as played now would know it. False for values a game keeps to itself. */
+	knownToPlayer: boolean,
 };
 
 export type StoryVariablesV1 = StoryVariablesV1_Serialize | StoryVariablesV1_Deserialize;

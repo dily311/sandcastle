@@ -270,7 +270,7 @@ impl ScheduledReplyInputV1 {
     /// Consume the stored draft and append its user event in the same SQLite transaction.
     /// The durable event UID also guards against a stale meta patch resurrecting the draft.
     /// A draft whose message went out but whose reply was not admitted only asks for the reply again.
-    pub(crate) fn deliver(self, tx: &story_core::StoryTransaction<'_>) -> story_core::Result<Option<super::StartGenerateInputV1>> {
+    pub(crate) fn deliver(self, tx: &story_core::StoryTransaction<'_>, playing: bool) -> story_core::Result<Option<super::StartGenerateInputV1>> {
         use story_core as s;
         let story = s::story(tx, &self.story_id)?;
         let persona = story.persona_id.ok_or(s::INVALID)?;
@@ -311,7 +311,7 @@ impl ScheduledReplyInputV1 {
                 expected_visibility_epoch: self.expected_visibility_epoch.clone(),
                 expected_restore_generation: self.expected_restore_generation.clone(),
             };
-            input.execute_with_uid(tx, Some(format!("user:{}", self.draft_id)))?;
+            input.execute(tx, Some(format!("user:{}", self.draft_id)), playing)?;
             if draft.reply {
                 entry[REPLY_PENDING] = true.into();
                 entry["failed"] = true.into();
@@ -368,9 +368,10 @@ impl ScheduledReplyInputV1 {
 #[specta::specta]
 pub async fn send_scheduled_reply_v1(state: State<'_, AppState>, input: ScheduledReplyInputV1) -> Result<(), IpcErrorV1> {
     let store = ready(&state)?.operation().await;
+    let playing = store.settings.get().game_enabled;
     let spec = store
         .db
-        .execute_write(move |tx| input.deliver(tx))
+        .execute_write(move |tx| input.deliver(tx, playing))
         .await
         .map_err(|e| super::phase1_commands::track(&state, e))?;
     if let Some(spec) = spec {

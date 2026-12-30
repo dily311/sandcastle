@@ -160,3 +160,51 @@ async fn a_held_reply_and_a_kept_part_stay_where_they_were_asked_for() {
     assert_eq!((kept.body.as_str(), kept.place.as_deref()), ("Partly", Some("harbor")));
     env.close().await;
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 3)]
+async fn turning_games_off_stops_their_values_and_turning_them_on_changes_nothing_back() {
+    let env = Env::new(None).await;
+    let server = loopback(&env).await;
+    env.sql(
+        r#"UPDATE story SET meta_json='{"game":{"version":1,"variables":[{"key":"love","type":"number","initial":"1","visibility":"public"}]}}' WHERE id='s'"#,
+    )
+    .await;
+    let play = |on| {
+        let patch = crate::app_settings::AppSettingsPatchV1 {
+            game_enabled: Some(on),
+            ..Default::default()
+        };
+        env.store.settings.update(patch).unwrap();
+    };
+    let love = || async {
+        env.store
+            .db
+            .execute_read(|tx| Ok(crate::variables::compute(tx, "s", &[], None, None)?.state.get("love")))
+            .await
+            .unwrap()
+            .unwrap()
+    };
+    let say = "Hi. <updateVar>{\"add\":{\"love\":1}}</updateVar>";
+    let sent = |id: &str| {
+        let spec = input(id);
+        let store = env.store.clone();
+        async move { everything(&prepare(&store, spec).await.unwrap().request.zones) }
+    };
+    assert!(!sent("off").await.contains("love"));
+    env.start("off").await;
+    reply(&server, 200, say).await;
+    env.wait("off").await;
+    assert_eq!(love().await, json!(1));
+    play(true);
+    assert_eq!(love().await, json!(1));
+    assert!(sent("on").await.contains("- love (number, writable): 1"));
+    let go_on = |seq: i64| Mode::Continue {
+        target_event_seq: seq.to_string(),
+    };
+    act(&env, &server, "more", go_on(2), say).await;
+    assert_eq!(love().await, json!(2));
+    play(false);
+    act(&env, &server, "again", go_on(2), say).await;
+    assert_eq!(love().await, json!(2));
+    env.close().await;
+}

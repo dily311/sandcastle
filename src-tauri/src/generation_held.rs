@@ -131,6 +131,7 @@ pub(crate) async fn resolve(store: &StoryStore, id: String, action: Action, fenc
     };
     let placement = placement(&draft, action)?;
     let hook = store.hook.clone();
+    let playing = store.settings.get().game_enabled;
     store
         .db
         .execute_write(move |tx| {
@@ -154,6 +155,12 @@ pub(crate) async fn resolve(store: &StoryStore, id: String, action: Action, fenc
                 };
                 s::validate_reserved_event_meta(&d.channel, "assistant", &d.meta_json)?;
                 let binding = binding_of(d)?;
+                let skipped = crate::variables::skips(tx, &d.story_id, playing)?;
+                let making = || {
+                    let mut making = Making::of(&d.meta_json);
+                    making.game_var_skipped |= skipped;
+                    making
+                };
                 let target = |b: &TargetEventBinding| {
                     check_target(tx, &d.story_id, &d.channel, &d.audience_ids, b.target_seq).map_err(|e| match e {
                         Domain(_) => TARGET_UNAVAILABLE,
@@ -165,6 +172,9 @@ pub(crate) async fn resolve(store: &StoryStore, id: String, action: Action, fenc
                         let mut new = d.as_new_event();
                         if let Some(text) = dispatch_notice(None)? {
                             new.body = text.into();
+                        }
+                        if skipped {
+                            new.meta_json = crate::variables::mark_skipped(new.meta_json)?;
                         }
                         decide(&mut current);
                         let ev = s::append_event(tx, new)?;
@@ -178,7 +188,7 @@ pub(crate) async fn resolve(store: &StoryStore, id: String, action: Action, fenc
                         }
                         decide(&mut current);
                         let (ev, _) = s::append_swipe(tx, hook, &d.story_id, b.target_seq, d.content.clone())?;
-                        let ev = keep_making(tx, hook, ev, Making::of(&d.meta_json), false)?;
+                        let ev = keep_making(tx, hook, ev, making(), false)?;
                         let ev = save_recall(tx, hook, ev, memory_core::recall::used_for_held(tx, d)?, false)?;
                         Ok((ev, false))
                     }
@@ -191,7 +201,7 @@ pub(crate) async fn resolve(store: &StoryStore, id: String, action: Action, fenc
                             return Ok((cur, false));
                         }
                         decide(&mut current);
-                        continue_held(tx, hook, d, &cur)
+                        continue_held(tx, hook, d, &cur, making())
                     }
                     (Placement::SwitchAndContinue, Some(b)) => {
                         let (now, cur) = target(&b)?;
@@ -204,7 +214,7 @@ pub(crate) async fn resolve(store: &StoryStore, id: String, action: Action, fenc
                         }
                         decide(&mut current);
                         let cur = s::winner(tx, &d.story_id, b.target_seq)?;
-                        continue_held(tx, hook, d, &cur)
+                        continue_held(tx, hook, d, &cur, making())
                     }
                     _ => Err(s::INVALID),
                 }
@@ -221,9 +231,9 @@ pub(crate) async fn resolve(store: &StoryStore, id: String, action: Action, fenc
         .await
 }
 
-fn continue_held(tx: &Tx<'_>, hook: &dyn s::EventMutationHook, d: &s::HeldDraft, cur: &s::EventRecord) -> s::Result<(s::EventRecord, bool)> {
+fn continue_held(tx: &Tx<'_>, hook: &dyn s::EventMutationHook, d: &s::HeldDraft, cur: &s::EventRecord, making: Making) -> s::Result<(s::EventRecord, bool)> {
     let (ev, _) = continue_reply(tx, hook, &d.story_id, cur, &d.content, d.consumed_prev_prefix_bytes)?;
-    let ev = keep_making(tx, hook, ev, Making::of(&d.meta_json), true)?;
+    let ev = keep_making(tx, hook, ev, making, true)?;
     let ev = save_recall(tx, hook, ev, memory_core::recall::used_for_held(tx, d)?, true)?;
     Ok((ev, false))
 }

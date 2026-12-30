@@ -136,6 +136,46 @@ pub fn list_routines(
     Ok(rows.collect::<rusqlite::Result<_>>()?)
 }
 
+fn routine_row(r: &Row<'_>) -> rusqlite::Result<Routine> {
+    Ok(Routine {
+        id: r.get("id")?,
+        precedence: r.get("precedence_key")?,
+        scope: r.get("channel_scope")?,
+        mask: r.get("weekday_mask")?,
+        start: r.get("start_minute")?,
+        end: r.get("end_minute")?,
+        status: r.get("status")?,
+        place: r.get("place")?,
+        label: r.get("label")?,
+    })
+}
+
+/// What each person is doing in the scene at a moment, or now. Someone without a routine then is
+/// not listed.
+pub fn routines_at(
+    tx: &Transaction<'_>,
+    story_id: &str,
+    at_ms: Option<i64>,
+) -> Result<Vec<(String, Routine)>> {
+    let at = at_ms.unwrap_or(story(tx, story_id)?.clock.effective_clock_at_ms);
+    let mut all = std::collections::BTreeMap::<String, Vec<Routine>>::new();
+    let mut stmt = tx.prepare("SELECT * FROM character_routines WHERE story_id=?")?;
+    let mut rows = stmt.query([story_id])?;
+    while let Some(r) = rows.next()? {
+        all.entry(r.get("person_id")?)
+            .or_default()
+            .push(routine_row(r)?);
+    }
+    Ok(all
+        .into_iter()
+        .filter_map(|(person, mut routines)| {
+            let now = evaluate_routine_at(&routines, at, "scene")?.id.clone();
+            let i = routines.iter().position(|r| r.id == now)?;
+            Some((person, routines.swap_remove(i)))
+        })
+        .collect())
+}
+
 pub fn delete_routine(tx: &Transaction<'_>, story_id: &str, routine_id: &str) -> Result<()> {
     story(tx, story_id)?;
     let n = tx.execute(
@@ -401,19 +441,7 @@ impl Gate {
         let mut stmt =
             tx.prepare("SELECT * FROM character_routines WHERE story_id=? AND person_id=?")?;
         let routines = stmt
-            .query_map([&e.story, &e.actor], |r| {
-                Ok(Routine {
-                    id: r.get(0)?,
-                    precedence: r.get(1)?,
-                    scope: r.get(4)?,
-                    mask: r.get(5)?,
-                    start: r.get(6)?,
-                    end: r.get(7)?,
-                    status: r.get(8)?,
-                    place: r.get(9)?,
-                    label: r.get(10)?,
-                })
-            })?
+            .query_map([&e.story, &e.actor], routine_row)?
             .collect::<rusqlite::Result<Vec<_>>>()?;
         let routine = evaluate_routine_at(&routines, clock, &e.channel)
             .map_or("free", |r| &r.status)

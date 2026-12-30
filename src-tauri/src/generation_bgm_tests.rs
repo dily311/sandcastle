@@ -322,3 +322,134 @@ async fn keeping_a_partial_rechecks_dispatches_and_suppresses_music() {
         env.close().await;
     }
 }
+
+/// Entries with where they happen. Returns the anchor for one of them.
+async fn at_places(env: &Env, bodies: &'static [(&'static str, Option<&'static str>)]) {
+    env.store
+        .db
+        .execute_write(move |tx| {
+            for (body, place) in bodies {
+                let attempt = s::new_id();
+                let mut e = event(&input("talk"), (*body).into(), Some(&attempt));
+                e.place = place.map(Into::into);
+                s::append_event(tx, e)?;
+            }
+            Ok(())
+        })
+        .await
+        .unwrap();
+}
+async fn anchor(env: &Env, seq: i64, text_offset: u32) -> crate::story_bgm::Anchor {
+    env.store
+        .db
+        .execute_read(move |tx| {
+            let e = s::winner(tx, "s", seq)?;
+            Ok(crate::story_bgm::Anchor {
+                text_hash: crate::script_runtime::body_sha256(&e.body),
+                active_swipe: 0,
+                event_uid: e.uid,
+                seq,
+                text_offset,
+            })
+        })
+        .await
+        .unwrap()
+}
+async fn playing(env: &Env, at: Option<crate::story_bgm::Anchor>, preview: Option<&'static str>) -> (String, crate::story_bgm::ActiveBgm) {
+    let now = env
+        .store
+        .db
+        .execute_read(move |tx| crate::story_bgm::resolve_game_bgm(tx, "s", s::VisibilityFence::default(), at.as_ref(), preview))
+        .await
+        .unwrap();
+    let name = match &now.resolved {
+        ResolvedBgm::Cue(cue) => cue.label.clone(),
+        ResolvedBgm::Default { .. } => "default".into(),
+        ResolvedBgm::Stop => "stop".into(),
+        other => format!("{other:?}"),
+    };
+    (name, now)
+}
+
+#[tokio::test]
+async fn in_a_game_music_follows_the_reader_the_place_and_the_scene() {
+    let env = Env::new(None).await;
+    let game = |scenes: serde_json::Value| {
+        json!({"bgm": bgm(true), "game": {
+            "version": 1, "scenes": scenes,
+            "variables": [{"key": "love", "type": "number", "initial": "0", "visibility": "public"}],
+            "placeAliases": {"the cafe": "cafe"}, "placeBgmCues": {"cafe": "Rainy Night"},
+        }})
+    };
+    set_meta(&env, game(json!([]))).await;
+    at_places(
+        &env,
+        &[
+            ("Morning.", None),
+            ("At the cafe.", Some("the cafe")),
+            ("A fight! <bgm>Battle</bgm>", None),
+            ("Quiet. <bgm>off</bgm>", None),
+            ("Out at sea.", Some("sea")),
+        ],
+    )
+    .await;
+    let name = async |seq| playing(&env, Some(anchor(&env, seq, 0).await), None).await.0;
+    assert_eq!(
+        [name(1).await, name(2).await, name(3).await, name(4).await, name(5).await],
+        ["default", "Rainy Night", "Battle", "stop", "default"]
+    );
+    // Looking at another place ends what was asked for here, and coming back brings it again.
+    let fight = anchor(&env, 3, 0).await;
+    assert_eq!(playing(&env, Some(fight.clone()), Some("sea")).await.0, "default");
+    assert_eq!(playing(&env, Some(fight.clone()), Some("the cafe")).await.0, "Battle");
+
+    // The staging of the words on screen, over the place.
+    let hook = env.store.hook.clone();
+    let hash = anchor(&env, 2, 0).await.text_hash;
+    let cues = json!({"version": 1, "textHash": hash, "swipe": 0, "cues": [{"textOffset": 3, "bgmCue": "Battle"}]});
+    let staged = cues.clone();
+    env.store
+        .db
+        .execute_write(move |tx| {
+            let set = |hash: &str, stage| crate::game::set_stage(tx, hook.as_ref(), "s", 2, 0, hash, stage);
+            assert_eq!(set(&"0".repeat(64), Some(staged.clone())).unwrap_err().code(), "STAGE_STALE");
+            set(&hash, Some(staged)).map(drop)
+        })
+        .await
+        .unwrap();
+    let (before, first) = playing(&env, Some(anchor(&env, 2, 0).await), None).await;
+    let (after, second) = playing(&env, Some(anchor(&env, 2, 3).await), None).await;
+    assert_eq!((before.as_str(), after.as_str()), ("Rainy Night", "Battle"));
+    assert_ne!(first.context, second.context);
+
+    // Turning pages in one place asks for nothing new, so what the person picked goes on.
+    let still = [playing(&env, Some(anchor(&env, 5, 0).await), None).await.1, playing(&env, None, None).await.1];
+    assert_eq!(still[0].context, still[1].context);
+
+    let scenes = json!([
+        {"id": "a", "title": "", "next": [{"sceneId": "b", "when": [{"variable": "love", "op": ">=", "value": 1}]}]},
+        {"id": "b", "title": "", "bgmCue": "Battle"},
+    ]);
+    set_meta(&env, game(scenes)).await;
+    at_places(&env, &[("Closer. <updateVar>{\"add\":{\"love\":1}}</updateVar>", None), ("Still there.", None)]).await;
+    assert_eq!([name(5).await, name(6).await, name(7).await], ["default", "Battle", "Battle"]);
+    env.close().await;
+}
+
+#[tokio::test]
+async fn a_place_in_the_text_is_found_again_or_begins_the_entry() {
+    let env = Env::new(None).await;
+    set_meta(&env, json!({"bgm": bgm(true), "game": {"version": 1}})).await;
+    at_places(&env, &[("One. <bgm>Battle</bgm>", None), ("Two. <bgm>off</bgm>", None)]).await;
+    let mut at = anchor(&env, 1, 2).await;
+    assert!(playing(&env, Some(at.clone()), None).await.1.anchor_matched);
+    at.seq = 9;
+    let (name, moved) = playing(&env, Some(at.clone()), None).await;
+    assert_eq!((name.as_str(), moved.anchor_matched), ("Battle", false));
+    at.event_uid = "gone".into();
+    assert_eq!(playing(&env, Some(at.clone()), None).await.0, "stop");
+    at.seq = 1;
+    let (name, gone) = playing(&env, Some(at), None).await;
+    assert_eq!((name.as_str(), gone.anchor_matched), ("Battle", false));
+    env.close().await;
+}

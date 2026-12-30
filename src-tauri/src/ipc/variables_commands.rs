@@ -49,8 +49,23 @@ pub async fn story_variables_v1(
 pub(crate) fn view(tx: &s::StoryTransaction<'_>, story: &str, upto: Option<i64>, scope: VisibilityScope<'_>) -> s::Result<StoryVariablesV1> {
     let record = s::story(tx, story)?;
     let panels = variables::panels(tx, story)?;
-    let replay = variables::replay_for_viewers(tx, story, &panels, scope, upto)?;
-    let (values, steps) = (replay.state, replay.steps);
+    let mut replay = variables::replay_for_viewers(tx, story, &panels, scope, upto)?;
+    let mut steps = std::mem::take(&mut replay.steps);
+    let mut unknown = std::collections::BTreeSet::new();
+    if let Some(game) = &replay.game {
+        let of_game: std::collections::BTreeSet<_> = game.variables.iter().map(|v| v.key.clone()).collect();
+        let truth = variables::compute(tx, story, &panels, upto, None)?;
+        let readers = match scope {
+            VisibilityScope::ChannelViewers { viewers, .. } => Some(viewers),
+            _ => None,
+        };
+        unknown = truth.hidden_from(record.persona_id.as_slice());
+        variables::with_game(&mut replay, &truth, readers, true);
+        steps.retain(|x| !of_game.contains(&x.change.key));
+        steps.extend(truth.steps.into_iter().filter(|x| of_game.contains(&x.change.key)));
+        steps.sort_by_key(|x| (x.seq, x.ordinal));
+    }
+    let values = replay.state;
     let user = match &record.persona_id {
         Some(id) => s::person_name(tx, id)?,
         None => "User".into(),
@@ -70,6 +85,7 @@ pub(crate) fn view(tx: &s::StoryTransaction<'_>, story: &str, upto: Option<i64>,
                     changed_seq: steps.iter().rev().find(|x| x.change.key == *key).map(|x| x.seq.to_string()),
                     tainted: origin.is_some_and(|o| o.tainted),
                     var_scope: origin.map_or("story_public", |o| o.var_scope).into(),
+                    known_to_player: !unknown.contains(key),
                 }
             })
             .collect(),

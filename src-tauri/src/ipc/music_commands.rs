@@ -20,18 +20,21 @@ async fn run<T: Send + 'static>(state: &AppState, task: impl FnOnce(&music::Musi
 /// What should play in the story now, worked out from all of its scene.
 #[tauri::command]
 #[specta::specta]
-pub async fn story_active_bgm_v1(
-    state: State<'_, AppState>,
-    story_id: String,
-    expected_visibility_epoch: Option<String>,
-    expected_restore_generation: Option<String>,
-) -> Result<StoryActiveBgmResultV1, IpcErrorV1> {
-    let story = required(story_id)?;
-    let fence = super::fence(expected_visibility_epoch, expected_restore_generation)?;
+pub async fn story_active_bgm_v1(state: State<'_, AppState>, input: StoryActiveBgmInputV1) -> Result<StoryActiveBgmResultV1, IpcErrorV1> {
+    let story = required(input.story_id)?;
+    let fence = super::fence(input.expected_visibility_epoch, input.expected_restore_generation)?;
+    let anchor = input.anchor.map(StoryBgmAnchorV1::read).transpose()?;
+    let (playing, preview) = (input.game_enabled, super::phase1_commands::normalize_optional_id(input.preview_place));
     let key = story.clone();
     let active = ready(&state)?
         .db
-        .execute_read(move |tx| crate::story_bgm::resolve_active_bgm(tx, &key, fence))
+        .execute_read(move |tx| {
+            if playing {
+                crate::story_bgm::resolve_game_bgm(tx, &key, fence, anchor.as_ref(), preview.as_deref())
+            } else {
+                crate::story_bgm::resolve_active_bgm(tx, &key, fence)
+            }
+        })
         .await
         .map_err(|e| track(&state, e))?;
     if active.invalid {

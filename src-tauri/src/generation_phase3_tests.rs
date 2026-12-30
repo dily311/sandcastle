@@ -404,7 +404,7 @@ async fn fingerprints_are_content_based_and_branch_local() {
     env.store
         .db
         .execute_write(|tx| {
-            ensure(tx, &input("snapshot"))?;
+            ensure(tx, &input("snapshot"), true)?;
             memory_core::upsert_character_memory(
                 tx,
                 memory_core::CharacterMemoryInput {

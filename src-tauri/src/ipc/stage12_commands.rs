@@ -91,7 +91,7 @@ pub async fn story_update_person_v1(state: State<'_, AppState>, input: UpdatePer
 pub async fn story_update_v1(state: State<'_, AppState>, input: UpdateStoryInputV1) -> Result<StoryRecordV1, IpcErrorV1> {
     let store = ready(&state)?.operation().await;
     let fence = super::fence(input.expected_visibility_epoch, input.expected_restore_generation)?;
-    let req = s::UpdateStoryInput {
+    let mut req = s::UpdateStoryInput {
         id: required(input.id)?,
         title: input.title.map(required).transpose()?,
         persona_id: normalize_optional_id(input.persona_id),
@@ -104,8 +104,9 @@ pub async fn story_update_v1(state: State<'_, AppState>, input: UpdateStoryInput
         .execute_write(move |tx| {
             fence.check(tx)?;
             if req.meta_json.is_some() || req.meta_patch.is_some() {
-                let before = s::story(tx, &req.id)?.meta_json;
-                crate::story_bgm::check_bgm_change(Some(&before), req.meta_json.as_deref(), req.meta_patch.as_deref())?;
+                let before = s::story(tx, &req.id)?;
+                crate::story_bgm::check_bgm_change(Some(&before.meta_json), req.meta_json.as_deref(), req.meta_patch.as_deref())?;
+                crate::game::settle_change(Some(&before.meta_json), before.persona_id.as_deref(), &mut req.meta_json, &mut req.meta_patch)?;
             }
             let row = s::update_story(tx, req)?;
             Ok((row, s::current_visibility_epoch(tx)?))

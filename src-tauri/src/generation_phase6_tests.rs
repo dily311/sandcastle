@@ -174,7 +174,7 @@ async fn relocated_request_uses_effective_story_for_generation_and_receipt() {
             )?;
             let mut spec = input("relocated");
             spec.story_id = "syncfork-test".into();
-            ensure(tx, &spec)?;
+            ensure(tx, &spec, true)?;
             tx.execute_batch(
                 "UPDATE event SET uid='syncevt-test',origin_uid='user:relocated' WHERE uid='user:relocated';
             INSERT INTO sync_request_routes VALUES('s','user:relocated','syncfork-test',1,0);",

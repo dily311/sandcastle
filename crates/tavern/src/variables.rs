@@ -205,7 +205,7 @@ pub struct StatusPanel {
     pub conversion_fingerprint: Option<String>,
 }
 
-pub(crate) fn valid_key(key: &str) -> bool {
+pub fn valid_key(key: &str) -> bool {
     !key.is_empty()
         && key == key.trim()
         && key.chars().count() <= MAX_KEY_CHARS
@@ -269,7 +269,7 @@ fn as_number(value: &Value) -> Option<f64> {
         .or_else(|| value.as_str()?.trim().parse().ok())
         .filter(|n| n.is_finite())
 }
-pub(crate) fn coerce(kind: VariableKind, value: &Value) -> Option<Value> {
+pub fn coerce(kind: VariableKind, value: &Value) -> Option<Value> {
     match kind {
         VariableKind::Number => number(as_number(value)?),
         VariableKind::Boolean => value
@@ -326,6 +326,9 @@ impl Change {
             op: Op::Add(delta),
             macro_form: false,
         }
+    }
+    pub fn key(&self) -> &str {
+        &self.key
     }
     pub fn is_set(&self) -> bool {
         matches!(self.op, Op::Set(_))

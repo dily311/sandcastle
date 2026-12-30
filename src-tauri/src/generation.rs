@@ -236,12 +236,16 @@ pub(super) fn spec_fence(spec: &GenerateTaskSpecV1) -> s::Result<s::VisibilityFe
         restore_generation: number(&spec.expected_restore_generation)?,
     })
 }
-fn ensure(tx: &Tx<'_>, spec: &GenerateTaskSpecV1) -> s::Result<(String, Option<i64>)> {
+fn ensure(tx: &Tx<'_>, spec: &GenerateTaskSpecV1, playing: bool) -> s::Result<(String, Option<i64>)> {
     spec_fence(spec)?.check(tx)?;
     let mut effective = spec.clone();
     let mut seq = None;
     if let Some(body) = &spec.user_message_body {
-        let (story_id, user) = s::ensure_user_event(tx, spec.effective_user_message_request_id(), event(spec, body.clone(), None))?;
+        let mut said = event(spec, body.clone(), None);
+        if crate::variables::skips(tx, &spec.story_id, playing)? {
+            said.meta_json = crate::variables::mark_skipped(said.meta_json)?;
+        }
+        let (story_id, user) = s::ensure_user_event(tx, spec.effective_user_message_request_id(), said)?;
         effective.story_id = story_id;
         seq = Some(user.seq);
     }
@@ -252,12 +256,13 @@ fn ensure(tx: &Tx<'_>, spec: &GenerateTaskSpecV1) -> s::Result<(String, Option<i
 /// together with that, whoever writes it first.
 async fn ensure_said(store: &StoryStore, spec: &GenerateTaskSpecV1) -> s::Result<(String, Option<i64>)> {
     let said = spec.clone();
+    let playing = store.settings.get().game_enabled;
     if spec.place.is_none() {
-        return store.db.execute_control_write(move |tx| ensure(tx, &said)).await;
+        return store.db.execute_control_write(move |tx| ensure(tx, &said, playing)).await;
     }
     let fence = spec_fence(spec)?;
     crate::script_runtime::place_event(store, spec.story_id.clone(), spec.channel.clone(), spec.place.clone(), fence, move |tx| {
-        ensure(tx, &said)
+        ensure(tx, &said, playing)
     })
     .await
 }
@@ -531,12 +536,13 @@ impl GenerationSnapshot {
             task,
             attempt,
             text,
-            making,
+            mut making,
             amount,
             usage,
             dispatches,
-            prompts,
+            settings,
         } = completion;
+        making.game_var_skipped = crate::variables::skips(tx, &self.spec.story_id, settings.game_enabled)?;
         let authorized = authorized_dispatches(tx, &self.spec, dispatches)?;
         BudgetLedger::finish_with_usage(tx, &format!("attempt:{attempt}"), "settled", Some(amount), usage.as_ref(), Utc::now()).map_err(provider_error)?;
         // The provider finished even if the last recipient disappeared. Settle usage
@@ -546,7 +552,7 @@ impl GenerationSnapshot {
             SceneContent::DispatchOnly(notice) => (String::new(), None, Some(notice)),
             SceneContent::Empty => return Ok(None),
         };
-        let (conflict, seq) = self.conflict(tx, &prompts)?;
+        let (conflict, seq) = self.conflict(tx, &settings.utility_prompts)?;
         self.diag.actual_cached_tokens = usage.and_then(|u| u.cached_tokens);
         self.diag.cache_write_tokens = usage.and_then(|u| u.cache_write_tokens);
         self.diag
@@ -627,8 +633,8 @@ struct Completion {
     making: Making,
     amount: i64,
     usage: Option<p::Usage>,
-    /// The app-wide instructions as they are when the reply is kept.
-    prompts: crate::app_settings::UtilityPromptsV1,
+    /// The app as it is set when the reply is kept.
+    settings: crate::app_settings::AppSettingsV1,
 }
 struct GenerateTaskExecutor(StoryStore);
 #[async_trait::async_trait]
@@ -800,7 +806,7 @@ impl GenerateTaskExecutor {
             making,
             amount,
             usage,
-            prompts: store.settings.get().utility_prompts,
+            settings: store.settings.get(),
         };
         let auto_story = snapshot.spec.story_id.clone();
         let auto_channel = snapshot.spec.channel.clone();
@@ -875,6 +881,9 @@ struct Written {
 struct Making {
     #[serde(default, rename = "bridgeEffects", skip_serializing_if = "Vec::is_empty")]
     bridge_effects: Vec<tavern::BridgeEffect>,
+    /// Written while the game was off, so it changes none of its values.
+    #[serde(default, rename = "gameVarSkipped", skip_serializing_if = "std::ops::Not::not")]
+    game_var_skipped: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     reasoning: Option<Reasoning>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -909,18 +918,21 @@ impl Making {
         if let Some(written) = written {
             meta.insert("written".into(), serde_json::to_value(written).map_err(|_| s::INVALID)?);
         }
+        let mut part = serde_json::Map::new();
         if !self.bridge_effects.is_empty() {
-            let effects = serde_json::to_value(self.bridge_effects).map_err(|_| s::INVALID)?;
-            if more {
-                let segment = meta
-                    .get_mut("continuationJournal")
-                    .and_then(|v| v.as_array_mut())
-                    .and_then(|j| j.last_mut())
-                    .ok_or(s::INVALID)?;
-                segment["bridgeEffects"] = effects;
-            } else {
-                meta.insert("bridgeEffects".into(), effects);
-            }
+            part.insert("bridgeEffects".into(), serde_json::to_value(self.bridge_effects).map_err(|_| s::INVALID)?);
+        }
+        if self.game_var_skipped {
+            part.insert(crate::variables::SKIPPED.into(), true.into());
+        }
+        if more && !part.is_empty() {
+            let segment = meta
+                .get_mut("continuationJournal")
+                .and_then(|v| v.as_array_mut()?.last_mut()?.as_object_mut())
+                .ok_or(s::INVALID)?;
+            segment.extend(part);
+        } else {
+            meta.extend(part);
         }
         Ok(serde_json::Value::Object(meta).to_string())
     }
@@ -1224,6 +1236,7 @@ async fn generate_once(
         dispatches,
         usage,
         making: Making {
+            game_var_skipped: false,
             bridge_effects,
             reasoning,
             written: Some(Written {

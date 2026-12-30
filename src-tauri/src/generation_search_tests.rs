@@ -139,7 +139,7 @@ async fn what_is_said_another_way_is_found_and_paid_once() {
         .store
         .db
         .execute_write(|tx| {
-            ensure(tx, &said(SAID))?;
+            ensure(tx, &said(SAID), true)?;
             Ok(s::append_event(tx, event(&said(SAID), "응?".into(), Some("a")))?.seq)
         })
         .await

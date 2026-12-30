@@ -225,6 +225,7 @@ export interface Phase1MockContext {
 		body: string;
 		audienceIds: string[];
 		metaJson?: string;
+		place?: string | null;
 	}) => EventRecord;
 }
 
@@ -419,6 +420,7 @@ export function createPhase1MockState(requireReady: () => void): Phase1MockConte
 		body: string;
 		audienceIds: string[];
 		metaJson?: string;
+		place?: string | null;
 	}): EventRecord {
 		const storyId = input.storyId;
 		getStory(storyId);
@@ -438,7 +440,7 @@ export function createPhase1MockState(requireReady: () => void): Phase1MockConte
 			kind: input.kind,
 			actorId,
 			actorName,
-			place: null,
+			place: input.place ?? null,
 			body: input.body,
 			audienceIds: [...new Set(input.audienceIds.map(id => id.trim()).filter(Boolean))],
 			metaJson: normOpt(input.metaJson) ?? "{}",

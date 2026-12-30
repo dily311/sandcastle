@@ -449,6 +449,8 @@ pub struct AppSettingsV1 {
     pub delete_permanently: bool,
     /// Lets the model write story cards. Existing ones are always drawn.
     pub story_cards: bool,
+    /// Stories may be played as games. Off hides it all and leaves the values of games as they are.
+    pub game_enabled: bool,
     /// Pictures, sound, and video of other sites load by themselves.
     pub external_media: bool,
     pub status_place: StatusPlaceV1,
@@ -495,6 +497,7 @@ impl Default for AppSettingsV1 {
             proactive_poll_interval_secs: 30,
             delete_permanently: false,
             story_cards: false,
+            game_enabled: false,
             external_media: false,
             status_place: Default::default(),
             notice_place: Default::default(),
@@ -567,6 +570,7 @@ pub struct AppSettingsPatchV1 {
     pub proactive_poll_interval_secs: Option<u32>,
     pub delete_permanently: Option<bool>,
     pub story_cards: Option<bool>,
+    pub game_enabled: Option<bool>,
     pub external_media: Option<bool>,
     pub status_place: Option<StatusPlaceV1>,
     pub notice_place: Option<NoticePlaceV1>,
@@ -676,6 +680,9 @@ impl AppSettingsService {
         }
         if let Some(on) = patch.story_cards {
             next.story_cards = on;
+        }
+        if let Some(on) = patch.game_enabled {
+            next.game_enabled = on;
         }
         if let Some(on) = patch.external_media {
             next.external_media = on;

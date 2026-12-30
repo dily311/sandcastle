@@ -17,6 +17,8 @@ pub struct StoryVariableV1 {
     pub tainted: bool,
     /// `story_public`, or `audience` when only the people of one room may know it.
     pub var_scope: String,
+    /// Whether the person as played now would know it. False for values a game keeps to itself.
+    pub known_to_player: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]

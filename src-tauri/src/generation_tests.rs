@@ -286,7 +286,7 @@ async fn snapshot_conflicts_settle_and_resolve_once() {
         env.store
             .db
             .execute_write(|tx| {
-                ensure(tx, &input("snapshot"))?;
+                ensure(tx, &input("snapshot"), true)?;
                 memory_core::upsert_short_term(
                     tx,
                     memory_core::UpsertShortTermNoteInput {
@@ -521,7 +521,7 @@ impl TaskExecutor for CrashWindow {
                             making: Making::default(),
                             amount: 1,
                             usage: None,
-                            prompts: Default::default(),
+                            settings: Default::default(),
                         },
                         None,
                         &memory_core::MemoryMutationHook,
@@ -942,11 +942,11 @@ async fn script_literal_is_pinned_in_envelopes_and_request_reuse() {
     env.store
         .db
         .execute_write(move |tx| {
-            ensure(tx, &spec)?;
-            ensure(tx, &spec)?;
+            ensure(tx, &spec, true)?;
+            ensure(tx, &spec, true)?;
             assert!(s::literal_draft(&s::winner(tx, "s", 1)?.meta_json));
             spec.user_message_literal = false;
-            assert!(ensure(tx, &spec).is_err());
+            assert!(ensure(tx, &spec, true).is_err());
             assert!(
                 !serde_json::from_str::<GenerateTaskSpecV1>(&serde_json::to_string(&spec).unwrap())
                     .unwrap()
@@ -980,10 +980,10 @@ async fn script_literal_writer_never_extracts_notes_or_recall() {
                     expected_restore_generation: f.restore_generation.unwrap().to_string(),
                 };
                 if kind == "variables" {
-                    assert!(msg.execute(tx).is_err());
+                    assert!(msg.execute(tx, None, true).is_err());
                     continue;
                 }
-                let e = msg.execute(tx)?;
+                let e = msg.execute(tx, None, true)?;
                 assert!(s::literal_draft(&e.meta_json));
                 assert_eq!(memory_core::apply_event_notes(tx, &e)?, 0);
                 assert!(prompt::recall_request(&e).is_none());

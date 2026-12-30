@@ -174,10 +174,8 @@ pub async fn user_script_list_runs_v1(state: State<'_, AppState>, input: UserScr
 }
 
 impl SendUserMessageInputV1 {
-    pub(crate) fn execute(self, tx: &Tx<'_>) -> s::Result<s::EventRecord> {
-        self.execute_with_uid(tx, None)
-    }
-    pub(crate) fn execute_with_uid(self, tx: &Tx<'_>, uid: Option<String>) -> s::Result<s::EventRecord> {
+    /// `playing` says whether games are on, and with that whether these words may change their values.
+    pub(crate) fn execute(self, tx: &Tx<'_>, uid: Option<String>, playing: bool) -> s::Result<s::EventRecord> {
         fence(Some(self.expected_visibility_epoch), Some(self.expected_restore_generation))
             .map_err(|_| s::INVALID)?
             .check(tx)?;
@@ -209,6 +207,9 @@ impl SendUserMessageInputV1 {
             }
             meta["attachments"] = serde_json::json!(self.attachments);
         }
+        if crate::variables::skips(tx, &self.story_id, playing)? {
+            meta[crate::variables::SKIPPED] = true.into();
+        }
         s::append_event(
             tx,
             s::AppendEventInput {
@@ -230,11 +231,11 @@ impl SendUserMessageInputV1 {
 #[tauri::command]
 #[specta::specta]
 pub async fn send_user_message_v1(state: State<'_, AppState>, input: SendUserMessageInputV1) -> Result<super::EventRecordV1, IpcErrorV1> {
-    ready(&state)?
-        .operation()
-        .await
+    let store = ready(&state)?.operation().await;
+    let playing = store.settings.get().game_enabled;
+    store
         .db
-        .execute_write(move |tx| input.execute(tx))
+        .execute_write(move |tx| input.execute(tx, None, playing))
         .await
         .map_err(|e| track(&state, e))?
         .try_into()

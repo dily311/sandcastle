@@ -188,7 +188,13 @@ fn scoped_snapshot(
         }
         pending.project(swapped.as_mut().ok_or(s::INVALID)?)?;
     }
-    let replay = variables::replay_for_viewers_with_swipe_override(tx, id, &panels, scope, upto, swapped.as_ref())?;
+    let mut replay = variables::replay_for_viewers_with_swipe_override(tx, id, &panels, scope, upto, swapped.as_ref())?;
+    if replay.game.as_ref().is_some_and(|g| !g.variables.is_empty()) {
+        let truth = variables::compute(tx, id, &panels, upto, swapped.as_ref())?;
+        // What a script adds to a prompt or a room must not tell what the room does not know.
+        let readers = (private || req.hook == ScriptHook::BeforeGenerate).then_some(audience.as_slice());
+        variables::with_game(&mut replay, &truth, readers, true);
+    }
     let credited_days_digest = s::payload_hash(&json!(replay.credited_days));
     let vars_hash = s::payload_hash(&json!([replay.state.defs, replay.state.values]));
     let meta: Value = serde_json::from_str(&story.meta_json).map_err(|_| s::INVALID)?;

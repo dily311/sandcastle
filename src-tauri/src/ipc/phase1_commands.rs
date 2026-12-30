@@ -126,8 +126,9 @@ pub async fn story_list_people_v1(state: State<'_, AppState>, include_deleted: b
 
 #[tauri::command]
 #[specta::specta]
-pub async fn story_create_v1(state: State<'_, AppState>, input: CreateStoryInputV1) -> Result<StoryRecordV1, IpcErrorV1> {
+pub async fn story_create_v1(state: State<'_, AppState>, mut input: CreateStoryInputV1) -> Result<StoryRecordV1, IpcErrorV1> {
     let store = ready(&state)?.operation().await;
+    crate::game::settle_change(None, input.persona_id.as_deref(), &mut input.meta_json, &mut None).map_err(|e| track(&state, e))?;
     crate::story_bgm::check_bgm_change(None, input.meta_json.as_deref(), None).map_err(|e| track(&state, e))?;
     let x = s::CreateStoryInput {
         id: normalize_optional_id(input.id),
@@ -173,6 +174,7 @@ pub async fn story_list_v1(state: State<'_, AppState>, include_deleted: bool) ->
 pub async fn story_append_event_v1(state: State<'_, AppState>, input: AppendEventInputV1) -> Result<EventRecordV1, IpcErrorV1> {
     let store = ready(&state)?.operation().await;
     let fence = super::fence(input.expected_visibility_epoch, input.expected_restore_generation)?;
+    let playing = store.settings.get().game_enabled;
     let x = s::AppendEventInput {
         story_id: required(input.story_id)?,
         uid: normalize_optional_id(input.uid),
@@ -188,7 +190,11 @@ pub async fn story_append_event_v1(state: State<'_, AppState>, input: AppendEven
     let result = crate::script_runtime::place_event(&store, x.story_id.clone(), x.channel.clone(), x.place.clone(), fence, move |tx| {
         s::guard_generic_event_write(&x.channel, &x.kind, x.meta_json.as_deref())?;
         s::authorize_write_audience(tx, &x.story_id, &x.channel, x.actor_id.as_deref(), &x.audience_ids)?;
-        s::append_event(tx, x.clone())
+        let mut x = x.clone();
+        if crate::variables::skips(tx, &x.story_id, playing)? {
+            x.meta_json = crate::variables::mark_skipped(x.meta_json)?;
+        }
+        s::append_event(tx, x)
     })
     .await
     .map_err(|err| track(&state, err))?;

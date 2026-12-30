@@ -238,7 +238,7 @@ async function addTracks({ commands, music }: { commands: TaskTransport["command
 }
 const bgm = (over: Partial<ActiveBgm> = {}): ActiveBgm => ({
 	kind: "default", label: null, normalizedLabel: null, trackId: null, playlistId: null, fallback: null,
-	lastSceneUid: "u1", lastSceneRev: "1", visibilityEpoch: "1", restoreGeneration: "1", ...over,
+	lastSceneUid: "u1", lastSceneRev: "1", visibilityEpoch: "1", restoreGeneration: "1", anchorMatched: true, bgmContextFingerprint: `${over.lastSceneUid ?? "u1"}:${over.lastSceneRev ?? "1"}`, ...over,
 });
 const playingAudio = () => FakeAudio.made.filter(a => !a.paused);
 
@@ -429,7 +429,7 @@ describe("StoryBgmDirector", () => {
 		const { music, commands } = setup();
 		const [a] = await addTracks({ commands, music }, "theme.mp3");
 		vi.spyOn(commands, "storyActiveBgmV1").mockResolvedValue(bgm({ trackId: a.id }));
-		await music.syncStory("s1", "enter");
+		await music.syncStory("s1");
 		expect(music.current?.title).toBe("theme");
 		expect(music.statusKind).toBe("playing");
 		expect(music.origin).toBe("story");
@@ -463,12 +463,12 @@ describe("StoryBgmDirector", () => {
 		const active = vi.spyOn(commands, "storyActiveBgmV1").mockResolvedValue(bgm({ trackId: a.id }));
 		await music.syncStory("s1");
 		active.mockResolvedValue(bgm({ kind: "cue", label: "Rain", normalizedLabel: "rain", trackId: b.id, lastSceneUid: "u2" }));
-		await music.syncStory("s1", "reply");
+		await music.syncStory("s1");
 		expect(music.current?.title).toBe("rain");
 		expect(music.activeStoryCue).toBe("Rain");
 		const gen = music.switchGen;
 		active.mockResolvedValue(bgm({ kind: "cue", label: "Rain", normalizedLabel: "rain", trackId: b.id, lastSceneUid: "u3" }));
-		await music.syncStory("s1", "reply");
+		await music.syncStory("s1");
 		expect(music.switchGen).toBe(gen);
 		expect(playingAudio()).toHaveLength(1);
 		music.destroy();
@@ -482,10 +482,10 @@ describe("StoryBgmDirector", () => {
 		await music.playTrack(b.id);
 		expect(music.origin).toBe("manual");
 		active.mockResolvedValue(bgm({ kind: "cue", label: "x", normalizedLabel: "x", trackId: c.id }));
-		await music.syncStory("s1", "refresh");
+		await music.syncStory("s1");
 		expect(music.current?.title).toBe("mine");
 		active.mockResolvedValue(bgm({ kind: "cue", label: "x", normalizedLabel: "x", trackId: c.id, lastSceneRev: "2" }));
-		await music.syncStory("s1", "swipe");
+		await music.syncStory("s1");
 		expect(music.current?.title).toBe("cue");
 		expect(music.origin).toBe("story");
 		music.destroy();
@@ -497,12 +497,12 @@ describe("StoryBgmDirector", () => {
 		const active = vi.spyOn(commands, "storyActiveBgmV1").mockResolvedValue(bgm({ trackId: a.id }));
 		await music.syncStory("s1");
 		active.mockResolvedValue(bgm({ kind: "stop", lastSceneUid: "u2" }));
-		await music.syncStory("s1", "reply");
+		await music.syncStory("s1");
 		expect(music.current).toBeNull();
 		expect(music.statusKind).toBe("idle");
 		expect(FakeAudio.made[0].paused).toBe(true);
 		const gen = music.switchGen;
-		await music.syncStory("s1", "refresh");
+		await music.syncStory("s1");
 		expect(music.switchGen).toBe(gen);
 		expect(playingAudio()).toHaveLength(0);
 		music.destroy();
@@ -625,13 +625,13 @@ describe("StoryBgmDirector", () => {
 		const { id } = await commands.storyCreateV1({ title: "비", personaId: null, clockDriver: "manual", initialClockAtMs: "0", metaJson: "{}" });
 		const page = vi.spyOn(commands, "storyTimelinePageV1");
 		for (const [epoch, restore] of [["0", "1"], ["1", "0"]]) {
-			await expect(commands.storyActiveBgmV1(id, epoch, restore)).rejects.toMatchObject({ code: "STALE_VISIBILITY_EPOCH" });
+			await expect(commands.storyActiveBgmV1({ storyId: id, gameEnabled: false, expectedVisibilityEpoch: epoch, expectedRestoreGeneration: restore })).rejects.toMatchObject({ code: "STALE_VISIBILITY_EPOCH" });
 		}
 		expect(page).not.toHaveBeenCalled();
 		const stories = await commands.storyListV1(false);
 		vi.spyOn(commands, "storyListV1").mockResolvedValue(stories.map(story => ({ ...story, visibilityEpoch: "4", restoreGeneration: "7" })));
-		await expect(commands.storyActiveBgmV1(id, "1", "1")).rejects.toMatchObject({ code: "STALE_VISIBILITY_EPOCH" });
-		await expect(commands.storyActiveBgmV1(id, null, null)).resolves.toMatchObject({ visibilityEpoch: "4", restoreGeneration: "7" });
+		await expect(commands.storyActiveBgmV1({ storyId: id, gameEnabled: false, expectedVisibilityEpoch: "1", expectedRestoreGeneration: "1" })).rejects.toMatchObject({ code: "STALE_VISIBILITY_EPOCH" });
+		await expect(commands.storyActiveBgmV1({ storyId: id, gameEnabled: false })).resolves.toMatchObject({ visibilityEpoch: "4", restoreGeneration: "7" });
 		music.destroy();
 	});
 
@@ -652,7 +652,7 @@ describe("StoryBgmDirector", () => {
 			const start = Math.max(0, end - (limit ?? 50));
 			return { ...template, events: events.slice(start, end), hasMore: start > 0, nextBeforeSeq: events[start].seq };
 		} }));
-		expect(await mock.storyActiveBgmV1(story.id, null, null)).toMatchObject({ kind: "stop", lastSceneUid: "e10000" });
+		expect(await mock.storyActiveBgmV1({ storyId: story.id, gameEnabled: false })).toMatchObject({ kind: "stop", lastSceneUid: "e10000" });
 		music.destroy();
 	});
 
@@ -664,13 +664,13 @@ describe("StoryBgmDirector", () => {
 		await music.syncStory(story.id);
 		expect(music.current?.title).toBe("a");
 		await commands.storyAppendEventV1({ storyId: story.id, channel: "scene", kind: "assistant", body: "비가 왔다. <bgm>rain</bgm>", audienceIds: [] });
-		await music.syncStory(story.id, "reply");
+		await music.syncStory(story.id);
 		expect(music.current?.title).toBe("rain");
 		await commands.storyAppendEventV1({ storyId: story.id, channel: "scene", kind: "assistant", body: "<note>x <bgm>off</bgm></note>그쳤다.", audienceIds: [] });
-		await music.syncStory(story.id, "reply");
+		await music.syncStory(story.id);
 		expect(music.current?.title).toBe("rain");
 		await commands.storyAppendEventV1({ storyId: story.id, channel: "scene", kind: "assistant", body: "고요. <bgm>off</bgm>", audienceIds: [] });
-		await music.syncStory(story.id, "reply");
+		await music.syncStory(story.id);
 		expect(music.current).toBeNull();
 		music.destroy();
 	});

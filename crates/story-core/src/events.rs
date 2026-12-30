@@ -221,9 +221,12 @@ fn body_metadata(e: &EventRecord, op: &EventMutation) -> Result<Option<String>> 
             let map = meta.as_object_mut().ok_or(INVALID)?;
             let effects = map.remove("scriptEffects").unwrap_or(json!([]));
             let bridges = map.remove("bridgeEffects").unwrap_or(json!([]));
+            let skipped = map.remove("gameVarSkipped").unwrap_or(json!(false));
             let segments = map
                 .entry("continuationJournal")
-                .or_insert_with(|| json!([{"bodyEndByte":prev,"scriptEffects":effects,"bridgeEffects":bridges}]))
+                .or_insert_with(|| {
+                    json!([{"bodyEndByte":prev,"scriptEffects":effects,"bridgeEffects":bridges,"gameVarSkipped":skipped}])
+                })
                 .as_array_mut()
                 .ok_or(INVALID)?;
             for seg in segments.iter_mut() {
@@ -251,6 +254,11 @@ fn body_metadata(e: &EventRecord, op: &EventMutation) -> Result<Option<String>> 
                     .cloned()
                     .collect();
                 meta[key] = Value::Array(effects);
+            }
+            // Words written anew count, unless none of the old ones did.
+            let parts = segments.as_array().ok_or(INVALID)?;
+            if parts.iter().all(|seg| seg["gameVarSkipped"] == true) {
+                meta["gameVarSkipped"] = true.into();
             }
         }
         _ => return Ok(None),
@@ -356,6 +364,47 @@ pub fn valid_place(place: &str) -> bool {
         && place.chars().count() <= MAX_PLACE_CHARS
         && !place.contains(char::is_control)
 }
+/// Every place the scene was said to be in up to `upto`, by where it was said, oldest first.
+pub fn places_upto(tx: &Transaction<'_>, id: &str, upto: i64) -> Result<Vec<(i64, String)>> {
+    let mut found = vec![];
+    let said = &["e.channel=?2 AND e.place IS NOT NULL"];
+    picked(tx, id, said, "scene", |e| {
+        if e.seq <= upto && e.channel == "scene" {
+            found.extend(e.place.filter(|p| !p.trim().is_empty()).map(|p| (e.seq, p)));
+        }
+        Ok(true)
+    })?;
+    found.reverse();
+    Ok(found)
+}
+/// The event of this line that did what a game action was for, if it was done.
+pub fn game_action(
+    tx: &Transaction<'_>,
+    id: &str,
+    logical_action: &str,
+) -> Result<Option<EventRecord>> {
+    let mut found = None;
+    let done = "json_extract(e.meta_json,'$.gameAction.logicalActionId')=?2";
+    picked(tx, id, &[done], logical_action, |e| {
+        let meta: serde_json::Value = serde_json::from_str(&e.meta_json).unwrap_or_default();
+        if meta["gameAction"]["logicalActionId"] == logical_action {
+            found = Some(e);
+        }
+        Ok(found.is_none())
+    })?;
+    Ok(found)
+}
+/// The readable event of the scene with this uid, wherever it stands now.
+pub fn scene_event(tx: &Transaction<'_>, id: &str, uid: &str) -> Result<Option<EventRecord>> {
+    let mut found = None;
+    picked(tx, id, &["e.uid=?2"], uid, |e| {
+        if e.uid == uid && e.channel == "scene" {
+            found = Some(e);
+        }
+        Ok(found.is_none())
+    })?;
+    Ok(found)
+}
 /// The last place the scene was said to be in, before `seq`.
 pub fn place_before(tx: &Transaction<'_>, id: &str, seq: i64) -> Result<Option<String>> {
     let mut found = None;
@@ -378,7 +427,7 @@ pub fn place_before(tx: &Transaction<'_>, id: &str, seq: i64) -> Result<Option<S
 pub const STAGE_META_KEYS: [&str; 2] = ["stage", "otherStages"];
 
 /// What belongs to one try of a reply, and where it waits while another try shows.
-pub const TRY_META_KEYS: [(&str, &str); 7] = [
+pub const TRY_META_KEYS: [(&str, &str); 8] = [
     ("reasoning", "otherReasoning"),
     ("written", "otherWritten"),
     ("recalled", "otherRecalled"),
@@ -386,6 +435,7 @@ pub const TRY_META_KEYS: [(&str, &str); 7] = [
     ("bridgeEffects", "otherBridgeEffects"),
     ("continuationJournal", "otherContinuationJournal"),
     ("stage", "otherStages"),
+    ("gameVarSkipped", "otherGameVarSkipped"),
 ];
 
 /// Metadata without the staging, written the same way whatever the order of its keys.

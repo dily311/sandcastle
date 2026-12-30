@@ -40,7 +40,7 @@ const choices = (text: string): CardNodeV1[] =>
 		return { kind: found ? "choice" : "markdown", text: found ? found[1] : part, props: {}, children: [] };
 	});
 
-export function createArchiveMockHandlers(requireStoryReady: () => void): ArchiveCommands {
+export function createArchiveMockHandlers(requireStoryReady: () => void, metaOf: (storyId: string) => Promise<string>): ArchiveCommands {
 	let variables: StoryVariableV1_Serialize[] = [];
 	const steps: VariableStepV1_Serialize[] = [];
 	let nextOrdinal = 0;
@@ -71,9 +71,11 @@ export function createArchiveMockHandlers(requireStoryReady: () => void): Archiv
 			requireStoryReady();
 			return [item("font", "Mock Sans", { faces: [] })];
 		},
-		storyVariablesV1: async () => {
+		storyVariablesV1: async storyId => {
 			requireStoryReady();
-			return { variables: structuredClone(variables), panels: [] };
+			const { game } = JSON.parse(await metaOf(storyId)) as { game?: { variables?: { key: string; initial: string; visibility?: string }[] } };
+			const defined = (game?.variables ?? []).filter(v => !variables.some(x => x.key === v.key)).map(v => ({ key: v.key, valueJson: JSON.stringify(v.initial), defined: true, changedSeq: null, tainted: false, varScope: "story_public", knownToPlayer: (v.visibility ?? "system") !== "system" }));
+			return { variables: [...structuredClone(variables), ...defined], panels: [] };
 		},
 		storyVariableHistoryV1: async () => structuredClone(steps),
 		storyVariablesSetV1: async (_storyId, values) => {
@@ -81,7 +83,7 @@ export function createArchiveMockHandlers(requireStoryReady: () => void): Archiv
 			for (const { key, valueJson } of values) {
 				steps.push({ seq: "1", ordinal: nextOrdinal++, source: "manual", actorName: null, excerpt: null, atMs: String(Date.now()), key, fromJson: variables.find(v => v.key === key)?.valueJson ?? null, toJson: valueJson });
 				variables = variables.filter(v => v.key !== key);
-				variables.push({ key, valueJson, defined: false, changedSeq: "1", tainted: false, varScope: "story_public" });
+				variables.push({ key, valueJson, defined: false, changedSeq: "1", tainted: false, varScope: "story_public", knownToPlayer: true });
 			}
 			return { variables: structuredClone(variables), panels: [] };
 		},

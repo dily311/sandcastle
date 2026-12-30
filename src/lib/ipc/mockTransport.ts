@@ -23,6 +23,7 @@ import { createMediaMockHandlers } from "./mediaMock";
 import { createPagesMockHandlers } from "./pagesMock";
 import { createPhoneMockHandlers } from "./phoneMock";
 import { createExtrasMockHandlers } from "./extrasMock";
+import { createGameMockHandlers } from "./gameMock";
 import { createHostMockHandlers } from "./hostMock";
 import { createPricesMockHandlers } from "./pricesMock";
 import { createScriptsMockHandlers } from "./scriptsMock";
@@ -379,9 +380,10 @@ export function createMockTransport(initial: MockFixtures = {}) {
 		...notifyHandlers,
 		...createExtrasMockHandlers(requireStoryReady),
 		...createHostMockHandlers(() => mock),
+		...createGameMockHandlers(() => mock),
 		...createPagesMockHandlers(() => mock),
 		...createPhoneMockHandlers(() => mock, emptied),
-		...createArchiveMockHandlers(requireStoryReady),
+		...createArchiveMockHandlers(requireStoryReady, async storyId => (await mock.storyListV1(false)).find(s => s.id === storyId)?.metaJson ?? "{}"),
 		...createMediaMockHandlers(requireStoryReady),
 		...createStage12MockHandlers(requireStoryReady),
 		...createPricesMockHandlers(requireStoryReady, phase1State),

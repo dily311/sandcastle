@@ -78,7 +78,7 @@ export function createMusicMockHandlers(app: () => Pick<typeof commands, "appSet
 	}
 
 	return {
-		storyActiveBgmV1: async (storyId, expectedVisibilityEpoch, expectedRestoreGeneration) => {
+		storyActiveBgmV1: async ({ storyId, expectedVisibilityEpoch = null, expectedRestoreGeneration = null, gameEnabled, anchor, previewPlace }) => {
 			const story = (await app().storyListV1(false)).find(s => s.id === storyId);
 			if (!story) throw fail("NOT_FOUND");
 			const { visibilityEpoch, restoreGeneration } = story;
@@ -90,14 +90,22 @@ export function createMusicMockHandlers(app: () => Pick<typeof commands, "appSet
 				kind: "disabled", label: null, normalizedLabel: null, trackId: null, playlistId: null, fallback: null,
 				lastSceneUid: null, lastSceneRev: null,
 				visibilityEpoch, restoreGeneration,
+				bgmContextFingerprint: "", anchorMatched: true,
 			};
-			let beforeSeq: string | undefined;
+			if (gameEnabled) {
+				const { placeBgmCues, placeAliases } = (parse(story.metaJson).game ?? {}) as { placeBgmCues?: Record<string, string>; placeAliases?: Record<string, string> };
+				const label = previewPlace && placeBgmCues?.[placeAliases?.[previewPlace] ?? previewPlace];
+				const cue = config.enabled && label ? config.cues.find(c => normalizeBgmLabel(c.label) === normalizeBgmLabel(label)) : undefined;
+				if (cue) return { ...base, kind: "cue", label: cue.label, normalizedLabel: normalizeBgmLabel(cue.label), trackId: cue.trackId, fallback: cue.fallback, bgmContextFingerprint: `place:${previewPlace}` };
+			}
+			let beforeSeq = anchor ? (BigInt(anchor.seq) + 1n).toString() : undefined;
 			do {
 				const page = await app().storyTimelinePageV1({ storyId, channel: "scene", limit: 500, beforeSeq });
 				for (const event of page.events.reverse()) {
 					if (event.kind !== "assistant" || event.deleted || event.purged || parse(event.metaJson).literalDraft === true) continue;
 					base.lastSceneUid ??= event.uid;
 					base.lastSceneRev ??= event.rev;
+					base.bgmContextFingerprint ||= `${event.uid}:${event.rev}`;
 					if (!config.enabled || !config.autoSwitch) break;
 					for (const directive of extractBgmDirectives(event.body).reverse()) {
 						if (directive.kind === "stop") return { ...base, kind: "stop" };

@@ -4,7 +4,7 @@ pub use crate::music::{
     MusicFolderKindV1, MusicFolderV1, MusicLibraryV1, MusicPlaylistV1, MusicSourceV1, MusicStreamFailureV1, MusicStreamTokenStatusV1, MusicTrackV1,
     MusicYtActionV1, MusicYtBoundsV1, MusicYtControlInputV1, MusicYtOpenInputV1, MusicYtStateEventV1,
 };
-use crate::story_bgm::{ActiveBgm, ResolvedBgm, StoryBgmFallback};
+use crate::story_bgm::{ActiveBgm, Anchor, ResolvedBgm, StoryBgmFallback};
 use serde::{Deserialize, Serialize};
 use specta::Type;
 
@@ -52,6 +52,48 @@ impl From<StoryBgmFallback> for StoryBgmFallbackV1 {
     }
 }
 
+/// Where someone reads in the scene.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct StoryBgmAnchorV1 {
+    pub event_uid: String,
+    pub seq: String,
+    pub active_swipe: u32,
+    /// SHA-256 of the body the place was in.
+    pub text_hash: String,
+    pub text_offset: u32,
+}
+impl StoryBgmAnchorV1 {
+    pub(super) fn read(self) -> Result<Anchor, super::IpcErrorV1> {
+        Ok(Anchor {
+            seq: super::phase1_commands::decimal(self.seq)?,
+            event_uid: self.event_uid,
+            active_swipe: self.active_swipe,
+            text_hash: self.text_hash,
+            text_offset: self.text_offset,
+        })
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct StoryActiveBgmInputV1 {
+    pub story_id: String,
+    /// The end of the story when nothing is said.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub anchor: Option<StoryBgmAnchorV1>,
+    /// Off, only the words of the story decide, as before there were games.
+    #[serde(default)]
+    pub game_enabled: bool,
+    /// A place that is looked at before anything happens there.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub preview_place: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expected_visibility_epoch: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expected_restore_generation: Option<String>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct StoryActiveBgmResultV1 {
@@ -66,6 +108,10 @@ pub struct StoryActiveBgmResultV1 {
     pub last_scene_rev: Option<String>,
     pub visibility_epoch: String,
     pub restore_generation: String,
+    /// A pick of the person holds for as long as this stays the same.
+    pub bgm_context_fingerprint: String,
+    /// False when the place that was asked about has changed, so that the app corrects its own.
+    pub anchor_matched: bool,
 }
 
 impl From<ActiveBgm> for StoryActiveBgmResultV1 {
@@ -81,6 +127,8 @@ impl From<ActiveBgm> for StoryActiveBgmResultV1 {
             last_scene_rev: None,
             visibility_epoch: active.visibility_epoch.to_string(),
             restore_generation: active.restore_generation.to_string(),
+            bgm_context_fingerprint: active.context,
+            anchor_matched: active.anchor_matched,
         };
         if let Some((uid, rev)) = active.last_scene {
             out.last_scene_uid = Some(uid);

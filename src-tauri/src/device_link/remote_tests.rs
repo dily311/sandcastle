@@ -210,7 +210,7 @@ async fn competing_timer_and_manual_send_consume_one_owned_draft() {
                 expected_visibility_epoch: fence.visibility_epoch.unwrap().to_string(),
                 expected_restore_generation: fence.restore_generation.unwrap().to_string(),
             }
-            .deliver(tx)
+            .deliver(tx, true)
         })
     };
     let (a, b) = tokio::join!(send(), send());
@@ -709,7 +709,7 @@ async fn scheduled_reply_survives_a_refused_admission_without_saying_it_twice() 
                 expected_visibility_epoch: s::current_visibility_epoch(tx)?.to_string(),
                 expected_restore_generation: fence.restore_generation.unwrap().to_string(),
             }
-            .deliver(tx)
+            .deliver(tx, true)
         })
     };
     let first = send().await.unwrap().unwrap();

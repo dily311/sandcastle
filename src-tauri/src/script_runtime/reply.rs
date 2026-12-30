@@ -143,9 +143,10 @@ impl PendingContinuation {
         let mut meta: serde_json::Map<String, Value> = serde_json::from_str(&event.meta_json).map_err(|_| s::INVALID)?;
         let scripts = meta.remove("scriptEffects").unwrap_or(json!([]));
         let bridges = meta.remove("bridgeEffects").unwrap_or(json!([]));
+        let skipped = meta.remove("gameVarSkipped").unwrap_or(json!(false));
         let journal = meta
             .entry("continuationJournal")
-            .or_insert_with(|| json!([{"bodyEndByte":end,"scriptEffects":scripts,"bridgeEffects":bridges}]))
+            .or_insert_with(|| json!([{"bodyEndByte":end,"scriptEffects":scripts,"bridgeEffects":bridges,"gameVarSkipped":skipped}]))
             .as_array_mut()
             .ok_or(s::INVALID)?;
         for seg in journal.iter_mut() {

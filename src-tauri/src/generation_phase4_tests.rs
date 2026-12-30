@@ -50,7 +50,7 @@ async fn seed(env: &Env, mode: &'static str) {
     env.store
         .db
         .execute_write(move |tx| {
-            ensure(tx, &private("first"))?;
+            ensure(tx, &private("first"), true)?;
             if mode != "extract" {
                 m::append_episode(
                     tx,
@@ -154,7 +154,7 @@ async fn single_call_extraction_settlement_and_errors() {
     for case in ["success", "malformed", "changed", "429"] {
         let env = Env::new(None).await;
         seed(&env, "extract").await;
-        env.store.db.execute_write(|tx| ensure(tx, &input("public"))).await.unwrap();
+        env.store.db.execute_write(|tx| ensure(tx, &input("public"), true)).await.unwrap();
         let server = loopback(&env).await;
         let Job::Extract(mut mixed) = extract("bad") else { unreachable!() };
         mixed.end_seq = Some("2".into());
@@ -606,7 +606,7 @@ async fn preview_exact_indices_and_nested_purge_provenance() {
         .db
         .execute_write(move |tx| {
             s::append_event(tx, event(&saved, "hello".into(), None))?;
-            ensure(tx, &saved)?;
+            ensure(tx, &saved, true)?;
             for (key, pin) in [("rule", true), ("turn", false)] {
                 m::upsert_short_term(
                     tx,
@@ -789,7 +789,7 @@ async fn independent_partition_calls_and_partial_failure_are_atomic() {
     env.store
         .db
         .execute_write(|tx| {
-            ensure(tx, &input("public"))?;
+            ensure(tx, &input("public"), true)?;
             m::append_episode(
                 tx,
                 m::SummaryInput {

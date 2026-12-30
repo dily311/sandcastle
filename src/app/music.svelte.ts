@@ -9,6 +9,7 @@ import type {
 	StoryActiveBgmResultV1_Serialize as ActiveBgm,
 	StoryBgmFallbackV1_Serialize as Fallback,
 } from "$/lib/bindings";
+import type { ReadingPosition } from "./game.svelte";
 import { musicChannel } from "$/lib/ipc/musicChannel";
 import type { TaskTransport } from "$/lib/ipc/transport";
 import { t } from "$/i18n/index.svelte";
@@ -36,7 +37,11 @@ interface Next {
 	startAt?: number;
 }
 type Origin = "story" | "manual";
-type Scene = { uid: string | null; rev: string | null };
+/** Where someone is in a game, so that music follows them there. */
+export interface MusicPlace {
+	anchor: ReadingPosition | null;
+	previewPlace: string | null;
+}
 type YtCommand = { cmd: "play" | "pause" | "stop" } | { cmd: "seek" | "volume"; value: number } | { cmd: "mute"; value: boolean };
 interface LocalAttempt {
 	gen: number;
@@ -145,9 +150,11 @@ export function createMusic(deps: MusicDeps) {
 	let storyId: string | null = null;
 	let storySync = 0;
 	let manualIntentGen = 0;
-	let lastScene: Scene | null = null;
+	/** What the story asks for now, as the engine names it. */
+	let lastScene: string | null = null;
+	let lastPlace: MusicPlace | null = null;
 	// A manual pick can precede the first valid scene response.
-	let manual: { storyId: string; scene: Scene | null } | null = null;
+	let manual: { storyId: string; scene: string | null } | null = null;
 	let storyTarget: string | null = null;
 	const owns = (gen: number) => !destroyed && switchGen === gen && !deps.disguised();
 	const fits = (bounds: Bounds) => bounds.width >= MIN_YOUTUBE_SIDE && bounds.height >= MIN_YOUTUBE_SIDE;
@@ -695,28 +702,30 @@ export function createMusic(deps: MusicDeps) {
 		if (storyId === id) return;
 		storyId = id;
 		manual = null;
+		lastPlace = null;
 		lastScene = null;
 	}
 
 	/** Works out what the story plays now and goes there. A pick of the person holds while the scene stays as it was. */
-	async function syncStory(id: string, _trigger?: string) {
+	async function syncStory(id: string, where: MusicPlace | null = lastPlace) {
 		const ask = ++storySync;
 		const intent = manualIntentGen;
 		enterStory(id);
+		lastPlace = where;
 		const epoch = deps.personaEpoch();
 		const requested = () => !destroyed && !deps.disguised() && ask === storySync && storyId === id && epoch === deps.personaEpoch();
 		const fresh = () => intent === manualIntentGen && requested();
 		const asked = deps.fence();
 		let result: ActiveBgm;
 		try {
-			result = await commands.storyActiveBgmV1(id, asked.expectedVisibilityEpoch, asked.expectedRestoreGeneration);
+			result = await commands.storyActiveBgmV1({ storyId: id, gameEnabled: where !== null, ...where, ...asked });
 		} catch {
 			return;
 		}
 		if (!requested()) return;
 		const seen = deps.fence();
 		if ((seen.expectedVisibilityEpoch !== null && result.visibilityEpoch !== seen.expectedVisibilityEpoch) || (seen.expectedRestoreGeneration !== null && result.restoreGeneration !== seen.expectedRestoreGeneration)) return;
-		const scene = { uid: result.lastSceneUid, rev: result.lastSceneRev };
+		const scene = result.bgmContextFingerprint;
 		// A valid first response may identify the manual pick's scene even if
 		// the user took over while it was in flight. It must never start playback.
 		if (manual?.storyId === id && !manual.scene) {
@@ -727,7 +736,7 @@ export function createMusic(deps: MusicDeps) {
 		if (!fresh()) return;
 		lastScene = scene;
 		if (manual) {
-			if (manual.storyId === id && manual.scene?.uid === scene.uid && manual.scene.rev === scene.rev) return;
+			if (manual.storyId === id && manual.scene === scene) return;
 			manual = null;
 		}
 		activeStoryCue = result.kind === "cue" ? result.label : null;
