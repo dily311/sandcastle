@@ -10,8 +10,13 @@ export interface Search {
 	query: string;
 	only: string[] | null;
 	hits: string[];
+	chapterSeq?: string | null;
 }
-const everything: Search = { query: "", only: null, hits: [] };
+export interface RestoreCounts {
+	chapters?: Record<string, number>;
+	found?: number;
+}
+const everything: Search = { query: "", only: null, hits: [], chapterSeq: null };
 interface Part {
 	entries: Entry[];
 	next: string | null;
@@ -22,7 +27,13 @@ const PAGE = 200;
  * The chapters of a story, and the entries of those that are open, a page at a time. Follows what is written.
  * With something to look for, entries of all chapters come as one list.
  */
-export function createOutline(app: AppState, story: () => Story, open: () => string[] = () => [], search: () => Search | null = () => null) {
+export function createOutline(
+	app: AppState,
+	story: () => Story,
+	open: () => string[] = () => [],
+	search: () => Search | null = () => null,
+	restoreCounts: () => RestoreCounts | null = () => null,
+) {
 	let chapters = $state.raw<Chapter[]>([]);
 	let loaded = $state(false);
 	let parts = $state.raw(new Map<string, Part>());
@@ -33,11 +44,12 @@ export function createOutline(app: AppState, story: () => Story, open: () => str
 		app.commands.storyOutlineV1({ storyId: story().id, chapterSeq, afterSeq, limit, query, onlySeqs: only, hitSeqs: hits });
 	/** As much as was there before, so that nothing folds away when something is written. */
 	async function read(chapter: string | null, most: number, sought?: Search): Promise<Part & { chapters: Chapter[] }> {
-		const first = await get(chapter, PAGE, null, sought);
+		const targetChapter = sought?.chapterSeq ?? chapter;
+		const first = await get(targetChapter, PAGE, null, sought);
 		const { entries } = first;
 		let { next } = first;
 		while (next && entries.length < most) {
-			const more = await get(chapter, PAGE, next, sought);
+			const more = await get(targetChapter, PAGE, next, sought);
 			entries.push(...more.entries);
 			next = more.next;
 		}
@@ -50,16 +62,23 @@ export function createOutline(app: AppState, story: () => Story, open: () => str
 			showError(t("error.load"), error);
 		}
 	}
-	const stamp = $derived(`${app.changes}:${story().id}:${story().updatedAtMs}`);
+	const stamp = $derived(`${app.personaEpoch}:${app.changes}:${story().id}:${story().updatedAtMs}`);
 	$effect(() => {
 		void stamp;
 		untrack(
 			() =>
 				void attempt(async () => {
 					const mine = ++asked;
+					const storyId = story().id;
 					const fresh = await get(null, 0);
-					const kept = await Promise.all([...parts].filter(([seq]) => fresh.chapters.some(c => c.seq === seq)).map(async ([seq, part]) => [seq, await read(seq, part.entries.length)] as const));
-					if (mine !== asked) return;
+					if (mine !== asked || story().id !== storyId) return;
+					const restored = restoreCounts()?.chapters ?? {};
+					const kept = await Promise.all(
+						[...parts]
+							.filter(([seq]) => fresh.chapters.some(c => c.seq === seq))
+							.map(async ([seq, part]) => [seq, await read(seq, Math.max(part.entries.length, restored[seq] ?? 0))] as const),
+					);
+					if (mine !== asked || story().id !== storyId) return;
 					chapters = fresh.chapters;
 					parts = new Map(kept);
 					loaded = true;
@@ -69,10 +88,15 @@ export function createOutline(app: AppState, story: () => Story, open: () => str
 	$effect(() => {
 		if (!loaded) return;
 		const missing = open().filter(seq => !parts.has(seq) && chapters.some(c => c.seq === seq));
+		const restored = restoreCounts()?.chapters ?? {};
 		for (const seq of missing) {
+			const mine = asked;
+			const storyId = story().id;
+			const minCount = restored[seq] ?? 0;
 			untrack(() => (parts = new Map(parts).set(seq, { entries: [], next: null })));
 			void attempt(async () => {
-				const part = await read(seq, 0);
+				const part = await read(seq, minCount);
+				if (mine !== asked || story().id !== storyId) return;
 				parts = new Map(parts).set(seq, part);
 			});
 		}
@@ -82,11 +106,18 @@ export function createOutline(app: AppState, story: () => Story, open: () => str
 		void stamp;
 		const sought = search();
 		const mine = ++looked;
+		const generation = asked;
+		const storyId = story().id;
 		if (!sought) return void (found = null);
-		const wait = setTimeout(() => void attempt(async () => {
-			const result = await read(null, 0, sought);
-			if (mine === looked) found = result;
-		}), 150);
+		const minFound = restoreCounts()?.found ?? 0;
+		const wait = setTimeout(
+			() =>
+				void attempt(async () => {
+					const result = await read(null, minFound, sought);
+					if (mine === looked && generation === asked && story().id === storyId) found = result;
+				}),
+			150,
+		);
 		return () => clearTimeout(wait);
 	});
 
@@ -102,19 +133,29 @@ export function createOutline(app: AppState, story: () => Story, open: () => str
 			return found;
 		},
 		entriesOf: (seq: string): Part => parts.get(seq) ?? { entries: [], next: null },
+		loadedCounts: (): Record<string, number> => Object.fromEntries([...parts].map(([seq, part]) => [seq, part.entries.length])),
+		foundCount: (): number => found?.entries.length ?? 0,
 		more: (seq: string) =>
 			attempt(async () => {
+				const mine = asked;
+				const storyId = story().id;
 				const part = parts.get(seq);
 				if (!part?.next) return;
 				const { entries, next } = await get(seq, PAGE, part.next);
+				if (mine !== asked || story().id !== storyId || parts.get(seq) !== part) return;
 				parts = new Map(parts).set(seq, { entries: [...part.entries, ...entries], next });
 			}),
 		moreFound: () =>
 			attempt(async () => {
+				const mine = asked;
+				const mineLooked = looked;
+				const storyId = story().id;
 				const [before, sought] = [found, search()];
 				if (!before?.next || !sought) return;
-				const { entries, next } = await get(null, PAGE, before.next, sought);
-				if (found === before) found = { ...before, entries: [...before.entries, ...entries], next };
+				const { entries, next } = await get(sought.chapterSeq ?? null, PAGE, before.next, sought);
+				if (mine === asked && mineLooked === looked && story().id === storyId && found === before) {
+					found = { ...before, entries: [...before.entries, ...entries], next };
+				}
 			}),
 	};
 }

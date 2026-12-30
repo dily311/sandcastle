@@ -69,6 +69,7 @@ macro_rules! link_commands {
             surface_list_threads_v1: Chat call(state, storyId, viewerId) None,
             surface_handoff_to_scene_v1: Chat call(state, input) Input,
             read_view_get_v1: Chat call(state, input) None,
+            read_annotations_list_v1: Chat call(state, storyId, viewerId, kind) None,
             read_annotation_upsert_v1: Chat call(state, input) Input,
             read_progress_set_v1: Chat call(state, input) Input,
             schedule_upsert_routine_v1: Chat call(state, input) None,
@@ -83,6 +84,7 @@ macro_rules! link_commands {
             sync_list_conflicts_v1: Manage call(state, input) None,
             sync_resolve_conflict_v1: Manage call(state, input) None,
             blob_put_v1: Chat call(state, input) Input,
+            blob_thumbnail_v1: Chat call(state, input) None,
             blob_get_v1: Chat call(state, input) None,
             blob_list_images_v1: Chat call(state) None,
             blob_delete_v1: Manage call(state, sha256) None,
@@ -161,7 +163,7 @@ macro_rules! link_commands {
             story_page_v1: Chat call(state, ask, filter) None,
             story_outline_v1: Chat call(state, input) None,
             story_position_v1: Chat call(state, storyId, seq) None,
-            story_pictures_v1: Chat call(state, storyId, beforeSeq, limit) None,
+            story_pictures_v1: Chat call(state, storyId, beforeSeq, limit, chapterSeq) None,
             story_delete_events_v1: Chat call(state, storyId, seqs, expectedVisibilityEpoch, expectedRestoreGeneration) Root,
             phone_owners_v1: Chat call(state) None,
             phone_profile_generate_v1: Chat call(state, storyId, personId, profileId, modelOverride) None,
@@ -274,6 +276,13 @@ macro_rules! link_commands {
             device_link_host_mailbox_path_v1: HostOnly blocked(state) None,
             send_scheduled_reply_v1: Chat call(state, input) Input,
             device_link_ensure_local_network_permission_v1: HostOnly blocked() None,
+            epub_preview_v1: HostOnly blocked(state, input) None,
+            epub_preview_covers_v1: HostOnly blocked(state, previewId, cursor, limit) None,
+            epub_preview_entries_v1: HostOnly blocked(state, previewId, cursor, limit) None,
+            epub_export_v1: HostOnly blocked(app, state, input) None,
+            epub_cancel_v1: HostOnly blocked(state, previewId) None,
+            epub_android_recovery_get_v1: HostOnly blocked() None,
+            epub_android_recovery_ack_v1: HostOnly blocked(reportId) None,
         }
     };
 }

@@ -75,6 +75,7 @@ export const commands = {
 	surfaceListThreadsV1: (storyId: string, viewerId: string, options?: InvokeOptions) => __TAURI_INVOKE<StoryThreadV1_Serialize[]>("surface_list_threads_v1", { storyId, viewerId }, options),
 	surfaceHandoffToSceneV1: (input: SceneHandoffInputV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<SceneHandoffResultV1_Serialize>("surface_handoff_to_scene_v1", { input }, options),
 	readViewGetV1: (input: ReadViewQueryV1, options?: InvokeOptions) => __TAURI_INVOKE<ReadViewSnapshotV1_Serialize>("read_view_get_v1", { input }, options),
+	readAnnotationsListV1: (storyId: string, viewerId: string, kind: string | null, options?: InvokeOptions) => __TAURI_INVOKE<ReadAnnotationV1_Serialize[]>("read_annotations_list_v1", { storyId, viewerId, kind }, options),
 	readAnnotationUpsertV1: (input: UpsertReadAnnotationInputV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<ReadAnnotationV1_Serialize>("read_annotation_upsert_v1", { input }, options),
 	readProgressSetV1: (input: SetReadProgressInputV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<ReadProgressV1>("read_progress_set_v1", { input }, options),
 	scheduleUpsertRoutineV1: (input: UpsertRoutineInputV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<CharacterRoutineV1>("schedule_upsert_routine_v1", { input }, options),
@@ -90,6 +91,7 @@ export const commands = {
 	syncListConflictsV1: (input: SyncListConflictsInputV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<SyncMergeRecordV1_Serialize[]>("sync_list_conflicts_v1", { input }, options),
 	syncResolveConflictV1: (input: SyncResolveConflictInputV1, options?: InvokeOptions) => __TAURI_INVOKE<SyncMergeRecordV1_Serialize>("sync_resolve_conflict_v1", { input }, options),
 	blobPutV1: (input: BlobPutInputV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<BlobRecordV1>("blob_put_v1", { input }, options),
+	blobThumbnailV1: (input: BlobGetInputV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<BlobDataV1>("blob_thumbnail_v1", { input }, options),
 	blobGetV1: (input: BlobGetInputV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<BlobDataV1>("blob_get_v1", { input }, options),
 	blobListImagesV1: (options?: InvokeOptions) => __TAURI_INVOKE<BlobRecordV1[]>("blob_list_images_v1", undefined, options),
 	/**  Deletes a picture that nothing uses, for good. */
@@ -204,7 +206,7 @@ export const commands = {
 	storyOutlineV1: (input: OutlineInputV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<OutlineV1_Serialize>("story_outline_v1", { input }, options),
 	/**  The number an entry has in its story. */
 	storyPositionV1: (storyId: string, seq: string, options?: InvokeOptions) => __TAURI_INVOKE<number>("story_position_v1", { storyId, seq }, options),
-	storyPicturesV1: (storyId: string, beforeSeq: string | null, limit: number, options?: InvokeOptions) => __TAURI_INVOKE<StoryPicturesV1_Serialize>("story_pictures_v1", { storyId, beforeSeq, limit }, options),
+	storyPicturesV1: (storyId: string, beforeSeq: string | null, limit: number, chapterSeq: string | null, options?: InvokeOptions) => __TAURI_INVOKE<StoryPicturesV1_Serialize>("story_pictures_v1", { storyId, beforeSeq, limit, chapterSeq }, options),
 	/**  Takes entries out of a story, all of them or none. */
 	storyDeleteEventsV1: (storyId: string, seqs: string[], expectedVisibilityEpoch: string | null, expectedRestoreGeneration: string | null, options?: InvokeOptions) => __TAURI_INVOKE<null>("story_delete_events_v1", { storyId, seqs, expectedVisibilityEpoch, expectedRestoreGeneration }, options),
 	phoneOwnersV1: (options?: InvokeOptions) => __TAURI_INVOKE<PhoneOwnerV1_Serialize[]>("phone_owners_v1", undefined, options),
@@ -340,11 +342,19 @@ export const commands = {
 	sendScheduledReplyV1: (input: ScheduledReplyInputV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<null>("send_scheduled_reply_v1", { input }, options),
 	/**  Asks for the local network before pairing, finding or reaching a host. Elsewhere it is always there. */
 	deviceLinkEnsureLocalNetworkPermissionV1: (options?: InvokeOptions) => __TAURI_INVOKE<LinkLocalNetworkPermissionV1>("device_link_ensure_local_network_permission_v1", undefined, options),
+	epubPreviewV1: (input: EpubPreviewInputV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<EpubPreviewV1_Serialize>("epub_preview_v1", { input }, options),
+	epubPreviewCoversV1: (previewId: string, cursor: number | null, limit: number, options?: InvokeOptions) => __TAURI_INVOKE<EpubCoversPageV1_Serialize>("epub_preview_covers_v1", { previewId, cursor, limit }, options),
+	epubPreviewEntriesV1: (previewId: string, cursor: string | null, limit: number, options?: InvokeOptions) => __TAURI_INVOKE<EpubEntriesPageV1_Serialize>("epub_preview_entries_v1", { previewId, cursor, limit }, options),
+	epubExportV1: (input: EpubExportInputV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<EpubExportResultV1_Serialize>("epub_export_v1", { input }, options),
+	epubCancelV1: (previewId: string, options?: InvokeOptions) => __TAURI_INVOKE<EpubCancelResultV1>("epub_cancel_v1", { previewId }, options),
+	epubAndroidRecoveryGetV1: (options?: InvokeOptions) => __TAURI_INVOKE<EpubAndroidRecoveryV1_Serialize | null>("epub_android_recovery_get_v1", undefined, options),
+	epubAndroidRecoveryAckV1: (reportId: string, options?: InvokeOptions) => __TAURI_INVOKE<EpubRecoveryAckV1_Serialize>("epub_android_recovery_ack_v1", { reportId }, options),
 };
 
 /** Events */
 export const events = {
 	archiveProgressV1: makeEvent<ArchiveProgressV1, ArchiveProgressV1>("archive-progress-v1"),
+	epubProgressV1: makeEvent<EpubProgressV1, EpubProgressV1>("epub-progress-v1"),
 	musicYtState: makeEvent<MusicYtStateEventV1_Serialize, MusicYtStateEventV1_Deserialize>("music://yt-state"),
 	taskEvent: makeEvent<TaskEventV1_Serialize, TaskEventV1_Deserialize>("task://event"),
 };
@@ -1422,6 +1432,305 @@ export type EntityAssetsInputV1_Serialize = {
 	expressions: ExpressionAssetV1[] | null,
 };
 
+export type EpubAndroidRecoveryV1 = EpubAndroidRecoveryV1_Serialize | EpubAndroidRecoveryV1_Deserialize;
+
+export type EpubAndroidRecoveryV1_Deserialize = {
+	reportId: string,
+	state: string,
+	displayName?: string | null,
+	uri?: string | null,
+	outcomeCode: string,
+	partialDeleted: boolean,
+	autoDeleteBlocked: boolean,
+	createdAtMs: string,
+};
+
+export type EpubAndroidRecoveryV1_Serialize = {
+	reportId: string,
+	state: string,
+	displayName: string | null,
+	uri: string | null,
+	outcomeCode: string,
+	partialDeleted: boolean,
+	autoDeleteBlocked: boolean,
+	createdAtMs: string,
+};
+
+export type EpubBlockV1 = { kind: "narration"; paragraphs: string[] } | { kind: "dialogue"; speaker: string; paragraphs: string[] };
+
+export type EpubCancelResultV1 = {
+	cancelled: boolean,
+	alreadyPublishing: boolean,
+	alreadyFinished: boolean,
+	alreadyCancelled: boolean,
+};
+
+export type EpubCoverCandidateV1 = EpubCoverCandidateV1_Serialize | EpubCoverCandidateV1_Deserialize;
+
+export type EpubCoverCandidateV1_Deserialize = {
+	sha256: string,
+	sourceSeq: string,
+	chapterSeq: string,
+	mimeType: string,
+	width?: number | null,
+	height?: number | null,
+	isStoryCover: boolean,
+	status: EpubCoverStatusV1,
+};
+
+export type EpubCoverCandidateV1_Serialize = {
+	sha256: string,
+	sourceSeq: string,
+	chapterSeq: string,
+	mimeType: string,
+	width: number | null,
+	height: number | null,
+	isStoryCover: boolean,
+	status: EpubCoverStatusV1,
+};
+
+export type EpubCoverStatusV1 = "unchecked" | "valid" | "broken";
+
+export type EpubCoversPageV1 = EpubCoversPageV1_Serialize | EpubCoversPageV1_Deserialize;
+
+export type EpubCoversPageV1_Deserialize = {
+	previewId: string,
+	items: EpubCoverCandidateV1_Deserialize[],
+	nextCursor?: number | null,
+	total: number,
+};
+
+export type EpubCoversPageV1_Serialize = {
+	previewId: string,
+	items: EpubCoverCandidateV1_Serialize[],
+	nextCursor: number | null,
+	total: number,
+};
+
+export type EpubEntriesPageV1 = EpubEntriesPageV1_Serialize | EpubEntriesPageV1_Deserialize;
+
+export type EpubEntriesPageV1_Deserialize = {
+	previewId: string,
+	items: EpubPreviewEntryV1[],
+	nextCursor?: string | null,
+	total: number,
+};
+
+export type EpubEntriesPageV1_Serialize = {
+	previewId: string,
+	items: EpubPreviewEntryV1[],
+	nextCursor: string | null,
+	total: number,
+};
+
+export type EpubEntryKindV1 = "user" | "assistant";
+
+export type EpubExportInputV1 = EpubExportInputV1_Serialize | EpubExportInputV1_Deserialize;
+
+export type EpubExportInputV1_Deserialize = {
+	previewId: string,
+	storyId: string,
+	viewerId?: string | null,
+	selectedChapterSeqs: string[],
+	includeIllustrations: boolean,
+	coverSha256?: string | null,
+	title: string,
+	author: string,
+	acknowledgedBrokenSha256s: string[],
+	acknowledgedConvertedSha256s: string[],
+	expectedVisibilityEpoch?: string | null,
+	expectedRestoreGeneration?: string | null,
+};
+
+export type EpubExportInputV1_Serialize = {
+	previewId: string,
+	storyId: string,
+	viewerId: string | null,
+	selectedChapterSeqs: string[],
+	includeIllustrations: boolean,
+	coverSha256: string | null,
+	title: string,
+	author: string,
+	acknowledgedBrokenSha256s: string[],
+	acknowledgedConvertedSha256s: string[],
+	expectedVisibilityEpoch: string | null,
+	expectedRestoreGeneration: string | null,
+};
+
+export type EpubExportOutcomeV1 = EpubExportOutcomeV1_Serialize | EpubExportOutcomeV1_Deserialize;
+
+export type EpubExportOutcomeV1_Deserialize = { kind: "saved"; pathOrUri: string } | { kind: "savedSyncWarning"; pathOrUri: string } | { kind: "savedUncertainState"; reportId: string; uri?: string | null } | { kind: "cancelled"; partialUri?: string | null; partialDeleted: boolean; deleteError?: string | null; recoveryPersisted: boolean } | { kind: "failed"; code: string; uri?: string | null; partial: boolean; partialDeleted: boolean; recoveryPersisted: boolean };
+
+export type EpubExportOutcomeV1_Serialize = { kind: "saved"; pathOrUri: string } | { kind: "savedSyncWarning"; pathOrUri: string } | { kind: "savedUncertainState"; reportId: string; uri: string | null } | { kind: "cancelled"; partialUri: string | null; partialDeleted: boolean; deleteError: string | null; recoveryPersisted: boolean } | { kind: "failed"; code: string; uri: string | null; partial: boolean; partialDeleted: boolean; recoveryPersisted: boolean };
+
+export type EpubExportResultV1 = EpubExportResultV1_Serialize | EpubExportResultV1_Deserialize;
+
+export type EpubExportResultV1_Deserialize = {
+	outcome: EpubExportOutcomeV1_Deserialize,
+};
+
+export type EpubExportResultV1_Serialize = {
+	outcome: EpubExportOutcomeV1_Serialize,
+};
+
+export type EpubImageConversionV1 = {
+	sha256: string,
+	fromMime: string,
+	toMime: string,
+	width: number,
+	height: number,
+};
+
+export type EpubImageIssueReasonV1 = "missing" | "integrityMismatch" | "decodeFailed" | "unsupportedFormat" | "memoryLimit";
+
+export type EpubImageIssueV1 = {
+	sha256: string,
+	reason: EpubImageIssueReasonV1,
+	sourceSeq: string,
+	chapterSeq: string,
+};
+
+export type EpubImageRefV1 = EpubImageRefV1_Serialize | EpubImageRefV1_Deserialize;
+
+export type EpubImageRefV1_Deserialize = {
+	index: number,
+	sha256: string,
+	mimeType: string,
+	status: EpubCoverStatusV1,
+	width?: number | null,
+	height?: number | null,
+};
+
+export type EpubImageRefV1_Serialize = {
+	index: number,
+	sha256: string,
+	mimeType: string,
+	status: EpubCoverStatusV1,
+	width: number | null,
+	height: number | null,
+};
+
+export type EpubPreviewChapterV1 = {
+	seq: string,
+	title: string,
+	proseCount: number,
+	imageCount: number,
+	empty: boolean,
+	selected: boolean,
+	virtualOpening: boolean,
+};
+
+export type EpubPreviewEntryV1 = {
+	seq: string,
+	chapterSeq: string,
+	kind: EpubEntryKindV1,
+	blocks: EpubBlockV1[],
+	/**  Indexes into `EpubPreviewV1.imageTable`, at most 32. */
+	imageRefs: number[],
+	omittedPlacementCount: number,
+	omittedBlockCount: number,
+	truncated: boolean,
+};
+
+export type EpubPreviewInputV1 = EpubPreviewInputV1_Serialize | EpubPreviewInputV1_Deserialize;
+
+export type EpubPreviewInputV1_Deserialize = {
+	storyId: string,
+	viewerId?: string | null,
+	/**  None selects every chapter. */
+	selectedChapterSeqs?: string[] | null,
+	includeIllustrations: boolean,
+	coverSha256?: string | null,
+	titleOverride?: string | null,
+	authorOverride?: string | null,
+};
+
+export type EpubPreviewInputV1_Serialize = {
+	storyId: string,
+	viewerId: string | null,
+	/**  None selects every chapter. */
+	selectedChapterSeqs: string[] | null,
+	includeIllustrations: boolean,
+	coverSha256: string | null,
+	titleOverride: string | null,
+	authorOverride: string | null,
+};
+
+export type EpubPreviewV1 = EpubPreviewV1_Serialize | EpubPreviewV1_Deserialize;
+
+export type EpubPreviewV1_Deserialize = {
+	previewId: string,
+	storyId: string,
+	viewerId?: string | null,
+	sanitizedTitle: string,
+	sanitizedAuthor: string,
+	chapters: EpubPreviewChapterV1[],
+	selectedChapterCount: number,
+	outputChapterCount: number,
+	totalEntries: number,
+	sanitizeBudgetDroppedCount: number,
+	estimatedBytes: string,
+	canExport: boolean,
+	blockReason?: string | null,
+	imageTable: EpubImageRefV1_Deserialize[],
+	warnings: EpubWarningV1_Deserialize[],
+	brokenImages: EpubImageIssueV1[],
+	convertedImages: EpubImageConversionV1[],
+	coverSha256?: string | null,
+	coverStatus: EpubCoverStatusV1,
+	visibilityEpoch?: string | null,
+	restoreGeneration?: string | null,
+};
+
+export type EpubPreviewV1_Serialize = {
+	previewId: string,
+	storyId: string,
+	viewerId: string | null,
+	sanitizedTitle: string,
+	sanitizedAuthor: string,
+	chapters: EpubPreviewChapterV1[],
+	selectedChapterCount: number,
+	outputChapterCount: number,
+	totalEntries: number,
+	sanitizeBudgetDroppedCount: number,
+	estimatedBytes: string,
+	canExport: boolean,
+	blockReason: string | null,
+	imageTable: EpubImageRefV1_Serialize[],
+	warnings: EpubWarningV1_Serialize[],
+	brokenImages: EpubImageIssueV1[],
+	convertedImages: EpubImageConversionV1[],
+	coverSha256: string | null,
+	coverStatus: EpubCoverStatusV1,
+	visibilityEpoch: string | null,
+	restoreGeneration: string | null,
+};
+
+export type EpubProgressV1 = {
+	previewId: string,
+	phase: string,
+	done: number,
+	total: number,
+};
+
+export type EpubRecoveryAckV1 = EpubRecoveryAckV1_Serialize | EpubRecoveryAckV1_Deserialize;
+
+export type EpubRecoveryAckV1_Deserialize = {
+	ok: boolean,
+	code?: string | null,
+};
+
+export type EpubRecoveryAckV1_Serialize = {
+	ok: boolean,
+	code: string | null,
+};
+
+export type EpubWarningV1 = EpubWarningV1_Serialize | EpubWarningV1_Deserialize;
+
+export type EpubWarningV1_Deserialize = { code: "emptyChapterOmitted"; chapterSeq: string; title: string } | { code: "brokenImageSkipped"; sha256: string; reason: EpubImageIssueReasonV1 } | { code: "imageConverted"; sha256: string; fromMime: string; toMime: string } | { code: "largeBookWarning"; estimatedBytes: string } | { code: "sanitizeBudgetExceeded"; target: string; eventSeq?: string | null };
+
+export type EpubWarningV1_Serialize = { code: "emptyChapterOmitted"; chapterSeq: string; title: string } | { code: "brokenImageSkipped"; sha256: string; reason: EpubImageIssueReasonV1 } | { code: "imageConverted"; sha256: string; fromMime: string; toMime: string } | { code: "largeBookWarning"; estimatedBytes: string } | { code: "sanitizeBudgetExceeded"; target: string; eventSeq: string | null };
+
 export type EraSkinV1 = "modern" | "historical_letter" | "fantasy_scroll" | "scifi_comm";
 
 export type EvaluateProactiveInputV1 = EvaluateProactiveInputV1_Serialize | EvaluateProactiveInputV1_Deserialize;
@@ -1911,6 +2220,7 @@ export type HostV1_Serialize = {
 export type ImageGenerateInputV1 = ImageGenerateInputV1_Serialize | ImageGenerateInputV1_Deserialize;
 
 export type ImageGenerateInputV1_Deserialize = {
+	requestId?: string | null,
 	prompt: string,
 	negative?: string | null,
 	width?: number | null,
@@ -1925,6 +2235,7 @@ export type ImageGenerateInputV1_Deserialize = {
 };
 
 export type ImageGenerateInputV1_Serialize = {
+	requestId?: string,
 	prompt: string,
 	negative: string | null,
 	width: number | null,
@@ -4891,7 +5202,21 @@ export type StoryPageV1_Serialize = {
 	matched: number,
 };
 
-export type StoryPictureV1 = {
+export type StoryPictureV1 = StoryPictureV1_Serialize | StoryPictureV1_Deserialize;
+
+export type StoryPictureV1_Deserialize = {
+	sourceSeq?: string | null,
+	sourceChapterSeq?: string | null,
+	seq: string,
+	atMs: string,
+	sha256: string,
+	channel: string,
+	chapterSeq: string,
+};
+
+export type StoryPictureV1_Serialize = {
+	sourceSeq: string | null,
+	sourceChapterSeq: string | null,
 	seq: string,
 	atMs: string,
 	sha256: string,
@@ -4903,14 +5228,14 @@ export type StoryPicturesV1 = StoryPicturesV1_Serialize | StoryPicturesV1_Deseri
 
 export type StoryPicturesV1_Deserialize = {
 	/**  Newest first. */
-	items: StoryPictureV1[],
+	items: StoryPictureV1_Deserialize[],
 	next?: string | null,
 	total: number,
 };
 
 export type StoryPicturesV1_Serialize = {
 	/**  Newest first. */
-	items: StoryPictureV1[],
+	items: StoryPictureV1_Serialize[],
 	next: string | null,
 	total: number,
 };

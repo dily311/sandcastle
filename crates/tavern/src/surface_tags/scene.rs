@@ -1,4 +1,43 @@
 use super::*;
+
+/// Run a seedless scene with one model's delimiters (empty for defaults).
+/// Returns removed input ranges, surviving text and one input index per
+/// surviving UTF-8 byte. Map a half-open span via the corresponding map slice.
+pub fn private_scene_ranges(
+    input: &str,
+    think_open: &str,
+    think_close: &str,
+) -> (Vec<Range<usize>>, String, Vec<usize>) {
+    let own = (!think_open.is_empty() && !think_close.is_empty())
+        .then(|| (think_open.to_owned(), think_close.to_owned()));
+    let mut think = crate::StreamingThinkFilter::with(own);
+    let mut surface = MappedSurface::new(input.len());
+    // A failed delimiter match can release several earlier characters at
+    // once. Never recover positions by searching for matching text.
+    let mut pending = Vec::new();
+    for (i, c) in input.char_indices() {
+        let ch = &input[i..i + c.len_utf8()];
+        if surface.filter.in_dispatch() {
+            surface.push(ch, i);
+            continue;
+        }
+        pending.extend(i..i + ch.len());
+        let visible = think.push(ch);
+        if think.took_back() {
+            surface.reset();
+        }
+        for (j, c) in visible.char_indices() {
+            surface.push(&visible[j..j + c.len_utf8()], pending[j]);
+        }
+        pending.drain(..pending.len() - think.pending_bytes());
+    }
+    let tail = think.finish();
+    for (j, c) in tail.char_indices() {
+        surface.push(&tail[j..j + c.len_utf8()], pending[j]);
+    }
+    surface.finish(input.len())
+}
+
 /// Keep dispatch bytes out of the reasoning parser. A pending surface prefix survives
 /// an explicit reasoning block. An implicit close retracts the provisional answer.
 #[derive(Clone)]
@@ -108,6 +147,61 @@ pub fn strip_surface_dispatches_for_thought(seed: &str, thought: &str) -> String
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn mapped_scene_preserves_exact_byte_provenance() {
+        for (input, expected) in [
+            ("가<sm<think>x</think>s to='y'>secret</sms>가", "가가"),
+            ("<sms><think>private</sms>🌊<sm", "🌊<sm"),
+            ("<think>가</think>가<think>가", "가"),
+            ("<th<think>x</think>🌊<s", "<th🌊<s"),
+            ("[[가]]가<letter>hidden", "가"),
+            ("[[unclosed", ""),
+            ("secret</think>secret", "secret"),
+            ("<s<think>x</think>m!", "<sm!"),
+            ("<sms><letter>nest</letter>hidden</sms><th", "<th"),
+        ] {
+            let (removed, text, map) = private_scene_ranges(input, "[[", "]]");
+            assert_eq!(text, expected, "{input}");
+            let mut stream = SceneStreamFilter::new(
+                crate::StreamingThinkFilter::with(Some(("[[".into(), "]]".into()))),
+                Some(""),
+            );
+            stream.push(input);
+            assert_eq!(text, stream.finish().0);
+            assert_eq!(map.len(), text.len());
+            assert_eq!(
+                map,
+                (0..input.len())
+                    .filter(|i| !removed.iter().any(|r| r.contains(i)))
+                    .collect::<Vec<_>>()
+            );
+            assert_eq!(
+                map.iter().map(|&i| input.as_bytes()[i]).collect::<Vec<_>>(),
+                text.as_bytes()
+            );
+        }
+        let input = "[[가🌊]]가🌊";
+        assert_eq!(
+            private_scene_ranges(input, "[[", "]]").2,
+            (11..18).collect::<Vec<_>>()
+        );
+        assert_eq!(
+            private_scene_ranges("secret</think>secret", "", "").2,
+            (14..20).collect::<Vec<_>>()
+        );
+    }
+
+    #[test]
+    fn mapped_scene_has_no_stream_ceiling() {
+        let prefix = "x".repeat(MAX_SCENE_BYTES + 1);
+        let input = format!("{prefix}<think>hidden</think>끝");
+        let (removed, text, map) = private_scene_ranges(&input, "", "");
+        assert_eq!(text, format!("{prefix}끝"));
+        assert_eq!(removed.len(), 1);
+        assert_eq!(&input[removed[0].clone()], "<think>hidden</think>");
+        assert_eq!(map[prefix.len()], input.len() - 3);
+    }
+
     #[test]
     fn dispatch_privacy_survives_reasoning_and_retraction() {
         for (seed, delta, trim) in [

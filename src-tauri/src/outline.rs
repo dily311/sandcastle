@@ -11,15 +11,15 @@ use crate::generation::prompt::CHAPTER;
 const WORDS: usize = 160;
 
 /// Whose eyes the story is read with.
-struct Reader {
+pub(crate) struct Reader {
     persona: Option<String>,
     /// Given for a story that began on the everyday phone: talks with others came along, and are not part of it.
     cast: Option<Vec<String>>,
 }
 impl Reader {
-    fn of(tx: &Tx<'_>, id: &str) -> s::Result<Self> {
+    pub(crate) fn of(tx: &Tx<'_>, id: &str) -> s::Result<Self> {
         let story = s::story(tx, id)?;
-        let cast = if crate::generation::came_from_phone(&story) {
+        let cast = if s::came_from_phone(&story) {
             Some(s::list_cast(tx, id)?.into_iter().map(|c| c.person_id).collect())
         } else {
             None
@@ -33,12 +33,10 @@ impl Reader {
         if e.channel == "scene" {
             return Ok(true);
         }
-        let heard = e.audience(tx)?;
-        let known = |id: &String| self.persona.as_ref() == Some(id) || self.cast.as_ref().is_none_or(|cast| cast.contains(id));
-        if e.channel.starts_with("notice:") && heard.is_empty() {
-            return Ok(true);
-        }
-        Ok(self.persona.as_ref().is_some_and(|id| heard.contains(id)) && heard.iter().all(known))
+        Ok(self.sees_fields(&e.channel, &e.audience(tx)?))
+    }
+    pub(crate) fn sees_fields(&self, channel: &str, audience: &[String]) -> bool {
+        s::reader_sees_event_fields(self.persona.as_deref(), self.cast.as_deref(), channel, audience)
     }
     /// The entries of a story, which are what is numbered.
     fn entries(&self, tx: &Tx<'_>, id: &str, look: s::Look<'_>) -> s::Result<Vec<s::Skimmed>> {
@@ -54,6 +52,7 @@ impl Reader {
 
 #[derive(Default)]
 pub struct Ask {
+    pub reasoning: crate::app_settings::ReasoningSettingsV1,
     /// Entries of this chapter alone. Without it, of all of them.
     pub chapter: Option<i64>,
     pub after: i64,
@@ -72,7 +71,7 @@ pub struct Entry {
     pub channel: String,
     pub words: String,
 }
-/// A chapter starts at its own event. What came before the first one has 0.
+/// A chapter starts immediately after its marker’s after_seq. What came before the first one has 0.
 #[derive(Debug, Default, PartialEq)]
 pub struct Chapter {
     pub seq: i64,
@@ -91,10 +90,10 @@ pub struct Outline {
 }
 
 /// Where each chapter starts, in the order of the story.
-fn chapters(tx: &Tx<'_>, id: &str) -> s::Result<Vec<(i64, Chapter)>> {
+pub(crate) fn chapters(tx: &Tx<'_>, id: &str) -> s::Result<Vec<(i64, Chapter)>> {
     let marks = s::scenes_of_kind(tx, id, CHAPTER)?;
     let mut all: Vec<_> = marks.iter().map(s::parse_chapter_marker).map(|m| (m.after_seq, m.seq, m.title)).collect();
-    all.sort();
+    all.sort_by_key(|m| (m.0, m.1));
     let named = all.into_iter().map(|(after, seq, title)| {
         (
             after,
@@ -108,19 +107,22 @@ fn chapters(tx: &Tx<'_>, id: &str) -> s::Result<Vec<(i64, Chapter)>> {
     Ok(std::iter::once((0, Chapter::default())).chain(named).collect())
 }
 
+/// Virtual chapter zero precedes the first boundary. Equal boundaries use the last marker.
+pub(crate) fn chapter_index(chapters: &[(i64, Chapter)], seq: i64) -> usize {
+    chapters[1..].partition_point(|(after, _)| seq > *after)
+}
+
 pub fn outline(tx: &Tx<'_>, id: &str, ask: &Ask) -> s::Result<Outline> {
     let reader = Reader::of(tx, id)?;
     let mut chapters = chapters(tx, id)?;
     let query = ask.query.trim().to_lowercase();
-    let has = |body: &str| plain(body, usize::MAX).to_lowercase().contains(&query);
+    let has = |body: &str| plain_with(body, usize::MAX, &ask.reasoning).to_lowercase().contains(&query);
     let look = if query.is_empty() { s::Look::Nothing } else { s::Look::Body(&has) };
     let all = reader.entries(tx, id, look)?;
-    let (mut at, mut matched) = (0, 0);
+    let mut matched = 0;
     let (mut picked, mut more) = (vec![], false);
     for (number, e) in (1..).zip(&all) {
-        while chapters.get(at + 1).is_some_and(|(after, _)| e.seq > *after) {
-            at += 1;
-        }
+        let at = chapter_index(&chapters, e.seq);
         let chapter = &mut chapters[at].1;
         if chapter.entries == 0 {
             chapter.first = number;
@@ -142,7 +144,10 @@ pub fn outline(tx: &Tx<'_>, id: &str, ask: &Ask) -> s::Result<Outline> {
     let mut entries = vec![];
     for (number, seq) in picked {
         let e = s::winner(tx, id, seq)?;
-        let words = Some(plain(&e.body, WORDS)).filter(|w| !w.is_empty()).or(e.actor_name).unwrap_or_default();
+        let words = Some(plain_with(&e.body, WORDS, &ask.reasoning))
+            .filter(|w| !w.is_empty())
+            .or_else(|| e.actor_name.map(|name| plain_with(&name, WORDS, &ask.reasoning)))
+            .unwrap_or_default();
         entries.push(Entry {
             number,
             seq,
@@ -151,7 +156,7 @@ pub fn outline(tx: &Tx<'_>, id: &str, ask: &Ask) -> s::Result<Outline> {
         });
     }
     let mut chapters: Vec<_> = chapters.into_iter().map(|(_, chapter)| chapter).collect();
-    if chapters[0].entries == 0 {
+    if chapters.len() > 1 && chapters[0].entries == 0 {
         chapters.remove(0);
     }
     let next = entries.last().filter(|_| more).map(|e| e.seq);
@@ -178,6 +183,8 @@ pub struct Shot {
     pub channel: String,
     /// The chapter it was shown in.
     pub chapter: i64,
+    pub source_seq: Option<i64>,
+    pub source_chapter: Option<i64>,
 }
 pub struct Shots {
     pub shots: Vec<Shot>,
@@ -187,7 +194,7 @@ pub struct Shots {
 }
 
 /// Pictures that were sent or drawn, newest first. Those of one entry stay together.
-pub fn pictures(tx: &Tx<'_>, id: &str, before: Option<i64>, limit: usize) -> s::Result<Shots> {
+pub fn pictures(tx: &Tx<'_>, id: &str, before: Option<i64>, limit: usize, chapter_seq: Option<i64>) -> s::Result<Shots> {
     let reader = Reader::of(tx, id)?;
     let chapters = chapters(tx, id)?;
     let (mut shots, mut total, mut more) = (vec![], 0, false);
@@ -197,28 +204,56 @@ pub fn pictures(tx: &Tx<'_>, id: &str, before: Option<i64>, limit: usize) -> s::
         if !reader.sees(tx, e)? {
             continue;
         }
-        let e = s::winner(tx, id, e.seq)?;
-        let (found, anchor) = pictures_of(&e);
+        let (at_ms, metadata) = e.picture_metadata(tx)?;
+        let meta: serde_json::Value = serde_json::from_str(&metadata).unwrap_or_default();
+        let (found, source) = if e.channel == crate::media::ILLUSTRATIONS && e.kind == crate::media::ILLUSTRATION {
+            let Some(hash) = meta["blobSha256"].as_str() else { continue };
+            let source = if let Some(after) = meta.get("afterSeq") {
+                let Some(seq) = after.as_i64().or_else(|| after.as_str()?.parse().ok()).filter(|seq| *seq > 0 && *seq < e.seq) else {
+                    continue;
+                };
+                let Ok(index) = events.binary_search_by_key(&seq, |e| e.seq) else { continue };
+                let source = &events[index];
+                if s::BOOKKEEPING.contains(&source.kind.as_str()) || !reader.sees(tx, source)? {
+                    continue;
+                }
+                Some((seq, &source.channel))
+            } else {
+                None
+            };
+            (vec![hash.to_owned()], source)
+        } else {
+            if s::BOOKKEEPING.contains(&e.kind.as_str()) {
+                continue;
+            }
+            let hashes = meta["attachments"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|v| v.as_str().map(str::to_owned))
+                .collect();
+            (hashes, Some((e.seq, &e.channel)))
+        };
+        let chapter_of = |seq| chapters[chapter_index(&chapters, seq)].1.seq;
+        let source_seq = source.map(|(seq, _)| seq);
+        let source_chapter = source_seq.map(chapter_of);
+        if chapter_seq.is_some() && source_chapter != chapter_seq {
+            continue;
+        }
         total += found.len() as u32;
         if found.is_empty() || before.is_some_and(|before| e.seq >= before) {
             continue;
         }
         if shots.len() < limit {
-            let chapter = chapters.iter().rfind(|(after, _)| e.seq > *after).map_or(0, |(_, c)| c.seq);
-            // Illustrations live on the notice channel but inherit their source's blob grant.
-            let mut channel = &e.channel;
-            if let Some(index) = anchor.and_then(|seq| events.binary_search_by_key(&seq, |event| event.seq).ok()) {
-                let source = &events[index];
-                if reader.sees(tx, source)? {
-                    channel = &source.channel;
-                }
-            }
+            let channel = source.map_or(&e.channel, |(_, channel)| channel);
             shots.extend(found.into_iter().map(|sha256| Shot {
                 seq: e.seq,
-                at_ms: e.at_ms,
+                at_ms,
                 sha256,
                 channel: channel.clone(),
-                chapter,
+                chapter: chapter_of(e.seq),
+                source_seq,
+                source_chapter,
             }));
         } else {
             more = true;
@@ -227,20 +262,15 @@ pub fn pictures(tx: &Tx<'_>, id: &str, before: Option<i64>, limit: usize) -> s::
     let next = shots.last().filter(|_| more).map(|shot| shot.seq);
     Ok(Shots { shots, next, total })
 }
-fn pictures_of(e: &s::EventRecord) -> (Vec<String>, Option<i64>) {
-    let meta: serde_json::Value = serde_json::from_str(&e.meta_json).unwrap_or_default();
-    let text = |v: &serde_json::Value| v.as_str().map(str::to_owned);
-    if e.kind == crate::media::ILLUSTRATION {
-        let after = &meta["afterSeq"];
-        let anchor = after.as_i64().or_else(|| after.as_str()?.parse().ok());
-        return (text(&meta["blobSha256"]).into_iter().collect(), anchor);
-    }
-    (meta["attachments"].as_array().into_iter().flatten().filter_map(text).collect(), None)
-}
-
 /// The words of an entry without marks and cards. Phone tags stay, because the screen has words for them in its own language.
 pub fn plain(body: &str, most: usize) -> String {
-    let stripped = tavern::strip_variables(body);
+    plain_with(body, most, &Default::default())
+}
+fn plain_with(body: &str, most: usize, reasoning: &crate::app_settings::ReasoningSettingsV1) -> String {
+    let Some(clean) = crate::cards::without_hidden(body, reasoning) else {
+        return String::new();
+    };
+    let stripped = tavern::strip_variables(&clean);
     let mut out = String::new();
     let (mut length, mut rest) = (0, stripped.as_str());
     let mut gap = false;

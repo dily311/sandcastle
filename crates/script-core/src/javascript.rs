@@ -26,6 +26,8 @@ use std::{
 use tavern::VariableState;
 
 mod heap;
+#[cfg(feature = "heap-probe")]
+pub use heap::measure_thread_heap;
 mod source;
 
 #[cfg(test)]

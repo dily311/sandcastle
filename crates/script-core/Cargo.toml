@@ -15,3 +15,6 @@ sha2 = "0.10"
 specta = { version = "=2.0.0-rc.28", features = ["derive"], optional = true }
 thiserror = "2"
 uuid = "1"
+
+[features]
+heap-probe = []

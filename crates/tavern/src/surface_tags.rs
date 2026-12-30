@@ -2,6 +2,7 @@
 //! parse error, even if the stream ends in the middle of a tag.
 mod scene;
 pub use scene::*;
+use std::ops::Range;
 pub const MAX_EMBEDDED_DISPATCHES: usize = 8;
 pub const MAX_DISPATCH_BODY_BYTES: usize = 8 * 1024;
 pub const MAX_TAG_ATTR_BYTES: usize = 256;
@@ -18,6 +19,7 @@ pub struct SurfaceDispatch {
 #[derive(Clone, Default)]
 pub struct StreamingSurfaceFilter {
     clean: String,
+    uncapped: bool,
     dispatches: Vec<SurfaceDispatch>,
     prefix: String,
     seeded_prefix_len: usize,
@@ -81,7 +83,7 @@ impl StreamingSurfaceFilter {
 
     fn literal(&mut self, c: char) {
         if self.tag.is_none() {
-            if self.clean.len() + c.len_utf8() <= MAX_SCENE_BYTES {
+            if self.uncapped || self.clean.len() + c.len_utf8() <= MAX_SCENE_BYTES {
                 self.clean.push(c);
             }
         } else if !self.invalid {
@@ -189,9 +191,94 @@ pub fn extract_surface_tags(text: &str) -> (String, Vec<SurfaceDispatch>) {
     f.finish()
 }
 
+// In a seedless stream each input byte is emitted, held in the possible tag
+// prefix, or discarded. Track the first two together so a prefix spanning
+// reasoning blocks retains its original, possibly non-contiguous positions.
+struct MappedSurface {
+    filter: StreamingSurfaceFilter,
+    offsets: Vec<usize>,
+}
+
+impl MappedSurface {
+    fn new(len: usize) -> Self {
+        Self {
+            filter: StreamingSurfaceFilter {
+                uncapped: true,
+                ..Default::default()
+            },
+            offsets: Vec::with_capacity(len),
+        }
+    }
+
+    fn reset(&mut self) {
+        self.offsets.clear();
+        self.filter = StreamingSurfaceFilter {
+            uncapped: true,
+            ..Default::default()
+        };
+    }
+
+    fn push(&mut self, ch: &str, start: usize) {
+        self.offsets.extend(start..start + ch.len());
+        self.filter.push(ch);
+        self.offsets
+            .truncate(self.filter.clean.len() + self.filter.prefix.len());
+    }
+
+    fn finish(mut self, len: usize) -> (Vec<Range<usize>>, String, Vec<usize>) {
+        let (text, _) = self.filter.finish();
+        self.offsets.truncate(text.len());
+        let mut ranges = Vec::new();
+        let mut next = 0;
+        for &at in &self.offsets {
+            if at > next {
+                ranges.push(next..at);
+            }
+            next = at + 1;
+        }
+        if next < len {
+            ranges.push(next..len);
+        }
+        (ranges, text, self.offsets)
+    }
+}
+
+/// All bytes withheld by dispatch recognition, including malformed dispatches.
+pub fn private_dispatch_ranges(input: &str) -> Vec<Range<usize>> {
+    let mut surface = MappedSurface::new(input.len());
+    for (i, c) in input.char_indices() {
+        surface.push(&input[i..i + c.len_utf8()], i);
+    }
+    surface.finish(input.len()).0
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn dispatch_ranges_follow_stream_boundaries_and_unclosed_tags() {
+        let hidden = "<sMs to='x'>a<letter>b</letter>c</Sms>";
+        let input = format!("가{hidden}나<letter to='x'>unclosed");
+        let end = "가".len() + hidden.len();
+        assert_eq!(
+            private_dispatch_ranges(&input),
+            [3..end, end + 3..input.len()]
+        );
+        for (i, _) in input.char_indices() {
+            let mut f = StreamingSurfaceFilter::default();
+            f.push(&input[..i]);
+            f.push(&input[i..]);
+            assert_eq!(f.finish().0, "가나");
+        }
+        let long = format!(
+            "{}<sms>secret</sms>tail<sm",
+            "x".repeat(MAX_SCENE_BYTES + 1)
+        );
+        assert_eq!(
+            private_dispatch_ranges(&long),
+            vec![MAX_SCENE_BYTES + 1..long.len() - 7]
+        );
+    }
     #[test]
     fn every_boundary_is_private() {
         let input = "a<Sms to=\"y\">private</SMS>b<letter to='z'>private2</LeTTeR>c";

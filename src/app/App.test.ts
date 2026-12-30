@@ -2304,7 +2304,16 @@ describe("앱 뼈대", () => {
 		await fireEvent.click(ask.getByRole("button", { name: "장면 설명 받기" }));
 		await waitFor(() => expect(ask.getByRole("textbox")).toHaveValue("a lighthouse in fog, soft light"));
 		await fireEvent.click(ask.getByRole("button", { name: "그리기" }));
-		await waitFor(() => expect(draw).toHaveBeenCalledWith({ prompt: "a lighthouse in fog, soft light", storyId: "story-root", afterSeq: "1", expectedVisibilityEpoch: "1", expectedRestoreGeneration: "1" }));
+		await waitFor(() =>
+			expect(draw).toHaveBeenCalledWith({
+				requestId: expect.stringMatching(/.+/),
+				prompt: "a lighthouse in fog, soft light",
+				storyId: "story-root",
+				afterSeq: "1",
+				expectedVisibilityEpoch: "1",
+				expectedRestoreGeneration: "1",
+			}),
+		);
 	});
 
 	it("유틸 프롬프트를 새 창에서 고치고, 기본값으로 되돌린다", async () => {
@@ -3221,6 +3230,7 @@ describe("앱 뼈대", () => {
 			choose(new File([JSON.stringify(card)], "haru.json", { type: "application/json" }));
 			await bring(page);
 			expect(await page.findByRole("heading", { level: 2, name: "하루" })).toBeInTheDocument();
+			await fireEvent.click(page.getByRole("tab", { name: "첫 인사" }));
 			await fireEvent.click(page.getByRole("button", { name: "다음 인사" }));
 			expect(page.getByText("비가 오네.")).toBeInTheDocument();
 			await fireEvent.click(page.getByRole("button", { name: "이야기 시작" }));

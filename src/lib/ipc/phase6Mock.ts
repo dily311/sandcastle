@@ -79,6 +79,7 @@ type Phase6Commands = Pick<
 	| "syncListConflictsV1"
 	| "syncResolveConflictV1"
 	| "blobPutV1"
+	| "blobThumbnailV1"
 	| "blobGetV1"
 	| "blobListImagesV1"
 	| "blobDeleteV1"
@@ -544,6 +545,21 @@ export function createPhase6MockHandlers(
 			requireStoryReady();
 			if (!blobs.delete(sha256)) throw structuredClone(phase6Fixtures.errors.blobNotFound);
 			return null;
+		},
+
+		blobThumbnailV1: async input => {
+			requireStoryReady();
+			const sha256 = requireText(input.sha256, "sha256").toLowerCase();
+			const entry = blobs.get(sha256);
+			if (!entry) {
+				throw structuredClone(phase6Fixtures.errors.blobNotFound);
+			}
+			return {
+				sha256: entry.record.sha256,
+				mimeType: entry.record.mimeType,
+				byteLen: entry.record.byteLen,
+				dataB64: entry.dataB64,
+			};
 		},
 
 		blobGetV1: async input => {

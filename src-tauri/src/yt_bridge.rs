@@ -31,7 +31,10 @@ impl YtBridgeServer {
     pub async fn update(&self, settings: &AppSettingsService, patch: AppSettingsPatchV1) -> Result<AppSettingsV1> {
         let mut running = self.running.lock().await;
         let revoke = patch.music.as_ref().is_some_and(|m| !m.allow_youtube_embed);
-        let saved = settings.update(patch).map_err(|_| "APP_SETTINGS_IO_ERROR")?;
+        let saved = settings.update(patch).map_err(|e| match e {
+            crate::app_settings::AppSettingsError::EpubWriteInProgress => "EPUB_WRITE_IN_PROGRESS",
+            crate::app_settings::AppSettingsError::Io(_) => "APP_SETTINGS_IO_ERROR",
+        })?;
         if revoke {
             Self::stop(&mut running).await;
         }

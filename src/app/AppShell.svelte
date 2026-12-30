@@ -31,6 +31,7 @@
 		search: lazy(() => import("./SearchDialog.svelte")),
 		newStory: lazy(() => import("./NewStoryDialog.svelte")),
 		importing: lazy(() => import("./ImportDialog.svelte")),
+		epub: lazy(() => import("./side/EpubExportDialog.svelte")),
 	};
 
 	let { degraded, onDisconnect }: { degraded: boolean; onDisconnect?: () => Promise<void> | void } = $props();
@@ -45,6 +46,7 @@
 	);
 	$effect(() => {
 		if (story) app.visit(story.id);
+		app.collection.syncStory(story?.id ?? null);
 	});
 	/** While the theme of the app is being chosen, that one is worn. */
 	const theme = $derived(story && !app.notify?.disguiseMode && router.settings?.tab !== "theme" ? themeIdOf(story) : null);
@@ -142,6 +144,7 @@
 {#if app.searching !== null}<Lazy of={parts.search} props={{ storyId: app.searching || null, onclose: app.endSearch }} dialog />{/if}
 {#if app.imports.asked || app.imports.now || app.imports.report}<Lazy of={parts.importing} props={{}} dialog />{/if}
 {#if app.creating}<Lazy of={parts.newStory} props={{ onclose: app.endNewStory }} dialog />{/if}
+{#if app.collection.dialogOpen}<Lazy of={parts.epub} props={{}} dialog />{/if}
 <YouTubeDock />
 
 {#snippet left()}<LeftSidebar onclose={() => toggle("left")} />{/snippet}

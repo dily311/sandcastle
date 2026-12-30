@@ -170,6 +170,8 @@ pub struct OutlineV1 {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct StoryPictureV1 {
+    pub source_seq: Option<String>,
+    pub source_chapter_seq: Option<String>,
     pub seq: String,
     pub at_ms: String,
     pub sha256: String,

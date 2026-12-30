@@ -25,6 +25,64 @@ pub const INTERNAL_EVENT_META_KEYS: [&str; 11] = [
 ];
 const VARIABLES_CHANNEL: &str = "notice:variables";
 
+pub fn came_from_phone(story: &StoryRecord) -> bool {
+    serde_json::from_str::<Value>(&story.meta_json).is_ok_and(|meta| meta["fromDaily"] == true)
+}
+
+/// Outline visibility without loading an event body. A phone import limits
+/// private conversations to the story's cast, plus the reader themselves.
+pub fn reader_sees_event_fields(
+    persona: Option<&str>,
+    cast: Option<&[String]>,
+    channel: &str,
+    audience_ids: &[String],
+) -> bool {
+    channel == "scene"
+        || (channel.starts_with("notice:") && audience_ids.is_empty())
+        || persona.is_some_and(|viewer| {
+            audience_ids.iter().any(|id| id == viewer)
+                && audience_ids
+                    .iter()
+                    .all(|id| id == viewer || cast.is_none_or(|ids| ids.contains(id)))
+        })
+}
+
+#[test]
+fn outline_visibility_limits_phone_conversations() {
+    let cast = ["friend".to_string()];
+    let heard = ["me".to_string(), "friend".to_string()];
+    assert!(reader_sees_event_fields(None, None, "scene", &heard));
+    assert!(reader_sees_event_fields(
+        None,
+        Some(&[]),
+        "notice:illustrations",
+        &[]
+    ));
+    assert!(!reader_sees_event_fields(Some("me"), None, "dm:x", &[]));
+    for channel in ["notice:illustrations", "dm:x", "group:x", "letter:x"] {
+        assert!(reader_sees_event_fields(
+            Some("me"),
+            Some(&cast),
+            channel,
+            &heard
+        ));
+        assert!(reader_sees_event_fields(Some("me"), None, channel, &heard));
+        assert!(!reader_sees_event_fields(
+            Some("me"),
+            Some(&[]),
+            channel,
+            &heard
+        ));
+        assert!(!reader_sees_event_fields(
+            Some("other"),
+            None,
+            channel,
+            &heard
+        ));
+        assert!(!reader_sees_event_fields(None, None, channel, &heard));
+    }
+}
+
 /// What the caller last saw of who may see what. A change since then stops the call.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct VisibilityFence {

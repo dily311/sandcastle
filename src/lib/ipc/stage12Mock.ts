@@ -2,7 +2,6 @@ import type {
 	AppSettingsPatchV1_Deserialize,
 	AppSettingsV1_Serialize,
 	CharacterRoutineV1,
-	DeleteAnnotationInputV1,
 	DeleteRoutineInputV1,
 	EntityAssetsInputV1_Deserialize,
 	MarkThreadReadInputV1_Deserialize,
@@ -33,7 +32,6 @@ type Stage12Commands = Pick<
 	typeof commands,
 	| "surfaceGetEraV1"
 	| "surfaceMarkThreadReadV1"
-	| "readAnnotationDeleteV1"
 	| "scheduleListRoutinesV1"
 	| "scheduleDeleteRoutineV1"
 	| "scheduleDelayedReplyV1"
@@ -203,10 +201,6 @@ export function createStage12MockHandlers(requireStoryReady: () => void): Stage1
 				createdAtMs: now,
 				updatedAtMs: now,
 			};
-		},
-		readAnnotationDeleteV1: async (_input: DeleteAnnotationInputV1): Promise<null> => {
-			requireStoryReady();
-			return null;
 		},
 		scheduleListRoutinesV1: async (_storyId: string, _personId: string | null): Promise<CharacterRoutineV1[]> => {
 			requireStoryReady();

@@ -41,6 +41,7 @@ pub fn migrations() -> Vec<story_core::SchemaMigration> {
         USER_SCRIPTS_MIGRATION,
         LAN_PEER_SYNC_MIGRATION,
         DELETED_BLOBS_MIGRATION,
+        PENDING_IMAGE_RESULTS_MIGRATION,
     ]
 }
 pub fn open_db(dir: &std::path::Path) -> Result<story_core::StoryDbActor> {

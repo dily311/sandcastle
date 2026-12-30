@@ -853,12 +853,17 @@ fn show_os_notification(app: &AppHandle, cfg: &NotifySettingsV1, resolved: &Reso
 /// without admin privileges and with a customizable DisplayName (including Disguise Mode).
 #[cfg(target_os = "windows")]
 pub(crate) fn ensure_windows_aumid(aumid: &str, display_name: &str) -> bool {
+    register_aumid(windows::Win32::System::Registry::HKEY_CURRENT_USER, aumid, display_name)
+}
+
+#[cfg(target_os = "windows")]
+fn register_aumid(root: windows::Win32::System::Registry::HKEY, aumid: &str, display_name: &str) -> bool {
     use std::{
         collections::HashMap,
         sync::{Mutex, OnceLock},
     };
     use windows::core::PCWSTR;
-    use windows::Win32::System::Registry::{RegCloseKey, RegCreateKeyW, RegSetValueExW, HKEY, HKEY_CURRENT_USER, REG_DWORD, REG_SZ};
+    use windows::Win32::System::Registry::{RegCloseKey, RegCreateKeyW, RegSetValueExW, HKEY, REG_DWORD, REG_SZ};
 
     static CACHE: OnceLock<Mutex<HashMap<String, String>>> = OnceLock::new();
     let cache = CACHE.get_or_init(|| Mutex::new(HashMap::new()));
@@ -874,7 +879,7 @@ pub(crate) fn ensure_windows_aumid(aumid: &str, display_name: &str) -> bool {
         .collect();
     let mut hkey = HKEY::default();
     // SAFETY: subkey is NUL-terminated UTF-16 and hkey is a valid stack pointer.
-    let ok = unsafe { RegCreateKeyW(HKEY_CURRENT_USER, PCWSTR(subkey.as_ptr()), &mut hkey).is_ok() };
+    let ok = unsafe { RegCreateKeyW(root, PCWSTR(subkey.as_ptr()), &mut hkey).is_ok() };
     if !ok {
         return false;
     }
@@ -1121,9 +1126,39 @@ mod tests {
     #[cfg(target_os = "windows")]
     #[test]
     fn windows_disguise_aumid_registers_and_updates_display_name() {
-        let aumid = "com.dilly311.sandcastle.v3.disguise";
-        assert!(ensure_windows_aumid(aumid, "새 알림"));
-        assert!(ensure_windows_aumid(aumid, "업무 메모 알림"));
+        use windows::core::{w, HSTRING};
+        use windows::Win32::System::Registry::*;
+
+        // Exercise real Windows registry writes without changing the installed app's name.
+        let dir = tempfile::tempdir().unwrap();
+        let hive = HSTRING::from(dir.path().join("toast.dat").as_path());
+        let mut root = HKEY::default();
+        // SAFETY: root is initialized by Windows, scoped to this test and closed below.
+        unsafe { RegLoadAppKeyW(&hive, &mut root, KEY_ALL_ACCESS.0, REG_PROCESS_APPKEY, None).ok().unwrap() };
+        let id = "com.dilly311.sandcastle.v3.disguise.test";
+        let key = HSTRING::from(format!(r"Software\Classes\AppUserModelId\{id}"));
+        for name in ["새 알림", "업무 메모 알림"] {
+            assert!(register_aumid(root, id, name));
+            let mut value = [0u16; 64];
+            let mut size = std::mem::size_of_val(&value) as u32;
+            // SAFETY: value is writable for size bytes and the strings are NUL-terminated.
+            unsafe {
+                RegGetValueW(
+                    root,
+                    &key,
+                    w!("DisplayName"),
+                    RRF_RT_REG_SZ,
+                    None,
+                    Some(value.as_mut_ptr().cast()),
+                    Some(&mut size),
+                )
+                .ok()
+                .unwrap();
+            }
+            assert_eq!(String::from_utf16(&value[..size as usize / 2 - 1]).unwrap(), name);
+        }
+        // SAFETY: this is the only close of the private hive handle.
+        unsafe { RegCloseKey(root).ok().unwrap() };
     }
 
     #[cfg(target_os = "windows")]

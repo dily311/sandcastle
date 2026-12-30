@@ -29,6 +29,7 @@ import { createImports } from "./imports.svelte";
 import { createOutreach } from "./outreach.svelte";
 import { createPictures } from "./pictures";
 import { createMarks } from "./marks.svelte";
+import { createCollection } from "./side/collection.svelte";
 import { createProviders } from "./providers.svelte";
 import { createRouter } from "./router.svelte";
 import { lookFrom, wearLook } from "./side/look";
@@ -133,6 +134,12 @@ export function createApp(transport: TaskTransport) {
 	/** What a draft was before something else wrote over it, by the room it belongs to. */
 	const replaced = new SvelteMap<string, Draft>();
 	const fence = (): Fence => ({ expectedVisibilityEpoch: visibilityEpoch, expectedRestoreGeneration: restoreGeneration });
+	const marks = createMarks(commands, fence, () => ({ namespace: getStorageNamespace(), personaEpoch }));
+	const collection = createCollection(transport, {
+		fence,
+		personaEpoch: () => personaEpoch,
+		story: id => stories.find(s => s.id === id),
+	});
 	/** For calls that cannot go without knowing what was seen. */
 	function sealed() {
 		if (visibilityEpoch === null || restoreGeneration === null) throw new Error("STALE_VISIBILITY_EPOCH");
@@ -143,6 +150,8 @@ export function createApp(transport: TaskTransport) {
 		personaEpoch++;
 		writes.invalidate();
 		pictures.forget();
+		marks.turnOver();
+		collection.turnOver();
 		speech.forget();
 		music.onTurnOver();
 		storyDatabase = null;
@@ -412,7 +421,8 @@ export function createApp(transport: TaskTransport) {
 		providers,
 		pictures,
 		library,
-		marks: createMarks(commands, fence),
+		marks,
+		collection,
 		speech,
 		music,
 		game,

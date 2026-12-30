@@ -39,7 +39,8 @@
 		{ label: t("menu.branch"), icon: "branch", run: () => app.split(story.id, "branch") },
 		...(parent ? [{ label: t("menu.toParent"), icon: "back" as const, run: () => router.go({ page: "story", id: parent.id }) }] : []),
 		...(story.personaId && app.castOf(story.id).length ? [{ label: t("tell.title"), icon: "phone" as const, separated: true, run: () => void (asking = "tell") }] : []),
-		{ label: t("menu.export"), icon: "download", separated: true, run: () => (asking = "export") },
+		{ label: t("collection.exportBook"), icon: "book", separated: true, run: () => app.collection.openEpub(story) },
+		{ label: t("menu.export"), icon: "download", run: () => (asking = "export") },
 		{ label: t("stories.delete"), icon: "trash", danger: true, run: () => (asking = "delete") },
 	]);
 	export const items = () => all;

@@ -107,6 +107,118 @@ pub fn active_cards(tx: &Tx<'_>, story: &str) -> s::Result<Vec<StoryCard>> {
     Ok(active(tx, story)?.into_iter().map(|a| a.card).collect())
 }
 
+/// Independently scan every delimiter on the original bytes. In particular a recall
+/// span cannot advance the note scanner past the opening of a crossing note.
+fn mark_hidden(text: &str, pairs: &[(&str, &str)], mask: &mut [bool]) {
+    for range in tavern::native_hidden_ranges(text) {
+        mask[range].fill(true);
+    }
+    let lower = text.to_ascii_lowercase();
+    for tag in ["note", "recall", "updatevar", "bgm", "script", "style", "sms", "letter", "think"] {
+        let open = format!("<{tag}");
+        let close = format!("</{tag}");
+        let mut cursor = 0;
+        while let Some(pos) = lower[cursor..].find(&open) {
+            let start = cursor + pos;
+            cursor = start + open.len();
+            if lower
+                .as_bytes()
+                .get(cursor)
+                .is_some_and(|b| !b.is_ascii_whitespace() && !matches!(b, b'>' | b'/'))
+            {
+                continue;
+            }
+            let Some(end) = lower[cursor..].find('>') else {
+                mask[start..].fill(true);
+                break;
+            };
+            let single = lower[cursor..cursor + end].trim_end().ends_with('/');
+            cursor += end + 1;
+            if !single {
+                let end = lower[cursor..]
+                    .match_indices(&close)
+                    .map(|(p, _)| cursor + p + close.len())
+                    .find(|&p| lower.as_bytes().get(p).is_some_and(|b| *b == b'>' || b.is_ascii_whitespace()));
+                cursor = end.and_then(|p| lower[p..].find('>').map(|n| p + n + 1)).unwrap_or(text.len());
+            }
+            mask[start..cursor].fill(true);
+        }
+    }
+    for (open, close) in std::iter::once(("{{", "}}")).chain(pairs.iter().copied()) {
+        let mut at = 0;
+        while let Some(pos) = text[at..].find(open) {
+            let start = at + pos;
+            at = start + open.len();
+            at = text[at..].find(close).map_or(text.len(), |p| at + p + close.len());
+            mask[start..at].fill(true);
+        }
+    }
+}
+
+/// None means the work budget was exhausted. An empty visible string is still Some.
+pub(crate) fn without_hidden(body: &str, settings: &crate::app_settings::ReasoningSettingsV1) -> Option<String> {
+    use tavern::surface_tags::{private_dispatch_ranges, private_scene_ranges};
+    let mut pairs = settings
+        .formats
+        .values()
+        .filter(|p| !p.open.is_empty() && !p.close.is_empty())
+        .map(|p| (p.open.as_str(), p.close.as_str()))
+        .collect::<Vec<_>>();
+    pairs.sort_unstable();
+    pairs.dedup();
+    if pairs.len() > 32 || body.len() > 2 * 1024 * 1024 {
+        return None;
+    }
+    let mut budget = 32usize * 1024 * 1024;
+    let mut cur = body.to_owned();
+    for _ in 0..8 {
+        budget = budget.checked_sub(cur.len())?;
+        // Charge all independent passes before doing any expensive mapping.
+        let scans = 11 + pairs.len();
+        budget = budget.checked_sub(cur.len() * (scans + 1 + pairs.len()))?;
+        let mut mask = vec![false; cur.len()];
+        let dispatch = private_dispatch_ranges(&cur);
+        for r in dispatch {
+            mask[r].fill(true);
+        }
+        mark_hidden(&cur, &pairs, &mut mask);
+        let mut seen = HashMap::new();
+        for (open, close) in std::iter::once(("", "")).chain(pairs.iter().copied()) {
+            if !cur.contains('<') && open.is_empty() {
+                continue;
+            }
+            let (removed, text, map) = private_scene_ranges(&cur, open, close);
+            for r in removed {
+                mask[r].fill(true);
+            }
+            if text == cur {
+                continue;
+            }
+            // Identical text may have different source offsets.
+            let hash = crate::media::sha(&[&text]);
+            if let std::collections::hash_map::Entry::Vacant(entry) = seen.entry(hash.clone()) {
+                budget = budget.checked_sub(text.len() * scans)?;
+                let mut hidden = vec![false; text.len()];
+                mark_hidden(&text, &pairs, &mut hidden);
+                entry.insert(hidden);
+            }
+            for (&removed, index) in seen[&hash].iter().zip(map) {
+                mask[index] |= removed;
+            }
+        }
+        if !mask.contains(&true) {
+            return Some(cur);
+        }
+        let mut i = 0;
+        cur.retain(|c| {
+            let keep = !mask[i];
+            i += c.len_utf8();
+            keep
+        });
+    }
+    None
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -4,6 +4,8 @@ pub mod cards_commands;
 pub mod cards_contract;
 pub mod contract;
 pub mod convert;
+pub mod epub_commands;
+pub mod epub_contract;
 pub mod extras_commands;
 pub mod extras_contract;
 pub mod game_commands;
@@ -55,6 +57,8 @@ pub use archive_contract::*;
 pub use cards_commands::*;
 pub use cards_contract::*;
 pub use contract::*;
+pub use epub_commands::*;
+pub use epub_contract::*;
 pub use extras_commands::*;
 pub use extras_contract::*;
 pub use game_commands::*;
@@ -98,7 +102,7 @@ macro_rules! register_commands {
         pub fn specta_builder() -> Builder<tauri::Wry> {
             Builder::<tauri::Wry>::new()
                 .commands(collect_commands![$($cmd),*])
-                .events(collect_events![TaskEventV1, ArchiveProgressV1, MusicYtStateEventV1])
+                .events(collect_events![TaskEventV1, ArchiveProgressV1, MusicYtStateEventV1, EpubProgressV1])
                 .typ::<MusicStreamFailureV1>()
                 .typ::<GenerateOutcomePayloadV1>()
                 .typ::<GenerateActionOutcomePayloadV1>()

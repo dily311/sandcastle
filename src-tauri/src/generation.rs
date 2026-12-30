@@ -90,7 +90,7 @@ pub async fn guard_transition(store: &StoryStore, mgr: &TaskManager, id: &str) -
 }
 async fn reconcile(db: &s::StoryDbActor, attempt: &str, dispatch: Option<DispatchState>) -> s::Result<()> {
     let key = format!("attempt:{attempt}");
-    db.execute_control_write(move |tx| {
+    db.execute_control_write_with_class(s::WriteClass::BillingSettlement, move |tx| {
         BudgetLedger::reconcile_if_reserved(tx, &key, dispatch == Some(DispatchState::NotDispatched), Utc::now()).map_err(provider_error)?;
         Ok(())
     })
@@ -141,6 +141,7 @@ pub async fn initialize(mgr: &Arc<TaskManager>, store: &StoryStore) -> s::Result
         let state = mgr.lookup_attempt_dispatch_state(&attempt).await.map_err(|e| Domain(e.code()))?;
         reconcile(db, &attempt, state).await?;
     }
+    crate::media::reconcile_in_flight_on_startup(store).await?;
     mgr.register_completion_observer(Arc::new(BudgetReconciliationObserver {
         mgr: Arc::downgrade(mgr),
         store: store.clone(),
@@ -392,6 +393,7 @@ pub async fn catalog(store: &StoryStore, id: String) -> s::Result<(p::ProviderPr
     Ok((profile, models))
 }
 struct GenerationSnapshot {
+    android_write_gate: crate::story_store::AndroidWriteGate,
     recall: prompt::Recall,
     notes_enabled: bool,
     viewers: Vec<String>,
@@ -458,10 +460,7 @@ fn memories(tx: &Tx<'_>, spec: &GenerateTaskSpecV1, viewers: &[String]) -> s::Re
     let bytes = serde_json::to_vec(&value).map_err(|_| s::INVALID)?;
     Ok((snapshot, Sha256::digest(bytes).into()))
 }
-/// A story that began on the everyday phone brought the talks with everyone else along.
-pub(crate) fn came_from_phone(story: &s::StoryRecord) -> bool {
-    serde_json::from_str::<serde_json::Value>(&story.meta_json).is_ok_and(|meta| meta["fromDaily"] == true)
-}
+use s::came_from_phone;
 fn destination(tx: &Tx<'_>, spec: &GenerateTaskSpecV1) -> s::Result<Vec<String>> {
     let mut ids = spec.audience_ids.clone();
     ids.extend(spec.speaker_ids.clone());
@@ -503,7 +502,9 @@ impl GenerationSnapshot {
             return Ok((Some("story_deleted"), self.latest_channel_seq));
         };
         let seq = s::latest_channel_seq(tx, id, &self.spec.channel)?;
-        let reason = if prompt::library_fingerprint(tx, &self.spec)? != self.library_fingerprint {
+        let reason = if self.android_write_gate.is_active() {
+            Some("epub_write_in_progress")
+        } else if prompt::library_fingerprint(tx, &self.spec)? != self.library_fingerprint {
             Some("library_changed")
         } else if meta.cache_epoch != self.diag.epoch {
             Some("cache_epoch_changed")
@@ -757,8 +758,10 @@ impl GenerateTaskExecutor {
                 } else {
                     "unresolved"
                 };
-                db.execute_control_write(move |tx| BudgetLedger::finish(tx, &key, status, None, Utc::now()).map_err(provider_error))
-                    .await?;
+                db.execute_control_write_with_class(s::WriteClass::BillingSettlement, move |tx| {
+                    BudgetLedger::finish(tx, &key, status, None, Utc::now()).map_err(provider_error)
+                })
+                .await?;
                 return Err(provider_error(err.error));
             }
         };
@@ -784,14 +787,14 @@ impl GenerateTaskExecutor {
         let _guard = store.coordinator.lock(&task.id).await;
         if ctx.is_cancelled() {
             let status = if usage.is_some() { "settled" } else { "unresolved" };
-            db.execute_control_write(move |tx| {
+            db.execute_control_write_with_class(s::WriteClass::BillingSettlement, move |tx| {
                 BudgetLedger::finish_with_usage(tx, &key, status, usage.map(|_| amount), usage.as_ref(), Utc::now()).map_err(provider_error)
             })
             .await?;
             return Ok(ExecutorOutcome::Cancelled);
         }
         if unanswered {
-            db.execute_control_write(move |tx| {
+            db.execute_control_write_with_class(s::WriteClass::BillingSettlement, move |tx| {
                 BudgetLedger::finish_with_usage(tx, &key, "settled", Some(amount), usage.as_ref(), Utc::now()).map_err(provider_error)
             })
             .await?;
@@ -812,7 +815,9 @@ impl GenerateTaskExecutor {
         let auto_channel = snapshot.spec.channel.clone();
         let hook = store.hook.clone();
         let (result, committed) = db
-            .execute_control_write(move |tx| snapshot.commit(tx, completion, scripts, hook.as_ref()))
+            .execute_control_write_with_class(s::WriteClass::BillingSettlement, move |tx| {
+                snapshot.commit(tx, completion, scripts, hook.as_ref())
+            })
             .await?
             .ok_or(Domain(UNANSWERED))?;
         ctx.hit_failpoint("after_generation_receipt");

@@ -5,7 +5,7 @@ use std::{
     path::{Path, PathBuf},
     sync::{
         mpsc::{self, TrySendError},
-        Arc, Mutex,
+        Arc, Mutex, OnceLock,
     },
     thread,
     time::Duration,
@@ -203,6 +203,16 @@ pub struct StoryCommit {
     pub restore_changed: bool,
 }
 type Observer = Arc<dyn Fn(StoryCommit) + Send + Sync>;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum WriteClass {
+    #[default]
+    Standard,
+    /// Local payment bookkeeping only, never attaching results to a story.
+    BillingSettlement,
+}
+
+pub type WriteGate = Arc<dyn Fn(WriteClass) -> Result<()> + Send + Sync>;
 fn stamp(db: &Connection) -> Option<(i64, i64)> {
     db.query_row(
         "SELECT visibility_epoch,restore_generation FROM local_visibility_state,story_meta
@@ -212,8 +222,59 @@ fn stamp(db: &Connection) -> Option<(i64, i64)> {
     )
     .ok()
 }
+/// Connection-local counters follow SQLite savepoints, cascades and rollback.
+/// They cover sync/restore and nested mutations without duplicating hooks at call sites.
+struct ChangeEpochs {
+    grants: Arc<std::sync::atomic::AtomicU64>,
+    drafts: Arc<std::sync::atomic::AtomicU64>,
+    installed: OnceLock<()>,
+}
+
+impl ChangeEpochs {
+    fn prepare(&self, db: &mut Connection) -> Result<()> {
+        if self.installed.get().is_some() {
+            return Ok(());
+        }
+        let tx = db.transaction()?;
+        tx.execute_batch(
+            "CREATE TEMP TABLE change_epochs(grants INTEGER, drafts INTEGER);
+                          INSERT INTO change_epochs VALUES(0,0);",
+        )?;
+        for (table, field) in [
+            ("blob_visibility", "grants"),
+            ("held_drafts", "drafts"),
+            ("generation_receipts", "drafts"),
+        ] {
+            for op in ["INSERT", "UPDATE", "DELETE"] {
+                let when = match (table, op) {
+                    ("generation_receipts", "INSERT") => "WHEN NEW.outcome_kind='draft'",
+                    ("generation_receipts", "DELETE") => "WHEN OLD.outcome_kind='draft'",
+                    ("generation_receipts", _) => {
+                        "WHEN OLD.outcome_kind='draft' OR NEW.outcome_kind='draft'"
+                    }
+                    _ => "",
+                };
+                tx.execute_batch(&format!(
+                    "CREATE TEMP TRIGGER track_{table}_{op} AFTER {op} ON main.{table} {when}
+                    BEGIN UPDATE change_epochs SET {field}={field}+1; END;"
+                ))?;
+            }
+        }
+        tx.commit()?;
+        let _ = self.installed.set(());
+        Ok(())
+    }
+    fn publish(&self, (grants, drafts): (i64, i64)) {
+        use std::sync::atomic::Ordering;
+        self.grants.fetch_max(grants as u64, Ordering::SeqCst);
+        self.drafts.fetch_max(drafts as u64, Ordering::SeqCst);
+    }
+}
+
 struct Actor {
-    observer: std::sync::OnceLock<Observer>,
+    epochs: OnceLock<Arc<ChangeEpochs>>,
+    observer: OnceLock<Observer>,
+    write_gate: Arc<OnceLock<WriteGate>>,
     // Serializes admission with closing the queue. SQLite never runs under this lock.
     jobs: Mutex<Option<mpsc::SyncSender<Job>>>,
     control: mpsc::Sender<Control>,
@@ -233,6 +294,30 @@ impl Drop for Actor {
 #[derive(Clone)]
 pub struct StoryDbActor(Arc<Actor>, Option<Arc<dyn Send + Sync>>);
 impl StoryDbActor {
+    /// Install before admitting writes, on a database with migration 0019 or later.
+    pub fn track_change_epochs(
+        &self,
+        grants: Arc<std::sync::atomic::AtomicU64>,
+        drafts: Arc<std::sync::atomic::AtomicU64>,
+    ) -> Result<()> {
+        self.0
+            .epochs
+            .set(Arc::new(ChangeEpochs {
+                grants,
+                drafts,
+                installed: OnceLock::new(),
+            }))
+            .map_err(|_| Error::Configuration)
+    }
+
+    /// Shared by every handle. Accepted jobs consult the gate on the DB thread.
+    pub fn install_write_gate(&self, gate: WriteGate) -> Result<()> {
+        self.0
+            .write_gate
+            .set(gate)
+            .map_err(|_| Error::Configuration)
+    }
+
     /// Install once on the shared actor, including guarded and control writes.
     pub fn observe_commits(&self, observer: impl Fn(StoryCommit) + Send + Sync + 'static) {
         let _ = self.0.observer.set(Arc::new(observer));
@@ -301,7 +386,9 @@ impl StoryDbActor {
         opened.recv().map_err(|_| Error::ActorLost)??;
         Ok(Self(
             Arc::new(Actor {
+                epochs: Default::default(),
                 observer: Default::default(),
+                write_gate: Default::default(),
                 jobs: Mutex::new(Some(jobs)),
                 control,
                 thread: handle.thread().clone(),
@@ -312,10 +399,12 @@ impl StoryDbActor {
     async fn execute<R: Send + 'static>(
         &self,
         priority: bool,
-        behavior: TransactionBehavior,
+        class: Option<WriteClass>,
         f: impl FnOnce(&Transaction<'_>) -> Result<R> + Send + 'static,
     ) -> Result<R> {
-        self.transaction(priority, behavior, f, |_| {}).await
+        self.transaction(priority, class, f, |_| {})
+            .await
+            .map(|(out, ())| out)
     }
     pub fn with_guard(&self, guard: Arc<dyn Send + Sync>) -> Self {
         Self(self.0.clone(), Some(guard))
@@ -325,29 +414,83 @@ impl StoryDbActor {
         tx_fn: impl FnOnce(&Transaction<'_>) -> Result<R> + Send + 'static,
         post_commit_fn: impl FnOnce(&R) + Send + 'static,
     ) -> Result<R> {
-        self.transaction(true, TransactionBehavior::Immediate, tx_fn, post_commit_fn)
+        self.execute_control_write_with_post_commit_result(tx_fn, post_commit_fn)
+            .await
+            .map(|(out, ())| out)
+    }
+    /// The actor owns both closures through commit, even if the caller cancels.
+    /// A failure returned as P cannot roll back the committed transaction.
+    pub async fn execute_control_write_with_post_commit_result<R, P, F, A>(
+        &self,
+        tx_fn: F,
+        post_commit_fn: A,
+    ) -> Result<(R, P)>
+    where
+        R: Send + 'static,
+        P: Send + 'static,
+        F: FnOnce(&Transaction<'_>) -> Result<R> + Send + 'static,
+        A: FnOnce(&R) -> P + Send + 'static,
+    {
+        self.transaction(true, Some(WriteClass::Standard), tx_fn, post_commit_fn)
             .await
     }
-    async fn transaction<R: Send + 'static>(
+
+    async fn transaction<R: Send + 'static, P: Send + 'static>(
         &self,
         priority: bool,
-        behavior: TransactionBehavior,
+        class: Option<WriteClass>,
         f: impl FnOnce(&Transaction<'_>) -> Result<R> + Send + 'static,
-        after: impl FnOnce(&R) + Send + 'static,
-    ) -> Result<R> {
+        after: impl FnOnce(&R) -> P + Send + 'static,
+    ) -> Result<(R, P)> {
+        let epochs = class.and_then(|_| self.0.epochs.get().cloned());
         let observer = self.0.observer.get().cloned();
+        let gate = self.0.write_gate.clone();
         self.submit(priority, move |db| {
+            let behavior = if let Some(class) = class {
+                if let Some(check) = gate.get() {
+                    check(class)?;
+                }
+                TransactionBehavior::Immediate
+            } else {
+                TransactionBehavior::Deferred
+            };
+            if let Some(e) = &epochs {
+                e.prepare(db)?;
+            }
             let changes = db.total_changes();
-            let before = if observer.is_some() && matches!(behavior, TransactionBehavior::Immediate)
-            {
+            let before = if observer.is_some() && class.is_some() {
                 stamp(db)
             } else {
                 None
             };
-            let tx = db.transaction_with_behavior(behavior)?;
-            let out = f(&tx)?;
-            tx.commit()?;
-            after(&out);
+            // Deferred transactions alone still permit writes. Prevent reads
+            // bypassing an installed gate and restore the connection on error.
+            let readonly = class.is_none() && gate.get().is_some();
+            if readonly {
+                db.pragma_update(None, "query_only", true)?;
+            }
+            let result = (|| -> Result<R> {
+                let tx = db.transaction_with_behavior(behavior)?;
+                let out = f(&tx)?;
+                let counters = if let Some(e) = epochs {
+                    let values = tx
+                        .prepare_cached("SELECT grants,drafts FROM temp.change_epochs")?
+                        .query_row([], |r| Ok((r.get(0)?, r.get(1)?)))?;
+                    Some((e, values))
+                } else {
+                    None
+                };
+                tx.commit()?;
+                if let Some((e, values)) = counters {
+                    e.publish(values);
+                }
+                Ok(out)
+            })();
+            if readonly {
+                db.pragma_update(None, "query_only", false)?;
+            }
+            let out = result?;
+            let post = after(&out);
             if db.total_changes() != changes {
                 if let (
                     Some(observer),
@@ -363,12 +506,16 @@ impl StoryDbActor {
                     });
                 }
             }
-            Ok(out)
+            Ok((out, post))
         })
         .await
     }
     pub async fn vacuum_into(&self, dest: PathBuf) -> Result<()> {
+        let gate = self.0.write_gate.clone();
         self.submit(true, move |db| {
+            if let Some(check) = gate.get() {
+                check(WriteClass::Standard)?;
+            }
             let parent = dest.parent().ok_or(Error::Configuration)?;
             if !db.is_autocommit() || dest.try_exists()? {
                 return Err(Error::Configuration);
@@ -432,25 +579,40 @@ impl StoryDbActor {
         &self,
         f: impl FnOnce(&Transaction<'_>) -> Result<R> + Send + 'static,
     ) -> Result<R> {
-        self.execute(false, TransactionBehavior::Deferred, f).await
+        self.execute(false, None, f).await
     }
     pub async fn execute_write<R: Send + 'static>(
         &self,
         f: impl FnOnce(&Transaction<'_>) -> Result<R> + Send + 'static,
     ) -> Result<R> {
-        self.execute(false, TransactionBehavior::Immediate, f).await
+        self.execute_write_with_class(WriteClass::Standard, f).await
+    }
+    pub async fn execute_write_with_class<R: Send + 'static>(
+        &self,
+        class: WriteClass,
+        f: impl FnOnce(&Transaction<'_>) -> Result<R> + Send + 'static,
+    ) -> Result<R> {
+        self.execute(false, Some(class), f).await
     }
     pub async fn execute_control_read<R: Send + 'static>(
         &self,
         f: impl FnOnce(&Transaction<'_>) -> Result<R> + Send + 'static,
     ) -> Result<R> {
-        self.execute(true, TransactionBehavior::Deferred, f).await
+        self.execute(true, None, f).await
     }
     pub async fn execute_control_write<R: Send + 'static>(
         &self,
         f: impl FnOnce(&Transaction<'_>) -> Result<R> + Send + 'static,
     ) -> Result<R> {
-        self.execute(true, TransactionBehavior::Immediate, f).await
+        self.execute_control_write_with_class(WriteClass::Standard, f)
+            .await
+    }
+    pub async fn execute_control_write_with_class<R: Send + 'static>(
+        &self,
+        class: WriteClass,
+        f: impl FnOnce(&Transaction<'_>) -> Result<R> + Send + 'static,
+    ) -> Result<R> {
+        self.execute(true, Some(class), f).await
     }
     pub fn begin_close(&self) -> Option<oneshot::Receiver<bool>> {
         let mut jobs = self.0.jobs.lock().ok()?;

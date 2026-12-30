@@ -35,6 +35,7 @@ export interface TaskTransport {
 	events: {
 		taskEvent: Pick<typeof events.taskEvent, "listen">;
 		archiveProgressV1?: Pick<typeof events.archiveProgressV1, "listen">;
+		epubProgressV1?: Pick<typeof events.epubProgressV1, "listen">;
 		/** The native YouTube player of this device. */
 		musicYtState?: Pick<typeof events.musicYtState, "listen">;
 		storyEvent?: { listen: (cb: (event: { payload: RemoteStoryEvent }) => void) => Promise<() => void> };

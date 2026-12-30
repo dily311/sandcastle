@@ -11,6 +11,8 @@ use std::{
     time::{Duration, SystemTime},
 };
 use story_core::StoryCoreError::{self, Domain};
+mod epub;
+pub use epub::*;
 mod transfer;
 pub use transfer::*;
 #[cfg(unix)]
@@ -25,7 +27,56 @@ use windows::Dir;
 pub const MAX_STREAMING_BACKUP_FILE_BYTES: u64 = 64 * 1024 * 1024 * 1024;
 const UNSAFE: StoryCoreError = Domain("SYNC_UNSAFE_PATH");
 const NOT_FOUND: StoryCoreError = Domain("SYNC_TARGET_NOT_FOUND");
-pub(crate) struct Directory(Dir);
+pub struct Directory(Dir);
+
+#[derive(Debug, thiserror::Error)]
+pub enum ConfinedReadError {
+    #[error("Missing file or directory")]
+    NotFound,
+    #[error("Access denied")]
+    PermissionDenied,
+    #[error("Read failed")]
+    IoFailure(#[source] io::Error),
+    #[error("Unsafe path")]
+    UnsafePath,
+    #[error("File exceeds size limit")]
+    SizeExceeded,
+    #[error("File length differs from registration")]
+    LengthMismatch,
+}
+
+impl From<io::Error> for ConfinedReadError {
+    fn from(e: io::Error) -> Self {
+        match e.kind() {
+            io::ErrorKind::NotFound => Self::NotFound,
+            io::ErrorKind::PermissionDenied => Self::PermissionDenied,
+            _ => Self::IoFailure(e),
+        }
+    }
+}
+
+impl From<StoryCoreError> for ConfinedReadError {
+    fn from(e: StoryCoreError) -> Self {
+        match e {
+            StoryCoreError::Io(e) => e.into(),
+            Domain("SYNC_UNSAFE_PATH") => Self::UnsafePath,
+            other => Self::IoFailure(io::Error::other(other)),
+        }
+    }
+}
+
+type ReadResult<T> = std::result::Result<T, ConfinedReadError>;
+
+// Preserve the legacy directory API's public error codes.
+fn directory_error(e: StoryCoreError) -> StoryCoreError {
+    match e {
+        StoryCoreError::Io(e) if e.kind() == io::ErrorKind::NotFound => NOT_FOUND,
+        #[cfg(windows)]
+        _ => UNSAFE,
+        #[cfg(unix)]
+        other => other,
+    }
+}
 
 pub(super) enum PublishOutcome {
     Published,
@@ -101,6 +152,49 @@ impl ExternalDir {
 }
 
 impl Directory {
+    pub fn open_readonly_with_cause(path: &Path) -> ReadResult<Self> {
+        Ok(Self(Dir::root_readonly(path)?))
+    }
+
+    pub fn child_readonly_with_cause(&self, name: &str) -> ReadResult<Self> {
+        leaf(name)?;
+        Ok(Self(self.0.child_readonly(name)?))
+    }
+
+    pub fn read_exact_with_cause(
+        &self,
+        name: &str,
+        expected_len: u64,
+        max_len: u64,
+    ) -> ReadResult<Vec<u8>> {
+        leaf(name)?;
+        let mut file = self.0.file(name)?;
+        let check = |len| {
+            if len > max_len || expected_len > max_len {
+                Err(ConfinedReadError::SizeExceeded)
+            } else if len != expected_len {
+                Err(ConfinedReadError::LengthMismatch)
+            } else {
+                Ok(())
+            }
+        };
+        check(file.metadata()?.len())?;
+        let size = usize::try_from(expected_len).map_err(|_| ConfinedReadError::SizeExceeded)?;
+        let mut bytes = Vec::new();
+        bytes.try_reserve_exact(size).map_err(io::Error::other)?;
+        bytes.resize(size, 0);
+        file.read_exact(&mut bytes).map_err(|e| match e.kind() {
+            io::ErrorKind::UnexpectedEof => ConfinedReadError::LengthMismatch,
+            _ => e.into(),
+        })?;
+        let extra = file.read(&mut [0u8])?;
+        check(file.metadata()?.len())?;
+        if extra != 0 {
+            return Err(ConfinedReadError::LengthMismatch);
+        }
+        Ok(bytes)
+    }
+
     fn child_existing(&self, name: &str) -> Result<Self> {
         leaf(name)?;
         self.0.child(name, false).map(Self)
@@ -327,6 +421,132 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn readonly_chain_never_creates_and_checks_handle_lengths() {
+        use ConfinedReadError::*;
+        let base = tempfile::tempdir().unwrap();
+        let path = base.path().join("root");
+        assert!(matches!(
+            Directory::open_readonly_with_cause(&path),
+            Err(NotFound)
+        ));
+        assert!(!path.exists());
+        std::fs::create_dir(&path).unwrap();
+        let root = Directory::open_readonly_with_cause(&path).unwrap();
+        assert!(matches!(
+            root.child_readonly_with_cause("blobs"),
+            Err(NotFound)
+        ));
+        assert!(!path.join("blobs").exists());
+        for bad in ["..", "x:y", "a/b", "a\\b", "bad."] {
+            assert!(matches!(
+                root.child_readonly_with_cause(bad),
+                Err(UnsafePath)
+            ));
+            assert!(matches!(
+                root.read_exact_with_cause(bad, 0, 0),
+                Err(UnsafePath)
+            ));
+        }
+        let dir = root.child("blobs").unwrap();
+        assert!(matches!(
+            dir.read_exact_with_cause("file", 0, 1),
+            Err(NotFound)
+        ));
+        dir.write("file", b"abc", false).unwrap();
+        assert!(matches!(
+            dir.child_readonly_with_cause("file"),
+            Err(UnsafePath)
+        ));
+        assert!(matches!(
+            root.read_exact_with_cause("blobs", 3, 3),
+            Err(UnsafePath)
+        ));
+        assert!(matches!(
+            dir.read_exact_with_cause("file", 2, 2),
+            Err(SizeExceeded)
+        ));
+        assert!(matches!(
+            dir.read_exact_with_cause("file", 4, 3),
+            Err(SizeExceeded)
+        ));
+        for len in [2, 4] {
+            assert!(matches!(
+                dir.read_exact_with_cause("file", len, 4),
+                Err(LengthMismatch)
+            ));
+        }
+        assert_eq!(dir.read_exact_with_cause("file", 3, 3).unwrap(), b"abc");
+        let path = path.join("blobs");
+        std::fs::hard_link(path.join("file"), path.join("alias")).unwrap();
+        assert!(matches!(
+            dir.read_exact_with_cause("file", 3, 3),
+            Err(UnsafePath)
+        ));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn sharing_violations_survive_at_every_read_boundary() {
+        use std::os::windows::fs::OpenOptionsExt;
+        use windows_sys::Win32::Storage::FileSystem::FILE_FLAG_BACKUP_SEMANTICS;
+        let base = tempfile::tempdir().unwrap();
+        let data = base.path().join("data");
+        let blobs = data.join("blobs");
+        std::fs::create_dir_all(&blobs).unwrap();
+        let hash = crate::sha(b"hello");
+        let file = blobs.join(&hash);
+        std::fs::write(&file, b"hello").unwrap();
+        let lock = |path: &Path| {
+            File::options()
+                .read(true)
+                .share_mode(0)
+                .custom_flags(FILE_FLAG_BACKUP_SEMANTICS)
+                .open(path)
+                .unwrap()
+        };
+        let check = || {
+            assert!(
+                matches!(crate::blobs::read_exact_registered(&data, &hash, 5),
+            Err(crate::blobs::BlobReadError::IoFailure(e)) if e.raw_os_error() == Some(32))
+            )
+        };
+        let hold = lock(&data);
+        check();
+        drop(hold);
+        let hold = lock(&blobs);
+        check();
+        drop(hold);
+        let _hold = lock(&file);
+        check();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn permissions_survive_at_every_read_boundary() {
+        use std::os::unix::fs::PermissionsExt;
+        let base = tempfile::tempdir().unwrap();
+        let data = base.path().join("data");
+        let blobs = data.join("blobs");
+        std::fs::create_dir_all(&blobs).unwrap();
+        let hash = crate::sha(b"hello");
+        let file = blobs.join(&hash);
+        std::fs::write(&file, b"hello").unwrap();
+        for path in [&data, &blobs, &file] {
+            let original = path.metadata().unwrap().permissions();
+            std::fs::set_permissions(path, std::fs::Permissions::from_mode(0)).unwrap();
+            let result = crate::blobs::read_exact_registered(&data, &hash, 5);
+            let privileged = File::open(path).is_ok();
+            std::fs::set_permissions(path, original).unwrap();
+            if !privileged {
+                assert!(matches!(
+                    result,
+                    Err(crate::blobs::BlobReadError::PermissionDenied)
+                ));
+            }
+        }
+    }
     fn write_external(data_dir: &Path, path: &Path, bytes: &[u8]) -> Result<()> {
         write_external_stream(data_dir, path, |file| Ok(file.write_all(bytes)?))
     }
@@ -389,6 +609,20 @@ mod tests {
         #[cfg(unix)]
         symlink.unwrap();
         assert!(Directory::open(&link).is_err());
+        for path in [&link, &link.join("inside")] {
+            assert!(matches!(
+                Directory::open_readonly_with_cause(path),
+                Err(ConfinedReadError::UnsafePath)
+            ));
+        }
+        assert!(matches!(
+            dir.child_readonly_with_cause("link"),
+            Err(ConfinedReadError::UnsafePath)
+        ));
+        assert!(matches!(
+            dir.read_exact_with_cause("link", 0, 0),
+            Err(ConfinedReadError::UnsafePath)
+        ));
         assert!(Directory::open(&link.join("inside")).is_err());
         assert!(dir.child("link").is_err());
         let (external, _) = ExternalDir::open_existing_dir(&data, base.path(), false).unwrap();

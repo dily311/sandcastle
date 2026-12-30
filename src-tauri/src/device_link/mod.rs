@@ -330,9 +330,18 @@ impl Control {
     }
 }
 
+#[derive(Debug, thiserror::Error)]
+pub(crate) enum DeviceLinkResetError {
+    #[error("EPUB_WRITE_IN_PROGRESS")]
+    EpubWriteInProgress,
+    #[error(transparent)]
+    Io(#[from] io::Error),
+}
+
 /// The manager owns the listeners. Router clones only hold the current host generation.
 /// Serialize start/stop and local file changes, never hold this lock across client HTTP.
 pub(crate) struct DeviceLinkManager {
+    settings: Arc<crate::app_settings::AppSettingsService>,
     events: stream::Events,
     task_feed: std::sync::OnceLock<tokio::sync::mpsc::UnboundedSender<crate::ipc::TaskEventV1>>,
     session_addresses: std::sync::Mutex<HashMap<String, IpAddr>>,
@@ -345,8 +354,13 @@ pub(crate) struct DeviceLinkManager {
 }
 
 impl DeviceLinkManager {
+    #[cfg(test)]
     pub(crate) fn new(dir: &Path, secrets: Arc<dyn SecretStore>) -> Self {
+        Self::with_settings(dir, secrets, Arc::new(crate::app_settings::AppSettingsService::open(dir)))
+    }
+    pub(crate) fn with_settings(dir: &Path, secrets: Arc<dyn SecretStore>, settings: Arc<crate::app_settings::AppSettingsService>) -> Self {
         Self {
+            settings,
             dir: dir.into(),
             events: tokio::sync::broadcast::channel(256).0,
             task_feed: Default::default(),
@@ -405,7 +419,16 @@ impl DeviceLinkManager {
         control.stop().await;
     }
 
-    pub(crate) async fn request_reset(&self) -> io::Result<()> {
+    pub(crate) async fn request_reset(&self) -> std::result::Result<(), DeviceLinkResetError> {
+        let _reset_guard = self
+            .settings
+            .epub_settings_gate
+            .try_write()
+            .map_err(|_| DeviceLinkResetError::EpubWriteInProgress)?;
+        let gate = &self.settings.android_write_gate;
+        if gate.is_active() || gate.has_active_export() {
+            return Err(DeviceLinkResetError::EpubWriteInProgress);
+        }
         let mut control = self.control.lock().await;
         control.stop().await;
         if let Some(t) = self.transfers.get() {

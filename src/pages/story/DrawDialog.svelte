@@ -7,11 +7,26 @@
 	import { showError } from "$/ui/notices.svelte";
 	import TextField from "$/ui/TextField.svelte";
 
+	function createRequestId(): string {
+		if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") return crypto.randomUUID();
+		return `img-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+	}
+
 	/** Draws the scene that ends with an entry. What will be drawn can be changed first. */
 	let { story, event, onclose }: { story: Story; event: StoryEvent; onclose: () => void } = $props();
 	const { commands, touch, fence } = useApp();
 	let prompt = $state("");
 	let busy = $state<"writing" | "drawing" | null>(null);
+	let pendingRequestId: string | null = null;
+	let pendingSubmissionKey: string | null = null;
+
+	const submissionKey = $derived(`${story.id}::${event.seq}::${prompt.trim()}`);
+	$effect(() => {
+		if (pendingSubmissionKey !== null && submissionKey !== pendingSubmissionKey) {
+			pendingRequestId = null;
+			pendingSubmissionKey = null;
+		}
+	});
 
 	async function describe() {
 		busy = "writing";
@@ -25,10 +40,25 @@
 	}
 	async function draw(e: SubmitEvent) {
 		e.preventDefault();
-		if (!prompt.trim() || busy) return;
+		const trimmed = prompt.trim();
+		if (!trimmed || busy) return;
+		const key = `${story.id}::${event.seq}::${trimmed}`;
+		if (pendingRequestId === null || pendingSubmissionKey !== key) {
+			pendingRequestId = createRequestId();
+			pendingSubmissionKey = key;
+		}
+		const requestId = pendingRequestId;
 		busy = "drawing";
 		try {
-			await commands.imageGenerateV1({ prompt: prompt.trim(), storyId: story.id, afterSeq: event.seq, ...fence() });
+			await commands.imageGenerateV1({
+				requestId,
+				prompt: trimmed,
+				storyId: story.id,
+				afterSeq: event.seq,
+				...fence(),
+			});
+			pendingRequestId = null;
+			pendingSubmissionKey = null;
 			touch();
 			onclose();
 		} catch (error) {

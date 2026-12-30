@@ -15,6 +15,59 @@ pub struct Annotation {
     pub created: i64,
     pub updated: i64,
 }
+pub type ReadAnnotation = Annotation;
+
+/// Reader marks in story order. Resolve the lineage winner before checking
+/// visibility, so a deleted shadow cannot uncover an ancestor's annotation.
+pub fn list_annotations(
+    tx: &Transaction<'_>,
+    story_id: &str,
+    viewer_id: &str,
+    kind: Option<&str>,
+) -> Result<Vec<ReadAnnotation>> {
+    if !matches!(kind, None | Some("highlight" | "bookmark" | "note")) {
+        return Err(INVALID);
+    }
+    let story = validate(tx, story_id, viewer_id)?;
+    let cast = if came_from_phone(&story) {
+        Some(
+            list_cast(tx, story_id)?
+                .into_iter()
+                .map(|m| m.person_id)
+                .collect::<Vec<_>>(),
+        )
+    } else {
+        None
+    };
+    let mut stmt = tx.prepare_cached(&format!(
+        "{LINE}
+         SELECT a.*, e.channel, e.kind AS event_kind,
+                (SELECT json_group_array(person_id) FROM event_audience
+                 WHERE story_id=e.story_id AND seq=e.seq) AS audience
+         FROM read_annotations a JOIN event e ON e.seq=a.event_seq AND e.story_id=(
+             SELECT l.story_id FROM line l JOIN event w ON w.story_id=l.story_id
+             WHERE w.seq=a.event_seq AND w.seq<=l.upto_seq ORDER BY l.depth LIMIT 1)
+         WHERE a.story_id=?1 AND a.viewer_id=?2 AND a.deleted_at IS NULL
+           AND (?3 IS NULL OR a.kind=?3) AND e.deleted=0 AND e.purged=0
+           AND (a.kind<>'highlight' OR a.event_rev=e.rev)
+         ORDER BY a.event_seq,a.id"
+    ))?;
+    let mut rows = stmt.query(params![story_id, viewer_id, kind])?;
+    let mut marks = Vec::new();
+    while let Some(row) = rows.next()? {
+        let kind: String = row.get("event_kind")?;
+        let channel: String = row.get("channel")?;
+        let audience: Vec<String> =
+            serde_json::from_value(row.get("audience")?).map_err(|_| INVALID)?;
+        if !BOOKKEEPING.contains(&kind.as_str())
+            && reader_sees_event_fields(Some(viewer_id), cast.as_deref(), &channel, &audience)
+        {
+            marks.push(annotation(row)?);
+        }
+    }
+    Ok(marks)
+}
+
 fn annotation(r: &Row<'_>) -> rusqlite::Result<Annotation> {
     Ok(Annotation {
         id: r.get("id")?,
@@ -30,8 +83,8 @@ fn annotation(r: &Row<'_>) -> rusqlite::Result<Annotation> {
         updated: r.get("updated_at")?,
     })
 }
-fn validate(tx: &Transaction<'_>, id: &str, viewer: &str) -> Result<()> {
-    story(tx, id)?;
+fn validate(tx: &Transaction<'_>, id: &str, viewer: &str) -> Result<StoryRecord> {
+    let record = story(tx, id)?;
     if viewer.trim().is_empty()
         || !tx
             .prepare("SELECT 1 FROM person WHERE id=? AND deleted_at IS NULL")?
@@ -39,7 +92,7 @@ fn validate(tx: &Transaction<'_>, id: &str, viewer: &str) -> Result<()> {
     {
         return Err(INVALID);
     }
-    Ok(())
+    Ok(record)
 }
 fn visible(tx: &Transaction<'_>, id: &str, viewer: &str, seq: i64) -> Result<EventRecord> {
     let e = winner(tx, id, seq)?;
@@ -209,4 +262,53 @@ pub fn style(era: &str, channel: &str) -> String {
         kind if era == "modern" => kind.into(),
         kind => format!("{era}_{kind}"),
     }
+}
+
+#[test]
+fn annotations_follow_viewer_kind_lineage_and_revision() -> Result<()> {
+    let mut conn = rusqlite::Connection::open_in_memory()?;
+    conn.execute_batch(SCHEMA_V1_SQL)?;
+    conn.execute_batch(GENERATION_MIGRATION.sql)?;
+    conn.execute_batch(SURFACES_MIGRATION.sql)?;
+    let tx = conn.transaction()?;
+    tx.execute_batch("
+        INSERT INTO person(id,kind,name,created_at,updated_at) VALUES
+            ('a','persona','a',0,0),('b','persona','b',0,0);
+        INSERT INTO story(id,title,persona_id,clock_at,created_at,updated_at) VALUES('s','s','a',0,0,0);
+        INSERT INTO story(id,title,persona_id,clock_at,created_at,updated_at,parent_id,fork_seq,fork_revision)
+            VALUES('branch','b','a',0,0,0,'s',3,1);
+        INSERT INTO event(story_id,seq,uid,at_ms,real_at_ms,channel,kind,body,rev,deleted) VALUES
+            ('s',1,'1',0,0,'scene','user','',2,0),('s',2,'2',0,0,'dm:b','user','',1,0),
+            ('s',3,'3',0,0,'scene','user','',1,0),('branch',3,'4',0,0,'scene','user','',1,1);
+        INSERT INTO read_annotations(id,story_id,viewer_id,event_seq,event_rev,kind,color,note,created_at,updated_at,deleted_at) VALUES
+            ('z','branch','a',1,1,'bookmark','','',0,0,NULL),('a','branch','a',1,2,'note','','',0,0,NULL),
+            ('other','branch','b',1,1,'note','','',0,0,NULL),('parent','s','a',1,1,'note','','',0,0,NULL),
+            ('stale','branch','a',1,1,'highlight','','',0,0,NULL),('gone','branch','a',1,2,'note','','',0,0,1),
+            ('hidden','branch','a',2,1,'bookmark','','',0,0,NULL),('shadow','branch','a',3,1,'bookmark','','',0,0,NULL);")?;
+    let ids = |kind| -> Result<Vec<String>> {
+        Ok(list_annotations(&tx, "branch", "a", kind)?
+            .into_iter()
+            .map(|m| m.id)
+            .collect())
+    };
+    assert_eq!(ids(None)?, ["a", "z"]);
+    assert_eq!(ids(Some("bookmark"))?, ["z"]);
+    assert!(ids(Some("invalid")).is_err());
+    tx.execute_batch(
+        "INSERT INTO event_audience(story_id,seq,person_id) VALUES ('s',2,'a'),('s',2,'b');
+        UPDATE story SET meta_json='{\"fromDaily\":true}' WHERE id='branch';",
+    )?;
+    assert_eq!(ids(Some("bookmark"))?, ["z"]);
+    tx.execute("INSERT INTO story_cast VALUES('branch','b',0)", [])?;
+    assert_eq!(ids(Some("bookmark"))?, ["z", "hidden"]);
+    let mut record = story(&tx, "s")?;
+    for (meta, expected) in [
+        (r#"{"fromDaily":true}"#, true),
+        (r#"{"fromDaily":"true"}"#, false),
+        ("bad", false),
+    ] {
+        record.meta_json = meta.into();
+        assert_eq!(came_from_phone(&record), expected);
+    }
+    Ok(())
 }

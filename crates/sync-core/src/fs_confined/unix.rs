@@ -30,6 +30,9 @@ fn open(dir: i32, path: &CStr, flags: i32) -> Result<File> {
 }
 impl Dir {
     pub(super) fn root(path: &Path) -> Result<Self> {
+        Self::root_readonly(path).map_err(directory_error)
+    }
+    pub(super) fn root_readonly(path: &Path) -> Result<Self> {
         if !path.is_absolute() {
             return Err(UNSAFE);
         }
@@ -56,10 +59,7 @@ impl Dir {
                 _ => return Err(UNSAFE),
             };
             leaf(s)?;
-            dir = open(dir.as_raw_fd(), &name(s)?, flags).map_err(|e| match e {
-                StoryCoreError::Io(e) if e.kind() == io::ErrorKind::NotFound => NOT_FOUND,
-                other => other,
-            })?;
+            dir = open(dir.as_raw_fd(), &name(s)?, flags)?;
         }
         Ok(Self(open(
             dir.as_raw_fd(),
@@ -81,8 +81,8 @@ impl Dir {
         self.0.as_raw_fd()
     }
     pub(super) fn child(&self, s: &str, create: bool) -> Result<Self> {
-        let path = name(s)?;
         if create {
+            let path = name(s)?;
             // SAFETY: fd remains owned by self, path is a single validated component.
             if unsafe { libc::mkdirat(self.fd(), path.as_ptr(), 0o700) } < 0 {
                 let e = io::Error::last_os_error();
@@ -93,12 +93,10 @@ impl Dir {
                 self.0.sync_all()?;
             }
         }
-        open(self.fd(), &path, libc::O_RDONLY | libc::O_DIRECTORY)
-            .map(Self)
-            .map_err(|e| match e {
-                StoryCoreError::Io(e) if e.kind() == io::ErrorKind::NotFound => NOT_FOUND,
-                other => other,
-            })
+        self.child_readonly(s).map_err(directory_error)
+    }
+    pub(super) fn child_readonly(&self, s: &str) -> Result<Self> {
+        open(self.fd(), &name(s)?, libc::O_RDONLY | libc::O_DIRECTORY).map(Self)
     }
     pub(super) fn list(&self, max: usize) -> Result<Vec<String>> {
         use std::os::fd::IntoRawFd;

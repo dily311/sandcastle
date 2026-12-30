@@ -272,6 +272,7 @@ async fn live_picture_lands_under_its_message() {
     let store = store_with(dir.path(), "vertex", "global", "gemini-3.1-flash-image", Some(secret)).await;
     turn_on(&store, |m| m.image_style = "watercolor".into());
     let input = ImageGenerateInputV1 {
+        request_id: None,
         expected_visibility_epoch: None,
         expected_restore_generation: None,
         prompt: "a girl in a red scarf under a foggy lighthouse".into(),
@@ -328,4 +329,438 @@ async fn live_offered_price_unlocks_a_paid_model() {
     let spent = count(&store, "SELECT sum(settled_microusd) FROM budget_ledger WHERE status='settled'").await;
     println!("[LIVE PRICE] settled_microusd={spent}");
     assert!((1..1_000).contains(&spent));
+}
+
+fn picture(id: &str) -> ImageGenerateInputV1 {
+    ImageGenerateInputV1 {
+        request_id: Some(id.into()),
+        prompt: "Saved prompt".into(),
+        negative: None,
+        width: None,
+        height: None,
+        seed: Some(77),
+        story_id: Some("s".into()),
+        after_seq: Some("1".into()),
+        expected_visibility_epoch: None,
+        expected_restore_generation: None,
+    }
+}
+fn png() -> Vec<u8> {
+    let mut bytes = Vec::new();
+    image::DynamicImage::new_rgba8(5, 7)
+        .write_to(&mut std::io::Cursor::new(&mut bytes), image::ImageFormat::Png)
+        .unwrap();
+    bytes
+}
+async fn drawing_store(dir: &Path) -> StoryStore {
+    let store = store_with(dir, "fake", "", "demo", None).await;
+    turn_on(&store, |_| {});
+    store
+        .db
+        .execute_write(|tx| {
+            tx.execute_batch(
+                "INSERT INTO person(id,name,kind,created_at,updated_at) VALUES('b','B','persona',0,0);
+            UPDATE local_visibility_state SET visibility_epoch=10;",
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    store
+}
+async fn switch(store: &StoryStore, persona: Option<&'static str>) {
+    store
+        .db
+        .execute_write(move |tx| {
+            s::update_story(
+                tx,
+                s::UpdateStoryInput {
+                    id: "s".into(),
+                    title: None,
+                    persona_id: persona.map(Into::into),
+                    clear_persona: persona.is_none(),
+                    meta_json: None,
+                    meta_patch: None,
+                },
+            )
+        })
+        .await
+        .unwrap();
+}
+async fn draw_test(store: &StoryStore, input: ImageGenerateInputV1) -> s::Result<ImageGenerateResultV1> {
+    images::draw_using(store, input, |_, _| Ok(async { Ok((png(), None)) })).await
+}
+
+#[tokio::test]
+async fn concurrent_duplicate_and_live_claim_survive_release_without_resending() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = drawing_store(dir.path()).await;
+    let input = picture("duplicate");
+    let calls = std::sync::atomic::AtomicUsize::new(0);
+    let generate = || {
+        images::draw_using(&store, input.clone(), |_, _| {
+            Ok(async {
+                calls.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                let slot = store.begin_export().await.unwrap();
+                let lease = store.reserve_android(slot, |_| Ok(())).await.unwrap();
+                assert_eq!(draw_test(&store, input.clone()).await.unwrap_err().code(), "IMAGE_REQUEST_IN_FLIGHT");
+                drop(lease);
+                resume_pending_attachments(&store).await.unwrap();
+                assert_eq!(
+                    count(
+                        &store,
+                        "SELECT count(*) FROM pending_image_results WHERE status='in_flight' AND dispatched_at IS NOT NULL"
+                    )
+                    .await,
+                    1
+                );
+                Ok((png(), None))
+            })
+        })
+    };
+    let result = generate().await.unwrap();
+    assert_eq!(generate().await.unwrap(), result);
+    assert_eq!(calls.load(std::sync::atomic::Ordering::Relaxed), 1);
+    let mut other = input;
+    other.prompt = "another".into();
+    assert_eq!(draw_test(&store, other).await.unwrap_err().code(), "IDEMPOTENCY_CONFLICT");
+    assert_eq!(count(&store, "SELECT count(*) FROM budget_ledger WHERE status='settled'").await, 1);
+    assert_eq!(
+        count(
+            &store,
+            "SELECT count(*) FROM event WHERE body='Saved prompt' AND at_ms=5 AND channel='notice:illustrations'"
+        )
+        .await,
+        1
+    );
+}
+
+#[tokio::test]
+async fn pre_dispatch_denial_is_committed_without_provider_call() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut store = drawing_store(dir.path()).await;
+    let copy = store.clone();
+    store.gate.checkpoint = Some(std::sync::Arc::new(move |point| {
+        if point == "image_claimed" {
+            turn_on(&copy, |m| m.image.enabled = false)
+        }
+    }));
+    let error = images::draw_using(&store, picture("disabled"), |_, _| Ok(async { panic!("provider dispatched") }))
+        .await
+        .unwrap_err();
+    assert_eq!(error.code(), "PRE_DISPATCH_DENIED");
+    assert_eq!(
+        count(
+            &store,
+            "SELECT count(*) FROM pending_image_results WHERE status='failed' AND error_code='PRE_DISPATCH_DENIED' AND dispatched_at IS NULL"
+        )
+        .await,
+        1
+    );
+    assert_eq!(count(&store, "SELECT count(*) FROM budget_ledger WHERE status='released'").await, 1);
+}
+
+#[tokio::test]
+async fn aba_fence_fails_after_settlement_immediate_and_recovered() {
+    for deferred in [false, true] {
+        let dir = tempfile::tempdir().unwrap();
+        let store = drawing_store(dir.path()).await;
+        let mut gate = None;
+        let result = images::draw_using(&store, picture("aba"), |_, _| {
+            Ok(async {
+                assert_eq!(count(&store, "SELECT visibility_epoch FROM pending_image_results").await, 10);
+                switch(&store, Some("b")).await;
+                switch(&store, Some("me")).await;
+                assert_eq!(count(&store, "SELECT visibility_epoch FROM local_visibility_state").await, 12);
+                if deferred {
+                    gate = Some(store.reserve_android(store.begin_export().await.unwrap(), |_| Ok(())).await.unwrap());
+                }
+                Ok((png(), None))
+            })
+        })
+        .await;
+        if deferred {
+            assert_eq!(result.unwrap_err().code(), "IMAGE_REQUEST_IN_FLIGHT");
+            assert_eq!(
+                count(&store, "SELECT count(*) FROM pending_image_results WHERE status='pending_attach'").await,
+                1
+            );
+            assert!(store.db.drain_and_close(std::time::Duration::from_secs(5)).await);
+            drop(gate);
+        } else {
+            assert_eq!(result.unwrap_err().code(), "STALE_VISIBILITY_EPOCH");
+        }
+        let recovered = if deferred { StoryStore::open_file(dir.path()).unwrap() } else { store };
+        reconcile_in_flight_on_startup(&recovered).await.unwrap();
+        assert_eq!(
+            count(
+                &recovered,
+                "SELECT count(*) FROM pending_image_results WHERE status='failed' AND error_code='STALE_VISIBILITY_EPOCH'"
+            )
+            .await,
+            1
+        );
+        assert_eq!(count(&recovered, "SELECT count(*) FROM budget_ledger WHERE status='settled'").await, 1);
+        assert_eq!(
+            count(
+                &recovered,
+                "SELECT (SELECT count(*) FROM sync_blobs)+(SELECT count(*) FROM blob_visibility)+(SELECT count(*) FROM event)"
+            )
+            .await,
+            1
+        );
+        assert_eq!(draw_test(&recovered, picture("aba")).await.unwrap_err().code(), "IMAGE_REQUEST_FAILED");
+    }
+}
+
+#[tokio::test]
+async fn attach_rollback_preserves_tx_one_and_retries_only_attachment() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = drawing_store(dir.path()).await;
+    store
+        .db
+        .execute_write(|tx| {
+            Ok(tx.execute_batch(
+                "CREATE TEMP TRIGGER fail_attach BEFORE UPDATE ON pending_image_results
+        WHEN NEW.status='attached' BEGIN SELECT RAISE(ABORT,'temporary'); END;",
+            )?)
+        })
+        .await
+        .unwrap();
+    assert!(draw_test(&store, picture("rollback")).await.is_err());
+    assert_eq!(
+        count(&store, "SELECT count(*) FROM pending_image_results WHERE status='pending_attach'").await,
+        1
+    );
+    assert_eq!(count(&store, "SELECT count(*) FROM budget_ledger WHERE status='settled'").await, 1);
+    assert_eq!(count(&store, "SELECT count(*) FROM sync_blobs").await, 0);
+    assert_eq!(store.blob_grant_epoch.load(std::sync::atomic::Ordering::SeqCst), 0);
+    store.db.execute_write(|tx| Ok(tx.execute_batch("DROP TRIGGER fail_attach")?)).await.unwrap();
+    resume_pending_attachments(&store).await.unwrap();
+    assert_eq!(count(&store, "SELECT count(*) FROM event WHERE kind='illustration'").await, 1);
+    assert_eq!(count(&store, "SELECT count(*) FROM budget_ledger").await, 1);
+    assert_eq!(store.blob_grant_epoch.load(std::sync::atomic::Ordering::SeqCst), 1);
+}
+
+#[tokio::test]
+async fn image_startup_only_reconciles_orphans_by_dispatch_marker() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = drawing_store(dir.path()).await;
+    store
+        .db
+        .execute_write(|tx| {
+            for (id, at) in [("early", None), ("sent", Some(12))] {
+                let key = format!("img:1:{id}");
+                p::BudgetLedger::reserve(tx, "p", &key, "utility", 10, Utc::now()).map_err(provider_error)?;
+                tx.execute(
+                    "INSERT INTO pending_image_results(request_id,ledger_key,input_fingerprint,status,prompt,dispatched_at,created_at,updated_at)
+                VALUES(?,?,'hash','in_flight','prompt',?,0,0)",
+                    (id, key, at),
+                )?;
+            }
+            Ok(())
+        })
+        .await
+        .unwrap();
+    resume_pending_attachments(&store).await.unwrap();
+    assert_eq!(count(&store, "SELECT count(*) FROM budget_ledger WHERE status='reserved'").await, 2);
+    reconcile_in_flight_on_startup(&store).await.unwrap();
+    assert_eq!(
+        count(
+            &store,
+            "SELECT count(*) FROM pending_image_results i JOIN budget_ledger b ON b.request_id=i.ledger_key WHERE
+        (i.request_id='early' AND i.status='failed' AND b.status='released') OR (i.request_id='sent' AND i.status='uncertain' AND b.status='unresolved')"
+        )
+        .await,
+        2
+    );
+}
+
+#[tokio::test]
+async fn standalone_and_personaless_results_get_scoped_grants_on_release() {
+    for standalone in [true, false] {
+        let dir = tempfile::tempdir().unwrap();
+        let store = drawing_store(dir.path()).await;
+        let mut input = picture("no-persona");
+        if standalone {
+            input.story_id = None;
+            input.after_seq = None;
+        } else {
+            switch(&store, None).await;
+        }
+        let lease = store.reserve_android(store.begin_export().await.unwrap(), |_| Ok(())).await.unwrap();
+        assert_eq!(draw_test(&store, input.clone()).await.unwrap_err().code(), "IMAGE_REQUEST_IN_FLIGHT");
+        assert_eq!(count(&store, "SELECT count(*) FROM sync_blobs").await, 0);
+        drop(lease);
+        resume_pending_attachments(&store).await.unwrap();
+        let result = draw_test(&store, input).await.unwrap();
+        assert_eq!(result.event_seq.is_none(), standalone);
+        assert_eq!(
+            count(
+                &store,
+                if standalone {
+                    "SELECT count(*) FROM blob_visibility WHERE visibility_scope='global'"
+                } else {
+                    "SELECT count(*) FROM blob_visibility WHERE visibility_scope='story_public'"
+                }
+            )
+            .await,
+            1
+        );
+    }
+}
+
+#[tokio::test]
+async fn provider_and_stage_errors_settle_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = drawing_store(dir.path()).await;
+    for (id, certainty, code) in [
+        ("network", p::BillingCertainty::Uncertain, "IMAGE_REQUEST_UNCERTAIN"),
+        ("unsent", p::BillingCertainty::DefinitivelyUnbilled, "IMAGE_REQUEST_FAILED"),
+    ] {
+        assert!(images::draw_using(&store, picture(id), |_, _| Ok(async move {
+            Err(p::ProviderCallError {
+                error: p::ProviderError::Http,
+                billing_certainty: certainty,
+            })
+        }))
+        .await
+        .is_err());
+        assert_eq!(draw_test(&store, picture(id)).await.unwrap_err().code(), code);
+    }
+    assert_eq!(
+        images::draw_using(&store, picture("invalid"), |_, _| Ok(async { Ok((vec![1, 2, 3], None)) }))
+            .await
+            .unwrap_err()
+            .code(),
+        "IMAGE_STAGE_FAILED"
+    );
+    assert_eq!(
+        count(
+            &store,
+            "SELECT count(DISTINCT status) FROM budget_ledger WHERE status IN ('released','unresolved','settled')"
+        )
+        .await,
+        3
+    );
+    assert_eq!(count(&store, "SELECT count(*) FROM pending_image_results WHERE status='in_flight'").await, 0);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn resumed_private_grant_fences_legacy_blob_reads_and_gallery() {
+    use crate::ipc::phase6_commands::read_blob;
+    let dir = tempfile::tempdir().unwrap();
+    let mut store = drawing_store(dir.path()).await;
+    let blob = Blob::stage(dir.path(), "image/png", &png()).unwrap();
+    let input = BlobGetInputV1 {
+        sha256: blob.sha256.clone(),
+        story_id: None,
+        channel: None,
+    };
+    store
+        .db
+        .execute_write(move |tx| {
+            s::add_cast_member(tx, "s", "me")?;
+            s::add_cast_member(tx, "s", "y")?;
+            tx.execute_batch("UPDATE event SET channel='dm:me~y' WHERE seq=1;INSERT INTO event_audience VALUES('s',1,'y');")?;
+            blob.register(tx)
+        })
+        .await
+        .unwrap();
+    for thumb in [false, true] {
+        read_blob(&store, input.clone(), thumb).await.unwrap();
+    }
+    let lease = store.reserve_android(store.begin_export().await.unwrap(), |_| Ok(())).await.unwrap();
+    assert_eq!(draw_test(&store, picture("private")).await.unwrap_err().code(), "IMAGE_REQUEST_IN_FLIGHT");
+    let pause = std::sync::Arc::new(std::sync::Barrier::new(3));
+    let (signal, mut entered) = tokio::sync::mpsc::unbounded_channel();
+    let stopped = pause.clone();
+    store.gate.checkpoint = Some(std::sync::Arc::new(move |point| {
+        if matches!(point, "blob_read" | "thumbnail_decoded") {
+            signal.send(point == "thumbnail_decoded").unwrap();
+            stopped.wait();
+        }
+    }));
+    let attach = async {
+        let mut checkpoints = [entered.recv().await.unwrap(), entered.recv().await.unwrap()];
+        checkpoints.sort_unstable();
+        assert_eq!(checkpoints, [false, true]);
+        drop(lease);
+        resume_pending_attachments(&store).await.unwrap();
+        pause.wait();
+    };
+    let (full, small, ()) = tokio::join!(read_blob(&store, input.clone(), false), read_blob(&store, input.clone(), true), attach);
+    assert!(full.is_err() && small.is_err());
+    store.gate.checkpoint = None;
+    assert_eq!(count(&store, "SELECT count(*) FROM blob_visibility WHERE visibility_scope='audience'").await, 1);
+    let scoped = BlobGetInputV1 {
+        story_id: Some("s".into()),
+        channel: Some("dm:me~y".into()),
+        ..input
+    };
+    read_blob(&store, scoped.clone(), true).await.unwrap();
+    switch(&store, Some("b")).await;
+    for thumb in [false, true] {
+        assert!(read_blob(&store, scoped.clone(), thumb).await.is_err());
+    }
+    assert_eq!(
+        store
+            .db
+            .execute_read(|tx| Ok(crate::outline::pictures(tx, "s", None, 10, None)?.total))
+            .await
+            .unwrap(),
+        0
+    );
+}
+
+#[tokio::test]
+async fn thumbnail_rechecks_visibility_after_decode() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut store = drawing_store(dir.path()).await;
+    let blob = Blob::stage(dir.path(), "image/png", &png()).unwrap();
+    let input = BlobGetInputV1 {
+        sha256: blob.sha256.clone(),
+        story_id: None,
+        channel: None,
+    };
+    store.db.execute_write(move |tx| blob.register(tx)).await.unwrap();
+    let (signal, mut entered) = tokio::sync::mpsc::unbounded_channel();
+    let (release, wait) = std::sync::mpsc::channel();
+    let wait = std::sync::Mutex::new(wait);
+    store.gate.checkpoint = Some(std::sync::Arc::new(move |_| {
+        signal.send(()).unwrap();
+        wait.lock().unwrap().recv_timeout(std::time::Duration::from_secs(5)).unwrap();
+    }));
+    let (result, ()) = tokio::join!(crate::ipc::phase6_commands::read_blob(&store, input, true), async {
+        entered.recv().await.unwrap();
+        store.db.execute_write(s::bump_visibility_epoch).await.unwrap();
+        release.send(()).unwrap();
+    });
+    assert_eq!(result.unwrap_err().code(), "STALE_VISIBILITY_EPOCH");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn fence_change_between_claim_and_dispatch_releases_without_http() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut store = drawing_store(dir.path()).await;
+    let db = store.db.clone();
+    let runtime = tokio::runtime::Handle::current();
+    store.gate.checkpoint = Some(std::sync::Arc::new(move |point| {
+        if point == "image_claimed" {
+            tokio::task::block_in_place(|| runtime.block_on(db.execute_write(s::bump_visibility_epoch))).unwrap();
+        }
+    }));
+    let error = images::draw_using(&store, picture("revoked"), |_, _| Ok(async { panic!("provider dispatched") }))
+        .await
+        .unwrap_err();
+    assert_eq!(error.code(), "PRE_DISPATCH_DENIED");
+    assert_eq!(count(&store, "SELECT count(*) FROM budget_ledger WHERE status='released'").await, 1);
+    assert_eq!(
+        count(
+            &store,
+            "SELECT count(*) FROM pending_image_results WHERE dispatched_at IS NULL AND status='failed'"
+        )
+        .await,
+        1
+    );
 }

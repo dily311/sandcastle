@@ -3,6 +3,8 @@
 //! Story automation definitions shared by storage, the IPC contract and the executor.
 mod interpreter;
 mod javascript;
+#[cfg(feature = "heap-probe")]
+pub use javascript::measure_thread_heap;
 mod syntax;
 pub use interpreter::*;
 use serde::{Deserialize, Serialize};

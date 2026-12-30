@@ -77,6 +77,13 @@ fn save_dialog(name: &str) -> windows::core::Result<Option<String>> {
         let _guard = CoUninitGuard;
         let dialog: IFileSaveDialog = CoCreateInstance(&FileSaveDialog, None, CLSCTX_INPROC_SERVER)?;
         dialog.SetOptions(dialog.GetOptions()? | FOS_FORCEFILESYSTEM | FOS_PATHMUSTEXIST | FOS_OVERWRITEPROMPT)?;
+        if name.ends_with(".epub") {
+            dialog.SetFileTypes(&[COMDLG_FILTERSPEC {
+                pszName: w!("EPUB"),
+                pszSpec: w!("*.epub"),
+            }])?;
+            dialog.SetDefaultExtension(w!("epub"))?;
+        }
         dialog.SetFileName(&HSTRING::from(name))?;
         if let Err(e) = dialog.Show(None) {
             if e.code() == ERROR_CANCELLED.to_hresult() {

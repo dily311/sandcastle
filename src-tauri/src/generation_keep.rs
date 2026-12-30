@@ -74,6 +74,8 @@ impl KeptSnapshot {
     fn restore(self) -> GenerationSnapshot {
         let (driver, at, anchor_real_at, paused, cap_hours) = self.clock;
         GenerationSnapshot {
+            // Adoption itself is a Standard write and is already gated by the actor.
+            android_write_gate: Default::default(),
             recall: prompt::Recall::kept(
                 self.used_memories
                     .into_iter()

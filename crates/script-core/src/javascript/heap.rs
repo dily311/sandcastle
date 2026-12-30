@@ -22,7 +22,31 @@ pub(super) fn exceeded() -> bool {
     LIVE.get() == Some(EXCEEDED)
 }
 
+#[cfg(feature = "heap-probe")]
+thread_local! {static PROBE:Cell<Option<(usize,usize)>>=const{Cell::new(None)};}
+
+/// Test-only synchronous high-water measurement, independent of JS limits.
+#[cfg(feature = "heap-probe")]
+pub fn measure_thread_heap<T>(initial: usize, work: impl FnOnce() -> T) -> (T, usize) {
+    struct Reset;
+    impl Drop for Reset {
+        fn drop(&mut self) {
+            PROBE.set(None);
+        }
+    }
+    let _reset = Reset;
+    PROBE.set(Some((initial, initial)));
+    let result = work();
+    (result, PROBE.get().unwrap_or_default().1)
+}
 fn resize(old: usize, new: usize) {
+    #[cfg(feature = "heap-probe")]
+    let _ = PROBE.try_with(|slot| {
+        if let Some((live, peak)) = slot.get() {
+            let live = live.saturating_sub(old).saturating_add(new);
+            slot.set(Some((live, peak.max(live))));
+        }
+    });
     let _ = LIVE.try_with(|live| {
         if let Some(bytes) = live.get().filter(|b| *b != EXCEEDED) {
             let next = bytes.saturating_sub(old).saturating_add(new);

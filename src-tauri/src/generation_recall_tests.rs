@@ -1052,7 +1052,9 @@ async fn regression_failed_auto_extract_waits_for_new_messages_after_restart() {
 async fn stage4_env() -> Env {
     let dir = tempfile::tempdir().unwrap();
     let mgr = TaskManager::open_file_default(dir.path().join("tasks.db")).unwrap();
-    let store = StoryStore::open_file(dir.path()).unwrap();
+    let mut store = StoryStore::open_file(dir.path()).unwrap();
+    // A paid-profile fixture must never persist its fake API key in the user's keychain.
+    store.secrets = std::sync::Arc::new(provider_core::InMemorySecretStore::default());
     store
         .db
         .execute_write(|tx| {

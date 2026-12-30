@@ -101,6 +101,11 @@ export function createPictures(commands: typeof Commands, epoch: () => number = 
 	function next() {
 		while (reading < most.reading && waiting.length) waiting.shift()!();
 	}
+	function errorCodeOf(error: unknown): string | null {
+		return error && typeof error === "object" && "code" in error && typeof error.code === "string" ? error.code : null;
+	}
+	const NO_THUMB_FALLBACK = new Set(["BLOB_NOT_FOUND", "UNAUTHORIZED", "STALE_VISIBILITY_EPOCH"]);
+
 	function read(entry: Entry, sha256: string, scope: PictureScope, thumbnail: boolean) {
 		waiting.push(async () => {
 			if (!current(entry) || entry.refs === 0) {
@@ -110,14 +115,28 @@ export function createPictures(commands: typeof Commands, epoch: () => number = 
 			reading++;
 			const asked = epoch();
 			try {
-				const blob = await commands.blobGetV1({
+				const input = {
 					sha256,
 					storyId: scope.storyId ?? null,
 					channel: scope.channel ?? null,
-				});
+				};
+				let blob: Awaited<ReturnType<typeof commands.blobGetV1>>;
+				let alreadyThumb = false;
+				if (thumbnail && typeof commands.blobThumbnailV1 === "function") {
+					try {
+						blob = await commands.blobThumbnailV1(input);
+						alreadyThumb = true;
+					} catch (error) {
+						const code = errorCodeOf(error);
+						if (code && NO_THUMB_FALLBACK.has(code)) throw error;
+						blob = await commands.blobGetV1(input);
+					}
+				} else {
+					blob = await commands.blobGetV1(input);
+				}
 				if (!current(entry) || (scope.storyId && asked !== epoch())) return entry.settle(null);
 				const full = new Blob([Uint8Array.from(atob(blob.dataB64), c => c.charCodeAt(0))], { type: blob.mimeType });
-				const shown = thumbnail ? await thumbnailOf(full, most.thumbnailEdge) : full;
+				const shown = thumbnail && !alreadyThumb ? await thumbnailOf(full, most.thumbnailEdge) : full;
 				if (!current(entry)) return entry.settle(null);
 				entry.objectUrl = URL.createObjectURL(shown);
 				entry.bytes = shown.size;

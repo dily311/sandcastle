@@ -9,7 +9,17 @@
 		channel = null,
 		thumbnail = false,
 		lazy = false,
-	}: { sha256: string; storyId?: string | null; channel?: string | null; thumbnail?: boolean; lazy?: boolean } = $props();
+		nonce = 0,
+		onstatus,
+	}: {
+		sha256: string;
+		storyId?: string | null;
+		channel?: string | null;
+		thumbnail?: boolean;
+		lazy?: boolean;
+		nonce?: number;
+		onstatus?: (status: "loading" | "ready" | "missing") => void;
+	} = $props();
 	const app = useApp();
 	const watched = typeof IntersectionObserver !== "undefined";
 	let seen = $state(false);
@@ -18,11 +28,17 @@
 
 	$effect(() => {
 		void app.personaEpoch;
+		void nonce;
 		found = undefined;
 		if (!near) return;
+		onstatus?.("loading");
 		const lease = app.pictures.acquire(sha256, { storyId, channel }, { thumbnail });
 		let live = true;
-		void lease.url.then(url => live && (found = url));
+		void lease.url.then(url => {
+			if (!live) return;
+			found = url;
+			onstatus?.(url ? "ready" : "missing");
+		});
 		return () => {
 			live = false;
 			lease.release();

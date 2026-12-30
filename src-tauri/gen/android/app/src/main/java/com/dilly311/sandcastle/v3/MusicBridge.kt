@@ -51,13 +51,15 @@ class MusicPicker(private val owner: MainActivity) {
   }
 }
 
+// A persisted URI can carry both music READ and EPUB WRITE. Never release the union.
+internal const val MUSIC_READ = Intent.FLAG_GRANT_READ_URI_PERMISSION
+
 object MusicBridge {
   @JvmStatic private external fun install()
   @Volatile private var screen: WeakReference<MainActivity>? = null
   private lateinit var context: Context
   private val resolver get() = context.contentResolver
   private val opened = ConcurrentHashMap<String, AssetFileDescriptor>()
-  private const val READ = Intent.FLAG_GRANT_READ_URI_PERMISSION
 
   fun attach(activity: MainActivity) {
     context = activity.applicationContext
@@ -82,7 +84,7 @@ object MusicBridge {
   private fun reconcilePersistedSafUris(keepUris: Set<String>) {
     for (grant in resolver.persistedUriPermissions) {
       if (grant.isReadPermission && grant.uri.toString() !in keepUris) {
-        runCatching { resolver.releasePersistableUriPermission(grant.uri, READ) }
+        runCatching { resolver.releasePersistableUriPermission(grant.uri, MUSIC_READ) }
       }
     }
   }
@@ -161,7 +163,7 @@ object MusicBridge {
     fun uri() = Uri.parse(args.getString("uri")).also { require(it.scheme == "content") }
     when (action) {
       "pick" -> return pick(args.getBoolean("folder")).toString()
-      "persist" -> resolver.takePersistableUriPermission(uri(), READ)
+      "persist" -> resolver.takePersistableUriPermission(uri(), MUSIC_READ)
       "reconcile" -> {
         val keep = args.getJSONArray("keep")
         reconcilePersistedSafUris((0 until keep.length()).map { keep.getString(it) }.toSet())

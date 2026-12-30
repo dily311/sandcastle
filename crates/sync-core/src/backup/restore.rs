@@ -87,6 +87,7 @@ pub fn replace(tx: &Transaction<'_>, archive: Archive) -> Result<Restored> {
         DELETE FROM scheduled_events;
         DELETE FROM memory_job_receipts;
         DELETE FROM generation_receipts;
+        DELETE FROM pending_image_results;
         DELETE FROM sync_job_receipts;
         DELETE FROM held_draft_dispatches;
         DELETE FROM held_draft_memory_usages;

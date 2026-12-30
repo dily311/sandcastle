@@ -16,8 +16,8 @@ use crate::{
     story_store::StoryStore,
 };
 
-pub const ILLUSTRATION: &str = "illustration";
-const ILLUSTRATIONS: &str = "notice:illustrations";
+pub(crate) const ILLUSTRATION: &str = "illustration";
+pub(crate) const ILLUSTRATIONS: &str = "notice:illustrations";
 const SPEECH_DIR: &str = "speech";
 const MAX_SPEECH_CHARS: usize = 5_000;
 const MAX_SPEECH_CACHE_BYTES: u64 = 200 * 1024 * 1024;
@@ -427,100 +427,8 @@ fn unwrap_picture(bytes: Vec<u8>) -> s::Result<Vec<u8>> {
     tavern::image_type(&bytes).map(|_| bytes).ok_or(BAD)
 }
 
-pub async fn draw(store: &StoryStore, input: ImageGenerateInputV1) -> s::Result<ImageGenerateResultV1> {
-    let settings = store.settings.get().media;
-    let prompt = input.prompt.trim().to_owned();
-    let (width, height) = (input.width.unwrap_or(settings.image_width), input.height.unwrap_or(settings.image_height));
-    if prompt.is_empty() || !(64..=4096).contains(&width) || !(64..=4096).contains(&height) {
-        return Err(s::INVALID);
-    }
-    let fence = crate::ipc::fence(input.expected_visibility_epoch.clone(), input.expected_restore_generation.clone()).map_err(|e| Domain(code_of(&e.code)))?;
-    let (anchor, guard) = match (input.story_id, input.after_seq) {
-        (Some(story), Some(seq)) => {
-            let seq = seq.parse::<i64>().map_err(|_| s::INVALID)?;
-            // Checked before paying, and again before the picture is kept.
-            let id = story.clone();
-            let (event, guard) = store
-                .db
-                .execute_read(move |tx| {
-                    let event = s::authorize_event_access(tx, &id, seq)?;
-                    if event.deleted || event.purged {
-                        return Err(s::EVENT_NOT_FOUND);
-                    }
-                    Ok((event, Guard::pinned(tx, fence, Some(&id))?))
-                })
-                .await?;
-            (Some((story, event)), guard)
-        }
-        (None, None) => (None, store.db.execute_read(move |tx| Guard::pinned(tx, fence, None)).await?),
-        _ => return Err(s::INVALID),
-    };
-    let mut chosen = choose(store, &settings.image).await?;
-    chosen.guard = guard.clone();
-    let request = p::ImageRequest {
-        model: chosen.model.clone(),
-        prompt: match settings.image_style.trim() {
-            "" => prompt.clone(),
-            style => format!("{prompt}, {style}"),
-        },
-        negative: input.negative.unwrap_or(settings.image_negative),
-        width,
-        height,
-        seed: input.seed.unwrap_or_else(|| uuid::Uuid::new_v4().as_u128() as u32),
-    };
-    let client = client(store, &chosen)?;
-    let estimate = p::estimate_image(&chosen.pricing, &request).map_err(provider_error)?;
-    let call = async { client.image(&request, &Default::default()).await.map(|m| (m.bytes, m.usage)) };
-    let bytes = unwrap_picture(paid(store, &CALLS, &chosen, estimate, call, |_| None).await?)?;
-    let (mime, _) = tavern::image_type(&bytes).ok_or(s::INVALID)?;
-    let blob = Blob::stage(&store.data_dir, mime, &bytes)?;
-    let mut result = ImageGenerateResultV1 {
-        blob_sha256: blob.sha256.clone(),
-        mime_type: mime.into(),
-        byte_len: blob.byte_len as u32,
-        seed: request.seed,
-        event_seq: None,
-    };
-    let seq = store
-        .db
-        .execute_write(move |tx| {
-            guard.check(tx)?;
-            blob.register(tx)?;
-            let Some((story, event)) = anchor else {
-                s::record_blob_scope(tx, &blob.sha256, "global", None, None, &[])?;
-                return Ok(None);
-            };
-            let persona = guard.story.as_ref().and_then(|(_, p)| p.clone());
-            if !s::persona_may_see(persona.as_deref(), &event.channel, &event.audience_ids) {
-                return Err(s::STALE_VISIBILITY_EPOCH);
-            }
-            if s::is_private_channel(&event.channel) {
-                s::grant_blob(tx, &blob.sha256, "audience", Some(&story), Some(&event.channel), &event.audience_ids)?;
-            } else {
-                s::record_blob_scope(tx, &blob.sha256, "story_public", Some(&story), None, &[])?;
-            }
-            let meta = serde_json::json!({"blobSha256":blob.sha256,"afterSeq":event.seq.to_string()});
-            let event = s::append_event(
-                tx,
-                s::AppendEventInput {
-                    story_id: story,
-                    uid: None,
-                    channel: ILLUSTRATIONS.into(),
-                    kind: ILLUSTRATION.into(),
-                    audience_ids: persona.iter().cloned().collect(),
-                    actor_id: persona,
-                    place: None,
-                    body: prompt,
-                    at_ms: Some(event.at_ms),
-                    meta_json: Some(meta.to_string()),
-                },
-            )?;
-            Ok(Some(event.seq.to_string()))
-        })
-        .await?;
-    result.event_seq = seq;
-    Ok(result)
-}
+mod images;
+pub use images::{draw, reconcile_in_flight_on_startup, resume_pending_attachments};
 
 /// Turns the messages up to `seq` into a picture description, with the translation model.
 pub async fn describe_scene(store: &StoryStore, story: String, seq: i64, fence: s::VisibilityFence) -> s::Result<String> {

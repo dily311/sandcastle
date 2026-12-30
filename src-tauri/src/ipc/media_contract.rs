@@ -49,6 +49,8 @@ pub struct SpeechResultV1 {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct ImageGenerateInputV1 {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub request_id: Option<String>,
     pub prompt: String,
     pub negative: Option<String>,
     pub width: Option<u32>,

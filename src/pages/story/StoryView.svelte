@@ -171,9 +171,12 @@
 		picked = null;
 		await timeline.remove(seqs);
 	}
-	const reader = $derived(app.readerOf(story.id));
-	const bookmarks = $derived(app.marks.of(story.id));
-	$effect(() => void app.marks.load(story.id, reader));
+	const viewerId = $derived(story.personaId ?? null);
+	const bookmarks = $derived(app.marks.of(story.id, viewerId));
+	$effect(() => {
+		void app.personaEpoch;
+		void app.marks.load(story.id, viewerId);
+	});
 	let editing = $state<string | null>(null);
 	let card = $state.raw<CardText | null>(null);
 	/** An entry that something new starts at, while its name is asked. */
@@ -234,7 +237,7 @@
 		return [
 			{ label: t("entry.copy"), icon: "copy", run: () => copy(stripTags(event.body)) },
 			{ label: t("entry.edit"), icon: "edit", disabled: timeline.writing, run: () => (editing = event.seq) },
-			...(reader && event.audienceIds.includes(reader) ? [{ label: t(kept ? "entry.unbookmark" : "entry.bookmark"), icon: "bookmark" as const, separated: true, run: () => (kept ? app.marks.remove(story.id, reader, kept.id) : app.marks.add(story.id, reader, event)) }] : []),
+			...(viewerId && event.audienceIds.includes(viewerId) ? [{ label: t(kept ? "entry.unbookmark" : "entry.bookmark"), icon: "bookmark" as const, separated: true, run: () => (kept ? app.marks.remove(story.id, viewerId, kept.id) : app.marks.add(story.id, viewerId, event)) }] : []),
 			{ label: t("entry.card"), icon: "card", run: () => (card = cardOf(event)) },
 			...(timeline.mine(event) || event.kind === "transition" ? [] : [{ label: t("entry.memories"), icon: "memory" as const, run: () => (recalling = event) }]),
 			{ label: t("entry.branch"), icon: "branch", separated: true, run: () => (naming = { event, kind: "branch" }) },
@@ -314,7 +317,7 @@
 		<SelectionBar
 			within={scroller}
 			onedit={rewrite}
-			onbookmark={reader && !reading ? p => void app.marks.add(story.id, reader, p, p.text) : null}
+			onbookmark={viewerId && !reading ? p => void app.marks.add(story.id, viewerId, p, p.text) : null}
 			oncard={p => {
 				const event = at(p);
 				if (event) card = cardOf(event, p.text);

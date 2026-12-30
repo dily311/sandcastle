@@ -93,20 +93,40 @@ export function createPagesMockHandlers(engine: () => Others): PagesCommands {
 			return { chapters: chapters.filter((c, i) => i || c.entries).map(({ after: _, ...c }) => c), entries, next: asked.length > limit ? (entries.at(-1)?.seq ?? null) : null, total: all.length, matched: matched.length };
 		},
 		storyPositionV1: async (storyId, seq) => (await read(storyId)).filter(e => !books.includes(e.kind) && BigInt(e.seq) <= BigInt(seq)).length,
-		storyPicturesV1: async (storyId, beforeSeq, limit) => {
+		storyPicturesV1: async (storyId, beforeSeq, limit, chapterSeq = null) => {
 			const chapters = await chaptersOf(storyId);
 			const events = await read(storyId);
-			const channels = new Map(events.map(e => [e.seq, e.channel]));
+			const bySeq = new Map(events.map(e => [e.seq, e]));
+			const chapterOf = (seq: string) => chapters.findLast(c => BigInt(seq) > c.after)?.seq ?? "0";
 			const all = events.toReversed().flatMap(e => {
 				const meta = parse(e.metaJson);
-				const shas: string[] = e.kind === "illustration" ? [meta.blobSha256].filter(Boolean) : (meta.attachments ?? []);
-				const channel = e.kind === "illustration" ? (channels.get(String(meta.afterSeq)) ?? e.channel) : e.channel;
-				return shas.map(sha256 => ({ seq: e.seq, atMs: e.atMs, sha256, channel, chapterSeq: chapters.findLast(c => BigInt(e.seq) > c.after)!.seq }));
+				if (e.kind === "illustration") {
+					if (!meta.blobSha256) return [];
+					let sourceSeq: string | null = null;
+					let sourceChapterSeq: string | null = null;
+					let channel = e.channel;
+					if (Object.prototype.hasOwnProperty.call(meta, "afterSeq")) {
+						const raw = meta.afterSeq;
+						const parsed = typeof raw === "number" || (typeof raw === "string" && /^\d+$/.test(raw)) ? String(raw) : null;
+						if (!parsed || BigInt(parsed) <= 0n || BigInt(parsed) >= BigInt(e.seq)) return [];
+						const src = bySeq.get(parsed);
+						if (!src || src.deleted || src.purged || books.includes(src.kind)) return [];
+						sourceSeq = src.seq;
+						sourceChapterSeq = chapterOf(src.seq);
+						channel = src.channel;
+					}
+					return [{ seq: e.seq, sourceSeq, sourceChapterSeq, atMs: e.atMs, sha256: String(meta.blobSha256), channel, chapterSeq: chapterOf(e.seq) }];
+				}
+				if (books.includes(e.kind)) return [];
+				const shas: string[] = Array.isArray(meta.attachments) ? meta.attachments : [];
+				const ownChapter = chapterOf(e.seq);
+				return shas.map(sha256 => ({ seq: e.seq, sourceSeq: e.seq, sourceChapterSeq: ownChapter, atMs: e.atMs, sha256, channel: e.channel, chapterSeq: ownChapter }));
 			});
-			const older = all.filter(p => !beforeSeq || BigInt(p.seq) < BigInt(beforeSeq));
+			const filtered = chapterSeq === null ? all : all.filter(p => p.sourceChapterSeq === chapterSeq);
+			const older = filtered.filter(p => !beforeSeq || BigInt(p.seq) < BigInt(beforeSeq));
 			const last = older[limit - 1]?.seq;
 			const items = older.filter((p, i) => i < limit || p.seq === last);
-			return { items, next: older.length > items.length ? items.at(-1)!.seq : null, total: all.length };
+			return { items, next: older.length > items.length ? items.at(-1)!.seq : null, total: filtered.length };
 		},
 		storyDeleteEventsV1: async (storyId, seqs) => {
 			for (const seq of new Set(seqs)) await engine().storyMutateEventV1({ storyId, seq, mutation: { op: "softDelete" } });

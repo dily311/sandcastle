@@ -8,10 +8,12 @@ mod cards;
 mod data_reset;
 mod device_link;
 pub mod diag;
+mod epub;
 mod game;
 mod game_director;
 mod generation;
 mod html_view;
+pub(crate) mod image_pipeline;
 pub mod ipc;
 pub mod lifecycle;
 mod media;
@@ -90,7 +92,7 @@ impl AppState {
         lifecycle
             .complete_startup_ready(lock, session, None, None, true, Some(drain))
             .map_err(|_| unavailable())?;
-        let device_link = Arc::new(device_link::DeviceLinkManager::new(dir, store.secrets.clone()));
+        let device_link = Arc::new(device_link::DeviceLinkManager::with_settings(dir, store.secrets.clone(), settings.clone()));
         let _ = store.device_link.set(device_link.clone());
         Ok((
             Self {
@@ -250,9 +252,10 @@ pub fn run() {
         app.manage(AppState {
             music: Arc::new(music::MusicService::new_unloaded(&data_dir)),
             yt_bridge: Default::default(),
-            device_link: Arc::new(device_link::DeviceLinkManager::new(
+            device_link: Arc::new(device_link::DeviceLinkManager::with_settings(
                 &data_dir,
                 Arc::new(provider_core::PlatformSecretStore::new(&data_dir)),
+                settings_service.clone(),
             )),
             store: store.clone(),
             lifecycle: lifecycle.clone(),

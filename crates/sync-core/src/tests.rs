@@ -2,6 +2,49 @@ use super::*;
 use story_core::*;
 mod convergence;
 mod v18;
+
+#[tokio::test]
+async fn pending_image_results_upgrade_from_v20_and_v21() {
+    for version in [20, 21] {
+        let dir = tempfile::tempdir().unwrap();
+        let db = StoryDbActor::open_file(
+            dir.path().join("story.db"),
+            migrations().into_iter().take(version).collect(),
+        )
+        .unwrap();
+        let id = db
+            .execute_read(move |tx| {
+                assert!(!tx
+                    .prepare("SELECT 1 FROM sqlite_master WHERE name='pending_image_results'")?
+                    .exists([])?);
+                Ok(tx.query_row(
+                    "SELECT database_id FROM story_meta WHERE schema_version=?",
+                    [version as i64],
+                    |r| r.get::<_, String>(0),
+                )?)
+            })
+            .await
+            .unwrap();
+        assert!(db.drain_and_close(std::time::Duration::from_secs(5)).await);
+        let db = test_db(dir.path());
+        db.execute_write(move |tx| {
+            assert!(tx.prepare("SELECT 1 FROM story_meta WHERE database_id=? AND schema_version=22")?.exists([id])?);
+            let insert = "INSERT INTO pending_image_results(request_id,ledger_key,input_fingerprint,status,prompt,story_id,
+                anchor_seq,anchor_event_uid,anchor_event_rev,anchor_at_ms,visibility_epoch,restore_generation,persona_id,
+                blob_sha256,mime_type,byte_len,seed,event_seq,result_json,error_code,dispatched_at,created_at,updated_at)
+                VALUES(?1,?2,'fp',?3,'prompt',NULL,NULL,NULL,NULL,NULL,10,1,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,1,1)";
+            for status in ["in_flight","pending_attach","attached","failed","uncertain"] {
+                tx.execute(insert,[status,status,status])?;
+            }
+            assert!(tx.execute(insert,["new","ledger","unknown"]).is_err());
+            assert!(tx.execute(insert,["new","attached","failed"]).is_err());
+            assert!(tx.execute(insert,["attached","new","failed"]).is_err());
+            Ok(())
+        }).await.unwrap();
+        assert!(db.drain_and_close(std::time::Duration::from_secs(5)).await);
+    }
+}
+
 #[tokio::test]
 async fn migration_tracks_offline_mutations_and_cancelled_post_commit() {
     let dir = tempfile::tempdir().unwrap();

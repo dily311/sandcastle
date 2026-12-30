@@ -380,8 +380,10 @@ impl GenerateActionExecutor {
                 } else {
                     "unresolved"
                 };
-                db.execute_control_write(move |tx| BudgetLedger::finish(tx, &key, status, None, Utc::now()).map_err(provider_error))
-                    .await?;
+                db.execute_control_write_with_class(s::WriteClass::BillingSettlement, move |tx| {
+                    BudgetLedger::finish(tx, &key, status, None, Utc::now()).map_err(provider_error)
+                })
+                .await?;
                 return Err(provider_error(err.error));
             }
         };
@@ -416,14 +418,14 @@ impl GenerateActionExecutor {
         let _guard = store.coordinator.lock(&task.id).await;
         if ctx.is_cancelled() {
             let status = if usage.is_some() { "settled" } else { "unresolved" };
-            db.execute_control_write(move |tx| {
+            db.execute_control_write_with_class(s::WriteClass::BillingSettlement, move |tx| {
                 BudgetLedger::finish_with_usage(tx, &key, status, usage.map(|_| amount), usage.as_ref(), Utc::now()).map_err(provider_error)
             })
             .await?;
             return Ok(ExecutorOutcome::Cancelled);
         }
         if unanswered {
-            db.execute_control_write(move |tx| {
+            db.execute_control_write_with_class(s::WriteClass::BillingSettlement, move |tx| {
                 BudgetLedger::finish_with_usage(tx, &key, "settled", Some(amount), usage.as_ref(), Utc::now()).map_err(provider_error)
             })
             .await?;
@@ -448,7 +450,7 @@ impl GenerateActionExecutor {
             dispatches,
         };
         let (result_json, committed) = db
-            .execute_control_write(move |tx| {
+            .execute_control_write_with_class(s::WriteClass::BillingSettlement, move |tx| {
                 BudgetLedger::finish_with_usage(tx, &key, "settled", Some(amount), outcome.usage.as_ref(), Utc::now()).map_err(provider_error)?;
                 match binding {
                     Some(binding) => keep_reply(tx, hook.as_ref(), &spec, snapshot, &settings, fence, binding, outcome, reply_scripts),
@@ -537,7 +539,9 @@ fn keep_reply(
     };
     let settled_microusd = amount.to_string();
     let used = snapshot.recall.used_memories.clone();
-    let reason = if fence.check(tx).is_err() {
+    let reason = if snapshot.android_write_gate.is_active() {
+        Some("epub_write_in_progress")
+    } else if fence.check(tx).is_err() {
         Some("authorization_changed")
     } else {
         match authorize_action(tx, spec) {

@@ -96,6 +96,9 @@ class MainActivity : TauriActivity() {
   private val notifyOpen = NotifyOpenBridge()
   private val fileSaver = FileSaver(this)
   val musicPicker = MusicPicker(this)
+  val epubPicker = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+    EpubBridge.picked(result.data?.data?.takeIf { result.resultCode == Activity.RESULT_OK })
+  }
   val youtube = AndroidYoutubeHost(this)
   private var webView: WebView? = null
   private var pendingPermissionCallback: ((Boolean) -> Unit)? = null
@@ -191,6 +194,7 @@ class MainActivity : TauriActivity() {
     SecretBox.ensure()
     LocalNetwork.ensureLoaded()
     MusicBridge.attach(this)
+    EpubBridge.attach(this)
     LocalNetwork.activity = WeakReference(this)
     lifecycleEvent("onCreate")
     recordExitHistory()
@@ -313,6 +317,7 @@ class MainActivity : TauriActivity() {
     youtube.destroy()
     musicPicker.finish(emptyList())
     MusicBridge.detach(this)
+    EpubBridge.detach(this)
     lifecycleEvent("onDestroy")
     super.onDestroy()
   }

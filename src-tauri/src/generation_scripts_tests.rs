@@ -639,3 +639,73 @@ async fn a_retry_writes_the_first_message_once_even_after_relocation() {
 
 #[path = "generation_bridge_tests.rs"]
 mod bridge;
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 3)]
+async fn android_reservation_holds_paid_replies_and_keeps_ghost_drafts() {
+    use std::sync::atomic::Ordering;
+    let (hook, signal, release) = pause("before_generation_finalize");
+    let env = Env::new(Some(hook)).await;
+    let server = loopback(&env).await;
+    let epoch = || env.store.pending_drafts_epoch.load(Ordering::SeqCst);
+    release.send(()).unwrap();
+    let seq = first_reply(&env, &server, "Original").await;
+    entered(&signal).await;
+    for (id, mode) in [
+        (
+            "continue",
+            Some(Mode::Continue {
+                target_event_seq: seq.to_string(),
+            }),
+        ),
+        (
+            "regen",
+            Some(Mode::Regenerate {
+                target_event_seq: seq.to_string(),
+            }),
+        ),
+        ("ghost", Some(Mode::Ghostwrite { hint: None })),
+        ("reply", None),
+    ] {
+        let before = epoch();
+        let paid = env.count("SELECT count(*) FROM budget_ledger WHERE status='settled'").await;
+        let generate = async {
+            if let Some(mode) = mode {
+                act(&env, &server, id, mode, "Paid text").await
+            } else {
+                env.start(id).await;
+                reply(&server, 200, "Paid text").await;
+                env.wait(id).await
+            }
+        };
+        let reserve = async {
+            entered(&signal).await;
+            let events = env.count("SELECT count(*) FROM event").await;
+            let slot = env.store.begin_export().await.unwrap();
+            let lease = env.store.reserve_android(slot, |_| Ok(())).await.unwrap();
+            release.send(()).unwrap();
+            (lease, events)
+        };
+        let (task, (lease, events)) = tokio::join!(generate, reserve);
+        assert_eq!(task.status, TaskStatus::Completed, "{id} {:?}", task.error);
+        assert_eq!(env.count("SELECT count(*) FROM event").await, events);
+        assert_eq!(env.count("SELECT count(*) FROM event WHERE body='Original'").await, 1);
+        assert_eq!(env.count("SELECT count(*) FROM budget_ledger WHERE status='settled'").await, paid + 1);
+        assert!(epoch() > before);
+        drop(lease);
+        if id == "ghost" {
+            let before = epoch();
+            env.store
+                .db
+                .execute_write(|tx| ipc::phase2_commands::ack_draft(tx, "ghost", s::VisibilityFence::capture(tx)?))
+                .await
+                .unwrap();
+            assert!(epoch() > before);
+        }
+    }
+    assert_eq!(
+        env.count("SELECT count(*) FROM held_drafts WHERE conflict_reason='epub_write_in_progress'")
+            .await,
+        3
+    );
+    env.close().await;
+}

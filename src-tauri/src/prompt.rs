@@ -27,6 +27,7 @@ fn on_phone(channel: &str) -> bool {
 /// What the app is set to tell. The preset of the story may say it differently.
 #[derive(Clone)]
 struct Guidance {
+    android_write_gate: crate::story_store::AndroidWriteGate,
     lore_cache: Arc<tavern::LoreCache>,
     prompts: UtilityPromptsV1,
     cards_on: bool,
@@ -37,6 +38,7 @@ struct Guidance {
 impl Guidance {
     fn new(settings: crate::app_settings::AppSettingsV1, store: &StoryStore) -> Self {
         Self {
+            android_write_gate: store.android_write_gate.clone(),
             lore_cache: store.lore_cache.clone(),
             prompts: settings.utility_prompts,
             cards_on: settings.story_cards,
@@ -1334,6 +1336,7 @@ fn assemble_generation(source: Source, guidance: Guidance, direction: Direction)
         messages: told().count().saturating_sub(other_count) as u32,
     };
     let snapshot = GenerationSnapshot {
+        android_write_gate: guidance.android_write_gate,
         handoff_digest,
         recall,
         notes_enabled: is_remembering,

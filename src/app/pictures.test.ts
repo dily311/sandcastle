@@ -160,4 +160,31 @@ describe("그림 빌려 쓰기", () => {
 		expect(blobGetV1).toHaveBeenCalledTimes(2);
 		asks.forEach(ask => ask.answer());
 	});
+
+	it("썸네일 요청은 blobThumbnailV1을 우선 사용하고, 일반 오류 시 blobGetV1으로 폴백하며 권한 오류에는 폴백하지 않는다", async () => {
+		const blobThumbnailV1 = vi
+			.fn()
+			.mockResolvedValueOnce({ sha256: "t1", mimeType: "image/jpeg", byteLen: 3, dataB64: "QUFB" })
+			.mockRejectedValueOnce({ code: "EPUB_IO_ERROR", message: "decode failed", retryable: false })
+			.mockRejectedValueOnce({ code: "UNAUTHORIZED", message: "denied", retryable: false });
+		const blobGetV1 = vi
+			.fn()
+			.mockResolvedValue({ sha256: "t2", mimeType: "image/png", byteLen: 3, dataB64: "QUFB" });
+		const pictures = createPictures({ blobThumbnailV1, blobGetV1 } as unknown as typeof Commands);
+
+		const okUrl = await pictures.url("t1", { storyId: "s", channel: "scene" }, { thumbnail: true });
+		expect(okUrl).toBe("blob:0");
+		expect(blobThumbnailV1).toHaveBeenCalledTimes(1);
+		expect(blobGetV1).toHaveBeenCalledTimes(0);
+
+		const fallbackUrl = await pictures.url("t2", { storyId: "s", channel: "scene" }, { thumbnail: true });
+		expect(fallbackUrl).toBe("blob:1");
+		expect(blobThumbnailV1).toHaveBeenCalledTimes(2);
+		expect(blobGetV1).toHaveBeenCalledTimes(1);
+
+		const deniedUrl = await pictures.url("t3", { storyId: "s", channel: "scene" }, { thumbnail: true });
+		expect(deniedUrl).toBeNull();
+		expect(blobThumbnailV1).toHaveBeenCalledTimes(3);
+		expect(blobGetV1).toHaveBeenCalledTimes(1);
+	});
 });

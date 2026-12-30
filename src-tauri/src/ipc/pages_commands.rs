@@ -103,6 +103,7 @@ pub async fn story_outline_v1(state: State<'_, AppState>, input: OutlineInputV1)
     let seqs = |all: Vec<String>| all.into_iter().map(decimal).collect::<Result<HashSet<_>, _>>();
     let story = required(input.story_id)?;
     let ask = outline::Ask {
+        reasoning: state.settings.get().reasoning,
         chapter: input.chapter_seq.map(decimal).transpose()?,
         after: input.after_seq.map(decimal).transpose()?.unwrap_or(0),
         limit: input.limit.min(500) as usize,
@@ -152,12 +153,19 @@ pub async fn story_position_v1(state: State<'_, AppState>, story_id: String, seq
 
 #[tauri::command]
 #[specta::specta]
-pub async fn story_pictures_v1(state: State<'_, AppState>, story_id: String, before_seq: Option<String>, limit: u32) -> Result<StoryPicturesV1, IpcErrorV1> {
+pub async fn story_pictures_v1(
+    state: State<'_, AppState>,
+    story_id: String,
+    before_seq: Option<String>,
+    limit: u32,
+    chapter_seq: Option<String>,
+) -> Result<StoryPicturesV1, IpcErrorV1> {
+    let chapter = chapter_seq.map(decimal).transpose()?;
     let (story, before) = (required(story_id)?, before_seq.map(decimal).transpose()?);
     let limit = limit.clamp(1, 500) as usize;
     let found = ready(&state)?
         .db
-        .execute_read(move |tx| outline::pictures(tx, &story, before, limit))
+        .execute_read(move |tx| outline::pictures(tx, &story, before, limit, chapter))
         .await
         .map_err(|e| track(&state, e))?;
     let shot = |x: outline::Shot| StoryPictureV1 {
@@ -166,6 +174,8 @@ pub async fn story_pictures_v1(state: State<'_, AppState>, story_id: String, bef
         sha256: x.sha256,
         channel: x.channel,
         chapter_seq: x.chapter.to_string(),
+        source_seq: x.source_seq.map(|s| s.to_string()),
+        source_chapter_seq: x.source_chapter.map(|s| s.to_string()),
     };
     Ok(StoryPicturesV1 {
         items: found.shots.into_iter().map(shot).collect(),

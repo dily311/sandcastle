@@ -2,6 +2,7 @@ import type { events, commands } from "$/lib/bindings";
 import type {
 	CancelOutcomeV1_Serialize as CancelOutcome,
 	DiagTailV1_Serialize as DiagTail,
+	EpubProgressV1 as EpubProgress,
 	FakeTaskSpecV1_Deserialize as Spec,
 	HealthSnapshotV1_Serialize as Health,
 	IpcErrorV1,
@@ -19,6 +20,7 @@ import { canonicalPairChannel, createPhase5MockHandlers, phase5Fixtures } from "
 import { createNotifyMockHandlers } from "./notifyMock";
 import { createActionMockHandlers } from "./actionMock";
 import { createArchiveMockHandlers } from "./archiveMock";
+import { createEpubMockHandlers } from "./epubMock";
 import { createMediaMockHandlers } from "./mediaMock";
 import { createPagesMockHandlers } from "./pagesMock";
 import { createPhoneMockHandlers } from "./phoneMock";
@@ -75,6 +77,7 @@ export function createMockTransport(initial: MockFixtures = {}) {
 		entries: [{ timeMs: now(), source: "preview", level: "info", message: "Loaded Phase 0 fixtures" }],
 	});
 	const listeners = new Set<Parameters<typeof events.taskEvent.listen>[0]>();
+	const epubProgressListeners = new Set<Parameters<typeof events.epubProgressV1.listen>[0]>();
 	const specs = new Map<string, Spec>();
 	const customRunners = new Map<string, (task: Task) => void>();
 	const timers = new Map<string, ReturnType<typeof setTimeout>>();
@@ -82,6 +85,10 @@ export function createMockTransport(initial: MockFixtures = {}) {
 
 	function emit(payload: TaskEvent) {
 		for (const listener of listeners) listener({ event: "task://event", id: 1, payload });
+	}
+
+	function emitEpubProgress(payload: EpubProgress) {
+		for (const listener of epubProgressListeners) listener({ event: "epub-progress-v1", id: 1, payload });
 	}
 
 	function requireReady() {
@@ -384,6 +391,7 @@ export function createMockTransport(initial: MockFixtures = {}) {
 		...createPagesMockHandlers(() => mock),
 		...createPhoneMockHandlers(() => mock, emptied),
 		...createArchiveMockHandlers(requireStoryReady, async storyId => (await mock.storyListV1(false)).find(s => s.id === storyId)?.metaJson ?? "{}"),
+		...createEpubMockHandlers(requireStoryReady, () => mock, emitEpubProgress),
 		...createMediaMockHandlers(requireStoryReady),
 		...createStage12MockHandlers(requireStoryReady),
 		...createPricesMockHandlers(requireStoryReady, phase1State),
@@ -405,12 +413,21 @@ export function createMockTransport(initial: MockFixtures = {}) {
 	};
 	return {
 		commands: mock,
-		events: { taskEvent: {
-			listen: async (cb: Parameters<typeof events.taskEvent.listen>[0]) => {
-				listeners.add(cb);
-				return () => { listeners.delete(cb); };
+		events: {
+			taskEvent: {
+				listen: async (cb: Parameters<typeof events.taskEvent.listen>[0]) => {
+					listeners.add(cb);
+					return () => { listeners.delete(cb); };
+				},
 			},
-		} },
+			epubProgressV1: {
+				listen: async (cb: Parameters<typeof events.epubProgressV1.listen>[0]) => {
+					epubProgressListeners.add(cb);
+					return () => { epubProgressListeners.delete(cb); };
+				},
+			},
+		},
 		emit,
-	} satisfies TaskTransport & { emit: typeof emit };
+		emitEpubProgress,
+	} satisfies TaskTransport & { emit: typeof emit; emitEpubProgress: typeof emitEpubProgress };
 }

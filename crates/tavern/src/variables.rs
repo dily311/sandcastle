@@ -476,7 +476,22 @@ pub fn strip_variables_with(body: &str, streaming: bool) -> String {
 pub(crate) fn scan_hidden(
     body: &str,
     streaming: bool,
+    bgm: impl FnMut(std::ops::Range<usize>),
+) -> (String, bool) {
+    scan_hidden_with_ranges(body, streaming, bgm, |_| {})
+}
+
+/// Original byte offsets removed by the native, non-streaming renderer.
+pub fn native_hidden_ranges(body: &str) -> Vec<std::ops::Range<usize>> {
+    let mut ranges = Vec::new();
+    scan_hidden_with_ranges(body, false, |_| {}, |r| ranges.push(r));
+    ranges
+}
+fn scan_hidden_with_ranges(
+    body: &str,
+    streaming: bool,
     mut bgm: impl FnMut(std::ops::Range<usize>),
+    mut removed: impl FnMut(std::ops::Range<usize>),
 ) -> (String, bool) {
     let mut out = String::with_capacity(body.len());
     let mut i = 0;
@@ -496,6 +511,7 @@ pub(crate) fn scan_hidden(
                 if let Some(inner) = tag.inner {
                     bgm(inner);
                 }
+                removed(at..tag.end);
                 i = tag.end;
                 continue;
             }
@@ -512,12 +528,15 @@ pub(crate) fn scan_hidden(
             changed = true;
             out.push_str(rest[..lt].trim_end_matches([' ', '\t']));
             let after_head = &from_lt[head_len..];
+            let start = i + lt;
             let Some(gt) = after_head.find('>') else {
+                removed(start..body.len());
                 break;
             };
             let self_closing = after_head[..gt].trim_end().ends_with('/');
             i += lt + head_len + gt + 1;
             if self_closing {
+                removed(start..i);
                 continue;
             }
             let close_pat = format!("</{tag}");
@@ -543,9 +562,11 @@ pub(crate) fn scan_hidden(
                 cursor = cand + 1;
             }
             i = closed.unwrap_or(body.len());
+            removed(start..i);
             continue;
         }
         if partial_hidden_tag_tail(from_lt, streaming) && !from_lt.contains('>') {
+            removed(i + lt..body.len());
             changed = true;
             out.push_str(rest[..lt].trim_end_matches([' ', '\t']));
             break;

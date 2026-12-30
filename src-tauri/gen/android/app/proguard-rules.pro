@@ -24,4 +24,5 @@
 -keep class com.dilly311.sandcastle.v3.SecretBox { *; }
 -keep class com.dilly311.sandcastle.v3.LocalNetwork { *; }
 -keep class com.dilly311.sandcastle.v3.MusicBridge { *; }
+-keep class com.dilly311.sandcastle.v3.EpubBridge { *; }
 -keep class com.dilly311.sandcastle.v3.AndroidYoutubeHost { *; }

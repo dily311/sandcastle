@@ -606,7 +606,29 @@ pub struct AppSettingsPatchV1 {
     pub utility_prompts: Option<UtilityPromptsPatchV1>,
 }
 
+use crate::story_store::AndroidWriteGate;
+use std::sync::{
+    atomic::{AtomicU64, Ordering},
+    Arc,
+};
+
+#[derive(Debug, thiserror::Error)]
+pub enum AppSettingsError {
+    #[error("EPUB_WRITE_IN_PROGRESS")]
+    EpubWriteInProgress,
+    #[error("{0}")]
+    Io(String),
+}
+impl From<String> for AppSettingsError {
+    fn from(error: String) -> Self {
+        Self::Io(error)
+    }
+}
+
 pub struct AppSettingsService {
+    pub(crate) epub_settings_gate: Arc<tokio::sync::RwLock<()>>,
+    pub(crate) android_write_gate: AndroidWriteGate,
+    pub(crate) reasoning_settings_epoch: Arc<AtomicU64>,
     path: PathBuf,
     state: Mutex<AppSettingsV1>,
 }
@@ -623,6 +645,9 @@ impl AppSettingsService {
         Self {
             path,
             state: Mutex::new(loaded),
+            epub_settings_gate: Default::default(),
+            android_write_gate: Default::default(),
+            reasoning_settings_epoch: Default::default(),
         }
     }
 
@@ -630,7 +655,11 @@ impl AppSettingsService {
         self.state.lock().unwrap_or_else(|e| e.into_inner()).clone()
     }
 
-    pub fn update(&self, patch: AppSettingsPatchV1) -> Result<AppSettingsV1, String> {
+    pub fn update(&self, patch: AppSettingsPatchV1) -> Result<AppSettingsV1, AppSettingsError> {
+        let _write = self.epub_settings_gate.try_write().map_err(|_| AppSettingsError::EpubWriteInProgress)?;
+        if self.android_write_gate.is_active() {
+            return Err(AppSettingsError::EpubWriteInProgress);
+        }
         let mut guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
         let mut next = guard.clone();
         if let Some(music) = patch.music {
@@ -742,6 +771,7 @@ impl AppSettingsService {
         }
         self.persist(&next)?;
         *guard = next.clone();
+        self.reasoning_settings_epoch.fetch_add(1, Ordering::SeqCst);
         Ok(next)
     }
 
@@ -754,7 +784,8 @@ impl AppSettingsService {
                     model: String::new(),
                 }),
                 ..Default::default()
-            })?;
+            })
+            .map_err(|e| e.to_string())?;
         }
         Ok(())
     }

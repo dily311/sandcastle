@@ -600,7 +600,7 @@ async fn private_attachments_and_illustrations_use_the_source_room() {
     })
     .await
     .unwrap();
-    let shots = story_pictures_v1(d.state(), "s".into(), None, 10).await.unwrap();
+    let shots = story_pictures_v1(d.state(), "s".into(), None, 10, None).await.unwrap();
     let found: Vec<_> = shots.items.iter().map(|p| (p.sha256.as_str(), &p.channel)).collect();
     assert_eq!(found, [("drawing", &room), ("photo", &room)]);
     d.close().await;

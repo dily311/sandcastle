@@ -13,7 +13,10 @@ use windows_sys::{
     Wdk::{Foundation::OBJECT_ATTRIBUTES, Storage::FileSystem as nt},
     Win32::{
         Foundation::{
-            RtlNtStatusToDosError, OBJ_CASE_INSENSITIVE, OBJ_DONT_REPARSE, UNICODE_STRING,
+            RtlNtStatusToDosError, OBJ_CASE_INSENSITIVE, OBJ_DONT_REPARSE,
+            STATUS_FILE_IS_A_DIRECTORY, STATUS_IO_REPARSE_TAG_NOT_HANDLED, STATUS_NOT_A_DIRECTORY,
+            STATUS_REPARSE_POINT_ENCOUNTERED, STATUS_REPARSE_POINT_NOT_RESOLVED,
+            STATUS_STOPPED_ON_SYMLINK, UNICODE_STRING,
         },
         Storage::FileSystem::*,
         System::IO::IO_STATUS_BLOCK,
@@ -68,6 +71,17 @@ fn relative(
         )
     };
     if status < 0 {
+        if matches!(
+            status,
+            STATUS_REPARSE_POINT_ENCOUNTERED
+                | STATUS_REPARSE_POINT_NOT_RESOLVED
+                | STATUS_STOPPED_ON_SYMLINK
+                | STATUS_IO_REPARSE_TAG_NOT_HANDLED
+                | STATUS_FILE_IS_A_DIRECTORY
+                | STATUS_NOT_A_DIRECTORY
+        ) {
+            return Err(UNSAFE);
+        }
         // SAFETY: pure NTSTATUS conversion.
         let err = io::Error::from_raw_os_error(unsafe { RtlNtStatusToDosError(status) } as i32);
         return Err(err.into());
@@ -81,6 +95,9 @@ impl Dir {
         self.handles.last().map(Arc::as_ref).ok_or(UNSAFE)
     }
     pub(super) fn root(path: &Path) -> Result<Self> {
+        Self::root_readonly(path).map_err(directory_error)
+    }
+    pub(super) fn root_readonly(path: &Path) -> Result<Self> {
         if !path.is_absolute() {
             return Err(UNSAFE);
         }
@@ -99,8 +116,10 @@ impl Dir {
             .access_mode(FILE_READ_ATTRIBUTES)
             .share_mode(SHARE)
             .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT)
-            .open(volume)
-            .map_err(|_| NOT_FOUND)?;
+            .open(volume)?;
+        if file.metadata()?.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+            return Err(UNSAFE);
+        }
         let root = Self {
             handles: vec![Arc::new(file)],
         };
@@ -121,11 +140,7 @@ impl Dir {
                 nt::FILE_OPEN
             },
             nt::FILE_DIRECTORY_FILE,
-        )
-        .map_err(|err| match err {
-            StoryCoreError::Io(e) if e.kind() == io::ErrorKind::NotFound => NOT_FOUND,
-            _ => UNSAFE,
-        })?;
+        )?;
         if file.metadata()?.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
             return Err(UNSAFE);
         }
@@ -135,6 +150,10 @@ impl Dir {
     }
     pub(super) fn child(&self, name: &str, create: bool) -> Result<Self> {
         self.subdir(Path::new(name), create)
+            .map_err(directory_error)
+    }
+    pub(super) fn child_readonly(&self, name: &str) -> Result<Self> {
+        self.subdir(Path::new(name), false)
     }
     pub(super) fn canonical(&self) -> Result<PathBuf> {
         let mut buf = vec![0u16; 32768];
@@ -219,12 +238,14 @@ impl Dir {
         )?;
         let meta = file.metadata()?;
         let mut info = BY_HANDLE_FILE_INFORMATION::default();
+        if !meta.is_file() || meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+            return Err(UNSAFE);
+        }
         // SAFETY: the file owns the handle and info points to a full writable struct.
-        if !meta.is_file()
-            || meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0
-            || unsafe { GetFileInformationByHandle(file.as_raw_handle(), &mut info) } == 0
-            || info.nNumberOfLinks != 1
-        {
+        if unsafe { GetFileInformationByHandle(file.as_raw_handle(), &mut info) } == 0 {
+            return Err(io::Error::last_os_error().into());
+        }
+        if info.nNumberOfLinks != 1 {
             return Err(UNSAFE);
         }
         Ok(file)

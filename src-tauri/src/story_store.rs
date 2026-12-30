@@ -1,5 +1,6 @@
 use crate::lifecycle::{LifecycleController, ResourceDrainFn, ResourceDrainOutcome, SHUTDOWN_DEADLINE};
 use provider_core::{PlatformSecretStore, SecretStore};
+use std::sync::atomic::AtomicBool;
 use std::{
     path::{Path, PathBuf},
     sync::{
@@ -9,8 +10,90 @@ use std::{
     time::Instant,
 };
 use story_core::{Result, StoryDbActor};
+use story_core::{StoryCoreError::Domain, WriteClass};
 use task_core::{ShutdownDrainOutcome, TaskManager};
-use tokio::sync::{Mutex, RwLock};
+use tokio::sync::{Mutex, OwnedRwLockReadGuard, RwLock};
+
+#[derive(Clone, Default)]
+pub(crate) struct AndroidWriteGate {
+    active: Arc<AtomicBool>,
+    exporting: Arc<AtomicBool>,
+}
+impl AndroidWriteGate {
+    pub(crate) fn is_active(&self) -> bool {
+        self.active.load(Ordering::SeqCst)
+    }
+    pub(crate) fn has_active_export(&self) -> bool {
+        self.exporting.load(Ordering::SeqCst)
+    }
+}
+
+pub(crate) struct ExportSlot(AndroidWriteGate);
+impl Drop for ExportSlot {
+    fn drop(&mut self) {
+        self.0.exporting.store(false, Ordering::SeqCst);
+    }
+}
+
+/// Move the entire lease to the join watcher if a worker outlives its timeout.
+/// The actor owns it through commit; even a dropped response releases the lease.
+pub(crate) struct AndroidReservationLease {
+    slot: ExportSlot,
+    _settings: OwnedRwLockReadGuard<()>,
+    store: StoryStore,
+    runtime: tokio::runtime::Handle,
+}
+impl Drop for AndroidReservationLease {
+    fn drop(&mut self) {
+        self.slot.0.active.store(false, Ordering::SeqCst);
+        let store = self.store.clone();
+        self.runtime.spawn(async move {
+            let _ = crate::media::resume_pending_attachments(&store).await;
+        });
+    }
+}
+
+// Entry points for the platform publishers in the next slice.
+#[cfg_attr(not(test), allow(dead_code))]
+impl StoryStore {
+    pub(crate) async fn publish_guard(&self) -> Result<OwnedRwLockReadGuard<()>> {
+        let guard = self.epub_settings_gate.clone().read_owned().await;
+        if crate::data_reset::pending(&self.data_dir)? {
+            return Err(Domain("EPUB_WRITE_IN_PROGRESS"));
+        }
+        Ok(guard)
+    }
+    pub(crate) async fn begin_export(&self) -> Result<ExportSlot> {
+        let _guard = self.publish_guard().await?;
+        self.android_write_gate
+            .exporting
+            .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+            .map_err(|_| Domain("EPUB_BUSY"))?;
+        Ok(ExportSlot(self.android_write_gate.clone()))
+    }
+    pub(crate) async fn reserve_android(
+        &self,
+        slot: ExportSlot,
+        verify: impl FnOnce(&story_core::StoryTransaction<'_>) -> Result<()> + Send + 'static,
+    ) -> Result<AndroidReservationLease> {
+        let settings = self.publish_guard().await?;
+        let store = self.operation().await;
+        let runtime = tokio::runtime::Handle::current();
+        let (_, lease) = self
+            .db
+            .execute_control_write_with_post_commit_result(verify, move |_| {
+                slot.0.active.store(true, Ordering::SeqCst);
+                AndroidReservationLease {
+                    slot,
+                    _settings: settings,
+                    store,
+                    runtime,
+                }
+            })
+            .await?;
+        Ok(lease)
+    }
+}
 
 #[derive(Clone, Default)]
 pub(crate) struct MaintenanceGate {
@@ -62,6 +145,11 @@ impl story_core::EventMutationHook for StoreMutationHook {
 
 #[derive(Clone)]
 pub struct StoryStore {
+    pub(crate) epub: Arc<crate::epub::EpubSessionRegistry>,
+    pub(crate) blob_grant_epoch: Arc<AtomicU64>,
+    pub(crate) pending_drafts_epoch: Arc<AtomicU64>,
+    pub(crate) epub_settings_gate: Arc<RwLock<()>>,
+    pub(crate) android_write_gate: AndroidWriteGate,
     pub(crate) task_path: PathBuf,
     pub(crate) data_dir: PathBuf,
     pub(crate) gate: MaintenanceGate,
@@ -148,10 +236,28 @@ impl StoryStore {
         }
     }
 
+    #[cfg(test)]
     pub(crate) fn open_file(dir: &Path) -> Result<Self> {
+        Self::open_with_settings(dir, Arc::new(crate::app_settings::AppSettingsService::open(dir)))
+    }
+    fn open_with_settings(dir: &Path, settings: Arc<crate::app_settings::AppSettingsService>) -> Result<Self> {
         let db = sync_core::open_db(dir)?;
-        let settings = Arc::new(crate::app_settings::AppSettingsService::open(dir));
+        let gate = settings.android_write_gate.clone();
+        db.install_write_gate(Arc::new(move |class| {
+            if class == WriteClass::Standard && gate.is_active() {
+                return Err(Domain("EPUB_WRITE_IN_PROGRESS"));
+            }
+            Ok(())
+        }))?;
+        let blob_grant_epoch = Arc::new(AtomicU64::new(0));
+        let pending_drafts_epoch = Arc::new(AtomicU64::new(0));
+        db.track_change_epochs(blob_grant_epoch.clone(), pending_drafts_epoch.clone())?;
         Ok(Self {
+            epub: Default::default(),
+            blob_grant_epoch,
+            pending_drafts_epoch,
+            epub_settings_gate: settings.epub_settings_gate.clone(),
+            android_write_gate: settings.android_write_gate.clone(),
             task_path: dir.join("tasks.db"),
             data_dir: dir.to_owned(),
             gate: MaintenanceGate::default(),
@@ -196,21 +302,17 @@ pub async fn open_after_tasks_with_settings(
     ctrl: &LifecycleController,
     settings: Arc<crate::app_settings::AppSettingsService>,
 ) -> Result<StoryStore> {
-    let result = match StoryStore::open_file(dir) {
-        Ok(mut store) => {
-            store.hook = Arc::new(StoreMutationHook(settings.clone()));
-            store.settings = settings;
-            match crate::generation::initialize(mgr, &store).await {
-                Ok(()) => Ok(store),
-                Err(err) => {
-                    record_cleanup(ctrl, mgr.shutdown(SHUTDOWN_DEADLINE).await);
-                    if !store.db.drain_and_close(SHUTDOWN_DEADLINE).await {
-                        ctrl.force_unclean_exit("STARTUP_CLEANUP_DEGRADED");
-                    }
-                    return Err(err);
+    let result = match StoryStore::open_with_settings(dir, settings) {
+        Ok(store) => match crate::generation::initialize(mgr, &store).await {
+            Ok(()) => Ok(store),
+            Err(err) => {
+                record_cleanup(ctrl, mgr.shutdown(SHUTDOWN_DEADLINE).await);
+                if !store.db.drain_and_close(SHUTDOWN_DEADLINE).await {
+                    ctrl.force_unclean_exit("STARTUP_CLEANUP_DEGRADED");
                 }
+                return Err(err);
             }
-        }
+        },
         Err(err) => Err(err),
     };
     if result.is_err() {
@@ -298,7 +400,7 @@ mod tests {
             db.execute_read(|tx| Ok(tx.query_row("SELECT schema_version FROM story_meta", [], |r| r.get::<_, i64>(0))?))
                 .await
                 .unwrap(),
-            21
+            22
         );
         let (entered, waiting) = tokio::sync::oneshot::channel();
         let (release, blocked) = std::sync::mpsc::channel();
@@ -360,6 +462,10 @@ async fn standalone_and_combined_migration_backups() {
         (18, 19),
         (18, 20),
         (19, 20),
+        (19, 21),
+        (20, 21),
+        (20, 22),
+        (21, 22),
     ] {
         let dir = tempfile::tempdir().unwrap();
         let open = |n| StoryDbActor::open_file(dir.path().join("story.db"), sync_core::migrations().into_iter().take(n).collect()).unwrap();
@@ -475,4 +581,82 @@ async fn standalone_and_combined_migration_backups() {
             .any(|e| e.file_name().to_string_lossy().starts_with(&format!("story-pre-v{to}-"))));
         assert!(db.drain_and_close(SHUTDOWN_DEADLINE).await);
     }
+}
+
+#[tokio::test]
+async fn cancelled_publisher_and_rolled_back_reservation_own_their_guards() {
+    use crate::app_settings::AppSettingsError;
+    let dir = tempfile::tempdir().unwrap();
+    let store = StoryStore::open_file(dir.path()).unwrap();
+    let gate = store.publish_guard().await.unwrap();
+    let (started, entered) = tokio::sync::oneshot::channel();
+    let (release, wait) = std::sync::mpsc::channel();
+    let actor = store.db.clone();
+    let job = tokio::spawn(async move {
+        actor
+            .execute_control_write_with_post_commit_result(
+                move |_| {
+                    started.send(()).unwrap();
+                    wait.recv_timeout(SHUTDOWN_DEADLINE).unwrap();
+                    Ok(())
+                },
+                move |_| drop(gate),
+            )
+            .await
+    });
+    entered.await.unwrap();
+    job.abort();
+    assert!(job.await.is_err());
+    assert!(matches!(store.settings.update(Default::default()), Err(AppSettingsError::EpubWriteInProgress)));
+    let yt = crate::yt_bridge::YtBridgeServer::default();
+    assert_eq!(yt.update(&store.settings, Default::default()).await.unwrap_err(), "EPUB_WRITE_IN_PROGRESS");
+    assert_eq!(store.settings.reasoning_settings_epoch.load(Ordering::SeqCst), 0);
+    release.send(()).unwrap();
+    store.db.execute_control_read(|_| Ok(())).await.unwrap();
+    store.settings.update(Default::default()).unwrap();
+    assert_eq!(store.settings.reasoning_settings_epoch.load(Ordering::SeqCst), 1);
+    let slot = store.begin_export().await.unwrap();
+    assert!(store.reserve_android(slot, |_| Err(story_core::INVALID)).await.is_err());
+    assert!(!store.android_write_gate.has_active_export());
+    assert!(!store.android_write_gate.is_active());
+    store.settings.update(Default::default()).unwrap();
+}
+
+#[tokio::test]
+async fn android_watcher_keeps_gate_and_epochs_publish_only_after_commit() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = StoryStore::open_file(dir.path()).unwrap();
+    let epoch = || store.blob_grant_epoch.load(Ordering::SeqCst);
+    let grant = |tx: &story_core::StoryTransaction<'_>| story_core::grant_blob(tx, &"a".repeat(64), "global", None, None, &[]);
+    assert!(store
+        .db
+        .execute_write(move |tx| {
+            grant(tx)?;
+            Err::<(), _>(story_core::INVALID)
+        })
+        .await
+        .is_err());
+    assert_eq!(epoch(), 0);
+    store.db.execute_write(grant).await.unwrap();
+    assert_eq!(epoch(), 1);
+    let slot = store.begin_export().await.unwrap();
+    let lease = store.reserve_android(slot, |_| Ok(())).await.unwrap();
+    let (done, wait) = std::sync::mpsc::channel();
+    let watcher = std::thread::spawn(move || {
+        wait.recv_timeout(SHUTDOWN_DEADLINE).unwrap();
+        drop(lease);
+    });
+    assert!(store.settings.update(Default::default()).is_err());
+    assert!(store.begin_export().await.is_err());
+    assert_eq!(store.db.execute_write(|_| Ok(())).await.unwrap_err().code(), "EPUB_WRITE_IN_PROGRESS");
+    store
+        .db
+        .execute_control_write_with_class(WriteClass::BillingSettlement, |_| Ok(()))
+        .await
+        .unwrap();
+    done.send(()).unwrap();
+    watcher.join().unwrap();
+    store.db.execute_write(|tx| Ok(tx.execute("DELETE FROM blob_visibility", [])?)).await.unwrap();
+    assert_eq!(epoch(), 2);
+    assert_eq!(store.pending_drafts_epoch.load(Ordering::SeqCst), 0);
 }

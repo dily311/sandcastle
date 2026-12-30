@@ -1,4 +1,8 @@
-use crate::{config::Context, fs_confined::Directory, invalid, sha, Result};
+use crate::{
+    config::Context,
+    fs_confined::{ConfinedReadError, Directory},
+    invalid, sha, Result,
+};
 use base64::{engine::general_purpose::STANDARD, Engine};
 use rusqlite::{params, OptionalExtension, Transaction};
 use serde::{Deserialize, Serialize};
@@ -13,12 +17,103 @@ use story_core::{
 pub const MAX_BLOB_BYTES: usize = 16 * 1024 * 1024;
 pub(crate) const INTEGRITY: StoryCoreError = Domain("SYNC_BLOB_INTEGRITY_FAILED");
 const CORRUPTED: StoryCoreError = Domain("BLOB_CORRUPTED");
+
+#[derive(Debug, thiserror::Error)]
+pub enum BlobReadError {
+    #[error("Missing blob")]
+    Missing,
+    #[error("Blob integrity mismatch")]
+    IntegrityMismatch,
+    #[error("Blob access denied")]
+    PermissionDenied,
+    #[error("Blob read failed")]
+    IoFailure(#[source] io::Error),
+    #[error("Unsafe blob path")]
+    UnsafePath,
+}
+
+impl From<ConfinedReadError> for BlobReadError {
+    fn from(e: ConfinedReadError) -> Self {
+        match e {
+            ConfinedReadError::NotFound => Self::Missing,
+            ConfinedReadError::LengthMismatch | ConfinedReadError::SizeExceeded => {
+                Self::IntegrityMismatch
+            }
+            ConfinedReadError::PermissionDenied => Self::PermissionDenied,
+            ConfinedReadError::IoFailure(e) => Self::IoFailure(e),
+            ConfinedReadError::UnsafePath => Self::UnsafePath,
+        }
+    }
+}
+
+/// Read already authorized metadata without creating storage or trusting the hash cache.
+pub fn read_exact_registered(
+    data_dir: &Path,
+    sha256: &str,
+    expected_len: u64,
+) -> std::result::Result<Vec<u8>, BlobReadError> {
+    if !valid_hash(sha256) {
+        return Err(BlobReadError::UnsafePath);
+    }
+    let bytes = Directory::open_readonly_with_cause(data_dir)?
+        .child_readonly_with_cause("blobs")?
+        .read_exact_with_cause(sha256, expected_len, MAX_BLOB_BYTES as u64)?;
+    if sha(&bytes) != sha256 {
+        return Err(BlobReadError::IntegrityMismatch);
+    }
+    Ok(bytes)
+}
+
 pub fn valid_hash(hash: &str) -> bool {
     hash.len() == 64
         && hash
             .bytes()
             .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
 }
+
+#[test]
+fn registered_blob_errors_are_not_conflated() {
+    use BlobReadError::*;
+    let base = tempfile::tempdir().unwrap();
+    let data = base.path().join("data");
+    let hash = sha(b"abc");
+    let read = |n| read_exact_registered(&data, &hash, n);
+    assert!(matches!(
+        read_exact_registered(&data, "../bad", 3),
+        Err(UnsafePath)
+    ));
+    assert!(matches!(read(3), Err(Missing)));
+    assert!(!data.exists());
+    std::fs::create_dir(&data).unwrap();
+    assert!(matches!(read(3), Err(Missing)));
+    let dir = data.join("blobs");
+    assert!(!dir.exists());
+    std::fs::create_dir(&dir).unwrap();
+    assert!(matches!(read(3), Err(Missing)));
+    let file = dir.join(&hash);
+    std::fs::write(&file, b"abc").unwrap();
+    assert_eq!(read(3).unwrap(), b"abc");
+    assert!(matches!(read(4), Err(IntegrityMismatch)));
+    assert!(matches!(
+        read(MAX_BLOB_BYTES as u64 + 1),
+        Err(IntegrityMismatch)
+    ));
+    std::fs::write(&file, b"xyz").unwrap();
+    assert!(matches!(read(3), Err(IntegrityMismatch)));
+    std::fs::hard_link(&file, dir.join("alias")).unwrap();
+    assert!(matches!(read(3), Err(UnsafePath)));
+    let map = |kind| {
+        BlobReadError::from(ConfinedReadError::from(StoryCoreError::Io(
+            io::Error::from(kind),
+        )))
+    };
+    assert!(matches!(
+        map(io::ErrorKind::PermissionDenied),
+        PermissionDenied
+    ));
+    assert!(matches!(map(io::ErrorKind::Other), IoFailure(e) if e.kind()==io::ErrorKind::Other));
+}
+
 fn dir(data_dir: &Path, hash: &str) -> Result<Directory> {
     if !valid_hash(hash) {
         return Err(Domain("BLOB_INVALID_HASH"));

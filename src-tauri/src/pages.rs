@@ -156,7 +156,7 @@ pub fn people(tx: &Tx<'_>, ask: &Ask, filter: &PeopleFilter) -> s::Result<Page<P
     let mut card = tx.prepare("SELECT coalesce(card_json->>'$.data.description',card_json->>'$.description','') FROM person WHERE id=?")?;
     for person in &mut page.items {
         let about: String = card.query_row([&person.id], |r| r.get(0))?;
-        person.intro = crate::outline::plain(&about, INTRO).replace("{{char}}", &person.name);
+        person.intro = crate::outline::plain(&about.replace("{{char}}", &person.name), INTRO);
     }
     Ok(page)
 }

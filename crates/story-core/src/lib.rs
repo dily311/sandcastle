@@ -1,5 +1,12 @@
 #![cfg_attr(not(test), deny(clippy::unwrap_used, clippy::expect_used))]
 
+pub const PENDING_IMAGE_RESULTS_MIGRATION: SchemaMigration = SchemaMigration {
+    needs_fk_rebuild: false,
+    id: 22,
+    name: "0022_pending_image_results_v1",
+    sql: include_str!("../0022_pending_image_results_v1.sql"),
+};
+
 pub const SURFACES_MIGRATION: SchemaMigration = SchemaMigration {
     needs_fk_rebuild: true,
     id: 7,
@@ -24,6 +31,7 @@ pub use phone::*;
 mod pictures;
 pub use pictures::*;
 pub mod read_view;
+pub use read_view::ReadAnnotation;
 pub mod schedule;
 pub use actor::*;
 pub use domain::*;

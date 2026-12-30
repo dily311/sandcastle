@@ -87,6 +87,10 @@ pub(crate) fn erase_orphans(dir: &Path, secrets: &dyn SecretStore, in_use: &std:
     Ok(erased)
 }
 
+pub(crate) fn pending(dir: &Path) -> io::Result<bool> {
+    marker(dir).try_exists()
+}
+
 fn marker(dir: &Path) -> PathBuf {
     dir.join("state").join("reset-requested.json")
 }
@@ -160,7 +164,11 @@ pub fn request(dir: &Path) -> io::Result<()> {
     file.sync_all()?;
     fs::rename(tmp, path)?;
     #[cfg(target_os = "android")]
-    crate::android_bridge::release_all();
+    {
+        // The marker is already committed. Retry any unfinished cleanup at startup.
+        let _ = crate::android_bridge::epub_reset();
+        crate::android_bridge::release_all();
+    }
     Ok(())
 }
 
@@ -178,6 +186,11 @@ pub fn run_pending(dir: &Path, secrets: &dyn SecretStore) -> io::Result<Outcome>
     }
     // The process that asked for the reset may still be exiting.
     let _lock = retry(|| InstanceLock::acquire(dir).map_err(io::Error::other))?;
+    #[cfg(target_os = "android")]
+    {
+        crate::android_bridge::epub_reset().map_err(io::Error::other)?;
+        crate::android_bridge::release_all();
+    }
     let request = fs::read(&path).ok().and_then(|raw| serde_json::from_slice::<Request>(&raw).ok());
     let (mut refs, incomplete) = link_refs(dir);
     let mut all_secrets_erased = !incomplete && request.as_ref().is_some_and(|r| r.secret_refs.is_some() && !r.link_refs_incomplete);

@@ -242,6 +242,27 @@ pub async fn read_view_get_v1(_state: State<'_, AppState>, _input: ReadViewQuery
 
 #[tauri::command]
 #[specta::specta]
+pub async fn read_annotations_list_v1(
+    state: State<'_, AppState>,
+    story_id: String,
+    viewer_id: String,
+    kind: Option<String>,
+) -> Result<Vec<ReadAnnotationV1>, IpcErrorV1> {
+    ready(&state)?
+        .db
+        .execute_read(move |tx| {
+            s::authorize_viewer(tx, &story_id, &viewer_id)?;
+            rv::list_annotations(tx, &story_id, &viewer_id, kind.as_deref())
+        })
+        .await
+        .map_err(|e| track(&state, e))?
+        .into_iter()
+        .map(annotation)
+        .collect()
+}
+
+#[tauri::command]
+#[specta::specta]
 pub async fn read_annotation_upsert_v1(_state: State<'_, AppState>, _input: UpsertReadAnnotationInputV1) -> Result<ReadAnnotationV1, IpcErrorV1> {
     let x = _input;
     let fence = super::fence(x.expected_visibility_epoch, x.expected_restore_generation)?;

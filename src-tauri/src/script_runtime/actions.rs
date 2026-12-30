@@ -91,10 +91,10 @@ pub(crate) async fn create(store: &StoryStore, mut input: s::CreateStoryInput, s
     };
     for _ in 0..2 {
         let read = creation.clone();
-        // Project the real cast, panel scope and approval ordering, without publishing a story.
+        // Staging writes under a savepoint, so it must pass the same gate as creation.
         let (snap, sample) = store
             .db
-            .execute_read(move |tx| {
+            .execute_write(move |tx| {
                 let sample = s::now_ms();
                 tx.execute_batch("SAVEPOINT new_story")?;
                 let snap = read.stage(tx, sample)?;

@@ -36,6 +36,10 @@
 	<Menu icon="down" label={t("export.format")} items={formats.map(f => ({ label: t(`export.${f}`), checked: f === format, run: () => choose(f) }))} />
 </div>
 <p class="note">{t(`export.${format}`)} · {t(`export.${format}Help`)}{#if format === "jsonl" && secret} {t("export.gameSecrets")}{/if}</p>
+<div class="epub-action">
+	<Button onclick={() => app.collection.openEpub(story)}>{t("epub.open")}</Button>
+	<p class="note">{t("epub.openHelp")}</p>
+</div>
 
 <style>
 	.split {
@@ -57,5 +61,14 @@
 	p {
 		color: var(--color-text-soft);
 		font: var(--text-caption);
+	}
+	.epub-action {
+		display: flex;
+		flex-direction: column;
+		gap: var(--space-6);
+		margin-top: var(--space-8);
+	}
+	.epub-action > :global(button) {
+		width: 100%;
 	}
 </style>

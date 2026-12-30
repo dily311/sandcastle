@@ -931,6 +931,14 @@ pub struct Skimmed {
     living: bool,
 }
 impl Skimmed {
+    /// Gallery lookup for this exact lineage winner. Never fetch the illustration prompt.
+    pub fn picture_metadata(&self, tx: &Transaction<'_>) -> Result<(i64, String)> {
+        Ok(tx
+            .prepare_cached("SELECT at_ms,meta_json FROM event WHERE story_id=? AND seq=?")?
+            .query_row(params![self.owner, self.seq], |r| {
+                Ok((r.get(0)?, r.get(1)?))
+            })?)
+    }
     pub fn audience(&self, tx: &Transaction<'_>) -> Result<Vec<String>> {
         let mut stmt =
             tx.prepare_cached("SELECT person_id FROM event_audience WHERE story_id=? AND seq=?")?;

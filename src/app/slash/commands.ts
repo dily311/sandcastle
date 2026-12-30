@@ -385,9 +385,9 @@ export function environment(place: Place, vars: Vars, stopped: () => boolean): S
 		},
 		bookmark: async () => {
 			scene("bookmark");
-			const [reader, last] = [app.readerOf(storyId), events().at(-1)];
+			const [viewerId, last] = [story().personaId ?? null, events().at(-1)];
 			live();
-			if (reader && last) await app.marks.add(storyId, reader, last);
+			if (viewerId && last) await app.marks.add(storyId, viewerId, last);
 		},
 		time: async ({ unnamed }) => {
 			const now = Number(story().clock.effectiveClockAtMs);

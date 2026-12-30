@@ -24,6 +24,11 @@ pub struct StreamingThinkFilter {
     initial_close: bool,
 }
 impl StreamingThinkFilter {
+    /// Bytes still undecided when mapping emitted text back to the source.
+    pub(crate) fn pending_bytes(&self) -> usize {
+        self.pending.len()
+    }
+
     pub(crate) fn allow_initial_close(&mut self) {
         self.initial_close = true;
     }

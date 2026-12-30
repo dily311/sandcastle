@@ -18,7 +18,7 @@ async fn told() -> Env {
           ('s',3,'3','3',30,0,'scene','assistant','Yuna','**다음 날** <b>아침</b>\n바다로 갔다','{}'),
           ('s',4,'4','4',40,0,'dm:n~y','user','민지','둘만의 바다','{}'),
           ('s',5,'5','5',50,0,'dm:m~y','user','Yuna','<sticker>바다</sticker> 안녕','{}'),
-          ('s',6,'6','6',60,0,'scene','illustration',NULL,'그림','{\"blobSha256\":\"cc\"}'),
+          ('s',6,'6','6',60,0,'notice:illustrations','illustration',NULL,'그림','{\"blobSha256\":\"cc\"}'),
           ('s',7,'7','7',70,0,'scene','chapter',NULL,'바다','{\"chapterAfterSeq\":1}'),
           ('s',8,'8','8',80,0,'scene','assistant','Yuna','<Item></Item>','{}');
          INSERT INTO event_audience SELECT 's',seq,'y' FROM event;
@@ -105,7 +105,7 @@ async fn the_contents_can_be_searched_and_narrowed_to_bookmarks() {
 async fn pictures_come_newest_first_with_their_chapter() {
     let env = told().await;
     read(&env, |tx| {
-        let page = |before, limit| pictures(tx, "s", before, limit);
+        let page = |before, limit| pictures(tx, "s", before, limit, None);
         let first = page(None, 1)?;
         assert_eq!(
             (first.shots[0].sha256.as_str(), first.shots[0].chapter, first.next, first.total),
@@ -366,7 +366,7 @@ async fn large_lists_are_quick() {
             .map(drop)
         });
         clock("number in 50,000", &|| numbers(tx, "s", 49_000).map(drop));
-        clock("pictures in 50,000", &|| pictures(tx, "s", None, 200).map(drop));
+        clock("pictures in 50,000", &|| pictures(tx, "s", None, 200, None).map(drop));
         clock("5,000 people", &|| people(tx, &recent("사람 49"), &Default::default()).map(drop));
         clock("5,000 stories", &|| stories(tx, &recent(""), &Default::default()).map(drop));
         clock("1,000 books", &|| library(tx, &recent(""), &Default::default()).map(drop));
@@ -375,4 +375,58 @@ async fn large_lists_are_quick() {
     })
     .await;
     env.close().await;
+}
+
+#[tokio::test]
+async fn chapter_after_seq_is_shared_by_outline_and_picture_sources() {
+    let env = Env::new(None).await;
+    env.store
+        .db
+        .execute_write(|tx| {
+            for seq in 1..=10 {
+                tx.execute(
+                    r#"INSERT INTO event(story_id,seq,uid,at_ms,real_at_ms,channel,kind,body,meta_json)
+                VALUES('s',?1,'u'||?1,0,0,'scene','user','word','{"attachments":["direct"]}')"#,
+                    [seq],
+                )?;
+            }
+            tx.execute_batch(
+                r#"INSERT INTO event(story_id,seq,uid,at_ms,real_at_ms,channel,kind,body,meta_json)
+            VALUES('s',11,'marker',0,0,'scene','chapter','Later','{"chapterAfterSeq":5}')"#,
+            )?;
+            for (index, after) in ["5", "6", "0", "null", "-1", "99", "11", r#""bad""#].iter().enumerate() {
+                let seq = 12 + index as i64;
+                tx.execute(
+                    "INSERT INTO event(story_id,seq,uid,at_ms,real_at_ms,channel,kind,body,meta_json)
+                VALUES('s',?1,'u'||?1,0,0,'notice:illustrations','illustration','prompt',?2)",
+                    (seq, format!(r#"{{"afterSeq":{after},"blobSha256":"image"}}"#)),
+                )?;
+            }
+            let all = outline(tx, "s", &Default::default())?;
+            assert_eq!(all.chapters.iter().map(|c| (c.seq, c.entries)).collect::<Vec<_>>(), [(0, 5), (11, 5)]);
+            for (chapter, seq, source) in [(0, 12, 5), (11, 13, 6)] {
+                let page = pictures(tx, "s", None, 1, Some(chapter))?;
+                assert_eq!(
+                    (page.total, page.next, page.shots[0].source_seq, page.shots[0].source_chapter),
+                    (6, Some(seq), Some(source), Some(chapter))
+                );
+            }
+            tx.execute("UPDATE event SET deleted=1 WHERE seq=5", [])?;
+            assert_eq!(pictures(tx, "s", None, 20, None)?.total, 10);
+            Ok(())
+        })
+        .await
+        .unwrap();
+    env.close().await;
+}
+
+#[test]
+fn crossing_hidden_tags_cannot_expose_bookmark_notes() {
+    for tag in ["recall", "updateVar", "bgm", "script", "style", "think"] {
+        for space in [' ', '\x0c'] {
+            let body = format!("<{tag}><note{space}key='k'></{tag}>PRIVATE_NOTE</note>public");
+            assert_eq!(outline::plain(&body, 160), "public");
+        }
+    }
+    assert_eq!(outline::plain("hello<NOTE\x0ckey='k'>secret", 160), "hello");
 }

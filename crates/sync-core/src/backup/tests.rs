@@ -346,11 +346,13 @@ async fn encrypted_aad_kdf_and_replace_preserve_local_ledger_and_peer_pin() {
             INSERT INTO provider_profiles VALUES('profile','Prior','fake','','model','old',10,2,1,2,3,'target'),
                 ('orphan','Local','fake','','model','old',10,2,1,2,3,'target');
             INSERT INTO budget_ledger(id,request_id,profile_id,call_kind,status,estimated_microusd,created_at) VALUES
-                ('a','a','profile','utility','reserved',1,1),('b','b','orphan','utility','reserved',1,1);
+                ('a','img:1:a','profile','utility','reserved',1,1),('b','b','orphan','utility','reserved',1,1);
             INSERT INTO sync_peer_watermarks VALUES('t','g','peer',7,lower(hex(zeroblob(32))),1);
             INSERT INTO sync_target_state(target_key,key_generation_id,active_meta_version_tag,kdf_salt_b64,key_fingerprint,last_pushed_logical_digest,updated_at)
                 VALUES('t','g','version','salt','0123456789abcdef',lower(hex(zeroblob(32))),1);
             INSERT INTO story(id,title,clock_at,created_at,updated_at) VALUES('old','Prior',0,1,1);
+            INSERT INTO pending_image_results(request_id,ledger_key,input_fingerprint,status,prompt,created_at,updated_at)
+                VALUES('a','img:1:a','fp','pending_attach','local',1,1);
             INSERT INTO event(story_id,seq,uid,at_ms,real_at_ms,channel,kind,body) VALUES('old',1,'old',0,1,'scene','user','erased phrase');
             UPDATE story_meta SET revision=42;
         ")?;
@@ -367,6 +369,10 @@ async fn encrypted_aad_kdf_and_replace_preserve_local_ledger_and_peer_pin() {
     assert_eq!(result.generation, 2);
     b.execute_read(move |tx|{
         assert_eq!(count(tx,"budget_ledger")?,2);
+        assert_eq!(count(tx,"pending_image_results")?,0);
+        let key=format!("img:{}:a",story_core::current_restore_generation(tx)?);
+        assert!(tx.prepare("SELECT 1 FROM budget_ledger WHERE request_id='img:1:a'")?.exists([])?);
+        assert!(!tx.prepare("SELECT 1 FROM budget_ledger WHERE request_id=?")?.exists([key])?);
         assert_eq!(count(tx,"memory_versions")?,5);
         assert!(tx.prepare("SELECT 1 FROM story_meta WHERE revision=43 AND restore_generation=2")?.exists([])?);
         assert!(tx.prepare("SELECT 1 FROM budget_policy WHERE daily_limit_microusd=45")?.exists([])?);

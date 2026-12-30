@@ -431,7 +431,12 @@ pub async fn data_reset_all_v1(app: tauri::AppHandle, state: State<'_, AppState>
         AppLifecycleState::InitializationFailed { code, .. } if code != "INSTANCE_ALREADY_RUNNING" => {}
         _ => return Err(error("STORY_STORE_UNAVAILABLE")),
     }
-    state.device_link.request_reset().await.map_err(|_| error("DATA_RESET_IO_ERROR"))?;
+    state.device_link.request_reset().await.map_err(|e| {
+        error(match e {
+            crate::device_link::DeviceLinkResetError::EpubWriteInProgress => "EPUB_WRITE_IN_PROGRESS",
+            crate::device_link::DeviceLinkResetError::Io(_) => "DATA_RESET_IO_ERROR",
+        })
+    })?;
     state.music.reset();
     crate::trigger_nonblocking_shutdown(&app, "data_reset", cfg!(desktop));
     Ok(DataResetResultV1 { restarting: cfg!(desktop) })

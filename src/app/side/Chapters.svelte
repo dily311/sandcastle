@@ -11,6 +11,7 @@
 	import IconButton from "$/ui/IconButton.svelte";
 	import Menu, { type MenuItem } from "$/ui/Menu.svelte";
 	import NameDialog from "$/ui/NameDialog.svelte";
+	import Picker from "$/ui/Picker.svelte";
 	import Picture from "$/ui/Picture.svelte";
 	import SearchField from "$/ui/SearchField.svelte";
 	import type { Bookmark } from "../marks.svelte";
@@ -26,9 +27,14 @@
 	const app = useApp();
 	const notes = $derived(chapterNotesOf(story));
 	const reader = $derived(app.readerOf(story.id));
+	const viewerId = $derived(story.personaId ?? null);
+	$effect(() => {
+		void app.personaEpoch;
+		void app.marks.load(story.id, viewerId);
+	});
 	const marks = $derived.by(() => {
 		const found = new Map<string, Bookmark[]>();
-		for (const b of app.marks.of(story.id)) found.set(b.seq, [...(found.get(b.seq) ?? []), b]);
+		for (const b of app.marks.of(story.id, viewerId)) found.set(b.seq, [...(found.get(b.seq) ?? []), b]);
 		return found;
 	});
 	const family = $derived.by(() => {
@@ -57,7 +63,40 @@
 	const spread = new SvelteSet<number>();
 	/** Chapters that differ from how they start out: only the latest one is open. */
 	const turned = new SvelteSet<string>();
-	const outline = createOutline(app, () => story, () => outline.chapters.map(c => c.seq).filter(isOpen), () => (narrowed ? sought : null));
+	const initialSnap = untrack(() => app.collection.peekChaptersSnapshot(story.id));
+	let query = $state(initialSnap?.query ?? "");
+	const only = $derived(app.collection.chaptersView);
+	const chapterFilter = $derived(app.collection.chapterFilter);
+	let selectedBookmark = $state.raw<{ id: string; chapterSeq: string; chapterTitle: string; entryCount: number } | null>(null);
+	const setOnly = (next: "all" | "branch" | "mark") => {
+		app.collection.setChaptersView(next);
+		if (next !== "mark") selectedBookmark = null;
+	};
+	const words = $derived(query.trim().toLocaleLowerCase());
+	const narrowed = $derived(only !== "all" || words !== "" || chapterFilter !== null);
+	const named = (fork: Fork) => fork.story.title.toLocaleLowerCase().includes(words);
+	const sought = $derived({
+		query: words,
+		only: only === "mark" ? [...marks.keys()] : only === "branch" ? forks.map(f => f.seq) : null,
+		hits: words
+			? [
+					...[...marks].filter(([, all]) => only !== "branch" && all.some(b => b.text.toLocaleLowerCase().includes(words))).map(([seq]) => seq),
+					...(only === "all" ? Object.entries(notes.labels).filter(([, label]) => label.toLocaleLowerCase().includes(words)).map(([seq]) => seq) : []),
+					...(only === "mark" ? [] : forks.filter(named).map(f => f.seq)),
+				]
+			: [],
+		chapterSeq: chapterFilter,
+	});
+	const outline = createOutline(
+		app,
+		() => story,
+		() => outline.chapters.map(c => c.seq).filter(isOpen),
+		() => (narrowed ? sought : null),
+		() => {
+			const snap = app.collection.peekChaptersSnapshot(story.id);
+			return snap ? { chapters: snap.chapterCounts, found: snap.foundCount } : null;
+		},
+	);
 	const latest = $derived(outline.chapters.at(-1)?.seq);
 	const isOpen = (seq: string) => (seq === latest) !== turned.has(seq);
 	const anyOpen = $derived(outline.chapters.some(c => isOpen(c.seq)));
@@ -68,16 +107,6 @@
 		const open = !anyOpen;
 		for (const { seq } of outline.chapters) if (isOpen(seq) !== open) turn(seq);
 	}
-	let query = $state("");
-	let only = $state<"all" | "branch" | "mark">("all");
-	const words = $derived(query.trim().toLocaleLowerCase());
-	const narrowed = $derived(only !== "all" || words !== "");
-	const named = (fork: Fork) => fork.story.title.toLocaleLowerCase().includes(words);
-	const sought = $derived({
-		query: words,
-		only: only === "mark" ? [...marks.keys()] : only === "branch" ? forks.map(f => f.seq) : null,
-		hits: words ? [...[...marks].filter(([, all]) => only !== "branch" && all.some(b => b.text.toLocaleLowerCase().includes(words))).map(([seq]) => seq), ...(only === "all" ? Object.entries(notes.labels).filter(([, label]) => label.toLocaleLowerCase().includes(words)).map(([seq]) => seq) : []), ...(only === "mark" ? [] : forks.filter(named).map(f => f.seq))] : [],
-	});
 	const marksOf = (seq: string) => (only === "branch" ? [] : (marks.get(seq) ?? []));
 	const under = (n: number) => (only === "mark" ? [] : forks.filter(f => f.at === n && (!words || only !== "branch" || named(f) || !forks.some(x => x.at === n && named(x)))));
 	const inside = ({ first, entries }: Chapter) => forks.filter(f => f.at >= first && f.at < first + entries);
@@ -87,7 +116,9 @@
 	/** While something is looked for, every chapter that has it is open. */
 	const shown = $derived.by(() => {
 		const { found } = outline;
-		const numbered = (found?.chapters ?? outline.chapters).map((section, i) => ({ section, number: i + 1 }));
+		const numbered = (found?.chapters ?? outline.chapters)
+			.map((section, i) => ({ section, number: i + 1 }))
+			.filter(x => chapterFilter === null || x.section.seq === chapterFilter);
 		if (!found) return numbered.map(x => ({ ...x, entries: outline.entriesOf(x.section.seq).entries, more: outline.entriesOf(x.section.seq).next !== null }));
 		const within = ({ first, entries }: Chapter) => (e: Entry) => e.number >= first && e.number < first + entries;
 		return numbered.map(x => ({ ...x, entries: whole(x.section, found.entries.filter(within(x.section))), more: false })).filter(x => x.entries.length);
@@ -100,9 +131,55 @@
 		return last && !last.next ? (last.entries.at(-1)?.seq ?? null) : null;
 	});
 	let list = $state<HTMLElement>();
+	let restoredReturn = false;
+
+	function scrollHost(): HTMLElement | null {
+		return list?.closest<HTMLElement>("[role=tabpanel]") ?? null;
+	}
+
+	function saveReturnSnapshot() {
+		app.collection.saveChaptersSnapshot({
+			storyId: story.id,
+			personaEpoch: app.personaEpoch,
+			scrollTop: scrollHost()?.scrollTop ?? 0,
+			openChapters: outline.chapters.map(c => c.seq).filter(isOpen),
+			chapterCounts: outline.loadedCounts(),
+			foundCount: outline.foundCount(),
+			only,
+			query,
+			chapterFilter,
+		});
+	}
+
+	function jumpTo(seq: string, text = "") {
+		saveReturnSnapshot();
+		app.show(story.id, seq, text);
+	}
+
+	$effect(() => {
+		if (restoredReturn || !outline.loaded) return;
+		const snap = app.collection.peekChaptersSnapshot(story.id);
+		if (!snap) return;
+		if (narrowed && !outline.found) return;
+		restoredReturn = true;
+		untrack(() => {
+			for (const ch of outline.chapters) {
+				const shouldOpen = snap.openChapters.includes(ch.seq);
+				if (isOpen(ch.seq) !== shouldOpen) turn(ch.seq);
+			}
+			void tick().then(() => {
+				const host = scrollHost();
+				if (host) host.scrollTop = snap.scrollTop;
+				app.collection.consumeChaptersSnapshot(story.id);
+			});
+		});
+	});
+
 	/** Unfolds what hides it, and reads on until it is there. */
 	async function toReading() {
-		[only, query] = ["all", ""];
+		setOnly("all");
+		app.collection.setChapterFilter(null);
+		query = "";
 		const seq = readingAt(story.id);
 		const home = seq === null ? outline.chapters.at(-1) : (outline.chapters.findLast(c => BigInt(c.seq) <= BigInt(seq)) ?? outline.chapters[0]);
 		if (!home) return;
@@ -128,21 +205,36 @@
 		app.touch();
 	}
 	const views = $derived<MenuItem[]>([
-		...(["all", "branch", "mark"] as const).map(value => ({ label: t(`chapters.view.${value}`), checked: only === value, run: () => void (only = value) })),
+		...(["all", "branch", "mark"] as const).map(value => ({ label: t(`chapters.view.${value}`), checked: only === value, run: () => setOnly(value) })),
+		{ label: t("collection.toPictures"), icon: "image", separated: true, run: () => void (app.panel = "pictures") },
+		{ label: t("collection.exportBook"), icon: "book", run: () => app.collection.openEpub(story, { chapterSeq: chapterFilter }) },
 		{ label: t(anyOpen ? "chapters.foldAll" : "chapters.openAll"), icon: "fold", disabled: narrowed, separated: true, run: turnAll },
 		{ label: t("chapters.split"), icon: "list", run: () => void (splitting = true) },
 	]);
 	let renaming = $state.raw<Chapter | null>(null);
 	const name = (section: Chapter) => chapterName(story, section);
 	const said = (b: Bookmark) => (b.text ? `"${b.text}"` : t("entry.bookmarked"));
-	const menu = (section: Chapter) => chapterMenu(app, story, section.seq, () => void (renaming = section));
+	const menu = (section: Chapter): MenuItem[] => [
+		{
+			label: t("collection.chapterFilter"),
+			icon: "filter",
+			checked: chapterFilter === section.seq,
+			run: () => app.collection.setChapterFilter(chapterFilter === section.seq ? null : section.seq),
+		},
+		{
+			label: t("collection.addChapter"),
+			icon: "book",
+			run: () => app.collection.openEpub(story, { chapterSeq: section.seq }),
+		},
+		...chapterMenu(app, story, section.seq, () => void (renaming = section)).map((item, i) => (i === 0 ? { ...item, separated: true } : item)),
+	];
 	/** What an entry is asked for a name for. `after` is the one before it. */
 	let naming = $state.raw<{ kind: "label" | "chapter" | "branch"; entry: Entry; after: string } | null>(null);
 	const wordsOf = (entry: Entry) => notes.labels[entry.seq] ?? plain(entry.words);
 	function entryMenu(entry: Entry, before: Entry | undefined): MenuItem[] {
 		const ask = (kind: "label" | "chapter" | "branch") => () => void (naming = { kind, entry, after: before?.seq ?? "0" });
 		return [
-			{ label: t("moment.open"), icon: "target", run: () => app.show(story.id, entry.seq) },
+			{ label: t("moment.open"), icon: "target", run: () => jumpTo(entry.seq) },
 			{ label: t("chapters.relabel"), icon: "edit", separated: true, run: ask("label") },
 			...(notes.labels[entry.seq] ? [{ label: t("chapters.unlabel"), icon: "undo" as const, run: () => void labelEntry(app, story, entry.seq, null) }] : []),
 			...(before && !narrowed ? [{ label: t("entry.chapter"), icon: "list" as const, separated: true, run: ask("chapter") }] : []),
@@ -156,6 +248,22 @@
 		else if (kind === "chapter") void startChapter(app, story, after, name);
 		else void app.split(story.id, "branch", { seq: entry.seq, title: name });
 	}
+	function selectBookmark(mark: Bookmark, section: Chapter) {
+		const chapterTitle = name(section);
+		selectedBookmark = { id: mark.id, chapterSeq: section.seq, chapterTitle, entryCount: section.entries };
+		app.collection.setBookmarkNotice({ chapterSeq: section.seq, chapterTitle, entryCount: section.entries });
+	}
+	function addBookmarkChapter(mark: Bookmark, section: Chapter) {
+		selectBookmark(mark, section);
+		app.collection.openEpub(story, {
+			chapterSeq: section.seq,
+			fromBookmark: { chapterTitle: name(section), entryCount: section.entries },
+		});
+	}
+	const chapterOptions = $derived([
+		{ value: "", label: t("collection.allChapters") },
+		...outline.chapters.map((c, i) => ({ value: c.seq, label: `${t("chapters.number", { count: String(i + 1) })} · ${name(c)}` })),
+	]);
 	/** One menu for all lines, because long stories have thousands of them. */
 	let context = $state<ReturnType<typeof Menu>>();
 	let offered = $state.raw<MenuItem[]>([]);
@@ -174,7 +282,36 @@
 		<IconButton icon="target" label={t("chapters.toReading")} onclick={toReading} />
 		<Menu label={t("chapters.views")} items={views} />
 	</div>
-	{#if only !== "all"}<button type="button" class="only sc-press" title={t("chapters.view.all")} aria-label="{t(`chapters.view.${only}`)}, {t('chapters.view.all')}" onclick={() => (only = "all")}>{t(`chapters.view.${only}`)}<Icon name="close" small /></button>{/if}
+	{#if only !== "all" || chapterFilter !== null}
+		<div class="filter-bar">
+			{#if only !== "all"}
+				<button type="button" class="only sc-press" title={t("chapters.view.all")} aria-label="{t(`chapters.view.${only}`)}, {t('chapters.view.all')}" onclick={() => setOnly("all")}>{t(`chapters.view.${only}`)}<Icon name="close" small /></button>
+			{/if}
+			{#if outline.chapters.length > 0}
+				<div class="chapter-picker">
+					<Picker
+						label={t("collection.chapterFilter")}
+						value={chapterFilter ?? ""}
+						options={chapterOptions}
+						onchange={value => app.collection.setChapterFilter(value || null)}
+					/>
+				</div>
+			{/if}
+			<button type="button" class="only sc-press" onclick={() => (app.panel = "pictures")}>
+				<Icon name="image" small />{t("collection.toPictures")}
+			</button>
+		</div>
+	{/if}
+	{#if selectedBookmark}
+		<div class="bookmark-notice" role="status" data-bookmark-chapter-notice>
+			<p>
+				{t("collection.bookmarkChapterNotice", {
+					title: selectedBookmark.chapterTitle,
+					count: String(selectedBookmark.entryCount),
+				})}
+			</p>
+		</div>
+	{/if}
 	<div bind:this={list}>
 		{#each shown as { section, number, entries, more } (section.seq)}
 			{@const open = outline.found !== null || isOpen(section.seq)}
@@ -191,11 +328,24 @@
 							{@const ways = under(entry.number)}
 							{@const few = narrowed || spread.has(entry.number) ? ways : ways.slice(0, FEW)}
 							<li>
-								<button type="button" class="row sc-press" title={t("moment.open")} aria-current={entry.seq === reading ? "location" : undefined} onclick={() => app.show(story.id, entry.seq)} oncontextmenu={e => onContext(e, entryMenu(entry, entries[i - 1]))}><i class="dot" data-free></i><span class="number">#{entry.number}</span><span class="words">{wordsOf(entry)}</span>{#if entry.channel !== "scene"}<Icon name="phone" small />{/if}</button>
+								<button type="button" class="row sc-press" title={t("moment.open")} aria-current={entry.seq === reading ? "location" : undefined} onclick={() => jumpTo(entry.seq)} oncontextmenu={e => onContext(e, entryMenu(entry, entries[i - 1]))}><i class="dot" data-free></i><span class="number">#{entry.number}</span><span class="words">{wordsOf(entry)}</span>{#if entry.channel !== "scene"}<Icon name="phone" small />{/if}</button>
 								{#each marksOf(entry.seq) as mark (mark.id)}
-									<div class="mark">
-										<button type="button" class="sc-press" title={t("moment.open")} onclick={() => app.show(story.id, mark.seq, mark.text)}><Icon name="bookmark" small /><span class="words">{said(mark)}</span></button>
-										<IconButton icon="close" label={t("side.delete", { name: said(mark) })} onclick={() => reader && app.marks.remove(story.id, reader, mark.id)} />
+									<div class="mark" class:picked={selectedBookmark?.id === mark.id}>
+										<button
+											type="button"
+											class="sc-press"
+											title={t("moment.open")}
+											aria-pressed={selectedBookmark?.id === mark.id}
+											onclick={() => {
+												selectBookmark(mark, section);
+												jumpTo(mark.seq, mark.text);
+											}}
+										>
+											<Icon name="bookmark" small />
+											<span class="words">{said(mark)}</span>
+										</button>
+										<IconButton icon="book" label={t("collection.addChapter")} onclick={() => addBookmarkChapter(mark, section)} />
+										<IconButton icon="close" label={t("side.delete", { name: said(mark) })} onclick={() => viewerId && app.marks.remove(story.id, viewerId, mark.id)} />
 									</div>
 								{/each}
 								{#each few as way (way.story.id)}
@@ -251,6 +401,26 @@
 	.tools > :global(:first-child) {
 		flex: 1;
 		min-width: 0;
+	}
+	.filter-bar {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: var(--space-6);
+	}
+	.chapter-picker {
+		flex: 1;
+		min-width: var(--width-tile-small);
+	}
+	.bookmark-notice {
+		padding: var(--space-8) var(--space-10);
+		border-radius: var(--radius-control);
+		background-color: var(--color-accent-soft);
+		color: var(--color-text);
+	}
+	.bookmark-notice p {
+		color: inherit;
+		font: var(--text-caption);
 	}
 	.only {
 		--press-rest: var(--color-card);
@@ -318,7 +488,7 @@
 	.banner :global(img) {
 		display: block;
 		width: 100%;
-		height: 5rem;
+		height: var(--size-face);
 		filter: var(--art-image-filter);
 		object-fit: cover;
 	}
@@ -345,7 +515,7 @@
 	/* Long stories have thousands of these. */
 	li {
 		content-visibility: auto;
-		contain-intrinsic-height: auto 2rem;
+		contain-intrinsic-height: auto var(--height-row);
 	}
 	.row {
 		position: relative;
@@ -401,8 +571,13 @@
 		display: flex;
 		align-items: center;
 		padding-left: calc(var(--trunk) + var(--space-16));
+		border-radius: var(--radius-control);
 		color: var(--color-text-soft);
 		font: var(--text-caption);
+	}
+	.mark.picked {
+		background-color: var(--color-accent-soft);
+		color: var(--color-text);
 	}
 	.mark > button:first-child {
 		display: flex;

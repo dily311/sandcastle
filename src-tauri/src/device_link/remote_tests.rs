@@ -811,3 +811,78 @@ async fn browser_logout_forgets_the_peer_and_clears_the_cookie() {
     assert!(lock_host(&f.shared).unwrap().state.peers.iter().all(|p| p.peer_id != "browser"));
     f.manager.shutdown().await;
 }
+
+#[tokio::test]
+async fn legacy_gallery_rpc_and_viewer_scoped_annotations() {
+    use tauri::Manager;
+    let dir = tempfile::tempdir().unwrap();
+    let mgr = task_core::TaskManager::open_file_default(dir.path().join("tasks.db")).unwrap();
+    let (state, _) = crate::AppState::open_headless(dir.path(), mgr).await.unwrap();
+    let app = tauri::test::mock_app();
+    assert!(app.manage(state));
+    let state = app.state::<crate::AppState>();
+    seed(state.store.get().unwrap()).await;
+    let call = |cmd: &'static str, args: Value| {
+        rpc::dispatch(
+            rpc::Target {
+                app: None,
+                state: Some(app.state()),
+            },
+            cmd,
+            args,
+        )
+    };
+    let gallery = call("story_pictures_v1", json!({"storyId":"s","beforeSeq":null,"limit":12})).await.unwrap();
+    assert_eq!(gallery["total"], 0);
+    assert_eq!(
+        call("read_annotations_list_v1", json!({"storyId":"s","viewerId":"a"})).await.unwrap(),
+        json!([])
+    );
+    assert!(call("read_annotations_list_v1", json!({"storyId":"s","viewerId":"b","kind":"bookmark"}))
+        .await
+        .is_err());
+    for cmd in ["read_annotations_list_v1", "blob_thumbnail_v1"] {
+        rpc::authorize(LinkRole::Chat, PeerKind::App, cmd, &json!({})).unwrap();
+    }
+}
+
+#[tokio::test]
+async fn reset_and_publication_exclude_each_other_in_both_orders() {
+    let dir = tempfile::tempdir().unwrap();
+    let mgr = task_core::TaskManager::open_file_default(dir.path().join("tasks.db")).unwrap();
+    let (state, _) = crate::AppState::open_headless(dir.path(), mgr).await.unwrap();
+    let store = state.store.get().unwrap();
+    let link = &state.device_link;
+    let control = link.control.lock().await;
+    let publish = store.publish_guard().await.unwrap();
+    assert!(matches!(link.request_reset().await, Err(DeviceLinkResetError::EpubWriteInProgress)));
+    drop(publish);
+    let slot = store.begin_export().await.unwrap();
+    assert!(matches!(link.request_reset().await, Err(DeviceLinkResetError::EpubWriteInProgress)));
+    let lease = store.reserve_android(slot, |_| Ok(())).await.unwrap();
+    assert!(matches!(link.request_reset().await, Err(DeviceLinkResetError::EpubWriteInProgress)));
+    assert!(!control.closed && !crate::data_reset::pending(dir.path()).unwrap());
+    drop(lease);
+    let resetting = link.request_reset();
+    tokio::pin!(resetting);
+    tokio::select! {biased;_=&mut resetting=>panic!("reset bypassed control"),_=tokio::task::yield_now()=>{}}
+    assert!(store.epub_settings_gate.try_read().is_err());
+    drop(control);
+    resetting.await.unwrap();
+    assert!(crate::data_reset::pending(dir.path()).unwrap());
+    assert!(store.publish_guard().await.is_err());
+    assert!(store.begin_export().await.is_err());
+}
+
+#[test]
+fn epub_is_host_only_for_every_role_and_peer() {
+    let commands: Vec<_> = COMMANDS.iter().filter(|cmd| cmd.starts_with("epub_")).collect();
+    assert_eq!(commands.len(), 7);
+    for cmd in commands {
+        for role in [LinkRole::Chat, LinkRole::Manage, LinkRole::TransferOnly] {
+            for peer in [PeerKind::App, PeerKind::Browser] {
+                assert_eq!(rpc::authorize(role, peer, cmd, &json!({})).unwrap_err().code, "LINK_FORBIDDEN", "{cmd}");
+            }
+        }
+    }
+}

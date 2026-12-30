@@ -214,14 +214,111 @@ fn check_blob_scope(tx: &Tx<'_>, scope: &BlobScopeInputV1) -> s::Result<()> {
 #[tauri::command]
 #[specta::specta]
 pub async fn blob_get_v1(state: State<'_, AppState>, input: BlobGetInputV1) -> Result<BlobDataV1, IpcErrorV1> {
-    let store = ready(&state)?.operation().await;
-    let (sha, story, channel) = (input.sha256.clone(), input.story_id.clone(), input.channel.clone());
+    read_blob(ready(&state)?, input, false).await.map_err(|e| track(&state, e))
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn blob_thumbnail_v1(state: State<'_, AppState>, input: BlobGetInputV1) -> Result<BlobDataV1, IpcErrorV1> {
+    read_blob(ready(&state)?, input, true).await.map_err(|e| track(&state, e))
+}
+
+fn authorize_blob(tx: &Tx<'_>, input: &BlobGetInputV1) -> s::Result<()> {
+    s::authorize_blob_read(tx, &input.sha256, input.story_id.as_deref(), input.channel.as_deref(), None)
+}
+pub(crate) async fn read_blob(store: &StoryStore, input: BlobGetInputV1, thumbnail: bool) -> s::Result<BlobDataV1> {
+    use crate::image_pipeline;
+    use base64::Engine;
+    use s::rusqlite::OptionalExtension;
+    if !blobs::valid_hash(&input.sha256) {
+        return Err(Domain("BLOB_INVALID_HASH"));
+    }
+    let store = store.operation().await;
+    let req = input.clone();
+    let epochs = store.blob_grant_epoch.clone();
+    let (fence, epoch, mime, len) = store
+        .db
+        .execute_read(move |tx| {
+            let fence = s::VisibilityFence::capture(tx)?;
+            let epoch = epochs.load(Ordering::SeqCst);
+            authorize_blob(tx, &req)?;
+            let (mime, len) = tx
+                .query_row("SELECT mime_type,byte_len FROM sync_blobs WHERE sha256=?", [req.sha256], |row| {
+                    Ok((row.get::<_, String>(0)?, row.get::<_, u32>(1)?))
+                })
+                .optional()?
+                .ok_or(Domain("BLOB_NOT_FOUND"))?;
+            Ok((fence, epoch, mime, len))
+        })
+        .await?;
+    let budget = if thumbnail {
+        if !mime.starts_with("image/") {
+            return Err(Domain("BLOB_NOT_FOUND"));
+        }
+        Some(image_pipeline::acquire(len.into(), true).await.map_err(|_| Domain("EPUB_IO_ERROR"))?)
+    } else {
+        None
+    };
+    let dir = store.data_dir.clone();
+    let sha = input.sha256.clone();
+    #[cfg(test)]
+    let checkpoint = store.gate.checkpoint.clone();
+    let data = tokio::task::spawn_blocking(move || {
+        let _budget = budget;
+        let raw = blobs::read_exact_registered(&dir, &sha, len.into()).map_err(|e| match e {
+            blobs::BlobReadError::Missing => Domain("BLOB_NOT_FOUND"),
+            blobs::BlobReadError::IntegrityMismatch => Domain("BLOB_CORRUPTED"),
+            _ => Domain("EPUB_IO_ERROR"),
+        })?;
+        #[cfg(test)]
+        let on_read = || {
+            if let Some(check) = checkpoint {
+                check(if thumbnail { "thumbnail_decoded" } else { "blob_read" });
+            }
+        };
+        let (bytes, mime_type) = match &_budget {
+            Some(budget) => (
+                image_pipeline::thumbnail(
+                    raw,
+                    budget,
+                    #[cfg(test)]
+                    on_read,
+                )
+                .map_err(|_| Domain("BLOB_CORRUPTED"))?,
+                "image/png".into(),
+            ),
+            None => {
+                #[cfg(test)]
+                on_read();
+                (raw, mime)
+            }
+        };
+        Ok::<_, s::StoryCoreError>(BlobDataV1 {
+            sha256: sha,
+            mime_type,
+            byte_len: bytes.len() as u32,
+            data_b64: base64::engine::general_purpose::STANDARD.encode(&bytes),
+        })
+    })
+    .await
+    .map_err(|_| Domain("EPUB_IO_ERROR"))??;
+    let epochs = store.blob_grant_epoch.clone();
     store
         .db
-        .execute_read(move |tx| s::authorize_blob_read(tx, &sha, story.as_deref(), channel.as_deref(), None))
-        .await
-        .map_err(|e| track(&state, e))?;
-    wire(store.sync_context().blob_get(input.sha256).await.map_err(|e| track(&state, e))?)
+        .execute_read(move |tx| {
+            fence.check(tx)?;
+            authorize_blob(tx, &input)?;
+            if epochs.load(Ordering::SeqCst) != epoch
+                && !tx
+                    .prepare_cached("SELECT 1 FROM sync_blobs WHERE sha256=? AND byte_len=?")?
+                    .exists((input.sha256, len))?
+            {
+                return Err(Domain("BLOB_NOT_FOUND"));
+            }
+            Ok(())
+        })
+        .await?;
+    Ok(data)
 }
 
 #[tauri::command]

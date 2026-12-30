@@ -233,3 +233,100 @@ impl Drop for SafFile {
         let _ = music_call::<()>("close", json!({"id":self.id}));
     }
 }
+
+static EPUB: OnceLock<Bridge> = OnceLock::new();
+
+#[no_mangle]
+pub extern "system" fn Java_com_dilly311_sandcastle_v3_EpubBridge_install(env: JNIEnv, class: JClass) {
+    remember(&env, &class, &EPUB);
+}
+
+const UNAVAILABLE: &str = "EPUB_ANDROID_UNAVAILABLE";
+
+fn epub_answer<T: serde::de::DeserializeOwned>(text: Option<String>) -> Result<T, &'static str> {
+    let answer: Value = serde_json::from_str(&text.ok_or(UNAVAILABLE)?).map_err(|_| UNAVAILABLE)?;
+    match answer["error"].as_str() {
+        Some("EPUB_RECOVERY_PENDING") => Err("EPUB_RECOVERY_PENDING"),
+        Some("EPUB_RECOVERY_NOT_FOUND") => Err("EPUB_RECOVERY_NOT_FOUND"),
+        Some("EPUB_BUSY") => Err("EPUB_BUSY"),
+        Some(_) => Err("EPUB_IO_ERROR"),
+        None => serde_json::from_value(answer.get("ok").ok_or(UNAVAILABLE)?.clone()).map_err(|_| UNAVAILABLE),
+    }
+}
+
+fn epub_call<T: serde::de::DeserializeOwned>(action: &str, value: Value) -> Result<T, &'static str> {
+    epub_answer(with_class(&EPUB, |env, class| {
+        let cmd = env.new_string(action)?;
+        let arg = env.new_string(value.to_string())?;
+        let out = env
+            .call_static_method(
+                class,
+                "call",
+                "(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;",
+                &[JValue::Object(&cmd), JValue::Object(&arg)],
+            )?
+            .l()?;
+        let text: String = env.get_string(&JString::from(out))?.into();
+        Ok(text)
+    }))
+}
+
+#[derive(serde::Deserialize)]
+pub struct SafCompletion {
+    pub outcome: crate::ipc::EpubExportOutcomeV1,
+    pub watching: bool,
+}
+
+#[derive(serde::Deserialize)]
+#[serde(untagged)]
+pub enum SafCreation {
+    Done(SafCompletion),
+    Open { uri: String },
+}
+
+pub fn epub_create(name: &str, bytes: u64) -> Result<SafCreation, &'static str> {
+    epub_call("create", json!({"name": name, "bytes": bytes}))
+}
+
+/// Keep binary book data out of JSON. A null success means the next chunk is expected.
+pub fn epub_write(uri: &str, chunk: &[u8], last: bool) -> Result<Option<SafCompletion>, &'static str> {
+    epub_answer(with_class(&EPUB, |env, class| {
+        let uri = env.new_string(uri)?;
+        let data = env.byte_array_from_slice(chunk)?;
+        let out = env
+            .call_static_method(
+                class,
+                "writeChunk",
+                "(Ljava/lang/String;[BZ)Ljava/lang/String;",
+                &[JValue::Object(&uri), JValue::Object(&data), JValue::Bool(last.into())],
+            )?
+            .l()?;
+        let text: String = env.get_string(&JString::from(out))?.into();
+        Ok(text)
+    }))
+}
+
+pub fn epub_abort(uri: &str, code: &str) -> Result<SafCompletion, &'static str> {
+    epub_call("abort", json!({"uri": uri, "code": code}))
+}
+
+/// The Kotlin watcher signals only after join and grant cleanup. A lost JNI
+/// response must not open the DB/settings gates while a writer might still run.
+pub fn epub_watch(lease: crate::story_store::AndroidReservationLease) {
+    tokio::task::spawn_blocking(move || {
+        while epub_call::<()>("awaitIdle", json!({})).is_err() {
+            std::thread::sleep(std::time::Duration::from_secs(1));
+        }
+        drop(lease);
+    });
+}
+
+pub fn epub_recovery_get() -> Result<Option<crate::ipc::EpubAndroidRecoveryV1>, &'static str> {
+    epub_call("recovery", json!({}))
+}
+pub fn epub_recovery_ack(report_id: &str) -> Result<(), &'static str> {
+    epub_call("ack", json!({"reportId":report_id}))
+}
+pub fn epub_reset() -> Result<(), &'static str> {
+    epub_call("reset", json!({}))
+}

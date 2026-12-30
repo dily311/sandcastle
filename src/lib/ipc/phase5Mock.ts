@@ -72,7 +72,9 @@ type Phase5Commands = Pick<
 	| "surfaceListThreadsV1"
 	| "surfaceHandoffToSceneV1"
 	| "readViewGetV1"
+	| "readAnnotationsListV1"
 	| "readAnnotationUpsertV1"
+	| "readAnnotationDeleteV1"
 	| "readProgressSetV1"
 	| "scheduleUpsertRoutineV1"
 	| "scheduleGetProactivePolicyV1"
@@ -938,6 +940,55 @@ export function createPhase5MockHandlers(
 				annotations: visibleAnnotations,
 				progress: progress ? structuredClone(progress) : null,
 			};
+		},
+
+		readAnnotationsListV1: async (storyId, viewerId, kind) => {
+			requireStoryReady();
+			const sid = requireText(storyId, "storyId");
+			const story = checkStoryExists(sid);
+			const vid = requireText(viewerId, "viewerId");
+			checkActivePerson(vid, "viewerId");
+			if (story.personaId && story.personaId !== vid) {
+				validationError(`viewerId "${vid}" is not the active persona for "${sid}"`);
+			}
+			const visibleBySeq = new Map(
+				phase1
+					.getTimelineSnapshot(sid)
+					.events.filter(ev => !ev.deleted && !ev.purged && ev.audienceIds.includes(vid))
+					.map(ev => [ev.seq, ev] as const),
+			);
+			return annotations
+				.filter(
+					ann =>
+						ann.storyId === sid &&
+						ann.viewerId === vid &&
+						ann.deletedAtMs === null &&
+						(!kind || ann.kind === kind),
+				)
+				.filter(ann => {
+					const ev = visibleBySeq.get(ann.eventSeq);
+					if (!ev) return false;
+					if (ann.kind === "highlight" && ann.eventRev !== ev.rev) return false;
+					return true;
+				})
+				.sort((a, b) => Number(BigInt(a.eventSeq) - BigInt(b.eventSeq)) || a.id.localeCompare(b.id))
+				.map(stripAnnotation);
+		},
+
+		readAnnotationDeleteV1: async input => {
+			requireStoryReady();
+			const sid = requireText(input.storyId, "storyId");
+			checkStoryExists(sid);
+			const vid = requireText(input.viewerId, "viewerId");
+			const aid = requireText(input.annotationId, "annotationId");
+			const found = annotations.find(
+				a => a.id === aid && a.storyId === sid && a.viewerId === vid && a.deletedAtMs === null,
+			);
+			if (found) {
+				found.deletedAtMs = nowMs();
+				found.updatedAtMs = found.deletedAtMs;
+			}
+			return null;
 		},
 
 		readAnnotationUpsertV1: async input => {
