@@ -617,6 +617,22 @@ export function createApp(transport: TaskTransport) {
 				showError(t("error.profile"), error);
 			}
 		},
+		/** One call. Asks contacts to write new posts, comments, and likes on the feed. */
+		async refreshFeed(id: string) {
+			if (!this.contactsOf(id).length) return showInfo(t("feed.noContacts"));
+			const choice = this.generation(id);
+			if (!choice) return showInfo(t("story.noProvider"));
+			try {
+				const { expectedVisibilityEpoch, expectedRestoreGeneration } = fence();
+				const added = await commands.phoneFeedRefreshV1(id, choice.profile.id, choice.model, expectedVisibilityEpoch, expectedRestoreGeneration);
+				await rereadStory(id);
+				changes++;
+				return added;
+			} catch (error) {
+				showError(t("error.feed"), error);
+				return null;
+			}
+		},
 		/** Takes whole rooms away, with what was about to be said in them. */
 		async clearRooms(id: string, channels: string[]) {
 			const scopes = channels.map(channel => `story:${id}:${channel}`);

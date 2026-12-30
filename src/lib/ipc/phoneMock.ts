@@ -1,6 +1,6 @@
 import type { IpcErrorV1, commands } from "$/lib/bindings";
 
-type PhoneCommands = Pick<typeof commands, "phoneOwnersV1" | "phoneProfileGenerateV1" | "threadClearV1" | "threadExportV1" | "outreachLookV1">;
+type PhoneCommands = Pick<typeof commands, "phoneOwnersV1" | "phoneProfileGenerateV1" | "phoneFeedRefreshV1" | "threadClearV1" | "threadExportV1" | "outreachLookV1">;
 type Others = Omit<typeof commands, keyof PhoneCommands>;
 
 const parse = (json: string): Record<string, unknown> => JSON.parse(json || "{}");
@@ -26,6 +26,32 @@ export function createPhoneMockHandlers(engine: () => Others, emptied: Set<strin
 			);
 		},
 		phoneProfileGenerateV1: async () => ({ status: "비 오는 날이 좋아", note: "우산은 하나면 돼", songTitle: "Rain", songArtist: null }),
+		phoneFeedRefreshV1: async storyId => {
+			const story = (await engine().storyListV1(false)).find(s => s.id === storyId);
+			if (!story?.personaId) return { posts: 0, comments: 0, reactions: 0 };
+			const meta = parse(story.metaJson);
+			const hidden = meta.daily === true ? ((meta.contacts as { hidden?: string[] } | undefined)?.hidden ?? []) : [];
+			const cast = (await engine().storyListCastV1(storyId)).filter(c => c.kind !== "persona" && !hidden.includes(c.personId));
+			if (!cast.length) return { posts: 0, comments: 0, reactions: 0 };
+			const audienceIds = [story.personaId, ...cast.map(c => c.personId)];
+			const existing = await engine().surfaceSnsListFeedV1({ storyId, channel: "feed", viewerIds: [story.personaId], limit: 20 });
+			const first = cast[0];
+			await engine().surfaceSnsPostV1({ storyId, channel: "feed", actorId: first.personId, audienceIds, body: "오늘 바람이 참 좋다" });
+			let comments = 0;
+			let reactions = 0;
+			const target = existing.find(p => p.event.actorId !== first.personId) ?? existing[0];
+			if (target) {
+				const commenter = cast.find(c => c.personId !== target.event.actorId) ?? first;
+				await engine().surfaceSnsCommentV1({ storyId, channel: "feed", parentEventSeq: target.event.seq, actorId: commenter.personId, audienceIds, body: "나도 그렇게 생각해!" });
+				comments = 1;
+				const liked = target.reactions.find(r => r.reaction === "like")?.actorIds ?? [];
+				if (!liked.includes(commenter.personId)) {
+					await engine().surfaceSnsReactV1({ storyId, postSeq: target.event.seq, actorId: commenter.personId, reaction: "like" });
+					reactions = 1;
+				}
+			}
+			return { posts: 1, comments, reactions };
+		},
 		threadClearV1: async (storyId, channels) => {
 			let cleared = 0;
 			for (const channel of channels) {

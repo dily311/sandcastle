@@ -55,6 +55,8 @@
 	/** Whose talks the settings show. */
 	let owner = $state<string | null>(null);
 	let adding = $state(false);
+	let composingFeed = $state(false);
+	let refreshingFeed = $state(false);
 	// The feed has no room of its own, but can be asked for like one.
 	$effect(() => {
 		if (app.room?.story !== story.id || app.room.channel !== "feed") return;
@@ -68,16 +70,27 @@
 		if (viewing) return void (viewing = null);
 		if (calling) return void (calling = false);
 		if (!open && page === "settings" && owner) return void (owner = null);
+		composingFeed = false;
 		if (!open) return void (page = "home");
 		leave();
 	}
 	function goHome() {
 		calling = false;
+		composingFeed = false;
 		viewing = owner = null;
 		query = "";
 		enter(null);
 		page = "home";
 		void load();
+	}
+	async function refreshFeed() {
+		if (refreshingFeed) return;
+		refreshingFeed = true;
+		try {
+			await app.refreshFeed(story.id);
+		} finally {
+			refreshingFeed = false;
+		}
 	}
 	function leave() {
 		enter(null);
@@ -200,12 +213,16 @@
 			<header>
 				<IconButton icon="back" label={t("nav.back")} onclick={back} />
 				<h2>{page === "settings" && owner ? app.person(owner)?.name : t(`phone.${page}`)}</h2>
+				{#if page === "feed"}
+					<IconButton icon="refresh" label={t(refreshingFeed ? "feed.refreshing" : "feed.refresh")} disabled={refreshingFeed} onclick={refreshFeed} />
+					<IconButton icon="edit" label={t("feed.new")} onclick={() => (composingFeed = true)} />
+				{/if}
 				{#if page === "contacts" && daily}<IconButton icon="plus" label={t("contacts.add")} onclick={() => (adding = true)} />{/if}
 				{#if page === "messages" && contacts.length > 1}<IconButton icon="plus" label={t("phone.newGroup")} onclick={() => (gathering = true)} />{/if}
 			</header>
 			<div class="screen">
 				{#if page === "feed"}
-					<PhoneFeed {story} />
+					<PhoneFeed {story} bind:composing={composingFeed} refreshing={refreshingFeed} onrefresh={refreshFeed} />
 				{:else if page === "life"}
 					<PhoneLife {story} />
 				{:else if page === "memory"}

@@ -5,7 +5,7 @@
 	import PromptGroup from "./PromptGroup.svelte";
 	import Section from "./Section.svelte";
 
-	const keys = ["proactiveDm", "routine", "phoneProfile", "call", "transfer", "stickers", "handoffRecap"] as const;
+	const keys = ["proactiveDm", "routine", "phoneProfile", "phoneFeed", "call", "transfer", "stickers", "handoffRecap"] as const;
 </script>
 
 <Section title={t("settings.phone")}>

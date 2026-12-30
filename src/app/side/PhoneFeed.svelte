@@ -3,15 +3,17 @@
 	import type { SnsFeedPostV1_Serialize as Post, StoryRecordV1_Serialize as Story } from "$/lib/bindings";
 	import { language, t } from "$/i18n/index.svelte";
 	import Button from "$/ui/Button.svelte";
+	import Dialog from "$/ui/Dialog.svelte";
 	import Face from "$/ui/Face.svelte";
 	import Icon from "$/ui/Icon.svelte";
 	import { showError } from "$/ui/notices.svelte";
 	import Picker from "$/ui/Picker.svelte";
+	import TextField from "$/ui/TextField.svelte";
 	import { moment as when } from "$/ui/time";
 	import { useApp } from "../state.svelte";
 
-	/** Posts everyone in the story can see. Nothing here calls a model: the person writes for whoever they pick. */
-	let { story }: { story: Story } = $props();
+	/** Posts everyone in the story can see. Refreshing asks the model for new posts, comments, and likes from contacts. */
+	let { story, composing = $bindable(false), refreshing = false, onrefresh }: { story: Story; composing?: boolean; refreshing?: boolean; onrefresh?: () => void } = $props();
 	const app = useApp();
 	const { commands } = app;
 	const CHANNEL = "feed";
@@ -26,6 +28,9 @@
 	let under = $state<string | null>(null);
 	let comment = $state("");
 
+	$effect(() => {
+		if (!people.some(p => p.id === author)) author = story.personaId ?? people[0]?.id ?? "";
+	});
 	const stamp = $derived(`${app.changes}:${story.updatedAtMs}:${app.personaEpoch}`);
 	let shown = untrack(() => app.personaEpoch);
 	$effect(() => {
@@ -64,6 +69,7 @@
 		const body = text.trim();
 		if (!body) return;
 		text = "";
+		composing = false;
 		await write(() => commands.surfaceSnsPostV1({ ...app.fence(), storyId: story.id, channel: CHANNEL, actorId: author, audienceIds: everyone, body }));
 	}
 	async function reply(e: SubmitEvent, parentEventSeq: string) {
@@ -77,50 +83,77 @@
 	const likes = (p: Post) => p.reactions.find(r => r.reaction === LIKE)?.actorIds ?? [];
 </script>
 
-<div class="feed">
-	<form onsubmit={post}>
-		<Picker label={t("feed.as")} value={author} options={people.map(p => ({ value: p.id, label: p.name, person: p }))} onchange={id => (author = id)} />
-		<textarea rows="2" aria-label={t("feed.write")} placeholder={t("feed.write")} bind:value={text}></textarea>
-		<Button type="submit" disabled={!text.trim()}>{t("feed.post")}</Button>
-	</form>
-	{#each posts as one (one.event.seq)}
-		{@const person = app.person(one.event.actorId)}
-		<article>
-			<header>{#if person}<Face {person} size="1.75rem" />{/if}<b>{person?.name ?? one.event.actorName}</b><time>{when(Number(one.event.atMs), language())}</time></header>
-			<p>{one.event.body}</p>
-			<div class="tools">
-				<button type="button" aria-pressed={likes(one).includes(author)} onclick={() => write(() => commands.surfaceSnsReactV1({ ...app.fence(), storyId: story.id, postSeq: one.event.seq, actorId: author, reaction: LIKE }))}><Icon name="heart" small />{t("feed.like")}{likes(one).length ? ` ${likes(one).length}` : ""}</button>
-				<button type="button" onclick={() => (under = under === one.event.seq ? null : one.event.seq)}>{t("feed.comment")}{one.comments.length ? ` ${one.comments.length}` : ""}</button>
-			</div>
-			{#each one.comments as c (c.event.seq)}<p class="comment"><b>{app.person(c.event.actorId)?.name ?? c.event.actorName}</b> {c.event.body}</p>{/each}
-			{#if under === one.event.seq}
-				<form class="reply" onsubmit={e => reply(e, one.event.seq)}><input aria-label={t("feed.comment")} placeholder={t("feed.comment")} bind:value={comment} /><Button type="submit" disabled={!comment.trim()}>{t("feed.post")}</Button></form>
+<div class="scroll">
+	<div class="feed" aria-busy={refreshing}>
+		{#if refreshing}
+			<p class="status" role="status">{t("feed.refreshing")}</p>
+		{/if}
+		{#each posts as one (one.event.seq)}
+			{@const person = app.person(one.event.actorId)}
+			<article>
+				<header>{#if person}<Face {person} size="var(--size-avatar-large)" />{/if}<b>{person?.name ?? one.event.actorName}</b><time>{when(Number(one.event.atMs), language())}</time></header>
+				<p>{one.event.body}</p>
+				<div class="tools">
+					<button type="button" aria-pressed={likes(one).includes(author)} onclick={() => write(() => commands.surfaceSnsReactV1({ ...app.fence(), storyId: story.id, postSeq: one.event.seq, actorId: author, reaction: LIKE }))}><Icon name="heart" small />{t("feed.like")}{likes(one).length ? ` ${likes(one).length}` : ""}</button>
+					<button type="button" onclick={() => (under = under === one.event.seq ? null : one.event.seq)}>{t("feed.comment")}{one.comments.length ? ` ${one.comments.length}` : ""}</button>
+				</div>
+				{#each one.comments as c (c.event.seq)}<p class="comment"><b>{app.person(c.event.actorId)?.name ?? c.event.actorName}</b> {c.event.body}</p>{/each}
+				{#if under === one.event.seq}
+					<form class="reply" onsubmit={e => reply(e, one.event.seq)}><input aria-label={t("feed.comment")} placeholder={t("feed.comment")} bind:value={comment} /><Button type="submit" disabled={!comment.trim()}>{t("feed.post")}</Button></form>
+				{/if}
+			</article>
+		{:else}
+			{#if loaded && !refreshing}
+				<div class="empty">
+					<p class="none">{t("feed.none")}</p>
+					<div class="actions">
+						{#if onrefresh}<Button look="primary" onclick={onrefresh}>{t("feed.refresh")}</Button>{/if}
+						<Button onclick={() => (composing = true)}>{t("feed.new")}</Button>
+					</div>
+				</div>
 			{/if}
-		</article>
-	{:else}
-		{#if loaded}<p class="none">{t("feed.none")}</p>{/if}
-	{/each}
+		{/each}
+	</div>
 </div>
 
+{#if composing}
+	<Dialog title={t("feed.new")} onclose={() => (composing = false)}>
+		<form class="compose" onsubmit={post}>
+			<Picker label={t("feed.as")} value={author} options={people.map(p => ({ value: p.id, label: p.name, person: p }))} onchange={id => (author = id)} />
+			<TextField bare label={t("feed.write")} placeholder={t("feed.write")} rows={4} bind:value={text} />
+			<Button look="primary" type="submit" disabled={!text.trim()}>{t("feed.post")}</Button>
+		</form>
+	</Dialog>
+{/if}
+
 <style>
-	.feed {
-		display: flex;
+	.scroll {
 		flex: 1;
-		flex-direction: column;
-		gap: var(--space-12);
 		min-height: 0;
 		overflow-y: auto;
-		font: var(--text-body);
 	}
-	form {
+	.feed {
 		display: flex;
 		flex-direction: column;
+		gap: var(--space-12);
+		width: 100%;
+		max-width: var(--width-story);
+		min-height: 100%;
+		margin-inline: auto;
+		padding-bottom: var(--space-16);
+		font: var(--text-body);
+	}
+	.compose,
+	.reply {
+		display: flex;
 		gap: var(--space-8);
+	}
+	.compose {
+		flex-direction: column;
 	}
 	.reply {
 		flex-direction: row;
 	}
-	textarea,
 	input {
 		width: 100%;
 		min-width: 0;
@@ -128,7 +161,14 @@
 		border: 0;
 		border-radius: var(--radius-control);
 		background: var(--color-input);
-		resize: vertical;
+	}
+	.status {
+		padding: var(--space-8) var(--space-12);
+		border-radius: var(--radius-control);
+		background-color: var(--color-sunken);
+		color: var(--color-text-soft);
+		font: var(--text-caption);
+		text-align: center;
 	}
 	article {
 		display: flex;
@@ -172,8 +212,22 @@
 	.tools [aria-pressed="true"] {
 		color: var(--color-red-text);
 	}
-	.none {
+	.empty {
+		display: flex;
+		flex-direction: column;
+		align-items: center;
+		gap: var(--space-12);
 		margin: auto;
+		padding: var(--space-32) 0;
+		text-align: center;
+	}
+	.actions {
+		display: flex;
+		flex-wrap: wrap;
+		justify-content: center;
+		gap: var(--space-8);
+	}
+	.none {
 		color: var(--color-text-soft);
 		font: var(--text-caption);
 	}

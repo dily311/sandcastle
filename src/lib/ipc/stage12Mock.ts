@@ -92,6 +92,7 @@ const defaultUtilityPrompts = () => ({
 	agent: "Answer about the story, apart from it.",
 	routine: "Write a week as JSON in {{language}}.",
 	phoneProfile: "Write a profile as JSON in {{language}}.",
+	phoneFeed: "Write feed posts, comments, and likes as JSON in {{language}}.",
 	call: "Write only what is said aloud.",
 	gameScene: "The scene is {{title}}. {{brief}}",
 	stageDirection: "Stage these entries as JSON with {{people}} and {{backgrounds}}.",

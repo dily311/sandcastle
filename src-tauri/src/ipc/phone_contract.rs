@@ -23,6 +23,15 @@ pub struct PhoneProfileWordsV1 {
     pub song_artist: Option<String>,
 }
 
+/// How much a feed refresh added.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct PhoneFeedRefreshV1 {
+    pub posts: u32,
+    pub comments: u32,
+    pub reactions: u32,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "snake_case")]
 pub enum ThreadExportFormatV1 {

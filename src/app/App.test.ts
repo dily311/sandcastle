@@ -2103,9 +2103,13 @@ describe("앱 뼈대", () => {
 			expect(await side.findByRole("button", { name: /Yuna, |Minji, / })).toBeInTheDocument();
 			await press("홈으로");
 			await press("피드");
-			await type(side as never, "무슨 일이 있었나요?", "비 갠 항구");
-			await press("올리기");
+			expect(side.queryByRole("textbox", { name: "무슨 일이 있었나요?" })).toBeNull();
+			await fireEvent.click(side.getAllByRole("button", { name: "글쓰기" })[0]);
+			const compose = await dialog("글쓰기");
+			await type(compose, "무슨 일이 있었나요?", "비 갠 항구");
+			await press("올리기", compose);
 			await side.findByText("비 갠 항구");
+			expect(screen.queryByRole("dialog", { name: "글쓰기" })).toBeNull();
 			await press("좋아요");
 			await side.findByRole("button", { name: /좋아요 1/ });
 			await press("댓글");
@@ -2113,6 +2117,12 @@ describe("앱 뼈대", () => {
 			await fireEvent.submit(side.getByRole("textbox", { name: "댓글" }).closest("form")!);
 			await side.findByText("예쁘다");
 			expect((await transport.commands.surfaceSnsListFeedV1({ storyId: "story-root", channel: "feed", viewerIds: ["person-me"] }))[0].comments).toHaveLength(1);
+			const refresh = vi.spyOn(transport.commands, "phoneFeedRefreshV1");
+			await press("피드 새로고침");
+			await side.findByText("오늘 바람이 참 좋다");
+			await side.findByText("나도 그렇게 생각해!");
+			expect(refresh).toHaveBeenCalledTimes(1);
+			await side.findByRole("button", { name: /좋아요 2/ });
 		});
 
 		it("밤을 넘기는 스케줄은 이틀로 나뉜다", async () => {

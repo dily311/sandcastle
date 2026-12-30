@@ -190,6 +190,98 @@ fn a_broken_profile_still_gives_what_can_be_read() {
     }
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 3)]
+async fn refreshing_feed_writes_posts_comments_and_likes_only_for_visible_contacts() {
+    let env = daily().await;
+    let existing_seq = env
+        .store
+        .db
+        .execute_write(|tx| {
+            let ev = s::sns_create_post(
+                tx,
+                s::SnsPostInput {
+                    story_id: "daily-m".into(),
+                    channel: "feed".into(),
+                    actor_id: "m".into(),
+                    audience_ids: vec!["m".into(), "y".into(), "n".into()],
+                    body: "오늘 바다 예쁘다".into(),
+                    tags: vec![],
+                    repost_of_seq: None,
+                    at_ms: None,
+                },
+            )?;
+            Ok(ev.seq)
+        })
+        .await
+        .unwrap();
+    let server = loopback(&env).await;
+    let refresh = |env: &Env| {
+        let store = env.store.clone();
+        tokio::spawn(async move {
+            let fence = store.db.execute_read(|tx| s::VisibilityFence::default().pinned(tx)).await.unwrap();
+            phone::refresh_feed(&store, "daily-m".into(), "p".into(), None, fence).await
+        })
+    };
+    let asked = refresh(&env);
+    let body = json!({
+        "posts": [
+            {"author": "Yuna", "body": "비 그친 뒤 등대 앞이 맑다"},
+            {"author": "Sora", "body": "숨겨진 연락처 글은 무시되어야 한다"},
+            {"author": "Me", "body": "사용자 사칭 글도 무시되어야 한다"}
+        ],
+        "comments": [
+            {"postSeq": existing_seq.to_string(), "author": "Minji", "body": "나도 가고 싶다!"}
+        ],
+        "likes": [
+            {"postSeq": existing_seq, "author": "Yuna"},
+            {"postSeq": existing_seq, "author": "Yuna"}
+        ]
+    });
+    let sent = reply(&server, 200, &format!("```json\n{body}\n```")).await;
+    let added = asked.await.unwrap().unwrap();
+    assert_eq!((added.posts, added.comments, added.reactions), (1, 1, 1));
+    assert!(sent.contains("Yuna") && sent.contains("Minji") && sent.contains("오늘 바다 예쁘다"));
+    assert!(!sent.contains("Sora"), "hidden contact must stay out of the feed prompt");
+
+    let feed = env
+        .store
+        .db
+        .execute_read(|tx| s::sns_list_feed(tx, "daily-m", "feed", &["m".into()], 20))
+        .await
+        .unwrap();
+    assert_eq!(feed.len(), 2);
+    assert!(feed
+        .iter()
+        .any(|p| p.event.actor_id.as_deref() == Some("y") && p.event.body == "비 그친 뒤 등대 앞이 맑다"));
+    let mine = feed.iter().find(|p| p.event.seq == existing_seq).unwrap();
+    assert_eq!(mine.comments.len(), 1);
+    assert_eq!(mine.comments[0].event.actor_id.as_deref(), Some("n"));
+    assert_eq!(mine.reactions.get("like").map(Vec::as_slice), Some(&["y".to_string()][..]));
+
+    // A second refresh asking Yuna to like the same post does not unlike it.
+    let asked = refresh(&env);
+    let again = json!({
+        "posts": [{"author": "Minji", "body": "저녁 산책"}],
+        "likes": [{"postSeq": existing_seq, "author": "Yuna"}]
+    });
+    reply(&server, 200, &again.to_string()).await;
+    let added = asked.await.unwrap().unwrap();
+    assert_eq!((added.posts, added.comments, added.reactions), (1, 0, 0));
+    let feed = env
+        .store
+        .db
+        .execute_read(|tx| s::sns_list_feed(tx, "daily-m", "feed", &["m".into()], 20))
+        .await
+        .unwrap();
+    let mine = feed.iter().find(|p| p.event.seq == existing_seq).unwrap();
+    assert_eq!(mine.reactions.get("like").map(Vec::as_slice), Some(&["y".to_string()][..]));
+
+    let asked = refresh(&env);
+    reply(&server, 200, "not json").await;
+    assert_eq!(asked.await.unwrap().unwrap_err().code(), "FEED_UNREADABLE");
+    env.close().await;
+}
+
 #[tokio::test]
 async fn a_room_is_saved_as_a_file() {
     let env = daily().await;

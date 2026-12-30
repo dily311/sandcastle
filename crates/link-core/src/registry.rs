@@ -165,6 +165,7 @@ macro_rules! link_commands {
             story_delete_events_v1: Chat call(state, storyId, seqs, expectedVisibilityEpoch, expectedRestoreGeneration) Root,
             phone_owners_v1: Chat call(state) None,
             phone_profile_generate_v1: Chat call(state, storyId, personId, profileId, modelOverride) None,
+            phone_feed_refresh_v1: Chat call(state, storyId, profileId, modelOverride, expectedVisibilityEpoch, expectedRestoreGeneration) Root,
             thread_clear_v1: Chat call(state, storyId, channels, expectedVisibilityEpoch, expectedRestoreGeneration) Root,
             thread_export_v1: Chat call(state, storyId, channel, format) None,
             outreach_look_v1: Chat call(state, storyId, expectedVisibilityEpoch, expectedRestoreGeneration) Root,

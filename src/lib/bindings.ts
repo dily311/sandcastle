@@ -210,6 +210,8 @@ export const commands = {
 	phoneOwnersV1: (options?: InvokeOptions) => __TAURI_INVOKE<PhoneOwnerV1_Serialize[]>("phone_owners_v1", undefined, options),
 	/**  One call for each press. The words are returned and not saved. */
 	phoneProfileGenerateV1: (storyId: string, personId: string, profileId: string, modelOverride: string | null, options?: InvokeOptions) => __TAURI_INVOKE<PhoneProfileWordsV1_Serialize>("phone_profile_generate_v1", { storyId, personId, profileId, modelOverride }, options),
+	/**  One call for each press. Writes new posts, comments, and likes from contacts to the feed. */
+	phoneFeedRefreshV1: (storyId: string, profileId: string, modelOverride: string | null, expectedVisibilityEpoch: string | null, expectedRestoreGeneration: string | null, options?: InvokeOptions) => __TAURI_INVOKE<PhoneFeedRefreshV1>("phone_feed_refresh_v1", { storyId, profileId, modelOverride, expectedVisibilityEpoch, expectedRestoreGeneration }, options),
 	/**  Empties rooms all at once or not at all. Returns how many entries went. */
 	threadClearV1: (storyId: string, channels: string[], expectedVisibilityEpoch: string | null, expectedRestoreGeneration: string | null, options?: InvokeOptions) => __TAURI_INVOKE<number>("thread_clear_v1", { storyId, channels, expectedVisibilityEpoch, expectedRestoreGeneration }, options),
 	threadExportV1: (storyId: string, channel: string, format: ThreadExportFormatV1, options?: InvokeOptions) => __TAURI_INVOKE<TavernExportResultV1>("thread_export_v1", { storyId, channel, format }, options),
@@ -3257,6 +3259,13 @@ export type PersonRowV1_Serialize = {
 	avatarBlobSha256: string | null,
 	favorite: boolean,
 	updatedAtMs: string,
+};
+
+/**  How much a feed refresh added. */
+export type PhoneFeedRefreshV1 = {
+	posts: number,
+	comments: number,
+	reactions: number,
 };
 
 export type PhoneOwnerV1 = PhoneOwnerV1_Serialize | PhoneOwnerV1_Deserialize;
@@ -6371,6 +6380,7 @@ export type UtilityPromptsPatchV1_Deserialize = {
 	agent?: string | null,
 	routine?: string | null,
 	phoneProfile?: string | null,
+	phoneFeed?: string | null,
 	gameScene?: string | null,
 	stageDirection?: string | null,
 	call?: string | null,
@@ -6405,6 +6415,7 @@ export type UtilityPromptsPatchV1_Serialize = {
 	agent: string | null,
 	routine: string | null,
 	phoneProfile: string | null,
+	phoneFeed: string | null,
 	gameScene: string | null,
 	stageDirection: string | null,
 	call: string | null,
@@ -6457,6 +6468,8 @@ export type UtilityPromptsV1_Deserialize = {
 	routine?: string,
 	/**  Asks for words as JSON. The card of the person and what they lived through follow. */
 	phoneProfile?: string,
+	/**  Asks for new feed posts, comments, and likes as JSON. The contacts and current feed follow. */
+	phoneFeed?: string,
 	/**  Told in a game while one of its scenes is on. `{{title}}` and `{{brief}}` are that scene. */
 	gameScene?: string,
 	/**  Asks for the staging of some entries as JSON. `{{people}}` and `{{backgrounds}}` are what there is. */
@@ -6511,6 +6524,8 @@ export type UtilityPromptsV1_Serialize = {
 	routine: string,
 	/**  Asks for words as JSON. The card of the person and what they lived through follow. */
 	phoneProfile: string,
+	/**  Asks for new feed posts, comments, and likes as JSON. The contacts and current feed follow. */
+	phoneFeed: string,
 	/**  Told in a game while one of its scenes is on. `{{title}}` and `{{brief}}` are that scene. */
 	gameScene: string,
 	/**  Asks for the staging of some entries as JSON. `{{people}}` and `{{backgrounds}}` are what there is. */

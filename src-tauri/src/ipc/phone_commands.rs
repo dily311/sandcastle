@@ -42,6 +42,27 @@ pub async fn phone_profile_generate_v1(
     run(&state, |store| async move { phone::write_profile(&store, story, person, profile, model).await }).await
 }
 
+/// One call for each press. Writes new posts, comments, and likes from contacts to the feed.
+#[tauri::command]
+#[specta::specta]
+pub async fn phone_feed_refresh_v1(
+    state: State<'_, AppState>,
+    story_id: String,
+    profile_id: String,
+    model_override: Option<String>,
+    expected_visibility_epoch: Option<String>,
+    expected_restore_generation: Option<String>,
+) -> Result<PhoneFeedRefreshV1, IpcErrorV1> {
+    let fence = super::fence(expected_visibility_epoch, expected_restore_generation)?;
+    let (story, profile) = (required(story_id)?, required(profile_id)?);
+    let model = normalize_optional_id(model_override);
+    run(&state, |store| async move {
+        let fence = store.db.execute_read(move |tx| fence.pinned(tx)).await?;
+        phone::refresh_feed(&store, story, profile, model, fence).await
+    })
+    .await
+}
+
 /// Empties rooms all at once or not at all. Returns how many entries went.
 #[tauri::command]
 #[specta::specta]

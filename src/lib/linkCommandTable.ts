@@ -162,6 +162,7 @@ export const linkCommandTable = {
 	storyDeleteEventsV1: { cmd: "story_delete_events_v1", args: ["storyId", "seqs", "expectedVisibilityEpoch", "expectedRestoreGeneration"], policy: "chat" },
 	phoneOwnersV1: { cmd: "phone_owners_v1", args: [], policy: "chat" },
 	phoneProfileGenerateV1: { cmd: "phone_profile_generate_v1", args: ["storyId", "personId", "profileId", "modelOverride"], policy: "chat" },
+	phoneFeedRefreshV1: { cmd: "phone_feed_refresh_v1", args: ["storyId", "profileId", "modelOverride", "expectedVisibilityEpoch", "expectedRestoreGeneration"], policy: "chat" },
 	threadClearV1: { cmd: "thread_clear_v1", args: ["storyId", "channels", "expectedVisibilityEpoch", "expectedRestoreGeneration"], policy: "chat" },
 	threadExportV1: { cmd: "thread_export_v1", args: ["storyId", "channel", "format"], policy: "chat" },
 	outreachLookV1: { cmd: "outreach_look_v1", args: ["storyId", "expectedVisibilityEpoch", "expectedRestoreGeneration"], policy: "chat" },
