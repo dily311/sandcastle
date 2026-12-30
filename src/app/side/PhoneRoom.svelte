@@ -231,7 +231,7 @@
 		{ label: t("later.tile"), icon: "clock", tone: "sky", run: then(() => (planning = true)) },
 		{ label: t("phone.draft"), icon: "edit", tone: "purple", disabled: !ready, run: then(() => room.act("ghostwrite", draft.trim())) },
 		{ label: t("phone.more"), icon: "chat", tone: "blue", disabled: !ready || !room.events.length, run: then(() => room.send("", null)) },
-		{ label: t("phone.quiet"), icon: "mute", tone: "gray", on: as === "me", run: then(() => (as = as === "me" ? null : "me")) },
+		{ label: t("phone.quiet"), icon: "hidden", tone: "gray", on: as === "me", run: then(() => (as = as === "me" ? null : "me")) },
 		{ label: t("phone.as"), icon: "person", tone: "orange", on: !!as && as !== "me", run: then(impersonate) },
 		{ label: t("quick.bar"), icon: "bolt", tone: "yellow", run: () => (tray = "quick") },
 		{ label: t(daily ? "phone.meetNew" : "phone.meet"), icon: "characters", tone: "red", disabled: !room.events.length || room.writing, run: then(() => (meeting = true)) },

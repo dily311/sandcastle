@@ -1,6 +1,7 @@
 <script lang="ts">
+	import { untrack } from "svelte";
 	import { t, type TextKey } from "$/i18n/index.svelte";
-	import ArtEditor from "./ArtEditor.svelte";
+	import SongActions from "./SongActions.svelte";
 	import { openMusicTab } from "$/pages/library/musicTab.svelte";
 	import AlbumArt from "$/ui/AlbumArt.svelte";
 	import Button from "$/ui/Button.svelte";
@@ -10,8 +11,8 @@
 	import Range from "$/ui/Range.svelte";
 	import SearchField from "$/ui/SearchField.svelte";
 	import Select from "$/ui/Select.svelte";
-	import { DEFAULT_MUSIC, formatDuration } from "./music";
-	import { creditsOf } from "./music.svelte";
+	import { DEFAULT_MUSIC, formatDuration, ORDERS } from "./music";
+	import { creditsOf, itemOf } from "./music.svelte";
 	import { useApp } from "./state.svelte";
 	import { holdYoutube } from "./youtubePlace.svelte";
 
@@ -36,31 +37,51 @@
 		if (app.settings?.music.allowYoutubeEmbed) await music.retry();
 	}
 	const track = $derived(music.trackOf(current));
-	let editor = $state<ArtEditor>();
+	let actions = $state<SongActions>();
 	let menu = $state<Menu>();
+	/** The song that was pressed with the right button. */
+	let pressed = $state.raw<typeof track>(undefined);
+	function onContext(e: MouseEvent, song: typeof track) {
+		if (!song) return;
+		e.preventDefault();
+		pressed = song;
+		menu?.openAt(e.clientX, e.clientY);
+	}
 
 	const ALL = "all";
 	const NOW = "now";
-	const allIds = $derived(music.tracks.filter(one => one.available).map(one => one.id));
+	untrack(() => music.tracks.length || void music.refresh());
+	const all = $derived(music.tracks.filter(one => one.available));
+	const allIds = $derived(all.map(one => one.id));
+	/** Everything there is, while nothing plays. */
+	const idle = $derived(music.queue.length ? [] : all.map(itemOf));
+	const rows = $derived(music.queue.length ? music.queue : music.arranged(idle));
+	const play = (item: (typeof rows)[number]) => music.playItem(item, music.queue.length ? music.queue : idle);
 	const lists = $derived(music.playlists.map(({ id, name, trackIds }) => ({ id, name, trackIds: trackIds.filter(one => allIds.includes(one)) })).filter(list => list.trackIds.length));
 	/** The list that plays now, known by what is in it. */
 	const chosen = $derived.by(() => {
-		const now = music.queue.map(item => item.key).join();
-		const same = (ids: string[]) => ids.map(id => `track:${id}`).join() === now;
+		if (!music.queue.length) return ALL;
+		const now = music.queue.map(item => item.key).toSorted().join();
+		const same = (ids: string[]) => ids.map(id => `track:${id}`).toSorted().join() === now;
 		return lists.find(list => same(list.trackIds))?.id ?? (same(allIds) ? ALL : NOW);
 	});
 	const choices = $derived([...(chosen === NOW ? [{ value: NOW, label: t("music.queueNow") }] : []), ...(allIds.length ? [{ value: ALL, label: t("music.queueAll") }] : []), ...lists.map(({ id, name }) => ({ value: id, label: name }))]);
 	function choose(id: string) {
-		if (id === ALL) void music.playTrack(allIds[0], allIds);
+		if (id === ALL) {
+			const items = all.map(itemOf);
+			void music.playItem(music.arranged(items)[0], items);
+		}
 		else if (id !== NOW) void music.playPlaylist(id);
 	}
-	/** The list comes beside the player once it is asked for. */
-	let listed = $state(false);
+	/** The list comes beside the player once it is asked for, and stays for the next time. */
+	const { layout } = app;
+	const listed = $derived(layout.player.listed);
+	const orders = $derived(ORDERS.map(order => ({ label: t(`music.order.${order}`), checked: layout.player.order === order, run: () => (layout.setPlayer({ order }), music.rearrange()) })));
 	/** What is looked for in the list. Null while nobody looks. */
 	let query = $state<string | null>(null);
 	const found = $derived.by(() => {
 		const words = query?.trim().toLocaleLowerCase();
-		return music.queue.map((item, i) => ({ item, i })).filter(({ item }) => !words || [item.title, item.artist, item.album].some(text => text.toLocaleLowerCase().includes(words)));
+		return rows.map((item, i) => ({ item, i })).filter(({ item }) => !words || [item.title, item.artist, item.album].some(text => text.toLocaleLowerCase().includes(words)));
 	});
 	/** Only the search ends, not the player. */
 	function endSearch(e: KeyboardEvent) {
@@ -82,21 +103,14 @@
 	}
 </script>
 
-<div class="player" class:listed data-music-control>
+<!-- Not a button of it: a mouse opened it, and a ring around one of them would only look like a choice. -->
+<div class="player" class:listed tabindex="-1" data-first data-music-control>
 	<section class="now" aria-label={t("music.player")}>
 	{#if youtube && music.ytDockOpen}<div class="video" {@attach holdYoutube}></div>{:else}
-		<div
-			class="cover"
-			role="presentation"
-			oncontextmenu={e => {
-				if (!track) return;
-				e.preventDefault();
-				menu?.openAt(e.clientX, e.clientY);
-			}}
-		><AlbumArt of={music.pictureOf(current)} large /></div>
+		<div class="cover" role="presentation" oncontextmenu={e => onContext(e, track)}><AlbumArt of={music.pictureOf(current)} large /></div>
 	{/if}
 	<div class="body">
-	<div class="title">
+	<div class="title" role="presentation" oncontextmenu={e => onContext(e, track)}>
 		<b>{current?.title ?? t("music.nothing")}</b>
 		{#if current && creditsOf(current)}<span>{creditsOf(current)}</span>{/if}
 	</div>
@@ -130,10 +144,10 @@
 	{/if}
 
 	<div class="controls">
-		<IconButton icon="list" label={t("music.queue")} aria-expanded={listed} onclick={() => ((listed = !listed), (query = null))} />
+		<IconButton icon="playlist" label={t("music.queue")} aria-expanded={listed} onclick={() => (layout.setPlayer({ listed: !listed }), (query = null))} />
 		<IconButton icon="shuffle" label={t("music.shuffle")} aria-pressed={music.shuffle} onclick={() => (music.shuffle = !music.shuffle)} />
 		<IconButton icon="prevTrack" label={t("music.previous")} disabled={music.queue.length < 2} onclick={() => music.previous()} />
-		<IconButton data-first icon={playing ? "pause" : "play"} label={t(playing ? "music.pause" : "music.play")} disabled={!current} onclick={music.toggle} />
+		<IconButton icon={playing ? "pause" : "play"} label={t(playing ? "music.pause" : "music.play")} disabled={!current && !rows.length} onclick={() => (current ? music.toggle() : play(rows[0]))} />
 		<IconButton icon="nextTrack" label={t("music.next")} disabled={music.queue.length < 2} onclick={() => music.next()} />
 		<IconButton icon={music.repeat === "one" ? "repeatOne" : "repeat"} label={t(repeatLabel[music.repeat])} aria-pressed={music.repeat !== "off"} onclick={() => (music.repeat = repeatNext[music.repeat])} />
 		<div class="volume">
@@ -160,11 +174,11 @@
 	</section>
 	{#if listed}
 	<section class="queue" aria-label={t("music.queue")}>
-		<div class="list"><Select label={t("music.queue")} value={chosen} options={choices} onchange={choose} /><small>{t("music.trackCount", { count: String(music.queue.length) })}</small><IconButton icon="search" label={t("music.queueSearch")} aria-expanded={query !== null} onclick={() => (query = query === null ? "" : null)} /></div>
+		<div class="list"><Select label={t("music.queue")} value={chosen} options={choices} onchange={choose} /><IconButton icon="search" label={t("music.queueSearch")} aria-expanded={query !== null} onclick={() => (query = query === null ? "" : null)} /><Menu icon="sort" label={t("music.order")} items={orders} /></div>
 		{#if query !== null}<div class="find" role="presentation" {@attach focus} onkeydown={endSearch}><SearchField label={t("music.queueSearch")} bind:value={query} /></div>{/if}
 		<ol {@attach center}>
 			{#each found as { item, i } (item.key)}
-				<li><button type="button" class="sc-press sc-press-inset" aria-current={i === music.queueIndex ? "true" : undefined} onclick={() => music.playItem(item, music.queue)}><AlbumArt of={music.pictureOf(item)} /><span class="words"><span>{item.title}</span>{#if creditsOf(item)}<small>{creditsOf(item)}</small>{/if}</span>{#if i === music.queueIndex}<Icon name="music" small />{/if}</button></li>
+				<li oncontextmenu={e => onContext(e, music.trackOf(item))}><button type="button" class="sc-press sc-press-inset" aria-current={i === music.queueIndex ? "true" : undefined} onclick={() => play(item)}><AlbumArt of={music.pictureOf(item)} /><span class="words"><span>{item.title}</span>{#if creditsOf(item)}<small>{creditsOf(item)}</small>{/if}</span>{#if i === music.queueIndex}<Icon name="music" small />{/if}</button></li>
 			{:else}
 				<li class="none">{t("common.noMatch")}</li>
 			{/each}
@@ -172,8 +186,8 @@
 		<Button onclick={manage}><Icon name="library" small />{t("music.manage")}</Button>
 	</section>
 	{/if}
-	<ArtEditor bind:this={editor} />
-	{#if track}<Menu bind:this={menu} unseen label={t("music.artMenu")} items={editor?.items(track) ?? []} />{/if}
+	<SongActions bind:this={actions} />
+	<Menu bind:this={menu} unseen label={t("music.trackMenu", { title: pressed?.title ?? "" })} items={pressed && actions ? [actions.playlists(pressed), ...actions.art(pressed)] : []} />
 </div>
 
 <style>
@@ -184,6 +198,7 @@
 		grid-template-columns: var(--width-popover);
 		max-width: calc(100% + var(--space-8));
 		margin: calc(-1 * var(--space-4));
+		outline: 0;
 	}
 	.listed {
 		grid-template-areas: "queue now";
@@ -274,7 +289,7 @@
 	.controls {
 		--height-control: var(--height-button);
 		--size-icon: var(--size-icon-large);
-		--size-icon-glyph: var(--size-icon-large);
+		--size-icon-glyph: var(--size-icon-glyph-large);
 		display: flex;
 		align-items: center;
 		justify-content: space-between;
@@ -337,14 +352,11 @@
 	.list {
 		display: flex;
 		align-items: center;
-		gap: var(--space-10);
+		gap: var(--space-2);
 	}
-	.list > :global(div) {
+	.list > :global(div:first-child) {
 		flex: 1;
 		min-width: 0;
-	}
-	.list small {
-		flex: none;
 	}
 	.find {
 		display: flex;
@@ -353,7 +365,6 @@
 		padding: var(--space-12) var(--space-8);
 		color: var(--color-text-soft);
 	}
-	.list small,
 	.words small {
 		color: var(--color-text-soft);
 		font: var(--text-caption);

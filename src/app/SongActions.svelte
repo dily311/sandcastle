@@ -5,12 +5,13 @@
 	import Button from "$/ui/Button.svelte";
 	import Dialog from "$/ui/Dialog.svelte";
 	import type { MenuItem } from "$/ui/Menu.svelte";
+	import NameDialog from "$/ui/NameDialog.svelte";
 	import Range from "$/ui/Range.svelte";
 	import { pick } from "./files";
 	import { artOf } from "./music.svelte";
 	import { useApp } from "./state.svelte";
 
-	/** What can be done with the picture of a song, for the menus that belong to it. The file of the song stays as it is. */
+	/** What can be done with a song, for the menus that belong to it. The file of the song stays as it is. */
 	const app = useApp();
 	const { music } = app;
 	const WHOLE: Look = { blobSha256: null, x: 50, y: 50, zoom: 100 };
@@ -18,7 +19,26 @@
 	let track = $state.raw<Track | null>(null);
 	let look = $state.raw(WHOLE);
 
-	export function items(of: Track): MenuItem[] {
+	/** The song a new playlist is to begin with, while its name is asked. */
+	let first = $state<string | null>(null);
+
+	/** The playlists it can be put in, and those it is in already. */
+	export function playlists({ id }: Track): MenuItem {
+		return {
+			label: t("music.addToPlaylist"),
+			icon: "plus",
+			items: [
+				...music.playlists.map(list => ({ label: list.name, checked: list.trackIds.includes(id), run: () => void (list.trackIds.includes(id) || music.upsertPlaylist(list.id, list.name, [...list.trackIds, id])) })),
+				{ label: t("music.newPlaylist"), icon: "plus", separated: music.playlists.length > 0, run: () => void (first = id) },
+			],
+		};
+	}
+	async function named(name: string) {
+		const id = first;
+		first = null;
+		if (id) await music.upsertPlaylist(null, name, [id]);
+	}
+	export function art(of: Track): MenuItem[] {
 		return [
 			{ label: t("music.artReplace"), icon: "image", run: () => void replace(of) },
 			{ label: t("music.artPlace"), icon: "edit", run: () => ([track, look] = [of, of.art ?? WHOLE]) },
@@ -57,6 +77,7 @@
 	}
 </script>
 
+{#if first}<NameDialog title={t("music.newPlaylist")} label={t("music.playlistName")} value="" onsave={named} onclose={() => (first = null)} />{/if}
 {#if track}
 	<Dialog title={t("music.artPlaceTitle")} onclose={() => (track = null)}>
 		<button type="button" class="frame" aria-label={t("music.artMove")} onpointerdown={drag} onkeydown={nudge}><AlbumArt of={{ ...artOf(track), look }} large /></button>

@@ -17,7 +17,7 @@ const bytes = (text: string) => encoder.encode(text).length;
 const chars = (text: string) => [...text].length;
 const CONTROL = /\p{Cc}/u;
 
-export const DEFAULT_MUSIC: MusicSettings = { autoplayInStory: true, allowYoutubeEmbed: false, volume: 60, muted: false, fadeMs: 800, duckPercent: 20, onLeaveStory: "pause" };
+export const DEFAULT_MUSIC: MusicSettings = { autoplayInStory: true, allowYoutubeEmbed: false, volume: 60, muted: false, fadeMs: 800, duckPercent: 20, onLeaveStory: "pause", alwaysShown: false };
 
 /** Clamped like the engine does, so any stored shape reads as settings. */
 export function normalizeMusicSettings(raw: unknown): MusicSettings {
@@ -35,6 +35,7 @@ export function normalizeMusicSettings(raw: unknown): MusicSettings {
 		fadeMs: whole("fadeMs", 3000),
 		duckPercent: whole("duckPercent", 100),
 		onLeaveStory: given.onLeaveStory === "keep" ? "keep" : "pause",
+		alwaysShown: flag("alwaysShown"),
 	};
 }
 
@@ -324,6 +325,10 @@ export function formatDuration(sec: number): string {
 	const two = (n: number) => String(n).padStart(2, "0");
 	return h ? `${h}:${two(m)}:${two(s)}` : `${m}:${two(s)}`;
 }
+
+/** How the list of the player is arranged. `none` is how its songs were given. */
+export const ORDERS = ["none", "title", "artist", "added"] as const;
+export type Order = (typeof ORDERS)[number];
 
 /** The leaf name of a local track. */
 export function fileNameOf(track: Track): string | null {

@@ -190,6 +190,7 @@
   --size-avatar-dialogue: var(--size-avatar-medium);
   --size-icon-glyph: var(--size-icon);
   --size-icon-glyph-small: var(--size-icon-small);
+  --size-icon-glyph-large: var(--size-icon-large);
   --size-icon-glyph-panel: var(--size-icon-panel);
   --size-icon-glyph-dialog: var(--size-icon-glyph);
 }

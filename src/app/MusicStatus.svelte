@@ -9,14 +9,15 @@
 	let { clear = false }: { /** Keeps away from the column of text in the middle of the page. */ clear?: boolean } = $props();
 	const app = useApp();
 	const face = createMusicFace(app, () => (app.router.page.page === "story" ? app.router.page.id : undefined));
+	const shown = $derived(!app.notify?.disguiseMode && (face.current !== null || !!app.settings?.music.alwaysShown));
 </script>
 
 {#snippet words()}
-	<Icon name={face.playing || face.waits ? "music" : "pause"} small /><span class="sc-truncate">{[face.title, face.subtitle].filter(Boolean).join(" · ")}</span>
+	<Icon name={face.current && !face.playing && !face.waits ? "pause" : "music"} small /><span class="sc-truncate">{[face.title, face.subtitle].filter(Boolean).join(" · ")}</span>
 {/snippet}
 
-{#if face.shown && face.current}
-	<div class="status" class:waits={face.waits} class:clear data-music-control><Popover label={face.label} role="dialog" changes fit button={words}>{#snippet children(close)}<MusicPlayerPopover {close} />{/snippet}</Popover></div>
+{#if shown}
+	<div class="status" class:waits={face.waits} class:clear data-music-control><Popover label={face.label} role="dialog" changes fit end button={words}>{#snippet children(close)}<MusicPlayerPopover {close} />{/snippet}</Popover></div>
 {/if}
 
 <style>

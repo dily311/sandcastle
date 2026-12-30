@@ -3,6 +3,7 @@
 [data-theme='pixel-dungeon'] {
   --size-icon-glyph: 18px;
   --size-icon-glyph-small: 9px;
+  --size-icon-glyph-large: 27px;
   --size-icon-panel: 16px; /* 9×9칸의 두 배에서 벗어나면 뭉개져요 */
   --size-icon-glyph-panel: 18px;
   --size-icon-glyph-dialog: 18px;

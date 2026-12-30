@@ -342,6 +342,7 @@ export function createApp(transport: TaskTransport) {
 		settings: () => settings?.music ?? null,
 		disguised: () => notify?.disguiseMode ?? false,
 		audible: () => speech.audible,
+		order: () => layout.player.order,
 		fence,
 		personaEpoch: () => personaEpoch,
 		databaseId: storyId =>

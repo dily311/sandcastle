@@ -381,6 +381,65 @@ describe("보관함의 음악", () => {
 		await waitFor(() => expect(screen.getByRole("combobox", { name: "재생목록" })).toHaveDisplayValue("지금 듣는 곡"));
 	});
 
+	it("항상 표시를 켜면 쉬고 있을 때도 구석에 있고, 거기서 곡을 골라 튼다. 펼친 목록과 정렬은 다음에도 그대로다", async () => {
+		const transport = createMockTransport();
+		const c = transport.commands;
+		for (const [path, title] of [["b", "나"], ["a", "가"], ["c", "다"]]) await c.musicTrackUpdateV1((await c.musicTrackAddLocalV1(`C:\\Music\\${path}.mp3`)).id, title, "", "", []);
+		const first = await open("#/stories", transport);
+		expect(document.querySelector(".status")).toBeNull();
+		await c.appSettingsSetV1({ music: { ...(await c.appSettingsGetV1()).music, alwaysShown: true } });
+		cleanup();
+		players.length = 0;
+		expect(first).toBeDefined();
+
+		await open("#/stories", transport);
+		await fireEvent.click(within(await status()).getByRole("button", { name: "음악 플레이어" }));
+		const player = within(await screen.findByRole("dialog", { name: "음악 플레이어" }));
+		expect(player.getByText("재생 중인 곡 없음")).toBeInTheDocument();
+		await fireEvent.click(player.getByRole("button", { name: "재생목록" }));
+		const titles = () => player.getAllByRole("listitem").map(row => row.textContent?.trim());
+		await waitFor(() => expect(titles()).toEqual(["나", "가", "다"]));
+		await fireEvent.click(player.getByRole("button", { name: "정렬" }));
+		await fireEvent.click(player.getByRole("menuitemradio", { name: "제목순" }));
+		expect(titles()).toEqual(["가", "나", "다"]);
+		await fireEvent.click(player.getByRole("button", { name: "나" }));
+		const music = players[0];
+		await waitFor(() => expect(music.current?.title).toBe("나"));
+		expect(music.queue.map(item => item.title)).toEqual(["가", "나", "다"]);
+		await music.next();
+		expect(music.current?.title).toBe("다");
+		await fireEvent.click(screen.getByRole("button", { name: "정렬" }));
+		await fireEvent.click(screen.getByRole("menuitemradio", { name: "기본 순서" }));
+		expect(music.queue.map(item => item.title)).toEqual(["나", "가", "다"]);
+		expect(music.queueIndex).toBe(2);
+		expect(JSON.parse(localStorage.getItem("sandcastle.layout")!).player).toEqual({ listed: true, order: "none" });
+	});
+
+	it("플레이어의 제목이나 목록의 곡을 우클릭해 재생목록에 넣는다", async () => {
+		const transport = createMockTransport();
+		const c = transport.commands;
+		const [one, two] = [await c.musicTrackAddLocalV1("C:\\Music\\one.mp3"), await c.musicTrackAddLocalV1("C:\\Music\\two.mp3")];
+		localStorage.setItem("sandcastle.layout", JSON.stringify({ player: { listed: true } }));
+		await open("#/stories", transport);
+		await players[0].refresh();
+		await players[0].playTrack(one.id, [one.id, two.id]);
+		await fireEvent.click(within(await status()).getByRole("button", { name: "음악 플레이어: one" }));
+		const player = within(await screen.findByRole("dialog", { name: "음악 플레이어: one" }));
+		await fireEvent.contextMenu(player.getByRole("button", { name: "two" }));
+		await fireEvent.click(await screen.findByRole("menuitem", { name: "재생목록에 더하기" }));
+		await fireEvent.click(screen.getByRole("menuitem", { name: "새 재생목록" }));
+		const naming = within(await screen.findByRole("dialog", { name: "새 재생목록" }));
+		await fireEvent.input(naming.getByRole("textbox"), { target: { value: "전투" } });
+		await fireEvent.click(naming.getByRole("button", { name: "저장" }));
+		const lists = async () => (await c.musicLibraryGetV1()).playlists.map(({ name, trackIds }) => [name, trackIds]);
+		await waitFor(async () => expect(await lists()).toEqual([["전투", [two.id]]]));
+
+		await fireEvent.contextMenu(within(player.getByRole("region", { name: "음악 플레이어" })).getByText("one"));
+		await fireEvent.click(await screen.findByRole("menuitem", { name: "재생목록에 더하기" }));
+		await fireEvent.click(await screen.findByRole("menuitemradio", { name: "전투" }));
+		await waitFor(async () => expect(await lists()).toEqual([["전투", [two.id, one.id]]]));
+	});
+
 	it("위장 중에는 YouTube와 로컬 곡의 재생 버튼이 꺼진다", async () => {
 		const transport = createMockTransport();
 		const c = transport.commands;

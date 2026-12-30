@@ -2768,6 +2768,8 @@ export type MusicSettingsV1_Deserialize = {
 	fadeMs?: number,
 	duckPercent?: number,
 	onLeaveStory?: MusicLeaveStoryV1,
+	/**  The name of the song keeps its place on a desktop while nothing plays. */
+	alwaysShown?: boolean,
 };
 
 export type MusicSettingsV1_Serialize = {
@@ -2778,6 +2780,8 @@ export type MusicSettingsV1_Serialize = {
 	fadeMs: number,
 	duckPercent: number,
 	onLeaveStory: MusicLeaveStoryV1,
+	/**  The name of the song keeps its place on a desktop while nothing plays. */
+	alwaysShown: boolean,
 };
 
 export type MusicSourceV1 = MusicSourceV1_Serialize | MusicSourceV1_Deserialize;

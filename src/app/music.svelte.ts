@@ -15,7 +15,8 @@ import { musicChannel } from "$/lib/ipc/musicChannel";
 import type { TaskTransport } from "$/lib/ipc/transport";
 import { t } from "$/i18n/index.svelte";
 import { showError } from "$/ui/notices.svelte";
-import { computeEffectiveVolume, DEFAULT_MUSIC, fileNameOf, mimeOf, musicStreamUrl, overrideKey, platformOf, youtubeWatchUrl, type Platform } from "./music";
+import { byName } from "./listing.svelte";
+import { computeEffectiveVolume, DEFAULT_MUSIC, fileNameOf, mimeOf, musicStreamUrl, overrideKey, platformOf, youtubeWatchUrl, type Order, type Platform } from "./music";
 
 export type MusicStatus = "idle" | "playing" | "paused" | "blocked_autoplay" | "file_missing" | "unsupported_codec" | "io_error" | "yt_consent_required" | "yt_error" | "browser_external_only";
 export type Repeat = "off" | "all" | "one";
@@ -78,6 +79,8 @@ export interface MusicDeps {
 	disguised: () => boolean;
 	/** Speech is coming out now, so music steps back. */
 	audible: () => boolean;
+	/** How the person wants what is played arranged. */
+	order?: () => Order;
 	fence: () => { expectedVisibilityEpoch: string | null; expectedRestoreGeneration: string | null };
 	personaEpoch: () => number;
 	databaseId: (storyId: string) => Promise<string | null>;
@@ -122,6 +125,8 @@ export function createMusic(deps: MusicDeps) {
 	let scanningFolders = $state.raw<string[]>([]);
 	let queue = $state.raw<PlayableItem[]>([]);
 	let queueIndex = $state(-1);
+	/** What plays, in the order it was given. */
+	let given: PlayableItem[] = [];
 	let repeat = $state<Repeat>("off");
 	let shuffle = $state(false);
 	let current = $state.raw<PlayableItem | null>(null);
@@ -290,6 +295,24 @@ export function createMusic(deps: MusicDeps) {
 		return switchGen;
 	}
 
+	function arranged(items: PlayableItem[]): PlayableItem[] {
+		const order = deps.order?.() ?? "none";
+		if (order === "none") return items;
+		const byTitle = (a: PlayableItem, b: PlayableItem) => byName(a.title, b.title);
+		const added = (item: PlayableItem) => Number(trackOf(item)?.addedAtMs ?? 0);
+		const compare = {
+			title: byTitle,
+			artist: (a: PlayableItem, b: PlayableItem) => Number(!a.artist) - Number(!b.artist) || byName(a.artist, b.artist) || byTitle(a, b),
+			added: (a: PlayableItem, b: PlayableItem) => added(b) - added(a) || byTitle(a, b),
+		}[order];
+		return items.toSorted(compare);
+	}
+	/** After the person chose another order. What plays goes on. */
+	function rearrange() {
+		queue = arranged(given);
+		queueIndex = queue.findIndex(item => item.key === current?.key);
+	}
+
 	async function transitionTo(next: Next | null, why: Origin, target = storyTarget): Promise<void> {
 		if (destroyed || deps.disguised()) return;
 		const gen = invalidate();
@@ -310,8 +333,12 @@ export function createMusic(deps: MusicDeps) {
 		if (yt) releaseYoutube(yt.gen);
 		origin = next ? why : null;
 		current = next?.item ?? null;
-		queue = next?.queue ?? [];
-		queueIndex = next?.index ?? -1;
+		if (!next) queue = given = [];
+		else if (next.queue !== queue) {
+			given = next.queue;
+			queue = arranged(given);
+		}
+		queueIndex = next ? (queue === next.queue ? next.index : queue.indexOf(next.item)) : -1;
 		currentTime = next?.startAt ?? 0;
 		duration = 0;
 		buffering = false;
@@ -1022,9 +1049,11 @@ export function createMusic(deps: MusicDeps) {
 		},
 		playPlaylist(playlistId: string, trackId?: string) {
 			const list = (library.playlists.find(p => p.id === playlistId)?.trackIds ?? []).map(available).filter((x): x is PlayableItem => x !== null);
-			const index = trackId === undefined ? 0 : list.findIndex(item => item.key === `track:${trackId}`);
+			const index = trackId === undefined ? list.indexOf(arranged(list)[0]) : list.findIndex(item => item.key === `track:${trackId}`);
 			return playManual(list[index] ? { item: list[index], queue: list, index } : null);
 		},
+		arranged,
+		rearrange,
 		pause,
 		resume,
 		toggle,

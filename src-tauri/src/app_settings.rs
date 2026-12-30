@@ -408,6 +408,8 @@ pub struct MusicSettingsV1 {
     pub fade_ms: u16,
     pub duck_percent: u8,
     pub on_leave_story: MusicLeaveStoryV1,
+    /// The name of the song keeps its place on a desktop while nothing plays.
+    pub always_shown: bool,
 }
 impl Default for MusicSettingsV1 {
     fn default() -> Self {
@@ -419,6 +421,7 @@ impl Default for MusicSettingsV1 {
             fade_ms: 800,
             duck_percent: 20,
             on_leave_story: MusicLeaveStoryV1::Pause,
+            always_shown: false,
         }
     }
 }

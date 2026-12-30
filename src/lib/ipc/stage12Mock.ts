@@ -143,7 +143,7 @@ function mockStory(id: string, title = "Mock Story", metaJson = "{}"): StoryReco
 
 export function createStage12MockHandlers(requireStoryReady: () => void): Stage12Commands {
 	let settings: AppSettingsV1_Serialize = {
-		music: { autoplayInStory: true, allowYoutubeEmbed: false, volume: 60, muted: false, fadeMs: 800, duckPercent: 20, onLeaveStory: "pause" },
+		music: { autoplayInStory: true, allowYoutubeEmbed: false, volume: 60, muted: false, fadeMs: 800, duckPercent: 20, onLeaveStory: "pause", alwaysShown: false },
 		language: "ko",
 		theme: "butter",
 		themePicture: true,

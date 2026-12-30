@@ -26,6 +26,7 @@
 
 <Group title={t("settings.music")}>
 	{#if !browser}<MusicFolders />{/if}
+	<Row label={t("settings.music.always")} help={t("settings.music.alwaysHelp")}><Switch label={t("settings.music.always")} checked={music.alwaysShown} onchange={alwaysShown => set({ alwaysShown })} /></Row>
 	<Row label={t("settings.music.autoplay")} help={t("settings.music.autoplayHelp")}><Switch label={t("settings.music.autoplay")} checked={music.autoplayInStory} onchange={autoplayInStory => set({ autoplayInStory })} /></Row>
 	{#if browser}
 		<Row label={t("settings.music.youtube")} help={t("settings.music.youtubeBrowser")}><Switch label={t("settings.music.youtube")} checked={false} disabled onchange={() => {}} /></Row>

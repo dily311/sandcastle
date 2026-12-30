@@ -1,6 +1,6 @@
 <script lang="ts">
 	import type { MusicPlaylistV1 as Playlist, MusicTrackV1_Serialize as Track } from "$/lib/bindings";
-	import ArtEditor from "$/app/ArtEditor.svelte";
+	import SongActions from "$/app/SongActions.svelte";
 	import { artOf, creditsOf } from "$/app/music.svelte";
 	import { MUSIC } from "$/app/router.svelte";
 	import { useApp } from "$/app/state.svelte";
@@ -61,7 +61,7 @@
 		if (asked) await music.upsertPlaylist(asked.playlist?.id ?? null, name, asked.playlist?.trackIds ?? asked.trackIds);
 	}
 	const addTo = (playlist: Playlist, trackId: string) => (playlist.trackIds.includes(trackId) ? null : music.upsertPlaylist(playlist.id, playlist.name, [...playlist.trackIds, trackId]));
-	let editor = $state<ArtEditor>();
+	let actions = $state<SongActions>();
 	let artMenu = $state<Menu>();
 	/** Whose picture was pressed with the right button. */
 	let pictured = $state.raw<Track | null>(null);
@@ -73,12 +73,8 @@
 	function trackMenu(track: Track): MenuItem[] {
 		return [
 			{ label: t("music.edit"), icon: "edit", run: () => edit(track) },
-			{ label: t("music.art"), icon: "image", items: editor?.items(track) ?? [] },
-			{
-				label: t("music.addToPlaylist"),
-				icon: "plus",
-				items: [...music.playlists.map(playlist => ({ label: playlist.name, checked: playlist.trackIds.includes(track.id), run: () => void addTo(playlist, track.id) })), { label: t("music.newPlaylist"), icon: "plus" as const, separated: music.playlists.length > 0, run: () => (naming = { playlist: null, trackIds: [track.id] }) }],
-			},
+			{ label: t("music.art"), icon: "image", items: actions?.art(track) ?? [] },
+			...(actions ? [actions.playlists(track)] : []),
 			{ label: t("music.remove"), icon: "trash", danger: true, separated: true, run: () => void music.removeTrack(track.id) },
 		];
 	}
@@ -182,8 +178,8 @@
 	{/if}
 </div>
 
-<ArtEditor bind:this={editor} />
-<Menu bind:this={artMenu} unseen label={t("music.artMenu")} items={pictured ? (editor?.items(pictured) ?? []) : []} />
+<SongActions bind:this={actions} />
+<Menu bind:this={artMenu} unseen label={t("music.artMenu")} items={pictured ? (actions?.art(pictured) ?? []) : []} />
 {#if editing}
 	<Dialog title={t("music.edit")} onclose={() => (editing = null)}>
 		<form class="direct" onsubmit={e => (e.preventDefault(), void saveEdit())}>
