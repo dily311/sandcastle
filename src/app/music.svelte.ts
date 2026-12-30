@@ -690,15 +690,19 @@ export function createMusic(deps: MusicDeps) {
 		return next && { next, key: `default:${next.item.key}` };
 	}
 
+	/** Marks the story now open on screen before its first BGM lookup finishes. */
+	function enterStory(id: string) {
+		if (storyId === id) return;
+		storyId = id;
+		manual = null;
+		lastScene = null;
+	}
+
 	/** Works out what the story plays now and goes there. A pick of the person holds while the scene stays as it was. */
 	async function syncStory(id: string, _trigger?: string) {
 		const ask = ++storySync;
 		const intent = manualIntentGen;
-		if (storyId !== id) {
-			storyId = id;
-			manual = null;
-			lastScene = null;
-		}
+		enterStory(id);
 		const epoch = deps.personaEpoch();
 		const requested = () => !destroyed && !deps.disguised() && ask === storySync && storyId === id && epoch === deps.personaEpoch();
 		const fresh = () => intent === manualIntentGen && requested();
@@ -995,6 +999,7 @@ export function createMusic(deps: MusicDeps) {
 			if (current?.source.kind === "youtube") statusKind = "paused";
 		},
 
+		enterStory,
 		syncStory,
 		/** The story database a story belongs to, which scopes what this device picked for it. */
 		databaseId: (id: string) => deps.databaseId(id).catch(() => null),

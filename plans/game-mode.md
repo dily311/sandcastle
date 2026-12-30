@@ -223,9 +223,10 @@ export interface ReadingPosition {
   eventUid: string;
   /** 사건 번호 (StoryBgmAnchorV1과 1:1 일치) */
   seq: string;
+  /** 활성 스와이프 번호 (StoryBgmAnchorV1.activeSwipe와 1:1 일치) */
+  activeSwipe: number;
   /** 본문 변경 여부 판별용 해시 (연출 저장으로 rev가 올라가도 유지) */
   textHash: string;
-  swipe: number;
   textOffset: number;
 }
 ```

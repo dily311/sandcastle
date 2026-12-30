@@ -304,6 +304,25 @@ describe("StoryBgmDirector", () => {
 		music.destroy();
 	});
 
+	it("첫 동기화 호출 전에 이야기를 연 상태에서 직접 고른 곡도 첫 장면을 유지한다", async () => {
+		const { music, commands } = setup();
+		const a = await commands.musicTrackAddLocalV1("C:\\Music\\story.mp3");
+		const b = await commands.musicTrackAddLocalV1("C:\\Music\\manual.mp3");
+		await music.refresh();
+		const active = vi.spyOn(commands, "storyActiveBgmV1").mockResolvedValue(bgm({ trackId: a.id }));
+		music.enterStory("s");
+		await music.playTrack(b.id);
+		expect(music.current?.title).toBe("manual");
+		await music.syncStory("s");
+		expect(music.current?.title).toBe("manual");
+		await music.syncStory("s");
+		expect(music.current?.title).toBe("manual");
+		active.mockResolvedValue(bgm({ trackId: a.id, lastSceneRev: "2" }));
+		await music.syncStory("s");
+		expect(music.current?.title).toBe("story");
+		music.destroy();
+	});
+
 	it("새 장면의 Stop을 기다리는 중에 자동 반복해도 멈춘다", async () => {
 		const { music, commands } = setup();
 		const [track] = await addTracks({ commands, music }, "story.mp3");

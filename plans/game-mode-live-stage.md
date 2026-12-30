@@ -121,10 +121,11 @@ pub struct StoryActiveBgmInputV1 {
 }
 ```
 - **Rust 앵커 검증 및 복구 규칙**:
-  1. `anchor`가 주어지면 현재 분기 가시 `scene` 계보에서 `event_uid`를 찾고 `seq`, `active_swipe`, `text_hash`(활성 스와이프 본문의 SHA-256) 일치 여부를 검증한다.
-  2. `event_uid`는 존재하나 `active_swipe` 또는 `text_hash`가 달라진 경우: 해당 사건의 `text_offset = 0`으로 안전 복구하고 응답에 `anchorMatched = false`를 반환한다.
-  3. `event_uid`가 삭제되었거나 가시 계보 밖인 경우: `anchor.seq` 이하에서 가장 가까운 이전 가시 `scene` 사건(없으면 최신 팁)의 `text_offset = 0`으로 복구하고 `anchorMatched = false`를 반환한다.
-  4. `ReadingPosition`(game-mode.md §4.3)에도 `seq: string`을 공식 필드로 추가해 프론트와 Rust 계약을 1:1 일치시킨다.
+  1. `anchor`가 주어지면 현재 분기 가시 `scene` 계보에서 `event_uid`를 찾고 `seq`, `active_swipe`, `text_hash`(활성 스와이프 본문의 SHA-256) 일치 여부를 검증한다. 모든 항목이 일치하면 `anchorMatched = true`로 `anchor.text_offset`(본문 길이로 클램프)을 사용한다.
+  2. `event_uid`, `active_swipe`, `text_hash`는 모두 일치하지만 `anchor.seq`만 현재 사건의 실제 `seq`와 다른 경우(동기화 재배치 등): 사건의 실제 `seq`를 기준 `anchor_seq`로 삼고 `anchor.text_offset`(클램프 적용)을 유지하되, 응답에 **`anchorMatched = false`**를 반환해 클라이언트가 저장된 `ReadingPosition.seq`를 최신 `seq`로 갱신하도록 유도한다.
+  3. `event_uid`는 존재하나 `active_swipe` 또는 `text_hash`가 달라진 경우: 해당 사건의 실제 `seq`와 `text_offset = 0`으로 안전 복구하고 응답에 `anchorMatched = false`를 반환한다.
+  4. `event_uid`가 삭제되었거나 가시 계보 밖인 경우: `anchor.seq` 이하에서 가장 가까운 이전 가시 `scene` 사건(없으면 최신 팁)의 `text_offset = 0`으로 복구하고 `anchorMatched = false`를 반환한다.
+  5. `ReadingPosition`(game-mode.md §4.3)의 필드명을 `{ eventUid, seq, activeSwipe, textHash, textOffset }`로 통일해 `StoryBgmAnchorV1` 직렬화 계약과 이름 변환 없이 1:1 일치시킨다.
 
 #### 9단계 BGM 결정표
 | 단계 | 조건 | 결과 / 다음 단계 |

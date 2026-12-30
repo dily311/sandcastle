@@ -265,6 +265,11 @@
 	/** Earlier replies may supply the active cue even when the newest reply stays unchanged. */
 	const sceneVersion = $derived(timeline.events.map(e => `${e.uid}:${e.rev}`).join("|"));
 	$effect(() => {
+		const id = story.id;
+		void [app.personaEpoch, app.restoreGeneration, app.visibilityEpoch];
+		untrack(() => app.music.enterStory(id));
+	});
+	$effect(() => {
 		if (!timeline.loaded) return;
 		void [timeline.revision, sceneVersion, story.id, story.metaJson, app.personaEpoch, app.restoreGeneration, app.visibilityEpoch];
 		untrack(() => void app.music.syncStory(story.id, "scene"));
