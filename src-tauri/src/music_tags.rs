@@ -6,6 +6,7 @@ use std::{
     path::Path,
 };
 
+#[cfg(not(target_os = "android"))]
 const MAX_PICTURE: u64 = 16 * 1024 * 1024;
 const SIDE: u32 = 320;
 /// What people call the picture of an album that lies beside its files.
