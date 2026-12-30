@@ -116,6 +116,8 @@ export const commands = {
 	fileStageV1: (input: FileStageInputV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<string>("file_stage_v1", { input }, options),
 	/**  A place to write an export to. The page then hands the file to the person. */
 	fileOutV1: (fileName: string, options?: InvokeOptions) => __TAURI_INVOKE<string>("file_out_v1", { fileName }, options),
+	/**  Save a local staged export without passing its contents through the WebView. */
+	fileSaveWrittenV1: (sourcePath: string, suggestedName: string, options?: InvokeOptions) => __TAURI_INVOKE<boolean>("file_save_written_v1", { sourcePath, suggestedName }, options),
 	/**  Reads an exported file in pieces. Only files made with `file_out_v1` or `file_stage_v1` can be read. */
 	fileReadV1: (path: string, offset: string, options?: InvokeOptions) => __TAURI_INVOKE<FilePieceV1_Serialize>("file_read_v1", { path, offset }, options),
 	stickerPackImportV1: (input: StickerPackImportInputV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<StickerPackImportResultV1_Serialize>("sticker_pack_import_v1", { input }, options),
@@ -4585,6 +4587,7 @@ export type StoryPictureV1 = {
 	seq: string,
 	atMs: string,
 	sha256: string,
+	channel: string,
 	chapterSeq: string,
 };
 

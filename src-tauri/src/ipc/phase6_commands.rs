@@ -11,7 +11,7 @@ use std::{
     sync::{atomic::Ordering, Arc},
 };
 use story_core::{self as s, StoryCoreError::Domain, StoryTransaction as Tx};
-use sync_core::backup;
+use sync_core::{backup, blobs};
 use task_core::{TaskManager, TaskStatus};
 use tauri::State;
 
@@ -152,35 +152,33 @@ pub async fn sync_resolve_conflict_v1(state: State<'_, AppState>, input: SyncRes
 pub async fn blob_put_v1(state: State<'_, AppState>, input: BlobPutInputV1) -> Result<BlobRecordV1, IpcErrorV1> {
     let store = ready(&state)?.operation().await;
     let fence = super::fence(input.expected_visibility_epoch, input.expected_restore_generation)?;
-    let scope = input.scope.clone().unwrap_or(BlobScopeInputV1::Global);
-    {
-        let scope = scope.clone();
-        store
-            .db
-            .execute_read(move |tx| {
-                fence.check(tx)?;
-                check_blob_scope(tx, &scope)
-            })
-            .await
-            .map_err(|e| track(&state, e))?;
-    }
-    let record = store
-        .sync_context()
-        .blob_put(input.mime_type, input.data_b64)
+    let scope = input.scope.unwrap_or(BlobScopeInputV1::Global);
+    let dir = store.data_dir.clone();
+    let blob = tokio::task::spawn_blocking(move || blobs::Blob::stage_base64(&dir, &input.mime_type, &input.data_b64))
         .await
+        .map_err(|_| error("STORY_STORE_UNAVAILABLE"))?
         .map_err(|e| track(&state, e))?;
-    let sha = record["sha256"].as_str().ok_or_else(super::phase1_commands::invalid)?.to_owned();
     store
         .db
         .execute_write(move |tx| {
             fence.check(tx)?;
             check_blob_scope(tx, &scope)?;
+            blob.register(tx)?;
             let (kind, story, channel, audience) = blob_scope_parts(&scope);
-            s::record_blob_scope(tx, &sha, kind, story, channel, audience)
+            s::record_blob_scope(tx, &blob.sha256, kind, story, channel, audience)?;
+            Ok(blob_record(blob.registered(tx)?))
         })
         .await
-        .map_err(|e| track(&state, e))?;
-    wire(record)
+        .map_err(|e| track(&state, e))
+}
+
+fn blob_record(blob: blobs::Blob) -> BlobRecordV1 {
+    BlobRecordV1 {
+        sha256: blob.sha256,
+        mime_type: blob.mime_type,
+        byte_len: blob.byte_len as u32,
+        created_at: blob.created_at.to_string(),
+    }
 }
 
 fn blob_scope_parts(scope: &BlobScopeInputV1) -> (&'static str, Option<&str>, Option<&str>, &[String]) {
@@ -230,21 +228,12 @@ pub async fn blob_get_v1(state: State<'_, AppState>, input: BlobGetInputV1) -> R
 #[specta::specta]
 pub async fn blob_list_images_v1(state: State<'_, AppState>) -> Result<Vec<BlobRecordV1>, IpcErrorV1> {
     let store = ready(&state)?.operation().await;
-    let all = store.sync_context().blob_images().await.map_err(|e| track(&state, e))?;
-    let shared = store
+    store
         .db
-        .execute_read(move |tx| {
-            let mut out = vec![];
-            for blob in all.as_array().into_iter().flatten() {
-                if s::is_global_blob(tx, blob["sha256"].as_str().unwrap_or_default())? {
-                    out.push(blob.clone());
-                }
-            }
-            Ok(serde_json::Value::Array(out))
-        })
+        .execute_read(blobs::list_global_images)
         .await
-        .map_err(|e| track(&state, e))?;
-    wire(shared)
+        .map(|images| images.into_iter().map(blob_record).collect())
+        .map_err(|e| track(&state, e))
 }
 
 async fn blocking<T: Send + 'static>(f: impl FnOnce() -> s::Result<T> + Send + 'static) -> s::Result<T> {

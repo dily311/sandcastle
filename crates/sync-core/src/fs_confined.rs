@@ -245,6 +245,40 @@ impl Directory {
     }
 }
 
+/// Keep the staging directory and source pinned across a native save dialog.
+pub struct StagedOutput {
+    dir: Directory,
+    name: String,
+    source: File,
+}
+
+impl StagedOutput {
+    pub fn open(root: &Path, id: &str, name: &str) -> Result<Self> {
+        let dir = Directory::open(root)?.child_existing(id)?;
+        let source = dir.open_file_read(name)?;
+        Ok(Self {
+            dir,
+            name: name.to_owned(),
+            source,
+        })
+    }
+
+    pub fn save(mut self, staging: &Path, destination: &Path) -> Result<()> {
+        write_external_stream(staging, destination, |out| {
+            let mut buffer = vec![0; 1024 * 1024];
+            loop {
+                let n = self.source.read(&mut buffer)?;
+                if n == 0 {
+                    return Ok(());
+                }
+                out.write_all(&buffer[..n])?;
+            }
+        })?;
+        drop(self.source);
+        self.dir.delete(&self.name)
+    }
+}
+
 fn external(data_dir: &Path, path: &Path) -> Result<(Directory, String)> {
     let name = path.file_name().and_then(|n| n.to_str()).ok_or(UNSAFE)?;
     leaf(name)?;

@@ -175,6 +175,7 @@ pub struct Shot {
     pub seq: i64,
     pub at_ms: i64,
     pub sha256: String,
+    pub channel: String,
     /// The chapter it was shown in.
     pub chapter: i64,
 }
@@ -191,22 +192,32 @@ pub fn pictures(tx: &Tx<'_>, id: &str, before: Option<i64>, limit: usize) -> s::
     let chapters = chapters(tx, id)?;
     let (mut shots, mut total, mut more) = (vec![], 0, false);
     let drawn = |meta: &str| meta.contains("\"attachments\"") || meta.contains("lobSha256\"");
-    for e in s::skim(tx, id, s::Look::Meta(&drawn))?.iter().rev().filter(|e| e.fits) {
+    let events = s::skim(tx, id, s::Look::Meta(&drawn))?;
+    for e in events.iter().rev().filter(|e| e.fits) {
         if !reader.sees(tx, e)? {
             continue;
         }
         let e = s::winner(tx, id, e.seq)?;
-        let found = pictures_of(&e);
+        let (found, anchor) = pictures_of(&e);
         total += found.len() as u32;
         if found.is_empty() || before.is_some_and(|before| e.seq >= before) {
             continue;
         }
         if shots.len() < limit {
             let chapter = chapters.iter().rfind(|(after, _)| e.seq > *after).map_or(0, |(_, c)| c.seq);
+            // Illustrations live on the notice channel but inherit their source's blob grant.
+            let mut channel = &e.channel;
+            if let Some(index) = anchor.and_then(|seq| events.binary_search_by_key(&seq, |event| event.seq).ok()) {
+                let source = &events[index];
+                if reader.sees(tx, source)? {
+                    channel = &source.channel;
+                }
+            }
             shots.extend(found.into_iter().map(|sha256| Shot {
                 seq: e.seq,
                 at_ms: e.at_ms,
                 sha256,
+                channel: channel.clone(),
                 chapter,
             }));
         } else {
@@ -216,13 +227,15 @@ pub fn pictures(tx: &Tx<'_>, id: &str, before: Option<i64>, limit: usize) -> s::
     let next = shots.last().filter(|_| more).map(|shot| shot.seq);
     Ok(Shots { shots, next, total })
 }
-fn pictures_of(e: &s::EventRecord) -> Vec<String> {
+fn pictures_of(e: &s::EventRecord) -> (Vec<String>, Option<i64>) {
     let meta: serde_json::Value = serde_json::from_str(&e.meta_json).unwrap_or_default();
     let text = |v: &serde_json::Value| v.as_str().map(str::to_owned);
     if e.kind == crate::media::ILLUSTRATION {
-        return text(&meta["blobSha256"]).into_iter().collect();
+        let after = &meta["afterSeq"];
+        let anchor = after.as_i64().or_else(|| after.as_str()?.parse().ok());
+        return (text(&meta["blobSha256"]).into_iter().collect(), anchor);
     }
-    meta["attachments"].as_array().into_iter().flatten().filter_map(text).collect()
+    (meta["attachments"].as_array().into_iter().flatten().filter_map(text).collect(), None)
 }
 
 /// The words of an entry without marks and cards. Phone tags stay, because the screen has words for them in its own language.

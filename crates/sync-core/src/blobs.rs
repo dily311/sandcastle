@@ -129,9 +129,8 @@ impl Blob {
         }
         Ok(bytes)
     }
-}
-impl Context {
-    pub async fn blob_put(&self, mime_type: String, data_b64: String) -> Result<Value> {
+
+    pub fn stage_base64(data_dir: &Path, mime_type: &str, data_b64: &str) -> Result<Self> {
         if data_b64.len() > MAX_BLOB_BYTES.div_ceil(3) * 4 {
             return Err(Domain("BLOB_TOO_LARGE"));
         }
@@ -139,25 +138,55 @@ impl Context {
             return Err(INVALID);
         }
         let bytes = STANDARD.decode(data_b64).map_err(|_| INVALID)?;
-        let blob = Blob::stage(&self.data_dir, &mime_type, &bytes)?;
-        self.db.execute_write(move|tx|{
-            blob.register(tx)?;
-            let b=tx.query_row("SELECT sha256,mime_type,byte_len,created_at FROM sync_blobs WHERE sha256=?",[blob.sha256],Blob::row)?;
-            Ok(json!({"sha256":b.sha256,"byteLen":b.byte_len,"mimeType":b.mime_type,"createdAt":b.created_at.to_string()}))
-        }).await
+        Self::stage(data_dir, mime_type, &bytes)
     }
-    /// Every picture kept here, newest first.
-    pub async fn blob_images(&self) -> Result<Value> {
+
+    /// Deduplication preserves the first registration's MIME type and timestamp.
+    pub fn registered(&self, tx: &Transaction<'_>) -> Result<Self> {
+        Ok(tx.query_row(
+            "SELECT sha256,mime_type,byte_len,created_at FROM sync_blobs WHERE sha256=?",
+            [&self.sha256],
+            Self::row,
+        )?)
+    }
+}
+
+/// Shared gallery, including grant-less legacy images, in one read snapshot.
+pub fn list_global_images(tx: &Transaction<'_>) -> Result<Vec<Blob>> {
+    let sql = if story_core::user_scripts_installed(tx)? {
+        "SELECT b.sha256, b.mime_type, b.byte_len, b.created_at
+         FROM sync_blobs AS b
+         WHERE b.mime_type LIKE 'image/%'
+           AND (
+             NOT EXISTS (SELECT 1 FROM blob_visibility AS v WHERE v.sha256 = b.sha256)
+             OR EXISTS (SELECT 1 FROM blob_visibility AS v WHERE v.sha256 = b.sha256 AND v.visibility_scope = 'global')
+           )
+         ORDER BY b.created_at DESC, b.sha256"
+    } else {
+        "SELECT sha256, mime_type, byte_len, created_at FROM sync_blobs WHERE mime_type LIKE 'image/%' ORDER BY created_at DESC, sha256"
+    };
+    let mut stmt = tx.prepare(sql)?;
+    let rows = stmt.query_map([], Blob::row)?;
+    Ok(rows.collect::<rusqlite::Result<_>>()?)
+}
+
+fn record(b: &Blob) -> Value {
+    json!({"sha256":b.sha256,"byteLen":b.byte_len,"mimeType":b.mime_type,"createdAt":b.created_at.to_string()})
+}
+
+impl Context {
+    pub async fn blob_put(&self, mime_type: String, data_b64: String) -> Result<Value> {
+        let blob = Blob::stage_base64(&self.data_dir, &mime_type, &data_b64)?;
         self.db
-            .execute_read(|tx| {
-                let mut stmt = tx.prepare("SELECT sha256,mime_type,byte_len,created_at FROM sync_blobs WHERE mime_type LIKE 'image/%' ORDER BY created_at DESC,sha256")?;
-                let rows = stmt.query_map([], Blob::row)?.collect::<rusqlite::Result<Vec<_>>>()?;
-                Ok(rows
-                    .iter()
-                    .map(|b| json!({"sha256":b.sha256,"byteLen":b.byte_len,"mimeType":b.mime_type,"createdAt":b.created_at.to_string()}))
-                    .collect())
+            .execute_write(move |tx| {
+                blob.register(tx)?;
+                Ok(record(&blob.registered(tx)?))
             })
             .await
+    }
+    pub async fn blob_images(&self) -> Result<Value> {
+        let images = self.db.execute_read(list_global_images).await?;
+        Ok(images.iter().map(record).collect())
     }
     pub async fn blob_get(&self, hash: String) -> Result<Value> {
         if !valid_hash(&hash) {
@@ -185,5 +214,65 @@ impl Context {
         Ok(
             json!({"sha256":blob.sha256,"byteLen":blob.byte_len,"mimeType":blob.mime_type,"dataB64":STANDARD.encode(data)}),
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn gallery_preserves_all_sixteen_scope_combinations_and_order() {
+        let home = tempfile::tempdir().unwrap();
+        let db = crate::test_db(home.path());
+        db.execute_write(|tx| {
+            for mask in 0..16 {
+                let sha = format!("{mask:064x}");
+                tx.execute(
+                    "INSERT INTO sync_blobs VALUES(?, 'image/png', 8, ?)",
+                    (&sha, mask % 2),
+                )?;
+                for (bit, scope, story, room) in [
+                    (1, "global", None, None),
+                    (2, "story_public", Some("s"), None),
+                    (4, "audience", Some("s"), Some("feed")),
+                    (8, "legacy_restricted", None, None),
+                ] {
+                    if mask & bit != 0 {
+                        story_core::grant_blob(tx, &sha, scope, story, room, &[])?;
+                    }
+                }
+            }
+            tx.execute(
+                "INSERT INTO sync_blobs VALUES(?, 'audio/mp3', 9, 2)",
+                [sha(b"music")],
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+        let images = db.execute_read(list_global_images).await.unwrap();
+        let hashes: Vec<_> = images.into_iter().map(|b| b.sha256).collect();
+        let expected: Vec<_> = [1, 3, 5, 7, 9, 11, 13, 15, 0]
+            .map(|mask| format!("{mask:064x}"))
+            .into();
+        assert_eq!(hashes, expected);
+    }
+
+    #[test]
+    fn legacy_gallery_without_visibility_tables() {
+        let mut db = rusqlite::Connection::open_in_memory().unwrap();
+        let tx = db.transaction().unwrap();
+        tx.execute_batch(
+            "CREATE TABLE sync_blobs(sha256, mime_type, byte_len, created_at);
+            INSERT INTO sync_blobs VALUES ('a','image/png',1,1),('c','image/jpeg',2,2),
+              ('b','image/gif',3,2),('d','text/plain',4,3);",
+        )
+        .unwrap();
+        let images = list_global_images(&tx).unwrap();
+        assert_eq!(
+            images.iter().map(|b| b.sha256.as_str()).collect::<Vec<_>>(),
+            ["b", "c", "a"]
+        );
     }
 }

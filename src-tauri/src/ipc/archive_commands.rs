@@ -12,6 +12,7 @@ use super::*;
 use crate::{packs_io, story_store::StoryStore, tavern_io};
 
 const STAGING: &str = "staging";
+const OUTPUT: &str = "out";
 
 async fn run<T: Send + 'static>(
     app: AppHandle,
@@ -165,10 +166,60 @@ pub async fn file_stage_v1(app: AppHandle, input: FileStageInputV1) -> Result<St
 #[specta::specta]
 pub async fn file_out_v1(app: AppHandle, file_name: String) -> Result<String, IpcErrorV1> {
     let root = staging_root(&app).ok_or_else(|| error("FILE_STAGE_ERROR"))?;
-    let name = tavern::file_stem(&file_name);
-    let dir = root.join(s::new_id());
+    let dir = root.join(OUTPUT).join(s::new_id());
     std::fs::create_dir_all(&dir).map_err(|_| error("FILE_STAGE_ERROR"))?;
-    Ok(dir.join(if name.is_empty() { "file" } else { &name }).to_string_lossy().into_owned())
+    Ok(dir.join(export_name(&file_name)).to_string_lossy().into_owned())
+}
+
+fn export_name(raw: &str) -> String {
+    let name = tavern::file_stem(raw);
+    if name.is_empty() {
+        "file".into()
+    } else {
+        name
+    }
+}
+
+#[cfg(any(target_os = "windows", test))]
+fn open_output(root: &Path, path: &Path) -> Result<sync_core::fs_confined::StagedOutput, IpcErrorV1> {
+    let out = root.join(OUTPUT);
+    if !staged(&out, path) {
+        return Err(invalid());
+    }
+    let mut parts = path.strip_prefix(&out).map_err(|_| invalid())?.components();
+    let (Some(Component::Normal(id)), Some(Component::Normal(name)), None) = (parts.next(), parts.next(), parts.next()) else {
+        return Err(invalid());
+    };
+    let id = id.to_str().ok_or_else(invalid)?;
+    uuid::Uuid::parse_str(id).map_err(|_| invalid())?;
+    sync_core::fs_confined::StagedOutput::open(&out, id, name.to_str().ok_or_else(invalid)?).map_err(|_| invalid())
+}
+
+/// Save a local staged export without passing its contents through the WebView.
+#[tauri::command]
+#[specta::specta]
+pub async fn file_save_written_v1(app: AppHandle, source_path: String, suggested_name: String) -> Result<bool, IpcErrorV1> {
+    #[cfg(target_os = "windows")]
+    {
+        if cfg!(test) {
+            return Err(error("FILE_SAVE_UNSUPPORTED"));
+        }
+        let root = staging_root(&app).ok_or_else(|| error("FILE_STAGE_ERROR"))?;
+        let source = open_output(&root, Path::new(&source_path))?;
+        let Some(destination) = crate::music_picker_win::save_as(export_name(&suggested_name)).await.map_err(error)? else {
+            return Ok(false);
+        };
+        tokio::task::spawn_blocking(move || source.save(&root, Path::new(&destination)))
+            .await
+            .map_err(|_| error("FILE_SAVE_ERROR"))?
+            .map_err(|_| error("FILE_SAVE_ERROR"))?;
+        Ok(true)
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = (app, source_path, suggested_name);
+        Err(error("FILE_SAVE_UNSUPPORTED"))
+    }
 }
 
 const PIECE: usize = 3 * 256 * 1024;
@@ -204,6 +255,42 @@ pub async fn file_read_v1(app: AppHandle, path: String, offset: String) -> Resul
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn save_rejects_non_outputs_traversal_and_links() {
+        let home = tempfile::tempdir().unwrap();
+        let root = home.path().join(STAGING);
+        let dir = root.join(OUTPUT).join(s::new_id());
+        std::fs::create_dir_all(&dir).unwrap();
+        let outside = home.path().join("private");
+        let upload = root.join("upload");
+        std::fs::write(&outside, "private").unwrap();
+        std::fs::write(&upload, "upload").unwrap();
+        for path in [&outside, &upload, &dir.join("../../upload"), &dir.join("../../../private"), &dir] {
+            assert!(open_output(&root, path).is_err());
+        }
+        let link = dir.join("linked");
+        std::fs::hard_link(&outside, &link).unwrap();
+        assert!(open_output(&root, &link).is_err());
+    }
+
+    #[test]
+    fn save_streams_multiple_chunks_and_removes_source_only_after_publish() {
+        let home = tempfile::tempdir().unwrap();
+        let root = home.path().join(STAGING);
+        let dir = root.join(OUTPUT).join(s::new_id());
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("backup.scbk");
+        let dest = home.path().join("saved.scbk");
+        let bytes: Vec<u8> = (0..(3 * 1024 * 1024 + 17)).map(|i| (i % 251) as u8).collect();
+        std::fs::write(&path, &bytes).unwrap();
+        assert!(open_output(&root, &path).unwrap().save(&root, &path).is_err());
+        assert!(path.exists());
+        std::fs::write(&dest, "old").unwrap();
+        open_output(&root, &path).unwrap().save(&root, &dest).unwrap();
+        assert_eq!(std::fs::read(dest).unwrap(), bytes);
+        assert!(!path.exists());
+    }
 
     #[test]
     fn staged_files_grow_in_pieces_and_never_leave_the_staging_folder() {

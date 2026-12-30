@@ -434,7 +434,22 @@ fn blob_sizes(db: &Connection) -> Result<BTreeMap<String, usize>> {
 /// Pictures the database knows of whose files are gone or cut short.
 pub fn missing_blobs(tx: &Transaction<'_>, data_dir: &Path) -> Result<BTreeSet<String>> {
     let mut sizes = blob_sizes(tx)?;
-    sizes.retain(|hash, len| blobs::stored_len(data_dir, hash) != Some(*len as u64));
+    if sizes.is_empty() {
+        return Ok(BTreeSet::new());
+    }
+    let mut blobs_dir: Option<fs_confined::Directory> = None;
+    sizes.retain(|hash, len| {
+        if !blobs::valid_hash(hash) {
+            return true;
+        }
+        // An open failure marks just this file missing. Retry on the next valid hash.
+        if blobs_dir.is_none() {
+            blobs_dir = fs_confined::Directory::open(data_dir)
+                .and_then(|dir| dir.child("blobs"))
+                .ok();
+        }
+        blobs_dir.as_ref().and_then(|dir| dir.len(hash).ok()) != Some(*len as u64)
+    });
     Ok(sizes.into_keys().collect())
 }
 

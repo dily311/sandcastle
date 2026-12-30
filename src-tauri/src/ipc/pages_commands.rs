@@ -164,6 +164,7 @@ pub async fn story_pictures_v1(state: State<'_, AppState>, story_id: String, bef
         seq: x.seq.to_string(),
         at_ms: x.at_ms.to_string(),
         sha256: x.sha256,
+        channel: x.channel,
         chapter_seq: x.chapter.to_string(),
     };
     Ok(StoryPicturesV1 {

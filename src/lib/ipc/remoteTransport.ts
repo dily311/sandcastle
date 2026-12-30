@@ -777,6 +777,7 @@ export function createRemoteHttpTransport(options: RemoteHttpTransportOptions): 
 		// - diagReportFrontendErrorV1 is rate-limited local console logging (no RPC)
 		// - promptFormatsV1 returns standard format strings locally
 		if (entry.policy === "local_on_client" && name !== "htmlViewV1") {
+			if (name === "fileSaveWrittenV1") throw makeIpcError("FILE_SAVE_UNSUPPORTED", "Native save requires the Windows app");
 			if (name.startsWith("music")) return browserMusic(name, callArgs);
 			if (name === "diagHeartbeatV1") return undefined;
 			if (name === "diagReportFrontendErrorV1") {

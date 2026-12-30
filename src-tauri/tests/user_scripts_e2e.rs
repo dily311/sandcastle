@@ -572,6 +572,73 @@ async fn scenario_2_caught_up_cannot_open_any_non_scene_memory() {
 }
 
 #[tokio::test]
+async fn private_attachments_and_illustrations_use_the_source_room() {
+    let d = Device::new().await;
+    let room = pair("dm", "y");
+    let channel = room.clone();
+    d.db.execute_write(move |tx| {
+        let mut event = s::AppendEventInput {
+            story_id: "s".into(),
+            uid: None,
+            channel,
+            kind: "assistant".into(),
+            audience_ids: vec!["a".into(), "y".into()],
+            actor_id: Some("y".into()),
+            body: "photo".into(),
+            place: None,
+            at_ms: None,
+            meta_json: Some(json!({"attachments":["photo"]}).to_string()),
+        };
+        let source = s::append_event(tx, event.clone())?;
+        event.kind = "illustration".into();
+        event.channel = "notice:illustrations".into();
+        event.actor_id = Some("a".into());
+        event.audience_ids = vec!["a".into()];
+        event.meta_json = Some(json!({"blobSha256":"drawing","afterSeq":source.seq.to_string()}).to_string());
+        s::append_event(tx, event)?;
+        Ok(())
+    })
+    .await
+    .unwrap();
+    let shots = story_pictures_v1(d.state(), "s".into(), None, 10).await.unwrap();
+    let found: Vec<_> = shots.items.iter().map(|p| (p.sha256.as_str(), &p.channel)).collect();
+    assert_eq!(found, [("drawing", &room), ("photo", &room)]);
+    d.close().await;
+}
+
+#[tokio::test]
+async fn private_blob_registration_and_grant_commit_together() {
+    let d = Device::new().await;
+    let input = |story: &str| BlobPutInputV1 {
+        expected_visibility_epoch: None,
+        expected_restore_generation: None,
+        mime_type: "image/png".into(),
+        data_b64: "aGk=".into(),
+        scope: Some(BlobScopeInputV1::StoryPublic { story_id: story.into() }),
+    };
+    let mut stale = input("s");
+    stale.expected_visibility_epoch = Some(i64::MAX.to_string());
+    assert_eq!(blob_put_v1(d.state(), stale).await.unwrap_err().code, "STALE_VISIBILITY_EPOCH");
+    assert!(blob_put_v1(d.state(), input("missing")).await.is_err());
+    assert_eq!(d.count("SELECT count(*) FROM sync_blobs").await, 0);
+
+    // Fail after the insert, at the point where a second transaction would leak the image.
+    d.sql("CREATE TRIGGER fail_grant BEFORE INSERT ON blob_visibility BEGIN SELECT RAISE(ABORT, 'grant failed'); END;")
+        .await;
+    assert!(blob_put_v1(d.state(), input("s")).await.is_err());
+    assert_eq!(d.count("SELECT count(*) FROM sync_blobs").await, 0);
+    assert!(blob_list_images_v1(d.state()).await.unwrap().is_empty());
+    d.sql("DROP TRIGGER fail_grant").await;
+    let first = blob_put_v1(d.state(), input("s")).await.unwrap();
+    let mut duplicate = input("s");
+    duplicate.mime_type = "image/webp".into();
+    assert_eq!(blob_put_v1(d.state(), duplicate).await.unwrap(), first);
+    assert_eq!(d.count("SELECT count(*) FROM sync_blobs").await, 1);
+    assert!(blob_list_images_v1(d.state()).await.unwrap().is_empty());
+    d.close().await;
+}
+
+#[tokio::test]
 async fn scenario_2_room_persona_blobs_handoff_history_and_stale_writes() {
     let d = Device::new().await;
     let room = pair("dm", "y");

@@ -105,6 +105,7 @@ macro_rules! link_commands {
             assets_import_zip_v1: Manage call(app, state, input) None,
             file_stage_v1: Chat special(app, input) None,
             file_out_v1: Chat special(app, fileName) None,
+            file_save_written_v1: LocalOnClient blocked(app, sourcePath, suggestedName) None,
             file_read_v1: Chat special(app, path, offset) None,
             sticker_pack_import_v1: Manage call(app, state, input) None,
             font_import_v1: Manage call(app, state, sourcePaths) None,

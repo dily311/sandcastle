@@ -95,10 +95,13 @@ export function createPagesMockHandlers(engine: () => Others): PagesCommands {
 		storyPositionV1: async (storyId, seq) => (await read(storyId)).filter(e => !books.includes(e.kind) && BigInt(e.seq) <= BigInt(seq)).length,
 		storyPicturesV1: async (storyId, beforeSeq, limit) => {
 			const chapters = await chaptersOf(storyId);
-			const all = (await read(storyId)).toReversed().flatMap(e => {
+			const events = await read(storyId);
+			const channels = new Map(events.map(e => [e.seq, e.channel]));
+			const all = events.toReversed().flatMap(e => {
 				const meta = parse(e.metaJson);
 				const shas: string[] = e.kind === "illustration" ? [meta.blobSha256].filter(Boolean) : (meta.attachments ?? []);
-				return shas.map(sha256 => ({ seq: e.seq, atMs: e.atMs, sha256, chapterSeq: chapters.findLast(c => BigInt(e.seq) > c.after)!.seq }));
+				const channel = e.kind === "illustration" ? (channels.get(String(meta.afterSeq)) ?? e.channel) : e.channel;
+				return shas.map(sha256 => ({ seq: e.seq, atMs: e.atMs, sha256, channel, chapterSeq: chapters.findLast(c => BigInt(e.seq) > c.after)!.seq }));
 			});
 			const older = all.filter(p => !beforeSeq || BigInt(p.seq) < BigInt(beforeSeq));
 			const last = older[limit - 1]?.seq;

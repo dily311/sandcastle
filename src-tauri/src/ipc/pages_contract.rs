@@ -173,6 +173,7 @@ pub struct StoryPictureV1 {
     pub seq: String,
     pub at_ms: String,
     pub sha256: String,
+    pub channel: String,
     pub chapter_seq: String,
 }
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]

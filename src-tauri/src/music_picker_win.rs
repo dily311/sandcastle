@@ -9,8 +9,8 @@ use windows::{
         },
         UI::{
             Shell::{
-                Common::COMDLG_FILTERSPEC, FileOpenDialog, IFileOpenDialog, IShellItem, ShellExecuteW, FOS_ALLOWMULTISELECT, FOS_FILEMUSTEXIST,
-                FOS_FORCEFILESYSTEM, FOS_PATHMUSTEXIST, FOS_PICKFOLDERS, SIGDN_FILESYSPATH,
+                Common::COMDLG_FILTERSPEC, FileOpenDialog, FileSaveDialog, IFileOpenDialog, IFileSaveDialog, IShellItem, ShellExecuteW, FOS_ALLOWMULTISELECT,
+                FOS_FILEMUSTEXIST, FOS_FORCEFILESYSTEM, FOS_OVERWRITEPROMPT, FOS_PATHMUSTEXIST, FOS_PICKFOLDERS, SIGDN_FILESYSPATH,
             },
             WindowsAndMessaging::SW_SHOWNORMAL,
         },
@@ -70,6 +70,35 @@ pub async fn pick(folder: bool) -> Result<Vec<String>> {
     });
     rx.await.map_err(|_| FAILED)?
 }
+fn save_dialog(name: &str) -> windows::core::Result<Option<String>> {
+    // SAFETY: the dialog, shell item and guard all stay on this dedicated STA.
+    unsafe {
+        CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE).ok()?;
+        let _guard = CoUninitGuard;
+        let dialog: IFileSaveDialog = CoCreateInstance(&FileSaveDialog, None, CLSCTX_INPROC_SERVER)?;
+        dialog.SetOptions(dialog.GetOptions()? | FOS_FORCEFILESYSTEM | FOS_PATHMUSTEXIST | FOS_OVERWRITEPROMPT)?;
+        dialog.SetFileName(&HSTRING::from(name))?;
+        if let Err(e) = dialog.Show(None) {
+            if e.code() == ERROR_CANCELLED.to_hresult() {
+                return Ok(None);
+            }
+            return Err(e);
+        }
+        path(dialog.GetResult()?).map(Some)
+    }
+}
+
+pub async fn save_as(name: String) -> Result<Option<String>> {
+    const FAILED: &str = "FILE_SAVE_ERROR";
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    std::thread::Builder::new()
+        .spawn(move || {
+            let _ = tx.send(save_dialog(&name).map_err(|_| FAILED));
+        })
+        .map_err(|_| FAILED)?;
+    rx.await.map_err(|_| FAILED)?
+}
+
 pub fn open_external(video_id: &str, start: Option<u32>) -> Result<()> {
     let url = HSTRING::from(crate::music::external_url(video_id, start)?);
     // SAFETY: the only argument is a canonical, validated HTTPS URL.

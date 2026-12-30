@@ -3,6 +3,39 @@ use crate::{blobs::Blob, test_db};
 use story_core::{append_event, mutate_event, AppendEventInput, EventMutation, StoryDbActor};
 use tempfile::tempdir;
 
+#[test]
+fn missing_blobs_skips_empty_and_invalid_only_lists_and_handles_open_failures() {
+    let home = tempdir().unwrap();
+    let mut db = Connection::open_in_memory().unwrap();
+    let tx = db.transaction().unwrap();
+    tx.execute_batch("CREATE TABLE sync_blobs(sha256, byte_len)")
+        .unwrap();
+    let missing = || missing_blobs(&tx, home.path()).unwrap();
+    let dir = home.path().join("blobs");
+    assert!(missing().is_empty());
+    assert!(!dir.exists());
+
+    tx.execute("INSERT INTO sync_blobs VALUES('invalid', 2)", [])
+        .unwrap();
+    assert_eq!(missing(), BTreeSet::from(["invalid".to_owned()]));
+    assert!(!dir.exists());
+    let (good, short) = (sha(b"ok"), sha(b"hi"));
+    for hash in [&good, &short] {
+        tx.execute("INSERT INTO sync_blobs VALUES(?, 2)", [hash])
+            .unwrap();
+    }
+    let all = BTreeSet::from(["invalid".to_owned(), good.clone(), short.clone()]);
+    assert_eq!(
+        missing_blobs(&tx, &home.path().join("absent")).unwrap(),
+        all
+    );
+    assert_eq!(missing(), all);
+    std::fs::write(dir.join("invalid"), b"ok").unwrap();
+    std::fs::write(dir.join(good), b"ok").unwrap();
+    std::fs::write(dir.join(&short), b"h").unwrap();
+    assert_eq!(missing(), BTreeSet::from(["invalid".to_owned(), short]));
+}
+
 async fn seed(db: &StoryDbActor) {
     db.execute_write(|tx|{
         tx.execute_batch("

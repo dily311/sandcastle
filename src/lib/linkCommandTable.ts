@@ -102,6 +102,7 @@ export const linkCommandTable = {
 	assetsImportZipV1: { cmd: "assets_import_zip_v1", args: ["input"], policy: "manage" },
 	fileStageV1: { cmd: "file_stage_v1", args: ["input"], policy: "chat" },
 	fileOutV1: { cmd: "file_out_v1", args: ["fileName"], policy: "chat" },
+	fileSaveWrittenV1: { cmd: "file_save_written_v1", args: ["sourcePath", "suggestedName"], policy: "local_on_client" },
 	fileReadV1: { cmd: "file_read_v1", args: ["path", "offset"], policy: "chat" },
 	stickerPackImportV1: { cmd: "sticker_pack_import_v1", args: ["input"], policy: "manage" },
 	fontImportV1: { cmd: "font_import_v1", args: ["sourcePaths"], policy: "manage" },

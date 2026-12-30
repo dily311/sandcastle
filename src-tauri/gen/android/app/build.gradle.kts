@@ -58,9 +58,6 @@ android {
             }
         }
         getByName("release") {
-            packaging {
-                jniLibs.keepDebugSymbols.add("*/arm64-v8a/*.so")
-            }
             signingConfigs.findByName("release")?.let { signingConfig = it }
             // Local device qualification only. Never override configured or injected signing.
             val hasReleaseSigning = signingConfig != null ||
