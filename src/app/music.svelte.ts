@@ -1008,11 +1008,7 @@ export function createMusic(deps: MusicDeps) {
 			return folder;
 		},
 		pickFiles: () => edit(() => commands.musicPickFilesV1()),
-		async addFolder(path: string, recursive = true) {
-			const folder = await edit(() => commands.musicFolderAddV1(path, recursive));
-			if (folder) await rescanFolder(folder.id);
-			return folder;
-		},
+
 		removeFolder: (folderId: string) => edit(() => commands.musicFolderRemoveV1(folderId)),
 		rescanFolder,
 		cancelScan: (folderId: string) => commands.musicFolderScanCancelV1(folderId).catch(() => null),

@@ -203,7 +203,6 @@ export const linkCommandTable = {
 	musicSettingsSetV1: { cmd: "music_settings_set_v1", args: ["music"], policy: "local_on_client" },
 	musicPickFolderV1: { cmd: "music_pick_folder_v1", args: ["recursive"], policy: "local_on_client" },
 	musicPickFilesV1: { cmd: "music_pick_files_v1", args: [], policy: "local_on_client" },
-	musicFolderAddV1: { cmd: "music_folder_add_v1", args: ["path", "recursive"], policy: "local_on_client" },
 	musicFolderRemoveV1: { cmd: "music_folder_remove_v1", args: ["folderId"], policy: "local_on_client" },
 	musicFolderRescanV1: { cmd: "music_folder_rescan_v1", args: ["folderId"], policy: "local_on_client" },
 	musicFolderScanCancelV1: { cmd: "music_folder_scan_cancel_v1", args: ["folderId"], policy: "local_on_client" },

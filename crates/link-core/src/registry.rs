@@ -206,7 +206,6 @@ macro_rules! link_commands {
             music_settings_set_v1: LocalOnClient blocked(state, music) None,
             music_pick_folder_v1: LocalOnClient blocked(state, recursive) None,
             music_pick_files_v1: LocalOnClient blocked(state) None,
-            music_folder_add_v1: LocalOnClient blocked(state, path, recursive) None,
             music_folder_remove_v1: LocalOnClient blocked(state, folderId) None,
             music_folder_rescan_v1: LocalOnClient blocked(state, folderId) None,
             music_folder_scan_cancel_v1: LocalOnClient blocked(state, folderId) None,

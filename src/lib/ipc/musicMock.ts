@@ -18,7 +18,6 @@ type MusicCommands = Pick<
 	| "musicSettingsSetV1"
 	| "musicPickFolderV1"
 	| "musicPickFilesV1"
-	| "musicFolderAddV1"
 	| "musicFolderRemoveV1"
 	| "musicFolderRescanV1"
 	| "musicFolderScanCancelV1"
@@ -134,7 +133,6 @@ export function createMusicMockHandlers(app: () => Pick<typeof commands, "appSet
 		},
 		musicPickFolderV1: async recursive => addFolder("C:\\Music\\Preview", recursive),
 		musicPickFilesV1: async () => [addTrack({ kind: "local_file", parentDir: "C:\\Music", fileName: "preview.mp3" }, "preview")],
-		musicFolderAddV1: async (path, recursive) => addFolder(path, recursive),
 		musicFolderRemoveV1: async folderId => {
 			if (!library.folders.some(f => f.id === folderId)) throw fail("MUSIC_NOT_FOUND");
 			library.folders = library.folders.filter(f => f.id !== folderId);

@@ -12,7 +12,7 @@
 	import Range from "$/ui/Range.svelte";
 	import SearchField from "$/ui/SearchField.svelte";
 	import Select from "$/ui/Select.svelte";
-	import { DEFAULT_MUSIC, formatDuration, ORDERS } from "./music";
+	import { DEFAULT_MUSIC, formatDuration, ORDERS, platformOf } from "./music";
 	import { creditsOf, itemOf } from "./music.svelte";
 	import { useApp } from "./state.svelte";
 	import { holdYoutube } from "./youtubePlace.svelte";
@@ -78,13 +78,18 @@
 	const { layout } = app;
 	/** A small phone has no room beside the player, so there the list is a window of its own. */
 	const small = document.documentElement.dataset.size === "small";
-	/** How far down the video reaches, which a list over it must not cover. Null while the list is closed. */
-	let sheet = $state<number | null>(null);
+	let sheet = $state(false);
+	/** Android draws the video over everything of the page, so there the list keeps room for it. Elsewhere the list lies over it. */
+	const android = platformOf() === "android";
 	let video = $state<HTMLElement>();
-	const listed = $derived(small ? sheet !== null : layout.player.listed);
+	const listed = $derived(small ? sheet : layout.player.listed);
+	$effect(() => {
+		// A video that begins comes on top, so the list makes way for it.
+		if (video && !android) sheet = false;
+	});
 	function toggleList() {
 		query = null;
-		if (small) sheet = video ? Math.round(video.getBoundingClientRect().bottom) : 0;
+		if (small) sheet = !sheet;
 		else layout.setPlayer({ listed: !listed });
 	}
 	const orders = $derived(ORDERS.map(order => ({ label: t(`music.order.${order}`), checked: layout.player.order === order, run: () => (layout.setPlayer({ order }), music.rearrange()) })));
@@ -112,7 +117,10 @@
 				if (!now) return;
 				const box = list.closest("dialog") ?? list;
 				const [place, view] = [now.getBoundingClientRect(), box.getBoundingClientRect()];
-				if (first || place.top < view.top || place.bottom > view.bottom) box.scrollTop += place.top - view.top - (box.clientHeight - place.height) / 2;
+				// In a window of its own, what stays at its top and its foot covers the list.
+				const top = box === list ? view.top : (list.previousElementSibling?.getBoundingClientRect().bottom ?? view.top);
+				const bottom = box === list ? view.bottom : (list.nextElementSibling?.getBoundingClientRect().top ?? view.bottom);
+				if (first || place.top < top || place.bottom > bottom) box.scrollTop += place.top - top - (bottom - top - place.height) / 2;
 				first = false;
 			});
 			return () => cancelAnimationFrame(frame);
@@ -125,8 +133,9 @@
 	}
 </script>
 
-{#snippet queue()}
+{#snippet queue(watched: boolean)}
 		<div class="tools">
+		{#if watched}<div class="video low" {@attach holdYoutube}></div>{/if}
 		<div class="list"><Select label={t("music.queue")} value={chosen} options={choices} onchange={choose} /><IconButton icon="search" label={t("music.queueSearch")} aria-expanded={query !== null} onclick={() => (query = query === null ? "" : null)} /><Menu icon="sort" label={t("music.order")} items={orders} /></div>
 		{#if query !== null}<div class="find" role="presentation" {@attach focus} onkeydown={endSearch}><SearchField label={t("music.queueSearch")} bind:value={query} /></div>{/if}
 		</div>
@@ -137,7 +146,7 @@
 				<li class="none">{t("common.noMatch")}</li>
 			{/each}
 		</ol>
-		<div class="foot"><Button onclick={manage}><Icon name="library" small />{t("music.manage")}</Button></div>
+		{#if !watched}<div class="foot"><Button onclick={manage}><Icon name="library" small />{t("music.manage")}</Button></div>{/if}
 {/snippet}
 
 <!-- Not a button of it: a mouse opened it, and a ring around one of them would only look like a choice. -->
@@ -209,10 +218,10 @@
 	</div>
 	</div>
 	</section>
-	{#if listed && !small}<section class="queue" aria-label={t("music.queue")}>{@render queue()}</section>{/if}
-	{#if sheet !== null}
-		<div class="over" style:--covered={sheet ? `${sheet}px` : null}>
-			<Dialog title={t("music.queue")} onclose={() => (sheet = null)}><div class="whole">{@render queue()}</div></Dialog>
+	{#if listed && !small}<section class="queue" aria-label={t("music.queue")}>{@render queue(false)}</section>{/if}
+	{#if sheet}
+		<div class="over">
+			<Dialog title={t("music.queue")} onclose={() => (sheet = false)}><div class="whole">{@render queue(android && !!youtube && music.ytDockOpen)}</div></Dialog>
 		</div>
 	{/if}
 	<SongActions bind:this={actions} />
@@ -333,6 +342,25 @@
 		justify-content: space-between;
 		margin: var(--space-4) calc(-1 * var(--space-6)) 0;
 	}
+	/* What is on shows it by a dot, and has no surface of its own. */
+	.controls :global(button:is([aria-pressed="true"], [aria-expanded="true"])),
+	.list > :global(button[aria-expanded="true"]) {
+		--press-selected: transparent;
+		--press-selected-ink: var(--color-text);
+	}
+	.controls :global(button) {
+		position: relative;
+	}
+	.controls :global(button:is([aria-pressed="true"], [aria-expanded="true"])::after) {
+		position: absolute;
+		bottom: 0;
+		left: calc(50% - var(--space-2));
+		width: var(--space-4);
+		height: var(--space-4);
+		border-radius: var(--radius-round);
+		background-color: var(--color-accent);
+		content: "";
+	}
 	.volume {
 		position: relative;
 		display: flex;
@@ -428,13 +456,10 @@
 		text-align: left;
 	}
 	ol button[aria-current] {
-		--press-rest: var(--color-selected);
-		--press-ink: var(--color-on-selected);
-		color: var(--color-on-selected);
-		font: var(--text-body-medium);
+		font: var(--text-body-strong);
 	}
-	ol button[aria-current] small {
-		color: inherit;
+	ol button[aria-current] > :global(.icon) {
+		color: var(--color-accent-text);
 	}
 	.tools {
 		display: flex;
@@ -470,9 +495,20 @@
 	.over {
 		display: contents;
 	}
-	/* Under the video, which goes on playing. Only the window itself scrolls. */
+	/* As high as the screen allows, and only the window itself scrolls. */
 	:global(:root[data-size="small"]) .over :global(dialog) {
-		max-height: calc(100% - var(--covered, var(--space-24)) - var(--keyboard));
+		height: calc(100% - var(--keyboard) - var(--space-24));
+	}
+	.over :global(dialog > div) {
+		min-height: 100%;
+	}
+	.whole {
+		display: flex;
+		flex: 1;
+		flex-direction: column;
+	}
+	.low {
+		height: var(--size-youtube-dock);
 	}
 	.over :global(dialog header),
 	.whole .tools {

@@ -64,7 +64,7 @@
     const active = () => !closed && d.playGen === playGen;
     player = new YT.Player("player", {
       host:"https://www.youtube-nocookie.com", width:"100%", height:"100%", videoId:d.videoId,
-      playerVars:{ origin:location.origin, start:d.startSeconds, playsinline:1, loop:+d.loopTrack, playlist:d.loopTrack ? d.videoId : undefined },
+      playerVars:{ origin:location.origin, start:d.startSeconds, playsinline:1, controls:0, disablekb:1, fs:0, rel:0, iv_load_policy:3, loop:+d.loopTrack, playlist:d.loopTrack ? d.videoId : undefined },
       events:{
         onReady() {
           if (!active()) return;

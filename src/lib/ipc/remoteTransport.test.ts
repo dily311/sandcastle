@@ -717,7 +717,6 @@ describe("Browser Mode B music stays in the browser (0 RPC)", () => {
 		musicSettingsSetV1: [{ volume: 30 }],
 		musicPickFolderV1: [true],
 		musicPickFilesV1: [],
-		musicFolderAddV1: ["C:\\Music", true],
 		musicFolderRemoveV1: ["f-1"],
 		musicFolderRescanV1: ["f-1"],
 		musicFolderScanCancelV1: ["f-1"],
@@ -760,9 +759,9 @@ describe("Browser Mode B music stays in the browser (0 RPC)", () => {
 		return { fetchImpl, transport };
 	}
 
-	it("covers every one of the 29 local music commands", () => {
+	it("covers every one of the 28 local music commands", () => {
 		const local = Object.entries(linkCommandTable).filter(([name, e]) => name.startsWith("music") && e.policy === "local_on_client").map(([name]) => name);
-		expect(local).toHaveLength(29);
+		expect(local).toHaveLength(28);
 		expect(local.sort()).toEqual(Object.keys(args).sort());
 	});
 

@@ -126,12 +126,6 @@ pub async fn music_pick_files_v1(state: State<'_, AppState>) -> Result<Vec<Music
 
 #[tauri::command]
 #[specta::specta]
-pub async fn music_folder_add_v1(state: State<'_, AppState>, path: String, recursive: bool) -> Result<MusicFolderV1, IpcErrorV1> {
-    run(&state, move |m| m.add_folder(path, recursive)).await
-}
-
-#[tauri::command]
-#[specta::specta]
 pub async fn music_folder_remove_v1(state: State<'_, AppState>, folder_id: String) -> Result<(), IpcErrorV1> {
     run(&state, move |m| m.remove_folder(&folder_id)).await
 }

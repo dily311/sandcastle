@@ -261,7 +261,6 @@ export const commands = {
 	musicSettingsSetV1: (music: MusicSettingsV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<MusicSettingsV1_Serialize>("music_settings_set_v1", { music }, options),
 	musicPickFolderV1: (recursive: boolean, options?: InvokeOptions) => __TAURI_INVOKE<MusicFolderV1_Serialize | null>("music_pick_folder_v1", { recursive }, options),
 	musicPickFilesV1: (options?: InvokeOptions) => __TAURI_INVOKE<MusicTrackV1_Serialize[]>("music_pick_files_v1", undefined, options),
-	musicFolderAddV1: (path: string, recursive: boolean, options?: InvokeOptions) => __TAURI_INVOKE<MusicFolderV1_Serialize>("music_folder_add_v1", { path, recursive }, options),
 	musicFolderRemoveV1: (folderId: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("music_folder_remove_v1", { folderId }, options),
 	musicFolderRescanV1: (folderId: string, options?: InvokeOptions) => __TAURI_INVOKE<MusicLibraryV1_Serialize>("music_folder_rescan_v1", { folderId }, options),
 	musicFolderScanCancelV1: (folderId: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("music_folder_scan_cancel_v1", { folderId }, options),

@@ -189,7 +189,7 @@ describe("음악 플레이어", () => {
 	it("폰의 이야기에서는 입력창 바로 위에 곡 제목·아티스트 바가 보이고, 재생 버튼은 창을 열지 않고 토글하며 위장 모드에서 숨는다", async () => {
 		setNarrow(true);
 		const transport = createMockTransport();
-		const folder = await transport.commands.musicFolderAddV1("C:\\Music\\OST", true);
+		const folder = (await transport.commands.musicPickFolderV1(true))!;
 		await transport.commands.musicFolderRescanV1(folder.id);
 		const first = (await transport.commands.musicLibraryGetV1()).tracks.find(t => t.title === "first")!;
 		await transport.commands.musicTrackUpdateV1(first.id, "젖은 봉투", "연안 악단", "밤비", []);
@@ -502,7 +502,7 @@ describe("보관함의 음악", () => {
 
 	it("재생목록을 만들고 곡을 더하고 순서를 바꾼다", async () => {
 		const transport = createMockTransport();
-		const folder = await transport.commands.musicFolderAddV1("C:\\Music\\OST", true);
+		const folder = (await transport.commands.musicPickFolderV1(true))!;
 		await transport.commands.musicFolderRescanV1(folder.id);
 		const { main } = await open("#/library", transport);
 		await fireEvent.click(await main.findByRole("tab", { name: "음악" }));
@@ -583,9 +583,8 @@ describe("이야기의 BGM", () => {
 		await fireEvent.click(aside.getAllByRole("tab").at(-1)!);
 		await fireEvent.click(await aside.findByRole("button", { name: "음악 폴더 설정" }));
 		const settings = within(await screen.findByRole("dialog", { name: "설정" }));
-		await fireEvent.input(await settings.findByRole("textbox", { name: "폴더 경로" }), { target: { value: "D:\\음악\\OST" } });
-		await fireEvent.click(settings.getByRole("button", { name: "추가" }));
-		await settings.findByText(/^2곡 · D:/);
+		await fireEvent.click(await settings.findByRole("button", { name: "폴더 선택" }));
+		await settings.findByText(/^2곡 · C:/);
 		await fireEvent.click(settings.getByRole("button", { name: "설정 닫기" }));
 		await waitFor(() => expect(location.hash).toBe("#/story/story-root"));
 		await fireEvent.change(await aside.findByRole("combobox", { name: "종류" }), { target: { value: "track" } });

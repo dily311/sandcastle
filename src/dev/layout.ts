@@ -14,7 +14,7 @@ async function until(ready: () => unknown, limit = 8000) {
 	await document.fonts.ready;
 	await new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)));
 }
-const pages = ["", "stories", "characters", "personas", "library", "world", "settings/general", "settings/theme", "settings/theme/gallery", "settings/providers", "settings/presets", "settings/budget", "settings/chat", "settings/status", "settings/quick", "settings/regex", "settings/cards", "settings/styles", "settings/music", "settings/phone", "settings/stickers", "settings/sync", "settings/link", "settings/data", "settings/data/trash"];
+const pages = ["", "stories", "characters", "personas", "library", "world", "settings/general", "settings/theme", "settings/theme/gallery", "settings/keys", "settings/providers", "settings/presets", "settings/budget", "settings/chat", "settings/status", "settings/quick", "settings/regex", "settings/cards", "settings/styles", "settings/music", "settings/phone", "settings/stickers", "settings/sync", "settings/link", "settings/data", "settings/data/trash"];
 const listed = ["stories", "characters", "personas"];
 
 async function fill({ commands }: ReturnType<typeof createMockTransport>) {
@@ -30,7 +30,7 @@ async function fill({ commands }: ReturnType<typeof createMockTransport>) {
 	await add("document", "설정 메모", { text: "등대는 섬의 북쪽에 있다." });
 	await add("document", "수채화", { text: "watercolor", imageStyle: { negative: "", pictures: [] } });
 	await commands.appSettingsSetV1({ gameEnabled: true, music: { ...(await commands.appSettingsGetV1()).music, allowYoutubeEmbed: true } });
-	const folder = await commands.musicFolderAddV1("C:\\Music\\여름 바다 OST 모음집 — 아주 긴 폴더 이름", true);
+	const folder = (await commands.musicPickFolderV1(true))!;
 	await commands.musicFolderRescanV1(folder.id);
 	const song = await commands.musicTrackAddYoutubeV1("https://youtu.be/dQw4w9WgXcQ?t=90", "비 오는 밤의 아주 긴 곡 제목이 윗줄을 넘치지 않는지");
 	await commands.musicPlaylistUpsertV1(null, "전투", [song.id]);
