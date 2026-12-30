@@ -213,6 +213,20 @@ export function createPlayer(app: AppState, story: () => Story, timeline: Timeli
 		get characters() {
 			return cue.characters ?? null;
 		},
+		get mark() {
+			return mark;
+		},
+		/** How the entry on screen is staged, when that was made for its words. */
+		get stage() {
+			return event ? stageOf(event, mark) : null;
+		},
+		get lastBeat() {
+			return beatIndex >= beats.length - 1;
+		},
+		/** Whether what is on screen is part of the story already. */
+		get settled() {
+			return !speaking;
+		},
 		get transition() {
 			return cue.transition ?? "fade";
 		},
@@ -222,9 +236,6 @@ export function createPlayer(app: AppState, story: () => Story, timeline: Timeli
 		/** What can be read again, oldest first. */
 		get lines() {
 			return blocks.slice(0, index + 1);
-		},
-		get atMs() {
-			return Number(atEnd || !event ? story().clock.effectiveClockAtMs : event.atMs);
 		},
 		set fits(next: Fits) {
 			fits = next;

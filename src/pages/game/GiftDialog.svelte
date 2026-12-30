@@ -8,14 +8,14 @@
 	import { showError } from "$/ui/notices.svelte";
 	import Select from "$/ui/Select.svelte";
 	import type { Player } from "./player.svelte";
-	import { createValues } from "./values.svelte";
+	import { createBags } from "./bags.svelte";
 
 	/** Hands something over to someone who is there. The story tells it, and nobody is asked to answer yet. */
 	let { story, timeline, player, onclose }: { story: Story; timeline: Timeline; player: Player; onclose: () => void } = $props();
 	const app = useApp();
-	const values = createValues(app, () => story, () => app.changes);
+	const carried = createBags(app, () => story);
 	const here = $derived(app.hereOf(story.id).flatMap(id => app.person(id) ?? []));
-	const bags = $derived(values.bags.filter(bag => bag.items.length));
+	const bags = $derived(carried.all.filter(bag => bag.items.length));
 	let picked = $state.raw<{ key: string; item: string } | null>(null);
 	let to = $state<string | null>(null);
 	let giving = $state(false);

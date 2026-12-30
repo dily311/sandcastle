@@ -8,6 +8,7 @@
 	import IconButton from "$/ui/IconButton.svelte";
 	import { showError } from "$/ui/notices.svelte";
 	import Switch from "$/ui/Switch.svelte";
+	import { parse } from "../people";
 	import { useApp } from "../state.svelte";
 	import Filters from "./Filters.svelte";
 	import Panel from "./Panel.svelte";
@@ -55,6 +56,9 @@
 			if (id === loadReq && story.id === storyId && epoch === app.personaEpoch) showError(t("error.load"), error);
 		}
 	}
+	/** A game may keep some of its values out of sight. They are still listed where values are edited. */
+	const secret = $derived(((parse(story.metaJson).game as { variables?: { key: string; show?: string }[] } | undefined)?.variables ?? []).filter(v => v.show === "hidden").map(v => v.key));
+	const listed = $derived((now?.variables ?? []).filter(v => !secret.includes(v.key)));
 	const read = (v: Variable): unknown => {
 		try {
 			return JSON.parse(v.valueJson);
@@ -99,10 +103,10 @@
 {/snippet}
 
 {#if inline}
-	{#if now?.panels.length || now?.variables.length}
+	{#if now && (now.panels.length || listed.length)}
 		<div class="inline" role="group" aria-label={t("side.status")}>
 			{#if now.panels.length}{@render panels()}
-			{:else}<dl class="panel">{#each now.variables as variable (variable.key)}<div><dt>{variable.key}</dt><dd>{words(variable)}</dd></div>{/each}</dl>{/if}
+			{:else}<dl class="panel">{#each listed as variable (variable.key)}<div><dt>{variable.key}</dt><dd>{words(variable)}</dd></div>{/each}</dl>{/if}
 			<div class="inline-actions">
 				<button type="button" class="history-toggle sc-press" aria-expanded={inlineHistory} onclick={() => (inlineHistory = !inlineHistory)}>
 					<Icon name="clock" small />

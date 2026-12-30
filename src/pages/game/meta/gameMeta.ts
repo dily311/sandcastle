@@ -7,8 +7,8 @@ export interface ImageRef {
 export type VariableType = "number" | "text" | "list";
 export type Visibility = "public" | "witnesses" | "private" | "system";
 export const visibilities: Visibility[] = ["public", "witnesses", "private", "system"];
-export type Shown = "status" | "relation" | "bag" | "hidden";
-export const shownAs: Shown[] = ["status", "relation", "bag", "hidden"];
+export type Shown = "status" | "bag" | "hidden";
+export const shownAs: Shown[] = ["status", "bag", "hidden"];
 export interface GameVariable {
 	key: string;
 	type: VariableType;

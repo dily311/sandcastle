@@ -26,9 +26,9 @@ export interface Override {
 }
 export type Overrides = Partial<Record<PromptName, Override>>;
 /** Instructions that go into a reply can be left out. */
-export const INTO_REPLY = ["variables", "cards", "stickers", "call", "transfer", "proactiveDm", "handoffRecap", "author", "speakers", "narratorOmniscient", "narratorLimited", "narratorObserver", "narratorFirstPerson", "continueReply", "regenerateReply", "recall", "notes", "bgm"] as const satisfies PromptName[];
+export const INTO_REPLY = ["variables", "cards", "stickers", "call", "transfer", "proactiveDm", "handoffRecap", "author", "speakers", "narratorOmniscient", "narratorLimited", "narratorObserver", "narratorFirstPerson", "continueReply", "regenerateReply", "recall", "notes", "bgm", "gameScene"] as const satisfies PromptName[];
 /** These are the whole request, so they can only be worded differently. */
-export const REQUESTS = ["ghostwrite", "memoryQuery", "memoryExtract", "memoryCompress", "chapterSummary", "translate", "imagePrompt", "routine", "phoneProfile", "aside"] as const satisfies PromptName[];
+export const REQUESTS = ["ghostwrite", "memoryQuery", "memoryExtract", "memoryCompress", "chapterSummary", "translate", "imagePrompt", "routine", "phoneProfile", "aside", "stageDirection"] as const satisfies PromptName[];
 type Data = Record<string, unknown>;
 
 const object = (value: unknown): Data => (value && typeof value === "object" && !Array.isArray(value) ? (value as Data) : {});

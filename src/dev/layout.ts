@@ -135,21 +135,29 @@ async function run(): Promise<{ findings: Finding[]; starts: Record<string, numb
 		await wait(400);
 		if (label !== "폰") look(`패널 ${label}`, document.querySelector("aside [role=tabpanel] > *"));
 	}
-	document.querySelector<HTMLElement>('[aria-label="게임 화면으로 보기"]')?.click();
-	for (const name of ["비주얼 노벨", "라이브 스테이지", "장소 지도"]) {
-		await until(() => document.querySelector("[data-part=game]"));
-		document.querySelector<HTMLElement>('[aria-label="게임 화면 고르기"]')?.click();
+	document.querySelector<HTMLElement>("aside [role=tab]")?.click();
+	await wait(400);
+	const show = async (name: string) => {
+		// On a phone the panel went away after the last choice.
+		if (!document.querySelector("aside")) {
+			document.querySelector<HTMLElement>("[data-region=header] button:last-of-type")?.click();
+			await wait(500);
+		}
+		document.querySelector<HTMLElement>('aside [aria-label^="보기: "]')?.click();
 		await wait(200);
-		[...document.querySelectorAll<HTMLElement>("[role=menuitemradio]")].find(item => item.textContent?.includes(name))?.click();
+		[...document.querySelectorAll<HTMLElement>("[role=option]")].find(option => option.textContent?.trim() === name)?.click();
+	};
+	for (const name of ["비주얼 노벨", "라이브 스테이지", "장소 지도"]) {
+		await show(name);
+		await until(() => document.querySelector("[data-part=game]"));
 		await wait(500);
 		header(`윗줄 ${name}`, findings);
 		const stage = document.querySelector<HTMLElement>("[data-part=game]");
 		if (!stage) findings.push({ where: name, what: "missing", by: 0, detail: "" });
 		else if (stage.scrollWidth > stage.clientWidth + 1) findings.push({ where: name, what: "overflow", by: stage.scrollWidth - stage.clientWidth, detail: "" });
 	}
-	document.querySelector<HTMLElement>('[aria-label="스토리 화면으로 보기"]')?.click();
+	await show("스토리");
 	await until(() => document.querySelector("main .messages"));
-	document.querySelector<HTMLElement>("aside [role=tab]")?.click();
 	const field = document.querySelector<HTMLTextAreaElement>("main form textarea");
 	if (field) {
 		field.value = "/agent";

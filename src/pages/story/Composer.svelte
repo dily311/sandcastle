@@ -31,8 +31,10 @@
 		send: (text: string, attachments?: string[], literal?: boolean) => Promise<boolean>;
 		/** Left out where entries are not listed. */
 		pickMany?: () => void;
+		/** What a view of the story lets the person do besides writing. */
+		more?: MenuItem[];
 	}
-	let { story, timeline, target = $bindable(), send, pickMany }: Props = $props();
+	let { story, timeline, target = $bindable(), send, pickMany, more = [] }: Props = $props();
 	const app = useApp();
 	const cast = $derived(app.castOf(story.id).flatMap(id => app.person(id) ?? []));
 	const choice = $derived(app.generation(story.id));
@@ -113,6 +115,7 @@
 		...(app.canTakeBack(key) && !writing ? [{ label: t("compose.takeBack"), icon: "undo" as const, run: () => app.takeBack(key) }] : []),
 		{ label: t("compose.continue"), icon: "next", separated: true, disabled: writing, run: () => (timeline.lastReply ? timeline.act("continue") : void send("")) },
 		{ label: t("compose.regenerate"), icon: "refresh", disabled: writing || !timeline.lastReply, run: () => timeline.act("regenerate") },
+		...more,
 		...(scripts.length ? [{ label: t("library.user_script"), icon: "code" as const, separated: true, disabled: writing || runner.running, items: scripts.map(s => ({ label: s.name, run: () => void runner.run(s.code) })) }] : []),
 		...(pickMany ? [{ label: t("story.pickMany"), icon: "checks" as const, separated: true, disabled: writing || !timeline.events.length, run: pickMany }] : []),
 		{ label: t("story.addCastMore"), icon: "characters", separated: true, run: () => (adding = true) },

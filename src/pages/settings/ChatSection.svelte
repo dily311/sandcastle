@@ -21,7 +21,7 @@
 		// The page goes to its top first.
 		if (item === MEMORY && memory) void tick().then(() => memory?.firstElementChild?.scrollIntoView?.({ block: "start" }));
 	});
-	const writing = ["ghostwrite", "continueReply", "regenerateReply", "aside", "agent", "cards", "variables", "bgm"] as const;
+	const writing = ["ghostwrite", "continueReply", "regenerateReply", "aside", "agent", "cards", "variables", "bgm", "gameScene", "stageDirection"] as const;
 	const remembering = ["memoryQuery", "recall", "notes", "memoryExtract", "memoryCompress", "chapterSummary"] as const;
 	const narrators = ["author", "speakers", "narratorOmniscient", "narratorLimited", "narratorObserver", "narratorFirstPerson"] as const;
 </script>

@@ -2,14 +2,9 @@
 	import type { StoryRecordV1_Serialize as Story } from "$/lib/bindings";
 	import { t, type TextKey } from "$/i18n/index.svelte";
 	import IconButton from "$/ui/IconButton.svelte";
-	import Menu from "$/ui/Menu.svelte";
-	import { templates } from "./game.svelte";
-	import { isDaily } from "./people";
 	import NavButtons from "./NavButtons.svelte";
 	import StatusButton from "./StatusButton.svelte";
 	import { useApp } from "./state.svelte";
-	import LazyPart from "./LazyPart.svelte";
-	import { lazy } from "./lazyLoad.svelte";
 	import { parentOf, type Side } from "./router.svelte";
 
 	interface Props {
@@ -20,8 +15,6 @@
 		last: boolean;
 		toggle: (side: Side) => void;
 	}
-	const settings = lazy(() => import("$/pages/game/GameSettings.svelte"));
-	let setting = $state(false);
 	let { story, leftOpen, rightOpen, last, toggle }: Props = $props();
 	const app = useApp();
 	const { router, layout } = app;
@@ -45,16 +38,10 @@
 	<!-- Hidden where the chapter, the sidebar, or the settings section already shows the name. -->
 	<h1 data-tauri-drag-region><span data-tauri-drag-region class:sr-only={story || !layout.narrow || inside}>{title}</span></h1>
 	{#if story}
-		{#if app.playable && !isDaily(story) && !app.agents.has(story.id)}
-			{@const plays = app.plays(story.id)}
-			{#if plays}<Menu icon="grid" label={t("game.template")} items={[...templates.map(name => ({ label: t(`game.${name}`), checked: app.game.templateOf(story.id) === name, run: () => app.game.pick(story.id, name) })), { label: t("game.settings"), icon: "settings", separated: true, run: () => void (setting = true) }]} />{/if}
-			<IconButton icon={plays ? "stories" : "game"} label={t(plays ? "game.toStory" : "game.toGame")} onclick={() => app.game.show(story.id, plays ? "story" : "game")} />
-		{/if}
 		{#if app.settings?.statusPlace === "top"}<StatusButton {story} />{/if}
 		<IconButton icon="right" label={t(rightOpen ? "side.rightClose" : "side.rightOpen")} aria-expanded={rightOpen} onclick={() => toggle("right")} />
 	{/if}
 </header>
-{#if setting && story}<LazyPart of={settings} props={{ story, onclose: () => void (setting = false) }} dialog />{/if}
 
 <style>
 	header {

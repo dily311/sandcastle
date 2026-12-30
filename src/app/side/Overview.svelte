@@ -14,7 +14,10 @@
 	import AddCast from "../AddCast.svelte";
 	import DeleteStoryDialog from "../DeleteStoryDialog.svelte";
 	import { byName } from "../listing.svelte";
-	import { views } from "../people";
+	import { templates } from "../game.svelte";
+	import LazyPart from "../LazyPart.svelte";
+	import { lazy } from "../lazyLoad.svelte";
+	import { isDaily, views } from "../people";
 	import { useApp } from "../state.svelte";
 	import ClockDialog from "./ClockDialog.svelte";
 	import Chips from "./Chips.svelte";
@@ -41,6 +44,16 @@
 	let naming = $state(false);
 	let setting = $state(false);
 	let arranging = $state(false);
+	let gaming = $state(false);
+	const gameSettings = lazy(() => import("$/pages/game/GameSettings.svelte"));
+	/** The same story, as text or as one of the games. */
+	function show(name: string) {
+		const template = templates.find(x => x === name);
+		if (template) app.game.pick(story.id, template);
+		app.game.show(story.id, template ? "game" : "story");
+		app.agents.delete(story.id);
+		app.router.closeDrawer();
+	}
 	/** The character a new regex is for. */
 	let adding = $state<string | null>(null);
 
@@ -136,6 +149,15 @@
 			<span aria-hidden="true">{t("side.storySettings")}</span>
 			<div class="control"><button type="button" class="wide sc-pick" aria-label={t("side.storySettings")} onclick={() => (arranging = true)}><span>{t("side.manage")}</span><Icon name="forward" small /></button></div>
 		</div>
+		{#if app.playable && !isDaily(story)}
+			<div class="row">
+				<span aria-hidden="true">{t("game.view")}</span>
+				<div class="control">
+					<Picker label={t("game.view")} value={app.plays(story.id) ? app.game.templateOf(story.id) : "story"} options={(["story", ...templates] as const).map(name => ({ value: name, label: t(`game.${name}`) }))} onchange={show} />
+					<IconButton icon="settings" label={t("game.settings")} onclick={() => (gaming = true)} />
+				</div>
+			</div>
+		{/if}
 		{#if policy?.enabled && policy.failing}<p class="note" role="alert">{t("life.failing")}</p><Button onclick={() => letWrite(true)}>{t("life.retry")}</Button>{/if}
 	</section>
 	<hr />
@@ -230,6 +252,7 @@
 		</div>
 	</Dialog>
 {/if}
+{#if gaming}<LazyPart of={gameSettings} props={{ story, onclose: () => void (gaming = false) }} dialog />{/if}
 {#if setting}<ClockDialog {story} onclose={() => (setting = false)} />{/if}
 {#if naming && choice}
 	<Dialog title={t("providers.addModel")} onclose={() => (naming = false)}>

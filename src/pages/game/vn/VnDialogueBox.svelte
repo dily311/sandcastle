@@ -4,6 +4,7 @@
 	import { bgmConfigOf } from "$/app/music";
 	import { lookOf } from "$/app/people";
 	import { lookStyle } from "$/app/side/look";
+	import Status from "$/app/side/Status.svelte";
 	import { useApp } from "$/app/state.svelte";
 	import { t } from "$/i18n/index.svelte";
 	import Composer from "$/pages/story/Composer.svelte";
@@ -15,16 +16,26 @@
 	import Icon from "$/ui/Icon.svelte";
 	import IconButton from "$/ui/IconButton.svelte";
 	import { hueOf } from "$/ui/seed";
+	import Menu, { type MenuItem } from "$/ui/Menu.svelte";
+	import DirectionDialog from "../convert/DirectionDialog.svelte";
+	import GiftDialog from "../GiftDialog.svelte";
+	import PlacesDialog from "../map/PlacesDialog.svelte";
 	import type { Player } from "../player.svelte";
+	import { createProgress } from "../progress.svelte";
 	import { createTyping } from "./typing.svelte";
 	import VnBacklog from "./VnBacklog.svelte";
 
 	/** The words of the moment. A press goes on, and at the end of the story the person answers here. */
-	let { story, timeline, player }: { story: Story; timeline: Timeline; player: Player } = $props();
+	let { story, timeline, player, more = [] }: { story: Story; timeline: Timeline; player: Player; /** What else can be done on this stage. */ more?: MenuItem[] } = $props();
 	const app = useApp();
 	const LINES = 3;
 	let target = $state<string | null>(null);
 	let log = $state(false);
+	let doing = $state<"gift" | "places" | "direct" | null>(null);
+	const acts = $derived<MenuItem[]>([
+		{ label: t("game.gift"), icon: "bag", separated: true, disabled: timeline.writing, run: () => (doing = "gift") },
+		{ label: t("game.move"), icon: "map", disabled: timeline.writing, run: () => (doing = "places") },
+	]);
 	let auto = $state(false);
 	let measure = $state<HTMLElement>();
 	const beat = $derived(player.beat);
@@ -34,6 +45,12 @@
 	const playback = $derived(`${story.id}:vn:${player.event?.seq}:${beat?.at}`);
 	const here = $derived([app.person(story.personaId), ...app.hereOf(story.id).map(id => app.person(id))].flatMap(p => p?.name ?? []));
 	const open = $derived(player.atEnd && typing.done);
+	const progress = createProgress(app, () => story);
+	/** Told with the last words of the entry that came to it. The story may still go on. */
+	const ending = $derived.by(() => {
+		const reached = player.settled && player.lastBeat && typing.done && progress.now.endings.find(e => e.seq === player.event?.seq);
+		return reached ? player.game.endings.find(e => e.id === reached.id)?.title || t("game.endingUntitled") : null;
+	});
 
 	const say = () => beat?.text && app.speech.say(playback, beat.text, beat.voice?.personId ?? null, { storyId: story.id, channel: "scene" });
 	$effect(() => {
@@ -85,6 +102,7 @@
 			<IconButton icon={auto ? "pause" : "play"} label={t("game.auto")} aria-pressed={auto} disabled={player.atEnd} onclick={() => (auto = !auto)} />
 			<IconButton icon="next" label={t("game.skip")} disabled={player.atEnd} onclick={() => ((auto = false), player.toEnd())} />
 			<IconButton icon="list" label={t("game.log")} onclick={() => (log = true)} />
+			<Menu label={t("game.more")} items={[{ label: t("game.direct"), icon: "edit", disabled: !player.settled || !player.mark || !!player.talk || timeline.writing, run: () => (doing = "direct") }, ...more]} />
 		</span>
 	</div>
 	<p class="words measure" aria-hidden="true" bind:this={measure} {@attach measured}></p>
@@ -102,6 +120,8 @@
 	{#if player.waiting}<p class="waiting" role="status">{t("story.writing")}</p>{/if}
 	<Unsettled {timeline} writer={player.writer} />
 	{#if reply}{#key reply.rev}<Swipes storyId={story.id} event={reply} onselect={i => timeline.swipe(reply, i)} />{/key}{/if}
+	{#if ending}<p class="ending" role="status">{t("game.endingReached", { name: ending })}</p>{/if}
+	{#if open && app.settings?.statusPlace === "inline"}<Status {story} inline />{/if}
 	</div>
 	{#if open || timeline.writing}
 		{#if open && player.choices.length}
@@ -109,9 +129,12 @@
 		{/if}
 		{#if app.music.current || app.music.statusKind !== "idle" || bgmConfigOf(story).enabled}<MusicMiniPlayer storyId={story.id} />{/if}
 		<p class="here">{t("game.here", { names: here.join(", ") })}</p>
-		<Composer {story} {timeline} send={(text, attachments, literal) => player.send(text, attachments, literal, target)} bind:target />
+		<Composer {story} {timeline} more={acts} send={(text, attachments, literal) => player.send(text, attachments, literal, target)} bind:target />
 	{/if}
 </section>
+{#if doing === "gift"}<GiftDialog {story} {timeline} {player} onclose={() => (doing = null)} />
+{:else if doing === "places"}<PlacesDialog {story} {timeline} {player} onclose={() => (doing = null)} />
+{:else if doing === "direct"}<DirectionDialog {story} {timeline} {player} onclose={() => (doing = null)} />{/if}
 {#if log}<VnBacklog {story} {timeline} {player} onclose={() => (log = false)} />{/if}
 
 <style>
@@ -192,6 +215,14 @@
 		margin: 0;
 		color: var(--color-text-soft);
 		font: var(--text-caption);
+	}
+	.ending {
+		margin: 0;
+		padding: var(--space-8) var(--space-12);
+		border-radius: var(--radius-control);
+		background-color: var(--color-accent-soft);
+		font: var(--text-body-strong);
+		text-align: center;
 	}
 	.choices {
 		display: flex;

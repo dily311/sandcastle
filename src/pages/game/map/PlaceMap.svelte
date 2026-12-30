@@ -9,7 +9,6 @@
 	import Face from "$/ui/Face.svelte";
 	import Picture from "$/ui/Picture.svelte";
 	import Backdrop from "../Backdrop.svelte";
-	import GameHud from "../GameHud.svelte";
 	import type { Player } from "../player.svelte";
 	import { createPlaces, type Spot } from "./places.svelte";
 
@@ -38,8 +37,8 @@
 
 <div class="map" data-staged data-part="game">
 	<Backdrop {story} sha256={player.backdrop} />
-	<GameHud {story} {player}><Button onclick={onmeet}>{t("game.toTalk")}</Button></GameHud>
 	<div class="places">
+		<div class="end"><Button onclick={onmeet}>{t("game.toTalk")}</Button></div>
 		{#if places.spots.length}
 			<ul aria-label={t("game.places")}>
 				{#each places.spots as one (one.name)}
@@ -88,8 +87,12 @@
 		width: min(100%, var(--width-page));
 		min-height: 0;
 		margin: 0 auto;
-		padding: calc(var(--height-bar) + var(--safe-top) + var(--space-64)) var(--space-page) calc(var(--space-16) + var(--safe-bottom));
+		padding: calc(var(--height-bar) + var(--safe-top) + var(--space-8)) var(--space-page) calc(var(--space-16) + var(--safe-bottom));
 		overflow-y: auto;
+	}
+	.end {
+		display: flex;
+		justify-content: flex-end;
 	}
 	ul {
 		display: grid;

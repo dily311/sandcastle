@@ -3,10 +3,8 @@
 	import { useApp } from "$/app/state.svelte";
 	import type { Timeline } from "$/pages/story/timeline.svelte";
 	import { t } from "$/i18n/index.svelte";
-	import Button from "$/ui/Button.svelte";
 	import Picture from "$/ui/Picture.svelte";
 	import Backdrop from "../Backdrop.svelte";
-	import GameHud from "../GameHud.svelte";
 	import type { Player } from "../player.svelte";
 	import { faceOf, type StageCharacter } from "./direction";
 	import VnDialogueBox from "./VnDialogueBox.svelte";
@@ -37,8 +35,7 @@
 			{#each figures as one (one.personId)}<div class="figure {one.position}" class:quiet={player.beat?.voice?.personId !== one.personId}>{#key one.sha}<Picture sha256={one.sha} />{/key}</div>{/each}
 		</div>
 	{/if}
-	<GameHud {story} {player}>{#if onleave}<Button onclick={onleave}>{t("game.toMap")}</Button>{/if}</GameHud>
-	<VnDialogueBox {story} {timeline} {player} />
+	<VnDialogueBox {story} {timeline} {player} more={onleave ? [{ label: t("game.toMap"), icon: "map", run: onleave }] : []} />
 </div>
 
 <style>
