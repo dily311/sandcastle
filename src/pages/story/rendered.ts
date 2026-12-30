@@ -60,3 +60,33 @@ export function stickersOf(pack: { dataJson: string }): Sticker[] {
 export const choicesOf = (nodes: Node[]): string[] => nodes.flatMap(n => (n.kind === "choice" ? [n.text] : choicesOf(n.children)));
 /** Which choice the next words of the person were, if they were one. */
 export const chosenOf = (nodes: Node[], answer: string | null) => choicesOf(nodes).find(c => c.trim() === answer?.trim()) ?? null;
+
+export interface Table {
+	head: string[] | null;
+	rows: string[][];
+	/** One for each column. */
+	align: ("start" | "center" | "end")[];
+	/** What stood beside the rows. */
+	rest: string;
+}
+const cellsOf = (line: string) =>
+	line
+		.trim()
+		.replace(/^\||(?<!\\)\|$/g, "")
+		.split(/(?<!\\)\|/)
+		.map(cell => cell.trim().replaceAll("\\|", "|"));
+/** Reads rows written with `|`. The first is the head when a line of dashes follows it. */
+export function tableOf(text: string): Table | null {
+	const lines = text.split("\n").filter(line => line.trim());
+	const inside = lines.filter(line => line.includes("|"));
+	const ruled = inside.findIndex(line => /^[\s|:-]+$/.test(line) && line.includes("-"));
+	const rows = inside.filter(line => !(/^[\s|:-]+$/.test(line) && line.includes("-"))).map(cellsOf);
+	if (!rows.length) return null;
+	const width = Math.max(...rows.map(row => row.length));
+	const rule = ruled < 0 ? [] : cellsOf(inside[ruled]);
+	const align = Array.from({ length: width }, (_, i) => (/^:.*:$/.test(rule[i] ?? "") ? "center" : (rule[i] ?? "").endsWith(":") ? "end" : "start") as Table["align"][number]);
+	const full = rows.map(row => [...row, ...Array<string>(width - row.length).fill("")]);
+	return { head: ruled === 1 ? full[0] : null, rows: ruled === 1 ? full.slice(1) : full, align, rest: lines.filter(line => !line.includes("|")).join("\n") };
+}
+/** How many columns there may be. */
+export const columnsOf = (columns: string | undefined) => Math.min(4, Math.max(1, Math.round(Number(columns)) || 2));

@@ -376,3 +376,54 @@
   box-shadow: none;
   opacity: 1;
 }
+[data-theme='pixel-dusk'][data-theme] [data-part='card-title'] {
+  color: var(--color-text);
+  font-family: var(--font-label);
+}
+[data-theme='pixel-dusk'][data-theme] [data-part='card'] > [data-part='card-title'] {
+  margin: calc(-1 * var(--space-12)) calc(-1 * var(--space-16)) 0;
+  padding: var(--space-4) var(--space-10);
+  background: var(--color-text);
+  color: var(--color-main);
+}
+[data-theme='pixel-dusk'][data-theme] [data-part='card-progress'] {
+  height: 14px;
+  border: 0;
+  -webkit-mask: repeating-linear-gradient(90deg, #000000 0 10px, #ffffff00 10px 12px);
+  mask: repeating-linear-gradient(90deg, #000000 0 10px, #ffffff00 10px 12px);
+}
+[data-theme='pixel-dusk'][data-theme] [data-part='card-stat'] {
+  border: 2px solid var(--color-line-strong);
+  border-radius: 0px;
+  background: var(--color-sunken);
+  box-shadow: inset 0 -4px 0 var(--tone, var(--color-line));
+  font-family: var(--font-label);
+}
+[data-theme='pixel-dusk'][data-theme] [data-part='card-stat-label'] {
+  font-family: var(--font-label);
+}
+[data-theme='pixel-dusk'][data-theme] [data-part='card-stat-value'] {
+  font-family: var(--font-label);
+}
+[data-theme='pixel-dusk'][data-theme] [data-part='card-table'] table {
+  border: 2px solid var(--color-line-strong);
+}
+[data-theme='pixel-dusk'][data-theme] [data-part='card-table'] th,
+[data-theme='pixel-dusk'][data-theme] [data-part='card-table'] td {
+  border: 2px solid var(--color-line);
+}
+[data-theme='pixel-dusk'][data-theme] [data-part='card-table'] th {
+  background: var(--color-sunken);
+  color: var(--color-text);
+  font-family: var(--font-label);
+}
+[data-theme='pixel-dusk'][data-theme] [data-part='card-fold'] {
+  padding: 0 var(--space-10);
+  border: 2px dashed var(--color-line-strong);
+}
+[data-theme='pixel-dusk'][data-theme] [data-part='card-button'] {
+  border: 2px solid var(--color-line-strong);
+  border-radius: 0px;
+  box-shadow: 0 3px 0 var(--color-line-strong);
+  font-family: var(--font-label);
+}

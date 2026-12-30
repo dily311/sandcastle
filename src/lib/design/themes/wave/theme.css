@@ -463,3 +463,44 @@
   border-color: var(--color-gold);
   opacity: 1;
 }
+[data-theme^='wave'][data-theme] [data-part='card-bar'] {
+  position: relative;
+  padding-bottom: 4px;
+}
+[data-theme^='wave'][data-theme] [data-part='card-bar']::after {
+  content: '';
+  position: absolute;
+  bottom: 0;
+  left: calc(var(--share) * (100% - 14px));
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: var(--color-main);
+  box-shadow: 0 0 0 3px var(--tone, var(--color-accent));
+}
+[data-theme^='wave'][data-theme] [data-part='card-progress'] {
+  height: 4px;
+  border: 0;
+  margin-block: 1px;
+}
+[data-theme^='wave'][data-theme] [data-part='card-stat'] {
+  border-radius: 0px;
+  background: none;
+  border-left: 3px solid var(--tone, var(--color-line-strong));
+  padding-block: 0;
+}
+[data-theme^='wave'][data-theme] [data-part='card-table'] th,
+[data-theme^='wave'][data-theme] [data-part='card-table'] td {
+  border-bottom: 1px solid var(--color-line);
+}
+[data-theme^='wave'][data-theme] [data-part='card-table'] th {
+  color: var(--color-text);
+}
+[data-theme^='wave'][data-theme] [data-part='card-button'] {
+  border-radius: var(--radius-round);
+  box-shadow: none;
+}
+[data-theme^='wave'][data-theme] [data-part='card'] > [data-part='card-title'] {
+  padding-bottom: var(--space-6);
+  border-bottom: 1px solid var(--color-line);
+}

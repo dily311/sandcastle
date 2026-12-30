@@ -140,12 +140,12 @@ async fn a_preset_turns_instructions_off_but_no_feature_on() {
     .await;
     let quiet = sent(&env, "s").await;
     assert!(!quiet.contains("Current story state") && !quiet.contains("You are the author"));
-    assert!(!quiet.contains("can appear as cards"));
+    assert!(!quiet.contains("can hold a small screen"));
     assert!(sent(&env, &other).await.contains("Current story state"));
 
     cards_on(&env, true);
-    assert!(sent(&env, "s").await.contains("can appear as cards"));
-    assert!(!sent(&env, &other).await.contains("can appear as cards"));
+    assert!(sent(&env, "s").await.contains("can hold a small screen"));
+    assert!(!sent(&env, &other).await.contains("can hold a small screen"));
     env.close().await;
 }
 

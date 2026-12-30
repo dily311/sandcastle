@@ -1012,3 +1012,75 @@
 [data-theme='terminal'][data-theme] [data-part='card-choice'][data-chosen]:disabled::after {
   color: var(--color-accent);
 }
+[data-theme='terminal'][data-theme] [data-part='card-title'] {
+  color: var(--color-accent);
+  font-family: var(--font-small);
+}
+[data-theme='terminal'][data-theme] [data-part='card'] > [data-part='card-title']::before {
+  content: '── ' / '';
+}
+[data-theme='terminal'][data-theme] [data-part='card'] > [data-part='card-title']::after {
+  content: ' ──' / '';
+}
+[data-theme='terminal'][data-theme] [data-part='card-progress'] {
+  height: 12px;
+  border: 0;
+  background: repeating-linear-gradient(90deg, var(--color-line-strong) 0 1px, #ffffff00 1px 8px);
+  -webkit-mask: repeating-linear-gradient(90deg, #000000 0 6px, #ffffff00 6px 8px);
+  mask: repeating-linear-gradient(90deg, #000000 0 6px, #ffffff00 6px 8px);
+}
+[data-theme='terminal'][data-theme] [data-part='card-stat'] {
+  flex-flow: row wrap;
+  align-items: baseline;
+  padding: 0;
+  border-radius: 0px;
+  background: none;
+  font-family: var(--font-small);
+}
+[data-theme='terminal'][data-theme] [data-part='card-stat-label'] {
+  display: flex;
+  flex: 1;
+  align-items: baseline;
+  gap: 8px;
+  font-family: var(--font-small);
+}
+[data-theme='terminal'][data-theme] [data-part='card-stat-label']::after {
+  content: '';
+  flex: 1;
+  margin-right: 8px;
+  border-bottom: 1px dotted var(--color-line-strong);
+}
+[data-theme='terminal'][data-theme] [data-part='card-stat-value'] {
+  color: var(--tone, var(--color-accent));
+  font: inherit;
+}
+[data-theme='terminal'][data-theme] [data-part='card-stat-note'] {
+  flex: 0 0 100%;
+}
+[data-theme='terminal'][data-theme] [data-part='card-stat'][data-tone='gray'] {
+  --tone: var(--color-accent);
+}
+[data-theme='terminal'][data-theme] [data-part='card-table'] table {
+  border-block: 1px solid var(--color-line-strong);
+  font-family: var(--font-small);
+}
+[data-theme='terminal'][data-theme] [data-part='card-table'] th,
+[data-theme='terminal'][data-theme] [data-part='card-table'] td {
+  border-bottom: 1px dashed var(--color-line-strong);
+}
+[data-theme='terminal'][data-theme] [data-part='card-table'] th {
+  color: var(--color-accent);
+  font-family: var(--font-small);
+  text-transform: uppercase;
+}
+[data-theme='terminal'][data-theme] [data-part='card-fold'] {
+  border-left: 1px dashed var(--color-line-strong);
+  padding-left: 8px;
+}
+[data-theme='terminal'][data-theme] [data-part='card-button'] {
+  border: 1px solid var(--tone, var(--color-line-strong));
+  border-radius: 0px;
+  box-shadow: none;
+  --press-rest: #ffffff00;
+  font-family: var(--font-ui);
+}

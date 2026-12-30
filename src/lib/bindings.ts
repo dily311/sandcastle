@@ -986,18 +986,30 @@ export type CancelOutcomeV1_Serialize = { outcome: "cancelled"; task: TaskRecord
 export type CardNodeKindV1 = 
 /**  `text` is Markdown. Everything outside a card is one of these too. */
 "markdown" | 
-/**  `tone`. */
+/**  A card. `tone`, `title`. */
 "box" | 
+/**  Parts below one another, or beside one another when `direction` is `row`. `align`, `gap`. */
+"stack" | 
 /**  `align`. */
 "row" | 
+/**  Parts in `columns`, from 1 to 4. */
+"grid" | 
 /**  `bold`, `italic`, `muted`, `size`, `align`. */
 "text" | 
-/**  `label` names an image of the character. `alt`. */
+/**  `label` names an image of `personId`, or else of the one who speaks. `alt`, `caption`. */
 "image" | 
 /**  `tone`. */
 "badge" | 
 /**  `value`, `max`, `label`, `tone`. The numbers are checked. */
-"bar" | "divider" | 
+"gauge" | 
+/**  One value and its name. `label`, `value`, `note`, `tone`. */
+"stat" | 
+/**  Its `children` are Markdown with rows written with `|`. `title`. */
+"table" | 
+/**  Opens when pressed. `title`, `open`. */
+"fold" | "divider" | 
+/**  Pressing it sends `text`, like a choice, but it stays. `tone`. */
+"button" | 
 /**  Pressing it sends `text`. */
 "choice" | 
 /**  What one person says, in `children`. `personId`, `name`, and `mood`, which may name an image of them. */
@@ -6421,7 +6433,7 @@ export type UtilityPromptsV1_Deserialize = {
 	stickers?: string,
 	/**  `{{variables}}` becomes the readable variables with their rules and values. */
 	variables?: string,
-	/**  `{{cards}}` becomes the tags in effect. Used while story cards are on. */
+	/**  `{{cards}}` becomes the tags the person made, and `{{images}}` the pictures of the characters. Used while story cards are on. */
 	cards?: string,
 	/**  Told when no narrator is chosen. */
 	author?: string,
@@ -6475,7 +6487,7 @@ export type UtilityPromptsV1_Serialize = {
 	stickers: string,
 	/**  `{{variables}}` becomes the readable variables with their rules and values. */
 	variables: string,
-	/**  `{{cards}}` becomes the tags in effect. Used while story cards are on. */
+	/**  `{{cards}}` becomes the tags the person made, and `{{images}}` the pictures of the characters. Used while story cards are on. */
 	cards: string,
 	/**  Told when no narrator is chosen. */
 	author: string,

@@ -216,3 +216,59 @@
   color: var(--color-main);
   opacity: 1;
 }
+[data-theme='swiss'][data-theme] [data-part='card'] > [data-part='card-title'] {
+  font: var(--text-section);
+  font-weight: var(--weight-strong);
+}
+[data-theme='swiss'][data-theme] [data-part='card-bar'] {
+  grid-template-columns: 1fr;
+  gap: 0;
+}
+[data-theme='swiss'][data-theme] [data-part='card-bar-label'] {
+  font-weight: var(--weight-strong);
+}
+[data-theme='swiss'][data-theme] [data-part='card-bar-value'] {
+  font: var(--text-page);
+  font-variant-numeric: tabular-nums;
+}
+[data-theme='swiss'][data-theme] [data-part='card-progress'] {
+  height: 4px;
+  border: 0;
+  background: var(--color-line);
+}
+[data-theme='swiss'][data-theme] [data-part='card-stat'] {
+  padding: var(--space-6) 0 0;
+  border-top: 2px solid var(--tone, var(--color-text));
+  border-radius: 0px;
+  background: none;
+}
+[data-theme='swiss'][data-theme] [data-part='card-stat'][data-tone='gray'] {
+  --tone: var(--color-text);
+}
+[data-theme='swiss'][data-theme] [data-part='card-stat-value'] {
+  font: var(--text-page);
+  font-variant-numeric: tabular-nums;
+}
+[data-theme='swiss'][data-theme] [data-part='card-table'] table {
+  border-top: 2px solid var(--color-text);
+  border-bottom: 1px solid var(--color-text);
+}
+[data-theme='swiss'][data-theme] [data-part='card-table'] th,
+[data-theme='swiss'][data-theme] [data-part='card-table'] td {
+  padding-inline: 0 var(--space-12);
+}
+[data-theme='swiss'][data-theme] [data-part='card-table'] th {
+  color: var(--color-text);
+  font-weight: var(--weight-strong);
+}
+[data-theme='swiss'][data-theme] [data-part='card-fold'] {
+  border-block: 1px solid var(--color-text);
+}
+[data-theme='swiss'][data-theme] [data-part='card-button'] {
+  border: 0;
+  border-radius: 0px;
+  box-shadow: none;
+  --press-rest: var(--color-text);
+  --press-ink: var(--color-main);
+  color: var(--color-main);
+}

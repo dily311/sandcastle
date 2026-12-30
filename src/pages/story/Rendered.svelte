@@ -10,15 +10,15 @@
 	import Icon from "$/ui/Icon.svelte";
 	import Markdown from "$/ui/Markdown.svelte";
 	import Picture from "$/ui/Picture.svelte";
-	import { chosenOf, isPage, pageOf, partsOf, stickersOf, toneOf, type Transfer } from "./rendered";
+	import { chosenOf, columnsOf, isPage, pageOf, partsOf, stickersOf, tableOf, toneOf, type Transfer } from "./rendered";
 
 	/** The parts of an entry: text, story cards, and choices. What the model wrote never becomes a style or an address. */
 	let { nodes, actorId = null, answer = null, onchoose = null, money = null }: { nodes: Node[]; actorId?: string | null; answer?: string | null; onchoose?: ((text: string) => void) | null; money?: { outcome: (transfer: Transfer) => Transfer["status"]; reply?: (transfer: Transfer, status: "accepted" | "returned") => void } | null } = $props();
 	const app = useApp();
 	/** Once one was taken, the others are gone. */
 	const chosen = $derived(onchoose ? null : chosenOf(nodes, answer));
-	const pictureOf = (label: string | undefined) => {
-		const person = app.person(actorId);
+	const pictureOf = ({ personId, label }: Node["props"]) => {
+		const person = app.person(personId ?? actorId);
 		return person && assetsOf(person).expressions.find(e => e.label.toLowerCase() === label?.toLowerCase())?.blobSha256;
 	};
 	/** The picture of someone in this mood, when there is one. */
@@ -26,8 +26,9 @@
 	const stickerOf = ({ pack, label }: { pack: string; label: string }) => app.library.all("sticker_pack").filter(p => p.name === pack).flatMap(stickersOf).find(s => s.label === label)?.blobSha256;
 	const share = (props: Node["props"]) => {
 		const [value, max] = [Number(props.value), Number(props.max || 100)];
-		return max > 0 ? Math.min(100, Math.max(0, (value / max) * 100)) : 0;
+		return max > 0 ? Math.min(1, Math.max(0, value / max)) : 0;
 	};
+	const on = (props: Node["props"], name: string) => name in props && props[name] !== "false";
 </script>
 
 {#snippet draw(nodes: Node[])}
@@ -59,22 +60,44 @@
 			{/if}
 		{:else if kind === "box"}
 			{@const tone = toneOf(props.tone)}
-			<div class="box {tone}" data-part="card" data-tone={tone}>{@render draw(children)}</div>
-		{:else if kind === "row"}
-			<div class="row" data-part="card-row" class:center={props.align === "center"} class:end={props.align === "end"}>{@render draw(children)}</div>
+			<div class="box {tone}" data-part="card" data-tone={tone}>{#if props.title}<b class="title" data-part="card-title">{props.title}</b>{/if}{@render draw(children)}</div>
+		{:else if kind === "grid"}
+			<div class="grid" data-part="card-grid" data-columns={columnsOf(props.columns)}>{@render draw(children)}</div>
+		{:else if kind === "stack" && props.direction !== "row"}
+			<div class="stack" data-part="card-stack" class:center={props.align === "center"} class:end={props.align === "end"} class:tight={props.gap === "small"} class:wide={props.gap === "large"}>{@render draw(children)}</div>
+		{:else if kind === "row" || kind === "stack"}
+			<div class="row" data-part="card-row" class:start={props.align === "start"} class:center={props.align === "center"} class:end={props.align === "end"}>{@render draw(children)}</div>
 		{:else if kind === "text"}
-			<span class="words" data-part="card-text" class:bold={"bold" in props && props.bold !== "false"} class:italic={"italic" in props && props.italic !== "false"} class:muted={"muted" in props && props.muted !== "false"} class:small={props.size === "small"} class:large={props.size === "large"} class:center={props.align === "center"} class:end={props.align === "end"}>{text}{@render draw(children)}</span>
+			<span class="words" data-part="card-text" class:bold={on(props, "bold")} class:italic={on(props, "italic")} class:muted={on(props, "muted")} class:small={props.size === "small"} class:large={props.size === "large"} class:center={props.align === "center"} class:end={props.align === "end"}>{text}{@render draw(children)}</span>
 		{:else if kind === "image"}
-			{@const sha = pictureOf(props.label)}
-			{#if sha}<div class="picture" data-part="card-image"><Picture sha256={sha} /></div>{:else if props.alt}<span class="words muted" data-part="card-image">{props.alt}</span>{/if}
+			{@const sha = pictureOf(props)}
+			{#if sha}<figure class="picture" data-part="card-image"><Picture sha256={sha} />{#if props.caption}<figcaption data-part="card-caption">{props.caption}</figcaption>{/if}</figure>{:else if props.alt}<span class="words muted" data-part="card-image">{props.alt}</span>{/if}
 		{:else if kind === "badge"}
 			{#if text}
 				{@const tone = toneOf(props.tone)}
 				<span class="badge {tone}" data-part="card-badge" data-tone={tone}>{text}</span>
 			{/if}
-		{:else if kind === "bar"}
+		{:else if kind === "gauge"}
 			{@const tone = toneOf(props.tone)}
-			<div class="bar {tone}" data-part="card-bar" data-tone={tone}><span>{props.label}</span><span>{props.value} / {props.max || 100}</span><progress data-part="card-progress" max="100" value={share(props)} aria-label={props.label}></progress></div>
+			<div class="gauge {tone}" data-part="card-bar" data-tone={tone} style:--share={share(props)}><span data-part="card-bar-label">{props.label}</span><span data-part="card-bar-value">{props.value} / {props.max || 100}</span><progress data-part="card-progress" max="100" value={share(props) * 100} aria-label={props.label}></progress></div>
+		{:else if kind === "stat"}
+			{@const tone = toneOf(props.tone)}
+			<div class="stat {tone}" data-part="card-stat" data-tone={tone}><span data-part="card-stat-label">{props.label}</span><b data-part="card-stat-value">{props.value}</b>{#if props.note}<small data-part="card-stat-note">{props.note}</small>{/if}</div>
+		{:else if kind === "table"}
+			{@const table = tableOf(children.filter(one => one.kind === "markdown").map(one => one.text).join("\n"))}
+			{#if table}
+				{#if table.rest}<Markdown text={table.rest} />{/if}
+				<div class="table" data-part="card-table">
+					<table>
+						{#if props.title}<caption data-part="card-title">{props.title}</caption>{/if}
+						{#if table.head}<thead><tr>{#each table.head as cell, c (c)}<th scope="col" data-align={table.align[c]}>{cell}</th>{/each}</tr></thead>{/if}
+						<tbody>{#each table.rows as row, r (r)}<tr>{#each row as cell, c (c)}<td data-align={table.align[c]}><Markdown text={cell} /></td>{/each}</tr>{/each}</tbody>
+					</table>
+				</div>
+			{:else}{@render draw(children.filter(one => one.kind === "markdown"))}{/if}
+			{@render draw(children.filter(one => one.kind !== "markdown"))}
+		{:else if kind === "fold"}
+			<details data-part="card-fold" open={on(props, "open")}><summary data-part="card-title"><Icon name="forward" small /><span>{props.title || t("entry.unfold")}</span></summary><div class="stack">{@render draw(children)}</div></details>
 		{:else if kind === "divider"}
 			<hr data-part="card-divider" />
 		{:else if kind === "speech"}
@@ -84,6 +107,9 @@
 				{#if speaker}<Face person={mood ? { ...speaker, metaJson: JSON.stringify({ assets: { avatarBlobSha256: mood } }) } : speaker} size="2.25rem" />{/if}
 				<div><b>{props.name}{#if props.mood}<small>{props.mood}</small>{/if}</b>{@render draw(children)}</div>
 			</div>
+		{:else if kind === "button"}
+			{@const tone = toneOf(props.tone)}
+			<button type="button" class="button {tone} sc-press sc-edge" data-part="card-button" data-tone={tone} disabled={!onchoose} onclick={() => onchoose?.(text)}>{@render draw(children)}</button>
 		{:else if kind === "choice" && (onchoose || chosen === null || chosen === text)}
 			<button type="button" class="choice sc-press sc-edge" data-part="card-choice" data-chosen={chosen === text ? "" : undefined} class:chosen={chosen === text} disabled={!onchoose} onclick={() => onchoose?.(text)}>{#if children.length}{@render draw(children)}{:else}{text}{/if}</button>
 		{/if}
@@ -156,6 +182,143 @@
 		justify-content: space-between;
 		gap: var(--space-8);
 	}
+	.stack {
+		display: flex;
+		flex-direction: column;
+		gap: var(--space-8);
+		min-width: 0;
+	}
+	.stack.center {
+		align-items: center;
+		text-align: center;
+	}
+	.stack.end {
+		align-items: flex-end;
+		text-align: right;
+	}
+	.stack.tight {
+		gap: var(--space-2);
+	}
+	.stack.wide {
+		gap: var(--space-16);
+	}
+	.grid {
+		display: grid;
+		gap: var(--space-8) var(--space-12);
+	}
+	.grid > :global(*) {
+		min-width: 0;
+	}
+	[data-columns="2"] {
+		grid-template-columns: repeat(2, minmax(0, 1fr));
+	}
+	[data-columns="3"] {
+		grid-template-columns: repeat(3, minmax(0, 1fr));
+	}
+	[data-columns="4"] {
+		grid-template-columns: repeat(4, minmax(0, 1fr));
+	}
+	:global(:root[data-size="small"]) :is([data-columns="3"], [data-columns="4"]) {
+		grid-template-columns: repeat(2, minmax(0, 1fr));
+	}
+	.title {
+		font: var(--text-body-strong);
+	}
+	.stat {
+		display: flex;
+		flex-direction: column;
+		padding: var(--space-8) var(--space-10);
+		border-radius: var(--radius-control);
+		background: color-mix(in srgb, var(--tone, var(--color-selected)) 18%, var(--color-main));
+		overflow-wrap: anywhere;
+	}
+	.stat > span,
+	.stat > small {
+		color: var(--color-text-soft);
+		font: var(--text-caption);
+	}
+	.stat > b {
+		font: var(--text-section);
+	}
+	.table {
+		overflow-x: auto;
+	}
+	table {
+		width: 100%;
+		border-collapse: collapse;
+		font: var(--text-body);
+	}
+	caption {
+		padding-bottom: var(--space-6);
+		font: var(--text-body-strong);
+		text-align: start;
+	}
+	th,
+	td {
+		padding: var(--space-6) var(--space-8);
+		border-bottom: 1px solid var(--color-line);
+		text-align: start;
+		vertical-align: top;
+	}
+	th {
+		color: var(--color-text-soft);
+		font: var(--text-caption-medium);
+	}
+	[data-align="center"] {
+		text-align: center;
+	}
+	[data-align="end"] {
+		text-align: end;
+	}
+	tbody tr:last-child td {
+		border-bottom: 0;
+	}
+	summary {
+		display: flex;
+		align-items: center;
+		gap: var(--space-6);
+		min-height: var(--height-control);
+		font: var(--text-body-medium);
+		list-style: none;
+		cursor: pointer;
+	}
+	summary::-webkit-details-marker {
+		display: none;
+	}
+	summary :global(.icon) {
+		transition: rotate var(--motion-hover) var(--ease-in-out);
+	}
+	[open] > summary :global(.icon) {
+		rotate: 90deg;
+	}
+	details > div {
+		padding: var(--space-4) 0 var(--space-4) var(--space-20);
+	}
+	.button {
+		--press-rest: color-mix(in srgb, var(--tone, var(--color-selected)) 35%, var(--color-main));
+		align-self: flex-start;
+		min-height: var(--height-control);
+		padding: var(--space-4) var(--space-12);
+		border-radius: var(--radius-control);
+		font: var(--text-body-medium);
+	}
+	.button.gray {
+		--press-rest: var(--color-selected);
+	}
+	.button:disabled {
+		opacity: var(--opacity-disabled);
+	}
+	.picture {
+		margin: 0;
+	}
+	figcaption {
+		margin-top: var(--space-4);
+		color: var(--color-text-soft);
+		font: var(--text-caption);
+	}
+	.row.start {
+		justify-content: flex-start;
+	}
 	.row.center {
 		justify-content: center;
 	}
@@ -193,7 +356,7 @@
 		background: color-mix(in srgb, var(--tone, var(--color-scope-global)) 35%, var(--color-main));
 		font: var(--text-caption);
 	}
-	.bar {
+	.gauge {
 		display: grid;
 		grid-template-columns: 1fr auto;
 		gap: var(--space-4) var(--space-8);
@@ -215,7 +378,7 @@
 	progress::-webkit-progress-value {
 		background: var(--tone, var(--color-accent));
 	}
-	.bar.gray {
+	.gauge.gray {
 		--tone: var(--color-accent);
 	}
 	.picture :global(img) {

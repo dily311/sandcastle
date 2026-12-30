@@ -22,13 +22,24 @@ pub enum CardNodeKind {
     /// Markdown between or inside the parts.
     Markdown,
     Box,
+    Stack,
     Row,
+    /// Parts in columns.
+    Grid,
     Text,
     Image,
     Badge,
-    Bar,
+    Gauge,
+    /// One value and its name.
+    Stat,
+    /// Holds rows written with `|`.
+    Table,
+    /// Opens when pressed.
+    Fold,
     Divider,
-    /// Sends `text` as the reply when pressed.
+    /// Sends `text` as the reply when pressed, and stays.
+    Button,
+    /// Sends `text` as the reply when pressed. The others go.
     Choice,
     /// What one person says. The model never writes it as a tag.
     Speech,
@@ -36,17 +47,31 @@ pub enum CardNodeKind {
 impl CardNodeKind {
     fn primitive(name: &str) -> Option<(Self, &'static [&'static str])> {
         Some(match name {
-            "Box" => (Self::Box, &["tone"]),
+            "Box" => (Self::Box, &["tone", "title"]),
+            "Stack" => (Self::Stack, &["direction", "align", "gap"]),
             "Row" => (Self::Row, &["align"]),
+            "Grid" => (Self::Grid, &["columns"]),
             "Text" => (Self::Text, &["bold", "italic", "muted", "size", "align"]),
-            "Image" => (Self::Image, &["label", "alt"]),
+            "Image" => (Self::Image, &["person", "label", "alt", "caption"]),
             "Badge" => (Self::Badge, &["tone"]),
-            "Bar" => (Self::Bar, &["label", "value", "max", "tone"]),
+            "Gauge" | "Bar" => (Self::Gauge, &["label", "value", "max", "tone"]),
+            "Stat" => (Self::Stat, &["label", "value", "note", "tone"]),
+            "Table" => (Self::Table, &["title"]),
+            "Fold" => (Self::Fold, &["title", "open"]),
+            "Button" => (Self::Button, &["value", "tone"]),
             "Divider" => (Self::Divider, &[]),
             "Choice" => (Self::Choice, &["value"]),
             _ => return None,
         })
     }
+}
+/// Parts whose names no story card may take. A card may be called like one of the others, and then
+/// the card is meant.
+fn reserved(name: &str) -> bool {
+    matches!(
+        name,
+        "Box" | "Row" | "Text" | "Image" | "Badge" | "Bar" | "Divider" | "Choice"
+    )
 }
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CardNode {
@@ -157,7 +182,7 @@ pub fn parse_story_card(bytes: &[u8]) -> Result<StoryCard> {
     let valid = attributes
         && slots
         && valid_name(&card.tag)
-        && CardNodeKind::primitive(&card.tag).is_none()
+        && !reserved(&card.tag)
         && !card.template.trim().is_empty()
         && card.template.len() <= MAX_CARD_TEMPLATE_BYTES
         && card.template.matches("{{children}}").count() <= 1
@@ -532,7 +557,14 @@ impl Renderer<'_> {
                 continue;
             }
             self.left -= 1;
-            if let Some((kind, known)) = CardNodeKind::primitive(name) {
+            // A template is made of parts only.
+            let card = if slot.is_none() && !reserved(name) {
+                self.cards.iter().rev().find(|c| c.tag == name)
+            } else {
+                None
+            };
+            let part = CardNodeKind::primitive(name).filter(|_| card.is_none());
+            if let Some((kind, known)) = part {
                 let props: BTreeMap<_, _> = attributes
                     .iter()
                     .filter(|(k, _)| known.contains(&k.as_str()))
@@ -547,7 +579,7 @@ impl Renderer<'_> {
                     .collect();
                 let children = self.nodes(children, depth + 1, slot.as_deref_mut());
                 out.extend(primitive(kind, props, children));
-            } else if let Some(card) = self.cards.iter().rev().find(|c| c.tag == name) {
+            } else if let Some(card) = card {
                 let mut values: BTreeMap<_, _> = card
                     .attributes
                     .iter()
@@ -584,11 +616,12 @@ fn primitive(
     let shown = match kind {
         CardNodeKind::Divider => true,
         CardNodeKind::Image => props.contains_key("label"),
-        CardNodeKind::Bar => {
+        CardNodeKind::Stat => props.contains_key("value"),
+        CardNodeKind::Gauge => {
             number("value").is_some()
                 && (!props.contains_key("max") || number("max").is_some_and(|n| n > 0.0))
         }
-        CardNodeKind::Choice => {
+        CardNodeKind::Choice | CardNodeKind::Button => {
             text = props.get("value").cloned().unwrap_or_else(|| {
                 let label: Vec<_> = children
                     .iter()
@@ -655,7 +688,11 @@ fn plain_node(node: &Raw<'_>, labelled: bool) -> String {
             .find(|(k, _)| k == key)
             .map_or("", |(_, v)| v.trim())
     };
-    let Some((kind, _)) = CardNodeKind::primitive(name) else {
+    // A card that is called like a part has attributes of its own.
+    let part = CardNodeKind::primitive(name).filter(|(_, known)| {
+        reserved(name) || attributes.iter().all(|(k, _)| known.contains(&k.as_str()))
+    });
+    let Some((kind, _)) = part else {
         let inside = plain_nodes(children, labelled);
         let values = attributes.iter().filter(|(_, v)| !v.trim().is_empty());
         let head = if labelled {
@@ -676,14 +713,33 @@ fn plain_node(node: &Raw<'_>, labelled: bool) -> String {
     };
     match kind {
         // An offer is not something that happened.
-        CardNodeKind::Choice | CardNodeKind::Divider => String::new(),
-        CardNodeKind::Image => if get("alt").is_empty() {
-            get("label")
-        } else {
-            get("alt")
+        CardNodeKind::Choice | CardNodeKind::Button | CardNodeKind::Divider => String::new(),
+        CardNodeKind::Image => ["alt", "caption", "label"]
+            .map(get)
+            .into_iter()
+            .find(|words| !words.is_empty())
+            .unwrap_or_default()
+            .to_owned(),
+        CardNodeKind::Stat => {
+            let words = [get("label"), get("value"), get("note")];
+            words.join(" ").trim().to_owned() + "\n"
         }
-        .to_owned(),
-        CardNodeKind::Bar => {
+        CardNodeKind::Table => {
+            let inside = plain_nodes(children, labelled);
+            let rows = inside.lines().filter(|l| {
+                l.chars()
+                    .any(|c| !c.is_whitespace() && !matches!(c, '|' | '-' | ':'))
+            });
+            let cells = |row: &str| {
+                let cells: Vec<_> = row.split('|').map(str::trim).collect();
+                let cells = cells.into_iter().filter(|c| !c.is_empty());
+                cells.collect::<Vec<_>>().join(", ")
+            };
+            let title = Some(get("title").to_owned()).filter(|t| !t.is_empty());
+            let lines: Vec<_> = title.into_iter().chain(rows.map(cells)).collect();
+            lines.join("\n") + "\n"
+        }
+        CardNodeKind::Gauge => {
             let max = Some(get("max"))
                 .filter(|m| !m.is_empty())
                 .map(|m| format!("/{m}"))
@@ -692,7 +748,7 @@ fn plain_node(node: &Raw<'_>, labelled: bool) -> String {
                 .trim()
                 .to_owned()
         }
-        CardNodeKind::Row => {
+        CardNodeKind::Row | CardNodeKind::Grid => {
             let parts: Vec<_> = children.iter().map(|c| plain_node(c, labelled)).collect();
             parts
                 .iter()
@@ -702,8 +758,8 @@ fn plain_node(node: &Raw<'_>, labelled: bool) -> String {
                 .join(" ")
                 + "\n"
         }
-        CardNodeKind::Box => {
-            let inside = plain_nodes(children, labelled);
+        CardNodeKind::Box | CardNodeKind::Fold => {
+            let inside = format!("{}\n{}", get("title"), plain_nodes(children, labelled));
             let lines: Vec<_> = inside.lines().filter(|l| !l.trim().is_empty()).collect();
             lines.join("\n")
         }
@@ -868,7 +924,7 @@ mod card_tests {
     fn parts_check_their_values() {
         assert_eq!(
             render("<Bar label=\"체력\" value=\"30\" max=\"100\" />"),
-            "Bar label=체력 max=100 value=30[]"
+            "Gauge label=체력 max=100 value=30[]"
         );
         assert_eq!(
             render("<Bar value=\"many\" /><Bar value=\"1\" max=\"0\" /><Image /><Box></Box>"),
@@ -878,6 +934,38 @@ mod card_tests {
             render("<Choice>문을 연다</Choice><Choice value=\"뛴다\">도망</Choice>"),
             "Choice ->문을 연다[\"문을 연다\"] Choice value=뛴다 ->뛴다[\"도망\"]"
         );
+    }
+
+    #[test]
+    fn parts_make_a_screen() {
+        assert_eq!(
+            render("<Box title=\"상태\"><Grid columns=\"2\"><Stat label=\"레벨\" value=\"3\"/><Gauge label=\"체력\" value=\"5\" max=\"9\"/><Stat label=\"없음\"/></Grid></Box>"),
+            "Box title=상태[Grid columns=2[Stat label=레벨 value=3[] Gauge label=체력 max=9 value=5[]]]"
+        );
+        assert_eq!(
+            render("<Table>\n| 물건 | 값 |\n|---|---|\n| 빵 | 3 |\n</Table>"),
+            "Table[\"| 물건 | 값 |\\n|---|---|\\n| 빵 | 3 |\"]"
+        );
+        assert_eq!(
+            render("<Fold title=\"뒷면\">이름</Fold><Button value=\"빵을 산다\">산다</Button><Stack style=\"x\" direction=\"row\">가</Stack>"),
+            "Fold title=뒷면[\"이름\"] Button value=빵을 산다 ->빵을 산다[\"산다\"] Stack direction=row[\"가\"]"
+        );
+        let body = "<Box title=\"가게\"><Grid><Stat label=\"소지금\" value=\"40\"/><Gauge label=\"체력\" value=\"5\" max=\"9\"/></Grid><Table title=\"물건\">\n| 물건 | 값 |\n|:--|--:|\n| 빵 | 3 |\n</Table><Fold title=\"뒷면\">지워진 이름</Fold><Button>산다</Button></Box>";
+        for words in [event_text(body), spoken_text(body)] {
+            assert_eq!(
+                words,
+                "가게\n소지금 40 체력 5/9\n물건\n물건, 값\n빵, 3\n뒷면\n지워진 이름"
+            );
+        }
+    }
+
+    #[test]
+    fn a_card_called_like_a_newer_part_stays_that_card() {
+        let json = serde_json::json!({"tag":"Stat","attributes":[{"name":"hp"}],"template":"<Box><Stat label=\"HP\" value=\"{{hp}}\"/></Box>"});
+        let card = parse_story_card(json.to_string().as_bytes()).unwrap();
+        let shown = render_cards("<Stat hp=\"7\"/>", &[card], false);
+        assert_eq!(show(&shown), "Box[Stat label=HP value=7[]]");
+        assert_eq!(event_text("<Stat hp=\"7\"/>"), "Stat (hp: 7)");
     }
 
     #[test]

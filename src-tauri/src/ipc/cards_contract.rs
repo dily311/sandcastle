@@ -10,19 +10,31 @@ use specta::Type;
 pub enum CardNodeKindV1 {
     /// `text` is Markdown. Everything outside a card is one of these too.
     Markdown,
-    /// `tone`.
+    /// A card. `tone`, `title`.
     Box,
+    /// Parts below one another, or beside one another when `direction` is `row`. `align`, `gap`.
+    Stack,
     /// `align`.
     Row,
+    /// Parts in `columns`, from 1 to 4.
+    Grid,
     /// `bold`, `italic`, `muted`, `size`, `align`.
     Text,
-    /// `label` names an image of the character. `alt`.
+    /// `label` names an image of `personId`, or else of the one who speaks. `alt`, `caption`.
     Image,
     /// `tone`.
     Badge,
     /// `value`, `max`, `label`, `tone`. The numbers are checked.
-    Bar,
+    Gauge,
+    /// One value and its name. `label`, `value`, `note`, `tone`.
+    Stat,
+    /// Its `children` are Markdown with rows written with `|`. `title`.
+    Table,
+    /// Opens when pressed. `title`, `open`.
+    Fold,
     Divider,
+    /// Pressing it sends `text`, like a choice, but it stays. `tone`.
+    Button,
     /// Pressing it sends `text`.
     Choice,
     /// What one person says, in `children`. `personId`, `name`, and `mood`, which may name an image of them.

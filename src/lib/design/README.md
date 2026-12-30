@@ -18,6 +18,22 @@
 - 강조색은 주요 버튼, 막대, 읽지 않은 수에만 써요. 고른 카드의 테두리는 글자색이에요.
 - 메시지와 장 머리의 `data-part`는 테마가 자리를 다시 놓을 때 잡는 이름이에요. 지우거나 바꾸면 인쇄물 테마가 깨져요.
 
+### 답장 속 부품
+
+AI가 답장 안에 놓는 부품은 `src/pages/story/Rendered.svelte`가 그려요. 테마는 `data-part`를 잡아 색뿐 아니라 모양도 바꿔요. 예: 게이지는 픽셀 테마에서 칸, 티켓에서 도장, 꽃 테마에서 고리예요.
+
+| 이름 | 부품 |
+|---|---|
+| `card`, `card-title` | 카드(`Box`)와 제목. 제목은 표(`Table`)와 펼치기(`Fold`)에도 있어요 |
+| `card-stack`, `card-row`, `card-grid` | 쌓기, 한 줄, 격자(`data-columns`) |
+| `card-text`, `card-image`, `card-caption`, `card-badge`, `card-divider` | 글, 이미지와 설명, 배지, 구분선 |
+| `card-bar`, `card-bar-label`, `card-bar-value`, `card-progress` | 게이지. 얼마나 찼는지는 `--share`(0–1) |
+| `card-stat`, `card-stat-label`, `card-stat-value`, `card-stat-note` | 이름 붙은 값 하나 |
+| `card-table`, `card-fold` | 표, 펼치기 |
+| `card-button`, `card-choice` | 버튼, 선택지 |
+
+색은 `data-tone`(`gray`, `green`, `blue`, `purple`, `yellow`, `red`, `paper`)과 `--tone`으로 와요. `white`, `butter`, `kakao`는 기본 모양을 그대로 써요.
+
 ## 검사
 
 - `node src/lib/design/check/check-tokens.mjs`: 직접 적은 값, 없는 토큰, 안 쓰는 토큰

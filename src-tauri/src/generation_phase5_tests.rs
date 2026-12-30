@@ -1116,10 +1116,14 @@ async fn story_cards_reach_the_model_only_when_on() {
     };
     env.store.settings.update(patch).unwrap();
     let on = prepare(&env.store, spec).await.unwrap().request.zones;
-    for line in ["<Item name=\"…\" /> — her own item", "<Letter to=", "<Ticket name=\"…\" /> — a train ticket"] {
+    for line in ["<Item name=\"…\" /> — her own item", "<Ticket name=\"…\" /> — a train ticket", "<Grid columns="] {
         assert!(on.fixed_system.contains(line), "{line}: {}", on.fixed_system);
     }
-    assert!(!on.fixed_system.contains("Spell") && !on.fixed_system.contains("{{cards}}"));
+    // The built-in ones are only drawn.
+    for never in ["Spell", "{{cards}}", "{{images}}", "<Letter to="] {
+        assert!(!on.fixed_system.contains(never), "{never}");
+    }
+    assert!(on.fixed_system.contains("as person (labels): none"));
     assert!(words(&on)[0].contains("<Item name=\"Old key\">cold</Item>"));
     env.close().await;
 }

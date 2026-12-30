@@ -49,11 +49,22 @@ impl Look {
             t::RegexPlacement::UserInput
         };
         let shown = t::RegexProcessor(&self.rules).apply(&t::strip_variables_with(text, streaming), place, t::RegexTarget::Display, &context, false);
-        let nodes = t::render_cards(&shown.text, &self.cards, streaming);
+        let mut nodes = t::render_cards(&shown.text, &self.cards, streaming);
+        self.name_pictures(&mut nodes);
         if from_model {
             t::split_speech(nodes, &|name| self.names.get(&name.to_lowercase()).cloned())
         } else {
             nodes
+        }
+    }
+    /// Says whose picture is meant, for those who are in the story.
+    fn name_pictures(&self, nodes: &mut [t::CardNode]) {
+        for node in nodes {
+            let person = node.props.get("person").filter(|_| node.kind == t::CardNodeKind::Image);
+            if let Some(id) = person.and_then(|name| self.names.get(&name.trim().to_lowercase())) {
+                node.props.insert("personId".into(), id.clone());
+            }
+            self.name_pictures(&mut node.children);
         }
     }
 }
@@ -88,6 +99,10 @@ pub fn look(tx: &Tx<'_>, story: &str) -> s::Result<Look> {
     })
 }
 
+/// Those the person made. The built-in ones are still drawn where a story already has them.
+pub fn own_cards(tx: &Tx<'_>, story: &str) -> s::Result<Vec<StoryCard>> {
+    Ok(active(tx, story)?.into_iter().filter(|a| a.item_id.is_some()).map(|a| a.card).collect())
+}
 pub fn active_cards(tx: &Tx<'_>, story: &str) -> s::Result<Vec<StoryCard>> {
     Ok(active(tx, story)?.into_iter().map(|a| a.card).collect())
 }
@@ -106,6 +121,25 @@ mod tests {
             names: HashMap::new(),
         };
         look.draw(text, from_model, depth, false).into_iter().map(|n| n.text).collect()
+    }
+
+    #[test]
+    fn a_picture_belongs_to_someone_in_the_story() {
+        let look = Look {
+            cards: vec![],
+            rules: vec![],
+            character: "유나".into(),
+            user: "나".into(),
+            names: HashMap::from([("유나".into(), "y".into())]),
+        };
+        let nodes = look.draw(
+            "<Box><Image person=\"유나\" personId=\"z\" label=\"웃음\"/><Image person=\"낯선이\" label=\"웃음\"/></Box>",
+            true,
+            0,
+            false,
+        );
+        let ids: Vec<_> = nodes[0].children.iter().map(|n| n.props.get("personId").map(String::as_str)).collect();
+        assert_eq!(ids, [Some("y"), None]);
     }
 
     #[test]

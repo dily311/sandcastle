@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { CardNodeV1 as Node } from "$/lib/bindings";
 import { contrast } from "$/app/themes";
 import Rendered from "./Rendered.svelte";
-import { chosenOf, isPage, pageOf, toneOf } from "./rendered";
+import { chosenOf, columnsOf, isPage, pageOf, tableOf, toneOf } from "./rendered";
 
 const { mockApp } = vi.hoisted(() => ({
 	mockApp: {
@@ -62,7 +62,44 @@ describe("서식이 있는 글", () => {
 	});
 });
 
+describe("답장 속 표와 격자", () => {
+	it("막대로 나눈 줄을 표로 읽고, 빠진 칸은 비워 둔다", () => {
+		expect(tableOf("| 물건 | 값 |\n|---|--:|\n| 빵 | 3 |\n| 물 |\n합계는 없다")).toEqual({ head: ["물건", "값"], rows: [["빵", "3"], ["물", ""]], align: ["start", "end"], rest: "합계는 없다" });
+	});
+	it("줄이 없으면 머리 없는 표이고, 칸 안의 막대는 글이다", () => {
+		expect(tableOf("체력 | 80\na\\|b | -")).toMatchObject({ head: null, rows: [["체력", "80"], ["a|b", "-"]] });
+		expect(tableOf("그냥 글")).toBeNull();
+	});
+	it("칸 수는 하나에서 넷까지다", () => {
+		expect([undefined, "3", "99", "-2", "url(x)"].map(columnsOf)).toEqual([2, 3, 4, 1, 2]);
+	});
+});
+
 describe("이야기 카드 렌더러(Rendered.svelte)", () => {
+	it("여러 부품으로 만든 화면을 그리고, 버튼을 누르면 그 말을 보낸다", async () => {
+		const onchoose = vi.fn();
+		const word = (text: string) => node("markdown", {}, text);
+		const nodes: Node[] = [
+			node("box", { title: "상태" }, "", [
+				node("grid", { columns: "3" }, "", [node("stat", { label: "레벨", value: "12", note: "+1" }), node("gauge", { label: "체력", value: "30", max: "40" })]),
+				node("table", { title: "가방" }, "", [word("| 물건 | 값 |\n|---|--:|\n| **빵** | 3 |")]),
+				node("fold", { title: "뒷면" }, "", [word("지워진 이름")]),
+				node("stack", { direction: "row" }, "", [node("button", { tone: "gold" }, "빵을 산다", [word("산다")])]),
+			]),
+		];
+		const { container, getByRole, getByText, rerender } = render(Rendered, { nodes, onchoose });
+		expect(getByText("상태")).toHaveAttribute("data-part", "card-title");
+		expect(container.querySelector("[data-part='card-grid']")).toHaveAttribute("data-columns", "3");
+		expect(container.querySelector<HTMLElement>("[data-part='card-bar']")!.style.getPropertyValue("--share")).toBe("0.75");
+		expect(getByRole("columnheader", { name: "값" })).toHaveAttribute("data-align", "end");
+		expect(getByRole("cell", { name: "빵" }).querySelector("strong")).not.toBeNull();
+		expect(container.querySelector("details")!.open).toBe(false);
+		await fireEvent.click(getByRole("button", { name: "산다" }));
+		expect(onchoose).toHaveBeenCalledWith("빵을 산다");
+		// Later it stays to be seen, unlike a choice that was not taken.
+		await rerender({ nodes, onchoose: null, answer: "다른 말" });
+		expect(getByRole("button", { name: "산다" })).toBeDisabled();
+	});
 	it("모든 이야기 카드 요소에 안정적인 data-part 및 data-tone 속성을 부여한다", async () => {
 		const onchoose = vi.fn();
 		const nodes: Node[] = [
@@ -72,7 +109,7 @@ describe("이야기 카드 렌더러(Rendered.svelte)", () => {
 					node("badge", { tone: "rare" }, "희귀"),
 				]),
 				node("divider"),
-				node("bar", { label: "내구도", value: "75", max: "100", tone: "good" }),
+				node("gauge", { label: "내구도", value: "75", max: "100", tone: "good" }),
 				node("image", { alt: "녹슨 황금 열쇠 그림" }),
 				node("box", { tone: "paper" }, "", [
 					node("text", { italic: "true", muted: "true" }, "오래된 쪽지"),
@@ -170,7 +207,7 @@ describe("테마별 이야기 카드 CSS 계약", () => {
 			for (const selector of selectors) {
 				expect(css, `${file} should target ${selector}`).toContain(selector);
 			}
-			for (const part of ["card", "card-badge", "card-progress", "card-divider", "card-choice"]) {
+			for (const part of ["card", "card-title", "card-stat", "card-table", "card-badge", "card-progress", "card-divider", "card-button", "card-choice"]) {
 				expect(css, `${file} should style [data-part='${part}']`).toContain(`[data-part='${part}']`);
 			}
 			expect(css, `${file} should style paper cards`).toContain("[data-part='card'][data-tone='paper']");

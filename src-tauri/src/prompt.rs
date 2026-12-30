@@ -236,12 +236,19 @@ struct Card {
     json: String,
     /// Told only when it comes up.
     tie: Option<s::HostTie>,
+    /// What their pictures are called.
+    pictures: Vec<String>,
 }
 impl Card {
     fn of(role: &'static str, person: s::PersonRecord) -> Self {
         Self {
             role,
             tie: None,
+            pictures: s::EntityAssets::from_meta(&person.meta_json)
+                .expressions
+                .into_iter()
+                .map(|(label, _)| label)
+                .collect(),
             id: person.id,
             name: person.name,
             json: person.card_json,
@@ -664,7 +671,7 @@ fn load(
             readers.extend(viewers.iter().cloned());
             crate::variables::told(tx, id, &panels, scope, without.map(|seq| seq.saturating_sub(1)), &readers, playing)?
         },
-        story_cards: crate::cards::active_cards(tx, id)?,
+        story_cards: crate::cards::own_cards(tx, id)?,
         author_note: AuthorNote::of(&story.meta_json),
         elsewhere,
         viewers,
@@ -1064,8 +1071,15 @@ fn assemble_generation(source: Source, guidance: Guidance, direction: Direction)
         _ => {}
     }
     if cards_on {
-        let lines: Vec<_> = story_cards.iter().map(|c| format!("- {}", c.prompt_line())).collect();
-        told_to(&mut system, &prompts.cards.replace("{{cards}}", &lines.join("\n")))?;
+        let or_none = |lines: Vec<String>, between: &str| if lines.is_empty() { "none".to_owned() } else { lines.join(between) };
+        let own = story_cards.iter().map(|c| format!("\n- {}", c.prompt_line())).collect();
+        let pictures = cards
+            .iter()
+            .filter(|c| c.tie.is_none() && matches!(c.role, "Speaker" | "Character") && !c.pictures.is_empty())
+            .map(|c| format!("{} ({})", c.name, c.pictures.join(", ")))
+            .collect();
+        let words = prompts.cards.replace("{{cards}}", &or_none(own, ""));
+        told_to(&mut system, &words.replace("{{images}}", &or_none(pictures, "; ")))?;
     }
     if is_remembering && !direction.bare && !direction.out_of_story {
         told_to(&mut system, &prompts.recall)?;

@@ -543,3 +543,52 @@
 [data-theme^='ticket'][data-theme] [data-part='card-choice'][data-chosen]:disabled::after {
   background-color: var(--color-text);
 }
+[data-theme^='ticket'][data-theme] [data-part='card'] > [data-part='card-title'] {
+  padding-bottom: var(--space-8);
+  border-bottom: var(--dash);
+  font-family: var(--font-type);
+  text-align: center;
+}
+[data-theme^='ticket'][data-theme] [data-part='card-progress'] {
+  height: 14px;
+  border: 0;
+  -webkit-mask: radial-gradient(circle at 7px 50%, #000000 5px, #ffffff00 5.5px) 0 0 / 16px 100% repeat-x;
+  mask: radial-gradient(circle at 7px 50%, #000000 5px, #ffffff00 5.5px) 0 0 / 16px 100% repeat-x;
+}
+[data-theme^='ticket'][data-theme] [data-part='card-stat'] {
+  align-items: center;
+  border: 1px dashed var(--color-edge);
+  border-radius: 0px;
+  background: none;
+  font-family: var(--font-type);
+  text-align: center;
+}
+[data-theme^='ticket'][data-theme] [data-part='card-stat-label'] {
+  font-family: var(--font-type);
+}
+[data-theme^='ticket'][data-theme] [data-part='card-stat-value'] {
+  font-family: var(--font-type);
+}
+[data-theme^='ticket'][data-theme] [data-part='card-table'] table {
+  border-block: var(--dash);
+  font-family: var(--font-type);
+}
+[data-theme^='ticket'][data-theme] [data-part='card-table'] th,
+[data-theme^='ticket'][data-theme] [data-part='card-table'] td {
+  border: 0;
+  padding-inline: 0 var(--space-8);
+}
+[data-theme^='ticket'][data-theme] [data-part='card-table'] th {
+  border-bottom: var(--dash);
+  font-family: var(--font-type);
+}
+[data-theme^='ticket'][data-theme] [data-part='card-fold'] {
+  padding: 0 var(--space-10);
+  border: var(--dash);
+}
+[data-theme^='ticket'][data-theme] [data-part='card-button'] {
+  border: 1px solid var(--color-edge);
+  border-radius: 0px;
+  box-shadow: 2px 2px 0 var(--color-edge);
+  font-family: var(--font-type);
+}
