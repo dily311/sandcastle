@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { onDestroy } from "svelte";
 	import type { UtilityPromptsV1_Serialize as Prompts } from "$/lib/bindings";
 	import { useApp } from "$/app/state.svelte";
 	import { t } from "$/i18n/index.svelte";
@@ -21,16 +22,14 @@
 		name = one;
 		text = saved(one);
 	}
-	function open() {
-		listing = true;
-		// One alone needs no list.
-		if (names.length === 1) edit(names[0]);
-	}
+	/** One alone needs no list. */
+	const open = () => (names.length === 1 ? edit(names[0]) : void (listing = true));
 	/** Leaving keeps what was written, whichever way it was left. */
 	function leave() {
 		if (name && !remote && text !== saved(name)) void app.savePrompt(name, text);
 		name = null;
 	}
+	onDestroy(leave);
 	/** An empty prompt goes back to the one the app came with. */
 	async function reset(one: Name) {
 		await app.savePrompt(one, "");
@@ -40,24 +39,21 @@
 
 <Row {label}><Button aria-label={t("settings.manageOf", { name: label })} onclick={open}>{t("side.manage")}</Button></Row>
 {#if listing}
-	<Dialog title={name ? t(`prompts.${name}`) : label} wide onclose={() => (leave(), (listing = false))}>
-		{#if name}
-			{@const one = name}
-			<p>{t(remote ? "prompts.remote" : `prompts.${one}.help`)}</p>
-			<textarea rows="14" aria-label={t(`prompts.${one}`)} disabled={remote} bind:value={text} {@attach element => element.focus()}></textarea>
-			{#if one === "memoryExtract" || one === "memoryCompress"}
-				{#await app.commands.promptFormatsV1() then fixed}<p>{t("prompts.fixed")}</p><pre>{fixed[one]}</pre>{/await}
-			{/if}
-			<div class="actions">
-				{#if names.length > 1}<Button onclick={leave}><Icon name="back" small />{t("prompts.list")}</Button>{/if}
-				{#if !remote}<Button onclick={() => reset(one)}>{t("prompts.reset")}</Button>{/if}
-				<Button look="primary" onclick={e => e.currentTarget.closest("dialog")?.close()}>{t("prompts.done")}</Button>
-			</div>
-		{:else}
-			<ul class="sc-rows" aria-label={label}>
-				{#each names as one (one)}<li><button type="button" class="sc-press sc-press-inset" onclick={() => edit(one)}><span><b>{t(`prompts.${one}`)}</b><small>{t(`prompts.${one}.help`)}</small></span><Icon name="forward" small /></button></li>{/each}
-			</ul>
+	<Dialog title={label} wide onclose={() => (listing = false)}>
+		<ul class="sc-rows" aria-label={label}>
+			{#each names as one (one)}<li><button type="button" class="sc-press sc-press-inset" onclick={() => edit(one)}><span><b>{t(`prompts.${one}`)}</b><small>{t(`prompts.${one}.help`)}</small></span><Icon name="forward" small /></button></li>{/each}
+		</ul>
+	</Dialog>
+{/if}
+{#if name}
+	{@const one = name}
+	<Dialog title={t(`prompts.${one}`)} wide onclose={leave}>
+		<p>{t(remote ? "prompts.remote" : `prompts.${one}.help`)}</p>
+		<textarea rows="14" aria-label={t(`prompts.${one}`)} disabled={remote} bind:value={text}></textarea>
+		{#if one === "memoryExtract" || one === "memoryCompress"}
+			{#await app.commands.promptFormatsV1() then fixed}<p>{t("prompts.fixed")}</p><pre>{fixed[one]}</pre>{/await}
 		{/if}
+		{#if !remote}<div class="actions"><Button onclick={() => reset(one)}>{t("prompts.reset")}</Button><Button look="primary" onclick={leave}>{t("prompts.done")}</Button></div>{/if}
 	</Dialog>
 {/if}
 
@@ -115,10 +111,7 @@
 	}
 	.actions {
 		display: flex;
-		flex-wrap: wrap;
+		justify-content: space-between;
 		gap: var(--space-8);
-	}
-	.actions > :global(:last-child) {
-		margin-left: auto;
 	}
 </style>

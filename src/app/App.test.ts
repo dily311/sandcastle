@@ -36,6 +36,15 @@ const setting = async (name: string) => {
 	await fireEvent.click(within(await screen.findByRole("navigation", { name: "설정 목록" })).getByRole("link", { name }));
 };
 
+/** What the settings ask is the next screen of their window. */
+const asked = () =>
+	waitFor(() => {
+		const screens = screen.getByRole("dialog", { name: "설정" }).querySelectorAll<HTMLElement>("[role=dialog]");
+		expect(screens).not.toHaveLength(0);
+		return [...screens].at(-1)!;
+	});
+const answered = () => waitFor(() => expect(document.querySelector("dialog [role=dialog]")).toBeNull());
+
 describe("앱 뼈대", () => {
 	it("열면 이야기 목록이 보이고, 고르면 가운데와 오른쪽 칸이 그 이야기로 바뀐다", async () => {
 		render(App, { transport: createMockTransport() });
@@ -72,18 +81,18 @@ describe("앱 뼈대", () => {
 		render(App, { transport: createMockTransport() });
 		const button = (name: string) => screen.getByRole("button", { name });
 		await nav();
-		const row = ["왼쪽 사이드바 닫기", "통합검색", "이전 화면", "다음 화면"].map(button);
+		const row = ["왼쪽 사이드바 닫기", "설정", "통합검색", "이전 화면", "다음 화면"].map(button);
 		for (const [i, one] of row.slice(1).entries()) expect(row[i].compareDocumentPosition(one)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
 		expect(button("이전 화면")).toBeDisabled();
 		expect(button("다음 화면")).toBeDisabled();
 		await list();
-		await fireEvent.click(within(await nav()).getByRole("link", { name: "설정" }));
+		await fireEvent.click(within(await nav()).getByRole("link", { name: "라이브러리" }));
 		await fireEvent.click(button("이전 화면"));
 		await screen.findByRole("region", { name: "대화" });
 		expect(location.hash).toBe("#/stories");
 		await fireEvent.click(button("왼쪽 사이드바 닫기"));
 		await fireEvent.click(button("다음 화면"));
-		await screen.findByRole("navigation", { name: "설정 목록" });
+		await screen.findByRole("heading", { level: 1, name: "라이브러리" });
 		expect(button("다음 화면")).toBeDisabled();
 		// Another way from here leaves nothing ahead.
 		await fireEvent.click(button("이전 화면"));
@@ -101,20 +110,20 @@ describe("앱 뼈대", () => {
 
 	it("폰에서는 서랍으로 열리고, 뒤로 가기는 화면이 아니라 서랍을 닫는다", async () => {
 		setNarrow(true);
-		history.replaceState(null, "", "#/settings");
+		history.replaceState(null, "", "#/library");
 		render(App, { transport: createMockTransport() });
-		await screen.findByRole("heading", { level: 1, name: "설정" });
+		await screen.findByRole("heading", { level: 1, name: "라이브러리" });
 		expect(screen.queryByRole("navigation", { name: "화면" })).toBeNull();
 		await fireEvent.click(screen.getByRole("button", { name: "왼쪽 사이드바 열기" }));
 		await nav();
 		history.back();
 		await waitFor(() => expect(screen.queryByRole("navigation", { name: "화면" })).toBeNull());
-		expect(screen.getByRole("heading", { level: 1, name: "설정" })).toBeInTheDocument();
+		expect(screen.getByRole("heading", { level: 1, name: "라이브러리" })).toBeInTheDocument();
 	});
 
 	it("폰의 서랍에서 이야기를 고르면 서랍이 닫히고, 뒤로 가면 있던 화면이다", async () => {
 		setNarrow(true);
-		history.replaceState(null, "", "#/settings");
+		history.replaceState(null, "", "#/library");
 		render(App, { transport: createMockTransport() });
 		await fireEvent.click(await screen.findByRole("button", { name: "왼쪽 사이드바 열기" }));
 		await fireEvent.click(await story());
@@ -123,7 +132,69 @@ describe("앱 뼈대", () => {
 		history.back();
 		await screen.findByRole("region", { name: "대화" });
 		history.back();
-		expect(await screen.findByRole("heading", { level: 1, name: "설정" })).toBeInTheDocument();
+		expect(await screen.findByRole("heading", { level: 1, name: "라이브러리" })).toBeInTheDocument();
+	});
+
+	it("설정은 보던 화면 위에 창으로 뜨고, 닫으면 그 화면이 그대로 있다", async () => {
+		history.replaceState(null, "", "#/story/story-root");
+		const transport = createMockTransport();
+		await transport.commands.storyAddCastMemberV1("story-root", "person-yuna");
+		render(App, { transport });
+		await nav();
+		const main = within(screen.getByRole("main"));
+		const field = await main.findByRole("textbox", { name: "다음에 무슨 일이 일어날까요?" });
+		await fireEvent.input(field, { target: { value: "쓰다 만 글" } });
+		expect(within(await nav()).queryByRole("link", { name: "설정" })).toBeNull();
+		await fireEvent.click(screen.getByRole("button", { name: "설정" }));
+		const window = within(await screen.findByRole("dialog", { name: "설정" }));
+		expect(field).toBeInTheDocument();
+		await setting("대화");
+		await fireEvent.click(await window.findByRole("button", { name: "상태창 관리" }));
+		await window.findByRole("heading", { level: 2, name: "상태창" });
+		// Out by one with each press: the page inside, and then the window.
+		await fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
+		await window.findByRole("heading", { level: 2, name: "대화" });
+		await fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
+		await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+		await waitFor(() => expect(location.hash).toBe("#/story/story-root"));
+		expect(main.getByRole("textbox", { name: "다음에 무슨 일이 일어날까요?" })).toBe(field);
+		expect(field).toHaveValue("쓰다 만 글");
+		// It opens again where it was left.
+		await fireEvent.click(screen.getByRole("button", { name: "설정" }));
+		await screen.findByRole("heading", { level: 2, name: "대화" });
+	});
+
+	it("설정에서 묻는 것은 새 창이 아니라 다음 화면이고, 창을 닫아도 쓰던 글이 남는다", async () => {
+		history.replaceState(null, "", "#/settings/chat");
+		const transport = createMockTransport();
+		render(App, { transport });
+		await fireEvent.click(await screen.findByRole("button", { name: "글쓰기 프롬프트 관리" }));
+		const list = await screen.findByRole("dialog", { name: "글쓰기 프롬프트" });
+		expect(document.querySelectorAll("dialog")).toHaveLength(1);
+		await fireEvent.click(within(list).getByRole("button", { name: /^대필/ }));
+		const editor = await screen.findByRole("dialog", { name: "대필" });
+		await fireEvent.input(within(editor).getByRole("textbox"), { target: { value: "Mine." } });
+		await fireEvent.click(screen.getByRole("button", { name: "설정 닫기" }));
+		await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+		expect(location.hash).toBe("#/");
+		await waitFor(async () => expect((await transport.commands.appSettingsGetV1()).utilityPrompts.ghostwrite).toBe("Mine."));
+	});
+
+	it("폰의 설정은 사이드바의 톱니로 열리고, 뒤로 가기는 안쪽부터 하나씩 닫는다", async () => {
+		setNarrow(true);
+		history.replaceState(null, "", "#/library");
+		render(App, { transport: createMockTransport() });
+		await fireEvent.click(await screen.findByRole("button", { name: "왼쪽 사이드바 열기" }));
+		await fireEvent.click(await screen.findByRole("button", { name: "설정" }));
+		await fireEvent.click(await screen.findByRole("link", { name: "테마" }));
+		await screen.findByRole("radiogroup", { name: "시스템 테마" });
+		window.sandcastleBack!();
+		await screen.findByRole("navigation", { name: "설정 목록" });
+		expect(screen.queryByRole("radiogroup", { name: "시스템 테마" })).toBeNull();
+		window.sandcastleBack!();
+		await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+		await waitFor(() => expect(location.hash).toBe("#/library"));
+		expect(screen.queryByRole("navigation", { name: "화면" })).toBeNull();
 	});
 
 	it("데스크톱에서는 창 테두리 대신 창 버튼을 그리고, 설정에서 제목 표시줄로 바꾼다", async () => {
@@ -222,7 +293,7 @@ describe("앱 뼈대", () => {
 		render(App, { transport: createMockTransport() });
 		await nav();
 		expect(await screen.findByRole("region", { name: "이어 읽기" })).toBeInTheDocument();
-		await fireEvent.click(within(await nav()).getByRole("link", { name: "설정" }));
+		await fireEvent.click(await screen.findByRole("button", { name: "설정" }));
 		await screen.findByRole("heading", { level: 2, name: "일반" });
 		expect(screen.queryByText(/진단/)).toBeNull();
 	});
@@ -332,7 +403,7 @@ describe("앱 뼈대", () => {
 			history.replaceState(null, "", "#/settings/providers");
 			render(App, { transport });
 			await screen.findByRole("button", { name: "OpenRouter 열기" });
-			const main = within(screen.getByRole("main"));
+			const main = within(screen.getByRole("dialog", { name: "설정" }));
 			expect(await main.findByText("기본")).toBeInTheDocument();
 			expect(main.getByText("mock/offered")).toBeInTheDocument();
 			await fireEvent.click(main.getByRole("button", { name: "OpenRouter 열기" }));
@@ -343,7 +414,7 @@ describe("앱 뼈대", () => {
 			const dialog = within(await screen.findByRole("dialog", { name: "API 키" }));
 			await fireEvent.input(dialog.getByLabelText("새 키"), { target: { value: "sk-new" } });
 			await fireEvent.click(dialog.getByRole("button", { name: "저장" }));
-			await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+			await answered();
 			expect((await transport.commands.providerListProfilesV1()).find(p => p.id === profile.id)?.hasSecret).toBe(true);
 		});
 
@@ -1191,8 +1262,9 @@ describe("앱 뼈대", () => {
 			await waitFor(async () => expect((await transport.commands.appSettingsGetV1()).statusPlace).toBe(place));
 			location.hash = "#/story/story-root";
 			const main = within(screen.getByRole("main"));
+			await main.findByRole("heading", { level: 1, name: "Bookstore Saturday" });
 			await main.findByText(/meet at the bookstore/);
-			expect(main.queryAllByRole("button", { name: "상태창 보기" })).toHaveLength(buttons);
+			await waitFor(() => expect(main.queryAllByRole("button", { name: "상태창 보기" })).toHaveLength(buttons));
 			if (inline) expect(await main.findByRole("group", { name: "상태창" })).toHaveTextContent("호감도");
 			else expect(main.queryByRole("group", { name: "상태창" })).toBeNull();
 			cleanup();
@@ -2142,7 +2214,7 @@ describe("앱 뼈대", () => {
 		await waitFor(() => expect(dialog.getByRole("textbox")).toHaveValue(first));
 		expect(await saved()).toBe(first);
 		await fireEvent.input(dialog.getByRole("textbox"), { target: { value: "Kept on the way back." } });
-		await fireEvent.click(dialog.getByRole("button", { name: "목록" }));
+		await fireEvent.click(dialog.getByRole("button", { name: "뒤로" }));
 		await waitFor(async () => expect(await saved()).toBe("Kept on the way back."));
 		expect(within(await screen.findByRole("dialog", { name: "글쓰기 프롬프트" })).getAllByRole("listitem")).toHaveLength(6);
 	});
@@ -2305,7 +2377,7 @@ describe("앱 뼈대", () => {
 			await waitFor(() => expect(document.documentElement.dataset.theme).toBe(id));
 			await fireEvent.click(screen.getByRole("button", { name: "테마 갤러리로" }));
 			await choose("바다", "삭제…");
-			await fireEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "삭제" }));
+			await fireEvent.click(within(await asked()).getByRole("button", { name: "삭제" }));
 			await waitFor(() => expect(document.documentElement.dataset.theme).toBe("butter"));
 			await waitFor(() => expect(document.getElementById("own-themes")!.textContent).toBe(""));
 		});
@@ -2382,7 +2454,7 @@ describe("앱 뼈대", () => {
 		expect(location.hash).toMatch(/^#\/settings\/presets\/./);
 		await fireEvent.click(screen.getByRole("button", { name: "새 프리셋 메뉴" }));
 		await fireEvent.click(await screen.findByRole("menuitem", { name: "삭제…" }));
-		await fireEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "삭제" }));
+		await fireEvent.click(within(await asked()).getByRole("button", { name: "삭제" }));
 		await waitFor(async () => expect(await names()).toEqual(before));
 		await screen.findByRole("heading", { level: 2, name: "프리셋" });
 		await waitFor(() => expect(location.hash).toBe("#/settings/presets"));
@@ -2659,7 +2731,7 @@ describe("앱 뼈대", () => {
 			await waitFor(() => expect(screen.queryByText("지운 이야기")).toBeNull());
 			await press("지운 인물 영구 삭제");
 			expect(purge).not.toHaveBeenCalled();
-			await fireEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "삭제" }));
+			await fireEvent.click(within(await asked()).getByRole("button", { name: "삭제" }));
 			await waitFor(() => expect(purge).toHaveBeenCalledWith({ scope: "items", items: [{ entityKind: "person", id: "person" }] }, expect.any(String), expect.any(String)));
 		});
 
@@ -2685,7 +2757,7 @@ describe("앱 뼈대", () => {
 			await waitFor(() => expect(lists).toBe(2));
 			expect(restore).toHaveBeenCalledWith("story", "story", "1", "1");
 			await press("지운 인물 영구 삭제");
-			await fireEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "삭제" }));
+			await fireEvent.click(within(await asked()).getByRole("button", { name: "삭제" }));
 			await waitFor(() => expect(purge).toHaveBeenCalledWith({ scope: "items", items: [{ entityKind: "person", id: "person" }] }, "1", "1"));
 		});
 
@@ -2705,11 +2777,11 @@ describe("앱 뼈대", () => {
 			await press("지운 이야기 복원");
 			await waitFor(() => expect(restored).toBeTypeOf("function"));
 			await press("지운 인물 영구 삭제");
-			const dialog = await screen.findByRole("dialog");
+			const dialog = await asked();
 			const confirm = within(dialog).getByRole("button", { name: "삭제" });
 			generation = "2";
 			restored();
-			await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+			await answered();
 			await fireEvent.click(confirm);
 			expect(purge).not.toHaveBeenCalled();
 		});
@@ -2734,7 +2806,7 @@ describe("앱 뼈대", () => {
 			const { transport, press } = await open("#/settings/data");
 			const reset = vi.spyOn(transport.commands, "dataResetAllV1").mockResolvedValue({ restarting: true });
 			await press("모든 데이터 삭제");
-			const ask = within(await screen.findByRole("dialog"));
+			const ask = within(await asked());
 			expect(ask.getByRole("button", { name: "모든 데이터 삭제" })).toBeDisabled();
 			await fireEvent.input(ask.getByRole("textbox"), { target: { value: "삭제" } });
 			await fireEvent.click(ask.getByRole("button", { name: "모든 데이터 삭제" }));
@@ -2753,9 +2825,9 @@ describe("앱 뼈대", () => {
 			await fireEvent.click(ask.getByRole("button", { name: "암호 없이 저장" }));
 			await waitFor(() => expect(link).toHaveBeenCalledOnce());
 			expect(written.mock.calls[0][0]).toMatchObject({ passphrase: null });
-			expect(screen.queryByRole("dialog")).toBeNull();
+			await answered();
 			await press("파일로 저장");
-			const again = within(await screen.findByRole("dialog"));
+			const again = within(await asked());
 			await fireEvent.input(again.getByLabelText("암호"), { target: { value: "비밀" } });
 			await fireEvent.click(again.getByRole("button", { name: "암호로 저장" }));
 			await waitFor(() => expect(link).toHaveBeenCalledTimes(2));
@@ -2776,7 +2848,7 @@ describe("앱 뼈대", () => {
 			await fireEvent.input(ask.getByLabelText("암호"), { target: { value: "비밀" } });
 			await fireEvent.click(ask.getByRole("button", { name: "저장" }));
 			await waitFor(() => expect(configure).toHaveBeenCalledWith(expect.objectContaining({ targetKind: "folder", passphrase: "비밀" })));
-			await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+			await answered();
 			expect(await screen.findByRole("button", { name: "암호 변경" })).toBeInTheDocument();
 		});
 
@@ -2841,7 +2913,7 @@ describe("앱 뼈대", () => {
 			await fireEvent.click(ask.getByRole("button", { name: "저장" }));
 			await waitFor(() => expect(configure).toHaveBeenCalledTimes(2));
 			expect(configure.mock.calls[1][0]).toMatchObject({ targetKind: "lan_peer", lanPeerId: "studio", lanTargetKey: key, passphrase: "허브 암호" });
-			await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+			await answered();
 		});
 
 		it("같은 LAN 종류라도 다른 PC로 바꾸면 그곳의 암호를 묻고 고른 PC를 지킨다 (P1-14)", async () => {
@@ -2913,7 +2985,7 @@ describe("앱 뼈대", () => {
 			const transport = createMockTransport();
 			render(App, { transport });
 			await nav();
-			const main = within(screen.getByRole("main"));
+			const main = within(hash.startsWith("#/settings") ? await screen.findByRole("dialog", { name: "설정" }) : screen.getByRole("main"));
 			const press = async (name: string | RegExp) => fireEvent.click(await main.findByRole("button", { name }));
 			const add = async () => {
 				await press("항목 추가");
@@ -2938,7 +3010,7 @@ describe("앱 뼈대", () => {
 			const { main, press } = await open("#/settings/regex");
 			await press("Strip OOC Notes");
 			await press("새 정규식");
-			const ask = within(await screen.findByRole("dialog"));
+			const ask = within(await asked());
 			const type = (name: string, value: string) => fireEvent.input(ask.getByRole("textbox", { name }), { target: { value } });
 			await type("찾을 패턴", "/비+/g");
 			await type("바꿀 내용", "눈");
@@ -2958,13 +3030,13 @@ describe("앱 뼈대", () => {
 			await waitFor(async () => expect((await items("preset")).map(i => i.name)).toContain("새 프리셋 사본"));
 			await press("새 프리셋 메뉴");
 			await fireEvent.click(await main.findByRole("menuitem", { name: "이름 바꾸기" }));
-			const ask = within(await screen.findByRole("dialog"));
+			const ask = within(await asked());
 			await fireEvent.input(ask.getByRole("textbox"), { target: { value: "차분한 문체" } });
 			await fireEvent.click(ask.getByRole("button", { name: "저장" }));
 			expect(await main.findByRole("heading", { level: 2, name: "차분한 문체" })).toBeInTheDocument();
 			await press("차분한 문체 메뉴");
 			await fireEvent.click(await main.findByRole("menuitem", { name: "삭제…" }));
-			await fireEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "삭제" }));
+			await fireEvent.click(within(await asked()).getByRole("button", { name: "삭제" }));
 			await waitFor(async () => expect((await items("preset")).map(i => i.name)).not.toContain("차분한 문체"));
 		});
 
@@ -3006,7 +3078,7 @@ describe("앱 뼈대", () => {
 			const transport = createMockTransport();
 			render(App, { transport });
 			await nav();
-			return { transport, page: within(screen.getByRole("main")) };
+			return { transport, page: within(hash.startsWith("#/settings") ? await screen.findByRole("dialog", { name: "설정" }) : screen.getByRole("main")) };
 		}
 
 		const bring = async (page: ReturnType<typeof within>) => {

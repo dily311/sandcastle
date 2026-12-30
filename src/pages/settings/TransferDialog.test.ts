@@ -158,7 +158,7 @@ async function setup(initialTransfers: LinkTransfer[] = [], statusOverrides: Par
 
 	render(App, { transport });
 	await screen.findByRole("navigation", { name: "화면" });
-	const main = within(screen.getByRole("main"));
+	const main = within(await screen.findByRole("dialog", { name: "설정" }));
 	await main.findByRole("heading", { name: "기기 연결", level: 2 });
 
 	return {

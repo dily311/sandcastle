@@ -5,7 +5,10 @@ export type Page = (typeof pages)[number];
 export const settingsTabs = ["general", "theme", "providers", "presets", "regex", "budget", "chat", "cards", "status", "quick", "styles", "phone", "stickers", "sync", "link", "data"] as const;
 export type SettingsTab = (typeof settingsTabs)[number];
 type PeoplePage = "characters" | "personas" | "library" | "world";
-export type Route = { page: Exclude<Page, "settings" | PeoplePage> } | { page: PeoplePage; id?: string; edit?: boolean } | { page: "settings"; tab?: SettingsTab; item?: string } | { page: "story"; id: string };
+export type SettingsRoute = { page: "settings"; tab?: SettingsTab; item?: string };
+/** What the page itself can show. The settings open over it. */
+export type PageRoute = { page: Exclude<Page, "settings" | PeoplePage> } | { page: PeoplePage; id?: string; edit?: boolean } | { page: "story"; id: string };
+export type Route = PageRoute | SettingsRoute;
 export type Side = "left" | "right";
 
 /** Lists that open from a line of another section, and are not in the index themselves. */
@@ -51,6 +54,9 @@ export function parse(hash: string): Route {
 interface Entry {
 	drawer?: Side;
 	from?: string;
+	/** With the settings open: the page behind them, and how deep it lies. A typed address has no depth to go back to. */
+	under?: string;
+	base?: number;
 	/** How many of our pages and drawers lie below this one. */
 	depth: number;
 }
@@ -73,18 +79,31 @@ export function createRouter() {
 	};
 	const replace = (next: Omit<Entry, "depth">, url?: string) => history.replaceState({ ...next, depth: entry().depth }, "", url);
 	let route = $state.raw(parse(location.hash));
+	const HOME: PageRoute = { page: "home" };
+	const behind = (): PageRoute => {
+		const under = parse(entry().under ?? "");
+		return under.page === "settings" ? HOME : under;
+	};
+	let page = $state.raw<PageRoute>(route.page === "settings" ? behind() : route);
+	/** The section that was open when the settings were last closed. */
+	let last: SettingsTab | undefined;
 	let drawer = $state<Side | null>(null);
 	// A drawer does not survive a reload.
 	if (entry().drawer || !history.state) replace({});
 
 	function sync() {
+		const before = route;
 		route = parse(location.hash);
 		drawer = entry().drawer ?? null;
 		// An address that was typed leaves nothing ahead of it.
 		if (!history.state) {
-			replace({});
+			replace(route.page === "settings" ? { under: href(page) } : {});
 			top = 0;
 		}
+		const next = route.page === "settings" ? behind() : route;
+		// The same page goes on as it was.
+		if (href(next) !== href(page)) page = next;
+		if (before.page === "settings" && route.page !== "settings") last = before.tab;
 		at = entry().depth;
 		top = Math.max(top, at);
 	}
@@ -97,9 +116,39 @@ export function createRouter() {
 		return true;
 	};
 
+	const kept = () => {
+		const { under, base } = entry();
+		return { under, base };
+	};
+
 	return {
 		get route() {
 			return route;
+		},
+		/** What stands on the page, also while the settings are open over it. */
+		get page() {
+			return page;
+		},
+		get settings() {
+			return route.page === "settings" ? route : null;
+		},
+		/** The section that was looked at last. */
+		get lastSettings() {
+			return last;
+		},
+		/** Back to the page behind the settings, past everything that was opened in them. */
+		closeSettings() {
+			if (route.page !== "settings") return;
+			const { base, depth } = entry();
+			if (base === undefined) {
+				replace({}, href(page));
+				sync();
+				return;
+			}
+			last = route.tab;
+			route = page;
+			top = 0;
+			history.go(base - depth);
 		},
 		get drawer() {
 			return drawer;
@@ -114,21 +163,23 @@ export function createRouter() {
 		forward: () => history.forward(),
 		go(next: Route) {
 			const url = href(next);
+			const { depth } = entry();
+			const over = next.page !== "settings" ? {} : route.page === "settings" ? kept() : { under: href(page), base: drawer ? depth - 1 : depth };
 			// The drawer's entry becomes the new page, so back returns to the page below it.
-			if (drawer || url === href(route)) replace({}, url);
-			else push({ from: href(route) }, url);
+			if (drawer || url === href(route)) replace(over, url);
+			else push({ from: href(route), ...over }, url);
 			sync();
 		},
 		/** Swaps the current page, for a step nobody should go back to. */
 		replace(next: Route) {
-			replace({ from: entry().from }, href(next));
+			replace({ from: entry().from, ...kept() }, href(next));
 			sync();
 		},
 		/** To the page above, without leaving a second copy of it in the history. */
 		up(parent: Route) {
 			if (entry().from === href(parent)) history.back();
 			else {
-				replace({}, href(parent));
+				replace(kept(), href(parent));
 				sync();
 			}
 		},

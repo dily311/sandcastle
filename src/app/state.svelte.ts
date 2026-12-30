@@ -1179,7 +1179,7 @@ export function createApp(transport: TaskTransport) {
 			try {
 				await commands.storySoftDeleteV1("story", [id], fence().expectedVisibilityEpoch, fence().expectedRestoreGeneration);
 				stories = stories.filter(s => s.id !== id);
-				if (router.route.page === "story" && router.route.id === id) router.go({ page: "home" });
+				if (router.page.page === "story" && router.page.id === id) router.go({ page: "home" });
 				await this.visibilityChanged();
 				return true;
 			} catch (error) {

@@ -10,7 +10,10 @@
 </script>
 
 <IconButton icon="left" label={t(open ? "side.leftClose" : "side.leftOpen")} aria-expanded={open} onclick={toggle} />
-{#if open || !layout.narrow}<IconButton icon="search" label={t("search.title")} onclick={() => app.search()} />{/if}
+{#if open || !layout.narrow}
+	<IconButton icon="settings" label={t("settings.title")} onclick={() => router.go({ page: "settings", tab: layout.narrow ? undefined : router.lastSettings })} />
+	<IconButton icon="search" label={t("search.title")} onclick={() => app.search()} />
+{/if}
 <!-- A phone goes back with its own button. -->
 {#if !layout.narrow}
 	<IconButton icon="arrowLeft" label={t("nav.previous")} disabled={!router.canBack} onclick={router.back} />

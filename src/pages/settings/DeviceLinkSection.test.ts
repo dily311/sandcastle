@@ -125,7 +125,7 @@ async function openDeviceLink(initialStatus: LinkStatus = makeStatus()) {
 
 	render(App, { transport });
 	await screen.findByRole("navigation", { name: "화면" });
-	const main = within(screen.getByRole("main"));
+	const main = within(await screen.findByRole("dialog", { name: "설정" }));
 	await main.findByRole("heading", { name: "기기 연결", level: 2 });
 
 	return {
@@ -350,7 +350,7 @@ describe("DeviceLinkSection & PairDialog", () => {
 			expect(spies.pairQrSpy).toHaveBeenCalledWith("sandcastle-link://v1?hostName=Studio+PC&port=48210", "My Desktop"),
 		);
 		expect(await main.findByText("Studio PC")).toBeInTheDocument();
-		await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+		await waitFor(() => expect(document.querySelector("dialog [role=dialog]")).toBeNull());
 
 		// 2. Pair with the 6-digit code
 		dialog = await openConnect(main);
@@ -370,12 +370,12 @@ describe("DeviceLinkSection & PairDialog", () => {
 			}),
 		);
 		expect(await main.findByText("Bedroom PC")).toBeInTheDocument();
-		await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+		await waitFor(() => expect(document.querySelector("dialog [role=dialog]")).toBeNull());
 
 		// 3. Ping the first saved host
 		await fromMenu(main, "Studio PC", "연결 확인");
 		await waitFor(() => expect(spies.pingHostSpy).toHaveBeenCalledWith("host-qr-1"));
-		expect(await main.findByText("Studio PC 응답 정상 (대화 전용)")).toBeInTheDocument();
+		expect(await main.findAllByText("Studio PC 응답 정상 (대화 전용)")).not.toHaveLength(0);
 
 		// 4. Forget it
 		await fromMenu(main, "Studio PC", "잊기");
@@ -573,7 +573,7 @@ describe("DeviceLinkSection & PairDialog", () => {
 		const configure = vi.spyOn(transport.commands, "syncConfigureV1");
 		render(App, { transport });
 		await screen.findByRole("navigation", { name: "화면" });
-		const main = within(screen.getByRole("main"));
+		const main = within(await screen.findByRole("dialog", { name: "설정" }));
 		await main.findByRole("heading", { name: "기기 연결", level: 2 });
 
 		await fireEvent.click(await main.findByRole("button", { name: "이 PC를 허브로" }));

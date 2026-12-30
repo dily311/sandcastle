@@ -19,7 +19,7 @@
 
 	/** Pages and what opens over them come in files of their own, fetched the first time they are shown. */
 	const parts = {
-		settings: lazy(() => import("$/pages/settings/SettingsPage.svelte")),
+		settings: lazy(() => import("$/pages/settings/SettingsDialog.svelte")),
 		people: lazy(() => import("$/pages/PeoplePage.svelte")),
 		library: lazy(() => import("$/pages/library/LibraryPage.svelte")),
 		phone: lazy(() => import("$/pages/PhonePage.svelte")),
@@ -34,7 +34,7 @@
 	let { degraded, onDisconnect }: { degraded: boolean; onDisconnect?: () => Promise<void> | void } = $props();
 	const app = useApp();
 	const { router, layout } = app;
-	const route = $derived(router.route);
+	const route = $derived(router.page);
 	const story = $derived(route.page === "story" ? app.story(route.id) : undefined);
 	const drawers = createDrawers(
 		router,
@@ -44,7 +44,8 @@
 	$effect(() => {
 		if (story) app.visit(story.id);
 	});
-	const theme = $derived(story && !app.notify?.disguiseMode ? themeIdOf(story) : null);
+	/** While the theme of the app is being chosen, that one is worn. */
+	const theme = $derived(story && !app.notify?.disguiseMode && router.settings?.tab !== "theme" ? themeIdOf(story) : null);
 	$effect(() => {
 		wearForStory(theme);
 		return () => wearForStory(null);
@@ -92,6 +93,10 @@
 			e.preventDefault();
 			app.search(story?.id);
 		}
+		if ((e.ctrlKey || e.metaKey) && e.key === "," && !router.settings) {
+			e.preventDefault();
+			router.go({ page: "settings", tab: layout.narrow ? undefined : router.lastSettings });
+		}
 	}}
 />
 
@@ -119,6 +124,7 @@
 		{/if}
 	</div>
 {/snippet}
+{#if router.settings}<Lazy of={parts.settings} props={{ route: router.settings }} dialog />{/if}
 {#if app.searching !== null}<Lazy of={parts.search} props={{ storyId: app.searching || null, onclose: app.endSearch }} dialog />{/if}
 {#if app.imports.asked || app.imports.now || app.imports.report}<Lazy of={parts.importing} props={{}} dialog />{/if}
 {#if app.creating}<Lazy of={parts.newStory} props={{ onclose: app.endNewStory }} dialog />{/if}
@@ -134,11 +140,9 @@
 		<TopBar {story} leftOpen={expanded("left")} rightOpen={expanded("right")} last={layout.narrow || !story || !layout.open.right} {toggle} />
 		<RemoteBanner {onDisconnect} />
 		{#if degraded}<p class="band" role="status">{t("start.degraded")}</p>{/if}
-		<div class="page" data-scroll data-region="main" data-face={route.page === "settings" || route.page === "library" || route.page === "world" ? "grouped" : undefined}>
+		<div class="page" class:whole={route.page === "story" || route.page === "phone"} data-scroll data-region="main" data-face={route.page === "library" || route.page === "world" ? "grouped" : undefined}>
 			{#if route.page === "story"}
 				<Lazy of={parts.story} props={{ story }} />
-			{:else if route.page === "settings"}
-				<Lazy of={parts.settings} props={{ tab: route.tab, item: route.item }} />
 			{:else if route.page === "stories"}
 				<Lazy of={parts.stories} props={{}} />
 			{:else if route.page === "characters" || route.page === "personas"}
@@ -188,6 +192,11 @@
 		scrollbar-gutter: stable;
 		scrollbar-width: thin;
 		scrollbar-color: var(--color-line-strong) transparent;
+	}
+	/* These scroll by themselves inside, and take all of the width. */
+	.whole {
+		overflow: hidden;
+		scrollbar-gutter: auto;
 	}
 	/* The home screen of the phone reaches the top of the window, behind the buttons. */
 	main:has(:global([data-cover])) > :global(header) {
@@ -257,8 +266,24 @@
 	.right .grip {
 		left: 0;
 	}
-	.grip:hover,
+	/* Only the line itself changes its color, as thin as before. */
+	.grip::after {
+		position: absolute;
+		top: 0;
+		bottom: 0;
+		width: var(--stroke-thin);
+		content: "";
+	}
+	.left .grip::after {
+		right: calc(-1 * var(--stroke-thin));
+	}
+	.right .grip::after {
+		left: 0;
+	}
 	.grip:focus-visible {
-		background-color: var(--color-hover);
+		outline: 0;
+	}
+	.grip:is(:hover, :active, :focus-visible)::after {
+		background-color: var(--color-accent);
 	}
 </style>

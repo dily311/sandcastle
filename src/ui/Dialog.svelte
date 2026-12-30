@@ -3,9 +3,13 @@
 	import { t } from "$/i18n/index.svelte";
 	import IconButton from "./IconButton.svelte";
 	import { opened } from "./overlays";
+	import { useStage } from "./stage.svelte";
 
 	let { title, wide = false, full = false, bare = false, onclose, children }: { title: string; wide?: boolean; full?: boolean; /** Nothing but what is given: no title, no button to close it. */ bare?: boolean; onclose: () => void; children: Snippet } = $props();
 	const id = $props.id();
+	/** Inside a window with several screens, this is its next screen. */
+	const stage = useStage();
+	const level = stage?.depth ?? 0;
 	let dialog = $state<HTMLDialogElement>();
 
 	function open(element: HTMLDialogElement) {
@@ -14,14 +18,35 @@
 		if (!element.querySelector("[autofocus]")) element.querySelector<HTMLElement>(".body > :not(header) :is(input, textarea, select, button):enabled, .body > :is(input, textarea, select, button):enabled")?.focus();
 		return opened(() => element.close());
 	}
+	function enter(element: HTMLElement) {
+		const before = document.activeElement as HTMLElement | null;
+		const close = () => onclose();
+		const leave = stage!.enter(element, close);
+		const forget = opened(close);
+		if (!window.matchMedia("(pointer: coarse)").matches) (element.querySelector<HTMLElement>(".step > :not(header) :is(input, textarea, select, button):enabled, .step > :is(input, textarea, select, button):enabled") ?? element).focus();
+		return () => {
+			forget();
+			leave();
+			before?.focus({ preventScroll: true });
+		};
+	}
 </script>
 
+{#if stage}
+<div class="layer" role="dialog" tabindex="-1" inert={stage.depth > level + 1} aria-labelledby="{id}-title" {@attach enter}>
+	<div class="step" class:broad={wide || full || bare}>
+		<header>{#if !stage.narrow}<IconButton icon="back" label={t("nav.back")} onclick={onclose} />{/if}<h2 id="{id}-title">{title}</h2></header>
+		{@render children()}
+	</div>
+</div>
+{:else}
 <dialog bind:this={dialog} class="sc-over" class:wide class:full class:bare data-region="popover" {@attach open} aria-labelledby={bare ? undefined : `${id}-title`} aria-label={bare ? title : undefined} {onclose} onclick={e => e.target === e.currentTarget && e.currentTarget.close()}>
 	<div class="body">
 		{#if !bare}<header><h2 id="{id}-title">{title}</h2><IconButton icon="close" label={t("common.close")} onclick={() => dialog?.close()} /></header>{/if}
 		{@render children()}
 	</div>
 </dialog>
+{/if}
 
 <style>
 	header {
@@ -63,6 +88,40 @@
 		flex-direction: column;
 		gap: var(--space-12);
 		padding: var(--space-20);
+	}
+	.layer {
+		position: absolute;
+		z-index: var(--layer-drawer);
+		inset: 0;
+		overflow-y: auto;
+		overscroll-behavior: contain;
+		outline: 0;
+		background-color: var(--color-background);
+	}
+	.step {
+		display: flex;
+		flex-direction: column;
+		gap: var(--space-12);
+		max-width: calc(var(--width-dialog) + var(--space-page) * 2);
+		padding: 0 var(--space-page) calc(var(--space-32) + var(--safe-bottom));
+	}
+	.broad {
+		max-width: none;
+	}
+	.step > header {
+		position: sticky;
+		z-index: var(--layer-bar);
+		top: 0;
+		justify-content: flex-start;
+		min-height: calc(var(--height-control) + var(--space-12));
+		margin-right: 0;
+		background-color: var(--color-background);
+	}
+	.step > header > :global(button) {
+		margin-left: calc(-1 * var(--bleed-icon));
+	}
+	.step h2 {
+		font: var(--text-body-strong);
 	}
 	/* Stays at its place while what it shows grows and shrinks. */
 	.bare {

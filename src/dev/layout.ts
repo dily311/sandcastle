@@ -68,7 +68,8 @@ async function run(): Promise<{ findings: Finding[]; starts: Record<string, numb
 		starts[where] = startOf(column);
 		gaps[where] = gapsOf(column);
 	};
-	const page = () => document.querySelector("[data-region=main] .settings .section") ?? document.querySelector("[data-region=main] > div");
+	/** The settings open over a page, which is not what is to be measured then. */
+	const page = () => (location.hash.startsWith("#/settings") ? document.querySelector("dialog .settings .section") : document.querySelector("[data-region=main] > div"));
 	for (const hash of pages) {
 		location.hash = `#/${hash}`;
 		await wait(350);

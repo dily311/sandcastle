@@ -19,13 +19,12 @@
 	const app = useApp();
 	const { router, layout } = app;
 	const title = $derived.by(() => {
-		const { page } = router.route;
+		const { page } = router.page;
 		if (page === "story") return story?.title ?? "";
-		if (router.route.page === "settings" && router.route.tab) return t(`settings.${router.route.tab}`);
 		return t(`nav.${page}` satisfies TextKey);
 	});
 	/** The list this page came from, for the pages a phone shows one at a time. */
-	const above = $derived(parentOf(router.route));
+	const above = $derived(parentOf(router.page));
 	const inside = $derived(layout.narrow && above !== null);
 </script>
 
@@ -35,7 +34,7 @@
 	{:else if !leftOpen}
 		<NavButtons open={false} toggle={() => toggle("left")} />
 	{/if}
-	<!-- Hidden where the chapter, the sidebar, or the settings section already shows the name. -->
+	<!-- Hidden where the chapter or the sidebar already shows the name. -->
 	<h1 data-tauri-drag-region><span data-tauri-drag-region class:sr-only={story || !layout.narrow || inside}>{title}</span></h1>
 	{#if story}
 		{#if app.settings?.statusPlace === "top"}<StatusButton {story} />{/if}

@@ -132,7 +132,7 @@ describe("Mode B UI: RemoteBanner, BrowserLinkGate, and DeviceLinkSection Connec
 		expect(within(banner).getByRole("status")).toHaveTextContent("Studio PC에 연결됨 · 데이터 저장 안 함");
 		expect(within(banner).getByRole("button", { name: "연결 끊기" })).toBeInTheDocument();
 
-		const main = within(screen.getByRole("main"));
+		const main = within(await screen.findByRole("dialog", { name: "설정" }));
 		expect(await main.findByText("원격 세션에 연결되어 있습니다")).toBeInTheDocument();
 		expect(statusSpy).not.toHaveBeenCalled();
 
@@ -186,7 +186,7 @@ describe("Mode B UI: RemoteBanner, BrowserLinkGate, and DeviceLinkSection Connec
 
 		render(App, { transport });
 		await screen.findByRole("navigation", { name: "화면" });
-		const main = within(screen.getByRole("main"));
+		const main = within(await screen.findByRole("dialog", { name: "설정" }));
 		await main.findByRole("heading", { name: "기기 연결", level: 2 });
 
 		const connectButtons = await main.findAllByRole("button", { name: "바로 대화하기" });

@@ -18,7 +18,7 @@ async function open(hash: string, transport = createMockTransport()) {
 	history.replaceState(null, "", hash);
 	render(App, { transport });
 	await screen.findByRole("navigation", { name: "화면" });
-	const main = within(screen.getByRole("main"));
+	const main = within(hash.startsWith("#/settings") ? await screen.findByRole("dialog", { name: "설정" }) : screen.getByRole("main"));
 	const press = async (name: string | RegExp) => fireEvent.click(await main.findByRole("button", { name }));
 	const choose = async (menu: string, ...items: string[]) => {
 		await press(menu);

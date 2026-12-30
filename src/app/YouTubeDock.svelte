@@ -69,7 +69,7 @@
 </script>
 
 {#if shown}
-	<section class="dock" popover="manual" aria-label={t("music.dock")} data-music-control {@attach dock}>
+	<section class="dock" popover="manual" data-over aria-label={t("music.dock")} data-music-control {@attach dock}>
 		<header>
 			<b>{music.current?.title ?? t("music.dock")}</b>
 			{#if youtube}<IconButton icon="youtube" label={t("music.openExternal")} onclick={() => music.openYoutubeExternal(youtube.videoId, youtube.startSeconds)} />{/if}

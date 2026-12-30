@@ -53,6 +53,10 @@
 		width: var(--width-options);
 		max-width: 100%;
 	}
+	/* On a phone it stands below its name, and takes the whole line. */
+	:global(:root[data-size="small"]) .field {
+		width: 100%;
+	}
 	.field > :global(*) {
 		width: 100%;
 	}

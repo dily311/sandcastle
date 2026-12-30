@@ -68,7 +68,7 @@
 	});
 	// Notifications stay quiet about the story on screen.
 	$effect(() => {
-		const { route } = app.router;
+		const { page: route } = app.router;
 		if (!ready) return;
 		const report = () =>
 			void app.commands
@@ -93,9 +93,12 @@
 {:else}
 	<main data-tauri-drag-region><p role="status">{t("start.waiting")}</p></main>
 {/if}
-<WindowButtons />
-<Questions />
-<Toasts place={app.settings?.noticePlace} />
+<!-- The settings have their own, because nothing outside them can be pressed. -->
+{#if !app.router.settings || !ready}
+	<WindowButtons />
+	<Questions />
+	<Toasts place={app.settings?.noticePlace} />
+{/if}
 
 <style>
 	main {

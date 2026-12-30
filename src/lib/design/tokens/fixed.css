@@ -10,6 +10,7 @@
   --size-point-used: 5px;
   --motion-turn: 600ms; /* 메모리 공간이 도는 시간 */
   --motion-panel: 200ms;
+  --mix-wall: 45%;
   --mix-person: 18%; /* 말풍선에 사람 색을 섞는 양 */
   --width-nav: 244px;
   --width-list: 344px; /* 대화방과 문서의 목록 칸 */
@@ -19,6 +20,7 @@
   --width-number: 56px;
   --width-tile-small: 108px;
   --width-side: 232px; /* 설정의 갈래, 캐릭터의 목차 */
+  --width-settings: 960px; /* 설정 창 */
   --width-story: 680px;
   --width-form: 760px;
   --width-page: 1120px;
@@ -39,6 +41,7 @@
   --height-row: 32px;
   --height-item: 52px; /* 두 줄짜리 목록 */
   --height-setting: 48px; /* 설정 한 줄 */
+  --height-settings: 760px;
   --height-control: 32px;
   --height-control-small: 24px;
   --height-action: 32px; /* 메시지의 복사, 편집 같은 버튼 */

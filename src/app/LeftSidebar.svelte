@@ -20,9 +20,8 @@
 		{ page: "stories", icon: "stories" },
 		{ page: "phone", icon: "phone" },
 		{ page: "library", icon: "library" },
-		{ page: "settings", icon: "settings" },
 	] as const;
-	const current = $derived(router.route.page === "story" ? "stories" : router.route.page);
+	const current = $derived(router.page.page === "story" ? "stories" : router.page.page);
 
 	function follow(e: MouseEvent, route: Route) {
 		if (e.ctrlKey || e.metaKey || e.shiftKey) return;

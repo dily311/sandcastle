@@ -408,7 +408,8 @@ describe("음악 설정", () => {
 			const dialog = within(await screen.findByRole("dialog", { name }));
 			expect(dialog.getByText("원격 연결 중에는 지시문을 호스트 기기에서만 고칠 수 있습니다.")).toBeInTheDocument();
 			expect(dialog.getByRole("textbox")).toBeDisabled();
-			await fireEvent.click(dialog.getByRole("button", { name: "닫기" }));
+			await fireEvent.click(dialog.getByRole("button", { name: "뒤로" }));
+			if (name === "대필") await fireEvent.click(screen.getByRole("button", { name: "설정 닫기" }));
 		}
 	});
 });
