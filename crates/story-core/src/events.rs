@@ -427,7 +427,7 @@ pub fn place_before(tx: &Transaction<'_>, id: &str, seq: i64) -> Result<Option<S
 pub const STAGE_META_KEYS: [&str; 2] = ["stage", "otherStages"];
 
 /// What belongs to one try of a reply, and where it waits while another try shows.
-pub const TRY_META_KEYS: [(&str, &str); 8] = [
+pub const TRY_META_KEYS: [(&str, &str); 9] = [
     ("reasoning", "otherReasoning"),
     ("written", "otherWritten"),
     ("recalled", "otherRecalled"),
@@ -436,6 +436,7 @@ pub const TRY_META_KEYS: [(&str, &str); 8] = [
     ("continuationJournal", "otherContinuationJournal"),
     ("stage", "otherStages"),
     ("gameVarSkipped", "otherGameVarSkipped"),
+    ("tavernExtraRaw", "otherTavernExtraRaw"),
 ];
 
 /// Metadata without the staging, written the same way whatever the order of its keys.

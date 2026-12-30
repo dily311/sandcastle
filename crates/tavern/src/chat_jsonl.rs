@@ -2,7 +2,7 @@
 
 use super::*;
 use serde::{Deserialize, Serialize};
-use serde_json::{json, Value};
+use serde_json::{json, Map, Value};
 
 const MAX_CHAT_LINES: usize = 50_000;
 
@@ -14,7 +14,7 @@ pub struct TavernChatHeader {
     pub chat_metadata: Value,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TavernChatMessage {
     pub name: String,
     pub is_user: bool,
@@ -25,6 +25,14 @@ pub struct TavernChatMessage {
     pub swipe_id: usize,
     pub at_ms: Option<i64>,
     pub reasoning: Option<String>,
+    /// What else came with each swipe, `reasoning` left out. Extensions keep their values here.
+    pub extras: Vec<Map<String, Value>>,
+}
+
+fn extra_of(holder: &Value) -> Map<String, Value> {
+    let mut extra = holder["extra"].as_object().cloned().unwrap_or_default();
+    extra.remove("reasoning");
+    extra
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -189,7 +197,15 @@ pub fn parse_chat_jsonl(bytes: &[u8]) -> Result<TavernChatLog> {
         } else {
             swipes.get(swipe_id).cloned().unwrap_or_default()
         };
+        // The message itself has what belongs to the swipe on screen.
+        let mut extras: Vec<_> = (0..swipes.len())
+            .map(|i| extra_of(&val["swipe_info"][i]))
+            .collect();
+        if let Some(shown) = extras.get_mut(swipe_id) {
+            *shown = extra_of(&val);
+        }
         messages.push(TavernChatMessage {
+            extras,
             name,
             is_user,
             is_system,
@@ -238,7 +254,7 @@ pub fn export_chat_jsonl(log: &TavernChatLog) -> Result<String> {
             "is_system": msg.is_system,
             "send_date": msg.send_date.clone().or_else(|| msg.at_ms.map(|n| n.to_string())).unwrap_or_default(),
             "mes": msg.mes,
-            "extra": {},
+            "extra": msg.extras.get(msg.swipe_id).cloned().unwrap_or_default(),
         });
         if let Some(reasoning) = &msg.reasoning {
             obj["extra"]["reasoning"] = json!(reasoning);
@@ -246,6 +262,14 @@ pub fn export_chat_jsonl(log: &TavernChatLog) -> Result<String> {
         if msg.swipes.len() > 1 {
             obj["swipes"] = json!(msg.swipes);
             obj["swipe_id"] = json!(msg.swipe_id);
+            let info = (0..msg.swipes.len()).map(|i| {
+                let mut extra = msg.extras.get(i).cloned().unwrap_or_default();
+                if let Some(reasoning) = msg.reasoning.as_ref().filter(|_| i == msg.swipe_id) {
+                    extra.insert("reasoning".into(), json!(reasoning));
+                }
+                json!({ "send_date": obj["send_date"], "extra": extra })
+            });
+            obj["swipe_info"] = info.collect();
         }
         lines.push(serde_json::to_string(&obj)?);
     }
@@ -305,5 +329,23 @@ mod tests {
             vec!["Greeting A", "Greeting B"]
         );
         assert_eq!(reparsed.messages[0].swipe_id, 1);
+    }
+
+    #[test]
+    fn what_other_extensions_wrote_stays_with_its_swipe() {
+        let sample = json!({"name":"Yuna","mes":"B","swipes":["A","B"],"swipe_id":1,
+            "extra":{"reasoning":"why","tool":{"of":"b"}},
+            "swipe_info":[{"extra":{"tool":{"of":"a"}}},{"extra":{"tool":"old"}}]});
+        let parsed = parse_chat_jsonl(sample.to_string().as_bytes()).unwrap();
+        let again = parse_chat_jsonl(export_chat_jsonl(&parsed).unwrap().as_bytes()).unwrap();
+        for log in [&parsed, &again] {
+            let msg = &log.messages[0];
+            assert_eq!(msg.reasoning.as_deref(), Some("why"));
+            assert_eq!(msg.extras[0]["tool"]["of"], "a");
+            assert_eq!(
+                msg.extras[1],
+                *json!({"tool":{"of":"b"}}).as_object().unwrap()
+            );
+        }
     }
 }

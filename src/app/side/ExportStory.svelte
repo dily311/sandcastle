@@ -5,6 +5,7 @@
 	import Menu from "$/ui/Menu.svelte";
 	import { showError } from "$/ui/notices.svelte";
 	import { exportStory, formats, type Format } from "../exporting";
+	import { parse } from "../people";
 	import { useApp } from "../state.svelte";
 
 	let { story }: { story: Story } = $props();
@@ -12,6 +13,8 @@
 	const KEY = "sandcastle.export";
 	let format = $state<Format>(formats.find(f => f === localStorage.getItem(KEY)) ?? "jsonl");
 	let busy = $state(false);
+	/** Values the AI is not told still go into the file, as SillyTavern keeps them. */
+	const secret = $derived(((parse(story.metaJson).game as { variables?: { visibility?: string }[] } | undefined)?.variables ?? []).some(v => v.visibility !== "public"));
 
 	async function run() {
 		busy = true;
@@ -32,7 +35,7 @@
 	<Button look="primary" disabled={busy} onclick={run}>{t("export.run")}</Button>
 	<Menu icon="down" label={t("export.format")} items={formats.map(f => ({ label: t(`export.${f}`), checked: f === format, run: () => choose(f) }))} />
 </div>
-<p class="note">{t(`export.${format}`)} · {t(`export.${format}Help`)}</p>
+<p class="note">{t(`export.${format}`)} · {t(`export.${format}Help`)}{#if format === "jsonl" && secret} {t("export.gameSecrets")}{/if}</p>
 
 <style>
 	.split {

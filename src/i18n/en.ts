@@ -2188,4 +2188,5 @@ export const en: Record<keyof typeof ko, string> = {
 	"game.aliases": "Other names (separated by commas)",
 	"game.autoVoice": "Read lines aloud automatically",
 	"game.autoVoiceHelp": "Makes sound for each new line, which may cost money. Only on this device.",
+	"export.gameSecrets": "The file also holds game values that are not public.",
 };

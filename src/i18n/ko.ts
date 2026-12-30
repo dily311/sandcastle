@@ -2186,4 +2186,5 @@ export const ko = {
 	"game.aliases": "다른 이름 (쉼표로 구분)",
 	"game.autoVoice": "대사 자동으로 읽기",
 	"game.autoVoiceHelp": "새 대사마다 음성을 만들어 요금이 나갈 수 있습니다. 이 기기에만 적용됩니다.",
+	"export.gameSecrets": "공개하지 않은 게임 변수의 값도 파일에 들어갑니다.",
 };

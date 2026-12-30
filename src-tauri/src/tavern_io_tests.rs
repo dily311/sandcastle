@@ -89,6 +89,7 @@ async fn seeded(dir: &Path) -> StoryStore {
                 swipe_id,
                 at_ms: Some(at_ms),
                 reasoning: (!is_user).then(|| "늦은 까닭".into()),
+                extras: vec![],
             };
             let log = t::TavernChatLog {
                 header: t::TavernChatHeader {
@@ -219,7 +220,7 @@ async fn reasoning_always_goes_along_with_a_chat() {
     let store = seeded(dir.path()).await;
     let log = read(&store, |tx| {
         let story = s::list_stories(tx, false)?.remove(0);
-        chat_log(tx, &story, s::timeline(tx, &story.id, Some("scene"), &[], 10)?.events)
+        chat_log(tx, &story, s::timeline(tx, &story.id, Some("scene"), &[], 10)?.events, true)
     })
     .await;
     let back = t::parse_chat_jsonl(t::export_chat_jsonl(&log).unwrap().as_bytes()).unwrap();
@@ -351,4 +352,113 @@ async fn archive_import_reports_ids_from_every_regex_source() {
     assert_eq!(items.len(), 5);
     assert!(items.iter().all(|item| ids.contains(&item.id)));
     assert_eq!(items.iter().filter(|item| item.scope == "character").count(), 2);
+}
+
+/// Exports a story, lets `elsewhere` change the lines as another app would, and imports it again.
+async fn there_and_back(store: &StoryStore, story: &str, elsewhere: impl FnOnce(&mut Vec<serde_json::Value>)) -> String {
+    let id = story.to_owned();
+    let log = read(store, move |tx| {
+        let record = s::story(tx, &id)?;
+        chat_log(tx, &record, s::timeline(tx, &id, Some("scene"), &[], 50)?.events, true)
+    })
+    .await;
+    let text = t::export_chat_jsonl(&log).unwrap();
+    let mut lines: Vec<serde_json::Value> = text.lines().map(|l| serde_json::from_str(l).unwrap()).collect();
+    elsewhere(&mut lines);
+    let text = lines.iter().map(ToString::to_string).collect::<Vec<_>>().join("\n");
+    let log = t::parse_chat_jsonl(text.as_bytes()).unwrap();
+    let hook = store.hook.clone();
+    store
+        .db
+        .execute_write(move |tx| {
+            let people = s::list_people(tx, false)?;
+            let of = |name: &str| people.iter().find(|p| p.name == name).unwrap().id.clone();
+            let target = ChatTarget {
+                story_id: None,
+                title: Some("돌아온 이야기".into()),
+                persona_id: of("나"),
+                character_id: of("유나"),
+                channel: "scene".into(),
+            };
+            Ok(import_chat(tx, hook.as_ref(), log, target)?.story_id)
+        })
+        .await
+        .unwrap()
+}
+
+#[tokio::test]
+async fn a_game_comes_back_from_sillytavern_with_its_values() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = seeded(dir.path()).await;
+    let hook = store.hook.clone();
+    let story = store
+        .db
+        .execute_write(move |tx| {
+            let id = s::list_stories(tx, false)?.remove(0).id;
+            let game = json!({"version": 1, "futureKey": {"kept": true}, "backgrounds": {"카페": {"blobSha256": "a".repeat(64), "label": "낮"}}, "variables": [
+                {"key": "호감도", "type": "number", "initial": "10", "min": 0, "max": 100, "visibility": "witnesses"},
+                {"key": "지갑", "type": "text", "initial": "3만원", "visibility": "private", "ownerPersonId": "someone-gone"},
+            ]});
+            let meta = json!({"game": game, "tavernRaw": {"other_extension": {"a": 1}}, "memo": "내 메모"});
+            tx.execute("UPDATE story SET meta_json=? WHERE id=?", (meta.to_string(), &id))?;
+            s::mutate_event(tx, hook.as_ref(), &id, 2, s::EventMutation::EditBody("늦었네 {{addvar::호감도::5}}".into()))?;
+            let e = s::winner(tx, &id, 2)?;
+            let shown = s::list_swipes(tx, &id, 2)?.into_iter().find(|x| x.is_active).unwrap().swipe_index;
+            let hash = crate::script_runtime::body_sha256(&e.body);
+            let stage = json!({"version": 1, "textHash": hash, "swipe": shown, "cues": [{"textOffset": 0, "transition": "cut", "locked": true}]});
+            crate::game::set_stage(tx, hook.as_ref(), &id, 2, shown, &hash, Some(stage))?;
+            Ok(id)
+        })
+        .await
+        .unwrap();
+    let back = there_and_back(&store, &story, |lines| {
+        let head = &mut lines[0]["chat_metadata"];
+        assert_eq!(head["variables"], json!({"호감도": "15", "지갑": "3만원"}));
+        assert!(!lines[0].to_string().contains("내 메모"));
+        let head = &mut lines[0]["chat_metadata"];
+        head["variables"]["호감도"] = json!("42");
+        head["variables"]["새 값"] = json!(7);
+        head["variables"]["a::b"] = json!("never");
+        assert!(!lines[2]["mes"].as_str().unwrap().contains("addvar"));
+        lines[2]["extra"]["theirs"] = json!("kept");
+        lines.push(json!({"name": "나", "is_user": true, "mes": "거기서 쓴 말"}));
+    })
+    .await;
+    let id = back.clone();
+    read(&store, move |tx| {
+        let record = s::story(tx, &id)?;
+        let meta: serde_json::Value = serde_json::from_str(&record.meta_json).unwrap();
+        assert_eq!(meta["game"]["futureKey"]["kept"], true);
+        assert_eq!(meta["game"]["backgrounds"], json!({}), "a picture this device does not have is left out");
+        assert_eq!(meta["game"]["variables"][1]["ownerPersonId"].as_str(), record.persona_id.as_deref());
+        let now = crate::variables::compute(tx, &id, &[], None, None)?;
+        let value = |key: &str| now.state.get(key).map(|v| t::text(&v));
+        assert_eq!(
+            [value("호감도"), value("지갑"), value("새 값")],
+            [Some("42".into()), Some("3만원".into()), Some("7".into())]
+        );
+        assert_eq!(value("a::b"), None);
+        let yuna = record.persona_id.iter().cloned().chain(s::non_persona_cast(tx, &id)?).collect::<Vec<_>>();
+        assert!(now.hidden_from(&yuna).contains("호감도"), "nobody saw it change there");
+        let events = s::timeline(tx, &id, Some("scene"), &[], 50)?.events;
+        assert_eq!(events.last().unwrap().body, "거기서 쓴 말");
+        let shown = s::list_swipes(tx, &id, 2)?.into_iter().find(|x| x.is_active).unwrap().swipe_index;
+        assert!(crate::game::StageDirection::of(&events[1], shown).unwrap().cues[0].locked);
+        Ok(())
+    })
+    .await;
+    // What the others wrote goes out again, and staging for words that changed there is dropped.
+    let again = there_and_back(&store, &back, |lines| {
+        assert_eq!(lines[0]["chat_metadata"]["other_extension"]["a"], 1);
+        assert_eq!(lines[2]["extra"]["theirs"], "kept");
+        lines[2]["mes"] = json!("다르게 고친 말");
+        lines[2].as_object_mut().unwrap().remove("swipes");
+    })
+    .await;
+    read(&store, move |tx| {
+        let e = s::winner(tx, &again, 2)?;
+        assert_eq!((e.body.as_str(), crate::game::StageDirection::of(&e, 0).is_none()), ("다르게 고친 말", true));
+        Ok(())
+    })
+    .await;
 }

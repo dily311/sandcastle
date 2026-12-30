@@ -9,6 +9,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+use serde_json::Value;
 use story_core::{self as s, StoryCoreError::Domain, StoryTransaction as Tx};
 use sync_core::blobs::{self, Blob};
 use tavern::{self as t, Archive, ArchiveWriter, CharxImage, ImageSlot, UserFile};
@@ -201,6 +202,70 @@ pub struct ImportedChat {
     pub swipes: u32,
 }
 
+const MAX_RAW_HEADER: usize = 64 * 1024;
+const MAX_RAW_EXTRA: usize = 32 * 1024;
+const MAX_RAW_EXTRAS: usize = 128 * 1024;
+/// Keys of `chat_metadata` this app writes itself.
+const OWN_HEADER: [&str; 3] = ["variables", "sandcastle", "sandcastleStoryId"];
+const OWN_EXTRA: &str = "sandcastle";
+type Fields = serde_json::Map<String, Value>;
+
+fn within(fields: &Fields, most: usize) -> bool {
+    !fields.is_empty() && serde_json::to_string(fields).is_ok_and(|text| text.len() <= most)
+}
+fn may_show(tx: &Tx<'_>, story: &str, channel: &str, sha: &str) -> bool {
+    tx.query_row("SELECT 1 FROM sync_blobs WHERE sha256=?", [sha], |_| Ok(())).is_ok()
+        && s::authorize_blob_read(tx, sha, Some(story), Some(channel), None).is_ok()
+}
+
+/// The game of a file that came from somewhere else. It may say what is played, and never who saw
+/// what: pictures this story may not show are left out, and an owner nobody knows is who is played.
+fn game_from(tx: &Tx<'_>, story: &str, persona: &str, header: &Value) -> Option<Value> {
+    let mut game = header["sandcastle"]["game"].clone();
+    crate::game::validate(&game).ok()?;
+    if let Some(all) = game["backgrounds"].as_object_mut() {
+        all.retain(|_, image| image["blobSha256"].as_str().is_some_and(|sha| may_show(tx, story, "scene", sha)));
+    }
+    for var in game["variables"].as_array_mut().into_iter().flatten() {
+        let owner = var["ownerPersonId"].as_str();
+        if var["visibility"] == "private" && owner.is_none_or(|id| s::person(tx, id).is_err()) {
+            var["ownerPersonId"] = persona.into();
+        }
+    }
+    Some(game)
+}
+/// The last values of a file become the values after its last message, without anyone having seen
+/// how they came about.
+fn set_values(tx: &Tx<'_>, story: &str, header: &Value) -> s::Result<()> {
+    let known = header["variables"].as_object().into_iter().flatten();
+    let values: Vec<_> = known
+        .filter(|(key, value)| t::valid_key(key) && (value.is_string() || value.is_number() || value.is_boolean()))
+        .take(t::MAX_VARIABLES)
+        .map(|(key, value)| (key.clone(), value.clone()))
+        .collect();
+    for part in values.chunks(t::MAX_CHANGES) {
+        let keys: Vec<_> = part.iter().map(|(key, _)| key.clone()).collect();
+        crate::variables::set_with_effects(tx, story, part.iter().cloned().collect(), "scene", &keys, &[])?;
+    }
+    Ok(())
+}
+/// What one swipe brought along: its staging, if it was made for these very words, and the rest.
+fn extra_from(tx: &Tx<'_>, story: &str, channel: &str, swipe: u32, body: &str, mut extra: Fields) -> (Option<Value>, Option<Value>) {
+    let own = extra.remove(OWN_EXTRA).unwrap_or_default();
+    let stage = crate::game::StageDirection::parse(own["stage"].clone())
+        .ok()
+        .filter(|stage| stage.text_hash == crate::script_runtime::body_sha256(body))
+        .and_then(|mut stage| {
+            stage.swipe = swipe;
+            for cue in &mut stage.cues {
+                cue.background = cue.background.take().filter(|i| may_show(tx, story, channel, &i.blob_sha256));
+                cue.cg = cue.cg.take().filter(|i| may_show(tx, story, channel, &i.blob_sha256));
+            }
+            serde_json::to_value(stage).ok()
+        });
+    (stage, within(&extra, MAX_RAW_EXTRA).then(|| extra.into()))
+}
+
 pub fn import_chat(tx: &Tx<'_>, hook: &dyn s::EventMutationHook, log: t::TavernChatLog, target: ChatTarget) -> s::Result<ImportedChat> {
     let ChatTarget {
         story_id,
@@ -241,12 +306,28 @@ pub fn import_chat(tx: &Tx<'_>, hook: &dyn s::EventMutationHook, log: t::TavernC
     if s::is_private_channel(&channel) && s::active_persona(tx, &story_id)?.as_deref() != Some(persona_id.as_str()) {
         return Err(s::INVALID);
     }
+    if created {
+        let header = &log.header.chat_metadata;
+        let mut rest = header.as_object().cloned().unwrap_or_default();
+        rest.retain(|key, _| !OWN_HEADER.contains(&key.as_str()));
+        let mut meta = Fields::new();
+        if within(&rest, MAX_RAW_HEADER) {
+            meta.insert("tavernRaw".into(), rest.into());
+        }
+        if let Some(game) = game_from(tx, &story_id, &persona_id, header) {
+            meta.insert("game".into(), game);
+        }
+        if !meta.is_empty() {
+            tx.execute("UPDATE story SET meta_json=? WHERE id=?", (Value::Object(meta).to_string(), &story_id))?;
+        }
+    }
     let mut out = ImportedChat {
         story_id,
         events: 0,
         swipes: 0,
     };
-    for msg in log.messages {
+    for mut msg in log.messages {
+        msg.extras.resize(msg.swipes.len().max(1), Fields::new());
         let (kind, actor_id) = if msg.is_system {
             ("system", None)
         } else if msg.is_user {
@@ -275,9 +356,11 @@ pub fn import_chat(tx: &Tx<'_>, hook: &dyn s::EventMutationHook, log: t::TavernC
         )?;
         out.events += 1;
         let mut chosen = None;
+        let mut kept = vec![(0u32, 0usize)];
         for (i, swipe) in msg.swipes.iter().enumerate().skip(1).filter(|(_, swipe)| !swipe.trim().is_empty()) {
             let (_, index) = s::append_swipe(tx, hook, &out.story_id, event.seq, swipe.clone())?;
             out.swipes += 1;
+            kept.push((index, i));
             if i == msg.swipe_id {
                 chosen = Some(index);
             }
@@ -289,6 +372,34 @@ pub fn import_chat(tx: &Tx<'_>, hook: &dyn s::EventMutationHook, log: t::TavernC
             let meta = crate::generation::reasoning_meta(text)?;
             s::mutate_event(tx, hook, &out.story_id, event.seq, s::EventMutation::EditMeta(meta))?;
         }
+        let shown = if msg.swipes.len() > 1 { chosen.unwrap_or(0) } else { 0 };
+        let now = s::winner(tx, &out.story_id, event.seq)?;
+        let mut meta: Value = serde_json::from_str(&now.meta_json).map_err(|_| s::INVALID)?;
+        let mut left = MAX_RAW_EXTRAS;
+        for (index, i) in kept {
+            let body = msg.swipes.get(i).unwrap_or(&msg.mes);
+            let (stage, raw) = extra_from(tx, &out.story_id, &channel, index, body, std::mem::take(&mut msg.extras[i]));
+            let raw = raw.filter(|raw| {
+                let size = raw.to_string().len();
+                let fits = size <= left;
+                left -= if fits { size } else { 0 };
+                fits
+            });
+            for (value, key, other) in [(stage, "stage", "otherStages"), (raw, "tavernExtraRaw", "otherTavernExtraRaw")] {
+                match value {
+                    Some(value) if index == shown => meta[key] = value,
+                    Some(value) => meta[other][index.to_string()] = value,
+                    None => {}
+                }
+            }
+        }
+        let meta = meta.to_string();
+        if meta != now.meta_json {
+            s::mutate_event(tx, hook, &out.story_id, event.seq, s::EventMutation::EditMeta(meta))?;
+        }
+    }
+    if created && channel == "scene" {
+        set_values(tx, &out.story_id, &log.header.chat_metadata)?;
     }
     // A new story continues where the chat ended.
     let last = s::timeline(tx, &out.story_id, None, &[], 1)?.events.pop();
@@ -307,7 +418,54 @@ pub fn import_chat(tx: &Tx<'_>, hook: &dyn s::EventMutationHook, log: t::TavernC
     Ok(out)
 }
 
-pub fn chat_log(tx: &Tx<'_>, story: &s::StoryRecord, events: Vec<s::EventRecord>) -> s::Result<t::TavernChatLog> {
+/// What goes into the head of a file: what came with the story, the values as they are now, and the
+/// settings of its game. A file of one private room tells nothing of the rest of the story.
+fn header_of(tx: &Tx<'_>, story: &s::StoryRecord, whole: bool) -> s::Result<Value> {
+    let own = serde_json::json!({ "sandcastleStoryId": story.id });
+    if !whole {
+        return Ok(own);
+    }
+    let mut meta: Value = serde_json::from_str(&story.meta_json).unwrap_or_default();
+    let mut header = meta["tavernRaw"].as_object().cloned().unwrap_or_default();
+    header.extend(own.as_object().cloned().unwrap_or_default());
+    let panels = crate::variables::panels(tx, &story.id)?;
+    let mut now = crate::variables::replay_for_viewers(tx, &story.id, &panels, crate::variables::VisibilityScope::SceneAll, None)?;
+    let truth = crate::variables::compute(tx, &story.id, &panels, None, None)?;
+    crate::variables::with_game(&mut now, &truth, None, true);
+    let keys: std::collections::BTreeSet<_> = now.state.defs.keys().chain(now.state.values.keys()).collect();
+    let values: Fields = keys
+        .into_iter()
+        .filter_map(|key| Some((key.clone(), t::text(&now.state.get(key)?).into())))
+        .collect();
+    if !values.is_empty() {
+        header.insert("variables".into(), values.into());
+    }
+    if meta["game"].is_object() {
+        header.insert(OWN_EXTRA.into(), serde_json::json!({ "game": meta["game"].take() }));
+    }
+    Ok(header.into())
+}
+/// What goes with one swipe. Its staging is bound anew to the words as they stand in the file.
+fn extra_to(meta: &Value, swipe: &s::SwipeRecord, told: &str) -> Fields {
+    let slot = |key: &str, other: &str| {
+        let value = if swipe.is_active {
+            &meta[key]
+        } else {
+            &meta[other][swipe.swipe_index.to_string()]
+        };
+        value.clone()
+    };
+    let mut extra = slot("tavernExtraRaw", "otherTavernExtraRaw").as_object().cloned().unwrap_or_default();
+    let stage = crate::game::StageDirection::parse(slot("stage", "otherStages")).ok();
+    if let Some(mut stage) = stage.filter(|stage| stage.text_hash == crate::script_runtime::body_sha256(&swipe.body)) {
+        stage.text_hash = crate::script_runtime::body_sha256(told);
+        extra.insert(OWN_EXTRA.into(), serde_json::json!({ "stage": stage }));
+    }
+    extra
+}
+
+/// `whole` files tell the state of the whole story, not only what one room heard.
+pub fn chat_log(tx: &Tx<'_>, story: &s::StoryRecord, events: Vec<s::EventRecord>, whole: bool) -> s::Result<t::TavernChatLog> {
     let persona = story.persona_id.as_deref();
     let user_name = persona.and_then(|id| s::person_name(tx, id).ok()).unwrap_or_else(|| "User".into());
     let mut character_name = None;
@@ -329,7 +487,10 @@ pub fn chat_log(tx: &Tx<'_>, story: &s::StoryRecord, events: Vec<s::EventRecord>
         }
         let swipes = s::list_swipes(tx, &story.id, event.seq)?;
         let reasoning = crate::generation::reasoning_of(&event.meta_json);
+        let meta: Value = serde_json::from_str(&event.meta_json).unwrap_or_default();
+        let told: Vec<_> = swipes.iter().map(|x| t::strip_variables(&x.body)).collect();
         messages.push(t::TavernChatMessage {
+            extras: swipes.iter().zip(&told).map(|(swipe, told)| extra_to(&meta, swipe, told)).collect(),
             reasoning,
             name,
             is_user,
@@ -337,7 +498,7 @@ pub fn chat_log(tx: &Tx<'_>, story: &s::StoryRecord, events: Vec<s::EventRecord>
             send_date: Some(event.at_ms.to_string()),
             mes: t::strip_variables(&event.body),
             swipe_id: swipes.iter().position(|x| x.is_active).unwrap_or(0),
-            swipes: swipes.into_iter().map(|x| t::strip_variables(&x.body)).collect(),
+            swipes: told,
             at_ms: Some(event.at_ms),
         });
     }
@@ -346,7 +507,7 @@ pub fn chat_log(tx: &Tx<'_>, story: &s::StoryRecord, events: Vec<s::EventRecord>
             user_name,
             character_name: character_name.unwrap_or_else(|| story.title.clone()),
             create_date: Some(story.created_at_ms.to_string()),
-            chat_metadata: serde_json::json!({ "sandcastleStoryId": story.id }),
+            chat_metadata: header_of(tx, story, whole)?,
         },
         messages,
     })
@@ -982,7 +1143,10 @@ fn export_folder(store: &StoryStore, writer: &mut Writer, progress: Progress<'_>
             }
             channels
                 .into_iter()
-                .map(|(name, events)| Ok((name, chat_log(tx, &story, events)?)))
+                .map(|(name, events)| {
+                    let whole = events.iter().all(|e| e.channel == "scene");
+                    Ok((name, chat_log(tx, &story, events, whole)?))
+                })
                 .collect::<s::Result<Vec<_>>>()
         }))?;
         for (channel, log) in logs {
