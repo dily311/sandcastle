@@ -32,7 +32,7 @@ AI가 답장 안에 놓는 부품은 `src/pages/story/Rendered.svelte`가 그려
 | `card-table`, `card-fold` | 표, 펼치기 |
 | `card-button`, `card-choice` | 버튼, 선택지 |
 
-색은 `data-tone`(`gray`, `green`, `blue`, `purple`, `yellow`, `red`, `paper`)과 `--tone`으로 와요. `white`, `butter`, `kakao`는 기본 모양을 그대로 써요.
+색은 `data-tone`(`gray`, `green`, `blue`, `purple`, `yellow`, `red`, `paper`)으로 와요. 테마의 색상 토큰이 그대로 들어와서, 채움은 `--tone`(`--color-red-fill`), 글자와 바탕은 `--tone-ink`와 `--tone-ground`(`--color-red-text`, `--color-red-soft`)예요. 직접 섞지 않아요. 카드의 면과 버튼에는 색을 쓰지 않아요. 버튼은 글자색 바탕에 `--color-main` 글자예요. `white`, `butter`, `kakao`는 기본 모양을 그대로 써요.
 
 ## 검사
 

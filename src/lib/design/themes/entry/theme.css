@@ -569,7 +569,6 @@
   position: relative;
   padding: var(--space-12) var(--space-16);
   border: var(--rule);
-  border-left: 4px solid var(--tone);
   border-radius: 0px;
   background: var(--color-main);
   box-shadow: none;
@@ -615,10 +614,9 @@
 :is([data-theme^='bloom'], [data-theme^='garden'])[data-theme] [data-part='card-badge'] {
   padding: 2px var(--space-8);
   border: var(--rule);
-  border-left: 3px solid var(--tone);
   border-radius: 0px;
-  background: var(--color-sunken);
-  color: var(--color-text);
+  background: var(--tone-ground);
+  color: var(--tone-ink);
 }
 :is([data-theme^='bloom'], [data-theme^='garden'])[data-theme] [data-part='card-progress'] {
   height: 8px;

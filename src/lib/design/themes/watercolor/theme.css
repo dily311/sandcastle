@@ -110,14 +110,10 @@
 /* 이야기 카드: 옅은 물감 번짐과 둥근 편지지 모서리 */
 [data-theme='watercolor'][data-theme] [data-part='card'] {
   padding: var(--space-12) var(--space-16);
-  border: 1px solid color-mix(in srgb, var(--tone) 32%, var(--color-line));
+  border: 1px solid var(--color-line);
   border-radius: var(--radius-card);
-  background: color-mix(in srgb, var(--tone) 12%, var(--color-main));
-  box-shadow: none;
-}
-[data-theme='watercolor'][data-theme] [data-part='card'][data-tone='gray'] {
-  border-color: var(--color-line);
   background: var(--color-sunken);
+  box-shadow: none;
 }
 [data-theme='watercolor'][data-theme] [data-part='card'][data-tone='paper'] {
   border: 1px solid color-mix(in srgb, var(--color-yellow-fill) 38%, var(--color-line));
@@ -127,19 +123,19 @@
 }
 [data-theme='watercolor'][data-theme] [data-part='card-badge'] {
   padding: 2px var(--space-10);
-  border: 1px solid color-mix(in srgb, var(--tone) 28%, var(--color-line));
+  border: 0;
   border-radius: var(--radius-round);
-  background: color-mix(in srgb, var(--tone) 18%, var(--color-main));
-  color: var(--color-text);
+  background: var(--tone-ground);
+  color: var(--tone-ink);
 }
 [data-theme='watercolor'][data-theme] [data-part='card-progress'] {
   height: 8px;
   border-radius: var(--radius-round);
-  background: color-mix(in srgb, var(--tone, var(--color-accent)) 18%, var(--color-main));
+  background: var(--color-line);
 }
 [data-theme='watercolor'][data-theme] [data-part='card-progress']::-webkit-progress-bar {
   border-radius: var(--radius-round);
-  background: color-mix(in srgb, var(--tone, var(--color-accent)) 18%, var(--color-main));
+  background: var(--color-line);
 }
 [data-theme='watercolor'][data-theme] [data-part='card-progress']::-webkit-progress-value {
   border-radius: var(--radius-round);
@@ -154,15 +150,17 @@
   background: linear-gradient(90deg, #ffffff00, var(--color-line-strong), #ffffff00);
 }
 [data-theme='watercolor'][data-theme] [data-part='card-choice'] {
-  border: 1px solid color-mix(in srgb, var(--color-accent) 28%, var(--color-line));
+  border: 1px solid var(--color-line-strong);
   border-radius: var(--radius-control);
   --press-rest: color-mix(in srgb, var(--color-main) 88%, var(--color-sunken));
   box-shadow: none;
 }
 [data-theme='watercolor'][data-theme] [data-part='card-choice'][data-chosen]:disabled {
-  --press-rest: var(--color-accent-soft);
-  border-color: color-mix(in srgb, var(--color-accent) 45%, var(--color-line));
+  --press-rest: var(--color-selected);
+  border-color: var(--color-line-strong);
   opacity: 1;
+  --press-ink: var(--color-on-selected);
+  color: var(--color-on-selected);
 }
 [data-theme='watercolor'][data-theme] [data-part='card-bar'] {
   position: relative;

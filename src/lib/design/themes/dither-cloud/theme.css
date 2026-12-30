@@ -223,13 +223,9 @@
 [data-theme='dither-cloud'][data-theme] [data-part='card'] {
   padding: var(--space-12) var(--space-16);
   border: 2px solid var(--color-text);
-  border-left: 4px solid var(--tone);
   border-radius: 0px;
   background: var(--color-main);
   box-shadow: 4px 4px 0 var(--color-text);
-}
-[data-theme='dither-cloud'][data-theme] [data-part='card'][data-tone='gray'] {
-  border-left-color: var(--color-text);
 }
 [data-theme='dither-cloud'][data-theme] [data-part='card'][data-tone='paper'] {
   border: 2px dashed var(--color-text);
@@ -244,16 +240,10 @@
 [data-theme='dither-cloud'][data-theme] [data-part='card-badge'] {
   padding: 2px var(--space-8);
   border: 1.5px solid var(--color-text);
-  border-left: 4px solid var(--tone);
   border-radius: 0px;
-  background: var(--color-sunken);
-  color: var(--color-text);
+  background: var(--tone-ground);
+  color: var(--tone-ink);
   font-family: var(--font-label);
-}
-[data-theme='dither-cloud'][data-theme] [data-part='card-badge'][data-tone='gray'] {
-  border-left: 1.5px solid var(--color-text);
-  background: var(--color-badge);
-  color: var(--color-on-badge);
 }
 [data-theme='dither-cloud'][data-theme] [data-part='card-progress'] {
   height: 8px;
@@ -295,9 +285,9 @@
   box-shadow: 1px 1px 0 var(--color-text);
 }
 [data-theme='dither-cloud'][data-theme] [data-part='card-choice'][data-chosen]:disabled {
-  --press-rest: var(--color-badge);
-  --press-ink: var(--color-on-badge);
-  color: var(--color-on-badge);
+  --press-rest: var(--color-selected);
+  --press-ink: var(--color-on-selected);
+  color: var(--color-on-selected);
   box-shadow: none;
   opacity: 1;
 }
@@ -337,7 +327,7 @@
   border: 1px solid var(--color-line-strong);
 }
 [data-theme='dither-cloud'][data-theme] [data-part='card-button'] {
-  border: 1px solid var(--color-line-strong);
+  border: 2px solid var(--color-text);
   border-radius: 0px;
   box-shadow: none;
 }

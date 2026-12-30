@@ -148,13 +148,10 @@
 [data-theme='swiss'][data-theme] [data-part='card'] {
   padding: var(--space-12) var(--space-16);
   border: 1px solid var(--color-text);
-  border-top: 4px solid var(--tone);
+  border-top: 4px solid var(--color-text);
   border-radius: 0px;
   background: var(--color-main);
   box-shadow: none;
-}
-[data-theme='swiss'][data-theme] [data-part='card'][data-tone='gray'] {
-  border-top-color: var(--color-text);
 }
 [data-theme='swiss'][data-theme] [data-part='card'][data-tone='paper'] {
   border: 1px solid var(--color-line-strong);
@@ -168,18 +165,12 @@
 }
 [data-theme='swiss'][data-theme] [data-part='card-badge'] {
   padding: 2px var(--space-8);
-  border: 1px solid var(--color-text);
-  border-left: 4px solid var(--tone);
+  border: 1px solid var(--tone-ink);
   border-radius: 0px;
   background: var(--color-main);
-  color: var(--color-text);
+  color: var(--tone-ink);
   font-weight: var(--weight-strong);
   letter-spacing: 0.02em;
-}
-[data-theme='swiss'][data-theme] [data-part='card-badge'][data-tone='gray'] {
-  border-left: 1px solid var(--color-text);
-  background: var(--color-text);
-  color: var(--color-main);
 }
 [data-theme='swiss'][data-theme] [data-part='card-bar'][data-tone='gray'] {
   --tone: var(--color-text);
@@ -238,12 +229,9 @@
 }
 [data-theme='swiss'][data-theme] [data-part='card-stat'] {
   padding: var(--space-6) 0 0;
-  border-top: 2px solid var(--tone, var(--color-text));
+  border-top: 2px solid var(--color-text);
   border-radius: 0px;
   background: none;
-}
-[data-theme='swiss'][data-theme] [data-part='card-stat'][data-tone='gray'] {
-  --tone: var(--color-text);
 }
 [data-theme='swiss'][data-theme] [data-part='card-stat-value'] {
   font: var(--text-page);
@@ -265,10 +253,5 @@
   border-block: 1px solid var(--color-text);
 }
 [data-theme='swiss'][data-theme] [data-part='card-button'] {
-  border: 0;
   border-radius: 0px;
-  box-shadow: none;
-  --press-rest: var(--color-text);
-  --press-ink: var(--color-main);
-  color: var(--color-main);
 }

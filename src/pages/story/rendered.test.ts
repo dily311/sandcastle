@@ -218,6 +218,19 @@ describe("테마별 이야기 카드 CSS 계약", () => {
 		}
 	});
 
+	it("카드의 면과 버튼에는 색이 없고, 나머지 색은 테마의 색상 토큰에서 온다", () => {
+		const base = readFileSync(join(process.cwd(), "src/pages/story/Rendered.svelte"), "utf8");
+		for (const tone of ["green", "blue", "purple", "yellow", "red"]) for (const part of ["fill", "soft", "text"]) expect(base).toContain(`var(--color-${tone}-${part})`);
+		const files = signatureThemes.map(({ file }) => readTheme(file));
+		for (const css of [base, ...files]) {
+			expect(css).not.toMatch(/border-left: [^;]*--tone/);
+			expect(css).not.toMatch(/color-mix\([^;]*--tone/);
+		}
+		const button = /\n\t\.button \{([^}]*)\}/.exec(base)![1];
+		expect(button).toContain("--press-rest: var(--color-text);");
+		for (const css of files) for (const [, body] of css.matchAll(/\[data-part='card-button'\][^{,]*\{([^}]*)\}/g)) expect(body).not.toMatch(/--tone|--color-accent/);
+	});
+
 	it("기본 폴백 테마(white, butter, kakao, soft)는 이야기 카드 오버라이드를 두지 않는다", () => {
 		for (const file of fallbackThemeFiles) {
 			const css = readTheme(file);

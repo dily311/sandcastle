@@ -1008,7 +1008,7 @@ export type CardNodeKindV1 =
 "table" | 
 /**  Opens when pressed. `title`, `open`. */
 "fold" | "divider" | 
-/**  Pressing it sends `text`, like a choice, but it stays. `tone`. */
+/**  Pressing it sends `text`, like a choice, but it stays. */
 "button" | 
 /**  Pressing it sends `text`. */
 "choice" | 

@@ -109,8 +109,7 @@
 				<div><b>{props.name}{#if props.mood}<small>{props.mood}</small>{/if}</b>{@render draw(children)}</div>
 			</div>
 		{:else if kind === "button"}
-			{@const tone = toneOf(props.tone)}
-			<button type="button" class="button {tone} sc-press sc-edge" data-part="card-button" data-tone={tone} disabled={!onchoose} onclick={() => onchoose?.(text)}>{@render draw(children)}</button>
+			<button type="button" class="button sc-press" data-part="card-button" disabled={!onchoose} onclick={() => onchoose?.(text)}>{@render draw(children)}</button>
 		{:else if kind === "choice" && (onchoose || chosen === null || chosen === text)}
 			<button type="button" class="choice sc-press sc-edge" data-part="card-choice" data-chosen={chosen === text ? "" : undefined} class:chosen={chosen === text} disabled={!onchoose} onclick={() => onchoose?.(text)}>{#if children.length}{@render draw(children)}{:else}{text}{/if}</button>
 		{/if}
@@ -126,14 +125,12 @@
 		gap: var(--space-8);
 	}
 	.box {
-		--tone: var(--color-selected);
 		display: flex;
 		flex-direction: column;
 		gap: var(--space-8);
 		padding: var(--space-12) var(--space-16);
 		border-radius: var(--radius-card);
 		background: var(--color-sunken);
-		box-shadow: inset 0.1875rem 0 0 var(--tone);
 	}
 	.speech {
 		display: flex;
@@ -154,27 +151,40 @@
 		color: var(--color-text-soft);
 		font-weight: var(--weight-regular);
 	}
+	/* A tone is the colors that the theme has for it: a fill, and words on a soft ground. */
 	.gray {
-		--tone: var(--color-selected);
+		--tone: var(--color-text-soft);
+		--tone-ground: var(--color-main);
+		--tone-ink: var(--color-text-soft);
 	}
 	.green {
 		--tone: var(--color-green-fill);
+		--tone-ground: var(--color-green-soft);
+		--tone-ink: var(--color-green-text);
 	}
 	.blue {
 		--tone: var(--color-blue-fill);
+		--tone-ground: var(--color-blue-soft);
+		--tone-ink: var(--color-blue-text);
 	}
 	.purple {
 		--tone: var(--color-purple-fill);
+		--tone-ground: var(--color-purple-soft);
+		--tone-ink: var(--color-purple-text);
 	}
 	.yellow {
 		--tone: var(--color-yellow-fill);
+		--tone-ground: var(--color-yellow-soft);
+		--tone-ink: var(--color-yellow-text);
 	}
 	.red {
 		--tone: var(--color-red-fill);
+		--tone-ground: var(--color-red-soft);
+		--tone-ink: var(--color-red-text);
 	}
 	.box.paper {
-		background: var(--color-accent-soft);
-		box-shadow: none;
+		background: var(--color-card);
+		box-shadow: inset 0 0 0 1px var(--color-line);
 	}
 	.row {
 		display: flex;
@@ -230,7 +240,7 @@
 		flex-direction: column;
 		padding: var(--space-8) var(--space-10);
 		border-radius: var(--radius-control);
-		background: color-mix(in srgb, var(--tone, var(--color-selected)) 18%, var(--color-main));
+		background: var(--color-main);
 		overflow-wrap: anywhere;
 	}
 	.stat > span,
@@ -239,7 +249,13 @@
 		font: var(--text-caption);
 	}
 	.stat > b {
+		color: var(--tone-ink);
 		font: var(--text-section);
+	}
+	/* Paper has a ground of its own, which the words of a tone were not chosen for. */
+	.stat.gray > b,
+	.paper .stat > b {
+		color: var(--color-text);
 	}
 	.table {
 		overflow-x: auto;
@@ -296,15 +312,13 @@
 		padding: var(--space-4) 0 var(--space-4) var(--space-20);
 	}
 	.button {
-		--press-rest: color-mix(in srgb, var(--tone, var(--color-selected)) 35%, var(--color-main));
+		--press-rest: var(--color-text);
+		--press-ink: var(--color-main);
 		align-self: flex-start;
 		min-height: var(--height-control);
 		padding: var(--space-4) var(--space-12);
 		border-radius: var(--radius-control);
 		font: var(--text-body-medium);
-	}
-	.button.gray {
-		--press-rest: var(--color-selected);
 	}
 	.button:disabled {
 		opacity: var(--opacity-disabled);
@@ -358,7 +372,8 @@
 	.badge {
 		padding: 0.0625rem var(--space-8);
 		border-radius: var(--radius-small);
-		background: color-mix(in srgb, var(--tone, var(--color-scope-global)) 35%, var(--color-main));
+		background: var(--tone-ground);
+		color: var(--tone-ink);
 		font: var(--text-caption);
 	}
 	.gauge {
@@ -430,7 +445,8 @@
 		border-radius: var(--radius-control);
 	}
 	.chosen:disabled {
-		--press-rest: var(--color-accent-soft);
+		--press-rest: var(--color-selected);
+		--press-ink: var(--color-on-selected);
 		opacity: 1;
 	}
 </style>

@@ -33,7 +33,7 @@ pub enum CardNodeKindV1 {
     /// Opens when pressed. `title`, `open`.
     Fold,
     Divider,
-    /// Pressing it sends `text`, like a choice, but it stays. `tone`.
+    /// Pressing it sends `text`, like a choice, but it stays.
     Button,
     /// Pressing it sends `text`.
     Choice,

@@ -58,7 +58,7 @@ impl CardNodeKind {
             "Stat" => (Self::Stat, &["label", "value", "note", "tone"]),
             "Table" => (Self::Table, &["title"]),
             "Fold" => (Self::Fold, &["title", "open"]),
-            "Button" => (Self::Button, &["value", "tone"]),
+            "Button" => (Self::Button, &["value"]),
             "Divider" => (Self::Divider, &[]),
             "Choice" => (Self::Choice, &["value"]),
             _ => return None,

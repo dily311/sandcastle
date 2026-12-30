@@ -444,7 +444,6 @@
   position: relative;
   padding: var(--space-12) var(--space-16);
   border: 1px solid var(--color-edge);
-  border-left: 3px solid var(--tone);
   border-radius: 0px;
   background: var(--paper) 0 0 / 480px var(--color-main);
   box-shadow: none;
@@ -481,10 +480,9 @@
 [data-theme^='ticket'][data-theme] [data-part='card-badge'] {
   padding: 2px var(--space-8);
   border: 1px solid var(--color-edge);
-  border-left: 3px solid var(--tone);
   border-radius: 0px;
-  background: var(--color-sunken);
-  color: var(--color-text);
+  background: var(--tone-ground);
+  color: var(--tone-ink);
   font-family: var(--font-type);
   letter-spacing: 0.02em;
 }
@@ -587,8 +585,6 @@
   border: var(--dash);
 }
 [data-theme^='ticket'][data-theme] [data-part='card-button'] {
-  border: 1px solid var(--color-edge);
   border-radius: 0px;
-  box-shadow: 2px 2px 0 var(--color-edge);
   font-family: var(--font-type);
 }

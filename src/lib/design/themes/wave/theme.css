@@ -405,7 +405,6 @@
   padding: var(--space-12) var(--space-16);
   border: 0;
   border-block: 1px solid var(--color-text);
-  border-left: 2px solid var(--tone);
   border-radius: 0px;
   background: var(--color-sunken);
   box-shadow: none;
@@ -428,10 +427,9 @@
 [data-theme^='wave'][data-theme] [data-part='card-badge'] {
   padding: 1px var(--space-8);
   border: 1px solid var(--color-text);
-  border-left: 2px solid var(--tone);
   border-radius: 0px;
-  background: var(--color-main);
-  color: var(--color-text);
+  background: var(--tone-ground);
+  color: var(--tone-ink);
 }
 [data-theme^='wave'][data-theme] [data-part='card-progress'] {
   height: 4px;
@@ -459,9 +457,11 @@
   box-shadow: none;
 }
 [data-theme^='wave'][data-theme] [data-part='card-choice'][data-chosen]:disabled {
-  --press-rest: var(--color-accent-soft);
-  border-color: var(--color-gold);
+  --press-rest: var(--color-selected);
+  border-color: var(--color-text);
   opacity: 1;
+  --press-ink: var(--color-on-selected);
+  color: var(--color-on-selected);
 }
 [data-theme^='wave'][data-theme] [data-part='card-bar'] {
   position: relative;
@@ -486,8 +486,7 @@
 [data-theme^='wave'][data-theme] [data-part='card-stat'] {
   border-radius: 0px;
   background: none;
-  border-left: 3px solid var(--tone, var(--color-line-strong));
-  padding-block: 0;
+  padding: var(--space-6) 0;
 }
 [data-theme^='wave'][data-theme] [data-part='card-table'] th,
 [data-theme^='wave'][data-theme] [data-part='card-table'] td {
