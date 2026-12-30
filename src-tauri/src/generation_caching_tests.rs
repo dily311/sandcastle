@@ -446,6 +446,7 @@ async fn live_vertex_context_full_prompt_cache_hit() {
                 group_secret_filter: false,
                 model_override: None,
                 user_actor_id: Some("me".into()),
+                place: None,
                 temperature_milli: Some(100),
                 thinking_level: Some("low".into()),
             };

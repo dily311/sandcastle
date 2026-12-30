@@ -52,17 +52,6 @@ fn date(clock: i64, offset: i32) -> s::Result<String> {
         .ok_or(s::INVALID)
 }
 
-/// current_event_hash may seed an ancestry row. Previews must remain read-only even on
-/// imported stories with missing ancestry.
-pub(crate) fn version(tx: &Tx<'_>, e: &s::EventRecord) -> s::Result<String> {
-    let (hash, parent): (Option<String>, Option<String>) = tx.query_row(
-        "SELECT max(version_hash),parent_hash FROM event_version_ancestry WHERE story_id=? AND seq=? AND rev=?",
-        (&e.owner_story_id, e.seq, e.rev),
-        |r| Ok((r.get(0)?, r.get(1)?)),
-    )?;
-    let actual = s::event_version_hash(e, &s::sync_swipes(tx, &e.owner_story_id, e.seq)?, parent.as_deref())?;
-    Ok(s::payload_hash(&json!([hash, actual])))
-}
 fn snapshot(tx: &Tx<'_>, req: &Request, sample_real_at_ms: i64) -> s::Result<Snapshot> {
     scoped_snapshot(tx, req, sample_real_at_ms, req.target_seq, None, None, None)
 }
@@ -172,7 +161,7 @@ fn scoped_snapshot(
                 return Ok(json!([seq, e.uid, e.origin_uid, p.swipe_index, "projected", s::payload_hash(&json!(p.body))]));
             }
             let active = active_swipe(tx, &e)?;
-            Ok(json!([seq, e.uid, e.origin_uid, active, version(tx, &e)?, s::payload_hash(&json!(e.body))]))
+            Ok(json!([seq, active, s::semantic_hash(&e, active)]))
         })
         .transpose()?;
     let panels = variables::panels(tx, id)?;
@@ -241,11 +230,11 @@ fn scoped_snapshot(
             if recent.len() < 20 {
                 match projected(&e) {
                     Some(p) => {
-                        recent.push((e.seq, s::payload_hash(&json!([p.swipe_index, p.body, p.meta_json]))));
+                        recent.push((e.seq, s::payload_hash(&json!([p.swipe_index, p.body, s::semantic_meta(&p.meta_json)]))));
                         ctx.push_recent(&tavern::event_text(&p.body));
                     }
                     None => {
-                        recent.push((e.seq, version(tx, &e)?));
+                        recent.push((e.seq, s::semantic_hash(&e, active_swipe(tx, &e)?)));
                         ctx.push_recent(&tavern::event_text(&e.body));
                     }
                 }

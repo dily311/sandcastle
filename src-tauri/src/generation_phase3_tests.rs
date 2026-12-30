@@ -762,6 +762,7 @@ async fn live_phase3_multi_provider_free_end_to_end() {
                 user_message_literal: false,
                 user_message_body: Some("Reply with exactly one short line: SANDCASTLE_V3_OK".into()),
                 user_actor_id: Some("me".into()),
+                place: None,
                 group_secret_filter: false,
                 temperature_milli: Some(200),
                 thinking_level: None,

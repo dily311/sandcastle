@@ -59,6 +59,26 @@ pub struct HeldDraft {
     pub target_binding_json: Option<String>,
     pub consumed_prev_prefix_bytes: usize,
 }
+/// What was settled when a held reply was asked for, and has to hold when it is accepted.
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct HeldContext {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub place: Option<String>,
+}
+const HELD_CONTEXT: &str = "heldContext";
+fn with_context(meta_json: Option<&str>, context: &HeldContext) -> Result<String> {
+    let meta_json = meta_json.unwrap_or("{}");
+    if *context == HeldContext::default() {
+        return Ok(meta_json.to_owned());
+    }
+    let mut meta: serde_json::Value = serde_json::from_str(meta_json).map_err(|_| INVALID)?;
+    meta.as_object_mut().ok_or(INVALID)?.insert(
+        HELD_CONTEXT.into(),
+        serde_json::to_value(context).map_err(|_| INVALID)?,
+    );
+    Ok(meta.to_string())
+}
 /// What a held reply was going to do, so it can still do that after a restart.
 pub struct HeldMode<'a> {
     pub action_mode: &'a str,
@@ -107,6 +127,9 @@ pub fn insert_held_draft(
     mode: HeldMode<'_>,
 ) -> Result<String> {
     let id = new_id();
+    let context = HeldContext {
+        place: event.place.clone(),
+    };
     tx.execute(
         "INSERT INTO held_drafts(id,attempt_id,story_id,channel,actor_id,
                     audience_ids_json,content,conflict_reason,snapshot_seq,current_seq,created_at,meta_json,
@@ -124,7 +147,7 @@ pub fn insert_held_draft(
             snapshot,
             current,
             now_ms(),
-            event.meta_json.as_deref().unwrap_or("{}"),
+            with_context(event.meta_json.as_deref(), &context)?,
             mode.action_mode,
             mode.target_binding_json,
             i64::try_from(mode.consumed_prev_prefix_bytes).map_err(|_| INVALID)?
@@ -146,6 +169,22 @@ pub fn list_held_drafts(tx: &Transaction<'_>, story: &str, all: bool) -> Result<
     Ok(rows.collect::<rusqlite::Result<_>>()?)
 }
 impl HeldDraft {
+    pub fn context(&self) -> HeldContext {
+        let meta: serde_json::Value = serde_json::from_str(&self.meta_json).unwrap_or_default();
+        serde_json::from_value(meta[HELD_CONTEXT].clone()).unwrap_or_default()
+    }
+    /// What goes with the reply into the story.
+    fn event_meta(&self) -> String {
+        let kept =
+            serde_json::from_str::<serde_json::Map<String, serde_json::Value>>(&self.meta_json);
+        match kept {
+            Ok(mut meta) => {
+                meta.remove(HELD_CONTEXT);
+                serde_json::Value::Object(meta).to_string()
+            }
+            Err(_) => self.meta_json.clone(),
+        }
+    }
     /// The reply as an event of its own.
     pub fn as_new_event(&self) -> AppendEventInput {
         AppendEventInput {
@@ -156,9 +195,9 @@ impl HeldDraft {
             actor_id: self.actor_id.clone(),
             audience_ids: self.audience_ids.clone(),
             body: self.content.clone(),
-            place: None,
+            place: self.context().place,
             at_ms: None,
-            meta_json: Some(self.meta_json.clone()),
+            meta_json: Some(self.event_meta()),
         }
     }
 }

@@ -30,8 +30,9 @@ pub(crate) fn body_sha256(body: &str) -> String {
 pub(crate) struct TargetEventBinding {
     pub(crate) target_seq: i64,
     pub(crate) logical_identity: String,
-    pub(crate) rev: i64,
-    pub(crate) version_hash: String,
+    /// Stays the same while only the staging of the reply changes.
+    #[serde(default)]
+    pub(crate) semantic_hash: String,
     pub(crate) active_swipe_index: u32,
     pub(crate) original_swipe_body_sha256: String,
     pub(crate) audience_ids: Vec<String>,
@@ -44,12 +45,12 @@ impl TargetEventBinding {
         let mut audience_ids = e.audience_ids.clone();
         audience_ids.sort();
         audience_ids.dedup();
+        let active_swipe_index = active_swipe(tx, &e)?;
         let binding = Self {
             target_seq: seq,
             logical_identity: s::sync_logical_identity(&e.uid, e.origin_uid.as_deref()).to_owned(),
-            rev: e.rev,
-            version_hash: version(tx, &e)?,
-            active_swipe_index: active_swipe(tx, &e)?,
+            semantic_hash: s::semantic_hash(&e, active_swipe_index),
+            active_swipe_index,
             original_swipe_body_sha256: body_sha256(&e.body),
             audience_ids,
             channel: e.channel.clone(),
@@ -83,14 +84,10 @@ pub(crate) fn original_swipe(tx: &Tx<'_>, story: &str, binding: &TargetEventBind
     })
 }
 
-/// What selecting another try would leave in the event's script metadata.
+/// What selecting another try would leave in the event's metadata.
 fn projected_meta(meta: &str, from: u32, to: u32) -> s::Result<String> {
     let mut meta: serde_json::Map<String, Value> = serde_json::from_str(meta).map_err(|_| s::INVALID)?;
-    for (current, other) in [
-        ("scriptEffects", "otherScriptEffects"),
-        ("bridgeEffects", "otherBridgeEffects"),
-        ("continuationJournal", "otherContinuationJournal"),
-    ] {
+    for (current, other) in s::TRY_META_KEYS {
         let shown = meta.remove(current);
         let mut waiting = match meta.remove(other) {
             Some(Value::Object(waiting)) => waiting,

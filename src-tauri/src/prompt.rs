@@ -278,6 +278,8 @@ struct Source {
     meta: s::RawStoryMeta,
     story_meta_json: String,
     now: i64,
+    /// Where the story is now, as far as anyone said.
+    place: Option<String>,
     cutoff: i64,
     latest: i64,
     speakers: Vec<i64>,
@@ -594,6 +596,10 @@ fn load(
         meta: s::raw_story_meta(tx, id)?.ok_or(Domain("STORY_NOT_FOUND"))?,
         story_meta_json: story.meta_json.clone(),
         now: story.clock.effective_clock_at_ms,
+        place: match &spec.place {
+            None if reads_all(&spec) => s::place_before(tx, id, without.unwrap_or(i64::MAX))?,
+            told => told.clone(),
+        },
         cutoff,
         cut,
         latest: s::latest_channel_seq(tx, id, &spec.channel)?,
@@ -863,6 +869,7 @@ fn assemble_generation(source: Source, guidance: Guidance, direction: Direction)
         meta,
         story_meta_json,
         now,
+        place,
         latest,
         speakers,
         variables,
@@ -1034,6 +1041,9 @@ fn assemble_generation(source: Source, guidance: Guidance, direction: Direction)
     let clock = s::local_time(now).ok_or(s::INVALID)?;
     let delta = events.last().map_or(0, |e| now.saturating_sub(e.at_ms));
     let mut dynamic = format!("Story time: {} (delta {delta} ms)\n", clock.format("%Y-%m-%dT%H:%M:%S%.3f"));
+    if let Some(place) = &place {
+        line(&mut dynamic, &format!("Place: {place}"))?;
+    }
     dynamic.push_str(&came_up);
     let (mut constant, mut keyword) = (0, 0);
     for (_, book) in &mut books {
@@ -1581,6 +1591,7 @@ pub(crate) async fn preview_recall(store: &StoryStore, x: ipc::MemoryRecallPrevi
         profile_id: x.profile_id.unwrap_or_else(|| "preview".into()),
         model_override: None,
         user_actor_id: None,
+        place: None,
         temperature_milli: None,
         thinking_level: None,
         narrator: None,

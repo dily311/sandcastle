@@ -348,6 +348,7 @@ impl ScheduledReplyInputV1 {
             speaker_ids: draft.to,
             audience_ids: audience,
             user_actor_id: Some(persona),
+            place: None,
             user_message_body: Some(draft.body),
             user_message_literal: draft.literal_draft,
             attachments: draft.attachments,

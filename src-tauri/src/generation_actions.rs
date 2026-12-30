@@ -137,6 +137,7 @@ pub(super) fn to_base_spec(spec: &GenerateActionInputV1) -> GenerateTaskSpecV1 {
         user_message_literal: false,
         user_message_body: None,
         user_actor_id: None,
+        place: None,
         group_secret_filter: spec.group_secret_filter,
         temperature_milli: spec.temperature_milli,
         thinking_level: spec.thinking_level.clone(),

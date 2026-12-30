@@ -23,6 +23,9 @@ pub struct StartGenerateInputV1 {
     pub user_message_literal: bool,
     pub user_message_body: Option<String>,
     pub user_actor_id: Option<String>,
+    /// Where this happens. It stays with the message, the reply, and every retry.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub place: Option<String>,
     pub group_secret_filter: bool,
     /// Optional fixed-point temperature scaled by 1000 (e.g. 700 = 0.700; 0..=2000).
     pub temperature_milli: Option<u32>,

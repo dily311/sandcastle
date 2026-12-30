@@ -55,6 +55,9 @@ async fn answer(server: &TcpListener, content: &str, end: End) -> Option<TcpStre
     socket.flush().unwrap();
     (end == End::Hang).then_some(socket)
 }
+pub(super) async fn break_off(server: &TcpListener, content: &str) {
+    answer(server, content, End::Break).await;
+}
 async fn until(env: &Env, sql: &'static str) {
     tokio::time::timeout(Duration::from_secs(5), async {
         while env.count(sql).await == 0 {

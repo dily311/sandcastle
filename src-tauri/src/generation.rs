@@ -175,6 +175,7 @@ fn validate(mut spec: GenerateTaskSpecV1) -> Result<GenerateTaskSpecV1, IpcError
     spec.model_override = normalize_optional_id(spec.model_override);
     spec.thinking_level = normalize_optional_id(spec.thinking_level);
     spec.user_message_body = spec.user_message_body.map(content).transpose()?;
+    spec.place = normalize_optional_id(spec.place);
     if let Some(narrator) = &mut spec.narrator {
         narrator.focus_id = normalize_optional_id(narrator.focus_id.take());
     }
@@ -184,6 +185,7 @@ fn validate(mut spec: GenerateTaskSpecV1) -> Result<GenerateTaskSpecV1, IpcError
         || (spec.user_message_body.is_some() && !spec.speaker_ids.iter().all(|id| spec.audience_ids.contains(id)))
         || spec.speaker_ids.iter().collect::<std::collections::HashSet<_>>().len() != spec.speaker_ids.len()
         || spec.temperature_milli.is_some_and(|v| v > 2000)
+        || spec.place.as_deref().is_some_and(|p| spec.channel != "scene" || !s::valid_place(p))
         || s::validate_channel(&spec.channel).is_err()
     {
         return Err(invalid());
@@ -201,7 +203,7 @@ fn event(spec: &GenerateTaskSpecV1, body: String, attempt: Option<&str>) -> s::A
         } else {
             spec.user_actor_id.clone()
         },
-        place: None,
+        place: spec.place.clone(),
         body,
         audience_ids: spec.audience_ids.clone(),
         at_ms: None,
@@ -245,6 +247,19 @@ fn ensure(tx: &Tx<'_>, spec: &GenerateTaskSpecV1) -> s::Result<(String, Option<i
     }
     authorize(tx, &effective)?;
     Ok((effective.story_id, seq))
+}
+/// Writes what the person said, once. Coming to another place runs the scripts that wait for it
+/// together with that, whoever writes it first.
+async fn ensure_said(store: &StoryStore, spec: &GenerateTaskSpecV1) -> s::Result<(String, Option<i64>)> {
+    let said = spec.clone();
+    if spec.place.is_none() {
+        return store.db.execute_control_write(move |tx| ensure(tx, &said)).await;
+    }
+    let fence = spec_fence(spec)?;
+    crate::script_runtime::place_event(store, spec.story_id.clone(), spec.channel.clone(), spec.place.clone(), fence, move |tx| {
+        ensure(tx, &said)
+    })
+    .await
 }
 pub async fn admit(store: &StoryStore, mgr: &Arc<TaskManager>, spec: GenerateTaskSpecV1) -> Result<task_core::SubmitResult, IpcErrorV1> {
     let mut spec = validate(spec)?;
@@ -313,7 +328,7 @@ pub async fn admit(store: &StoryStore, mgr: &Arc<TaskManager>, spec: GenerateTas
             .await
             .map_err(ipc::convert::map_error)?;
         if spec.user_message_body.is_some() {
-            store.db.execute_control_write(move |tx| ensure(tx, &spec)).await.map_err(|e| error(e.code()))?;
+            ensure_said(store, &spec).await.map_err(|e| error(e.code()))?;
         }
         Ok(result)
     })
@@ -650,8 +665,7 @@ impl GenerateTaskExecutor {
         let mut effective = spec.clone();
         let mut route = None;
         if spec.user_message_body.is_some() {
-            let copy = spec.clone();
-            let (story, seq) = db.execute_control_write(move |tx| ensure(tx, &copy)).await?;
+            let (story, seq) = ensure_said(store, &spec).await?;
             effective.story_id = story;
             route = Some((spec, seq));
         }

@@ -33,6 +33,8 @@ mod scale;
 mod scripts_flow;
 #[path = "generation_search_tests.rs"]
 mod search;
+#[path = "generation_stage_tests.rs"]
+mod stage;
 use std::time::Duration;
 use task_core::{FailpointHook, NoopEventSink, TaskManagerConfig, TaskStatus};
 fn input(id: &str) -> GenerateTaskSpecV1 {
@@ -50,6 +52,7 @@ fn input(id: &str) -> GenerateTaskSpecV1 {
         group_secret_filter: false,
         model_override: None,
         user_actor_id: None,
+        place: None,
         temperature_milli: None,
         thinking_level: None,
         narrator: None,
@@ -842,6 +845,7 @@ async fn live_vertex_gemini_3_8_flash_end_to_end() {
         user_message_literal: false,
         user_message_body: Some("안녕! 다른 말 없이 '샌드캐슬 v3 버텍스 연결 성공'이라고 한 줄만 답해줘.".into()),
         user_actor_id: Some("me".into()),
+        place: None,
         group_secret_filter: false,
         temperature_milli: Some(200),
         thinking_level: Some("low".into()),

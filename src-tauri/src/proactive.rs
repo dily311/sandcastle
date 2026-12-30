@@ -507,6 +507,7 @@ fn generation_spec(e: &q::Event) -> s::Result<GenerateTaskSpecV1> {
         speaker_ids: vec![e.actor.clone()],
         audience_ids: e.audience.clone(),
         user_actor_id: None,
+        place: None,
         user_message_literal: false,
         user_message_body: None,
         temperature_milli: None,

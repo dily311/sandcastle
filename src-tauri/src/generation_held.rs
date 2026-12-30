@@ -57,6 +57,7 @@ fn spec_of(d: &s::HeldDraft) -> GenerateTaskSpecV1 {
         user_message_literal: false,
         user_message_body: None,
         user_actor_id: None,
+        place: d.context().place,
         group_secret_filter: false,
         temperature_milli: None,
         thinking_level: None,
@@ -183,7 +184,7 @@ pub(crate) async fn resolve(store: &StoryStore, id: String, action: Action, fenc
                     }
                     (Placement::Continue, Some(b)) => {
                         let (now, cur) = target(&b)?;
-                        if now.active_swipe_index != b.active_swipe_index || now.version_hash != b.version_hash {
+                        if now.active_swipe_index != b.active_swipe_index || now.semantic_hash != b.semantic_hash {
                             return Err(SWIPE_CHANGED);
                         }
                         if dispatch_notice(Some(&cur.body))?.is_some() {

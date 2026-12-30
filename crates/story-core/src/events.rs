@@ -350,6 +350,81 @@ fn mutate_one(
     winner(tx, id, seq)
 }
 
+const MAX_PLACE_CHARS: usize = 120;
+pub fn valid_place(place: &str) -> bool {
+    !place.trim().is_empty()
+        && place.chars().count() <= MAX_PLACE_CHARS
+        && !place.contains(char::is_control)
+}
+/// The last place the scene was said to be in, before `seq`.
+pub fn place_before(tx: &Transaction<'_>, id: &str, seq: i64) -> Result<Option<String>> {
+    let mut found = None;
+    picked(
+        tx,
+        id,
+        &["e.channel=?2 AND e.place IS NOT NULL"],
+        "scene",
+        |e| {
+            if e.seq < seq && e.channel == "scene" {
+                found = e.place.filter(|p| !p.trim().is_empty());
+            }
+            Ok(found.is_none())
+        },
+    )?;
+    Ok(found)
+}
+
+/// How a scene is staged. It is drawn on screen and never read as part of the story.
+pub const STAGE_META_KEYS: [&str; 2] = ["stage", "otherStages"];
+
+/// What belongs to one try of a reply, and where it waits while another try shows.
+pub const TRY_META_KEYS: [(&str, &str); 7] = [
+    ("reasoning", "otherReasoning"),
+    ("written", "otherWritten"),
+    ("recalled", "otherRecalled"),
+    ("scriptEffects", "otherScriptEffects"),
+    ("bridgeEffects", "otherBridgeEffects"),
+    ("continuationJournal", "otherContinuationJournal"),
+    ("stage", "otherStages"),
+];
+
+/// Metadata without the staging, written the same way whatever the order of its keys.
+pub fn semantic_meta(meta_json: &str) -> String {
+    let Ok(mut meta) = serde_json::from_str::<serde_json::Value>(meta_json) else {
+        return meta_json.to_owned();
+    };
+    if let Some(map) = meta.as_object_mut() {
+        for key in STAGE_META_KEYS {
+            map.remove(key);
+        }
+    }
+    meta.sort_all_objects();
+    meta.to_string()
+}
+
+/// Tells whether an event still says the same to the same people. Revisions made by staging it
+/// anew, or by a sync that carried only such a change, do not count.
+pub fn semantic_hash(e: &EventRecord, active_swipe: u32) -> String {
+    let mut audience = e.audience_ids.clone();
+    audience.sort();
+    audience.dedup();
+    payload_hash(&serde_json::json!([
+        sync_logical_identity(&e.uid, e.origin_uid.as_deref()),
+        e.seq,
+        e.channel,
+        e.kind,
+        e.actor_id,
+        e.place,
+        e.at_ms,
+        audience,
+        active_swipe,
+        e.body,
+        semantic_meta(&e.meta_json),
+        e.deleted,
+        e.purged,
+    ]))
+}
+
 /// Only presentation changes may leave a pending generation's prompt valid.
 /// Unknown keys (including new prompt inputs) still advance the cache epoch.
 pub fn prompt_meta_changed(old: &str, new: &str) -> bool {
@@ -361,6 +436,7 @@ pub fn prompt_meta_changed(old: &str, new: &str) -> bool {
             serde_json::from_str::<serde_json::Map<String, serde_json::Value>>(raw).ok()?;
         for key in [
             "stage",
+            "otherStages",
             "reactions",
             "reasoning",
             "written",
@@ -547,14 +623,7 @@ fn meta_of_try(
         }
         next
     };
-    for (current, other) in [
-        ("reasoning", "otherReasoning"),
-        ("written", "otherWritten"),
-        ("recalled", "otherRecalled"),
-        ("scriptEffects", "otherScriptEffects"),
-        ("bridgeEffects", "otherBridgeEffects"),
-        ("continuationJournal", "otherContinuationJournal"),
-    ] {
+    for (current, other) in TRY_META_KEYS {
         let shown = meta.remove(current);
         if let Some(next) = swap(&mut meta, other, shown) {
             meta.insert(current.into(), next);
@@ -1514,6 +1583,7 @@ pub fn ensure_user_event(
             || e.actor_id != input.actor_id
             || e.body != input.body
             || e.kind != input.kind
+            || e.place != input.place
             || e.audience_ids != input.audience_ids
         {
             return Err(INVALID);

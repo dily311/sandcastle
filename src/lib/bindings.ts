@@ -4269,6 +4269,8 @@ export type StartGenerateInputV1_Deserialize = {
 	userMessageLiteral?: boolean,
 	userMessageBody?: string | null,
 	userActorId?: string | null,
+	/**  Where this happens. It stays with the message, the reply, and every retry. */
+	place?: string | null,
 	groupSecretFilter: boolean,
 	/**  Optional fixed-point temperature scaled by 1000 (e.g. 700 = 0.700; 0..=2000). */
 	temperatureMilli?: number | null,
@@ -4299,6 +4301,8 @@ export type StartGenerateInputV1_Serialize = {
 	userMessageLiteral?: boolean,
 	userMessageBody: string | null,
 	userActorId: string | null,
+	/**  Where this happens. It stays with the message, the reply, and every retry. */
+	place?: string,
 	groupSecretFilter: boolean,
 	/**  Optional fixed-point temperature scaled by 1000 (e.g. 700 = 0.700; 0..=2000). */
 	temperatureMilli: number | null,
