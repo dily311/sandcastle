@@ -2066,7 +2066,6 @@ export const en: Record<keyof typeof ko, string> = {
 	"music.prune": "Clean up missing",
 	"music.playOf": "Play {title}",
 	"music.unavailable": "Missing",
-	"music.copies": "{count} files",
 	"music.trackMenu": "{title} menu",
 	"music.emptyTracks": "No tracks yet",
 	"music.emptyTracksBody": "Press + to add files or YouTube links, or set a music folder in the settings. Files are played where they are, not copied.",

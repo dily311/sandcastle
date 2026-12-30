@@ -271,26 +271,17 @@ describe("음악 플레이어", () => {
 });
 
 describe("보관함의 음악", () => {
-	it("이름이 같은 파일도 제 앨범 그림을 보이고, 제목과 가수가 같은 파일은 한 곡으로 보인다", async () => {
+	it("이름과 제목이 같아도 경로가 다른 파일은 모두 목록에 나오고, 저마다 제 앨범 그림을 보인다", async () => {
 		const transport = createMockTransport();
 		const c = transport.commands;
-		const [here, there, again] = [await c.musicTrackAddLocalV1("C:\\Music\\A\\song.mp3"), await c.musicTrackAddLocalV1("C:\\Music\\B\\song.mp3"), await c.musicTrackAddLocalV1("C:\\Music\\C\\song (1).mp3")];
-		for (const [track, artist] of [[here, "가브리엘"], [there, "자드키엘"], [again, "가브리엘"]] as const) await c.musicTrackUpdateV1(track.id, "노래", artist, "", []);
-		vi.spyOn(c, "musicTrackArtV1").mockImplementation(async id => btoa(id));
+		const files = [await c.musicTrackAddLocalV1("C:\\Music\\A\\song.mp3"), await c.musicTrackAddLocalV1("C:\\Music\\B\\song.mp3"), await c.musicTrackAddLocalV1("C:\\Music\\C\\song.mp3")];
+		for (const { id } of files) await c.musicTrackUpdateV1(id, "노래", "가브리엘", "", []);
+		vi.spyOn(c, "musicTrackArtV1").mockImplementation(async id => (id === files[2].id ? null : btoa(id)));
 		const { main } = await open("#/library", transport);
 		await fireEvent.click(await main.findByRole("tab", { name: "음악" }));
-		const rows = () => within(main.getByRole("list", { name: "곡" })).getAllByRole("listitem");
-		await main.findByText("파일 2개");
-		expect(rows()).toHaveLength(2);
-		await waitFor(() => expect(rows().map(row => row.querySelector("img")?.src)).toEqual([here, there].map(({ id }) => `data:image/jpeg;base64,${btoa(id)}`)));
-
-		await fireEvent.click(within(rows()[0]).getByRole("button", { name: "노래 메뉴" }));
-		await fireEvent.click(main.getByRole("menuitem", { name: "곡 정보 고치기" }));
-		const dialog = within(await screen.findByRole("dialog", { name: "곡 정보 고치기" }));
-		await fireEvent.input(dialog.getByRole("textbox", { name: "제목" }), { target: { value: "새 노래" } });
-		await fireEvent.click(dialog.getByRole("button", { name: "저장" }));
-		await waitFor(async () => expect((await c.musicLibraryGetV1()).tracks.map(x => x.title)).toEqual(["새 노래", "노래", "새 노래"]));
-		expect(rows()).toHaveLength(2);
+		expect(await main.findAllByRole("button", { name: "노래 재생" })).toHaveLength(3);
+		const rows = within(main.getByRole("list", { name: "곡" })).getAllByRole("listitem");
+		await waitFor(() => expect(rows.map(row => row.querySelector("img")?.src)).toEqual([...files.slice(0, 2).map(({ id }) => `data:image/jpeg;base64,${btoa(id)}`), undefined]));
 	});
 
 	it("위장 중에는 YouTube와 로컬 곡의 재생 버튼이 꺼진다", async () => {

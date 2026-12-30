@@ -2064,7 +2064,6 @@ export const ko = {
 	"music.prune": "없는 파일 정리",
 	"music.playOf": "{title} 재생",
 	"music.unavailable": "파일 없음",
-	"music.copies": "파일 {count}개",
 	"music.trackMenu": "{title} 메뉴",
 	"music.emptyTracks": "아직 곡이 없습니다",
 	"music.emptyTracksBody": "+를 눌러 음악 파일이나 YouTube 링크를 추가하거나, 설정에서 음악 폴더를 정하세요. 파일은 복사하지 않고 그 자리에서 재생합니다.",
