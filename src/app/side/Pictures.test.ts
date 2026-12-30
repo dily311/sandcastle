@@ -62,7 +62,8 @@ describe("이야기의 이미지 모음", () => {
 		await fireEvent.click(open);
 		const dialog = await screen.findByRole("dialog");
 		await waitFor(() => expect(dialog.querySelector("img")).not.toBeNull());
-		await fireEvent.click(within(dialog).getByRole("button", { name: "저장" }));
+		await fireEvent.contextMenu(dialog.querySelector("img")!);
+		await fireEvent.click(await screen.findByRole("menuitem", { name: "저장" }));
 		await waitFor(() => expect(saved).toHaveLength(1));
 		const asked = get.mock.calls.filter(([input]) => scoped(input)).map(([input]) => input);
 		expect(asked).toHaveLength(3);

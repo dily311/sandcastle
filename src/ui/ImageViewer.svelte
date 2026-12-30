@@ -1,7 +1,8 @@
 <script lang="ts">
-	import { type Snippet, tick } from "svelte";
+	import { tick } from "svelte";
 	import { t } from "$/i18n/index.svelte";
 	import IconButton from "./IconButton.svelte";
+	import Menu, { type MenuItem } from "./Menu.svelte";
 	import { opened } from "./overlays";
 	import Picture from "./Picture.svelte";
 
@@ -19,11 +20,11 @@
 		total?: number;
 		onstep?: (by: number) => void;
 		onclose: () => void;
-		/** What can be done with it. */
-		actions?: Snippet;
+		/** What can be done with it, in a menu for the right button or a long press. */
+		items?: MenuItem[];
 	}
 	/** One picture over the whole screen. A press on it makes it larger, and a press beside it closes it. */
-	let { shot, at = 0, total = 1, onstep, onclose, actions }: Props = $props();
+	let { shot, at = 0, total = 1, onstep, onclose, items = [] }: Props = $props();
 	const id = $props.id();
 	const SWIPE = 48;
 	const DRAG = 4;
@@ -54,6 +55,19 @@
 		zoomed = Math.max(img.naturalWidth, box.width * 2);
 		await tick();
 		view.scrollTo(x * view.scrollWidth - view.clientWidth / 2, y * view.scrollHeight - view.clientHeight / 2);
+	}
+	let menu = $state<Menu>();
+	function onContext(e: MouseEvent) {
+		if (!items.length) return;
+		e.preventDefault();
+		// The finger that was held is neither a swipe nor a press.
+		hold = null;
+		dragged = true;
+		menu?.openAt(e.clientX, e.clientY);
+	}
+	function openMenu(e: MouseEvent & { currentTarget: HTMLElement }) {
+		const { right, bottom } = e.currentTarget.getBoundingClientRect();
+		menu?.openAt(right - e.currentTarget.offsetWidth, bottom);
 	}
 	function onkeydown(e: KeyboardEvent) {
 		if (e.key !== "Escape") return;
@@ -95,11 +109,12 @@
 	<header>
 		<h2 id="{id}-title" class="sc-truncate">{shot.label}</h2>
 		{#if total > 1}<span>{at + 1} / {total}</span>{/if}
+		{#if items.length}<IconButton icon="more" label={t("pictures.menu")} aria-haspopup="menu" onclick={openMenu} />{/if}
 		<IconButton icon="close" label={t("common.close")} onclick={() => dialog?.close()} />
 	</header>
 	<div class="stage">
 		<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
-		<div class="view" class:zoomed bind:this={view} onpointerdown={grab} onclick={e => e.target === e.currentTarget && !dragged && dialog?.close()}>
+		<div class="view" class:zoomed bind:this={view} onpointerdown={grab} oncontextmenu={onContext} onclick={e => e.target === e.currentTarget && !dragged && dialog?.close()}>
 			<button type="button" class="paper" aria-label={t("pictures.zoom")} aria-pressed={zoomed !== null} style:width={zoomed && `${zoomed}px`} onclick={zoom}>{#key shot.sha256}<Picture sha256={shot.sha256} storyId={shot.storyId} channel={shot.channel} />{/key}</button>
 		</div>
 		{#if total > 1}
@@ -107,17 +122,11 @@
 			<div class="turn on"><IconButton icon="forward" label={t("pictures.next")} onclick={() => step(1)} /></div>
 		{/if}
 	</div>
-	{#if actions}<footer>{@render actions()}</footer>{/if}
+	<Menu bind:this={menu} unseen label={t("pictures.menu")} {items} />
 </dialog>
 
 <style>
 	dialog {
-		--color-text: var(--color-on-picture);
-		--color-text-soft: var(--color-on-picture);
-		--color-hover: var(--color-picture-glass);
-		--color-pressed: var(--color-picture-glass);
-		--color-button: var(--color-picture-glass);
-		--color-control-line: transparent;
 		width: 100%;
 		max-width: none;
 		height: 100%;
@@ -137,6 +146,13 @@
 		background-color: var(--color-picture-shade);
 		background-image: linear-gradient(var(--color-picture-shade) 0 0);
 		animation: sc-fade var(--motion-enter) var(--ease-out);
+	}
+	/* Not for the menu, which has a surface of its own. */
+	header,
+	.turn {
+		--color-text-soft: var(--color-on-picture);
+		--color-hover: var(--color-picture-glass);
+		--color-pressed: var(--color-picture-glass);
 	}
 	header {
 		display: flex;
@@ -198,13 +214,5 @@
 	.on {
 		right: var(--space-16);
 		left: auto;
-	}
-	footer {
-		display: flex;
-		flex: none;
-		flex-wrap: wrap;
-		justify-content: center;
-		gap: var(--space-8);
-		padding: var(--space-12) var(--space-16);
 	}
 </style>

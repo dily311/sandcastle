@@ -179,9 +179,12 @@
 {/if}
 {#if matching[at]}
 	{@const shot = matching[at]}
-	<ImageViewer shot={{ sha256: shot.sha256, label: nameOf(shot) }} {at} total={matching.length} onstep={by => (open = matching[(at + by + matching.length) % matching.length].sha256)} onclose={() => (open = null)}>
-		{#snippet actions()}<Button onclick={() => save(shot)}><Icon name="download" small />{t("common.save")}</Button><Button look="danger" onclick={() => removeOne(shot)}><Icon name="trash" small />{t("stories.deleteConfirm")}</Button>{/snippet}
-	</ImageViewer>
+	<ImageViewer shot={{ sha256: shot.sha256, label: nameOf(shot) }} {at} total={matching.length} onstep={by => (open = matching[(at + by + matching.length) % matching.length].sha256)} onclose={() => (open = null)}
+		items={[
+			{ label: t("common.save"), icon: "download", run: () => void save(shot) },
+			{ label: t("stories.deleteConfirm"), icon: "trash", danger: true, separated: true, run: () => void removeOne(shot) },
+		]}
+	/>
 {/if}
 
 <style>

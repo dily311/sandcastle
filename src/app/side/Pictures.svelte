@@ -4,8 +4,8 @@
 	import { language, t } from "$/i18n/index.svelte";
 	import Button from "$/ui/Button.svelte";
 	import EmptyState from "$/ui/EmptyState.svelte";
-	import Icon from "$/ui/Icon.svelte";
 	import ImageViewer from "$/ui/ImageViewer.svelte";
+	import type { MenuItem } from "$/ui/Menu.svelte";
 	import { showError } from "$/ui/notices.svelte";
 	import Picture from "$/ui/Picture.svelte";
 	import { moment as when } from "$/ui/time";
@@ -73,6 +73,15 @@
 	const notes = $derived(chapterNotesOf(story));
 	const scopeOf = (shot: Shot) => (shot.channel ? { storyId: story.id, channel: shot.channel } : {});
 
+	function itemsOf(shot: Shot): MenuItem[] {
+		const { seq, chapter } = shot;
+		return [
+			...(seq ? [{ label: t("moment.open"), icon: "stories" as const, run: () => (app.show(story.id, seq), (at = null)) }] : []),
+			...(chapter ? [{ label: t("pictures.banner"), icon: "list" as const, disabled: notes.banners[chapter] === shot.sha256, run: () => void app.patchStoryMeta(story.id, { chapters: { ...notes, banners: { ...notes.banners, [chapter]: shot.sha256 } } }) }] : []),
+			{ label: t("pictures.cover"), icon: "book", run: () => void app.setCover(story.id, shot.sha256) },
+			{ label: t("common.save"), icon: "download", separated: true, run: () => void save(shot) },
+		];
+	}
 	async function save(shot: Shot) {
 		try {
 			const { mimeType, dataB64 } = await app.commands.blobGetV1({ sha256: shot.sha256, ...scopeOf(shot) });
@@ -100,20 +109,7 @@
 
 {#if current}
 	{@const shot = current}
-	<ImageViewer shot={{ sha256: shot.sha256, label: shot.label, ...scopeOf(shot) }} at={at ?? 0} total={shots.length + (filter === "people" ? 0 : total - told.length)} onstep={step} onclose={() => (at = null)}>
-		{#snippet actions()}
-			{#if shot.seq}
-				{@const seq = shot.seq}
-				<Button onclick={() => (app.show(story.id, seq), (at = null))}><Icon name="stories" small />{t("moment.open")}</Button>
-			{/if}
-			{#if shot.chapter}
-				{@const key = shot.chapter}
-				<Button disabled={notes.banners[key] === shot.sha256} onclick={() => app.patchStoryMeta(story.id, { chapters: { ...notes, banners: { ...notes.banners, [key]: shot.sha256 } } })}><Icon name="list" small />{t("pictures.banner")}</Button>
-			{/if}
-			<Button onclick={() => app.setCover(story.id, shot.sha256)}><Icon name="book" small />{t("pictures.cover")}</Button>
-			<Button onclick={() => save(shot)}><Icon name="download" small />{t("common.save")}</Button>
-		{/snippet}
-	</ImageViewer>
+	<ImageViewer shot={{ sha256: shot.sha256, label: shot.label, ...scopeOf(shot) }} at={at ?? 0} total={shots.length + (filter === "people" ? 0 : total - told.length)} onstep={step} onclose={() => (at = null)} items={itemsOf(shot)} />
 {/if}
 
 <style>
