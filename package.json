@@ -11,7 +11,20 @@
     "check:layout": "node scripts/check-layout.mjs",
     "test": "vitest",
     "test:run": "vitest run",
-    "tauri": "tauri"
+    "tauri": "tauri",
+    "tauri:dev": "tauri dev",
+    "tauri:build": "tauri build",
+    "preview": "vite preview",
+    "android:dev": "tauri android dev",
+    "android:build:apk": "tauri android build --apk",
+    "android:build:aab": "tauri android build --aab",
+    "e2e:build": "tauri build --debug --no-bundle --config src-tauri/tauri.e2e.conf.json",
+    "e2e": "wdio run e2e/wdio.conf.mjs",
+    "version:check": "node scripts/version.mjs",
+    "version:set": "node scripts/version.mjs",
+    "i18n:check": "node scripts/check-i18n.mjs",
+    "a11y:check": "node scripts/check-a11y.mjs",
+    "i18n:baseline": "node scripts/check-i18n.mjs --write-baseline"
   },
   "dependencies": {
     "@fontsource/bodoni-moda": "^6.0.0",

@@ -41,4 +41,5 @@ src/data
 /src-tauri/tests/sillyTavern/
 
 # 참고용 자료 (이 컴퓨터에만 둔다)
+/.agents/
 /참고용/
