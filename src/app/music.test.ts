@@ -16,6 +16,7 @@ import {
 	normalizeBgmLabel,
 	overrideKey,
 	parseYoutubeUrl,
+	songsOf,
 	withBgmConfig,
 	youtubeWatchUrl,
 } from "./music";
@@ -89,6 +90,20 @@ afterEach(() => {
 	vi.unstubAllGlobals();
 	vi.restoreAllMocks();
 	vi.useRealTimers();
+});
+
+describe("한 곡의 여러 파일", () => {
+	const file = (id: string, fileName: string, artist = "가브리엘", more: Partial<Parameters<typeof songsOf>[0][number]> = {}) => ({ id, title: "노래", artist, album: "", tags: [], available: true, addedAtMs: "0", source: { kind: "local_file" as const, parentDir: "C:\\Music", fileName }, ...more });
+	const code = "107afa35-0623-443d-9253-0d40734ee991.mp3";
+	const shown = (...tracks: ReturnType<typeof file>[]) => songsOf(tracks).map(({ track, copies }) => [track.id, copies.length]);
+	it("제목과 가수, 앨범이 같으면 묶고, 이름이 읽히고 파일이 있는 것을 앞세운다", () => {
+		expect(shown(file("a", code), file("b", "가브리엘, 노래.mp3"))).toEqual([["b", 2]]);
+		expect(shown(file("a", code), file("b", "노래.mp3", "가브리엘", { available: false }))).toEqual([["a", 2]]);
+		expect(shown(file("a", "1.mp3"), file("b", "2.mp3", "자드키엘"), file("c", "3.mp3", "가브리엘", { album: "밤비" }))).toHaveLength(3);
+	});
+	it("가수를 모르면 제목이 같아도 다른 곡으로 둔다", () => {
+		expect(shown(file("a", "A/01.mp3", ""), file("b", "B/01.mp3", ""))).toHaveLength(2);
+	});
 });
 
 describe("공통 테스트 벡터 (Rust와 같다)", () => {

@@ -325,6 +325,26 @@ export function formatDuration(sec: number): string {
 	return h ? `${h}:${two(m)}:${two(s)}` : `${m}:${two(s)}`;
 }
 
+/** A song and every file it is kept in. `track` is the one that stands for them. */
+export interface Song {
+	track: Track;
+	copies: Track[];
+}
+/** Names a program gives to what it saves, which say nothing of the song. */
+const CODE_NAME = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}\./i;
+/** Files with the same title, player and album are one song. Without a player the title may be only "Track 01", so it is left alone. */
+export function songsOf(tracks: readonly Track[]): Song[] {
+	const songs = new Map<string, Track[]>();
+	for (const track of tracks) {
+		const same = track.source.kind === "youtube" || !track.artist.trim() ? track.id : JSON.stringify([track.title, track.artist, track.album ?? ""].map(word => word.trim().toLocaleLowerCase()));
+		const copies = songs.get(same);
+		if (copies) copies.push(track);
+		else songs.set(same, [track]);
+	}
+	const rank = (track: Track) => (track.available ? 0 : 2) + (CODE_NAME.test(fileNameOf(track) ?? "") ? 1 : 0);
+	return [...songs.values()].map(copies => ({ copies, track: copies.reduce((best, one) => (rank(one) < rank(best) ? one : best)) }));
+}
+
 /** The leaf name of a local track. */
 export function fileNameOf(track: Track): string | null {
 	return track.source.kind === "youtube" ? null : track.source.fileName;

@@ -14,7 +14,7 @@ import { musicChannel } from "$/lib/ipc/musicChannel";
 import type { TaskTransport } from "$/lib/ipc/transport";
 import { t } from "$/i18n/index.svelte";
 import { showError } from "$/ui/notices.svelte";
-import { computeEffectiveVolume, DEFAULT_MUSIC, fileNameOf, mimeOf, musicStreamUrl, overrideKey, platformOf, youtubeWatchUrl, type Platform } from "./music";
+import { computeEffectiveVolume, DEFAULT_MUSIC, fileNameOf, mimeOf, musicStreamUrl, overrideKey, platformOf, songsOf, youtubeWatchUrl, type Platform } from "./music";
 
 export type MusicStatus = "idle" | "playing" | "paused" | "blocked_autoplay" | "file_missing" | "unsupported_codec" | "io_error" | "yt_consent_required" | "yt_error" | "browser_external_only";
 export type Repeat = "off" | "all" | "one";
@@ -667,6 +667,7 @@ export function createMusic(deps: MusicDeps) {
 			readingTags = false;
 		}
 	}
+	const songs = $derived(songsOf(library.tracks));
 	const arts = new Map<string, Promise<string | null>>();
 	const MOST_ARTS = 300;
 	/** The address of the picture of an album. YouTube is asked only where it may be shown. */
@@ -868,6 +869,10 @@ export function createMusic(deps: MusicDeps) {
 		},
 		get tracks() {
 			return library.tracks;
+		},
+		/** The tracks, with the files of one song together. */
+		get songs() {
+			return songs;
 		},
 		get folders() {
 			return library.folders;

@@ -14,7 +14,7 @@
 	let path = $state("");
 	const typed = $derived(path.trim().replace(/^"(.*)"$/, "$1").trim());
 	$effect(() => void music.refresh());
-	const countOf = (id: string) => music.tracks.filter(({ source }) => (source.kind === "local_folder_file" || source.kind === "android_saf_folder_file") && source.folderId === id).length;
+	const countOf = (id: string) => music.songs.filter(({ copies }) => copies.some(({ source }) => (source.kind === "local_folder_file" || source.kind === "android_saf_folder_file") && source.folderId === id)).length;
 	async function add(e: SubmitEvent) {
 		e.preventDefault();
 		if (typed && (await music.addFolder(typed))) path = "";

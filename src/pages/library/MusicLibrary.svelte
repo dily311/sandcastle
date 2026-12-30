@@ -1,5 +1,6 @@
 <script lang="ts">
 	import type { MusicPlaylistV1 as Playlist, MusicTrackV1_Serialize as Track } from "$/lib/bindings";
+	import { fileNameOf, type Song } from "$/app/music";
 	import { artOf, creditsOf } from "$/app/music.svelte";
 	import { MUSIC } from "$/app/router.svelte";
 	import { useApp } from "$/app/state.svelte";
@@ -31,25 +32,27 @@
 	const isYoutube = (track: Track) => track.source.kind === "youtube";
 	const shown = $derived.by(() => {
 		const words = query.trim().toLocaleLowerCase();
-		return music.tracks.filter(track => {
+		return music.songs.filter(({ track }) => {
 			if (source !== "all" && isYoutube(track) !== (source === "youtube")) return false;
 			return !words || [track.title, track.artist, track.album ?? "", ...track.tags].some(x => x.toLocaleLowerCase().includes(words));
 		});
 	});
 	const missing = $derived(music.tracks.filter(track => !track.available).length);
-	const playable = $derived(shown.filter(track => track.available).map(track => track.id));
+	const playable = $derived(shown.filter(({ track }) => track.available).map(({ track }) => track.id));
 
-	let editing = $state.raw<Track | null>(null);
+	let editing = $state.raw<Song | null>(null);
 	let fields = $state({ title: "", artist: "", album: "", tags: "" });
-	function edit(track: Track) {
-		editing = track;
+	function edit(song: Song) {
+		const { track } = song;
+		editing = song;
 		fields = { title: track.title, artist: track.artist, album: track.album ?? "", tags: track.tags.join(", ") };
 	}
 	async function saveEdit() {
-		const track = editing;
-		if (!track || !fields.title.trim()) return;
+		if (!editing || !fields.title.trim()) return;
 		const tags = [...new Set(fields.tags.split(",").map(tag => tag.trim()).filter(Boolean))];
-		if (await music.updateTrack(track.id, fields.title.trim(), fields.artist.trim(), fields.album.trim(), tags)) editing = null;
+		// Every file of it, or they would part into two songs.
+		for (const { id } of editing.copies) if (!(await music.updateTrack(id, fields.title.trim(), fields.artist.trim(), fields.album.trim(), tags))) return;
+		editing = null;
 	}
 
 	/** What a new playlist starts with, while its name is asked. */
@@ -60,15 +63,20 @@
 		if (asked) await music.upsertPlaylist(asked.playlist?.id ?? null, name, asked.playlist?.trackIds ?? asked.trackIds);
 	}
 	const addTo = (playlist: Playlist, trackId: string) => (playlist.trackIds.includes(trackId) ? null : music.upsertPlaylist(playlist.id, playlist.name, [...playlist.trackIds, trackId]));
-	function trackMenu(track: Track): MenuItem[] {
+	const holds = ({ trackIds }: Playlist, { copies }: Song) => copies.some(({ id }) => trackIds.includes(id));
+	async function remove({ copies }: Song) {
+		for (const { id } of copies) await music.removeTrack(id);
+	}
+	function trackMenu(song: Song): MenuItem[] {
+		const { track } = song;
 		return [
-			{ label: t("music.edit"), icon: "edit", run: () => edit(track) },
+			{ label: t("music.edit"), icon: "edit", run: () => edit(song) },
 			{
 				label: t("music.addToPlaylist"),
 				icon: "plus",
-				items: [...music.playlists.map(playlist => ({ label: playlist.name, checked: playlist.trackIds.includes(track.id), run: () => void addTo(playlist, track.id) })), { label: t("music.newPlaylist"), icon: "plus" as const, separated: music.playlists.length > 0, run: () => (naming = { playlist: null, trackIds: [track.id] }) }],
+				items: [...music.playlists.map(playlist => ({ label: playlist.name, checked: holds(playlist, song), run: () => void (holds(playlist, song) || addTo(playlist, track.id)) })), { label: t("music.newPlaylist"), icon: "plus" as const, separated: music.playlists.length > 0, run: () => (naming = { playlist: null, trackIds: [track.id] }) }],
 			},
-			{ label: t("music.remove"), icon: "trash", danger: true, separated: true, run: () => void music.removeTrack(track.id) },
+			{ label: t("music.remove"), icon: "trash", danger: true, separated: true, run: () => void remove(song) },
 		];
 	}
 
@@ -102,17 +110,19 @@
 		{/if}
 		{#if shown.length}
 			<ul class="sc-rows" aria-label={t("music.view.tracks")}>
-				{#each shown as track (track.id)}
+				{#each shown as song (song.track.id)}
+					{@const { track, copies } = song}
 					<li class="line">
 						<AlbumArt of={artOf(track)} />
 						<div class="text">
 							<b>{track.title}</b>
 							{#if creditsOf(track) || track.tags.length}<small>{[creditsOf(track), ...track.tags.map(tag => `#${tag}`)].filter(Boolean).join(" · ")}</small>{/if}
 						</div>
+						{#if copies.length > 1}<span class="badge" title={copies.map(fileNameOf).join("\n")}>{t("music.copies", { count: String(copies.length) })}</span>{/if}
 						{#if isYoutube(track)}<span class="badge"><Icon name="youtube" small />YouTube</span>{/if}
 						{#if !track.available}<span class="badge warn">{t("music.unavailable")}</span>{/if}
 						<IconButton icon="play" label={t("music.playOf", { title: track.title })} disabled={disguised || !track.available} onclick={() => music.playTrack(track.id, playable)} />
-						<Menu label={t("music.trackMenu", { title: track.title })} items={trackMenu(track)} />
+						<Menu label={t("music.trackMenu", { title: track.title })} items={trackMenu(song)} />
 					</li>
 				{/each}
 			</ul>
@@ -122,7 +132,7 @@
 			<EmptyState icon="music" title={t("music.emptyTracks")} body={t("music.emptyTracksBody")} />
 		{/if}
 	{:else if list}
-		{@const others = music.tracks.filter(track => !list.trackIds.includes(track.id))}
+		{@const others = music.songs.filter(song => !holds(list, song)).map(({ track }) => track)}
 		<div class="head">
 			<IconButton icon="back" label={t("music.toPlaylists")} onclick={() => (openList = null)} />
 			<h2>{list.name} <small>{list.trackIds.length}</small></h2>
