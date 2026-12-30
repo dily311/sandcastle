@@ -206,7 +206,7 @@
 	}
 	.card {
 		min-width: 0;
-		padding: var(--space-6) var(--inset-card);
+		padding: var(--space-10) var(--space-16) var(--space-16);
 		border-radius: var(--radius-card);
 		background-color: var(--color-card);
 	}

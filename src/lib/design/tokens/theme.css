@@ -47,6 +47,7 @@
   --color-on-accent: var(--color-on-sky);
   --color-accent-text: var(--color-sky-text);
   --color-accent-soft: var(--color-sky-soft);
+  --color-wall: color-mix(in srgb, var(--color-accent-soft) var(--mix-wall), var(--color-main)); /* 그림을 고르지 않은 폰의 홈과 게임의 무대 */
   --color-tone-shift: var(--gray-90);
   --color-badge: #ffffff00;
   --color-on-badge: var(--color-accent-text);

@@ -281,7 +281,7 @@
 		border-radius: 0;
 	}
 	.wall {
-		background: linear-gradient(160deg, var(--color-sky-soft), var(--color-purple-soft) 55%, var(--color-pink-soft));
+		background-color: var(--color-wall);
 	}
 	.picture,
 	.picture::after {
