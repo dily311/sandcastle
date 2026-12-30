@@ -82,6 +82,7 @@ describe("이야기 카드 렌더러(Rendered.svelte)", () => {
 		const nodes: Node[] = [
 			node("box", { title: "상태" }, "", [
 				node("grid", { columns: "3" }, "", [node("stat", { label: "레벨", value: "12", note: "+1" }), node("gauge", { label: "체력", value: "30", max: "40" })]),
+				node("row", {}, "", [node("text", { bold: "true" }, "", [word("오래된 열쇠")]), node("badge", { tone: "rare" }, "", [word("희귀")])]),
 				node("table", { title: "가방" }, "", [word("| 물건 | 값 |\n|---|--:|\n| **빵** | 3 |")]),
 				node("fold", { title: "뒷면" }, "", [word("지워진 이름")]),
 				node("stack", { direction: "row" }, "", [node("button", { tone: "gold" }, "빵을 산다", [word("산다")])]),
@@ -89,6 +90,8 @@ describe("이야기 카드 렌더러(Rendered.svelte)", () => {
 		];
 		const { container, getByRole, getByText, rerender } = render(Rendered, { nodes, onchoose });
 		expect(getByText("상태")).toHaveAttribute("data-part", "card-title");
+		// The engine gives the words of a part as what is inside it.
+		expect(getByText("희귀")).toHaveAttribute("data-part", "card-badge");
 		expect(container.querySelector("[data-part='card-grid']")).toHaveAttribute("data-columns", "3");
 		expect(container.querySelector<HTMLElement>("[data-part='card-bar']")!.style.getPropertyValue("--share")).toBe("0.75");
 		expect(getByRole("columnheader", { name: "값" })).toHaveAttribute("data-align", "end");

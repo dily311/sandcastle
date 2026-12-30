@@ -1,5 +1,7 @@
 <script lang="ts">
+	import { untrack } from "svelte";
 	import { shownMode } from "$/app/appearance.svelte";
+	import { platformOf } from "$/app/music";
 	import { useApp } from "$/app/state.svelte";
 	import { frameLook } from "./frameLook";
 
@@ -17,10 +19,13 @@
 		return frameLook() + html;
 	});
 	const outside = $derived(app.settings?.externalMedia ?? false);
+	/** An old Android WebView lets every frame speak for the app. A newer one has a bridge that listens too. */
+	const apart = platformOf() !== "android" || "addEventListener" in ((window as { ipc?: object }).ipc ?? {});
 	$effect(() => {
+		if (!apart) return void onfail();
 		const [whole, open] = [page, outside];
 		let current = true;
-		const timer = setTimeout(() => void app.commands.htmlScriptViewV1(whole, open).then(url => void (current && (address = url)), () => current && onfail()), address ? WAIT : 0);
+		const timer = setTimeout(() => void app.commands.htmlScriptViewV1(whole, open).then(url => void (current && (address = url)), () => current && onfail()), untrack(() => address) ? WAIT : 0);
 		return () => ((current = false), clearTimeout(timer));
 	});
 	const heard = (e: MessageEvent) => {

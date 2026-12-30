@@ -73,9 +73,10 @@
 			{@const sha = pictureOf(props)}
 			{#if sha}<figure class="picture" data-part="card-image"><Picture sha256={sha} />{#if props.caption}<figcaption data-part="card-caption">{props.caption}</figcaption>{/if}</figure>{:else if props.alt}<span class="words muted" data-part="card-image">{props.alt}</span>{/if}
 		{:else if kind === "badge"}
-			{#if text}
+			{@const word = text || children.map(one => one.text.trim()).join(" ")}
+			{#if word}
 				{@const tone = toneOf(props.tone)}
-				<span class="badge {tone}" data-part="card-badge" data-tone={tone}>{text}</span>
+				<span class="badge {tone}" data-part="card-badge" data-tone={tone}>{word}</span>
 			{/if}
 		{:else if kind === "gauge"}
 			{@const tone = toneOf(props.tone)}
@@ -328,6 +329,10 @@
 	.words {
 		display: block;
 		font: var(--text-story);
+	}
+	/* The words inside are Markdown, which has a font of its own. */
+	:is(.words, .button, .table) :global(.text) {
+		font: inherit;
 	}
 	.words.center {
 		text-align: center;

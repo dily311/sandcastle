@@ -3343,6 +3343,9 @@ describe("앱 뼈대", () => {
 			await fireEvent.click(within(page.getByRole("note")).getByRole("button", { name: "스크립트 켜기" }));
 			await waitFor(() => expect(page.getByTitle("Yuna 소개글")).toHaveAttribute("src", "http://htmlview.localhost/1"));
 			expect(page.getByTitle("Yuna 소개글")).toHaveAttribute("sandbox", "allow-scripts");
+			// It stays where it is, or its scripts would begin anew again and again.
+			await new Promise(done => setTimeout(done, 700));
+			expect(seen).toHaveBeenCalledTimes(1);
 			// Scripts are not told who is reading, and nothing comes from outside while that is off.
 			expect(seen).toHaveBeenCalledWith(expect.stringContaining("<b>User</b>"), false);
 			expect((await meta()).introScripts).toBe(true);

@@ -16,7 +16,9 @@
 	const page = $derived(introPage(intro.text));
 	/** A script could tell others whose name it was told, so it is told none. */
 	const filled = $derived(fillNames(page.html ?? intro.text, person.name, page.scripts ? "User" : (app.persona?.name ?? "User")));
-	let failed = $state(false);
+	/** The words that could not run. Others may. */
+	let refused = $state<string | null>(null);
+	const failed = $derived(refused === filled);
 	/** Longer words start out folded. */
 	const LONG = 320;
 	let height = $state(0);
@@ -36,7 +38,7 @@
 <div class="words" class:folded={long && !whole}>
 	<div {@attach measure}>
 		{#if !page.html}<Markdown text={filled || instead} />
-		{:else if page.scripts && intro.scripts && !failed}<ScriptFrame html={filled} {title} onfail={() => (failed = true)} />
+		{:else if page.scripts && intro.scripts && !failed}<ScriptFrame html={filled} {title} onfail={() => (refused = filled)} />
 		{:else}<Frame html={filled} {title} />{/if}
 	</div>
 </div>

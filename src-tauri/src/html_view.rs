@@ -38,12 +38,9 @@ pub fn register(html: String) -> s::Result<String> {
     keep(Page { html, scripts: None })
 }
 /// What the app puts into its window reaches every frame inside it, with the key to its commands.
-/// WebView2 hears only the top page, so on Windows the key opens nothing. An old Android WebView
-/// tells no frame from another, so there these scripts stay off.
+/// The key opens nothing there: WebView2 hears only the top page, and Android says that the frame has
+/// no origin, which Tauri refuses. `ScriptFrame.svelte` asks for no page where Android cannot say so.
 pub fn register_scripts(html: String, outside: bool) -> s::Result<String> {
-    if cfg!(target_os = "android") {
-        return Err(s::StoryCoreError::Domain("PAGE_SCRIPTS_OFF"));
-    }
     keep(Page {
         html,
         scripts: Some(Scripts { outside }),
