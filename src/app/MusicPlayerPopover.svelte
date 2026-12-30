@@ -111,7 +111,7 @@
 	{/if}
 	<div class="body">
 	<div class="title" role="presentation" oncontextmenu={e => onContext(e, track)}>
-		<b>{current?.title ?? t("music.nothing")}</b>
+		<b title={current?.title}>{current?.title ?? t("music.nothing")}</b>
 		{#if current && creditsOf(current)}<span>{creditsOf(current)}</span>{/if}
 	</div>
 
@@ -232,11 +232,17 @@
 	.title {
 		display: flex;
 		flex-direction: column;
-		gap: var(--space-2);
+		gap: var(--space-4);
 		min-width: 0;
 	}
+	/* Two lines of a long name, and all of it under the pointer. */
 	.title > b {
-		font: var(--text-section);
+		display: -webkit-box;
+		overflow: hidden;
+		-webkit-box-orient: vertical;
+		-webkit-line-clamp: 2;
+		line-clamp: 2;
+		font: var(--text-song);
 		overflow-wrap: anywhere;
 	}
 	.title > span {
@@ -276,7 +282,8 @@
 	.seek {
 		display: flex;
 		flex-direction: column;
-		gap: var(--space-2);
+		gap: var(--space-8);
+		padding: var(--space-8) 0 var(--space-4);
 	}
 	.times {
 		display: flex;
@@ -285,15 +292,14 @@
 		font: var(--text-caption);
 		font-variant-numeric: tabular-nums;
 	}
-	/* Larger than the buttons elsewhere, for they are what is pressed most here. */
+	/* Larger pictures than elsewhere, for these are what is pressed most here. */
 	.controls {
-		--height-control: var(--height-button);
-		--size-icon: var(--size-icon-large);
-		--size-icon-glyph: var(--size-icon-glyph-large);
+		--size-icon: var(--size-icon-medium);
+		--size-icon-glyph: var(--size-icon-glyph-medium);
 		display: flex;
 		align-items: center;
 		justify-content: space-between;
-		margin: 0 calc(-1 * var(--space-8));
+		margin: var(--space-4) calc(-1 * var(--space-6)) 0;
 	}
 	.volume {
 		position: relative;

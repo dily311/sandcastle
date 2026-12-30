@@ -190,7 +190,7 @@
   --size-avatar-dialogue: var(--size-avatar-medium);
   --size-icon-glyph: var(--size-icon);
   --size-icon-glyph-small: var(--size-icon-small);
-  --size-icon-glyph-large: var(--size-icon-large);
+  --size-icon-glyph-medium: var(--size-icon-medium);
   --size-icon-glyph-panel: var(--size-icon-panel);
   --size-icon-glyph-dialog: var(--size-icon-glyph);
 }
@@ -213,6 +213,7 @@
   --text-dialogue: var(--text-story);
   --text-code: var(--weight-regular) var(--font-14) / var(--line-20) var(--font-code);
   --text-section: var(--weight-section) var(--font-14) / var(--line-20) var(--font-section);
+  --text-song: var(--weight-strong) var(--font-18) / var(--line-26) var(--font-ui);
   --text-chapter: var(--weight-strong) var(--font-16) / var(--line-22) var(--font-title);
   --text-title: var(--weight-strong) var(--font-40) / var(--line-48) var(--font-title);
   --text-page: var(--weight-strong) var(--font-28) / var(--line-38) var(--font-title);

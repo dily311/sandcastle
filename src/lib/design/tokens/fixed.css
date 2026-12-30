@@ -69,6 +69,7 @@
   --bleed-icon: 9px; /* 32px 버튼의 상자 끝에서 보이는 그림까지. 끝에 놓는 버튼을 이만큼 밖으로 내밀면 그림이 글과 카드의 선에 맞아요 */
   --bleed-icon-small: 5px; /* 24px 버튼 */
   --size-icon-small: 12px;
+  --size-icon-medium: 20px;
   --size-icon-large: 24px;
   --size-icon-panel: 14px; /* 옆 패널 안 */
   --size-icon-dialog: var(--size-icon); /* 옆 패널에서 연 창은 원래 크기로 */
@@ -86,6 +87,7 @@
   --stroke-focus: 2px;
 
   /* 레이어 (작을수록 아래) */
+  --layer-beneath: -1; /* 창보다 아래에서 누름만 받는 것 */
   --layer-art: 0;
   --layer-content: 1;
   --layer-bar: 2;

@@ -59,6 +59,10 @@
 		border-radius: var(--radius-control);
 		background-color: transparent;
 	}
+	/* What is pressed is one surface, also under the pointer. */
+	.bar :global(.art) {
+		background-color: transparent;
+	}
 	.meta {
 		display: flex;
 		flex: 1;

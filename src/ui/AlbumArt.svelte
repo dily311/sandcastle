@@ -56,7 +56,8 @@
 		height: var(--size-avatar-item);
 		overflow: hidden;
 		border-radius: var(--radius-small);
-		background-color: var(--color-input);
+		/* A veil, so that a row darkens under it too. */
+		background-color: var(--color-hover);
 		color: var(--color-text-faint);
 	}
 	.large {
