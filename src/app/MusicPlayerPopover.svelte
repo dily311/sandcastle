@@ -8,6 +8,7 @@
 	import IconButton from "$/ui/IconButton.svelte";
 	import Menu from "$/ui/Menu.svelte";
 	import Range from "$/ui/Range.svelte";
+	import SearchField from "$/ui/SearchField.svelte";
 	import Select from "$/ui/Select.svelte";
 	import { DEFAULT_MUSIC, formatDuration } from "./music";
 	import { creditsOf } from "./music.svelte";
@@ -53,6 +54,22 @@
 		if (id === ALL) void music.playTrack(allIds[0], allIds);
 		else if (id !== NOW) void music.playPlaylist(id);
 	}
+	/** The list comes beside the player once it is asked for. */
+	let listed = $state(false);
+	/** What is looked for in the list. Null while nobody looks. */
+	let query = $state<string | null>(null);
+	const found = $derived.by(() => {
+		const words = query?.trim().toLocaleLowerCase();
+		return music.queue.map((item, i) => ({ item, i })).filter(({ item }) => !words || [item.title, item.artist, item.album].some(text => text.toLocaleLowerCase().includes(words)));
+	});
+	/** Only the search ends, not the player. */
+	function endSearch(e: KeyboardEvent) {
+		if (e.key !== "Escape" || e.isComposing) return;
+		e.preventDefault();
+		e.stopPropagation();
+		query = null;
+	}
+	const focus = (element: HTMLElement) => element.querySelector("input")?.focus();
 	/** The song that plays, in the middle of the list. */
 	function center(list: HTMLElement) {
 		const now = list.querySelector<HTMLElement>("[aria-current]");
@@ -65,7 +82,7 @@
 	}
 </script>
 
-<div class="player" data-music-control>
+<div class="player" class:listed data-music-control>
 	<section class="now" aria-label={t("music.player")}>
 	{#if youtube && music.ytDockOpen}<div class="video" {@attach holdYoutube}></div>{:else}
 		<div
@@ -113,15 +130,16 @@
 	{/if}
 
 	<div class="controls">
-		<div class="volume">
-			<IconButton icon={settings.muted ? "mute" : "speaker"} label={t(settings.muted ? "music.unmute" : "music.mute")} aria-pressed={settings.muted} onclick={() => setMusic({ muted: !settings.muted })} />
-			<div class="slide"><Range label={t("music.volume")} value={settings.volume} max={100} onchange={volume => setMusic({ volume })} /></div>
-		</div>
+		<IconButton icon="list" label={t("music.queue")} aria-expanded={listed} onclick={() => ((listed = !listed), (query = null))} />
 		<IconButton icon="shuffle" label={t("music.shuffle")} aria-pressed={music.shuffle} onclick={() => (music.shuffle = !music.shuffle)} />
 		<IconButton icon="prevTrack" label={t("music.previous")} disabled={music.queue.length < 2} onclick={() => music.previous()} />
 		<IconButton data-first icon={playing ? "pause" : "play"} label={t(playing ? "music.pause" : "music.play")} disabled={!current} onclick={music.toggle} />
 		<IconButton icon="nextTrack" label={t("music.next")} disabled={music.queue.length < 2} onclick={() => music.next()} />
 		<IconButton icon={music.repeat === "one" ? "repeatOne" : "repeat"} label={t(repeatLabel[music.repeat])} aria-pressed={music.repeat !== "off"} onclick={() => (music.repeat = repeatNext[music.repeat])} />
+		<div class="volume">
+			<IconButton icon={settings.muted ? "mute" : "speaker"} label={t(settings.muted ? "music.unmute" : "music.mute")} aria-pressed={settings.muted} onclick={() => setMusic({ muted: !settings.muted })} />
+			<div class="slide"><Range label={t("music.volume")} value={settings.volume} max={100} onchange={volume => setMusic({ volume })} /></div>
+		</div>
 	</div>
 
 	<div class="seek">
@@ -140,33 +158,44 @@
 	</div>
 	</div>
 	</section>
+	{#if listed}
 	<section class="queue" aria-label={t("music.queue")}>
-		<div class="list"><Select label={t("music.queue")} value={chosen} options={choices} onchange={choose} /><small>{t("music.trackCount", { count: String(music.queue.length) })}</small></div>
+		<div class="list"><Select label={t("music.queue")} value={chosen} options={choices} onchange={choose} /><small>{t("music.trackCount", { count: String(music.queue.length) })}</small><IconButton icon="search" label={t("music.queueSearch")} aria-expanded={query !== null} onclick={() => (query = query === null ? "" : null)} /></div>
+		{#if query !== null}<div class="find" role="presentation" {@attach focus} onkeydown={endSearch}><SearchField label={t("music.queueSearch")} bind:value={query} /></div>{/if}
 		<ol {@attach center}>
-			{#each music.queue as item, i (item.key)}
+			{#each found as { item, i } (item.key)}
 				<li><button type="button" class="sc-press sc-press-inset" aria-current={i === music.queueIndex ? "true" : undefined} onclick={() => music.playItem(item, music.queue)}><AlbumArt of={music.pictureOf(item)} /><span class="words"><span>{item.title}</span>{#if creditsOf(item)}<small>{creditsOf(item)}</small>{/if}</span>{#if i === music.queueIndex}<Icon name="music" small />{/if}</button></li>
+			{:else}
+				<li class="none">{t("common.noMatch")}</li>
 			{/each}
 		</ol>
 		<Button onclick={manage}><Icon name="library" small />{t("music.manage")}</Button>
 	</section>
+	{/if}
 	<ArtEditor bind:this={editor} />
 	{#if track}<Menu bind:this={menu} unseen label={t("music.artMenu")} items={editor?.items(track) ?? []} />{/if}
 </div>
 
 <style>
-	/* The list on the left, what plays on the right. It reaches the edges of its window. */
+	/* The list on the left once it is open, what plays on the right. It reaches the edges of its window. */
 	.player {
 		display: grid;
-		grid-template-areas: "queue now";
-		grid-template-columns: var(--width-popover) var(--width-popover);
+		grid-template-areas: "now";
+		grid-template-columns: var(--width-popover);
 		max-width: calc(100% + var(--space-8));
 		margin: calc(-1 * var(--space-4));
+	}
+	.listed {
+		grid-template-areas: "queue now";
+		grid-template-columns: var(--width-popover) var(--width-popover);
 	}
 	.now {
 		display: flex;
 		flex-direction: column;
 		grid-area: now;
 		min-width: 0;
+	}
+	.listed .now {
 		border-left: var(--stroke-thin) solid var(--color-line);
 	}
 	.cover {
@@ -241,10 +270,15 @@
 		font: var(--text-caption);
 		font-variant-numeric: tabular-nums;
 	}
+	/* Larger than the buttons elsewhere, for they are what is pressed most here. */
 	.controls {
+		--height-control: var(--height-button);
+		--size-icon: var(--size-icon-large);
+		--size-icon-glyph: var(--size-icon-large);
 		display: flex;
 		align-items: center;
 		justify-content: space-between;
+		margin: 0 calc(-1 * var(--space-8));
 	}
 	.volume {
 		position: relative;
@@ -254,8 +288,8 @@
 	.slide {
 		--edge-shadow: var(--shadow-popover);
 		position: absolute;
+		right: 0;
 		bottom: 100%;
-		left: 0;
 		display: flex;
 		width: var(--width-tile);
 		padding: var(--space-8) var(--space-12);
@@ -312,6 +346,13 @@
 	.list small {
 		flex: none;
 	}
+	.find {
+		display: flex;
+	}
+	.none {
+		padding: var(--space-12) var(--space-8);
+		color: var(--color-text-soft);
+	}
 	.list small,
 	.words small {
 		color: var(--color-text-soft);
@@ -349,10 +390,13 @@
 		white-space: nowrap;
 	}
 	:global(:root[data-size="small"]) .player {
-		grid-template-areas: "now" "queue";
+		grid-template-areas: "now";
 		grid-template-columns: minmax(0, 1fr);
 		max-width: none;
 		margin: calc(-1 * var(--space-12)) calc(-1 * var(--space-12)) 0;
+	}
+	:global(:root[data-size="small"]) .listed {
+		grid-template-areas: "now" "queue";
 	}
 	:global(:root[data-size="small"]) .now {
 		border-left: 0;

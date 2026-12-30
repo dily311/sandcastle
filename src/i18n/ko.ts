@@ -2104,6 +2104,7 @@ export const ko = {
 	"music.artZoom": "크기",
 	"music.queueAll": "모든 곡",
 	"music.queueNow": "지금 듣는 곡",
+	"music.queueSearch": "재생목록에서 검색",
 	"music.moveDock": "끌어서 옮기기, 두 번 누르면 제자리로",
 	"music.title": "제목",
 	"music.artist": "아티스트",

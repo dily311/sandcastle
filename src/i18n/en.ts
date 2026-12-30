@@ -2106,6 +2106,7 @@ export const en: Record<keyof typeof ko, string> = {
 	"music.artZoom": "Size",
 	"music.queueAll": "All tracks",
 	"music.queueNow": "Playing now",
+	"music.queueSearch": "Search this list",
 	"music.moveDock": "Drag to move, double-click to put back",
 	"music.title": "Title",
 	"music.artist": "Artist",

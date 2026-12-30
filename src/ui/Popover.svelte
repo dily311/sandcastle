@@ -83,8 +83,12 @@
 		const resized = () => (window.innerWidth === width ? fit() : hide());
 		window.addEventListener("resize", resized);
 		window.visualViewport?.addEventListener("resize", resized);
+		// What is in it may grow to the side.
+		const grown = own && typeof ResizeObserver !== "undefined" ? new ResizeObserver(fit) : null;
+		grown?.observe(panel);
 		const forget = opened(() => hide(true));
 		return () => {
+			grown?.disconnect();
 			window.removeEventListener("resize", resized);
 			window.visualViewport?.removeEventListener("resize", resized);
 			forget();
