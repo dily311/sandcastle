@@ -3319,12 +3319,13 @@ describe("앱 뼈대", () => {
 			expect(await screen.findByRole("alert")).toHaveTextContent("memo.json");
 		});
 
-		it("캐릭터는 대화 버튼 위에 소개글이 있고, 탭으로 첫 메시지와 편집, 대화, 갤러리를 오간다", async () => {
+		it("캐릭터는 대화 버튼 위에 설명이 있고, 아래 탭은 소개글부터 편집, 대화, 갤러리를 오간다", async () => {
 			const { page } = await open("#/characters/person-yuna");
-			expect((await page.findAllByRole("tab")).map(tab => tab.textContent)).toEqual(["편집", "대화", "갤러리"]);
-			expect(page.getByRole("tab", { name: "대화" })).toHaveAttribute("aria-selected", "true");
-			const [about, start] = [page.getByText("아직 소개가 없습니다."), page.getByRole("button", { name: "이야기 시작" })];
+			expect((await page.findAllByRole("tab")).map(tab => tab.textContent)).toEqual(["소개글", "편집", "대화", "갤러리"]);
+			expect(page.getByRole("tab", { name: "소개글" })).toHaveAttribute("aria-selected", "true");
+			const [about, start] = [page.getByText("아직 설명이 없습니다."), page.getByRole("button", { name: "이야기 시작" })];
 			expect(about.compareDocumentPosition(start) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+			expect(page.getByRole("tabpanel", { name: "소개글" })).toHaveTextContent("아직 소개글이 없습니다.");
 			expect(page.queryByRole("navigation", { name: "목차" })).toBeNull();
 			await fireEvent.click(page.getByRole("tab", { name: "편집" }));
 			expect(location.hash).toBe("#/characters/person-yuna/edit");
@@ -3350,9 +3351,12 @@ describe("앱 뼈대", () => {
 				await fireEvent.input(field, { target: { value: text } });
 				await fireEvent.change(field);
 				await waitFor(async () => expect((await meta()).creator_notes).toBe(text));
+				await fireEvent.click(page.getByRole("tab", { name: "소개글" }));
 			};
 			await write("**등대**에 삽니다");
-			expect((await page.findByText("등대")).tagName).toBe("STRONG");
+			expect((await within(await page.findByRole("tabpanel", { name: "소개글" })).findByText("등대")).tagName).toBe("STRONG");
+			// It does not take the place of the description.
+			expect(page.getByText("아직 설명이 없습니다.")).toBeInTheDocument();
 			await write("<style>b{color:red}</style><b>{{char}}</b>");
 			const still = await page.findByTitle("Yuna 소개글");
 			expect(still).toHaveAttribute("sandbox", "allow-same-origin");

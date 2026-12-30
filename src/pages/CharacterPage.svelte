@@ -29,8 +29,11 @@
 	const app = useApp();
 	const assets = $derived(assetsOf(person));
 	const fill = (text: string) => fillNames(text, person.name, app.persona?.name ?? "User");
-	/** Without words from the maker of the card, what the card says to the model has to do. */
-	const about = $derived(introOf(person).text ? "" : fill(cardText(person, "description").trim()));
+	/** What the card says to the model. What its maker says to people is in a tab of its own. */
+	const about = $derived(fill(cardText(person, "description").trim()));
+	/** Longer words start out folded. */
+	const LONG = 400;
+	let whole = $state(false);
 	const greetings = $derived(greetingsOf(person).map(fill));
 	const stories = $derived(app.stories.filter(s => hostIdOf(s) === person.id || app.castOf(s.id).includes(person.id)));
 	const last = $derived(stories[0]);
@@ -58,16 +61,17 @@
 			: []),
 		...(tagsOf(person).length ? [[t("people.tags"), tagsOf(person).join(", ")]] : []),
 	]);
-	type Tab = "greetings" | "edit" | "stories" | "gallery" | "cast";
-	let open = $state<Exclude<Tab, "edit">>("greetings");
+	type Tab = "intro" | "greetings" | "edit" | "stories" | "gallery" | "cast";
+	let open = $state<Exclude<Tab, "edit">>("intro");
 	const tabs = $derived([
-		...(greetings.length ? [{ value: "greetings" as Tab, label: t("card.greetings"), icon: "book" as const }] : []),
+		{ value: "intro" as Tab, label: t("people.introText"), icon: "book" as const },
 		{ value: "edit" as Tab, label: t("people.edit"), icon: "edit" as const },
 		{ value: "stories" as Tab, label: t("people.stories"), icon: "chat" as const },
 		{ value: "gallery" as Tab, label: t("people.gallery"), icon: "image" as const },
+		...(greetings.length ? [{ value: "greetings" as Tab, label: t("card.greetings"), icon: "smile" as const }] : []),
 		...(cast.length ? [{ value: "cast" as Tab, label: t("host.cast"), icon: "cast" as const }] : []),
 	]);
-	const tab = $derived<Tab>(edit ? "edit" : tabs.some(one => one.value === open) ? open : "stories");
+	const tab = $derived<Tab>(edit ? "edit" : tabs.some(one => one.value === open) ? open : "intro");
 	/** Editing has an address of its own, so that others can lead to it. */
 	function turn(to: Tab) {
 		if (to !== "edit") open = to;
@@ -115,7 +119,10 @@
 			{#if facts.length}<dl>{#each facts as [name, value] (name)}<div><dt>{name}</dt><dd>{value}</dd></div>{/each}</dl>{/if}
 			</div>
 			<div class="about">
-				{#if introOf(person).text || about}<Introduction {person} instead={about} />{:else}<p class="note">{t("people.noAbout")}</p>{/if}
+				{#if about}
+					<div class="words" class:folded={about.length > LONG && !whole}><Markdown text={about} /></div>
+					{#if about.length > LONG}<div><Button onclick={() => (whole = !whole)}>{t(whole ? "people.less" : "people.more")}</Button></div>{/if}
+				{:else}<p class="note">{t("people.noAbout")}</p>{/if}
 			</div>
 			<div class="actions">
 				<span class="go">
@@ -128,7 +135,7 @@
 		</div>
 	</div>
 	<Tabs label={person.name} value={tab} {tabs} onchange={turn} />
-	<div class="body" class:text={tab === "edit" || tab === "greetings"} role="tabpanel" aria-label={tabs.find(one => one.value === tab)?.label}>
+	<div class="body" class:text={tab === "edit" || tab === "greetings" || tab === "intro"} role="tabpanel" aria-label={tabs.find(one => one.value === tab)?.label}>
 		{#if tab === "edit"}
 			<PersonForm {person} />
 		{:else if tab === "stories"}
@@ -144,7 +151,7 @@
 			{:else}<p class="note">{t("people.noPictures")}</p>{/if}
 		{:else if tab === "cast"}
 			<div class="cast">{#each cast as one (one.id)}<button type="button" onclick={() => app.router.go({ page: "characters", id: one.id, edit: true })}><span><Portrait person={one} /></span><b>{one.name}</b></button>{/each}</div>
-		{:else}
+		{:else if tab === "greetings"}
 			<section aria-label={t("card.greetings")}>
 				<Heading title={t("card.greetings")} count={greetings.length}>
 					{#if greetings.length > 1}
@@ -154,7 +161,8 @@
 				<div class="words"><Markdown text={greetings[Math.min(greeting, greetings.length - 1)]} /></div>
 				<div class="here"><Button disabled={busy} onclick={() => start(greeting)}>{t("people.startHere")}</Button></div>
 			</section>
-		{/if}
+		{:else if introOf(person).text}<Introduction {person} />
+		{:else}<p class="note">{t("people.noIntro")}</p>{/if}
 	</div>
 </Page>
 
@@ -286,6 +294,11 @@
 		font: var(--text-story);
 		overflow-wrap: anywhere;
 		user-select: text;
+	}
+	.folded {
+		max-height: 11rem;
+		overflow: hidden;
+		mask-image: linear-gradient(black 60%, transparent);
 	}
 	.here {
 		margin-top: var(--space-12);
