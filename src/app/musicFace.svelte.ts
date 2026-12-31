@@ -23,7 +23,7 @@ export function createMusicFace(app: AppState, storyId: () => string | undefined
 	return {
 		/** There is music, or the open story may have some. */
 		get shown() {
-			return !app.notify?.disguiseMode && (current !== null || music.statusKind !== "idle" || (!!story && bgmConfigOf(story).enabled));
+			return !app.notify?.disguiseMode && (current !== null || music.queue.length > 0 || music.statusKind !== "idle" || (!!story && bgmConfigOf(story).enabled));
 		},
 		get current() {
 			return current;

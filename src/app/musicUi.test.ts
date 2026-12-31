@@ -8,6 +8,7 @@ import App from "./App.svelte";
 import type { Music } from "./music.svelte";
 
 const players = vi.hoisted(() => [] as Music[]);
+let lastPlayedMedia: HTMLMediaElement | null = null;
 vi.mock("./music.svelte", async original => {
 	const real = await original<typeof import("./music.svelte")>();
 	return {
@@ -27,11 +28,13 @@ beforeEach(() => {
 	localStorage.clear();
 	setNarrow(false);
 	players.length = 0;
+	lastPlayedMedia = null;
 	const pausedMap = new WeakMap<HTMLMediaElement, boolean>();
 	vi.spyOn(HTMLMediaElement.prototype, "paused", "get").mockImplementation(function (this: HTMLMediaElement) {
 		return pausedMap.get(this) ?? true;
 	});
 	vi.spyOn(HTMLMediaElement.prototype, "play").mockImplementation(async function (this: HTMLMediaElement) {
+		lastPlayedMedia = this;
 		pausedMap.set(this, false);
 		this.onplaying?.(new Event("playing"));
 	});
@@ -87,6 +90,36 @@ function observePlayer() {
 }
 
 describe("음악 플레이어", () => {
+	it("재생목록이 끝난 뒤 플레이어에서 다시 재생해도 다른 폴더의 곡은 섞이지 않는다", async () => {
+		const transport = createMockTransport();
+		const c = transport.commands;
+		await c.appSettingsSetV1({ music: { ...(await c.appSettingsGetV1()).music, fadeMs: 0 } });
+		const one = await c.musicTrackAddLocalV1("C:\\Music\\List\\one.mp3");
+		const two = await c.musicTrackAddLocalV1("C:\\Music\\List\\two.mp3");
+		const outside = await c.musicTrackAddLocalV1("C:\\Music\\Other\\outside.mp3");
+		for (const track of [one, two, outside]) await c.musicTrackUpdateV1(track.id, track.title, "", "", []);
+		const list = await c.musicPlaylistUpsertV1(null, "밤", [one.id, two.id]);
+		await open("#/stories", transport);
+		const music = players[0];
+		await music.refresh();
+		await music.playPlaylist(list.id);
+		await waitFor(() => expect(music.playing).toBe(true));
+		const finish = () => lastPlayedMedia!.dispatchEvent(new Event("ended"));
+		finish();
+		await waitFor(() => expect(music.current?.title).toBe("two"));
+		await waitFor(() => expect(music.playing).toBe(true));
+		finish();
+		await waitFor(() => expect(music.current).toBeNull());
+		await fireEvent.click(within(await status()).getByRole("button", { name: "음악 플레이어" }));
+		const player = within(await screen.findByRole("dialog", { name: "음악 플레이어" }));
+		await fireEvent.click(player.getByRole("button", { name: "재생목록" }));
+		expect(player.getByRole("combobox", { name: "재생목록" })).toHaveDisplayValue("밤");
+		expect(player.getAllByRole("listitem").map(row => row.textContent?.trim())).toEqual(["one", "two"]);
+		await fireEvent.click(player.getByRole("button", { name: "재생" }));
+		await waitFor(() => expect(music.current?.title).toBe("one"));
+		expect(music.queue.map(item => item.title)).toEqual(["one", "two"]);
+	});
+
 	it("Android는 화면 키보드와 뷰포트 이동에 맞춰 재생 영역을 갱신한다", async () => {
 		const { intersect } = observePlayer();
 		vi.spyOn(navigator, "userAgent", "get").mockReturnValue("Android");
@@ -390,6 +423,7 @@ describe("보관함의 음악", () => {
 		await c.appSettingsSetV1({ music: { ...(await c.appSettingsGetV1()).music, alwaysShown: true } });
 		cleanup();
 		players.length = 0;
+	lastPlayedMedia = null;
 		expect(first).toBeDefined();
 
 		await open("#/stories", transport);

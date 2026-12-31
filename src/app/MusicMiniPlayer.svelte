@@ -26,7 +26,7 @@
 <div class="wrap">
 	<div class="bar" class:asks={face.waits} data-music-control>
 		<Popover label={face.label} role="dialog" changes fit button={words}>{#snippet children(close)}<MusicPlayerPopover {close} />{/snippet}</Popover>
-		<IconButton icon={face.playing ? "pause" : "play"} label={t(face.playing ? "music.pause" : "music.play")} disabled={!face.current} onclick={music.toggle} />
+		<IconButton icon={face.playing ? "pause" : "play"} label={t(face.playing ? "music.pause" : "music.play")} disabled={!face.current && !music.queue.length} onclick={music.toggle} />
 	</div>
 </div>
 {/if}

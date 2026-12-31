@@ -242,6 +242,36 @@ const bgm = (over: Partial<ActiveBgm> = {}): ActiveBgm => ({
 });
 const playingAudio = () => FakeAudio.made.filter(a => !a.paused);
 
+
+describe("재생목록 끝", () => {
+	it("마지막 곡이 끝나면 큐를 보존하고 다시 재생할 때 그 목록만 처음부터 틀며 직접 정지는 비운다", async () => {
+		const { music, commands } = setup();
+		const [a, b] = await addTracks({ commands, music }, "a.mp3", "b.mp3", "outside.mp3");
+		const list = (await music.upsertPlaylist(null, "list", [a.id, b.id]))!;
+		await music.playPlaylist(list.id);
+		const first = FakeAudio.made[0];
+		first.onended?.();
+		await vi.waitFor(() => expect(music.current?.key).toBe(`track:${b.id}`));
+		await vi.waitFor(() => expect(music.playing).toBe(true));
+		const last = FakeAudio.made[1];
+		last.onended?.();
+		await vi.waitFor(() => expect(music.current).toBeNull());
+		expect(music.queue.map(item => item.key)).toEqual([`track:${a.id}`, `track:${b.id}`]);
+		expect(music.queueIndex).toBe(-1);
+		expect(music.statusKind).toBe("idle");
+		expect(playingAudio()).toHaveLength(0);
+		expect(FakeAudio.made).toHaveLength(2);
+		music.toggle();
+		await vi.waitFor(() => expect(music.current?.key).toBe(`track:${a.id}`));
+		await vi.waitFor(() => expect(music.playing).toBe(true));
+		expect(music.queue.map(item => item.key)).toEqual([`track:${a.id}`, `track:${b.id}`]);
+		await music.stop();
+		expect(music.queue).toEqual([]);
+		expect(music.current).toBeNull();
+		music.destroy();
+	});
+});
+
 describe("StoryBgmDirector", () => {
 	it.each(["leaveStory", "onTurnOver", "pause"] as const)("토큰을 기다리다가 %s 하면 늦은 토큰은 폐기한다", async cancel => {
 		const { music, commands } = setup();

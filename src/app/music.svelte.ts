@@ -313,7 +313,7 @@ export function createMusic(deps: MusicDeps) {
 		queueIndex = queue.findIndex(item => item.key === current?.key);
 	}
 
-	async function transitionTo(next: Next | null, why: Origin, target = storyTarget): Promise<void> {
+	async function transitionTo(next: Next | null, why: Origin, target = storyTarget, keepQueue = false): Promise<void> {
 		if (destroyed || deps.disguised()) return;
 		const gen = invalidate();
 		switching = true;
@@ -333,8 +333,9 @@ export function createMusic(deps: MusicDeps) {
 		if (yt) releaseYoutube(yt.gen);
 		origin = next ? why : null;
 		current = next?.item ?? null;
-		if (!next) queue = given = [];
-		else if (next.queue !== queue) {
+		if (!next) {
+			if (!keepQueue) queue = given = [];
+		} else if (next.queue !== queue) {
 			given = next.queue;
 			queue = arranged(given);
 		}
@@ -578,7 +579,8 @@ export function createMusic(deps: MusicDeps) {
 		if (!auto) manualIntentGen++;
 		const i = pickNext(step, auto);
 		if (i === null) {
-			if (auto) await transitionTo(null, origin ?? "manual");
+			// Natural exhaustion is not an explicit Stop: keep the selected list for replay.
+			if (auto) await transitionTo(null, origin ?? "manual", storyTarget, origin === "manual");
 			return;
 		}
 		const list = queue;
@@ -599,7 +601,7 @@ export function createMusic(deps: MusicDeps) {
 		current = null;
 		origin = null;
 		storyTarget = null;
-		queue = [];
+		queue = given = [];
 		queueIndex = -1;
 		statusKind = "idle";
 		buffering = false;
@@ -647,6 +649,10 @@ export function createMusic(deps: MusicDeps) {
 	}
 	function resume() {
 		if (destroyed || deps.disguised()) return;
+		if (!current && queue.length) {
+			void playManual({ item: queue[0], queue, index: 0 });
+			return;
+		}
 		manualIntentGen++;
 		if (yt && !visible()) {
 			// It starts once it is in sight.
