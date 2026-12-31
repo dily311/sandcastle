@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Badge from "$/ui/Badge.svelte";
 	import { untrack } from "svelte";
 	import type { LibraryItemV1_Serialize as Item } from "$/lib/bindings";
 	import { t } from "$/i18n/index.svelte";
@@ -60,9 +61,9 @@
 					<button type="button" class="toggle" aria-expanded={open === key} onclick={() => (open = open === key ? null : key)}>
 						<span class="caret"><Icon name="forward" small /></span><span class="name">{block.name}</span>
 					</button>
-					{#if block.marker || isHistory(block)}<span class="badge">{t(isHistory(block) ? "preset.history" : "preset.filled")}</span>
-					{:else if block.injectionPosition === 1}<span class="badge">{t("preset.atDepth", { depth: String(block.injectionDepth) })}</span>{/if}
-					{#if block.injectionTrigger.length}<span class="badge">{timesOf(block).map(time => t(`preset.time.${time}`)).join(", ") || t("preset.timeOther")}</span>{/if}
+					{#if block.marker || isHistory(block)}<Badge tone="accent">{t(isHistory(block) ? "preset.history" : "preset.filled")}</Badge>
+					{:else if block.injectionPosition === 1}<Badge tone="accent">{t("preset.atDepth", { depth: String(block.injectionDepth) })}</Badge>{/if}
+					{#if block.injectionTrigger.length}<Badge tone="accent">{timesOf(block).map(time => t(`preset.time.${time}`)).join(", ") || t("preset.timeOther")}</Badge>{/if}
 					<Switch label={t("side.use", { name: block.name })} checked={block.enabled} onchange={on => (block.enabled = on)} />
 				</div>
 				{#if open === key}
@@ -155,14 +156,6 @@
 	.off .name {
 		color: var(--color-text-soft);
 		text-decoration: line-through;
-	}
-	.badge {
-		flex-shrink: 0;
-		padding: var(--space-2) var(--space-6);
-		border-radius: var(--radius-small);
-		background: var(--color-scope-global);
-		color: var(--color-on-scope-global);
-		font: var(--text-caption);
 	}
 	.body {
 		display: flex;

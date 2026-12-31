@@ -483,7 +483,7 @@ describe("보관함의 음악", () => {
 		await fireEvent.click(within(await status()).getByRole("button", { name: "음악 플레이어: one" }));
 		const player = within(await screen.findByRole("dialog", { name: "음악 플레이어: one" }));
 		await fireEvent.contextMenu(player.getByRole("button", { name: "two" }));
-		await fireEvent.click(await screen.findByRole("menuitem", { name: "재생목록에 더하기" }));
+		await fireEvent.click(await screen.findByRole("menuitem", { name: "재생목록에 추가" }));
 		await fireEvent.click(screen.getByRole("menuitem", { name: "새 재생목록" }));
 		const naming = within(await screen.findByRole("dialog", { name: "새 재생목록" }));
 		await fireEvent.input(naming.getByRole("textbox"), { target: { value: "전투" } });
@@ -492,7 +492,7 @@ describe("보관함의 음악", () => {
 		await waitFor(async () => expect(await lists()).toEqual([["전투", [two.id]]]));
 
 		await fireEvent.contextMenu(within(player.getByRole("region", { name: "음악 플레이어" })).getByText("one"));
-		await fireEvent.click(await screen.findByRole("menuitem", { name: "재생목록에 더하기" }));
+		await fireEvent.click(await screen.findByRole("menuitem", { name: "재생목록에 추가" }));
 		await fireEvent.click(await screen.findByRole("menuitemradio", { name: "전투" }));
 		await waitFor(async () => expect(await lists()).toEqual([["전투", [two.id, one.id]]]));
 	});
@@ -546,7 +546,7 @@ describe("보관함의 음악", () => {
 		await fireEvent.input(naming.getByRole("textbox"), { target: { value: "전투" } });
 		await fireEvent.click(naming.getByRole("button", { name: "저장" }));
 		await fireEvent.click(await main.findByRole("button", { name: /^전투\s*0곡$/ }));
-		for (const title of ["first", "second"]) await fireEvent.change(await main.findByRole("combobox", { name: "곡 더하기" }), { target: { value: (await transport.commands.musicLibraryGetV1()).tracks.find(t => t.title === title)!.id } });
+		for (const title of ["first", "second"]) await fireEvent.change(await main.findByRole("combobox", { name: "곡 추가" }), { target: { value: (await transport.commands.musicLibraryGetV1()).tracks.find(t => t.title === title)!.id } });
 		const order = async () => {
 			const library = await transport.commands.musicLibraryGetV1();
 			return library.playlists[0].trackIds.map(id => library.tracks.find(t => t.id === id)!.title);

@@ -206,6 +206,7 @@
   --text-caption: var(--weight-regular) var(--font-12) / var(--line-16) var(--font-small);
   --text-caption-medium: var(--weight-medium) var(--font-12) / var(--line-16) var(--font-small);
   --text-caption-strong: var(--weight-strong) var(--font-12) / var(--line-16) var(--font-small);
+  --text-badge: var(--weight-medium) var(--font-11) / var(--line-16) var(--font-small);
   --text-body: var(--weight-body) var(--font-14) / var(--line-20) var(--font-ui);
   --text-body-medium: var(--weight-medium) var(--font-14) / var(--line-20) var(--font-ui);
   --text-body-strong: var(--weight-strong) var(--font-14) / var(--line-20) var(--font-ui);

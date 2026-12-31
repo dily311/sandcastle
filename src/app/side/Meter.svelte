@@ -52,7 +52,7 @@
 	<div class="cost">
 		<div class="line">
 			<span>{t("meter.cost")} <small>{t("meter.once")}</small></span>
-			<Tooltip label="{t('meter.cache')}: {t(`meter.cache.${cache.state}`)}">
+			<Tooltip plain label="{t('meter.cache')}: {t(`meter.cache.${cache.state}`)}">
 				{#snippet trigger()}<i class={cache.state}></i>{/snippet}
 				<b>{t(`meter.cache.${cache.state}`)}</b>
 				{#each cache.reasons as one (one.key)}<p>{reason(one)}</p>{/each}

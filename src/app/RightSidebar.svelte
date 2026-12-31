@@ -149,7 +149,7 @@
 		overflow: hidden auto;
 		/* The bar always has its room, and the panels leave that much less, so both sides look the same. */
 		scrollbar-gutter: stable;
-		--panel-end: var(--space-2);
+		--panel-end: var(--space-10);
 	}
 	/* Its end can be scrolled out from under the name of the song. */
 	.content:has(~ :global(.status)) {

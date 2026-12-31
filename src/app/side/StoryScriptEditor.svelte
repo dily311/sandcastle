@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Badge from "$/ui/Badge.svelte";
 	import { untrack } from "svelte";
 	import type {
 		ScriptHook,
@@ -275,7 +276,7 @@
 				<div class="preview" data-testid="script-test-preview">
 					{#each testResult.results as res, i (`${res.scriptId}:${i}`)}
 						<div class="line">
-							<span class="badge">{res.status}</span>
+							<Badge>{res.status}</Badge>
 							<span>{res.durationMs}ms</span>
 							{#if res.reason}<span class="muted">{res.reason}</span>{/if}
 						</div>
@@ -403,14 +404,6 @@
 		display: flex;
 		flex-direction: column;
 		gap: var(--space-4);
-	}
-	.badge {
-		padding: var(--space-2) var(--space-6);
-		border-radius: var(--radius-control);
-		background-color: var(--color-accent-soft);
-		color: var(--color-text);
-		font: var(--text-caption);
-		font-weight: var(--weight-strong);
 	}
 	.muted {
 		color: var(--color-text-soft);

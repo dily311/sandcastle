@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Badge from "$/ui/Badge.svelte";
 	import type {
 		BackupRestoreModeV1,
 		LinkPairingV1,
@@ -480,7 +481,7 @@
 				</div>
 				<div>
 					<dt>{t("link.defaultRole")}</dt>
-					<dd><span class="badge role">{t(`link.role.${remoteInfo.role}`)}</span></dd>
+					<dd><Badge tone="accent">{t(`link.role.${remoteInfo.role}`)}</Badge></dd>
 				</div>
 			</dl>
 			<div class="actions">
@@ -661,8 +662,8 @@
 							<div class="info">
 								<div class="head">
 									<b>{peer.name}</b>
-									<span class="badge">{t(`link.kind.${peer.kind}`)}</span>
-									<span class="badge role">{t(`link.role.${peer.role}`)}</span>
+									<Badge>{t(`link.kind.${peer.kind}`)}</Badge>
+									<Badge tone="accent">{t(`link.role.${peer.role}`)}</Badge>
 								</div>
 								<span class="sub">
 									{t("link.lastSeen", { time: formatTime(peer.lastSeenAtMs) })}
@@ -721,7 +722,7 @@
 			{#if lanHub}
 				<Row label={t("link.lanHubTitle")} help={t("link.lanHubHelp")}>
 					{#if lanHub.active}
-						<span class="badge ok">{t("link.lanHubActive")}</span>
+						<Badge tone="ok">{t("link.lanHubActive")}</Badge>
 					{:else}
 						<Button disabled={busy !== null} onclick={useLanHub}>{t("link.lanHubUse")}</Button>
 					{/if}
@@ -741,10 +742,10 @@
 							<div class="info">
 								<div class="head">
 									<b>{item.peerName}</b>
-									<span class="badge">
+									<Badge>
 										{item.direction === "upload_to_host" ? t("link.transfer.send") : t("link.transfer.receive")}
-									</span>
-									<span class="badge role">{t(`link.transfer.stage.${item.stage}`)}</span>
+									</Badge>
+									<Badge tone="accent">{t(`link.transfer.stage.${item.stage}`)}</Badge>
 								</div>
 								{#if Number(item.byteLen) > 0}
 									<span class="sub">
@@ -779,9 +780,9 @@
 							<div class="info">
 								<div class="head">
 									<b>{host.hostName}</b>
-									<span class="badge role">{t(`link.role.${host.role}`)}</span>
+									<Badge tone="accent">{t(`link.role.${host.role}`)}</Badge>
 									{#if ping}
-										<span class="badge ok">{t("link.pingOk", { name: ping.hostName, role: t(`link.role.${ping.role}`) })}</span>
+										<Badge tone="ok">{t("link.pingOk", { name: ping.hostName, role: t(`link.role.${ping.role}`) })}</Badge>
 									{/if}
 								</div>
 								<span class="sub">
@@ -976,21 +977,6 @@
 		color: var(--color-text-soft);
 		font: var(--text-caption);
 		overflow-wrap: anywhere;
-	}
-	.badge {
-		display: inline-flex;
-		align-items: center;
-		min-height: var(--height-badge);
-		padding: 0 var(--space-6);
-		border-radius: var(--radius-badge);
-		background-color: var(--color-sunken);
-		color: var(--color-text-soft);
-		font: var(--text-caption-medium);
-	}
-	.badge.role,
-	.badge.ok {
-		background-color: var(--color-accent-soft);
-		color: var(--color-accent-text);
 	}
 	.confirm-check {
 		display: flex;

@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Badge from "$/ui/Badge.svelte";
 	import type { MusicTrackV1_Serialize as Track, StoryBgmFallbackV1_Serialize as Fallback, StoryRecordV1_Serialize as Story } from "$/lib/bindings";
 	import { t } from "$/i18n/index.svelte";
 	import AlbumArt from "$/ui/AlbumArt.svelte";
@@ -173,7 +174,7 @@
 			<div class="cue" class:active>
 				<div class="line">
 					<b>{cue.label}</b>
-					{#if active}<span class="badge">{t("bgm.playing")}</span>{/if}
+					{#if active}<Badge tone="accent">{t("bgm.playing")}</Badge>{/if}
 					<IconButton icon="edit" label={t("bgm.editCue", { label: cue.label })} onclick={() => edit(i)} />
 					<IconButton icon="trash" label={t("bgm.removeCue", { label: cue.label })} onclick={() => removeCue(i)} />
 				</div>
@@ -228,14 +229,6 @@
 	}
 	.active b {
 		color: var(--color-accent-text);
-	}
-	.badge {
-		padding: 0 var(--space-6);
-		border-radius: var(--radius-badge);
-		background-color: var(--color-accent-soft);
-		color: var(--color-text);
-		font: var(--text-caption-medium);
-		white-space: nowrap;
 	}
 	.form {
 		display: flex;

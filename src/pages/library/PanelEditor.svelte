@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Badge from "$/ui/Badge.svelte";
 	import { untrack } from "svelte";
 	import type { LibraryItemV1_Serialize as Item, StatusPanelPreviewV1 } from "$/lib/bindings";
 	import { parse } from "$/app/people";
@@ -207,7 +208,7 @@
 	<h3>{t("status.values")}</h3>
 	{#each variables as variable, i (i)}
 		<div class="variable">
-			{#if variable.updateMode === "regex_bridge"}<span class="badge">{t("panel.bridgeManaged")}</span>{/if}
+			{#if variable.updateMode === "regex_bridge"}<Badge tone="accent">{t("panel.bridgeManaged")}</Badge>{/if}
 			<div class="top">
 				<TextField label={t("status.name")} bind:value={variable.key} />
 				<label class="kind"><span>{t("panel.kind")}</span><Select label={t("panel.kind")} value={variable.kind} options={kinds.map(k => ({ value: k, label: t(`panel.${k}`) }))} onchange={k => { variable.kind = k; if (k === "boolean" && variable.value !== "true" && variable.value !== "false") variable.value = ""; }} /></label>
@@ -275,14 +276,6 @@
 		border-radius: var(--radius-card);
 		background-color: var(--color-card);
 		--color-input: var(--color-input-card);
-	}
-	.badge {
-		align-self: flex-start;
-		padding: var(--space-2) var(--space-8);
-		border-radius: var(--radius-badge);
-		background-color: var(--color-accent-soft);
-		color: var(--color-accent-text);
-		font: var(--text-caption-medium);
 	}
 	.top {
 		display: grid;

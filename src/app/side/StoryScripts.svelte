@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Badge from "$/ui/Badge.svelte";
 	import { untrack } from "svelte";
 	import type {
 		StoryRecordV1_Serialize as Story,
@@ -268,11 +269,11 @@
 							<Switch label={item.name} checked={item.enabled} onchange={on => void toggleEnabled(item, on)} />
 						</div>
 						<div class="badges">
-							<span class="badge" class:ok={item.approved} class:warn={!item.approved}>
+							<Badge tone={item.approved ? "ok" : "danger"}>
 								{item.approved ? t("storyScripts.approved") : item.needsReapproval ? t("storyScripts.needsReapproval") : t("storyScripts.unapproved")}
-							</span>
+							</Badge>
 							{#if item.lastRun}
-								<span class="badge">{item.lastRun.status}</span>
+								<Badge>{item.lastRun.status}</Badge>
 							{/if}
 						</div>
 						<div class="actions">
@@ -305,7 +306,7 @@
 			<div class="runs">
 				{#each runs as run (run.id)}
 					<div class="run">
-						<span class="badge">{run.status}</span>
+						<Badge>{run.status}</Badge>
 						<span>{t(`storyScripts.hook.${run.hook}` as TextKey)}</span>
 						<span class="sub">{run.channel} · {run.durationMs}ms</span>
 					</div>
@@ -369,27 +370,5 @@
 	.sub {
 		color: var(--color-text-soft);
 		font: var(--text-caption);
-	}
-	.badges,
-	.actions,
-	.run {
-		display: flex;
-		flex-wrap: wrap;
-		align-items: center;
-		gap: var(--space-6);
-	}
-	.badge {
-		padding: var(--space-2) var(--space-6);
-		border-radius: var(--radius-control);
-		background-color: var(--color-input);
-		color: var(--color-text);
-		font: var(--text-caption);
-		font-weight: var(--weight-strong);
-	}
-	.badge.ok {
-		background-color: var(--color-accent-soft);
-	}
-	.badge.warn {
-		color: var(--color-danger-text);
 	}
 </style>

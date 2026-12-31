@@ -16,7 +16,8 @@
 </script>
 
 <section>
-	<h2>{t("preset.prompts")}</h2>
+	<details class="all">
+	<summary><h2>{t("preset.prompts")}</h2></summary>
 	<p class="note">{t("preset.promptsHelp")}</p>
 	{#each groups as { title, names, switched } (title)}
 		<h3>{t(title)}</h3>
@@ -36,9 +37,16 @@
 			{/each}
 		</div>
 	{/each}
+	</details>
 </section>
 
 <style>
+	.all > summary {
+		cursor: pointer;
+	}
+	.all > summary > h2 {
+		display: inline;
+	}
 	h3 {
 		margin-top: var(--space-8);
 		color: var(--color-text-soft);

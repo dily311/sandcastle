@@ -1224,8 +1224,8 @@ describe("앱 뼈대", () => {
 		await give("재생/일시정지", { key: ",", code: "Comma", ctrlKey: true });
 		expect(page.getByRole("status")).toHaveTextContent("설정 열기");
 		expect(key("설정 열기")).toHaveAccessibleName("설정 열기: 없음, 바꾸기");
-		await fireEvent.click(page.getByRole("button", { name: "홈으로 단축키 지우기" }));
-		expect(JSON.parse(localStorage.getItem("sandcastle.keys")!)).toEqual({ search: "Ctrl+Shift+KeyP", settings: null, play: "Ctrl+Comma", home: null });
+		await fireEvent.click(page.getByRole("button", { name: "재생/일시정지 단축키 되돌리기" }));
+		expect(JSON.parse(localStorage.getItem("sandcastle.keys")!)).toEqual({ search: "Ctrl+Shift+KeyP", settings: null });
 
 		await fireEvent.click(page.getByRole("button", { name: "설정 닫기" }));
 		await fireEvent.keyDown(window, { key: "k", code: "KeyK", ctrlKey: true });
@@ -1236,9 +1236,9 @@ describe("앱 뼈대", () => {
 
 		history.replaceState(null, "", "#/settings/keys");
 		render(App, { transport: createMockTransport() });
-		await fireEvent.click(await screen.findByRole("button", { name: "처음대로" }));
+		await fireEvent.click(await screen.findByRole("button", { name: "통합검색 단축키 되돌리기" }));
 		expect(screen.getByRole("button", { name: "통합검색: Ctrl + K, 바꾸기" })).toBeInTheDocument();
-		expect(screen.getByRole("button", { name: "처음대로" })).toBeDisabled();
+		expect(screen.getByRole("button", { name: "통합검색 단축키 되돌리기" })).toBeDisabled();
 	});
 
 	it("글을 골라 수정을 누르면 그 자리에서 그 말만 고친다", async () => {
