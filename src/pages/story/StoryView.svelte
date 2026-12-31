@@ -334,6 +334,8 @@
 			<Button onclick={() => (picked = null)}>{t("common.cancel")}</Button>
 			<Button look="danger" disabled={!picked.size} onclick={removePicked}>{t("stories.deleteConfirm")}</Button>
 		</div>
+	{:else if app.assistant.jumpingToSource && app.assistant.storyId === story.id}
+		<div class="picking"><span>{t("assistant.title")}</span><Button look="primary" onclick={() => app.assistant.returnFromJump()}>{t("assistant.returnPill")}</Button><Button onclick={() => app.closeAssistant()}>{t("common.cancel")}</Button></div>
 	{:else if reading}
 		<div class="picking"><span>{t("menu.read")}</span><Button onclick={() => app.reading.delete(story.id)}>{t("story.stopReading")}</Button></div>
 	{:else}

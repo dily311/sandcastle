@@ -30,6 +30,8 @@ import { createOutreach } from "./outreach.svelte";
 import { createPictures } from "./pictures";
 import { createMarks } from "./marks.svelte";
 import { createCollection } from "./side/collection.svelte";
+import { createAssistant } from "./side/assistant.svelte";
+import { liveReadingOf, placeOf } from "$/pages/story/places";
 import { createProviders } from "./providers.svelte";
 import { createRouter } from "./router.svelte";
 import { lookFrom, wearLook } from "./side/look";
@@ -115,6 +117,7 @@ export function createApp(transport: TaskTransport) {
 	const providers = createProviders(commands);
 	const pictures = createPictures(commands, () => personaEpoch);
 	const agents = new SvelteMap<string, string>();
+	const assistant = createAssistant(commands, tasks, { fence: () => fence(), isRemote: () => Boolean(transport.remote) });
 	const imports = createImports(transport, () => Promise.all([load(), library.load()]));
 	const library = createLibrary(commands, () => sealed());
 	const fonts = createFonts(library, pictures);
@@ -1122,6 +1125,15 @@ export function createApp(transport: TaskTransport) {
 		},
 		/** Stories whose page shows the talk with the agent, each with a question to ask at once. */
 		agents,
+		/** The read-only Story Assistant; its page replaces the story page while it is open. */
+		assistant,
+		openAssistant(story: string) {
+			const live = liveReadingOf(story);
+			const seq = live?.seq ?? placeOf(story);
+			void assistant.openForStory(story, seq ? { seq, summary: live?.summary ?? null } : null);
+			router.closeDrawer();
+		},
+		closeAssistant: () => assistant.clear(),
 		openAgent(story: string, question = "") {
 			agents.set(story, question);
 			router.closeDrawer();

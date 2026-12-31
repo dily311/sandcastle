@@ -2490,6 +2490,7 @@ export const en: Record<keyof typeof ko, string> = {
 	"error.EPUB_WRITE_IN_PROGRESS": "Cannot modify while an EPUB save is in progress.",
 	"assistant.title": "Story Assistant",
 	"assistant.open": "Assistant",
+	"assistant.remoteDisabled": "The story assistant is only available on the device that holds the story.",
 	"assistant.back": "Back to Memory",
 	"assistant.returnPill": "Return to Assistant",
 	"assistant.cutoffLabel": "Up to",

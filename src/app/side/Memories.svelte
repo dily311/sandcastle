@@ -264,6 +264,7 @@
 					{@render tool("relation", t("memory.relations"), () => (mapped = "people"))}
 					{@render tool("model", "3D", () => (mapped = "space"))}
 					{@render tool("ask", t("memory.ask"), () => app.openAgent(story.id))}
+				{@render tool("search", t("assistant.open"), () => app.openAssistant(story.id), t("assistant.title"))}
 				{/if}
 				{@render tool("edit", t("memory.change"), () => ([picked, open, editing] = [new SvelteSet(), null, null]), t("memory.changeMany"))}
 				<div class="tool sc-edge">

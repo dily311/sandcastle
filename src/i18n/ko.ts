@@ -2488,6 +2488,7 @@ export const ko = {
 	"error.EPUB_WRITE_IN_PROGRESS": "EPUB 저장이 진행 중이라 지금은 변경할 수 없습니다.",
 	"assistant.title": "이야기 도우미",
 	"assistant.open": "도우미",
+	"assistant.remoteDisabled": "이야기 도우미는 이야기가 저장된 기기에서만 쓸 수 있습니다.",
 	"assistant.back": "기억으로",
 	"assistant.returnPill": "도우미로 돌아가기",
 	"assistant.cutoffLabel": "여기까지",

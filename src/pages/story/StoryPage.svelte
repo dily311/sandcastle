@@ -4,6 +4,7 @@
 	import { t } from "$/i18n/index.svelte";
 	import EmptyState from "$/ui/EmptyState.svelte";
 	import AgentView from "./AgentView.svelte";
+	import StoryAssistantView from "./StoryAssistantView.svelte";
 	import StoryShell from "./StoryShell.svelte";
 
 	let { story }: { story: Story | undefined } = $props();
@@ -11,7 +12,7 @@
 </script>
 
 {#if story}
-	{#key story.id}{#if app.agents.has(story.id)}<AgentView {story} />{:else}<StoryShell {story} />{/if}{/key}
+	{#key story.id}{#if app.assistant.open && app.assistant.storyId === story.id && !app.assistant.jumpingToSource}<StoryAssistantView {story} />{:else if app.agents.has(story.id)}<AgentView {story} />{:else}<StoryShell {story} />{/if}{/key}
 {:else if app.loaded}
 	<EmptyState title={t("stories.missing")} body={t("stories.missingBody")} />
 {/if}

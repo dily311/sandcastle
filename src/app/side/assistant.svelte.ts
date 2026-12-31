@@ -6,7 +6,9 @@ import type {
 	StoryAssistantSearchResultV1 as SearchResult,
 	StoryAssistantSessionV1 as Session,
 } from "$/lib/bindings";
-import type { TaskStore } from "$/lib/tasks/store.svelte";
+import type { createTaskStore } from "$/lib/taskStore.svelte";
+
+type TaskStore = ReturnType<typeof createTaskStore>;
 
 export interface AssistantFence {
 	expectedVisibilityEpoch: string | null;
@@ -169,7 +171,7 @@ export function createAssistant(commands: typeof Commands, tasks: TaskStore, dep
 		if (
 			!preview.resolvedProfileId ||
 			!preview.resolvedProviderKind ||
-			preview.resolvedProviderTarget === null ||
+			preview.resolvedProviderTarget == null ||
 			!preview.resolvedCredentialDigest ||
 			!preview.resolvedModel ||
 			!preview.estimatedMicrousd

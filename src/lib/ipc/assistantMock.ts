@@ -3,9 +3,9 @@ import type {
 	commands,
 	IpcErrorV1,
 	StoryAssistantAnswerV1_Serialize as Answer,
-	StoryAssistantEvidenceV1 as Evidence,
-	StoryAssistantPreviewV1 as Preview,
-	StoryAssistantSearchResultV1 as SearchResult,
+	StoryAssistantEvidenceV1_Serialize as Evidence,
+	StoryAssistantPreviewV1_Serialize as Preview,
+	StoryAssistantSearchResultV1_Serialize as SearchResult,
 	StoryAssistantSessionV1 as Session,
 	TaskRecordV1_Serialize as Task,
 } from "$/lib/bindings";
@@ -184,8 +184,8 @@ export function createAssistantMockHandlers(
 							input.cutoffSeq,
 							items,
 							items.filter(i => i.selectedByDefault).map(i => i.id),
-							input.profileId,
-							input.modelOverride,
+							(input.profileId ?? null),
+							(input.modelOverride ?? null),
 						)
 					: null;
 			const result: SearchResult = {
@@ -221,8 +221,8 @@ export function createAssistantMockHandlers(
 				found.result.cutoffSeq,
 				found.result.items,
 				input.selectedEvidenceIds,
-				input.profileId,
-				input.modelOverride,
+				(input.profileId ?? null),
+				(input.modelOverride ?? null),
 			);
 			return structuredClone(preview);
 		},
@@ -300,6 +300,7 @@ export function createAssistantMockHandlers(
 			for (const [k, v] of previews) if (v.sessionId === sessionId) previews.delete(k);
 			for (const [k, v] of answers) if (v.sessionId === sessionId) answers.delete(k);
 			for (const [k, v] of requestOwners) if (v === sessionId) requestOwners.delete(k);
+			return null;
 		},
 	};
 }
