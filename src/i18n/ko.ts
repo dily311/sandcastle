@@ -816,6 +816,7 @@ export const ko = {
 	"card.failed": "카드를 만들지 못했습니다",
 	"card.preview": "카드 미리보기",
 	"card.picture": "배경 이미지",
+	"card.choosePicture": "배경 이미지 고르기",
 	"card.pictureNo": "배경 이미지 {count}",
 	"card.upload": "이미지 올리기",
 	"card.shade": "이미지 어둡게",

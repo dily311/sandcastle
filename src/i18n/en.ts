@@ -818,6 +818,7 @@ export const en: Record<keyof typeof ko, string> = {
 	"card.failed": "Could not draw the card",
 	"card.preview": "Card preview",
 	"card.picture": "Background picture",
+	"card.choosePicture": "Choose background picture",
 	"card.pictureNo": "Background picture {count}",
 	"card.upload": "Upload a picture",
 	"card.shade": "Darken picture",

@@ -52,6 +52,7 @@
 	const parts = ["ground", "text", "accent"] as const;
 
 	let background = $state<string | null>(null);
+	let choosingPicture = $state(false);
 	const offered = $derived([...new Set([...pictures, ...[story.personaId, ...app.castOf(story.id)].flatMap(id => app.person(id) ?? []).flatMap(p => {
 		const { avatar, background: own, expressions } = assetsOf(p);
 		return [avatar, own, ...expressions.map(e => e.blobSha256)].filter(x => x !== null);
@@ -113,6 +114,7 @@
 		if (!sha) return;
 		own = [sha, ...own];
 		background = sha;
+		choosingPicture = false;
 	}
 	async function copy() {
 		if (!canvas) return;
@@ -142,13 +144,21 @@
 			{#if app.layout.narrow}<RadioGroup label={t("card.tabs")} value={tab} options={tabs.map(value => ({ value, label: t(`card.tab.${value}`) }))} onchange={next => (tab = next)} />{/if}
 			{#if on("look")}
 			<div class="field"><span>{t("card.picture")}</span>
-				<div class="pictures" role="radiogroup" aria-label={t("card.picture")}>
-					<button type="button" role="radio" aria-checked={background === null} aria-label={t("side.none")} title={t("side.none")} onclick={() => (background = null)}><Icon name="close" small /></button>
-					{#each [...own, ...offered] as sha, i (sha)}
-						<button type="button" role="radio" aria-checked={background === sha} aria-label={t("card.pictureNo", { count: String(i + 1) })} onclick={() => (background = sha)}><Picture sha256={sha} /></button>
-					{/each}
-					<button type="button" aria-label={t("card.upload")} title={t("card.upload")} onclick={() => upload()}><Icon name="plus" small /></button>
+				<div class="row">
+					<Button aria-label={t("card.choosePicture")} aria-expanded={choosingPicture} onclick={() => (choosingPicture = !choosingPicture)}>
+						{#if background}<span class="chosen-picture"><Picture sha256={background} thumbnail /></span>{:else}<Icon name="image" small />{/if}
+						{t("card.choosePicture")}
+					</Button>
+					<Button onclick={() => upload()}><Icon name="plus" small />{t("card.upload")}</Button>
 				</div>
+				{#if choosingPicture}
+					<div class="pictures" role="radiogroup" aria-label={t("card.picture")}>
+						<button type="button" role="radio" aria-checked={background === null} aria-label={t("side.none")} title={t("side.none")} onclick={() => (background = null, choosingPicture = false)}><Icon name="close" small /></button>
+						{#each [...new Set([...own, ...offered])] as sha, i (sha)}
+							<button type="button" role="radio" aria-checked={background === sha} aria-label={t("card.pictureNo", { count: String(i + 1) })} onclick={() => (background = sha, choosingPicture = false)}><Picture sha256={sha} thumbnail lazy /></button>
+						{/each}
+					</div>
+				{/if}
 			</div>
 			{#if background}<div class="row"><span aria-hidden="true">{t("card.shade")}</span><Switch label={t("card.shade")} checked={looks.shade} onchange={on => (looks.shade = on)} /></div>{/if}
 			<div class="row"><span>{t("card.ratio")}</span><RadioGroup label={t("card.ratio")} value={looks.ratio} options={(Object.keys(ratios) as Ratio[]).map(r => ({ value: r, label: r }))} onchange={r => (looks.ratio = r)} /></div>
@@ -241,6 +251,14 @@
 	.pictures button[aria-checked="true"] {
 		outline: var(--stroke-thick) solid var(--color-text);
 	}
+	.chosen-picture {
+		display: block;
+		width: var(--height-control);
+		height: var(--height-control);
+		overflow: hidden;
+		border-radius: var(--radius-small);
+	}
+	.chosen-picture :global(img),
 	.pictures :global(img) {
 		width: 100%;
 		height: 100%;
