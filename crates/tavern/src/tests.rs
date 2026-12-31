@@ -76,6 +76,18 @@ fn accepts_legacy_png_card_keywords_and_wrapped_base64() {
     );
 }
 #[test]
+fn legacy_cards_can_have_null_optional_fields() {
+    let card = parse_card(br#"{"name":"Legacy","description":null,"personality":null,"first_mes":null,"alternate_greetings":null,"tags":null}"#).unwrap();
+    assert_eq!(card.name, "Legacy");
+    assert!(card.description.is_empty());
+    assert!(card.personality.is_empty());
+    assert!(card.first_mes.is_empty());
+    assert!(card.alternate_greetings.is_empty());
+    assert!(card.tags.is_empty());
+    assert!(parse_card(br#"{"name":null}"#).is_err());
+    assert!(parse_card(br#"{"name":"Legacy","description":42}"#).is_err());
+}
+#[test]
 fn a_preset_carries_what_it_says_instead_of_the_app() {
     let raw = r#"{"prompts":[],"extensions":{"other":1,"sandcastle":{"utilityPrompts":{"variables":{"on":false},"regenerateReply":{"text":"Shorter."},"broken":3}}}}"#;
     let preset = parse_preset(raw.as_bytes()).unwrap();

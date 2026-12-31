@@ -94,6 +94,27 @@ pub fn parse_card(b: &[u8]) -> Result<Card> {
         .filter(|b| !b.is_null())
         .map(|b| lore(b.take()))
         .transpose()?;
+    // Old cards (including V1 imports) may say null for an absent optional
+    // value. Treat that the same as a missing field, not as an invalid card.
+    // Keep the required name and all non-null types strictly checked.
+    if let Some(fields) = v.as_object_mut() {
+        for key in [
+            "description",
+            "personality",
+            "scenario",
+            "first_mes",
+            "alternate_greetings",
+            "mes_example",
+            "system_prompt",
+            "post_history_instructions",
+            "creator_notes",
+            "tags",
+        ] {
+            if fields.get(key).is_some_and(Value::is_null) {
+                fields.remove(key);
+            }
+        }
+    }
     let mut card: Card = serde_json::from_value(v)?;
     if card.name.trim().is_empty() {
         return Err(TavernError::Invalid);
