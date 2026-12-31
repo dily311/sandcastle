@@ -61,3 +61,8 @@ body {
 	background-color: var(--color-yellow-mark);
 	color: var(--color-text);
 }
+
+/* Native boxes follow the accent of the theme. */
+:where([type="checkbox"], [type="radio"]) {
+	accent-color: var(--color-accent);
+}
