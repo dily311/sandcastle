@@ -121,7 +121,7 @@
 			<div class="about">
 				{#if about}
 					<div class="words" class:folded={about.length > LONG && !whole}><Markdown text={about} /></div>
-					{#if about.length > LONG}<div><Button onclick={() => (whole = !whole)}>{t(whole ? "people.less" : "people.more")}</Button></div>{/if}
+					{#if about.length > LONG}<div><button type="button" class="toggle" onclick={() => (whole = !whole)}>{t(whole ? "people.less" : "people.more")}</button></div>{/if}
 				{:else}<p class="note">{t("people.noAbout")}</p>{/if}
 			</div>
 			<div class="actions">
@@ -253,6 +253,14 @@
 		gap: var(--space-12);
 		min-width: 0;
 		max-width: var(--width-story);
+	}
+	.toggle {
+		padding: 0;
+		border: 0;
+		background: none;
+		color: var(--color-accent);
+		font: inherit;
+		text-decoration: underline;
 	}
 	.who {
 		grid-area: who;
