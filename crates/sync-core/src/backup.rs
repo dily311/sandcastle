@@ -76,6 +76,8 @@ const TABLES: &[&str] = &[
     "memory_edges",
     "memory_version_edges",
     "memory_auto_origins",
+    "memory_provenance_seal",
+    "memory_provenance_deps",
     "memory_invalidations",
     "memory_generation_usages",
     "memory_extraction_spans",
@@ -92,6 +94,8 @@ const TABLES: &[&str] = &[
 ];
 /// Tables an archive from before schema 18 cannot have.
 const V18_TABLES: [&str; 2] = ["blob_visibility", "branch_clock_baselines"];
+/// Tables an archive from before schema 23 cannot have.
+pub(crate) const V23_TABLES: [&str; 2] = ["memory_provenance_seal", "memory_provenance_deps"];
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -990,6 +994,11 @@ pub(crate) fn upgrade_legacy_backup_row(
     table: &str,
     fields: &mut Vec<Value>,
 ) -> Result<()> {
+    if schema_version < story_core::MEMORY_ASSISTANT_PROVENANCE_MIGRATION.id
+        && V23_TABLES.contains(&table)
+    {
+        return Err(BAD);
+    }
     if schema_version >= story_core::USER_SCRIPTS_MIGRATION.id {
         return Ok(());
     }

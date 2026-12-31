@@ -11,8 +11,8 @@ struct PersistedTaskEnvelopeV2 {
     spec: serde_json::Value,
 }
 
-pub(super) fn encode(store: &StoryStore, json: String) -> Result<(u32, String), IpcErrorV1> {
-    match store.gate.current() {
+pub(crate) fn encode_for_generation(restore_generation: u64, json: String) -> Result<(u32, String), IpcErrorV1> {
+    match restore_generation {
         1 => Ok((1, json)),
         0 => Err(error("STORY_STORE_UNAVAILABLE")),
         restore_generation => {
@@ -23,6 +23,10 @@ pub(super) fn encode(store: &StoryStore, json: String) -> Result<(u32, String), 
             Ok((2, serde_json::to_string(&envelope).map_err(|_| invalid())?))
         }
     }
+}
+
+pub(crate) fn encode(store: &StoryStore, json: String) -> Result<(u32, String), IpcErrorV1> {
+    encode_for_generation(store.gate.current(), json)
 }
 
 pub(crate) fn decode(version: u32, json: &str) -> s::Result<(u64, Cow<'_, str>)> {
@@ -51,7 +55,7 @@ struct GuardedExecutor<E> {
     factory: fn(StoryStore) -> E,
     kind: &'static str,
 }
-pub(super) fn register<E: TaskExecutor>(mgr: &TaskManager, store: &StoryStore, factory: fn(StoryStore) -> E) {
+pub(crate) fn register<E: TaskExecutor>(mgr: &TaskManager, store: &StoryStore, factory: fn(StoryStore) -> E) {
     mgr.register_executor(Arc::new(GuardedExecutor {
         store: store.clone(),
         factory,

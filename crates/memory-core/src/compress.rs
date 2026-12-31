@@ -15,6 +15,11 @@ pub struct Output {
     title: String,
     summary: String,
 }
+impl Output {
+    pub fn all_text_fields(&self) -> [&str; 2] {
+        [&self.title, &self.summary]
+    }
+}
 pub fn parse(text: &str) -> Result<Output> {
     let fields = answer::object(text, MAX_COMPRESS_RESPONSE_BYTES)?;
     let mut out: Output = answer::read(fields.into()).ok_or(PARSE_ERROR)?;
@@ -239,7 +244,22 @@ pub fn plan(tx: &Transaction<'_>, scope: Scope) -> Result<Plan> {
         end_date,
     })
 }
+pub struct CompressProvenance<'a> {
+    pub hint_present: bool,
+    pub system_prompt_clean: bool,
+    pub sanitized_input_clean: bool,
+    pub reasoning_digest: &'a str,
+    pub cards_policy_digest: &'a str,
+}
+
 impl Plan {
+    pub fn input_summaries(&self) -> Vec<&str> {
+        self.parts
+            .iter()
+            .filter(|p| p.reused.is_none())
+            .flat_map(|p| p.inputs.iter().map(|s| s.4.as_str()))
+            .collect()
+    }
     pub fn prompts(&self, hint: Option<&str>) -> Vec<String> {
         self.parts
             .iter()
@@ -261,6 +281,14 @@ impl Plan {
         }
     }
     pub fn apply(self, tx: &Transaction<'_>, outputs: Vec<Output>) -> Result<(u32, u32)> {
+        self.apply_with_provenance(tx, outputs, None)
+    }
+    pub fn apply_with_provenance(
+        self,
+        tx: &Transaction<'_>,
+        outputs: Vec<Output>,
+        prov: Option<CompressProvenance<'_>>,
+    ) -> Result<(u32, u32)> {
         let Scope {
             story,
             tier,
@@ -309,19 +337,63 @@ impl Plan {
                 tx.execute("INSERT INTO arc_blocks(id,lineage_id,arc_id,arc_lineage_id,story_id,start_seq,end_seq,witness_key,created_rev,title,summary,source_hash,pinned,suppressed,created_at,updated_at)
                     VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",params![id,part.lineage,arc,self.lineage,story,start,end,part.key,rev,title,out.summary,part.hash,pin,suppress,now,now])?;
                 mark_auto(tx, "arc_block", &id)?;
+                let part_seqs: Vec<i64> = part.seqs.into_iter().collect();
                 track(
                     tx,
                     story,
                     "arc_block",
                     &id,
-                    &part.seqs.into_iter().collect::<Vec<_>>(),
+                    &part_seqs,
                     part.ids,
                 )?;
+                let mut part_deps = Vec::with_capacity(part.inputs.len());
                 for src in part.inputs {
                     let kind = if *tier == 2 { "episode" } else { "arc_block" };
                     tx.execute(
                         "INSERT INTO memory_version_edges VALUES(?,?,'arc_block',?,?,?)",
                         params![kind, src.0, id, story, rev],
+                    )?;
+                    part_deps.push((kind.to_owned(), src.0));
+                }
+                if let Some(p) = &prov {
+                    let mut all_scene = !part_seqs.is_empty() && !part_deps.is_empty();
+                    let mut max_seq = *end;
+                    for &seq in &part_seqs {
+                        if seq > max_seq {
+                            max_seq = seq;
+                        }
+                        match s::winner(tx, story, seq) {
+                            Ok(e)
+                                if e.channel == "scene"
+                                    && !e.deleted
+                                    && !e.purged
+                                    && e.seq >= 1
+                                    && e.seq <= *end
+                                    && matches!(
+                                        e.kind.as_str(),
+                                        "user" | "assistant" | "talk" | "narrator"
+                                    ) => {}
+                            _ => {
+                                all_scene = false;
+                            }
+                        }
+                    }
+                    let ch = if all_scene { "scene" } else { "mixed" };
+                    provenance::stamp_provenance(
+                        tx,
+                        provenance::StampInput {
+                            story_id: story,
+                            memory_kind: "arc_block",
+                            memory_id: &id,
+                            channel: ch,
+                            direct_max_seq: max_seq,
+                            deps: &part_deps,
+                            reasoning_digest: p.reasoning_digest,
+                            cards_policy_digest: p.cards_policy_digest,
+                            system_prompt_clean: p.system_prompt_clean && !p.hint_present,
+                            sanitized_input_clean: p.sanitized_input_clean,
+                            direct_clean: all_scene && !p.hint_present,
+                        },
                     )?;
                 }
                 if let Some(old) = part.prior {

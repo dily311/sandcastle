@@ -4,13 +4,14 @@ use std::{
     fs,
     path::{Path, PathBuf},
     sync::{
+        atomic::{AtomicU64, Ordering},
         mpsc::{self, TrySendError},
         Arc, Mutex, OnceLock,
     },
     thread,
     time::Duration,
 };
-use tokio::sync::oneshot;
+use tokio::sync::{oneshot, RwLock};
 
 pub struct SchemaMigration {
     pub needs_fk_rebuild: bool,
@@ -271,10 +272,38 @@ impl ChangeEpochs {
     }
 }
 
+/// Distinguishes writes that mutate story/config/memory state from pure budget-ledger writes.
+/// Independent of Android `WriteClass` so mixed `BillingSettlement` writes (which also append/mutate
+/// events) still trigger Story Assistant mutation tracking.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MutationScope {
+    MutatesStoryOrConfig,
+    PureBillingOnly,
+}
+
+struct MutationGuard<'a> {
+    seq: Arc<AtomicU64>,
+    _pause: tokio::sync::RwLockWriteGuard<'a, ()>,
+}
+impl<'a> MutationGuard<'a> {
+    fn acquire(seq: Arc<AtomicU64>, pause: &'a RwLock<()>) -> Self {
+        let guard = pause.blocking_write();
+        seq.fetch_add(1, Ordering::SeqCst);
+        Self { seq, _pause: guard }
+    }
+}
+impl Drop for MutationGuard<'_> {
+    fn drop(&mut self) {
+        self.seq.fetch_add(1, Ordering::SeqCst);
+    }
+}
+
 struct Actor {
     epochs: OnceLock<Arc<ChangeEpochs>>,
     observer: OnceLock<Observer>,
     write_gate: Arc<OnceLock<WriteGate>>,
+    mutation_seq: Arc<AtomicU64>,
+    mutation_pause: Arc<RwLock<()>>,
     // Serializes admission with closing the queue. SQLite never runs under this lock.
     jobs: Mutex<Option<mpsc::SyncSender<Job>>>,
     control: mpsc::Sender<Control>,
@@ -389,6 +418,8 @@ impl StoryDbActor {
                 epochs: Default::default(),
                 observer: Default::default(),
                 write_gate: Default::default(),
+                mutation_seq: Arc::new(AtomicU64::new(0)),
+                mutation_pause: Arc::new(RwLock::new(())),
                 jobs: Mutex::new(Some(jobs)),
                 control,
                 thread: handle.thread().clone(),
@@ -396,13 +427,20 @@ impl StoryDbActor {
             None,
         ))
     }
+    pub fn mutation_seq(&self) -> u64 {
+        self.0.mutation_seq.load(Ordering::SeqCst)
+    }
+    pub fn mutation_pause(&self) -> Arc<RwLock<()>> {
+        self.0.mutation_pause.clone()
+    }
     async fn execute<R: Send + 'static>(
         &self,
         priority: bool,
         class: Option<WriteClass>,
+        scope: MutationScope,
         f: impl FnOnce(&Transaction<'_>) -> Result<R> + Send + 'static,
     ) -> Result<R> {
-        self.transaction(priority, class, f, |_| {})
+        self.transaction(priority, class, scope, f, |_| {})
             .await
             .map(|(out, ())| out)
     }
@@ -431,21 +469,33 @@ impl StoryDbActor {
         F: FnOnce(&Transaction<'_>) -> Result<R> + Send + 'static,
         A: FnOnce(&R) -> P + Send + 'static,
     {
-        self.transaction(true, Some(WriteClass::Standard), tx_fn, post_commit_fn)
-            .await
+        self.transaction(
+            true,
+            Some(WriteClass::Standard),
+            MutationScope::MutatesStoryOrConfig,
+            tx_fn,
+            post_commit_fn,
+        )
+        .await
     }
 
     async fn transaction<R: Send + 'static, P: Send + 'static>(
         &self,
         priority: bool,
         class: Option<WriteClass>,
+        scope: MutationScope,
         f: impl FnOnce(&Transaction<'_>) -> Result<R> + Send + 'static,
         after: impl FnOnce(&R) -> P + Send + 'static,
     ) -> Result<(R, P)> {
         let epochs = class.and_then(|_| self.0.epochs.get().cloned());
         let observer = self.0.observer.get().cloned();
         let gate = self.0.write_gate.clone();
+        let mutation_seq = self.0.mutation_seq.clone();
+        let mutation_pause = self.0.mutation_pause.clone();
         self.submit(priority, move |db| {
+            let _mutation_guard = (class.is_some()
+                && scope == MutationScope::MutatesStoryOrConfig)
+                .then(|| MutationGuard::acquire(mutation_seq, &mutation_pause));
             let behavior = if let Some(class) = class {
                 if let Some(check) = gate.get() {
                     check(class)?;
@@ -579,7 +629,8 @@ impl StoryDbActor {
         &self,
         f: impl FnOnce(&Transaction<'_>) -> Result<R> + Send + 'static,
     ) -> Result<R> {
-        self.execute(false, None, f).await
+        self.execute(false, None, MutationScope::PureBillingOnly, f)
+            .await
     }
     pub async fn execute_write<R: Send + 'static>(
         &self,
@@ -592,13 +643,15 @@ impl StoryDbActor {
         class: WriteClass,
         f: impl FnOnce(&Transaction<'_>) -> Result<R> + Send + 'static,
     ) -> Result<R> {
-        self.execute(false, Some(class), f).await
+        self.execute(false, Some(class), MutationScope::MutatesStoryOrConfig, f)
+            .await
     }
     pub async fn execute_control_read<R: Send + 'static>(
         &self,
         f: impl FnOnce(&Transaction<'_>) -> Result<R> + Send + 'static,
     ) -> Result<R> {
-        self.execute(true, None, f).await
+        self.execute(true, None, MutationScope::PureBillingOnly, f)
+            .await
     }
     pub async fn execute_control_write<R: Send + 'static>(
         &self,
@@ -612,7 +665,35 @@ impl StoryDbActor {
         class: WriteClass,
         f: impl FnOnce(&Transaction<'_>) -> Result<R> + Send + 'static,
     ) -> Result<R> {
-        self.execute(true, Some(class), f).await
+        self.execute(true, Some(class), MutationScope::MutatesStoryOrConfig, f)
+            .await
+    }
+    /// Pure budget reservation on the control queue (`priority = true, WriteClass::Standard`).
+    /// Keeps FIFO ordering with control-queue reconciliation under normal-queue saturation.
+    pub async fn execute_pure_billing_reserve<R: Send + 'static>(
+        &self,
+        f: impl FnOnce(&Transaction<'_>) -> Result<R> + Send + 'static,
+    ) -> Result<R> {
+        self.execute(
+            true,
+            Some(WriteClass::Standard),
+            MutationScope::PureBillingOnly,
+            f,
+        )
+        .await
+    }
+    /// Pure budget settlement / reconciliation on the control queue (`priority = true, WriteClass::BillingSettlement`).
+    pub async fn execute_pure_billing_settle<R: Send + 'static>(
+        &self,
+        f: impl FnOnce(&Transaction<'_>) -> Result<R> + Send + 'static,
+    ) -> Result<R> {
+        self.execute(
+            true,
+            Some(WriteClass::BillingSettlement),
+            MutationScope::PureBillingOnly,
+            f,
+        )
+        .await
     }
     pub fn begin_close(&self) -> Option<oneshot::Receiver<bool>> {
         let mut jobs = self.0.jobs.lock().ok()?;

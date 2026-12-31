@@ -2,6 +2,7 @@ use super::*;
 use crate::gemini_wire::body;
 use gcp_auth::{CustomServiceAccount, TokenProvider};
 use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
 use std::{
     collections::HashMap,
     sync::{Arc, Mutex},
@@ -21,18 +22,28 @@ pub enum BillingCertainty {
 pub struct ProviderCallError {
     pub error: ProviderError,
     pub billing_certainty: BillingCertainty,
+    pub usage: Option<Usage>,
 }
 impl ProviderCallError {
     pub(crate) fn unbilled(error: ProviderError) -> Self {
         Self {
             error,
             billing_certainty: BillingCertainty::DefinitivelyUnbilled,
+            usage: None,
         }
     }
     pub(crate) fn uncertain(error: ProviderError) -> Self {
         Self {
             error,
             billing_certainty: BillingCertainty::Uncertain,
+            usage: None,
+        }
+    }
+    pub(crate) fn uncertain_with_usage(error: ProviderError, usage: Option<Usage>) -> Self {
+        Self {
+            error,
+            billing_certainty: BillingCertainty::Uncertain,
+            usage,
         }
     }
     pub(crate) fn unsent(err: &reqwest::Error) -> Self {
@@ -76,8 +87,20 @@ pub struct VertexCredential {
     key: String,
 }
 impl VertexCredential {
+    pub fn project(&self) -> &str {
+        &self.project
+    }
     pub fn location(&self) -> &str {
         &self.location
+    }
+    fn digest(&self) -> String {
+        let mut h = Sha256::new();
+        h.update(self.project.as_bytes());
+        h.update([0]);
+        h.update(self.location.as_bytes());
+        h.update([0]);
+        h.update(self.key.as_bytes());
+        format!("{:x}", h.finalize())
     }
     pub fn parse(raw: &str, base_url: &str) -> Result<Self> {
         let base = validate_location(base_url)?;
@@ -131,22 +154,26 @@ impl VertexCredential {
     }
 }
 #[derive(Default)]
-pub struct VertexAuthCache(Mutex<HashMap<String, Arc<CustomServiceAccount>>>);
+pub struct VertexAuthCache(Mutex<HashMap<(String, String), Arc<CustomServiceAccount>>>);
 impl VertexAuthCache {
     /// A replace restore invalidates every previous profile reference.
     pub fn clear_all(&self) {
         self.0.lock().unwrap_or_else(|e| e.into_inner()).clear();
     }
     pub fn clear(&self, id: &str) {
-        self.0.lock().unwrap_or_else(|e| e.into_inner()).remove(id);
+        self.0
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .retain(|(k_id, _), _| k_id != id);
     }
-    fn account(&self, id: &str, key: &str) -> Result<Arc<CustomServiceAccount>> {
+    fn account(&self, id: &str, digest: &str, key: &str) -> Result<Arc<CustomServiceAccount>> {
         let mut map = self.0.lock().map_err(|_| ProviderError::Auth)?;
-        if let Some(a) = map.get(id) {
+        let cache_key = (id.to_owned(), digest.to_owned());
+        if let Some(a) = map.get(&cache_key) {
             return Ok(a.clone());
         }
         let a = Arc::new(CustomServiceAccount::from_json(key).map_err(|_| ProviderError::Auth)?);
-        map.insert(id.into(), a.clone());
+        map.insert(cache_key, a.clone());
         Ok(a)
     }
 }
@@ -168,6 +195,7 @@ impl VertexGeminiAdapter {
         wire::builder().build().map_err(|_| ProviderError::Http)
     }
     pub fn new(id: &str, credential: VertexCredential, cache: &VertexAuthCache) -> Result<Self> {
+        let digest = credential.digest();
         let VertexCredential {
             project,
             location,
@@ -183,7 +211,7 @@ impl VertexGeminiAdapter {
             host,
             project,
             location,
-            auth: Auth::Google(cache.account(id, &key)?),
+            auth: Auth::Google(cache.account(id, &digest, &key)?),
         })
     }
     pub fn location(&self) -> &str {
@@ -236,12 +264,22 @@ impl VertexGeminiAdapter {
         &self,
         req: &GenerateRequest,
         token: String,
+        deadline: tokio::time::Instant,
         cancel: &CancellationToken,
         sink: &mut Sink<'_>,
     ) -> CallResult {
         let url = self.model_url(&req.model, "streamGenerateContent?alt=sse");
         let request = self.client.post(url).bearer_auth(token).json(&body(req));
-        wire::stream(request, wire::Wire::Gemini, cancel, sink).await
+        wire::stream_with_check(
+            request,
+            wire::Wire::Gemini,
+            deadline,
+            req.pre_send_check.as_ref(),
+            req.first_poll_runner.as_ref(),
+            cancel,
+            sink,
+        )
+        .await
     }
 }
 #[async_trait::async_trait]
@@ -297,10 +335,6 @@ impl ProviderAdapter for VertexGeminiAdapter {
             .await
             .map_err(|_| ProviderCallError::unbilled(ProviderError::Auth))?
             .map_err(ProviderCallError::unbilled)?;
-        tokio::select! {
-            biased;
-            _ = cancel.cancelled() => Err(ProviderCallError::uncertain(ProviderError::Cancelled)),
-            result = tokio::time::timeout_at(deadline,self.send(req, token, cancel, sink)) => result.map_err(|_|ProviderCallError::uncertain(ProviderError::Stream))?,
-        }
+        self.send(req, token, deadline, cancel, sink).await
     }
 }

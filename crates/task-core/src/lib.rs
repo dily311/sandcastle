@@ -4,6 +4,7 @@
 
 // Let event consumers adapt the bounded receiver without a second forwarding queue.
 pub use futures::stream::unfold;
+pub use tokio_util::sync::CancellationToken;
 
 pub mod db;
 pub mod executor;

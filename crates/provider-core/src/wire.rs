@@ -1,7 +1,17 @@
 use crate::*;
 use reqwest::{Client, RequestBuilder, Url};
 use serde_json::{json, Value};
-use std::{net::IpAddr, time::Duration};
+use std::{
+    future::Future,
+    net::IpAddr,
+    pin::Pin,
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc,
+    },
+    task::{Context, Poll},
+    time::Duration,
+};
 use tokio_util::sync::CancellationToken;
 #[cfg(test)]
 #[path = "wire_tests.rs"]
@@ -410,7 +420,17 @@ impl Endpoint {
             _ = cancel.cancelled() => return Err(ProviderCallError::unbilled(ProviderError::Cancelled)),
             res = self.request(Some(r)) => res.map_err(ProviderCallError::unbilled)?,
         };
-        stream(request, self.wire, cancel, sink).await
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(600);
+        stream_with_check(
+            request,
+            self.wire,
+            deadline,
+            r.pre_send_check.as_ref(),
+            r.first_poll_runner.as_ref(),
+            cancel,
+            sink,
+        )
+        .await
     }
 }
 macro_rules! adapter {
@@ -427,9 +447,7 @@ macro_rules! adapter {
                 cancel: &CancellationToken,
                 sink: &mut Sink<'_>,
             ) -> CallResult {
-                tokio::time::timeout(Duration::from_secs(600), self.0.generate(r, cancel, sink))
-                    .await
-                    .map_err(|_| ProviderCallError::uncertain(ProviderError::Stream))?
+                self.0.generate(r, cancel, sink).await
             }
             async fn list_models(&self, cancel: &CancellationToken) -> Result<Vec<String>> {
                 let models = self.catalog(cancel).await?;
@@ -475,46 +493,228 @@ pub(crate) async fn list(req: RequestBuilder, cancel: &CancellationToken) -> Res
         result = read => result,
     }
 }
-pub(crate) async fn stream(
-    req: RequestBuilder,
-    wire: Wire,
+pub(crate) async fn run_pre_send_check(
+    check: Option<&PreSendCheck>,
     cancel: &CancellationToken,
-    sink: &mut Sink<'_>,
-) -> CallResult {
-    let read = async {
-        let mut res = req
-            .send()
-            .await
-            .map_err(|e| ProviderCallError::unsent(&e))?;
-        if !res.status().is_success() {
-            return Err(match res.status().as_u16() {
-                400 | 401 | 403 | 404 => ProviderCallError::unbilled(ProviderError::Http),
-                _ => ProviderCallError::uncertain(ProviderError::Http),
-            });
-        }
-        let mut s = Sse::default();
-        while let Some(chunk) = res
-            .chunk()
-            .await
-            .map_err(|_| ProviderCallError::uncertain(ProviderError::Stream))?
-        {
-            if cancel.is_cancelled() {
-                return Err(ProviderCallError::uncertain(ProviderError::Cancelled));
-            }
-            s.push(wire, &chunk, sink)
-                .map_err(ProviderCallError::uncertain)?;
-        }
-        if !s.finished || !s.visible || !s.buffer.is_empty() {
-            return Err(ProviderCallError::uncertain(ProviderError::Stream));
-        }
-        Ok(s.usage(wire))
+) -> std::result::Result<Option<PreSendPermit>, ProviderCallError> {
+    let Some(check) = check else {
+        return Ok(None);
     };
     tokio::select! {
         biased;
-        _ = cancel.cancelled() => Err(ProviderCallError::uncertain(ProviderError::Cancelled)),
-        result = read => result,
+        _ = cancel.cancelled() => Err(ProviderCallError::unbilled(ProviderError::Cancelled)),
+        res = tokio::time::timeout(Duration::from_secs(30), check()) => {
+            match res {
+                Ok(Ok(permit)) => Ok(Some(permit)),
+                Ok(Err(err)) => Err(ProviderCallError::unbilled(err)),
+                Err(_) => Err(ProviderCallError::unbilled(ProviderError::Stream)),
+            }
+        }
     }
 }
+
+pub(crate) struct StartedSend<F, E, M> {
+    fut: Pin<Box<F>>,
+    permit: Option<PreSendPermit>,
+    first_poll_runner: Option<FirstPollRunner>,
+    cancel: CancellationToken,
+    started: Arc<AtomicBool>,
+    polled: bool,
+    map_err: M,
+    _marker: std::marker::PhantomData<E>,
+}
+
+impl<F, T, E, M> StartedSend<F, E, M>
+where
+    F: Future<Output = std::result::Result<T, E>>,
+    M: Fn(E) -> ProviderError,
+{
+    pub(crate) fn new(
+        fut: F,
+        permit: Option<PreSendPermit>,
+        first_poll_runner: Option<FirstPollRunner>,
+        cancel: CancellationToken,
+        started: Arc<AtomicBool>,
+        map_err: M,
+    ) -> Self {
+        Self {
+            fut: Box::pin(fut),
+            permit,
+            first_poll_runner,
+            cancel,
+            started,
+            polled: false,
+            map_err,
+            _marker: std::marker::PhantomData,
+        }
+    }
+}
+
+impl<F, E, M> Unpin for StartedSend<F, E, M> {}
+
+impl<F, T, E, M> Future for StartedSend<F, E, M>
+where
+    F: Future<Output = std::result::Result<T, E>>,
+    M: Fn(E) -> ProviderError,
+{
+    type Output = std::result::Result<T, ProviderCallError>;
+
+    fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
+        let this = self.get_mut();
+        if !this.polled {
+            this.polled = true;
+            let mut poll_result: Option<Poll<std::result::Result<T, E>>> = None;
+            let mut do_first_poll = || -> std::result::Result<(), ProviderError> {
+                if this.cancel.is_cancelled() {
+                    return Err(ProviderError::Cancelled);
+                }
+                this.started.store(true, Ordering::SeqCst);
+                poll_result = Some(this.fut.as_mut().poll(cx));
+                Ok(())
+            };
+            let run_res = if let Some(runner) = this.first_poll_runner.take() {
+                runner(&mut do_first_poll)
+            } else {
+                do_first_poll()
+            };
+            // Always drop the pre-send permit synchronously before leaving the first poll.
+            drop(this.permit.take());
+            if let Err(err) = run_res {
+                return Poll::Ready(Err(ProviderCallError::unbilled(err)));
+            }
+            return match poll_result {
+                Some(Poll::Ready(Ok(val))) => Poll::Ready(Ok(val)),
+                Some(Poll::Ready(Err(err))) => {
+                    let mapped = (this.map_err)(err);
+                    if this.started.load(Ordering::SeqCst) {
+                        Poll::Ready(Err(ProviderCallError::uncertain(mapped)))
+                    } else {
+                        Poll::Ready(Err(ProviderCallError::unbilled(mapped)))
+                    }
+                }
+                Some(Poll::Pending) | None => Poll::Pending,
+            };
+        }
+        match this.fut.as_mut().poll(cx) {
+            Poll::Ready(Ok(val)) => Poll::Ready(Ok(val)),
+            Poll::Ready(Err(err)) => Poll::Ready(Err(ProviderCallError::uncertain((this.map_err)(
+                err,
+            )))),
+            Poll::Pending => Poll::Pending,
+        }
+    }
+}
+
+pub(crate) async fn stream_with_check(
+    req: RequestBuilder,
+    wire: Wire,
+    deadline: tokio::time::Instant,
+    pre_send_check: Option<&PreSendCheck>,
+    first_poll_runner: Option<&FirstPollRunner>,
+    cancel: &CancellationToken,
+    sink: &mut Sink<'_>,
+) -> CallResult {
+    if cancel.is_cancelled() {
+        return Err(ProviderCallError::unbilled(ProviderError::Cancelled));
+    }
+    let permit = run_pre_send_check(pre_send_check, cancel).await?;
+    let started = Arc::new(AtomicBool::new(false));
+    let send_fut = StartedSend::new(
+        req.send(),
+        permit,
+        first_poll_runner.cloned(),
+        cancel.clone(),
+        Arc::clone(&started),
+        |e: reqwest::Error| {
+            if e.is_connect() {
+                ProviderError::Unreachable
+            } else {
+                ProviderError::Http
+            }
+        },
+    );
+    let mut res = tokio::select! {
+        biased;
+        _ = cancel.cancelled() => {
+            return Err(if started.load(Ordering::SeqCst) {
+                ProviderCallError::uncertain(ProviderError::Cancelled)
+            } else {
+                ProviderCallError::unbilled(ProviderError::Cancelled)
+            });
+        }
+        _ = tokio::time::sleep_until(deadline) => {
+            return Err(if started.load(Ordering::SeqCst) {
+                ProviderCallError::uncertain(ProviderError::Stream)
+            } else {
+                ProviderCallError::unbilled(ProviderError::Stream)
+            });
+        }
+        res = send_fut => match res {
+            Ok(r) => r,
+            Err(e) => {
+                if matches!(e.error, ProviderError::Unreachable) {
+                    return Err(ProviderCallError::unbilled(ProviderError::Unreachable));
+                }
+                return Err(e);
+            }
+        },
+    };
+    if !res.status().is_success() {
+        return Err(match res.status().as_u16() {
+            400 | 401 | 403 | 404 => ProviderCallError::unbilled(ProviderError::Http),
+            _ => ProviderCallError::uncertain(ProviderError::Http),
+        });
+    }
+    let mut s = Sse::default();
+    loop {
+        let next = tokio::select! {
+            biased;
+            _ = cancel.cancelled() => {
+                return Err(ProviderCallError::uncertain_with_usage(
+                    ProviderError::Cancelled,
+                    s.final_usage_snapshot,
+                ));
+            }
+            _ = tokio::time::sleep_until(deadline) => {
+                return Err(ProviderCallError::uncertain_with_usage(
+                    ProviderError::Stream,
+                    s.final_usage_snapshot,
+                ));
+            }
+            chunk = res.chunk() => chunk,
+        };
+        let chunk = match next {
+            Ok(Some(c)) => c,
+            Ok(None) => break,
+            Err(_) => {
+                return Err(ProviderCallError::uncertain_with_usage(
+                    ProviderError::Stream,
+                    s.final_usage_snapshot,
+                ));
+            }
+        };
+        if cancel.is_cancelled() {
+            return Err(ProviderCallError::uncertain_with_usage(
+                ProviderError::Cancelled,
+                s.final_usage_snapshot,
+            ));
+        }
+        if let Err(err) = s.push(wire, &chunk, sink) {
+            return Err(ProviderCallError::uncertain_with_usage(
+                err,
+                s.final_usage_snapshot,
+            ));
+        }
+    }
+    if !s.finished || !s.visible || !s.buffer.is_empty() {
+        return Err(ProviderCallError::uncertain_with_usage(
+            ProviderError::Stream,
+            s.final_usage_snapshot,
+        ));
+    }
+    Ok(s.final_usage_snapshot)
+}
+
 #[derive(Default)]
 pub(crate) struct Sse {
     buffer: Vec<u8>,
@@ -526,6 +726,9 @@ pub(crate) struct Sse {
     pub cached: Option<u32>,
     pub thoughts: u32,
     pub finished: bool,
+    pub saw_finish: bool,
+    pub pending_usage: Option<Usage>,
+    pub final_usage_snapshot: Option<Usage>,
 }
 pub(crate) fn count(v: &Value, key: &str) -> Result<Option<u32>> {
     v.get(key)
@@ -538,27 +741,37 @@ pub(crate) fn count(v: &Value, key: &str) -> Result<Option<u32>> {
         .transpose()
 }
 impl Sse {
-    fn usage(&self, wire: Wire) -> Option<Usage> {
-        Some(Usage {
+    #[cfg(test)]
+    pub(crate) fn usage(&self, _wire: Wire) -> Option<Usage> {
+        self.final_usage_snapshot
+    }
+    fn validated_usage(&self, wire: Wire) -> Option<Usage> {
+        let u = Usage {
             input_tokens: self.input?,
             output_tokens: self.output?.checked_add(self.thoughts)?,
             cached_tokens: self.cached,
             cache_write_tokens: self.write,
             input_excludes_cache: wire == Wire::Claude,
-        })
+        };
+        u.validate_and_normalize().ok()?;
+        Some(u)
     }
-    pub fn emit(&mut self, v: &Value, sink: &mut Sink<'_>) {
+    pub fn emit(&mut self, v: &Value, sink: &mut Sink<'_>) -> bool {
         if let Some(text) = v.as_str().filter(|t| !t.is_empty()) {
             self.visible = true;
-            sink(Piece::Text(text))
+            sink(Piece::Text(text));
+            return true;
         }
+        false
     }
     /// A reply can end while the model still thinks. That much was said and paid for.
-    pub fn think(&mut self, v: &Value, sink: &mut Sink<'_>) {
+    pub fn think(&mut self, v: &Value, sink: &mut Sink<'_>) -> bool {
         if let Some(text) = v.as_str().filter(|t| !t.is_empty()) {
             self.visible = true;
-            sink(Piece::Thought(text))
+            sink(Piece::Thought(text));
+            return true;
         }
+        false
     }
     fn frame(&mut self, wire: Wire, v: &Value, sink: &mut Sink<'_>) -> Result<()> {
         if v.get("error").is_some() {
@@ -574,30 +787,86 @@ impl Sse {
                     self.write = count(u, "cache_creation_input_tokens")?;
                 }
                 Some("content_block_delta") => match v["delta"]["type"].as_str() {
-                    Some("text_delta") => self.emit(&v["delta"]["text"], sink),
-                    Some("thinking_delta") => self.think(&v["delta"]["thinking"], sink),
+                    Some("text_delta") => {
+                        if self.emit(&v["delta"]["text"], sink) {
+                            self.pending_usage = None;
+                        }
+                    }
+                    Some("thinking_delta") => {
+                        if self.think(&v["delta"]["thinking"], sink) {
+                            self.pending_usage = None;
+                        }
+                    }
                     _ => {}
                 },
                 Some("message_delta") => {
-                    self.output = count(&v["usage"], "output_tokens")?.or(self.output)
+                    let frame_out = count(&v["usage"], "output_tokens")?;
+                    self.output = frame_out.or(self.output);
+                    let valid = if frame_out.is_some() {
+                        self.validated_usage(Wire::Claude)
+                    } else {
+                        None
+                    };
+                    self.pending_usage = valid;
+                    let has_stop_reason = v["delta"]["stop_reason"]
+                        .as_str()
+                        .is_some_and(|s| !s.is_empty());
+                    if has_stop_reason {
+                        if let Some(u) = valid {
+                            self.final_usage_snapshot = Some(u);
+                        }
+                    }
                 }
-                Some("message_stop") => self.finished = true,
+                Some("message_stop") => {
+                    self.finished = true;
+                    if let Some(u) = self.pending_usage {
+                        self.final_usage_snapshot = Some(u);
+                    }
+                }
                 Some("error") => return Err(ProviderError::Stream),
                 _ => {}
             },
             Wire::OpenAi | Wire::NovelAi => {
-                let delta = &v["choices"][0]["delta"];
+                let choice = &v["choices"][0];
+                let delta = &choice["delta"];
                 // Some services send the same words under both names.
                 let thought = Some(&delta["reasoning_content"]).filter(|t| t.is_string());
-                self.think(thought.unwrap_or(&delta["reasoning"]), sink);
-                self.emit(&delta["content"], sink);
+                let emitted_thought = self.think(thought.unwrap_or(&delta["reasoning"]), sink);
+                let emitted_text = self.emit(&delta["content"], sink);
+                if emitted_thought || emitted_text {
+                    self.pending_usage = None;
+                }
+                if choice["finish_reason"]
+                    .as_str()
+                    .is_some_and(|s| !s.is_empty())
+                {
+                    self.saw_finish = true;
+                }
                 if let Some(u) = v.get("usage").filter(|v| !v.is_null()) {
-                    self.input = count(u, "prompt_tokens")?.or(self.input);
-                    self.output = count(u, "completion_tokens")?.or(self.output);
-                    self.cached = count(&u["prompt_tokens_details"], "cached_tokens")?
+                    let frame_input = count(u, "prompt_tokens")?;
+                    let frame_output = count(u, "completion_tokens")?;
+                    let frame_cached = count(&u["prompt_tokens_details"], "cached_tokens")?
                         .or(count(u, "prompt_cache_hit_tokens")?)
-                        .or(count(u, "cached_tokens")?)
-                        .or(self.cached);
+                        .or(count(u, "cached_tokens")?);
+                    let valid = match (frame_input, frame_output) {
+                        (Some(input_tokens), Some(output_tokens)) => {
+                            let candidate = Usage {
+                                input_tokens,
+                                output_tokens,
+                                cached_tokens: frame_cached,
+                                cache_write_tokens: None,
+                                input_excludes_cache: false,
+                            };
+                            candidate.validate_and_normalize().ok().map(|_| candidate)
+                        }
+                        _ => None,
+                    };
+                    self.pending_usage = valid;
+                    if self.saw_finish {
+                        if let Some(valid_u) = valid {
+                            self.final_usage_snapshot = Some(valid_u);
+                        }
+                    }
                 }
             }
         }
@@ -623,7 +892,10 @@ impl Sse {
                     .join("\n");
                 self.buffer.clear();
                 if payload.trim() == "[DONE]" && matches!(wire, Wire::OpenAi | Wire::NovelAi) {
-                    self.finished = true
+                    self.finished = true;
+                    if let Some(u) = self.pending_usage {
+                        self.final_usage_snapshot = Some(u);
+                    }
                 } else if !payload.is_empty() {
                     self.frame(
                         wire,

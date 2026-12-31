@@ -19,6 +19,8 @@ fn db(ops: bool) -> Connection {
     }
     if ops {
         c.execute_batch(s::MEMORY_OPS_MIGRATION.sql).unwrap();
+        c.execute_batch(s::MEMORY_ASSISTANT_PROVENANCE_MIGRATION.sql)
+            .unwrap();
     }
     c
 }

@@ -1,5 +1,7 @@
 pub mod archive_commands;
 pub mod archive_contract;
+pub mod assistant_commands;
+pub mod assistant_contract;
 pub mod cards_commands;
 pub mod cards_contract;
 pub mod contract;
@@ -54,6 +56,8 @@ use tauri_specta::{collect_commands, collect_events, Builder};
 use crate::{diag::panic_log, AppState};
 pub use archive_commands::*;
 pub use archive_contract::*;
+pub use assistant_commands::*;
+pub use assistant_contract::*;
 pub use cards_commands::*;
 pub use cards_contract::*;
 pub use contract::*;
@@ -317,11 +321,12 @@ pub async fn task_cancel_v1(state: State<'_, AppState>, task_id: String, expecte
     let engine = require_engine(&state)?;
     let ver = convert::parse_u64_decimal("expectedVersion", &expected_version)?;
     let operation = task_operation(&state).await;
-    let _guard = guard_task_transition(operation.as_ref(), &engine, &task_id).await?;
-    let outcome = engine.cancel(&task_id, ver).await.map_err(|err| map_and_track_degraded(&state, err))?;
-    if let (Some(store), task_core::CancelOutcome::Cancelled { task, .. }) = (operation.as_ref(), &outcome) {
-        crate::generation::proactive::cancelled(store, task).await?;
-    }
+    let outcome = crate::story_assistant::cancel_task_detached(operation.clone(), engine, task_id, ver)
+        .await
+        .map_err(|err| match err {
+            Ok(te) => map_and_track_degraded(&state, te),
+            Err(ie) => ie,
+        })?;
     let mut out = convert::from_cancel_outcome(outcome.clone());
     if let Some(store) = &operation {
         let task = match &outcome {
@@ -349,15 +354,15 @@ pub async fn task_resume_v1(state: State<'_, AppState>, task_id: String, expecte
     let engine = require_engine(&state)?;
     let ver = convert::parse_u64_decimal("expectedVersion", &expected_version)?;
     let operation = task_operation(&state).await;
-    if let Some(store) = &operation {
-        let generating = engine
-            .get_task(&task_id)
-            .await
-            .map_err(|err| map_and_track_degraded(&state, err))?
-            .is_some_and(|t| crate::generation::frontier::GENERATION_TYPES.contains(&t.task_type.as_str()));
-        if generating {
-            let task = crate::generation::frontier::resume(store, &engine, &task_id, ver, acknowledge_risk).await?;
-            return Ok(seen_task(store, task).await);
+    if let Some(t) = engine.get_task(&task_id).await.map_err(|err| map_and_track_degraded(&state, err))? {
+        if t.task_type == crate::story_assistant::TASK_TYPE {
+            return Err(phase1_commands::error("ASSISTANT_NO_RETRY"));
+        }
+        if let Some(store) = &operation {
+            if crate::generation::frontier::GENERATION_TYPES.contains(&t.task_type.as_str()) {
+                let task = crate::generation::frontier::resume(store, &engine, &task_id, ver, acknowledge_risk).await?;
+                return Ok(seen_task(store, task).await);
+            }
         }
     }
     let _guard = guard_task_transition(operation.as_ref(), &engine, &task_id).await?;

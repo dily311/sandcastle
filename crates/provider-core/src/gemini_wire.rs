@@ -61,12 +61,29 @@ pub(crate) fn delta(s: &mut wire::Sse, v: &Value, sink: &mut wire::Sink<'_>) -> 
             }
         }
     }
-    s.finished |= candidate["finishReason"].is_string();
+    let has_finish = candidate["finishReason"].is_string();
+    s.finished |= has_finish;
     if let Some(meta) = v.get("usageMetadata") {
-        s.input = wire::count(meta, "promptTokenCount")?.or(s.input);
-        s.output = wire::count(meta, "candidatesTokenCount")?.or(s.output);
-        s.thoughts = wire::count(meta, "thoughtsTokenCount")?.unwrap_or(s.thoughts);
-        s.cached = wire::count(meta, "cachedContentTokenCount")?.or(s.cached);
+        let frame_input = wire::count(meta, "promptTokenCount")?;
+        let frame_output = wire::count(meta, "candidatesTokenCount")?;
+        let frame_thoughts = wire::count(meta, "thoughtsTokenCount")?.unwrap_or(0);
+        let frame_cached = wire::count(meta, "cachedContentTokenCount")?;
+        if has_finish {
+            if let (Some(input_tokens), Some(output)) = (frame_input, frame_output) {
+                if let Some(output_tokens) = output.checked_add(frame_thoughts) {
+                    let candidate_usage = Usage {
+                        input_tokens,
+                        output_tokens,
+                        cached_tokens: frame_cached,
+                        cache_write_tokens: None,
+                        input_excludes_cache: false,
+                    };
+                    if candidate_usage.validate_and_normalize().is_ok() {
+                        s.final_usage_snapshot = Some(candidate_usage);
+                    }
+                }
+            }
+        }
     }
     Ok(())
 }

@@ -2,8 +2,33 @@ use super::*;
 use sha2::{Digest, Sha256};
 use std::{
     collections::{BTreeMap, HashSet},
+    future::Future,
     ops::Range,
+    pin::Pin,
+    sync::Arc,
 };
+
+pub struct PreSendPermit {
+    _guard: Box<dyn std::any::Any + Send + 'static>,
+}
+impl PreSendPermit {
+    pub fn new<T: Send + 'static>(guard: T) -> Self {
+        Self {
+            _guard: Box::new(guard),
+        }
+    }
+}
+
+pub type PreSendFuture =
+    Pin<Box<dyn Future<Output = std::result::Result<PreSendPermit, ProviderError>> + Send>>;
+pub type PreSendCheck = Arc<dyn Fn() -> PreSendFuture + Send + Sync>;
+pub type FirstPollRunner = Arc<
+    dyn Fn(
+            &mut dyn FnMut() -> std::result::Result<(), ProviderError>,
+        ) -> std::result::Result<(), ProviderError>
+        + Send
+        + Sync,
+>;
 
 use tokio_util::sync::CancellationToken;
 #[derive(Default)]
@@ -179,11 +204,48 @@ pub trait ProviderAdapter: Send + Sync {
         cancel: &CancellationToken,
         sink: &mut Sink<'_>,
     ) -> CallResult {
+        if cancel.is_cancelled() {
+            return Err(ProviderCallError::unbilled(ProviderError::Cancelled));
+        }
+        let permit = wire::run_pre_send_check(request.pre_send_check.as_ref(), cancel).await?;
+        let started = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(600);
+        let fut = wire::StartedSend::new(
+            self.stream(&request.zones, sink),
+            permit,
+            request.first_poll_runner.clone(),
+            cancel.clone(),
+            Arc::clone(&started),
+            |e| e,
+        );
         tokio::select! {
             biased;
-            _ = cancel.cancelled() => Err(ProviderCallError::uncertain(ProviderError::Cancelled)),
-            result = self.stream(&request.zones, sink) =>
-                result.map(|_| None).map_err(ProviderCallError::uncertain),
+            _ = cancel.cancelled() => {
+                if started.load(std::sync::atomic::Ordering::SeqCst) {
+                    Err(ProviderCallError::uncertain(ProviderError::Cancelled))
+                } else {
+                    Err(ProviderCallError::unbilled(ProviderError::Cancelled))
+                }
+            }
+            _ = tokio::time::sleep_until(deadline) => {
+                if started.load(std::sync::atomic::Ordering::SeqCst) {
+                    Err(ProviderCallError::uncertain(ProviderError::Stream))
+                } else {
+                    Err(ProviderCallError::unbilled(ProviderError::Stream))
+                }
+            }
+            result = fut => {
+                match result {
+                    Ok(()) => Ok(None),
+                    Err(ProviderCallError { error, billing_certainty, usage }) => {
+                        if billing_certainty == BillingCertainty::DefinitivelyUnbilled {
+                            Err(ProviderCallError::unbilled(error))
+                        } else {
+                            Err(ProviderCallError::uncertain_with_usage(error, usage))
+                        }
+                    }
+                }
+            }
         }
     }
     async fn stream(&self, zones: &PromptZones, sink: &mut Sink<'_>) -> Result<()>;
@@ -268,6 +330,10 @@ pub struct GenerateRequest {
     pub show_thoughts: bool,
     /// What the budget was reserved with. Without it the built-in list must know the model.
     pub pricing: Option<Pricing>,
+    /// Optional pre-send verification hook run right before HTTP dispatch.
+    pub pre_send_check: Option<PreSendCheck>,
+    /// Optional synchronous wrapper executed around the very first poll of HTTP send.
+    pub first_poll_runner: Option<FirstPollRunner>,
 }
 impl GenerateRequest {
     /// Adapters refuse to send a request nobody has priced.

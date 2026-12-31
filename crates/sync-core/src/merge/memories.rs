@@ -92,6 +92,9 @@ pub(super) fn clone_suffix(
  "INSERT INTO memory_edges SELECT DISTINCT parent_kind,parent_lineage_id,child_kind,child_lineage_id,?2 FROM memory_edges JOIN line USING(story_id)",
  "INSERT INTO memory_version_edges SELECT DISTINCT parent_kind,coalesce(p.fresh,parent_id),child_kind,coalesce(c.fresh,child_id),?2,created_rev FROM memory_version_edges JOIN line USING(story_id) LEFT JOIN sc_map p ON p.kind=parent_kind AND p.old=parent_id LEFT JOIN sc_map c ON c.kind=child_kind AND c.old=child_id WHERE created_rev<=upto_rev AND (p.fresh IS NOT NULL OR c.fresh IS NOT NULL)"
  ]{tx.execute(&format!("{line} {sql}"),(from,f))?;}
+    // Explicit fail-closed exclusion: `memory_provenance_seal` and `memory_provenance_deps`
+    // are intentionally not copied/forged for cloned conflict-suffix IDs so post-conflict
+    // cloned memories stay excluded by Story Assistant until locally re-extracted.
     tx.execute_batch("INSERT INTO memory_auto_origins SELECT kind,fresh FROM memory_auto_origins JOIN sc_map ON kind=memory_kind AND old=memory_id;
  INSERT INTO arc_version_sources SELECT a.fresh,coalesce(b.fresh,source_arc_id) FROM arc_version_sources JOIN sc_map a ON a.kind='arc' AND a.old=arc_id LEFT JOIN sc_map b ON b.kind='arc' AND b.old=source_arc_id;
  INSERT INTO arc_block_memberships SELECT coalesce(a.fresh,arc_id),coalesce(b.fresh,block_id) FROM arc_block_memberships LEFT JOIN sc_map a ON a.kind='arc' AND a.old=arc_id LEFT JOIN sc_map b ON b.kind='arc_block' AND b.old=block_id WHERE a.fresh IS NOT NULL OR b.fresh IS NOT NULL;")?;

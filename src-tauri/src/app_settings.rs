@@ -195,6 +195,19 @@ pub struct ReasoningSettingsV1 {
 }
 const MOST_FORMAT_CHARS: usize = 100;
 impl ReasoningSettingsV1 {
+    pub(crate) fn digest(&self) -> String {
+        use sha2::{Digest, Sha256};
+        let mut h = Sha256::new();
+        for (model, fmt) in &self.formats {
+            h.update((model.len() as u64).to_le_bytes());
+            h.update(model.as_bytes());
+            h.update((fmt.open.len() as u64).to_le_bytes());
+            h.update(fmt.open.as_bytes());
+            h.update((fmt.close.len() as u64).to_le_bytes());
+            h.update(fmt.close.as_bytes());
+        }
+        format!("{:x}", h.finalize())
+    }
     fn cleaned(mut self) -> Self {
         for format in self.formats.values_mut() {
             for mark in [&mut format.open, &mut format.close] {
@@ -629,6 +642,8 @@ pub struct AppSettingsService {
     pub(crate) epub_settings_gate: Arc<tokio::sync::RwLock<()>>,
     pub(crate) android_write_gate: AndroidWriteGate,
     pub(crate) reasoning_settings_epoch: Arc<AtomicU64>,
+    pub(crate) settings_gate: Arc<std::sync::RwLock<()>>,
+    pub(crate) mutation_seq: Arc<AtomicU64>,
     path: PathBuf,
     state: Mutex<AppSettingsV1>,
 }
@@ -648,7 +663,17 @@ impl AppSettingsService {
             epub_settings_gate: Default::default(),
             android_write_gate: Default::default(),
             reasoning_settings_epoch: Default::default(),
+            settings_gate: Arc::new(std::sync::RwLock::new(())),
+            mutation_seq: Arc::new(AtomicU64::new(0)),
         }
+    }
+
+    pub(crate) fn mutation_seq(&self) -> u64 {
+        self.mutation_seq.load(Ordering::SeqCst)
+    }
+
+    pub(crate) fn settings_gate(&self) -> &Arc<std::sync::RwLock<()>> {
+        &self.settings_gate
     }
 
     pub fn get(&self) -> AppSettingsV1 {
@@ -770,8 +795,10 @@ impl AppSettingsService {
             next.utility_prompts = next.utility_prompts.changed(p)?;
         }
         self.persist(&next)?;
+        let _settings_write = self.settings_gate.write().unwrap_or_else(|e| e.into_inner());
         *guard = next.clone();
         self.reasoning_settings_epoch.fetch_add(1, Ordering::SeqCst);
+        self.mutation_seq.fetch_add(1, Ordering::SeqCst);
         Ok(next)
     }
 

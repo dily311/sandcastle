@@ -6,6 +6,7 @@ pub mod extract;
 mod model;
 pub mod notes;
 mod ops;
+pub mod provenance;
 mod read;
 pub mod recall;
 mod write;

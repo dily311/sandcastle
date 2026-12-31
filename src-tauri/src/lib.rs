@@ -35,6 +35,9 @@ mod script_runtime;
 mod scripts_tests;
 #[cfg(feature = "phase0-fault-inject")]
 mod soak_driver;
+mod story_assistant;
+#[cfg(test)]
+mod story_assistant_tests;
 mod story_bgm;
 mod story_store;
 mod tavern_io;

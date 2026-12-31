@@ -283,6 +283,13 @@ macro_rules! link_commands {
             epub_cancel_v1: HostOnly blocked(state, previewId) None,
             epub_android_recovery_get_v1: HostOnly blocked() None,
             epub_android_recovery_ack_v1: HostOnly blocked(reportId) None,
+            story_assistant_open_v1: HostOnly blocked(state, storyId) None,
+            story_assistant_search_v1: HostOnly blocked(state, input) None,
+            story_assistant_preview_v1: HostOnly blocked(state, input) None,
+            story_assistant_start_v1: HostOnly blocked(state, input) None,
+            story_assistant_result_v1: HostOnly blocked(state, sessionId, requestId) None,
+            story_assistant_cancel_v1: HostOnly blocked(state, sessionId, taskId, expectedVersion) None,
+            story_assistant_clear_v1: HostOnly blocked(state, sessionId) None,
         }
     };
 }

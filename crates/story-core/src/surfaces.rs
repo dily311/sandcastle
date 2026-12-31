@@ -597,8 +597,15 @@ pub const BOOKKEEPING: [&str; 5] = ["variables", "clock", CAUGHT_UP, "chapter", 
 pub struct CaughtUp(std::collections::HashMap<String, (i64, Option<String>)>);
 impl CaughtUp {
     pub fn load(tx: &Transaction<'_>, story: &str) -> Result<Self> {
+        Self::load_upto(tx, story, i64::MAX)
+    }
+    /// A later retelling cannot grant access to an earlier reading position.
+    pub fn load_upto(tx: &Transaction<'_>, story: &str, cutoff_seq: i64) -> Result<Self> {
         let mut out = std::collections::HashMap::new();
         for e in scenes_of_kind(tx, story, CAUGHT_UP)? {
+            if e.seq > cutoff_seq {
+                break;
+            }
             if let Some(person) = e.actor_id {
                 let meta: serde_json::Value =
                     serde_json::from_str(&e.meta_json).unwrap_or_default();

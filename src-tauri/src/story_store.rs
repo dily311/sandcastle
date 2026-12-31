@@ -145,6 +145,7 @@ impl story_core::EventMutationHook for StoreMutationHook {
 
 #[derive(Clone)]
 pub struct StoryStore {
+    pub(crate) assistant: Arc<crate::story_assistant::StoryAssistantRegistry>,
     pub(crate) epub: Arc<crate::epub::EpubSessionRegistry>,
     pub(crate) blob_grant_epoch: Arc<AtomicU64>,
     pub(crate) pending_drafts_epoch: Arc<AtomicU64>,
@@ -253,6 +254,7 @@ impl StoryStore {
         let pending_drafts_epoch = Arc::new(AtomicU64::new(0));
         db.track_change_epochs(blob_grant_epoch.clone(), pending_drafts_epoch.clone())?;
         Ok(Self {
+            assistant: Default::default(),
             epub: Default::default(),
             blob_grant_epoch,
             pending_drafts_epoch,

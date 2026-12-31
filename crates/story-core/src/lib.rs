@@ -1,5 +1,21 @@
 #![cfg_attr(not(test), deny(clippy::unwrap_used, clippy::expect_used))]
 
+pub const MEMORY_ASSISTANT_PROVENANCE_MIGRATION: SchemaMigration = SchemaMigration {
+    needs_fk_rebuild: false,
+    id: 23,
+    name: "0023_memory_assistant_provenance_v1",
+    sql: include_str!("../0023_memory_assistant_provenance_v1.sql"),
+};
+
+pub fn memory_provenance_installed(tx: &Transaction<'_>) -> Result<bool> {
+    Ok(tx.query_row(
+        "SELECT count(*)=2 FROM sqlite_master WHERE type='table'
+         AND name IN ('memory_provenance_seal', 'memory_provenance_deps')",
+        [],
+        |r| r.get(0),
+    )?)
+}
+
 pub const PENDING_IMAGE_RESULTS_MIGRATION: SchemaMigration = SchemaMigration {
     needs_fk_rebuild: false,
     id: 22,

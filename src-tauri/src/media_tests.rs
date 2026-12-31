@@ -622,6 +622,7 @@ async fn provider_and_stage_errors_settle_once() {
             Err(p::ProviderCallError {
                 error: p::ProviderError::Http,
                 billing_certainty: certainty,
+                usage: None,
             })
         }))
         .await

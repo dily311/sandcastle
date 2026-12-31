@@ -280,4 +280,11 @@ export const linkCommandTable = {
 	epubCancelV1: { cmd: "epub_cancel_v1", args: ["previewId"], policy: "host_only" },
 	epubAndroidRecoveryGetV1: { cmd: "epub_android_recovery_get_v1", args: [], policy: "host_only" },
 	epubAndroidRecoveryAckV1: { cmd: "epub_android_recovery_ack_v1", args: ["reportId"], policy: "host_only" },
+	storyAssistantOpenV1: { cmd: "story_assistant_open_v1", args: ["storyId"], policy: "host_only" },
+	storyAssistantSearchV1: { cmd: "story_assistant_search_v1", args: ["input"], policy: "host_only" },
+	storyAssistantPreviewV1: { cmd: "story_assistant_preview_v1", args: ["input"], policy: "host_only" },
+	storyAssistantStartV1: { cmd: "story_assistant_start_v1", args: ["input"], policy: "host_only" },
+	storyAssistantResultV1: { cmd: "story_assistant_result_v1", args: ["sessionId", "requestId"], policy: "host_only" },
+	storyAssistantCancelV1: { cmd: "story_assistant_cancel_v1", args: ["sessionId", "taskId", "expectedVersion"], policy: "host_only" },
+	storyAssistantClearV1: { cmd: "story_assistant_clear_v1", args: ["sessionId"], policy: "host_only" },
 } as const satisfies Record<keyof typeof commands, { cmd: string; args: readonly string[]; policy: "host_only" | "manage" | "chat" | "local_on_client" }>;

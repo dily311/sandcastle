@@ -21,6 +21,7 @@ import { createNotifyMockHandlers } from "./notifyMock";
 import { createActionMockHandlers } from "./actionMock";
 import { createArchiveMockHandlers } from "./archiveMock";
 import { createEpubMockHandlers } from "./epubMock";
+import { createAssistantMockHandlers } from "./assistantMock";
 import { createMediaMockHandlers } from "./mediaMock";
 import { createPagesMockHandlers } from "./pagesMock";
 import { createPhoneMockHandlers } from "./phoneMock";
@@ -392,6 +393,35 @@ export function createMockTransport(initial: MockFixtures = {}) {
 		...createPhoneMockHandlers(() => mock, emptied),
 		...createArchiveMockHandlers(requireStoryReady, async storyId => (await mock.storyListV1(false)).find(s => s.id === storyId)?.metaJson ?? "{}"),
 		...createEpubMockHandlers(requireStoryReady, () => mock, emitEpubProgress),
+		...createAssistantMockHandlers(requireStoryReady, () => mock, ({ requestId, taskType, scopeKey, onRun }) => {
+			const existing = snapshot.tasks.find(t => t.requestId === requestId);
+			if (existing) return { task: structuredClone(existing), deduplicated: true };
+			const task: Task = {
+				id: "mock-task-" + ++serial,
+				requestId,
+				taskType,
+				scopeKey,
+				specVersion: 1,
+				status: "pending",
+				version: "1",
+				activeAttemptId: null,
+				hasUnresolvedEffect: false,
+				resultText: null,
+				error: null,
+				attempts: [],
+				createdAtMs: now(),
+				updatedAtMs: now(),
+				keepEligibility: null,
+			};
+			snapshot.tasks.unshift(task);
+			customRunners.set(task.id, current => {
+				onRun(current);
+				finish(current, "completed");
+			});
+			changed(task);
+			schedule();
+			return { task: structuredClone(task), deduplicated: false };
+		}),
 		...createMediaMockHandlers(requireStoryReady),
 		...createStage12MockHandlers(requireStoryReady),
 		...createPricesMockHandlers(requireStoryReady, phase1State),

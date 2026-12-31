@@ -349,6 +349,13 @@ export const commands = {
 	epubCancelV1: (previewId: string, options?: InvokeOptions) => __TAURI_INVOKE<EpubCancelResultV1>("epub_cancel_v1", { previewId }, options),
 	epubAndroidRecoveryGetV1: (options?: InvokeOptions) => __TAURI_INVOKE<EpubAndroidRecoveryV1_Serialize | null>("epub_android_recovery_get_v1", undefined, options),
 	epubAndroidRecoveryAckV1: (reportId: string, options?: InvokeOptions) => __TAURI_INVOKE<EpubRecoveryAckV1_Serialize>("epub_android_recovery_ack_v1", { reportId }, options),
+	storyAssistantOpenV1: (storyId: string, options?: InvokeOptions) => __TAURI_INVOKE<StoryAssistantSessionV1>("story_assistant_open_v1", { storyId }, options),
+	storyAssistantSearchV1: (input: StoryAssistantSearchInputV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<StoryAssistantSearchResultV1_Serialize>("story_assistant_search_v1", { input }, options),
+	storyAssistantPreviewV1: (input: StoryAssistantPreviewInputV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<StoryAssistantPreviewV1_Serialize>("story_assistant_preview_v1", { input }, options),
+	storyAssistantStartV1: (input: StoryAssistantStartInputV1, options?: InvokeOptions) => __TAURI_INVOKE<TaskSubmitResultV1_Serialize>("story_assistant_start_v1", { input }, options),
+	storyAssistantResultV1: (sessionId: string, requestId: string, options?: InvokeOptions) => __TAURI_INVOKE<StoryAssistantAnswerV1_Serialize | null>("story_assistant_result_v1", { sessionId, requestId }, options),
+	storyAssistantCancelV1: (sessionId: string, taskId: string, expectedVersion: string, options?: InvokeOptions) => __TAURI_INVOKE<CancelOutcomeV1_Serialize>("story_assistant_cancel_v1", { sessionId, taskId, expectedVersion }, options),
+	storyAssistantClearV1: (sessionId: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("story_assistant_clear_v1", { sessionId }, options),
 };
 
 /** Events */
@@ -5060,6 +5067,246 @@ export type StoryActiveBgmResultV1_Serialize = {
 	bgmContextFingerprint: string,
 	/**  False when the place that was asked about has changed, so that the app corrects its own. */
 	anchorMatched: boolean,
+};
+
+export type StoryAssistantAnswerOutcomeV1 = StoryAssistantAnswerOutcomeV1_Serialize | StoryAssistantAnswerOutcomeV1_Deserialize;
+
+export type StoryAssistantAnswerOutcomeV1_Deserialize = { kind: "answered"; sentences: StoryAssistantSentenceV1[]; citedEvidence: StoryAssistantEvidenceV1_Deserialize[] } | { kind: "fallbackToSearch"; reason: string } | { kind: "discardedStale" };
+
+export type StoryAssistantAnswerOutcomeV1_Serialize = { kind: "answered"; sentences: StoryAssistantSentenceV1[]; citedEvidence: StoryAssistantEvidenceV1_Serialize[] } | { kind: "fallbackToSearch"; reason: string } | { kind: "discardedStale" };
+
+export type StoryAssistantAnswerV1 = StoryAssistantAnswerV1_Serialize | StoryAssistantAnswerV1_Deserialize;
+
+export type StoryAssistantAnswerV1_Deserialize = {
+	requestId: string,
+	taskId: string,
+	sessionId: string,
+	storyId: string,
+	cutoffSeq: string,
+	outcome: StoryAssistantAnswerOutcomeV1_Deserialize,
+	settledMicrousd?: string | null,
+	inputTokens?: number | null,
+	outputTokens?: number | null,
+};
+
+export type StoryAssistantAnswerV1_Serialize = {
+	requestId: string,
+	taskId: string,
+	sessionId: string,
+	storyId: string,
+	cutoffSeq: string,
+	outcome: StoryAssistantAnswerOutcomeV1_Serialize,
+	settledMicrousd: string | null,
+	inputTokens: number | null,
+	outputTokens: number | null,
+};
+
+export type StoryAssistantCertaintyV1 = "fact" | "characterBelief" | "inference" | "unverified";
+
+export type StoryAssistantEvidenceKindV1 = "scene" | "summary" | "worldFact" | "shortTermNote" | "characterBelief" | "characterMemory";
+
+export type StoryAssistantEvidenceV1 = StoryAssistantEvidenceV1_Serialize | StoryAssistantEvidenceV1_Deserialize;
+
+export type StoryAssistantEvidenceV1_Deserialize = {
+	id: string,
+	kind: StoryAssistantEvidenceKindV1,
+	chapterSeq: string,
+	chapterTitle: string,
+	seq: string,
+	number?: number | null,
+	endSeq?: string | null,
+	eventUid?: string | null,
+	eventRev?: string | null,
+	actorId?: string | null,
+	speakerName?: string | null,
+	ownerId?: string | null,
+	ownerName?: string | null,
+	storyDate?: string | null,
+	text: string,
+	estimatedTokens: number,
+	selectedByDefault: boolean,
+};
+
+export type StoryAssistantEvidenceV1_Serialize = {
+	id: string,
+	kind: StoryAssistantEvidenceKindV1,
+	chapterSeq: string,
+	chapterTitle: string,
+	seq: string,
+	number: number | null,
+	endSeq: string | null,
+	eventUid: string | null,
+	eventRev: string | null,
+	actorId: string | null,
+	speakerName: string | null,
+	ownerId: string | null,
+	ownerName: string | null,
+	storyDate: string | null,
+	text: string,
+	estimatedTokens: number,
+	selectedByDefault: boolean,
+};
+
+export type StoryAssistantPreviewInputV1 = StoryAssistantPreviewInputV1_Serialize | StoryAssistantPreviewInputV1_Deserialize;
+
+export type StoryAssistantPreviewInputV1_Deserialize = {
+	sessionId: string,
+	searchId: string,
+	storyId: string,
+	selectedEvidenceIds: string[],
+	profileId?: string | null,
+	modelOverride?: string | null,
+	expectedVisibilityEpoch: string,
+	expectedRestoreGeneration: string,
+};
+
+export type StoryAssistantPreviewInputV1_Serialize = {
+	sessionId: string,
+	searchId: string,
+	storyId: string,
+	selectedEvidenceIds: string[],
+	profileId: string | null,
+	modelOverride: string | null,
+	expectedVisibilityEpoch: string,
+	expectedRestoreGeneration: string,
+};
+
+export type StoryAssistantPreviewV1 = StoryAssistantPreviewV1_Serialize | StoryAssistantPreviewV1_Deserialize;
+
+export type StoryAssistantPreviewV1_Deserialize = {
+	previewId: string,
+	searchId: string,
+	selectedEvidenceIds: string[],
+	selectedCount: number,
+	maxExcerpts: number,
+	estimatedInputTokens: number,
+	maxInputTokens: number,
+	effectiveMaxOutputTokens: number,
+	resolvedProfileId?: string | null,
+	resolvedProviderKind?: string | null,
+	resolvedProviderTarget?: string | null,
+	resolvedCredentialDigest?: string | null,
+	resolvedModel?: string | null,
+	modelLabel?: string | null,
+	canonicalPromptDigest: string,
+	pricingDigest: string,
+	estimatedMicrousd?: string | null,
+	priceUnknown: boolean,
+	canSend: boolean,
+	blockReason?: string | null,
+};
+
+export type StoryAssistantPreviewV1_Serialize = {
+	previewId: string,
+	searchId: string,
+	selectedEvidenceIds: string[],
+	selectedCount: number,
+	maxExcerpts: number,
+	estimatedInputTokens: number,
+	maxInputTokens: number,
+	effectiveMaxOutputTokens: number,
+	resolvedProfileId: string | null,
+	resolvedProviderKind: string | null,
+	resolvedProviderTarget: string | null,
+	resolvedCredentialDigest: string | null,
+	resolvedModel: string | null,
+	modelLabel: string | null,
+	canonicalPromptDigest: string,
+	pricingDigest: string,
+	estimatedMicrousd: string | null,
+	priceUnknown: boolean,
+	canSend: boolean,
+	blockReason: string | null,
+};
+
+export type StoryAssistantSearchInputV1 = StoryAssistantSearchInputV1_Serialize | StoryAssistantSearchInputV1_Deserialize;
+
+export type StoryAssistantSearchInputV1_Deserialize = {
+	sessionId: string,
+	storyId: string,
+	question: string,
+	cutoffSeq: string,
+	includeMemories: boolean,
+	profileId?: string | null,
+	modelOverride?: string | null,
+	expectedVisibilityEpoch?: string | null,
+	expectedRestoreGeneration?: string | null,
+};
+
+export type StoryAssistantSearchInputV1_Serialize = {
+	sessionId: string,
+	storyId: string,
+	question: string,
+	cutoffSeq: string,
+	includeMemories: boolean,
+	profileId: string | null,
+	modelOverride: string | null,
+	expectedVisibilityEpoch: string | null,
+	expectedRestoreGeneration: string | null,
+};
+
+export type StoryAssistantSearchResultV1 = StoryAssistantSearchResultV1_Serialize | StoryAssistantSearchResultV1_Deserialize;
+
+export type StoryAssistantSearchResultV1_Deserialize = {
+	searchId: string,
+	sessionId: string,
+	storyId: string,
+	storyTitle: string,
+	branchLabel?: string | null,
+	cutoffSeq: string,
+	cutoffNumber?: number | null,
+	totalCandidates: number,
+	items: StoryAssistantEvidenceV1_Deserialize[],
+	defaultPreview?: StoryAssistantPreviewV1_Deserialize | null,
+	visibilityEpoch: string,
+	restoreGeneration: string,
+};
+
+export type StoryAssistantSearchResultV1_Serialize = {
+	searchId: string,
+	sessionId: string,
+	storyId: string,
+	storyTitle: string,
+	branchLabel: string | null,
+	cutoffSeq: string,
+	cutoffNumber: number | null,
+	totalCandidates: number,
+	items: StoryAssistantEvidenceV1_Serialize[],
+	defaultPreview: StoryAssistantPreviewV1_Serialize | null,
+	visibilityEpoch: string,
+	restoreGeneration: string,
+};
+
+export type StoryAssistantSentenceV1 = {
+	text: string,
+	certainty: StoryAssistantCertaintyV1,
+	evidenceIds: string[],
+};
+
+export type StoryAssistantSessionV1 = {
+	sessionId: string,
+	storyId: string,
+};
+
+export type StoryAssistantStartInputV1 = {
+	requestId: string,
+	sessionId: string,
+	searchId: string,
+	previewId: string,
+	storyId: string,
+	cutoffSeq: string,
+	selectedEvidenceIds: string[],
+	expectedProfileId: string,
+	expectedProviderKind: string,
+	expectedProviderTarget: string,
+	expectedCredentialDigest: string,
+	expectedModel: string,
+	expectedCanonicalPromptDigest: string,
+	expectedPricingDigest: string,
+	expectedEstimatedMicrousd: string,
+	expectedMaxOutputTokens: number,
+	expectedVisibilityEpoch: string,
+	expectedRestoreGeneration: string,
 };
 
 /**  Where someone reads in the scene. */

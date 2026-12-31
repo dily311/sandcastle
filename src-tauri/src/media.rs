@@ -226,6 +226,7 @@ async fn text_call(
             Some(d) => tokio::time::timeout(d, run).await.map_err(|_| p::ProviderCallError {
                 error: p::ProviderError::Cancelled,
                 billing_certainty: p::BillingCertainty::Uncertain,
+                usage: None,
             })??,
             None => run.await?,
         };

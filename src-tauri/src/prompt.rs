@@ -1712,6 +1712,32 @@ pub(crate) async fn preview_recall(store: &StoryStore, x: ipc::MemoryRecallPrevi
     .map_err(|_| s::INVALID)?
 }
 #[cfg(test)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct PreparedPromptProjection {
+    pub fixed_system: String,
+    pub dynamic_context: String,
+    pub zone1_history: Vec<(bool, String, usize)>,
+    pub zone2_messages: Vec<(bool, String, usize)>,
+    pub prefix_hash: String,
+    pub dynamic_tokens: u32,
+}
+
+#[cfg(test)]
+pub(crate) async fn prepare_for_test(store: &StoryStore, spec: GenerateTaskSpecV1) -> s::Result<PreparedPromptProjection> {
+    let p = prepare(store, spec).await?;
+    let zones = &p.request.zones;
+    let map_msgs = |msgs: &[p::Message]| msgs.iter().map(|m| (m.model, m.text.clone(), m.images.len())).collect();
+    Ok(PreparedPromptProjection {
+        fixed_system: zones.fixed_system.clone(),
+        dynamic_context: zones.dynamic_context.clone(),
+        zone1_history: map_msgs(&zones.zone1_history),
+        zone2_messages: map_msgs(&zones.zone2_messages),
+        prefix_hash: p.snapshot.diag.prefix_hash,
+        dynamic_tokens: p.snapshot.diag.dynamic_tokens,
+    })
+}
+
+#[cfg(test)]
 pub(super) mod tests {
     use super::*;
     /// The history as it was gathered before: all of it, and then the summaries put in place.

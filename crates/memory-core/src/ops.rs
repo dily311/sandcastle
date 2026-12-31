@@ -115,6 +115,9 @@ pub(crate) fn propagate(
         }
         _ => (),
     }
+    if !edited {
+        crate::provenance::propagate_seal(tx, story, &v.kind, old, &v.id)?;
+    }
     Ok(())
 }
 
@@ -164,6 +167,14 @@ pub(crate) fn erase_story(tx: &Transaction<'_>, story: &str) -> Result<()> {
             "memory_extraction_span_invalidations WHERE story_id=?1".into(),
             "memory_extraction_spans WHERE story_id=?1".into(),
             "memory_extraction_watermarks WHERE story_id=?1".into(),
+        ]);
+    }
+    if story_core::memory_provenance_installed(tx)? {
+        deletes.extend([
+            "memory_provenance_seal WHERE owner_story_id=?1".into(),
+            format!("memory_provenance_seal WHERE memory_id IN ({OWNED})"),
+            "memory_provenance_deps WHERE owner_story_id=?1".into(),
+            format!("memory_provenance_deps WHERE child_id IN ({OWNED}) OR parent_id IN ({OWNED})"),
         ]);
     }
     for table in [

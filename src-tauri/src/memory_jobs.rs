@@ -47,18 +47,35 @@ impl Spec {
             Operation::Compress(..) => "memory_compress",
         }
     }
-    fn prepare(&self, tx: &Tx<'_>) -> s::Result<Work> {
+    fn prepare(&self, tx: &Tx<'_>, settings: &AppSettingsV1) -> s::Result<Work> {
         if let Some(channel) = self.channel.as_deref().filter(|c| s::is_private_channel(c)) {
             s::authorize_visibility_scope(tx, &self.story, Some(channel), None)?;
         }
+        let look = crate::cards::look(tx, &self.story)?;
+        let cards_policy_digest = look.policy_digest(settings.story_cards);
+        let reasoning_digest = settings.reasoning.digest();
+        let make_prov = |expected_people_names: Vec<(String, String)>| PreparedProvenance {
+            story_cards_enabled: settings.story_cards,
+            reasoning_digest,
+            cards_policy_digest,
+            look,
+            reasoning: settings.reasoning.clone(),
+            expected_people_names,
+        };
         match &self.operation {
             Operation::Extract(include) => {
                 let span = extract::select_span(tx, &self.story, self.channel.as_deref().ok_or(s::INVALID)?, self.start, self.end)?;
                 let known = span.known(tx)?;
-                Ok(Work::Extract(span, known, *include))
+                let people_names = known.people_names.clone();
+                Ok(Work::Extract(Box::new(ExtractWork {
+                    span,
+                    known,
+                    include_episode: *include,
+                    provenance: make_prov(people_names),
+                })))
             }
-            Operation::Compress(tier, hint) => Ok(Work::Compress(
-                Box::new(compress::plan(
+            Operation::Compress(tier, hint) => Ok(Work::Compress(Box::new(CompressWork {
+                plan: compress::plan(
                     tx,
                     compress::Scope {
                         story: self.story.clone(),
@@ -67,9 +84,10 @@ impl Spec {
                         start: self.start.ok_or(s::INVALID)?,
                         end: self.end.ok_or(s::INVALID)?,
                     },
-                )?),
-                hint.clone(),
-            )),
+                )?,
+                title_hint: hint.clone(),
+                provenance: make_prov(Vec::new()),
+            }))),
         }
     }
 }
@@ -125,12 +143,13 @@ pub(crate) async fn admit(store: &StoryStore, mgr: &Arc<TaskManager>, job: Job) 
     }
     let request = spec.request.clone();
     let scope = format!("story:{}:{}", spec.story, spec.channel.as_deref().unwrap_or("*"));
+    let settings_snapshot = store.settings.get();
     let pinned = store
         .db
         .execute_read(move |tx| {
             let pinned = spec.fence.pinned(tx)?;
             if s::lookup_receipt(tx, "", Some(&spec.request))?.is_none() {
-                spec.prepare(tx)?;
+                spec.prepare(tx, &settings_snapshot)?;
                 p::profile_metadata(tx, &spec.profile).map_err(provider_error)?;
             }
             Ok(pinned)
@@ -210,6 +229,7 @@ pub(crate) async fn maybe_auto_extract(store: &StoryStore, story_id: &str, chann
     let story_owned = story_id.to_owned();
     let channel_owned = channel.to_owned();
 
+    let settings_snapshot = settings.clone();
     let Ok(Some((input, spec, work, profile, key, budget_snap))) = op_store
         .db
         .execute_read(move |tx| {
@@ -260,7 +280,7 @@ pub(crate) async fn maybe_auto_extract(store: &StoryStore, story_id: &str, chann
             let Ok(spec) = Job::Extract(input.clone()).validate() else {
                 return Ok(None);
             };
-            let Ok(work) = spec.prepare(tx) else {
+            let Ok(work) = spec.prepare(tx, &settings_snapshot) else {
                 return Ok(None);
             };
             let budget_snap = BudgetLedger::snapshot(tx, Utc::now()).map_err(provider_error)?;
@@ -372,9 +392,80 @@ async fn execute(store: &StoryStore, task: &TaskRecord, ctx: &TaskContext) -> Ex
     }
 }
 
+struct PreparedProvenance {
+    story_cards_enabled: bool,
+    reasoning_digest: String,
+    cards_policy_digest: String,
+    look: crate::cards::Look,
+    reasoning: crate::app_settings::ReasoningSettingsV1,
+    expected_people_names: Vec<(String, String)>,
+}
+
+impl PreparedProvenance {
+    fn text_clean(&self, text: &str) -> bool {
+        if text.trim().is_empty() {
+            return true;
+        }
+        let Some(no_hidden) = crate::cards::without_hidden(text, &self.reasoning) else {
+            return false;
+        };
+        if no_hidden != text {
+            return false;
+        }
+        let Some(v_user) = self.look.verified_visible_text(text, false, self.story_cards_enabled, &self.reasoning) else {
+            return false;
+        };
+        let Some(v_model) = self.look.verified_visible_text(text, true, self.story_cards_enabled, &self.reasoning) else {
+            return false;
+        };
+        let crate::epub::sanitize::SanitizeOutcome::Ok(expected) = crate::epub::sanitize::sanitize_epub_text(text, &self.reasoning) else {
+            return false;
+        };
+        v_user == expected && v_model == expected
+    }
+
+    fn json_leaves_clean(&self, value: &serde_json::Value) -> bool {
+        match value {
+            serde_json::Value::String(s) => self.text_clean(s),
+            serde_json::Value::Array(arr) => arr.iter().all(|v| self.json_leaves_clean(v)),
+            serde_json::Value::Object(map) => map.values().all(|v| self.json_leaves_clean(v)),
+            _ => true,
+        }
+    }
+
+    fn commit_policies_unchanged(&self, tx: &Tx<'_>, story_id: &str, live_settings: &AppSettingsV1) -> s::Result<bool> {
+        if live_settings.story_cards != self.story_cards_enabled || live_settings.reasoning.digest() != self.reasoning_digest {
+            return Ok(false);
+        }
+        let live_look = crate::cards::look(tx, story_id)?;
+        if live_look.policy_digest(live_settings.story_cards) != self.cards_policy_digest {
+            return Ok(false);
+        }
+        for (pid, expected_name) in &self.expected_people_names {
+            if s::person_name(tx, pid).ok().as_deref() != Some(expected_name.as_str()) {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+}
+
+struct ExtractWork {
+    span: extract::Span,
+    known: extract::Known,
+    include_episode: bool,
+    provenance: PreparedProvenance,
+}
+
+struct CompressWork {
+    plan: compress::Plan,
+    title_hint: Option<String>,
+    provenance: PreparedProvenance,
+}
+
 enum Work {
-    Extract(extract::Span, extract::Known, bool),
-    Compress(Box<compress::Plan>, Option<String>),
+    Extract(Box<ExtractWork>),
+    Compress(Box<CompressWork>),
 }
 enum CommitOutcome {
     SourceChanged,
@@ -388,34 +479,64 @@ struct Responses {
 impl Work {
     fn prompts<'a>(&self, told: &'a UtilityPromptsV1) -> (&'a str, &'static str, Vec<String>, usize) {
         match self {
-            Self::Extract(span, known, episode) => (
+            Self::Extract(w) => (
                 &told.memory_extract,
                 extract::FORMAT,
-                vec![span.prompt(*episode, known)],
+                vec![w.span.prompt(w.include_episode, &w.known)],
                 extract::MAX_EXTRACT_RESPONSE_BYTES,
             ),
-            Self::Compress(plan, hint) => (
+            Self::Compress(w) => (
                 &told.memory_compress,
                 compress::FORMAT,
-                plan.prompts(hint.as_deref()),
+                w.plan.prompts(w.title_hint.as_deref()),
                 compress::MAX_COMPRESS_RESPONSE_BYTES,
             ),
         }
     }
-    fn commit(self, tx: &Tx<'_>, spec: &Spec, responses: Responses, amount: i64) -> s::Result<CommitOutcome> {
+    fn commit(
+        self,
+        tx: &Tx<'_>,
+        spec: &Spec,
+        told: &UtilityPromptsV1,
+        live_settings: &AppSettingsV1,
+        responses: Responses,
+        amount: i64,
+    ) -> s::Result<CommitOutcome> {
         let settled_microusd = amount.to_string();
         let story_id = spec.story.clone();
+        let default_prompts = UtilityPromptsV1::default();
         let json = match self {
-            Self::Extract(span, _, include) => {
-                if !span.unchanged(tx)? {
+            Self::Extract(w) => {
+                if !w.span.unchanged(tx)? {
                     return Ok(CommitOutcome::SourceChanged);
                 }
-                let c = extract::apply(tx, &span, responses.extraction.ok_or(s::INVALID)?, include)?;
+                let extraction = responses.extraction.ok_or(s::INVALID)?;
+                let system_prompt_clean = told.memory_extract == default_prompts.memory_extract;
+                let prompts_ok = serde_json::from_str::<serde_json::Value>(&w.span.prompt(w.include_episode, &w.known))
+                    .ok()
+                    .is_some_and(|v| w.provenance.json_leaves_clean(&v));
+                let inputs_ok = prompts_ok
+                    && w.span.raw_event_bodies().iter().all(|b| w.provenance.text_clean(b))
+                    && w.known.people_names.iter().all(|(_, n)| w.provenance.text_clean(n))
+                    && extraction.all_text_fields().iter().all(|f| w.provenance.text_clean(f));
+                let policies_ok = w.provenance.commit_policies_unchanged(tx, &spec.story, live_settings)?;
+                let prov = if policies_ok {
+                    Some(extract::ExtractProvenance {
+                        reasoning_digest: &w.provenance.reasoning_digest,
+                        cards_policy_digest: &w.provenance.cards_policy_digest,
+                        system_prompt_clean,
+                        sanitized_input_clean: inputs_ok,
+                        known: &w.known,
+                    })
+                } else {
+                    None
+                };
+                let c = extract::apply_with_provenance(tx, &w.span, extraction, w.include_episode, prov)?;
                 serde_json::to_string(&ipc::MemoryExtractOutcomePayloadV1 {
                     story_id,
-                    channel: span.channel,
-                    start_seq: span.start.to_string(),
-                    end_seq: span.end.to_string(),
+                    channel: w.span.channel,
+                    start_seq: w.span.start.to_string(),
+                    end_seq: w.span.end.to_string(),
                     written_short_term: c.notes,
                     written_world_facts: c.facts,
                     written_beliefs: c.beliefs,
@@ -428,14 +549,36 @@ impl Work {
                     settled_microusd,
                 })
             }
-            Self::Compress(plan, _) => {
-                if !plan.unchanged(tx)? {
+            Self::Compress(w) => {
+                if !w.plan.unchanged(tx)? {
                     return Ok(CommitOutcome::SourceChanged);
                 }
                 let Operation::Compress(tier, _) = spec.operation else {
                     return Err(s::INVALID);
                 };
-                let (created_blocks, reused_blocks) = plan.apply(tx, responses.blocks)?;
+                let system_prompt_clean =
+                    told.memory_compress == default_prompts.memory_compress && w.title_hint.as_deref().is_none_or(|t| t.trim().is_empty());
+                let prompts_ok = w.plan.prompts(w.title_hint.as_deref()).iter().all(|p| {
+                    serde_json::from_str::<serde_json::Value>(p)
+                        .ok()
+                        .is_some_and(|v| w.provenance.json_leaves_clean(&v))
+                });
+                let inputs_ok = prompts_ok
+                    && w.plan.input_summaries().iter().all(|s| w.provenance.text_clean(s))
+                    && responses.blocks.iter().all(|b| b.all_text_fields().iter().all(|f| w.provenance.text_clean(f)));
+                let policies_ok = w.provenance.commit_policies_unchanged(tx, &spec.story, live_settings)?;
+                let prov = if policies_ok {
+                    Some(compress::CompressProvenance {
+                        reasoning_digest: &w.provenance.reasoning_digest,
+                        cards_policy_digest: &w.provenance.cards_policy_digest,
+                        system_prompt_clean,
+                        sanitized_input_clean: inputs_ok,
+                        hint_present: w.title_hint.as_deref().is_some_and(|t| !t.trim().is_empty()),
+                    })
+                } else {
+                    None
+                };
+                let (created_blocks, reused_blocks) = w.plan.apply_with_provenance(tx, responses.blocks, prov)?;
                 serde_json::to_string(&ipc::MemoryCompressOutcomePayloadV1 {
                     story_id,
                     tier,
@@ -526,6 +669,7 @@ async fn stream(
         return Err(p::ProviderCallError {
             error: p::ProviderError::Stream,
             billing_certainty: p::BillingCertainty::Uncertain,
+            usage: None,
         });
     }
     text.push_str(&filter.finish());
@@ -602,7 +746,15 @@ fn prepare_calls(
     }))
 }
 
-async fn dispatch(store: &StoryStore, task: &TaskRecord, ctx: &TaskContext, spec: &Spec, calls: Calls, responses: &mut Responses) -> s::Result<Bill> {
+async fn dispatch(
+    store: &StoryStore,
+    task: &TaskRecord,
+    ctx: &TaskContext,
+    spec: &Spec,
+    pinned_reasoning: &crate::app_settings::ReasoningSettingsV1,
+    calls: Calls,
+    responses: &mut Responses,
+) -> s::Result<Bill> {
     let key = format!("attempt:{}", ctx.attempt_id);
     let reserve = key.clone();
     let profile = spec.profile.clone();
@@ -668,7 +820,7 @@ async fn dispatch(store: &StoryStore, task: &TaskRecord, ctx: &TaskContext, spec
             bill.close(store, "released").await?;
             return Err(Domain("MEMORY_OFF"));
         }
-        let reader = settings.reasoning.reader(&request.model);
+        let reader = pinned_reasoning.reader(&request.model);
         let (text, usage) = match stream(calls.adapter.as_ref(), &request, ctx, calls.limit, reader).await {
             Ok(pair) => pair,
             Err(e) => {
@@ -715,17 +867,22 @@ async fn run(store: &StoryStore, task: &TaskRecord, ctx: &TaskContext) -> s::Res
     if spec.request != task.request_id || task.spec_version != 1 {
         return Err(s::INVALID);
     }
-    let (work, spec, (profile, key)) = db
+    let settings_snapshot = store.settings.get();
+    let settings_for_prepare = settings_snapshot.clone();
+    let (work, spec, (profile, key), told) = db
         .execute_read(move |tx| {
-            let work = spec.prepare(tx)?;
+            let work = spec.prepare(tx, &settings_for_prepare)?;
             let profile = p::profile_metadata(tx, &spec.profile).map_err(provider_error)?;
-            Ok((work, spec, profile))
+            let told = match s::story_preset(tx, &spec.story)?.and_then(|data| tavern::parse_preset(data.as_bytes()).ok()) {
+                Some(preset) => settings_for_prepare.utility_prompts.clone().under(&preset.utility_prompts),
+                None => settings_for_prepare.utility_prompts.clone(),
+            };
+            Ok((work, spec, profile, told))
         })
         .await?;
-    let told = utility_prompts(store, Some(spec.story.clone())).await?;
     let mut responses = Responses::default();
     let bill = if let Some(calls) = prepare_calls(store, &told, &work, &spec, profile, key)? {
-        Some(dispatch(store, task, ctx, &spec, calls, &mut responses).await?)
+        Some(dispatch(store, task, ctx, &spec, &settings_snapshot.reasoning, calls, &mut responses).await?)
     } else {
         None
     };
@@ -744,6 +901,7 @@ async fn run(store: &StoryStore, task: &TaskRecord, ctx: &TaskContext) -> s::Res
     let id = task.id.clone();
     let attempt = ctx.attempt_id.clone();
     let fence = spec.fence;
+    let live_settings = store.settings.get();
     let result = db
         .execute_control_write(move |tx| {
             if fence.check(tx).is_err() {
@@ -759,7 +917,7 @@ async fn run(store: &StoryStore, task: &TaskRecord, ctx: &TaskContext) -> s::Res
                 0
             };
             // A changed source is a successful settlement-only transaction.
-            let outcome = work.commit(tx, &spec, responses, amount)?;
+            let outcome = work.commit(tx, &spec, &told, &live_settings, responses, amount)?;
             if let CommitOutcome::Committed(json) = &outcome {
                 // Manual extraction bypasses backoff. Only a successful commit clears it.
                 if let Operation::Extract(_) = spec.operation {

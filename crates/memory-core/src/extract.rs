@@ -18,6 +18,7 @@ pub struct Span {
     pub end: i64,
     pub audience: Vec<String>,
     events: Vec<s::EventRecord>,
+    raw_bodies: Vec<String>,
     fingerprint: String,
 }
 
@@ -93,6 +94,7 @@ pub fn select_span(
         events.truncate(at);
     }
     let end = events.last().ok_or(INVALID)?.seq;
+    let raw_bodies: Vec<String> = events.iter().map(|e| e.body.clone()).collect();
     // Use the same text for ranking known memories, extraction and validation.
     // A new sync revision alone says nothing about what the model read.
     for e in &mut events {
@@ -111,6 +113,7 @@ pub fn select_span(
         start,
         end,
         events,
+        raw_bodies,
         audience,
         fingerprint,
     })
@@ -129,17 +132,35 @@ impl Span {
             Err(e) => Err(e),
         }
     }
+    pub fn raw_event_bodies(&self) -> &[String] {
+        &self.raw_bodies
+    }
+    pub fn event_kinds(&self) -> Vec<&str> {
+        self.events.iter().map(|e| e.kind.as_str()).collect()
+    }
     pub fn prompt(&self, episode: bool, known: &Known) -> String {
         serde_json::json!({"audience_ids":self.audience,"include_episode":episode,
         "people":known.people,"known":known.memories,
         "events":self.events.iter().map(|e|(e.seq,e.at_ms,&e.actor_id,&e.body)).collect::<Vec<_>>()}).to_string()
     }
 }
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct KnownRef {
+    pub memory_kind: String,
+    pub memory_id: String,
+}
 /// What the one who gathers is told besides the talk itself.
 #[derive(Default)]
 pub struct Known {
     people: Vec<serde_json::Value>,
     memories: Vec<serde_json::Value>,
+    pub refs: Vec<KnownRef>,
+    pub people_names: Vec<(String, String)>,
+}
+impl Known {
+    pub fn memories_json(&self) -> &[serde_json::Value] {
+        &self.memories
+    }
 }
 impl Span {
     /// Only what everyone in the talk knows, because any of it can end up in what they remember.
@@ -149,11 +170,12 @@ impl Span {
             self.audience.contains(id)
                 || self.events.iter().any(|e| e.actor_id.as_ref() == Some(id))
         };
-        let people = s::list_people(tx, true)?
-            .into_iter()
-            .filter(|p| there(&p.id))
-            .map(|p| serde_json::json!({"id":p.id,"name":p.name}))
-            .collect();
+        let mut people = Vec::new();
+        let mut people_names = Vec::new();
+        for p in s::list_people(tx, true)?.into_iter().filter(|p| there(&p.id)) {
+            people.push(serde_json::json!({"id":p.id,"name":p.name}));
+            people_names.push((p.id, p.name));
+        }
         let persona = s::story(tx, &self.story)?.persona_id;
         let non_persona: Vec<_> = self
             .audience
@@ -182,12 +204,26 @@ impl Span {
         m.arc_blocks.clear();
         let talk: Vec<_> = self.events.iter().map(|e| e.body.to_lowercase()).collect();
         let now = self.events.last().map_or(0, |e| e.at_ms);
-        let memories = recall::rank_and_format_memories(&m, &talk, "", now)
+        let mut memories = Vec::new();
+        let mut refs = Vec::new();
+        for r in recall::rank_and_format_memories(&m, &talk, "", now)
             .into_iter()
             .take(MAX_KNOWN)
-            .filter_map(|r| m.told(&r.reference.memory_kind, &r.reference.memory_id))
-            .collect();
-        Ok(Known { people, memories })
+        {
+            if let Some(val) = m.told(&r.reference.memory_kind, &r.reference.memory_id) {
+                refs.push(KnownRef {
+                    memory_kind: r.reference.memory_kind,
+                    memory_id: r.reference.memory_id,
+                });
+                memories.push(val);
+            }
+        }
+        Ok(Known {
+            people,
+            memories,
+            refs,
+            people_names,
+        })
     }
 }
 impl MemorySnapshot {
@@ -244,6 +280,40 @@ impl Extraction {
     /// Items that could not be used.
     pub fn dropped(&self) -> u32 {
         self.dropped
+    }
+    /// All text strings emitted by the extraction model, for hidden-content verification.
+    pub fn all_text_fields(&self) -> Vec<&str> {
+        let mut out = Vec::new();
+        for n in &self.short_term_notes {
+            out.push(n.note_key.as_str());
+            out.push(n.body.as_str());
+        }
+        for f in &self.world_facts {
+            out.push(f.fact_key.as_str());
+            out.push(f.title.as_str());
+            out.push(f.detail.as_str());
+        }
+        for b in &self.character_beliefs {
+            out.push(b.topic_key.as_str());
+            out.push(b.value.as_str());
+            out.push(b.detail.as_str());
+        }
+        for m in &self.character_memories {
+            out.push(m.topic_key.as_str());
+            out.push(m.summary.as_str());
+            out.push(m.emotion.as_str());
+            out.push(m.tension.as_str());
+        }
+        if let Some(ep) = &self.episode {
+            out.push(ep.title.as_str());
+            out.push(ep.summary.as_str());
+            for q in &ep.quotes {
+                if let Some(s) = q.as_str() {
+                    out.push(s);
+                }
+            }
+        }
+        out
     }
     fn is_empty(&self) -> bool {
         self.short_term_notes.is_empty()
@@ -412,6 +482,7 @@ struct Writer<'a, 'db> {
     counts: Counts,
     seqs: Vec<i64>,
     caught: s::CaughtUp,
+    written: Vec<(String, String)>,
 }
 impl Writer<'_, '_> {
     /// The key to write under. A key is one per story, so writing over what others know would
@@ -501,8 +572,17 @@ impl Writer<'_, '_> {
                 )?;
             }
         }
+        self.written.push((kind.to_owned(), id));
         Ok(true)
     }
+}
+
+pub struct ExtractProvenance<'a> {
+    pub known: &'a Known,
+    pub system_prompt_clean: bool,
+    pub sanitized_input_clean: bool,
+    pub reasoning_digest: &'a str,
+    pub cards_policy_digest: &'a str,
 }
 
 pub fn apply(
@@ -510,6 +590,16 @@ pub fn apply(
     span: &Span,
     x: Extraction,
     include_episode: bool,
+) -> Result<Counts> {
+    apply_with_provenance(tx, span, x, include_episode, None)
+}
+
+pub fn apply_with_provenance(
+    tx: &Transaction<'_>,
+    span: &Span,
+    x: Extraction,
+    include_episode: bool,
+    prov: Option<ExtractProvenance<'_>>,
 ) -> Result<Counts> {
     let story = &span.story;
     let origin_seq = Some(span.end);
@@ -524,6 +614,7 @@ pub fn apply(
         },
         seqs: span.events.iter().map(|e| e.seq).collect(),
         caught: s::CaughtUp::load(tx, story)?,
+        written: Vec::new(),
     };
     // A list of nobody who was there says nothing about who was.
     let there = |ids: &Vec<String>| ids.iter().any(|id| span.audience.contains(id));
@@ -665,6 +756,45 @@ pub fn apply(
             "INSERT INTO memory_extraction_span_events VALUES(?,?)",
             params![id, seq],
         )?;
+    }
+    if let Some(p) = prov {
+        let deps: Vec<(String, String)> = p
+            .known
+            .refs
+            .iter()
+            .map(|r| (r.memory_kind.clone(), r.memory_id.clone()))
+            .collect();
+        let direct_clean = !span.events.is_empty()
+            && span.channel == "scene"
+            && span.events.iter().all(|e| {
+                e.channel == "scene"
+                    && !e.deleted
+                    && !e.purged
+                    && e.seq >= 1
+                    && e.seq <= span.end
+                    && matches!(
+                        e.kind.as_str(),
+                        "user" | "assistant" | "talk" | "narrator"
+                    )
+            });
+        for (kind, mem_id) in &w.written {
+            provenance::stamp_provenance(
+                tx,
+                provenance::StampInput {
+                    story_id: story,
+                    memory_kind: kind,
+                    memory_id: mem_id,
+                    channel: &span.channel,
+                    direct_max_seq: span.end,
+                    deps: &deps,
+                    reasoning_digest: p.reasoning_digest,
+                    cards_policy_digest: p.cards_policy_digest,
+                    system_prompt_clean: p.system_prompt_clean,
+                    sanitized_input_clean: p.sanitized_input_clean,
+                    direct_clean,
+                },
+            )?;
+        }
     }
     s::recompute_channel_watermarks(tx, story, &span.channel)?;
     Ok(w.counts)

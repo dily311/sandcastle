@@ -2,7 +2,7 @@
 //! the same hidden-span scan as bookmark cards; pictures are authorized before
 //! any byte is read; and the book is re-checked against the story as it is written.
 mod book;
-mod sanitize;
+pub(crate) mod sanitize;
 mod session;
 mod stamp;
 mod writer;

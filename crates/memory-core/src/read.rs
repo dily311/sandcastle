@@ -734,6 +734,17 @@ pub fn list_memories(
     list_authorized_memories(tx, story, viewers, group, include_inactive, viewers, false)
 }
 
+/// Query parameters for `list_authorized_memories_with_query`.
+pub struct AuthorizedMemoryQuery<'a> {
+    pub story: &'a str,
+    pub viewers: &'a [String],
+    pub group: bool,
+    pub include_inactive: bool,
+    pub destination: &'a [String],
+    pub check_private_sources: bool,
+    pub cutoff_seq: Option<i64>,
+}
+
 /// Apply the destination audience before projection, including shared beliefs.
 pub fn list_authorized_memories(
     tx: &Transaction<'_>,
@@ -744,6 +755,34 @@ pub fn list_authorized_memories(
     destination: &[String],
     check_private_sources: bool,
 ) -> Result<MemorySnapshot> {
+    list_authorized_memories_with_query(
+        tx,
+        AuthorizedMemoryQuery {
+            story,
+            viewers,
+            group,
+            include_inactive,
+            destination,
+            check_private_sources,
+            cutoff_seq: None,
+        },
+    )
+}
+
+/// Apply the destination audience and optional `cutoff_seq`-bounded `CaughtUp` projection.
+pub fn list_authorized_memories_with_query(
+    tx: &Transaction<'_>,
+    q: AuthorizedMemoryQuery<'_>,
+) -> Result<MemorySnapshot> {
+    let AuthorizedMemoryQuery {
+        story,
+        viewers,
+        group,
+        include_inactive,
+        destination,
+        check_private_sources,
+        cutoff_seq,
+    } = q;
     // Scene catch-up never grants access to a different room, even for a solo viewer.
     let check_private_sources = check_private_sources || !destination.is_empty();
     let unique = viewers.iter().collect::<HashSet<_>>().len();
@@ -762,7 +801,10 @@ pub fn list_authorized_memories(
         ..Default::default()
     };
 
-    let caught = story_core::CaughtUp::load(tx, story)?;
+    let caught = match cutoff_seq {
+        Some(c) => story_core::CaughtUp::load_upto(tx, story, c)?,
+        None => story_core::CaughtUp::load(tx, story)?,
+    };
 
     // 1. short_term_notes
     {

@@ -107,6 +107,7 @@ impl TaskCompletionObserver for BudgetReconciliationObserver {
         let Some(mgr) = self.mgr.upgrade() else { return };
         let store = self.store.operation().await;
         let budget = reconcile(&store.db, attempt, Some(dispatch)).await;
+        store.assistant.on_attempt_terminated(id);
         if status != TaskStatus::Completed {
             match guard_transition(&store, &mgr, id).await {
                 Ok(_guard) => {
@@ -148,6 +149,7 @@ pub async fn initialize(mgr: &Arc<TaskManager>, store: &StoryStore) -> s::Result
     }));
     proactive::initialize(mgr, store).await?;
     memory_jobs::register(mgr, store);
+    crate::story_assistant::register(mgr, store);
     task_envelope::register(mgr, store, GenerateTaskExecutor);
     actions::register(mgr, store);
     task_envelope::register(mgr, store, |_| task_core::FakeTaskExecutor::new());
@@ -341,7 +343,12 @@ pub async fn admit(store: &StoryStore, mgr: &Arc<TaskManager>, spec: GenerateTas
     .await
 }
 
-pub(crate) fn adapter(store: &StoryStore, profile: &p::ProviderProfile, key: Option<&str>) -> p::Result<Box<dyn ProviderAdapter>> {
+pub(crate) fn adapter_from_verified_credential(
+    store: &StoryStore,
+    profile: &p::ProviderProfile,
+    key: Option<&str>,
+    secret: Option<&p::Secret>,
+) -> p::Result<Box<dyn ProviderAdapter>> {
     if !profile.enabled {
         return Err(p::ProviderError::Validation);
     }
@@ -354,7 +361,7 @@ pub(crate) fn adapter(store: &StoryStore, profile: &p::ProviderProfile, key: Opt
     if profile.provider_kind == "openai" && base.starts_with("http://") {
         return Ok(Box::new(p::OpenAiCompatAdapter::new(&base, None)?));
     }
-    let secret = profile.credential(store.secrets.as_ref(), key)?;
+    let secret = secret.ok_or(p::ProviderError::SecretMissing)?;
     let raw = secret.expose();
     match profile.provider_kind.as_str() {
         "vertex" => {
@@ -374,6 +381,18 @@ pub(crate) fn adapter(store: &StoryStore, profile: &p::ProviderProfile, key: Opt
         "novelai" => Ok(Box::new(p::NovelAiAdapter::new(&base, raw)?)),
         _ => Err(p::ProviderError::Validation),
     }
+}
+
+pub(crate) fn adapter(store: &StoryStore, profile: &p::ProviderProfile, key: Option<&str>) -> p::Result<Box<dyn ProviderAdapter>> {
+    if !profile.enabled {
+        return Err(p::ProviderError::Validation);
+    }
+    let base = profile.pricing_target()?;
+    if profile.provider_kind == "fake" || (profile.provider_kind == "openai" && base.starts_with("http://")) {
+        return adapter_from_verified_credential(store, profile, key, None);
+    }
+    let secret = profile.credential(store.secrets.as_ref(), key)?;
+    adapter_from_verified_credential(store, profile, key, Some(&secret))
 }
 pub async fn models(store: &StoryStore, id: String) -> s::Result<Vec<String>> {
     let (profile, key) = store.db.execute_read(move |tx| p::profile_metadata(tx, &id).map_err(provider_error)).await?;
@@ -1173,6 +1192,7 @@ async fn generate_once(
         Err(p::ProviderCallError {
             error: p::ProviderError::Stream,
             billing_certainty: p::BillingCertainty::Uncertain,
+            usage: None,
         })
     } else {
         response
@@ -1227,6 +1247,7 @@ async fn generate_once(
         return Err(p::ProviderCallError {
             error: p::ProviderError::Stream,
             billing_certainty: p::BillingCertainty::Uncertain,
+            usage: None,
         });
     }
     let reasoning = (!thought.is_empty()).then(|| Reasoning {

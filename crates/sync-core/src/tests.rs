@@ -28,7 +28,7 @@ async fn pending_image_results_upgrade_from_v20_and_v21() {
         assert!(db.drain_and_close(std::time::Duration::from_secs(5)).await);
         let db = test_db(dir.path());
         db.execute_write(move |tx| {
-            assert!(tx.prepare("SELECT 1 FROM story_meta WHERE database_id=? AND schema_version=22")?.exists([id])?);
+            assert!(tx.prepare("SELECT 1 FROM story_meta WHERE database_id=? AND schema_version=23")?.exists([id])?);
             let insert = "INSERT INTO pending_image_results(request_id,ledger_key,input_fingerprint,status,prompt,story_id,
                 anchor_seq,anchor_event_uid,anchor_event_rev,anchor_at_ms,visibility_epoch,restore_generation,persona_id,
                 blob_sha256,mime_type,byte_len,seed,event_seq,result_json,error_code,dispatched_at,created_at,updated_at)
@@ -39,8 +39,58 @@ async fn pending_image_results_upgrade_from_v20_and_v21() {
             assert!(tx.execute(insert,["new","ledger","unknown"]).is_err());
             assert!(tx.execute(insert,["new","attached","failed"]).is_err());
             assert!(tx.execute(insert,["attached","new","failed"]).is_err());
+            assert!(story_core::memory_provenance_installed(tx)?);
             Ok(())
         }).await.unwrap();
+        assert!(db.drain_and_close(std::time::Duration::from_secs(5)).await);
+    }
+}
+
+#[tokio::test]
+async fn memory_assistant_provenance_upgrade_from_v21_and_v22() {
+    for version in [21, 22] {
+        let dir = tempfile::tempdir().unwrap();
+        let db = StoryDbActor::open_file(
+            dir.path().join("story.db"),
+            migrations().into_iter().take(version).collect(),
+        )
+        .unwrap();
+        let id = db
+            .execute_read(move |tx| {
+                assert!(!story_core::memory_provenance_installed(tx)?);
+                Ok(tx.query_row(
+                    "SELECT database_id FROM story_meta WHERE schema_version=?",
+                    [version as i64],
+                    |r| r.get::<_, String>(0),
+                )?)
+            })
+            .await
+            .unwrap();
+        assert!(db.drain_and_close(std::time::Duration::from_secs(5)).await);
+        let db = test_db(dir.path());
+        db.execute_write(move |tx| {
+            assert!(tx
+                .prepare("SELECT 1 FROM story_meta WHERE database_id=? AND schema_version=23")?
+                .exists([id])?);
+            assert!(story_core::memory_provenance_installed(tx)?);
+            tx.execute(
+                "INSERT INTO memory_provenance_seal VALUES('world_fact','wf1','s','scene',5,1,0,'d','r','c',1,1,1)",
+                [],
+            )?;
+            tx.execute(
+                "INSERT INTO memory_provenance_deps VALUES('world_fact','wf1','short_term_note','n1','s')",
+                [],
+            )?;
+            assert!(tx
+                .execute(
+                    "INSERT INTO memory_provenance_seal VALUES('world_fact','bad','s','scene',5,1,0,'d','r','c',2,1,1)",
+                    [],
+                )
+                .is_err());
+            Ok(())
+        })
+        .await
+        .unwrap();
         assert!(db.drain_and_close(std::time::Duration::from_secs(5)).await);
     }
 }

@@ -37,7 +37,37 @@ pub struct Look {
     names: HashMap<String, String>,
 }
 impl Look {
-    pub fn draw(&self, text: &str, from_model: bool, depth: u32, streaming: bool) -> Vec<t::CardNode> {
+    pub fn aliases(&self) -> &HashMap<String, String> {
+        &self.names
+    }
+
+    pub fn policy_digest(&self, story_cards_enabled: bool) -> String {
+        use sha2::{Digest, Sha256};
+        let mut h = Sha256::new();
+        h.update([u8::from(story_cards_enabled)]);
+        h.update((self.character.len() as u64).to_le_bytes());
+        h.update(self.character.as_bytes());
+        h.update((self.user.len() as u64).to_le_bytes());
+        h.update(self.user.as_bytes());
+        let mut names: Vec<(&String, &String)> = self.names.iter().collect();
+        names.sort_unstable();
+        h.update((names.len() as u64).to_le_bytes());
+        for (k, v) in names {
+            h.update((k.len() as u64).to_le_bytes());
+            h.update(k.as_bytes());
+            h.update((v.len() as u64).to_le_bytes());
+            h.update(v.as_bytes());
+        }
+        let cards_json = serde_json::to_string(&self.cards).unwrap_or_default();
+        h.update((cards_json.len() as u64).to_le_bytes());
+        h.update(cards_json.as_bytes());
+        let rules_json = serde_json::to_string(&self.rules).unwrap_or_default();
+        h.update((rules_json.len() as u64).to_le_bytes());
+        h.update(rules_json.as_bytes());
+        format!("{:x}", h.finalize())
+    }
+
+    pub fn draw_checked(&self, text: &str, from_model: bool, depth: u32, streaming: bool) -> (Vec<t::CardNode>, u32) {
         let context = t::RegexContext {
             character: &self.character,
             user: &self.user,
@@ -51,12 +81,104 @@ impl Look {
         let shown = t::RegexProcessor(&self.rules).apply(&t::strip_variables_with(text, streaming), place, t::RegexTarget::Display, &context, false);
         let mut nodes = t::render_cards(&shown.text, &self.cards, streaming);
         self.name_pictures(&mut nodes);
-        if from_model {
+        let nodes = if from_model {
             t::split_speech(nodes, &|name| self.names.get(&name.to_lowercase()).cloned())
         } else {
             nodes
-        }
+        };
+        (nodes, shown.skipped_rules)
     }
+
+    pub fn draw(&self, text: &str, from_model: bool, depth: u32, streaming: bool) -> Vec<t::CardNode> {
+        self.draw_checked(text, from_model, depth, streaming).0
+    }
+
+    fn render_visible_at(&self, text: &str, from_model: bool, depth: u32, story_cards_enabled: bool) -> Option<String> {
+        let context = t::RegexContext {
+            character: &self.character,
+            user: &self.user,
+            depth,
+        };
+        let place = if from_model {
+            t::RegexPlacement::AiOutput
+        } else {
+            t::RegexPlacement::UserInput
+        };
+        let shown = t::RegexProcessor(&self.rules).apply(&t::strip_variables_with(text, false), place, t::RegexTarget::Display, &context, false);
+        if shown.skipped_rules > 0 {
+            return None;
+        }
+        if !story_cards_enabled {
+            return Some(shown.text);
+        }
+        let mut nodes = t::render_cards(&shown.text, &self.cards, false);
+        self.name_pictures(&mut nodes);
+        let nodes = if from_model {
+            t::split_speech(nodes, &|name| self.names.get(&name.to_lowercase()).cloned())
+        } else {
+            nodes
+        };
+        let mut out = String::new();
+        flatten_card_nodes(&nodes, &mut out);
+        Some(out)
+    }
+
+    /// Dual-checked display pipeline: verifies depth invariance on raw input, compares against
+    /// hidden-span-stripped input, and sanitizes both through `sanitize_epub_text`.
+    pub(crate) fn verified_visible_text(
+        &self,
+        raw: &str,
+        from_model: bool,
+        story_cards_enabled: bool,
+        reasoning: &crate::app_settings::ReasoningSettingsV1,
+    ) -> Option<String> {
+        use crate::epub::sanitize::{sanitize_epub_text, SanitizeOutcome};
+        let place = if from_model {
+            t::RegexPlacement::AiOutput
+        } else {
+            t::RegexPlacement::UserInput
+        };
+        let mut checkpoints = vec![0u32];
+        for rule in &self.rules {
+            if rule.disabled || !rule.markdown_only || !rule.placement.contains(&place) {
+                continue;
+            }
+            if let Some(min_d) = rule.min_depth {
+                checkpoints.push(min_d);
+            }
+            if let Some(max_d) = rule.max_depth {
+                checkpoints.push(max_d);
+                checkpoints.push(max_d.saturating_add(1));
+                checkpoints.push(u32::MAX);
+            }
+        }
+        checkpoints.sort_unstable();
+        checkpoints.dedup();
+
+        let mut raw_rendered: Option<String> = None;
+        for depth in checkpoints {
+            let rendered = self.render_visible_at(raw, from_model, depth, story_cards_enabled)?;
+            match &raw_rendered {
+                None => raw_rendered = Some(rendered),
+                Some(prev) if prev != &rendered => return None,
+                Some(_) => {}
+            }
+        }
+        let raw_rendered = raw_rendered?;
+        let stripped = without_hidden(raw, reasoning)?;
+        let stripped_rendered = self.render_visible_at(&stripped, from_model, 0, story_cards_enabled)?;
+        let SanitizeOutcome::Ok(clean_raw) = sanitize_epub_text(&raw_rendered, reasoning) else {
+            return None;
+        };
+        let SanitizeOutcome::Ok(clean_stripped) = sanitize_epub_text(&stripped_rendered, reasoning) else {
+            return None;
+        };
+        if clean_raw.is_empty() || clean_raw != clean_stripped {
+            return None;
+        }
+        Some(clean_raw)
+    }
+
     /// Says whose picture is meant, for those who are in the story.
     fn name_pictures(&self, nodes: &mut [t::CardNode]) {
         for node in nodes {
@@ -65,6 +187,66 @@ impl Look {
                 node.props.insert("personId".into(), id.clone());
             }
             self.name_pictures(&mut node.children);
+        }
+    }
+}
+
+fn push_segment(out: &mut String, part: &str) {
+    let trimmed = part.trim();
+    if trimmed.is_empty() {
+        return;
+    }
+    if !out.is_empty() {
+        out.push('\n');
+    }
+    out.push_str(trimmed);
+}
+
+fn flatten_card_nodes(nodes: &[t::CardNode], out: &mut String) {
+    use t::CardNodeKind as K;
+    for node in nodes {
+        match node.kind {
+            K::Divider => {}
+            K::Image => {
+                if let Some(c) = node.props.get("caption").or_else(|| node.props.get("alt")) {
+                    push_segment(out, c);
+                }
+            }
+            K::Gauge | K::Stat => {
+                let mut parts = Vec::new();
+                for key in ["label", "value", "note"] {
+                    if let Some(v) = node.props.get(key).map(|s| s.trim()).filter(|s| !s.is_empty()) {
+                        parts.push(v);
+                    }
+                }
+                if !parts.is_empty() {
+                    push_segment(out, &parts.join(" "));
+                }
+                push_segment(out, &node.text);
+                flatten_card_nodes(&node.children, out);
+            }
+            K::Box | K::Table | K::Fold => {
+                if let Some(title) = node.props.get("title") {
+                    push_segment(out, title);
+                }
+                push_segment(out, &node.text);
+                flatten_card_nodes(&node.children, out);
+            }
+            K::Speech => {
+                let text = node.text.trim();
+                if let Some(name) = node.props.get("name").map(|s| s.trim()).filter(|s| !s.is_empty()) {
+                    if !text.is_empty() {
+                        push_segment(out, &format!("{name}: {text}"));
+                    }
+                } else {
+                    push_segment(out, text);
+                }
+                flatten_card_nodes(&node.children, out);
+            }
+            K::Markdown | K::Stack | K::Row | K::Grid | K::Text | K::Badge | K::Button | K::Choice => {
+                push_segment(out, &node.text);
+                flatten_card_nodes(&node.children, out);
+            }
         }
     }
 }

@@ -12,6 +12,9 @@ use story_core::{bump_revision, now_ms, StoryCoreError};
 
 const BAD: StoryCoreError = StoryCoreError::Domain("BACKUP_INVALID");
 /// Everything remembered, parents first.
+/// `memory_provenance_seal` and `memory_provenance_deps` are intentionally omitted here
+/// (safe-discard policy): synced or merged peer memories without a locally verified
+/// provenance chain remain excluded fail-closed by Story Assistant.
 pub(crate) const TABLES: &[&str] = &[
     "short_term_notes",
     "episodes",

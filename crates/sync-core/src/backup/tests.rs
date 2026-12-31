@@ -487,6 +487,8 @@ async fn complete_archive_replays_domain_tables_and_restores_request_routes() {
           INSERT INTO character_memories(id,story_id,owner_id,topic_key,summary,origin_seq,created_rev,created_at,updated_at)
           VALUES('cm','s','p','topic','summary',1,6,1,2);
           INSERT INTO world_fact_witnesses VALUES('fact','p');
+          INSERT INTO memory_provenance_seal VALUES('world_fact','fact','s','scene',1,1,0,'d','r','c',1,1,1);
+          INSERT INTO memory_provenance_deps VALUES('world_fact','fact','short_term_note','before','s');
           INSERT INTO memory_invalidations VALUES('short_term_note','before','s',6,1);
           INSERT INTO memory_extraction_span_invalidations VALUES('span','s',6,1);
           INSERT OR REPLACE INTO memory_extraction_watermarks VALUES('s','scene',0,0,2);
@@ -510,16 +512,25 @@ async fn complete_archive_replays_domain_tables_and_restores_request_routes() {
             b.execute_control_write(move |tx| {
                 let mut counts = vec![];
                 for table in TABLES {
-                    counts.push((table, count(&archive.source, table)?));
+                    counts.push((table, count(&archive.source, table)?, count(tx, table)?));
                 }
                 if replacing {
                     replace(tx, archive)?;
                 } else {
                     merge(tx, archive)?;
                 }
-                for (table, n) in counts {
-                    if *table != "memory_extraction_watermarks" || replacing {
+                for (table, n, before) in counts {
+                    if (*table != "memory_extraction_watermarks" && !V23_TABLES.contains(table))
+                        || replacing
+                    {
                         assert_eq!(count(tx, table)?, n, "{table} replace={replacing}");
+                    }
+                    if !replacing && V23_TABLES.contains(table) {
+                        assert_eq!(
+                            count(tx, table)?,
+                            before,
+                            "merge must not import or erase local {table}"
+                        );
                     }
                 }
                 let original: String = tx.query_row(
