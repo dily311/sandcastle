@@ -339,7 +339,15 @@ pub fn import_chat(tx: &Tx<'_>, hook: &dyn s::EventMutationHook, log: t::TavernC
         if body.trim().is_empty() {
             continue;
         }
-        let event = s::append_event(
+        // Story time is parsed as a wall clock; the visible real time should
+        // retain the original offset on dates that supply one.
+        let original_real_at_ms = msg
+            .send_date
+            .as_deref()
+            .and_then(|date| chrono::DateTime::parse_from_rfc3339(date).ok())
+            .map(|date| date.timestamp_millis())
+            .or(msg.at_ms);
+        let event = s::append_imported_event(
             tx,
             s::AppendEventInput {
                 story_id: out.story_id.clone(),
@@ -353,6 +361,7 @@ pub fn import_chat(tx: &Tx<'_>, hook: &dyn s::EventMutationHook, log: t::TavernC
                 at_ms: msg.at_ms,
                 meta_json: None,
             },
+            original_real_at_ms,
         )?;
         out.events += 1;
         let mut chosen = None;

@@ -60,6 +60,39 @@ fn first(tx: &Transaction<'_>, id: &str) -> EventRecord {
     timeline(tx, id, None, &[], 99).unwrap().events.remove(0)
 }
 #[tokio::test]
+async fn imported_event_keeps_original_time_without_backdating_story_update() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let db = StoryDbActor::open_file(dir.path().join("story.db"), vec![STORY_MIGRATION])?;
+    db.execute_write(|tx| {
+        seed(tx)?;
+        let before = now_ms();
+        let timestamp = 1_714_568_709_120;
+        let input = AppendEventInput {
+            story_id: "A".into(),
+            uid: None,
+            channel: "dm:p".into(),
+            kind: "turn".into(),
+            actor_id: Some("p".into()),
+            place: None,
+            body: "imported".into(),
+            audience_ids: vec!["p".into()],
+            at_ms: Some(timestamp),
+            meta_json: None,
+        };
+        let imported = append_imported_event(tx, input.clone(), Some(timestamp))?;
+        assert_eq!(imported.at_ms, timestamp);
+        assert_eq!(imported.real_at_ms, timestamp);
+        assert_eq!(winner(tx, "A", imported.seq)?.real_at_ms, timestamp);
+        assert!(story(tx, "A")?.updated_at_ms >= before);
+        assert!(append_imported_event(tx, input.clone(), None)?.real_at_ms >= before);
+        assert!(append_imported_event(tx, input, Some(i64::MAX))?.real_at_ms >= before);
+        assert!(append(tx, "A", "live")?.real_at_ms >= before);
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
 async fn nested_cow_and_purge_fts_hygiene() -> Result<()> {
     let dir = tempfile::tempdir()?;
     let db = StoryDbActor::open_file(dir.path().join("story.db"), vec![STORY_MIGRATION])?;

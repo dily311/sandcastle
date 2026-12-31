@@ -195,6 +195,8 @@ async fn everything_survives_a_trip_through_a_sillytavern_folder() {
                 let timeline = s::timeline(tx, id, None, &[], 10)?;
                 assert_eq!(s::list_swipes(tx, id, 2)?.len(), 3);
                 assert_eq!(timeline.events[1].at_ms, 2_000);
+                assert_eq!(timeline.events[0].real_at_ms, 1_000);
+                assert_eq!(timeline.events[1].real_at_ms, 2_000);
                 Ok((timeline.story.title, timeline.events.pop_body()))
             })
             .collect::<s::Result<Vec<_>>>()

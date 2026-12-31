@@ -106,6 +106,27 @@ pub fn next_seq(tx: &Transaction<'_>, id: &str) -> Result<i64> {
 }
 
 pub fn append_event(tx: &Transaction<'_>, x: AppendEventInput) -> Result<EventRecord> {
+    append_event_at(tx, x, None)
+}
+
+/// Only importers of historical messages supply the original occurrence time.
+/// Ordinary writes are still stamped with the current real time. Invalid or
+/// missing source dates fall back to the current time.
+pub fn append_imported_event(
+    tx: &Transaction<'_>,
+    x: AppendEventInput,
+    original_real_at_ms: Option<i64>,
+) -> Result<EventRecord> {
+    let original = original_real_at_ms
+        .filter(|ms| chrono::DateTime::<chrono::Utc>::from_timestamp_millis(*ms).is_some());
+    append_event_at(tx, x, original)
+}
+
+fn append_event_at(
+    tx: &Transaction<'_>,
+    x: AppendEventInput,
+    original_real_at_ms: Option<i64>,
+) -> Result<EventRecord> {
     let id = &x.story_id;
     let clock = story(tx, id)?.clock;
     if surfaces_installed(tx)? {
@@ -135,7 +156,7 @@ pub fn append_event(tx: &Transaction<'_>, x: AppendEventInput) -> Result<EventRe
             seq,
             x.uid.unwrap_or_else(new_id),
             x.at_ms.unwrap_or(clock.effective_clock_at_ms),
-            now,
+            original_real_at_ms.unwrap_or(now),
             x.channel,
             x.kind,
             x.actor_id,
