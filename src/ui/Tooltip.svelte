@@ -2,7 +2,7 @@
 	import type { Snippet } from "svelte";
 
 	/** Explains what is under the mouse, in focus, or pressed. A press keeps it open. */
-	let { label, trigger, children }: { label: string; trigger: Snippet; children: Snippet } = $props();
+	let { label, trigger, plain = false, children }: { label: string; trigger: Snippet; /** Only the mark itself, with no room around it to press. */ plain?: boolean; children: Snippet } = $props();
 	const id = $props.id();
 	const GAP = 8;
 	let button = $state<HTMLButtonElement>();
@@ -27,7 +27,8 @@
 
 <button
 	type="button"
-	class="sc-press"
+	class:sc-press={!plain}
+	class:plain
 	aria-label={label}
 	aria-describedby={open ? id : undefined}
 	bind:this={button}
@@ -50,6 +51,10 @@
 		place-items: center;
 		border-radius: var(--radius-small);
 		cursor: help;
+	}
+	.plain {
+		padding: 0;
+		background: none;
 	}
 	div {
 		position: fixed;
