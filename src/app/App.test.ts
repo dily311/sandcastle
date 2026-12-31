@@ -641,6 +641,41 @@ describe("앱 뼈대", () => {
 			expect(start).toHaveBeenCalledOnce();
 		});
 
+		it.each(["reply", "action"] as const)("shows an immediate accepted %s failure even when no running task was observed", async mode => {
+			const transport = createMockTransport();
+			const commands = transport.commands;
+			const snapshot = commands.taskSnapshotV1;
+			let failed: (typeof fixtures.snapshot.tasks)[number] | null = null;
+			vi.spyOn(commands, "taskSnapshotV1").mockImplementation(async () => {
+				const before = await snapshot();
+				return failed ? { ...before, revision: String(BigInt(before.revision) + 1n), tasks: [failed, ...before.tasks] } : before;
+			});
+			const accept = async (input: { requestId: string }) => {
+				const error = { code: "PROVIDER_AUTH_FAILED", message: "Auth failed", retryable: false };
+				failed = {
+					...fixtures.snapshot.tasks[0], id: "instant-failure", requestId: input.requestId,
+					taskType: mode === "reply" ? "generate_v1" : "generate_action_v1", scopeKey: "story:story-root:scene", status: "failed",
+					createdAtMs: String(Date.now()), updatedAtMs: String(Date.now()), error,
+					resultText: null, attempts: [], activeAttemptId: null, keepEligibility: null,
+				};
+				// The worker finishes before the first state refresh, but IPC accepted it.
+				return { task: { ...failed, status: "pending" as const, error: null }, deduplicated: false };
+			};
+			const submitted = mode === "reply" ? vi.spyOn(commands, "generateStartV1").mockImplementation(accept) : vi.spyOn(commands, "generateActionV1").mockImplementation(accept);
+			const { main, say } = await open(transport);
+			await say("Test instant failure");
+			if (mode === "reply") await fireEvent.click(main.getByRole("button", { name: "보내기" }));
+			else {
+				await fireEvent.click(main.getByRole("button", { name: "추가" }));
+				await fireEvent.click(await main.findByRole("menuitem", { name: "대필" }));
+			}
+			await waitFor(() => expect(submitted).toHaveBeenCalledOnce());
+			const stopped = within(await main.findByRole("group", { name: "응답을 멈췄습니다." }));
+			expect(stopped.getByRole("status")).toHaveTextContent("PROVIDER_AUTH_FAILED");
+			await fireEvent.click(stopped.getByRole("button", { name: "닫기" }));
+			await waitFor(() => expect(main.queryByRole("group", { name: "응답을 멈췄습니다." })).toBeNull());
+		});
+
 		it("등장인물이 없어도 이야기를 이어 간다", async () => {
 			const { transport, main, say } = await open(undefined, []);
 			const start = vi.spyOn(transport.commands, "generateStartV1");

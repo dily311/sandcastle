@@ -431,7 +431,7 @@ export function createTimeline(app: AppState, id: string, room?: Room) {
 			const first = retry ? stopped?.task?.requestId : undefined;
 			try {
 				await settle();
-				await commands.generateStartV1({
+				const { task } = await commands.generateStartV1({
 					...request,
 					...app.fence(),
 					requestId,
@@ -444,6 +444,9 @@ export function createTimeline(app: AppState, id: string, room?: Room) {
 					attachments,
 					...retry,
 				});
+				// The worker may fail before its first pending/running snapshot reaches
+				// this view. An accepted submission still belongs to this session.
+				watched.add(task.id);
 				asks.set(requestId, { text, to, attachments, literal, place: where });
 				if (retry) retrying = null;
 				else unsent = null;
@@ -467,7 +470,7 @@ export function createTimeline(app: AppState, id: string, room?: Room) {
 			if (mode === "ghostwrite") app.drafting.add(requestId);
 			try {
 				await settle();
-				await commands.generateActionV1({
+				const { task } = await commands.generateActionV1({
 					...request,
 					...app.fence(),
 					requestId,
@@ -475,6 +478,7 @@ export function createTimeline(app: AppState, id: string, room?: Room) {
 					action: target ? { mode: mode as "regenerate" | "continue", targetEventSeq: target.seq } : { mode: "ghostwrite", hint: hint || null },
 					...retry,
 				});
+				watched.add(task.id);
 				if (retry) retrying = null;
 				await tasks.resync();
 			} catch (error) {
