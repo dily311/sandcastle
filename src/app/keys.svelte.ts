@@ -64,6 +64,10 @@ export function createKeys() {
 			put({ ...own, ...(before && before !== action ? { [before]: null } : {}), [action]: keys });
 			return before && before !== action ? before : null;
 		},
+		/** Whether it stands for something else than at first. */
+		has: (action: Action) => action in own,
+		/** Gives back what it stood for at first, taken from what has it now. */
+		revert: (action: Action) => put({ ...own, [action]: FIRST[action] }),
 		reset: () => put({}),
 	};
 }

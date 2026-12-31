@@ -8,7 +8,7 @@ export const settingGroups: { title: TextKey; tabs: SettingsTab[] }[] = [
 	{ title: "settings.group.features", tabs: ["chat", "music", "phone"] },
 	{ title: "settings.group.manage", tabs: ["sync", "link", "data"] },
 ];
-export const settingIcons: Record<SettingsTab, IconName> = { general: "settings", theme: "theme", keys: "bolt", providers: "cloud", presets: "manage", regex: "regex", budget: "budget", chat: "stories", cards: "card", status: "status", quick: "bolt", styles: "image", music: "music", phone: "phone", stickers: "smile", sync: "refresh", link: "cast", data: "folder" };
+export const settingIcons: Record<SettingsTab, IconName> = { general: "settings", theme: "theme", keys: "keyboard", providers: "cloud", presets: "manage", regex: "regex", budget: "budget", chat: "stories", cards: "card", status: "status", quick: "bolt", styles: "image", music: "music", phone: "phone", stickers: "smile", sync: "refresh", link: "cast", data: "folder" };
 const says = (id: SettingsTab, words: string) => `${t(`settings.${id}`)} ${t(`settings.${id}.words`)}`.toLocaleLowerCase().includes(words);
 /** Whether a section is about these words, or opens a page that is. */
 export const settingMatches = (id: SettingsTab, words: string) => [id, ...settingsTabs.filter(x => insideOf[x] === id)].some(x => says(x, words));

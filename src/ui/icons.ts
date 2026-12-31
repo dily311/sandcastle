@@ -110,5 +110,6 @@ export const icons = {
 	bag: "bag",
 	hidden: "hidden",
 	key: "key",
+	keyboard: "keyboard",
 } as const;
 export type IconName = keyof typeof icons;

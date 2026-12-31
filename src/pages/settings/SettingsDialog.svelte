@@ -144,7 +144,7 @@
 >
 	<header class:over={both}>
 		{#if inside}<IconButton icon="back" label={t("nav.back")} onclick={back} />{/if}
-		<IconButton icon="close" label={t("settings.close")} onclick={close} />
+		<span class:sr-only={both}><IconButton icon="close" label={t("settings.close")} onclick={close} /></span>
 	</header>
 	<div class="settings" class:both>
 		{#if both || !current}{@render list()}{/if}

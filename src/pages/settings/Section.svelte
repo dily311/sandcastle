@@ -7,7 +7,7 @@
 	let { title, lead = "", drop, actions, children }: { title: string; lead?: string; drop?: Attachment<HTMLElement>; actions?: Snippet; children: Snippet } = $props();
 </script>
 
-<header><Back /><h2>{title}</h2>{@render actions?.()}</header>
+<header><Back /><h2 class="sr-only">{title}</h2>{@render actions?.()}</header>
 {#if lead}<p>{lead}</p>{/if}
 <div {@attach drop}>{@render children()}</div>
 

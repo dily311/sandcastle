@@ -2,7 +2,6 @@
 	import { type Action, named, pressed, usable } from "$/app/keys.svelte";
 	import { useApp } from "$/app/state.svelte";
 	import { t } from "$/i18n/index.svelte";
-	import Button from "$/ui/Button.svelte";
 	import IconButton from "$/ui/IconButton.svelte";
 	import Group from "./Group.svelte";
 	import Row from "./Row.svelte";
@@ -31,14 +30,13 @@
 		said = before ? t("keys.moved", { name: nameOf(before), keys: named(next).join(" + ") }) : "";
 		waiting = null;
 	}
-	function clear(action: Action) {
-		keys.set(action, null);
+	function revert(action: Action) {
+		keys.revert(action);
 		[waiting, said] = [null, ""];
 	}
 </script>
 
 <Section title={t("settings.keys")}>
-	{#snippet actions()}<Button disabled={!keys.changed} onclick={() => (keys.reset(), (said = ""))}>{t("keys.reset")}</Button>{/snippet}
 	<p role="status">{said || t("keys.help")}</p>
 	{#each groups as group (group.title)}
 		<Group title={t(group.title)}>
@@ -55,7 +53,7 @@
 							onkeydown={e => listen(e, action)}
 							onblur={() => waiting === action && (waiting = null)}
 						>{#if waiting === action}{t("keys.press")}{:else if now}{#each named(now) as part, i (i)}<kbd>{part}</kbd>{/each}{:else}<span>{t("keys.none")}</span>{/if}</button>
-						<IconButton icon="close" label={t("keys.clear", { name: nameOf(action) })} disabled={!now} onclick={() => clear(action)} />
+						<IconButton icon="close" label={t("keys.revert", { name: nameOf(action) })} disabled={!keys.has(action)} onclick={() => revert(action)} />
 					</div>
 				</Row>
 			{/each}
