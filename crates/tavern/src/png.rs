@@ -97,15 +97,31 @@ pub fn card_json(b: &[u8]) -> Result<Vec<u8>> {
                     field(&mut data)?;
                     field(&mut data)?;
                 }
-                if matches!(key, b"chara" | b"ccv3") {
+                let v3 = key.eq_ignore_ascii_case(b"ccv3");
+                if v3 || key.eq_ignore_ascii_case(b"chara") {
+                    // V1 accepted case-insensitive keywords and wrapped base64.
+                    // Bound the raw chunk before removing whitespace, and keep the
+                    // cumulative decoded-size budget and all CRC/structure checks.
+                    if data.len() > MAX_IMPORT_BASE64_BYTES {
+                        return Err(Limit);
+                    }
+                    let clean;
+                    if data.iter().any(u8::is_ascii_whitespace) {
+                        clean = data
+                            .iter()
+                            .copied()
+                            .filter(|b| !b.is_ascii_whitespace())
+                            .collect::<Vec<_>>();
+                        data = &clean;
+                    }
                     if data.len() > (MAX_CARD_JSON_BYTES / 3 + 2) * 4 {
                         return Err(Limit);
                     }
                     let bytes = decode(data, left)?;
                     left = left.checked_sub(bytes.len()).ok_or(Limit)?;
-                    if !has_v3 || key == b"ccv3" {
+                    if !has_v3 || v3 {
                         best = Some(bytes);
-                        has_v3 = key == b"ccv3";
+                        has_v3 = v3;
                     }
                 }
             }

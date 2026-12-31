@@ -57,6 +57,25 @@ fn cards_and_security() {
     assert!(decode_import(&STANDARD.encode(vec![0; 16777217])).is_err());
 }
 #[test]
+fn accepts_legacy_png_card_keywords_and_wrapped_base64() {
+    let encoded = STANDARD.encode(br#"{"name":"Legacy","description":"old card"}"#);
+    let wrapped = format!("{}\r\n {}", &encoded[..8], &encoded[8..]);
+    let text = format!("ChArA\0{wrapped}");
+    assert_eq!(
+        parse_card(&png(&[(b"tEXt", text.as_bytes())]))
+            .unwrap()
+            .name,
+        "Legacy"
+    );
+    let text = format!("chara\0{wrapped}");
+    assert_eq!(
+        parse_card(&png(&[(b"tEXt", text.as_bytes())]))
+            .unwrap()
+            .name,
+        "Legacy"
+    );
+}
+#[test]
 fn a_preset_carries_what_it_says_instead_of_the_app() {
     let raw = r#"{"prompts":[],"extensions":{"other":1,"sandcastle":{"utilityPrompts":{"variables":{"on":false},"regenerateReply":{"text":"Shorter."},"broken":3}}}}"#;
     let preset = parse_preset(raw.as_bytes()).unwrap();
