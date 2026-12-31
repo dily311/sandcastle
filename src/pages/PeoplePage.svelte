@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Badge from "$/ui/Badge.svelte";
 	import { drop } from "$/app/drop";
 	import { ACCEPT } from "$/app/imports.svelte";
 	import type { PersonRecordV1_Serialize as Person } from "$/lib/bindings";
@@ -88,7 +89,7 @@
 										e.preventDefault();
 										app.router.go({ page, id: p.id });
 									}}>{p.name}</a
-								>{#if p.id === app.persona?.id && page === "personas"} <span class="badge">{t("providers.default")}</span>{/if}
+								>{#if p.id === app.persona?.id && page === "personas"} <Badge tone="accent">{t("providers.default")}</Badge>{/if}
 							</h3>
 							<span class:loved={isFavorite(p)}>
 								<IconButton icon="heart" label={t(isFavorite(p) ? "people.unfavoriteOf" : "people.favoriteOf", { name: p.name })} aria-pressed={isFavorite(p)} onclick={() => app.favor(p.id, !isFavorite(p))} />
@@ -193,14 +194,6 @@
 		border-radius: var(--radius-card);
 		background: var(--color-card);
 		font: var(--text-page);
-	}
-	.title .badge {
-		flex: none;
-		margin: 0;
-		padding: var(--space-2) var(--space-6);
-		border-radius: var(--radius-small);
-		background: var(--color-accent-soft);
-		font: var(--text-caption-medium);
 	}
 	li:hover .picture {
 		opacity: var(--opacity-hover);

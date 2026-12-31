@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Badge from "$/ui/Badge.svelte";
 	import type { MusicPlaylistV1 as Playlist, MusicTrackV1_Serialize as Track } from "$/lib/bindings";
 	import SongActions from "$/app/SongActions.svelte";
 	import { artOf, creditsOf } from "$/app/music.svelte";
@@ -115,7 +116,7 @@
 							<b>{track.title}</b>
 							{#if creditsOf(track) || track.tags.length}<small>{[creditsOf(track), ...track.tags.map(tag => `#${tag}`)].filter(Boolean).join(" · ")}</small>{/if}
 						</div>
-						{#if !track.available}<span class="badge warn">{t("music.unavailable")}</span>{/if}
+						{#if !track.available}<Badge tone="danger">{t("music.unavailable")}</Badge>{/if}
 						<IconButton icon="play" label={t("music.playOf", { title: track.title })} disabled={disguised || !track.available} onclick={() => music.playTrack(track.id, playable)} />
 						<Menu label={t("music.trackMenu", { title: track.title })} items={trackMenu(track)} />
 					</li>
@@ -247,23 +248,6 @@
 	small {
 		color: var(--color-text-soft);
 		font: var(--text-caption);
-	}
-	.badge {
-		display: inline-flex;
-		flex-shrink: 0;
-		align-items: center;
-		gap: var(--space-4);
-		min-height: var(--height-badge);
-		padding: 0 var(--space-6);
-		border-radius: var(--radius-badge);
-		background-color: var(--color-accent-soft);
-		color: var(--color-text);
-		font: var(--text-caption-medium);
-		white-space: nowrap;
-	}
-	.badge.warn {
-		background-color: var(--color-danger-soft);
-		color: var(--color-danger-text);
 	}
 	.notice {
 		display: flex;

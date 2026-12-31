@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Badge from "$/ui/Badge.svelte";
 	import { untrack } from "svelte";
 	import type { LinkRemoteHostV1 } from "$/lib/bindings";
 	import { useApp } from "$/app/state.svelte";
@@ -72,7 +73,7 @@
 			<li>
 				<code>{address}</code>
 				{#if index === 0}
-					<span class="badge">{t("link.primaryAddress")}</span>
+					<Badge tone="accent">{t("link.primaryAddress")}</Badge>
 				{:else}
 					<Button disabled={saving} onclick={() => makePrimary(address)}>{t("link.makePrimary")}</Button>
 				{/if}
@@ -133,16 +134,6 @@
 		min-width: 0;
 		font: var(--text-code);
 		overflow-wrap: anywhere;
-	}
-	.badge {
-		display: inline-flex;
-		align-items: center;
-		min-height: var(--height-badge);
-		padding: 0 var(--space-6);
-		border-radius: var(--radius-badge);
-		background-color: var(--color-accent-soft);
-		color: var(--color-accent-text);
-		font: var(--text-caption-medium);
 	}
 	.add {
 		display: flex;

@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Badge from "$/ui/Badge.svelte";
 	import { t } from "$/i18n/index.svelte";
 	import Button from "$/ui/Button.svelte";
 	import Dialog from "$/ui/Dialog.svelte";
@@ -71,7 +72,7 @@
 						<li>
 							<span class="candidate-name">
 								{candidate.name}
-								{#if done}<span class="badge">{t("regexBridge.alreadyConverted")}</span>{/if}
+								{#if done}<Badge tone="accent">{t("regexBridge.alreadyConverted")}</Badge>{/if}
 							</span>
 							<Button onclick={() => (converting = { itemId: candidate.itemId, scriptIndex: candidate.scriptIndex })}>{t("regexBridge.convert")}</Button>
 						</li>
@@ -190,15 +191,5 @@
 		align-items: center;
 		gap: var(--space-6);
 		font: var(--text-body-medium);
-	}
-	.badge {
-		display: inline-flex;
-		align-items: center;
-		min-height: var(--height-badge);
-		padding: var(--space-2) var(--space-8);
-		border-radius: var(--radius-badge);
-		background-color: var(--color-accent-soft);
-		color: var(--color-accent-text);
-		font: var(--text-caption-medium);
 	}
 </style>

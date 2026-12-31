@@ -1,11 +1,12 @@
 <script lang="ts">
+	import Badge from "$/ui/Badge.svelte";
 	import type { Snippet } from "svelte";
 
 	let { label, help, badge, field = false, children }: { label: string; help?: string; /** A word that stands beside the name. */ badge?: string; /** Something to write or choose in. They are all as wide as each other. */ field?: boolean; children: Snippet } = $props();
 </script>
 
 <div class="row">
-	<div class="text"><b>{label}{#if badge}<i>{badge}</i>{/if}</b>{#if help}<span>{help}</span>{/if}</div>
+	<div class="text"><b>{label}{#if badge}<Badge tone="accent">{badge}</Badge>{/if}</b>{#if help}<span>{help}</span>{/if}</div>
 	<div class="control" class:field>{@render children()}</div>
 </div>
 
@@ -34,12 +35,6 @@
 		align-items: center;
 		gap: var(--space-6);
 		font: var(--text-body);
-	}
-	i {
-		padding: var(--space-2) var(--space-6);
-		border-radius: var(--radius-small);
-		background: var(--color-accent-soft);
-		font: var(--text-caption-medium);
 	}
 	span {
 		color: var(--color-text-soft);

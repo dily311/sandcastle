@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Badge from "$/ui/Badge.svelte";
 	import type {
 		RegexBridgePlanV1_Serialize,
 		RegexBridgeSampleV1,
@@ -381,7 +382,7 @@
 		<form onsubmit={submit}>
 			<div class="summary">
 				<TextField label={t("regexBridge.panelName")} bind:value={panelName} />
-				<span class="badge" data-eligibility={plan.eligibility}>{eligibilityLabel(plan.eligibility)}</span>
+				<Badge tone={plan.eligibility === "unsupported" ? "danger" : plan.eligibility === "review_required" || plan.eligibility === "template_only" ? "warn" : "accent"}>{eligibilityLabel(plan.eligibility)}</Badge>
 			</div>
 
 			{#if staleNotice}
@@ -507,7 +508,7 @@
 							/>
 						</div>
 						{#if mode === "bridge" && variable.groupIndex !== null && variable.aiWrite && variable.updateMode === "regex_bridge"}
-							<span class="tag">{t("panel.bridgeManaged")}</span>
+							<Badge tone="accent">{t("panel.bridgeManaged")}</Badge>
 						{/if}
 					</div>
 				{/each}
@@ -583,32 +584,6 @@
 	.summary > :global(label) {
 		flex: 1;
 		min-width: var(--width-tile);
-	}
-	.badge,
-	.tag {
-		display: inline-flex;
-		align-items: center;
-		min-height: var(--height-pill);
-		padding: 0 var(--space-10);
-		border-radius: var(--radius-round);
-		background-color: var(--color-accent-soft);
-		color: var(--color-accent-text);
-		font: var(--text-caption-medium);
-	}
-	.badge[data-eligibility="review_required"],
-	.badge[data-eligibility="template_only"] {
-		background-color: var(--color-yellow-soft);
-		color: var(--color-yellow-text);
-	}
-	.badge[data-eligibility="unsupported"] {
-		background-color: var(--color-danger-soft);
-		color: var(--color-danger-text);
-	}
-	.tag {
-		align-self: flex-start;
-		min-height: var(--height-badge);
-		padding: var(--space-2) var(--space-8);
-		border-radius: var(--radius-badge);
 	}
 	.soft {
 		color: var(--color-text-soft);

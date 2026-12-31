@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Badge from "$/ui/Badge.svelte";
 	import type {
 		BackupRestoreModeV1,
 		LinkRemoteHostV1,
@@ -325,9 +326,9 @@
 		<section class="progress-card" aria-label={t("link.transfer.progressTitle")}>
 			<div class="progress-head">
 				<strong>{t("link.transfer.progressTitle")}</strong>
-				<span class="badge" class:danger={stageTone === "danger"} class:ok={stageTone === "ok"}>
+				<Badge tone={stageTone === "danger" ? "danger" : "ok"}>
 					{t(`link.transfer.stage.${transfer.stage}`)}
-				</span>
+				</Badge>
 			</div>
 
 			{#if Number(transfer.byteLen) > 0}
@@ -562,24 +563,6 @@
 	.meta {
 		color: var(--color-text-soft);
 		font: var(--text-caption-medium);
-	}
-	.badge {
-		display: inline-flex;
-		align-items: center;
-		min-height: var(--height-badge);
-		padding: 0 var(--space-8);
-		border-radius: var(--radius-badge);
-		background-color: var(--color-accent-soft);
-		color: var(--color-accent-text);
-		font: var(--text-caption-medium);
-	}
-	.badge.danger {
-		background-color: var(--color-danger-soft);
-		color: var(--color-danger-text);
-	}
-	.badge.ok {
-		background-color: var(--color-accent-soft);
-		color: var(--color-accent-text);
 	}
 	.actions {
 		display: flex;

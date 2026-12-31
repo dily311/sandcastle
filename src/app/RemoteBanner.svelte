@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Badge from "$/ui/Badge.svelte";
 	import { t } from "$/i18n/index.svelte";
 	import Button from "$/ui/Button.svelte";
 	import Icon from "$/ui/Icon.svelte";
@@ -43,7 +44,7 @@
 		<div class="meta">
 			<Icon name="cloud" small />
 			<span class="text" role="status">{message}</span>
-			<span class="badge">{t(`link.role.${info.role}`)}</span>
+			<Badge tone="accent">{t(`link.role.${info.role}`)}</Badge>
 		</div>
 		<Button disabled={disconnecting} onclick={leave}>
 			{info.mode === "app" ? t("link.remote.backToLocal") : t("link.remote.disconnect")}
@@ -76,15 +77,5 @@
 	}
 	.text {
 		font: var(--text-caption-strong);
-	}
-	.badge {
-		display: inline-flex;
-		align-items: center;
-		min-height: var(--height-badge);
-		padding: 0 var(--space-6);
-		border-radius: var(--radius-badge);
-		background-color: var(--color-card);
-		color: var(--color-text);
-		font: var(--text-caption-medium);
 	}
 </style>
