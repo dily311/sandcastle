@@ -6,7 +6,6 @@
 	import IconButton from "$/ui/IconButton.svelte";
 	import { createSorting, moved } from "$/ui/sorting.svelte";
 	import MusicStatus from "./MusicStatus.svelte";
-	import Appearance from "./side/Appearance.svelte";
 	import Cast from "./side/Cast.svelte";
 	import Chapters from "./side/Chapters.svelte";
 	import Context from "./side/Context.svelte";
@@ -30,7 +29,6 @@
 		{ id: "cast", icon: "cast", view: Cast },
 		{ id: "status", icon: "variable", view: Status },
 		{ id: "phone", icon: "phone", view: Phone },
-		{ id: "appearance", icon: "theme", view: Appearance },
 		{ id: "scripts", icon: "code", view: StoryScripts },
 	] as const;
 	type Tab = (typeof all)[number]["id"];

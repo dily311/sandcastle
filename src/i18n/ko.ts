@@ -167,7 +167,7 @@ export const ko = {
 	"messages.shape": "화면 모양",
 	"look.phone": "폰 말풍선",
 	"look.bubbleShape": "모양",
-	"look.everywhere": "시스템 테마, 표지 그림, 메시지 모양은 모든 이야기에, 폰 말풍선은 이 페르소나의 폰에 적용됩니다.",
+	"look.everywhere": "표지 그림 설정은 모든 이야기에 적용됩니다.",
 	"settings.convenience": "화면과 입력",
 	"settings.play": "이야기 기능",
 	"settings.media": "번역, 음성, 이미지",

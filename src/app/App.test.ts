@@ -2255,7 +2255,10 @@ describe("앱 뼈대", () => {
 		});
 
 		it("이야기마다 글자 크기와 글꼴을 다르게 둔다", async () => {
-			const { side, main, press, meta } = await open("테마");
+			const { side: sidebar, main, press, meta, dialog } = await open("개요");
+			expect(sidebar.queryByRole("tab", { name: "테마" })).toBeNull();
+			await press("본문");
+			const side = await dialog("본문");
 			await fireEvent.input(side.getByRole("slider", { name: "글자 크기 (%)" }), { target: { value: "120" } });
 			await fireEvent.change(side.getByRole("combobox", { name: "글꼴" }), { target: { value: "serif" } });
 			await waitFor(async () => expect((await meta()).look).toMatchObject({ size: 120, font: "serif" }), { timeout: 2000 });
@@ -2266,20 +2269,25 @@ describe("앱 뼈대", () => {
 			expect(typed).toHaveValue(2.3);
 			await fireEvent.change(typed, { target: { value: "1.72" } });
 			await waitFor(async () => expect((await meta()).look).toMatchObject({ size: 120, line: 1.72 }), { timeout: 2000 });
-			await press("줄 간격 초기화");
+			await press("줄 간격 초기화", side);
 			await waitFor(async () => expect((await meta()).look).toMatchObject({ size: 120, line: null }), { timeout: 2000 });
-			await press("초기화");
+			await press("초기화", side);
 			await waitFor(async () => expect(await meta()).not.toHaveProperty("look"), { timeout: 2000 });
 		});
 
 		it("이야기마다 테마를 정하면 그 이야기에서만 입고, 일코 모드에서는 입지 않는다", async () => {
-			const { transport, side, meta } = await open("테마");
+			const { transport, side: sidebar, meta, press, dialog } = await open("개요");
+			expect(sidebar.queryByRole("tab", { name: "테마" })).toBeNull();
+			await press("스토리 설정");
+			const side = await dialog("스토리 설정");
+			expect(side.queryByRole("slider", { name: "글자 크기 (%)" })).toBeNull();
 			const worn = () => document.documentElement.dataset.theme;
 			await fireEvent.click(side.getByRole("button", { name: "테마: 앱 테마 따르기" }));
 			await fireEvent.click(side.getByRole("option", { name: "흰 배경" }));
 			await waitFor(() => expect(worn()).toBe("white"));
 			expect((await meta()).theme).toBe("white");
 			expect((await transport.commands.appSettingsGetV1()).theme).toBe("butter");
+			await fireEvent.click(side.getByRole("button", { name: "닫기" }));
 			await fireEvent.click(within(await nav()).getByRole("link", { name: "홈" }));
 			await waitFor(() => expect(worn()).toBe("butter"));
 			cleanup();
@@ -2289,6 +2297,20 @@ describe("앱 뼈대", () => {
 			await nav();
 			await waitFor(() => expect(worn()).toBe("kakao"));
 			await transport.commands.notifySetSettingsV1({ ...(await transport.commands.notifyGetSettingsV1()), disguiseMode: false });
+		});
+
+		it("본문 설정에서 이야기의 그림 테마 표지 그림을 끌 수 있다", async () => {
+			const { transport, press, dialog } = await open("개요");
+			await press("스토리 설정");
+			const setting = await dialog("스토리 설정");
+			await press("테마: 앱 테마 따르기", setting);
+			await fireEvent.click(setting.getByRole("option", { name: "꽃 입장권" }));
+			await waitFor(() => expect(document.documentElement.dataset.theme).not.toBe("butter"));
+			await press("닫기", setting);
+			await press("본문");
+			const reading = await dialog("본문");
+			await fireEvent.click(await reading.findByRole("switch", { name: "표지 그림" }));
+			await waitFor(async () => expect((await transport.commands.appSettingsGetV1()).themePicture).toBe(false));
 		});
 
 		it("그림 탭은 이야기에 붙인 그림을 모으고, 크게 보다가 그 장면으로 간다", async () => {

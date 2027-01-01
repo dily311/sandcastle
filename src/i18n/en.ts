@@ -169,7 +169,7 @@ export const en: Record<keyof typeof ko, string> = {
 	"messages.shape": "Shape",
 	"look.phone": "Phone bubbles",
 	"look.bubbleShape": "Shape",
-	"look.everywhere": "The system theme, cover picture, and message look apply to every story, and phone bubbles to the phone of this persona.",
+	"look.everywhere": "The cover picture setting applies to every story.",
 	"settings.convenience": "Screen and input",
 	"settings.play": "Story features",
 	"settings.media": "Translation, speech, pictures",

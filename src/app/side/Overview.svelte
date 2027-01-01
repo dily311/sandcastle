@@ -2,6 +2,8 @@
 	import { drop } from "$/app/drop";
 	import type { ProactivePolicyV1 as Policy, StoryRecordV1_Serialize as Story } from "$/lib/bindings";
 	import { language, t } from "$/i18n/index.svelte";
+	import ThemeSwatch from "$/ui/ThemeSwatch.svelte";
+	import { dressed, shownMode, themes, wornId } from "../appearance.svelte";
 	import AddModel from "$/pages/settings/AddModel.svelte";
 	import Button from "$/ui/Button.svelte";
 	import Dialog from "$/ui/Dialog.svelte";
@@ -17,10 +19,11 @@
 	import { templates } from "../game.svelte";
 	import LazyPart from "../LazyPart.svelte";
 	import { lazy } from "../lazyLoad.svelte";
-	import { isDaily, views } from "../people";
+	import { isDaily, themeIdOf, views } from "../people";
 	import { useApp } from "../state.svelte";
 	import ClockDialog from "./ClockDialog.svelte";
 	import Bgm from "./Bgm.svelte";
+	import Appearance from "./Appearance.svelte";
 	import Chips from "./Chips.svelte";
 	import ExportStory from "./ExportStory.svelte";
 	import ModelSelect from "./ModelSelect.svelte";
@@ -45,6 +48,8 @@
 	let naming = $state(false);
 	let setting = $state(false);
 	let arranging = $state(false);
+	let reading = $state(false);
+	const ownTheme = $derived(themes().find(x => x.id === themeIdOf(story))?.id ?? "");
 	let gaming = $state(false);
 	const gameSettings = lazy(() => import("$/pages/game/GameSettings.svelte"));
 	/** The same story, as text or as one of the games. */
@@ -109,6 +114,8 @@
 	}
 </script>
 
+{#snippet swatch(id: string)}<ThemeSwatch theme={dressed(id || wornId(app.settings?.theme ?? ""), shownMode())} />{/snippet}
+
 <Panel>
 	<section>
 		<h2>{t("side.thisStory")}</h2>
@@ -149,6 +156,10 @@
 		<div class="row">
 			<span aria-hidden="true">{t("side.storySettings")}</span>
 			<div class="control"><button type="button" class="wide sc-pick" aria-label={t("side.storySettings")} onclick={() => (arranging = true)}><span>{t("side.manage")}</span><Icon name="forward" small /></button></div>
+		</div>
+		<div class="row">
+			<span aria-hidden="true">{t("look.text")}</span>
+			<div class="control"><button type="button" class="wide sc-pick" aria-label={t("look.text")} onclick={() => (reading = true)}><span>{t("side.manage")}</span><Icon name="forward" small /></button></div>
 		</div>
 		{#if app.playable && !isDaily(story)}
 			<div class="row">
@@ -220,6 +231,10 @@
 {#if arranging}
 	<Dialog title={t("side.storySettings")} onclose={() => (arranging = false)}>
 		<div class="rows">
+			{#if app.settings}
+				<div class="row"><span aria-hidden="true">{t("settings.theme")}</span><div class="control"><Picker label={t("settings.theme")} value={ownTheme} lead={swatch} options={[{ value: "", label: t("look.appTheme") }, ...themes().map(x => ({ value: x.id, label: x.name }))]} onchange={id => app.patchStoryMeta(story.id, { theme: id || undefined })} /></div></div>
+				{#if app.notify?.disguiseMode}<p class="note">{t("theme.disguised")}</p>{/if}
+			{/if}
 			<div class="cast">
 				<span aria-hidden="true">{t("story.cast")}</span>
 				<Chips label={t("story.cast")} picked={cast.map(person => ({ id: person.id, label: person.name, person }))} onopen={id => app.router.go({ page: "characters", id })} onremove={id => app.removeCast(story.id, id)}>
@@ -254,6 +269,7 @@
 		<Bgm {story} />
 	</Dialog>
 {/if}
+{#if reading}<Appearance {story} onclose={() => (reading = false)} />{/if}
 {#if gaming}<LazyPart of={gameSettings} props={{ story, onclose: () => void (gaming = false) }} dialog />{/if}
 {#if setting}<ClockDialog {story} onclose={() => (setting = false)} />{/if}
 {#if naming && choice}
