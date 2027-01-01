@@ -521,6 +521,20 @@ pub fn export_personas(personas: &[Persona]) -> Value {
     serde_json::json!({"personas":names,"persona_descriptions":descriptions})
 }
 /// Global scripts of a `settings.json`.
+/// The source array, without interpreting individual rules. Settings-folder import validates each rule
+/// separately and retains this array as inert original metadata.
+pub fn settings_regex_source(bytes: &[u8]) -> Result<Option<Value>> {
+    if bytes.len() > MAX_IMPORT_BYTES {
+        return Err(TavernError::Limit);
+    }
+    let root: Value = serde_json::from_slice(bytes)?;
+    let scripts = &root["extension_settings"]["regex"];
+    Ok(scripts
+        .as_array()
+        .filter(|a| !a.is_empty())
+        .map(|_| scripts.clone()))
+}
+
 pub fn settings_regex(bytes: &[u8]) -> Result<Vec<RegexScript>> {
     let mut root: Value = serde_json::from_slice(bytes)?;
     let scripts = root["extension_settings"]["regex"].take();

@@ -455,23 +455,25 @@ pub async fn tavern_import_chat_jsonl_v1(state: State<'_, AppState>, input: Tave
     }
     let raw_bytes = t::decode_import(&input.payload_base64).map_err(|_| error("TAVERN_PARSE_ERROR"))?;
     let log = t::parse_chat_jsonl(&raw_bytes).map_err(|_| error("TAVERN_PARSE_ERROR"))?;
-    let target = tavern_io::ChatTarget {
-        story_id: None,
+    let target = tavern_io::NewChatTarget {
         title: normalize_optional_id(input.title),
-        persona_id: required(input.persona_id)?,
-        character_id: required(input.character_id)?,
+        persona_id: input.persona_id.map(required).transpose()?,
+        character_id: input.character_id.map(required).transpose()?,
         channel: normalize_optional_id(input.channel).unwrap_or_else(|| "scene".into()),
+        source_owner: None,
     };
     let hook = store.hook.clone();
+    let data_dir = store.data_dir.clone();
     let chat = store
         .db
-        .execute_write(move |tx| tavern_io::import_chat(tx, hook.as_ref(), log, target))
+        .execute_write(move |tx| tavern_io::import_new_chat(tx, hook.as_ref(), log, target, &data_dir))
         .await
         .map_err(|e| track(&state, e))?;
     Ok(TavernImportChatJsonlResultV1 {
         story_id: chat.story_id,
         imported_events: chat.events,
         imported_swipes: chat.swipes,
+        warnings: chat.warnings,
     })
 }
 

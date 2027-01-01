@@ -6,16 +6,17 @@ import ImportDialog from "./ImportDialog.svelte";
 import Toasts from "$/ui/Toasts.svelte";
 import { showError, showInfo, toasts } from "$/ui/notices.svelte";
 import { tick } from "svelte";
-import type { Report, Conflict } from "./imports.svelte";
+import type { Report, Conflict, Asked } from "./imports.svelte";
 
 const { imports } = vi.hoisted(() => ({
-	imports: { report: null as Report | null, now: null, asked: null, conflict: null as Conflict | null, close: vi.fn() },
+	imports: { report: null as Report | null, now: null, asked: null as Asked | null, conflict: null as Conflict | null, close: vi.fn() },
 }));
 vi.mock("$/app/state.svelte", () => ({ useApp: () => ({ imports, people: [] }) }));
 
 beforeEach(() => {
 	imports.close.mockReset();
 	imports.conflict = null;
+	imports.asked = null;
 	imports.report = {
 		counts: { characters: 0, personas: 0, chats: 0, lorebooks: 0, presets: 0, regexSets: 1, quickReplies: 0, images: 0, warnings: [] },
 		people: [], stories: [], failed: [], regexItemIds: ["regex-1"],
@@ -94,4 +95,17 @@ it("shows unactivated imported-rule warnings in the actual report", async () => 
 	render(ImportDialog);
 	const dialog = await screen.findByRole("dialog", { name: t("tavern.done") });
 	expect(within(dialog).getByText(warning)).toBeVisible();
+});
+
+
+it("offers clearly marked placeholder choices when both people are absent", async () => {
+	const answer = vi.fn();
+	imports.report = null;
+	imports.asked = { file: "Missing.jsonl", user: "Reader", character: "Missing Card", duplicateCount: 0, answer };
+	render(ImportDialog);
+	const dialog = within(await screen.findByRole("dialog", { name: t("tavern.whose") }));
+	expect(dialog.getByText(t("tavern.missingPersona"))).toBeVisible();
+	expect(dialog.getByText(t("tavern.missingCharacter"))).toBeVisible();
+	await fireEvent.click(dialog.getByRole("button", { name: t("tavern.bring") }));
+	expect(answer).toHaveBeenCalledWith({ personaId: null, characterId: null });
 });

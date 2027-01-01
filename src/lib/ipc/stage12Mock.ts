@@ -22,7 +22,7 @@ import type {
 	TavernExportChatJsonlInputV1_Deserialize,
 	TavernExportResultV1,
 	TavernImportChatJsonlInputV1_Deserialize,
-	TavernImportChatJsonlResultV1,
+	TavernImportChatJsonlResultV1_Serialize,
 	UpdatePersonInputV1_Deserialize,
 	UpdateStoryInputV1_Deserialize,
 	commands,
@@ -307,13 +307,14 @@ export function createStage12MockHandlers(requireStoryReady: () => void): Stage1
 		},
 		promptFormatsV1: async () => ({ memoryExtract: "Return only one JSON object.", memoryCompress: "Return only one JSON object {title:string,summary:string}." }),
 		dataResetAllV1: async () => ({ restarting: true }),
-		tavernImportChatJsonlV1: async (input: TavernImportChatJsonlInputV1_Deserialize): Promise<TavernImportChatJsonlResultV1> => {
+		tavernImportChatJsonlV1: async (input: TavernImportChatJsonlInputV1_Deserialize): Promise<TavernImportChatJsonlResultV1_Serialize> => {
 			requireStoryReady();
 			if (input.storyId) throw new Error("Existing story import is not allowed");
 			return {
 				storyId: `mock-imported-${++serial}`,
 				importedEvents: 0,
 				importedSwipes: 0,
+				warnings: input.personaId && input.characterId ? [] : ["Missing person: imported with a marked placeholder."],
 			};
 		},
 		tavernExportChatJsonlV1: async (input: TavernExportChatJsonlInputV1_Deserialize): Promise<TavernExportResultV1> => {

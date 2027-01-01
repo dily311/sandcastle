@@ -57,3 +57,19 @@ it("checks a standalone chat title and only adds new when confirmed", async () =
 	expect(write.mock.calls[0][0]).toMatchObject({ title: "Bookstore Saturday" });
 	expect(write.mock.calls[0][0].storyId).toBeUndefined();
 });
+
+
+it("reports a successful standalone chat import with explicit missing placeholders", async () => {
+	const transport = createMockTransport();
+	const write = vi.spyOn(transport.commands, "tavernImportChatJsonlV1");
+	const imports = createImports(transport, async () => {});
+	const file = new File(['{"user_name":"Reader","character_name":"Missing Card"}\n{}'], "Missing.jsonl");
+	const pending = imports.run(false, [file]);
+	await vi.waitFor(() => expect(imports.asked).not.toBeNull());
+	imports.asked!.answer({ personaId: null, characterId: null });
+	const report = await pending;
+	expect(write).toHaveBeenCalledWith(expect.objectContaining({ personaId: null, characterId: null }));
+	expect(report?.counts.chats).toBe(1);
+	expect(report?.counts.warnings).toHaveLength(1);
+	expect(report?.failed).toEqual([]);
+});

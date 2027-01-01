@@ -283,8 +283,8 @@ pub struct TavernImportChatJsonlInputV1 {
     pub payload_base64: String,
     pub story_id: Option<String>,
     pub title: Option<String>,
-    pub persona_id: String,
-    pub character_id: String,
+    pub persona_id: Option<String>,
+    pub character_id: Option<String>,
     pub channel: Option<String>,
 }
 
@@ -294,6 +294,8 @@ pub struct TavernImportChatJsonlResultV1 {
     pub story_id: String,
     pub imported_events: u32,
     pub imported_swipes: u32,
+    #[serde(default)]
+    pub warnings: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Type)]

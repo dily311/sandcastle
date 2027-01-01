@@ -27,12 +27,13 @@
 	});
 	const share = $derived(imports.now?.total ? Math.min(100, Math.round((imports.now.done / imports.now.total) * 100)) : null);
 	const of = (kind: "persona" | "character") => app.people.filter(p => p.kind === kind);
+	const placeholder = "__import_missing_person__";
 	let who = $state({ personaId: "", characterId: "" });
 	function guess({ user, character }: Asked) {
 		const named = (kind: "persona" | "character", name: string) => of(kind).filter(p => p.name === name);
 		const personas = named("persona", user);
 		const characters = named("character", character);
-		who = { personaId: personas.length === 1 ? personas[0].id : personas.length > 1 ? "" : app.persona?.id ?? of("persona")[0]?.id ?? "", characterId: characters.length === 1 ? characters[0].id : "" };
+		who = { personaId: personas.length === 1 ? personas[0].id : personas.length > 1 ? "" : placeholder, characterId: characters.length === 1 ? characters[0].id : characters.length > 1 ? "" : placeholder };
 	}
 	$effect(() => {
 		if (imports.asked) guess(imports.asked);
@@ -62,9 +63,9 @@
 		<p>{t("tavern.whoseBody", { file: asked.file, user: asked.user || "?", character: asked.character || "?" })}</p>
 		{#if asked.duplicateCount}<p>{t("tavern.chatDuplicate", { count: String(asked.duplicateCount) })}</p>{/if}
 		{#each [["persona", "personaId", "story.persona"], ["character", "characterId", "tavern.character"]] as const as [kind, key, label] (key)}
-			<div class="who"><span aria-hidden="true">{t(label)}</span><Picker label={t(label)} value={who[key]} options={of(kind).map(p => ({ value: p.id, label: p.name, person: p }))} onchange={id => (who[key] = id)} /></div>
+			<div class="who"><span aria-hidden="true">{t(label)}</span><Picker label={t(label)} value={who[key]} options={[{ value: placeholder, label: t(kind === "persona" ? "tavern.missingPersona" : "tavern.missingCharacter") }, ...of(kind).map(p => ({ value: p.id, label: p.name, person: p }))]} onchange={id => (who[key] = id)} /></div>
 		{/each}
-		<div class="actions"><Button onclick={() => asked.answer(null)}>{t("tavern.skip")}</Button><Button look="primary" disabled={!who.personaId || !who.characterId} onclick={() => asked.answer({ ...who })}>{t(asked.duplicateCount ? "tavern.keepBoth" : "tavern.bring")}</Button></div>
+		<div class="actions"><Button onclick={() => asked.answer(null)}>{t("tavern.skip")}</Button><Button look="primary" disabled={!who.personaId || !who.characterId} onclick={() => asked.answer({ personaId: who.personaId === placeholder ? null : who.personaId, characterId: who.characterId === placeholder ? null : who.characterId })}>{t(asked.duplicateCount ? "tavern.keepBoth" : "tavern.bring")}</Button></div>
 	</Dialog>
 {:else if imports.now && !hidden}
 	<Dialog title={t("people.importing")} onclose={() => (hidden = true)}>

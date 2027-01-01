@@ -173,7 +173,8 @@ async fn everything_survives_a_trip_through_a_sillytavern_folder() {
     let source = zip.clone();
     let got = blocking(&store, move |st| import_archive(st, &source, &quiet)).await.unwrap();
     assert_eq!(got.kind, TavernArchiveKindV1::UserFolder);
-    assert_eq!(got.counts.warnings, [""; 0]);
+    assert_eq!(got.counts.warnings.len(), 1);
+    assert!(got.counts.warnings[0].contains("source avatar unavailable"));
     assert_eq!((got.counts.characters, got.counts.personas, got.counts.images, got.counts.chats), (1, 1, 2, 2));
     // The character's own lorebook travels inside the card.
     assert_eq!(got.counts.lorebooks, 2);
@@ -313,8 +314,13 @@ async fn one_broken_file_does_not_stop_a_folder_import() {
     );
     let store = StoryStore::open_file(a.path()).unwrap();
     let got = blocking(&store, move |st| import_archive(st, &zip, &quiet)).await.unwrap().counts;
-    assert_eq!((got.characters, got.chats, got.personas), (1, 2, 1), "both chats share one persona");
-    assert_eq!(got.warnings.len(), 3);
+    assert_eq!(
+        (got.characters, got.chats, got.personas),
+        (2, 3, 1),
+        "all chats survive; missing card gets a placeholder and chats share the source persona"
+    );
+    assert!(got.warnings.iter().any(|w| w.contains("missing character")));
+    assert!(got.warnings.iter().any(|w| w.contains("missing persona")));
     let plain = out.path().join("plain.zip");
     zip_at(&plain, &[("readme.txt", b"x")]);
     assert_eq!(
@@ -472,13 +478,19 @@ async fn a_game_comes_back_from_sillytavern_with_its_values() {
         let meta: serde_json::Value = serde_json::from_str(&record.meta_json).unwrap();
         assert_eq!(meta["game"]["futureKey"]["kept"], true);
         assert_eq!(meta["game"]["backgrounds"], json!({}), "a picture this device does not have is left out");
-        assert_eq!(meta["game"]["variables"][1]["ownerPersonId"].as_str(), record.persona_id.as_deref());
+        assert_eq!(
+            meta["game"]["variables"].as_array().unwrap().len(),
+            1,
+            "private variable with an unknown owner must not be assigned to the new persona"
+        );
+        assert!(meta["tavernUnavailableRefs"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|r| r["kind"] == "game-private-owner"));
         let now = crate::variables::compute(tx, &id, &[], None, None)?;
         let value = |key: &str| now.state.get(key).map(|v| t::text(&v));
-        assert_eq!(
-            [value("호감도"), value("지갑"), value("새 값")],
-            [Some("42".into()), Some("3만원".into()), Some("7".into())]
-        );
+        assert_eq!([value("호감도"), value("지갑"), value("새 값")], [Some("42".into()), None, Some("7".into())]);
         assert_eq!(value("a::b"), None);
         let yuna = record.persona_id.iter().cloned().chain(s::non_persona_cast(tx, &id)?).collect::<Vec<_>>();
         assert!(now.hidden_from(&yuna).contains("호감도"), "nobody saw it change there");
@@ -685,6 +697,10 @@ async fn checked_archive_previews_all_collisions_and_only_adds_or_skips_chats() 
     .await
     .unwrap();
     assert_eq!(preview.collisions.len(), 4);
+    let fallback = preview.collisions.iter().find(|row| row.kind == "persona_fallback").unwrap();
+    assert_eq!(fallback.matches.len(), 1);
+    assert_eq!(fallback.name, "Me");
+    assert!(fallback.matches[0].name.contains("missing persona"));
     let after = read(&store, |tx| {
         Ok((
             s::list_people(tx, false)?,
@@ -892,4 +908,185 @@ async fn archive_import_reports_preserved_inactive_card_and_preset_regex_rules()
     let exported = t::export_preset_value(&active, &preset_item.raw_json);
     assert_eq!(exported["extensions"]["regex_scripts"].as_array().unwrap().len(), 1);
     assert!(exported["extensions"].get("regexScripts").is_none());
+}
+
+#[tokio::test]
+async fn checked_archive_imports_chat_even_when_card_and_avatar_are_missing() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = StoryStore::open_file(dir.path()).unwrap();
+    let chat = concat!(
+        "{\"user_name\":\"Reader\",\"character_name\":\"Missing Card\"}\n",
+        "{\"name\":\"Reader\",\"is_user\":true,\"send_date\":\"2024-05-01T12:00:00Z\",\"mes\":\"Hello\"}\n",
+        "{\"name\":\"Missing Card\",\"is_user\":false,\"send_date\":\"2024-05-01T12:01:00Z\",\"mes\":\"World\"}\n"
+    );
+    let zip = dir.path().join("missing.zip");
+    zip_at(&zip, &[("chats/Missing Card/Talk.jsonl", chat.as_bytes())]);
+    let got = blocking(&store, move |st| {
+        let preview = preview_archive(st, &zip)?;
+        assert!(preview.collisions.is_empty());
+        import_archive_checked(st, &zip, &preview.fingerprint, vec![], &quiet)
+    })
+    .await
+    .unwrap();
+    assert_eq!(got.counts.chats, 1);
+    assert_eq!(got.counts.characters, 1);
+    assert_eq!(got.counts.personas, 1);
+    assert!(!got.counts.warnings.is_empty());
+    let story = got.created_story_ids[0].clone();
+    let events = read(&store, move |tx| s::timeline(tx, &story, None, &[], 10)).await.events;
+    assert_eq!(events.iter().map(|event| event.body.as_str()).collect::<Vec<_>>(), ["Hello", "World"]);
+    assert_eq!(events[0].real_at_ms, 1714564800000);
+    assert_eq!(events[1].real_at_ms, 1714564860000);
+}
+
+#[test]
+fn standalone_regex_import_retains_unusable_rules_and_valid_sibling() {
+    let source = json!([
+        {"findRegex":"hello","replaceString":"x".repeat(t::MAX_REPLACEMENT_BYTES + 1),"placement":[2]},
+        {"findRegex":"hello","replaceString":"world","placement":[2],"substituteRegex":true,"minDepth":-1}
+    ]);
+    assert!(t::parse_regex_scripts(source.to_string().as_bytes()).is_err());
+    let decoded = decode(source.to_string().into_bytes(), "rules.json", ("global", None)).unwrap();
+    assert_eq!(decoded.warnings.len(), 1);
+    let item = &decoded.items[0];
+    assert_eq!(serde_json::from_str::<Value>(item.raw_json.as_ref().unwrap()).unwrap(), source);
+    let active = t::parse_regex_scripts(item.data_json.as_bytes()).unwrap();
+    assert_eq!(active.len(), 1);
+    assert_eq!(active[0].replace_string, "world");
+}
+
+#[tokio::test]
+async fn new_chat_retains_unavailable_assets_without_reusing_unselected_people() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = StoryStore::open_file(dir.path()).unwrap();
+    let missing = stage_image(dir.path(), &png(1)).unwrap();
+    let sha = missing.sha256.clone();
+    let (existing, _) = commit(
+        &store,
+        decode(
+            json!({"name":"Borrowed name","description":"Existing"}).to_string().into_bytes(),
+            "existing.json",
+            ("global", None),
+        )
+        .unwrap(),
+        vec![],
+    )
+    .await
+    .unwrap();
+    let existing = existing.unwrap();
+    // Registered synthetic image, but its file is absent. No real assets are touched.
+    store.db.execute_write(move |tx| missing.register(tx)).await.unwrap();
+    blobs::discard(dir.path(), &sha).unwrap();
+    let stage = json!({"version":1,"textHash":crate::script_runtime::body_sha256("Hello"),"swipe":0,"cues":[
+        {"textOffset":0,"background":{"blobSha256":sha,"label":"Landscape"},"characters":[{"personId":existing.id,"name":"Borrowed name","expression":"neutral","position":"center"}]}
+    ]});
+    let header = json!({"user_name":"Reader","character_name":"Borrowed name","chat_metadata":{
+        "sandcastle":{"game":{"version":1,"variables":[
+            {"key":"unowned","type":"text","initial":"must not import","visibility":"private","ownerPersonId":existing.id},
+            {"key":"safe","type":"text","initial":"start","visibility":"public"}
+        ]}},"variables":{"unowned":"private current value","safe":"public current value"}
+    }});
+    let event = json!({"name":"Borrowed name","is_user":false,"send_date":"2024-05-01T12:00:00Z","mes":"Hello","extra":{"sandcastle":{"stage":stage}}});
+    let log = t::parse_chat_jsonl(format!("{header}\n{event}\n").as_bytes()).unwrap();
+    let hook = store.hook.clone();
+    let data_dir = store.data_dir.clone();
+    let made = store
+        .db
+        .execute_write(move |tx| {
+            import_new_chat(
+                tx,
+                hook.as_ref(),
+                log,
+                NewChatTarget {
+                    title: None,
+                    persona_id: None,
+                    character_id: None,
+                    channel: "scene".into(),
+                    source_owner: None,
+                },
+                &data_dir,
+            )
+        })
+        .await
+        .unwrap();
+    assert_eq!(made.created_people.len(), 2);
+    assert!(made.created_people.iter().all(|(_, id)| id != &existing.id));
+    assert!(made.warnings.iter().any(|warning| warning.contains("3 unavailable")));
+    assert!(made.warnings.iter().any(|warning| warning.contains("private game variables")));
+    let story = made.story_id.clone();
+    read(&store, {
+        let story = story.clone();
+        move |tx| {
+            let record = s::story(tx, &story)?;
+            assert!(!record.meta_json.contains("private current value"));
+            assert!(!record.meta_json.contains("must not import"));
+            assert!(crate::game::StoryGameMeta::of(&record.meta_json).is_some());
+            let now = crate::variables::compute(tx, &story, &[], None, None)?;
+            assert_eq!(now.state.get("unowned"), None);
+            assert_eq!(now.state.get("safe").map(|v| t::text(&v)), Some("public current value".into()));
+            Ok(())
+        }
+    })
+    .await;
+    let current = read(&store, move |tx| s::timeline(tx, &story, None, &[], 10)).await.events;
+    assert_eq!(current[0].body, "Hello");
+    assert_eq!(current[0].real_at_ms, 1714564800000);
+    assert_ne!(current[0].actor_id.as_deref(), Some(existing.id.as_str()));
+    let meta: Value = serde_json::from_str(&current[0].meta_json).unwrap();
+    assert!(meta["stage"]["cues"][0].get("background").is_none());
+    assert_eq!(meta["stage"]["cues"][0]["characters"], json!([]));
+    let unresolved = meta["tavernUnavailableRefs"]["0"].as_array().unwrap();
+    assert_eq!(unresolved.len(), 2);
+    let parts: Vec<String> = serde_json::from_value(unresolved[0]["referenceParts"].clone()).unwrap();
+    assert_eq!(parts.join(""), sha);
+    assert!(!current[0].meta_json.contains(&sha), "inert reference must not be indexed as an active blob");
+    let old = existing.id.clone();
+    assert_eq!(read(&store, move |tx| s::person(tx, &old)).await, existing);
+    let before = read(&store, |tx| Ok((s::list_people(tx, false)?.len(), s::list_stories(tx, false)?.len()))).await;
+    let log = t::parse_chat_jsonl(format!("{header}\n{event}\n").as_bytes()).unwrap();
+    let hook = store.hook.clone();
+    let data_dir = store.data_dir.clone();
+    assert!(store
+        .db
+        .execute_write(move |tx| import_new_chat(
+            tx,
+            hook.as_ref(),
+            log,
+            NewChatTarget {
+                title: None,
+                persona_id: None,
+                character_id: Some("not-a-person".into()),
+                channel: "scene".into(),
+                source_owner: None
+            },
+            &data_dir
+        ))
+        .await
+        .is_err());
+    assert_eq!(
+        read(&store, |tx| Ok((s::list_people(tx, false)?.len(), s::list_stories(tx, false)?.len()))).await,
+        before,
+        "explicit invalid target rolls back even newly created placeholders"
+    );
+}
+
+#[tokio::test]
+async fn archive_settings_regex_import_keeps_valid_sibling_and_original_data() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = StoryStore::open_file(dir.path()).unwrap();
+    let scripts = json!([{"findRegex":"hello","replaceString":"x".repeat(t::MAX_REPLACEMENT_BYTES + 1),"placement":[2]}, {"findRegex":"hello","replaceString":"world","placement":[2]}]);
+    let settings = json!({"extension_settings":{"regex":scripts}}).to_string();
+    let zip = dir.path().join("settings.zip");
+    zip_at(&zip, &[("settings.json", settings.as_bytes())]);
+    let got = blocking(&store, move |st| {
+        let preview = preview_archive(st, &zip)?;
+        import_archive_checked(st, &zip, &preview.fingerprint, vec![], &quiet)
+    })
+    .await
+    .unwrap();
+    assert_eq!(got.counts.regex_sets, 1);
+    assert!(got.counts.warnings.iter().any(|w| w.contains("replacement exceeds")));
+    let items = read(&store, |tx| s::library_list(tx, Some("regex"), false)).await;
+    assert_eq!(serde_json::from_str::<Value>(&items[0].raw_json).unwrap(), scripts);
+    assert_eq!(t::parse_regex_scripts(items[0].data_json.as_bytes()).unwrap().len(), 1);
 }

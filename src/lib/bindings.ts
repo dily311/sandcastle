@@ -363,7 +363,7 @@ export const commands = {
 	deviceLinkApproveSecretsUploadV1: (grantId: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("device_link_approve_secrets_upload_v1", { grantId }, options),
 	deviceLinkRejectSecretsGrantV1: (grantId: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("device_link_reject_secrets_grant_v1", { grantId }, options),
 	deviceLinkRejectSecretsUploadV1: (grantId: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("device_link_reject_secrets_upload_v1", { grantId }, options),
-	tavernImportChatJsonlV1: (input: TavernImportChatJsonlInputV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<TavernImportChatJsonlResultV1>("tavern_import_chat_jsonl_v1", { input }, options),
+	tavernImportChatJsonlV1: (input: TavernImportChatJsonlInputV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<TavernImportChatJsonlResultV1_Serialize>("tavern_import_chat_jsonl_v1", { input }, options),
 	tavernExportChatJsonlV1: (input: TavernExportChatJsonlInputV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<TavernExportResultV1>("tavern_export_chat_jsonl_v1", { input }, options),
 	slashListCommandsV1: (options?: InvokeOptions) => __TAURI_INVOKE<SlashCommandSpecV1[]>("slash_list_commands_v1", undefined, options),
 	slashExecuteV1: (input: SlashExecuteInputV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<SlashExecuteResultV1_Serialize>("slash_execute_v1", { input }, options),
@@ -6597,8 +6597,8 @@ export type TavernImportChatJsonlInputV1_Deserialize = {
 	payloadBase64: string,
 	storyId?: string | null,
 	title?: string | null,
-	personaId: string,
-	characterId: string,
+	personaId?: string | null,
+	characterId?: string | null,
 	channel?: string | null,
 };
 
@@ -6606,15 +6606,25 @@ export type TavernImportChatJsonlInputV1_Serialize = {
 	payloadBase64: string,
 	storyId: string | null,
 	title: string | null,
-	personaId: string,
-	characterId: string,
+	personaId: string | null,
+	characterId: string | null,
 	channel: string | null,
 };
 
-export type TavernImportChatJsonlResultV1 = {
+export type TavernImportChatJsonlResultV1 = TavernImportChatJsonlResultV1_Serialize | TavernImportChatJsonlResultV1_Deserialize;
+
+export type TavernImportChatJsonlResultV1_Deserialize = {
 	storyId: string,
 	importedEvents: number,
 	importedSwipes: number,
+	warnings?: string[],
+};
+
+export type TavernImportChatJsonlResultV1_Serialize = {
+	storyId: string,
+	importedEvents: number,
+	importedSwipes: number,
+	warnings: string[],
 };
 
 export type TavernImportConflictV1 = {

@@ -159,6 +159,8 @@ export const ko = {
 	"tavern.seePeople": "캐릭터 보기",
 	"tavern.seeStories": "대화 보기",
 	"tavern.whose": "누구의 대화인가요?",
+	"tavern.missingPersona": "누락된 페르소나 임시 생성",
+	"tavern.missingCharacter": "누락된 캐릭터 카드 임시 생성",
 	"tavern.whoseBody": "{file}에는 \"{user}\"와 \"{character}\"의 대화가 있습니다. 이 앱의 누구로 넣을지 골라 주세요.",
 	"tavern.character": "캐릭터",
 	"tavern.conflict": "같은 이름의 항목이 있습니다",

@@ -368,6 +368,28 @@ pub struct QuickReplySet {
 pub fn parse_quick_replies(b: &[u8]) -> Result<QuickReplySet> {
     Ok(serde_json::from_value(json(b)?)?)
 }
+/// A standalone imported set keeps unsupported rules in its original metadata, just like a card.
+/// The strict parser remains the only validator for edits, previews and executable rules.
+pub fn parse_regex_scripts_import(b: &[u8]) -> Result<Imported<Vec<RegexScript>>> {
+    let mut raw = json(b)?;
+    let original_regex = if raw.get("regex_scripts").is_some() || raw.get("regexScripts").is_some()
+    {
+        take_embedded(&mut raw)
+    } else {
+        Some(raw)
+    };
+    let mut warnings = vec![];
+    let value = original_regex
+        .as_ref()
+        .map(|raw| import_rules(raw, &mut warnings))
+        .unwrap_or_default();
+    Ok(Imported {
+        value,
+        original_regex,
+        warnings,
+    })
+}
+
 pub fn parse_regex_scripts(b: &[u8]) -> Result<Vec<RegexScript>> {
     let mut v = json(b)?;
     if v.get("regex_scripts").is_some() || v.get("regexScripts").is_some() {

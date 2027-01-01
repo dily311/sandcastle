@@ -123,7 +123,11 @@ pub fn decode(bytes: Vec<u8>, name: &str, scope: (&str, Option<String>)) -> s::R
                 ("preset", json(preset)?)
             }
             t::Kind::Lorebook => ("lorebook", json(t::parse_lorebook(bytes).map_err(parse_error)?)?),
-            t::Kind::Regex => ("regex", json(t::parse_regex_scripts(bytes).map_err(parse_error)?)?),
+            t::Kind::Regex => {
+                let imported = t::parse_regex_scripts_import(bytes).map_err(parse_error)?;
+                out.warnings = imported.warnings;
+                ("regex", json(imported.value)?)
+            }
             t::Kind::QuickReply => ("quick_reply", json(t::parse_quick_replies(bytes).map_err(parse_error)?)?),
             t::Kind::Character => return Err(s::INVALID),
         };
@@ -308,6 +312,110 @@ pub struct ImportedChat {
     pub story_id: String,
     pub events: u32,
     pub swipes: u32,
+    pub warnings: Vec<String>,
+    /// Fresh placeholders created in the same transaction as the chat, never an existing identity.
+    pub created_people: Vec<(String, String)>,
+}
+
+/// Missing selections are explicit placeholders. Existing selected IDs must still resolve and have
+/// the requested kind. This helper never accepts a story ID or appends to an existing chat.
+pub struct NewChatTarget {
+    pub title: Option<String>,
+    pub persona_id: Option<String>,
+    pub character_id: Option<String>,
+    pub channel: String,
+    pub source_owner: Option<String>,
+}
+
+// Keep source references inert, even when a label is a 64-hex token recognized by blob indexing.
+fn reference_parts(value: &str) -> Vec<String> {
+    let mut chunks = vec![];
+    let mut part = String::new();
+    for (i, ch) in value.chars().take(512).enumerate() {
+        if i.is_multiple_of(32) && !part.is_empty() {
+            chunks.push(std::mem::take(&mut part));
+        }
+        part.push(ch);
+    }
+    if !part.is_empty() {
+        chunks.push(part);
+    }
+    chunks
+}
+
+fn character_source(log: &t::TavernChatLog, owner: Option<&str>) -> String {
+    let header = log.header.character_name.trim();
+    if !header.is_empty() && header != "Character" {
+        return header.to_owned();
+    }
+    log.messages
+        .iter()
+        .find(|m| !m.is_user && !m.is_system && !m.name.trim().is_empty())
+        .map(|m| m.name.trim().to_owned())
+        .or_else(|| owner.filter(|name| !name.trim().is_empty()).map(str::to_owned))
+        .unwrap_or_else(|| "Unknown character".into())
+}
+
+fn new_chat_person(
+    tx: &Tx<'_>,
+    selected: Option<String>,
+    kind: &str,
+    source: &str,
+    owner: Option<&str>,
+    made: &mut Vec<(String, String)>,
+) -> s::Result<String> {
+    if let Some(id) = selected {
+        let person = s::person(tx, &id)?;
+        if person.kind != kind {
+            return Err(s::INVALID);
+        }
+        return Ok(id);
+    }
+    let label: String = source.chars().take(96).collect();
+    let missing = if kind == "character" { "missing card" } else { "missing persona" };
+    let person = s::create_person(
+        tx,
+        s::CreatePersonInput {
+            id: None,
+            kind: kind.into(),
+            name: format!("{label} ({missing})"),
+            // The descriptive card has not been supplied. Never invent a character's personality.
+            card_json: None,
+            meta_json: Some(json(serde_json::json!({"tavernImportPlaceholder": {
+                "kind": kind, "sourceNameParts": reference_parts(source), "sourceNameTruncated": source.chars().count() > 512, "sourceOwnerParts": owner.map(reference_parts),
+            }}))?),
+        },
+    )?;
+    made.push((kind.into(), person.id.clone()));
+    Ok(person.id)
+}
+
+pub fn import_new_chat(tx: &Tx<'_>, hook: &dyn s::EventMutationHook, log: t::TavernChatLog, target: NewChatTarget, data_dir: &Path) -> s::Result<ImportedChat> {
+    let mut made = vec![];
+    let user = chat_user(&log);
+    let character = character_source(&log, target.source_owner.as_deref());
+    let persona_id = new_chat_person(tx, target.persona_id, "persona", &user, None, &mut made)?;
+    let character_id = new_chat_person(tx, target.character_id, "character", &character, target.source_owner.as_deref(), &mut made)?;
+    let mut result = import_chat_with_assets(
+        tx,
+        hook,
+        log,
+        ChatTarget {
+            story_id: None,
+            title: target.title,
+            persona_id,
+            character_id,
+            channel: target.channel,
+        },
+        Some(data_dir),
+    )?;
+    for (kind, _) in &made {
+        let source = if kind == "character" { &character } else { &user };
+        let name: String = source.chars().take(96).collect();
+        result.warnings.push(format!("{name}: missing {kind}; imported with a new marked placeholder."));
+    }
+    result.created_people = made;
+    Ok(result)
 }
 
 const MAX_RAW_HEADER: usize = 64 * 1024;
@@ -321,33 +429,108 @@ type Fields = serde_json::Map<String, Value>;
 fn within(fields: &Fields, most: usize) -> bool {
     !fields.is_empty() && serde_json::to_string(fields).is_ok_and(|text| text.len() <= most)
 }
-fn may_show(tx: &Tx<'_>, story: &str, channel: &str, sha: &str) -> bool {
-    tx.query_row("SELECT 1 FROM sync_blobs WHERE sha256=?", [sha], |_| Ok(())).is_ok()
-        && s::authorize_blob_read(tx, sha, Some(story), Some(channel), None).is_ok()
+struct ImportAssets<'a, 'tx> {
+    tx: &'a Tx<'tx>,
+    story: &'a str,
+    channel: &'a str,
+    data_dir: Option<&'a Path>,
+    people: &'a [String],
+}
+fn may_show(assets: &ImportAssets<'_, '_>, sha: &str) -> bool {
+    let Ok(bytes) = assets
+        .tx
+        .query_row("SELECT byte_len FROM sync_blobs WHERE sha256=?", [sha], |r| r.get::<_, i64>(0))
+    else {
+        return false;
+    };
+    s::authorize_blob_read(assets.tx, sha, Some(assets.story), Some(assets.channel), None).is_ok()
+        && assets
+            .data_dir
+            .is_none_or(|dir| u64::try_from(bytes).ok().is_some_and(|expected| blobs::stored_len(dir, sha) == Some(expected)))
 }
 
-/// The game of a file that came from somewhere else. It may say what is played, and never who saw
-/// what: pictures this story may not show are left out, and an owner nobody knows is who is played.
-fn game_from(tx: &Tx<'_>, story: &str, persona: &str, header: &Value) -> Option<Value> {
-    let mut game = header["sandcastle"]["game"].clone();
-    crate::game::validate(&game).ok()?;
-    if let Some(all) = game["backgrounds"].as_object_mut() {
-        all.retain(|_, image| image["blobSha256"].as_str().is_some_and(|sha| may_show(tx, story, "scene", sha)));
-    }
-    for var in game["variables"].as_array_mut().into_iter().flatten() {
-        let owner = var["ownerPersonId"].as_str();
-        if var["visibility"] == "private" && owner.is_none_or(|id| s::person(tx, id).is_err()) {
-            var["ownerPersonId"] = persona.into();
+/// A missing external reference is retained only as inert pieces, not as a blob/person binding.
+fn unavailable_reference(kind: &str, reference: &str, label: &str, position: Option<u32>, context: Option<&str>) -> Value {
+    serde_json::json!({"kind":kind,"referenceParts":reference_parts(reference),"labelParts":reference_parts(label),"textOffset":position,"contextParts":context.map(reference_parts)})
+}
+
+fn keep_unavailable(refs: Vec<Value>, budget: &mut usize, unavailable_count: &mut usize, retained_count: &mut usize) -> Vec<Value> {
+    *unavailable_count += refs.len();
+    let mut kept = vec![];
+    for reference in refs {
+        // The metadata budget includes JSON punctuation and the containing collection.
+        let cost = reference.to_string().len().saturating_add(8);
+        if cost <= *budget {
+            *budget -= cost;
+            *retained_count += 1;
+            kept.push(reference);
         }
+    }
+    kept
+}
+
+/// Pictures this story cannot show and private variables without an explicitly mapped owner stay
+/// inactive. A missing private owner must never become a different person or a public value.
+fn game_from(
+    assets: &ImportAssets<'_, '_>,
+    header: &Value,
+    unavailable: &mut Vec<Value>,
+    inactive_private: &mut HashSet<String>,
+    invalid_game: &mut bool,
+) -> Option<Value> {
+    let mut game = header["sandcastle"]["game"].clone();
+    if game.is_null() {
+        return None;
+    }
+    if crate::game::validate(&game).is_err() {
+        // An invalid game may contain private definitions we cannot reliably interpret. Do not
+        // promote their current values to unrelated public variables.
+        *invalid_game = true;
+        return None;
+    }
+    if let Some(vars) = game.get_mut("variables").and_then(Value::as_array_mut) {
+        vars.retain(|var| {
+            if var["visibility"] != "private" {
+                return true;
+            }
+            let owner = var["ownerPersonId"].as_str();
+            if owner.is_some_and(|id| assets.people.iter().any(|person| person == id)) {
+                return true;
+            }
+            if let Some(key) = var["key"].as_str().filter(|key| t::valid_key(key)) {
+                inactive_private.insert(key.to_owned());
+                // Keep only owner/key provenance: a private initial or current value must not be
+                // copied into public story metadata when its owner cannot be resolved.
+                unavailable.push(unavailable_reference("game-private-owner", owner.unwrap_or_default(), key, None, None));
+            }
+            false
+        });
+    }
+    if let Some(all) = game.get_mut("backgrounds").and_then(Value::as_object_mut) {
+        all.retain(|place, image| {
+            let Some(sha) = image["blobSha256"].as_str() else { return false };
+            if may_show(assets, sha) {
+                true
+            } else {
+                unavailable.push(unavailable_reference(
+                    "game-background",
+                    sha,
+                    image["label"].as_str().unwrap_or_default(),
+                    None,
+                    Some(place),
+                ));
+                false
+            }
+        });
     }
     Some(game)
 }
 /// The last values of a file become the values after its last message, without anyone having seen
 /// how they came about.
-fn set_values(tx: &Tx<'_>, story: &str, header: &Value) -> s::Result<()> {
+fn set_values(tx: &Tx<'_>, story: &str, header: &Value, inactive_private: &HashSet<String>) -> s::Result<()> {
     let known = header["variables"].as_object().into_iter().flatten();
     let values: Vec<_> = known
-        .filter(|(key, value)| t::valid_key(key) && (value.is_string() || value.is_number() || value.is_boolean()))
+        .filter(|(key, value)| !inactive_private.contains(*key) && t::valid_key(key) && (value.is_string() || value.is_number() || value.is_boolean()))
         .take(t::MAX_VARIABLES)
         .map(|(key, value)| (key.clone(), value.clone()))
         .collect();
@@ -358,7 +541,7 @@ fn set_values(tx: &Tx<'_>, story: &str, header: &Value) -> s::Result<()> {
     Ok(())
 }
 /// What one swipe brought along: its staging, if it was made for these very words, and the rest.
-fn extra_from(tx: &Tx<'_>, story: &str, channel: &str, swipe: u32, body: &str, mut extra: Fields) -> (Option<Value>, Option<Value>) {
+fn extra_from(assets: &ImportAssets<'_, '_>, swipe: u32, body: &str, mut extra: Fields, unavailable: &mut Vec<Value>) -> (Option<Value>, Option<Value>) {
     let own = extra.remove(OWN_EXTRA).unwrap_or_default();
     let stage = crate::game::StageDirection::parse(own["stage"].clone())
         .ok()
@@ -366,15 +549,49 @@ fn extra_from(tx: &Tx<'_>, story: &str, channel: &str, swipe: u32, body: &str, m
         .and_then(|mut stage| {
             stage.swipe = swipe;
             for cue in &mut stage.cues {
-                cue.background = cue.background.take().filter(|i| may_show(tx, story, channel, &i.blob_sha256));
-                cue.cg = cue.cg.take().filter(|i| may_show(tx, story, channel, &i.blob_sha256));
+                let mut filter = |kind: &str, image: crate::game::ImageRef| {
+                    if may_show(assets, &image.blob_sha256) {
+                        Some(image)
+                    } else {
+                        unavailable.push(unavailable_reference(kind, &image.blob_sha256, &image.label, Some(cue.text_offset), None));
+                        None
+                    }
+                };
+                cue.background = cue.background.take().and_then(|image| filter("stage-background", image));
+                cue.cg = cue.cg.take().and_then(|image| filter("stage-cg", image));
+                if let Some(people) = cue.characters.as_mut() {
+                    people.retain(|person| {
+                        if assets.people.contains(&person.person_id) {
+                            true
+                        } else {
+                            unavailable.push(unavailable_reference(
+                                "stage-character",
+                                &person.person_id,
+                                &person.name,
+                                Some(cue.text_offset),
+                                Some(&person.expression),
+                            ));
+                            false
+                        }
+                    });
+                }
             }
             serde_json::to_value(stage).ok()
         });
     (stage, within(&extra, MAX_RAW_EXTRA).then(|| extra.into()))
 }
 
+#[cfg(test)]
 pub fn import_chat(tx: &Tx<'_>, hook: &dyn s::EventMutationHook, log: t::TavernChatLog, target: ChatTarget) -> s::Result<ImportedChat> {
+    import_chat_with_assets(tx, hook, log, target, None)
+}
+fn import_chat_with_assets(
+    tx: &Tx<'_>,
+    hook: &dyn s::EventMutationHook,
+    log: t::TavernChatLog,
+    target: ChatTarget,
+    data_dir: Option<&Path>,
+) -> s::Result<ImportedChat> {
     let ChatTarget {
         story_id,
         title,
@@ -414,16 +631,42 @@ pub fn import_chat(tx: &Tx<'_>, hook: &dyn s::EventMutationHook, log: t::TavernC
     if s::is_private_channel(&channel) && s::active_persona(tx, &story_id)?.as_deref() != Some(persona_id.as_str()) {
         return Err(s::INVALID);
     }
+    let mut unavailable_count = 0usize;
+    let mut retained_count = 0usize;
+    let mut inactive_private = HashSet::new();
+    let mut invalid_game = false;
     if created {
         let header = &log.header.chat_metadata;
         let mut rest = header.as_object().cloned().unwrap_or_default();
         rest.retain(|key, _| !OWN_HEADER.contains(&key.as_str()));
         let mut meta = Fields::new();
-        if within(&rest, MAX_RAW_HEADER) {
+        let mut header_budget = MAX_RAW_HEADER;
+        if within(&rest, header_budget) {
+            header_budget = header_budget.saturating_sub(
+                rest.iter()
+                    .map(|(key, value)| key.len().saturating_add(value.to_string().len()).saturating_add(8))
+                    .sum(),
+            );
             meta.insert("tavernRaw".into(), rest.into());
         }
-        if let Some(game) = game_from(tx, &story_id, &persona_id, header) {
+        let assets = ImportAssets {
+            tx,
+            story: &story_id,
+            channel: "scene",
+            data_dir,
+            people: &audience,
+        };
+        let mut unavailable = vec![];
+        if let Some(game) = game_from(&assets, header, &mut unavailable, &mut inactive_private, &mut invalid_game) {
             meta.insert("game".into(), game);
+        }
+        let kept = keep_unavailable(unavailable, &mut header_budget, &mut unavailable_count, &mut retained_count);
+        if !kept.is_empty() {
+            meta.insert("tavernUnavailableRefs".into(), Value::Array(kept));
+        }
+        let names = serde_json::json!({"userParts":reference_parts(&log.header.user_name),"characterParts":reference_parts(&log.header.character_name)});
+        if names.to_string().len() <= header_budget {
+            meta.insert("tavernSourceNames".into(), names);
         }
         if !meta.is_empty() {
             tx.execute("UPDATE story SET meta_json=? WHERE id=?", (Value::Object(meta).to_string(), &story_id))?;
@@ -433,6 +676,8 @@ pub fn import_chat(tx: &Tx<'_>, hook: &dyn s::EventMutationHook, log: t::TavernC
         story_id,
         events: 0,
         swipes: 0,
+        warnings: vec![],
+        created_people: vec![],
     };
     for mut msg in log.messages {
         msg.extras.resize(msg.swipes.len().max(1), Fields::new());
@@ -493,9 +738,26 @@ pub fn import_chat(tx: &Tx<'_>, hook: &dyn s::EventMutationHook, log: t::TavernC
         let now = s::winner(tx, &out.story_id, event.seq)?;
         let mut meta: Value = serde_json::from_str(&now.meta_json).map_err(|_| s::INVALID)?;
         let mut left = MAX_RAW_EXTRAS;
+        if !msg.name.trim().is_empty() {
+            let source = serde_json::json!(reference_parts(&msg.name));
+            left = left.saturating_sub(source.to_string().len());
+            meta["tavernSourceNameParts"] = source;
+        }
+        let assets = ImportAssets {
+            tx,
+            story: &out.story_id,
+            channel: &channel,
+            data_dir,
+            people: &audience,
+        };
         for (index, i) in kept {
             let body = msg.swipes.get(i).unwrap_or(&msg.mes);
-            let (stage, raw) = extra_from(tx, &out.story_id, &channel, index, body, std::mem::take(&mut msg.extras[i]));
+            let mut unavailable = vec![];
+            let (stage, raw) = extra_from(&assets, index, body, std::mem::take(&mut msg.extras[i]), &mut unavailable);
+            let preserved = keep_unavailable(unavailable, &mut left, &mut unavailable_count, &mut retained_count);
+            if !preserved.is_empty() {
+                meta["tavernUnavailableRefs"][index.to_string()] = Value::Array(preserved);
+            }
             let raw = raw.filter(|raw| {
                 let size = raw.to_string().len();
                 let fits = size <= left;
@@ -515,8 +777,23 @@ pub fn import_chat(tx: &Tx<'_>, hook: &dyn s::EventMutationHook, log: t::TavernC
             s::mutate_event(tx, hook, &out.story_id, event.seq, s::EventMutation::EditMeta(meta))?;
         }
     }
-    if created && channel == "scene" {
-        set_values(tx, &out.story_id, &log.header.chat_metadata)?;
+    if unavailable_count > 0 {
+        out.warnings.push(format!(
+            "{unavailable_count} unavailable asset or person references were left inactive; {retained_count} original references retained as inert metadata."
+        ));
+    }
+    if !inactive_private.is_empty() {
+        out.warnings.push(format!(
+            "{} private game variables had no mapped owner; their values were not imported or made public. Keep the original file to recover them.",
+            inactive_private.len()
+        ));
+    }
+    if invalid_game {
+        out.warnings
+            .push("Invalid imported game metadata: its values were left inactive; the chat text was imported.".into());
+    }
+    if created && channel == "scene" && !invalid_game {
+        set_values(tx, &out.story_id, &log.header.chat_metadata, &inactive_private)?;
     }
     // A new story continues where the chat ended.
     let last = s::timeline(tx, &out.story_id, None, &[], 1)?.events.pop();
@@ -755,10 +1032,8 @@ fn scan_archive(archive: &mut Source, path: &Path) -> s::Result<Vec<TavernArchiv
         }
     }
     if let Some(entry) = &settings {
-        if let Ok(scripts) = archive.read(entry).and_then(|b| t::settings_regex(&b)) {
-            if !scripts.is_empty() {
-                rows.push(scan_row("settings:regex".into(), "regex", "SillyTavern".into()));
-            }
+        if let Ok(Some(_)) = archive.read(entry).and_then(|b| t::settings_regex_source(&b)) {
+            rows.push(scan_row("settings:regex".into(), "regex", "SillyTavern".into()));
         }
     }
     let mut fallbacks: Vec<_> = chat_users.difference(&names).cloned().collect();
@@ -771,12 +1046,29 @@ fn scan_archive(archive: &mut Source, path: &Path) -> s::Result<Vec<TavernArchiv
 
 fn collisions_for(tx: &Tx<'_>, mut rows: Vec<TavernArchiveCollisionV1>) -> s::Result<Vec<TavernArchiveCollisionV1>> {
     let mut known: HashMap<(String, String), Vec<TavernImportConflictV1>> = HashMap::new();
-    for p in s::list_people(tx, false)? {
-        known.entry((p.kind, p.name.clone())).or_default().push(TavernImportConflictV1 {
-            id: p.id,
-            name: p.name,
-            updated_at_ms: p.updated_at_ms.to_string(),
-        });
+    for person in s::list_people(tx, false)? {
+        let candidate = TavernImportConflictV1 {
+            id: person.id,
+            name: person.name.clone(),
+            updated_at_ms: person.updated_at_ms.to_string(),
+        };
+        // Source-labelled placeholders are deliberately not named like real people. Retain their
+        // original alias as an explicit fallback reuse option; never match it automatically.
+        if person.kind == "persona" {
+            let meta: Value = serde_json::from_str(&person.meta_json).unwrap_or_default();
+            let placeholder = &meta["tavernImportPlaceholder"];
+            let source = placeholder
+                .get("sourceNameParts")
+                .filter(|_| placeholder["kind"] == "persona" && placeholder["sourceNameTruncated"] == false)
+                .and_then(Value::as_array)
+                .and_then(|parts| parts.iter().map(Value::as_str).collect::<Option<Vec<_>>>())
+                .map(|pieces| pieces.concat())
+                .filter(|name| !name.trim().is_empty());
+            if let Some(source) = source {
+                known.entry(("persona_fallback".into(), source)).or_default().push(candidate.clone());
+            }
+        }
+        known.entry((person.kind, person.name)).or_default().push(candidate);
     }
     for i in s::library_list(tx, None, false)?
         .into_iter()
@@ -802,7 +1094,12 @@ fn collisions_for(tx: &Tx<'_>, mut rows: Vec<TavernArchiveCollisionV1>) -> s::Re
     for row in &mut rows {
         let kind = if row.kind == "persona_fallback" { "persona" } else { &row.kind };
         row.matches = known.get(&(kind.into(), row.name.clone())).cloned().unwrap_or_default();
+        if row.kind == "persona_fallback" {
+            row.matches
+                .extend(known.get(&("persona_fallback".into(), row.name.clone())).into_iter().flatten().cloned());
+        }
         row.matches.sort_by(|a, b| a.id.cmp(&b.id));
+        row.matches.dedup_by(|a, b| a.id == b.id);
     }
     rows.retain(|r| !r.matches.is_empty() || counts.get(&(r.kind.clone(), r.name.clone())).is_some_and(|n| *n > 1));
     Ok(rows)
@@ -1070,13 +1367,13 @@ impl FolderImport<'_> {
                 continue;
             }
             let mut owned = images.remove(entry.stem()).unwrap_or_default();
-            if self.decisions.is_some() && stems.get(entry.stem()) != Some(&1) && !owned.is_empty() {
+            if stems.get(entry.stem()) != Some(&1) && !owned.is_empty() {
                 self.warn(entry.stem(), &Domain("PERSON_NOT_FOUND"));
                 owned.clear();
             }
             let result = self.character(archive, &entry, owned);
             if let Some(id) = self.keep(entry.name(), result)? {
-                if self.decisions.is_none() || stems.get(entry.stem()) == Some(&1) {
+                if stems.get(entry.stem()) == Some(&1) {
                     ids.insert(entry.stem().to_owned(), id);
                 }
             }
@@ -1087,19 +1384,35 @@ impl FolderImport<'_> {
         }
 
         let mut personas = self.personas(archive, settings, personas_file, &avatars)?;
+        let mut missing_characters = HashMap::new();
         self.ticker.tick();
         for (owner, entry) in chats {
             if self.skip(&archive_key(&entry), entry.name()) {
                 self.ticker.tick();
                 continue;
             }
-            let result = match ids.get(&owner) {
-                Some(character) => self.chat(archive, &entry, character, &mut personas),
-                None => Err(Domain("PERSON_NOT_FOUND")),
-            };
+            let result = self.chat(
+                archive,
+                &entry,
+                &owner,
+                ids.get(&owner).map(String::as_str),
+                &mut personas,
+                &mut missing_characters,
+            );
             if let Some(chat) = self.keep(&format!("{owner}/{}", entry.name()), result)? {
                 self.out.counts.chats += 1;
-                self.out.created_story_ids.push(chat);
+                self.out.created_story_ids.push(chat.story_id);
+                for warning in chat.warnings {
+                    self.out.counts.warnings.push(format!("{owner}/{}: {warning}", entry.name()));
+                }
+                for (kind, id) in chat.created_people {
+                    if kind == "character" {
+                        self.out.counts.characters += 1;
+                    } else {
+                        self.out.counts.personas += 1;
+                    }
+                    self.out.created_person_ids.push(id);
+                }
             }
             self.ticker.tick();
         }
@@ -1159,16 +1472,19 @@ impl FolderImport<'_> {
             let result = archive
                 .read(entry)
                 .map_err(parse_error)
-                .and_then(|b| t::settings_regex(&b).map_err(parse_error));
-            let scripts = self.keep(entry.name(), result)?.unwrap_or_default();
-            if !scripts.is_empty() && !self.skip("settings:regex", "settings.json") {
+                .and_then(|b| t::settings_regex_source(&b).map_err(parse_error));
+            let scripts = self.keep(entry.name(), result)?.flatten();
+            if let Some(scripts) = scripts.filter(|_| !self.skip("settings:regex", "settings.json")) {
                 let decoded = decode(json(scripts)?.into_bytes(), "SillyTavern", ("global", None));
                 let result = decoded.and_then(|decoded| {
+                    let warnings = decoded.warnings.clone();
                     self.db
                         .block_on(commit_with_overwrite(self.store, decoded, vec![], self.overwrite("settings:regex")))
+                        .map(|made| (made, warnings))
                 });
-                if let Some((_, items)) = self.keep("settings.json", result)? {
+                if let Some(((_, items), warnings)) = self.keep("settings.json", result)? {
                     self.out.count_items(&items);
+                    self.out.counts.warnings.extend(warnings);
                 }
             }
         }
@@ -1191,9 +1507,16 @@ impl FolderImport<'_> {
                     .and_then(|bytes| stage_image(&self.store.data_dir, &bytes));
                 images.extend(self.keep(entry.name(), result)?.map(|blob| (ImageSlot::Avatar, blob)));
             }
-            let result = self.persona(&persona.name, &persona.description, images, self.overwrite(&key));
+            let missing_avatar = (images.is_empty() && !persona.avatar.trim().is_empty()).then_some(persona.avatar.as_str());
+            let result = self.persona(&persona.name, &persona.description, images, self.overwrite(&key), missing_avatar);
             let id = self.keep(&persona.name, result)?;
-            if self.decisions.is_some() && counts.get(&persona.name) != Some(&1) {
+            if id.is_some() && missing_avatar.is_some() {
+                self.out
+                    .counts
+                    .warnings
+                    .push(format!("{}: source avatar unavailable; persona imported without that image.", persona.name));
+            }
+            if counts.get(&persona.name) != Some(&1) {
                 ids.insert(persona.name, None);
             } else {
                 ids.entry(persona.name).or_insert(id);
@@ -1201,7 +1524,14 @@ impl FolderImport<'_> {
         }
         Ok(ids)
     }
-    fn persona(&mut self, name: &str, description: &str, images: Vec<(ImageSlot, Blob)>, overwrite: Option<TavernImportConflictV1>) -> s::Result<String> {
+    fn persona(
+        &mut self,
+        name: &str,
+        description: &str,
+        images: Vec<(ImageSlot, Blob)>,
+        overwrite: Option<TavernImportConflictV1>,
+        missing_avatar: Option<&str>,
+    ) -> s::Result<String> {
         let card = t::Card {
             name: name.into(),
             description: description.into(),
@@ -1214,7 +1544,13 @@ impl FolderImport<'_> {
                 kind: "persona".into(),
                 name: name.into(),
                 card_json: Some(json(card)?),
-                meta_json: None,
+                meta_json: if overwrite.is_none() {
+                    missing_avatar
+                        .map(|name| json(serde_json::json!({"tavernUnavailableAvatarParts": reference_parts(name)})))
+                        .transpose()?
+                } else {
+                    None
+                },
             }),
             items: vec![],
             greetings: 0,
@@ -1227,59 +1563,70 @@ impl FolderImport<'_> {
         self.out.created_person_ids.push(id.clone());
         Ok(id)
     }
-    fn chat(&mut self, archive: &mut Source, entry: &t::ArchiveEntry, character: &str, personas: &mut HashMap<String, Option<String>>) -> s::Result<String> {
+    fn chat(
+        &mut self,
+        archive: &mut Source,
+        entry: &t::ArchiveEntry,
+        owner: &str,
+        character: Option<&str>,
+        personas: &mut HashMap<String, Option<String>>,
+        missing_characters: &mut HashMap<(String, String), String>,
+    ) -> s::Result<ImportedChat> {
         let log = t::parse_chat_jsonl(&archive.read(entry).map_err(parse_error)?).map_err(parse_error)?;
         let name = chat_user(&log);
-        let persona_id = match personas.get(&name) {
-            Some(Some(id)) => id.clone(),
-            Some(None) => return Err(Domain("PERSON_NOT_FOUND")),
+        let missing_key = (owner.to_owned(), character_source(&log, Some(owner)));
+        let character_id = character.map(str::to_owned).or_else(|| missing_characters.get(&missing_key).cloned());
+        let known = personas.get(&name).cloned();
+        let mut share_placeholder = known.is_none();
+        let persona_id = match known {
+            Some(id) => id,
             None if self.decisions.is_some() => {
                 let key = fallback_key(&name);
                 if self.skip(&key, &name) {
-                    personas.insert(name, None);
-                    return Err(Domain("PERSON_NOT_FOUND"));
-                }
-                let id = if let Some(target) = self.decision(&key).filter(|d| d.action == TavernArchiveActionV1::Reuse).and_then(|d| d.target) {
-                    self.db.block_on(self.store.db.execute_read(move |tx| {
+                    // The user skipped this source record, not the chat. Do not reuse its identity.
+                    share_placeholder = false;
+                    personas.insert(name.clone(), None);
+                    None
+                } else if let Some(target) = self.decision(&key).filter(|d| d.action == TavernArchiveActionV1::Reuse).and_then(|d| d.target) {
+                    let id = self.db.block_on(self.store.db.execute_read(move |tx| {
                         let p = s::person(tx, &target.id)?;
                         if p.kind != "persona" || p.name != target.name || p.updated_at_ms.to_string() != target.updated_at_ms {
                             return Err(s::INVALID);
                         }
                         Ok(p.id)
-                    }))?
+                    }))?;
+                    personas.insert(name.clone(), Some(id.clone()));
+                    Some(id)
                 } else {
-                    self.persona(&name, "", vec![], None)?
-                };
-                personas.insert(name, Some(id.clone()));
-                id
-            }
-            None => {
-                // Reuse a persona already in the app before making one for this chat.
-                let wanted = name.clone();
-                let found = self.db.block_on(self.store.db.execute_read(move |tx| {
-                    Ok(s::list_people(tx, false)?
-                        .into_iter()
-                        .find(|p| p.kind == "persona" && p.name == wanted)
-                        .map(|p| p.id))
-                }))?;
-                match found {
-                    Some(id) => id,
-                    None => self.persona(&name, "", vec![], None)?,
+                    None
                 }
             }
+            // Never guess an existing person from a matching display name. Only an explicit reuse
+            // decision or an unambiguous person imported from this archive can be used.
+            None => None,
         };
-        let target = ChatTarget {
-            story_id: None,
+        let target = NewChatTarget {
             title: Some(entry.stem().to_owned()),
             persona_id,
-            character_id: character.into(),
+            character_id,
+            source_owner: Some(owner.to_owned()),
             channel: "scene".into(),
         };
         let hook = self.store.hook.clone();
-        let chat = self
-            .db
-            .block_on(self.store.db.execute_write(move |tx| import_chat(tx, hook.as_ref(), log, target)))?;
-        Ok(chat.story_id)
+        let data_dir = self.store.data_dir.clone();
+        let chat = self.db.block_on(
+            self.store
+                .db
+                .execute_write(move |tx| import_new_chat(tx, hook.as_ref(), log, target, &data_dir)),
+        )?;
+        for (kind, id) in &chat.created_people {
+            if kind == "character" {
+                missing_characters.insert(missing_key.clone(), id.clone());
+            } else if share_placeholder {
+                personas.insert(name.clone(), Some(id.clone()));
+            }
+        }
+        Ok(chat)
     }
 }
 

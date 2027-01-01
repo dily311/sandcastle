@@ -161,6 +161,8 @@ export const en: Record<keyof typeof ko, string> = {
 	"tavern.seePeople": "See characters",
 	"tavern.seeStories": "See chats",
 	"tavern.whose": "Whose chat is it?",
+	"tavern.missingPersona": "Create missing-persona placeholder",
+	"tavern.missingCharacter": "Create missing-card placeholder",
 	"tavern.whoseBody": "{file} is a chat of \"{user}\" and \"{character}\". Choose who they are in this app.",
 	"tavern.character": "Character",
 	"tavern.conflict": "An item with this name already exists",

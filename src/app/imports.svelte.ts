@@ -20,7 +20,7 @@ export interface Asked {
 	user: string;
 	character: string;
 	duplicateCount: number;
-	answer: (who: { personaId: string; characterId: string } | null) => void;
+	answer: (who: { personaId: string | null; characterId: string | null } | null) => void;
 }
 export interface Conflict {
 	file: string;
@@ -86,7 +86,8 @@ export function createImports({ commands, events }: TaskTransport, reload: () =>
 		const who = await new Promise<Parameters<Asked["answer"]>[0]>(answer => (asked = { file: file.name, user: String(names.user_name ?? ""), character: String(names.character_name ?? ""), duplicateCount, answer }));
 		asked = null;
 		if (!who) return;
-		const { storyId } = await commands.tavernImportChatJsonlV1({ payloadBase64: await base64(file), title, ...who });
+		const { storyId, warnings } = await commands.tavernImportChatJsonlV1({ payloadBase64: await base64(file), title, ...who });
+		into.counts.warnings.push(...(warnings ?? []));
 		into.counts.chats += 1;
 		into.stories.push(storyId);
 	}
