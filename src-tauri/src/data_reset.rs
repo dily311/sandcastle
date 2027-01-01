@@ -232,7 +232,7 @@ fn owned_files(dir: &Path) -> io::Result<Vec<PathBuf>> {
     for entry in fs::read_dir(dir)? {
         let entry = entry?;
         let owned = entry.file_name().to_str().is_some_and(|name| {
-            matches!(name, "blobs" | "backups" | "logs" | "secrets" | "speech" | "sync-pieces")
+            matches!(name, "blobs" | "backups" | "logs" | "secrets" | "speech" | "sync-pieces" | "shimeji_assets")
                 || sync_core::backup::is_spool(name)
                 || ["story.db", "tasks.db"]
                     .iter()
@@ -240,6 +240,7 @@ fn owned_files(dir: &Path) -> io::Result<Vec<PathBuf>> {
                 || [
                     app_settings::FILE_NAME,
                     notify::SETTINGS_FILE_NAME,
+                    "shimeji_settings.json",
                     STATE_FILE,
                     CLIENTS_FILE,
                     ORPHANED_FILE,
@@ -308,6 +309,7 @@ mod tests {
             "tasks.db",
             "tasks.db-wal",
             notify::SETTINGS_FILE_NAME,
+            "shimeji_settings.json",
             "music_library.json",
             "music_library.json.tmp",
             "music_library.json.corrupt",

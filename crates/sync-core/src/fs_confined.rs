@@ -152,6 +152,13 @@ impl ExternalDir {
 }
 
 impl Directory {
+    /// Atomically replace one device-local file while pinning both parent directories.
+    /// Neither component may be a path or traverse a reparse point.
+    pub fn write_child_file(root: &Path, folder: &str, name: &str, bytes: &[u8]) -> Result<()> {
+        Self::open(root)?.child(folder)?.write(name, bytes, true)?;
+        Ok(())
+    }
+
     pub fn open_readonly_with_cause(path: &Path) -> ReadResult<Self> {
         Ok(Self(Dir::root_readonly(path)?))
     }

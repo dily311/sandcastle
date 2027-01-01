@@ -1,5 +1,7 @@
 <script lang="ts">
 	import { installAndroidBridge } from "./androidBridge";
+	import { ask } from "$/ui/asking.svelte";
+	import { platformOf } from "./music";
 	import { onMount, untrack } from "svelte";
 	import type { TaskTransport } from "$/lib/ipc/transport";
 	import { t } from "$/i18n/index.svelte";
@@ -30,6 +32,20 @@
 		app.setRoom(storyId, channel);
 		app.openPanel("phone");
 	}
+	async function openEnvelope(live: () => boolean) {
+		const rooms = await app.commands.shimejiEnvelopeOpenV1();
+		if (!live() || !rooms.length) return;
+		let room = rooms[0];
+		if (rooms.length > 1) {
+			const choices = rooms.map(({ storyId }, i) => (i + 1) + " · " + (app.story(storyId ?? "")?.title ?? t("shimeji.open")));
+			const choice = await ask({ kind: "choose", title: t("shimeji.open"), choices });
+			if (!choice || !live()) return;
+			room = rooms[choices.indexOf(choice)];
+			const current = await app.commands.shimejiEnvelopeOpenV1();
+			if (!live() || !current.some(r => r.storyId === room.storyId && r.channel === room.channel)) return;
+		}
+		if (room.storyId && room.channel && app.story(room.storyId)) openTarget(room.storyId, room.channel);
+	}
 	onMount(watchBurst);
 	onMount(() => {
 		registerAmbiguousResyncHandler(() => app.resyncRemote());
@@ -53,7 +69,12 @@
 		};
 		window.addEventListener("sc-notify-open", pressed);
 		pressed();
-		const listening = transport.onOpen?.(({ storyId, channel }) => void (storyId && openTarget(storyId, channel)));
+		const listening = transport.onOpen?.(({ storyId, channel }) => {
+			if (storyId) openTarget(storyId, channel);
+			else if (channel === "shimeji:open" && !transport.remote && platformOf() === "windows") {
+				void openEnvelope(() => !disposed).catch(error => showError(t("shimeji.title"), error));
+			}
+		});
 		return () => {
 			disposed = true;
 			registerAmbiguousResyncHandler(null);
@@ -64,7 +85,12 @@
 		};
 	});
 	$effect(() => {
-		if (ready) untrack(() => void app.load());
+		if (ready) untrack(() => {
+			void app.load();
+			if (!transport.remote && transport.window && platformOf() === "windows" && phase?.phase === "ready") {
+				void app.commands.shimejiSettingsGetV1().catch(error => showError(t("shimeji.title"), error));
+			}
+		});
 	});
 	// Notifications stay quiet about the story on screen.
 	$effect(() => {

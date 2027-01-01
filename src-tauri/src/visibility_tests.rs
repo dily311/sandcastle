@@ -8,6 +8,63 @@ use crate::{
     variables::{self, VisibilityScope},
 };
 
+#[cfg(windows)]
+#[tokio::test]
+async fn shimeji_only_keeps_authorized_unread_deliveries() {
+    use crate::shimeji::inbox::{unread, Inbox};
+    let dir = tempfile::tempdir().unwrap();
+    let store = seeded(dir.path()).await;
+    store
+        .db
+        .execute_write(|tx| {
+            let channel = dm("y");
+            let room = s::upsert_thread(
+                tx,
+                s::ThreadInput {
+                    id: None,
+                    story_id: "s".into(),
+                    channel: channel.clone(),
+                    kind: "dm".into(),
+                    title: "dm".into(),
+                    participants: ids(&["a", "y"]),
+                    muted: false,
+                },
+            )?;
+            let seq = say(tx, &channel, "y", &["a", "y"], "private", None)?;
+            let mut bound = crate::notify::bind(tx, "s", &channel, &ids(&["a", "y"]))?.unwrap();
+            let e = s::winner(tx, "s", seq)?;
+            bound.delivery = Some((e.uid, seq, "y".into()));
+            let input = crate::notify::NotifyInput {
+                bound: Some(bound.clone()),
+                open: ipc::NotifyOpenPayloadV1 {
+                    story_id: Some("s".into()),
+                    channel: Some(channel.clone()),
+                },
+                ..Default::default()
+            };
+            let mut inbox = Inbox::default();
+            inbox.receive(&input);
+            inbox.select(Some("m".into()));
+            inbox.receive(&input);
+            assert!(inbox.rooms.is_empty());
+            inbox.select(Some("y".into()));
+            inbox.receive(&input);
+            inbox.receive(&input);
+            assert_eq!(inbox.rooms.len(), 1);
+            assert!(unread(tx, &channel, &bound)?);
+            assert!(unread(tx, &channel, &bound)?);
+            s::mark_thread_read(tx, "s", &room.input.id.unwrap(), "a", Some(seq))?;
+            assert!(!unread(tx, &channel, &bound)?);
+            persona(tx, "b")?;
+            assert!(!unread(tx, &channel, &bound).unwrap_or(false));
+            inbox.select(None);
+            assert!(inbox.rooms.is_empty());
+            Ok(())
+        })
+        .await
+        .unwrap();
+}
+
 /// Persona A plays the story. B is another persona. Yuna and Minji are characters.
 async fn seeded(dir: &std::path::Path) -> StoryStore {
     let store = StoryStore::open_file(dir).unwrap();

@@ -67,6 +67,8 @@ struct FocusState {
 }
 
 pub struct NotifyService {
+    #[cfg(windows)]
+    pub(crate) inbox: std::sync::Mutex<crate::shimeji::inbox::Inbox>,
     settings_path: PathBuf,
     settings: RwLock<NotifySettingsV1>,
     focus: RwLock<FocusState>,
@@ -77,6 +79,8 @@ impl NotifyService {
         let settings_path = data_dir.join(SETTINGS_FILE_NAME);
         let loaded = load_settings_from_disk(&settings_path).unwrap_or_default();
         Self {
+            #[cfg(windows)]
+            inbox: Default::default(),
             settings_path,
             settings: RwLock::new(loaded),
             focus: RwLock::new(FocusState::default()),
@@ -344,7 +348,7 @@ pub fn allowed(cfg: &NotifySettingsV1, now_min: u32, bypass_quiet: bool) -> bool
     cfg.enabled && (bypass_quiet || !in_quiet_hours(&cfg.quiet_hours, now_min))
 }
 
-fn now_minutes() -> u32 {
+pub(crate) fn now_minutes() -> u32 {
     let t = chrono::Local::now();
     t.hour() * 60 + t.minute()
 }
@@ -533,6 +537,7 @@ pub struct Bound {
     pub persona: Option<String>,
     pub epoch: i64,
     pub generation: i64,
+    pub(crate) delivery: Option<(String, i64, String)>,
 }
 
 /// Reads who may see a room's words now. None when the person as played now may not.
@@ -546,6 +551,7 @@ pub(crate) fn bind(tx: &story_core::StoryTransaction<'_>, story_id: &str, channe
         persona,
         epoch: story_core::current_visibility_epoch(tx)?,
         generation: story_core::current_restore_generation(tx)?,
+        delivery: None,
     }))
 }
 
@@ -680,10 +686,24 @@ pub async fn tell(service: &NotifyService, mgr: &TaskManager, store: Option<&Sto
         _ => return None,
     };
 
-    if !allowed(&cfg, now_minutes(), false) || is_muted(store, &input.open).await {
+    // Remember only non-disguised deliveries. The live gate also runs after quiet
+    // hours and unlock, so a pending delivery never requires a second OS toast.
+    let permitted = allowed(&cfg, now_minutes(), false);
+    #[cfg(windows)]
+    let watching = input.character_context && !cfg.disguise_mode && service.inbox.lock().unwrap_or_else(|e| e.into_inner()).character.is_some();
+    #[cfg(not(windows))]
+    let watching = false;
+    if (!permitted && !watching) || is_muted(store, &input.open).await {
         return None;
     }
     let shown = resolve_notification(&cfg, &input);
+    #[cfg(windows)]
+    if watching && !shown.disguised {
+        service.inbox.lock().unwrap_or_else(|e| e.into_inner()).receive(&input);
+    }
+    if !permitted {
+        return None;
+    }
     Some(Told {
         id: notification_id(&shown, &input.open),
         shown,
@@ -719,29 +739,34 @@ async fn load_event_preview_by_uid(store: Option<&StoryStore>, event_uid: &str) 
         .db
         .execute_read(move |tx| {
             let row = tx.query_row(
-                "SELECT e.story_id, p.name, e.body, e.channel,
+                "SELECT e.story_id, p.name, e.body, e.channel, e.seq, e.actor_id,
                         (SELECT json_group_array(person_id) FROM event_audience a WHERE a.story_id=e.story_id AND a.seq=e.seq)
                  FROM event e
                  LEFT JOIN person p ON p.id = e.actor_id
                  WHERE e.uid = ?1 AND e.deleted = 0 AND e.purged = 0
                  ORDER BY e.rev DESC
                  LIMIT 1",
-                [uid],
+                [&uid],
                 |r| {
                     Ok((
                         r.get::<_, String>(0)?,
                         r.get::<_, Option<String>>(1)?,
                         r.get::<_, Option<String>>(2)?,
                         r.get::<_, String>(3)?,
-                        r.get::<_, String>(4)?,
+                        r.get::<_, i64>(4)?,
+                        r.get::<_, Option<String>>(5)?,
+                        r.get::<_, String>(6)?,
                     ))
                 },
             );
-            let Ok((story, name, body, channel, audience)) = row else {
+            let Ok((story, name, body, channel, seq, actor, audience)) = row else {
                 return Ok(Some((None, None, None, None, None)));
             };
             let audience: Vec<String> = serde_json::from_str(&audience).unwrap_or_default();
-            Ok(bind(tx, &story, &channel, &audience)?.map(|bound| (Some(story), name, body, Some(channel), Some(bound))))
+            Ok(bind(tx, &story, &channel, &audience)?.map(|mut bound| {
+                bound.delivery = actor.map(|actor| (uid, seq, actor));
+                (Some(story), name, body, Some(channel), Some(bound))
+            }))
         })
         .await
         .ok()
@@ -760,7 +785,7 @@ async fn load_scheduled_event_preview(store: Option<&StoryStore>, scheduled_even
                 return Ok(Some((None, None, None, None, None)));
             };
             let row = tx.query_row(
-                "SELECT p.name, e.body, e.channel,
+                "SELECT p.name, e.body, e.channel, e.uid, e.actor_id,
                         (SELECT json_group_array(person_id) FROM event_audience a WHERE a.story_id=e.story_id AND a.seq=e.seq)
                  FROM event e
                  LEFT JOIN person p ON p.id = e.actor_id
@@ -774,14 +799,19 @@ async fn load_scheduled_event_preview(store: Option<&StoryStore>, scheduled_even
                         r.get::<_, Option<String>>(1)?,
                         r.get::<_, String>(2)?,
                         r.get::<_, String>(3)?,
+                        r.get::<_, Option<String>>(4)?,
+                        r.get::<_, String>(5)?,
                     ))
                 },
             );
-            let Ok((name, body, channel, audience)) = row else {
+            let Ok((name, body, channel, uid, actor, audience)) = row else {
                 return Ok(Some((Some(sid), None, None, None, None)));
             };
             let audience: Vec<String> = serde_json::from_str(&audience).unwrap_or_default();
-            Ok(bind(tx, &sid, &channel, &audience)?.map(|bound| (Some(sid.clone()), name, body, Some(channel), Some(bound))))
+            Ok(bind(tx, &sid, &channel, &audience)?.map(|mut bound| {
+                bound.delivery = actor.map(|actor| (uid, seq, actor));
+                (Some(sid.clone()), name, body, Some(channel), Some(bound))
+            }))
         })
         .await
         .ok()

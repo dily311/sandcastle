@@ -1,0 +1,135 @@
+use serde::{Deserialize, Serialize};
+use specta::Type;
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(tag = "source", rename_all = "camelCase", rename_all_fields = "camelCase")]
+pub enum ShimejiAssetRefV1 {
+    BlobRef { sha256: String },
+    ManagedFile { sha256: String, ext: String },
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct ShimejiFrameV1 {
+    pub asset: ShimejiAssetRefV1,
+    pub duration_ms: Option<u32>,
+}
+
+/// A single GIF/WebP plays its own frames. Sequences consist solely of PNGs.
+#[derive(Clone, Debug, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct ShimejiSlotV1 {
+    pub frames: Vec<ShimejiFrameV1>,
+    pub fps: u8,
+    pub loop_mode: bool,
+    pub foot_anchor_x: f64,
+    pub foot_anchor_y: f64,
+}
+impl Default for ShimejiSlotV1 {
+    fn default() -> Self {
+        Self {
+            frames: vec![],
+            fps: 12,
+            loop_mode: true,
+            foot_anchor_x: 0.5,
+            foot_anchor_y: 1.0,
+        }
+    }
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct ShimejiSpritesV1 {
+    pub still: Option<ShimejiAssetRefV1>,
+    pub walk: ShimejiSlotV1,
+    pub sit: ShimejiSlotV1,
+    pub sleep: ShimejiSlotV1,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct ShimejiPlacementV1 {
+    pub monitor_key: String,
+    pub rel_x: f64,
+    pub rel_y: f64,
+}
+impl Default for ShimejiPlacementV1 {
+    fn default() -> Self {
+        Self {
+            monitor_key: String::new(),
+            rel_x: 1.0,
+            rel_y: 1.0,
+        }
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct ShimejiSettingsV1 {
+    pub enabled: bool,
+    pub character_id: String,
+    pub sprites: ShimejiSpritesV1,
+    pub placement: ShimejiPlacementV1,
+    pub scale: f64,
+    pub always_on_top: bool,
+    pub click_through: bool,
+    pub reduced_motion: bool,
+}
+
+impl Default for ShimejiSettingsV1 {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            character_id: String::new(),
+            sprites: Default::default(),
+            placement: Default::default(),
+            scale: 1.0,
+            always_on_top: true,
+            click_through: false,
+            reduced_motion: false,
+        }
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct ShimejiImportAssetInputV1 {
+    pub ext: String,
+    pub data_b64: String,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct ShimejiAssetInfoV1 {
+    pub asset: ShimejiAssetRefV1,
+    pub decoded_bytes: u32,
+    pub frames: u32,
+    pub mime_type: String,
+    pub data_b64: String,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct ShimejiWidgetViewV1 {
+    pub sprites: ShimejiSpritesV1,
+    pub scale: f64,
+    pub reduced_motion: bool,
+    pub has_envelope: bool,
+    pub hidden: bool,
+    pub language: String,
+    pub revision: u32,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, Type)]
+#[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
+pub enum ShimejiWidgetActionV1 {
+    Step { delta: f64 },
+    DragStart,
+    DragMove,
+    Drop,
+    SetScale { scale: f64 },
+    SetClickThrough,
+    HideTemporarily,
+    Disable,
+    ClickEnvelope,
+}

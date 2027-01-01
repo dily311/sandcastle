@@ -33,6 +33,8 @@ mod previews;
 mod script_runtime;
 #[cfg(test)]
 mod scripts_tests;
+#[cfg(windows)]
+mod shimeji;
 #[cfg(feature = "phase0-fault-inject")]
 mod soak_driver;
 mod story_assistant;
@@ -206,8 +208,19 @@ pub fn run() {
             responder.respond(response);
         });
     });
-    let builder = builder.invoke_handler(specta.invoke_handler()).setup(move |app| {
+    let invoke = specta.invoke_handler();
+    let builder = builder.invoke_handler(move |request| {
+        let label = request.message.webview().label().to_owned();
+        if !ipc::shimeji_commands::allowed(&label, request.message.command()) {
+            request.resolver.reject("WINDOW_FORBIDDEN");
+            return true;
+        }
+        invoke(request)
+    });
+    let builder = builder.setup(move |app| {
         specta.mount_events(app);
+        #[cfg(windows)]
+        app.manage(shimeji::Service::default());
         // Never return Err for recoverable initialization failures: Tauri 2.13 panics on setup Err.
         let data_dir = match resolve_runtime_data_dir(app) {
             Ok(dir) => dir,

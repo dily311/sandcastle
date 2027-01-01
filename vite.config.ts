@@ -10,6 +10,7 @@ export default defineConfig({
 	plugins: [svelte(), svelteTesting()],
 	build: {
 		cssCodeSplit: true,
+		rolldownOptions: { input: { main: "index.html", shimeji: "shimeji.html" } },
 	},
 	test: {
 		environment: "jsdom",

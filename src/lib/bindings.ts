@@ -99,6 +99,17 @@ export const commands = {
 	backupExportV1: (input: BackupExportInputV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<BackupExportResultV1_Serialize>("backup_export_v1", { input }, options),
 	backupInspectV1: (input: BackupInspectInputV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<BackupManifestV1_Serialize>("backup_inspect_v1", { input }, options),
 	backupRestoreV1: (input: BackupRestoreInputV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<BackupRestoreResultV1_Serialize>("backup_restore_v1", { input }, options),
+	/**  Only main may resolve the envelope to actual rooms, including after a choice. */
+	shimejiEnvelopeOpenV1: (options?: InvokeOptions) => __TAURI_INVOKE<NotifyOpenPayloadV1_Serialize[]>("shimeji_envelope_open_v1", undefined, options),
+	shimejiSettingsGetV1: (options?: InvokeOptions) => __TAURI_INVOKE<ShimejiSettingsV1_Serialize>("shimeji_settings_get_v1", undefined, options),
+	shimejiSettingsSetV1: (next: ShimejiSettingsV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<ShimejiSettingsV1_Serialize>("shimeji_settings_set_v1", { next }, options),
+	shimejiImportAssetV1: (input: ShimejiImportAssetInputV1, options?: InvokeOptions) => __TAURI_INVOKE<ShimejiAssetInfoV1>("shimeji_import_asset_v1", { input }, options),
+	shimejiInspectBlobV1: (sha256: string, options?: InvokeOptions) => __TAURI_INVOKE<ShimejiAssetInfoV1>("shimeji_inspect_blob_v1", { sha256 }, options),
+	shimejiRecoverControlsV1: (options?: InvokeOptions) => __TAURI_INVOKE<ShimejiSettingsV1_Serialize>("shimeji_recover_controls_v1", undefined, options),
+	shimejiBringToPrimaryV1: (options?: InvokeOptions) => __TAURI_INVOKE<ShimejiSettingsV1_Serialize>("shimeji_bring_to_primary_v1", undefined, options),
+	shimejiWidgetStateV1: (options?: InvokeOptions) => __TAURI_INVOKE<ShimejiWidgetViewV1_Serialize>("shimeji_widget_state_v1", undefined, options),
+	shimejiWidgetAssetV1: (assetId: ShimejiAssetRefV1, options?: InvokeOptions) => __TAURI_INVOKE<ShimejiAssetInfoV1>("shimeji_widget_asset_v1", { assetId }, options),
+	shimejiWidgetActionV1: (action: ShimejiWidgetActionV1, options?: InvokeOptions) => __TAURI_INVOKE<boolean>("shimeji_widget_action_v1", { action }, options),
 	notifyGetSettingsV1: (options?: InvokeOptions) => __TAURI_INVOKE<NotifySettingsV1_Serialize>("notify_get_settings_v1", undefined, options),
 	notifySetSettingsV1: (input: NotifySettingsV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<NotifySettingsV1_Serialize>("notify_set_settings_v1", { input }, options),
 	notifySetFocusV1: (input: NotifyFocusInputV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<null>("notify_set_focus_v1", { input }, options),
@@ -4445,6 +4456,124 @@ export type SharedBeliefProjectionV1 = {
 	topicKey: string,
 	value: string,
 	speakerIds: string[],
+};
+
+export type ShimejiAssetInfoV1 = {
+	asset: ShimejiAssetRefV1,
+	decodedBytes: number,
+	frames: number,
+	mimeType: string,
+	dataB64: string,
+};
+
+export type ShimejiAssetRefV1 = { source: "blobRef"; sha256: string } | { source: "managedFile"; sha256: string; ext: string };
+
+export type ShimejiFrameV1 = ShimejiFrameV1_Serialize | ShimejiFrameV1_Deserialize;
+
+export type ShimejiFrameV1_Deserialize = {
+	asset: ShimejiAssetRefV1,
+	durationMs?: number | null,
+};
+
+export type ShimejiFrameV1_Serialize = {
+	asset: ShimejiAssetRefV1,
+	durationMs: number | null,
+};
+
+export type ShimejiImportAssetInputV1 = {
+	ext: string,
+	dataB64: string,
+};
+
+export type ShimejiPlacementV1 = {
+	monitorKey: string,
+	relX: number | null,
+	relY: number | null,
+};
+
+export type ShimejiSettingsV1 = ShimejiSettingsV1_Serialize | ShimejiSettingsV1_Deserialize;
+
+export type ShimejiSettingsV1_Deserialize = {
+	enabled: boolean,
+	characterId: string,
+	sprites: ShimejiSpritesV1_Deserialize,
+	placement: ShimejiPlacementV1,
+	scale: number | null,
+	alwaysOnTop: boolean,
+	clickThrough: boolean,
+	reducedMotion: boolean,
+};
+
+export type ShimejiSettingsV1_Serialize = {
+	enabled: boolean,
+	characterId: string,
+	sprites: ShimejiSpritesV1_Serialize,
+	placement: ShimejiPlacementV1,
+	scale: number | null,
+	alwaysOnTop: boolean,
+	clickThrough: boolean,
+	reducedMotion: boolean,
+};
+
+/**  A single GIF/WebP plays its own frames. Sequences consist solely of PNGs. */
+export type ShimejiSlotV1 = ShimejiSlotV1_Serialize | ShimejiSlotV1_Deserialize;
+
+/**  A single GIF/WebP plays its own frames. Sequences consist solely of PNGs. */
+export type ShimejiSlotV1_Deserialize = {
+	frames: ShimejiFrameV1_Deserialize[],
+	fps: number,
+	loopMode: boolean,
+	footAnchorX: number | null,
+	footAnchorY: number | null,
+};
+
+/**  A single GIF/WebP plays its own frames. Sequences consist solely of PNGs. */
+export type ShimejiSlotV1_Serialize = {
+	frames: ShimejiFrameV1_Serialize[],
+	fps: number,
+	loopMode: boolean,
+	footAnchorX: number | null,
+	footAnchorY: number | null,
+};
+
+export type ShimejiSpritesV1 = ShimejiSpritesV1_Serialize | ShimejiSpritesV1_Deserialize;
+
+export type ShimejiSpritesV1_Deserialize = {
+	still?: ShimejiAssetRefV1 | null,
+	walk: ShimejiSlotV1_Deserialize,
+	sit: ShimejiSlotV1_Deserialize,
+	sleep: ShimejiSlotV1_Deserialize,
+};
+
+export type ShimejiSpritesV1_Serialize = {
+	still: ShimejiAssetRefV1 | null,
+	walk: ShimejiSlotV1_Serialize,
+	sit: ShimejiSlotV1_Serialize,
+	sleep: ShimejiSlotV1_Serialize,
+};
+
+export type ShimejiWidgetActionV1 = { kind: "step"; delta: number | null } | { kind: "dragStart" } | { kind: "dragMove" } | { kind: "drop" } | { kind: "setScale"; scale: number | null } | { kind: "setClickThrough" } | { kind: "hideTemporarily" } | { kind: "disable" } | { kind: "clickEnvelope" };
+
+export type ShimejiWidgetViewV1 = ShimejiWidgetViewV1_Serialize | ShimejiWidgetViewV1_Deserialize;
+
+export type ShimejiWidgetViewV1_Deserialize = {
+	sprites: ShimejiSpritesV1_Deserialize,
+	scale: number | null,
+	reducedMotion: boolean,
+	hasEnvelope: boolean,
+	hidden: boolean,
+	language: string,
+	revision: number,
+};
+
+export type ShimejiWidgetViewV1_Serialize = {
+	sprites: ShimejiSpritesV1_Serialize,
+	scale: number | null,
+	reducedMotion: boolean,
+	hasEnvelope: boolean,
+	hidden: boolean,
+	language: string,
+	revision: number,
 };
 
 export type ShortTermKindV1 = "intent" | "goal" | "rule" | "turn";
