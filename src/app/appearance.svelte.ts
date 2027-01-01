@@ -1,3 +1,4 @@
+import { untrack } from "svelte";
 import type { AppSettingsV1_Serialize as Settings, MessageLookV1_Serialize as MessageLook, MessageStyleV1 as MessageStyle, LibraryItemV1_Serialize as Item } from "$/lib/bindings";
 import { DEFAULT_THEME, THEMES, type Mode } from "$/lib/design/themes";
 import { ensureThemeLoaded, isThemeLoaded } from "$/lib/design/themes/load";
@@ -101,7 +102,8 @@ function paint() {
 }
 export function wearForStory(theme: string | null) {
 	story = theme;
-	paint();
+	// Painting reads reactive appearance state, but the route effect must track only the selected story theme.
+	untrack(paint);
 }
 export function applyAppearance(next: Appearance) {
 	current = { theme: next.theme, colorMode: next.colorMode, language: next.language, dateFormat: next.dateFormat ?? "", textLook: next.textLook, disguised: next.disguised, messages: next.messages, themePicture: next.themePicture, speech: next.speech, names: next.names };
