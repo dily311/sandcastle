@@ -3,7 +3,6 @@
 	import { t } from "$/i18n/index.svelte";
 	import { lorePattern, splitLoreKeys } from "$/lib/loreKeys";
 	import Button from "$/ui/Button.svelte";
-	import Dialog from "$/ui/Dialog.svelte";
 	import IconButton from "$/ui/IconButton.svelte";
 	import Switch from "$/ui/Switch.svelte";
 	import TextField from "$/ui/TextField.svelte";
@@ -13,6 +12,7 @@
 	/** The entries of one lorebook that hold `words`. */
 	let { book, words = "" }: { book: Item; words?: string } = $props();
 	const { library } = useApp();
+	const keyHelpId = $props.id();
 	const lore = $derived(loreOf(book));
 	const rows = $derived(lore.map((lore, index) => ({ lore, index })).filter(({ lore }) => [lore.name, lore.content, ...lore.keys].join("\n").toLocaleLowerCase().includes(words)));
 	const title = (lore: Lore) => lore.name || lore.keys[0] || t("lore.unnamed");
@@ -47,34 +47,41 @@
 	<h2>{book.name}<IconButton icon="plus" label={t("lore.add", { name: book.name })} onclick={() => edit(lore.length)} /></h2>
 	{#each rows as row (row.index)}
 		<article class:off={!row.lore.enabled}>
-			<div class="head"><b>{title(row.lore)}</b><IconButton icon="edit" label={t("side.edit", { name: title(row.lore) })} onclick={() => edit(row.index)} /><Switch label={t("side.use", { name: title(row.lore) })} checked={row.lore.enabled} onchange={enabled => put(row.index, { ...row.lore, enabled })} /></div>
-			<p>{row.lore.content}</p>
-			<small>{row.lore.constant ? t("lore.always") : row.lore.keys.join(", ") || t("lore.noKeys")}</small>
+			<div class="head">
+				<button type="button" class="toggle" aria-expanded={editing === row.index} onclick={() => editing === row.index ? (editing = null) : edit(row.index)}>
+					<span aria-hidden="true">{editing === row.index ? "▾" : "▸"}</span>
+					<b>{title(row.lore)}</b>
+					<small>{row.lore.constant ? t("lore.always") : row.lore.keys.join(", ") || t("lore.noKeys")}</small>
+				</button>
+				<Switch label={t("side.use", { name: title(row.lore) })} checked={row.lore.enabled} onchange={enabled => put(row.index, { ...row.lore, enabled })} />
+			</div>
+			{#if editing === row.index}{@render editor(row.index)}{/if}
 		</article>
 	{:else}
 		<p class="note">{t(lore.length ? "common.noMatch" : "lore.empty")}</p>
 	{/each}
+	{#if editing === lore.length}
+		<article>{@render editor(editing)}</article>
+	{/if}
 </section>
 
-{#if editing !== null}
-	{@const index = editing}
-	<Dialog title={t(index < lore.length ? "lore.edit" : "lore.new")} onclose={() => (editing = null)}>
+{#snippet editor(index: number)}
 		<form onsubmit={submit}>
 			<TextField label={t("lore.name")} bind:value={name} />
 			<div>
-				<TextField label={t("lore.keys")} placeholder={t("lore.keysPlaceholder")} aria-describedby="lore-key-help" bind:value={keys} />
-				<small id="lore-key-help" class="note">{t("lore.keysHelp")}</small>
+				<TextField label={t("lore.keys")} placeholder={t("lore.keysPlaceholder")} aria-describedby={keyHelpId} bind:value={keys} />
+				<small id={keyHelpId} class="note">{t("lore.keysHelp")}</small>
 				{#if invalid}<small role="status">{t("lore.checkPattern", { key: invalid })}</small>{/if}
 			</div>
 			<TextField label={t("lore.content")} rows={6} bind:value={content} />
 			<div class="always"><span aria-hidden="true">{t("lore.constant")}</span><Switch label={t("lore.constant")} checked={constant} onchange={value => (constant = value)} /></div>
 			<div class="actions">
+				<Button onclick={() => (editing = null)}>{t("common.cancel")}</Button>
 				<Button look="primary" type="submit" disabled={!content.trim()}>{t("common.save")}</Button>
 				{#if index < lore.length}<Button look="danger" onclick={() => (void put(index, null), (editing = null))}>{t("stories.deleteConfirm")}</Button>{/if}
 			</div>
 		</form>
-	</Dialog>
-{/if}
+{/snippet}
 
 <style>
 	section {
@@ -92,14 +99,13 @@
 		font: var(--text-caption);
 	}
 	article {
-		padding: var(--space-4) var(--space-8) var(--space-8) var(--space-12);
+		padding: var(--space-4) var(--space-8);
 		border-radius: var(--radius-control);
 		background-color: var(--color-card);
 		--color-input: var(--color-input-card);
 		font: var(--text-body);
 	}
-	.off > :not(.head),
-	.off b {
+	.off .toggle {
 		opacity: var(--opacity-off);
 	}
 	.head {
@@ -107,18 +113,32 @@
 		align-items: center;
 		gap: var(--space-4);
 	}
-	b {
+	.toggle {
 		flex: 1;
+		min-width: 0;
+		display: flex;
+		align-items: center;
+		gap: var(--space-8);
+		padding: var(--space-8) var(--space-4);
+		border: 0;
+		background: none;
+		color: inherit;
+		font: inherit;
+		text-align: start;
+		cursor: pointer;
+	}
+	.toggle small {
+		margin: 0;
 		overflow: hidden;
 		text-overflow: ellipsis;
 		white-space: nowrap;
 	}
-	article p {
-		display: -webkit-box;
+	b {
+		min-width: 0;
+		flex: auto;
 		overflow: hidden;
-		-webkit-box-orient: vertical;
-		-webkit-line-clamp: 4;
-		line-clamp: 4;
+		text-overflow: ellipsis;
+		white-space: nowrap;
 	}
 	small {
 		display: block;
@@ -127,6 +147,7 @@
 		font: var(--text-caption);
 	}
 	form {
+		padding: var(--space-8) var(--space-4);
 		display: flex;
 		flex-direction: column;
 		gap: var(--space-12);
