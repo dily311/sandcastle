@@ -171,7 +171,7 @@
 [data-theme='pixel-dungeon'] [data-art='nav'] > :nth-child(1) {
   inset: auto 0 0;
   height: 264px;
-  background: url('./nav.webp') 0 100% / 246px 264px no-repeat;
+  background: url('./nav.webp') 0 100% / 540px 264px no-repeat;
 }
 /* 제목 그림은 본문 기둥 안의 액자 */
 [data-theme='pixel-dungeon'] [data-region='chapter'] > [data-art='chapter'] {

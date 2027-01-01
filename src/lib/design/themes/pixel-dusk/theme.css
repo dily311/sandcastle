@@ -189,7 +189,7 @@
 [data-theme='pixel-dusk'] [data-art='nav'] > :nth-child(1) {
   inset: auto 0 0;
   height: 960px;
-  background: url('./nav.webp') 0 100% / 246px 960px no-repeat;
+  background: url('./nav.webp') 0 100% / 540px 960px no-repeat;
 }
 [data-theme='pixel-dusk'] [data-art='chapter'] > i {
   left: 50%;
