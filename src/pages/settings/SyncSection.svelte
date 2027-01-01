@@ -2,6 +2,8 @@
 	import type { LinkRemoteHostV1 as LanHost, SyncConflictActionV1 as Action, SyncMergeRecordV1_Serialize as Conflict, SyncOAuthStartResultV1 as Login, SyncStatusV1_Serialize as Status, SyncTargetKindV1 as Target } from "$/lib/bindings";
 	import { allowLocalNetwork } from "$/app/link.svelte";
 	import { useApp } from "$/app/state.svelte";
+	import { platformOf } from "$/app/music";
+	import { isRemoteCommands } from "$/lib/ipc/remoteTransport";
 	import { explain } from "$/i18n/errors";
 	import { language, t } from "$/i18n/index.svelte";
 	import Button from "$/ui/Button.svelte";
@@ -25,10 +27,24 @@
 	/** Picked, but not saved while what it needs is missing. */
 	let picked = $state<Target | null>(null);
 	const target = $derived(picked ?? status?.targetKind ?? "none");
-	const saved = $derived(status !== null && target === status.targetKind);
 	/** The Explorer copies a path in quotes. */
 	const path = $derived(folder.trim().replace(/^"(.*)"$/, "$1"));
 	const whole = $derived(/^([a-z]:[\\/]|\\\\|\/)/i.test(path));
+	const saved = $derived(status !== null && target === status.targetKind && (target !== "folder" || path === status.folderPath));
+	const canBrowse = platformOf() === "windows" && !isRemoteCommands(commands);
+	let browsing = $state(false);
+	async function browseFolder() {
+		if (browsing) return;
+		browsing = true;
+		try {
+			const selected = await commands.syncPickFolderV1();
+			if (selected !== null && target === "folder") folder = selected;
+		} catch (error) {
+			showError(t("error.load"), error);
+		} finally {
+			browsing = false;
+		}
+	}
 	let clientId = $state("");
 	let clientSecret = $state("");
 	let login = $state.raw<Login | null>(null);
@@ -124,10 +140,10 @@
 		locking = false;
 		switching = null;
 	}
-	/** A place is saved once it can be found: a folder with its path, a drive with its client. */
+	/** A folder requires an explicit save; other targets can be selected when ready. */
 	function pick(kind: Target) {
 		picked = kind;
-		if (kind === "none" || (kind === "folder" && whole) || (kind === "google_drive" && clientId.trim()) || (kind === "lan_peer" && status?.lanPeerId && status.lanTargetKey)) void configure(kind);
+		if (kind === "none" || (kind === "google_drive" && clientId.trim()) || (kind === "lan_peer" && status?.lanPeerId && status.lanTargetKey)) void configure(kind);
 	}
 	async function sync(allowInitializeRemote = false) {
 		asking = false;
@@ -168,7 +184,15 @@
 		<Group>
 			<Row label={t("sync.where")}><Select label={t("sync.where")} value={target} options={(["none", "folder", "google_drive", "lan_peer"] as const).map(value => ({ value, label: t(`sync.${value}`) }))} onchange={pick} /></Row>
 			{#if target === "folder"}
-				<div class="field"><TextField label={t("sync.folderPath")} placeholder={"D:\\Sync\\Sandcastle"} bind:value={folder} onchange={() => whole && configure("folder")} />{#if !whole}<p class={path ? "wrong" : undefined} role="status">{t(path ? "sync.folderWhole" : "sync.folderNeeded")}</p>{/if}<p>{t("sync.folderHelp")}</p></div>
+				<div class="field">
+					<TextField label={t("sync.folderPath")} placeholder={"D:\\Sync\\Sandcastle"} bind:value={folder} />
+					<div class="actions">
+						{#if canBrowse}<Button disabled={browsing} onclick={browseFolder}>{t("music.pickFolder")}</Button>{/if}
+						<Button disabled={!whole || saved || browsing} onclick={() => configure("folder")}>{t("common.save")}</Button>
+					</div>
+					{#if !whole}<p class={path ? "wrong" : undefined} role="status">{t(path ? "sync.folderWhole" : "sync.folderNeeded")}</p>{/if}
+					<p>{t("sync.folderHelp")}</p>
+				</div>
 			{:else if target === "google_drive"}
 				<div class="field">
 					{#if status.hasDriveToken}

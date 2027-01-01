@@ -132,7 +132,7 @@ export const ko = {
 	"status.history": "{name}의 변화",
 	"status.noHistory": "아직 바뀐 적이 없습니다.",
 	"error.SYNC_UNSAFE_PATH": "폴더를 열 수 없습니다. 이미 있는 폴더인지 확인해 주세요. 앱의 데이터 폴더와 바로가기 폴더는 쓸 수 없습니다.",
-	"sync.folderNeeded": "폴더 경로를 입력하면 저장됩니다.",
+	"sync.folderNeeded": "폴더를 선택하거나 경로를 입력한 뒤 저장하세요.",
 	"sync.folderWhole": "D:\\Sync처럼 드라이브부터 시작하는 전체 경로를 입력해 주세요.",
 	"notices.place": "알림 위치",
 	"notices.placeHelp": "저장 실패나 연결 완료처럼 앱 안에 뜨는 알림의 자리입니다.",

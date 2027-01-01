@@ -134,7 +134,7 @@ export const en: Record<keyof typeof ko, string> = {
 	"status.history": "Changes of {name}",
 	"status.noHistory": "It has not changed yet.",
 	"error.SYNC_UNSAFE_PATH": "The folder cannot be opened. Check that it exists. The data folder of the app and linked folders cannot be used.",
-	"sync.folderNeeded": "Saved once the path is there.",
+	"sync.folderNeeded": "Choose or enter a folder, then save.",
 	"sync.folderWhole": "Enter the whole path, starting with the drive, such as D:\\Sync.",
 	"notices.place": "Where messages appear",
 	"notices.placeHelp": "For what the app itself says, such as a failed save.",

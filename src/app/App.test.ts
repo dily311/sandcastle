@@ -3036,7 +3036,7 @@ describe("앱 뼈대", () => {
 			expect(await screen.findByRole("textbox", { name: "클라이언트 ID" })).toBeInTheDocument();
 			await fireEvent.change(where, { target: { value: "folder" } });
 			const path = await screen.findByRole("textbox", { name: "폴더 경로" });
-			expect(screen.getByText("폴더 경로를 입력하면 저장됩니다.")).toBeInTheDocument();
+			expect(screen.getByText("폴더를 선택하거나 경로를 입력한 뒤 저장하세요.")).toBeInTheDocument();
 			expect(screen.queryByRole("button", { name: /^암호/ })).toBeNull();
 			await fireEvent.input(path, { target: { value: "Sync" } });
 			await fireEvent.change(path);
@@ -3045,8 +3045,36 @@ describe("앱 뼈대", () => {
 			expect(screen.queryByRole("alert")).toBeNull();
 			await fireEvent.input(path, { target: { value: '"D:\\Sync"' } });
 			await fireEvent.change(path);
+			expect(configure).not.toHaveBeenCalled();
+			await fireEvent.click(screen.getByRole("button", { name: "저장" }));
 			await waitFor(() => expect(configure).toHaveBeenCalledWith(expect.objectContaining({ targetKind: "folder", folderPath: "D:\\Sync" })));
 			expect(await screen.findByRole("button", { name: /^암호/ })).toBeInTheDocument();
+		});
+
+		it("Windows 동기화 폴더 선택은 취소해도 그대로이며 저장 전에는 설정을 바꾸지 않는다", async () => {
+			const agent = vi.spyOn(navigator, "userAgent", "get").mockReturnValue("Windows");
+			try {
+				const status = { deviceId: "d", targetKind: "folder" as const, folderPath: "D:/Old", driveClientId: null, driveAccountHint: null, hasPassphrase: false, hasDriveToken: false, keyFingerprint: null, lastSyncAtMs: null, lastSyncStatus: "never", lastSyncError: null, localBlobCount: 0, unresolvedConflictCount: 0 };
+				const { transport } = await open("#/settings/sync", ({ commands }) => {
+					vi.spyOn(commands, "syncGetStatusV1").mockResolvedValue(status);
+				});
+				const configure = vi.spyOn(transport.commands, "syncConfigureV1").mockResolvedValue({ ...status, folderPath: "D:/New" });
+				const pick = vi.spyOn(transport.commands, "syncPickFolderV1").mockResolvedValueOnce(null).mockResolvedValueOnce("D:/New");
+				const field = await screen.findByRole("textbox", { name: "폴더 경로" });
+				const browse = screen.getByRole("button", { name: "폴더 선택" });
+				await fireEvent.click(browse);
+				await waitFor(() => expect(browse).toBeEnabled());
+				expect(field).toHaveValue("D:/Old");
+				expect(configure).not.toHaveBeenCalled();
+				await fireEvent.click(browse);
+				await waitFor(() => expect(field).toHaveValue("D:/New"));
+				expect(pick).toHaveBeenCalledTimes(2);
+				expect(configure).not.toHaveBeenCalled();
+				await fireEvent.click(screen.getByRole("button", { name: "저장" }));
+				await waitFor(() => expect(configure).toHaveBeenCalledWith(expect.objectContaining({ targetKind: "folder", folderPath: "D:/New" })));
+			} finally {
+				agent.mockRestore();
+			}
 		});
 
 		it("같은 Wi-Fi의 PC를 고르면 그 PC의 메일박스 키로 LAN 동기화 위치를 저장한다", async () => {

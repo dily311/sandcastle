@@ -79,6 +79,7 @@ macro_rules! link_commands {
             schedule_list_events_v1: Chat call(state, storyId, includeTerminal) None,
             schedule_cancel_event_v1: Chat call(state, eventId) None,
             sync_get_status_v1: Chat call(state) None,
+            sync_pick_folder_v1: LocalOnClient blocked() None,
             sync_configure_v1: HostOnly blocked(state, input) None,
             sync_start_v1: HostOnly blocked(state, input) None,
             sync_list_conflicts_v1: Manage call(state, input) None,

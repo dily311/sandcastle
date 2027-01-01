@@ -74,6 +74,7 @@ export const phase6Fixtures: Phase6Fixtures = JSON.parse(phase6Golden);
 type Phase6Commands = Pick<
 	typeof commands,
 	| "syncGetStatusV1"
+	| "syncPickFolderV1"
 	| "syncConfigureV1"
 	| "syncStartV1"
 	| "syncListConflictsV1"
@@ -350,6 +351,7 @@ export function createPhase6MockHandlers(
 	}
 
 	return {
+		syncPickFolderV1: async () => null,
 		syncGetStatusV1: async () => {
 			requireStoryReady();
 			return snapshotStatus();

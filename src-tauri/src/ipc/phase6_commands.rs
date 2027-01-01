@@ -19,6 +19,23 @@ fn wire<T: serde::de::DeserializeOwned>(value: serde_json::Value) -> Result<T, I
     serde_json::from_value(value).map_err(|_| invalid())
 }
 
+/// Select a local filesystem directory without modifying sync or music state.
+#[tauri::command]
+#[specta::specta]
+pub async fn sync_pick_folder_v1() -> Result<Option<String>, IpcErrorV1> {
+    #[cfg(windows)]
+    {
+        crate::music_picker_win::pick(true)
+            .await
+            .map(|mut paths| paths.pop())
+            .map_err(|_| error("SYNC_FOLDER_PICK_FAILED"))
+    }
+    #[cfg(not(windows))]
+    {
+        Err(error("SYNC_FOLDER_PICK_UNSUPPORTED"))
+    }
+}
+
 #[tauri::command]
 #[specta::specta]
 pub async fn sync_get_status_v1(state: State<'_, AppState>) -> Result<SyncStatusV1, IpcErrorV1> {
