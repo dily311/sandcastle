@@ -106,15 +106,57 @@ describe("음악 플레이어", () => {
 		expect(screen.queryByRole("button", { name: "음악 위젯 열기" })).toBeNull();
 		await fireEvent.contextMenu(trigger, { clientX: 100, clientY: 100 });
 		await fireEvent.click(await screen.findByRole("menuitem", { name: "음악 위젯 열기" }));
-		await waitFor(() => expect(opened).toHaveBeenCalledWith(true));
+		await waitFor(() => expect(opened).toHaveBeenCalledWith(true, expect.objectContaining({ status: "idle" })));
 		await fireEvent.keyDown(trigger, { key: "ContextMenu" });
 		await fireEvent.click(await screen.findByRole("menuitem", { name: "음악 위젯 닫기" }));
-		await waitFor(() => expect(opened).toHaveBeenLastCalledWith(false));
+		await waitFor(() => expect(opened).toHaveBeenLastCalledWith(false, null));
 		await fireEvent.click(trigger);
 		const player = await screen.findByRole("dialog", { name: "음악 플레이어" });
 		expect(within(player).queryByRole("button", { name: "음악 위젯 열기" })).toBeNull();
 		await fireEvent.contextMenu(within(player).getByText("재생 중인 곡 없음"), { clientX: 100, clientY: 100 });
 		expect(await screen.findByRole("menuitem", { name: "음악 위젯 열기" })).toBeInTheDocument();
+	});
+
+	it("이미 재생 중인 로컬 곡을 위젯 열기와 다시 열기에서 그대로 전달한다", async () => {
+		vi.spyOn(navigator, "userAgent", "get").mockReturnValue("Windows");
+		const transport: TaskTransport = createMockTransport();
+		transport.window = { framed: async () => true, maximized: async () => false, minimize: async () => {}, toggleMaximize: async () => {}, close: async () => {}, onResized: async () => () => {} };
+		const c = transport.commands;
+		const track = await c.musicTrackAddLocalV1("C:\\Synthetic\\one.mp3");
+		await c.musicTrackUpdateV1(track.id, "One", "Artist", "Album", []);
+		const other = await c.musicTrackAddLocalV1("C:\\Synthetic\\two.mp3");
+		await c.appSettingsSetV1({ music: { ...(await c.appSettingsGetV1()).music, fadeMs: 0 } });
+		await open("#/stories", transport);
+		await screen.findByRole("link", { name: "Bookstore Saturday" }, { timeout: 10000 });
+		const music = players[0];
+		await music.refresh();
+		await music.playTrack(track.id, [track.id, other.id]);
+		await waitFor(() => { expect(music.manualStatusKind).toBe("playing"); expect(lastPlayedMedia).not.toBeNull(); });
+		const media = lastPlayedMedia!;
+		Object.defineProperty(media, "duration", { value: 90, configurable: true });
+		media.currentTime = 23;
+		media.dispatchEvent(new Event("durationchange"));
+		media.dispatchEvent(new Event("timeupdate"));
+		const generation = music.switchGen;
+		const playCalls = vi.mocked(media.play).mock.calls.length;
+		const selectMenu = async (label: string) => {
+			await fireEvent.contextMenu(within(await status()).getByRole("button", { name: /음악 플레이어/ }));
+			await fireEvent.click(await screen.findByRole("menuitem", { name: label }));
+		};
+		await selectMenu("음악 위젯 열기");
+		await waitFor(async () => expect((await c.musicWidgetPollV1()).snapshot).toMatchObject({ title: "One", artist: "Artist · Album", status: "playing", position: 23, duration: 90, canPause: true, canSkip: true }));
+		expect(music.switchGen).toBe(generation);
+		expect(lastPlayedMedia).toBe(media);
+		expect(vi.mocked(media.play).mock.calls.length).toBe(playCalls);
+		await selectMenu("음악 위젯 닫기");
+		await waitFor(async () => expect((await c.musicWidgetPollV1()).snapshot).toBeNull());
+		music.pause();
+		await waitFor(() => expect(music.manualStatusKind).toBe("paused"));
+		await selectMenu("음악 위젯 열기");
+		await waitFor(async () => expect((await c.musicWidgetPollV1()).snapshot).toMatchObject({ title: "One", status: "paused", canPlay: true, position: 23, duration: 90 }));
+		expect(lastPlayedMedia).toBe(media);
+		expect(vi.mocked(media.play).mock.calls.length).toBe(playCalls);
+		expect(music.manualQueue.map(item => item.key)).toEqual([music.manualCurrent?.key, "track:" + other.id]);
 	});
 
 	it("플레이어 고정은 제목 우클릭으로 바꾸고 외부 클릭은 고정한 경우에만 무시한다", async () => {

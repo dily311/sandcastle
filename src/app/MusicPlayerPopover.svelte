@@ -3,6 +3,9 @@
 	import { t, type TextKey } from "$/i18n/index.svelte";
 	import SongActions from "./SongActions.svelte";
 	import AlbumArt from "$/ui/AlbumArt.svelte";
+	import MusicTitle from "$/ui/MusicTitle.svelte";
+	import MusicTransport from "$/ui/MusicTransport.svelte";
+	import MusicSeek from "$/ui/MusicSeek.svelte";
 	import Button from "$/ui/Button.svelte";
 	import Dialog from "$/ui/Dialog.svelte";
 	import Icon from "$/ui/Icon.svelte";
@@ -11,7 +14,7 @@
 	import Range from "$/ui/Range.svelte";
 	import SearchField from "$/ui/SearchField.svelte";
 	import Select from "$/ui/Select.svelte";
-	import { DEFAULT_MUSIC, formatDuration, ORDERS, platformOf } from "./music";
+	import { DEFAULT_MUSIC, ORDERS, platformOf } from "./music";
 	import { creditsOf, itemOf } from "./music.svelte";
 	import { musicWidgetMenuItems } from "./musicWidgetHost.svelte";
 	import { useApp } from "./state.svelte";
@@ -32,7 +35,6 @@
 	const repeatNext = { off: "all", all: "one", one: "off" } as const;
 	const repeatLabel = { off: "music.repeatOff", all: "music.repeatAll", one: "music.repeatOne" } as const;
 
-	let seeking = $state<number | null>(null);
 	const setMusic = (patch: Partial<typeof settings>) => app.change({ music: { ...settings, ...patch } });
 
 	async function allowYoutube() {
@@ -162,10 +164,7 @@
 		<div class="cover" role="presentation" oncontextmenu={e => onContext(e, track)}><AlbumArt of={music.pictureOf(current)} large /></div>
 	{/if}
 	<div class="body">
-	<div class="title" role="presentation" oncontextmenu={e => onContext(e, track)}>
-		<b title={current?.title}>{current?.title ?? t("music.nothing")}</b>
-		{#if current && creditsOf(current)}<span>{creditsOf(current)}</span>{/if}
-	</div>
+	<MusicTitle title={current?.title} credits={current ? creditsOf(current) : ""} oncontextmenu={e => onContext(e, track)} />
 
 	{#if music.manualStatusKind === "blocked_autoplay"}
 		<div class="notice" role="status"><p>{t("music.blocked")}</p><Button onclick={() => music.resume()}><Icon name="play" small />{t("music.play")}</Button></div>
@@ -195,34 +194,21 @@
 		</div>
 	{/if}
 
-	<div class="controls">
-		<IconButton icon="playlist" label={t("music.queue")} aria-expanded={listed} aria-haspopup={small ? "dialog" : undefined} onclick={toggleList} />
-		<IconButton icon="shuffle" label={t("music.shuffle")} aria-pressed={music.shuffle} onclick={() => (music.shuffle = !music.shuffle)} />
-		<IconButton icon="prevTrack" label={t("music.previous")} disabled={music.manualQueue.length < 2} onclick={() => music.previousManual()} />
-		<IconButton icon={playing ? "pause" : "play"} label={t(playing ? "music.pause" : "music.play")} disabled={!current && !rows.length} onclick={() => (current ? music.toggleManual() : play(rows[0]))} />
-		<IconButton icon="stop" label={t("music.stopPlayer")} disabled={!music.manualActive} onclick={() => music.stop()} />
-		<IconButton icon="nextTrack" label={t("music.next")} disabled={music.manualQueue.length < 2} onclick={() => music.nextManual()} />
-		<IconButton icon={music.repeat === "one" ? "repeatOne" : "repeat"} label={t(repeatLabel[music.repeat])} aria-pressed={music.repeat !== "off"} onclick={() => (music.repeat = repeatNext[music.repeat])} />
+	<MusicTransport {playing} canPlay={!!current || !!rows.length} canSkip={music.manualQueue.length >= 2} onplay={() => (current ? music.toggleManual() : play(rows[0]))} onprevious={() => music.previousManual()} onnext={() => music.nextManual()}>
+		{#snippet before()}
+			<IconButton icon="playlist" label={t("music.queue")} aria-expanded={listed} aria-haspopup={small ? "dialog" : undefined} onclick={toggleList} />
+			<IconButton icon="shuffle" label={t("music.shuffle")} aria-pressed={music.shuffle} onclick={() => (music.shuffle = !music.shuffle)} />
+		{/snippet}
+		{#snippet middle()}<IconButton icon="stop" label={t("music.stopPlayer")} disabled={!music.manualActive} onclick={() => music.stop()} />{/snippet}
+		{#snippet after()}
+			<IconButton icon={music.repeat === "one" ? "repeatOne" : "repeat"} label={t(repeatLabel[music.repeat])} aria-pressed={music.repeat !== "off"} onclick={() => (music.repeat = repeatNext[music.repeat])} />
 		<div class="volume">
 			<IconButton icon={settings.muted ? "mute" : "speaker"} label={t(settings.muted ? "music.unmute" : "music.mute")} aria-pressed={settings.muted} onclick={() => setMusic({ muted: !settings.muted })} />
 			<div class="slide"><Range label={t("music.volume")} value={settings.volume} max={100} onchange={volume => setMusic({ volume })} /></div>
 		</div>
-	</div>
-
-	<div class="seek">
-		<Range
-			label={t("music.seek")}
-			value={time}
-			max={Math.max(1, duration)}
-			disabled={!current || !duration}
-			oninput={at => (seeking = at)}
-			onchange={at => {
-				music.seek(at);
-				seeking = null;
-			}}
-		/>
-		<div class="times"><span>{formatDuration(seeking ?? time)}</span><span>{formatDuration(duration)}</span></div>
-	</div>
+		{/snippet}
+	</MusicTransport>
+	<MusicSeek {time} {duration} disabled={!current || !duration} onseek={at => music.seek(at)} />
 	</div>
 	</section>
 	{#if listed && !small}<section class="queue" aria-label={t("music.queue")}>{@render queue(false)}</section>{/if}
@@ -277,26 +263,6 @@
 		gap: var(--space-12);
 		padding: var(--space-16);
 	}
-	.title {
-		display: flex;
-		flex-direction: column;
-		gap: var(--space-4);
-		min-width: 0;
-	}
-	/* Two lines of a long name, and all of it under the pointer. */
-	.title > b {
-		display: -webkit-box;
-		overflow: hidden;
-		-webkit-box-orient: vertical;
-		-webkit-line-clamp: 2;
-		line-clamp: 2;
-		font: var(--text-song);
-		overflow-wrap: anywhere;
-	}
-	.title > span {
-		color: var(--color-text-soft);
-		font: var(--text-caption);
-	}
 	.notice {
 		display: flex;
 		flex-direction: column;
@@ -327,46 +293,9 @@
 		color: var(--color-accent-text);
 		font: var(--text-body-medium);
 	}
-	.seek {
-		display: flex;
-		flex-direction: column;
-		gap: var(--space-8);
-		padding: var(--space-8) 0 var(--space-4);
-	}
-	.times {
-		display: flex;
-		justify-content: space-between;
-		color: var(--color-text-soft);
-		font: var(--text-caption);
-		font-variant-numeric: tabular-nums;
-	}
-	/* Larger pictures than elsewhere, for these are what is pressed most here. */
-	.controls {
-		--size-icon: var(--size-icon-medium);
-		--size-icon-glyph: var(--size-icon-glyph-medium);
-		display: flex;
-		align-items: center;
-		justify-content: space-between;
-		margin: var(--space-4) calc(-1 * var(--space-6)) 0;
-	}
-	/* What is on shows it by a dot, and has no surface of its own. */
-	.controls :global(button:is([aria-pressed="true"], [aria-expanded="true"])),
 	.list > :global(button[aria-expanded="true"]) {
 		--press-selected: transparent;
 		--press-selected-ink: var(--color-text);
-	}
-	.controls :global(button) {
-		position: relative;
-	}
-	.controls :global(button:is([aria-pressed="true"], [aria-expanded="true"])::after) {
-		position: absolute;
-		bottom: 0;
-		left: calc(50% - var(--space-2));
-		width: var(--space-4);
-		height: var(--space-4);
-		border-radius: var(--radius-round);
-		background-color: var(--color-accent);
-		content: "";
 	}
 	.volume {
 		position: relative;
@@ -394,9 +323,6 @@
 	}
 	/* A finger does not hover, so there it has a line of its own. */
 	@media (hover: none) {
-		.controls {
-			flex-wrap: wrap;
-		}
 		.volume {
 			flex: 1 0 100%;
 			align-items: center;

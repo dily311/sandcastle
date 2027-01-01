@@ -1,5 +1,6 @@
 import type { AppState } from "./state.svelte";
 import { handleWidgetAction, snapshotOf } from "./musicWidget";
+import { createWidgetArt } from "./musicWidgetArt";
 import { platformOf } from "./music";
 import { showError } from "$/ui/notices.svelte";
 import { t } from "$/i18n/index.svelte";
@@ -26,6 +27,8 @@ export async function toggleMusicWidget(app: AppState) {
 	if (musicWidgetAvailable(app)) await hosts.get(app)?.toggle();
 }
 function createHost(app: AppState) {
+	const art = createWidgetArt(app);
+	const snapshot = () => snapshotOf(app.music, art.read());
 	let timer: ReturnType<typeof setInterval> | undefined;
 	let releaseKeepAlive: (() => void) | undefined;
 	let identity: string | null = null, active = false, busy = false, closing = false, exchanging = false, seq = 0;
@@ -43,6 +46,7 @@ function createHost(app: AppState) {
 	function clear() {
 		releaseKeepAlive?.();
 		releaseKeepAlive = undefined;
+		art.reset();
 		seq++;
 		active = false;
 		opened = false;
@@ -55,7 +59,7 @@ function createHost(app: AppState) {
 		clear();
 		if (!wasActive) return;
 		closing = true;
-		try { await app.commands.musicWidgetSetOpenV1(false); } catch { /* The main can no longer operate this view. */ }
+		try { await app.commands.musicWidgetSetOpenV1(false, null); } catch { /* The main can no longer operate this view. */ }
 		finally { closing = false; }
 	}
 	function changed(next: string | null) { return (active || busy) && identity !== next; }
@@ -66,7 +70,7 @@ function createHost(app: AppState) {
 		const round = seq;
 		exchanging = true;
 		try {
-			const result = await app.commands.musicWidgetExchangeV1(snapshotOf(app.music));
+			const result = await app.commands.musicWidgetExchangeV1(snapshot());
 			if (round !== seq || !active) return;
 			if (!result.open) return clear();
 			if (!current()) return void close();
@@ -84,18 +88,26 @@ function createHost(app: AppState) {
 		const round = ++seq;
 		busy = true;
 		try {
-			const made = await app.commands.musicWidgetSetOpenV1(true);
-			if (!made) return;
+			keepAlive();
+			// A cached picture can arrive before the window. Never delay opening for slow disk.
+			art.read();
+			if (art.pending) {
+				let timeout: ReturnType<typeof setTimeout> | undefined;
+				await Promise.race([art.pending, new Promise<void>(done => { timeout = setTimeout(done, 150); })]);
+				if (timeout !== undefined) clearTimeout(timeout);
+			}
+			if (round !== seq || !current()) { if (round === seq) clear(); return; }
+			const made = await app.commands.musicWidgetSetOpenV1(true, snapshot());
+			if (!made) { clear(); return; }
 			if (round !== seq || !current()) {
-				await app.commands.musicWidgetSetOpenV1(false);
+				await app.commands.musicWidgetSetOpenV1(false, null);
 				return;
 			}
 			active = true;
 			opened = true;
-			keepAlive();
 			void tick();
 			timer = setInterval(() => void tick(), 500);
-		} catch (error) { showError(t("music.widget"), error); }
+		} catch (error) { clear(); showError(t("music.widget"), error); }
 		finally { busy = false; }
 	}
 	return { toggle, close, changed };

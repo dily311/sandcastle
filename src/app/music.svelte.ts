@@ -389,7 +389,8 @@ export function createMusic(deps: MusicDeps) {
 			if (owns(gen)) fail((error as { code?: string })?.code === "MUSIC_NOT_FOUND" ? "file_missing" : "io_error", reason(error));
 			return releaseLocal(att);
 		}
-		if (!owns(gen) || current !== item) return releaseLocal(att);
+		// Tag reads may replace the metadata for the same track while issuing its token.
+		if (!owns(gen) || current?.key !== item.key) return releaseLocal(att);
 		wire(att);
 		own.src = musicStreamUrl(att.token, platform);
 		if (startAt > 0) own.currentTime = startAt;

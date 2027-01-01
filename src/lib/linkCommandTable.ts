@@ -93,7 +93,7 @@ export const linkCommandTable = {
 	backupInspectV1: { cmd: "backup_inspect_v1", args: ["input"], policy: "host_only" },
 	backupRestoreV1: { cmd: "backup_restore_v1", args: ["input"], policy: "host_only" },
 	shimejiEnvelopeOpenV1: { cmd: "shimeji_envelope_open_v1", args: ["slot", "characterId"], policy: "host_only" },
-	musicWidgetSetOpenV1: { cmd: "music_widget_set_open_v1", args: ["open"], policy: "host_only" },
+	musicWidgetSetOpenV1: { cmd: "music_widget_set_open_v1", args: ["open", "snapshot"], policy: "host_only" },
 	musicWidgetExchangeV1: { cmd: "music_widget_exchange_v1", args: ["snapshot"], policy: "host_only" },
 	musicWidgetPollV1: { cmd: "music_widget_poll_v1", args: [], policy: "host_only" },
 	musicWidgetActionV1: { cmd: "music_widget_action_v1", args: ["request"], policy: "host_only" },

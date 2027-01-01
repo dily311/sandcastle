@@ -5,7 +5,7 @@ import { tick } from "svelte";
 
 const { poll, action } = vi.hoisted(() => ({ poll: vi.fn(), action: vi.fn() }));
 vi.mock("$/lib/bindings", () => ({ commands: { musicWidgetPollV1: poll, musicWidgetActionV1: action } }));
-it("draws only metadata and disables its controls after the main heartbeat stops", async () => {
+it("draws shared album art and metadata and disables its controls after the main heartbeat stops", async () => {
 	vi.useFakeTimers();
 	poll.mockResolvedValueOnce({ snapshot: { epoch: "2", title: "Synthetic", artist: "Artist", status: "paused", position: 5, duration: 30, canPlay: true, canPause: false, canSkip: false, canSeek: true }, alwaysOnTop: false }).mockResolvedValue({ snapshot: null, alwaysOnTop: false });
 	action.mockResolvedValue(true);
@@ -14,6 +14,8 @@ it("draws only metadata and disables its controls after the main heartbeat stops
 		await tick();
 		await vi.advanceTimersByTimeAsync(0);
 		expect(screen.getByText("Synthetic")).toBeVisible();
+		expect(view.container.querySelector(".cover .art.large")).toBeInTheDocument();
+		expect(view.container.querySelector(".times")).toHaveTextContent("0:05");
 		const play = screen.getByRole("button", { name: "재생" });
 		expect(play).toBeEnabled();
 		expect(screen.getByRole("button", { name: "다음 곡" })).toBeDisabled();
@@ -39,7 +41,7 @@ it("widget open, pin and close actions are only available in its context menu an
 		await vi.advanceTimersByTimeAsync(0);
 		expect(screen.queryByRole("button", { name: "닫기" })).toBeNull();
 		expect(screen.queryByRole("button", { name: "항상 위에 고정" })).toBeNull();
-		expect(screen.getAllByRole("button").map(button => button.textContent?.trim())).toEqual(["이전 곡", "재생", "다음 곡"]);
+		expect(screen.getAllByRole("button").map(button => button.getAttribute("aria-label"))).toEqual(["이전 곡", "재생", "다음 곡"]);
 		await fireEvent.contextMenu(screen.getByText("Synthetic"), { clientX: 30, clientY: 24 });
 		const pin = await screen.findByRole("menuitem", { name: "항상 위에 고정" });
 		await fireEvent.click(pin);

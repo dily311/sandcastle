@@ -1,29 +1,47 @@
-/** Metadata only; no track IDs, filenames, paths, blob references or URLs cross this boundary. */
+/** User-selected local metadata only. Artwork is a bounded, rendered JPEG; never share paths, IDs, blob references, URLs or media. */
+import { THEMES } from "$/lib/design/themes";
+import { language } from "$/i18n/index.svelte";
+
 export interface Snapshot {
 	epoch: string; title: string; artist: string; status: "idle" | "playing" | "paused";
 	position: number; duration: number; canPlay: boolean; canPause: boolean; canSkip: boolean; canSeek: boolean;
+	art: string | null; theme: string; language: string;
 }
 export type Action = { kind: "play" } | { kind: "pause" } | { kind: "previous" } | { kind: "next" } | { kind: "close" } | { kind: "set_always_on_top"; enabled: boolean } | { kind: "seek"; seconds: number | null };
 export interface Request { epoch: string; action: Action }
 interface Player {
-	origin: string | null; current: { title: string; artist: string; source: { kind: string } } | null;
-	queue: readonly { source: { kind: string } }[]; statusKind: string; playing: boolean; buffering: boolean;
+	manualCurrent: { title: string; artist: string; album?: string; source: { kind: string } } | null;
+	manualQueue: readonly { source: { kind: string } }[]; manualStatusKind: string; manualPlaying: boolean;
 	currentTime: number; duration: number; switchGen: number;
-	pause(): unknown; resume(): unknown; previous(): unknown; next(): unknown; seek(seconds: number): unknown;
+	toggleManual(): unknown; previousManual(): unknown; nextManual(): unknown; seek(seconds: number): unknown;
 }
 const bounded = (n: number) => Number.isFinite(n) ? Math.max(0, Math.min(n, 86400)) : 0;
 const text = (s: string) => Array.from(s.replace(/[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/g, "")).slice(0, 120).join("");
-export function snapshotOf(player: Player): Snapshot {
+/** Never pass arbitrary theme CSS or a user-defined theme identifier into the detached window. */
+export function widgetTheme(value: string = ""): string {
+	return THEMES.some(one => value === one.id || (value === one.id + "-dark" && (one.modes as readonly string[]).includes("dark"))) ? value : value.endsWith("-dark") ? "butter-dark" : "butter";
+}
+export const WIDGET_ART_MAX = 128 * 1024;
+export const widgetArt = (s: string | null) => s && s.length <= WIDGET_ART_MAX && /^data:image\/jpeg;base64,[A-Za-z0-9+/]+={0,2}$/.test(s) ? s : null;
+export function snapshotOf(player: Player, art: string | null = null): Snapshot {
 	const epoch = String(player.switchGen);
-	const local = player.origin === "manual" && player.current?.source.kind === "local";
-	if (!local || !player.current) return { epoch, title: "", artist: "", status: "idle", position: 0, duration: 0, canPlay: false, canPause: false, canSkip: false, canSeek: false };
+	const theme = widgetTheme(typeof document === "undefined" ? "" : document.documentElement.dataset.theme);
+	const appearance = { theme, language: language() };
+	const item = player.manualCurrent;
+	const localQueue = player.manualQueue.length > 0 && player.manualQueue.every(x => x.source.kind === "local");
+	const local = item?.source.kind === "local";
+	if (!local || !item) {
+		const retained = !item && localQueue;
+		return { epoch, ...appearance, title: "", artist: "", art: null, status: "idle", position: 0, duration: 0, canPlay: retained, canPause: false, canSkip: retained && player.manualQueue.length > 1, canSeek: false };
+	}
 	const duration = bounded(player.duration);
-	const playing = player.playing || player.buffering;
-	const paused = player.statusKind === "paused";
+	const playing = player.manualPlaying;
+	const paused = player.manualStatusKind === "paused";
 	return {
-		epoch, title: text(player.current.title), artist: text(player.current.artist), status: playing ? "playing" : paused ? "paused" : "idle",
+		epoch, ...appearance, title: text(item.title), artist: text([item.artist, item.album].filter(Boolean).join(" · ")), art: widgetArt(art),
+		status: playing ? "playing" : paused ? "paused" : "idle",
 		position: Math.min(bounded(player.currentTime), duration), duration,
-		canPlay: paused && !playing, canPause: playing, canSkip: player.queue.length > 1 && player.queue.every(x => x.source.kind === "local"),
+		canPlay: !playing, canPause: playing, canSkip: localQueue && player.manualQueue.length > 1,
 		canSeek: duration > 0 && (playing || paused),
 	};
 }
@@ -33,10 +51,10 @@ export function handleWidgetAction(player: Player, request: Request): boolean {
 	if (request.epoch !== state.epoch) return false;
 	const action = request.action;
 	switch (action.kind) {
-		case "play": if (state.canPlay) { void player.resume(); return true; } break;
-		case "pause": if (state.canPause) { void player.pause(); return true; } break;
-		case "previous": if (state.canSkip) { void player.previous(); return true; } break;
-		case "next": if (state.canSkip) { void player.next(); return true; } break;
+		case "play": if (state.canPlay) { void player.toggleManual(); return true; } break;
+		case "pause": if (state.canPause) { void player.toggleManual(); return true; } break;
+		case "previous": if (state.canSkip) { void player.previousManual(); return true; } break;
+		case "next": if (state.canSkip) { void player.nextManual(); return true; } break;
 		case "seek": if (state.canSeek && typeof action.seconds === "number" && Number.isFinite(action.seconds) && action.seconds >= 0 && action.seconds <= state.duration) { player.seek(action.seconds); return true; } break;
 	}
 	return false;

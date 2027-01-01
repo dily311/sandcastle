@@ -96,7 +96,7 @@ macro_rules! link_commands {
             backup_inspect_v1: HostOnly blocked(state, input) None,
             backup_restore_v1: HostOnly blocked(state, input) None,
             shimeji_envelope_open_v1: HostOnly blocked(app, state, slot, characterId) None,
-            music_widget_set_open_v1: HostOnly blocked(app, state, open) None,
+            music_widget_set_open_v1: HostOnly blocked(app, state, open, snapshot) None,
             music_widget_exchange_v1: HostOnly blocked(app, snapshot) None,
             music_widget_poll_v1: HostOnly blocked(app) None,
             music_widget_action_v1: HostOnly blocked(app, request) None,
