@@ -20,7 +20,8 @@
 	import ListTools from "$/ui/ListTools.svelte";
 	import { byName } from "$/app/listing.svelte";
 	import { opened } from "$/ui/overlays";
-	import { assetsOf, chapterNotesOf } from "$/app/people";
+	import { assetsOf, chapterNotesOf, parse } from "$/app/people";
+	import { statusDisplaysOf } from "$/app/statusDisplays";
 	import { stickersOf } from "$/pages/story/rendered";
 	import Picture from "$/ui/Picture.svelte";
 
@@ -63,6 +64,7 @@
 			note(avatar, kind, p.name);
 			note(background, kind, t("pictures.background", { name: p.name }));
 			for (const e of expressions) note(e.blobSha256, kind, `${p.name} · ${e.label}`);
+			for (const d of statusDisplaysOf(p) ?? []) note(d.blobSha256 ?? null, kind, p.name);
 		}
 		for (const pack of app.library.all("sticker_pack")) {
 			owner = pack.id;
@@ -77,6 +79,7 @@
 			owner = s.id;
 			note(assetsOf(s).background, "stories", s.title);
 			for (const sha of Object.values(chapterNotesOf(s).banners)) note(sha, "stories", s.title);
+			for (const d of statusDisplaysOf(s) ?? []) note(d.blobSha256 ?? null, "stories", s.title);
 		}
 		return found;
 	});
@@ -157,6 +160,8 @@
 		const without = (own: string | null) => (own === sha ? null : own);
 		for (const person of app.people) {
 			const { avatar, background, expressions } = assetsOf(person);
+			const defaults = statusDisplaysOf(person);
+			if (defaults?.some(d => d.blobSha256 === sha)) await app.savePerson(person.id, { metaJson: JSON.stringify({ ...parse((app.person(person.id) ?? person).metaJson), statusDisplays: defaults.map(d => d.blobSha256 === sha ? { ...d, blobSha256: undefined } : d) }) });
 			if (![avatar, background, ...expressions.map(e => e.blobSha256)].includes(sha)) continue;
 			await app.dress(person.id, { avatar: without(avatar), background: without(background), expressions: expressions.filter(e => e.blobSha256 !== sha) });
 		}
@@ -174,6 +179,8 @@
 		for (const story of app.everyStory) {
 			if (assetsOf(story).background === sha) await app.setCover(story.id, null);
 			await forgetPicture(app, story, sha);
+			const displays = statusDisplaysOf(app.story(story.id) ?? story);
+			if (displays?.some(d => d.blobSha256 === sha)) await app.patchStoryMeta(story.id, { statusDisplays: displays.map(d => d.blobSha256 === sha ? { ...d, blobSha256: undefined } : d) });
 		}
 		await app.commands.blobDeleteV1(sha);
 	}

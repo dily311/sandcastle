@@ -1,10 +1,13 @@
 <script lang="ts">
 	import type { StoryRecordV1_Serialize as Story } from "$/lib/bindings";
 	import StatusButton from "./StatusButton.svelte";
+	import { untrack } from "svelte";
+	import type { ResolvedStatusDisplay } from "./statusDisplays";
 
 	/** The status button, floating over the story where it was dragged to. */
-	let { story }: { story: Story } = $props();
-	const KEY = "sandcastle.sticker";
+	let { story, display, index = 0 }: { story: Story; display?: ResolvedStatusDisplay; index?: number } = $props();
+	const KEY = untrack(() => display ? `sandcastle.sticker:${story.id}:${display.panelId}` : "sandcastle.sticker");
+	const initial = untrack(() => ({ x: index % 2 === 0 ? 1 : 0, y: Math.min(1, Math.floor(index / 2) * 0.15) }));
 	/** Less than this is a press. */
 	const SLOP = 6;
 	const STEP = 0.05;
@@ -12,9 +15,9 @@
 	function read() {
 		try {
 			const saved = JSON.parse(localStorage.getItem(KEY) ?? "{}");
-			return { x: within(saved?.x, 1), y: within(saved?.y, 0) };
+			return { x: within(saved?.x, initial.x), y: within(saved?.y, initial.y) };
 		} catch {
-			return { x: 1, y: 0 };
+			return initial;
 		}
 	}
 	/** Shares of the free room, so that it stays in sight in a window of any size. */
@@ -60,7 +63,7 @@
 
 <div class="area" bind:this={area}>
 	<!-- svelte-ignore a11y_no_static_element_interactions -->
-	<div class="sticker sc-edge" data-region="popover" style:left="{at.x * 100}%" style:top="{at.y * 100}%" style:translate="{at.x * -100}% {at.y * -100}%" bind:this={sticker} {onpointerdown} {onclickcapture} {onkeydown}><StatusButton {story} /></div>
+	<div class="sticker sc-edge" data-region="popover" style:left="{at.x * 100}%" style:top="{at.y * 100}%" style:translate="{at.x * -100}% {at.y * -100}%" bind:this={sticker} {onpointerdown} {onclickcapture} {onkeydown}><StatusButton {story} {display} /></div>
 </div>
 
 <style>

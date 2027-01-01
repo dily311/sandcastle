@@ -3,7 +3,7 @@
 	import { t, type TextKey } from "$/i18n/index.svelte";
 	import IconButton from "$/ui/IconButton.svelte";
 	import NavButtons from "./NavButtons.svelte";
-	import StatusButton from "./StatusButton.svelte";
+	import StatusControls from "./StatusControls.svelte";
 	import { useApp } from "./state.svelte";
 	import { parentOf, type Side } from "./router.svelte";
 
@@ -37,7 +37,7 @@
 	<!-- Hidden where the chapter or the sidebar already shows the name. -->
 	<h1 data-tauri-drag-region><span data-tauri-drag-region class:sr-only={story || !layout.narrow || inside}>{title}</span></h1>
 	{#if story}
-		{#if app.settings?.statusPlace === "top"}<StatusButton {story} />{/if}
+		<StatusControls {story} place="top" />
 		<IconButton icon="right" label={t(rightOpen ? "side.rightClose" : "side.rightOpen")} aria-expanded={rightOpen} onclick={() => toggle("right")} />
 	{/if}
 </header>

@@ -275,6 +275,37 @@ pub(crate) fn fork_library(
         }
         remap.insert(id, copy);
     }
+    // Status display preferences are presentation only. Copy exact story-scoped IDs using
+    // the same fork mapping; shared IDs remain stable. Ignore disabled, deleted and out-of-scope items.
+    let mut meta: serde_json::Value =
+        serde_json::from_str(&story(tx, child)?.meta_json).map_err(|_| INVALID)?;
+    if let Some(displays) = meta
+        .get_mut("statusDisplays")
+        .and_then(serde_json::Value::as_array_mut)
+    {
+        if !displays.is_empty() {
+            let allowed = library_in_scope(tx, parent, "status_panel")?;
+            displays.retain_mut(|display| {
+                let Some(id) = display.get("panelId").and_then(serde_json::Value::as_str) else {
+                    return false;
+                };
+                let Some(panel) = allowed.iter().find(|panel| panel.id == id) else {
+                    return false;
+                };
+                if panel.scope == "story" {
+                    let Some(copy) = remap.get(id) else {
+                        return false;
+                    };
+                    display["panelId"] = serde_json::Value::String(copy.clone());
+                }
+                true
+            });
+            tx.execute(
+                "UPDATE story SET meta_json=? WHERE id=?",
+                params![meta.to_string(), child],
+            )?;
+        }
+    }
     // Questions about a story may be about what the branch leaves out, so they stay behind.
     // Deleted or foreign story items cannot be referenced by the child.
     let resolve = |id: String, scope: String| {

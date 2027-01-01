@@ -622,7 +622,7 @@ pub fn fork_story(
             return story(tx, &child.id);
         }
     }
-    Ok(child)
+    story(tx, &child.id)
 }
 
 pub fn soft_delete(tx: &Transaction<'_>, kind: &str, id: &str) -> Result<i64> {

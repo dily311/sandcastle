@@ -13,10 +13,12 @@
 	import Filters from "./Filters.svelte";
 	import Panel from "./Panel.svelte";
 	import VariableSteps from "./VariableSteps.svelte";
+	import StatusGlyph from "../StatusGlyph.svelte";
+	import type { StatusDisplay } from "../statusDisplays";
 
 	/** Status panels and the values behind them. */
 	/** `inline` only shows them, as a part of the story. */
-	let { story, inline = false, currentOnly = false }: { story: Story; inline?: boolean; /** A status button is a read-only view of the present. */ currentOnly?: boolean } = $props();
+	let { story, inline = false, currentOnly = false, displays }: { story: Story; inline?: boolean; displays?: StatusDisplay[]; /** A status button is a read-only view of the present. */ currentOnly?: boolean } = $props();
 	const app = useApp();
 	let now = $state.raw<Variables | null>(null);
 	let name = $state("");
@@ -58,6 +60,7 @@
 	}
 	/** A game may keep some of its values out of sight. They are still listed where values are edited. */
 	const secret = $derived(((parse(story.metaJson).game as { variables?: { key: string; show?: string }[] } | undefined)?.variables ?? []).filter(v => v.show === "hidden").map(v => v.key));
+	const visiblePanels = $derived((now?.panels ?? []).filter(panel => !displays || displays.some(d => d.panelId === panel.itemId)));
 	const listed = $derived((now?.variables ?? []).filter(v => !secret.includes(v.key)));
 	const read = (v: Variable): unknown => {
 		try {
@@ -94,18 +97,19 @@
 </script>
 
 {#snippet panels()}
-	{#each now?.panels ?? [] as panel (panel.itemId)}
+	{#each visiblePanels as panel (panel.itemId)}
+		{@const display = displays?.find(d => d.panelId === panel.itemId)}
 		<section aria-label={panel.name}>
-			{#if !inline}<h2>{panel.name}</h2>{/if}
+			{#if display}<h2 class="named"><StatusGlyph {display} />{panel.name}</h2>{:else if !inline}<h2>{panel.name}</h2>{/if}
 			<div class="panel"><Frame html={panel.html} title={panel.name} mode="status-panel" /></div>
 		</section>
 	{/each}
 {/snippet}
 
 {#if inline || currentOnly}
-	{#if now && (now.panels.length || listed.length)}
+	{#if now && (visiblePanels.length || (!displays && listed.length))}
 		<div class="inline" role="group" aria-label={t("side.status")}>
-			{#if now.panels.length}{@render panels()}
+			{#if visiblePanels.length}{@render panels()}
 			{:else}<dl class="panel">{#each listed as variable (variable.key)}<div><dt>{variable.key}</dt><dd>{words(variable)}</dd></div>{/each}</dl>{/if}
 			{#if !currentOnly}
 				<div class="inline-actions">
@@ -121,7 +125,7 @@
 				{/if}
 			{/if}
 		</div>
-	{:else if currentOnly && now}
+	{:else if currentOnly && !inline && now}
 		<EmptyState icon="status" title={t("status.none")} body={t("status.noneHelp")} />
 	{/if}
 {:else}
@@ -182,6 +186,7 @@
 		color: var(--color-group, var(--color-text-soft));
 		font: var(--text-group, var(--text-caption-medium));
 	}
+	.named { display: flex; align-items: center; gap: var(--space-6); }
 	input {
 		width: 100%;
 		min-width: 0;

@@ -33,6 +33,7 @@
 	import PresetSelect from "./PresetSelect.svelte";
 	import RegexDialog from "./RegexDialog.svelte";
 	import RegexGroup from "./RegexGroup.svelte";
+	import StatusSettings from "./StatusSettings.svelte";
 	import { blank, scriptsOf } from "./regexes";
 
 	let { story, onpreset, onscripts = () => {} }: { story: Story; onpreset: () => void; onscripts?: () => void } = $props();
@@ -267,6 +268,7 @@
 				</div>
 			{/if}
 		</div>
+		<StatusSettings {story} />
 		<Bgm {story} />
 	</Dialog>
 {/if}

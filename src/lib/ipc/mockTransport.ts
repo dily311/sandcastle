@@ -449,8 +449,23 @@ export function createMockTransport(initial: MockFixtures = {}) {
 	const { storyForkV1: fork } = mock;
 	mock.storyForkV1 = async input => {
 		const made = await fork(input);
-		for (const { personId } of await mock.storyListCastV1(input.parentStoryId)) await mock.storyAddCastMemberV1(made.id, personId);
-		return made;
+		const cast = await mock.storyListCastV1(input.parentStoryId);
+		for (const { personId } of cast) await mock.storyAddCastMemberV1(made.id, personId);
+		const parent = (await mock.storyListV1(false)).find(s => s.id === input.parentStoryId)!;
+		const meta = JSON.parse(parent.metaJson);
+		const owners = [...cast.map(p => p.personId), meta.hostId].filter(Boolean);
+		const panels = await mock.libraryListV1("status_panel", false);
+		const mapped = new Map<string, string>();
+		for (const item of panels.filter(p => p.scope === "story" && p.scopeId === parent.id)) {
+			const copy = await mock.libraryUpsertV1({ id: null, kind: item.kind, name: item.name, scope: "story", scopeId: made.id, enabled: item.enabled, sortOrder: item.sortOrder, dataJson: item.dataJson, rawJson: item.rawJson });
+			mapped.set(item.id, copy.id);
+		}
+		if (!("statusDisplays" in meta)) return made;
+		const statusDisplays = Array.isArray(meta.statusDisplays) ? meta.statusDisplays.flatMap((display: { panelId: string }) => {
+			const panel = panels.find(p => p.id === display?.panelId && p.enabled && (p.scope === "global" || (p.scope === "character" && owners.includes(p.scopeId)) || (p.scope === "story" && p.scopeId === parent.id)));
+			return panel ? [{ ...display, panelId: mapped.get(panel.id) ?? panel.id }] : [];
+		}) : meta.statusDisplays;
+		return mock.storyUpdateV1({ id: made.id, metaJson: JSON.stringify({ ...JSON.parse(made.metaJson), statusDisplays }) });
 	};
 	return {
 		commands: mock,

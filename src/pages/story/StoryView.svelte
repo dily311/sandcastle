@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { effectiveMessageLook, effectiveTextLook } from "$/app/appearance.svelte";
-	import StatusSticker from "$/app/StatusSticker.svelte";
-	import Status from "$/app/side/Status.svelte";
+	import StatusControls from "$/app/StatusControls.svelte";
+	import StatusInline from "$/app/StatusInline.svelte";
 	import { tick, untrack } from "svelte";
 	import { SvelteMap, SvelteSet } from "svelte/reactivity";
 	import type { EventRecordV1_Serialize as StoryEvent, StoryRecordV1_Serialize as Story } from "$/lib/bindings";
@@ -331,7 +331,7 @@
 			{/each}
 			{@render chapters(timeline.events.length)}
 			{#if replies}{#key replies.rev}<Swipes storyId={story.id} event={replies} onselect={i => timeline.swipe(replies, i)} />{/key}{/if}
-			{#if app.settings?.statusPlace === "inline" && timeline.events.length && !picked}<Status {story} inline />{/if}
+			{#if !picked}<StatusInline {story} legacyAllowed={timeline.events.length > 0} />{/if}
 			{#if timeline.live !== null}
 				<Speaker person={writer} aria-label={t("story.writing")} aria-busy="true">
 						{#if timeline.liveThought}<Thoughts text={timeline.liveThought} ms={null} />{/if}
@@ -355,7 +355,8 @@
 		/>
 		{#if rewriting}<PassageEditor within={scroller} text={rewriting.event.body.slice(rewriting.from, rewriting.to)} box={rewriting.box} onsave={rewrote} onclose={() => (rewriting = null)} />{/if}
 	{/if}
-	{#if app.settings?.statusPlace === "sticker"}<StatusSticker {story} />{/if}
+	<StatusControls {story} place="sticker" />
+	<StatusControls {story} place="frame" />
 	{#if !atEnd}<div class="end"><IconButton icon="down" label={t("story.toEnd")} onclick={toEnd} /></div>{/if}
 	{#if picked}
 		<div class="picking" role="toolbar" aria-label={t("story.pickMany")}>
@@ -406,6 +407,14 @@
 		flex-direction: column;
 		min-height: 0;
 		background-color: var(--color-chat);
+	}
+	.story:has(> :global([data-status-frame]))::after {
+		content: "";
+		position: absolute;
+		inset: 0;
+		pointer-events: none;
+		z-index: var(--layer-content);
+		border: var(--stroke-thin) solid var(--color-line-strong);
 	}
 	.scroller {
 		position: relative;

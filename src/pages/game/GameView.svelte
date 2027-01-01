@@ -4,7 +4,8 @@
 	import { useApp } from "$/app/state.svelte";
 	import type { Timeline } from "$/pages/story/timeline.svelte";
 	import { untrack } from "svelte";
-	import StatusSticker from "$/app/StatusSticker.svelte";
+	import StatusControls from "$/app/StatusControls.svelte";
+	import StatusInline from "$/app/StatusInline.svelte";
 	import LiveStage from "./live/LiveStage.svelte";
 	import { createPlayer } from "./player.svelte";
 	import VnStage from "./vn/VnStage.svelte";
@@ -19,13 +20,23 @@
 <div class="game">
 {#if template === "live"}
 	<LiveStage {story} {timeline} {player} />
+	<StatusInline {story} legacyAllowed={false} />
 {:else}
 	<VnStage {story} {timeline} {player} />
 {/if}
-{#if app.settings?.statusPlace === "sticker"}<StatusSticker {story} />{/if}
+<StatusControls {story} place="sticker" />
+<StatusControls {story} place="frame" />
 </div>
 
 <style>
+	.game:has(> :global([data-status-frame]))::after {
+		content: "";
+		position: absolute;
+		inset: 0;
+		pointer-events: none;
+		z-index: var(--layer-content);
+		border: var(--stroke-thin) solid var(--color-line-strong);
+	}
 	.game {
 		position: relative;
 		display: flex;

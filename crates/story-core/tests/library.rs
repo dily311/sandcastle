@@ -302,6 +302,61 @@ fn remap_and_scope() -> Result<()> {
     Ok(())
 }
 #[test]
+fn fork_status_displays_remap_only_enabled_applicable_panels() -> Result<()> {
+    use serde_json::{json, Value};
+    let mut db = setup()?;
+    db.execute_batch(WRITINGS_MIGRATION.sql)?;
+    db.execute_batch("CREATE TABLE story_cast(story_id TEXT NOT NULL,person_id TEXT NOT NULL,added_at INTEGER NOT NULL,PRIMARY KEY(story_id,person_id))")?;
+    let tx = db.transaction()?;
+    for (id, scope, owner, enabled) in [
+        ("global-panel", "global", None, true),
+        ("story-panel", "story", Some("a"), true),
+        ("disabled-panel", "story", Some("a"), false),
+        ("char-panel", "character", Some("p"), true),
+    ] {
+        library_upsert(
+            &tx,
+            LibraryInput {
+                id: Some(id.into()),
+                kind: "status_panel".into(),
+                name: id.into(),
+                scope: scope.into(),
+                scope_id: owner.map(Into::into),
+                enabled,
+                sort_order: 0,
+                data_json: json!({"template":"<p>status</p>"}).to_string(),
+                raw_json: None,
+            },
+        )?;
+    }
+    add_cast_member(&tx, "a", "p")?;
+    let config = json!({"statusDisplays":[{"panelId":"global-panel","place":"top"},{"panelId":"story-panel","place":"frame","emoji":"🌱"},{"panelId":"disabled-panel","place":"inline"},{"panelId":"missing-panel","place":"sticker"},{"panelId":"char-panel","place":"sticker"}]});
+    tx.execute(
+        "UPDATE story SET meta_json=? WHERE id='a'",
+        [config.to_string()],
+    )?;
+    let child = fork_story(&tx, "a", Some(1), "B")?;
+    let data: Value = serde_json::from_str(&child.meta_json).unwrap();
+    let copy = library_list(&tx, Some("status_panel"), false)?
+        .into_iter()
+        .find(|x| x.scope_id.as_ref() == Some(&child.id) && x.name == "story-panel")
+        .unwrap();
+    assert_ne!(copy.id, "story-panel");
+    assert_eq!(
+        data["statusDisplays"],
+        json!([{"panelId":"global-panel","place":"top"},{"panelId":copy.id,"place":"frame","emoji":"🌱"},{"panelId":"char-panel","place":"sticker"}])
+    );
+    assert_eq!(
+        serde_json::from_str::<Value>(&story(&tx, "a")?.meta_json).unwrap(),
+        config
+    );
+    assert_eq!(
+        serde_json::from_str::<Value>(&story(&tx, &child.id)?.meta_json).unwrap(),
+        data
+    );
+    Ok(())
+}
+#[test]
 fn writings_leave_the_prompt_alone_and_questions_stay_behind() -> Result<()> {
     let mut db = setup()?;
     db.execute_batch(WRITINGS_MIGRATION.sql)?;

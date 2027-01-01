@@ -3,7 +3,7 @@
 	import MusicMiniPlayer from "$/app/MusicMiniPlayer.svelte";
 	import { lookOf } from "$/app/people";
 	import { lookStyle } from "$/app/side/look";
-	import Status from "$/app/side/Status.svelte";
+	import StatusInline from "$/app/StatusInline.svelte";
 	import { useApp } from "$/app/state.svelte";
 	import { t } from "$/i18n/index.svelte";
 	import Composer from "$/pages/story/Composer.svelte";
@@ -119,7 +119,7 @@
 	<Unsettled {timeline} writer={player.writer} />
 	{#if reply}{#key reply.rev}<Swipes storyId={story.id} event={reply} onselect={i => timeline.swipe(reply, i)} />{/key}{/if}
 	{#if ending}<p class="ending" role="status">{t("game.endingReached", { name: ending })}</p>{/if}
-	{#if open && app.settings?.statusPlace === "inline"}<Status {story} inline />{/if}
+	{#if open}<StatusInline {story} />{/if}
 	</div>
 	{#if open || timeline.writing}
 		{#if open && player.choices.length}

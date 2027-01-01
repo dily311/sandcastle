@@ -337,7 +337,7 @@ export function createApp(transport: TaskTransport) {
 	const dailies = new Map<string, Promise<Story | null>>();
 	async function makeDaily(persona: string): Promise<Story | null> {
 		try {
-			const made = await commands.storyCreateV1({ id: dailyId(persona), title: t("phone.daily"), personaId: persona, clockDriver: "realtime", initialClockAtMs: String(Date.now()), metaJson: JSON.stringify({ daily: true }) });
+			const made = await commands.storyCreateV1({ id: dailyId(persona), title: t("phone.daily"), personaId: persona, clockDriver: "realtime", initialClockAtMs: String(Date.now()), metaJson: JSON.stringify({ daily: true, statusDisplays: [] }) });
 			stories = [...stories, made];
 			return made;
 		} catch (error) {
@@ -766,7 +766,8 @@ export function createApp(transport: TaskTransport) {
 		},
 		async begin(input: Parameters<typeof commands.storyStartV1>[0]) {
 			try {
-				const created = await commands.storyStartV1(input);
+				const cast = input.castIds ?? (input.from.kind === "people" ? input.from.ids : input.from.kind === "host" ? hostCastOf(input.from.id).map(p => p.id) : castOf(input.from.id));
+				const created = await commands.storyStartV1({ ...input, metaJson: JSON.stringify({ ...parse(input.metaJson ?? "{}"), statusDisplays: cast.length === 1 ? "character" : [] }) });
 				await readCasts();
 				stories = [...stories, created];
 				router.go({ page: "story", id: created.id });
@@ -1041,9 +1042,10 @@ export function createApp(transport: TaskTransport) {
 				const title = from.title?.trim() || t(kind === "copy" ? "stories.copyOf" : "stories.branchOf", { title: story.title });
 				// From the end the branch keeps what the story knows there, also what is not shown.
 				const made = await commands.storyForkV1({ parentStoryId: id, forkSeq: from.seq ?? null, title });
-				const metaJson = JSON.stringify({ ...parse(story.metaJson), pinned: undefined, copy: kind === "copy" || undefined });
+				const metaJson = JSON.stringify({ ...parse(story.metaJson), statusDisplays: parse(made.metaJson).statusDisplays, pinned: undefined, copy: kind === "copy" || undefined });
 				stories = [...stories, await commands.storyUpdateV1({ id: made.id, metaJson, ...fence() })];
 				casts = new Map(casts).set(made.id, casts.get(id) ?? []);
+				void library.load().catch(() => {});
 				router.go({ page: "story", id: made.id });
 			} catch (error) {
 				showError(t("error.create"), error);

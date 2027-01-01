@@ -13,6 +13,7 @@
 	import TextField from "$/ui/TextField.svelte";
 	import Expressions from "./Expressions.svelte";
 	import HostCast from "./HostCast.svelte";
+	import StatusSettings from "$/app/side/StatusSettings.svelte";
 	import { introPage } from "./introduction";
 
 	/** Everything a person is written with. */
@@ -69,6 +70,7 @@
 		</div>
 	</section>
 	<section aria-label={t("host.cast")}><HostCast host={person} /></section>
+	<StatusSettings {person} />
 {/if}
 {#if isCharacter}
 	<section aria-label={t("people.expressions")}><Expressions {person} /></section>
