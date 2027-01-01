@@ -11,7 +11,7 @@
 
 	let { items, enabled, title = t("theme.snippets"), onapply }: { items: ThemeSnippet[]; enabled: boolean; title?: string; onapply: (items: ThemeSnippet[], enabled: boolean) => void } = $props();
 	let draft = $state<ThemeSnippet[]>(untrack(() => readSnippets(items).map(item => ({ ...item, enabled: enabled && item.enabled }))));
-	let fresh = $state<string | null>(null);
+	let editing = $state<string | null>(null);
 	const valid = $derived(draft.every(item => item.name.trim() && compileDeclarations(item.source) !== null));
 	function move(index: number, by: number) {
 		const next = index + by;
@@ -22,18 +22,19 @@
 	}
 	function add() {
 		if (draft.length >= 20) return;
-		fresh = crypto.randomUUID();
-		draft.push({ id: fresh, name: t("theme.snippetNew"), enabled: false, region: "message-name", source: "" });
+		editing = crypto.randomUUID();
+		draft.push({ id: editing, name: t("theme.snippetNew"), enabled: false, region: "message-name", source: "" });
 	}
 </script>
 
 <Group {title}>
-	<p>{t("theme.snippetHelp")}</p>
+
 
 	{#each draft as item, index (item.id)}
 		<div class="snippet">
-			<Row label={item.name}><Switch label={item.name} checked={item.enabled} onchange={on => (item.enabled = on)} /></Row>
-			<details open={item.id === fresh}><summary>{t("theme.edit")}</summary>
+			<Row label={item.name}><div class="actions"><Button aria-expanded={editing === item.id} onclick={() => (editing = editing === item.id ? null : item.id)}>{t("theme.snippetEdit")}</Button><Switch label={item.name} checked={item.enabled} onchange={on => (item.enabled = on)} /></div></Row>
+			{#if editing === item.id}
+			<div class="editor"><p class="help">{t("theme.snippetHelp")}</p>
 			<TextField label={t("providers.name")} bind:value={item.name} />
 			<Select label={t("theme.snippetRegion")} value={item.region} options={snippetRegions.map(value => ({ value, label: t(`theme.snippetRegion.${value}`) }))} onchange={value => (item.region = value)} />
 			<TextField label={t("theme.snippetDeclarations")} rows={3} bind:value={item.source} />
@@ -44,7 +45,8 @@
 				<Button disabled={index === draft.length - 1} onclick={() => move(index, 1)}>{t("theme.snippetDown")}</Button>
 				<Button onclick={() => (draft = draft.filter(x => x.id !== item.id))}>{t("stories.deleteConfirm")}</Button>
 			</div>
-			</details>
+			</div>
+			{/if}
 		</div>
 	{/each}
 	<div class="sample" aria-label={t("theme.preview")}>
@@ -54,21 +56,23 @@
 	<div class="actions">
 		<Button disabled={draft.length >= 20} onclick={add}>{t("theme.snippetNew")}</Button>
 		<Button onclick={() => { draft = readSnippets(items).map(item => ({ ...item, enabled: false })); onapply(readSnippets(draft), false); }}>{t("theme.snippetsDisable")}</Button>
-		<Button disabled={!valid} onclick={() => onapply(readSnippets(draft), draft.some(item => item.enabled))}>{t("theme.snippetsApply")}</Button>
+		<Button look="primary" disabled={!valid} onclick={() => onapply(readSnippets(draft), draft.some(item => item.enabled))}>{t("theme.snippetsApply")}</Button>
 	</div>
 </Group>
 <style>
-	.snippet, .sample {
+	.editor, .sample {
 		display: flex;
 		flex-direction: column;
 		gap: var(--space-8);
 		padding: var(--space-8);
-		background: var(--color-sunken);
+		background: var(--color-main);
 		border-radius: var(--radius-control);
 	}
+	.help { font: var(--text-caption); color: var(--color-text-soft); }
 	.actions {
 		display: flex;
 		flex-wrap: wrap;
+		align-items: center;
 		gap: var(--space-4);
 	}
 </style>

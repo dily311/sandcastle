@@ -1240,6 +1240,7 @@ export const en: Record<keyof typeof ko, string> = {
 	"theme.snippetHelp": "Allowed: color, background-color (six-digit hex), border-radius (0-16px), font-weight (normal/bold), font-style (normal/italic), letter-spacing (0-2px). No selectors or external resources.",
 	"theme.snippetsEnabled": "Use snippets for this theme",
 	"theme.snippetsAllowed": "User CSS snippets",
+	"theme.snippetEdit": "Edit",
 	"theme.snippetCount": "{count} snippets",
 	"theme.snippetsEmergency": "Pause all snippets (recovery)",
 	"theme.snippetsResume": "Resume snippets",

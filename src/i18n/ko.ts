@@ -1238,6 +1238,7 @@ export const ko = {
 	"theme.snippetHelp": "허용: color, background-color(6자리 HEX), border-radius(0-16px), font-weight(normal/bold), font-style(normal/italic), letter-spacing(0-2px). 선택자와 외부 리소스는 사용할 수 없습니다.",
 	"theme.snippetsEnabled": "이 테마의 스니펫 사용",
 	"theme.snippetsAllowed": "사용자 CSS 스니펫",
+	"theme.snippetEdit": "편집",
 	"theme.snippetCount": "{count}개",
 	"theme.snippetsEmergency": "모든 스니펫 긴급 중지",
 	"theme.snippetsResume": "스니펫 중지 해제",
