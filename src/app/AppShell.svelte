@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { refuse } from "$/app/drop";
-	import type { Snippet } from "svelte";
+	import { untrack, type Snippet } from "svelte";
 	import { t } from "$/i18n/index.svelte";
 	import HomePage from "$/pages/HomePage.svelte";
 	import { useApp } from "./state.svelte";
@@ -40,6 +40,13 @@
 	const { router, layout } = app;
 	const route = $derived(router.page);
 	const story = $derived(route.page === "story" ? app.story(route.id) : undefined);
+	const readingId = $derived(story?.id);
+	const readingPersona = $derived(story?.personaId);
+	$effect(() => {
+		const id = readingId;
+		void readingPersona;
+		if (id) untrack(() => app.recordViewed(id));
+	});
 	const drawers = createDrawers(
 		router,
 		() => layout.narrow,

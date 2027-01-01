@@ -92,6 +92,7 @@ export const REMOTE_HOST_KEYS = new Set(["chapterRecent", "storyCards", "statusP
 export function createApp(transport: TaskTransport) {
 	const { commands } = transport;
 	const lastStoryKey = namespacedKey(LAST_STORY);
+	const viewedKey = namespacedKey("sandcastle.lastViewedStory");
 	const remoteDateFormatKey = namespacedKey("sandcastle.dateFormat");
 	const initialNamespace = getStorageNamespace();
 	/** Whether what comes back late still belongs to this app and its storage. */
@@ -230,6 +231,9 @@ export function createApp(transport: TaskTransport) {
 	/** Whose own phone is shown. The default persona's until another is picked. */
 	let holder = $state<string | null>(null);
 	let lastStory = $state(localStorage.getItem(lastStoryKey));
+	let viewedRevision = $state(0);
+	let viewedWrites = 0;
+	const viewerKey = () => `${viewedKey}:${encodeURIComponent(people.find(p => p.kind === "persona" && p.id === settings?.defaultPersonaId)?.id ?? people.find(p => p.kind === "persona")?.id ?? "")}`;
 
 	let stopStoryEvents: (() => void) | undefined;
 	let stopConnectionState: (() => void) | undefined;
@@ -531,7 +535,31 @@ export function createApp(transport: TaskTransport) {
 			return loaded;
 		},
 		load,
-		get lastStory() {
+		/** The recent-search marker is device-local and fenced by viewer and story readership. */
+	get lastViewedStory(): string | null {
+		void viewedRevision;
+		if (!live() || !loaded || !notify || notify.disguiseMode || connectionState !== "connected") return null;
+		try {
+			const saved = JSON.parse(localStorage.getItem(viewerKey()) ?? "null");
+			if (!saved || saved.visibilityEpoch !== visibilityEpoch || saved.restoreGeneration !== restoreGeneration) return null;
+			const story = recent.find(s => s.id === saved.id);
+			return story && this.readerOf(story.id) === saved.reader ? story.id : null;
+		} catch { return null; }
+	},
+	recordViewed(id: string) {
+		if (!live() || !loaded || !notify || notify.disguiseMode || connectionState !== "connected") return;
+		const main = this.mainStory(id);
+		if (!main || !recent.some(s => s.id === main.id)) return;
+		const reader = this.readerOf(id);
+		const saved = reader === this.readerOf(main.id) ? JSON.stringify({ id: main.id, reader, visibilityEpoch, restoreGeneration }) : null;
+		try {
+			const key = viewerKey();
+			if (localStorage.getItem(key) === saved) return;
+			if (saved === null) localStorage.removeItem(key); else localStorage.setItem(key, saved);
+			viewedRevision = ++viewedWrites;
+		} catch { /* A private or unavailable local store must not block reading. */ }
+	},
+	get lastStory() {
 			return lastStory;
 		},
 		/** Remembers which story was read last on this device. */

@@ -239,6 +239,7 @@ export const en: Record<keyof typeof ko, string> = {
 	"search.in": "Search {where}…",
 	"search.quick": "Quick jump",
 	"search.recent": "Recent chats",
+	"search.lastViewed": "Last viewed",
 	"search.recentPeople": "Recent characters",
 	"nav.previous": "Previous page",
 	"nav.next": "Next page",

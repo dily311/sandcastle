@@ -237,6 +237,7 @@ export const ko = {
 	"search.in": "{where} 검색…",
 	"search.quick": "빠른 이동",
 	"search.recent": "최근 대화",
+	"search.lastViewed": "마지막으로 본 대화",
 	"search.recentPeople": "최근 캐릭터",
 	"nav.previous": "이전 화면",
 	"nav.next": "다음 화면",

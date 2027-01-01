@@ -73,6 +73,7 @@
 		/** Said beside the title: where it belongs. */
 		note?: string;
 		noteIcon?: IconName;
+		lastViewed?: boolean;
 		at?: number;
 		/** Words of a message, with the ones that were looked for. */
 		body?: [string, string, string];
@@ -96,12 +97,13 @@
 		...Object.fromEntries((Object.entries({ preset: "presets", regex: "regex", status_panel: "status", quick_reply: "quick", story_card: "cards", sticker_pack: "stickers" }) as [Item["kind"], SettingsTab][]).map(([kind, tab]) => [kind, { icon: settingIcons[tab], route: (item: string): Route => ({ page: "settings", tab, item }) }])),
 	};
 	const has = (name: string) => name.toLocaleLowerCase().includes(words);
+	const lastViewed = $derived(app.lastViewedStory);
 	const chats = $derived<Found[]>(
 		sorted(app.stories, "recent")
 			.toSorted((a, b) => Number(b.updatedAtMs) - Number(a.updatedAtMs))
 			.filter(s => has(s.title))
 			.slice(0, words ? undefined : RECENT)
-			.map(s => ({ id: s.id, icon: "stories", title: s.title, note: folderOf(s) || undefined, noteIcon: "folder", at: Number(s.updatedAtMs), open: go({ page: "story", id: s.id }) })),
+			.map(s => ({ id: s.id, icon: "stories", title: s.title, lastViewed: !words && s.id === lastViewed, note: folderOf(s) || undefined, noteIcon: "folder", at: Number(s.updatedAtMs), open: go({ page: "story", id: s.id }) })),
 	);
 	const FACES = 20;
 	/** Those of the newest chats, each once. */
@@ -213,7 +215,7 @@
 						<li>
 							<button type="button" class="row sc-press sc-press-inset" class:on={place === at} id="{id}-{place}" data-at={place} onpointermove={() => (at = place)} onclick={() => open(found)}>
 								<Icon name={found.icon} />
-								<span class="name"><b>{found.title}</b>{#if found.note}<small>{#if found.noteIcon}<Icon name={found.noteIcon} small />{/if}{found.note}</small>{/if}{#if found.body}<span class="body">{found.body[0]}<mark>{found.body[1]}</mark>{found.body[2]}</span>{/if}</span>
+								<span class="name"><b>{found.title}</b>{#if found.lastViewed}<small class="last-viewed">{t("search.lastViewed")}</small>{/if}{#if found.note}<small>{#if found.noteIcon}<Icon name={found.noteIcon} small />{/if}{found.note}</small>{/if}{#if found.body}<span class="body">{found.body[0]}<mark>{found.body[1]}</mark>{found.body[2]}</span>{/if}</span>
 								{#if found.at}<time>{ago(found.at, language())}</time>{/if}
 							</button>
 						</li>
@@ -364,6 +366,7 @@
 		color: var(--color-text-faint);
 		font: var(--text-body);
 	}
+	.last-viewed { font: var(--text-caption); color: var(--color-text-soft); background: var(--color-field); border-radius: var(--radius-small); padding: 0 var(--space-4); white-space: nowrap; }
 	.body {
 		flex: 1 0 100%;
 		overflow: hidden;
