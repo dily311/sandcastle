@@ -211,9 +211,9 @@
 	.close { min-height: var(--height-control-small); padding-inline: var(--space-8); }
 	.options { flex: 1; min-height: 0; display: grid; align-content: start; gap: var(--space-2); overflow: auto; padding: var(--space-4); }
 	.group-label { color: var(--color-text-soft); font: var(--text-caption); padding-inline: var(--space-4); }
-	.options button { min-height: var(--height-control-small); padding-inline: var(--space-8); text-align: left; border-radius: var(--radius-small); font: var(--text-body); }
-	section { display: grid; grid-template-columns: repeat(auto-fit, minmax(var(--space-32), 1fr)); gap: var(--space-2); padding-bottom: var(--space-4); border-bottom: var(--stroke-thin) solid var(--color-line); }
-	section button { padding-inline: var(--space-2); text-align: center; font: var(--text-caption); }
+	.options button { min-height: var(--space-20); padding-inline: var(--space-8); text-align: left; border-radius: var(--radius-small); font: var(--text-body); }
+	section { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-2); padding-bottom: var(--space-4); border-bottom: var(--stroke-thin) solid var(--color-line); }
+	.options section button { min-height: var(--space-20); padding-inline: var(--space-2); text-align: center; font: var(--text-caption); }
 	section button[aria-pressed="true"] { background: var(--color-accent-soft); }
 	.menu button:hover, .menu button:focus-visible { background: var(--color-hover); }
 </style>
