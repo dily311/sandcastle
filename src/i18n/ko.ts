@@ -647,6 +647,7 @@ export const ko = {
 	"export.mdHelp": "제목과 이름에 서식 적용",
 	"export.txt": "텍스트 (.txt)",
 	"export.txtHelp": "이름과 대사만 있는 읽기용",
+	"export.epub": "EPUB (.epub)",
 	"error.export": "내보내지 못했습니다",
 	"side.aboutDepth": "깊이란?",
 	"cast.told": "지금까지의 이야기를 알고 있음",

@@ -649,6 +649,7 @@ export const en: Record<keyof typeof ko, string> = {
 	"export.mdHelp": "With a title and names",
 	"export.txt": "Text (.txt)",
 	"export.txtHelp": "For reading. Names and words only",
+	"export.epub": "EPUB (.epub)",
 	"error.export": "Could not export",
 	"side.aboutDepth": "About depth",
 	"cast.told": "Knows the story so far",

@@ -5,6 +5,15 @@ import App from "$/app/App.svelte";
 import { createMockTransport } from "$/lib/ipc/mockTransport";
 import { toasts } from "$/ui/notices.svelte";
 import { setNarrow } from "../../../vitest.setup";
+import { t } from "$/i18n/index.svelte";
+
+async function openFromExportSplit(scope: ReturnType<typeof within>) {
+	expect(scope.queryByRole("button", { name: t("epub.open") })).toBeNull();
+	await fireEvent.click(await scope.findByRole("button", { name: t("export.format") }));
+	await fireEvent.click(await screen.findByRole("menuitemradio", { name: t("export.epub") }));
+	expect(localStorage.getItem("sandcastle.export")).toBe("epub");
+	await fireEvent.click(scope.getByRole("button", { name: t("export.run") }));
+}
 
 function basePreview(overrides: Partial<EpubPreview> = {}): EpubPreview {
 	return {
@@ -143,7 +152,7 @@ describe("수집 흐름과 전역 EPUB 내보내기 대화상자 (7개 UX 인수
 
 		render(App, { transport });
 		const aside = within(await screen.findByRole("complementary", { name: "이야기 정보" }, { timeout: 10000 }));
-		await fireEvent.click(await aside.findByRole("button", { name: "EPUB 전자책 만들기…" }));
+		await openFromExportSplit(aside);
 
 		const dialog = within(await screen.findByRole("dialog", { name: "EPUB 전자책 내보내기" }));
 		const authorInput = await dialog.findByLabelText("저자 표시명");
@@ -157,7 +166,7 @@ describe("수집 흐름과 전역 EPUB 내보내기 대화상자 (7개 UX 인수
 		await fireEvent(window, new PopStateEvent("popstate"));
 
 		// Re-open EPUB dialog on the branch -> author and title were reset to branch defaults
-		await fireEvent.click(await aside.findByRole("button", { name: "EPUB 전자책 만들기…" }));
+		await openFromExportSplit(aside);
 		const branchDialog = within(await screen.findByRole("dialog", { name: "EPUB 전자책 내보내기" }));
 		await waitFor(() => expect(previewSpy).toHaveBeenCalledWith(expect.objectContaining({ storyId: branch.id, selectedChapterSeqs: null, coverSha256: null })));
 		expect(branchDialog.getByLabelText("저자 표시명")).toHaveValue("");
@@ -232,7 +241,7 @@ describe("수집 흐름과 전역 EPUB 내보내기 대화상자 (7개 UX 인수
 
 		render(App, { transport });
 		const aside = within(await screen.findByRole("complementary", { name: "이야기 정보" }, { timeout: 10000 }));
-		await fireEvent.click(await aside.findByRole("button", { name: "EPUB 전자책 만들기…" }));
+		await openFromExportSplit(aside);
 
 		const dialog = within(await screen.findByRole("dialog", { name: "EPUB 전자책 내보내기" }));
 
@@ -305,7 +314,7 @@ describe("수집 흐름과 전역 EPUB 내보내기 대화상자 (7개 UX 인수
 
 		render(App, { transport });
 		const aside = within(await screen.findByRole("complementary", { name: "이야기 정보" }, { timeout: 10000 }));
-		await fireEvent.click(await aside.findByRole("button", { name: "EPUB 전자책 만들기…" }));
+		await openFromExportSplit(aside);
 
 		const dialog = within(await screen.findByRole("dialog", { name: "EPUB 전자책 내보내기" }));
 		expect(await dialog.findByText(/누락·손상된 이미지 \(1개\)/)).toBeInTheDocument();
