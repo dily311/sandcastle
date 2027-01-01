@@ -3,7 +3,7 @@
 	import { untrack, type Component } from "svelte";
 	import { href, insideOf, parentOf, type SettingsRoute, type SettingsTab } from "$/app/router.svelte";
 	import { useApp } from "$/app/state.svelte";
-	import { settingGroups, settingIcons, settingMatches } from "$/app/settingsIndex";
+	import { settingAvailable, settingGroups, settingIcons, settingMatches } from "$/app/settingsIndex";
 	import WindowButtons from "$/app/WindowButtons.svelte";
 	import { t } from "$/i18n/index.svelte";
 	import type { LibraryKindV1 as Kind } from "$/lib/bindings";
@@ -27,6 +27,7 @@
 	import StylesSection from "./StylesSection.svelte";
 	import SyncSection from "./SyncSection.svelte";
 	import ThemeSection from "./ThemeSection.svelte";
+	import ShimejiSection from "./ShimejiSection.svelte";
 
 	/** The settings, over the page they were opened from. A phone gets them as a sheet from below. */
 	let { route }: { route: SettingsRoute } = $props();
@@ -36,7 +37,7 @@
 	provideStage(stage);
 	/** A phone shows the list or one section. Where there is room they stand beside each other. */
 	const both = $derived(!layout.narrow);
-	const current = $derived(route.tab ?? (both ? "general" : undefined));
+	const current = $derived(route.tab && settingAvailable(route.tab, app.transport) ? route.tab : (both ? "general" : undefined));
 	const above = $derived.by(() => {
 		const parent = parentOf(route);
 		return parent && (!both || (parent.page === "settings" && parent.tab)) ? parent : null;
@@ -45,14 +46,14 @@
 
 	/** Sections that are lists of files. */
 	const files: Partial<Record<SettingsTab, Kind>> = { presets: "preset", regex: "regex", status: "status_panel", quick: "quick_reply", cards: "story_card", stickers: "sticker_pack" };
-	const views: Partial<Record<SettingsTab, Component<any>>> = { general: GeneralSection, theme: ThemeSection, keys: KeysSection, providers: ProvidersSection, chat: ChatSection, styles: StylesSection, music: MusicSection, phone: PhoneSection, budget: BudgetSection, sync: SyncSection, link: DeviceLinkSection, data: DataSection };
+	const views: Partial<Record<SettingsTab, Component<any>>> = { general: GeneralSection, theme: ThemeSection, shimeji: ShimejiSection, keys: KeysSection, providers: ProvidersSection, chat: ChatSection, styles: StylesSection, music: MusicSection, phone: PhoneSection, budget: BudgetSection, sync: SyncSection, link: DeviceLinkSection, data: DataSection };
 	const View = $derived(current && views[current]);
 	const kind = $derived(current && files[current]);
 	let query = $state("");
 	const words = $derived(query.trim().toLocaleLowerCase());
 	/** A phone has no keyboard of this kind. */
 	const touch = window.matchMedia("(pointer: coarse)").matches;
-	const shown = $derived(settingGroups.map(g => ({ ...g, tabs: g.tabs.filter(id => settingMatches(id, words) && !(touch && id === "keys")) })).filter(g => g.tabs.length));
+	const shown = $derived(settingGroups.map(g => ({ ...g, tabs: g.tabs.filter(id => settingAvailable(id, app.transport) && settingMatches(id, words) && !(touch && id === "keys")) })).filter(g => g.tabs.length));
 
 	let dialog = $state<HTMLDialogElement>();
 	let pane = $state<HTMLElement>();

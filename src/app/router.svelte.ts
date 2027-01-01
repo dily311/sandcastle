@@ -2,7 +2,7 @@ import { closeNewest } from "$/ui/overlays";
 
 export const pages = ["home", "stories", "characters", "phone", "library", "world", "personas", "settings"] as const;
 export type Page = (typeof pages)[number];
-export const settingsTabs = ["general", "theme", "keys", "providers", "presets", "regex", "budget", "chat", "cards", "status", "quick", "styles", "music", "phone", "stickers", "sync", "link", "data"] as const;
+export const settingsTabs = ["general", "theme", "keys", "shimeji", "providers", "presets", "regex", "budget", "chat", "cards", "status", "quick", "styles", "music", "phone", "stickers", "sync", "link", "data"] as const;
 export type SettingsTab = (typeof settingsTabs)[number];
 type PeoplePage = "characters" | "personas" | "library" | "world";
 export type SettingsRoute = { page: "settings"; tab?: SettingsTab; item?: string };

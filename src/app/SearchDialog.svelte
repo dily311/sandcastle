@@ -11,7 +11,7 @@
 	import { sorted } from "./listing.svelte";
 	import { folderOf, hostIdOf, isNote } from "./people";
 	import type { Page, Route, SettingsTab } from "./router.svelte";
-	import { settingIcons, settingsAbout } from "./settingsIndex";
+	import { settingAvailable, settingIcons, settingsAbout } from "./settingsIndex";
 	import { plain } from "./side/moments";
 	import { useApp } from "./state.svelte";
 
@@ -117,7 +117,7 @@
 			app.library.all(kind).filter(i => has(i.name)).map((i): Found => ({ id: i.id, icon: places[kind]!.icon, title: i.name, note: t(`library.${kind}` as "library.preset"), open: go(places[kind]!.route(i.id)) })),
 		),
 	);
-	const settings = $derived<Found[]>(settingsAbout(words).map(tab => ({ id: tab, icon: settingIcons[tab], title: t(`settings.${tab}`), note: scope === "all" ? t("nav.settings") : undefined, open: go({ page: "settings", tab }) })));
+	const settings = $derived<Found[]>(settingsAbout(words).filter(tab => settingAvailable(tab, app.transport)).map(tab => ({ id: tab, icon: settingIcons[tab], title: t(`settings.${tab}`), note: scope === "all" ? t("nav.settings") : undefined, open: go({ page: "settings", tab }) })));
 	/** Every branch holds what came before it. Once is enough, in the story where it was written. */
 	const messages = $derived<Found[]>(
 		(scope === "here" ? hits.filter(h => h.storyId === storyId) : hits.filter(h => h.event.ownerStoryId === h.storyId)).map(h => {

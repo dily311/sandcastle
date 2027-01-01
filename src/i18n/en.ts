@@ -342,6 +342,8 @@ export const en: Record<keyof typeof ko, string> = {
 	"settings.title": "Settings",
 	"settings.close": "Close settings",
 	"settings.theme": "Theme",
+	"settings.shimeji": "Desktop companion",
+	"settings.shimeji.words": "desktop friend shimeji pet character widget animation",
 	"settings.gallery": "Theme gallery",
 	"settings.mode": "System theme",
 	"settings.mode.system": "Match device",

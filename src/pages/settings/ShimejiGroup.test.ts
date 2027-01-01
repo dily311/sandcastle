@@ -36,6 +36,11 @@ describe("desktop companion from the main settings route", () => {
 		const person = await api.storyCreatePersonV1({ name: "Mina", kind: "character", metaJson: JSON.stringify({ assets: { avatarBlobSha256: "a".repeat(64) } }) });
 		vi.spyOn(api, "shimejiInspectBlobV1").mockImplementation(async sha256 => ({ asset: { source: "blobRef", sha256 }, frames: 1, decodedBytes: 1024, mimeType: "image/png", dataB64: "AAAA" }));
 		render(App, { transport });
+		await screen.findByText("시스템 테마", {}, { timeout: 10000 });
+		expect(screen.queryByRole("button", { name: "조작 복구" })).toBeNull();
+		const link = await screen.findByRole("link", { name: "데스크톱 친구" });
+		await fireEvent.click(link);
+		expect(location.hash).toBe("#/settings/shimeji");
 		const recover = await screen.findByRole("button", { name: "조작 복구" }, { timeout: 10000 });
 		await waitFor(() => expect(recover).toBeEnabled());
 		expect(save).not.toHaveBeenCalled();
@@ -82,7 +87,10 @@ describe("desktop companion from the main settings route", () => {
 		const get = vi.spyOn(transport.commands, "shimejiSettingsGetV1");
 		render(App, { transport });
 		await screen.findByText("시스템 테마", {}, { timeout: 10000 });
-		expect(screen.queryByText("데스크톱 친구")).toBeNull();
+		expect(screen.queryByRole("link", { name: "데스크톱 친구" })).toBeNull();
+		location.hash = "#/settings/shimeji";
+		await screen.findByRole("heading", { name: "일반", level: 2 });
+		expect(screen.queryByRole("button", { name: "조작 복구" })).toBeNull();
 		expect(get).not.toHaveBeenCalled();
 	}, 20000);
 });

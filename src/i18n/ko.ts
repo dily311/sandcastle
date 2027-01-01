@@ -340,6 +340,8 @@ export const ko = {
 	"settings.title": "설정",
 	"settings.close": "설정 닫기",
 	"settings.theme": "테마",
+	"settings.shimeji": "데스크톱 친구",
+	"settings.shimeji.words": "시메지 데스크탑 캐릭터 위젯 움직임 shimeji desktop companion",
 	"settings.gallery": "테마 갤러리",
 	"settings.mode": "시스템 테마",
 	"settings.mode.system": "시스템",

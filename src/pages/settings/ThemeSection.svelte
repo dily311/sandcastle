@@ -13,8 +13,6 @@
 	import Switch from "$/ui/Switch.svelte";
 	import ThemeSwatch from "$/ui/ThemeSwatch.svelte";
 	import DisguiseRows from "./DisguiseRows.svelte";
-	import { platformOf } from "$/app/music";
-	import ShimejiGroup from "./ShimejiGroup.svelte";
 	import FontsGroup from "./FontsGroup.svelte";
 	import Group from "./Group.svelte";
 	import MessageLookGroup from "./MessageLookGroup.svelte";
@@ -70,7 +68,6 @@
 				<Row label={t("external.show")} help={t("external.showHelp")}><Switch label={t("external.show")} checked={app.settings.externalMedia} onchange={externalMedia => app.change({ externalMedia })} /></Row>
 				<Row label={t("notices.place")} help={t("notices.placeHelp")}><Select label={t("notices.place")} value={app.settings.noticePlace} options={places.map(value => ({ value, label: t(`notices.place.${value}`) }))} onchange={place} /></Row>
 			</Group>
-			{#if app.frame.window && !app.transport.remote && platformOf() === "windows"}<ShimejiGroup />{/if}
 			<FontsGroup settings={app.settings} />
 			<MessageLookGroup look={app.settings.messageLook} />
 		{/if}
