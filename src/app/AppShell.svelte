@@ -181,7 +181,7 @@
 		</div>
 		{#if !layout.narrow}
 			{#if !story || !layout.open.right}<MusicStatus clear={route.page === "story"} />{/if}
-		{:else if route.page !== "story" && !app.notify?.disguiseMode && (app.music.current !== null || app.music.statusKind !== "idle")}
+		{:else if route.page !== "story" && !app.notify?.disguiseMode && (app.music.current !== null || app.music.queue.length > 0 || app.music.statusKind !== "idle")}
 			<div class="music-bar"><MusicMiniPlayer /></div>
 		{/if}
 		<TaskStatus />

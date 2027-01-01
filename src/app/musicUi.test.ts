@@ -158,6 +158,37 @@ describe("음악 플레이어", () => {
 		expect(music.queue.map(item => item.title)).toEqual(["one", "two"]);
 	});
 
+	it("좁은 비대화 화면에서도 재생목록이 끝난 뒤 재생 버튼으로 같은 목록을 다시 시작한다", async () => {
+		setNarrow(true);
+		const transport = createMockTransport();
+		const c = transport.commands;
+		await c.appSettingsSetV1({ music: { ...(await c.appSettingsGetV1()).music, fadeMs: 0 } });
+		const one = await c.musicTrackAddLocalV1("C:\\Music\\List\\one.mp3");
+		const two = await c.musicTrackAddLocalV1("C:\\Music\\List\\two.mp3");
+		const outside = await c.musicTrackAddLocalV1("C:\\Music\\Other\\outside.mp3");
+		for (const track of [one, two, outside]) await c.musicTrackUpdateV1(track.id, track.title, "", "", []);
+		const list = await c.musicPlaylistUpsertV1(null, "밤", [one.id, two.id]);
+		const { mainEl } = await open("#/stories", transport);
+		const music = players[0];
+		await music.refresh();
+		await music.playPlaylist(list.id);
+		await waitFor(() => expect(music.playing).toBe(true));
+		lastPlayedMedia!.dispatchEvent(new Event("ended"));
+		await waitFor(() => expect(music.current?.title).toBe("two"));
+		await waitFor(() => expect(music.playing).toBe(true));
+		lastPlayedMedia!.dispatchEvent(new Event("ended"));
+		await waitFor(() => expect(music.current).toBeNull());
+		expect(music.queue.map(item => item.title)).toEqual(["one", "two"]);
+		const bar = await waitFor(() => {
+			const control = mainEl.querySelector<HTMLElement>(".music-bar [data-music-control]");
+			expect(control).not.toBeNull();
+			return control!;
+		});
+		await fireEvent.click(within(bar).getByRole("button", { name: "재생" }));
+		await waitFor(() => expect(music.current?.title).toBe("one"));
+		expect(music.queue.map(item => item.title)).toEqual(["one", "two"]);
+	});
+
 	it("Android는 화면 키보드와 뷰포트 이동에 맞춰 재생 영역을 갱신한다", async () => {
 		const { intersect } = observePlayer();
 		vi.spyOn(navigator, "userAgent", "get").mockReturnValue("Android");
