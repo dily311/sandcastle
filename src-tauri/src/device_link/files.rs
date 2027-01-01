@@ -210,7 +210,8 @@ impl Files {
     pub(super) fn resolve_archive(&self, cmd: &str, args: &mut Value) -> Reply<Option<String>> {
         let (pointer, output, many) = match cmd {
             "tavern_export_archive_v1" => ("/input/destPath", true, false),
-            "tavern_import_archive_v1" => ("/sourcePath", false, false),
+            "tavern_preview_archive_v1" | "tavern_import_archive_v1" => ("/sourcePath", false, false),
+            "tavern_import_archive_checked_v1" => ("/input/sourcePath", false, false),
             "assets_import_zip_v1" => ("/input/sourcePath", false, false),
             "sticker_pack_import_v1" => ("/input/sourcePaths", false, true),
             "font_import_v1" => ("/sourcePaths", false, true),

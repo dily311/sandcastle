@@ -309,8 +309,9 @@ export function createStage12MockHandlers(requireStoryReady: () => void): Stage1
 		dataResetAllV1: async () => ({ restarting: true }),
 		tavernImportChatJsonlV1: async (input: TavernImportChatJsonlInputV1_Deserialize): Promise<TavernImportChatJsonlResultV1> => {
 			requireStoryReady();
+			if (input.storyId) throw new Error("Existing story import is not allowed");
 			return {
-				storyId: input.storyId ?? `mock-imported-${++serial}`,
+				storyId: `mock-imported-${++serial}`,
 				importedEvents: 0,
 				importedSwipes: 0,
 			};

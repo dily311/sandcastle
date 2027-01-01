@@ -67,7 +67,7 @@ describe("createImports 정규식 상태창 감지", () => {
 				},
 			],
 		});
-		vi.spyOn(transport.commands, "tavernImportArchiveV1").mockResolvedValue({
+		vi.spyOn(transport.commands, "tavernImportArchiveCheckedV1").mockResolvedValue({
 			kind: "charx",
 			createdPersonIds: ["person-charx"],
 			createdRegexItemIds: ["regex-1", "regex-2"],
@@ -149,7 +149,7 @@ describe("createImports 정규식 상태창 감지", () => {
 		const transport = createMockTransport();
 		vi.spyOn(transport.commands, "tavernPreviewV1").mockResolvedValue([]);
 		const reload = vi.fn(async () => {});
-		vi.spyOn(transport.commands, "tavernImportArchiveV1").mockResolvedValue({
+		vi.spyOn(transport.commands, "tavernImportArchiveCheckedV1").mockResolvedValue({
 			kind: "user_folder",
 			createdPersonIds: ["person-a", "person-b"],
 			createdRegexItemIds: ["regex-broken"],

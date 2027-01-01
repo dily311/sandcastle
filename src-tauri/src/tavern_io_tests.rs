@@ -586,3 +586,206 @@ async fn standalone_library_preview_matches_kind_scope_and_preserves_id() {
     assert!(rows[0].data_json.contains("new"));
     assert_eq!(read(&store, move |tx| s::library_list(tx, None, false)).await.len(), 2);
 }
+
+#[tokio::test]
+async fn checked_archive_previews_all_collisions_and_only_adds_or_skips_chats() {
+    let root = tempfile::tempdir().unwrap();
+    let data = tempfile::tempdir().unwrap();
+    let store = StoryStore::open_file(data.path()).unwrap();
+    let zip = root.path().join("test.zip");
+    let card = json!({"spec":"chara_card_v2","data":{"name":"Aria","description":"old card"}}).to_string();
+    let book = json!({"entries":{"0":{"uid":0,"key":["a"],"content":"old lore"}}}).to_string();
+    let chat = "{\"user_name\":\"Me\",\"character_name\":\"Aria\"}\n{\"name\":\"Me\",\"is_user\":true,\"mes\":\"old chat\"}";
+    zip_at(
+        &zip,
+        &[
+            ("characters/Aria.json", card.as_bytes()),
+            ("worlds/Book.json", book.as_bytes()),
+            ("chats/Aria/Talk.jsonl", chat.as_bytes()),
+        ],
+    );
+    let initial = blocking(&store, {
+        let zip = zip.clone();
+        move |st| import_archive(st, &zip, &quiet)
+    })
+    .await
+    .unwrap();
+    let old_person = initial.created_person_ids[0].clone();
+    let old_story = initial.created_story_ids[0].clone();
+    let before = read(&store, |tx| {
+        Ok((
+            s::list_people(tx, false)?,
+            s::library_list(tx, None, false)?
+                .into_iter()
+                .map(|i| (i.id, i.data_json, i.raw_json, i.updated_at))
+                .collect::<Vec<_>>(),
+            s::list_stories(tx, false)?,
+        ))
+    })
+    .await;
+    let card = json!({"spec":"chara_card_v2","data":{"name":"Aria","description":"new card"}}).to_string();
+    let book = json!({"entries":{"0":{"uid":0,"key":["a"],"content":"new lore"}}}).to_string();
+    let chat = "{\"user_name\":\"Me\",\"character_name\":\"Aria\"}\n{\"name\":\"Me\",\"is_user\":true,\"mes\":\"new chat\"}";
+    zip_at(
+        &zip,
+        &[
+            ("characters/Aria.json", card.as_bytes()),
+            ("worlds/Book.json", book.as_bytes()),
+            ("chats/Aria/Talk.jsonl", chat.as_bytes()),
+        ],
+    );
+    let preview = blocking(&store, {
+        let zip = zip.clone();
+        move |st| preview_archive(st, &zip)
+    })
+    .await
+    .unwrap();
+    assert_eq!(preview.collisions.len(), 4);
+    let after = read(&store, |tx| {
+        Ok((
+            s::list_people(tx, false)?,
+            s::library_list(tx, None, false)?
+                .into_iter()
+                .map(|i| (i.id, i.data_json, i.raw_json, i.updated_at))
+                .collect::<Vec<_>>(),
+            s::list_stories(tx, false)?,
+        ))
+    })
+    .await;
+    assert_eq!(before, after);
+    let mut decisions: Vec<_> = preview
+        .collisions
+        .iter()
+        .map(|row| TavernArchiveDecisionV1 {
+            key: row.key.clone(),
+            action: match row.kind.as_str() {
+                "chat" => TavernArchiveActionV1::AddNew,
+                "persona_fallback" => TavernArchiveActionV1::Reuse,
+                _ => TavernArchiveActionV1::Overwrite,
+            },
+            target: if row.kind == "chat" { None } else { row.matches.first().cloned() },
+        })
+        .collect();
+    let mut invalid = decisions.clone();
+    let row = preview.collisions.iter().find(|r| r.kind == "chat").unwrap();
+    let chat_decision = invalid.iter_mut().find(|d| d.key == row.key).unwrap();
+    chat_decision.action = TavernArchiveActionV1::Overwrite;
+    chat_decision.target = row.matches.first().cloned();
+    let error = blocking(&store, {
+        let zip = zip.clone();
+        let hash = preview.fingerprint.clone();
+        move |st| import_archive_checked(st, &zip, &hash, invalid, &quiet)
+    })
+    .await;
+    assert!(error.is_err());
+    assert_eq!(
+        read(&store, |tx| Ok((
+            s::list_people(tx, false)?,
+            s::library_list(tx, None, false)?
+                .into_iter()
+                .map(|i| (i.id, i.data_json, i.raw_json, i.updated_at))
+                .collect::<Vec<_>>(),
+            s::list_stories(tx, false)?
+        )))
+        .await,
+        before
+    );
+    let got = blocking(&store, {
+        let zip = zip.clone();
+        let hash = preview.fingerprint.clone();
+        let decisions = decisions.clone();
+        move |st| import_archive_checked(st, &zip, &hash, decisions, &quiet)
+    })
+    .await
+    .unwrap();
+    assert_eq!(got.created_person_ids, [old_person.clone()]);
+    assert_eq!(got.created_story_ids.len(), 1);
+    assert_ne!(got.created_story_ids[0], old_story);
+    let people = read(&store, |tx| s::list_people(tx, false)).await;
+    assert_eq!(people.len(), before.0.len());
+    assert!(people.iter().any(|p| p.id == old_person && p.card_json.contains("new card")));
+    let items = read(&store, |tx| s::library_list(tx, None, false)).await;
+    assert_eq!(items[0].id, before.1[0].0);
+    assert!(items[0].data_json.contains("new lore"));
+    let stories = read(&store, |tx| s::list_stories(tx, false)).await;
+    assert_eq!(stories.len(), 2);
+    assert!(stories.iter().any(|st| st.id == old_story));
+    // A skipped chat never appends to either existing story.
+    let preview = blocking(&store, {
+        let zip = zip.clone();
+        move |st| preview_archive(st, &zip)
+    })
+    .await
+    .unwrap();
+    decisions = preview
+        .collisions
+        .iter()
+        .map(|r| TavernArchiveDecisionV1 {
+            key: r.key.clone(),
+            action: TavernArchiveActionV1::Skip,
+            target: None,
+        })
+        .collect();
+    let got = blocking(&store, move |st| import_archive_checked(st, &zip, &preview.fingerprint, decisions, &quiet))
+        .await
+        .unwrap();
+    assert_eq!(got.counts.chats, 0);
+    assert_eq!(read(&store, |tx| s::list_stories(tx, false)).await.len(), 2);
+}
+
+#[tokio::test]
+async fn checked_charx_skip_and_overwrite_preserve_identity() {
+    let dir = tempfile::tempdir().unwrap();
+    let data = tempfile::tempdir().unwrap();
+    let store = StoryStore::open_file(data.path()).unwrap();
+    let path = dir.path().join("card.charx");
+    let old = json!({"spec":"chara_card_v2","data":{"name":"Same","description":"old"}}).to_string();
+    zip_at(&path, &[("card.json", old.as_bytes())]);
+    let made = blocking(&store, {
+        let path = path.clone();
+        move |st| import_archive(st, &path, &quiet)
+    })
+    .await
+    .unwrap();
+    let id = made.created_person_ids[0].clone();
+    let new = json!({"spec":"chara_card_v2","data":{"name":"Same","description":"new"}}).to_string();
+    zip_at(&path, &[("card.json", new.as_bytes())]);
+    let preview = blocking(&store, {
+        let path = path.clone();
+        move |st| preview_archive(st, &path)
+    })
+    .await
+    .unwrap();
+    assert_eq!(preview.collisions.len(), 1);
+    let row = &preview.collisions[0];
+    let skip = vec![TavernArchiveDecisionV1 {
+        key: row.key.clone(),
+        action: TavernArchiveActionV1::Skip,
+        target: None,
+    }];
+    let got = blocking(&store, {
+        let path = path.clone();
+        let hash = preview.fingerprint.clone();
+        move |st| import_archive_checked(st, &path, &hash, skip, &quiet)
+    })
+    .await
+    .unwrap();
+    assert_eq!(got.counts.characters, 0);
+    assert!(read(&store, {
+        let id = id.clone();
+        move |tx| s::person(tx, &id)
+    })
+    .await
+    .card_json
+    .contains("old"));
+    let overwrite = vec![TavernArchiveDecisionV1 {
+        key: row.key.clone(),
+        action: TavernArchiveActionV1::Overwrite,
+        target: row.matches.first().cloned(),
+    }];
+    let got = blocking(&store, move |st| import_archive_checked(st, &path, &preview.fingerprint, overwrite, &quiet))
+        .await
+        .unwrap();
+    assert_eq!(got.created_person_ids, [id.clone()]);
+    assert!(read(&store, move |tx| s::person(tx, &id)).await.card_json.contains("new"));
+}

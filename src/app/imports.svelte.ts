@@ -1,4 +1,4 @@
-import type { DetectedRegexStatusPanelV1, TavernArchiveCountsV1 as Counts, TavernImportInputV1_Deserialize, TavernImportConflictV1 } from "$/lib/bindings";
+import type { DetectedRegexStatusPanelV1, TavernArchiveCountsV1 as Counts, TavernImportInputV1_Deserialize, TavernImportConflictV1, TavernArchiveDecisionV1_Deserialize } from "$/lib/bindings";
 import { t } from "$/i18n/index.svelte";
 import type { TaskTransport } from "$/lib/ipc/transport";
 import { showError } from "$/ui/notices.svelte";
@@ -19,11 +19,13 @@ export interface Asked {
 	file: string;
 	user: string;
 	character: string;
+	duplicateCount: number;
 	answer: (who: { personaId: string; characterId: string } | null) => void;
 }
 export interface Conflict {
 	file: string;
 	matches: TavernImportConflictV1[];
+	kind?: string;
 	answer: (choice: TavernImportConflictV1 | "new" | null) => void;
 }
 export const ACCEPT = ".zip,.charx,.png,.json,.jsonl";
@@ -51,7 +53,18 @@ export function createImports({ commands, events }: TaskTransport, reload: () =>
 		now = { file: file.name, done: 0, total: 0 };
 		const stop = await events.archiveProgressV1?.listen(({ payload }) => payload.path === path && now && (now = { ...now, done: payload.done, total: payload.total }));
 		try {
-			const { counts, createdPersonIds, createdRegexItemIds, createdStoryIds } = await commands.tavernImportArchiveV1(path);
+			const preview = await commands.tavernPreviewArchiveV1(path);
+			const decisions: TavernArchiveDecisionV1_Deserialize[] = [];
+			for (const row of preview.collisions) {
+				const choice = await new Promise<Parameters<Conflict["answer"]>[0]>(answer => (conflict = { file: `${file.name} · ${row.name} (${row.key})`, matches: row.matches, kind: row.kind, answer }));
+				conflict = null;
+				decisions.push({
+					key: row.key,
+					action: !choice ? "skip" : choice === "new" ? "add_new" : row.kind === "persona_fallback" ? "reuse" : "overwrite",
+					target: choice && choice !== "new" ? choice : null,
+				});
+			}
+			const { counts, createdPersonIds, createdRegexItemIds, createdStoryIds } = await commands.tavernImportArchiveCheckedV1({ sourcePath: path, fingerprint: preview.fingerprint, decisions });
 			for (const kind of kinds) into.counts[kind] += counts[kind];
 			into.counts.warnings.push(...counts.warnings);
 			into.people.push(...createdPersonIds);
@@ -68,10 +81,12 @@ export function createImports({ commands, events }: TaskTransport, reload: () =>
 		} catch {
 			// The engine says what is wrong with it.
 		}
-		const who = await new Promise<Parameters<Asked["answer"]>[0]>(answer => (asked = { file: file.name, user: String(names.user_name ?? ""), character: String(names.character_name ?? ""), answer }));
+		const title = file.name.replace(/\.jsonl$/i, "");
+		const duplicateCount = (await commands.storyListV1(false)).filter(story => story.title === title).length;
+		const who = await new Promise<Parameters<Asked["answer"]>[0]>(answer => (asked = { file: file.name, user: String(names.user_name ?? ""), character: String(names.character_name ?? ""), duplicateCount, answer }));
 		asked = null;
 		if (!who) return;
-		const { storyId } = await commands.tavernImportChatJsonlV1({ payloadBase64: await base64(file), title: file.name.replace(/\.jsonl$/i, ""), ...who });
+		const { storyId } = await commands.tavernImportChatJsonlV1({ payloadBase64: await base64(file), title, ...who });
 		into.counts.chats += 1;
 		into.stories.push(storyId);
 	}

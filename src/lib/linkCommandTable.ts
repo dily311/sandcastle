@@ -114,6 +114,8 @@ export const linkCommandTable = {
 	tavernExportCharacterV1: { cmd: "tavern_export_character_v1", args: ["input"], policy: "chat" },
 	tavernExportLorebookV1: { cmd: "tavern_export_lorebook_v1", args: ["libraryItemId"], policy: "chat" },
 	tavernExportBundleV1: { cmd: "tavern_export_bundle_v1", args: ["input"], policy: "chat" },
+	tavernPreviewArchiveV1: { cmd: "tavern_preview_archive_v1", args: ["sourcePath"], policy: "manage" },
+	tavernImportArchiveCheckedV1: { cmd: "tavern_import_archive_checked_v1", args: ["input"], policy: "manage" },
 	tavernImportArchiveV1: { cmd: "tavern_import_archive_v1", args: ["sourcePath"], policy: "manage" },
 	tavernExportArchiveV1: { cmd: "tavern_export_archive_v1", args: ["input"], policy: "manage" },
 	assetsImportZipV1: { cmd: "assets_import_zip_v1", args: ["input"], policy: "manage" },

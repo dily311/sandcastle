@@ -117,6 +117,8 @@ macro_rules! link_commands {
             tavern_export_character_v1: Chat call(state, input) None,
             tavern_export_lorebook_v1: Chat call(state, libraryItemId) None,
             tavern_export_bundle_v1: Chat call(state, input) None,
+            tavern_preview_archive_v1: Manage call(app, state, sourcePath) None,
+            tavern_import_archive_checked_v1: Manage call(app, state, input) None,
             tavern_import_archive_v1: Manage call(app, state, sourcePath) None,
             tavern_export_archive_v1: Manage call(app, state, input) None,
             assets_import_zip_v1: Manage call(app, state, input) None,

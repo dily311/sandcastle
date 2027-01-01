@@ -450,10 +450,13 @@ pub async fn data_reset_all_v1(app: tauri::AppHandle, state: State<'_, AppState>
 #[specta::specta]
 pub async fn tavern_import_chat_jsonl_v1(state: State<'_, AppState>, input: TavernImportChatJsonlInputV1) -> Result<TavernImportChatJsonlResultV1, IpcErrorV1> {
     let store = ready(&state)?.operation().await;
+    if normalize_optional_id(input.story_id.clone()).is_some() {
+        return Err(invalid());
+    }
     let raw_bytes = t::decode_import(&input.payload_base64).map_err(|_| error("TAVERN_PARSE_ERROR"))?;
     let log = t::parse_chat_jsonl(&raw_bytes).map_err(|_| error("TAVERN_PARSE_ERROR"))?;
     let target = tavern_io::ChatTarget {
-        story_id: normalize_optional_id(input.story_id),
+        story_id: None,
         title: normalize_optional_id(input.title),
         persona_id: required(input.persona_id)?,
         character_id: required(input.character_id)?,

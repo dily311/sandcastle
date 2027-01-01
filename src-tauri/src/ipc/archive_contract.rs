@@ -4,13 +4,56 @@ use serde::{Deserialize, Serialize};
 use specta::Type;
 use tauri_specta::Event;
 
-use crate::ipc::phase3_contract::LibraryItemV1;
+use crate::ipc::phase3_contract::{LibraryItemV1, TavernImportConflictV1};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "snake_case")]
 pub enum TavernArchiveKindV1 {
     Charx,
     UserFolder,
+}
+
+/// A source row needing a decision before the archive may write anything.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct TavernArchiveCollisionV1 {
+    pub key: String,
+    pub name: String,
+    pub kind: String,
+    pub matches: Vec<TavernImportConflictV1>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct TavernArchivePreviewV1 {
+    /// SHA-256 of the staged archive bytes, not its host file path.
+    pub fingerprint: String,
+    pub collisions: Vec<TavernArchiveCollisionV1>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "snake_case")]
+pub enum TavernArchiveActionV1 {
+    AddNew,
+    Skip,
+    Overwrite,
+    Reuse,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct TavernArchiveDecisionV1 {
+    pub key: String,
+    pub action: TavernArchiveActionV1,
+    pub target: Option<TavernImportConflictV1>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct TavernArchiveCheckedInputV1 {
+    pub source_path: String,
+    pub fingerprint: String,
+    pub decisions: Vec<TavernArchiveDecisionV1>,
 }
 
 /// Counts of one import or export. `warnings` names what was left out.

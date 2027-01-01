@@ -90,6 +90,8 @@ fn opaque_files_cannot_cross_peers_or_reach_host_paths() {
     for path in [id, json!(host)] {
         for (cmd, mut args) in [
             ("tavern_import_archive_v1", json!({"sourcePath":path})),
+            ("tavern_preview_archive_v1", json!({"sourcePath":path})),
+            ("tavern_import_archive_checked_v1", json!({"input":{"sourcePath":path}})),
             ("tavern_export_archive_v1", json!({"input":{"destPath":path}})),
             ("assets_import_zip_v1", json!({"input":{"sourcePath":path}})),
             ("font_import_v1", json!({"sourcePaths":[path]})),

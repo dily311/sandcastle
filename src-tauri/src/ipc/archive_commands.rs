@@ -42,6 +42,29 @@ async fn run<T: Send + 'static>(
     .map_err(|err| track(state, err))
 }
 
+/// Scans the staged archive without creating people, stories, library rows or blobs.
+#[tauri::command]
+#[specta::specta]
+pub async fn tavern_preview_archive_v1(app: AppHandle, state: State<'_, AppState>, source_path: String) -> Result<TavernArchivePreviewV1, IpcErrorV1> {
+    let path = required(source_path)?;
+    run(app, &state, path, |store, path, _| tavern_io::preview_archive(store, path)).await
+}
+
+/// Imports only after all collision choices have been validated again.
+#[tauri::command]
+#[specta::specta]
+pub async fn tavern_import_archive_checked_v1(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    input: TavernArchiveCheckedInputV1,
+) -> Result<TavernArchiveImportResultV1, IpcErrorV1> {
+    let path = required(input.source_path)?;
+    run(app, &state, path, move |store, path, progress| {
+        tavern_io::import_archive_checked(store, path, &input.fingerprint, input.decisions, progress)
+    })
+    .await
+}
+
 /// Imports a `.charx` character or a ZIP of SillyTavern's `data/default-user`.
 #[tauri::command]
 #[specta::specta]

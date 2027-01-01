@@ -4,12 +4,13 @@
 use std::{
     collections::{HashMap, HashSet},
     fs::File,
-    io::BufReader,
+    io::{BufReader, Read},
     path::Path,
     time::{Duration, Instant},
 };
 
 use serde_json::Value;
+use sha2::{Digest, Sha256};
 use story_core::{self as s, StoryCoreError::Domain, StoryTransaction as Tx};
 use sync_core::blobs::{self, Blob};
 use tavern::{self as t, Archive, ArchiveWriter, CharxImage, ImageSlot, UserFile};
@@ -206,6 +207,7 @@ fn replace_item(item: &mut s::LibraryInput, existing: s::LibraryItem) {
     }
 }
 
+#[cfg(test)]
 pub async fn commit(store: &StoryStore, decoded: Decoded, images: Vec<(ImageSlot, Blob)>) -> s::Result<Created> {
     commit_with_overwrite(store, decoded, images, None).await
 }
@@ -627,11 +629,237 @@ fn open(path: &Path) -> s::Result<Source> {
     Archive::open(BufReader::new(File::open(path)?)).map_err(parse_error)
 }
 
+type Decisions = HashMap<String, TavernArchiveDecisionV1>;
+
+fn archive_key(entry: &t::ArchiveEntry) -> String {
+    format!("entry:{}", entry.path.join("/"))
+}
+fn persona_key(avatar: &str) -> String {
+    format!("persona:{avatar}")
+}
+fn fallback_key(name: &str) -> String {
+    format!("fallback:{name}")
+}
+fn chat_user(log: &t::TavernChatLog) -> String {
+    let name = log.messages.iter().find(|m| m.is_user).map_or(&log.header.user_name, |m| &m.name);
+    if name.trim().is_empty() {
+        "User".into()
+    } else {
+        name.trim().to_owned()
+    }
+}
+
+fn scan_row(key: String, kind: &str, name: String) -> TavernArchiveCollisionV1 {
+    TavernArchiveCollisionV1 {
+        key,
+        kind: kind.into(),
+        name,
+        matches: vec![],
+    }
+}
+fn scan_decoded(key: String, decoded: &Decoded) -> Option<TavernArchiveCollisionV1> {
+    if let Some(p) = &decoded.person {
+        Some(scan_row(key, &p.kind, p.name.clone()))
+    } else {
+        decoded.items.first().map(|i| scan_row(key, &i.kind, i.name.clone()))
+    }
+}
+
+fn digest_file(path: &Path) -> s::Result<String> {
+    let mut file = BufReader::new(File::open(path)?);
+    let mut hash = Sha256::new();
+    let mut buffer = [0u8; 64 * 1024];
+    loop {
+        let n = file.read(&mut buffer)?;
+        if n == 0 {
+            break;
+        }
+        hash.update(&buffer[..n]);
+    }
+    Ok(format!("{:x}", hash.finalize()))
+}
+
+/// Only name/namespace metadata is retained; each untrusted archive entry is read through the bounded parser.
+fn scan_archive(archive: &mut Source, path: &Path) -> s::Result<Vec<TavernArchiveCollisionV1>> {
+    if archive.is_charx() {
+        let charx = archive.charx().map_err(parse_error)?;
+        let name = path.file_stem().and_then(|n| n.to_str()).unwrap_or("character");
+        let decoded = decode(charx.card, name, ("global", None))?;
+        if decoded.person.is_none() {
+            return Err(PARSE);
+        }
+        return Ok(scan_decoded("charx:card".into(), &decoded).into_iter().collect());
+    }
+    if !archive.entries.iter().any(|e| e.user_file().is_some()) {
+        return Err(PARSE);
+    }
+    let mut rows = vec![];
+    let mut paths = HashSet::new();
+    let mut settings = None;
+    let mut personas_file = None;
+    let mut chat_users = HashSet::new();
+    for entry in archive.entries.clone() {
+        let Some(kind) = entry.user_file() else { continue };
+        let key = archive_key(&entry);
+        // A duplicate path cannot be identified unambiguously by the preview or by the chat-owner map.
+        if !paths.insert(key.clone()) {
+            return Err(PARSE);
+        }
+        match kind {
+            UserFile::Character | UserFile::Lorebook | UserFile::Preset | UserFile::Regex | UserFile::QuickReply => {
+                if let Ok(decoded) = archive
+                    .read(&entry)
+                    .map_err(parse_error)
+                    .and_then(|b| decode(b, entry.stem(), ("global", None)))
+                {
+                    if (kind == UserFile::Character) == decoded.person.is_some() {
+                        rows.extend(scan_decoded(key, &decoded));
+                    }
+                }
+            }
+            UserFile::Chat(_) => {
+                if let Ok(log) = archive.read(&entry).and_then(|b| t::parse_chat_jsonl(&b)) {
+                    chat_users.insert(chat_user(&log));
+                    rows.push(scan_row(key, "chat", entry.stem().into()));
+                }
+            }
+            UserFile::Settings => {
+                if settings.replace(entry).is_some() {
+                    return Err(PARSE);
+                }
+            }
+            UserFile::Personas => {
+                if personas_file.replace(entry).is_some() {
+                    return Err(PARSE);
+                }
+            }
+            _ => {}
+        }
+    }
+    let mut avatars = HashSet::new();
+    let mut names = HashSet::new();
+    for entry in personas_file.iter().chain(&settings) {
+        if let Ok(people) = archive.read(entry).and_then(|b| t::parse_personas(&b)) {
+            for p in people {
+                if avatars.insert(p.avatar.clone()) {
+                    names.insert(p.name.clone());
+                    rows.push(scan_row(persona_key(&p.avatar), "persona", p.name));
+                }
+            }
+        }
+    }
+    if let Some(entry) = &settings {
+        if let Ok(scripts) = archive.read(entry).and_then(|b| t::settings_regex(&b)) {
+            if !scripts.is_empty() {
+                rows.push(scan_row("settings:regex".into(), "regex", "SillyTavern".into()));
+            }
+        }
+    }
+    let mut fallbacks: Vec<_> = chat_users.difference(&names).cloned().collect();
+    fallbacks.sort();
+    for name in fallbacks {
+        rows.push(scan_row(fallback_key(&name), "persona_fallback", name));
+    }
+    Ok(rows)
+}
+
+fn collisions_for(tx: &Tx<'_>, mut rows: Vec<TavernArchiveCollisionV1>) -> s::Result<Vec<TavernArchiveCollisionV1>> {
+    let mut known: HashMap<(String, String), Vec<TavernImportConflictV1>> = HashMap::new();
+    for p in s::list_people(tx, false)? {
+        known.entry((p.kind, p.name.clone())).or_default().push(TavernImportConflictV1 {
+            id: p.id,
+            name: p.name,
+            updated_at_ms: p.updated_at_ms.to_string(),
+        });
+    }
+    for i in s::library_list(tx, None, false)?
+        .into_iter()
+        .filter(|i| i.scope == "global" && i.scope_id.is_none())
+    {
+        known.entry((i.kind, i.name.clone())).or_default().push(TavernImportConflictV1 {
+            id: i.id,
+            name: i.name,
+            updated_at_ms: i.updated_at.to_string(),
+        });
+    }
+    for story in s::list_stories(tx, false)? {
+        known.entry(("chat".into(), story.title.clone())).or_default().push(TavernImportConflictV1 {
+            id: story.id,
+            name: story.title,
+            updated_at_ms: story.updated_at_ms.to_string(),
+        });
+    }
+    let mut counts = HashMap::new();
+    for row in &rows {
+        *counts.entry((row.kind.clone(), row.name.clone())).or_insert(0usize) += 1;
+    }
+    for row in &mut rows {
+        let kind = if row.kind == "persona_fallback" { "persona" } else { &row.kind };
+        row.matches = known.get(&(kind.into(), row.name.clone())).cloned().unwrap_or_default();
+        row.matches.sort_by(|a, b| a.id.cmp(&b.id));
+    }
+    rows.retain(|r| !r.matches.is_empty() || counts.get(&(r.kind.clone(), r.name.clone())).is_some_and(|n| *n > 1));
+    Ok(rows)
+}
+
+pub fn preview_archive(store: &StoryStore, path: &Path) -> s::Result<TavernArchivePreviewV1> {
+    let fingerprint = digest_file(path)?;
+    let rows = scan_archive(&mut open(path)?, path)?;
+    let collisions = Handle::current().block_on(store.db.execute_read(move |tx| collisions_for(tx, rows)))?;
+    Ok(TavernArchivePreviewV1 { fingerprint, collisions })
+}
+
+fn validate_decisions(preview: &TavernArchivePreviewV1, choices: Vec<TavernArchiveDecisionV1>) -> s::Result<Decisions> {
+    if choices.len() != preview.collisions.len() {
+        return Err(s::INVALID);
+    }
+    let rows: HashMap<_, _> = preview.collisions.iter().map(|r| (r.key.as_str(), r)).collect();
+    let mut decisions = HashMap::new();
+    let mut overwritten = HashSet::new();
+    for choice in choices {
+        let row = rows.get(choice.key.as_str()).ok_or(s::INVALID)?;
+        let valid = match choice.action {
+            TavernArchiveActionV1::AddNew | TavernArchiveActionV1::Skip => choice.target.is_none(),
+            TavernArchiveActionV1::Overwrite => {
+                row.kind != "chat"
+                    && row.kind != "persona_fallback"
+                    && choice
+                        .target
+                        .as_ref()
+                        .is_some_and(|t| row.matches.contains(t) && overwritten.insert(t.id.clone()))
+            }
+            TavernArchiveActionV1::Reuse => row.kind == "persona_fallback" && choice.target.as_ref().is_some_and(|t| row.matches.contains(t)),
+        };
+        if !valid || decisions.insert(choice.key.clone(), choice).is_some() {
+            return Err(s::INVALID);
+        }
+    }
+    Ok(decisions)
+}
+
+pub fn import_archive_checked(
+    store: &StoryStore,
+    path: &Path,
+    fingerprint: &str,
+    choices: Vec<TavernArchiveDecisionV1>,
+    progress: Progress<'_>,
+) -> s::Result<TavernArchiveImportResultV1> {
+    let preview = preview_archive(store, path)?;
+    if preview.fingerprint != fingerprint {
+        return Err(s::INVALID);
+    }
+    let decisions = validate_decisions(&preview, choices)?;
+    import_archive_planned(store, path, progress, Some(decisions))
+}
+
 /// Runs on a blocking thread because archives are read synchronously.
 pub fn import_archive(store: &StoryStore, path: &Path, progress: Progress<'_>) -> s::Result<TavernArchiveImportResultV1> {
+    import_archive_planned(store, path, progress, None)
+}
+fn import_archive_planned(store: &StoryStore, path: &Path, progress: Progress<'_>, decisions: Option<Decisions>) -> s::Result<TavernArchiveImportResultV1> {
     let mut archive = open(path)?;
     if archive.is_charx() {
-        return import_charx(store, &mut archive, path, progress);
+        return import_charx(store, &mut archive, path, progress, decisions.as_ref().and_then(|d| d.get("charx:card")));
     }
     if !archive.entries.iter().any(|e| e.user_file().is_some()) {
         return Err(PARSE);
@@ -641,6 +869,7 @@ pub fn import_archive(store: &StoryStore, path: &Path, progress: Progress<'_>) -
         db: Handle::current(),
         out: empty(TavernArchiveKindV1::UserFolder),
         ticker: Ticker::new(progress, archive.entries.len()),
+        decisions,
     };
     import.out.counts.warnings.append(&mut archive.skipped);
     import.run(&mut archive)?;
@@ -657,8 +886,18 @@ fn empty(kind: TavernArchiveKindV1) -> TavernArchiveImportResultV1 {
     }
 }
 
-fn import_charx(store: &StoryStore, archive: &mut Source, path: &Path, progress: Progress<'_>) -> s::Result<TavernArchiveImportResultV1> {
+fn import_charx(
+    store: &StoryStore,
+    archive: &mut Source,
+    path: &Path,
+    progress: Progress<'_>,
+    decision: Option<&TavernArchiveDecisionV1>,
+) -> s::Result<TavernArchiveImportResultV1> {
     let mut out = empty(TavernArchiveKindV1::Charx);
+    if decision.is_some_and(|d| d.action == TavernArchiveActionV1::Skip) {
+        out.counts.warnings.push("character: skipped".into());
+        return Ok(out);
+    }
     let charx = archive.charx().map_err(parse_error)?;
     let name = path.file_stem().and_then(|n| n.to_str()).unwrap_or("character");
     let decoded = decode(charx.card, name, ("global", None))?;
@@ -685,7 +924,7 @@ fn import_charx(store: &StoryStore, archive: &mut Source, path: &Path, progress:
     }
     out.counts.warnings.append(&mut archive.skipped);
     out.counts.images = images.len() as u32;
-    let (person, items) = Handle::current().block_on(commit(store, decoded, images))?;
+    let (person, items) = Handle::current().block_on(commit_with_overwrite(store, decoded, images, decision.and_then(|d| d.target.clone())))?;
     out.counts.characters = 1;
     out.count_items(&items);
     out.created_person_ids.extend(person.map(|p| p.id));
@@ -718,8 +957,25 @@ struct FolderImport<'a> {
     db: Handle,
     out: TavernArchiveImportResultV1,
     ticker: Ticker<'a>,
+    decisions: Option<Decisions>,
 }
 impl FolderImport<'_> {
+    fn decision(&self, key: &str) -> Option<TavernArchiveDecisionV1> {
+        self.decisions.as_ref().and_then(|d| d.get(key)).cloned()
+    }
+    fn skip(&mut self, key: &str, name: &str) -> bool {
+        if self.decision(key).is_some_and(|d| d.action == TavernArchiveActionV1::Skip) {
+            self.out.counts.warnings.push(format!("{name}: skipped"));
+            true
+        } else {
+            false
+        }
+    }
+    fn overwrite(&self, key: &str) -> Option<TavernImportConflictV1> {
+        self.decision(key)
+            .filter(|d| d.action == TavernArchiveActionV1::Overwrite)
+            .and_then(|d| d.target)
+    }
     fn warn(&mut self, name: &str, err: &s::StoryCoreError) {
         self.out.counts.warnings.push(format!("{name}: {}", err.code()));
     }
@@ -771,12 +1027,18 @@ impl FolderImport<'_> {
         self.ticker.total = (characters.len() + library.len() + chats.len() + 1) as u32;
 
         for entry in library {
+            let key = archive_key(&entry);
+            if self.skip(&key, entry.name()) {
+                self.ticker.tick();
+                continue;
+            }
+            let overwrite = self.overwrite(&key);
             let result = archive.read(&entry).map_err(parse_error).and_then(|bytes| {
                 let decoded = decode(bytes, entry.stem(), ("global", None))?;
                 if decoded.person.is_some() {
                     return Err(PARSE);
                 }
-                self.db.block_on(commit(self.store, decoded, vec![]))
+                self.db.block_on(commit_with_overwrite(self.store, decoded, vec![], overwrite))
             });
             if let Some((_, items)) = self.keep(entry.name(), result)? {
                 self.out.count_items(&items);
@@ -785,11 +1047,26 @@ impl FolderImport<'_> {
         }
 
         let mut ids: HashMap<String, String> = HashMap::new();
+        let mut stems = HashMap::new();
+        for entry in &characters {
+            *stems.entry(entry.stem().to_owned()).or_insert(0usize) += 1;
+        }
         for entry in characters {
-            let owned = images.remove(entry.stem()).unwrap_or_default();
+            if self.skip(&archive_key(&entry), entry.name()) {
+                images.remove(entry.stem());
+                self.ticker.tick();
+                continue;
+            }
+            let mut owned = images.remove(entry.stem()).unwrap_or_default();
+            if self.decisions.is_some() && stems.get(entry.stem()) != Some(&1) && !owned.is_empty() {
+                self.warn(entry.stem(), &Domain("PERSON_NOT_FOUND"));
+                owned.clear();
+            }
             let result = self.character(archive, &entry, owned);
             if let Some(id) = self.keep(entry.name(), result)? {
-                ids.insert(entry.stem().to_owned(), id);
+                if self.decisions.is_none() || stems.get(entry.stem()) == Some(&1) {
+                    ids.insert(entry.stem().to_owned(), id);
+                }
             }
             self.ticker.tick();
         }
@@ -797,11 +1074,15 @@ impl FolderImport<'_> {
             self.warn(&owner, &Domain("PERSON_NOT_FOUND"));
         }
 
-        let personas = self.personas(archive, settings, personas_file, &avatars)?;
+        let mut personas = self.personas(archive, settings, personas_file, &avatars)?;
         self.ticker.tick();
         for (owner, entry) in chats {
+            if self.skip(&archive_key(&entry), entry.name()) {
+                self.ticker.tick();
+                continue;
+            }
             let result = match ids.get(&owner) {
-                Some(character) => self.chat(archive, &entry, character, &personas),
+                Some(character) => self.chat(archive, &entry, character, &mut personas),
                 None => Err(Domain("PERSON_NOT_FOUND")),
             };
             if let Some(chat) = self.keep(&format!("{owner}/{}", entry.name()), result)? {
@@ -829,7 +1110,9 @@ impl FolderImport<'_> {
             }
         }
         let count = staged.len() as u32;
-        let (person, items) = self.db.block_on(commit(self.store, decoded, staged))?;
+        let (person, items) = self
+            .db
+            .block_on(commit_with_overwrite(self.store, decoded, staged, self.overwrite(&archive_key(entry))))?;
         let id = person.ok_or(PARSE)?.id;
         self.out.counts.characters += 1;
         self.out.counts.images += count;
@@ -844,7 +1127,7 @@ impl FolderImport<'_> {
         settings: Option<t::ArchiveEntry>,
         file: Option<t::ArchiveEntry>,
         avatars: &HashMap<String, t::ArchiveEntry>,
-    ) -> s::Result<HashMap<String, String>> {
+    ) -> s::Result<HashMap<String, Option<String>>> {
         let mut personas = vec![];
         let mut seen = HashSet::new();
         for entry in file.iter().chain(&settings) {
@@ -864,16 +1147,28 @@ impl FolderImport<'_> {
                 .map_err(parse_error)
                 .and_then(|b| t::settings_regex(&b).map_err(parse_error));
             let scripts = self.keep(entry.name(), result)?.unwrap_or_default();
-            if !scripts.is_empty() {
+            if !scripts.is_empty() && !self.skip("settings:regex", "settings.json") {
                 let decoded = decode(json(scripts)?.into_bytes(), "SillyTavern", ("global", None));
-                let result = decoded.and_then(|decoded| self.db.block_on(commit(self.store, decoded, vec![])));
+                let result = decoded.and_then(|decoded| {
+                    self.db
+                        .block_on(commit_with_overwrite(self.store, decoded, vec![], self.overwrite("settings:regex")))
+                });
                 if let Some((_, items)) = self.keep("settings.json", result)? {
                     self.out.count_items(&items);
                 }
             }
         }
         let mut ids = HashMap::new();
+        let mut counts = HashMap::new();
+        for p in &personas {
+            *counts.entry(p.name.clone()).or_insert(0usize) += 1;
+        }
         for persona in personas {
+            let key = persona_key(&persona.avatar);
+            if self.skip(&key, &persona.name) {
+                ids.insert(persona.name, None);
+                continue;
+            }
             let mut images = vec![];
             if let Some(entry) = avatars.get(&persona.avatar) {
                 let result = archive
@@ -882,12 +1177,17 @@ impl FolderImport<'_> {
                     .and_then(|bytes| stage_image(&self.store.data_dir, &bytes));
                 images.extend(self.keep(entry.name(), result)?.map(|blob| (ImageSlot::Avatar, blob)));
             }
-            let id = self.persona(&persona.name, &persona.description, images)?;
-            ids.entry(persona.name).or_insert(id);
+            let result = self.persona(&persona.name, &persona.description, images, self.overwrite(&key));
+            let id = self.keep(&persona.name, result)?;
+            if self.decisions.is_some() && counts.get(&persona.name) != Some(&1) {
+                ids.insert(persona.name, None);
+            } else {
+                ids.entry(persona.name).or_insert(id);
+            }
         }
         Ok(ids)
     }
-    fn persona(&mut self, name: &str, description: &str, images: Vec<(ImageSlot, Blob)>) -> s::Result<String> {
+    fn persona(&mut self, name: &str, description: &str, images: Vec<(ImageSlot, Blob)>, overwrite: Option<TavernImportConflictV1>) -> s::Result<String> {
         let card = t::Card {
             name: name.into(),
             description: description.into(),
@@ -906,18 +1206,38 @@ impl FolderImport<'_> {
             greetings: 0,
             avatar: None,
         };
-        let (person, _) = self.db.block_on(commit(self.store, decoded, images))?;
+        let (person, _) = self.db.block_on(commit_with_overwrite(self.store, decoded, images, overwrite))?;
         let id = person.ok_or(PARSE)?.id;
         self.out.counts.personas += 1;
         self.out.created_person_ids.push(id.clone());
         Ok(id)
     }
-    fn chat(&mut self, archive: &mut Source, entry: &t::ArchiveEntry, character: &str, personas: &HashMap<String, String>) -> s::Result<String> {
+    fn chat(&mut self, archive: &mut Source, entry: &t::ArchiveEntry, character: &str, personas: &mut HashMap<String, Option<String>>) -> s::Result<String> {
         let log = t::parse_chat_jsonl(&archive.read(entry).map_err(parse_error)?).map_err(parse_error)?;
-        let name = log.messages.iter().find(|m| m.is_user).map_or(&log.header.user_name, |m| &m.name);
-        let name = if name.trim().is_empty() { "User" } else { name.trim() }.to_owned();
+        let name = chat_user(&log);
         let persona_id = match personas.get(&name) {
-            Some(id) => id.clone(),
+            Some(Some(id)) => id.clone(),
+            Some(None) => return Err(Domain("PERSON_NOT_FOUND")),
+            None if self.decisions.is_some() => {
+                let key = fallback_key(&name);
+                if self.skip(&key, &name) {
+                    personas.insert(name, None);
+                    return Err(Domain("PERSON_NOT_FOUND"));
+                }
+                let id = if let Some(target) = self.decision(&key).filter(|d| d.action == TavernArchiveActionV1::Reuse).and_then(|d| d.target) {
+                    self.db.block_on(self.store.db.execute_read(move |tx| {
+                        let p = s::person(tx, &target.id)?;
+                        if p.kind != "persona" || p.name != target.name || p.updated_at_ms.to_string() != target.updated_at_ms {
+                            return Err(s::INVALID);
+                        }
+                        Ok(p.id)
+                    }))?
+                } else {
+                    self.persona(&name, "", vec![], None)?
+                };
+                personas.insert(name, Some(id.clone()));
+                id
+            }
             None => {
                 // Reuse a persona already in the app before making one for this chat.
                 let wanted = name.clone();
@@ -929,7 +1249,7 @@ impl FolderImport<'_> {
                 }))?;
                 match found {
                     Some(id) => id,
-                    None => self.persona(&name, "", vec![])?,
+                    None => self.persona(&name, "", vec![], None)?,
                 }
             }
         };

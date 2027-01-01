@@ -29,8 +29,10 @@
 	const of = (kind: "persona" | "character") => app.people.filter(p => p.kind === kind);
 	let who = $state({ personaId: "", characterId: "" });
 	function guess({ user, character }: Asked) {
-		const named = (kind: "persona" | "character", name: string) => of(kind).find(p => p.name === name)?.id;
-		who = { personaId: named("persona", user) ?? app.persona?.id ?? of("persona")[0]?.id ?? "", characterId: named("character", character) ?? "" };
+		const named = (kind: "persona" | "character", name: string) => of(kind).filter(p => p.name === name);
+		const personas = named("persona", user);
+		const characters = named("character", character);
+		who = { personaId: personas.length === 1 ? personas[0].id : personas.length > 1 ? "" : app.persona?.id ?? of("persona")[0]?.id ?? "", characterId: characters.length === 1 ? characters[0].id : "" };
 	}
 	$effect(() => {
 		if (imports.asked) guess(imports.asked);
@@ -46,22 +48,23 @@
 {#if imports.conflict}
 	{@const conflict = imports.conflict}
 	<Dialog title={t("tavern.conflict")} onclose={() => conflict.answer(null)}>
-		<p>{t("tavern.conflictBody", { file: conflict.file })}</p>
-		<Picker label={t("tavern.conflictTarget")} value={selectedConflict} options={conflict.matches.map(match => ({ value: match.id, label: `${match.name} · ${new Date(Number(match.updatedAtMs)).toLocaleString()}`, detail: match.id, person: app.person(match.id) ?? undefined }))} onchange={id => (selectedConflict = id)} />
+		<p>{t(conflict.kind === "chat" ? "tavern.chatConflictBody" : conflict.kind === "persona_fallback" ? "tavern.personaFallbackBody" : conflict.matches.length ? "tavern.conflictBody" : "tavern.archiveRepeatedBody", { file: conflict.file })}</p>
+		{#if conflict.kind !== "chat" && conflict.matches.length}<Picker label={t("tavern.conflictTarget")} value={selectedConflict} options={conflict.matches.map(match => ({ value: match.id, label: `${match.name} · ${new Date(Number(match.updatedAtMs)).toLocaleString()}`, detail: match.id, person: app.person(match.id) ?? undefined }))} onchange={id => (selectedConflict = id)} />{/if}
 		<div class="actions">
 			<Button onclick={() => conflict.answer(null)}>{t("tavern.skip")}</Button>
 			<Button look="primary" onclick={() => conflict.answer("new")}>{t("tavern.keepBoth")}</Button>
-			<Button disabled={!selectedConflict} onclick={() => { const match = conflict.matches.find(candidate => candidate.id === selectedConflict); if (match) conflict.answer(match); }}>{t("tavern.overwrite")}</Button>
+			{#if conflict.kind !== "chat" && conflict.matches.length}<Button disabled={!selectedConflict} onclick={() => { const match = conflict.matches.find(candidate => candidate.id === selectedConflict); if (match) conflict.answer(match); }}>{t(conflict.kind === "persona_fallback" ? "tavern.reusePersona" : "tavern.overwrite")}</Button>{/if}
 		</div>
 	</Dialog>
 {:else if imports.asked}
 	{@const asked = imports.asked}
 	<Dialog title={t("tavern.whose")} onclose={() => asked.answer(null)}>
 		<p>{t("tavern.whoseBody", { file: asked.file, user: asked.user || "?", character: asked.character || "?" })}</p>
+		{#if asked.duplicateCount}<p>{t("tavern.chatDuplicate", { count: String(asked.duplicateCount) })}</p>{/if}
 		{#each [["persona", "personaId", "story.persona"], ["character", "characterId", "tavern.character"]] as const as [kind, key, label] (key)}
 			<div class="who"><span aria-hidden="true">{t(label)}</span><Picker label={t(label)} value={who[key]} options={of(kind).map(p => ({ value: p.id, label: p.name, person: p }))} onchange={id => (who[key] = id)} /></div>
 		{/each}
-		<div class="actions"><Button onclick={() => asked.answer(null)}>{t("tavern.skip")}</Button><Button look="primary" disabled={!who.personaId || !who.characterId} onclick={() => asked.answer({ ...who })}>{t("tavern.bring")}</Button></div>
+		<div class="actions"><Button onclick={() => asked.answer(null)}>{t("tavern.skip")}</Button><Button look="primary" disabled={!who.personaId || !who.characterId} onclick={() => asked.answer({ ...who })}>{t(asked.duplicateCount ? "tavern.keepBoth" : "tavern.bring")}</Button></div>
 	</Dialog>
 {:else if imports.now && !hidden}
 	<Dialog title={t("people.importing")} onclose={() => (hidden = true)}>

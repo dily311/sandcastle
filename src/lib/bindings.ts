@@ -130,6 +130,10 @@ export const commands = {
 	tavernExportCharacterV1: (input: TavernExportCharacterInputV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<TavernExportResultV1>("tavern_export_character_v1", { input }, options),
 	tavernExportLorebookV1: (libraryItemId: string, options?: InvokeOptions) => __TAURI_INVOKE<TavernExportResultV1>("tavern_export_lorebook_v1", { libraryItemId }, options),
 	tavernExportBundleV1: (input: TavernExportBundleInputV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<TavernExportResultV1>("tavern_export_bundle_v1", { input }, options),
+	/**  Scans the staged archive without creating people, stories, library rows or blobs. */
+	tavernPreviewArchiveV1: (sourcePath: string, options?: InvokeOptions) => __TAURI_INVOKE<TavernArchivePreviewV1>("tavern_preview_archive_v1", { sourcePath }, options),
+	/**  Imports only after all collision choices have been validated again. */
+	tavernImportArchiveCheckedV1: (input: TavernArchiveCheckedInputV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<TavernArchiveImportResultV1>("tavern_import_archive_checked_v1", { input }, options),
 	/**  Imports a `.charx` character or a ZIP of SillyTavern's `data/default-user`. */
 	tavernImportArchiveV1: (sourcePath: string, options?: InvokeOptions) => __TAURI_INVOKE<TavernArchiveImportResultV1>("tavern_import_archive_v1", { sourcePath }, options),
 	tavernExportArchiveV1: (input: TavernArchiveExportInputV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<TavernArchiveCountsV1>("tavern_export_archive_v1", { input }, options),
@@ -6244,6 +6248,30 @@ export type TaskSubmitResultV1_Serialize = {
 	deduplicated: boolean,
 };
 
+export type TavernArchiveActionV1 = "add_new" | "skip" | "overwrite" | "reuse";
+
+export type TavernArchiveCheckedInputV1 = TavernArchiveCheckedInputV1_Serialize | TavernArchiveCheckedInputV1_Deserialize;
+
+export type TavernArchiveCheckedInputV1_Deserialize = {
+	sourcePath: string,
+	fingerprint: string,
+	decisions: TavernArchiveDecisionV1_Deserialize[],
+};
+
+export type TavernArchiveCheckedInputV1_Serialize = {
+	sourcePath: string,
+	fingerprint: string,
+	decisions: TavernArchiveDecisionV1_Serialize[],
+};
+
+/**  A source row needing a decision before the archive may write anything. */
+export type TavernArchiveCollisionV1 = {
+	key: string,
+	name: string,
+	kind: string,
+	matches: TavernImportConflictV1[],
+};
+
 /**  Counts of one import or export. `warnings` names what was left out. */
 export type TavernArchiveCountsV1 = {
 	characters: number,
@@ -6255,6 +6283,20 @@ export type TavernArchiveCountsV1 = {
 	regexSets: number,
 	quickReplies: number,
 	warnings: string[],
+};
+
+export type TavernArchiveDecisionV1 = TavernArchiveDecisionV1_Serialize | TavernArchiveDecisionV1_Deserialize;
+
+export type TavernArchiveDecisionV1_Deserialize = {
+	key: string,
+	action: TavernArchiveActionV1,
+	target?: TavernImportConflictV1 | null,
+};
+
+export type TavernArchiveDecisionV1_Serialize = {
+	key: string,
+	action: TavernArchiveActionV1,
+	target: TavernImportConflictV1 | null,
 };
 
 export type TavernArchiveExportInputV1 = TavernArchiveExportInputV1_Serialize | TavernArchiveExportInputV1_Deserialize;
@@ -6280,6 +6322,12 @@ export type TavernArchiveImportResultV1 = {
 };
 
 export type TavernArchiveKindV1 = "charx" | "user_folder";
+
+export type TavernArchivePreviewV1 = {
+	/**  SHA-256 of the staged archive bytes, not its host file path. */
+	fingerprint: string,
+	collisions: TavernArchiveCollisionV1[],
+};
 
 export type TavernDetectedKindV1 = "character" | "preset" | "lorebook" | "regex" | "quick_reply";
 

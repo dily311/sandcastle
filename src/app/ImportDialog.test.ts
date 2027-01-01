@@ -3,15 +3,16 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { t } from "$/i18n/index.svelte";
 import { closeNewest } from "$/ui/overlays";
 import ImportDialog from "./ImportDialog.svelte";
-import type { Report } from "./imports.svelte";
+import type { Report, Conflict } from "./imports.svelte";
 
 const { imports } = vi.hoisted(() => ({
-	imports: { report: null as Report | null, now: null, asked: null, close: vi.fn() },
+	imports: { report: null as Report | null, now: null, asked: null, conflict: null as Conflict | null, close: vi.fn() },
 }));
 vi.mock("$/app/state.svelte", () => ({ useApp: () => ({ imports, people: [] }) }));
 
 beforeEach(() => {
 	imports.close.mockReset();
+	imports.conflict = null;
 	imports.report = {
 		counts: { characters: 0, personas: 0, chats: 0, lorebooks: 0, presets: 0, regexSets: 1, quickReplies: 0, images: 0, warnings: [] },
 		people: [], stories: [], failed: [], regexItemIds: ["regex-1"],
@@ -44,4 +45,16 @@ it("keeps ordinary import reports dismissible by the backdrop", async () => {
 	const dialog = await screen.findByRole("dialog", { name: t("tavern.done") });
 	await fireEvent.click(dialog);
 	expect(imports.close).toHaveBeenCalledTimes(1);
+});
+
+it("never renders an overwrite control for a colliding archive conversation", async () => {
+	const answer = vi.fn();
+	imports.report = null;
+	imports.conflict = { file: "archive.zip · Talk", matches: [{ id: "old-story", name: "Talk", updatedAtMs: "42" }], kind: "chat", answer };
+	render(ImportDialog);
+	const dialog = within(await screen.findByRole("dialog", { name: t("tavern.conflict") }));
+	expect(dialog.queryByRole("button", { name: t("tavern.overwrite") })).toBeNull();
+	expect(dialog.queryByRole("button", { name: new RegExp(t("tavern.conflictTarget")) })).toBeNull();
+	await fireEvent.click(dialog.getByRole("button", { name: t("tavern.keepBoth") }));
+	expect(answer).toHaveBeenCalledWith("new");
 });
