@@ -3,6 +3,7 @@
 	import { t } from "$/i18n/index.svelte";
 	import Select from "$/ui/Select.svelte";
 	import Group from "./Group.svelte";
+	import DateFormatRow from "./DateFormatRow.svelte";
 	import NotifyGroup from "./NotifyGroup.svelte";
 	import Row from "./Row.svelte";
 	import Section from "./Section.svelte";
@@ -24,6 +25,7 @@
 					onchange={language => app.change({ language })}
 				/>
 			</Row>
+			<DateFormatRow />
 		</Group>
 		<NotifyGroup />
 		<Group title={t("settings.info")}>

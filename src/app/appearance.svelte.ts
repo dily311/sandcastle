@@ -3,6 +3,7 @@ import { DEFAULT_THEME, THEMES, type Mode } from "$/lib/design/themes";
 import { ensureThemeLoaded, isThemeLoaded } from "$/lib/design/themes/load";
 import { namespacedKey } from "$/lib/storageNamespace";
 import { cssOf, themeOf } from "./themes";
+import { setDateFormat } from "$/ui/dateFormat.svelte";
 import { setLanguage, t, type TextKey } from "$/i18n/index.svelte";
 
 export interface Dress {
@@ -25,7 +26,7 @@ export function dressed(id: string, mode: Mode): string {
 	const light = THEMES.some(x => x.id === id && !(x.modes as readonly Mode[]).includes("dark"));
 	return mode === "dark" && !light ? `${id}-dark` : id;
 }
-export type Appearance = Pick<Settings, "theme" | "themePicture" | "colorMode" | "language"> & Pick<MessageLook, "speech" | "names"> & { messages: MessageStyle };
+export type Appearance = Pick<Settings, "theme" | "themePicture" | "colorMode" | "language"> & Pick<MessageLook, "speech" | "names"> & { messages: MessageStyle; dateFormat?: string };
 
 const KEY = "sandcastle.appearance";
 const DEFAULT_APPEARANCE: Appearance = { theme: DEFAULT_THEME, colorMode: "system", language: "ko", messages: "theme", themePicture: true, speech: "plain", names: "plain" };
@@ -76,9 +77,10 @@ export function wearForStory(theme: string | null) {
 	paint();
 }
 export function applyAppearance(next: Appearance) {
-	current = { theme: next.theme, colorMode: next.colorMode, language: next.language, messages: next.messages, themePicture: next.themePicture, speech: next.speech, names: next.names };
+	current = { theme: next.theme, colorMode: next.colorMode, language: next.language, dateFormat: next.dateFormat ?? "", messages: next.messages, themePicture: next.themePicture, speech: next.speech, names: next.names };
 	localStorage.setItem(namespacedKey(KEY), JSON.stringify(current));
 	setLanguage(current.language);
+	setDateFormat(current.dateFormat ?? "");
 	paint();
 }
 /** The settings file is read later than the first paint, so the last look is kept here too. */
@@ -91,6 +93,7 @@ function restoreAppearance() {
 		localStorage.removeItem(storageKey);
 	}
 	setLanguage(current.language);
+	setDateFormat(current.dateFormat ?? "");
 	paint();
 	if (!watchingDark) {
 		watchingDark = true;

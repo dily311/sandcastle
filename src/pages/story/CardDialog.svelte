@@ -7,6 +7,7 @@
 </script>
 
 <script lang="ts">
+	import { displayDate } from "$/ui/time";
 	import { drop } from "$/app/drop";
 	import type { StoryRecordV1_Serialize as Story } from "$/lib/bindings";
 	import { pick, saveFile } from "$/app/files";
@@ -68,7 +69,7 @@
 	let shown = $state("");
 	let turn = 0;
 	$effect(() => {
-		const time = new Date(card.at).toLocaleString(language(), { dateStyle: "long", timeStyle: "short" });
+		const time = displayDate(card.at, language(), { dateStyle: "long", timeStyle: "short" });
 		const input = {
 			text: mask(card.text, looks.hidden, looks.replaced),
 			title: looks.title ? story.title : "",

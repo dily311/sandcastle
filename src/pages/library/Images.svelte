@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { displayDate } from "$/ui/time";
 	import type { BlobRecordV1 as Kept } from "$/lib/bindings";
 	import { pick, saveFile } from "$/app/files";
 	import { createShape } from "$/app/shape.svelte";
@@ -73,7 +74,7 @@
 		}
 		return found;
 	});
-	const nameOf = (k: Kept) => [...new Set(uses.get(k.sha256)?.map(u => u.name))].join(", ") || new Date(Number(k.createdAt)).toLocaleDateString(language());
+	const nameOf = (k: Kept) => [...new Set(uses.get(k.sha256)?.map(u => u.name))].join(", ") || displayDate(Number(k.createdAt), language(), { year: "numeric", month: "numeric", day: "numeric" });
 	const shape = createShape("images", "cards");
 	interface Kin {
 		id: string;

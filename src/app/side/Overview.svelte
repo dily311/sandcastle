@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { displayDate } from "$/ui/time";
 	import { drop } from "$/app/drop";
 	import type { ProactivePolicyV1 as Policy, StoryRecordV1_Serialize as Story } from "$/lib/bindings";
 	import { language, t } from "$/i18n/index.svelte";
@@ -41,7 +42,7 @@
 	const persona = $derived(app.person(story.personaId));
 	const personas = $derived(app.people.filter(p => p.kind === "persona").toSorted((a, b) => byName(a.name, b.name)));
 	const cast = $derived(app.castOf(story.id).flatMap(id => app.person(id) ?? []));
-	const time = $derived(new Date(Number(story.clock.effectiveClockAtMs)).toLocaleString(language(), { dateStyle: "long", timeStyle: "short" }));
+	const time = $derived(displayDate(Number(story.clock.effectiveClockAtMs), language(), { dateStyle: "long", timeStyle: "short" }));
 	const telling = $derived(app.telling(story.id));
 	const tell = (change: { view?: string; focusId?: string }) => app.patchStoryMeta(story.id, { narrator: { view: telling.view, focusId: telling.focus?.id ?? null, ...change } });
 	let deleting = $state(false);

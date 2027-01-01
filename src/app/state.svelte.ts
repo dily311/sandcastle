@@ -14,6 +14,7 @@ import type { RemoteConnectionState, TaskTransport } from "$/lib/ipc/transport";
 import { getStorageNamespace, namespacedKey } from "$/lib/storageNamespace";
 import { createTaskStore } from "$/lib/taskStore.svelte";
 import { t } from "$/i18n/index.svelte";
+import { validDateFormat } from "$/ui/dateFormat.svelte";
 import { showError, showInfo } from "$/ui/notices.svelte";
 import { ask } from "$/ui/asking.svelte";
 import { applyAppearance, MESSENGER, setOwnThemes } from "./appearance.svelte";
@@ -75,6 +76,7 @@ const REMOTE_LOCAL_UI_KEYS = new Set([
 	"messageLook",
 	"colorMode",
 	"language",
+	"dateFormat",
 	"windowFrame",
 	"appFontId",
 	"textFontId",
@@ -89,6 +91,7 @@ export const REMOTE_HOST_KEYS = new Set(["chapterRecent", "storyCards", "statusP
 export function createApp(transport: TaskTransport) {
 	const { commands } = transport;
 	const lastStoryKey = namespacedKey(LAST_STORY);
+	const remoteDateFormatKey = namespacedKey("sandcastle.dateFormat");
 	const initialNamespace = getStorageNamespace();
 	/** Whether what comes back late still belongs to this app and its storage. */
 	const live = () => !disposed && getStorageNamespace() === initialNamespace;
@@ -404,7 +407,8 @@ export function createApp(transport: TaskTransport) {
 			settlePeople(peopleAsked, peopleGeneration, lists[1]);
 			if (castsAsked === castsRead) casts = new Map(lists[2].map(c => [c.storyId, c.personIds]));
 			notify = notices;
-			show(ownMusic ? { ...saved, music: ownMusic } : saved);
+			const localFormat = transport.remote ? localStorage.getItem(remoteDateFormatKey) : null;
+			show({ ...saved, ...(ownMusic ? { music: ownMusic } : {}), ...(localFormat !== null && validDateFormat(localFormat) ? { dateFormat: localFormat } : {}) });
 			void fonts.apply(saved);
 			void library.load().then(() => live() && setOwnThemes(library.all("theme")), () => {});
 			loaded = true;
@@ -1158,11 +1162,13 @@ export function createApp(transport: TaskTransport) {
 		found: () => void (sought = null),
 		person: (id: string | null) => people.find(p => p.id === id),
 		/** Shows the choice at once and takes it back if it cannot be saved. */
-		async change(patch: Partial<Pick<Settings, "theme" | "themePicture" | "disguiseTheme" | "textLook" | "messageLook" | "colorMode" | "language" | "defaultProfileId" | "defaultPersonaId" | "media" | "memoryAutoExtract" | "memoryExtractEvery" | "memoryModel" | "chapterRecent" | "storyCards" | "gameEnabled" | "externalMedia" | "statusPlace" | "noticePlace" | "windowFrame" | "reasoning" | "appFontId" | "textFontId" | "monoFontId" | "deletePermanently" | "music">>) {
+		async change(patch: Partial<Pick<Settings, "theme" | "themePicture" | "disguiseTheme" | "textLook" | "messageLook" | "colorMode" | "language" | "dateFormat" | "defaultProfileId" | "defaultPersonaId" | "media" | "memoryAutoExtract" | "memoryExtractEvery" | "memoryModel" | "chapterRecent" | "storyCards" | "gameEnabled" | "externalMedia" | "statusPlace" | "noticePlace" | "windowFrame" | "reasoning" | "appFontId" | "textFontId" | "monoFontId" | "deletePermanently" | "music">>) {
 			if (!settings) return;
 			const before = settings;
+			if (patch.dateFormat !== undefined && !validDateFormat(patch.dateFormat)) return;
 			show({ ...settings, ...patch });
 			if (transport.remote) {
+				if (patch.dateFormat !== undefined) localStorage.setItem(remoteDateFormatKey, patch.dateFormat.trim());
 				if (patch.music) {
 					try {
 						const own = await commands.musicSettingsSetV1(patch.music);

@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { displayDate } from "$/ui/time";
 	import { accepts, drop } from "$/app/drop";
 	import { ACCEPT } from "$/app/imports.svelte";
 	import type { BackupManifestV1_Serialize as Manifest } from "$/lib/bindings";
@@ -123,7 +124,7 @@
 		<p>{found.name}</p>
 		{#if found.manifest}
 			{@const m = found.manifest}
-			<p>{t("data.holds", { date: new Date(Number(m.exportedAtMs)).toLocaleString(language(), { dateStyle: "long", timeStyle: "short" }), stories: String(m.storiesCount), people: String(m.peopleCount), events: String(m.eventsCount) })}</p>
+			<p>{t("data.holds", { date: displayDate(Number(m.exportedAtMs), language(), { dateStyle: "long", timeStyle: "short" }), stories: String(m.storiesCount), people: String(m.peopleCount), events: String(m.eventsCount) })}</p>
 			<RadioGroup label={t("data.how")} value={mode} options={[{ value: "merge", label: t("data.merge") }, { value: "replace", label: t("data.replace") }]} onchange={value => (mode = value)} />
 			<p>{t(mode === "merge" ? "data.mergeHelp" : "data.replaceHelp")}</p>
 			<div class="actions"><Button onclick={() => (found = null)}>{t("common.cancel")}</Button><Button look={mode === "replace" ? "danger" : "primary"} disabled={busy !== null} onclick={restore}>{t(busy === "restore" ? "data.working" : "data.restoreNow")}</Button></div>

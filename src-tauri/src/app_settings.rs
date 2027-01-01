@@ -456,6 +456,8 @@ pub struct AppSettingsV1 {
     #[serde(default)]
     pub music: MusicSettingsV1,
     pub language: String,
+    /// Empty uses the locale-specific default presentation.
+    pub date_format: String,
     /// A theme name from the interface.
     pub theme: String,
     /// Off leaves out the large picture of a theme that has one.
@@ -510,6 +512,7 @@ impl Default for AppSettingsV1 {
         Self {
             music: Default::default(),
             language: "ko".into(),
+            date_format: String::new(),
             theme: "butter".into(),
             theme_picture: true,
             disguise_theme: "kakao".into(),
@@ -583,6 +586,7 @@ pub struct UtilityPromptsPatchV1 {
 pub struct AppSettingsPatchV1 {
     pub music: Option<MusicSettingsV1>,
     pub language: Option<String>,
+    pub date_format: Option<String>,
     pub theme: Option<String>,
     pub theme_picture: Option<bool>,
     pub disguise_theme: Option<String>,
@@ -638,6 +642,47 @@ impl From<String> for AppSettingsError {
     }
 }
 
+/// YYYY is optional, month (M/MM) and day (D/DD) must each occur once.
+fn valid_date_format(value: &str) -> bool {
+    let mut rest = value.trim();
+    if rest.is_empty() {
+        return true;
+    }
+    if rest.chars().count() > 48 {
+        return false;
+    }
+    let mut year = false;
+    let mut month = false;
+    let mut day = false;
+    while !rest.is_empty() {
+        if let Some(tail) = rest.strip_prefix("YYYY") {
+            if year {
+                return false;
+            }
+            year = true;
+            rest = tail;
+        } else if let Some(tail) = rest.strip_prefix("MM").or_else(|| rest.strip_prefix("M")) {
+            if month {
+                return false;
+            }
+            month = true;
+            rest = tail;
+        } else if let Some(tail) = rest.strip_prefix("DD").or_else(|| rest.strip_prefix("D")) {
+            if day {
+                return false;
+            }
+            day = true;
+            rest = tail;
+        } else if let Some(ch) = rest.chars().next() {
+            if !matches!(ch, ' ' | '.' | '/' | ',' | '-' | '년' | '월' | '일') {
+                return false;
+            }
+            rest = &rest[ch.len_utf8()..];
+        }
+    }
+    month && day
+}
+
 pub struct AppSettingsService {
     pub(crate) epub_settings_gate: Arc<tokio::sync::RwLock<()>>,
     pub(crate) android_write_gate: AndroidWriteGate,
@@ -656,6 +701,9 @@ impl AppSettingsService {
             .and_then(|raw| serde_json::from_str::<AppSettingsV1>(&raw).ok())
             .unwrap_or_default();
         loaded.music.normalize();
+        if !valid_date_format(&loaded.date_format) {
+            loaded.date_format.clear();
+        }
         loaded.memory_extract_every = loaded.memory_extract_every.clamp(MIN_MEMORY_EXTRACT_EVERY, MAX_MEMORY_EXTRACT_EVERY);
         Self {
             path,
@@ -695,6 +743,11 @@ impl AppSettingsService {
             let trimmed = lang.trim().to_ascii_lowercase();
             if trimmed == "ko" || trimmed == "en" {
                 next.language = trimmed;
+            }
+        }
+        if let Some(format) = patch.date_format {
+            if valid_date_format(&format) {
+                next.date_format = format.trim().to_owned();
             }
         }
         if let Some(theme) = patch.theme {
@@ -862,6 +915,48 @@ mod tests {
         assert_eq!((settings.theme.as_str(), settings.color_mode), ("butter", ColorModeV1::System));
         assert_eq!((settings.disguise_theme.as_str(), settings.text_look), ("kakao", TextLookV1::default()));
         assert_eq!(settings.message_look, MessageLookV1::default());
+    }
+
+    #[test]
+    fn date_format_is_persisted_and_invalid_input_keeps_the_default_or_previous_value() {
+        let dir = tempfile::tempdir().unwrap();
+        let service = AppSettingsService::open(dir.path());
+        assert!(service.get().date_format.is_empty());
+        for good in ["YYYY-MM-DD", "YYYY년 M월 D일", "MM/DD"] {
+            assert_eq!(
+                service
+                    .update(AppSettingsPatchV1 {
+                        date_format: Some(good.into()),
+                        ..Default::default()
+                    })
+                    .unwrap()
+                    .date_format,
+                good
+            );
+        }
+        for bad in ["YYYY-MM-QQ", "MM/MM/DD", "YYYY", "MMM/DD"] {
+            assert_eq!(
+                service
+                    .update(AppSettingsPatchV1 {
+                        date_format: Some(bad.into()),
+                        ..Default::default()
+                    })
+                    .unwrap()
+                    .date_format,
+                "MM/DD"
+            );
+        }
+        assert_eq!(AppSettingsService::open(dir.path()).get().date_format, "MM/DD");
+        assert!(service
+            .update(AppSettingsPatchV1 {
+                date_format: Some(String::new()),
+                ..Default::default()
+            })
+            .unwrap()
+            .date_format
+            .is_empty());
+        std::fs::write(dir.path().join(FILE_NAME), r#"{"dateFormat":"invalid"}"#).unwrap();
+        assert!(AppSettingsService::open(dir.path()).get().date_format.is_empty());
     }
 
     #[test]

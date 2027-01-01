@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { displayDate } from "$/ui/time";
 	import type { StoryRecordV1_Serialize as Story } from "$/lib/bindings";
 	import { chapterNotesOf } from "$/app/people";
 	import { chapterMenu, chapterName, renameChapter } from "$/app/side/chapters";
@@ -13,7 +14,7 @@
 	let { story, seq, title, number, at, place = null, fixed }: { story: Story; seq: string; title: string; number: number; at: number | null; place?: string | null; fixed: boolean } = $props();
 	const app = useApp();
 	const banner = $derived(chapterNotesOf(story).banners[seq]);
-	const day = $derived(at === null ? "" : new Date(at).toLocaleString(language(), { month: "long", day: "numeric", ...(place !== null || seq === "0" ? { hour: "numeric", minute: "2-digit" } : {}) }));
+	const day = $derived(at === null ? "" : displayDate(at, language(), { month: "long", day: "numeric", ...(place !== null || seq === "0" ? { hour: "numeric", minute: "2-digit" } : {}) }));
 	let menu = $state<ReturnType<typeof Menu>>();
 	let renaming = $state(false);
 	const name = $derived(chapterName(story, { seq, title }));

@@ -421,6 +421,7 @@ export type AppSettingsPatchV1 = AppSettingsPatchV1_Serialize | AppSettingsPatch
 export type AppSettingsPatchV1_Deserialize = {
 	music?: MusicSettingsV1_Deserialize | null,
 	language?: string | null,
+	dateFormat?: string | null,
 	theme?: string | null,
 	themePicture?: boolean | null,
 	disguiseTheme?: string | null,
@@ -460,6 +461,7 @@ export type AppSettingsPatchV1_Deserialize = {
 export type AppSettingsPatchV1_Serialize = {
 	music: MusicSettingsV1_Serialize | null,
 	language: string | null,
+	dateFormat: string | null,
 	theme: string | null,
 	themePicture: boolean | null,
 	disguiseTheme: string | null,
@@ -501,6 +503,8 @@ export type AppSettingsV1 = AppSettingsV1_Serialize | AppSettingsV1_Deserialize;
 export type AppSettingsV1_Deserialize = {
 	music?: MusicSettingsV1_Deserialize,
 	language?: string,
+	/**  Empty uses the locale-specific default presentation. */
+	dateFormat?: string,
 	/**  A theme name from the interface. */
 	theme?: string,
 	/**  Off leaves out the large picture of a theme that has one. */
@@ -547,6 +551,8 @@ export type AppSettingsV1_Deserialize = {
 export type AppSettingsV1_Serialize = {
 	music: MusicSettingsV1_Serialize,
 	language: string,
+	/**  Empty uses the locale-specific default presentation. */
+	dateFormat: string,
 	/**  A theme name from the interface. */
 	theme: string,
 	/**  Off leaves out the large picture of a theme that has one. */

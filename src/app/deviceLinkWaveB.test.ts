@@ -131,6 +131,22 @@ describe("원격 설정 변경은 호스트가 허락한 칸만 보낸다 (P1-7)
 		app.destroy();
 	});
 
+	it("원격 날짜 형식은 호스트를 바꾸지 않고 다시 열 때도 유지된다", async () => {
+		const base = createMockTransport();
+		const { transport } = withStoryEvents(base, true);
+		const app = createApp(transport);
+		await app.load();
+		const set = vi.spyOn(base.commands, "appSettingsSetV1");
+		await app.change({ dateFormat: "YYYY-MM-DD" });
+		expect(set).not.toHaveBeenCalled();
+		app.destroy();
+		const reopened = createApp(transport);
+		await reopened.load();
+		expect(reopened.settings?.dateFormat).toBe("YYYY-MM-DD");
+		await reopened.change({ dateFormat: "" });
+		reopened.destroy();
+	});
+
 	it("화면에만 쓰는 칸은 원격 호스트로 보내지 않는다", async () => {
 		const base = createMockTransport();
 		const { transport } = withStoryEvents(base, true);

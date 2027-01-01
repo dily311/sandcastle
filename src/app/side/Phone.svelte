@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { displayDate } from "$/ui/time";
 	import { type Snippet, untrack } from "svelte";
 	import type { PersonRecordV1_Serialize as Person, StoryRecordV1_Serialize as Story, StoryThreadV1 as Thread } from "$/lib/bindings";
 	import { language, t } from "$/i18n/index.svelte";
@@ -195,7 +196,7 @@
 		{:else if page === "home"}
 			<div class="home" data-cover={bare ? "" : undefined}>
 				{#if chooser}<div class="owner">{@render chooser()}</div>{/if}
-				<div class="clock"><b>{hour}</b><span>{clock.toLocaleDateString(language(), { month: "long", day: "numeric", weekday: "long" })}</span><small class="sr-only">{t("phone.owner", { name: persona.name })}</small></div>
+				<div class="clock"><b>{hour}</b><span>{displayDate(clock, language(), { month: "long", day: "numeric", weekday: "long" })}</span><small class="sr-only">{t("phone.owner", { name: persona.name })}</small></div>
 				<div class="widgets">
 					{#if today.plans.length}
 						<button type="button" class="widget" data-region="popover" onclick={() => (page = "life")}><b>{t("home.plans")}</b>{#each today.plans.slice(0, FEW) as plan (plan.id)}<span><time>{plan.time}</time><strong>{plan.what || t(`life.${plan.status}`)}</strong></span>{/each}</button>

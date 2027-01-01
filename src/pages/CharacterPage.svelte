@@ -18,7 +18,7 @@
 	import Portrait from "$/ui/Portrait.svelte";
 	import StoryGrid from "$/ui/StoryGrid.svelte";
 	import Tabs from "$/ui/Tabs.svelte";
-	import { ago } from "$/ui/time";
+	import { ago, displayDate } from "$/ui/time";
 	import DeletePersonDialog from "./DeletePersonDialog.svelte";
 	import Introduction from "./Introduction.svelte";
 	import PersonForm from "./PersonForm.svelte";
@@ -50,7 +50,7 @@
 	let at = $state(0);
 	const now = $derived(pictures[at] ?? pictures[0]);
 	const first = $derived(stories.reduce((least, s) => Math.min(least, Number(s.createdAtMs)), Infinity));
-	const day = (ms: number) => new Date(ms).toLocaleDateString(language(), { dateStyle: "medium" });
+	const day = (ms: number) => displayDate(ms, language(), { dateStyle: "medium" });
 	const facts = $derived([
 		...(stories.length
 			? [

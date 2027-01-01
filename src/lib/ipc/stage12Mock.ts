@@ -1,3 +1,4 @@
+import { validDateFormat } from "$/ui/dateFormat.svelte";
 import type {
 	AppSettingsPatchV1_Deserialize,
 	AppSettingsV1_Serialize,
@@ -144,6 +145,7 @@ export function createStage12MockHandlers(requireStoryReady: () => void): Stage1
 	let settings: AppSettingsV1_Serialize = {
 		music: { autoplayInStory: true, allowYoutubeEmbed: false, volume: 60, muted: false, fadeMs: 800, duckPercent: 20, onLeaveStory: "pause", alwaysShown: false },
 		language: "ko",
+		dateFormat: "",
 		theme: "butter",
 		themePicture: true,
 		disguiseTheme: "kakao",
@@ -258,6 +260,7 @@ export function createStage12MockHandlers(requireStoryReady: () => void): Stage1
 			settings = {
 				music: { ...settings.music, ...patch.music },
 				language: patch.language ?? settings.language,
+				dateFormat: typeof patch.dateFormat === "string" && validDateFormat(patch.dateFormat) ? patch.dateFormat.trim() : settings.dateFormat,
 				theme: patch.theme ?? settings.theme,
 				themePicture: patch.themePicture ?? settings.themePicture,
 				disguiseTheme: patch.disguiseTheme || settings.disguiseTheme,

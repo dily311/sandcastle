@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { displayDate } from "$/ui/time";
 	import { language } from "$/i18n/index.svelte";
 
 	/** The time in the story, where some of it has passed. */
@@ -6,7 +7,7 @@
 	const at = $derived(new Date(Number(atMs)));
 </script>
 
-<div data-part="moment"><span><time datetime={at.toISOString()}>{at.toLocaleString(language(), { dateStyle: "long", timeStyle: "short" })}</time>{#if place}, {place}{/if}</span></div>
+<div data-part="moment"><span><time datetime={at.toISOString()}>{displayDate(at, language(), { dateStyle: "long", timeStyle: "short" })}</time>{#if place}, {place}{/if}</span></div>
 
 <style>
 	div {
