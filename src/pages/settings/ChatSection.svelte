@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Fold from "./Fold.svelte";
 	import { tick } from "svelte";
 	import { DEFAULT_MUSIC } from "$/app/music";
 	import Select from "$/ui/Select.svelte";
@@ -41,9 +42,7 @@
 		</Group>
 		<Group title={t("settings.play")}>
 			<Row label={t("settings.storyCards")} help={t("settings.storyCardsHelp")}><div class="both"><Button aria-label={t("settings.manageOf", { name: t("settings.cards") })} onclick={() => app.router.go({ page: "settings", tab: "cards" })}>{t("side.manage")}</Button><Switch label={t("settings.storyCards")} checked={app.settings.storyCards} onchange={storyCards => app.change({ storyCards })} /></div></Row>
-			{#if app.settings.storyCards}<PromptGroup label={t("prompts.of.cards")} names={["cards"]} />{/if}
 			<Row label={t("settings.game")} help={t("settings.gameHelp")}><Switch label={t("settings.game")} checked={app.settings.gameEnabled} onchange={gameEnabled => app.change({ gameEnabled })} /></Row>
-			{#if app.settings.gameEnabled}<PromptGroup label={t("prompts.of.game")} names={["gameScene", "stageDirection"]} />{/if}
 		</Group>
 	<Group title={t("settings.music.story")}>
 		<Row label={t("settings.music.autoplay")} help={t("settings.music.autoplayHelp")}><Switch label={t("settings.music.autoplay")} checked={music.autoplayInStory} onchange={autoplayInStory => setMusic({ autoplayInStory })} /></Row>
@@ -58,14 +57,18 @@
 				onchange={onLeaveStory => setMusic({ onLeaveStory })}
 			/>
 		</Row>
-		<PromptGroup label={t("prompts.of.bgm")} names={["bgm"]} />
 	</Group>
 		<Group title={t("settings.media")}><MediaRows kind="translation" /></Group>
 		<Group><MediaRows kind="speech" /></Group>
 		<Group><MediaRows kind="image" /></Group>
-		<Group title={t("prompts.title")}>
-			<PromptGroup label={t("prompts.writing")} names={writing} />
-			<PromptGroup label={t("prompts.narrators")} names={narrators} />
+		<Group>
+			<Fold title={t("settings.advanced")}>
+				<PromptGroup label={t("prompts.writing")} names={writing} />
+				<PromptGroup label={t("prompts.narrators")} names={narrators} />
+				{#if app.settings.storyCards}<PromptGroup label={t("prompts.of.cards")} names={["cards"]} />{/if}
+				{#if app.settings.gameEnabled}<PromptGroup label={t("prompts.of.game")} names={["gameScene", "stageDirection"]} />{/if}
+				<PromptGroup label={t("prompts.of.bgm")} names={["bgm"]} />
+			</Fold>
 		</Group>
 	{/if}
 </Section>

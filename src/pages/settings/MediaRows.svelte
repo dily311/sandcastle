@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Fold from "./Fold.svelte";
 	import type { MediaSettingsV1_Serialize as Media } from "$/lib/bindings";
 	import { styleOf, wornStyle } from "$/app/imageStyles";
 	import { useApp } from "$/app/state.svelte";
@@ -67,7 +68,7 @@
 			</div>
 		</Row>
 	{/if}
-	{#if chosen && prompt}<PromptGroup label={t(`prompts.${prompt}`)} names={[prompt]} />{/if}
+	{#if chosen && prompt}<Fold title={t("settings.advancedOf", { name })}><PromptGroup label={t(`prompts.${prompt}`)} names={[prompt]} /></Fold>{/if}
 {/if}
 
 <style>

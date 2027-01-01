@@ -36,6 +36,12 @@ const setting = async (name: string) => {
 	await fireEvent.click(within(await screen.findByRole("navigation", { name: "설정 목록" })).getByRole("link", { name }));
 };
 
+/** Opens the advanced disclosure on the current settings screen without closing it on repeated visits. */
+const advanced = async (name = "고급 설정") => {
+	const summary = await screen.findByText(name, { selector: "summary span" });
+	if (!summary.closest("details")?.open) await fireEvent.click(summary);
+};
+
 /** What the settings ask is the next screen of their window. */
 const asked = () =>
 	waitFor(() => {
@@ -174,6 +180,7 @@ describe("앱 뼈대", () => {
 		history.replaceState(null, "", "#/settings/chat");
 		const transport = createMockTransport();
 		render(App, { transport });
+		await advanced();
 		await fireEvent.click(await screen.findByRole("button", { name: "글쓰기 프롬프트 관리" }));
 		const list = await screen.findByRole("dialog", { name: "글쓰기 프롬프트" });
 		expect(document.querySelectorAll("dialog")).toHaveLength(1);
@@ -377,6 +384,25 @@ describe("앱 뼈대", () => {
 	});
 
 	describe("공급자와 예산", () => {
+		it("공급자의 복잡한 설정은 접고 이름과 모델 선택은 항상 보인다", async () => {
+			history.replaceState(null, "", "#/settings/providers/prof-fake-default");
+			const transport = createMockTransport();
+			render(App, { transport });
+			expect(await screen.findByRole("button", { name: "모델 선택" })).toBeVisible();
+			expect(screen.getByRole("textbox", { name: "이름" })).toBeVisible();
+			const limit = screen.getByLabelText("최대 컨텍스트 (토큰)");
+			expect(limit).not.toBeVisible();
+			const summary = await screen.findByText("고급 설정", { selector: "summary span" });
+			await fireEvent.click(summary);
+			expect(limit).toBeVisible();
+			expect(screen.getByRole("combobox", { name: "추론 형식" })).toBeVisible();
+			await fireEvent.input(limit, { target: { value: "64000" } });
+			await fireEvent.change(limit);
+			await waitFor(async () => expect((await transport.commands.providerListProfilesV1())[0].maxContextTokens).toBe(64000));
+			await fireEvent.click(summary);
+			expect(limit).not.toBeVisible();
+		});
+
 		it("처음 켠 사람이 키를 넣고 모델을 고른다. 단가를 모르면 적어야 한다", async () => {
 			const transport = createMockTransport();
 			await transport.commands.providerDeleteProfileV1("prof-fake-default");
@@ -1090,6 +1116,7 @@ describe("앱 뼈대", () => {
 			const transport = createMockTransport();
 			history.replaceState(null, "", "#/settings/chat");
 			render(App, { transport });
+			await advanced("고급 설정 · 메모리");
 			await fireEvent.click(await screen.findByRole("button", { name: "메모리 프롬프트 관리" }));
 			expect(await screen.findByText("기억 떠올리기 (<recall>)")).toBeInTheDocument();
 			expect(await screen.findByText("자동 메모 (<note>)")).toBeInTheDocument();
@@ -2380,6 +2407,7 @@ describe("앱 뼈대", () => {
 		const first = (await transport.commands.appSettingsGetV1()).utilityPrompts.ghostwrite;
 		const saved = async () => (await transport.commands.appSettingsGetV1()).utilityPrompts.ghostwrite;
 		const open = async () => {
+			await advanced();
 			await fireEvent.click(await screen.findByRole("button", { name: "글쓰기 프롬프트 관리" }));
 			const list = within(await screen.findByRole("dialog", { name: "글쓰기 프롬프트" }));
 			expect(list.getAllByRole("listitem")).toHaveLength(6);
@@ -2498,11 +2526,27 @@ describe("앱 뼈대", () => {
 			await waitFor(() => expect(document.documentElement).toHaveAttribute("data-messages", "bubble"));
 		});
 
+		it("번역 설정의 언어는 보이고 세부 프롬프트만 고급 설정에서 편집한다", async () => {
+			const transport = createMockTransport();
+			const { media } = await transport.commands.appSettingsGetV1();
+			await transport.commands.appSettingsSetV1({ media: { ...media, translation: { ...media.translation, enabled: true, profileId: "prof-fake-default" } }, utilityPrompts: { translate: "Original translation prompt" } });
+			history.replaceState(null, "", "#/settings/chat");
+			render(App, { transport });
+			expect(await screen.findByRole("combobox", { name: "응답을 번역할 언어" })).toBeVisible();
+			const prompt = await screen.findByLabelText("번역 프롬프트 관리");
+			expect(prompt).not.toBeVisible();
+			await advanced("고급 설정 · 번역");
+			expect(prompt).toBeVisible();
+			await fireEvent.click(prompt);
+			expect(await screen.findByRole("textbox", { name: "번역 프롬프트" })).toHaveValue("Original translation prompt");
+		});
+
 		it("기능마다 설정 화면이 따로 있고, 지시문은 그것을 쓰는 기능의 화면에 있다", async () => {
 			const transport = createMockTransport();
 			await transport.commands.appSettingsSetV1({ utilityPrompts: { call: "mine" } });
 			history.replaceState(null, "", "#/settings/phone");
 			render(App, { transport });
+			await advanced();
 			await fireEvent.click(await screen.findByRole("button", { name: "폰 프롬프트 관리" }));
 			await fireEvent.click(await screen.findByRole("button", { name: /^전화 통화/ }));
 			expect(await screen.findByRole("textbox", { name: "전화 통화" })).toHaveValue("mine");
@@ -2513,7 +2557,10 @@ describe("앱 뼈대", () => {
 			for (const name of ["알림", "메모리", "그림체", "번역", "음성", "이미지", "상태창", "빠른 답장", "정규식"]) expect(list.queryByRole("link", { name })).toBeNull();
 			await setting("대화");
 			for (const name of ["번역", "음성", "이미지 생성"]) expect(await screen.findByRole("button", { name: `${name}: 사용 안 함` })).toBeInTheDocument();
-			expect(await screen.findByRole("button", { name: "글쓰기 프롬프트 관리" })).toBeInTheDocument();
+			const writing = await screen.findByLabelText("글쓰기 프롬프트 관리");
+			expect(writing).not.toBeVisible();
+			await advanced();
+			expect(writing).toBeVisible();
 			for (const name of ["상태창", "빠른 답장", "정규식"]) {
 				await fireEvent.click(await screen.findByRole("button", { name: `${name} 관리` }));
 				expect(await screen.findByRole("heading", { level: 2, name })).toBeInTheDocument();

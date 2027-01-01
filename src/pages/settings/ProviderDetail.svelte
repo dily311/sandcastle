@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Fold from "./Fold.svelte";
 	import { untrack } from "svelte";
 	import { serviceName } from "$/app/services";
 	import { useApp } from "$/app/state.svelte";
@@ -98,16 +99,18 @@
 		<Row field label={t("providers.name")}>
 			<TextField bare label={t("providers.name")} bind:value={name} maxlength={80} onchange={() => (name.trim() ? attempt(() => app.providers.save(profile, { name: name.trim() })) : (name = profile.name))} />
 		</Row>
-		<Row field label={t("providers.context")} help={t("providers.contextHelp")}>
-			<TextField bare label={t("providers.context")} inputmode="numeric" bind:value={context} onchange={saveLimits} />
-		</Row>
-		<Row field label={t("providers.output")} help={t("providers.outputHelp")}>
-			<TextField bare label={t("providers.output")} inputmode="numeric" bind:value={output} onchange={saveLimits} />
-		</Row>
-		<ReasoningGroup model={profile.defaultModel} />
 		{#if !profile.baseUrl.startsWith("http://") && profile.providerKind !== "fake"}
 			<KeyRow {profile} />
 		{/if}
+		<Fold title={t("settings.advanced")}>
+			<Row field label={t("providers.context")} help={t("providers.contextHelp")}>
+				<TextField bare label={t("providers.context")} inputmode="numeric" bind:value={context} onchange={saveLimits} />
+			</Row>
+			<Row field label={t("providers.output")} help={t("providers.outputHelp")}>
+				<TextField bare label={t("providers.output")} inputmode="numeric" bind:value={output} onchange={saveLimits} />
+			</Row>
+			<ReasoningGroup model={profile.defaultModel} />
+		</Fold>
 	</Group>
 	<div class="actions">
 		<Button disabled={isDefault} onclick={() => app.change({ defaultProfileId: profile.id })}>{t(isDefault ? "providers.isDefault" : "providers.makeDefault")}</Button>

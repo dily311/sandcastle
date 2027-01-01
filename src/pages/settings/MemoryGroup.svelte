@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Fold from "./Fold.svelte";
 	import { useApp } from "$/app/state.svelte";
 	import { t } from "$/i18n/index.svelte";
 	import Group from "./Group.svelte";
@@ -51,7 +52,7 @@
 					<input class="count" type="number" min={MIN_EVERY} max={MAX_EVERY} step="1" aria-label={t("settings.memoryExtractEvery")} value={extractEvery} onchange={changeEvery} />
 				</Row>
 			{/if}
-			<PromptGroup label={t("prompts.of.memory")} names={prompts} />
+			<Fold title={t("settings.advancedOf", { name: t("settings.memory") })}><PromptGroup label={t("prompts.of.memory")} names={prompts} /></Fold>
 		{/if}
 	</Group>
 {/if}

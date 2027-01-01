@@ -197,6 +197,8 @@ export const en: Record<keyof typeof ko, string> = {
 	"nav.previous": "Previous page",
 	"nav.next": "Next page",
 	"settings.open": "Open",
+	"settings.advanced": "Advanced settings",
+	"settings.advancedOf": "Advanced settings · {name}",
 	"notify.send": "Send",
 	"entry.model": "Written by {name}",
 	"entry.seconds": "{count}s",
