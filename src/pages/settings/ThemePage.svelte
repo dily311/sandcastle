@@ -17,6 +17,7 @@
 	import Group from "./Group.svelte";
 	import Row from "./Row.svelte";
 	import ThemePreview from "./ThemePreview.svelte";
+	import ThemeSnippets from "./ThemeSnippets.svelte";
 
 	let { item }: { item: Item } = $props();
 	const app = useApp();
@@ -74,6 +75,7 @@
 	<Row label={t("notices.place")}><Select label={t("notices.place")} value={theme.appearance?.noticePlace ?? inherit} options={[inherited(), ...noticePlaces.map(value => ({ value, label: t(`notices.place.${value}`) }))]} onchange={value => changeAppearance({ noticePlace: value === inherit ? undefined : value })} /></Row>
 	<Slider label={t("look.size")} bind:value={() => theme.appearance?.textSize ?? null, value => changeAppearance({ textSize: value ?? undefined })} min={80} max={150} step={5} rest={100} unset={t("theme.inherit")} />
 </Group>
+<ThemeSnippets items={theme.snippets ?? []} enabled={theme.snippetsEnabled === true} onapply={(snippets, snippetsEnabled) => { theme.snippets = snippets; theme.snippetsEnabled = snippetsEnabled; }} />
 {#each Object.entries(colorGroups) as [group, colors] (group)}
 		<Group title={t(`theme.group.${group}` as TextKey)}>
 			<div class="colors" role="group" aria-label={t(`theme.group.${group}` as TextKey)}>

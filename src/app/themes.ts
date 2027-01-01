@@ -1,6 +1,7 @@
 import type { AppSettingsV1_Serialize as Settings, MessageLookV1_Serialize as MessageLook, LibraryItemV1_Serialize as Item } from "$/lib/bindings";
 import { DEFAULT_THEME } from "$/lib/design/themes";
 import { dressed } from "./appearance.svelte";
+import { readSnippets, snippetRegions, snippetStyle, type ThemeSnippet } from "./themeSnippets";
 
 /** Every color a theme decides, grouped as people look for them. */
 export const colorGroups = {
@@ -33,6 +34,8 @@ export interface Theme {
 	/** Talks look like a messenger. */
 	bubbles: boolean;
 	appearance?: ThemeAppearance;
+	snippets?: ThemeSnippet[];
+	snippetsEnabled?: boolean;
 }
 export const messageStyles = ["theme", "plain", "card", "bubble", "stage", "script"] as const;
 export const faceShapes = ["circle", "rounded", "portrait", "none"] as const;
@@ -63,9 +66,10 @@ const HEX = /^#[0-9a-f]{6}$/i;
 const clean = (raw: unknown): Palette => Object.fromEntries(Object.entries(raw && typeof raw === "object" ? raw : {}).filter(([name, value]) => colorNames.includes(name) && typeof value === "string" && HEX.test(value)));
 export function themeOf(item: Pick<Item, "dataJson">): Theme {
 	try {
-		const { light, dark, bubbles, appearance: raw } = JSON.parse(item.dataJson);
+		const { light, dark, bubbles, appearance: raw, snippets: rawSnippets, snippetsEnabled } = JSON.parse(item.dataJson);
+		const snippets = readSnippets(rawSnippets);
 		const appearance = cleanAppearance(raw);
-		return { light: clean(light), dark: clean(dark), bubbles: bubbles === true, ...(appearance ? { appearance } : {}) };
+		return { light: clean(light), dark: clean(dark), bubbles: bubbles === true, ...(appearance ? { appearance } : {}), ...(snippets.length ? { snippets, snippetsEnabled: snippetsEnabled === true } : {}) };
 	} catch {
 		return { light: {}, dark: {}, bubbles: false };
 	}
@@ -87,7 +91,7 @@ export function themeFrom(text: string): { name: string; theme: Theme } | null {
 	const { name } = JSON.parse(text);
 	return {
 		name: typeof name === "string" ? name.trim().slice(0, 80) : "",
-		theme: { light: { ...paletteOf(DEFAULT_THEME, "light"), ...read.light }, dark: { ...paletteOf(DEFAULT_THEME, "dark"), ...read.dark }, bubbles: read.bubbles, ...(read.appearance ? { appearance: read.appearance } : {}) },
+		theme: { light: { ...paletteOf(DEFAULT_THEME, "light"), ...read.light }, dark: { ...paletteOf(DEFAULT_THEME, "dark"), ...read.dark }, bubbles: read.bubbles, ...(read.appearance ? { appearance: read.appearance } : {}), ...(read.snippets?.length ? { snippets: read.snippets.map(snippet => ({ ...snippet, enabled: false })), snippetsEnabled: false } : {}) },
 	};
 }
 const INK = "#141414";
@@ -105,7 +109,12 @@ export const cssOf = (items: Pick<Item, "id" | "dataJson">[]): string =>
 				const own = Object.entries(palette).flatMap(([name, value]) => tokens[name].map(token => `--color-${token}:${value}`));
 				const over = hueNames.filter(hue => palette[hue]).map(hue => `--color-on-${hue}:${contrast(palette[hue], INK) > contrast(palette[hue], PAPER) ? INK : PAPER}`);
 				const main = ["--color-card:var(--color-sunken)", "--color-input-card:var(--color-field)"];
-				return [`${all}{${[`color-scheme:${mode}`, "--color-line-strong:color-mix(in srgb,var(--color-text) 25%,var(--color-main))", "--color-switch-off:var(--color-line-strong)", ...own, ...over].join(";")}}`, `${all} [data-region="main"]{${main.join(";")}}`];
+				const snippets = snippetRegions.flatMap(region => {
+					const declarations = snippetStyle(theme.snippets ?? [], region, theme.snippetsEnabled === true);
+					const part = region === "message-name" ? '[data-part="message-name"]' : '[data-part="prose"] > [data-part="theme-prose"]';
+					return declarations ? [`:root${all}[data-custom-snippets] [data-part="messages"] ${part}{${declarations}}`] : [];
+				});
+				return [`${all}{${[`color-scheme:${mode}`, "--color-line-strong:color-mix(in srgb,var(--color-text) 25%,var(--color-main))", "--color-switch-off:var(--color-line-strong)", ...own, ...over].join(";")}}`, `${all} [data-region="main"]{${main.join(";")}}`, ...snippets];
 			});
 		})
 		.join("\n");

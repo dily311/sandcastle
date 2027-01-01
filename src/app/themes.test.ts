@@ -1,4 +1,4 @@
-import { appearanceReady, applyAppearance, effectiveMessageLook, effectiveNoticePlace, effectiveTextLook, setOwnThemes, wearForStory } from "./appearance.svelte";
+import { allowThemeSnippets, appearanceReady, applyAppearance, effectiveMessageLook, effectiveNoticePlace, effectiveTextLook, setOwnThemes, wearForStory } from "./appearance.svelte";
 import { createMockTransport } from "$/lib/ipc/mockTransport";
 import { describe, expect, it } from "vitest";
 import { contrast, cssOf, hardToRead, themeFrom, themeOf } from "./themes";
@@ -43,6 +43,12 @@ describe("내 테마", () => {
 			expect(effectiveMessageLook(settings)).toMatchObject({ style: "card", characterFace: "portrait" });
 			expect(effectiveTextLook(settings.textLook).size).toBe(130);
 			expect(effectiveNoticePlace(settings)).toBe("top_left");
+			allowThemeSnippets(false);
+			await appearanceReady();
+			expect(document.documentElement).not.toHaveAttribute("data-custom-snippets");
+			allowThemeSnippets(true);
+			await appearanceReady();
+			expect(document.documentElement).toHaveAttribute("data-custom-snippets");
 			wearForStory("theme-story");
 			await appearanceReady();
 			expect(effectiveMessageLook(settings)).toMatchObject({ style: "bubble", characterFace: settings.messageLook.characterFace });
@@ -53,6 +59,7 @@ describe("내 테마", () => {
 			expect(effectiveMessageLook(settings)?.style).toBe("theme");
 			expect(effectiveTextLook(settings.textLook).size).toBe(110);
 			expect(effectiveNoticePlace(settings)).toBe(settings.noticePlace);
+			expect(document.documentElement).not.toHaveAttribute("data-custom-snippets");
 			wearForStory(null);
 			applyAppearance(appearance);
 			setOwnThemes([]);
@@ -63,5 +70,11 @@ describe("내 테마", () => {
 			wearForStory(null);
 			setOwnThemes([]);
 		}
+	});
+
+	it("emits only scoped selectors and disables snippets from imported themes", () => {
+		const source = JSON.stringify({ light: { "bg-main": "#ffffff" }, dark: {}, snippetsEnabled: true, snippets: [{ id: "1", name: "safe", region: "message-name", enabled: true, source: "color: #123456" }] });
+		expect(cssOf([{ id: "t1", dataJson: source }])).toContain(':root[data-theme="t1"][data-custom-snippets] [data-part="messages"] [data-part="message-name"]{color:#123456}');
+		expect(themeFrom(source)?.theme).toMatchObject({ snippetsEnabled: false, snippets: [{ enabled: false }] });
 	});
 });

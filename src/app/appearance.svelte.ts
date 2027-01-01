@@ -40,6 +40,14 @@ export const shownMode = () => mode;
 let story = $state<string | null>(null);
 let current = $state.raw<Appearance>({ ...DEFAULT_APPEARANCE });
 let watchingDark = false;
+let snippetsAllowed = $state(true);
+const SNIPPETS_DISABLED = "sandcastle.themeSnippetsDisabled";
+export const themeSnippetsAllowed = () => snippetsAllowed;
+export function allowThemeSnippets(allow: boolean) {
+	snippetsAllowed = allow;
+	localStorage.setItem(SNIPPETS_DISABLED, allow ? "0" : "1");
+	paint();
+}
 
 /** Counts the looks asked for, so a theme that arrives late never covers a later one. */
 let asked = 0;
@@ -62,6 +70,7 @@ export function effectiveTextLook(textLook: Settings["textLook"]): Settings["tex
 	return { ...textLook, size: activeOverride()?.textSize ?? textLook.size };
 }
 function paint() {
+	if (!snippetsAllowed || current.disguised) document.documentElement.removeAttribute("data-custom-snippets");
 	const isDark = current.colorMode === "dark" || (current.colorMode === "system" && dark().matches);
 	const worn = activeDress();
 	const style = activeOverride()?.message?.style ?? current.messages;
@@ -73,6 +82,7 @@ function paint() {
 		mode = shown;
 		root.dataset.theme = dressed(worn.id, shown);
 		root.toggleAttribute("data-bubbles", worn.bubbles === true);
+		root.toggleAttribute("data-custom-snippets", snippetsAllowed && !current.disguised);
 		root.dataset.messages = style !== "theme" ? style : worn.bubbles ? "bubble" : "plain";
 		if (current.textLook) wearLook(lookFrom(effectiveTextLook(current.textLook)));
 		root.dataset.picture = current.themePicture ? "on" : "off";
@@ -156,6 +166,7 @@ function restoreOwnThemes() {
 
 /** The themes and the look kept under the storage namespace in use: the local one, or that of the host a remote session reads. */
 export function restoreForCurrentNamespace(): Promise<void> {
+	snippetsAllowed = localStorage.getItem(SNIPPETS_DISABLED) !== "1";
 	restoreOwnThemes();
 	restoreAppearance();
 	return appearanceReady();

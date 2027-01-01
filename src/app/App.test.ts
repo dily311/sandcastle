@@ -2620,6 +2620,28 @@ describe("앱 뼈대", () => {
 			expect(document.documentElement.dataset.messages).toBe("plain");
 			expect(document.documentElement.style.getPropertyValue("--text-story")).not.toContain("1.3");
 		});
+		it("제한된 CSS 스니펫은 적용하기 전에는 화면에 들어가지 않으며 복구 스위치로 끌 수 있다", async () => {
+			const transport = createMockTransport();
+			await transport.commands.libraryUpsertV1({ id: "t-css", kind: "theme", name: "CSS test", scope: "global", enabled: true, sortOrder: 0, dataJson: JSON.stringify({ light: {}, dark: {} }) });
+			await transport.commands.appSettingsSetV1({ theme: "t-css" });
+			history.replaceState(null, "", "#/settings/theme/t-css");
+			render(App, { transport });
+			await fireEvent.click(await screen.findByRole("button", { name: "새 스니펫" }));
+			await fireEvent.click(screen.getByRole("switch", { name: "이 테마의 스니펫 사용" }));
+			await fireEvent.click(screen.getByRole("switch", { name: "스니펫 사용" }));
+			const source = screen.getByRole("textbox", { name: "CSS 선언" });
+			const apply = screen.getByRole("button", { name: "스니펫 적용" });
+			await fireEvent.input(source, { target: { value: "color: #123456; background-image: url(https://example.com)" } });
+			expect(apply).toBeDisabled();
+			await fireEvent.input(source, { target: { value: "color: #123456" } });
+			expect(apply).toBeEnabled();
+			expect(document.getElementById("own-themes")!.textContent).not.toContain('color:#123456');
+			await fireEvent.click(apply);
+			await waitFor(() => expect(document.getElementById("own-themes")!.textContent).toContain('[data-custom-snippets] [data-part="messages"] [data-part="message-name"]{color:#123456}'));
+			expect(document.documentElement).toHaveAttribute("data-custom-snippets");
+			await fireEvent.click(screen.getByRole("button", { name: "이 테마에서 모두 끄기" }));
+			await waitFor(() => expect(document.getElementById("own-themes")!.textContent).not.toContain('color:#123456'));
+		});
 		it("테마 파일을 가져오고, 다른 파일이면 알린다", async () => {
 			const { mine } = await gallery();
 			const bring = async (text: string) => {

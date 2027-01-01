@@ -1,6 +1,6 @@
 <script lang="ts">
 	import type { ColorModeV1 } from "$/lib/bindings";
-	import { dressed, shownMode, themes, wornId } from "$/app/appearance.svelte";
+	import { allowThemeSnippets, dressed, shownMode, themes, themeSnippetsAllowed, wornId } from "$/app/appearance.svelte";
 	import { GALLERY } from "$/app/router.svelte";
 	import { useApp } from "$/app/state.svelte";
 	import { PICTURED } from "$/lib/design/themes";
@@ -60,6 +60,7 @@
 					</div>
 				</Row>
 				<DisguiseRows />
+				<Row label={t("theme.snippetsAllowed")}><Switch label={t("theme.snippetsAllowed")} checked={themeSnippetsAllowed()} onchange={allowThemeSnippets} /></Row>
 				{#if PICTURED.has(wornId(app.settings.theme))}<Row label={t("theme.picture")} help={t("theme.pictureHelp")}><Switch label={t("theme.picture")} checked={app.settings.themePicture} onchange={themePicture => app.change({ themePicture })} /></Row>{/if}
 				{#if app.frame.window}<Row label={t("settings.frame")} help={t("settings.frameHelp")}><Switch label={t("settings.frame")} checked={app.settings.windowFrame} onchange={windowFrame => app.change({ windowFrame })} /></Row>{/if}
 				<Row label={t("external.show")} help={t("external.showHelp")}><Switch label={t("external.show")} checked={app.settings.externalMedia} onchange={externalMedia => app.change({ externalMedia })} /></Row>

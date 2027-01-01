@@ -29,7 +29,7 @@
 	{/each}
 {/snippet}
 
-<div class="text">{@render draw(marks)}</div>
+<div class="text" data-part="theme-prose">{@render draw(marks)}</div>
 
 <style>
 	.text {
