@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { untrack } from "svelte";
-	import { aliasesOf, cardText, greetingsOf, introOf, normalizeAliases, parse, tagsOf, withCard, type CardField } from "$/app/people";
+	import { aliasesOf, cardText, greetingsOf, normalizeAliases, parse, tagsOf, withCard, type CardField } from "$/app/people";
 	import { useApp } from "$/app/state.svelte";
 	import { t } from "$/i18n/index.svelte";
 	import type { PersonRecordV1_Serialize as Person } from "$/lib/bindings";
@@ -9,12 +9,10 @@
 	import Heading from "$/ui/Heading.svelte";
 	import Icon from "$/ui/Icon.svelte";
 	import IconButton from "$/ui/IconButton.svelte";
-	import Switch from "$/ui/Switch.svelte";
 	import TextField from "$/ui/TextField.svelte";
 	import Expressions from "./Expressions.svelte";
 	import HostCast from "./HostCast.svelte";
 	import StatusSettings from "$/app/side/StatusSettings.svelte";
-	import { introPage } from "./introduction";
 
 	/** Everything a person is written with. */
 	let { person }: { person: Person } = $props();
@@ -23,7 +21,6 @@
 	const isCard = $derived(person.kind === "character");
 	const basics: CardField[] = untrack(() => (person.kind !== "persona" ? ["description", "personality", "scenario"] : ["description"]));
 	const advanced: CardField[] = ["mes_example", "system_prompt", "post_history_instructions"];
-	const intro = $derived(introOf(person));
 	let name = $state(untrack(() => person.name));
 	let greetings = $state(untrack(() => greetingsOf(person)));
 
@@ -48,16 +45,6 @@
 	</div>
 </section>
 {#if isCard}
-	<section aria-label={t("people.introText")}>
-		<Heading title={t("people.introText")} />
-		<div class="form">
-			<p>{t("people.introHelp")}</p>
-			<GrowingText label={t("people.introText")} value={intro.text} onchange={text => app.saveIntro(person.id, { text })} />
-			{#if introPage(intro.text).scripts}
-				<div class="line"><span>{t("people.introScripts")}<small>{t("people.introScriptsHelp")}</small></span><Switch label={t("people.introScripts")} checked={intro.scripts} onchange={scripts => app.saveIntro(person.id, { scripts })} /></div>
-			{/if}
-		</div>
-	</section>
 	<section aria-label={t("card.greetings")}>
 		<Heading title={t("card.greetings")} count={greetings.length}><Button onclick={() => greetings.push("")}><Icon name="plus" small />{t("card.addGreeting")}</Button></Heading>
 		<div class="form">
@@ -116,18 +103,8 @@
 		align-items: flex-start;
 		gap: var(--space-4);
 	}
-	p,
-	small {
+	p {
 		color: var(--color-text-soft);
 		font: var(--text-caption);
-	}
-	.line {
-		display: flex;
-		align-items: center;
-		justify-content: space-between;
-		gap: var(--space-12);
-	}
-	small {
-		display: block;
 	}
 </style>

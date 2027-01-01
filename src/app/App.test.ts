@@ -3833,7 +3833,7 @@ describe("앱 뼈대", () => {
 			const { commands } = transport;
 			choose(new File([JSON.stringify(card)], "haru.json"));
 			await bring(page);
-			await fireEvent.click(await page.findByRole("tab", { name: "편집" }));
+			await fireEvent.click(await page.findByRole("button", { name: "편집" }));
 			const add = async (name: string) => {
 				await fireEvent.click(await page.findByRole("button", { name: "인물 추가" }));
 				const ask = within(await screen.findByRole("dialog"));
@@ -3869,15 +3869,15 @@ describe("앱 뼈대", () => {
 			expect(await screen.findByRole("alert")).toHaveTextContent("memo.json");
 		});
 
-		it("캐릭터는 대화 버튼 위에 설명이 있고, 아래 탭은 소개글부터 편집, 대화, 갤러리를 오간다", async () => {
+		it("캐릭터는 대화 버튼 위에 설명이 있고, 아래 탭은 소개글부터 대화, 갤러리를 오간다", async () => {
 			const { page } = await open("#/characters/person-yuna");
-			expect((await page.findAllByRole("tab")).map(tab => tab.textContent)).toEqual(["소개글", "편집", "대화", "갤러리"]);
+			expect((await page.findAllByRole("tab")).map(tab => tab.textContent)).toEqual(["소개글", "대화", "갤러리"]);
 			expect(page.getByRole("tab", { name: "소개글" })).toHaveAttribute("aria-selected", "true");
 			const [about, start] = [page.getByText("아직 설명이 없습니다."), page.getByRole("button", { name: "이야기 시작" })];
 			expect(about.compareDocumentPosition(start) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 			expect(page.getByRole("tabpanel", { name: "소개글" })).toHaveTextContent("아직 소개글이 없습니다.");
 			expect(page.queryByRole("navigation", { name: "목차" })).toBeNull();
-			await fireEvent.click(page.getByRole("tab", { name: "편집" }));
+			await fireEvent.click(page.getByRole("button", { name: "편집" }));
 			expect(location.hash).toBe("#/characters/person-yuna/edit");
 			expect(await page.findByRole("tabpanel", { name: "편집" })).toBeInTheDocument();
 			expect(page.getByRole("button", { name: "이미지 변경" })).toBeInTheDocument();
@@ -3891,15 +3891,48 @@ describe("앱 뼈대", () => {
 			await waitFor(() => expect(location.hash).toBe("#/characters"));
 		});
 
+		it.each([false, true])("소개글 저장·취소와 빈 소개글 (좁은 화면=%s)", async narrow => {
+			setNarrow(narrow);
+			const transport = createMockTransport();
+			const original = (await transport.commands.storyListPeopleV1(false)).find(p => p.id === "person-yuna")!;
+			const text = "  **원본**\n{{char}}  ";
+			await transport.commands.storyUpdatePersonV1({ id: original.id, metaJson: JSON.stringify({ ...JSON.parse(original.metaJson), creator_notes: text }) });
+			history.replaceState(null, "", "#/characters/person-yuna");
+			render(App, { transport });
+			const tab = await screen.findByRole("tab", { name: "소개글" }, { timeout: 15000 });
+			const page = within(screen.getByRole("main"));
+			const stored = async () => JSON.parse((await transport.commands.storyListPeopleV1(false)).find(p => p.id === original.id)!.metaJson).creator_notes;
+			const pencil = page.getByRole("button", { name: "소개글 편집" });
+			expect(tab.nextElementSibling).toBe(pencil);
+			await fireEvent.keyDown(tab, { key: "ArrowRight" });
+			expect(page.getByRole("tab", { name: "대화" })).toHaveAttribute("aria-selected", "true");
+			const edit = page.getByRole("button", { name: "편집" });
+			expect(edit.previousElementSibling).toContainElement(page.getByRole("button", { name: "이야기 시작" }));
+			await fireEvent.click(pencil);
+			const field = await page.findByRole("textbox", { name: "소개글" });
+			expect(field).toHaveValue(text);
+			await fireEvent.input(field, { target: { value: "버릴 글" } });
+			await fireEvent.click(page.getByRole("button", { name: "취소" }));
+			expect(await stored()).toBe(text);
+			await fireEvent.click(pencil);
+			await fireEvent.input(await page.findByRole("textbox", { name: "소개글" }), { target: { value: "" } });
+			await fireEvent.click(page.getByRole("button", { name: "저장" }));
+			await waitFor(async () => expect(await stored()).toBe(""));
+			expect(await page.findByText("아직 소개글이 없습니다.")).toBeInTheDocument();
+			await fireEvent.click(edit);
+			expect(await page.findByRole("textbox", { name: "설명" })).toBeInTheDocument();
+			expect(page.queryByRole("textbox", { name: "소개글" })).toBeNull();
+		});
+
 		it("소개글은 HTML로 꾸미고, 스크립트는 켠 뒤에만 따로 된 칸에서 돈다", async () => {
 			const { transport, page } = await open("#/characters/person-yuna/edit");
 			const seen = vi.spyOn(transport.commands, "htmlScriptViewV1").mockResolvedValue("http://htmlview.localhost/1");
 			const meta = async () => JSON.parse((await transport.commands.storyListPeopleV1(false)).find(p => p.id === "person-yuna")!.metaJson);
 			const write = async (text: string) => {
-				await fireEvent.click(await page.findByRole("tab", { name: "편집" }));
+				await fireEvent.click(await page.findByRole("button", { name: "소개글 편집" }));
 				const field = await page.findByRole("textbox", { name: "소개글" });
 				await fireEvent.input(field, { target: { value: text } });
-				await fireEvent.change(field);
+				await fireEvent.click(page.getByRole("button", { name: "저장" }));
 				await waitFor(async () => expect((await meta()).creator_notes).toBe(text));
 				await fireEvent.click(page.getByRole("tab", { name: "소개글" }));
 			};
@@ -3935,7 +3968,7 @@ describe("앱 뼈대", () => {
 			const { transport, page } = await open("#/characters");
 			choose(new File([JSON.stringify(card)], "haru.json"));
 			await bring(page);
-			await fireEvent.click(await page.findByRole("tab", { name: "편집" }));
+			await fireEvent.click(await page.findByRole("button", { name: "편집" }));
 			expect(location.hash).toMatch(/\/edit$/);
 			const field = await page.findByRole("textbox", { name: "설명" });
 			const person = (await transport.commands.storyListPeopleV1(false)).find(p => p.name === "하루")!;
@@ -3951,7 +3984,7 @@ describe("앱 뼈대", () => {
 			const { transport, page } = await open("#/characters");
 			choose(new File([JSON.stringify(card)], "haru.json"));
 			await bring(page);
-			await fireEvent.click(await page.findByRole("tab", { name: "편집" }));
+			await fireEvent.click(await page.findByRole("button", { name: "편집" }));
 			const [about, nature] = [await page.findByRole("textbox", { name: "설명" }), page.getByRole("textbox", { name: "성격" })];
 			const real = transport.commands.storyUpdatePersonV1;
 			let first = true;

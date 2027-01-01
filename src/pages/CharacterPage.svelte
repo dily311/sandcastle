@@ -2,7 +2,7 @@
 	import type { PersonRecordV1_Serialize as Person } from "$/lib/bindings";
 	import { drop } from "$/app/drop";
 	import { pick } from "$/app/files";
-	import { assetsOf, cardText, fillNames, greetingsOf, hostIdOf, introOf, isFavorite, tagsOf } from "$/app/people";
+	import { assetsOf, cardText, fillNames, greetingsOf, hostIdOf, introOf, isFavorite, parse, tagsOf } from "$/app/people";
 	import { useApp } from "$/app/state.svelte";
 	import { language, t } from "$/i18n/index.svelte";
 	import Button from "$/ui/Button.svelte";
@@ -18,6 +18,10 @@
 	import Portrait from "$/ui/Portrait.svelte";
 	import StoryGrid from "$/ui/StoryGrid.svelte";
 	import Tabs from "$/ui/Tabs.svelte";
+	import TextField from "$/ui/TextField.svelte";
+	import Switch from "$/ui/Switch.svelte";
+	import { introPage } from "./introduction";
+	import { tick } from "svelte";
 	import { ago, displayDate } from "$/ui/time";
 	import DeletePersonDialog from "./DeletePersonDialog.svelte";
 	import Introduction from "./Introduction.svelte";
@@ -65,13 +69,42 @@
 	let open = $state<Exclude<Tab, "edit">>("intro");
 	const tabs = $derived([
 		{ value: "intro" as Tab, label: t("people.introText"), icon: "book" as const },
-		{ value: "edit" as Tab, label: t("people.edit"), icon: "edit" as const },
 		{ value: "stories" as Tab, label: t("people.stories"), icon: "chat" as const },
 		{ value: "gallery" as Tab, label: t("people.gallery"), icon: "image" as const },
 		...(greetings.length ? [{ value: "greetings" as Tab, label: t("card.greetings"), icon: "smile" as const }] : []),
 		...(cast.length ? [{ value: "cast" as Tab, label: t("host.cast"), icon: "cast" as const }] : []),
 	]);
 	const tab = $derived<Tab>(edit ? "edit" : tabs.some(one => one.value === open) ? open : "intro");
+	const introRaw = $derived.by(() => {
+		const text = parse(person.metaJson).creator_notes;
+		return typeof text === "string" ? text : "";
+	});
+	let editingIntro = $state(false);
+	let draft = $state("");
+	let draftScripts = $state(false);
+	let baseText = $state("");
+	let baseScripts = $state(false);
+	let savingIntro = $state(false);
+	const introChanged = $derived(introRaw !== baseText || introOf(person).scripts !== baseScripts);
+	let editor = $state<HTMLElement>();
+	async function beginIntro() {
+		turn("intro");
+		if (!editingIntro) {
+			baseText = draft = introRaw;
+			baseScripts = draftScripts = introOf(person).scripts;
+			editingIntro = true;
+		}
+		await tick();
+		editor?.querySelector("textarea")?.focus();
+	}
+	async function saveIntro() {
+		if (savingIntro || introChanged) return;
+		savingIntro = true;
+		try {
+			await app.saveIntro(person.id, { text: draft, ...(draftScripts !== baseScripts ? { scripts: draftScripts } : {}) });
+			editingIntro = false;
+		} finally { savingIntro = false; }
+	}
 	/** Editing has an address of its own, so that others can lead to it. */
 	function turn(to: Tab) {
 		if (to !== "edit") open = to;
@@ -129,13 +162,16 @@
 					{#if last}<Button look="primary" onclick={() => app.router.go({ page: "story", id: last.id })}><Icon name="send" />{t("people.goOn")}</Button>
 					{:else}<Button look="primary" disabled={busy} onclick={() => start(0)}><Icon name="send" />{t("people.start")}</Button>{/if}
 				</span>
+				<Button onclick={() => turn(edit ? "intro" : "edit")}><Icon name="edit" />{t(edit ? "common.close" : "people.edit")}</Button>
 				<IconButton icon="heart" label={t(isFavorite(person) ? "people.unfavorite" : "people.favorite")} aria-pressed={isFavorite(person)} onclick={() => app.favor(person.id, !isFavorite(person))} />
 				<Menu icon="dots" label={t("stories.menu", { title: person.name })} {items} />
 			</div>
 		</div>
 	</div>
-	<Tabs label={person.name} value={tab} {tabs} onchange={turn} />
-	<div class="body" class:text={tab === "edit" || tab === "greetings" || tab === "intro"} role="tabpanel" aria-label={tabs.find(one => one.value === tab)?.label}>
+	<Tabs label={person.name} value={tab} {tabs} onchange={turn}>
+		{#snippet afterTab(value)}{#if value === "intro"}<IconButton icon="edit" label={t("people.editIntro")} onclick={beginIntro} />{/if}{/snippet}
+	</Tabs>
+	<div class="body" class:text={tab === "edit" || tab === "greetings" || tab === "intro"} role="tabpanel" aria-label={tab === "edit" ? t("people.edit") : tabs.find(one => one.value === tab)?.label}>
 		{#if tab === "edit"}
 			<PersonForm {person} />
 		{:else if tab === "stories"}
@@ -161,6 +197,15 @@
 				<div class="words"><Markdown text={greetings[Math.min(greeting, greetings.length - 1)]} /></div>
 				<div class="here"><Button disabled={busy} onclick={() => start(greeting)}>{t("people.startHere")}</Button></div>
 			</section>
+		{:else if editingIntro}
+			<div class="intro-editor" bind:this={editor}>
+				<TextField label={t("people.introText")} bare rows={8} disabled={savingIntro} bind:value={draft} />
+				{#if introPage(draft).scripts || draftScripts}
+					<div class="intro-controls"><span>{t("people.introScripts")}<small>{t("people.introScriptsHelp")}</small></span><Switch label={t("people.introScripts")} checked={draftScripts} disabled={savingIntro} onchange={value => draftScripts = value} /></div>
+				{/if}
+				{#if introChanged && !savingIntro}<p class="note" role="status">{t("people.introChanged")}</p>{/if}
+				<div class="intro-controls end"><Button disabled={savingIntro} onclick={() => editingIntro = false}>{t("common.cancel")}</Button><Button look="primary" disabled={savingIntro || introChanged} onclick={saveIntro}>{t("common.save")}</Button></div>
+			</div>
 		{:else if introOf(person).text}<Introduction {person} />
 		{:else}<p class="note">{t("people.noIntro")}</p>{/if}
 	</div>
@@ -276,6 +321,24 @@
 	.go {
 		display: grid;
 		flex: 1;
+		min-width: 0;
+	}
+	.intro-editor {
+		display: flex;
+		flex-direction: column;
+		gap: var(--space-12);
+	}
+	.intro-controls {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: var(--space-12);
+	}
+	.intro-controls.end {
+		justify-content: flex-end;
+	}
+	.intro-controls small {
+		white-space: normal;
 	}
 	.actions :global([aria-pressed="true"]) {
 		background-color: transparent;
@@ -369,6 +432,7 @@
 	}
 	:global(:root:is([data-size="small"], [data-size="medium"])) .actions {
 		grid-area: go;
+		flex-wrap: wrap;
 		max-width: none;
 		margin-right: calc((var(--size-icon) - var(--height-control)) / 2);
 	}

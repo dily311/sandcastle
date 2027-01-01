@@ -15,7 +15,7 @@
 <label>
 	<span class:sr-only={bare}>{label}</span>
 	{#if rows}
-		<textarea class="sc-edge sc-field" {rows} bind:value placeholder={rest.placeholder} spellcheck="false" autocomplete="off"></textarea>
+		<textarea class="sc-edge sc-field" {rows} bind:value disabled={rest.disabled} placeholder={rest.placeholder} spellcheck="false" autocomplete="off"></textarea>
 	{:else}
 		<input class="sc-edge sc-field" type="text" autocomplete="off" spellcheck="false" bind:value {...rest} />
 	{/if}
