@@ -3,6 +3,9 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { t } from "$/i18n/index.svelte";
 import { closeNewest } from "$/ui/overlays";
 import ImportDialog from "./ImportDialog.svelte";
+import Toasts from "$/ui/Toasts.svelte";
+import { showError, showInfo, toasts } from "$/ui/notices.svelte";
+import { tick } from "svelte";
 import type { Report, Conflict } from "./imports.svelte";
 
 const { imports } = vi.hoisted(() => ({
@@ -57,4 +60,28 @@ it("never renders an overwrite control for a colliding archive conversation", as
 	expect(dialog.queryByRole("button", { name: new RegExp(t("tavern.conflictTarget")) })).toBeNull();
 	await fireEvent.click(dialog.getByRole("button", { name: t("tavern.keepBoth") }));
 	expect(answer).toHaveBeenCalledWith("new");
+});
+
+it("expires ordinary notices without closing the post-import conversion decision", async () => {
+	render(ImportDialog);
+	const dialog = await screen.findByRole("dialog", { name: t("tavern.done") }) as HTMLDialogElement;
+	vi.useFakeTimers();
+	try {
+		render(Toasts);
+		showInfo("Imported");
+		showError("Unrelated failure", "SAVE_FAILED");
+		await tick();
+		expect(toasts).toHaveLength(2);
+		await vi.advanceTimersByTimeAsync(30000);
+		expect(toasts).toHaveLength(0);
+		expect(dialog.open).toBe(true);
+		expect(within(dialog).getByText("Status candidate")).toBeInTheDocument();
+		expect(imports.close).not.toHaveBeenCalled();
+		await fireEvent.click(within(dialog).getByRole("button", { name: t("common.close") }));
+		expect(imports.close).toHaveBeenCalledTimes(1);
+	} finally {
+		toasts.length = 0;
+		vi.clearAllTimers();
+		vi.useRealTimers();
+	}
 });
