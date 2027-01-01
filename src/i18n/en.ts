@@ -1205,6 +1205,7 @@ export const en: Record<keyof typeof ko, string> = {
 	"data.lost": "{count} pictures have no file and are not in the backup. Everything else was saved.",
 	"data.filling": "{percent}% of the text one backup can hold is used. Past 512 MB, no backup can be made.",
 	"sync.fine": "OK",
+	"theme.inherit": "Use app default",
 	"theme.edit": "Edit theme",
 	"theme.hardToRead": "{text} is hard to read on {ground}.",
 	"theme.group.grounds": "Grounds",

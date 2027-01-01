@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { effectiveNoticePlace } from "$/app/appearance.svelte";
 	import { untrack, type Component } from "svelte";
 	import { href, insideOf, parentOf, type SettingsRoute, type SettingsTab } from "$/app/router.svelte";
 	import { useApp } from "$/app/state.svelte";
@@ -161,7 +162,7 @@
 	{#if frame.window && !frame.framed}<div class="strip" data-tauri-drag-region></div>{/if}
 	<WindowButtons only="pressed" />
 	<Questions />
-	<Toasts place={app.settings?.noticePlace} />
+	<Toasts place={effectiveNoticePlace(app.settings)} />
 </dialog>
 
 <style>

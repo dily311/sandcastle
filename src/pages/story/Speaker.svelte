@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { effectiveMessageLook } from "$/app/appearance.svelte";
 	import type { Snippet } from "svelte";
 	import type { HTMLAttributes } from "svelte/elements";
 	import { useApp } from "$/app/state.svelte";
@@ -21,7 +22,7 @@
 	}
 	let { person, name = person?.name, number = null, mine = false, log = "", marks, tools, foot, children, ...rest }: Props = $props();
 	const app = useApp();
-	const look = $derived(app.settings?.messageLook);
+	const look = $derived(effectiveMessageLook(app.settings));
 	const shape = $derived((person?.kind === "persona" ? look?.personaFace : look?.characterFace) ?? "circle");
 	const face = $derived(person && shape !== "none" ? { person, shape } : null);
 </script>

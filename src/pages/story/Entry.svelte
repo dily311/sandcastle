@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { effectiveMessageLook } from "$/app/appearance.svelte";
 	import { tick, untrack } from "svelte";
 	import type { CardNodeV1 as Node, EventRecordV1_Serialize as StoryEvent } from "$/lib/bindings";
 	import type { Bookmark } from "$/app/marks.svelte";
@@ -38,7 +39,7 @@
 	});
 	/** The same facts as below the text, in one line that only breaks between them. */
 	const log = $derived(
-		[written?.model.split("/").at(-1), app.settings?.messageLook.showTime && moment(Number(event.realAtMs), language()), tokens !== null && t("entry.tokens", { count: tokens.toLocaleString(language()) }), took]
+		[written?.model.split("/").at(-1), effectiveMessageLook(app.settings)?.showTime && moment(Number(event.realAtMs), language()), tokens !== null && t("entry.tokens", { count: tokens.toLocaleString(language()) }), took]
 			.filter(fact => typeof fact === "string")
 			.map(fact => fact.replaceAll(" ", "\u00a0"))
 			.join("\u00a0/ "),
@@ -84,13 +85,13 @@
 {:else}
 	{#snippet marks()}{#if kept}<span class="mark" title={t("entry.bookmarked")}><Icon name="bookmark" small /><span class="sr-only">{t("entry.bookmarked")}</span></span>{/if}{/snippet}
 	{#snippet foot()}
-		{#if app.settings?.messageLook.showTime}<time data-part="message-time" datetime={new Date(writtenAt).toISOString()} title={moment(writtenAt, language())}>{since(writtenAt, language(), now)}</time>{/if}
+		{#if effectiveMessageLook(app.settings)?.showTime}<time data-part="message-time" datetime={new Date(writtenAt).toISOString()} title={moment(writtenAt, language())}>{since(writtenAt, language(), now)}</time>{/if}
 		{#if written}<small class="model" data-part="message-facts" title={t("entry.model", { name: written.model })}><Icon name="model" small />{written.model.split("/").at(-1)}</small>{/if}
 		{#if tokens !== null}<small data-part="message-facts" title={t("entry.tokensHelp")}>{t("entry.tokens", { count: tokens.toLocaleString(language()) })}</small>{/if}
 		{#if took}<small data-part="message-facts" title={t("entry.tookHelp")}>{took}</small>{/if}
 		{#if translation !== null}<span>{t("entry.translated")}</span>{/if}
 	{/snippet}
-	<Speaker person={actor} {name} {number} {mine} {log} {marks} tools={more} foot={app.settings?.messageLook.showTime || written || tokens !== null || translation !== null ? foot : undefined} class={marked ? "marked" : undefined} data-seq={event.seq} {oncontextmenu}>
+	<Speaker person={actor} {name} {number} {mine} {log} {marks} tools={more} foot={effectiveMessageLook(app.settings)?.showTime || written || tokens !== null || translation !== null ? foot : undefined} class={marked ? "marked" : undefined} data-seq={event.seq} {oncontextmenu}>
 		{#if editing}{@render editor()}
 		{:else}
 			{#if thought}<Thoughts {...thought} />{/if}

@@ -2603,14 +2603,22 @@ describe("앱 뼈대", () => {
 			await fireEvent.input(screen.getByLabelText("본문 배경"), { target: { value: "#123456" } });
 			expect(document.getElementById("own-themes")!.textContent).toContain("--color-main:#123456");
 			expect(document.documentElement.dataset.theme).toBe("butter");
+			await fireEvent.change(screen.getByRole("combobox", { name: "메시지 스타일" }), { target: { value: "card" } });
+			await fireEvent.change(screen.getByRole("combobox", { name: "캐릭터 프로필 모양" }), { target: { value: "portrait" } });
+			await fireEvent.input(screen.getByRole("slider", { name: "글자 크기 (%)" }), { target: { value: "130" } });
+			await waitFor(async () => expect(JSON.parse((await mine())[0].dataJson).appearance).toMatchObject({ message: { style: "card", characterFace: "portrait" }, textSize: 130 }), { timeout: 2000 });
 			await waitFor(async () => expect((await mine())[0]).toMatchObject({ name: "바다" }), { timeout: 2000 });
 			await fireEvent.click(screen.getByRole("button", { name: "이 테마 적용" }));
 			await waitFor(() => expect(document.documentElement.dataset.theme).toBe(id));
+			expect(document.documentElement.dataset.messages).toBe("card");
+			expect(document.documentElement.style.getPropertyValue("--text-story")).toContain("var(--font-16) * 1.3");
 			await fireEvent.click(screen.getByRole("button", { name: "테마 갤러리로" }));
 			await choose("바다", "삭제…");
 			await fireEvent.click(within(await asked()).getByRole("button", { name: "삭제" }));
 			await waitFor(() => expect(document.documentElement.dataset.theme).toBe("butter"));
 			await waitFor(() => expect(document.getElementById("own-themes")!.textContent).toBe(""));
+			expect(document.documentElement.dataset.messages).toBe("plain");
+			expect(document.documentElement.style.getPropertyValue("--text-story")).not.toContain("1.3");
 		});
 		it("테마 파일을 가져오고, 다른 파일이면 알린다", async () => {
 			const { mine } = await gallery();

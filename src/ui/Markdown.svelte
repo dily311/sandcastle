@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { effectiveMessageLook } from "$/app/appearance.svelte";
 	import { mediaHtml } from "./external";
 	import Frame from "./Frame.svelte";
 	import { markdown, type Mark } from "./markdown";
@@ -9,7 +10,7 @@
 	const app = useApp();
 	const marks = $derived(markdown(text));
 	/** Words in quotation marks stand apart only where the person asked for it. */
-	const apart = $derived((app.settings?.messageLook.speech ?? "plain") !== "plain");
+	const apart = $derived((effectiveMessageLook(app.settings)?.speech ?? "plain") !== "plain");
 	const SAID = /(“[^”]+”|"[^"]+"|「[^」]+」|『[^』]+』)/;
 </script>
 

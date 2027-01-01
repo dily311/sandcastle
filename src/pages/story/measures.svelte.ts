@@ -1,3 +1,4 @@
+import { effectiveMessageLook } from "$/app/appearance.svelte";
 import { untrack } from "svelte";
 import { SvelteMap } from "svelte/reactivity";
 import { isNote } from "$/app/people";
@@ -9,7 +10,7 @@ const AT_ONCE = 200;
 
 /** The number and the length of each message on screen, for those who want to see them. */
 export function createMeasures(app: AppState, id: string, timeline: Timeline) {
-	const look = $derived(app.settings?.messageLook);
+	const look = $derived(effectiveMessageLook(app.settings));
 	// `caught_up` is on screen, but is not an entry.
 	const shown = $derived(look?.showNumber ? timeline.events.filter(e => !isNote(e.kind)) : []);
 	/** The number of one entry on screen. The others are counted from it. */

@@ -12,7 +12,7 @@
 	import { isDaily, parse } from "./people";
 	import { registerAmbiguousResyncHandler } from "./link.svelte";
 	import { createApp, provideApp } from "./state.svelte";
-	import { restoreForCurrentNamespace } from "./appearance.svelte";
+	import { effectiveNoticePlace, restoreForCurrentNamespace } from "./appearance.svelte";
 	import AppShell from "./AppShell.svelte";
 	import { watchBurst } from "$/lib/design/themes/terminal/burst";
 	import WindowButtons from "./WindowButtons.svelte";
@@ -123,7 +123,7 @@
 <!-- The settings have their own, because nothing outside them can be pressed. -->
 {#if !app.router.settings || !ready}
 	<Questions />
-	<Toasts place={app.settings?.noticePlace} />
+	<Toasts place={effectiveNoticePlace(app.settings)} />
 {/if}
 
 <style>

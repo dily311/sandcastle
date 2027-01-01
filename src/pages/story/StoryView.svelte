@@ -1,13 +1,14 @@
 <script lang="ts">
+	import { effectiveMessageLook, effectiveTextLook } from "$/app/appearance.svelte";
 	import StatusSticker from "$/app/StatusSticker.svelte";
 	import Status from "$/app/side/Status.svelte";
 	import { tick, untrack } from "svelte";
 	import { SvelteMap, SvelteSet } from "svelte/reactivity";
 	import type { EventRecordV1_Serialize as StoryEvent, StoryRecordV1_Serialize as Story } from "$/lib/bindings";
-	import { assetsOf, lookOf } from "$/app/people";
+	import { assetsOf, isPlain, lookOf } from "$/app/people";
 	import MusicMiniPlayer from "$/app/MusicMiniPlayer.svelte";
 	import ArtSlot from "$/app/ArtSlot.svelte";
-	import { lookStyle } from "$/app/side/look";
+	import { lookStyle, lookFrom } from "$/app/side/look";
 	import { useApp } from "$/app/state.svelte";
 	import { t } from "$/i18n/index.svelte";
 	import NameDialog from "$/ui/NameDialog.svelte";
@@ -60,7 +61,12 @@
 	let target = $state<string | null>(null);
 	/** The entry someone asked to see, marked for a moment. */
 	let marked = $state<string | null>(null);
-	const look = $derived(lookStyle(lookOf(story)));
+	const look = $derived.by(() => {
+		const local = lookOf(story);
+		if (isPlain(local) || !app.settings) return lookStyle(local);
+		const inherited = lookFrom(effectiveTextLook(app.settings.textLook));
+		return lookStyle({ ...local, size: local.size ?? inherited.size, line: local.line ?? inherited.line });
+	});
 
 	$effect(() => {
 		return reportLiveReading(story.id, () => {
@@ -157,7 +163,7 @@
 		watch.observe(element);
 		return () => watch.disconnect();
 	};
-	const backdrop = $derived(app.settings?.messageLook.style === "stage" && !app.notify?.disguiseMode ? assetsOf(story).background : null);
+	const backdrop = $derived(effectiveMessageLook(app.settings)?.style === "stage" && !app.notify?.disguiseMode ? assetsOf(story).background : null);
 	const toEnd = () => scroller?.scrollTo({ top: scroller.scrollHeight });
 	async function onscroll() {
 		if (!scroller) return;

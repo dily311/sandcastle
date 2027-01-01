@@ -1,3 +1,5 @@
+import { appearanceReady, applyAppearance, effectiveMessageLook, effectiveNoticePlace, effectiveTextLook, setOwnThemes, wearForStory } from "./appearance.svelte";
+import { createMockTransport } from "$/lib/ipc/mockTransport";
 import { describe, expect, it } from "vitest";
 import { contrast, cssOf, hardToRead, themeFrom, themeOf } from "./themes";
 
@@ -18,5 +20,48 @@ describe("내 테마", () => {
 	it("글과 바탕이 가까우면 알린다", () => {
 		expect(contrast("#000000", "#FFFFFF")).toBeCloseTo(21);
 		expect(hardToRead({ "text-primary": "#777777", "bg-main": "#888888", "text-secondary": "#000000", "bg-sunken": "#FFFFFF" })).toEqual([["text-primary", "bg-main"]]);
+	});
+
+	it("inherits each look field and only uses validated explicit theme values", () => {
+		const overrides = { message: { style: "card", characterFace: "portrait", personaFace: "bad" }, noticePlace: "top_left", textSize: 135 };
+		const theme = themeOf({ dataJson: JSON.stringify({ light: {}, dark: {}, bubbles: true, appearance: overrides }) });
+		expect(theme.appearance).toEqual({ message: { style: "card", characterFace: "portrait" }, noticePlace: "top_left", textSize: 135 });
+		expect(themeOf({ dataJson: JSON.stringify({ appearance: { message: { style: "hide" }, noticePlace: "bad", textSize: 999 } }) }).appearance).toBeUndefined();
+		expect(themeOf({ dataJson: JSON.stringify({ light: {}, dark: {}, bubbles: true }) }).appearance).toBeUndefined();
+	});
+
+	it("resolves app theme, story theme, disguise and removed theme independently", async () => {
+		const transport = createMockTransport();
+		const original = await transport.commands.appSettingsGetV1();
+		const settings = { ...original, theme: "theme-app", messageLook: { ...original.messageLook, style: "plain" as const }, textLook: { ...original.textLook, size: 110 } };
+		const appearance = { ...settings, messages: settings.messageLook.style, names: settings.messageLook.names, speech: settings.messageLook.speech };
+		const themeItem = (id: string, appearance: unknown) => ({ id, name: id, dataJson: JSON.stringify({ light: {}, dark: {}, appearance }) });
+		setOwnThemes([themeItem("theme-app", { message: { style: "card", characterFace: "portrait" }, textSize: 130, noticePlace: "top_left" }), themeItem("theme-story", { message: { style: "bubble" }, textSize: 140, noticePlace: "top_right" })]);
+		try {
+			applyAppearance(appearance);
+			await appearanceReady();
+			expect(effectiveMessageLook(settings)).toMatchObject({ style: "card", characterFace: "portrait" });
+			expect(effectiveTextLook(settings.textLook).size).toBe(130);
+			expect(effectiveNoticePlace(settings)).toBe("top_left");
+			wearForStory("theme-story");
+			await appearanceReady();
+			expect(effectiveMessageLook(settings)).toMatchObject({ style: "bubble", characterFace: settings.messageLook.characterFace });
+			expect(effectiveTextLook(settings.textLook).size).toBe(140);
+			expect(effectiveNoticePlace(settings)).toBe("top_left");
+			applyAppearance({ ...appearance, disguised: true });
+			await appearanceReady();
+			expect(effectiveMessageLook(settings)?.style).toBe("theme");
+			expect(effectiveTextLook(settings.textLook).size).toBe(110);
+			expect(effectiveNoticePlace(settings)).toBe(settings.noticePlace);
+			wearForStory(null);
+			applyAppearance(appearance);
+			setOwnThemes([]);
+			await appearanceReady();
+			expect(effectiveMessageLook(settings)?.style).toBe("plain");
+			expect(effectiveTextLook(settings.textLook).size).toBe(110);
+		} finally {
+			wearForStory(null);
+			setOwnThemes([]);
+		}
 	});
 });

@@ -1203,6 +1203,7 @@ export const ko = {
 	"data.lost": "그림 {count}장은 파일이 없어 백업에 넣지 못했습니다. 나머지는 모두 저장했습니다.",
 	"data.filling": "백업 하나에 담을 수 있는 글의 {percent}%를 썼습니다. 512MB를 넘으면 백업할 수 없습니다.",
 	"sync.fine": "확인",
+	"theme.inherit": "앱 기본값 사용",
 	"theme.edit": "테마 편집",
 	"theme.hardToRead": "{ground} 위의 {text}이(가) 잘 읽히지 않습니다.",
 	"theme.group.grounds": "배경",

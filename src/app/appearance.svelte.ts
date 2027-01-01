@@ -2,7 +2,8 @@ import type { AppSettingsV1_Serialize as Settings, MessageLookV1_Serialize as Me
 import { DEFAULT_THEME, THEMES, type Mode } from "$/lib/design/themes";
 import { ensureThemeLoaded, isThemeLoaded } from "$/lib/design/themes/load";
 import { namespacedKey } from "$/lib/storageNamespace";
-import { cssOf, themeOf } from "./themes";
+import { cssOf, themeOf, type ThemeAppearance } from "./themes";
+import { lookFrom, wearLook } from "./side/look";
 import { setDateFormat } from "$/ui/dateFormat.svelte";
 import { setLanguage, t, type TextKey } from "$/i18n/index.svelte";
 
@@ -11,6 +12,7 @@ export interface Dress {
 	name: string;
 	/** Talks look like a messenger. */
 	bubbles?: boolean;
+	appearance?: ThemeAppearance;
 }
 /** Worn in disguise mode until another is picked. */
 export const MESSENGER = "kakao";
@@ -26,7 +28,7 @@ export function dressed(id: string, mode: Mode): string {
 	const light = THEMES.some(x => x.id === id && !(x.modes as readonly Mode[]).includes("dark"));
 	return mode === "dark" && !light ? `${id}-dark` : id;
 }
-export type Appearance = Pick<Settings, "theme" | "themePicture" | "colorMode" | "language"> & Pick<MessageLook, "speech" | "names"> & { messages: MessageStyle; dateFormat?: string };
+export type Appearance = Pick<Settings, "theme" | "themePicture" | "colorMode" | "language"> & Pick<MessageLook, "speech" | "names"> & { messages: MessageStyle; dateFormat?: string; textLook?: Settings["textLook"]; disguised?: boolean };
 
 const KEY = "sandcastle.appearance";
 const DEFAULT_APPEARANCE: Appearance = { theme: DEFAULT_THEME, colorMode: "system", language: "ko", messages: "theme", themePicture: true, speech: "plain", names: "plain" };
@@ -35,8 +37,8 @@ let mode = $state<Mode>("light");
 /** What the brightness setting comes to right now. */
 export const shownMode = () => mode;
 /** What the open story wears. Not kept: the next start is not in a story yet. */
-let story: string | null = null;
-let current: Appearance = { ...DEFAULT_APPEARANCE };
+let story = $state<string | null>(null);
+let current = $state.raw<Appearance>({ ...DEFAULT_APPEARANCE });
 let watchingDark = false;
 
 /** Counts the looks asked for, so a theme that arrives late never covers a later one. */
@@ -45,10 +47,24 @@ let ready: Promise<void> = Promise.resolve();
 /** Settles once the look asked for last is on the page. */
 export const appearanceReady = () => ready;
 
+function activeDress() {
+	const all = [...builtIn, ...own];
+	return all.find(x => x.id === (current.disguised ? null : story)) ?? all.find(x => x.id === wornId(current.theme))!;
+}
+const activeOverride = () => current.disguised ? undefined : activeDress().appearance;
+export function effectiveMessageLook(settings?: Settings | null): MessageLook | undefined {
+	return settings ? { ...settings.messageLook, ...activeOverride()?.message, ...(current.disguised ? { style: "theme" as const, speech: "plain" as const, names: "plain" as const } : {}) } : undefined;
+}
+export function effectiveNoticePlace(settings?: Settings | null) {
+	return settings ? (current.disguised ? settings.noticePlace : own.find(x => x.id === settings.theme)?.appearance?.noticePlace ?? settings.noticePlace) : undefined;
+}
+export function effectiveTextLook(textLook: Settings["textLook"]): Settings["textLook"] {
+	return { ...textLook, size: activeOverride()?.textSize ?? textLook.size };
+}
 function paint() {
 	const isDark = current.colorMode === "dark" || (current.colorMode === "system" && dark().matches);
-	const all = [...builtIn, ...own];
-	const worn = all.find(x => x.id === story) ?? all.find(x => x.id === wornId(current.theme))!;
+	const worn = activeDress();
+	const style = activeOverride()?.message?.style ?? current.messages;
 	const shown = isDark ? "dark" : "light";
 	const turn = ++asked;
 	const put = () => {
@@ -57,7 +73,8 @@ function paint() {
 		mode = shown;
 		root.dataset.theme = dressed(worn.id, shown);
 		root.toggleAttribute("data-bubbles", worn.bubbles === true);
-		root.dataset.messages = current.messages !== "theme" ? current.messages : worn.bubbles ? "bubble" : "plain";
+		root.dataset.messages = style !== "theme" ? style : worn.bubbles ? "bubble" : "plain";
+		if (current.textLook) wearLook(lookFrom(effectiveTextLook(current.textLook)));
 		root.dataset.picture = current.themePicture ? "on" : "off";
 		root.dataset.speech = current.speech;
 		root.dataset.names = current.names;
@@ -77,7 +94,7 @@ export function wearForStory(theme: string | null) {
 	paint();
 }
 export function applyAppearance(next: Appearance) {
-	current = { theme: next.theme, colorMode: next.colorMode, language: next.language, dateFormat: next.dateFormat ?? "", messages: next.messages, themePicture: next.themePicture, speech: next.speech, names: next.names };
+	current = { theme: next.theme, colorMode: next.colorMode, language: next.language, dateFormat: next.dateFormat ?? "", textLook: next.textLook, disguised: next.disguised, messages: next.messages, themePicture: next.themePicture, speech: next.speech, names: next.names };
 	localStorage.setItem(namespacedKey(KEY), JSON.stringify(current));
 	setLanguage(current.language);
 	setDateFormat(current.dateFormat ?? "");
@@ -116,8 +133,8 @@ function wear(items: Dress[], css: string) {
 /** Puts the person's themes into the page, and keeps them for the next start, before the library is there. */
 export function setOwnThemes(items: Pick<Item, "id" | "name" | "dataJson">[]) {
 	const css = cssOf(items);
-	const names = items.map(({ id, name, dataJson }) => ({ id, name, bubbles: themeOf({ dataJson }).bubbles }));
-	localStorage.setItem(namespacedKey(OWN), JSON.stringify({ names, css }));
+	const names = items.map(({ id, name, dataJson }) => { const theme = themeOf({ dataJson }); return { id, name, bubbles: theme.bubbles, appearance: theme.appearance }; });
+	localStorage.setItem(namespacedKey(OWN), JSON.stringify({ items }));
 	wear(names, css);
 }
 function restoreOwnThemes() {
@@ -128,10 +145,12 @@ function restoreOwnThemes() {
 			if (own.length) wear([], "");
 			return;
 		}
-		const { names, css } = JSON.parse(raw);
-		if (Array.isArray(names) && typeof css === "string") wear(names, css);
+		const { items } = JSON.parse(raw);
+		const safe = Array.isArray(items) ? items.filter((item): item is Pick<Item, "id" | "name" | "dataJson"> => item && typeof item.id === "string" && typeof item.name === "string" && typeof item.dataJson === "string") : [];
+		setOwnThemes(safe);
 	} catch {
 		localStorage.removeItem(storageKey);
+		wear([], "");
 	}
 }
 

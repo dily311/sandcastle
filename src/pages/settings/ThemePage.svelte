@@ -2,7 +2,7 @@
 	import { untrack } from "svelte";
 	import type { LibraryItemV1_Serialize as Item } from "$/lib/bindings";
 	import { setOwnThemes, shownMode } from "$/app/appearance.svelte";
-	import { colorGroups, hardToRead, themeOf } from "$/app/themes";
+	import { cleanAppearance, colorGroups, faceShapes, hardToRead, messageStyles, noticePlaces, themeOf, type ThemeAppearance } from "$/app/themes";
 	import { GALLERY } from "$/app/router.svelte";
 	import { useApp } from "$/app/state.svelte";
 	import { t, type TextKey } from "$/i18n/index.svelte";
@@ -11,6 +11,8 @@
 	import Icon from "$/ui/Icon.svelte";
 	import RadioGroup from "$/ui/RadioGroup.svelte";
 	import Switch from "$/ui/Switch.svelte";
+	import Slider from "$/ui/Slider.svelte";
+	import Select from "$/ui/Select.svelte";
 	import TextField from "$/ui/TextField.svelte";
 	import Group from "./Group.svelte";
 	import Row from "./Row.svelte";
@@ -22,7 +24,16 @@
 	let name = $state(untrack(() => item.name));
 	let theme = $state(untrack(() => themeOf(item)));
 	let mode = $state<"light" | "dark">(untrack(shownMode));
-	const written = $derived(JSON.stringify(theme));
+	const written = $derived(JSON.stringify({ ...theme, appearance: cleanAppearance(theme.appearance) }));
+	const inherit = "inherit" as const;
+	const faces = ["characterFace", "personaFace"] as const;
+	const inherited = () => ({ value: inherit, label: t("theme.inherit") });
+	function changeMessage<K extends keyof NonNullable<ThemeAppearance["message"]>>(key: K, value: NonNullable<ThemeAppearance["message"]>[K] | "inherit") {
+		theme.appearance = cleanAppearance({ ...theme.appearance, message: { ...theme.appearance?.message, [key]: value } });
+	}
+	function changeAppearance(patch: Partial<ThemeAppearance>) {
+		theme.appearance = cleanAppearance({ ...theme.appearance, ...patch });
+	}
 	const problems = $derived(hardToRead(theme[mode]));
 	const worn = $derived(app.settings?.theme === item.id);
 	const label = (color: string) => (color.endsWith("-soft") && color !== "accent-soft" ? t("theme.soft", { color: t(`theme.${color.slice(0, -5)}` as TextKey) }) : t(`theme.${color}` as TextKey));
@@ -51,11 +62,19 @@
 	<TextField label={t("providers.name")} bind:value={name} />
 	<section class="preview" aria-label={t("theme.preview")}>
 		<div class="head"><h3>{t("theme.preview")}</h3><RadioGroup label={t("theme.previewMode")} value={mode} options={(["light", "dark"] as const).map(value => ({ value, label: t(`settings.mode.${value}`), icon: value }))} onchange={value => (mode = value)} /></div>
-		<ThemePreview theme={item.id} {mode} bubbles={theme.bubbles} />
+		<ThemePreview theme={item.id} {mode} bubbles={theme.appearance?.message?.style === "bubble" || ((!theme.appearance?.message?.style || theme.appearance.message.style === "theme") && theme.bubbles)} />
 	</section>
 	{#each problems as [text, ground] (text + ground)}<p role="alert">{t("theme.hardToRead", { text: label(text), ground: label(ground) })}</p>{/each}
 	<Group><Row label={t("theme.bubbles")} help={t("theme.bubblesHelp")}><Switch label={t("theme.bubbles")} checked={theme.bubbles} onchange={on => (theme.bubbles = on)} /></Row></Group>
-	{#each Object.entries(colorGroups) as [group, colors] (group)}
+	<Group title={t("messages.title")}>
+	<Row label={t("messages.style")}><Select label={t("messages.style")} value={theme.appearance?.message?.style ?? inherit} options={[inherited(), ...messageStyles.map(value => ({ value, label: t(`messages.style.${value}`) }))]} onchange={value => changeMessage("style", value)} /></Row>
+	{#each faces as face}
+		<Row label={t(`messages.${face}`)}><Select label={t(`messages.${face}`)} value={theme.appearance?.message?.[face] ?? inherit} options={[inherited(), ...faceShapes.map(value => ({ value, label: t(`messages.face.${value}`) }))]} onchange={value => changeMessage(face, value)} /></Row>
+	{/each}
+	<Row label={t("notices.place")}><Select label={t("notices.place")} value={theme.appearance?.noticePlace ?? inherit} options={[inherited(), ...noticePlaces.map(value => ({ value, label: t(`notices.place.${value}`) }))]} onchange={value => changeAppearance({ noticePlace: value === inherit ? undefined : value })} /></Row>
+	<Slider label={t("look.size")} bind:value={() => theme.appearance?.textSize ?? null, value => changeAppearance({ textSize: value ?? undefined })} min={80} max={150} step={5} rest={100} unset={t("theme.inherit")} />
+</Group>
+{#each Object.entries(colorGroups) as [group, colors] (group)}
 		<Group title={t(`theme.group.${group}` as TextKey)}>
 			<div class="colors" role="group" aria-label={t(`theme.group.${group}` as TextKey)}>
 				{#each colors as color (color)}

@@ -1,4 +1,4 @@
-import type { LibraryItemV1_Serialize as Item } from "$/lib/bindings";
+import type { AppSettingsV1_Serialize as Settings, MessageLookV1_Serialize as MessageLook, LibraryItemV1_Serialize as Item } from "$/lib/bindings";
 import { DEFAULT_THEME } from "$/lib/design/themes";
 import { dressed } from "./appearance.svelte";
 
@@ -32,13 +32,40 @@ export interface Theme {
 	dark: Palette;
 	/** Talks look like a messenger. */
 	bubbles: boolean;
+	appearance?: ThemeAppearance;
+}
+export const messageStyles = ["theme", "plain", "card", "bubble", "stage", "script"] as const;
+export const faceShapes = ["circle", "rounded", "portrait", "none"] as const;
+export const noticePlaces = ["top_left", "top", "top_right", "bottom_left", "bottom", "bottom_right"] as const;
+export interface ThemeAppearance {
+	message?: Partial<Pick<MessageLook, "style" | "characterFace" | "personaFace">>;
+	noticePlace?: Settings["noticePlace"];
+	textSize?: number;
+}
+const object = (raw: unknown): Record<string, unknown> => raw && typeof raw === "object" && !Array.isArray(raw) ? raw as Record<string, unknown> : {};
+const valid = <T extends string>(raw: unknown, choices: readonly T[]): T | undefined => choices.find(value => value === raw);
+export function cleanAppearance(raw: unknown): ThemeAppearance | undefined {
+	const input = object(raw);
+	const message = object(input.message);
+	const style = valid(message.style, messageStyles);
+	const characterFace = valid(message.characterFace, faceShapes);
+	const personaFace = valid(message.personaFace, faceShapes);
+	const noticePlace = valid(input.noticePlace, noticePlaces);
+	const textSize = typeof input.textSize === "number" && Number.isInteger(input.textSize) && input.textSize >= 80 && input.textSize <= 150 ? input.textSize : undefined;
+	const out = {
+		...(style || characterFace || personaFace ? { message: { ...(style ? { style } : {}), ...(characterFace ? { characterFace } : {}), ...(personaFace ? { personaFace } : {}) } } : {}),
+		...(noticePlace ? { noticePlace } : {}),
+		...(textSize !== undefined ? { textSize } : {}),
+	};
+	return Object.keys(out).length ? out : undefined;
 }
 const HEX = /^#[0-9a-f]{6}$/i;
 const clean = (raw: unknown): Palette => Object.fromEntries(Object.entries(raw && typeof raw === "object" ? raw : {}).filter(([name, value]) => colorNames.includes(name) && typeof value === "string" && HEX.test(value)));
 export function themeOf(item: Pick<Item, "dataJson">): Theme {
 	try {
-		const { light, dark, bubbles } = JSON.parse(item.dataJson);
-		return { light: clean(light), dark: clean(dark), bubbles: bubbles === true };
+		const { light, dark, bubbles, appearance: raw } = JSON.parse(item.dataJson);
+		const appearance = cleanAppearance(raw);
+		return { light: clean(light), dark: clean(dark), bubbles: bubbles === true, ...(appearance ? { appearance } : {}) };
 	} catch {
 		return { light: {}, dark: {}, bubbles: false };
 	}
@@ -60,7 +87,7 @@ export function themeFrom(text: string): { name: string; theme: Theme } | null {
 	const { name } = JSON.parse(text);
 	return {
 		name: typeof name === "string" ? name.trim().slice(0, 80) : "",
-		theme: { light: { ...paletteOf(DEFAULT_THEME, "light"), ...read.light }, dark: { ...paletteOf(DEFAULT_THEME, "dark"), ...read.dark }, bubbles: read.bubbles },
+		theme: { light: { ...paletteOf(DEFAULT_THEME, "light"), ...read.light }, dark: { ...paletteOf(DEFAULT_THEME, "dark"), ...read.dark }, bubbles: read.bubbles, ...(read.appearance ? { appearance: read.appearance } : {}) },
 	};
 }
 const INK = "#141414";

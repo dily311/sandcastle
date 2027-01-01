@@ -35,7 +35,7 @@ import { createAssistant } from "./side/assistant.svelte";
 import { liveReadingOf } from "$/pages/story/places";
 import { createProviders } from "./providers.svelte";
 import { createRouter } from "./router.svelte";
-import { lookFrom, wearLook } from "./side/look";
+
 import { createSpeech } from "./speech.svelte";
 import { createMusic } from "./music.svelte";
 import type { Theme } from "./themes";
@@ -292,8 +292,7 @@ export function createApp(transport: TaskTransport) {
 	function dress() {
 		if (!settings) return;
 		const disguised = notify?.disguiseMode;
-		applyAppearance({ ...settings, theme: disguised ? settings.disguiseTheme : settings.theme, messages: disguised ? "theme" : settings.messageLook.style, speech: disguised ? "plain" : settings.messageLook.speech, names: disguised ? "plain" : settings.messageLook.names });
-		wearLook(lookFrom(settings.textLook));
+		applyAppearance({ ...settings, disguised: !!disguised, theme: disguised ? settings.disguiseTheme : settings.theme, messages: disguised ? "theme" : settings.messageLook.style, speech: disguised ? "plain" : settings.messageLook.speech, names: disguised ? "plain" : settings.messageLook.names });
 	}
 	/** In the order the person gave them, then as they were added. */
 	function castOf(id: string): string[] {
