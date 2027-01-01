@@ -76,6 +76,7 @@ export const linkCommandTable = {
 	scheduleListEventsV1: { cmd: "schedule_list_events_v1", args: ["storyId", "includeTerminal"], policy: "chat" },
 	scheduleCancelEventV1: { cmd: "schedule_cancel_event_v1", args: ["eventId"], policy: "chat" },
 	syncGetStatusV1: { cmd: "sync_get_status_v1", args: [], policy: "chat" },
+	syncPickFolderV1: { cmd: "sync_pick_folder_v1", args: [], policy: "local_on_client" },
 	syncConfigureV1: { cmd: "sync_configure_v1", args: ["input"], policy: "host_only" },
 	syncStartV1: { cmd: "sync_start_v1", args: ["input"], policy: "host_only" },
 	syncListConflictsV1: { cmd: "sync_list_conflicts_v1", args: ["input"], policy: "manage" },

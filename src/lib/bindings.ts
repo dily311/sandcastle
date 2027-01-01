@@ -86,6 +86,8 @@ export const commands = {
 	scheduleListEventsV1: (storyId: string, includeTerminal: boolean, options?: InvokeOptions) => __TAURI_INVOKE<ScheduledEventV1_Serialize[]>("schedule_list_events_v1", { storyId, includeTerminal }, options),
 	scheduleCancelEventV1: (eventId: string, options?: InvokeOptions) => __TAURI_INVOKE<ScheduledEventV1_Serialize>("schedule_cancel_event_v1", { eventId }, options),
 	syncGetStatusV1: (options?: InvokeOptions) => __TAURI_INVOKE<SyncStatusV1_Serialize>("sync_get_status_v1", undefined, options),
+	/**  Select a local filesystem directory without modifying sync or music state. */
+	syncPickFolderV1: (options?: InvokeOptions) => __TAURI_INVOKE<string | null>("sync_pick_folder_v1", undefined, options),
 	syncConfigureV1: (input: SyncConfigureInputV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<SyncStatusV1_Serialize>("sync_configure_v1", { input }, options),
 	syncStartV1: (input: SyncStartInputV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<TaskRecordV1_Serialize>("sync_start_v1", { input }, options),
 	syncListConflictsV1: (input: SyncListConflictsInputV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<SyncMergeRecordV1_Serialize[]>("sync_list_conflicts_v1", { input }, options),
