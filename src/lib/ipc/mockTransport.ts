@@ -17,6 +17,7 @@ import { createPhase2MockHandlers, phase2Fixtures } from "./phase2Mock";
 import { createPhase3MockHandlers, phase3Fixtures } from "./phase3Mock";
 import { createPhase4MockHandlers, phase4Fixtures } from "./phase4Mock";
 import { canonicalPairChannel, createPhase5MockHandlers, phase5Fixtures } from "./phase5Mock";
+import { createMusicWidgetMock } from "./musicWidgetMock";
 import { createShimejiMock } from "./shimejiMock";
 import { createNotifyMockHandlers } from "./notifyMock";
 import { createActionMockHandlers } from "./actionMock";
@@ -417,6 +418,7 @@ export function createMockTransport(initial: MockFixtures = {}) {
 		...phase6Handlers,
 		...notifyHandlers,
 		...createShimejiMock(),
+		...createMusicWidgetMock(),
 		...createExtrasMockHandlers(requireStoryReady),
 		...createHostMockHandlers(() => mock),
 		...createGameMockHandlers(() => mock, phase1State.setEventMeta),

@@ -5,7 +5,8 @@ use tauri::{AppHandle, State};
 
 pub(crate) fn allowed(label: &str, command: &str) -> bool {
     match label {
-        "main" => command != "shimeji_widget_action_v1",
+        "main" => !matches!(command, "shimeji_widget_action_v1" | "music_widget_poll_v1" | "music_widget_action_v1"),
+        "music-widget" => matches!(command, "music_widget_poll_v1" | "music_widget_action_v1"),
         "shimeji-widget" => matches!(command, "shimeji_widget_state_v1" | "shimeji_widget_asset_v1" | "shimeji_widget_action_v1"),
         _ => false,
     }
@@ -150,5 +151,17 @@ mod tests {
         }
         assert!(!allowed("shimeji-widget", "blob_get_v1"));
         assert!(!allowed("main", "shimeji_widget_action_v1"));
+        for name in link_core::policy::COMMANDS {
+            assert_eq!(
+                allowed("music-widget", name),
+                matches!(*name, "music_widget_poll_v1" | "music_widget_action_v1")
+            );
+            if name.starts_with("music_widget_") {
+                assert_eq!(
+                    serde_json::to_string(&link_core::policy::classify_command(name).unwrap()).unwrap(),
+                    "\"host_only\""
+                );
+            }
+        }
     }
 }

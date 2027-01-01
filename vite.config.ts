@@ -10,7 +10,7 @@ export default defineConfig({
 	plugins: [svelte(), svelteTesting()],
 	build: {
 		cssCodeSplit: true,
-		rolldownOptions: { input: { main: "index.html", shimeji: "shimeji.html" } },
+		rolldownOptions: { input: { main: "index.html", shimeji: "shimeji.html", musicWidget: "music-widget.html" } },
 	},
 	test: {
 		environment: "jsdom",

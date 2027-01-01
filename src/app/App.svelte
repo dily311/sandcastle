@@ -2,6 +2,7 @@
 	import { installAndroidBridge } from "./androidBridge";
 	import { ask } from "$/ui/asking.svelte";
 	import { platformOf } from "./music";
+	import { connectMusicWidget, guardMusicWidget } from "./musicWidgetHost.svelte";
 	import { onMount, untrack } from "svelte";
 	import type { TaskTransport } from "$/lib/ipc/transport";
 	import { t } from "$/i18n/index.svelte";
@@ -47,6 +48,8 @@
 		if (room.storyId && room.channel && app.story(room.storyId)) openTarget(room.storyId, room.channel);
 	}
 	onMount(watchBurst);
+	onMount(() => connectMusicWidget(app));
+	$effect(() => guardMusicWidget(app));
 	onMount(() => {
 		registerAmbiguousResyncHandler(() => app.resyncRemote());
 		void app.tasks.start();

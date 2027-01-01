@@ -13,6 +13,7 @@
 	import Select from "$/ui/Select.svelte";
 	import { DEFAULT_MUSIC, formatDuration, ORDERS, platformOf } from "./music";
 	import { creditsOf, itemOf } from "./music.svelte";
+	import { musicWidgetAvailable, musicWidgetOpen, toggleMusicWidget } from "./musicWidgetHost.svelte";
 	import { useApp } from "./state.svelte";
 	import { holdYoutube } from "./youtubePlace.svelte";
 
@@ -193,6 +194,7 @@
 		</div>
 	{/if}
 
+	{#if musicWidgetAvailable(app)}<Button onclick={() => toggleMusicWidget(app)}>{t(musicWidgetOpen() ? "music.widgetClose" : "music.widgetOpen")}</Button>{/if}
 	<div class="controls">
 		<IconButton icon="playlist" label={t("music.queue")} aria-expanded={listed} aria-haspopup={small ? "dialog" : undefined} onclick={toggleList} />
 		<IconButton icon="shuffle" label={t("music.shuffle")} aria-pressed={music.shuffle} onclick={() => (music.shuffle = !music.shuffle)} />

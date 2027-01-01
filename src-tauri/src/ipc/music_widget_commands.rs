@@ -1,0 +1,258 @@
+//! The detached music view is a small, in-memory mailbox, never a second player.
+use super::{contract::IpcErrorV1, phase1_commands::error};
+use crate::AppState;
+use serde::{Deserialize, Serialize};
+use specta::Type;
+use std::{
+    sync::Mutex,
+    time::{Duration, Instant},
+};
+use tauri::{AppHandle, Manager, State};
+
+const LABEL: &str = "music-widget";
+const TTL: Duration = Duration::from_secs(3);
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, Type)]
+#[serde(rename_all = "snake_case")]
+pub enum MusicWidgetStatusV1 {
+    Idle,
+    Playing,
+    Paused,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct MusicWidgetSnapshotV1 {
+    pub epoch: String,
+    pub title: String,
+    pub artist: String,
+    pub status: MusicWidgetStatusV1,
+    pub position: f64,
+    pub duration: f64,
+    pub can_play: bool,
+    pub can_pause: bool,
+    pub can_skip: bool,
+    pub can_seek: bool,
+}
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, Type)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum MusicWidgetActionV1 {
+    Play,
+    Pause,
+    Previous,
+    Next,
+    Seek { seconds: f64 },
+    Close,
+}
+#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct MusicWidgetRequestV1 {
+    pub epoch: String,
+    pub action: MusicWidgetActionV1,
+}
+#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct MusicWidgetExchangeV1 {
+    pub open: bool,
+    pub request: Option<MusicWidgetRequestV1>,
+}
+
+fn bounded(n: f64) -> f64 {
+    if n.is_finite() {
+        n.clamp(0., 86400.)
+    } else {
+        0.
+    }
+}
+fn text(s: &str) -> String {
+    s.chars()
+        .filter(|c| !c.is_control() && !matches!(*c, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}'))
+        .take(120)
+        .collect()
+}
+impl MusicWidgetSnapshotV1 {
+    fn sanitize(mut self) -> Option<Self> {
+        if self.epoch.is_empty() || self.epoch.len() > 20 || !self.epoch.bytes().all(|c| c.is_ascii_digit()) {
+            return None;
+        }
+        self.title = text(&self.title);
+        self.artist = text(&self.artist);
+        self.duration = bounded(self.duration);
+        self.position = bounded(self.position).min(self.duration);
+        Some(self)
+    }
+    fn allows(&self, action: MusicWidgetActionV1) -> bool {
+        match action {
+            MusicWidgetActionV1::Play => self.can_play,
+            MusicWidgetActionV1::Pause => self.can_pause,
+            MusicWidgetActionV1::Previous | MusicWidgetActionV1::Next => self.can_skip,
+            MusicWidgetActionV1::Seek { seconds } => self.can_seek && seconds.is_finite() && seconds >= 0. && seconds <= self.duration,
+            MusicWidgetActionV1::Close => true,
+        }
+    }
+}
+#[derive(Default)]
+struct Mailbox {
+    latest: Option<(Instant, MusicWidgetSnapshotV1)>,
+    request: Option<MusicWidgetRequestV1>,
+}
+impl Mailbox {
+    fn fresh(&self, now: Instant) -> Option<&MusicWidgetSnapshotV1> {
+        self.latest
+            .as_ref()
+            .filter(|(at, _)| now.saturating_duration_since(*at) < TTL)
+            .map(|(_, view)| view)
+    }
+    fn accept(&mut self, request: MusicWidgetRequestV1, now: Instant) -> bool {
+        if self.request.is_some() || !self.fresh(now).is_some_and(|view| view.epoch == request.epoch && view.allows(request.action)) {
+            return false;
+        }
+        self.request = Some(request);
+        true
+    }
+    fn exchange(&mut self, snapshot: MusicWidgetSnapshotV1, now: Instant) -> Option<MusicWidgetRequestV1> {
+        let recent = self.fresh(now).is_some();
+        self.latest = snapshot.sanitize().map(|view| (now, view));
+        self.request
+            .take()
+            .filter(|request| recent && self.fresh(now).is_some_and(|view| view.epoch == request.epoch && view.allows(request.action)))
+    }
+}
+#[derive(Default)]
+pub(crate) struct MusicWidgetMailbox(Mutex<Mailbox>);
+fn clear(app: &AppHandle) {
+    if let Some(mailbox) = app.try_state::<MusicWidgetMailbox>() {
+        *mailbox.0.lock().unwrap_or_else(|err| err.into_inner()) = Mailbox::default();
+    }
+}
+pub(crate) fn destroy(app: &AppHandle) {
+    clear(app);
+    if let Some(window) = app.get_webview_window(LABEL) {
+        let _ = window.destroy();
+    }
+}
+#[tauri::command]
+#[specta::specta]
+pub async fn music_widget_set_open_v1(app: AppHandle, state: State<'_, AppState>, open: bool) -> Result<bool, IpcErrorV1> {
+    #[cfg(windows)]
+    {
+        if !open {
+            destroy(&app);
+            return Ok(false);
+        }
+        super::phase1_commands::ready(&state)?;
+        if state.lifecycle.is_draining_or_authorized() {
+            return Ok(false);
+        }
+        if let Some(window) = app.get_webview_window(LABEL) {
+            window.show().map_err(|_| error("MUSIC_WIDGET_WINDOW"))?;
+            window.set_focus().map_err(|_| error("MUSIC_WIDGET_WINDOW"))?;
+            return Ok(true);
+        }
+        clear(&app);
+        tauri::WebviewWindowBuilder::new(&app, LABEL, tauri::WebviewUrl::App("music-widget.html".into()))
+            .title("Sandcastle Music")
+            .inner_size(320., 156.)
+            .resizable(false)
+            .incognito(true)
+            .disable_drag_drop_handler()
+            .on_navigation(|url| {
+                url.path() == "/music-widget.html"
+                    && ((url.scheme() == "http" && url.host_str() == Some("tauri.localhost") && url.port().is_none())
+                        || (url.scheme() == "tauri" && url.host_str() == Some("localhost") && url.port().is_none())
+                        || (cfg!(debug_assertions) && url.scheme() == "http" && url.host_str() == Some("localhost") && url.port() == Some(1420)))
+            })
+            .on_new_window(|_, _| tauri::webview::NewWindowResponse::Deny)
+            .build()
+            .map_err(|_| error("MUSIC_WIDGET_WINDOW"))?;
+        Ok(true)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (app, state, open);
+        Err(error("MUSIC_WIDGET_UNSUPPORTED"))
+    }
+}
+#[tauri::command]
+#[specta::specta]
+pub async fn music_widget_exchange_v1(app: AppHandle, snapshot: MusicWidgetSnapshotV1) -> Result<MusicWidgetExchangeV1, IpcErrorV1> {
+    if app.get_webview_window(LABEL).is_none() {
+        clear(&app);
+        return Ok(MusicWidgetExchangeV1 { open: false, request: None });
+    }
+    let mailbox = app.try_state::<MusicWidgetMailbox>().ok_or_else(|| error("MUSIC_WIDGET_UNSUPPORTED"))?;
+    let request = mailbox.0.lock().unwrap_or_else(|err| err.into_inner()).exchange(snapshot, Instant::now());
+    Ok(MusicWidgetExchangeV1 { open: true, request })
+}
+#[tauri::command]
+#[specta::specta]
+pub async fn music_widget_poll_v1(app: AppHandle) -> Result<Option<MusicWidgetSnapshotV1>, IpcErrorV1> {
+    let mailbox = app.try_state::<MusicWidgetMailbox>().ok_or_else(|| error("MUSIC_WIDGET_UNSUPPORTED"))?;
+    let view = mailbox.0.lock().unwrap_or_else(|err| err.into_inner()).fresh(Instant::now()).cloned();
+    Ok(view)
+}
+#[tauri::command]
+#[specta::specta]
+pub async fn music_widget_action_v1(app: AppHandle, request: MusicWidgetRequestV1) -> Result<bool, IpcErrorV1> {
+    if matches!(request.action, MusicWidgetActionV1::Close) {
+        destroy(&app);
+        return Ok(true);
+    }
+    let mailbox = app.try_state::<MusicWidgetMailbox>().ok_or_else(|| error("MUSIC_WIDGET_UNSUPPORTED"))?;
+    let accepted = mailbox.0.lock().unwrap_or_else(|err| err.into_inner()).accept(request, Instant::now());
+    Ok(accepted)
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn view() -> MusicWidgetSnapshotV1 {
+        MusicWidgetSnapshotV1 {
+            epoch: "42".into(),
+            title: "synthetic".into(),
+            artist: String::new(),
+            status: MusicWidgetStatusV1::Paused,
+            position: 0.,
+            duration: 45.,
+            can_play: true,
+            can_pause: false,
+            can_skip: false,
+            can_seek: true,
+        }
+    }
+    fn request(epoch: &str, action: MusicWidgetActionV1) -> MusicWidgetRequestV1 {
+        MusicWidgetRequestV1 { epoch: epoch.into(), action }
+    }
+    #[test]
+    fn mailbox_rejects_stale_unbounded_and_duplicate_actions() {
+        let mut m = Mailbox::default();
+        let now = Instant::now();
+        assert!(m.exchange(view(), now).is_none());
+        assert!(!m.accept(request("43", MusicWidgetActionV1::Play), now));
+        assert!(!m.accept(request("42", MusicWidgetActionV1::Seek { seconds: 46. }), now));
+        assert!(m.accept(request("42", MusicWidgetActionV1::Play), now));
+        assert!(!m.accept(request("42", MusicWidgetActionV1::Play), now));
+        assert!(m.exchange(view(), now + TTL).is_none());
+        assert!(m.fresh(now + TTL + TTL).is_none());
+    }
+
+    #[test]
+    fn mailbox_hands_off_one_valid_request_and_keeps_metadata_bounded() {
+        let mut m = Mailbox::default();
+        let now = Instant::now();
+        let mut snapshot = view();
+        snapshot.title = format!("{}\n", "x".repeat(200));
+        snapshot.position = 100.;
+        snapshot.artist = "\u{202e}plain".into();
+        assert!(m.exchange(snapshot, now).is_none());
+        let published = m.fresh(now).unwrap();
+        assert_eq!(published.title.len(), 120);
+        assert_eq!(published.position, published.duration);
+        assert_eq!(published.artist, "plain");
+        assert!(m.accept(request("42", MusicWidgetActionV1::Play), now));
+        assert!(matches!(m.exchange(view(), now).unwrap().action, MusicWidgetActionV1::Play));
+        assert!(m.exchange(view(), now).is_none());
+        let mut invalid = view();
+        invalid.epoch = "invalid".into();
+        assert!(m.exchange(invalid, now).is_none());
+        assert!(m.fresh(now).is_none());
+    }
+}

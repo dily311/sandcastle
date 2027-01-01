@@ -158,6 +158,7 @@ pub(crate) fn trigger_nonblocking_shutdown(app: &tauri::AppHandle, reason: &'sta
         .lifecycle
         .logger
         .info("lifecycle", format!("Shutdown requested ({reason}) from {prior_state:?}"));
+    ipc::music_widget_commands::destroy(app);
     let ctrl = state.lifecycle.clone();
     let handle = app.clone();
     tauri::async_runtime::spawn(async move {
@@ -219,6 +220,8 @@ pub fn run() {
     });
     let builder = builder.setup(move |app| {
         specta.mount_events(app);
+        #[cfg(windows)]
+        app.manage(ipc::music_widget_commands::MusicWidgetMailbox::default());
         #[cfg(windows)]
         app.manage(shimeji::Service::default());
         // Never return Err for recoverable initialization failures: Tauri 2.13 panics on setup Err.
