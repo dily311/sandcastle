@@ -38,8 +38,128 @@ pub struct MusicWidgetSnapshotV1 {
     pub art: Option<String>,
     pub theme: String,
     pub language: String,
+    pub panel: Option<MusicWidgetPanelV1>,
 }
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, Type)]
+#[serde(rename_all = "snake_case")]
+pub enum MusicWidgetRepeatV1 {
+    Off,
+    All,
+    One,
+}
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, Type)]
+#[serde(rename_all = "snake_case")]
+pub enum MusicWidgetOrderV1 {
+    None,
+    Title,
+    Artist,
+    Added,
+}
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, Type)]
+#[serde(rename_all = "snake_case")]
+pub enum MusicWidgetSongOperationV1 {
+    NewPlaylist,
+    ArtReplace,
+    ArtPlace,
+    ArtReset,
+}
+#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct MusicWidgetSongContextV1 {
+    pub memberships: Vec<u32>,
+    pub reset_art: bool,
+}
+#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct MusicWidgetRowV1 {
+    pub title: String,
+    pub credits: String,
+    pub selected: bool,
+    pub can_play: bool,
+    pub context: Option<MusicWidgetSongContextV1>,
+}
+#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct MusicWidgetPanelV1 {
+    pub revision: String,
+    pub listed: bool,
+    pub shuffle: bool,
+    pub repeat: MusicWidgetRepeatV1,
+    pub volume: u8,
+    pub muted: bool,
+    pub order: MusicWidgetOrderV1,
+    pub manual_active: bool,
+    pub rows: Vec<MusicWidgetRowV1>,
+    pub choices: Vec<String>,
+    pub chosen: Option<u32>,
+    pub playlists: Vec<String>,
+    pub current: Option<MusicWidgetSongContextV1>,
+}
+const MAX_ROWS: usize = 250;
+const MAX_LISTS: usize = 64;
+impl MusicWidgetPanelV1 {
+    fn sanitize(mut self) -> Option<Self> {
+        if self.revision.is_empty() || self.revision.len() > 20 || !self.revision.bytes().all(|c| c.is_ascii_digit()) {
+            return None;
+        }
+        self.rows.truncate(MAX_ROWS);
+        self.choices.truncate(MAX_LISTS + 3);
+        self.playlists.truncate(MAX_LISTS);
+        self.choices.iter_mut().for_each(|s| *s = text(s));
+        self.playlists.iter_mut().for_each(|s| *s = text(s));
+        self.chosen = self.chosen.filter(|i| (*i as usize) < self.choices.len());
+        self.volume = self.volume.min(100);
+        let count = self.playlists.len();
+        let sanitize_context = |context: &mut Option<MusicWidgetSongContextV1>| {
+            if let Some(context) = context {
+                context.memberships.truncate(MAX_LISTS);
+                context.memberships.retain(|i| (*i as usize) < count);
+            }
+        };
+        self.rows.iter_mut().for_each(|row| {
+            row.title = text(&row.title);
+            row.credits = text(&row.credits);
+            sanitize_context(&mut row.context);
+        });
+        sanitize_context(&mut self.current);
+        Some(self)
+    }
+    fn context(&self, row: i32) -> Option<&MusicWidgetSongContextV1> {
+        if row == -1 {
+            self.current.as_ref()
+        } else {
+            usize::try_from(row).ok().and_then(|i| self.rows.get(i)).and_then(|row| row.context.as_ref())
+        }
+    }
+    fn allows(&self, action: &MusicWidgetActionV1) -> bool {
+        match action {
+            MusicWidgetActionV1::SetVolume { volume } => *volume <= 100,
+            MusicWidgetActionV1::SetMuted { .. }
+            | MusicWidgetActionV1::SetShuffle { .. }
+            | MusicWidgetActionV1::SetRepeat { .. }
+            | MusicWidgetActionV1::SetOrder { .. }
+            | MusicWidgetActionV1::SetListed { .. }
+            | MusicWidgetActionV1::AddFiles
+            | MusicWidgetActionV1::Manage => true,
+            MusicWidgetActionV1::Stop => self.manual_active,
+            MusicWidgetActionV1::ChooseQueue { revision, index } => revision == &self.revision && (*index as usize) < self.choices.len(),
+            MusicWidgetActionV1::PlayRow { revision, index } => revision == &self.revision && self.rows.get(*index as usize).is_some_and(|row| row.can_play),
+            MusicWidgetActionV1::AddToPlaylist { revision, row, playlist } => {
+                revision == &self.revision
+                    && (*playlist as usize) < self.playlists.len()
+                    && self.context(*row).is_some_and(|context| !context.memberships.contains(playlist))
+            }
+            MusicWidgetActionV1::SongContext { revision, row, operation } => {
+                revision == &self.revision
+                    && self
+                        .context(*row)
+                        .is_some_and(|context| !matches!(operation, MusicWidgetSongOperationV1::ArtReset) || context.reset_art)
+            }
+            _ => false,
+        }
+    }
+}
+#[derive(Debug, Clone, Serialize, Deserialize, Type)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum MusicWidgetActionV1 {
     Play,
@@ -50,6 +170,46 @@ pub enum MusicWidgetActionV1 {
         seconds: f64,
     },
     Close,
+    Drag,
+    SetVolume {
+        volume: u8,
+    },
+    SetMuted {
+        muted: bool,
+    },
+    SetShuffle {
+        enabled: bool,
+    },
+    SetRepeat {
+        repeat: MusicWidgetRepeatV1,
+    },
+    SetOrder {
+        order: MusicWidgetOrderV1,
+    },
+    SetListed {
+        enabled: bool,
+    },
+    Stop,
+    AddFiles,
+    Manage,
+    ChooseQueue {
+        revision: String,
+        index: u32,
+    },
+    PlayRow {
+        revision: String,
+        index: u32,
+    },
+    AddToPlaylist {
+        revision: String,
+        row: i32,
+        playlist: u32,
+    },
+    SongContext {
+        revision: String,
+        row: i32,
+        operation: MusicWidgetSongOperationV1,
+    },
     /// A window-local operation, never forwarded to the main player.
     SetAlwaysOnTop {
         enabled: bool,
@@ -112,16 +272,18 @@ impl MusicWidgetSnapshotV1 {
         self.art = self.art.filter(|s| valid_art(s));
         self.theme = widget_theme(&self.theme).into();
         self.language = if self.language == "en" { "en" } else { "ko" }.into();
+        self.panel = self.panel.and_then(MusicWidgetPanelV1::sanitize);
         Some(self)
     }
-    fn allows(&self, action: MusicWidgetActionV1) -> bool {
+    fn allows(&self, action: &MusicWidgetActionV1) -> bool {
         match action {
             MusicWidgetActionV1::Play => self.can_play,
             MusicWidgetActionV1::Pause => self.can_pause,
             MusicWidgetActionV1::Previous | MusicWidgetActionV1::Next => self.can_skip,
-            MusicWidgetActionV1::Seek { seconds } => self.can_seek && seconds.is_finite() && seconds >= 0. && seconds <= self.duration,
+            MusicWidgetActionV1::Seek { seconds } => self.can_seek && seconds.is_finite() && *seconds >= 0. && *seconds <= self.duration,
             MusicWidgetActionV1::Close => true,
-            MusicWidgetActionV1::SetAlwaysOnTop { .. } => false,
+            MusicWidgetActionV1::SetAlwaysOnTop { .. } | MusicWidgetActionV1::Drag => false,
+            _ => self.panel.as_ref().is_some_and(|panel| panel.allows(action)),
         }
     }
 }
@@ -130,6 +292,7 @@ struct Mailbox {
     generation: u64,
     ready: bool,
     shown: bool,
+    listed: bool,
     latest: Option<(Instant, MusicWidgetSnapshotV1)>,
     request: Option<MusicWidgetRequestV1>,
 }
@@ -138,6 +301,7 @@ impl Mailbox {
         self.generation = self.generation.wrapping_add(1);
         self.ready = false;
         self.shown = false;
+        self.listed = false;
         self.request = None;
         self.latest = None;
     }
@@ -162,7 +326,7 @@ impl Mailbox {
             .map(|(_, view)| view)
     }
     fn accept(&mut self, request: MusicWidgetRequestV1, now: Instant) -> bool {
-        if self.request.is_some() || !self.fresh(now).is_some_and(|view| view.epoch == request.epoch && view.allows(request.action)) {
+        if self.request.is_some() || !self.fresh(now).is_some_and(|view| view.epoch == request.epoch && view.allows(&request.action)) {
             return false;
         }
         self.request = Some(request);
@@ -173,7 +337,7 @@ impl Mailbox {
         self.latest = snapshot.sanitize().map(|view| (now, view));
         self.request
             .take()
-            .filter(|request| recent && self.fresh(now).is_some_and(|view| view.epoch == request.epoch && view.allows(request.action)))
+            .filter(|request| recent && self.fresh(now).is_some_and(|view| view.epoch == request.epoch && view.allows(&request.action)))
     }
 }
 #[derive(Default)]
@@ -230,6 +394,8 @@ pub async fn music_widget_set_open_v1(
             .title("Sandcastle Music")
             .inner_size(320., 500.)
             .resizable(false)
+            .decorations(false)
+            .transparent(true)
             .visible(false)
             .always_on_top(pinned)
             .incognito(true)
@@ -263,6 +429,34 @@ pub async fn music_widget_set_open_v1(
         Err(error("MUSIC_WIDGET_UNSUPPORTED"))
     }
 }
+#[cfg(windows)]
+fn resize_widget(window: &tauri::WebviewWindow, listed: bool) -> tauri::Result<()> {
+    let scale = window.scale_factor()?;
+    let width = if listed { 640. } else { 320. };
+    let width = (width * scale).round() as u32;
+    let height = (500. * scale).round() as u32;
+    if let Some(monitor) = window.current_monitor()? {
+        let area = monitor.work_area();
+        let width = width.min(area.size.width).max(1);
+        let height = height.min(area.size.height).max(1);
+        let old = window.outer_position()?;
+        let old_size = window.inner_size()?;
+        // The visible player stays where it was; its queue opens to the left.
+        let x = (i64::from(old.x) + i64::from(old_size.width) - i64::from(width)).clamp(
+            i64::from(area.position.x),
+            i64::from(area.position.x) + i64::from(area.size.width.saturating_sub(width)),
+        );
+        let y = i64::from(old.y).clamp(
+            i64::from(area.position.y),
+            i64::from(area.position.y) + i64::from(area.size.height.saturating_sub(height)),
+        );
+        window.set_size(tauri::PhysicalSize::new(width, height))?;
+        window.set_position(tauri::PhysicalPosition::new(x as i32, y as i32))?;
+    } else {
+        window.set_size(tauri::PhysicalSize::new(width, height))?;
+    }
+    Ok(())
+}
 #[tauri::command]
 #[specta::specta]
 pub async fn music_widget_exchange_v1(app: AppHandle, snapshot: MusicWidgetSnapshotV1) -> Result<MusicWidgetExchangeV1, IpcErrorV1> {
@@ -276,6 +470,22 @@ pub async fn music_widget_exchange_v1(app: AppHandle, snapshot: MusicWidgetSnaps
         return Ok(MusicWidgetExchangeV1 { open: false, request: None });
     }
     let request = state.exchange(snapshot, Instant::now());
+    #[cfg(windows)]
+    {
+        let listed = state
+            .fresh(Instant::now())
+            .and_then(|view| view.panel.as_ref())
+            .is_some_and(|panel| panel.listed);
+        if state.listed != listed {
+            if resize_widget(&window, listed).is_err() {
+                state.close();
+                drop(state);
+                let _ = window.destroy();
+                return Err(error("MUSIC_WIDGET_WINDOW"));
+            }
+            state.listed = listed;
+        }
+    }
     if !state.shown {
         if window.show().is_err() || window.set_focus().is_err() {
             state.close();
@@ -300,17 +510,31 @@ pub async fn music_widget_poll_v1(app: AppHandle) -> Result<MusicWidgetViewV1, I
 #[tauri::command]
 #[specta::specta]
 pub async fn music_widget_action_v1(app: AppHandle, request: MusicWidgetRequestV1) -> Result<bool, IpcErrorV1> {
-    if matches!(request.action, MusicWidgetActionV1::Close) {
+    if matches!(&request.action, MusicWidgetActionV1::Close) {
         destroy(&app);
         return Ok(true);
     }
-    if let MusicWidgetActionV1::SetAlwaysOnTop { enabled } = request.action {
+    if matches!(&request.action, MusicWidgetActionV1::Drag) {
+        #[cfg(windows)]
+        {
+            let mailbox = app.try_state::<MusicWidgetMailbox>().ok_or_else(|| error("MUSIC_WIDGET_UNSUPPORTED"))?;
+            if !mailbox.0.lock().unwrap_or_else(|err| err.into_inner()).shown {
+                return Ok(false);
+            }
+            let Some(window) = app.get_webview_window(LABEL) else { return Ok(false) };
+            window.start_dragging().map_err(|_| error("MUSIC_WIDGET_WINDOW"))?;
+            return Ok(true);
+        }
+        #[cfg(not(windows))]
+        return Err(error("MUSIC_WIDGET_UNSUPPORTED"));
+    }
+    if let MusicWidgetActionV1::SetAlwaysOnTop { enabled } = &request.action {
         #[cfg(windows)]
         {
             let mailbox = app.try_state::<MusicWidgetMailbox>().ok_or_else(|| error("MUSIC_WIDGET_UNSUPPORTED"))?;
             let Some(window) = app.get_webview_window(LABEL) else { return Ok(false) };
-            window.set_always_on_top(enabled).map_err(|_| error("MUSIC_WIDGET_WINDOW"))?;
-            mailbox.1.store(enabled, Ordering::Relaxed);
+            window.set_always_on_top(*enabled).map_err(|_| error("MUSIC_WIDGET_WINDOW"))?;
+            mailbox.1.store(*enabled, Ordering::Relaxed);
             return Ok(true);
         }
         #[cfg(not(windows))]
@@ -320,8 +544,30 @@ pub async fn music_widget_action_v1(app: AppHandle, request: MusicWidgetRequestV
         }
     }
     let mailbox = app.try_state::<MusicWidgetMailbox>().ok_or_else(|| error("MUSIC_WIDGET_UNSUPPORTED"))?;
-    let mut state = mailbox.0.lock().unwrap_or_else(|err| err.into_inner());
-    let accepted = state.shown && state.accept(request, Instant::now());
+    let needs_main = matches!(
+        &request.action,
+        MusicWidgetActionV1::AddFiles
+            | MusicWidgetActionV1::Manage
+            | MusicWidgetActionV1::SongContext {
+                operation: MusicWidgetSongOperationV1::NewPlaylist | MusicWidgetSongOperationV1::ArtReplace | MusicWidgetSongOperationV1::ArtPlace,
+                ..
+            }
+    );
+    let accepted = {
+        let mut state = mailbox.0.lock().unwrap_or_else(|err| err.into_inner());
+        state.shown && state.accept(request, Instant::now())
+    };
+    // Only explicitly requested parent dialogs or native file selection bring the parent forward.
+    #[cfg(windows)]
+    if accepted && needs_main {
+        if let Some(main) = app.get_webview_window("main") {
+            let _ = main.unminimize();
+            let _ = main.show();
+            let _ = main.set_focus();
+        }
+    }
+    #[cfg(not(windows))]
+    let _ = needs_main;
     Ok(accepted)
 }
 #[cfg(test)]
@@ -342,11 +588,67 @@ mod tests {
             art: None,
             theme: "butter".into(),
             language: "ko".into(),
+            panel: None,
         }
     }
     fn request(epoch: &str, action: MusicWidgetActionV1) -> MusicWidgetRequestV1 {
         MusicWidgetRequestV1 { epoch: epoch.into(), action }
     }
+    #[test]
+    fn widget_queue_and_context_actions_require_fresh_bounded_indices() {
+        let mut view = view();
+        view.panel = Some(MusicWidgetPanelV1 {
+            revision: "7".into(),
+            listed: true,
+            shuffle: false,
+            repeat: MusicWidgetRepeatV1::Off,
+            volume: 80,
+            muted: false,
+            order: MusicWidgetOrderV1::None,
+            manual_active: true,
+            rows: vec![MusicWidgetRowV1 {
+                title: "synthetic".into(),
+                credits: String::new(),
+                selected: true,
+                can_play: true,
+                context: Some(MusicWidgetSongContextV1 {
+                    memberships: vec![],
+                    reset_art: false,
+                }),
+            }],
+            choices: vec!["Local".into()],
+            chosen: Some(0),
+            playlists: vec!["Playlist".into()],
+            current: None,
+        });
+        let view = view.sanitize().unwrap();
+        assert!(view.allows(&MusicWidgetActionV1::PlayRow {
+            revision: "7".into(),
+            index: 0
+        }));
+        assert!(!view.allows(&MusicWidgetActionV1::PlayRow {
+            revision: "6".into(),
+            index: 0
+        }));
+        assert!(!view.allows(&MusicWidgetActionV1::PlayRow {
+            revision: "7".into(),
+            index: 500
+        }));
+        assert!(!view.allows(&MusicWidgetActionV1::SetVolume { volume: 101 }));
+        assert!(view.allows(&MusicWidgetActionV1::SetVolume { volume: 20 }));
+        assert!(view.allows(&MusicWidgetActionV1::Stop));
+        assert!(view.allows(&MusicWidgetActionV1::AddToPlaylist {
+            revision: "7".into(),
+            row: 0,
+            playlist: 0
+        }));
+        assert!(!view.allows(&MusicWidgetActionV1::SongContext {
+            revision: "7".into(),
+            row: 0,
+            operation: MusicWidgetSongOperationV1::ArtReset
+        }));
+    }
+
     #[test]
     fn opening_seed_is_fresh_before_any_exchange_and_clears_previous_request() {
         let mut m = Mailbox::default();

@@ -8,9 +8,9 @@ it("opens only the local Windows player and stops polling on persona change", as
 	const release = vi.fn();
 	const request = vi.fn(async (_name: string, _options: LockOptions, callback: () => unknown) => { await callback(); release(); });
 	Object.defineProperty(navigator, "locks", { configurable: true, value: { request } });
-	const player = { manualCurrent: { title: "Test track", artist: "", source: { kind: "local" } }, manualQueue: [], manualStatusKind: "paused", manualPlaying: false, currentTime: 0, duration: 30, switchGen: 1, toggleManual: vi.fn(), pictureOf: vi.fn(() => null) };
+	const player = { tracks: [], playlists: [], recent: [], refresh: vi.fn(async () => {}), arranged: (items: unknown[]) => items, manualActive: true, shuffle: false, repeat: "off", manualCurrent: { title: "Test track", artist: "", source: { kind: "local" } }, manualQueue: [], manualStatusKind: "paused", manualPlaying: false, currentTime: 0, duration: 30, switchGen: 1, toggleManual: vi.fn(), pictureOf: vi.fn(() => null) };
 	const commands = { musicWidgetSetOpenV1: vi.fn(async (open: boolean) => open), musicWidgetExchangeV1: vi.fn(async () => ({ open: true, request: { epoch: "1", action: { kind: "play" } } })) };
-	const raw = { frame: { window: true }, transport: { remote: false }, notify: { disguiseMode: false }, persona: { id: "one" }, music: player, commands };
+	const raw = { layout: { player: { listed: false, order: "none" } }, frame: { window: true }, transport: { remote: false }, notify: { disguiseMode: false }, persona: { id: "one" }, music: player, commands };
 	const app = raw as unknown as AppState;
 	const dispose = connectMusicWidget(app);
 	try {
@@ -50,9 +50,9 @@ it("does not exchange or reveal a pending window after the persona changes", asy
 		musicWidgetExchangeV1: vi.fn(async () => ({ open: true, request: null })),
 	};
 	const raw = {
-		frame: { window: true }, transport: { remote: false }, notify: { disguiseMode: false },
+		layout: { player: { listed: false, order: "none" } }, frame: { window: true }, transport: { remote: false }, notify: { disguiseMode: false },
 		persona: { id: "one" }, commands,
-		music: { manualCurrent: { title: "Synthetic", artist: "", source: { kind: "local" } }, manualQueue: [], manualStatusKind: "playing", manualPlaying: true, currentTime: 3, duration: 30, switchGen: 1, pictureOf: () => null },
+		music: { tracks: [], playlists: [], recent: [], refresh: vi.fn(async () => {}), arranged: (items: unknown[]) => items, manualActive: true, shuffle: false, repeat: "off", manualCurrent: { title: "Synthetic", artist: "", source: { kind: "local" } }, manualQueue: [], manualStatusKind: "playing", manualPlaying: true, currentTime: 3, duration: 30, switchGen: 1, pictureOf: () => null },
 	};
 	const app = raw as unknown as AppState;
 	const dispose = connectMusicWidget(app);

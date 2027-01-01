@@ -4,16 +4,14 @@
 	import SongActions from "./SongActions.svelte";
 	import AlbumArt from "$/ui/AlbumArt.svelte";
 	import MusicTitle from "$/ui/MusicTitle.svelte";
-	import MusicTransport from "$/ui/MusicTransport.svelte";
+	import MusicPlayerControls from "$/ui/MusicPlayerControls.svelte";
+	import MusicQueueRow from "$/ui/MusicQueueRow.svelte";
+	import MusicQueueTools from "$/ui/MusicQueueTools.svelte";
 	import MusicSeek from "$/ui/MusicSeek.svelte";
 	import Button from "$/ui/Button.svelte";
 	import Dialog from "$/ui/Dialog.svelte";
 	import Icon from "$/ui/Icon.svelte";
-	import IconButton from "$/ui/IconButton.svelte";
 	import Menu, { type MenuItem } from "$/ui/Menu.svelte";
-	import Range from "$/ui/Range.svelte";
-	import SearchField from "$/ui/SearchField.svelte";
-	import Select from "$/ui/Select.svelte";
 	import { DEFAULT_MUSIC, ORDERS, platformOf } from "./music";
 	import { creditsOf, itemOf } from "./music.svelte";
 	import { musicWidgetMenuItems } from "./musicWidgetHost.svelte";
@@ -33,8 +31,6 @@
 	const playing = $derived(music.manualPlaying);
 	const ytErrors: Record<number, TextKey> = { 2: "music.ytError.2", 5: "music.ytError.5", 100: "music.ytError.100", 101: "music.ytError.101", 150: "music.ytError.101", 153: "music.ytError.153" };
 	const ytError = $derived(music.ytErrorCode !== null && ytErrors[music.ytErrorCode] ? t(ytErrors[music.ytErrorCode]) : t("music.ytError.other"));
-	const repeatNext = { off: "all", all: "one", one: "off" } as const;
-	const repeatLabel = { off: "music.repeatOff", all: "music.repeatAll", one: "music.repeatOne" } as const;
 
 	const setMusic = (patch: Partial<typeof settings>) => app.change({ music: { ...settings, ...patch } });
 
@@ -114,14 +110,6 @@
 		const words = query?.trim().toLocaleLowerCase();
 		return rows.map((item, i) => ({ item, i })).filter(({ item }) => !words || [item.title, item.artist, item.album].some(text => text.toLocaleLowerCase().includes(words)));
 	});
-	/** Only the search ends, not the player. */
-	function endSearch(e: KeyboardEvent) {
-		if (e.key !== "Escape" || e.isComposing) return;
-		e.preventDefault();
-		e.stopPropagation();
-		query = null;
-	}
-	const focus = (element: HTMLElement) => element.querySelector("input")?.focus();
 	/** The song that plays is in the middle of the list when it opens, and never out of sight when another begins. */
 	function follow(list: HTMLElement) {
 		let first = true;
@@ -150,12 +138,11 @@
 {#snippet queue(watched: boolean)}
 		<div class="tools">
 		{#if watched}<div class="video low" {@attach holdYoutube}></div>{/if}
-		<div class="list"><Select label={t("music.queue")} value={chosen} options={choices} onchange={choose} /><IconButton icon="search" label={t("music.queueSearch")} aria-expanded={query !== null} onclick={() => (query = query === null ? "" : null)} /><Menu icon="sort" label={t("music.order")} items={orders} /></div>
-		{#if query !== null}<div class="find" role="presentation" {@attach focus} onkeydown={endSearch}><SearchField label={t("music.queueSearch")} bind:value={query} /></div>{/if}
+		<MusicQueueTools {chosen} {choices} bind:query {orders} onchoose={choose} />
 		</div>
 		<ol {@attach follow}>
 			{#each found as { item, i } (item.key)}
-				<li oncontextmenu={e => onContext(e, music.trackOf(item))}><button type="button" class="sc-press sc-press-inset" aria-current={i === music.manualQueueIndex ? "true" : undefined} onclick={() => play(item)}><AlbumArt of={music.pictureOf(item)} /><span class="words"><span>{item.title}</span>{#if creditsOf(item)}<small>{creditsOf(item)}</small>{/if}</span>{#if i === music.manualQueueIndex}<Icon name="music" small />{/if}</button></li>
+				<MusicQueueRow title={item.title} credits={creditsOf(item)} current={i === music.manualQueueIndex} onplay={() => play(item)} oncontextmenu={e => onContext(e, music.trackOf(item))}>{#snippet art()}<AlbumArt of={music.pictureOf(item)} />{/snippet}</MusicQueueRow>
 			{:else}
 				<li class="none">{t("common.noMatch")}</li>
 			{/each}
@@ -200,19 +187,9 @@
 		</div>
 	{/if}
 
-	<MusicTransport {playing} canPlay={!!current || !!rows.length} canSkip={music.manualQueue.length >= 2} onplay={() => (current ? music.toggleManual() : play(rows[0]))} onprevious={() => music.previousManual()} onnext={() => music.nextManual()}>
-		{#snippet before()}
-			<IconButton icon="playlist" label={t("music.queue")} aria-expanded={listed} aria-haspopup={small ? "dialog" : undefined} onclick={toggleList} />
-			<IconButton icon="shuffle" label={t("music.shuffle")} aria-pressed={music.shuffle} onclick={() => (music.shuffle = !music.shuffle)} />
-		{/snippet}
-		{#snippet after()}
-			<IconButton icon={music.repeat === "one" ? "repeatOne" : "repeat"} label={t(repeatLabel[music.repeat])} aria-pressed={music.repeat !== "off"} onclick={() => (music.repeat = repeatNext[music.repeat])} />
-		<div class="volume">
-			<IconButton icon={settings.muted ? "mute" : "speaker"} label={t(settings.muted ? "music.unmute" : "music.mute")} aria-pressed={settings.muted} onclick={() => setMusic({ muted: !settings.muted })} />
-			<div class="slide"><Range label={t("music.volume")} value={settings.volume} max={100} onchange={volume => setMusic({ volume })} /></div>
-		</div>
-		{/snippet}
-	</MusicTransport>
+	<MusicPlayerControls {playing} canPlay={!!current || !!rows.length} canSkip={music.manualQueue.length >= 2} {listed} sheet={small} shuffle={music.shuffle} repeat={music.repeat} muted={settings.muted} volume={settings.volume}
+		onplay={() => (current ? music.toggleManual() : play(rows[0]))} onprevious={() => music.previousManual()} onnext={() => music.nextManual()}
+		onlist={toggleList} onshuffle={value => (music.shuffle = value)} onrepeat={value => (music.repeat = value)} onmute={muted => setMusic({ muted })} onvolume={volume => setMusic({ volume })} />
 	<MusicSeek {time} {duration} disabled={!current || !duration} onseek={at => music.seek(at)} />
 	</div>
 	</section>
@@ -224,7 +201,7 @@
 	{/if}
 	<SongActions bind:this={actions} />
 	{#if linking}<YoutubeDialog onclose={() => linking = false} />{/if}
-	<Menu bind:this={menu} unseen label={pressed ? t("music.trackMenu", { title: pressed.title }) : t("music.player")} items={[...(pressed && actions ? [actions.playlists(pressed), ...actions.art(pressed)] : []), { label: t("music.add"), icon: "plus", items: adds, separated: !!pressed }, { label: t(layout.player.pinned ? "music.unpinPlayer" : "music.pinPlayer"), separated: !!pressed, run: () => layout.setPlayer({ pinned: !layout.player.pinned }) }, ...musicWidgetMenuItems(app).map(item => ({ ...item, separated: true }))]} />
+	<Menu bind:this={menu} unseen label={pressed ? t("music.trackMenu", { title: pressed.title }) : t("music.player")} items={[...(pressed && actions ? [actions.playlists(pressed), ...actions.art(pressed)] : []), { label: t("music.add"), icon: "plus", items: adds, separated: !!pressed }, ...(music.manualActive ? [{ label: t("music.stopPlayer"), icon: "stop" as const, run: () => void music.stop() }] : []), { label: t(layout.player.pinned ? "music.unpinPlayer" : "music.pinPlayer"), separated: !!pressed, run: () => layout.setPlayer({ pinned: !layout.player.pinned }) }, ...musicWidgetMenuItems(app).map(item => ({ ...item, separated: true }))]} />
 </div>
 
 <style>
@@ -299,50 +276,6 @@
 		color: var(--color-accent-text);
 		font: var(--text-body-medium);
 	}
-	.list > :global(button[aria-expanded="true"]) {
-		--press-selected: transparent;
-		--press-selected-ink: var(--color-text);
-	}
-	.volume {
-		position: relative;
-		display: flex;
-	}
-	/* Comes over the button while the mouse or the focus is there. */
-	.slide {
-		--edge-shadow: var(--shadow-popover);
-		position: absolute;
-		right: 0;
-		bottom: 100%;
-		display: flex;
-		width: var(--width-tile);
-		padding: var(--space-8) var(--space-12);
-		border-radius: var(--radius-control);
-		background-color: var(--color-popover);
-		box-shadow: var(--shadow-popover);
-		opacity: 0;
-		visibility: hidden;
-		transition: opacity var(--motion-hover) var(--ease-in-out);
-	}
-	.volume:is(:hover, :focus-within) .slide {
-		opacity: 1;
-		visibility: visible;
-	}
-	/* A finger does not hover, so there it has a line of its own. */
-	@media (hover: none) {
-		.volume {
-			flex: 1 0 100%;
-			align-items: center;
-			gap: var(--space-8);
-		}
-		.slide {
-			position: static;
-			flex: 1;
-			padding: 0;
-			box-shadow: none;
-			opacity: 1;
-			visibility: visible;
-		}
-	}
 	/* As tall as the player beside it, however long the list is. */
 	.queue {
 		display: flex;
@@ -354,25 +287,9 @@
 		min-height: 100%;
 		padding: var(--space-12);
 	}
-	.list {
-		display: flex;
-		align-items: center;
-		gap: var(--space-2);
-	}
-	.list > :global(div:first-child) {
-		flex: 1;
-		min-width: 0;
-	}
-	.find {
-		display: flex;
-	}
 	.none {
 		padding: var(--space-12) var(--space-8);
 		color: var(--color-text-soft);
-	}
-	.words small {
-		color: var(--color-text-soft);
-		font: var(--text-caption);
 	}
 	ol {
 		position: relative;
@@ -384,22 +301,6 @@
 		scrollbar-width: thin;
 		list-style: none;
 	}
-	ol button {
-		display: flex;
-		align-items: center;
-		gap: var(--space-8);
-		width: 100%;
-		min-height: var(--height-item);
-		padding: 0 var(--space-8);
-		border-radius: var(--radius-control);
-		text-align: left;
-	}
-	ol button[aria-current] {
-		font: var(--text-body-strong);
-	}
-	ol button[aria-current] > :global(.icon) {
-		color: var(--color-accent-text);
-	}
 	.tools {
 		display: flex;
 		flex-direction: column;
@@ -409,17 +310,6 @@
 		display: grid;
 		grid-template-columns: auto minmax(0, 1fr);
 		gap: var(--space-8);
-	}
-	.words {
-		display: flex;
-		flex: 1;
-		flex-direction: column;
-		min-width: 0;
-	}
-	.words > * {
-		overflow: hidden;
-		text-overflow: ellipsis;
-		white-space: nowrap;
 	}
 	:global(:root[data-size="small"]) .player {
 		grid-template-areas: "now";

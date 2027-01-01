@@ -3,6 +3,7 @@
 	import { ask } from "$/ui/asking.svelte";
 	import { platformOf } from "./music";
 	import { connectMusicWidget, guardMusicWidget } from "./musicWidgetHost.svelte";
+	import SongActions from "./SongActions.svelte";
 	import { onMount, untrack } from "svelte";
 	import type { TaskTransport } from "$/lib/ipc/transport";
 	import { t } from "$/i18n/index.svelte";
@@ -48,7 +49,8 @@
 		if (room.storyId && room.channel && app.story(room.storyId)) openTarget(room.storyId, room.channel);
 	}
 	onMount(watchBurst);
-	onMount(() => connectMusicWidget(app));
+	let widgetSongs = $state<SongActions>();
+	onMount(() => connectMusicWidget(app, () => widgetSongs));
 	$effect(() => guardMusicWidget(app));
 	onMount(() => {
 		registerAmbiguousResyncHandler(() => app.resyncRemote());
@@ -119,6 +121,7 @@
 		</EmptyState>
 	</main>
 {:else if ready}
+	<SongActions bind:this={widgetSongs} />
 	<AppShell degraded={phase?.phase === "degraded"} {onDisconnect} />
 {:else}
 	<main data-tauri-drag-region><p role="status">{t("start.waiting")}</p></main>

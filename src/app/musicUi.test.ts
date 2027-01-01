@@ -342,6 +342,35 @@ describe("음악 플레이어", () => {
 		expect(HTMLMediaElement.prototype.play).not.toHaveBeenCalled();
 	});
 
+	it("개인 음악 정지는 버튼이 아니라 컨텍스트 메뉴에 남고 BGM으로 돌아간다", async () => {
+		const transport = createMockTransport();
+		const c = transport.commands;
+		const personal = await c.musicTrackAddLocalV1("C:\\Synthetic\\personal.mp3");
+		const bgm = await c.musicTrackAddLocalV1("C:\\Synthetic\\background.mp3");
+		await c.musicBgmAdoptV1([bgm.id], []);
+		await c.appSettingsSetV1({ music: { ...(await c.appSettingsGetV1()).music, autoplayInStory: true, fadeMs: 0 } });
+		const active = c.storyActiveBgmV1;
+		vi.spyOn(c, "storyActiveBgmV1").mockImplementation(async input => ({ ...(await active(input)), kind: "default", trackId: bgm.id }));
+		await open("#/story/story-root", transport);
+		await screen.findByRole("complementary", { name: "이야기 정보" }, { timeout: 10000 });
+		const music = players[0];
+		await music.refresh();
+		await music.syncStory("story-root", null);
+		await waitFor(() => expect(music.current?.title).toBe("background"));
+		await music.playTrack(personal.id);
+		await waitFor(() => expect(music.manualStatusKind).toBe("playing"));
+		await fireEvent.click(within(await status()).getByRole("button", { name: "음악 플레이어: personal" }));
+		const player = within(await screen.findByRole("dialog", { name: "음악 플레이어: personal" }));
+		expect(player.queryByRole("button", { name: "개인 음악 정지" })).toBeNull();
+		await fireEvent.click(player.getByRole("button", { name: "일시정지" }));
+		await waitFor(() => expect(music.manualStatusKind).toBe("paused"));
+		expect(music.manualActive).toBe(true);
+		expect(music.current?.title).toBe("personal");
+		await fireEvent.contextMenu(player.getByText("personal"));
+		await fireEvent.click(await screen.findByRole("menuitem", { name: "개인 음악 정지" }));
+		await waitFor(() => expect(music.current?.title).toBe("background"));
+		expect(music.manualActive).toBe(false);
+	});
 	it("윗줄에는 음악 컨트롤이 없고, 쉬고 있을 때는 다른 화면에도 하단 바가 없다", async () => {
 		const { mainEl } = await open("#/stories");
 		expect(headerEl().querySelector("[data-music-control]")).toBeNull();

@@ -10,6 +10,7 @@
 	import { pick } from "./files";
 	import { artOf } from "./music.svelte";
 	import { useApp } from "./state.svelte";
+	import type { SongOperation } from "./musicWidgetQueue";
 
 	/** What can be done with a song, for the menus that belong to it. The file of the song stays as it is. */
 	const app = useApp();
@@ -21,6 +22,18 @@
 
 	/** The song a new playlist is to begin with, while its name is asked. */
 	let first = $state<string | null>(null);
+	let widgetGuard: (() => boolean) | null = null;
+	export function cancelWidget() { if (widgetGuard) { first = null; track = null; widgetGuard = null; } }
+	export function runWidget(of: Track, operation: SongOperation, live: () => boolean) {
+		if (!live()) return;
+		cancelWidget();
+		switch (operation) {
+			case "new_playlist": widgetGuard = live; first = of.id; break;
+			case "art_place": widgetGuard = live; [track, look] = [of, of.art ?? WHOLE]; break;
+			case "art_replace": void replace(of, live); break;
+			case "art_reset": void music.setArt(of.id, null); break;
+		}
+	}
 
 	/** The playlists it can be put in, and those it is in already. */
 	export function playlists({ id }: Track): MenuItem {
@@ -36,8 +49,9 @@
 	}
 	async function named(name: string) {
 		const id = first;
-		first = null;
-		if (id) await music.upsertPlaylist(null, name, [id]);
+		const live = !widgetGuard || widgetGuard();
+		first = null; widgetGuard = null;
+		if (id && live) await music.upsertPlaylist(null, name, [id]);
 	}
 	export function art(of: Track): MenuItem[] {
 		return [
@@ -46,13 +60,13 @@
 			...(of.art ? [{ label: t("music.artReset"), icon: "undo" as const, run: () => void music.setArt(of.id, null) }] : []),
 		];
 	}
-	async function replace(of: Track) {
+	async function replace(of: Track, live = () => true) {
 		const [file] = await pick("image/*", false);
-		const blobSha256 = file && (await app.savePicture(file));
-		if (blobSha256) await music.setArt(of.id, { ...WHOLE, blobSha256 });
+		const blobSha256 = file && live() && (await app.savePicture(file));
+		if (blobSha256 && live()) await music.setArt(of.id, { ...WHOLE, blobSha256 });
 	}
 	async function save() {
-		if (track && (await music.setArt(track.id, look))) track = null;
+		if (track && (!widgetGuard || widgetGuard()) && (await music.setArt(track.id, look))) { track = null; widgetGuard = null; }
 	}
 
 	const within = (value: number) => Math.round(Math.min(100, Math.max(0, value)));
@@ -78,13 +92,13 @@
 	}
 </script>
 
-{#if first}<NameDialog title={t("music.newPlaylist")} label={t("music.playlistName")} value="" onsave={named} onclose={() => (first = null)} />{/if}
+{#if first}<NameDialog title={t("music.newPlaylist")} label={t("music.playlistName")} value="" onsave={named} onclose={() => (first = null, widgetGuard = null)} />{/if}
 {#if track}
-	<Dialog title={t("music.artPlaceTitle")} onclose={() => (track = null)}>
+	<Dialog title={t("music.artPlaceTitle")} onclose={() => (track = null, widgetGuard = null)}>
 		<button type="button" class="frame" aria-label={t("music.artMove")} onpointerdown={drag} onkeydown={nudge}><AlbumArt of={{ ...artOf(track), look }} large /></button>
 		<p>{t("music.artHelp")}</p>
 		<div class="size"><span aria-hidden="true">{t("music.artZoom")}</span><Range label={t("music.artZoom")} min={100} max={300} value={look.zoom} oninput={zoom => (look = { ...look, zoom })} onchange={zoom => (look = { ...look, zoom })} /></div>
-		<div class="end"><Button onclick={() => (track = null)}>{t("common.cancel")}</Button><Button look="primary" onclick={save}>{t("common.save")}</Button></div>
+		<div class="end"><Button onclick={() => (track = null, widgetGuard = null)}>{t("common.cancel")}</Button><Button look="primary" onclick={save}>{t("common.save")}</Button></div>
 	</Dialog>
 {/if}
 

@@ -1,13 +1,19 @@
 /** User-selected local metadata only. Artwork is a bounded, rendered JPEG; never share paths, IDs, blob references, URLs or media. */
 import { THEMES } from "$/lib/design/themes";
 import { language } from "$/i18n/index.svelte";
+import type { WidgetPanel, SongOperation } from "./musicWidgetQueue";
+import type { Repeat } from "./music.svelte";
+import type { Order } from "./music";
 
 export interface Snapshot {
 	epoch: string; title: string; artist: string; status: "idle" | "playing" | "paused";
 	position: number; duration: number; canPlay: boolean; canPause: boolean; canSkip: boolean; canSeek: boolean;
-	art: string | null; theme: string; language: string;
+	art: string | null; theme: string; language: string; panel: WidgetPanel | null;
 }
-export type Action = { kind: "play" } | { kind: "pause" } | { kind: "previous" } | { kind: "next" } | { kind: "close" } | { kind: "set_always_on_top"; enabled: boolean } | { kind: "seek"; seconds: number | null };
+export type Action = { kind: "play" } | { kind: "pause" } | { kind: "previous" } | { kind: "next" } | { kind: "close" } | { kind: "drag" } | { kind: "set_always_on_top"; enabled: boolean } | { kind: "seek"; seconds: number | null }
+	| { kind: "set_volume"; volume: number } | { kind: "set_muted"; muted: boolean } | { kind: "set_shuffle"; enabled: boolean } | { kind: "set_repeat"; repeat: Repeat } | { kind: "set_order"; order: Order } | { kind: "set_listed"; enabled: boolean }
+	| { kind: "stop" } | { kind: "add_files" } | { kind: "manage" } | { kind: "choose_queue"; revision: string; index: number } | { kind: "play_row"; revision: string; index: number }
+	| { kind: "add_to_playlist"; revision: string; row: number; playlist: number } | { kind: "song_context"; revision: string; row: number; operation: SongOperation };
 export interface Request { epoch: string; action: Action }
 interface Player {
 	manualCurrent: { title: string; artist: string; album?: string; source: { kind: string } } | null;
@@ -26,7 +32,7 @@ export const widgetArt = (s: string | null) => s && s.length <= WIDGET_ART_MAX &
 export function snapshotOf(player: Player, art: string | null = null): Snapshot {
 	const epoch = String(player.switchGen);
 	const theme = widgetTheme(typeof document === "undefined" ? "" : document.documentElement.dataset.theme);
-	const appearance = { theme, language: language() };
+	const appearance = { theme, language: language(), panel: null };
 	const item = player.manualCurrent;
 	const localQueue = player.manualQueue.length > 0 && player.manualQueue.every(x => x.source.kind === "local");
 	const local = item?.source.kind === "local";

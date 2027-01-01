@@ -1,6 +1,8 @@
 import type { AppState } from "./state.svelte";
 import { handleWidgetAction, snapshotOf } from "./musicWidget";
 import { createWidgetArt } from "./musicWidgetArt";
+import { createWidgetQueue } from "./musicWidgetQueue";
+import type SongActions from "./SongActions.svelte";
 import { platformOf } from "./music";
 import { showError } from "$/ui/notices.svelte";
 import { t } from "$/i18n/index.svelte";
@@ -14,8 +16,8 @@ export const musicWidgetAvailable = (app: AppState) => platformOf() === "windows
 export function musicWidgetMenuItems(app: AppState): MenuItem[] {
 	return musicWidgetAvailable(app) ? [{ label: t(musicWidgetOpen() ? "music.widgetClose" : "music.widgetOpen"), run: () => void toggleMusicWidget(app) }] : [];
 }
-export function connectMusicWidget(app: AppState) {
-	const host = createHost(app);
+export function connectMusicWidget(app: AppState, songs: () => SongActions | undefined = () => undefined) {
+	const host = createHost(app, songs);
 	hosts.set(app, host);
 	return () => { hosts.delete(app); void host.close(); };
 }
@@ -26,9 +28,19 @@ export function guardMusicWidget(app: AppState) {
 export async function toggleMusicWidget(app: AppState) {
 	if (musicWidgetAvailable(app)) await hosts.get(app)?.toggle();
 }
-function createHost(app: AppState) {
+function createHost(app: AppState, songs: () => SongActions | undefined) {
 	const art = createWidgetArt(app);
-	const snapshot = () => snapshotOf(app.music, art.read());
+	const queue = createWidgetQueue(app, (track, operation) => {
+		const round = seq;
+		songs()?.runWidget(track, operation, () => round === seq && active && current());
+	});
+	const snapshot = () => {
+		const view = snapshotOf(app.music, art.read());
+		const { panel, full, allLocal } = queue.model();
+		view.panel = panel;
+		if (!app.music.manualCurrent && !app.music.manualQueue.length && allLocal && full.length) view.canPlay = true;
+		return view;
+	};
 	let timer: ReturnType<typeof setInterval> | undefined;
 	let releaseKeepAlive: (() => void) | undefined;
 	let identity: string | null = null, active = false, busy = false, closing = false, exchanging = false, seq = 0;
@@ -47,6 +59,7 @@ function createHost(app: AppState) {
 		releaseKeepAlive?.();
 		releaseKeepAlive = undefined;
 		art.reset();
+		songs()?.cancelWidget();
 		seq++;
 		active = false;
 		opened = false;
@@ -74,7 +87,7 @@ function createHost(app: AppState) {
 			if (round !== seq || !active) return;
 			if (!result.open) return clear();
 			if (!current()) return void close();
-			if (result.request) handleWidgetAction(app.music, result.request);
+			if (result.request && !queue.handle(result.request)) handleWidgetAction(app.music, result.request);
 		} catch {
 			if (round === seq) void close();
 		} finally { exchanging = false; }
@@ -89,6 +102,7 @@ function createHost(app: AppState) {
 		busy = true;
 		try {
 			keepAlive();
+			if (!app.music.tracks.length) void app.music.refresh();
 			// A cached picture can arrive before the window. Never delay opening for slow disk.
 			art.read();
 			if (art.pending) {

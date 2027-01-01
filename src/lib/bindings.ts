@@ -3218,7 +3218,7 @@ export type MusicTrackV1_Serialize = {
 	addedAtMs: string,
 };
 
-export type MusicWidgetActionV1 = { kind: "play" } | { kind: "pause" } | { kind: "previous" } | { kind: "next" } | { kind: "seek"; seconds: number | null } | { kind: "close" } | 
+export type MusicWidgetActionV1 = { kind: "play" } | { kind: "pause" } | { kind: "previous" } | { kind: "next" } | { kind: "seek"; seconds: number | null } | { kind: "close" } | { kind: "drag" } | { kind: "set_volume"; volume: number } | { kind: "set_muted"; muted: boolean } | { kind: "set_shuffle"; enabled: boolean } | { kind: "set_repeat"; repeat: MusicWidgetRepeatV1 } | { kind: "set_order"; order: MusicWidgetOrderV1 } | { kind: "set_listed"; enabled: boolean } | { kind: "stop" } | { kind: "add_files" } | { kind: "manage" } | { kind: "choose_queue"; revision: string; index: number } | { kind: "play_row"; revision: string; index: number } | { kind: "add_to_playlist"; revision: string; row: number; playlist: number } | { kind: "song_context"; revision: string; row: number; operation: MusicWidgetSongOperationV1 } | 
 /**  A window-local operation, never forwarded to the main player. */
 { kind: "set_always_on_top"; enabled: boolean };
 
@@ -3234,9 +3234,65 @@ export type MusicWidgetExchangeV1_Serialize = {
 	request: MusicWidgetRequestV1 | null,
 };
 
+export type MusicWidgetOrderV1 = "none" | "title" | "artist" | "added";
+
+export type MusicWidgetPanelV1 = MusicWidgetPanelV1_Serialize | MusicWidgetPanelV1_Deserialize;
+
+export type MusicWidgetPanelV1_Deserialize = {
+	revision: string,
+	listed: boolean,
+	shuffle: boolean,
+	repeat: MusicWidgetRepeatV1,
+	volume: number,
+	muted: boolean,
+	order: MusicWidgetOrderV1,
+	manualActive: boolean,
+	rows: MusicWidgetRowV1_Deserialize[],
+	choices: string[],
+	chosen?: number | null,
+	playlists: string[],
+	current?: MusicWidgetSongContextV1 | null,
+};
+
+export type MusicWidgetPanelV1_Serialize = {
+	revision: string,
+	listed: boolean,
+	shuffle: boolean,
+	repeat: MusicWidgetRepeatV1,
+	volume: number,
+	muted: boolean,
+	order: MusicWidgetOrderV1,
+	manualActive: boolean,
+	rows: MusicWidgetRowV1_Serialize[],
+	choices: string[],
+	chosen: number | null,
+	playlists: string[],
+	current: MusicWidgetSongContextV1 | null,
+};
+
+export type MusicWidgetRepeatV1 = "off" | "all" | "one";
+
 export type MusicWidgetRequestV1 = {
 	epoch: string,
 	action: MusicWidgetActionV1,
+};
+
+export type MusicWidgetRowV1 = MusicWidgetRowV1_Serialize | MusicWidgetRowV1_Deserialize;
+
+export type MusicWidgetRowV1_Deserialize = {
+	title: string,
+	credits: string,
+	selected: boolean,
+	canPlay: boolean,
+	context?: MusicWidgetSongContextV1 | null,
+};
+
+export type MusicWidgetRowV1_Serialize = {
+	title: string,
+	credits: string,
+	selected: boolean,
+	canPlay: boolean,
+	context: MusicWidgetSongContextV1 | null,
 };
 
 export type MusicWidgetSnapshotV1 = MusicWidgetSnapshotV1_Serialize | MusicWidgetSnapshotV1_Deserialize;
@@ -3255,6 +3311,7 @@ export type MusicWidgetSnapshotV1_Deserialize = {
 	art?: string | null,
 	theme: string,
 	language: string,
+	panel?: MusicWidgetPanelV1_Deserialize | null,
 };
 
 export type MusicWidgetSnapshotV1_Serialize = {
@@ -3271,7 +3328,15 @@ export type MusicWidgetSnapshotV1_Serialize = {
 	art: string | null,
 	theme: string,
 	language: string,
+	panel: MusicWidgetPanelV1_Serialize | null,
 };
+
+export type MusicWidgetSongContextV1 = {
+	memberships: number[],
+	resetArt: boolean,
+};
+
+export type MusicWidgetSongOperationV1 = "new_playlist" | "art_replace" | "art_place" | "art_reset";
 
 export type MusicWidgetStatusV1 = "idle" | "playing" | "paused";
 
