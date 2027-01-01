@@ -127,7 +127,8 @@
 		if (!quietly) marked = shown;
 		await tick();
 		const element = scroller?.querySelector(`[data-seq="${shown}"]`);
-		element?.scrollIntoView?.({ block: quietly ? "start" : "center" });
+		// A message-number jump starts at the message header; only quoted words need centering.
+		element?.scrollIntoView?.({ block: words ? "center" : "start" });
 		// A long entry may have the words out of sight.
 		const passage = words && element && rangeOf(element, words)?.getBoundingClientRect?.();
 		if (passage && scroller) scroller.scrollTop += passage.top - scroller.getBoundingClientRect().top - scroller.clientHeight / 2;
