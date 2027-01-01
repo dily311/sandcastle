@@ -78,3 +78,24 @@ describe("image library", () => {
 		expect(rest.getAllByRole("listitem")).toHaveLength(before.length + 2);
 	}, 30000);
 });
+
+it("a registered Vibe is a library item image, and deleting it removes only that image reference", async () => {
+	const transport = createMockTransport();
+	const { sha256 } = await transport.commands.blobPutV1({ mimeType: "image/png", dataB64: btoa("synthetic vibe") });
+	const metadata = [{ key: "prompt", text: "exact prompt" }];
+	const style = await transport.commands.libraryUpsertV1({
+		kind: "document", name: "Synthetic style", scope: "global", enabled: true, sortOrder: 0,
+		dataJson: JSON.stringify({ text: "keep style", imageStyle: { negative: "keep", pictures: [], metadata, vibePicture: sha256 } })
+	});
+	const root = await openImages(transport);
+	await fireEvent.click(root.getByRole("button", { name: /^Synthetic style/ }));
+	const folder = within(await screen.findByRole("list", { name: "Synthetic style" }));
+	await fireEvent.click(folder.getByRole("button", { name: /Synthetic style · Vibe Transfer/ }));
+	const viewer = within(await screen.findByRole("dialog", { name: /Synthetic style/ }));
+	await fireEvent.click(viewer.getByRole("button", { name: "이미지 메뉴" }));
+	await fireEvent.click(await screen.findByRole("menuitem", { name: "삭제" }));
+	await fireEvent.click(within(await screen.findByRole("dialog", { name: "이미지를 삭제할까요?" })).getByRole("button", { name: "삭제" }));
+	await waitFor(async () => expect((await transport.commands.blobListImagesV1()).map(b => b.sha256)).not.toContain(sha256));
+	const updated = (await transport.commands.libraryListV1("document", false)).find(item => item.id === style.id)!;
+	expect(JSON.parse(updated.dataJson)).toEqual({ text: "keep style", imageStyle: { negative: "keep", pictures: [], metadata } });
+}, 30000);

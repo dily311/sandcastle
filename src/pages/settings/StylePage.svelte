@@ -60,7 +60,7 @@
 	}
 	async function inspect() {
 		if (reading) return;
-		const [file] = await pick(".png,image/png", false);
+		const [file] = await pick(".png,.webp,image/png,image/webp", false);
 		if (!file) return;
 		reading = true;
 		try {

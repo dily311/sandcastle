@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { parseNaiMetadata } from "./naiMetadata";
-import { sampleNaiPng, samplePrompt, syntheticPng, textChunk } from "./naiMetadata.fixture";
+import { sampleNaiPng, sampleNaiWebp, samplePrompt, syntheticPng, textChunk } from "./naiMetadata.fixture";
 
 describe("NAI PNG 메타데이터", () => {
 	it("알려진 필드의 실제 원문만 보존한다", async () => {
@@ -33,4 +33,22 @@ describe("NAI PNG 메타데이터", () => {
 		const oversized = syntheticPng(textChunk("tEXt", "Software", "NovelAI"), textChunk("zTXt", "Comment", JSON.stringify({ prompt: "x".repeat(600 * 1024) })));
 		expect(await parseNaiMetadata(oversized)).toEqual({ status: "invalid" });
 	});
+});
+it("WebP의 표준 EXIF 설명, 소프트웨어, 댓글만 읽고 GPS를 무시한다", async () => {
+	for (const prefix of [false, true]) {
+		expect(await parseNaiMetadata(sampleNaiWebp(prefix))).toEqual({ status: "found", fields: [
+			{ key: "description", text: "image prompt description" },
+			{ key: "prompt", text: samplePrompt },
+			{ key: "negative", text: "avoid black" },
+			{ key: "model", text: "nai-diffusion-4-5-full" },
+		] });
+	}
+	expect(await parseNaiMetadata(sampleNaiWebp().slice(0, -4))).toEqual({ status: "invalid" });
+	const bad = sampleNaiWebp();
+	new DataView(bad.buffer).setUint32(20 + 10 + 8, 0xffffffff, true);
+	expect(await parseNaiMetadata(bad)).toEqual({ status: "invalid" });
+});
+it("JSON 설명 안의 관련 필드만 남기고 원시 JSON은 저장하지 않는다", async () => {
+	const image = syntheticPng(textChunk("tEXt", "Software", "NovelAI"), textChunk("tEXt", "Description", JSON.stringify({ prompt: samplePrompt, unrelated: "private" })));
+	expect(await parseNaiMetadata(image)).toEqual({ status: "found", fields: [{ key: "prompt", text: samplePrompt }] });
 });

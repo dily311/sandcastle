@@ -1,3 +1,4 @@
+import { isWebp, readWebpExif } from "./naiExif";
 /** The source image is never stored or sent to a provider: only these exact textual fields. */
 export const metadataKeys = ["description", "prompt", "negative", "v4Prompt", "v4Negative", "style", "model"] as const;
 export type MetadataKey = typeof metadataKeys[number];
@@ -68,10 +69,44 @@ function decoded(bytes: Uint8Array, strict = false): string {
 		return ascii(bytes);
 	}
 }
-/** Only read standardized PNG textual chunks; no OCR, visual estimation, or hidden pixel data. */
+function fieldsFrom(texts: Map<string, string>): MetadataResult {
+	const description = texts.get("description");
+	const objectFrom = (value: string | undefined): Record<string, unknown> | null => {
+		try {
+			const parsed = value ? JSON.parse(value) : null;
+			return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed : null;
+		} catch { return null; }
+	};
+	// Some standard text tags may contain JSON instead of a plain description. In that
+	// case, extract only the known fields rather than preserving the unrelated raw JSON.
+	const described = objectFrom(description);
+	const meta = { ...described, ...objectFrom(texts.get("comment")) } as {
+		model?: unknown; prompt?: unknown; style?: unknown; negative_prompt?: unknown; uc?: unknown;
+		v4_prompt?: { caption?: { base_caption?: unknown } }; v4_negative_prompt?: { caption?: { base_caption?: unknown } };
+	};
+	const nai = [texts.get("software"), texts.get("source"), meta.model].some(v => typeof v === "string" && /novelai|^nai-diffusion-/i.test(v));
+	if (!nai) return { status: "missing" };
+	const candidates = [
+		{ key: "description", text: described ? undefined : description },
+		{ key: "prompt", text: meta.prompt },
+		{ key: "negative", text: meta.negative_prompt ?? meta.uc },
+		{ key: "v4Prompt", text: meta.v4_prompt?.caption?.base_caption },
+		{ key: "v4Negative", text: meta.v4_negative_prompt?.caption?.base_caption },
+		{ key: "style", text: meta.style },
+		{ key: "model", text: meta.model },
+	];
+	const fields = metadataOf(candidates);
+	return fields.length ? { status: "found", fields } : { status: "missing" };
+}
+
+/** Read standardized PNG or WebP EXIF textual chunks; no OCR, visual estimation or hidden pixel data. */
 export async function parseNaiMetadata(bytes: Uint8Array): Promise<MetadataResult> {
-	if (!PNG.every((b, i) => bytes[i] === b)) return { status: "unsupported" };
 	if (bytes.length > FILE_LIMIT) return { status: "invalid" };
+	if (isWebp(bytes)) {
+		try { return fieldsFrom(readWebpExif(bytes)); }
+		catch { return { status: "invalid" }; }
+	}
+	if (!PNG.every((b, i) => bytes[i] === b)) return { status: "unsupported" };
 	const data = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
 	const texts = new Map<string, string>();
 	let offset = PNG.length;
@@ -118,26 +153,7 @@ export async function parseNaiMetadata(bytes: Uint8Array): Promise<MetadataResul
 			offset = next;
 		}
 		if (!ended) return { status: "invalid" };
-		const comment = texts.get("comment");
-		let parsed: Record<string, unknown> = {};
-		try { if (comment) parsed = JSON.parse(comment); } catch { /* A plain description may still be available. */ }
-		const meta = (parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed : {}) as {
-			model?: unknown; prompt?: unknown; style?: unknown; negative_prompt?: unknown; uc?: unknown;
-			v4_prompt?: { caption?: { base_caption?: unknown } }; v4_negative_prompt?: { caption?: { base_caption?: unknown } };
-		};
-		const nai = [texts.get("software"), texts.get("source"), meta.model].some(v => typeof v === "string" && /novelai|^nai-diffusion-/i.test(v));
-		if (!nai) return { status: "missing" };
-		const candidates = [
-			{ key: "description", text: texts.get("description") },
-			{ key: "prompt", text: meta.prompt },
-			{ key: "negative", text: meta.negative_prompt ?? meta.uc },
-			{ key: "v4Prompt", text: meta.v4_prompt?.caption?.base_caption },
-			{ key: "v4Negative", text: meta.v4_negative_prompt?.caption?.base_caption },
-			{ key: "style", text: meta.style },
-			{ key: "model", text: meta.model },
-		];
-		const fields = metadataOf(candidates);
-		return fields.length ? { status: "found", fields } : { status: "missing" };
+		return fieldsFrom(texts);
 	} catch {
 		return { status: "invalid" };
 	}

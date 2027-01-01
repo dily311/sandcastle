@@ -27,3 +27,39 @@ export const sampleNaiPng = () => syntheticPng(
 	})),
 	textChunk("tEXt", "Author", "unrelated author")
 );
+/** A minimal RIFF/EXIF container with standard TIFF tags, no actual user picture. */
+export function sampleNaiWebp(prefix = false): Uint8Array<ArrayBuffer> {
+	const software = Buffer.from("NovelAI\0");
+	const description = Buffer.from("image prompt description\0");
+	const comment = Buffer.concat([Buffer.from("ASCII\0\0\0"), Buffer.from(JSON.stringify({ prompt: samplePrompt, uc: "avoid black", model: "nai-diffusion-4-5-full", private: "never retain" }))]);
+	const exifAt = 8 + 2 + 4 * 12 + 4;
+	const dataAt = exifAt + 2 + 12 + 4;
+	const tiff = Buffer.alloc(dataAt + software.length + description.length + comment.length);
+	tiff.write("II");
+	tiff.writeUInt16LE(42, 2);
+	tiff.writeUInt32LE(8, 4);
+	tiff.writeUInt16LE(4, 8);
+	const entry = (at: number, tag: number, type: number, count: number, value: number) => {
+		tiff.writeUInt16LE(tag, at);
+		tiff.writeUInt16LE(type, at + 2);
+		tiff.writeUInt32LE(count, at + 4);
+		tiff.writeUInt32LE(value, at + 8);
+	};
+	entry(10, 305, 2, software.length, dataAt);
+	entry(22, 270, 2, description.length, dataAt + software.length);
+	entry(34, 34665, 4, 1, exifAt);
+	// GPS pointer is unrelated and must not be followed or decoded.
+	entry(46, 34853, 4, 1, 0xffffffff);
+	tiff.writeUInt16LE(1, exifAt);
+	entry(exifAt + 2, 37510, 7, comment.length, dataAt + software.length + description.length);
+	software.copy(tiff, dataAt);
+	description.copy(tiff, dataAt + software.length);
+	comment.copy(tiff, dataAt + software.length + description.length);
+	const exif = prefix ? Buffer.concat([Buffer.from("Exif\0\0"), tiff]) : tiff;
+	const chunk = Buffer.alloc(8);
+	chunk.write("EXIF");
+	chunk.writeUInt32LE(exif.length, 4);
+	const riff = Buffer.concat([Buffer.from("RIFF\0\0\0\0WEBP"), chunk, exif, Buffer.alloc(exif.length % 2)]);
+	riff.writeUInt32LE(riff.length - 8, 4);
+	return Uint8Array.from(riff);
+}
