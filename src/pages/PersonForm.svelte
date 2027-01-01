@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { untrack } from "svelte";
-	import { cardText, greetingsOf, introOf, tagsOf, withCard, type CardField } from "$/app/people";
+	import { aliasesOf, cardText, greetingsOf, introOf, normalizeAliases, parse, tagsOf, withCard, type CardField } from "$/app/people";
 	import { useApp } from "$/app/state.svelte";
 	import { t } from "$/i18n/index.svelte";
 	import type { PersonRecordV1_Serialize as Person } from "$/lib/bindings";
@@ -10,6 +10,7 @@
 	import Icon from "$/ui/Icon.svelte";
 	import IconButton from "$/ui/IconButton.svelte";
 	import Switch from "$/ui/Switch.svelte";
+	import TextField from "$/ui/TextField.svelte";
 	import Expressions from "./Expressions.svelte";
 	import HostCast from "./HostCast.svelte";
 	import { introPage } from "./introduction";
@@ -40,6 +41,7 @@
 	<Heading title={t("card.basics")} />
 	<div class="form">
 		<label>{t("providers.name")}<input class="sc-edge sc-field" maxlength="80" bind:value={name} onchange={() => (name.trim() ? app.savePerson(person.id, { name: name.trim() }) : (name = person.name))} /></label>
+		{#if !isCharacter}<TextField label={t("people.aliases")} value={aliasesOf(person).join(", ")} onchange={e => app.savePerson(person.id, { metaJson: JSON.stringify({ ...parse(person.metaJson), aliases: normalizeAliases(e.currentTarget.value.split(",")) }) })} />{/if}
 		{#each basics as key (key)}{@render field(key)}{/each}
 		{#if tagsOf(person).length}<p class="tags">{#each tagsOf(person) as tag, i (i)}<span>{tag}</span>{/each}</p>{/if}
 	</div>

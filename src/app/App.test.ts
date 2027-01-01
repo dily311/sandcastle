@@ -3345,6 +3345,38 @@ describe("앱 뼈대", () => {
 			expect((await transport.commands.storyListV1(false)).map(story => story.id)).toEqual(before);
 		});
 
+		it("페르소나 별명을 정규화해 저장하고 목록에서 검색한다", async () => {
+			history.replaceState(null, "", "#/personas/person-me");
+			const transport = createMockTransport();
+			await transport.commands.storyUpdatePersonV1({ id: "person-me", metaJson: JSON.stringify({ favorite: true, existing: "keep" }) });
+			const before = (await transport.commands.storyListPeopleV1(false)).find(p => p.id === "person-me")!;
+			const rendered = render(App, { transport });
+			await nav();
+			const page = within(screen.getByRole("main"));
+			const aliases = await page.findByRole("textbox", { name: "별명 (쉼표로 구분)" });
+			expect(aliases).toHaveValue("");
+			await fireEvent.input(aliases, { target: { value: " 달빛, , Moon, moon, 달빛 " } });
+			await fireEvent.change(aliases);
+			await waitFor(async () => {
+				const saved = (await transport.commands.storyListPeopleV1(false)).find(p => p.id === before.id)!;
+				expect(JSON.parse(saved.metaJson)).toMatchObject({ aliases: ["달빛", "Moon"], favorite: true, existing: "keep" });
+				expect(saved.name).toBe(before.name);
+				expect(saved.cardJson).toBe(before.cardJson);
+			});
+			rendered.unmount();
+			render(App, { transport });
+			expect(await screen.findByRole("textbox", { name: "별명 (쉼표로 구분)" })).toHaveValue("달빛, Moon");
+			location.hash = "#/personas";
+			const list = within(await screen.findByRole("main"));
+			await fireEvent.click(await list.findByRole("button", { name: "이름이나 별명, 태그로 검색" }));
+			await fireEvent.input(list.getByRole("searchbox"), { target: { value: "moon" } });
+			await fireEvent.click(await list.findByRole("link", { name: before.name }));
+			const again = await screen.findByRole("textbox", { name: "별명 (쉼표로 구분)" });
+			await fireEvent.input(again, { target: { value: "" } });
+			await fireEvent.change(again);
+			await waitFor(async () => expect(JSON.parse((await transport.commands.storyListPeopleV1(false)).find(p => p.id === before.id)!.metaJson)).toMatchObject({ aliases: [], existing: "keep" }));
+		});
+
 		const bring = async (page: ReturnType<typeof within>) => {
 			await fireEvent.click(await page.findByRole("button", { name: "캐릭터 추가" }));
 			await fireEvent.click(page.getByRole("menuitem", { name: "카드 가져오기" }));

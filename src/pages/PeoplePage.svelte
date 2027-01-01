@@ -4,7 +4,7 @@
 	import { drop } from "$/app/drop";
 	import { ACCEPT } from "$/app/imports.svelte";
 	import type { PersonRecordV1_Serialize as Person } from "$/lib/bindings";
-	import { cardText, isFavorite, tagsOf } from "$/app/people";
+	import { aliasesOf, cardText, isFavorite, tagsOf } from "$/app/people";
 	import { byName } from "$/app/listing.svelte";
 	import { href } from "$/app/router.svelte";
 	import { createShape } from "$/app/shape.svelte";
@@ -33,7 +33,7 @@
 	const shape = createShape("people", "cards");
 	const shown = $derived.by(() => {
 		const words = query.trim().toLocaleLowerCase();
-		const found = all.filter(p => `${p.name} ${tagsOf(p).join(" ")}`.toLocaleLowerCase().includes(words) && (only === "" || (only === LOVED ? isFavorite(p) : tagsOf(p).includes(only))));
+		const found = all.filter(p => `${p.name} ${aliasesOf(p).join(" ")} ${tagsOf(p).join(" ")}`.toLocaleLowerCase().includes(words) && (only === "" || (only === LOVED ? isFavorite(p) : tagsOf(p).includes(only))));
 		return sort === "name" ? found : found.toSorted((a, b) => lastMet(b) - lastMet(a));
 	});
 	const LOVED = "\0loved";
@@ -88,7 +88,7 @@
 	{#key person.id}{#if person.kind === "character"}<CharacterPage {person} {edit} />{:else}<PersonPage {person} />{/if}{/key}
 {:else}
 	<Page drop={page === "characters" && drop(ACCEPT, importCards, { over: "[data-region=main]" })}>
-		<ListTools search={t("people.search")} bind:query {shape} {settings} changed={only !== ""} onpick={shown.length ? () => (picked = new SvelteSet()) : undefined} picking={picked ? picking : undefined} keepSearchWhilePicking>
+		<ListTools search={t(kind === "persona" ? "people.personaSearch" : "people.search")} bind:query {shape} {settings} changed={only !== ""} onpick={shown.length ? () => (picked = new SvelteSet()) : undefined} picking={picked ? picking : undefined} keepSearchWhilePicking>
 			{#snippet end()}
 				{#if page === "characters"}
 					<Menu icon="plus" label={t("people.add")} items={[{ label: t("people.newCharacter"), icon: "plus", run: create }, { label: t(busy ? "people.importing" : "people.import"), icon: "download", disabled: busy, run: () => importCards() }]} />

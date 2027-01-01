@@ -28,6 +28,18 @@ export const greetingsOf = (person: Person): string[] => {
 };
 export const tagsOf = (person: Person) => strings(parse(person.metaJson).tags ?? body(parse(person.cardJson)).tags);
 
+/** Display names only: aliases do not change the person's identity or canonical name. */
+export function normalizeAliases(values: string[]): string[] {
+	const seen = new Set<string>();
+	return values.map(value => value.trim()).filter(value => {
+		const key = value.toLocaleLowerCase();
+		if (!key || seen.has(key)) return false;
+		seen.add(key);
+		return true;
+	});
+}
+export const aliasesOf = (person: Person) => (person.kind === "persona" ? normalizeAliases(strings(parse(person.metaJson).aliases)) : []);
+
 /** Changes some text and keeps everything else the card carries. */
 export function withCard(person: Person, patch: Partial<Record<CardField, string>> & { alternate_greetings?: string[] }): string {
 	const card = parse(person.cardJson);

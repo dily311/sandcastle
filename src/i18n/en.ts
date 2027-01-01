@@ -426,6 +426,8 @@ export const en: Record<keyof typeof ko, string> = {
 	"error.TAVERN_PARSE_ERROR": "This file cannot be read.",
 	"nav.personas": "Personas",
 	"people.search": "Search by name or tag",
+	"people.aliases": "Aliases (separated by commas)",
+	"people.personaSearch": "Search by name, alias or tag",
 	"people.import": "Import cards",
 	"people.importing": "Importing…",
 	"people.newCharacter": "New character",

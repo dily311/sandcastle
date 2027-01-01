@@ -424,6 +424,8 @@ export const ko = {
 	"error.TAVERN_PARSE_ERROR": "읽을 수 없는 파일입니다.",
 	"nav.personas": "페르소나",
 	"people.search": "이름이나 태그로 검색",
+	"people.aliases": "별명 (쉼표로 구분)",
+	"people.personaSearch": "이름이나 별명, 태그로 검색",
 	"people.import": "카드 가져오기",
 	"people.importing": "가져오는 중…",
 	"people.newCharacter": "새 캐릭터",
