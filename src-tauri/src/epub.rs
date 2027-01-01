@@ -7,9 +7,11 @@ mod session;
 mod stamp;
 mod writer;
 
+#[cfg(any(not(target_os = "android"), test))]
+use std::path::PathBuf;
 use std::{
     collections::{BTreeMap, BTreeSet},
-    path::{Path, PathBuf},
+    path::Path,
     sync::{atomic::Ordering, Arc},
 };
 
@@ -522,6 +524,7 @@ fn cancelled() -> EpubExportResultV1 {
         },
     }
 }
+#[cfg(any(not(target_os = "android"), test))]
 fn failed(code: &str, uri: Option<String>) -> EpubExportResultV1 {
     EpubExportResultV1 {
         outcome: EpubExportOutcomeV1::Failed {
@@ -721,6 +724,7 @@ pub(crate) async fn build(
 }
 
 /// Where a finished book goes on Windows: a picked path, published only after the story is checked once more.
+#[cfg(any(not(target_os = "android"), test))]
 pub(crate) async fn export_to_path<F, Fut>(
     store: &StoryStore,
     registry: &EpubSessionRegistry,
@@ -768,6 +772,7 @@ where
     }
 }
 
+#[cfg(any(not(target_os = "android"), test))]
 async fn export_pinned<F, Fut>(
     store: &StoryStore,
     lease: Arc<session::ExportLease>,

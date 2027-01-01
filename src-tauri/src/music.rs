@@ -827,6 +827,7 @@ impl MusicService {
             Ok(())
         })
     }
+    #[cfg(any(not(target_os = "android"), test))]
     pub fn add_folder(&self, path: String, recursive: bool) -> Result<MusicFolderV1> {
         if cfg!(target_os = "android") {
             return Err(INVALID);

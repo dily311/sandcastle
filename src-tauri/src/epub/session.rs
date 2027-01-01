@@ -78,11 +78,13 @@ struct Inner {
 pub(crate) struct EpubSessionRegistry(Arc<Mutex<Inner>>);
 
 /// Lives through the actor's post-commit callback even when IPC is dropped.
+#[cfg(any(not(target_os = "android"), test))]
 pub(super) struct ExportLease {
     pub registry: EpubSessionRegistry,
     pub id: String,
     pub _slot: crate::story_store::ExportSlot,
 }
+#[cfg(any(not(target_os = "android"), test))]
 impl Drop for ExportLease {
     fn drop(&mut self) {
         let mut inner = self.registry.lock();
