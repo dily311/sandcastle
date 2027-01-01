@@ -248,6 +248,9 @@
 
 <Panel>
 	{#if app.settings && !app.settings.memoryModel}
+		{#if !rooms && !app.transport.remote}
+			{@render tool("search", t("assistant.open"), () => app.openAssistant(story.id), t("assistant.title"))}
+		{/if}
 		<EmptyState title={t("memory.off")}><Button onclick={() => app.router.go({ page: "settings", tab: "chat", item: MEMORY })}>{t("memory.turnOn")}</Button></EmptyState>
 	{:else}
 		{#if picked}
@@ -264,7 +267,9 @@
 					{@render tool("relation", t("memory.relations"), () => (mapped = "people"))}
 					{@render tool("model", "3D", () => (mapped = "space"))}
 					{@render tool("ask", t("memory.ask"), () => app.openAgent(story.id))}
-				{@render tool("search", t("assistant.open"), () => app.openAssistant(story.id), t("assistant.title"))}
+					{#if !app.transport.remote}
+						{@render tool("search", t("assistant.open"), () => app.openAssistant(story.id), t("assistant.title"))}
+					{/if}
 				{/if}
 				{@render tool("edit", t("memory.change"), () => ([picked, open, editing] = [new SvelteSet(), null, null]), t("memory.changeMany"))}
 				<div class="tool sc-edge">

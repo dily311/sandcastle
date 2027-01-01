@@ -416,9 +416,18 @@ export function createMockTransport(initial: MockFixtures = {}) {
 				keepEligibility: null,
 			};
 			snapshot.tasks.unshift(task);
-			customRunners.set(task.id, current => {
-				onRun(current);
-				finish(current, "completed");
+			customRunners.set(requestId, current => {
+				customRunners.delete(requestId);
+				run(current, {
+					specVersion: 1, scopeKey,
+					behavior: { kind: "hangUntilCancel", dispatchFirst: false, cooperative: true },
+				});
+				const attempt = current.activeAttemptId;
+				timers.set(current.id, setTimeout(() => {
+					if (current.activeAttemptId !== attempt) return;
+					onRun(current);
+					finish(current, "completed");
+				}, 0));
 			});
 			changed(task);
 			schedule();

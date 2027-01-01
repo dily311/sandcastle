@@ -150,6 +150,7 @@ export function createApp(transport: TaskTransport) {
 	}
 	/** Lets go of everything read or kept for the view before. */
 	function turnOver() {
+		assistant.clear();
 		personaEpoch++;
 		writes.invalidate();
 		pictures.forget();
@@ -1128,6 +1129,7 @@ export function createApp(transport: TaskTransport) {
 		/** The read-only Story Assistant; its page replaces the story page while it is open. */
 		assistant,
 		openAssistant(story: string) {
+			if (transport.remote) return;
 			const live = liveReadingOf(story);
 			const seq = live?.seq ?? placeOf(story);
 			void assistant.openForStory(story, seq ? { seq, summary: live?.summary ?? null } : null);

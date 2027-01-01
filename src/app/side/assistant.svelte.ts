@@ -88,11 +88,22 @@ export function createAssistant(commands: typeof Commands, tasks: TaskStore, dep
 	}
 
 	function setIncludeMemories(next: boolean) {
+		if (includeMemories === next || sending) return;
 		includeMemories = next;
+		resetResults();
+	}
+
+	function resetResults() {
+		searchResult = null;
+		preview = null;
+		previewLoading = false;
+		selectedIds = [];
+		answer = null;
+		errorMessage = null;
 	}
 
 	async function runSearch(nextQuestion?: string, explicitCutoff?: string) {
-		if (deps.isRemote() || !storyId) return;
+		if (deps.isRemote() || !storyId || loading || sending) return;
 		const q = (nextQuestion ?? question).trim();
 		const cutoff = (explicitCutoff ?? cutoffSeq)?.trim() ?? "";
 		if (!q || !cutoff) return;
@@ -100,8 +111,7 @@ export function createAssistant(commands: typeof Commands, tasks: TaskStore, dep
 		cutoffSeq = cutoff;
 		const gen = sessionGen;
 		loading = true;
-		errorMessage = null;
-		answer = null;
+		resetResults();
 		activeTaskId = null;
 		activeTaskVersion = null;
 		activeRequestId = null;
@@ -134,7 +144,9 @@ export function createAssistant(commands: typeof Commands, tasks: TaskStore, dep
 	}
 
 	async function refreshPreview(nextIds: string[], profileId: string | null = null, modelOverride: string | null = null) {
-		if (deps.isRemote() || !session || !searchResult) return;
+		if (deps.isRemote() || !session || !searchResult || previewLoading || sending) return;
+		const search = searchResult;
+		preview = null;
 		const gen = sessionGen;
 		selectedIds = [...nextIds];
 		previewLoading = true;
@@ -150,12 +162,12 @@ export function createAssistant(commands: typeof Commands, tasks: TaskStore, dep
 				expectedVisibilityEpoch: searchResult.visibilityEpoch,
 				expectedRestoreGeneration: searchResult.restoreGeneration,
 			});
-			if (gen !== sessionGen) return;
+			if (gen !== sessionGen || search !== searchResult) return;
 			preview = nextPreview;
 		} catch (e) {
-			if (gen === sessionGen) errorMessage = e;
+			if (gen === sessionGen && search === searchResult) errorMessage = e;
 		} finally {
-			if (gen === sessionGen) previewLoading = false;
+			if (gen === sessionGen && search === searchResult) previewLoading = false;
 		}
 	}
 
@@ -167,7 +179,7 @@ export function createAssistant(commands: typeof Commands, tasks: TaskStore, dep
 	}
 
 	async function startAnswer() {
-		if (deps.isRemote() || !session || !searchResult || !preview || !preview.canSend || sending) return;
+		if (deps.isRemote() || !session || !searchResult || !preview || !preview.canSend || !includeMemories || previewLoading || sending) return;
 		if (
 			!preview.resolvedProfileId ||
 			!preview.resolvedProviderKind ||
@@ -209,7 +221,6 @@ export function createAssistant(commands: typeof Commands, tasks: TaskStore, dep
 			activeTaskId = submitted.task.id;
 			activeTaskVersion = submitted.task.version;
 			await tasks.resync();
-			await checkTaskCompletion(gen);
 		} catch (e) {
 			if (gen === sessionGen) {
 				errorMessage = e;
@@ -218,8 +229,8 @@ export function createAssistant(commands: typeof Commands, tasks: TaskStore, dep
 		}
 	}
 
-	async function checkTaskCompletion(expectedGen?: number) {
-		const gen = expectedGen ?? sessionGen;
+	async function checkTaskCompletion() {
+		const gen = sessionGen;
 		if (!session || !activeTaskId || !activeRequestId) return;
 		const task = tasks.snapshot?.tasks.find(t => t.id === activeTaskId);
 		if (!task) return;
@@ -312,7 +323,10 @@ export function createAssistant(commands: typeof Commands, tasks: TaskStore, dep
 			return question;
 		},
 		set question(v: string) {
-			question = v;
+			if (question !== v && !sending) {
+				question = v;
+				resetResults();
+			}
 		},
 		get includeMemories() {
 			return includeMemories;

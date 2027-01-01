@@ -29,7 +29,7 @@
 	const items = $derived<Evidence[]>((search?.items ?? []) as Evidence[]);
 	const cited = $derived<Evidence[]>(outcome?.kind === "answered" ? (outcome.citedEvidence as Evidence[]) : []);
 	const shown = $derived<Evidence[]>(cited.length ? cited : items);
-	const canSearch = $derived(!remote && !assistant.loading && assistant.question.trim().length > 0 && !!assistant.cutoffSeq);
+	const canSearch = $derived(!remote && !assistant.loading && !assistant.sending && assistant.question.trim().length > 0 && !!assistant.cutoffSeq);
 
 	onMount(() => queryInput?.focus());
 
@@ -85,10 +85,10 @@
 		</section>
 
 		<div class="chips" role="group">
-			<button type="button" class="chip sc-press" onclick={() => chip(t("assistant.chip.plotQuery"), true)}>{t("assistant.chip.plot")}</button>
-			<button type="button" class="chip sc-press" onclick={() => chip(t("assistant.chip.promiseQuery"), true)}>{t("assistant.chip.promise")}</button>
-			<button type="button" class="chip sc-press" onclick={() => chip(t("assistant.chip.memoryQuery"), true)}>{t("assistant.chip.memory")}</button>
-			<button type="button" class="chip sc-press" onclick={() => chip(t("assistant.chip.sourceQuery"), false)}>{t("assistant.chip.source")}</button>
+			<button type="button" class="chip sc-press" disabled={assistant.loading || assistant.sending} onclick={() => chip(t("assistant.chip.plotQuery"), true)}>{t("assistant.chip.plot")}</button>
+			<button type="button" class="chip sc-press" disabled={assistant.loading || assistant.sending} onclick={() => chip(t("assistant.chip.promiseQuery"), true)}>{t("assistant.chip.promise")}</button>
+			<button type="button" class="chip sc-press" disabled={assistant.loading || assistant.sending} onclick={() => chip(t("assistant.chip.memoryQuery"), true)}>{t("assistant.chip.memory")}</button>
+			<button type="button" class="chip sc-press" disabled={assistant.loading || assistant.sending} onclick={() => chip(t("assistant.chip.sourceQuery"), false)}>{t("assistant.chip.source")}</button>
 		</div>
 
 		<form
@@ -100,6 +100,7 @@
 		>
 			<input
 				bind:this={queryInput}
+				disabled={assistant.loading || assistant.sending}
 				type="text"
 				aria-label={t("assistant.questionPlaceholder")}
 				placeholder={t("assistant.questionPlaceholder")}
@@ -107,7 +108,7 @@
 				onkeydown={e => e.key === "Escape" && !e.isComposing && app.closeAssistant()}
 			/>
 			<label class="toggle">
-				<input type="checkbox" checked={assistant.includeMemories} onchange={e => assistant.setIncludeMemories(e.currentTarget.checked)} />
+				<input type="checkbox" disabled={assistant.loading || assistant.sending} checked={assistant.includeMemories} onchange={e => assistant.setIncludeMemories(e.currentTarget.checked)} />
 				<span>{t("assistant.includeMemories")}</span>
 			</label>
 			<Button look="primary" type="submit" disabled={!canSearch}>

@@ -48,6 +48,12 @@
 		if (story) app.visit(story.id);
 		app.collection.syncStory(story?.id ?? null);
 	});
+	$effect(() => {
+		if (app.assistant.open && app.assistant.storyId !== story?.id) app.assistant.clear();
+	});
+	$effect(() => {
+		if (app.assistant.sending && app.assistant.activeTaskId) void app.assistant.checkTaskCompletion();
+	});
 	/** While the theme of the app is being chosen, that one is worn. */
 	const theme = $derived(story && !app.notify?.disguiseMode && router.settings?.tab !== "theme" ? themeIdOf(story) : null);
 	$effect(() => {
