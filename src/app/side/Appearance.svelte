@@ -8,11 +8,12 @@
 	import Icon from "$/ui/Icon.svelte";
 	import Switch from "$/ui/Switch.svelte";
 	import { PICTURED } from "$/lib/design/themes";
-	import { themes, wornId } from "../appearance.svelte";
+	import { dressed, shownMode, themes, wornId } from "../appearance.svelte";
 	import { isPlain, lookOf, PLAIN, themeIdOf } from "../people";
 	import { useApp } from "../state.svelte";
 	import LookFields from "./LookFields.svelte";
-	import Panel from "./Panel.svelte";
+	import Picker from "$/ui/Picker.svelte";
+	import ThemeSwatch from "$/ui/ThemeSwatch.svelte";
 
 	let { story, onclose }: { story: Story; onclose: () => void } = $props();
 	const app = useApp();
@@ -28,9 +29,10 @@
 	autosave(() => JSON.stringify(look), save);
 </script>
 
+{#snippet swatch(id: string)}<ThemeSwatch theme={dressed(id || wornId(app.settings?.theme ?? ""), shownMode())} />{/snippet}
 <Dialog title={t("look.text")} {onclose}>
-	<Panel>
-		<div class="fields">
+<div class="fields">
+		{#if app.settings}<div class="row"><span>{t("settings.theme")}</span><Picker label={t("settings.theme")} value={own} lead={swatch} options={[{ value: "", label: t("look.appTheme") }, ...themes().map(x => ({ value: x.id, label: x.name }))]} onchange={id => app.patchStoryMeta(story.id, { theme: id || undefined })} /></div>{#if app.notify?.disguiseMode}<p class="note">{t("theme.disguised")}</p>{/if}{/if}
 			<LookFields bind:look />
 			<p class="note">{t("look.help")}</p>
 			{#if !isPlain(look)}<div><Button onclick={() => (look = { ...PLAIN })}><Icon name="refresh" small />{t("common.reset")}</Button></div>{/if}
@@ -39,15 +41,17 @@
 				<p class="note">{t("look.everywhere")}</p>
 			{/if}
 		</div>
-	</Panel>
 </Dialog>
 
 <style>
 	.fields {
 		display: flex;
 		flex-direction: column;
-		gap: var(--space-8);
+		gap: var(--space-12);
+		font: var(--text-body);
 	}
+	.fields :global(.row) { display: grid; grid-template-columns: var(--width-label) minmax(0, 1fr); align-items: center; gap: var(--space-8); }
+	.note { font: var(--text-caption); color: var(--color-text-soft); }
 	.line {
 		display: flex;
 		align-items: center;

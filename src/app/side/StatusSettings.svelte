@@ -62,7 +62,7 @@
 	}
 </script>
 
-<section class="status-config" aria-label={t("statusConfig.title")}>
+<section class="status-config" class:story-config={!!story} aria-label={t("statusConfig.title")}>
 	<h2>{t("statusConfig.title")}</h2>
 	{#if story && config.legacy}<p class="note">{t("statusConfig.legacy")}</p>{/if}
 	{#if story && config.inherited}<p class="note">{t("statusConfig.inherited")}</p>{/if}
@@ -97,6 +97,9 @@
 	</Dialog>
 {/if}
 <style>
+	.story-config { font: var(--text-body); }
+	.story-config h2 { font: var(--text-body-strong); }
+	.story-config .note { font: var(--text-caption); color: var(--color-text-soft); }
 	.status-config, .item { display: flex; flex-direction: column; gap: var(--space-8); min-width: 0; }
 	.item { padding: var(--space-8); border-radius: var(--radius-control); background-color: var(--color-card); }
 	.line, .actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-6); }

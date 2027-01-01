@@ -3,8 +3,6 @@
 	import { drop } from "$/app/drop";
 	import type { ProactivePolicyV1 as Policy, StoryRecordV1_Serialize as Story } from "$/lib/bindings";
 	import { language, t } from "$/i18n/index.svelte";
-	import ThemeSwatch from "$/ui/ThemeSwatch.svelte";
-	import { dressed, shownMode, themes, wornId } from "../appearance.svelte";
 	import AddModel from "$/pages/settings/AddModel.svelte";
 	import Button from "$/ui/Button.svelte";
 	import Dialog from "$/ui/Dialog.svelte";
@@ -20,7 +18,7 @@
 	import { templates } from "../game.svelte";
 	import LazyPart from "../LazyPart.svelte";
 	import { lazy } from "../lazyLoad.svelte";
-	import { isDaily, themeIdOf, views } from "../people";
+	import { isDaily, views } from "../people";
 	import { useApp } from "../state.svelte";
 	import ClockDialog from "./ClockDialog.svelte";
 	import Bgm from "./Bgm.svelte";
@@ -51,7 +49,6 @@
 	let setting = $state(false);
 	let arranging = $state(false);
 	let reading = $state(false);
-	const ownTheme = $derived(themes().find(x => x.id === themeIdOf(story))?.id ?? "");
 	let gaming = $state(false);
 	const gameSettings = lazy(() => import("$/pages/game/GameSettings.svelte"));
 	/** The same story, as text or as one of the games. */
@@ -119,7 +116,6 @@
 	}
 </script>
 
-{#snippet swatch(id: string)}<ThemeSwatch theme={dressed(id || wornId(app.settings?.theme ?? ""), shownMode())} />{/snippet}
 
 <Panel>
 	<section>
@@ -236,10 +232,6 @@
 {#if arranging}
 	<Dialog title={t("side.storySettings")} onclose={() => (arranging = false)}>
 		<div class="rows">
-			{#if app.settings}
-				<div class="row"><span aria-hidden="true">{t("settings.theme")}</span><div class="control"><Picker label={t("settings.theme")} value={ownTheme} lead={swatch} options={[{ value: "", label: t("look.appTheme") }, ...themes().map(x => ({ value: x.id, label: x.name }))]} onchange={id => app.patchStoryMeta(story.id, { theme: id || undefined })} /></div></div>
-				{#if app.notify?.disguiseMode}<p class="note">{t("theme.disguised")}</p>{/if}
-			{/if}
 			<div class="cast">
 				<span aria-hidden="true">{t("story.cast")}</span>
 				<Chips label={t("story.cast")} picked={cast.map(person => ({ id: person.id, label: person.name, person }))} onopen={id => app.router.go({ page: "characters", id })} onremove={id => app.removeCast(story.id, id)}>
@@ -305,6 +297,7 @@
 		display: flex;
 		flex-direction: column;
 		gap: var(--space-8);
+		font: var(--text-body);
 	}
 	.cast {
 		display: grid;

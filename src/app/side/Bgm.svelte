@@ -14,7 +14,6 @@
 	import { bgmConfigOf, fileNameOf, normalizeBgmLabel, overrideKey, parseYoutubeUrl, validCueLabel, validFileName, validMood, validTitle, withBgmConfig, type StoryBgmConfig, type StoryBgmCue } from "../music";
 	import { artOf, creditsOf } from "../music.svelte";
 	import { useApp } from "../state.svelte";
-	import Panel from "./Panel.svelte";
 	import BgmCatalog from "./BgmCatalog.svelte";
 
 	let { story }: { story: Story } = $props();
@@ -138,7 +137,7 @@
 
 {#snippet art(id: string)}{@const track = usable.find(x => x.id === id)}{#if track}<AlbumArt of={artOf(track)} />{/if}{/snippet}
 
-<Panel>
+<div class="bgm">
 	<section aria-label={t("settings.music.story")}>
 		<h2>{t("settings.music.story")}</h2>
 		<div class="line"><span aria-hidden="true">{t("bgm.enabled")}</span><Switch label={t("bgm.enabled")} checked={config.enabled} onchange={enabled => save({ enabled })} /></div>
@@ -160,9 +159,8 @@
 			{#if music.current}<div><Button onclick={music.retry}>{t("music.retry")}</Button></div>{/if}
 		{/if}
 	</section>
-	<hr />
 	<section aria-label={t("bgm.default")}>
-		<h2>{t("bgm.default")}</h2>
+		<h3>{t("bgm.default")}</h3>
 		<div class="row">
 			<span aria-hidden="true">{t("bgm.defaultKind")}</span>
 			<Select
@@ -201,9 +199,8 @@
 			<div class="row"><span aria-hidden="true">{t("bgm.relink")}</span><Picker lead={art} label={t("bgm.relink")} value={defaultOwn} options={trackOptions} onchange={relinkDefault} /></div>
 		{/if}
 	</section>
-	<hr />
 	<section aria-label={t("bgm.cues")}>
-		<h2>{t("bgm.cues")} <small>{config.cues.length}/{MAX_CUES}</small></h2>
+		<h3>{t("bgm.cues")} <small>{config.cues.length}/{MAX_CUES}</small></h3>
 		{#each config.cues as cue, i (cue.label)}
 			{@const active = playing !== null && normalizeBgmLabel(cue.label) === playing}
 			{@const title = titleOf(cue)}
@@ -225,7 +222,7 @@
 		{/each}
 		<div><Button disabled={config.cues.length >= MAX_CUES} onclick={() => edit(null)}>{t("bgm.addCue")}</Button></div>
 	</section>
-</Panel>
+</div>
 
 {#if catalog}<BgmCatalog onclose={() => (catalog = false)} />{/if}
 
@@ -243,6 +240,14 @@
 {/if}
 
 <style>
+	.bgm { display: flex; flex-direction: column; gap: var(--space-12); font: var(--text-body); }
+	.bgm section { display: flex; flex-direction: column; gap: var(--space-6); min-width: 0; }
+	h2 { font: var(--text-body-strong); }
+	h3 { display: flex; justify-content: space-between; font: var(--text-body-medium); }
+	h3 small, .note { font: var(--text-caption); color: var(--color-text-soft); }
+	.row { display: grid; grid-template-columns: var(--width-label) minmax(0, 1fr); align-items: center; gap: var(--space-8); }
+	.control { display: flex; align-items: center; gap: var(--space-4); min-width: 0; }
+	.control > :global(:first-child) { flex: 1; min-width: 0; }
 	.line {
 		display: flex;
 		align-items: center;
