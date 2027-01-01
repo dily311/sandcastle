@@ -785,12 +785,25 @@ async fn zero_side_effects_on_story_memories_and_main_prompt_plus_no_content_in_
     assert!(!crate::ipc::remote_task_visible(TASK_TYPE, &done.scope_key));
 
     // 4. DB mutation at <= cutoff_seq AFTER completion turns result_v1 into DiscardedStale!
+    let before_mut = story_assistant::result(&env.store, session.session_id.clone(), "req-zero-side-effects".into())
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(matches!(before_mut.outcome, StoryAssistantAnswerOutcomeV1::Answered { .. }));
+
+    let hook = env.store.hook.clone();
     let sid_edit = story_id.clone();
     let e1_seq = e1.seq;
     env.store
         .db
         .execute_write(move |tx| {
-            s::edit_event(tx, &sid_edit, e1_seq, "우체국 비밀 암호는 초록 등불로 바뀌었다.")?;
+            s::mutate_event(
+                tx,
+                hook.as_ref(),
+                &sid_edit,
+                e1_seq,
+                s::EventMutation::EditBody("우체국 비밀 암호는 초록 등불로 바뀌었다.".into()),
+            )?;
             Ok(())
         })
         .await
