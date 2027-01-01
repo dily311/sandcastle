@@ -30,18 +30,20 @@
 	let query = $state("");
 	let source = $state<"all" | "local" | "youtube">("all");
 	let folder = $state("");
+	const personalTracks = $derived(music.tracks.filter(t => t.purpose !== "bgm"));
+	const personalLists = $derived(music.playlists.filter(p => p.purpose !== "bgm"));
 	const folderOf = ({ source }: Track) => source.kind === "local_folder_file" || source.kind === "android_saf_folder_file" ? source.folderId : "-";
 	const selectedFolder = $derived(folder === "-" || music.folders.some(one => one.id === folder) ? folder : "");
 	const isYoutube = (track: Track) => track.source.kind === "youtube";
 	const shown = $derived.by(() => {
 		const words = query.trim().toLocaleLowerCase();
-		return music.tracks.filter(track => {
+		return personalTracks.filter(track => {
 			if (source !== "all" && isYoutube(track) !== (source === "youtube")) return false;
 			if (selectedFolder && folderOf(track) !== selectedFolder) return false;
 			return !words || [track.title, track.artist, track.album ?? "", ...track.tags].some(x => x.toLocaleLowerCase().includes(words));
 		});
 	});
-	const missing = $derived(music.tracks.filter(track => !track.available).length);
+	const missing = $derived(personalTracks.filter(track => !track.available).length);
 	const playable = $derived(shown.filter(track => track.available).map(track => track.id));
 
 	let editing = $state.raw<Track | null>(null);
@@ -90,8 +92,8 @@
 	]);
 
 	let openList = $state<string | null>(null);
-	const list = $derived(music.playlists.find(playlist => playlist.id === openList));
-	const trackOf = (id: string) => music.tracks.find(track => track.id === id);
+	const list = $derived(personalLists.find(playlist => playlist.id === openList));
+	const trackOf = (id: string) => personalTracks.find(track => track.id === id);
 	function move(playlist: Playlist, at: number, by: number) {
 		const ids = [...playlist.trackIds];
 		[ids[at], ids[at + by]] = [ids[at + by], ids[at]];
@@ -126,13 +128,13 @@
 					</li>
 				{/each}
 			</ul>
-		{:else if music.tracks.length}
+		{:else if personalTracks.length}
 			<EmptyState icon="search" title={t("common.noMatch")} />
 		{:else}
 			<EmptyState icon="music" title={t("music.emptyTracks")} body={t("music.emptyTracksBody")} />
 		{/if}
 	{:else if list}
-		{@const others = music.tracks.filter(track => !list.trackIds.includes(track.id))}
+		{@const others = personalTracks.filter(track => !list.trackIds.includes(track.id))}
 		<div class="head">
 			<IconButton icon="back" label={t("music.toPlaylists")} onclick={() => (openList = null)} />
 			<h2>{list.name} <small>{list.trackIds.length}</small></h2>
@@ -160,9 +162,9 @@
 		{/if}
 	{:else}
 		<div class="actions"><Button onclick={() => (naming = { playlist: null, trackIds: [] })}><Icon name="plus" small />{t("music.newPlaylist")}</Button></div>
-		{#if music.playlists.length}
+		{#if personalLists.length}
 			<ul class="sc-rows" aria-label={t("music.view.playlists")}>
-				{#each music.playlists as playlist (playlist.id)}
+				{#each personalLists as playlist (playlist.id)}
 					<li class="line">
 						<button type="button" class="open" onclick={() => (openList = playlist.id)}><b>{playlist.name}</b><small>{t("music.trackCount", { count: String(playlist.trackIds.length) })}</small></button>
 						<IconButton icon="play" label={t("music.playOf", { title: playlist.name })} disabled={disguised || !playlist.trackIds.length} onclick={() => music.playPlaylist(playlist.id)} />

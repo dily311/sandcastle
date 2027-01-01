@@ -124,6 +124,43 @@ pub async fn music_pick_files_v1(state: State<'_, AppState>) -> Result<Vec<Music
     }
 }
 
+/// An explicit OS picker is the only entry point for copying BGM audio into this device's catalog.
+#[tauri::command]
+#[specta::specta]
+pub async fn music_bgm_pick_files_v1(state: State<'_, AppState>) -> Result<Vec<MusicTrackV1>, IpcErrorV1> {
+    #[cfg(windows)]
+    {
+        let paths = crate::music_picker_win::pick(false).await.map_err(error)?;
+        run(&state, move |m| m.import_bgm_files(paths)).await
+    }
+    #[cfg(target_os = "android")]
+    {
+        run(&state, move |m| m.import_bgm_saf(crate::android_bridge::pick(false)?)).await
+    }
+    #[cfg(not(any(windows, target_os = "android")))]
+    {
+        let _ = state;
+        Err(error("MUSIC_PLATFORM_UNSUPPORTED"))
+    }
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn music_bgm_adopt_v1(state: State<'_, AppState>, track_ids: Vec<String>, playlist_ids: Vec<String>) -> Result<MusicLibraryV1, IpcErrorV1> {
+    run(&state, move |m| m.adopt_bgm(track_ids, playlist_ids)).await
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn music_bgm_playlist_upsert_v1(
+    state: State<'_, AppState>,
+    playlist_id: Option<String>,
+    name: String,
+    track_ids: Vec<String>,
+) -> Result<MusicPlaylistV1, IpcErrorV1> {
+    run(&state, move |m| m.bgm_playlist(playlist_id, name, track_ids)).await
+}
+
 #[tauri::command]
 #[specta::specta]
 pub async fn music_folder_remove_v1(state: State<'_, AppState>, folder_id: String) -> Result<(), IpcErrorV1> {

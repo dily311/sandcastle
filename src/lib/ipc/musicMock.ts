@@ -18,6 +18,9 @@ type MusicCommands = Pick<
 	| "musicSettingsSetV1"
 	| "musicPickFolderV1"
 	| "musicPickFilesV1"
+	| "musicBgmPickFilesV1"
+	| "musicBgmAdoptV1"
+	| "musicBgmPlaylistUpsertV1"
 	| "musicFolderRemoveV1"
 	| "musicFolderRescanV1"
 	| "musicFolderScanCancelV1"
@@ -60,8 +63,8 @@ export function createMusicMockHandlers(app: () => Pick<typeof commands, "appSet
 	const consent = async () => {
 		if (!(await app().appSettingsGetV1()).music.allowYoutubeEmbed) throw fail("MUSIC_YT_CONSENT_REQUIRED");
 	};
-	function addTrack(source: Track["source"], title: string): Track {
-		const made: Track = { id: crypto.randomUUID(), title, artist: "", album: null, art: null, tags: [], source, available: true, addedAtMs: now() };
+	function addTrack(source: Track["source"], title: string, purpose: Track["purpose"] = "music"): Track {
+		const made: Track = { id: crypto.randomUUID(), purpose, title, artist: "", album: null, art: null, tags: [], source, available: true, addedAtMs: now() };
 		library.tracks.push(made);
 		return structuredClone(made);
 	}
@@ -133,6 +136,29 @@ export function createMusicMockHandlers(app: () => Pick<typeof commands, "appSet
 		},
 		musicPickFolderV1: async recursive => addFolder("C:\\Music\\Preview", recursive),
 		musicPickFilesV1: async () => [addTrack({ kind: "local_file", parentDir: "C:\\Music", fileName: "preview.mp3" }, "preview")],
+		musicBgmPickFilesV1: async () => {
+			const storedName = `${"0".repeat(64)}.wav`;
+			const existing = library.tracks.find(t => t.source.kind === "owned_bgm" && t.source.storedName === storedName);
+			return [existing ? structuredClone(existing) : addTrack({ kind: "owned_bgm", fileName: "preview-bgm.wav", storedName }, "preview-bgm", "bgm")];
+		},
+		musicBgmAdoptV1: async (trackIds, playlistIds) => {
+			const ids = new Set(trackIds);
+			for (const p of library.playlists) if (playlistIds.includes(p.id)) {
+				if (p.purpose === "music") p.purpose = "both";
+				for (const id of p.trackIds) ids.add(id);
+			}
+			for (const t of library.tracks) if (ids.has(t.id) && t.purpose === "music") t.purpose = "both";
+			return structuredClone(library);
+		},
+		musicBgmPlaylistUpsertV1: async (playlistId, name, trackIds) => {
+			if (!text(name, 120) || trackIds.length > 500 || !trackIds.every(id => library.tracks.some(t => t.id === id && t.purpose !== "music"))) throw fail("VALIDATION_ERROR");
+			const existing = playlistId ? library.playlists.find(p => p.id === playlistId && p.purpose === "bgm") : undefined;
+			if (playlistId && !existing) throw fail("MUSIC_NOT_FOUND");
+			const list = existing ?? { id: crypto.randomUUID(), purpose: "bgm" as const, name, trackIds: [], createdAtMs: now(), updatedAtMs: now() };
+			Object.assign(list, { name, trackIds: [...trackIds], updatedAtMs: now() });
+			if (!existing) library.playlists.push(list);
+			return structuredClone(list);
+		},
 		musicFolderRemoveV1: async folderId => {
 			if (!library.folders.some(f => f.id === folderId)) throw fail("MUSIC_NOT_FOUND");
 			library.folders = library.folders.filter(f => f.id !== folderId);
@@ -185,10 +211,10 @@ export function createMusicMockHandlers(app: () => Pick<typeof commands, "appSet
 			return null;
 		},
 		musicPlaylistUpsertV1: async (playlistId, name, trackIds) => {
-			if (!text(name, 120) || trackIds.length > 500 || !trackIds.every(id => library.tracks.some(t => t.id === id))) throw fail("VALIDATION_ERROR");
-			const existing = playlistId ? library.playlists.find(p => p.id === playlistId) : undefined;
+			if (!text(name, 120) || trackIds.length > 500 || !trackIds.every(id => library.tracks.some(t => t.id === id && t.purpose !== "bgm"))) throw fail("VALIDATION_ERROR");
+			const existing = playlistId ? library.playlists.find(p => p.id === playlistId && p.purpose !== "bgm") : undefined;
 			if (playlistId && !existing) throw fail("MUSIC_NOT_FOUND");
-			const list = existing ?? { id: crypto.randomUUID(), name, trackIds: [], createdAtMs: now(), updatedAtMs: now() };
+			const list = existing ?? { id: crypto.randomUUID(), purpose: "music" as const, name, trackIds: [], createdAtMs: now(), updatedAtMs: now() };
 			Object.assign(list, { name, trackIds: [...trackIds], updatedAtMs: now() });
 			if (!existing) library.playlists.push(list);
 			return structuredClone(list);
@@ -202,14 +228,14 @@ export function createMusicMockHandlers(app: () => Pick<typeof commands, "appSet
 			const normalized = normalizeBgmLabel(label);
 			if (!normalized || ["off", "none", "stop"].includes(normalized) || !dbId || !storyId) throw fail("VALIDATION_ERROR");
 			const key = overrideKey(dbId, storyId, normalized);
-			if (trackId) library.localCueOverrides[key] = track(trackId).id;
+			if (trackId) { const found = track(trackId); if (found.purpose === "music") found.purpose = "both"; library.localCueOverrides[key] = found.id; }
 			else delete library.localCueOverrides[key];
 			return null;
 		},
 		musicDefaultOverrideSetV1: async (dbId, storyId, trackId) => {
 			if (!dbId || !storyId) throw fail("VALIDATION_ERROR");
 			const key = overrideKey(dbId, storyId);
-			if (trackId) library.localDefaultOverrides[key] = track(trackId).id;
+			if (trackId) { const found = track(trackId); if (found.purpose === "music") found.purpose = "both"; library.localDefaultOverrides[key] = found.id; }
 			else delete library.localDefaultOverrides[key];
 			return null;
 		},

@@ -871,7 +871,7 @@ export function createMusic(deps: MusicDeps) {
 
 	/** Personal music owns the engine until stopped or naturally exhausted. */
 	async function playManual(next: Next | null) {
-		if (destroyed || deps.disguised() || !next) return;
+		if (destroyed || deps.disguised() || !next || next.queue.some(item => trackOf(item)?.purpose === "bgm")) return;
 		manualIntentGen++;
 		manualOwned = true;
 		if (next.queue !== personalQueue) personalGiven = next.queue;

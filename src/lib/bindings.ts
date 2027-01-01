@@ -286,6 +286,10 @@ export const commands = {
 	musicSettingsSetV1: (music: MusicSettingsV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<MusicSettingsV1_Serialize>("music_settings_set_v1", { music }, options),
 	musicPickFolderV1: (recursive: boolean, options?: InvokeOptions) => __TAURI_INVOKE<MusicFolderV1_Serialize | null>("music_pick_folder_v1", { recursive }, options),
 	musicPickFilesV1: (options?: InvokeOptions) => __TAURI_INVOKE<MusicTrackV1_Serialize[]>("music_pick_files_v1", undefined, options),
+	/**  An explicit OS picker is the only entry point for copying BGM audio into this device's catalog. */
+	musicBgmPickFilesV1: (options?: InvokeOptions) => __TAURI_INVOKE<MusicTrackV1_Serialize[]>("music_bgm_pick_files_v1", undefined, options),
+	musicBgmAdoptV1: (trackIds: string[], playlistIds: string[], options?: InvokeOptions) => __TAURI_INVOKE<MusicLibraryV1_Serialize>("music_bgm_adopt_v1", { trackIds, playlistIds }, options),
+	musicBgmPlaylistUpsertV1: (playlistId: string | null, name: string, trackIds: string[], options?: InvokeOptions) => __TAURI_INVOKE<MusicPlaylistV1_Serialize>("music_bgm_playlist_upsert_v1", { playlistId, name, trackIds }, options),
 	musicFolderRemoveV1: (folderId: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("music_folder_remove_v1", { folderId }, options),
 	musicFolderRescanV1: (folderId: string, options?: InvokeOptions) => __TAURI_INVOKE<MusicLibraryV1_Serialize>("music_folder_rescan_v1", { folderId }, options),
 	musicFolderScanCancelV1: (folderId: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("music_folder_scan_cancel_v1", { folderId }, options),
@@ -299,7 +303,7 @@ export const commands = {
 	/**  Another picture for a track, or another part of its own. Nothing goes back to what the file has. */
 	musicTrackArtSetV1: (trackId: string, art: MusicArtV1_Deserialize | null, options?: InvokeOptions) => __TAURI_INVOKE<MusicTrackV1_Serialize>("music_track_art_set_v1", { trackId, art }, options),
 	musicTrackRemoveV1: (trackId: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("music_track_remove_v1", { trackId }, options),
-	musicPlaylistUpsertV1: (playlistId: string | null, name: string, trackIds: string[], options?: InvokeOptions) => __TAURI_INVOKE<MusicPlaylistV1>("music_playlist_upsert_v1", { playlistId, name, trackIds }, options),
+	musicPlaylistUpsertV1: (playlistId: string | null, name: string, trackIds: string[], options?: InvokeOptions) => __TAURI_INVOKE<MusicPlaylistV1_Serialize>("music_playlist_upsert_v1", { playlistId, name, trackIds }, options),
 	musicPlaylistRemoveV1: (playlistId: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("music_playlist_remove_v1", { playlistId }, options),
 	musicCueOverrideSetV1: (dbId: string, storyId: string, label: string, trackId: string | null, options?: InvokeOptions) => __TAURI_INVOKE<null>("music_cue_override_set_v1", { dbId, storyId, label, trackId }, options),
 	musicDefaultOverrideSetV1: (dbId: string, storyId: string, trackId: string | null, options?: InvokeOptions) => __TAURI_INVOKE<null>("music_default_override_set_v1", { dbId, storyId, trackId }, options),
@@ -3094,7 +3098,7 @@ export type MusicLibraryV1_Deserialize = {
 	version: number,
 	folders: MusicFolderV1_Deserialize[],
 	tracks: MusicTrackV1_Deserialize[],
-	playlists: MusicPlaylistV1[],
+	playlists: MusicPlaylistV1_Deserialize[],
 	localDefaultOverrides?: { [key in string]: string },
 	localCueOverrides?: { [key in string]: string },
 };
@@ -3103,18 +3107,32 @@ export type MusicLibraryV1_Serialize = {
 	version: number,
 	folders: MusicFolderV1_Serialize[],
 	tracks: MusicTrackV1_Serialize[],
-	playlists: MusicPlaylistV1[],
+	playlists: MusicPlaylistV1_Serialize[],
 	localDefaultOverrides: { [key in string]: string },
 	localCueOverrides: { [key in string]: string },
 };
 
-export type MusicPlaylistV1 = {
+export type MusicPlaylistV1 = MusicPlaylistV1_Serialize | MusicPlaylistV1_Deserialize;
+
+export type MusicPlaylistV1_Deserialize = {
 	id: string,
+	purpose?: MusicPurposeV1,
 	name: string,
 	trackIds: string[],
 	createdAtMs: string,
 	updatedAtMs: string,
 };
+
+export type MusicPlaylistV1_Serialize = {
+	id: string,
+	purpose: MusicPurposeV1,
+	name: string,
+	trackIds: string[],
+	createdAtMs: string,
+	updatedAtMs: string,
+};
+
+export type MusicPurposeV1 = "music" | "bgm" | "both";
 
 export type MusicSettingsV1 = MusicSettingsV1_Serialize | MusicSettingsV1_Deserialize;
 
@@ -3144,9 +3162,13 @@ export type MusicSettingsV1_Serialize = {
 
 export type MusicSourceV1 = MusicSourceV1_Serialize | MusicSourceV1_Deserialize;
 
-export type MusicSourceV1_Deserialize = { kind: "local_file"; parentDir: string; fileName: string } | { kind: "local_folder_file"; folderId: string; relSegments: string[]; fileName: string } | { kind: "android_saf_file"; documentUri: string; fileName: string } | { kind: "android_saf_folder_file"; folderId: string; treeUri: string; documentId: string; documentUri: string; fileName: string } | { kind: "youtube"; videoId: string; startSeconds?: number | null; originalUrl: string };
+export type MusicSourceV1_Deserialize = 
+/**  Device-owned audio bytes. Only a confined content-addressed leaf is stored. */
+{ kind: "owned_bgm"; fileName: string; storedName: string } | { kind: "local_file"; parentDir: string; fileName: string } | { kind: "local_folder_file"; folderId: string; relSegments: string[]; fileName: string } | { kind: "android_saf_file"; documentUri: string; fileName: string } | { kind: "android_saf_folder_file"; folderId: string; treeUri: string; documentId: string; documentUri: string; fileName: string } | { kind: "youtube"; videoId: string; startSeconds?: number | null; originalUrl: string };
 
-export type MusicSourceV1_Serialize = { kind: "local_file"; parentDir: string; fileName: string } | { kind: "local_folder_file"; folderId: string; relSegments: string[]; fileName: string } | { kind: "android_saf_file"; documentUri: string; fileName: string } | { kind: "android_saf_folder_file"; folderId: string; treeUri: string; documentId: string; documentUri: string; fileName: string } | { kind: "youtube"; videoId: string; startSeconds: number | null; originalUrl: string };
+export type MusicSourceV1_Serialize = 
+/**  Device-owned audio bytes. Only a confined content-addressed leaf is stored. */
+{ kind: "owned_bgm"; fileName: string; storedName: string } | { kind: "local_file"; parentDir: string; fileName: string } | { kind: "local_folder_file"; folderId: string; relSegments: string[]; fileName: string } | { kind: "android_saf_file"; documentUri: string; fileName: string } | { kind: "android_saf_folder_file"; folderId: string; treeUri: string; documentId: string; documentUri: string; fileName: string } | { kind: "youtube"; videoId: string; startSeconds: number | null; originalUrl: string };
 
 export type MusicStreamFailureV1 = "missing_file" | "io_error";
 
@@ -3156,6 +3178,7 @@ export type MusicTrackV1 = MusicTrackV1_Serialize | MusicTrackV1_Deserialize;
 
 export type MusicTrackV1_Deserialize = {
 	id: string,
+	purpose?: MusicPurposeV1,
 	title: string,
 	artist: string,
 	/**  None until the file was asked for it. */
@@ -3170,6 +3193,7 @@ export type MusicTrackV1_Deserialize = {
 
 export type MusicTrackV1_Serialize = {
 	id: string,
+	purpose: MusicPurposeV1,
 	title: string,
 	artist: string,
 	/**  None until the file was asked for it. */

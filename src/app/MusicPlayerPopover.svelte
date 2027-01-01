@@ -53,13 +53,13 @@
 	const NOW = "now";
 	const RECENT = "recent";
 	untrack(() => music.tracks.length || void music.refresh());
-	const all = $derived(music.tracks.filter(one => one.available));
+	const all = $derived(music.tracks.filter(one => one.available && one.purpose !== "bgm"));
 	const allIds = $derived(all.map(one => one.id));
 	/** Everything there is, while nothing plays. */
 	const idle = $derived(music.manualQueue.length ? [] : all.map(itemOf));
 	const rows = $derived(music.manualQueue.length ? music.manualQueue : music.arranged(idle));
 	const play = (item: (typeof rows)[number]) => music.playItem(item, music.manualQueue.length ? music.manualQueue : idle);
-	const lists = $derived(music.playlists.map(({ id, name, trackIds }) => ({ id, name, trackIds: trackIds.filter(one => allIds.includes(one)) })).filter(list => list.trackIds.length));
+	const lists = $derived(music.playlists.filter(list => list.purpose !== "bgm").map(({ id, name, trackIds }) => ({ id, name, trackIds: trackIds.filter(one => allIds.includes(one)) })).filter(list => list.trackIds.length));
 	/** The list that plays now, known by what is in it. */
 	const chosen = $derived.by(() => {
 		if (!music.manualQueue.length) return ALL;

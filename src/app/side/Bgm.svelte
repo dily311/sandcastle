@@ -15,6 +15,7 @@
 	import { artOf, creditsOf } from "../music.svelte";
 	import { useApp } from "../state.svelte";
 	import Panel from "./Panel.svelte";
+	import BgmCatalog from "./BgmCatalog.svelte";
 
 	let { story }: { story: Story } = $props();
 	const app = useApp();
@@ -39,11 +40,33 @@
 		await music.syncStory(story.id);
 	}
 
-	const usable = $derived(music.tracks.filter(track => track.available));
+	let catalog = $state(false);
+	const browser = app.transport.remoteInfo?.mode === "browser";
+	const legacyTrackIds = $derived(new Set([config.defaultTrackId, ...config.cues.map(cue => cue.trackId), ...(dbId ? [music.library.localDefaultOverrides[overrideKey(dbId, story.id)], ...config.cues.map(cue => music.library.localCueOverrides[overrideKey(dbId!, story.id, normalizeBgmLabel(cue.label))])] : [])]));
+	const usable = $derived(music.tracks.filter(track => track.available && (track.purpose !== "music" || legacyTrackIds.has(track.id))));
+	const lists = $derived(music.playlists.filter(list => list.purpose !== "music" || list.id === config.defaultPlaylistId));
+	let adopted = "";
+	$effect(() => {
+		if (browser) return;
+		const trackIds = music.tracks.filter(t => t.purpose === "music" && legacyTrackIds.has(t.id)).map(t => t.id);
+		const playlistIds = music.playlists.filter(p => p.purpose === "music" && p.id === config.defaultPlaylistId).map(p => p.id);
+		const key = JSON.stringify([trackIds, playlistIds]);
+		if ((!trackIds.length && !playlistIds.length) || adopted === key) return;
+		adopted = key;
+		void app.transport.commands.musicBgmAdoptV1(trackIds, playlistIds).then(() => music.refresh()).catch(error => showError(t("error.save"), error));
+	});
+	const storyAudio = $derived(!music.manualActive && (music.origin === "story" || music.origin === "preview"));
+	const youtube = $derived(music.current?.source.kind === "youtube" ? music.current.source : null);
+	async function allowYoutube() {
+		const settings = app.settings;
+		if (!settings || browser) return;
+		await app.change({ music: { ...settings.music, allowYoutubeEmbed: true } });
+		if (app.settings?.music.allowYoutubeEmbed) await music.retry();
+	}
 	const trackOptions = $derived([{ value: "", label: t("bgm.noTrack") }, ...usable.map(track => ({ value: track.id, label: track.title, detail: creditsOf(track) || undefined }))]);
 	/** What other devices can look for when this track is not theirs. */
 	function fallbackOf(track: Track | undefined): Fallback | null {
-		if (!track || !validTitle(track.title)) return null;
+		if (!track || !validTitle(track.title) || track.source.kind === "owned_bgm") return null;
 		if (track.source.kind === "youtube") return { kind: "youtube", videoId: track.source.videoId, startSeconds: track.source.startSeconds, title: track.title };
 		const name = fileNameOf(track);
 		return name && validFileName(name) ? { kind: "local", fileName: name, title: track.title } : null;
@@ -61,7 +84,7 @@
 	function pickKind(kind: "none" | "track" | "playlist") {
 		chosen = kind;
 		if (kind === "none") void save({ defaultTrackId: null, defaultPlaylistId: null, defaultFallback: null });
-		if (kind === "playlist" && music.playlists[0]) void save({ defaultPlaylistId: music.playlists[0].id, defaultTrackId: null, defaultFallback: null });
+		if (kind === "playlist" && lists[0]) void save({ defaultPlaylistId: lists[0].id, defaultTrackId: null, defaultFallback: null });
 	}
 	const pickDefault = (id: string) => save({ defaultTrackId: id || null, defaultPlaylistId: null, defaultFallback: fallbackOf(usable.find(track => track.id === id)) });
 	const defaultMissing = $derived(defaultKind === "track" && missingHere(config.defaultTrackId, config.defaultFallback));
@@ -102,10 +125,8 @@
 		if (editing.url.trim()) {
 			const parsed = parseYoutubeUrl(editing.url.trim());
 			if (!parsed) return void (wrong = t("music.ytInvalid"));
-			const added = await music.addYoutube(parsed.url, label);
-			if (!added) return;
-			trackId = added.id;
-			fallback = fallbackOf(added);
+			trackId = null;
+			fallback = { kind: "youtube", videoId: parsed.videoId, startSeconds: parsed.startSeconds, title: label };
 		} else if (at !== null && trackId === config.cues[at].trackId) fallback = fallback ?? config.cues[at].fallback;
 		const cue: StoryBgmCue = { label, mood, trackId, fallback };
 		const cues = at === null ? [...config.cues, cue] : config.cues.map((old, i) => (i === at ? cue : old));
@@ -123,7 +144,21 @@
 		<div class="line"><span aria-hidden="true">{t("bgm.enabled")}</span><Switch label={t("bgm.enabled")} checked={config.enabled} onchange={enabled => save({ enabled })} /></div>
 		<div class="line"><span aria-hidden="true">{t("bgm.autoSwitch")}</span><Switch label={t("bgm.autoSwitch")} checked={config.autoSwitch} disabled={!config.enabled} onchange={autoSwitch => save({ autoSwitch })} /></div>
 		<p class="note">{t(app.settings?.music.autoplayInStory === false ? "bgm.autoplayOff" : "bgm.help")}</p>
-		{#if !usable.length}<p class="note">{t("bgm.noMusic")}</p><div><Button onclick={() => app.router.go({ page: "settings", tab: "music" })}>{t("music.setFolder")}</Button></div>{/if}
+		{#if !usable.length}<p class="note">{t("bgm.noMusic")}</p>{/if}
+		{#if !browser}<div><Button onclick={() => (catalog = true)}>{t("bgm.catalog")}</Button></div>{:else}<p class="note">{t("music.browserOnly")}</p>{/if}
+		{#if music.manualActive}<p class="note">{t("bgm.personalPriority")}</p>{:else if storyAudio && music.current}
+			<div class="line"><span>{music.current.title}</span><IconButton icon={music.playing ? "pause" : "play"} label={t(music.playing ? "music.pause" : "music.play")} onclick={() => music.playing ? music.pause() : music.resume()} />{#if music.origin === "preview"}<IconButton icon="close" label={t("bgm.stopPreview")} onclick={music.stopPreview} />{/if}</div>
+		{/if}
+		{#if !music.manualActive && music.statusKind === "yt_consent_required"}
+			<p class="note">{t("music.consentNeeded")}</p><div><Button onclick={allowYoutube}>{t("music.allowYoutube")}</Button>{#if youtube}<Button onclick={() => music.openYoutubeExternal(youtube.videoId, youtube.startSeconds)}>{t("music.openExternal")}</Button>{/if}</div>
+		{:else if !music.manualActive && music.statusKind === "browser_external_only" && music.externalUrl}
+			<a href={music.externalUrl} target="_blank" rel="noopener noreferrer">{t("music.openExternal")}</a>
+		{:else if !music.manualActive && music.statusKind === "blocked_autoplay"}
+			<p class="note">{t("music.blocked")}</p><div><Button onclick={music.resume}>{t("music.play")}</Button></div>
+		{:else if !music.manualActive && ["file_missing", "unsupported_codec", "io_error", "yt_error"].includes(music.statusKind)}
+			<p class="note" role="alert">{t(music.statusKind === "file_missing" ? "music.fileMissing" : music.statusKind === "unsupported_codec" ? "music.unsupported" : music.statusKind === "io_error" ? "music.ioError" : "music.ytError.other")}</p>
+			{#if music.current}<div><Button onclick={music.retry}>{t("music.retry")}</Button></div>{/if}
+		{/if}
 	</section>
 	<hr />
 	<section aria-label={t("bgm.default")}>
@@ -146,19 +181,20 @@
 				<span aria-hidden="true">{t("bgm.track")}</span>
 				<div class="control">
 					<Picker lead={art} label={t("bgm.track")} value={here(config.defaultTrackId) ? config.defaultTrackId! : ""} options={trackOptions} onchange={pickDefault} />
-					<IconButton icon="play" label={t("bgm.preview")} disabled={!here(config.defaultTrackId)} onclick={() => config.defaultTrackId && music.playTrack(config.defaultTrackId)} />
+					<IconButton icon="play" label={t("bgm.preview")} disabled={music.manualActive || !here(config.defaultTrackId)} onclick={() => config.defaultTrackId && music.previewTrack(config.defaultTrackId)} />
 				</div>
 			</div>
 		{:else if defaultKind === "playlist"}
-			{#if music.playlists.length}
+			{#if lists.length}
 				<div class="row">
 					<span aria-hidden="true">{t("bgm.playlist")}</span>
 					<div class="control">
-						<Select label={t("bgm.playlist")} value={config.defaultPlaylistId ?? ""} options={[{ value: "", label: t("bgm.noTrack") }, ...music.playlists.map(list => ({ value: list.id, label: list.name }))]} onchange={id => save({ defaultPlaylistId: id || null, defaultTrackId: null, defaultFallback: null })} />
-						<IconButton icon="play" label={t("bgm.preview")} disabled={!config.defaultPlaylistId} onclick={() => config.defaultPlaylistId && music.playPlaylist(config.defaultPlaylistId, undefined, false)} />
+						<Select label={t("bgm.playlist")} value={config.defaultPlaylistId ?? ""} options={[{ value: "", label: t("bgm.noTrack") }, ...lists.map(list => ({ value: list.id, label: list.name }))]} onchange={id => save({ defaultPlaylistId: id || null, defaultTrackId: null, defaultFallback: null })} />
+						<IconButton icon="play" label={t("bgm.preview")} disabled={music.manualActive || !config.defaultPlaylistId} onclick={() => config.defaultPlaylistId && music.previewPlaylist(config.defaultPlaylistId)} />
 					</div>
 				</div>
 			{:else}<p class="note">{t("bgm.noPlaylists")}</p>{/if}
+			{#if config.defaultPlaylistId && !lists.some(list => list.id === config.defaultPlaylistId)}<p class="note">{t("bgm.notHere", { title: t("bgm.kind.playlist") })}</p>{/if}
 		{/if}
 		{#if defaultMissing}
 			<p class="note">{t("bgm.notHere", { title: config.defaultFallback?.title ?? t("bgm.kind.track") })}</p>
@@ -190,6 +226,8 @@
 		<div><Button disabled={config.cues.length >= MAX_CUES} onclick={() => edit(null)}>{t("bgm.addCue")}</Button></div>
 	</section>
 </Panel>
+
+{#if catalog}<BgmCatalog onclose={() => (catalog = false)} />{/if}
 
 {#if editing}
 	<Dialog title={t(editing.at === null ? "bgm.addCue" : "bgm.editCueTitle")} onclose={() => (editing = null)}>

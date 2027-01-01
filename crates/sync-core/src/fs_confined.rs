@@ -152,6 +152,13 @@ impl ExternalDir {
 }
 
 impl Directory {
+    /// Read one app-owned child file through confined directory handles.
+    pub fn open_child_file_read(root: &Path, folder: &str, name: &str) -> Result<File> {
+        Self::open(root)?
+            .child_existing(folder)?
+            .open_file_read(name)
+    }
+
     /// Atomically replace one device-local file while pinning both parent directories.
     /// Neither component may be a path or traverse a reparse point.
     pub fn write_child_file(root: &Path, folder: &str, name: &str, bytes: &[u8]) -> Result<()> {

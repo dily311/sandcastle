@@ -60,21 +60,33 @@ fn fitted(bytes: &[u8], side: u32) -> Option<Vec<u8>> {
 
 #[cfg(not(target_os = "android"))]
 pub fn tags(data: &Path, source: &StreamSource) -> Option<Tags> {
+    if let crate::music::MusicSourceV1::OwnedBgm { stored_name, .. } = &source.source {
+        return tags_in(crate::music::open_owned_bgm(data, stored_name).ok()?);
+    }
     let (dir, name) = crate::music_protocol::place(data, source).ok()?;
     tags_in(dir.open_file_read(name).ok()?)
 }
 #[cfg(not(target_os = "android"))]
 pub fn art(data: &Path, source: &StreamSource, large: bool) -> Option<Vec<u8>> {
+    if let crate::music::MusicSourceV1::OwnedBgm { stored_name, .. } = &source.source {
+        return picture_in(crate::music::open_owned_bgm(data, stored_name).ok()?, large);
+    }
     let (dir, name) = crate::music_protocol::place(data, source).ok()?;
     picture_in(dir.open_file_read(name).ok()?, large)
 }
 
 #[cfg(target_os = "android")]
-pub fn tags(_: &Path, source: &StreamSource) -> Option<Tags> {
+pub fn tags(data: &Path, source: &StreamSource) -> Option<Tags> {
+    if let crate::music::MusicSourceV1::OwnedBgm { stored_name, .. } = &source.source {
+        return tags_in(crate::music::open_owned_bgm(data, stored_name).ok()?);
+    }
     tags_in(Saf::open(source)?)
 }
 #[cfg(target_os = "android")]
-pub fn art(_: &Path, source: &StreamSource, large: bool) -> Option<Vec<u8>> {
+pub fn art(data: &Path, source: &StreamSource, large: bool) -> Option<Vec<u8>> {
+    if let crate::music::MusicSourceV1::OwnedBgm { stored_name, .. } = &source.source {
+        return picture_in(crate::music::open_owned_bgm(data, stored_name).ok()?, large);
+    }
     picture_in(Saf::open(source)?, large)
 }
 /// A shared file of Android, read like any other.

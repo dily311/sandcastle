@@ -24,12 +24,13 @@
 
 	/** The playlists it can be put in, and those it is in already. */
 	export function playlists({ id }: Track): MenuItem {
+		const personal = music.playlists.filter(list => list.purpose !== "bgm");
 		return {
 			label: t("music.addToPlaylist"),
 			icon: "plus",
 			items: [
-				...music.playlists.map(list => ({ label: list.name, checked: list.trackIds.includes(id), run: () => void (list.trackIds.includes(id) || music.upsertPlaylist(list.id, list.name, [...list.trackIds, id])) })),
-				{ label: t("music.newPlaylist"), icon: "plus", separated: music.playlists.length > 0, run: () => void (first = id) },
+				...personal.map(list => ({ label: list.name, checked: list.trackIds.includes(id), run: () => void (list.trackIds.includes(id) || music.upsertPlaylist(list.id, list.name, [...list.trackIds, id])) })),
+				{ label: t("music.newPlaylist"), icon: "plus", separated: personal.length > 0, run: () => void (first = id) },
 			],
 		};
 	}

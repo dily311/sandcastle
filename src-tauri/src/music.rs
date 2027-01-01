@@ -15,6 +15,9 @@ use std::{
 use sync_core::fs_confined::ExternalDir;
 use MusicSourceV1::*;
 
+mod owned;
+pub(crate) use owned::open_owned_bgm;
+
 #[derive(Debug, Clone, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct MusicLibraryV1 {
@@ -52,6 +55,11 @@ pub enum MusicFolderKindV1 {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(tag = "kind", rename_all = "snake_case", rename_all_fields = "camelCase")]
 pub enum MusicSourceV1 {
+    /// Device-owned audio bytes. Only a confined content-addressed leaf is stored.
+    OwnedBgm {
+        file_name: String,
+        stored_name: String,
+    },
     LocalFile {
         parent_dir: String,
         file_name: String,
@@ -96,10 +104,28 @@ impl MusicArtV1 {
     }
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "snake_case")]
+pub enum MusicPurposeV1 {
+    #[default]
+    Music,
+    Bgm,
+    Both,
+}
+impl MusicPurposeV1 {
+    fn adopt_bgm(&mut self) {
+        if *self == Self::Music {
+            *self = Self::Both;
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct MusicTrackV1 {
     pub id: String,
+    #[serde(default)]
+    pub purpose: MusicPurposeV1,
     pub title: String,
     pub artist: String,
     /// None until the file was asked for it.
@@ -118,6 +144,8 @@ pub struct MusicTrackV1 {
 #[serde(rename_all = "camelCase")]
 pub struct MusicPlaylistV1 {
     pub id: String,
+    #[serde(default)]
+    pub purpose: MusicPurposeV1,
     pub name: String,
     pub track_ids: Vec<String>,
     pub created_at_ms: String,
@@ -355,9 +383,11 @@ impl MusicSourceV1 {
     }
     pub fn name(&self) -> Option<&str> {
         match self {
-            LocalFolderFile { file_name, .. } | AndroidSafFolderFile { file_name, .. } | LocalFile { file_name, .. } | AndroidSafFile { file_name, .. } => {
-                Some(file_name)
-            }
+            OwnedBgm { file_name, .. }
+            | LocalFolderFile { file_name, .. }
+            | AndroidSafFolderFile { file_name, .. }
+            | LocalFile { file_name, .. }
+            | AndroidSafFile { file_name, .. } => Some(file_name),
             _ => None,
         }
     }
@@ -389,6 +419,7 @@ fn new_track(source: MusicSourceV1) -> MusicTrackV1 {
     let name = source.name().unwrap_or("Audio");
     MusicTrackV1 {
         id: id(),
+        purpose: MusicPurposeV1::Music,
         title: title(name.rsplit_once('.').map_or(name, |p| p.0)),
         artist: String::new(),
         album: None,
@@ -437,6 +468,11 @@ impl MusicLibraryV1 {
                 || t.tags.iter().any(|s| !text(s, 32))
             {
                 return Err(INVALID);
+            }
+            if let OwnedBgm { file_name, stored_name } = &t.source {
+                if !owned::valid_stored_name(file_name, stored_name) || t.purpose == MusicPurposeV1::Music {
+                    return Err(INVALID);
+                }
             }
             if let Youtube { original_url, .. } = &t.source {
                 if youtube(original_url)? != t.source {
@@ -774,9 +810,27 @@ impl MusicService {
         })
     }
     pub fn playlist(&self, key: Option<String>, name: String, track_ids: Vec<String>) -> Result<MusicPlaylistV1> {
+        self.playlist_for(key, name, track_ids, MusicPurposeV1::Music)
+    }
+    pub fn bgm_playlist(&self, key: Option<String>, name: String, track_ids: Vec<String>) -> Result<MusicPlaylistV1> {
+        self.playlist_for(key, name, track_ids, MusicPurposeV1::Bgm)
+    }
+    fn playlist_for(&self, key: Option<String>, name: String, track_ids: Vec<String>, purpose: MusicPurposeV1) -> Result<MusicPlaylistV1> {
         self.change(|lib| {
+            if track_ids.iter().any(|id| {
+                !lib.tracks.iter().any(|t| {
+                    t.id == *id
+                        && match purpose {
+                            MusicPurposeV1::Bgm => t.purpose != MusicPurposeV1::Music,
+                            _ => t.purpose != MusicPurposeV1::Bgm,
+                        }
+                })
+            }) {
+                return Err(INVALID);
+            }
             let mut p = MusicPlaylistV1 {
                 id: id(),
+                purpose,
                 name,
                 track_ids,
                 created_at_ms: now(),
@@ -784,13 +838,38 @@ impl MusicService {
             };
             if let Some(key) = key {
                 let old = lib.playlists.iter_mut().find(|p| p.id == key).ok_or(MISSING)?;
+                if (old.purpose == MusicPurposeV1::Bgm) != (purpose == MusicPurposeV1::Bgm) {
+                    return Err(INVALID);
+                }
                 p.id = key;
+                p.purpose = old.purpose;
                 p.created_at_ms = old.created_at_ms.clone();
                 *old = p.clone();
             } else {
                 lib.playlists.push(p.clone());
             }
             Ok(p)
+        })
+    }
+    /// Existing references retain their IDs and files. New story references adopt legacy entries without copying.
+    pub fn adopt_bgm(&self, track_ids: Vec<String>, playlist_ids: Vec<String>) -> Result<MusicLibraryV1> {
+        if track_ids.len() > MAX_TRACKS || playlist_ids.len() > MAX_TRACKS {
+            return Err(LIMIT);
+        }
+        self.change(|lib| {
+            let mut ids: HashSet<String> = track_ids.into_iter().collect();
+            for p in &mut lib.playlists {
+                if playlist_ids.contains(&p.id) {
+                    p.purpose.adopt_bgm();
+                    ids.extend(p.track_ids.iter().cloned());
+                }
+            }
+            for t in &mut lib.tracks {
+                if ids.contains(&t.id) {
+                    t.purpose.adopt_bgm();
+                }
+            }
+            Ok(lib.clone())
         })
     }
     pub fn remove_playlist(&self, key: &str) -> Result<()> {
@@ -820,6 +899,8 @@ impl MusicService {
                 &mut lib.local_default_overrides
             };
             if let Some(t) = track {
+                let track = lib.tracks.iter_mut().find(|track| track.id == t).ok_or(MISSING)?;
+                track.purpose.adopt_bgm();
                 map.insert(key, t);
             } else {
                 map.remove(&key);
@@ -1017,6 +1098,60 @@ mod tests {
         m.activate_after_lock().unwrap();
         (tmp, guard, m, songs)
     }
+    #[test]
+    fn legacy_music_catalog_defaults_to_personal_without_changing_ids() {
+        let (_tmp, _guard, m, songs) = fixture();
+        fs::write(songs.join("song.mp3"), b"music").unwrap();
+        let t = m.add_local(vec![songs.join("song.mp3").display().to_string()]).unwrap().remove(0);
+        let p = m.playlist(None, "personal".into(), vec![t.id.clone()]).unwrap();
+        let mut legacy = serde_json::to_value(m.get().unwrap()).unwrap();
+        legacy["tracks"][0].as_object_mut().unwrap().remove("purpose");
+        legacy["playlists"][0].as_object_mut().unwrap().remove("purpose");
+        let restored: MusicLibraryV1 = serde_json::from_value(legacy).unwrap();
+        let value = serde_json::to_value(restored).unwrap();
+        assert_eq!(value["tracks"][0]["id"], t.id);
+        assert_eq!(value["playlists"][0]["id"], p.id);
+        assert_eq!(value["tracks"][0]["purpose"], "music");
+        assert_eq!(value["playlists"][0]["purpose"], "music");
+    }
+
+    #[test]
+    fn bgm_copy_is_owned_deduplicated_and_keeps_legacy_tracks() {
+        let (_tmp, _guard, m, songs) = fixture();
+        // Synthetic PCM silence, not a song.
+        let bytes = b"RIFF\x26\0\0\0WAVEfmt \x10\0\0\0\x01\0\x01\0\x40\x1f\0\0\x40\x1f\0\0\x01\0\x08\0data\x02\0\0\0\x80\x80".to_vec();
+        let path = songs.join("quiet.wav");
+        fs::write(&path, &bytes).unwrap();
+        let original = m.add_local(vec![path.display().to_string()]).unwrap().remove(0);
+        let existing = m.playlist(None, "personal".into(), vec![original.id.clone()]).unwrap();
+        let first = m.import_bgm_files(vec![path.display().to_string()]).unwrap().remove(0);
+        let second = m.import_bgm_files(vec![path.display().to_string()]).unwrap().remove(0);
+        assert_eq!(first.id, second.id);
+        assert_ne!(first.id, original.id);
+        assert_eq!(first.purpose, MusicPurposeV1::Bgm);
+        assert_eq!(fs::read(&path).unwrap(), bytes);
+        let OwnedBgm { stored_name, .. } = &first.source else { panic!("not copied") };
+        assert_eq!(fs::read(m.data_dir.join(owned::BGM_DIRECTORY).join(stored_name)).unwrap(), bytes);
+        // User may move/delete the source without making the owned copy disappear.
+        fs::remove_file(&path).unwrap();
+        let mut read = vec![];
+        open_owned_bgm(&m.data_dir, stored_name).unwrap().read_to_end(&mut read).unwrap();
+        assert_eq!(read, bytes);
+        assert!(m.stream(&m.issue(first.id.clone()).unwrap()).is_some());
+        assert!(m.import_bgm_files(vec![]).unwrap().is_empty());
+        let lib = m.adopt_bgm(vec!["missing".into()], vec![existing.id.clone()]).unwrap();
+        assert_eq!(lib.tracks.iter().find(|t| t.id == original.id).unwrap().purpose, MusicPurposeV1::Both);
+        assert_eq!(lib.playlists[0].purpose, MusicPurposeV1::Both);
+        assert_eq!(lib.playlists[0].track_ids, vec![original.id]);
+        assert!(m.bgm_playlist(None, "bgm".into(), vec![first.id.clone()]).is_ok());
+        assert!(m.playlist(None, "not personal".into(), vec![first.id]).is_err());
+        let bad = songs.join("not-audio.wav");
+        fs::write(&bad, b"not audio").unwrap();
+        let count = m.get().unwrap().tracks.len();
+        assert!(m.import_bgm_files(vec![bad.display().to_string()]).is_err());
+        assert_eq!(m.get().unwrap().tracks.len(), count);
+    }
+
     #[test]
     fn exact_video_origins_ids_and_times() {
         for url in [

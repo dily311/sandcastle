@@ -1,6 +1,5 @@
 //! The only media URL is a short-lived capability. Paths never come from the URL.
 use crate::music::{mime, MusicService, MusicSourceV1, MusicStreamFailureV1, StreamSource};
-#[cfg(not(target_os = "android"))]
 use std::io::{Read, Seek, SeekFrom};
 use std::{
     path::Path,
@@ -141,7 +140,6 @@ fn serve(req: &Req, mime: &'static str, total: Option<u64>, seekable: bool, read
     out
 }
 
-#[cfg(not(target_os = "android"))]
 fn path_error(err: story_core::StoryCoreError) -> u16 {
     match err {
         story_core::StoryCoreError::Domain("SYNC_UNSAFE_PATH") => 403,
@@ -182,25 +180,32 @@ pub(crate) fn open(source: &StreamSource) -> Result<crate::android_bridge::SafFi
 }
 fn read_source(data: &Path, source: StreamSource, req: &Req) -> Result<Reply, u16> {
     let content_type = source.source.name().and_then(mime).ok_or(403u16)?;
+    if let MusicSourceV1::OwnedBgm { stored_name, .. } = &source.source {
+        let file = crate::music::open_owned_bgm(data, stored_name).map_err(path_error)?;
+        return serve_local(req, content_type, file);
+    }
     #[cfg(target_os = "android")]
     {
-        let _ = data;
         let file = open(&source)?;
         Ok(serve(req, content_type, file.length, file.seekable, |s, len| file.read(s, len)))
     }
     #[cfg(not(target_os = "android"))]
     {
         let (dir, name) = place(data, &source)?;
-        let mut file = dir.open_file_read(name).map_err(path_error)?;
-        let size = file.metadata().map_err(|_| 504u16)?.len();
-        Ok(serve(req, content_type, Some(size), true, |start, len| {
-            let mut bytes = vec![0; len];
-            file.seek(SeekFrom::Start(start))
-                .and_then(|_| file.read_exact(&mut bytes))
-                .map_err(|_| 504u16)?;
-            Ok(bytes)
-        }))
+        let file = dir.open_file_read(name).map_err(path_error)?;
+        serve_local(req, content_type, file)
     }
+}
+
+fn serve_local(req: &Req, content_type: &'static str, mut file: std::fs::File) -> Result<Reply, u16> {
+    let size = file.metadata().map_err(|_| 504u16)?.len();
+    Ok(serve(req, content_type, Some(size), true, |start, len| {
+        let mut bytes = vec![0; len];
+        file.seek(SeekFrom::Start(start))
+            .and_then(|_| file.read_exact(&mut bytes))
+            .map_err(|_| 504u16)?;
+        Ok(bytes)
+    }))
 }
 
 async fn fetch(service: Arc<MusicService>, key: String, req: Req) -> Reply {
