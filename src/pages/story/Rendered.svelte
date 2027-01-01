@@ -10,7 +10,7 @@
 	import Icon from "$/ui/Icon.svelte";
 	import Markdown from "$/ui/Markdown.svelte";
 	import Picture from "$/ui/Picture.svelte";
-	import { chosenOf, columnsOf, isPage, pageOf, partsOf, stickersOf, tableOf, toneOf, type Transfer } from "./rendered";
+	import { chosenOf, columnsOf, storyPartsOf, stickersOf, tableOf, toneOf, type Transfer } from "./rendered";
 
 	/** The parts of an entry: text, story cards, and choices. What the model wrote never becomes a style or an address. */
 	let { nodes, actorId = null, answer = null, onchoose = null, money = null }: { nodes: Node[]; actorId?: string | null; answer?: string | null; onchoose?: ((text: string) => void) | null; money?: { outcome: (transfer: Transfer) => Transfer["status"]; reply?: (transfer: Transfer, status: "accepted" | "returned") => void } | null } = $props();
@@ -35,29 +35,28 @@
 	{#each nodes as node, i (i)}
 		{@const { kind, text, props, children } = node}
 		{#if kind === "markdown"}
-			{#if isPage(text)}<Frame html={pageOf(text)} title={t("entry.page")} />{:else}
-				{#each partsOf(text) as part, p (p)}
-					{#if part.words}<Markdown text={part.words} />
-					{:else if part.sticker}
-						{@const sha = stickerOf(part.sticker)}
-						<div class="sticker">{#if sha}<Picture sha256={sha} />{:else}<span class="words muted">[{part.sticker.label}]</span>{/if}</div>
-					{:else if part.transfer}
-						{@const sent = part.transfer}
-						{@const outcome = sent.status ? null : money?.outcome(sent)}
-						<div class="phone-card">
-							<Icon name="won" />
-							<div>
-								<b>{t("money.amount", { amount: sent.amount.toLocaleString(language()) })}</b>
-								{#if sent.memo}<span>{sent.memo}</span>{/if}
-								<small>{t(sent.status ? `money.${sent.status}` : outcome ? `money.was.${outcome}` : "money.sent")}</small>
-								{#if money?.reply && !sent.status && !outcome}<span class="answers"><Button look="primary" onclick={() => money!.reply!(sent, "accepted")}>{t("money.accept")}</Button><Button onclick={() => money!.reply!(sent, "returned")}>{t("money.return")}</Button></span>{/if}
-							</div>
+			{#each storyPartsOf(text) as part, p (p)}
+				{#if part.html !== undefined}<Frame html={part.html} title={t("entry.page")} />
+				{:else if part.words}<Markdown text={part.words} />
+				{:else if part.sticker}
+					{@const sha = stickerOf(part.sticker)}
+					<div class="sticker">{#if sha}<Picture sha256={sha} />{:else}<span class="words muted">[{part.sticker.label}]</span>{/if}</div>
+				{:else if part.transfer}
+					{@const sent = part.transfer}
+					{@const outcome = sent.status ? null : money?.outcome(sent)}
+					<div class="phone-card">
+						<Icon name="won" />
+						<div>
+							<b>{t("money.amount", { amount: sent.amount.toLocaleString(language()) })}</b>
+							{#if sent.memo}<span>{sent.memo}</span>{/if}
+							<small>{t(sent.status ? `money.${sent.status}` : outcome ? `money.was.${outcome}` : "money.sent")}</small>
+							{#if money?.reply && !sent.status && !outcome}<span class="answers"><Button look="primary" onclick={() => money!.reply!(sent, "accepted")}>{t("money.accept")}</Button><Button onclick={() => money!.reply!(sent, "returned")}>{t("money.return")}</Button></span>{/if}
 						</div>
-					{:else if part.call !== undefined}
-						<div class="phone-card"><Icon name="call" /><div><b>{t("call.title")}</b><small>{part.call || t("call.missed")}</small></div></div>
-					{/if}
-				{/each}
-			{/if}
+					</div>
+				{:else if part.call !== undefined}
+					<div class="phone-card"><Icon name="call" /><div><b>{t("call.title")}</b><small>{part.call || t("call.missed")}</small></div></div>
+				{/if}
+			{/each}
 		{:else if kind === "box"}
 			{@const tone = toneOf(props.tone)}
 			<div class="box {tone}" data-part="card" data-tone={tone}>{#if props.title}<b class="title" data-part="card-title">{props.title}</b>{/if}{@render draw(children)}</div>

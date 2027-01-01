@@ -1,4 +1,4 @@
-import { marked } from "marked";
+import { marked, type Tokens } from "marked";
 import type { CardNodeV1 as Node } from "$/lib/bindings";
 
 const tones: Record<string, string> = { common: "gray", uncommon: "green", rare: "blue", epic: "purple", legendary: "yellow", paper: "paper", good: "green", success: "green", info: "blue", warning: "yellow", danger: "red", bad: "red", green: "green", blue: "blue", purple: "purple", yellow: "yellow", gold: "yellow", red: "red" };
@@ -40,6 +40,50 @@ export function partsOf(text: string): Part[] {
 			const status = /status=["']?(accepted|returned)/i.exec(transfer[1])?.[1].toLowerCase() as "accepted" | "returned" | undefined;
 			return { transfer: { amount, memo: transfer[2].trim(), status: status ?? null } };
 		});
+}
+/** Only a closed, explicitly HTML-labelled block is a rendered page inside prose. */
+function fencedPage(code: Tokens.Code): string | null {
+	const opening = /^ {0,3}(`{3,}|~{3,})[ \t]*html[ \t]*\n/i.exec(code.raw);
+	if (!opening || code.lang?.trim().toLowerCase() !== "html") return null;
+	const end = code.raw.trimEnd().slice(code.raw.trimEnd().lastIndexOf("\n") + 1);
+	const closing = /^ {0,3}(`{3,}|~{3,})[ \t]*$/.exec(end);
+	return closing && closing[1][0] === opening[1][0] && closing[1].length >= opening[1].length ? code.text : null;
+}
+
+/** Split only the chat's rendered Markdown nodes. Keep actual HTML in the existing Frame path. */
+export function storyPartsOf(text: string): (Part & { html?: string })[] {
+	if (!isPage(text) && !/[`~]{3}/.test(text)) return partsOf(text);
+	const tokens = marked.lexer(text, { gfm: true, breaks: true });
+	let hasCode = false, hasPage = false;
+	marked.walkTokens(tokens, token => {
+		if (token.type === "code") hasCode = true;
+		if (token.type === "html" && isPage(token.raw)) hasPage = true;
+	});
+	// Keep legacy raw HTML pages, but never let code examples trigger a whole-message page.
+	if (!hasCode) return hasPage ? [{ html: pageOf(text) }] : partsOf(text);
+	const parts: (Part & { html?: string })[] = [];
+	let prose = "";
+	const flush = () => {
+		if (prose.trim()) parts.push(...partsOf(prose));
+		prose = "";
+	};
+	for (const token of tokens) {
+		if (token.type !== "code") {
+			// Nested code remains Markdown, not phone actions or a standalone page.
+			let nestedCode = false;
+			marked.walkTokens([token], child => { if (child.type === "code") nestedCode = true; });
+			if (nestedCode) {
+				flush();
+				parts.push({ words: token.raw });
+			} else prose += token.raw;
+			continue;
+		}
+		flush();
+		const html = fencedPage(token as Tokens.Code);
+		parts.push(html === null ? { words: token.raw } : { html });
+	}
+	flush();
+	return parts;
 }
 export const transferText = ({ amount, memo, status }: Transfer) => `<transfer amount="${amount}"${status ? ` status="${status}"` : ""}>${memo.replace(/[<>]/g, "")}</transfer>`;
 export const transfersIn = (text: string) => partsOf(text).flatMap(p => p.transfer ?? []);
