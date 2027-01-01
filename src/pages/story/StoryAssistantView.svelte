@@ -44,8 +44,9 @@
 	}
 
 	function jump(item: Evidence) {
+		if (!item.eventUid || !item.eventRev) return;
 		assistant.beginSourceJump();
-		app.show(story.id, item.seq);
+		app.show(story.id, item.seq, "", null, { uid: item.eventUid, rev: item.eventRev });
 	}
 
 	function scrollTo(id: string) {

@@ -29,7 +29,7 @@
 	import PassageEditor from "./PassageEditor.svelte";
 	import { rangeOf, spanOf, type Passage } from "./passages";
 	import Rendered from "./Rendered.svelte";
-	import { keepPlace, placeOf } from "./places";
+	import { keepPlace, placeOf, reportLiveReading } from "./places";
 	import Picture from "$/ui/Picture.svelte";
 	import SelectionBar from "./SelectionBar.svelte";
 	import Speaker from "./Speaker.svelte";
@@ -63,8 +63,25 @@
 	const look = $derived(lookStyle(lookOf(story)));
 
 	$effect(() => {
+		return reportLiveReading(story.id, () => {
+			if (!scroller || !timeline.loaded) return null;
+			const viewport = scroller.getBoundingClientRect();
+			const entries = scroller.querySelectorAll<HTMLElement>("[data-seq]");
+			for (let i = entries.length - 1; i >= 0; i--) {
+				const element = entries[i];
+				const rect = element.getBoundingClientRect();
+				if (rect.height <= 0 || rect.bottom <= viewport.top || rect.top >= viewport.bottom) continue;
+				const event = timeline.events.find(e => e.seq === element.dataset.seq);
+				if (!event || event.channel !== "scene" || !["user", "assistant", "talk", "narrator"].includes(event.kind)) continue;
+				const prose = element.querySelector<HTMLElement>('[data-part="prose"]');
+				return { seq: event.seq, summary: prose?.innerText?.trim().slice(0, 100) ?? "" };
+			}
+			return null;
+		});
+	});
+	$effect(() => {
 		const sought = app.sought;
-		if (sought?.story === story.id && timeline.loaded) untrack(() => void find(sought.seq, sought.words));
+		if (sought?.story === story.id && timeline.loaded) untrack(() => void find(sought.seq, sought.words, false, sought.exact));
 	});
 	/** Back to where the reader was, once the story is there. */
 	let returned = false;
@@ -84,14 +101,20 @@
 			keepPlace(story.id, atEnd ? null : (first?.dataset.seq ?? null));
 		}, 300);
 	}
-	async function find(seq: string, words: string, quietly = false) {
+	async function find(seq: string, words: string, quietly = false, exact?: { uid: string; rev: string }) {
 		app.found();
 		const wanted = BigInt(seq);
 		while (timeline.hasMore && timeline.firstSeq && BigInt(timeline.firstSeq) > wanted) {
 			if (!(await timeline.older())) break;
 		}
-		// What is not shown itself is at the next thing that is.
-		const entry = timeline.events.find(e => BigInt(e.seq) >= wanted) ?? timeline.events.at(-1);
+		// Assistant citations identify a specific revision. Ordinary bookmarks may use a nearby entry.
+		const entry = exact
+			? timeline.events.find(e => e.seq === seq && e.channel === "scene" && e.uid === exact.uid && e.rev === exact.rev)
+			: timeline.events.find(e => BigInt(e.seq) >= wanted) ?? timeline.events.at(-1);
+		if (exact && !entry && app.assistant.jumpingToSource && app.assistant.storyId === story.id) {
+			app.closeAssistant();
+			showInfo(t("assistant.sourceMissing"));
+		}
 		if (!entry) return;
 		atEnd = false;
 		const shown = blocks.find(b => b.talk?.events.includes(entry))?.seq ?? entry.seq;

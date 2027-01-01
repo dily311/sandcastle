@@ -31,7 +31,7 @@ import { createPictures } from "./pictures";
 import { createMarks } from "./marks.svelte";
 import { createCollection } from "./side/collection.svelte";
 import { createAssistant } from "./side/assistant.svelte";
-import { liveReadingOf, placeOf } from "$/pages/story/places";
+import { liveReadingOf } from "$/pages/story/places";
 import { createProviders } from "./providers.svelte";
 import { createRouter } from "./router.svelte";
 import { lookFrom, wearLook } from "./side/look";
@@ -222,7 +222,7 @@ export function createApp(transport: TaskTransport) {
 	/** Whose messages are open on the phone of the story. */
 	let room = $state<{ story: string; channel: string } | null>(null);
 	/** The entry of a story to show next. */
-	let sought = $state.raw<{ story: string; seq: string; words: string } | null>(null);
+	let sought = $state.raw<{ story: string; seq: string; words: string; exact?: { uid: string; rev: string } } | null>(null);
 	/** Whose own phone is shown. The default persona's until another is picked. */
 	let holder = $state<string | null>(null);
 	let lastStory = $state(localStorage.getItem(lastStoryKey));
@@ -1110,10 +1110,10 @@ export function createApp(transport: TaskTransport) {
 			return this.patchStoryMeta(id, { castOrder: order });
 		},
 		/** Shows an entry of a story, on a phone in place of the drawer. */
-		show(story: string, seq: string, words = "", channel: string | null = null) {
+		show(story: string, seq: string, words = "", channel: string | null = null, exact?: { uid: string; rev: string }) {
 			const known = stories.find(s => s.id === story);
 			if (known && isDaily(known)) return this.openPhone(story, channel);
-			sought = { story, seq, words };
+			sought = { story, seq, words, exact };
 			if (router.route.page !== "story" || router.route.id !== story) return router.go({ page: "story", id: story });
 			if (router.drawer) router.closeDrawer();
 		},
@@ -1130,9 +1130,7 @@ export function createApp(transport: TaskTransport) {
 		assistant,
 		openAssistant(story: string) {
 			if (transport.remote) return;
-			const live = liveReadingOf(story);
-			const seq = live?.seq ?? placeOf(story);
-			void assistant.openForStory(story, seq ? { seq, summary: live?.summary ?? null } : null);
+			void assistant.openForStory(story, liveReadingOf(story));
 			router.closeDrawer();
 		},
 		closeAssistant: () => assistant.clear(),

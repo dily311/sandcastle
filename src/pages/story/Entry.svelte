@@ -94,7 +94,7 @@
 		{#if editing}{@render editor()}
 		{:else}
 			{#if thought}<Thoughts {...thought} />{/if}
-			<div {@attach highlight}>{#if translation !== null}<Markdown text={translation} />{:else if nodes && !addition}<Rendered {nodes} actorId={event.actorId} {answer} {onchoose} />{:else}<Markdown text={stripTags(addition ? `${event.body} ${addition}` : event.body)} />{/if}</div>
+			<div data-part="prose" {@attach highlight}>{#if translation !== null}<Markdown text={translation} />{:else if nodes && !addition}<Rendered {nodes} actorId={event.actorId} {answer} {onchoose} />{:else}<Markdown text={stripTags(addition ? `${event.body} ${addition}` : event.body)} />{/if}</div>
 		{/if}
 		{#if pictures.length || drawn.length}<div class="pictures" data-part="images">{#each pictures as sha, i (i)}<span><Picture sha256={sha} storyId={event.storyId} channel={event.channel} /></span>{/each}{#each drawn as one (one.seq)}<span><Picture sha256={one.sha256} storyId={event.storyId} channel={event.channel} /></span>{/each}</div>{/if}
 	</Speaker>
