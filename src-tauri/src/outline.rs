@@ -178,11 +178,7 @@ pub fn numbers(tx: &Tx<'_>, id: &str, seq: i64) -> s::Result<(u32, u32)> {
 /// Single-pass map from `seq` to 1-based visible entry number for a story.
 pub(crate) fn number_map(tx: &Tx<'_>, id: &str) -> s::Result<std::collections::HashMap<i64, u32>> {
     let all = Reader::of(tx, id)?.entries(tx, id, s::Look::Nothing)?;
-    Ok(all
-        .into_iter()
-        .enumerate()
-        .map(|(i, e)| (e.seq, (i + 1) as u32))
-        .collect())
+    Ok(all.into_iter().enumerate().map(|(i, e)| (e.seq, (i + 1) as u32)).collect())
 }
 
 #[derive(Debug, PartialEq)]

@@ -30,16 +30,9 @@ impl TestEnv {
     async fn new() -> Self {
         let dir = tempfile::tempdir().unwrap();
         let mgr = TaskManager::open_file_default(dir.path().join("tasks.db")).unwrap();
-        let (state, _db) = AppState::open_headless(dir.path(), Arc::clone(&mgr))
-            .await
-            .unwrap();
+        let (state, _db) = AppState::open_headless(dir.path(), Arc::clone(&mgr)).await.unwrap();
         let store = state.store.get().unwrap().clone();
-        Self {
-            _dir: dir,
-            state,
-            store,
-            mgr,
-        }
+        Self { _dir: dir, state, store, mgr }
     }
 
     async fn create_story_with_cast(&self) -> (String, String, String) {
@@ -78,29 +71,15 @@ impl TestEnv {
                         meta_json: None,
                     },
                 )?;
-                tx.execute(
-                    "INSERT OR IGNORE INTO story_cast VALUES(?,?,?)",
-                    (&story.id, &persona.id, 1_700_000_000_000i64),
-                )?;
-                tx.execute(
-                    "INSERT OR IGNORE INTO story_cast VALUES(?,?,?)",
-                    (&story.id, &yuna.id, 1_700_000_000_000i64),
-                )?;
+                tx.execute("INSERT OR IGNORE INTO story_cast VALUES(?,?,?)", (&story.id, &persona.id, 1_700_000_000_000i64))?;
+                tx.execute("INSERT OR IGNORE INTO story_cast VALUES(?,?,?)", (&story.id, &yuna.id, 1_700_000_000_000i64))?;
                 Ok((story.id, persona.id, yuna.id))
             })
             .await
             .unwrap()
     }
 
-    async fn append_event(
-        &self,
-        story_id: &str,
-        channel: &str,
-        kind: &str,
-        actor_id: Option<&str>,
-        audience: &[&str],
-        body: &str,
-    ) -> s::EventRecord {
+    async fn append_event(&self, story_id: &str, channel: &str, kind: &str, actor_id: Option<&str>, audience: &[&str], body: &str) -> s::EventRecord {
         let story = story_id.to_owned();
         let channel = channel.to_owned();
         let kind = kind.to_owned();
@@ -169,10 +148,7 @@ impl TestEnv {
             if let Ok(Some(t)) = self.mgr.get_task(task_id).await {
                 if matches!(
                     t.status,
-                    TaskStatus::Completed
-                        | TaskStatus::Failed
-                        | TaskStatus::Cancelled
-                        | TaskStatus::Interrupted
+                    TaskStatus::Completed | TaskStatus::Failed | TaskStatus::Cancelled | TaskStatus::Interrupted
                 ) {
                     return t;
                 }
@@ -248,19 +224,10 @@ async fn scene_cutoff_excludes_future_dm_system_and_prose_only_blocks_start() {
         )
         .await;
     let _future = env
-        .append_event(
-            &story_id,
-            "scene",
-            "narrator",
-            None,
-            &[&persona_id, &yuna_id],
-            "미래 장면의 빨간 봉투 스포일러",
-        )
+        .append_event(&story_id, "scene", "narrator", None, &[&persona_id, &yuna_id], "미래 장면의 빨간 봉투 스포일러")
         .await;
 
-    let session = story_assistant::open(&env.store, story_id.clone())
-        .await
-        .unwrap();
+    let session = story_assistant::open(&env.store, story_id.clone()).await.unwrap();
 
     // 1. Prose-only mode: includeMemories=false -> defaultPreview=None, only <= cutoff scene prose, zero system/dm/future!
     let prose_res = story_assistant::search(
@@ -369,14 +336,7 @@ async fn exact_grounding_structural_fact_downgrades_and_narrator_fact() {
         .await;
     // 2. Manual narrator proposal ("토요일 다섯 시로 합시다.")
     let e_prop = env
-        .append_event(
-            &story_id,
-            "scene",
-            "narrator",
-            None,
-            &[&persona_id, &yuna_id],
-            "등대 토요일 다섯 시로 합시다.",
-        )
+        .append_event(&story_id, "scene", "narrator", None, &[&persona_id, &yuna_id], "등대 토요일 다섯 시로 합시다.")
         .await;
     // 3. Multi-speaker assistant event (actor_id = None, kind = "assistant")
     let e_multi = env
@@ -401,9 +361,7 @@ async fn exact_grounding_structural_fact_downgrades_and_narrator_fact() {
         )
         .await;
 
-    let session = story_assistant::open(&env.store, story_id.clone())
-        .await
-        .unwrap();
+    let session = story_assistant::open(&env.store, story_id.clone()).await.unwrap();
     let res = story_assistant::search(
         &env.store,
         StoryAssistantSearchInputV1 {
@@ -421,14 +379,7 @@ async fn exact_grounding_structural_fact_downgrades_and_narrator_fact() {
     .await
     .unwrap();
     assert_eq!(res.items.len(), 4);
-    let id_of = |seq: i64| {
-        res.items
-            .iter()
-            .find(|i| i.seq == seq.to_string())
-            .unwrap()
-            .id
-            .clone()
-    };
+    let id_of = |seq: i64| res.items.iter().find(|i| i.seq == seq.to_string()).unwrap().id.clone();
 
     // Case A: Clean narrator alone -> certainty stays Fact!
     let prev_nar = story_assistant::preview(
@@ -701,13 +652,9 @@ async fn zero_side_effects_on_story_memories_and_main_prompt_plus_no_content_in_
     };
 
     let before_rows = ipc::story_rows(&env.store).await;
-    let before_prompt = crate::generation::prompt::prepare_for_test(&env.store, main_spec.clone())
-        .await
-        .unwrap();
+    let before_prompt = crate::generation::prompt::prepare_for_test(&env.store, main_spec.clone()).await.unwrap();
 
-    let session = story_assistant::open(&env.store, story_id.clone())
-        .await
-        .unwrap();
+    let session = story_assistant::open(&env.store, story_id.clone()).await.unwrap();
     let res = story_assistant::search(
         &env.store,
         StoryAssistantSearchInputV1 {
@@ -772,9 +719,7 @@ async fn zero_side_effects_on_story_memories_and_main_prompt_plus_no_content_in_
     assert_eq!(done.status, TaskStatus::Completed);
 
     // 1. Main RP prompt projection is 100% identical before & after!
-    let after_prompt = crate::generation::prompt::prepare_for_test(&env.store, main_spec)
-        .await
-        .unwrap();
+    let after_prompt = crate::generation::prompt::prepare_for_test(&env.store, main_spec).await.unwrap();
     assert_eq!(before_prompt, after_prompt);
     assert_eq!(before_rows, ipc::story_rows(&env.store).await);
 
@@ -812,40 +757,27 @@ async fn zero_side_effects_on_story_memories_and_main_prompt_plus_no_content_in_
         })
         .await
         .unwrap();
-    let after_mut = story_assistant::result(
-        &env.store,
-        session.session_id.clone(),
-        "req-zero-side-effects".into(),
-    )
-    .await
-    .unwrap()
-    .unwrap();
-    assert!(matches!(
-        after_mut.outcome,
-        StoryAssistantAnswerOutcomeV1::DiscardedStale
-    ));
+    let after_mut = story_assistant::result(&env.store, session.session_id.clone(), "req-zero-side-effects".into())
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(matches!(after_mut.outcome, StoryAssistantAnswerOutcomeV1::DiscardedStale));
 
     // 5. Cross-session & closed-session result_v1 returns STALE_SCOPE, unregistered returns Ok(None).
     let other_session = story_assistant::open(&env.store, story_id).await.unwrap();
     assert_eq!(
-        story_assistant::result(
-            &env.store,
-            other_session.session_id.clone(),
-            "req-zero-side-effects".into()
-        )
-        .await
-        .unwrap_err()
-        .code,
+        story_assistant::result(&env.store, other_session.session_id.clone(), "req-zero-side-effects".into())
+            .await
+            .unwrap_err()
+            .code,
         "STALE_SCOPE"
     );
-    assert!(story_assistant::result(
-        &env.store,
-        other_session.session_id.clone(),
-        "never-registered-id".into()
-    )
-    .await
-    .unwrap()
-    .is_none());
+    assert!(
+        story_assistant::result(&env.store, other_session.session_id.clone(), "never-registered-id".into())
+            .await
+            .unwrap()
+            .is_none()
+    );
     story_assistant::clear(&env.store, Some(Arc::clone(&env.mgr)), session.session_id.clone())
         .await
         .unwrap();
@@ -864,19 +796,10 @@ async fn preview_caps_stale_mutation_before_send_and_session_dispose_prevent_htt
     let (story_id, persona_id, yuna_id) = env.create_story_with_cast().await;
     let _profile = env.upsert_fake_profile().await;
     let e1 = env
-        .append_event(
-            &story_id,
-            "scene",
-            "narrator",
-            None,
-            &[&persona_id, &yuna_id],
-            "우체국 등불 기록이 남아 있다.",
-        )
+        .append_event(&story_id, "scene", "narrator", None, &[&persona_id, &yuna_id], "우체국 등불 기록이 남아 있다.")
         .await;
 
-    let session = story_assistant::open(&env.store, story_id.clone())
-        .await
-        .unwrap();
+    let session = story_assistant::open(&env.store, story_id.clone()).await.unwrap();
     let res = story_assistant::search(
         &env.store,
         StoryAssistantSearchInputV1 {
@@ -915,10 +838,7 @@ async fn preview_caps_stale_mutation_before_send_and_session_dispose_prevent_htt
     .await
     .unwrap();
     assert!(!empty_prev.can_send);
-    assert_eq!(
-        empty_prev.block_reason.as_deref(),
-        Some("NO_EVIDENCE_SELECTED")
-    );
+    assert_eq!(empty_prev.block_reason.as_deref(), Some("NO_EVIDENCE_SELECTED"));
 
     // Hook before HTTP send mutates settings -> pre_send_check fails cleanly with 0 HTTP and releases budget!
     let calls = Arc::new(AtomicUsize::new(0));
@@ -1014,14 +934,7 @@ async fn hidden_reasoning_and_custom_delimiters_excluded_by_dual_checked_display
         .unwrap();
 
     let e_clean = env
-        .append_event(
-            &story_id,
-            "scene",
-            "narrator",
-            None,
-            &[&persona_id, &yuna_id],
-            "우체국 등불이 조용히 빛난다.",
-        )
+        .append_event(&story_id, "scene", "narrator", None, &[&persona_id, &yuna_id], "우체국 등불이 조용히 빛난다.")
         .await;
     let e_hidden = env
         .append_event(
@@ -1034,9 +947,7 @@ async fn hidden_reasoning_and_custom_delimiters_excluded_by_dual_checked_display
         )
         .await;
 
-    let session = story_assistant::open(&env.store, story_id.clone())
-        .await
-        .unwrap();
+    let session = story_assistant::open(&env.store, story_id.clone()).await.unwrap();
     let res = story_assistant::search(
         &env.store,
         StoryAssistantSearchInputV1 {
@@ -1066,19 +977,10 @@ async fn concurrent_duplicate_start_and_resume_blocked() {
     let (story_id, persona_id, yuna_id) = env.create_story_with_cast().await;
     let _profile = env.upsert_fake_profile().await;
     let e1 = env
-        .append_event(
-            &story_id,
-            "scene",
-            "narrator",
-            None,
-            &[&persona_id, &yuna_id],
-            "우체국 앞마당에 첫눈이 내렸다.",
-        )
+        .append_event(&story_id, "scene", "narrator", None, &[&persona_id, &yuna_id], "우체국 앞마당에 첫눈이 내렸다.")
         .await;
 
-    let session = story_assistant::open(&env.store, story_id.clone())
-        .await
-        .unwrap();
+    let session = story_assistant::open(&env.store, story_id.clone()).await.unwrap();
     let res = story_assistant::search(
         &env.store,
         StoryAssistantSearchInputV1 {
@@ -1151,22 +1053,13 @@ async fn concurrent_duplicate_start_and_resume_blocked() {
     // Same preview under a DIFFERENT requestId MUST be rejected with STALE_PREVIEW!
     let mut diff_req = input.clone();
     diff_req.request_id = "req-dup-2".into();
-    assert_eq!(
-        story_assistant::start(&env.store, &env.mgr, diff_req)
-            .await
-            .unwrap_err()
-            .code,
-        "STALE_PREVIEW"
-    );
+    assert_eq!(story_assistant::start(&env.store, &env.mgr, diff_req).await.unwrap_err().code, "STALE_PREVIEW");
 
     // Same requestId with DIFFERENT approval fields MUST return TASK_IDEMPOTENCY_CONFLICT!
     let mut conflict_req = input;
     conflict_req.expected_model = "other-model".into();
     assert_eq!(
-        story_assistant::start(&env.store, &env.mgr, conflict_req)
-            .await
-            .unwrap_err()
-            .code,
+        story_assistant::start(&env.store, &env.mgr, conflict_req).await.unwrap_err().code,
         "TASK_IDEMPOTENCY_CONFLICT"
     );
 
@@ -1180,10 +1073,7 @@ async fn concurrent_duplicate_start_and_resume_blocked() {
         "story_assistant_cancel_v1",
         "story_assistant_clear_v1",
     ] {
-        assert_eq!(
-            link_core::policy::classify_command(cmd),
-            Some(link_core::policy::CommandPolicy::HostOnly)
-        );
+        assert_eq!(link_core::policy::classify_command(cmd), Some(link_core::policy::CommandPolicy::HostOnly));
     }
 
     // Cancel token sanity

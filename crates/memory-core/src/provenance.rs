@@ -316,6 +316,7 @@ fn row_snapshot_json(
 /// 1. Sorted parent dependency edges,
 /// 2. Sorted direct source rows (`source_story_id`, live lineage winner `seq/uid/rev/owner_story_id/kind/actor/audience/date/body_hash`),
 /// 3. All exposed, date, identity, and authority fields of the memory row itself.
+///
 /// Returns `Ok(None)` if the memory row or any direct source event is missing/invalid/out-of-lineage.
 pub fn compute_deps_digest(
     tx: &Transaction<'_>,
@@ -421,11 +422,16 @@ pub fn stamp_provenance(tx: &Transaction<'_>, input: StampInput<'_>) -> Result<(
             }
         }
     }
-    let (deps_digest, expected_source_count, digest_ok) =
-        match compute_deps_digest(tx, input.story_id, input.memory_kind, input.memory_id, &deps_vec)? {
-            Some((d, cnt)) => (d, cnt as i64, cnt > 0),
-            None => (String::new(), 0, false),
-        };
+    let (deps_digest, expected_source_count, digest_ok) = match compute_deps_digest(
+        tx,
+        input.story_id,
+        input.memory_kind,
+        input.memory_id,
+        &deps_vec,
+    )? {
+        Some((d, cnt)) => (d, cnt as i64, cnt > 0),
+        None => (String::new(), 0, false),
+    };
     let clean = input.direct_clean
         && input.system_prompt_clean
         && input.sanitized_input_clean

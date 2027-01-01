@@ -597,9 +597,9 @@ where
         }
         match this.fut.as_mut().poll(cx) {
             Poll::Ready(Ok(val)) => Poll::Ready(Ok(val)),
-            Poll::Ready(Err(err)) => Poll::Ready(Err(ProviderCallError::uncertain((this.map_err)(
-                err,
-            )))),
+            Poll::Ready(Err(err)) => {
+                Poll::Ready(Err(ProviderCallError::uncertain((this.map_err)(err))))
+            }
             Poll::Pending => Poll::Pending,
         }
     }
@@ -787,15 +787,11 @@ impl Sse {
                     self.write = count(u, "cache_creation_input_tokens")?;
                 }
                 Some("content_block_delta") => match v["delta"]["type"].as_str() {
-                    Some("text_delta") => {
-                        if self.emit(&v["delta"]["text"], sink) {
-                            self.pending_usage = None;
-                        }
+                    Some("text_delta") if self.emit(&v["delta"]["text"], sink) => {
+                        self.pending_usage = None
                     }
-                    Some("thinking_delta") => {
-                        if self.think(&v["delta"]["thinking"], sink) {
-                            self.pending_usage = None;
-                        }
+                    Some("thinking_delta") if self.think(&v["delta"]["thinking"], sink) => {
+                        self.pending_usage = None
                     }
                     _ => {}
                 },

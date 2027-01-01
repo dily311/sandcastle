@@ -172,7 +172,10 @@ impl Span {
         };
         let mut people = Vec::new();
         let mut people_names = Vec::new();
-        for p in s::list_people(tx, true)?.into_iter().filter(|p| there(&p.id)) {
+        for p in s::list_people(tx, true)?
+            .into_iter()
+            .filter(|p| there(&p.id))
+        {
             people.push(serde_json::json!({"id":p.id,"name":p.name}));
             people_names.push((p.id, p.name));
         }
@@ -772,10 +775,7 @@ pub fn apply_with_provenance(
                     && !e.purged
                     && e.seq >= 1
                     && e.seq <= span.end
-                    && matches!(
-                        e.kind.as_str(),
-                        "user" | "assistant" | "talk" | "narrator"
-                    )
+                    && matches!(e.kind.as_str(), "user" | "assistant" | "talk" | "narrator")
             });
         for (kind, mem_id) in &w.written {
             provenance::stamp_provenance(

@@ -338,14 +338,7 @@ impl Plan {
                     VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",params![id,part.lineage,arc,self.lineage,story,start,end,part.key,rev,title,out.summary,part.hash,pin,suppress,now,now])?;
                 mark_auto(tx, "arc_block", &id)?;
                 let part_seqs: Vec<i64> = part.seqs.into_iter().collect();
-                track(
-                    tx,
-                    story,
-                    "arc_block",
-                    &id,
-                    &part_seqs,
-                    part.ids,
-                )?;
+                track(tx, story, "arc_block", &id, &part_seqs, part.ids)?;
                 let mut part_deps = Vec::with_capacity(part.inputs.len());
                 for src in part.inputs {
                     let kind = if *tier == 2 { "episode" } else { "arc_block" };

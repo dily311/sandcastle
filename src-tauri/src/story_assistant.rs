@@ -18,15 +18,12 @@ use std::{
 };
 
 use chrono::Utc;
-use memory_core::{
-    list_authorized_memories_with_query, provenance as prov, AuthorizedMemoryQuery,
-};
+use memory_core::{list_authorized_memories_with_query, provenance as prov, AuthorizedMemoryQuery};
 use provider_core::{self as p, BudgetLedger, ProviderAdapter};
 use sha2::{Digest, Sha256};
 use story_core::{self as s, StoryCoreError::Domain, StoryTransaction as Tx};
 use task_core::{
-    CancelOutcome, CancellationToken, ExecutorOutcome, TaskContext, TaskCoreError, TaskErrorInfo,
-    TaskExecutor, TaskManager, TaskQuery, TaskRecord, TaskStatus,
+    CancelOutcome, CancellationToken, ExecutorOutcome, TaskContext, TaskCoreError, TaskErrorInfo, TaskExecutor, TaskManager, TaskQuery, TaskRecord, TaskStatus,
 };
 use tokio::sync::{watch, Mutex as AsyncMutex};
 
@@ -187,10 +184,7 @@ pub(crate) struct SessionHandle {
 
 impl SessionHandle {
     fn is_closed(&self) -> bool {
-        self.poll_gate
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .closed
+        self.poll_gate.lock().unwrap_or_else(|e| e.into_inner()).closed
     }
 }
 
@@ -314,8 +308,7 @@ impl Default for RegistryInner {
 }
 
 #[cfg(test)]
-pub(crate) type TestAdapterFactory =
-    Arc<dyn Fn(&p::ProviderProfile, &str) -> Option<Box<dyn ProviderAdapter>> + Send + Sync>;
+pub(crate) type TestAdapterFactory = Arc<dyn Fn(&p::ProviderProfile, &str) -> Option<Box<dyn ProviderAdapter>> + Send + Sync>;
 
 #[derive(Default)]
 pub(crate) struct StoryAssistantRegistry {
@@ -424,15 +417,11 @@ fn provider_target_and_credential(
     }
     let base = profile.pricing_target()?;
     if profile.provider_kind == "fake" {
-        let digest = sha256_hex(
-            format!("fake\0{base}\0no-secret").as_bytes(),
-        );
+        let digest = sha256_hex(format!("fake\0{base}\0no-secret").as_bytes());
         return Ok((base, digest, None));
     }
     if profile.provider_kind == "openai" && base.starts_with("http://") {
-        let digest = sha256_hex(
-            format!("openai\0{base}\0no-secret").as_bytes(),
-        );
+        let digest = sha256_hex(format!("openai\0{base}\0no-secret").as_bytes());
         return Ok((base, digest, None));
     }
     let _bound = p::verified_bound_target(profile)?;
@@ -466,9 +455,7 @@ fn pricing_digest(pricing: &p::Pricing) -> String {
         pricing.base.cache_read,
         pricing.base.cache_write,
         pricing.long_context_threshold,
-        pricing
-            .long_context
-            .map(|l| (l.input, l.output, l.cache_read, l.cache_write)),
+        pricing.long_context.map(|l| (l.input, l.output, l.cache_read, l.cache_write)),
         pricing.max_supported_context_tokens,
     ]))
     .unwrap_or_default();
@@ -486,13 +473,7 @@ fn resolve_provider_snapshot(
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .map(str::to_owned)
-        .or_else(|| {
-            settings
-                .memory_model
-                .as_ref()
-                .map(|m| m.profile_id.trim().to_owned())
-                .filter(|s| !s.is_empty())
-        })
+        .or_else(|| settings.memory_model.as_ref().map(|m| m.profile_id.trim().to_owned()).filter(|s| !s.is_empty()))
         .or_else(|| {
             settings
                 .default_profile_id
@@ -547,18 +528,15 @@ fn resolve_provider_snapshot(
     if model.trim().is_empty() {
         return Err("PROVIDER_UNAVAILABLE");
     }
-    let (provider_target, credential_digest, secret) =
-        provider_target_and_credential(store, &profile, secret_ref.as_deref()).map_err(|e| match e {
-            p::ProviderError::SecretMissing => "SECRET_MISSING",
-            p::ProviderError::SecretStoreError => "SECRET_STORE_ERROR",
-            _ => "PROVIDER_UNAVAILABLE",
-        })?;
-    let pricing = profile
-        .pricing(&model, s::now_ms())
-        .map_err(|e| match e {
-            p::ProviderError::ModelUnpriced => "MODEL_UNPRICED",
-            _ => "PROVIDER_UNAVAILABLE",
-        })?;
+    let (provider_target, credential_digest, secret) = provider_target_and_credential(store, &profile, secret_ref.as_deref()).map_err(|e| match e {
+        p::ProviderError::SecretMissing => "SECRET_MISSING",
+        p::ProviderError::SecretStoreError => "SECRET_STORE_ERROR",
+        _ => "PROVIDER_UNAVAILABLE",
+    })?;
+    let pricing = profile.pricing(&model, s::now_ms()).map_err(|e| match e {
+        p::ProviderError::ModelUnpriced => "MODEL_UNPRICED",
+        _ => "PROVIDER_UNAVAILABLE",
+    })?;
     let p_digest = pricing_digest(&pricing);
     let model_label = format!("{} · {}", profile.name, model);
     Ok(ResolvedProvider {
@@ -575,28 +553,14 @@ fn resolve_provider_snapshot(
     })
 }
 
-fn build_assistant_adapter(
-    store: &StoryStore,
-    resolved: &ResolvedProvider,
-) -> p::Result<Box<dyn ProviderAdapter>> {
+fn build_assistant_adapter(store: &StoryStore, resolved: &ResolvedProvider) -> p::Result<Box<dyn ProviderAdapter>> {
     #[cfg(test)]
-    if let Some(factory) = store
-        .assistant
-        .test_adapter_factory
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .clone()
-    {
+    if let Some(factory) = store.assistant.test_adapter_factory.lock().unwrap_or_else(|e| e.into_inner()).clone() {
         if let Some(adapter) = factory(&resolved.profile, &resolved.model) {
             return Ok(adapter);
         }
     }
-    adapter_from_verified_credential(
-        store,
-        &resolved.profile,
-        resolved.secret_ref.as_deref(),
-        resolved.secret.as_ref(),
-    )
+    adapter_from_verified_credential(store, &resolved.profile, resolved.secret_ref.as_deref(), resolved.secret.as_ref())
 }
 
 // ============================================================================
@@ -638,11 +602,7 @@ fn cutoff_chapters(
         title: "도입".into(),
     });
     for (after_seq, seq, title) in parsed {
-        out.push(CutoffChapter {
-            after_seq,
-            seq,
-            title,
-        });
+        out.push(CutoffChapter { after_seq, seq, title });
     }
     Ok(out)
 }
@@ -652,12 +612,7 @@ fn chapter_for_seq(chapters: &[CutoffChapter], seq: i64) -> &CutoffChapter {
     &chapters[idx]
 }
 
-fn load_version_edge_parents(
-    tx: &Tx<'_>,
-    story_id: &str,
-    kind: &str,
-    id: &str,
-) -> s::Result<Vec<(String, String)>> {
+fn load_version_edge_parents(tx: &Tx<'_>, story_id: &str, kind: &str, id: &str) -> s::Result<Vec<(String, String)>> {
     let sql = format!(
         "{} SELECT DISTINCT e.parent_kind, e.parent_id
          FROM memory_version_edges e
@@ -723,9 +678,7 @@ fn verify_memory_provenance(
         if deps.len() as i64 != seal.expected_dep_count {
             return Ok(None);
         }
-        let Some((digest, actual_src_count)) =
-            prov::compute_deps_digest(tx, story_id, kind, id, &deps).map_err(|_| s::INVALID)?
-        else {
+        let Some((digest, actual_src_count)) = prov::compute_deps_digest(tx, story_id, kind, id, &deps).map_err(|_| s::INVALID)? else {
             return Ok(None);
         };
         if actual_src_count as i64 != seal.expected_source_count || digest != seal.deps_digest {
@@ -750,9 +703,7 @@ fn verify_memory_provenance(
                 return Ok(None);
             }
             if let Some(allowed) = allowed_people {
-                if ev.actor_id.as_deref().is_some_and(|a| !allowed.contains(a))
-                    || ev.audience_ids.iter().any(|a| !allowed.contains(a))
-                {
+                if ev.actor_id.as_deref().is_some_and(|a| !allowed.contains(a)) || ev.audience_ids.iter().any(|a| !allowed.contains(a)) {
                     return Ok(None);
                 }
             }
@@ -818,7 +769,7 @@ fn tokenize_query(question: &str, extra_words: Option<&str>, look: &Look) -> Vec
         push_words(extra);
     }
     let q_lower = question.to_lowercase();
-    for (alias, _) in look.aliases() {
+    for alias in look.aliases().keys() {
         if alias.chars().count() >= 2 && q_lower.contains(alias.as_str()) && !tokens.contains(alias) {
             tokens.push(alias.clone());
         }
@@ -938,30 +889,15 @@ fn execute_search_read(
 
     // 1. Walk ALL permitted scene prose in [1..=cutoff_seq] (cutoff-first, zero future bleed!).
     let mut scene_events: Vec<(s::EventRecord, String, i64, String)> = Vec::new();
-    s::walk(
-        tx,
-        story_id,
-        Some("scene"),
-        &[],
-        (1, cutoff_seq),
-        false,
-        |e| {
-            if !e.deleted
-                && !e.purged
-                && e.channel == "scene"
-                && is_assistant_prose_kind(&e.kind)
-                && reader.sees_fields(&e.channel, &e.audience_ids)
-            {
-                if let Some(clean) =
-                    look.verified_visible_text(&e.body, e.kind != "user", story_cards_enabled, reasoning)
-                {
-                    let ch = chapter_for_seq(&chapters, e.seq);
-                    scene_events.push((e, clean, ch.seq, ch.title.clone()));
-                }
+    s::walk(tx, story_id, Some("scene"), &[], (1, cutoff_seq), false, |e| {
+        if !e.deleted && !e.purged && e.channel == "scene" && is_assistant_prose_kind(&e.kind) && reader.sees_fields(&e.channel, &e.audience_ids) {
+            if let Some(clean) = look.verified_visible_text(&e.body, e.kind != "user", story_cards_enabled, reasoning) {
+                let ch = chapter_for_seq(&chapters, e.seq);
+                scene_events.push((e, clean, ch.seq, ch.title.clone()));
             }
-            Ok(true)
-        },
-    )?;
+        }
+        Ok(true)
+    })?;
 
     let q_trimmed = question.trim();
     let q_lower = q_trimmed.to_lowercase();
@@ -1007,10 +943,7 @@ fn execute_search_read(
                 estimated_tokens: est,
                 selected_by_default: false,
             },
-            physical_key: (
-                StoryAssistantEvidenceKindV1::Scene,
-                format!("{}:{}", ev.seq, ev.uid),
-            ),
+            physical_key: (StoryAssistantEvidenceKindV1::Scene, format!("{}:{}", ev.seq, ev.uid)),
             event_kind: Some(ev.kind.clone()),
             source_seq: ev.seq,
         };
@@ -1062,7 +995,7 @@ fn execute_search_read(
                     for b in member_snap.beliefs {
                         if !b.is_private
                             && !snap.beliefs.iter().any(|x| x.id == b.id)
-                            && caught.all_know(&viewers, b.origin_seq, &[member_id.clone()])
+                            && caught.all_know(&viewers, b.origin_seq, std::slice::from_ref(member_id))
                         {
                             snap.beliefs.push(b);
                         }
@@ -1070,7 +1003,7 @@ fn execute_search_read(
                     for m in member_snap.character_memories {
                         if !m.is_private
                             && !snap.character_memories.iter().any(|x| x.id == m.id)
-                            && caught.all_know(&viewers, m.origin_seq, &[member_id.clone()])
+                            && caught.all_know(&viewers, m.origin_seq, std::slice::from_ref(member_id))
                         {
                             snap.character_memories.push(m);
                         }
@@ -1117,16 +1050,11 @@ fn execute_search_read(
                                         witness_ids: &[String]|
          -> s::Result<()> {
             if let Some(allowed) = &allowed_people {
-                if witness_ids.iter().any(|w| !allowed.contains(w))
-                    || owner_id.as_deref().is_some_and(|o| !allowed.contains(o))
-                {
+                if witness_ids.iter().any(|w| !allowed.contains(w)) || owner_id.as_deref().is_some_and(|o| !allowed.contains(o)) {
                     return Ok(());
                 }
             }
-            if story.persona_id.is_none()
-                && !cast_ids.is_empty()
-                && !cast_ids.iter().all(|c| witness_ids.contains(c))
-            {
+            if story.persona_id.is_none() && !cast_ids.is_empty() && !cast_ids.iter().all(|c| witness_ids.contains(c)) {
                 return Ok(());
             }
             let Some(src_seqs) = verify_memory_provenance(
@@ -1322,10 +1250,7 @@ fn execute_search_read(
                 if *ch_seq != hit_ch || ev.seq > cutoff_seq {
                     continue;
                 }
-                let pkey = (
-                    StoryAssistantEvidenceKindV1::Scene,
-                    format!("{}:{}", ev.seq, ev.uid),
-                );
+                let pkey = (StoryAssistantEvidenceKindV1::Scene, format!("{}:{}", ev.seq, ev.uid));
                 if !seen_keys.insert(pkey.clone()) {
                     continue;
                 }
@@ -1377,10 +1302,7 @@ fn execute_search_read(
             .then_with(|| a.1.physical_key.1.cmp(&b.1.physical_key.1))
     });
 
-    let base_prompt_tokens = counter
-        .count(FIXED_SYSTEM_PROMPT)
-        .saturating_add(counter.count(q_trimmed))
-        .saturating_add(64);
+    let base_prompt_tokens = counter.count(FIXED_SYSTEM_PROMPT).saturating_add(counter.count(q_trimmed)).saturating_add(64);
     let mut selected_keys: HashSet<(StoryAssistantEvidenceKindV1, String)> = HashSet::new();
     let mut used_tokens = base_prompt_tokens;
     for (_, item) in &ranked {
@@ -1415,10 +1337,7 @@ fn execute_search_read(
         &reasoning_digest,
         &cards_policy_digest,
         story_cards_enabled,
-        &items
-            .iter()
-            .map(|it| (&it.physical_key, &it.event_kind, &it.dto))
-            .collect::<Vec<_>>(),
+        &items.iter().map(|it| (&it.physical_key, &it.event_kind, &it.dto)).collect::<Vec<_>>(),
     ))?;
 
     let branch_label = story.parent_id.as_ref().map(|_| story.title.clone());
@@ -1456,12 +1375,7 @@ fn build_canonical_user_prompt(question: &str, selected: &[&VerifiedEvidenceItem
             StoryAssistantEvidenceKindV1::CharacterBelief => "character_belief",
             StoryAssistantEvidenceKindV1::CharacterMemory => "character_memory",
         };
-        let who = item
-            .dto
-            .speaker_name
-            .as_deref()
-            .or(item.dto.owner_name.as_deref())
-            .unwrap_or("Narration");
+        let who = item.dto.speaker_name.as_deref().or(item.dto.owner_name.as_deref()).unwrap_or("Narration");
         out.push_str(&format!(
             "[{}] ({}, ch={}, seq={}, who={}): {}\n",
             item.dto.id, kind_tag, item.dto.chapter_title, item.dto.seq, who, item.dto.text
@@ -1495,9 +1409,7 @@ fn build_preview(
     selected_items.sort_by_key(|it| search.by_id.get(&it.dto.id).copied().unwrap_or(usize::MAX));
     let canonical_ids: Vec<String> = selected_items.iter().map(|it| it.dto.id.clone()).collect();
     let user_prompt = build_canonical_user_prompt(&search.question, &selected_items);
-    let prompt_digest = sha256_hex(
-        format!("{FIXED_SYSTEM_PROMPT}\0{user_prompt}").as_bytes(),
-    );
+    let prompt_digest = sha256_hex(format!("{FIXED_SYSTEM_PROMPT}\0{user_prompt}").as_bytes());
 
     let resolved = resolve_provider_snapshot(tx, store, profile_id, model_override);
     let (counter, effective_max_output_tokens) = match &resolved {
@@ -1538,10 +1450,7 @@ fn build_preview(
             if block_reason.is_none() && total_input_tokens > avail {
                 block_reason = Some("CONTEXT_LIMIT_EXCEEDED".into());
             }
-            let est = r
-                .pricing
-                .estimate_reservation(fixed_tokens, user_tokens, effective_max_output_tokens)
-                .ok();
+            let est = r.pricing.estimate_reservation(fixed_tokens, user_tokens, effective_max_output_tokens).ok();
             if block_reason.is_none() && est.is_none() {
                 block_reason = Some("MODEL_UNPRICED".into());
             }
@@ -1707,9 +1616,7 @@ fn sent_has_conflicting_dialogue(sent: &[&VerifiedEvidenceItem]) -> bool {
     let mut has_conflict_marker = false;
     for item in sent {
         if item.dto.kind == StoryAssistantEvidenceKindV1::Scene {
-            if item.dto.actor_id.is_some()
-                || matches!(item.event_kind.as_deref(), Some("user" | "talk" | "assistant"))
-            {
+            if item.dto.actor_id.is_some() || matches!(item.event_kind.as_deref(), Some("user" | "talk" | "assistant")) {
                 dialogue_count += 1;
             }
             if has_proposal_or_uncertainty_marker(&item.dto.text) {
@@ -1751,11 +1658,7 @@ fn strip_code_fences(raw: &str) -> &str {
     }
 }
 
-fn parse_and_verify_answer(
-    raw_text: &str,
-    sent: &[&VerifiedEvidenceItem],
-    reasoning: &ReasoningSettingsV1,
-) -> StoryAssistantAnswerOutcomeV1 {
+fn parse_and_verify_answer(raw_text: &str, sent: &[&VerifiedEvidenceItem], reasoning: &ReasoningSettingsV1) -> StoryAssistantAnswerOutcomeV1 {
     let cleaned = strip_code_fences(raw_text);
     let Ok(parsed) = serde_json::from_str::<RawModelAnswer>(cleaned) else {
         return StoryAssistantAnswerOutcomeV1::FallbackToSearch {
@@ -1768,8 +1671,7 @@ fn parse_and_verify_answer(
         };
     }
 
-    let sent_map: HashMap<&str, &VerifiedEvidenceItem> =
-        sent.iter().map(|it| (it.dto.id.as_str(), *it)).collect();
+    let sent_map: HashMap<&str, &VerifiedEvidenceItem> = sent.iter().map(|it| (it.dto.id.as_str(), *it)).collect();
     let all_scene_ids: Vec<String> = sent
         .iter()
         .filter(|it| it.dto.kind == StoryAssistantEvidenceKindV1::Scene)
@@ -1787,8 +1689,7 @@ fn parse_and_verify_answer(
             };
         }
         // Reject hidden tags in model response as well.
-        if !matches!(sanitize_epub_text(text_trimmed, reasoning), SanitizeOutcome::Ok(ref c) if !c.is_empty())
-        {
+        if !matches!(sanitize_epub_text(text_trimmed, reasoning), SanitizeOutcome::Ok(ref c) if !c.is_empty()) {
             return StoryAssistantAnswerOutcomeV1::FallbackToSearch {
                 reason: "INVALID_RESPONSE_FORMAT".into(),
             };
@@ -1834,13 +1735,7 @@ fn parse_and_verify_answer(
                         ids.push(sid.clone());
                     }
                 }
-                (
-                    format!(
-                        "관련 기록이 있으나 확정된 사실로 확인되지 않았습니다. ({})",
-                        first.dto.text
-                    ),
-                    ids,
-                )
+                (format!("관련 기록이 있으나 확정된 사실로 확인되지 않았습니다. ({})", first.dto.text), ids)
             } else {
                 ("제공된 자료에서 확인할 수 없습니다.".into(), Vec::new())
             };
@@ -1882,12 +1777,7 @@ fn parse_and_verify_answer(
                         evidence_ids: dedup_ids,
                     });
                 } else {
-                    let attribution = first
-                        .dto
-                        .speaker_name
-                        .as_deref()
-                        .or(first.dto.owner_name.as_deref())
-                        .unwrap_or("기록");
+                    let attribution = first.dto.speaker_name.as_deref().or(first.dto.owner_name.as_deref()).unwrap_or("기록");
                     let mut final_ids = dedup_ids;
                     for sid in &all_scene_ids {
                         if !final_ids.contains(sid) {
@@ -1938,11 +1828,7 @@ fn parse_and_verify_answer(
         }
     }
 
-    let cited_evidence: Vec<StoryAssistantEvidenceV1> = sent
-        .iter()
-        .filter(|it| cited_set.contains(&it.dto.id))
-        .map(|it| it.dto.clone())
-        .collect();
+    let cited_evidence: Vec<StoryAssistantEvidenceV1> = sent.iter().filter(|it| cited_set.contains(&it.dto.id)).map(|it| it.dto.clone()).collect();
 
     StoryAssistantAnswerOutcomeV1::Answered {
         sentences: out_sentences,
@@ -1969,9 +1855,7 @@ async fn verify_step_a(
     let db_seq = store.db.mutation_seq();
     let cfg_seq = store.settings.mutation_seq();
     let settings = store.settings.get();
-    if settings.story_cards != search.story_cards_enabled
-        || settings.reasoning.digest() != search.reasoning_digest
-    {
+    if settings.story_cards != search.story_cards_enabled || settings.reasoning.digest() != search.reasoning_digest {
         return Err("STALE_SCOPE");
     }
 
@@ -1983,9 +1867,7 @@ async fn verify_step_a(
         .db
         .execute_read(move |tx| {
             // 1. Visibility fence check
-            if let Err(e) = search_clone.fence.check(tx) {
-                return Err(e);
-            }
+            search_clone.fence.check(tx)?;
             // 2. Recompute search snapshot and compare exact snapshot_digest
             let counter = p::TokenCounter::new("gemini", "");
             let live = execute_search_read(
@@ -2018,8 +1900,7 @@ async fn verify_step_a(
                 let Some(model) = prev.resolved_model.as_deref() else {
                     return Err(Domain("STALE_PREVIEW"));
                 };
-                let live_prov = resolve_provider_snapshot(tx, &store_clone, Some(pid), Some(model))
-                    .map_err(|_| Domain("STALE_PREVIEW"))?;
+                let live_prov = resolve_provider_snapshot(tx, &store_clone, Some(pid), Some(model)).map_err(|_| Domain("STALE_PREVIEW"))?;
                 let effective_out = live_prov.profile.max_output_tokens.min(MAX_OUTPUT_TOKENS);
                 let counter = p::TokenCounter::new(&live_prov.provider_kind, &live_prov.model);
                 let fixed_tok = counter.count(FIXED_SYSTEM_PROMPT).saturating_add(16);
@@ -2051,11 +1932,7 @@ async fn verify_step_a(
             _ => "STALE_SCOPE",
         })?;
 
-    Ok(PinnedVerification {
-        db_seq,
-        cfg_seq,
-        resolved,
-    })
+    Ok(PinnedVerification { db_seq, cfg_seq, resolved })
 }
 
 async fn cancel_with_latest_version(store: &StoryStore, mgr: &Arc<TaskManager>, task_id: &str) {
@@ -2083,11 +1960,7 @@ async fn cancel_with_latest_version(store: &StoryStore, mgr: &Arc<TaskManager>, 
                 store.assistant.mark_task_cancelled(task_id);
                 return;
             }
-            Ok(
-                CancelOutcome::AlreadyTerminal { .. }
-                | CancelOutcome::AlreadyInterrupted { .. }
-                | CancelOutcome::NotFound,
-            ) => return,
+            Ok(CancelOutcome::AlreadyTerminal { .. } | CancelOutcome::AlreadyInterrupted { .. } | CancelOutcome::NotFound) => return,
             Ok(CancelOutcome::VersionConflict { .. }) => {
                 // Loop and fetch latest version.
             }
@@ -2147,12 +2020,8 @@ async fn dispose_session(store: &StoryStore, mgr: Option<Arc<TaskManager>>, sess
     let mut guard = store.assistant.inner.lock().unwrap_or_else(|e| e.into_inner());
     guard.searches.retain(|_, s| s.session_id != session.session_id);
     guard.previews.retain(|_, p| p.session_id != session.session_id);
-    guard
-        .completed_results
-        .retain(|_, c| c.session_id != session.session_id);
-    guard
-        .request_owners
-        .retain(|_, owner| owner != &session.session_id);
+    guard.completed_results.retain(|_, c| c.session_id != session.session_id);
+    guard.request_owners.retain(|_, owner| owner != &session.session_id);
     guard.active_requests.retain(|_, slot| {
         if slot.session.session_id != session.session_id {
             return true;
@@ -2160,9 +2029,7 @@ async fn dispose_session(store: &StoryStore, mgr: Option<Arc<TaskManager>>, sess
         !matches!(*slot.phase_rx.borrow(), SlotPhase::Done { .. } | SlotPhase::Aborted(_))
     });
     let active_req_ids: HashSet<String> = guard.active_requests.keys().cloned().collect();
-    guard
-        .task_to_request
-        .retain(|_, rid| active_req_ids.contains(rid));
+    guard.task_to_request.retain(|_, rid| active_req_ids.contains(rid));
 }
 
 // ============================================================================
@@ -2202,10 +2069,7 @@ pub(crate) async fn open(store: &StoryStore, story_id: String) -> Result<StoryAs
     if let Some((evicted_id, evicted_handle)) = evicted {
         // Re-insert briefly or dispose directly using the evicted handle.
         let task_ids: Vec<String> = {
-            let mut poll = evicted_handle
-                .poll_gate
-                .lock()
-                .unwrap_or_else(|e| e.into_inner());
+            let mut poll = evicted_handle.poll_gate.lock().unwrap_or_else(|e| e.into_inner());
             poll.closed = true;
             evicted_handle.cancel_token.cancel();
             let mut guard = store.assistant.inner.lock().unwrap_or_else(|e| e.into_inner());
@@ -2233,16 +2097,10 @@ pub(crate) async fn open(store: &StoryStore, story_id: String) -> Result<StoryAs
                     cancel_with_latest_version(&store_evict, &mgr, &tid).await;
                 }
             }
-            let mut guard = store_evict
-                .assistant
-                .inner
-                .lock()
-                .unwrap_or_else(|e| e.into_inner());
+            let mut guard = store_evict.assistant.inner.lock().unwrap_or_else(|e| e.into_inner());
             guard.searches.retain(|_, s| s.session_id != evicted_id);
             guard.previews.retain(|_, p| p.session_id != evicted_id);
-            guard
-                .completed_results
-                .retain(|_, c| c.session_id != evicted_id);
+            guard.completed_results.retain(|_, c| c.session_id != evicted_id);
             guard.request_owners.retain(|_, o| o != &evicted_id);
         });
     }
@@ -2250,10 +2108,7 @@ pub(crate) async fn open(store: &StoryStore, story_id: String) -> Result<StoryAs
     Ok(StoryAssistantSessionV1 { session_id, story_id })
 }
 
-pub(crate) async fn search(
-    store: &StoryStore,
-    input: StoryAssistantSearchInputV1,
-) -> Result<StoryAssistantSearchResultV1, IpcErrorV1> {
+pub(crate) async fn search(store: &StoryStore, input: StoryAssistantSearchInputV1) -> Result<StoryAssistantSearchResultV1, IpcErrorV1> {
     let store = store.operation().await;
     let session_id = required(input.session_id)?;
     let story_id = required(input.story_id)?;
@@ -2275,11 +2130,7 @@ pub(crate) async fn search(
         if guard.closed_sessions.contains_key(&session_id) {
             return Err(error("STALE_SCOPE"));
         }
-        guard
-            .active_sessions
-            .get(&session_id)
-            .cloned()
-            .ok_or_else(|| error("STALE_SCOPE"))?
+        guard.active_sessions.get(&session_id).cloned().ok_or_else(|| error("STALE_SCOPE"))?
     };
     if session.story_id != story_id || session.is_closed() {
         return Err(error("STALE_SCOPE"));
@@ -2316,12 +2167,7 @@ pub(crate) async fn search(
                 counter,
             )?;
             let search_id = s::new_id();
-            let by_id: HashMap<String, usize> = computed
-                .items
-                .iter()
-                .enumerate()
-                .map(|(i, it)| (it.dto.id.clone(), i))
-                .collect();
+            let by_id: HashMap<String, usize> = computed.items.iter().enumerate().map(|(i, it)| (it.dto.id.clone(), i)).collect();
             let snapshot = SearchSnapshot {
                 search_id,
                 session_id: session_for_read,
@@ -2384,10 +2230,7 @@ pub(crate) async fn search(
     // Re-check session still alive before caching snapshot.
     {
         let mut guard = store.assistant.inner.lock().unwrap_or_else(|e| e.into_inner());
-        if guard.closed_sessions.contains_key(&session_id)
-            || !guard.active_sessions.contains_key(&session_id)
-            || session.is_closed()
-        {
+        if guard.closed_sessions.contains_key(&session_id) || !guard.active_sessions.contains_key(&session_id) || session.is_closed() {
             return Err(error("STALE_SCOPE"));
         }
         let sid = snapshot.search_id.clone();
@@ -2400,43 +2243,25 @@ pub(crate) async fn search(
     Ok(result_dto)
 }
 
-pub(crate) async fn preview(
-    store: &StoryStore,
-    input: StoryAssistantPreviewInputV1,
-) -> Result<StoryAssistantPreviewV1, IpcErrorV1> {
+pub(crate) async fn preview(store: &StoryStore, input: StoryAssistantPreviewInputV1) -> Result<StoryAssistantPreviewV1, IpcErrorV1> {
     let store = store.operation().await;
     let session_id = required(input.session_id)?;
     let search_id = required(input.search_id)?;
     let story_id = required(input.story_id)?;
     let profile_id = normalize_optional_id(input.profile_id);
     let model_override = normalize_optional_id(input.model_override);
-    let fence = ipc::fence(
-        Some(input.expected_visibility_epoch),
-        Some(input.expected_restore_generation),
-    )?;
+    let fence = ipc::fence(Some(input.expected_visibility_epoch), Some(input.expected_restore_generation))?;
 
     let (session, search) = {
         let mut guard = store.assistant.inner.lock().unwrap_or_else(|e| e.into_inner());
         if guard.closed_sessions.contains_key(&session_id) {
             return Err(error("STALE_SCOPE"));
         }
-        let session = guard
-            .active_sessions
-            .get(&session_id)
-            .cloned()
-            .ok_or_else(|| error("STALE_SCOPE"))?;
-        let search = guard
-            .searches
-            .get(&search_id)
-            .cloned()
-            .ok_or_else(|| error("STALE_SCOPE"))?;
+        let session = guard.active_sessions.get(&session_id).cloned().ok_or_else(|| error("STALE_SCOPE"))?;
+        let search = guard.searches.get(&search_id).cloned().ok_or_else(|| error("STALE_SCOPE"))?;
         (session, search)
     };
-    if session.story_id != story_id
-        || search.session_id != session_id
-        || search.story_id != story_id
-        || session.is_closed()
-    {
+    if session.story_id != story_id || search.session_id != session_id || search.story_id != story_id || session.is_closed() {
         return Err(error("STALE_SCOPE"));
     }
     if search.fence != fence {
@@ -2472,10 +2297,7 @@ pub(crate) async fn preview(
     let dto = preview_to_dto(&prev);
     {
         let mut guard = store.assistant.inner.lock().unwrap_or_else(|e| e.into_inner());
-        if guard.closed_sessions.contains_key(&session_id)
-            || !guard.active_sessions.contains_key(&session_id)
-            || session.is_closed()
-        {
+        if guard.closed_sessions.contains_key(&session_id) || !guard.active_sessions.contains_key(&session_id) || session.is_closed() {
             return Err(error("STALE_SCOPE"));
         }
         guard.previews.insert(prev.preview_id.clone(), prev);
@@ -2483,11 +2305,7 @@ pub(crate) async fn preview(
     Ok(dto)
 }
 
-pub(crate) async fn start(
-    store: &StoryStore,
-    mgr: &Arc<TaskManager>,
-    input: StoryAssistantStartInputV1,
-) -> Result<TaskSubmitResultV1, IpcErrorV1> {
+pub(crate) async fn start(store: &StoryStore, mgr: &Arc<TaskManager>, input: StoryAssistantStartInputV1) -> Result<TaskSubmitResultV1, IpcErrorV1> {
     let store = store.operation().await;
     // First check BEFORE DB replay: restore generation 0 means store unavailable!
     let restore_gen = store.gate.current();
@@ -2518,10 +2336,7 @@ pub(crate) async fn start(
     let expected_max_output_tokens = input.expected_max_output_tokens;
     let expected_visibility_epoch = required(input.expected_visibility_epoch)?;
     let expected_restore_generation = required(input.expected_restore_generation)?;
-    let fence = ipc::fence(
-        Some(expected_visibility_epoch.clone()),
-        Some(expected_restore_generation.clone()),
-    )?;
+    let fence = ipc::fence(Some(expected_visibility_epoch.clone()), Some(expected_restore_generation.clone()))?;
 
     let spec = AssistantTaskSpecV1 {
         request_id: req_id.clone(),
@@ -2554,23 +2369,14 @@ pub(crate) async fn start(
         .await
         .map_err(ipc::convert::map_error)?;
     if let Some(task) = existing.into_iter().next() {
-        let (existing_gen, _) =
-            task_envelope::decode(task.spec_version, &task.spec_json).map_err(|_| invalid())?;
-        let (expected_ver, expected_json) =
-            task_envelope::encode_for_generation(existing_gen, inner_json.clone())?;
-        if task.task_type != TASK_TYPE
-            || task.scope_key != scope_key
-            || task.spec_version != expected_ver
-            || task.spec_json != expected_json
-        {
+        let (existing_gen, _) = task_envelope::decode(task.spec_version, &task.spec_json).map_err(|_| invalid())?;
+        let (expected_ver, expected_json) = task_envelope::encode_for_generation(existing_gen, inner_json.clone())?;
+        if task.task_type != TASK_TYPE || task.scope_key != scope_key || task.spec_version != expected_ver || task.spec_json != expected_json {
             return Err(error("TASK_IDEMPOTENCY_CONFLICT"));
         }
         if matches!(
             task.status,
-            TaskStatus::Completed
-                | TaskStatus::Cancelled
-                | TaskStatus::Failed
-                | TaskStatus::Interrupted
+            TaskStatus::Completed | TaskStatus::Cancelled | TaskStatus::Failed | TaskStatus::Interrupted
         ) {
             return Ok(TaskSubmitResultV1 {
                 task: ipc::convert::from_task(task),
@@ -2584,17 +2390,7 @@ pub(crate) async fn start(
         };
         if let Some(mut rx) = live_rx {
             let _ = rx
-                .wait_for(|p| {
-                    matches!(
-                        p,
-                        SlotPhase::Active(_)
-                            | SlotPhase::Done {
-                                submit_result: Some(_),
-                                ..
-                            }
-                            | SlotPhase::Aborted(_)
-                    )
-                })
+                .wait_for(|p| matches!(p, SlotPhase::Active(_) | SlotPhase::Done { submit_result: Some(_), .. } | SlotPhase::Aborted(_)))
                 .await;
             if let Ok(Some(fresh)) = mgr.get_task(&task.id).await {
                 return Ok(TaskSubmitResultV1 {
@@ -2624,40 +2420,20 @@ pub(crate) async fn start(
         if guard.closed_sessions.contains_key(&session_id) {
             return Err(error("STALE_SCOPE"));
         }
-        let session = guard
-            .active_sessions
-            .get(&session_id)
-            .cloned()
-            .ok_or_else(|| error("STALE_SCOPE"))?;
-        let search = guard
-            .searches
-            .get(&search_id)
-            .cloned()
-            .ok_or_else(|| error("STALE_SCOPE"))?;
-        let preview = guard
-            .previews
-            .get(&preview_id)
-            .cloned()
-            .ok_or_else(|| error("STALE_PREVIEW"))?;
+        let session = guard.active_sessions.get(&session_id).cloned().ok_or_else(|| error("STALE_SCOPE"))?;
+        let search = guard.searches.get(&search_id).cloned().ok_or_else(|| error("STALE_SCOPE"))?;
+        let preview = guard.previews.get(&preview_id).cloned().ok_or_else(|| error("STALE_PREVIEW"))?;
         (session, search, preview)
     };
 
     if !search.include_memories {
         return Err(invalid());
     }
-    if session.story_id != story_id
-        || search.session_id != session_id
-        || search.story_id != story_id
-        || search.cutoff_seq != cutoff_seq
-        || session.is_closed()
+    if session.story_id != story_id || search.session_id != session_id || search.story_id != story_id || search.cutoff_seq != cutoff_seq || session.is_closed()
     {
         return Err(error("STALE_SCOPE"));
     }
-    if preview.session_id != session_id
-        || preview.search_id != search_id
-        || preview.story_id != story_id
-        || preview.cutoff_seq != cutoff_seq
-    {
+    if preview.session_id != session_id || preview.search_id != search_id || preview.story_id != story_id || preview.cutoff_seq != cutoff_seq {
         return Err(error("STALE_PREVIEW"));
     }
     if preview.fence != fence {
@@ -2692,9 +2468,7 @@ pub(crate) async fn start(
     }
 
     // Re-verify live DB state & live provider snapshot BEFORE consuming preview or submitting task.
-    verify_step_a(&store, &search, Some(&preview), true)
-        .await
-        .map_err(error)?;
+    verify_step_a(&store, &search, Some(&preview), true).await.map_err(error)?;
 
     // Atomic critical section under registry.inner: re-check duplicate slot, session, preview consumption, and insert!
     enum SlotDecision {
@@ -2706,10 +2480,7 @@ pub(crate) async fn start(
         if let Some(concurrent_slot) = guard.active_requests.get(&req_id).cloned() {
             SlotDecision::Join(concurrent_slot)
         } else {
-            if guard.closed_sessions.contains_key(&session_id)
-                || !guard.active_sessions.contains_key(&session_id)
-                || session.is_closed()
-            {
+            if guard.closed_sessions.contains_key(&session_id) || !guard.active_sessions.contains_key(&session_id) || session.is_closed() {
                 return Err(error("STALE_SCOPE"));
             }
             let Some(prev_mut) = guard.previews.get_mut(&preview_id) else {
@@ -2741,12 +2512,8 @@ pub(crate) async fn start(
                 phase_rx,
                 task_id: Mutex::new(None),
             });
-            guard
-                .request_owners
-                .insert(req_id.clone(), session_id.clone());
-            guard
-                .active_requests
-                .insert(req_id.clone(), Arc::clone(&slot));
+            guard.request_owners.insert(req_id.clone(), session_id.clone());
+            guard.active_requests.insert(req_id.clone(), Arc::clone(&slot));
             SlotDecision::Insert(slot)
         }
     };
@@ -2768,15 +2535,7 @@ pub(crate) async fn start(
     let fence_epoch = fence.visibility_epoch;
 
     let handle = tokio::spawn(async move {
-        let submit_res = mgr_spawn
-            .submit_custom(
-                task_req_id,
-                TASK_TYPE.into(),
-                scope_spawn,
-                version,
-                encoded_json,
-            )
-            .await;
+        let submit_res = mgr_spawn.submit_custom(task_req_id, TASK_TYPE.into(), scope_spawn, version, encoded_json).await;
 
         match submit_res {
             Ok(res) => {
@@ -2787,29 +2546,20 @@ pub(crate) async fn start(
                 };
                 let task_id_str = dto.task.id.clone();
                 let should_cancel = {
-                    let mut guard = store_spawn
-                        .assistant
-                        .inner
-                        .lock()
-                        .unwrap_or_else(|e| e.into_inner());
-                    *slot_spawn.task_id.lock().unwrap_or_else(|e| e.into_inner()) =
-                        Some(task_id_str.clone());
+                    let mut guard = store_spawn.assistant.inner.lock().unwrap_or_else(|e| e.into_inner());
+                    *slot_spawn.task_id.lock().unwrap_or_else(|e| e.into_inner()) = Some(task_id_str.clone());
                     if dto.deduplicated {
                         let _ = slot_spawn.phase_tx.send(SlotPhase::Active(dto.clone()));
                         if let Some(current) = guard.active_requests.get(&req_id_spawn) {
                             if !Arc::ptr_eq(current, &slot_spawn) {
                                 // A pre-existing live slot owns this request; don't overwrite it.
                             } else {
-                                guard
-                                    .task_to_request
-                                    .insert(task_id_str.clone(), req_id_spawn.clone());
+                                guard.task_to_request.insert(task_id_str.clone(), req_id_spawn.clone());
                             }
                         }
                         false
                     } else {
-                        guard
-                            .task_to_request
-                            .insert(task_id_str.clone(), req_id_spawn.clone());
+                        guard.task_to_request.insert(task_id_str.clone(), req_id_spawn.clone());
                         let next_phase = match slot_spawn.phase_rx.borrow().clone() {
                             SlotPhase::Done { .. } => SlotPhase::Done {
                                 submit_result: Some(dto.clone()),
@@ -2824,11 +2574,7 @@ pub(crate) async fn start(
                 };
                 if should_cancel {
                     cancel_with_latest_version(&store_spawn, &mgr_spawn, &task_id_str).await;
-                    let mut guard = store_spawn
-                        .assistant
-                        .inner
-                        .lock()
-                        .unwrap_or_else(|e| e.into_inner());
+                    let mut guard = store_spawn.assistant.inner.lock().unwrap_or_else(|e| e.into_inner());
                     guard.active_requests.remove(&req_id_spawn);
                     guard.task_to_request.remove(&task_id_str);
                 }
@@ -2839,16 +2585,12 @@ pub(crate) async fn start(
                     err,
                     TaskCoreError::InvalidInput(_)
                         | TaskCoreError::QueueFull { .. }
-                        | TaskCoreError::IdempotencyConflict { .. }
+                        | TaskCoreError::IdempotencyConflict
                         | TaskCoreError::ShuttingDown
                         | TaskCoreError::InvalidTransition { .. }
                 );
                 let mapped = ipc::convert::map_error(err);
-                let mut guard = store_spawn
-                    .assistant
-                    .inner
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner());
+                let mut guard = store_spawn.assistant.inner.lock().unwrap_or_else(|e| e.into_inner());
                 let _ = slot_spawn.phase_tx.send(SlotPhase::Aborted(mapped.code.clone()));
                 if let Some(current) = guard.active_requests.get(&req_id_spawn) {
                     if Arc::ptr_eq(current, &slot_spawn) {
@@ -2868,16 +2610,10 @@ pub(crate) async fn start(
         }
     });
 
-    handle
-        .await
-        .map_err(|_| error("TASK_ENGINE_UNAVAILABLE"))?
+    handle.await.map_err(|_| error("TASK_ENGINE_UNAVAILABLE"))?
 }
 
-async fn join_existing_slot(
-    slot: Arc<RequestSlot>,
-    session_id: &str,
-    approval_digest: &str,
-) -> Result<TaskSubmitResultV1, IpcErrorV1> {
+async fn join_existing_slot(slot: Arc<RequestSlot>, session_id: &str, approval_digest: &str) -> Result<TaskSubmitResultV1, IpcErrorV1> {
     if slot.session.session_id != session_id {
         return Err(error("STALE_SCOPE"));
     }
@@ -2886,25 +2622,12 @@ async fn join_existing_slot(
     }
     let mut rx = slot.phase_rx.clone();
     let phase = rx
-        .wait_for(|p| {
-            matches!(
-                p,
-                SlotPhase::Active(_)
-                    | SlotPhase::Done {
-                        submit_result: Some(_),
-                        ..
-                    }
-                    | SlotPhase::Aborted(_)
-            )
-        })
+        .wait_for(|p| matches!(p, SlotPhase::Active(_) | SlotPhase::Done { submit_result: Some(_), .. } | SlotPhase::Aborted(_)))
         .await
         .map_err(|_| error("TASK_ENGINE_UNAVAILABLE"))?
         .clone();
     match phase {
-        SlotPhase::Active(mut dto)
-        | SlotPhase::Done {
-            submit_result: Some(mut dto),
-        } => {
+        SlotPhase::Active(mut dto) | SlotPhase::Done { submit_result: Some(mut dto) } => {
             dto.deduplicated = true;
             Ok(dto)
         }
@@ -2913,11 +2636,7 @@ async fn join_existing_slot(
     }
 }
 
-pub(crate) async fn result(
-    store: &StoryStore,
-    session_id: String,
-    request_id: String,
-) -> Result<Option<StoryAssistantAnswerV1>, IpcErrorV1> {
+pub(crate) async fn result(store: &StoryStore, session_id: String, request_id: String) -> Result<Option<StoryAssistantAnswerV1>, IpcErrorV1> {
     let store = store.operation().await;
     let session_id = required(session_id)?;
     let req_id = required(request_id)?;
@@ -2928,11 +2647,7 @@ pub(crate) async fn result(
         if guard.closed_sessions.contains_key(&session_id) {
             return Err(error("STALE_SCOPE"));
         }
-        let session = guard
-            .active_sessions
-            .get(&session_id)
-            .cloned()
-            .ok_or_else(|| error("STALE_SCOPE"))?;
+        let session = guard.active_sessions.get(&session_id).cloned().ok_or_else(|| error("STALE_SCOPE"))?;
         if session.is_closed() {
             return Err(error("STALE_SCOPE"));
         }
@@ -2972,10 +2687,7 @@ pub(crate) async fn result(
     }
 
     // Re-verify Step A -> B -> C before returning ready answer; convert stale/expired to DiscardedStale!
-    if matches!(
-        entry.answer.outcome,
-        StoryAssistantAnswerOutcomeV1::DiscardedStale
-    ) {
+    if matches!(entry.answer.outcome, StoryAssistantAnswerOutcomeV1::DiscardedStale) {
         return Ok(Some(entry.answer));
     }
 
@@ -2988,19 +2700,13 @@ pub(crate) async fn result(
         let _disp = session.dispatch_lock.lock().await;
         let pause = store.db.mutation_pause();
         let _db_pause = pause.read().await;
-        let _settings_read = store
-            .settings
-            .settings_gate()
-            .read()
-            .unwrap_or_else(|e| e.into_inner());
+        let _settings_read = store.settings.settings_gate().read().unwrap_or_else(|e| e.into_inner());
         let closed = session.is_closed();
         if closed || s::now_ms() >= entry.expires_at_ms {
             fresh = false;
             break;
         }
-        if store.db.mutation_seq() == pinned.db_seq
-            && store.settings.mutation_seq() == pinned.cfg_seq
-        {
+        if store.db.mutation_seq() == pinned.db_seq && store.settings.mutation_seq() == pinned.cfg_seq {
             fresh = true;
             break;
         }
@@ -3030,9 +2736,7 @@ pub(crate) async fn cancel_task_detached(
             None => None,
         };
         // Acquire #4 session.dispatch_lock via RequestSlot's SessionHandle even if session was removed from active_sessions!
-        let session = store
-            .as_ref()
-            .and_then(|s| s.assistant.session_for_task(&task_id));
+        let session = store.as_ref().and_then(|s| s.assistant.session_for_task(&task_id));
         let _dispatch = match &session {
             Some(s) => Some(s.dispatch_lock.clone().lock_owned().await),
             None => None,
@@ -3088,11 +2792,7 @@ pub(crate) async fn cancel(
     Ok(ipc::convert::from_cancel_outcome(outcome))
 }
 
-pub(crate) async fn clear(
-    store: &StoryStore,
-    mgr: Option<Arc<TaskManager>>,
-    session_id: String,
-) -> Result<(), IpcErrorV1> {
+pub(crate) async fn clear(store: &StoryStore, mgr: Option<Arc<TaskManager>>, session_id: String) -> Result<(), IpcErrorV1> {
     let store = store.operation().await;
     let session_id = required(session_id)?;
     dispose_session(&store, mgr, &session_id).await;
@@ -3163,14 +2863,7 @@ async fn stream_assistant_text(
     Ok((text, usage))
 }
 
-async fn finish_budget_once(
-    store: &StoryStore,
-    settled_once: &mut bool,
-    key: &str,
-    status: &'static str,
-    amount: Option<i64>,
-    usage: Option<p::Usage>,
-) {
+async fn finish_budget_once(store: &StoryStore, settled_once: &mut bool, key: &str, status: &'static str, amount: Option<i64>, usage: Option<p::Usage>) {
     if *settled_once {
         return;
     }
@@ -3179,15 +2872,7 @@ async fn finish_budget_once(
     let _ = store
         .db
         .execute_pure_billing_settle(move |tx| {
-            BudgetLedger::finish_with_usage(
-                tx,
-                &key_owned,
-                status,
-                amount,
-                usage.as_ref(),
-                Utc::now(),
-            )
-            .map_err(provider_error)
+            BudgetLedger::finish_with_usage(tx, &key_owned, status, amount, usage.as_ref(), Utc::now()).map_err(provider_error)
         })
         .await;
 }
@@ -3200,18 +2885,12 @@ fn mark_slot_done(store: &StoryStore, req_id: &str, task_id: &str) {
             SlotPhase::Done { submit_result } => submit_result,
             _ => None,
         };
-        let _ = slot.phase_tx.send(SlotPhase::Done {
-            submit_result: existing_dto,
-        });
+        let _ = slot.phase_tx.send(SlotPhase::Done { submit_result: existing_dto });
     }
     guard.task_to_request.remove(task_id);
 }
 
-async fn execute_assistant_task(
-    store: &StoryStore,
-    task: &TaskRecord,
-    ctx: &TaskContext,
-) -> ExecutorOutcome {
+async fn execute_assistant_task(store: &StoryStore, task: &TaskRecord, ctx: &TaskContext) -> ExecutorOutcome {
     let fail = |code: &str| ExecutorOutcome::Failed(TaskErrorInfo::new(code, code, false));
 
     let Ok(spec) = serde_json::from_str::<AssistantTaskSpecV1>(&task.spec_json) else {
@@ -3235,15 +2914,9 @@ async fn execute_assistant_task(
                 *tid_lock = Some(task.id.clone());
             }
         }
-        guard
-            .task_to_request
-            .entry(task.id.clone())
-            .or_insert_with(|| req_id.clone());
+        guard.task_to_request.entry(task.id.clone()).or_insert_with(|| req_id.clone());
 
-        if slot.session.is_closed()
-            || slot.cancelled_by_clear.load(Ordering::SeqCst)
-            || slot.task_cancelled.load(Ordering::SeqCst)
-        {
+        if slot.session.is_closed() || slot.cancelled_by_clear.load(Ordering::SeqCst) || slot.task_cancelled.load(Ordering::SeqCst) {
             drop(guard);
             mark_slot_done(store, &req_id, &task.id);
             return ExecutorOutcome::Cancelled;
@@ -3302,15 +2975,7 @@ async fn execute_assistant_task(
     let reserve_res = store
         .db
         .execute_pure_billing_reserve(move |tx| {
-            BudgetLedger::reserve(
-                tx,
-                &reserve_profile,
-                &reserve_key,
-                "utility",
-                estimated_microusd,
-                Utc::now(),
-            )
-            .map_err(provider_error)
+            BudgetLedger::reserve(tx, &reserve_profile, &reserve_key, "utility", estimated_microusd, Utc::now()).map_err(provider_error)
         })
         .await;
     if let Err(e) = reserve_res {
@@ -3324,11 +2989,7 @@ async fn execute_assistant_task(
     if let Err(e) = ctx.authorize_dispatch().await {
         finish_budget_once(store, &mut settled_once, &ledger_key, "released", None, None).await;
         mark_slot_done(store, &req_id, &task.id);
-        return if ctx.is_cancelled() {
-            ExecutorOutcome::Cancelled
-        } else {
-            fail(e.code())
-        };
+        return if ctx.is_cancelled() { ExecutorOutcome::Cancelled } else { fail(e.code()) };
     }
 
     // Combined cancellation token: cancels on task cancel OR session clear.
@@ -3363,13 +3024,7 @@ async fn execute_assistant_task(
 
         Box::pin(async move {
             #[cfg(test)]
-            if let Some(hook) = store
-                .assistant
-                .before_http_send_hook
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .clone()
-            {
+            if let Some(hook) = store.assistant.before_http_send_hook.lock().unwrap_or_else(|e| e.into_inner()).clone() {
                 hook();
             }
             for _ in 0..3 {
@@ -3399,11 +3054,7 @@ async fn execute_assistant_task(
 
                 // Step C: verify stability under locks (nanoseconds!)
                 let closed = slot.session.is_closed();
-                if closed
-                    || slot.cancelled_by_clear.load(Ordering::SeqCst)
-                    || slot.task_cancelled.load(Ordering::SeqCst)
-                    || cancel.is_cancelled()
-                {
+                if closed || slot.cancelled_by_clear.load(Ordering::SeqCst) || slot.task_cancelled.load(Ordering::SeqCst) || cancel.is_cancelled() {
                     drop(db_guard);
                     drop(session_guard);
                     return Err(p::ProviderError::Cancelled);
@@ -3414,9 +3065,7 @@ async fn execute_assistant_task(
                     *err_cell.lock().unwrap_or_else(|e| e.into_inner()) = Some("STALE_PREVIEW");
                     return Err(p::ProviderError::Validation);
                 }
-                if store.db.mutation_seq() == pinned.db_seq
-                    && store.settings.mutation_seq() == pinned.cfg_seq
-                {
+                if store.db.mutation_seq() == pinned.db_seq && store.settings.mutation_seq() == pinned.cfg_seq {
                     // Drop order: db_guard (#5) then session_guard (#4)!
                     return Ok(p::PreSendPermit::new((db_guard, session_guard)));
                 }
@@ -3436,19 +3085,9 @@ async fn execute_assistant_task(
 
     let first_poll_runner: p::FirstPollRunner = Arc::new(move |run_first_poll| {
         // Strict #6 settings_gate.read() -> #7 session.poll_gate.lock()!
-        let _settings_guard = fp_settings
-            .settings_gate()
-            .read()
-            .unwrap_or_else(|e| e.into_inner());
-        let poll_guard = fp_slot
-            .session
-            .poll_gate
-            .lock()
-            .unwrap_or_else(|e| e.into_inner());
-        if poll_guard.closed
-            || fp_slot.cancelled_by_clear.load(Ordering::SeqCst)
-            || fp_slot.task_cancelled.load(Ordering::SeqCst)
-        {
+        let _settings_guard = fp_settings.settings_gate().read().unwrap_or_else(|e| e.into_inner());
+        let poll_guard = fp_slot.session.poll_gate.lock().unwrap_or_else(|e| e.into_inner());
+        if poll_guard.closed || fp_slot.cancelled_by_clear.load(Ordering::SeqCst) || fp_slot.task_cancelled.load(Ordering::SeqCst) {
             return Err(p::ProviderError::Cancelled);
         }
         if s::now_ms() >= fp_expires_at {
@@ -3492,41 +3131,17 @@ async fn execute_assistant_task(
                 let settled = pricing.settle(&u).ok();
                 let amount = settled.unwrap_or(estimated_microusd);
                 let valid_u = settled.map(|_| u);
-                finish_budget_once(
-                    store,
-                    &mut settled_once,
-                    &ledger_key,
-                    "settled",
-                    Some(amount),
-                    valid_u,
-                )
-                .await;
+                finish_budget_once(store, &mut settled_once, &ledger_key, "settled", Some(amount), valid_u).await;
             } else if e.billing_certainty == p::BillingCertainty::DefinitivelyUnbilled {
-                finish_budget_once(store, &mut settled_once, &ledger_key, "released", None, None)
-                    .await;
+                finish_budget_once(store, &mut settled_once, &ledger_key, "released", None, None).await;
             } else {
-                finish_budget_once(
-                    store,
-                    &mut settled_once,
-                    &ledger_key,
-                    "unresolved",
-                    None,
-                    None,
-                )
-                .await;
+                finish_budget_once(store, &mut settled_once, &ledger_key, "unresolved", None, None).await;
             }
             mark_slot_done(store, &req_id, &task.id);
-            if ctx.is_cancelled()
-                || slot.cancelled_by_clear.load(Ordering::SeqCst)
-                || slot.task_cancelled.load(Ordering::SeqCst)
-            {
+            if ctx.is_cancelled() || slot.cancelled_by_clear.load(Ordering::SeqCst) || slot.task_cancelled.load(Ordering::SeqCst) {
                 return ExecutorOutcome::Cancelled;
             }
-            if let Some(domain_code) = pre_send_err_cell
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .take()
-            {
+            if let Some(domain_code) = pre_send_err_cell.lock().unwrap_or_else(|e| e.into_inner()).take() {
                 return fail(domain_code);
             }
             return fail(provider_error(e.error).code());
@@ -3537,15 +3152,7 @@ async fn execute_assistant_task(
     let settled = usage.and_then(|u| pricing.settle(&u).ok());
     let settled_amount = settled.unwrap_or(estimated_microusd);
     let valid_usage = usage.filter(|_| settled.is_some());
-    finish_budget_once(
-        store,
-        &mut settled_once,
-        &ledger_key,
-        "settled",
-        Some(settled_amount),
-        valid_usage,
-    )
-    .await;
+    finish_budget_once(store, &mut settled_once, &ledger_key, "settled", Some(settled_amount), valid_usage).await;
 
     // Step 6 — Parse, Post-Response Scope Re-Verify & Atomic Completion Registration!
     let sent_items: Vec<&VerifiedEvidenceItem> = preview
@@ -3559,11 +3166,7 @@ async fn execute_assistant_task(
     let _coord = store.coordinator.lock(&task.id).await;
     let _finalize = slot.finalize_lock.lock().await;
 
-    if ctx.is_cancelled()
-        || slot.cancelled_by_clear.load(Ordering::SeqCst)
-        || slot.task_cancelled.load(Ordering::SeqCst)
-        || slot.session.is_closed()
-    {
+    if ctx.is_cancelled() || slot.cancelled_by_clear.load(Ordering::SeqCst) || slot.task_cancelled.load(Ordering::SeqCst) || slot.session.is_closed() {
         mark_slot_done(store, &req_id, &task.id);
         return ExecutorOutcome::Cancelled;
     }
@@ -3578,17 +3181,9 @@ async fn execute_assistant_task(
         };
         let session_guard = slot.session.dispatch_lock.clone().lock_owned().await;
         let db_guard = store.db.mutation_pause().clone().read_owned().await;
-        let _settings_read = store
-            .settings
-            .settings_gate()
-            .read()
-            .unwrap_or_else(|e| e.into_inner());
+        let _settings_read = store.settings.settings_gate().read().unwrap_or_else(|e| e.into_inner());
         let closed = slot.session.is_closed();
-        if closed
-            || ctx.is_cancelled()
-            || slot.cancelled_by_clear.load(Ordering::SeqCst)
-            || slot.task_cancelled.load(Ordering::SeqCst)
-        {
+        if closed || ctx.is_cancelled() || slot.cancelled_by_clear.load(Ordering::SeqCst) || slot.task_cancelled.load(Ordering::SeqCst) {
             drop(db_guard);
             drop(session_guard);
             mark_slot_done(store, &req_id, &task.id);
@@ -3600,9 +3195,7 @@ async fn execute_assistant_task(
             verified_seqs = None;
             break;
         }
-        if store.db.mutation_seq() == pinned.db_seq
-            && store.settings.mutation_seq() == pinned.cfg_seq
-        {
+        if store.db.mutation_seq() == pinned.db_seq && store.settings.mutation_seq() == pinned.cfg_seq {
             // Drop db_guard (#5) BEFORE finalize_completed_now().await!
             drop(db_guard);
             verified_seqs = Some((pinned.db_seq, pinned.cfg_seq));
@@ -3639,20 +3232,12 @@ async fn execute_assistant_task(
     if let Err(e) = ctx.finalize_completed_now(receipt_json).await {
         drop(held_session_guard);
         mark_slot_done(store, &req_id, &task.id);
-        return if ctx.is_cancelled() {
-            ExecutorOutcome::Cancelled
-        } else {
-            fail(e.code())
-        };
+        return if ctx.is_cancelled() { ExecutorOutcome::Cancelled } else { fail(e.code()) };
     }
 
     // Re-check post-finalize stability before publishing into completed_results!
     let final_outcome = match verified_seqs {
-        Some((db_seq_0, cfg_seq_0))
-            if !slot.session.is_closed()
-                && store.db.mutation_seq() == db_seq_0
-                && store.settings.mutation_seq() == cfg_seq_0 =>
-        {
+        Some((db_seq_0, cfg_seq_0)) if !slot.session.is_closed() && store.db.mutation_seq() == db_seq_0 && store.settings.mutation_seq() == cfg_seq_0 => {
             initial_outcome
         }
         _ => StoryAssistantAnswerOutcomeV1::DiscardedStale,
@@ -3672,8 +3257,7 @@ async fn execute_assistant_task(
 
     {
         let mut guard = store.assistant.inner.lock().unwrap_or_else(|e| e.into_inner());
-        if !slot.session.is_closed() && guard.active_sessions.contains_key(&slot.session.session_id)
-        {
+        if !slot.session.is_closed() && guard.active_sessions.contains_key(&slot.session.session_id) {
             guard.completed_results.insert(
                 req_id.clone(),
                 CompletedEntry {

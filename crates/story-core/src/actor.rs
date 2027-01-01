@@ -493,8 +493,7 @@ impl StoryDbActor {
         let mutation_seq = self.0.mutation_seq.clone();
         let mutation_pause = self.0.mutation_pause.clone();
         self.submit(priority, move |db| {
-            let _mutation_guard = (class.is_some()
-                && scope == MutationScope::MutatesStoryOrConfig)
+            let _mutation_guard = (class.is_some() && scope == MutationScope::MutatesStoryOrConfig)
                 .then(|| MutationGuard::acquire(mutation_seq, &mutation_pause));
             let behavior = if let Some(class) = class {
                 if let Some(check) = gate.get() {
