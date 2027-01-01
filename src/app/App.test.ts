@@ -1570,6 +1570,66 @@ describe("앱 뼈대", () => {
 			await waitFor(async () => expect((await mine()).map(s => s.scriptName)).toEqual(["별표 지우기"]));
 		});
 
+		it("프리셋 전용 정규식은 개요에서 전역 규칙과 따로 표시되고 선택을 해제하면 사라진다", async () => {
+			const { transport, side } = await open(async commands => {
+				vi.spyOn(commands, "storyTimelinePageV1");
+				const script = { scriptName: "항상 치환", findRegex: "x", placement: [2] };
+				const common = { scope: "global" as const, enabled: true, sortOrder: 0 };
+				await commands.libraryUpsertV1({ ...common, kind: "regex", name: "전역", dataJson: JSON.stringify([script]) });
+				const preset = await commands.libraryUpsertV1({ ...common, kind: "preset", name: "테스트", dataJson: JSON.stringify({ prompts: [], regexEnabled: true, regexScripts: [{ ...script, scriptName: "선택 시 치환" }] }) });
+				await commands.storyBindLibraryV1({ storyId: "story-root", presetId: preset.id, lorebookIds: [] });
+			});
+			expect(await side.findByText("선택 시 치환")).toBeInTheDocument();
+			await within(screen.getByRole("main")).findByText(/meet at the bookstore/);
+			// Loading the initial binding must not interrupt a read in progress.
+			expect(vi.mocked(transport.commands.storyTimelinePageV1).mock.calls.filter(([page]) => page.limit === 50 && !page.beforeSeq)).toHaveLength(1);
+			const redraw = vi.spyOn(transport.commands, "storyRenderEntriesV1");
+			await fireEvent.click(side.getByRole("button", { name: "프리셋: 테스트" }));
+			await fireEvent.click(side.getByRole("option", { name: "앱 기본값" }));
+			await waitFor(() => expect(side.queryByText("선택 시 치환")).toBeNull());
+			expect(side.getByText("항상 치환")).toBeInTheDocument();
+			await waitFor(() => expect(redraw).toHaveBeenCalledWith(expect.objectContaining({ storyId: "story-root", streaming: false })));
+		}, 15000);
+
+		it("이전 프리셋 전용 정규식은 직접 켜야 개요에 표시된다", async () => {
+			const { side } = await open(async commands => {
+				const dataJson = JSON.stringify({ prompts: [], regexScripts: [{ scriptName: "이전 규칙", findRegex: "우편함", placement: [2] }] });
+				const legacy = await commands.libraryUpsertV1({ kind: "preset", name: "이전 프리셋", scope: "global", enabled: true, sortOrder: 0, dataJson });
+				await commands.storyBindLibraryV1({ storyId: "story-root", presetId: legacy.id, lorebookIds: [] });
+			});
+			await side.findByRole("button", { name: "프리셋: 이전 프리셋" });
+			expect(side.queryByText("이전 규칙")).toBeNull();
+			await fireEvent.click(side.getByRole("tab", { name: "컨텍스트" }));
+			const toggle = await side.findByRole("switch", { name: "프리셋 정규식 사용" });
+			expect(toggle).not.toBeChecked();
+			await fireEvent.click(toggle);
+			await fireEvent.click(side.getByRole("tab", { name: "개요" }));
+			expect(await side.findByText("이전 규칙")).toBeInTheDocument();
+		}, 15000);
+
+		it("프리셋 전용 정규식은 프리셋을 따라가고 마지막 규칙을 삭제해도 프리셋은 남는다", async () => {
+			const { transport, side } = await open();
+			const list = () => transport.commands.libraryListV1("regex", false);
+			const separate = await list();
+			const saved = async () => JSON.parse((await transport.commands.libraryListV1("preset", false)).find(i => i.id === "lib-preset-default")!.dataJson);
+			await fireEvent.click(side.getByRole("tab", { name: "컨텍스트" }));
+			await fireEvent.click(await side.findByRole("button", { name: "새 정규식" }));
+			const dialog = within(screen.getByRole("dialog"));
+			await fireEvent.input(dialog.getByRole("textbox", { name: "이름" }), { target: { value: "전용 치환" } });
+			await fireEvent.input(dialog.getByRole("textbox", { name: "찾을 패턴" }), { target: { value: "/test/g" } });
+			await fireEvent.click(dialog.getByRole("button", { name: "저장" }));
+			await fireEvent.click(await side.findByRole("switch", { name: "전용 치환 사용" }));
+			await fireEvent.click(side.getByRole("button", { name: /^프리셋: Sandcastle/ }));
+			await fireEvent.click(side.getByRole("option", { name: "앱 기본값" }));
+			await waitFor(async () => expect(await saved()).toMatchObject({ regexEnabled: true, regexScripts: [{ scriptName: "전용 치환", disabled: true }], temperature: 0.7 }));
+			expect(side.queryByText("전용 치환")).toBeNull();
+			await fireEvent.click(side.getByRole("button", { name: "프리셋: 앱 기본값" }));
+			await fireEvent.click(side.getByRole("option", { name: /^Sandcastle/ }));
+			await fireEvent.click(await side.findByRole("button", { name: "전용 치환 삭제" }));
+			await waitFor(async () => expect((await saved()).regexScripts).toEqual([]), { timeout: 2000 });
+			expect(await list()).toEqual(separate);
+		}, 15000);
+
 		it("컨텍스트에서 토큰과 비용을 보고, 새 프리셋의 블록을 고치면 저절로 저장된다", async () => {
 			const { transport, side } = await open();
 			const start = vi.spyOn(transport.commands, "generateStartV1");

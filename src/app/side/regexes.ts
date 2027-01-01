@@ -26,7 +26,8 @@ export const blank = (): Script => ({ id: crypto.randomUUID(), scriptName: "", f
 
 export function scriptsOf(item: Item): Script[] {
 	try {
-		const data: unknown = JSON.parse(item.dataJson);
+		const parsed = JSON.parse(item.dataJson);
+		const data: unknown = item.kind === "preset" ? parsed.regexScripts ?? [] : parsed;
 		return [data].flat().flatMap(raw => {
 			if (!raw || typeof raw !== "object") return [];
 			const script = { ...blank(), id: "", ...(raw as Partial<Script>) };
@@ -36,6 +37,21 @@ export function scriptsOf(item: Item): Script[] {
 		return [];
 	}
 }
+/** Older imports also made a standalone copy. Leave their embedded rules off until opted in. */
+export interface PresetRegex {
+	regexScripts: Script[];
+	regexEnabled: boolean;
+}
+export function presetRegex(item: Item): PresetRegex {
+	const regexScripts = scriptsOf(item);
+	try {
+		const enabled = JSON.parse(item.dataJson).regexEnabled;
+		return { regexScripts, regexEnabled: typeof enabled === "boolean" ? enabled : !regexScripts.length };
+	} catch {
+		return { regexScripts, regexEnabled: true };
+	}
+}
+
 /** Items to save so that they hold `rows` in this order. A script moved past the edge of its item joins the next one. */
 export function regroup(items: Item[], rows: Row[]): { item: Item; scripts: Script[] }[] {
 	let at = 0;

@@ -11,6 +11,9 @@
 	import { createSorting, moved } from "$/ui/sorting.svelte";
 	import Switch from "$/ui/Switch.svelte";
 	import { useApp } from "../state.svelte";
+	import RegexGroup from "./RegexGroup.svelte";
+	import RegexDialog from "./RegexDialog.svelte";
+	import { blank, presetRegex } from "./regexes";
 	import PresetPrompts from "./PresetPrompts.svelte";
 	import { atTimes, freshBlock, isHistory, readOverrides, readPreset, times, timesOf, writePreset } from "./presets";
 
@@ -21,9 +24,13 @@
 	let options = $state(start.options);
 	let blocks = $state(start.blocks.map((block, key) => ({ key, block })));
 	let overrides = $state(untrack(() => readOverrides(preset.dataJson)));
+	const initialRegex = untrack(() => presetRegex(preset));
+	let regex = $state.raw(initialRegex);
+	let adding = $state(false);
+	const regexItem = $derived({ ...preset, dataJson: JSON.stringify(regex) });
 	let next = start.blocks.length;
 	let open = $state<number | null>(null);
-	const written = $derived(writePreset(untrack(() => preset.dataJson), blocks.map(b => b.block), options, overrides));
+	const written = $derived(writePreset(untrack(() => preset.dataJson), blocks.map(b => b.block), options, overrides, regex === initialRegex ? undefined : regex));
 	let last = untrack(() => written);
 	const sorting = createSorting(
 		(from, to) => (blocks = moved(blocks, from, to)),
@@ -50,6 +57,17 @@
 	<Slider label="Top P" help={t("preset.topPHelp")} bind:value={options.topP} min={0} max={1} step={0.01} rest={1} />
 	<Slider label="Top K" help={t("preset.topKHelp")} bind:value={options.topK} min={0} max={200} step={1} rest={0} />
 </section>
+<section>
+	<h2>{t("preset.regex")}<Button onclick={() => (adding = true)}><Icon name="plus" small />{t("regex.new")}</Button></h2>
+	<p class="note">{t("preset.regexHelp")}</p>
+	{#if regex.regexScripts.length}
+		<div class="head"><span class="name">{t("preset.regexEnabled")}</span><Switch label={t("preset.regexEnabled")} checked={regex.regexEnabled} onchange={regexEnabled => (regex = { ...regex, regexEnabled })} /></div>
+		<RegexGroup name={preset.name} items={[regexItem]} onpreset={regexScripts => (regex = { ...regex, regexScripts })} />
+	{/if}
+</section>
+{#if adding}
+	<RegexDialog script={blank()} onsave={script => (regex = { ...regex, regexScripts: [...regex.regexScripts, script] })} onclose={() => (adding = false)} />
+{/if}
 <section>
 	<h2>{t("preset.blocks")}<Button onclick={add}><Icon name="plus" small />{t("preset.addBlock")}</Button></h2>
 	<p class="note">{t("preset.blocksHelp")}</p>

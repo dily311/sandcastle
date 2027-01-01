@@ -10,7 +10,7 @@
 	import RegexDialog from "./RegexDialog.svelte";
 	import { regroup, scriptsOf, type Row, type Script } from "./regexes";
 
-	let { name, items }: { name: string; items: Item[] } = $props();
+	let { name, items, onpreset }: { name: string; items: Item[]; onpreset?: (scripts: Script[]) => void } = $props();
 	const app = useApp();
 	const saved = $derived(items.flatMap(item => scriptsOf(item).map(script => ({ item, script }))));
 	/** The order while something is being dragged. */
@@ -26,7 +26,10 @@
 	);
 	async function store(next: Row[]) {
 		for (const { item, scripts } of regroup(items, next)) {
-			if (scripts.length) await app.library.save(item, { dataJson: JSON.stringify(scripts) });
+			if (item.kind === "preset") {
+				if (onpreset) onpreset(scripts);
+				else await app.library.save(item, { dataJson: JSON.stringify({ ...JSON.parse(item.dataJson), regexScripts: scripts }) });
+			} else if (scripts.length) await app.library.save(item, { dataJson: JSON.stringify(scripts) });
 			else await app.library.remove(item.id);
 		}
 	}
@@ -50,7 +53,9 @@
 			<li class:held={sorting.held === i}>
 				<button type="button" class="grip" data-grip aria-label={t("side.reorder", { name: row.script.scriptName })} {...sorting.grip(i)}><Icon name="grip" small /></button>
 				<span class="name" class:off={row.script.disabled || !row.item.enabled} title={row.script.findRegex}>{row.script.scriptName || row.item.name}</span>
-				<IconButton icon="status" label={t("regexBridge.convert")} disabled={moving !== null || sorting.held !== null} onclick={() => (converting = { itemId: row.item.id, scriptIndex: indexOf(row) })} />
+				{#if row.item.kind === "regex"}
+					<IconButton icon="status" label={t("regexBridge.convert")} disabled={moving !== null || sorting.held !== null} onclick={() => (converting = { itemId: row.item.id, scriptIndex: indexOf(row) })} />
+				{/if}
 				<IconButton icon="edit" label={t("side.edit", { name: row.script.scriptName })} onclick={() => (editing = row)} />
 				<IconButton icon="trash" label={t("side.delete", { name: row.script.scriptName })} onclick={() => store(rows.filter(r => r !== row))} />
 				<Switch label={t("side.use", { name: row.script.scriptName })} checked={row.item.enabled && !row.script.disabled} onchange={on => change(row, { disabled: !on })} />
@@ -60,7 +65,7 @@
 </details>
 {#if editing}
 	{@const row = editing}
-	<RegexDialog script={row.script} onsave={script => change(row, script)} onconvert={() => (converting = { itemId: row.item.id, scriptIndex: indexOf(row) })} onclose={() => (editing = null)} />
+	<RegexDialog script={row.script} onsave={script => change(row, script)} onconvert={row.item.kind === "preset" ? undefined : () => (converting = { itemId: row.item.id, scriptIndex: indexOf(row) })} onclose={() => (editing = null)} />
 {/if}
 {#if converting}
 	<RegexBridgeDialog itemId={converting.itemId} scriptIndex={converting.scriptIndex} onclose={() => (converting = null)} />

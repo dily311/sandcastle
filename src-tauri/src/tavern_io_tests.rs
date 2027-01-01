@@ -324,7 +324,43 @@ async fn one_broken_file_does_not_stop_a_folder_import() {
 }
 
 #[tokio::test]
-async fn archive_import_reports_ids_from_every_regex_source() {
+async fn preset_regex_round_trips_through_checked_archive_into_fresh_store() {
+    let (a, b, out) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let source = StoryStore::open_file(a.path()).unwrap();
+    for (name, enabled) in [("A", true), ("Off", false)] {
+        let raw = json!({"prompts":[],"extensions":{"regex_scripts":[{"findRegex":"우편함","replaceString":"우편함!","placement":[2],"markdownOnly":true}],"sandcastle":{"regexEnabled":enabled}}});
+        let decoded = decode(raw.to_string().into_bytes(), name, ("global", None)).unwrap();
+        commit(&source, decoded, vec![]).await.unwrap();
+    }
+    let zip = out.path().join("presets.zip");
+    let input = TavernArchiveExportInputV1 {
+        dest_path: zip.to_string_lossy().into_owned(),
+        person_id: None,
+    };
+    let sent = blocking(&source, move |st| export_archive(st, input, &quiet, None)).await.unwrap();
+    assert_eq!((sent.presets, sent.regex_sets), (2, 0));
+    let fresh = StoryStore::open_file(b.path()).unwrap();
+    let got = blocking(&fresh, move |st| {
+        let preview = preview_archive(st, &zip)?;
+        assert!(preview.collisions.is_empty());
+        import_archive_checked(st, &zip, &preview.fingerprint, vec![], &quiet)
+    })
+    .await
+    .unwrap();
+    assert_eq!((got.counts.presets, got.counts.regex_sets), (2, 0));
+    assert!(got.created_regex_item_ids.is_empty());
+    let items = read(&fresh, |tx| s::library_list(tx, None, false)).await;
+    assert_eq!(items.len(), 2);
+    for item in items {
+        let data: Value = serde_json::from_str(&item.data_json).unwrap();
+        assert_eq!(data["regexEnabled"], item.name == "A");
+        assert_eq!(data["regexScripts"][0]["replaceString"], "우편함!");
+        assert_eq!(data["regexScripts"][0]["markdownOnly"], true);
+    }
+}
+
+#[tokio::test]
+async fn archive_import_reports_only_standalone_regex_items() {
     let dir = tempfile::tempdir().unwrap();
     let store = StoryStore::open_file(dir.path()).unwrap();
     let scripts = json!([{"scriptName":"Meter","findRegex":"HP:([0-9]+)","replaceString":"HP $1","markdownOnly":true}]);
@@ -347,11 +383,15 @@ async fn archive_import_reports_ids_from_every_regex_source() {
         ],
     );
     let all = blocking(&store, move |st| import_archive(st, &zip, &quiet)).await.unwrap();
-    assert_eq!(all.created_regex_item_ids.len(), 4, "{all:?}");
-    assert_eq!(all.counts.regex_sets, 4);
+    assert_eq!(all.created_regex_item_ids.len(), 3, "{all:?}");
+    assert_eq!(all.counts.regex_sets, 3);
+    let presets = read(&store, |tx| s::library_list(tx, Some("preset"), false)).await;
+    let saved: serde_json::Value = serde_json::from_str(&presets[0].data_json).unwrap();
+    assert_eq!(saved["regexScripts"][0]["scriptName"], "Meter");
+    assert_eq!(saved["regexEnabled"], true);
     let ids: HashSet<_> = first.created_regex_item_ids.into_iter().chain(all.created_regex_item_ids).collect();
     let items = read(&store, |tx| s::library_list(tx, Some("regex"), false)).await;
-    assert_eq!(items.len(), 5);
+    assert_eq!(items.len(), 4);
     assert!(items.iter().all(|item| ids.contains(&item.id)));
     assert_eq!(items.iter().filter(|item| item.scope == "character").count(), 2);
 }

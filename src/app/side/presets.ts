@@ -1,4 +1,5 @@
 import type { UtilityPromptsV1_Serialize } from "$/lib/bindings";
+import type { PresetRegex } from "./regexes";
 
 export interface Block {
 	identifier: string;
@@ -73,7 +74,7 @@ export function readPreset(dataJson: string): { blocks: Block[]; options: Option
 	return { blocks: [...blocks, ...listed.filter(b => !order.includes(b.identifier)).map(b => ({ ...b, enabled: false }))], options };
 }
 /** Writes the edited parts back over what the preset had. */
-export function writePreset(dataJson: string, blocks: Block[], options: Options, overrides: Overrides): string {
+export function writePreset(dataJson: string, blocks: Block[], options: Options, overrides: Overrides, regex?: PresetRegex): string {
 	let data: Data = {};
 	try {
 		data = object(JSON.parse(dataJson));
@@ -84,7 +85,7 @@ export function writePreset(dataJson: string, blocks: Block[], options: Options,
 		const kept: Override = { ...(text?.trim() ? { text } : {}), ...(on === false ? { on } : {}) };
 		return Object.keys(kept).length ? [[name, kept] as const] : [];
 	});
-	return JSON.stringify({ ...data, utilityPrompts: told.length ? Object.fromEntries(told) : undefined, ...options, prompts: blocks, promptOrder: blocks.map(b => b.identifier) });
+	return JSON.stringify({ ...data, ...regex, utilityPrompts: told.length ? Object.fromEntries(told) : undefined, ...options, prompts: blocks, promptOrder: blocks.map(b => b.identifier) });
 }
 /** When a block can be sent. Another try at a reply and a swipe are one thing in this app. */
 export const TIMES = { send: ["normal"], continue: ["continue"], again: ["regenerate", "swipe"], ghostwrite: ["impersonate"] } as const;

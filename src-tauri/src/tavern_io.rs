@@ -109,9 +109,9 @@ pub fn decode(bytes: Vec<u8>, name: &str, scope: (&str, Option<String>)) -> s::R
         let bytes = raw.as_bytes();
         let (label, data) = match kind {
             t::Kind::Preset => {
-                let preset = t::parse_preset(bytes).map_err(parse_error)?;
+                let mut preset = t::parse_preset(bytes).map_err(parse_error)?;
                 if !preset.regex_scripts.is_empty() {
-                    rows.push(("regex", json(&preset.regex_scripts)?, None));
+                    preset.regex_enabled.get_or_insert(true);
                 }
                 ("preset", json(preset)?)
             }

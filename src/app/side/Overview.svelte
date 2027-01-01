@@ -34,7 +34,7 @@
 	import RegexDialog from "./RegexDialog.svelte";
 	import RegexGroup from "./RegexGroup.svelte";
 	import StatusSettings from "./StatusSettings.svelte";
-	import { blank, scriptsOf } from "./regexes";
+	import { blank, presetRegex, scriptsOf } from "./regexes";
 
 	let { story, onpreset, onscripts = () => {} }: { story: Story; onpreset: () => void; onscripts?: () => void } = $props();
 	const app = useApp();
@@ -101,9 +101,12 @@
 		}
 	}
 
+	const preset = $derived(library.get(library.binding(story.id)?.presetId));
+	const embedded = $derived(preset?.enabled ? presetRegex(preset) : null);
 	const regexes = $derived(
 		[
 			{ id: "global", name: t("side.global"), items: library.of("regex", "global") },
+			...(preset && embedded?.regexEnabled && embedded.regexScripts.length ? [{ id: `preset-${preset.id}`, name: `${t("side.preset")} · ${preset.name}`, items: [preset] }] : []),
 			...cast.map(p => ({ id: p.id, name: p.name, items: library.of("regex", "character", p.id) })),
 			{ id: "story", name: t("side.thisStory"), items: library.of("regex", "story", story.id) },
 		].filter(group => group.items.length),

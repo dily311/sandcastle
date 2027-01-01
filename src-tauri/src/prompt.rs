@@ -968,6 +968,7 @@ fn assemble_generation(source: Source, guidance: Guidance, direction: Direction)
     };
     let mut preset = None;
     let mut rules = vec![];
+    let mut global_end = 0;
     let mut books = vec![];
     let mut packs = vec![];
     for a in library.0 {
@@ -976,6 +977,9 @@ fn assemble_generation(source: Source, guidance: Guidance, direction: Direction)
             "preset" => preset = tavern::parse_preset(bytes).ok(),
             "regex" => {
                 rules.extend(tavern::parse_regex_scripts(bytes).map_err(|_| s::INVALID)?);
+                if a.identity[1] == "global" {
+                    global_end = rules.len();
+                }
                 if rules.len() > tavern::MAX_RULES {
                     return Err(s::INVALID);
                 }
@@ -992,7 +996,13 @@ fn assemble_generation(source: Source, guidance: Guidance, direction: Direction)
         }
     }
     let prompts = match &preset {
-        Some(preset) => guidance.prompts.under(&preset.utility_prompts),
+        Some(preset) => {
+            crate::cards::insert_preset_rules(&mut rules, global_end, preset);
+            if rules.len() > tavern::MAX_RULES {
+                return Err(s::INVALID);
+            }
+            guidance.prompts.under(&preset.utility_prompts)
+        }
         None => guidance.prompts,
     };
     let processor = RegexProcessor(&rules);

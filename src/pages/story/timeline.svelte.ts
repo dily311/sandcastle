@@ -123,6 +123,17 @@ export function createTimeline(app: AppState, id: string, room?: Room) {
 	const active = $derived(busy(latest) || (latest?.status === "completed" && live?.task === latest.id));
 	const stamp = $derived(`${app.changes}:${latest?.id}:${latest?.status}`);
 
+	// The initial page already uses the saved binding. Only later switches and saves need a refresh.
+	let seenPreset: string | undefined;
+	$effect(() => {
+		const binding = app.library.binding(id);
+		if (!binding) return;
+		const preset = app.library.get(binding.presetId);
+		const current = `${preset?.id}:${preset?.updatedAtMs}`;
+		if (seenPreset !== undefined && current !== seenPreset) untrack(() => void refresh());
+		seenPreset = current;
+	});
+
 	// Another persona, or another view of who may see what: nothing read for the one before stays.
 	let epoch = untrack(() => app.personaEpoch);
 	$effect(() => {

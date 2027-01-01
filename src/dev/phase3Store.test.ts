@@ -21,6 +21,7 @@ describe("Phase 3 store & fixture-backed mock", () => {
 		// Preset import
 		const presetJson = JSON.stringify({
 			name: "Imported Preset",
+			extensions: { regex_scripts: [{ scriptName: "Mailbox", findRegex: "우편함", placement: [2] }] },
 			prompts: [{ identifier: "main", name: "Main", role: "system", content: "Stay in character.", enabled: true }],
 			temperature: 0.8,
 		});
@@ -32,6 +33,7 @@ describe("Phase 3 store & fixture-backed mock", () => {
 		});
 		expect(presetRes?.detectedKind).toBe("preset");
 		expect(presetRes?.createdItems).toHaveLength(1);
+		expect(JSON.parse(presetRes!.createdItems[0].dataJson)).toMatchObject({ regexEnabled: true, regexScripts: [{ scriptName: "Mailbox" }] });
 
 		// Lorebook import
 		const loreJson = JSON.stringify({

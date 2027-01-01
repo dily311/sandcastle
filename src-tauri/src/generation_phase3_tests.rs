@@ -366,6 +366,144 @@ async fn on_the_phone_someone_told_the_story_so_far_knows_what_the_teller_heard(
     env.close().await;
 }
 #[tokio::test]
+async fn preset_regex_import_switch_and_legacy_copy_apply_once() {
+    let env = Env::new(None).await;
+    let script = json!({"scriptName":"Mailbox","findRegex":"우편함","replaceString":"우편함!","placement":[1,2],"markdownOnly":true,"promptOnly":true});
+    let raw = json!({"prompts":[],"extensions":{"regex_scripts":[script,
+        {"findRegex":"화면","replaceString":"표시","placement":[2],"markdownOnly":true},
+        {"findRegex":"질문","replaceString":"전송","placement":[1],"promptOnly":true},
+        {"findRegex":"답변","replaceString":"저장","placement":[2]},
+        {"findRegex":"우편함","replaceString":"금지","placement":[1,2],"disabled":true}
+    ]}});
+    let decoded = crate::tavern_io::decode(raw.to_string().into_bytes(), "A", ("global", None)).unwrap();
+    let (_, made) = crate::tavern_io::commit(&env.store, decoded, vec![]).await.unwrap();
+    assert_eq!(made.len(), 1);
+    let a = made[0].id.clone();
+    env.store
+        .db
+        .execute_write(move |tx| {
+            s::library_upsert(tx, item("preset", "B", json!({"prompts":[]})))?;
+            let mut message = event(&input("old"), "우편함".into(), None);
+            message.kind = "assistant".into();
+            s::append_event(tx, message)?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    for (id, visible, outgoing, stored) in [
+        (Some(a.clone()), "우편함! 표시 질문", "우편함! 화면 전송", "우편함 질문 저장"),
+        (Some("B".to_owned()), "우편함 화면 질문", "우편함 화면 질문", "우편함 질문 답변"),
+        (None, "우편함 화면 질문", "우편함 화면 질문", "우편함 질문 답변"),
+        (Some(a), "우편함! 표시 질문", "우편함! 화면 전송", "우편함 질문 저장"),
+    ] {
+        let shown = env
+            .store
+            .db
+            .execute_write(move |tx| {
+                s::story_bind_library(tx, "s", id.as_deref(), &[])?;
+                assert_eq!(s::timeline(tx, "s", None, &[], 10)?.events[0].body, "우편함");
+                Ok(crate::cards::look(tx, "s")?.draw("우편함 화면 질문", true, 0, false))
+            })
+            .await
+            .unwrap();
+        assert_eq!(shown[0].text, visible);
+        let mut spec = input("preview");
+        spec.user_message_body = Some("우편함 화면 질문".into());
+        let prepared = prepare(&env.store, spec).await.unwrap();
+        assert_eq!(prepared.request.zones.zone2_messages.last().unwrap().text, outgoing);
+        let ctx = tavern::RegexContext {
+            character: "Yuna",
+            user: "User",
+            depth: 0,
+        };
+        assert_eq!(
+            tavern::lint_reply_preserving_open_boundary("우편함 질문 답변", &prepared.rules, &ctx).text,
+            stored
+        );
+    }
+
+    env.store
+        .db
+        .execute_write(move |tx| {
+            let mut copy = item("regex", "global-copy", json!([script]));
+            copy.scope = "global".into();
+            copy.scope_id = None;
+            s::library_upsert(tx, copy.clone())?;
+            let mut data = json!({"prompts":[],"regexScripts":[script]});
+            s::library_upsert(tx, item("preset", "legacy", data.clone()))?;
+            s::story_bind_library(tx, "s", Some("legacy"), &[])?;
+            let draw = || -> s::Result<String> { Ok(crate::cards::look(tx, "s")?.draw("우편함", true, 0, false)[0].text.clone()) };
+            assert_eq!(draw()?, "우편함!");
+            copy.enabled = false;
+            s::library_upsert(tx, copy.clone())?;
+            assert_eq!(draw()?, "우편함");
+            data["regexEnabled"] = true.into();
+            s::library_upsert(tx, item("preset", "legacy", data))?;
+            assert_eq!(draw()?, "우편함!");
+            copy.enabled = true;
+            s::library_upsert(tx, copy)?;
+            assert_eq!(draw()?, "우편함!");
+            s::story_bind_library(tx, "s", None, &[])?;
+            assert_eq!(draw()?, "우편함!");
+            assert_eq!(s::library_list(tx, Some("regex"), false)?[0].id, "global-copy");
+            Ok(())
+        })
+        .await
+        .unwrap();
+    env.close().await;
+}
+
+#[tokio::test]
+async fn preset_regex_follows_selection_after_global_rules_in_prompt_and_display() {
+    let env = Env::new(None).await;
+    env.store
+        .db
+        .execute_write(|tx| {
+            let mut global = item("regex", "common", json!({"findRegex":"seedword","replaceString":"commonword","placement":[1,2],"markdownOnly":true,"promptOnly":true}));
+            global.scope = "global".into();
+            global.scope_id = None;
+            s::library_upsert(tx, global)?;
+            s::library_upsert(tx, item("regex", "story", json!({"findRegex":"first","replaceString":"after-first","placement":[1,2],"markdownOnly":true,"promptOnly":true})))?;
+            for name in ["first", "second", "legacy", "inactive"] {
+                let mut data = json!({"prompts":[],"regexScripts":[{"findRegex":"commonword","replaceString":name,"placement":[1,2],"markdownOnly":true,"promptOnly":true}]});
+                if name != "legacy" {
+                    data["regexEnabled"] = true.into();
+                }
+                let mut preset = item("preset", name, data);
+                preset.enabled = name != "inactive";
+                s::library_upsert(tx, preset)?;
+            }
+            Ok(())
+        })
+        .await
+        .unwrap();
+    for (id, expected) in [
+        (Some("first"), "after-first"),
+        (Some("second"), "second"),
+        (None, "commonword"),
+        (Some("legacy"), "commonword"),
+        (Some("inactive"), "commonword"),
+        (Some("first"), "after-first"),
+    ] {
+        let shown = env
+            .store
+            .db
+            .execute_write(move |tx| {
+                s::story_bind_library(tx, "s", id, &[])?;
+                Ok(crate::cards::look(tx, "s")?.draw("seedword", true, 0, false))
+            })
+            .await
+            .unwrap();
+        let mut spec = input("preview");
+        spec.user_message_body = Some("seedword".into());
+        let request = prepare(&env.store, spec).await.unwrap().request;
+        assert_eq!(request.zones.zone2_messages.last().unwrap().text, expected, "{id:?}");
+        assert_eq!(shown[0].text, expected);
+    }
+    env.close().await;
+}
+
+#[tokio::test]
 async fn card_fields_and_depth_stay_as_they_were_frozen() {
     let env = Env::new(None).await;
     env.store.db.execute_write(|tx|{

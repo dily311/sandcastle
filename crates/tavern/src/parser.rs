@@ -167,6 +167,9 @@ pub struct Preset {
     pub top_k: Option<i32>,
     #[serde(skip_deserializing)]
     pub regex_scripts: Vec<RegexScript>,
+    /// Older library imports made a separate regex item. Their embedded copy stays dormant.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub regex_enabled: Option<bool>,
     /// What this preset says instead of the app's own instructions, by their name in the settings.
     #[serde(skip_deserializing, skip_serializing_if = "BTreeMap::is_empty")]
     pub utility_prompts: BTreeMap<String, UtilityPrompt>,
@@ -197,6 +200,7 @@ pub fn parse_preset(b: &[u8]) -> Result<Preset> {
     if !v.is_object() {
         return Err(TavernError::Invalid);
     }
+    let extension_enabled = v["extensions"]["sandcastle"]["regexEnabled"].as_bool();
     let utility_prompts = utility_prompts(&mut v);
     let scripts = embedded(&mut v)?;
     let mut slots = vec![];
@@ -237,6 +241,7 @@ pub fn parse_preset(b: &[u8]) -> Result<Preset> {
     let mut p: Preset = serde_json::from_value(v)?;
     p.prompt_order = slots;
     p.regex_scripts = scripts;
+    p.regex_enabled = p.regex_enabled.or(extension_enabled);
     p.utility_prompts = utility_prompts;
     Ok(p)
 }

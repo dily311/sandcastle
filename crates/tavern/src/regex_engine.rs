@@ -32,7 +32,7 @@ pub enum MacroMode {
     Raw,
     Escaped,
 }
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(default, rename_all = "camelCase")]
 pub struct RegexScript {
     pub id: String,

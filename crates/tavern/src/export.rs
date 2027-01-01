@@ -185,8 +185,13 @@ pub fn export_preset_value(preset: &Preset, raw: &str) -> Value {
             out[key] = value;
         }
     }
+    // Replace every spelling the importer recognizes, including rules deleted in the editor.
+    if let Some(Value::Object(ext)) = out.get_mut("extensions") {
+        ext.remove("regex_scripts");
+        ext.remove("regexScripts");
+    }
     let said = &preset.utility_prompts;
-    if !said.is_empty() {
+    if !said.is_empty() || !preset.regex_scripts.is_empty() {
         for path in ["/extensions", "/extensions/sandcastle"] {
             if !out.pointer(path).is_some_and(Value::is_object) {
                 match path {
@@ -195,9 +200,22 @@ pub fn export_preset_value(preset: &Preset, raw: &str) -> Value {
                 }
             }
         }
-        out["extensions"]["sandcastle"]["utilityPrompts"] = json!(said);
-    } else if let Some(Value::Object(ours)) = out.pointer_mut("/extensions/sandcastle") {
+    }
+    if let Some(Value::Object(ours)) = out.pointer_mut("/extensions/sandcastle") {
         ours.remove("utilityPrompts");
+        ours.remove("regexEnabled");
+        if !said.is_empty() {
+            ours.insert("utilityPrompts".into(), json!(said));
+        }
+        if !preset.regex_scripts.is_empty() {
+            ours.insert(
+                "regexEnabled".into(),
+                json!(preset.regex_enabled.unwrap_or(false)),
+            );
+        }
+    }
+    if !preset.regex_scripts.is_empty() {
+        out["extensions"]["regex_scripts"] = export_regex_value(&preset.regex_scripts);
     }
     for own_spelling in [
         "promptOrder",
@@ -205,6 +223,8 @@ pub fn export_preset_value(preset: &Preset, raw: &str) -> Value {
         "topP",
         "topK",
         "regexScripts",
+        "regex_scripts",
+        "regexEnabled",
         "utilityPrompts",
     ] {
         if let Some(map) = out.as_object_mut() {

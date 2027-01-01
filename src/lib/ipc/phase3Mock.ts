@@ -552,7 +552,12 @@ export function createPhase3MockHandlers(
 
 		// Preset / Chat Completion
 		if (Array.isArray(parsed.prompts) || Array.isArray(parsed.prompt_order) || typeof parsed.temperature === "number") {
-			return libraryImport("preset", fileName, rawJson, rawJson);
+			const extensions = isRecord(parsed.extensions) ? parsed.extensions : {};
+			const scripts = parsed.regex_scripts ?? extensions.regex_scripts ?? parsed.regexScripts ?? extensions.regexScripts;
+			if (!Array.isArray(scripts) || !scripts.length) return libraryImport("preset", fileName, rawJson, rawJson);
+			const own = isRecord(extensions.sandcastle) ? extensions.sandcastle : {};
+			const data = { ...parsed, regexScripts: scripts, regexEnabled: parsed.regexEnabled ?? own.regexEnabled ?? true };
+			return libraryImport("preset", fileName, JSON.stringify(data), rawJson);
 		}
 
 		throwTavernParseError("unrecognized SillyTavern asset schema");

@@ -250,11 +250,33 @@ fn flatten_card_nodes(nodes: &[t::CardNode], out: &mut String) {
         }
     }
 }
+/// Global rules precede the selected preset, followed by character and story rules.
+/// Older imports may still have an identical, independently editable global copy.
+pub(crate) fn insert_preset_rules(rules: &mut Vec<t::RegexScript>, global_end: usize, preset: &t::Preset) {
+    if preset.regex_enabled != Some(true) || preset.regex_scripts.is_empty() {
+        return;
+    }
+    let extra: Vec<_> = preset
+        .regex_scripts
+        .iter()
+        .filter(|rule| !rules[..global_end].contains(rule))
+        .cloned()
+        .collect();
+    rules.splice(global_end..global_end, extra);
+}
+
 pub fn look(tx: &Tx<'_>, story: &str) -> s::Result<Look> {
     let record = s::story(tx, story)?;
     let mut rules = vec![];
+    let mut global_end = 0;
     for item in s::library_in_scope(tx, story, "regex")? {
         rules.extend(t::parse_regex_scripts(item.data_json.as_bytes()).unwrap_or_default());
+        if item.scope == "global" {
+            global_end = rules.len();
+        }
+    }
+    if let Some(preset) = s::story_preset(tx, story)?.and_then(|raw| t::parse_preset(raw.as_bytes()).ok()) {
+        insert_preset_rules(&mut rules, global_end, &preset);
     }
     let user = match &record.persona_id {
         Some(id) => s::person_name(tx, id)?,

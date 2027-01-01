@@ -88,6 +88,29 @@ fn legacy_cards_can_have_null_optional_fields() {
     assert!(parse_card(br#"{"name":"Legacy","description":42}"#).is_err());
 }
 #[test]
+fn preset_regex_export_replaces_stale_rules_and_honors_deletion() {
+    let raw = r#"{"prompts":[],"extensions":{"other":1,"regex_scripts":[{"findRegex":"old","placement":[2]}]}}"#;
+    let mut preset = parse_preset(raw.as_bytes()).unwrap();
+    preset.regex_scripts[0].find_regex = "edited".into();
+    let file = export_preset_value(&preset, raw);
+    assert_eq!(file["extensions"]["other"], 1);
+    assert_eq!(file["extensions"]["regex_scripts"][0]["placement"][0], 2);
+    assert_eq!(
+        parse_preset(file.to_string().as_bytes())
+            .unwrap()
+            .regex_scripts[0]
+            .find_regex,
+        "edited"
+    );
+    preset.regex_scripts.clear();
+    let empty = export_preset_value(&preset, raw);
+    assert!(parse_preset(empty.to_string().as_bytes())
+        .unwrap()
+        .regex_scripts
+        .is_empty());
+}
+
+#[test]
 fn a_preset_carries_what_it_says_instead_of_the_app() {
     let raw = r#"{"prompts":[],"extensions":{"other":1,"sandcastle":{"utilityPrompts":{"variables":{"on":false},"regenerateReply":{"text":"Shorter."},"broken":3}}}}"#;
     let preset = parse_preset(raw.as_bytes()).unwrap();
