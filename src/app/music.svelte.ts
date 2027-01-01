@@ -44,7 +44,7 @@ interface Next {
 	index: number;
 	startAt?: number;
 }
-type Origin = "story" | "manual";
+type Origin = "story" | "manual" | "preview";
 /** Where someone is in a game, so that music follows them there. */
 export interface MusicPlace {
 	anchor: ReadingPosition | null;
@@ -165,13 +165,11 @@ export function createMusic(deps: MusicDeps) {
 	let storyId: string | null = null;
 	let storySync = 0;
 	let manualIntentGen = 0;
-	/** What the story asks for now, as the engine names it. */
-	let lastScene: string | null = null;
 	let lastPlace: MusicPlace | null = null;
-	// A manual pick can precede the first valid scene response.
-	let manual: { storyId: string; scene: string | null } | null = null;
-	// A named manual playlist remains selected across scene changes.
-	let manualPlaylist = false;
+	// Personal music owns the single audio engine even while paused.
+	let manualOwned = $state(false);
+	let personalQueue = $state.raw<PlayableItem[]>([]);
+	let personalGiven: PlayableItem[] = [];
 	let recentKeys = $state.raw<string[]>([]);
 	function rememberPlayed() {
 		if (origin !== "manual" || !current || !trackOf(current)) return;
@@ -293,7 +291,7 @@ export function createMusic(deps: MusicDeps) {
 		ytScreenVisible = false;
 	}
 
-	const loopsOne = () => repeat === "one" || (origin === "story" && queue.length === 1);
+	const loopsOne = () => (origin === "manual" && repeat === "one") || (origin === "story" && queue.length === 1);
 	const live = (att: LocalAttempt, gen = att.gen) => !att.released && local === att && att.gen === gen && owns(gen);
 	function invalidate() {
 		switching = false;
@@ -317,7 +315,9 @@ export function createMusic(deps: MusicDeps) {
 	}
 	/** After the person chose another order. What plays goes on. */
 	function rearrange() {
-		queue = arranged(given);
+		personalQueue = arranged(personalGiven);
+		if (origin !== "manual") return;
+		queue = personalQueue;
 		queueIndex = queue.findIndex(item => item.key === current?.key);
 	}
 
@@ -345,8 +345,9 @@ export function createMusic(deps: MusicDeps) {
 			if (!keepQueue) queue = given = [];
 		} else if (next.queue !== queue) {
 			given = next.queue;
-			queue = arranged(given);
+			queue = why === "manual" ? arranged(given) : given;
 		}
+		if (next && why === "manual") personalQueue = queue;
 		queueIndex = next ? (queue === next.queue ? next.index : queue.indexOf(next.item)) : -1;
 		currentTime = next?.startAt ?? 0;
 		duration = 0;
@@ -575,22 +576,23 @@ export function createMusic(deps: MusicDeps) {
 	function pickNext(step: 1 | -1, auto: boolean): number | null {
 		if (!queue.length) return null;
 		if (auto && loopsOne()) return queueIndex;
-		if (shuffle && step === 1 && queue.length > 1) {
+		if (origin === "manual" && shuffle && step === 1 && queue.length > 1) {
 			let i = queueIndex;
 			while (i === queueIndex) i = Math.floor(Math.random() * queue.length);
 			return i;
 		}
 		const i = queueIndex + step;
 		if (i >= 0 && i < queue.length) return i;
-		return repeat === "all" || origin === "story" ? (i + queue.length) % queue.length : null;
+		return (origin === "manual" && repeat === "all") || origin === "story" ? (i + queue.length) % queue.length : null;
 	}
 	async function advance(auto: boolean, step: 1 | -1 = 1) {
 		if (destroyed || deps.disguised() || (auto && (userPaused || leavePaused))) return;
 		if (!auto) manualIntentGen++;
 		const i = pickNext(step, auto);
 		if (i === null) {
-			// Natural exhaustion is not an explicit Stop: keep the selected list for replay.
-			if (auto) await transitionTo(null, origin ?? "manual", storyTarget, origin === "manual");
+			if (auto && origin === "manual") await releaseManual(true);
+			else if (auto && origin === "preview") await stopPreview();
+			else if (auto) await transitionTo(null, origin ?? "story");
 			return;
 		}
 		const list = queue;
@@ -600,6 +602,7 @@ export function createMusic(deps: MusicDeps) {
 	/** Stops everything at once, without a fade. */
 	function silenceNow() {
 		storySync++;
+		manualIntentGen++;
 		invalidate();
 		userPaused = leavePaused = false;
 		activeStoryCue = externalUrl = errorMessage = null;
@@ -611,7 +614,8 @@ export function createMusic(deps: MusicDeps) {
 		current = null;
 		origin = null;
 		storyTarget = null;
-		manualPlaylist = false;
+		manualOwned = false;
+		personalQueue = personalGiven = [];
 		recentKeys = [];
 		queue = given = [];
 		queueIndex = -1;
@@ -799,7 +803,7 @@ export function createMusic(deps: MusicDeps) {
 		const list = result.playlistId ? library.playlists.find(p => p.id === result.playlistId) : undefined;
 		const items = (list?.trackIds ?? []).map(available).filter((x): x is PlayableItem => x !== null);
 		if (list && items.length) {
-			const index = shuffle ? Math.floor(Math.random() * items.length) : 0;
+			const index = 0;
 			return { next: { item: items[index], queue: items, index }, key: `default:playlist:${list.id}` };
 		}
 		const next = single(fallbackItem(result.fallback));
@@ -810,12 +814,10 @@ export function createMusic(deps: MusicDeps) {
 	function enterStory(id: string) {
 		if (storyId === id) return;
 		storyId = id;
-		manual = manualPlaylist ? { storyId: id, scene: null } : null;
 		lastPlace = null;
-		lastScene = null;
 	}
 
-	/** Works out what the story plays now and goes there. A pick of the person holds while the scene stays as it was. */
+	/** Resolve current story intent; a manual selection retains ownership until explicitly released. */
 	async function syncStory(id: string, where: MusicPlace | null = lastPlace) {
 		const ask = ++storySync;
 		const intent = manualIntentGen;
@@ -834,25 +836,12 @@ export function createMusic(deps: MusicDeps) {
 		if (!requested()) return;
 		const seen = deps.fence();
 		if ((seen.expectedVisibilityEpoch !== null && result.visibilityEpoch !== seen.expectedVisibilityEpoch) || (seen.expectedRestoreGeneration !== null && result.restoreGeneration !== seen.expectedRestoreGeneration)) return;
-		const scene = result.bgmContextFingerprint;
-		// A valid first response may identify the manual pick's scene even if
-		// the user took over while it was in flight. It must never start playback.
-		if (manual?.storyId === id && !manual.scene) {
-			manual.scene = scene;
-			lastScene = scene;
-			return;
-		}
-		if (!fresh()) return;
-		lastScene = scene;
-		if (manual) {
-			if (manual.storyId === id && (manualPlaylist || manual.scene === scene)) return;
-			manual = null;
-		}
 		activeStoryCue = result.kind === "cue" ? result.label : null;
+		if (!fresh() || manualOwned) return;
 		if (deps.disguised() || !music().autoplayInStory) return;
 		if (result.kind === "disabled" || result.kind === "none") {
 			storyTarget = null;
-			if (origin === "story") await transitionTo(null, "story");
+			if (origin === "story" || origin === "preview") await transitionTo(null, "story");
 			return;
 		}
 		if (result.kind === "stop") {
@@ -862,13 +851,13 @@ export function createMusic(deps: MusicDeps) {
 			return;
 		}
 		if (!libraryRead) await refresh();
-		if (!fresh()) return;
+		if (!fresh() || manualOwned) return;
 		const dbId = await deps.databaseId(id).catch(() => null);
-		if (!fresh()) return;
+		if (!fresh() || manualOwned) return;
 		const chosen = plan(result, dbId, id);
 		if (!chosen) {
 			storyTarget = null;
-			if (origin === "story") await transitionTo(null, "story");
+			if (origin === "story" || origin === "preview") await transitionTo(null, "story");
 			if (fresh() && !current && result.fallback?.kind === "local") fail("file_missing", result.fallback.title);
 			return;
 		}
@@ -880,14 +869,49 @@ export function createMusic(deps: MusicDeps) {
 		await transitionTo(chosen.next, "story", chosen.key);
 	}
 
-	/** A manually selected playlist is independent of scene changes; a one-off preview lasts through its scene. */
-	async function playManual(next: Next | null, silence = false, playlist = next !== null && next.queue === queue && manualPlaylist) {
-		if (destroyed || deps.disguised() || (!next && !silence)) return;
+	/** Personal music owns the engine until stopped or naturally exhausted. */
+	async function playManual(next: Next | null) {
+		if (destroyed || deps.disguised() || !next) return;
 		manualIntentGen++;
-		manualPlaylist = playlist;
-		manual = storyId ? { storyId, scene: lastScene } : null;
+		manualOwned = true;
+		if (next.queue !== personalQueue) personalGiven = next.queue;
+		personalQueue = arranged(personalGiven);
 		storyTarget = null;
 		await transitionTo(next, "manual");
+	}
+
+	async function releaseManual(keepQueue = false) {
+		if (destroyed || deps.disguised() || !manualOwned) return;
+		const intent = ++manualIntentGen;
+		await transitionTo(null, "manual", null, keepQueue);
+		if (destroyed || deps.disguised() || intent !== manualIntentGen) return;
+		manualOwned = false;
+		if (storyId) await syncStory(storyId);
+	}
+
+	function toggleManual() {
+		if (destroyed || deps.disguised()) return;
+		if (manualOwned && origin === "manual" && current) toggle();
+		else if (personalQueue.length) void playManual({ item: personalQueue[0], queue: personalQueue, index: 0 });
+	}
+	function advanceManual(step: 1 | -1) {
+		if (manualOwned && origin === "manual") return advance(false, step);
+		const index = step === 1 ? 0 : personalQueue.length - 1;
+		const item = personalQueue[index];
+		if (item) return playManual({ item, queue: personalQueue, index });
+	}
+
+	async function playPreview(next: Next | null) {
+		if (destroyed || deps.disguised() || manualOwned || !next) return;
+		manualIntentGen++;
+		await transitionTo(next, "preview");
+	}
+	async function stopPreview() {
+		if (destroyed || deps.disguised() || manualOwned || origin !== "preview") return;
+		const intent = ++manualIntentGen;
+		await transitionTo(null, "preview");
+		if (destroyed || deps.disguised() || intent !== manualIntentGen) return;
+		if (storyId) await syncStory(storyId);
 	}
 
 	const unlistenYt = deps.transport.events.musicYtState?.listen(event => onYtState(event.payload));
@@ -952,6 +976,12 @@ export function createMusic(deps: MusicDeps) {
 		get queue() {
 			return queue;
 		},
+		get manualActive() { return manualOwned; },
+		get manualQueue() { return personalQueue; },
+		get manualQueueIndex() { return origin === "manual" ? queueIndex : -1; },
+		get manualCurrent() { return origin === "manual" ? current : null; },
+		get manualStatusKind(): MusicStatus { return origin === "manual" ? statusKind : "idle"; },
+		get manualPlaying() { return origin === "manual" && (statusKind === "playing" || buffering); },
 		get recent() {
 			return recentKeys.flatMap(key => {
 				const track = tracksByKey.get(key);
@@ -1071,14 +1101,25 @@ export function createMusic(deps: MusicDeps) {
 		playPlaylist(playlistId: string, trackId?: string, keepThroughScenes = true) {
 			const list = (library.playlists.find(p => p.id === playlistId)?.trackIds ?? []).map(available).filter((x): x is PlayableItem => x !== null);
 			const index = trackId === undefined ? list.indexOf(arranged(list)[0]) : list.findIndex(item => item.key === `track:${trackId}`);
-			return playManual(list[index] ? { item: list[index], queue: list, index } : null, false, keepThroughScenes);
+			const next = list[index] ? { item: list[index], queue: list, index } : null;
+			return keepThroughScenes ? playManual(next) : playPreview(next);
 		},
+		previewTrack(trackId: string) { const item = available(trackId); return playPreview(item ? { item, queue: [item], index: 0 } : null); },
+		previewPlaylist(playlistId: string, trackId?: string) {
+			const list = (library.playlists.find(p => p.id === playlistId)?.trackIds ?? []).map(available).filter((x): x is PlayableItem => x !== null);
+			const index = trackId === undefined ? 0 : list.findIndex(item => item.key === `track:${trackId}`);
+			return playPreview(list[index] ? { item: list[index], queue: list, index } : null);
+		},
+		stopPreview,
+		toggleManual,
+		nextManual: () => advanceManual(1),
+		previousManual: () => advanceManual(-1),
 		arranged,
 		rearrange,
 		pause,
 		resume,
 		toggle,
-		stop: () => playManual(null, true),
+		stop: () => releaseManual(),
 		next: () => advance(false, 1),
 		previous: () => advance(false, -1),
 		seek(seconds: number) {
@@ -1141,13 +1182,12 @@ export function createMusic(deps: MusicDeps) {
 		leaveStory() {
 			storySync++;
 			storyId = null;
-			manual = null;
-			lastScene = null;
+			lastPlace = null;
 			activeStoryCue = null;
 			// A failed session must not turn into a resumable pause on re-entry.
 			if (statusKind === "yt_error") return;
 			const pending = switching || (buffering && statusKind !== "playing") || local?.recovering;
-			if (pending || (origin === "story" && music().onLeaveStory === "pause")) {
+			if (!manualOwned && (pending || (origin === "story" && music().onLeaveStory === "pause") || origin === "preview")) {
 				leavePaused = !userPaused;
 				void pausePlayback(true);
 			}
@@ -1155,7 +1195,8 @@ export function createMusic(deps: MusicDeps) {
 		/** Who may see what changed: an answer asked before is not used. */
 		onTurnOver() {
 			silenceNow();
-			storyId = manual = lastScene = null;
+			storyId = null;
+			lastPlace = null;
 		},
 		onDisguise(disguised: boolean) {
 			if (disguised) silenceNow();

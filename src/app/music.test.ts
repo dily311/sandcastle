@@ -273,6 +273,85 @@ describe("재생목록 끝", () => {
 });
 
 describe("StoryBgmDirector", () => {
+	it("수동 재생이 끝나거나 정지되면 최신 장면 BGM을 다시 틀고 수동 목록은 보존한다", async () => {
+		const { music, commands } = setup();
+		const [a, b, old, next] = await addTracks({ commands, music }, "a.mp3", "b.mp3", "old.mp3", "next.mp3");
+		const list = (await music.upsertPlaylist(null, "mine", [a.id, b.id]))!;
+		const active = vi.spyOn(commands, "storyActiveBgmV1").mockResolvedValue(bgm({ trackId: old.id }));
+		await music.syncStory("s");
+		await music.playPlaylist(list.id);
+		music.pause();
+		active.mockResolvedValue(bgm({ kind: "cue", label: "Next", normalizedLabel: "next", trackId: next.id, lastSceneUid: "u2" }));
+		await music.syncStory("s");
+		expect(music.current?.title).toBe("a");
+		expect(music.paused).toBe(true);
+		music.resume();
+		await vi.waitFor(() => expect(music.playing).toBe(true));
+		FakeAudio.made.at(-1)!.onended?.();
+		await vi.waitFor(() => expect(music.current?.title).toBe("b"));
+		await vi.waitFor(() => expect(music.playing).toBe(true));
+		FakeAudio.made.at(-1)!.onended?.();
+		await vi.waitFor(() => expect(music.current?.title).toBe("next"));
+		expect(playingAudio()).toHaveLength(1);
+		expect(music.manualQueue.map(item => item.title)).toEqual(["a", "b"]);
+		music.toggleManual();
+		await vi.waitFor(() => expect(music.current?.title).toBe("a"));
+		await music.stop();
+		await vi.waitFor(() => expect(music.current?.title).toBe("next"));
+		expect(music.manualQueue.map(item => item.title)).toEqual(["a", "b"]);
+		music.destroy();
+	});
+
+	it("BGM 미리듣기는 최근 수동 음악을 바꾸지 않고 수동 재생을 가로채지 않는다", async () => {
+		const { music, commands } = setup();
+		const [a, b] = await addTracks({ commands, music }, "manual.mp3", "preview.mp3");
+		await music.previewTrack(b.id);
+		expect(music.current?.title).toBe("preview");
+		expect(music.recent).toEqual([]);
+		await music.playTrack(a.id);
+		await music.previewTrack(b.id);
+		expect(music.current?.title).toBe("manual");
+		expect(music.recent.map(item => item.title)).toEqual(["manual"]);
+		music.destroy();
+	});
+
+
+	it("수동 곡을 재생한 채 다른 이야기로 이동하면 그 이야기의 BGM이 정지 후 시작한다", async () => {
+		const { music, commands } = setup();
+		const [mine, a, b] = await addTracks({ commands, music }, "mine.mp3", "a.mp3", "b.mp3");
+		const active = vi.spyOn(commands, "storyActiveBgmV1").mockResolvedValue(bgm({ trackId: a.id }));
+		await music.syncStory("s1");
+		await music.playTrack(mine.id);
+		music.leaveStory();
+		music.enterStory("s2");
+		active.mockResolvedValue(bgm({ trackId: b.id }));
+		await music.syncStory("s2");
+		expect(music.current?.title).toBe("mine");
+		expect(music.playing).toBe(true);
+		await music.stop();
+		expect(music.current?.title).toBe("b");
+		expect(music.manualQueue.map(item => item.title)).toEqual(["mine"]);
+		music.destroy();
+	});
+
+	it("수동 정지 후 늦게 돌아온 BGM 조회는 새 수동 곡을 가로채지 않는다", async () => {
+		const { music, commands } = setup();
+		const [a, b, story] = await addTracks({ commands, music }, "a.mp3", "b.mp3", "story.mp3");
+		const active = vi.spyOn(commands, "storyActiveBgmV1").mockResolvedValue(bgm({ trackId: story.id }));
+		await music.syncStory("s");
+		await music.playTrack(a.id);
+		const answer = deferred<ActiveBgm>();
+		active.mockReturnValueOnce(answer.promise);
+		const stopping = music.stop();
+		await vi.waitFor(() => expect(active).toHaveBeenCalledTimes(2));
+		await music.playTrack(b.id);
+		answer.resolve(bgm({ trackId: story.id }));
+		await stopping;
+		expect(music.current?.title).toBe("b");
+		expect(playingAudio()).toHaveLength(1);
+		music.destroy();
+	});
+
 	it("직접 고른 재생목록은 같은 이야기의 장면 전환으로 중단되지 않는다", async () => {
 		const { music, commands } = setup();
 		const [a, b, c] = await addTracks({ commands, music }, "a.mp3", "b.mp3", "bgm.mp3");
@@ -346,11 +425,13 @@ describe("StoryBgmDirector", () => {
 		expect(music.current?.title).toBe("manual");
 		active.mockResolvedValue(bgm({ trackId: a.id, lastSceneRev: "2" }));
 		await music.syncStory("s");
+		expect(music.current?.title).toBe("manual");
+		await music.stop();
 		expect(music.current?.title).toBe("story");
 		music.destroy();
 	});
 
-	it("첫 동기화 도중 직접 고른 곡은 처음 받은 장면까지만 유지한다", async () => {
+	it("첫 동기화 도중 직접 고른 곡은 다른 장면에서도 정지할 때까지 유지한다", async () => {
 		const { music, commands } = setup();
 		const [track] = await addTracks({ commands, music }, "manual.mp3");
 		const first = deferred<ActiveBgm>();
@@ -361,6 +442,8 @@ describe("StoryBgmDirector", () => {
 		await syncing;
 		expect(music.playing).toBe(true);
 		await music.syncStory("s");
+		expect(music.current?.title).toBe("manual");
+		await music.stop();
 		expect(music.current).toBeNull();
 		music.destroy();
 	});
@@ -380,6 +463,8 @@ describe("StoryBgmDirector", () => {
 		expect(music.current?.title).toBe("manual");
 		active.mockResolvedValue(bgm({ trackId: a.id, lastSceneRev: "2" }));
 		await music.syncStory("s");
+		expect(music.current?.title).toBe("manual");
+		await music.stop();
 		expect(music.current?.title).toBe("story");
 		music.destroy();
 	});
@@ -534,7 +619,7 @@ describe("StoryBgmDirector", () => {
 		music.destroy();
 	});
 
-	it("손으로 고른 곡은 같은 장면 동안 남고, 스와이프로 rev가 바뀌면 이야기 곡으로 돌아간다", async () => {
+	it("손으로 고른 곡은 스와이프로 rev가 바뀌어도 남고 정지하면 최신 이야기 곡으로 돌아간다", async () => {
 		const { music, commands } = setup();
 		const [a, b, c] = await addTracks({ commands, music }, "a.mp3", "mine.mp3", "cue.mp3");
 		const active = vi.spyOn(commands, "storyActiveBgmV1").mockResolvedValue(bgm({ trackId: a.id }));
@@ -546,6 +631,8 @@ describe("StoryBgmDirector", () => {
 		expect(music.current?.title).toBe("mine");
 		active.mockResolvedValue(bgm({ kind: "cue", label: "x", normalizedLabel: "x", trackId: c.id, lastSceneRev: "2" }));
 		await music.syncStory("s1");
+		expect(music.current?.title).toBe("mine");
+		await music.stop();
 		expect(music.current?.title).toBe("cue");
 		expect(music.origin).toBe("story");
 		music.destroy();

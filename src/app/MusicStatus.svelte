@@ -9,7 +9,7 @@
 	let { clear = false }: { /** Keeps away from the column of text in the middle of the page. */ clear?: boolean } = $props();
 	const app = useApp();
 	const face = createMusicFace(app, () => (app.router.page.page === "story" ? app.router.page.id : undefined));
-	const shown = $derived(!app.notify?.disguiseMode && (face.current !== null || app.music.queue.length > 0 || !!app.settings?.music.alwaysShown));
+	const shown = $derived(!app.notify?.disguiseMode && (face.current !== null || app.music.manualQueue.length > 0 || !!app.settings?.music.alwaysShown));
 </script>
 
 {#snippet words()}

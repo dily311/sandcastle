@@ -2187,6 +2187,7 @@ export const en: Record<keyof typeof ko, string> = {
 	"music.source.youtube": "YouTube",
 	"music.play": "Play",
 	"music.pause": "Pause",
+	"music.stopPlayer": "Stop personal music",
 	"music.previous": "Previous track",
 	"music.next": "Next track",
 	"music.shuffle": "Shuffle",

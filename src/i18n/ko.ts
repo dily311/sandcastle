@@ -2185,6 +2185,7 @@ export const ko = {
 	"music.source.youtube": "YouTube",
 	"music.play": "재생",
 	"music.pause": "일시정지",
+	"music.stopPlayer": "개인 음악 정지",
 	"music.previous": "이전 곡",
 	"music.next": "다음 곡",
 	"music.shuffle": "무작위 재생",

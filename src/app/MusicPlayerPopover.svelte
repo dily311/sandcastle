@@ -20,10 +20,12 @@
 	const app = useApp();
 	const music = app.music;
 	const settings = $derived(app.settings?.music ?? DEFAULT_MUSIC);
-	const current = $derived(music.current);
+	const current = $derived(music.manualCurrent);
+	const time = $derived(current ? music.currentTime : 0);
+	const duration = $derived(current ? music.duration : 0);
 	const youtube = $derived(current?.source.kind === "youtube" ? current.source : null);
 	const browser = app.transport.remoteInfo?.mode === "browser";
-	const playing = $derived(music.playing || music.buffering);
+	const playing = $derived(music.manualPlaying);
 	const ytErrors: Record<number, TextKey> = { 2: "music.ytError.2", 5: "music.ytError.5", 100: "music.ytError.100", 101: "music.ytError.101", 150: "music.ytError.101", 153: "music.ytError.153" };
 	const ytError = $derived(music.ytErrorCode !== null && ytErrors[music.ytErrorCode] ? t(ytErrors[music.ytErrorCode]) : t("music.ytError.other"));
 	const repeatNext = { off: "all", all: "one", one: "off" } as const;
@@ -54,14 +56,14 @@
 	const all = $derived(music.tracks.filter(one => one.available));
 	const allIds = $derived(all.map(one => one.id));
 	/** Everything there is, while nothing plays. */
-	const idle = $derived(music.queue.length ? [] : all.map(itemOf));
-	const rows = $derived(music.queue.length ? music.queue : music.arranged(idle));
-	const play = (item: (typeof rows)[number]) => music.playItem(item, music.queue.length ? music.queue : idle);
+	const idle = $derived(music.manualQueue.length ? [] : all.map(itemOf));
+	const rows = $derived(music.manualQueue.length ? music.manualQueue : music.arranged(idle));
+	const play = (item: (typeof rows)[number]) => music.playItem(item, music.manualQueue.length ? music.manualQueue : idle);
 	const lists = $derived(music.playlists.map(({ id, name, trackIds }) => ({ id, name, trackIds: trackIds.filter(one => allIds.includes(one)) })).filter(list => list.trackIds.length));
 	/** The list that plays now, known by what is in it. */
 	const chosen = $derived.by(() => {
-		if (!music.queue.length) return ALL;
-		const now = music.queue.map(item => item.key).toSorted().join();
+		if (!music.manualQueue.length) return ALL;
+		const now = music.manualQueue.map(item => item.key).toSorted().join();
 		const same = (ids: string[]) => ids.map(id => `track:${id}`).toSorted().join() === now;
 		return lists.find(list => same(list.trackIds))?.id ?? (same(allIds) ? ALL : music.recent.length && music.recent.map(item => item.key).toSorted().join() === now ? RECENT : NOW);
 	});
@@ -114,7 +116,7 @@
 	function follow(list: HTMLElement) {
 		let first = true;
 		$effect(() => {
-			void music.queueIndex;
+			void music.manualQueueIndex;
 			const frame = requestAnimationFrame(() => {
 				const now = list.querySelector<HTMLElement>("[aria-current]");
 				if (!now) return;
@@ -143,7 +145,7 @@
 		</div>
 		<ol {@attach follow}>
 			{#each found as { item, i } (item.key)}
-				<li oncontextmenu={e => onContext(e, music.trackOf(item))}><button type="button" class="sc-press sc-press-inset" aria-current={i === music.queueIndex ? "true" : undefined} onclick={() => play(item)}><AlbumArt of={music.pictureOf(item)} /><span class="words"><span>{item.title}</span>{#if creditsOf(item)}<small>{creditsOf(item)}</small>{/if}</span>{#if i === music.queueIndex}<Icon name="music" small />{/if}</button></li>
+				<li oncontextmenu={e => onContext(e, music.trackOf(item))}><button type="button" class="sc-press sc-press-inset" aria-current={i === music.manualQueueIndex ? "true" : undefined} onclick={() => play(item)}><AlbumArt of={music.pictureOf(item)} /><span class="words"><span>{item.title}</span>{#if creditsOf(item)}<small>{creditsOf(item)}</small>{/if}</span>{#if i === music.manualQueueIndex}<Icon name="music" small />{/if}</button></li>
 			{:else}
 				<li class="none">{t("common.noMatch")}</li>
 			{/each}
@@ -163,9 +165,9 @@
 		{#if current && creditsOf(current)}<span>{creditsOf(current)}</span>{/if}
 	</div>
 
-	{#if music.statusKind === "blocked_autoplay"}
+	{#if music.manualStatusKind === "blocked_autoplay"}
 		<div class="notice" role="status"><p>{t("music.blocked")}</p><Button onclick={() => music.resume()}><Icon name="play" small />{t("music.play")}</Button></div>
-	{:else if music.statusKind === "yt_consent_required"}
+	{:else if music.manualStatusKind === "yt_consent_required"}
 		<div class="notice" role="status">
 			<p>{t("music.consentNeeded")}</p>
 			<div class="actions">
@@ -173,18 +175,18 @@
 				{#if youtube}<Button onclick={() => music.openYoutubeExternal(youtube.videoId, youtube.startSeconds)}>{t("music.openExternal")}</Button>{/if}
 			</div>
 		</div>
-	{:else if music.statusKind === "browser_external_only"}
+	{:else if music.manualStatusKind === "browser_external_only"}
 		<div class="notice" role="status">
 			<p>{t("music.browserOnly")}</p>
 			{#if music.externalUrl}<a class="link" href={music.externalUrl} target="_blank" rel="noopener noreferrer"><Icon name="youtube" small />{t("music.openExternal")}</a>{/if}
 		</div>
-	{:else if music.statusKind === "file_missing"}
+	{:else if music.manualStatusKind === "file_missing"}
 		<div class="notice danger" role="alert"><p>{t("music.fileMissing")}{#if music.errorMessage}<br /><small>{music.errorMessage}</small>{/if}</p></div>
-	{:else if music.statusKind === "unsupported_codec"}
+	{:else if music.manualStatusKind === "unsupported_codec"}
 		<div class="notice danger" role="alert"><p>{t("music.unsupported")}{#if music.errorMessage}<br /><small>{music.errorMessage}</small>{/if}</p></div>
-	{:else if music.statusKind === "io_error"}
+	{:else if music.manualStatusKind === "io_error"}
 		<div class="notice danger" role="alert"><p>{t("music.ioError")}</p><Button onclick={() => music.retry()}><Icon name="refresh" small />{t("music.retry")}</Button></div>
-	{:else if music.statusKind === "yt_error"}
+	{:else if music.manualStatusKind === "yt_error"}
 		<div class="notice danger" role="alert">
 			<p>{ytError}</p>
 			{#if youtube && !browser}<Button onclick={() => music.openYoutubeExternal(youtube.videoId, youtube.startSeconds)}>{t("music.openExternal")}</Button>{/if}
@@ -194,9 +196,10 @@
 	<div class="controls">
 		<IconButton icon="playlist" label={t("music.queue")} aria-expanded={listed} aria-haspopup={small ? "dialog" : undefined} onclick={toggleList} />
 		<IconButton icon="shuffle" label={t("music.shuffle")} aria-pressed={music.shuffle} onclick={() => (music.shuffle = !music.shuffle)} />
-		<IconButton icon="prevTrack" label={t("music.previous")} disabled={music.queue.length < 2} onclick={() => music.previous()} />
-		<IconButton icon={playing ? "pause" : "play"} label={t(playing ? "music.pause" : "music.play")} disabled={!current && !rows.length} onclick={() => (current ? music.toggle() : play(rows[0]))} />
-		<IconButton icon="nextTrack" label={t("music.next")} disabled={music.queue.length < 2} onclick={() => music.next()} />
+		<IconButton icon="prevTrack" label={t("music.previous")} disabled={music.manualQueue.length < 2} onclick={() => music.previousManual()} />
+		<IconButton icon={playing ? "pause" : "play"} label={t(playing ? "music.pause" : "music.play")} disabled={!current && !rows.length} onclick={() => (current ? music.toggleManual() : play(rows[0]))} />
+		<IconButton icon="stop" label={t("music.stopPlayer")} disabled={!music.manualActive} onclick={() => music.stop()} />
+		<IconButton icon="nextTrack" label={t("music.next")} disabled={music.manualQueue.length < 2} onclick={() => music.nextManual()} />
 		<IconButton icon={music.repeat === "one" ? "repeatOne" : "repeat"} label={t(repeatLabel[music.repeat])} aria-pressed={music.repeat !== "off"} onclick={() => (music.repeat = repeatNext[music.repeat])} />
 		<div class="volume">
 			<IconButton icon={settings.muted ? "mute" : "speaker"} label={t(settings.muted ? "music.unmute" : "music.mute")} aria-pressed={settings.muted} onclick={() => setMusic({ muted: !settings.muted })} />
@@ -207,16 +210,16 @@
 	<div class="seek">
 		<Range
 			label={t("music.seek")}
-			value={music.currentTime}
-			max={Math.max(1, music.duration)}
-			disabled={!current || !music.duration}
+			value={time}
+			max={Math.max(1, duration)}
+			disabled={!current || !duration}
 			oninput={at => (seeking = at)}
 			onchange={at => {
 				music.seek(at);
 				seeking = null;
 			}}
 		/>
-		<div class="times"><span>{formatDuration(seeking ?? music.currentTime)}</span><span>{formatDuration(music.duration)}</span></div>
+		<div class="times"><span>{formatDuration(seeking ?? time)}</span><span>{formatDuration(duration)}</span></div>
 	</div>
 	</div>
 	</section>

@@ -189,6 +189,32 @@ describe("음악 플레이어", () => {
 		expect(music.queue.map(item => item.title)).toEqual(["one", "two"]);
 	});
 
+	it("BGM이 재개되어도 개인 플레이어에서 끝난 재생목록을 다시 시작할 수 있다", async () => {
+		setNarrow(true);
+		const transport = createMockTransport();
+		const c = transport.commands;
+		await c.appSettingsSetV1({ music: { ...(await c.appSettingsGetV1()).music, fadeMs: 0 } });
+		const mine = await c.musicTrackAddLocalV1("C:\\Music\\mine.mp3");
+		const bgm = await c.musicTrackAddLocalV1("C:\\Music\\bgm.mp3");
+		for (const track of [mine, bgm]) await c.musicTrackUpdateV1(track.id, track.title, "", "", []);
+		const list = await c.musicPlaylistUpsertV1(null, "밤", [mine.id]);
+		await c.storyUpdateV1({ id: "story-root", metaPatchJson: JSON.stringify({ bgm: { enabled: true, autoSwitch: true, defaultTrackId: bgm.id, defaultPlaylistId: null, defaultFallback: null, cues: [] } }), expectedVisibilityEpoch: null, expectedRestoreGeneration: null });
+		await open("#/story/story-root", transport);
+		const music = players[0];
+		await waitFor(() => expect(music.current?.title).toBe("bgm"));
+		await music.playPlaylist(list.id);
+		await waitFor(() => expect(music.playing).toBe(true));
+		lastPlayedMedia!.dispatchEvent(new Event("ended"));
+		await waitFor(() => expect(music.current?.title).toBe("bgm"));
+		const personal = await screen.findByRole("button", { name: "음악 플레이어" });
+		expect(personal).not.toHaveTextContent("bgm");
+		await fireEvent.click(personal);
+		const player = within(await screen.findByRole("dialog", { name: "음악 플레이어" }));
+		await fireEvent.click(player.getByRole("button", { name: "재생" }));
+		await waitFor(() => expect(music.current?.title).toBe("mine"));
+		expect(music.manualQueue.map(item => item.title)).toEqual(["mine"]);
+	});
+
 	it("Android는 화면 키보드와 뷰포트 이동에 맞춰 재생 영역을 갱신한다", async () => {
 		const { intersect } = observePlayer();
 		vi.spyOn(navigator, "userAgent", "get").mockReturnValue("Android");

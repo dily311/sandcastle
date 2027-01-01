@@ -97,9 +97,9 @@
 		forward: () => history.forward(),
 		left: () => over() || toggle("left"),
 		right: () => over() || (story && toggle("right")),
-		play: () => app.music.toggle(),
-		previousTrack: () => void app.music.previous(),
-		nextTrack: () => void app.music.next(),
+		play: () => app.music.toggleManual(),
+		previousTrack: () => void app.music.previousManual(),
+		nextTrack: () => void app.music.nextManual(),
 	};
 	const focusInside = (drawer: HTMLElement) => {
 		// Not while a finger is still pulling it out.
@@ -181,7 +181,7 @@
 		</div>
 		{#if !layout.narrow}
 			{#if !story || !layout.open.right}<MusicStatus clear={route.page === "story"} />{/if}
-		{:else if route.page !== "story" && !app.notify?.disguiseMode && (app.music.current !== null || app.music.queue.length > 0 || app.music.statusKind !== "idle")}
+		{:else if route.page !== "story" && !app.notify?.disguiseMode && (app.music.manualCurrent !== null || app.music.manualQueue.length > 0 || app.music.manualStatusKind !== "idle")}
 			<div class="music-bar"><MusicMiniPlayer /></div>
 		{/if}
 		<TaskStatus />
