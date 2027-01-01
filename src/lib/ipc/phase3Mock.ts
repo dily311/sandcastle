@@ -443,7 +443,7 @@ export function createPhase3MockHandlers(
 		const scope: LibraryScope = input.scope ?? "global";
 		const scopeId = normOpt(input.scopeId);
 		const summary = (kind: TavernImportResult["detectedKind"], conflicts: TavernImportConflictV1[]): TavernImportResult & { conflicts: TavernImportConflictV1[] } => ({
-			detectedKind: kind, createdPerson: null, createdItems: [], alternateGreetingCount: 0, conflicts,
+			detectedKind: kind, createdPerson: null, createdItems: [], alternateGreetingCount: 0, warnings: [], conflicts,
 		});
 		const matches = (kind: LibraryKind, name: string) =>
 			items.filter(i => i.kind === kind && i.name === name && i.scope === scope && i.scopeId === scopeId && i.deletedAtMs === null);
@@ -462,7 +462,7 @@ export function createPhase3MockHandlers(
 			const existing = candidates.find(i => i.id === id);
 			const item = existing ?? createLibraryItem(kind, name, scope, scopeId, data, raw);
 			if (existing) Object.assign(existing, { dataJson: data, rawJson: raw, updatedAtMs: nowMs() });
-			return { detectedKind: kind, createdPerson: null, createdItems: [structuredClone(item)], alternateGreetingCount: 0 };
+			return { detectedKind: kind, createdPerson: null, createdItems: [structuredClone(item)], alternateGreetingCount: 0, warnings: [] };
 		};
 
 		// Regex script array import
@@ -530,7 +530,7 @@ export function createPhase3MockHandlers(
 				detectedKind: "character",
 				createdPerson,
 				createdItems: structuredClone(createdItems),
-				alternateGreetingCount: alternateGreetings.length,
+				alternateGreetingCount: alternateGreetings.length, warnings: [],
 			};
 		}
 

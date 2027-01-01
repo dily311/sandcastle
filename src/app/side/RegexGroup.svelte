@@ -8,6 +8,7 @@
 	import { useApp } from "../state.svelte";
 	import RegexBridgeDialog from "./RegexBridgeDialog.svelte";
 	import RegexDialog from "./RegexDialog.svelte";
+	import OriginalImport from "./OriginalImport.svelte";
 	import { regroup, scriptsOf, type Row, type Script } from "./regexes";
 
 	let { name, items, onpreset }: { name: string; items: Item[]; onpreset?: (scripts: Script[]) => void } = $props();
@@ -24,12 +25,22 @@
 			moving = null;
 		},
 	);
+	// Keep quarantined rules when the last active rule is deleted individually.
+	function hasUnlistedOriginal(item: Item) {
+		try {
+			const raw = JSON.parse(item.rawJson);
+			const original = raw?.regexScripts ?? raw?.regex_scripts ?? raw;
+			return (Array.isArray(original) ? original.length : 1) > scriptsOf(item).length;
+		} catch {
+			return false;
+		}
+	}
 	async function store(next: Row[]) {
 		for (const { item, scripts } of regroup(items, next)) {
 			if (item.kind === "preset") {
 				if (onpreset) onpreset(scripts);
 				else await app.library.save(item, { dataJson: JSON.stringify({ ...JSON.parse(item.dataJson), regexScripts: scripts }) });
-			} else if (scripts.length) await app.library.save(item, { dataJson: JSON.stringify(scripts) });
+			} else if (scripts.length || hasUnlistedOriginal(item)) await app.library.save(item, { dataJson: JSON.stringify(scripts) });
 			else await app.library.remove(item.id);
 		}
 	}
@@ -62,6 +73,9 @@
 			</li>
 		{/each}
 	</ul>
+	{#each items.filter(item => item.kind === "regex" && item.rawJson !== item.dataJson) as item (item.id)}
+		<OriginalImport raw={item.rawJson} name={item.name} />
+	{/each}
 </details>
 {#if editing}
 	{@const row = editing}

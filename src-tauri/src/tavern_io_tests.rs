@@ -829,3 +829,63 @@ async fn checked_charx_skip_and_overwrite_preserve_identity() {
     assert_eq!(got.created_person_ids, std::slice::from_ref(&id));
     assert!(read(&store, move |tx| s::person(tx, &id)).await.card_json.contains("new"));
 }
+
+#[tokio::test]
+async fn imported_card_with_unusable_rule_keeps_valid_sibling() {
+    let scripts = json!([
+        {"scriptName":"too long", "findRegex":"hello", "replaceString":"x".repeat(t::MAX_REPLACEMENT_BYTES + 1), "placement":[2]},
+        {"scriptName":"valid", "findRegex":"hello", "replaceString":"world", "placement":[2]}
+    ]);
+    let card = json!({"name":"Example", "description":"Plain text", "extensions":{"regex_scripts":scripts}});
+    let decoded = decode(card.to_string().into_bytes(), "Example.json", ("global", None)).unwrap();
+    assert_eq!(decoded.person.as_ref().unwrap().name, "Example");
+    assert_eq!(decoded.warnings.len(), 1);
+    assert!(decoded.warnings[0].contains("replacement exceeds 4096 bytes"));
+    let dir = tempfile::tempdir().unwrap();
+    let store = StoryStore::open_file(dir.path()).unwrap();
+    let (person, saved) = commit(&store, decoded, vec![]).await.unwrap();
+    assert_eq!(person.unwrap().name, "Example");
+    let item = &saved[0];
+    let active = t::parse_regex_scripts(item.data_json.as_bytes()).unwrap();
+    assert_eq!(active.len(), 1);
+    assert_eq!(active[0].script_name, "valid");
+    assert_eq!(serde_json::from_str::<Value>(&item.raw_json).unwrap(), scripts);
+    let replaced = t::RegexProcessor(&active).apply("hello", t::RegexPlacement::AiOutput, t::RegexTarget::Stored, &t::RegexContext::default(), false);
+    assert_eq!(replaced.text, "world");
+}
+
+#[tokio::test]
+async fn archive_import_reports_preserved_inactive_card_and_preset_regex_rules() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = StoryStore::open_file(dir.path()).unwrap();
+    let scripts = json!([{"findRegex":"hello","replaceString":"x".repeat(t::MAX_REPLACEMENT_BYTES + 1),"placement":[2]}, {"findRegex":"hello","replaceString":"world","placement":[2]}]);
+    let card = json!({"name":"Example","description":"Plain text","extensions":{"regex_scripts":scripts}}).to_string();
+    let preset = json!({"prompts":[],"extensions":{"regexScripts":scripts}}).to_string();
+    let zip = dir.path().join("import.zip");
+    zip_at(
+        &zip,
+        &[
+            ("characters/Example.json", card.as_bytes()),
+            ("OpenAI Settings/Example.json", preset.as_bytes()),
+        ],
+    );
+    let got = blocking(&store, move |st| {
+        let preview = preview_archive(st, &zip)?;
+        assert!(preview.collisions.is_empty());
+        import_archive_checked(st, &zip, &preview.fingerprint, vec![], &quiet)
+    })
+    .await
+    .unwrap();
+    assert_eq!((got.counts.characters, got.counts.presets, got.counts.regex_sets), (1, 1, 1));
+    assert_eq!(got.counts.warnings.len(), 2);
+    let items = read(&store, |tx| s::library_list(tx, None, false)).await;
+    let preset_item = items.iter().find(|item| item.kind == "preset").unwrap();
+    let active = t::parse_preset(preset_item.data_json.as_bytes()).unwrap();
+    assert_eq!(active.regex_enabled, Some(true));
+    assert_eq!(active.regex_scripts.len(), 1);
+    let original: Value = serde_json::from_str(&preset_item.raw_json).unwrap();
+    assert_eq!(original["extensions"]["regexScripts"], scripts);
+    let exported = t::export_preset_value(&active, &preset_item.raw_json);
+    assert_eq!(exported["extensions"]["regex_scripts"].as_array().unwrap().len(), 1);
+    assert!(exported["extensions"].get("regexScripts").is_none());
+}

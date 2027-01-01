@@ -6517,6 +6517,7 @@ export type TavernImportResultV1_Deserialize = {
 	createdPerson?: PersonRecordV1_Deserialize | null,
 	createdItems: LibraryItemV1_Deserialize[],
 	alternateGreetingCount: number,
+	warnings?: string[],
 };
 
 export type TavernImportResultV1_Serialize = {
@@ -6524,6 +6525,7 @@ export type TavernImportResultV1_Serialize = {
 	createdPerson: PersonRecordV1_Serialize | null,
 	createdItems: LibraryItemV1_Serialize[],
 	alternateGreetingCount: number,
+	warnings: string[],
 };
 
 /**  How story text looks unless a story says otherwise. None is the look of the app. */

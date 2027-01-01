@@ -85,3 +85,13 @@ it("expires ordinary notices without closing the post-import conversion decision
 		vi.useRealTimers();
 	}
 });
+
+
+it("shows unactivated imported-rule warnings in the actual report", async () => {
+	imports.report!.statusCandidates = [];
+	const warning = "Example.json: Regex 1: replacement exceeds 4096 bytes; not activated. Original JSON retained.";
+	imports.report!.counts.warnings = [warning];
+	render(ImportDialog);
+	const dialog = await screen.findByRole("dialog", { name: t("tavern.done") });
+	expect(within(dialog).getByText(warning)).toBeVisible();
+});

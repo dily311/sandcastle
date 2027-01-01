@@ -214,6 +214,10 @@ pub fn export_preset_value(preset: &Preset, raw: &str) -> Value {
             );
         }
     }
+    if let Some(extensions) = out.get_mut("extensions").and_then(Value::as_object_mut) {
+        extensions.remove("regex_scripts");
+        extensions.remove("regexScripts");
+    }
     if !preset.regex_scripts.is_empty() {
         out["extensions"]["regex_scripts"] = export_regex_value(&preset.regex_scripts);
     }

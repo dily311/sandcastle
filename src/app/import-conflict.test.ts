@@ -5,7 +5,7 @@ import { createImports } from "./imports.svelte";
 it("checks conflicts before writes and waits for explicit overwrite target", async () => {
 	const transport = createMockTransport();
 	const conflict = { id: "existing", name: "Aria", updatedAtMs: "42" };
-	const base = { detectedKind: "character" as const, createdPerson: null, createdItems: [], alternateGreetingCount: 0 };
+	const base = { detectedKind: "character" as const, createdPerson: null, createdItems: [], alternateGreetingCount: 0, warnings: [] };
 	const preview = vi.spyOn(transport.commands, "tavernPreviewV1").mockResolvedValue([conflict]);
 	const command = vi.spyOn(transport.commands, "tavernImportV1").mockResolvedValue(base);
 	const imports = createImports(transport, async () => {});

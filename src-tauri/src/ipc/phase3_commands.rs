@@ -138,6 +138,7 @@ pub async fn tavern_import_v1(state: State<'_, AppState>, input: TavernImportInp
         t::Kind::QuickReply => TavernDetectedKindV1::QuickReply,
     };
     let alternate_greeting_count = decoded.greetings;
+    let warnings = decoded.warnings.clone();
     let (person, items) = tavern_io::commit_with_overwrite(&store, decoded, vec![], overwrite)
         .await
         .map_err(|e| track(&state, e))?;
@@ -146,6 +147,7 @@ pub async fn tavern_import_v1(state: State<'_, AppState>, input: TavernImportInp
         created_person: person.map(TryInto::try_into).transpose()?,
         created_items: items.into_iter().map(item).collect::<Result<_, _>>()?,
         alternate_greeting_count,
+        warnings,
     })
 }
 

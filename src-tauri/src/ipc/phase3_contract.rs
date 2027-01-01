@@ -104,6 +104,8 @@ pub struct TavernImportResultV1 {
     pub created_person: Option<PersonRecordV1>,
     pub created_items: Vec<LibraryItemV1>,
     pub alternate_greeting_count: u32,
+    #[serde(default)]
+    pub warnings: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]

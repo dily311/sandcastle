@@ -25,7 +25,7 @@ describe("createImports 정규식 상태창 감지", () => {
 		const reload = vi.fn(async () => {});
 		vi.spyOn(transport.commands, "tavernImportV1").mockResolvedValue({
 			detectedKind: "character",
-			alternateGreetingCount: 0,
+			alternateGreetingCount: 0, warnings: [],
 			createdPerson: {
 				id: "person-card",
 				kind: "character",
@@ -108,7 +108,7 @@ describe("createImports 정규식 상태창 감지", () => {
 		const reload = vi.fn(async () => {});
 		vi.spyOn(transport.commands, "tavernImportV1").mockResolvedValue({
 			detectedKind: "character",
-			alternateGreetingCount: 0,
+			alternateGreetingCount: 0, warnings: [],
 			createdPerson: {
 				id: "person-one",
 				kind: "character",
@@ -176,4 +176,20 @@ describe("createImports 정규식 상태창 감지", () => {
 		expect(imports.report?.counts.characters).toBe(2);
 		expect(toasts).toHaveLength(0);
 	});
+});
+
+
+it("reports partial import even when a single card would normally be quiet", async () => {
+	const transport = createMockTransport();
+	vi.spyOn(transport.commands, "tavernPreviewV1").mockResolvedValue([]);
+	const warning = "Example.json: Regex 1 was not activated.";
+	vi.spyOn(transport.commands, "tavernImportV1").mockResolvedValue({
+		detectedKind: "character", alternateGreetingCount: 0, warnings: [warning],
+		createdPerson: { id: "example", kind: "character", name: "Example", cardJson: "{}", metaJson: "{}", createdAtMs: "0", updatedAtMs: "0", deletedAtMs: null },
+		createdItems: [],
+	});
+	const imports = createImports(transport, async () => {});
+	await imports.run(true, [new File(["{}"], "Example.json")]);
+	expect(imports.report?.counts.warnings).toEqual([warning]);
+	expect(imports.report?.failed).toEqual([]);
 });

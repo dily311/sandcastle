@@ -64,6 +64,7 @@ pub struct Decoded {
     pub person: Option<s::CreatePersonInput>,
     pub items: Vec<s::LibraryInput>,
     pub greetings: u32,
+    pub warnings: Vec<String>,
     /// The picture that carried the card.
     pub avatar: Option<Vec<u8>>,
 }
@@ -80,12 +81,15 @@ pub fn decode(bytes: Vec<u8>, name: &str, scope: (&str, Option<String>)) -> s::R
         person: None,
         items: vec![],
         greetings: 0,
+        warnings: vec![],
         avatar: None,
     };
     let (mut scope, mut owner) = (scope.0.to_owned(), scope.1);
     let mut rows: Vec<(&str, String, Option<String>)> = vec![];
     if kind == t::Kind::Character {
-        let card = t::parse_card(&bytes).map_err(parse_error)?;
+        let imported = t::parse_card_import(&bytes).map_err(parse_error)?;
+        let card = imported.value;
+        out.warnings = imported.warnings;
         out.greetings = card.alternate_greetings.len() as u32;
         let id = s::new_id();
         scope = "character".into();
@@ -100,8 +104,9 @@ pub fn decode(bytes: Vec<u8>, name: &str, scope: (&str, Option<String>)) -> s::R
         if let Some(book) = card.character_book {
             rows.push(("lorebook", json(book)?, None));
         }
-        if !card.regex_scripts.is_empty() {
-            rows.push(("regex", json(card.regex_scripts)?, None));
+        if !card.regex_scripts.is_empty() || !out.warnings.is_empty() {
+            let raw = imported.original_regex.map(json).transpose()?;
+            rows.push(("regex", json(card.regex_scripts)?, raw));
         }
         out.avatar = t::image_type(&bytes).is_some().then_some(bytes);
     } else {
@@ -109,7 +114,9 @@ pub fn decode(bytes: Vec<u8>, name: &str, scope: (&str, Option<String>)) -> s::R
         let bytes = raw.as_bytes();
         let (label, data) = match kind {
             t::Kind::Preset => {
-                let mut preset = t::parse_preset(bytes).map_err(parse_error)?;
+                let imported = t::parse_preset_import(bytes).map_err(parse_error)?;
+                let mut preset = imported.value;
+                out.warnings = imported.warnings;
                 if !preset.regex_scripts.is_empty() {
                     preset.regex_enabled.get_or_insert(true);
                 }
@@ -121,6 +128,9 @@ pub fn decode(bytes: Vec<u8>, name: &str, scope: (&str, Option<String>)) -> s::R
             t::Kind::Character => return Err(s::INVALID),
         };
         rows.insert(0, (label, data, Some(raw)));
+    }
+    for warning in &mut out.warnings {
+        *warning = format!("{name}: {warning}");
     }
     out.items = rows
         .into_iter()
@@ -920,7 +930,9 @@ fn import_charx(
     }
     out.counts.warnings.append(&mut archive.skipped);
     out.counts.images = images.len() as u32;
+    let warnings = decoded.warnings.clone();
     let (person, items) = Handle::current().block_on(commit_with_overwrite(store, decoded, images, decision.and_then(|d| d.target.clone())))?;
+    out.counts.warnings.extend(warnings);
     out.counts.characters = 1;
     out.count_items(&items);
     out.created_person_ids.extend(person.map(|p| p.id));
@@ -1034,10 +1046,14 @@ impl FolderImport<'_> {
                 if decoded.person.is_some() {
                     return Err(PARSE);
                 }
-                self.db.block_on(commit_with_overwrite(self.store, decoded, vec![], overwrite))
+                let warnings = decoded.warnings.clone();
+                self.db
+                    .block_on(commit_with_overwrite(self.store, decoded, vec![], overwrite))
+                    .map(|created| (created, warnings))
             });
-            if let Some((_, items)) = self.keep(entry.name(), result)? {
+            if let Some(((_, items), warnings)) = self.keep(entry.name(), result)? {
                 self.out.count_items(&items);
+                self.out.counts.warnings.extend(warnings);
             }
             self.ticker.tick();
         }
@@ -1106,11 +1122,13 @@ impl FolderImport<'_> {
             }
         }
         let count = staged.len() as u32;
+        let warnings = decoded.warnings.clone();
         let (person, items) = self
             .db
             .block_on(commit_with_overwrite(self.store, decoded, staged, self.overwrite(&archive_key(entry))))?;
         let id = person.ok_or(PARSE)?.id;
         self.out.counts.characters += 1;
+        self.out.counts.warnings.extend(warnings);
         self.out.counts.images += count;
         self.out.count_items(&items);
         self.out.created_person_ids.push(id.clone());
@@ -1200,6 +1218,7 @@ impl FolderImport<'_> {
             }),
             items: vec![],
             greetings: 0,
+            warnings: vec![],
             avatar: None,
         };
         let (person, _) = self.db.block_on(commit_with_overwrite(self.store, decoded, images, overwrite))?;

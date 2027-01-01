@@ -149,6 +149,7 @@ export const ko = {
 	"tavern.regexSets": "정규식",
 	"tavern.quickReplies": "빠른 답장",
 	"tavern.images": "이미지",
+	"tavern.originalJson": "원본 JSON 내려받기 ({name})",
 	"tavern.left": "빠진 항목 {count}개",
 	"tavern.failed": "불러오지 못한 파일: {files}",
 	"tavern.seePeople": "캐릭터 보기",

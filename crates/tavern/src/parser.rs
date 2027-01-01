@@ -65,22 +65,66 @@ pub struct Card {
     #[serde(skip_deserializing)]
     pub regex_scripts: Vec<RegexScript>,
 }
-fn embedded(v: &mut Value) -> Result<Vec<RegexScript>> {
+fn take_embedded(v: &mut Value) -> Option<Value> {
     for key in ["regex_scripts", "regexScripts"] {
         if let Some(x) = v.get_mut(key).filter(|x| !x.is_null()) {
-            return scripts(x.take());
+            return Some(x.take());
         }
         if let Some(x) = v
             .get_mut("extensions")
             .and_then(|e| e.get_mut(key))
             .filter(|x| !x.is_null())
         {
-            return scripts(x.take());
+            return Some(x.take());
         }
     }
-    Ok(vec![])
+    None
+}
+fn embedded(v: &mut Value) -> Result<Vec<RegexScript>> {
+    take_embedded(v)
+        .map(scripts)
+        .transpose()
+        .map(Option::unwrap_or_default)
+}
+
+/// The executable subset has passed the same strict validator as all edited rules.
+/// The original is only inert metadata; never use it to assemble a prompt or render HTML.
+#[derive(Debug)]
+pub struct Imported<T> {
+    pub value: T,
+    pub original_regex: Option<Value>,
+    pub warnings: Vec<String>,
+}
+
+type ScriptReader<'a> = dyn FnMut(&mut Value) -> Result<Vec<RegexScript>> + 'a;
+
+fn import_embedded<T>(
+    b: &[u8],
+    read: impl FnOnce(&[u8], &mut ScriptReader<'_>) -> Result<T>,
+) -> Result<Imported<T>> {
+    let mut original_regex = None;
+    let mut warnings = vec![];
+    let value = read(b, &mut |v| {
+        original_regex = take_embedded(v);
+        Ok(original_regex
+            .as_ref()
+            .map(|raw| import_rules(raw, &mut warnings))
+            .unwrap_or_default())
+    })?;
+    Ok(Imported {
+        value,
+        original_regex,
+        warnings,
+    })
+}
+
+pub fn parse_card_import(b: &[u8]) -> Result<Imported<Card>> {
+    import_embedded(b, parse_card_with)
 }
 pub fn parse_card(b: &[u8]) -> Result<Card> {
+    parse_card_with(b, &mut embedded)
+}
+fn parse_card_with(b: &[u8], read_scripts: &mut ScriptReader<'_>) -> Result<Card> {
     let mut v = json(&card_json(b)?)?;
     if let Some(spec) = v.get("spec") {
         if !matches!(spec.as_str(), Some("chara_card_v2" | "chara_card_v3")) {
@@ -88,7 +132,7 @@ pub fn parse_card(b: &[u8]) -> Result<Card> {
         }
         v = v["data"].take();
     }
-    let scripts = embedded(&mut v)?;
+    let scripts = read_scripts(&mut v)?;
     let book = v
         .get_mut("character_book")
         .filter(|b| !b.is_null())
@@ -195,14 +239,20 @@ fn utility_prompts(v: &mut Value) -> BTreeMap<String, UtilityPrompt> {
         .filter_map(|(name, said)| Some((name, serde_json::from_value(said).ok()?)))
         .collect()
 }
+pub fn parse_preset_import(b: &[u8]) -> Result<Imported<Preset>> {
+    import_embedded(b, parse_preset_with)
+}
 pub fn parse_preset(b: &[u8]) -> Result<Preset> {
+    parse_preset_with(b, &mut embedded)
+}
+fn parse_preset_with(b: &[u8], read_scripts: &mut ScriptReader<'_>) -> Result<Preset> {
     let mut v = json(b)?;
     if !v.is_object() {
         return Err(TavernError::Invalid);
     }
     let extension_enabled = v["extensions"]["sandcastle"]["regexEnabled"].as_bool();
     let utility_prompts = utility_prompts(&mut v);
-    let scripts = embedded(&mut v)?;
+    let scripts = read_scripts(&mut v)?;
     let mut slots = vec![];
     let mut switches = std::collections::HashMap::new();
     let order = v
@@ -368,4 +418,89 @@ fn scripts(v: Value) -> Result<Vec<RegexScript>> {
             Ok(r)
         })
         .collect()
+}
+
+/// Import compatibility is intentionally separate from editing and execution validation.
+/// Keep rejected values in original metadata, not in the active rule list.
+fn import_rules(raw: &Value, warnings: &mut Vec<String>) -> Vec<RegexScript> {
+    let list: &[Value] = raw
+        .as_array()
+        .map(Vec::as_slice)
+        .unwrap_or_else(|| std::slice::from_ref(raw));
+    let mut valid = vec![];
+    for (index, original) in list.iter().take(MAX_RULES).enumerate() {
+        let mut rule = original.clone();
+        if let Some(fields) = rule.as_object_mut() {
+            // Known V1 SillyTavern forms; never reinterpret unknown flags or patterns.
+            for key in ["substituteRegex", "substitute_regex"] {
+                if let Some(value) = fields.get_mut(key) {
+                    if let Some(on) = value.as_bool() {
+                        *value = (if on { "raw" } else { "none" }).into();
+                    }
+                }
+            }
+            for key in ["minDepth", "min_depth", "maxDepth", "max_depth"] {
+                if fields
+                    .get(key)
+                    .and_then(Value::as_i64)
+                    .is_some_and(|n| n < 0)
+                {
+                    fields.insert(key.into(), Value::Null);
+                }
+            }
+            for key in [
+                "id",
+                "scriptName",
+                "script_name",
+                "trimStrings",
+                "trim_strings",
+            ] {
+                if fields.get(key).is_some_and(Value::is_null) {
+                    fields.remove(key);
+                }
+            }
+        }
+        match if rule.is_object() {
+            scripts(rule)
+        } else {
+            Err(TavernError::Invalid)
+        } {
+            Ok(mut parsed) => valid.append(&mut parsed),
+            Err(_) => {
+                let name: String = original
+                    .get("scriptName")
+                    .or_else(|| original.get("script_name"))
+                    .and_then(Value::as_str)
+                    .unwrap_or("unnamed")
+                    .chars()
+                    .take(80)
+                    .collect();
+                let reason = if original
+                    .get("replaceString")
+                    .or_else(|| original.get("replace_string"))
+                    .and_then(Value::as_str)
+                    .is_some_and(|r| r.len() > MAX_REPLACEMENT_BYTES)
+                {
+                    format!("replacement exceeds {MAX_REPLACEMENT_BYTES} bytes")
+                } else if original
+                    .get("findRegex")
+                    .or_else(|| original.get("find_regex"))
+                    .and_then(Value::as_str)
+                    .is_some_and(|r| r.len() > MAX_PATTERN_BYTES)
+                {
+                    format!("pattern exceeds {MAX_PATTERN_BYTES} bytes")
+                } else {
+                    "unsupported format, pattern or flags".into()
+                };
+                warnings.push(format!(
+                    "Regex {} ({name}): {reason}; not activated. Original JSON retained.",
+                    index + 1
+                ));
+            }
+        }
+    }
+    if list.len() > MAX_RULES {
+        warnings.push(format!("{} regex rules above the {MAX_RULES} rule limit were not activated. Original JSON retained.", list.len() - MAX_RULES));
+    }
+    valid
 }

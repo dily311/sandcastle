@@ -13,6 +13,7 @@
 	import { useApp } from "../state.svelte";
 	import RegexGroup from "./RegexGroup.svelte";
 	import RegexDialog from "./RegexDialog.svelte";
+	import OriginalImport from "./OriginalImport.svelte";
 	import { blank, presetRegex } from "./regexes";
 	import PresetPrompts from "./PresetPrompts.svelte";
 	import { atTimes, freshBlock, isHistory, readOverrides, readPreset, times, timesOf, writePreset } from "./presets";
@@ -60,6 +61,7 @@
 <section>
 	<h2>{t("preset.regex")}<Button onclick={() => (adding = true)}><Icon name="plus" small />{t("regex.new")}</Button></h2>
 	<p class="note">{t("preset.regexHelp")}</p>
+	{#if preset.rawJson !== preset.dataJson}<OriginalImport raw={preset.rawJson} name={preset.name} />{/if}
 	{#if regex.regexScripts.length}
 		<div class="head"><span class="name">{t("preset.regexEnabled")}</span><Switch label={t("preset.regexEnabled")} checked={regex.regexEnabled} onchange={regexEnabled => (regex = { ...regex, regexEnabled })} /></div>
 		<RegexGroup name={preset.name} items={[regexItem]} onpreset={regexScripts => (regex = { ...regex, regexScripts })} />

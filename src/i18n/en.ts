@@ -151,6 +151,7 @@ export const en: Record<keyof typeof ko, string> = {
 	"tavern.regexSets": "Regex",
 	"tavern.quickReplies": "Quick replies",
 	"tavern.images": "Images",
+	"tavern.originalJson": "Download original JSON ({name})",
 	"tavern.left": "{count} left out",
 	"tavern.failed": "Could not read: {files}",
 	"tavern.seePeople": "See characters",

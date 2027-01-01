@@ -350,3 +350,56 @@ fn structural_limits_and_validations() {
     visible += &f.finish();
     assert_eq!(visible, "OKtail<thi");
 }
+
+#[test]
+fn import_compatibility_keeps_original_and_limits_executable_rules() {
+    let first = serde_json::json!({"scriptName":null,"findRegex":"hello","replaceString":"world","substituteRegex":true,"minDepth":-1,"trimStrings":null,"placement":[2]});
+    let mut rules = vec![
+        first.clone(),
+        serde_json::json!({"scriptName":"bad format","findRegex":false}),
+    ];
+    rules.extend(
+        (2..=MAX_RULES).map(
+            |_| serde_json::json!({"findRegex":"word", "replaceString":"text", "placement":[2]}),
+        ),
+    );
+    let source = serde_json::json!({"name":"Example","description":"Plain text","extensions":{"regex_scripts":rules}});
+    let bytes = source.to_string();
+    assert!(parse_card(bytes.as_bytes()).is_err());
+    let imported = parse_card_import(bytes.as_bytes()).unwrap();
+    assert_eq!(
+        imported.original_regex.unwrap(),
+        source["extensions"]["regex_scripts"]
+    );
+    assert_eq!(imported.value.regex_scripts.len(), MAX_RULES - 1);
+    let normalized = &imported.value.regex_scripts[0];
+    assert_eq!(normalized.substitute_regex, MacroMode::Raw);
+    assert_eq!(normalized.min_depth, None);
+    assert!(normalized.trim_strings.is_empty());
+    assert_eq!(imported.warnings.len(), 2);
+    assert!(imported.warnings[1].contains("above the 128 rule limit"));
+    assert!(parse_regex_scripts(serde_json::to_string(&first).unwrap().as_bytes()).is_err());
+}
+
+#[test]
+fn preset_import_quarantine_never_reappears_in_normal_export() {
+    let rejected = serde_json::json!({"findRegex":"hello", "replaceString":"x".repeat(MAX_REPLACEMENT_BYTES+1), "placement":[2]});
+    let source = serde_json::json!({"prompts":[],"extensions":{"regexScripts":[rejected.clone()],"untouched":"value"}});
+    let bytes = source.to_string();
+    assert!(parse_preset(bytes.as_bytes()).is_err());
+    let imported = parse_preset_import(bytes.as_bytes()).unwrap();
+    assert_eq!(
+        imported.original_regex.unwrap(),
+        serde_json::json!([rejected])
+    );
+    assert_eq!(imported.warnings.len(), 1);
+    assert!(imported.value.regex_scripts.is_empty());
+    let exported = export_preset_value(&imported.value, &bytes);
+    assert!(exported["extensions"].get("regexScripts").is_none());
+    assert!(exported["extensions"].get("regex_scripts").is_none());
+    assert_eq!(exported["extensions"]["untouched"], "value");
+    assert!(parse_preset(exported.to_string().as_bytes())
+        .unwrap()
+        .regex_scripts
+        .is_empty());
+}

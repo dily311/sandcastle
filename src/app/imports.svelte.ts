@@ -94,6 +94,7 @@ export function createImports({ commands, events }: TaskTransport, reload: () =>
 		const result = await checked({ fileName: file.name, payloadBase64: await base64(file) });
 		if (!result) return;
 		const { createdPerson, createdItems } = result;
+		into.counts.warnings.push(...(result.warnings ?? []));
 		if (createdPerson) {
 			into.counts.characters += 1;
 			into.people.push(createdPerson.id);
@@ -123,7 +124,16 @@ export function createImports({ commands, events }: TaskTransport, reload: () =>
 			if (now || asked || conflict) return null;
 			now = { file: input.fileName, done: 0, total: 0 };
 			try {
-				return await checked(input);
+				const result = await checked(input);
+				if (result?.warnings?.length) {
+					const counts: Counts = { characters: 0, personas: 0, images: 0, chats: 0, lorebooks: 0, presets: 0, regexSets: 0, quickReplies: 0, warnings: result.warnings };
+					for (const item of result.createdItems) {
+						const kind = ofItem[item.kind];
+						if (kind) counts[kind] += 1;
+					}
+					report = { counts, people: [], stories: [], failed: [], regexItemIds: [], statusCandidates: [] };
+				}
+				return result;
 			} finally {
 				now = null;
 			}

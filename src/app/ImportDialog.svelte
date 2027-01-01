@@ -97,7 +97,7 @@
 			</section>
 		{/if}
 		{#if counts.warnings.length}
-			<details>
+			<details open>
 				<summary>{t("tavern.left", { count: String(counts.warnings.length) })}</summary>
 				<ul>{#each counts.warnings as warning, i (i)}<li>{warning}</li>{/each}</ul>
 			</details>
