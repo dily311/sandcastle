@@ -63,13 +63,11 @@
 				{#if PICTURED.has(wornId(app.settings.theme))}<Row label={t("theme.picture")} help={t("theme.pictureHelp")}><Switch label={t("theme.picture")} checked={app.settings.themePicture} onchange={themePicture => app.change({ themePicture })} /></Row>{/if}
 				{#if app.frame.window}<Row label={t("settings.frame")} help={t("settings.frameHelp")}><Switch label={t("settings.frame")} checked={app.settings.windowFrame} onchange={windowFrame => app.change({ windowFrame })} /></Row>{/if}
 				<Row label={t("external.show")} help={t("external.showHelp")}><Switch label={t("external.show")} checked={app.settings.externalMedia} onchange={externalMedia => app.change({ externalMedia })} /></Row>
+				<Row label={t("notices.place")} help={t("notices.placeHelp")}><Select label={t("notices.place")} value={app.settings.noticePlace} options={places.map(value => ({ value, label: t(`notices.place.${value}`) }))} onchange={place} /></Row>
 			</Group>
 			{#if app.frame.window && !app.transport.remote && platformOf() === "windows"}<ShimejiGroup />{/if}
 			<FontsGroup settings={app.settings} />
 			<MessageLookGroup look={app.settings.messageLook} />
-			<Group>
-				<Row label={t("notices.place")} help={t("notices.placeHelp")}><Select label={t("notices.place")} value={app.settings.noticePlace} options={places.map(value => ({ value, label: t(`notices.place.${value}`) }))} onchange={place} /></Row>
-			</Group>
 		{/if}
 	</Section>
 {/if}

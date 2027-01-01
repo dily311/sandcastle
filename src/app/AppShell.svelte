@@ -9,6 +9,7 @@
 	import LeftSidebar from "./LeftSidebar.svelte";
 	import MusicMiniPlayer from "./MusicMiniPlayer.svelte";
 	import MusicStatus from "./MusicStatus.svelte";
+	import TaskStatus from "./TaskStatus.svelte";
 	import { type Action, pressed } from "./keys.svelte";
 	import { limits, textScale } from "./layout.svelte";
 	import { themeIdOf } from "./people";
@@ -183,6 +184,7 @@
 		{:else if route.page !== "story" && !app.notify?.disguiseMode && (app.music.current !== null || app.music.statusKind !== "idle")}
 			<div class="music-bar"><MusicMiniPlayer /></div>
 		{/if}
+		<TaskStatus />
 	</main>
 	{#if story && shown("right")}{@render column("right", right)}{/if}
 </div>
@@ -235,6 +237,13 @@
 	/* The end of the page can be scrolled out from under the name of the song. */
 	.page:not(.whole):has(~ :global(.status)) {
 		padding-bottom: calc(var(--height-control-small) + var(--space-12));
+	}
+	/* A running task reserves a compact row; the desktop player stays above it. */
+	main:has(> :global(.task-bar)) {
+		--task-status-height: calc(var(--height-control-small) + var(--safe-bottom));
+	}
+	main:has(> :global(.task-bar)) > .music-bar {
+		padding-bottom: var(--space-12);
 	}
 	.music-bar {
 		position: relative;

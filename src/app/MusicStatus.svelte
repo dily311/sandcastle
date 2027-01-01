@@ -26,7 +26,7 @@
 		position: absolute;
 		z-index: var(--layer-bar);
 		right: var(--space-8);
-		bottom: var(--space-6);
+		bottom: calc(var(--space-6) + var(--task-status-height, 0px));
 		max-width: min(100% - var(--space-16), var(--width-dialog));
 	}
 	/* Beside the field for writing, and only the icon where there is no room beside it. */
