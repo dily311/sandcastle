@@ -355,6 +355,8 @@ struct Chapters {
 struct ChapterSummary {
     text: String,
     off: bool,
+    /// Optional per-chapter original count. Malformed metadata must not discard its summary.
+    recent: Value,
 }
 pub(crate) const CHAPTER: &str = "chapter";
 impl Chapters {
@@ -362,9 +364,10 @@ impl Chapters {
         let mut meta: Value = serde_json::from_str(meta_json).unwrap_or_default();
         meta.get_mut("chapters").and_then(|v| serde_json::from_value(v.take()).ok()).unwrap_or_default()
     }
-    fn summary(&self, seq: i64) -> Option<&str> {
+    fn summary(&self, seq: i64, default_keep: usize) -> Option<(&str, usize)> {
         let summary = self.summaries.get(&seq.to_string()).filter(|c| !c.off)?;
-        Some(summary.text.trim()).filter(|text| !text.is_empty())
+        let keep = summary.recent.as_u64().filter(|n| (5..=10).contains(n)).map_or(default_keep, |n| n as usize);
+        Some((summary.text.trim(), keep)).filter(|(text, _)| !text.is_empty())
     }
 }
 /// The end of a story, gathered from the newest entry back until it is more than a prompt can hold.
@@ -419,7 +422,7 @@ impl Past {
                 past.events.reverse();
                 return Ok((past.events, true));
             }
-            let summary = told.filter(|_| finished).and_then(|(c, keep)| Some((c.summary(*seq)?, keep)));
+            let summary = told.filter(|_| finished).and_then(|(c, keep)| c.summary(*seq, keep));
             let Some((text, keep)) = summary else {
                 s::walk_known(tx, id, channel, viewers, range, true, |e| {
                     if !is_note(&e) {
@@ -1752,7 +1755,7 @@ pub(super) mod tests {
         let starts = chapter_starts(&s::timeline(tx, &spec.story_id, Some("scene"), &[], u32::MAX)?.events);
         for pair in starts.windows(2) {
             let ((from, seq, title), until) = (&pair[0], pair[1].0);
-            let Some(text) = chapters.summary(*seq) else { continue };
+            let Some((text, keep)) = chapters.summary(*seq, keep) else { continue };
             let first = known.partition_point(|e| e.seq <= *from);
             let end = known.partition_point(|e| e.seq <= until);
             if end - first <= keep {

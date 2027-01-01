@@ -2620,4 +2620,7 @@ export const en: Record<keyof typeof ko, string> = {
 	"taskStatus.other": "Background task",
 	"taskStatus.running": "Running {count}",
 	"taskStatus.pending": "Waiting {count}",
+	"chapters.originalsWithSummary": "Original messages with summary",
+	"chapters.recentDefault": "App default ({count})",
+	"chapters.originalsOff": "With the summary off, the original history is used within the context budget.",
 };

@@ -2618,4 +2618,7 @@ export const ko = {
 	"taskStatus.other": "백그라운드 작업",
 	"taskStatus.running": "실행 {count}개",
 	"taskStatus.pending": "대기 {count}개",
+	"chapters.originalsWithSummary": "요약과 함께 보낼 원문 메시지 수",
+	"chapters.recentDefault": "앱 기본값 ({count}개)",
+	"chapters.originalsOff": "요약을 끄면 컨텍스트 한도 내에서 원문 기록을 사용합니다.",
 };

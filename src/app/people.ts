@@ -103,9 +103,15 @@ export function lookOf(story: { metaJson: string }): Look {
 	const number = (value: unknown) => (typeof value === "number" && Number.isFinite(value) ? value : null);
 	return { size: number(saved.size), width: number(saved.width), line: number(saved.line), font: saved.font === "serif" ? "serif" : "sans" };
 }
+export interface ChapterSummary {
+	text: string;
+	off: boolean;
+	/** Originals sent alongside a finished chapter summary. Unset follows the app default. */
+	recent?: number;
+}
 export interface ChapterNotes {
 	/** By the `seq` of the chapter's event. What came before the first chapter is "0". */
-	summaries: Record<string, { text: string; off: boolean }>;
+	summaries: Record<string, ChapterSummary>;
 	/** Pictures at the head of chapters, by the same key. */
 	banners: Record<string, string>;
 	/** The name given to what came before the first chapter. */
@@ -116,8 +122,9 @@ export interface ChapterNotes {
 export function chapterNotesOf(story: { metaJson: string }): ChapterNotes {
 	const saved = object(parse(story.metaJson).chapters);
 	const summaries = Object.entries(object(saved.summaries)).map(([seq, value]) => {
-		const { text, off } = object(value);
-		return [seq, { text: typeof text === "string" ? text : "", off: off === true }] as const;
+		const { text, off, recent } = object(value);
+		const kept = typeof recent === "number" && Number.isInteger(recent) && recent >= 5 && recent <= 10 ? { recent } : {};
+		return [seq, { text: typeof text === "string" ? text : "", off: off === true, ...kept }] as const;
 	});
 	const words = (value: unknown) => Object.fromEntries(Object.entries(object(value)).filter((entry): entry is [string, string] => typeof entry[1] === "string"));
 	return { summaries: Object.fromEntries(summaries), banners: words(saved.banners), opening: typeof saved.opening === "string" ? saved.opening : "", labels: words(saved.labels) };

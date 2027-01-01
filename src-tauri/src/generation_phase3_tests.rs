@@ -173,6 +173,45 @@ async fn a_finished_chapter_is_told_by_its_summary_and_latest_lines() {
     env.close().await;
 }
 #[tokio::test]
+async fn a_chapter_can_override_its_recent_originals_with_an_enabled_summary() {
+    let env = Env::new(None).await;
+    chapters(&env, &["y", "m"]).await;
+    env.store
+        .settings
+        .update(crate::app_settings::AppSettingsPatchV1 {
+            chapter_recent: Some(5),
+            ..Default::default()
+        })
+        .unwrap();
+    let chapter = |summary: serde_json::Value| json!({"summaries":{"0":summary, "15":{"text":"not finished", "recent":5}}});
+    let legacy = summarize(&env, chapter(json!({"text":"They met at sea."}))).await;
+    assert!(legacy.contains("line 08") && !legacy.contains("line 07"), "{legacy}");
+    let more = summarize(&env, chapter(json!({"text":"They met at sea.", "recent":10}))).await;
+    assert!(
+        more.contains("Chapter summary: They met at sea.") && more.contains("line 03") && !more.contains("line 02"),
+        "{more}"
+    );
+    assert!(
+        more.contains("after one") && more.contains("after two") && !more.contains("not finished"),
+        "{more}"
+    );
+    for recent in [json!(99), json!("bad"), json!(null)] {
+        let fallback = summarize(&env, chapter(json!({"text":"They met at sea.", "recent":recent}))).await;
+        assert!(
+            fallback.contains("Chapter summary: They met at sea.") && fallback.contains("line 08") && !fallback.contains("line 07"),
+            "{fallback}"
+        );
+    }
+    for summary in [json!({"text":"They met at sea.", "off":true, "recent":5}), json!({"text":"", "recent":5})] {
+        let whole = summarize(&env, chapter(summary)).await;
+        assert!(whole.contains("line 01") && !whole.contains("Chapter summary"), "{whole}");
+    }
+    env.store.settings.update(crate::app_settings::AppSettingsPatchV1::remembering(false)).unwrap();
+    let disabled = summarize(&env, chapter(json!({"text":"They met at sea.", "recent":10}))).await;
+    assert!(disabled.contains("line 01") && !disabled.contains("Chapter summary"), "{disabled}");
+    env.close().await;
+}
+#[tokio::test]
 async fn a_chapter_summary_stands_for_all_of_it_whoever_was_there() {
     let env = Env::new(None).await;
     chapters(&env, &["m"]).await;

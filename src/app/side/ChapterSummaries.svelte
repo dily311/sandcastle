@@ -4,7 +4,8 @@
 	import Button from "$/ui/Button.svelte";
 	import { showError } from "$/ui/notices.svelte";
 	import Switch from "$/ui/Switch.svelte";
-	import { chapterNotesOf } from "../people";
+	import Select from "$/ui/Select.svelte";
+	import { chapterNotesOf, type ChapterSummary } from "../people";
 	import { useApp } from "../state.svelte";
 	import { chapterName } from "./chapters";
 	import { createOutline } from "./outline.svelte";
@@ -15,6 +16,7 @@
 	const outline = createOutline(app, () => story);
 	const summaries = $derived(chapterNotesOf(story).summaries);
 	const choice = $derived(app.generation(story.id));
+	const originals = $derived([{ value: "", label: t("chapters.recentDefault", { count: String(app.settings?.chapterRecent ?? 8) }) }, ...[5, 6, 7, 8, 9, 10].map(n => ({ value: String(n), label: String(n) }))]);
 	let editing = $state<string | null>(null);
 	/** The chapter that is read in full, with what can be done about it. */
 	let open = $state<string | null>(null);
@@ -22,8 +24,8 @@
 	/** The chapter whose summary is being written by the model. */
 	let asking = $state<string | null>(null);
 
-	function save(seq: string, change: Partial<{ text: string; off: boolean }>) {
-		const notes = chapterNotesOf(story);
+	function save(seq: string, change: Partial<ChapterSummary>) {
+		const notes = chapterNotesOf(app.story(story.id) ?? story);
 		return app.patchStoryMeta(story.id, { chapters: { ...notes, summaries: { ...notes.summaries, [seq]: { ...(notes.summaries[seq] ?? { text: "", off: false }), ...change } } } });
 	}
 	function edit(seq: string) {
@@ -63,6 +65,16 @@
 				{:else if summary?.text}
 					<p class:off={summary.off} class:brief={!full}>{summary.text}</p>
 					{#if full && !summary.off && i === outline.chapters.length - 1}<p class="note">{t("chapters.later")}</p>{/if}
+				{/if}
+				{#if full && summary?.text.trim() && editing !== section.seq}
+					{#if summary.off}
+						<p class="note">{t("chapters.originalsOff")}</p>
+					{:else}
+						<div class="recent">
+							<span>{t("chapters.originalsWithSummary")}</span>
+							<Select label={t("chapters.originalsWithSummary")} value={summary.recent === undefined ? "" : String(summary.recent)} options={originals} onchange={value => save(section.seq, { recent: value ? Number(value) : undefined })} />
+						</div>
+					{/if}
 				{/if}
 				{#if full}<div class="actions">
 					{#if editing === section.seq}
@@ -145,6 +157,14 @@
 	}
 	textarea {
 		background: var(--color-input-card);
+	}
+	.recent {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		justify-content: space-between;
+		gap: var(--space-8);
+		font: var(--text-caption);
 	}
 	.actions {
 		display: flex;
