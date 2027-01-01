@@ -2629,12 +2629,13 @@ describe("앱 뼈대", () => {
 		render(App, { transport });
 		await fireEvent.click(await screen.findByRole("tab", { name: "이미지" }));
 		const folders = async () => within(await screen.findByRole("list", { name: "이미지" })).getAllByRole("listitem");
-		expect((await folders()).map(f => f.textContent?.trim())).toEqual(["Yuna1", expect.stringMatching(/^대화와 기타\d+$/)]);
+		expect((await folders()).map(f => f.textContent?.trim())).toEqual(["캐릭터1", expect.stringMatching(/^대화와 기타\d+$/)]);
 		await fireEvent.click(screen.getByRole("button", { name: "필터와 정렬" }));
 		await fireEvent.click(within(screen.getByRole("dialog", { name: "필터와 정렬" })).getByRole("button", { name: /^필터/ }));
 		await fireEvent.click(screen.getByRole("radio", { name: "인물" }));
 		await waitFor(async () => expect(await folders()).toHaveLength(1));
 		await fireEvent.click(screen.getByRole("button", { name: "필터와 정렬" }));
+		await fireEvent.click(screen.getByRole("button", { name: /^캐릭터/ }));
 		await fireEvent.click(screen.getByRole("button", { name: /^Yuna/ }));
 		expect(within(await screen.findByRole("list", { name: "Yuna" })).getAllByRole("listitem")).toHaveLength(1);
 		// One that someone wears is deleted together with its place there.

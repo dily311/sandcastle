@@ -1,6 +1,6 @@
 <script lang="ts">
 	import type { BlobRecordV1 as Kept } from "$/lib/bindings";
-	import { saveFile } from "$/app/files";
+	import { pick, saveFile } from "$/app/files";
 	import { createShape } from "$/app/shape.svelte";
 	import { useApp } from "$/app/state.svelte";
 	import { language, t } from "$/i18n/index.svelte";
@@ -27,6 +27,10 @@
 	const PAGE = 60;
 	const wheres = ["all", "people", "items", "stories", "rest"] as const;
 	type Where = (typeof wheres)[number];
+	const peopleKinds = ["personas", "characters"] as const;
+	type PeopleWhere = (typeof peopleKinds)[number];
+	type FolderWhere = Exclude<Where, "all" | "people"> | PeopleWhere;
+	const isPeople = (kind: FolderWhere): kind is PeopleWhere => kind === "personas" || kind === "characters";
 	let kept = $state.raw<Kept[] | null>(null);
 	let where = $state<Where>("all");
 	let most = $state(PAGE);
@@ -47,15 +51,16 @@
 	const words = $derived(query.trim().toLocaleLowerCase());
 	/** Pictures are named by hash wherever they are used. */
 	const uses = $derived.by(() => {
-		const found = new Map<string, { where: Where; name: string; owner: string }[]>();
+		const found = new Map<string, { where: FolderWhere; name: string; owner: string }[]>();
 		let owner = "";
-		const note = (sha: string | null, where: Where, name: string) => sha && found.set(sha, [...(found.get(sha) ?? []), { where, name, owner }]);
+		const note = (sha: string | null, where: FolderWhere, name: string) => sha && found.set(sha, [...(found.get(sha) ?? []), { where, name, owner }]);
 		for (const p of app.people) {
 			owner = p.id;
 			const { avatar, background, expressions } = assetsOf(p);
-			note(avatar, "people", p.name);
-			note(background, "people", t("pictures.background", { name: p.name }));
-			for (const e of expressions) note(e.blobSha256, "people", `${p.name} · ${e.label}`);
+			const kind = p.kind === "persona" ? "personas" : "characters";
+			note(avatar, kind, p.name);
+			note(background, kind, t("pictures.background", { name: p.name }));
+			for (const e of expressions) note(e.blobSha256, kind, `${p.name} · ${e.label}`);
 		}
 		for (const pack of app.library.all("sticker_pack")) {
 			owner = pack.id;
@@ -72,14 +77,14 @@
 	const shape = createShape("images", "cards");
 	interface Kin {
 		id: string;
-		where: Where;
+		where: FolderWhere;
 		name: string;
 		pictures: Kept[];
 	}
 	const REST = "rest";
 	const folders = $derived.by(() => {
 		const made = new Map<string, Kin>();
-		const put = (id: string, where: Where, name: string, k: Kept) => {
+		const put = (id: string, where: FolderWhere, name: string, k: Kept) => {
 			const at = made.get(id) ?? { id, where, name, pictures: [] };
 			if (!at.pictures.includes(k)) at.pictures.push(k);
 			made.set(id, at);
@@ -91,15 +96,55 @@
 		}
 		return [...made.values()].sort((a, b) => Number(a.id === REST) - Number(b.id === REST) || byName(a.name, b.name));
 	});
-	const shown = $derived(folders.filter(f => (where === "all" || f.where === where) && f.name.toLocaleLowerCase().includes(words)));
+	/** A person still has their own folder, nested under the two kinds of people. */
+	const groups = $derived.by(() => peopleKinds.flatMap(kind => {
+		const members = folders.filter(f => f.where === kind);
+		const pictures = [...new Map(members.flatMap(f => f.pictures).map(k => [k.sha256, k])).values()];
+		return members.length ? [{ id: "group:" + kind, where: kind, name: t(kind === "personas" ? "nav.personas" : "nav.characters"), pictures }] : [];
+	}));
+	let group = $state<PeopleWhere | null>(null);
+	const selectedGroup = $derived(groups.find(f => f.where === group));
+	const shown = $derived((group ? folders.filter(f => f.where === group) : [...groups, ...folders.filter(f => !isPeople(f.where))])
+		.filter(f => group !== null || where === "all" || f.where === where || (where === "people" && isPeople(f.where)))
+		.filter(f => f.name.toLocaleLowerCase().includes(words) || (!group && isPeople(f.where) && folders.some(child => child.where === f.where && child.name.toLocaleLowerCase().includes(words)))));
 	let inside = $state<string | null>(null);
 	const folder = $derived(folders.find(f => f.id === inside));
 	const matching = $derived((folder?.pictures ?? []).filter(k => nameOf(k).toLocaleLowerCase().includes(words)));
 	const at = $derived(matching.findIndex(k => k.sha256 === open));
 	const enter = (id: string | null) => ([inside, query, most, picked] = [id, "", PAGE, null]);
+	function enterGroup(kind: PeopleWhere | null) {
+		group = kind;
+		enter(null);
+	}
+	const back = () => folder ? enter(null) : enterGroup(null);
 	$effect(() => {
-		if (folder) return opened(() => enter(null));
+		if (folder || selectedGroup) return opened(back);
 	});
+
+	let uploading = $state(false);
+	async function upload() {
+		if (uploading) return;
+		uploading = true;
+		try {
+			const files = await pick("image/*", true);
+			const saved = new Set<string>();
+			// Read and save one at a time, and use the same validation and scope as other library pictures.
+			for (const file of files) {
+				const sha = await app.savePicture(file, { moving: true });
+				if (sha) saved.add(sha);
+			}
+			if (!saved.size) return;
+			await load();
+			// A duplicate may already be someone's asset. Do not create another copy or move it.
+			if (kept?.some(k => saved.has(k.sha256) && !uses.has(k.sha256))) {
+				enterGroup(null);
+				enter(REST);
+			}
+		} finally {
+			uploading = false;
+		}
+	}
+
 	/** Takes a picture away from everyone who wears it, and then deletes it. */
 	async function remove(sha: string) {
 		const without = (own: string | null) => (own === sha ? null : own);
@@ -126,6 +171,7 @@
 		}
 		await load();
 		if (folder === undefined) enter(null);
+		if (group && !selectedGroup) enterGroup(null);
 	}
 	async function removeOne(k: Kept) {
 		const names = [...new Set(uses.get(k.sha256)?.map(u => u.name))].join(", ");
@@ -147,13 +193,14 @@
 	}
 </script>
 
+{#snippet uploadControl()}<IconButton icon="plus" label={t(uploading ? "people.importing" : "card.upload")} disabled={uploading} onclick={() => upload()} />{/snippet}
 {#snippet picking()}
 	{@const marks = picked!}
 	<PickBar count={marks.size} all={marks.size === matching.length} body={t("library.deleteImagesBody")} onall={() => (marks.size === matching.length ? marks.clear() : matching.forEach(k => marks.add(k.sha256)))} ondelete={() => ((picked = null), void removeAll([...marks]))} onclose={() => (picked = null)} />
 {/snippet}
 {#if folder}
-	<ListTools search={t("library.searchImages")} bind:query onpick={() => (picked = new SvelteSet())} picking={picked ? picking : undefined}>
-		{#snippet title()}<IconButton icon="back" label={t("library.toFolders")} onclick={() => enter(null)} /><h2>{folder.name} <small>{folder.pictures.length}</small></h2>{/snippet}
+	<ListTools search={t("library.searchImages")} bind:query onpick={() => (picked = new SvelteSet())} picking={picked ? picking : undefined} end={folder.id === REST ? uploadControl : undefined}>
+		{#snippet title()}<IconButton icon="back" label={t("library.toFolders")} onclick={back} /><h2>{folder.name} <small>{folder.pictures.length}</small></h2>{/snippet}
 	</ListTools>
 	{#if matching.length}
 		<ul class="cards" aria-label={folder.name}>
@@ -164,12 +211,14 @@
 		{#if matching.length > most}<div><Button onclick={() => (most += PAGE)}>{t("library.moreImages")}</Button></div>{/if}
 	{:else}<EmptyState icon="search" title={t("common.noMatch")} />{/if}
 {:else}
-	<ListTools search={t("library.searchFolders")} bind:query {shape} changed={where !== "all"} settings={[{ id: "where", icon: "filter", label: t("stories.filter"), choices: wheres.map(value => ({ label: t(`library.imageOf.${value}`), checked: where === value, pick: () => (where = value) })) }]} />
+	<ListTools search={t("library.searchFolders")} bind:query {shape} changed={!group && where !== "all"} settings={group ? [] : [{ id: "where", icon: "filter", label: t("stories.filter"), choices: wheres.map(value => ({ label: t(`library.imageOf.${value}`), checked: where === value, pick: () => (where = value) })) }]} end={group ? undefined : uploadControl}>
+		{#snippet title()}{#if selectedGroup}<IconButton icon="back" label={t("library.toFolders")} onclick={back} /><h2>{selectedGroup.name}</h2>{/if}{/snippet}
+	</ListTools>
 	{#if shown.length}
-		<ul class={shape.now.layout} class:sc-rows={shape.now.layout === "list"} style:--width-tile={shape.tile} aria-label={t("library.image")}>
+		<ul class={shape.now.layout} class:sc-rows={shape.now.layout === "list"} style:--width-tile={shape.tile} aria-label={selectedGroup?.name ?? t("library.image")}>
 			{#each shown as f (f.id)}
 				<li>
-					<button type="button" class="open" onclick={() => enter(f.id)}>{#if shape.now.layout === "cards"}<Folder pictures={f.pictures.map(k => k.sha256)} />{:else}<Icon name="folder" />{/if}<b>{f.name}</b><small>{f.pictures.length}</small></button>
+					<button type="button" class="open" onclick={() => !group && isPeople(f.where) ? enterGroup(f.where) : enter(f.id)}>{#if shape.now.layout === "cards"}<Folder pictures={f.pictures.map(k => k.sha256)} />{:else}<Icon name="folder" />{/if}<b>{f.name}</b><small>{f.pictures.length}</small></button>
 				</li>
 			{/each}
 		</ul>
