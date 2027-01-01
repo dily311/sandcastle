@@ -1122,3 +1122,42 @@ async fn the_author_reads_each_memory_once_with_names_and_only_of_this_story() {
     );
     env.close().await;
 }
+
+#[tokio::test]
+async fn user_character_properties_do_not_change_prompt_or_exported_card() {
+    let env = Env::new(None).await;
+    let spec = input("private-properties");
+    let before = crate::generation::prompt::prepare_for_test(&env.store, spec.clone()).await.unwrap();
+    let (card_before, card_after) = env
+        .store
+        .db
+        .execute_write(|tx| {
+            let person = s::person(tx, "y")?;
+            let card_before = serde_json::to_string(&crate::tavern_io::card_of(&person, &[])).map_err(|_| s::INVALID)?;
+            let mut meta: serde_json::Value = serde_json::from_str(&person.meta_json).map_err(|_| s::INVALID)?;
+            meta["userProperties"] = json!({
+                "tags": ["synthetic_private_tag"],
+                "documents": ["synthetic_private_document"],
+                "fields": [{"id":"synthetic-id","name":"synthetic_private_name","type":"text","value":"synthetic_private_value"}]
+            });
+            let saved = s::update_person(
+                tx,
+                s::UpdatePersonInput {
+                    id: person.id,
+                    name: None,
+                    card_json: None,
+                    meta_json: Some(meta.to_string()),
+                },
+            )?;
+            assert_eq!(person.card_json, saved.card_json);
+            let card_after = serde_json::to_string(&crate::tavern_io::card_of(&saved, &[])).map_err(|_| s::INVALID)?;
+            Ok((card_before, card_after))
+        })
+        .await
+        .unwrap();
+    let after = crate::generation::prompt::prepare_for_test(&env.store, spec).await.unwrap();
+    assert_eq!(before, after);
+    assert_eq!(card_before, card_after);
+    assert!(!card_after.contains("synthetic_private"));
+    env.close().await;
+}

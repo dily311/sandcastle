@@ -25,6 +25,7 @@
 	import { ago, displayDate } from "$/ui/time";
 	import DeletePersonDialog from "./DeletePersonDialog.svelte";
 	import Introduction from "./Introduction.svelte";
+	import CharacterProperties from "./CharacterProperties.svelte";
 	import PersonForm from "./PersonForm.svelte";
 	import { personMenu } from "./personMenu.svelte";
 
@@ -157,6 +158,7 @@
 					{#if about.length > LONG}<div><button type="button" class="toggle" onclick={() => (whole = !whole)}>{t(whole ? "people.less" : "people.more")}</button></div>{/if}
 				{:else}<p class="note">{t("people.noAbout")}</p>{/if}
 			</div>
+			<div class="properties">{#key person.id}<CharacterProperties {person} />{/key}</div>
 			<div class="actions">
 				<span class="go">
 					{#if last}<Button look="primary" onclick={() => app.router.go({ page: "story", id: last.id })}><Icon name="send" />{t("people.goOn")}</Button>
@@ -311,6 +313,7 @@
 		grid-area: who;
 		min-width: 0;
 	}
+	.properties { grid-area: properties; min-width: 0; }
 	.actions {
 		--height-control: var(--height-button);
 		display: flex;
@@ -423,7 +426,7 @@
 		column-gap: var(--space-24);
 	}
 	:global(:root:is([data-size="small"], [data-size="medium"])) .top {
-		grid-template: "picture who" auto "thumbs thumbs" auto "about about" auto "go go" auto / 2fr 3fr;
+		grid-template: "picture who" auto "thumbs thumbs" auto "about about" auto "properties properties" auto "go go" auto / 2fr 3fr;
 		gap: var(--space-12) var(--space-16);
 		padding-bottom: var(--space-24);
 	}

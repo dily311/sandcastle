@@ -545,7 +545,7 @@ async fn standalone_preview_and_overwrite_preserve_existing_identity_and_local_d
                     id: id.clone(),
                     name: None,
                     card_json: None,
-                    meta_json: Some(json!({"favorite":true}).to_string()),
+                    meta_json: Some(json!({"favorite":true,"userProperties":{"tags":["synthetic_private"],"documents":[],"fields":[]}}).to_string()),
                 },
             )?;
             s::library_upsert(
@@ -575,6 +575,10 @@ async fn standalone_preview_and_overwrite_preserve_existing_identity_and_local_d
     assert_eq!(made.id, old.id);
     assert_eq!(serde_json::from_str::<Value>(&made.card_json).unwrap()["description"], "new");
     assert_eq!(serde_json::from_str::<Value>(&made.meta_json).unwrap()["favorite"], true);
+    assert_eq!(
+        serde_json::from_str::<Value>(&made.meta_json).unwrap()["userProperties"]["tags"],
+        json!(["synthetic_private"])
+    );
     let other_id = other.unwrap().id;
     let (people, items) = read(&store, move |tx| Ok((s::list_people(tx, false)?, s::library_list(tx, None, false)?))).await;
     assert_eq!(people.len(), 2);
