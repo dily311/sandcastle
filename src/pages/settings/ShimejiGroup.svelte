@@ -6,11 +6,14 @@
 	import { stageSetOf } from "$/pages/game/live/clip";
 	import { assetsOf } from "$/app/people";
 	import { useApp } from "$/app/state.svelte";
-	import type { ShimejiAssetInfoV1 as Info, ShimejiAssetRefV1 as Asset, ShimejiSettingsV1_Serialize as Settings } from "$/lib/bindings";
+	import type { ShimejiAssetInfoV1 as Info, ShimejiAssetRefV1 as Asset, ShimejiSettingsV1_Serialize as Settings, ShimejiFriendV1_Serialize as Friend } from "$/lib/bindings";
 	import { keyOf, poses, scales, type Pose } from "$/widget/shimeji/shimejiMachine";
 	import { t } from "$/i18n/index.svelte";
 	import { showError, showInfo } from "$/ui/notices.svelte";
 	import Button from "$/ui/Button.svelte";
+	import { ask } from "$/ui/asking.svelte";
+	import Icon from "$/ui/Icon.svelte";
+	import Menu from "$/ui/Menu.svelte";
 	import Select from "$/ui/Select.svelte";
 	import Switch from "$/ui/Switch.svelte";
 	import Group from "./Group.svelte";
@@ -20,13 +23,21 @@
 	const slots: Slot[] = ["still", ...poses];
 	const app = useApp();
 	const commands = app.commands;
+	let friends = $state.raw<Friend[]>([]);
 	let settings = $state<Settings>();
+	let selected = $state<number | null>(null);
+	let adding = $state(false);
+	let candidate = $state("");
 	let busy = $state(false);
-	let expanded = $state(false);
+	let loaded = $state(false);
 	let images = $state<Record<string, Info>>({});
 	let drag: { pose: Pose; index: number } | null = null;
 	const people = $derived(app.people.filter(p => p.kind === "character" && !p.deletedAtMs));
+	const available = $derived(people.filter(p => !friends.some(f => f.settings.characterId === p.id)));
+	const nameOf = (friend: Friend) => people.find(p => p.id === friend.settings.characterId)?.name ?? t("shimeji.missingCharacter");
+	const hasArt = (s: Settings) => !!s.sprites.still || poses.some(p => s.sprites[p].frames.length);
 	const character = $derived(people.find(p => p.id === settings?.characterId));
+	const unassigned = $derived(friends.some(f => f.slot === selected && !f.settings.characterId));
 	const art = $derived(character && assetsOf(character));
 	const choices = $derived([
 		{ label: t("shimeji.reuse"), value: "" },
@@ -57,23 +68,31 @@
 		finally { busy = false; }
 	}
 	onMount(() => {
-		void run(async () => { settings = await commands.shimejiSettingsGetV1(); });
+		void run(async () => { friends = await commands.shimejiSettingsGetV1(); loaded = true; });
 	});
 
-	// Keep an open editor in sync with the companion's own menu. No listener
-	// remains once the widget is off or this settings page closes.
+	function keep(next: Friend[], changed?: number) {
+		friends = next;
+		if (selected === null) return;
+		const friend = next.find(f => f.slot === selected);
+		if (!friend) { selected = null; settings = undefined; images = {}; return; }
+		if (settings && changed === selected) {
+			settings.enabled = friend.settings.enabled;
+			settings.clickThrough = friend.settings.clickThrough;
+			settings.scale = friend.settings.scale;
+			settings.placement = structuredClone(friend.settings.placement);
+		}
+	}
+
 	$effect(() => {
-		if (!settings?.enabled || !isTauri()) return;
+		if (!friends.some(f => f.settings.enabled) || !isTauri()) return;
 		let live = true;
-		const stop = listen("shimeji:changed", async () => {
+		const stop = listen<number>("shimeji:changed", async ({ payload }) => {
 			const current = await commands.shimejiSettingsGetV1();
-			if (!live || !settings) return;
-			settings.enabled = current.enabled;
-			settings.clickThrough = current.clickThrough;
-			settings.scale = current.scale;
+			if (live) keep(current, payload);
 		});
-		const files = listen("shimeji:assets", () => {
-			if (!live || !expanded) return;
+		const files = listen<number>("shimeji:assets", ({ payload }) => {
+			if (!live || selected !== payload) return;
 			images = {};
 			void run(preview);
 		});
@@ -81,30 +100,73 @@
 	});
 
 	async function preview() {
+		if (selected === null) return;
+		const friend = selected;
 		for (const asset of slots.flatMap(refs)) {
 			const key = keyOf(asset);
 			if (images[key]) continue;
-			try { images[key] = await commands.shimejiWidgetAssetV1($state.snapshot(asset)); }
-			catch { /* The affected slots are listed together below. */ }
+			try {
+				const item = await commands.shimejiFriendAssetV1(friend, $state.snapshot(asset));
+				if (selected === friend) images[key] = item;
+			} catch { /* The affected slots are listed together below. */ }
 		}
 	}
 
-	function recover(primary: boolean) {
+	async function openEditor(friend: Friend) {
+		selected = friend.slot;
+		settings = structuredClone(friend.settings);
+		images = {};
+		await preview();
+	}
+	async function discardDraft() {
+		const old = friends.find(f => f.slot === selected)?.settings;
+		if (!settings || !old || JSON.stringify($state.snapshot(settings)) === JSON.stringify(old)) return true;
+		return (await ask({ kind: "confirm", title: t("shimeji.discard"), yes: t("shimeji.discardYes"), no: t("common.cancel") })) !== null;
+	}
+	function edit(friend: Friend) {
 		return run(async () => {
-			const current = await (primary ? commands.shimejiBringToPrimaryV1() : commands.shimejiRecoverControlsV1());
-			if (!settings) settings = current;
-			settings.enabled = current.enabled;
-			settings.clickThrough = current.clickThrough;
-			settings.placement = current.placement;
+			if (!await discardDraft()) return;
+			if (selected === friend.slot) { selected = null; settings = undefined; images = {}; }
+			else await openEditor(friend);
+		});
+	}
+	function add() {
+		return run(async () => {
+			if (!candidate || !available.some(p => p.id === candidate) || !await discardDraft()) return;
+			const id = candidate;
+			const next = await commands.shimejiFriendAddV1(id);
+			keep(next);
+			candidate = "";
+			adding = false;
+			const friend = next.find(f => f.settings.characterId === id);
+			if (friend) await openEditor(friend);
+		});
+	}
+	async function remove(friend: Friend) {
+		const yes = await ask({ kind: "confirm", title: t("shimeji.removeTitle", { name: nameOf(friend) }), body: t("shimeji.removeBody"), yes: t("shimeji.remove"), no: t("common.cancel") });
+		if (yes === null) return;
+		return run(async () => { keep(await commands.shimejiFriendRemoveV1(friend.slot)); });
+	}
+	function recover(friend: Friend, primary: boolean) {
+		return run(async () => {
+			const current = await (primary ? commands.shimejiBringToPrimaryV1(friend.slot) : commands.shimejiRecoverControlsV1(friend.slot));
+			keep(current, friend.slot);
 			showInfo(t("shimeji.saved"));
 		});
 	}
-
+	function toggle(friend: Friend) {
+		return run(async () => {
+			keep(await commands.shimejiSettingsSetV1(friend.slot, { ...friend.settings, enabled: !friend.settings.enabled }), friend.slot);
+			showInfo(t("shimeji.saved"));
+		});
+	}
 	function save(enabled: boolean) {
 		return run(async () => {
-			if (!settings) return;
-			const next = enabled ? $state.snapshot(settings) : await commands.shimejiSettingsGetV1();
-			settings = await commands.shimejiSettingsSetV1({ ...next, enabled });
+			if (!settings || selected === null) return;
+			const next = await commands.shimejiSettingsSetV1(selected, { ...$state.snapshot(settings), enabled });
+			keep(next);
+			const current = next.find(f => f.slot === selected);
+			if (current) settings = structuredClone(current.settings);
 			showInfo(t("shimeji.saved"));
 		});
 	}
@@ -141,17 +203,43 @@
 </script>
 
 <Group title={t("shimeji.title")}>
-	<Row label={t("shimeji.enable")} help={t("shimeji.help")}>
-		<Button disabled={!settings || busy} onclick={() => { expanded = !expanded; if (expanded) void run(preview); else images = {}; }}>
-			{t("shimeji.title")} {expanded ? "−" : "+"}
-		</Button>
-		{#if settings?.enabled}<Button disabled={busy} onclick={() => save(false)}>{t("shimeji.stop")}</Button>{/if}
+	<Row label={t("shimeji.title")} help={t("shimeji.limit", { count: String(friends.length) })}>
+		<Button look="primary" disabled={!loaded || busy || friends.length >= 4 || !available.length} onclick={() => { adding = !adding; candidate = ""; }}><Icon name="plus" small />{t("shimeji.add")}</Button>
 	</Row>
-	{#if expanded && settings}
-		{@const s = settings}
+	{#if adding}
 		<Row label={t("shimeji.character")} field>
-			<Select label={t("shimeji.character")} value={s.characterId} options={[{ label: t("shimeji.choose"), value: "" }, ...people.map(p => ({ value: p.id, label: p.name }))]} onchange={id => s.characterId = id} />
+			<Select disabled={busy} label={t("shimeji.character")} value={candidate} options={[{ label: t("shimeji.choose"), value: "" }, ...available.map(p => ({ value: p.id, label: p.name }))]} onchange={id => candidate = id} />
 		</Row>
+		<div class="controls">
+			<Button onclick={() => { adding = false; candidate = ""; }}>{t("common.cancel")}</Button>
+			<Button look="primary" disabled={busy || !candidate} onclick={add}>{t("shimeji.addConfirm")}</Button>
+		</div>
+	{/if}
+	{#if loaded && !friends.length}<p>{t("shimeji.empty")}</p>{/if}
+	{#if loaded && !available.length && friends.length < 4}<p>{t("shimeji.noCharacters")}</p>{/if}
+	{#each friends as friend (friend.slot)}
+		{@const name = nameOf(friend)}
+		<Row label={name} help={t(friend.settings.enabled ? "shimeji.on" : "shimeji.off")}>
+			<div class="controls">
+				<Button disabled={busy} aria-label={t("shimeji.editOf", { name })} onclick={() => edit(friend)}>{t("shimeji.edit")}</Button>
+				<Button disabled={busy || (!friend.settings.enabled && (!hasArt(friend.settings) || !friend.settings.characterId))} aria-label={t(friend.settings.enabled ? "shimeji.stopOf" : "shimeji.startOf", { name })} onclick={() => toggle(friend)}>{t(friend.settings.enabled ? "shimeji.stop" : "shimeji.start")}</Button>
+				<Menu icon="dots" label={t("shimeji.menuOf", { name })} items={[
+					{ label: t("shimeji.recover"), icon: "refresh", disabled: busy, run: () => recover(friend, false) },
+					{ label: t("shimeji.primary"), icon: "forward", disabled: busy, run: () => recover(friend, true) },
+					{ label: t("shimeji.remove"), icon: "trash", danger: true, separated: true, disabled: busy, run: () => remove(friend) },
+				]} />
+			</div>
+		</Row>
+	{/each}
+</Group>
+{#if selected !== null && settings}
+	<Group title={character?.name ?? t("shimeji.missingCharacter")}>
+		{@const s = settings}
+		{#if unassigned}
+			<Row label={t("shimeji.character")} field>
+				<Select disabled={busy} label={t("shimeji.character")} value={s.characterId} options={[{ label: t("shimeji.choose"), value: "" }, ...available.map(p => ({ value: p.id, label: p.name }))]} onchange={id => s.characterId = id} />
+			</Row>
+		{/if}
 		<p>{t("shimeji.format")} {t("shimeji.fallback")}</p>
 		{#each slots as slot}
 			{@const name = t(`shimeji.${slot}`)}
@@ -161,7 +249,7 @@
 						{#if src(s.sprites.still)}<img class="portrait" src={src(s.sprites.still)} alt={name} />{/if}
 						<Button onclick={() => s.sprites.still = null}>{t("shimeji.remove")}</Button>
 					{/if}
-					{#if choices.length > 1}<Select label={name + " · " + t("shimeji.reuse")} value="" options={choices} onchange={hash => { if (hash) void choose(slot, hash); }} />{/if}
+					{#if choices.length > 1}<Select disabled={busy} label={name + " · " + t("shimeji.reuse")} value="" options={choices} onchange={hash => { if (hash) void choose(slot, hash); }} />{/if}
 					<Button disabled={busy} aria-label={name + " · " + t("shimeji.asset")} onclick={() => choose(slot)}>{t("shimeji.asset")}</Button>
 				</div>
 			</Row>
@@ -194,21 +282,18 @@
 		{/each}
 		{#if !busy && missing.length}<p role="alert">{t("shimeji.missing", { slots: missing.map(x => t(`shimeji.${x}`)).join(", ") })}</p>{/if}
 		{#if over}<p role="alert">{t("error.SHIMEJI_DECODE_BUDGET_EXCEEDED")}</p>{/if}
-		<Row label={t("shimeji.size")}><Select label={t("shimeji.size")} value={String(s.scale)} options={scales.map(x => ({ value: String(x), label: x + "×" }))} onchange={v => s.scale = Number(v)} /></Row>
+		<Row label={t("shimeji.size")}><Select disabled={busy} label={t("shimeji.size")} value={String(s.scale)} options={scales.map(x => ({ value: String(x), label: x + "×" }))} onchange={v => s.scale = Number(v)} /></Row>
 		<Row label={t("shimeji.top")}><Switch label={t("shimeji.top")} checked={s.alwaysOnTop} onchange={v => s.alwaysOnTop = v} /></Row>
 		<Row label={t("shimeji.reduce")}><Switch label={t("shimeji.reduce")} checked={s.reducedMotion} onchange={v => s.reducedMotion = v} /></Row>
 		<Row label={t("shimeji.through")}><Switch label={t("shimeji.through")} checked={s.clickThrough} onchange={v => s.clickThrough = v} /></Row>
 		<Row label={t("shimeji.budget", { used: (used / 1048576).toFixed(2) })} help={!used ? t("error.SHIMEJI_NO_VALID_ASSET") : undefined}>
-			<Button look="primary" disabled={busy || !character || !used || over} onclick={() => save(true)}>{t(s.enabled ? "shimeji.save" : "shimeji.start")}</Button>
+			<div class="controls">
+				<Button disabled={busy || over || (s.enabled && (!character || !used))} onclick={() => save(s.enabled)}>{t("shimeji.save")}</Button>
+				{#if !s.enabled}<Button look="primary" disabled={busy || !character || !used || over} onclick={() => save(true)}>{t("shimeji.start")}</Button>{/if}
+			</div>
 		</Row>
-	{/if}
-	<Row label={t("shimeji.recover")} help={t("shimeji.restoreHelp")}>
-		<div class="controls">
-			<Button disabled={busy} onclick={() => recover(false)}>{t("shimeji.recover")}</Button>
-			<Button disabled={busy} onclick={() => recover(true)}>{t("shimeji.primary")}</Button>
-		</div>
-	</Row>
-</Group>
+	</Group>
+{/if}
 
 <style>
 	.controls, .frame { display: flex; gap: var(--space-6); flex-wrap: wrap; align-items: center; }

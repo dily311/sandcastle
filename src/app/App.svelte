@@ -33,8 +33,8 @@
 		app.setRoom(storyId, channel);
 		app.openPanel("phone");
 	}
-	async function openEnvelope(live: () => boolean) {
-		const rooms = await app.commands.shimejiEnvelopeOpenV1();
+	async function openEnvelope(slot: number, characterId: string, live: () => boolean) {
+		const rooms = await app.commands.shimejiEnvelopeOpenV1(slot, characterId);
 		if (!live() || !rooms.length) return;
 		let room = rooms[0];
 		if (rooms.length > 1) {
@@ -42,7 +42,7 @@
 			const choice = await ask({ kind: "choose", title: t("shimeji.open"), choices });
 			if (!choice || !live()) return;
 			room = rooms[choices.indexOf(choice)];
-			const current = await app.commands.shimejiEnvelopeOpenV1();
+			const current = await app.commands.shimejiEnvelopeOpenV1(slot, characterId);
 			if (!live() || !current.some(r => r.storyId === room.storyId && r.channel === room.channel)) return;
 		}
 		if (room.storyId && room.channel && app.story(room.storyId)) openTarget(room.storyId, room.channel);
@@ -74,8 +74,9 @@
 		pressed();
 		const listening = transport.onOpen?.(({ storyId, channel }) => {
 			if (storyId) openTarget(storyId, channel);
-			else if (channel === "shimeji:open" && !transport.remote && platformOf() === "windows") {
-				void openEnvelope(() => !disposed).catch(error => showError(t("shimeji.title"), error));
+			else if (!transport.remote && platformOf() === "windows") {
+				const friend = /^shimeji:open:([0-3]):(.+)$/.exec(channel ?? "");
+				if (friend) void openEnvelope(Number(friend[1]), friend[2], () => !disposed).catch(error => showError(t("shimeji.title"), error));
 			}
 		});
 		return () => {

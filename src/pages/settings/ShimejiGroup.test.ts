@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/svelte";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/svelte";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import App from "$/app/App.svelte";
 import { createMockTransport } from "$/lib/ipc/mockTransport";
@@ -26,44 +26,108 @@ beforeEach(() => {
 afterEach(() => { cleanup(); vi.restoreAllMocks(); toasts.length = 0; });
 
 describe("desktop companion from the main settings route", () => {
-	it("starts off, requires art and restores controls without opening the editor", async () => {
+	it("adds two independent friends, enables both and addresses individual recovery and removal", async () => {
 		const transport = desktop();
 		const api = transport.commands;
 		const restore = vi.spyOn(api, "shimejiRecoverControlsV1");
 		const primary = vi.spyOn(api, "shimejiBringToPrimaryV1");
 		const save = vi.spyOn(api, "shimejiSettingsSetV1");
-		const decode = vi.spyOn(api, "shimejiWidgetAssetV1");
-		const person = await api.storyCreatePersonV1({ name: "Mina", kind: "character", metaJson: JSON.stringify({ assets: { avatarBlobSha256: "a".repeat(64) } }) });
+		const decode = vi.spyOn(api, "shimejiFriendAssetV1");
+		const remove = vi.spyOn(api, "shimejiFriendRemoveV1");
+		const add = vi.spyOn(api, "shimejiFriendAddV1");
+		const mina = await api.storyCreatePersonV1({ name: "Mina", kind: "character", metaJson: JSON.stringify({ assets: { avatarBlobSha256: "a".repeat(64) } }) });
+		const nora = await api.storyCreatePersonV1({ name: "Nora", kind: "character", metaJson: JSON.stringify({ assets: { avatarBlobSha256: "b".repeat(64) } }) });
 		vi.spyOn(api, "shimejiInspectBlobV1").mockImplementation(async sha256 => ({ asset: { source: "blobRef", sha256 }, frames: 1, decodedBytes: 1024, mimeType: "image/png", dataB64: "AAAA" }));
 		render(App, { transport });
 		await screen.findByText("시스템 테마", {}, { timeout: 10000 });
-		expect(screen.queryByRole("button", { name: "조작 복구" })).toBeNull();
-		const link = await screen.findByRole("link", { name: "데스크톱 친구" });
-		await fireEvent.click(link);
+		expect(screen.queryByRole("button", { name: "친구 추가" })).toBeNull();
+		await fireEvent.click(await screen.findByRole("link", { name: "데스크톱 친구" }));
 		expect(location.hash).toBe("#/settings/shimeji");
-		const recover = await screen.findByRole("button", { name: "조작 복구" }, { timeout: 10000 });
-		await waitFor(() => expect(recover).toBeEnabled());
+		const button = await screen.findByRole("button", { name: "친구 추가" });
+		await waitFor(() => expect(button).toBeEnabled());
 		expect(save).not.toHaveBeenCalled();
 		expect(decode).not.toHaveBeenCalled();
-		await fireEvent.click(recover);
-		expect(restore).toHaveBeenCalledOnce();
-		await waitFor(() => expect(recover).toBeEnabled());
-		await fireEvent.click(screen.getByRole("button", { name: "주 화면으로 가져오기" }));
-		expect(primary).toHaveBeenCalledOnce();
-		await waitFor(() => expect(recover).toBeEnabled());
-		await fireEvent.click(screen.getByRole("button", { name: /데스크톱 친구/ }));
-		const start = screen.getByRole("button", { name: "켜기" });
-		expect(start).toBeDisabled();
-		await fireEvent.change(screen.getByRole("combobox", { name: "캐릭터" }), { target: { value: person.id } });
-		await fireEvent.change(screen.getByRole("combobox", { name: /정지 그림 · 캐릭터 그림 사용/ }), { target: { value: "a".repeat(64) } });
-		await waitFor(() => expect(start).toBeEnabled());
-		await fireEvent.click(start);
-		await waitFor(() => expect(save).toHaveBeenCalledWith(expect.objectContaining({ characterId: person.id, enabled: true })));
-		await fireEvent.click(await screen.findByRole("button", { name: "끄기" }));
-		await waitFor(() => expect(save).toHaveBeenLastCalledWith(expect.objectContaining({ enabled: false })));
+		async function addAndShow(person: { id: string }, hash: string) {
+			await fireEvent.click(button);
+			await fireEvent.change(screen.getByRole("combobox", { name: "캐릭터" }), { target: { value: person.id } });
+			await fireEvent.click(screen.getByRole("button", { name: "추가" }));
+			const start = await screen.findByRole("button", { name: "켜기" });
+			expect(start).toBeDisabled();
+			const art = screen.getByRole("combobox", { name: /정지 그림 · 캐릭터 그림 사용/ });
+			await waitFor(() => expect(art).toBeEnabled());
+			await fireEvent.change(art, { target: { value: hash } });
+			await waitFor(() => expect(start).toBeEnabled());
+			await fireEvent.click(start);
+			await waitFor(async () => expect((await api.shimejiSettingsGetV1()).find(f => f.settings.characterId === person.id)?.settings.enabled).toBe(true));
+			await waitFor(() => expect(button).toBeEnabled());
+		}
+		await addAndShow(mina, "a".repeat(64));
+		await addAndShow(nora, "b".repeat(64));
+		expect(add.mock.calls.map(call => call[0])).toEqual([mina.id, nora.id]);
+		expect(await api.shimejiSettingsGetV1()).toMatchObject([
+			{ slot: 0, settings: { characterId: mina.id, enabled: true, sprites: { still: { source: "blobRef", sha256: "a".repeat(64) } } } },
+			{ slot: 1, settings: { characterId: nora.id, enabled: true, sprites: { still: { source: "blobRef", sha256: "b".repeat(64) } } } },
+		]);
+		await fireEvent.click(await screen.findByRole("button", { name: "Nora 메뉴" }));
+		await fireEvent.click(await screen.findByRole("menuitem", { name: "조작 복구" }));
+		await waitFor(() => expect(restore).toHaveBeenCalledWith(1));
+		await waitFor(() => expect(screen.getByRole("button", { name: "Nora 편집" })).toBeEnabled());
+		await fireEvent.click(screen.getByRole("button", { name: "Nora 메뉴" }));
+		await fireEvent.click(await screen.findByRole("menuitem", { name: "주 화면으로 가져오기" }));
+		await waitFor(() => expect(primary).toHaveBeenCalledWith(1));
+		await waitFor(() => expect(screen.getByRole("button", { name: "Mina 끄기" })).toBeEnabled());
+		await fireEvent.click(screen.getByRole("button", { name: "Mina 끄기" }));
+		await waitFor(async () => expect((await api.shimejiSettingsGetV1()).map(f => f.settings.enabled)).toEqual([false, true]));
+		await waitFor(() => expect(screen.getByRole("button", { name: "Nora 편집" })).toBeEnabled());
+		await fireEvent.click(screen.getByRole("button", { name: "Nora 메뉴" }));
+		await fireEvent.click(await screen.findByRole("menuitem", { name: "제거" }));
+		const dialog = within(await screen.findByRole("dialog", { name: /Nora.*데스크톱 친구에서 제거/ }));
+		await fireEvent.click(dialog.getByRole("button", { name: "취소" }));
+		expect(remove).not.toHaveBeenCalled();
+		await fireEvent.click(screen.getByRole("button", { name: "Nora 메뉴" }));
+		await fireEvent.click(await screen.findByRole("menuitem", { name: "제거" }));
+		await fireEvent.click(within(await screen.findByRole("dialog", { name: /Nora.*데스크톱 친구에서 제거/ })).getByRole("button", { name: "제거" }));
+		await waitFor(() => expect(remove).toHaveBeenCalledWith(1));
+		expect((await api.shimejiSettingsGetV1()).map(f => f.settings.characterId)).toEqual([mina.id]);
+		expect((await api.storyListPeopleV1(false)).some(p => p.id === nora.id)).toBe(true);
 	}, 30000);
 
-	it("rechecks multiple unread rooms when one is chosen and ignores unrelated OS notifications", async () => {
+
+	it("preserves migrated unassigned artwork and allows choosing its character once", async () => {
+		const transport = desktop();
+		const api = transport.commands;
+		const person = await api.storyCreatePersonV1({ name: "Mina", kind: "character" });
+		// Seed the synthetic migrated profile, not a production Add invocation.
+		const [draft] = await api.shimejiFriendAddV1("");
+		const asset = { source: "blobRef" as const, sha256: "a".repeat(64) };
+		await api.shimejiSettingsSetV1(draft.slot, { ...draft.settings, scale: 1.25, sprites: { ...draft.settings.sprites, still: asset } });
+		vi.spyOn(api, "shimejiFriendAssetV1").mockResolvedValue({ asset, frames: 1, decodedBytes: 1024, mimeType: "image/png", dataB64: "AAAA" });
+		history.replaceState(null, "", "#/settings/shimeji");
+		render(App, { transport });
+		const edit = await screen.findByRole("button", { name: /\uD3B8\uC9D1$/ });
+		await waitFor(() => expect(edit).toBeEnabled());
+		await fireEvent.click(edit);
+		const character = await screen.findByRole("combobox", { name: "\uCE90\uB9AD\uD130" });
+		await waitFor(() => expect(character).toBeEnabled());
+		await fireEvent.change(character, { target: { value: person.id } });
+		const start = await screen.findByRole("button", { name: "\uCF1C\uAE30" });
+		await waitFor(() => expect(start).toBeEnabled());
+		await fireEvent.click(start);
+		await waitFor(async () => expect(await api.shimejiSettingsGetV1()).toMatchObject([{ slot: 0, settings: { characterId: person.id, enabled: true, scale: 1.25, sprites: { still: asset } } }]));
+		expect(screen.queryByRole("combobox", { name: "\uCE90\uB9AD\uD130" })).toBeNull();
+	}, 20000);
+
+	it("bounds friend slots and rejects duplicate character bindings without replacing existing entries", async () => {
+		const api = desktop().commands;
+		for (let i = 0; i < 4; i++) await api.shimejiFriendAddV1(`character-${i}`);
+		await expect(api.shimejiFriendAddV1("character-0")).rejects.toMatchObject({ code: "SHIMEJI_DUPLICATE_FRIEND" });
+		await expect(api.shimejiFriendAddV1("character-4")).rejects.toMatchObject({ code: "SHIMEJI_FRIEND_LIMIT" });
+		const original = await api.shimejiSettingsGetV1();
+		await expect(api.shimejiSettingsSetV1(0, { ...original[0].settings, characterId: "character-9" })).rejects.toMatchObject({ code: "SHIMEJI_CHARACTER" });
+		expect(await api.shimejiSettingsGetV1()).toEqual(original);
+	});
+
+		it("rechecks multiple unread rooms when one is chosen and ignores unrelated OS notifications", async () => {
 		const transport = desktop();
 		let open!: Parameters<NonNullable<TaskTransport["onOpen"]>>[0];
 		transport.onOpen = async cb => { open = cb; return () => {}; };
@@ -74,9 +138,10 @@ describe("desktop companion from the main settings route", () => {
 		await screen.findByText("시스템 테마", {}, { timeout: 10000 });
 		open({ storyId: null, channel: null });
 		expect(resolve).not.toHaveBeenCalled();
-		open({ storyId: null, channel: "shimeji:open" });
+		open({ storyId: null, channel: "shimeji:open:1:character-nora" });
 		await fireEvent.click(await screen.findByRole("button", { name: /^1 ·/ }));
 		await waitFor(() => expect(resolve).toHaveBeenCalledTimes(2));
+		expect(resolve.mock.calls).toEqual([[1, "character-nora"], [1, "character-nora"]]);
 		expect(location.hash).toBe("#/settings/theme");
 	}, 20000);
 

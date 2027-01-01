@@ -690,7 +690,7 @@ pub async fn tell(service: &NotifyService, mgr: &TaskManager, store: Option<&Sto
     // hours and unlock, so a pending delivery never requires a second OS toast.
     let permitted = allowed(&cfg, now_minutes(), false);
     #[cfg(windows)]
-    let watching = input.character_context && !cfg.disguise_mode && service.inbox.lock().unwrap_or_else(|e| e.into_inner()).character.is_some();
+    let watching = input.character_context && !cfg.disguise_mode && !service.inbox.lock().unwrap_or_else(|e| e.into_inner()).characters.is_empty();
     #[cfg(not(windows))]
     let watching = false;
     if (!permitted && !watching) || is_muted(store, &input.open).await {

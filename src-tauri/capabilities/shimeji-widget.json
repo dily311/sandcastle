@@ -2,7 +2,7 @@
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "shimeji-widget",
   "description": "No core or global event access. The app invoke guard permits only the three widget commands.",
-  "windows": ["shimeji-widget"],
+  "windows": ["shimeji-widget-0", "shimeji-widget-1", "shimeji-widget-2", "shimeji-widget-3"],
   "platforms": ["windows"],
   "permissions": []
 }

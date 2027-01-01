@@ -91,6 +91,20 @@ impl Default for ShimejiSettingsV1 {
     }
 }
 
+/// Fixed native slots bound the number of WebView windows and aggregate decoded artwork.
+pub(crate) const SHIMEJI_WINDOWS: [&str; 4] = ["shimeji-widget-0", "shimeji-widget-1", "shimeji-widget-2", "shimeji-widget-3"];
+
+pub(crate) fn shimeji_slot(label: &str) -> Option<u8> {
+    SHIMEJI_WINDOWS.iter().position(|name| *name == label).map(|slot| slot as u8)
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct ShimejiFriendV1 {
+    pub slot: u8,
+    pub settings: ShimejiSettingsV1,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct ShimejiImportAssetInputV1 {

@@ -3,29 +3,38 @@ use crate::{
     notify::{self, Bound},
     AppState,
 };
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use story_core as s;
 
 #[derive(Clone, Default)]
 pub(crate) struct Inbox {
-    pub character: Option<String>,
+    pub characters: BTreeSet<String>,
     // One newest delivery per room. No preview text is retained.
     pub rooms: BTreeMap<(String, String), Bound>,
 }
 
 impl Inbox {
-    pub fn select(&mut self, next: Option<String>) {
-        if self.character != next {
-            self.rooms.clear();
-            self.character = next;
+    pub fn select_many(&mut self, next: BTreeSet<String>) {
+        self.rooms
+            .retain(|_, bound| bound.delivery.as_ref().is_some_and(|(_, _, actor)| next.contains(actor)));
+        self.characters = next;
+    }
+    pub(crate) fn rooms_for(&self, character: &str) -> Vec<((String, String), Bound)> {
+        if !self.characters.contains(character) {
+            return vec![];
         }
+        self.rooms
+            .iter()
+            .filter(|(_, bound)| bound.delivery.as_ref().is_some_and(|(_, _, actor)| actor == character))
+            .map(|(key, bound)| (key.clone(), bound.clone()))
+            .collect()
     }
     pub fn receive(&mut self, input: &notify::NotifyInput) {
-        let (Some(character), Some(channel), Some(bound)) = (&self.character, &input.open.channel, &input.bound) else {
+        let (Some(channel), Some(bound)) = (&input.open.channel, &input.bound) else {
             return;
         };
         let Some((uid, seq, actor)) = &bound.delivery else { return };
-        if !channel.starts_with("dm:") || actor != character {
+        if !channel.starts_with("dm:") || !self.characters.contains(actor) {
             return;
         }
         let key = (bound.story_id.clone(), channel.clone());
@@ -101,13 +110,13 @@ fn visible(cfg: &crate::ipc::NotifySettingsV1, minutes: u32, unlocked: bool) -> 
     unlocked && !cfg.disguise_mode && notify::allowed(cfg, minutes, false)
 }
 
-pub async fn targets(state: &AppState) -> Vec<NotifyOpenPayloadV1> {
+pub async fn targets(state: &AppState, character: &str) -> Vec<NotifyOpenPayloadV1> {
     let service = &state.notify;
     let permitted = || {
         let cfg = service.settings();
         visible(&cfg, notify::now_minutes(), unlocked())
     };
-    let rooms = service.inbox.lock().unwrap_or_else(|e| e.into_inner()).rooms.clone();
+    let rooms = service.inbox.lock().unwrap_or_else(|e| e.into_inner()).rooms_for(character);
     if rooms.is_empty() || !permitted() {
         return vec![];
     }
@@ -131,6 +140,9 @@ pub async fn targets(state: &AppState) -> Vec<NotifyOpenPayloadV1> {
         return vec![];
     }
     let mut live = service.inbox.lock().unwrap_or_else(|e| e.into_inner());
+    if !live.characters.contains(character) {
+        return vec![];
+    }
     checks
         .into_iter()
         .filter_map(|(key, b, valid)| {

@@ -240,6 +240,26 @@ fn add(total: &mut u32, bytes: u32) -> Result<()> {
     Ok(())
 }
 
+pub async fn validate_character(state: &AppState, id: &str) -> Result<()> {
+    if id.is_empty() || id.len() > 512 {
+        return Err(fail("SHIMEJI_CHARACTER"));
+    }
+    let id = id.to_owned();
+    let exists = ipc::phase1_commands::ready(state)?
+        .db
+        .execute_read(move |tx| {
+            Ok(tx
+                .prepare("SELECT 1 FROM person WHERE id=? AND kind='character' AND deleted_at IS NULL")?
+                .exists([id])?)
+        })
+        .await
+        .unwrap_or(false);
+    if !exists {
+        return Err(fail("SHIMEJI_CHARACTER"));
+    }
+    Ok(())
+}
+
 pub async fn validate(state: &AppState, s: &Settings) -> Result<()> {
     if ![0.75, 1., 1.25, 1.5].contains(&s.scale) || s.placement.monitor_key.len() > 512 || s.character_id.len() > 512 {
         return Err(fail(INVALID));
@@ -273,19 +293,7 @@ pub async fn validate(state: &AppState, s: &Settings) -> Result<()> {
         if total == 0 {
             return Err(fail("SHIMEJI_NO_VALID_ASSET"));
         }
-        let id = s.character_id.clone();
-        let exists = ipc::phase1_commands::ready(state)?
-            .db
-            .execute_read(move |tx| {
-                Ok(tx
-                    .prepare("SELECT 1 FROM person WHERE id=? AND kind='character' AND deleted_at IS NULL")?
-                    .exists([id])?)
-            })
-            .await
-            .unwrap_or(false);
-        if !exists {
-            return Err(fail("SHIMEJI_CHARACTER"));
-        }
+        validate_character(state, &s.character_id).await?;
     }
     Ok(())
 }

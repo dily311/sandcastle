@@ -44,20 +44,38 @@ async fn shimeji_only_keeps_authorized_unread_deliveries() {
             };
             let mut inbox = Inbox::default();
             inbox.receive(&input);
-            inbox.select(Some("m".into()));
+            inbox.select_many(["m".into()].into_iter().collect());
             inbox.receive(&input);
             assert!(inbox.rooms.is_empty());
-            inbox.select(Some("y".into()));
+            inbox.select_many(["y".into(), "m".into()].into_iter().collect());
             inbox.receive(&input);
             inbox.receive(&input);
             assert_eq!(inbox.rooms.len(), 1);
+            assert_eq!(inbox.rooms_for("y").len(), 1);
+            assert!(inbox.rooms_for("m").is_empty());
+            // A different active companion has its own envelope, never the first friend's.
+            let mut other = crate::notify::NotifyInput {
+                bound: input.bound.clone(),
+                open: input.open.clone(),
+                ..Default::default()
+            };
+            other.open.channel = Some(dm("m"));
+            if let Some(b) = &mut other.bound {
+                b.delivery = Some(("synthetic-other".into(), seq, "m".into()));
+            }
+            inbox.receive(&other);
+            assert_eq!(inbox.rooms_for("y").len(), 1);
+            assert_eq!(inbox.rooms_for("m").len(), 1);
+            inbox.select_many(["m".into()].into_iter().collect());
+            assert!(inbox.rooms_for("y").is_empty());
+            assert_eq!(inbox.rooms_for("m").len(), 1);
             assert!(unread(tx, &channel, &bound)?);
             assert!(unread(tx, &channel, &bound)?);
             s::mark_thread_read(tx, "s", &room.input.id.unwrap(), "a", Some(seq))?;
             assert!(!unread(tx, &channel, &bound)?);
             persona(tx, "b")?;
             assert!(!unread(tx, &channel, &bound).unwrap_or(false));
-            inbox.select(None);
+            inbox.select_many(Default::default());
             assert!(inbox.rooms.is_empty());
             Ok(())
         })

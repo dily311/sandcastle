@@ -1,11 +1,11 @@
 <script lang="ts" generics="T extends string">
 	import Icon from "./Icon.svelte";
 
-	let { label, value, options, onchange }: { label: string; value: T; options: { value: T; label: string }[]; onchange: (value: T) => void } = $props();
+	let { label, value, options, onchange, disabled = false }: { label: string; value: T; options: { value: T; label: string }[]; onchange: (value: T) => void; disabled?: boolean } = $props();
 </script>
 
 <div>
-	<select class="sc-pick" aria-label={label} {value} onchange={e => onchange(e.currentTarget.value as T)}>
+	<select class="sc-pick" aria-label={label} {value} {disabled} onchange={e => onchange(e.currentTarget.value as T)}>
 		{#each options as option (option.value)}<option value={option.value}>{option.label}</option>{/each}
 	</select>
 	<Icon name="down" small />

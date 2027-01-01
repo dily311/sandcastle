@@ -108,17 +108,21 @@ export const commands = {
 	backupInspectV1: (input: BackupInspectInputV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<BackupManifestV1_Serialize>("backup_inspect_v1", { input }, options),
 	backupRestoreV1: (input: BackupRestoreInputV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<BackupRestoreResultV1_Serialize>("backup_restore_v1", { input }, options),
 	/**  Only main may resolve the envelope to actual rooms, including after a choice. */
-	shimejiEnvelopeOpenV1: (options?: InvokeOptions) => __TAURI_INVOKE<NotifyOpenPayloadV1_Serialize[]>("shimeji_envelope_open_v1", undefined, options),
+	shimejiEnvelopeOpenV1: (slot: number, characterId: string, options?: InvokeOptions) => __TAURI_INVOKE<NotifyOpenPayloadV1_Serialize[]>("shimeji_envelope_open_v1", { slot, characterId }, options),
 	musicWidgetSetOpenV1: (open: boolean, options?: InvokeOptions) => __TAURI_INVOKE<boolean>("music_widget_set_open_v1", { open }, options),
 	musicWidgetExchangeV1: (snapshot: MusicWidgetSnapshotV1, options?: InvokeOptions) => __TAURI_INVOKE<MusicWidgetExchangeV1_Serialize>("music_widget_exchange_v1", { snapshot }, options),
 	musicWidgetPollV1: (options?: InvokeOptions) => __TAURI_INVOKE<MusicWidgetViewV1_Serialize>("music_widget_poll_v1", undefined, options),
 	musicWidgetActionV1: (request: MusicWidgetRequestV1, options?: InvokeOptions) => __TAURI_INVOKE<boolean>("music_widget_action_v1", { request }, options),
-	shimejiSettingsGetV1: (options?: InvokeOptions) => __TAURI_INVOKE<ShimejiSettingsV1_Serialize>("shimeji_settings_get_v1", undefined, options),
-	shimejiSettingsSetV1: (next: ShimejiSettingsV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<ShimejiSettingsV1_Serialize>("shimeji_settings_set_v1", { next }, options),
+	shimejiSettingsGetV1: (options?: InvokeOptions) => __TAURI_INVOKE<ShimejiFriendV1_Serialize[]>("shimeji_settings_get_v1", undefined, options),
+	shimejiSettingsSetV1: (slot: number, next: ShimejiSettingsV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<ShimejiFriendV1_Serialize[]>("shimeji_settings_set_v1", { slot, next }, options),
 	shimejiImportAssetV1: (input: ShimejiImportAssetInputV1, options?: InvokeOptions) => __TAURI_INVOKE<ShimejiAssetInfoV1>("shimeji_import_asset_v1", { input }, options),
 	shimejiInspectBlobV1: (sha256: string, options?: InvokeOptions) => __TAURI_INVOKE<ShimejiAssetInfoV1>("shimeji_inspect_blob_v1", { sha256 }, options),
-	shimejiRecoverControlsV1: (options?: InvokeOptions) => __TAURI_INVOKE<ShimejiSettingsV1_Serialize>("shimeji_recover_controls_v1", undefined, options),
-	shimejiBringToPrimaryV1: (options?: InvokeOptions) => __TAURI_INVOKE<ShimejiSettingsV1_Serialize>("shimeji_bring_to_primary_v1", undefined, options),
+	shimejiRecoverControlsV1: (slot: number, options?: InvokeOptions) => __TAURI_INVOKE<ShimejiFriendV1_Serialize[]>("shimeji_recover_controls_v1", { slot }, options),
+	shimejiBringToPrimaryV1: (slot: number, options?: InvokeOptions) => __TAURI_INVOKE<ShimejiFriendV1_Serialize[]>("shimeji_bring_to_primary_v1", { slot }, options),
+	shimejiFriendAddV1: (characterId: string, options?: InvokeOptions) => __TAURI_INVOKE<ShimejiFriendV1_Serialize[]>("shimeji_friend_add_v1", { characterId }, options),
+	shimejiFriendRemoveV1: (slot: number, options?: InvokeOptions) => __TAURI_INVOKE<ShimejiFriendV1_Serialize[]>("shimeji_friend_remove_v1", { slot }, options),
+	/**  The editor can preview only art already assigned to that friend. */
+	shimejiFriendAssetV1: (slot: number, assetId: ShimejiAssetRefV1, options?: InvokeOptions) => __TAURI_INVOKE<ShimejiAssetInfoV1>("shimeji_friend_asset_v1", { slot, assetId }, options),
 	shimejiWidgetStateV1: (options?: InvokeOptions) => __TAURI_INVOKE<ShimejiWidgetViewV1_Serialize>("shimeji_widget_state_v1", undefined, options),
 	shimejiWidgetAssetV1: (assetId: ShimejiAssetRefV1, options?: InvokeOptions) => __TAURI_INVOKE<ShimejiAssetInfoV1>("shimeji_widget_asset_v1", { assetId }, options),
 	shimejiWidgetActionV1: (action: ShimejiWidgetActionV1, options?: InvokeOptions) => __TAURI_INVOKE<boolean>("shimeji_widget_action_v1", { action }, options),
@@ -4572,6 +4576,18 @@ export type ShimejiFrameV1_Deserialize = {
 export type ShimejiFrameV1_Serialize = {
 	asset: ShimejiAssetRefV1,
 	durationMs: number | null,
+};
+
+export type ShimejiFriendV1 = ShimejiFriendV1_Serialize | ShimejiFriendV1_Deserialize;
+
+export type ShimejiFriendV1_Deserialize = {
+	slot: number,
+	settings: ShimejiSettingsV1_Deserialize,
+};
+
+export type ShimejiFriendV1_Serialize = {
+	slot: number,
+	settings: ShimejiSettingsV1_Serialize,
 };
 
 export type ShimejiImportAssetInputV1 = {

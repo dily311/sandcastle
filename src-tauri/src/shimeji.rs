@@ -3,15 +3,15 @@ pub(crate) mod inbox;
 mod placement;
 
 use crate::{
-    ipc::{self, ShimejiSettingsV1 as Settings, ShimejiWidgetActionV1 as Action, ShimejiWidgetViewV1 as View},
+    ipc::{self, ShimejiFriendV1 as Friend, ShimejiSettingsV1 as Settings, ShimejiWidgetActionV1 as Action, ShimejiWidgetViewV1 as View, SHIMEJI_WINDOWS},
     AppState,
 };
 use placement::Area;
-use std::{fs, path::Path};
+use serde::{Deserialize, Serialize};
+use std::{collections::BTreeMap, fs, path::Path};
 use tauri::{AppHandle, Emitter, Manager, PhysicalPosition, PhysicalSize, WebviewWindow};
 
 type Result<T> = std::result::Result<T, ipc::IpcErrorV1>;
-const LABEL: &str = "shimeji-widget";
 const FILE: &str = "shimeji_settings.json";
 fn fail(code: &str) -> ipc::IpcErrorV1 {
     ipc::phase1_commands::error(code)
@@ -21,11 +21,10 @@ fn window_error<T>(_: T) -> ipc::IpcErrorV1 {
 }
 
 #[derive(Default)]
-pub struct Service(tokio::sync::Mutex<Runtime>);
+pub struct Service(tokio::sync::Mutex<Fleet>);
 #[derive(Default)]
 struct Runtime {
     settings: Settings,
-    initialized: bool,
     hidden: bool,
     revision: u32,
     drag: Option<(f64, f64)>,
@@ -33,7 +32,54 @@ struct Runtime {
     last_probe: Option<(std::time::Instant, Vec<bool>)>,
 }
 
-fn save(dir: &Path, s: &Settings) -> Result<()> {
+#[derive(Default)]
+struct Fleet {
+    initialized: bool,
+    friends: BTreeMap<u8, Runtime>,
+}
+
+#[derive(Serialize, Deserialize)]
+struct FleetFile {
+    version: u8,
+    friends: Vec<Friend>,
+}
+
+fn label(slot: u8) -> Result<&'static str> {
+    SHIMEJI_WINDOWS.get(usize::from(slot)).copied().ok_or_else(|| fail("SHIMEJI_FRIEND_NOT_FOUND"))
+}
+
+fn decode_file(bytes: &[u8]) -> Result<Vec<Friend>> {
+    // Never rewrite unreadable or unknown-version user data as defaults.
+    let value: serde_json::Value = serde_json::from_slice(bytes).map_err(|_| fail("SHIMEJI_IO"))?;
+    let friends = if value.get("version").is_some() {
+        let file: FleetFile = serde_json::from_value(value).map_err(|_| fail("SHIMEJI_IO"))?;
+        if file.version != 2 {
+            return Err(fail("SHIMEJI_IO"));
+        }
+        file.friends
+    } else {
+        let legacy: Settings = serde_json::from_value(value).map_err(|_| fail("SHIMEJI_IO"))?;
+        if serde_json::to_value(&legacy).map_err(|_| fail("SHIMEJI_IO"))? == serde_json::to_value(Settings::default()).map_err(|_| fail("SHIMEJI_IO"))? {
+            vec![]
+        } else {
+            vec![Friend { slot: 0, settings: legacy }]
+        }
+    };
+    let mut slots = std::collections::BTreeSet::new();
+    let mut characters = std::collections::BTreeSet::new();
+    for friend in &friends {
+        if label(friend.slot).is_err()
+            || (friend.settings.enabled && friend.settings.character_id.is_empty())
+            || !slots.insert(friend.slot)
+            || !characters.insert(friend.settings.character_id.clone())
+        {
+            return Err(fail("SHIMEJI_IO"));
+        }
+    }
+    Ok(friends)
+}
+
+fn save(dir: &Path, friends: Vec<Friend>) -> Result<()> {
     use std::io::Write;
     let io = |_| fail("SHIMEJI_IO");
     let tmp = dir.join(format!("{FILE}.tmp"));
@@ -41,7 +87,8 @@ fn save(dir: &Path, s: &Settings) -> Result<()> {
         fs::remove_file(&tmp).map_err(io)?
     }
     let mut f = fs::File::create_new(&tmp).map_err(io)?;
-    f.write_all(&serde_json::to_vec(s).map_err(|_| fail("SHIMEJI_IO"))?).map_err(io)?;
+    f.write_all(&serde_json::to_vec(&FleetFile { version: 2, friends }).map_err(|_| fail("SHIMEJI_IO"))?)
+        .map_err(io)?;
     f.sync_all().map_err(io)?;
     drop(f);
     fs::rename(tmp, dir.join(FILE)).map_err(io)
@@ -78,8 +125,8 @@ fn place(win: &WebviewWindow, a: &Area, s: &Settings, resize: bool) -> Result<()
     Ok(())
 }
 
-fn open(app: &AppHandle) -> Result<WebviewWindow> {
-    tauri::WebviewWindowBuilder::new(app, LABEL, tauri::WebviewUrl::App("shimeji.html".into()))
+fn open(app: &AppHandle, slot: u8) -> Result<WebviewWindow> {
+    tauri::WebviewWindowBuilder::new(app, label(slot)?, tauri::WebviewUrl::App("shimeji.html".into()))
         .transparent(true)
         .visible(false)
         .decorations(false)
@@ -97,23 +144,23 @@ fn open(app: &AppHandle) -> Result<WebviewWindow> {
         .map_err(window_error)
 }
 
-fn close(app: &AppHandle) -> Result<()> {
-    if let Some(win) = app.get_webview_window(LABEL) {
+fn close(app: &AppHandle, slot: u8) -> Result<()> {
+    if let Some(win) = app.get_webview_window(label(slot)?) {
         win.destroy().map_err(window_error)?
     }
     Ok(())
 }
 
 impl Runtime {
-    fn configure(&mut self, app: &AppHandle, s: &Settings) -> Result<()> {
+    fn configure(&mut self, app: &AppHandle, slot: u8, s: &Settings) -> Result<()> {
         self.drag = None;
         if !s.enabled {
             self.area = None;
-            return close(app);
+            return close(app, slot);
         }
-        let win = match app.get_webview_window(LABEL) {
+        let win = match app.get_webview_window(label(slot)?) {
             Some(w) => w,
-            None => open(app)?,
+            None => open(app, slot)?,
         };
         let a = monitor(&win, s)?;
         place(&win, &a, s, true)?;
@@ -122,84 +169,216 @@ impl Runtime {
         win.set_ignore_cursor_events(s.click_through).map_err(window_error)?;
         win.show().map_err(window_error)
     }
+}
 
-    fn apply(&mut self, app: &AppHandle, state: &AppState, s: Settings) -> Result<Settings> {
-        let result = self.configure(app, &s).and_then(|_| save(&state.app_data_dir, &s));
-        if let Err(e) = result {
-            let old = self.settings.clone();
-            if self.hidden || self.configure(app, &old).is_err() {
-                let _ = close(app);
-            }
-            return Err(e);
+impl Fleet {
+    fn list(&self) -> Vec<Friend> {
+        self.friends
+            .iter()
+            .map(|(&slot, rt)| Friend {
+                slot,
+                settings: rt.settings.clone(),
+            })
+            .collect()
+    }
+
+    fn sync_inbox(&self, state: &AppState) {
+        let active = self
+            .friends
+            .values()
+            .filter(|rt| rt.settings.enabled)
+            .map(|rt| rt.settings.character_id.clone())
+            .collect();
+        state.notify.inbox.lock().unwrap_or_else(|e| e.into_inner()).select_many(active);
+    }
+
+    async fn initialize(&mut self, app: &AppHandle, state: &AppState) -> Result<()> {
+        if self.initialized {
+            return Ok(());
         }
-        state
-            .notify
-            .inbox
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .select(s.enabled.then(|| s.character_id.clone()));
-        self.last_probe = None;
-        self.settings = s.clone();
-        self.hidden = false;
-        self.revision = self.revision.wrapping_add(1);
-        Ok(s)
+        let path = state.app_data_dir.join(FILE);
+        let friends = if path.exists() {
+            decode_file(&fs::read(path).map_err(|_| fail("SHIMEJI_IO"))?)?
+        } else {
+            vec![]
+        };
+        for friend in friends {
+            let mut rt = Runtime {
+                settings: friend.settings,
+                ..Default::default()
+            };
+            if rt.settings.enabled {
+                let next = rt.settings.clone();
+                // Keep the configuration/art even if this individual window cannot start.
+                if assets::validate(state, &next).await.is_err() || rt.configure(app, friend.slot, &next).is_err() {
+                    let _ = close(app, friend.slot);
+                    rt.settings.enabled = false;
+                }
+            }
+            self.friends.insert(friend.slot, rt);
+        }
+        self.initialized = true;
+        self.sync_inbox(state);
+        Ok(())
+    }
+
+    fn get(&self, slot: u8) -> Result<&Runtime> {
+        self.friends.get(&slot).ok_or_else(|| fail("SHIMEJI_FRIEND_NOT_FOUND"))
+    }
+    fn get_mut(&mut self, slot: u8) -> Result<&mut Runtime> {
+        self.friends.get_mut(&slot).ok_or_else(|| fail("SHIMEJI_FRIEND_NOT_FOUND"))
+    }
+
+    fn apply(&mut self, app: &AppHandle, state: &AppState, slot: u8, next: Settings) -> Result<()> {
+        let (old, hidden) = {
+            let rt = self.get(slot)?;
+            (rt.settings.clone(), rt.hidden)
+        };
+        let result = self.get_mut(slot)?.configure(app, slot, &next);
+        if result.is_ok() {
+            self.get_mut(slot)?.settings = next;
+        }
+        let result = result.and_then(|_| save(&state.app_data_dir, self.list()));
+        if let Err(error) = result {
+            let rt = self.get_mut(slot)?;
+            rt.settings = old.clone();
+            if hidden || rt.configure(app, slot, &old).is_err() {
+                let _ = close(app, slot);
+            }
+            return Err(error);
+        }
+        let rt = self.get_mut(slot)?;
+        rt.hidden = false;
+        rt.last_probe = None;
+        rt.revision = rt.revision.wrapping_add(1);
+        self.sync_inbox(state);
+        Ok(())
+    }
+
+    async fn add(&mut self, state: &AppState, character_id: String) -> Result<()> {
+        assets::validate_character(state, &character_id).await?;
+        if self.friends.values().any(|rt| rt.settings.character_id == character_id) {
+            return Err(fail("SHIMEJI_DUPLICATE_FRIEND"));
+        }
+        let slot = (0..SHIMEJI_WINDOWS.len() as u8)
+            .find(|slot| !self.friends.contains_key(slot))
+            .ok_or_else(|| fail("SHIMEJI_FRIEND_LIMIT"))?;
+        let mut settings = Settings {
+            character_id,
+            ..Default::default()
+        };
+        // First show of each friend starts at a different position, then its own drag is retained.
+        settings.placement.rel_x = 1.0 - f64::from(slot) * 0.2;
+        self.friends.insert(
+            slot,
+            Runtime {
+                settings,
+                ..Default::default()
+            },
+        );
+        if let Err(error) = save(&state.app_data_dir, self.list()) {
+            self.friends.remove(&slot);
+            return Err(error);
+        }
+        Ok(())
+    }
+
+    fn remove(&mut self, app: &AppHandle, state: &AppState, slot: u8) -> Result<()> {
+        self.get(slot)?;
+        close(app, slot)?;
+        let Some(mut rt) = self.friends.remove(&slot) else {
+            return Err(fail("SHIMEJI_FRIEND_NOT_FOUND"));
+        };
+        if let Err(error) = save(&state.app_data_dir, self.list()) {
+            let old = rt.settings.clone();
+            if !rt.hidden {
+                let _ = rt.configure(app, slot, &old);
+            }
+            self.friends.insert(slot, rt);
+            return Err(error);
+        }
+        self.sync_inbox(state);
+        Ok(())
     }
 }
 
 pub enum Edit {
     Load,
-    Save(Box<Settings>),
-    Recover,
-    Primary,
+    Add(String),
+    Save(u8, Box<Settings>),
+    Remove(u8),
+    Recover(u8),
+    Primary(u8),
 }
 
-pub async fn edit(app: &AppHandle, state: &AppState, edit: Edit) -> Result<Settings> {
+pub async fn edit(app: &AppHandle, state: &AppState, edit: Edit) -> Result<Vec<Friend>> {
     ipc::phase1_commands::ready(state)?;
     let service = app.state::<Service>();
-    let mut rt = service.0.lock().await;
-    if !rt.initialized {
-        let path = state.app_data_dir.join(FILE);
-        if path.exists() {
-            rt.settings = serde_json::from_slice(&fs::read(path).map_err(|_| fail("SHIMEJI_IO"))?).map_err(|_| fail("SHIMEJI_IO"))?;
-        }
-        rt.initialized = true;
-        if matches!(edit, Edit::Load) && rt.settings.enabled {
-            let s = rt.settings.clone();
-            rt.settings.enabled = false;
-            assets::validate(state, &s).await?;
-            return rt.apply(app, state, s);
-        }
-    }
-    let mut s = rt.settings.clone();
+    let mut fleet = service.0.lock().await;
+    fleet.initialize(app, state).await?;
+    let primary = matches!(&edit, Edit::Primary(_));
     match edit {
-        Edit::Load => return Ok(s),
-        Edit::Save(next) => {
-            s = *next;
-            // A draft in the editor must not overwrite a more recent drag.
-            s.placement = rt.settings.placement.clone();
+        Edit::Load => {}
+        Edit::Add(character) => fleet.add(state, character).await?,
+        Edit::Remove(slot) => fleet.remove(app, state, slot)?,
+        Edit::Save(slot, next) => {
+            let mut next = *next;
+            let old = &fleet.get(slot)?.settings;
+            // An edit cannot change the identity or overwrite a more recent drag.
+            if next.character_id != old.character_id {
+                // Only a migrated unassigned disabled profile may acquire a character.
+                if !old.character_id.is_empty() || next.character_id.is_empty() {
+                    return Err(fail("SHIMEJI_CHARACTER"));
+                }
+                if fleet.friends.values().any(|rt| rt.settings.character_id == next.character_id) {
+                    return Err(fail("SHIMEJI_DUPLICATE_FRIEND"));
+                }
+                assets::validate_character(state, &next.character_id).await?;
+            }
+            next.placement = old.placement.clone();
+            assets::validate(state, &next).await?;
+            fleet.apply(app, state, slot, next)?;
         }
-        Edit::Recover => s.click_through = false,
-        Edit::Primary => s.placement = Default::default(),
+        Edit::Recover(slot) | Edit::Primary(slot) => {
+            let mut next = fleet.get(slot)?.settings.clone();
+            if primary {
+                next.placement = Default::default();
+            } else {
+                next.click_through = false;
+            }
+            if next.enabled {
+                assets::validate(state, &next).await?;
+            }
+            fleet.apply(app, state, slot, next)?;
+        }
     }
-    if s.enabled {
-        assets::validate(state, &s).await?
-    }
-    rt.apply(app, state, s)
+    Ok(fleet.list())
 }
 
-pub async fn asset(app: &AppHandle, state: &AppState, id: ipc::ShimejiAssetRefV1) -> Result<ipc::ShimejiAssetInfoV1> {
+pub async fn envelope(app: &AppHandle, state: &AppState, slot: u8, character: &str) -> Result<Vec<ipc::NotifyOpenPayloadV1>> {
     let service = app.state::<Service>();
-    let rt = service.0.lock().await;
-    if !assets::configured(&rt.settings, &id) {
+    let fleet = service.0.lock().await;
+    let Ok(rt) = fleet.get(slot) else { return Ok(vec![]) };
+    if !rt.settings.enabled || rt.settings.character_id != character {
+        return Ok(vec![]);
+    }
+    Ok(inbox::targets(state, character).await)
+}
+
+pub async fn asset(app: &AppHandle, state: &AppState, slot: u8, id: ipc::ShimejiAssetRefV1) -> Result<ipc::ShimejiAssetInfoV1> {
+    let service = app.state::<Service>();
+    let fleet = service.0.lock().await;
+    if !assets::configured(&fleet.get(slot)?.settings, &id) {
         return Err(fail(assets::INVALID));
     }
     assets::read(state, id).await
 }
 
-pub async fn view(app: &AppHandle, state: &AppState) -> Result<View> {
+pub async fn view(app: &AppHandle, state: &AppState, slot: u8) -> Result<View> {
     let service = app.state::<Service>();
-    let mut rt = service.0.lock().await;
-    let win = app.get_webview_window(LABEL).ok_or_else(|| fail("SHIMEJI_WINDOW"))?;
+    let mut fleet = service.0.lock().await;
+    let rt = fleet.get_mut(slot)?;
+    let win = app.get_webview_window(label(slot)?).ok_or_else(|| fail("SHIMEJI_WINDOW"))?;
     let a = monitor(&win, &rt.settings)?;
     if rt.drag.is_none() && rt.area.as_ref() != Some(&a) {
         place(&win, &a, &rt.settings, true)?;
@@ -209,7 +388,7 @@ pub async fn view(app: &AppHandle, state: &AppState) -> Result<View> {
         let files = assets::present(&state.app_data_dir, &rt.settings);
         if rt.last_probe.as_ref().is_some_and(|(_, old)| *old != files) {
             rt.revision = rt.revision.wrapping_add(1);
-            let _ = app.emit_to("main", "shimeji:assets", ());
+            let _ = app.emit_to("main", "shimeji:assets", slot);
         }
         rt.last_probe = Some((std::time::Instant::now(), files));
     }
@@ -218,17 +397,18 @@ pub async fn view(app: &AppHandle, state: &AppState) -> Result<View> {
         sprites: s.sprites.clone(),
         scale: s.scale,
         reduced_motion: s.reduced_motion,
-        has_envelope: !inbox::targets(state).await.is_empty(),
+        has_envelope: !inbox::targets(state, &s.character_id).await.is_empty(),
         hidden: rt.hidden,
         language: state.settings.get().language,
         revision: rt.revision,
     })
 }
 
-pub async fn action(app: &AppHandle, state: &AppState, action: Action) -> Result<bool> {
+pub async fn action(app: &AppHandle, state: &AppState, slot: u8, action: Action) -> Result<bool> {
     let service = app.state::<Service>();
-    let mut rt = service.0.lock().await;
-    let win = app.get_webview_window(LABEL).ok_or_else(|| fail("SHIMEJI_WINDOW"))?;
+    let mut fleet = service.0.lock().await;
+    let rt = fleet.get_mut(slot)?;
+    let win = app.get_webview_window(label(slot)?).ok_or_else(|| fail("SHIMEJI_WINDOW"))?;
     if !rt.settings.enabled || rt.hidden || (rt.settings.click_through && !matches!(action, Action::Step { .. })) {
         return Ok(false);
     }
@@ -267,12 +447,12 @@ pub async fn action(app: &AppHandle, state: &AppState, action: Action) -> Result
                 rt.area = Some(a);
                 if matches!(action, Action::Drop) {
                     rt.drag = None;
-                    save(&state.app_data_dir, &rt.settings)?
+                    save(&state.app_data_dir, fleet.list())?
                 }
             }
         }
         Action::ClickEnvelope => {
-            let rooms = inbox::targets(state).await;
+            let rooms = inbox::targets(state, &rt.settings.character_id).await;
             if !rooms.is_empty() {
                 let main = app.get_webview_window("main").ok_or_else(|| fail("SHIMEJI_WINDOW"))?;
                 main.unminimize().map_err(window_error)?;
@@ -281,13 +461,13 @@ pub async fn action(app: &AppHandle, state: &AppState, action: Action) -> Result
                 // passing any room identifiers to the companion.
                 let open = ipc::NotifyOpenPayloadV1 {
                     story_id: None,
-                    channel: Some("shimeji:open".into()),
+                    channel: Some(format!("shimeji:open:{slot}:{}", rt.settings.character_id)),
                 };
                 app.emit_to("main", crate::notify::OPEN_EVENT, open).map_err(window_error)?;
             }
         }
         Action::HideTemporarily => {
-            close(app)?;
+            close(app, slot)?;
             rt.hidden = true;
         }
         _ => {
@@ -298,9 +478,113 @@ pub async fn action(app: &AppHandle, state: &AppState, action: Action) -> Result
                 Action::Disable => next.enabled = false,
                 _ => return Err(fail(assets::INVALID)),
             }
-            rt.apply(app, state, next)?;
-            let _ = app.emit_to("main", "shimeji:changed", ());
+            fleet.apply(app, state, slot, next)?;
+            let _ = app.emit_to("main", "shimeji:changed", slot);
         }
     }
     Ok(false)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ipc::{ShimejiAssetRefV1 as Asset, ShimejiFrameV1};
+
+    fn config(id: &str, scale: f64, sha: &str) -> Settings {
+        let mut settings = Settings {
+            enabled: true,
+            character_id: id.into(),
+            scale,
+            click_through: true,
+            reduced_motion: true,
+            ..Default::default()
+        };
+        settings.placement.monitor_key = "synthetic-monitor".into();
+        settings.placement.rel_x = 0.13;
+        settings.placement.rel_y = 0.72;
+        settings.sprites.still = Some(Asset::BlobRef { sha256: sha.into() });
+        settings.sprites.walk.frames.push(ShimejiFrameV1 {
+            asset: Asset::ManagedFile {
+                sha256: sha.into(),
+                ext: "png".into(),
+            },
+            duration_ms: Some(100),
+        });
+        settings
+    }
+
+    #[test]
+    fn legacy_profile_roundtrips_without_losing_any_setting_or_art() {
+        let legacy = config("legacy-id", 1.25, &"a".repeat(64));
+        let migrated = decode_file(&serde_json::to_vec(&legacy).unwrap()).unwrap();
+        assert_eq!(migrated.len(), 1);
+        assert_eq!(migrated[0].slot, 0);
+        assert_eq!(serde_json::to_value(&migrated[0].settings).unwrap(), serde_json::to_value(&legacy).unwrap());
+        let dir = tempfile::tempdir().unwrap();
+        save(dir.path(), migrated).unwrap();
+        let restored = decode_file(&fs::read(dir.path().join(FILE)).unwrap()).unwrap();
+        assert_eq!(restored.len(), 1);
+        assert_eq!(serde_json::to_value(&restored[0].settings).unwrap(), serde_json::to_value(&legacy).unwrap());
+        assert!(decode_file(&serde_json::to_vec(&Settings::default()).unwrap()).unwrap().is_empty());
+        let mut unassigned = config("", 1.25, &"b".repeat(64));
+        unassigned.enabled = false;
+        let migrated = decode_file(&serde_json::to_vec(&unassigned).unwrap()).unwrap();
+        assert_eq!(migrated.len(), 1);
+        save(dir.path(), migrated).unwrap();
+        let restored = decode_file(&fs::read(dir.path().join(FILE)).unwrap()).unwrap();
+        assert_eq!(serde_json::to_value(&restored[0].settings).unwrap(), serde_json::to_value(&unassigned).unwrap());
+    }
+
+    #[test]
+    fn fleet_rejects_duplicate_slots_characters_unknown_versions_and_outside_labels() {
+        let a = Friend {
+            slot: 0,
+            settings: config("a", 1.0, &"a".repeat(64)),
+        };
+        let b = Friend {
+            slot: 1,
+            settings: config("b", 1.25, &"b".repeat(64)),
+        };
+        let file = |version, friends| serde_json::to_vec(&FleetFile { version, friends }).unwrap();
+        assert_eq!(decode_file(&file(2, vec![a.clone(), b.clone()])).unwrap().len(), 2);
+        assert!(decode_file(&file(3, vec![a.clone()])).is_err());
+        assert!(decode_file(&file(2, vec![a.clone(), Friend { slot: 0, ..b.clone() }])).is_err());
+        assert!(decode_file(&file(2, vec![a.clone(), Friend { slot: 2, ..a.clone() }])).is_err());
+        assert!(decode_file(&file(2, vec![Friend { slot: 4, ..a }])).is_err());
+        assert!(label(4).is_err());
+    }
+
+    #[test]
+    fn distinct_runtime_slots_keep_independent_settings_and_asset_scope() {
+        let a = config("a", 1.0, &"a".repeat(64));
+        let b = config("b", 1.25, &"b".repeat(64));
+        let asset_a = a.sprites.still.clone().unwrap();
+        let asset_b = b.sprites.still.clone().unwrap();
+        let mut fleet = Fleet::default();
+        fleet.friends.insert(
+            0,
+            Runtime {
+                settings: a,
+                ..Default::default()
+            },
+        );
+        fleet.friends.insert(
+            1,
+            Runtime {
+                settings: b,
+                ..Default::default()
+            },
+        );
+        assert!(assets::configured(&fleet.get(0).unwrap().settings, &asset_a));
+        assert!(!assets::configured(&fleet.get(0).unwrap().settings, &asset_b));
+        assert!(assets::configured(&fleet.get(1).unwrap().settings, &asset_b));
+        assert!(!assets::configured(&fleet.get(1).unwrap().settings, &asset_a));
+        let first = fleet.get_mut(0).unwrap();
+        first.settings.enabled = false;
+        first.settings.placement.rel_x = 0.95;
+        let second = fleet.get(1).unwrap();
+        assert!(second.settings.enabled);
+        assert_eq!(second.settings.placement.rel_x, 0.13);
+        assert_eq!(second.settings.scale, 1.25);
+    }
 }
