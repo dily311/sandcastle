@@ -109,6 +109,10 @@ export const commands = {
 	backupRestoreV1: (input: BackupRestoreInputV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<BackupRestoreResultV1_Serialize>("backup_restore_v1", { input }, options),
 	/**  Only main may resolve the envelope to actual rooms, including after a choice. */
 	shimejiEnvelopeOpenV1: (options?: InvokeOptions) => __TAURI_INVOKE<NotifyOpenPayloadV1_Serialize[]>("shimeji_envelope_open_v1", undefined, options),
+	musicWidgetSetOpenV1: (open: boolean, options?: InvokeOptions) => __TAURI_INVOKE<boolean>("music_widget_set_open_v1", { open }, options),
+	musicWidgetExchangeV1: (snapshot: MusicWidgetSnapshotV1, options?: InvokeOptions) => __TAURI_INVOKE<MusicWidgetExchangeV1_Serialize>("music_widget_exchange_v1", { snapshot }, options),
+	musicWidgetPollV1: (options?: InvokeOptions) => __TAURI_INVOKE<MusicWidgetSnapshotV1 | null>("music_widget_poll_v1", undefined, options),
+	musicWidgetActionV1: (request: MusicWidgetRequestV1, options?: InvokeOptions) => __TAURI_INVOKE<boolean>("music_widget_action_v1", { request }, options),
 	shimejiSettingsGetV1: (options?: InvokeOptions) => __TAURI_INVOKE<ShimejiSettingsV1_Serialize>("shimeji_settings_get_v1", undefined, options),
 	shimejiSettingsSetV1: (next: ShimejiSettingsV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<ShimejiSettingsV1_Serialize>("shimeji_settings_set_v1", { next }, options),
 	shimejiImportAssetV1: (input: ShimejiImportAssetInputV1, options?: InvokeOptions) => __TAURI_INVOKE<ShimejiAssetInfoV1>("shimeji_import_asset_v1", { input }, options),
@@ -3209,6 +3213,40 @@ export type MusicTrackV1_Serialize = {
 	available: boolean,
 	addedAtMs: string,
 };
+
+export type MusicWidgetActionV1 = { kind: "play" } | { kind: "pause" } | { kind: "previous" } | { kind: "next" } | { kind: "seek"; seconds: number | null } | { kind: "close" };
+
+export type MusicWidgetExchangeV1 = MusicWidgetExchangeV1_Serialize | MusicWidgetExchangeV1_Deserialize;
+
+export type MusicWidgetExchangeV1_Deserialize = {
+	open: boolean,
+	request?: MusicWidgetRequestV1 | null,
+};
+
+export type MusicWidgetExchangeV1_Serialize = {
+	open: boolean,
+	request: MusicWidgetRequestV1 | null,
+};
+
+export type MusicWidgetRequestV1 = {
+	epoch: string,
+	action: MusicWidgetActionV1,
+};
+
+export type MusicWidgetSnapshotV1 = {
+	epoch: string,
+	title: string,
+	artist: string,
+	status: MusicWidgetStatusV1,
+	position: number | null,
+	duration: number | null,
+	canPlay: boolean,
+	canPause: boolean,
+	canSkip: boolean,
+	canSeek: boolean,
+};
+
+export type MusicWidgetStatusV1 = "idle" | "playing" | "paused";
 
 export type MusicYtActionV1 = { kind: "play" } | { kind: "pause" } | { kind: "stop" } | { kind: "seek"; value: number | null } | { kind: "volume"; value: number } | { kind: "mute"; value: boolean } | { kind: "bounds"; value: MusicYtBoundsV1 };
 
