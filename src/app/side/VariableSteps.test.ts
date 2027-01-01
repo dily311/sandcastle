@@ -8,6 +8,7 @@ import type {
 } from "$/lib/bindings";
 import { t } from "$/i18n/index.svelte";
 import Status from "./Status.svelte";
+import StatusButton from "../StatusButton.svelte";
 import VariableSteps from "./VariableSteps.svelte";
 
 function createSignal<T>(initial: T) {
@@ -269,6 +270,19 @@ describe("Status", () => {
 		panels: [{ itemId: "p1", name: "기본 상태창", html: '<p>HP 80</p><img src="https://evil.test/x.png">' }],
 		variables: [{ key: "hp", valueJson: "80", description: "", kind: "number", min: 0, max: 100 }],
 	} as unknown as Variables;
+
+	it("opens only the current status from the floating or top status button", async () => {
+		mockApp.commands.storyVariablesV1.mockResolvedValue(sampleVars);
+		render(StatusButton, { story: makeStory() });
+		await fireEvent.click(screen.getByRole("button", { name: t("status.show") }));
+		const popup = await screen.findByRole("dialog", { name: t("status.show") });
+		await waitFor(() => expect(popup.querySelector("iframe")).not.toBeNull());
+		expect(popup.querySelector("iframe")?.getAttribute("srcdoc")).toContain("HP 80");
+		expect(within(popup).queryByRole("radiogroup")).toBeNull();
+		expect(within(popup).queryByRole("textbox")).toBeNull();
+		expect(within(popup).queryByRole("button", { name: t("status.add") })).toBeNull();
+		expect(mockApp.commands.storyVariableHistoryV1).not.toHaveBeenCalled();
+	});
 
 	it("인라인 모드에서는 히스토리가 기본 접힘 상태(IPC 0회)이고 토글 시에만 로드한다", async () => {
 		mockApp.commands.storyVariablesV1.mockResolvedValue(sampleVars);

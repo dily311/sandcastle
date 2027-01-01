@@ -5,7 +5,7 @@
 	import { opened } from "./overlays";
 	import { useStage } from "./stage.svelte";
 
-	let { title, wide = false, full = false, bare = false, onclose, children }: { title: string; wide?: boolean; full?: boolean; /** Nothing but what is given: no title, no button to close it. */ bare?: boolean; onclose: () => void; children: Snippet } = $props();
+	let { title, wide = false, full = false, bare = false, explicitClose = false, onclose, children }: { title: string; wide?: boolean; full?: boolean; /** Nothing but what is given: no title, no button to close it. */ bare?: boolean; /** Ignore backdrop, Escape and implicit app back dismissal. */ explicitClose?: boolean; onclose: () => void; children: Snippet } = $props();
 	const id = $props.id();
 	/** Inside a window with several screens, this is its next screen. */
 	const stage = useStage();
@@ -16,7 +16,7 @@
 		element.showModal();
 		// The first thing to do in it, not the button that closes it.
 		if (!element.querySelector("[autofocus]")) element.querySelector<HTMLElement>(".body > :not(header) :is(input, textarea, select, button):enabled, .body > :is(input, textarea, select, button):enabled")?.focus();
-		return opened(() => element.close());
+		return opened(() => { if (!explicitClose) element.close(); });
 	}
 	function enter(element: HTMLElement) {
 		const before = document.activeElement as HTMLElement | null;
@@ -40,7 +40,7 @@
 	</div>
 </div>
 {:else}
-<dialog bind:this={dialog} class="sc-over" class:wide class:full class:bare data-region="popover" {@attach open} aria-labelledby={bare ? undefined : `${id}-title`} aria-label={bare ? title : undefined} {onclose} onclick={e => e.target === e.currentTarget && e.currentTarget.close()}>
+<dialog bind:this={dialog} class="sc-over" class:wide class:full class:bare data-region="popover" {@attach open} aria-labelledby={bare ? undefined : `${id}-title`} aria-label={bare ? title : undefined} {onclose} oncancel={e => { if (explicitClose) e.preventDefault(); }} onclick={e => !explicitClose && e.target === e.currentTarget && e.currentTarget.close()}>
 	<div class="body">
 		{#if !bare}<header><h2 id="{id}-title">{title}</h2><IconButton icon="close" label={t("common.close")} onclick={() => dialog?.close()} /></header>{/if}
 		{@render children()}

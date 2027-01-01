@@ -9,7 +9,7 @@
 </script>
 
 <Popover icon="status" label={t("status.show")} role="dialog" changes>
-	<div><Status {story} /></div>
+	<div><Status {story} currentOnly /></div>
 </Popover>
 
 <style>

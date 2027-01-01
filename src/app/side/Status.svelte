@@ -16,7 +16,7 @@
 
 	/** Status panels and the values behind them. */
 	/** `inline` only shows them, as a part of the story. */
-	let { story, inline = false }: { story: Story; inline?: boolean } = $props();
+	let { story, inline = false, currentOnly = false }: { story: Story; inline?: boolean; /** A status button is a read-only view of the present. */ currentOnly?: boolean } = $props();
 	const app = useApp();
 	let now = $state.raw<Variables | null>(null);
 	let name = $state("");
@@ -102,23 +102,27 @@
 	{/each}
 {/snippet}
 
-{#if inline}
+{#if inline || currentOnly}
 	{#if now && (now.panels.length || listed.length)}
 		<div class="inline" role="group" aria-label={t("side.status")}>
 			{#if now.panels.length}{@render panels()}
 			{:else}<dl class="panel">{#each listed as variable (variable.key)}<div><dt>{variable.key}</dt><dd>{words(variable)}</dd></div>{/each}</dl>{/if}
-			<div class="inline-actions">
-				<button type="button" class="history-toggle sc-press" aria-expanded={inlineHistory} onclick={() => (inlineHistory = !inlineHistory)}>
-					<Icon name="clock" small />
-					<span>{inlineHistory ? t("status.hideHistory") : t("status.showHistory")}</span>
-				</button>
-			</div>
-			{#if inlineHistory}
-				<div class="panel">
-					<VariableSteps {story} limit={15} />
+			{#if !currentOnly}
+				<div class="inline-actions">
+					<button type="button" class="history-toggle sc-press" aria-expanded={inlineHistory} onclick={() => (inlineHistory = !inlineHistory)}>
+						<Icon name="clock" small />
+						<span>{inlineHistory ? t("status.hideHistory") : t("status.showHistory")}</span>
+					</button>
 				</div>
+				{#if inlineHistory}
+					<div class="panel">
+						<VariableSteps {story} limit={15} />
+					</div>
+				{/if}
 			{/if}
 		</div>
+	{:else if currentOnly && now}
+		<EmptyState icon="status" title={t("status.none")} body={t("status.noneHelp")} />
 	{/if}
 {:else}
 	<Panel>

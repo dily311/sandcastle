@@ -57,7 +57,7 @@
 	</Dialog>
 {:else if imports.report}
 	{@const { counts, people, stories, failed, statusCandidates } = imports.report}
-	<Dialog title={t("tavern.done")} onclose={imports.close}>
+	<Dialog title={t("tavern.done")} explicitClose={statusCandidates.length > 0} onclose={imports.close}>
 		<dl>
 			{#each kinds.filter(kind => counts[kind]) as kind (kind)}<div><dt>{t(`tavern.${kind}`)}</dt><dd>{counts[kind].toLocaleString()}</dd></div>{/each}
 		</dl>
@@ -86,11 +86,13 @@
 				<ul>{#each counts.warnings as warning, i (i)}<li>{warning}</li>{/each}</ul>
 			</details>
 		{/if}
-		<div class="actions">
-			{#if people.length}<Button onclick={() => open("characters")}>{t("tavern.seePeople")}</Button>{/if}
-			{#if stories.length}<Button onclick={() => open("stories")}>{t("tavern.seeStories")}</Button>{/if}
-			<Button look="primary" onclick={imports.close}>{t("sync.fine")}</Button>
-		</div>
+		{#if !statusCandidates.length}
+			<div class="actions">
+				{#if people.length}<Button onclick={() => open("characters")}>{t("tavern.seePeople")}</Button>{/if}
+				{#if stories.length}<Button onclick={() => open("stories")}>{t("tavern.seeStories")}</Button>{/if}
+				<Button look="primary" onclick={imports.close}>{t("sync.fine")}</Button>
+			</div>
+		{/if}
 	</Dialog>
 {/if}
 {#if converting}
